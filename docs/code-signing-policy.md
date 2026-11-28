@@ -1,9 +1,11 @@
 # Code signing policy
 
 The programs and the installer are not code-signed yet, and Windows SmartScreen may warn before
-the installer runs (**More info > Run anyway**). Phai Studio applied for free code signing for
-open-source projects from [SignPath Foundation](https://signpath.org) in November 2026; the
-Foundation asks for wider public adoption first, and Phai Studio will apply again once it has it.
+the installer runs (**More info > Run anyway**). In November 2026, while it was still under the MIT
+licence alone, Phai Studio applied for [SignPath Foundation](https://signpath.org)'s free code signing;
+the Foundation asked for wider public adoption first. Since 0.2.8 Phai Studio itself is under
+PolyForm Perimeter 1.0.1, which is not an open-source licence, so that free programme for open-source
+projects does not cover it, and for now the files stay unsigned.
 Until then every installer is built from source by GitHub Actions, and anyone can check the build.
 
 <!-- Shown once SignPath Foundation accepts the project, as its terms ask:
