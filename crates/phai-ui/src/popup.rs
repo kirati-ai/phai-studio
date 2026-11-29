@@ -169,6 +169,25 @@ pub fn build(window: HWND, items: &[Item]) -> wm::HMENU {
 /// The menu at (`x`, `y`) on the screen until a choice or a click elsewhere; the choice comes to
 /// `window` as `WM_COMMAND`.
 pub fn show(window: HWND, x: i32, y: i32, items: &[Item]) {
+    // A test driving the program quietly chooses from the menu itself: PHAI_MENU_ANSWERS holds the
+    // labels chosen, one a menu, in order, '|' between them; the menu never shows (it would take
+    // the mouse), and the item's command comes to the window as a click on it does.
+    if crate::win::quiet() {
+        if let Some(all) = std::env::var_os("PHAI_MENU_ANSWERS") {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let all = all.to_string_lossy().into_owned();
+            fn find(items: &[Item], label: &str) -> Option<i32> {
+                items.iter().find_map(|i| if !i.separator && !i.hidden && !i.disabled && i.id != 0 && i.label.replace('&', "") == label { Some(i.id) } else { find(&i.items, label) })
+            }
+            if let Some(id) = all.split('|').nth(n).and_then(|label| find(items, label)) {
+                unsafe {
+                    let _ = wm::PostMessageW(Some(window), wm::WM_COMMAND, windows::Win32::Foundation::WPARAM(id as usize), windows::Win32::Foundation::LPARAM(0));
+                }
+            }
+            return;
+        }
+    }
     let m = build(window, items);
     unsafe {
         let _ = wm::TrackPopupMenu(m, wm::TPM_LEFTALIGN | wm::TPM_TOPALIGN, x, y, None, window, None);
