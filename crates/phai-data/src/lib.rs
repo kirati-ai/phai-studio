@@ -11,6 +11,7 @@ pub mod pg;
 pub mod server;
 pub mod schema;
 pub mod sqlite;
+pub mod sqltext;
 pub mod wire;
 
 use wire::Result1;

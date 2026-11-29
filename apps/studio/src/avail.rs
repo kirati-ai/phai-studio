@@ -129,7 +129,7 @@ impl Now {
             ID_ADD_FORM | ID_ADD_USER_CONTROL | ID_ADD_REPORT | ID_IMPORT_WINFORMS | ID_MANAGE_CRATES | ID_PROJECT_PROPS => self.project,
             // Tools > Data: a connection first; a query to run.
             ID_NEW_QUERY | ID_TABLE_DESIGNER => self.conns,
-            ID_EXECUTE => self.query,
+            ID_EXECUTE | ID_FORMAT_QUERY => self.query,
             // Tools > Test
             ID_RUN_TESTS | ID_RUN_ALL_TESTS | ID_COVERAGE => self.project,
             // Tools > Git: a repository.

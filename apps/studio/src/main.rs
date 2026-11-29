@@ -147,6 +147,8 @@ const ID_VIEW_SERVERS: i32 = 233;
 const ID_ADD_CONNECTION: i32 = 234;
 const ID_NEW_QUERY: i32 = 235;
 const ID_EXECUTE: i32 = 236;
+/// Data > Format Query: the query in front laid out a clause a line.
+const ID_FORMAT_QUERY: i32 = 199;
 const ID_ADD_WATCH: i32 = 237;
 const ID_BP_CONDITION: i32 = 238;
 /// `Evaluate` ids: Watch's own, and data tips from this up.
@@ -1598,6 +1600,7 @@ fn build_menu() -> HMENU {
         sep(data);
         add(data, ID_NEW_QUERY, t("New Query"), "");
         add(data, ID_EXECUTE, t("Execute Query"), "Ctrl+Shift+E");
+        add(data, ID_FORMAT_QUERY, t("Format Query"), "");
         sep(data);
         add(data, ID_TABLE_DESIGNER, t("Database Designer..."), "");
         let th = wm::CreatePopupMenu().unwrap_or_default();
@@ -6720,6 +6723,21 @@ impl Studio {
         self.open_code(&path);
     }
 
+    /// The query file in front laid out a clause a line, keywords in capitals - one undo step.
+    /// What is quoted and the comments stay as written.
+    fn format_query(&mut self) {
+        let Some(code) = self.doc.code else { return };
+        let sql = phai_editor::view::text(code);
+        if sql.trim().is_empty() {
+            return;
+        }
+        let mut new = phai_data::sqltext::format(&sql);
+        new.push('\n');
+        if !phai_editor::view::replace_whole(code, &new) {
+            self.say_status(t("The query is laid out already"));
+        }
+    }
+
     /// Runs the query file in front, waiting with a Cancel; its rows into Results.
     fn execute_query(&mut self) {
         let Some(path) = self.doc.path.clone() else { return };
@@ -9830,6 +9848,7 @@ impl Studio {
                 }
             }
             ID_EXECUTE => self.execute_query(),
+            ID_FORMAT_QUERY => self.format_query(),
             ID_PUBLISH => self.publish(),
             ID_BUILD_WEB => self.build_web(WebRun::No),
             ID_RUN_WEB => self.build_web(WebRun::Browser),

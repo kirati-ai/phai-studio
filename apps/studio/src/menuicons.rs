@@ -155,6 +155,7 @@ pub fn icon_of(id: i32) -> Option<(u16, Color)> {
         ID_ADD_CONNECTION => (0xE71B, TEAL),
         ID_NEW_QUERY => (glyph::DOCUMENT, TEAL),
         ID_EXECUTE => (glyph::PLAY, GREEN),
+        ID_FORMAT_QUERY => (0xE8E4, TEAL), // AlignLeft
         // Theme
         ID_THEME_EDITOR => (glyph::COLOR, PURPLE),
         ID_THEME_EDIT => (0xE70F, PURPLE), // Edit

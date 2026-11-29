@@ -65,6 +65,8 @@ pub static THAI: &[(&str, &str)] = &[
     ("New project...", "โปรเจกต์ใหม่..."),
     ("Build", "สร้างโปรแกรม"),
     ("Run", "รัน"),
+    ("Format Query", "จัดรูปแบบคำสั่ง SQL"),
+    ("The query is laid out already", "คำสั่งจัดรูปแบบไว้แล้ว"),
     ("Stop", "หยุด"),
     ("Kind", "ชนิด"),
     ("Message", "ข้อความ"),
