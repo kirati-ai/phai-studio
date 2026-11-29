@@ -263,8 +263,12 @@ pub fn set_opacity(hwnd: HWND, percent: i32) {
 /// Icon: the window's from an `.ico` file's bytes, the large and the small at the screen's sizes.
 pub fn set_icon(hwnd: HWND, ico: &[u8]) {
     unsafe {
+        // The sizes for the window's own DPI: GetSystemMetrics answers a per-monitor-aware
+        // program at 96 DPI (32 and 16), and Windows then stretches a 32-pixel icon for a 150%
+        // screen's 48-pixel taskbar - blurred. The .ico's own image for the size is taken.
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96);
         for (which, metric_x, metric_y) in [(wm::ICON_BIG, wm::SM_CXICON, wm::SM_CYICON), (wm::ICON_SMALL, wm::SM_CXSMICON, wm::SM_CYSMICON)] {
-            let (cx, cy) = (wm::GetSystemMetrics(metric_x), wm::GetSystemMetrics(metric_y));
+            let (cx, cy) = (windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(metric_x, dpi), windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(metric_y, dpi));
             let at = wm::LookupIconIdFromDirectoryEx(ico.as_ptr(), true, cx, cy, wm::LR_DEFAULTCOLOR);
             if at <= 0 || at as usize >= ico.len() {
                 continue;
