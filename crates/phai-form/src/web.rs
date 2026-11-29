@@ -212,6 +212,8 @@ fn hook_event(name: &str) -> Option<&'static str> {
         "paint" => "paint",
         "checked_changed" => "change",
         "text_changed" => "input",
+        // A grid's page chosen (PageSize): phai-web's own event; hearing it, the program fills each page.
+        "page_changed" => "phai-page",
         _ => return None,
     })
 }
@@ -525,6 +527,15 @@ pub fn generate(f: &FormFile) -> String {
             Kind::List | Kind::Grid => {
                 let cols = c.columns.iter().map(|(s, n)| format!("(t({}), {n})", lit(s))).collect::<Vec<_>>().join(", ");
                 let _ = writeln!(w, "        form::set_columns({}, &[{cols}]);", c.id);
+                // Paging, as on Windows: the bar under the rows, its page number buttons.
+                if c.kind == Kind::Grid {
+                    if let Some(n) = c.int("page_buttons").filter(|n| *n >= 0 && *n != 7) {
+                        let _ = writeln!(w, "        phai_ui::ctl::Grid({}).set_page_buttons({n});", c.id);
+                    }
+                    if let Some(n) = c.int("page_size").filter(|n| *n > 0) {
+                        let _ = writeln!(w, "        phai_ui::ctl::Grid({}).set_page_size({n});", c.id);
+                    }
+                }
             }
             Kind::Tabs => {
                 let pages = c.tabs.iter().map(|s| format!("t({})", lit(s))).collect::<Vec<_>>().join(", ");
@@ -866,6 +877,15 @@ textarea.phai-edit { padding: 4px 6px; resize: none; }
 .phai-k-list td, .phai-k-grid td { padding: 3px 6px; white-space: nowrap; }
 .phai-k-grid td { border: 1px solid var(--rule, #e5e5e5); }
 .phai-k-list tr.selected, .phai-k-grid tr.selected { background: var(--accent-tint, #e7f3ef); }
+/* A grid's paging bar (PageSize): held under the rows while they scroll; its buttons take the
+   theme's button.pager, pager-page, pager-current and pager-gap. */
+.phai-pager { position: sticky; bottom: 0; left: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 5px 6px; background: var(--surface, #fff); border-top: 1px solid var(--rule, #e5e5e5); }
+.phai-pager .phai-button { position: static; flex: none; min-width: 34px; height: 28px; padding: 0 8px; cursor: pointer; }
+.phai-pager .phai-button.disabled { cursor: default; }
+.phai-pager-info { flex: none; margin-left: 6px; white-space: nowrap; }
+.phai-pager-label { flex: 0 1 auto; min-width: 0; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted, #5f5f5f); }
+.phai-pager .phai-combo { position: static; width: auto; height: 28px; }
+@media (max-width: 520px) { .phai-pager-label { display: none; } }
 .phai-k-tabs { display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--rule, #e5e5e5); }
 .phai-tab { border: 0; background: transparent; padding: 6px 12px; font: inherit; color: var(--muted, #5f5f5f); border-bottom: 2px solid transparent; cursor: pointer; }
 .phai-tab.selected { color: var(--text, #1b1b1b); border-bottom-color: var(--accent, #12855f); }
@@ -1158,6 +1178,33 @@ dock = "bottom"
         assert!(css.contains("#orders th { background: #12855f; }"), "{css}");
         assert!(css.contains("#orders th:nth-child(2), #orders td:nth-child(2) { text-align: right; }"), "{css}");
         assert!(css.contains("#orders th:nth-child(3), #orders td:nth-child(3) { display: none; }"), "{css}");
+    }
+
+    /// Paging reaches the page: PageSize and PageButtons as on Windows, PageChanged heard as
+    /// phai-web's own event (which makes the program fill each page), the bar's CSS.
+    #[test]
+    fn a_grid_s_paging_reaches_the_page() {
+        let mut f = FormFile::new("MainWindow");
+        let mut g = Control::new(Kind::Grid, "rows", [0, 0, 300, 200]);
+        g.columns = vec![("Name".into(), 100)];
+        g.set_prop("page_size", Some(toml::Value::Integer(25)));
+        g.set_prop("page_buttons", Some(toml::Value::Integer(9)));
+        g.events.insert("page_changed".into(), "rows_page_changed".into());
+        f.control.push(g);
+        let mut plain = Control::new(Kind::Grid, "plain", [0, 210, 300, 200]);
+        plain.columns = vec![("Name".into(), 100)];
+        f.control.push(plain);
+        let code = generate(&f);
+        assert!(code.contains("phai_ui::ctl::Grid(rows).set_page_buttons(9);\n        phai_ui::ctl::Grid(rows).set_page_size(25);"), "{code}");
+        assert!(code.contains("form::on(ui.rows.hwnd(), \"phai-page\", call(&me, |e: &mut E, ui: &MainWindowUi| e.rows_page_changed(ui)));"), "{code}");
+        assert!(code.contains("fn rows_page_changed(&mut self, ui: &MainWindowUi) {}"), "{code}");
+        assert!(!code.contains("Grid(plain).set_page"), "no PageSize, no paging: {code}");
+        assert!(BASE_CSS.contains(".phai-pager { position: sticky; bottom: 0;"));
+        // The theme's paging buttons reach the page as the browser's.
+        let theme = theme_css("@import \"phai:light\";");
+        for class in [".phai-button.pager ", ".phai-button.pager-page ", ".phai-button.pager-current ", ".phai-button.pager-gap ", ".phai-button.pager.disabled "] {
+            assert!(theme.contains(class), "{class}: {theme}");
+        }
     }
 
     #[test]

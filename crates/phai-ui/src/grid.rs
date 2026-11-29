@@ -838,6 +838,15 @@ fn open_find(h: HWND, focus: bool) {
 }
 
 fn place_find(h: HWND) {
+    place_find_as(h, None)
+}
+
+/// Whether the grid is shown: as `shown` says (WM_SHOWWINDOW), else its style.
+fn grid_shown(h: HWND, shown: Option<bool>) -> bool {
+    shown.unwrap_or_else(|| unsafe { wm::GetWindowLongW(h, wm::GWL_STYLE) } as u32 & wm::WS_VISIBLE.0 != 0)
+}
+
+fn place_find_as(h: HWND, shown: Option<bool>) {
     let Some(e) = find_box(h) else { return };
     unsafe {
         let Ok(parent) = wm::GetParent(h) else { return };
@@ -854,7 +863,7 @@ fn place_find(h: HWND) {
         let w = win::px(h, 320).min(cr.right - pad * 2).max(win::px(h, 60));
         win::move_to(e, at[0].x + pad, at[0].y + pad, w, find_strip(h) - pad * 2);
         // Its own style: the window it is in may not be shown yet.
-        let visible = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE.0 != 0;
+        let visible = grid_shown(h, shown);
         let _ = wm::SetWindowPos(e, Some(wm::HWND_TOP), 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | if visible { wm::SWP_SHOWWINDOW } else { wm::SWP_HIDEWINDOW });
     }
 }
@@ -2132,10 +2141,13 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
             LRESULT(0)
         }
         // The find box and the paging bar follow the grid: moved, sized, shown or hidden with it.
+        // WM_SHOWWINDOW says which itself: with the form's drawing off (a tab's page changed)
+        // Windows sends it before the grid's WS_VISIBLE changes, and nothing after.
         wm::WM_WINDOWPOSCHANGED | wm::WM_SHOWWINDOW => {
             let r = unsafe { DefSubclassProc(h, msg, w, l) };
-            place_find(h);
-            place_bar(h);
+            let shown = (msg == wm::WM_SHOWWINDOW && l.0 == 0).then_some(w.0 != 0);
+            place_find_as(h, shown);
+            place_bar_as(h, shown);
             r
         }
         wm::WM_KEYDOWN if unsafe { km::GetKeyState(0x11) } < 0 && matches!(w.0, 0x46 | 0x43 | 0x56 | 0x41) => {
@@ -2395,49 +2407,10 @@ struct Paging {
     buttons: Option<usize>,
 }
 
-/// The page number buttons a bar has unless told otherwise: the first, the last, and the pages
-/// around the one shown, `...` between - as most web pages page.
-pub const PAGE_BUTTONS: usize = 7;
+pub use crate::paging::{page_slots, PAGE_BUTTONS, PAGE_SIZES};
 
 /// The first page number button's id on the bar; the rest follow it.
 pub const BAR_PAGES: i32 = 100;
-
-/// What `n` page number buttons show for page `page` of `pages` (from 0): a page, or `None` for
-/// `...`. Fewer than five: the pages around the one shown, no `...`.
-pub fn page_slots(page: usize, pages: usize, n: usize) -> Vec<Option<usize>> {
-    if n == 0 || pages == 0 {
-        return vec![];
-    }
-    if pages <= n {
-        return (0..pages).map(Some).collect();
-    }
-    if n < 5 {
-        let start = page.saturating_sub(n / 2).min(pages - n);
-        return (start..start + n).map(Some).collect();
-    }
-    let last = pages - 1;
-    if page < n - 3 {
-        // Near the start: 0 1 2 3 4 ... last.
-        let mut v: Vec<Option<usize>> = (0..n - 2).map(Some).collect();
-        v.push(None);
-        v.push(Some(last));
-        v
-    } else if page >= pages - (n - 3) {
-        // Near the end: 0 ... the last n-2.
-        let mut v = vec![Some(0), None];
-        v.extend((pages - (n - 2)..pages).map(Some));
-        v
-    } else {
-        // In the middle: 0 ... around it ... last.
-        let around = n - 4;
-        let start = page - around / 2;
-        let mut v = vec![Some(0), None];
-        v.extend((start..start + around).map(Some));
-        v.push(None);
-        v.push(Some(last));
-        v
-    }
-}
 
 /// Page number buttons on the paging bar: `n` of them (0: only the arrows) - PageButtons.
 pub fn set_page_buttons(h: impl Into<HWND>, n: usize) {
@@ -2468,9 +2441,6 @@ fn make_page_buttons(h: HWND, b: HWND) {
         win::set_css(c, "pager-page", "");
     }
 }
-
-/// The rows a page offered.
-pub const PAGE_SIZES: [usize; 6] = [25, 50, 100, 250, 500, 1000];
 
 /// The paging bar's controls, by their ids in it ([`paging_bar`]): a test drives them.
 pub const BAR_FIRST: i32 = 1;
@@ -2851,6 +2821,10 @@ fn make_bar(h: HWND) {
 
 /// The bar over the strip under the rows (and the footer), shown when the grid is.
 fn place_bar(h: HWND) {
+    place_bar_as(h, None)
+}
+
+fn place_bar_as(h: HWND, shown: Option<bool>) {
     let Some(b) = bar(h) else { return };
     unsafe {
         let Ok(parent) = wm::GetParent(h) else { return };
@@ -2866,7 +2840,7 @@ fn place_bar(h: HWND) {
         }
         at[0].y += footer_height(h);
         windows::Win32::Graphics::Gdi::MapWindowPoints(None, Some(parent), &mut at);
-        let visible = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE.0 != 0;
+        let visible = grid_shown(h, shown);
         let _ = wm::SetWindowPos(b, Some(wm::HWND_TOP), at[0].x, at[0].y, cr.right, pager_strip(h), wm::SWP_NOACTIVATE | if visible { wm::SWP_SHOWWINDOW } else { wm::SWP_HIDEWINDOW });
     }
 }
@@ -3000,29 +2974,48 @@ mod tests {
         unsafe { let _ = wm::DestroyWindow(host); }
     }
 
-    /// Seven page numbers: the first, the last, the pages around the one shown, ... between.
+    /// A tab's page changed hides and shows the grid with the form's drawing off: Windows then
+    /// sends WM_SHOWWINDOW before WS_VISIBLE changes (and no WM_WINDOWPOSCHANGED). The bar goes
+    /// with the grid all the same - once it stayed hidden on its way back, its picture still on
+    /// the screen, and the page numbers could not be clicked.
     #[test]
-    fn page_number_slots() {
-        let show = |page: usize, pages: usize, n: usize| page_slots(page, pages, n).iter().map(|s| s.map(|p| (p + 1).to_string()).unwrap_or("...".into())).collect::<Vec<_>>().join(" ");
-        assert_eq!(show(0, 5, 7), "1 2 3 4 5", "every page when they fit");
-        assert_eq!(show(0, 40, 7), "1 2 3 4 5 ... 40");
-        assert_eq!(show(3, 40, 7), "1 2 3 4 5 ... 40");
-        assert_eq!(show(4, 40, 7), "1 ... 4 5 6 ... 40");
-        assert_eq!(show(20, 40, 7), "1 ... 20 21 22 ... 40");
-        assert_eq!(show(36, 40, 7), "1 ... 36 37 38 39 40");
-        assert_eq!(show(39, 40, 7), "1 ... 36 37 38 39 40");
-        assert_eq!(show(20, 40, 9), "1 ... 19 20 21 22 23 ... 40");
-        assert_eq!(show(20, 40, 3), "20 21 22", "fewer than five: around it, no ...");
-        assert_eq!(show(0, 40, 0), "", "none: only the arrows");
-        for pages in 1..60 {
-            for page in 0..pages {
-                for n in [5, 7, 9, 11] {
-                    let v = page_slots(page, pages, n);
-                    assert!(v.len() <= n, "{page} of {pages}, {n}: {v:?}");
-                    assert!(v.contains(&Some(page)), "the page shown is there: {page} of {pages}, {n}: {v:?}");
-                    assert!(v.contains(&Some(0)) && v.contains(&Some(pages - 1)), "the first and the last: {page} of {pages}, {n}");
-                }
+    fn the_paging_bar_follows_the_grid_when_a_tab_changes() {
+        let (host, g) = paging_host("PhaiGridTabHost");
+        unsafe {
+            let _ = wm::ShowWindow(host, wm::SW_SHOWNOACTIVATE);
+            let _ = wm::ShowWindow(g, wm::SW_SHOWNOACTIVATE);
+        }
+        set_page_size(g, 5);
+        let rows: Vec<Vec<String>> = (1..=40).map(|i| vec![i.to_string(), i.to_string()]).collect();
+        grid_fill(g, &rows);
+        let shown = |c: HWND| unsafe { wm::GetWindowLongW(c, wm::GWL_STYLE) } as u32 & wm::WS_VISIBLE.0 != 0;
+        let b = bar(g).unwrap();
+        assert!(shown(b));
+        win::without_flicker(host, || win::show(g, false));
+        assert!(!shown(g) && !shown(b), "another page: the bar hidden with the grid");
+        win::without_flicker(host, || win::show(g, true));
+        assert!(shown(g) && shown(b), "back: the bar shown with the grid");
+        // And what is under a page number is the button, not the grid.
+        let two = unsafe { wm::GetDlgItem(Some(b), BAR_PAGES + 1) }.unwrap();
+        let mut r = RECT::default();
+        unsafe {
+            let _ = wm::GetWindowRect(two, &mut r);
+        }
+        let mut at = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(host, &mut at);
+        }
+        let mut hit = unsafe { wm::ChildWindowFromPointEx(host, at, wm::CWP_SKIPINVISIBLE) };
+        if hit == b {
+            let mut inner = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::ScreenToClient(b, &mut inner);
+                hit = wm::ChildWindowFromPointEx(b, inner, wm::CWP_SKIPINVISIBLE);
             }
+        }
+        assert_eq!(hit, two, "page 2's button is what a click there reaches");
+        unsafe {
+            let _ = wm::DestroyWindow(host);
         }
     }
 

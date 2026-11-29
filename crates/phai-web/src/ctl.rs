@@ -446,6 +446,8 @@ fn row_cells(row: &web_sys::Element) -> Vec<String> {
 
 fn add_row(h: HWND, cells: &[&str], editable: bool) -> usize {
     let Some(body) = body_of(h) else { return 0 };
+    // ReadOnly holds for rows put in later too (another page).
+    let editable = editable && !el(h).is_some_and(|e| e.has_attribute("data-readonly"));
     let tr = make("tr");
     for c in cells {
         let td = make("td");
@@ -462,6 +464,9 @@ fn add_row(h: HWND, cells: &[&str], editable: bool) -> usize {
 /// A bound grid filled from its table: each row tagged with its place (1, 2...), as Windows'
 /// grid_fill does, so that saving knows which row each one was.
 pub(crate) fn fill_tagged(h: HWND, rows: &[Vec<String>]) {
+    if crate::pager::filled(h, rows.iter().enumerate().map(|(i, r)| (i + 1, r.clone())).collect()) {
+        return;
+    }
     if let Some(b) = body_of(h) {
         b.set_inner_html("");
     }
@@ -474,11 +479,33 @@ pub(crate) fn fill_tagged(h: HWND, rows: &[Vec<String>]) {
     }
 }
 
-/// Every row with its tag: its place when the table was read, 0 for a row added since.
+/// Every row with its tag: its place when the table was read, 0 for a row added since - on
+/// every page, when the grid pages its own rows.
 pub(crate) fn tagged_rows(h: HWND) -> Vec<(usize, Vec<String>)> {
+    crate::pager::all_tagged(h)
+}
+
+/// The rows shown now (the page), each with its tag.
+pub(crate) fn tagged_rows_shown(h: HWND) -> Vec<(usize, Vec<String>)> {
     let Some(b) = body_of(h) else { return vec![] };
     let rows = b.children();
     (0..rows.length()).filter_map(|i| rows.item(i)).map(|r| (r.get_attribute("data-tag").and_then(|t| t.parse().ok()).unwrap_or(0), row_cells(&r))).collect()
+}
+
+/// The grid emptied and given `rows`, each with its tag (0: none) - a page shown.
+pub(crate) fn put_rows(h: HWND, rows: &[(usize, Vec<String>)]) {
+    if let Some(b) = body_of(h) {
+        b.set_inner_html("");
+    }
+    for (tag, r) in rows {
+        let cells: Vec<&str> = r.iter().map(String::as_str).collect();
+        let at = add_row(h, &cells, true);
+        if *tag > 0 {
+            if let Some(tr) = body_of(h).and_then(|b| b.children().item(at as u32)) {
+                let _ = tr.set_attribute("data-tag", &tag.to_string());
+            }
+        }
+    }
 }
 
 /// A grid's own ways to add and take out rows, as on Windows: a double-click under the last row
@@ -587,7 +614,7 @@ impl ListView {
 }
 
 impl Grid {
-    /// Every row's cells.
+    /// Every row's cells - the page shown, when the grid pages ([`Grid::all_rows`] for every page).
     pub fn rows(self) -> Vec<Vec<String>> {
         let Some(b) = body_of(self.0) else { return vec![] };
         let rows = b.children();
@@ -600,6 +627,7 @@ impl Grid {
         if let Some(b) = body_of(self.0) {
             b.set_inner_html("");
         }
+        crate::pager::cleared(self.0);
     }
     pub fn rows_count(self) -> usize {
         body_of(self.0).map(|b| b.children().length() as usize).unwrap_or(0)
@@ -611,6 +639,9 @@ impl Grid {
         }
     }
     pub fn fill(self, rows: &[Vec<String>]) {
+        if crate::pager::filled(self.0, rows.iter().map(|r| (0, r.clone())).collect()) {
+            return;
+        }
         self.rows_clear();
         for r in rows {
             let cells: Vec<&str> = r.iter().map(String::as_str).collect();
@@ -631,7 +662,54 @@ impl Grid {
     pub fn clear_selection(self) {
         select_row(self.0, None)
     }
+    /// Paging: `size` rows a page, the bar under the rows; 0, every row - PageSize.
+    /// Example: `ui.grid1.set_page_size(25); ui.grid1.fill(&rows);` - the grid shows them a page at a time.
+    pub fn set_page_size(self, size: usize) {
+        crate::pager::set_page_size(self.0, size)
+    }
+    pub fn page_size(self) -> usize {
+        crate::pager::page_size(self.0)
+    }
+    /// The page shown, from 0.
+    pub fn page(self) -> usize {
+        crate::pager::page(self.0)
+    }
+    /// Page `p` shown (or, when the program fills the pages, asked for: PageChanged).
+    pub fn set_page(self, p: usize) {
+        crate::pager::set_page(self.0, p)
+    }
+    /// When the program fills the pages: page `p` made the one shown, without PageChanged - it is
+    /// the program moving there (a new table: 0), and it fills the page itself.
+    pub fn move_to_page(self, p: usize) {
+        crate::pager::move_to_page(self.0, p)
+    }
+    /// Page number buttons on the paging bar - PageButtons (7 unless set; 0, only the arrows).
+    pub fn set_page_buttons(self, n: usize) {
+        crate::pager::set_page_buttons(self.0, n)
+    }
+    pub fn page_count(self) -> usize {
+        crate::pager::page_count(self.0)
+    }
+    /// When the program fills the pages (it hears PageChanged): the rows in all, for the bar.
+    /// Example: `ui.grid1.fill(&page_rows); ui.grid1.set_total(count);`
+    pub fn set_total(self, total: usize) {
+        crate::pager::set_total(self.0, total)
+    }
+    pub fn total_rows(self) -> usize {
+        crate::pager::total_rows(self.0)
+    }
+    /// The program fills the pages itself (hearing PageChanged turns it on).
+    pub fn set_paged_by_program(self, on: bool) {
+        crate::pager::set_paged_by_program(self.0, on)
+    }
+    /// Every row, on every page.
+    pub fn all_rows(self) -> Vec<Vec<String>> {
+        crate::pager::all_tagged(self.0).into_iter().map(|(_, r)| r).collect()
+    }
     pub fn set_read_only(self, on: bool) {
+        if let Some(e) = el(self.0) {
+            let _ = if on { e.set_attribute("data-readonly", "") } else { e.remove_attribute("data-readonly") };
+        }
         if let Some(b) = body_of(self.0) {
             if let Ok(cells) = b.query_selector_all("td") {
                 for i in 0..cells.length() {

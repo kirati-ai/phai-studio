@@ -49,6 +49,7 @@ pub mod layout;
 pub mod mdi;
 pub mod picture;
 pub mod paint;
+pub mod paging;
 pub mod popup;
 pub mod prelude;
 pub mod print;

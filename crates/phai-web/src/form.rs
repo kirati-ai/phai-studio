@@ -513,8 +513,12 @@ fn on_el(e: &HtmlElement, event: &str, mut f: impl FnMut() + 'static) {
 
 /// `f` each time control `h` has browser event `event` (`click`, `input`, `change`...).
 pub fn on(h: HWND, event: &str, f: impl FnMut() + 'static) {
+    // A grid's PageChanged heard: the program fills each page, as on Windows.
+    if event == crate::pager::PAGE_EVENT {
+        crate::pager::set_paged_by_program(h, true);
+    }
     if let Some(e) = el(h) {
-        let e = if event == "click" || event == "dblclick" { e } else { input_of(h).map(|i| i.unchecked_into()).unwrap_or(e) };
+        let e = if event == "click" || event == "dblclick" || event == crate::pager::PAGE_EVENT { e } else { input_of(h).map(|i| i.unchecked_into()).unwrap_or(e) };
         on_el(&e, event, f);
     }
 }
