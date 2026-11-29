@@ -1835,6 +1835,23 @@ fn shown_tagged_rows(h: HWND) -> Vec<(usize, Vec<String>)> {
     grid_rows(h).into_iter().enumerate().map(|(i, r)| (tag(h, i), r)).collect()
 }
 
+/// New columns and no rows - a query's result has its own - every column's settings, the
+/// sorting, the filters and what the find box set aside back to none.
+pub fn set_columns(h: impl Into<HWND>, columns: &[(&str, i32)]) {
+    let h: HWND = h.into();
+    with_opts(h, |o| {
+        o.cols.clear();
+        o.widths.clear();
+        o.sorted = None;
+        o.filters.clear();
+        o.hidden.clear();
+        o.focus_col = 0;
+        o.master_filter = None;
+    });
+    win::list_columns(h, columns);
+    frame_changed(h);
+}
+
 /// Rows `a` and `b` change places: their cells, and the tags that say which row each was.
 pub fn swap_rows(h: impl Into<HWND>, a: usize, b: usize) {
     let h: HWND = h.into();

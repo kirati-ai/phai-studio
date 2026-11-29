@@ -1161,6 +1161,12 @@ impl Grid {
         let it = cc::LVITEMW { stateMask: cc::LVIS_SELECTED, state: cc::LIST_VIEW_ITEM_STATE_FLAGS(0), ..Default::default() };
         send(self.0, cc::LVM_SETITEMSTATE, usize::MAX, &it as *const _ as isize);
     }
+    /// New columns - a heading and a width each - and no rows: a query's result has its own.
+    /// ไทย: ตั้งคอลัมน์ใหม่ (หัวกับความกว้าง) และล้างทุกแถว - ใช้กับผลของ query ที่คอลัมน์ไม่ตายตัว
+    /// Example: `ui.grid1.set_columns(&[("Name", 160), ("Phone", 120)]);`
+    pub fn set_columns(self, columns: &[(&str, i32)]) {
+        crate::grid::set_columns(self.0, columns)
+    }
     /// Takes out row `at` (as shown, from 0).
     /// ไทย: ลบแถวที่ at (นับจาก 0)
     /// Example: `if let Some(r) = ui.grid1.selected_row() { ui.grid1.rows_remove_at(r); }`
