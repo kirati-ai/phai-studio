@@ -3369,6 +3369,25 @@ pub fn show(h: impl Into<HWND>, on: bool) {
     }
 }
 
+/// `change` made with the window's drawing stopped, then the window and every control on it
+/// drawn once: many controls shown or hidden together (a tab's page) without each one flickering
+/// as it goes - WinForms' SuspendLayout / ResumeLayout. A window not shown yet is changed as it is
+/// (turning its drawing back on would show it).
+pub fn without_flicker(hwnd: HWND, change: impl FnOnce()) {
+    if !unsafe { wm::IsWindowVisible(hwnd) }.as_bool() {
+        change();
+        return;
+    }
+    unsafe {
+        wm::SendMessageW(hwnd, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
+    }
+    change();
+    unsafe {
+        wm::SendMessageW(hwnd, wm::WM_SETREDRAW, Some(WPARAM(1)), None);
+        let _ = Gdi::RedrawWindow(Some(hwnd), None, None, Gdi::RDW_ERASE | Gdi::RDW_FRAME | Gdi::RDW_INVALIDATE | Gdi::RDW_ALLCHILDREN | Gdi::RDW_UPDATENOW);
+    }
+}
+
 pub fn message(owner: Option<HWND>, text: &str, caption: &str, flags: wm::MESSAGEBOX_STYLE) -> wm::MESSAGEBOX_RESULT {
     let t = wide(text);
     let c = wide(caption);

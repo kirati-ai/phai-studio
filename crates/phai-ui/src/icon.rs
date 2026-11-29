@@ -139,6 +139,7 @@ pub mod glyph {
         ("LAY_LESS_DOWN", LAY_LESS_DOWN), ("LAY_NONE_DOWN", LAY_NONE_DOWN), ("LAY_CENTER_ACROSS", LAY_CENTER_ACROSS),
         ("LAY_CENTER_DOWN", LAY_CENTER_DOWN), ("LAY_FRONT", LAY_FRONT), ("LAY_BACK", LAY_BACK), ("LAY_TAB_ORDER", LAY_TAB_ORDER),
         ("STEP_INTO", STEP_INTO), ("STEP_OVER", STEP_OVER), ("STEP_OUT", STEP_OUT), ("PAUSE", PAUSE),
+        ("TREE", TREE), ("PICTURE", PICTURE), ("GLOBE", GLOBE), ("CHART", CHART), ("TIMER", TIMER), ("MENU_BAR", MENU_BAR), ("TOOLBAR", TOOLBAR), ("MENU_CONTEXT", MENU_CONTEXT), ("LINK", LINK), ("LISTBOX", LISTBOX), ("CHECKLIST", CHECKLIST), ("PANEL", PANEL), ("MASKED", MASKED), ("MONTH", MONTH), ("OPEN_FILE", OPEN_FILE), ("SAVE_FILE", SAVE_FILE), ("FOLDER_PICK", FOLDER_PICK), ("PALETTE", PALETTE), ("FONT_PICK", FONT_PICK), ("ERROR_MARK", ERROR_MARK), ("TRAY", TRAY), ("SPLIT", SPLIT), ("PRINT", PRINT), ("BINDING", BINDING), ("USER_CONTROL", USER_CONTROL),
     ];
 
     pub fn by_name(name: &str) -> Option<u16> {
@@ -469,6 +470,18 @@ pub fn set_app_icon(hwnd: windows::Win32::Foundation::HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every glyph phai-ui has is one a form may name (`glyph = "LINK"`): NAMES left 25 of them
+    /// out until Phai Database Studio asked for LINK.
+    #[test]
+    fn every_glyph_has_its_name() {
+        let src = include_str!("icon.rs");
+        let module = &src[src.find("pub mod glyph").unwrap()..];
+        for line in module.lines().map(str::trim).filter(|l| l.starts_with("pub const ") && l.contains(": u16")) {
+            let name = &line["pub const ".len()..line.find(':').unwrap()];
+            assert!(glyph::by_name(name).is_some(), "{name} is not in glyph::NAMES");
+        }
+    }
 
     /// Every named glyph is one the icon font has: a missing one would draw an empty square.
     #[test]

@@ -64,6 +64,8 @@ pub struct Connection {
     pub host: String,
     pub port: u16,
     pub user: String,
+    /// The user's password - or, for a SQLite file, its key when it is encrypted (an engine that
+    /// can open one must be set: [`sqlite::set_file_engine`]).
     pub password: String,
     /// The database to start in; empty for none (PostgreSQL then uses `postgres`).
     pub database: String,
@@ -179,7 +181,7 @@ impl Connection {
         match self.kind {
             Kind::MySql => self.mysql(database)?.query(sql, max),
             Kind::Postgres => self.postgres(database)?.query(sql, max),
-            Kind::Sqlite => sqlite::query(&self.host, sql, max),
+            Kind::Sqlite => sqlite::query(&self.host, &self.password, sql, max),
         }
     }
 
@@ -187,7 +189,7 @@ impl Connection {
         match self.kind {
             Kind::MySql => self.mysql(database)?.execute(sql, params, max),
             Kind::Postgres => self.postgres(database)?.execute(sql, params, max),
-            Kind::Sqlite => sqlite::execute(&self.host, sql, params, max),
+            Kind::Sqlite => sqlite::execute(&self.host, &self.password, sql, params, max),
         }
     }
 
@@ -201,7 +203,7 @@ impl Connection {
         match self.kind {
             Kind::MySql => Ok(self.mysql(None)?.server_version.clone()),
             Kind::Postgres => Ok(self.postgres(None)?.server_version.clone()),
-            Kind::Sqlite => sqlite::version(&self.host),
+            Kind::Sqlite => sqlite::version(&self.host, &self.password),
         }
     }
 
@@ -375,7 +377,7 @@ impl Connection {
         let open = match self.kind {
             Kind::MySql => Open::MySql(self.mysql(Some(database))?),
             Kind::Postgres => Open::Postgres(self.postgres(Some(database))?),
-            Kind::Sqlite => Open::Sqlite(sqlite::open(&self.host)?),
+            Kind::Sqlite => Open::Sqlite(sqlite::open(&self.host, &self.password)?),
         };
         let mut tx = Transaction { conn: self, database: database.to_string(), open };
         // SQLite's IMMEDIATE: the file's write lock taken now, not halfway through.
@@ -849,7 +851,7 @@ pub const SAVE_CONFLICT: &str = "Someone else changed or deleted these rows sinc
 enum Open {
     MySql(wire::Conn),
     Postgres(pg::Conn),
-    Sqlite(rusqlite::Connection),
+    Sqlite(Box<dyn sqlite::FileSession>),
 }
 
 /// A transaction under way ([`Connection::transaction`]): the same changes as a connection's,
@@ -867,7 +869,7 @@ impl Transaction<'_> {
         let (r, _) = match &mut self.open {
             Open::MySql(c) => c.execute(sql, &refs, MAX_ROWS)?,
             Open::Postgres(c) => c.execute(sql, &refs, MAX_ROWS)?,
-            Open::Sqlite(c) => sqlite::execute_on(c, sql, &refs, MAX_ROWS)?,
+            Open::Sqlite(c) => c.execute(sql, &refs, MAX_ROWS)?,
         };
         Ok(r.affected)
     }
@@ -877,7 +879,7 @@ impl Transaction<'_> {
         let results = match &mut self.open {
             Open::MySql(c) => c.query(sql, usize::MAX)?,
             Open::Postgres(c) => c.query(sql, usize::MAX)?,
-            Open::Sqlite(c) => sqlite::query_on(c, sql, usize::MAX)?,
+            Open::Sqlite(c) => c.query(sql, usize::MAX)?,
         };
         Ok(to_grid(results).rows)
     }
@@ -886,7 +888,7 @@ impl Transaction<'_> {
         match &mut self.open {
             Open::MySql(c) => c.query(sql, 0).map(|_| ()),
             Open::Postgres(c) => c.query(sql, 0).map(|_| ()),
-            Open::Sqlite(c) => c.execute_batch(sql).map_err(|e| e.to_string()),
+            Open::Sqlite(c) => c.query(sql, 0).map(|_| ()),
         }
     }
 

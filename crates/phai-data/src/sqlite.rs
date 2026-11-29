@@ -1,22 +1,69 @@
-//! SQLite: a database in a file, through the SQLite library itself (rusqlite, the library built
-//! in). Statements run one after another; each result kept as text, as the grid shows it.
+//! SQLite: a database in a file. By default through the SQLite library itself (rusqlite, the
+//! library built in); a program may hand files to an engine of its own instead
+//! ([`set_file_engine`]) - Phai Database Studio hands them to phai-sql, which also opens files
+//! encrypted as SQLCipher 4 does. Statements run one after another; each result kept as text, as
+//! the grid shows it.
+
+use std::sync::{Arc, RwLock};
 
 use rusqlite::types::ValueRef;
 
 use crate::wire::Result1;
 
+/// What opens a database file (`Kind::Sqlite`).
+pub trait FileEngine: Send + Sync {
+    /// Which engine and version, the file opened (and made, when it is new) to be sure:
+    /// `SQLite 3.46.0`.
+    fn version(&self, path: &str, password: &str) -> Result<String, String>;
+    /// The file opened (made when it is new); `password` its key when it is not empty.
+    fn open(&self, path: &str, password: &str) -> Result<Box<dyn FileSession>, String>;
+}
+
+/// A file held open - for one call, or for a transaction's statements.
+pub trait FileSession {
+    /// Every statement of `sql`, in order, and each one's result; `true` when more than `max`
+    /// rows came and the rest were left.
+    fn query(&mut self, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String>;
+    /// One statement with `?` marks and `params` in their places.
+    fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String>;
+}
+
+static ENGINE: RwLock<Option<Arc<dyn FileEngine>>> = RwLock::new(None);
+
+/// Files opened by `engine` from now on, in place of the SQLite library built in.
+pub fn set_file_engine(engine: impl FileEngine + 'static) {
+    *ENGINE.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(engine));
+}
+
+fn engine() -> Arc<dyn FileEngine> {
+    ENGINE.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Arc::new(BuiltIn))
+}
+
+/// The SQLite library built in.
+struct BuiltIn;
+
+struct BuiltInSession(rusqlite::Connection);
+
 fn err(e: rusqlite::Error) -> String {
     e.to_string()
 }
 
-pub(crate) fn open(path: &str) -> Result<rusqlite::Connection, String> {
+fn open_builtin(path: &str, password: &str) -> Result<rusqlite::Connection, String> {
+    if !password.is_empty() {
+        return Err("the SQLite library built in can't open an encrypted file".into());
+    }
     rusqlite::Connection::open(path).map_err(err)
 }
 
-/// The SQLite library's version, the file opened (and made, when it is new) to be sure.
-pub fn version(path: &str) -> Result<String, String> {
-    let c = open(path)?;
-    c.query_row("SELECT sqlite_version()", [], |r| r.get::<_, String>(0)).map_err(err)
+impl FileEngine for BuiltIn {
+    fn version(&self, path: &str, password: &str) -> Result<String, String> {
+        let c = open_builtin(path, password)?;
+        c.query_row("SELECT sqlite_version()", [], |r| r.get::<_, String>(0)).map_err(err)
+    }
+
+    fn open(&self, path: &str, password: &str) -> Result<Box<dyn FileSession>, String> {
+        Ok(Box::new(BuiltInSession(open_builtin(path, password)?)))
+    }
 }
 
 fn text(v: ValueRef) -> Option<String> {
@@ -50,28 +97,38 @@ fn run(stmt: &mut rusqlite::Statement, params: &[Option<&str>], max: usize) -> R
     Ok((Result1 { columns, rows, affected: 0 }, cut))
 }
 
-/// Every statement of `sql`, in order, and each one's result.
-pub fn query(path: &str, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
-    query_on(&open(path)?, sql, max)
+impl FileSession for BuiltInSession {
+    fn query(&mut self, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
+        let mut out = Vec::new();
+        let mut batch = rusqlite::Batch::new(&self.0, sql);
+        while let Some(mut stmt) = batch.next().map_err(err)? {
+            out.push(run(&mut stmt, &[], max)?);
+        }
+        Ok(out)
+    }
+
+    fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+        let mut stmt = self.0.prepare(sql).map_err(err)?;
+        run(&mut stmt, params, max)
+    }
 }
 
-/// [`query`] on a database already open - a transaction's.
-pub(crate) fn query_on(c: &rusqlite::Connection, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
-    let mut out = Vec::new();
-    let mut batch = rusqlite::Batch::new(c, sql);
-    while let Some(mut stmt) = batch.next().map_err(err)? {
-        out.push(run(&mut stmt, &[], max)?);
-    }
-    Ok(out)
+/// The file opened by the engine in use.
+pub(crate) fn open(path: &str, password: &str) -> Result<Box<dyn FileSession>, String> {
+    engine().open(path, password)
+}
+
+/// The engine's version, the file opened (and made, when it is new) to be sure.
+pub fn version(path: &str, password: &str) -> Result<String, String> {
+    engine().version(path, password)
+}
+
+/// Every statement of `sql`, in order, and each one's result.
+pub fn query(path: &str, password: &str, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
+    open(path, password)?.query(sql, max)
 }
 
 /// One statement with `?` marks and `params` in their places.
-pub fn execute(path: &str, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
-    execute_on(&open(path)?, sql, params, max)
-}
-
-/// [`execute`] on a database already open - a transaction's.
-pub(crate) fn execute_on(c: &rusqlite::Connection, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
-    let mut stmt = c.prepare(sql).map_err(err)?;
-    run(&mut stmt, params, max)
+pub fn execute(path: &str, password: &str, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+    open(path, password)?.execute(sql, params, max)
 }

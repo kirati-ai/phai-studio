@@ -1835,6 +1835,23 @@ fn shown_tagged_rows(h: HWND) -> Vec<(usize, Vec<String>)> {
     grid_rows(h).into_iter().enumerate().map(|(i, r)| (tag(h, i), r)).collect()
 }
 
+/// Rows `a` and `b` change places: their cells, and the tags that say which row each was.
+pub fn swap_rows(h: impl Into<HWND>, a: usize, b: usize) {
+    let h: HWND = h.into();
+    let n = unsafe { wm::SendMessageW(h, cc::LVM_GETITEMCOUNT, None, None).0 } as usize;
+    if a == b || a >= n || b >= n {
+        return;
+    }
+    for c in 0..columns(h) {
+        let (x, y) = (cell(h, a, c), cell(h, b, c));
+        set_cell(h, a, c, &y);
+        set_cell(h, b, c, &x);
+    }
+    let (ta, tb) = (tag(h, a), tag(h, b));
+    set_tag(h, a, tb);
+    set_tag(h, b, ta);
+}
+
 /// One cell's text.
 pub fn cell(h: impl Into<HWND>, row: usize, col: usize) -> String {
     let h: HWND = h.into();

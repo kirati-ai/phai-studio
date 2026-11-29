@@ -1161,6 +1161,28 @@ impl Grid {
         let it = cc::LVITEMW { stateMask: cc::LVIS_SELECTED, state: cc::LIST_VIEW_ITEM_STATE_FLAGS(0), ..Default::default() };
         send(self.0, cc::LVM_SETITEMSTATE, usize::MAX, &it as *const _ as isize);
     }
+    /// Takes out row `at` (as shown, from 0).
+    /// ไทย: ลบแถวที่ at (นับจาก 0)
+    /// Example: `if let Some(r) = ui.grid1.selected_row() { ui.grid1.rows_remove_at(r); }`
+    pub fn rows_remove_at(self, at: usize) {
+        send(self.0, cc::LVM_DELETEITEM, at, 0);
+    }
+    /// Rows `a` and `b` change places, cells and all - Move up, Move down.
+    /// ไทย: สลับที่แถว a กับแถว b ทั้งแถว - ใช้ทำปุ่มเลื่อนขึ้น/ลง
+    /// Example: `ui.grid1.rows_swap(r, r - 1); ui.grid1.select_row(r - 1);`
+    pub fn rows_swap(self, a: usize, b: usize) {
+        crate::grid::swap_rows(self.0, a, b)
+    }
+    /// Chooses row `at` alone, the caret on it and scrolled into sight.
+    /// ไทย: เลือกแถว at แถวเดียว และเลื่อนให้เห็น
+    /// Example: `ui.grid1.select_row(0);`
+    pub fn select_row(self, at: usize) {
+        self.clear_selection();
+        let on = cc::LIST_VIEW_ITEM_STATE_FLAGS(cc::LVIS_SELECTED.0 | cc::LVIS_FOCUSED.0);
+        let it = cc::LVITEMW { stateMask: on, state: on, ..Default::default() };
+        send(self.0, cc::LVM_SETITEMSTATE, at, &it as *const _ as isize);
+        send(self.0, cc::LVM_ENSUREVISIBLE, at, 0);
+    }
     /// `true`: its cells can be read, not changed.
     /// ไทย: true อ่านได้ แก้ช่องในตารางไม่ได้
     /// Example: `ui.grid1.set_read_only(true);`

@@ -1222,7 +1222,7 @@ impl FormFile {
                 }
                 if let Some(g) = &it.glyph {
                     if phai_ui::icon::glyph::by_name(g).is_none() {
-                        out.push((format!("glyph {g:?} is not one phai-ui knows"), Some(g.clone())));
+                        out.push((format!("glyph {g:?} is not one phai-ui knows (its names: phai_ui::icon::glyph::NAMES)"), Some(g.clone())));
                     }
                 }
                 match (&it.id, &it.label) {
@@ -1240,7 +1240,7 @@ impl FormFile {
         }
         for t in self.toolbar.iter().filter(|t| !t.separator) {
             if phai_ui::icon::glyph::by_name(&t.glyph).is_none() {
-                out.push((format!("glyph {:?} is not one phai-ui knows", t.glyph), Some(t.glyph.clone())));
+                out.push((format!("glyph {:?} is not one phai-ui knows (its names: phai_ui::icon::glyph::NAMES)", t.glyph), Some(t.glyph.clone())));
             }
             if !is_snake(&t.id) {
                 out.push((format!("toolbar id {:?}: snake_case", t.id), Some(t.id.clone())));

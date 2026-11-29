@@ -489,6 +489,10 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w, "            // Its first WM_SIZE came before it had its controls: laid out now.");
         let _ = writeln!(w, "            host.ui.layout.apply(hwnd);");
         let _ = writeln!(w, "            host.events.loaded(&host.ui);");
+        if let Some(tabs) = f.control.iter().find(|c| c.kind == Kind::Tabs) {
+            // A tab chosen in Loaded (select_tab) came before the window had its state: its page shown now.
+            let _ = writeln!(w, "            host.ui.show_page(host.ui.{}.selected_index());", tabs.id);
+        }
         let _ = writeln!(w, "            win::set_state(hwnd, host);");
         if f.form.events.contains_key("shown") {
             let _ = writeln!(w, "            let _ = wm::PostMessageW(Some(hwnd), phai_ui::events::WM_SHOWN, WPARAM(0), LPARAM(0));");
@@ -574,6 +578,10 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     }
     let _ = writeln!(w, "            let mut host = Box::new(Host {{ ui, events, main }});");
     let _ = writeln!(w, "            host.events.loaded(&host.ui);");
+    if let Some(tabs) = f.control.iter().find(|c| c.kind == Kind::Tabs) {
+        // A tab chosen in Loaded (select_tab) came before the window had its state: its page shown now.
+        let _ = writeln!(w, "            host.ui.show_page(host.ui.{}.selected_index());", tabs.id);
+    }
     let _ = writeln!(w, "            win::set_state(hwnd, host);");
     let _ = writeln!(w, "            win::theme_frame(hwnd);");
     if let Some(icon) = fm.word("icon") {
@@ -1223,10 +1231,13 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     if !tabs.is_empty() {
         let _ = writeln!(w);
         let _ = writeln!(w, "    /// Shows the controls of the chosen tab's page and hides the others.");
+        let _ = writeln!(w, "    /// Drawn once when all have changed, so the page does not flicker.");
         let _ = writeln!(w, "    fn show_page(&self, page: usize) {{");
+        let _ = writeln!(w, "        win::without_flicker(self.hwnd, || {{");
         for c in f.control.iter().filter(|c| c.page.is_some()) {
-            let _ = writeln!(w, "        win::show(self.{}, page == {});", c.id, c.page.unwrap_or(0));
+            let _ = writeln!(w, "            win::show(self.{}, page == {});", c.id, c.page.unwrap_or(0));
         }
+        let _ = writeln!(w, "        }});");
         let _ = writeln!(w, "    }}");
     }
     let _ = writeln!(w, "}}");
@@ -1920,6 +1931,40 @@ mod tests {
         let tray = FormFile::parse(TRAY_FORM).unwrap();
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/sample/src/tray_window_ui.rs");
         std::fs::write(path, generate(&tray, &tray_options())).unwrap();
+    }
+
+    /// A tab chosen in Loaded shows its page (and a tab's page changes without flicker): the tab's
+    /// WM_COMMAND came before the window had its state, so the page is shown after Loaded.
+    /// Found by Phai Database Studio's Table Designer.
+    #[test]
+    fn a_tab_chosen_in_loaded_shows_its_page() {
+        let f = FormFile::parse("format = 1
+[form]
+name = \"Pages\"
+title = \"Pages\"
+size = [300, 200]
+
+[[control]]
+kind = \"tabs\"
+id = \"pages\"
+bounds = [0, 0, 300, 30]
+tabs = [\"A\", \"B\"]
+
+[[control]]
+kind = \"label\"
+id = \"b\"
+text = \"B\"
+bounds = [0, 40, 100, 23]
+page = 1
+").unwrap();
+        let code = generate(&f, &Options::default());
+        let make = &code[code.find("    fn make<E").unwrap()..code.find("    fn build(").unwrap()];
+        let loaded = make.find("host.events.loaded(&host.ui);").unwrap();
+        let shown = make.find("host.ui.show_page(host.ui.pages.selected_index());").expect(make);
+        assert!(shown > loaded && shown < make.find("win::set_state(hwnd, host);").unwrap(), "{make}");
+        assert!(code.contains("        win::without_flicker(self.hwnd, || {
+            win::show(self.b, page == 1);
+        });"), "{code}");
     }
 
     /// StartHidden: the window is made and its Loaded raised, but nothing shows it until
