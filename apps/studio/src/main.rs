@@ -65,6 +65,7 @@ mod acp;
 mod copilot;
 mod extend;
 mod diskuse;
+mod gen;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -9975,13 +9976,31 @@ impl Studio {
 /// Where the theme is for the generated code: beside the form for `include_str!`, and from the
 /// crate's `Cargo.toml` for a debug build to watch.
 pub fn theme_options(form: &Path, theme_file: Option<&str>) -> codegen::Options {
+    let form = &lexical(form);
     let dir = form.with_file_name("");
     let root = dir.ancestors().find(|d| d.join("Cargo.toml").exists()).map(Path::to_path_buf);
     let rel = |p: PathBuf| root.as_ref().and_then(|r| p.strip_prefix(r).ok().map(|p| p.to_string_lossy().replace('\\', "/")));
     // The Live Inspector saves into the form itself.
     let form_file = rel(form.to_path_buf());
     let Some(th) = theme_file else { return codegen::Options { form_file, ..Default::default() } };
-    codegen::Options { theme_include: Some(th.replace('\\', "/")), theme_watch: rel(dir.join(th)), form_file }
+    codegen::Options { theme_include: Some(th.replace('\\', "/")), theme_watch: rel(lexical(&dir.join(th))), form_file }
+}
+
+/// `p` with its `.` and `..` taken away by the words alone (`src/../theme.css` is `theme.css`):
+/// the theme file a debug build watches, named as a new project names it.
+fn lexical(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Where Phai Studio keeps what it remembers for this person: `%APPDATA%\Phai Studio`.
@@ -11082,6 +11101,10 @@ fn main() {
     // `--fake-copilot --stdio|--acp`: standing in for GitHub Copilot's server, for tests.
     if args.get(1).map(String::as_str) == Some("--fake-copilot") {
         copilot::fake::serve(args.get(2).map(String::as_str) == Some("--acp"));
+    }
+    // `--gen [--check] <form.phf | folder>...`: the forms' code written without a window (gen.rs).
+    if let Some(i) = args.iter().position(|a| a == "--gen") {
+        gen::main(&args[i + 1..]);
     }
     words::add(text::THAI);
     phai_form::live::set_translate(false);

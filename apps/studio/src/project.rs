@@ -168,9 +168,12 @@ pub fn rename_forms(forms: &[PathBuf]) -> (Vec<(PathBuf, PathBuf)>, Option<Strin
     (done, None)
 }
 
+/// The package's name for a project in `folder`: its letters and digits, lower case, and its `-`
+/// kept (Cargo takes them, and the program is then `my-app.exe`, as the folder is named); anything
+/// else `_`.
 pub fn package_name(folder: &str) -> String {
-    let mut s: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
-    s = s.trim_matches('_').to_string();
+    let mut s: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c.to_ascii_lowercase() } else { '_' }).collect();
+    s = s.trim_matches(|c| c == '_' || c == '-').to_string();
     if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) {
         s = format!("app_{s}");
     }
@@ -617,6 +620,8 @@ orientation = \"portrait\""), "{toml}");
     fn folder_names_become_package_names() {
         assert_eq!(package_name("My App"), "my_app");
         assert_eq!(package_name("2026 report"), "app_2026_report");
+        assert_eq!(package_name("phai-dbstudio"), "phai-dbstudio");
+        assert_eq!(package_name("-x_"), "x");
         assert_eq!(package_name("ร้านค้า"), "app_");
     }
 

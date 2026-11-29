@@ -1,0 +1,223 @@
+//! `phai-studio --gen [--check] <form.phf | folder>...`: the code Phai Studio keeps from each form,
+//! written as saving the form in the designer writes it - `<name>_ui.rs` beside the form, and
+//! `<name>.rs` for its events' methods when there is none yet, with its `mod` lines in the crate's
+//! main.rs - but without a window. A folder means every form under it (`target` and hidden folders
+//! left out); no path means the current folder. The form file itself is not rewritten.
+//!
+//! `--check` writes nothing: it names each `_ui.rs` that is not what its form makes - code edited
+//! by hand, or a form changed without its code - and ends with 1 when there is one, for a build
+//! script or CI to refuse it. Line endings do not count (git may have changed them).
+
+use std::path::{Path, PathBuf};
+
+use phai_form::{codegen, snake, FormFile};
+
+/// What a run did.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// Forms read.
+    pub forms: usize,
+    /// Files written (or, with `check`, that would be).
+    pub written: Vec<PathBuf>,
+    /// `_ui.rs` files that are not what their form makes (with `check` only).
+    pub stale: Vec<PathBuf>,
+    /// Forms that could not be read, or have a mistake, and why.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// The form files at `p`: `p` itself when it is a file; every `.phf` (and old `.phaiform`) under
+/// it when it is a folder, in name order.
+pub fn forms_in(p: &Path) -> Vec<PathBuf> {
+    if p.is_file() {
+        return vec![p.to_path_buf()];
+    }
+    let mut out = Vec::new();
+    let mut dirs = vec![p.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            let path = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                if name != "target" && !name.starts_with('.') {
+                    dirs.push(path);
+                }
+            } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case(phai_form::FORM_EXT) || x.eq_ignore_ascii_case("phaiform")) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn same_text(a: &str, b: &str) -> bool {
+    a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
+}
+
+/// Each form in `forms` read, checked and its code written (or, with `check`, compared).
+pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
+    let mut out = Outcome::default();
+    for form in forms {
+        out.forms += 1;
+        let f = match std::fs::read_to_string(form).map_err(|e| e.to_string()).and_then(|s| FormFile::parse(&s).map_err(|e| e.to_string())) {
+            Ok(f) => f,
+            Err(e) => {
+                out.failed.push((form.clone(), e));
+                continue;
+            }
+        };
+        if let Some((message, _)) = f.check().into_iter().next() {
+            out.failed.push((form.clone(), message));
+            continue;
+        }
+        let file = snake(&f.form.name);
+        let ui_path = form.with_file_name(format!("{file}_ui.rs"));
+        let user_path = form.with_file_name(format!("{file}.rs"));
+        let code = codegen::generate(&f, &crate::theme_options(form, f.form.theme.as_deref()));
+        let current = std::fs::read_to_string(&ui_path).ok();
+        if !current.as_deref().is_some_and(|c| same_text(c, &code)) {
+            if check {
+                out.stale.push(ui_path.clone());
+            } else if let Err(e) = std::fs::write(&ui_path, &code) {
+                out.failed.push((ui_path.clone(), e.to_string()));
+                continue;
+            } else {
+                out.written.push(ui_path.clone());
+            }
+        }
+        if check {
+            continue;
+        }
+        if !user_path.exists() {
+            match std::fs::write(&user_path, codegen::user_stub(&f)) {
+                Ok(()) => out.written.push(user_path),
+                Err(e) => out.failed.push((user_path, e.to_string())),
+            }
+        }
+        // A form new to the crate is declared in its main.rs, as adding a form in Studio does.
+        // main.rs's own form (the one it shows first) is declared there already.
+        let main_rs = form.with_file_name("main.rs");
+        if let Ok(text) = std::fs::read_to_string(&main_rs) {
+            let declared = crate::declare_form(&text, &f.form.name);
+            if !same_text(&declared, &text) {
+                match std::fs::write(&main_rs, declared) {
+                    Ok(()) => out.written.push(main_rs),
+                    Err(e) => out.failed.push((main_rs, e.to_string())),
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `--gen`'s command line (what follows `--gen`): runs, says what it did, and ends the process -
+/// 0 when every form was fine (and, with `--check`, up to date), else 1.
+pub fn main(args: &[String]) -> ! {
+    attach_console();
+    let check = args.iter().any(|a| a == "--check");
+    let paths: Vec<PathBuf> = args.iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect();
+    let paths = if paths.is_empty() { vec![PathBuf::from(".")] } else { paths };
+    let forms: Vec<PathBuf> = paths.iter().flat_map(|p| forms_in(p)).collect();
+    let o = run(&forms, check);
+    for p in &o.written {
+        println!("wrote {}", p.display());
+    }
+    for p in &o.stale {
+        println!("not up to date: {}", p.display());
+    }
+    for (p, e) in &o.failed {
+        println!("error: {}: {e}", p.display());
+    }
+    println!("{} form(s), {} file(s) written, {} not up to date, {} error(s)", o.forms, o.written.len(), o.stale.len(), o.failed.len());
+    std::process::exit(if o.failed.is_empty() && o.stale.is_empty() && o.forms > 0 { 0 } else { 1 });
+}
+
+/// A release Phai Studio is a windowed program, with no console of its own: what `--gen` prints
+/// goes to the console it was started from.
+fn attach_console() {
+    #[cfg(not(debug_assertions))]
+    unsafe {
+        use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("phai-gen-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        d
+    }
+
+    #[test]
+    fn writes_the_code_then_finds_it_up_to_date() {
+        let d = scratch("ok");
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        std::fs::write(d.join("src").join("main.rs"), "mod main_window;\nmod main_window_ui;\n\nfn main() {}\n").unwrap();
+        let mut f = crate::project::first_form();
+        std::fs::write(d.join("src").join("main_window.phf"), f.to_toml()).unwrap();
+        f.form.name = "Second".into();
+        std::fs::write(d.join("src").join("second.phf"), f.to_toml()).unwrap();
+        let forms = forms_in(&d);
+        assert_eq!(forms.len(), 2);
+        let o = run(&forms, false);
+        assert!(o.failed.is_empty(), "{:?}", o.failed);
+        assert!(d.join("src").join("main_window_ui.rs").is_file());
+        assert!(d.join("src").join("second.rs").is_file());
+        let main_rs = std::fs::read_to_string(d.join("src").join("main.rs")).unwrap();
+        assert!(main_rs.contains("mod second;") && main_rs.contains("mod second_ui;"), "{main_rs}");
+        assert_eq!(main_rs.matches("mod main_window;").count(), 1);
+        // A second run, and a check: nothing to do.
+        assert!(run(&forms, false).written.is_empty());
+        let c = run(&forms, true);
+        assert!(c.stale.is_empty() && c.failed.is_empty());
+        // CRLF from git is not a change.
+        let ui = d.join("src").join("second_ui.rs");
+        let text = std::fs::read_to_string(&ui).unwrap();
+        std::fs::write(&ui, text.replace('\n', "\r\n")).unwrap();
+        assert!(run(&forms, true).stale.is_empty());
+        // An edit by hand is.
+        std::fs::write(&ui, format!("{text}// edited\n")).unwrap();
+        assert_eq!(run(&forms, true).stale, vec![ui]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// apps/sample's code is what saving its forms in Studio makes - the theme to watch named
+    /// `theme.css`, not `src/../theme.css`.
+    #[test]
+    fn the_sample_is_up_to_date() {
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("sample");
+        let o = run(&forms_in(&sample), true);
+        assert_eq!(o.forms, 2);
+        assert!(o.stale.is_empty() && o.failed.is_empty(), "{o:?}");
+    }
+
+    #[test]
+    fn a_form_with_a_mistake_is_named_and_nothing_written() {
+        let d = scratch("bad");
+        let form = d.join("src").join("broken.phf");
+        std::fs::write(&form, "format = 1\n[form\n").unwrap();
+        let o = run(&forms_in(&d), false);
+        assert_eq!(o.failed.len(), 1);
+        assert_eq!(o.failed[0].0, form);
+        assert!(o.written.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn target_and_hidden_folders_are_left_out() {
+        let d = scratch("skip");
+        for sub in ["target", ".git"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+            std::fs::write(d.join(sub).join("a.phf"), "").unwrap();
+        }
+        std::fs::write(d.join("src").join("b.phf"), "").unwrap();
+        assert_eq!(forms_in(&d), vec![d.join("src").join("b.phf")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
