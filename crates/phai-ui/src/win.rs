@@ -3511,7 +3511,26 @@ pub fn without_flicker(hwnd: HWND, change: impl FnOnce()) {
 pub fn message(owner: Option<HWND>, text: &str, caption: &str, flags: wm::MESSAGEBOX_STYLE) -> wm::MESSAGEBOX_RESULT {
     let t = wide(text);
     let c = wide(caption);
-    unsafe { wm::MessageBoxW(owner, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), flags) }
+    // Quiet (a test, a picture): the box shows but is never activated - it takes neither the
+    // foreground nor the keyboard from the person at the computer; a test answers it with a
+    // WM_COMMAND (IDYES, IDNO, IDOK) posted to it.
+    // The owner's thread is this one (a window's code shows its boxes).
+    let hook = owner.filter(|_| quiet()).and_then(|o| unsafe { wm::SetWindowsHookExW(wm::WH_CBT, Some(no_activate), None, wm::GetWindowThreadProcessId(o, None)) }.ok());
+    let r = unsafe { wm::MessageBoxW(owner, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), flags) };
+    if let Some(h) = hook {
+        unsafe {
+            let _ = wm::UnhookWindowsHookEx(h);
+        }
+    }
+    r
+}
+
+/// A CBT hook refusing every activation on its thread (a quiet message box's).
+unsafe extern "system" fn no_activate(code: i32, w: WPARAM, l: LPARAM) -> windows::Win32::Foundation::LRESULT {
+    if code == wm::HCBT_ACTIVATE as i32 {
+        return windows::Win32::Foundation::LRESULT(1);
+    }
+    unsafe { wm::CallNextHookEx(None, code, w, l) }
 }
 
 /// Stores `state` behind the window; [`state`] gets it back, [`take_state`] frees it.

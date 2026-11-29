@@ -34,6 +34,17 @@ fn filter_of(filter: &str) -> Vec<u16> {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn file_dialog(owner: HWND, save: bool, title: &str, filter: &str, dir: &str, ext: &str, name: &str, multi: bool) -> Vec<PathBuf> {
+    // A test driving the program quietly answers the dialogs itself: PHAI_FILE_ANSWERS holds the
+    // paths chosen, one a dialog, in order, '|' between them (an empty one is Cancel); the dialog
+    // never shows.
+    if crate::win::quiet() {
+        if let Some(all) = std::env::var_os("PHAI_FILE_ANSWERS") {
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let all = all.to_string_lossy().into_owned();
+            return all.split('|').nth(n).filter(|p| !p.is_empty()).map(|p| vec![PathBuf::from(p)]).unwrap_or_default();
+        }
+    }
     let filter = filter_of(if filter.is_empty() { "All files|*.*" } else { filter });
     let mut file = vec![0u16; 32 * 1024];
     for (i, u) in name.encode_utf16().take(1000).enumerate() {
