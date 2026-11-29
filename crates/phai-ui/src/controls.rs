@@ -443,6 +443,34 @@ extern "system" fn status_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
         if let Some(r) = common_messages(h, msg, w, l, &mut s.font) {
             return r;
         }
+        // A part's text asked for as Windows' own status bar answers it (SB_GETTEXTLENGTHW /
+        // SB_GETTEXTW, the part in wParam; WM_GETTEXT for the first): screen readers and tests
+        // read it, from any thread.
+        const SB_GETTEXTW: u32 = 0x040D;
+        const SB_GETTEXTLENGTHW: u32 = 0x040C;
+        let part_text = |part: usize| s.texts.get(part).cloned().unwrap_or_default();
+        match msg {
+            SB_GETTEXTLENGTHW => return LRESULT(part_text(w.0).encode_utf16().count() as isize),
+            SB_GETTEXTW => {
+                let text: Vec<u16> = part_text(w.0).encode_utf16().collect();
+                if l.0 != 0 {
+                    std::ptr::copy_nonoverlapping(text.as_ptr(), l.0 as *mut u16, text.len());
+                    *(l.0 as *mut u16).add(text.len()) = 0;
+                }
+                return LRESULT(text.len() as isize);
+            }
+            wm::WM_GETTEXTLENGTH => return LRESULT(part_text(0).encode_utf16().count() as isize),
+            wm::WM_GETTEXT => {
+                let text: Vec<u16> = part_text(0).encode_utf16().collect();
+                let room = w.0.saturating_sub(1).min(text.len());
+                if l.0 != 0 && w.0 > 0 {
+                    std::ptr::copy_nonoverlapping(text.as_ptr(), l.0 as *mut u16, room);
+                    *(l.0 as *mut u16).add(room) = 0;
+                }
+                return LRESULT(room as isize);
+            }
+            _ => {}
+        }
         match msg {
             wm::WM_ERASEBKGND => LRESULT(1),
             wm::WM_PAINT => {

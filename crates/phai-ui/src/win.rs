@@ -3352,11 +3352,66 @@ pub fn enable(h: impl Into<HWND>, on: bool) {
     }
 }
 
+/// A program being photographed (`PHAI_SHOT`) or driven by a test (`PHAI_QUIET`): its windows
+/// show without taking the foreground and it takes no keys or mouse from the person at the
+/// computer - a test must never catch what someone is typing into another window.
+pub fn quiet() -> bool {
+    std::env::var_os("PHAI_SHOT").is_some() || std::env::var_os("PHAI_QUIET").is_some()
+}
+
+/// The control on window `form` (or on a window inside it) whose form id is `id` - `save`,
+/// `table_name` - for a test that drives a real window as a person would: its text set, its
+/// button clicked, by messages and not by the mouse or keyboard.
+pub fn control_by_id(form: HWND, id: &str) -> Option<HWND> {
+    struct Find<'a>(&'a str, Option<HWND>);
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        let find = unsafe { &mut *(l.0 as *mut Find) };
+        if with_css(h, |c| c.id.as_deref() == Some(find.0)).unwrap_or(false) {
+            find.1 = Some(h);
+            return false.into();
+        }
+        true.into()
+    }
+    let mut find = Find(id, None);
+    unsafe {
+        let _ = wm::EnumChildWindows(Some(form), Some(each), LPARAM(&mut find as *mut Find as isize));
+    }
+    find.1
+}
+
+/// The command of the menu item labelled `label` on window `form`'s menu bar - `Save`, as the
+/// menu shows it without its `&` and its keys - for a test to send as a click on it would.
+pub fn menu_command(form: HWND, label: &str) -> Option<i32> {
+    fn find(menu: HMENU, label: &str) -> Option<i32> {
+        let n = unsafe { wm::GetMenuItemCount(Some(menu)) };
+        for i in 0..n.max(0) {
+            let mut buf = [0u16; 256];
+            let len = unsafe { wm::GetMenuStringW(menu, i as u32, Some(&mut buf), wm::MF_BYPOSITION) };
+            let text = String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+            let shown = text.split(char::from(9)).next().unwrap_or("").replace('&', "");
+            let sub = unsafe { wm::GetSubMenu(menu, i) };
+            if !sub.is_invalid() {
+                if let Some(id) = find(sub, label) {
+                    return Some(id);
+                }
+            } else if shown == label {
+                return Some(unsafe { wm::GetMenuItemID(menu, i) } as i32);
+            }
+        }
+        None
+    }
+    let menu = unsafe { wm::GetMenu(form) };
+    if menu.is_invalid() {
+        return None;
+    }
+    find(menu, label)
+}
+
 /// Shows a top-level window the first time. While a program is being photographed (`PHAI_SHOT`)
 /// it shows without taking the foreground: a test must never catch what a person is typing into
 /// another window.
 pub fn show_top(h: HWND) {
-    let quiet = std::env::var_os("PHAI_SHOT").is_some();
+    let quiet = quiet();
     unsafe {
         let _ = wm::ShowWindow(h, if quiet { wm::SW_SHOWNOACTIVATE } else { wm::SW_SHOW });
     }
@@ -3477,7 +3532,7 @@ pub fn run_loop(dialog: Option<HWND>) {
         }
     }
     unsafe {
-        let quiet = std::env::var_os("PHAI_SHOT").is_some();
+        let quiet = quiet();
         let mut msg = wm::MSG::default();
         while wm::GetMessageW(&mut msg, None, 0, 0).as_bool() {
             // Being photographed, a program takes no keys and no mouse: a person typing or moving the
@@ -3742,7 +3797,7 @@ pub fn center_on_screen(h: HWND) {
 /// Shows a window filling the screen - WindowState = Maximized. Restored, it is its designed size,
 /// where it was put. (Photographed for a test, it is shown as designed and not made active.)
 pub fn show_maximized(h: HWND) {
-    let quiet = std::env::var_os("PHAI_SHOT").is_some();
+    let quiet = quiet();
     unsafe {
         let _ = wm::ShowWindow(h, if quiet { wm::SW_SHOWNOACTIVATE } else { wm::SW_SHOWMAXIMIZED });
     }
@@ -3767,6 +3822,8 @@ pub fn modal_loop(dialog: HWND, owner: HWND) {
             wm::DispatchMessageW(&msg);
         }
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(owner, true);
-        let _ = wm::SetForegroundWindow(owner);
+        if !quiet() {
+            let _ = wm::SetForegroundWindow(owner);
+        }
     }
 }

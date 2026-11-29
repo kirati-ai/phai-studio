@@ -688,7 +688,7 @@ impl PrintDocument {
         PREVIEW.with(|p| *p.borrow_mut() = Some(Preview { pages, at: 0, paper, print: false, font, buttons }));
         place_buttons(hwnd);
         win::center_on(hwnd, self.owner);
-        let quiet = std::env::var_os("PHAI_SHOT").is_some() || std::env::var_os("PHAI_PREVIEW_SHOT").is_some();
+        let quiet = win::quiet() || std::env::var_os("PHAI_PREVIEW_SHOT").is_some();
         unsafe {
             let _ = wm::ShowWindow(hwnd, if quiet { wm::SW_SHOWNOACTIVATE } else { wm::SW_SHOW });
             if std::env::var_os("PHAI_PREVIEW_SHOT").is_some() {

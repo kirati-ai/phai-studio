@@ -234,7 +234,9 @@ fn modal(owner: Option<HWND>, hwnd: HWND, focus: HWND) -> Option<String> {
         let answer = win::state::<Ask>(hwnd).and_then(|s| s.answer.take());
         if let Some(o) = owner {
             win::enable(o, true);
-            let _ = wm::SetForegroundWindow(o);
+            if !win::quiet() {
+                let _ = wm::SetForegroundWindow(o);
+            }
         }
         let _ = wm::DestroyWindow(hwnd);
         answer
@@ -459,7 +461,9 @@ pub fn ask_fields(owner: Option<HWND>, title: &str, fields: &[Field]) -> Option<
         let answer = win::state::<Fields>(hwnd).and_then(|s| s.answer.take());
         if let Some(o) = owner {
             win::enable(o, true);
-            let _ = wm::SetForegroundWindow(o);
+            if !win::quiet() {
+                let _ = wm::SetForegroundWindow(o);
+            }
         }
         let _ = wm::DestroyWindow(hwnd);
         answer

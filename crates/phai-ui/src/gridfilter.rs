@@ -273,7 +273,7 @@ pub fn ask(grid: HWND, at: RECT, values: Vec<(String, String)>, chosen: Option<&
         let x = (at.right - w).max(work.left).min(work.right - w);
         let y = if at.bottom + h > work.bottom { (at.top - h).max(work.top) } else { at.bottom };
         // A photograph of it takes neither the keyboard nor the window in front.
-        let quiet = std::env::var_os("PHAI_SHOT").is_some();
+        let quiet = win::quiet();
         let _ = wm::SetWindowPos(hwnd, Some(wm::HWND_TOP), x, y, w, h, wm::SWP_SHOWWINDOW | if quiet { wm::SWP_NOACTIVATE } else { Default::default() });
         win::theme_frame(hwnd);
         win::theme_native(list);
