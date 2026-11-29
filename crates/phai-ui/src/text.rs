@@ -179,6 +179,14 @@ pub fn scan(dir: &std::path::Path, skip: &[&str]) -> Vec<String> {
                         '\\' => match chars.next() {
                             Some('n') => s.push('\n'),
                             Some('t') => s.push('\t'),
+                            Some('r') => s.push('\r'),
+                            // `\u{00B7}`: the character, as Rust reads the literal.
+                            Some('u') => {
+                                let hex: String = chars.by_ref().skip_while(|c| *c == '{').take_while(|c| *c != '}').collect();
+                                if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                                    s.push(ch);
+                                }
+                            }
                             Some(o) => s.push(o),
                             None => {}
                         },

@@ -434,6 +434,10 @@ pub struct Control {
     pub tabs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<usize>,
+    /// With more than one tab control on the form: the one (its id) whose page `page` is - the
+    /// first tab control when none is named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_of: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -700,6 +704,7 @@ impl Control {
             column_props: vec![],
             tabs: vec![],
             page: None,
+            page_of: None,
             parts: vec![],
             on_click: None,
             on_change: None,
@@ -1012,6 +1017,13 @@ impl FormFile {
 
     pub fn check(&self) -> Vec<(String, Option<String>)> {
         let mut out = Vec::new();
+        for c in &self.control {
+            if let Some(t) = &c.page_of {
+                if !self.control.iter().any(|x| x.kind == Kind::Tabs && &x.id == t) {
+                    out.push((format!("{}: page_of {t:?} is not a tab control on the form", c.id), Some(t.clone())));
+                }
+            }
+        }
         if self.format != FORMAT {
             out.push((format!("format {} - this Phai Studio reads format {FORMAT}", self.format), Some("format".into())));
         }

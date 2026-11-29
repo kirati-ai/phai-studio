@@ -87,7 +87,33 @@ pub fn combo_items(c: &Control) -> Vec<String> {
 
 /// The page of the tabs shown first: the first tabs control's SelectedIndex.
 pub fn first_page(f: &FormFile) -> usize {
-    f.control.iter().find(|c| c.kind == Kind::Tabs).and_then(|c| c.int("selected_index")).unwrap_or(0).max(0) as usize
+    f.control.iter().find(|c| c.kind == Kind::Tabs).map(selected_page).unwrap_or(0)
+}
+
+/// The page tab control `tabs` opens on.
+pub fn selected_page(tabs: &Control) -> usize {
+    tabs.int("selected_index").unwrap_or(0).max(0) as usize
+}
+
+/// The tab control whose page control `c` is on: the one its `page_of` names, else the form's
+/// first. `None` for a control on no page.
+pub fn tabs_of<'a>(f: &'a FormFile, c: &Control) -> Option<&'a Control> {
+    c.page?;
+    match &c.page_of {
+        Some(id) => f.control.iter().find(|x| x.kind == Kind::Tabs && &x.id == id),
+        None => f.control.iter().find(|x| x.kind == Kind::Tabs),
+    }
+}
+
+/// The generated method that shows tab control `tabs`'s page: `show_page` for the form's first,
+/// `show_page_<id>` for another.
+fn page_fn(f: &FormFile, tabs: &Control) -> String {
+    let first = f.control.iter().find(|x| x.kind == Kind::Tabs).is_some_and(|x| x.id == tabs.id);
+    if first {
+        "show_page".into()
+    } else {
+        format!("show_page_{}", tabs.id)
+    }
 }
 
 /// The controls Tab goes through, in its order, when any has a TabIndex; empty otherwise.
@@ -489,9 +515,11 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w, "            // Its first WM_SIZE came before it had its controls: laid out now.");
         let _ = writeln!(w, "            host.ui.layout.apply(hwnd);");
         let _ = writeln!(w, "            host.events.loaded(&host.ui);");
-        if let Some(tabs) = f.control.iter().find(|c| c.kind == Kind::Tabs) {
+        for tabs in f.control.iter().filter(|c| c.kind == Kind::Tabs) {
             // A tab chosen in Loaded (select_tab) came before the window had its state: its page shown now.
-            let _ = writeln!(w, "            host.ui.show_page(host.ui.{}.selected_index());", tabs.id);
+            // Only a tab control left shown: one hidden in Loaded (show_tabs_..(false)) keeps its pages hidden.
+            let _ = writeln!(w, "            let shown = win::visible_flag(host.ui.{}.hwnd());", tabs.id);
+            let _ = writeln!(w, "            host.ui.{}(if shown {{ host.ui.{}.selected_index() }} else {{ usize::MAX }});", page_fn(f, tabs), tabs.id);
         }
         let _ = writeln!(w, "            win::set_state(hwnd, host);");
         if f.form.events.contains_key("shown") {
@@ -578,9 +606,11 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     }
     let _ = writeln!(w, "            let mut host = Box::new(Host {{ ui, events, main }});");
     let _ = writeln!(w, "            host.events.loaded(&host.ui);");
-    if let Some(tabs) = f.control.iter().find(|c| c.kind == Kind::Tabs) {
+    for tabs in f.control.iter().filter(|c| c.kind == Kind::Tabs) {
         // A tab chosen in Loaded (select_tab) came before the window had its state: its page shown now.
-        let _ = writeln!(w, "            host.ui.show_page(host.ui.{}.selected_index());", tabs.id);
+        // Only a tab control left shown: one hidden in Loaded (show_tabs_..(false)) keeps its pages hidden.
+        let _ = writeln!(w, "            let shown = win::visible_flag(host.ui.{}.hwnd());", tabs.id);
+        let _ = writeln!(w, "            host.ui.{}(if shown {{ host.ui.{}.selected_index() }} else {{ usize::MAX }});", page_fn(f, tabs), tabs.id);
     }
     let _ = writeln!(w, "            win::set_state(hwnd, host);");
     let _ = writeln!(w, "            win::theme_frame(hwnd);");
@@ -678,7 +708,13 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     }
     if !f.toolbar.is_empty() {
         let _ = writeln!(w, "        let toolbar = win::toolbar(hwnd, ID_TOOLBAR, &Self::toolbar_items());");
-        let _ = writeln!(w, "        layout.add(toolbar, Item {{ bounds: Rect::new(0, 0, 0, win::TOOLBAR_HEIGHT), dock: Dock::Top, anchor: Anchor::default() }});");
+        // ToolbarText below: each button's words under its icon, the toolbar taller for them.
+        let below = f.form.word("toolbar_text") == Some("below");
+        if below {
+            let _ = writeln!(w, "        win::toolbar_text_below(toolbar);");
+        }
+        let height = if below { "win::TOOLBAR_HEIGHT_TEXT" } else { "win::TOOLBAR_HEIGHT" };
+        let _ = writeln!(w, "        layout.add(toolbar, Item {{ bounds: Rect::new(0, 0, 0, {height}), dock: Dock::Top, anchor: Anchor::default() }});");
         for t in f.toolbar.iter().filter(|t| !t.separator && t.disabled) {
             let _ = writeln!(w, "        phai_ui::form::set_item_enabled(hwnd, Some(toolbar), {}, false);", const_name(&t.id));
         }
@@ -782,13 +818,13 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
                 let _ = writeln!(w, "        phai_ui::grid::set_column({}, {i}, {});", c.id, p.rust());
             }
         }
-        if c.kind == Kind::Tabs && first_page(f) > 0 {
-            let _ = writeln!(w, "        controls::tabs_select({}, {});", c.id, first_page(f));
+        if c.kind == Kind::Tabs && selected_page(c) > 0 {
+            let _ = writeln!(w, "        controls::tabs_select({}, {});", c.id, selected_page(c));
         }
         if c.enabled == Some(false) {
             let _ = writeln!(w, "        win::enable({}, false);", c.id);
         }
-        if c.visible == Some(false) || c.page.is_some_and(|p| p != first_page(f)) {
+        if c.visible == Some(false) || c.page.is_some_and(|p| Some(p) != tabs_of(f, c).map(selected_page)) {
             let _ = writeln!(w, "        win::show({}, false);", c.id);
         }
         let [x, y, cw, ch] = c.rect();
@@ -1230,15 +1266,33 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     let tabs: Vec<&Control> = f.control.iter().filter(|c| c.kind == Kind::Tabs).collect();
     if !tabs.is_empty() {
         let _ = writeln!(w);
-        let _ = writeln!(w, "    /// Shows the controls of the chosen tab's page and hides the others.");
-        let _ = writeln!(w, "    /// Drawn once when all have changed, so the page does not flicker.");
-        let _ = writeln!(w, "    fn show_page(&self, page: usize) {{");
-        let _ = writeln!(w, "        win::without_flicker(self.hwnd, || {{");
-        for c in f.control.iter().filter(|c| c.page.is_some()) {
-            let _ = writeln!(w, "            win::show(self.{}, page == {});", c.id, c.page.unwrap_or(0));
+        for t in &tabs {
+            let on_it: Vec<&Control> = f.control.iter().filter(|c| tabs_of(f, c).is_some_and(|x| x.id == t.id)).collect();
+            let _ = writeln!(w, "    /// Shows the controls of {}'s chosen page and hides its others.", t.id);
+            let _ = writeln!(w, "    /// Drawn once when all have changed, so the page does not flicker.");
+            let _ = writeln!(w, "    fn {}(&self, page: usize) {{", page_fn(f, t));
+            let _ = writeln!(w, "        win::without_flicker(self.hwnd, || {{");
+            for c in &on_it {
+                let _ = writeln!(w, "            win::show(self.{}, page == {});", c.id, c.page.unwrap_or(0));
+            }
+            let _ = writeln!(w, "        }});");
+            let _ = writeln!(w, "    }}");
+            if tabs.len() > 1 {
+                // Two sets of tabs in one place: one shown, the other hidden with all its pages.
+                let _ = writeln!(w);
+                let _ = writeln!(w, "    /// {} and its chosen page shown - or it and every page of it hidden.", t.id);
+                let _ = writeln!(w, "    #[allow(dead_code)]");
+                let _ = writeln!(w, "    pub fn show_tabs_{}(&self, on: bool) {{", t.id);
+                let _ = writeln!(w, "        win::without_flicker(self.hwnd, || {{");
+                let _ = writeln!(w, "            win::show(self.{}, on);", t.id);
+                let _ = writeln!(w, "            let page = if on {{ self.{}.selected_index() }} else {{ usize::MAX }};", t.id);
+                for c in &on_it {
+                    let _ = writeln!(w, "            win::show(self.{}, page == {});", c.id, c.page.unwrap_or(0));
+                }
+                let _ = writeln!(w, "        }});");
+                let _ = writeln!(w, "    }}");
+            }
         }
-        let _ = writeln!(w, "        }});");
-        let _ = writeln!(w, "    }}");
     }
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
@@ -1364,7 +1418,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
             }
             Kind::Tabs => {
                 let after = call.map(|c| format!(" {c};")).unwrap_or_default();
-                let _ = writeln!(w, "                {id} => {{ ui.show_page(code as usize);{after} }}");
+                let _ = writeln!(w, "                {id} => {{ ui.{}(code as usize);{after} }}", page_fn(f, c));
             }
             _ => {}
         }
@@ -1475,6 +1529,13 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         for c in with_menu {
             let Some(menu) = menu_of(c) else { continue };
             let _ = writeln!(w, "            if from == host.ui.{}.hwnd().0 as isize {{", c.id);
+            if c.kind == Kind::Tree {
+                // A right-click chooses the node under it first, as Explorer and Visual Studio do
+                // (not from the keyboard, which gives -1, -1: the chosen node stays).
+                let _ = writeln!(w, "                if (x, y) != (-1, -1) && host.ui.{}.select_at(x, y).is_none() {{", c.id);
+                let _ = writeln!(w, "                    return LRESULT(0);");
+                let _ = writeln!(w, "                }}");
+            }
             popup(w, menu, "                ", &|h| format!("host.events.{h}(&host.ui);"));
             let _ = writeln!(w, "                return LRESULT(0);");
             let _ = writeln!(w, "            }}");
@@ -1960,11 +2021,34 @@ page = 1
         let code = generate(&f, &Options::default());
         let make = &code[code.find("    fn make<E").unwrap()..code.find("    fn build(").unwrap()];
         let loaded = make.find("host.events.loaded(&host.ui);").unwrap();
-        let shown = make.find("host.ui.show_page(host.ui.pages.selected_index());").expect(make);
+        let shown = make.find("host.ui.show_page(if shown { host.ui.pages.selected_index() } else { usize::MAX });").expect(make);
         assert!(shown > loaded && shown < make.find("win::set_state(hwnd, host);").unwrap(), "{make}");
         assert!(code.contains("        win::without_flicker(self.hwnd, || {
             win::show(self.b, page == 1);
         });"), "{code}");
+    }
+
+    /// Two tab controls, each with its own pages (`page_of`): a control on the second's page 0
+    /// is not hidden by the first's page 1, each has its own show_page, and either can be hidden
+    /// with all its pages. Found by Phai Database Studio (a table's tabs and a database's).
+    #[test]
+    fn two_tab_controls_keep_their_own_pages() {
+        let src = "format = 1\n[form]\nname = \"Two\"\ntitle = \"Two\"\nsize = [300, 200]\n\n\
+                   [[control]]\nkind = \"tabs\"\nid = \"table_tabs\"\nbounds = [0, 0, 300, 30]\ntabs = [\"A\", \"B\"]\n\n\
+                   [[control]]\nkind = \"tabs\"\nid = \"db_tabs\"\nbounds = [0, 0, 300, 30]\ntabs = [\"X\", \"Y\"]\n\n\
+                   [[control]]\nkind = \"label\"\nid = \"on_a\"\ntext = \"A\"\nbounds = [0, 40, 100, 23]\npage = 0\n\n\
+                   [[control]]\nkind = \"label\"\nid = \"on_y\"\ntext = \"Y\"\nbounds = [0, 40, 100, 23]\npage = 1\npage_of = \"db_tabs\"\n";
+        let f = FormFile::parse(src).unwrap();
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        let code = generate(&f, &Options::default());
+        assert!(code.contains("    fn show_page(&self, page: usize) {\n        win::without_flicker(self.hwnd, || {\n            win::show(self.on_a, page == 0);\n        });"), "{code}");
+        assert!(code.contains("    fn show_page_db_tabs(&self, page: usize) {\n        win::without_flicker(self.hwnd, || {\n            win::show(self.on_y, page == 1);\n        });"), "{code}");
+        assert!(code.contains("pub fn show_tabs_db_tabs(&self, on: bool)"), "{code}");
+        assert!(code.contains("ui.show_page_db_tabs(code as usize);"), "{code}");
+        assert_eq!(FormFile::parse(&f.to_toml()).unwrap(), f, "page_of survives saving");
+        let mut bad = f.clone();
+        bad.control[3].page_of = Some("nowhere".into());
+        assert!(bad.check().iter().any(|(m, _)| m.contains("page_of")), "{:?}", bad.check());
     }
 
     /// StartHidden: the window is made and its Loaded raised, but nothing shows it until

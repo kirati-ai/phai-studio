@@ -1431,8 +1431,9 @@ pub fn ctl_color(msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     // callers asking one control for different states would restart its transition forever.
     let s = if kind == Kind::Label { style_animated(h, kind, State { disabled, ..Default::default() }) } else { style_of(h, kind, State { disabled, ..Default::default() }) };
     // A read-only or disabled edit comes as STATIC; it is still an edit.
-    // A label stands on the window, unless it was given a background of its own.
-    let own_bg = with_css(h, |c| c.own.background).flatten();
+    // A label stands on the window, unless it was given a background of its own - in the form
+    // (back_color) or by the theme (`label.title { background: ... }`).
+    let own_bg = with_css(h, |c| c.own.background).flatten().or(if kind == Kind::Label { s.background } else { None });
     // A label on a window with a gradient or a picture behind it: the window shows through.
     if kind == Kind::Label && own_bg.is_none() && window_patterned(h) {
         unsafe {
@@ -1567,6 +1568,27 @@ pub fn list_images(h: HWND, images: &[(u16, Option<Color>)]) {
             if old != 0 {
                 let _ = cc::ImageList_Destroy(Some(cc::HIMAGELIST(old as _)));
             }
+        }
+    }
+}
+
+/// A tree's pictures, 16 pixels at 100%: each node shows one by its place (TVM_SETIMAGELIST).
+pub fn tree_images(h: HWND, images: &[(u16, Option<Color>)]) {
+    use windows::Win32::UI::Controls as cc;
+    let text = style_of(h, Kind::Tree, State::default()).icon_color.unwrap_or(window_text_for(h));
+    let size = px(h, 16);
+    unsafe {
+        let list = cc::ImageList_Create(size, size, cc::ILC_COLOR32 | cc::ILC_MASK, images.len() as i32, 0);
+        for (g, c) in images {
+            let g = if crate::icon::glyph_icon(*g, size, text).is_some() { *g } else { crate::icon::glyph::DOCUMENT };
+            if let Some(i) = crate::icon::glyph_icon(g, size, c.unwrap_or(text)) {
+                cc::ImageList_ReplaceIcon(list, -1, i);
+                let _ = wm::DestroyIcon(i);
+            }
+        }
+        let old = wm::SendMessageW(h, 0x1109 /* TVM_SETIMAGELIST */, Some(WPARAM(0)), Some(LPARAM(list.0 as isize))).0;
+        if old != 0 {
+            let _ = cc::ImageList_Destroy(Some(cc::HIMAGELIST(old as _)));
         }
     }
 }
@@ -3031,9 +3053,16 @@ fn set_toolbar_buttons(h: HWND, items: &[(i32, &str, u16)]) {
         }
         let b = px(h, button_dp) as isize;
         let pad = (px(h, button_dp) - icon) as isize;
-        wm::SendMessageW(h, TB_SETPADDING, None, Some(LPARAM((pad << 16) | (pad & 0xFFFF))));
-        wm::SendMessageW(h, TB_SETBUTTONWIDTH, None, Some(LPARAM((b << 16) | (b & 0xFFFF))));
-        wm::SendMessageW(h, 0x041F /* TB_SETBUTTONSIZE */, None, Some(LPARAM((b << 16) | (b & 0xFFFF))));
+        if TEXT_BELOW.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|t| t.contains(&(h.0 as isize))) {
+            // Words under the icons: each button as wide as its words, within reason.
+            let (min, max) = (px(h, 56) as isize, px(h, 120) as isize);
+            wm::SendMessageW(h, TB_SETPADDING, None, Some(LPARAM(((px(h, 6) as isize) << 16) | (px(h, 14) as isize & 0xFFFF))));
+            wm::SendMessageW(h, TB_SETBUTTONWIDTH, None, Some(LPARAM((max << 16) | (min & 0xFFFF))));
+        } else {
+            wm::SendMessageW(h, TB_SETPADDING, None, Some(LPARAM((pad << 16) | (pad & 0xFFFF))));
+            wm::SendMessageW(h, TB_SETBUTTONWIDTH, None, Some(LPARAM((b << 16) | (b & 0xFFFF))));
+            wm::SendMessageW(h, 0x041F /* TB_SETBUTTONSIZE */, None, Some(LPARAM((b << 16) | (b & 0xFFFF))));
+        }
         wm::SendMessageW(h, TB_AUTOSIZE, None, None);
     }
     // Buttons that show their words keep them across a rebuild.
@@ -3113,6 +3142,35 @@ pub fn toolbar_enable(h: HWND, command: i32, on: bool) {
 
 /// A toolbar's height in design pixels: its buttons and 3 px above and below.
 pub const TOOLBAR_HEIGHT: i32 = TOOL_BUTTON + 6;
+
+/// A toolbar's height, design pixels, with each button's words under its icon
+/// ([`toolbar_text_below`]).
+pub const TOOLBAR_HEIGHT_TEXT: i32 = 52;
+
+/// Each button's words shown under its icon, not only as its tooltip - for a toolbar whose icons
+/// alone don't say enough. The buttons widen to their words.
+pub fn toolbar_text_below(h: HWND) {
+    const TBSTYLE_LIST: u32 = 0x1000;
+    const TB_SETEXTENDEDSTYLE: u32 = 0x0454;
+    const TB_GETEXTENDEDSTYLE: u32 = 0x0455;
+    const TBSTYLE_EX_MIXEDBUTTONS: isize = 0x0008;
+    TEXT_BELOW.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(h.0 as isize);
+    unsafe {
+        let style = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32;
+        wm::SetWindowLongW(h, wm::GWL_STYLE, (style & !TBSTYLE_LIST) as i32);
+        let ex = wm::SendMessageW(h, TB_GETEXTENDEDSTYLE, None, None).0;
+        wm::SendMessageW(h, TB_SETEXTENDEDSTYLE, None, Some(LPARAM(ex & !TBSTYLE_EX_MIXEDBUTTONS)));
+    }
+    // The buttons made again, sized for their words (set_toolbar_buttons keeps it so).
+    let items = TOOLBARS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(h.0 as isize)).cloned());
+    if let Some(items) = items {
+        let refs: Vec<(i32, &str, u16)> = items.iter().map(|(c, l, g)| (*c, l.as_str(), *g)).collect();
+        set_toolbar(h, &refs);
+    }
+}
+
+/// Toolbars that show each button's words under its icon ([`toolbar_text_below`]).
+static TEXT_BELOW: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 
 /// The toolbar's height at its scale, for docking.
 pub fn toolbar_height(h: HWND) -> i32 {
@@ -3415,6 +3473,13 @@ pub fn show_top(h: HWND) {
     unsafe {
         let _ = wm::ShowWindow(h, if quiet { wm::SW_SHOWNOACTIVATE } else { wm::SW_SHOW });
     }
+}
+
+/// Whether control `h` is set to show (WS_VISIBLE), whether or not its window is on screen yet:
+/// a control the program hid before its window first shows says false.
+pub fn visible_flag(h: impl Into<HWND>) -> bool {
+    let h: HWND = h.into();
+    unsafe { wm::GetWindowLongW(h, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE.0 != 0 }
 }
 
 pub fn show(h: impl Into<HWND>, on: bool) {

@@ -312,7 +312,9 @@ pub fn build(parent: HWND, f: &FormFile, font: HFONT, page: usize) -> Live {
         if c.kind == Kind::Tabs && page > 0 {
             controls::tabs_select(h, page);
         }
-        if c.visible == Some(false) || c.page.is_some_and(|p| p != page) || c.kind.is_component() {
+        // A page of the form's first tab control follows `page`; another's shows its first page.
+        let on_page = |p: usize| if c.page_of.is_some() { p == 0 } else { p == page };
+        if c.visible == Some(false) || c.page.is_some_and(|p| !on_page(p)) || c.kind.is_component() {
             win::show(h, false);
         }
         layout.add(h, item(parent, c, h));

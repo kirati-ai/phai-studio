@@ -1295,6 +1295,53 @@ impl TreeView {
     pub fn collapse_all(self) {
         crate::props::expand_all(self.0, false)
     }
+    /// Its pictures: glyph names, each with a colour - `DOCUMENT #12855f, LIST #3c6e9e`; a node
+    /// shows one by its place ([`TreeView::nodes_add_with_icon`]).
+    /// ไทย: รูปของกิ่ง - ชื่อ glyph ตามด้วยสี เลือกรูปให้กิ่งตามลำดับ
+    /// Example: `ui.tree1.set_icons("FOLDER #c08a00, DOCUMENT");`
+    pub fn set_icons(self, icons: &str) {
+        crate::props::icons(self.0, icons);
+    }
+    /// A top node with picture `icon` (its place in the icons).
+    pub fn nodes_add_with_icon(self, text: &str, icon: usize) -> Node {
+        let n = self.nodes_add(text);
+        self.set_node_icon(n, icon);
+        n
+    }
+    /// A node under `parent` with picture `icon`.
+    pub fn nodes_add_under_with_icon(self, parent: Node, text: &str, icon: usize) -> Node {
+        let n = self.nodes_add_under(parent, text);
+        self.set_node_icon(n, icon);
+        n
+    }
+    /// The picture node `n` shows, chosen or not.
+    pub fn set_node_icon(self, n: Node, icon: usize) {
+        // TVITEMW: mask TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_HANDLE.
+        let item = windows::Win32::UI::Controls::TVITEMW { mask: windows::Win32::UI::Controls::TVITEM_MASK(0x2 | 0x20 | 0x10), hItem: windows::Win32::UI::Controls::HTREEITEM(n.0), iImage: icon as i32, iSelectedImage: icon as i32, ..Default::default() };
+        send(self.0, 0x113F /* TVM_SETITEMW */, 0, &item as *const _ as isize);
+    }
+    /// The node at screen point (`x`, `y`) chosen, as a right-click chooses it in Explorer and
+    /// Visual Studio before their menu shows; `None` (and nothing chosen) when there is none
+    /// there. Its window hears the choice as a click would make it.
+    pub fn select_at(self, x: i32, y: i32) -> Option<Node> {
+        let mut p = windows::Win32::Foundation::POINT { x, y };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.0, &mut p);
+        }
+        // TVHITTESTINFO: the point, then flags and the item.
+        #[repr(C)]
+        struct Hit {
+            pt: windows::Win32::Foundation::POINT,
+            flags: u32,
+            item: isize,
+        }
+        let mut hit = Hit { pt: p, flags: 0, item: 0 };
+        let item = send(self.0, 0x1111 /* TVM_HITTEST */, 0, &mut hit as *mut Hit as isize);
+        (item != 0).then(|| {
+            self.select(Node(item));
+            Node(item)
+        })
+    }
     /// The item chosen.
     pub fn selected_node(self) -> Option<Node> {
         let i = send(self.0, 0x110A /* TVM_GETNEXTITEM */, 9 /* TVGN_CARET */, 0);

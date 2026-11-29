@@ -301,7 +301,11 @@ pub fn view(h: HWND, v: &str) {
 /// names, each with a colour or none (`MONITOR #12855f, MONITOR #8a9a90`); a row's is chosen by
 /// its place (`ListView::items_add_with_icon`).
 pub fn icons(h: HWND, v: &str) {
-    win::list_images(h, &win::parse_images(v));
+    if win::kind_of(h) == Some(win::Kind::Tree) {
+        win::tree_images(h, &win::parse_images(v));
+    } else {
+        win::list_images(h, &win::parse_images(v));
+    }
 }
 
 /// The room each item takes in the icons views, `"w, h"` at 96 DPI - wide enough for a long name
