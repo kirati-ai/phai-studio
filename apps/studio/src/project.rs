@@ -316,7 +316,7 @@ fn res_of_ico(ico: &[u8]) -> Result<Vec<u8>, String> {
             res.extend_from_slice(&v.to_le_bytes());
         }
         for v in [0xFFFF, kind, 0xFFFF, name] {
-            res.extend_from_slice(&(v as u16).to_le_bytes());
+            res.extend_from_slice(&v.to_le_bytes());
         }
         res.extend_from_slice(&0u32.to_le_bytes()); // data version
         res.extend_from_slice(&flags.to_le_bytes());
@@ -324,9 +324,7 @@ fn res_of_ico(ico: &[u8]) -> Result<Vec<u8>, String> {
         res.extend_from_slice(&0u32.to_le_bytes()); // version
         res.extend_from_slice(&0u32.to_le_bytes()); // characteristics
         res.extend_from_slice(data);
-        while res.len() % 4 != 0 {
-            res.push(0);
-        }
+        res.resize(res.len().next_multiple_of(4), 0);
     }
     // A resource file starts with an empty one.
     res.extend_from_slice(&[0, 0, 0, 0, 32, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF, 0, 0]);
