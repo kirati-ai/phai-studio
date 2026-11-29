@@ -43,6 +43,9 @@ pub const FILE_OK: u16 = 17;
 pub const PAINT: u16 = 18;
 /// The mouse wheel turned over a control: [`MouseEventArgs::delta`].
 pub const MOUSE_WHEEL: u16 = 19;
+/// A grid's page chosen on its paging bar, when the program fills its pages
+/// (`crate::grid::set_paged_by_program`): read `page()` and `page_size()`, fill, `set_total()`.
+pub const PAGE_CHANGED: u16 = 20;
 
 /// The bit of `event` in a [`hook`]'s mask.
 pub const fn bit(event: u16) -> u32 {
@@ -234,6 +237,13 @@ fn hook_of(h: HWND) -> Option<Hook> {
     HOOKS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(h.0 as isize)).copied())
 }
 
+/// Event `event` of control `h` raised to its form, when the form hears it.
+pub fn fire(h: HWND, event: u16) {
+    if let Some(k) = hook_of(h).filter(|k| k.mask & bit(event) != 0) {
+        raise(HWND(k.form as *mut _), k.id, event, &());
+    }
+}
+
 /// The form and id a drop on control `h` goes to, when it hears its DragDrop event.
 pub fn drop_target(h: HWND) -> Option<(HWND, i32)> {
     hook_of(h).filter(|k| k.mask & bit(DRAG_DROP) != 0).map(|k| (HWND(k.form as *mut _), k.id))
@@ -270,6 +280,10 @@ pub fn hook(h: HWND, form: HWND, id: i32, mask: u32, preview: bool) {
             let s = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32;
             wm::SetWindowLongW(h, wm::GWL_STYLE, (s | wm::WS_TABSTOP.0) as i32);
         }
+    }
+    // A grid that tells its program a page was chosen leaves its pages to the program.
+    if mask & bit(PAGE_CHANGED) != 0 {
+        crate::grid::set_paged_by_program(h, true);
     }
     // Files can be dropped on a control that hears its DragDrop.
     if mask & bit(DRAG_DROP) != 0 {

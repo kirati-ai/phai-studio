@@ -162,6 +162,8 @@ pub const CONTROL: &[Spec] = &[
     spec("header_back_color", "HeaderBackColor", "Appearance", Ty::Color, "", &[Kind::Grid], How::Call, "The headings' background (and the footer's)."),
     spec("header_fore_color", "HeaderForeColor", "Appearance", Ty::Color, "", &[Kind::Grid], How::Call, "The headings' words (and the footer's)."),
     spec("row_height", "RowHeight", "Appearance", Ty::Int(0, 80), "0", &[Kind::Grid], How::Call, "The rows this tall, pixels; 0 - as the font makes them."),
+    spec("page_size", "PageSize", "Behavior", Ty::Int(0, 100_000), "0", &[Kind::Grid], How::Call, "Rows a page, with a paging bar under the rows (first, previous, rows a-b of n, next, last, rows a page); 0, every row. With PageChanged heard, the program fills each page itself."),
+    spec("page_buttons", "PageButtons", "Behavior", Ty::Int(0, 15), "7", &[Kind::Grid], How::Call, "Page number buttons on the paging bar: the first, the last and the pages around the one shown, ... between (1 ... 4 5 [6] 7 8 ... 40); 0, only the arrows."),
     spec("show_footer", "ShowFooter", "Appearance", Ty::Bool, "false", &[Kind::Grid], How::Call, "A row under the rows with each column's total (a column's Summary)."),
     spec("find_panel", "FindPanel", "Behavior", Ty::Choice(FIND), "ctrl_f", &[Kind::Grid], How::Call, "The find box: Ctrl+F opens it, always there, or none."),
     spec("find_filter", "FindFilter", "Behavior", Ty::Bool, "true", &[Kind::Grid], How::Call, "The find box leaves only the rows it finds; off - it marks them."),

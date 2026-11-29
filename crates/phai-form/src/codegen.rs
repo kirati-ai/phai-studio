@@ -321,6 +321,7 @@ fn event_const(code: u16) -> &'static str {
         e::FILE_OK => "FILE_OK",
         e::PAINT => "PAINT",
         e::MOUSE_WHEEL => "MOUSE_WHEEL",
+        e::PAGE_CHANGED => "PAGE_CHANGED",
         _ => "RESIZE",
     }
 }

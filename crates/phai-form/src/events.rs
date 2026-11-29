@@ -73,6 +73,7 @@ const CLICKABLE: &[Kind] = &[Kind::Label, Kind::Picture, Kind::Group, Kind::Edit
 pub const CONTROL: &[EventSpec] = &[
     ev("click", "Click", Args::None, CLICKABLE, Source::Hook(phai_ui_codes::CLICK), "Clicked with the left button."),
     ev("double_click", "DoubleClick", Args::None, &[], Source::Hook(phai_ui_codes::DOUBLE_CLICK), "Clicked twice, quickly."),
+    ev("page_changed", "PageChanged", Args::None, &[Kind::Grid], Source::Hook(phai_ui_codes::PAGE_CHANGED), "A page chosen on the paging bar (PageSize): heard, the program fills each page itself - grid.page(), grid.page_size(), then fill and set_total."),
     ev("enter", "Enter", Args::None, KEYED, Source::Hook(phai_ui_codes::ENTER), "It takes the focus: the next keys are for it."),
     ev("leave", "Leave", Args::None, KEYED, Source::Hook(phai_ui_codes::LEAVE), "The focus goes elsewhere."),
     ev("key_down", "KeyDown", Args::Key, KEYED, Source::Hook(phai_ui_codes::KEY_DOWN), "A key pressed while it has the focus - e.key, e.ctrl; e.set_handled() keeps it from the control."),
@@ -167,6 +168,7 @@ pub mod phai_ui_codes {
     pub const FILE_OK: u16 = phai_ui::events::FILE_OK;
     pub const PAINT: u16 = phai_ui::events::PAINT;
     pub const MOUSE_WHEEL: u16 = phai_ui::events::MOUSE_WHEEL;
+    pub const PAGE_CHANGED: u16 = phai_ui::events::PAGE_CHANGED;
 }
 
 /// Whether controls of `kind` raise `e`: an empty list is every control on the form.

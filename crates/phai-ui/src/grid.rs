@@ -301,6 +301,8 @@ struct Opts {
     /// A detail grid's: the column that holds its master row's key, and the key now - only the
     /// rows with it shown.
     master_filter: Option<(usize, String)>,
+    /// Its pages, and the bar under it (none: every row shown).
+    paging: Paging,
 }
 
 /// When the find box shows - DevExpress's find panel.
@@ -315,7 +317,7 @@ pub enum FindMode {
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { cols: vec![], widths: vec![], add: true, delete: true, edit_on: EditOn::DoubleClick, enter_next: false, auto_width: false, sorted: None, focus_col: 0, alt: None, header_back: None, header_fore: None, footer: false, find: String::new(), find_mode: FindMode::CtrlF, copy_headers: true, find_filters: true, hidden: vec![], find_box: None, filters: Default::default(), allow_filter: true, header_menu: true, master_filter: None }
+        Opts { cols: vec![], widths: vec![], add: true, delete: true, edit_on: EditOn::DoubleClick, enter_next: false, auto_width: false, sorted: None, focus_col: 0, alt: None, header_back: None, header_fore: None, footer: false, find: String::new(), find_mode: FindMode::CtrlF, copy_headers: true, find_filters: true, hidden: vec![], find_box: None, filters: Default::default(), allow_filter: true, header_menu: true, master_filter: None, paging: Paging::default() }
     }
 }
 
@@ -1128,31 +1130,32 @@ pub fn draw_check_cell(h: HWND, dc: windows::Win32::Graphics::Gdi::HDC, row: usi
 /// case - each row keeping its tag; the heading shows the arrow.
 pub fn sort_by(h: HWND, col: usize, up: bool) {
     close_editor(h, true);
-    let mut rows = shown_tagged_rows(h);
-    let key = |r: &Vec<String>| r.get(col).cloned().unwrap_or_default();
-    rows.sort_by(|(_, a), (_, b)| {
-        let (a, b) = (key(a), key(b));
-        let o = match (a.trim().replace(',', "").parse::<f64>(), b.trim().replace(',', "").parse::<f64>()) {
-            (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-            _ => a.to_lowercase().cmp(&b.to_lowercase()),
-        };
-        if up { o } else { o.reverse() }
-    });
-    unsafe {
-        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
-    }
-    grid_clear(h);
-    for (i, (t, r)) in rows.iter().enumerate() {
-        let cells: Vec<&str> = r.iter().map(String::as_str).collect();
-        win::list_add(h, &cells);
-        set_tag(h, i, *t);
-    }
-    if grouped_view(h) {
-        regroup(h);
-    }
-    unsafe {
-        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(1)), None);
-        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
+    if with_opts(h, |o| o.paging.size > 0 && !o.paging.by_program) {
+        // Every page sorted together, the page shown again.
+        sync_page(h);
+        let mut all = with_opts(h, |o| std::mem::take(&mut o.paging.all));
+        sort_rows(&mut all, col, up);
+        with_opts(h, |o| o.paging.all = all);
+        show_page(h);
+    } else {
+        let mut rows = shown_tagged_rows(h);
+        sort_rows(&mut rows, col, up);
+        unsafe {
+            wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
+        }
+        grid_clear(h);
+        for (i, (t, r)) in rows.iter().enumerate() {
+            let cells: Vec<&str> = r.iter().map(String::as_str).collect();
+            win::list_add(h, &cells);
+            set_tag(h, i, *t);
+        }
+        if grouped_view(h) {
+            regroup(h);
+        }
+        unsafe {
+            wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(1)), None);
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
+        }
     }
     with_opts(h, |o| o.sorted = Some((col, up)));
     // The arrow on the heading sorted by; none on the others.
@@ -1263,8 +1266,14 @@ pub fn grid_clear(h: impl Into<HWND>) {
 /// Every row gone - those the find box set aside too.
 pub fn grid_clear_all(h: impl Into<HWND>) {
     let h: HWND = h.into();
-    with_opts(h, |o| o.hidden.clear());
+    with_opts(h, |o| {
+        o.hidden.clear();
+        o.paging.all.clear();
+        o.paging.shown = 0;
+        o.paging.page = 0;
+    });
     grid_clear(h);
+    update_bar(h);
 }
 
 /// A row's tag: a number the grid keeps with the row, whatever moves around it (rows taken out
@@ -1289,6 +1298,20 @@ fn set_tag(h: HWND, row: usize, value: usize) {
 /// says which row each one was - what a data binding needs to save.
 pub fn grid_fill(h: impl Into<HWND>, rows: &[Vec<String>]) {
     let h: HWND = h.into();
+    if with_opts(h, |o| o.paging.size > 0 && !o.paging.by_program) {
+        let mut all: Vec<(usize, Vec<String>)> = rows.iter().cloned().enumerate().map(|(i, r)| (i + 1, r)).collect();
+        if let Some((col, up)) = with_opts(h, |o| o.sorted) {
+            sort_rows(&mut all, col, up);
+        }
+        with_opts(h, |o| {
+            o.paging.all = all;
+            o.paging.page = 0;
+            o.paging.shown = 0;
+        });
+        show_page(h);
+        filter_buttons(h);
+        return;
+    }
     grid_clear(h);
     with_opts(h, |o| o.hidden.clear());
     for (i, r) in rows.iter().enumerate() {
@@ -1304,6 +1327,7 @@ pub fn grid_fill(h: impl Into<HWND>, rows: &[Vec<String>]) {
     regroup(h);
     filter_buttons(h);
     follow_master(h);
+    update_bar(h);
 }
 
 /// The find box's filter again: rows without what it looks for set aside, those set aside that
@@ -1825,6 +1849,11 @@ pub fn find(h: HWND, text: &str) {
 /// Rows the find box left out count too: they are the grid's, only not shown.
 pub fn grid_tagged_rows(h: impl Into<HWND>) -> Vec<(usize, Vec<String>)> {
     let h: HWND = h.into();
+    // The grid's own pages: every page's rows.
+    if with_opts(h, |o| o.paging.size > 0 && !o.paging.by_program) {
+        sync_page(h);
+        return with_opts(h, |o| o.paging.all.clone());
+    }
     let mut rows = shown_tagged_rows(h);
     rows.extend(with_opts(h, |o| o.hidden.clone()));
     rows
@@ -2102,10 +2131,11 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
             }
             LRESULT(0)
         }
-        // The find box follows the grid: moved, sized, shown or hidden with it.
+        // The find box and the paging bar follow the grid: moved, sized, shown or hidden with it.
         wm::WM_WINDOWPOSCHANGED | wm::WM_SHOWWINDOW => {
             let r = unsafe { DefSubclassProc(h, msg, w, l) };
             place_find(h);
+            place_bar(h);
             r
         }
         wm::WM_KEYDOWN if unsafe { km::GetKeyState(0x11) } < 0 && matches!(w.0, 0x46 | 0x43 | 0x56 | 0x41) => {
@@ -2139,6 +2169,7 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
                 p.rgrc[0].bottom -= fh;
             }
             p.rgrc[0].top += find_strip(h);
+            p.rgrc[0].bottom -= pager_strip(h);
             r
         }
         wm::WM_NCPAINT | wm::WM_PAINT => {
@@ -2213,12 +2244,18 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
                 fit_columns(h);
             }
             place_find(h);
+            place_bar(h);
             r
         }
         wm::WM_NCDESTROY => {
             if let Some(e) = find_box(h) {
                 unsafe {
                     let _ = wm::DestroyWindow(e);
+                }
+            }
+            if let Some(b) = bar(h) {
+                unsafe {
+                    let _ = wm::DestroyWindow(b);
                 }
             }
             OPTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|m| m.remove(&(h.0 as isize)));
@@ -2318,9 +2355,725 @@ pub fn richtext(parent: HWND, id: i32, f: windows::Win32::Graphics::Gdi::HFONT, 
     h
 }
 
+
+/// Rows sorted by column `col` as a person reads them: numbers as numbers, words without case.
+fn sort_rows(rows: &mut [(usize, Vec<String>)], col: usize, up: bool) {
+    let key = |r: &Vec<String>| r.get(col).cloned().unwrap_or_default();
+    rows.sort_by(|(_, a), (_, b)| {
+        let (a, b) = (key(a), key(b));
+        let o = match (a.trim().replace(',', "").parse::<f64>(), b.trim().replace(',', "").parse::<f64>()) {
+            (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+            _ => a.to_lowercase().cmp(&b.to_lowercase()),
+        };
+        if up { o } else { o.reverse() }
+    });
+}
+
+// ------------------------------------------------------------------ paging
+
+/// A grid's pages - DevExpress's and phpMyAdmin's paging: a bar under the rows (first, previous,
+/// "rows a-b of n, page p of q", next, last, rows a page). Two ways:
+/// - the grid's own: [`grid_fill`] keeps every row and shows a page of them; edits, new rows and
+///   deleted rows on a page are kept when another is shown; sorting sorts them all (the find box
+///   and the column filters look at the page shown);
+/// - the program's (`page_changed` heard, [`set_paged_by_program`]): the grid only keeps the
+///   bar; a page chosen raises PAGE_CHANGED, the program fills that page and says how many rows
+///   there are in all ([`set_total`]) - a table too big to read whole.
+#[derive(Default)]
+struct Paging {
+    /// Rows a page; 0: no paging.
+    size: usize,
+    page: usize,
+    /// The grid's own: every row, with its tag; the page shown stands for `all[page * size..][..shown]`.
+    all: Vec<(usize, Vec<String>)>,
+    shown: usize,
+    by_program: bool,
+    /// The program's: the rows in all.
+    total: usize,
+    bar: Option<isize>,
+    /// Page number buttons on the bar (1 ... 4 5 [6] 7 8 ... 40); `None`: [`PAGE_BUTTONS`].
+    buttons: Option<usize>,
+}
+
+/// The page number buttons a bar has unless told otherwise: the first, the last, and the pages
+/// around the one shown, `...` between - as most web pages page.
+pub const PAGE_BUTTONS: usize = 7;
+
+/// The first page number button's id on the bar; the rest follow it.
+pub const BAR_PAGES: i32 = 100;
+
+/// What `n` page number buttons show for page `page` of `pages` (from 0): a page, or `None` for
+/// `...`. Fewer than five: the pages around the one shown, no `...`.
+pub fn page_slots(page: usize, pages: usize, n: usize) -> Vec<Option<usize>> {
+    if n == 0 || pages == 0 {
+        return vec![];
+    }
+    if pages <= n {
+        return (0..pages).map(Some).collect();
+    }
+    if n < 5 {
+        let start = page.saturating_sub(n / 2).min(pages - n);
+        return (start..start + n).map(Some).collect();
+    }
+    let last = pages - 1;
+    if page < n - 3 {
+        // Near the start: 0 1 2 3 4 ... last.
+        let mut v: Vec<Option<usize>> = (0..n - 2).map(Some).collect();
+        v.push(None);
+        v.push(Some(last));
+        v
+    } else if page >= pages - (n - 3) {
+        // Near the end: 0 ... the last n-2.
+        let mut v = vec![Some(0), None];
+        v.extend((pages - (n - 2)..pages).map(Some));
+        v
+    } else {
+        // In the middle: 0 ... around it ... last.
+        let around = n - 4;
+        let start = page - around / 2;
+        let mut v = vec![Some(0), None];
+        v.extend((start..start + around).map(Some));
+        v.push(None);
+        v.push(Some(last));
+        v
+    }
+}
+
+/// Page number buttons on the paging bar: `n` of them (0: only the arrows) - PageButtons.
+pub fn set_page_buttons(h: impl Into<HWND>, n: usize) {
+    let h: HWND = h.into();
+    with_opts(h, |o| o.paging.buttons = Some(n));
+    if let Some(b) = bar(h) {
+        make_page_buttons(h, b);
+        update_bar(h);
+    }
+}
+
+pub fn page_buttons(h: impl Into<HWND>) -> usize {
+    with_opts(h.into(), |o| o.paging.buttons.unwrap_or(PAGE_BUTTONS))
+}
+
+/// The bar's page number buttons made anew, as many as the grid says.
+fn make_page_buttons(h: HWND, b: HWND) {
+    let mut id = BAR_PAGES;
+    while let Ok(c) = unsafe { wm::GetDlgItem(Some(b), id) } {
+        unsafe {
+            let _ = wm::DestroyWindow(c);
+        }
+        id += 1;
+    }
+    let font = windows::Win32::Graphics::Gdi::HFONT(unsafe { wm::SendMessageW(h, wm::WM_GETFONT, None, None).0 } as *mut _);
+    for k in 0..page_buttons(h) {
+        let c = win::button(b, "", BAR_PAGES + k as i32, font, false);
+        win::set_css(c, "pager-page", "");
+    }
+}
+
+/// The rows a page offered.
+pub const PAGE_SIZES: [usize; 6] = [25, 50, 100, 250, 500, 1000];
+
+/// The paging bar's controls, by their ids in it ([`paging_bar`]): a test drives them.
+pub const BAR_FIRST: i32 = 1;
+pub const BAR_PREV: i32 = 2;
+pub const BAR_NEXT: i32 = 3;
+pub const BAR_LAST: i32 = 4;
+pub const BAR_SIZE: i32 = 5;
+pub const BAR_INFO: i32 = 6;
+pub const BAR_SIZE_LABEL: i32 = 7;
+
+/// The paging bar under the grid, when it pages.
+pub fn paging_bar(h: impl Into<HWND>) -> Option<HWND> {
+    bar(h.into())
+}
+
+fn bar(h: HWND) -> Option<HWND> {
+    with_opts(h, |o| o.paging.bar).map(|b| HWND(b as *mut _)).filter(|b| unsafe { wm::IsWindow(Some(*b)) }.as_bool())
+}
+
+/// The strip under the rows the bar sits on: its height, none without paging.
+fn pager_strip(h: HWND) -> i32 {
+    if bar(h).is_some() { win::px(h, 36) } else { 0 }
+}
+
+/// Paging on (`size` rows a page) or off (0).
+pub fn set_page_size(h: impl Into<HWND>, size: usize) {
+    let h: HWND = h.into();
+    if with_opts(h, |o| o.paging.size == size) {
+        return;
+    }
+    let own = !with_opts(h, |o| o.paging.by_program);
+    if own {
+        sync_page(h);
+    }
+    let first = with_opts(h, |o| o.paging.page * o.paging.size.max(1));
+    if size == 0 {
+        // Every row back in the grid.
+        let all = with_opts(h, |o| {
+            o.paging.size = 0;
+            o.paging.page = 0;
+            o.paging.shown = 0;
+            std::mem::take(&mut o.paging.all)
+        });
+        if let Some(b) = bar(h) {
+            with_opts(h, |o| o.paging.bar = None);
+            unsafe {
+                let _ = wm::DestroyWindow(b);
+            }
+            frame_changed(h);
+        }
+        if own && !all.is_empty() {
+            show_rows(h, &all);
+        }
+        return;
+    }
+    with_opts(h, |o| {
+        o.paging.size = size;
+        o.paging.page = first / size;
+    });
+    if bar(h).is_none() {
+        make_bar(h);
+    }
+    let combo = bar(h).and_then(|b| unsafe { wm::GetDlgItem(Some(b), BAR_SIZE) }.ok());
+    if let Some(c) = combo {
+        let at = PAGE_SIZES.iter().position(|s| *s == size);
+        let at = match at {
+            Some(i) => i,
+            None => {
+                let w = win::wide(&size.to_string());
+                unsafe { wm::SendMessageW(c, 0x0143 /* CB_ADDSTRING */, None, Some(LPARAM(w.as_ptr() as isize))).0 as usize }
+            }
+        };
+        unsafe {
+            wm::SendMessageW(c, 0x014E /* CB_SETCURSEL */, Some(WPARAM(at)), None);
+        }
+    }
+    if own {
+        if with_opts(h, |o| o.paging.all.is_empty()) {
+            // The rows the grid has now become its pages.
+            let rows = grid_tagged_rows(h);
+            with_opts(h, |o| {
+                o.paging.all = rows;
+                o.paging.shown = 0;
+                o.hidden.clear();
+            });
+        }
+        let last = page_count(h).saturating_sub(1);
+        with_opts(h, |o| o.paging.page = o.paging.page.min(last));
+        show_page(h);
+    } else {
+        update_bar(h);
+        crate::events::fire(h, crate::events::PAGE_CHANGED);
+    }
+}
+
+pub fn page_size(h: impl Into<HWND>) -> usize {
+    with_opts(h.into(), |o| o.paging.size)
+}
+
+/// The page shown, from 0.
+pub fn page(h: impl Into<HWND>) -> usize {
+    with_opts(h.into(), |o| o.paging.page)
+}
+
+/// The rows in all: the program's [`set_total`], or the grid's own.
+pub fn total_rows(h: impl Into<HWND>) -> usize {
+    let h: HWND = h.into();
+    if with_opts(h, |o| o.paging.by_program) {
+        return with_opts(h, |o| o.paging.total);
+    }
+    let page_now = grid_rows(h).len() + with_opts(h, |o| o.hidden.len());
+    if with_opts(h, |o| o.paging.size) == 0 {
+        page_now
+    } else {
+        with_opts(h, |o| o.paging.all.len() - o.paging.shown + page_now)
+    }
+}
+
+/// How many pages: at least one.
+pub fn page_count(h: impl Into<HWND>) -> usize {
+    let h: HWND = h.into();
+    let size = with_opts(h, |o| o.paging.size).max(1);
+    total_rows(h).div_ceil(size).max(1)
+}
+
+/// The program's paging: the grid keeps no rows but the page it is given, and raises
+/// PAGE_CHANGED when another is chosen.
+pub fn set_paged_by_program(h: impl Into<HWND>, on: bool) {
+    let h: HWND = h.into();
+    with_opts(h, |o| {
+        o.paging.by_program = on;
+        o.paging.all.clear();
+        o.paging.shown = 0;
+    });
+}
+
+/// The program's paging: the rows in all, for the bar.
+pub fn set_total(h: impl Into<HWND>, total: usize) {
+    let h: HWND = h.into();
+    with_opts(h, |o| o.paging.total = total);
+    update_bar(h);
+}
+
+/// Page `p` (from 0) shown: the grid's own, or the program asked for it.
+pub fn set_page(h: impl Into<HWND>, p: usize) {
+    let h: HWND = h.into();
+    if with_opts(h, |o| o.paging.size) == 0 {
+        return;
+    }
+    close_editor(h, true);
+    let p = p.min(page_count(h).saturating_sub(1));
+    if with_opts(h, |o| o.paging.by_program) {
+        with_opts(h, |o| o.paging.page = p);
+        update_bar(h);
+        crate::events::fire(h, crate::events::PAGE_CHANGED);
+    } else {
+        sync_page(h);
+        with_opts(h, |o| o.paging.page = p);
+        show_page(h);
+    }
+}
+
+/// The program's paging: page `p` made the page shown without asking for it - the program moves
+/// there itself (a new table, a row added at the end) and fills it.
+pub fn move_to_page(h: impl Into<HWND>, p: usize) {
+    let h: HWND = h.into();
+    with_opts(h, |o| o.paging.page = p);
+    let last = page_count(h).saturating_sub(1);
+    with_opts(h, |o| o.paging.page = o.paging.page.min(last));
+    update_bar(h);
+}
+
+/// Every row, on every page (the grid's own paging), or the grid's rows.
+pub fn grid_all_rows(h: impl Into<HWND>) -> Vec<Vec<String>> {
+    grid_tagged_rows(h).into_iter().map(|(_, r)| r).collect()
+}
+
+/// The page shown put back among the rest: what was changed, added or deleted on it kept.
+fn sync_page(h: HWND) {
+    if with_opts(h, |o| o.paging.size == 0 || o.paging.by_program) {
+        return;
+    }
+    let mut rows = shown_tagged_rows(h);
+    rows.extend(with_opts(h, |o| o.hidden.clone()));
+    with_opts(h, |o| {
+        let p = &mut o.paging;
+        let start = (p.page * p.size).min(p.all.len());
+        let end = (start + p.shown).min(p.all.len());
+        p.shown = rows.len();
+        p.all.splice(start..end, rows);
+    });
+}
+
+/// The grid's own page `page` shown from `all`.
+fn show_page(h: HWND) {
+    let rows = with_opts(h, |o| {
+        let p = &mut o.paging;
+        let start = (p.page * p.size).min(p.all.len());
+        let end = (start + p.size).min(p.all.len());
+        p.shown = end - start;
+        p.all[start..end].to_vec()
+    });
+    show_rows(h, &rows);
+    update_bar(h);
+}
+
+/// The grid emptied and given `rows` with their tags: found, grouped as it was.
+fn show_rows(h: HWND, rows: &[(usize, Vec<String>)]) {
+    unsafe {
+        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
+    }
+    grid_clear(h);
+    with_opts(h, |o| o.hidden.clear());
+    for (i, (t, r)) in rows.iter().enumerate() {
+        let cells: Vec<&str> = r.iter().map(String::as_str).collect();
+        win::list_add(h, &cells);
+        set_tag(h, i, *t);
+    }
+    apply_filter(h);
+    regroup(h);
+    unsafe {
+        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(1)), None);
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
+    }
+}
+
+/// The bar's words and buttons as the page now stands.
+fn update_bar(h: HWND) {
+    let Some(b) = bar(h) else { return };
+    let (size, page, by_program) = with_opts(h, |o| (o.paging.size.max(1), o.paging.page, o.paging.by_program));
+    let on_page = if by_program { grid_rows(h).len() } else { with_opts(h, |o| o.paging.shown) };
+    let total = total_rows(h);
+    let pages = page_count(h);
+    let from = if on_page == 0 { 0 } else { page * size + 1 };
+    let to = page * size + on_page;
+    let n = page_buttons(h);
+    // With page numbers shown, the words need not say the page.
+    let words = if n > 0 { crate::text::tf("Rows {0}-{1} of {2}", &[&from, &to, &total]) } else { crate::text::tf("Rows {0}-{1} of {2} \u{00B7} page {3} of {4}", &[&from, &to, &total, &(page + 1), &pages]) };
+    let item = |id: i32| unsafe { wm::GetDlgItem(Some(b), id) }.ok();
+    let slots = page_slots(page, pages, n);
+    for k in 0..n {
+        let Some(c) = item(BAR_PAGES + k as i32) else { continue };
+        match slots.get(k) {
+            Some(Some(p)) => {
+                win::set_text(c, &(p + 1).to_string());
+                win::set_css(c, if *p == page { "pager-current" } else { "pager-page" }, "");
+                win::enable(c, *p != page);
+                unsafe {
+                    let _ = wm::ShowWindow(c, wm::SW_SHOWNA);
+                }
+            }
+            Some(None) => {
+                win::set_text(c, "\u{2026}");
+                win::set_css(c, "pager-gap", "");
+                win::enable(c, false);
+                unsafe {
+                    let _ = wm::ShowWindow(c, wm::SW_SHOWNA);
+                }
+            }
+            None => unsafe {
+                let _ = wm::ShowWindow(c, wm::SW_HIDE);
+            },
+        }
+    }
+    if let Some(l) = item(BAR_INFO) {
+        win::set_text(l, &words);
+    }
+    let (first, last) = (page == 0, page + 1 >= pages);
+    for (id, on) in [(BAR_FIRST, !first), (BAR_PREV, !first), (BAR_NEXT, !last), (BAR_LAST, !last)] {
+        if let Some(c) = item(id) {
+            win::enable(c, on);
+        }
+    }
+    layout_bar(b);
+}
+
+/// The bar's controls laid out: the arrows and the page numbers from the left, the rows a page
+/// at the right, the words between them - the words, then "Rows per page", left out when there
+/// is no room for them.
+fn layout_bar(b: HWND) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = wm::GetClientRect(b, &mut r);
+    }
+    let (width, height) = (r.right, r.bottom);
+    let px = |v: i32| win::px(b, v);
+    let item = |id: i32| unsafe { wm::GetDlgItem(Some(b), id) }.ok();
+    let visible = |c: HWND| unsafe { wm::GetWindowLongW(c, wm::GWL_STYLE) } as u32 & wm::WS_VISIBLE.0 != 0;
+    let top = (height - px(25)) / 2;
+    let mut x = 0;
+    let mut place = |c: HWND, w: i32| {
+        win::move_to(c, x, top, w, px(25));
+        x += w + px(4);
+    };
+    for id in [BAR_FIRST, BAR_PREV] {
+        if let Some(c) = item(id) {
+            place(c, px(34));
+        }
+    }
+    let mut k = BAR_PAGES;
+    while let Some(c) = item(k) {
+        if visible(c) {
+            let digits = win::text_of(c).chars().count() as i32;
+            place(c, px(34).max(px(16) + digits * px(8)));
+        }
+        k += 1;
+    }
+    for id in [BAR_NEXT, BAR_LAST] {
+        if let Some(c) = item(id) {
+            place(c, px(34));
+        }
+    }
+    let combo_x = width - px(72);
+    if let Some(c) = item(BAR_SIZE) {
+        win::move_to(c, combo_x, top, px(72), px(200));
+    }
+    // The room between: the words first (how many rows), then "Rows per page" if it fits too.
+    let label_w = px(120);
+    let left = x + px(6);
+    let room = combo_x - px(8) - left;
+    let info_w = item(BAR_INFO).map(|c| text_width(c, &win::text_of(c)) + px(8)).unwrap_or(0);
+    let show_info = room >= px(90);
+    let show_label = room >= info_w + px(6) + label_w;
+    if let Some(c) = item(BAR_SIZE_LABEL) {
+        win::move_to(c, combo_x - px(6) - label_w, top + px(4), label_w, px(20));
+        unsafe {
+            let _ = wm::ShowWindow(c, if show_label { wm::SW_SHOWNA } else { wm::SW_HIDE });
+        }
+    }
+    if let Some(c) = item(BAR_INFO) {
+        let w = if show_label { room - px(6) - label_w } else { room };
+        win::move_to(c, left, top + px(4), w.max(0), px(20));
+        unsafe {
+            let _ = wm::ShowWindow(c, if show_info { wm::SW_SHOWNA } else { wm::SW_HIDE });
+        }
+    }
+}
+
+/// How wide `text` is in control `c`'s font, pixels.
+fn text_width(c: HWND, text: &str) -> i32 {
+    use windows::Win32::Graphics::Gdi;
+    unsafe {
+        let dc = Gdi::GetDC(Some(c));
+        let font = Gdi::HFONT(wm::SendMessageW(c, wm::WM_GETFONT, None, None).0 as *mut _);
+        let old = Gdi::SelectObject(dc, font.into());
+        let w = win::wide(text);
+        let mut size = windows::Win32::Foundation::SIZE::default();
+        let _ = Gdi::GetTextExtentPoint32W(dc, &w[..w.len().saturating_sub(1)], &mut size);
+        Gdi::SelectObject(dc, old);
+        Gdi::ReleaseDC(Some(c), dc);
+        size.cx
+    }
+}
+
+/// The bar: a panel beside the grid (in its parent), over the strip kept under the rows.
+fn make_bar(h: HWND) {
+    let Ok(parent) = (unsafe { wm::GetParent(h) }) else { return };
+    let font = windows::Win32::Graphics::Gdi::HFONT(unsafe { wm::SendMessageW(h, wm::WM_GETFONT, None, None).0 } as *mut _);
+    let b = win::panel(parent, 0x7E03, false);
+    for (id, text) in [(BAR_FIRST, "\u{00AB}"), (BAR_PREV, "\u{2039}"), (BAR_NEXT, "\u{203A}"), (BAR_LAST, "\u{00BB}")] {
+        let c = win::button(b, text, id, font, false);
+        win::set_css(c, "pager", "");
+    }
+    win::label(b, "", BAR_INFO, font);
+    let l = win::label(b, crate::text::t("Rows per page"), BAR_SIZE_LABEL, font);
+    win::set_css(l, "muted", "");
+    let sizes: Vec<String> = PAGE_SIZES.iter().map(|s| s.to_string()).collect();
+    let sizes: Vec<&str> = sizes.iter().map(String::as_str).collect();
+    win::combo(b, BAR_SIZE, font, &sizes);
+    make_page_buttons(h, b);
+    unsafe {
+        let _ = SetWindowSubclass(b, Some(bar_proc), 0x7E03, h.0 as usize);
+    }
+    with_opts(h, |o| o.paging.bar = Some(b.0 as isize));
+    frame_changed(h);
+    place_bar(h);
+}
+
+/// The bar over the strip under the rows (and the footer), shown when the grid is.
+fn place_bar(h: HWND) {
+    let Some(b) = bar(h) else { return };
+    unsafe {
+        let Ok(parent) = wm::GetParent(h) else { return };
+        let mut cr = RECT::default();
+        let _ = wm::GetClientRect(h, &mut cr);
+        // Windows puts the horizontal scroll bar right under the rows; the strip is under it.
+        let mut at = [POINT { x: 0, y: cr.bottom }];
+        windows::Win32::Graphics::Gdi::MapWindowPoints(Some(h), None, &mut at);
+        let mut sbi = wm::SCROLLBARINFO { cbSize: std::mem::size_of::<wm::SCROLLBARINFO>() as u32, ..Default::default() };
+        let style = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32;
+        if style & wm::WS_HSCROLL.0 != 0 && wm::GetScrollBarInfo(h, wm::OBJID_HSCROLL, &mut sbi).is_ok() && sbi.rgstate[0] & 0x8000 /* STATE_SYSTEM_INVISIBLE */ == 0 {
+            at[0].y = at[0].y.max(sbi.rcScrollBar.bottom);
+        }
+        at[0].y += footer_height(h);
+        windows::Win32::Graphics::Gdi::MapWindowPoints(None, Some(parent), &mut at);
+        let visible = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE.0 != 0;
+        let _ = wm::SetWindowPos(b, Some(wm::HWND_TOP), at[0].x, at[0].y, cr.right, pager_strip(h), wm::SWP_NOACTIVATE | if visible { wm::SWP_SHOWWINDOW } else { wm::SWP_HIDEWINDOW });
+    }
+}
+
+/// The bar's own: its buttons drawn as the theme says, laid out, and what they do.
+unsafe extern "system" fn bar_proc(b: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, grid: usize) -> LRESULT {
+    let h = HWND(grid as *mut _);
+    match msg {
+        wm::WM_DRAWITEM if win::draw_item(l) => return LRESULT(1),
+        wm::WM_CTLCOLORSTATIC | wm::WM_CTLCOLOREDIT | wm::WM_CTLCOLORLISTBOX | wm::WM_CTLCOLORBTN => {
+            if let Some(r) = win::ctl_color(msg, w, l) {
+                return r;
+            }
+        }
+        wm::WM_SIZE => layout_bar(b),
+        wm::WM_COMMAND => {
+            let (id, code) = (win::loword(w.0) as i32, win::hiword(w.0));
+            let (page, pages) = (page(h), page_count(h));
+            match id {
+                BAR_FIRST => set_page(h, 0),
+                BAR_PREV => set_page(h, page.saturating_sub(1)),
+                BAR_NEXT => set_page(h, page + 1),
+                BAR_LAST => set_page(h, pages.saturating_sub(1)),
+                k if k >= BAR_PAGES => {
+                    if let Some(Some(p)) = page_slots(page, pages, page_buttons(h)).get((k - BAR_PAGES) as usize) {
+                        set_page(h, *p);
+                    }
+                }
+                BAR_SIZE if code == 1 /* CBN_SELCHANGE */ => {
+                    if let Ok(c) = unsafe { wm::GetDlgItem(Some(b), BAR_SIZE) } {
+                        let at = win::combo_selected(c);
+                        let mut buf = [0u16; 16];
+                        let n = unsafe { wm::SendMessageW(c, 0x0148 /* CB_GETLBTEXT */, Some(WPARAM(at.max(0) as usize)), Some(LPARAM(buf.as_mut_ptr() as isize))).0 }.max(0) as usize;
+                        if let Ok(size) = String::from_utf16_lossy(&buf[..n.min(16)]).parse::<usize>() {
+                            set_page_size(h, size);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    unsafe { DefSubclassProc(b, msg, w, l) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paging_host(name: &str) -> (HWND, HWND) {
+        win::init();
+        extern "system" fn host_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            win::def(h, msg, w, l)
+        }
+        let class = win::register(name, Some(host_proc), None);
+        let host = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 500, 400, None, None, Some(win::instance()), None).unwrap_or_default() };
+        let font = win::font(host, 0, false);
+        let g = grid(host, 5, font, &[("Name", 120), ("Qty", 80)]);
+        win::move_to(g, 0, 0, 480, 300);
+        (host, g)
+    }
+
+    fn bar_text(g: HWND) -> String {
+        bar(g).and_then(|b| unsafe { wm::GetDlgItem(Some(b), BAR_INFO) }.ok()).map(win::text_of).unwrap_or_default()
+    }
+
+    fn bar_enabled(g: HWND, id: i32) -> bool {
+        bar(g).and_then(|b| unsafe { wm::GetDlgItem(Some(b), id) }.ok()).is_some_and(|c| unsafe { km::IsWindowEnabled(c) }.as_bool())
+    }
+
+    /// The grid's own paging: every row kept, a page shown; the bar's words and buttons; an edit
+    /// and a new row on a page kept; sorting sorts every page; the rows a page changed; off again,
+    /// every row back.
+    #[test]
+    fn the_grids_own_pages() {
+        let (host, g) = paging_host("PhaiGridPagingHost");
+        set_page_size(g, 2);
+        let rows: Vec<Vec<String>> = (1..=5).map(|i| vec![format!("r{i}"), (10 - i).to_string()]).collect();
+        grid_fill(g, &rows);
+        assert_eq!(grid_rows(g), rows[..2].to_vec(), "the first page");
+        assert_eq!((page_count(g), total_rows(g)), (3, 5));
+        assert_eq!(bar_text(g), "Rows 1-2 of 5");
+        assert!(!bar_enabled(g, BAR_PREV) && !bar_enabled(g, BAR_FIRST) && bar_enabled(g, BAR_NEXT));
+        set_page(g, 1);
+        assert_eq!(grid_rows(g), rows[2..4].to_vec());
+        set_cell(g, 0, 0, "changed");
+        grid_add(g, &["new", "0"]);
+        set_page(g, 2);
+        assert_eq!(bar_text(g), "Rows 5-6 of 6", "the new row counted");
+        assert!(!bar_enabled(g, BAR_NEXT) && !bar_enabled(g, BAR_LAST));
+        let all = grid_all_rows(g);
+        assert_eq!(all.len(), 6);
+        assert_eq!(all[2][0], "changed", "the edit on page 2 kept");
+        assert_eq!(all[4][0], "new", "the new row kept where it was added");
+        // Sorted by Qty, every page together.
+        sort_by(g, 1, true);
+        assert_eq!(page(g), 2, "the page stays");
+        set_page(g, 0);
+        assert_eq!(grid_rows(g).iter().map(|r| r[1].clone()).collect::<Vec<_>>(), ["0", "5"], "the smallest of all on the first page");
+        set_page_size(g, 4);
+        assert_eq!(grid_rows(g).len(), 4);
+        assert_eq!(page_count(g), 2);
+        set_page_size(g, 0);
+        assert!(bar(g).is_none(), "the bar gone");
+        assert_eq!(grid_rows(g).len(), 6, "every row shown again");
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// The paging bar lies under a horizontal scroll bar, inside the grid's rectangle.
+    #[test]
+    fn the_paging_bar_is_under_the_scroll_bar() {
+        let (host, g) = paging_host("PhaiGridDebugHost");
+        unsafe { let _ = wm::ShowWindow(host, wm::SW_SHOWNOACTIVATE); let _ = wm::ShowWindow(g, wm::SW_SHOWNOACTIVATE); }
+        set_columns(g, &[("a", 200), ("b", 200), ("c", 200), ("d", 200)]);
+        let rows: Vec<Vec<String>> = (1..=40).map(|i| vec![i.to_string(); 4]).collect();
+        set_page_size(g, 25);
+        grid_fill(g, &rows);
+        let style = unsafe { wm::GetWindowLongW(g, wm::GWL_STYLE) } as u32;
+        let mut wr = RECT::default(); let mut cr = RECT::default(); let mut br = RECT::default();
+        unsafe { let _ = wm::GetWindowRect(g, &mut wr); let _ = wm::GetClientRect(g, &mut cr); let _ = wm::GetWindowRect(bar(g).unwrap(), &mut br); }
+        let mut sbi = wm::SCROLLBARINFO { cbSize: std::mem::size_of::<wm::SCROLLBARINFO>() as u32, ..Default::default() };
+        unsafe { let _ = wm::GetScrollBarInfo(g, wm::OBJID_HSCROLL, &mut sbi); }
+        let _ = (wr, cr);
+        assert!(style & wm::WS_HSCROLL.0 != 0, "the columns are wider than the grid");
+        assert!(br.top >= sbi.rcScrollBar.bottom, "the bar under the scroll bar, not over it: bar {:?}, scroll bar {:?}", (br.top, br.bottom), (sbi.rcScrollBar.top, sbi.rcScrollBar.bottom));
+        assert!(br.bottom <= wr.bottom, "the bar inside the grid's own rectangle");
+        unsafe { let _ = wm::DestroyWindow(host); }
+    }
+
+    /// Seven page numbers: the first, the last, the pages around the one shown, ... between.
+    #[test]
+    fn page_number_slots() {
+        let show = |page: usize, pages: usize, n: usize| page_slots(page, pages, n).iter().map(|s| s.map(|p| (p + 1).to_string()).unwrap_or("...".into())).collect::<Vec<_>>().join(" ");
+        assert_eq!(show(0, 5, 7), "1 2 3 4 5", "every page when they fit");
+        assert_eq!(show(0, 40, 7), "1 2 3 4 5 ... 40");
+        assert_eq!(show(3, 40, 7), "1 2 3 4 5 ... 40");
+        assert_eq!(show(4, 40, 7), "1 ... 4 5 6 ... 40");
+        assert_eq!(show(20, 40, 7), "1 ... 20 21 22 ... 40");
+        assert_eq!(show(36, 40, 7), "1 ... 36 37 38 39 40");
+        assert_eq!(show(39, 40, 7), "1 ... 36 37 38 39 40");
+        assert_eq!(show(20, 40, 9), "1 ... 19 20 21 22 23 ... 40");
+        assert_eq!(show(20, 40, 3), "20 21 22", "fewer than five: around it, no ...");
+        assert_eq!(show(0, 40, 0), "", "none: only the arrows");
+        for pages in 1..60 {
+            for page in 0..pages {
+                for n in [5, 7, 9, 11] {
+                    let v = page_slots(page, pages, n);
+                    assert!(v.len() <= n, "{page} of {pages}, {n}: {v:?}");
+                    assert!(v.contains(&Some(page)), "the page shown is there: {page} of {pages}, {n}: {v:?}");
+                    assert!(v.contains(&Some(0)) && v.contains(&Some(pages - 1)), "the first and the last: {page} of {pages}, {n}");
+                }
+            }
+        }
+    }
+
+    /// The bar's page number buttons: their numbers, the page shown not clickable, a click going
+    /// to its page; PageButtons 0 leaves only the arrows (and says the page in words).
+    #[test]
+    fn page_number_buttons() {
+        let (host, g) = paging_host("PhaiGridPageButtonsHost");
+        set_page_size(g, 1);
+        let rows: Vec<Vec<String>> = (1..=40).map(|i| vec![i.to_string(), i.to_string()]).collect();
+        grid_fill(g, &rows);
+        let b = bar(g).unwrap();
+        let numbers = || (0..PAGE_BUTTONS as i32).filter_map(|k| unsafe { wm::GetDlgItem(Some(b), BAR_PAGES + k) }.ok()).filter(|c| unsafe { wm::GetWindowLongW(*c, wm::GWL_STYLE) } as u32 & wm::WS_VISIBLE.0 != 0).map(win::text_of).collect::<Vec<_>>().join(" ");
+        assert_eq!(numbers(), "1 2 3 4 5 \u{2026} 40");
+        assert!(!bar_enabled(g, BAR_PAGES), "the page shown");
+        assert!(bar_enabled(g, BAR_PAGES + 6), "the last page's button");
+        unsafe {
+            wm::SendMessageW(b, wm::WM_COMMAND, Some(WPARAM((BAR_PAGES + 6) as usize)), None);
+        }
+        assert_eq!(page(g), 39);
+        assert_eq!(numbers(), "1 \u{2026} 36 37 38 39 40");
+        assert_eq!(grid_rows(g)[0][0], "40");
+        set_page_buttons(g, 0);
+        assert_eq!(numbers(), "");
+        assert_eq!(bar_text(g), "Rows 40-40 of 40 \u{00B7} page 40 of 40");
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// The program's paging: the grid shows the page it is given, the bar the total it is told.
+    #[test]
+    fn the_programs_pages() {
+        let (host, g) = paging_host("PhaiGridProgramPagingHost");
+        set_paged_by_program(g, true);
+        set_page_size(g, 25);
+        let page_rows: Vec<Vec<String>> = (1..=25).map(|i| vec![format!("r{i}"), i.to_string()]).collect();
+        grid_fill(g, &page_rows);
+        set_total(g, 60);
+        assert_eq!(bar_text(g), "Rows 1-25 of 60");
+        set_page(g, 2);
+        assert_eq!(page(g), 2, "the page asked for");
+        grid_fill(g, &page_rows[..10]);
+        assert_eq!(bar_text(g), "Rows 51-60 of 60");
+        assert_eq!(grid_all_rows(g).len(), 10, "the program's: only the page it gave");
+        set_page(g, 9);
+        assert_eq!(page(g), 2, "no page past the last");
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
 
     /// The find box sets rows aside, never loses them: a binding's save still sees every row
     /// with its tag, and an empty find gives them back in their first order. Grouping keeps

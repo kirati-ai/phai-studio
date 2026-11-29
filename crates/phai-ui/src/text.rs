@@ -24,6 +24,9 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("Min", "ต่ำสุด"),
     ("Max", "สูงสุด"),
     ("Find...", "ค้นหา..."),
+    ("Rows per page", "แถวต่อหน้า"),
+    ("Rows {0}-{1} of {2}", "แถว {0}-{1} จาก {2}"),
+    ("Rows {0}-{1} of {2} \u{00B7} page {3} of {4}", "แถว {0}-{1} จาก {2} \u{00B7} หน้า {3} จาก {4}"),
     ("(empty)", "(ว่าง)"),
     // A grid column's filter (`gridfilter`).
     ("(Select all)", "(เลือกทั้งหมด)"),

@@ -409,6 +409,16 @@ pub fn show_footer(h: HWND, on: bool) {
     crate::grid::set_show_footer(h, on);
 }
 
+/// PageSize: rows a page, with the paging bar under the rows; 0, every row.
+pub fn page_size(h: HWND, n: i32) {
+    crate::grid::set_page_size(h, n.max(0) as usize);
+}
+
+/// PageButtons: page number buttons on the paging bar (1 ... 4 5 [6] 7 8 ... 40); 0, only the arrows.
+pub fn page_buttons(h: HWND, n: i32) {
+    crate::grid::set_page_buttons(h, n.max(0) as usize);
+}
+
 /// FindPanel: `ctrl_f`, `always` or `off`.
 pub fn find_panel(h: HWND, mode: &str) {
     crate::grid::set_find_panel(h, mode);

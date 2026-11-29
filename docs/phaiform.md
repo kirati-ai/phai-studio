@@ -436,6 +436,29 @@ rules = ["> 500 back=#ffe4e4 fore=#b00020", "empty back=#eeeeee row"]
 Excel ที่หัวคอลัมน์ ค่าเริ่มต้น true), `header_menu` (คลิกขวาหัวคอลัมน์: เรียง กรอง จัดกลุ่ม ส่งออก Excel/PDF/CSV
 ตัวอย่างก่อนพิมพ์ ค่าเริ่มต้น true)
 
+แบ่งหน้า (paging) แบบ phpMyAdmin / DevExpress: `page_size = 25` ได้แถบใต้ตาราง — ปุ่มแรก ก่อนหน้า
+ปุ่มเลขหน้า ถัดไป สุดท้าย "แถว a-b จาก n" และช่องเลือกจำนวนแถวต่อหน้า — ปุ่มเลขหน้า `page_buttons` (ค่าเริ่มต้น 7:
+หน้าแรก หน้าสุดท้าย และหน้ารอบหน้าที่แสดง คั่นด้วย … เช่น `1 … 4 5 [6] 7 8 … 40`; 0 = มีแต่ลูกศร และบอกหน้าเป็นคำ)
+แต่งสีใน CSS ด้วย class `pager` (ลูกศร) `pager-page` (เลขหน้า) `pager-current` (หน้าที่แสดง) `pager-gap` (…)
+มีสองแบบ:
+
+- grid แบ่งเอง: `ui.orders.fill(&rows)` เก็บทุกแถวแล้วแสดงทีละหน้า แก้ เพิ่ม ลบแถวในหน้าไหนก็จำไว้ เรียงตาม
+  หัวคอลัมน์ได้ทั้งหมดทุกหน้า (กล่องค้นหาและตัวกรองคอลัมน์ดูเฉพาะหน้าที่แสดง) `all_rows()` ได้ทุกแถว
+- โปรแกรมดึงเองทีละหน้า (ตารางใหญ่จนอ่านทั้งหมดไม่ไหว): ใส่ event `page_changed` grid จะไม่เก็บแถว
+  กดเปลี่ยนหน้าแล้วเรียก handler — อ่าน `page()` กับ `page_size()` ดึงหน้านั้น (`LIMIT/OFFSET`) แล้ว `fill`
+  และ `set_total(จำนวนทั้งหมด)`; ย้ายหน้าเองโดยไม่ยิง event ด้วย `move_to_page(0)` (เช่นเปิดตารางใหม่)
+
+```toml
+[[control]]
+kind = "grid"
+id = "browse"
+page_size = 25
+page_buttons = 7
+
+[control.events]
+page_changed = "browse_page_changed"
+```
+
 ตารางหลัก-ตารางลูก: `master_detail = "orders.id = order_id"` ที่ grid ลูก — grid หลัก `orders` คอลัมน์ `id`
 (หัวคอลัมน์หรือชื่อคอลัมน์ที่ผูก) = คอลัมน์ `order_id` ของ grid นี้ (ชื่อเดียวกันเขียนแค่ `orders.id`); codegen
 เรียก `phai_ui::grid::set_master(lines, orders, 0, 1)` แถวใหม่ใน grid ลูกได้คีย์ของแถวหลักเอง

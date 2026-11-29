@@ -76,6 +76,18 @@ button.primary:hover    { background: var(--accent-hover); border-color: var(--a
 button.primary:pressed  { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #e1f0e8; }
 button.primary:disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); }
 
+/* A grid's paging bar (PageSize, PageButtons): the arrows, the page numbers, the page shown, the gap. */
+button.pager                  { background: var(--accent); border-color: var(--accent); color: #ffffff; border-radius: 6px; font-weight: bold; }
+button.pager:hover            { background: var(--accent-hover); border-color: var(--accent-hover); color: #ffffff; }
+button.pager:pressed          { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #ffffff; }
+button.pager:disabled         { background: var(--accent-tint-pressed); border-color: var(--accent-tint-pressed); color: #ffffff; }
+button.pager-page             { background: var(--surface); border-color: var(--border); color: var(--accent-pressed); border-radius: 6px; }
+button.pager-page:hover       { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-pressed); }
+button.pager-current          { background: var(--accent); border-color: var(--accent); color: #ffffff; border-radius: 6px; font-weight: bold; }
+button.pager-current:disabled { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+button.pager-gap              { background: var(--surface); border-color: var(--surface); color: #8a8a8a; }
+button.pager-gap:disabled     { background: var(--surface); border-color: var(--surface); color: #8a8a8a; }
+
 /* Check boxes and radios: background and border are the box's, color the words', accent-color the tick. */
 checkbox, radio                 { background: var(--raised); color: var(--text); border-color: #8a8a8a; accent-color: #ffffff; border-radius: 3px; }
 checkbox:hover, radio:hover     { border-color: var(--accent); background: var(--accent-tint); }

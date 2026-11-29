@@ -1130,6 +1130,46 @@ impl Grid {
     /// How many rows it has.
     /// ไทย: มีกี่แถว
     /// Example: `let n = ui.grid1.rows_count();`
+    /// Paging: `size` rows a page, the bar under the rows; 0, every row - PageSize.
+    /// Example: `ui.grid1.set_page_size(25); ui.grid1.fill(&rows);` - the grid shows them a page at a time.
+    pub fn set_page_size(self, size: usize) {
+        crate::grid::set_page_size(self.0, size)
+    }
+    pub fn page_size(self) -> usize {
+        crate::grid::page_size(self.0)
+    }
+    /// The page shown, from 0.
+    pub fn page(self) -> usize {
+        crate::grid::page(self.0)
+    }
+    /// Page `p` shown (or, when the program fills the pages, asked for: PageChanged).
+    pub fn set_page(self, p: usize) {
+        crate::grid::set_page(self.0, p)
+    }
+    /// When the program fills the pages: page `p` made the one shown, without PageChanged - it is
+    /// the program moving there (a new table: 0), and it fills the page itself.
+    pub fn move_to_page(self, p: usize) {
+        crate::grid::move_to_page(self.0, p)
+    }
+    /// Page number buttons on the paging bar - PageButtons (7 unless set; 0, only the arrows).
+    pub fn set_page_buttons(self, n: usize) {
+        crate::grid::set_page_buttons(self.0, n)
+    }
+    pub fn page_count(self) -> usize {
+        crate::grid::page_count(self.0)
+    }
+    /// When the program fills the pages (it hears PageChanged): the rows in all, for the bar.
+    /// Example: `ui.grid1.fill(&page_rows); ui.grid1.set_total(count);`
+    pub fn set_total(self, total: usize) {
+        crate::grid::set_total(self.0, total)
+    }
+    pub fn total_rows(self) -> usize {
+        crate::grid::total_rows(self.0)
+    }
+    /// Every row, on every page.
+    pub fn all_rows(self) -> Vec<Vec<String>> {
+        crate::grid::grid_all_rows(self.0)
+    }
     pub fn rows_count(self) -> usize {
         send(self.0, cc::LVM_GETITEMCOUNT, 0, 0).max(0) as usize
     }

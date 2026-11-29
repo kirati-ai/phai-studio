@@ -34,6 +34,18 @@ button.primary:hover    { background: var(--accent-hover); border-color: var(--a
 button.primary:pressed  { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #0b1f18; }
 button.primary:disabled { background: var(--disabled-bg); border-color: var(--disabled-border); color: var(--disabled-text); }
 
+/* A grid's paging bar (PageSize, PageButtons): the arrows, the page numbers, the page shown, the gap. */
+button.pager                  { background: var(--accent); border-color: var(--accent); color: #0b1f18; border-radius: 6px; font-weight: bold; }
+button.pager:hover            { background: var(--accent-hover); border-color: var(--accent-hover); color: #0b1f18; }
+button.pager:pressed          { background: var(--accent-pressed); border-color: var(--accent-pressed); color: #0b1f18; }
+button.pager:disabled         { background: var(--accent-tint-pressed); border-color: var(--accent-tint-pressed); color: #0b1f18; }
+button.pager-page             { background: var(--surface); border-color: var(--border); color: var(--accent-pressed); border-radius: 6px; }
+button.pager-page:hover       { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-pressed); }
+button.pager-current          { background: var(--accent); border-color: var(--accent); color: #0b1f18; border-radius: 6px; font-weight: bold; }
+button.pager-current:disabled { background: var(--accent); border-color: var(--accent); color: #0b1f18; }
+button.pager-gap              { background: var(--surface); border-color: var(--surface); color: #9a9a9a; }
+button.pager-gap:disabled     { background: var(--surface); border-color: var(--surface); color: #9a9a9a; }
+
 checkbox, radio                 { background: var(--raised); color: var(--text); border-color: #9a9a9a; accent-color: #0b1f18; border-radius: 3px; }
 checkbox:hover, radio:hover     { border-color: var(--accent); background: var(--accent-tint); }
 checkbox:checked, radio:checked { background: var(--accent); border-color: var(--accent); }
