@@ -576,7 +576,7 @@ impl PrintDocument {
         let ok = unsafe { dlg::PrintDlgW(&mut pd) }.as_bool();
         let devmode = take_global(pd.hDevMode);
         let names = take_global(pd.hDevNames);
-        if !ok || pd.hDC.is_invalid() {
+        if !ok || { pd.hDC }.is_invalid() {
             return 0;
         }
         {

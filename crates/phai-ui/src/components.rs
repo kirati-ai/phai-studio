@@ -522,7 +522,7 @@ impl NotifyIcon {
         d.uFlags = shell::NIF_ICON | shell::NIF_MESSAGE | shell::NIF_TIP | shell::NIF_STATE;
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = icon;
-        copy_into(&mut d.szTip, text);
+        { let mut b = d.szTip; copy_into(&mut b, text); d.szTip = b; }
         d.dwStateMask = shell::NIS_HIDDEN;
         d.dwState = if visible { shell::NOTIFY_ICON_STATE(0) } else { shell::NIS_HIDDEN };
         unsafe { shell::Shell_NotifyIconW(shell::NIM_ADD, &d).as_bool() }
@@ -559,7 +559,7 @@ impl NotifyIcon {
         });
         let mut d = tray_data(self.owner, self.id);
         d.uFlags = shell::NIF_TIP;
-        copy_into(&mut d.szTip, text);
+        { let mut b = d.szTip; copy_into(&mut b, text); d.szTip = b; }
         unsafe {
             let _ = shell::Shell_NotifyIconW(shell::NIM_MODIFY, &d);
         }
@@ -584,8 +584,8 @@ impl NotifyIcon {
     pub fn show_balloon_tip(&self, title: &str, text: &str) {
         let mut d = tray_data(self.owner, self.id);
         d.uFlags = shell::NIF_INFO;
-        copy_into(&mut d.szInfoTitle, title);
-        copy_into(&mut d.szInfo, text);
+        { let mut b = d.szInfoTitle; copy_into(&mut b, title); d.szInfoTitle = b; }
+        { let mut b = d.szInfo; copy_into(&mut b, text); d.szInfo = b; }
         d.dwInfoFlags = shell::NIIF_INFO;
         unsafe {
             let _ = shell::Shell_NotifyIconW(shell::NIM_MODIFY, &d);

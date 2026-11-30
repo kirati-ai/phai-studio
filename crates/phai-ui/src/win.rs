@@ -575,7 +575,10 @@ pub fn off_screen(h: HWND, screen: HDC) -> OffScreen {
     }
     let buf = off_screen_area(screen, r);
     unsafe {
+        #[cfg(target_pointer_width = "64")]
         let brush = wm::GetClassLongPtrW(h, wm::GCLP_HBRBACKGROUND);
+        #[cfg(target_pointer_width = "32")]
+        let brush = wm::GetClassLongW(h, wm::GCLP_HBRBACKGROUND) as usize;
         if brush != 0 {
             Gdi::FillRect(buf.dc, &r, Gdi::HBRUSH(brush as *mut _));
         }
@@ -3378,7 +3381,7 @@ pub fn message(owner: Option<HWND>, text: &str, caption: &str, flags: wm::MESSAG
 /// Stores `state` behind the window; [`state`] gets it back, [`take_state`] frees it.
 pub fn set_state<T>(hwnd: HWND, state: Box<T>) {
     unsafe {
-        wm::SetWindowLongPtrW(hwnd, wm::GWLP_USERDATA, Box::into_raw(state) as isize);
+        wm::SetWindowLongPtrW(hwnd, wm::GWLP_USERDATA, Box::into_raw(state) as _);
     }
 }
 
