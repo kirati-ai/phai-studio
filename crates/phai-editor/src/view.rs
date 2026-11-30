@@ -1222,9 +1222,47 @@ pub fn set_members(h: HWND, members: Vec<(String, Vec<crate::lsp::Completion>)>)
 pub fn set_framed(h: HWND, on: bool) {
     if let Some(v) = view(h) {
         v.framed = on;
+        // The frame is outside the client area (round the scroll bars too, as a text box's
+        // line is): its size asked again (WM_NCCALCSIZE), then all of it drawn.
         unsafe {
-            let _ = Gdi::InvalidateRect(Some(h), None, false);
+            let flags = wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE | wm::SWP_FRAMECHANGED;
+            let _ = wm::SetWindowPos(h, None, 0, 0, 0, 0, flags);
         }
+        redraw_frame(h);
+    }
+}
+
+/// The frame's colour: the grey Windows draws round an edit box (the theme's light --border was
+/// too faint to see on white), and the theme's `edit:focus` colour while it has the keyboard.
+fn frame_colour(h: HWND) -> Color {
+    if unsafe { km::GetFocus() } == h {
+        theme::style("edit", State { focus: true, ..Default::default() }).border_or(Color::rgb(0x00, 0x5f, 0xb8))
+    } else if theme::current().is_dark() {
+        Color::rgb(0x6e, 0x6e, 0x6e)
+    } else {
+        Color::rgb(0x7a, 0x7a, 0x7a)
+    }
+}
+
+/// The frame drawn again (the focus came or went), with the text inside.
+fn redraw_frame(h: HWND) {
+    unsafe {
+        let _ = Gdi::RedrawWindow(Some(h), None, None, Gdi::RDW_FRAME | Gdi::RDW_INVALIDATE);
+    }
+}
+
+/// A framed editor's line, one pixel round the window, outside its text and scroll bars.
+fn paint_frame(h: HWND) {
+    unsafe {
+        let dc = Gdi::GetWindowDC(Some(h));
+        let mut wr = RECT::default();
+        let _ = wm::GetWindowRect(h, &mut wr);
+        let (ww, wh) = (wr.right - wr.left, wr.bottom - wr.top);
+        let line = frame_colour(h);
+        for edge in [RECT { left: 0, top: 0, right: ww, bottom: 1 }, RECT { left: 0, top: wh - 1, right: ww, bottom: wh }, RECT { left: 0, top: 0, right: 1, bottom: wh }, RECT { left: ww - 1, top: 0, right: ww, bottom: wh }] {
+            win::fill(dc, &edge, line);
+        }
+        Gdi::ReleaseDC(Some(h), dc);
     }
 }
 
@@ -2547,13 +2585,6 @@ fn paint(h: HWND, v: &mut View) {
             let y = at_line(caret_line);
             win::fill(dc, &RECT { left: w - mw, top: y, right: w, bottom: y + win::px(h, 2) }, muted);
         }
-        // On a form: a line round it, as a text box has (the theme's border colour).
-        if v.framed {
-            let line = theme::current().var_color("--border").unwrap_or(if dark { Color::rgb(0x55, 0x55, 0x55) } else { Color::rgb(0xc8, 0xc8, 0xc8) });
-            for edge in [RECT { left: 0, top: 0, right: w, bottom: 1 }, RECT { left: 0, top: hgt - 1, right: w, bottom: hgt }, RECT { left: 0, top: 0, right: 1, bottom: hgt }, RECT { left: w - 1, top: 0, right: w, bottom: hgt }] {
-                win::fill(dc, &edge, line);
-            }
-        }
         let _ = Gdi::BitBlt(screen, 0, 0, w, hgt, Some(dc), 0, 0, Gdi::SRCCOPY);
         Gdi::SelectObject(dc, old_font);
         Gdi::SelectObject(dc, old_bmp);
@@ -2956,17 +2987,38 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         wm::WM_ERASEBKGND => LRESULT(1),
+        // Framed: a pixel kept round the window for the line (paint_frame).
+        wm::WM_NCCALCSIZE if v.framed => {
+            let r = win::def(h, msg, w, l);
+            let rc = if w.0 != 0 { unsafe { &mut (*(l.0 as *mut wm::NCCALCSIZE_PARAMS)).rgrc[0] } } else { unsafe { &mut *(l.0 as *mut RECT) } };
+            rc.left += 1;
+            rc.top += 1;
+            rc.right -= 1;
+            rc.bottom -= 1;
+            r
+        }
+        wm::WM_NCPAINT if v.framed => {
+            let r = win::def(h, msg, w, l);
+            paint_frame(h);
+            r
+        }
         wm::WM_GETDLGCODE => LRESULT(0x0004 | 0x0002 | 0x0080 | 0x0001), // all keys, tab, chars, arrows
         wm::WM_SETFOCUS => {
             unsafe {
                 let _ = wm::CreateCaret(h, None, win::px(h, 2), v.line_h);
                 let _ = wm::ShowCaret(Some(h));
             }
+            if v.framed {
+                redraw_frame(h);
+            }
             place_caret(h);
             LRESULT(0)
         }
         wm::WM_KILLFOCUS => {
             v.list = None;
+            if v.framed {
+                redraw_frame(h);
+            }
             if v.ghost.take().is_some() {
                 unsafe {
                     let _ = Gdi::InvalidateRect(Some(h), None, false);
