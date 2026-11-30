@@ -110,6 +110,7 @@ parts = [120]
 | `anchor` | | `left` `top` `right` `bottom` รวมกันได้, `all`, `none` |
 | `dock` | | `top` `bottom` `left` `right` `fill` — ตามลำดับในไฟล์ |
 | `class` | | CSS class คั่นด้วยเว้นวรรค |
+| `language` | textarea | `text` (ช่องข้อความธรรมดา) หรือภาษาโค้ด `sql` `rust` `css` `toml` — เป็นช่องเขียนโค้ดของ phai-editor: สีตามภาษา เลขบรรทัด ช่วยเติมคำ (`phai_editor::view::set_words`, `set_members` ให้คำของมันเอง ไม่ต้องมี language server) ในโค้ดยังเป็น `TextBox` เหมือนเดิม; Studio ใส่ `phai-editor` ใน Cargo.toml ให้เอง |
 | `enabled`, `visible` | | ค่าเริ่มต้น `true` |
 | `checked` | checkbox, radio | |
 | `group` | radio | เลขกลุ่ม radio ที่เลือกได้ทีละตัว |
