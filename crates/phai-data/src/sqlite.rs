@@ -34,6 +34,26 @@ pub trait FileSession {
             Err(e) => (Vec::new(), Some(e)),
         }
     }
+    /// The plan chosen for `sql`: a step a line with its depth. By default SQLite's
+    /// EXPLAIN QUERY PLAN, its rows' parents made depths.
+    fn plan(&mut self, sql: &str) -> Result<Vec<(usize, String)>, String> {
+        let rows = self.query(&format!("EXPLAIN QUERY PLAN {sql}"), usize::MAX)?.into_iter().next().map(|(r, _)| r.rows).unwrap_or_default();
+        Ok(depths_of(&rows.into_iter().map(|r| r.into_iter().map(|v| v.unwrap_or_default()).collect()).collect::<Vec<Vec<String>>>()))
+    }
+}
+
+/// EXPLAIN QUERY PLAN's rows (id, parent, notused, detail) as depths: a row's depth is one more
+/// than its parent's.
+pub fn depths_of(rows: &[Vec<String>]) -> Vec<(usize, String)> {
+    let mut depth_of: Vec<(String, usize)> = Vec::new();
+    let mut out = Vec::new();
+    for r in rows {
+        let (id, parent, detail) = (r.first().cloned().unwrap_or_default(), r.get(1).cloned().unwrap_or_default(), r.get(3).cloned().unwrap_or_default());
+        let d = depth_of.iter().find(|(i, _)| *i == parent).map(|(_, d)| d + 1).unwrap_or(0);
+        depth_of.push((id, d));
+        out.push((d, detail));
+    }
+    out
 }
 
 static ENGINE: RwLock<Option<Arc<dyn FileEngine>>> = RwLock::new(None);
@@ -149,6 +169,11 @@ pub fn version(path: &str, password: &str) -> Result<String, String> {
 /// Every statement of `sql`, in order, and each one's result.
 pub fn query(path: &str, password: &str, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
     open(path, password)?.query(sql, max)
+}
+
+/// The plan the file's engine chose for `sql`.
+pub fn plan(path: &str, password: &str, sql: &str) -> Result<Vec<(usize, String)>, String> {
+    open(path, password)?.plan(sql)
 }
 
 /// As [`query`], what ran before an error kept with it.

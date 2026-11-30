@@ -112,6 +112,28 @@ pub fn quote_std(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// A plan written as an indented tree (MySQL's FORMAT=TREE, PostgreSQL's EXPLAIN): a line with
+/// the arrow `->` is a step, its depth `(indent + shift) / step`; a line without one is a detail
+/// of the step before it, one deeper (the first line, PostgreSQL's top step, is depth 0).
+fn tree_lines(lines: &[String], step: usize, shift: usize) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut last = 0;
+    for l in lines.iter().filter(|l| !l.trim().is_empty()) {
+        let indent = l.len() - l.trim_start().len();
+        let t = l.trim_start();
+        if let Some(rest) = t.strip_prefix("->") {
+            last = (indent + shift) / step;
+            out.push((last, rest.trim().to_string()));
+        } else if out.is_empty() {
+            last = 0;
+            out.push((0, t.trim_end().to_string()));
+        } else {
+            out.push((last + 1, t.trim_end().to_string()));
+        }
+    }
+    out
+}
+
 /// One statement's result as a grid.
 fn grid_of(r: Result1, cut: bool) -> Grid {
     Grid {
@@ -436,6 +458,24 @@ impl Connection {
 
     pub fn query(&self, database: Option<&str>, sql: &str) -> Result<Grid, String> {
         Ok(to_grid(self.run(database, sql, MAX_ROWS)?))
+    }
+
+    /// The plan the database chose for query `sql` (not run): a step a line, each with its depth
+    /// in the plan's tree. A file: its engine's (SQLite's EXPLAIN QUERY PLAN, or phai-sql's
+    /// own); MySQL: EXPLAIN FORMAT=TREE; PostgreSQL: EXPLAIN.
+    pub fn plan(&self, database: Option<&str>, sql: &str) -> Result<Vec<(usize, String)>, String> {
+        let sql = sql.trim().trim_end_matches(';').trim();
+        match self.kind {
+            Kind::Sqlite => sqlite::plan(&self.host, &self.password, sql),
+            Kind::MySql => {
+                let text = self.run(database, &format!("EXPLAIN FORMAT=TREE {sql}"), usize::MAX)?.into_iter().next().and_then(|(r, _)| r.rows.into_iter().next()).and_then(|r| r.into_iter().next().flatten()).unwrap_or_default();
+                Ok(tree_lines(&text.lines().map(str::to_string).collect::<Vec<_>>(), 4, 0))
+            }
+            Kind::Postgres => {
+                let lines: Vec<String> = self.run(database, &format!("EXPLAIN {sql}"), usize::MAX)?.into_iter().next().map(|(r, _)| r.rows).unwrap_or_default().into_iter().filter_map(|r| r.into_iter().next().flatten()).collect();
+                Ok(tree_lines(&lines, 6, 4))
+            }
+        }
     }
 
     /// Every statement of `sql` with its own result, in order; a statement that fails stops it,
@@ -1068,6 +1108,29 @@ mod binding_tests {
         let ok = c.query_sets(None, "SELECT 1 AS one; SELECT 2 AS two");
         assert_eq!((ok.sets.len(), ok.error.clone()), (2, None));
         assert_eq!(ok.sets[1].columns, vec!["two".to_string()]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A plan as an indented tree becomes steps with depths: MySQL's FORMAT=TREE, PostgreSQL's
+    /// EXPLAIN (its details under a step one deeper), SQLite's rows by their parents.
+    #[test]
+    fn plans_become_steps_with_depths() {
+        let mysql: Vec<String> = ["-> Nested loop inner join  (cost=1.1 rows=1)", "    -> Table scan on t  (cost=0.35 rows=1)", "    -> Index lookup on u using ut (t_id=t.id)  (cost=0.35 rows=1)"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(tree_lines(&mysql, 4, 0), vec![(0, "Nested loop inner join  (cost=1.1 rows=1)".to_string()), (1, "Table scan on t  (cost=0.35 rows=1)".to_string()), (1, "Index lookup on u using ut (t_id=t.id)  (cost=0.35 rows=1)".to_string())]);
+        let pg: Vec<String> = ["Hash Join  (cost=1.09..2.20 rows=3 width=64)", "  Hash Cond: (u.t_id = t.id)", "  ->  Seq Scan on u  (cost=0.00..1.03 rows=3 width=36)", "  ->  Hash  (cost=1.04..1.04 rows=4 width=36)", "        ->  Seq Scan on t  (cost=0.00..1.04 rows=4 width=36)", "              Filter: (a > 1)"].iter().map(|s| s.to_string()).collect();
+        let steps = tree_lines(&pg, 6, 4);
+        assert_eq!(steps.iter().map(|(d, _)| *d).collect::<Vec<_>>(), vec![0, 1, 1, 1, 2, 3]);
+        assert_eq!(steps[4].1, "Seq Scan on t  (cost=0.00..1.04 rows=4 width=36)");
+        let rows: Vec<Vec<String>> = [["2", "0", "0", "SCAN t"], ["5", "0", "0", "SEARCH u USING INDEX ut (t_id=?)"], ["9", "5", "0", "detail"]].iter().map(|r| r.iter().map(|s| s.to_string()).collect()).collect();
+        assert_eq!(sqlite::depths_of(&rows), vec![(0, "SCAN t".to_string()), (0, "SEARCH u USING INDEX ut (t_id=?)".to_string()), (1, "detail".to_string())]);
+        // The built-in SQLite's own plan, through Connection::plan.
+        let path = std::env::temp_dir().join(format!("phai-data-plan-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let c = Connection { kind: Kind::Sqlite, host: path.to_string_lossy().to_string(), ..Default::default() };
+        c.query(None, "CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER); CREATE INDEX ta ON t (a)").unwrap();
+        let plan = c.plan(None, "SELECT id FROM t WHERE a = 1;").unwrap();
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert!(plan[0].1.starts_with("SEARCH t USING COVERING INDEX ta"), "{plan:?}");
         let _ = std::fs::remove_file(&path);
     }
 }
