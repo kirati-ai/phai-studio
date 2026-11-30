@@ -109,6 +109,7 @@ pub const CONTROL: &[Spec] = &[
     spec("appearance", "Appearance", "Appearance", Ty::Choice(&["normal", "button"]), "normal", &[Kind::Checkbox, Kind::Radio], How::Call, "A box to tick, or a button that stays pressed while ticked."),
     spec("word_wrap", "WordWrap", "Behavior", Ty::Bool, "true", &[Kind::Textarea], How::Code, "Long lines wrap at the edge; off, it scrolls sideways."),
     spec("scroll_bars", "ScrollBars", "Appearance", Ty::Choice(&["none", "vertical", "horizontal", "both"]), "vertical", &[Kind::Textarea], How::Code, "Which scroll bars it has."),
+    spec("language", "Language", "Behavior", Ty::Choice(&["text", "sql", "rust", "css", "toml"]), "text", &[Kind::Textarea], How::Code, "A code language makes it a code editor: colours for the language, line numbers, completion (phai-editor, named in Cargo.toml for it); text, a plain box."),
     runtime_only(spec("allow_drop", "AllowDrop", "Behavior", Ty::Bool, "false", &[], How::Call, "Files dragged from Explorer can be dropped on it - its DragDrop event.")),
     // Numbers and ranges.
     spec("increment", "Increment", "Behavior", Ty::Int(1, 1_000_000), "1", &[Kind::Number], How::Call, "How much an arrow adds or takes away."),

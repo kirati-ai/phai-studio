@@ -238,6 +238,16 @@ fn context_items(f: &FormFile) -> Vec<crate::model::MenuItem> {
 }
 
 /// The `phai_ui::ctl` type of a control of `kind` - its field's type in the generated struct.
+/// A textarea's code language (`language = "sql"`), when it is one: it is a code editor then.
+pub fn code_language(c: &Control) -> Option<&str> {
+    (c.kind == Kind::Textarea).then(|| c.word("language")).flatten().filter(|l| !l.is_empty() && *l != "text")
+}
+
+/// Whether a form has a code editor - its project needs phai-editor.
+pub fn needs_editor(f: &FormFile) -> bool {
+    f.control.iter().any(|c| code_language(c).is_some())
+}
+
 pub fn ctl_type(kind: Kind) -> &'static str {
     match kind {
         Kind::Label => "Label",
@@ -748,6 +758,9 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
             Kind::Group => format!("controls::group(hwnd, {text}, {id}, {font})"),
             Kind::Tabs => format!("controls::tabs(hwnd, {id}, {font}, &[{}])", c.tabs.iter().map(|s| format!("t({})", lit(s))).collect::<Vec<_>>().join(", ")),
             Kind::Statusbar => format!("controls::status_bar(hwnd, {id}, {font})"),
+            // Language: a code editor (phai-editor) - it answers as an edit box does, so the
+            // control is still a TextBox.
+            Kind::Textarea if code_language(c).is_some() => format!("{{ let e = phai_editor::view::create(hwnd, {id}, {}, \"\"); phai_editor::view::set_language(e, phai_editor::syntax::Language::named({})); phai_editor::view::set_framed(e, true); e }}", lit(&text_of(c)), lit(code_language(c).unwrap_or("text"))),
             Kind::Textarea => format!("win::textarea_with(hwnd, {}, {id}, {font}, {}, {})", lit(&text_of(c)), c.flag("word_wrap", true), lit(c.word("scroll_bars").unwrap_or("vertical"))),
             Kind::Date => format!("win::date_with(hwnd, {id}, {font}, {}, {})", c.flag("show_check_box", false), c.flag("show_up_down", false)),
             Kind::Number => format!("win::number(hwnd, {id}, {font}, {}, {}, {})", c.min.unwrap_or(0), c.max.unwrap_or(100), c.value.unwrap_or(0)),
@@ -2276,5 +2289,25 @@ page = 1
         assert!(code.contains("phai_ui::form::set_item_enabled(hwnd, Some(toolbar), ID_SAVE_FILE, false);"), "{code}");
         assert!(code.contains("phai_ui::form::set_item_checked(hwnd, Some(toolbar), ID_WRAP, true);"), "{code}");
         assert!(!again.handlers().contains(&String::new()), "a separator has no method");
+    }
+
+    /// A textarea with a code language is phai-editor's editor - still a TextBox - and the form
+    /// needs phai-editor; text (or none) is the plain box.
+    #[test]
+    fn a_textarea_with_a_language_is_a_code_editor() {
+        let mut f = FormFile::new("MainWindow");
+        let mut sql = Control::new(Kind::Textarea, "sql", [0, 0, 300, 120]);
+        sql.set_prop("language", Some(toml::Value::String("sql".into())));
+        f.control.push(sql);
+        let mut plain = Control::new(Kind::Textarea, "notes", [0, 130, 300, 60]);
+        plain.set_prop("language", Some(toml::Value::String("text".into())));
+        f.control.push(plain);
+        let code = generate(&f, &Default::default());
+        assert!(code.contains("phai_editor::view::create(hwnd, CONTROL_SQL, \"\", \"\"); phai_editor::view::set_language(e, phai_editor::syntax::Language::named(\"sql\"));"), "{code}");
+        assert!(code.contains("pub sql: phai_ui::ctl::TextBox,"), "{code}");
+        assert!(code.contains("win::textarea_with(hwnd, \"\", CONTROL_NOTES"), "{code}");
+        assert!(needs_editor(&f));
+        f.control.remove(0);
+        assert!(!needs_editor(&f));
     }
 }

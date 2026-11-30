@@ -33,6 +33,37 @@ pub fn phai_data_dependency() -> String {
     library_dependency(&phai_data_path())
 }
 
+/// Where phai-editor is on this machine, as phai-data is found.
+pub fn phai_editor_path() -> PathBuf {
+    if let Some(installed) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("phai-editor"))).filter(|d| d.join("Cargo.toml").is_file()) {
+        return installed;
+    }
+    let here = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("crates").join("phai-editor");
+    here.canonicalize().map(|p| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\"))).unwrap_or(here)
+}
+
+/// A project's Cargo.toml with phai-editor among its dependencies - a form has a code editor
+/// (a textarea's `language`). Unchanged when it is there.
+pub fn with_phai_editor(cargo_toml: &str) -> String {
+    with_library(cargo_toml, "phai-editor", &library_dependency(&phai_editor_path()))
+}
+
+/// The project of form `form` (the folder up from it with a Cargo.toml) given phai-editor when the
+/// form needs it. Whether Cargo.toml was changed.
+pub fn editor_for_form(form: &Path, f: &phai_form::FormFile) -> std::io::Result<bool> {
+    if !phai_form::codegen::needs_editor(f) {
+        return Ok(false);
+    }
+    let Some(toml) = form.ancestors().skip(1).map(|d| d.join("Cargo.toml")).find(|p| p.is_file()) else { return Ok(false) };
+    let text = std::fs::read_to_string(&toml)?;
+    let with = with_phai_editor(&text);
+    if with == text {
+        return Ok(false);
+    }
+    std::fs::write(&toml, with)?;
+    Ok(true)
+}
+
 /// Whether this Phai Studio was installed from the Microsoft Store: an MSIX package lives in
 /// `WindowsApps`, a folder no one writes in, whose name changes with every update.
 pub fn from_store(exe: &Path) -> bool {
@@ -62,7 +93,13 @@ pub fn library_line(local: &Path, repo: &str, version: &str, want_git: bool) -> 
 
 /// A project's Cargo.toml with phai-data among its dependencies (unchanged when it is there).
 pub fn with_phai_data(cargo_toml: &str) -> String {
-    if cargo_toml.lines().any(|l| l.trim_start().starts_with("phai-data")) {
+    with_library(cargo_toml, "phai-data", &phai_data_dependency())
+}
+
+/// A project's Cargo.toml with library `name` (`line` how it is named) under [dependencies];
+/// unchanged when it is there.
+pub fn with_library(cargo_toml: &str, name: &str, line: &str) -> String {
+    if cargo_toml.lines().any(|l| l.trim_start().strip_prefix(name).is_some_and(|r| r.trim_start().starts_with('='))) {
         return cargo_toml.to_string();
     }
     let mut out = String::new();
@@ -71,13 +108,13 @@ pub fn with_phai_data(cargo_toml: &str) -> String {
         out.push_str(l);
         out.push(char::from(10));
         if !added && l.trim() == "[dependencies]" {
-            out.push_str(&format!("phai-data = {}", phai_data_dependency()));
+            out.push_str(&format!("{name} = {line}"));
             out.push(char::from(10));
             added = true;
         }
     }
     if !added {
-        out.push_str(&format!("{}[dependencies]{}phai-data = {}{}", char::from(10), char::from(10), phai_data_dependency(), char::from(10)));
+        out.push_str(&format!("{}[dependencies]{}{name} = {line}{}", char::from(10), char::from(10), char::from(10)));
     }
     out
 }
@@ -495,8 +532,8 @@ pub fn pick_folder(owner: HWND, title: &str) -> Option<PathBuf> {
 }
 
 /// The Phai libraries a project may name, each with where this Phai Studio has it.
-fn libraries() -> [(&'static str, PathBuf); 3] {
-    [("phai-ui", phai_ui_path()), ("phai-data", phai_data_path()), ("phai-web", crate::web::phai_web_path())]
+fn libraries() -> [(&'static str, PathBuf); 4] {
+    [("phai-ui", phai_ui_path()), ("phai-data", phai_data_path()), ("phai-web", crate::web::phai_web_path()), ("phai-editor", phai_editor_path())]
 }
 
 /// A project's Cargo.toml with each Phai library whose `path` leads nowhere - Phai Studio
@@ -648,5 +685,20 @@ orientation = \"portrait\""), "{toml}");
         let dir = PathBuf::from(std::env::var("PHAI_NEW_DIR").expect("PHAI_NEW_DIR"));
         std::fs::create_dir_all(&dir).unwrap();
         create(&dir).unwrap();
+    }
+
+    /// A library named once under [dependencies], the line given; a second time changes nothing
+    /// (phai-editor for a form with a code editor, phai-data for a bound grid).
+    #[test]
+    fn a_library_is_named_once() {
+        let toml = "[package]\nname = \"shop\"\n\n[dependencies]\nphai-ui = { path = \"x\" }\n";
+        let once = with_library(toml, "phai-editor", "{ path = \"e\" }");
+        assert!(once.contains("[dependencies]\nphai-editor = { path = \"e\" }\nphai-ui"), "{once}");
+        assert_eq!(with_library(&once, "phai-editor", "{ path = \"other\" }"), once);
+        // A name that only begins the same is another library.
+        let ed = with_library("[dependencies]\nphai-editor-extra = \"1\"\n", "phai-editor", "{ path = \"e\" }");
+        assert!(ed.contains("phai-editor = { path"), "{ed}");
+        let none = with_library("[package]\nname = \"a\"\n", "phai-data", "{ path = \"d\" }");
+        assert!(none.ends_with("[dependencies]\nphai-data = { path = \"d\" }\n"), "{none}");
     }
 }

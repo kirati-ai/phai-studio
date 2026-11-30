@@ -66,6 +66,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Build", "สร้างโปรแกรม"),
     ("Run", "รัน"),
     ("Format Query", "จัดรูปแบบคำสั่ง SQL"),
+    ("A code language makes it a code editor: colours for the language, line numbers, completion (phai-editor, named in Cargo.toml for it); text, a plain box.", "ภาษาโค้ดทำให้เป็นช่องเขียนโค้ด: สีตามภาษา เลขบรรทัด ช่วยเติมคำ (phai-editor ใส่ใน Cargo.toml ให้เอง) text = ช่องข้อความธรรมดา"),
     ("The query is laid out already", "คำสั่งจัดรูปแบบไว้แล้ว"),
     ("Stop", "หยุด"),
     ("Kind", "ชนิด"),

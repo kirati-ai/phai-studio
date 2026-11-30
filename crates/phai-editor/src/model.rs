@@ -602,6 +602,11 @@ impl Model {
         self.caret = start + b;
     }
 
+    /// Whether there is a change Undo would take back.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
     pub fn undo(&mut self) {
         let Some(e) = self.undo.pop() else { return };
         self.buf.delete(e.at, e.inserted.len());

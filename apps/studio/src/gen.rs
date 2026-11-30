@@ -89,6 +89,12 @@ pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
         if check {
             continue;
         }
+        // A code editor on the form: the project names phai-editor.
+        match crate::project::editor_for_form(form, &f) {
+            Ok(true) => out.written.push(form.ancestors().skip(1).map(|d| d.join("Cargo.toml")).find(|p| p.is_file()).unwrap_or_default()),
+            Ok(false) => {}
+            Err(e) => out.failed.push((form.clone(), e.to_string())),
+        }
         if !user_path.exists() {
             match std::fs::write(&user_path, codegen::user_stub(&f)) {
                 Ok(()) => out.written.push(user_path),

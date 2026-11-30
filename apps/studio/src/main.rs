@@ -8250,6 +8250,8 @@ impl Studio {
                 let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
                 let opts = theme_options(path, f.form.theme.as_deref());
                 let _ = std::fs::write(dir.join(format!("{file}_ui.rs")), codegen::generate(&f, &opts));
+                // A code editor on it: the project names phai-editor.
+                let _ = project::editor_for_form(path, &f);
                 let user = dir.join(format!("{file}.rs"));
                 if !user.exists() {
                     let _ = std::fs::write(&user, codegen::user_stub(&f));

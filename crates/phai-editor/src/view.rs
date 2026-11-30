@@ -550,6 +550,13 @@ struct View {
     list: Option<Box<crate::popup::Popup>>,
     /// Every completion the server gave; the list shows those that start with what is typed.
     all_items: Vec<crate::lsp::Completion>,
+    /// Completions of its own, with no language server: the list opens as a word is typed, or
+    /// with Ctrl+Space ([`set_words`]).
+    words: Vec<crate::lsp::Completion>,
+    /// After `name.`: the words of `name` - a table's columns ([`set_members`]).
+    members: Vec<(String, Vec<crate::lsp::Completion>)>,
+    /// A line round it, as a form's text box has ([`set_framed`]).
+    framed: bool,
     /// Edits since the file was opened, as the server counts versions.
     pub version: i64,
     find: Option<FindBar>,
@@ -857,7 +864,7 @@ pub fn create(parent: HWND, id: i32, text: &str, path: &str) -> HWND {
         let font = code_font(h);
         let (line_h, char_w) = metrics(h, font);
         let (thai, thai_dy, line_h) = thai_font(h, font, line_h);
-        win::set_state(h, Box::new(View { pt: font_size(), face: crate::prefs::get().font, model: Model::new(text), lang: Language::of(path), font, thai, thai_dy, line_h, char_w, top: 0, left: 0, comments: vec![], comments_for: usize::MAX, edits: 0, dragging: false, high_surrogate: None, swallow_char: false, marks: vec![], hover: None, tracking: false, tip: None, box_from: None, opts: Default::default(), lenses: vec![], bookmarks: vec![], regions: vec![], regions_for: usize::MAX, folded: vec![], rows: vec![], wrap_cols: 0, rows_cols: 0, peeking: false, signing: false, args_list: false, list_at: usize::MAX, list: None, all_items: vec![], version: 1, find: None, query: String::new(), hits: vec![], hits_for: usize::MAX, breakpoints: vec![], current: None, lines_were: 0, conditional: vec![], disabled: vec![], coverage: Default::default(), changes: Default::default(), tests: vec![], tests_for: usize::MAX, clicked_test: None, tracepoints: vec![], grown: vec![], hints: vec![], depths: vec![], depths_for: usize::MAX, sticky: vec![], ghost: None, last_taken: 0 }));
+        win::set_state(h, Box::new(View { pt: font_size(), face: crate::prefs::get().font, model: Model::new(text), lang: Language::of(path), font, thai, thai_dy, line_h, char_w, top: 0, left: 0, comments: vec![], comments_for: usize::MAX, edits: 0, dragging: false, high_surrogate: None, swallow_char: false, marks: vec![], hover: None, tracking: false, tip: None, box_from: None, opts: Default::default(), lenses: vec![], bookmarks: vec![], regions: vec![], regions_for: usize::MAX, folded: vec![], rows: vec![], wrap_cols: 0, rows_cols: 0, peeking: false, signing: false, args_list: false, list_at: usize::MAX, list: None, all_items: vec![], words: vec![], members: vec![], framed: false, version: 1, find: None, query: String::new(), hits: vec![], hits_for: usize::MAX, breakpoints: vec![], current: None, lines_were: 0, conditional: vec![], disabled: vec![], coverage: Default::default(), changes: Default::default(), tests: vec![], tests_for: usize::MAX, clicked_test: None, tracepoints: vec![], grown: vec![], hints: vec![], depths: vec![], depths_for: usize::MAX, sticky: vec![], ghost: None, last_taken: 0 }));
         // The studio's shortcuts leave typing keys to a box: this is one.
         win::register_kind(h, win::Kind::Edit);
         let _ = windows::Win32::UI::Controls::SetWindowTheme(h, if theme::current().is_dark() { windows::core::w!("DarkMode_Explorer") } else { windows::core::w!("Explorer") }, PCWSTR::null());
@@ -1193,6 +1200,73 @@ pub fn asking_list(h: HWND) {
     if let Some(v) = view(h) {
         v.list_at = word_before(v).0;
     }
+}
+
+/// The editor's own completions, with no language server: `words` offered as a word is typed
+/// (and with Ctrl+Space) - SQL's keywords and a database's tables, say.
+pub fn set_words(h: HWND, words: Vec<crate::lsp::Completion>) {
+    if let Some(v) = view(h) {
+        v.words = words;
+    }
+}
+
+/// After `name.` the words of `name` - each table's columns. Names match in any case, quoted or
+/// not (`"Orders".`).
+pub fn set_members(h: HWND, members: Vec<(String, Vec<crate::lsp::Completion>)>) {
+    if let Some(v) = view(h) {
+        v.members = members;
+    }
+}
+
+/// A line round it in the theme's border colour - on a form, beside text boxes.
+pub fn set_framed(h: HWND, on: bool) {
+    if let Some(v) = view(h) {
+        v.framed = on;
+        unsafe {
+            let _ = Gdi::InvalidateRect(Some(h), None, false);
+        }
+    }
+}
+
+/// The language its colours are for (a form's `language`).
+pub fn set_language(h: HWND, lang: Language) {
+    if let Some(v) = view(h) {
+        v.lang = lang;
+        unsafe {
+            let _ = Gdi::InvalidateRect(Some(h), None, false);
+        }
+    }
+}
+
+/// A word list item: what it shows, what it puts in, what it is.
+pub fn word(label: &str, detail: &str) -> crate::lsp::Completion {
+    crate::lsp::Completion { label: label.to_string(), insert: label.to_string(), detail: detail.to_string(), doc: String::new() }
+}
+
+/// The editor's own list opened at the caret: after `name.` that name's members, else its words.
+/// False when it has none to offer.
+fn own_list(h: HWND, after_dot: bool) -> bool {
+    let Some(v) = view(h) else { return false };
+    let items = if after_dot {
+        let (start, _) = word_before(v);
+        let text = v.model.buf.text();
+        let before = text[..start.min(text.len())].strip_suffix('.').unwrap_or("");
+        let name: String = before.chars().rev().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '"' | '`' | ']' | '[')).collect::<Vec<_>>().into_iter().rev().collect();
+        let name = name.trim_matches(|c| matches!(c, '"' | '`' | '[' | ']'));
+        match v.members.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            Some((_, m)) => m.clone(),
+            None => return false,
+        }
+    } else {
+        if v.words.is_empty() {
+            return false;
+        }
+        v.words.clone()
+    };
+    v.list_at = word_before(v).0;
+    v.all_items = items;
+    filter_list(h);
+    true
 }
 
 /// The language server's completions, as a list under the caret, filtered by what is typed.
@@ -1829,7 +1903,7 @@ pub fn duplicate(h: HWND) {
 /// Comments the chosen lines or takes the comment off, as Ctrl+/ does.
 pub fn toggle_comment(h: HWND) {
     if let Some(v) = view(h) {
-        v.model.toggle_comment("//");
+        v.model.toggle_comment(v.lang.comment_mark());
         changed(h);
     }
 }
@@ -2473,6 +2547,13 @@ fn paint(h: HWND, v: &mut View) {
             let y = at_line(caret_line);
             win::fill(dc, &RECT { left: w - mw, top: y, right: w, bottom: y + win::px(h, 2) }, muted);
         }
+        // On a form: a line round it, as a text box has (the theme's border colour).
+        if v.framed {
+            let line = theme::current().var_color("--border").unwrap_or(if dark { Color::rgb(0x55, 0x55, 0x55) } else { Color::rgb(0xc8, 0xc8, 0xc8) });
+            for edge in [RECT { left: 0, top: 0, right: w, bottom: 1 }, RECT { left: 0, top: hgt - 1, right: w, bottom: hgt }, RECT { left: 0, top: 0, right: 1, bottom: hgt }, RECT { left: w - 1, top: 0, right: w, bottom: hgt }] {
+                win::fill(dc, &edge, line);
+            }
+        }
         let _ = Gdi::BitBlt(screen, 0, 0, w, hgt, Some(dc), 0, 0, Gdi::SRCCOPY);
         Gdi::SelectObject(dc, old_font);
         Gdi::SelectObject(dc, old_bmp);
@@ -2618,7 +2699,14 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
     }
     if vk == 0x20 && ctrl {
         v.list_at = word_before(v).0;
-        notify(h, COMPLETE);
+        // Its own words first; a language server, if the window has one, answers after.
+        let dot = {
+            let (start, _) = word_before(v);
+            start > 0 && v.model.buf.text().as_bytes().get(start - 1) == Some(&b'.')
+        };
+        if !own_list(h, dot) {
+            notify(h, COMPLETE);
+        }
         return true;
     }
     if vk == 0x7B && !ctrl {
@@ -2627,7 +2715,7 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
     }
     // Ctrl+/ (and Ctrl+K on the numeric pad's /): comment the lines, or take the comment off.
     if ctrl && (vk == 0xBF || vk == 0x6F) {
-        v.model.toggle_comment("//");
+        v.model.toggle_comment(v.lang.comment_mark());
         changed(h);
         return true;
     }
@@ -2739,8 +2827,129 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
     true
 }
 
+/// The text as a Windows edit box gives it: lines ending in CR LF.
+fn edit_text(v: &View) -> String {
+    v.model.buf.text().replace('\n', "\r\n")
+}
+
+/// A byte offset in the text as an edit box counts places: UTF-16 units, a line end two.
+fn edit_pos(text: &str, byte: usize) -> usize {
+    let b = byte.min(text.len());
+    text[..b].encode_utf16().count() + text[..b].matches('\n').count()
+}
+
+/// An edit box's place (UTF-16 units, a line end two) as a byte offset; past the end, the end.
+fn byte_pos(text: &str, pos: usize) -> usize {
+    let mut at = 0;
+    for (i, c) in text.char_indices() {
+        if at >= pos {
+            return i;
+        }
+        at += if c == '\n' { 2 } else { c.len_utf16() };
+    }
+    text.len()
+}
+
+/// A NUL-ended UTF-16 string a message points at.
+fn wide_at(p: isize) -> String {
+    if p == 0 {
+        return String::new();
+    }
+    let p = p as *const u16;
+    let mut n = 0;
+    unsafe {
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+    }
+}
+
+/// The messages a Windows edit box answers - its text, its selection, Undo - so a form's
+/// textarea can be this editor (`language = "sql"`) and the program's code stay a TextBox's.
+/// `None`: not one of them.
+fn edit_message(h: HWND, v: &mut View, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+    match msg {
+        wm::WM_GETTEXTLENGTH => Some(LRESULT(edit_text(v).encode_utf16().count() as isize)),
+        wm::WM_GETTEXT => {
+            let text: Vec<u16> = edit_text(v).encode_utf16().collect();
+            let room = w.0;
+            if room == 0 || l.0 == 0 {
+                return Some(LRESULT(0));
+            }
+            let n = text.len().min(room - 1);
+            unsafe {
+                std::ptr::copy_nonoverlapping(text.as_ptr(), l.0 as *mut u16, n);
+                *(l.0 as *mut u16).add(n) = 0;
+            }
+            Some(LRESULT(n as isize))
+        }
+        wm::WM_SETTEXT => {
+            let text = wide_at(l.0).replace("\r\n", "\n").replace('\r', "\n");
+            v.model = Model::new(&text);
+            v.top = 0;
+            v.left = 0;
+            v.list = None;
+            changed(h);
+            Some(LRESULT(1))
+        }
+        0x00B0 /* EM_GETSEL */ => {
+            let text = v.model.buf.text();
+            let (a, b) = v.model.selection();
+            let (a, b) = (edit_pos(&text, a), edit_pos(&text, b));
+            unsafe {
+                if w.0 != 0 {
+                    *(w.0 as *mut u32) = a as u32;
+                }
+                if l.0 != 0 {
+                    *(l.0 as *mut u32) = b as u32;
+                }
+            }
+            Some(LRESULT(((b.min(0xFFFF) << 16) | a.min(0xFFFF)) as isize))
+        }
+        0x00B1 /* EM_SETSEL */ => {
+            let text = v.model.buf.text();
+            let (start, end) = (w.0 as isize, l.0);
+            if start == -1 {
+                // No selection; the caret stays.
+                v.model.anchor = v.model.caret;
+            } else {
+                let end = if end < 0 { text.len() } else { byte_pos(&text, end as usize) };
+                v.model.anchor = byte_pos(&text, start as usize);
+                v.model.caret = end;
+            }
+            v.model.extra.clear();
+            place_caret(h);
+            unsafe {
+                let _ = Gdi::InvalidateRect(Some(h), None, false);
+            }
+            Some(LRESULT(0))
+        }
+        0x00C2 /* EM_REPLACESEL */ => {
+            let text = wide_at(l.0).replace("\r\n", "\n").replace('\r', "\n");
+            v.model.insert(&text);
+            changed(h);
+            Some(LRESULT(0))
+        }
+        0x00B7 /* EM_SCROLLCARET */ => {
+            place_caret(h);
+            Some(LRESULT(1))
+        }
+        0x00C6 /* EM_CANUNDO */ => Some(LRESULT(v.model.can_undo() as isize)),
+        0x00C7 /* EM_UNDO */ => {
+            v.model.undo();
+            changed(h);
+            Some(LRESULT(1))
+        }
+        _ => None,
+    }
+}
+
 extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let Some(v) = view(h) else { return win::def(h, msg, w, l) };
+    if let Some(r) = edit_message(h, v, msg, w, l) {
+        return r;
+    }
     match msg {
         wm::WM_PAINT => {
             paint(h, v);
@@ -2955,13 +3164,18 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         v.list = None;
                         v.all_items.clear();
                         v.list_at = word_before(v).0;
-                        notify(h, COMPLETE);
+                        if !(s == "." && own_list(h, true)) {
+                            notify(h, COMPLETE);
+                        }
                     } else if v.list.is_some() {
                         if s.chars().all(|c| c.is_alphanumeric() || c == '_') {
                             filter_list(h);
                         } else {
                             v.list = None;
                         }
+                    } else if !v.words.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_') && word_before(v).1.chars().count() == 1 {
+                        // A word begun: the editor's own words offered, as SSMS's IntelliSense does.
+                        own_list(h, false);
                     }
                 }
             }
@@ -3284,5 +3498,85 @@ mod ghost_tests {
         assert_eq!(next_word_end("\n    return"), 1);
         assert_eq!(next_word_end("x_1.len()"), 3);
         assert_eq!(next_word_end(""), 0);
+    }
+}
+
+#[cfg(test)]
+mod edit_box_tests {
+    use super::*;
+
+    fn host() -> (HWND, HWND) {
+        win::init();
+        extern "system" fn host_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            win::def(h, msg, w, l)
+        }
+        let class = win::register("PhaiEditorEditBoxHost", Some(host_proc), None);
+        let host = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 500, 300, None, None, Some(win::instance()), None).unwrap_or_default() };
+        let ed = create(host, 7, "", "query.sql");
+        win::move_to(ed, 0, 0, 480, 260);
+        (host, ed)
+    }
+
+    fn send(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+        unsafe { wm::SendMessageW(h, msg, Some(WPARAM(w)), Some(LPARAM(l))).0 }
+    }
+
+    /// The editor answers what a Windows edit box answers - text with CR LF, places in UTF-16
+    /// units (a line end two), the selection, a replacement, Undo - so a textarea can be it.
+    #[test]
+    fn it_answers_as_an_edit_box() {
+        let (host, ed) = host();
+        let set = win::wide("select 1\r\nfrom ไทย");
+        assert_eq!(send(ed, wm::WM_SETTEXT, 0, set.as_ptr() as isize), 1);
+        assert_eq!(text(ed), "select 1\nfrom ไทย", "kept with LF inside");
+        assert_eq!(win::text_of(ed), "select 1\r\nfrom ไทย", "given with CR LF");
+        assert_eq!(send(ed, wm::WM_GETTEXTLENGTH, 0, 0), 18, "8 + CR LF + 5 + 3");
+        // "from" is 10..14 as an edit box counts.
+        send(ed, 0x00B1, 10, 14);
+        let (mut a, mut b) = (0u32, 0u32);
+        send(ed, 0x00B0, &mut a as *mut u32 as usize, &mut b as *mut u32 as isize);
+        assert_eq!((a, b), (10, 14));
+        assert_eq!(selected_text(ed), "from");
+        let with = win::wide("FROM");
+        send(ed, 0x00C2, 1, with.as_ptr() as isize);
+        assert_eq!(text(ed), "select 1\nFROM ไทย");
+        assert_eq!(send(ed, 0x00C6, 0, 0), 1, "something to undo");
+        send(ed, 0x00C7, 0, 0);
+        assert_eq!(text(ed), "select 1\nfrom ไทย");
+        // (0, -1): everything.
+        send(ed, 0x00B1, 0, -1);
+        assert_eq!(selected_text(ed), "select 1\nfrom ไทย");
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// Its own words with no language server: a word begun opens the list; after `table.` the
+    /// table's columns (the name in any case, quoted or not).
+    #[test]
+    fn its_own_words_and_a_tables_columns() {
+        let (host, ed) = host();
+        set_words(ed, vec![word("SELECT", "keyword"), word("orders", "table")]);
+        set_members(ed, vec![("Orders".into(), vec![word("id", "INTEGER"), word("note", "TEXT")])]);
+        unsafe {
+            let _ = wm::ShowWindow(host, wm::SW_SHOWNOACTIVATE);
+            wm::SendMessageW(ed, wm::WM_SETFOCUS, None, None);
+            wm::SendMessageW(ed, wm::WM_CHAR, Some(WPARAM('o' as usize)), None);
+        }
+        assert!(list_open(ed), "a word begun: the list");
+        let shown = view(ed).and_then(|v| v.list.as_ref().map(|l| l.items.iter().map(|c| c.label.clone()).collect::<Vec<_>>()));
+        assert_eq!(shown, Some(vec!["orders".to_string()]));
+        let t = win::wide("select \"orders\"");
+        send(ed, wm::WM_SETTEXT, 0, t.as_ptr() as isize);
+        send(ed, 0x00B1, 15, 15);
+        unsafe {
+            wm::SendMessageW(ed, wm::WM_CHAR, Some(WPARAM('.' as usize)), None);
+        }
+        assert!(list_open(ed), "after a table's name and a dot: its columns");
+        let all = view(ed).map(|v| v.all_items.iter().map(|c| c.label.clone()).collect::<Vec<_>>());
+        assert_eq!(all, Some(vec!["id".to_string(), "note".to_string()]));
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
     }
 }
