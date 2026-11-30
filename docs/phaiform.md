@@ -130,7 +130,7 @@ parts = [120]
 | `min` `max` `value` | number, slider, progress | ช่วงค่าและค่าเริ่มต้น (ค่าเริ่ม 0, 100, 0) |
 | `font_size` | | pt ของ control นี้ ทับของฟอร์ม |
 | `bold` | | ตัวหนา — `font-weight: bold` |
-| `back_color` `fore_color` `border_color` | | สีแบบ CSS (`#12855f`, `rgb(…)`, `orange`) ทับธีม — `background` `color` `border-color` |
+| `back_color` `fore_color` `border_color` | | สีแบบ CSS (`#12855f`, `rgb(…)`, `orange`) ทับธีม — `background` `color` `border-color`; หรือตัวแปรของธีม `var(--pane-back)` / `var(--pane-back, #fbeeee)` ที่อ่านจากธีมตอนนั้น จึงตามเมื่อสลับสว่าง/มืด (สีของ grid `header_back_color` `alternate_row_color` ก็ใช้ `var()` ได้) |
 | `radius` | | มุมมน px 0–50 — `border-radius` |
 | `on_click` `on_change` `on_select` `on_tick` | | ชื่อเมธอด handler (date, number, slider, textarea ใช้ `on_change`; list, tree ใช้ `on_select`; timer ใช้ `on_tick`) |
 
@@ -226,6 +226,12 @@ window       { background: linear-gradient(160deg, #ffffff, #e8f1ee); }   /* lab
 
 สถานะ: `hover` `pressed` `focus` `disabled` `checked` `selected` (แท็บที่เลือก, แถวที่เลือกของ list) — ลำดับชั้น: ธีม → `theme.css` → class → ค่าของ control
 (Properties) → ค่าตามสถานะของ control; codegen ส่ง `#id:state { }` ทั้งหมดให้ `phai_ui::theme::set_state_rules`
+**ธีมที่โปรแกรมเลือกเอง** (สว่าง/มืด/สีที่ผู้ใช้ตั้งใน Options): `phai_ui::theme::set_program(theme)` แล้ว
+`phai_ui::win::retheme_all()` — หน้าต่างที่เปิดทีหลังจะไม่เอา theme.css ของฟอร์มกลับมาทับ (โค้ดที่ Studio สร้างเรียก
+`theme::set_from_form`, ตัวเฝ้าไฟล์ธีมของ debug build ก็เช่นกัน); `theme::windows_dark()` บอกว่า Windows ตั้งแอปเป็นโหมดมืดไหม;
+`theme::resolve_color("var(--x)")` อ่านสีจากธีมตอนนี้ ในโหมดเงียบของเทสต์ `PHAI_COLOR_ANSWERS="#ff8800|..."` ตอบ ColorDialog
+แทนคน (เหมือน `PHAI_FILE_ANSWERS`)
+
 แท็บ Style แสดงค่าจริงของแต่ละ property ในสถานะที่เลือก (ตั้งเองเป็นตัวหนา) พร้อมที่มา เช่น
 "มาจาก button.primary:hover ในธีม บรรทัด 40", แสดง control บนฟอร์มในสถานะนั้น, และปุ่ม "ส่งไปที่ธีม" ย้ายทุกค่าเป็น
 `kind.class { }` / `kind.class:hover { }` ต่อท้าย theme.css แล้วให้ control ใช้ class นั้นแทน

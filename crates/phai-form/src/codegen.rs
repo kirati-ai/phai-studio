@@ -565,7 +565,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     let _ = writeln!(w, "        win::init();");
     if let Some(inc) = &opts.theme_include {
         let _ = writeln!(w, "        if let Ok(sheet) = theme::Theme::parse(include_str!({})) {{", lit(inc));
-        let _ = writeln!(w, "            theme::set(sheet);");
+        let _ = writeln!(w, "            theme::set_from_form(sheet);");
         let _ = writeln!(w, "        }}");
     }
     let states = f.state_css();

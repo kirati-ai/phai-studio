@@ -47,6 +47,11 @@ impl Color {
         ((self.r as u32 * 299 + self.g as u32 * 587 + self.b as u32 * 114) / 1000) as u8
     }
 
+    /// As CSS writes it: `#rrggbb`.
+    pub fn hex(self) -> String {
+        format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+    }
+
     pub fn is_dark(self) -> bool {
         self.luma() < 128
     }
@@ -346,6 +351,31 @@ impl Style {
 
 /// One control's own declarations - `background: #12855f; color: white` - as a style, checked as
 /// a sheet's are; the theme's `var(--name)` may be used.
+/// A colour as a form may name it: written out (`#fbeeee`, `rgb(...)`, a CSS name) or a theme
+/// variable, `var(--grid-alt)` or `var(--grid-alt, #fdf6f6)`, read from the theme in use now - so
+/// it follows a switch from light to dark. `None` for empty words or what is not a colour.
+pub fn resolve_color(s: &str) -> Option<Color> {
+    let s = s.trim();
+    if let Some(inner) = s.strip_prefix("var(").and_then(|r| r.strip_suffix(')')) {
+        let (name, fallback) = match inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim())),
+            None => (inner.trim(), None),
+        };
+        return current().var_color(name).or_else(|| fallback.and_then(parse_color));
+    }
+    if s.is_empty() {
+        None
+    } else {
+        parse_color(s)
+    }
+}
+
+/// Whether `s` names a theme variable as a colour: `var(--name)`, maybe with a fallback.
+pub fn is_var_color(s: &str) -> bool {
+    let s = s.trim();
+    s.starts_with("var(--") && s.ends_with(')')
+}
+
 pub fn declarations_style(decls: &str) -> Result<Style, ThemeError> {
     if decls.trim().is_empty() {
         return Ok(Style::default());
@@ -931,6 +961,34 @@ pub fn current() -> Arc<Theme> {
 /// Switches every window's theme. Open windows repaint with it after [`crate::win::retheme`].
 pub fn set(theme: Theme) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme));
+}
+
+static PROGRAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The program's own choice of theme (a person's Options: light, dark, their colours): set, and
+/// kept - a window opened later does not put its form's sheet back ([`set_from_form`]). Open
+/// windows repaint with it after [`crate::win::retheme`] (or [`crate::win::retheme_all`]).
+pub fn set_program(theme: Theme) {
+    PROGRAM.store(true, std::sync::atomic::Ordering::SeqCst);
+    set(theme);
+}
+
+/// A form's sheet, as a window is made: set unless the program chose its own ([`set_program`]).
+pub fn set_from_form(theme: Theme) {
+    if !PROGRAM.load(std::sync::atomic::Ordering::SeqCst) {
+        set(theme);
+    }
+}
+
+/// Whether Windows is set to dark for apps (Settings > Personalisation > Colours).
+pub fn windows_dark() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut v: u32 = 1;
+    let mut size = 4u32;
+    let key = crate::win::wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let name = crate::win::wide("AppsUseLightTheme");
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, windows::core::PCWSTR(key.as_ptr()), windows::core::PCWSTR(name.as_ptr()), RRF_RT_REG_DWORD, None, Some(&mut v as *mut u32 as *mut _), Some(&mut size)) };
+    ok.is_ok() && v == 0
 }
 
 /// Reads a theme from a `.css` file. An error names the file and the line.

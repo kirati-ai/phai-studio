@@ -259,6 +259,15 @@ impl ColorDialog {
     }
     /// The colour chosen, as `#rrggbb`, starting at `start` (any CSS colour, or empty).
     pub fn show_dialog(&self, start: &str) -> Option<String> {
+        // A test driving the program quietly answers it: PHAI_COLOR_ANSWERS holds the colours
+        // chosen, one a dialog, in order, '|' between them (an empty one is Cancel).
+        if crate::win::quiet() {
+            if let Some(all) = std::env::var_os("PHAI_COLOR_ANSWERS") {
+                static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                return all.to_string_lossy().split('|').nth(n).filter(|c| !c.is_empty()).and_then(crate::theme::parse_color).map(|c| c.hex());
+            }
+        }
         static mut CUSTOM: [COLORREF; 16] = [COLORREF(0x00FF_FFFF); 16];
         let first = crate::theme::parse_color(start).map(|c| c.colorref()).unwrap_or(0);
         let mut cc = dlg::CHOOSECOLORW { lStructSize: std::mem::size_of::<dlg::CHOOSECOLORW>() as u32, hwndOwner: self.owner, rgbResult: COLORREF(first), lpCustColors: &raw mut CUSTOM as *mut _, Flags: dlg::CC_FULLOPEN | dlg::CC_RGBINIT, ..Default::default() };

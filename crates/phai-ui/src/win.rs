@@ -3297,6 +3297,13 @@ pub fn theme_frame(hwnd: HWND) {
 /// of `top` again.
 pub fn retheme(top: HWND) {
     unsafe extern "system" fn each(h: HWND, _: LPARAM) -> windows::core::BOOL {
+        // A control's own look read again: its `var(--name)` colours are the new theme's.
+        let own = own_style_text(h);
+        if !own.is_empty() {
+            if let Ok(s) = theme::declarations_style(&own) {
+                with_css(h, |c| c.own = s);
+            }
+        }
         theme_native(h);
         if kind_of(h) == Some(Kind::Toolbar) {
             let items = TOOLBARS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(h.0 as isize)).cloned());
@@ -3311,6 +3318,23 @@ pub fn retheme(top: HWND) {
     unsafe {
         let _ = wm::EnumChildWindows(Some(top), Some(each), LPARAM(0));
         let _ = Gdi::RedrawWindow(Some(top), None, None, Gdi::RDW_INVALIDATE | Gdi::RDW_ERASE | Gdi::RDW_FRAME | Gdi::RDW_ALLCHILDREN);
+    }
+}
+
+/// [`retheme`] for every shown window of this thread - after the program's theme changed
+/// ([`theme::set_program`]): each one's frame, controls and pixels again.
+pub fn retheme_all() {
+    unsafe extern "system" fn each(h: HWND, _: LPARAM) -> windows::core::BOOL {
+        if unsafe { wm::IsWindowVisible(h) }.as_bool() {
+            retheme(h);
+            unsafe {
+                let _ = wm::DrawMenuBar(h);
+            }
+        }
+        true.into()
+    }
+    unsafe {
+        let _ = wm::EnumThreadWindows(windows::Win32::System::Threading::GetCurrentThreadId(), Some(each), LPARAM(0));
     }
 }
 
@@ -3371,7 +3395,9 @@ fn check_theme(top: HWND) {
     };
     let ok = match theme::load(&path) {
         Ok(t) => {
-            theme::set(t);
+            // The program's own choice (theme::set_program) stays: the form's file does not
+            // take its place.
+            theme::set_from_form(t);
             *THEME_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
             retheme(top);
             true

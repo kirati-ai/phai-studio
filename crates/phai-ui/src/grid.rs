@@ -275,9 +275,9 @@ struct Opts {
     /// The column last clicked: F2 opens it.
     focus_col: usize,
     /// Every other row's background.
-    alt: Option<crate::theme::Color>,
-    header_back: Option<crate::theme::Color>,
-    header_fore: Option<crate::theme::Color>,
+    alt: Tc,
+    header_back: Tc,
+    header_fore: Tc,
     /// The footer under the rows, its totals.
     footer: bool,
     /// What the find box looks for (lower case); empty: nothing.
@@ -317,7 +317,7 @@ pub enum FindMode {
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { cols: vec![], widths: vec![], add: true, delete: true, edit_on: EditOn::DoubleClick, enter_next: false, auto_width: false, sorted: None, focus_col: 0, alt: None, header_back: None, header_fore: None, footer: false, find: String::new(), find_mode: FindMode::CtrlF, copy_headers: true, find_filters: true, hidden: vec![], find_box: None, filters: Default::default(), allow_filter: true, header_menu: true, master_filter: None, paging: Paging::default() }
+        Opts { cols: vec![], widths: vec![], add: true, delete: true, edit_on: EditOn::DoubleClick, enter_next: false, auto_width: false, sorted: None, focus_col: 0, alt: Tc::default(), header_back: Tc::default(), header_fore: Tc::default(), footer: false, find: String::new(), find_mode: FindMode::CtrlF, copy_headers: true, find_filters: true, hidden: vec![], find_box: None, filters: Default::default(), allow_filter: true, header_menu: true, master_filter: None, paging: Paging::default() }
     }
 }
 
@@ -416,8 +416,19 @@ fn has_opts(h: HWND) -> bool {
     OPTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&(h.0 as isize)))
 }
 
-fn color(s: &str) -> Option<crate::theme::Color> {
-    if s.trim().is_empty() { None } else { crate::theme::parse_color(s) }
+/// A colour as the form names it - written out, or a theme variable (`var(--grid-alt)`) read
+/// from the theme in use each time it is drawn, so it follows light and dark.
+#[derive(Clone, Debug, Default)]
+struct Tc(String);
+
+impl Tc {
+    fn get(&self) -> Option<crate::theme::Color> {
+        crate::theme::resolve_color(&self.0)
+    }
+}
+
+fn color(s: &str) -> Tc {
+    Tc(s.trim().to_string())
 }
 
 fn redraw(h: HWND) {
@@ -493,17 +504,17 @@ fn frame_changed(h: HWND) {
 /// cell's own), what the find box found, the chosen row's.
 fn cell_colors(h: HWND, row: usize, col: usize, selected: bool) -> (crate::theme::Color, crate::theme::Color) {
     let (mut bg, mut fg) = win::list_colors(h);
-    let (alt, cols, find) = with_opts(h, |o| (o.alt, o.cols.clone(), o.find.clone()));
+    let (alt, cols, find) = with_opts(h, |o| (o.alt.get(), o.cols.clone(), o.find.clone()));
     if row % 2 == 1 {
         if let Some(a) = alt {
             bg = a;
         }
     }
     let apply = |r: &Rule, bg: &mut crate::theme::Color, fg: &mut crate::theme::Color| {
-        if let Some(c) = color(&r.back) {
+        if let Some(c) = color(&r.back).get() {
             *bg = c;
         }
-        if let Some(c) = color(&r.fore) {
+        if let Some(c) = color(&r.fore).get() {
             *fg = c;
         }
     };
@@ -639,8 +650,8 @@ fn paint_footer(h: HWND) {
         let (ox, oy) = (o[0].x - wr.left, o[0].y - wr.top);
         let dc = Gdi::GetWindowDC(Some(h));
         let top = oy + cr.bottom;
-        let back = with_opts(h, |o| o.header_back).unwrap_or_else(|| crate::theme::Color::rgb(243, 243, 243));
-        let fore = with_opts(h, |o| o.header_fore).unwrap_or_else(|| win::list_colors(h).1);
+        let back = with_opts(h, |o| o.header_back.get()).unwrap_or_else(|| crate::theme::Color::rgb(243, 243, 243));
+        let fore = with_opts(h, |o| o.header_fore.get()).unwrap_or_else(|| win::list_colors(h).1);
         win::fill(dc, &RECT { left: ox, top, right: ox + cr.right, bottom: top + fh }, back);
         win::fill(dc, &RECT { left: ox, top, right: ox + cr.right, bottom: top + 1 }, win::list_border_color(h));
         let font = Gdi::HGDIOBJ(wm::SendMessageW(h, wm::WM_GETFONT, None, None).0 as *mut _);
@@ -702,7 +713,7 @@ fn paint_find_strip(h: HWND) {
 /// The headings in the grid's own colours, the sort arrow drawn too. `None`: Windows draws them.
 fn header_custom_draw(h: HWND, l: LPARAM) -> Option<LRESULT> {
     use windows::Win32::Graphics::Gdi;
-    let (back, fore, sorted, filtered) = with_opts(h, |o| (o.header_back, o.header_fore, o.sorted, o.filters.keys().copied().collect::<Vec<_>>()));
+    let (back, fore, sorted, filtered) = with_opts(h, |o| (o.header_back.get(), o.header_fore.get(), o.sorted, o.filters.keys().copied().collect::<Vec<_>>()));
     let cd = unsafe { &mut *(l.0 as *mut cc::NMCUSTOMDRAW) };
     // A filtered column's heading shows the filter's mark.
     let mark = |dc: Gdi::HDC, r: RECT, colour: crate::theme::Color| {

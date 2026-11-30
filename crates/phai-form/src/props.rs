@@ -272,7 +272,7 @@ pub fn check(s: &Spec, v: &toml::Value) -> Option<String> {
         (Ty::Int(lo, hi), toml::Value::Integer(n)) => (!(lo as i64..=hi as i64).contains(n)).then(|| format!("{} {n}: {lo} to {hi}", s.name)),
         (Ty::Text | Ty::Words | Ty::Button, toml::Value::String(_)) => None,
         (Ty::Choice(c), toml::Value::String(x)) => (!c.contains(&x.as_str())).then(|| format!("{} {x:?}: {}", s.name, c.join(", "))),
-        (Ty::Color, toml::Value::String(x)) => phai_ui::theme::parse_color(x).is_none().then(|| format!("{} {x:?} is not a colour - #rrggbb, rgb(...) or a CSS name", s.name)),
+        (Ty::Color, toml::Value::String(x)) => (phai_ui::theme::parse_color(x).is_none() && !phai_ui::theme::is_var_color(x)).then(|| format!("{} {x:?} is not a colour - #rrggbb, rgb(...), a CSS name or var(--name)", s.name)),
         (Ty::Date, toml::Value::String(x)) => parse_date(x).is_none().then(|| format!("{} {x:?}: a day as 2026-11-19", s.name)),
         (Ty::Size, toml::Value::Array(a)) if a.len() == 2 && a.iter().all(|n| n.as_integer().is_some_and(|n| n > 0)) => None,
         (Ty::Bool, _) => bad("true or false"),

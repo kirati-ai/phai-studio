@@ -1209,8 +1209,8 @@ impl FormFile {
             }
             for (field, v) in [("back_color", &c.back_color), ("fore_color", &c.fore_color), ("border_color", &c.border_color)] {
                 if let Some(v) = v {
-                    if phai_ui::theme::parse_color(v).is_none() {
-                        out.push((format!("{field} {v:?} is not a colour - #rrggbb, rgb(...) or a CSS name"), at.clone()));
+                    if phai_ui::theme::parse_color(v).is_none() && !phai_ui::theme::is_var_color(v) {
+                        out.push((format!("{field} {v:?} is not a colour - #rrggbb, rgb(...), a CSS name or var(--name)"), at.clone()));
                     }
                 }
             }
