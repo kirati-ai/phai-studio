@@ -3887,11 +3887,48 @@ pub fn show_maximized(h: HWND) {
     }
 }
 
+/// A modal window's own: its owner enabled again the moment it is about to be hidden - as it is
+/// first when it is destroyed, whichever way it closes (a button, X, Esc, `close`) - and disabled
+/// again if it is shown again. Enabled only after, the owner is skipped when Windows picks the
+/// window to make active: another program's comes to the front, then the owner, and every window
+/// flickers.
+unsafe extern "system" fn modal_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, owner: usize) -> LRESULT {
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    let owner = HWND(owner as *mut _);
+    match msg {
+        wm::WM_WINDOWPOSCHANGING => {
+            let pos = unsafe { &*(l.0 as *const wm::WINDOWPOS) };
+            if pos.flags.contains(wm::SWP_HIDEWINDOW) {
+                let _ = unsafe { EnableWindow(owner, true) };
+            } else if pos.flags.contains(wm::SWP_SHOWWINDOW) {
+                let _ = unsafe { EnableWindow(owner, false) };
+            }
+        }
+        wm::WM_NCDESTROY => {
+            let _ = unsafe { EnableWindow(owner, true) };
+            let _ = unsafe { windows::Win32::UI::Shell::RemoveWindowSubclass(h, Some(modal_proc), MODAL_SUBCLASS) };
+        }
+        _ => {}
+    }
+    unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, msg, w, l) }
+}
+
+const MODAL_SUBCLASS: usize = 0x7E0D;
+
+/// `dialog` made modal over `owner` as [`modal_loop`] makes it: the owner enabled again before
+/// the dialog is hidden. For a window that runs its own loop (print preview).
+pub(crate) fn hold_owner(dialog: HWND, owner: HWND) {
+    unsafe {
+        let _ = windows::Win32::UI::Shell::SetWindowSubclass(dialog, Some(modal_proc), MODAL_SUBCLASS, owner.0 as usize);
+    }
+}
+
 /// Runs a modal window: `owner` takes no input until `dialog` is closed, then has it back and is
 /// in front again - as `ShowDialog` does in WinForms. Returns when `dialog` is gone.
 pub fn modal_loop(dialog: HWND, owner: HWND) {
     unsafe {
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(owner, false);
+        let _ = windows::Win32::UI::Shell::SetWindowSubclass(dialog, Some(modal_proc), MODAL_SUBCLASS, owner.0 as usize);
         let mut msg = wm::MSG::default();
         while wm::IsWindow(Some(dialog)).as_bool() {
             if !wm::GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -3909,5 +3946,53 @@ pub fn modal_loop(dialog: HWND, owner: HWND) {
         if !quiet() {
             let _ = wm::SetForegroundWindow(owner);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    /// What the dialog's own window procedure saw of its owner when it was hidden: 0 not yet,
+    /// 1 enabled, 2 disabled.
+    static OWNER_WHEN_HIDDEN: AtomicU8 = AtomicU8::new(0);
+
+    extern "system" fn dialog_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == wm::WM_WINDOWPOSCHANGING {
+            let pos = unsafe { &*(l.0 as *const wm::WINDOWPOS) };
+            if pos.flags.contains(wm::SWP_HIDEWINDOW) {
+                let owner = unsafe { wm::GetWindow(h, wm::GW_OWNER) }.unwrap_or_default();
+                let on = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(owner) }.as_bool();
+                OWNER_WHEN_HIDDEN.store(if on { 1 } else { 2 }, Ordering::SeqCst);
+            }
+        }
+        def(h, msg, w, l)
+    }
+
+    /// A modal window closed (X: WM_CLOSE, then DestroyWindow, which hides it first): its owner
+    /// is enabled again before it is hidden, so Windows makes the owner the active window - not
+    /// another program's, the owner coming back a moment later (every window flickered).
+    #[test]
+    fn a_modal_windows_owner_is_enabled_before_it_is_hidden() {
+        init();
+        let owner_class = register("PhaiModalOwnerTest", Some(def_proc), None);
+        let dialog_class = register("PhaiModalDialogTest", Some(dialog_proc), None);
+        unsafe {
+            let owner = wm::CreateWindowExW(Default::default(), PCWSTR(owner_class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, None, None, Some(instance()), None).unwrap();
+            let dialog = wm::CreateWindowExW(Default::default(), PCWSTR(dialog_class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 20, 20, 200, 120, Some(owner), None, Some(instance()), None).unwrap();
+            let _ = wm::ShowWindow(owner, wm::SW_SHOWNOACTIVATE);
+            let _ = wm::ShowWindow(dialog, wm::SW_SHOWNOACTIVATE);
+            let _ = wm::PostMessageW(Some(dialog), wm::WM_CLOSE, WPARAM(0), LPARAM(0));
+            modal_loop(dialog, owner);
+            assert!(!wm::IsWindow(Some(dialog)).as_bool());
+            assert_eq!(OWNER_WHEN_HIDDEN.load(Ordering::SeqCst), 1, "the owner enabled when the dialog was hidden");
+            assert!(windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(owner).as_bool());
+            let _ = wm::DestroyWindow(owner);
+        }
+    }
+
+    extern "system" fn def_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        def(h, msg, w, l)
     }
 }

@@ -696,6 +696,9 @@ impl PrintDocument {
             }
             let _ = km::EnableWindow(self.owner, false);
         }
+        // The owner enabled again before the preview is hidden, so Windows makes it the active
+        // window, not another program's (a flicker of every window).
+        win::hold_owner(hwnd, self.owner);
         // Its own loop until it closes, the owner waiting behind it.
         let mut msg = wm::MSG::default();
         while unsafe { wm::IsWindow(Some(hwnd)) }.as_bool() {
