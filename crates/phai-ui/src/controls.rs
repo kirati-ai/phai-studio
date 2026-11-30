@@ -138,6 +138,8 @@ struct Tabs {
     hot_close: bool,
     /// Each tab's [`TAB_PREVIEW`] and [`TAB_PINNED`].
     marks: Vec<u8>,
+    /// Off: no tabs drawn and none clicked - the program chooses the page ([`tabs_strip`]).
+    strip: bool,
 }
 
 /// A preview tab: its words slanted, as Visual Studio's - the next file looked at takes its place.
@@ -164,7 +166,7 @@ pub const TAB_CLOSE: usize = 0x8000;
 /// chosen page's controls; it hears `WM_COMMAND` with `id` and the index in the high word.
 pub fn tabs(parent: HWND, id: i32, f: HFONT, labels: &[&str]) -> HWND {
     let h = create(parent, "PhaiTabs", Some(tabs_proc), "", id, f, WINDOW_EX_STYLE(0));
-    win::set_state(h, Box::new(Tabs { font: f, labels: labels.iter().map(|s| s.to_string()).collect(), selected: 0, hot: None, closable: false, hot_close: false, marks: Vec::new() }));
+    win::set_state(h, Box::new(Tabs { font: f, labels: labels.iter().map(|s| s.to_string()).collect(), selected: 0, hot: None, closable: false, hot_close: false, marks: Vec::new(), strip: true }));
     mark(h, Kind::Tabs);
     h
 }
@@ -175,6 +177,17 @@ pub fn tabs_closable(h: HWND) {
     unsafe {
         if let Some(t) = win::state::<Tabs>(h) {
             t.closable = true;
+            let _ = Gdi::InvalidateRect(Some(h), None, true);
+        }
+    }
+}
+
+/// The tabs shown, or not: off, the strip is blank and lets clicks through, while its pages still
+/// come and go as the program chooses them ([`tabs_select`]) - an Options window's tree beside it.
+pub fn tabs_strip(h: HWND, on: bool) {
+    unsafe {
+        if let Some(t) = win::state::<Tabs>(h) {
+            t.strip = on;
             let _ = Gdi::InvalidateRect(Some(h), None, true);
         }
     }
@@ -243,6 +256,16 @@ extern "system" fn tabs_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT
         let on_close = |x: i32, y: i32, t: &Tabs| at(x, t).and_then(|i| close_box(i, t).filter(|c| x >= c.left && x < c.right && y >= c.top && y < c.bottom).map(|_| i));
         match msg {
             wm::WM_ERASEBKGND => LRESULT(1),
+            wm::WM_NCHITTEST if !t.strip => LRESULT(-1), // HTTRANSPARENT: nothing to click
+            wm::WM_PAINT if !t.strip => {
+                let mut ps = Gdi::PAINTSTRUCT::default();
+                let dc = Gdi::BeginPaint(h, &mut ps);
+                let mut r = RECT::default();
+                let _ = wm::GetClientRect(h, &mut r);
+                win::fill(dc, &r, win::window_background_for(h));
+                let _ = Gdi::EndPaint(h, &ps);
+                LRESULT(0)
+            }
             wm::WM_PAINT => {
                 let mut ps = Gdi::PAINTSTRUCT::default();
                 let screen = Gdi::BeginPaint(h, &mut ps);

@@ -100,8 +100,22 @@ pub struct Grid {
     pub cut: bool,
 }
 
-/// At most this many rows are kept of a result.
+/// At most this many rows are kept of a result, unless the program says otherwise
+/// ([`set_result_rows`]).
 pub const MAX_ROWS: usize = 1000;
+
+static RESULT_ROWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(MAX_ROWS);
+
+/// How many rows a query's result keeps (SQL run by a person: a script's sets, a statement with
+/// values) - MAX_ROWS until the program sets it, as SSMS's SET ROWCOUNT option.
+pub fn result_rows() -> usize {
+    RESULT_ROWS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A result keeps at most `n` rows from now on (1 at least).
+pub fn set_result_rows(n: usize) {
+    RESULT_ROWS.store(n.max(1), std::sync::atomic::Ordering::Relaxed);
+}
 
 /// A name quoted for MySQL: `back``tick` style.
 pub fn quote(name: &str) -> String {
@@ -317,7 +331,13 @@ impl Connection {
 
     /// The first rows of a table, as Show Table Data does.
     pub fn table_rows(&self, database: &str, table: &str) -> Result<Grid, String> {
-        self.query(Some(database), &format!("SELECT * FROM {} LIMIT {}", self.table_ref(database, table), MAX_ROWS))
+        self.table_rows_top(database, table, MAX_ROWS)
+    }
+
+    /// The first `n` rows of a table, as SSMS's Edit Top <n> Rows.
+    pub fn table_rows_top(&self, database: &str, table: &str, n: usize) -> Result<Grid, String> {
+        let n = n.max(1);
+        Ok(to_grid(self.run(Some(database), &format!("SELECT * FROM {} LIMIT {n}", self.table_ref(database, table)), n)?))
     }
 
     /// The statement that makes a table as it is now - for Design Table.
@@ -362,7 +382,7 @@ impl Connection {
     /// statement does.
     pub fn execute(&self, database: Option<&str>, sql: &str, params: &[Option<String>]) -> Result<Grid, String> {
         let refs: Vec<Option<&str>> = params.iter().map(|p| p.as_deref()).collect();
-        let (r, cut) = self.run_params(database, sql, &refs, MAX_ROWS)?;
+        let (r, cut) = self.run_params(database, sql, &refs, result_rows())?;
         Ok(to_grid(vec![(r, cut)]))
     }
 
@@ -483,8 +503,8 @@ impl Connection {
     /// what ran before it kept (a file's; a server's is all or nothing).
     pub fn query_sets(&self, database: Option<&str>, sql: &str) -> Batch {
         let (results, error) = match self.kind {
-            Kind::Sqlite => sqlite::query_each(&self.host, &self.password, sql, MAX_ROWS),
-            _ => match self.run(database, sql, MAX_ROWS) {
+            Kind::Sqlite => sqlite::query_each(&self.host, &self.password, sql, result_rows()),
+            _ => match self.run(database, sql, result_rows()) {
                 Ok(v) => (v, None),
                 Err(e) => (Vec::new(), Some(e)),
             },
@@ -800,7 +820,13 @@ impl Binding {
 
     /// The table's rows, its columns in the binding's order - and kept, to know later what changed.
     pub fn load(&self) -> Result<Vec<Vec<String>>, String> {
-        let grid = self.conn.query(self.db(), &self.select())?;
+        self.load_top(MAX_ROWS)
+    }
+
+    /// [`Binding::load`], the first `n` rows only - SSMS's Edit Top <n> Rows.
+    pub fn load_top(&self, n: usize) -> Result<Vec<Vec<String>>, String> {
+        let n = n.max(1);
+        let grid = to_grid(self.conn.run(self.db(), &format!("{} LIMIT {n}", self.select()), n)?);
         *self.loaded.lock().unwrap_or_else(|e| e.into_inner()) = grid.rows.clone();
         Ok(grid.rows)
     }
@@ -1109,6 +1135,22 @@ mod binding_tests {
         let ok = c.query_sets(None, "SELECT 1 AS one; SELECT 2 AS two");
         assert_eq!((ok.sets.len(), ok.error.clone()), (2, None));
         assert_eq!(ok.sets[1].columns, vec!["two".to_string()]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// SSMS's Edit Top <n> Rows: a table's first n rows, read plainly and through a binding.
+    #[test]
+    fn a_tables_first_rows_as_many_as_asked() {
+        let path = std::env::temp_dir().join(format!("phai-data-top-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let c = Connection { kind: Kind::Sqlite, host: path.to_string_lossy().to_string(), ..Default::default() };
+        c.query_sets(None, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t (name) VALUES ('a'), ('b'), ('c')");
+        let g = c.table_rows_top("main", "t", 2).unwrap();
+        assert_eq!((g.rows.len(), g.rows[1][1].as_str()), (2, "b"));
+        assert_eq!(c.table_rows("main", "t").unwrap().rows.len(), 3);
+        let b = Binding::new(c.clone(), "main", "t", &["id", "name"], &["id"]);
+        assert_eq!(b.load_top(1).unwrap(), vec![vec!["1".to_string(), "a".to_string()]]);
+        assert_eq!(b.load().unwrap().len(), 3);
         let _ = std::fs::remove_file(&path);
     }
 

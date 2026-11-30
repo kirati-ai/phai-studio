@@ -332,6 +332,22 @@ pub fn set_item_enabled(h: HWND, toolbar: Option<HWND>, id: i32, on: bool) {
     }
 }
 
+/// Menu bar item `id`'s words now `text` - its shortcut kept after them (`Select Top 200 Rows`
+/// when the number comes from the program's settings).
+pub fn set_item_text(h: HWND, id: i32, text: &str) {
+    unsafe {
+        let menu = wm::GetMenu(h);
+        let mut old = [0u16; 256];
+        let n = wm::GetMenuStringW(menu, id as u32, Some(&mut old), wm::MF_BYCOMMAND);
+        let old = String::from_utf16_lossy(&old[..n.max(0) as usize]);
+        let key = old.split_once('\u{9}').map(|(_, k)| format!("\u{9}{k}")).unwrap_or_default();
+        let mut words: Vec<u16> = format!("{text}{key}").encode_utf16().chain(Some(0)).collect();
+        let info = wm::MENUITEMINFOW { cbSize: std::mem::size_of::<wm::MENUITEMINFOW>() as u32, fMask: wm::MIIM_STRING, dwTypeData: windows::core::PWSTR(words.as_mut_ptr()), ..Default::default() };
+        let _ = wm::SetMenuItemInfoW(menu, id as u32, false, &info);
+        let _ = wm::DrawMenuBar(h);
+    }
+}
+
 /// A CheckOnClick item chosen: its tick turned over, menu and toolbar together; the tick now.
 pub fn toggle_item(h: HWND, toolbar: Option<HWND>, id: i32, from_toolbar: bool) -> bool {
     // A toolbar button that stays down has turned itself over already.

@@ -361,36 +361,6 @@ pub fn form_events_for_help() -> Vec<(&'static str, &'static str, &'static str, 
     v
 }
 
-/// The editor a table property's kind wants.
-/// The font families on this computer, by name - found once.
-fn font_names() -> Vec<String> {
-    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    NAMES
-        .get_or_init(|| {
-            unsafe extern "system" fn each(lf: *const Gdi::LOGFONTW, _: *const Gdi::TEXTMETRICW, _: u32, l: LPARAM) -> i32 {
-                let names = unsafe { &mut *(l.0 as *mut Vec<String>) };
-                let face = unsafe { &(*lf).lfFaceName };
-                let n = face.iter().position(|c| *c == 0).unwrap_or(face.len());
-                let name = String::from_utf16_lossy(&face[..n]);
-                // Not the sideways fonts of East Asia (@...).
-                if !name.starts_with('@') && !names.contains(&name) {
-                    names.push(name);
-                }
-                1
-            }
-            let mut names: Vec<String> = Vec::new();
-            unsafe {
-                let screen = Gdi::GetDC(None);
-                let lf = Gdi::LOGFONTW { lfCharSet: Gdi::DEFAULT_CHARSET, ..Default::default() };
-                Gdi::EnumFontFamiliesExW(screen, &lf, Some(each), LPARAM(&mut names as *mut _ as isize), 0);
-                Gdi::ReleaseDC(None, screen);
-            }
-            names.sort_by_key(|n| n.to_lowercase());
-            names
-        })
-        .clone()
-}
-
 /// A form's property's editor: its icon and its picture chosen as files.
 fn form_ed(s: &Spec, buttons: &[String]) -> Ed {
     match s.name {
@@ -426,11 +396,12 @@ fn into_project(dir: &std::path::Path, file: &std::path::Path) -> std::io::Resul
     unreachable!()
 }
 
+/// The editor a table property's kind wants.
 fn ed_of(s: &Spec, buttons: &[String]) -> Ed {
     // Words of a known shape: a list of the usual ones, and room to type another.
     let usual = |v: &[&str]| Ed::Choice(v.iter().map(|x| x.to_string()).collect(), true);
     match s.name {
-        "font_family" => return Ed::Choice(font_names(), true),
+        "font_family" => return Ed::Choice(phai_ui::win::font_names(), true),
         "mask" => return usual(&["000-000-0000", "00/00/0000", "0-0000-00000-00-0", "00:00", "00000"]),
         "custom_format" => return usual(&["dd/MM/yyyy", "dd/MM/yyyy HH:mm", "d MMMM yyyy", "HH:mm", "HH:mm:ss"]),
         "filter" => return usual(&["Text files|*.txt|All files|*.*", "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif", "CSV files|*.csv", "Excel files|*.xlsx", "All files|*.*"]),

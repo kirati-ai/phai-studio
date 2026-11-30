@@ -182,6 +182,7 @@ pub const CONTROL: &[Spec] = &[
     spec("label_edit", "LabelEdit", "Behavior", Ty::Bool, "false", &[Kind::Tree], How::Call, "Its items can be renamed in place: a second, slow click, or F2."),
     spec("expand_all", "ExpandAll", "Behavior", Ty::Bool, "false", &[Kind::Tree], How::Call, "Every item open when the window opens."),
     spec("selected_index", "SelectedIndex", "Behavior", Ty::Int(0, 999), "0", &[Kind::Tabs], How::Code, "The page shown when the window opens, from 0."),
+    spec("tab_strip", "TabStrip", "Appearance", Ty::Bool, "true", &[Kind::Tabs], How::Call, "Off: the tabs are not shown when it runs - the program chooses the page (a tree beside it, as an Options window's: ui.<id>.select_tab(i) and show_page). The designer still shows them."),
     // Dates.
     spec("format", "Format", "Appearance", Ty::Choice(&["short", "long", "time", "custom"]), "short", &[Kind::Date], How::Call, "How the date shows: Windows' short or long date, the time, or CustomFormat."),
     spec("custom_format", "CustomFormat", "Appearance", Ty::Text, "", &[Kind::Date], How::Call, "With Format custom: dd MMM yyyy, HH:mm and the like."),

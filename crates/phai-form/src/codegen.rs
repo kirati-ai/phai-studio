@@ -1004,6 +1004,12 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w, "        phai_ui::form::set_item_checked(self.hwnd, {bar}, Self::item_id(item), on)");
         let _ = writeln!(w, "    }}");
         let _ = writeln!(w);
+        let _ = writeln!(w, "    /// Menu bar item `item`'s words now `text`, its shortcut kept - Text. (A relabel makes the menu");
+        let _ = writeln!(w, "    /// again from the form: set it again after one.)");
+        let _ = writeln!(w, "    pub fn set_item_text(&self, item: &str, text: &str) {{");
+        let _ = writeln!(w, "        phai_ui::form::set_item_text(self.hwnd, Self::item_id(item), text)");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
         let _ = writeln!(w, "    /// Menu item (and toolbar button) `item` usable or greyed - Enabled.");
         let _ = writeln!(w, "    pub fn set_item_enabled(&self, item: &str, on: bool) {{");
         let _ = writeln!(w, "        phai_ui::form::set_item_enabled(self.hwnd, {bar}, Self::item_id(item), on)");

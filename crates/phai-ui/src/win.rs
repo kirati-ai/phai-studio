@@ -113,6 +113,51 @@ pub fn font(hwnd: HWND, points: i32, bold: bool) -> HFONT {
     }
 }
 
+/// The font families on this computer, by name, sorted - found once (a font box's list).
+pub fn font_names() -> Vec<String> {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            unsafe extern "system" fn each(lf: *const Gdi::LOGFONTW, _: *const Gdi::TEXTMETRICW, _: u32, l: LPARAM) -> i32 {
+                let names = unsafe { &mut *(l.0 as *mut Vec<String>) };
+                let face = unsafe { &(*lf).lfFaceName };
+                let n = face.iter().position(|c| *c == 0).unwrap_or(face.len());
+                let name = String::from_utf16_lossy(&face[..n]);
+                // Not the sideways fonts of East Asia (@...).
+                if !name.starts_with('@') && !names.contains(&name) {
+                    names.push(name);
+                }
+                1
+            }
+            let mut names: Vec<String> = Vec::new();
+            unsafe {
+                let screen = Gdi::GetDC(None);
+                let lf = Gdi::LOGFONTW { lfCharSet: Gdi::DEFAULT_CHARSET, ..Default::default() };
+                Gdi::EnumFontFamiliesExW(screen, &lf, Some(each), LPARAM(&mut names as *mut _ as isize), 0);
+                Gdi::ReleaseDC(None, screen);
+            }
+            names.sort_by_key(|n| n.to_lowercase());
+            names
+        })
+        .clone()
+}
+
+/// The font `face` at `points` (0: the system's size) at this window's scale - a font a person
+/// chose, for a control that takes WM_SETFONT (a grid's rows).
+pub fn font_face(hwnd: HWND, face: &str, points: i32) -> HFONT {
+    let base = font(hwnd, points, false);
+    unsafe {
+        let mut lf = Gdi::LOGFONTW::default();
+        Gdi::GetObjectW(base.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+        let _ = Gdi::DeleteObject(base.into());
+        lf.lfFaceName = [0; 32];
+        for (i, u) in face.encode_utf16().take(31).enumerate() {
+            lf.lfFaceName[i] = u;
+        }
+        Gdi::CreateFontIndirectW(&lf)
+    }
+}
+
 pub fn set_font(hwnd: HWND, f: HFONT) {
     unsafe {
         wm::SendMessageW(hwnd, wm::WM_SETFONT, Some(WPARAM(f.0 as usize)), Some(LPARAM(1)));

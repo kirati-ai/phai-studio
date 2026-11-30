@@ -483,6 +483,14 @@ pub fn show_plus_minus(h: HWND, on: bool) {
     style_bits(h, 0x0001 /* TVS_HASBUTTONS */, on);
 }
 
+/// TabStrip: off, a tab control's tabs are not shown (nor tabbed to) when the program runs - it
+/// chooses the page itself, as an Options window's tree does. The designer still shows them, to
+/// pick a page to design ([`apply`] leaves it out).
+pub fn tab_strip(h: HWND, on: bool) {
+    crate::controls::tabs_strip(h, on);
+    style_bits(h, wm::WS_TABSTOP.0, on);
+}
+
 /// ShowRootLines: the top items have their buttons too.
 pub fn show_root_lines(h: HWND, on: bool) {
     style_bits(h, 0x0004 /* TVS_LINESATROOT */, on);
