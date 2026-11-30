@@ -27,6 +27,10 @@ use crate::win;
 /// Posted by the control to itself once it exists: start the page.
 const WM_START: u32 = wm::WM_APP + 0x0B10;
 
+/// The notification code the parent hears (in WM_COMMAND's high word) when the page sent the
+/// program a message - `window.chrome.webview.postMessage("...")` - which [`message`] then reads.
+pub const MESSAGE_RECEIVED: u16 = 0x0B01;
+
 struct Browser {
     /// The page asked for: opened when WebView2 is ready, or now if it already is.
     url: String,
@@ -34,6 +38,8 @@ struct Browser {
     note: String,
     /// The one host whose certificate errors are accepted ([`allow_certificate_errors_for`]).
     trusted_host: Option<String>,
+    /// What the page sent last ([`message`]).
+    message: String,
     #[cfg(feature = "browser")]
     view: Option<engine::View>,
 }
@@ -72,12 +78,15 @@ fn make(parent: HWND, id: i32, url: &str, note: String) -> HWND {
         )
         .unwrap_or_default()
     };
+    // Known to the library, as a split container is, so a form's id finds it (control_by_id).
+    win::register_kind(h, win::Kind::Group);
     win::set_state(
         h,
         Box::new(Browser {
             url: url.trim().to_string(),
             note,
             trusted_host: None,
+            message: String::new(),
             #[cfg(feature = "browser")]
             view: None,
         }),
@@ -95,6 +104,29 @@ pub fn navigate(h: impl Into<HWND>, url: &str) {
         v.navigate(&b.url);
     }
 }
+
+/// What the page sent last with `window.chrome.webview.postMessage(...)` - a string as it was
+/// sent, anything else as JSON. The parent heard [`MESSAGE_RECEIVED`] when it came.
+pub fn message(h: impl Into<HWND>) -> String {
+    unsafe { win::state::<Browser>(h.into()) }.map(|b| b.message.clone()).unwrap_or_default()
+}
+
+/// `text` taken as a message from the page - kept for [`message`], and the parent told - as the
+/// page sends one (and as a test sends one in its place: a quiet test cannot click in the page).
+pub fn receive(h: impl Into<HWND>, text: &str) {
+    let h: HWND = h.into();
+    let Some(b) = (unsafe { win::state::<Browser>(h) }) else { return };
+    b.message = text.to_string();
+    unsafe {
+        if let Ok(parent) = wm::GetParent(h) {
+            let id = wm::GetDlgCtrlID(h) as usize & 0xFFFF;
+            wm::SendMessageW(parent, wm::WM_COMMAND, Some(WPARAM(id | ((MESSAGE_RECEIVED as usize) << 16))), Some(LPARAM(h.0 as isize)));
+        }
+    }
+}
+
+/// Posted to the control from WebView2's handler: a message from the page waits in `pending`.
+const WM_MESSAGE: u32 = wm::WM_APP + 0x0B11;
 
 /// The address shown now: the page's own once it has one, else the one asked for.
 pub fn url(h: impl Into<HWND>) -> String {
@@ -213,6 +245,12 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             start(h);
             LRESULT(0)
         }
+        // The page's message, handed on now that WebView2's own handler has returned.
+        WM_MESSAGE => {
+            let text = unsafe { Box::from_raw(l.0 as *mut String) };
+            receive(h, &text);
+            LRESULT(0)
+        }
         wm::WM_SIZE => {
             fit(h);
             unsafe {
@@ -255,6 +293,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         wm::WM_NCDESTROY => {
             // Dropping the state closes WebView2 (engine::View's Drop).
             drop(unsafe { win::take_state::<Browser>(h) });
+            win::forget_kind(h);
             unsafe { wm::DefWindowProcW(h, msg, w, l) }
         }
         _ => unsafe { wm::DefWindowProcW(h, msg, w, l) },
@@ -284,7 +323,7 @@ mod engine {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2_14, COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW,
     };
-    use webview2_com::{CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, ServerCertificateErrorDetectedEventHandler};
+    use webview2_com::{CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, ServerCertificateErrorDetectedEventHandler, WebMessageReceivedEventHandler};
     use windows::core::{Interface, HRESULT, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{E_POINTER, HWND, RECT};
     use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
@@ -392,6 +431,37 @@ mod engine {
                 }));
                 unsafe {
                     let _ = w14.add_ServerCertificateErrorDetected(&handler, &mut token);
+                }
+            }
+            // A message from the page (window.chrome.webview.postMessage): posted to the control,
+            // which tells its parent once this handler has returned.
+            {
+                let window = host.0 as isize;
+                let mut token = 0i64;
+                let handler = WebMessageReceivedEventHandler::create(Box::new(move |_view, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut raw = PWSTR::null();
+                    let text = unsafe {
+                        if args.TryGetWebMessageAsString(&mut raw).is_err() || raw.is_null() {
+                            raw = PWSTR::null();
+                            if args.WebMessageAsJson(&mut raw).is_err() || raw.is_null() {
+                                return Ok(());
+                            }
+                        }
+                        let s = raw.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(raw.0 as *const _));
+                        s
+                    };
+                    let boxed = Box::into_raw(Box::new(text));
+                    unsafe {
+                        if windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(window as *mut _)), super::WM_MESSAGE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(boxed as isize)).is_err() {
+                            drop(Box::from_raw(boxed));
+                        }
+                    }
+                    Ok(())
+                }));
+                unsafe {
+                    let _ = webview.add_WebMessageReceived(&handler, &mut token);
                 }
             }
             Ok(View { controller, webview })

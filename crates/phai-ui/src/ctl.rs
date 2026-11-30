@@ -1619,6 +1619,13 @@ impl Chart {
 }
 
 impl WebBrowser {
+    /// What the page sent last with `window.chrome.webview.postMessage(...)` - read in the
+    /// control's on_change handler, which runs when a message comes.
+    /// ไทย: ข้อความล่าสุดที่หน้าเว็บส่งมาด้วย window.chrome.webview.postMessage(...) อ่านใน on_change
+    /// Example: `let sql = ui.page.message();`
+    pub fn message(self) -> String {
+        crate::browser::message(self.0)
+    }
     /// Opens a page.
     /// ไทย: เปิดหน้าเว็บ
     /// Example: `ui.page.navigate("https://example.com/");`

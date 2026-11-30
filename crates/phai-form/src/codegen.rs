@@ -1433,6 +1433,11 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
                     let _ = writeln!(w, "                {id} if code == phai_ui::extra::LBN_SELCHANGE => {call},");
                 }
             }
+            Kind::Browser => {
+                if let Some(call) = call {
+                    let _ = writeln!(w, "                {id} if code == phai_ui::browser::MESSAGE_RECEIVED => {call}, // the page's postMessage");
+                }
+            }
             Kind::Combo => {
                 if let Some(call) = call {
                     let _ = writeln!(w, "                {id} if code == 1 => {call}, // CBN_SELCHANGE");

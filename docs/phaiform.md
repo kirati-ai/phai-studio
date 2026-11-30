@@ -125,7 +125,7 @@ parts = [120]
 | `context_menu` | ทุกตัว | id ของ contextmenu ที่ขึ้นเมื่อคลิกขวา; contextmenu มี `items` เป็น `"เมธอด \| ข้อความ"` (`-` คือเส้นคั่น, เมนูย่อย ติ๊ก ซ่อน: หัวข้อ "โปรแกรมในถาด") |
 | `cols` | table | จำนวนคอลัมน์ (ค่าเริ่ม 2); control ที่อยู่ในกรอบ flow/table ถูกจัดวางให้เอง |
 | `image` | picture | ไฟล์รูป PNG/JPEG/BMP/GIF จากโฟลเดอร์โปรเจกต์ (ตอนรัน: ข้างโปรแกรม หรือที่ที่รัน) หรือพาธเต็ม |
-| `url` | browser | หน้าเว็บที่เปิดเมื่อหน้าต่างเปิด (https://...) ว่างไว้ = หน้าว่าง; เปลี่ยนตอนรันด้วย `ui.<id>.navigate(url)` |
+| `url` | browser | หน้าเว็บที่เปิดเมื่อหน้าต่างเปิด (https://...) ว่างไว้ = หน้าว่าง; เปลี่ยนตอนรันด้วย `ui.<id>.navigate(url)` (หรือ `file:///...` ไฟล์ในเครื่อง); `on_change` ทำงานเมื่อหน้าเว็บส่งข้อความด้วย `window.chrome.webview.postMessage("...")` อ่านด้วย `ui.<id>.message()` (เทสต์จำลองด้วย `phai_ui::browser::receive`) |
 | `value` | timer | ช่วงเวลาเป็นมิลลิวินาที (ค่าเริ่ม 1000); timer ไม่ต้องมี `bounds` - อยู่ใน component tray ใต้ฟอร์ม |
 | `min` `max` `value` | number, slider, progress | ช่วงค่าและค่าเริ่มต้น (ค่าเริ่ม 0, 100, 0) |
 | `font_size` | | pt ของ control นี้ ทับของฟอร์ม |

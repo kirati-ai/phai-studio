@@ -388,6 +388,8 @@ impl Kind {
             Kind::Button | Kind::Checkbox | Kind::Radio | Kind::Link | Kind::NotifyIcon => Some("on_click"),
             Kind::Edit | Kind::Textarea | Kind::Combo | Kind::Tabs | Kind::Date | Kind::Number | Kind::Slider | Kind::Rich | Kind::Grid | Kind::Masked | Kind::Calendar | Kind::CheckedList | Kind::Split | Kind::UserControl => Some("on_change"),
             Kind::List | Kind::Tree | Kind::ListBox => Some("on_select"),
+            // A message from the page (window.chrome.webview.postMessage), read with message().
+            Kind::Browser => Some("on_change"),
             Kind::Timer => Some("on_tick"),
             _ => None,
         }
