@@ -26,6 +26,14 @@ pub trait FileSession {
     fn query(&mut self, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String>;
     /// One statement with `?` marks and `params` in their places.
     fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String>;
+    /// As [`FileSession::query`], but what ran before a statement that failed is kept: the
+    /// results so far, and the error. By default all or nothing.
+    fn query_each(&mut self, sql: &str, max: usize) -> (Vec<(Result1, bool)>, Option<String>) {
+        match self.query(sql, max) {
+            Ok(v) => (v, None),
+            Err(e) => (Vec::new(), Some(e)),
+        }
+    }
 }
 
 static ENGINE: RwLock<Option<Arc<dyn FileEngine>>> = RwLock::new(None);
@@ -111,6 +119,21 @@ impl FileSession for BuiltInSession {
         let mut stmt = self.0.prepare(sql).map_err(err)?;
         run(&mut stmt, params, max)
     }
+
+    fn query_each(&mut self, sql: &str, max: usize) -> (Vec<(Result1, bool)>, Option<String>) {
+        let mut out = Vec::new();
+        let mut batch = rusqlite::Batch::new(&self.0, sql);
+        loop {
+            match batch.next() {
+                Ok(Some(mut stmt)) => match run(&mut stmt, &[], max) {
+                    Ok(r) => out.push(r),
+                    Err(e) => return (out, Some(e)),
+                },
+                Ok(None) => return (out, None),
+                Err(e) => return (out, Some(err(e))),
+            }
+        }
+    }
 }
 
 /// The file opened by the engine in use.
@@ -126,6 +149,14 @@ pub fn version(path: &str, password: &str) -> Result<String, String> {
 /// Every statement of `sql`, in order, and each one's result.
 pub fn query(path: &str, password: &str, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
     open(path, password)?.query(sql, max)
+}
+
+/// As [`query`], what ran before an error kept with it.
+pub fn query_each(path: &str, password: &str, sql: &str, max: usize) -> (Vec<(Result1, bool)>, Option<String>) {
+    match open(path, password) {
+        Ok(mut s) => s.query_each(sql, max),
+        Err(e) => (Vec::new(), Some(e)),
+    }
 }
 
 /// One statement with `?` marks and `params` in their places.

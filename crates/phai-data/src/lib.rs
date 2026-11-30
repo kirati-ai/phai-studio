@@ -112,6 +112,24 @@ pub fn quote_std(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// One statement's result as a grid.
+fn grid_of(r: Result1, cut: bool) -> Grid {
+    Grid {
+        rows: r.rows.into_iter().map(|row| row.into_iter().map(|v| v.unwrap_or_else(|| "NULL".into())).collect()).collect(),
+        columns: r.columns,
+        affected: r.affected,
+        cut,
+    }
+}
+
+/// What a script did, statement by statement - as SSMS shows it: a grid for each statement (with
+/// rows, or how many it changed), and the error that stopped it, after what ran before it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Batch {
+    pub sets: Vec<Grid>,
+    pub error: Option<String>,
+}
+
 fn to_grid(results: Vec<(Result1, bool)>) -> Grid {
     let mut grid = Grid::default();
     for (r, cut) in results {
@@ -418,6 +436,19 @@ impl Connection {
 
     pub fn query(&self, database: Option<&str>, sql: &str) -> Result<Grid, String> {
         Ok(to_grid(self.run(database, sql, MAX_ROWS)?))
+    }
+
+    /// Every statement of `sql` with its own result, in order; a statement that fails stops it,
+    /// what ran before it kept (a file's; a server's is all or nothing).
+    pub fn query_sets(&self, database: Option<&str>, sql: &str) -> Batch {
+        let (results, error) = match self.kind {
+            Kind::Sqlite => sqlite::query_each(&self.host, &self.password, sql, MAX_ROWS),
+            _ => match self.run(database, sql, MAX_ROWS) {
+                Ok(v) => (v, None),
+                Err(e) => (Vec::new(), Some(e)),
+            },
+        };
+        Batch { sets: results.into_iter().map(|(r, cut)| grid_of(r, cut)).collect(), error }
     }
 
     /// As [`Connection::query`], every row kept however many there are - what a report prints.
@@ -1018,6 +1049,25 @@ mod binding_tests {
         // Nothing changed: nothing written.
         let same: Vec<(usize, Vec<String>)> = after.iter().enumerate().map(|(i, r)| (i + 1, r.clone())).collect();
         assert_eq!(b.save(&same).unwrap(), 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A script's statements each with its own result; one that fails stops it, what ran
+    /// before it kept with the error - as SSMS shows a batch.
+    #[test]
+    fn a_scripts_results_statement_by_statement() {
+        let path = std::env::temp_dir().join(format!("phai-data-sets-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let c = Connection { kind: Kind::Sqlite, host: path.to_string_lossy().to_string(), ..Default::default() };
+        let b = c.query_sets(None, "CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1), (2); SELECT a FROM t ORDER BY a; SELECT * FROM nowhere; SELECT 9");
+        assert_eq!(b.sets.len(), 3, "{b:?}");
+        assert_eq!(b.sets[1].affected, 2);
+        assert_eq!(b.sets[2].columns, vec!["a".to_string()]);
+        assert_eq!(b.sets[2].rows, vec![vec!["1".to_string()], vec!["2".to_string()]]);
+        assert!(b.error.as_deref().is_some_and(|e| e.contains("nowhere")), "{b:?}");
+        let ok = c.query_sets(None, "SELECT 1 AS one; SELECT 2 AS two");
+        assert_eq!((ok.sets.len(), ok.error.clone()), (2, None));
+        assert_eq!(ok.sets[1].columns, vec!["two".to_string()]);
         let _ = std::fs::remove_file(&path);
     }
 }

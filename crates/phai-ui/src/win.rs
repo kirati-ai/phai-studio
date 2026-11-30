@@ -3489,6 +3489,49 @@ pub fn show(h: impl Into<HWND>, on: bool) {
     }
 }
 
+/// Window properties: the program hid the control; its tab page is not the one shown.
+const HELD_PROP: PCWSTR = windows::core::w!("PhaiHeldHidden");
+const OFF_PAGE_PROP: PCWSTR = windows::core::w!("PhaiOffPage");
+
+fn flag(h: HWND, prop: PCWSTR) -> bool {
+    unsafe { !wm::GetPropW(h, prop).is_invalid() }
+}
+
+fn set_flag(h: HWND, prop: PCWSTR, on: bool) {
+    unsafe {
+        if on {
+            let _ = wm::SetPropW(h, prop, Some(windows::Win32::Foundation::HANDLE(1 as *mut _)));
+        } else {
+            let _ = wm::RemovePropW(h, prop);
+        }
+    }
+}
+
+/// Shown when neither the program hid it nor its tab page is away.
+fn show_as_flagged(h: HWND) {
+    show(h, !flag(h, HELD_PROP) && !flag(h, OFF_PAGE_PROP));
+}
+
+/// The program's own Visible: hidden, it stays hidden when its tab page comes; shown, it shows
+/// when its page is the one shown (at once, if it is) - WinForms' Visible on a TabPage.
+pub fn set_held(h: impl Into<HWND>, hidden: bool) {
+    let h: HWND = h.into();
+    set_flag(h, HELD_PROP, hidden);
+    show_as_flagged(h);
+}
+
+/// Whether the program hid it (Visible = false), whatever its page.
+pub fn held(h: impl Into<HWND>) -> bool {
+    flag(h.into(), HELD_PROP)
+}
+
+/// Its tab page shown (`on_page`) or away: shown then only if the program has not hidden it.
+pub fn show_on_page(h: impl Into<HWND>, on_page: bool) {
+    let h: HWND = h.into();
+    set_flag(h, OFF_PAGE_PROP, !on_page);
+    show_as_flagged(h);
+}
+
 /// `change` made with the window's drawing stopped, then the window and every control on it
 /// drawn once: many controls shown or hidden together (a tab's page) without each one flickering
 /// as it goes - WinForms' SuspendLayout / ResumeLayout. A window not shown yet is changed as it is
@@ -3994,5 +4037,32 @@ mod tests {
 
     extern "system" fn def_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         def(h, msg, w, l)
+    }
+
+    /// A control the program hid stays hidden when its tab page comes back; one the program
+    /// shows while its page is away waits for the page - shown only when neither holds.
+    #[test]
+    fn a_control_the_program_hid_stays_hidden_when_its_page_comes() {
+        init();
+        let class = register("PhaiHeldHiddenTest", Some(def_proc), None);
+        unsafe {
+            let host = wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, None, None, Some(instance()), None).unwrap();
+            let c = wm::CreateWindowExW(Default::default(), windows::core::w!("STATIC"), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE, 0, 0, 50, 20, Some(host), None, Some(instance()), None).unwrap();
+            let shown = || wm::GetWindowLongW(c, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE.0 != 0;
+            show_on_page(c, false);
+            assert!(!shown(), "its page away");
+            set_held(c, true);
+            show_on_page(c, true);
+            assert!(!shown(), "its page back, but the program hid it");
+            assert!(held(c));
+            set_held(c, false);
+            assert!(shown(), "the program shows it, its page is shown");
+            show_on_page(c, false);
+            set_held(c, false);
+            assert!(!shown(), "shown by the program while its page is away: it waits");
+            show_on_page(c, true);
+            assert!(shown());
+            let _ = wm::DestroyWindow(host);
+        }
     }
 }

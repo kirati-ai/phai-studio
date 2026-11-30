@@ -838,8 +838,13 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         if c.enabled == Some(false) {
             let _ = writeln!(w, "        win::enable({}, false);", c.id);
         }
-        if c.visible == Some(false) || c.page.is_some_and(|p| Some(p) != tabs_of(f, c).map(selected_page)) {
-            let _ = writeln!(w, "        win::show({}, false);", c.id);
+        // Visible = false is the program's (it stays hidden when its tab page comes); another tab
+        // page than the one shown is the page's.
+        if c.visible == Some(false) {
+            let _ = writeln!(w, "        win::set_held({}, true);", c.id);
+        }
+        if c.page.is_some_and(|p| Some(p) != tabs_of(f, c).map(selected_page)) {
+            let _ = writeln!(w, "        win::show_on_page({}, false);", c.id);
         }
         let [x, y, cw, ch] = c.rect();
         let ch = if c.kind == Kind::Statusbar { format!("unscale(controls::status_height({}), dpi)", c.id) } else { ch.to_string() };
@@ -1287,7 +1292,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
             let _ = writeln!(w, "    fn {}(&self, page: usize) {{", page_fn(f, t));
             let _ = writeln!(w, "        win::without_flicker(self.hwnd, || {{");
             for c in &on_it {
-                let _ = writeln!(w, "            win::show(self.{}, page == {});", c.id, c.page.unwrap_or(0));
+                let _ = writeln!(w, "            win::show_on_page(self.{}, page == {});", c.id, c.page.unwrap_or(0));
             }
             let _ = writeln!(w, "        }});");
             let _ = writeln!(w, "    }}");
@@ -1301,7 +1306,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
                 let _ = writeln!(w, "            win::show(self.{}, on);", t.id);
                 let _ = writeln!(w, "            let page = if on {{ self.{}.selected_index() }} else {{ usize::MAX }};", t.id);
                 for c in &on_it {
-                    let _ = writeln!(w, "            win::show(self.{}, page == {});", c.id, c.page.unwrap_or(0));
+                    let _ = writeln!(w, "            win::show_on_page(self.{}, page == {});", c.id, c.page.unwrap_or(0));
                 }
                 let _ = writeln!(w, "        }});");
                 let _ = writeln!(w, "    }}");
@@ -2038,7 +2043,7 @@ page = 1
         let shown = make.find("host.ui.show_page(if shown { host.ui.pages.selected_index() } else { usize::MAX });").expect(make);
         assert!(shown > loaded && shown < make.find("win::set_state(hwnd, host);").unwrap(), "{make}");
         assert!(code.contains("        win::without_flicker(self.hwnd, || {
-            win::show(self.b, page == 1);
+            win::show_on_page(self.b, page == 1);
         });"), "{code}");
     }
 
@@ -2055,8 +2060,8 @@ page = 1
         let f = FormFile::parse(src).unwrap();
         assert!(f.check().is_empty(), "{:?}", f.check());
         let code = generate(&f, &Options::default());
-        assert!(code.contains("    fn show_page(&self, page: usize) {\n        win::without_flicker(self.hwnd, || {\n            win::show(self.on_a, page == 0);\n        });"), "{code}");
-        assert!(code.contains("    fn show_page_db_tabs(&self, page: usize) {\n        win::without_flicker(self.hwnd, || {\n            win::show(self.on_y, page == 1);\n        });"), "{code}");
+        assert!(code.contains("    fn show_page(&self, page: usize) {\n        win::without_flicker(self.hwnd, || {\n            win::show_on_page(self.on_a, page == 0);\n        });"), "{code}");
+        assert!(code.contains("    fn show_page_db_tabs(&self, page: usize) {\n        win::without_flicker(self.hwnd, || {\n            win::show_on_page(self.on_y, page == 1);\n        });"), "{code}");
         assert!(code.contains("pub fn show_tabs_db_tabs(&self, on: bool)"), "{code}");
         assert!(code.contains("ui.show_page_db_tabs(code as usize);"), "{code}");
         assert_eq!(FormFile::parse(&f.to_toml()).unwrap(), f, "page_of survives saving");

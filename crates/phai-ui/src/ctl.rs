@@ -47,14 +47,16 @@ pub trait Control: Copy {
     fn visible(self) -> bool {
         unsafe { wm::IsWindowVisible(self.hwnd()) }.as_bool()
     }
+    /// Visible: hidden by the program, it stays hidden when its tab page comes back; shown, it
+    /// shows when its page is the one shown.
     fn set_visible(self, on: bool) {
-        win::show(self.hwnd(), on)
+        win::set_held(self.hwnd(), !on)
     }
     fn show(self) {
-        win::show(self.hwnd(), true)
+        win::set_held(self.hwnd(), false)
     }
     fn hide(self) {
-        win::show(self.hwnd(), false)
+        win::set_held(self.hwnd(), true)
     }
     /// The keys go to it now.
     fn focus(self) {
