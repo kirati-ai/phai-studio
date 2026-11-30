@@ -125,6 +125,10 @@ pub mod glyph {
     pub const KEY: u16 = 0xE192;
     /// A field: a tag.
     pub const FIELD: u16 = 0xE1CB;
+    /// An index: lines in order.
+    pub const INDEX: u16 = 0xE8CB;
+    /// A trigger: a lightning bolt.
+    pub const TRIGGER: u16 = 0xE945;
 
     /// Every glyph by the name a form writes (`glyph = "SAVE"`).
     pub const NAMES: &[(&str, u16)] = &[
@@ -146,7 +150,7 @@ pub mod glyph {
         ("LAY_NONE_ACROSS", LAY_NONE_ACROSS), ("LAY_SPACE_DOWN", LAY_SPACE_DOWN), ("LAY_MORE_DOWN", LAY_MORE_DOWN),
         ("LAY_LESS_DOWN", LAY_LESS_DOWN), ("LAY_NONE_DOWN", LAY_NONE_DOWN), ("LAY_CENTER_ACROSS", LAY_CENTER_ACROSS),
         ("LAY_CENTER_DOWN", LAY_CENTER_DOWN), ("LAY_FRONT", LAY_FRONT), ("LAY_BACK", LAY_BACK), ("LAY_TAB_ORDER", LAY_TAB_ORDER),
-        ("STEP_INTO", STEP_INTO), ("STEP_OVER", STEP_OVER), ("STEP_OUT", STEP_OUT), ("PAUSE", PAUSE), ("DATABASE", DATABASE), ("TABLE", TABLE), ("KEY", KEY), ("FIELD", FIELD),
+        ("STEP_INTO", STEP_INTO), ("STEP_OVER", STEP_OVER), ("STEP_OUT", STEP_OUT), ("PAUSE", PAUSE), ("DATABASE", DATABASE), ("TABLE", TABLE), ("KEY", KEY), ("FIELD", FIELD), ("INDEX", INDEX), ("TRIGGER", TRIGGER),
         ("TREE", TREE), ("PICTURE", PICTURE), ("GLOBE", GLOBE), ("CHART", CHART), ("TIMER", TIMER), ("MENU_BAR", MENU_BAR), ("TOOLBAR", TOOLBAR), ("MENU_CONTEXT", MENU_CONTEXT), ("LINK", LINK), ("LISTBOX", LISTBOX), ("CHECKLIST", CHECKLIST), ("PANEL", PANEL), ("MASKED", MASKED), ("MONTH", MONTH), ("OPEN_FILE", OPEN_FILE), ("SAVE_FILE", SAVE_FILE), ("FOLDER_PICK", FOLDER_PICK), ("PALETTE", PALETTE), ("FONT_PICK", FONT_PICK), ("ERROR_MARK", ERROR_MARK), ("TRAY", TRAY), ("SPLIT", SPLIT), ("PRINT", PRINT), ("BINDING", BINDING), ("USER_CONTROL", USER_CONTROL),
     ];
 

@@ -207,12 +207,12 @@ impl Connection {
         s
     }
 
-    fn index_sql(&self, database: &str, table: &str, i: &IndexDef) -> String {
+    pub(crate) fn index_sql(&self, database: &str, table: &str, i: &IndexDef) -> String {
         let cols: Vec<String> = i.columns.iter().map(|c| self.q(c)).collect();
         format!("CREATE {}INDEX {} ON {} ({})", if i.unique { "UNIQUE " } else { "" }, self.q(&i.name), self.table_ref(database, table), cols.join(", "))
     }
 
-    fn drop_index_sql(&self, database: &str, table: &str, name: &str) -> String {
+    pub(crate) fn drop_index_sql(&self, database: &str, table: &str, name: &str) -> String {
         match self.kind {
             Kind::MySql => format!("DROP INDEX {} ON {}", self.q(name), self.table_ref(database, table)),
             Kind::Postgres => match table.split_once('.') {
@@ -224,7 +224,7 @@ impl Connection {
     }
 
     /// The whole `CREATE TABLE` of a design, under `name`.
-    fn create_sql_of(&self, database: &str, name: &str, d: &TableDef) -> String {
+    pub(crate) fn create_sql_of(&self, database: &str, name: &str, d: &TableDef) -> String {
         let pks: Vec<&ColDef> = d.columns.iter().filter(|c| c.pk).collect();
         // SQLite numbers a row only as `INTEGER PRIMARY KEY AUTOINCREMENT`, written in the column.
         let inline = self.kind == Kind::Sqlite && pks.len() == 1 && pks[0].auto;

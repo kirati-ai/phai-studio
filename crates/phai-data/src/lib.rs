@@ -10,6 +10,7 @@
 pub mod pg;
 pub mod server;
 pub mod schema;
+pub mod script;
 pub mod sqlite;
 pub mod sqltext;
 pub mod wire;

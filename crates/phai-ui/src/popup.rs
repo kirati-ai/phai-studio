@@ -166,6 +166,25 @@ pub fn build(window: HWND, items: &[Item]) -> wm::HMENU {
     m
 }
 
+/// The id of the item labelled `label` as `window`'s menu has it now - shown and usable, as the
+/// program left it, in a menu within the menu too; `None` when a person could not choose it.
+pub fn answer(window: HWND, items: &[Item], label: &str) -> Option<i32> {
+    let shown = |it: &Item| it.name.is_empty() || visible(window, it.name, !it.hidden);
+    fn find(window: HWND, items: &[Item], shown: &dyn Fn(&Item) -> bool, label: &str) -> Option<i32> {
+        to_show(items, shown).into_iter().find_map(|i| {
+            let usable = if i.name.is_empty() { !i.disabled } else { enabled(window, i.name, !i.disabled) };
+            if i.separator || !usable {
+                None
+            } else if !i.items.is_empty() {
+                find(window, &i.items, shown, label)
+            } else {
+                (i.id != 0 && i.label.replace('&', "") == label).then_some(i.id)
+            }
+        })
+    }
+    find(window, items, &shown, label)
+}
+
 /// The menu at (`x`, `y`) on the screen until a choice or a click elsewhere; the choice comes to
 /// `window` as `WM_COMMAND`.
 pub fn show(window: HWND, x: i32, y: i32, items: &[Item]) {
@@ -177,10 +196,7 @@ pub fn show(window: HWND, x: i32, y: i32, items: &[Item]) {
             static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let all = all.to_string_lossy().into_owned();
-            fn find(items: &[Item], label: &str) -> Option<i32> {
-                items.iter().find_map(|i| if !i.separator && !i.hidden && !i.disabled && i.id != 0 && i.label.replace('&', "") == label { Some(i.id) } else { find(&i.items, label) })
-            }
-            if let Some(id) = all.split('|').nth(n).and_then(|label| find(items, label)) {
+            if let Some(id) = all.split('|').nth(n).and_then(|label| answer(window, items, label)) {
                 unsafe {
                     let _ = wm::PostMessageW(Some(window), wm::WM_COMMAND, windows::Win32::Foundation::WPARAM(id as usize), windows::Win32::Foundation::LPARAM(0));
                 }
@@ -268,6 +284,27 @@ mod tests {
         unsafe {
             let _ = wm::DestroyMenu(m);
         }
+        forget(w);
+    }
+
+    /// A test's answer to a menu is chosen as a person could: an item the program hid, or greyed,
+    /// or in a menu within the menu that is greyed, is not there to choose.
+    #[test]
+    fn an_answer_is_only_what_a_person_could_choose() {
+        let w = HWND(9 as *mut _);
+        let script = Item { name: "script", label: "Script as", items: vec![Item { name: "create", id: 21, label: "CREATE", ..Default::default() }, Item { name: "drop", id: 22, label: "&DROP", ..Default::default() }], ..Default::default() };
+        let items = vec![Item { name: "open", id: 20, label: "Open", ..Default::default() }, script, Item { name: "part", id: 23, label: "Part", hidden: true, ..Default::default() }];
+        assert_eq!(answer(w, &items, "Open"), Some(20));
+        assert_eq!(answer(w, &items, "DROP"), Some(22), "within, & left out");
+        assert_eq!(answer(w, &items, "Part"), None, "hidden by the form");
+        set_visible(w, "part", true);
+        assert_eq!(answer(w, &items, "Part"), Some(23));
+        set_visible(w, "script", false);
+        assert_eq!(answer(w, &items, "CREATE"), None, "its menu hidden by the program");
+        set_visible(w, "script", true);
+        set_enabled(w, "create", false);
+        assert_eq!(answer(w, &items, "CREATE"), None, "greyed");
+        assert_eq!(answer(w, &items, "Script as"), None, "a menu within is not a command");
         forget(w);
     }
 
