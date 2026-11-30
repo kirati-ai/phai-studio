@@ -162,6 +162,11 @@ pub fn save_screen(hwnd: HWND, path: &Path) -> std::io::Result<()> {
     write_png(path, &px, w, h)
 }
 
+/// Pixels (red, green, blue, alpha; top row first) saved as a PNG - what `paint::picture` drew.
+pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> std::io::Result<()> {
+    write_png(path, rgba, w, h)
+}
+
 fn write_png(path: &Path, px: &[u8], w: u32, h: u32) -> std::io::Result<()> {
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut enc = png::Encoder::new(file, w, h);

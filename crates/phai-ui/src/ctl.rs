@@ -146,6 +146,24 @@ pub trait Control: Copy {
     fn set_cursor(self, name: &str) {
         crate::props::cursor(self.hwnd(), name)
     }
+    /// The mouse's moves and its button let go come to it even off it, until let go of - Capture:
+    /// a drag begun in its MouseDown goes on when the mouse leaves it. Not while a test drives the
+    /// program quietly: its mouse is sent, and the person's own must not be taken.
+    fn set_capture(self, on: bool) {
+        if win::quiet() {
+            return;
+        }
+        unsafe {
+            if on {
+                km::SetCapture(self.hwnd());
+            } else if km::GetCapture() == self.hwnd() {
+                let _ = km::ReleaseCapture();
+            }
+        }
+    }
+    fn capture(self) -> bool {
+        unsafe { km::GetCapture() == self.hwnd() }
+    }
 }
 
 /// A control type: the handle, `Copy`, `*x` or `x.hwnd()` the handle, and every [`Control`]
@@ -332,6 +350,18 @@ macro_rules! control {
             /// Example: `ui.link1.set_cursor("hand");`
             pub fn set_cursor(self, name: &str) {
                 Control::set_cursor(self, name)
+            }
+            /// The mouse kept by it while a button is down, so a drag goes on off it (Capture).
+            /// ไทย: ให้เมาส์อยู่กับมันระหว่างกดปุ่มค้าง ลากออกนอก control แล้วก็ยังได้ (Capture)
+            /// Example: `ui.canvas.set_capture(true);` in MouseDown, `set_capture(false)` in MouseUp
+            pub fn set_capture(self, on: bool) {
+                Control::set_capture(self, on)
+            }
+            /// Whether it has the mouse (Capture).
+            /// ไทย: มันถือเมาส์อยู่หรือไม่
+            /// Example: `if ui.canvas.capture() { ... }`
+            pub fn capture(self) -> bool {
+                Control::capture(self)
             }
         }
     };

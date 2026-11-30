@@ -183,7 +183,11 @@ control ที่โปรแกรมวาดเอง (event `Paint` ขอ�
 → `fn draw_screen(&mut self, ui, e: &phai_ui::paint::PaintEventArgs)`: `e.clear("#2a2a2c")`, `e.fill_rect`, `e.draw_line`,
 `e.draw_text`, `e.draw_text_centered`, `e.draw_pixels(&bgra, (w, h), e.fit(w, h))` (ภาพ BGRA เช่นจากการจับหน้าจอ),
 `e.hdc()` สำหรับ GDI เอง — วาดลงภาพในหน่วยความจำก่อนแล้วขึ้นจอทีเดียว ไม่กะพริบ; `ui.screen.invalidate()` ให้วาดใหม่,
-`ui.screen.client_size()` ขนาดพื้นที่วาด
+`ui.screen.client_size()` ขนาดพื้นที่วาด; `e.draw_rect` (ขอบสี่เหลี่ยม), `e.text_size("คำ")` / `e.text_size_bold` (กว้าง สูง
+แบบ `TextRenderer.MeasureText`), `e.draw_text_bold`, `e.draw_glyph(phai_ui::icon::glyph::KEY, x, y, 14, "#e08a00")`;
+วาดลงภาพในหน่วยความจำโดยไม่มีหน้าต่าง: `phai_ui::paint::picture(Some(ui.screen.hwnd()), w, h, "#fff", |e| ...)` ได้พิกเซล RGBA
+(บันทึกเป็น PNG ด้วย `phai_ui::shot::save_png`); ลากใน MouseDown แล้วเมาส์ออกนอก control ก็ยังได้ MouseMove/MouseUp:
+`ui.screen.set_capture(true)` ใน MouseDown, `set_capture(false)` ใน MouseUp (Capture ของ WinForms)
 
 คอลัมน์ของ list ชิดซ้าย/กลาง/ขวา: `column_align = "left, right, left"` (ColumnHeader.TextAlign — ขนาดไฟล์ชิดขวา)
 กล่องถาม/แจ้งแบบ `MessageBox.Show`: `phai_ui::form::message_box(ui.hwnd, "ลบไหม?", "Files", MessageBoxButtons::YesNo, MessageBoxIcon::Question) == DialogResult::Yes`
