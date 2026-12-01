@@ -41,6 +41,10 @@ const ICONS: [u16; 8] = [glyph::FOLDER, glyph::DOCUMENT, glyph::FORM, glyph::COD
 /// The explorer's bar, as Solution Explorer's: its buttons, and the search box under them.
 const ID_EXPLORER_BAR: i32 = 420;
 const ID_EXPLORER_SEARCH: i32 = 421;
+/// TVN_ITEMEXPANDINGW, for the Project tree.
+const TVN_ITEMEXPANDING_PROJECT: u32 = (-454i32) as u32;
+/// TVN_ITEMEXPANDEDW: an item opened by whatever opened it (TVM_EXPAND too).
+const TVN_ITEMEXPANDED_PROJECT: u32 = (-455i32) as u32;
 const BAR_NEW_FORM: i32 = 422;
 const BAR_REFRESH: i32 = 423;
 const BAR_COLLAPSE: i32 = 424;
@@ -58,6 +62,9 @@ pub struct Explorer {
     entries: Vec<PathBuf>,
     /// The workspace (.phw) open, if one is: its projects listed, the current one opened out.
     workspace: Option<Shown>,
+    /// The workspace's projects whose files are in the tree: the rest wait under a stand-in
+    /// item until opened out, so a large workspace shows at once.
+    loaded: Vec<PathBuf>,
 }
 
 /// A workspace as Project shows it: its file, its name, each project's folder that is there.
@@ -771,6 +778,13 @@ extern "system" fn side_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT
                             e.menu(h);
                             return LRESULT(1);
                         }
+                        // A workspace's project opening out (or opened, by whatever opened it): its files read the first time.
+                        TVN_ITEMEXPANDING_PROJECT | TVN_ITEMEXPANDED_PROJECT => {
+                            let nm = unsafe { &*(l.0 as *const cc::NMTREEVIEWW) };
+                            if nm.action.0 & 2 != 0 {
+                                e.expanding(nm.itemNew.hItem.0, nm.itemNew.lParam.0);
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -792,7 +806,7 @@ impl Explorer {
         let search = win::edit(side, "", ID_EXPLORER_SEARCH, font, false);
         let tree = win::tree(side, ID_TREE, font);
         win::tree_icons(tree, &ICONS);
-        let e = Explorer { hwnd, tree, bar, search, root: None, filter: String::new(), entries: vec![], workspace: None };
+        let e = Explorer { hwnd, tree, bar, search, root: None, filter: String::new(), entries: vec![], workspace: None, loaded: vec![] };
         e.cue();
         e
     }
@@ -880,6 +894,7 @@ impl Explorer {
     fn fill(&mut self, root: Option<PathBuf>) {
         win::tree_clear(self.tree);
         self.entries.clear();
+        self.loaded.clear();
         self.root = root.clone();
         if let Some(ws) = self.workspace.clone() {
             self.fill_workspace(&ws, root.as_deref());
@@ -890,7 +905,8 @@ impl Explorer {
             win::tree_add(self.tree, 0, t("No project"), 1, -1);
             return;
         };
-        let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        // Its name from its project file (.phj), when it has one: "Phai SQL", not "phai-sql".
+        let name = crate::projfile::project_in(&root).map(|p| p.display_name(&root)).unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
         win::set_text(self.hwnd, &format!("{} · {name}", t("Project")));
         self.entries.push(root.clone());
         let top = win::tree_add(self.tree, 0, &name, 4, 0);
@@ -921,11 +937,34 @@ impl Explorer {
             let node = win::tree_add(self.tree, top, &name, 4, self.entries.len() as isize - 1);
             let here = current.is_some_and(|c| phai_editor::lsp::same_path(c, dir) || c.starts_with(dir));
             if here || !self.filter.is_empty() {
+                self.loaded.push(dir.clone());
                 self.add_folder(node, dir, 0);
                 win::tree_expand(self.tree, node);
+            } else {
+                // Its arrow shows; its files are read when it is opened out (`expanding`).
+                win::tree_add(self.tree, node, "...", 1, -1);
             }
         }
         win::tree_expand(self.tree, top);
+    }
+
+    /// A tree item opening out: a workspace's project not read yet gets its files now.
+    pub fn expanding(&mut self, item: isize, data: isize) {
+        let Some(dir) = usize::try_from(data).ok().and_then(|i| self.entries.get(i)).cloned() else { return };
+        if !self.workspace.as_ref().is_some_and(|w| w.projects.contains(&dir)) || self.loaded.contains(&dir) {
+            return;
+        }
+        self.loaded.push(dir.clone());
+        unsafe {
+            loop {
+                let child = wm::SendMessageW(self.tree, 0x110A /* TVM_GETNEXTITEM */, Some(WPARAM(4 /* TVGN_CHILD */)), Some(LPARAM(item))).0;
+                if child == 0 {
+                    break;
+                }
+                wm::SendMessageW(self.tree, 0x1101 /* TVM_DELETEITEM */, None, Some(LPARAM(child)));
+            }
+        }
+        self.add_folder(item, &dir, 0);
     }
 
     /// The workspace's project that holds `path`, if a workspace is shown.

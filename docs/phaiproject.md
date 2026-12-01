@@ -53,7 +53,8 @@ path = "phai-sql"
 - **เปิด:** ดับเบิลคลิกไฟล์ใน Explorer (ตัวติดตั้งลงทะเบียน `.phj` และ `.phw` พร้อม icon), File > Open > Workspace..., หรือพิมพ์ชื่อไฟล์ต่อท้ายคำสั่ง `phai-studio`
   ถ้ามี Phai Studio เปิดอยู่แล้ว ไฟล์จะไปเปิดในหน้าต่างนั้น
 - **หน้าต่าง Project ของ workspace:** บนสุดเป็นชื่อ workspace ข้างใต้เป็นแต่ละ project project ที่กำลังทำงานอยู่กางไฟล์ออกมา
-  project อื่นพับไว้จนกว่าจะดับเบิลคลิก workspace ใหญ่จึงแสดงได้ทันที
+  project อื่นพับไว้แต่มีลูกศรให้กาง กางเมื่อไรจึงอ่านไฟล์ของ project นั้น workspace ใหญ่จึงแสดงได้ทันที (ดับเบิลคลิกที่ project = เปิด project นั้น)
+- **เปิด project เดี่ยว** (ดับเบิลคลิก `.phj`): หน้าต่าง Project เป็นต้นไม้ของ project นั้น หัวต้นไม้ใช้ `name` จาก `.phj`
 - **ปิด workspace:** เปิด project ที่อยู่นอก workspace หรือสั่ง File > Close Project
 - **File > Recent Projects** จำไฟล์ `.phw` ได้ด้วย
 
