@@ -303,6 +303,14 @@ struct Opts {
     master_filter: Option<(usize, String)>,
     /// Its pages, and the bar under it (none: every row shown).
     paging: Paging,
+    /// Each column's total as the footer shows it, worked out once after the rows last changed;
+    /// `None` until it is again ([`totals`]).
+    totals: Option<Vec<String>>,
+    /// The last totals worked out, shown while new ones wait for the rows to settle.
+    last_totals: Vec<String>,
+    /// The groups folded away (their values), and their rows while they are.
+    folded_keys: Vec<String>,
+    folded: Vec<Row>,
 }
 
 /// When the find box shows - DevExpress's find panel.
@@ -317,7 +325,7 @@ pub enum FindMode {
 
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { cols: vec![], widths: vec![], add: true, delete: true, edit_on: EditOn::DoubleClick, enter_next: false, auto_width: false, sorted: None, focus_col: 0, alt: Tc::default(), header_back: Tc::default(), header_fore: Tc::default(), footer: false, find: String::new(), find_mode: FindMode::CtrlF, copy_headers: true, find_filters: true, hidden: vec![], find_box: None, filters: Default::default(), allow_filter: true, header_menu: true, master_filter: None, paging: Paging::default() }
+        Opts { cols: vec![], widths: vec![], add: true, delete: true, edit_on: EditOn::DoubleClick, enter_next: false, auto_width: false, sorted: None, focus_col: 0, alt: Tc::default(), header_back: Tc::default(), header_fore: Tc::default(), footer: false, find: String::new(), find_mode: FindMode::CtrlF, copy_headers: true, find_filters: true, hidden: vec![], find_box: None, filters: Default::default(), allow_filter: true, header_menu: true, master_filter: None, paging: Paging::default(), totals: None, last_totals: vec![], folded_keys: vec![], folded: vec![] }
     }
 }
 
@@ -326,6 +334,193 @@ static OPTS: std::sync::Mutex<Option<std::collections::HashMap<isize, Opts>>> = 
 fn with_opts<R>(h: HWND, f: impl FnOnce(&mut Opts) -> R) -> R {
     let mut m = OPTS.lock().unwrap_or_else(|e| e.into_inner());
     f(m.get_or_insert_with(Default::default).entry(h.0 as isize).or_default())
+}
+
+// ------------------------------------------------------------------ rows
+
+/// A row: its tag (see [`grid_fill`]) and its cells.
+type Row = (usize, Vec<String>);
+
+/// The tag of a grouped grid's heading row - a group's name, its rows under it.
+const GROUP_ROW: usize = usize::MAX;
+
+/// Each grid's rows as it shows them, kept here, not in the Windows list: the list is virtual
+/// (`LVS_OWNERDATA`) and asks for the cells it draws. A hundred thousand rows go in, are sorted
+/// or found in a moment - Windows' own list takes seconds to hold them.
+static ROWS: std::sync::Mutex<Option<std::collections::HashMap<isize, Vec<Row>>>> = std::sync::Mutex::new(None);
+
+fn with_rows<R>(h: HWND, f: impl FnOnce(&mut Vec<Row>) -> R) -> Option<R> {
+    let mut m = ROWS.lock().unwrap_or_else(|e| e.into_inner());
+    m.as_mut().and_then(|m| m.get_mut(&(h.0 as isize))).map(f)
+}
+
+/// Whether `h` is a grid that keeps its rows here.
+fn is_virtual(h: HWND) -> bool {
+    ROWS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&(h.0 as isize)))
+}
+
+/// Whether row `row` is a group's heading.
+fn is_group_row(h: HWND, row: usize) -> bool {
+    with_rows(h, |r| r.get(row).is_some_and(|x| x.0 == GROUP_ROW)).unwrap_or(false)
+}
+
+/// The list told how many rows there are now, and drawn again.
+fn sync_count(h: HWND) {
+    let n = with_rows(h, |r| r.len()).unwrap_or(0);
+    unsafe {
+        wm::SendMessageW(h, 0x102F /* LVM_SETITEMCOUNT */, Some(WPARAM(n)), Some(LPARAM(0x2 /* LVSICF_NOSCROLL */)));
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
+    }
+}
+
+/// Words at a pointer a message gave: none for a null one or LPSTR_TEXTCALLBACK.
+fn words_at(p: windows::core::PWSTR) -> String {
+    if p.is_null() || p.0 as isize == -1 {
+        return String::new();
+    }
+    unsafe { p.to_string() }.unwrap_or_default()
+}
+
+/// `text` into a buffer a message gave, cut to fit, ended with a nul; how many letters went in.
+fn words_into(text: &str, p: windows::core::PWSTR, room: i32) -> usize {
+    if p.is_null() || room <= 0 {
+        return 0;
+    }
+    let w: Vec<u16> = text.encode_utf16().take(room as usize - 1).collect();
+    unsafe {
+        std::ptr::copy_nonoverlapping(w.as_ptr(), p.0, w.len());
+        *p.0.add(w.len()) = 0;
+    }
+    w.len()
+}
+
+/// A Windows list's messages for its items, answered from the grid's rows: whoever adds, reads,
+/// changes or deletes rows - the grid itself, a program through `ui.grid1`, a test - goes on as
+/// with any list. `None`: not one of them, Windows handles it.
+fn item_message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+    if !matches!(msg, cc::LVM_INSERTITEMW | cc::LVM_SETITEMW | cc::LVM_SETITEMTEXTW | cc::LVM_GETITEMTEXTW | cc::LVM_GETITEMW | cc::LVM_DELETEITEM | cc::LVM_DELETEALLITEMS) || !is_virtual(h) {
+        return None;
+    }
+    match msg {
+        cc::LVM_INSERTITEMW => {
+            let it = unsafe { &*(l.0 as *const cc::LVITEMW) };
+            let text = if it.mask.0 & cc::LVIF_TEXT.0 != 0 { words_at(it.pszText) } else { String::new() };
+            let tag = if it.mask.0 & cc::LVIF_PARAM.0 != 0 { it.lParam.0 as usize } else { 0 };
+            let at = with_rows(h, |r| {
+                let at = (it.iItem.max(0) as usize).min(r.len());
+                r.insert(at, (tag, vec![text]));
+                at
+            })
+            .unwrap_or(0);
+            sync_count(h);
+            Some(LRESULT(at as isize))
+        }
+        cc::LVM_SETITEMW | cc::LVM_SETITEMTEXTW => {
+            let it = unsafe { &*(l.0 as *const cc::LVITEMW) };
+            let (row, mask) = if msg == cc::LVM_SETITEMTEXTW { (w.0, cc::LVIF_TEXT.0) } else { (it.iItem.max(0) as usize, it.mask.0) };
+            let col = it.iSubItem.max(0) as usize;
+            let text = (mask & cc::LVIF_TEXT.0 != 0).then(|| words_at(it.pszText));
+            let ok = with_rows(h, |r| {
+                let Some(x) = r.get_mut(row) else { return false };
+                if let Some(t) = text {
+                    if x.1.len() <= col {
+                        x.1.resize(col + 1, String::new());
+                    }
+                    x.1[col] = t;
+                }
+                if mask & cc::LVIF_PARAM.0 != 0 && col == 0 {
+                    x.0 = it.lParam.0 as usize;
+                }
+                true
+            })
+            .unwrap_or(false);
+            if ok && mask & cc::LVIF_STATE.0 != 0 && msg == cc::LVM_SETITEMW {
+                unsafe {
+                    DefSubclassProc(h, cc::LVM_SETITEMSTATE, WPARAM(row), l);
+                }
+            }
+            if ok {
+                unsafe {
+                    wm::SendMessageW(h, cc::LVM_REDRAWITEMS, Some(WPARAM(row)), Some(LPARAM(row as isize)));
+                }
+            }
+            Some(LRESULT(ok as isize))
+        }
+        cc::LVM_GETITEMTEXTW => {
+            let it = unsafe { &mut *(l.0 as *mut cc::LVITEMW) };
+            let text = with_rows(h, |r| r.get(w.0).and_then(|x| x.1.get(it.iSubItem.max(0) as usize)).cloned()).flatten().unwrap_or_default();
+            Some(LRESULT(words_into(&text, it.pszText, it.cchTextMax) as isize))
+        }
+        cc::LVM_GETITEMW => {
+            let it = unsafe { &mut *(l.0 as *mut cc::LVITEMW) };
+            let row = it.iItem.max(0) as usize;
+            let Some((tag, text)) = with_rows(h, |r| r.get(row).map(|x| (x.0, x.1.get(it.iSubItem.max(0) as usize).cloned().unwrap_or_default()))).flatten() else {
+                return Some(LRESULT(0));
+            };
+            if it.mask.0 & cc::LVIF_TEXT.0 != 0 {
+                words_into(&text, it.pszText, it.cchTextMax);
+            }
+            if it.mask.0 & cc::LVIF_PARAM.0 != 0 {
+                it.lParam = LPARAM(tag as isize);
+            }
+            if it.mask.0 & cc::LVIF_STATE.0 != 0 {
+                it.state = cc::LIST_VIEW_ITEM_STATE_FLAGS(unsafe { DefSubclassProc(h, cc::LVM_GETITEMSTATE, WPARAM(row), LPARAM(it.stateMask.0 as isize)) }.0 as u32);
+            }
+            if it.mask.0 & cc::LVIF_IMAGE.0 != 0 {
+                it.iImage = 0;
+            }
+            Some(LRESULT(1))
+        }
+        cc::LVM_DELETEITEM => {
+            let gone = with_rows(h, |r| (w.0 < r.len()).then(|| r.remove(w.0)).is_some()).unwrap_or(false);
+            if gone {
+                // Windows moves the chosen rows below it up one.
+                unsafe {
+                    DefSubclassProc(h, msg, w, l);
+                }
+                sync_count(h);
+            }
+            Some(LRESULT(gone as isize))
+        }
+        _ => {
+            // LVM_DELETEALLITEMS
+            with_rows(h, |r| r.clear());
+            with_opts(h, |o| o.folded.clear());
+            unsafe {
+                DefSubclassProc(h, msg, w, l);
+            }
+            sync_count(h);
+            Some(LRESULT(1))
+        }
+    }
+}
+
+/// The grid's parent, asked by the virtual list for the cells it draws (`LVN_GETDISPINFOW`).
+unsafe extern "system" fn grid_parent_proc(p: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    const LVN_GETDISPINFOW: u32 = (-177i32) as u32;
+    const LVN_ODFINDITEMW: u32 = (-179i32) as u32;
+    if msg == wm::WM_NOTIFY && l.0 != 0 {
+        let hdr = unsafe { &*(l.0 as *const cc::NMHDR) };
+        if (hdr.code == LVN_GETDISPINFOW || hdr.code == LVN_ODFINDITEMW) && is_virtual(hdr.hwndFrom) {
+            if hdr.code == LVN_ODFINDITEMW {
+                return LRESULT(-1);
+            }
+            let di = unsafe { &mut *(l.0 as *mut cc::NMLVDISPINFOW) };
+            let (row, col) = (di.item.iItem.max(0) as usize, di.item.iSubItem.max(0) as usize);
+            if di.item.mask.0 & cc::LVIF_TEXT.0 != 0 {
+                let text = with_rows(hdr.hwndFrom, |r| r.get(row).and_then(|x| x.1.get(col)).cloned()).flatten().unwrap_or_default();
+                words_into(&text, di.item.pszText, di.item.cchTextMax);
+            }
+            if di.item.mask.0 & cc::LVIF_IMAGE.0 != 0 {
+                di.item.iImage = 0;
+            }
+            if di.item.mask.0 & cc::LVIF_INDENT.0 != 0 {
+                di.item.iIndent = 0;
+            }
+            return LRESULT(0);
+        }
+    }
+    unsafe { DefSubclassProc(p, msg, w, l) }
 }
 
 /// Column `i`'s properties (the defaults when none were given).
@@ -344,6 +539,8 @@ pub fn set_column(h: HWND, i: usize, c: Column) {
         if o.widths.len() <= i {
             o.widths.resize(i + 1, 0);
         }
+        // What it totals, or how it shows it, may have changed.
+        o.totals = None;
     });
     unsafe {
         // Alignment: the first column of a Windows list is always at the left.
@@ -504,7 +701,7 @@ fn frame_changed(h: HWND) {
 /// cell's own), what the find box found, the chosen row's.
 fn cell_colors(h: HWND, row: usize, col: usize, selected: bool) -> (crate::theme::Color, crate::theme::Color) {
     let (mut bg, mut fg) = win::list_colors(h);
-    let (alt, cols, find) = with_opts(h, |o| (o.alt.get(), o.cols.clone(), o.find.clone()));
+    let (alt, cols, find) = with_opts(h, |o| (o.alt.get(), if o.cols.iter().any(|c| !c.rules.is_empty()) { o.cols.clone() } else { Vec::new() }, o.find.clone()));
     if row % 2 == 1 {
         if let Some(a) = alt {
             bg = a;
@@ -556,6 +753,10 @@ pub fn custom_draw(l: LPARAM) -> Option<LRESULT> {
         return Some(LRESULT(cc::CDRF_NOTIFYITEMDRAW as isize));
     }
     if stage == cc::CDDS_ITEMPREPAINT.0 {
+        if is_group_row(h, cd.nmcd.dwItemSpec) {
+            draw_group_row(h, cd.nmcd.hdc, cd.nmcd.dwItemSpec);
+            return Some(LRESULT(cc::CDRF_SKIPDEFAULT as isize));
+        }
         return Some(LRESULT(cc::CDRF_NOTIFYSUBITEMDRAW as isize));
     }
     if stage != cc::CDDS_ITEMPREPAINT.0 | cc::CDDS_SUBITEM.0 {
@@ -610,8 +811,63 @@ fn footer_height(h: HWND) -> i32 {
 
 /// A column's total as its footer says it.
 fn summary_text(h: HWND, col: usize, c: &Column) -> String {
-    let rows = unsafe { wm::SendMessageW(h, cc::LVM_GETITEMCOUNT, None, None).0 } as usize;
-    let values: Vec<String> = (0..rows).map(|r| cell(h, r, col)).filter(|v| !v.trim().is_empty()).collect();
+    totals(h).get(col).cloned().unwrap_or_else(|| summary_of(h, col, c))
+}
+
+/// Every column's total, worked out now when the rows changed since the last time.
+fn totals(h: HWND) -> Vec<String> {
+    if let Some(t) = with_opts(h, |o| o.totals.clone()) {
+        return t;
+    }
+    let t: Vec<String> = (0..columns(h)).map(|i| summary_of(h, i, &column(h, i))).collect();
+    with_opts(h, |o| {
+        o.totals = Some(t.clone());
+        o.last_totals = t.clone();
+    });
+    t
+}
+
+/// The totals to be worked out again: the rows, or what a column totals, changed.
+fn totals_changed(h: HWND) {
+    with_opts(h, |o| o.totals = None);
+}
+
+/// Totals worked out on the spot up to this many rows; past it, once the rows stop changing
+/// (a program adding rows one by one, or a sort, does not add them all up at every step).
+const TOTALS_AT_ONCE: usize = 2000;
+const TOTALS_TIMER: usize = 0x7E07;
+
+/// The totals the footer shows now: up to date when they are cheap, else the last ones, with
+/// new ones on their way.
+fn footer_totals(h: HWND) -> Vec<String> {
+    if let Some(t) = with_opts(h, |o| o.totals.clone()) {
+        return t;
+    }
+    if row_count(h) <= TOTALS_AT_ONCE {
+        return totals(h);
+    }
+    unsafe {
+        let _ = wm::SetTimer(Some(h), TOTALS_TIMER, 50, None);
+    }
+    with_opts(h, |o| o.last_totals.clone())
+}
+
+fn row_count(h: HWND) -> usize {
+    unsafe { wm::SendMessageW(h, cc::LVM_GETITEMCOUNT, None, None).0.max(0) as usize }
+}
+
+/// A column's total, its cells read and added up.
+fn summary_of(h: HWND, col: usize, c: &Column) -> String {
+    if c.summary == Summary::None {
+        return String::new();
+    }
+    let values: Vec<String> = match with_rows(h, |r| r.iter().filter(|x| x.0 != GROUP_ROW).filter_map(|x| x.1.get(col)).filter(|v| !v.trim().is_empty()).cloned().collect::<Vec<String>>()) {
+        Some(v) => v,
+        None => {
+            let mut buf = vec![0u16; 1024];
+            (0..row_count(h)).map(|r| cell_into(h, r, col, &mut buf)).filter(|v| !v.trim().is_empty()).collect()
+        }
+    };
     let nums: Vec<f64> = values.iter().filter_map(|v| v.trim().replace(',', "").parse::<f64>().ok()).collect();
     let show = |n: f64| {
         if !c.format.is_empty() {
@@ -659,6 +915,7 @@ fn paint_footer(h: HWND) {
         Gdi::SetBkMode(dc, Gdi::TRANSPARENT);
         Gdi::SetTextColor(dc, windows::Win32::Foundation::COLORREF(fore.colorref()));
         let header = header_of(h);
+        let totals = footer_totals(h);
         let rgn = Gdi::CreateRectRgn(ox, top, ox + cr.right, top + fh);
         let _ = Gdi::SelectClipRgn(dc, Some(rgn));
         for i in 0..columns(h) {
@@ -672,7 +929,7 @@ fn paint_footer(h: HWND) {
             Gdi::MapWindowPoints(Some(header), Some(h), &mut p);
             let pad = win::px(h, 6);
             let mut tr = RECT { left: ox + p[0].x + pad, right: ox + p[1].x - pad, top: top + 1, bottom: top + fh };
-            let mut w = win::wide(&summary_text(h, i, &c));
+            let mut w = win::wide(totals.get(i).map(String::as_str).unwrap_or(""));
             w.pop();
             let align = match c.align {
                 Align::Left => Gdi::DT_LEFT,
@@ -1073,6 +1330,9 @@ pub fn copy_rows(h: HWND) -> String {
         if r < 0 {
             break;
         }
+        if is_group_row(h, r as usize) {
+            continue;
+        }
         lines.push(shown.iter().map(|c| cell(h, r as usize, *c).replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t"));
     }
     lines.join("\r\n")
@@ -1193,16 +1453,15 @@ pub fn sort_by(h: HWND, col: usize, up: bool) {
         with_opts(h, |o| o.paging.all = all);
         show_page(h);
     } else {
-        let mut rows = shown_tagged_rows(h);
+        let mut rows = take_shown(h);
         sort_rows(&mut rows, col, up);
         unsafe {
             wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
         }
         grid_clear(h);
-        for (i, (t, r)) in rows.iter().enumerate() {
-            let cells: Vec<&str> = r.iter().map(String::as_str).collect();
-            win::list_add(h, &cells);
-            set_tag(h, i, *t);
+        put_rows(h, rows);
+        unsafe {
+            wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
         }
         if grouped_view(h) {
             regroup(h);
@@ -1276,7 +1535,12 @@ fn tell_changed(h: HWND) {
 
 /// A grid with these columns (heading, width in design pixels); no rows yet.
 pub fn grid(parent: HWND, id: i32, f: windows::Win32::Graphics::Gdi::HFONT, columns: &[(&str, i32)]) -> HWND {
-    let h = win::list(parent, id, f, columns);
+    // Virtual: its rows are kept here ([`ROWS`]), the list asks its parent for what it draws.
+    let h = win::list_styled(parent, id, f, columns, 0x1000 /* LVS_OWNERDATA */);
+    ROWS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(h.0 as isize, Vec::new());
+    unsafe {
+        let _ = SetWindowSubclass(parent, Some(grid_parent_proc), 0x7E0D, 0);
+    }
     // A single border, as a DataGridView has.
     win::list_framed(h);
     const LVS_EX_GRIDLINES: isize = 0x1;
@@ -1293,26 +1557,30 @@ pub fn grid(parent: HWND, id: i32, f: windows::Win32::Graphics::Gdi::HFONT, colu
 /// The grid's cells, row by row.
 pub fn grid_rows(h: impl Into<HWND>) -> Vec<Vec<String>> {
     let h: HWND = h.into();
+    if is_virtual(h) {
+        let n = columns(h);
+        return with_rows(h, |r| r.iter().filter(|x| x.0 != GROUP_ROW).map(|x| (0..n).map(|c| x.1.get(c).cloned().unwrap_or_default()).collect()).collect()).unwrap_or_default();
+    }
     unsafe {
         let rows = wm::SendMessageW(h, cc::LVM_GETITEMCOUNT, None, None).0 as usize;
         let header = wm::SendMessageW(h, cc::LVM_GETHEADER, None, None).0;
         let cols = wm::SendMessageW(HWND(header as *mut _), cc::HDM_GETITEMCOUNT, None, None).0.max(0) as usize;
-        (0..rows).map(|r| (0..cols).map(|c| cell(h, r, c)).collect()).collect()
+        let mut buf = vec![0u16; 1024];
+        (0..rows).map(|r| (0..cols).map(|c| cell_into(h, r, c, &mut buf)).collect()).collect()
     }
 }
 
 /// Adds a row at the end (into its group, when the rows are grouped).
 pub fn grid_add(h: impl Into<HWND>, cells: &[&str]) {
     let h: HWND = h.into();
+    // Grouped: it stays at the end while it is filled in, and joins its group at the next sort.
     win::list_add(h, cells);
-    if grouped_view(h) {
-        regroup(h);
-    }
 }
 
 /// Empties the grid.
 pub fn grid_clear(h: impl Into<HWND>) {
     let h: HWND = h.into();
+    with_opts(h, |o| o.folded.clear());
     unsafe {
         wm::SendMessageW(h, cc::LVM_DELETEALLITEMS, None, None);
     }
@@ -1331,9 +1599,50 @@ pub fn grid_clear_all(h: impl Into<HWND>) {
     update_bar(h);
 }
 
+/// `rows` added at the end with their tags, the list not drawn till the last: room made for
+/// them all first, each row's first cell and tag in one message.
+fn put_rows(h: HWND, rows: Vec<Row>) {
+    let mut rows = Some(rows);
+    if with_rows(h, |r| r.extend(rows.take().unwrap_or_default())).is_some() {
+        totals_changed(h);
+        sync_count(h);
+        return;
+    }
+    let rows = rows.unwrap_or_default();
+    let start = row_count(h);
+    let mut text: Vec<u16> = Vec::with_capacity(256);
+    unsafe {
+        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
+        wm::SendMessageW(h, 0x102F /* LVM_SETITEMCOUNT */, Some(WPARAM(start + rows.len())), Some(LPARAM(0x2 /* LVSICF_NOSCROLL */)));
+        for (k, (t, cells)) in rows.iter().enumerate() {
+            let row = (start + k) as i32;
+            if cells.is_empty() {
+                let item = cc::LVITEMW { mask: cc::LVIF_PARAM, iItem: row, lParam: LPARAM(*t as isize), ..Default::default() };
+                wm::SendMessageW(h, cc::LVM_INSERTITEMW, None, Some(LPARAM(&item as *const _ as isize)));
+            }
+            for (i, c) in cells.iter().enumerate() {
+                text.clear();
+                text.extend(c.encode_utf16());
+                text.push(0);
+                let item = if i == 0 {
+                    cc::LVITEMW { mask: cc::LVIF_TEXT | cc::LVIF_PARAM, iItem: row, pszText: windows::core::PWSTR(text.as_mut_ptr()), lParam: LPARAM(*t as isize), ..Default::default() }
+                } else {
+                    cc::LVITEMW { mask: cc::LVIF_TEXT, iItem: row, iSubItem: i as i32, pszText: windows::core::PWSTR(text.as_mut_ptr()), ..Default::default() }
+                };
+                wm::SendMessageW(h, if i == 0 { cc::LVM_INSERTITEMW } else { cc::LVM_SETITEMW }, None, Some(LPARAM(&item as *const _ as isize)));
+            }
+        }
+        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(1)), None);
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, true);
+    }
+}
+
 /// A row's tag: a number the grid keeps with the row, whatever moves around it (rows taken out
 /// above it, or added). A new row's is 0.
 fn tag(h: HWND, row: usize) -> usize {
+    if let Some(t) = with_rows(h, |r| r.get(row).map(|x| x.0)) {
+        return t.unwrap_or(0);
+    }
     let mut item = cc::LVITEMW { mask: cc::LVIF_PARAM, iItem: row as i32, ..Default::default() };
     unsafe {
         wm::SendMessageW(h, cc::LVM_GETITEMW, None, Some(LPARAM(&mut item as *mut _ as isize)));
@@ -1369,15 +1678,13 @@ pub fn grid_fill(h: impl Into<HWND>, rows: &[Vec<String>]) {
     }
     grid_clear(h);
     with_opts(h, |o| o.hidden.clear());
-    for (i, r) in rows.iter().enumerate() {
-        let cells: Vec<&str> = r.iter().map(String::as_str).collect();
-        win::list_add(h, &cells);
-        set_tag(h, i, i + 1);
-    }
-    // Sorted as it was, found as it was, grouped.
+    let mut tagged: Vec<(usize, Vec<String>)> = rows.iter().cloned().enumerate().map(|(i, r)| (i + 1, r)).collect();
+    // Sorted as it was before the rows go in, not taken out and put in again after.
     if let Some((col, up)) = with_opts(h, |o| o.sorted) {
-        sort_by(h, col, up);
+        sort_rows(&mut tagged, col, up);
     }
+    put_rows(h, tagged);
+    // Found as it was, grouped.
     apply_filter(h);
     regroup(h);
     filter_buttons(h);
@@ -1403,7 +1710,7 @@ fn apply_filter(h: HWND) {
         }
     }
     close_editor(h, true);
-    let mut all = shown_tagged_rows(h);
+    let mut all = take_shown(h);
     all.extend(hidden);
     // Their first order: by tag, the new ones (tag 0) after, as they were.
     let mut keyed: Vec<(usize, usize, (usize, Vec<String>))> = all.into_iter().enumerate().map(|(i, r)| (if r.0 == 0 { usize::MAX } else { r.0 }, i, r)).collect();
@@ -1417,15 +1724,8 @@ fn apply_filter(h: HWND) {
         wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
     }
     grid_clear(h);
-    for (i, (t, r)) in keep.iter().enumerate() {
-        let cells: Vec<&str> = r.iter().map(String::as_str).collect();
-        win::list_add(h, &cells);
-        set_tag(h, i, *t);
-    }
+    put_rows(h, keep);
     with_opts(h, |o| o.hidden = out);
-    unsafe {
-        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(1)), None);
-    }
     if let Some((col, up)) = with_opts(h, |o| o.sorted) {
         sort_by(h, col, up);
     }
@@ -1683,21 +1983,22 @@ fn heading_menu(h: HWND, header: HWND) {
 /// The rows grouped by the grouping column's values - Windows' list groups, a heading
 /// "Status: Paid (3)" over each, folded with a click - or not grouped when no column groups.
 pub fn regroup(h: HWND) {
-    const LVM_ENABLEGROUPVIEW: u32 = 0x109D;
-    const LVM_INSERTGROUP: u32 = 0x1091;
-    const LVM_REMOVEALLGROUPS: u32 = 0x10A0;
     let n = columns(h);
     let g = (0..n).find(|c| column(h, *c).group);
-    unsafe {
-        wm::SendMessageW(h, LVM_REMOVEALLGROUPS, None, None);
-        wm::SendMessageW(h, LVM_ENABLEGROUPVIEW, Some(WPARAM(g.is_some() as usize)), None);
+    let had = with_rows(h, |r| r.iter().any(|x| x.0 == GROUP_ROW)).unwrap_or(false) || with_opts(h, |o| !o.folded.is_empty());
+    if g.is_none() && !had {
+        return;
     }
-    let Some(g) = g else { return };
-    let rows = unsafe { wm::SendMessageW(h, cc::LVM_GETITEMCOUNT, None, None).0 } as usize;
-    let values: Vec<String> = (0..rows).map(|r| cell(h, r, g)).collect();
-    let mut groups: Vec<String> = values.clone();
-    groups.sort_by_key(|v| v.to_lowercase());
-    groups.dedup();
+    // The rows as they are (the folded ones back), the headings taken out.
+    let mut rows = take_shown(h);
+    let Some(g) = g else {
+        with_rows(h, |r| *r = rows);
+        sync_count(h);
+        return;
+    };
+    // Each group's rows together, in their order, the groups by name.
+    // (Values that differ only in capitals kept apart, each its own group, as before.)
+    rows.sort_by_cached_key(|(_, r)| r.get(g).map(|v| (v.to_lowercase(), v.clone())).unwrap_or_default());
     // The column's heading, for the groups' headings.
     let caption = {
         let mut buf = [0u16; 260];
@@ -1708,29 +2009,78 @@ pub fn regroup(h: HWND) {
         String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(0)])
     };
     let format = column(h, g).format;
-    for (k, v) in groups.iter().enumerate() {
-        let count = values.iter().filter(|x| *x == v).count();
-        let shown = if v.trim().is_empty() { crate::text::t("(empty)").to_string() } else { format_value(&format, v) };
-        let mut text = win::wide(&format!("{caption}: {shown} ({count})"));
-        let group = cc::LVGROUP {
-            cbSize: std::mem::size_of::<cc::LVGROUP>() as u32,
-            mask: cc::LVGF_HEADER | cc::LVGF_GROUPID | cc::LVGF_STATE,
-            pszHeader: windows::core::PWSTR(text.as_mut_ptr()),
-            iGroupId: k as i32 + 1,
-            stateMask: cc::LVGS_COLLAPSIBLE,
-            state: cc::LVGS_COLLAPSIBLE,
-            ..Default::default()
-        };
+    let folded_keys = with_opts(h, |o| o.folded_keys.clone());
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len() + 16);
+    let mut folded: Vec<Row> = Vec::new();
+    let mut i = 0;
+    while i < rows.len() {
+        let v = rows[i].1.get(g).cloned().unwrap_or_default();
+        let end = (i..rows.len()).find(|j| rows[*j].1.get(g).map(String::as_str).unwrap_or("") != v).unwrap_or(rows.len());
+        let shown = if v.trim().is_empty() { crate::text::t("(empty)").to_string() } else { format_value(&format, &v) };
+        // The heading: its words, and the group's value (what folds it).
+        out.push((GROUP_ROW, vec![format!("{caption}: {shown} ({})", end - i), v.clone()]));
+        if folded_keys.contains(&v) {
+            folded.extend(rows[i..end].iter().cloned());
+        } else {
+            out.extend(rows[i..end].iter().cloned());
+        }
+        i = end;
+    }
+    with_rows(h, |r| *r = out);
+    with_opts(h, |o| o.folded = folded);
+    sync_count(h);
+}
+
+/// The group whose heading is row `row` folded away, or opened again; the heading stays chosen.
+fn toggle_group(h: HWND, row: usize) {
+    let key = cell(h, row, 1);
+    with_opts(h, |o| match o.folded_keys.iter().position(|k| *k == key) {
+        Some(i) => {
+            o.folded_keys.remove(i);
+        }
+        None => o.folded_keys.push(key.clone()),
+    });
+    regroup(h);
+    if let Some(at) = with_rows(h, |r| r.iter().position(|x| x.0 == GROUP_ROW && x.1.get(1) == Some(&key))).flatten() {
+        win::list_select(h, at);
+    }
+}
+
+/// A group's heading across the whole row: an arrow (down when open), its words, a line under.
+fn draw_group_row(h: HWND, dc: windows::Win32::Graphics::Gdi::HDC, row: usize) {
+    use windows::Win32::Graphics::Gdi;
+    let mut r = RECT { left: 0 /* LVIR_BOUNDS */, ..Default::default() };
+    let mut client = RECT::default();
+    unsafe {
+        wm::SendMessageW(h, cc::LVM_GETITEMRECT, Some(WPARAM(row)), Some(LPARAM(&mut r as *mut _ as isize)));
+        let _ = wm::GetClientRect(h, &mut client);
+    }
+    r.left = client.left;
+    r.right = client.right;
+    let selected = unsafe { wm::SendMessageW(h, cc::LVM_GETITEMSTATE, Some(WPARAM(row)), Some(LPARAM(cc::LVIS_SELECTED.0 as isize))).0 } as u32 & cc::LVIS_SELECTED.0 != 0;
+    let (back, fore) = if selected { win::list_selection_colors(h) } else { (default_header_back(h), win::list_colors(h).1) };
+    win::fill(dc, &r, back);
+    win::fill(dc, &RECT { top: r.bottom - 1, ..r }, win::list_border_color(h));
+    let key = cell(h, row, 1);
+    let open = !with_opts(h, |o| o.folded_keys.contains(&key));
+    let pad = win::px(h, 6);
+    let size = win::px(h, 10);
+    if let Some(icon) = crate::icon::glyph_icon(if open { 0xE70D } else { 0xE76C }, size, fore) {
         unsafe {
-            wm::SendMessageW(h, LVM_INSERTGROUP, Some(WPARAM(usize::MAX)), Some(LPARAM(&group as *const _ as isize)));
+            let _ = wm::DrawIconEx(dc, r.left + pad, r.top + (r.bottom - r.top - size) / 2, icon, size, size, 0, None, wm::DI_NORMAL);
+            let _ = wm::DestroyIcon(icon);
         }
     }
-    for (r, v) in values.iter().enumerate() {
-        let id = groups.iter().position(|x| x == v).map(|i| i as i32 + 1).unwrap_or(1);
-        let item = cc::LVITEMW { mask: cc::LVIF_GROUPID, iItem: r as i32, iGroupId: id, ..Default::default() };
-        unsafe {
-            wm::SendMessageW(h, cc::LVM_SETITEMW, None, Some(LPARAM(&item as *const _ as isize)));
-        }
+    let mut tr = RECT { left: r.left + pad * 2 + size, right: r.right - pad, ..r };
+    unsafe {
+        let font = Gdi::HGDIOBJ(wm::SendMessageW(h, wm::WM_GETFONT, None, None).0 as *mut _);
+        let old = Gdi::SelectObject(dc, font);
+        Gdi::SetBkMode(dc, Gdi::TRANSPARENT);
+        Gdi::SetTextColor(dc, windows::Win32::Foundation::COLORREF(fore.colorref()));
+        let mut w = win::wide(&cell(h, row, 0));
+        w.pop();
+        crate::win::draw_text_w(dc, &mut w, &mut tr, Gdi::DT_LEFT | Gdi::DT_VCENTER | Gdi::DT_SINGLELINE | Gdi::DT_END_ELLIPSIS | Gdi::DT_NOPREFIX);
+        Gdi::SelectObject(dc, old);
     }
 }
 
@@ -1886,7 +2236,9 @@ pub fn selected_rows(h: HWND) -> Vec<usize> {
         if r < 0 {
             break;
         }
-        out.push(r as usize);
+        if !is_group_row(h, r as usize) {
+            out.push(r as usize);
+        }
     }
     out
 }
@@ -1916,7 +2268,27 @@ pub fn grid_tagged_rows(h: impl Into<HWND>) -> Vec<(usize, Vec<String>)> {
 
 /// The rows shown, with their tags.
 fn shown_tagged_rows(h: HWND) -> Vec<(usize, Vec<String>)> {
+    if is_virtual(h) {
+        let n = columns(h);
+        let mut rows: Vec<Row> = with_rows(h, |r| r.iter().filter(|x| x.0 != GROUP_ROW).map(|x| (x.0, (0..n).map(|c| x.1.get(c).cloned().unwrap_or_default()).collect())).collect()).unwrap_or_default();
+        rows.extend(with_opts(h, |o| o.folded.clone()));
+        return rows;
+    }
     grid_rows(h).into_iter().enumerate().map(|(i, r)| (tag(h, i), r)).collect()
+}
+
+/// The rows shown (the folded ones too, never the headings) taken out of the grid to be put
+/// back changed - sorted, found, grouped: moved, not copied. Any other grid: read, then emptied.
+fn take_shown(h: HWND) -> Vec<Row> {
+    if !is_virtual(h) {
+        let rows = shown_tagged_rows(h);
+        grid_clear(h);
+        return rows;
+    }
+    let mut rows: Vec<Row> = with_rows(h, std::mem::take).unwrap_or_default();
+    rows.retain(|x| x.0 != GROUP_ROW);
+    rows.extend(with_opts(h, |o| std::mem::take(&mut o.folded)));
+    rows
 }
 
 /// New columns and no rows - a query's result has its own - every column's settings, the
@@ -1931,6 +2303,10 @@ pub fn set_columns(h: impl Into<HWND>, columns: &[(&str, i32)]) {
         o.hidden.clear();
         o.focus_col = 0;
         o.master_filter = None;
+        o.totals = None;
+        o.last_totals.clear();
+        o.folded.clear();
+        o.folded_keys.clear();
     });
     win::list_columns(h, columns);
     frame_changed(h);
@@ -1955,8 +2331,15 @@ pub fn swap_rows(h: impl Into<HWND>, a: usize, b: usize) {
 
 /// One cell's text.
 pub fn cell(h: impl Into<HWND>, row: usize, col: usize) -> String {
-    let h: HWND = h.into();
     let mut buf = vec![0u16; 1024];
+    cell_into(h.into(), row, col, &mut buf)
+}
+
+/// One cell's text, read through `buf` (1024 long) - many cells read without a buffer each.
+fn cell_into(h: HWND, row: usize, col: usize, buf: &mut [u16]) -> String {
+    if let Some(v) = with_rows(h, |r| r.get(row).map(|x| x.1.get(col).cloned().unwrap_or_default())) {
+        return v.unwrap_or_default();
+    }
     let mut item = cc::LVITEMW { iSubItem: col as i32, pszText: windows::core::PWSTR(buf.as_mut_ptr()), cchTextMax: 1024, ..Default::default() };
     let n = unsafe { wm::SendMessageW(h, cc::LVM_GETITEMTEXTW, Some(WPARAM(row)), Some(LPARAM(&mut item as *mut _ as isize))).0 } as usize;
     String::from_utf16_lossy(&buf[..n.min(1024)])
@@ -1990,6 +2373,9 @@ fn hit(h: HWND, x: i32, y: i32) -> Option<(usize, usize)> {
 /// check box's cell is turned instead; a read-only column's opens nothing.
 fn open_editor(h: HWND, row: usize, col: usize) {
     close_editor(h, true);
+    if is_group_row(h, row) {
+        return;
+    }
     let c = column(h, col);
     if !c.visible || c.read_only {
         return;
@@ -2105,6 +2491,27 @@ fn is_read_only(h: HWND) -> bool {
 }
 
 unsafe extern "system" fn grid_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, a: usize, b: usize) -> LRESULT {
+    // Rows or cells that change: the totals are worked out again (the tag and group of a row
+    // are not its words).
+    let words = match msg {
+        cc::LVM_INSERTITEMW | cc::LVM_DELETEITEM | cc::LVM_DELETEALLITEMS | cc::LVM_SETITEMTEXTW => true,
+        cc::LVM_SETITEMW => l.0 != 0 && unsafe { (*(l.0 as *const cc::LVITEMW)).mask.0 & cc::LVIF_TEXT.0 != 0 },
+        _ => false,
+    };
+    if words {
+        totals_changed(h);
+    }
+    if let Some(r) = item_message(h, msg, w, l) {
+        return r;
+    }
+    if msg == wm::WM_TIMER && w.0 == TOTALS_TIMER {
+        unsafe {
+            let _ = wm::KillTimer(Some(h), TOTALS_TIMER);
+        }
+        totals(h);
+        paint_footer(h);
+        return LRESULT(0);
+    }
     let r = unsafe { grid_proc_inner(h, msg, w, l, a, b) };
     // What may choose another row: a master's details follow.
     if matches!(msg, wm::WM_LBUTTONDOWN | wm::WM_LBUTTONUP | wm::WM_KEYDOWN | wm::WM_KEYUP | wm::WM_RBUTTONDOWN) || msg == cc::LVM_SETITEMSTATE || msg == cc::LVM_DELETEITEM || msg == cc::LVM_DELETEALLITEMS {
@@ -2236,6 +2643,25 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
             paint_find_strip(h);
             r
         }
+        wm::WM_LBUTTONDOWN if hit(h, win::point_of(l).0, win::point_of(l).1).is_some_and(|(row, _)| is_group_row(h, row)) => {
+            // A group's heading: folded, or opened.
+            let (x, y) = win::point_of(l);
+            if let Some((row, _)) = hit(h, x, y) {
+                close_editor(h, true);
+                let _ = unsafe { km::SetFocus(Some(h)) };
+                toggle_group(h, row);
+            }
+            LRESULT(0)
+        }
+        wm::WM_KEYDOWN if matches!(w.0, 0x0D | 0x20 | 0x25 | 0x27) && chosen_row(h).is_some_and(|r| is_group_row(h, r)) => {
+            // Enter or Space turns a heading; Left folds it, Right opens it.
+            let row = chosen_row(h).unwrap_or(0);
+            let open = !with_opts(h, |o| o.folded_keys.contains(&cell(h, row, 1)));
+            if matches!(w.0, 0x0D | 0x20) || (w.0 == 0x25 && open) || (w.0 == 0x27 && !open) {
+                toggle_group(h, row);
+            }
+            LRESULT(0)
+        }
         wm::WM_LBUTTONDOWN => {
             let r = unsafe { DefSubclassProc(h, msg, w, l) };
             let (x, y) = win::point_of(l);
@@ -2252,6 +2678,7 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
         wm::WM_LBUTTONDBLCLK => {
             let (x, y) = win::point_of(l);
             match hit(h, x, y) {
+                Some((row, _)) if is_group_row(h, row) => toggle_group(h, row),
                 Some((row, col)) => {
                     if column(h, col).editor != Editor::Check && with_opts(h, |o| o.edit_on) == EditOn::DoubleClick {
                         open_editor(h, row, col);
@@ -2288,7 +2715,7 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
             if !with_opts(h, |o| o.delete) {
                 return unsafe { DefSubclassProc(h, msg, w, l) };
             }
-            if let Some(r) = chosen_row(h) {
+            if let Some(r) = chosen_row(h).filter(|r| !is_group_row(h, *r)) {
                 unsafe {
                     wm::SendMessageW(h, cc::LVM_DELETEITEM, Some(WPARAM(r)), None);
                 }
@@ -2317,6 +2744,7 @@ unsafe fn grid_proc_inner(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: 
                 }
             }
             OPTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|m| m.remove(&(h.0 as isize)));
+            ROWS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|m| m.remove(&(h.0 as isize)));
             unsafe { DefSubclassProc(h, msg, w, l) }
         }
         m if m == wm::WM_APP + 0x7E => {
@@ -2415,16 +2843,25 @@ pub fn richtext(parent: HWND, id: i32, f: windows::Win32::Graphics::Gdi::HFONT, 
 
 
 /// Rows sorted by column `col` as a person reads them: numbers as numbers, words without case.
-fn sort_rows(rows: &mut [(usize, Vec<String>)], col: usize, up: bool) {
-    let key = |r: &Vec<String>| r.get(col).cloned().unwrap_or_default();
-    rows.sort_by(|(_, a), (_, b)| {
-        let (a, b) = (key(a), key(b));
-        let o = match (a.trim().replace(',', "").parse::<f64>(), b.trim().replace(',', "").parse::<f64>()) {
-            (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-            _ => a.to_lowercase().cmp(&b.to_lowercase()),
+fn sort_rows(rows: &mut Vec<(usize, Vec<String>)>, col: usize, up: bool) {
+    // Each row's key worked out once - a number when it reads as one, its words in lower case -
+    // not at every comparison.
+    type Keyed = (Option<f64>, String, Row);
+    let mut keyed: Vec<Keyed> = std::mem::take(rows)
+        .into_iter()
+        .map(|r| {
+            let v = r.1.get(col).map(String::as_str).unwrap_or("");
+            (v.trim().replace(',', "").parse::<f64>().ok(), v.to_lowercase(), r)
+        })
+        .collect();
+    keyed.sort_by(|(xa, la, _), (xb, lb, _)| {
+        let o = match (xa, xb) {
+            (Some(x), Some(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+            _ => la.cmp(lb),
         };
         if up { o } else { o.reverse() }
     });
+    *rows = keyed.into_iter().map(|(_, _, r)| r).collect();
 }
 
 // ------------------------------------------------------------------ paging
@@ -2700,10 +3137,9 @@ fn show_rows(h: HWND, rows: &[(usize, Vec<String>)]) {
     }
     grid_clear(h);
     with_opts(h, |o| o.hidden.clear());
-    for (i, (t, r)) in rows.iter().enumerate() {
-        let cells: Vec<&str> = r.iter().map(String::as_str).collect();
-        win::list_add(h, &cells);
-        set_tag(h, i, *t);
+    put_rows(h, rows.to_vec());
+    unsafe {
+        wm::SendMessageW(h, wm::WM_SETREDRAW, Some(WPARAM(0)), None);
     }
     apply_filter(h);
     regroup(h);
@@ -3138,6 +3574,56 @@ mod tests {
         assert_eq!(grid_rows(g), rows, "all back, in their first order");
         set_column(g, 1, Column { group: true, ..Column::new() });
         assert_eq!(grid_rows(g), rows, "grouping moves no cell");
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// A grid keeps its rows itself (a virtual list): rows go in and come out as with any list;
+    /// grouped, each group has a heading row, which folds its rows away and back, and is never
+    /// one of the rows a program reads, totals or saves.
+    #[test]
+    fn rows_kept_by_the_grid_and_its_groups() {
+        let (host, g) = paging_host("PhaiGridVirtualHost");
+        let rows: Vec<Vec<String>> = [["Somchai", "3"], ["Malee", "5"], ["Anan", "3"], ["Dao", "7"]].iter().map(|r| r.iter().map(|s| s.to_string()).collect()).collect();
+        grid_fill(g, &rows);
+        assert_eq!(grid_rows(g), rows);
+        // As any list: what Windows' messages say.
+        assert_eq!(win::list_text(g, 1, 0), "Malee");
+        set_cell(g, 1, 1, "6");
+        assert_eq!(cell(g, 1, 1), "6");
+        win::list_add(g, &["Ploy", "1"]);
+        assert_eq!(unsafe { wm::SendMessageW(g, cc::LVM_GETITEMCOUNT, None, None).0 }, 5);
+        assert_eq!(tag(g, 4), 0, "a new row's tag");
+        unsafe {
+            wm::SendMessageW(g, cc::LVM_DELETEITEM, Some(WPARAM(4)), None);
+        }
+        assert_eq!(grid_rows(g).len(), 4);
+        set_column(g, 1, Column { summary: Summary::Sum, ..Column::new() });
+        assert_eq!(summary_text(g, 1, &column(g, 1)), format!("{} = 19", crate::text::t("Sum")));
+        // Grouped by Qty: three headings, the rows under them.
+        set_column(g, 1, Column { group: true, summary: Summary::Sum, ..Column::new() });
+        let count = unsafe { wm::SendMessageW(g, cc::LVM_GETITEMCOUNT, None, None).0 } as usize;
+        assert_eq!(count, 4 + 3);
+        assert!(is_group_row(g, 0) && cell(g, 0, 0).ends_with("3 (2)"), "{}", cell(g, 0, 0));
+        assert_eq!(grid_rows(g).len(), 4, "headings are not rows");
+        assert_eq!(summary_text(g, 1, &column(g, 1)), format!("{} = 19", crate::text::t("Sum")));
+        // The first group folded: its heading stays, its rows are kept.
+        toggle_group(g, 0);
+        assert_eq!(unsafe { wm::SendMessageW(g, cc::LVM_GETITEMCOUNT, None, None).0 } as usize, 2 + 3);
+        let mut tags: Vec<usize> = grid_tagged_rows(g).iter().map(|(t, _)| *t).collect();
+        tags.sort();
+        assert_eq!(tags, vec![1, 2, 3, 4], "folded rows are still the grid's");
+        // Sorting keeps the groups, sorting inside them.
+        sort_by(g, 0, true);
+        assert!(is_group_row(g, 0));
+        toggle_group(g, 0);
+        assert_eq!(cell(g, 1, 0), "Anan");
+        assert_eq!(cell(g, 2, 0), "Somchai");
+        // Not grouped any more: no headings.
+        set_column(g, 1, Column::new());
+        assert_eq!(unsafe { wm::SendMessageW(g, cc::LVM_GETITEMCOUNT, None, None).0 } as usize, 4);
+        assert!(!(0..4).any(|r| is_group_row(g, r)));
         unsafe {
             let _ = wm::DestroyWindow(host);
         }

@@ -1513,6 +1513,12 @@ pub fn grid_lines(h: HWND) {
 }
 
 pub fn list(parent: HWND, id: i32, f: HFONT, columns: &[(&str, i32)]) -> HWND {
+    list_styled(parent, id, f, columns, 0)
+}
+
+/// [`list`] with styles of its own besides - a grid's `LVS_OWNERDATA`, which can only be given
+/// when the list is made.
+pub fn list_styled(parent: HWND, id: i32, f: HFONT, columns: &[(&str, i32)], more: u32) -> HWND {
     use windows::Win32::UI::Controls as cc;
     const LVS_REPORT: u32 = 0x0001;
     const LVS_SHOWSELALWAYS: u32 = 0x0008;
@@ -1520,7 +1526,7 @@ pub fn list(parent: HWND, id: i32, f: HFONT, columns: &[(&str, i32)]) -> HWND {
     const LVS_EX_DOUBLEBUFFER: isize = 0x10000;
     // Auto-arranged: in the icons views the items go across in rows, as WinForms' ListView's.
     const LVS_AUTOARRANGE: u32 = 0x0100;
-    let h = child(parent, "SysListView32", "", WINDOW_STYLE(LVS_REPORT | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE) | wm::WS_TABSTOP, WINDOW_EX_STYLE(0), id, f);
+    let h = child(parent, "SysListView32", "", WINDOW_STYLE(LVS_REPORT | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | more) | wm::WS_TABSTOP, WINDOW_EX_STYLE(0), id, f);
     mark(h, Kind::List);
     unsafe {
         let _ = windows::Win32::UI::Shell::SetWindowSubclass(h, Some(list_frame_proc), 9, 0);
@@ -2988,7 +2994,7 @@ pub fn rebar_fit(rb: HWND) {
 /// where a band starts a row of its own, the width in design pixels.
 pub fn rebar_layout(rb: HWND) -> String {
     use windows::Win32::UI::Controls as cc;
-    let scale = dpi(rb).max(1) as i32;
+    let scale = dpi(rb).max(1);
     let mut out = Vec::new();
     unsafe {
         let n = wm::SendMessageW(rb, 0x040C /* RB_GETBANDCOUNT */, None, None).0.max(0) as usize;
@@ -3005,7 +3011,7 @@ pub fn rebar_layout(rb: HWND) -> String {
 /// their widths. A band it does not name stays where it is; shown or hidden stays as it is.
 pub fn rebar_restore(rb: HWND, kept: &str) {
     use windows::Win32::UI::Controls as cc;
-    let scale = dpi(rb).max(1) as i32;
+    let scale = dpi(rb).max(1);
     let mut at = 0usize;
     for part in kept.split(',') {
         let f: Vec<i32> = part.split(':').filter_map(|v| v.trim().parse().ok()).collect();
@@ -3707,7 +3713,7 @@ fn flag(h: HWND, prop: PCWSTR) -> bool {
 fn set_flag(h: HWND, prop: PCWSTR, on: bool) {
     unsafe {
         if on {
-            let _ = wm::SetPropW(h, prop, Some(windows::Win32::Foundation::HANDLE(1 as *mut _)));
+            let _ = wm::SetPropW(h, prop, Some(windows::Win32::Foundation::HANDLE(std::ptr::dangling_mut())));
         } else {
             let _ = wm::RemovePropW(h, prop);
         }
