@@ -85,7 +85,13 @@ fn main() {
     // before 0.2.6.
     files.push(("phf.ico".into(), read(root.join("apps").join("studio").join("phf.ico"))));
     let form = |ext: &str| phai_pack::FileType { ext: ext.into(), prog_id: "PhaiStudio.Form".into(), description: "Phai form".into(), icon: "phf.ico".into() };
-    let m = phai_pack::Manifest { name: "Phai Studio".into(), version: version.clone(), publisher: "Monrak Net".into(), exe: "phai-studio.exe".into(), desktop: true, all_users: false, files: vec![], file_types: vec![form("phf"), form("phaiform")] };
+    // A project file (.phj) and a workspace (.phw) open in Phai Studio too, each with its icon
+    // (apps/studio/art/make_project_icons.py; docs/phaiproject.md).
+    files.push(("phj.ico".into(), read(root.join("apps").join("studio").join("phj.ico"))));
+    files.push(("phw.ico".into(), read(root.join("apps").join("studio").join("phw.ico"))));
+    let project = phai_pack::FileType { ext: "phj".into(), prog_id: "PhaiStudio.Project".into(), description: "Phai Studio project".into(), icon: "phj.ico".into() };
+    let workspace = phai_pack::FileType { ext: "phw".into(), prog_id: "PhaiStudio.Workspace".into(), description: "Phai Studio workspace".into(), icon: "phw.ico".into() };
+    let m = phai_pack::Manifest { name: "Phai Studio".into(), version: version.clone(), publisher: "Monrak Net".into(), exe: "phai-studio.exe".into(), desktop: true, all_users: false, files: vec![], file_types: vec![form("phf"), form("phaiform"), project, workspace] };
     let out_dir = root.join("dist");
     std::fs::create_dir_all(&out_dir).expect("dist folder");
     let out = out_dir.join(format!("PhaiStudio-{version}-setup.exe"));

@@ -63,6 +63,13 @@ pub fn preview(key: &str) -> Option<&'static [u8]> {
 /// Writes a new project made from template `key` into `dir`; returns its first form's path. `dir`
 /// must have no Cargo.toml.
 pub fn create(dir: &Path, key: &str) -> std::io::Result<PathBuf> {
+    let first = create_files(dir, key)?;
+    // Its project file (.phj), so the folder opens in Phai Studio with a double-click.
+    crate::projfile::write_new(dir)?;
+    Ok(first)
+}
+
+fn create_files(dir: &Path, key: &str) -> std::io::Result<PathBuf> {
     match key {
         "windows" => return crate::project::create_with(dir, false),
         "phone" => return crate::project::create_with(dir, true),

@@ -1,0 +1,61 @@
+# `.phj` และ `.phw`: ไฟล์ project และ workspace ของ Phai Studio
+
+ทุก project Rust ของ Phai มีไฟล์ project ของ Phai Studio อยู่ใน folder (เจ้านาย 2026-12-01:
+"แต่ละตัวที่เป็น rust ต้องมีไฟล์ project ของ phai studio ใน folder ด้วย") ไฟล์นี้ทำหน้าที่แบบเดียวกับ
+`.csproj` และ `.sln` ของ Visual Studio คือดับเบิลคลิกใน Explorer แล้วเปิดใน Phai Studio ได้เลย และบอกว่า project นี้คืออะไร
+
+- **`<ชื่อ>.phj`** (Phai proJect): หนึ่งไฟล์ต่อหนึ่ง project วางไว้ข้าง `Cargo.toml` ถ้ามีหลายไฟล์ Studio เลือกไฟล์ที่ชื่อเหมือน folder ก่อน
+- **`<ชื่อ>.phw`** (Phai Workspace): รวมหลาย project ให้เปิดพร้อมกัน เช่น `D:\Project.Rust\Phai.phw`
+
+ทั้งสองไฟล์เป็นข้อความแบบ TOML ส่วนเล็ก ๆ (UTF-8) อ่านได้ด้วยตาและ git เก็บประวัติได้ ค่าที่ `Cargo.toml` เก็บอยู่แล้ว
+(icon ใน `[package.metadata.phai]`, ค่าของเว็บแอปใน `[package.metadata.phai-web]`, เวอร์ชัน) ยังอยู่ที่เดิม ไม่เก็บซ้ำ
+
+## `.phj`
+
+```toml
+# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+name = "Phai OS"
+about = "ระบบปฏิบัติการของ Phai (Alpine + Rust) สองรุ่น: Phai Server และ Phai Desktop"
+cargo = "Cargo.toml"
+open = "crates/phai/src/main.rs"
+repository = "https://github.com/kirati-ai/phai-os"
+```
+
+| key | ความหมาย | ถ้าไม่ใส่ |
+|---|---|---|
+| `name` | ชื่อที่คนอ่าน ไทยหรืออังกฤษก็ได้ แสดงในหน้าต่าง Project | ชื่อ folder |
+| `about` | บรรทัดเดียวบอกว่า project นี้คืออะไร | ว่าง |
+| `cargo` | `Cargo.toml` ของ project (crate หรือ workspace) นับจาก folder ของ `.phj` | `Cargo.toml` ใน folder นั้น หรือ folder ที่อยู่สูงขึ้นไป |
+| `open` | ไฟล์ที่เปิดก่อน เป็นฟอร์มหรือไฟล์โค้ดก็ได้ นับจาก folder ของ `.phj` | ฟอร์มหลัก (`main_window`) ถ้าไม่มีก็ฟอร์มแรก ถ้าไม่มีก็ `src/main.rs` ถ้าไม่มีก็ `Cargo.toml` |
+| `repository` | ที่เก็บ source เช่นหน้า GitHub | ว่าง |
+
+Studio ข้าม key ที่ไม่รู้จัก ไฟล์ที่ Studio รุ่นใหม่กว่าเขียนจึงยังเปิดในรุ่นเก่าได้ New Project เขียน `<folder>.phj` ให้ทุกครั้ง
+
+## `.phw`
+
+```toml
+name = "Phai"
+about = "ไผ่ดิจิทัล ให้เป็นวิทยาทาน"
+
+[[project]]
+path = "phai-studio/phai-studio.phj"
+
+[[project]]
+path = "phai-sql"
+```
+
+- `name` และ `about` อยู่บนสุด ตามด้วย `[[project]]` หนึ่งตาราง ต่อหนึ่ง project
+- แต่ละตารางมี `path` ได้หนึ่งค่า ชี้ไปที่ไฟล์ `.phj` หรือ folder นับจาก folder ของ `.phw` ใช้ `/` หรือ `\` ก็ได้ และใส่ path เต็มก็ได้
+- project ที่หาไม่เจอจะถูกข้ามและแจ้งไว้ที่แถบสถานะ project ที่เหลือยังเปิดได้ตามปกติ
+
+## ใน Phai Studio
+
+- **เปิด:** ดับเบิลคลิกไฟล์ใน Explorer (ตัวติดตั้งลงทะเบียน `.phj` และ `.phw` พร้อม icon), File > Open > Workspace..., หรือพิมพ์ชื่อไฟล์ต่อท้ายคำสั่ง `phai-studio`
+  ถ้ามี Phai Studio เปิดอยู่แล้ว ไฟล์จะไปเปิดในหน้าต่างนั้น
+- **หน้าต่าง Project ของ workspace:** บนสุดเป็นชื่อ workspace ข้างใต้เป็นแต่ละ project project ที่กำลังทำงานอยู่กางไฟล์ออกมา
+  project อื่นพับไว้จนกว่าจะดับเบิลคลิก workspace ใหญ่จึงแสดงได้ทันที
+- **ปิด workspace:** เปิด project ที่อยู่นอก workspace หรือสั่ง File > Close Project
+- **File > Recent Projects** จำไฟล์ `.phw` ได้ด้วย
+
+โค้ดอยู่ที่ `apps/studio/src/projfile.rs` (อ่านและเขียนไฟล์ มีเทสต์), `explorer.rs` (หน้าต่าง Project) และ `main.rs`
+(`open_any`, `open_workspace`) icon วาดด้วย `apps/studio/art/make_project_icons.py`

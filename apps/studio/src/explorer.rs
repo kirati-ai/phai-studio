@@ -56,6 +56,16 @@ pub struct Explorer {
     filter: String,
     /// The path behind each item, by the number kept with it.
     entries: Vec<PathBuf>,
+    /// The workspace (.phw) open, if one is: its projects listed, the current one opened out.
+    workspace: Option<Shown>,
+}
+
+/// A workspace as Project shows it: its file, its name, each project's folder that is there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub file: PathBuf,
+    pub name: String,
+    pub projects: Vec<PathBuf>,
 }
 
 const ID_EXPLORER_CAPTION: i32 = 410;
@@ -782,7 +792,7 @@ impl Explorer {
         let search = win::edit(side, "", ID_EXPLORER_SEARCH, font, false);
         let tree = win::tree(side, ID_TREE, font);
         win::tree_icons(tree, &ICONS);
-        let e = Explorer { hwnd, tree, bar, search, root: None, filter: String::new(), entries: vec![] };
+        let e = Explorer { hwnd, tree, bar, search, root: None, filter: String::new(), entries: vec![], workspace: None };
         e.cue();
         e
     }
@@ -848,8 +858,20 @@ impl Explorer {
         self.root.clone()
     }
 
+    /// A workspace shown from now on (or none): its projects listed above the current one.
+    pub fn set_workspace(&mut self, ws: Option<Shown>) {
+        self.workspace = ws;
+        let root = self.root.clone();
+        self.fill(root);
+    }
+
+    /// The workspace shown, if one is.
+    pub fn workspace(&self) -> Option<&Shown> {
+        self.workspace.as_ref()
+    }
+
     pub fn show_project_of(&mut self, form: Option<&Path>) {
-        let root = form.and_then(|f| crate::cargo::project_of(f).or_else(|| f.parent().map(Path::to_path_buf)));
+        let root = form.and_then(|f| self.workspace_project_of(f).or_else(|| crate::cargo::project_of(f)).or_else(|| f.parent().map(Path::to_path_buf)));
         if root != self.root || self.entries.is_empty() {
             self.fill(root);
         }
@@ -859,6 +881,10 @@ impl Explorer {
         win::tree_clear(self.tree);
         self.entries.clear();
         self.root = root.clone();
+        if let Some(ws) = self.workspace.clone() {
+            self.fill_workspace(&ws, root.as_deref());
+            return;
+        }
         let Some(root) = root else {
             win::set_text(self.hwnd, t("Project"));
             win::tree_add(self.tree, 0, t("No project"), 1, -1);
@@ -881,6 +907,30 @@ impl Explorer {
         }
         self.add_folder(top, &root, 0);
         win::tree_expand(self.tree, top);
+    }
+
+    /// A workspace: its name at the top, each project under it - the current one with its files,
+    /// the others closed until one is opened (a double-click), so a large workspace shows at once.
+    fn fill_workspace(&mut self, ws: &Shown, current: Option<&Path>) {
+        win::set_text(self.hwnd, &format!("{} · {}", t("Workspace"), ws.name));
+        self.entries.push(ws.file.clone());
+        let top = win::tree_add(self.tree, 0, &tf("Workspace '{0}' ({1} projects)", &[&ws.name, &ws.projects.len()]), 6, 0);
+        for dir in &ws.projects {
+            let name = crate::projfile::project_in(dir).map(|p| p.display_name(dir)).unwrap_or_else(|| dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            self.entries.push(dir.clone());
+            let node = win::tree_add(self.tree, top, &name, 4, self.entries.len() as isize - 1);
+            let here = current.is_some_and(|c| phai_editor::lsp::same_path(c, dir) || c.starts_with(dir));
+            if here || !self.filter.is_empty() {
+                self.add_folder(node, dir, 0);
+                win::tree_expand(self.tree, node);
+            }
+        }
+        win::tree_expand(self.tree, top);
+    }
+
+    /// The workspace's project that holds `path`, if a workspace is shown.
+    fn workspace_project_of(&self, path: &Path) -> Option<PathBuf> {
+        self.workspace.as_ref()?.projects.iter().find(|d| phai_editor::lsp::same_path(path, d) || path.starts_with(d)).cloned()
     }
 
     fn add_folder(&mut self, parent: isize, dir: &Path, depth: usize) {
@@ -963,7 +1013,7 @@ impl Explorer {
     fn preview_selected(&mut self) {
         let Some(path) = self.selected_path() else { return };
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-        if path.is_file() && ["rs", "toml", "css", "md", "txt", "json"].contains(&ext.as_str()) {
+        if path.is_file() && ["rs", "toml", "css", "md", "txt", "json", "phj", "phw"].contains(&ext.as_str()) {
             if let Some(s) = studio() {
                 s.open_preview(&path);
             }
@@ -973,6 +1023,11 @@ impl Explorer {
     fn open_selected(&mut self) {
         let Some(path) = self.selected_path() else { return };
         if path.is_dir() {
+            // A workspace's project, closed: opened, its files shown.
+            let other = self.workspace.as_ref().is_some_and(|w| w.projects.contains(&path)) && self.root.as_ref() != Some(&path);
+            if let (true, Some(s)) = (other, studio()) {
+                s.open_project(&path);
+            }
             return;
         }
         let Some(s) = studio() else { return };
@@ -981,7 +1036,7 @@ impl Explorer {
             s.open_path(&path);
         } else if ext == "phaireport" {
             crate::repdesign::open(Some(s.hwnd), &path);
-        } else if ["rs", "toml", "css", "md", "txt", "json", "gitignore"].contains(&ext.as_str()) || path.file_name().is_some_and(|n| n == ".gitignore") {
+        } else if ["rs", "toml", "css", "md", "txt", "json", "gitignore", "phj", "phw"].contains(&ext.as_str()) || path.file_name().is_some_and(|n| n == ".gitignore") {
             s.open_code(&path);
         } else {
             crate::open_with_windows(&path.to_string_lossy());

@@ -18,6 +18,7 @@ mod tooldesign;
 mod explorer;
 mod cargo;
 mod project;
+mod projfile;
 mod preview;
 mod props;
 mod text;
@@ -367,6 +368,8 @@ const RECENT_MAX: usize = 9;
 const ID_OPEN_PROJECT: i32 = 620;
 const ID_CLOSE_PROJECT: i32 = 621;
 const ID_RECENT_PROJECT: i32 = 622;
+/// File > Open > Workspace...: a .phw, its projects together.
+const ID_OPEN_WORKSPACE: i32 = 638;
 /// Tools: Create GUID, and a command line in the project's folder.
 const ID_CREATE_GUID: i32 = 631;
 const ID_CMD_PROMPT: i32 = 632;
@@ -1305,6 +1308,7 @@ fn build_menu() -> HMENU {
         sub_of(file, t("New"), new);
         let open = wm::CreatePopupMenu().unwrap_or_default();
         add(open, ID_OPEN_PROJECT, t("Project..."), "Ctrl+Shift+O");
+        add(open, ID_OPEN_WORKSPACE, t("Workspace..."), "");
         add(open, ID_OPEN, t("File..."), "Ctrl+O");
         sub_of(file, t("Open"), open);
         add(file, ID_START_WINDOW, t("Start Window"), "");
@@ -6525,12 +6529,28 @@ impl Studio {
     /// `main.rs`, else its `Cargo.toml` - and its files in Project. A folder inside a project
     /// opens that project.
     pub fn open_project(&mut self, dir: &Path) {
-        let root = if dir.join("Cargo.toml").is_file() { Some(dir.to_path_buf()) } else { cargo::project_of(&dir.join("_")) };
+        // Its project file (.phj) may say where Cargo.toml is and what opens first.
+        let phj = projfile::project_in(dir);
+        let named_cargo = phj.as_ref().map(|p| p.cargo.trim()).filter(|c| !c.is_empty()).map(|c| dir.join(c)).filter(|c| c.is_file()).and_then(|c| c.parent().map(Path::to_path_buf));
+        let root = named_cargo.or_else(|| if dir.join("Cargo.toml").is_file() { Some(dir.to_path_buf()) } else { cargo::project_of(&dir.join("_")) });
         let Some(root) = root else {
             win::message(Some(self.hwnd), &tf("{0} is not a Rust project: it has no Cargo.toml.", &[&dir.display()]), "Phai Studio", wm::MB_ICONWARNING);
             return;
         };
         remember_project(&root);
+        // A project outside the workspace shown: the workspace closed, as opening another
+        // project closes Visual Studio's solution.
+        if let Some(e) = self.explorer.as_mut() {
+            let inside = e.workspace().is_some_and(|w| w.projects.iter().any(|d| phai_editor::lsp::same_path(d, &root) || root.starts_with(d) || phai_editor::lsp::same_path(d, dir)));
+            if e.workspace().is_some() && !inside {
+                e.set_workspace(None);
+            }
+        }
+        if let Some(first) = phj.as_ref().and_then(|p| p.open_file(dir)) {
+            self.open_any(&first);
+            self.rebuild_menu();
+            return;
+        }
         let mut forms: Vec<PathBuf> = [root.join("src"), root.clone()].iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path())).filter(|p| phai_form::is_form(p)).collect();
         forms.sort();
         let main_form = forms.iter().find(|p| p.file_name().and_then(|n| n.to_str()).and_then(phai_form::form_stem) == Some("main_window")).or(forms.first()).cloned();
@@ -6541,6 +6561,54 @@ impl Studio {
         } else {
             self.open_code(&root.join("Cargo.toml"));
         }
+        self.rebuild_menu();
+    }
+
+    /// Opens whatever `path` is, as a double-click in Explorer or a name on the command line
+    /// asks: a workspace (.phw), a project file (.phj) or folder, a form, else its code.
+    pub fn open_any(&mut self, path: &Path) {
+        if projfile::is_workspace_file(path) {
+            self.open_workspace(path);
+        } else if projfile::is_project_file(path) {
+            match projfile::Project::read(path) {
+                Ok(_) => self.open_project(path.parent().unwrap_or(Path::new("."))),
+                Err(e) => {
+                    win::message(Some(self.hwnd), &e, "Phai Studio", wm::MB_ICONWARNING);
+                }
+            }
+        } else if path.is_dir() {
+            self.open_project(path);
+        } else if phai_form::is_form(path) {
+            self.open_path(path);
+        } else {
+            self.open_code(path);
+        }
+    }
+
+    /// Opens a workspace (.phw), as Visual Studio opens a solution: its projects in Project,
+    /// the first one opened. A project not found is said in the status bar, the rest still open.
+    pub fn open_workspace(&mut self, file: &Path) {
+        let ws = match projfile::Workspace::read(file) {
+            Ok(w) => w,
+            Err(e) => {
+                win::message(Some(self.hwnd), &e, "Phai Studio", wm::MB_ICONWARNING);
+                return;
+            }
+        };
+        let dirs = ws.project_dirs(file);
+        let (found, missing): (Vec<PathBuf>, Vec<PathBuf>) = dirs.into_iter().partition(|d| d.is_dir());
+        remember_project(file);
+        if let Some(e) = self.explorer.as_mut() {
+            e.set_workspace(Some(explorer::Shown { file: file.to_path_buf(), name: if ws.name.trim().is_empty() { file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() } else { ws.name.clone() }, projects: found.clone() }));
+        }
+        if let Some(first) = found.first() {
+            self.open_project(first);
+        }
+        let mut said = tf("Workspace {0}: {1} projects", &[&ws.name, &found.len()]);
+        if !missing.is_empty() {
+            said += &format!(" · {}", tf("not found: {0}", &[&missing.iter().map(|m| m.display().to_string()).collect::<Vec<_>>().join(", ")]));
+        }
+        controls::status_text(self.status, 0, &said);
         self.rebuild_menu();
     }
 
@@ -9568,13 +9636,7 @@ impl Studio {
             ID_OPEN_LATER => {
                 let files: Vec<PathBuf> = std::mem::take(&mut *OPEN_LATER.lock().unwrap_or_else(|e| e.into_inner()));
                 for p in files {
-                    if phai_form::is_form(&p) {
-                        self.open_path(&p);
-                    } else if p.is_dir() {
-                        self.open_project(&p);
-                    } else {
-                        self.open_code(&p);
-                    }
+                    self.open_any(&p);
                 }
             }
             ID_RUN_TESTS => self.start_job(cargo::Job::Test, false),
@@ -9740,6 +9802,11 @@ impl Studio {
                     self.open_project(&dir);
                 }
             }
+            ID_OPEN_WORKSPACE => {
+                if let Some(file) = file_dialog(self.hwnd, false, t("Phai workspace (*.phw)"), "*.phw", "") {
+                    self.open_workspace(&file);
+                }
+            }
             ID_CLOSE_PROJECT => {
                 // Every tab, each asked to save, until nothing is open - the project with them.
                 self.closing_project = true;
@@ -9751,13 +9818,14 @@ impl Studio {
                 self.closing_project = false;
                 if self.nothing {
                     if let Some(e) = self.explorer.as_mut() {
+                        e.set_workspace(None);
                         e.show_project_of(None);
                     }
                 }
             }
             r if (ID_RECENT_PROJECT..ID_RECENT_PROJECT + RECENT_MAX as i32).contains(&r) => {
                 if let Some(p) = recent_projects().get((r - ID_RECENT_PROJECT) as usize).cloned() {
-                    self.open_project(&p);
+                    self.open_any(&p);
                 }
             }
             ID_VIEW_TERMINAL => {
@@ -10174,7 +10242,7 @@ fn recent_projects() -> Vec<PathBuf> {
     list.extend(recent_files().iter().filter_map(|f| cargo::project_of(f)));
     let mut seen = Vec::new();
     for p in list {
-        if p.join("Cargo.toml").is_file() && !seen.contains(&p) {
+        if (p.join("Cargo.toml").is_file() || (projfile::is_workspace_file(&p) && p.is_file())) && !seen.contains(&p) {
             seen.push(p);
         }
     }
@@ -11404,6 +11472,9 @@ fn main() {
             let full = std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p));
             if phai_form::is_form(&full) {
                 s.open_path(&full);
+            } else if projfile::is_project_file(&full) || projfile::is_workspace_file(&full) || full.is_dir() {
+                // A project or workspace double-clicked in Explorer: opened as File > Open does.
+                s.open_any(&full);
             } else {
                 s.open_code(&full);
             }
