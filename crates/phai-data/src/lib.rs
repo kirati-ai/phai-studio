@@ -263,12 +263,36 @@ impl Connection {
         if self.kind == Kind::MySql { quote(name) } else { quote_std(name) }
     }
 
-    /// The `n`th value's mark in a statement, from 1: `?`, or PostgreSQL's `$n`.
-    fn mark(&self, n: usize) -> String {
+    /// The `n`th value's mark in a statement, from 1: `?`, PostgreSQL's `$n`, SQL Server's `@Pn`.
+    pub fn mark(&self, n: usize) -> String {
         match self.kind {
             Kind::Postgres => format!("${n}"),
             Kind::SqlServer => format!("@P{n}"),
             _ => "?".into(),
+        }
+    }
+
+    /// The end of a SELECT that keeps `n` rows from row `offset` on, in this kind's words: LIMIT
+    /// (and OFFSET), or the standard OFFSET ... FETCH that SQL Server and Firebird take - SQL
+    /// Server's only after an ORDER BY.
+    pub fn page_clause(&self, n: usize, offset: usize) -> String {
+        match self.kind {
+            Kind::SqlServer | Kind::Firebird => format!(" OFFSET {offset} ROWS FETCH NEXT {n} ROWS ONLY"),
+            _ if offset == 0 => format!(" LIMIT {n}"),
+            _ => format!(" LIMIT {n} OFFSET {offset}"),
+        }
+    }
+
+    /// What Browse and Select Top Rows run for `n` rows of a table from `offset`: SQL in this
+    /// kind's words, or mongosh's find for MongoDB. None for Redis, whose keys are read whole
+    /// ([`Connection::table_rows_top`]).
+    pub fn page_sql(&self, database: &str, table: &str, n: usize, offset: usize) -> Option<String> {
+        let t = self.table_ref(database, table);
+        match self.kind {
+            Kind::Redis => None,
+            Kind::MongoDb => Some(format!("db.getCollection({table:?}).find({{}}).skip({offset}).limit({n})")),
+            Kind::SqlServer => Some(format!("SELECT * FROM {t} ORDER BY (SELECT NULL){}", self.page_clause(n, offset))),
+            _ => Some(format!("SELECT * FROM {t}{}", self.page_clause(n, offset))),
         }
     }
 
