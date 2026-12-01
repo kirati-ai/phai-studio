@@ -56,6 +56,8 @@ impl Connection {
                 let rows = self.strings(Some(database), "SELECT tgname, pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal ORDER BY 1", &[Some(&rel)])?;
                 Ok(rows.into_iter().map(|r| TriggerDef { name: r[0].clone(), sql: r[1].clone() + ";" }).collect())
             }
+            // Not read yet from Firebird's and SQL Server's catalogs; Redis and MongoDB have none.
+            Kind::Firebird | Kind::SqlServer | Kind::Redis | Kind::MongoDb => Ok(Vec::new()),
         }
     }
 
@@ -67,7 +69,7 @@ impl Connection {
                 let rel = self.table_ref(database, table);
                 self.strings(Some(database), "SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = $1::regclass AND c.relname = $2", &[Some(&rel), Some(name)])?.into_iter().next().and_then(|r| r.into_iter().next())
             }
-            Kind::MySql => None,
+            Kind::MySql | Kind::Firebird | Kind::SqlServer | Kind::Redis | Kind::MongoDb => None,
         };
         match found {
             Some(sql) => Ok(sql + ";"),
@@ -90,6 +92,8 @@ impl Connection {
             Kind::Sqlite => format!("DROP TRIGGER {};", quote_std(name)),
             Kind::MySql => format!("DROP TRIGGER {}.{};", self.q(database), self.q(name)),
             Kind::Postgres => format!("DROP TRIGGER {} ON {};", quote_std(name), self.table_ref(database, table)),
+            Kind::Firebird | Kind::SqlServer => format!("DROP TRIGGER {};", quote_std(name)),
+            Kind::Redis | Kind::MongoDb => String::new(),
         }
     }
 
@@ -112,7 +116,8 @@ impl Connection {
                 let def = self.strings(Some(database), "SELECT pg_get_viewdef($1::regclass, true)", &[Some(&rel)])?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or_default();
                 parts.push(format!("CREATE VIEW {rel} AS\n{}", def.trim_end().trim_end_matches(';')));
             }
-            Kind::Postgres => {
+            Kind::Redis | Kind::MongoDb => return Err(format!("{} has no CREATE statement", self.kind.name())),
+            Kind::Postgres | Kind::Firebird | Kind::SqlServer => {
                 let d = self.table_def(database, table)?;
                 parts.push(self.create_sql_of(database, table, &d));
                 for i in &d.indexes {

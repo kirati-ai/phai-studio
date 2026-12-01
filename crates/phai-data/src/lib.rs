@@ -7,12 +7,16 @@
 //! A remembered password is kept encrypted by Windows itself (DPAPI: only this Windows user on
 //! this computer can read it back) - see [`protect`] and [`unprotect`].
 
+pub mod firebird;
+pub mod mongo;
 pub mod pg;
+pub mod resp;
 pub mod server;
 pub mod schema;
 pub mod script;
 pub mod sqlite;
 pub mod sqltext;
+pub mod tds;
 pub mod wire;
 
 use wire::Result1;
@@ -25,6 +29,14 @@ pub enum Kind {
     Postgres,
     /// A file; `host` is its path.
     Sqlite,
+    /// A Firebird server; `database` is the database's file or alias on it.
+    Firebird,
+    /// Microsoft SQL Server (TDS).
+    SqlServer,
+    /// Redis, or a server that speaks its protocol (Valkey, Garnet); `database` is its number.
+    Redis,
+    /// MongoDB, or a server that speaks its protocol.
+    MongoDb,
 }
 
 impl Kind {
@@ -33,6 +45,10 @@ impl Kind {
             Kind::MySql => "MySQL",
             Kind::Postgres => "PostgreSQL",
             Kind::Sqlite => "SQLite",
+            Kind::Firebird => "Firebird",
+            Kind::SqlServer => "SQL Server",
+            Kind::Redis => "Redis",
+            Kind::MongoDb => "MongoDB",
         }
     }
     fn word(self) -> &'static str {
@@ -40,12 +56,20 @@ impl Kind {
             Kind::MySql => "mysql",
             Kind::Postgres => "postgres",
             Kind::Sqlite => "sqlite",
+            Kind::Firebird => "firebird",
+            Kind::SqlServer => "sqlserver",
+            Kind::Redis => "redis",
+            Kind::MongoDb => "mongodb",
         }
     }
     fn from_word(w: &str) -> Kind {
         match w {
             "postgres" => Kind::Postgres,
             "sqlite" => Kind::Sqlite,
+            "firebird" => Kind::Firebird,
+            "sqlserver" => Kind::SqlServer,
+            "redis" => Kind::Redis,
+            "mongodb" => Kind::MongoDb,
             _ => Kind::MySql,
         }
     }
@@ -55,7 +79,17 @@ impl Kind {
             Kind::MySql => 3306,
             Kind::Postgres => 5432,
             Kind::Sqlite => 0,
+            Kind::Firebird => 3050,
+            Kind::SqlServer => 1433,
+            Kind::Redis => 6379,
+            Kind::MongoDb => 27017,
         }
+    }
+
+    /// Whether it is spoken to in SQL. Redis and MongoDB are not: their own commands are, and
+    /// their tables are keys and collections.
+    pub fn is_sql(self) -> bool {
+        !matches!(self, Kind::Redis | Kind::MongoDb)
     }
 }
 
@@ -207,15 +241,19 @@ impl Connection {
 
     /// The `n`th value's mark in a statement, from 1: `?`, or PostgreSQL's `$n`.
     fn mark(&self, n: usize) -> String {
-        if self.kind == Kind::Postgres { format!("${n}") } else { "?".into() }
+        match self.kind {
+            Kind::Postgres => format!("${n}"),
+            Kind::SqlServer => format!("@P{n}"),
+            _ => "?".into(),
+        }
     }
 
     /// A table as a statement names it: `db`.`t`, "t", or PostgreSQL's "schema"."t".
     pub fn table_ref(&self, database: &str, table: &str) -> String {
         match self.kind {
             Kind::MySql => format!("{}.{}", quote(database), quote(table)),
-            Kind::Sqlite => quote_std(table),
-            Kind::Postgres => match table.split_once('.') {
+            Kind::Sqlite | Kind::Firebird | Kind::Redis | Kind::MongoDb => quote_std(table),
+            Kind::Postgres | Kind::SqlServer => match table.split_once('.') {
                 Some((schema, name)) => format!("{}.{}", quote_std(schema), quote_std(name)),
                 None => quote_std(table),
             },
@@ -232,12 +270,38 @@ impl Connection {
         pg::Conn::connect(&pg::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: &db, ssl: self.ssl, trust_cert: self.trust_cert })
     }
 
+    /// The login a driver of its own takes, in `database` or the connection's.
+    fn login<'a>(&'a self, database: Option<&'a str>) -> pg::Login<'a> {
+        let db = database.filter(|d| !d.is_empty()).unwrap_or(&self.database);
+        pg::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db, ssl: self.ssl, trust_cert: self.trust_cert }
+    }
+
+    fn firebird(&self, database: Option<&str>) -> Result<firebird::Conn, String> {
+        firebird::Conn::connect(&self.login(database))
+    }
+
+    fn tds(&self, database: Option<&str>) -> Result<tds::Conn, String> {
+        tds::Conn::connect(&self.login(database))
+    }
+
+    fn resp(&self, database: Option<&str>) -> Result<resp::Conn, String> {
+        resp::Conn::connect(&self.login(database))
+    }
+
+    fn mongo(&self, database: Option<&str>) -> Result<mongo::Conn, String> {
+        mongo::Conn::connect(&self.login(database))
+    }
+
     /// Every result of `sql` in `database`.
     fn run(&self, database: Option<&str>, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
         match self.kind {
             Kind::MySql => self.mysql(database)?.query(sql, max),
             Kind::Postgres => self.postgres(database)?.query(sql, max),
             Kind::Sqlite => sqlite::query(&self.host, &self.password, sql, max),
+            Kind::Firebird => self.firebird(database)?.query(sql, max),
+            Kind::SqlServer => self.tds(database)?.query(sql, max),
+            Kind::Redis => self.resp(database)?.query(sql, max),
+            Kind::MongoDb => self.mongo(database)?.query(sql, max),
         }
     }
 
@@ -246,6 +310,10 @@ impl Connection {
             Kind::MySql => self.mysql(database)?.execute(sql, params, max),
             Kind::Postgres => self.postgres(database)?.execute(sql, params, max),
             Kind::Sqlite => sqlite::execute(&self.host, &self.password, sql, params, max),
+            Kind::Firebird => self.firebird(database)?.execute(sql, params, max),
+            Kind::SqlServer => self.tds(database)?.execute(sql, params, max),
+            Kind::Redis => self.resp(database)?.execute(sql, params, max),
+            Kind::MongoDb => self.mongo(database)?.execute(sql, params, max),
         }
     }
 
@@ -260,6 +328,10 @@ impl Connection {
             Kind::MySql => Ok(self.mysql(None)?.server_version.clone()),
             Kind::Postgres => Ok(self.postgres(None)?.server_version.clone()),
             Kind::Sqlite => sqlite::version(&self.host, &self.password),
+            Kind::Firebird => Ok(self.firebird(None)?.server_version.clone()),
+            Kind::SqlServer => Ok(self.tds(None)?.server_version.clone()),
+            Kind::Redis => Ok(self.resp(None)?.server_version.clone()),
+            Kind::MongoDb => Ok(self.mongo(None)?.server_version.clone()),
         }
     }
 
@@ -272,6 +344,10 @@ impl Connection {
             }
             Kind::Postgres => Ok(self.strings(None, "SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn ORDER BY 1", &[])?.into_iter().filter_map(|r| r.into_iter().next()).collect()),
             Kind::Sqlite => Ok(vec!["main".into()]),
+            Kind::Firebird => self.firebird(None)?.databases(),
+            Kind::SqlServer => self.tds(None)?.databases(),
+            Kind::Redis => self.resp(None)?.databases(),
+            Kind::MongoDb => self.mongo(None)?.databases(),
         }
     }
 
@@ -297,6 +373,10 @@ impl Connection {
                 let rows = self.strings(None, "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name", &[])?;
                 Ok(rows.into_iter().map(|r| (r[0].clone(), r.get(1).is_some_and(|k| k == "view"))).collect())
             }
+            Kind::Firebird => self.firebird(Some(database))?.tables(database),
+            Kind::SqlServer => self.tds(Some(database))?.tables(database),
+            Kind::Redis => self.resp(Some(database))?.tables(database),
+            Kind::MongoDb => self.mongo(Some(database))?.tables(database),
         }
     }
 
@@ -326,6 +406,10 @@ impl Connection {
                 let rows = self.strings(None, &format!("PRAGMA table_info({})", quote_std(table)), &[])?;
                 Ok(rows.into_iter().map(|r| Column { name: r[1].clone(), ty: r[2].clone(), nullable: r[3] == "0", key: if r[5] != "0" { "PRI".into() } else { String::new() } }).collect())
             }
+            Kind::Firebird => self.firebird(Some(database))?.columns(database, table),
+            Kind::SqlServer => self.tds(Some(database))?.columns(database, table),
+            Kind::Redis => self.resp(Some(database))?.columns(database, table),
+            Kind::MongoDb => self.mongo(Some(database))?.columns(database, table),
         }
     }
 
@@ -337,7 +421,14 @@ impl Connection {
     /// The first `n` rows of a table, as SSMS's Edit Top <n> Rows.
     pub fn table_rows_top(&self, database: &str, table: &str, n: usize) -> Result<Grid, String> {
         let n = n.max(1);
-        Ok(to_grid(self.run(Some(database), &format!("SELECT * FROM {} LIMIT {n}", self.table_ref(database, table)), n)?))
+        let own = match self.kind {
+            Kind::Firebird => self.firebird(Some(database))?.rows(database, table, n)?,
+            Kind::SqlServer => self.tds(Some(database))?.rows(database, table, n)?,
+            Kind::Redis => self.resp(Some(database))?.rows(database, table, n)?,
+            Kind::MongoDb => self.mongo(Some(database))?.rows(database, table, n)?,
+            _ => return Ok(to_grid(self.run(Some(database), &format!("SELECT * FROM {} LIMIT {n}", self.table_ref(database, table)), n)?)),
+        };
+        Ok(to_grid(vec![own]))
     }
 
     /// The statement that makes a table as it is now - for Design Table.
@@ -345,7 +436,8 @@ impl Connection {
         match self.kind {
             Kind::MySql => Ok(self.strings(Some(database), &format!("SHOW CREATE TABLE {}", self.table_ref(database, table)), &[])?.into_iter().next().and_then(|r| r.get(1).cloned()).unwrap_or_default() + ";"),
             Kind::Sqlite => Ok(self.strings(None, "SELECT sql FROM sqlite_master WHERE name = ?", &[Some(table)])?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or_default() + ";"),
-            Kind::Postgres => {
+            Kind::Redis | Kind::MongoDb => Err(format!("{} has no CREATE TABLE: its {} are made as data is put in", self.kind.name(), if self.kind == Kind::Redis { "keys" } else { "collections" })),
+            Kind::Postgres | Kind::Firebird | Kind::SqlServer => {
                 let cols = self.columns(database, table)?;
                 let mut lines: Vec<String> = cols.iter().map(|c| format!("    {} {}{}", quote_std(&c.name), c.ty, if c.nullable { "" } else { " NOT NULL" })).collect();
                 let pk: Vec<String> = cols.iter().filter(|c| c.key == "PRI").map(|c| quote_std(&c.name)).collect();
@@ -363,6 +455,10 @@ impl Connection {
             Kind::MySql => "CREATE TABLE new_table (\n    id INT AUTO_INCREMENT PRIMARY KEY,\n    name VARCHAR(100) NOT NULL,\n    created_at DATETIME DEFAULT CURRENT_TIMESTAMP\n);\n",
             Kind::Postgres => "CREATE TABLE new_table (\n    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n    name TEXT NOT NULL,\n    created_at TIMESTAMP DEFAULT now()\n);\n",
             Kind::Sqlite => "CREATE TABLE new_table (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    name TEXT NOT NULL,\n    created_at TEXT DEFAULT CURRENT_TIMESTAMP\n);\n",
+            Kind::Firebird => "CREATE TABLE new_table (\n    id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n    name VARCHAR(100) NOT NULL,\n    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);\n",
+            Kind::SqlServer => "CREATE TABLE new_table (\n    id INT IDENTITY(1,1) PRIMARY KEY,\n    name NVARCHAR(100) NOT NULL,\n    created_at DATETIME2 DEFAULT SYSDATETIME()\n);\n",
+            Kind::Redis => "SET new_key \"a value\"\n",
+            Kind::MongoDb => "db.createCollection(\"new_collection\")\n",
         }
         .into()
     }
@@ -374,6 +470,9 @@ impl Connection {
             Kind::MySql => format!("-- ALTER TABLE {t} ADD COLUMN note VARCHAR(200) NULL;\n-- ALTER TABLE {t} MODIFY COLUMN note TEXT;\n-- ALTER TABLE {t} RENAME COLUMN note TO remark;\n-- ALTER TABLE {t} DROP COLUMN remark;\n"),
             Kind::Postgres => format!("-- ALTER TABLE {t} ADD COLUMN note TEXT;\n-- ALTER TABLE {t} ALTER COLUMN note TYPE VARCHAR(200);\n-- ALTER TABLE {t} RENAME COLUMN note TO remark;\n-- ALTER TABLE {t} DROP COLUMN remark;\n"),
             Kind::Sqlite => format!("-- ALTER TABLE {t} ADD COLUMN note TEXT;\n-- ALTER TABLE {t} RENAME COLUMN note TO remark;\n-- ALTER TABLE {t} DROP COLUMN remark;\n"),
+            Kind::Firebird => format!("-- ALTER TABLE {t} ADD note VARCHAR(200);\n-- ALTER TABLE {t} ALTER COLUMN note TYPE VARCHAR(400);\n-- ALTER TABLE {t} ALTER COLUMN note TO remark;\n-- ALTER TABLE {t} DROP remark;\n"),
+            Kind::SqlServer => format!("-- ALTER TABLE {t} ADD note NVARCHAR(200) NULL;\n-- ALTER TABLE {t} ALTER COLUMN note NVARCHAR(400) NULL;\n-- EXEC sp_rename '{table}.note', 'remark', 'COLUMN';\n-- ALTER TABLE {t} DROP COLUMN remark;\n"),
+            Kind::Redis | Kind::MongoDb => String::new(),
         }
     }
 
@@ -416,18 +515,33 @@ impl Connection {
     /// Changes one value of a row, the row found by its primary key - `keys` its columns and
     /// their values now. How many rows changed: 1, or 0 when the row is no longer there.
     pub fn update_cell(&self, database: &str, table: &str, column: &str, value: Option<&str>, keys: &[(String, String)]) -> Result<u64, String> {
+        match self.kind {
+            Kind::Redis => return self.resp(Some(database))?.update_cell(database, table, column, value, keys),
+            Kind::MongoDb => return self.mongo(Some(database))?.update_cell(database, table, column, value, keys),
+            _ => {}
+        }
         let (sql, params) = self.update_sql(database, table, column, value, keys);
         Ok(self.execute(Some(database), &sql, &params)?.affected)
     }
 
     /// Deletes the row with these primary key values.
     pub fn delete_row(&self, database: &str, table: &str, keys: &[(String, String)]) -> Result<u64, String> {
+        match self.kind {
+            Kind::Redis => return self.resp(Some(database))?.delete_row(database, table, keys),
+            Kind::MongoDb => return self.mongo(Some(database))?.delete_row(database, table, keys),
+            _ => {}
+        }
         let (sql, params) = self.delete_sql(database, table, keys);
         Ok(self.execute(Some(database), &sql, &params)?.affected)
     }
 
     /// Adds a row: these columns, these values (`None` for NULL); the others take their defaults.
     pub fn insert_row(&self, database: &str, table: &str, values: &[(String, Option<String>)]) -> Result<u64, String> {
+        match self.kind {
+            Kind::Redis => return self.resp(Some(database))?.insert_row(database, table, values),
+            Kind::MongoDb => return self.mongo(Some(database))?.insert_row(database, table, values),
+            _ => {}
+        }
         let (sql, params) = self.insert_sql(database, table, values);
         Ok(self.execute(Some(database), &sql, &params)?.affected)
     }
@@ -440,21 +554,20 @@ impl Connection {
             Kind::MySql => Open::MySql(self.mysql(Some(database))?),
             Kind::Postgres => Open::Postgres(self.postgres(Some(database))?),
             Kind::Sqlite => Open::Sqlite(sqlite::open(&self.host, &self.password)?),
+            Kind::Firebird => Open::Firebird(self.firebird(Some(database))?),
+            Kind::SqlServer => Open::SqlServer(self.tds(Some(database))?),
+            Kind::Redis => Open::Redis(self.resp(Some(database))?),
+            Kind::MongoDb => Open::MongoDb(self.mongo(Some(database))?),
         };
         let mut tx = Transaction { conn: self, database: database.to_string(), open };
-        // SQLite's IMMEDIATE: the file's write lock taken now, not halfway through.
-        tx.statement(match self.kind {
-            Kind::MySql => "START TRANSACTION",
-            Kind::Postgres => "BEGIN",
-            Kind::Sqlite => "BEGIN IMMEDIATE",
-        })?;
+        tx.begin()?;
         match work(&mut tx) {
             Ok(v) => {
-                tx.statement("COMMIT")?;
+                tx.end(true)?;
                 Ok(v)
             }
             Err(e) => {
-                let _ = tx.statement("ROLLBACK");
+                let _ = tx.end(false);
                 Err(e)
             }
         }
@@ -474,6 +587,10 @@ impl Connection {
             // Made from a database that is there: the one named, or postgres itself.
             Kind::Postgres => self.query(Some(if self.database.trim().is_empty() { "postgres" } else { self.database.trim() }), &format!("CREATE DATABASE \"{n}\" ENCODING 'UTF8'")).map(|_| ()),
             Kind::Sqlite => Err("A SQLite database is its file: add a connection to a new file".into()),
+            Kind::Firebird => Err("A Firebird database is a file on the server: Firebird's own isql makes one (CREATE DATABASE '<file>')".into()),
+            Kind::SqlServer => self.query(None, &format!("CREATE DATABASE {}", quote_std(n))).map(|_| ()),
+            Kind::Redis => Err("Redis's databases are numbered, 0 to 15: there is none to make".into()),
+            Kind::MongoDb => Err("MongoDB makes a database when its first collection is made: db.createCollection(\"name\") in a Query".into()),
         }
     }
 
@@ -496,6 +613,10 @@ impl Connection {
                 let lines: Vec<String> = self.run(database, &format!("EXPLAIN {sql}"), usize::MAX)?.into_iter().next().map(|(r, _)| r.rows).unwrap_or_default().into_iter().filter_map(|r| r.into_iter().next().flatten()).collect();
                 Ok(tree_lines(&lines, 6, 4))
             }
+            Kind::Firebird => self.firebird(database)?.plan(sql),
+            Kind::SqlServer => self.tds(database)?.plan(sql),
+            Kind::Redis => self.resp(database)?.plan(sql),
+            Kind::MongoDb => self.mongo(database)?.plan(sql),
         }
     }
 
@@ -951,6 +1072,10 @@ enum Open {
     MySql(wire::Conn),
     Postgres(pg::Conn),
     Sqlite(Box<dyn sqlite::FileSession>),
+    Firebird(firebird::Conn),
+    SqlServer(tds::Conn),
+    Redis(resp::Conn),
+    MongoDb(mongo::Conn),
 }
 
 /// A transaction under way ([`Connection::transaction`]): the same changes as a connection's,
@@ -969,6 +1094,10 @@ impl Transaction<'_> {
             Open::MySql(c) => c.execute(sql, &refs, MAX_ROWS)?,
             Open::Postgres(c) => c.execute(sql, &refs, MAX_ROWS)?,
             Open::Sqlite(c) => c.execute(sql, &refs, MAX_ROWS)?,
+            Open::Firebird(c) => c.execute(sql, &refs, MAX_ROWS)?,
+            Open::SqlServer(c) => c.execute(sql, &refs, MAX_ROWS)?,
+            Open::Redis(c) => c.execute(sql, &refs, MAX_ROWS)?,
+            Open::MongoDb(c) => c.execute(sql, &refs, MAX_ROWS)?,
         };
         Ok(r.affected)
     }
@@ -979,6 +1108,10 @@ impl Transaction<'_> {
             Open::MySql(c) => c.query(sql, usize::MAX)?,
             Open::Postgres(c) => c.query(sql, usize::MAX)?,
             Open::Sqlite(c) => c.query(sql, usize::MAX)?,
+            Open::Firebird(c) => c.query(sql, usize::MAX)?,
+            Open::SqlServer(c) => c.query(sql, usize::MAX)?,
+            Open::Redis(c) => c.query(sql, usize::MAX)?,
+            Open::MongoDb(c) => c.query(sql, usize::MAX)?,
         };
         Ok(to_grid(results).rows)
     }
@@ -988,23 +1121,74 @@ impl Transaction<'_> {
             Open::MySql(c) => c.query(sql, 0).map(|_| ()),
             Open::Postgres(c) => c.query(sql, 0).map(|_| ()),
             Open::Sqlite(c) => c.query(sql, 0).map(|_| ()),
+            Open::Firebird(c) => c.query(sql, 0).map(|_| ()),
+            Open::SqlServer(c) => c.query(sql, 0).map(|_| ()),
+            Open::Redis(c) => c.query(sql, 0).map(|_| ()),
+            Open::MongoDb(c) => c.query(sql, 0).map(|_| ()),
+        }
+    }
+
+    /// The transaction begun: in SQL where the database takes it so (SQLite's IMMEDIATE: the
+    /// file's write lock taken now, not halfway through), else by the driver's own way.
+    fn begin(&mut self) -> Result<(), String> {
+        let sql = match &self.open {
+            Open::MySql(_) => "START TRANSACTION",
+            Open::Postgres(_) => "BEGIN",
+            Open::Sqlite(_) => "BEGIN IMMEDIATE",
+            Open::Firebird(_) | Open::SqlServer(_) | Open::Redis(_) | Open::MongoDb(_) => "",
+        };
+        if !sql.is_empty() {
+            return self.statement(sql);
+        }
+        match &mut self.open {
+            Open::Firebird(c) => c.begin(),
+            Open::SqlServer(c) => c.begin(),
+            Open::Redis(c) => c.begin(),
+            Open::MongoDb(c) => c.begin(),
+            _ => Ok(()),
+        }
+    }
+
+    /// The transaction kept (`commit`) or undone.
+    fn end(&mut self, commit: bool) -> Result<(), String> {
+        match &mut self.open {
+            Open::Firebird(c) => if commit { c.commit() } else { c.rollback() },
+            Open::SqlServer(c) => if commit { c.commit() } else { c.rollback() },
+            Open::Redis(c) => if commit { c.commit() } else { c.rollback() },
+            Open::MongoDb(c) => if commit { c.commit() } else { c.rollback() },
+            _ => self.statement(if commit { "COMMIT" } else { "ROLLBACK" }),
         }
     }
 
     /// As [`Connection::update_cell`].
     pub fn update_cell(&mut self, table: &str, column: &str, value: Option<&str>, keys: &[(String, String)]) -> Result<u64, String> {
+        match &mut self.open {
+            Open::Redis(c) => return c.update_cell(&self.database, table, column, value, keys),
+            Open::MongoDb(c) => return c.update_cell(&self.database, table, column, value, keys),
+            _ => {}
+        }
         let (sql, params) = self.conn.update_sql(&self.database, table, column, value, keys);
         self.execute(&sql, &params)
     }
 
     /// As [`Connection::delete_row`].
     pub fn delete_row(&mut self, table: &str, keys: &[(String, String)]) -> Result<u64, String> {
+        match &mut self.open {
+            Open::Redis(c) => return c.delete_row(&self.database, table, keys),
+            Open::MongoDb(c) => return c.delete_row(&self.database, table, keys),
+            _ => {}
+        }
         let (sql, params) = self.conn.delete_sql(&self.database, table, keys);
         self.execute(&sql, &params)
     }
 
     /// As [`Connection::insert_row`].
     pub fn insert_row(&mut self, table: &str, values: &[(String, Option<String>)]) -> Result<u64, String> {
+        match &mut self.open {
+            Open::Redis(c) => return c.insert_row(&self.database, table, values),
+            Open::MongoDb(c) => return c.insert_row(&self.database, table, values),
+            _ => {}
+        }
         let (sql, params) = self.conn.insert_sql(&self.database, table, values);
         self.execute(&sql, &params)
     }

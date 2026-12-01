@@ -56,6 +56,9 @@ pub fn types_for(kind: Kind) -> &'static [&'static str] {
         Kind::MySql => &["INT", "BIGINT", "SMALLINT", "TINYINT", "TINYINT(1)", "DECIMAL(10,2)", "DOUBLE", "FLOAT", "VARCHAR(50)", "VARCHAR(100)", "VARCHAR(255)", "CHAR(10)", "TEXT", "MEDIUMTEXT", "DATE", "DATETIME", "TIMESTAMP", "TIME", "JSON", "BLOB"],
         Kind::Postgres => &["integer", "bigint", "smallint", "boolean", "numeric(10,2)", "double precision", "real", "varchar(50)", "varchar(100)", "varchar(255)", "text", "date", "timestamp", "timestamptz", "time", "uuid", "jsonb", "bytea"],
         Kind::Sqlite => &["INTEGER", "REAL", "TEXT", "NUMERIC", "BLOB"],
+        Kind::Firebird => &["INTEGER", "BIGINT", "SMALLINT", "BOOLEAN", "NUMERIC(10,2)", "DOUBLE PRECISION", "FLOAT", "VARCHAR(50)", "VARCHAR(100)", "VARCHAR(255)", "CHAR(10)", "BLOB SUB_TYPE TEXT", "DATE", "TIMESTAMP", "TIME", "BLOB"],
+        Kind::SqlServer => &["int", "bigint", "smallint", "tinyint", "bit", "decimal(10,2)", "float", "real", "nvarchar(50)", "nvarchar(100)", "nvarchar(255)", "nvarchar(max)", "varchar(255)", "char(10)", "date", "datetime2", "time", "uniqueidentifier", "varbinary(max)"],
+        Kind::Redis | Kind::MongoDb => &[],
     }
 }
 
@@ -79,6 +82,13 @@ impl Connection {
     pub fn table_def(&self, database: &str, table: &str) -> Result<TableDef, String> {
         let mut d = TableDef { name: table.to_string(), ..Default::default() };
         match self.kind {
+            Kind::Redis | Kind::MongoDb => return Err(format!("{} has no table design: its data has no fixed columns", self.kind.name())),
+            // Their columns as the driver reads them; indexes and foreign keys not yet.
+            Kind::Firebird | Kind::SqlServer => {
+                for c in self.columns(database, table)? {
+                    d.columns.push(ColDef { pk: c.key == "PRI", was: Some(c.name.clone()), name: c.name, ty: c.ty, nullable: c.nullable, default: String::new(), auto: false });
+                }
+            }
             Kind::MySql => {
                 let rows = self.strings(Some(database), "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, ''), COLUMN_KEY, EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION", &[Some(database), Some(table)])?;
                 for r in rows {
@@ -214,7 +224,8 @@ impl Connection {
 
     pub(crate) fn drop_index_sql(&self, database: &str, table: &str, name: &str) -> String {
         match self.kind {
-            Kind::MySql => format!("DROP INDEX {} ON {}", self.q(name), self.table_ref(database, table)),
+            Kind::MySql | Kind::SqlServer => format!("DROP INDEX {} ON {}", self.q(name), self.table_ref(database, table)),
+            Kind::Firebird | Kind::Redis | Kind::MongoDb => format!("DROP INDEX {}", quote_std(name)),
             Kind::Postgres => match table.split_once('.') {
                 Some((schema, _)) => format!("DROP INDEX {}.{}", quote_std(schema), quote_std(name)),
                 None => format!("DROP INDEX {}", quote_std(name)),
