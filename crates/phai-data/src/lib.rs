@@ -193,6 +193,30 @@ fn grid_of(r: Result1, cut: bool) -> Grid {
     }
 }
 
+/// MySQL's classic EXPLAIN table as plan lines: `SIMPLE t: ref using k, rows 3 (Using where)`,
+/// a row a line, the outer query's rows first and the others under them.
+fn explain_rows(columns: &[String], rows: &[Vec<Option<String>>]) -> Vec<(usize, String)> {
+    let at = |row: &[Option<String>], name: &str| columns.iter().position(|c| c.eq_ignore_ascii_case(name)).and_then(|i| row.get(i).cloned().flatten()).unwrap_or_default();
+    rows.iter()
+        .map(|r| {
+            let mut line = format!("{} {}: {}", at(r, "select_type"), at(r, "table"), at(r, "type"));
+            let key = at(r, "key");
+            if !key.is_empty() {
+                line.push_str(&format!(" using {key}"));
+            }
+            let n = at(r, "rows");
+            if !n.is_empty() {
+                line.push_str(&format!(", rows {n}"));
+            }
+            let extra = at(r, "Extra");
+            if !extra.is_empty() {
+                line.push_str(&format!(" ({extra})"));
+            }
+            (usize::from(at(r, "id") != "1"), line)
+        })
+        .collect()
+}
+
 /// What a script did, statement by statement - as SSMS shows it: a grid for each statement (with
 /// rows, or how many it changed), and the error that stopped it, after what ran before it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -605,10 +629,18 @@ impl Connection {
         let sql = sql.trim().trim_end_matches(';').trim();
         match self.kind {
             Kind::Sqlite => sqlite::plan(&self.host, &self.password, sql),
-            Kind::MySql => {
-                let text = self.run(database, &format!("EXPLAIN FORMAT=TREE {sql}"), usize::MAX)?.into_iter().next().and_then(|(r, _)| r.rows.into_iter().next()).and_then(|r| r.into_iter().next().flatten()).unwrap_or_default();
-                Ok(tree_lines(&text.lines().map(str::to_string).collect::<Vec<_>>(), 4, 0))
-            }
+            Kind::MySql => match self.run(database, &format!("EXPLAIN FORMAT=TREE {sql}"), usize::MAX) {
+                Ok(results) => {
+                    let text = results.into_iter().next().and_then(|(r, _)| r.rows.into_iter().next()).and_then(|r| r.into_iter().next().flatten()).unwrap_or_default();
+                    Ok(tree_lines(&text.lines().map(str::to_string).collect::<Vec<_>>(), 4, 0))
+                }
+                // MariaDB, and MySQL before 8.0.16, have no tree: EXPLAIN's table, a line a row.
+                Err(e) if e.contains("1791") || e.contains("1064") => {
+                    let r = self.run(database, &format!("EXPLAIN {sql}"), usize::MAX)?.into_iter().next().map(|(r, _)| r).unwrap_or_default();
+                    Ok(explain_rows(&r.columns, &r.rows))
+                }
+                Err(e) => Err(e),
+            },
             Kind::Postgres => {
                 let lines: Vec<String> = self.run(database, &format!("EXPLAIN {sql}"), usize::MAX)?.into_iter().next().map(|(r, _)| r.rows).unwrap_or_default().into_iter().filter_map(|r| r.into_iter().next().flatten()).collect();
                 Ok(tree_lines(&lines, 6, 4))
