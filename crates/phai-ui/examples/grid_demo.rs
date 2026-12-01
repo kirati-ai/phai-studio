@@ -2,7 +2,7 @@
 //! at work. `cargo run -p phai-ui --example grid_demo` opens it; with `PHAI_SHOT=out.png` it
 //! photographs itself and exits (`GRID_DEMO=filter` filters Status to Paid first,
 //! `GRID_DEMO=popup` photographs the Status heading's filter box, `GRID_DEMO=detail` opens the
-//! first row's details).
+//! first row's details; `GRID_DEMO_DARK=1` in the dark theme).
 
 #![windows_subsystem = "windows"]
 
@@ -85,6 +85,10 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 fn main() {
     win::init();
+    // GRID_DEMO_DARK=1: the dark theme, to see the grid lines on it.
+    if std::env::var_os("GRID_DEMO_DARK").is_some() {
+        phai_ui::theme::set_program(phai_ui::theme::Theme::dark());
+    }
     let class = win::register("PhaiGridDemo", Some(proc_), None);
     let title = win::wide("Grid demo");
     let quiet = std::env::var_os("PHAI_SHOT").is_some();

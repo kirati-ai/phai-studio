@@ -1824,11 +1824,147 @@ unsafe extern "system" fn list_frame_proc(h: HWND, msg: u32, w: WPARAM, l: LPARA
             }
             r
         }
+        // Grid lines are ours, not Windows': its LVS_EX_GRIDLINES are a light grey no theme
+        // reaches, bright on a dark list. The bit is kept from Windows and remembered here.
+        LVM_SETEXTENDEDLISTVIEWSTYLE => {
+            let mask = if w.0 == 0 { usize::MAX } else { w.0 };
+            let was = has_own_lines(h);
+            if mask & LVS_EX_GRIDLINES != 0 {
+                set_own_lines(h, l.0 as usize & LVS_EX_GRIDLINES != 0);
+                unsafe {
+                    let _ = Gdi::InvalidateRect(Some(h), None, true);
+                }
+            }
+            let r = unsafe { DefSubclassProc(h, msg, w, LPARAM(l.0 & !(LVS_EX_GRIDLINES as isize))) };
+            LRESULT(r.0 | if was { LVS_EX_GRIDLINES as isize } else { 0 })
+        }
+        LVM_GETEXTENDEDLISTVIEWSTYLE => {
+            let r = unsafe { DefSubclassProc(h, msg, w, l) };
+            LRESULT(r.0 | if has_own_lines(h) { LVS_EX_GRIDLINES as isize } else { 0 })
+        }
+        wm::WM_PAINT => {
+            let r = unsafe { DefSubclassProc(h, msg, w, l) };
+            if has_own_lines(h) {
+                unsafe {
+                    let dc = Gdi::GetDC(Some(h));
+                    draw_grid_lines(h, dc);
+                    Gdi::ReleaseDC(Some(h), dc);
+                }
+            }
+            r
+        }
+        wm::WM_PRINTCLIENT => {
+            let r = unsafe { DefSubclassProc(h, msg, w, l) };
+            if has_own_lines(h) {
+                draw_grid_lines(h, HDC(w.0 as *mut _));
+            }
+            r
+        }
         wm::WM_NCDESTROY => {
             FRAMED.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| *x != h.0 as isize);
+            set_own_lines(h, false);
             unsafe { DefSubclassProc(h, msg, w, l) }
         }
         _ => unsafe { DefSubclassProc(h, msg, w, l) },
+    }
+}
+
+const LVM_SETEXTENDEDLISTVIEWSTYLE: u32 = 0x1036;
+const LVM_GETEXTENDEDLISTVIEWSTYLE: u32 = 0x1037;
+const LVS_EX_GRIDLINES: usize = 0x1;
+
+/// The lists whose grid lines Phai draws.
+static OWN_LINES: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+fn has_own_lines(h: HWND) -> bool {
+    OWN_LINES.lock().unwrap_or_else(|e| e.into_inner()).contains(&(h.0 as isize))
+}
+
+fn set_own_lines(h: HWND, on: bool) {
+    let mut v = OWN_LINES.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|x| *x != h.0 as isize);
+    if on {
+        v.push(h.0 as isize);
+    }
+}
+
+/// Whether a list draws lines between its cells (GridLines) - Phai's own, see [`grid_line_color`].
+pub fn has_grid_lines(h: HWND) -> bool {
+    has_own_lines(h)
+}
+
+/// The colour of a list's grid lines: the theme's `--grid-line` when it has one, else half way
+/// from the list's background to its border colour - a faint line on light and on dark.
+pub fn grid_line_color(h: HWND) -> Color {
+    if let Some(c) = theme::current().var_color("--grid-line") {
+        return c;
+    }
+    let back = unsafe { wm::SendMessageW(h, 0x1000 /* LVM_GETBKCOLOR */, None, None) }.0 as u32;
+    let back = if back == 0xFFFF_FFFF { window_background_for(h) } else { Color::rgb((back & 0xFF) as u8, ((back >> 8) & 0xFF) as u8, ((back >> 16) & 0xFF) as u8) };
+    back.mix(list_border(h).1, 0.5)
+}
+
+/// Lines between a details list's rows and columns over what Windows drew: under each row (and
+/// on down the empty part, a row's height apart) and at each column's right edge, below the
+/// header - where LVS_EX_GRIDLINES puts them.
+fn draw_grid_lines(h: HWND, dc: HDC) {
+    const LVS_TYPEMASK: i32 = 0x3;
+    const LVS_REPORT: i32 = 0x1;
+    unsafe {
+        if wm::GetWindowLongW(h, wm::GWL_STYLE) & LVS_TYPEMASK != LVS_REPORT {
+            return;
+        }
+        let mut client = RECT::default();
+        let _ = wm::GetClientRect(h, &mut client);
+        let header = HWND(wm::SendMessageW(h, 0x101F /* LVM_GETHEADER */, None, None).0 as *mut _);
+        let mut top = 0;
+        if !header.is_invalid() && wm::IsWindowVisible(header).as_bool() {
+            let mut hr = RECT::default();
+            let _ = wm::GetWindowRect(header, &mut hr);
+            let mut pts = [windows::Win32::Foundation::POINT { x: hr.left, y: hr.top }, windows::Win32::Foundation::POINT { x: hr.right, y: hr.bottom }];
+            Gdi::MapWindowPoints(None, Some(h), &mut pts);
+            top = pts[1].y.max(0);
+        }
+        let colour = grid_line_color(h);
+        let line = |r: RECT| fill(dc, &r, colour);
+        // Rows: from the first one shown, a row's height apart, to the bottom.
+        let count = wm::SendMessageW(h, 0x1004 /* LVM_GETITEMCOUNT */, None, None).0 as i32;
+        let first = wm::SendMessageW(h, 0x1027 /* LVM_GETTOPINDEX */, None, None).0 as i32;
+        let mut ir = RECT { left: 0 /* LVIR_BOUNDS */, ..Default::default() };
+        let (mut y, row) = if count > 0 && wm::SendMessageW(h, 0x100E /* LVM_GETITEMRECT */, Some(WPARAM(first.max(0) as usize)), Some(LPARAM(&mut ir as *mut RECT as isize))).0 != 0 {
+            (ir.bottom - 1, (ir.bottom - ir.top).max(1))
+        } else {
+            // No rows: as high as one would be, the list's font and a little.
+            let mut tm = Gdi::TEXTMETRICW::default();
+            let font = Gdi::HFONT(wm::SendMessageW(h, wm::WM_GETFONT, None, None).0 as *mut _);
+            let old = Gdi::SelectObject(dc, font.into());
+            let _ = Gdi::GetTextMetricsW(dc, &mut tm);
+            Gdi::SelectObject(dc, old);
+            (top + tm.tmHeight + 3, tm.tmHeight + 4)
+        };
+        while y < top {
+            y += row;
+        }
+        while y < client.bottom {
+            line(RECT { left: client.left, top: y, right: client.right, bottom: y + 1 });
+            y += row;
+        }
+        // Columns: each one's right edge, where the header (scrolled with the list) has it.
+        if !header.is_invalid() {
+            let n = wm::SendMessageW(header, 0x1200 /* HDM_GETITEMCOUNT */, None, None).0 as i32;
+            for i in 0..n.max(0) {
+                let mut cr = RECT::default();
+                if wm::SendMessageW(header, 0x1207 /* HDM_GETITEMRECT */, Some(WPARAM(i as usize)), Some(LPARAM(&mut cr as *mut RECT as isize))).0 == 0 {
+                    continue;
+                }
+                let mut pts = [windows::Win32::Foundation::POINT { x: cr.right, y: 0 }];
+                Gdi::MapWindowPoints(Some(header), Some(h), &mut pts);
+                let x = pts[0].x - 1;
+                if x >= client.left && x < client.right {
+                    line(RECT { left: x, top, right: x + 1, bottom: client.bottom });
+                }
+            }
+        }
     }
 }
 

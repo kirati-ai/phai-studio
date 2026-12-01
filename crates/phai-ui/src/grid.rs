@@ -650,7 +650,7 @@ fn paint_footer(h: HWND) {
         let (ox, oy) = (o[0].x - wr.left, o[0].y - wr.top);
         let dc = Gdi::GetWindowDC(Some(h));
         let top = oy + cr.bottom;
-        let back = with_opts(h, |o| o.header_back.get()).unwrap_or_else(|| crate::theme::Color::rgb(243, 243, 243));
+        let back = with_opts(h, |o| o.header_back.get()).unwrap_or_else(|| default_header_back(h));
         let fore = with_opts(h, |o| o.header_fore.get()).unwrap_or_else(|| win::list_colors(h).1);
         win::fill(dc, &RECT { left: ox, top, right: ox + cr.right, bottom: top + fh }, back);
         win::fill(dc, &RECT { left: ox, top, right: ox + cr.right, bottom: top + 1 }, win::list_border_color(h));
@@ -688,6 +688,23 @@ fn paint_footer(h: HWND) {
     }
 }
 
+/// A colour a person reads as dark: light text goes on it.
+fn is_dark(c: crate::theme::Color) -> bool {
+    (c.r as u32 * 299 + c.g as u32 * 587 + c.b as u32 * 114) / 1000 < 128
+}
+
+/// The headings' and the totals' background when the grid is given none: Windows' light grey
+/// on a light list; on a dark one the list's own colour a little lighter, so they are not a
+/// bright band.
+fn default_header_back(h: HWND) -> crate::theme::Color {
+    let (back, fore) = win::list_colors(h);
+    if is_dark(back) {
+        back.mix(fore, 0.1)
+    } else {
+        crate::theme::Color::rgb(243, 243, 243)
+    }
+}
+
 /// The strip above the headings the find box sits on, in the headings' colour.
 fn paint_find_strip(h: HWND) {
     let fs = find_strip(h);
@@ -703,7 +720,7 @@ fn paint_find_strip(h: HWND) {
         windows::Win32::Graphics::Gdi::MapWindowPoints(Some(h), None, &mut o);
         let (ox, oy) = (o[0].x - wr.left, o[0].y - wr.top);
         let dc = windows::Win32::Graphics::Gdi::GetWindowDC(Some(h));
-        let back = crate::theme::Color::rgb(243, 243, 243);
+        let back = with_opts(h, |o| o.header_back.get()).unwrap_or_else(|| default_header_back(h));
         win::fill(dc, &RECT { left: ox, top: oy - fs, right: ox + cr.right, bottom: oy }, back);
         win::fill(dc, &RECT { left: ox, top: oy - 1, right: ox + cr.right, bottom: oy }, win::list_border_color(h));
         windows::Win32::Graphics::Gdi::ReleaseDC(Some(h), dc);
@@ -726,7 +743,8 @@ fn header_custom_draw(h: HWND, l: LPARAM) -> Option<LRESULT> {
             }
         }
     };
-    if back.is_none() && fore.is_none() {
+    // On a dark list the headings are drawn here: Windows' own stay light.
+    if back.is_none() && fore.is_none() && !is_dark(win::list_colors(h).0) {
         if filtered.is_empty() {
             return None;
         }
@@ -742,11 +760,28 @@ fn header_custom_draw(h: HWND, l: LPARAM) -> Option<LRESULT> {
         }
         return Some(LRESULT(cc::CDRF_DODEFAULT as isize));
     }
-    let back = back.unwrap_or_else(|| win::list_colors(h).0);
+    let back = back.unwrap_or_else(|| if is_dark(win::list_colors(h).0) { default_header_back(h) } else { win::list_colors(h).0 });
     let fore = fore.unwrap_or_else(|| win::list_colors(h).1);
     if cd.dwDrawStage == cc::CDDS_PREPAINT {
         win::fill(cd.hdc, &cd.rc, back);
-        return Some(LRESULT(cc::CDRF_NOTIFYITEMDRAW as isize));
+        return Some(LRESULT((cc::CDRF_NOTIFYITEMDRAW | cc::CDRF_NOTIFYPOSTPAINT) as isize));
+    }
+    // Past the last heading Windows draws a raised box of its own: covered in the headings' colour.
+    if cd.dwDrawStage == cc::CDDS_POSTPAINT {
+        let header = cd.hdr.hwndFrom;
+        let n = unsafe { wm::SendMessageW(header, cc::HDM_GETITEMCOUNT, None, None) }.0 as usize;
+        let mut right = 0;
+        for i in 0..n {
+            let mut ir = RECT::default();
+            unsafe {
+                wm::SendMessageW(header, cc::HDM_GETITEMRECT, Some(WPARAM(i)), Some(LPARAM(&mut ir as *mut _ as isize)));
+            }
+            right = right.max(ir.right);
+        }
+        if right < cd.rc.right {
+            win::fill(cd.hdc, &RECT { left: right, ..cd.rc }, back);
+        }
+        return Some(LRESULT(cc::CDRF_DODEFAULT as isize));
     }
     if cd.dwDrawStage != cc::CDDS_ITEMPREPAINT {
         return Some(LRESULT(cc::CDRF_DODEFAULT as isize));
