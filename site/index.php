@@ -246,6 +246,11 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.17', '1 ธ.ค. 2569', [
+            'ไฟล์ project (.phj) และ workspace (.phw): ดับเบิลคลิกแล้วเปิดใน Phai Studio ได้เลย .phj บอกชื่อ คำอธิบาย และไฟล์ที่ให้เปิดก่อน .phw รวมหลาย project ไว้ด้วยกันแบบ solution หน้าต่าง Project แสดงทุก project โดย project ที่ทำอยู่กางออก มีเมนู File > Open > Workspace... และ New Project เขียน .phj ให้ทุกครั้ง',
+            'ความสามารถใหม่บนฟอร์ม ได้มาจากการสร้าง Phai Database Studio: ตาราง (Grid) แบ่งหน้าได้ด้วย PageSize, กล่องข้อความกลายเป็นตัวแก้โค้ดเมื่อกำหนด language (sql, rust, css, toml) มีสี เลขบรรทัด และเติมคำ, แท็บซ่อนแถบได้แล้วให้โปรแกรมเลือกหน้าเอง, ต้นไม้มี icon, ตัวหนังสือใต้ปุ่มบนแถบเครื่องมือ และหน้าเว็บในฟอร์มส่งข้อความถึงโปรแกรมได้',
+            'ธีมและอื่น ๆ: สีในฟอร์มใช้ var(--ชื่อ) ของธีมได้ โปรแกรมเลือกธีมของตัวเองได้ สลับแท็บไม่กระพริบ icon ของฟอร์มคมบนจอที่ขยายสเกล และคำสั่ง phai-studio --gen สร้างโค้ดของฟอร์มโดยไม่ต้องเปิดหน้าต่าง',
+        ]],
         ['0.2.16', '25 พ.ย. 2569', [
             'กราฟ (Chart) ใน Toolbox: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลม โดนัท และแท่งเทียน วาดจากตารางที่พิมพ์ใน แก้ข้อมูล... เส้นเรียบ สีตามธีมทั้งสว่างและมืด ชี้เมาส์แล้วเห็นค่า และข้อมูลสดด้วย add_point เช่น ราคาที่ขยับทุกวินาที พร้อมคู่มือหน้า กราฟ (Chart)',
             'โปรแกรมที่แจกไม่มีชื่อโฟลเดอร์ในเครื่องคุณ: build แบบ Release และ Publish เปลี่ยนที่อยู่ของโปรเจกต์ ไลบรารี และโฟลเดอร์ผู้ใช้ (C:\Users\ชื่อคุณ) ในไฟล์ .exe เป็นชื่อสั้น และ Publish ตรวจไฟล์ที่ได้ให้อีกรอบ ถ้ายังเหลือจะเตือน',
@@ -506,6 +511,11 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.17', '1 Dec 2026', [
+            'Project files (.phj) and workspaces (.phw): a double-click opens them in Phai Studio. A .phj says the project\'s name, what it is and what opens first; a .phw puts several projects together, as a solution does - Project shows them all, the one you work in opened out. File > Open > Workspace..., and New Project writes a .phj every time',
+            'New on forms, from building Phai Database Studio: a Grid in pages (PageSize); a text box that becomes a code editor when given a language (sql, rust, css, toml), with colours, line numbers and completion; tabs without their strip, the program choosing the page; a tree with icons; words under a toolbar\'s icons; and a web page on a form that sends messages to the program',
+            'Themes and more: a form\'s colours can be the theme\'s var(--name), a program can choose its own theme, tabs switch without flicker, a form\'s icon is sharp on a scaled screen, and phai-studio --gen writes a form\'s code without opening a window',
+        ]],
         ['0.2.16', '25 Nov 2026', [
             'A Chart in the Toolbox: columns, bars, lines, areas, a pie, a doughnut or candlesticks of a table typed in Edit Data... - smooth lines, the theme\'s colours light or dark, the values when the mouse is over it, and live data with add_point, such as a price that moves every second. With a new guide page, Chart',
             'Programs you hand out no longer name your folders: a Release build and Publish give the project, the libraries and your user folder (C:\Users\you) short names inside the .exe, and Publish reads the finished program again and warns if any is left',
