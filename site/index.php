@@ -246,6 +246,9 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.18', '1 ธ.ค. 2569', [
+            'workspace (.phw): ทุก project ในหน้าต่าง Project มีลูกศรให้กางดูโฟลเดอร์และไฟล์ข้างใน กางเมื่อไรจึงอ่านไฟล์ของ project นั้น workspace ใหญ่จึงยังเปิดเร็ว และเปิด .phj เดี่ยว ๆ หัวต้นไม้ใช้ชื่อจากไฟล์ project',
+        ]],
         ['0.2.17', '1 ธ.ค. 2569', [
             'ไฟล์ project (.phj) และ workspace (.phw): ดับเบิลคลิกแล้วเปิดใน Phai Studio ได้เลย .phj บอกชื่อ คำอธิบาย และไฟล์ที่ให้เปิดก่อน .phw รวมหลาย project ไว้ด้วยกันแบบ solution หน้าต่าง Project แสดงทุก project โดย project ที่ทำอยู่กางออก มีเมนู File > Open > Workspace... และ New Project เขียน .phj ให้ทุกครั้ง',
             'ความสามารถใหม่บนฟอร์ม ได้มาจากการสร้าง Phai Database Studio: ตาราง (Grid) แบ่งหน้าได้ด้วย PageSize, กล่องข้อความกลายเป็นตัวแก้โค้ดเมื่อกำหนด language (sql, rust, css, toml) มีสี เลขบรรทัด และเติมคำ, แท็บซ่อนแถบได้แล้วให้โปรแกรมเลือกหน้าเอง, ต้นไม้มี icon, ตัวหนังสือใต้ปุ่มบนแถบเครื่องมือ และหน้าเว็บในฟอร์มส่งข้อความถึงโปรแกรมได้',
@@ -511,6 +514,9 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.18', '1 Dec 2026', [
+            'Workspaces (.phw): every project in Project has its arrow to open it out to its folders and files, read when opened, so a large workspace still opens at once; a .phj opened alone heads its tree with the project file\'s name',
+        ]],
         ['0.2.17', '1 Dec 2026', [
             'Project files (.phj) and workspaces (.phw): a double-click opens them in Phai Studio. A .phj says the project\'s name, what it is and what opens first; a .phw puts several projects together, as a solution does - Project shows them all, the one you work in opened out. File > Open > Workspace..., and New Project writes a .phj every time',
             'New on forms, from building Phai Database Studio: a Grid in pages (PageSize); a text box that becomes a code editor when given a language (sql, rust, css, toml), with colours, line numbers and completion; tabs without their strip, the program choosing the page; a tree with icons; words under a toolbar\'s icons; and a web page on a form that sends messages to the program',
