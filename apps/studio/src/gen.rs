@@ -100,6 +100,19 @@ pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
                 Ok(()) => out.written.push(user_path),
                 Err(e) => out.failed.push((user_path, e.to_string())),
             }
+            // A form new to the crate: its words join the project's Thai table, as adding a
+            // form in Studio does.
+            if let Some(src) = form.parent() {
+                let text_rs = src.join("text.rs");
+                let before = std::fs::read_to_string(&text_rs).ok();
+                let pairs = thai_for(&f);
+                let pairs: Vec<(&str, &str)> = pairs.iter().map(|(e, t)| (e.as_str(), t.as_str())).collect();
+                match crate::project::add_thai(src, &pairs) {
+                    Ok(()) if std::fs::read_to_string(&text_rs).ok() != before => out.written.push(text_rs),
+                    Ok(()) => {}
+                    Err(e) => out.failed.push((text_rs, e.to_string())),
+                }
+            }
         }
         // A form new to the crate is declared in its main.rs, as adding a form in Studio does.
         // main.rs's own form (the one it shows first) is declared there already.
@@ -115,6 +128,21 @@ pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
         }
     }
     out
+}
+
+/// The form's words with their Thai, for the project's Thai table: Thai Phai Studio already
+/// knows for the same words (its own menus and buttons say Save, Cancel, File...), "ฟอร์ม <name>"
+/// for a title that is only the form's name (as Add Form gives it), and the English itself for
+/// the rest - there to be changed, and the project's test says "not translated" until it is.
+pub fn thai_for(f: &FormFile) -> Vec<(String, String)> {
+    f.texts()
+        .into_iter()
+        .map(|en| {
+            let th = crate::text::THAI.iter().find(|(e, _)| *e == en).map(|(_, t)| t.to_string());
+            let th = th.unwrap_or_else(|| if en == f.form.name { format!("ฟอร์ม {en}") } else { en.clone() });
+            (en, th)
+        })
+        .collect()
 }
 
 /// `--gen`'s command line (what follows `--gen`): runs, says what it did, and ends the process -
@@ -158,6 +186,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("src")).unwrap();
         d
+    }
+
+    #[test]
+    fn a_new_forms_words_join_the_thai_table() {
+        let d = scratch("thai");
+        std::fs::write(d.join("Cargo.toml"), "[package]
+name = \"x\"
+").unwrap();
+        std::fs::write(d.join("src").join("main.rs"), "fn main() {}
+").unwrap();
+        let table = "pub static THAI: &[(&str, &str)] = &[
+    (\"Hello\", \"สวัสดี\"),
+];
+";
+        std::fs::write(d.join("src").join("text.rs"), table).unwrap();
+        let mut f = crate::project::first_form();
+        f.form.name = "Orders".into();
+        f.form.title = "Orders".into();
+        f.control.clear();
+        let mut save = phai_form::Control::new(phai_form::Kind::Button, "save", [8, 8, 80, 24]);
+        save.text = Some("Save".into());
+        let mut hello = phai_form::Control::new(phai_form::Kind::Label, "hello", [8, 40, 80, 24]);
+        hello.text = Some("Hello".into());
+        let mut odd = phai_form::Control::new(phai_form::Kind::Label, "odd", [8, 72, 80, 24]);
+        odd.text = Some("Zebra crossings".into());
+        f.control = vec![save, hello, odd];
+        let form = d.join("src").join("orders.phf");
+        std::fs::write(&form, f.to_toml()).unwrap();
+        let o = run(std::slice::from_ref(&form), false);
+        assert!(o.failed.is_empty(), "{:?}", o.failed);
+        let text = std::fs::read_to_string(d.join("src").join("text.rs")).unwrap();
+        assert!(text.contains("(\"Orders\", \"ฟอร์ม Orders\")"), "{text}");
+        assert!(text.contains("(\"Save\", \"บันทึก\")"), "{text}");
+        assert!(text.contains("(\"Zebra crossings\", \"Zebra crossings\")"), "{text}");
+        assert_eq!(text.matches("\"Hello\"").count(), 1, "{text}");
+        // A form that is not new leaves the table alone.
+        std::fs::write(d.join("src").join("text.rs"), table).unwrap();
+        run(std::slice::from_ref(&form), false);
+        assert_eq!(std::fs::read_to_string(d.join("src").join("text.rs")).unwrap(), table);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

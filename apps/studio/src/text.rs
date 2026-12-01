@@ -1744,6 +1744,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Like: .toml - taplo lsp stdio;  .sql - sqls;  .py - pyright-langserver --stdio", "ตัวอย่าง: .toml - taplo lsp stdio;  .sql - sqls;  .py - pyright-langserver --stdio"),
     ("The program must be installed - on PATH, or give its whole path.", "ต้องติดตั้งโปรแกรมนั้นไว้ก่อน - อยู่ใน PATH หรือใส่พาธเต็ม"),
     ("Rust files are rust-analyzer's (Text Editor > General).", "ไฟล์ Rust ใช้ rust-analyzer เสมอ (ตัวแก้โค้ด > ทั่วไป)"),
+    ("Off: the tabs are not shown when it runs - the program chooses the page (a tree beside it, as an Options window's: ui.<id>.select_tab(i) and show_page). The designer still shows them.", "ปิด: ตอนรันไม่แสดงแถบแท็บ - โปรแกรมเลือกหน้าเอง (เช่นมี tree อยู่ข้าง ๆ แบบหน้าต่าง Options: ui.<id>.select_tab(i) และ show_page) หน้าออกแบบยังแสดงแท็บให้เห็น"),
 ];
 
 #[cfg(test)]

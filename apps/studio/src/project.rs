@@ -147,9 +147,9 @@ pub fn add_thai(src: &Path, pairs: &[(&str, &str)]) -> std::io::Result<()> {
     let Some(end) = text[start..].find("];").map(|i| start + i) else { return Ok(()) };
     let mut add = String::new();
     for (en, th) in pairs {
-        let key = format!("({en:?},");
+        let key = format!("({},", rust_str(en));
         if !text.contains(&key) && !add.contains(&key) {
-            add.push_str(&format!("    ({en:?}, {th:?}),"));
+            add.push_str(&format!("    ({}, {}),", rust_str(en), rust_str(th)));
             add.push(char::from(10));
         }
     }
@@ -157,6 +157,25 @@ pub fn add_thai(src: &Path, pairs: &[(&str, &str)]) -> std::io::Result<()> {
         return Ok(());
     }
     std::fs::write(&path, format!("{}{add}{}", &text[..end], &text[end..]))
+}
+
+/// `s` as a Rust string literal a person can read: Thai as it is (`{:?}` writes its vowel and tone
+/// marks as `\u{e31}`), only quotes, backslashes and control characters escaped.
+pub fn rust_str(s: &str) -> String {
+    let mut out = String::from('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// A folder name as a Cargo package name: lowercase letters, digits, `-` and `_`.
@@ -416,6 +435,16 @@ pub fn load() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_literal_keeps_thai_readable() {
+        let q = char::from(34);
+        let b = char::from(92);
+        let input = format!("บันทึก {q}ไฟล์{q}\n{b}");
+        let want = format!("{q}บันทึก {b}{q}ไฟล์{b}{q}{b}n{b}{b}{q}");
+        assert_eq!(super::rust_str(&input), want);
+        assert_eq!(super::rust_str("a\u{1}"), format!("{q}a{b}u{{1}}{q}"));
+    }
+
     #[test]
     fn every_sentence_has_thai() {
         phai_ui::text::add(super::THAI);
