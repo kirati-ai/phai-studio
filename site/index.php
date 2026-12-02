@@ -246,6 +246,9 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.20', '2 ธ.ค. 2569', [
+            'ย้ายแถบเครื่องมือได้ง่าย: ที่จับกว้างขึ้นทุกขนาดจอ (เดิมบนจอ 200% แคบจนจับแทบไม่โดน) ชี้แล้วเป็นลูกศรสี่ทาง ลากขึ้นไปวางข้างแถบอื่น สลับลำดับในแถว หรือลากลงเป็นแถวใหม่ก็ได้',
+        ]],
         ['0.2.19', '2 ธ.ค. 2569', [
             'ตาราง (Grid) เร็วขึ้นมาก: เก็บแถวเองแล้วให้ Windows วาดเฉพาะแถวที่เห็น 100,000 แถวใส่ข้อมูลในราว 0.25 วินาที (เดิมเกิน 30 วินาที) เรียงหรือค้นไม่ถึง 1 วินาที ผลรวมด้านล่างไม่หน่วงแล้ว การจัดกลุ่มเป็นแถวหัวกลุ่มที่คลิกพับและกางได้',
             'ตัวแก้โค้ดลื่นกับไฟล์ยาว: แก้ตรงไหนก็คิดใหม่เฉพาะตรงนั้น ไฟล์ 100,000 บรรทัดพิมพ์ได้ 13-20 มิลลิวินาทีต่อตัวอักษร (เดิม 231)',
@@ -520,6 +523,9 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.20', '2 Dec 2026', [
+            'Toolbars easy to move: a wider grip at any screen scale (at 200% it was too narrow to catch), the four-way cursor over it; drag a bar up beside another, along its row, or down onto a row of its own',
+        ]],
         ['0.2.19', '2 Dec 2026', [
             'A much faster Grid: it keeps its rows itself and Windows draws only those in sight - 100,000 rows go in in about 0.25 s (over 30 s before), sort or find in under a second, the totals below no longer slow it; grouping shows heading rows a click folds and opens',
             'The code editor stays smooth in a long file: an edit is worked out again only where it was made - 13-20 ms a key in a 100,000-line file (231 ms before)',
