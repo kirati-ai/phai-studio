@@ -1,11 +1,17 @@
 //! **phai-update** - Help > Check for Updates for a program made with Phai Studio.
 //!
-//! The program's newest release on GitHub (`kirati-ai/phai-database-studio`), its `-setup.exe`
-//! downloaded through Windows' own curl.exe and checked against the SHA-256 GitHub gives for it,
-//! then run. The program closes so the setup can write over it.
+//! The program's newest release - on its own website (`site`: its `latest.json`), or else on
+//! GitHub Releases (`repo`) - its `-setup.exe` downloaded through Windows' own curl.exe and
+//! checked against the SHA-256 given for it, then run. The program closes so the setup can write
+//! over it. A program whose repository is private publishes on its site: GitHub's releases of a
+//! private repository cannot be seen without a login.
+//!
+//! A site's `latest.json`:
+//! `{"version": "1.0.1", "file": "X-1.0.1-setup.exe", "url": "https://site/files/X-1.0.1-setup.exe", "sha256": "..."}`
+//! - the installer from the site itself, its SHA-256 required.
 //!
 //! ```text
-//! const APP: phai_update::App = phai_update::App { name: "Phai Database Studio", repo: "kirati-ai/phai-database-studio", version: env!("CARGO_PKG_VERSION") };
+//! const APP: phai_update::App = phai_update::App { name: "Phai Database Studio", repo: "kirati-ai/phai-database-studio", site: "https://phai-dbstudio.monrak.net/", version: env!("CARGO_PKG_VERSION") };
 //! fn check_for_updates(&mut self, ui: &MainWindowUi) {
 //!     if phai_update::check(ui.hwnd, &APP) {
 //!         ui.close();
@@ -26,13 +32,15 @@ use windows::Win32::Foundation::HWND;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// The program asking: its name as people see it, its GitHub repository, its version now.
+/// The program asking: its name as people see it, where its releases are, its version now.
 #[derive(Clone, Copy, Debug)]
 pub struct App {
     /// "Phai Database Studio".
     pub name: &'static str,
-    /// "kirati-ai/phai-database-studio".
+    /// "kirati-ai/phai-database-studio": its GitHub Releases, asked when `site` is empty.
     pub repo: &'static str,
+    /// "https://phai-dbstudio.monrak.net/": its website's `latest.json`, asked first. Empty: GitHub.
+    pub site: &'static str,
     /// `env!("CARGO_PKG_VERSION")`.
     pub version: &'static str,
 }
@@ -44,20 +52,20 @@ pub struct Release {
     pub version: String,
     pub file: String,
     pub url: String,
-    /// Lower-case hex; empty when GitHub gave none.
+    /// Lower-case hex; empty when GitHub gave none (a site must give it).
     pub sha256: String,
 }
 
 static THAI: &[(&str, &str)] = &[
     ("Check for Updates", "ตรวจหารุ่นใหม่"),
-    ("Asking GitHub for the newest {0}...", "กำลังถาม GitHub หา {0} รุ่นล่าสุด..."),
+    ("Asking for the newest {0}...", "กำลังถามหา {0} รุ่นล่าสุด..."),
     ("You have the newest {0} ({1}).", "{0} ที่ใช้อยู่เป็นรุ่นล่าสุดแล้ว ({1})"),
-    ("{0} has no release on GitHub yet - you have {1}.", "{0} ยังไม่มีรุ่นออกบน GitHub - ที่ใช้อยู่คือ {1}"),
+    ("{0} has no release yet - you have {1}.", "{0} ยังไม่มีรุ่นออก - ที่ใช้อยู่คือ {1}"),
     ("{0} {1} is out - you have {2}.\n\nDownload and install it now? {0} closes for the setup.", "{0} รุ่น {1} ออกแล้ว - ที่ใช้อยู่คือ {2}\n\nดาวน์โหลดและติดตั้งเลยไหม? {0} จะปิดเพื่อให้ตัวติดตั้งทำงาน"),
     ("Downloading {0} {1}...", "กำลังดาวน์โหลด {0} {1}..."),
-    ("The download is not the file GitHub describes - it was deleted. Try again later.", "ไฟล์ที่ดาวน์โหลดมาไม่ตรงกับที่ GitHub บอกไว้ - ลบทิ้งแล้ว ลองใหม่ภายหลัง"),
-    ("GitHub could not be reached - is the computer online?", "ติดต่อ GitHub ไม่ได้ - เครื่องต่ออินเทอร์เน็ตอยู่ไหม?"),
-    ("GitHub's answer has no setup program", "คำตอบของ GitHub ไม่มีตัวติดตั้ง"),
+    ("The download is not the file described - it was deleted. Try again later.", "ไฟล์ที่ดาวน์โหลดมาไม่ตรงกับที่บอกไว้ - ลบทิ้งแล้ว ลองใหม่ภายหลัง"),
+    ("The newest version could not be asked for - is the computer online?", "ถามหารุ่นล่าสุดไม่ได้ - เครื่องต่ออินเทอร์เน็ตอยู่ไหม?"),
+    ("The answer has no setup program", "คำตอบไม่มีตัวติดตั้ง"),
 ];
 
 fn words() {
@@ -71,9 +79,43 @@ pub fn newest(repo: &str) -> Result<Option<Release>, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let (status, body) = curl_status(&["-s", "--max-time", "20", "-H", "Accept: application/vnd.github+json", &url])?;
     match status {
-        200 => release_of(&String::from_utf8_lossy(&body), repo).map(Some).ok_or_else(|| t("GitHub's answer has no setup program").to_string()),
+        200 => release_of(&String::from_utf8_lossy(&body), repo).map(Some).ok_or_else(|| t("The answer has no setup program").to_string()),
         404 => Ok(None),
-        _ => Err(t("GitHub could not be reached - is the computer online?").to_string()),
+        _ => Err(t("The newest version could not be asked for - is the computer online?").to_string()),
+    }
+}
+
+/// The newest release on website `site` (its `latest.json`): `None` when it has none.
+pub fn newest_on_site(site: &str) -> Result<Option<Release>, String> {
+    words();
+    let url = format!("{}/latest.json", site.trim_end_matches('/'));
+    let (status, body) = curl_status(&["-s", "-L", "--max-time", "20", &url])?;
+    match status {
+        200 => site_release_of(&String::from_utf8_lossy(&body), site).map(Some).ok_or_else(|| t("The answer has no setup program").to_string()),
+        404 => Ok(None),
+        _ => Err(t("The newest version could not be asked for - is the computer online?").to_string()),
+    }
+}
+
+/// A site's `latest.json` read: only an installer from that site over https, with its SHA-256.
+pub fn site_release_of(json: &str, site: &str) -> Option<Release> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let site = format!("{}/", site.trim_end_matches('/'));
+    let url = v["url"].as_str()?.to_string();
+    let file = v["file"].as_str()?.to_string();
+    let sha256 = v["sha256"].as_str()?.to_ascii_lowercase();
+    if !site.starts_with("https://") || !url.starts_with(&site) || !file.ends_with("-setup.exe") || sha256.len() != 64 {
+        return None;
+    }
+    Some(Release { version: v["version"].as_str()?.trim_start_matches('v').to_string(), file, url, sha256 })
+}
+
+/// The newest release of `app`: on its site when it has one, else on GitHub.
+pub fn latest(app: &App) -> Result<Option<Release>, String> {
+    if app.site.is_empty() {
+        newest(app.repo)
+    } else {
+        newest_on_site(app.site)
     }
 }
 
@@ -117,33 +159,33 @@ pub fn download(r: &Release) -> Result<PathBuf, String> {
     let (status, _) = curl_status(&["-s", "-L", "--max-time", "600", "-o", &path, &r.url])?;
     if status != 200 {
         let _ = std::fs::remove_file(&to);
-        return Err(t("GitHub could not be reached - is the computer online?").to_string());
+        return Err(t("The newest version could not be asked for - is the computer online?").to_string());
     }
     let data = std::fs::read(&to).map_err(|e| e.to_string())?;
     if !r.sha256.is_empty() && sha256_hex(&data) != r.sha256 {
         let _ = std::fs::remove_file(&to);
-        return Err(t("The download is not the file GitHub describes - it was deleted. Try again later.").to_string());
+        return Err(t("The download is not the file described - it was deleted. Try again later.").to_string());
     }
     Ok(to)
 }
 
 /// A newer release than `app`'s, looked for without asking anything: `None` when there is none,
-/// GitHub has none, or GitHub cannot be reached. For a thread of its own as the program starts.
+/// or its site (or GitHub) cannot be reached. For a thread of its own as the program starts.
 pub fn newer_quietly(app: &App) -> Option<Release> {
-    newest(app.repo).ok().flatten().filter(|r| is_newer(&r.version, app.version))
+    latest(app).ok().flatten().filter(|r| is_newer(&r.version, app.version))
 }
 
-/// Help > Check for Updates, whole: GitHub asked (a Cancel shown meanwhile), the person told
+/// Help > Check for Updates, whole: the site (or GitHub) asked (a Cancel shown meanwhile), the person told
 /// there is nothing newer or asked whether to install the newer one, its setup downloaded,
 /// checked and started. True when the setup is running: the program is to close now.
 pub fn check(owner: HWND, app: &App) -> bool {
     words();
-    let repo = app.repo.to_string();
-    let Some(answer) = phai_ui::dialogs::wait_for(Some(owner), t("Check for Updates"), &tf("Asking GitHub for the newest {0}...", &[&app.name]), move |_| newest(&repo)) else { return false };
+    let asked = *app;
+    let Some(answer) = phai_ui::dialogs::wait_for(Some(owner), t("Check for Updates"), &tf("Asking for the newest {0}...", &[&app.name]), move |_| latest(&asked)) else { return false };
     let r = match answer {
         Ok(Some(r)) => r,
         Ok(None) => {
-            message_box(owner, &tf("{0} has no release on GitHub yet - you have {1}.", &[&app.name, &app.version]), t("Check for Updates"), MessageBoxButtons::Ok, MessageBoxIcon::Information);
+            message_box(owner, &tf("{0} has no release yet - you have {1}.", &[&app.name, &app.version]), t("Check for Updates"), MessageBoxButtons::Ok, MessageBoxIcon::Information);
             return false;
         }
         Err(e) => {
@@ -199,7 +241,7 @@ fn curl_status(args: &[&str]) -> Result<(u16, Vec<u8>), String> {
     let status = String::from_utf8_lossy(&body[cut..]).trim().parse::<u16>().unwrap_or(0);
     body.truncate(cut);
     if status == 0 {
-        return Err(t("GitHub could not be reached - is the computer online?").to_string());
+        return Err(t("The newest version could not be asked for - is the computer online?").to_string());
     }
     Ok((status, body))
 }
@@ -232,6 +274,20 @@ mod tests {
     }
 
     #[test]
+    fn a_site_s_answer_is_read() {
+        let site = "https://phai-dbstudio.monrak.net/";
+        let sha = "64dbbc0018772e9bf3d9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6";
+        let json = format!(r#"{{"version":"1.0.1","file":"Phai-Database-Studio-1.0.1-setup.exe","url":"https://phai-dbstudio.monrak.net/files/Phai-Database-Studio-1.0.1-setup.exe","sha256":"{}"}}"#, sha.to_uppercase());
+        let r = site_release_of(&json, site).unwrap();
+        assert_eq!((r.version.as_str(), r.file.as_str(), r.sha256.as_str()), ("1.0.1", "Phai-Database-Studio-1.0.1-setup.exe", sha));
+        assert!(site_release_of(&json, "https://phai-dbstudio.monrak.net").is_some(), "with or without its last slash");
+        assert!(site_release_of(&json.replace("phai-dbstudio.monrak.net/files", "example.com/files"), site).is_none(), "only from the site itself");
+        assert!(site_release_of(&json.replace(&sha.to_uppercase(), ""), site).is_none(), "its SHA-256 required");
+        assert!(site_release_of(&json, "http://phai-dbstudio.monrak.net/").is_none(), "https only");
+        assert!(site_release_of(&json.replace("-setup.exe\",\"url", ".zip\",\"url"), site).is_none(), "a setup program only");
+    }
+
+    #[test]
     fn every_word_has_its_thai() {
         for (en, th) in THAI {
             assert_eq!(en.matches('{').count(), th.matches('{').count(), "{en}");
@@ -247,6 +303,8 @@ mod tests {
         let r = newest("kirati-ai/phai-studio").unwrap().unwrap();
         assert!(!r.sha256.is_empty());
         assert!(is_newer(&r.version, "0.0.1"));
-        assert_eq!(newest("kirati-ai/phai-database-studio"), Ok(None), "no release yet");
+        assert_eq!(newest("kirati-ai/phai-database-studio"), Ok(None), "a private repository: none seen");
+        let r = newest_on_site("https://phai-dbstudio.monrak.net/").unwrap().unwrap();
+        assert!(r.url.starts_with("https://phai-dbstudio.monrak.net/files/") && r.sha256.len() == 64, "{r:?}");
     }
 }
