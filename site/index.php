@@ -246,6 +246,9 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.21', '2 ธ.ค. 2569', [
+            'ปุ่มลัดเหมือน Visual Studio: F4 หน้าต่าง Properties, F7/Shift+F7 สลับโค้ดกับหน้าออกแบบ, Ctrl+F4 ปิดแท็บ, Ctrl+- ย้อนกลับ, Ctrl+Break ยกเลิกการ build, Ctrl+Shift+F5 เริ่ม debug ใหม่ และในตัวแก้โค้ด Ctrl+L ตัดบรรทัด, Ctrl+Enter แทรกบรรทัด, Ctrl+U ตัวพิมพ์เล็ก/ใหญ่, Ctrl+] วงเล็บคู่ ดูตัวอย่างฟอร์มย้ายไปที่ Ctrl+Shift+F4',
+        ]],
         ['0.2.20', '2 ธ.ค. 2569', [
             'ย้ายแถบเครื่องมือได้ง่าย: ที่จับกว้างขึ้นทุกขนาดจอ (เดิมบนจอ 200% แคบจนจับแทบไม่โดน) ชี้แล้วเป็นลูกศรสี่ทาง ลากขึ้นไปวางข้างแถบอื่น สลับลำดับในแถว หรือลากลงเป็นแถวใหม่ก็ได้',
         ]],
@@ -523,6 +526,9 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.21', '2 Dec 2026', [
+            'Shortcuts as Visual Studio\'s: F4 for Properties, F7/Shift+F7 between code and designer, Ctrl+F4 to close a tab, Ctrl+- to go back, Ctrl+Break to cancel a build, Ctrl+Shift+F5 to restart debugging; in the code editor Ctrl+L cuts the line, Ctrl+Enter opens one, Ctrl+U changes case, Ctrl+] goes to the matching bracket. Preview moved to Ctrl+Shift+F4',
+        ]],
         ['0.2.20', '2 Dec 2026', [
             'Toolbars easy to move: a wider grip at any screen scale (at 200% it was too narrow to catch), the four-way cursor over it; drag a bar up beside another, along its row, or down onto a row of its own',
         ]],
