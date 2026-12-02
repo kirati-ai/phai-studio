@@ -1,35 +1,113 @@
-# Phai Studio
+<p align="center"><img src="docs/images/logo.svg" width="72" alt=""></p>
 
-**Design Windows programs in Rust.** Drag controls onto a form and get real Win32 Rust code:
-small programs, no runtime, Thai and every other script shaped by Windows itself.
+<h1 align="center">Phai Studio</h1>
 
-ออกแบบโปรแกรม Windows ด้วย Rust แบบลากวาง แล้วได้โค้ด Win32 แท้ ตัวเล็ก ไม่ต้องมี .NET แสดงภาษาไทยถูก
+<p align="center">
+ออกแบบโปรแกรม Windows ด้วย Rust แบบลากวาง · ภาษาไทยมาก่อน · ใช้ฟรี ดูซอร์สโค้ดได้<br>
+Design Windows programs in Rust by drag and drop · Thai first · free to use, its source open to read
+</p>
+
+<p align="center">
+<b>รุ่นล่าสุด / Latest: v0.2.18</b> (1 ธ.ค. 2569 · 2026-12-01)<br>
+<a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
+<a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
+<a href="#whats-new">มีอะไรใหม่ / What's new</a>
+</p>
 
 ![Phai Studio](docs/images/studio.png)
 
-Rust has editors, but no designer that produces native Win32 windows. Phai Studio is one, and
-Phai Studio itself is built with what it makes - a single 1 MB exe.
+---
 
-## What it does
+## ภาษาไทย
 
-- **Design** - toolbox, drag to draw, move, resize, snap; multi-select, align and size (the
-  Format menu), cut / copy / paste; properties; undo; several forms in tabs; a project explorer.
-- **Menus and toolbars** - the form shows its title bar and menu bar on the canvas; menus and
-  toolbars are edited as short, exact text.
-- **Code** - saving writes `<form>_ui.rs` (always regenerated, never edited) and, once, `<form>.rs`
-  for your handlers. A handler added in the designer never breaks your code; double-click a
-  control to get its empty method.
-- **Build and run** - New project, Build (Ctrl+B), Run (F5), Stop, Debug / Release, an error list
-  and Cargo's output as it comes.
-- **A code editor of its own** - Rust, TOML and CSS in colour, line numbers, a caret that steps
-  over Thai vowel and tone marks as one letter, auto-indent, undo by word; double-click a file in
-  the explorer or an error in the list to land on its line.
-- **Templates** - a dialog with OK and Cancel, a main window with menu, toolbar and status bar, a
-  form of labelled fields - laid out with Windows' own spacing.
-- **Themes are CSS** - drop a `theme.css` into the project and every control follows; save the
-  file and the running program changes at once.
+Phai Studio (ไผ่ สตูดิโอ) คือเครื่องมือสร้างโปรแกรม Windows ด้วยภาษา Rust: ลาก control ลงฟอร์ม
+ตั้งค่าในช่อง Properties ดับเบิลคลิกเพื่อเขียนโค้ด แล้วกด F5 ก็ได้โปรแกรม Win32 แท้ ตัวเล็ก ไม่ต้องมี
+runtime อื่น แสดงภาษาไทยถูกต้อง Phai Studio เองก็สร้างด้วยของที่มันสร้าง
 
-![A theme from one CSS file](docs/images/css-theme.png)
+เป็นส่วนหนึ่งของ **Phai (ไผ่)** - ไผ่ดิจิทัลที่ให้เป็นวิทยาทาน: ทำงานได้โดยไม่ต้องต่อเน็ต ข้อมูลอยู่ในเครื่องของเรา
+ใช้ได้บนเครื่องเก่า และไม่พึ่งบริการของใครที่วันหนึ่งอาจหายไป
+
+### ทำอะไรได้
+
+- **ออกแบบฟอร์ม** - กล่องเครื่องมือกว่า 40 ชนิด ลากวาง ย่อขยาย จัดแนว เลือกหลายตัว ตัด/คัดลอก/วาง
+  Undo, เมนูและแถบเครื่องมือออกแบบบนฟอร์ม, แม่แบบฟอร์มสำเร็จรูป, นำเข้าฟอร์มที่ทำด้วย C# / VB.NET (`.Designer.cs`)
+- **โค้ด** - บันทึกฟอร์มแล้วได้ `<ฟอร์ม>_ui.rs` (Phai Studio เขียนให้ ห้ามแก้เอง) และ `<ฟอร์ม>.rs` ที่เป็นโค้ดของเรา
+  ตัวแก้โค้ดในตัว มีสี เติมคำ คำอธิบายเมื่อชี้ ไปยังนิยาม (ผ่าน rust-analyzer) เคอร์เซอร์ข้ามสระและวรรณยุกต์ไทยถูก
+- **Build, Run, Debug** - กด F5 เริ่มโปรแกรมในราว 1 วินาที, ตั้ง breakpoint ดูตัวแปร, รันเทสต์จากปุ่ม ▶ ข้างฟังก์ชัน,
+  Git ในตัว
+- **ข้อมูล** - ผูกตาราง (Grid) กับฐานข้อมูล MySQL / MariaDB / PostgreSQL หรือไฟล์ฐานข้อมูลที่เปิดด้วย phai-sql
+  (เครื่องยนต์ฐานข้อมูลของ Phai เอง) ตารางกรองแบบ Excel จัดกลุ่ม ผลรวม แบ่งหน้า ส่งออก Excel / PDF
+- **กราฟและรายงาน** - กราฟแท่ง เส้น พื้นที่ วงกลม โดนัท แท่งเทียน ข้อมูลสดได้, ออกแบบรายงานเพื่อพิมพ์
+- **ธีมคือ CSS** - ใส่ `theme.css` ในโปรเจกต์แล้วทุก control ตามหมด มีโหมดสว่าง/มืด และตัวแก้ธีม
+- **ไทยและอังกฤษในตัว** - ข้อความทุกคำมีคำแปล เทสต์ของโปรเจกต์บอกคำที่ยังไม่มีภาษาไทย
+- **เว็บและมือถือ** - โปรแกรมเดียวกัน build เป็นหน้าเว็บ (WebAssembly) ติดตั้งเป็นแอปบน Android / iOS ได้
+- **แจกโปรแกรม** - Publish ทำตัวติดตั้ง (setup.exe) ให้ พร้อมไอคอนและชนิดไฟล์ของโปรแกรม
+- **ผู้ช่วย AI** และ **คู่มือภาษาไทย** ที่เปิดได้โดยไม่ต้องต่อเน็ต (กด F1) พร้อมบทเรียน Rust สำหรับคนเริ่มจากศูนย์
+
+### เริ่มใช้
+
+1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
+2. ดาวน์โหลด `PhaiStudio-0.2.18-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+   แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
+3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
+
+ตัวติดตั้งยังไม่ได้เซ็นโค้ด Windows SmartScreen อาจถามก่อน: กด "ข้อมูลเพิ่มเติม" > "เรียกใช้"
+
+---
+
+## English
+
+Phai Studio makes Windows programs in Rust: drag controls onto a form, set them in Properties,
+double-click for their code, press F5 - and get a real Win32 program, small, needing no other
+runtime, Thai and every script drawn right. Phai Studio itself is made with what it makes.
+
+It is part of **Phai** (ไผ่, bamboo): digital bamboo, given freely - working offline, keeping data on
+your own machine, running on old hardware, depending on no one's service that could vanish.
+
+### What it does
+
+- **Form design** - a toolbox of over 40 controls; drag, size, align, multi-select, cut / copy /
+  paste, undo; menus and toolbars designed on the form; ready-made form templates; forms made in
+  C# / VB.NET (`.Designer.cs`) imported.
+- **Code** - saving a form writes `<form>_ui.rs` (Phai Studio's, never edited by hand) and
+  `<form>.rs`, which is yours. A code editor of its own: colours, completion, hover, Go To
+  Definition (rust-analyzer), a caret that steps over Thai vowels and tone marks as one letter.
+- **Build, run, debug** - F5 starts the program in about a second; breakpoints and variables;
+  tests run from the ▶ beside them; Git built in.
+- **Data** - a Grid bound to MySQL / MariaDB / PostgreSQL, or to database files opened by phai-sql
+  (Phai's own database engine); Excel-style filters, groups, totals, pages, export to Excel / PDF.
+- **Charts and reports** - columns, bars, lines, areas, pie, doughnut, candlesticks, live data; a
+  report designer for printing.
+- **Themes are CSS** - drop a `theme.css` into the project and every control follows; light and
+  dark; a theme editor.
+- **Thai and English built in** - every sentence has its translation; the project's test names any
+  without Thai.
+- **Web and phone** - the same program built for the browser (WebAssembly), installable as an app
+  on Android and iOS.
+- **Handing it out** - Publish makes a setup.exe with the program's icon and file types.
+- **An AI assistant**, and a **Thai guide** that works offline (F1), with Rust lessons for people
+  starting from nothing.
+
+### Getting started
+
+1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
+2. Download `PhaiStudio-0.2.18-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+   and run it. It installs for you alone and needs no administrator.
+3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
+
+The setup is not code-signed yet, so Windows SmartScreen may ask first: More info > Run anyway
+([why](docs/code-signing-policy.md)).
+
+---
+
+## ภาพตัวอย่าง / Pictures
+
+| | |
+|---|---|
+| ![Charts](docs/images/charts.png) | ![A Grid with totals](docs/images/grid.png) |
+| กราฟทุกแบบ ชี้เมาส์แล้วเห็นค่า · every chart, the values under the mouse | ตาราง กรอง เรียง ผลรวม · a Grid with filters, sorting and totals |
+| ![A theme from one CSS file](docs/images/css-theme.png) | ![A program in Thai](docs/images/program-thai.png) |
+| ธีมจากไฟล์ CSS ไฟล์เดียว · a theme from one CSS file | โปรแกรมที่สร้าง แสดงภาษาไทย · a program it made, in Thai |
 
 ```css
 @import "phai:light";                 /* the standard theme, or "phai:dark" */
@@ -38,87 +116,76 @@ button { border-radius: 10px; }
 #save  { font-weight: 600; }
 ```
 
-- **Thai and English built in** - text is keyed by its English; a test fails on any sentence
-  without Thai.
+---
 
-![A generated program, in Thai](docs/images/program-thai.png)
+<a id="whats-new"></a>
 
-## Getting started
+## มีอะไรใหม่ / What's new
 
-You need Rust with the MSVC toolchain (`rustup`, Visual Studio Build Tools).
+**ในรุ่นถัดไป (อยู่ใน main แล้ว ยังไม่ออกรุ่น) / Coming next (in main, not released yet)**
+- ตาราง (Grid) 100,000 แถวใส่ข้อมูลในราว 0.25 วินาที เรียงหรือค้นในไม่ถึง 1 วินาที / a Grid takes 100,000 rows in about 0.25 s, sorts or finds in under 1 s
+- ตัวแก้โค้ดพิมพ์ในไฟล์ 100,000 บรรทัดได้ลื่น (13-20 ms ต่อตัวอักษร) / the code editor types smoothly in a 100,000-line file (13-20 ms a key)
+- กราฟบนเว็บและมือถือ / charts on the web and phones
+- ไฟล์ฐานข้อมูลใน Server Explorer เปิดด้วย phai-sql รวมไฟล์เข้ารหัส / Server Explorer's database files opened by phai-sql, encrypted ones too
+- เส้นตารางในธีมมืดไม่สว่างจ้าแล้ว / grid lines no longer glare in the dark theme
+
+**v0.2.18** (2026-12-01) - workspace (.phw): ทุก project กางดูไฟล์ได้ / every project in a workspace opens out to its files.
+
+**v0.2.17** (2026-12-01) - ไฟล์ project (.phj) และ workspace (.phw), ตารางแบ่งหน้า, กล่องข้อความเป็นตัวแก้โค้ด,
+แท็บไม่มีแถบ, สีจากธีม `var(--name)` / project files and workspaces, a Grid in pages, a text box as a code editor,
+tabs without their strip, colours from the theme.
+
+**v0.2.16** (2026-11-25) - กราฟใน Toolbox, โปรแกรมที่แจกไม่มีชื่อโฟลเดอร์ในเครื่อง, ดูพื้นที่ของงาน build /
+a Chart in the Toolbox, programs that do not name your folders, the disk space of builds.
+
+ทุกรุ่น / every release: [Releases](https://github.com/kirati-ai/phai-studio/releases)
+
+---
+
+## สำหรับนักพัฒนา / For developers
+
+Build from the source (Rust with the MSVC toolchain):
 
 ```
 cargo run --release -p phai-studio
 ```
 
-File > New project... picks an empty folder and makes a project that builds as it is. Or open the
-sample: `cargo run -p phai-studio -- apps/sample/src/main_window.phf`.
+Make the setup: `cargo build --release -p phai-studio -p phai-setup`, then
+`cargo run --release -p phai-setup --example make_installer` - it is written to
+`dist/PhaiStudio-<version>-setup.exe` (quiet: `/S`, another folder: `/D=C:\path`).
 
-## Installing Phai Studio / ติดตั้ง Phai Studio
-
-1. Install Rust first - free, from <https://rustup.rs> (with the MSVC build tools it asks for).
-   Phai Studio builds your programs with it. / ติดตั้ง Rust ก่อน (ฟรี) จาก rustup.rs
-2. Run `PhaiStudio-<version>-setup.exe`. It installs for you alone, needs no administrator, and
-   puts Phai Studio in the Start menu (and on the desktop if you like). / รันไฟล์ setup ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
-3. Remove it from Settings > Apps, as any program. / ถอนได้จาก Settings > Apps
-
-The setup carries Phai Studio, the setup program its Publish uses, and the phai-ui library new
-projects build with - so a project made on any computer builds there.
-
-Making the setup from the source:
-
-```
-cargo build --release -p phai-studio -p phai-setup
-cargo run --release -p phai-setup --example make_installer
-```
-
-It is written to `dist/PhaiStudio-<version>-setup.exe`. Quiet install: `/S`, another folder:
-`/D=C:\path`.
-
-## Guide in Thai / คู่มือภาษาไทย
-
-`docs/help/` holds a Thai guide that opens from **Help > Phai Studio Guide** (F1) and works
-offline: how to use Phai Studio, and eleven lessons on Rust for people who have never programmed -
-variables, ownership, structs and enums, errors, collections, traits, modules and tests, reading
-compiler errors, and threads. The pages are built from `docs/help-src/` with
-`python docs/help-src/help_gen.py`.
-
-คู่มือภาษาไทยใน `docs/help/` เปิดจากเมนู **ช่วยเหลือ > คู่มือ Phai Studio** (F1) ใช้ได้โดยไม่ต้องต่อเน็ต
-มีวิธีใช้ Phai Studio และบทเรียน Rust 11 บทสำหรับคนที่เริ่มจากศูนย์
-
-## The repository
+phai-sql (the database engine) sits beside this repository, at `../phai-sql`.
 
 | | |
 |---|---|
-| `crates/phai-ui` | the Win32 controls, CSS themes, dock/anchor layout, Thai/English, window photos |
-| `crates/phai-form` | the `.phf` file, code generation, building a form live |
-| `crates/phai-editor` | the code editor: piece table, editing model, syntax colours, the Win32 control |
-| `crates/phai-design` | the Phai family's spacing, and ready-made windows (File > New from template) |
 | `apps/studio` | Phai Studio |
-| `apps/sample` | a program built from generated code - its test checks the generator |
-| `apps/gallery` | every control, every theme, at any scale |
-| `docs/phaiform.md` | the form file and the code it becomes |
+| `crates/phai-ui` | Win32 controls, CSS themes, layout, the Grid, Thai/English, window photos |
+| `crates/phai-form` | the `.phf` form file and the code it becomes ([docs/phaiform.md](docs/phaiform.md)) |
+| `crates/phai-editor` | the code editor |
+| `crates/phai-data` | databases: MySQL / MariaDB, PostgreSQL, SQLite files and more |
+| `crates/phai-chart` | charts, drawn the same on Windows and the web |
+| `crates/phai-web` | the same forms in a browser (WebAssembly) |
+| `crates/phai-pack`, `apps/setup` | the setup program Publish makes |
+| `crates/phai-debug`, `crates/phai-design` | the debugger; spacing and ready-made windows |
+| `apps/sample`, `apps/gallery` | a program from generated code; every control in every theme |
+| `docs/help` | the Thai guide (built from `docs/help-src`) |
 
-Every window is checked by its picture: `PHAI_SHOT=out.png` photographs any phai-ui program.
+Every window can be checked by its picture: `PHAI_SHOT=out.png` photographs any phai-ui program.
+To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Code signing policy
+---
 
-The installer is not code-signed yet, so Windows SmartScreen may ask before it runs (More info > Run anyway). What would be signed, who
-approves it, and what the program sends over the network:
-[docs/code-signing-policy.md](docs/code-signing-policy.md).
+## สัญญาอนุญาต / License
 
-## License
+สองส่วน สองสัญญา / Two parts, two licenses - see [LICENSE](LICENSE). © 2026 Monrak Net (Kirati Kittikhun).
 
-Two parts, two licenses - see [LICENSE](LICENSE). © 2026 Monrak Net (Kirati Kittikhun).
+- **ไลบรารีที่ติดไปกับโปรแกรมของเรา** (phai-ui, phai-data, phai-web, phai-chart, phai-pack, ตัวติดตั้ง): **MIT** -
+  ใช้ในโปรแกรมใดก็ได้ ฟรีหรือขาย / **The libraries your programs carry**: MIT - any program, free or sold.
+- **ตัว Phai Studio**: [PolyForm Perimeter 1.0.1](LICENSES/PolyForm-Perimeter-1.0.1.md) - ใช้ แก้ แจกได้ทุกงาน
+  รวมทำโปรแกรมขาย แต่ห้ามทำผลิตภัณฑ์ที่แข่งกับ Phai Studio โค้ดที่ Phai Studio เขียนในโปรเจกต์เป็นของเรา /
+  **Phai Studio itself**: free to use, change and share for any purpose, programs you sell included - but not
+  for a product that competes with it. What it writes into your projects is yours.
 
-- **The libraries your programs use** (phai-ui, phai-data, phai-web, phai-pack, the setup program): **MIT**.
-  Use them in any program, free or sold.
-- **Phai Studio itself**: [PolyForm Perimeter 1.0.1](LICENSES/PolyForm-Perimeter-1.0.1.md). Free to use, change and
-  share for any purpose - making programs you sell included - but not to offer a product that competes with Phai Studio.
-  What Phai Studio writes into your projects is yours.
-
-Questions - selling your programs, forks, what counts as competing - are answered in
-[docs/license-faq.md](docs/license-faq.md). To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-Versions up to 0.2.7 were MIT alone. "Phai Studio" and the bamboo logo are Monrak Net's. Part of the Phai family
-(Phai ERP, PhaiDesk).
+คำถาม (ขายโปรแกรม, fork, อะไรนับว่าแข่ง) / Questions: [docs/license-faq.md](docs/license-faq.md).
+รุ่น 0.2.7 ลงไปเป็น MIT ทั้งหมด / Versions up to 0.2.7 were MIT alone.
+"Phai Studio" และโลโก้ไผ่เป็นของ Monrak Net / "Phai Studio" and the bamboo logo are Monrak Net's.
