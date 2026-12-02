@@ -750,6 +750,10 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         phai_data::Kind::MySql => "VARCHAR(100)",
                         phai_data::Kind::Postgres => "varchar(100)",
                         phai_data::Kind::Sqlite => "TEXT",
+                        phai_data::Kind::Firebird => "VARCHAR(100)",
+                        phai_data::Kind::SqlServer => "nvarchar(100)",
+                        // No tables of columns: a key's value, a document's field.
+                        phai_data::Kind::Redis | phai_data::Kind::MongoDb => "string",
                     };
                     s.def.columns.push(ColDef { name: format!("column{n}"), ty: ty.into(), nullable: true, ..Default::default() });
                     let last = s.def.columns.len() - 1;

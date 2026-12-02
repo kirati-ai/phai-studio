@@ -26,6 +26,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # phai-sql, Phai's database engine, sits beside this repository (apps/studio names it as
+      # ../phai-sql): Phai Studio opens database files with it. Its repository is private for
+      # now - the secret PHAI_SQL_TOKEN is a token that may read it.
+      - uses: actions/checkout@v4
+        with:
+          repository: kirati-ai/phai-sql
+          token: ${{ secrets.PHAI_SQL_TOKEN }}
+          path: phai-sql-checkout
+
+      - name: phai-sql beside this repository
+        run: Move-Item phai-sql-checkout ..\phai-sql
+
       - name: Rust
         run: |
           rustup toolchain install stable --profile minimal

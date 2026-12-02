@@ -191,15 +191,9 @@ mod tests {
     #[test]
     fn a_new_forms_words_join_the_thai_table() {
         let d = scratch("thai");
-        std::fs::write(d.join("Cargo.toml"), "[package]
-name = \"x\"
-").unwrap();
-        std::fs::write(d.join("src").join("main.rs"), "fn main() {}
-").unwrap();
-        let table = "pub static THAI: &[(&str, &str)] = &[
-    (\"Hello\", \"สวัสดี\"),
-];
-";
+        std::fs::write(d.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        std::fs::write(d.join("src").join("main.rs"), "fn main() {}\n").unwrap();
+        let table = "pub static THAI: &[(&str, &str)] = &[\n    (\"Hello\", \"สวัสดี\"),\n];\n";
         std::fs::write(d.join("src").join("text.rs"), table).unwrap();
         let mut f = crate::project::first_form();
         f.form.name = "Orders".into();

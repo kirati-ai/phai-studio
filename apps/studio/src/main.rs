@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bottom;
+mod sqlengine;
 mod helpdata;
 mod canvas;
 mod coledit;
@@ -11196,6 +11197,8 @@ fn main() {
         gen::main(&args[i + 1..]);
     }
     words::add(text::THAI);
+    // Database files (Server Explorer, a form's table) opened by phai-sql.
+    sqlengine::install();
     phai_form::live::set_translate(false);
     if let Some(pt) = setting("editor_font_pt").and_then(|v| v.parse().ok()) {
         phai_editor::view::set_font_size(pt);
@@ -13920,12 +13923,17 @@ impl MainWindowEvents for MainWindow {
         board.events.insert("paint".into(), "board_paint".into());
         board.events.insert("mouse_wheel".into(), "board_wheel".into());
         board.events.insert("key_down".into(), "board_key".into());
-        f.control.extend([label, name, vip, size, qty, add, list, orders_menu, places, board]);
+        // A chart: drawn by phai-chart on both, a point added from the program's code.
+        let mut sales = Control::new(Kind::Chart, "sales", [11, 392, 458, 140]);
+        sales.text = Some("Sales".into());
+        sales.items = vec!["Day, Sales".into(), "Mon, 3".into(), "Tue, 5".into(), "Wed, 4".into()];
+        sales.set_prop("chart_type", Some(phai_form::toml::Value::String("line".into())));
+        f.control.extend([label, name, vip, size, qty, add, list, orders_menu, places, board, sales]);
         // A menu bar - a menu within a menu, a tick a click turns over, a greyed item, shortcut
         // keys - and a toolbar whose button stays down with the menu's tick.
         f.menu = phai_form::bars::menus_from_text("&File\n  new_order | &New order | Ctrl+N | NEW\n  -\n  Export\n    export_csv | As CSV | disabled\n&View\n  members_only | &Members only | check_on_click\n").unwrap();
         f.toolbar = phai_form::bars::toolbar_from_text("new_order | New | NEW\nmembers_only | Members | SEARCH | toggle").unwrap();
-        f.form.size = [480, 430];
+        f.form.size = [480, 580];
         for c in f.control.iter_mut().filter(|c| c.kind != Kind::Statusbar) {
             if let Some(b) = c.bounds.as_mut() {
                 b[1] += 34;
@@ -13934,7 +13942,7 @@ impl MainWindowEvents for MainWindow {
         assert!(f.check().is_empty(), "{:?}", f.check());
         std::fs::write(&form_path, f.to_toml()).unwrap();
         std::fs::write(src.join("main_window_ui.rs"), codegen::generate(&f, &theme_options(&form_path, f.form.theme.as_deref()))).unwrap();
-        crate::project::add_thai(&src, &[("File", "ไฟล์"), ("New order", "รายการใหม่"), ("Export", "ส่งออก"), ("As CSV", "เป็น CSV"), ("View", "มุมมอง"), ("Members only", "เฉพาะสมาชิก"), ("New", "ใหม่"), ("Members", "สมาชิก"), ("&File", "&ไฟล์"), ("&New order", "&รายการใหม่"), ("&View", "&มุมมอง"), ("&Members only", "เฉพาะ&สมาชิก"), ("Members only: {0}", "เฉพาะสมาชิก: {0}"), ("Shop", "ร้านค้า"), ("Name", "ชื่อ"), ("Your name", "ชื่อของคุณ"), ("Member", "สมาชิก"), ("Small", "เล็ก"), ("Medium", "กลาง"), ("Large", "ใหญ่"), ("Add to list", "เพิ่มลงรายการ"), ("Size", "ขนาด"), ("Qty", "จำนวน"), ("{0} orders", "{0} รายการ"), ("Hello, {0}", "สวัสดี {0}"), ("Clear the list", "ล้างรายการ"), ("Shops", "ร้าน"), ("Bangkok", "กรุงเทพ"), ("Chiang Mai", "เชียงใหม่"), ("Place: {0}", "สถานที่: {0}")]).unwrap();
+        crate::project::add_thai(&src, &[("File", "ไฟล์"), ("New order", "รายการใหม่"), ("Export", "ส่งออก"), ("As CSV", "เป็น CSV"), ("View", "มุมมอง"), ("Members only", "เฉพาะสมาชิก"), ("New", "ใหม่"), ("Members", "สมาชิก"), ("&File", "&ไฟล์"), ("&New order", "&รายการใหม่"), ("&View", "&มุมมอง"), ("&Members only", "เฉพาะ&สมาชิก"), ("Members only: {0}", "เฉพาะสมาชิก: {0}"), ("Shop", "ร้านค้า"), ("Name", "ชื่อ"), ("Your name", "ชื่อของคุณ"), ("Member", "สมาชิก"), ("Small", "เล็ก"), ("Medium", "กลาง"), ("Large", "ใหญ่"), ("Add to list", "เพิ่มลงรายการ"), ("Size", "ขนาด"), ("Qty", "จำนวน"), ("{0} orders", "{0} รายการ"), ("Hello, {0}", "สวัสดี {0}"), ("Clear the list", "ล้างรายการ"), ("Shops", "ร้าน"), ("Bangkok", "กรุงเทพ"), ("Chiang Mai", "เชียงใหม่"), ("Place: {0}", "สถานที่: {0}"), ("Sales", "ยอดขาย")]).unwrap();
         // One file of the program's own, for both.
         // (`tf` by another name, so Studio's own sentence check passes this program's by.)
         std::fs::write(src.join("main_window.rs"), r##"use crate::main_window_ui::{MainWindowEvents, MainWindowUi};
@@ -13959,6 +13967,7 @@ impl MainWindowEvents for MainWindow {
         ui.orders.items_add(&[&who, &ui.size.selected_item().unwrap_or_default(), &ui.qty.value().to_string()]);
         self.orders += 1;
         ui.status.set_part_text(0, &words("{0} orders", &[&self.orders]));
+        ui.sales.add_point(&self.orders.to_string(), &[ui.qty.value() as f64]);
     }
 
     fn ok_clicked(&mut self, ui: &MainWindowUi) {

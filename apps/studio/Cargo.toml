@@ -23,6 +23,9 @@ phai-design = { path = "../../crates/phai-design" }
 phai-editor = { path = "../../crates/phai-editor" }
 phai-debug = { path = "../../crates/phai-debug" }
 phai-data = { path = "../../crates/phai-data" }
+# Phai's own database engine, beside this repository (D:\Project.Rust\phai-sql): Server Explorer's
+# database files are opened by it - SQLCipher-encrypted ones too - not by the SQLite library.
+phai-sql = { path = "../../../phai-sql" }
 phai-pack = { path = "../../crates/phai-pack" }
 windows = { workspace = true, features = [
     "Win32_Foundation",
