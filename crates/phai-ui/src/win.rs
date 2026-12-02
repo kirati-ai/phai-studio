@@ -2868,7 +2868,8 @@ pub fn toolbar_choose(h: HWND, command: i32) {
 // --- the toolbar tray: toolbars that can be dragged about, as Visual Studio's ----------------------
 
 /// Windows' rebar: a tray of toolbars, each with a grip to drag it along its row, onto another
-/// row, or up beside another toolbar. A toolbar too long for its room shows » for the rest.
+/// row, or up beside another toolbar ([`crate::tray`] does the drag). A toolbar too long for its
+/// room shows » for the rest.
 pub fn rebar(parent: HWND, id: i32) -> HWND {
     const RBS_VARHEIGHT: u32 = 0x0200;
     const RBS_BANDBORDERS: u32 = 0x0400;
@@ -2878,6 +2879,7 @@ pub fn rebar(parent: HWND, id: i32) -> HWND {
     let style = WINDOW_STYLE(RBS_VARHEIGHT | RBS_BANDBORDERS | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NORESIZE) | wm::WS_CLIPCHILDREN | wm::WS_CLIPSIBLINGS;
     let h = child(parent, "ReBarWindow32", "", style, WINDOW_EX_STYLE(0), id, HFONT::default());
     rebar_colours(h);
+    crate::tray::attach(h);
     h
 }
 
@@ -2893,11 +2895,12 @@ fn rebar_custom_draw(l: LPARAM) -> LRESULT {
         cc::CDDS_ITEMPOSTPAINT => {
             let h = cd.hdr.hwndFrom;
             let r = cd.rc;
-            let grip = RECT { left: r.left, top: r.top, right: r.left + px(h, 9), bottom: r.bottom };
+            let grip = RECT { left: r.left, top: r.top, right: r.left + px(h, crate::tray::GRIP), bottom: r.bottom };
             fill(cd.hdc, &grip, window_background_for(h));
             // Dots down the middle, as Visual Studio's grip.
             let dot = theme::current().var_color("--muted").unwrap_or(Color::rgb(0x80, 0x80, 0x80));
-            let (x, s) = (grip.left + px(h, 3), px(h, 2).max(1));
+            let s = px(h, 2).max(1);
+            let x = (grip.left + grip.right - s) / 2;
             let mut y = grip.top + px(h, 6);
             while y + s <= grip.bottom - px(h, 5) {
                 fill(cd.hdc, &RECT { left: x, top: y, right: x + s, bottom: y + s }, dot);
@@ -2965,6 +2968,32 @@ pub fn rebar_add(rb: HWND, tb: HWND, id: u32, new_row: bool) {
     unsafe {
         wm::SendMessageW(rb, 0x0401 /* RB_INSERTBANDW */, Some(WPARAM(usize::MAX)), Some(LPARAM(&info as *const _ as isize)));
     }
+    grip_width(rb, id);
+}
+
+/// Band `id`'s grip made [`crate::tray::GRIP`] wide at the window's scale: Windows draws it 9
+/// pixels wide whatever the scale - at 200% under 5 design pixels, hard to take hold of.
+fn grip_width(rb: HWND, id: u32) {
+    use windows::Win32::UI::Controls as cc;
+    let size = std::mem::size_of::<cc::REBARBANDINFOW>() as u32;
+    unsafe {
+        let i = wm::SendMessageW(rb, 0x0410 /* RB_IDTOINDEX */, Some(WPARAM(id as usize)), None).0;
+        if i < 0 {
+            return;
+        }
+        let i = Some(WPARAM(i as usize));
+        let header = |v: i32| {
+            let set = cc::REBARBANDINFOW { cbSize: size, fMask: cc::RBBIM_HEADERSIZE, cxHeader: v as u32, ..Default::default() };
+            wm::SendMessageW(rb, 0x040B /* RB_SETBANDINFOW */, i, Some(LPARAM(&set as *const _ as isize)));
+            let mut get = cc::REBARBANDINFOW { cbSize: size, fMask: cc::RBBIM_HEADERSIZE, ..Default::default() };
+            wm::SendMessageW(rb, 0x041C /* RB_GETBANDINFOW */, i, Some(LPARAM(&mut get as *mut _ as isize)));
+            get.cxHeader as i32
+        };
+        // Windows takes off what it keeps for its own (34 pixels at 200%): found by a first try.
+        let probe = px(rb, 100);
+        let kept = probe - header(probe);
+        header(px(rb, crate::tray::GRIP) + kept);
+    }
 }
 
 /// Every band sized again for its toolbar - after a language or DPI change made its buttons anew.
@@ -2986,6 +3015,7 @@ pub fn rebar_fit(rb: HWND) {
             }
             info.fMask = cc::RBBIM_CHILDSIZE | cc::RBBIM_IDEALSIZE;
             wm::SendMessageW(rb, 0x040B /* RB_SETBANDINFOW */, Some(WPARAM(i)), Some(LPARAM(&info as *const _ as isize)));
+            grip_width(rb, get.wID);
         }
     }
 }

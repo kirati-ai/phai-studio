@@ -61,6 +61,7 @@ pub mod split;
 pub mod text;
 pub mod theme;
 pub mod theme_edit;
+pub mod tray;
 pub mod win;
 pub mod xlsx;
 

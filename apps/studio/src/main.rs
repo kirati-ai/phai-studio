@@ -8694,6 +8694,9 @@ impl Studio {
     /// The tray's rows changed - a bar dragged onto another row, or up beside the other: the panes
     /// below take the room that is left.
     fn tray_height_changed(&mut self) {
+        if std::env::var_os("PHAI_TRAY_TEST").is_some() {
+            println!("tray {:?}", phai_ui::tray::rows(&phai_ui::tray::bands(self.rebar)));
+        }
         let h = phai_ui::layout::unscale(win::rebar_height(self.rebar), win::dpi(self.hwnd)).max(8);
         let rb = self.rebar;
         if let Some(i) = self.item(rb) {
@@ -12178,6 +12181,27 @@ fn main() {
             if let Some(t) = args.iter().position(|a| a == "--show-rows").and_then(|i| args.get(i + 1)).cloned() {
                 s.show_table_rows(0, "main", &t);
             }
+        }
+        // `--tray-drag`: the Layout bar taken by its grip with the mouse messages a hand makes, up
+        // beside the Standard bar, then down below the tray onto a row of its own - the rows printed
+        // each time the tray's height changes - then the end.
+        if args.iter().any(|a| a == "--tray-drag") {
+            std::env::set_var("PHAI_TRAY_TEST", "1");
+            let rb = s.rebar;
+            println!("tray {:?}", phai_ui::tray::rows(&phai_ui::tray::bands(rb)));
+            let i = wm::SendMessageW(rb, 0x0410 /* RB_IDTOINDEX */, Some(WPARAM(BAND_LAYOUT as usize)), None).0.max(0) as usize;
+            let mut r = RECT::default();
+            wm::SendMessageW(rb, 0x0409 /* RB_GETRECT */, Some(WPARAM(i)), Some(LPARAM(&mut r as *mut _ as isize)));
+            let row = r.bottom - r.top;
+            let at = |x: i32, y: i32| Some(LPARAM(((y as u16 as isize) << 16) | x as u16 as isize));
+            // 10 pixels in: past Windows' own grip, inside the wider one.
+            let (gx, gy) = (r.left + win::px(rb, 10), (r.top + r.bottom) / 2);
+            let far = gx + win::px(rb, 900);
+            wm::SendMessageW(rb, wm::WM_LBUTTONDOWN, Some(WPARAM(1)), at(gx, gy));
+            wm::SendMessageW(rb, wm::WM_MOUSEMOVE, Some(WPARAM(1)), at(far, row / 2));
+            wm::SendMessageW(rb, wm::WM_MOUSEMOVE, Some(WPARAM(1)), at(far, row * 3));
+            wm::SendMessageW(rb, wm::WM_LBUTTONUP, Some(WPARAM(0)), at(far, row * 3));
+            std::process::exit(0);
         }
         // `--guide-shot DIR`: the dock guides drawn, one plain and one lit, as pictures in DIR.
         if let Some(dir) = args.iter().position(|a| a == "--guide-shot").and_then(|i| args.get(i + 1)) {
