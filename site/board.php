@@ -417,9 +417,9 @@ function board_page(string $path, string $B, bool $th, string $storage): void
     <div class="wrap top-row">
         <a class="brand" href="<?= $B ?>"><img src="<?= v('logo.svg') ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>Phai Studio</b></span></a>
         <nav class="nav">
-            <a href="<?= $B ?>"><?= $e($L['home']) ?></a>
-            <a href="<?= $B ?>board"><?= $e($L['title']) ?></a>
-            <a href="<?= $B ?>help/" target="_blank" rel="noopener"><?= $th ? 'คู่มือ' : 'Guide' ?></a>
+            <a href="<?= $B ?>" title="<?= $e($L['home']) ?>"><i class="ti ti-home"></i> <span><?= $e($L['home']) ?></span></a>
+            <a href="<?= $B ?>board" title="<?= $e($L['title']) ?>"><i class="ti ti-messages"></i> <span><?= $e($L['title']) ?></span></a>
+            <a href="<?= $B ?>help/" target="_blank" rel="noopener" title="<?= $th ? 'คู่มือ' : 'Guide' ?>"><i class="ti ti-book"></i> <span><?= $th ? 'คู่มือ' : 'Guide' ?></span></a>
             <a class="lang" href="?lang=<?= $other ?>"><i class="ti ti-world"></i> <?= $th ? 'EN' : 'ไทย' ?></a>
         </nav>
     </div>
