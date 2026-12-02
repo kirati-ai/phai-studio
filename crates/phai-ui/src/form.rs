@@ -269,15 +269,36 @@ pub fn set_icon(hwnd: HWND, ico: &[u8]) {
         let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96);
         for (which, metric_x, metric_y) in [(wm::ICON_BIG, wm::SM_CXICON, wm::SM_CYICON), (wm::ICON_SMALL, wm::SM_CXSMICON, wm::SM_CYSMICON)] {
             let (cx, cy) = (windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(metric_x, dpi), windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(metric_y, dpi));
-            let at = wm::LookupIconIdFromDirectoryEx(ico.as_ptr(), true, cx, cy, wm::LR_DEFAULTCOLOR);
-            if at <= 0 || at as usize >= ico.len() {
-                continue;
-            }
-            if let Ok(icon) = wm::CreateIconFromResourceEx(&ico[at as usize..], true, 0x0003_0000, cx, cy, wm::LR_DEFAULTCOLOR) {
+            let Some((at, len)) = icon_image(ico, cx) else { continue };
+            if let Ok(icon) = wm::CreateIconFromResourceEx(&ico[at..at + len], true, 0x0003_0000, cx, cy, wm::LR_DEFAULTCOLOR) {
                 wm::SendMessageW(hwnd, wm::WM_SETICON, Some(WPARAM(which as usize)), Some(LPARAM(icon.0 as isize)));
             }
         }
     }
+}
+
+/// Where in an .ico file the image for `size` pixels is: (offset, length) of the one that size,
+/// or else the smallest larger one, or else the largest. Read from the file's own directory -
+/// Windows' LookupIconIdFromDirectoryEx wants a resource's (14-byte entries), not a file's (16),
+/// and misread an .ico of many sizes: the window got no icon, the taskbar Windows' plain one.
+pub fn icon_image(ico: &[u8], size: i32) -> Option<(usize, usize)> {
+    let u16_at = |i: usize| ico.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |i: usize| ico.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    if u16_at(0)? != 0 || u16_at(2)? != 1 {
+        return None;
+    }
+    let mut images: Vec<(i32, usize, usize)> = Vec::new();
+    for k in 0..u16_at(4)? as usize {
+        let e = 6 + 16 * k;
+        let w = *ico.get(e)? as i32;
+        let (len, at) = (u32_at(e + 8)?, u32_at(e + 12)?);
+        if at.checked_add(len).is_some_and(|end| end <= ico.len()) && len > 0 {
+            images.push((if w == 0 { 256 } else { w }, at, len));
+        }
+    }
+    let exact_or_larger = images.iter().filter(|i| i.0 >= size).min_by_key(|i| i.0);
+    let largest = images.iter().max_by_key(|i| i.0);
+    exact_or_larger.or(largest).map(|i| (i.1, i.2))
 }
 
 /// True the first time it is asked for window `h`, false after: a form that starts hidden
@@ -561,4 +582,49 @@ pub fn scroll(hwnd: HWND, msg: u32, w: WPARAM) -> bool {
     let (ox, oy) = offset(hwnd);
     set_offset(hwnd, if bar == wm::SB_VERT { (ox, pos.max(0)) } else { (pos.max(0), oy) });
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An .ico of 16, 32, 48 and 256: each size finds its own image, a size between finds the
+    /// next larger, a larger one the largest; what is not an .ico finds none.
+    #[test]
+    fn an_icons_image_for_each_size() {
+        let sizes = [16u8, 32, 48, 0];
+        let mut ico = vec![0, 0, 1, 0, sizes.len() as u8, 0];
+        let mut at = 6 + 16 * sizes.len();
+        for (k, w) in sizes.iter().enumerate() {
+            let len = 10 + k;
+            ico.extend_from_slice(&[*w, *w, 0, 0, 1, 0, 32, 0]);
+            ico.extend_from_slice(&(len as u32).to_le_bytes());
+            ico.extend_from_slice(&(at as u32).to_le_bytes());
+            at += len;
+        }
+        ico.resize(at, 7);
+        let first = 6 + 16 * 4;
+        assert_eq!(icon_image(&ico, 16), Some((first, 10)));
+        assert_eq!(icon_image(&ico, 32), Some((first + 10, 11)));
+        assert_eq!(icon_image(&ico, 40), Some((first + 21, 12)), "the next larger");
+        assert_eq!(icon_image(&ico, 64), Some((first + 33, 13)), "256 is written 0");
+        assert_eq!(icon_image(&ico, 512), Some((first + 33, 13)), "the largest");
+        assert_eq!(icon_image(b"PNG", 32), None);
+        let cut = &ico[..first + 5];
+        assert_eq!(icon_image(cut, 16), None, "an image past the end is not taken");
+    }
+
+    /// Phai Studio's own icon (many sizes): a real icon made for each size a window asks.
+    #[test]
+    fn a_real_icon_of_many_sizes_is_made() {
+        let ico = include_bytes!("../../../apps/studio/phai-studio.ico");
+        for size in [16, 20, 24, 32, 40, 48, 64] {
+            let (at, len) = icon_image(ico, size).unwrap_or_else(|| panic!("{size}"));
+            let icon = unsafe { wm::CreateIconFromResourceEx(&ico[at..at + len], true, 0x0003_0000, size, size, wm::LR_DEFAULTCOLOR) };
+            assert!(icon.is_ok(), "an icon of {size}");
+            unsafe {
+                let _ = wm::DestroyIcon(icon.unwrap());
+            }
+        }
+    }
 }

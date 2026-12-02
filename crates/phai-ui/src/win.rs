@@ -77,6 +77,19 @@ pub fn register_with(extra: ClassStyle, class: &str, proc_: wm::WNDPROC, icon: O
     let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
     let set = done.get_or_insert_with(HashSet::new);
     if set.insert(class.to_string()) {
+        // No icon given: the program's own (the .ico build.rs embeds as icon 1), so a window's
+        // class has it too. The taskbar asks the window for its icon as the window shows, and a
+        // window whose program is still busy (a large database being read) does not answer in
+        // time: Windows then takes the class's - which was none, a plain white one on the taskbar.
+        let (icon, small) = match icon {
+            Some(i) => (i, i),
+            None => unsafe {
+                let dpi = windows::Win32::UI::HiDpi::GetDpiForSystem();
+                let big = crate::icon::app_icon(windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(wm::SM_CXICON, dpi)).unwrap_or_default();
+                let small = crate::icon::app_icon(windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(wm::SM_CXSMICON, dpi)).unwrap_or_default();
+                (big, small)
+            },
+        };
         unsafe {
             let wc = wm::WNDCLASSEXW {
                 cbSize: std::mem::size_of::<wm::WNDCLASSEXW>() as u32,
@@ -86,8 +99,8 @@ pub fn register_with(extra: ClassStyle, class: &str, proc_: wm::WNDPROC, icon: O
                 hCursor: wm::LoadCursorW(None, wm::IDC_ARROW).unwrap_or_default(),
                 hbrBackground: Gdi::HBRUSH::default(),
                 lpszClassName: PCWSTR(name.as_ptr()),
-                hIcon: icon.unwrap_or_default(),
-                hIconSm: icon.unwrap_or_default(),
+                hIcon: icon,
+                hIconSm: small,
                 ..Default::default()
             };
             wm::RegisterClassExW(&wc);
