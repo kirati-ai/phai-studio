@@ -59,9 +59,13 @@ main, .foot { position: relative; z-index: 2; }
 .nav { display: flex; align-items: center; gap: 22px; }
 .nav a { color: var(--muted); text-decoration: none; font-size: .92rem; }
 .nav a:hover { color: var(--green); }
+.nav .hide-sm { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.nav .hide-sm i, .nav .lang i { font-size: 1.05rem; color: var(--green); opacity: .75; }
+.nav a:hover i { opacity: 1; }
 .nav .lang { display: inline-flex; align-items: center; gap: 4px; }
 .nav .cta { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; background: var(--ink); color: #fff; font-weight: 600; }
 .nav .cta:hover { background: var(--green); color: #fff; }
+@media (max-width: 1080px) { .nav { gap: 16px; } .nav .hide-sm i { display: none; } }
 @media (max-width: 860px) { .nav .hide-sm { display: none; } }
 
 /* buttons */

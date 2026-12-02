@@ -715,12 +715,12 @@ $base = 'https://phai-studio.monrak.net/';
     <div class="wrap top-row">
         <a class="brand" href="<?= $B ?>"><img src="<?= v('logo.svg') ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>Phai Studio</b></span></a>
         <nav class="nav">
-            <a class="hide-sm" href="#screens"><?= e($T['shotsH']) ?></a>
-            <a class="hide-sm" href="#learn"><?= e($T['nav']['learn']) ?></a>
-            <a class="hide-sm" href="#features"><?= e($T['nav']['features']) ?></a>
-            <a class="hide-sm" href="#install"><?= e($T['nav']['install']) ?></a>
-            <a class="hide-sm" href="#history"><?= e($T['histH']) ?></a>
-            <a class="hide-sm" href="<?= $B ?>board"><?= $th ? 'ชุมชนคนรัก Rust' : 'Rust Community' ?></a>
+            <a class="hide-sm" href="#screens"><i class="ti ti-device-desktop"></i> <?= e($T['shotsH']) ?></a>
+            <a class="hide-sm" href="#learn"><i class="ti ti-book"></i> <?= e($T['nav']['learn']) ?></a>
+            <a class="hide-sm" href="#features"><i class="ti ti-sparkles"></i> <?= e($T['nav']['features']) ?></a>
+            <a class="hide-sm" href="#install"><i class="ti ti-package"></i> <?= e($T['nav']['install']) ?></a>
+            <a class="hide-sm" href="#history"><i class="ti ti-history"></i> <?= e($T['histH']) ?></a>
+            <a class="hide-sm" href="<?= $B ?>board"><i class="ti ti-messages"></i> <?= $th ? 'ชุมชนคนรัก Rust' : 'Rust Community' ?></a>
             <a class="lang" href="?lang=<?= $th ? 'en' : 'th' ?>"><i class="ti ti-world"></i> <?= $th ? 'EN' : 'ไทย' ?></a>
             <a class="cta" href="#download"><?= e($T['cta']) ?> <i class="ti ti-arrow-right"></i></a>
         </nav>
