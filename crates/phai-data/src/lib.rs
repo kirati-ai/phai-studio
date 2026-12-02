@@ -393,7 +393,8 @@ impl Connection {
             Kind::Postgres => Ok(self.strings(None, "SELECT datname FROM pg_database WHERE NOT datistemplate AND datallowconn ORDER BY 1", &[])?.into_iter().filter_map(|r| r.into_iter().next()).collect()),
             Kind::Sqlite => Ok(vec!["main".into()]),
             Kind::Firebird => self.firebird(None)?.databases(),
-            Kind::SqlServer => self.tds(None)?.databases(),
+            // The server's list, from master: the connection's own database may not be there yet.
+            Kind::SqlServer => self.tds(Some("master"))?.databases(),
             Kind::Redis => self.resp(None)?.databases(),
             Kind::MongoDb => self.mongo(None)?.databases(),
         }
@@ -636,7 +637,7 @@ impl Connection {
             Kind::Postgres => self.query(Some(if self.database.trim().is_empty() { "postgres" } else { self.database.trim() }), &format!("CREATE DATABASE \"{n}\" ENCODING 'UTF8'")).map(|_| ()),
             Kind::Sqlite => Err("A SQLite database is its file: add a connection to a new file".into()),
             Kind::Firebird => Err("A Firebird database is a file on the server: Firebird's own isql makes one (CREATE DATABASE '<file>')".into()),
-            Kind::SqlServer => self.query(None, &format!("CREATE DATABASE {}", quote_std(n))).map(|_| ()),
+            Kind::SqlServer => self.query(Some("master"), &format!("CREATE DATABASE {}", quote_std(n))).map(|_| ()),
             Kind::Redis => Err("Redis's databases are numbered, 0 to 15: there is none to make".into()),
             Kind::MongoDb => Err("MongoDB makes a database when its first collection is made: db.createCollection(\"name\") in a Query".into()),
         }
