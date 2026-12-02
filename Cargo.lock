@@ -983,6 +983,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-update"
+version = "0.2.21"
+dependencies = [
+ "phai-ui",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows",
+]
+
+[[package]]
 name = "phai-web"
 version = "0.2.21"
 dependencies = [
