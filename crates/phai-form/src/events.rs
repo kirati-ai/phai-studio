@@ -18,6 +18,7 @@ pub enum Args {
     Print,
     FileOk,
     Paint,
+    Node,
 }
 
 impl Args {
@@ -34,6 +35,7 @@ impl Args {
             Args::Print => Some("phai_ui::print::PrintPageEventArgs"),
             Args::Paint => Some("phai_ui::paint::PaintEventArgs"),
             Args::FileOk => Some("phai_ui::events::FileOkEventArgs"),
+            Args::Node => Some("phai_ui::events::NodeEventArgs"),
         }
     }
 }
@@ -90,6 +92,7 @@ pub const CONTROL: &[EventSpec] = &[
     ev("checked_changed", "CheckedChanged", Args::None, &[Kind::Checkbox, Kind::Radio], Source::Command(0), "Ticked or unticked."),
     ev("text_changed", "TextChanged", Args::None, &[Kind::Combo], Source::Command(5), "Words typed into a drop-down that takes them."),
     ev("column_click", "ColumnClick", Args::Item, &[Kind::List, Kind::Grid], Source::Notify(-108), "A column's heading clicked - e.index, from 0."),
+    ev("before_expand", "BeforeExpand", Args::Node, &[Kind::Tree], Source::Notify(-454), "A node about to open - e.node: fill what lies under it now, read only when wanted (a placeholder child under it shows its arrow until then)."),
     ev("double_click", "MouseDoubleClick", Args::None, &[Kind::NotifyIcon], Source::Notify(0x0203), "The icon in the corner clicked twice - as often, to show the window again."),
     ev("balloon_click", "BalloonTipClicked", Args::None, &[Kind::NotifyIcon], Source::Notify(0x0405), "Its notice (show_balloon_tip) clicked - to open what it told of."),
     ev("balloon_closed", "BalloonTipClosed", Args::None, &[Kind::NotifyIcon], Source::Notify(0x0404), "Its notice gone unclicked: timed out, or closed with its X."),

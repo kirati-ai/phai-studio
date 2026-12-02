@@ -190,6 +190,11 @@ pub struct ItemEventArgs {
     pub index: usize,
 }
 
+/// A tree's node an event is about - BeforeExpand's: the node about to open.
+pub struct NodeEventArgs {
+    pub node: crate::ctl::Node,
+}
+
 /// The control's id and the event of a [`WM_EVENT`].
 pub fn decode(w: WPARAM) -> (i32, u16) {
     ((w.0 >> 16) as i32, (w.0 & 0xFFFF) as u16)

@@ -171,8 +171,10 @@
 | P | ShowLines, ShowPlusMinus, ShowRootLines, CheckBoxes, FullRowSelect, HideSelection | `show_lines`, `show_plus_minus`, `show_root_lines`, `check_boxes`, `full_row_select`, `hide_selection` | ✅ |
 | P | LabelEdit | `label_edit` | ✅ |
 | M | ExpandAll, CollapseAll, Nodes.Add, Nodes.Clear, SelectedNode, Expand, Collapse | `expand_all()`, `collapse_all()`, `nodes_add()`, `nodes_add_under()`, `nodes_clear()`, `selected_node()`, `selected_text()` | ✅ |
+| M | Node.Remove, Node.Nodes | `remove()`, `children()` | ✅ |
 | E | AfterSelect | `on_select` | ✅ |
 | E | DoubleClick | `events = { double_click = "..." }` | ✅ |
+| E | BeforeExpand | `events = { before_expand = "..." }` - `e.node` กิ่งที่กำลังกาง ใส่สิ่งที่อยู่ข้างใต้ตอนนี้ (อ่านเมื่อต้องการ เช่นตารางของฐานบน server) | ✅ |
 
 ## TabControl (`tabs`)
 

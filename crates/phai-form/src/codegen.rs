@@ -1587,7 +1587,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w, "        }}");
     }
     // WM_NOTIFY: a tree's item chosen, a list's row chosen, a heading clicked, a grid's row changed.
-    let notify: Vec<&Control> = f.control.iter().filter(|c| (matches!(c.kind, Kind::Tree | Kind::List) && c.on_select.is_some()) || (matches!(c.kind, Kind::CheckedList | Kind::Link | Kind::Calendar) && c.handler().is_some()) || c.events.contains_key("column_click") || c.events.contains_key("selection_changed")).collect();
+    let notify: Vec<&Control> = f.control.iter().filter(|c| (matches!(c.kind, Kind::Tree | Kind::List) && c.on_select.is_some()) || (matches!(c.kind, Kind::CheckedList | Kind::Link | Kind::Calendar) && c.handler().is_some()) || c.events.contains_key("column_click") || c.events.contains_key("selection_changed") || c.events.contains_key("before_expand")).collect();
     if !notify.is_empty() {
         let _ = writeln!(w, "        wm::WM_NOTIFY => {{");
         let _ = writeln!(w, "            use windows::Win32::UI::Controls as cc;");
@@ -1599,6 +1599,15 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
                 if let Some(h) = &c.on_select {
                     let _ = writeln!(w, "            if hdr.idFrom == {idc} as usize && hdr.code == (-451i32) as u32 {{ // TVN_SELCHANGEDW");
                     let _ = writeln!(w, "                events.{h}(ui);");
+                    let _ = writeln!(w, "            }}");
+                }
+                if let Some(h) = c.events.get("before_expand") {
+                    // TVN_ITEMEXPANDINGW opening (TVE_EXPAND): the node about to show what is under it.
+                    let _ = writeln!(w, "            if hdr.idFrom == {idc} as usize && hdr.code == (-454i32) as u32 {{ // TVN_ITEMEXPANDINGW");
+                    let _ = writeln!(w, "                let it = unsafe {{ &*(l.0 as *const cc::NMTREEVIEWW) }};");
+                    let _ = writeln!(w, "                if it.action.0 & 0x3 == 0x2 {{");
+                    let _ = writeln!(w, "                    events.{h}(ui, &phai_ui::events::NodeEventArgs {{ node: phai_ui::ctl::Node(it.itemNew.hItem.0) }});");
+                    let _ = writeln!(w, "                }}");
                     let _ = writeln!(w, "            }}");
                 }
                 continue;
@@ -1957,6 +1966,7 @@ pub fn args_hint(param: &str) -> Option<&'static str> {
         "MouseEventArgs" => "// e.x, e.y: where, in the control; e.button: MouseButton::Left, Right, Middle; e.ctrl, e.shift; e.delta: the wheel, 120 a notch",
         "ClosingEventArgs" => "// e.cancel() - the window stays open",
         "ItemEventArgs" => "// e.index: the item, from 0",
+        "NodeEventArgs" => "// e.node: the node about to open - fill it with ui.tree.nodes_add_under(e.node, words)",
         "FileDropEventArgs" => "// e.files: the files dropped; e.text: words dragged from another control",
         "FileOkEventArgs" => "// e.file(): the file chosen; e.cancel() - the dialog stays open",
         "PaintEventArgs" => "// e.clear(\"white\"); e.fill_rect(x, y, w, h, \"#12855f\"); e.draw_line(x1, y1, x2, y2, \"gray\"); e.draw_text(\"Hello\", x, y, \"black\"); e.width, e.height",
@@ -2167,6 +2177,22 @@ page = 1
         assert!(f.check().iter().any(|(m, _)| m.contains("\"Open Again\"")), "{:?}", f.check());
     }
 
+    /// A tree's BeforeExpand: its method given the node about to open, only as it opens.
+    #[test]
+    fn a_tree_node_about_to_open_reaches_its_method() {
+        let mut tree = Control::new(Kind::Tree, "explorer", [0, 0, 200, 300]);
+        tree.events.insert("before_expand".into(), "explorer_before_expand".into());
+        let mut f = FormFile::new("MainWindow");
+        f.control.push(tree);
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        assert_eq!(FormFile::parse(&f.to_toml()).unwrap(), f);
+        let code = generate(&f, &Options::default());
+        assert!(code.contains("fn explorer_before_expand(&mut self, ui: &MainWindowUi, e: &phai_ui::events::NodeEventArgs) {}"), "{code}");
+        assert!(code.contains("hdr.code == (-454i32) as u32"), "TVN_ITEMEXPANDINGW: {code}");
+        assert!(code.contains("if it.action.0 & 0x3 == 0x2 {"), "opening, not closing: {code}");
+        assert!(code.contains("events.explorer_before_expand(ui, &phai_ui::events::NodeEventArgs { node: phai_ui::ctl::Node(it.itemNew.hItem.0) });"), "{code}");
+    }
+
     /// A click on the icon's notice reaches its method, as its closing unclicked does.
     #[test]
     fn a_notice_clicked_reaches_its_method() {
@@ -2237,7 +2263,7 @@ page = 1
         assert!(keyed.find("#![allow").unwrap() < keyed.find("use ").unwrap());
         assert_eq!(with_allow_unused("//! A\r\n//! B\r\nuse x;\r\n"), format!("//! A\r\n//! B\r\n{ALLOW_UNUSED}\r\nuse x;\r\n"));
         assert_eq!(with_allow_unused(&keyed), keyed, "once");
-        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint] {
+        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint, crate::events::Args::Node] {
             assert!(a.param().and_then(args_hint).is_some(), "{a:?} has its hint");
         }
     }

@@ -1449,6 +1449,26 @@ impl TreeView {
     pub fn collapse(self, n: Node) {
         send(self.0, 0x1102, 1, n.0);
     }
+    /// Takes a node away, and every node under it - WinForms' `node.Remove()`.
+    /// ไทย: เอากิ่งนี้ออก พร้อมทุกกิ่งข้างใต้
+    /// Example: `ui.tree1.remove(placeholder);`
+    pub fn remove(self, n: Node) {
+        send(self.0, 0x1101 /* TVM_DELETEITEM */, 0, n.0);
+    }
+    /// The nodes right under a node, in order - WinForms' `node.Nodes`.
+    /// ไทย: กิ่งที่อยู่ใต้กิ่งนี้ชั้นเดียว ตามลำดับ
+    /// Example: `for c in ui.tree1.children(fruit) { ... }`
+    pub fn children(self, n: Node) -> Vec<Node> {
+        const CHILD: usize = 4;
+        const NEXT: usize = 1;
+        let mut out = Vec::new();
+        let mut h = send(self.0, 0x110A /* TVM_GETNEXTITEM */, CHILD, n.0);
+        while h != 0 {
+            out.push(Node(h));
+            h = send(self.0, 0x110A, NEXT, h);
+        }
+        out
+    }
 }
 
 impl DateTimePicker {
@@ -1767,6 +1787,36 @@ impl Timer {
         self.put((ms.max(1), on));
         if on {
             win::timer_start(self.hwnd, self.id, ms);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tree's nodes listed under a node, and one taken away with what is under it.
+    #[test]
+    fn tree_nodes_listed_and_removed() {
+        extern "system" fn plain(h: HWND, msg: u32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+            unsafe { windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, msg, w, l) }
+        }
+        use windows::Win32::UI::WindowsAndMessaging as wm;
+        crate::win::init();
+        let class = crate::win::register("PhaiTreeTest", Some(plain), None);
+        let parent = unsafe { wm::CreateWindowExW(Default::default(), windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR::null(), wm::WS_POPUP, 0, 0, 300, 300, None, None, None, None) }.unwrap();
+        let t = TreeView(crate::win::tree(parent, 1, crate::win::font(parent, 0, false)));
+        let db = t.nodes_add("shop");
+        let a = t.nodes_add_under(db, "customer");
+        let b = t.nodes_add_under(db, "orders");
+        t.nodes_add_under(a, "id");
+        assert_eq!(t.children(db), vec![a, b]);
+        assert_eq!(t.children(a).len(), 1);
+        t.remove(a);
+        assert_eq!(t.children(db), vec![b]);
+        assert!(t.children(b).is_empty());
+        unsafe {
+            let _ = wm::DestroyWindow(parent);
         }
     }
 }
