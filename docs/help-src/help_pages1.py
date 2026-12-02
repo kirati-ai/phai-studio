@@ -72,7 +72,7 @@ BODY['studio.html'] = r'''
   <li>ลากมุมของสิ่งที่เลือกเพื่อปรับขนาด ลากตรงกลางเพื่อย้าย จะมีเส้นช่วยจัดแนวให้</li>
   <li>เลือกหลายอันพร้อมกันได้ แล้วใช้แถบเครื่องมือจัดแนว (ชิดซ้าย จัดกลาง ระยะห่างเท่ากัน)</li>
   <li><b>Format</b> มี Bring to front, Send to back, Lock controls และ Tab order (ลำดับการกด Tab)</li>
-  <li>กด <kbd>F4</kbd> เพื่อดูตัวอย่างหน้าต่างจริงโดยไม่ต้อง build</li>
+  <li>กด <kbd>Ctrl+Shift+F4</kbd> เพื่อดูตัวอย่างหน้าต่างจริงโดยไม่ต้อง build (<kbd>F4</kbd> เปิดหน้าต่าง Properties เหมือน Visual Studio)</li>
   <li>มี Menu bar, Context menu, Timer, Tree view, Picture, ตาราง (Grid), Rich text และแผงจัดวางอัตโนมัติ (Flow, Table)</li>
 </ul>
 

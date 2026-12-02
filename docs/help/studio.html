@@ -169,7 +169,7 @@
   <li>ลากมุมของสิ่งที่เลือกเพื่อปรับขนาด ลากตรงกลางเพื่อย้าย จะมีเส้นช่วยจัดแนวให้</li>
   <li>เลือกหลายอันพร้อมกันได้ แล้วใช้แถบเครื่องมือจัดแนว (ชิดซ้าย จัดกลาง ระยะห่างเท่ากัน)</li>
   <li><b>Format</b> มี Bring to front, Send to back, Lock controls และ Tab order (ลำดับการกด Tab)</li>
-  <li>กด <kbd>F4</kbd> เพื่อดูตัวอย่างหน้าต่างจริงโดยไม่ต้อง build, <kbd>Shift+F4</kbd> ดูบนจอมือถือและแท็บเล็ต (Device Preview)</li>
+  <li>กด <kbd>Ctrl+Shift+F4</kbd> เพื่อดูตัวอย่างหน้าต่างจริงโดยไม่ต้อง build, <b>View &gt; Device Preview</b> ดูบนจอมือถือและแท็บเล็ต (<kbd>F4</kbd> เปิดหน้าต่าง Properties เหมือน Visual Studio)</li>
   <li><b>Format &gt; เดา Anchor ให้</b> วาง control ตามใจแล้วสั่งทีเดียว Phai Studio เดาว่าแต่ละตัวควรยืดหรือชิดขอบไหนเมื่อหน้าต่างเปลี่ยนขนาด (ช่องยาวยืดตามความกว้าง ปุ่มมุมขวาล่างชิดมุมขวาล่าง รายการยืดลง) กด <kbd>Ctrl+Z</kbd> ย้อนได้</li>
   <li>รายการและตารางในตัวออกแบบมีข้อมูลตัวอย่าง 3 แถว เดาจากชื่อคอลัมน์ (ชื่อ จำนวน ราคา วันที่ โทรศัพท์) ให้เห็นหน้าตาตอนมีข้อมูล ตัวโปรแกรมจริงเริ่มว่างเสมอ ปิดได้ที่ <b>View &gt; Sample Data in Designer</b></li>
   <li><b>ลากด้วยปุ่มขวา</b>จาก control แล้วปล่อย จะมีเมนูอีเวนต์ของมัน เลือกแล้ว Phai Studio เขียนฟังก์ชันลงโค้ดและเปิดให้ หรือเลือก <b>คัดลอก ui.ชื่อ</b> ไปวางในโค้ด (คลิกขวาเฉย ๆ ยังเป็นเมนูเดิม)</li>
@@ -349,6 +349,7 @@ crate::settings_ui::SettingsUi::show_dialog(ui.hwnd, crate::settings::Settings::
 <figure><img class="shot" src="img/ext-tools-menu.png" alt="เมนูเครื่องมือที่มี rustfmt this file และ cargo clippy" width="250"><figcaption>เครื่องมือที่เพิ่มไว้อยู่เหนือ External Tools... ในเมนู Tools</figcaption></figure>
 
 <h2>ปุ่มลัดที่ใช้บ่อย</h2>
+<p>ปุ่มลัดของ Phai Studio เหมือนของ Visual Studio (ค่าตั้ง General) คนที่ใช้ Visual Studio อยู่แล้วกดได้ทันที อยากเปลี่ยนปุ่มไหนตั้งเองได้ที่ <b>Tools &gt; Keyboard Shortcuts...</b></p>
 <table>
   <tr><th>ปุ่ม</th><th>ทำอะไร</th><th>ปุ่ม</th><th>ทำอะไร</th></tr>
   <tr><td><kbd>Ctrl+S</kbd></td><td>บันทึก</td><td><kbd>Ctrl+F</kbd> / <kbd>Ctrl+H</kbd></td><td>ค้นหา / แทนที่</td></tr>
@@ -357,9 +358,18 @@ crate::settings_ui::SettingsUi::show_dialog(ui.hwnd, crate::settings::Settings::
   <tr><td><kbd>Alt+↑</kbd> <kbd>Alt+↓</kbd></td><td>ย้ายบรรทัดขึ้นลง</td><td><kbd>Ctrl+M, Ctrl+M</kbd></td><td>พับ/กางโค้ด</td></tr>
   <tr><td><kbd>Ctrl+K, Ctrl+K</kbd></td><td>คั่นหน้า (bookmark)</td><td><kbd>Ctrl+Alt+T</kbd></td><td>โครงร่างของไฟล์ (Document Outline)</td></tr>
   <tr><td><kbd>Alt+F7</kbd></td><td>ตั้งค่าโปรเจกต์</td><td><kbd>Ctrl+Shift+B</kbd></td><td>Build ทั้ง solution</td></tr>
-  <tr><td><kbd>Ctrl+Q</kbd></td><td>ค้นหาคำสั่ง ค่าตั้ง ไฟล์</td><td><kbd>Shift+F4</kbd></td><td>ดูฟอร์มบนมือถือ/แท็บเล็ต</td></tr>
+  <tr><td><kbd>Ctrl+Q</kbd></td><td>ค้นหาคำสั่ง ค่าตั้ง ไฟล์</td><td><kbd>Ctrl+Shift+F4</kbd></td><td>ดูตัวอย่างฟอร์ม</td></tr>
   <tr><td><kbd>Ctrl+Alt+1</kbd>…<kbd>0</kbd></td><td>เรียกการจัดหน้าต่างที่บันทึกไว้</td><td><kbd>Ctrl+`</kbd></td><td>Terminal</td></tr>
-  <tr><td><kbd>Ctrl+Alt+A</kbd></td><td>ผู้ช่วย AI</td><td><kbd>Ctrl+Enter</kbd></td><td>ส่งข้อความถึง Copilot</td></tr>
+  <tr><td><kbd>Ctrl+\, Ctrl+C</kbd></td><td>ผู้ช่วย AI (<kbd>Ctrl+Alt+A</kbd> ก็ได้)</td><td><kbd>Ctrl+Enter</kbd></td><td>ส่งข้อความถึง Copilot</td></tr>
+  <tr><td><kbd>F4</kbd></td><td>หน้าต่าง Properties</td><td><kbd>F7</kbd> / <kbd>Shift+F7</kbd></td><td>ไปที่โค้ดของฟอร์ม / กลับหน้าออกแบบ</td></tr>
+  <tr><td><kbd>Ctrl+Alt+L</kbd> <kbd>Ctrl+Alt+X</kbd> <kbd>Ctrl+Alt+O</kbd></td><td>ตัวสำรวจโปรเจกต์ / กล่องเครื่องมือ / ผลลัพธ์</td><td><kbd>Ctrl+\, Ctrl+E</kbd></td><td>รายการข้อผิดพลาด</td></tr>
+  <tr><td><kbd>Ctrl+-</kbd> / <kbd>Ctrl+Shift+-</kbd></td><td>ย้อนกลับ / ไปข้างหน้า ตามที่เคยไป</td><td><kbd>Ctrl+F4</kbd> / <kbd>Ctrl+F6</kbd></td><td>ปิดแท็บ / แท็บถัดไป</td></tr>
+  <tr><td><kbd>Ctrl+L</kbd> / <kbd>Ctrl+Shift+L</kbd></td><td>ตัดบรรทัด / ลบบรรทัด</td><td><kbd>Ctrl+Enter</kbd> / <kbd>Ctrl+Shift+Enter</kbd></td><td>แทรกบรรทัดว่างด้านบน / ด้านล่าง (ในตัวแก้โค้ด)</td></tr>
+  <tr><td><kbd>Ctrl+K, Ctrl+C</kbd> / <kbd>Ctrl+K, Ctrl+U</kbd></td><td>ใส่ / เอา comment ออก</td><td><kbd>Ctrl+Shift+U</kbd> / <kbd>Ctrl+U</kbd></td><td>ตัวพิมพ์ใหญ่ / เล็ก</td></tr>
+  <tr><td><kbd>Ctrl+]</kbd></td><td>ไปที่วงเล็บคู่กัน</td><td><kbd>Ctrl+W</kbd></td><td>เลือกคำที่เคอร์เซอร์อยู่ (นอกตัวแก้โค้ดคือปิดแท็บ)</td></tr>
+  <tr><td><kbd>Ctrl+C</kbd> / <kbd>Ctrl+X</kbd> ไม่ได้เลือกอะไร</td><td>คัดลอก / ตัดทั้งบรรทัด</td><td><kbd>Ctrl+Shift+.</kbd> / <kbd>Ctrl+Shift+,</kbd></td><td>ขยาย / ย่อตัวอักษรโค้ด</td></tr>
+  <tr><td><kbd>Ctrl+R, Ctrl+R</kbd></td><td>เปลี่ยนชื่อ (<kbd>F2</kbd> ก็ได้)</td><td><kbd>Ctrl+Shift+A</kbd></td><td>เพิ่มฟอร์ม</td></tr>
+  <tr><td><kbd>Ctrl+Shift+F5</kbd></td><td>เริ่ม debug ใหม่</td><td><kbd>Ctrl+Break</kbd></td><td>ยกเลิกการ build</td></tr>
 </table>
 
 <h2>ถาม ตอบ และสนับสนุน</h2>

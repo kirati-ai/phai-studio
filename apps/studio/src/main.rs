@@ -121,6 +121,25 @@ const ID_SPLIT_TOOLBOX: i32 = 209;
 const ID_CONFIG: i32 = 210;
 const ID_SAVE_ALL: i32 = 211;
 const ID_NAV_BACK: i32 = 212;
+// Visual Studio's keys for things Studio had no command for (the owner, 2026-12-02: shortcuts as
+// Visual Studio's).
+const ID_VIEW_CODE: i32 = 2500;
+const ID_VIEW_DESIGNER: i32 = 2501;
+const ID_RESTART: i32 = 2502;
+const ID_CANCEL_BUILD: i32 = 2503;
+const ID_NEXT_DOC: i32 = 2504;
+const ID_PREV_DOC: i32 = 2505;
+const ID_ERROR_LIST: i32 = 2506;
+const ID_SHOW_PROPS: i32 = 2507;
+const ID_SHOW_EXPLORER: i32 = 2508;
+const ID_SHOW_TOOLBOX: i32 = 2509;
+const ID_SHOW_OUTPUT: i32 = 2510;
+const ID_COMMENT_ON: i32 = 2511;
+const ID_COMMENT_OFF: i32 = 2512;
+const ID_UPPER: i32 = 2513;
+const ID_LOWER: i32 = 2514;
+/// Restart (Ctrl+Shift+F5): the session being stopped starts again when it has ended.
+static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 const ID_NAV_FORWARD: i32 = 213;
 const ID_LAYOUT_BAR: i32 = 214;
 /// The tray the toolbars lie in, each with a grip to drag it.
@@ -1314,7 +1333,7 @@ fn build_menu() -> HMENU {
         sub_of(file, t("Open"), open);
         add(file, ID_START_WINDOW, t("Start Window"), "");
         sep(file);
-        add(file, ID_CLOSE, t("Close"), "Ctrl+W");
+        add(file, ID_CLOSE, t("Close"), "Ctrl+F4");
         add(file, ID_PIN_TAB, if studio().is_some_and(|s| s.doc.pinned) { t("Unpin Tab") } else { t("Pin Tab") }, "");
         add(file, ID_CLOSE_UNPINNED, t("Close All But Pinned"), "");
         add(file, ID_CLOSE_PROJECT, t("Close Project"), "");
@@ -1355,7 +1374,7 @@ fn build_menu() -> HMENU {
         add(edit, ID_QUICK_ACTIONS, t("Quick Actions and Refactorings..."), "Ctrl+.");
         add(edit, ID_REFERENCES, t("Find All References"), "Shift+F12");
         add(edit, ID_CALLS, t("View Call Hierarchy"), "Ctrl+K, Ctrl+T");
-        add(edit, ID_RENAME, t("Rename..."), "F2");
+        add(edit, ID_RENAME, t("Rename..."), "Ctrl+R, Ctrl+R");
         add(edit, ID_COMMENT, t("Toggle Comment"), "Ctrl+/");
         add(edit, ID_FORMAT_DOC, t("Format Document"), "Ctrl+K, Ctrl+D");
         add(edit, ID_FOLD, t("Toggle Outlining Expansion"), "Ctrl+M, Ctrl+M");
@@ -1367,6 +1386,11 @@ fn build_menu() -> HMENU {
         add(adv, ID_SHRINK_SEL, t("Shrink Selection"), "Shift+Alt+-");
         add(adv, ID_SURROUND, t("Surround With..."), "Ctrl+K, Ctrl+S");
         add(adv, ID_CLIP_RING, t("Paste from Clipboard Ring..."), "Ctrl+Shift+V");
+        sep(adv);
+        add(adv, ID_COMMENT_ON, t("Comment Selection"), "Ctrl+K, Ctrl+C");
+        add(adv, ID_COMMENT_OFF, t("Uncomment Selection"), "Ctrl+K, Ctrl+U");
+        add(adv, ID_UPPER, t("Make Uppercase"), "Ctrl+Shift+U");
+        add(adv, ID_LOWER, t("Make Lowercase"), "Ctrl+U");
         sub_of(edit, t("Advanced"), adv);
         add(edit, ID_GO_TO_ALL, t("Go to All..."), "Ctrl+T");
         add(edit, ID_GO_TO_LINE, t("Go to Line..."), "Ctrl+G");
@@ -1385,8 +1409,13 @@ fn build_menu() -> HMENU {
         sep(edit);
         sub(t("&Edit"), edit);
         let view = wm::CreatePopupMenu().unwrap_or_default();
-        add(view, ID_PREVIEW, t("Preview"), "F4");
-        add(view, ID_DEVICES, t("Device Preview"), "Shift+F4");
+        add(view, ID_VIEW_CODE, t("Code"), "F7");
+        add(view, ID_VIEW_DESIGNER, t("Designer"), "Shift+F7");
+        add(view, ID_NAV_BACK, t("Navigate backward"), "Ctrl+-");
+        add(view, ID_NAV_FORWARD, t("Navigate forward"), "Ctrl+Shift+-");
+        sep(view);
+        add(view, ID_PREVIEW, t("Preview"), "Ctrl+Shift+F4");
+        add(view, ID_DEVICES, t("Device Preview"), "");
         add(view, ID_CLASS_VIEW, t("Class View"), "Ctrl+Shift+C");
         add(view, ID_DESIGN_SAMPLES, t("Sample Data in Designer"), "");
         add(view, ID_FULL_SCREEN, t("Full Screen"), "Shift+Alt+Enter");
@@ -1425,13 +1454,13 @@ fn build_menu() -> HMENU {
         let wl = win::wide(t("Window Layouts"));
         let _ = wm::AppendMenuW(view, wm::MF_POPUP, layouts.0 as usize, PCWSTR(wl.as_ptr()));
         sep(view);
-        add(view, ID_VIEW_TOOLBOX, t("Toolbox"), "");
-        add(view, ID_VIEW_EXPLORER, t("Project explorer"), "");
-        add(view, ID_VIEW_PROPS, t("Properties"), "");
-        add(view, ID_VIEW_OUTPUT, t("Errors and output"), "");
+        add(view, ID_VIEW_TOOLBOX, t("Toolbox"), "Ctrl+Alt+X");
+        add(view, ID_VIEW_EXPLORER, t("Project explorer"), "Ctrl+Alt+L");
+        add(view, ID_VIEW_PROPS, t("Properties"), "F4");
+        add(view, ID_VIEW_OUTPUT, t("Errors and output"), "Ctrl+Alt+O");
         add(view, ID_VIEW_SERVERS, t("Server Explorer"), "Ctrl+Alt+S");
         add(view, ID_VIEW_OUTLINE, t("Document Outline"), "Ctrl+Alt+T");
-        add(view, ID_VIEW_AI, t("AI Assistant"), "Ctrl+Alt+A");
+        add(view, ID_VIEW_AI, t("AI Assistant"), "Ctrl+\\, Ctrl+C");
         add(view, ID_VIEW_TERMINAL, t("Terminal"), "Ctrl+`");
         // Every tab of the panel below, each one closable on its own, opened again from here.
         let other = wm::CreatePopupMenu().unwrap_or_default();
@@ -1445,7 +1474,7 @@ fn build_menu() -> HMENU {
         if studio().is_some_and(|s| s.split_view.is_some()) {
             wm::CheckMenuItem(view, ID_SPLIT as u32, wm::MF_CHECKED.0);
         }
-        add(view, ID_TASK_LIST, t("Task List"), "");
+        add(view, ID_TASK_LIST, t("Task List"), "Ctrl+\\, Ctrl+T");
         if studio().is_some_and(|s| explorer::servers_shown(s.side)) {
             wm::CheckMenuItem(view, ID_VIEW_SERVERS as u32, wm::MF_CHECKED.0);
         }
@@ -1522,6 +1551,7 @@ fn build_menu() -> HMENU {
         add(build, ID_CLEAN_ALL, t("Clean Solution"), "");
         add(build, ID_BATCH_BUILD, t("Batch Build..."), "");
         add(build, ID_ANALYSE_ALL, t("Run Code Analysis on Solution"), "Alt+F11");
+        add(build, ID_CANCEL_BUILD, t("Cancel Build"), "Ctrl+Break");
         sep(build);
         add(build, ID_BUILD, &tf("Build {0}", &[&project]), "Ctrl+B");
         add(build, ID_REBUILD, &tf("Rebuild {0}", &[&project]), "");
@@ -1545,6 +1575,7 @@ fn build_menu() -> HMENU {
         add(debug, ID_RUN_NODEBUG, t("Start Without Debugging"), "Ctrl+F5");
         add(debug, ID_BREAK_ALL, t("Break All"), "Ctrl+Alt+Break");
         add(debug, ID_STOP, t("Stop Debugging"), "Shift+F5");
+        add(debug, ID_RESTART, t("Restart"), "Ctrl+Shift+F5");
         add(debug, ID_ATTACH, t("Attach to Process..."), "Ctrl+Alt+P");
         add(debug, ID_DETACH, t("Detach All"), "");
         sep(debug);
@@ -1571,7 +1602,7 @@ fn build_menu() -> HMENU {
         add(debug, ID_CLEAR_BPS, t("Delete All Breakpoints"), "Ctrl+Shift+F9");
         sub(t("&Debug"), debug);
         let proj = wm::CreatePopupMenu().unwrap_or_default();
-        add(proj, ID_ADD_FORM, t("Add Form..."), "");
+        add(proj, ID_ADD_FORM, t("Add Form..."), "Ctrl+Shift+A");
         add(proj, ID_ADD_USER_CONTROL, t("Add User Control..."), "");
         add(proj, ID_ADD_REPORT, t("Add Report..."), "");
         add(proj, ID_IMPORT_WINFORMS, t("Import WinForms Form..."), "");
@@ -1587,7 +1618,7 @@ fn build_menu() -> HMENU {
         sep(test);
         add(test, ID_COVERAGE, t("Analyze Code Coverage for All Tests"), "");
         let gitm = wm::CreatePopupMenu().unwrap_or_default();
-        add(gitm, ID_GIT_CHANGES, t("Git Changes..."), "Ctrl+Alt+G");
+        add(gitm, ID_GIT_CHANGES, t("Git Changes..."), "Ctrl+0, Ctrl+G");
         add(gitm, ID_BRANCHES, t("Switch Branch..."), "");
         add(gitm, ID_NEW_BRANCH, t("New Branch..."), "");
         add(gitm, ID_STASH, t("Stash Changes"), "");
@@ -2697,14 +2728,7 @@ impl Studio {
         items.push((PROPERTIES, t("Properties")));
         match win::popup(owner, &items) {
             0 => {}
-            VIEW_CODE => {
-                // The form's own code: its handlers, beside the form.
-                if let Some(code) = self.doc.path.as_ref().map(|p| p.with_extension("rs")).filter(|p| p.is_file()) {
-                    self.open_code(&code);
-                } else {
-                    self.add_handler_for_selected();
-                }
-            }
+            VIEW_CODE => self.view_code(),
             PROPERTIES => {
                 self.show_pane(Pane::Properties, true);
                 explorer::front_props(self.side);
@@ -2714,6 +2738,33 @@ impl Studio {
                 }
             }
             id => self.command(id as i32),
+        }
+    }
+
+    /// View > Code (F7): the form's own code - its handlers, beside the form; a control without
+    /// one given one.
+    fn view_code(&mut self) {
+        if self.doc.code.is_some() {
+            return;
+        }
+        if let Some(code) = self.doc.path.as_ref().map(|p| p.with_extension("rs")).filter(|p| p.is_file()) {
+            self.open_code(&code);
+        } else {
+            self.add_handler_for_selected();
+        }
+    }
+
+    /// View > Designer (Shift+F7): from a form's code (`name.rs` or the `name_ui.rs` Studio
+    /// writes), the form.
+    fn view_designer(&mut self) {
+        if self.doc.code.is_none() {
+            return;
+        }
+        let Some(path) = self.doc.path.clone() else { return };
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let stem = stem.strip_suffix("_ui").unwrap_or(&stem).to_string();
+        if let Some(form) = [phai_form::FORM_EXT, phai_form::OLD_FORM_EXT].iter().map(|ext| path.with_file_name(format!("{stem}.{ext}"))).find(|p| p.is_file()) {
+            self.open_path(&form);
         }
     }
 
@@ -7918,6 +7969,9 @@ impl Studio {
                 }
                 controls::status_text(self.status, 0, &said);
                 self.rebuild_menu();
+                if RESTART.swap(false, Ordering::Relaxed) {
+                    self.start_debugging();
+                }
             }
             Event::ValueSet { expr, result } => match result {
                 Ok(locals) => {
@@ -9896,6 +9950,50 @@ impl Studio {
                     d.send(phai_debug::Command::Pause);
                 }
             }
+            // Ctrl+Shift+F5: debugging stopped and started again; a program run without the
+            // debugger stopped, then debugged; nothing running, debugged.
+            ID_RESTART => match &self.debug {
+                Some(d) => {
+                    RESTART.store(true, Ordering::Relaxed);
+                    d.send(phai_debug::Command::Stop);
+                }
+                None => {
+                    self.stop();
+                    self.start_debugging();
+                }
+            },
+            ID_CANCEL_BUILD => {
+                let said = if cargo::cancel() { t("Build cancelled") } else { t("Nothing is building") };
+                controls::status_text(self.status, 0, said);
+            }
+            ID_NEXT_DOC | ID_PREV_DOC if self.tabs.len() > 1 => {
+                let n = self.tabs.len();
+                self.activate(if id == ID_NEXT_DOC { (self.active + 1) % n } else { (self.active + n - 1) % n });
+            }
+            ID_SHOW_PROPS => {
+                self.show_pane(Pane::Properties, true);
+                explorer::front_props(self.side);
+            }
+            ID_SHOW_EXPLORER => self.show_pane(Pane::Explorer, true),
+            ID_SHOW_TOOLBOX => self.show_pane(Pane::Toolbox, true),
+            ID_SHOW_OUTPUT | ID_ERROR_LIST => {
+                self.show_pane(Pane::Output, true);
+                if let Some(b) = self.bottom.as_ref() {
+                    b.show_tab(if id == ID_ERROR_LIST { 0 } else { 1 });
+                }
+            }
+            ID_VIEW_CODE => self.view_code(),
+            ID_VIEW_DESIGNER => self.view_designer(),
+            ID_COMMENT_ON | ID_COMMENT_OFF => {
+                if let Some(h) = self.code_shown() {
+                    phai_editor::view::set_comment(h, id == ID_COMMENT_ON);
+                }
+            }
+            ID_UPPER | ID_LOWER => {
+                if let Some(h) = self.code_shown() {
+                    phai_editor::view::change_case(h, id == ID_UPPER);
+                }
+            }
             ID_VIEW_SERVERS => {
                 let on = !explorer::servers_shown(self.side);
                 if on && !explorer::side_panes(self.side).0 && !explorer::side_panes(self.side).1 {
@@ -10942,8 +11040,14 @@ fn shortcut(msg: &wm::MSG) -> Option<i32> {
             if first != 0 {
                 return match (first, k, ctrl) {
                     (0x4B, 0x44, true) => Some(ID_FORMAT_DOC), // Ctrl+K, Ctrl+D
-                    (0x4B, 0x43, true) => Some(ID_COMMENT),    // Ctrl+K, Ctrl+C
-                    (0x4B, 0x55, true) => Some(ID_COMMENT),    // Ctrl+K, Ctrl+U
+                    (0x4B, 0x43, true) => Some(ID_COMMENT_ON), // Ctrl+K, Ctrl+C
+                    (0x4B, 0x55, true) => Some(ID_COMMENT_OFF), // Ctrl+K, Ctrl+U
+                    (0x4B, 0x46, true) => Some(ID_FORMAT_DOC), // Ctrl+K, Ctrl+F: Format Selection, the whole file as rustfmt does
+                    (0x52, 0x52, true) => Some(ID_RENAME),     // Ctrl+R, Ctrl+R
+                    (0xDC, 0x45, _) => Some(ID_ERROR_LIST),    // Ctrl+\, Ctrl+E
+                    (0xDC, 0x54, _) => Some(ID_TASK_LIST),     // Ctrl+\, Ctrl+T
+                    (0xDC, 0x43, _) => Some(ID_VIEW_AI),       // Ctrl+\, Ctrl+C: Copilot Chat
+                    (0x30, 0x47, _) => Some(ID_GIT_CHANGES),   // Ctrl+0, Ctrl+G
                     (0x4B, 0x4B, true) => Some(ID_BM_TOGGLE),  // Ctrl+K, Ctrl+K
                     (0x4B, 0x58, true) => Some(ID_SNIPPET),    // Ctrl+K, Ctrl+X
                     (0x4B, 0x54, true) => Some(ID_CALLS),      // Ctrl+K, Ctrl+T
@@ -10961,10 +11065,15 @@ fn shortcut(msg: &wm::MSG) -> Option<i32> {
             }
             let in_code = studio().is_some_and(|s| s.code_shown().is_some());
             let alt = unsafe { km::GetKeyState(0x12) } < 0;
-            if (k == 0x4B || k == 0x52 || ((k == 0x4D || k == 0x45) && in_code && !alt)) && ctrl && !shift {
+            if (k == 0x4B || k == 0x52 || k == 0xDC || (k == 0x30 && !alt) || ((k == 0x4D || k == 0x45) && in_code && !alt)) && ctrl && !shift {
                 CHORD.store(k, Ordering::Relaxed);
                 return Some(ID_CHORD);
             }
+        }
+        // Visual Studio's keys (the owner, 2026-12-02).
+        let in_box = !unsafe { km::GetFocus() }.0.is_null() && win::kind_of(unsafe { km::GetFocus() }) == Some(win::Kind::Edit);
+        if let Some(id) = vs_key(msg.wParam.0 as u16, ctrl, shift, alt, in_box) {
+            return Some(id);
         }
         match msg.wParam.0 {
             0x70 if !ctrl && !shift => return Some(ID_HELP_STUDIO),
@@ -10990,7 +11099,6 @@ fn shortcut(msg: &wm::MSG) -> Option<i32> {
             0x7A if shift => return Some(ID_STEP_OUT),
             0x7A => return Some(ID_STEP_INTO),
             0x13 if ctrl => return Some(ID_BREAK_ALL), // Ctrl+Alt+Break comes as Ctrl+Pause
-            0x03 => return Some(ID_BREAK_ALL),         // Ctrl+Break
             _ => {}
         }
     }
@@ -11022,7 +11130,8 @@ fn shortcut(msg: &wm::MSG) -> Option<i32> {
         (b'N', true) => Some(ID_NEW),
         (b'O', true) if shift => Some(ID_OPEN_PROJECT),
         (b'O', true) => Some(ID_OPEN),
-        (b'W', true) => Some(ID_CLOSE),
+        // Ctrl+W in the code is Visual Studio's Select Current Word; elsewhere it still closes.
+        (b'W', true) if !in_box => Some(ID_CLOSE),
         (b'S', true) if shift => Some(ID_SAVE_ALL),
         (b'S', true) => Some(ID_SAVE),
         // In a box Ctrl+Z is the box's own undo.
@@ -11034,12 +11143,42 @@ fn shortcut(msg: &wm::MSG) -> Option<i32> {
         (b'D', true) if !in_box => Some(ID_DUPLICATE),
         (b'A', true) if !in_box => Some(ID_SELECT_ALL),
         (b'B', true) => Some(ID_BUILD),
-        (0x73, _) if unsafe { km::GetKeyState(0x10) } < 0 => Some(ID_DEVICES),
-        (0x73, _) => Some(ID_PREVIEW),
         (0x74, _) if unsafe { km::GetKeyState(0x10) } < 0 => Some(ID_STOP),
         (0x74, _) => Some(ID_RUN),
         _ => None,
     }
+}
+
+/// Visual Studio's own keys (its General settings) for what Studio has: `vk` with Ctrl, Shift and
+/// Alt as pressed, `in_box` when a text box or the code has the keyboard. Chords (Ctrl+K, ...) and
+/// the keys Studio had before are in [`shortcut`].
+fn vs_key(vk: u16, ctrl: bool, shift: bool, alt: bool, in_box: bool) -> Option<i32> {
+    Some(match (vk, ctrl, shift, alt) {
+        (0x73, false, false, false) => ID_SHOW_PROPS,    // F4: Properties
+        (0x73, false, true, false) => ID_PROJECT_PROPS,  // Shift+F4: Property Pages
+        (0x73, true, false, false) => ID_CLOSE,          // Ctrl+F4
+        (0x73, true, true, false) => ID_PREVIEW,         // Ctrl+Shift+F4: Studio's Preview (F4 is Properties)
+        (0x76, false, false, false) => ID_VIEW_CODE,     // F7
+        (0x76, false, true, false) => ID_VIEW_DESIGNER,  // Shift+F7
+        (0x74, true, true, false) => ID_RESTART,         // Ctrl+Shift+F5
+        (0x75, true, false, false) => ID_NEXT_DOC,       // Ctrl+F6
+        (0x75, true, true, false) => ID_PREV_DOC,        // Ctrl+Shift+F6
+        (0x22, true, false, true) => ID_NEXT_DOC,        // Ctrl+Alt+PageDown
+        (0x21, true, false, true) => ID_PREV_DOC,        // Ctrl+Alt+PageUp
+        (0x24, true, false, true) => ID_PIN_TAB,         // Ctrl+Alt+Home
+        (0x4C, true, false, true) => ID_SHOW_EXPLORER,   // Ctrl+Alt+L
+        (0x58, true, false, true) => ID_SHOW_TOOLBOX,    // Ctrl+Alt+X
+        (0x4F, true, false, true) => ID_SHOW_OUTPUT,     // Ctrl+Alt+O
+        (0x03, true, _, false) => ID_CANCEL_BUILD,       // Ctrl+Break
+        (0x03, true, _, true) => ID_BREAK_ALL,           // Ctrl+Alt+Break
+        (0xBD, true, false, false) => ID_NAV_BACK,       // Ctrl+-
+        (0xBD, true, true, false) => ID_NAV_FORWARD,     // Ctrl+Shift+-
+        (0xBC, true, false, false) => ID_GO_TO_ALL,      // Ctrl+,
+        (0x54, true, true, false) => ID_GO_TO_ALL,       // Ctrl+Shift+T: Go To File
+        (0x41, true, true, false) => ID_ADD_FORM,        // Ctrl+Shift+A: Add New Item
+        (0x5A, true, true, false) if !in_box => ID_REDO, // Ctrl+Shift+Z
+        _ => return None,
+    })
 }
 
 /// Debug builds: a crash says what and where, with a backtrace, instead of vanishing.
@@ -12611,6 +12750,36 @@ mod {file}_ui;
 #[cfg(test)]
 mod add_form_tests {
     use super::*;
+
+    /// Visual Studio's keys for what Studio has (the owner, 2026-12-02), and what they leave to
+    /// the code editor.
+    #[test]
+    fn keys_as_visual_studios() {
+        let k = |vk: u16, ctrl, shift, alt| vs_key(vk, ctrl, shift, alt, false);
+        assert_eq!(k(0x73, false, false, false), Some(ID_SHOW_PROPS), "F4: Properties");
+        assert_eq!(k(0x73, true, false, false), Some(ID_CLOSE), "Ctrl+F4: Close");
+        assert_eq!(k(0x73, false, true, false), Some(ID_PROJECT_PROPS), "Shift+F4: Property Pages");
+        assert_eq!(k(0x73, true, true, false), Some(ID_PREVIEW), "Ctrl+Shift+F4: Preview");
+        assert_eq!(k(0x76, false, false, false), Some(ID_VIEW_CODE), "F7: Code");
+        assert_eq!(k(0x76, false, true, false), Some(ID_VIEW_DESIGNER), "Shift+F7: Designer");
+        assert_eq!(k(0x74, true, true, false), Some(ID_RESTART), "Ctrl+Shift+F5: Restart");
+        assert_eq!(k(0x03, true, false, false), Some(ID_CANCEL_BUILD), "Ctrl+Break: Cancel");
+        assert_eq!(k(0x03, true, false, true), Some(ID_BREAK_ALL), "Ctrl+Alt+Break: Break All");
+        assert_eq!(k(0xBD, true, false, false), Some(ID_NAV_BACK), "Ctrl+-");
+        assert_eq!(k(0xBD, true, true, false), Some(ID_NAV_FORWARD), "Ctrl+Shift+-");
+        assert_eq!(k(0x4C, true, false, true), Some(ID_SHOW_EXPLORER), "Ctrl+Alt+L");
+        assert_eq!(k(0x58, true, false, true), Some(ID_SHOW_TOOLBOX), "Ctrl+Alt+X");
+        assert_eq!(k(0x4F, true, false, true), Some(ID_SHOW_OUTPUT), "Ctrl+Alt+O");
+        assert_eq!(k(0x75, true, false, false), Some(ID_NEXT_DOC), "Ctrl+F6");
+        assert_eq!(k(0x41, true, true, false), Some(ID_ADD_FORM), "Ctrl+Shift+A");
+        // Ctrl+Shift+Z: Redo in the designer; in the code, the editor's own.
+        assert_eq!(k(0x5A, true, true, false), Some(ID_REDO));
+        assert_eq!(vs_key(0x5A, true, true, false, true), None);
+        // The editor's: Ctrl+L, Ctrl+U, Ctrl+], Ctrl+Enter, Ctrl+Shift+. and Ctrl+Shift+, pass by.
+        for (vk, shift) in [(0x4C, false), (0x55, false), (0x55, true), (0xDD, false), (0x0D, false), (0xBE, true), (0xBC, true)] {
+            assert_eq!(vs_key(vk, true, shift, false, true), None, "{vk:#x}");
+        }
+    }
 
     #[test]
     fn the_persons_own_snippets_are_read() {

@@ -2875,8 +2875,11 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
     if vk == 0x1B && v.list.is_none() && v.find.is_none() {
         notify(h, ESCAPE);
     }
+    if vs_key(h, v, vk, ctrl, shift) {
+        return true;
+    }
     // Ctrl+.: Quick Actions.
-    if vk == 0xBE && ctrl {
+    if vk == 0xBE && ctrl && !shift {
         notify(h, ACTIONS);
         return true;
     }
@@ -2884,7 +2887,8 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
         notify(h, SIGNATURE);
         return true;
     }
-    if vk == 0x20 && ctrl {
+    // Ctrl+Space, or Ctrl+J as Visual Studio's List Members.
+    if (vk == 0x20 || vk == 0x4A && !shift) && ctrl {
         v.list_at = word_before(v).0;
         // Its own words first; a language server, if the window has one, answers after.
         let dot = {
@@ -2933,11 +2937,12 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
         }
         _ => {}
     }
-    // Ctrl+= / Ctrl++ larger, Ctrl+- smaller, Ctrl+0 back to the usual size.
-    if ctrl && matches!(vk, 0xBB | 0x6B | 0xBD | 0x6D | 0x30 | 0x60) {
+    // Ctrl+= or the pad's Ctrl++ larger, its Ctrl+- smaller, its Ctrl+0 back to the usual size
+    // (Visual Studio's Ctrl+Shift+. and Ctrl+Shift+, are in `vs_key`; Ctrl+- is Navigate Backward).
+    if ctrl && matches!(vk, 0xBB | 0x6B | 0x6D | 0x60) {
         zoom(h, match vk {
             0xBB | 0x6B => 1,
-            0xBD | 0x6D => -1,
+            0x6D => -1,
             _ => 0,
         });
         return true;
@@ -2985,22 +2990,8 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
             v.model.select_all();
             moved(h);
         }
-        (0x43, true) | (0x58, true) => {
-            let s = v.model.selected_text();
-            if !s.is_empty() {
-                clipboard_set(h, &s);
-                if vk == 0x58 {
-                    v.model.insert("");
-                    changed(h);
-                }
-            }
-        }
-        (0x56, true) => {
-            if let Some(s) = clipboard_get(h) {
-                v.model.insert(&s);
-                changed(h);
-            }
-        }
+        (0x43, true) | (0x58, true) => copy_or_cut(h, v, vk == 0x58),
+        (0x56, true) => paste(h, v),
         (0x5A, true) => {
             v.model.undo();
             changed(h);
@@ -3012,6 +3003,139 @@ fn key(h: HWND, v: &mut View, vk: u16) -> bool {
         _ => return false,
     }
     true
+}
+
+/// Lines copied or cut whole (Ctrl+C or Ctrl+X with nothing chosen), as they went on the
+/// clipboard: pasted, they go in above the caret's line, as Visual Studio puts them.
+static LINE_CLIP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Ctrl+C or Ctrl+X (`cut`): what is chosen - or, with nothing chosen, the caret's line whole.
+fn copy_or_cut(h: HWND, v: &mut View, cut: bool) {
+    let s = v.model.selected_text();
+    if !s.is_empty() {
+        clipboard_set(h, &s);
+        *LINE_CLIP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if cut {
+            v.model.insert("");
+            changed(h);
+        }
+        return;
+    }
+    let line = if cut { v.model.cut_lines() } else { v.model.lines_text() };
+    if line.is_empty() {
+        return;
+    }
+    clipboard_set(h, &line);
+    *LINE_CLIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(line.replace("\r\n", "\n"));
+    if cut {
+        changed(h);
+    }
+}
+
+/// Ctrl+V: the clipboard's text at the caret - lines copied whole above the caret's line.
+fn paste(h: HWND, v: &mut View) {
+    let Some(s) = clipboard_get(h) else { return };
+    let whole = LINE_CLIP.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(s.replace("\r\n", "\n").as_str());
+    if whole && v.model.caret == v.model.anchor {
+        let line = v.model.buf.position(v.model.caret).0;
+        let col = v.model.caret - v.model.buf.line_start(line);
+        let start = v.model.buf.line_start(line);
+        v.model.caret = start;
+        v.model.anchor = start;
+        v.model.insert(&s);
+        // The caret stays where it was in its line, now below what came in.
+        v.model.caret += col;
+        v.model.anchor = v.model.caret;
+    } else {
+        v.model.insert(&s);
+    }
+    changed(h);
+}
+
+/// Visual Studio's editing keys besides the usual: Ctrl+L cuts the caret's line (Ctrl+Shift+L
+/// deletes it), Ctrl+Enter and Ctrl+Shift+Enter open a line above and below, Ctrl+U and
+/// Ctrl+Shift+U change case, Ctrl+] goes to the matching bracket (with Shift, choosing), Ctrl+W
+/// chooses the word, Ctrl+Backspace and Ctrl+Delete delete a word, Ctrl+Up and Ctrl+Down scroll a
+/// line, Ctrl+Shift+. and Ctrl+Shift+, zoom, Ctrl+Shift+Z redoes, Shift+Delete cuts,
+/// Ctrl+Insert copies, Shift+Insert pastes.
+fn vs_key(h: HWND, v: &mut View, vk: u16, ctrl: bool, shift: bool) -> bool {
+    match (vk, ctrl, shift) {
+        (0x4C, true, false) => {
+            let s = v.model.cut_lines();
+            if !s.is_empty() {
+                clipboard_set(h, &s);
+                *LINE_CLIP.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+            }
+            changed(h);
+        }
+        (0x4C, true, true) => {
+            v.model.cut_lines();
+            changed(h);
+        }
+        (0x0D, true, _) => {
+            v.model.open_line(!shift);
+            changed(h);
+        }
+        (0x55, true, _) => {
+            v.model.change_case(shift);
+            changed(h);
+        }
+        (0xDD, true, _) => {
+            if v.model.go_to_brace(shift) {
+                moved(h);
+            }
+        }
+        (0x57, true, false) => {
+            let at = v.model.caret;
+            v.model.select_word(at);
+            moved(h);
+        }
+        (0x08, true, _) => {
+            v.model.delete_word(true);
+            changed(h);
+        }
+        (0x2E, true, _) => {
+            v.model.delete_word(false);
+            changed(h);
+        }
+        (0x26 | 0x28, true, false) => {
+            let by: i64 = if vk == 0x26 { -1 } else { 1 };
+            v.top = (v.top as i64 + by).clamp(0, v.row_count().saturating_sub(1) as i64) as usize;
+            update_scroll(h);
+            caret_in_place(h);
+            unsafe {
+                let _ = Gdi::InvalidateRect(Some(h), None, false);
+            }
+        }
+        (0xBE, true, true) => zoom(h, 1),
+        (0xBC, true, true) => zoom(h, -1),
+        (0x5A, true, true) => {
+            v.model.redo();
+            changed(h);
+        }
+        (0x2E, false, true) => copy_or_cut(h, v, true),
+        (0x2D, true, false) => copy_or_cut(h, v, false),
+        (0x2D, false, true) => paste(h, v),
+        _ => return false,
+    }
+    true
+}
+
+/// Ctrl+K, Ctrl+C (`on`) and Ctrl+K, Ctrl+U from a menu: the chosen lines commented, or a comment
+/// taken off each.
+pub fn set_comment(h: HWND, on: bool) {
+    if let Some(v) = view(h) {
+        v.model.set_comment(v.lang.comment_mark(), on);
+        changed(h);
+    }
+}
+
+/// Edit > Advanced > Make Uppercase (`upper`) or Make Lowercase.
+pub fn change_case(h: HWND, upper: bool) {
+    if let Some(v) = view(h) {
+        v.model.change_case(upper);
+        changed(h);
+    }
 }
 
 /// The text as a Windows edit box gives it: lines ending in CR LF.
@@ -3803,6 +3927,74 @@ mod edit_box_tests {
         // (0, -1): everything.
         send(ed, 0x00B1, 0, -1);
         assert_eq!(selected_text(ed), "select 1\nfrom ไทย");
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// A key with Ctrl and Shift as given: set in this thread's own key state only (what
+    /// `GetKeyState` reads) - the real keyboard is not touched.
+    fn press(ed: HWND, vk: u16, ctrl: bool, shift: bool) {
+        let mut keys = [0u8; 256];
+        keys[0x11] = if ctrl { 0x80 } else { 0 };
+        keys[0x10] = if shift { 0x80 } else { 0 };
+        unsafe {
+            let _ = km::SetKeyboardState(&keys);
+            wm::SendMessageW(ed, wm::WM_KEYDOWN, Some(WPARAM(vk as usize)), Some(LPARAM(1)));
+            let _ = km::SetKeyboardState(&[0u8; 256]);
+        }
+    }
+
+    /// Visual Studio's editing keys through the window, as a person presses them (the ones that
+    /// leave the clipboard alone; Ctrl+L and Ctrl+C on a line are checked in the model's tests).
+    #[test]
+    fn visual_studios_keys() {
+        let (host, ed) = host();
+        let set = |t: &str, a: isize, b: isize| {
+            let w = win::wide(t);
+            send(ed, wm::WM_SETTEXT, 0, w.as_ptr() as isize);
+            send(ed, 0x00B1, a as usize, b);
+        };
+        // Ctrl+Shift+L: the line deleted.
+        set("one
+two
+three", 6, 6);
+        press(ed, 0x4C, true, true);
+        assert_eq!(text(ed), "one
+three");
+        // Ctrl+Enter and Ctrl+Shift+Enter: lines opened above and below, indented as the caret's.
+        set("    x", 5, 5);
+        press(ed, 0x0D, true, false);
+        assert_eq!(text(ed), "    
+    x");
+        press(ed, 0x0D, true, true);
+        assert_eq!(text(ed), "    
+    
+    x");
+        // Ctrl+Shift+U and Ctrl+U: case.
+        set("select name", 7, 11);
+        press(ed, 0x55, true, true);
+        assert_eq!(text(ed), "select NAME");
+        press(ed, 0x55, true, false);
+        assert_eq!(text(ed), "select name");
+        // Ctrl+W: the word chosen.
+        set("select name", 8, 8);
+        press(ed, 0x57, true, false);
+        assert_eq!(selected_text(ed), "name");
+        // Ctrl+]: to the matching bracket and back.
+        set("f(a, (b))", 1, 1);
+        press(ed, 0xDD, true, false);
+        assert_eq!(view(ed).map(|v| v.model.caret), Some(9));
+        press(ed, 0xDD, true, false);
+        assert_eq!(view(ed).map(|v| v.model.caret), Some(1));
+        // Ctrl+Backspace: a word; Ctrl+Z undoes it, Ctrl+Shift+Z does it again.
+        set("let value", 9, 9);
+        press(ed, 0x08, true, false);
+        assert_eq!(text(ed), "let ");
+        press(ed, 0x5A, true, false);
+        assert_eq!(text(ed), "let value");
+        press(ed, 0x5A, true, true);
+        assert_eq!(text(ed), "let ");
         unsafe {
             let _ = wm::DestroyWindow(host);
         }

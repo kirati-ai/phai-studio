@@ -106,6 +106,9 @@ impl Now {
             ID_COMMENT | ID_FORMAT_DOC | ID_FOLD | ID_FOLD_ALL | ID_SNIPPET | ID_BM_TOGGLE | ID_BM_NEXT | ID_BM_PREV | ID_BM_CLEAR | ID_MOVE_UP | ID_MOVE_DOWN => self.code,
             ID_FIND_IN_FILES | ID_GO_TO_ALL => self.project,
             ID_NAV_BACK => self.back,
+            ID_COMMENT_ON | ID_COMMENT_OFF | ID_UPPER | ID_LOWER | ID_VIEW_DESIGNER => self.code,
+            ID_VIEW_CODE => self.form,
+            ID_RESTART => self.project,
             ID_NAV_FORWARD => self.forward,
             // View
             ID_PREVIEW => self.form,

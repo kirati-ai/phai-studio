@@ -283,6 +283,17 @@ impl Model {
     /// not blank already is - uncommented. The comment goes at the lines' least indent, as Visual
     /// Studio puts it; one undo step, and the selection keeps to the same lines.
     pub fn toggle_comment(&mut self, mark: &str) {
+        self.comment_lines(mark, None);
+    }
+
+    /// Ctrl+K, Ctrl+C (`Some(true)`): the chosen lines commented, even those that already are, as
+    /// Visual Studio's Comment Selection; Ctrl+K, Ctrl+U (`Some(false)`): one comment taken off
+    /// each line that has one. `None` toggles, as Ctrl+/.
+    pub fn set_comment(&mut self, mark: &str, on: bool) {
+        self.comment_lines(mark, Some(on));
+    }
+
+    fn comment_lines(&mut self, mark: &str, want: Option<bool>) {
         let (a, b) = self.selection();
         let first = self.buf.position(a).0;
         let (mut last, last_col) = self.buf.position(b);
@@ -294,7 +305,10 @@ impl Model {
         if filled.is_empty() {
             return;
         }
-        let commented = filled.iter().all(|l| l.trim_start().starts_with(mark));
+        let commented = match want {
+            Some(on) => !on,
+            None => filled.iter().all(|l| l.trim_start().starts_with(mark)),
+        };
         let indent = filled.iter().map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
         let start = self.buf.line_start(first);
         let end = self.buf.line_start(last) + lines.last().map(|l| l.len()).unwrap_or(0);
@@ -306,11 +320,17 @@ impl Model {
             let at = self.buf.line_start(first + k);
             if commented {
                 let i = l.len() - l.trim_start().len();
+                if !l[i..].starts_with(mark) {
+                    continue;
+                }
                 let gone = if l[i + mark.len()..].starts_with(' ') { mark.len() + 1 } else { mark.len() };
                 spans.push((at + i, at + i + gone, String::new()));
             } else {
                 spans.push((at + indent, at + indent, format!("{mark} ")));
             }
+        }
+        if spans.is_empty() {
+            return;
         }
         let refs: Vec<(usize, usize, &str)> = spans.iter().map(|(a, b, t)| (*a, *b, t.as_str())).collect();
         let whole = self.caret != self.anchor;
@@ -1031,6 +1051,114 @@ impl Model {
 {block}"), caret + shift, anchor + shift);
     }
 
+    /// The chosen lines (the caret's when nothing is chosen): from the first's start to the start of
+    /// the line after the last - or the end of the text, when the last is the last.
+    fn lines_span(&self) -> (usize, usize) {
+        let (first, last) = self.chosen_lines();
+        let start = self.buf.line_start(first);
+        let end = if last + 1 < self.buf.line_count() { self.buf.line_start(last + 1) } else { self.buf.len() };
+        (start, end)
+    }
+
+    /// The chosen lines' text ending in a line break - what Ctrl+C or Ctrl+X take with nothing
+    /// chosen, so a paste puts them back as whole lines, as Visual Studio does.
+    pub fn lines_text(&self) -> String {
+        let (start, end) = self.lines_span();
+        let mut text = self.buf.slice(start, end);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text
+    }
+
+    /// Ctrl+L: the chosen lines (or the caret's) taken out, their text given back for the
+    /// clipboard ([`Model::lines_text`]); Ctrl+Shift+L is the same with the text let go. The caret
+    /// goes to the start of the line that takes their place.
+    pub fn cut_lines(&mut self) -> String {
+        if self.buf.is_empty() {
+            return String::new();
+        }
+        let text = self.lines_text();
+        let (start, end) = self.lines_span();
+        // The last line has no break after it: the break before it goes with it.
+        let from = if end == self.buf.len() && start > 0 && !self.buf.slice(start, end).ends_with('\n') { start - 1 } else { start };
+        self.replace_range(from, end, "", from, from);
+        let line = self.buf.position(self.caret).0;
+        self.caret = self.buf.line_start(line);
+        self.anchor = self.caret;
+        text
+    }
+
+    /// Ctrl+Enter (`above`) and Ctrl+Shift+Enter: a new line above or below the caret's, with its
+    /// indent, the caret on it.
+    pub fn open_line(&mut self, above: bool) {
+        let (line, _) = self.buf.position(self.caret);
+        let current = self.buf.line(line);
+        let indent: String = current.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        if above {
+            let at = self.buf.line_start(line);
+            self.replace_range(at, at, &format!("{indent}\n"), at + indent.len(), at + indent.len());
+        } else {
+            let at = self.buf.line_start(line) + current.len();
+            let caret = at + 1 + indent.len();
+            self.replace_range(at, at, &format!("\n{indent}"), caret, caret);
+        }
+    }
+
+    /// Ctrl+Shift+U (`upper`) and Ctrl+U: the chosen text in capitals or small letters, still
+    /// chosen; with nothing chosen, the letter after the caret, and the caret past it.
+    pub fn change_case(&mut self, upper: bool) {
+        let (a, b) = self.selection();
+        let (a, b, keep) = if a == b {
+            let (line, col) = self.buf.position(a);
+            match self.buf.line(line)[col..].chars().next() {
+                Some(c) => (a, a + c.len_utf8(), false),
+                None => return,
+            }
+        } else {
+            (a, b, true)
+        };
+        let old = self.buf.slice(a, b);
+        let new = if upper { old.to_uppercase() } else { old.to_lowercase() };
+        let end = a + new.len();
+        let (caret, anchor) = match (keep, self.caret >= self.anchor) {
+            (false, _) => (end, end),
+            (true, true) => (end, a),
+            (true, false) => (a, end),
+        };
+        if new == old {
+            self.caret = caret;
+            self.anchor = anchor;
+            return;
+        }
+        self.replace_range(a, b, &new, caret, anchor);
+    }
+
+    /// Ctrl+Backspace (`back`) and Ctrl+Delete: the word before or after the caret taken out, or
+    /// what is chosen.
+    pub fn delete_word(&mut self, back: bool) {
+        if self.caret == self.anchor {
+            self.move_caret(if back { Move::WordLeft } else { Move::WordRight }, true);
+        }
+        self.insert("");
+    }
+
+    /// Ctrl+] (and with Shift, choosing all the way): the caret to the bracket that matches the one
+    /// beside it - after a closing one, before an opening one, so a second press goes back.
+    pub fn go_to_brace(&mut self, select: bool) -> bool {
+        // The pair, opening one first; which of them is beside the caret, as `matching_brace` looks:
+        // after the caret first, then before it.
+        let Some((open, close)) = matching_brace(&self.buf.text(), self.caret) else { return false };
+        let c = self.caret;
+        let at_close = close == c || (open != c && close + 1 == c);
+        self.caret = if at_close { open } else { close + 1 };
+        if !select {
+            self.anchor = self.caret;
+        }
+        self.goal = None;
+        true
+    }
+
     /// Indents the selected lines one level (`out` false) or takes one level off them.
     pub fn indent_lines(&mut self, out: bool) {
         let (a, b) = self.selection();
@@ -1374,6 +1502,97 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(text: &str, caret: usize, anchor: usize) -> Model {
+        let mut m = Model::new(text);
+        m.caret = caret;
+        m.anchor = anchor;
+        m
+    }
+
+    #[test]
+    fn comment_and_uncomment_apart() {
+        let mut m = at("a\n// b\n", 0, 7);
+        m.set_comment("//", true);
+        assert_eq!(m.buf.text(), "// a\n// // b\n");
+        m.set_comment("//", false);
+        assert_eq!(m.buf.text(), "a\n// b\n");
+        m.set_comment("//", false);
+        assert_eq!(m.buf.text(), "a\nb\n");
+        // Nothing commented: nothing to take off, nothing to undo.
+        m.set_comment("//", false);
+        assert_eq!(m.buf.text(), "a\nb\n");
+        m.undo();
+        assert_eq!(m.buf.text(), "a\n// b\n");
+    }
+
+    #[test]
+    fn lines_cut_and_deleted() {
+        let mut m = at("one\ntwo\nthree", 5, 5);
+        assert_eq!(m.cut_lines(), "two\n");
+        assert_eq!(m.buf.text(), "one\nthree");
+        assert_eq!(m.caret, 4);
+        // The last line: its break before it goes, the text comes with one.
+        assert_eq!(m.cut_lines(), "three\n");
+        assert_eq!(m.buf.text(), "one");
+        assert_eq!(m.caret, 0);
+        m.undo();
+        assert_eq!(m.buf.text(), "one\nthree");
+        // Two lines chosen.
+        let mut m = at("a\nb\nc\n", 0, 3);
+        assert_eq!(m.cut_lines(), "a\nb\n");
+        assert_eq!(m.buf.text(), "c\n");
+        assert_eq!(at("x\ny", 3, 3).lines_text(), "y\n");
+        assert_eq!(Model::new("").cut_lines(), "");
+    }
+
+    #[test]
+    fn a_line_opened_above_and_below() {
+        let mut m = at("fn a() {\n    let x = 1;\n}", 15, 15);
+        m.open_line(true);
+        assert_eq!(m.buf.text(), "fn a() {\n    \n    let x = 1;\n}");
+        assert_eq!(m.caret, 13);
+        let mut m = at("fn a() {\n    let x = 1;\n}", 15, 15);
+        m.open_line(false);
+        assert_eq!(m.buf.text(), "fn a() {\n    let x = 1;\n    \n}");
+        assert_eq!(m.caret, 28);
+    }
+
+    #[test]
+    fn case_changed() {
+        let mut m = at("let Name = 1;", 4, 8);
+        m.change_case(true);
+        assert_eq!(m.buf.text(), "let NAME = 1;");
+        assert_eq!(m.selection(), (4, 8));
+        m.change_case(false);
+        assert_eq!(m.buf.text(), "let name = 1;");
+        // Nothing chosen: the letter after the caret, then on past it.
+        let mut m = at("abc", 0, 0);
+        m.change_case(true);
+        m.change_case(true);
+        assert_eq!(m.buf.text(), "ABc");
+        assert_eq!(m.caret, 2);
+        // Thai has no capitals: unchanged, nothing to undo.
+        let mut m = at("ไทย", 0, 9);
+        m.change_case(true);
+        assert_eq!(m.buf.text(), "ไทย");
+        assert!(!m.can_undo());
+    }
+
+    #[test]
+    fn words_deleted_and_braces_matched() {
+        let mut m = at("let value = 1;", 9, 9);
+        m.delete_word(true);
+        assert_eq!(m.buf.text(), "let  = 1;");
+        let mut m = at("fn a() { b(); }", 7, 7);
+        assert!(m.go_to_brace(false));
+        assert_eq!(m.caret, 15);
+        assert!(m.go_to_brace(false));
+        assert_eq!(m.caret, 7);
+        assert!(m.go_to_brace(true));
+        assert_eq!(m.selection(), (7, 15));
+        assert!(!at("none", 1, 1).go_to_brace(false));
+    }
 
     fn at_end(text: &str) -> Model {
         let mut m = Model::new(text);

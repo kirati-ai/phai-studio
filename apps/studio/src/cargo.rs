@@ -602,6 +602,20 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The cargo of the build going on, its process id; and whether it was cancelled.
+static BUILDING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Build > Cancel Build (Ctrl+Break): the cargo building now ended with everything it started
+/// (rustc too), the steps after it not taken. Whether a build was going on.
+pub fn cancel() -> bool {
+    let Some(pid) = *BUILDING.lock().unwrap_or_else(|e| e.into_inner()) else { return false };
+    CANCELLED.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Its whole tree: cargo's rustc and build scripts would go on without it.
+    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    true
+}
+
 /// Does `job` to `project` (all of its workspace when `whole`) on another thread, each step in
 /// turn, and posts [`WM_BUILD_DONE`] to `window` when it ends.
 pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: bool, release: bool) {
@@ -611,12 +625,20 @@ pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: 
         let mut out = Outcome { then_run, job, ok: true, ..Default::default() };
         let package = package_name(&project);
         let one = if job == Job::Test { TEST_FILTER.lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
+        CANCELLED.store(false, std::sync::atomic::Ordering::Relaxed);
         for mut args in job_args(job, whole, package.as_deref(), release) {
             // One test only: its path ends so (`web::tests::name` in `app::web::tests::name`).
             if let Some(name) = &one {
                 args.push(name.clone());
             }
             step(target, &project, &args, &mut out);
+            if CANCELLED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                out.ok = false;
+                out.then_run = false;
+                out.cargo_error = None;
+                post_line(target, phai_ui::text::t("Build cancelled").to_string());
+                break;
+            }
             if !out.ok || out.no_cargo {
                 break;
             }
@@ -753,6 +775,7 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
                 match child {
                     Err(_) => out.no_cargo = true,
                     Ok(mut child) => {
+                        *BUILDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
                         // Cargo's progress and its own errors come on stderr; read it alongside.
                         let stderr = child.stderr.take();
                         let errs = std::thread::spawn(move || {
@@ -777,6 +800,7 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
                         }
                         out.tests.extend(tests_of(&other));
                         let status = child.wait().ok();
+                        *BUILDING.lock().unwrap_or_else(|e| e.into_inner()) = None;
                         let err_lines = errs.join().unwrap_or_default();
                         out.ok = status.is_some_and(|s| s.success());
                         if !out.ok {
@@ -814,6 +838,53 @@ pub fn run(exe: &Path, target: HWND) -> std::io::Result<Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_building_nothing_to_cancel() {
+        assert!(!cancel());
+    }
+
+    /// Build > Cancel Build: a build whose build script would take a minute ends within seconds of
+    /// Ctrl+Break, cargo and the script both, the build failed. Runs cargo.
+    #[test]
+    #[ignore]
+    fn a_build_is_cancelled() {
+        let dir = std::env::temp_dir().join(format!("phai-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]
+name = \"slow\"
+version = \"0.1.0\"
+edition = \"2021\"
+
+[workspace]
+").unwrap();
+        std::fs::write(dir.join("build.rs"), "fn main() { std::thread::sleep(std::time::Duration::from_secs(60)); }
+").unwrap();
+        std::fs::write(dir.join("src").join("main.rs"), "fn main() {}
+").unwrap();
+        let project = dir.clone();
+        let started = std::time::Instant::now();
+        let builder = std::thread::spawn(move || {
+            let mut out = Outcome { ok: true, ..Default::default() };
+            step(0, &project, &["build".to_string()], &mut out);
+            out.ok
+        });
+        // Its build script running.
+        while BUILDING.lock().unwrap().is_none() && started.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        assert!(cancel(), "a build was going on");
+        let ok = builder.join().unwrap();
+        let took = started.elapsed().as_secs();
+        assert!(!ok, "a cancelled build has not succeeded");
+        assert!(took < 30, "ended at once, not after the script's minute: {took} s");
+        assert!(BUILDING.lock().unwrap().is_none());
+        assert!(!cancel(), "nothing left to cancel");
+        CANCELLED.store(false, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn cargo_json_becomes_diagnostics_and_the_program_path() {
