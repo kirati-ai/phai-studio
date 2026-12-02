@@ -54,7 +54,7 @@ font_size = 10                 # pt ของทุก control; ไม่ใส�
 [[menu]]
 label = "&File"
 items = [
-  { id = "open", label = "Open...", key = "Ctrl+O" },
+  { id = "open", label = "Open...", key = "Ctrl+O" },   # กดได้จริงทั้งหน้าต่าง ก่อนกล่องที่มีเคอร์เซอร์ (phai_ui::keys); สองจังหวะได้: "Ctrl+K, Ctrl+C"
   { separator = true },
   { id = "exit", label = "Exit" },
 ]

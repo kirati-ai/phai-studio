@@ -226,6 +226,11 @@ fn modal(owner: Option<HWND>, hwnd: HWND, focus: HWND) -> Option<String> {
                 wm::PostQuitMessage(msg.wParam.0 as i32);
                 break;
             }
+            // Alt+Break or Ctrl+Break: Cancel, as SQL Server Management Studio stops a query.
+            if is_break(&msg) {
+                wm::SendMessageW(hwnd, wm::WM_COMMAND, Some(WPARAM(ID_CANCEL as usize)), Some(LPARAM(0)));
+                continue;
+            }
             if !wm::IsDialogMessageW(hwnd, &msg).as_bool() {
                 let _ = wm::TranslateMessage(&msg);
                 wm::DispatchMessageW(&msg);
@@ -260,8 +265,14 @@ pub fn ask_lines(owner: Option<HWND>, title: &str, prompt: &str, initial: &str) 
     modal(owner, hwnd, edit).map(|s| s.replace("\r\n", "\n"))
 }
 
+/// Alt+Break (VK_PAUSE, a system key) or Ctrl+Break (VK_CANCEL) pressed.
+fn is_break(msg: &wm::MSG) -> bool {
+    (msg.message == wm::WM_SYSKEYDOWN && msg.wParam.0 == 0x13) || (msg.message == wm::WM_KEYDOWN && msg.wParam.0 == 0x03)
+}
+
 /// Shows `text` with a Cancel button while `work` runs on another thread. `work` is handed a flag
-/// that Cancel sets, and should give up soon after. `None` when cancelled.
+/// that Cancel sets (Esc, Alt+Break and Ctrl+Break too), and should give up soon after. `None` when
+/// cancelled.
 pub fn wait_for<T: Send + 'static>(owner: Option<HWND>, title: &str, text: &str, work: impl FnOnce(Arc<AtomicBool>) -> T + Send + 'static) -> Option<T> {
     let spec = Spec { title, prompt: text, initial: None, password: false, ok_label: "", lines: false, cancel_label: t("Cancel"), size: (360, 130) };
     let hwnd = make(owner, &spec);

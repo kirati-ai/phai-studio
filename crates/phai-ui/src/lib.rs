@@ -21,6 +21,7 @@
 //! | [`print`] | PrintDocument, its dialogs and print preview |
 //! | [`report`] | banded reports: headers, groups, totals - previewed, printed, saved as PDF |
 //! | [`dialogs`] | ask for a line of text; "waiting" with Cancel |
+//! | [`keys`] | the keys beside a form's menu items made to work, two-step keys, other keys for an item |
 //! | [`inspect`] | the Live Inspector: F12 in a debug build, a control's look and properties changed live |
 //! | [`shot`] | photograph a window to PNG |
 //!
@@ -45,6 +46,7 @@ pub mod gridfilter;
 pub mod icon;
 pub mod inspect;
 pub mod invoke;
+pub mod keys;
 pub mod layout;
 pub mod mdi;
 pub mod picture;

@@ -3910,6 +3910,10 @@ pub fn run_loop(dialog: Option<HWND>) {
             if quiet && ((wm::WM_KEYFIRST..=wm::WM_KEYLAST).contains(&msg.message) || (wm::WM_MOUSEFIRST..=wm::WM_MOUSELAST).contains(&msg.message)) {
                 continue;
             }
+            // The keys beside the menu's items, before the box with the focus gets them.
+            if crate::keys::translate(&msg) {
+                continue;
+            }
             if let Some(d) = dialog {
                 if wm::IsDialogMessageW(d, &msg).as_bool() {
                     continue;
@@ -4221,6 +4225,9 @@ pub fn modal_loop(dialog: HWND, owner: HWND) {
                 // WM_QUIT belongs to the program's own loop: put it back for that one.
                 wm::PostQuitMessage(msg.wParam.0 as i32);
                 break;
+            }
+            if crate::keys::translate(&msg) {
+                continue;
             }
             if wm::IsDialogMessageW(dialog, &msg).as_bool() {
                 continue;
