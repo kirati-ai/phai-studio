@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.18</b> (1 ธ.ค. 2569 · 2026-12-01)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.19</b> (2 ธ.ค. 2569 · 2026-12-02)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -47,7 +47,7 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 ### เริ่มใช้
 
 1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
-2. ดาวน์โหลด `PhaiStudio-0.2.18-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. ดาวน์โหลด `PhaiStudio-0.2.19-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
 3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
 
@@ -91,7 +91,7 @@ your own machine, running on old hardware, depending on no one's service that co
 ### Getting started
 
 1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
-2. Download `PhaiStudio-0.2.18-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. Download `PhaiStudio-0.2.19-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    and run it. It installs for you alone and needs no administrator.
 3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
 
@@ -122,7 +122,7 @@ button { border-radius: 10px; }
 
 ## มีอะไรใหม่ / What's new
 
-**ในรุ่นถัดไป (อยู่ใน main แล้ว ยังไม่ออกรุ่น) / Coming next (in main, not released yet)**
+**v0.2.19** (2026-12-02)
 - ตาราง (Grid) 100,000 แถวใส่ข้อมูลในราว 0.25 วินาที เรียงหรือค้นในไม่ถึง 1 วินาที / a Grid takes 100,000 rows in about 0.25 s, sorts or finds in under 1 s
 - ตัวแก้โค้ดพิมพ์ในไฟล์ 100,000 บรรทัดได้ลื่น (13-20 ms ต่อตัวอักษร) / the code editor types smoothly in a 100,000-line file (13-20 ms a key)
 - กราฟบนเว็บและมือถือ / charts on the web and phones

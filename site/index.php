@@ -246,6 +246,12 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.19', '2 ธ.ค. 2569', [
+            'ตาราง (Grid) เร็วขึ้นมาก: เก็บแถวเองแล้วให้ Windows วาดเฉพาะแถวที่เห็น 100,000 แถวใส่ข้อมูลในราว 0.25 วินาที (เดิมเกิน 30 วินาที) เรียงหรือค้นไม่ถึง 1 วินาที ผลรวมด้านล่างไม่หน่วงแล้ว การจัดกลุ่มเป็นแถวหัวกลุ่มที่คลิกพับและกางได้',
+            'ตัวแก้โค้ดลื่นกับไฟล์ยาว: แก้ตรงไหนก็คิดใหม่เฉพาะตรงนั้น ไฟล์ 100,000 บรรทัดพิมพ์ได้ 13-20 มิลลิวินาทีต่อตัวอักษร (เดิม 231)',
+            'กราฟบนเว็บและมือถือ: ฟอร์มที่มีกราฟ build เป็นหน้าเว็บได้แล้ว หน้าตาเหมือนบน Windows ทุกอย่าง ชี้แล้วเห็นค่า เพิ่มจุดสดได้',
+            'Server Explorer เปิดไฟล์ฐานข้อมูลด้วย phai-sql เครื่องยนต์ฐานข้อมูลของ Phai เอง รวมไฟล์ที่เข้ารหัส และเส้นตารางในธีมมืดไม่สว่างจ้าอีกต่อไป',
+        ]],
         ['0.2.18', '1 ธ.ค. 2569', [
             'workspace (.phw): ทุก project ในหน้าต่าง Project มีลูกศรให้กางดูโฟลเดอร์และไฟล์ข้างใน กางเมื่อไรจึงอ่านไฟล์ของ project นั้น workspace ใหญ่จึงยังเปิดเร็ว และเปิด .phj เดี่ยว ๆ หัวต้นไม้ใช้ชื่อจากไฟล์ project',
         ]],
@@ -514,6 +520,12 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.19', '2 Dec 2026', [
+            'A much faster Grid: it keeps its rows itself and Windows draws only those in sight - 100,000 rows go in in about 0.25 s (over 30 s before), sort or find in under a second, the totals below no longer slow it; grouping shows heading rows a click folds and opens',
+            'The code editor stays smooth in a long file: an edit is worked out again only where it was made - 13-20 ms a key in a 100,000-line file (231 ms before)',
+            'Charts on the web and on phones: a form with a chart now builds for the browser, looking exactly as on Windows, its values under the finger or mouse, points added live',
+            'Server Explorer opens database files with phai-sql, Phai\'s own database engine, encrypted ones too; and grid lines no longer glare in the dark theme',
+        ]],
         ['0.2.18', '1 Dec 2026', [
             'Workspaces (.phw): every project in Project has its arrow to open it out to its folders and files, read when opened, so a large workspace still opens at once; a .phj opened alone heads its tree with the project file\'s name',
         ]],
