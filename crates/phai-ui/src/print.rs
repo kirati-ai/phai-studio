@@ -236,6 +236,35 @@ impl PrintPageEventArgs {
     pub fn hdc(&self) -> HDC {
         self.dc
     }
+
+    /// A drawing made for the screen - `width` by `height` pixels, as a control's Paint draws it
+    /// ([`crate::paint::PaintEventArgs`]) - drawn on the page in `area`, as large as fits with its
+    /// shape kept, across the middle and from the top. Lines and words stay lines and words, sharp at any size (a PDF
+    /// zooms in without blur). Words take the font of `font_of` (the control it was drawn in), so
+    /// they measure as they did on screen; with it, the drawing is made at most twice as large as
+    /// it shows there (a small diagram readable, not blown up to the whole sheet).
+    pub fn draw_picture(&self, area: Bounds, width: i32, height: i32, font_of: Option<HWND>, draw: impl FnOnce(&crate::paint::PaintEventArgs)) {
+        let (w, h) = (width.max(1), height.max(1));
+        let mut s = (area.width as f32 / w as f32).min(area.height as f32 / h as f32);
+        if let Some(f) = font_of {
+            // A pixel at the window's scale is 100/dpi hundredths of an inch: twice that at most.
+            let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(f) }.max(96);
+            s = s.min(200.0 / dpi as f32);
+        }
+        let ox = area.x as f32 + (area.width as f32 - w as f32 * s) / 2.0;
+        let oy = area.y as f32;
+        unsafe {
+            let saved = Gdi::SaveDC(self.dc);
+            Gdi::SetGraphicsMode(self.dc, Gdi::GM_ADVANCED);
+            let _ = Gdi::SetWorldTransform(self.dc, &Gdi::XFORM { eM11: s, eM12: 0.0, eM21: 0.0, eM22: s, eDx: ox, eDy: oy });
+            let font = font_of.map(|f| wm::SendMessageW(f, wm::WM_GETFONT, None, None).0).filter(|f| *f != 0);
+            let font = font.map(|f| Gdi::HGDIOBJ(f as *mut _)).unwrap_or_else(|| Gdi::GetStockObject(Gdi::DEFAULT_GUI_FONT));
+            Gdi::SelectObject(self.dc, font);
+            let _ = Gdi::IntersectClipRect(self.dc, 0, 0, w, h);
+            draw(&crate::paint::PaintEventArgs::new(self.dc, w, h));
+            let _ = Gdi::RestoreDC(self.dc, saved);
+        }
+    }
 }
 
 impl Drop for PrintPageEventArgs {
@@ -935,6 +964,39 @@ extern "system" fn preview_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A screen drawing on a page: scaled to fit with its shape kept, in the middle.
+    #[test]
+    fn a_screen_drawing_fits_the_page() {
+        unsafe {
+            let screen = Gdi::GetDC(None);
+            let dc = Gdi::CreateCompatibleDC(Some(screen));
+            let bmp = Gdi::CreateCompatibleBitmap(screen, 200, 200);
+            Gdi::ReleaseDC(None, screen);
+            let old = Gdi::SelectObject(dc, bmp.into());
+            let white = Gdi::CreateSolidBrush(COLORREF(0xFFFFFF));
+            Gdi::FillRect(dc, &RECT { left: 0, top: 0, right: 200, bottom: 200 }, white);
+            let _ = Gdi::DeleteObject(white.into());
+            {
+                let e = PrintPageEventArgs::new(dc, 1, Bounds { x: 0, y: 0, width: 200, height: 200 }, Bounds { x: 0, y: 0, width: 200, height: 200 }, true);
+                let mut got = (0, 0);
+                // 100 x 50 pixels into 200 x 200: twice as large, 200 x 100, from the top.
+                e.draw_picture(Bounds { x: 0, y: 0, width: 200, height: 200 }, 100, 50, None, |p| {
+                    got = (p.width, p.height);
+                    p.fill_rect(0, 0, 100, 50, "#ff0000");
+                });
+                assert_eq!(got, (100, 50));
+            }
+            let px = |x, y| Gdi::GetPixel(dc, x, y).0 & 0xFFFFFF;
+            assert_eq!(px(100, 50), 0x0000FF, "the middle red");
+            assert_eq!(px(195, 95), 0x0000FF, "scaled to the page's width");
+            assert_eq!(px(5, 3), 0x0000FF, "from the top");
+            assert_eq!(px(100, 150), 0xFFFFFF, "below it, the paper");
+            Gdi::SelectObject(dc, old);
+            let _ = Gdi::DeleteObject(bmp.into());
+            let _ = Gdi::DeleteDC(dc);
+        }
+    }
 
     #[test]
     fn a_devnames_block_gives_its_printer() {
