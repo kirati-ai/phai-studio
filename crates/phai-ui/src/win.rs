@@ -3853,13 +3853,36 @@ pub fn message(owner: Option<HWND>, text: &str, caption: &str, flags: wm::MESSAG
     // WM_COMMAND (IDYES, IDNO, IDOK) posted to it.
     // The owner's thread is this one (a window's code shows its boxes).
     let hook = owner.filter(|_| quiet()).and_then(|o| unsafe { wm::SetWindowsHookExW(wm::WH_CBT, Some(no_activate), None, wm::GetWindowThreadProcessId(o, None)) }.ok());
+    // Not quiet: the box opens in the middle of the window that asks (Windows puts it in the
+    // middle of the screen), once - moved after, it stays where it is put.
+    let centre = owner.filter(|o| hook.is_none() && !o.is_invalid()).and_then(|o| {
+        CENTRE_ON.with(|c| c.set(o.0 as isize));
+        unsafe { wm::SetWindowsHookExW(wm::WH_CBT, Some(centre_box), None, windows::Win32::System::Threading::GetCurrentThreadId()) }.ok()
+    });
     let r = unsafe { wm::MessageBoxW(owner, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), flags) };
-    if let Some(h) = hook {
+    for h in [hook, centre].into_iter().flatten() {
         unsafe {
             let _ = wm::UnhookWindowsHookEx(h);
         }
     }
+    CENTRE_ON.with(|c| c.set(0));
     r
+}
+
+thread_local! {
+    /// The window a message box about to open is centred on; 0 once it is.
+    static CENTRE_ON: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// A CBT hook putting the message box, as it is first activated, in the middle of its owner.
+unsafe extern "system" fn centre_box(code: i32, w: WPARAM, l: LPARAM) -> windows::Win32::Foundation::LRESULT {
+    if code == wm::HCBT_ACTIVATE as i32 {
+        let owner = CENTRE_ON.with(|c| c.replace(0));
+        if owner != 0 {
+            centre_in(HWND(w.0 as *mut _), HWND(owner as *mut _));
+        }
+    }
+    unsafe { wm::CallNextHookEx(None, code, w, l) }
 }
 
 /// A CBT hook refusing every activation on its thread (a quiet message box's).
@@ -4191,13 +4214,26 @@ pub fn popup(owner: HWND, items: &[(u32, &str)]) -> u32 {
 
 /// Puts a window over the middle of `owner` - where a second window or a dialog is expected.
 pub fn center_on(h: HWND, owner: HWND) {
+    centre_in(h, owner);
+}
+
+/// `h` in the middle of `owner`, kept inside the work area of the screen the owner is on (a
+/// second screen to the left has negative x; a large window over a small owner stays whole).
+fn centre_in(h: HWND, owner: HWND) {
     unsafe {
         let (mut r, mut o) = (RECT::default(), RECT::default());
         if wm::GetWindowRect(h, &mut r).is_ok() && wm::GetWindowRect(owner, &mut o).is_ok() {
             let (w, ht) = (r.right - r.left, r.bottom - r.top);
-            let x = o.left + ((o.right - o.left) - w) / 2;
-            let y = o.top + ((o.bottom - o.top) - ht) / 2;
-            let _ = wm::SetWindowPos(h, None, x.max(0), y.max(0), 0, 0, wm::SWP_NOSIZE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+            let mut x = o.left + ((o.right - o.left) - w) / 2;
+            let mut y = o.top + ((o.bottom - o.top) - ht) / 2;
+            let mon = Gdi::MonitorFromWindow(owner, Gdi::MONITOR_DEFAULTTONEAREST);
+            let mut mi = Gdi::MONITORINFO { cbSize: std::mem::size_of::<Gdi::MONITORINFO>() as u32, ..Default::default() };
+            if Gdi::GetMonitorInfoW(mon, &mut mi).as_bool() {
+                let a = mi.rcWork;
+                x = x.min(a.right - w).max(a.left);
+                y = y.min(a.bottom - ht).max(a.top);
+            }
+            let _ = wm::SetWindowPos(h, None, x, y, 0, 0, wm::SWP_NOSIZE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
         }
     }
 }
@@ -4296,6 +4332,42 @@ pub fn modal_loop(dialog: HWND, owner: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window opened over another goes in its middle, and stays on the owner's screen.
+    #[test]
+    fn a_window_is_centred_on_its_owner() {
+        extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { wm::DefWindowProcW(h, msg, w, l) }
+        }
+        let class = register("PhaiCentreTest", Some(plain), None);
+        let make = |x, y, w, h| unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_POPUP, x, y, w, h, None, None, None, None).unwrap() };
+        let mut mi = Gdi::MONITORINFO { cbSize: std::mem::size_of::<Gdi::MONITORINFO>() as u32, ..Default::default() };
+        let owner = make(0, 0, 10, 10);
+        let a = unsafe {
+            let _ = Gdi::GetMonitorInfoW(Gdi::MonitorFromWindow(owner, Gdi::MONITOR_DEFAULTTONEAREST), &mut mi);
+            mi.rcWork
+        };
+        unsafe {
+            let _ = wm::SetWindowPos(owner, None, a.left + 100, a.top + 100, 600, 400, wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+        }
+        let child = make(0, 0, 200, 100);
+        center_on(child, owner);
+        let mut r = RECT::default();
+        unsafe {
+            let _ = wm::GetWindowRect(child, &mut r);
+        }
+        assert_eq!((r.left, r.top), (a.left + 300, a.top + 250));
+        // Larger than the space above the owner's middle: kept inside the work area.
+        let big = make(0, 0, 400, (a.bottom - a.top) - 50);
+        center_on(big, owner);
+        unsafe {
+            let _ = wm::GetWindowRect(big, &mut r);
+            for h in [owner, child, big] {
+                let _ = wm::DestroyWindow(h);
+            }
+        }
+        assert!(r.top >= a.top && r.bottom <= a.bottom, "{r:?} in {a:?}");
+    }
     use std::sync::atomic::{AtomicU8, Ordering};
 
     /// What the dialog's own window procedure saw of its owner when it was hidden: 0 not yet,
