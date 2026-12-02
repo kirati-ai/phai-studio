@@ -232,7 +232,11 @@ impl Layout {
                 let (w, hgt) = (scale(r.x + r.w, dpi) - x, scale(r.y + r.h, dpi) - y);
                 let w = crate::win::auto_width(*h).unwrap_or(w);
                 let (x, y) = (x - ox, y - oy);
-                let (after, flags) = (None, wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+                // SWP_NOCOPYBITS: each control drawn anew where it goes. Windows otherwise copies
+                // what it showed to its new place, and a label or a grid that paints over its
+                // background (not erasing it) leaves the copy under its new words - a header
+                // read "ClChoChoChoose a table" after a few moves as a window opened maximized.
+                let (after, flags) = (None, wm::SWP_NOZORDER | wm::SWP_NOACTIVATE | wm::SWP_NOCOPYBITS);
                 // A drop-down: its window's height is its list's room; its box takes the height
                 // designed (below).
                 let hgt = if crate::win::kind_of(*h) == Some(crate::win::Kind::Combo) {
