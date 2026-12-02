@@ -27,6 +27,9 @@ pub struct Buffer {
     added: String,
     pieces: Vec<Piece>,
     len: usize,
+    /// What the edits since [`Buffer::take_touched`] touched: the first byte, and how many bytes
+    /// after the last - both stay true whatever later edits do on either side.
+    touched: Option<(usize, usize)>,
 }
 
 fn breaks_of(s: &str) -> Vec<usize> {
@@ -36,7 +39,7 @@ fn breaks_of(s: &str) -> Vec<usize> {
 impl Buffer {
     /// A buffer holding `text`; line ends are taken as `\n` (see [`normalize`]).
     pub fn new(text: &str) -> Buffer {
-        let mut b = Buffer { original: text.to_string(), added: String::new(), pieces: vec![], len: text.len() };
+        let mut b = Buffer { original: text.to_string(), added: String::new(), pieces: vec![], len: text.len(), touched: None };
         if !text.is_empty() {
             b.pieces.push(Piece { source: Source::Original, start: 0, len: text.len(), breaks: breaks_of(text) });
         }
@@ -53,6 +56,21 @@ impl Buffer {
 
     pub fn len(&self) -> usize {
         self.len
+    }
+
+    /// Bytes `from..to` (as the text is now) changed: kept with what was touched before.
+    fn touch(&mut self, from: usize, to: usize) {
+        let tail = self.len - to.min(self.len);
+        self.touched = Some(match self.touched {
+            Some((l, t)) => (l.min(from), t.min(tail)),
+            None => (from, tail),
+        });
+    }
+
+    /// What the edits since the last call touched - `(first byte, bytes after the last)`, so
+    /// that what is outside is the same as it was - and forgotten; `None`: no edit.
+    pub fn take_touched(&mut self) -> Option<(usize, usize)> {
+        self.touched.take()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -112,11 +130,13 @@ impl Buffer {
                 prev.breaks.extend(breaks_of(text).into_iter().map(|b| b + base));
                 prev.len += text.len();
                 self.len += text.len();
+                self.touch(offset, offset + text.len());
                 return;
             }
         }
         self.pieces.insert(i, Piece { source: Source::Added, start, len: text.len(), breaks: breaks_of(text) });
         self.len += text.len();
+        self.touch(offset, offset + text.len());
     }
 
     /// Removes `len` bytes from `offset`; returns what was there.
@@ -131,6 +151,7 @@ impl Buffer {
         let b = self.split_at(end);
         self.pieces.drain(a..b);
         self.len -= end - offset;
+        self.touch(offset, offset);
         removed
     }
 
@@ -241,6 +262,23 @@ mod tests {
         let at = b.offset(1, "ครับ".len());
         b.insert(at, " เจ้านาย");
         assert_eq!(b.line(1), "ครับ เจ้านาย");
+    }
+
+    /// What edits touched: outside it, the text is as it was - before it, the same bytes; after
+    /// it, the same bytes at the same distance from the end.
+    #[test]
+    fn what_edits_touch_is_known() {
+        let was = "aaaa\nbbbb\ncccc\ndddd\n";
+        let mut b = Buffer::new(was);
+        assert_eq!(b.take_touched(), None);
+        b.insert(6, "XY");
+        b.delete(17, 2);
+        let (low, tail) = b.take_touched().unwrap();
+        let now = b.text();
+        assert_eq!(&now[..low], &was[..low]);
+        assert!(low <= 6 && now.len() - tail >= 17, "{low} {tail}");
+        assert_eq!(&now[now.len() - tail..], &was[was.len() - tail..]);
+        assert_eq!(b.take_touched(), None, "forgotten once taken");
     }
 
     /// Thousands of random edits, each checked against a plain String doing the same.

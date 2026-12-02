@@ -597,6 +597,71 @@ struct View {
     ghost: Option<Ghost>,
     /// UTF-16 units of the last suggestion taken, whole or in part.
     last_taken: usize,
+    /// Each edit's count and what it touched in the buffer (`Buffer::take_touched`): what a
+    /// long file's comments, brackets, tests and folds are worked out again from, not all of it.
+    log: Vec<(usize, usize, usize)>,
+    /// How many lines the tests and the fold regions were found in.
+    tests_lines: usize,
+    regions_lines: usize,
+    /// The fold regions only moved with the lines after an edit (a long file): found again
+    /// properly once typing stops.
+    regions_late: bool,
+    /// Each line's length in characters, for the scroll bar across, as of `widths_for` edits.
+    widths: Vec<usize>,
+    widths_for: usize,
+}
+
+/// Lines from which a long file's fold regions wait for typing to stop.
+const LONG_FILE: usize = 20_000;
+const REGIONS_TIMER: usize = 0x7E11;
+
+/// A value for each of `n` lines - its length, say - worked out again after an edit for the
+/// lines it touched (`span`, as they are now) only, the others moved with them. `None`: all.
+pub fn respan<T: Clone>(old: &[T], n: usize, span: Option<(usize, usize)>, f: impl Fn(usize) -> T) -> Vec<T> {
+    let all = || (0..n).map(&f).collect::<Vec<T>>();
+    let Some((l0, l1)) = span.filter(|_| !old.is_empty()) else { return all() };
+    let delta = n as isize - old.len() as isize;
+    let (l0, l1) = (l0.min(n), l1.min(n.saturating_sub(1)));
+    let mut out = old[..l0.min(old.len())].to_vec();
+    if l0 <= l1 {
+        out.extend((l0..=l1).map(&f));
+    }
+    let after = l1 as isize + 1 - delta;
+    if after >= 0 && (after as usize) <= old.len() {
+        out.extend_from_slice(&old[after as usize..]);
+    }
+    if out.len() != n {
+        return all();
+    }
+    out
+}
+
+/// States at the start of each of `n` lines - in a block comment, how deep in brackets - worked
+/// out again after an edit: `old` as they were, `span` the lines (as they are now) the edit
+/// touched, `step` a line's state from the one before it. Those before the edit are kept; once
+/// past it a line starts as it did, the rest are the old ones. `None` for the span: all again.
+pub fn restate<T: Copy + PartialEq>(old: &[T], n: usize, span: Option<(usize, usize)>, first: T, step: impl Fn(usize, T) -> T) -> Vec<T> {
+    let n = n.max(1);
+    let (mut out, l1) = match span.filter(|_| !old.is_empty()) {
+        Some((l0, l1)) => (old[..=l0.min(old.len() - 1).min(n - 1)].to_vec(), l1),
+        None => (vec![first], 0),
+    };
+    let delta = n as isize - old.len() as isize;
+    while out.len() < n {
+        let i = out.len() - 1;
+        let next = step(i, out[i]);
+        let j = i + 1;
+        if span.is_some() && j > l1 {
+            let oj = j as isize - delta;
+            if oj >= 0 && (oj as usize) < old.len() && old[oj as usize] == next {
+                out.extend_from_slice(&old[oj as usize..]);
+                break;
+            }
+        }
+        out.push(next);
+    }
+    out.truncate(n);
+    out
 }
 
 /// The bar at the editor's top right: a box to find, and - with Ctrl+H - a box to replace.
@@ -677,7 +742,23 @@ impl View {
         let n = self.model.buf.line_count();
         if self.regions_for != self.edits || self.rows.is_empty() || self.rows.last().is_some_and(|l| l.0 >= n) || self.rows_cols != self.wrap_cols {
             if self.regions_for != self.edits {
-                self.regions = crate::model::fold_regions(&self.model.buf.text());
+                let n_now = self.model.buf.line_count();
+                match self.changed_lines(self.regions_for) {
+                    Some((l0, l1)) if n_now > LONG_FILE && self.regions_lines > 0 => {
+                        // Moved with the lines for now: before the edit as they were, after it
+                        // moved, round it grown or shrunk, inside it gone.
+                        let delta = n_now as isize - self.regions_lines as isize;
+                        let old_l1 = l1 as isize - delta;
+                        let shift = |x: usize| if (x as isize) > old_l1 { (x as isize + delta).max(0) as usize } else { x };
+                        self.regions = self.regions.iter().filter(|(a, _)| *a < l0 || (*a as isize) > old_l1).map(|(a, z)| (shift(*a), shift(*z))).filter(|(a, z)| z > a).collect();
+                        self.regions_late = true;
+                    }
+                    _ => {
+                        self.regions = crate::model::fold_regions(&self.model.buf.text());
+                        self.regions_late = false;
+                    }
+                }
+                self.regions_lines = n_now;
                 self.regions_for = self.edits;
                 // A fold whose block is gone opens; one still there keeps to its block's end.
                 let regions = &self.regions;
@@ -786,18 +867,66 @@ impl View {
         ((r.bottom - r.top) / self.line_h.max(1)).max(1) as usize
     }
 
+    /// The lines (first, last - as they are now) the edits after edit `since` touched; `None`
+    /// when that is not known (never worked out, or longer ago than the log goes).
+    fn changed_lines(&self, since: usize) -> Option<(usize, usize)> {
+        if since == usize::MAX || self.log.first().is_none_or(|e| e.0 > since + 1) {
+            return None;
+        }
+        let (mut low, mut tail) = (usize::MAX, usize::MAX);
+        for &(_, l, t) in self.log.iter().filter(|e| e.0 > since) {
+            low = low.min(l);
+            tail = tail.min(t);
+        }
+        if low == usize::MAX {
+            return None;
+        }
+        let len = self.model.buf.len();
+        let low = low.min(len);
+        let high = len.saturating_sub(tail).max(low);
+        Some((self.model.buf.position(low).0, self.model.buf.position(high).0))
+    }
+
     fn refresh_comments(&mut self) {
-        if self.comments_for == self.edits && self.comments.len() == self.model.buf.line_count() {
+        let n = self.model.buf.line_count();
+        if self.comments_for == self.edits && self.comments.len() == n {
+            return;
+        }
+        let span = self.changed_lines(self.comments_for);
+        let (lang, buf) = (self.lang, &self.model.buf);
+        self.comments = restate(&self.comments, n, span, false, |i, open| line_tokens(lang, &buf.line(i), open).1);
+        self.comments_for = self.edits;
+    }
+
+    /// The tests' ▶ found again: only near the lines an edit touched, the rest moved with them.
+    fn refresh_tests(&mut self) {
+        if self.tests_for == self.edits {
             return;
         }
         let n = self.model.buf.line_count();
-        self.comments = Vec::with_capacity(n);
-        let mut open = false;
-        for i in 0..n {
-            self.comments.push(open);
-            open = line_tokens(self.lang, &self.model.buf.line(i), open).1;
+        if self.lang != Language::Rust {
+            self.tests = Vec::new();
+        } else {
+            match self.changed_lines(self.tests_for) {
+                Some((l0, l1)) if self.tests_lines > 0 => {
+                    let delta = n as isize - self.tests_lines as isize;
+                    // An attribute may be a few lines above its fn.
+                    let a = l0.saturating_sub(16);
+                    let b = (l1 + 16).min(n - 1);
+                    let from = a.saturating_sub(16);
+                    let lines: Vec<String> = (from..=b).map(|i| self.model.buf.line(i)).collect();
+                    let found: Vec<(usize, String)> = tests_in(&lines.join("\n")).into_iter().map(|(l, name)| (l + from, name)).filter(|(l, _)| *l >= a && *l <= b).collect();
+                    let old_b = b as isize - delta;
+                    let mut tests: Vec<(usize, String)> = self.tests.iter().filter(|(l, _)| *l < a).cloned().collect();
+                    tests.extend(found);
+                    tests.extend(self.tests.iter().filter(|(l, _)| (*l as isize) > old_b).map(|(l, name)| ((*l as isize + delta) as usize, name.clone())));
+                    self.tests = tests;
+                }
+                _ => self.tests = tests_in(&self.model.buf.text()),
+            }
         }
-        self.comments_for = self.edits;
+        self.tests_lines = n;
+        self.tests_for = self.edits;
     }
 
     /// The caret's place on screen.
@@ -864,7 +993,7 @@ pub fn create(parent: HWND, id: i32, text: &str, path: &str) -> HWND {
         let font = code_font(h);
         let (line_h, char_w) = metrics(h, font);
         let (thai, thai_dy, line_h) = thai_font(h, font, line_h);
-        win::set_state(h, Box::new(View { pt: font_size(), face: crate::prefs::get().font, model: Model::new(text), lang: Language::of(path), font, thai, thai_dy, line_h, char_w, top: 0, left: 0, comments: vec![], comments_for: usize::MAX, edits: 0, dragging: false, high_surrogate: None, swallow_char: false, marks: vec![], hover: None, tracking: false, tip: None, box_from: None, opts: Default::default(), lenses: vec![], bookmarks: vec![], regions: vec![], regions_for: usize::MAX, folded: vec![], rows: vec![], wrap_cols: 0, rows_cols: 0, peeking: false, signing: false, args_list: false, list_at: usize::MAX, list: None, all_items: vec![], words: vec![], members: vec![], framed: false, version: 1, find: None, query: String::new(), hits: vec![], hits_for: usize::MAX, breakpoints: vec![], current: None, lines_were: 0, conditional: vec![], disabled: vec![], coverage: Default::default(), changes: Default::default(), tests: vec![], tests_for: usize::MAX, clicked_test: None, tracepoints: vec![], grown: vec![], hints: vec![], depths: vec![], depths_for: usize::MAX, sticky: vec![], ghost: None, last_taken: 0 }));
+        win::set_state(h, Box::new(View { pt: font_size(), face: crate::prefs::get().font, model: Model::new(text), lang: Language::of(path), font, thai, thai_dy, line_h, char_w, top: 0, left: 0, comments: vec![], comments_for: usize::MAX, edits: 0, dragging: false, high_surrogate: None, swallow_char: false, marks: vec![], hover: None, tracking: false, tip: None, box_from: None, opts: Default::default(), lenses: vec![], bookmarks: vec![], regions: vec![], regions_for: usize::MAX, folded: vec![], rows: vec![], wrap_cols: 0, rows_cols: 0, peeking: false, signing: false, args_list: false, list_at: usize::MAX, list: None, all_items: vec![], words: vec![], members: vec![], framed: false, version: 1, find: None, query: String::new(), hits: vec![], hits_for: usize::MAX, breakpoints: vec![], current: None, lines_were: 0, conditional: vec![], disabled: vec![], coverage: Default::default(), changes: Default::default(), tests: vec![], tests_for: usize::MAX, clicked_test: None, tracepoints: vec![], grown: vec![], hints: vec![], depths: vec![], depths_for: usize::MAX, sticky: vec![], ghost: None, last_taken: 0, log: vec![], tests_lines: 0, regions_lines: 0, regions_late: false, widths: vec![], widths_for: usize::MAX }));
         // The studio's shortcuts leave typing keys to a box: this is one.
         win::register_kind(h, win::Kind::Edit);
         let _ = windows::Win32::UI::Controls::SetWindowTheme(h, if theme::current().is_dark() { windows::core::w!("DarkMode_Explorer") } else { windows::core::w!("Explorer") }, PCWSTR::null());
@@ -1977,13 +2106,21 @@ pub fn go_to(h: HWND, line: usize, column: usize) {
 
 fn update_scroll(h: HWND) {
     let Some(v) = view(h) else { return };
+    // Each line's length kept, worked out again only for what an edit touched.
+    let n = v.model.buf.line_count();
+    if v.widths_for != v.edits || v.widths.len() != n {
+        let span = v.changed_lines(v.widths_for);
+        let buf = &v.model.buf;
+        v.widths = respan(&v.widths, n, span, |i| buf.line(i).chars().count());
+        v.widths_for = v.edits;
+    }
     let page = v.visible_lines(h);
     unsafe {
         let si = wm::SCROLLINFO { cbSize: std::mem::size_of::<wm::SCROLLINFO>() as u32, fMask: wm::SIF_ALL, nMin: 0, nMax: (v.row_count() + page.saturating_sub(1)) as i32, nPage: page as u32, nPos: v.top as i32, nTrackPos: 0 };
         windows::Win32::UI::Controls::SetScrollInfo(h, wm::SB_VERT, &si, true);
         let mut r = RECT::default();
         let _ = wm::GetClientRect(h, &mut r);
-        let widest = (0..v.model.buf.line_count()).map(|i| v.model.buf.line(i).chars().count()).max().unwrap_or(0) as i32 * v.char_w + v.gutter() + v.char_w * 4;
+        let widest = v.widths.iter().copied().max().unwrap_or(0) as i32 * v.char_w + v.gutter() + v.char_w * 4;
         let hs = wm::SCROLLINFO { cbSize: std::mem::size_of::<wm::SCROLLINFO>() as u32, fMask: wm::SIF_ALL, nMin: 0, nMax: widest, nPage: (r.right - r.left).max(1) as u32, nPos: v.left, nTrackPos: 0 };
         windows::Win32::UI::Controls::SetScrollInfo(h, wm::SB_HORZ, &hs, true);
     }
@@ -2060,6 +2197,12 @@ fn changed(h: HWND) {
         }
         v.lines_were = now;
         v.edits += 1;
+        // What it touched (all of it when the buffer was made anew), for the caches.
+        let (low, tail) = v.model.buf.take_touched().unwrap_or((0, 0));
+        v.log.push((v.edits, low, tail));
+        if v.log.len() > 512 {
+            v.log.drain(..256);
+        }
         v.version += 1;
         // Typed on, or anything else changed: the suggestion was for what was there before.
         v.ghost = None;
@@ -2132,14 +2275,26 @@ pub fn zoom(h: HWND, by: i32) {
     }
 }
 
+/// The bracket by the caret and its match. A long file is looked at only round the caret - a
+/// thousand lines either way - not read whole at every paint.
+fn brace_pair(v: &View) -> Option<(usize, usize)> {
+    let buf = &v.model.buf;
+    let n = buf.line_count();
+    if n <= 3000 {
+        return crate::model::matching_brace(&buf.text(), v.model.caret);
+    }
+    let line = buf.position(v.model.caret).0;
+    let (a, b) = (line.saturating_sub(1000), (line + 1000).min(n - 1));
+    let from = buf.line_start(a);
+    let to = if b + 1 < n { buf.line_start(b + 1) } else { buf.len() };
+    crate::model::matching_brace(&buf.slice(from, to), v.model.caret - from).map(|(x, y)| (x + from, y + from))
+}
+
 fn paint(h: HWND, v: &mut View) {
     refont(h, v);
     v.refresh_comments();
     // The tests' ▶: found again when the text changed.
-    if v.tests_for != v.edits {
-        v.tests = if v.lang == Language::Rust { tests_in(&v.model.buf.text()) } else { Vec::new() };
-        v.tests_for = v.edits;
-    }
+    v.refresh_tests();
     refresh_hits(v);
     unsafe {
         let mut ps = Gdi::PAINTSTRUCT::default();
@@ -2162,24 +2317,23 @@ fn paint(h: HWND, v: &mut View) {
         let caret_line = v.model.buf.position(v.model.caret).0;
         // The bracket by the caret and its match, boxed as Visual Studio shows them.
         let prefs = crate::prefs::get();
-        let braces = if sa == sb && prefs.braces { crate::model::matching_brace(&v.model.buf.text(), v.model.caret) } else { None };
+        let braces = if sa == sb && prefs.braces { brace_pair(v) } else { None };
         let brace_bg = theme::current().var_color("--brace").unwrap_or(if dark { Color::rgb(0x3e, 0x52, 0x6b) } else { Color::rgb(0xdb, 0xe0, 0xe6) });
         Gdi::SetBkMode(dc, Gdi::TRANSPARENT);
         let page = v.visible_lines(h) + 1;
         let colours = BRACKET_COLOURS.load(std::sync::atomic::Ordering::Relaxed) && v.lang == Language::Rust;
-        if colours && v.depths_for != v.edits {
-            let mut d = 0;
-            v.depths = (0..v.model.buf.line_count())
-                .map(|l| {
-                    let at = d;
-                    d = crate::tools::brackets(&v.model.buf.line(l), d).1;
-                    at
-                })
-                .collect();
+        if colours && (v.depths_for != v.edits || v.depths.len() != v.model.buf.line_count()) {
+            let span = v.changed_lines(v.depths_for);
+            let buf = &v.model.buf;
+            v.depths = restate(&v.depths, buf.line_count(), span, 0, |l, d| crate::tools::brackets(&buf.line(l), d).1);
             v.depths_for = v.edits;
         }
         v.set_wrap_width(h);
         v.refresh_rows();
+        // A long file's folds only moved while typing: found properly once it stops.
+        if v.regions_late {
+            let _ = wm::SetTimer(Some(h), REGIONS_TIMER, 400, None);
+        }
         // A grey suggestion of several lines: the rows below the caret's moved down to make room.
         let ghost = ghost_rows(v);
         for row in v.top..(v.top + page).min(v.row_count()) {
@@ -2530,8 +2684,10 @@ fn paint(h: HWND, v: &mut View) {
         v.sticky.clear();
         if STICKY_SCROLL.load(std::sync::atomic::Ordering::Relaxed) && v.lang == Language::Rust && v.top > 0 {
             let first = v.line_of(v.top);
-            let all = v.model.buf.text();
-            let heads = crate::crumbs::header_lines(&all, first);
+            // A long file: only the 3,000 lines above read, not all of it at every paint.
+            let from = first.saturating_sub(3000);
+            let above = v.model.buf.slice(v.model.buf.line_start(from), v.model.buf.line_start(first + 1).max(v.model.buf.line_start(from)));
+            let heads: Vec<usize> = crate::crumbs::header_lines(&above, first - from).into_iter().map(|l| l + from).collect();
             let heads: Vec<usize> = heads.into_iter().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
             let shade = bg.mix(muted, 0.08);
             let text_colour = theme::style("edit", State::default()).color_or(win::window_text());
@@ -2987,6 +3143,21 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         wm::WM_ERASEBKGND => LRESULT(1),
+        // Typing stopped in a long file: its folds found properly again.
+        wm::WM_TIMER if w.0 == REGIONS_TIMER => {
+            unsafe {
+                let _ = wm::KillTimer(Some(h), REGIONS_TIMER);
+            }
+            if v.regions_late {
+                v.regions_for = usize::MAX;
+                v.regions_late = false;
+                v.rows.clear();
+                unsafe {
+                    let _ = Gdi::InvalidateRect(Some(h), None, false);
+                }
+            }
+            LRESULT(0)
+        }
         // Framed: a pixel kept round the window for the line (paint_frame).
         wm::WM_NCCALCSIZE if v.framed => {
             let r = win::def(h, msg, w, l);
@@ -3510,6 +3681,40 @@ mod wrap_tests {
         assert_eq!(super::script_runs("ui.msg(\"ลบไหม?\")"), vec![(false, "ui.msg(\""), (true, "ลบไหม"), (false, "?\")")]);
         assert_eq!(super::script_runs("น้ำ"), vec![(true, "น้ำ")], "a mark stays with its letter");
         assert_eq!(super::script_runs(""), vec![]);
+    }
+}
+
+#[cfg(test)]
+mod restate_tests {
+    use super::restate;
+    use crate::buffer::Buffer;
+
+    /// Block-comment states worked out again from an edit's lines are those worked out from the
+    /// top - for edits that open a comment, close one, add lines and take them away.
+    #[test]
+    fn states_after_an_edit_are_as_if_all_were_read_again() {
+        fn next(b: &Buffer, i: usize, open: bool) -> bool {
+            crate::syntax::line_tokens(crate::syntax::Language::Rust, &b.line(i), open).1
+        }
+        let text: String = (0..200).map(|i| if i % 37 == 5 { "/* a\n".to_string() } else if i % 37 == 9 { "end */ x\n".to_string() } else { format!("let v{i} = {i};\n") }).collect();
+        let mut b = Buffer::new(&text);
+        let mut states = restate(&[], b.line_count(), None, false, |i, o| next(&b, i, o));
+        let mut lengths: Vec<usize> = (0..b.line_count()).map(|i| b.line(i).len()).collect();
+        let edits: [(usize, &str, usize); 5] = [(300, "/* opened", 0), (900, "", 40), (50, "x\ny\nz\n", 0), (1500, " */", 0), (10, "", 300)];
+        for (at, put, cut) in edits {
+            b.take_touched();
+            if cut > 0 {
+                b.delete(at, cut);
+            }
+            b.insert(at, put);
+            let (low, tail) = b.take_touched().unwrap_or((0, 0));
+            let span = (b.position(low).0, b.position(b.len() - tail).0);
+            states = restate(&states, b.line_count(), Some(span), false, |i, o| next(&b, i, o));
+            let all = restate(&[], b.line_count(), None, false, |i, o| next(&b, i, o));
+            assert_eq!(states, all, "after putting {put:?} at {at}");
+            lengths = super::respan(&lengths, b.line_count(), Some(span), |i| b.line(i).len());
+            assert_eq!(lengths, (0..b.line_count()).map(|i| b.line(i).len()).collect::<Vec<_>>(), "lengths after putting {put:?} at {at}");
+        }
     }
 }
 

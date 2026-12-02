@@ -16,6 +16,20 @@
       "port": 8765
     },
     {
+      "name": "web-demo",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8766",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "D:/phai-tmp/web-chart-demo/web"
+      ],
+      "port": 8766
+    },
+    {
       "name": "site",
       "runtimeExecutable": "D:/DesktopServer/php82/php.exe",
       "runtimeArgs": [
