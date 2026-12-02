@@ -110,6 +110,16 @@ impl PaintEventArgs {
         let _ = self.cx.draw_image_with_html_canvas_element_and_dw_and_dh(&c, x as f64, y as f64, w as f64, h as f64);
     }
 
+    /// The canvas' 2D context, for a control that draws more than these calls do (a chart).
+    pub(crate) fn context(&self) -> &CanvasRenderingContext2d {
+        &self.cx
+    }
+
+    /// The control's CSS font (`400 14px "Segoe UI"`).
+    pub(crate) fn font(&self) -> &str {
+        &self.font
+    }
+
     /// Where a picture of `pw` x `ph` fits the control whole, its shape kept and centred:
     /// `(x, y, w, h)` - never larger than it is.
     pub fn fit(&self, pw: i32, ph: i32) -> (i32, i32, i32, i32) {

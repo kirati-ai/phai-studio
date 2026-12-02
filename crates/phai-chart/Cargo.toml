@@ -1,0 +1,15 @@
+[package]
+name = "phai-chart"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+authors.workspace = true
+description = "Phai's charts drawn on any surface: the table they show, their axes and how they are laid out - one drawing for Windows (GDI+) and the web (a canvas)"
+
+[lib]
+name = "phai_chart"
+path = "src/lib.rs"
+
+# Nothing else: it builds for Windows and for WebAssembly alike.
+[dependencies]

@@ -265,6 +265,7 @@ control!(StatusBar);
 control!(LinkLabel);
 control!(PictureBox);
 control!(WebBrowser);
+control!(Chart);
 control!(TreeView);
 control!(SplitContainer);
 control!(UserControl);
@@ -812,6 +813,45 @@ impl ProgressBar {
     }
     pub fn perform_step(self) {
         self.increment(10)
+    }
+}
+
+impl Chart {
+    /// Its table: rows of cells, the first row the headings - what the categories are, then each series.
+    pub fn set_data(self, rows: &[Vec<String>]) {
+        crate::chart::set_data(self.0, rows)
+    }
+    /// Its table as text: a line a row, commas between, the first line the headings.
+    pub fn set_data_text(self, text: &str) {
+        crate::chart::set_data_text(self.0, text)
+    }
+    /// One more point at the end - a day, a second - with a value for each series.
+    pub fn add_point(self, label: &str, values: &[f64]) {
+        crate::chart::add_point(self.0, label, values)
+    }
+    /// How many points it keeps as they are added, the oldest dropped; 0 keeps them all.
+    pub fn set_max_points(self, n: usize) {
+        crate::chart::set_max_points(self.0, n)
+    }
+    /// What it draws: `"column"`, `"bar"`, `"line"`, `"area"`, `"pie"`, `"doughnut"` or `"candlestick"`.
+    pub fn set_type(self, kind: &str) {
+        crate::chart::set_type(self.0, kind)
+    }
+    /// The words over it.
+    pub fn set_title(self, title: &str) {
+        crate::chart::set_title(self.0, title)
+    }
+    /// Whether each series' colour and name shows.
+    pub fn set_legend(self, on: bool) {
+        crate::chart::set_legend(self.0, on)
+    }
+    /// Category `k` shown as the mouse over it would, its values in a box; `None` for none.
+    pub fn highlight(self, k: Option<usize>) {
+        crate::chart::highlight(self.0, k)
+    }
+    /// Every point taken out; the headings stay.
+    pub fn clear(self) {
+        crate::chart::clear(self.0)
     }
 }
 

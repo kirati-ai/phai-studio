@@ -29,6 +29,8 @@ name = "grid_demo"
 required-features = ["shot"]
 
 [dependencies]
+# How a chart is laid out and drawn - the same drawing as phai-web's.
+phai-chart = { path = "../phai-chart" }
 png = { workspace = true, optional = true }
 # Microsoft's WebView2 COM bindings, on windows 0.62. Only its interfaces and callback helpers are
 # used: WebView2Loader.dll is loaded at run time from beside the program (browser.rs).

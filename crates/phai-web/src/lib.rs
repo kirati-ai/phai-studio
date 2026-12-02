@@ -9,6 +9,7 @@
 //! says which control or call is the reason.
 
 pub mod app;
+pub mod chart;
 #[path = "../../phai-ui/src/convert.rs"]
 pub mod convert;
 pub mod ctl;

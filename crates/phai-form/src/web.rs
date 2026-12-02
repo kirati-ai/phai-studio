@@ -564,6 +564,23 @@ pub fn generate(f: &FormFile) -> String {
                     let _ = writeln!(w, "        phai_ui::ctl::PictureBox({}).load({});", c.id, lit(img));
                 }
             }
+            Kind::Chart => {
+                // Drawn as on Windows (phai-chart), on a canvas.
+                let _ = writeln!(w, "        phai_ui::chart::chart({});", c.id);
+                if !text.is_empty() {
+                    let _ = writeln!(w, "        phai_ui::chart::set_title({}, t({}));", c.id, lit(text));
+                }
+                if let Some(kind) = c.word("chart_type").filter(|k| !k.is_empty() && *k != "column") {
+                    let _ = writeln!(w, "        phai_ui::chart::set_type({}, {});", c.id, lit(kind));
+                }
+                if !c.flag("legend", true) {
+                    let _ = writeln!(w, "        phai_ui::chart::set_legend({}, false);", c.id);
+                }
+                if let Some(n) = c.int("max_points").filter(|n| *n > 0) {
+                    let _ = writeln!(w, "        phai_ui::chart::set_max_points({}, {n});", c.id);
+                }
+                let _ = writeln!(w, "        phai_ui::chart::set_data_text({}, {});", c.id, lit(&c.items.join("\n")));
+            }
             Kind::Browser => {
                 if let Some(url) = c.word("url").filter(|u| !u.trim().is_empty()) {
                     let _ = writeln!(w, "        phai_ui::ctl::WebBrowser({}).navigate({});", c.id, lit(url.trim()));
