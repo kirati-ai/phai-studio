@@ -1849,13 +1849,22 @@ unsafe extern "system" fn list_frame_proc(h: HWND, msg: u32, w: WPARAM, l: LPARA
             LRESULT(r.0 | if has_own_lines(h) { LVS_EX_GRIDLINES as isize } else { 0 })
         }
         wm::WM_PAINT => {
+            // The lines only where the list has just painted: drawn over all of it, a line left
+            // where a column's edge was stayed on screen when the list painted only part of
+            // itself (a column widened, the list moved as its window opened).
+            let painted = unsafe { Gdi::CreateRectRgn(0, 0, 0, 0) };
+            let region = unsafe { Gdi::GetUpdateRgn(h, painted, false) };
             let r = unsafe { DefSubclassProc(h, msg, w, l) };
-            if has_own_lines(h) {
+            if has_own_lines(h) && region != Gdi::NULLREGION && region != Gdi::GDI_REGION_TYPE(0) {
                 unsafe {
                     let dc = Gdi::GetDC(Some(h));
+                    Gdi::SelectClipRgn(dc, Some(painted));
                     draw_grid_lines(h, dc);
                     Gdi::ReleaseDC(Some(h), dc);
                 }
+            }
+            unsafe {
+                let _ = Gdi::DeleteObject(painted.into());
             }
             r
         }

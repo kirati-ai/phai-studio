@@ -3212,7 +3212,9 @@ fn layout_bar(b: HWND) {
     let item = |id: i32| unsafe { wm::GetDlgItem(Some(b), id) }.ok();
     let visible = |c: HWND| unsafe { wm::GetWindowLongW(c, wm::GWL_STYLE) } as u32 & wm::WS_VISIBLE.0 != 0;
     let top = (height - px(25)) / 2;
-    let mut x = 0;
+    // Room at both ends, not up against the grid's edges.
+    let side = px(8);
+    let mut x = side;
     let mut place = |c: HWND, w: i32| {
         win::move_to(c, x, top, w, px(25));
         x += w + px(4);
@@ -3235,7 +3237,7 @@ fn layout_bar(b: HWND) {
             place(c, px(34));
         }
     }
-    let combo_x = width - px(72);
+    let combo_x = width - side - px(72);
     if let Some(c) = item(BAR_SIZE) {
         win::move_to(c, combo_x, top, px(72), px(200));
     }

@@ -264,6 +264,21 @@ impl Layout {
         for (h, height) in combos {
             crate::win::combo_box_height(h, height);
         }
+        // Once the moves stop (a window opening maximized lays out several times, a bar dragged
+        // many), the window drawn again whole: a part no move uncovered could keep an old picture.
+        unsafe {
+            wm::SetTimer(Some(parent), SETTLE_TIMER, 80, Some(settled));
+        }
+    }
+}
+
+/// The timer [`Layout::apply`] starts again on each layout, so only the last one ends in a redraw.
+const SETTLE_TIMER: usize = 0x7EA8_5E77;
+
+unsafe extern "system" fn settled(h: HWND, _msg: u32, id: usize, _time: u32) {
+    unsafe {
+        let _ = wm::KillTimer(Some(h), id);
+        let _ = windows::Win32::Graphics::Gdi::RedrawWindow(Some(h), None, None, windows::Win32::Graphics::Gdi::RDW_INVALIDATE | windows::Win32::Graphics::Gdi::RDW_ERASE | windows::Win32::Graphics::Gdi::RDW_ALLCHILDREN);
     }
 }
 
