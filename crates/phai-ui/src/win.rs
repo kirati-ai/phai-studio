@@ -2000,9 +2000,51 @@ pub fn tree(parent: HWND, id: i32, f: HFONT) -> HWND {
     mark(h, Kind::Tree);
     unsafe {
         wm::SendMessageW(h, TVM_SETEXTENDEDSTYLE, Some(WPARAM(TVS_EX_DOUBLEBUFFER as usize)), Some(LPARAM(TVS_EX_DOUBLEBUFFER)));
+        let _ = windows::Win32::UI::Shell::SetWindowSubclass(h, Some(tree_proc), TREE_SUBCLASS, 0);
     }
     theme_native(h);
     h
+}
+
+const TREE_SUBCLASS: usize = 0x7EE5;
+
+/// A tree painted whole through Phai's own buffer: its background colour over all of it first,
+/// then the tree draws itself on top (WM_PRINTCLIENT), then all of it to the screen at once.
+/// Windows' own buffer (TVS_EX_DOUBLEBUFFER) paints only what the tree thinks it holds: a tree
+/// with nothing in it, or one just made wider, left what was there before on screen - lines of a
+/// grid that had lain there stayed in Phai Database Studio's explorer.
+unsafe extern "system" fn tree_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    use windows::Win32::UI::Shell::DefSubclassProc;
+    match msg {
+        wm::WM_ERASEBKGND => LRESULT(1),
+        wm::WM_PAINT if w.0 == 0 => unsafe {
+            let mut ps = Gdi::PAINTSTRUCT::default();
+            let screen = Gdi::BeginPaint(h, &mut ps);
+            let mut r = RECT::default();
+            let _ = wm::GetClientRect(h, &mut r);
+            let buf = off_screen_area(screen, r);
+            let bk = wm::SendMessageW(h, 0x111F /* TVM_GETBKCOLOR */, None, None).0;
+            let colour = if bk == -1 { windows::Win32::Foundation::COLORREF(Gdi::GetSysColor(Gdi::COLOR_WINDOW)) } else { windows::Win32::Foundation::COLORREF(bk as u32) };
+            let brush = Gdi::CreateSolidBrush(colour);
+            Gdi::FillRect(buf.dc, &r, brush);
+            let _ = Gdi::DeleteObject(brush.into());
+            DefSubclassProc(h, wm::WM_PRINTCLIENT, WPARAM(buf.dc.0 as usize), LPARAM(0x4 /* PRF_CLIENT */));
+            drop(buf);
+            let _ = Gdi::EndPaint(h, &ps);
+            LRESULT(0)
+        },
+        // Sized: all of it painted again, not only the part that came into view.
+        wm::WM_SIZE => unsafe {
+            let r = DefSubclassProc(h, msg, w, l);
+            let _ = Gdi::InvalidateRect(Some(h), None, false);
+            r
+        },
+        wm::WM_NCDESTROY => unsafe {
+            let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(h, Some(tree_proc), TREE_SUBCLASS);
+            DefSubclassProc(h, msg, w, l)
+        },
+        _ => unsafe { DefSubclassProc(h, msg, w, l) },
+    }
 }
 
 type TreeGlyphs = Vec<u16>;
