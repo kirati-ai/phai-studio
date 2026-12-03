@@ -202,6 +202,7 @@ const BORDERS: &[&str] = &["sizable", "fixed_single", "fixed_dialog", "fixed_too
 
 /// The form's own, all made by the generator.
 pub const FORM: &[Spec] = &[
+    spec("platform", "Platform", "Misc", Ty::Choice(&["windows", "phai"]), "windows", &[], How::Code, "Where the form runs: Windows (its own controls), or Phai OS (drawn by Phai itself in water-drop glass, with phai-surface)."),
     spec("toolbar_text", "ToolbarText", "Appearance", Ty::Choice(&["none", "below"]), "none", &[], How::Code, "The toolbar's words: only as tooltips, or under each icon too."),
     spec("accept_button", "AcceptButton", "Misc", Ty::Button, "", &[], How::Code, "The button Enter clicks, wherever the focus is."),
     spec("cancel_button", "CancelButton", "Misc", Ty::Button, "", &[], How::Code, "The button Escape clicks."),

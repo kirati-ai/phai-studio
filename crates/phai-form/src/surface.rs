@@ -1,0 +1,252 @@
+//! The code of a form for Phai OS: a `.phf` whose form says `platform = "phai"` (docs/phaiform.md,
+//! "ฟอร์มของ Phai OS"). Its `_ui.rs` is not Windows controls but a `phai_surface::Form`, which
+//! phai-display (Phai Desktop and Phai Server) lays out and draws itself in water-drop glass.
+//!
+//! The owner, 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai studio ทำได้เหมือนๆ กับ
+//! ที่แกทำ" - Phai OS's screens, made by hand in phai-os until now, are designed here as forms.
+
+use std::fmt::Write;
+
+use crate::{parse_anchor, snake, FormFile, HasProps, Kind};
+
+/// The word in the form that makes it a form for Phai OS.
+pub const PLATFORM: &str = "phai";
+
+/// Whether `f` is a form for Phai OS.
+pub fn is_phai(f: &FormFile) -> bool {
+    f.form.word("platform") == Some(PLATFORM)
+}
+
+/// The kind phai-surface draws for a `.phf` kind, or none when it cannot yet.
+pub fn kind_of(k: Kind) -> Option<&'static str> {
+    Some(match k {
+        Kind::Label => "Label",
+        Kind::Button => "Button",
+        Kind::Panel | Kind::Group => "Panel",
+        Kind::Picture => "Picture",
+        Kind::Progress => "Progress",
+        _ => return None,
+    })
+}
+
+/// What a form for Phai OS holds that Phai OS cannot draw yet.
+pub fn problems(f: &FormFile) -> Vec<(String, Option<String>)> {
+    if !is_phai(f) {
+        return Vec::new();
+    }
+    f.control
+        .iter()
+        .filter(|c| kind_of(c.kind).is_none())
+        .map(|c| (format!("{}: a form for Phai OS (platform = \"phai\") holds label, button, panel, group, picture and progress; not this kind yet", c.id), Some(c.id.clone())))
+        .collect()
+}
+
+/// The anchor bits phai-surface keeps: left 1, top 2, right 4, bottom 8; 16 for none (centred).
+fn anchor_bits(s: Option<&str>) -> u8 {
+    let a = parse_anchor(s).unwrap_or_default();
+    let bits = a.left as u8 | (a.top as u8) << 1 | (a.right as u8) << 2 | (a.bottom as u8) << 3;
+    if bits == 0 {
+        16
+    } else {
+        bits
+    }
+}
+
+/// A Rust string literal that keeps Thai as it is (Rust's `{:?}` writes a vowel or tone mark as a
+/// `\u` escape): only backslashes, quotes and control characters are escaped.
+fn lit(s: &str) -> String {
+    let mut o = String::from('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => o.push_str("\\\\"),
+            '"' => o.push_str("\\\""),
+            '\n' => o.push_str("\\n"),
+            c if c.is_control() => o.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+/// `<name>_ui.rs` of a form for Phai OS. `from` is the form file's name, for the header.
+pub fn generate(f: &FormFile, from: &str) -> String {
+    let name = &f.form.name;
+    let events = format!("{name}Events");
+    let mut o = String::new();
+    let w = &mut o;
+    let _ = writeln!(w, "// Made by Phai Studio from {from} - do not change this file; change the form.");
+    let _ = writeln!(w, "// Everything here is written again on every save. A form for Phai OS (platform = \"phai\"):");
+    let _ = writeln!(w, "// phai-surface lays it out and draws it in water-drop glass.");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "#![allow(dead_code)]");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "use phai_surface::{{Control, Form, Kind}};");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "/// The form as designed.");
+    let _ = writeln!(w, "pub static FORM: Form = Form {{");
+    let _ = writeln!(w, "    name: {},", lit(name));
+    let _ = writeln!(w, "    title: {},", lit(&f.form.title));
+    let _ = writeln!(w, "    size: [{}, {}],", f.form.size[0], f.form.size[1]);
+    let _ = writeln!(w, "    controls: &[");
+    for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
+        let [x, y, cw, ch] = c.bounds.unwrap_or([0, 0, 80, 24]);
+        let _ = writeln!(
+            w,
+            "        Control {{ kind: Kind::{}, id: {}, text: {}, bounds: [{x}, {y}, {cw}, {ch}], anchor: {}, class: {}, image: {}, font_size: {}, bold: {}, on_click: {} }},",
+            kind_of(c.kind).unwrap_or("Panel"),
+            lit(&c.id),
+            lit(c.text.as_deref().unwrap_or("")),
+            anchor_bits(c.anchor.as_deref()),
+            lit(c.class.as_deref().unwrap_or("")),
+            lit(c.image.as_deref().unwrap_or("")),
+            c.font_size.unwrap_or(0),
+            c.bold.unwrap_or(false),
+            lit(c.on_click.as_deref().unwrap_or("")),
+        );
+    }
+    let _ = writeln!(w, "    ],");
+    let _ = writeln!(w, "}};");
+    let _ = writeln!(w);
+    let clicks = clicks(f);
+    let _ = writeln!(w, "/// What its controls do: the method each click calls. Each does nothing until the program says.");
+    let _ = writeln!(w, "pub trait {events} {{");
+    for m in &clicks {
+        let _ = writeln!(w, "    fn {m}(&mut self) {{}}");
+    }
+    let _ = writeln!(w, "}}");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "/// Calls the method of the control clicked (from `FORM.hit`).");
+    let _ = writeln!(w, "pub fn clicked<E: {events} + ?Sized>(events: &mut E, c: &Control) {{");
+    if clicks.is_empty() {
+        let _ = writeln!(w, "    let _ = (events, c);");
+    } else {
+        let _ = writeln!(w, "    match c.on_click {{");
+        for m in &clicks {
+            let _ = writeln!(w, "        {} => events.{m}(),", lit(m));
+        }
+        let _ = writeln!(w, "        _ => {{}}");
+        let _ = writeln!(w, "    }}");
+    }
+    let _ = writeln!(w, "}}");
+    o
+}
+
+/// The methods the form's clicks call, each once, in the form's order.
+fn clicks(f: &FormFile) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
+        if let Some(m) = c.on_click.as_deref().filter(|m| !m.is_empty()) {
+            if !out.iter().any(|x| x == m) {
+                out.push(m.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// `<name>.rs`, made once: the program's own code for what the controls do.
+pub fn user_stub(f: &FormFile) -> String {
+    let name = &f.form.name;
+    let file = snake(name);
+    let mut o = String::new();
+    let w = &mut o;
+    let _ = writeln!(w, "//! {name}: what its controls do. Phai Studio made this file once; it is yours.");
+    let _ = writeln!(w, "//! The form itself is in {file}_ui.rs, which Phai Studio writes from {file}.phf.");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "use crate::{file}_ui::{name}Events;");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "#[derive(Default)]");
+    let _ = writeln!(w, "pub struct {name} {{}}");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "impl {name}Events for {name} {{");
+    for (i, m) in clicks(f).iter().enumerate() {
+        if i > 0 {
+            let _ = writeln!(w);
+        }
+        let _ = writeln!(w, "    fn {m}(&mut self) {{}}");
+    }
+    let _ = writeln!(w, "}}");
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRC: &str = r#"
+format = 1
+
+[form]
+name = "ServerManager"
+title = "จัดการเซิร์ฟเวอร์"
+size = [800, 520]
+platform = "phai"
+
+[[control]]
+kind = "button"
+id = "overview"
+text = "ภาพรวม"
+class = "nav"
+image = "ok"
+bounds = [10, 16, 200, 38]
+on_click = "page_overview"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ภาพรวม"
+class = "heading"
+bounds = [236, 20, 540, 36]
+anchor = "left top right"
+
+[[control]]
+kind = "panel"
+id = "page"
+bounds = [236, 70, 540, 430]
+anchor = "all"
+
+[[control]]
+kind = "button"
+id = "restart"
+text = "เริ่มเครื่องใหม่"
+bounds = [600, 470, 180, 38]
+anchor = "none"
+on_click = "restart"
+"#;
+
+    /// A form for Phai OS becomes a phai_surface::Form, its clicks a trait and a dispatcher.
+    #[test]
+    fn a_phai_form_is_written_for_phai_surface() {
+        let f = FormFile::parse(SRC).expect("the form reads");
+        assert!(is_phai(&f));
+        assert_eq!(problems(&f), vec![]);
+        let code = generate(&f, "server_manager.phf");
+        assert!(code.contains("pub static FORM: Form = Form {"), "{code}");
+        assert!(code.contains("title: \"จัดการเซิร์ฟเวอร์\","), "Thai kept as it is: {code}");
+        assert!(code.contains(r#"Control { kind: Kind::Button, id: "overview", text: "ภาพรวม", bounds: [10, 16, 200, 38], anchor: 3, class: "nav", image: "ok", font_size: 0, bold: false, on_click: "page_overview" },"#), "{code}");
+        assert!(code.contains("anchor: 7, class: \"heading\""), "left top right is 1 + 2 + 4");
+        assert!(code.contains("kind: Kind::Panel, id: \"page\", text: \"\", bounds: [236, 70, 540, 430], anchor: 15,"));
+        assert!(code.contains("anchor: 16,"), "none: centred");
+        assert!(code.contains("pub trait ServerManagerEvents {\n    fn page_overview(&mut self) {}\n    fn restart(&mut self) {}\n}"), "{code}");
+        assert!(code.contains("        \"restart\" => events.restart(),"));
+        assert_eq!(lit("ก\"\\ข\n"), "\"ก\\\"\\\\ข\\n\"", "quotes, backslashes and new lines escaped");
+        // the program's own file, once
+        let stub = user_stub(&f);
+        assert!(stub.contains("use crate::server_manager_ui::ServerManagerEvents;"));
+        assert!(stub.contains("impl ServerManagerEvents for ServerManager {\n    fn page_overview(&mut self) {}\n\n    fn restart(&mut self) {}\n}"), "{stub}");
+        // a Windows form is not one (and a Windows button has no icon of its own: the check says so)
+        let win = SRC.replace("platform = \"phai\"\n", "");
+        assert!(FormFile::parse(&win).is_err_and(|e| e.message == "image does not belong on a button"));
+        let win = FormFile::parse(&win.replace("image = \"ok\"\n", "")).unwrap();
+        assert!(!is_phai(&win));
+    }
+
+    /// What Phai OS cannot draw yet is named, not left out quietly.
+    #[test]
+    fn a_kind_phai_cannot_draw_is_named() {
+        let src = format!("{SRC}\n[[control]]\nkind = \"grid\"\nid = \"people\"\nbounds = [0, 0, 10, 10]\n");
+        let e = FormFile::parse(&src).expect_err("the form's own check says so");
+        assert!(e.message.starts_with("people: a form for Phai OS"), "{e:?}");
+    }
+}

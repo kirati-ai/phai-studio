@@ -1019,6 +1019,9 @@ impl FormFile {
 
     pub fn check(&self) -> Vec<(String, Option<String>)> {
         let mut out = Vec::new();
+        out.extend(crate::surface::problems(self));
+        // a nav row of a form for Phai OS has its icon
+        let phai = crate::surface::is_phai(self);
         for c in &self.control {
             if let Some(t) = &c.page_of {
                 if !self.control.iter().any(|x| x.kind == Kind::Tabs && &x.id == t) {
@@ -1153,7 +1156,7 @@ impl FormFile {
                     out.push((format!("{}: no context menu {m}", c.id), at.clone()));
                 }
             }
-            out.extend(wrong("image", c.image.is_none() || c.kind == Kind::Picture));
+            out.extend(wrong("image", c.image.is_none() || c.kind == Kind::Picture || (phai && c.kind == Kind::Button)));
             out.extend(wrong("cols", c.cols.is_none() || c.kind == Kind::Table));
             out.extend(wrong("columns", c.columns.is_empty() || matches!(c.kind, Kind::List | Kind::Grid)));
             out.extend(wrong("column_props", c.column_props.is_empty() || c.kind == Kind::Grid));

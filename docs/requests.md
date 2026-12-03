@@ -49,6 +49,19 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
    - ตัวอักษรไทยของ Desktop วาดด้วย `phai-os/crates/phai-font` (อ่าน OpenType จัดรูปไทยด้วย GSUB/GPOS
      กว้างเท่า HarfBuzz) Studio ใช้ร่วมได้เมื่อ phai-ui วาดเองบน Phai Desktop
    - เสร็จเมื่อ: แถบเมนู dock และเมนูเป็นฟอร์ม `.phf` ใน Studio และ phai-display วาดจากฟอร์มนั้น
+   - **ความคืบหน้า 2026-12-04**: ทำแล้วขั้นแรก (เจ้านาย: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
+     studio ทำได้เหมือนๆ กับที่แกทำ") ฟอร์ม `platform = "phai"` + crate `phai-surface` (docs/phaiform.md
+     "ฟอร์มของ Phai OS") จัดการเซิร์ฟเวอร์ของ Phai Server เป็นฟอร์มแรก (`phai-os/crates/phai-display/src/server_manager.phf`)
+     ที่เหลือ: หน้าออกแบบของ Studio วาดฟอร์ม Phai ด้วย phai-surface (ยังเห็นเป็น control ของ Windows), แล้วย้าย
+     หน้าติดตั้ง หน้าเข้าสู่ระบบ ตั้งค่า แถบเมนู และ dock ตามมา
+
+7. **ท่าทางแบบหยดน้ำ** (เพิ่ม 2026-12-04 ทำด้วยมือใน phai-display วันที่ 3)
+   - genie: หน้าต่างไหลเข้า/ออกจากไอคอนใน dock หรือจากปุ่มที่กดเปิด (`phai-os/crates/phai-display/src/canvas.rs`
+     `Canvas::genie`, ใช้ใน main.rs `ghost`/`come_out`) 3 วินาทีตามที่เจ้านายเลือก
+   - สปริงหยดน้ำ: ย้ายมาอยู่ใน `phai-surface::spring` แล้ว ปุ่มในฟอร์ม Phai พองเด้งเองแล้ว
+   - dock สมดุลแบบ Mac (ไอคอนที่ชี้ 1.5 เท่า ข้างๆ 1.3 และ 1.1 แถวแยกให้ กระจกขยายตาม) และหลอดแก้วน้ำมรกต
+     (`phai_surface::liquid_bar`) ภาพ: `phai-os/desktop/out/shots/dock-balanced.png`, `server/out/shots/progress-liquid.png`
+   - เสร็จเมื่อ: genie และ dock เป็นของ phai-surface ใช้ได้กับทุกโปรแกรมที่ทำด้วย Studio มีเทสต์
 
 ### จาก phai-os ที่บันทึกไว้ก่อนหน้า
 

@@ -561,6 +561,33 @@ impl MainWindowEvents for MainWindow {
 **ดับเบิลคลิก control ใน designer**: ถ้าในไฟล์ผู้ใช้ยังไม่มี `fn ok_clicked(` ให้ต่อท้ายโครงเมธอดว่างใน
 `impl MainWindowEvents` แล้วเปิดไฟล์ที่บรรทัดนั้น — ค้นแค่ข้อความ ไม่ parse โค้ดของผู้ใช้
 
+## ฟอร์มของ Phai OS — `platform = "phai"`
+
+ฟอร์มที่ `[form]` มี `platform = "phai"` ไม่ได้เป็น control ของ Windows แต่ไผ่วาดเองเป็นแก้วหยดน้ำบน Phai OS
+(Phai Desktop และ Phai Server) ด้วย crate `phai-surface` (MIT, ไม่มี Windows ไม่มี dependency, build ได้ทั้ง
+Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
+studio ทำได้เหมือนๆ กับที่แกทำ"
+
+- **control ที่ใช้ได้ (รุ่นแรก)**: `label`, `button`, `panel`, `group`, `picture`, `progress` ชนิดอื่นในฟอร์ม Phai
+  ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
+- **หน้าตาเลือกด้วย `class`**:
+  - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`
+  - `button`: แคปซูลแก้ว ชี้แล้วพองเด้งแบบหยดน้ำ; `primary` มีแสงมรกต; มี `image` = ไอคอนหน้าคำ;
+    `nav` = แถวของรายการหน้า (ไอคอน `image`) มีแถบเลือก (pill) ไหลเด้งไปหาแถวที่เลือก
+  - `panel`: `card` (การ์ดแก้ว), `line` (เส้นแบ่ง), ไม่มี class = พื้นที่ที่โปรแกรมวาดเอง (`FORM.rect(area, id)`)
+  - `picture`: ไอคอนของไผ่ชื่อ `image`; `progress`: หลอดแก้วน้ำมรกต ค่าจาก `Live::value`
+- **ข้อความเป็นภาษาไทยตรงๆ** (ไม่ผ่าน `t()` และไม่ลงตารางคำแปล) และ `anchor` ใช้ได้เหมือนฟอร์ม Windows
+- **โค้ดที่สร้าง** `<name>_ui.rs`: `pub static FORM: phai_surface::Form` (control ทุกตัวเป็นค่าคงที่),
+  trait `<Name>Events` มีเมธอดตาม `on_click` และ `clicked(events, control)` เรียกเมธอดของปุ่มที่ถูกคลิก
+  `<name>.rs` สร้างครั้งเดียว เป็นของโปรแกรม; `--gen` ไม่เพิ่มบรรทัด `mod` ใน main.rs ให้ (โปรแกรมประกาศเอง)
+- **โปรแกรมใช้อย่างไร**: ให้ `Painter` (ผ้าใบ ตัวอักษรไทย ไอคอนของโปรแกรม) แล้ว `phai_surface::draw(painter,
+  &FORM, area, &live, springs)`; คลิก: `FORM.hit(area, &live, x, y)` แล้ว `clicked(...)`; ชี้: `FORM.hover_keys`
+  ให้สปริงพอง; `FORM.aim(&live, springs)` ให้ pill ตามหน้า; สิ่งที่เปลี่ยนตอนรันอยู่ใน `Live` (ข้อความ ค่า แถวที่เลือก
+  สิ่งที่ซ่อน เวลา)
+- ตัวอย่างจริง: จัดการเซิร์ฟเวอร์ของ Phai Server `phai-os/crates/phai-display/src/server_manager.phf`
+- ยังไม่มี: หน้าออกแบบของ Studio ยังแสดงฟอร์ม Phai ด้วย control ของ Windows (ลากวางแก้ได้ บันทึกแล้วได้โค้ดถูก)
+  แต่ยังไม่เห็นเป็นแก้วหยดน้ำ ขั้นต่อไปคือให้หน้าออกแบบวาดด้วย `phai-surface` เอง
+
 ## ยังไม่อยู่ในรุ่น 1
 
 control ที่ผู้ใช้ทำเอง, รูปภาพ, ฟอร์มซ้อนฟอร์ม, data binding — เพิ่มเป็น `format = 2` เมื่อจำเป็น

@@ -9,6 +9,7 @@ pub mod model;
 pub mod props;
 pub mod report;
 pub mod sample;
+pub mod surface;
 pub mod web;
 pub mod winforms;
 

@@ -973,6 +973,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-surface"
+version = "0.2.21"
+
+[[package]]
 name = "phai-ui"
 version = "0.2.21"
 dependencies = [

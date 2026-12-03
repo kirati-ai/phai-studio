@@ -1,0 +1,560 @@
+//! phai-surface: the forms Phai Studio designs for Phai OS, drawn by Phai itself onto pixels.
+//!
+//! A form whose `.phf` says `platform = "phai"` is not made of Windows controls. Studio writes its
+//! `_ui.rs` as a [`Form`]: the controls, where they sit, how they stretch, which method a click
+//! calls. A program on Phai Desktop or Phai Server (phai-display draws them all today) lays the
+//! form out in its window, draws it here in water-drop glass through its own [`Painter`] (its
+//! canvas, its Thai text, its icons), and asks [`Form::hit`] what a click landed on.
+//!
+//! The look is Phai OS's (phai-os docs/blueprint.md 2.6): dark green glass, emerald light, capsule
+//! buttons that swell like a drop of water under the pointer ([`spring`]), a pill that slides to
+//! the page chosen, a liquid progress tube. The owner, 2026-12-04: "ทุก project ต้องผ่าน phai
+//! studio เราก็แก้ไขให้ phai studio ทำได้เหมือนๆ กับที่แกทำ" - what was drawn by hand in phai-display
+//! is drawn here, so every Phai program can have it.
+//!
+//! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
+
+pub mod spring;
+pub use spring::{Spring, Springs};
+
+use std::collections::{HashMap, HashSet};
+
+/// A rectangle in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rect { x, y, w, h }
+    }
+    pub fn right(&self) -> i32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> i32 {
+        self.y + self.h
+    }
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
+    }
+    /// Larger by `d` on every side (smaller when `d` is negative).
+    pub fn grow(&self, d: i32) -> Rect {
+        Rect::new(self.x - d, self.y - d, self.w + 2 * d, self.h + 2 * d)
+    }
+    /// The rectangle `t` of the way from `a` to `b` (past 1 while a spring overshoots).
+    pub fn lerp(a: Rect, b: Rect, t: f32) -> Rect {
+        let m = |p: i32, q: i32| (p as f32 + (q - p) as f32 * t).round() as i32;
+        Rect::new(m(a.x, b.x), m(a.y, b.y), m(a.w, b.w), m(a.h, b.h))
+    }
+}
+
+/// A colour without alpha.
+pub type Rgb = (u8, u8, u8);
+
+/// Words, light on the dark glass.
+pub const TEXT: Rgb = (232, 255, 243);
+/// Words that matter less.
+pub const DIM: Rgb = (150, 205, 175);
+/// Phai's emerald.
+pub const EMERALD: Rgb = (52, 211, 153);
+
+/// A pixel, alpha premultiplied, as phai-display's canvas keeps them: `0xAARRGGBB`.
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    let m = |c: u8| (c as u32 * a as u32 + 127) / 255;
+    (a as u32) << 24 | m(r) << 16 | m(g) << 8 | m(b)
+}
+
+/// What the program drawing a form gives it: its canvas, its text, its icons.
+pub trait Painter {
+    /// A rectangle of one colour, blended over what is there.
+    fn fill(&mut self, r: Rect, color: u32);
+    /// A rounded rectangle, `paint` giving each pixel's colour from its place and its distance
+    /// to the edge (negative inside: about -1 is the rim).
+    fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32);
+    /// Frosted glass over what is behind: `dark` how much it darkens, `glow` its emerald light.
+    fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32);
+    /// Words at `x`, their baseline at `baseline`; gives their width.
+    fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32;
+    /// How wide words would be.
+    fn width(&mut self, s: &str, size: f32, bold: bool) -> f32;
+    /// Phai's 16 px icon `name` (assets/icons in phai-os), its top-left at (x, y).
+    fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb);
+}
+
+/// What a control is. The `.phf` kinds a Phai form may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Words. Class `heading`: large and bold; `dim`: quieter.
+    Label,
+    /// A capsule of glass (class `primary`: lit emerald), its icon `image` before its words when
+    /// it has one; class `nav`: a row of a page list, its icon `image`, with a pill sliding to the
+    /// one checked.
+    Button,
+    /// An area. Class `card`: a glass card; `line`: a thin divider; anything else is left to the
+    /// program to draw in (find it with [`Form::rect`]).
+    Panel,
+    /// Phai's icon named `image`.
+    Picture,
+    /// A liquid tube, filled as [`Live::value`] says (0 to 1).
+    Progress,
+}
+
+/// Anchors: which edges of the form a control keeps its distance to as the form is resized.
+pub const LEFT: u8 = 1;
+pub const TOP: u8 = 2;
+pub const RIGHT: u8 = 4;
+pub const BOTTOM: u8 = 8;
+/// Anchored to no edge: it keeps to the middle as the form grows.
+pub const NONE: u8 = 16;
+
+/// One control, as Studio writes it from the form file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Control {
+    pub kind: Kind,
+    pub id: &'static str,
+    pub text: &'static str,
+    /// x, y, width, height in the form as designed.
+    pub bounds: [i32; 4],
+    pub anchor: u8,
+    /// Classes, space-separated: `nav`, `primary`, `heading`, `dim`, `card`, `line`.
+    pub class: &'static str,
+    /// An icon's name (a nav row's, a picture's).
+    pub image: &'static str,
+    /// Points for its words; 0 is the kind's own.
+    pub font_size: i32,
+    pub bold: bool,
+    /// The method a click calls; empty for none.
+    pub on_click: &'static str,
+}
+
+impl Control {
+    /// Whether it has class `name`.
+    pub fn is(&self, name: &str) -> bool {
+        self.class.split_whitespace().any(|c| c == name)
+    }
+}
+
+/// A form, as Studio writes it from `<name>.phf` into `<name>_ui.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Form {
+    pub name: &'static str,
+    pub title: &'static str,
+    /// Its size as designed: anchors stretch from it.
+    pub size: [i32; 2],
+    pub controls: &'static [Control],
+}
+
+/// What changes while a form is shown: words set by the program, values, the checked rows, what
+/// is hidden, and the time (for the liquid's flow).
+#[derive(Debug, Clone, Default)]
+pub struct Live {
+    pub text: HashMap<String, String>,
+    pub value: HashMap<String, f32>,
+    pub checked: HashSet<String>,
+    pub hidden: HashSet<String>,
+    /// Seconds, for what flows.
+    pub phase: f32,
+}
+
+impl Live {
+    /// Sets control `id`'s words.
+    pub fn set_text(&mut self, id: &str, s: impl Into<String>) {
+        self.text.insert(id.to_string(), s.into());
+    }
+    /// Checks `id` alone among the controls of its class `nav` (the page shown).
+    pub fn check_nav(&mut self, form: &Form, id: &str) {
+        for c in form.controls.iter().filter(|c| c.is("nav")) {
+            self.checked.remove(c.id);
+        }
+        self.checked.insert(id.to_string());
+    }
+    fn words<'a>(&'a self, c: &'a Control) -> &'a str {
+        self.text.get(c.id).map(|s| s.as_str()).unwrap_or(c.text)
+    }
+}
+
+impl Form {
+    /// Control `id`.
+    pub fn get(&self, id: &str) -> Option<&'static Control> {
+        self.controls.iter().find(|c| c.id == id)
+    }
+
+    /// Where each control is when the form fills `area`: kept at its distance to the edges it is
+    /// anchored to, stretched when anchored to both sides.
+    pub fn layout(&self, area: Rect) -> Vec<Rect> {
+        let (dw, dh) = (area.w - self.size[0], area.h - self.size[1]);
+        self.controls
+            .iter()
+            .map(|c| {
+                let [x, y, w, h] = c.bounds;
+                let a = if c.anchor == 0 { LEFT | TOP } else { c.anchor };
+                let (x, w) = match (a & LEFT != 0, a & RIGHT != 0) {
+                    (true, true) => (x, w + dw),
+                    (false, true) => (x + dw, w),
+                    (false, false) => (x + dw / 2, w),
+                    (true, false) => (x, w),
+                };
+                let (y, h) = match (a & TOP != 0, a & BOTTOM != 0) {
+                    (true, true) => (y, h + dh),
+                    (false, true) => (y + dh, h),
+                    (false, false) => (y + dh / 2, h),
+                    (true, false) => (y, h),
+                };
+                Rect::new(area.x + x, area.y + y, w.max(0), h.max(0))
+            })
+            .collect()
+    }
+
+    /// Where control `id` is when the form fills `area`.
+    pub fn rect(&self, area: Rect, id: &str) -> Option<Rect> {
+        let i = self.controls.iter().position(|c| c.id == id)?;
+        self.layout(area).get(i).copied()
+    }
+
+    /// The button at (x, y), if any (the last one drawn, which is on top).
+    pub fn hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'static Control> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
+    }
+
+    /// A control's spring's name: the form's name and its id.
+    pub fn key(&self, c: &Control) -> String {
+        format!("{}.{}", self.name, c.id)
+    }
+
+    /// The springs to swell for the pointer at (x, y): the button under it.
+    pub fn hover_keys(&self, area: Rect, live: &Live, x: i32, y: i32) -> Vec<String> {
+        self.hit(area, live, x, y).map(|c| vec![self.key(c)]).unwrap_or_default()
+    }
+
+    /// Points the form's own springs where they go: the nav pill at the row checked. The pill's
+    /// spring holds a place (its name starts with `@`), so it never rests at 0.
+    pub fn aim(&self, live: &Live, springs: &mut Springs) {
+        if let Some(i) = self.controls.iter().filter(|c| c.is("nav")).position(|c| live.checked.contains(c.id)) {
+            let key = format!("@{}.nav", self.name);
+            if !springs.all.contains_key(&key) {
+                springs.set(&key, i as f32);
+            }
+            springs.aim(&key, i as f32);
+        }
+    }
+}
+
+/// The baseline of words of `size` centred in a row `r`.
+fn baseline(r: Rect, size: f32) -> i32 {
+    r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32
+}
+
+/// Draws `form` filling `area`, in water-drop glass. `springs` swell what is under the pointer and
+/// slide the nav pill; without them (a picture of the form) everything is at rest.
+pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
+    let rects = form.layout(area);
+    let swell = |c: &Control| springs.map(|s| s.get(&form.key(c))).unwrap_or(0.0);
+    // the nav pill, under the rows: between the rows it is passing, springing
+    let navs: Vec<(usize, &Control)> = form.controls.iter().enumerate().filter(|(_, c)| c.is("nav") && !live.hidden.contains(c.id)).collect();
+    if let Some(on) = navs.iter().position(|(_, c)| live.checked.contains(c.id)) {
+        let at = springs.map(|s| s.get(&format!("@{}.nav", form.name))).filter(|v| *v != 0.0 || on == 0).unwrap_or(on as f32);
+        let at = at.clamp(-0.3, navs.len() as f32 - 0.7);
+        let i = (at.floor().max(0.0) as usize).min(navs.len() - 1);
+        let j = (i + 1).min(navs.len() - 1);
+        let (a, b) = (rects[navs[i].0], rects[navs[j].0]);
+        let pill = if i == j { Rect::lerp(a, Rect::new(a.x, a.y + (a.h + 6), a.w, a.h), at - i as f32) } else { Rect::lerp(a, b, at - i as f32) };
+        p.round(pill, 9.0, &mut |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(52, 211, 153, 58) });
+    }
+    for (c, r) in form.controls.iter().zip(rects.iter().copied()) {
+        if live.hidden.contains(c.id) {
+            continue;
+        }
+        let words = live.words(c);
+        match c.kind {
+            Kind::Label => {
+                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if c.is("heading") { 22.0 } else { 14.0 };
+                let color = if c.is("dim") { DIM } else if c.is("emerald") { EMERALD } else { TEXT };
+                let t = fit(p, words, size, c.bold || c.is("heading"), r.w as f32);
+                p.text(&t, size, r.x, baseline(r, size), color, c.bold || c.is("heading"));
+            }
+            Kind::Button if c.is("nav") => {
+                let on = live.checked.contains(c.id);
+                let k = swell(c);
+                if k > 0.01 && !on {
+                    p.round(r, 9.0, &mut |_, _, _| rgba(150, 255, 200, (22.0 * k.min(1.2)) as u8));
+                }
+                if !c.image.is_empty() {
+                    p.icon(&format!("{}-16", c.image), r.x + 12, r.y + (r.h - 16) / 2, if on { EMERALD } else { DIM });
+                }
+                let t = fit(p, words, 14.0, on, (r.w - 46) as f32);
+                p.text(&t, 14.0, r.x + 38, baseline(r, 14.0), if on { TEXT } else { DIM }, on);
+            }
+            Kind::Button => {
+                let k = swell(c);
+                capsule(p, r, if c.is("primary") { 1.0 } else { 0.0 }, k);
+                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 15.0 };
+                if c.image.is_empty() {
+                    let w = p.width(words, size, true) as i32;
+                    p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), TEXT, true);
+                } else {
+                    // its icon on the left, the words after it
+                    p.icon(&format!("{}-16", c.image), r.x + 18, r.y + (r.h - 16) / 2, TEXT);
+                    let t = fit(p, words, size, true, (r.w - 58) as f32);
+                    p.text(&t, size, r.x + 44, baseline(r, size), TEXT, true);
+                }
+            }
+            Kind::Panel if c.is("card") => {
+                p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rgba(150, 255, 200, 70) } else { rgba(6, 18, 13, 200) });
+            }
+            Kind::Panel if c.is("line") => p.fill(r, rgba(150, 255, 200, 40)),
+            Kind::Panel => {}
+            Kind::Picture => {
+                if !c.image.is_empty() {
+                    p.icon(c.image, r.x, r.y, if c.is("dim") { DIM } else { EMERALD });
+                }
+            }
+            Kind::Progress => {
+                let k = live.value.get(c.id).copied().unwrap_or(0.0);
+                liquid_bar(p, r, k, live.phase);
+            }
+        }
+    }
+}
+
+/// Words cut to fit `max` pixels, with an ellipsis (cut between characters, never inside a Thai
+/// letter's vowel or tone mark: a mark joins the letter before it).
+pub fn fit(p: &mut dyn Painter, s: &str, size: f32, bold: bool, max: f32) -> String {
+    if p.width(s, size, bold) <= max {
+        return s.to_string();
+    }
+    let mut ends: Vec<usize> = s.char_indices().filter(|(_, ch)| !is_thai_mark(*ch)).map(|(i, _)| i).collect();
+    ends.push(s.len());
+    for &end in ends.iter().rev().skip(1) {
+        let t = format!("{}…", &s[..end]);
+        if p.width(&t, size, bold) <= max {
+            return t;
+        }
+    }
+    String::new()
+}
+
+/// A Thai vowel or tone mark that sits above or below the letter before it (U+0E31, U+0E34-0E3A,
+/// U+0E47-0E4E): never the first of a cut.
+fn is_thai_mark(c: char) -> bool {
+    matches!(c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)
+}
+
+/// A capsule button: water-drop glass with emerald light inside; `swell` (its spring) swells it,
+/// springing, and its light grows.
+pub fn capsule(p: &mut dyn Painter, r: Rect, lit: f32, swell: f32) {
+    let g = (swell * 4.0).round() as i32;
+    let r = Rect::new(r.x - g, r.y - g / 2, r.w + 2 * g, r.h + g);
+    let lit = (lit + 0.35 * swell).min(1.3);
+    p.glass(r, r.h as f32 / 2.0, 0.45, 0.35 + lit * 0.6);
+    if lit > 0.0 {
+        let cy = r.bottom() as f32;
+        let cx = r.x as f32 + r.w as f32 / 2.0;
+        p.round(r, r.h as f32 / 2.0, &mut |x, y, _| {
+            let d = (((x as f32 - cx) / (r.w as f32 * 0.6)).powi(2) + ((y as f32 - cy) / (r.h as f32 * 0.9)).powi(2)).sqrt();
+            let a = ((1.0 - d).max(0.0) * 70.0 * lit) as u8;
+            rgba(52, 211, 153, a)
+        });
+    }
+}
+
+/// A water-drop glass tube with emerald liquid in it, `k` full (0..1), flowing with time `phase`
+/// (seconds): a wave along the liquid's edge, light sweeping across it, bubbles, a gloss on top.
+pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
+    let rad = bar.h as f32 / 2.0;
+    p.glass(bar, rad, 0.62, 0.0);
+    p.round(bar, rad, &mut |_, y, d| {
+        if d > -1.3 {
+            rgba(150, 255, 200, 90)
+        } else {
+            let t = (y as f32 - bar.y as f32) / bar.h as f32;
+            rgba(0, 8, 4, (110.0 * (1.0 - t)) as u8)
+        }
+    });
+    let inner = bar.grow(-3);
+    let edge = inner.x as f32 + (inner.w as f32 * k.clamp(0.0, 1.0)).max(inner.h as f32);
+    let (top, h) = (inner.y as f32, inner.h as f32);
+    let sweep = inner.x as f32 + ((phase * 0.6).fract() * 1.6 - 0.3) * inner.w as f32;
+    let ir = inner.h as f32 / 2.0;
+    p.round(inner, ir, &mut |x, y, d| {
+        let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
+        let wave = (yf / 2.6 + phase * 7.0).sin() * 2.2 + (yf / 1.3 - phase * 4.0).sin() * 0.8;
+        if xf > edge + wave || d > 0.0 {
+            return 0;
+        }
+        let t = ((xf - inner.x as f32) / (edge - inner.x as f32).max(1.0)).clamp(0.0, 1.0);
+        let v = (yf - top) / h;
+        let gloss = (1.0 - (v / 0.45).min(1.0)).powi(2) * 0.55;
+        let band = (1.0 - ((xf - sweep) / 46.0).abs()).max(0.0).powi(2) * 0.45;
+        let lit = gloss + band;
+        let base = (16.0 + 40.0 * t, 140.0 + 75.0 * t, 98.0 + 55.0 * t);
+        let ch = |b: f32| (b + (255.0 - b) * lit).min(255.0) as u8;
+        rgba(ch(base.0), ch(base.1), ch(base.2), 255)
+    });
+    for i in 0..5 {
+        let fx = ((i as f32 * 0.37 + 0.11).fract() * 0.9 + 0.05) * (edge - inner.x as f32 - 8.0);
+        let bx = inner.x as f32 + 4.0 + fx;
+        let by = inner.bottom() as f32 - ((phase * (0.7 + i as f32 * 0.13) + i as f32 * 0.29).fract()) * h;
+        if bx + 4.0 < edge {
+            let b = Rect::new(bx as i32, by as i32 - 2, 4, 4);
+            p.round(b, 2.0, &mut |_, _, _| rgba(220, 255, 236, 120));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A painter that writes down what it was asked to draw, and draws fills and rounds into
+    /// pixels (no text: words are recorded).
+    struct Paper {
+        w: i32,
+        px: Vec<u32>,
+        words: Vec<(String, i32, i32, Rgb, bool)>,
+        icons: Vec<(String, i32, i32, Rgb)>,
+        glass: Vec<Rect>,
+    }
+
+    impl Paper {
+        fn new(w: i32, h: i32) -> Paper {
+            Paper { w, px: vec![0; (w * h) as usize], words: vec![], icons: vec![], glass: vec![] }
+        }
+        fn at(&self, x: i32, y: i32) -> u32 {
+            self.px[(y * self.w + x) as usize]
+        }
+    }
+
+    impl Painter for Paper {
+        fn fill(&mut self, r: Rect, color: u32) {
+            for y in r.y..r.bottom() {
+                for x in r.x..r.right() {
+                    self.px[(y * self.w + x) as usize] = color;
+                }
+            }
+        }
+        fn round(&mut self, r: Rect, _radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+            for y in r.y..r.bottom() {
+                for x in r.x..r.right() {
+                    let d = -((x - r.x).min(r.right() - 1 - x).min(y - r.y).min(r.bottom() - 1 - y) as f32) - 0.5;
+                    let c = paint(x, y, d);
+                    if c != 0 {
+                        self.px[(y * self.w + x) as usize] = c;
+                    }
+                }
+            }
+        }
+        fn glass(&mut self, r: Rect, _radius: f32, _dark: f32, _glow: f32) {
+            self.glass.push(r);
+        }
+        fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32 {
+            self.words.push((s.to_string(), x, baseline, color, bold));
+            self.width(s, size, bold)
+        }
+        fn width(&mut self, s: &str, size: f32, _bold: bool) -> f32 {
+            s.chars().filter(|c| !is_thai_mark(*c)).count() as f32 * size * 0.5
+        }
+        fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
+            self.icons.push((name.to_string(), x, y, color));
+        }
+    }
+
+    const fn ctl(kind: Kind, id: &'static str, text: &'static str, bounds: [i32; 4], anchor: u8, class: &'static str, image: &'static str, on_click: &'static str) -> Control {
+        Control { kind, id, text, bounds, anchor, class, image, font_size: 0, bold: false, on_click }
+    }
+
+    static FORM: Form = Form {
+        name: "Manager",
+        title: "จัดการ",
+        size: [400, 300],
+        controls: &[
+            ctl(Kind::Button, "overview", "ภาพรวม", [10, 10, 150, 38], LEFT | TOP, "nav", "ok", "page_overview"),
+            ctl(Kind::Button, "perf", "ประสิทธิภาพ", [10, 54, 150, 38], LEFT | TOP, "nav", "memory", "page_perf"),
+            ctl(Kind::Panel, "line", "", [170, 10, 1, 280], LEFT | TOP | BOTTOM, "line", "", ""),
+            ctl(Kind::Label, "title", "ภาพรวม", [180, 10, 210, 36], LEFT | TOP | RIGHT, "heading", "", ""),
+            ctl(Kind::Panel, "page", "", [180, 50, 210, 200], LEFT | TOP | RIGHT | BOTTOM, "", "", ""),
+            ctl(Kind::Button, "ok", "ตกลง", [290, 256, 100, 34], RIGHT | BOTTOM, "primary", "", "ok_clicked"),
+            ctl(Kind::Progress, "bar", "", [180, 256, 100, 20], LEFT | BOTTOM, "", "", ""),
+        ],
+    };
+
+    /// Anchors keep a control at its distance to the edges it holds, and stretch it between two.
+    #[test]
+    fn anchors_stretch_and_follow() {
+        let area = Rect::new(100, 50, 600, 400); // 200 wider, 100 taller than designed
+        assert_eq!(FORM.rect(area, "overview"), Some(Rect::new(110, 60, 150, 38)), "left top: stays");
+        assert_eq!(FORM.rect(area, "title"), Some(Rect::new(280, 60, 410, 36)), "left right: wider");
+        assert_eq!(FORM.rect(area, "page"), Some(Rect::new(280, 100, 410, 300)), "all: wider and taller");
+        assert_eq!(FORM.rect(area, "ok"), Some(Rect::new(590, 406, 100, 34)), "right bottom: follows the corner");
+        assert_eq!(FORM.rect(area, "line"), Some(Rect::new(270, 60, 1, 380)), "top bottom: taller");
+    }
+
+    /// A click finds the button under it, and only buttons; a hidden one is not there.
+    #[test]
+    fn a_click_finds_its_button() {
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        assert_eq!(FORM.hit(area, &live, 20, 70).map(|c| c.on_click), Some("page_perf"));
+        assert_eq!(FORM.hit(area, &live, 300, 270).map(|c| c.id), Some("ok"));
+        assert_eq!(FORM.hit(area, &live, 250, 100), None, "a panel is not clicked");
+        live.hidden.insert("ok".into());
+        assert_eq!(FORM.hit(area, &live, 300, 270), None);
+        assert_eq!(FORM.hover_keys(area, &live, 20, 20), vec!["Manager.overview".to_string()]);
+    }
+
+    /// Drawn: the nav row checked lit with the pill under it, the heading large, the program's own
+    /// words over the form's, the capsule's glass, and the liquid filled as far as its value.
+    #[test]
+    fn a_form_is_drawn_in_glass() {
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        live.check_nav(&FORM, "perf");
+        live.set_text("title", "ประสิทธิภาพ");
+        live.value.insert("bar".into(), 0.5);
+        let mut p = Paper::new(400, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        // the pill under the second row, none under the first
+        assert_eq!(p.at(80, 54 + 19) >> 24, 58, "the pill under ประสิทธิภาพ");
+        assert_eq!(p.at(80, 10 + 19), 0, "nothing under ภาพรวม");
+        let perf = p.words.iter().find(|w| w.0 == "ประสิทธิภาพ" && w.1 == 48).expect("the nav row's words");
+        assert_eq!((perf.3, perf.4), (TEXT, true), "the checked row lit");
+        let over = p.words.iter().find(|w| w.0 == "ภาพรวม").unwrap();
+        assert_eq!(over.3, DIM, "the other row quieter");
+        assert!(p.words.iter().any(|w| w.0 == "ประสิทธิภาพ" && w.1 == 180 && w.4), "the heading, as the program set it");
+        assert!(p.icons.contains(&("memory-16".to_string(), 22, 54 + 11, EMERALD)));
+        assert!(p.glass.contains(&Rect::new(290, 256, 100, 34)), "the capsule");
+        // the liquid: filled near the start, empty near the end
+        let y = 256 + 10;
+        assert!(p.at(195, y) >> 24 == 255, "liquid at the start");
+        assert!(p.at(270, y) >> 24 != 255, "none at the end");
+    }
+
+    /// The pill slides: half-way between two rows when its spring is half-way.
+    #[test]
+    fn the_pill_slides_between_rows() {
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        live.check_nav(&FORM, "perf");
+        let mut s = Springs::default();
+        FORM.aim(&live, &mut s);
+        assert_eq!(s.get("@Manager.nav"), 1.0, "a new pill starts where it is");
+        s.set("@Manager.nav", 0.5);
+        let mut p = Paper::new(400, 300);
+        draw(&mut p, &FORM, area, &live, Some(&s));
+        assert_eq!(p.at(80, 32 + 2) >> 24, 58, "the pill half-way, at y 32 to 70");
+        assert_eq!(p.at(80, 20), 0);
+    }
+
+    /// Cutting words never leaves a Thai vowel or tone mark at the start of nothing.
+    #[test]
+    fn thai_is_cut_between_letters() {
+        let mut p = Paper::new(1, 1);
+        // five letters, 5 px each in this paper: 15 px holds two and the ellipsis
+        let t = fit(&mut p, "ที่นี่ที่นั่น", 10.0, false, 15.0);
+        assert_eq!(t, "ที่นี่…", "each letter with both its marks");
+    }
+}

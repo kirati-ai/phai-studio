@@ -1,0 +1,12 @@
+[package]
+name = "phai-surface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+authors.workspace = true
+description = "Forms Phai Studio designs (.phf with platform = \"phai\"), drawn by Phai itself onto pixels in water-drop glass: Phai Desktop's and Phai Server's screens. No Windows, no dependencies."
+
+[lib]
+name = "phai_surface"
+path = "src/lib.rs"

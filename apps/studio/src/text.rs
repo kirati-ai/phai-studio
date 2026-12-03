@@ -1753,6 +1753,8 @@ pub static THAI: &[(&str, &str)] = &[
     ("The program must be installed - on PATH, or give its whole path.", "ต้องติดตั้งโปรแกรมนั้นไว้ก่อน - อยู่ใน PATH หรือใส่พาธเต็ม"),
     ("Rust files are rust-analyzer's (Text Editor > General).", "ไฟล์ Rust ใช้ rust-analyzer เสมอ (ตัวแก้โค้ด > ทั่วไป)"),
     ("Off: the tabs are not shown when it runs - the program chooses the page (a tree beside it, as an Options window's: ui.<id>.select_tab(i) and show_page). The designer still shows them.", "ปิด: ตอนรันไม่แสดงแถบแท็บ - โปรแกรมเลือกหน้าเอง (เช่นมี tree อยู่ข้าง ๆ แบบหน้าต่าง Options: ui.<id>.select_tab(i) และ show_page) หน้าออกแบบยังแสดงแท็บให้เห็น"),
+    ("A node about to open - e.node: fill what lies under it now, read only when wanted (a placeholder child under it shows its arrow until then).", "โหนดที่กำลังจะเปิด - e.node: ใส่สิ่งที่อยู่ใต้มันตอนนี้ อ่านเฉพาะเมื่อต้องใช้ (ลูกตัวแทนใต้มันทำให้เห็นลูกศรจนกว่าจะเปิด)"),
+    ("Where the form runs: Windows (its own controls), or Phai OS (drawn by Phai itself in water-drop glass, with phai-surface).", "ฟอร์มนี้รันที่ไหน: Windows (control ของ Windows เอง) หรือ Phai OS (ไผ่วาดเองเป็นแก้วหยดน้ำ ด้วย phai-surface)"),
 ];
 
 #[cfg(test)]

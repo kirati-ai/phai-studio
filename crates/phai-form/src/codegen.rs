@@ -355,6 +355,9 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     let w = &mut o;
 
     let from = opts.form_file.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).unwrap_or_else(|| format!("{file}.{}", crate::FORM_EXT));
+    if crate::surface::is_phai(f) {
+        return crate::surface::generate(f, &from);
+    }
     let _ = writeln!(w, "// Made by Phai Studio from {from} - do not change this file; change the form.");
     let _ = writeln!(w, "// Everything here is written again on every save.");
     let _ = writeln!(w);
@@ -1913,6 +1916,9 @@ pub fn with_allow_unused(src: &str) -> String {
 }
 
 pub fn user_stub(f: &FormFile) -> String {
+    if crate::surface::is_phai(f) {
+        return crate::surface::user_stub(f);
+    }
     let name = &f.form.name;
     let file = snake(name);
     let mut o = String::new();

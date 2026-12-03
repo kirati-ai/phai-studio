@@ -101,8 +101,8 @@ pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
                 Err(e) => out.failed.push((user_path, e.to_string())),
             }
             // A form new to the crate: its words join the project's Thai table, as adding a
-            // form in Studio does.
-            if let Some(src) = form.parent() {
+            // form in Studio does. A form for Phai OS is written in Thai already.
+            if let Some(src) = form.parent().filter(|_| !phai_form::surface::is_phai(&f)) {
                 let text_rs = src.join("text.rs");
                 let before = std::fs::read_to_string(&text_rs).ok();
                 let pairs = thai_for(&f);
@@ -116,8 +116,9 @@ pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
         }
         // A form new to the crate is declared in its main.rs, as adding a form in Studio does.
         // main.rs's own form (the one it shows first) is declared there already.
+        // A form for Phai OS is declared by the program itself (its module of forms).
         let main_rs = form.with_file_name("main.rs");
-        if let Ok(text) = std::fs::read_to_string(&main_rs) {
+        if let Some(text) = std::fs::read_to_string(&main_rs).ok().filter(|_| !phai_form::surface::is_phai(&f)) {
             let declared = crate::declare_form(&text, &f.form.name);
             if !same_text(&declared, &text) {
                 match std::fs::write(&main_rs, declared) {
