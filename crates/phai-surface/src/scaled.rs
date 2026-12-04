@@ -1,0 +1,154 @@
+//! A form drawn sharp on a screen Windows (or Phai Desktop) scales: 125 %, 150 %, 200 %. The form
+//! is laid out in its own units, as designed (a pixel at 100 %); [`Scaled`] draws each of them
+//! `scale` device pixels across, so words, lines and pictures are drawn at the screen's own
+//! resolution instead of being stretched afterwards (soft). The owner, 2026-12-04, of Phai
+//! Browser's words at 150 %: "ตัวอักษรไม่ชัด".
+
+use crate::{Painter, Rect, Rgb};
+
+/// A painter in device pixels lent to a form laid out in its own units: every place and size
+/// times `scale`.
+pub struct Scaled<'a> {
+    pub inner: &'a mut dyn Painter,
+    pub scale: f32,
+}
+
+impl Scaled<'_> {
+    fn n(&self, v: i32) -> i32 {
+        (v as f32 * self.scale).round() as i32
+    }
+    /// A rectangle in device pixels: its edges scaled, so neighbours stay touching.
+    pub fn rect(&self, r: Rect) -> Rect {
+        let (x0, y0, x1, y1) = (self.n(r.x), self.n(r.y), self.n(r.right()), self.n(r.bottom()));
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+    /// The 16-unit icons at this scale: Phai's 24-pixel ones from 1.4 on (a 16 drawn at 1.5
+    /// would be small), placed so their middle stays where the 16 would be.
+    fn icon_name<'n>(&self, name: &'n str) -> (&'n str, i32) {
+        match name.strip_suffix("-16") {
+            Some(big) if self.scale >= 1.4 => (big, 24),
+            _ => (name, 16),
+        }
+    }
+}
+
+impl Painter for Scaled<'_> {
+    fn fill(&mut self, r: Rect, color: u32) {
+        let r = self.rect(r);
+        self.inner.fill(r, color);
+    }
+    fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+        let s = self.scale;
+        let dr = self.rect(r);
+        // the paint is asked in the form's units (a gradient across the control keeps its
+        // place); the edge's distance too, so a 1-unit rim is `scale` pixels wide
+        self.inner.round(dr, radius * s, &mut |x, y, d| paint((x as f32 / s) as i32, (y as f32 / s) as i32, d / s));
+    }
+    fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
+        let r = self.rect(r);
+        self.inner.glass(r, radius * self.scale, dark, glow);
+    }
+    fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32 {
+        let (x, b) = (self.n(x), self.n(baseline));
+        self.inner.text(s, size * self.scale, x, b, color, bold) / self.scale
+    }
+    fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
+        self.inner.width(s, size * self.scale, bold) / self.scale
+    }
+    fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
+        let (name, px) = self.icon_name(name);
+        // centred on where the 16-unit icon's middle would be
+        let (cx, cy) = (self.n(x) + self.n(8), self.n(y) + self.n(8));
+        self.inner.icon(name, cx - px / 2, cy - px / 2, color);
+    }
+    fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: Rect) {
+        let d = self.rect(dest);
+        if (d.w - w as i32).abs() <= 1 && (d.h - h as i32).abs() <= 1 {
+            // already at the device's size (a web page Servo drew at the screen's resolution;
+            // a pixel either way is rounding): drawn as it is
+            return self.inner.image(rgba, w, h, Rect::new(d.x, d.y, w as i32, h as i32));
+        }
+        // else made the device's size (nearest pixel): a picture drawn by the program in units
+        let (dw, dh) = (d.w.max(1) as usize, d.h.max(1) as usize);
+        let mut out = vec![0u8; dw * dh * 4];
+        for y in 0..dh {
+            let sy = (y * h / dh).min(h.saturating_sub(1));
+            for x in 0..dw {
+                let sx = (x * w / dw).min(w.saturating_sub(1));
+                let (o, i) = ((y * dw + x) * 4, (sy * w + sx) * 4);
+                if i + 4 <= rgba.len() {
+                    out[o..o + 4].copy_from_slice(&rgba[i..i + 4]);
+                }
+            }
+        }
+        self.inner.image(&out, dw, dh, d);
+    }
+    fn stops(&mut self, s: &str) -> Vec<usize> {
+        self.inner.stops(s)
+    }
+    fn breaks(&mut self, s: &str) -> Vec<usize> {
+        self.inner.breaks(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Log {
+        fills: Vec<Rect>,
+        words: Vec<(f32, i32, i32)>,
+        icons: Vec<(String, i32, i32)>,
+        images: Vec<(usize, usize, Rect)>,
+    }
+    impl Painter for Log {
+        fn fill(&mut self, r: Rect, _: u32) {
+            self.fills.push(r);
+        }
+        fn round(&mut self, _: Rect, _: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+            let _ = paint(30, 15, -3.0);
+        }
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn text(&mut self, s: &str, size: f32, x: i32, b: i32, _: Rgb, bold: bool) -> f32 {
+            self.words.push((size, x, b));
+            self.width(s, size, bold)
+        }
+        fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+            s.chars().count() as f32 * size * 0.5
+        }
+        fn icon(&mut self, name: &str, x: i32, y: i32, _: Rgb) {
+            self.icons.push((name.into(), x, y));
+        }
+        fn image(&mut self, _: &[u8], w: usize, h: usize, dest: Rect) {
+            self.images.push((w, h, dest));
+        }
+    }
+
+    #[test]
+    fn a_form_at_150_percent_is_drawn_in_the_screen_s_pixels() {
+        let mut log = Log::default();
+        let mut s = Scaled { inner: &mut log, scale: 1.5 };
+        s.fill(Rect::new(10, 10, 20, 20), 0);
+        let w = s.width("abcd", 12.0, false);
+        assert_eq!(w, 24.0, "widths in the form's units: as at 100 %");
+        s.text("ไผ่", 12.0, 10, 20, (0, 0, 0), false);
+        s.icon("web-16", 0, 0, (0, 0, 0));
+        s.image(&[0; 4 * 30 * 30], 30, 30, Rect::new(0, 0, 20, 20));
+        s.image(&[0; 4 * 4], 2, 2, Rect::new(0, 0, 4, 4));
+        let mut got = None;
+        s.round(Rect::new(0, 0, 40, 20), 4.0, &mut |x, y, d| {
+            got = Some((x, y, d));
+            0
+        });
+        assert_eq!(log.fills[0], Rect::new(15, 15, 30, 30));
+        assert_eq!(log.words[0], (18.0, 15, 30), "12 px words drawn at 18 device pixels");
+        assert_eq!(log.icons[0], ("web".into(), 0, 0), "a 24-pixel icon in place of the 16 at 150 %");
+        assert_eq!(log.images[0], (30, 30, Rect::new(0, 0, 30, 30)), "a picture at the device's size drawn as it is");
+        assert_eq!(log.images[1], (6, 6, Rect::new(0, 0, 6, 6)), "a small one made the device's size");
+        assert_eq!(got, Some((20, 10, -2.0)), "the paint asked in the form's units");
+        let mut log = Log::default();
+        Scaled { inner: &mut log, scale: 1.25 }.icon("web-16", 0, 0, (0, 0, 0));
+        assert_eq!(log.icons[0].0, "web-16", "at 125 % the 16 stays");
+    }
+}
