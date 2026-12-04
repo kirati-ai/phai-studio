@@ -13,13 +13,28 @@ pub struct Edit {
     pub caret: usize,
     /// The first line shown (a text area scrolls by lines).
     pub top: usize,
+    /// Where a choice of words starts when some are chosen (they run from here to the caret).
+    pub anchor: Option<usize>,
 }
 
 impl Edit {
     pub fn new(text: impl Into<String>) -> Edit {
         let text = text.into();
         let caret = text.len();
-        Edit { text, caret, top: 0 }
+        Edit { text, caret, top: 0, anchor: None }
+    }
+
+    /// Chooses all the words (the caret at their end): what is typed next replaces them.
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.caret = self.text.len();
+    }
+
+    /// The words chosen, as a byte range, when any are.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let a = self.anchor?.min(self.text.len());
+        let c = self.caret.min(self.text.len());
+        (a != c).then(|| (a.min(c), a.max(c)))
     }
 }
 
@@ -36,6 +51,8 @@ pub enum EditKey {
     Down,
     Home,
     End,
+    /// Ctrl+A: all the words chosen.
+    SelectAll,
 }
 
 /// Where a caret may stand without a painter of its own: not before a Thai vowel or tone mark
@@ -155,6 +172,38 @@ fn line_to(p: &mut dyn Painter, text: &str, from: usize, size: f32, width: f32) 
 }
 
 fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f32, width: f32) -> bool {
+    if k == EditKey::SelectAll {
+        e.select_all();
+        return false;
+    }
+    // words chosen: typing replaces them, Backspace and Delete take them, an arrow goes to their end
+    if let Some((a, b)) = e.selection() {
+        e.anchor = None;
+        match k {
+            EditKey::Char(c) if single && c == '\n' => return false,
+            EditKey::Char(_) | EditKey::Backspace | EditKey::Delete => {
+                e.text.replace_range(a..b, "");
+                e.caret = a;
+                if matches!(k, EditKey::Backspace | EditKey::Delete) {
+                    return true;
+                }
+            }
+            EditKey::Enter if !single => {
+                e.text.replace_range(a..b, "");
+                e.caret = a;
+            }
+            EditKey::Left => {
+                e.caret = a;
+                return false;
+            }
+            EditKey::Right => {
+                e.caret = b;
+                return false;
+            }
+            _ => {}
+        }
+    }
+    e.anchor = None;
     let stops = p.stops(&e.text);
     let prev = stops.iter().rev().find(|s| **s < e.caret).copied().unwrap_or(0);
     let next = stops.iter().find(|s| **s > e.caret).copied().unwrap_or(e.text.len());
@@ -226,6 +275,7 @@ pub fn metrics(r: Rect, font_size: i32) -> (f32, Rect, i32) {
 /// Places the caret where a click at (x, y) landed in a text box at `r`.
 pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single: bool, x: i32, y: i32) {
     let (size, inner, line_h) = metrics(r, font_size);
+    e.anchor = None;
     let from = if single { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
     let lines = if single { vec![(from, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
     let row = if single { 0 } else { (((y - inner.y).max(0) / line_h) as usize + e.top).min(lines.len().saturating_sub(1)) };
@@ -236,20 +286,41 @@ pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single:
 /// (blinking with `phase`, seconds); an empty box shows its `hint` quietly.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool, focused: bool, phase: f32, hint: &str) -> usize {
+    draw_in(p, e, r, font_size, single, focused, phase, hint, &crate::Theme::PHAI)
+}
+
+/// The same in theme `t`'s colours; the words chosen (with the keyboard) on the accent's light.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_in(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool, focused: bool, phase: f32, hint: &str, t: &crate::Theme) -> usize {
     let (size, inner, line_h) = metrics(r, font_size);
-    p.round(r, 12.0, &mut |_, _, d| if d > -1.3 { crate::rgba(150, 255, 200, if focused { 150 } else { 70 }) } else { crate::rgba(4, 14, 9, 200) });
+    let rim = if focused { crate::rgba(t.accent.0, t.accent.1, t.accent.2, if t.glass { 150 } else { 255 }) } else { crate::rgba(t.rim.0, t.rim.1, t.rim.2, if t.glass { 70 } else { 40 }) };
+    let inside = crate::rgba(t.field.0, t.field.1, t.field.2, t.field_a);
+    // no box at all when it is bare (its pill is a panel behind it: field_a 0)
+    if t.field_a > 0 {
+        p.round(r, 12.0, &mut |_, _, d| if d > -1.3 { rim } else { inside });
+    }
+    let chosen = if focused { e.selection() } else { None };
+    let sel = crate::rgba(t.accent.0, t.accent.1, t.accent.2, 80);
+    let caret = crate::rgba(t.accent.0, t.accent.1, t.accent.2, 255);
     if single {
-        // one line: the part that fits, scrolled sideways to the caret while it has the keyboard
-        let y = inner.y + (line_h as f32 * 0.7) as i32;
+        // one line, its words in the middle of the box: the part that fits, scrolled sideways to
+        // the caret while it has the keyboard
+        let y = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
         if e.text.is_empty() && !hint.is_empty() {
-            p.text(hint, size, inner.x, y, crate::DIM, false);
+            p.text(hint, size, inner.x, y, t.dim, false);
         }
         let from = if focused { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
         let to = line_to(p, &e.text, from, size, inner.w as f32);
-        p.text(&e.text[from..to], size, inner.x, y, crate::TEXT, false);
-        if focused && (phase * 2.0).fract() < 0.6 {
+        if let Some((a, b)) = chosen {
+            let (a, b) = (a.clamp(from, to), b.clamp(from, to));
+            let x0 = inner.x + p.width(&e.text[from..a], size, false).round() as i32;
+            let x1 = inner.x + p.width(&e.text[from..b], size, false).round() as i32;
+            p.fill(Rect::new(x0, y - (size * 0.95) as i32, (x1 - x0).max(0), (size * 1.25) as i32), sel);
+        }
+        p.text(&e.text[from..to], size, inner.x, y, t.text, false);
+        if focused && chosen.is_none() && (phase * 2.0).fract() < 0.6 {
             let cx = inner.x + p.width(&e.text[from..e.caret.clamp(from, to)], size, false).round() as i32;
-            p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), crate::rgba(52, 211, 153, 255));
+            p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), caret);
         }
         return from;
     }
@@ -264,14 +335,20 @@ pub fn draw(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool
         top = cl + 1 - rows;
     }
     if e.text.is_empty() && !hint.is_empty() {
-        p.text(hint, size, inner.x, inner.y + (line_h as f32 * 0.7) as i32, crate::DIM, false);
+        p.text(hint, size, inner.x, inner.y + (line_h as f32 * 0.7) as i32, t.dim, false);
     }
     for (i, &(s, en)) in lines.iter().enumerate().skip(top).take(rows) {
         let y = inner.y + (i - top) as i32 * line_h + (line_h as f32 * 0.7) as i32;
-        p.text(&e.text[s..en], size, inner.x, y, crate::TEXT, false);
-        if focused && i == cl && (phase * 2.0).fract() < 0.6 {
+        if let Some((a, b)) = chosen.filter(|(a, b)| *a < en.max(s + 1) && *b > s) {
+            let (a, b) = (a.clamp(s, en), b.clamp(s, en));
+            let x0 = inner.x + p.width(&e.text[s..a], size, false).round() as i32;
+            let x1 = inner.x + p.width(&e.text[s..b], size, false).round() as i32;
+            p.fill(Rect::new(x0, y - (size * 0.95) as i32, (x1 - x0).max(0), (size * 1.25) as i32), sel);
+        }
+        p.text(&e.text[s..en], size, inner.x, y, t.text, false);
+        if focused && chosen.is_none() && i == cl && (phase * 2.0).fract() < 0.6 {
             let cx = inner.x + p.width(&e.text[s..e.caret.clamp(s, en)], size, false).round() as i32;
-            p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), crate::rgba(52, 211, 153, 255));
+            p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), caret);
         }
     }
     top
@@ -347,6 +424,27 @@ mod tests {
         assert_eq!(e.text, "นี", "Backspace takes the last mark typed");
         key(&mut p, &mut e, EditKey::Char('้'), false, 15.0, 500.0);
         assert_eq!(e.text, "นี้");
+    }
+
+    #[test]
+    fn words_chosen_are_replaced_by_what_is_typed() {
+        let mut p = Mono;
+        let mut e = Edit::new("th.wikipedia.org");
+        e.select_all();
+        assert_eq!(e.selection(), Some((0, 16)));
+        key(&mut p, &mut e, EditKey::Char('p'), true, 15.0, 500.0);
+        assert_eq!((e.text.as_str(), e.caret, e.selection()), ("p", 1, None), "typing replaces all of it");
+        let mut e = Edit::new("ไผ่ไทย");
+        key(&mut p, &mut e, EditKey::SelectAll, true, 15.0, 500.0);
+        key(&mut p, &mut e, EditKey::Backspace, true, 15.0, 500.0);
+        assert_eq!(e.text, "", "Backspace takes all that is chosen, no more");
+        let mut e = Edit::new("abc");
+        e.select_all();
+        key(&mut p, &mut e, EditKey::Left, true, 15.0, 500.0);
+        assert_eq!((e.caret, e.selection()), (0, None), "Left goes to the choice's start");
+        e.select_all();
+        click(&mut p, &mut e, Rect::new(0, 0, 300, 40), 0, true, 12 + 15, 20);
+        assert_eq!((e.caret, e.selection()), (1, None), "a click places the caret and chooses nothing");
     }
 
     #[test]

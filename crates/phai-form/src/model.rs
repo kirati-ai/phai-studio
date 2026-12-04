@@ -1237,7 +1237,8 @@ impl FormFile {
                 if it.separator || !it.items.is_empty() {
                     continue;
                 }
-                if let Some(g) = &it.glyph {
+                // a form for Phai OS names Phai's icons (phai-os assets/icons), not phai-ui's glyphs
+                if let (Some(g), false) = (&it.glyph, crate::surface::is_phai(self)) {
                     if phai_ui::icon::glyph::by_name(g).is_none() {
                         out.push((format!("glyph {g:?} is not one phai-ui knows (its names: phai_ui::icon::glyph::NAMES)"), Some(g.clone())));
                     }

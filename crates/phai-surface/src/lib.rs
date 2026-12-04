@@ -14,14 +14,20 @@
 //!
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
+pub mod cursor;
 pub mod edit;
+pub mod menu;
 pub mod pixels;
 pub mod spring;
 pub mod tabs;
+pub mod theme;
+pub use cursor::Cursor;
 pub use edit::{Edit, EditKey};
+pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
 pub use spring::{Spring, Springs};
 pub use tabs::{TabHit, Tabs};
+pub use theme::Theme;
 
 use std::collections::{HashMap, HashSet};
 
@@ -107,21 +113,27 @@ pub trait Painter {
 /// What a control is. The `.phf` kinds a Phai form may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Words. Class `heading`: large and bold; `dim`: quieter; `right`, `center`: where they sit.
+    /// Words. Class `heading`: large and bold; `dim`: quieter; `right`, `center`: where they sit;
+    /// `float`: a small chip over what the program draws (a web page's status, bottom left), shown
+    /// only while it has words ([`draw_over`]).
     Label,
     /// A capsule of glass (class `primary`: lit emerald; `flat`: no capsule until the pointer is on
     /// it, then a soft light and rim), its icon `image` before its words when
     /// it has one (in the middle when it has no words); class `nav`: a row of a page list, its icon `image`, with a pill sliding to the
     /// one checked.
     Button,
-    /// An area. Class `card`: a glass card; `line`: a thin divider; anything else is left to the
-    /// program to draw in (find it with [`Form::rect`]).
+    /// An area. Class `card`: a glass card; `line`: a thin divider; `field`: a pill behind a text
+    /// box of class `address` and the buttons beside it (a web browser's address and its ☆), ringed
+    /// in the accent while that box has the keyboard; anything else is left to the program to draw
+    /// in (find it with [`Form::rect`]).
     Panel,
     /// Phai's icon named `image`.
     Picture,
     /// A liquid tube, filled as [`Live::value`] says (0 to 1).
     Progress,
     /// One line to type in ([`Live::edits`]); its words, when the program has none, are a hint.
+    /// Class `address`: the first click chooses all its words, as a web browser's address box does;
+    /// it has no box of its own (a panel of class `field` behind it is its pill).
     Edit,
     /// Many lines to type in, wrapped between words.
     Text,
@@ -192,6 +204,10 @@ pub struct Live {
     pub focus: Option<String>,
     /// Each row of tabs' tabs, by id.
     pub tabs: HashMap<String, Tabs>,
+    /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
+    pub theme: Theme,
+    /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
+    pub menu: Option<Menu>,
 }
 
 impl Live {
@@ -272,6 +288,10 @@ impl<'a> Form<'a> {
             e.top = 0;
         }
         edit::click(p, e, r, c.font_size, c.kind == Kind::Edit, x, y);
+        if !was && c.is("address") {
+            // an address box: the first click chooses all of it, to type a new one over it
+            e.select_all();
+        }
         live.focus = Some(c.id.to_string());
         true
     }
@@ -297,6 +317,10 @@ impl<'a> Form<'a> {
     /// The springs to swell for the pointer at (x, y): the button under it, or the part of a row
     /// of tabs (a tab, its close mark, the `+`; a close mark lights its tab too).
     pub fn hover_keys(&self, area: Rect, live: &Live, x: i32, y: i32) -> Vec<String> {
+        if let Some(m) = &live.menu {
+            // an open menu is over everything: only its rows light
+            return m.hover_key(area, x, y).into_iter().collect();
+        }
         if let Some(c) = self.hit(area, live, x, y) {
             return vec![self.key(c)];
         }
@@ -310,6 +334,21 @@ impl<'a> Form<'a> {
                 v
             }
             None => Vec::new(),
+        }
+    }
+
+    /// The pointer's shape the form wants at (x, y): an I-beam over a text box; else the default
+    /// (the program says what its own areas want: a web page's links).
+    pub fn cursor_at(&self, area: Rect, live: &Live, x: i32, y: i32) -> Cursor {
+        if let Some(m) = &live.menu {
+            if m.hit(area, x, y) != MenuHit::Outside {
+                return Cursor::Default;
+            }
+        }
+        if self.text_box(area, live, x, y).is_some() {
+            Cursor::Text
+        } else {
+            Cursor::Default
         }
     }
 
@@ -345,6 +384,7 @@ fn baseline(r: Rect, size: f32) -> i32 {
 /// slide the nav pill; without them (a picture of the form) everything is at rest.
 pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
     let rects = form.layout(area);
+    let t = &live.theme;
     let swell = |c: &Control| springs.map(|s| s.get(&form.key(c))).unwrap_or(0.0);
     // the nav pill, under the rows: between the rows it is passing, springing
     let navs: Vec<(usize, &Control)> = form.controls.iter().enumerate().filter(|(_, c)| c.is("nav") && !live.hidden.contains(c.id)).collect();
@@ -355,7 +395,8 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
         let j = (i + 1).min(navs.len() - 1);
         let (a, b) = (rects[navs[i].0], rects[navs[j].0]);
         let pill = if i == j { Rect::lerp(a, Rect::new(a.x, a.y + (a.h + 6), a.w, a.h), at - i as f32) } else { Rect::lerp(a, b, at - i as f32) };
-        p.round(pill, 9.0, &mut |_, _, d| if d > -1.2 { rgba(52, 211, 153, 110) } else { rgba(52, 211, 153, 58) });
+        let a = t.accent;
+        p.round(pill, 9.0, &mut |_, _, d| if d > -1.2 { rgba(a.0, a.1, a.2, 110) } else { rgba(a.0, a.1, a.2, 58) });
     }
     for (c, r) in form.controls.iter().zip(rects.iter().copied()) {
         if live.hidden.contains(c.id) {
@@ -363,9 +404,11 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
         }
         let words = live.words(c);
         match c.kind {
+            // over the program's own drawing: drawn by draw_over
+            Kind::Label if c.is("float") => {}
             Kind::Label => {
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if c.is("heading") { 22.0 } else { 14.0 };
-                let color = if c.is("dim") { DIM } else if c.is("emerald") { EMERALD } else { TEXT };
+                let color = if c.is("dim") { t.dim } else if c.is("emerald") { t.accent } else { t.text };
                 let bold = c.bold || c.is("heading");
                 let t = fit(p, words, size, bold, r.w as f32);
                 // class `right` or `center`: where the words sit in the label
@@ -385,47 +428,58 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
                 let on = live.checked.contains(c.id);
                 let k = swell(c);
                 if k > 0.01 && !on {
-                    p.round(r, 9.0, &mut |_, _, _| rgba(150, 255, 200, (22.0 * k.min(1.2)) as u8));
+                    p.round(r, 9.0, &mut |_, _, _| t.lit((22.0 * k.min(1.2)) as u8));
                 }
                 if !c.image.is_empty() {
-                    p.icon(&format!("{}-16", c.image), r.x + 12, r.y + (r.h - 16) / 2, if on { EMERALD } else { DIM });
+                    p.icon(&format!("{}-16", c.image), r.x + 12, r.y + (r.h - 16) / 2, if on { t.accent } else { t.dim });
                 }
-                let t = fit(p, words, 14.0, on, (r.w - 46) as f32);
-                p.text(&t, 14.0, r.x + 38, baseline(r, 14.0), if on { TEXT } else { DIM }, on);
+                let s = fit(p, words, 14.0, on, (r.w - 46) as f32);
+                p.text(&s, 14.0, r.x + 38, baseline(r, 14.0), if on { t.text } else { t.dim }, on);
             }
             Kind::Button => {
                 let k = swell(c);
-                if c.is("flat") {
-                    flat_edge(p, r, k);
+                let flat = c.is("flat");
+                if flat {
+                    flat_edge_in(p, r, k, t);
                 } else {
                     capsule(p, r, if c.is("primary") { 1.0 } else { 0.0 }, k);
                 }
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 15.0 };
+                // a capsule's words are bold; a toolbar's flat buttons are not (the owner, 2026-12-04:
+                // "toolbar ไม่เอา bold"), unless the form says bold
+                let bold = c.bold || !flat;
                 if !c.image.is_empty() && words.is_empty() {
                     // an icon alone, in the middle
-                    p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, TEXT);
+                    p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, t.text);
                 } else if c.image.is_empty() {
-                    let w = p.width(words, size, true) as i32;
-                    p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), TEXT, true);
+                    let w = p.width(words, size, bold) as i32;
+                    p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), t.text, bold);
                 } else {
                     // its icon on the left, the words after it
-                    p.icon(&format!("{}-16", c.image), r.x + 18, r.y + (r.h - 16) / 2, TEXT);
-                    let t = fit(p, words, size, true, (r.w - 58) as f32);
-                    p.text(&t, size, r.x + 44, baseline(r, size), TEXT, true);
+                    p.icon(&format!("{}-16", c.image), r.x + 18, r.y + (r.h - 16) / 2, t.text);
+                    let s = fit(p, words, size, bold, (r.w - 58) as f32);
+                    p.text(&s, size, r.x + 44, baseline(r, size), t.text, bold);
                 }
             }
             Kind::Panel if c.is("card") => {
-                p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rgba(150, 255, 200, 70) } else { rgba(6, 18, 13, 200) });
+                let (rim, inside) = if t.glass { (rgba(150, 255, 200, 70), rgba(6, 18, 13, 200)) } else { (t.lit(70), Theme::solid(t.bar)) };
+                p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rim } else { inside });
             }
-            Kind::Panel if c.is("line") => p.fill(r, rgba(150, 255, 200, 40)),
+            Kind::Panel if c.is("line") => p.fill(r, t.lit(40)),
+            Kind::Panel if c.is("field") => {
+                // lit when the text box in it has the keyboard
+                let focused = live.focus.as_deref().and_then(|f| form.rect(area, f)).is_some_and(|fr| r.contains(fr.x + fr.w / 2, fr.y + fr.h / 2));
+                let (fill, ring) = if focused { (Theme::solid(t.bar), Theme::solid(t.accent)) } else { (rgba(t.field.0, t.field.1, t.field.2, t.field_a), rgba(t.field.0, t.field.1, t.field.2, t.field_a)) };
+                p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -2.0 { ring } else { fill });
+            }
             // under a row of tabs: the colour of the tab shown, so the two are one piece
-            Kind::Panel if c.is("bar") => p.fill(r, rgba(tabs::BAR.0, tabs::BAR.1, tabs::BAR.2, 255)),
+            Kind::Panel if c.is("bar") => p.fill(r, Theme::solid(t.bar)),
             // beside a row of tabs (where a window's own buttons go): the colour behind the tabs
-            Kind::Panel if c.is("frame") => p.fill(r, rgba(tabs::FRAME.0, tabs::FRAME.1, tabs::FRAME.2, 255)),
+            Kind::Panel if c.is("frame") => p.fill(r, Theme::solid(t.frame)),
             Kind::Panel => {}
             Kind::Picture => {
                 if !c.image.is_empty() {
-                    p.icon(c.image, r.x, r.y, if c.is("dim") { DIM } else { EMERALD });
+                    p.icon(c.image, r.x, r.y, if c.is("dim") { t.dim } else { t.accent });
                 }
             }
             Kind::Progress => {
@@ -435,18 +489,45 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             Kind::Tabs => {
                 // with none from the program (Studio's designer), one tab of the control's words
                 let one = Tabs { names: vec![if c.text.is_empty() { "แท็บ".to_string() } else { c.text.to_string() }], shown: 0 };
-                let t = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
+                let tb = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
                 let key = form.key(c);
                 let lit = |part: TabHit| springs.map(|s| s.get(&tabs::part_key(&key, part))).unwrap_or(0.0);
-                tabs::draw(p, r, t, c.image, &lit);
+                tabs::draw_in(p, r, tb, c.image, &lit, t);
             }
             Kind::Edit | Kind::Text => {
                 let empty = Edit::default();
                 let e = live.edits.get(c.id).unwrap_or(&empty);
                 let focused = live.focus.as_deref() == Some(c.id);
-                edit::draw(p, e, r, c.font_size, c.kind == Kind::Edit, focused, live.phase, c.text);
+                let bare = c.kind == Kind::Edit && c.is("address");
+                edit::draw_in(p, e, r, c.font_size, c.kind == Kind::Edit, focused, live.phase, c.text, &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
             }
         }
+    }
+}
+
+/// What goes over everything, the program's own drawing too (a web page): labels of class `float`
+/// as small chips while they have words, then an open menu. phai-app draws it last.
+pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
+    let t = &live.theme;
+    for (c, r) in form.controls.iter().zip(form.layout(area)) {
+        if c.kind != Kind::Label || !c.is("float") || live.hidden.contains(c.id) {
+            continue;
+        }
+        let words = live.words(c);
+        if words.is_empty() {
+            continue;
+        }
+        let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 13.0 };
+        let s = fit(p, words, size, false, (r.w - 20) as f32);
+        let w = p.width(&s, size, false) as i32 + 20;
+        let chip = Rect::new(r.x, r.y, w.min(r.w), r.h);
+        let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 70));
+        p.round(chip, 7.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
+        p.text(&s, size, chip.x + 10, baseline(chip, size), if c.is("dim") { t.dim } else { t.text }, false);
+    }
+    if let Some(m) = &live.menu {
+        let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
+        menu::draw(p, m, area, t, &lit);
     }
 }
 
@@ -478,11 +559,17 @@ fn is_thai_mark(c: char) -> bool {
 /// A button of class `flat`: nothing at rest, only its icon and words; under the pointer a soft
 /// light and a thin rim come up round it (`swell`, 0 at rest), as a browser's toolbar buttons do.
 pub fn flat_edge(p: &mut dyn Painter, r: Rect, swell: f32) {
+    flat_edge_in(p, r, swell, &Theme::PHAI)
+}
+
+/// The same in theme `t`'s colours.
+pub fn flat_edge_in(p: &mut dyn Painter, r: Rect, swell: f32, t: &Theme) {
     let a = swell.clamp(0.0, 1.0);
     if a < 0.01 {
         return;
     }
-    p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -1.3 { rgba(150, 255, 200, (95.0 * a) as u8) } else { rgba(150, 255, 200, (24.0 * a) as u8) });
+    let (rim, inside) = (t.lit((95.0 * a) as u8), t.lit((24.0 * a) as u8));
+    p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -1.3 { rim } else { inside });
 }
 
 pub fn capsule(p: &mut dyn Painter, r: Rect, lit: f32, swell: f32) {
@@ -695,6 +782,45 @@ mod tests {
         // five letters, 5 px each in this paper: 15 px holds two and the ellipsis
         let t = fit(&mut p, "ที่นี่ที่นั่น", 10.0, false, 15.0);
         assert_eq!(t, "ที่นี่…", "each letter with both its marks");
+    }
+
+    /// A web browser's bar: an address box whose first click chooses all of it, an I-beam over it,
+    /// the light theme's white bar, flat buttons' words not bold, and a menu over all of it.
+    #[test]
+    fn an_address_box_a_light_bar_and_a_menu() {
+        static BAR: Form = Form {
+            name: "Web",
+            title: "",
+            size: [400, 120],
+            controls: &[
+                ctl(Kind::Panel, "bar", "", [0, 0, 400, 48], LEFT | TOP | RIGHT, "bar", "", ""),
+                ctl(Kind::Edit, "address", "", [10, 5, 300, 38], LEFT | TOP | RIGHT, "address", "", ""),
+                ctl(Kind::Button, "go", "ไป", [320, 5, 70, 38], RIGHT | TOP, "flat", "", "go"),
+            ],
+        };
+        let area = Rect::new(0, 0, 400, 120);
+        let mut live = Live { theme: Theme::LIGHT, ..Live::default() };
+        live.edits.insert("address".into(), Edit::new("th.wikipedia.org"));
+        let mut p = Paper::new(400, 120);
+        assert!(BAR.click_text(&mut p, area, &mut live, 60, 20));
+        assert_eq!(live.edits["address"].selection(), Some((0, 16)), "the first click chooses all");
+        assert!(BAR.click_text(&mut p, area, &mut live, 60, 20));
+        assert_eq!(live.edits["address"].selection(), None, "the second places the caret");
+        assert_eq!(BAR.cursor_at(area, &live, 60, 20), Cursor::Text);
+        assert_eq!(BAR.cursor_at(area, &live, 350, 20), Cursor::Default);
+        live.focus = None;
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &BAR, area, &live, None);
+        assert_eq!(p.at(5, 45), rgba(255, 255, 255, 255), "the light theme's bar is white");
+        let go = p.words.iter().find(|w| w.0 == "ไป").unwrap();
+        assert_eq!((go.3, go.4), (Theme::LIGHT.text, false), "dark words, not bold");
+        live.menu = Some(Menu::new(vec![MenuItem::new("quit", "ออก")], 390, 48));
+        assert!(BAR.hover_keys(area, &live, 330, 20).is_empty(), "an open menu: the bar under it does not light");
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &BAR, area, &live, None);
+        assert!(!p.words.iter().any(|w| w.0 == "ออก"), "the menu is not under the program's drawing");
+        draw_over(&mut p, &BAR, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "ออก"), "the menu drawn over everything");
     }
 
     /// A flat button shows no edge at rest; under the pointer its rim comes up.

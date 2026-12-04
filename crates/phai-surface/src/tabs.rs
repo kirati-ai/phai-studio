@@ -4,7 +4,7 @@
 //! piece; thin lines between the other tabs; a soft light under the pointer; a `+` after the last.
 //! The tabs' words and which is shown are the program's ([`crate::Live::tabs`]).
 
-use crate::{fit, rgba, Painter, Rect, Rgb, DIM, TEXT};
+use crate::{fit, rgba, Painter, Rect, Rgb, Theme};
 
 /// The tabs of one row: their words, and which one is shown.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -80,7 +80,7 @@ fn color(c: Rgb, a: u8) -> u32 {
 }
 
 /// The two flares at the foot of the tab shown: the bar's colour curving out into the frame.
-fn flares(p: &mut dyn Painter, t: Rect) {
+fn flares(p: &mut dyn Painter, t: Rect, bar: Rgb) {
     let r = ROUND as i32;
     let foot = t.bottom();
     for (cx, dir) in [(t.x - r, -1), (t.right() + r, 1)] {
@@ -93,7 +93,7 @@ fn flares(p: &mut dyn Painter, t: Rect) {
                 let d = (fx * fx + fy * fy).sqrt();
                 let a = (d - ROUND + 0.5).clamp(0.0, 1.0);
                 if a > 0.0 {
-                    p.fill(Rect::new(px, py, 1, 1), color(BAR, (a * 255.0) as u8));
+                    p.fill(Rect::new(px, py, 1, 1), color(bar, (a * 255.0) as u8));
                 }
             }
         }
@@ -102,7 +102,13 @@ fn flares(p: &mut dyn Painter, t: Rect) {
 
 /// Draws a row of tabs in `r`; `swell(part)` is how lit each part is under the pointer (0 to 1).
 pub fn draw(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dyn Fn(TabHit) -> f32) {
-    p.fill(r, color(FRAME, 255));
+    draw_in(p, r, tabs, icon, swell, &Theme::PHAI)
+}
+
+/// The same in theme `th`'s colours. The tabs' words are never bold, the shown one's included,
+/// as a web browser's are (the owner, 2026-12-04: "toolbar ไม่เอา bold").
+pub fn draw_in(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dyn Fn(TabHit) -> f32, th: &Theme) {
+    p.fill(r, color(th.frame, 255));
     let n = tabs.names.len().max(1);
     let (places, plus) = places(r, n);
     let shown = tabs.shown.min(n - 1);
@@ -110,45 +116,45 @@ pub fn draw(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dyn F
         let on = i == shown;
         if on {
             // the tab shown: the bar's colour, the top corners round, the foot open into the bar
-            p.round(Rect::new(t.x, t.y, t.w, t.h + ROUND as i32 + 2), ROUND, &mut |_, _, _| color(BAR, 255));
-            p.fill(Rect::new(t.x, t.y + t.h - 1, t.w, 1), color(BAR, 255));
-            flares(p, t);
+            p.round(Rect::new(t.x, t.y, t.w, t.h + ROUND as i32 + 2), ROUND, &mut |_, _, _| color(th.bar, 255));
+            p.fill(Rect::new(t.x, t.y + t.h - 1, t.w, 1), color(th.bar, 255));
+            flares(p, t, th.bar);
         } else {
             let k = swell(TabHit::Show(i));
             if k > 0.01 {
-                p.round(Rect::new(t.x + 3, t.y + 2, t.w - 6, t.h - 7), 8.0, &mut |_, _, _| rgba(150, 255, 200, (26.0 * k.min(1.2)) as u8));
+                p.round(Rect::new(t.x + 3, t.y + 2, t.w - 6, t.h - 7), 8.0, &mut |_, _, _| th.lit((26.0 * k.min(1.2)) as u8));
             }
             // a thin line after it, unless the next one is the tab shown (or it is the last)
             if i + 1 < n && i + 1 != shown {
-                p.fill(Rect::new(t.right(), t.y + 9, 1, t.h - 18), rgba(150, 255, 200, 45));
+                p.fill(Rect::new(t.right(), t.y + 9, 1, t.h - 18), th.lit(45));
             }
         }
-        let text_color = if on { TEXT } else { DIM };
+        let text_color = if on { th.text } else { th.dim };
         let close = n > 1;
         if !icon.is_empty() && t.w >= 60 {
-            p.icon(&format!("{icon}-16"), t.x + 12, t.y + (t.h - 16) / 2 - 1, if on { crate::EMERALD } else { DIM });
+            p.icon(&format!("{icon}-16"), t.x + 12, t.y + (t.h - 16) / 2 - 1, if on { th.accent } else { th.dim });
         }
         let left = if icon.is_empty() || t.w < 60 { t.x + 12 } else { t.x + 36 };
         let room = t.right() - (if close { 32 } else { 10 }) - left;
         let words = tabs.names.get(i).map(String::as_str).unwrap_or("");
         let size = 13.0;
-        let s = fit(p, words, size, on, room as f32);
-        p.text(&s, size, left, t.y + (t.h as f32 / 2.0 + size * 0.42 - 1.0).round() as i32, text_color, on);
+        let s = fit(p, words, size, false, room as f32);
+        p.text(&s, size, left, t.y + (t.h as f32 / 2.0 + size * 0.42 - 1.0).round() as i32, text_color, false);
         if close {
             let c = close_rect(t);
             let k = swell(TabHit::Close(i));
             if k > 0.01 {
-                p.round(c, 10.0, &mut |_, _, _| rgba(150, 255, 200, (40.0 * k.min(1.2)) as u8));
+                p.round(c, 10.0, &mut |_, _, _| th.lit((40.0 * k.min(1.2)) as u8));
             }
-            p.icon("close-16", c.x + 2, c.y + 2, if on || k > 0.3 { TEXT } else { DIM });
+            p.icon("close-16", c.x + 2, c.y + 2, if on || k > 0.3 { th.text } else { th.dim });
         }
     }
     let k = swell(TabHit::New);
     // the + bare until the pointer is on it, as the toolbar's flat buttons
     if k > 0.01 {
-        p.round(plus, 14.0, &mut |_, _, _| rgba(150, 255, 200, (34.0 * k.min(1.2)) as u8));
+        p.round(plus, 14.0, &mut |_, _, _| th.lit((34.0 * k.min(1.2)) as u8));
     }
-    p.icon("add-16", plus.x + 6, plus.y + 6, TEXT);
+    p.icon("add-16", plus.x + 6, plus.y + 6, th.text);
 }
 
 #[cfg(test)]

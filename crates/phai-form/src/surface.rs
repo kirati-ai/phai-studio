@@ -111,6 +111,7 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     let _ = writeln!(w, "    ],");
     let _ = writeln!(w, "}};");
     let _ = writeln!(w);
+    menus(w, f);
     let clicks = clicks(f);
     let _ = writeln!(w, "/// What its controls do: the method each click calls, given the control clicked (as WinForms'");
     let _ = writeln!(w, "/// sender: buttons may share a method). Each does nothing until the program says.");
@@ -136,6 +137,35 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     }
     let _ = writeln!(w, "}}");
     o
+}
+
+/// The form's menus (`[[menu]]`), each a function giving its rows, for the program to open under
+/// a button (`live.menu = Some(Menu::new(menu_main(), right, top))`); a row chosen reaches the
+/// program as its id (phai-app's `Program::menu`). An item with items of its own is a row of small
+/// buttons (zoom: − 100% +); a disabled one among them is words only (the program sets them).
+fn menus(w: &mut String, f: &FormFile) {
+    for m in &f.menu {
+        let name = snake(&m.label.replace(['&', ' '], ""));
+        let _ = writeln!(w, "/// The menu {:?} as designed.", m.label);
+        let _ = writeln!(w, "pub fn menu_{name}() -> Vec<phai_surface::MenuItem> {{");
+        let _ = writeln!(w, "    use phai_surface::MenuItem;");
+        let _ = writeln!(w, "    vec![");
+        for it in &m.items {
+            let id = it.id.as_deref().unwrap_or("");
+            let label = it.label.as_deref().unwrap_or("");
+            if it.separator {
+                let _ = writeln!(w, "        MenuItem::line(),");
+            } else if !it.items.is_empty() {
+                let parts: Vec<String> = it.items.iter().map(|p| format!("({}, {})", lit(if p.disabled { "" } else { p.id.as_deref().unwrap_or("") }), lit(p.label.as_deref().unwrap_or("")))).collect();
+                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).parts(&[{}]),", lit(id), lit(label), lit(it.glyph.as_deref().unwrap_or("")), parts.join(", "));
+            } else {
+                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}),", lit(id), lit(label), lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
+            }
+        }
+        let _ = writeln!(w, "    ]");
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+    }
 }
 
 /// The methods the form's clicks call, each once, in the form's order.
@@ -247,6 +277,21 @@ on_click = "restart"
         assert!(FormFile::parse(&win).is_err_and(|e| e.message == "image does not belong on a button"));
         let win = FormFile::parse(&win.replace("image = \"ok\"\n", "")).unwrap();
         assert!(!is_phai(&win));
+    }
+
+    /// A menu designed in the form (a web browser's ⋮): rows with icons and keys, lines, and a row
+    /// of small buttons with words only among them, written as a function the program opens.
+    #[test]
+    fn a_phai_form_s_menu_is_written_as_rows() {
+        let src = format!(
+            "{SRC}\n[[menu]]\nlabel = \"main\"\nitems = [\n  {{ id = \"new_tab\", label = \"แท็บใหม่\", key = \"Ctrl+T\", glyph = \"add\" }},\n  {{ separator = true }},\n  {{ label = \"ซูม\", items = [{{ id = \"zoom_out\", label = \"−\" }}, {{ id = \"zoom_level\", label = \"100%\", disabled = true }}, {{ id = \"zoom_in\", label = \"+\" }}] }},\n]\n"
+        );
+        let f = FormFile::parse(&src).expect("a Phai form's menu names Phai's icons");
+        let code = generate(&f, "browser.phf");
+        assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {"), "{code}");
+        assert!(code.contains(r#"MenuItem::new("new_tab", "แท็บใหม่").icon("add").keys("Ctrl+T"),"#), "{code}");
+        assert!(code.contains("MenuItem::line(),"));
+        assert!(code.contains(r#"MenuItem::new("", "ซูม").icon("").parts(&[("zoom_out", "−"), ("", "100%"), ("zoom_in", "+")]),"#), "{code}");
     }
 
     /// What Phai OS cannot draw yet is named, not left out quietly.

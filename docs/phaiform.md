@@ -568,7 +568,7 @@ impl MainWindowEvents for MainWindow {
 Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
 studio ทำได้เหมือนๆ กับที่แกทำ"
 
-- **control ที่ใช้ได้**: `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs` ชนิดอื่นในฟอร์ม Phai
+- **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **หน้าตาเลือกด้วย `class`**:
   - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`, `right` / `center` (ชิดขวา / กลาง)
@@ -584,6 +584,20 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     แท็บอื่นมีเส้นบางคั่น ชี้แล้วสว่าง มี + ต่อท้ายแท็บสุดท้าย ชื่อแท็บและแท็บที่เลือกมาจากโปรแกรม (`Live::tabs`)
     คลิก: `FORM.tab_hit(area, &live, x, y, middle)` ได้ `TabHit::Show(i)`, `Close(i)` (× หรือปุ่มกลาง), `New`;
     phai-app ส่งให้ `Program::tab(id, hit)` (ตัวอย่าง: `phai-browser/crates/phai-browser/src/browser.phf`)
+  - เพิ่ม 2026-12-04 สำหรับ Phai Browser (เจ้านาย: "compact ... clean", "ดูตัวอย่าง chrome เป็นหลัก"):
+    `edit` class `address` = ช่องที่อยู่แบบเบราว์เซอร์ คลิกครั้งแรกเลือกข้อความทั้งหมด (พิมพ์ทับได้ทันที Ctrl+A ก็เลือกทั้งหมด)
+    ไม่มีกรอบของตัวเอง; `panel` class `field` = ยาเม็ดสีเทาข้างหลังช่องนั้นและปุ่มข้างๆ (☆) ขึ้นขอบสีเน้นเมื่อช่องมีเคอร์เซอร์;
+    `label` class `float` = ป้ายเล็กลอยเหนือสิ่งที่โปรแกรมวาด (สถานะมุมล่างซ้ายของหน้าเว็บ) แสดงเฉพาะเมื่อมีคำ
+    ปุ่ม `flat` และชื่อแท็บไม่เป็นตัวหนา ("toolbar ไม่เอา bold")
+- **ธีม** (`phai_surface::Theme`, 2026-12-04): `Live::theme` = `Theme::LIGHT` (สว่าง) `DARK` (มืด) `PHAI` (มรกต แก้วหยดน้ำ
+  เป็นค่าเดิมของทุกฟอร์ม) `Theme::named("light")` อ่านจากไฟล์ตั้งค่า; ทุก kind วาดตามสีของธีม
+- **เมนู** (`[[menu]]` ของฟอร์ม Phai, 2026-12-04): รูปแบบเดียวกับเมนูของฟอร์ม Windows แต่ `glyph` เป็นชื่อไอคอนของไผ่
+  รายการที่มี `items` เป็นแถวปุ่มเล็กด้านขวา (ซูม − 100% +) รายการ `disabled` ในนั้นเป็นคำเฉยๆ (โปรแกรมเปลี่ยนคำได้);
+  โค้ดที่สร้าง: `pub fn menu_<label>() -> Vec<MenuItem>` โปรแกรมเปิดด้วย `live.menu = Some(Menu::new(menu_main(), ขวา, บน))`
+  phai-app วาดเหนือทุกอย่าง ชี้แล้วสว่าง คลิกแถวส่งไป `Program::menu(id)` คลิกข้างนอกหรือ Escape ปิด
+  (ตัวอย่าง: เมนู ⋮ ของ `phai-browser/crates/phai-browser/src/browser.phf`)
+- **รูปเมาส์** (`phai_surface::Cursor`, 2026-12-04): ค่าของ `cursor` ใน CSS Basic UI Level 4 ครบ 35 แบบ ช่องพิมพ์เป็นตัว I เอง
+  พื้นที่ที่โปรแกรมวาดบอกเองด้วย `Program::cursor(x, y)` (หน้าเว็บ: ลิงก์เป็นรูปมือ) phai-app แสดงรูปของ Windows ที่ตรงกัน
 - **ข้อความเป็นภาษาไทยตรงๆ** (ไม่ผ่าน `t()` และไม่ลงตารางคำแปล) และ `anchor` ใช้ได้เหมือนฟอร์ม Windows
 - **โค้ดที่สร้าง** `<name>_ui.rs`: `pub static FORM: phai_surface::Form` (control ทุกตัวเป็นค่าคงที่),
   trait `<Name>Events` มีเมธอดตาม `on_click` แต่ละเมธอดได้ control ที่ถูกคลิก (`sender` แบบ WinForms ปุ่มหลายปุ่มใช้
