@@ -164,7 +164,7 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
             p.fill(Rect::new(r.x + 8, r.y + r.h / 2, r.w - 16, 1), rgba(t.dim.0, t.dim.1, t.dim.2, 60));
             continue;
         }
-        let size = 14.0;
+        let size = 13.0;
         let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
         if item.parts.is_empty() {
             let k = lit(&item.id);
@@ -175,13 +175,13 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
         if !item.icon.is_empty() {
             p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, t.dim);
         }
-        let keys_w = if item.keys.is_empty() { 0 } else { p.width(&item.keys, 13.0, false) as i32 + 14 };
+        let keys_w = if item.keys.is_empty() { 0 } else { p.width(&item.keys, 12.0, false) as i32 + 14 };
         let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });
         let words = fit(p, &item.words, size, false, (r.w - 44 - keys_w - parts_w) as f32);
         p.text(&words, size, r.x + 42, base, t.text, false);
         if keys_w > 0 {
-            let w = p.width(&item.keys, 13.0, false) as i32;
-            p.text(&item.keys, 13.0, r.right() - 12 - w, base, t.dim, false);
+            let w = p.width(&item.keys, 12.0, false) as i32;
+            p.text(&item.keys, 12.0, r.right() - 12 - w, base, t.dim, false);
         }
         for ((id, words), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
             if !id.is_empty() {

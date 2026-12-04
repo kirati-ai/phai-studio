@@ -402,12 +402,18 @@ fn baseline(r: Rect, size: f32) -> i32 {
 /// Draws `form` filling `area`, in water-drop glass. `springs` swell what is under the pointer and
 /// slide the nav pill; without them (a picture of the form) everything is at rest.
 pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
+    draw_layer(p, form, area, live, springs, false);
+}
+
+/// The form's controls of one layer: those under the program's own drawing, or (`over`) those of
+/// class `float`, which lie over it (a find bar over a web page, a status chip).
+fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>, over: bool) {
     let rects = form.layout(area);
     let t = &live.theme;
     let swell = |c: &Control| springs.map(|s| s.get(&form.key(c))).unwrap_or(0.0);
     // the nav pill, under the rows: between the rows it is passing, springing
     let navs: Vec<(usize, &Control)> = form.controls.iter().enumerate().filter(|(_, c)| c.is("nav") && !live.hidden.contains(c.id)).collect();
-    if let Some(on) = navs.iter().position(|(_, c)| live.checked.contains(c.id)) {
+    if let (false, Some(on)) = (over, navs.iter().position(|(_, c)| live.checked.contains(c.id))) {
         let at = springs.map(|s| s.get(&format!("@{}.nav", form.name))).filter(|v| *v != 0.0 || on == 0).unwrap_or(on as f32);
         let at = at.clamp(-0.3, navs.len() as f32 - 0.7);
         let i = (at.floor().max(0.0) as usize).min(navs.len() - 1);
@@ -418,13 +424,23 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
         p.round(pill, 9.0, &mut |_, _, d| if d > -1.2 { rgba(a.0, a.1, a.2, 110) } else { rgba(a.0, a.1, a.2, 58) });
     }
     for (c, r) in form.controls.iter().zip(rects.iter().copied()) {
-        if live.hidden.contains(c.id) {
+        if live.hidden.contains(c.id) || c.is("float") != over {
             continue;
         }
         let words = live.words(c);
         match c.kind {
-            // over the program's own drawing: drawn by draw_over
-            Kind::Label if c.is("float") => {}
+            // a floating label: a small chip while it has words
+            Kind::Label if c.is("float") => {
+                if !words.is_empty() {
+                    let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 12.0 };
+                    let s = fit(p, words, size, false, (r.w - 20) as f32);
+                    let w = p.width(&s, size, false) as i32 + 20;
+                    let chip = Rect::new(r.x, r.y, w.min(r.w), r.h);
+                    let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 70));
+                    p.round(chip, 7.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
+                    p.text(&s, size, chip.x + 10, baseline(chip, size), if c.is("dim") { t.dim } else { t.text }, false);
+                }
+            }
             Kind::Label => {
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if c.is("heading") { 22.0 } else { 14.0 };
                 let color = if c.is("dim") { t.dim } else if c.is("emerald") { t.accent } else { t.text };
@@ -480,6 +496,15 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
                     let s = fit(p, words, size, bold, (r.w - 58) as f32);
                     p.text(&s, size, r.x + 44, baseline(r, size), t.text, bold);
                 }
+            }
+            // a box that lies over the program's drawing (a find bar): the menu's paper and a shadow
+            Kind::Panel if c.is("float") && c.is("card") => {
+                for (g, a) in [(4, 12u8), (2, 22)] {
+                    let sh = Rect::new(r.x - g, r.y - g + 2, r.w + 2 * g, r.h + 2 * g);
+                    p.round(sh, 10.0 + g as f32, &mut |_, _, _| rgba(0, 0, 0, a));
+                }
+                let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
+                p.round(r, 10.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
             }
             Kind::Panel if c.is("card") => {
                 let (rim, inside) = if t.glass { (rgba(150, 255, 200, 70), rgba(6, 18, 13, 200)) } else { (t.lit(70), Theme::solid(t.bar)) };
@@ -542,22 +567,8 @@ pub fn edge(p: &mut dyn Painter, area: Rect, t: &Theme) {
 /// as small chips while they have words, then an open menu. phai-app draws it last.
 pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
     let t = &live.theme;
-    for (c, r) in form.controls.iter().zip(form.layout(area)) {
-        if c.kind != Kind::Label || !c.is("float") || live.hidden.contains(c.id) {
-            continue;
-        }
-        let words = live.words(c);
-        if words.is_empty() {
-            continue;
-        }
-        let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 13.0 };
-        let s = fit(p, words, size, false, (r.w - 20) as f32);
-        let w = p.width(&s, size, false) as i32 + 20;
-        let chip = Rect::new(r.x, r.y, w.min(r.w), r.h);
-        let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 70));
-        p.round(chip, 7.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
-        p.text(&s, size, chip.x + 10, baseline(chip, size), if c.is("dim") { t.dim } else { t.text }, false);
-    }
+    // the controls of class float, any kind (a find bar's box, its words, its buttons)
+    draw_layer(p, form, area, live, springs, true);
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
         menu::draw(p, m, area, t, &lit);

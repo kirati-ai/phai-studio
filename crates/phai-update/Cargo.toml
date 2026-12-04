@@ -11,8 +11,14 @@ description = "Help > Check for Updates for programs made with Phai Studio: the 
 name = "phai_update"
 path = "src/lib.rs"
 
+[features]
+# Help > Check for Updates with phai-ui's dialogs; without it, only the core (ask, download, check),
+# for a program that draws its own window (a Phai form: Phai Browser)
+default = ["ui"]
+ui = ["dep:phai-ui", "dep:windows"]
+
 [dependencies]
-phai-ui = { path = "../phai-ui" }
+phai-ui = { path = "../phai-ui", optional = true }
 serde_json = "1"
-windows = { workspace = true, features = ["Win32_Foundation"] }
+windows = { workspace = true, features = ["Win32_Foundation"], optional = true }
 sha2 = "0.10"

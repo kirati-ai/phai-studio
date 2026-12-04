@@ -21,14 +21,27 @@
 //!
 //! [`newer_quietly`] looks without asking anything (a thread of its own, as the program starts),
 //! for a program that offers a newer one when there is one.
+//!
+//! Without the `ui` feature (default-features = false) only the core is here: [`latest`],
+//! [`newer_quietly`], [`download`], [`is_newer`] - for a program that draws its own window and
+//! asks in its own way (Phai Browser offers it in its ⋮ menu, as Chrome does).
 
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(feature = "ui")]
 use phai_ui::form::{message_box, DialogResult, MessageBoxButtons, MessageBoxIcon};
+#[cfg(feature = "ui")]
 use phai_ui::text::{t, tf};
+#[cfg(feature = "ui")]
 use windows::Win32::Foundation::HWND;
+
+/// Without phai-ui: the words as they are (the program says them in its own language).
+#[cfg(not(feature = "ui"))]
+fn t(s: &str) -> &str {
+    s
+}
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -69,8 +82,13 @@ static THAI: &[(&str, &str)] = &[
 ];
 
 fn words() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| phai_ui::text::add(THAI));
+    #[cfg(feature = "ui")]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| phai_ui::text::add(THAI));
+    }
+    #[cfg(not(feature = "ui"))]
+    let _ = THAI;
 }
 
 /// The newest release of `repo`, asked of GitHub: `None` when it has none yet.
@@ -178,6 +196,7 @@ pub fn newer_quietly(app: &App) -> Option<Release> {
 /// Help > Check for Updates, whole: the site (or GitHub) asked (a Cancel shown meanwhile), the person told
 /// there is nothing newer or asked whether to install the newer one, its setup downloaded,
 /// checked and started. True when the setup is running: the program is to close now.
+#[cfg(feature = "ui")]
 pub fn check(owner: HWND, app: &App) -> bool {
     words();
     let asked = *app;
@@ -202,6 +221,7 @@ pub fn check(owner: HWND, app: &App) -> bool {
 
 /// A newer release offered: on Yes downloaded, checked and its setup started. True when the
 /// setup is running: the program is to close now.
+#[cfg(feature = "ui")]
 pub fn offer(owner: HWND, app: &App, r: Release) -> bool {
     words();
     let ask = tf("{0} {1} is out - you have {2}.\n\nDownload and install it now? {0} closes for the setup.", &[&app.name, &r.version, &app.version]);

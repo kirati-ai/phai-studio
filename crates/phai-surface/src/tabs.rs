@@ -142,7 +142,7 @@ pub fn draw_in(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dy
         let left = if icon.is_empty() || t.w < 60 { t.x + 12 } else { t.x + 36 };
         let room = t.right() - (if close { 32 } else { 10 }) - left;
         let words = tabs.names.get(i).map(String::as_str).unwrap_or("");
-        let size = 13.0;
+        let size = 12.0;
         let s = fit(p, words, size, false, room as f32);
         p.text(&s, size, left, t.y + (t.h as f32 / 2.0 + size * 0.42 - 1.0).round() as i32, text_color, false);
         if close {
