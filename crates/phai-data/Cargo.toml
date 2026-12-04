@@ -24,7 +24,12 @@ hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 base64 = "0.22"
 md5 = { package = "md-5", version = "0.10" }
-# SQLite: the library itself, built in.
+# Database files (SQLite's format, SQLCipher 4's encryption): phai-sql, Phai's own engine, beside
+# this repository (D:\Project.Rust\phai-sql). Not the SQLite library: that is only the tests' referee.
+phai-sql = { path = "../../../phai-sql" }
+
+[dev-dependencies]
+# The referee: SQLite itself reads what phai-sql wrote, and writes what it must read.
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # Windows' DPAPI keeps saved passwords (protect / unprotect); the data server builds elsewhere too.

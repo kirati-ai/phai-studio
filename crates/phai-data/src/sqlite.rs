@@ -1,19 +1,26 @@
-//! SQLite: a database in a file. By default through the SQLite library itself (rusqlite, the
-//! library built in); a program may hand files to an engine of its own instead
-//! ([`set_file_engine`]) - Phai Database Studio hands them to phai-sql, which also opens files
-//! encrypted as SQLCipher 4 does. Statements run one after another; each result kept as text, as
-//! the grid shows it.
+//! SQLite: a database in a file, opened by phai-sql, Phai's own database engine (Rust, written
+//! from SQLite's file format; D:\Project.Rust\phai-sql). Its files are SQLite's, both ways, and a
+//! file with a password is encrypted as SQLCipher 4 does it. A file with key slots beside it
+//! (`<file>-keys`, phai-sql's KeySlots) opens with any one person's password, or - the password
+//! left empty - with the Windows user signed in when one of the slots is theirs.
+//!
+//! A program may hand files to an engine of its own instead ([`set_file_engine`]): Phai Database
+//! Studio does, for its Options. Statements run one after another; each result kept as text, as
+//! the grid shows it. The SQLite library itself is no longer built in: it is only the referee in
+//! this crate's tests.
 
-use std::sync::{Arc, RwLock};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, RwLock};
 
-use rusqlite::types::ValueRef;
+use phai_sql::{Database, Key, KeySlots, Value};
 
 use crate::wire::Result1;
 
 /// What opens a database file (`Kind::Sqlite`).
 pub trait FileEngine: Send + Sync {
-    /// Which engine and version, the file opened (and made, when it is new) to be sure:
-    /// `SQLite 3.46.0`.
+    /// Which engine, the file opened (and made, when it is new) to be sure:
+    /// `phai-sql, 3 table(s)`.
     fn version(&self, path: &str, password: &str) -> Result<String, String>;
     /// The file opened (made when it is new); `password` its key when it is not empty.
     fn open(&self, path: &str, password: &str) -> Result<Box<dyn FileSession>, String>;
@@ -58,101 +65,128 @@ pub fn depths_of(rows: &[Vec<String>]) -> Vec<(usize, String)> {
 
 static ENGINE: RwLock<Option<Arc<dyn FileEngine>>> = RwLock::new(None);
 
-/// Files opened by `engine` from now on, in place of the SQLite library built in.
+/// Files opened by `engine` from now on, in place of phai-sql as this crate uses it.
 pub fn set_file_engine(engine: impl FileEngine + 'static) {
     *ENGINE.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(engine));
 }
 
 fn engine() -> Arc<dyn FileEngine> {
-    ENGINE.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Arc::new(BuiltIn))
+    ENGINE.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Arc::new(PhaiSql))
 }
 
-/// The SQLite library built in.
-struct BuiltIn;
+/// phai-sql, the engine files go to unless a program set its own.
+pub struct PhaiSql;
 
-struct BuiltInSession(rusqlite::Connection);
+/// The file keys key slots gave this run, by file and the password that unlocked it: unlocking
+/// is slow on purpose (Argon2id), so it is done once, and kept in memory only.
+static UNLOCKED: Mutex<Option<HashMap<(String, String), Key>>> = Mutex::new(None);
 
-fn err(e: rusqlite::Error) -> String {
-    e.to_string()
-}
-
-fn open_builtin(path: &str, password: &str) -> Result<rusqlite::Connection, String> {
-    if !password.is_empty() {
-        return Err("the SQLite library built in can't open an encrypted file".into());
+/// The key that opens `path` with `password`: a key slot's file key when the file has slots,
+/// else the password itself; `None` for a file without either.
+fn key_for(path: &str, password: &str) -> Result<Option<Key>, String> {
+    if !KeySlots::path_for(Path::new(path)).is_file() {
+        return Ok((!password.is_empty()).then(|| Key::Password(password.into())));
     }
-    rusqlite::Connection::open(path).map_err(err)
+    let id = (path.to_string(), password.to_string());
+    if let Some(k) = UNLOCKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).get(&id) {
+        return Ok(Some(k.clone()));
+    }
+    let slots = KeySlots::load(Path::new(path)).map_err(|e| e.to_string())?;
+    let key = if password.is_empty() { slots.unlock_windows_user() } else { slots.unlock_password(password) }.map_err(|e| e.to_string())?;
+    UNLOCKED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id, key.clone());
+    Ok(Some(key))
 }
 
-impl FileEngine for BuiltIn {
-    fn version(&self, path: &str, password: &str) -> Result<String, String> {
-        let c = open_builtin(path, password)?;
-        c.query_row("SELECT sqlite_version()", [], |r| r.get::<_, String>(0)).map_err(err)
-    }
-
-    fn open(&self, path: &str, password: &str) -> Result<Box<dyn FileSession>, String> {
-        Ok(Box::new(BuiltInSession(open_builtin(path, password)?)))
-    }
+fn open_db(path: &str, password: &str) -> Result<Database, String> {
+    let exists = Path::new(path).exists();
+    let db = match (key_for(path, password)?, exists) {
+        (None, true) => Database::open_writable(path),
+        (None, false) => Database::create(path),
+        (Some(k), true) => Database::open_writable_encrypted(path, &k),
+        (Some(k), false) => Database::create_encrypted(path, &k),
+    };
+    db.map_err(|e| e.to_string())
 }
 
-fn text(v: ValueRef) -> Option<String> {
+fn text(v: &Value) -> Option<String> {
     match v {
-        ValueRef::Null => None,
-        ValueRef::Integer(i) => Some(i.to_string()),
-        ValueRef::Real(f) => Some(f.to_string()),
-        ValueRef::Text(t) => Some(String::from_utf8_lossy(t).to_string()),
-        ValueRef::Blob(b) => Some(format!("0x{}", b.iter().map(|x| format!("{x:02X}")).collect::<String>())),
+        Value::Null => None,
+        Value::Integer(i) => Some(i.to_string()),
+        Value::Real(f) => Some(phai_sql::real_to_text(*f)),
+        Value::Text(s) => Some(s.clone()),
+        Value::Blob(b) => Some(format!("0x{}", b.iter().map(|x| format!("{x:02X}")).collect::<String>())),
     }
 }
 
-fn run(stmt: &mut rusqlite::Statement, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
-    let values = rusqlite::params_from_iter(params.iter().map(|p| p.map(str::to_string)));
-    let n = stmt.column_count();
-    if n == 0 {
-        let affected = stmt.execute(values).map_err(err)? as u64;
-        return Ok((Result1 { affected, ..Default::default() }, false));
-    }
-    let columns: Vec<String> = stmt.column_names().iter().map(|c| c.to_string()).collect();
-    let mut rows = Vec::new();
-    let mut cut = false;
-    let mut q = stmt.query(values).map_err(err)?;
-    while let Some(row) = q.next().map_err(err)? {
-        if rows.len() >= max {
-            cut = true;
-            break;
+struct Session(Database);
+
+impl Session {
+    fn run(&mut self, sql: &str, params: &[Value], max: usize) -> Result<(Result1, bool), String> {
+        // Rows or a change, as phai-sql's parser says (`WITH ... INSERT` is a change); a
+        // statement it can't parse goes to execute, which says why.
+        if !phai_sql::gives_rows(sql).unwrap_or(false) {
+            let affected = self.0.execute(sql, params).map_err(|e| e.to_string())? as u64;
+            return Ok((Result1 { affected, ..Default::default() }, false));
         }
-        rows.push((0..n).map(|i| row.get_ref(i).ok().and_then(text)).collect());
+        let mut rows = Vec::new();
+        let mut cut = false;
+        let columns = self
+            .0
+            .query_each(sql, params, &mut |row| {
+                if rows.len() >= max {
+                    cut = true;
+                    return false;
+                }
+                rows.push(row.iter().map(text).collect());
+                true
+            })
+            .map_err(|e| e.to_string())?;
+        Ok((Result1 { columns, rows, affected: 0 }, cut))
     }
-    Ok((Result1 { columns, rows, affected: 0 }, cut))
 }
 
-impl FileSession for BuiltInSession {
+impl FileSession for Session {
     fn query(&mut self, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
+        let statements: Vec<String> = phai_sql::split_statements(sql).map_err(|e| e.to_string())?.into_iter().map(str::to_string).collect();
+        statements.iter().map(|s| self.run(s, &[], max)).collect()
+    }
+
+    /// The plan phai-sql chose for a SELECT, in SQLite's EXPLAIN QUERY PLAN words.
+    fn plan(&mut self, sql: &str) -> Result<Vec<(usize, String)>, String> {
+        Ok(self.0.query_plan(sql).map_err(|e| e.to_string())?.into_iter().map(|s| (s.depth, s.detail)).collect())
+    }
+
+    /// Statement by statement: what ran before one that failed is kept, with its error.
+    fn query_each(&mut self, sql: &str, max: usize) -> (Vec<(Result1, bool)>, Option<String>) {
+        let statements: Vec<String> = match phai_sql::split_statements(sql) {
+            Ok(v) => v.into_iter().map(str::to_string).collect(),
+            Err(e) => return (Vec::new(), Some(e.to_string())),
+        };
         let mut out = Vec::new();
-        let mut batch = rusqlite::Batch::new(&self.0, sql);
-        while let Some(mut stmt) = batch.next().map_err(err)? {
-            out.push(run(&mut stmt, &[], max)?);
+        for s in &statements {
+            match self.run(s, &[], max) {
+                Ok(r) => out.push(r),
+                Err(e) => return (out, Some(e)),
+            }
         }
-        Ok(out)
+        (out, None)
     }
 
     fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
-        let mut stmt = self.0.prepare(sql).map_err(err)?;
-        run(&mut stmt, params, max)
+        let values: Vec<Value> = params.iter().map(|p| p.map(|s| Value::Text(s.to_string())).unwrap_or(Value::Null)).collect();
+        self.run(sql, &values, max)
+    }
+}
+
+impl FileEngine for PhaiSql {
+    fn version(&self, path: &str, password: &str) -> Result<String, String> {
+        let db = open_db(path, password)?;
+        let n = db.tables().iter().filter(|t| !t.name.starts_with("sqlite_")).count();
+        Ok(format!("phai-sql, {n} table(s)"))
     }
 
-    fn query_each(&mut self, sql: &str, max: usize) -> (Vec<(Result1, bool)>, Option<String>) {
-        let mut out = Vec::new();
-        let mut batch = rusqlite::Batch::new(&self.0, sql);
-        loop {
-            match batch.next() {
-                Ok(Some(mut stmt)) => match run(&mut stmt, &[], max) {
-                    Ok(r) => out.push(r),
-                    Err(e) => return (out, Some(e)),
-                },
-                Ok(None) => return (out, None),
-                Err(e) => return (out, Some(err(e))),
-            }
-        }
+    fn open(&self, path: &str, password: &str) -> Result<Box<dyn FileSession>, String> {
+        Ok(Box::new(Session(open_db(path, password)?)))
     }
 }
 
@@ -187,4 +221,71 @@ pub fn query_each(path: &str, password: &str, sql: &str, max: usize) -> (Vec<(Re
 /// One statement with `?` marks and `params` in their places.
 pub fn execute(path: &str, password: &str, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
     open(path, password)?.execute(sql, params, max)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Connection, Kind};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("phai-data-sqlite-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn conn(path: &std::path::Path, password: &str) -> Connection {
+        Connection { kind: Kind::Sqlite, host: path.to_string_lossy().to_string(), password: password.into(), ..Default::default() }
+    }
+
+    /// With no engine set, files are phai-sql's; what it writes, SQLite itself (the referee)
+    /// reads back the same and finds whole (`PRAGMA integrity_check`); and what SQLite writes,
+    /// phai-data reads through phai-sql.
+    #[test]
+    fn files_are_phai_sqls_and_sqlite_agrees() {
+        let dir = scratch("both");
+        let ours = dir.join("ours.db");
+        let c = conn(&ours, "");
+        assert!(c.test().unwrap().starts_with("phai-sql"), "{:?}", c.test());
+        c.execute(None, "CREATE TABLE fruit (id INTEGER PRIMARY KEY, name TEXT, kg REAL)", &[]).unwrap();
+        c.execute(None, "INSERT INTO fruit (name, kg) VALUES (?, 2.5), ('ทุเรียน', 1)", &[Some("มะม่วง".into())]).unwrap();
+        c.execute(None, "CREATE INDEX fruit_name ON fruit (name)", &[]).unwrap();
+        let sqlite = rusqlite::Connection::open(&ours).unwrap();
+        let ok: String = sqlite.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(ok, "ok");
+        let names: Vec<(String, f64)> = sqlite.prepare("SELECT name, kg FROM fruit ORDER BY id").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(names, vec![("มะม่วง".to_string(), 2.5), ("ทุเรียน".to_string(), 1.0)]);
+        drop(sqlite);
+
+        let theirs = dir.join("theirs.db");
+        let sqlite = rusqlite::Connection::open(&theirs).unwrap();
+        sqlite.execute_batch("CREATE TABLE t (a INTEGER, b TEXT, c BLOB); INSERT INTO t VALUES (1, 'ไผ่', x'00FF'), (2, NULL, NULL);").unwrap();
+        drop(sqlite);
+        let r = super::query(&theirs.to_string_lossy(), "", "SELECT a, b, c FROM t ORDER BY a", usize::MAX).unwrap().remove(0).0;
+        assert_eq!(r.rows, vec![vec![Some("1".to_string()), Some("ไผ่".to_string()), Some("0x00FF".to_string())], vec![Some("2".to_string()), None, None]]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file with a password is encrypted as SQLCipher 4 does it: nothing of it in the clear,
+    /// SQLite without the key finds no database, and the password opens it again.
+    #[test]
+    fn a_password_encrypts_the_file() {
+        let dir = scratch("locked");
+        let path = dir.join("locked.db");
+        let c = conn(&path, "ไผ่ 2026");
+        c.execute(None, "CREATE TABLE secret_table (word TEXT)", &[]).unwrap();
+        c.execute(None, "INSERT INTO secret_table VALUES ('bamboo-secret')", &[]).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!bytes.starts_with(b"SQLite format 3"));
+        for needle in [&b"secret_table"[..], b"bamboo-secret"] {
+            assert!(!bytes.windows(needle.len()).any(|w| w == needle), "in the clear on disk");
+        }
+        let sqlite = rusqlite::Connection::open(&path).unwrap();
+        assert!(sqlite.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err());
+        drop(sqlite);
+        assert!(conn(&path, "wrong").query(None, "SELECT word FROM secret_table").is_err());
+        let r = conn(&path, "ไผ่ 2026").query(None, "SELECT word FROM secret_table").unwrap();
+        assert_eq!(r.rows, vec![vec!["bamboo-secret".to_string()]]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

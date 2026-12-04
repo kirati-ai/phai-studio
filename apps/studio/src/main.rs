@@ -10,7 +10,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bottom;
-mod sqlengine;
 mod helpdata;
 mod canvas;
 mod coledit;
@@ -11391,8 +11390,6 @@ fn main() {
         gen::main(&args[i + 1..]);
     }
     words::add(text::THAI);
-    // Database files (Server Explorer, a form's table) opened by phai-sql.
-    sqlengine::install();
     phai_form::live::set_translate(false);
     if let Some(pt) = setting("editor_font_pt").and_then(|v| v.parse().ok()) {
         phai_editor::view::set_font_size(pt);

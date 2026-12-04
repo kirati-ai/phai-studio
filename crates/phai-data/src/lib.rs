@@ -100,8 +100,8 @@ pub struct Connection {
     pub host: String,
     pub port: u16,
     pub user: String,
-    /// The user's password - or, for a SQLite file, its key when it is encrypted (an engine that
-    /// can open one must be set: [`sqlite::set_file_engine`]).
+    /// The user's password - or, for a SQLite file, its key when it is encrypted (phai-sql opens
+    /// it as SQLCipher 4 does; see [`sqlite`]).
     pub password: String,
     /// The database to start in; empty for none (PostgreSQL then uses `postgres`).
     pub database: String,
@@ -946,7 +946,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("phai-data-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let c = Connection { host: path.to_string_lossy().to_string(), kind: Kind::Sqlite, ..Default::default() };
-        assert!(c.test().unwrap().starts_with('3'));
+        assert!(c.test().unwrap().starts_with("phai-sql"));
         c.query(None, &c.new_table_sql()).unwrap();
         assert_eq!(c.insert_row("main", "new_table", &[("name".into(), Some("ไผ่".into()))]).unwrap(), 1);
         assert_eq!(c.insert_row("main", "new_table", &[("name".into(), Some("bamboo".into()))]).unwrap(), 1);
