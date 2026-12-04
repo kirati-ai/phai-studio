@@ -44,6 +44,10 @@ impl Painter for Scaled<'_> {
         // place); the edge's distance too, so a 1-unit rim is `scale` pixels wide
         self.inner.round(dr, radius * s, &mut |x, y, d| paint((x as f32 / s) as i32, (y as f32 / s) as i32, d / s));
     }
+    fn clear(&mut self, r: Rect) {
+        let r = self.rect(r);
+        self.inner.clear(r);
+    }
     fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
         let r = self.rect(r);
         self.inner.glass(r, radius * self.scale, dark, glow);

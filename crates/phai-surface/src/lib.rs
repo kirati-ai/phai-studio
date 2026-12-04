@@ -106,6 +106,12 @@ pub trait Painter {
     fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: Rect) {
         let _ = (rgba, w, h, dest);
     }
+    /// `r` made see-through (nothing at all there): for a program that shows something the
+    /// graphics card draws under the form (a browser's page), so what is drawn over it later (a
+    /// menu) still shows. A painter that has no see-through leaves `r` as it is.
+    fn clear(&mut self, r: Rect) {
+        let _ = r;
+    }
     /// Byte offsets where a caret may stand in `s` (never between a letter and its marks).
     fn stops(&mut self, s: &str) -> Vec<usize> {
         edit::plain_stops(s)
