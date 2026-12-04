@@ -148,7 +148,7 @@ pub struct Control<'a> {
     /// x, y, width, height in the form as designed.
     pub bounds: [i32; 4],
     pub anchor: u8,
-    /// Classes, space-separated: `nav`, `primary`, `flat`, `heading`, `dim`, `card`, `line`, `bar`.
+    /// Classes, space-separated: `nav`, `primary`, `flat`, `heading`, `dim`, `card`, `line`, `bar`, `frame`.
     pub class: &'a str,
     /// An icon's name (a nav row's, a picture's).
     pub image: &'a str,
@@ -420,6 +420,8 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             Kind::Panel if c.is("line") => p.fill(r, rgba(150, 255, 200, 40)),
             // under a row of tabs: the colour of the tab shown, so the two are one piece
             Kind::Panel if c.is("bar") => p.fill(r, rgba(tabs::BAR.0, tabs::BAR.1, tabs::BAR.2, 255)),
+            // beside a row of tabs (where a window's own buttons go): the colour behind the tabs
+            Kind::Panel if c.is("frame") => p.fill(r, rgba(tabs::FRAME.0, tabs::FRAME.1, tabs::FRAME.2, 255)),
             Kind::Panel => {}
             Kind::Picture => {
                 if !c.image.is_empty() {
