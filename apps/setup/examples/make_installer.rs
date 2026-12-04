@@ -91,7 +91,7 @@ fn main() {
     files.push(("phw.ico".into(), read(root.join("apps").join("studio").join("phw.ico"))));
     let project = phai_pack::FileType { ext: "phj".into(), prog_id: "PhaiStudio.Project".into(), description: "Phai Studio project".into(), icon: "phj.ico".into() };
     let workspace = phai_pack::FileType { ext: "phw".into(), prog_id: "PhaiStudio.Workspace".into(), description: "Phai Studio workspace".into(), icon: "phw.ico".into() };
-    let m = phai_pack::Manifest { name: "Phai Studio".into(), version: version.clone(), publisher: "Monrak Net".into(), exe: "phai-studio.exe".into(), desktop: true, all_users: false, files: vec![], file_types: vec![form("phf"), form("phaiform"), project, workspace] };
+    let m = phai_pack::Manifest { name: "Phai Studio".into(), version: version.clone(), publisher: "Monrak Net".into(), exe: "phai-studio.exe".into(), desktop: true, all_users: false, files: vec![], file_types: vec![form("phf"), form("phaiform"), project, workspace], browser: false };
     let out_dir = root.join("dist");
     std::fs::create_dir_all(&out_dir).expect("dist folder");
     let out = out_dir.join(format!("PhaiStudio-{version}-setup.exe"));

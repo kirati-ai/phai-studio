@@ -26,6 +26,9 @@ pub struct Manifest {
     /// The kinds of file the program opens: shown with their own icon in Explorer, opened in it by
     /// a double-click, taken away again by the uninstaller.
     pub file_types: Vec<FileType>,
+    /// A web browser: registered with Windows as one (http, https, .htm, .html), so it is offered
+    /// in Settings > Default apps, as Windows' own browsers are.
+    pub browser: bool,
 }
 
 /// A kind of file a program opens - `.phf`, Phai Studio's forms.
@@ -50,6 +53,9 @@ impl Manifest {
         for t in &self.file_types {
             s.push_str(&format!("file_type={}|{}|{}|{}\n", t.ext, t.prog_id, t.description, t.icon));
         }
+        if self.browser {
+            s.push_str("browser=1\n");
+        }
         s
     }
 
@@ -64,6 +70,7 @@ impl Manifest {
                 "exe" => m.exe = v.into(),
                 "desktop" => m.desktop = v == "1",
                 "all_users" => m.all_users = v == "1",
+                "browser" => m.browser = v == "1",
                 "file" => m.files.push(v.into()),
                 "file_type" => {
                     let mut p = v.splitn(4, '|');
@@ -217,7 +224,7 @@ mod tests {
     fn packed_files_come_back_whole() {
         let stub = b"MZ pretend setup program".to_vec();
         let order = FileType { ext: "shop".into(), prog_id: "Shop.Order".into(), description: "ใบสั่งซื้อ Shop order".into(), icon: "order.ico".into() };
-        let m = Manifest { name: "ร้านค้า Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()] };
+        let m = Manifest { name: "ร้านค้า Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true };
         let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let files = vec![("shop.exe".to_string(), big.clone()), ("data/readme.txt".to_string(), "ไผ่".as_bytes().to_vec())];
         let setup = pack(&stub, &m, &files);
@@ -227,6 +234,7 @@ mod tests {
         assert!(back.all_users);
         assert_eq!(back.files, ["shop.exe", "data/readme.txt"]);
         assert_eq!(back.file_types, vec![order]);
+        assert!(back.browser, "a browser stays one");
         assert_eq!(got, files);
         assert_eq!(strip(&setup), &stub[..]);
         // Packed again onto a packed setup: the old load goes, not doubled.

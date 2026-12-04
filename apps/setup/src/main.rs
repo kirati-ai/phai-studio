@@ -253,6 +253,61 @@ fn unregister_file_types(root: reg::HKEY, classes: &str, m: &Manifest) {
     }
 }
 
+/// A browser's Windows name and its ProgID for web pages and addresses: `Phai Browser`,
+/// `PhaiBrowserHTML`.
+fn browser_names(m: &Manifest) -> (String, String) {
+    let name = m.safe_name();
+    let id: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    (name, format!("{id}HTML"))
+}
+
+/// A web browser registered with Windows, as Microsoft's "Registering Programs with Client Types"
+/// and Default Programs describe it: `software`\Clients\StartMenuInternet\NAME (its icon, its
+/// command, its Capabilities: http, https, .htm, .html), `software`\RegisteredApplications, and
+/// the ProgID for pages and addresses in `classes`. Settings > Default apps then offers it; it
+/// takes nothing away from the browser the person has chosen.
+fn register_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest, dir: &Path) {
+    let (name, prog_id) = browser_names(m);
+    let exe = dir.join(&m.exe);
+    let icon = format!("{},0", exe.display());
+    let client = format!("{software}\\Clients\\StartMenuInternet\\{name}");
+    let put = |path: &str, values: &[(&str, &str)]| {
+        if let Some(k) = create_key(root, path) {
+            for (n, v) in values {
+                set_str(k, n, v);
+            }
+            close(k);
+        }
+    };
+    put(&client, &[("", &m.name)]);
+    put(&format!("{client}\\DefaultIcon"), &[("", &icon)]);
+    put(&format!("{client}\\shell\\open\\command"), &[("", &format!("\"{}\"", exe.display()))]);
+    let caps = format!("{client}\\Capabilities");
+    put(&caps, &[("ApplicationName", &m.name), ("ApplicationDescription", &m.name), ("ApplicationIcon", &icon)]);
+    put(&format!("{caps}\\URLAssociations"), &[("http", &prog_id), ("https", &prog_id)]);
+    put(&format!("{caps}\\FileAssociations"), &[(".htm", &prog_id), (".html", &prog_id)]);
+    put(&format!("{caps}\\StartMenu"), &[("StartMenuInternet", &name)]);
+    put(&format!("{software}\\RegisteredApplications"), &[(&name, &caps)]);
+    let kind = format!("{classes}\\{prog_id}");
+    put(&kind, &[("", &format!("{} HTML Document", m.name)), ("URL Protocol", "")]);
+    put(&format!("{kind}\\DefaultIcon"), &[("", &icon)]);
+    put(&format!("{kind}\\shell\\open\\command"), &[("", &format!("\"{}\" \"%1\"", exe.display()))]);
+    associations_changed();
+}
+
+/// What [`register_browser`] wrote taken away.
+fn unregister_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest) {
+    let (name, prog_id) = browser_names(m);
+    unsafe {
+        let _ = reg::RegDeleteTreeW(root, &HSTRING::from(format!("{software}\\Clients\\StartMenuInternet\\{name}")));
+        let _ = reg::RegDeleteKeyW(root, &HSTRING::from(format!("{software}\\Clients\\StartMenuInternet\\{name}")));
+        let _ = reg::RegDeleteKeyValueW(root, &HSTRING::from(format!("{software}\\RegisteredApplications")), &HSTRING::from(name.as_str()));
+        let _ = reg::RegDeleteTreeW(root, &HSTRING::from(format!("{classes}\\{prog_id}")));
+        let _ = reg::RegDeleteKeyW(root, &HSTRING::from(format!("{classes}\\{prog_id}")));
+    }
+    associations_changed();
+}
+
 /// Whether the key at `path` has nothing in it: no values (its default unset), no keys under it.
 fn key_is_empty(root: reg::HKEY, path: &str) -> bool {
     let mut key = reg::HKEY::default();
@@ -304,6 +359,9 @@ fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) ->
     if o.registry {
         register(m, &o.dir, size + uninstaller.len() as u64)?;
         register_file_types(root(m), CLASSES, m, &o.dir);
+        if m.browser {
+            register_browser(root(m), "Software", CLASSES, m, &o.dir);
+        }
     }
     Ok(())
 }
@@ -338,6 +396,9 @@ fn uninstall(m: &Manifest, dir: &Path, quiet: bool, wait_for: Option<u32>) {
         let _ = reg::RegDeleteTreeW(root(m), &HSTRING::from(uninstall_key(m)));
     }
     unregister_file_types(root(m), CLASSES, m);
+    if m.browser {
+        unregister_browser(root(m), "Software", CLASSES, m);
+    }
     if !quiet {
         win::message(None, &fill(tr("{0} has been removed."), &[&m.name]), tr("Setup"), wm::MB_ICONINFORMATION);
     }
@@ -581,6 +642,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A browser registered as Windows wants one, and taken away again: in a key of this test's
+    /// own, not the real Software.
+    #[test]
+    fn a_browser_is_registered_and_taken_away() {
+        let base = format!("Software\\PhaiSetupBrowserTest-{}", std::process::id());
+        let (software, classes) = (format!("{base}\\Software"), format!("{base}\\Classes"));
+        let root = reg::HKEY_CURRENT_USER;
+        let m = Manifest { name: "Phai Browser".into(), exe: "phai-browser.exe".into(), browser: true, ..Default::default() };
+        let dir = Path::new("C:\\Programs\\Phai Browser");
+        register_browser(root, &software, &classes, &m, dir);
+        let client = format!("{software}\\Clients\\StartMenuInternet\\Phai Browser");
+        assert_eq!(get_str(root, &format!("{client}\\Capabilities\\URLAssociations"), "https").as_deref(), Some("PhaiBrowserHTML"));
+        assert_eq!(get_str(root, &format!("{client}\\Capabilities\\FileAssociations"), ".html").as_deref(), Some("PhaiBrowserHTML"));
+        assert_eq!(get_str(root, &format!("{software}\\RegisteredApplications"), "Phai Browser").as_deref(), Some(format!("{client}\\Capabilities").as_str()));
+        assert_eq!(get_str(root, &format!("{classes}\\PhaiBrowserHTML\\shell\\open\\command"), "").as_deref(), Some("\"C:\\Programs\\Phai Browser\\phai-browser.exe\" \"%1\""));
+        assert_eq!(get_str(root, &format!("{classes}\\PhaiBrowserHTML"), "URL Protocol").as_deref(), Some(""));
+        unregister_browser(root, &software, &classes, &m);
+        assert!(get_str(root, &format!("{client}\\Capabilities"), "ApplicationName").is_none());
+        assert!(get_str(root, &format!("{software}\\RegisteredApplications"), "Phai Browser").is_none());
+        assert!(get_str(root, &format!("{classes}\\PhaiBrowserHTML"), "").is_none());
+        unsafe {
+            let _ = reg::RegDeleteTreeW(root, &HSTRING::from(base.as_str()));
+            let _ = reg::RegDeleteKeyW(root, &HSTRING::from(base.as_str()));
+        }
+    }
 
     /// A program's kinds of file registered and taken away again - in a key of this test's own
     /// under this user's registry, not the real `Software\Classes`; another program's hold on an
