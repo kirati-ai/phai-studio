@@ -13,7 +13,24 @@ pub struct Tabs {
     pub shown: usize,
     /// Each tab's own picture (a web site's icon), 16 x 16 R G B A; empty: the control's icon.
     pub pictures: Vec<Vec<u8>>,
+    /// Each tab's group, if any (an index into `groups`).
+    pub group: Vec<Option<usize>>,
+    /// Groups of tabs, as Chrome's: a coloured label before the first tab of each, a line of its
+    /// colour under its tabs; folded, its tabs hidden behind the label.
+    pub groups: Vec<TabGroup>,
 }
+
+/// A group of tabs: its name (may be empty: a dot of its colour), its colour (an index into
+/// [`GROUP_COLORS`]), and whether it is folded.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TabGroup {
+    pub name: String,
+    pub color: usize,
+    pub collapsed: bool,
+}
+
+/// Chrome's colours for groups: grey, blue, red, yellow, green, pink, purple, cyan, orange.
+pub const GROUP_COLORS: [Rgb; 9] = [(95, 99, 104), (26, 115, 232), (217, 48, 37), (227, 116, 0), (24, 128, 56), (208, 24, 132), (161, 66, 244), (0, 123, 131), (250, 144, 62)];
 
 /// What a click on a row of tabs does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +41,10 @@ pub enum TabHit {
     Close(usize),
     /// A new tab (the `+`).
     New,
+    /// A group's label: fold or unfold it.
+    Group(usize),
+    /// Tab n's own menu (the right button on it).
+    Menu(usize),
 }
 
 /// The colour of the tab shown and of the bar under the row (a panel of class `bar`).
@@ -47,6 +68,75 @@ pub fn places(r: Rect, n: usize) -> (Vec<Rect>, Rect) {
     let last = tabs.last().copied().unwrap_or(Rect::new(r.x + 12, y, 0, h));
     let plus = Rect::new(last.right() + 6, y + (h - 28) / 2 - 1, 28, 28);
     (tabs, plus)
+}
+
+/// Where each tab is (None: folded into its group), each group's label, and the `+`, in the row
+/// `r`; a label as wide as its name (8 a letter, a dot when it has none).
+pub fn layout(r: Rect, tabs: &Tabs) -> (Vec<Option<Rect>>, Vec<Option<Rect>>, Rect) {
+    let n = tabs.names.len().max(1);
+    let group = |i: usize| tabs.group.get(i).copied().flatten().filter(|g| *g < tabs.groups.len());
+    let label_w = |g: usize| {
+        let letters = tabs.groups[g].name.chars().filter(|c| !matches!(*c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)).count() as i32;
+        if letters == 0 { 24 } else { (letters * 8 + 20).min(120) }
+    };
+    // which tabs show, which labels come where
+    let mut seen = vec![false; tabs.groups.len()];
+    let mut labels_w = 0;
+    let mut visible = 0;
+    for i in 0..n {
+        if let Some(g) = group(i) {
+            if !seen[g] {
+                seen[g] = true;
+                labels_w += label_w(g) + 4;
+            }
+            if tabs.groups[g].collapsed {
+                continue;
+            }
+        }
+        visible += 1;
+    }
+    let room = r.w - 12 - PLUS - 10 - labels_w;
+    let w = (room / visible.max(1) as i32).clamp(MIN_W, MAX_W);
+    let (y, h) = (r.y + GAP_TOP, r.h - GAP_TOP);
+    let mut x = r.x + 12;
+    let mut places = Vec::with_capacity(n);
+    let mut labels = vec![None; tabs.groups.len()];
+    for i in 0..n {
+        if let Some(g) = group(i) {
+            if labels[g].is_none() {
+                let lw = label_w(g);
+                labels[g] = Some(Rect::new(x + 2, y + (h - 22) / 2 - 1, lw, 22));
+                x += lw + 4;
+            }
+            if tabs.groups[g].collapsed {
+                places.push(None);
+                continue;
+            }
+        }
+        places.push(Some(Rect::new(x, y, w, h)));
+        x += w;
+    }
+    let plus = Rect::new(x + 6, y + (h - 28) / 2 - 1, 28, 28);
+    (places, labels, plus)
+}
+
+/// What is at (x, y) in the row `r` of `tabs` (groups and all): a tab, its close mark, a group's
+/// label, the `+`; `middle`: the middle button, which closes the tab it is on.
+pub fn hit_in(r: Rect, tabs: &Tabs, x: i32, y: i32, middle: bool) -> Option<TabHit> {
+    let (places, labels, plus) = layout(r, tabs);
+    let n = tabs.names.len().max(1);
+    if plus.contains(x, y) {
+        return (!middle).then_some(TabHit::New);
+    }
+    if let Some(g) = labels.iter().position(|l| l.is_some_and(|l| l.contains(x, y))) {
+        return (!middle).then_some(TabHit::Group(g));
+    }
+    let i = places.iter().position(|t| t.is_some_and(|t| t.contains(x, y)))?;
+    let t = places[i]?;
+    if middle || (n > 1 && close_rect(t).contains(x, y)) {
+        return (n > 1).then_some(TabHit::Close(i));
+    }
+    Some(TabHit::Show(i))
 }
 
 /// The close mark of a tab at `t`.
@@ -74,6 +164,8 @@ pub fn part_key(control: &str, part: TabHit) -> String {
         TabHit::Show(i) => format!("{control}#{i}"),
         TabHit::Close(i) => format!("{control}#{i}x"),
         TabHit::New => format!("{control}#new"),
+        TabHit::Group(g) => format!("{control}#g{g}"),
+        TabHit::Menu(i) => format!("{control}#{i}"),
     }
 }
 
@@ -112,10 +204,28 @@ pub fn draw(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dyn F
 pub fn draw_in(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dyn Fn(TabHit) -> f32, th: &Theme) {
     p.fill(r, color(th.frame, 255));
     let n = tabs.names.len().max(1);
-    let (places, plus) = places(r, n);
+    let (places, labels, plus) = layout(r, tabs);
     let shown = tabs.shown.min(n - 1);
-    for (i, t) in places.iter().copied().enumerate() {
+    // the groups' labels: a capsule of the group's colour with its name, or a dot of it
+    for (g, l) in labels.iter().enumerate() {
+        let (Some(l), Some(grp)) = (l, tabs.groups.get(g)) else { continue };
+        let c = GROUP_COLORS[grp.color % GROUP_COLORS.len()];
+        let k = swell(TabHit::Group(g));
+        if grp.name.is_empty() {
+            p.round(Rect::new(l.x + 6, l.y + 5, 12, 12), 6.0, &mut |_, _, _| color(c, 255));
+        } else {
+            p.round(*l, 8.0, &mut |_, _, _| color(c, if k > 0.3 { 230 } else { 255 }));
+            let s = fit(p, &grp.name, 12.0, false, (l.w - 12) as f32);
+            p.text(&s, 12.0, l.x + 8, l.y + (l.h as f32 / 2.0 + 12.0 * 0.42).round() as i32, (255, 255, 255), false);
+        }
+    }
+    for (i, t) in places.iter().enumerate() {
+        let Some(t) = *t else { continue };
         let on = i == shown;
+        // a grouped tab: a line of its group's colour along its foot
+        if let Some(grp) = tabs.group.get(i).copied().flatten().and_then(|g| tabs.groups.get(g)) {
+            p.fill(Rect::new(t.x + 4, t.bottom() - 3, t.w - 8, 2), color(GROUP_COLORS[grp.color % GROUP_COLORS.len()], 255));
+        }
         if on {
             // the tab shown: the bar's colour, the top corners round, the foot open into the bar
             p.round(Rect::new(t.x, t.y, t.w, t.h + ROUND as i32 + 2), ROUND, &mut |_, _, _| color(th.bar, 255));
@@ -127,7 +237,7 @@ pub fn draw_in(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dy
                 p.round(Rect::new(t.x + 3, t.y + 2, t.w - 6, t.h - 7), 8.0, &mut |_, _, _| th.lit((26.0 * k.min(1.2)) as u8));
             }
             // a thin line after it, unless the next one is the tab shown (or it is the last)
-            if i + 1 < n && i + 1 != shown {
+            if i + 1 < n && i + 1 != shown && places.get(i + 1).is_some_and(|p| p.is_some()) {
                 p.fill(Rect::new(t.right(), t.y + 9, 1, t.h - 18), th.lit(45));
             }
         }
@@ -165,6 +275,30 @@ pub fn draw_in(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dy
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_have_labels_and_fold() {
+        let r = Rect::new(0, 0, 1100, 42);
+        let mut t = Tabs { names: vec!["a".into(), "b".into(), "c".into()], shown: 0, ..Tabs::default() };
+        t.groups = vec![TabGroup { name: "งาน".into(), color: 1, collapsed: false }];
+        t.group = vec![None, Some(0), Some(0)];
+        let (places, labels, _) = layout(r, &t);
+        let l = labels[0].unwrap();
+        assert!(l.x > places[0].unwrap().right() - 1 && l.right() <= places[1].unwrap().x, "the label before the group's first tab");
+        assert_eq!(hit_in(r, &t, l.x + 5, l.y + 5, false), Some(TabHit::Group(0)));
+        assert_eq!(hit_in(r, &t, places[2].unwrap().x + 30, 25, false), Some(TabHit::Show(2)));
+        t.groups[0].collapsed = true;
+        let (places, labels, plus) = layout(r, &t);
+        assert_eq!((places[1], places[2]), (None, None), "folded: its tabs hidden");
+        assert!(plus.x < labels[0].unwrap().right() + 20, "the + right after the folded label");
+        // without groups, as before
+        let plain = Tabs { names: vec!["a".into(), "b".into()], ..Tabs::default() };
+        assert_eq!(layout(r, &plain).0.iter().map(|p| p.unwrap()).collect::<Vec<_>>(), places_of(r, 2));
+    }
+
+    fn places_of(r: Rect, n: usize) -> Vec<Rect> {
+        places(r, n).0
+    }
 
     #[test]
     fn tabs_share_the_row_as_a_browser_s_do() {

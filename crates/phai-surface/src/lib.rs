@@ -32,7 +32,7 @@ pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
 pub use scaled::Scaled;
 pub use spring::{Spring, Springs};
-pub use tabs::{TabHit, Tabs};
+pub use tabs::{TabGroup, TabHit, Tabs};
 pub use theme::Theme;
 
 use std::collections::{HashMap, HashSet};
@@ -400,8 +400,9 @@ impl<'a> Form<'a> {
     pub fn tab_hit(&self, area: Rect, live: &Live, x: i32, y: i32, middle: bool) -> Option<(&'a Control<'a>, TabHit)> {
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::Tabs && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
-            let n = live.tabs.get(c.id).map(|t| t.names.len()).unwrap_or(1);
-            tabs::hit(r, n, x, y, middle).map(|h| (c, h))
+            let one = Tabs { names: vec![String::new()], ..Tabs::default() };
+            let t = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
+            tabs::hit_in(r, t, x, y, middle).map(|h| (c, h))
         })
     }
 
@@ -567,7 +568,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             }
             Kind::Tabs => {
                 // with none from the program (Studio's designer), one tab of the control's words
-                let one = Tabs { names: vec![if c.text.is_empty() { "แท็บ".to_string() } else { c.text.to_string() }], shown: 0, pictures: Vec::new() };
+                let one = Tabs { names: vec![if c.text.is_empty() { "แท็บ".to_string() } else { c.text.to_string() }], shown: 0, ..Tabs::default() };
                 let tb = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
                 let key = form.key(c);
                 let lit = |part: TabHit| springs.map(|s| s.get(&tabs::part_key(&key, part))).unwrap_or(0.0);
