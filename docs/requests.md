@@ -52,8 +52,8 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
    - **ความคืบหน้า 2026-12-04**: ทำแล้วขั้นแรก (เจ้านาย: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
      studio ทำได้เหมือนๆ กับที่แกทำ") ฟอร์ม `platform = "phai"` + crate `phai-surface` (docs/phaiform.md
      "ฟอร์มของ Phai OS") จัดการเซิร์ฟเวอร์ของ Phai Server เป็นฟอร์มแรก (`phai-os/crates/phai-display/src/server_manager.phf`)
-     ที่เหลือ: หน้าออกแบบของ Studio วาดฟอร์ม Phai ด้วย phai-surface (ยังเห็นเป็น control ของ Windows), แล้วย้าย
-     หน้าติดตั้ง หน้าเข้าสู่ระบบ ตั้งค่า แถบเมนู และ dock ตามมา
+     หน้าออกแบบของ Studio วาดฟอร์ม Phai เป็นแก้วหยดน้ำแล้ว (`apps/studio/src/phaiview.rs`) ที่เหลือ: ไอคอนของไผ่
+     ใน Studio, แล้วย้ายหน้าติดตั้ง หน้าเข้าสู่ระบบ ตั้งค่า แถบเมนู และ dock ตามมา
 
 7. **ท่าทางแบบหยดน้ำ** (เพิ่ม 2026-12-04 ทำด้วยมือใน phai-display วันที่ 3)
    - genie: หน้าต่างไหลเข้า/ออกจากไอคอนใน dock หรือจากปุ่มที่กดเปิด (`phai-os/crates/phai-display/src/canvas.rs`

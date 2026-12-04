@@ -14,7 +14,9 @@
 //!
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
+pub mod pixels;
 pub mod spring;
+pub use pixels::Pixels;
 pub use spring::{Spring, Springs};
 
 use std::collections::{HashMap, HashSet};
@@ -113,25 +115,25 @@ pub const NONE: u8 = 16;
 
 /// One control, as Studio writes it from the form file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Control {
+pub struct Control<'a> {
     pub kind: Kind,
-    pub id: &'static str,
-    pub text: &'static str,
+    pub id: &'a str,
+    pub text: &'a str,
     /// x, y, width, height in the form as designed.
     pub bounds: [i32; 4],
     pub anchor: u8,
     /// Classes, space-separated: `nav`, `primary`, `heading`, `dim`, `card`, `line`.
-    pub class: &'static str,
+    pub class: &'a str,
     /// An icon's name (a nav row's, a picture's).
-    pub image: &'static str,
+    pub image: &'a str,
     /// Points for its words; 0 is the kind's own.
     pub font_size: i32,
     pub bold: bool,
     /// The method a click calls; empty for none.
-    pub on_click: &'static str,
+    pub on_click: &'a str,
 }
 
-impl Control {
+impl Control<'_> {
     /// Whether it has class `name`.
     pub fn is(&self, name: &str) -> bool {
         self.class.split_whitespace().any(|c| c == name)
@@ -140,12 +142,12 @@ impl Control {
 
 /// A form, as Studio writes it from `<name>.phf` into `<name>_ui.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Form {
-    pub name: &'static str,
-    pub title: &'static str,
+pub struct Form<'a> {
+    pub name: &'a str,
+    pub title: &'a str,
     /// Its size as designed: anchors stretch from it.
     pub size: [i32; 2],
-    pub controls: &'static [Control],
+    pub controls: &'a [Control<'a>],
 }
 
 /// What changes while a form is shown: words set by the program, values, the checked rows, what
@@ -177,9 +179,9 @@ impl Live {
     }
 }
 
-impl Form {
+impl<'a> Form<'a> {
     /// Control `id`.
-    pub fn get(&self, id: &str) -> Option<&'static Control> {
+    pub fn get(&self, id: &str) -> Option<&'a Control<'a>> {
         self.controls.iter().find(|c| c.id == id)
     }
 
@@ -216,7 +218,7 @@ impl Form {
     }
 
     /// The button at (x, y), if any (the last one drawn, which is on top).
-    pub fn hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'static Control> {
+    pub fn hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
@@ -463,11 +465,11 @@ mod tests {
         }
     }
 
-    const fn ctl(kind: Kind, id: &'static str, text: &'static str, bounds: [i32; 4], anchor: u8, class: &'static str, image: &'static str, on_click: &'static str) -> Control {
+    const fn ctl(kind: Kind, id: &'static str, text: &'static str, bounds: [i32; 4], anchor: u8, class: &'static str, image: &'static str, on_click: &'static str) -> Control<'static> {
         Control { kind, id, text, bounds, anchor, class, image, font_size: 0, bold: false, on_click }
     }
 
-    static FORM: Form = Form {
+    static FORM: Form<'static> = Form {
         name: "Manager",
         title: "จัดการ",
         size: [400, 300],

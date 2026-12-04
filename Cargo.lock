@@ -963,6 +963,7 @@ dependencies = [
  "phai-form",
  "phai-pack",
  "phai-sql",
+ "phai-surface",
  "phai-ui",
  "png",
  "serde",

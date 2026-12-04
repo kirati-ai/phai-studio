@@ -1,0 +1,282 @@
+//! A form for Phai OS (`platform = "phai"`) on the designer's canvas: drawn with phai-surface as
+//! Phai OS will draw it (water-drop glass, the nav pill, capsule buttons, the liquid tube), not as
+//! Windows controls. The controls' windows are still made, so choosing, dragging and sizing work
+//! as for any form, but they show nothing: the surface paints the form from where they are.
+//!
+//! Words are Windows' own text (GDI shapes Thai), drawn as a coverage mask into phai-surface's
+//! Pixels. Phai's icons are phai-os's (SVG, not in Studio yet): the nearest glyph of Windows'
+//! icon font stands in for each, a dot when there is none.
+
+use phai_form::{FormFile, Kind};
+use phai_surface::{Control, Form, Live, Painter, Pixels, Rect};
+use windows::Win32::Foundation::{HWND, SIZE};
+use windows::Win32::Graphics::Gdi;
+
+/// The kind phai-surface draws for a control of the form, if it draws one.
+pub fn kind_of(k: Kind) -> Option<phai_surface::Kind> {
+    Some(match phai_form::surface::kind_of(k)? {
+        "Label" => phai_surface::Kind::Label,
+        "Button" => phai_surface::Kind::Button,
+        "Picture" => phai_surface::Kind::Picture,
+        "Progress" => phai_surface::Kind::Progress,
+        _ => phai_surface::Kind::Panel,
+    })
+}
+
+/// The glyph of Windows' icon font that stands in for a Phai icon (phai-os assets/icons).
+fn stand_in(name: &str) -> Option<u16> {
+    use phai_ui::icon::glyph::by_name;
+    let n = name.trim_end_matches("-16");
+    by_name(match n {
+        "ok" => "CHECKBOX",
+        "memory" => "MONITOR",
+        "add" => "NEW",
+        "network" => "GLOBE",
+        "clock" => "TIMER",
+        "user" => "KEY",
+        "backup" | "save" => "SAVE",
+        "update" | "restart" => "REFRESH",
+        "power" => "STOP",
+        "settings" => "SETTINGS",
+        "folder" => "FOLDER",
+        "search" => "SEARCH",
+        "doc" | "document" => "DOCUMENT",
+        "picture" | "image" => "PICTURE",
+        "database" => "DATABASE",
+        "chart" => "CHART",
+        other => other,
+    })
+}
+
+/// phai-surface's Pixels with Windows' text and icons.
+pub struct GdiPaint {
+    pub px: Pixels,
+    dc: Gdi::HDC,
+}
+
+impl GdiPaint {
+    pub fn new(w: i32, h: i32, scale: f32) -> GdiPaint {
+        let dc = unsafe { Gdi::CreateCompatibleDC(None) };
+        GdiPaint { px: Pixels::new(w, h, scale), dc }
+    }
+
+    fn font(&self, size: f32, bold: bool) -> Gdi::HFONT {
+        let mut lf = Gdi::LOGFONTW { lfHeight: -((size * self.px.scale).round() as i32).max(1), lfWeight: if bold { 700 } else { 400 }, lfQuality: Gdi::ANTIALIASED_QUALITY, lfCharSet: Gdi::DEFAULT_CHARSET, ..Default::default() };
+        for (i, u) in "Leelawadee UI".encode_utf16().enumerate() {
+            lf.lfFaceName[i] = u;
+        }
+        unsafe { Gdi::CreateFontIndirectW(&lf) }
+    }
+
+    /// Device width and height of words, and the font's ascent.
+    fn measure(&self, s: &str, size: f32, bold: bool) -> (i32, i32, i32) {
+        let w16: Vec<u16> = s.encode_utf16().collect();
+        unsafe {
+            let font = self.font(size, bold);
+            let old = Gdi::SelectObject(self.dc, font.into());
+            let mut sz = SIZE::default();
+            let _ = Gdi::GetTextExtentPoint32W(self.dc, &w16, &mut sz);
+            let mut tm = Gdi::TEXTMETRICW::default();
+            let _ = Gdi::GetTextMetricsW(self.dc, &mut tm);
+            Gdi::SelectObject(self.dc, old);
+            let _ = Gdi::DeleteObject(font.into());
+            (sz.cx, sz.cy.max(tm.tmHeight), tm.tmAscent)
+        }
+    }
+}
+
+impl Drop for GdiPaint {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = Gdi::DeleteDC(self.dc);
+        }
+    }
+}
+
+/// A 32-bit top-down DIB section of `w` by `h`, selected into `dc`: its bits, and what to put back.
+unsafe fn dib(dc: Gdi::HDC, w: i32, h: i32) -> Option<(Gdi::HBITMAP, *mut u8, Gdi::HGDIOBJ)> {
+    let info = Gdi::BITMAPINFO { bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() }, ..Default::default() };
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    let bmp = unsafe { Gdi::CreateDIBSection(Some(dc), &info, Gdi::DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    if bits.is_null() {
+        let _ = unsafe { Gdi::DeleteObject(bmp.into()) };
+        return None;
+    }
+    let old = unsafe { Gdi::SelectObject(dc, bmp.into()) };
+    Some((bmp, bits as *mut u8, old))
+}
+
+impl Painter for GdiPaint {
+    fn fill(&mut self, r: Rect, color: u32) {
+        self.px.fill(r, color);
+    }
+    fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+        self.px.round(r, radius, paint);
+    }
+    fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
+        self.px.glass(r, radius, dark, glow);
+    }
+    fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: (u8, u8, u8), bold: bool) -> f32 {
+        let (tw, th, ascent) = self.measure(s, size, bold);
+        if tw <= 0 || th <= 0 {
+            return 0.0;
+        }
+        let (mw, mh) = (tw + 4, th + 4);
+        let w16: Vec<u16> = s.encode_utf16().collect();
+        let mut cov = vec![0u8; (mw * mh) as usize];
+        unsafe {
+            if let Some((bmp, bits, old_bmp)) = dib(self.dc, mw, mh) {
+                let font = self.font(size, bold);
+                let old = Gdi::SelectObject(self.dc, font.into());
+                Gdi::SetBkMode(self.dc, Gdi::TRANSPARENT);
+                Gdi::SetTextColor(self.dc, windows::Win32::Foundation::COLORREF(0x00FF_FFFF));
+                let _ = Gdi::TextOutW(self.dc, 2, 2, &w16);
+                let _ = Gdi::GdiFlush();
+                let src = std::slice::from_raw_parts(bits, (mw * mh * 4) as usize);
+                for (i, c) in cov.iter_mut().enumerate() {
+                    *c = src[i * 4 + 1]; // green: grey text has it the same in each
+                }
+                Gdi::SelectObject(self.dc, old);
+                let _ = Gdi::DeleteObject(font.into());
+                Gdi::SelectObject(self.dc, old_bmp);
+                let _ = Gdi::DeleteObject(bmp.into());
+            }
+        }
+        let s = self.px.scale;
+        self.px.mask(&cov, mw, mh, (x as f32 * s).round() as i32 - 2, (baseline as f32 * s).round() as i32 - ascent - 2, color);
+        tw as f32 / s
+    }
+    fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
+        self.measure(s, size, bold).0 as f32 / self.px.scale
+    }
+    fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
+        let s = self.px.scale;
+        let size = (16.0 * s).round() as i32;
+        let (dx, dy) = ((x as f32 * s).round() as i32, (y as f32 * s).round() as i32);
+        let pixels = stand_in(name).and_then(|g| phai_ui::icon::glyph_pixels(g, size, phai_ui::theme::Color::rgb(255, 255, 255)));
+        match pixels {
+            Some(p) => {
+                let cov: Vec<u8> = p.chunks(4).map(|c| c[3]).collect();
+                self.px.mask(&cov, size, size, dx, dy, color);
+            }
+            None => {
+                let c = phai_surface::rgba(color.0, color.1, color.2, 255);
+                self.px.round(Rect::new(x + 5, y + 5, 6, 6), 3.0, &mut |_, _, _| c);
+            }
+        }
+    }
+}
+
+/// The form as phai-surface draws it, each control where `rects` puts it (design pixels, in the
+/// form's order: where the canvas's windows are now, so a drag shows as it goes).
+pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32) -> Pixels {
+    let [fw, fh] = f.form.size;
+    let mut p = GdiPaint::new((fw as f32 * scale).round() as i32, (fh as f32 * scale).round() as i32, scale);
+    // the window's inside on Phai OS: dark green glass over the grove, a little lighter at the top
+    p.px.round(Rect::new(0, 0, fw, fh), 0.0, &mut |_, y, _| {
+        let t = (y as f32 / fh.max(1) as f32).clamp(0.0, 1.0);
+        phai_surface::rgba((14.0 - 6.0 * t) as u8, (34.0 - 12.0 * t) as u8, (24.0 - 9.0 * t) as u8, 255)
+    });
+    let controls: Vec<Control> = f
+        .control
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            Some(Control {
+                kind: kind_of(c.kind)?,
+                id: &c.id,
+                text: c.text.as_deref().unwrap_or(""),
+                bounds: rects.get(i).copied().or(c.bounds).unwrap_or([0, 0, 80, 24]),
+                anchor: phai_surface::LEFT | phai_surface::TOP,
+                class: c.class.as_deref().unwrap_or(""),
+                image: c.image.as_deref().unwrap_or(""),
+                font_size: c.font_size.unwrap_or(0),
+                bold: c.bold.unwrap_or(false),
+                on_click: c.on_click.as_deref().unwrap_or(""),
+            })
+        })
+        .collect();
+    let form = Form { name: &f.form.name, title: &f.form.title, size: f.form.size, controls: &controls };
+    // as it opens: the first row of a page list chosen, a progress part way
+    let mut live = Live::default();
+    if let Some(first) = controls.iter().find(|c| c.is("nav")) {
+        live.check_nav(&form, first.id);
+    }
+    for c in controls.iter().filter(|c| c.kind == phai_surface::Kind::Progress) {
+        live.value.insert(c.id.to_string(), 0.6);
+    }
+    phai_surface::draw(&mut p, &form, Rect::new(0, 0, fw, fh), &live, None);
+    std::mem::replace(&mut p.px, Pixels::new(0, 0, 1.0))
+}
+
+/// Shows `pic` on `dc` at its top-left.
+pub fn show(dc: Gdi::HDC, pic: &Pixels) {
+    let info = Gdi::BITMAPINFO { bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: pic.w, biHeight: -pic.h, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() }, ..Default::default() };
+    unsafe {
+        Gdi::SetDIBitsToDevice(dc, 0, 0, pic.w as u32, pic.h as u32, 0, 0, 0, pic.h as u32, pic.px.as_ptr() as *const _, &info, Gdi::DIB_RGB_COLORS);
+    }
+}
+
+/// Makes a control's window show nothing (an empty region) while it stays there to be chosen,
+/// moved and sized.
+pub fn hide_drawing(h: HWND) {
+    unsafe {
+        let rgn = Gdi::CreateRectRgn(0, 0, 0, 0);
+        let _ = Gdi::SetWindowRgn(h, Some(rgn), false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Server Manager form drawn as on Phai OS: dark glass, the first row's pill lit emerald,
+    /// Thai words drawn (pixels lit where the heading is), at the screen's scale.
+    #[test]
+    fn a_phai_form_is_drawn_in_glass() {
+        let src = r#"
+format = 1
+
+[form]
+name = "Try"
+title = "ลอง"
+size = [400, 200]
+platform = "phai"
+
+[[control]]
+kind = "button"
+id = "overview"
+text = "ภาพรวม"
+class = "nav"
+image = "ok"
+bounds = [10, 10, 150, 38]
+on_click = "page_overview"
+
+[[control]]
+kind = "label"
+id = "title"
+text = "ภาพรวมของเครื่อง"
+class = "heading"
+bounds = [180, 10, 210, 36]
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "ตกลง"
+class = "primary"
+bounds = [280, 150, 100, 34]
+"#;
+        let f = FormFile::parse(src).unwrap();
+        let rects: Vec<[i32; 4]> = f.control.iter().map(|c| c.bounds.unwrap()).collect();
+        let pic = picture(&f, &rects, 1.5);
+        assert_eq!((pic.w, pic.h), (600, 300), "at the screen's scale");
+        let green = |c: u32| (c >> 8 & 0xff) as i32 - (c >> 16 & 0xff) as i32;
+        // the pill under the first row is emerald, lighter than the glass beside it
+        let pill = pic.at((15.0 * 1.5) as i32, (29.0 * 1.5) as i32);
+        let bare = pic.at((170.0 * 1.5) as i32, (100.0 * 1.5) as i32);
+        assert!(green(pill) > green(bare) + 20, "pill {pill:08x} over glass {bare:08x}");
+        // the heading's words: some pixels in its row are near white
+        let lit = (180 * 3 / 2..390 * 3 / 2).flat_map(|x| (12 * 3 / 2..44 * 3 / 2).map(move |y| (x, y))).filter(|&(x, y)| pic.at(x, y) >> 16 & 0xff > 180).count();
+        assert!(lit > 100, "the heading drawn: {lit} light pixels");
+    }
+}

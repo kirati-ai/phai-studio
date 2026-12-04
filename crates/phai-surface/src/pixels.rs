@@ -1,0 +1,186 @@
+//! Pixels: a software canvas for a program with no canvas of its own (Phai Studio's designer on
+//! Windows draws a Phai form into one, then shows it). Pixels are `0xAARRGGBB` with alpha
+//! premultiplied - in memory B, G, R, A, as a 32-bit Windows DIB keeps them.
+//!
+//! It draws in design pixels and holds device pixels: `scale` is the screen's (1.5 at 144 dpi), so
+//! a form looks sharp at any size. Words and icons come from the program (a mask of coverage).
+
+use crate::Rect;
+
+/// The signed distance from (px, py) to a rounded rectangle's edge: negative inside.
+pub fn round_distance(x: f32, y: f32, w: f32, h: f32, radius: f32, px: f32, py: f32) -> f32 {
+    let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let qx = (px - cx).abs() - (w / 2.0 - r);
+    let qy = (py - cy).abs() - (h / 2.0 - r);
+    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    outside + qx.max(qy).min(0.0) - r
+}
+
+/// A software canvas (see the module).
+#[derive(Debug, Clone)]
+pub struct Pixels {
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<u32>,
+    pub scale: f32,
+}
+
+/// `c` over `under`, both premultiplied.
+fn over(under: u32, c: u32) -> u32 {
+    let a = c >> 24;
+    if a == 255 {
+        return c;
+    }
+    if a == 0 {
+        return under;
+    }
+    let k = 255 - a;
+    let ch = |s: u32| {
+        let d = (under >> s) & 0xff;
+        let v = (c >> s) & 0xff;
+        (v + (d * k + 127) / 255).min(255) << s
+    };
+    ch(24) | ch(16) | ch(8) | ch(0)
+}
+
+/// A premultiplied colour with its alpha times `k` (0 to 1).
+fn times(c: u32, k: f32) -> u32 {
+    if k >= 1.0 {
+        return c;
+    }
+    let m = |s: u32| ((((c >> s) & 0xff) as f32 * k).round() as u32) << s;
+    m(24) | m(16) | m(8) | m(0)
+}
+
+impl Pixels {
+    /// A canvas of `w` by `h` device pixels, all clear.
+    pub fn new(w: i32, h: i32, scale: f32) -> Pixels {
+        Pixels { w: w.max(0), h: h.max(0), px: vec![0; (w.max(0) * h.max(0)) as usize], scale: if scale > 0.0 { scale } else { 1.0 } }
+    }
+
+    /// The device pixel at (x, y).
+    pub fn at(&self, x: i32, y: i32) -> u32 {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return 0;
+        }
+        self.px[(y * self.w + x) as usize]
+    }
+
+    fn put(&mut self, x: i32, y: i32, c: u32) {
+        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+            let i = (y * self.w + x) as usize;
+            self.px[i] = over(self.px[i], c);
+        }
+    }
+
+    /// The device pixels a design rectangle covers, clipped to the canvas.
+    fn span(&self, r: Rect) -> (i32, i32, i32, i32) {
+        let s = self.scale;
+        let x0 = ((r.x as f32 * s).floor() as i32).max(0);
+        let y0 = ((r.y as f32 * s).floor() as i32).max(0);
+        let x1 = ((r.right() as f32 * s).ceil() as i32).min(self.w);
+        let y1 = ((r.bottom() as f32 * s).ceil() as i32).min(self.h);
+        (x0, y0, x1, y1)
+    }
+
+    /// A design rectangle of one colour, over what is there.
+    pub fn fill(&mut self, r: Rect, color: u32) {
+        let s = self.scale;
+        let (x0, y0, x1, y1) = (((r.x as f32 * s).round() as i32).max(0), ((r.y as f32 * s).round() as i32).max(0), ((r.right() as f32 * s).round() as i32).min(self.w), ((r.bottom() as f32 * s).round() as i32).min(self.h));
+        // a line of one design pixel stays at least one device pixel
+        let (x1, y1) = (x1.max((x0 + 1).min(self.w)), y1.max((y0 + 1).min(self.h)));
+        for y in y0..y1 {
+            for x in x0..x1 {
+                self.put(x, y, color);
+            }
+        }
+    }
+
+    /// A rounded design rectangle, smooth at its edge; `paint` gives each pixel's colour from its
+    /// place and distance to the edge, in design pixels, as phai-display's canvas does.
+    pub fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+        let s = self.scale;
+        let (x0, y0, x1, y1) = self.span(r);
+        let (fx, fy, fw, fh) = (r.x as f32 * s, r.y as f32 * s, r.w as f32 * s, r.h as f32 * s);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let d = round_distance(fx, fy, fw, fh, radius * s, x as f32 + 0.5, y as f32 + 0.5);
+                let cover = (0.5 - d).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let c = paint((x as f32 / s) as i32, (y as f32 / s) as i32, d / s);
+                if c != 0 {
+                    self.put(x, y, times(c, cover));
+                }
+            }
+        }
+    }
+
+    /// Glass over what is behind: darker, a little light at the top, a rim lit emerald by `glow`.
+    /// (phai-display frosts what is behind; here it is shaded, close enough to design by.)
+    pub fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
+        let top = r.y as f32;
+        let h = r.h.max(1) as f32;
+        self.round(r, radius, &mut |_, y, d| {
+            if d > -1.2 {
+                crate::rgba(150, 255, 200, (50.0 + 90.0 * glow.min(1.5)) as u8)
+            } else {
+                let v = ((y as f32 - top) / h).clamp(0.0, 1.0);
+                let light = (1.0 - v / 0.5).max(0.0) * 0.08;
+                let base = crate::rgba(8, 26, 18, (dark.clamp(0.0, 1.0) * 255.0) as u8);
+                over(base, crate::rgba(200, 255, 225, (light * 255.0) as u8))
+            }
+        });
+    }
+
+    /// Coverage `cov` (`mw` by `mh`, 0 to 255) at device (x, y), in `color`: words, icons.
+    pub fn mask(&mut self, cov: &[u8], mw: i32, mh: i32, x: i32, y: i32, color: (u8, u8, u8)) {
+        for j in 0..mh {
+            for i in 0..mw {
+                let a = cov[(j * mw + i) as usize];
+                if a > 0 {
+                    self.put(x + i, y + j, crate::rgba(color.0, color.1, color.2, a));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rgba;
+
+    /// The distance is negative inside, zero on the edge, and rounds the corners.
+    #[test]
+    fn a_rounded_rectangle_s_distance() {
+        assert_eq!(round_distance(0.0, 0.0, 100.0, 40.0, 10.0, 50.0, 20.0), -20.0, "the middle: half the height in");
+        assert_eq!(round_distance(0.0, 0.0, 100.0, 40.0, 10.0, 50.0, 0.0), 0.0, "on the top edge");
+        assert!(round_distance(0.0, 0.0, 100.0, 40.0, 10.0, 0.5, 0.5) > 0.0, "a corner pixel is outside");
+    }
+
+    /// At a scale of 2 a design pixel is four device pixels; edges are smooth, colours blend.
+    #[test]
+    fn it_draws_at_the_screen_s_scale() {
+        let mut p = Pixels::new(40, 40, 2.0);
+        p.fill(Rect::new(0, 0, 10, 10), rgba(255, 0, 0, 255));
+        assert_eq!(p.at(19, 19), rgba(255, 0, 0, 255));
+        assert_eq!(p.at(20, 20), 0);
+        p.fill(Rect::new(0, 0, 10, 10), rgba(0, 0, 255, 128));
+        let c = p.at(5, 5);
+        assert!((c >> 16 & 0xff) > 100 && (c & 0xff) > 100 && c >> 24 == 255, "half blue over red: {c:08x}");
+        let mut p = Pixels::new(40, 40, 2.0);
+        let mut seen = Vec::new();
+        p.round(Rect::new(0, 0, 20, 20), 10.0, &mut |x, y, d| {
+            seen.push((x, y, d));
+            rgba(0, 255, 0, 255)
+        });
+        assert_eq!(p.at(20, 20) >> 24, 255, "the middle");
+        assert_eq!(p.at(0, 0), 0, "the corner, outside the circle");
+        let edge = p.at(20, 0) >> 24;
+        assert!(edge > 0 && edge < 255, "smooth at the edge: {edge}");
+        assert!(seen.iter().any(|&(x, y, d)| (x, y) == (10, 10) && d < -9.0), "paint is asked in design pixels");
+    }
+}

@@ -350,6 +350,16 @@ impl Canvas {
         for h in built.controls.iter().copied().chain(built.toolbar) {
             ghost(h);
         }
+        // A form for Phai OS: its controls' windows stay, to be chosen and moved, but show nothing;
+        // the surface draws the form as Phai OS will (phaiview.rs).
+        if phai_form::surface::is_phai(f) {
+            for h in &built.controls {
+                crate::phaiview::hide_drawing(*h);
+            }
+            unsafe {
+                let _ = Gdi::InvalidateRect(Some(self.surface), None, false);
+            }
+        }
         self.live = built.controls;
         self.toolbar = built.toolbar;
         let (_, _, handle_class) = register_classes();
@@ -1768,9 +1778,28 @@ extern "system" fn surface_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
         wm::WM_MOUSEMOVE => {
             if let Some(c) = canvas_of(h) {
                 c.moved(l);
+                // a Phai form is drawn from where its windows are: a drag shows as it goes
+                if !matches!(c.drag, Drag::None) && studio().is_some_and(|s| phai_form::surface::is_phai(&s.doc.form)) {
+                    unsafe {
+                        let _ = Gdi::InvalidateRect(Some(h), None, false);
+                    }
+                }
             }
             LRESULT(0)
         }
+        wm::WM_ERASEBKGND if studio().is_some_and(|s| phai_form::surface::is_phai(&s.doc.form)) => LRESULT(1),
+        wm::WM_PAINT if studio().is_some_and(|s| phai_form::surface::is_phai(&s.doc.form)) => unsafe {
+            let mut ps = Gdi::PAINTSTRUCT::default();
+            let dc = Gdi::BeginPaint(h, &mut ps);
+            if let (Some(c), Some(s)) = (canvas_of(h), studio()) {
+                let f = &s.doc.form;
+                let rects: Vec<[i32; 4]> = (0..f.control.len()).map(|i| c.rect_of(i)).collect();
+                let pic = crate::phaiview::picture(f, &rects, win::dpi(h) as f32 / 96.0);
+                crate::phaiview::show(dc, &pic);
+            }
+            let _ = Gdi::EndPaint(h, &ps);
+            LRESULT(0)
+        },
         wm::WM_LBUTTONUP => {
             if let Some(c) = canvas_of(h) {
                 c.up();

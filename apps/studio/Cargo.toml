@@ -19,6 +19,8 @@ serde_json = "1"
 sha2 = "0.10"
 phai-ui = { path = "../../crates/phai-ui" }
 phai-form = { path = "../../crates/phai-form" }
+# Forms for Phai OS (platform = "phai") drawn on the canvas as Phai OS draws them.
+phai-surface = { path = "../../crates/phai-surface" }
 phai-design = { path = "../../crates/phai-design" }
 phai-editor = { path = "../../crates/phai-editor" }
 phai-debug = { path = "../../crates/phai-debug" }

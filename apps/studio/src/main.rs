@@ -31,6 +31,7 @@ mod designer;
 mod gitpane;
 mod startwin;
 mod outline;
+mod phaiview;
 mod gotoall;
 mod crates;
 mod diag;
