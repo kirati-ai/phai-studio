@@ -109,10 +109,13 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     let _ = writeln!(w, "}};");
     let _ = writeln!(w);
     let clicks = clicks(f);
-    let _ = writeln!(w, "/// What its controls do: the method each click calls. Each does nothing until the program says.");
+    let _ = writeln!(w, "/// What its controls do: the method each click calls, given the control clicked (as WinForms'");
+    let _ = writeln!(w, "/// sender: buttons may share a method). Each does nothing until the program says.");
     let _ = writeln!(w, "pub trait {events} {{");
     for m in &clicks {
-        let _ = writeln!(w, "    fn {m}(&mut self) {{}}");
+        let _ = writeln!(w, "    fn {m}(&mut self, sender: &Control) {{");
+        let _ = writeln!(w, "        let _ = sender;");
+        let _ = writeln!(w, "    }}");
     }
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
@@ -123,7 +126,7 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     } else {
         let _ = writeln!(w, "    match c.on_click {{");
         for m in &clicks {
-            let _ = writeln!(w, "        {} => events.{m}(),", lit(m));
+            let _ = writeln!(w, "        {} => events.{m}(c),", lit(m));
         }
         let _ = writeln!(w, "        _ => {{}}");
         let _ = writeln!(w, "    }}");
@@ -155,6 +158,7 @@ pub fn user_stub(f: &FormFile) -> String {
     let _ = writeln!(w, "//! The form itself is in {file}_ui.rs, which Phai Studio writes from {file}.phf.");
     let _ = writeln!(w);
     let _ = writeln!(w, "use crate::{file}_ui::{name}Events;");
+    let _ = writeln!(w, "use phai_surface::Control;");
     let _ = writeln!(w);
     let _ = writeln!(w, "#[derive(Default)]");
     let _ = writeln!(w, "pub struct {name} {{}}");
@@ -164,7 +168,7 @@ pub fn user_stub(f: &FormFile) -> String {
         if i > 0 {
             let _ = writeln!(w);
         }
-        let _ = writeln!(w, "    fn {m}(&mut self) {{}}");
+        let _ = writeln!(w, "    fn {m}(&mut self, _sender: &Control) {{}}");
     }
     let _ = writeln!(w, "}}");
     o
@@ -228,13 +232,13 @@ on_click = "restart"
         assert!(code.contains("anchor: 7, class: \"heading\""), "left top right is 1 + 2 + 4");
         assert!(code.contains("kind: Kind::Panel, id: \"page\", text: \"\", bounds: [236, 70, 540, 430], anchor: 15,"));
         assert!(code.contains("anchor: 16,"), "none: centred");
-        assert!(code.contains("pub trait ServerManagerEvents {\n    fn page_overview(&mut self) {}\n    fn restart(&mut self) {}\n}"), "{code}");
-        assert!(code.contains("        \"restart\" => events.restart(),"));
+        assert!(code.contains("pub trait ServerManagerEvents {\n    fn page_overview(&mut self, sender: &Control) {\n        let _ = sender;\n    }\n"), "{code}");
+        assert!(code.contains("        \"restart\" => events.restart(c),"));
         assert_eq!(lit("ก\"\\ข\n"), "\"ก\\\"\\\\ข\\n\"", "quotes, backslashes and new lines escaped");
         // the program's own file, once
         let stub = user_stub(&f);
         assert!(stub.contains("use crate::server_manager_ui::ServerManagerEvents;"));
-        assert!(stub.contains("impl ServerManagerEvents for ServerManager {\n    fn page_overview(&mut self) {}\n\n    fn restart(&mut self) {}\n}"), "{stub}");
+        assert!(stub.contains("impl ServerManagerEvents for ServerManager {\n    fn page_overview(&mut self, _sender: &Control) {}\n\n    fn restart(&mut self, _sender: &Control) {}\n}"), "{stub}");
         // a Windows form is not one (and a Windows button has no icon of its own: the check says so)
         let win = SRC.replace("platform = \"phai\"\n", "");
         assert!(FormFile::parse(&win).is_err_and(|e| e.message == "image does not belong on a button"));

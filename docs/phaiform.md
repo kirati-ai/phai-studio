@@ -571,14 +571,15 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
 - **control ที่ใช้ได้ (รุ่นแรก)**: `label`, `button`, `panel`, `group`, `picture`, `progress` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **หน้าตาเลือกด้วย `class`**:
-  - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`
+  - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`, `right` / `center` (ชิดขวา / กลาง)
   - `button`: แคปซูลแก้ว ชี้แล้วพองเด้งแบบหยดน้ำ; `primary` มีแสงมรกต; มี `image` = ไอคอนหน้าคำ;
     `nav` = แถวของรายการหน้า (ไอคอน `image`) มีแถบเลือก (pill) ไหลเด้งไปหาแถวที่เลือก
   - `panel`: `card` (การ์ดแก้ว), `line` (เส้นแบ่ง), ไม่มี class = พื้นที่ที่โปรแกรมวาดเอง (`FORM.rect(area, id)`)
   - `picture`: ไอคอนของไผ่ชื่อ `image`; `progress`: หลอดแก้วน้ำมรกต ค่าจาก `Live::value`
 - **ข้อความเป็นภาษาไทยตรงๆ** (ไม่ผ่าน `t()` และไม่ลงตารางคำแปล) และ `anchor` ใช้ได้เหมือนฟอร์ม Windows
 - **โค้ดที่สร้าง** `<name>_ui.rs`: `pub static FORM: phai_surface::Form` (control ทุกตัวเป็นค่าคงที่),
-  trait `<Name>Events` มีเมธอดตาม `on_click` และ `clicked(events, control)` เรียกเมธอดของปุ่มที่ถูกคลิก
+  trait `<Name>Events` มีเมธอดตาม `on_click` แต่ละเมธอดได้ control ที่ถูกคลิก (`sender` แบบ WinForms ปุ่มหลายปุ่มใช้
+  เมธอดเดียวกันได้ เช่นปุ่มตัวเลขของเครื่องคิดเลข) และ `clicked(events, control)` เรียกเมธอดของปุ่มที่ถูกคลิก
   `<name>.rs` สร้างครั้งเดียว เป็นของโปรแกรม; `--gen` ไม่เพิ่มบรรทัด `mod` ใน main.rs ให้ (โปรแกรมประกาศเอง)
 - **โปรแกรมใช้อย่างไร**: ให้ `Painter` (ผ้าใบ ตัวอักษรไทย ไอคอนของโปรแกรม) แล้ว `phai_surface::draw(painter,
   &FORM, area, &live, springs)`; คลิก: `FORM.hit(area, &live, x, y)` แล้ว `clicked(...)`; ชี้: `FORM.hover_keys`

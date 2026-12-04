@@ -90,10 +90,10 @@ pub trait Painter {
 /// What a control is. The `.phf` kinds a Phai form may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// Words. Class `heading`: large and bold; `dim`: quieter.
+    /// Words. Class `heading`: large and bold; `dim`: quieter; `right`, `center`: where they sit.
     Label,
     /// A capsule of glass (class `primary`: lit emerald), its icon `image` before its words when
-    /// it has one; class `nav`: a row of a page list, its icon `image`, with a pill sliding to the
+    /// it has one (in the middle when it has no words); class `nav`: a row of a page list, its icon `image`, with a pill sliding to the
     /// one checked.
     Button,
     /// An area. Class `card`: a glass card; `line`: a thin divider; anything else is left to the
@@ -276,8 +276,20 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             Kind::Label => {
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if c.is("heading") { 22.0 } else { 14.0 };
                 let color = if c.is("dim") { DIM } else if c.is("emerald") { EMERALD } else { TEXT };
-                let t = fit(p, words, size, c.bold || c.is("heading"), r.w as f32);
-                p.text(&t, size, r.x, baseline(r, size), color, c.bold || c.is("heading"));
+                let bold = c.bold || c.is("heading");
+                let t = fit(p, words, size, bold, r.w as f32);
+                // class `right` or `center`: where the words sit in the label
+                let x = if c.is("right") || c.is("center") {
+                    let tw = p.width(&t, size, bold) as i32;
+                    if c.is("right") {
+                        r.right() - tw
+                    } else {
+                        r.x + (r.w - tw) / 2
+                    }
+                } else {
+                    r.x
+                };
+                p.text(&t, size, x, baseline(r, size), color, bold);
             }
             Kind::Button if c.is("nav") => {
                 let on = live.checked.contains(c.id);
@@ -295,7 +307,10 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
                 let k = swell(c);
                 capsule(p, r, if c.is("primary") { 1.0 } else { 0.0 }, k);
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 15.0 };
-                if c.image.is_empty() {
+                if !c.image.is_empty() && words.is_empty() {
+                    // an icon alone, in the middle
+                    p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, TEXT);
+                } else if c.image.is_empty() {
                     let w = p.width(words, size, true) as i32;
                     p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), TEXT, true);
                 } else {
