@@ -144,7 +144,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dyn F
         }
     }
     let k = swell(TabHit::New);
-    p.round(plus, 14.0, &mut |_, _, _| rgba(150, 255, 200, (14.0 + 30.0 * k.min(1.2)) as u8));
+    // the + bare until the pointer is on it, as the toolbar's flat buttons
+    if k > 0.01 {
+        p.round(plus, 14.0, &mut |_, _, _| rgba(150, 255, 200, (34.0 * k.min(1.2)) as u8));
+    }
     p.icon("add-16", plus.x + 6, plus.y + 6, TEXT);
 }
 

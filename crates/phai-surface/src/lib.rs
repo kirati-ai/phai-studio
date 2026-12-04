@@ -109,7 +109,8 @@ pub trait Painter {
 pub enum Kind {
     /// Words. Class `heading`: large and bold; `dim`: quieter; `right`, `center`: where they sit.
     Label,
-    /// A capsule of glass (class `primary`: lit emerald), its icon `image` before its words when
+    /// A capsule of glass (class `primary`: lit emerald; `flat`: no capsule until the pointer is on
+    /// it, then a soft light and rim), its icon `image` before its words when
     /// it has one (in the middle when it has no words); class `nav`: a row of a page list, its icon `image`, with a pill sliding to the
     /// one checked.
     Button,
@@ -147,7 +148,7 @@ pub struct Control<'a> {
     /// x, y, width, height in the form as designed.
     pub bounds: [i32; 4],
     pub anchor: u8,
-    /// Classes, space-separated: `nav`, `primary`, `heading`, `dim`, `card`, `line`.
+    /// Classes, space-separated: `nav`, `primary`, `flat`, `heading`, `dim`, `card`, `line`, `bar`.
     pub class: &'a str,
     /// An icon's name (a nav row's, a picture's).
     pub image: &'a str,
@@ -394,7 +395,11 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             }
             Kind::Button => {
                 let k = swell(c);
-                capsule(p, r, if c.is("primary") { 1.0 } else { 0.0 }, k);
+                if c.is("flat") {
+                    flat_edge(p, r, k);
+                } else {
+                    capsule(p, r, if c.is("primary") { 1.0 } else { 0.0 }, k);
+                }
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 15.0 };
                 if !c.image.is_empty() && words.is_empty() {
                     // an icon alone, in the middle
@@ -468,6 +473,16 @@ fn is_thai_mark(c: char) -> bool {
 
 /// A capsule button: water-drop glass with emerald light inside; `swell` (its spring) swells it,
 /// springing, and its light grows.
+/// A button of class `flat`: nothing at rest, only its icon and words; under the pointer a soft
+/// light and a thin rim come up round it (`swell`, 0 at rest), as a browser's toolbar buttons do.
+pub fn flat_edge(p: &mut dyn Painter, r: Rect, swell: f32) {
+    let a = swell.clamp(0.0, 1.0);
+    if a < 0.01 {
+        return;
+    }
+    p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -1.3 { rgba(150, 255, 200, (95.0 * a) as u8) } else { rgba(150, 255, 200, (24.0 * a) as u8) });
+}
+
 pub fn capsule(p: &mut dyn Painter, r: Rect, lit: f32, swell: f32) {
     let g = (swell * 4.0).round() as i32;
     let r = Rect::new(r.x - g, r.y - g / 2, r.w + 2 * g, r.h + g);
@@ -678,5 +693,22 @@ mod tests {
         // five letters, 5 px each in this paper: 15 px holds two and the ellipsis
         let t = fit(&mut p, "ที่นี่ที่นั่น", 10.0, false, 15.0);
         assert_eq!(t, "ที่นี่…", "each letter with both its marks");
+    }
+
+    /// A flat button shows no edge at rest; under the pointer its rim comes up.
+    #[test]
+    fn a_flat_button_shows_its_edge_only_under_the_pointer() {
+        static FLAT: Form = Form { name: "Bar", title: "", size: [200, 60], controls: &[Control { kind: Kind::Button, id: "back", text: "", bounds: [10, 10, 40, 40], anchor: LEFT | TOP, class: "flat", image: "", font_size: 0, bold: false, on_click: "back" }] };
+        let area = Rect::new(0, 0, 200, 60);
+        let live = Live::default();
+        let mut p = Paper::new(200, 60);
+        draw(&mut p, &FLAT, area, &live, None);
+        assert_eq!(p.at(30, 10), 0, "at rest: no rim");
+        let mut s = Springs::default();
+        s.set("Bar.back", 1.0);
+        let mut p = Paper::new(200, 60);
+        draw(&mut p, &FLAT, area, &live, Some(&s));
+        assert!(p.at(30, 10) >> 24 > 60, "under the pointer: the rim, {:08x}", p.at(30, 10));
+        assert!(p.at(30, 30) >> 24 > 10, "and a soft light inside");
     }
 }
