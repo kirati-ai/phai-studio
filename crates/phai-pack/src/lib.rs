@@ -29,6 +29,20 @@ pub struct Manifest {
     /// A web browser: registered with Windows as one (http, https, .htm, .html), so it is offered
     /// in Settings > Default apps, as Windows' own browsers are.
     pub browser: bool,
+    /// Kinds of file the program can open besides (a browser: `.md`, `.svg`...): the setup asks
+    /// for each whether to (a box ticked or not), as it is the person's choice, not the program's.
+    pub opens: Vec<Opens>,
+}
+
+/// A kind of file a program can open, offered in the setup.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Opens {
+    /// Without its dot: `md`.
+    pub ext: String,
+    /// What it is, for people: `เอกสาร Markdown`.
+    pub description: String,
+    /// Ticked as the setup opens (and, in the uninstaller's copy, whether it was chosen).
+    pub on: bool,
 }
 
 /// A kind of file a program opens - `.phf`, Phai Studio's forms.
@@ -56,6 +70,9 @@ impl Manifest {
         if self.browser {
             s.push_str("browser=1\n");
         }
+        for o in &self.opens {
+            s.push_str(&format!("opens={}|{}|{}\n", o.ext, o.description, o.on as u8));
+        }
         s
     }
 
@@ -72,6 +89,12 @@ impl Manifest {
                 "all_users" => m.all_users = v == "1",
                 "browser" => m.browser = v == "1",
                 "file" => m.files.push(v.into()),
+                "opens" => {
+                    let mut p = v.splitn(3, '|');
+                    let mut next = || p.next().unwrap_or("").to_string();
+                    let (ext, description, on) = (next(), next(), next());
+                    m.opens.push(Opens { ext, description, on: on == "1" });
+                }
                 "file_type" => {
                     let mut p = v.splitn(4, '|');
                     let mut next = || p.next().unwrap_or("").to_string();
@@ -224,13 +247,14 @@ mod tests {
     fn packed_files_come_back_whole() {
         let stub = b"MZ pretend setup program".to_vec();
         let order = FileType { ext: "shop".into(), prog_id: "Shop.Order".into(), description: "ใบสั่งซื้อ Shop order".into(), icon: "order.ico".into() };
-        let m = Manifest { name: "ร้านค้า Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true };
+        let m = Manifest { name: "ร้านค้า Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true, opens: vec![Opens { ext: "md".into(), description: "เอกสาร Markdown".into(), on: true }, Opens { ext: "svg".into(), description: "SVG".into(), on: false }] };
         let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let files = vec![("shop.exe".to_string(), big.clone()), ("data/readme.txt".to_string(), "ไผ่".as_bytes().to_vec())];
         let setup = pack(&stub, &m, &files);
         assert!(setup.len() < stub.len() + big.len(), "compressed");
         let (back, got) = unpack(&setup, true).unwrap();
         assert_eq!(back.name, "ร้านค้า Shop");
+        assert_eq!(back.opens, m.opens, "the kinds it can open, ticked or not");
         assert!(back.all_users);
         assert_eq!(back.files, ["shop.exe", "data/readme.txt"]);
         assert_eq!(back.file_types, vec![order]);

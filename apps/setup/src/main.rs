@@ -45,6 +45,7 @@ fn tr(en: &'static str) -> &'static str {
         "Remove {0} from this computer?" => "ถอนการติดตั้ง {0} ออกจากเครื่องนี้?",
         "{0} has been removed." => "ถอนการติดตั้ง {0} แล้ว",
         "Could not install: {0}" => "ติดตั้งไม่สำเร็จ: {0}",
+        "Open .{0} files ({1}) with {2}" => "เปิดไฟล์ .{0} ({1}) ด้วย {2}",
         _ => en,
     }
 }
@@ -266,7 +267,7 @@ fn browser_names(m: &Manifest) -> (String, String) {
 /// command, its Capabilities: http, https, .htm, .html), `software`\RegisteredApplications, and
 /// the ProgID for pages and addresses in `classes`. Settings > Default apps then offers it; it
 /// takes nothing away from the browser the person has chosen.
-fn register_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest, dir: &Path) {
+fn register_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest, dir: &Path, chosen: &[String]) {
     let (name, prog_id) = browser_names(m);
     let exe = dir.join(&m.exe);
     let icon = format!("{},0", exe.display());
@@ -286,6 +287,11 @@ fn register_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest
     put(&caps, &[("ApplicationName", &m.name), ("ApplicationDescription", &m.name), ("ApplicationIcon", &icon)]);
     put(&format!("{caps}\\URLAssociations"), &[("http", &prog_id), ("https", &prog_id)]);
     put(&format!("{caps}\\FileAssociations"), &[(".htm", &prog_id), (".html", &prog_id)]);
+    // the kinds the person chose in the setup: offered in Default apps and in "Open with"
+    for ext in chosen {
+        put(&format!("{caps}\\FileAssociations"), &[(&format!(".{ext}"), &prog_id)]);
+        put(&format!("{classes}\\.{ext}\\OpenWithProgids"), &[(&prog_id, "")]);
+    }
     put(&format!("{caps}\\StartMenu"), &[("StartMenuInternet", &name)]);
     put(&format!("{software}\\RegisteredApplications"), &[(&name, &caps)]);
     let kind = format!("{classes}\\{prog_id}");
@@ -299,6 +305,9 @@ fn register_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest
 fn unregister_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest) {
     let (name, prog_id) = browser_names(m);
     unsafe {
+        for o in &m.opens {
+            let _ = reg::RegDeleteKeyValueW(root, &HSTRING::from(format!("{classes}\\.{}\\OpenWithProgids", o.ext)), &HSTRING::from(prog_id.as_str()));
+        }
         let _ = reg::RegDeleteTreeW(root, &HSTRING::from(format!("{software}\\Clients\\StartMenuInternet\\{name}")));
         let _ = reg::RegDeleteKeyW(root, &HSTRING::from(format!("{software}\\Clients\\StartMenuInternet\\{name}")));
         let _ = reg::RegDeleteKeyValueW(root, &HSTRING::from(format!("{software}\\RegisteredApplications")), &HSTRING::from(name.as_str()));
@@ -325,6 +334,8 @@ struct Options {
     start_menu: bool,
     desktop: bool,
     registry: bool,
+    /// The kinds of file (`m.opens`) the person chose to open with the program.
+    opens: Vec<String>,
 }
 
 /// Everything installed: files, the uninstaller, shortcuts, the entry in the list of apps.
@@ -342,6 +353,9 @@ fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) ->
     // The uninstaller: this program again, with only the list of what to take away.
     let mut listed = m.clone();
     listed.files = files.iter().map(|(p, _)| p.clone()).collect();
+    for x in &mut listed.opens {
+        x.on = o.opens.contains(&x.ext);
+    }
     let uninstaller = phai_pack::pack(phai_pack::strip(me), &listed, &[]);
     std::fs::write(o.dir.join("uninstall.exe"), &uninstaller).map_err(|e| e.to_string())?;
     let exe = o.dir.join(&m.exe);
@@ -360,7 +374,7 @@ fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) ->
         register(m, &o.dir, size + uninstaller.len() as u64)?;
         register_file_types(root(m), CLASSES, m, &o.dir);
         if m.browser {
-            register_browser(root(m), "Software", CLASSES, m, &o.dir);
+            register_browser(root(m), "Software", CLASSES, m, &o.dir, &o.opens);
         }
     }
     Ok(())
@@ -424,6 +438,8 @@ struct Wizard {
     start: HWND,
     desk: HWND,
     run: HWND,
+    /// A box for each kind of file the program can open (`m.opens`).
+    opens: Vec<HWND>,
     ok: HWND,
     cancel: HWND,
     installed: bool,
@@ -455,6 +471,9 @@ fn layout(h: HWND) {
     win::move_to(s.start, x, y + px(66), w, row);
     win::move_to(s.desk, x, y + px(94), w, row);
     win::move_to(s.run, x, y + px(66), w, row);
+    for (i, b) in s.opens.iter().enumerate() {
+        win::move_to(*b, x, y + px(128) + px(26) * i as i32, w, row);
+    }
     let (bw, bh) = (px(90), px(28));
     win::move_to(s.cancel, r.right - m - bw, r.bottom - m - bh, bw, bh);
     win::move_to(s.ok, r.right - m - bw * 2 - px(8), r.bottom - m - bh, bw, bh);
@@ -490,15 +509,23 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     s.done = true;
                 }
                 ID_OK => {
-                    let o = Options { dir: PathBuf::from(win::text_of(s.dir).trim()), start_menu: win::is_checked(s.start), desktop: win::is_checked(s.desk), registry: true };
+                    let opens = s.m.opens.iter().zip(&s.opens).filter(|(_, b)| win::is_checked(**b)).map(|(o, _)| o.ext.clone()).collect();
+                    let o = Options { dir: PathBuf::from(win::text_of(s.dir).trim()), start_menu: win::is_checked(s.start), desktop: win::is_checked(s.desk), registry: true, opens };
+                    let chose_any = !o.opens.is_empty();
                     win::set_text(s.title, tr("Installing..."));
                     win::enable(s.ok, false);
                     match install(&s.me, &s.m, &s.files, &o) {
                         Ok(()) => {
                             s.installed = true;
                             win::set_text(s.title, &fill(tr("{0} is installed."), &[&s.m.name]));
-                            for c in [s.label, s.dir, s.start, s.desk, s.cancel] {
+                            for c in [s.label, s.dir, s.start, s.desk, s.cancel].into_iter().chain(s.opens.iter().copied()) {
                                 win::show(c, false);
+                            }
+                            // kinds of file chosen: Windows' own page to confirm them (a program may
+                            // not make itself the default; the person does, there)
+                            if chose_any && s.m.browser {
+                                let (name, _) = browser_names(&s.m);
+                                let _ = std::process::Command::new("explorer.exe").arg(format!("ms-settings:defaultapps?registeredAppUser={}", name.replace(' ', "%20"))).spawn();
                             }
                             win::show(s.run, true);
                             win::set_text(s.ok, tr("Finish"));
@@ -540,10 +567,13 @@ fn wizard(me: Vec<u8>, m: Manifest, files: Vec<(String, Vec<u8>)>, dir: PathBuf)
         let desk = win::checkbox(h, tr("A shortcut on the desktop"), ID_DESK, font, m.desktop);
         let run = win::checkbox(h, &fill(tr("Start {0} now"), &[&m.name]), ID_RUN, font, true);
         win::show(run, false);
+        // each kind of file the program can open: the person ticks those to open with it
+        let opens: Vec<HWND> = m.opens.iter().enumerate().map(|(i, o)| win::checkbox(h, &fill(tr("Open .{0} files ({1}) with {2}"), &[&o.ext, &o.description, &m.name]), 100 + i as i32, font, o.on)).collect();
+        let extra = 26 * opens.len() as i32 + if opens.is_empty() { 0 } else { 8 };
         let ok = win::button(h, tr("Install"), ID_OK, font, true);
         let cancel = win::button(h, tr("Cancel"), ID_CANCEL, font, false);
-        win::set_state(h, Box::new(Wizard { me, m, files, title, from, label, dir: dir_box, start, desk, run, ok, cancel, installed: false, done: false, icon: phai_ui::icon::app_icon(win::px(h, ICON)) }));
-        let mut r = windows::Win32::Foundation::RECT { left: 0, top: 0, right: win::px(h, 584), bottom: win::px(h, 300) };
+        win::set_state(h, Box::new(Wizard { me, m, files, title, from, label, dir: dir_box, start, desk, run, opens, ok, cancel, installed: false, done: false, icon: phai_ui::icon::app_icon(win::px(h, ICON)) }));
+        let mut r = windows::Win32::Foundation::RECT { left: 0, top: 0, right: win::px(h, 584), bottom: win::px(h, 300 + extra) };
         let _ = wm::AdjustWindowRect(&mut r, wm::WS_OVERLAPPED | wm::WS_CAPTION | wm::WS_SYSMENU, false);
         let (w, hh) = (r.right - r.left, r.bottom - r.top);
         let (sw, sh) = (wm::GetSystemMetrics(wm::SM_CXSCREEN), wm::GetSystemMetrics(wm::SM_CYSCREEN));
@@ -629,7 +659,8 @@ fn main() {
     };
     let dir = args.iter().find_map(|a| a.strip_prefix("/D=")).map(PathBuf::from).unwrap_or(default_dir);
     if quiet {
-        let o = Options { dir, start_menu: !flag("/NOSHORTCUTS"), desktop: m.desktop && !flag("/NOSHORTCUTS"), registry: !flag("/NOREG") };
+        let opens = m.opens.iter().filter(|o| o.on).map(|o| o.ext.clone()).collect();
+        let o = Options { dir, start_menu: !flag("/NOSHORTCUTS"), desktop: m.desktop && !flag("/NOSHORTCUTS"), registry: !flag("/NOREG"), opens };
         if let Err(e) = install(&me, &m, &files, &o) {
             eprintln!("{e}");
             std::process::exit(1);
@@ -650,16 +681,22 @@ mod tests {
         let base = format!("Software\\PhaiSetupBrowserTest-{}", std::process::id());
         let (software, classes) = (format!("{base}\\Software"), format!("{base}\\Classes"));
         let root = reg::HKEY_CURRENT_USER;
-        let m = Manifest { name: "Phai Browser".into(), exe: "phai-browser.exe".into(), browser: true, ..Default::default() };
+        let opens = vec![phai_pack::Opens { ext: "md".into(), description: "Markdown".into(), on: true }, phai_pack::Opens { ext: "svg".into(), description: "SVG".into(), on: false }];
+        let m = Manifest { name: "Phai Browser".into(), exe: "phai-browser.exe".into(), browser: true, opens, ..Default::default() };
         let dir = Path::new("C:\\Programs\\Phai Browser");
-        register_browser(root, &software, &classes, &m, dir);
+        // the person chose .md only
+        register_browser(root, &software, &classes, &m, dir, &["md".to_string()]);
         let client = format!("{software}\\Clients\\StartMenuInternet\\Phai Browser");
         assert_eq!(get_str(root, &format!("{client}\\Capabilities\\URLAssociations"), "https").as_deref(), Some("PhaiBrowserHTML"));
         assert_eq!(get_str(root, &format!("{client}\\Capabilities\\FileAssociations"), ".html").as_deref(), Some("PhaiBrowserHTML"));
         assert_eq!(get_str(root, &format!("{software}\\RegisteredApplications"), "Phai Browser").as_deref(), Some(format!("{client}\\Capabilities").as_str()));
         assert_eq!(get_str(root, &format!("{classes}\\PhaiBrowserHTML\\shell\\open\\command"), "").as_deref(), Some("\"C:\\Programs\\Phai Browser\\phai-browser.exe\" \"%1\""));
         assert_eq!(get_str(root, &format!("{classes}\\PhaiBrowserHTML"), "URL Protocol").as_deref(), Some(""));
+        assert_eq!(get_str(root, &format!("{client}\\Capabilities\\FileAssociations"), ".md").as_deref(), Some("PhaiBrowserHTML"), "the kind chosen");
+        assert_eq!(get_str(root, &format!("{classes}\\.md\\OpenWithProgids"), "PhaiBrowserHTML").as_deref(), Some(""), "in Open with");
+        assert!(get_str(root, &format!("{client}\\Capabilities\\FileAssociations"), ".svg").is_none(), "not the kind left unticked");
         unregister_browser(root, &software, &classes, &m);
+        assert!(get_str(root, &format!("{classes}\\.md\\OpenWithProgids"), "PhaiBrowserHTML").is_none(), "taken away");
         assert!(get_str(root, &format!("{client}\\Capabilities"), "ApplicationName").is_none());
         assert!(get_str(root, &format!("{software}\\RegisteredApplications"), "Phai Browser").is_none());
         assert!(get_str(root, &format!("{classes}\\PhaiBrowserHTML"), "").is_none());
