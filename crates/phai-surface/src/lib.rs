@@ -256,7 +256,12 @@ impl<'a> Form<'a> {
     /// (true); anything else, false (ask [`Form::hit`] for a button).
     pub fn click_text(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
         let Some((c, r)) = self.text_box(area, live, x, y) else { return false };
+        let was = live.focus.as_deref() == Some(c.id);
         let e = live.edits.entry(c.id.to_string()).or_default();
+        if !was && c.kind == Kind::Edit {
+            // a line without the keyboard is shown from its start: the click lands on that
+            e.top = 0;
+        }
         edit::click(p, e, r, c.font_size, c.kind == Kind::Edit, x, y);
         live.focus = Some(c.id.to_string());
         true

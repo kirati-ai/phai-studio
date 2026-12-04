@@ -119,6 +119,42 @@ pub fn stop_at(p: &mut dyn Painter, text: &str, (s, e): (usize, usize), size: f3
 /// Applies a key to `e` (one line when `single`), the box `width` pixels wide at `size`. True when
 /// the words changed.
 pub fn key(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f32, width: f32) -> bool {
+    let changed = key_only(p, e, k, single, size, width);
+    if single {
+        e.top = line_from(p, &e.text, e.caret, e.top, size, width as f32);
+    }
+    changed
+}
+
+/// The first byte a single line shows, from `top` on, so that the caret is in view in a box
+/// `width` pixels wide: a long line scrolls sideways, letter by letter (never inside one).
+pub fn line_from(p: &mut dyn Painter, text: &str, caret: usize, top: usize, size: f32, width: f32) -> usize {
+    let caret = caret.min(text.len());
+    let stops = p.stops(text);
+    let mut from = stops.iter().rev().find(|&&s| s <= top.min(caret)).copied().unwrap_or(0);
+    let start = from;
+    for &s in stops.iter().filter(|&&s| s > start && s <= caret) {
+        if p.width(&text[from..caret], size, false) <= width - 2.0 {
+            break;
+        }
+        from = s;
+    }
+    from
+}
+
+/// The end of what fits of a single line from `from` in `width` pixels: a letter's end.
+fn line_to(p: &mut dyn Painter, text: &str, from: usize, size: f32, width: f32) -> usize {
+    let mut to = from;
+    for s in p.stops(&text[from..]) {
+        if p.width(&text[from..from + s], size, false) > width {
+            break;
+        }
+        to = from + s;
+    }
+    to
+}
+
+fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f32, width: f32) -> bool {
     let stops = p.stops(&e.text);
     let prev = stops.iter().rev().find(|s| **s < e.caret).copied().unwrap_or(0);
     let next = stops.iter().find(|s| **s > e.caret).copied().unwrap_or(e.text.len());
@@ -158,7 +194,7 @@ pub fn key(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f3
             false
         }
         EditKey::Home | EditKey::End | EditKey::Up | EditKey::Down => {
-            let lines = wrap(p, &e.text, size, width);
+            let lines = if single { vec![(0, e.text.len())] } else { wrap(p, &e.text, size, width) };
             let l = caret_line(&lines, e.caret);
             let (s, en) = lines[l];
             e.caret = match k {
@@ -190,7 +226,8 @@ pub fn metrics(r: Rect, font_size: i32) -> (f32, Rect, i32) {
 /// Places the caret where a click at (x, y) landed in a text box at `r`.
 pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single: bool, x: i32, y: i32) {
     let (size, inner, line_h) = metrics(r, font_size);
-    let lines = if single { vec![(0, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
+    let from = if single { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
+    let lines = if single { vec![(from, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
     let row = if single { 0 } else { (((y - inner.y).max(0) / line_h) as usize + e.top).min(lines.len().saturating_sub(1)) };
     e.caret = stop_at(p, &e.text, lines[row], size, (x - inner.x) as f32);
 }
@@ -201,7 +238,22 @@ pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single:
 pub fn draw(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool, focused: bool, phase: f32, hint: &str) -> usize {
     let (size, inner, line_h) = metrics(r, font_size);
     p.round(r, 12.0, &mut |_, _, d| if d > -1.3 { crate::rgba(150, 255, 200, if focused { 150 } else { 70 }) } else { crate::rgba(4, 14, 9, 200) });
-    let lines = if single { vec![(0, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
+    if single {
+        // one line: the part that fits, scrolled sideways to the caret while it has the keyboard
+        let y = inner.y + (line_h as f32 * 0.7) as i32;
+        if e.text.is_empty() && !hint.is_empty() {
+            p.text(hint, size, inner.x, y, crate::DIM, false);
+        }
+        let from = if focused { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
+        let to = line_to(p, &e.text, from, size, inner.w as f32);
+        p.text(&e.text[from..to], size, inner.x, y, crate::TEXT, false);
+        if focused && (phase * 2.0).fract() < 0.6 {
+            let cx = inner.x + p.width(&e.text[from..e.caret.clamp(from, to)], size, false).round() as i32;
+            p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), crate::rgba(52, 211, 153, 255));
+        }
+        return from;
+    }
+    let lines = wrap(p, &e.text, size, inner.w as f32);
     let rows = (inner.h / line_h).max(1) as usize;
     // keep the caret's line in view
     let cl = caret_line(&lines, e.caret);
@@ -254,6 +306,30 @@ mod tests {
         let t = "abcdefghijkl";
         let lines: Vec<&str> = wrap(&mut p, t, 15.0, 50.0).iter().map(|&(s, e)| &t[s..e]).collect();
         assert_eq!(lines, vec!["abcde", "fghij", "kl"]);
+    }
+
+    #[test]
+    fn a_long_line_scrolls_to_the_caret_and_never_runs_past_its_box() {
+        let mut p = Mono;
+        // 100 px inside: 10 letters fit (the Mono painter's letters are 10 px)
+        let t = "abcdefghijklmnopqrst";
+        assert_eq!(line_from(&mut p, t, 3, 0, 15.0, 100.0), 0, "the caret in view: no scroll");
+        let from = line_from(&mut p, t, 20, 0, 15.0, 100.0);
+        assert_eq!(from, 11, "the caret at the end: the last nine letters and the caret");
+        assert_eq!(line_to(&mut p, t, from, 15.0, 100.0), 20);
+        assert_eq!(line_to(&mut p, t, 0, 15.0, 100.0), 10, "unscrolled: ten letters, no more");
+        // keys keep the view; Home goes back to the start
+        let mut e = Edit::new(t);
+        e.caret = t.len();
+        key(&mut p, &mut e, EditKey::Char('u'), true, 15.0, 100.0);
+        assert_eq!(e.top, 12);
+        key(&mut p, &mut e, EditKey::Home, true, 15.0, 100.0);
+        assert_eq!((e.caret, e.top), (0, 0));
+        // Thai scrolls by whole letters: never starts on a mark
+        let th = "สวัสดีครับทุกท่านที่นี่";
+        let from = line_from(&mut p, th, th.len(), 0, 15.0, 60.0);
+        let first = th[from..].chars().next().unwrap();
+        assert!(!matches!(first as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E), "starts on {first}");
     }
 
     #[test]
