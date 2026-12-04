@@ -255,6 +255,14 @@ fn control_rows(f: &phai_form::FormFile, c: &phai_form::Control, theme: Option<&
     if c.kind == Kind::Table {
         v.push(p(t("Layout"), Key::Cols, t("Columns"), c.cols.unwrap_or(2).to_string(), Ed::Number, t("How many equal columns the controls in it are laid in.")));
     }
+    // A form for Phai OS: its buttons and pictures show one of the project's own icons (icons.rs),
+    // chosen by name from a list that says each one's Thai name.
+    if phai_form::surface::is_phai(f) && matches!(c.kind, Kind::Button | Kind::Picture) {
+        let folder = crate::studio().and_then(|s| s.doc.path.clone()).and_then(|p| crate::icons::folder(&p));
+        let mut names = vec![String::new()];
+        names.extend(folder.as_deref().map(crate::icons::list).unwrap_or_default().into_iter().map(|(n, _)| n));
+        v.push(p(t("Appearance"), Key::Image, t("Icon"), c.image.clone().unwrap_or_default(), Ed::Choice(names, true), t("One of the project's icons (Project > Import Icons brings SVG icons in); a nav row's icon, or a button's before its words.")));
+    } else
     if c.kind == Kind::Picture {
         v.push(p(t("Appearance"), Key::Image, t("Image"), c.image.clone().unwrap_or_default(), Ed::File(t("Pictures (PNG, JPEG, BMP, GIF)"), "*.png;*.jpg;*.jpeg;*.bmp;*.gif"), t("The picture's file: PNG, JPEG, BMP or GIF - from the project's folder, or a full path.")));
     }

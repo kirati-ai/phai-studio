@@ -30,6 +30,7 @@ mod servers;
 mod designer;
 mod gitpane;
 mod startwin;
+mod icons;
 mod outline;
 mod phaiview;
 mod gotoall;
@@ -255,6 +256,7 @@ const ID_ADD_FORM: i32 = 291;
 /// Project > Add User Control: a control of the project's own, made as a form.
 const ID_ADD_USER_CONTROL: i32 = 293;
 const ID_IMPORT_WINFORMS: i32 = 2903;
+const ID_IMPORT_ICONS: i32 = 2970;
 const ID_VIEW_AI: i32 = 2904;
 const ID_USER_SNIPPETS: i32 = 2905;
 const ID_SUPPORT: i32 = 2906;
@@ -1607,6 +1609,7 @@ fn build_menu() -> HMENU {
         add(proj, ID_ADD_USER_CONTROL, t("Add User Control..."), "");
         add(proj, ID_ADD_REPORT, t("Add Report..."), "");
         add(proj, ID_IMPORT_WINFORMS, t("Import WinForms Form..."), "");
+        add(proj, ID_IMPORT_ICONS, t("Import Icons (SVG)..."), "");
         sep(proj);
         add(proj, ID_MANAGE_CRATES, t("Manage Crates..."), "");
         sep(proj);
@@ -6214,6 +6217,53 @@ impl Studio {
     /// Project > Import WinForms Form...: a form made in Visual Studio - its `.Designer.cs` - brought
     /// into the project as a form of its own, to go on with by drag and drop; its C# code stays
     /// behind, its events become empty methods.
+    /// Project > Import Icons: SVG icons into the project's icon folder (icons.rs), each checked
+    /// against Phai's subset first; a Phai form shows them at once.
+    fn import_icons(&mut self) {
+        let caption = t("Import Icons");
+        let Some(folder) = self.doc.path.as_deref().and_then(icons::folder) else {
+            win::message(Some(self.hwnd), t("Open a file of a project that has a project file (.phj) first: its icons are kept in the folder the project file names."), caption, wm::MB_ICONINFORMATION);
+            return;
+        };
+        let Some(svg) = file_dialog(self.hwnd, false, t("SVG icons (*.svg)"), "*.svg", "") else { return };
+        let mut files = vec![svg.clone()];
+        let others: Vec<PathBuf> = svg
+            .parent()
+            .and_then(|d| std::fs::read_dir(d).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p != &svg && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("svg")))
+            .collect();
+        if !others.is_empty() && win::message(Some(self.hwnd), &tf("Import every SVG icon in {0} too ({1} more)?", &[&svg.parent().map(|d| d.display().to_string()).unwrap_or_default(), &others.len()]), caption, wm::MB_YESNO | wm::MB_ICONQUESTION) == wm::IDYES {
+            files.extend(others);
+        }
+        let (mut taken, mut refused) = (Vec::new(), Vec::new());
+        for f in &files {
+            match icons::import(&folder, f) {
+                icons::Imported::Taken(n) => taken.push(n),
+                icons::Imported::Refused(why) => refused.push(why),
+            }
+        }
+        let mut text = tf("{0} icons imported into {1}.", &[&taken.len(), &folder.display()]);
+        if !taken.is_empty() {
+            text.push_str("\n");
+            text.push_str(t("Write each one's Thai name in names.txt there."));
+        }
+        if !refused.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(t("Not imported (outside Phai's part of SVG):"));
+            for r in &refused {
+                text.push_str("\n- ");
+                text.push_str(r);
+            }
+        }
+        win::message(Some(self.hwnd), &text, caption, if refused.is_empty() { wm::MB_ICONINFORMATION } else { wm::MB_ICONWARNING });
+        self.rebuild();
+        self.say_status(&tf("{0} icons imported", &[&taken.len()]));
+    }
+
     fn import_winforms(&mut self) {
         let caption = t("Import WinForms Form");
         let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else {
@@ -9620,6 +9670,7 @@ impl Studio {
             ID_ADD_FORM => self.add_form(false),
             ID_ADD_USER_CONTROL => self.add_form(true),
             ID_IMPORT_WINFORMS => self.import_winforms(),
+            ID_IMPORT_ICONS => self.import_icons(),
             ID_ADD_REPORT => match self.doc.path.as_deref().and_then(cargo::project_of) {
                 Some(dir) => {
                     if let Some(path) = repdesign::add_report(self.hwnd, &dir) {

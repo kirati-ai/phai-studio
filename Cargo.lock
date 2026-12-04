@@ -909,6 +909,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-icon"
+version = "0.2.21"
+
+[[package]]
 name = "phai-pack"
 version = "0.2.21"
 dependencies = [
@@ -961,6 +965,7 @@ dependencies = [
  "phai-design",
  "phai-editor",
  "phai-form",
+ "phai-icon",
  "phai-pack",
  "phai-sql",
  "phai-surface",

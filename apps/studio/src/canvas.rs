@@ -1794,7 +1794,8 @@ extern "system" fn surface_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
             if let (Some(c), Some(s)) = (canvas_of(h), studio()) {
                 let f = &s.doc.form;
                 let rects: Vec<[i32; 4]> = (0..f.control.len()).map(|i| c.rect_of(i)).collect();
-                let pic = crate::phaiview::picture(f, &rects, win::dpi(h) as f32 / 96.0);
+                let icons = s.doc.path.as_deref().and_then(crate::icons::folder);
+                let pic = crate::phaiview::picture(f, &rects, win::dpi(h) as f32 / 96.0, icons.as_deref());
                 crate::phaiview::show(dc, &pic);
             }
             let _ = Gdi::EndPaint(h, &ps);

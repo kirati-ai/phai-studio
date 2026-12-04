@@ -1,0 +1,10 @@
+[package]
+name = "phai-icon"
+description = "Phai's icons: a subset of SVG Tiny 1.2 read and checked line by line, then drawn to pixels and PNG (phai-os docs/icons.md). Moved from phai-os on 2026-12-04 so Phai Studio can show and import icons; every Phai program shares it."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+license = "MIT"
+
+[dependencies]

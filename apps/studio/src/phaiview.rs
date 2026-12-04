@@ -4,8 +4,9 @@
 //! as for any form, but they show nothing: the surface paints the form from where they are.
 //!
 //! Words are Windows' own text (GDI shapes Thai), drawn as a coverage mask into phai-surface's
-//! Pixels. Phai's icons are phai-os's (SVG, not in Studio yet): the nearest glyph of Windows'
-//! icon font stands in for each, a dot when there is none.
+//! Pixels. Icons are the project's own SVG icons (icons.rs: the folder its `.phj` names), drawn
+//! with phai-icon as Phai OS draws them; the nearest glyph of Windows' icon font stands in for
+//! one the project does not have, a dot when there is none.
 
 use phai_form::{FormFile, Kind};
 use phai_surface::{Control, Form, Live, Painter, Pixels, Rect};
@@ -52,12 +53,14 @@ fn stand_in(name: &str) -> Option<u16> {
 pub struct GdiPaint {
     pub px: Pixels,
     dc: Gdi::HDC,
+    /// The project's icon folder.
+    icons: Option<std::path::PathBuf>,
 }
 
 impl GdiPaint {
     pub fn new(w: i32, h: i32, scale: f32) -> GdiPaint {
         let dc = unsafe { Gdi::CreateCompatibleDC(None) };
-        GdiPaint { px: Pixels::new(w, h, scale), dc }
+        GdiPaint { px: Pixels::new(w, h, scale), dc, icons: None }
     }
 
     fn font(&self, size: f32, bold: bool) -> Gdi::HFONT {
@@ -153,6 +156,10 @@ impl Painter for GdiPaint {
         let s = self.px.scale;
         let size = (16.0 * s).round() as i32;
         let (dx, dy) = ((x as f32 * s).round() as i32, (y as f32 * s).round() as i32);
+        if let Some(cov) = self.icons.as_deref().and_then(|f| crate::icons::coverage(f, name, size)) {
+            self.px.mask(&cov, size, size, dx, dy, color);
+            return;
+        }
         let pixels = stand_in(name).and_then(|g| phai_ui::icon::glyph_pixels(g, size, phai_ui::theme::Color::rgb(255, 255, 255)));
         match pixels {
             Some(p) => {
@@ -169,9 +176,10 @@ impl Painter for GdiPaint {
 
 /// The form as phai-surface draws it, each control where `rects` puts it (design pixels, in the
 /// form's order: where the canvas's windows are now, so a drag shows as it goes).
-pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32) -> Pixels {
+pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>) -> Pixels {
     let [fw, fh] = f.form.size;
     let mut p = GdiPaint::new((fw as f32 * scale).round() as i32, (fh as f32 * scale).round() as i32, scale);
+    p.icons = icons.map(std::path::Path::to_path_buf);
     // the window's inside on Phai OS: dark green glass over the grove, a little lighter at the top
     p.px.round(Rect::new(0, 0, fw, fh), 0.0, &mut |_, y, _| {
         let t = (y as f32 / fh.max(1) as f32).clamp(0.0, 1.0);
@@ -268,7 +276,7 @@ bounds = [280, 150, 100, 34]
 "#;
         let f = FormFile::parse(src).unwrap();
         let rects: Vec<[i32; 4]> = f.control.iter().map(|c| c.bounds.unwrap()).collect();
-        let pic = picture(&f, &rects, 1.5);
+        let pic = picture(&f, &rects, 1.5, None);
         assert_eq!((pic.w, pic.h), (600, 300), "at the screen's scale");
         let green = |c: u32| (c >> 8 & 0xff) as i32 - (c >> 16 & 0xff) as i32;
         // the pill under the first row is emerald, lighter than the glass beside it

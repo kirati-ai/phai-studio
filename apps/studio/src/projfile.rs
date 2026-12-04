@@ -25,6 +25,8 @@ pub struct Project {
     pub open: String,
     /// Where the source is kept, e.g. its GitHub page.
     pub repository: String,
+    /// The project's icon folder (Phai's SVG icons, icons.rs), from the `.phj`'s folder; empty = `icons`.
+    pub icons: String,
 }
 
 /// A `.phw`: several projects opened together.
@@ -121,6 +123,7 @@ impl Project {
                     "cargo" => p.cargo = v,
                     "open" => p.open = v,
                     "repository" => p.repository = v,
+                    "icons" => p.icons = v,
                     _ => {}
                 },
                 Line::Blank => {}
@@ -132,7 +135,7 @@ impl Project {
     /// The text of a `.phj`: what is set, in a fixed order, under a line saying what the file is.
     pub fn write(&self) -> String {
         let mut out = String::from("# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md).\n");
-        for (k, v) in [("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository)] {
+        for (k, v) in [("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository), ("icons", &self.icons)] {
             if !v.is_empty() {
                 out += &format!("{k} = {}\n", quote(v));
             }
@@ -302,7 +305,7 @@ later = "a key a newer Studio writes"
 
     #[test]
     fn a_project_written_reads_back_the_same() {
-        let p = Project { name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into() };
+        let p = Project { name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into(), icons: "assets/icons".into() };
         let text = p.write();
         assert!(text.starts_with("# Phai Studio project"), "{text}");
         assert!(!text.contains("open ="), "what is not set is not written: {text}");
