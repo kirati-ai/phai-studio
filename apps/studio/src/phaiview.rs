@@ -217,6 +217,9 @@ pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std:
         live.value.insert(c.id.to_string(), 0.6);
     }
     phai_surface::draw(&mut p, &form, Rect::new(0, 0, fw, fh), &live, None);
+    // floating words and the window's thin edge, as the running program shows them
+    phai_surface::draw_over(&mut p, &form, Rect::new(0, 0, fw, fh), &live, None);
+    phai_surface::edge(&mut p, Rect::new(0, 0, fw, fh), &live.theme);
     std::mem::replace(&mut p.px, Pixels::new(0, 0, 1.0))
 }
 

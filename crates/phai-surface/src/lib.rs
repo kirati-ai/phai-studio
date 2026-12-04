@@ -15,6 +15,7 @@
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
 pub mod cursor;
+pub mod dialog;
 pub mod edit;
 pub mod menu;
 pub mod pixels;
@@ -22,6 +23,7 @@ pub mod spring;
 pub mod tabs;
 pub mod theme;
 pub use cursor::Cursor;
+pub use dialog::Dialog;
 pub use edit::{Edit, EditKey};
 pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
@@ -208,6 +210,8 @@ pub struct Live {
     pub theme: Theme,
     /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
     pub menu: Option<Menu>,
+    /// A dialog open over everything, waiting for an answer (phai-app draws it and sends its button).
+    pub dialog: Option<Dialog>,
     /// The form in English: its controls' English words by id (`ENGLISH` of its `_ui.rs`, from
     /// each control's `text_en`); none: its own (Thai) words.
     pub english: Option<&'static [(&'static str, &'static str)]>,
@@ -309,6 +313,10 @@ impl<'a> Form<'a> {
         let Some(id) = live.focus.clone() else { return false };
         let Some(i) = self.controls.iter().position(|c| c.id == id) else { return false };
         let c = &self.controls[i];
+        // Enter in a one-line box is the program's (an address box goes there, a form is sent)
+        if c.kind == Kind::Edit && k == EditKey::Enter {
+            return false;
+        }
         let r = self.layout(area)[i];
         let (size, inner, _) = edit::metrics(r, c.font_size);
         let e = live.edits.entry(id).or_default();
@@ -324,6 +332,10 @@ impl<'a> Form<'a> {
     /// The springs to swell for the pointer at (x, y): the button under it, or the part of a row
     /// of tabs (a tab, its close mark, the `+`; a close mark lights its tab too).
     pub fn hover_keys(&self, area: Rect, live: &Live, x: i32, y: i32) -> Vec<String> {
+        if live.dialog.is_some() {
+            // a dialog is over everything: phai-app lights its buttons (it measures them)
+            return Vec::new();
+        }
         if let Some(m) = &live.menu {
             // an open menu is over everything: only its rows light
             return m.hover_key(area, x, y).into_iter().collect();
@@ -473,12 +485,14 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
                 let (rim, inside) = if t.glass { (rgba(150, 255, 200, 70), rgba(6, 18, 13, 200)) } else { (t.lit(70), Theme::solid(t.bar)) };
                 p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rim } else { inside });
             }
-            Kind::Panel if c.is("line") => p.fill(r, t.lit(40)),
+            // a thin divider; on a light or dark theme as visible as Chrome's under its toolbar
+            Kind::Panel if c.is("line") => p.fill(r, if t.glass { t.lit(40) } else { t.lit(110) }),
             Kind::Panel if c.is("field") => {
                 // lit when the text box in it has the keyboard
                 let focused = live.focus.as_deref().and_then(|f| form.rect(area, f)).is_some_and(|fr| r.contains(fr.x + fr.w / 2, fr.y + fr.h / 2));
                 let (fill, ring) = if focused { (Theme::solid(t.bar), Theme::solid(t.accent)) } else { (rgba(t.field.0, t.field.1, t.field.2, t.field_a), rgba(t.field.0, t.field.1, t.field.2, t.field_a)) };
-                p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -2.0 { ring } else { fill });
+                // a thin ring, one pixel (the owner: "เส้นขอบ address bar มันหนาไป ขอบางๆ")
+                p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -1.1 { ring } else { fill });
             }
             // under a row of tabs: the colour of the tab shown, so the two are one piece
             Kind::Panel if c.is("bar") => p.fill(r, Theme::solid(t.bar)),
@@ -496,7 +510,7 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             }
             Kind::Tabs => {
                 // with none from the program (Studio's designer), one tab of the control's words
-                let one = Tabs { names: vec![if c.text.is_empty() { "แท็บ".to_string() } else { c.text.to_string() }], shown: 0 };
+                let one = Tabs { names: vec![if c.text.is_empty() { "แท็บ".to_string() } else { c.text.to_string() }], shown: 0, pictures: Vec::new() };
                 let tb = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
                 let key = form.key(c);
                 let lit = |part: TabHit| springs.map(|s| s.get(&tabs::part_key(&key, part))).unwrap_or(0.0);
@@ -511,6 +525,17 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             }
         }
     }
+}
+
+/// The thin edge round a window without the system's frame: one pixel, in the theme's line colour,
+/// so the window stands apart from what is behind it (the owner, 2026-12-04: "form ต้องมีกรอบเล็กๆ").
+/// Every form's window has it when it is not maximized or full screen.
+pub fn edge(p: &mut dyn Painter, area: Rect, t: &Theme) {
+    let line = if t.glass { rgba(150, 255, 200, 90) } else { t.lit(200) };
+    p.fill(Rect::new(area.x, area.y, area.w, 1), line);
+    p.fill(Rect::new(area.x, area.bottom() - 1, area.w, 1), line);
+    p.fill(Rect::new(area.x, area.y + 1, 1, area.h - 2), line);
+    p.fill(Rect::new(area.right() - 1, area.y + 1, 1, area.h - 2), line);
 }
 
 /// What goes over everything, the program's own drawing too (a web page): labels of class `float`
@@ -536,6 +561,10 @@ pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, spri
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
         menu::draw(p, m, area, t, &lit);
+    }
+    if let Some(d) = &live.dialog {
+        let lit = |id: &str| springs.map(|s| s.get(&format!("dialog#{id}"))).unwrap_or(0.0);
+        dialog::draw(p, d, area, t, live.phase, &lit);
     }
 }
 
@@ -814,6 +843,8 @@ mod tests {
         assert_eq!(live.edits["address"].selection(), Some((0, 16)), "the first click chooses all");
         assert!(BAR.click_text(&mut p, area, &mut live, 60, 20));
         assert_eq!(live.edits["address"].selection(), None, "the second places the caret");
+        assert!(!BAR.type_key(&mut p, area, &mut live, EditKey::Enter), "Enter in one line is the program's");
+        assert!(BAR.type_key(&mut p, area, &mut live, EditKey::Char('x')));
         assert_eq!(BAR.cursor_at(area, &live, 60, 20), Cursor::Text);
         assert_eq!(BAR.cursor_at(area, &live, 350, 20), Cursor::Default);
         live.focus = None;

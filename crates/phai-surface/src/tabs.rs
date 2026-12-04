@@ -11,6 +11,8 @@ use crate::{fit, rgba, Painter, Rect, Rgb, Theme};
 pub struct Tabs {
     pub names: Vec<String>,
     pub shown: usize,
+    /// Each tab's own picture (a web site's icon), 16 x 16 R G B A; empty: the control's icon.
+    pub pictures: Vec<Vec<u8>>,
 }
 
 /// What a click on a row of tabs does.
@@ -131,7 +133,10 @@ pub fn draw_in(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dy
         }
         let text_color = if on { th.text } else { th.dim };
         let close = n > 1;
-        if !icon.is_empty() && t.w >= 60 {
+        let own = tabs.pictures.get(i).filter(|px| px.len() == 16 * 16 * 4);
+        if let (Some(px), true) = (own, t.w >= 60) {
+            p.image(px, 16, 16, Rect::new(t.x + 12, t.y + (t.h - 16) / 2 - 1, 16, 16));
+        } else if !icon.is_empty() && t.w >= 60 {
             p.icon(&format!("{icon}-16"), t.x + 12, t.y + (t.h - 16) / 2 - 1, if on { th.accent } else { th.dim });
         }
         let left = if icon.is_empty() || t.w < 60 { t.x + 12 } else { t.x + 36 };

@@ -59,8 +59,10 @@ pub struct Menu {
 /// What a click does to an open menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuHit {
-    /// A row (or one of its small buttons) chosen: its id.
+    /// A row chosen: its id (the menu closes).
     Item(String),
+    /// One of a row's small buttons: its id; the menu stays open (zoom − +, as Chrome's).
+    Part(String),
     /// On the menu but on nothing to choose (a line, its words): it stays open.
     Inside,
     /// Outside it: it closes.
@@ -128,7 +130,7 @@ impl Menu {
             if !item.parts.is_empty() {
                 for ((id, _), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
                     if pr.contains(x, y) && !id.is_empty() {
-                        return MenuHit::Item(id.clone());
+                        return MenuHit::Part(id.clone());
                     }
                 }
                 return MenuHit::Inside;
@@ -141,7 +143,7 @@ impl Menu {
     /// The spring to light for the pointer at (x, y): `menu#<id>` of what a click there would choose.
     pub fn hover_key(&self, area: Rect, x: i32, y: i32) -> Option<String> {
         match self.hit(area, x, y) {
-            MenuHit::Item(id) => Some(format!("menu#{id}")),
+            MenuHit::Item(id) | MenuHit::Part(id) => Some(format!("menu#{id}")),
             _ => None,
         }
     }
@@ -224,7 +226,7 @@ mod tests {
         assert_eq!(m.hit(area, rows[1].x + 50, rows[1].y + 5), MenuHit::Inside, "a line is nothing to choose");
         let parts = Menu::part_rects(rows[2], &m.items[2].parts);
         assert!(Menu::part_rects(rows[2], &[("en".into(), "English".into())])[0].w > parts[0].w, "English wider than −");
-        assert_eq!(m.hit(area, parts[2].x + 5, parts[2].y + 5), MenuHit::Item("zoom_in".into()));
+        assert_eq!(m.hit(area, parts[2].x + 5, parts[2].y + 5), MenuHit::Part("zoom_in".into()), "a small button: the menu stays");
         assert_eq!(m.hit(area, parts[1].x + 5, parts[1].y + 5), MenuHit::Inside, "100% is words only");
         assert_eq!(m.hit(area, rows[2].x + 20, rows[2].y + 10), MenuHit::Inside, "the zoom row's own words");
         assert_eq!(m.hit(area, 10, 10), MenuHit::Outside);
