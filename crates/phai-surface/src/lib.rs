@@ -14,6 +14,7 @@
 //!
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
+pub mod chips;
 pub mod cursor;
 pub mod dialog;
 pub mod edit;
@@ -23,6 +24,7 @@ pub mod scaled;
 pub mod spring;
 pub mod tabs;
 pub mod theme;
+pub use chips::Chip;
 pub use cursor::Cursor;
 pub use dialog::Dialog;
 pub use edit::{Edit, EditKey};
@@ -208,6 +210,8 @@ pub struct Live {
     pub focus: Option<String>,
     /// Each row of tabs' tabs, by id.
     pub tabs: HashMap<String, Tabs>,
+    /// Each panel of class `chips`'s chips, by id (a bookmarks bar).
+    pub chips: HashMap<String, Vec<Chip>>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
     pub theme: Theme,
     /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
@@ -373,6 +377,24 @@ impl<'a> Form<'a> {
         }
     }
 
+    /// The chip at (x, y) in a panel of class `chips`, if any: the panel and the chip's place in
+    /// its list ([`Live::chips`]).
+    pub fn chip_hit(&self, p: &mut dyn Painter, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).filter(|(c, r)| c.kind == Kind::Panel && c.is("chips") && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
+            let list = live.chips.get(c.id)?;
+            chips::hit(p, r, list, x, y).map(|i| (c, i))
+        })
+    }
+
+    /// The spring to light for the pointer over a chip (its widths are measured: a painter).
+    pub fn chip_hover_keys(&self, p: &mut dyn Painter, area: Rect, live: &Live, x: i32, y: i32) -> Vec<String> {
+        if live.dialog.is_some() || live.menu.is_some() {
+            return Vec::new();
+        }
+        self.chip_hit(p, area, live, x, y).map(|(c, i)| vec![format!("{}#chip{i}", self.key(c))]).unwrap_or_default()
+    }
+
     /// The row of tabs at (x, y), if any, and what a click there does (`middle`: the middle
     /// button, which closes the tab it is on).
     pub fn tab_hit(&self, area: Rect, live: &Live, x: i32, y: i32, middle: bool) -> Option<(&'a Control<'a>, TabHit)> {
@@ -525,6 +547,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Panel if c.is("bar") => p.fill(r, Theme::solid(t.bar)),
             // beside a row of tabs (where a window's own buttons go): the colour behind the tabs
             Kind::Panel if c.is("frame") => p.fill(r, Theme::solid(t.frame)),
+            // a row of chips the program fills (a bookmarks bar)
+            Kind::Panel if c.is("chips") => {
+                if let Some(list) = live.chips.get(c.id) {
+                    let key = form.key(c);
+                    let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#chip{i}"))).unwrap_or(0.0);
+                    chips::draw(p, r, list, t, &lit);
+                }
+            }
             Kind::Panel => {}
             Kind::Picture => {
                 if !c.image.is_empty() {

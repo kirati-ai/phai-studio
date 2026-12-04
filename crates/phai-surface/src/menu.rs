@@ -69,8 +69,8 @@ pub enum MenuHit {
     Outside,
 }
 
-const ROW: i32 = 36;
-const LINE: i32 = 13;
+const ROW: i32 = 30;
+const LINE: i32 = 9;
 const PAD: i32 = 8;
 const PART_W: i32 = 42;
 
@@ -221,7 +221,7 @@ mod tests {
         let area = Rect::new(0, 0, 1100, 720);
         let (paper, rows) = m.places(area);
         assert_eq!((paper.right(), paper.y), (1090, 85), "its top-right corner under the button");
-        assert_eq!(paper.h, 8 * 2 + 36 * 3 + 13);
+        assert_eq!(paper.h, 8 * 2 + 30 * 3 + 9);
         assert_eq!(m.hit(area, rows[0].x + 50, rows[0].y + 10), MenuHit::Item("new_tab".into()));
         assert_eq!(m.hit(area, rows[1].x + 50, rows[1].y + 5), MenuHit::Inside, "a line is nothing to choose");
         let parts = Menu::part_rects(rows[2], &m.items[2].parts);
