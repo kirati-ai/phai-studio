@@ -87,6 +87,11 @@ pub trait Painter {
     fn width(&mut self, s: &str, size: f32, bold: bool) -> f32;
     /// Phai's 16 px icon `name` (assets/icons in phai-os), its top-left at (x, y).
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb);
+    /// A picture (`w` x `h`, R G B A each) drawn into `dest` (the program has scaled it to fit:
+    /// `dest` is its size). A painter that cannot draw pictures draws nothing.
+    fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: Rect) {
+        let _ = (rgba, w, h, dest);
+    }
     /// Byte offsets where a caret may stand in `s` (never between a letter and its marks).
     fn stops(&mut self, s: &str) -> Vec<usize> {
         edit::plain_stops(s)
