@@ -27,6 +27,7 @@ pub fn kind_of(k: Kind) -> Option<&'static str> {
         Kind::Progress => "Progress",
         Kind::Edit => "Edit",
         Kind::Textarea => "Text",
+        Kind::Tabs => "Tabs",
         _ => return None,
     })
 }
@@ -39,7 +40,7 @@ pub fn problems(f: &FormFile) -> Vec<(String, Option<String>)> {
     f.control
         .iter()
         .filter(|c| kind_of(c.kind).is_none())
-        .map(|c| (format!("{}: a form for Phai OS (platform = \"phai\") holds label, button, panel, group, picture, progress, edit and textarea; not this kind yet", c.id), Some(c.id.clone())))
+        .map(|c| (format!("{}: a form for Phai OS (platform = \"phai\") holds label, button, panel, group, picture, progress, edit, textarea and tabs; not this kind yet", c.id), Some(c.id.clone())))
         .collect()
 }
 

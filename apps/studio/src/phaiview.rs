@@ -22,6 +22,7 @@ pub fn kind_of(k: Kind) -> Option<phai_surface::Kind> {
         "Progress" => phai_surface::Kind::Progress,
         "Edit" => phai_surface::Kind::Edit,
         "Text" => phai_surface::Kind::Text,
+        "Tabs" => phai_surface::Kind::Tabs,
         _ => phai_surface::Kind::Panel,
     })
 }

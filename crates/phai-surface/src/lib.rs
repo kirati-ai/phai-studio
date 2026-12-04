@@ -17,9 +17,11 @@
 pub mod edit;
 pub mod pixels;
 pub mod spring;
+pub mod tabs;
 pub use edit::{Edit, EditKey};
 pub use pixels::Pixels;
 pub use spring::{Spring, Springs};
+pub use tabs::{TabHit, Tabs};
 
 use std::collections::{HashMap, HashSet};
 
@@ -122,6 +124,10 @@ pub enum Kind {
     Edit,
     /// Many lines to type in, wrapped between words.
     Text,
+    /// A row of tabs as a web browser has them ([`tabs`]): the words and the tab shown are the
+    /// program's ([`Live::tabs`]); its `image` is each tab's icon. Under it, a panel of class
+    /// `bar` takes the colour of the tab shown.
+    Tabs,
 }
 
 /// Anchors: which edges of the form a control keeps its distance to as the form is resized.
@@ -183,6 +189,8 @@ pub struct Live {
     pub edits: HashMap<String, Edit>,
     /// The text box with the keyboard.
     pub focus: Option<String>,
+    /// Each row of tabs' tabs, by id.
+    pub tabs: HashMap<String, Tabs>,
 }
 
 impl Live {
@@ -285,9 +293,33 @@ impl<'a> Form<'a> {
         format!("{}.{}", self.name, c.id)
     }
 
-    /// The springs to swell for the pointer at (x, y): the button under it.
+    /// The springs to swell for the pointer at (x, y): the button under it, or the part of a row
+    /// of tabs (a tab, its close mark, the `+`; a close mark lights its tab too).
     pub fn hover_keys(&self, area: Rect, live: &Live, x: i32, y: i32) -> Vec<String> {
-        self.hit(area, live, x, y).map(|c| vec![self.key(c)]).unwrap_or_default()
+        if let Some(c) = self.hit(area, live, x, y) {
+            return vec![self.key(c)];
+        }
+        match self.tab_hit(area, live, x, y, false) {
+            Some((c, part)) => {
+                let k = self.key(c);
+                let mut v = vec![tabs::part_key(&k, part)];
+                if let TabHit::Close(i) = part {
+                    v.push(tabs::part_key(&k, TabHit::Show(i)));
+                }
+                v
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The row of tabs at (x, y), if any, and what a click there does (`middle`: the middle
+    /// button, which closes the tab it is on).
+    pub fn tab_hit(&self, area: Rect, live: &Live, x: i32, y: i32, middle: bool) -> Option<(&'a Control<'a>, TabHit)> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::Tabs && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
+            let n = live.tabs.get(c.id).map(|t| t.names.len()).unwrap_or(1);
+            tabs::hit(r, n, x, y, middle).map(|h| (c, h))
+        })
     }
 
     /// Points the form's own springs where they go: the nav pill at the row checked. The pill's
@@ -381,6 +413,8 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
                 p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rgba(150, 255, 200, 70) } else { rgba(6, 18, 13, 200) });
             }
             Kind::Panel if c.is("line") => p.fill(r, rgba(150, 255, 200, 40)),
+            // under a row of tabs: the colour of the tab shown, so the two are one piece
+            Kind::Panel if c.is("bar") => p.fill(r, rgba(tabs::BAR.0, tabs::BAR.1, tabs::BAR.2, 255)),
             Kind::Panel => {}
             Kind::Picture => {
                 if !c.image.is_empty() {
@@ -390,6 +424,14 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             Kind::Progress => {
                 let k = live.value.get(c.id).copied().unwrap_or(0.0);
                 liquid_bar(p, r, k, live.phase);
+            }
+            Kind::Tabs => {
+                // with none from the program (Studio's designer), one tab of the control's words
+                let one = Tabs { names: vec![if c.text.is_empty() { "แท็บ".to_string() } else { c.text.to_string() }], shown: 0 };
+                let t = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
+                let key = form.key(c);
+                let lit = |part: TabHit| springs.map(|s| s.get(&tabs::part_key(&key, part))).unwrap_or(0.0);
+                tabs::draw(p, r, t, c.image, &lit);
             }
             Kind::Edit | Kind::Text => {
                 let empty = Edit::default();

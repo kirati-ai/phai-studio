@@ -568,7 +568,7 @@ impl MainWindowEvents for MainWindow {
 Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
 studio ทำได้เหมือนๆ กับที่แกทำ"
 
-- **control ที่ใช้ได้ (รุ่นแรก)**: `label`, `button`, `panel`, `group`, `picture`, `progress` ชนิดอื่นในฟอร์ม Phai
+- **control ที่ใช้ได้**: `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **หน้าตาเลือกด้วย `class`**:
   - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`, `right` / `center` (ชิดขวา / กลาง)
@@ -576,6 +576,11 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     `nav` = แถวของรายการหน้า (ไอคอน `image`) มีแถบเลือก (pill) ไหลเด้งไปหาแถวที่เลือก
   - `panel`: `card` (การ์ดแก้ว), `line` (เส้นแบ่ง), ไม่มี class = พื้นที่ที่โปรแกรมวาดเอง (`FORM.rect(area, id)`)
   - `picture`: ไอคอนของไผ่ชื่อ `image`; `progress`: หลอดแก้วน้ำมรกต ค่าจาก `Live::value`
+  - `tabs` (2026-12-04, สำหรับ Phai Browser): แถบแท็บแบบเว็บเบราว์เซอร์ แต่ละแท็บมีไอคอน (`image`) ชื่อ และ × ปิด
+    แท็บที่เลือกเป็นสีเดียวกับแถบเครื่องมือข้างล่าง มุมบนมน เชิงแท็บโค้งออกไปหาแถบ (panel class `bar`) จึงดูเป็นชิ้นเดียว
+    แท็บอื่นมีเส้นบางคั่น ชี้แล้วสว่าง มี + ต่อท้ายแท็บสุดท้าย ชื่อแท็บและแท็บที่เลือกมาจากโปรแกรม (`Live::tabs`)
+    คลิก: `FORM.tab_hit(area, &live, x, y, middle)` ได้ `TabHit::Show(i)`, `Close(i)` (× หรือปุ่มกลาง), `New`;
+    phai-app ส่งให้ `Program::tab(id, hit)` (ตัวอย่าง: `phai-browser/crates/phai-browser/src/browser.phf`)
 - **ข้อความเป็นภาษาไทยตรงๆ** (ไม่ผ่าน `t()` และไม่ลงตารางคำแปล) และ `anchor` ใช้ได้เหมือนฟอร์ม Windows
 - **โค้ดที่สร้าง** `<name>_ui.rs`: `pub static FORM: phai_surface::Form` (control ทุกตัวเป็นค่าคงที่),
   trait `<Name>Events` มีเมธอดตาม `on_click` แต่ละเมธอดได้ control ที่ถูกคลิก (`sender` แบบ WinForms ปุ่มหลายปุ่มใช้
