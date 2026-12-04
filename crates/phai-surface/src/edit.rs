@@ -1,0 +1,291 @@
+//! Typing in a Phai form: an `edit` (one line) or a `textarea` (many lines, wrapped between
+//! words). What is typed is the program's ([`Edit`] in [`crate::Live::edits`]); the caret steps over
+//! whole letters (a Thai consonant with its vowel and tone marks is one stop) and lines break
+//! between words; the Painter says where both are (phai-font on Phai OS: caret stops and its Thai
+//! word list), with plain defaults here.
+
+use crate::{Painter, Rect};
+
+/// The words of a text box and where its caret is (a byte offset at a caret stop).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Edit {
+    pub text: String,
+    pub caret: usize,
+    /// The first line shown (a text area scrolls by lines).
+    pub top: usize,
+}
+
+impl Edit {
+    pub fn new(text: impl Into<String>) -> Edit {
+        let text = text.into();
+        let caret = text.len();
+        Edit { text, caret, top: 0 }
+    }
+}
+
+/// A key for a text box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditKey {
+    Char(char),
+    Enter,
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+}
+
+/// Where a caret may stand without a painter of its own: not before a Thai vowel or tone mark
+/// above or below (U+0E31, U+0E34-0E3A, U+0E47-0E4E).
+pub fn plain_stops(text: &str) -> Vec<usize> {
+    let mut v = vec![0];
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        if !text[end..].chars().next().is_some_and(|n| matches!(n as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)) {
+            v.push(end);
+        }
+    }
+    v.dedup();
+    v
+}
+
+/// Where a line may break without a painter of its own: after spaces.
+pub fn plain_breaks(text: &str) -> Vec<usize> {
+    text.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i + 1).collect()
+}
+
+/// The lines of `text` in `width` pixels: (start, end) byte ranges, the new line not included.
+/// Lines break at new lines, then between words (the painter's breaks), and inside a word only
+/// when the word alone is wider than the box (at a caret stop).
+pub fn wrap(p: &mut dyn Painter, text: &str, size: f32, width: f32) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for para in text.split('\n') {
+        let base = start;
+        let end_para = base + para.len();
+        let breaks: Vec<usize> = p.breaks(para).into_iter().map(|b| base + b).filter(|b| *b > base && *b < end_para).collect();
+        let mut line = base;
+        while p.width(&text[line..end_para], size, false) > width {
+            // the furthest break that fits, else the furthest caret stop that does
+            let fits = |p: &mut dyn Painter, e: usize| p.width(&text[line..e], size, false) <= width;
+            let mut cut = None;
+            for &b in breaks.iter().filter(|b| **b > line).rev() {
+                if fits(p, b) {
+                    cut = Some(b);
+                    break;
+                }
+            }
+            if cut.is_none() {
+                let stops: Vec<usize> = p.stops(&text[line..end_para]).into_iter().map(|s| line + s).filter(|s| *s > line).collect();
+                for &s in stops.iter().rev() {
+                    if fits(p, s) {
+                        cut = Some(s);
+                        break;
+                    }
+                }
+                cut = cut.or(stops.first().copied());
+            }
+            let Some(c) = cut else { break };
+            out.push((line, c));
+            line = c;
+        }
+        out.push((line, end_para));
+        start = end_para + 1;
+    }
+    out
+}
+
+/// The line the caret is on.
+pub fn caret_line(lines: &[(usize, usize)], caret: usize) -> usize {
+    lines.iter().position(|&(s, e)| caret >= s && caret <= e).unwrap_or(lines.len().saturating_sub(1))
+}
+
+/// The caret stop in line `(s, e)` nearest to `x` pixels from the line's start.
+pub fn stop_at(p: &mut dyn Painter, text: &str, (s, e): (usize, usize), size: f32, x: f32) -> usize {
+    let mut best = (s, f32::MAX);
+    for st in p.stops(&text[s..e]) {
+        let w = p.width(&text[s..s + st], size, false);
+        let d = (w - x).abs();
+        if d < best.1 {
+            best = (s + st, d);
+        }
+    }
+    best.0
+}
+
+/// Applies a key to `e` (one line when `single`), the box `width` pixels wide at `size`. True when
+/// the words changed.
+pub fn key(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f32, width: f32) -> bool {
+    let stops = p.stops(&e.text);
+    let prev = stops.iter().rev().find(|s| **s < e.caret).copied().unwrap_or(0);
+    let next = stops.iter().find(|s| **s > e.caret).copied().unwrap_or(e.text.len());
+    match k {
+        EditKey::Char(c) => {
+            if single && c == '\n' {
+                return false;
+            }
+            e.text.insert(e.caret, c);
+            e.caret += c.len_utf8();
+            // a mark typed joins the letter before it: the caret stays after the whole letter
+            true
+        }
+        EditKey::Enter if !single => {
+            e.text.insert(e.caret, '\n');
+            e.caret += 1;
+            true
+        }
+        EditKey::Enter => false,
+        EditKey::Backspace if e.caret > 0 => {
+            // one character back (a tone mark typed by mistake goes alone, as Thai typists expect)
+            let c = e.text[..e.caret].chars().next_back().map(char::len_utf8).unwrap_or(1);
+            e.text.replace_range(e.caret - c..e.caret, "");
+            e.caret -= c;
+            true
+        }
+        EditKey::Delete if e.caret < e.text.len() => {
+            e.text.replace_range(e.caret..next, "");
+            true
+        }
+        EditKey::Left => {
+            e.caret = prev;
+            false
+        }
+        EditKey::Right => {
+            e.caret = next;
+            false
+        }
+        EditKey::Home | EditKey::End | EditKey::Up | EditKey::Down => {
+            let lines = wrap(p, &e.text, size, width);
+            let l = caret_line(&lines, e.caret);
+            let (s, en) = lines[l];
+            e.caret = match k {
+                EditKey::Home => s,
+                EditKey::End => en,
+                _ => {
+                    let x = p.width(&e.text[s..e.caret], size, false);
+                    let to = if k == EditKey::Up { l.checked_sub(1) } else { (l + 1 < lines.len()).then_some(l + 1) };
+                    match to {
+                        Some(t) => stop_at(p, &e.text, lines[t], size, x),
+                        None if k == EditKey::Up => 0,
+                        None => e.text.len(),
+                    }
+                }
+            };
+            false
+        }
+        _ => false,
+    }
+}
+
+/// The text box's font size, its inside (inset from its glass) and its line height.
+pub fn metrics(r: Rect, font_size: i32) -> (f32, Rect, i32) {
+    let size = if font_size > 0 { font_size as f32 * 4.0 / 3.0 } else { 15.0 };
+    let line = (size * 1.7).round() as i32;
+    (size, Rect::new(r.x + 12, r.y + 8, (r.w - 24).max(1), (r.h - 16).max(1)), line)
+}
+
+/// Places the caret where a click at (x, y) landed in a text box at `r`.
+pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single: bool, x: i32, y: i32) {
+    let (size, inner, line_h) = metrics(r, font_size);
+    let lines = if single { vec![(0, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
+    let row = if single { 0 } else { (((y - inner.y).max(0) / line_h) as usize + e.top).min(lines.len().saturating_sub(1)) };
+    e.caret = stop_at(p, &e.text, lines[row], size, (x - inner.x) as f32);
+}
+
+/// Draws a text box: its glass, its lines (from `top`), and the caret when it has the keyboard
+/// (blinking with `phase`, seconds); an empty box shows its `hint` quietly.
+#[allow(clippy::too_many_arguments)]
+pub fn draw(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool, focused: bool, phase: f32, hint: &str) -> usize {
+    let (size, inner, line_h) = metrics(r, font_size);
+    p.round(r, 12.0, &mut |_, _, d| if d > -1.3 { crate::rgba(150, 255, 200, if focused { 150 } else { 70 }) } else { crate::rgba(4, 14, 9, 200) });
+    let lines = if single { vec![(0, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
+    let rows = (inner.h / line_h).max(1) as usize;
+    // keep the caret's line in view
+    let cl = caret_line(&lines, e.caret);
+    let mut top = e.top.min(lines.len().saturating_sub(1));
+    if cl < top {
+        top = cl;
+    } else if cl >= top + rows {
+        top = cl + 1 - rows;
+    }
+    if e.text.is_empty() && !hint.is_empty() {
+        p.text(hint, size, inner.x, inner.y + (line_h as f32 * 0.7) as i32, crate::DIM, false);
+    }
+    for (i, &(s, en)) in lines.iter().enumerate().skip(top).take(rows) {
+        let y = inner.y + (i - top) as i32 * line_h + (line_h as f32 * 0.7) as i32;
+        p.text(&e.text[s..en], size, inner.x, y, crate::TEXT, false);
+        if focused && i == cl && (phase * 2.0).fract() < 0.6 {
+            let cx = inner.x + p.width(&e.text[s..e.caret.clamp(s, en)], size, false).round() as i32;
+            p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), crate::rgba(52, 211, 153, 255));
+        }
+    }
+    top
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A painter whose letters are 10 px wide (marks none), with the plain stops and breaks.
+    struct Mono;
+    impl Painter for Mono {
+        fn fill(&mut self, _: Rect, _: u32) {}
+        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+            self.width(s, size, b)
+        }
+        fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+            (plain_stops(s).len() - 1) as f32 * 10.0
+        }
+        fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+    }
+
+    #[test]
+    fn lines_break_between_words_and_at_new_lines() {
+        let mut p = Mono;
+        let t = "one two three\nfour";
+        let lines: Vec<&str> = wrap(&mut p, t, 15.0, 80.0).iter().map(|&(s, e)| &t[s..e]).collect();
+        assert_eq!(lines, vec!["one two ", "three", "four"]);
+        // a word longer than the box breaks inside it
+        let t = "abcdefghijkl";
+        let lines: Vec<&str> = wrap(&mut p, t, 15.0, 50.0).iter().map(|&(s, e)| &t[s..e]).collect();
+        assert_eq!(lines, vec!["abcde", "fghij", "kl"]);
+    }
+
+    #[test]
+    fn the_caret_steps_over_whole_thai_letters() {
+        let mut p = Mono;
+        let mut e = Edit::new("ที่นี่");
+        key(&mut p, &mut e, EditKey::Left, false, 15.0, 500.0);
+        assert_eq!(&e.text[..e.caret], "ที่", "one stop back: before นี่ with both its marks");
+        key(&mut p, &mut e, EditKey::Left, false, 15.0, 500.0);
+        assert_eq!(e.caret, 0);
+        key(&mut p, &mut e, EditKey::Delete, false, 15.0, 500.0);
+        assert_eq!(e.text, "นี่", "Delete takes the letter with its marks");
+        key(&mut p, &mut e, EditKey::End, false, 15.0, 500.0);
+        key(&mut p, &mut e, EditKey::Backspace, false, 15.0, 500.0);
+        assert_eq!(e.text, "นี", "Backspace takes the last mark typed");
+        key(&mut p, &mut e, EditKey::Char('้'), false, 15.0, 500.0);
+        assert_eq!(e.text, "นี้");
+    }
+
+    #[test]
+    fn up_down_and_clicks_keep_the_column() {
+        let mut p = Mono;
+        let mut e = Edit::new("abcdef\nxy\nlmnopq");
+        e.caret = 4; // after abcd
+        key(&mut p, &mut e, EditKey::Down, false, 15.0, 500.0);
+        assert_eq!(e.caret, 9, "end of xy: the nearest");
+        key(&mut p, &mut e, EditKey::Down, false, 15.0, 500.0);
+        assert_eq!(&e.text[..e.caret], "abcdef\nxy\nlm");
+        key(&mut p, &mut e, EditKey::Enter, true, 15.0, 500.0);
+        assert!(!e.text[..e.caret].ends_with('\n'), "one line: Enter types nothing");
+        let r = Rect::new(0, 0, 300, 200);
+        click(&mut p, &mut e, r, 0, false, 12 + 31, 8 + 26 + 5);
+        assert_eq!(&e.text[..e.caret], "abcdef\nxy", "second line, after its third column: its end");
+    }
+}

@@ -20,6 +20,8 @@ pub fn kind_of(k: Kind) -> Option<phai_surface::Kind> {
         "Button" => phai_surface::Kind::Button,
         "Picture" => phai_surface::Kind::Picture,
         "Progress" => phai_surface::Kind::Progress,
+        "Edit" => phai_surface::Kind::Edit,
+        "Text" => phai_surface::Kind::Text,
         _ => phai_surface::Kind::Panel,
     })
 }

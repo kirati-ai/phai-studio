@@ -14,8 +14,10 @@
 //!
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
+pub mod edit;
 pub mod pixels;
 pub mod spring;
+pub use edit::{Edit, EditKey};
 pub use pixels::Pixels;
 pub use spring::{Spring, Springs};
 
@@ -85,6 +87,14 @@ pub trait Painter {
     fn width(&mut self, s: &str, size: f32, bold: bool) -> f32;
     /// Phai's 16 px icon `name` (assets/icons in phai-os), its top-left at (x, y).
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb);
+    /// Byte offsets where a caret may stand in `s` (never between a letter and its marks).
+    fn stops(&mut self, s: &str) -> Vec<usize> {
+        edit::plain_stops(s)
+    }
+    /// Byte offsets in `s` where a line may break (between words; Thai has no spaces between them).
+    fn breaks(&mut self, s: &str) -> Vec<usize> {
+        edit::plain_breaks(s)
+    }
 }
 
 /// What a control is. The `.phf` kinds a Phai form may hold.
@@ -103,6 +113,10 @@ pub enum Kind {
     Picture,
     /// A liquid tube, filled as [`Live::value`] says (0 to 1).
     Progress,
+    /// One line to type in ([`Live::edits`]); its words, when the program has none, are a hint.
+    Edit,
+    /// Many lines to type in, wrapped between words.
+    Text,
 }
 
 /// Anchors: which edges of the form a control keeps its distance to as the form is resized.
@@ -158,8 +172,12 @@ pub struct Live {
     pub value: HashMap<String, f32>,
     pub checked: HashSet<String>,
     pub hidden: HashSet<String>,
-    /// Seconds, for what flows.
+    /// Seconds, for what flows (and the caret's blink).
     pub phase: f32,
+    /// What is typed in each text box, by id.
+    pub edits: HashMap<String, Edit>,
+    /// The text box with the keyboard.
+    pub focus: Option<String>,
 }
 
 impl Live {
@@ -221,6 +239,35 @@ impl<'a> Form<'a> {
     pub fn hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
+    }
+
+    /// The text box at (x, y), if any, and where it is.
+    pub fn text_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).rev().find(|(c, r)| matches!(c.kind, Kind::Edit | Kind::Text) && !live.hidden.contains(c.id) && r.contains(x, y))
+    }
+
+    /// A click at (x, y): a text box takes the keyboard and its caret goes where the click landed
+    /// (true); anything else, false (ask [`Form::hit`] for a button).
+    pub fn click_text(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
+        let Some((c, r)) = self.text_box(area, live, x, y) else { return false };
+        let e = live.edits.entry(c.id.to_string()).or_default();
+        edit::click(p, e, r, c.font_size, c.kind == Kind::Edit, x, y);
+        live.focus = Some(c.id.to_string());
+        true
+    }
+
+    /// A key for the text box with the keyboard: true when it took the key (the program's own
+    /// keys, Escape and the like, are not its). The words changed: `live.edits[id]`.
+    pub fn type_key(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, k: EditKey) -> bool {
+        let Some(id) = live.focus.clone() else { return false };
+        let Some(i) = self.controls.iter().position(|c| c.id == id) else { return false };
+        let c = &self.controls[i];
+        let r = self.layout(area)[i];
+        let (size, inner, _) = edit::metrics(r, c.font_size);
+        let e = live.edits.entry(id).or_default();
+        edit::key(p, e, k, c.kind == Kind::Edit, size, inner.w as f32);
+        true
     }
 
     /// A control's spring's name: the form's name and its id.
@@ -333,6 +380,12 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
             Kind::Progress => {
                 let k = live.value.get(c.id).copied().unwrap_or(0.0);
                 liquid_bar(p, r, k, live.phase);
+            }
+            Kind::Edit | Kind::Text => {
+                let empty = Edit::default();
+                let e = live.edits.get(c.id).unwrap_or(&empty);
+                let focused = live.focus.as_deref() == Some(c.id);
+                edit::draw(p, e, r, c.font_size, c.kind == Kind::Edit, focused, live.phase, c.text);
             }
         }
     }
