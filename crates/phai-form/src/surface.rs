@@ -111,6 +111,16 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     let _ = writeln!(w, "    ],");
     let _ = writeln!(w, "}};");
     let _ = writeln!(w);
+    // the controls' words in English (text_en), for the form shown in English
+    let _ = writeln!(w, "/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.");
+    let _ = writeln!(w, "pub static ENGLISH: &[(&str, &str)] = &[");
+    for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
+        if let Some(en) = c.word("text_en").filter(|s| !s.is_empty()) {
+            let _ = writeln!(w, "    ({}, {}),", lit(&c.id), lit(en));
+        }
+    }
+    let _ = writeln!(w, "];");
+    let _ = writeln!(w);
     menus(w, f);
     let clicks = clicks(f);
     let _ = writeln!(w, "/// What its controls do: the method each click calls, given the control clicked (as WinForms'");
@@ -148,18 +158,32 @@ fn menus(w: &mut String, f: &FormFile) {
         let name = snake(&m.label.replace(['&', ' '], ""));
         let _ = writeln!(w, "/// The menu {:?} as designed.", m.label);
         let _ = writeln!(w, "pub fn menu_{name}() -> Vec<phai_surface::MenuItem> {{");
+        let _ = writeln!(w, "    menu_{name}_for(false)");
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+        let _ = writeln!(w, "/// The menu {:?}, its words in English when `english` (each item's label_en; none: its Thai).", m.label);
+        let _ = writeln!(w, "pub fn menu_{name}_for(english: bool) -> Vec<phai_surface::MenuItem> {{");
         let _ = writeln!(w, "    use phai_surface::MenuItem;");
+        let _ = writeln!(w, "    let _ = english;");
         let _ = writeln!(w, "    vec![");
+        // words as `if english { "New tab" } else { "แท็บใหม่" }` when the item has both
+        let words = |it: &crate::MenuItem| -> String {
+            let th = it.label.as_deref().unwrap_or("");
+            match it.label_en.as_deref().filter(|e| !e.is_empty()) {
+                Some(en) => format!("if english {{ {} }} else {{ {} }}", lit(en), lit(th)),
+                None => lit(th),
+            }
+        };
         for it in &m.items {
             let id = it.id.as_deref().unwrap_or("");
-            let label = it.label.as_deref().unwrap_or("");
+            let label = &words(it);
             if it.separator {
                 let _ = writeln!(w, "        MenuItem::line(),");
             } else if !it.items.is_empty() {
-                let parts: Vec<String> = it.items.iter().map(|p| format!("({}, {})", lit(if p.disabled { "" } else { p.id.as_deref().unwrap_or("") }), lit(p.label.as_deref().unwrap_or("")))).collect();
-                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).parts(&[{}]),", lit(id), lit(label), lit(it.glyph.as_deref().unwrap_or("")), parts.join(", "));
+                let parts: Vec<String> = it.items.iter().map(|p| format!("({}, {})", lit(if p.disabled { "" } else { p.id.as_deref().unwrap_or("") }), words(p))).collect();
+                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).parts(&[{}]),", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), parts.join(", "));
             } else {
-                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}),", lit(id), lit(label), lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
+                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}),", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
             }
         }
         let _ = writeln!(w, "    ]");
@@ -267,6 +291,8 @@ on_click = "restart"
         assert!(code.contains("anchor: 16,"), "none: centred");
         assert!(code.contains("pub trait ServerManagerEvents {\n    fn page_overview(&mut self, sender: &Control) {\n        let _ = sender;\n    }\n"), "{code}");
         assert!(code.contains("        \"restart\" => events.restart(c),"));
+        let en = generate(&FormFile::parse(&SRC.replace("text = \"เริ่มเครื่องใหม่\"", "text = \"เริ่มเครื่องใหม่\"\ntext_en = \"Restart\"")).unwrap(), "x.phf");
+        assert!(en.contains("pub static ENGLISH: &[(&str, &str)] = &[\n    (\"restart\", \"Restart\"),\n];"), "{en}");
         assert_eq!(lit("ก\"\\ข\n"), "\"ก\\\"\\\\ข\\n\"", "quotes, backslashes and new lines escaped");
         // the program's own file, once
         let stub = user_stub(&f);
@@ -284,12 +310,13 @@ on_click = "restart"
     #[test]
     fn a_phai_form_s_menu_is_written_as_rows() {
         let src = format!(
-            "{SRC}\n[[menu]]\nlabel = \"main\"\nitems = [\n  {{ id = \"new_tab\", label = \"แท็บใหม่\", key = \"Ctrl+T\", glyph = \"add\" }},\n  {{ separator = true }},\n  {{ label = \"ซูม\", items = [{{ id = \"zoom_out\", label = \"−\" }}, {{ id = \"zoom_level\", label = \"100%\", disabled = true }}, {{ id = \"zoom_in\", label = \"+\" }}] }},\n]\n"
+            "{SRC}\n[[menu]]\nlabel = \"main\"\nitems = [\n  {{ id = \"new_tab\", label = \"แท็บใหม่\", label_en = \"New tab\", key = \"Ctrl+T\", glyph = \"add\" }},\n  {{ separator = true }},\n  {{ label = \"ซูม\", items = [{{ id = \"zoom_out\", label = \"−\" }}, {{ id = \"zoom_level\", label = \"100%\", disabled = true }}, {{ id = \"zoom_in\", label = \"+\" }}] }},\n]\n"
         );
         let f = FormFile::parse(&src).expect("a Phai form's menu names Phai's icons");
         let code = generate(&f, "browser.phf");
         assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {"), "{code}");
-        assert!(code.contains(r#"MenuItem::new("new_tab", "แท็บใหม่").icon("add").keys("Ctrl+T"),"#), "{code}");
+        assert!(code.contains(r#"MenuItem::new("new_tab", if english { "New tab" } else { "แท็บใหม่" }).icon("add").keys("Ctrl+T"),"#), "{code}");
+        assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {\n    menu_main_for(false)\n}"), "{code}");
         assert!(code.contains("MenuItem::line(),"));
         assert!(code.contains(r#"MenuItem::new("", "ซูม").icon("").parts(&[("zoom_out", "−"), ("", "100%"), ("zoom_in", "+")]),"#), "{code}");
     }

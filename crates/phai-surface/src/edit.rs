@@ -312,12 +312,17 @@ pub fn draw_in(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: b
         let from = if focused { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
         let to = line_to(p, &e.text, from, size, inner.w as f32);
         if let Some((a, b)) = chosen {
+            // the words chosen as Chrome shows them: a solid band in the accent, white words on it
             let (a, b) = (a.clamp(from, to), b.clamp(from, to));
             let x0 = inner.x + p.width(&e.text[from..a], size, false).round() as i32;
             let x1 = inner.x + p.width(&e.text[from..b], size, false).round() as i32;
-            p.fill(Rect::new(x0, y - (size * 0.95) as i32, (x1 - x0).max(0), (size * 1.25) as i32), sel);
+            p.fill(Rect::new(x0 - 1, y - (size * 0.95) as i32, (x1 - x0 + 2).max(0), (size * 1.25) as i32), crate::Theme::solid(t.accent));
+            p.text(&e.text[from..a], size, inner.x, y, t.text, false);
+            p.text(&e.text[a..b], size, x0, y, (255, 255, 255), false);
+            p.text(&e.text[b..to], size, x1, y, t.text, false);
+        } else {
+            p.text(&e.text[from..to], size, inner.x, y, t.text, false);
         }
-        p.text(&e.text[from..to], size, inner.x, y, t.text, false);
         if focused && chosen.is_none() && (phase * 2.0).fract() < 0.6 {
             let cx = inner.x + p.width(&e.text[from..e.caret.clamp(from, to)], size, false).round() as i32;
             p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), caret);

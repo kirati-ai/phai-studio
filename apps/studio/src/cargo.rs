@@ -247,6 +247,135 @@ pub fn table_field(text: &str, table: &str, key: &str) -> Option<String> {
     None
 }
 
+/// A project's own way to build, from its Cargo.toml: `[package.metadata.phai.build]` (or
+/// `[workspace.metadata.phai.build]` in a workspace's), and `.env` under it. A project built on
+/// another's work (Phai Browser on Servo's) says where that work is built and what it needs, so
+/// Studio's Build reuses it, as fast as the project's own script (the owner, 2026-12-04: "ถ้า build
+/// ผ่าน phai studio จะเร็วนะ"):
+///
+/// ```toml
+/// [workspace.metadata.phai.build]
+/// target_dir = "servo/target"        # CARGO_TARGET_DIR, from the project's folder
+/// path = "C:/Program Files/LLVM/bin; servo/target/dependencies/gstreamer/1.0/msvc_x86_64/bin"
+/// release = true                     # always Release (a Debug build of it would take hours)
+/// hide_folders = false               # keep RUSTFLAGS as they are: changing them builds it all again
+/// [workspace.metadata.phai.build.env]
+/// LIBCLANG_PATH = "C:/Program Files/LLVM/lib"
+/// ```
+/// `${NAME}` in a value is that environment variable (`${USERNAME}`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BuildSetup {
+    pub target_dir: Option<PathBuf>,
+    /// Folders put before the PATH, in order.
+    pub path: Vec<PathBuf>,
+    pub env: Vec<(String, String)>,
+    pub release: bool,
+    pub hide_folders: bool,
+}
+
+impl Default for BuildSetup {
+    fn default() -> BuildSetup {
+        BuildSetup { target_dir: None, path: Vec::new(), env: Vec::new(), release: false, hide_folders: true }
+    }
+}
+
+/// `${NAME}` in `s` as the environment variable NAME (empty when it is not set).
+fn expand(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("${") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        match after.find('}') {
+            Some(j) => {
+                out.push_str(&std::env::var(&after[..j]).unwrap_or_default());
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A folder named in the setup: as it is when whole, else from the project's folder.
+fn place(s: &str, project: &Path) -> PathBuf {
+    let p = PathBuf::from(expand(s.trim()));
+    if p.is_absolute() {
+        p
+    } else {
+        project.join(p)
+    }
+}
+
+/// The build setup in a Cargo.toml's text (`project`: its folder).
+pub fn parse_build_setup(text: &str, project: &Path) -> BuildSetup {
+    let mut b = BuildSetup::default();
+    for table in ["[package.metadata.phai.build]", "[workspace.metadata.phai.build]"] {
+        let field = |k: &str| table_field(text, table, k);
+        if let Some(t) = field("target_dir").filter(|t| !t.is_empty()) {
+            b.target_dir = Some(place(&t, project));
+        }
+        if let Some(p) = field("path") {
+            b.path.extend(p.split(';').filter(|x| !x.trim().is_empty()).map(|x| place(x, project)));
+        }
+        if let Some(r) = field("release") {
+            b.release = r == "true";
+        }
+        if let Some(h) = field("hide_folders") {
+            b.hide_folders = h != "false";
+        }
+        let env_table = format!("{}.env]", &table[..table.len() - 1]);
+        let mut inside = false;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('[') {
+                inside = line == env_table;
+            } else if inside {
+                if let Some((k, v)) = line.split_once('=') {
+                    let v = v.trim();
+                    let v = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(v);
+                    b.env.push((k.trim().to_string(), expand(v)));
+                }
+            }
+        }
+    }
+    b
+}
+
+/// The project's build setup (none: Cargo as it is).
+pub fn build_setup(project: &Path) -> BuildSetup {
+    std::fs::read_to_string(project.join("Cargo.toml")).map(|t| parse_build_setup(&t, project)).unwrap_or_default()
+}
+
+/// Cargo's environment as the setup says.
+fn apply_setup(cmd: &mut Command, b: &BuildSetup) {
+    if let Some(t) = &b.target_dir {
+        cmd.env("CARGO_TARGET_DIR", t);
+    }
+    if !b.path.is_empty() {
+        let mut all: Vec<PathBuf> = b.path.clone();
+        all.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+        if let Ok(p) = std::env::join_paths(all) {
+            cmd.env("PATH", p);
+        }
+    }
+    for (k, v) in &b.env {
+        cmd.env(k, v);
+    }
+}
+
+/// A step's arguments as the setup says: `--release` added when the project always builds Release.
+pub fn setup_args(args: &[String], b: &BuildSetup) -> Vec<String> {
+    let mut a = args.to_vec();
+    if b.release && matches!(a.first().map(String::as_str), Some("build" | "test" | "clippy" | "clean")) && !a.iter().any(|x| x == "--release") {
+        a.push("--release".into());
+    }
+    a
+}
+
 /// The text with `key` of `table` set (`value` empty: taken out); the table added at the end
 /// when there is none.
 pub fn with_table_field(text: &str, table: &str, key: &str, value: &str) -> String {
@@ -727,6 +856,10 @@ pub fn warm_up(project: &Path) {
         return;
     }
     let Some(name) = package_name(project) else { return };
+    // a project with its own way to build (Servo under it): never a Debug build behind its back
+    if build_setup(project) != BuildSetup::default() {
+        return;
+    }
     if project.join("target").join("debug").join(format!("{name}.exe")).is_file() {
         return;
     }
@@ -758,12 +891,17 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
             None => out.no_cargo = true,
             Some(cargo) => {
                 let manifest = project.join("Cargo.toml");
+                // the project's own way to build (Cargo.toml's [package.metadata.phai.build])
+                let setup = build_setup(project);
+                let args = &setup_args(args, &setup)[..];
                 post_line(target, format!("> cargo {} --manifest-path {}", args.join(" "), manifest.display()));
                 out.ok = false;
                 let mut cmd = Command::new(cargo);
                 cmd.args(args).arg("--manifest-path").arg(&manifest);
-                // A Release build is the one handed to others: this computer's folders kept out.
-                if args.iter().any(|a| a == "--release") && args.first().is_some_and(|a| a != "clean") {
+                apply_setup(&mut cmd, &setup);
+                // A Release build is the one handed to others: this computer's folders kept out
+                // (unless the project says its RUSTFLAGS must stay: a change builds all again).
+                if setup.hide_folders && args.iter().any(|a| a == "--release") && args.first().is_some_and(|a| a != "clean") {
                     hide_folders(&mut cmd, project);
                 }
                 let child = cmd
@@ -838,6 +976,23 @@ pub fn run(exe: &Path, target: HWND) -> std::io::Result<Child> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_says_how_it_is_built() {
+        let toml = "[workspace]\nmembers = [\"crates/phai-browser\"]\n\n[workspace.metadata.phai.build]\ntarget_dir = \"servo/target\"\npath = \"C:/Program Files/LLVM/bin; servo/bin\"\nrelease = true\nhide_folders = false\n\n[workspace.metadata.phai.build.env]\nLIBCLANG_PATH = \"C:/Program Files/LLVM/lib\"\nPYTHON3 = \"python\"\n";
+        let project = Path::new("D:/p");
+        let b = parse_build_setup(toml, project);
+        assert_eq!(b.target_dir, Some(project.join("servo/target")));
+        assert_eq!(b.path, vec![PathBuf::from("C:/Program Files/LLVM/bin"), project.join("servo/bin")]);
+        assert_eq!(b.env, vec![("LIBCLANG_PATH".to_string(), "C:/Program Files/LLVM/lib".to_string()), ("PYTHON3".to_string(), "python".to_string())]);
+        assert!(b.release && !b.hide_folders);
+        let a = setup_args(&["build".to_string(), "--message-format=json".to_string()], &b);
+        assert_eq!(a.last().map(String::as_str), Some("--release"), "always Release");
+        assert_eq!(setup_args(&["build".to_string(), "--release".to_string()], &b).len(), 2, "once");
+        assert_eq!(parse_build_setup("[package]\nname = \"x\"\n", project), BuildSetup::default(), "none: Cargo as it is");
+        std::env::set_var("PHAI_TEST_NAME", "rung");
+        assert_eq!(expand("C:/Users/${PHAI_TEST_NAME}/.local/bin"), "C:/Users/rung/.local/bin");
+    }
 
     #[test]
     fn nothing_building_nothing_to_cancel() {

@@ -82,6 +82,7 @@ pub const CONTROL: &[Spec] = &[
     // Every control.
     spec("tab_index", "TabIndex", "Behavior", Ty::Int(0, 999), "", FOCUSABLE, How::Code, "Its place in the order Tab moves through; unset, the form's order."),
     spec("tab_stop", "TabStop", "Behavior", Ty::Bool, "true", FOCUSABLE, How::Call, "Whether Tab stops on it."),
+    spec("text_en", "Text (English)", "Appearance", Ty::Words, "", &[], How::Code, "Its words in English, for a form for Phai OS shown in English (phai_surface::Live::english); none: its Thai words."),
     runtime_only(spec("tooltip", "ToolTip", "Appearance", Ty::Words, "", &[], How::Call, "Words shown when the mouse rests on it.")),
     runtime_only(spec("cursor", "Cursor", "Appearance", Ty::Choice(CURSORS), "default", &[], How::Call, "The mouse pointer over it.")),
     spec("border_width", "Border width", "Appearance", Ty::Int(0, 8), "", &[], How::Css("border-width: {}px"), "Its border's thickness, pixels - #id { border-width }."),

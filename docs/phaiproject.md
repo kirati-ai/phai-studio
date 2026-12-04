@@ -60,3 +60,24 @@ path = "phai-sql"
 
 โค้ดอยู่ที่ `apps/studio/src/projfile.rs` (อ่านและเขียนไฟล์ มีเทสต์), `explorer.rs` (หน้าต่าง Project) และ `main.rs`
 (`open_any`, `open_workspace`) icon วาดด้วย `apps/studio/art/make_project_icons.py`
+
+## วิธี build ของโปรเจกต์เอง — `[package.metadata.phai.build]` (2026-12-04)
+
+โปรเจกต์ที่ต่อยอดจากงานใหญ่ที่ build ไว้แล้ว (Phai Browser บน Servo) บอก Studio ได้ว่า build ที่ไหน ต้องมีอะไรใน PATH
+และต้องเป็น Release เสมอ เมนู Build ของ Studio จึงใช้ของที่ build ไว้แล้ว เร็วเท่าสคริปต์ของโปรเจกต์เอง
+(เจ้านาย: "ถ้า build ผ่าน phai studio จะเร็วนะ") ใน workspace ใช้ `[workspace.metadata.phai.build]`:
+
+```toml
+[workspace.metadata.phai.build]
+target_dir = "servo/target"        # CARGO_TARGET_DIR นับจากโฟลเดอร์โปรเจกต์
+path = "C:/Program Files/LLVM/bin; servo/target/dependencies/gstreamer/1.0/msvc_x86_64/bin; C:/Users/${USERNAME}/.local/bin"
+release = true                     # Release เสมอ (Debug ของ Servo ใช้เวลาเป็นชั่วโมง)
+hide_folders = false               # ไม่แตะ RUSTFLAGS: เปลี่ยนเมื่อไร build ใหม่ทั้งหมด
+
+[workspace.metadata.phai.build.env]
+LIBCLANG_PATH = "C:/Program Files/LLVM/lib"
+```
+
+`${NAME}` คือค่าตัวแปรแวดล้อม; โปรเจกต์ที่มีค่าเหล่านี้ Studio ไม่ build Debug ล่วงหน้าให้ตอนเปิดฟอร์ม
+(โค้ด: `apps/studio/src/cargo.rs` `BuildSetup`) Cargo ทำงานจากโฟลเดอร์โปรเจกต์เสมอ ห้ามจากโฟลเดอร์ย่อยอย่าง `servo/`
+ที่มี `.cargo/config.toml` ของตัวเอง (ค่าต่างกันทำให้ build ใหม่ทั้งหมด)

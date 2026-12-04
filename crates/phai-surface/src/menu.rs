@@ -72,6 +72,12 @@ const LINE: i32 = 13;
 const PAD: i32 = 8;
 const PART_W: i32 = 42;
 
+/// A small button's width for its words: 8 px a letter (Thai marks not counted) and room round them.
+fn part_w(words: &str) -> i32 {
+    let letters = words.chars().filter(|c| !matches!(*c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)).count() as i32;
+    (letters * 8 + 18).max(PART_W)
+}
+
 impl Menu {
     /// A menu whose top-right corner is at (`right`, `top`).
     pub fn new(items: Vec<MenuItem>, right: i32, top: i32) -> Menu {
@@ -95,9 +101,18 @@ impl Menu {
     }
 
     /// Where the small buttons of a row are, right to left from its end.
-    pub fn part_rects(row: Rect, n: usize) -> Vec<Rect> {
-        let n = n as i32;
-        (0..n).map(|k| Rect::new(row.right() - 8 - (n - k) * PART_W, row.y + 3, PART_W - 2, row.h - 6)).collect()
+    /// Each is wide enough for its words (`English` wider than `−`), at least 42 px.
+    pub fn part_rects(row: Rect, parts: &[(String, String)]) -> Vec<Rect> {
+        let widths: Vec<i32> = parts.iter().map(|(_, w)| part_w(w)).collect();
+        let mut x = row.right() - 8 - widths.iter().sum::<i32>();
+        widths
+            .iter()
+            .map(|w| {
+                let r = Rect::new(x, row.y + 3, w - 2, row.h - 6);
+                x += w;
+                r
+            })
+            .collect()
     }
 
     /// What is at (x, y): a row, one of its buttons, the menu itself, or outside it.
@@ -111,7 +126,7 @@ impl Menu {
                 continue;
             }
             if !item.parts.is_empty() {
-                for ((id, _), pr) in item.parts.iter().zip(Menu::part_rects(r, item.parts.len())) {
+                for ((id, _), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
                     if pr.contains(x, y) && !id.is_empty() {
                         return MenuHit::Item(id.clone());
                     }
@@ -159,14 +174,14 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
             p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, t.dim);
         }
         let keys_w = if item.keys.is_empty() { 0 } else { p.width(&item.keys, 13.0, false) as i32 + 14 };
-        let parts_w = item.parts.len() as i32 * PART_W + (if item.parts.is_empty() { 0 } else { 12 });
+        let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });
         let words = fit(p, &item.words, size, false, (r.w - 44 - keys_w - parts_w) as f32);
         p.text(&words, size, r.x + 42, base, t.text, false);
         if keys_w > 0 {
             let w = p.width(&item.keys, 13.0, false) as i32;
             p.text(&item.keys, 13.0, r.right() - 12 - w, base, t.dim, false);
         }
-        for ((id, words), pr) in item.parts.iter().zip(Menu::part_rects(r, item.parts.len())) {
+        for ((id, words), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
             if !id.is_empty() {
                 let k = lit(id);
                 p.round(pr, 8.0, &mut |_, _, d| if d > -1.2 { t.lit(50) } else { t.lit((14.0 + 30.0 * k.min(1.2)) as u8) });
@@ -207,7 +222,8 @@ mod tests {
         assert_eq!(paper.h, 8 * 2 + 36 * 3 + 13);
         assert_eq!(m.hit(area, rows[0].x + 50, rows[0].y + 10), MenuHit::Item("new_tab".into()));
         assert_eq!(m.hit(area, rows[1].x + 50, rows[1].y + 5), MenuHit::Inside, "a line is nothing to choose");
-        let parts = Menu::part_rects(rows[2], 3);
+        let parts = Menu::part_rects(rows[2], &m.items[2].parts);
+        assert!(Menu::part_rects(rows[2], &[("en".into(), "English".into())])[0].w > parts[0].w, "English wider than −");
         assert_eq!(m.hit(area, parts[2].x + 5, parts[2].y + 5), MenuHit::Item("zoom_in".into()));
         assert_eq!(m.hit(area, parts[1].x + 5, parts[1].y + 5), MenuHit::Inside, "100% is words only");
         assert_eq!(m.hit(area, rows[2].x + 20, rows[2].y + 10), MenuHit::Inside, "the zoom row's own words");

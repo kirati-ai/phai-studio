@@ -118,7 +118,7 @@ pub enum Kind {
     /// only while it has words ([`draw_over`]).
     Label,
     /// A capsule of glass (class `primary`: lit emerald; `flat`: no capsule until the pointer is on
-    /// it, then a soft light and rim), its icon `image` before its words when
+    /// it, then a soft light and rim; checked, its icon in the accent: a page bookmarked), its icon `image` before its words when
     /// it has one (in the middle when it has no words); class `nav`: a row of a page list, its icon `image`, with a pill sliding to the
     /// one checked.
     Button,
@@ -208,6 +208,9 @@ pub struct Live {
     pub theme: Theme,
     /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
     pub menu: Option<Menu>,
+    /// The form in English: its controls' English words by id (`ENGLISH` of its `_ui.rs`, from
+    /// each control's `text_en`); none: its own (Thai) words.
+    pub english: Option<&'static [(&'static str, &'static str)]>,
 }
 
 impl Live {
@@ -223,7 +226,11 @@ impl Live {
         self.checked.insert(id.to_string());
     }
     fn words<'a>(&'a self, c: &'a Control) -> &'a str {
-        self.text.get(c.id).map(|s| s.as_str()).unwrap_or(c.text)
+        self.text.get(c.id).map(|s| s.as_str()).unwrap_or_else(|| self.designed(c))
+    }
+    /// A control's words as designed, in the form's language (a text box's hint, a button's words).
+    pub fn designed<'a>(&'a self, c: &'a Control) -> &'a str {
+        self.english.and_then(|en| en.iter().find(|(id, _)| *id == c.id).map(|(_, w)| *w)).unwrap_or(c.text)
     }
 }
 
@@ -449,8 +456,9 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
                 // "toolbar ไม่เอา bold"), unless the form says bold
                 let bold = c.bold || !flat;
                 if !c.image.is_empty() && words.is_empty() {
-                    // an icon alone, in the middle
-                    p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, t.text);
+                    // an icon alone, in the middle; a flat one checked (a page bookmarked: ☆) in the accent
+                    let ink = if flat && live.checked.contains(c.id) { t.accent } else { t.text };
+                    p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, ink);
                 } else if c.image.is_empty() {
                     let w = p.width(words, size, bold) as i32;
                     p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), t.text, bold);
@@ -499,7 +507,7 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
                 let e = live.edits.get(c.id).unwrap_or(&empty);
                 let focused = live.focus.as_deref() == Some(c.id);
                 let bare = c.kind == Kind::Edit && c.is("address");
-                edit::draw_in(p, e, r, c.font_size, c.kind == Kind::Edit, focused, live.phase, c.text, &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
+                edit::draw_in(p, e, r, c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
             }
         }
     }
@@ -821,6 +829,14 @@ mod tests {
         assert!(!p.words.iter().any(|w| w.0 == "ออก"), "the menu is not under the program's drawing");
         draw_over(&mut p, &BAR, area, &live, None);
         assert!(p.words.iter().any(|w| w.0 == "ออก"), "the menu drawn over everything");
+        // in English: the form's English words (its hint, its button)
+        static EN: [(&str, &str); 2] = [("address", "Search or type a web address"), ("go", "Go")];
+        live.menu = None;
+        live.english = Some(&EN);
+        live.edits.insert("address".into(), Edit::new(""));
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &BAR, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "Go") && p.words.iter().any(|w| w.0 == "Search or type a web address"), "{:?}", p.words);
     }
 
     /// A flat button shows no edge at rest; under the pointer its rim comes up.
