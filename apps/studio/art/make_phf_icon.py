@@ -1,5 +1,5 @@
 """Draws phf.ico, the icon of a Phai form file (.phf) in Explorer: a page with its corner folded, in
-Phai Studio's greens, holding a small window - its title bar, a box and a button - and a bamboo
+Phai Studio's blues, holding a small window - its title bar, a box and a button - and a bamboo
 leaf from Phai Studio's mark. The small sizes are drawn simpler, so they stay clear.
 
     python apps/studio/art/make_phf_icon.py      ->  apps/studio/phf.ico
@@ -10,11 +10,11 @@ import struct
 
 from PIL import Image, ImageDraw
 
-DEEP = (11, 94, 66, 255)      # #0b5e42, the mark's ring and brackets
-LEAF = (23, 138, 95, 255)     # #178a5f
-PALE = (198, 236, 217, 255)   # #c6ecd9, the culm's joints
+DEEP = (18, 74, 156, 255)     # #124a9c, the mark's ring and brackets (Studio's blue, 2026-12-05)
+LEAF = (47, 125, 224, 255)    # #2f7de0
+PALE = (207, 225, 250, 255)   # #cfe1fa, the culm's joints
 WHITE = (255, 255, 255, 255)
-LINE = (160, 178, 170, 255)
+LINE = (160, 172, 190, 255)
 
 
 def page(d, s, k):

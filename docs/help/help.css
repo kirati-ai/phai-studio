@@ -5,9 +5,9 @@
   --muted: #5f6368;
   --line: #e1e4e8;
   --panel: #f6f8fa;
-  --accent: #12855f;
+  --accent: #1a64c8;
   --code-bg: #f3f4f6;
-  --note: #e8f4ee;
+  --note: #e8f0fb;
   --warn: #fff6e0;
 }
 @media (prefers-color-scheme: dark) {
@@ -17,9 +17,9 @@
     --muted: #a0a0a0;
     --line: #3a3a3a;
     --panel: #252526;
-    --accent: #3fbf8f;
+    --accent: #4c9be8;
     --code-bg: #2a2a2b;
-    --note: #1f3a2f;
+    --note: #1d2d42;
     --warn: #3a3220;
   }
 }

@@ -1,5 +1,5 @@
 """Draws phj.ico and phw.ico, the icons of a Phai Studio project file (.phj) and workspace file
-(.phw) in Explorer, beside phf.ico (make_phf_icon.py) and in its greens: a page with its corner
+(.phw) in Explorer, beside phf.ico (make_phf_icon.py) and in its blues: a page with its corner
 folded and the bamboo leaves, holding a project's tree - a top row and two rows under it. A
 workspace is two such pages, one behind the other. The small sizes are drawn simpler.
 
