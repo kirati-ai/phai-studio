@@ -164,6 +164,57 @@ fn fill(polys: &[Vec<P>], rule: FillRule, w: usize, h: usize, cover: &mut [f32])
     }
 }
 
+/// `m` undone (None when it flattens everything).
+fn invert(m: &Matrix) -> Option<Matrix> {
+    let det = m[0] * m[3] - m[1] * m[2];
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let (a, b, c, d) = (m[3] / det, -m[1] / det, -m[2] / det, m[0] / det);
+    Some([a, b, c, d, -(a * m[4] + c * m[5]), -(b * m[4] + d * m[5])])
+}
+
+/// The box around a shape's outline in its own units (before its transform).
+fn bounds(subs: &[Sub]) -> Option<(P, P)> {
+    let mut lo = (f64::MAX, f64::MAX);
+    let mut hi = (f64::MIN, f64::MIN);
+    for sb in subs {
+        for p in flatten(sb, &crate::IDENTITY) {
+            lo = (lo.0.min(p.0), lo.1.min(p.1));
+            hi = (hi.0.max(p.0), hi.1.max(p.1));
+        }
+    }
+    (lo.0 <= hi.0).then_some((lo, hi))
+}
+
+/// Where each pixel falls along a gradient (0 at its start, 1 at its end), for a shape drawn
+/// with `m` (its units to pixels): None when SVG draws nothing (a box of no width or height with
+/// objectBoundingBox, or a gradient of no length).
+fn gradient_place(g: &crate::Gradient, subs: &[Sub], m: &Matrix) -> Option<impl Fn(f64, f64) -> f64> {
+    // gradient space to the shape's units: its bounding box, or as it is
+    let to_user: Matrix = if g.user_space {
+        crate::IDENTITY
+    } else {
+        let (lo, hi) = bounds(subs)?;
+        let (w, h) = (hi.0 - lo.0, hi.1 - lo.1);
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        [w, 0.0, 0.0, h, lo.0, lo.1]
+    };
+    let back = invert(&crate::then(&to_user, m))?;
+    let (d0, d1) = (g.to.0 - g.from.0, g.to.1 - g.from.1);
+    let len2 = d0 * d0 + d1 * d1;
+    if len2 <= 0.0 {
+        return None;
+    }
+    let from = g.from;
+    Some(move |x: f64, y: f64| {
+        let q = apply(&back, (x, y));
+        ((q.0 - from.0) * d0 + (q.1 - from.1) * d1) / len2
+    })
+}
+
 /// Draws `icon` into a `width` × `height` picture, `color` for `currentColor`.
 pub fn draw(icon: &Icon, width: usize, height: usize, color: (u8, u8, u8)) -> Image {
     // viewBox to pixels (preserveAspectRatio xMidYMid meet, SVG's default)
@@ -176,31 +227,48 @@ pub fn draw(icon: &Icon, width: usize, height: usize, color: (u8, u8, u8)) -> Im
         let m = crate::then(&shape.style.transform, &view);
         let scale = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
         let lines: Vec<(Vec<P>, bool)> = shape.subs.iter().map(|sb| (flatten(sb, &m), sb.closed)).collect();
-        let mut layers: Vec<(Paint, Vec<Vec<P>>, FillRule)> = Vec::new();
+        let mut layers: Vec<(Paint, Vec<Vec<P>>, FillRule, f64)> = Vec::new();
         if shape.style.fill != Paint::None {
             let polys: Vec<Vec<P>> = lines.iter().filter(|(p, _)| p.len() > 2).map(|(p, _)| p.clone()).collect();
-            layers.push((shape.style.fill, polys, shape.style.rule));
+            layers.push((shape.style.fill, polys, shape.style.rule, shape.style.fill_opacity));
         }
         if shape.style.stroke != Paint::None {
             let mut polys = Vec::new();
             for (p, closed) in &lines {
                 stroke_outlines(p, *closed, shape.style.width * scale, shape.style.cap, &mut polys);
             }
-            layers.push((shape.style.stroke, polys, FillRule::NonZero));
+            layers.push((shape.style.stroke, polys, FillRule::NonZero, shape.style.stroke_opacity));
         }
-        for (paint, polys, rule) in layers {
-            let (r, g, b) = match paint {
-                Paint::Rgb(r, g, b) => (r, g, b),
-                _ => color,
+        for (paint, polys, rule, own_opacity) in layers {
+            // the colour of each pixel: one, or along a gradient
+            let solid = |(r, g, b): (u8, u8, u8)| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
+            let gradient = match paint {
+                Paint::Gradient(i) => match icon.gradients.get(i as usize) {
+                    Some(g) => match gradient_place(g, &shape.subs, &m) {
+                        Some(place) => Some((g, place)),
+                        None => continue,
+                    },
+                    None => continue,
+                },
+                _ => None,
+            };
+            let one = match paint {
+                Paint::Rgb(r, g, b) => solid((r, g, b)),
+                _ => solid(color),
             };
             let mut cover = vec![0f32; width * height];
             fill(&polys, rule, width, height, &mut cover);
-            let src = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
-            for (px, c) in acc.iter_mut().zip(&cover) {
-                let a = c.min(1.0) * shape.style.opacity as f32;
-                if a <= 0.0 {
+            let opacity = (shape.style.opacity * own_opacity) as f32;
+            for (i, (px, c)) in acc.iter_mut().zip(&cover).enumerate() {
+                let cov = c.min(1.0) * opacity;
+                if cov <= 0.0 {
                     continue;
                 }
+                let src = match &gradient {
+                    Some((g, place)) => g.at(place((i % width) as f64 + 0.5, (i / width) as f64 + 0.5)),
+                    None => one,
+                };
+                let a = cov * src[3];
                 for k in 0..3 {
                     px[k] = src[k] * a + px[k] * (1.0 - a);
                 }

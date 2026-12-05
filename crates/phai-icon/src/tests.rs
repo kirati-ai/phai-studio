@@ -82,3 +82,38 @@ fn strokes_cover_their_width() {
     let sum: f64 = (0..100 * 100).map(|i| img.alpha(i % 100, i / 100) as f64 / 255.0).sum();
     assert!((sum / (std::f64::consts::PI * 1600.0) - 1.0).abs() < 0.01, "{sum}");
 }
+
+#[test]
+fn a_logo_has_gradients_uses_and_opacities() {
+    let logo = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">
+  <defs>
+    <linearGradient id="g"><stop offset="0" stop-color="#ff0000"/><stop offset="100%" stop-color="#0000ff"/></linearGradient>
+    <linearGradient id="u" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="8"><stop offset="0" stop-color="#00ff00"/><stop offset="1" stop-color="#00ff00" stop-opacity="0"/></linearGradient>
+    <rect id="r" x="0" y="0" width="8" height="2" fill="url(#g)"/>
+  </defs>
+  <use href="#r"/>
+  <use href="#r" y="4" fill-opacity="0.5"/>
+  <line x1="1" y1="7" x2="7" y2="7" stroke="url(#u)" stroke-width="1"/>
+</svg>"##;
+    assert!(read(logo, Kind::Icon).is_err(), "an icon keeps to one colour");
+    assert!(read(logo, Kind::Mark).is_err(), "the mark too has no gradients");
+    let i = read(logo, Kind::Logo).unwrap();
+    assert_eq!((i.shapes.len(), i.gradients.len()), (3, 2), "two uses of one rect, and the line");
+    let img = draw::draw(&i, 8, 8, (0, 0, 0));
+    let px = |x: usize, y: usize| { let k = (y * 8 + x) * 4; [img.rgba[k], img.rgba[k + 1], img.rgba[k + 2], img.rgba[k + 3]] };
+    // red to blue across the rect's own box
+    assert!(px(0, 0)[0] > 200 && px(0, 0)[2] < 40, "{:?}", px(0, 0));
+    assert!(px(7, 0)[2] > 200 && px(7, 0)[0] < 40, "{:?}", px(7, 0));
+    // the second use moved down 4 and half see-through
+    assert_eq!(px(3, 2)[3], 0, "between the two");
+    assert!((120..=135).contains(&px(3, 4)[3]), "fill-opacity 0.5: {:?}", px(3, 4));
+    // a straight line with a gradient in the picture's units is drawn, fading down the picture
+    assert!(px(4, 7)[1] > 200 && px(4, 7)[3] > 0 && px(4, 7)[3] < 128, "{:?}", px(4, 7));
+}
+
+#[test]
+fn a_logo_refuses_what_it_cannot_draw() {
+    let p = read(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><use href="#nothing"/><rect width="1" height="1" fill="url(#none)"/></svg>"##, Kind::Logo).unwrap_err();
+    assert!(p.iter().any(|p| p.message.contains("use: no element")), "{p:?}");
+    assert!(p.iter().any(|p| p.message.contains("no linearGradient")), "{p:?}");
+}

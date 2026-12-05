@@ -14,6 +14,10 @@ Usage:
 
 fn kind_of(path: &str) -> phai_icon::Kind {
     let p = path.replace('\\', "/");
+    // a program's logo (a file named *-logo.svg) may use gradients, defs and use too
+    if p.ends_with("-logo.svg") {
+        return phai_icon::Kind::Logo;
+    }
     // the mark and the program icons in colour (assets/apps) may use fixed colours
     if p.contains("/mark/") || p.contains("/apps/") {
         phai_icon::Kind::Mark

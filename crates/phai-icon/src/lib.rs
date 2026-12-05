@@ -9,12 +9,45 @@ pub mod xml;
 
 pub use xml::Problem;
 
-/// A colour: the text's own (`currentColor`), none, or (the mark only) a fixed one.
+/// A colour: the text's own (`currentColor`), none, (the mark and logos) a fixed one, or (logos
+/// only) a linear gradient, by its place in [`Icon::gradients`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Paint {
     None,
     Current,
     Rgb(u8, u8, u8),
+    Gradient(u16),
+}
+
+/// A `<linearGradient>` (logos only): from `from` to `to`, in the shape's bounding box (0 to 1,
+/// SVG's `objectBoundingBox`, the default) or in its own units (`userSpaceOnUse`); its stops'
+/// offsets (0 to 1, rising) and colours (R G B A, 0 to 1). Beyond the ends the end colours go on
+/// (`spreadMethod="pad"`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gradient {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub user_space: bool,
+    pub stops: Vec<(f64, [f32; 4])>,
+}
+
+impl Gradient {
+    /// The colour at `t` along the gradient (0 at `from`, 1 at `to`).
+    pub fn at(&self, t: f64) -> [f32; 4] {
+        let t = t.clamp(0.0, 1.0);
+        let Some(first) = self.stops.first() else { return [0.0; 4] };
+        if t <= first.0 {
+            return first.1;
+        }
+        for w in self.stops.windows(2) {
+            let ((a, ca), (b, cb)) = (w[0], w[1]);
+            if t <= b {
+                let k = if b > a { ((t - a) / (b - a)) as f32 } else { 1.0 };
+                return [0, 1, 2, 3].map(|i| ca[i] + (cb[i] - ca[i]) * k);
+            }
+        }
+        self.stops.last().map(|s| s.1).unwrap_or([0.0; 4])
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,12 +88,15 @@ pub struct Style {
     pub cap: Cap,
     pub rule: FillRule,
     pub opacity: f64,
+    /// `fill-opacity`, `stroke-opacity` (logos only): the fill's and the stroke's own.
+    pub fill_opacity: f64,
+    pub stroke_opacity: f64,
     pub transform: Matrix,
 }
 
 impl Default for Style {
     fn default() -> Style {
-        Style { fill: Paint::Current, stroke: Paint::None, width: 1.0, cap: Cap::Butt, rule: FillRule::NonZero, opacity: 1.0, transform: IDENTITY }
+        Style { fill: Paint::Current, stroke: Paint::None, width: 1.0, cap: Cap::Butt, rule: FillRule::NonZero, opacity: 1.0, fill_opacity: 1.0, stroke_opacity: 1.0, transform: IDENTITY }
     }
 }
 
@@ -77,13 +113,30 @@ pub struct Icon {
     /// min-x, min-y, width, height
     pub view: [f64; 4],
     pub shapes: Vec<Shape>,
+    /// The linear gradients the shapes paint with (logos only).
+    pub gradients: Vec<Gradient>,
 }
 
-/// Whether fixed colours are allowed: only for the mark (docs/icons.md 1).
+/// What a file may use (docs/icons.md 1 and 4): an icon one colour (`currentColor`), the mark
+/// fixed colours too, a program's logo also linear gradients, `defs` and `use`, and
+/// `fill-opacity`/`stroke-opacity`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Icon,
     Mark,
+    Logo,
+}
+
+/// The attributes a logo may use besides an icon's.
+const LOGO_ATTRS: [&str; 3] = ["fill-opacity", "stroke-opacity", "id"];
+
+/// What a logo's `defs` give: gradients by id (their place in the icon's list) and the elements
+/// `use` may draw again, by id.
+#[derive(Default)]
+struct Defs<'a> {
+    gradients: std::collections::HashMap<String, u16>,
+    list: Vec<Gradient>,
+    elements: std::collections::HashMap<String, &'a xml::Element>,
 }
 
 const SHAPES: [&str; 7] = ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"];
@@ -105,15 +158,94 @@ fn numbers(s: &str) -> Option<Vec<f64>> {
     s.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).map(|t| t.parse::<f64>().ok().filter(|v| v.is_finite())).collect()
 }
 
-fn paint(v: &str, kind: Kind) -> Result<Paint, String> {
+/// `#rrggbb` as its three values.
+fn hex(h: &str) -> Option<(u8, u8, u8)> {
+    if h.len() == 7 && h.starts_with('#') && h[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+        let x = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
+        Some((x(1), x(3), x(5)))
+    } else {
+        None
+    }
+}
+
+fn paint(v: &str, kind: Kind, defs: &Defs) -> Result<Paint, String> {
     match v.trim() {
         "none" => Ok(Paint::None),
         "currentColor" => Ok(Paint::Current),
-        h if kind == Kind::Mark && h.len() == 7 && h.starts_with('#') && h[1..].bytes().all(|b| b.is_ascii_hexdigit()) => {
-            let x = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
-            Ok(Paint::Rgb(x(1), x(3), x(5)))
+        h if kind != Kind::Icon && hex(h).is_some() => {
+            let (r, g, b) = hex(h).unwrap_or((0, 0, 0));
+            Ok(Paint::Rgb(r, g, b))
+        }
+        u if kind == Kind::Logo && u.starts_with("url(#") && u.ends_with(')') => {
+            let id = &u[5..u.len() - 1];
+            defs.gradients.get(id).map(|i| Paint::Gradient(*i)).ok_or(format!("no linearGradient with id {id:?}"))
         }
         other => Err(format!("the colour {other:?}: an icon uses only currentColor and none")),
+    }
+}
+
+/// A number, or a percentage as a fraction (`50%` is 0.5).
+fn number_or_percent(v: &str) -> Option<f64> {
+    let v = v.trim();
+    match v.strip_suffix('%') {
+        Some(p) => p.trim().parse::<f64>().ok().map(|p| p / 100.0),
+        None => v.parse::<f64>().ok(),
+    }
+    .filter(|x| x.is_finite())
+}
+
+/// A `<linearGradient>` and its `<stop>`s.
+fn gradient(e: &xml::Element) -> Result<Gradient, String> {
+    let user_space = match e.attr("gradientUnits").map(str::trim) {
+        None | Some("objectBoundingBox") => false,
+        Some("userSpaceOnUse") => true,
+        Some(u) => return Err(format!("gradientUnits {u:?}")),
+    };
+    let coord = |k: &str, default: f64| -> Result<f64, String> {
+        match e.attr(k) {
+            None => Ok(default),
+            Some(v) => number_or_percent(v).ok_or(format!("{k}={v:?}")),
+        }
+    };
+    let mut stops: Vec<(f64, [f32; 4])> = Vec::new();
+    for s in &e.children {
+        if s.name != "stop" {
+            return Err(format!("<{}> inside a linearGradient", s.name));
+        }
+        let offset = s.attr("offset").and_then(number_or_percent).unwrap_or(0.0).clamp(0.0, 1.0);
+        // offsets never go back (SVG: a smaller one is taken as the one before)
+        let offset = stops.last().map_or(offset, |l| offset.max(l.0));
+        let (r, g, b) = match s.attr("stop-color") {
+            None => (0, 0, 0),
+            Some(c) => hex(c.trim()).ok_or(format!("stop-color {c:?}: #rrggbb"))?,
+        };
+        let a = match s.attr("stop-opacity") {
+            None => 1.0,
+            Some(o) => o.trim().parse::<f64>().ok().filter(|o| (0.0..=1.0).contains(o)).ok_or(format!("stop-opacity={o:?}"))?,
+        };
+        stops.push((offset, [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32]));
+    }
+    Ok(Gradient { from: (coord("x1", 0.0)?, coord("y1", 0.0)?), to: (coord("x2", 1.0)?, coord("y2", 0.0)?), user_space, stops })
+}
+
+/// A logo's gradients and the elements `use` may draw, from anywhere in the file.
+fn collect_defs<'a>(e: &'a xml::Element, defs: &mut Defs<'a>, problems: &mut Vec<Problem>) {
+    for c in &e.children {
+        if c.name == "linearGradient" {
+            match (c.attr("id"), gradient(c)) {
+                (Some(id), Ok(g)) => {
+                    defs.gradients.insert(id.to_string(), defs.list.len() as u16);
+                    defs.list.push(g);
+                }
+                (None, _) => problems.push(Problem { line: c.line, message: "a linearGradient without an id".into() }),
+                (_, Err(m)) => problems.push(Problem { line: c.line, message: m }),
+            }
+            continue;
+        }
+        if let Some(id) = c.attr("id") {
+            defs.elements.insert(id.to_string(), c);
+        }
+        collect_defs(c, defs, problems);
     }
 }
 
@@ -219,14 +351,22 @@ fn outline(e: &xml::Element) -> Result<Vec<path::Sub>, String> {
     })
 }
 
-fn element_style(e: &xml::Element, parent: &Style, kind: Kind, problems: &mut Vec<Problem>) -> Style {
+fn element_style(e: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, problems: &mut Vec<Problem>) -> Style {
     let mut s = *parent;
     s.opacity = parent.opacity; // group opacity is passed down and multiplied
     for (name, value, line) in &e.attrs {
         let r: Result<(), String> = (|| {
             match name.as_str() {
-                "fill" => s.fill = paint(value, kind)?,
-                "stroke" => s.stroke = paint(value, kind)?,
+                "fill" => s.fill = paint(value, kind, defs)?,
+                "stroke" => s.stroke = paint(value, kind, defs)?,
+                "fill-opacity" | "stroke-opacity" if kind == Kind::Logo => {
+                    let o = value.trim().parse::<f64>().ok().filter(|o| (0.0..=1.0).contains(o)).ok_or(format!("{name}={value:?}"))?;
+                    if name == "fill-opacity" {
+                        s.fill_opacity = o;
+                    } else {
+                        s.stroke_opacity = o;
+                    }
+                }
                 "stroke-width" => s.width = value.trim().parse::<f64>().ok().filter(|w| *w >= 0.0 && w.is_finite()).ok_or(format!("stroke-width={value:?}"))?,
                 "stroke-linecap" => {
                     s.cap = match value.trim() {
@@ -260,22 +400,47 @@ fn element_style(e: &xml::Element, parent: &Style, kind: Kind, problems: &mut Ve
     s
 }
 
-fn walk(e: &xml::Element, parent: &Style, kind: Kind, shapes: &mut Vec<Shape>, problems: &mut Vec<Problem>) {
+fn walk(e: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, shapes: &mut Vec<Shape>, problems: &mut Vec<Problem>) {
     for c in &e.children {
-        let is_shape = SHAPES.contains(&c.name.as_str());
-        if !is_shape && c.name != "g" {
-            problems.push(Problem { line: c.line, message: format!("<{}> is not part of an icon (docs/icons.md 1)", c.name) });
-            continue;
+        one(c, parent, kind, defs, depth, shapes, problems);
+    }
+}
+
+/// One element drawn: a shape, a group, or (logos) what a `use` points at.
+fn one(c: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, shapes: &mut Vec<Shape>, problems: &mut Vec<Problem>) {
+    let logo = kind == Kind::Logo;
+    // a logo's defs are drawn only where a use points at them
+    if logo && (c.name == "defs" || c.name == "linearGradient") {
+        return;
+    }
+    let is_shape = SHAPES.contains(&c.name.as_str());
+    if !is_shape && c.name != "g" && !(logo && c.name == "use") {
+        problems.push(Problem { line: c.line, message: format!("<{}> is not part of an icon (docs/icons.md 1)", c.name) });
+        return;
+    }
+    for (a, _, line) in &c.attrs {
+        let use_attr = c.name == "use" && ["href", "xlink:href", "x", "y"].contains(&a.as_str());
+        if !STYLE_ATTRS.contains(&a.as_str()) && !geometry_attrs(&c.name).contains(&a.as_str()) && !(logo && (LOGO_ATTRS.contains(&a.as_str()) || use_attr)) {
+            problems.push(Problem { line: *line, message: format!("the attribute {a} is not part of an icon") });
         }
-        for (a, _, line) in &c.attrs {
-            if !STYLE_ATTRS.contains(&a.as_str()) && !geometry_attrs(&c.name).contains(&a.as_str()) {
-                problems.push(Problem { line: *line, message: format!("the attribute {a} is not part of an icon") });
+    }
+    let mut style = element_style(c, parent, kind, defs, problems);
+    match c.name.as_str() {
+        "g" => walk(c, &style, kind, defs, depth, shapes, problems),
+        "use" => {
+            // what it points at, drawn again where x and y move it (after its own transform)
+            let id = c.attr("href").or(c.attr("xlink:href")).unwrap_or("").trim();
+            let Some(target) = id.strip_prefix('#').and_then(|id| defs.elements.get(id)) else {
+                return problems.push(Problem { line: c.line, message: format!("use: no element {id:?}") });
+            };
+            if depth > 8 {
+                return problems.push(Problem { line: c.line, message: "use: too deep (a use inside itself?)".into() });
             }
+            let at = |k: &str| c.attr(k).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
+            style.transform = then(&[1.0, 0.0, 0.0, 1.0, at("x"), at("y")], &style.transform);
+            one(target, &style, kind, defs, depth + 1, shapes, problems);
         }
-        let style = element_style(c, parent, kind, problems);
-        if c.name == "g" {
-            walk(c, &style, kind, shapes, problems);
-        } else {
+        _ => {
             if !c.children.is_empty() {
                 problems.push(Problem { line: c.line, message: format!("<{}> has elements inside it", c.name) });
             }
@@ -310,13 +475,17 @@ pub fn read(text: &str, kind: Kind) -> Result<Icon, Vec<Problem>> {
         }
     };
     let mut shapes = Vec::new();
+    let mut defs = Defs::default();
+    if kind == Kind::Logo {
+        collect_defs(&root, &mut defs, &mut problems);
+    }
     let mut base = Style::default();
     // the presentation attributes are allowed on <svg> too, and pass down
     let svg_style = xml::Element { name: "svg".into(), attrs: root.attrs.iter().filter(|(a, _, _)| STYLE_ATTRS.contains(&a.as_str())).cloned().collect(), children: vec![], line: root.line };
-    base = element_style(&svg_style, &base, kind, &mut problems);
-    walk(&root, &base, kind, &mut shapes, &mut problems);
+    base = element_style(&svg_style, &base, kind, &defs, &mut problems);
+    walk(&root, &base, kind, &defs, 0, &mut shapes, &mut problems);
     if problems.is_empty() {
-        Ok(Icon { view, shapes })
+        Ok(Icon { view, shapes, gradients: defs.list })
     } else {
         problems.sort_by_key(|p| p.line);
         Err(problems)
