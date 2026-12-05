@@ -125,7 +125,7 @@ $T = $th ? [
         ['desk-design-files', 'ออกแบบหน้าต่าง "ไฟล์"', 'แถบเครื่องมือ ช่องที่อยู่ และรายการไฟล์'],
         ['desk-files', 'ไฟล์ ตอนทำงานจริง', 'เปิดดูไฟล์ของเครื่องที่ดูแลอยู่'],
         ['desk-code', 'โค้ดของหน้าต่าง "ไฟล์"', 'โค้ด Rust ของหน้าต่างนี้ เปิดในตัวแก้โค้ดของ Phai Studio'],
-        ['desk-project', 'หน้าต่างแชท ในตัวออกแบบ', 'ทั้ง 7 หน้าต่างของ Phai Desk เป็นไฟล์ฟอร์มในโปรเจกต์เดียว'],
+        ['desk-project', 'หน้าต่างหลัก ในตัวออกแบบ', 'ทุกหน้าต่างของ Phai Desk เป็นไฟล์ฟอร์มในโปรเจกต์เดียว'],
     ],
     'deskMore' => [
         'desk-main' => ['ไอคอนเขียว = ออนไลน์ เทา = ปิดอยู่ แดง = ขอความช่วยเหลือ', 'ใต้ไอคอนบอกชื่อเครื่องและคนที่ใช้อยู่', 'คลิกขวาเพื่อรีโมทดูจอ แชท หรือเปิดไฟล์'],
@@ -134,7 +134,7 @@ $T = $th ? [
         'desk-design-files' => ['ปุ่มขึ้นโฟลเดอร์ ดาวน์โหลด อัปโหลด และลบ อยู่บนแถบเครื่องมือ', 'กล่องเลือกไฟล์สำหรับอัปโหลดวางไว้ใต้ฟอร์ม', 'ตั้งค่าทุกอย่างในหน้าต่าง Properties'],
         'desk-files' => ['ดับเบิลคลิกเพื่อเข้าโฟลเดอร์', 'ดาวน์โหลด อัปโหลด และลบไฟล์', 'แถบล่างบอกจำนวนรายการ'],
         'desk-code' => ['หน้าตาอยู่ใน files_form_ui.rs ที่ Phai Studio เขียนให้เอง', 'ส่วนที่ทำงานเขียนเองใน files_form.rs', 'บอกจำนวนที่ถูกใช้ เติมคำ และไปยังที่ประกาศ ด้วย rust-analyzer'],
-        'desk-project' => ['ช่องข้อความ ช่องพิมพ์ และปุ่มส่ง วางด้วยการลากจาก Toolbox', 'Build และ Debug ได้จากเมนูเดียวกัน', 'Publish ทำตัวติดตั้งของ Phai Desk ให้'],
+        'desk-project' => ['เมนู แถบเครื่องมือ และรายการเครื่อง วางด้วยการลากจาก Toolbox', 'Build และ Debug ได้จากเมนูเดียวกัน', 'Publish ทำตัวติดตั้งของ Phai Desk ให้'],
     ],
     'demosH' => 'โปรแกรมตัวอย่างในคู่มือ', 'demosSub' => '42 โปรแกรมเล็ก ๆ หนึ่งโปรแกรมต่อหนึ่งเครื่องมือ ทุกตัว build ได้จริง พร้อมโค้ดให้ลองแก้ - กดดูวิธีเขียน',
     'demos' => [
@@ -414,7 +414,7 @@ $T = $th ? [
         ['desk-design-files', 'Designing "Files"', 'A toolbar, an address box and the list of files'],
         ['desk-files', 'Files, running', 'The files of the computer in care'],
         ['desk-code', 'The code of "Files"', 'This window\'s Rust, open in Phai Studio\'s code editor'],
-        ['desk-project', 'The chat window in the designer', 'All 7 of Phai Desk\'s windows are form files in one project'],
+        ['desk-project', 'The main window in the designer', 'Every one of Phai Desk\'s windows is a form file in one project'],
     ],
     'deskMore' => [
         'desk-main' => ['Green = online, grey = off, red = asking for help', 'Under each icon: the computer\'s name and who is using it', 'Right-click to see its screen, chat or open its files'],
@@ -423,7 +423,7 @@ $T = $th ? [
         'desk-design-files' => ['Up, download, upload and delete on the toolbar', 'The file chooser for uploads sits under the form', 'Everything set in the Properties window'],
         'desk-files' => ['Double-click to open a folder', 'Download, upload and delete', 'The bar at the bottom counts the items'],
         'desk-code' => ['Its look is in files_form_ui.rs, which Phai Studio writes', 'What it does is in files_form.rs, written by hand', 'Reference counts, completion and go to definition, with rust-analyzer'],
-        'desk-project' => ['The messages, the typing box and Send, dragged from the Toolbox', 'Build and Debug from the same menus', 'Publish makes Phai Desk\'s installer'],
+        'desk-project' => ['The menu, the toolbar and the list of computers, dragged from the Toolbox', 'Build and Debug from the same menus', 'Publish makes Phai Desk\'s installer'],
     ],
     'demosH' => 'Example programs in the guide', 'demosSub' => '42 small programs, one for each tool, each building as it stands, with its code to change - click to see how it is written',
     'demos' => [
