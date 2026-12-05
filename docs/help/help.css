@@ -6,6 +6,7 @@
   --line: #e1e4e8;
   --panel: #f6f8fa;
   --accent: #1a64c8;
+  --on-accent: #ffffff;
   --code-bg: #f3f4f6;
   --note: #e8f0fb;
   --warn: #fff6e0;
@@ -18,6 +19,7 @@
     --line: #3a3a3a;
     --panel: #252526;
     --accent: #4c9be8;
+    --on-accent: #0b1726;
     --code-bg: #2a2a2b;
     --note: #1d2d42;
     --warn: #3a3220;
@@ -74,15 +76,17 @@ nav a {
 nav a svg.ni { color: var(--muted); }
 nav a[hidden], details.grp[hidden] { display: none; }
 nav a:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
-nav a.here { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
-nav a.here svg.ni { color: var(--accent); }
+/* the page shown: solid blue, its words white, a soft shadow under it (the owner chose this, 2026-12-05) */
+nav a.here { background: var(--accent); color: var(--on-accent); font-weight: 600; box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 30%, transparent); }
+nav a.here:hover { background: var(--accent); }
+nav a.here svg.ni { color: var(--on-accent); }
 nav img.ti { width: 18px; height: 18px; flex: none; opacity: .85; }
-nav a.here img.ti { opacity: 1; }
+nav a.here img.ti { opacity: 1; filter: brightness(0) invert(1); }   /* white on the blue */
 nav .num {
   display: grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 6px;
   background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--muted); font-size: .72rem; font-weight: 700;
 }
-nav a.here .num { background: var(--accent); color: #fff; }
+nav a.here .num { background: var(--on-accent); color: var(--accent); }
 details.grp { margin-top: 8px; }
 details.grp > summary {
   display: flex; align-items: center; gap: 6px; padding: 6px 6px; border-radius: 8px; cursor: pointer; list-style: none; user-select: none;
@@ -104,6 +108,7 @@ html.nav-hidden .nav-open { display: grid; }
 .nav-shade { display: none; }
 @media (prefers-color-scheme: dark) {
   nav img.ti { filter: invert(1) brightness(.9); }
+  nav a.here img.ti { filter: brightness(0); }   /* dark on the light blue */
 }
 @media (max-width: 860px) {
   nav { position: fixed; left: 0; top: 0; z-index: 30; transform: translateX(-100%); box-shadow: 0 0 40px rgba(0,0,0,.25); margin-left: 0 !important; }
