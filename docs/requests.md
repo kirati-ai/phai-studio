@@ -107,6 +107,30 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
      เป็นเมธอด; หน้าออกแบบของ Studio แสดง combo) เทสต์: `combo::tests`, `tests::a_combo_opens_chooses_and_closes`,
      `surface::tests::a_phai_combo_carries_its_items_and_its_change`; docs/phaiform.md. เหลือฝั่ง phai-os: แผงควบคุมใช้ combo สองตัวนี้
 
+### จาก phai-browser: หน้าเว็บตอนรันวาดด้วยเครื่องยนต์ของไผ่ ไม่ใช่ Edge, 2026-12-06
+
+เจ้านายถาม (2026-12-06): CSS ที่ Phai Browser ทำได้แล้ว เอาไปใช้ใน Studio ได้ไหม "ในตอนออกแบบน่ะใช่ แต่ถ้าตอนรันล่ะ?"
+แล้วสั่ง "จดไว้"
+
+- **ตอนนี้ตอนรัน:** ฟอร์ม phai-ui วาดเอง (ไม่มี CSS), control `browser` ใช้ Microsoft Edge WebView2 ของเครื่องผู้ใช้
+  (phaiform.md), โปรแกรมแบบเว็บ (`[package.metadata.phai-web]`) ขึ้นกับเบราว์เซอร์ที่ผู้ใช้มี ไม่มีทางไหนใช้เครื่องยนต์ของไผ่
+  และบน Phai OS ไม่มี WebView2 เลย
+- **ของที่มีแล้ว:** D:\Project.Rust\phai-browser: Servo กับ patch ของไผ่ (`patches/servo/`, `patches/stylo/`):
+  เลขรายการ ตัวนับ `@counter-style` (เลขไทย ๑ ๒ ๓), containment, `content-visibility`, SVG ที่ CSS ของหน้าไปถึง;
+  วัดผลไว้ใน `docs/conformance.md`. ตัวขับ Servo จากโปรแกรมของไผ่: `crates/phai-browser/src/page.rs`
+  (`Page`: เปิดหน้า วาดลงพื้นผิว ส่งเมาส์ คีย์บอร์ด)
+- **ขอ:**
+  1. **`phai-web`: เครื่องยนต์เว็บของไผ่เป็น library ตอนรัน** (ย้ายส่วนขับ Servo ของ page.rs ออกมาเป็น crate) ให้ control
+     `browser` ของ phai-ui ใช้แทน WebView2 ทั้งบน Windows และบน Phai Desktop; API เดิมคงไว้ (`navigate`, `message`,
+     `postMessage` จากหน้าเว็บ) โปรแกรมเดิมไม่ต้องแก้
+  2. ตัวเครื่องยนต์ใหญ่ (exe ราว 120 MB): ติดตั้งครั้งเดียวเป็นของกลางของเครื่อง (แบบที่ Edge WebView2 Runtime เป็น)
+     ให้ทุกโปรแกรมใช้ร่วมกัน ไม่ใส่ไปกับทุกโปรแกรม
+  3. โปรแกรมแบบเว็บของ Studio เปิดในหน้าต่างของไผ่เองด้วยเครื่องยนต์นี้ได้ (โหมด app) ไม่ต้องพึ่งเบราว์เซอร์ของผู้ใช้
+  4. ตัวแปลงเลขของ CSS Counter Styles (`counter_styles.rs`: ไทย โรมัน จีน ฯลฯ ตามสเปก) แยกเป็น crate ที่ phai-ui
+     (ListBox ที่มีเลข) และ phai-report (เลขหน้า) ใช้ร่วมกับ Phai Browser ได้
+- **เสร็จเมื่อ:** ฟอร์มที่มี control `browser` เปิดหน้าที่มีรายการเลขไทยและ `@counter-style` ได้ถูก บน Windows ที่ไม่มี
+  WebView2 และบน Phai Desktop; โปรแกรมเดิมที่ใช้ `browser` ทำงานเหมือนเดิม
+
 ### จาก phai-os ที่บันทึกไว้ก่อนหน้า
 
 - `text::tests::every_table_property_has_thai_help` ล้มอยู่ก่อนแล้ว (พบ 2026-12-01 ตอนเพิ่มไฟล์โปรเจกต์ `.phj`)
