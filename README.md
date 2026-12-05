@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.21</b> (2 ธ.ค. 2569 · 2026-12-02)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.22</b> (5 ธ.ค. 2569 · 2026-12-05)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -47,7 +47,7 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 ### เริ่มใช้
 
 1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
-2. ดาวน์โหลด `PhaiStudio-0.2.21-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. ดาวน์โหลด `PhaiStudio-0.2.22-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
 3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
 
@@ -91,7 +91,7 @@ your own machine, running on old hardware, depending on no one's service that co
 ### Getting started
 
 1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
-2. Download `PhaiStudio-0.2.21-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. Download `PhaiStudio-0.2.22-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    and run it. It installs for you alone and needs no administrator.
 3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
 
@@ -121,6 +121,11 @@ button { border-radius: 10px; }
 <a id="whats-new"></a>
 
 ## มีอะไรใหม่ / What's new
+
+**v0.2.22** (2026-12-05)
+- ออกแบบหน้าจอของ Phai OS ใน Studio (ฟอร์ม platform = "phai" วาดเป็นแก้วหยดน้ำ: ปุ่ม ช่องพิมพ์ไทย แท็บ เมนู รายการ หน้าเอกสาร รหัสผ่าน ธีม สองภาษา ไอคอน SVG) / design Phai OS's screens in Studio (platform = "phai" forms in water-drop glass: buttons, Thai text boxes, tabs, menus, lists, document pages, passwords, themes, two languages, SVG icons)
+- โปรแกรมที่ทำด้วย Studio ตรวจหารุ่นใหม่ของตัวเองได้ ตัวติดตั้งให้เลือกชนิดไฟล์ที่เปิด / programs made with Studio check for their own updates; their installer lets people choose the files they open
+- ไฟล์ฐานข้อมูลเปิดด้วย phai-sql เป็นหลัก / database files are opened by phai-sql by default
 
 **v0.2.21** (2026-12-02)
 - ปุ่มลัดเหมือน Visual Studio (F4 Properties, F7 โค้ด, Ctrl+F4 ปิด, Ctrl+Break ยกเลิก build, Ctrl+L ตัดบรรทัด ...) ดูตัวอย่างฟอร์มย้ายไป Ctrl+Shift+F4 / shortcuts as Visual Studio's (F4 Properties, F7 code, Ctrl+F4 close, Ctrl+Break cancels a build, Ctrl+L cuts the line ...); Preview moved to Ctrl+Shift+F4

@@ -246,6 +246,11 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.22', '5 ธ.ค. 2569', [
+            'ออกแบบหน้าจอของ Phai OS ใน Studio: ฟอร์มที่ตั้ง platform = "phai" วาดเป็นแก้วหยดน้ำในหน้าออกแบบเหมือนบนเครื่องจริง มีปุ่ม ช่องพิมพ์ภาษาไทย แท็บแบบเบราว์เซอร์ เมนู รายการ หน้าเอกสาร ช่องรหัสผ่าน ธีมสว่าง/มืด และสองภาษา พร้อมนำเข้าไอคอน SVG ของโปรเจกต์ (Project > นำเข้าไอคอน)',
+            'โปรแกรมที่ทำด้วย Studio มีเมนู Help > ตรวจหารุ่นใหม่ ของตัวเอง ตัวติดตั้งให้คนเลือกชนิดไฟล์ที่โปรแกรมเปิด และปุ่มลัดในเมนู (เช่น F5) ใช้ได้ทุกโปรแกรม',
+            'ไฟล์ฐานข้อมูลเปิดด้วย phai-sql ฐานข้อมูลของไผ่เองเป็นหลัก (รวมไฟล์ที่เข้ารหัส)',
+        ]],
         ['0.2.21', '2 ธ.ค. 2569', [
             'ปุ่มลัดเหมือน Visual Studio: F4 หน้าต่าง Properties, F7/Shift+F7 สลับโค้ดกับหน้าออกแบบ, Ctrl+F4 ปิดแท็บ, Ctrl+- ย้อนกลับ, Ctrl+Break ยกเลิกการ build, Ctrl+Shift+F5 เริ่ม debug ใหม่ และในตัวแก้โค้ด Ctrl+L ตัดบรรทัด, Ctrl+Enter แทรกบรรทัด, Ctrl+U ตัวพิมพ์เล็ก/ใหญ่, Ctrl+] วงเล็บคู่ ดูตัวอย่างฟอร์มย้ายไปที่ Ctrl+Shift+F4',
         ]],
@@ -526,6 +531,11 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.22', '5 Dec 2026', [
+            'Design Phai OS\'s screens in Studio: a form with platform = "phai" is drawn in water-drop glass in the designer as on the real machine - buttons, Thai text boxes, browser-style tabs, menus, lists, document pages, password boxes, light and dark themes, two languages - and a project\'s SVG icons can be imported (Project > Import icons)',
+            'Programs made with Studio get Help > Check for Updates of their own, an installer that lets people choose the kinds of file the program opens, and menu shortcuts (such as F5) that work in every program',
+            'Database files are opened by phai-sql, Phai\'s own database engine, by default (encrypted ones too)',
+        ]],
         ['0.2.21', '2 Dec 2026', [
             'Shortcuts as Visual Studio\'s: F4 for Properties, F7/Shift+F7 between code and designer, Ctrl+F4 to close a tab, Ctrl+- to go back, Ctrl+Break to cancel a build, Ctrl+Shift+F5 to restart debugging; in the code editor Ctrl+L cuts the line, Ctrl+Enter opens one, Ctrl+U changes case, Ctrl+] goes to the matching bracket. Preview moved to Ctrl+Shift+F4',
         ]],
