@@ -161,7 +161,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, c: &Combo, focused: bool, hint: &str, 
 /// The open list at `l`: glass, the items shown from `top`, the one chosen in the accent, the lit
 /// one lighter, a thin bar when there are more than show.
 pub fn draw_open(p: &mut dyn Painter, l: Rect, c: &Combo, t: &Theme) {
-    p.glass(l, 12.0, 0.55, 0.12);
+    // the menu's paper first, so the controls under the open list do not show through its glass
+    let m = t.menu;
+    p.round(l, 12.0, &mut |_, _, _| crate::rgba(m.0, m.1, m.2, 255));
+    p.glass(l, 12.0, 0.7, 0.12);
     p.round(l, 12.0, &mut |_, _, d| if d > -1.2 { crate::rgba(150, 255, 200, 70) } else { 0 });
     let n = c.shown();
     let bar = c.items.len() > n;
