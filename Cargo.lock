@@ -1105,11 +1105,11 @@ dependencies = [
 
 [[package]]
 name = "phai-chart"
-version = "0.2.22"
+version = "0.2.23"
 
 [[package]]
 name = "phai-data"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "base64",
  "hmac 0.12.1",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "phai-debug"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "iced-x86",
  "windows",
@@ -1135,14 +1135,14 @@ dependencies = [
 
 [[package]]
 name = "phai-design"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-form",
 ]
 
 [[package]]
 name = "phai-editor"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-ui",
  "regex",
@@ -1152,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "phai-form"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-ui",
  "serde",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "phai-gallery"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-ui",
  "windows",
@@ -1170,18 +1170,18 @@ dependencies = [
 
 [[package]]
 name = "phai-icon"
-version = "0.2.22"
+version = "0.2.23"
 
 [[package]]
 name = "phai-pack"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "miniz_oxide 0.8.9",
 ]
 
 [[package]]
 name = "phai-sample"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-ui",
  "windows",
@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "phai-setup"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-pack",
  "phai-ui",
@@ -1220,7 +1220,7 @@ dependencies = [
 
 [[package]]
 name = "phai-studio"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-data",
  "phai-debug",
@@ -1241,11 +1241,11 @@ dependencies = [
 
 [[package]]
 name = "phai-surface"
-version = "0.2.22"
+version = "0.2.23"
 
 [[package]]
 name = "phai-ui"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-chart",
  "png",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "phai-update"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "phai-ui",
  "serde_json",
@@ -1265,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "phai-web"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "js-sys",
  "phai-chart",

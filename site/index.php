@@ -246,6 +246,10 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.23', '5 ธ.ค. 2569', [
+            'Phai Studio เป็นสีน้ำเงิน ทั้งหน้าต่าง โลโก้ ไอคอนโปรแกรมและไอคอนไฟล์ จะได้ต่างจากโปรแกรมที่สร้าง ซึ่งยังเป็นสีเขียวของไผ่ ฟอร์มที่ออกแบบ หน้าดูตัวอย่าง และตัวแก้ธีม แสดงตามธีมของโปรเจกต์เหมือนตอนโปรแกรมรันจริง',
+            'phai-ui: หน้าต่างแต่ละบานมีธีมของตัวเองได้ (theme::set_for_window) เช่น ช่องดูตัวอย่างในโปรแกรมที่ใช้ธีมต่างจากตัวโปรแกรม',
+        ]],
         ['0.2.22', '5 ธ.ค. 2569', [
             'ออกแบบหน้าจอของ Phai OS ใน Studio: ฟอร์มที่ตั้ง platform = "phai" วาดเป็นแก้วหยดน้ำในหน้าออกแบบเหมือนบนเครื่องจริง มีปุ่ม ช่องพิมพ์ภาษาไทย แท็บแบบเบราว์เซอร์ เมนู รายการ หน้าเอกสาร ช่องรหัสผ่าน ธีมสว่าง/มืด และสองภาษา พร้อมนำเข้าไอคอน SVG ของโปรเจกต์ (Project > นำเข้าไอคอน)',
             'โปรแกรมที่ทำด้วย Studio มีเมนู Help > ตรวจหารุ่นใหม่ ของตัวเอง ตัวติดตั้งให้คนเลือกชนิดไฟล์ที่โปรแกรมเปิด และปุ่มลัดในเมนู (เช่น F5) ใช้ได้ทุกโปรแกรม',
@@ -531,6 +535,10 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.23', '5 Dec 2026', [
+            'Phai Studio in blue - its windows, logo, program icon and file icons - apart from the programs it makes, which stay Phai green; the form being designed, the Preview and the Theme Editor show the project\'s theme, as the program will run',
+            'phai-ui: a window can have a theme of its own (theme::set_for_window), such as a preview inside a program of another look',
+        ]],
         ['0.2.22', '5 Dec 2026', [
             'Design Phai OS\'s screens in Studio: a form with platform = "phai" is drawn in water-drop glass in the designer as on the real machine - buttons, Thai text boxes, browser-style tabs, menus, lists, document pages, password boxes, light and dark themes, two languages - and a project\'s SVG icons can be imported (Project > Import icons)',
             'Programs made with Studio get Help > Check for Updates of their own, an installer that lets people choose the kinds of file the program opens, and menu shortcuts (such as F5) that work in every program',
