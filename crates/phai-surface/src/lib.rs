@@ -197,6 +197,21 @@ pub enum ComboClick<'a> {
     Chose(&'a Control<'a>, usize, bool),
 }
 
+/// A password box's eye at the right of its place `r` (phai-os, 2026-12-05; the owner: "ช่อง password
+/// ให้มีลูกตาเปิดดูได้ด้วย เผื่อคนคีย์กดแป้นผิด"): a click shows what is typed, another hides it.
+pub fn eye_rect(r: Rect) -> Rect {
+    Rect::new(r.right() - 34, r.y + (r.h - 24) / 2, 28, 24)
+}
+
+/// Where a text box's words go: a password box's stop short of its eye.
+fn text_rect(c: &Control, r: Rect) -> Rect {
+    if c.kind == Kind::Edit && c.is("password") {
+        Rect::new(r.x, r.y, (r.w - 32).max(0), r.h)
+    } else {
+        r
+    }
+}
+
 /// A combo's items as designed: its words, one a line (Studio writes the form's `items` so).
 pub fn designed_items(c: &Control) -> Vec<String> {
     c.text.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
@@ -273,6 +288,8 @@ pub struct Live {
     pub lists: HashMap<String, List>,
     /// Each combo's items, the one chosen and whether its list is open, by id.
     pub combos: HashMap<String, Combo>,
+    /// The password boxes whose eye is pressed: what is typed shows, by id.
+    pub shown: HashSet<String>,
     /// Each document's pages (a panel of class `document`), by id.
     pub docs: HashMap<String, Doc>,
     /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
@@ -407,13 +424,23 @@ impl<'a> Form<'a> {
     /// (true); anything else, false (ask [`Form::hit`] for a button).
     pub fn click_text(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
         let Some((c, r)) = self.text_box(area, live, x, y) else { return false };
+        // a password's eye: shown or hidden, the keyboard given to the box
+        if c.kind == Kind::Edit && c.is("password") && eye_rect(r).contains(x, y) {
+            if !live.shown.remove(c.id) {
+                live.shown.insert(c.id.to_string());
+            }
+            live.focus = Some(c.id.to_string());
+            return true;
+        }
+        let r = text_rect(c, r);
+        let shown = live.shown.contains(c.id);
         let was = live.focus.as_deref() == Some(c.id);
         let e = live.edits.entry(c.id.to_string()).or_default();
         if !was && c.kind == Kind::Edit {
             // a line without the keyboard is shown from its start: the click lands on that
             e.top = 0;
         }
-        if c.is("password") {
+        if c.is("password") && !shown {
             // the click lands among the dots shown, not the words behind them
             let mut m = edit::masked(p, e);
             edit::click(p, &mut m, r, c.font_size, true, x, y);
@@ -456,7 +483,7 @@ impl<'a> Form<'a> {
         if c.kind == Kind::Edit && k == EditKey::Enter {
             return false;
         }
-        let (size, inner, _) = edit::metrics(r, c.font_size);
+        let (size, inner, _) = edit::metrics(text_rect(c, r), c.font_size);
         let e = live.edits.entry(id).or_default();
         edit::key(p, e, k, c.kind == Kind::Edit, size, inner.w as f32);
         true
@@ -861,9 +888,10 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Edit | Kind::Text => {
                 let empty = Edit::default();
                 let e = live.edits.get(c.id).unwrap_or(&empty);
-                // a password: a dot for each letter
+                // a password: a dot for each letter, unless its eye is pressed
+                let shown = live.shown.contains(c.id);
                 let dots;
-                let e = if c.is("password") {
+                let e = if c.is("password") && !shown {
                     dots = edit::masked(p, e);
                     &dots
                 } else {
@@ -871,7 +899,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 };
                 let focused = live.focus.as_deref() == Some(c.id);
                 let bare = c.kind == Kind::Edit && c.is("address");
-                edit::draw_in(p, e, r, c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
+                edit::draw_in(p, e, text_rect(c, r), c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
+                if c.kind == Kind::Edit && c.is("password") {
+                    let eye = eye_rect(r);
+                    p.icon(if shown { "eye-off-16" } else { "eye-16" }, eye.x + 6, eye.y + 4, t.dim);
+                }
             }
         }
     }
@@ -1237,6 +1269,38 @@ mod tests {
         draw(&mut p, &FLAT, area, &live, Some(&s));
         assert!(p.at(30, 10) >> 24 > 60, "under the pointer: the rim, {:08x}", p.at(30, 10));
         assert!(p.at(30, 30) >> 24 > 10, "and a soft light inside");
+    }
+
+    /// A password box's eye (phai-os; the owner: "ช่อง password ให้มีลูกตาเปิดดูได้ด้วย"): dots at
+    /// first, a click on the eye shows the letters, another hides them; never copied out.
+    #[test]
+    fn a_password_s_eye_shows_and_hides_it() {
+        static FORM: Form = Form {
+            name: "Users",
+            title: "",
+            size: [400, 120],
+            controls: &[ctl(Kind::Edit, "pw", "รหัสผ่าน", [10, 10, 300, 36], LEFT | TOP, "password", "", "")],
+        };
+        let area = Rect::new(0, 0, 400, 120);
+        let mut live = Live::default();
+        live.edits.insert("pw".into(), Edit::new("phai-test"));
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(!p.words.iter().any(|w| w.0.contains("phai-test")), "dots, not the letters: {:?}", p.words);
+        assert!(p.icons.iter().any(|i| i.0 == "eye-16"), "the eye: {:?}", p.icons);
+        let eye = eye_rect(Rect::new(10, 10, 300, 36));
+        assert!(FORM.click_text(&mut p, area, &mut live, eye.x + 10, eye.y + 10));
+        assert!(live.shown.contains("pw") && live.focus.as_deref() == Some("pw"));
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0.contains("phai-test")), "shown: {:?}", p.words);
+        assert!(p.icons.iter().any(|i| i.0 == "eye-off-16"));
+        assert_eq!(FORM.copy_words(&live), None, "a password is never copied out, shown or not");
+        FORM.click_text(&mut p, area, &mut live, eye.x + 10, eye.y + 10);
+        assert!(!live.shown.contains("pw"), "hidden again");
+        // a click in its words places the caret, not the eye
+        assert!(FORM.click_text(&mut p, area, &mut live, 40, 28));
+        assert!(!live.shown.contains("pw"));
     }
 
     /// A combo (docs/requests.md 11): a click opens its list over the controls under it, a click on
