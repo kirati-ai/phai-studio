@@ -6,6 +6,11 @@
 //!
 //! Asked by phai-os (docs/requests.md, ว1): the Windows programs' page of the program centre drew
 //! its rows and took their clicks itself because a form could not.
+//!
+//! Class `compact` (phai-os's request 10, as Windows' Installed apps): thin rows with 24 px
+//! pictures; any list's rows may have cells on the right (a version, a date, a size: each column
+//! as wide as its widest, its words to the right) and a "…" at the end that opens the row's menu
+//! ([`Row::menu`]; the program learns the choice with [`crate::Live::row_choice`]).
 
 use crate::{fit, Painter, Picture, Rect, Theme};
 
@@ -18,8 +23,13 @@ pub struct Row {
     pub more: String,
     /// Phai's icon name when it has no picture; empty: none.
     pub icon: String,
-    /// A picture from the program (a program's own icon), drawn in the row's 36 px square.
+    /// A picture from the program (a program's own icon), drawn in the row's 36 px square (24 in a
+    /// compact list).
     pub picture: Option<Picture>,
+    /// Cells on the right of the row, quieter: a version, a date, a size.
+    pub cells: Vec<String>,
+    /// The words of the row's menu, opened by the "…" at its end; none: no "…".
+    pub menu: Vec<String>,
 }
 
 impl Row {
@@ -36,6 +46,16 @@ impl Row {
         self.icon = name.into();
         self
     }
+    /// With cells on its right (a version, a date, a size).
+    pub fn cells<S: Into<String>>(mut self, cells: impl IntoIterator<Item = S>) -> Row {
+        self.cells = cells.into_iter().map(Into::into).collect();
+        self
+    }
+    /// With a menu opened by the "…" at its end (`["เปลี่ยนชื่อ", "ถอนโปรแกรม"]`).
+    pub fn menu<S: Into<String>>(mut self, words: impl IntoIterator<Item = S>) -> Row {
+        self.menu = words.into_iter().map(Into::into).collect();
+        self
+    }
     /// With a picture (`w` x `h`, R G B A each).
     pub fn picture(mut self, w: usize, h: usize, rgba: impl Into<std::sync::Arc<[u8]>>) -> Row {
         self.picture = Some(Picture::new(w, h, rgba));
@@ -50,15 +70,35 @@ pub struct List {
     pub chosen: Option<usize>,
     /// The first row shown.
     pub top: usize,
+    /// Thin rows (the list's class `compact`; the form keeps it so).
+    pub compact: bool,
 }
 
-/// A row's height: 56 when some row has a second line, else 36.
+/// A row's height: 56 when some row has a second line, else 36; in a compact list 44 and 32.
 pub fn row_height(l: &List) -> i32 {
-    if l.rows.iter().any(|r| !r.more.is_empty()) {
-        56
-    } else {
-        36
+    match (l.rows.iter().any(|r| !r.more.is_empty()), l.compact) {
+        (true, false) => 56,
+        (false, false) => 36,
+        (true, true) => 44,
+        (false, true) => 32,
     }
+}
+
+/// The width of the "…" at a row's end.
+pub const MORE_W: i32 = 32;
+
+/// Where a click lands in a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListHit {
+    /// On row `i`.
+    Row(usize),
+    /// On row `i`'s "…" (it has a menu).
+    More(usize),
+}
+
+/// The "…" of a row at `y` (its top) in a list whose rows are `w` wide from `x`.
+pub fn more_rect(x: i32, w: i32, y: i32, h: i32) -> Rect {
+    Rect::new(x + w - MORE_W - 4, y + (h - 28) / 2, MORE_W, 28)
 }
 
 /// How many whole rows the place `r` shows.
@@ -68,7 +108,7 @@ pub fn rows_fit(r: Rect, l: &List) -> usize {
 
 impl List {
     pub fn new(rows: Vec<Row>) -> List {
-        List { rows, chosen: None, top: 0 }
+        List { rows, chosen: None, top: 0, compact: false }
     }
 
     /// The row chosen, if any.
@@ -103,6 +143,28 @@ pub fn hit(r: Rect, l: &List, x: i32, y: i32) -> Option<usize> {
     }
     let i = l.top + ((y - r.y) / row_height(l)) as usize;
     (i < l.rows.len()).then_some(i)
+}
+
+/// Where (x, y) lands in the list's place `r`: a row, or a row's "…".
+pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
+    let i = hit(r, l, x, y)?;
+    let h = row_height(l);
+    let w = if l.rows.len() > rows_fit(r, l) { r.w - 8 } else { r.w };
+    let y0 = r.y + (i - l.top) as i32 * h;
+    Some(if !l.rows[i].menu.is_empty() && more_rect(r.x, w, y0, h).contains(x, y) { ListHit::More(i) } else { ListHit::Row(i) })
+}
+
+/// The id a row's menu item `k` has in [`crate::Menu`]: the list's id, the row's id and `k`,
+/// apart with a character no words hold (read back with [`crate::Live::row_choice`]).
+pub fn menu_id(list: &str, row: &str, k: usize) -> String {
+    format!("\u{1f}{list}\u{1f}{row}\u{1f}{k}")
+}
+
+/// A row-menu item's id read back: the list's id, the row's id, the item's place.
+pub fn parse_menu_id(id: &str) -> Option<(&str, &str, usize)> {
+    let mut it = id.strip_prefix('\u{1f}')?.split('\u{1f}');
+    let (list, row, k) = (it.next()?, it.next()?, it.next()?.parse().ok()?);
+    it.next().is_none().then_some((list, row, k))
 }
 
 /// A key for the list: ↑ ↓ Home End PageUp-like moves choose a row. True when the key is the
@@ -146,10 +208,30 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
         return;
     }
     let h = row_height(l);
-    let two = h == 56;
+    let two = l.rows.iter().any(|r| !r.more.is_empty());
+    let compact = l.compact;
     let fit_n = rows_fit(r, l);
     let bar = l.rows.len() > fit_n;
     let w = if bar { r.w - 8 } else { r.w };
+    // the cells' columns, from the right: each as wide as its widest among the rows shown, after
+    // the "…" when any row has a menu
+    const CELL: f32 = 12.0;
+    let shown = || l.rows.iter().skip(l.top).take(fit_n);
+    let columns = shown().map(|r| r.cells.len()).max().unwrap_or(0);
+    let mut widths = vec![0i32; columns];
+    for row in shown() {
+        for (k, c) in row.cells.iter().enumerate() {
+            widths[k] = widths[k].max(p.width(c, CELL, false).ceil() as i32);
+        }
+    }
+    let more = shown().any(|r| !r.menu.is_empty());
+    let mut right = r.x + w - 8 - if more { MORE_W + 4 } else { 0 };
+    let mut col_right = vec![0i32; columns];
+    for k in (0..columns).rev() {
+        col_right[k] = right;
+        right -= widths[k] + 20;
+    }
+    let words_end = if columns > 0 { right + 12 } else { right };
     for (i, row) in l.rows.iter().enumerate().skip(l.top).take(fit_n) {
         let y = r.y + (i - l.top) as i32 * h;
         let on = l.chosen == Some(i);
@@ -157,29 +239,46 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
             let a = t.accent;
             p.round(Rect::new(r.x, y + 2, w, h - 4), 10.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, if focused { 80 } else { 50 }));
         }
-        let (side, inset) = if two { (36, 10) } else { (20, 8) };
+        let (side, inset) = if compact { (24, 10) } else if two { (36, 10) } else { (20, 8) };
         let square = Rect::new(r.x + 8, y + (h - side) / 2, side, side);
         let mut x = r.x + 8;
         if let Some(pic) = &row.picture {
             p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, square));
             x += side + inset;
         } else if !row.icon.is_empty() {
-            if two {
+            if compact {
+                p.icon(&row.icon, square.x, square.y, if on { t.accent } else { t.text });
+            } else if two {
                 p.icon(&row.icon, square.x + 6, square.y + 6, if on { t.accent } else { t.text });
             } else {
                 p.icon(&format!("{}-16", row.icon), square.x + 2, square.y + 2, if on { t.accent } else { t.text });
             }
             x += side + inset;
         }
-        let room = (r.x + w - 8 - x) as f32;
+        let room = (words_end - x) as f32;
         // the row chosen shows by its light, its words plain (the owner: "font ก้ไม่ต้องเอา bold ด้วย")
-        let words = fit(p, &row.words, if two { 15.0 } else { 14.0 }, false, room);
+        let size = if two && !compact { 15.0 } else { 14.0 };
+        let words = fit(p, &row.words, size, false, room);
         if two {
-            p.text(&words, 15.0, x, y + 26, t.text, false);
+            let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + 26, y + 45) };
+            p.text(&words, size, x, wb, t.text, false);
             let more = fit(p, &row.more, 12.0, false, room);
-            p.text(&more, 12.0, x, y + 45, t.dim, false);
+            p.text(&more, 12.0, x, mb, t.dim, false);
         } else {
             p.text(&words, 14.0, x, y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32, t.text, false);
+        }
+        // its cells, each to the right of its column
+        for (k, c) in row.cells.iter().enumerate() {
+            let cw = p.width(c, CELL, false) as i32;
+            p.text(c, CELL, col_right[k] - cw, y + (h as f32 / 2.0 + CELL * 0.42).round() as i32, t.dim, false);
+        }
+        // its "…": three dots
+        if !row.menu.is_empty() {
+            let m = more_rect(r.x, w, y, h);
+            for d in 0..3 {
+                let dot = Rect::new(m.x + m.w / 2 - 8 + d * 7, m.y + m.h / 2 - 1, 3, 3);
+                p.round(dot, 1.5, &mut |_, _, _| crate::rgba(t.dim.0, t.dim.1, t.dim.2, 255));
+            }
         }
     }
     if bar {
@@ -235,6 +334,26 @@ mod tests {
         let short = List::new(vec![Row::new("a", "หนึ่ง")]);
         assert_eq!(row_height(&short), 36, "no second lines: shorter rows");
         assert_eq!(hit(r, &short, 50, 100 + 40), None, "under the last row: nothing");
+    }
+
+    /// A compact list as Windows' Installed apps (phai-os's request 10): thin rows, cells on the
+    /// right in columns, the "…" found by a click, its menu's ids read back.
+    #[test]
+    fn a_compact_list_with_cells_and_a_menu() {
+        let mut l = List::new(vec![
+            Row::new("a", "ไผ่").more("Monrak Net").cells(["1.0", "6/12/2569", "12 MB"]).menu(["เปลี่ยนชื่อ", "ถอนโปรแกรม"]),
+            Row::new("b", "เครื่องคิดเลข").more("Microsoft").cells(["10", "1/1/2569", "1.5 MB"]).menu(["ถอนโปรแกรม"]),
+        ]);
+        assert_eq!(row_height(&l), 56);
+        l.compact = true;
+        assert_eq!(row_height(&l), 44, "compact: thinner");
+        let r = Rect::new(0, 0, 500, 200);
+        assert_eq!(hit_part(r, &l, 100, 10), Some(ListHit::Row(0)));
+        let m = more_rect(0, 500, 44, 44);
+        assert_eq!(hit_part(r, &l, m.x + 5, m.y + 5), Some(ListHit::More(1)));
+        let id = menu_id("apps", "a/b", 1);
+        assert_eq!(parse_menu_id(&id), Some(("apps", "a/b", 1)));
+        assert_eq!(parse_menu_id("quit"), None, "a menu's own ids are not a row's");
     }
 
     #[test]

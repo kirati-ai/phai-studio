@@ -33,7 +33,7 @@ pub use dialog::Dialog;
 pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
 pub use combo::Combo;
-pub use list::{List, Row};
+pub use list::{List, ListHit, Row};
 pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
 pub use scaled::Scaled;
@@ -179,6 +179,7 @@ pub enum Kind {
     Tabs,
     /// Rows to choose one of ([`list`]): each its picture or icon, words and a second line; chosen
     /// with a click or ↑ ↓ Home End ([`Live::lists`]); its words are said when it has no rows.
+    /// Class `compact`: thin rows; a row's cells sit on its right, its menu behind a "…".
     List,
     /// One of a few items, chosen from a list that opens under it ([`combo`]): its items are the
     /// program's ([`Live::set_items`]) or the form's, one a line in its words; its method
@@ -355,6 +356,13 @@ impl Live {
         }
         e
     }
+    /// What a row's menu item `menu_id` (as a menu's click gives it) is: the list's id, the row's id
+    /// and the words chosen (`("apps", "phai", "ถอนโปรแกรม")`); None for any other menu's item.
+    pub fn row_choice(&self, menu_id: &str) -> Option<(String, String, String)> {
+        let (list, row, k) = list::parse_menu_id(menu_id)?;
+        let words = self.lists.get(list)?.rows.iter().find(|r| r.id == row)?.menu.get(k)?.clone();
+        Some((list.to_string(), row.to_string(), words))
+    }
     /// Checks `id` alone among the controls of its class `nav` (the page shown).
     pub fn check_nav(&mut self, form: &Form, id: &str) {
         for c in form.controls.iter().filter(|c| c.is("nav")) {
@@ -481,6 +489,7 @@ impl<'a> Form<'a> {
         // a list: ↑ ↓ Home End choose a row
         if c.kind == Kind::List {
             let l = live.lists.entry(id).or_default();
+            l.compact = c.is("compact");
             let fit = list::rows_fit(r, l);
             return list::key(l, k, fit);
         }
@@ -533,14 +542,30 @@ impl<'a> Form<'a> {
     }
 
     /// A click in a list: it takes the keyboard, and the row under the click is chosen. The list
-    /// and the row's place, when a row was there (the program says what choosing it does).
+    /// and the row's place, when a row was there (the program says what choosing it does). A click
+    /// on a row's "…" chooses it too and opens its menu under the "…" ([`Live::menu`]); the item
+    /// chosen comes to the program as a menu's does, read with [`Live::row_choice`].
     pub fn click_list(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
         let rects = self.layout(area);
         let (c, r) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y))?;
         live.focus = Some(c.id.to_string());
         let l = live.lists.entry(c.id.to_string()).or_default();
-        let i = list::hit(r, l, x, y)?;
+        l.compact = c.is("compact");
+        let at = list::hit_part(r, l, x, y)?;
+        let i = match at {
+            ListHit::Row(i) | ListHit::More(i) => i,
+        };
         l.chosen = Some(i);
+        if let ListHit::More(i) = at {
+            let h = list::row_height(l);
+            let w = if l.rows.len() > list::rows_fit(r, l) { r.w - 8 } else { r.w };
+            let m = list::more_rect(r.x, w, r.y + (i - l.top) as i32 * h, h);
+            let row = &l.rows[i];
+            let items = row.menu.iter().enumerate().map(|(k, words)| MenuItem::new(&list::menu_id(c.id, &row.id, k), words)).collect();
+            let mut menu = Menu::new(items, m.right(), m.bottom());
+            menu.width = 220;
+            live.menu = Some(menu);
+        }
         Some((c, i))
     }
 
@@ -618,6 +643,7 @@ impl<'a> Form<'a> {
         let rects = self.layout(area);
         let Some((c, r)) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y)) else { return false };
         let l = live.lists.entry(c.id.to_string()).or_default();
+        l.compact = c.is("compact");
         let fit = list::rows_fit(r, l);
         l.scroll(lines, fit);
         true
@@ -872,6 +898,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::List => {
                 let empty = List::default();
                 let l = live.lists.get(c.id).unwrap_or(&empty);
+                // class `compact`: thin rows (the program's list need not know)
+                let thin;
+                let l = if l.compact != c.is("compact") {
+                    thin = List { compact: c.is("compact"), ..l.clone() };
+                    &thin
+                } else {
+                    l
+                };
                 list::draw(p, r, l, live.focus.as_deref() == Some(c.id), words, t);
             }
             Kind::Combo => {
@@ -1375,6 +1409,49 @@ mod tests {
         assert_eq!(live.focus.as_deref(), Some("scale"));
     }
 
+    /// A list of programs as Windows' Installed apps (docs/requests.md 10): class compact's thin
+    /// rows, the name, version, maker and date, the size to the right, and the "…" opening the
+    /// row's menu, whose item comes back as the list, the row and the words chosen.
+    #[test]
+    fn installed_apps_rows_with_cells_and_a_menu() {
+        static FORM: Form = Form {
+            name: "Apps",
+            title: "",
+            size: [600, 300],
+            controls: &[ctl(Kind::List, "apps", "", [0, 0, 600, 300], LEFT | TOP, "compact", "", "")],
+        };
+        let area = Rect::new(0, 0, 600, 300);
+        let mut live = Live::default();
+        live.lists.insert(
+            "apps".into(),
+            List::new(vec![
+                Row::new("phai", "Phai Studio").more("0.2.23 · Monrak Net · 6/12/2569").cells(["120 MB"]).menu(["เปลี่ยนชื่อ", "ถอนโปรแกรม"]),
+                Row::new("calc", "เครื่องคิดเลข").more("10 · Microsoft · 1/1/2569").cells(["1.5 MB"]).menu(["ถอนโปรแกรม"]),
+            ]),
+        );
+        let mut p = Paper::new(600, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        let size = p.words.iter().find(|w| w.0 == "120 MB").expect("the size");
+        let other = p.words.iter().find(|w| w.0 == "1.5 MB").expect("the other size");
+        let right = |w: &(String, i32, i32, Rgb, bool)| w.1 + (w.0.chars().count() as f32 * 6.0) as i32;
+        assert_eq!(right(size), right(other), "sizes to the right of one column");
+        assert!(size.1 > 400, "on the right: {}", size.1);
+        assert_eq!(size.2 - 44 < 44, true, "thin rows: the first row's cell in its first 44 px");
+        // a click on the second row's "…": it is chosen and its menu opens under the "…"
+        let m = list::more_rect(0, 600, 44, 44);
+        let (c, i) = FORM.click_list(area, &mut live, m.x + 10, m.y + 10).expect("the row");
+        assert_eq!((c.id, i), ("apps", 1));
+        let menu = live.menu.clone().expect("its menu");
+        assert_eq!(menu.items.len(), 1);
+        assert_eq!((menu.right, menu.top), (m.right(), m.bottom()));
+        assert_eq!(live.row_choice(&menu.items[0].id), Some(("apps".into(), "calc".into(), "ถอนโปรแกรม".into())));
+        assert_eq!(live.row_choice("quit"), None);
+        // a click elsewhere on a row chooses it without a menu
+        live.menu = None;
+        FORM.click_list(area, &mut live, 100, 10);
+        assert_eq!((live.chosen("apps").map(|r| r.id.as_str()), live.menu.is_none()), (Some("phai"), true));
+    }
+
     /// No bold (docs/requests.md 9; the owner: "font ก้ไม่ต้องเอา bold ด้วย"): a capsule's words, a nav
     /// row checked and a list's chosen row are plain, a heading and a control the form makes bold
     /// are not; a button of class `choice` that is checked is lit as a primary one, without "•".
@@ -1397,7 +1474,7 @@ mod tests {
         let mut live = Live::default();
         live.check_choice(&["s1", "s2"], "s1");
         live.check_choice(&["s1", "s2"], "s2");
-        live.lists.insert("apps".into(), List { rows: vec![Row::new("a", "ไผ่")], chosen: Some(0), top: 0 });
+        live.lists.insert("apps".into(), List { rows: vec![Row::new("a", "ไผ่")], chosen: Some(0), top: 0, compact: false });
         let mut p = Paper::new(400, 300);
         draw(&mut p, &FORM, area, &live, None);
         let bold = |p: &Paper, s: &str| p.words.iter().find(|w| w.0 == s).unwrap_or_else(|| panic!("{s}: {:?}", p.words)).4;
