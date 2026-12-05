@@ -1,0 +1,290 @@
+//! A document's pages (a panel of class `document` in a Phai form): Phai Office's word processor
+//! lays out and draws each page itself (Thai set letter by letter, lines broken between Thai
+//! words, pages broken), and this control does the rest - pages one under another on a grey
+//! desk, each with its shadow, scrolled and zoomed; the program's picture of each page drawn in
+//! its place and cut to the control; the words chosen lit and the caret blinking where the program
+//! says; and where on which page a click landed, so the program can place its caret and choose
+//! by dragging. Keys (letters typed in Thai Kedmanee or Pattachote, arrows, Enter) are the
+//! program's: the control does not take them ([`crate::Form::type_key`] gives them back).
+//!
+//! Places on a page are in the page's own pixels at 100 % (96 to the inch: A4 is 794 x 1123);
+//! the control turns them into the screen's with its zoom and scroll.
+//!
+//! Asked by phai-office (docs/requests.md, R1).
+
+use crate::{Painter, Picture, Rect, Theme};
+
+/// The grey between pages, and above and below them.
+pub const GAP: i32 = 16;
+
+/// A place on a page, in its own pixels at 100 %.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DocPoint {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// The pages of a document as the control shows them (in [`crate::Live::docs`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Doc {
+    /// A page's size in its own pixels at 100 % (A4: 794 x 1123).
+    pub page: (i32, i32),
+    pub pages: usize,
+    /// 1.0 is 100 %.
+    pub zoom: f32,
+    /// How far down the desk is scrolled, in the screen's pixels.
+    pub scroll: i32,
+    /// The caret: its page and its place on it (a thin rectangle as tall as the line); none: no caret.
+    pub caret: Option<(usize, Rect)>,
+    /// The words chosen: rectangles on pages, lit in the accent.
+    pub chosen: Vec<(usize, Rect)>,
+    /// Each page's picture as the program drew it (any size: drawn to fill the page), by page.
+    pub pictures: std::collections::HashMap<usize, Picture>,
+}
+
+impl Default for Doc {
+    fn default() -> Doc {
+        Doc::a4(1)
+    }
+}
+
+impl Doc {
+    /// `pages` pages of A4 (210 x 297 mm) at 100 %.
+    pub fn a4(pages: usize) -> Doc {
+        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default() }
+    }
+
+    fn scaled(&self) -> (i32, i32) {
+        ((self.page.0 as f32 * self.zoom).round() as i32, (self.page.1 as f32 * self.zoom).round() as i32)
+    }
+
+    /// The whole desk's height at this zoom: every page and the grey between.
+    pub fn height(&self) -> i32 {
+        let (_, ph) = self.scaled();
+        GAP + self.pages as i32 * (ph + GAP)
+    }
+
+    /// The furthest the desk scrolls in a place `r`.
+    pub fn max_scroll(&self, r: Rect) -> i32 {
+        (self.height() - r.h).max(0)
+    }
+
+    /// Where page `i` is on the screen when the control is at `r` (it may be out of `r`).
+    pub fn page_rect(&self, r: Rect, i: usize) -> Rect {
+        let (pw, ph) = self.scaled();
+        // centred across; when wider than the control, from its left edge
+        let x = if pw + 2 * GAP <= r.w { r.x + (r.w - pw) / 2 } else { r.x + GAP };
+        Rect::new(x, r.y + GAP + i as i32 * (ph + GAP) - self.scroll, pw, ph)
+    }
+
+    /// A place on page `page` (its own pixels) on the screen.
+    pub fn to_screen(&self, r: Rect, page: usize, at: Rect) -> Rect {
+        let pr = self.page_rect(r, page);
+        let z = self.zoom;
+        let x0 = pr.x + (at.x as f32 * z).round() as i32;
+        let y0 = pr.y + (at.y as f32 * z).round() as i32;
+        let x1 = pr.x + (at.right() as f32 * z).round() as i32;
+        let y1 = pr.y + (at.bottom() as f32 * z).round() as i32;
+        Rect::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
+    }
+
+    /// The page under (x, y) on the screen and the place on it, if a page is there.
+    pub fn at(&self, r: Rect, x: i32, y: i32) -> Option<DocPoint> {
+        if !r.contains(x, y) {
+            return None;
+        }
+        (0..self.pages).find_map(|i| {
+            let pr = self.page_rect(r, i);
+            pr.contains(x, y).then(|| DocPoint { page: i, x: (x - pr.x) as f32 / self.zoom, y: (y - pr.y) as f32 / self.zoom })
+        })
+    }
+
+    /// The nearest place on a page to (x, y), even in the grey (a drag that runs past a page's
+    /// edge still chooses up to it): the page whose band (it and half the grey round it) holds y.
+    pub fn nearest(&self, r: Rect, x: i32, y: i32) -> DocPoint {
+        let (pw, ph) = self.scaled();
+        let rel = y - (r.y + GAP - self.scroll) + GAP / 2;
+        let i = (rel.max(0) / (ph + GAP)).min(self.pages.saturating_sub(1) as i32) as usize;
+        let pr = self.page_rect(r, i);
+        let cx = (x - pr.x).clamp(0, pw);
+        let cy = (y - pr.y).clamp(0, ph);
+        DocPoint { page: i, x: cx as f32 / self.zoom, y: cy as f32 / self.zoom }
+    }
+
+    /// Scrolls `by` screen pixels (down when positive), never past either end.
+    pub fn scroll_by(&mut self, r: Rect, by: i32) {
+        self.scroll = (self.scroll + by).clamp(0, self.max_scroll(r));
+    }
+
+    /// Zooms to `zoom` (kept between 10 % and 500 %), the place on the screen at height `y`
+    /// staying where it is (the wheel's place, or the middle).
+    pub fn zoom_to(&mut self, r: Rect, zoom: f32, y: i32) {
+        let z = zoom.clamp(0.1, 5.0);
+        // the desk's y under the pointer, as a fraction of the desk's height
+        let at = (self.scroll + y - r.y) as f32 / self.height().max(1) as f32;
+        self.zoom = z;
+        self.scroll = ((at * self.height() as f32).round() as i32 - (y - r.y)).clamp(0, self.max_scroll(r));
+    }
+
+    /// Scrolls so the caret is in view (after the program moved it), a line's room kept round it.
+    pub fn show_caret(&mut self, r: Rect) {
+        let Some((page, c)) = self.caret else { return };
+        let s = self.to_screen(r, page, c);
+        let room = (24.0 * self.zoom) as i32;
+        if s.y - room < r.y {
+            self.scroll -= r.y - (s.y - room);
+        } else if s.bottom() + room > r.bottom() {
+            self.scroll += s.bottom() + room - r.bottom();
+        }
+        self.scroll = self.scroll.clamp(0, self.max_scroll(r));
+    }
+
+    /// The pages any of which shows in `r`.
+    pub fn shown(&self, r: Rect) -> Vec<usize> {
+        (0..self.pages).filter(|&i| overlap(self.page_rect(r, i), r).is_some()).collect()
+    }
+}
+
+/// Where two rectangles overlap, if they do.
+pub fn overlap(a: Rect, b: Rect) -> Option<Rect> {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = (a.right().min(b.right()), a.bottom().min(b.bottom()));
+    (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
+
+/// The part of a picture (`w` x `h`) that shows when it fills `dest` and only `shown` is seen:
+/// its pixels cut out (a new picture) and where they go. None when nothing shows.
+pub fn cut(pic: &Picture, dest: Rect, shown: Rect) -> Option<(Picture, Rect)> {
+    let vis = overlap(dest, shown)?;
+    if vis == dest {
+        return Some((pic.clone(), dest));
+    }
+    let (kx, ky) = (pic.w as f32 / dest.w as f32, pic.h as f32 / dest.h as f32);
+    let sx0 = (((vis.x - dest.x) as f32 * kx).floor() as usize).min(pic.w.saturating_sub(1));
+    let sy0 = (((vis.y - dest.y) as f32 * ky).floor() as usize).min(pic.h.saturating_sub(1));
+    let sx1 = (((vis.right() - dest.x) as f32 * kx).ceil() as usize).clamp(sx0 + 1, pic.w);
+    let sy1 = (((vis.bottom() - dest.y) as f32 * ky).ceil() as usize).clamp(sy0 + 1, pic.h);
+    let (cw, ch) = (sx1 - sx0, sy1 - sy0);
+    let mut px = Vec::with_capacity(cw * ch * 4);
+    for y in sy0..sy1 {
+        let row = (y * pic.w + sx0) * 4;
+        px.extend_from_slice(&pic.rgba[row..row + cw * 4]);
+    }
+    // where the cut pixels go: their own edges on the screen (whole source pixels, so the scale stays)
+    let to = |s: usize, k: f32, o: i32| o + (s as f32 / k).round() as i32;
+    let (x0, y0, x1, y1) = (to(sx0, kx, dest.x), to(sy0, ky, dest.y), to(sx1, kx, dest.x), to(sy1, ky, dest.y));
+    Some((Picture::new(cw, ch, px), Rect::new(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))))
+}
+
+/// Draws the desk in `r`: grey, the pages shown, each with its shadow and its picture (white
+/// when the program has none yet), cut to the control.
+pub fn draw(p: &mut dyn Painter, r: Rect, d: &Doc, t: &Theme) {
+    p.fill(r, if t.glass { crate::rgba(4, 14, 10, 255) } else { Theme::solid(t.frame) });
+    for i in d.shown(r) {
+        let pr = d.page_rect(r, i);
+        for (g, a) in [(3, 20u8), (1, 40)] {
+            if let Some(s) = overlap(Rect::new(pr.x - g + 1, pr.y - g + 2, pr.w + 2 * g, pr.h + 2 * g), r) {
+                p.fill(s, crate::rgba(0, 0, 0, a));
+            }
+        }
+        if let Some(paper) = overlap(pr, r) {
+            p.fill(paper, crate::rgba(255, 255, 255, 255));
+        }
+        if let Some((pic, to)) = d.pictures.get(&i).and_then(|pic| cut(pic, pr, r)) {
+            p.image(&pic.rgba, pic.w, pic.h, to);
+        }
+    }
+}
+
+/// Draws what lies over the pages, over the program's own drawing too: the words chosen, lit,
+/// and the caret, blinking with `phase` (seconds) while the control has the keyboard.
+pub fn draw_over(p: &mut dyn Painter, r: Rect, d: &Doc, focused: bool, phase: f32, t: &Theme) {
+    let a = t.accent;
+    for &(page, c) in &d.chosen {
+        if let Some(s) = overlap(d.to_screen(r, page, c), r) {
+            p.fill(s, crate::rgba(a.0, a.1, a.2, if focused { 90 } else { 50 }));
+        }
+    }
+    if let Some((page, c)) = d.caret {
+        if focused && (phase * 2.0).fract() < 0.6 {
+            let s = d.to_screen(r, page, Rect::new(c.x, c.y, 0, c.h));
+            if let Some(s) = overlap(Rect::new(s.x, s.y, 2, s.h), r) {
+                p.fill(s, crate::rgba(20, 20, 20, 255));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_lie_on_the_desk_and_a_click_finds_its_place() {
+        let r = Rect::new(100, 50, 1000, 600);
+        let mut d = Doc::a4(3);
+        assert_eq!(d.page_rect(r, 0), Rect::new(100 + (1000 - 794) / 2, 50 + GAP, 794, 1123));
+        assert_eq!(d.page_rect(r, 1).y, 50 + GAP + 1123 + GAP);
+        assert_eq!(d.height(), GAP + 3 * (1123 + GAP));
+        let p = d.at(r, 203 + 100, 66 + 200).unwrap();
+        assert_eq!((p.page, p.x, p.y), (0, 100.0, 200.0));
+        assert_eq!(d.at(r, 120, 300), None, "the grey beside a page");
+        // half size, scrolled to the second page
+        d.zoom = 0.5;
+        d.scroll = 562 + GAP;
+        let pr = d.page_rect(r, 1);
+        assert_eq!((pr.w, pr.h, pr.y), (397, 562, 50 + GAP));
+        let p = d.at(r, pr.x + 50, pr.y + 100).unwrap();
+        assert_eq!((p.page, p.x, p.y), (1, 100.0, 200.0), "places are the page's own at 100 %");
+        assert_eq!(d.to_screen(r, 1, Rect::new(100, 200, 10, 20)), Rect::new(pr.x + 50, pr.y + 100, 5, 10));
+        // past a page's edge: its nearest place
+        let n = d.nearest(r, pr.x - 30, pr.y + 100);
+        assert_eq!((n.page, n.x, n.y), (1, 0.0, 200.0));
+        assert_eq!(d.nearest(r, pr.x + 10, 0).page, 0, "above the control: the page above");
+        assert_eq!(d.shown(r), vec![1, 2]);
+    }
+
+    #[test]
+    fn scrolling_and_zooming_stay_on_the_desk() {
+        let r = Rect::new(0, 0, 900, 700);
+        let mut d = Doc::a4(2);
+        d.scroll_by(r, -50);
+        assert_eq!(d.scroll, 0);
+        d.scroll_by(r, 100_000);
+        assert_eq!(d.scroll, d.height() - 700);
+        // the place under the pointer stays under it
+        d.scroll = 400;
+        let before = d.nearest(r, 450, 300);
+        d.zoom_to(r, 1.5, 300);
+        let after = d.nearest(r, 450, 300);
+        assert_eq!(before.page, after.page);
+        assert!((before.y - after.y).abs() < 3.0, "{before:?} {after:?}");
+        d.zoom_to(r, 50.0, 0);
+        assert_eq!(d.zoom, 5.0, "at most 500 %");
+        // the caret below the view: scrolled down to it, and back up
+        let mut d = Doc::a4(2);
+        d.caret = Some((1, Rect::new(96, 500, 2, 20)));
+        d.show_caret(r);
+        let s = d.to_screen(r, 1, Rect::new(96, 500, 2, 20));
+        assert!(s.y >= 0 && s.bottom() <= 700, "{s:?}");
+        d.caret = Some((0, Rect::new(96, 96, 2, 20)));
+        d.show_caret(r);
+        assert_eq!(d.scroll, GAP + 96 - 24, "back up, a line's room above the caret");
+    }
+
+    #[test]
+    fn a_picture_is_cut_to_what_shows() {
+        // 4 x 4 pixels, each its own number in red
+        let px: Vec<u8> = (0..16u8).flat_map(|i| [i, 0, 0, 255]).collect();
+        let pic = Picture::new(4, 4, px);
+        // drawn at 8 x 8, its top half showing
+        let (c, to) = cut(&pic, Rect::new(10, 10, 8, 8), Rect::new(0, 0, 100, 14)).unwrap();
+        assert_eq!((c.w, c.h, to), (4, 2, Rect::new(10, 10, 8, 4)));
+        assert_eq!(c.rgba[4 * 4], 4, "the second row starts with pixel 4");
+        let (c, to) = cut(&pic, Rect::new(10, 10, 8, 8), Rect::new(14, 0, 100, 100)).unwrap();
+        assert_eq!((c.w, c.h, to.x, to.w), (2, 4, 14, 4), "its right half");
+        assert_eq!(c.rgba[0], 2);
+        assert!(cut(&pic, Rect::new(10, 10, 8, 8), Rect::new(50, 50, 5, 5)).is_none());
+    }
+}

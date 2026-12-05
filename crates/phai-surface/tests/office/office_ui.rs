@@ -1,0 +1,43 @@
+// Made by Phai Studio from office.phf - do not change this file; change the form.
+// Everything here is written again on every save. A form for Phai OS (platform = "phai"):
+// phai-surface lays it out and draws it in water-drop glass.
+
+#![allow(dead_code)]
+
+use phai_surface::{Control, Form, Kind};
+
+/// The form as designed.
+pub static FORM: Form = Form {
+    name: "Office",
+    title: "เอกสาร",
+    size: [900, 600],
+    controls: &[
+        Control { kind: Kind::Panel, id: "bar", text: "", bounds: [0, 0, 900, 48], anchor: 7, class: "bar", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "icon", text: "", bounds: [8, 6, 36, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "user", text: "ชื่อผู้ใช้", bounds: [52, 5, 200, 38], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Edit, id: "secret", text: "รหัสผ่าน", bounds: [260, 5, 200, 38], anchor: 3, class: "password", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Button, id: "save", text: "บันทึก", bounds: [780, 5, 110, 38], anchor: 6, class: "primary", image: "", font_size: 0, bold: false, on_click: "save" },
+        Control { kind: Kind::List, id: "files", text: "ยังไม่มีเอกสาร", bounds: [0, 56, 240, 544], anchor: 11, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        Control { kind: Kind::Panel, id: "page", text: "", bounds: [248, 56, 652, 544], anchor: 15, class: "document", image: "", font_size: 0, bold: false, on_click: "" },
+    ],
+};
+
+/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.
+pub static ENGLISH: &[(&str, &str)] = &[
+];
+
+/// What its controls do: the method each click calls, given the control clicked (as WinForms'
+/// sender: buttons may share a method). Each does nothing until the program says.
+pub trait OfficeEvents {
+    fn save(&mut self, sender: &Control) {
+        let _ = sender;
+    }
+}
+
+/// Calls the method of the control clicked (from `FORM.hit`).
+pub fn clicked<E: OfficeEvents + ?Sized>(events: &mut E, c: &Control) {
+    match c.on_click {
+        "save" => events.save(c),
+        _ => {}
+    }
+}

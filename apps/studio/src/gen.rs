@@ -266,6 +266,35 @@ mod tests {
         assert!(o.stale.is_empty() && o.failed.is_empty(), "{o:?}");
     }
 
+    /// A form for Phai OS (phai-surface's sample, with a list, a document, a password box): its
+    /// code is what Studio writes on saving it, and no main.rs or Thai table is touched for it.
+    #[test]
+    fn a_phai_forms_code_is_what_studio_writes() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("crates").join("phai-surface").join("tests").join("office");
+        let form = dir.join("office.phf");
+        let o = run(std::slice::from_ref(&form), true);
+        assert!(o.stale.is_empty() && o.failed.is_empty(), "{o:?}");
+        let f = FormFile::parse(&std::fs::read_to_string(&form).unwrap()).unwrap();
+        let code = codegen::generate(&f, &codegen::Options { form_file: Some("tests/office/office.phf".into()), ..Default::default() });
+        assert!(same_text(&code, &std::fs::read_to_string(dir.join("office_ui.rs")).unwrap()));
+        assert!(code.contains("kind: Kind::List, id: \"files\"") && code.contains("class: \"document\"") && code.contains("class: \"password\""), "{code}");
+        // written into a copy: only its own two files
+        let d = scratch("phai");
+        std::fs::write(d.join("Cargo.toml"), "[package]
+name = \"x\"
+").unwrap();
+        std::fs::write(d.join("src").join("main.rs"), "fn main() {}
+").unwrap();
+        let copy = d.join("src").join("office.phf");
+        std::fs::copy(&form, &copy).unwrap();
+        let o = run(std::slice::from_ref(&copy), false);
+        assert!(o.failed.is_empty(), "{:?}", o.failed);
+        assert_eq!(o.written, vec![d.join("src").join("office_ui.rs"), d.join("src").join("office.rs")]);
+        assert_eq!(std::fs::read_to_string(d.join("src").join("main.rs")).unwrap(), "fn main() {}
+");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_form_with_a_mistake_is_named_and_nothing_written() {
         let d = scratch("bad");

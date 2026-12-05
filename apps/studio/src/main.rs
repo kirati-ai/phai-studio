@@ -11385,9 +11385,13 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("--fake-copilot") {
         copilot::fake::serve(args.get(2).map(String::as_str) == Some("--acp"));
     }
-    // `--gen [--check] <form.phf | folder>...`: the forms' code written without a window (gen.rs).
+    // `--gen [--check] <form.phf | folder>...`: the forms' code written without a window (gen.rs);
+    // `phai-studio gen FORM.phf` says the same (phai-os asked for it so, docs/requests.md).
     if let Some(i) = args.iter().position(|a| a == "--gen") {
         gen::main(&args[i + 1..]);
+    }
+    if args.get(1).map(String::as_str) == Some("gen") {
+        gen::main(&args[2..]);
     }
     words::add(text::THAI);
     phai_form::live::set_translate(false);

@@ -265,6 +265,24 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
     }
 }
 
+/// The dot a box of class `password` shows for each letter.
+pub const DOT: char = '•';
+
+/// What a box of class `password` shows: a dot for each letter (a Thai letter with its marks is
+/// one), the caret, the choice and the first letter shown at the same letters. Two passwords as
+/// long are drawn alike; the words themselves stay in the program's [`Edit`].
+pub fn masked(p: &mut dyn Painter, e: &Edit) -> Edit {
+    let stops = p.stops(&e.text);
+    let at = |b: usize| stops.iter().filter(|&&s| s > 0 && s <= b).count() * DOT.len_utf8();
+    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at) }
+}
+
+/// The place in the words of a password box for a place among its dots.
+pub fn unmasked(p: &mut dyn Painter, text: &str, dots_at: usize) -> usize {
+    let stops = p.stops(text);
+    stops.get(dots_at / DOT.len_utf8()).copied().unwrap_or(text.len())
+}
+
 /// The text box's font size, its inside (inset from its glass) and its line height.
 pub fn metrics(r: Rect, font_size: i32) -> (f32, Rect, i32) {
     let size = if font_size > 0 { font_size as f32 * 4.0 / 3.0 } else { 15.0 };
@@ -450,6 +468,19 @@ mod tests {
         e.select_all();
         click(&mut p, &mut e, Rect::new(0, 0, 300, 40), 0, true, 12 + 15, 20);
         assert_eq!((e.caret, e.selection()), (1, None), "a click places the caret and chooses nothing");
+    }
+
+    #[test]
+    fn a_password_shows_a_dot_for_each_letter() {
+        let mut p = Mono;
+        let mut e = Edit::new("ที่ab");
+        e.caret = "ที่".len();
+        let m = masked(&mut p, &e);
+        assert_eq!(m.text, "•••", "ที่ is one letter with its marks");
+        assert_eq!(m.caret, DOT.len_utf8(), "the caret after the first dot");
+        assert_eq!(unmasked(&mut p, &e.text, 2 * DOT.len_utf8()), "ที่a".len());
+        assert_eq!(unmasked(&mut p, &e.text, 99), e.text.len());
+        assert_eq!(masked(&mut p, &Edit::new("wxyz")).text, masked(&mut p, &Edit::new("abcd")).text);
     }
 
     #[test]

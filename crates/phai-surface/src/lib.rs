@@ -17,7 +17,9 @@
 pub mod chips;
 pub mod cursor;
 pub mod dialog;
+pub mod document;
 pub mod edit;
+pub mod list;
 pub mod menu;
 pub mod pixels;
 pub mod scaled;
@@ -27,7 +29,9 @@ pub mod theme;
 pub use chips::Chip;
 pub use cursor::Cursor;
 pub use dialog::Dialog;
+pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
+pub use list::{List, Row};
 pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
 pub use scaled::Scaled;
@@ -72,6 +76,21 @@ impl Rect {
 
 /// A colour without alpha.
 pub type Rgb = (u8, u8, u8);
+
+/// A picture from the program: `w` x `h` pixels, R G B A each (shared, so a [`Live`] is cheap to
+/// copy): a program's icon on a panel, a row of a list, a document's page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: std::sync::Arc<[u8]>,
+}
+
+impl Picture {
+    pub fn new(w: usize, h: usize, rgba: impl Into<std::sync::Arc<[u8]>>) -> Picture {
+        Picture { w, h, rgba: rgba.into() }
+    }
+}
 
 /// Words, light on the dark glass.
 pub const TEXT: Rgb = (232, 255, 243);
@@ -136,14 +155,16 @@ pub enum Kind {
     Button,
     /// An area. Class `card`: a glass card; `line`: a thin divider; `field`: a pill behind a text
     /// box of class `address` and the buttons beside it (a web browser's address and its ☆), ringed
-    /// in the accent while that box has the keyboard; anything else is left to the program to draw
-    /// in (find it with [`Form::rect`]).
+    /// in the accent while that box has the keyboard; `document`: a document's pages ([`document`],
+    /// [`Live::docs`]); anything else shows the program's picture when it set one
+    /// ([`Live::set_image`]), else is left to the program to draw in (find it with [`Form::rect`]).
     Panel,
-    /// Phai's icon named `image`.
+    /// Phai's icon named `image`, or the program's picture when it set one ([`Live::set_image`]).
     Picture,
     /// A liquid tube, filled as [`Live::value`] says (0 to 1).
     Progress,
     /// One line to type in ([`Live::edits`]); its words, when the program has none, are a hint.
+    /// Class `password`: a dot for each letter, its words never copied out ([`Form::copy_words`]).
     /// Class `address`: the first click chooses all its words, as a web browser's address box does;
     /// it has no box of its own (a panel of class `field` behind it is its pill).
     Edit,
@@ -153,6 +174,9 @@ pub enum Kind {
     /// program's ([`Live::tabs`]); its `image` is each tab's icon. Under it, a panel of class
     /// `bar` takes the colour of the tab shown.
     Tabs,
+    /// Rows to choose one of ([`list`]): each its picture or icon, words and a second line; chosen
+    /// with a click or ↑ ↓ Home End ([`Live::lists`]); its words are said when it has no rows.
+    List,
 }
 
 /// Anchors: which edges of the form a control keeps its distance to as the form is resized.
@@ -220,6 +244,12 @@ pub struct Live {
     pub chips: HashMap<String, Vec<Chip>>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
     pub theme: Theme,
+    /// Pictures from the program on panels and pictures, by id ([`Live::set_image`]).
+    pub images: HashMap<String, Picture>,
+    /// Each list's rows and the one chosen, by id.
+    pub lists: HashMap<String, List>,
+    /// Each document's pages (a panel of class `document`), by id.
+    pub docs: HashMap<String, Doc>,
     /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
     pub menu: Option<Menu>,
     /// A dialog open over everything, waiting for an answer (phai-app draws it and sends its button).
@@ -233,6 +263,19 @@ impl Live {
     /// Sets control `id`'s words.
     pub fn set_text(&mut self, id: &str, s: impl Into<String>) {
         self.text.insert(id.to_string(), s.into());
+    }
+    /// Shows a picture (`w` x `h`, R G B A each) on panel or picture `id`, as large as fits with
+    /// its shape kept, in the middle (a program's icon from its .exe).
+    pub fn set_image(&mut self, id: &str, w: usize, h: usize, rgba: impl Into<std::sync::Arc<[u8]>>) {
+        self.images.insert(id.to_string(), Picture::new(w, h, rgba));
+    }
+    /// Takes the picture off `id`.
+    pub fn clear_image(&mut self, id: &str) {
+        self.images.remove(id);
+    }
+    /// The row chosen in list `id`, if any.
+    pub fn chosen(&self, id: &str) -> Option<&Row> {
+        self.lists.get(id)?.chosen_row()
     }
     /// Checks `id` alone among the controls of its class `nav` (the page shown).
     pub fn check_nav(&mut self, form: &Form, id: &str) {
@@ -310,7 +353,15 @@ impl<'a> Form<'a> {
             // a line without the keyboard is shown from its start: the click lands on that
             e.top = 0;
         }
-        edit::click(p, e, r, c.font_size, c.kind == Kind::Edit, x, y);
+        if c.is("password") {
+            // the click lands among the dots shown, not the words behind them
+            let mut m = edit::masked(p, e);
+            edit::click(p, &mut m, r, c.font_size, true, x, y);
+            e.caret = edit::unmasked(p, &e.text, m.caret);
+            e.anchor = None;
+        } else {
+            edit::click(p, e, r, c.font_size, c.kind == Kind::Edit, x, y);
+        }
         if !was && c.is("address") {
             // an address box: the first click chooses all of it, to type a new one over it
             e.select_all();
@@ -325,14 +376,101 @@ impl<'a> Form<'a> {
         let Some(id) = live.focus.clone() else { return false };
         let Some(i) = self.controls.iter().position(|c| c.id == id) else { return false };
         let c = &self.controls[i];
+        let r = self.layout(area)[i];
+        // a list: ↑ ↓ Home End choose a row
+        if c.kind == Kind::List {
+            let l = live.lists.entry(id).or_default();
+            let fit = list::rows_fit(r, l);
+            return list::key(l, k, fit);
+        }
+        // a document's keys are its program's (it lays out its own words); anything else is not a box
+        if !matches!(c.kind, Kind::Edit | Kind::Text) {
+            return false;
+        }
         // Enter in a one-line box is the program's (an address box goes there, a form is sent)
         if c.kind == Kind::Edit && k == EditKey::Enter {
             return false;
         }
-        let r = self.layout(area)[i];
         let (size, inner, _) = edit::metrics(r, c.font_size);
         let e = live.edits.entry(id).or_default();
         edit::key(p, e, k, c.kind == Kind::Edit, size, inner.w as f32);
+        true
+    }
+
+    /// The words to copy from the text box with the keyboard (Ctrl+C, Ctrl+X): those chosen, if
+    /// any; never a password's.
+    pub fn copy_words(&self, live: &Live) -> Option<String> {
+        let id = live.focus.as_deref()?;
+        let c = self.get(id).filter(|c| matches!(c.kind, Kind::Edit | Kind::Text) && !c.is("password"))?;
+        let e = live.edits.get(c.id)?;
+        e.selection().map(|(a, b)| e.text[a..b].to_string())
+    }
+
+    /// Tab: the keyboard goes to the next place to type or choose in the form's order (`back`,
+    /// Shift+Tab: the one before), round to the first after the last: text boxes, lists and
+    /// documents, not hidden. A one-line box's words are all chosen, to type over them. False
+    /// when the form has no such place.
+    pub fn tab(&self, live: &mut Live, back: bool) -> bool {
+        let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List) || (c.kind == Kind::Panel && c.is("document"))) && !live.hidden.contains(c.id)).collect();
+        let n = order.len();
+        if n == 0 {
+            return false;
+        }
+        let at = live.focus.as_deref().and_then(|f| order.iter().position(|c| c.id == f));
+        let next = match (at, back) {
+            (None, false) => 0,
+            (None, true) => n - 1,
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+        };
+        let c = order[next];
+        live.focus = Some(c.id.to_string());
+        if c.kind == Kind::Edit {
+            live.edits.entry(c.id.to_string()).or_default().select_all();
+        }
+        true
+    }
+
+    /// A click in a list: it takes the keyboard, and the row under the click is chosen. The list
+    /// and the row's place, when a row was there (the program says what choosing it does).
+    pub fn click_list(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        let rects = self.layout(area);
+        let (c, r) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        live.focus = Some(c.id.to_string());
+        let l = live.lists.entry(c.id.to_string()).or_default();
+        let i = list::hit(r, l, x, y)?;
+        l.chosen = Some(i);
+        Some((c, i))
+    }
+
+    /// The document (panel of class `document`) at (x, y), if any, and where it is.
+    pub fn doc_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Panel && c.is("document") && !live.hidden.contains(c.id) && r.contains(x, y))
+    }
+
+    /// A press in a document: it takes the keyboard. The document and the place on its pages
+    /// nearest the press (in the grey beside a page, that page's edge), for the program to put its
+    /// caret there; a drag asks again with each move ([`Doc::nearest`]) to choose words.
+    pub fn click_doc(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<(&'a Control<'a>, DocPoint)> {
+        let (c, r) = self.doc_box(area, live, x, y)?;
+        live.focus = Some(c.id.to_string());
+        let d = live.docs.entry(c.id.to_string()).or_default();
+        Some((c, d.nearest(r, x, y)))
+    }
+
+    /// The wheel at (x, y), `lines` notches (down when positive): a list scrolls by rows, a
+    /// document by 48 pixels a notch. True when something scrolled there.
+    pub fn scroll(&self, area: Rect, live: &mut Live, x: i32, y: i32, lines: i32) -> bool {
+        if let Some((c, r)) = self.doc_box(area, live, x, y) {
+            live.docs.entry(c.id.to_string()).or_default().scroll_by(r, lines * 48);
+            return true;
+        }
+        let rects = self.layout(area);
+        let Some((c, r)) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y)) else { return false };
+        let l = live.lists.entry(c.id.to_string()).or_default();
+        let fit = list::rows_fit(r, l);
+        l.scroll(lines, fit);
         true
     }
 
@@ -376,7 +514,8 @@ impl<'a> Form<'a> {
                 return Cursor::Default;
             }
         }
-        if self.text_box(area, live, x, y).is_some() {
+        let on_page = self.doc_box(area, live, x, y).is_some_and(|(c, r)| live.docs.get(c.id).cloned().unwrap_or_default().at(r, x, y).is_some());
+        if self.text_box(area, live, x, y).is_some() || on_page {
             Cursor::Text
         } else {
             Cursor::Default
@@ -562,7 +701,26 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     chips::draw(p, r, list, t, &lit);
                 }
             }
-            Kind::Panel => {}
+            // a document's pages on their desk ([`document`]); its caret and choice are drawn over
+            Kind::Panel if c.is("document") => {
+                let d = live.docs.get(c.id).cloned().unwrap_or_default();
+                document::draw(p, r, &d, t);
+            }
+            // the program's own place: its picture, when it set one
+            Kind::Panel => {
+                if let Some(pic) = live.images.get(c.id) {
+                    p.image(&pic.rgba, pic.w, pic.h, list::fit_in(pic.w, pic.h, r));
+                }
+            }
+            Kind::Picture if live.images.contains_key(c.id) => {
+                let pic = &live.images[c.id];
+                p.image(&pic.rgba, pic.w, pic.h, list::fit_in(pic.w, pic.h, r));
+            }
+            Kind::List => {
+                let empty = List::default();
+                let l = live.lists.get(c.id).unwrap_or(&empty);
+                list::draw(p, r, l, live.focus.as_deref() == Some(c.id), words, t);
+            }
             Kind::Picture => {
                 if !c.image.is_empty() {
                     p.icon(c.image, r.x, r.y, if c.is("dim") { t.dim } else { t.accent });
@@ -583,6 +741,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Edit | Kind::Text => {
                 let empty = Edit::default();
                 let e = live.edits.get(c.id).unwrap_or(&empty);
+                // a password: a dot for each letter
+                let dots;
+                let e = if c.is("password") {
+                    dots = edit::masked(p, e);
+                    &dots
+                } else {
+                    e
+                };
                 let focused = live.focus.as_deref() == Some(c.id);
                 let bare = c.kind == Kind::Edit && c.is("address");
                 edit::draw_in(p, e, r, c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
@@ -606,6 +772,14 @@ pub fn edge(p: &mut dyn Painter, area: Rect, t: &Theme) {
 /// as small chips while they have words, then an open menu. phai-app draws it last.
 pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
     let t = &live.theme;
+    // a document's caret and the words chosen, over the program's own drawing of its pages
+    for (c, r) in form.controls.iter().zip(form.layout(area)) {
+        if c.kind == Kind::Panel && c.is("document") && !live.hidden.contains(c.id) {
+            if let Some(d) = live.docs.get(c.id) {
+                document::draw_over(p, r, d, live.focus.as_deref() == Some(c.id), live.phase, t);
+            }
+        }
+    }
     // the controls of class float, any kind (a find bar's box, its words, its buttons)
     draw_layer(p, form, area, live, springs, true);
     if let Some(m) = &live.menu {

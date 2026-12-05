@@ -568,7 +568,7 @@ impl MainWindowEvents for MainWindow {
 Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
 studio ทำได้เหมือนๆ กับที่แกทำ"
 
-- **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs` ชนิดอื่นในฟอร์ม Phai
+- **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`) ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **หน้าตาเลือกด้วย `class`**:
   - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`, `right` / `center` (ชิดขวา / กลาง)
@@ -589,6 +589,25 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     ไม่มีกรอบของตัวเอง; `panel` class `field` = ยาเม็ดสีเทาข้างหลังช่องนั้นและปุ่มข้างๆ (☆) ขึ้นขอบสีเน้นเมื่อช่องมีเคอร์เซอร์;
     `label` class `float` = ป้ายเล็กลอยเหนือสิ่งที่โปรแกรมวาด (สถานะมุมล่างซ้ายของหน้าเว็บ) แสดงเฉพาะเมื่อมีคำ
     ปุ่ม `flat` และชื่อแท็บไม่เป็นตัวหนา ("toolbar ไม่เอา bold")
+- **เพิ่ม 2026-12-05 ตามที่ phai-os และ phai-office ขอ** (docs/requests.md, ตัวอย่างครบทุกตัว: `crates/phai-surface/tests/office/office.phf`
+  เทสต์ `crates/phai-surface/tests/office_form.rs`):
+  - `list` (หรือ `listbox`) = รายการให้เลือก แต่ละแถวมีรูปจากโปรแกรมหรือไอคอนของไผ่ ชื่อ และบรรทัดรองสีจาง
+    (`phai_surface::Row::new(id, ชื่อ).more(...).icon(...)` หรือ `.picture(w, h, rgba)`) โปรแกรมใส่แถวใน `live.lists`
+    คลิก: `FORM.click_list(area, &mut live, x, y)` ได้แถวที่เลือก; ↑ ↓ Home End ผ่าน `FORM.type_key` เลื่อนให้เห็นแถวที่เลือกเอง
+    ล้อเมาส์: `FORM.scroll(area, &mut live, x, y, notches)`; แถวที่เลือก: `live.chosen(id)`; ไม่มีแถว = แสดงคำของ control จางๆ
+  - `panel` class `document` = หน้าเอกสาร (สำหรับโปรแกรมพิมพ์เอกสาร) หน้า A4 เรียงลงบนพื้นเทา มีเงา เลื่อนและซูมได้
+    (`phai_surface::Doc` ใน `live.docs`: `Doc::a4(หน้า)`, `zoom`, `scroll_by`, `zoom_to`) โปรแกรมวาดแต่ละหน้าเป็นรูป
+    (`doc.pictures.insert(หน้า, Picture)`) control ตัดให้พอดีที่ของมันเอง ตำแหน่งบนหน้าเป็นพิกเซลของหน้าที่ 100 %
+    (96 ต่อนิ้ว) คลิก: `FORM.click_doc` ได้หน้าและตำแหน่งบนหน้า (ลากเลยขอบได้ตำแหน่งใกล้สุด `Doc::nearest`)
+    โปรแกรมบอก caret (`doc.caret`) และส่วนที่เลือก (`doc.chosen`) control วาด caret กะพริบเหนือหน้า (`show_caret` เลื่อนให้เห็น)
+    แป้นพิมพ์ทุกตัวเป็นของโปรแกรม (`type_key` คืน false) ตัวอักษรไทย Kedmanee มาจาก phai-app เป็น `Key::Char`
+  - รูปจากโปรแกรมลง `panel` หรือ `picture`: `live.set_image(id, w, h, rgba)` (ใหญ่สุดที่พอดี คงสัดส่วน อยู่กลาง), `clear_image`
+  - `edit` class `password` = วาดจุด • แทนแต่ละตัวอักษร (ตัวไทยกับสระวรรณยุกต์เป็นหนึ่งจุด) ตัวอักษรจริงอยู่ใน `live.edits` ตามเดิม
+    คัดลอกออกไม่ได้: ให้ใช้ `FORM.copy_words(&live)` ซึ่งไม่ให้ของรหัสผ่าน
+  - Tab: `FORM.tab(&mut live, back)` ย้ายไปช่องพิมพ์ รายการ หรือเอกสารถัดไปตามลำดับในฟอร์ม (back = Shift+Tab) วนกลับ
+    ข้ามที่ซ่อน ช่องบรรทัดเดียวเลือกคำทั้งหมดให้พิมพ์ทับ
+  - phai-app (ใน phai-os) ต้องต่อสายเรียกเหล่านี้: Tab, `click_list` และบอกโปรแกรมเมื่อแถวที่เลือกเปลี่ยน, `scroll`, `click_doc`,
+    `copy_words` แทนการอ่าน selection เอง
 - **สองภาษา** (2026-12-04, เจ้านาย: "มีเปลี่ยนภาษาไหม?"): control ของฟอร์ม Phai ใส่ `text_en` (คำภาษาอังกฤษ)
   และรายการเมนูใส่ `label_en` ได้ โค้ดที่สร้างมี `pub static ENGLISH` (id กับคำอังกฤษ) และ `menu_<label>_for(english)`;
   โปรแกรมตั้ง `live.english = Some(ENGLISH)` ฟอร์มก็เป็นภาษาอังกฤษ (ไม่มี `text_en` = ใช้คำไทยเดิม)
