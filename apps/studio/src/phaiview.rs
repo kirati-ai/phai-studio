@@ -24,6 +24,7 @@ pub fn kind_of(k: Kind) -> Option<phai_surface::Kind> {
         "Text" => phai_surface::Kind::Text,
         "Tabs" => phai_surface::Kind::Tabs,
         "List" => phai_surface::Kind::List,
+        "Combo" => phai_surface::Kind::Combo,
         _ => phai_surface::Kind::Panel,
     })
 }

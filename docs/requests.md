@@ -64,6 +64,49 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
      (`phai_surface::liquid_bar`) ภาพ: `phai-os/desktop/out/shots/dock-balanced.png`, `server/out/shots/progress-liquid.png`
    - เสร็จเมื่อ: genie และ dock เป็นของ phai-surface ใช้ได้กับทุกโปรแกรมที่ทำด้วย Studio มีเทสต์
 
+8. **ชุด cursor ของไผ่** (เพิ่ม 2026-12-05 เจ้านาย: "ทำชุด cursor ของไผ่เลย ให้ครบ")
+   - ทำด้วยมือแล้วใน phai-os: `assets/cursors/` 34 รูปตามชื่อของ Wayland cursor-shape (เท่ากับ `cursor` ของ CSS)
+     เป็น SVG ชุดย่อยของ phai-icon สีตายตัว (อ่านแบบ `Kind::Mark`) จุดชี้เขียนในคอมเมนต์ `hotspot X Y`
+     `wait` และ `progress` หมุนได้ (กลุ่ม `rotate(0 ...)`) ภาพรวม: `cargo run -p phai-display --example cursors -- out.png`
+   - ที่ Studio ต้องทำ: `phai-icon check` อ่าน `/cursors/` แบบ Mark (ตอนนี้รู้จักแค่ `/mark/` และ `/apps/`
+     จึงฟ้องสี `#rrggbb`), Studio แสดงชุด cursor ของโปรเจกต์ (เช่น `cursors = "assets/cursors"` ใน .phj)
+     และให้ฟอร์มกำหนด cursor ของ control ได้ (`cursor = "pointer"`) แทนที่ phai-display เดาจาก class
+   - เสร็จเมื่อ: `phai-icon check assets/cursors/*.svg` ผ่าน และเห็นชุด cursor ใน Studio
+
+9. **ฟอร์ม Phai: ไม่ใช้ตัวหนา และปุ่มตัวเลือกที่เลือกอยู่** (เพิ่ม 2026-12-05 เจ้านาย: "font ก้ไม่ต้องเอา bold ด้วย")
+   - ตอนนี้ phai-surface วาดคำบนปุ่มแคปซูล แถว nav ที่เลือก และแถวที่เลือกของ list เป็นตัวหนา เจ้านายไม่เอาตัวหนา
+     (ยกเว้น `heading` ที่ใหญ่อยู่แล้ว) ให้เป็นตัวธรรมดาเป็นค่าเริ่มต้น เว้นแต่ฟอร์มสั่ง `bold`
+   - ปุ่มตัวเลือก: class `choice` (หรือปุ่มที่อยู่ใน `live.checked`) วาดแคปซูลสว่างแบบ primary เมื่อเลือกอยู่
+     แทนที่ phai-os ใส่ "• " หน้าคำเอง (`phai-os/crates/phai-display/src/control_panel.rs` ฟังก์ชัน `mark`)
+   - ที่ใช้อยู่: แผงควบคุม `phai-os/crates/phai-display/src/control_panel.phf` (ขนาดจอ, หน้าต่างเปิดปิด, แป้นพิมพ์)
+   - เสร็จเมื่อ: แผงควบคุมไม่มีตัวหนาและเห็นตัวเลือกที่เลือกอยู่โดยไม่มี "•" มีเทสต์
+
+10. **list แบบ "แอปที่ติดตั้ง" ของ Windows: แถวบาง ช่องข้อมูล และเมนู "…" ของแต่ละแถว** (เพิ่ม 2026-12-05
+    เจ้านายให้ดูหน้า Installed apps ของ Windows)
+   - ตอนนี้ phai-os ใส่รุ่น ผู้ทำ วันที่ และขนาด ไว้ในบรรทัดรองของแถว (`Row::more`) เป็นคำต่อกันด้วย " · "
+     (`phai-os/crates/phai-display/src/main.rs` ฟังก์ชัน `cp_fill`, `shell::program_line`)
+   - ที่ Studio ต้องทำใน phai-surface: `list` class `compact` (แถวบาง ไอคอน 24 px), ช่องด้านขวาของแถว
+     (`Row::cells` หรือ `columns` ที่มีอยู่แล้วของ list ฝั่ง Windows) เช่นขนาดชิดขวา และปุ่ม "…" ท้ายแถวที่เปิดเมนูของแถว
+     (`Row::menu(["เปลี่ยนชื่อ", "ถอนโปรแกรม"])` คลิกแล้วโปรแกรมได้ id ของแถวกับคำที่เลือก)
+   - ที่ใช้อยู่: แผงควบคุม หน้าโปรแกรม `phai-os/crates/phai-display/src/control_panel.phf` (`apps`) ซึ่งตอนนี้มีปุ่ม
+     ถอนโปรแกรม ชื่อใหม่ และเปลี่ยนชื่อ อยู่ใต้รายการ จะย้ายเข้าเมนู "…" ของแถว
+   - เสร็จเมื่อ: แถวบางมีชื่อ รุ่น ผู้ทำ วันที่ ขนาดชิดขวา และเมนู "…" ทำงาน มีเทสต์
+
+11. **combo ในฟอร์มของ Phai OS (phai-surface)** (เพิ่ม 2026-12-05 เจ้านาย: "ใส่ไปให้หมด ใน display ทำเป็น combobox")
+   - ฟอร์ม Windows มี `combo` แล้ว แต่ฟอร์ม `platform = "phai"` ยังไม่มี (`phai-studio --gen` บอกว่ายังไม่รับชนิดนี้)
+   - ที่ต้องการ: `kind = "combo"` ใน phai-surface วาดเป็นแคปซูลแก้วหยดน้ำ มีคำที่เลือกอยู่และลูกศร คลิกแล้วรายการเปิดลงมา
+     (เลื่อนด้วยล้อได้เมื่อยาว) เลือกด้วยเมาส์หรือ ↑ ↓ Enter Esc, `items = [...]` ในฟอร์ม และโปรแกรมตั้งรายการตอนรันได้
+     (`live.set_items(id, [...])`, `live.choose(id, index)`, `live.chosen_index(id)`), เหตุการณ์ `on_change` เมื่อเลือกค่าใหม่
+   - ที่จะใช้: แผงควบคุม > ระบบ ของ Phai Desktop (`phai-os/crates/phai-display/src/control_panel.phf`) แทนปุ่มแถว
+     - ความละเอียด: ตามจอ + ทุกโหมดที่จอมี (phai-drm `Screen::modes`) แทนปุ่ม 1280×800 / 1600×900 / 1920×1080
+     - ขนาดตัวอักษร: ตามจอ + 100 125 150 175 200 225 250 300 350 % (ชุดของ Windows) แทนปุ่ม 4 ปุ่ม
+   - เสร็จเมื่อ: แผงควบคุมใช้ combo สองตัวนี้ วาดถูกทุก scale (100-200 %) และมีเทสต์คลิก/แป้นพิมพ์/on_change
+   - **ความคืบหน้า 2026-12-05** (เจ้านายให้ session ของ phai-os ทำใน Studio: "Yes, do it in Studio"): `combo` ในฟอร์ม Phai
+     ทำแล้ว (`crates/phai-surface/src/combo.rs`, `Form::click_combo` / `combo_key`, `Live::set_items` / `choose` /
+     `chosen_index` / `close_combos`, รายการเปิดวาดใน `draw_over`; phai-form เขียนรายการลงคำของ control และ `on_change`
+     เป็นเมธอด; หน้าออกแบบของ Studio แสดง combo) เทสต์: `combo::tests`, `tests::a_combo_opens_chooses_and_closes`,
+     `surface::tests::a_phai_combo_carries_its_items_and_its_change`; docs/phaiform.md. เหลือฝั่ง phai-os: แผงควบคุมใช้ combo สองตัวนี้
+
 ### จาก phai-os ที่บันทึกไว้ก่อนหน้า
 
 - `text::tests::every_table_property_has_thai_help` ล้มอยู่ก่อนแล้ว (พบ 2026-12-01 ตอนเพิ่มไฟล์โปรเจกต์ `.phj`)

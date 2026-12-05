@@ -15,6 +15,7 @@
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
 pub mod chips;
+pub mod combo;
 pub mod cursor;
 pub mod dialog;
 pub mod document;
@@ -31,6 +32,7 @@ pub use cursor::Cursor;
 pub use dialog::Dialog;
 pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
+pub use combo::Combo;
 pub use list::{List, Row};
 pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
@@ -177,6 +179,27 @@ pub enum Kind {
     /// Rows to choose one of ([`list`]): each its picture or icon, words and a second line; chosen
     /// with a click or ↑ ↓ Home End ([`Live::lists`]); its words are said when it has no rows.
     List,
+    /// One of a few items, chosen from a list that opens under it ([`combo`]): its items are the
+    /// program's ([`Live::set_items`]) or the form's, one a line in its words; its method
+    /// (`on_change` in the form) is called when the choice changes ([`Form::click_combo`],
+    /// [`Form::combo_key`]).
+    Combo,
+}
+
+/// What a click did to the form's combos ([`Form::click_combo`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComboClick<'a> {
+    /// Its list opened.
+    Opened(&'a Control<'a>),
+    /// Its open list closed (a click elsewhere, or on the combo again).
+    Closed(&'a Control<'a>),
+    /// An item chosen in its list; true when it is another than before (call the method then).
+    Chose(&'a Control<'a>, usize, bool),
+}
+
+/// A combo's items as designed: its words, one a line (Studio writes the form's `items` so).
+pub fn designed_items(c: &Control) -> Vec<String> {
+    c.text.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
 }
 
 /// Anchors: which edges of the form a control keeps its distance to as the form is resized.
@@ -248,6 +271,8 @@ pub struct Live {
     pub images: HashMap<String, Picture>,
     /// Each list's rows and the one chosen, by id.
     pub lists: HashMap<String, List>,
+    /// Each combo's items, the one chosen and whether its list is open, by id.
+    pub combos: HashMap<String, Combo>,
     /// Each document's pages (a panel of class `document`), by id.
     pub docs: HashMap<String, Doc>,
     /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
@@ -276,6 +301,41 @@ impl Live {
     /// The row chosen in list `id`, if any.
     pub fn chosen(&self, id: &str) -> Option<&Row> {
         self.lists.get(id)?.chosen_row()
+    }
+    /// Combo `id`'s items (the choice kept when it is still among them).
+    pub fn set_items(&mut self, id: &str, items: Vec<String>) {
+        let c = self.combos.entry(id.to_string()).or_default();
+        if c.chosen.is_some_and(|i| i >= items.len()) {
+            c.chosen = None;
+        }
+        c.items = items;
+        c.top = c.top.min(c.items.len().saturating_sub(c.shown()));
+    }
+    /// Chooses item `i` of combo `id` (None: none), as the program says (no method called).
+    pub fn choose(&mut self, id: &str, i: Option<usize>) {
+        let c = self.combos.entry(id.to_string()).or_default();
+        c.chosen = i.filter(|&i| i < c.items.len());
+    }
+    /// The item chosen in combo `id`, by its place among the items.
+    pub fn chosen_index(&self, id: &str) -> Option<usize> {
+        self.combos.get(id)?.chosen
+    }
+    /// Closes every open combo list (Escape); true when one was open.
+    pub fn close_combos(&mut self) -> bool {
+        let mut was = false;
+        for c in self.combos.values_mut().filter(|c| c.open) {
+            c.close();
+            was = true;
+        }
+        was
+    }
+    /// Combo `c`'s state, its items the form's (one a line in its words) until the program sets some.
+    fn combo_mut(&mut self, c: &Control) -> &mut Combo {
+        let e = self.combos.entry(c.id.to_string()).or_default();
+        if e.items.is_empty() {
+            e.items = designed_items(c);
+        }
+        e
     }
     /// Checks `id` alone among the controls of its class `nav` (the page shown).
     pub fn check_nav(&mut self, form: &Form, id: &str) {
@@ -377,6 +437,11 @@ impl<'a> Form<'a> {
         let Some(i) = self.controls.iter().position(|c| c.id == id) else { return false };
         let c = &self.controls[i];
         let r = self.layout(area)[i];
+        // a combo: through combo_key (which says when the choice changed)
+        if c.kind == Kind::Combo {
+            let cb = live.combo_mut(c);
+            return combo::key(cb, k) != combo::KeyDid::Nothing;
+        }
         // a list: ↑ ↓ Home End choose a row
         if c.kind == Kind::List {
             let l = live.lists.entry(id).or_default();
@@ -411,7 +476,7 @@ impl<'a> Form<'a> {
     /// documents, not hidden. A one-line box's words are all chosen, to type over them. False
     /// when the form has no such place.
     pub fn tab(&self, live: &mut Live, back: bool) -> bool {
-        let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List) || (c.kind == Kind::Panel && c.is("document"))) && !live.hidden.contains(c.id)).collect();
+        let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List | Kind::Combo) || (c.kind == Kind::Panel && c.is("document"))) && !live.hidden.contains(c.id)).collect();
         let n = order.len();
         if n == 0 {
             return false;
@@ -443,6 +508,43 @@ impl<'a> Form<'a> {
         Some((c, i))
     }
 
+    /// A click for the form's combos, asked before anything else (an open list lies over the
+    /// controls under it): on an item of an open list, that item chosen and the list closed
+    /// ([`ComboClick::Chose`]: call the combo's method when the choice changed); elsewhere with a
+    /// list open, the list closed and the click spent ([`ComboClick::Closed`]); on a closed combo,
+    /// its list opened and the keyboard given to it ([`ComboClick::Opened`]). None: not the combos'.
+    pub fn click_combo(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<ComboClick<'a>> {
+        let rects = self.layout(area);
+        let open = self.controls.iter().zip(rects.iter().copied()).find(|(c, _)| c.kind == Kind::Combo && !live.hidden.contains(c.id) && live.combos.get(c.id).is_some_and(|b| b.open));
+        if let Some((c, r)) = open {
+            let cb = live.combo_mut(c);
+            let l = combo::list_rect(r, cb, area);
+            if let Some(i) = combo::hit(l, cb, x, y) {
+                let changed = cb.chosen != Some(i);
+                cb.chosen = Some(i);
+                cb.close();
+                return Some(ComboClick::Chose(c, i, changed));
+            }
+            cb.close();
+            return Some(ComboClick::Closed(c));
+        }
+        let (c, _) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Combo && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        live.focus = Some(c.id.to_string());
+        live.combo_mut(c).open();
+        Some(ComboClick::Opened(c))
+    }
+
+    /// A key for the combo with the keyboard: the combo and its new choice when the key changed it
+    /// (call its method then); None when the key is not a combo's or chose nothing new.
+    pub fn combo_key(&self, live: &mut Live, k: EditKey) -> Option<(&'a Control<'a>, usize)> {
+        let id = live.focus.clone()?;
+        let c = self.get(&id).filter(|c| c.kind == Kind::Combo)?;
+        match combo::key(live.combo_mut(c), k) {
+            combo::KeyDid::Chose(i) => Some((c, i)),
+            _ => None,
+        }
+    }
+
     /// The document (panel of class `document`) at (x, y), if any, and where it is.
     pub fn doc_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
         let rects = self.layout(area);
@@ -462,6 +564,17 @@ impl<'a> Form<'a> {
     /// The wheel at (x, y), `lines` notches (down when positive): a list scrolls by rows, a
     /// document by 48 pixels a notch. True when something scrolled there.
     pub fn scroll(&self, area: Rect, live: &mut Live, x: i32, y: i32, lines: i32) -> bool {
+        // an open combo list under the pointer scrolls its items
+        for (c, r) in self.controls.iter().zip(self.layout(area)) {
+            if c.kind == Kind::Combo && !live.hidden.contains(c.id) {
+                if let Some(cb) = live.combos.get_mut(c.id).filter(|b| b.open) {
+                    if combo::list_rect(r, cb, area).contains(x, y) {
+                        cb.scroll(lines);
+                        return true;
+                    }
+                }
+            }
+        }
         if let Some((c, r)) = self.doc_box(area, live, x, y) {
             live.docs.entry(c.id.to_string()).or_default().scroll_by(r, lines * 48);
             return true;
@@ -721,6 +834,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let l = live.lists.get(c.id).unwrap_or(&empty);
                 list::draw(p, r, l, live.focus.as_deref() == Some(c.id), words, t);
             }
+            Kind::Combo => {
+                // with none from the program (Studio's designer), the form's items, the first as a hint
+                let designed = Combo::new(designed_items(c));
+                let cb = live.combos.get(c.id).filter(|b| !b.items.is_empty()).unwrap_or(&designed);
+                let hint = designed.items.first().map(String::as_str).unwrap_or("");
+                combo::draw(p, r, cb, live.focus.as_deref() == Some(c.id), hint, swell(c), t);
+            }
             Kind::Picture => {
                 if !c.image.is_empty() {
                     p.icon(c.image, r.x, r.y, if c.is("dim") { t.dim } else { t.accent });
@@ -782,6 +902,14 @@ pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, spri
     }
     // the controls of class float, any kind (a find bar's box, its words, its buttons)
     draw_layer(p, form, area, live, springs, true);
+    // an open combo's list, over every control
+    for (c, r) in form.controls.iter().zip(form.layout(area)) {
+        if c.kind == Kind::Combo && !live.hidden.contains(c.id) {
+            if let Some(cb) = live.combos.get(c.id).filter(|b| b.open) {
+                combo::draw_open(p, combo::list_rect(r, cb, area), cb, t);
+            }
+        }
+    }
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
         menu::draw(p, m, area, t, &lit);
@@ -1109,5 +1237,64 @@ mod tests {
         draw(&mut p, &FLAT, area, &live, Some(&s));
         assert!(p.at(30, 10) >> 24 > 60, "under the pointer: the rim, {:08x}", p.at(30, 10));
         assert!(p.at(30, 30) >> 24 > 10, "and a soft light inside");
+    }
+
+    /// A combo (docs/requests.md 11): a click opens its list over the controls under it, a click on
+    /// an item chooses it, the keys and the wheel work, its items come from the form until the
+    /// program sets some.
+    #[test]
+    fn a_combo_opens_chooses_and_closes() {
+        static FORM: Form = Form {
+            name: "Display",
+            title: "",
+            size: [400, 300],
+            controls: &[
+                ctl(Kind::Combo, "scale", "ตามจอ\n100%\n125%", [10, 10, 200, 36], LEFT | TOP, "", "", "scale_changed"),
+                ctl(Kind::Button, "under", "ปุ่ม", [10, 60, 200, 60], LEFT | TOP, "", "", "under"),
+            ],
+        };
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        // as designed: the first item as a hint, nothing chosen
+        let mut p = Paper::new(400, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "ตามจอ"), "{:?}", p.words);
+        assert_eq!(live.chosen_index("scale"), None);
+        // a click opens it, over the button under it
+        assert!(matches!(FORM.click_combo(area, &mut live, 50, 25), Some(ComboClick::Opened(c)) if c.id == "scale"));
+        assert_eq!(live.focus.as_deref(), Some("scale"));
+        assert_eq!(live.combos["scale"].items.len(), 3, "the form's items");
+        let mut p = Paper::new(400, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        draw_over(&mut p, &FORM, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "125%"), "the open list shows its items");
+        // the second item: over the button, the click is the combo's
+        let l = combo::list_rect(Rect::new(10, 10, 200, 36), &live.combos["scale"], area);
+        let y = l.y + 4 + combo::ROW + combo::ROW / 2;
+        assert!(FORM.hit(area, &live, 50, y).is_some(), "the button is under the list");
+        assert!(matches!(FORM.click_combo(area, &mut live, 50, y), Some(ComboClick::Chose(c, 1, true)) if c.id == "scale"));
+        assert_eq!(live.chosen_index("scale"), Some(1));
+        assert!(!live.combos["scale"].open);
+        assert_eq!(FORM.click_combo(area, &mut live, 300, 250), None, "closed: a click elsewhere is not the combo's");
+        // open, then a click elsewhere closes it and is spent
+        FORM.click_combo(area, &mut live, 50, 25);
+        assert!(matches!(FORM.click_combo(area, &mut live, 300, 250), Some(ComboClick::Closed(_))));
+        // the keys: closed, ↓ changes the choice and says so
+        assert_eq!(FORM.combo_key(&mut live, EditKey::Down).map(|(c, i)| (c.id, i)), Some(("scale", 2)));
+        assert_eq!(FORM.combo_key(&mut live, EditKey::Down), None, "at the end: no change");
+        // the program's items: the choice kept when still there, the wheel scrolls a long list
+        live.set_items("scale", (0..20).map(|i| format!("{}%", 100 + i * 25)).collect());
+        assert_eq!(live.chosen_index("scale"), Some(2));
+        FORM.click_combo(area, &mut live, 50, 25);
+        let l = combo::list_rect(Rect::new(10, 10, 200, 36), &live.combos["scale"], area);
+        assert!(FORM.scroll(area, &mut live, 50, l.y + 10, 3));
+        assert_eq!(live.combos["scale"].top, 3);
+        assert!(live.close_combos());
+        live.set_items("scale", vec!["a".into()]);
+        assert_eq!(live.chosen_index("scale"), None, "the choice gone with its item");
+        // Tab reaches it
+        live.focus = None;
+        assert!(FORM.tab(&mut live, false));
+        assert_eq!(live.focus.as_deref(), Some("scale"));
     }
 }

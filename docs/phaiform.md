@@ -568,7 +568,7 @@ impl MainWindowEvents for MainWindow {
 Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
 studio ทำได้เหมือนๆ กับที่แกทำ"
 
-- **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`) ชนิดอื่นในฟอร์ม Phai
+- **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **หน้าตาเลือกด้วย `class`**:
   - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`, `right` / `center` (ชิดขวา / กลาง)
@@ -595,6 +595,14 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     (`phai_surface::Row::new(id, ชื่อ).more(...).icon(...)` หรือ `.picture(w, h, rgba)`) โปรแกรมใส่แถวใน `live.lists`
     คลิก: `FORM.click_list(area, &mut live, x, y)` ได้แถวที่เลือก; ↑ ↓ Home End ผ่าน `FORM.type_key` เลื่อนให้เห็นแถวที่เลือกเอง
     ล้อเมาส์: `FORM.scroll(area, &mut live, x, y, notches)`; แถวที่เลือก: `live.chosen(id)`; ไม่มีแถว = แสดงคำของ control จางๆ
+  - `combo` (เพิ่ม 2026-12-05 ตามที่ phai-os ขอ ข้อ 11; เจ้านาย: "ใส่ไปให้หมด ใน display ทำเป็น combobox") = แคปซูลแก้ว
+    แสดงรายการที่เลือกกับลูกศร คลิกแล้วรายการเปิดลงมาเป็นแก้ว (ไม่มีที่ข้างล่างก็เปิดขึ้น) ทับ control อื่นทั้งหมด (`draw_over`)
+    แสดงได้ 8 รายการ ที่เหลือเลื่อนด้วยล้อ (`FORM.scroll`); รายการจาก `items = [...]` ในฟอร์ม (Studio เขียนลงคำของ control
+    บรรทัดละรายการ) หรือจากโปรแกรม `live.set_items(id, vec)`; `live.choose(id, Some(i))`, `live.chosen_index(id)`
+    คลิก: เรียก `FORM.click_combo(area, &mut live, x, y)` **ก่อน** `hit` ทุกครั้ง (รายการที่เปิดอยู่ทับปุ่มข้างใต้) ได้
+    `ComboClick::Opened`, `Closed` (คลิกที่อื่นปิดรายการและใช้คลิกนั้นไป) หรือ `Chose(c, i, เปลี่ยนไหม)` แล้วเรียก
+    `clicked(events, c)` เมื่อเปลี่ยน (`on_change = "..."` ในฟอร์มคือเมธอดนี้); แป้นพิมพ์: `FORM.combo_key(&mut live, k)`
+    ปิดอยู่ ↑ ↓ Home End เปลี่ยนที่เลือกทันทีแบบ combo ของ Windows, เปิดอยู่เลื่อนแถวที่สว่าง Enter เลือก; Esc: `live.close_combos()`
   - `panel` class `document` = หน้าเอกสาร (สำหรับโปรแกรมพิมพ์เอกสาร) หน้า A4 เรียงลงบนพื้นเทา มีเงา เลื่อนและซูมได้
     (`phai_surface::Doc` ใน `live.docs`: `Doc::a4(หน้า)`, `zoom`, `scroll_by`, `zoom_to`) โปรแกรมวาดแต่ละหน้าเป็นรูป
     (`doc.pictures.insert(หน้า, Picture)`) control ตัดให้พอดีที่ของมันเอง ตำแหน่งบนหน้าเป็นพิกเซลของหน้าที่ 100 %

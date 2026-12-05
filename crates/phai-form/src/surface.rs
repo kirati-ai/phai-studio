@@ -29,6 +29,7 @@ pub fn kind_of(k: Kind) -> Option<&'static str> {
         Kind::Textarea => "Text",
         Kind::Tabs => "Tabs",
         Kind::List | Kind::ListBox => "List",
+        Kind::Combo => "Combo",
         _ => return None,
     })
 }
@@ -41,7 +42,7 @@ pub fn problems(f: &FormFile) -> Vec<(String, Option<String>)> {
     f.control
         .iter()
         .filter(|c| kind_of(c.kind).is_none())
-        .map(|c| (format!("{}: a form for Phai OS (platform = \"phai\") holds label, button, panel, group, picture, progress, edit, textarea, tabs and list; not this kind yet", c.id), Some(c.id.clone())))
+        .map(|c| (format!("{}: a form for Phai OS (platform = \"phai\") holds label, button, panel, group, picture, progress, edit, textarea, tabs, list and combo; not this kind yet", c.id), Some(c.id.clone())))
         .collect()
 }
 
@@ -95,18 +96,23 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     let _ = writeln!(w, "    controls: &[");
     for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
         let [x, y, cw, ch] = c.bounds.unwrap_or([0, 0, 80, 24]);
+        // a combo's items go in its words, one a line (phai_surface::designed_items), and its
+        // `on_change` is the method its choice calls
+        let combo = c.kind == Kind::Combo;
+        let words = if combo && !c.items.is_empty() { c.items.join("\n") } else { c.text.clone().unwrap_or_default() };
+        let method = if combo { c.on_change.as_deref().or(c.on_click.as_deref()).unwrap_or("") } else { c.on_click.as_deref().unwrap_or("") };
         let _ = writeln!(
             w,
             "        Control {{ kind: Kind::{}, id: {}, text: {}, bounds: [{x}, {y}, {cw}, {ch}], anchor: {}, class: {}, image: {}, font_size: {}, bold: {}, on_click: {} }},",
             kind_of(c.kind).unwrap_or("Panel"),
             lit(&c.id),
-            lit(c.text.as_deref().unwrap_or("")),
+            lit(&words),
             anchor_bits(c.anchor.as_deref()),
             lit(c.class.as_deref().unwrap_or("")),
             lit(c.image.as_deref().unwrap_or("")),
             c.font_size.unwrap_or(0),
             c.bold.unwrap_or(false),
-            lit(c.on_click.as_deref().unwrap_or("")),
+            lit(method),
         );
     }
     let _ = writeln!(w, "    ],");
@@ -197,7 +203,8 @@ fn menus(w: &mut String, f: &FormFile) {
 fn clicks(f: &FormFile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
-        if let Some(m) = c.on_click.as_deref().filter(|m| !m.is_empty()) {
+        let m = if c.kind == Kind::Combo { c.on_change.as_deref().or(c.on_click.as_deref()) } else { c.on_click.as_deref() };
+        if let Some(m) = m.filter(|m| !m.is_empty()) {
             if !out.iter().any(|x| x == m) {
                 out.push(m.to_string());
             }
@@ -328,5 +335,18 @@ on_click = "restart"
         let src = format!("{SRC}\n[[control]]\nkind = \"grid\"\nid = \"people\"\nbounds = [0, 0, 10, 10]\n");
         let e = FormFile::parse(&src).expect_err("the form's own check says so");
         assert!(e.message.starts_with("people: a form for Phai OS"), "{e:?}");
+    }
+
+    /// A combo in a Phai form (docs/requests.md 11): its items written into its words, one a line,
+    /// and its `on_change` as the method its choice calls.
+    #[test]
+    fn a_phai_combo_carries_its_items_and_its_change() {
+        let src = format!("{SRC}\n[[control]]\nkind = \"combo\"\nid = \"scale\"\nitems = [\"ตามจอ\", \"100%\", \"200%\"]\nbounds = [10, 300, 200, 36]\non_change = \"scale_changed\"\n");
+        let f = FormFile::parse(&src).expect("a Phai form holds a combo");
+        assert_eq!(problems(&f), vec![]);
+        let code = generate(&f, "x.phf");
+        assert!(code.contains(r#"Control { kind: Kind::Combo, id: "scale", text: "ตามจอ\n100%\n200%", bounds: [10, 300, 200, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_changed" },"#), "{code}");
+        assert!(code.contains("fn scale_changed(&mut self, sender: &Control)"), "its method in the trait");
+        assert!(code.contains("\"scale_changed\" => events.scale_changed(c),"));
     }
 }
