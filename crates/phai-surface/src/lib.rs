@@ -150,7 +150,8 @@ pub enum Kind {
     /// `float`: a small chip over what the program draws (a web page's status, bottom left), shown
     /// only while it has words ([`draw_over`]).
     Label,
-    /// A capsule of glass (class `primary`: lit emerald; `flat`: no capsule until the pointer is on
+    /// A capsule of glass (class `primary`: lit emerald; `choice`: lit while checked, one of a few
+    /// to choose among ([`Live::check_choice`]); `flat`: no capsule until the pointer is on
     /// it, then a soft light and rim; checked, its icon in the accent: a page bookmarked), its icon `image` before its words when
     /// it has one (in the middle when it has no words); class `nav`: a row of a page list, its icon `image`, with a pill sliding to the
     /// one checked.
@@ -234,7 +235,7 @@ pub struct Control<'a> {
     /// x, y, width, height in the form as designed.
     pub bounds: [i32; 4],
     pub anchor: u8,
-    /// Classes, space-separated: `nav`, `primary`, `flat`, `heading`, `dim`, `card`, `line`, `bar`, `frame`.
+    /// Classes, space-separated: `nav`, `primary`, `choice`, `flat`, `heading`, `dim`, `card`, `line`, `bar`, `frame`.
     pub class: &'a str,
     /// An icon's name (a nav row's, a picture's).
     pub image: &'a str,
@@ -358,6 +359,14 @@ impl Live {
     pub fn check_nav(&mut self, form: &Form, id: &str) {
         for c in form.controls.iter().filter(|c| c.is("nav")) {
             self.checked.remove(c.id);
+        }
+        self.checked.insert(id.to_string());
+    }
+    /// Checks `id` alone among `group`, the buttons of class `choice` that are one choice (a screen's
+    /// size: 1280×800, 1600×900, 1920×1080): the one chosen is lit, the others not.
+    pub fn check_choice(&mut self, group: &[&str], id: &str) {
+        for g in group {
+            self.checked.remove(*g);
         }
         self.checked.insert(id.to_string());
     }
@@ -778,21 +787,25 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 if !c.image.is_empty() {
                     p.icon(&format!("{}-16", c.image), r.x + 12, r.y + (r.h - 16) / 2, if on { t.accent } else { t.dim });
                 }
-                let s = fit(p, words, 14.0, on, (r.w - 46) as f32);
-                p.text(&s, 14.0, r.x + 38, baseline(r, 14.0), if on { t.text } else { t.dim }, on);
+                // the row checked shows by its pill and brighter words, never bold (the owner, 2026-12-05:
+                // "font ก้ไม่ต้องเอา bold ด้วย"), unless the form says bold
+                let s = fit(p, words, 14.0, c.bold, (r.w - 46) as f32);
+                p.text(&s, 14.0, r.x + 38, baseline(r, 14.0), if on { t.text } else { t.dim }, c.bold);
             }
             Kind::Button => {
                 let k = swell(c);
                 let flat = c.is("flat");
+                // a choice chosen (class `choice`, checked) is lit as a primary capsule is
+                let lit = c.is("primary") || (c.is("choice") && live.checked.contains(c.id));
                 if flat {
                     flat_edge_in(p, r, k, t);
                 } else {
-                    capsule(p, r, if c.is("primary") { 1.0 } else { 0.0 }, k);
+                    capsule(p, r, if lit { 1.0 } else { 0.0 }, k);
                 }
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 15.0 };
-                // a capsule's words are bold; a toolbar's flat buttons are not (the owner, 2026-12-04:
-                // "toolbar ไม่เอา bold"), unless the form says bold
-                let bold = c.bold || !flat;
+                // words are never bold unless the form says so (the owner, 2026-12-04: "toolbar ไม่เอา
+                // bold"; 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
+                let bold = c.bold;
                 if !c.image.is_empty() && words.is_empty() {
                     // an icon alone, in the middle; a flat one checked (a page bookmarked: ☆) in the accent
                     let ink = if flat && live.checked.contains(c.id) { t.accent } else { t.text };
@@ -1168,7 +1181,7 @@ mod tests {
         assert_eq!(p.at(80, 54 + 19) >> 24, 58, "the pill under ประสิทธิภาพ");
         assert_eq!(p.at(80, 10 + 19), 0, "nothing under ภาพรวม");
         let perf = p.words.iter().find(|w| w.0 == "ประสิทธิภาพ" && w.1 == 48).expect("the nav row's words");
-        assert_eq!((perf.3, perf.4), (TEXT, true), "the checked row lit");
+        assert_eq!((perf.3, perf.4), (TEXT, false), "the checked row lit, not bold");
         let over = p.words.iter().find(|w| w.0 == "ภาพรวม").unwrap();
         assert_eq!(over.3, DIM, "the other row quieter");
         assert!(p.words.iter().any(|w| w.0 == "ประสิทธิภาพ" && w.1 == 180 && w.4), "the heading, as the program set it");
@@ -1360,5 +1373,44 @@ mod tests {
         live.focus = None;
         assert!(FORM.tab(&mut live, false));
         assert_eq!(live.focus.as_deref(), Some("scale"));
+    }
+
+    /// No bold (docs/requests.md 9; the owner: "font ก้ไม่ต้องเอา bold ด้วย"): a capsule's words, a nav
+    /// row checked and a list's chosen row are plain, a heading and a control the form makes bold
+    /// are not; a button of class `choice` that is checked is lit as a primary one, without "•".
+    #[test]
+    fn no_bold_and_the_choice_chosen_is_lit() {
+        static FORM: Form = Form {
+            name: "Panel",
+            title: "",
+            size: [400, 300],
+            controls: &[
+                ctl(Kind::Label, "head", "ระบบ", [10, 10, 200, 30], LEFT | TOP, "heading", "", ""),
+                ctl(Kind::Button, "s1", "1280×800", [10, 50, 120, 36], LEFT | TOP, "choice", "", "size"),
+                ctl(Kind::Button, "s2", "1920×1080", [140, 50, 120, 36], LEFT | TOP, "choice", "", "size"),
+                ctl(Kind::Button, "ok", "ตกลง", [10, 100, 120, 36], LEFT | TOP, "", "", "ok"),
+                Control { kind: Kind::Button, id: "b", text: "หนา", bounds: [140, 100, 120, 36], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+                ctl(Kind::List, "apps", "", [10, 150, 300, 120], LEFT | TOP, "", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        live.check_choice(&["s1", "s2"], "s1");
+        live.check_choice(&["s1", "s2"], "s2");
+        live.lists.insert("apps".into(), List { rows: vec![Row::new("a", "ไผ่")], chosen: Some(0), top: 0 });
+        let mut p = Paper::new(400, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        let bold = |p: &Paper, s: &str| p.words.iter().find(|w| w.0 == s).unwrap_or_else(|| panic!("{s}: {:?}", p.words)).4;
+        assert!(bold(&p, "ระบบ"), "a heading stays bold");
+        assert!(bold(&p, "หนา"), "the form said bold");
+        for s in ["1280×800", "1920×1080", "ตกลง", "ไผ่"] {
+            assert!(!bold(&p, s), "{s} plain");
+        }
+        assert!(!p.words.iter().any(|w| w.0.contains('•')));
+        // the chosen one's capsule glows emerald inside; the other's does not
+        let glow = |p: &Paper, x: i32| p.at(x, 50 + 30) >> 24;
+        assert!(glow(&p, 200) > 0, "1920×1080 chosen: lit");
+        assert_eq!(glow(&p, 70), 0, "1280×800 not chosen");
+        assert!(!live.checked.contains("s1"));
     }
 }

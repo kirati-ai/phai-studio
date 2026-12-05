@@ -172,13 +172,14 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
             x += side + inset;
         }
         let room = (r.x + w - 8 - x) as f32;
-        let words = fit(p, &row.words, if two { 15.0 } else { 14.0 }, on, room);
+        // the row chosen shows by its light, its words plain (the owner: "font ก้ไม่ต้องเอา bold ด้วย")
+        let words = fit(p, &row.words, if two { 15.0 } else { 14.0 }, false, room);
         if two {
-            p.text(&words, 15.0, x, y + 26, t.text, on);
+            p.text(&words, 15.0, x, y + 26, t.text, false);
             let more = fit(p, &row.more, 12.0, false, room);
             p.text(&more, 12.0, x, y + 45, t.dim, false);
         } else {
-            p.text(&words, 14.0, x, y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32, t.text, on);
+            p.text(&words, 14.0, x, y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32, t.text, false);
         }
     }
     if bar {

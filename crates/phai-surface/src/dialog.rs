@@ -109,7 +109,7 @@ pub fn draw(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, 
     let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 70));
     p.round(card, 12.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
     let title = fit(p, &d.title, 14.0, true, (W - 2 * PAD) as f32);
-    p.text(&title, 15.0, card.x + PAD, card.y + PAD + 16, t.text, true);
+    p.text(&title, 15.0, card.x + PAD, card.y + PAD + 16, t.text, false);
     for (i, l) in d.lines(p).iter().enumerate() {
         p.text(l, 13.0, card.x + PAD, card.y + PAD + 30 + 16 + i as i32 * 22, t.text, false);
     }
