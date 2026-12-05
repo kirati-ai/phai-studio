@@ -252,7 +252,8 @@ impl Editor {
         match theme::parse_in(&css, &self.dir()) {
             Ok(th) => {
                 self.css = css;
-                theme::set(th);
+                crate::look::set_form(th);
+                theme::set_for_window(self.hwnd.0 as isize, Some((*crate::look::form_theme()).clone()));
                 win::set_text(self.status, "");
                 win::retheme(self.hwnd);
                 if let Some(s) = crate::studio() {
@@ -273,15 +274,17 @@ impl Editor {
 
     /// The theme's colours now, for the colour tray.
     fn theme_colours(&self) -> Vec<(String, Color)> {
-        let cur = theme::current();
+        let cur = crate::look::form_theme();
         VARS.iter().filter_map(|(n, _)| cur.var_color(n).map(|c| (n.to_string(), c))).collect()
     }
 
     /// Every box from the theme as it is now - the one being typed in left alone.
     fn fill(&mut self) {
         self.filling = true;
+        // the editor shows the form's theme (its samples in it), not Studio's own look
+        theme::set_for_window(self.hwnd.0 as isize, Some((*crate::look::form_theme()).clone()));
         let focus = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() };
-        let cur = theme::current();
+        let cur = crate::look::form_theme();
         let own_vars = theme_edit::vars(&self.css);
         for (i, (name, what)) in VARS.iter().enumerate() {
             let r = &self.vars[i];
@@ -518,7 +521,7 @@ impl Editor {
 }
 
 fn cur_var(name: &str) -> Option<String> {
-    theme::current().var(name)
+    crate::look::form_theme().var(name)
 }
 
 /// Everything placed for the window's size: the gallery across the top, the tree down the left,
@@ -572,7 +575,7 @@ const TILE_H: i32 = 54;
 const TILE_GAP: i32 = 6;
 
 fn gallery_paint(h: HWND) {
-    let cur = theme::current();
+    let cur = crate::look::form_theme();
     let accent_now = cur.var_color("--accent");
     let dark_now = cur.is_dark();
     unsafe {
@@ -681,10 +684,11 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         wm::WM_DESTROY => {
+            theme::set_for_window(h.0 as isize, None);
             // Closed without saving: the theme it had.
             if !ed.saved {
                 if let Ok(th) = theme::parse_in(&ed.original, &ed.dir()) {
-                    theme::set(th);
+                    crate::look::set_form(th);
                     if let Some(s) = crate::studio() {
                         s.after_theme_pub();
                     }

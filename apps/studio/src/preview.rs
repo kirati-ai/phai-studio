@@ -19,6 +19,8 @@ pub fn open(owner: HWND, f: &FormFile) {
     let title = wide(&format!("{} - {}", t(Box::leak(f.form.title.clone().into_boxed_str())), t("Preview")));
     unsafe {
         let Ok(hwnd) = wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr()), wm::WS_OVERLAPPEDWINDOW | wm::WS_CLIPCHILDREN, wm::CW_USEDEFAULT, wm::CW_USEDEFAULT, 100, 100, Some(owner), None, Some(win::instance()), None) else { return };
+        // the form as it will run: in its project's theme, not Studio's own look
+        phai_ui::theme::set_for_window(hwnd.0 as isize, Some((*crate::look::form_theme()).clone()));
         let font = win::font(hwnd, 0, false);
         let built = live::build(hwnd, f, font, 0);
         win::set_state(hwnd, Box::new(Preview { live: built, font }));
@@ -45,6 +47,7 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             LRESULT(0)
         }
         wm::WM_NCDESTROY => {
+            phai_ui::theme::set_for_window(hwnd.0 as isize, None);
             if let Some(p) = unsafe { win::take_state::<Preview>(hwnd) } {
                 unsafe {
                     let _ = Gdi::DeleteObject(p.font.into());

@@ -170,6 +170,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Points for this control's words, over the form's.", "ขนาดตัวอักษร (พอยต์) ของ control นี้ ทับของฟอร์ม"),
     ("Bold", "ตัวหนา"),
     ("Its words in bold.", "แสดงข้อความเป็นตัวหนา"),
+    ("Its words in English, for a form for Phai OS shown in English (phai_surface::Live::english); none: its Thai words.", "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม"),
     ("Back colour", "สีพื้น"),
     ("Its background, over the theme - written into CSS as #id { background }.", "สีพื้นหลัง ทับธีม - เขียนเป็น CSS #id { background }"),
     ("Fore colour", "สีตัวอักษร"),

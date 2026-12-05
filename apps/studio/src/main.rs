@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bottom;
+mod look;
 mod helpdata;
 mod canvas;
 mod coledit;
@@ -79,7 +80,7 @@ use phai_ui::controls;
 use phai_ui::icon::glyph;
 use phai_ui::layout::{Anchor, Dock, Item, Layout, Rect};
 use phai_ui::text::{self as words, t, tf};
-use phai_ui::theme::{self, Theme};
+use phai_ui::theme;
 use phai_ui::win::{self, wide};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -6121,9 +6122,14 @@ impl Studio {
             (Some(p), Some(th)) => Some(p.with_file_name("").join(th)),
             _ => None,
         };
+        // the form draws in its project's theme; Studio's own windows keep Studio's blue (look.rs)
+        let surface = self.canvas.as_ref().map(|c| c.surface);
         match file {
             Some(f) if f.exists() => {
-                win::watch_theme(self.hwnd, &f);
+                match surface {
+                    Some(sf) => win::watch_theme_into(self.hwnd, sf, &f),
+                    None => win::watch_theme(self.hwnd, &f),
+                }
                 let name = theme.unwrap_or_default();
                 let said = if self.doc.form.form.theme.is_some() { tf("Theme: {0}", &[&name]) } else { tf("Theme: {0} - the project's", &[&name]) };
                 controls::status_text(self.status, 0, &said);
@@ -6131,7 +6137,10 @@ impl Studio {
             _ => {
                 win::unwatch_theme(self.hwnd);
                 let dark = theme::current().is_dark();
-                theme::set(if dark { Theme::dark() } else { Theme::light() });
+                match surface {
+                    Some(sf) => theme::set_for_window(sf.0 as isize, Some(look::form_default(dark))),
+                    None => look::apply(dark),
+                }
                 self.after_theme();
             }
         }
@@ -6519,8 +6528,9 @@ impl Studio {
         };
         if dark != theme::current().is_dark() {
             win::unwatch_theme(self.hwnd);
-            theme::set(if dark { Theme::dark() } else { Theme::light() });
+            look::apply(dark);
             self.after_theme();
+            self.load_theme();
         }
         if v.thai != words::is_thai() {
             words::set_thai(v.thai);
@@ -9879,8 +9889,9 @@ impl Studio {
             ID_LIGHT | ID_DARK | ID_THEME_TOGGLE => {
                 win::unwatch_theme(self.hwnd);
                 let dark = if id == ID_THEME_TOGGLE { !theme::current().is_dark() } else { id == ID_DARK };
-                theme::set(if dark { Theme::dark() } else { Theme::light() });
+                look::apply(dark);
                 self.after_theme();
+                self.load_theme();
                 remember_setting("theme", if dark { "dark" } else { "light" });
             }
             ID_THAI | ID_ENGLISH | ID_LANG => {
@@ -11405,7 +11416,9 @@ fn main() {
     canvas::set_designer(chosen.grid, chosen.snap_to_grid, chosen.snaplines);
     words::set_thai(args.iter().any(|a| a == "--thai") || chosen.thai);
     if args.iter().any(|a| a == "--dark") || chosen.theme == 2 || (chosen.theme == 0 && options::windows_dark()) {
-        theme::set(Theme::dark());
+        look::apply(true);
+    } else {
+        look::apply(false);
     }
     win::init();
     // Files double-clicked in Explorer while Phai Studio is open: opened in that window, as

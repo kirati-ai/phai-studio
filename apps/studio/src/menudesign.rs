@@ -281,7 +281,7 @@ fn paint(h: HWND) {
     let grey = Color::rgb(140, 140, 140);
     let border = theme::style("group", phai_ui::theme::State::default()).border_or(Color::rgb(212, 212, 212));
     let accent = theme::current().var_color("--accent").unwrap_or(Color::rgb(0x12, 0x85, 0x5f));
-    let tint = if window.is_dark() { Color::rgb(40, 64, 56) } else { Color::rgb(231, 243, 239) };
+    let tint = theme::current().var_color("--accent-tint").unwrap_or(if window.is_dark() { Color::rgb(40, 64, 56) } else { Color::rgb(231, 243, 239) });
     // The bar, over the form's.
     win::fill(mem, &local(d, d.bar), window);
     win::fill(mem, &RECT { top: local(d, d.bar).bottom - 1, ..local(d, d.bar) }, border);

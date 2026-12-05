@@ -112,7 +112,7 @@ fn paint_chips(dc: Gdi::HDC, h: HWND, f: &phai_form::FormFile, width: i32) {
     }
     let chosen = studio().and_then(|s| s.selected);
     let accent = theme::current().var_color("--accent").unwrap_or(Color::rgb(0x12, 0x85, 0x5f));
-    let tint = if window.is_dark() { Color::rgb(40, 64, 56) } else { Color::rgb(231, 243, 239) };
+    let tint = theme::current().var_color("--accent-tint").unwrap_or(if window.is_dark() { Color::rgb(40, 64, 56) } else { Color::rgb(231, 243, 239) });
     for (i, r) in &chips {
         let (name, g) = chip_label(f, *i);
         let rr = RECT { left: p(r[0]), top: p(r[1]), right: p(r[0] + r[2]), bottom: p(r[1] + r[3]) };
@@ -1321,9 +1321,12 @@ fn paint_frame(dc: Gdi::HDC, h: HWND, f: &phai_form::FormFile, size: [i32; 2]) {
     let top = top_left().1;
     let width = size[0];
     let bottom = origin(f).1 + size[1];
-    let window = win::window_background();
-    let text = win::window_text();
-    let border = theme::style("group", State::default()).border_or(Color::rgb(229, 229, 229));
+    // the form's frame in the form's own theme (its project's), not Studio's look
+    let (window, text) = match crate::look::form_window() {
+        Some(fw) => (win::window_background_for(fw), win::window_text_for(fw)),
+        None => (win::window_background(), win::window_text()),
+    };
+    let border = crate::look::form_theme().style(&theme::Query { kind: "group", classes: &[], id: None, state: State::default() }).border_or(Color::rgb(229, 229, 229));
     // Border, one pixel outside.
     let outer = RECT { left: p(ox) - 1, top: p(top) - 1, right: p(ox + width) + 1, bottom: p(bottom) + 1 };
     win::fill(dc, &outer, border);

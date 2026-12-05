@@ -151,7 +151,7 @@ fn paint(h: HWND) {
     let grey = Color::rgb(150, 150, 150);
     let border = theme::style("group", phai_ui::theme::State::default()).border_or(Color::rgb(212, 212, 212));
     let accent = theme::current().var_color("--accent").unwrap_or(Color::rgb(0x12, 0x85, 0x5f));
-    let tint = if window.is_dark() { Color::rgb(40, 64, 56) } else { Color::rgb(231, 243, 239) };
+    let tint = theme::current().var_color("--accent-tint").unwrap_or(if window.is_dark() { Color::rgb(40, 64, 56) } else { Color::rgb(231, 243, 239) });
     let local = |r: RECT| RECT { left: r.left - d.strip.left, top: r.top - d.strip.top, right: r.right - d.strip.left, bottom: r.bottom - d.strip.top };
     // The strip itself, over the form's toolbar.
     win::fill(mem, &RECT { left: 0, top: 0, right: d.strip.right - d.strip.left, bottom: cr.bottom }, window);

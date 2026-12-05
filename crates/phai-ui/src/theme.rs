@@ -963,6 +963,36 @@ pub fn set(theme: Theme) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme));
 }
 
+/// Windows with a theme of their own, by handle: a window and everything in it draw with it
+/// instead of [`current`] (Phai Studio: the form being designed in the project's theme, Studio's
+/// own windows round it in Studio's). See `win::theme_of`.
+static WINDOW_THEMES: RwLock<Option<HashMap<isize, Arc<Theme>>>> = RwLock::new(None);
+
+/// Gives window `h` (and what is in it) a theme of its own; `None` takes it back to [`current`].
+/// Repaint it after with `win::retheme`.
+pub fn set_for_window(h: isize, theme: Option<Theme>) {
+    let mut m = WINDOW_THEMES.write().unwrap_or_else(|e| e.into_inner());
+    let m = m.get_or_insert_with(HashMap::new);
+    match theme {
+        Some(t) => {
+            m.insert(h, Arc::new(t));
+        }
+        None => {
+            m.remove(&h);
+        }
+    }
+}
+
+/// Window `h`'s own theme, when it was given one ([`set_for_window`]).
+pub fn window_theme(h: isize) -> Option<Arc<Theme>> {
+    WINDOW_THEMES.read().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&h).cloned()
+}
+
+/// Whether any window has a theme of its own (when none has, a look-up is [`current`] at once).
+pub fn has_window_themes() -> bool {
+    WINDOW_THEMES.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| !m.is_empty())
+}
+
 static PROGRAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The program's own choice of theme (a person's Options: light, dark, their colours): set, and

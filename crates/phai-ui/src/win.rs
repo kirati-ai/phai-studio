@@ -334,7 +334,7 @@ pub fn explain_of(h: HWND, kind: Kind, state: State) -> Vec<theme::Origin> {
     let (classes, id, own) = with_css(h, |c| (c.classes.clone(), c.id.clone(), c.own.clone())).unwrap_or_default();
     let refs: Vec<&str> = classes.iter().map(String::as_str).collect();
     let q = Query { kind: kind.css(), classes: &refs, id: id.as_deref(), state };
-    let mut out = theme::current().explain(&q);
+    let mut out = theme_of(h).explain(&q);
     let mut put = |o: theme::Origin| match out.iter_mut().find(|x| x.property == o.property) {
         Some(x) => *x = o,
         None => out.push(o),
@@ -483,7 +483,7 @@ pub fn style_of(h: HWND, kind: Kind, state: State) -> Style {
     };
     let refs: Vec<&str> = classes.iter().map(String::as_str).collect();
     let q = Query { kind: kind.css(), classes: &refs, id: id.as_deref(), state };
-    theme::current().style(&q).under(&own).under(&theme::state_rules_style(&q))
+    theme_of(h).style(&q).under(&own).under(&theme::state_rules_style(&q))
 }
 
 /// A colour change under way: from what was shown to what the state now asks, since `start`.
@@ -532,7 +532,7 @@ fn animate(h: HWND, style: Style) -> Style {
             now
         }
     };
-    let Some(frames) = theme::current().frames(&a.name, &style) else { return style };
+    let Some(frames) = theme_of(h).frames(&a.name, &style) else { return style };
     let (t, going) = a.at(start.elapsed().as_millis());
     if going {
         unsafe {
@@ -593,6 +593,31 @@ extern "system" fn anim_tick(h: HWND, _: u32, _: usize, _: u32) {
 
 fn window_style() -> Style {
     theme::style("window", State::default())
+}
+
+/// The theme window `h` draws with: its own or that of a window it is in, when one was given one
+/// ([`theme::set_for_window`]: a form being designed inside a program of another look), else the
+/// program's ([`theme::current`]).
+pub fn theme_of(h: HWND) -> std::sync::Arc<theme::Theme> {
+    if !theme::has_window_themes() {
+        return theme::current();
+    }
+    let mut w = h;
+    for _ in 0..64 {
+        if w.0.is_null() {
+            break;
+        }
+        if let Some(t) = theme::window_theme(w.0 as isize) {
+            return t;
+        }
+        w = unsafe { wm::GetAncestor(w, wm::GA_PARENT) };
+    }
+    theme::current()
+}
+
+/// The `window` rule of the theme window `h` draws with.
+fn window_style_of(h: HWND) -> Style {
+    theme_of(h).style(&theme::Query { kind: "window", classes: &[], id: None, state: State::default() })
 }
 
 type RootColors = HashMap<isize, (Option<Color>, Option<Color>)>;
@@ -681,17 +706,17 @@ pub fn paint_behind(h: HWND, dc: HDC, r: &RECT) {
 /// a picture.
 pub fn window_patterned(h: HWND) -> bool {
     let root = unsafe { wm::GetAncestor(h, wm::GA_ROOT) };
-    crate::form::has_background_image(root) || (root_colors(h).0.is_none() && window_style().gradient.is_some())
+    crate::form::has_background_image(root) || (root_colors(h).0.is_none() && window_style_of(h).gradient.is_some())
 }
 
 /// The background of the window `h` is in: its own, or the theme's.
 pub fn window_background_for(h: HWND) -> Color {
-    root_colors(h).0.unwrap_or_else(window_background)
+    root_colors(h).0.unwrap_or_else(|| window_style_of(h).background_or(Color::rgb(255, 255, 255)))
 }
 
 /// The words' colour of the window `h` is in.
 pub fn window_text_for(h: HWND) -> Color {
-    root_colors(h).1.unwrap_or_else(window_text)
+    root_colors(h).1.unwrap_or_else(|| window_style_of(h).color_or(Color::rgb(27, 27, 27)))
 }
 
 pub fn window_background() -> Color {
@@ -1924,7 +1949,7 @@ pub fn has_grid_lines(h: HWND) -> bool {
 /// The colour of a list's grid lines: the theme's `--grid-line` when it has one, else half way
 /// from the list's background to its border colour - a faint line on light and on dark.
 pub fn grid_line_color(h: HWND) -> Color {
-    if let Some(c) = theme::current().var_color("--grid-line") {
+    if let Some(c) = theme_of(h).var_color("--grid-line") {
         return c;
     }
     let back = unsafe { wm::SendMessageW(h, 0x1000 /* LVM_GETBKCOLOR */, None, None) }.0 as u32;
@@ -2150,7 +2175,7 @@ fn panel_paint(h: HWND, outline: bool) {
             None => paint_behind(h, dc, &r),
         }
         if outline {
-            let line = crate::theme::current().var_color("--border").unwrap_or(Color::rgb(0xb0, 0xb0, 0xb0));
+            let line = theme_of(h).var_color("--border").unwrap_or(Color::rgb(0xb0, 0xb0, 0xb0));
             let mut x = r.left;
             while x < r.right {
                 fill(dc, &RECT { left: x, top: r.top, right: (x + 4).min(r.right), bottom: r.top + 1 }, line);
@@ -2319,7 +2344,7 @@ pub fn tree_custom_draw(l: LPARAM) -> LRESULT {
 /// look for scroll bars and headers when the theme is dark.
 pub fn theme_native(h: HWND) {
     use windows::Win32::UI::Controls as cc;
-    let dark = theme::current().is_dark();
+    let dark = theme_of(h).is_dark();
     unsafe {
         match kind_of(h) {
             Some(Kind::List) => {
@@ -2599,7 +2624,7 @@ fn range_paint(h: HWND, slider: bool) {
         let bmp = Gdi::CreateCompatibleBitmap(dc, rc.right.max(1), rc.bottom.max(1));
         let old = Gdi::SelectObject(mem, bmp.into());
         paint_behind(h, mem, &rc);
-        let accent = s.accent_or(theme::current().var_color("--accent").unwrap_or(Color::rgb(0x12, 0x85, 0x5f)));
+        let accent = s.accent_or(theme_of(h).var_color("--accent").unwrap_or(Color::rgb(0x12, 0x85, 0x5f)));
         let track = s.background_or(Color::rgb(0xe5, 0xe5, 0xe5));
         let span = (max - min).max(1) as i64;
         let frac = |w: i32| ((value - min) as i64 * w as i64 / span) as i32;
@@ -2981,7 +3006,7 @@ pub fn rebar_colours(h: HWND) {
     unsafe {
         // Windows' own look paints the tray light whatever colour it is given: in a dark theme it is
         // drawn plain, in the theme's colour.
-        let dark = theme::current().is_dark();
+        let dark = theme_of(h).is_dark();
         let _ = windows::Win32::UI::Controls::SetWindowTheme(h, if dark { windows::core::w!(" ") } else { PCWSTR::null() }, if dark { windows::core::w!(" ") } else { PCWSTR::null() });
         wm::SendMessageW(h, 0x0413 /* RB_SETBKCOLOR */, None, Some(LPARAM(window_background_for(h).colorref() as isize)));
         wm::SendMessageW(h, 0x0415 /* RB_SETTEXTCOLOR */, None, Some(LPARAM(window_text_for(h).colorref() as isize)));
@@ -3238,7 +3263,7 @@ fn set_toolbar_buttons(h: HWND, items: &[(i32, &str, u16)]) {
     unsafe {
         let (icon_dp, button_dp) = tool_sizes(h);
         let icon = px(h, icon_dp);
-        let colour = theme::style("toolbar", State::default()).icon_color.unwrap_or(window_text_for(h));
+        let colour = style_of(h, Kind::Toolbar, State::default()).icon_color.unwrap_or(window_text_for(h));
         let list = cc::ImageList_Create(icon, icon, cc::ILC_COLOR32 | cc::ILC_MASK, items.len() as i32, 0);
         for (cmd, _, g) in items {
             if *cmd != 0 {
@@ -3254,7 +3279,7 @@ fn set_toolbar_buttons(h: HWND, items: &[(i32, &str, u16)]) {
             let _ = cc::ImageList_Destroy(Some(cc::HIMAGELIST(old as _)));
         }
         // Greyed buttons get their icons in the muted colour, not Windows' dithering.
-        let muted = theme::current().var_color("--muted").unwrap_or(Color::rgb(0xa0, 0xa0, 0xa0));
+        let muted = theme_of(h).var_color("--muted").unwrap_or(Color::rgb(0xa0, 0xa0, 0xa0));
         let grey = Color::rgb(((muted.r as u16 + 2 * window_background_for(h).r as u16) / 3) as u8, ((muted.g as u16 + 2 * window_background_for(h).g as u16) / 3) as u8, ((muted.b as u16 + 2 * window_background_for(h).b as u16) / 3) as u8);
         let dim = cc::ImageList_Create(icon, icon, cc::ILC_COLOR32 | cc::ILC_MASK, items.len() as i32, 0);
         for (cmd, _, g) in items {
@@ -3521,7 +3546,7 @@ pub fn theme_frame(hwnd: HWND) {
     const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
     const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
     const DWMWCP_ROUND: u32 = 2;
-    let dark: u32 = theme::current().is_dark() as u32;
+    let dark: u32 = theme_of(hwnd).is_dark() as u32;
     app_dark(dark != 0);
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(DWMWA_USE_IMMERSIVE_DARK_MODE), &dark as *const _ as *const _, 4);
@@ -3588,6 +3613,8 @@ pub const WM_THEME_CHANGED: u32 = wm::WM_APP + 0x3A11;
 struct Watch {
     path: std::path::PathBuf,
     stamp: Option<std::time::SystemTime>,
+    /// The window the theme is for, when not the whole program ([`watch_theme_into`]).
+    into: Option<isize>,
 }
 
 static WATCHES: Mutex<Option<HashMap<isize, Watch>>> = Mutex::new(None);
@@ -3601,7 +3628,18 @@ pub fn theme_error() -> Option<String> {
 /// Applies the theme in `path` to `top` now and again whenever the file changes, until the window
 /// is destroyed. [`def`] does the watching; the window's procedure must pass `WM_TIMER` to it.
 pub fn watch_theme(top: HWND, path: &std::path::Path) {
-    WATCHES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(top.0 as isize, Watch { path: path.to_path_buf(), stamp: None });
+    WATCHES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(top.0 as isize, Watch { path: path.to_path_buf(), stamp: None, into: None });
+    check_theme(top);
+    unsafe {
+        wm::SetTimer(Some(top), TIMER_THEME, 500, None);
+    }
+}
+
+/// Watches a theme file, as [`watch_theme`], for window `into` alone (in `top`): it and what is
+/// in it draw with the file's theme ([`theme::set_for_window`]), the rest of the program with its
+/// own. Phai Studio: the form being designed in its project's theme.
+pub fn watch_theme_into(top: HWND, into: HWND, path: &std::path::Path) {
+    WATCHES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(top.0 as isize, Watch { path: path.to_path_buf(), stamp: None, into: Some(into.0 as isize) });
     check_theme(top);
     unsafe {
         wm::SetTimer(Some(top), TIMER_THEME, 500, None);
@@ -3619,7 +3657,7 @@ pub fn unwatch_theme(top: HWND) {
 }
 
 fn check_theme(top: HWND) {
-    let path = {
+    let (path, into) = {
         let mut map = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
         let Some(w) = map.get_or_insert_with(HashMap::new).get_mut(&(top.0 as isize)) else { return };
         let stamp = std::fs::metadata(&w.path).and_then(|m| m.modified()).ok();
@@ -3627,9 +3665,16 @@ fn check_theme(top: HWND) {
             return;
         }
         w.stamp = stamp;
-        w.path.clone()
+        (w.path.clone(), w.into)
     };
     let ok = match theme::load(&path) {
+        Ok(t) if into.is_some() => {
+            // for one window alone: the program keeps its own look
+            theme::set_for_window(into.unwrap_or_default(), Some(t));
+            *THEME_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            retheme(top);
+            true
+        }
         Ok(t) => {
             // The program's own choice (theme::set_program) stays: the form's file does not
             // take its place.
