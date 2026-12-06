@@ -1663,6 +1663,84 @@ impl Chart {
     pub fn clear(self) {
         crate::chart::clear(self.0)
     }
+    /// Any of its settings by its name in the form, its value as words - the same names as in Properties: `y_min`, `palette`, `zoom`, `reference_lines`... False for a name it does not know.
+    /// ไทย: ตั้งค่าใดก็ได้ของกราฟด้วยชื่อเดียวกับใน Properties ค่าเป็นข้อความ คืน false ถ้าไม่รู้จักชื่อ
+    /// Example: `ui.speed.set("reference_lines", "30 red ห้ามบิน; 20-30 #fde68a เฝ้าระวัง");`
+    pub fn set(self, name: &str, value: &str) -> bool {
+        crate::chart::set(self.0, name, value)
+    }
+    /// Series `k`'s own setting (from 0): `color`, `width`, `dash`, `marker`, `axis` (`y2`), `type`, `smooth`, `values`...
+    /// ไทย: ตั้งค่าของชุดข้อมูลที่ k (เริ่ม 0) เช่น สี ความหนา เส้นประ รูปจุด แกน
+    /// Example: `ui.speed.set_series(1, "axis", "y2");`
+    pub fn set_series(self, k: usize, name: &str, value: &str) -> bool {
+        crate::chart::set_series(self.0, k, name, value)
+    }
+    /// Zoomed into categories `from` to `to` (their places from 0; a scatter chart's X values).
+    /// ไทย: ขยายดูช่วงหมวดที่ from ถึง to (นับจาก 0)
+    /// Example: `ui.speed.zoom_to(100.0, 160.0);`
+    pub fn zoom_to(self, from: f64, to: f64) {
+        crate::chart::zoom_to(self.0, from, to)
+    }
+    /// The whole shown again, as a double-click does.
+    /// ไทย: กลับมาแสดงทั้งหมด เหมือนดับเบิลคลิก
+    /// Example: `ui.speed.reset_zoom();`
+    pub fn reset_zoom(self) {
+        crate::chart::reset_zoom(self.0)
+    }
+    /// Whether a part is zoomed into.
+    /// ไทย: กำลังขยายดูบางช่วงอยู่หรือไม่
+    /// Example: `if ui.speed.zoomed() { ui.speed.reset_zoom(); }`
+    pub fn zoomed(self) -> bool {
+        crate::chart::zoomed(self.0)
+    }
+    /// Series `k` shown or hidden, as a click on its name in the legend does.
+    /// ไทย: แสดงหรือซ่อนชุดข้อมูลที่ k เหมือนคลิกชื่อในคำอธิบาย
+    /// Example: `ui.speed.show_series(1, false);`
+    pub fn show_series(self, k: usize, on: bool) {
+        crate::chart::show_series(self.0, k, on)
+    }
+    /// Whether series `k` is shown.
+    /// ไทย: ชุดข้อมูลที่ k แสดงอยู่หรือไม่
+    /// Example: `let on = ui.speed.series_shown(0);`
+    pub fn series_shown(self, k: usize) -> bool {
+        crate::chart::series_shown(self.0, k)
+    }
+    /// The chart saved as a PNG picture, as large as it is on the screen.
+    /// ไทย: บันทึกกราฟเป็นภาพ PNG ขนาดเท่าบนจอ
+    /// Example: `ui.speed.export_png(std::path::Path::new("wind.png"))?;`
+    pub fn export_png(self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::chart::export_png(self.0, path)
+    }
+    /// The chart saved as an SVG picture: sharp at any size.
+    /// ไทย: บันทึกกราฟเป็นภาพ SVG คมทุกขนาด
+    /// Example: `ui.speed.export_svg(std::path::Path::new("wind.svg"))?;`
+    pub fn export_svg(self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::chart::export_svg(self.0, path)
+    }
+    /// Its table saved as a CSV file (Excel opens it, Thai and all).
+    /// ไทย: บันทึกข้อมูลของกราฟเป็นไฟล์ CSV
+    /// Example: `ui.speed.export_csv(std::path::Path::new("wind.csv"))?;`
+    pub fn export_csv(self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::chart::export_csv(self.0, path)
+    }
+    /// Its table as CSV text.
+    /// ไทย: ข้อมูลของกราฟเป็นข้อความ CSV
+    /// Example: `let text = ui.speed.csv();`
+    pub fn csv(self) -> String {
+        crate::chart::csv(self.0)
+    }
+    /// The chart's picture on the clipboard.
+    /// ไทย: คัดลอกภาพกราฟไปที่คลิปบอร์ด
+    /// Example: `ui.speed.copy();`
+    pub fn copy(self) {
+        crate::chart::copy(self.0)
+    }
+    /// The chart printed, the print preview first.
+    /// ไทย: พิมพ์กราฟ แสดงตัวอย่างก่อนพิมพ์
+    /// Example: `ui.speed.print();`
+    pub fn print(self) {
+        crate::chart::print(self.0)
+    }
 }
 
 impl WebBrowser {

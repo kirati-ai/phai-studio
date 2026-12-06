@@ -9,7 +9,14 @@
 //! is its surface on Windows (GDI+ shapes, GDI words) and its window.
 //!
 //! The mouse over it shows the values there: a line down the chart and a box with each series.
+//! At run time a drag across it zooms in (the wheel too), the middle button or Ctrl with a drag
+//! moves along, a double-click shows all again, a click on a name in the legend hides or shows its
+//! series, and a right-click opens its menu: copy the picture or the data, save as PNG, SVG or
+//! CSV, print, show all. Code does the same: [`zoom_to`], [`reset_zoom`], [`export_png`],
+//! [`export_svg`], [`export_csv`], [`copy`], [`print`]. Every setting is [`set`] by its `.phf`
+//! name, each series' own by [`set_series`].
 
+use std::path::Path;
 use std::sync::OnceLock;
 
 use phai_chart::{Across, Down, Rect, Rgba, Surface};
@@ -20,10 +27,15 @@ use windows::Win32::Graphics::GdiPlus as gp;
 use windows::Win32::UI::Input::KeyboardAndMouse as km;
 use windows::Win32::UI::WindowsAndMessaging as wm;
 
+use crate::text::t;
 use crate::theme::{self, Color};
 use crate::win;
 
 pub use phai_chart::{nice_step, show_number, Data, Type};
+/// The settings a series has of its own ([`set_series`]), each with what it takes.
+pub use phai_chart::style::STYLE_NAMES as SERIES_NAMES;
+/// The chart's settings [`set`] knows, and each axis' after its letter (`x_`, `y_`, `y2_`).
+pub use phai_chart::{AXIS_NAMES, NAMES};
 
 struct Chart {
     chart: phai_chart::Chart,
@@ -45,7 +57,7 @@ fn repaint(h: HWND) {
 /// A chart control, empty until [`set_data`] (or [`set_data_text`]) gives it a table.
 pub fn chart(parent: HWND, id: i32, font: HFONT) -> HWND {
     startup();
-    let class = win::register("PhaiChart", Some(proc_), None);
+    let class = win::register_with(win::ClassStyle::DoubleClicks, "PhaiChart", Some(proc_), None);
     let h = unsafe {
         wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_CLIPSIBLINGS, 0, 0, 10, 10, Some(parent), Some(wm::HMENU(id as isize as *mut _)), Some(win::instance()), None).unwrap_or_default()
     };
@@ -64,17 +76,36 @@ fn change(h: HWND, f: impl FnOnce(&mut phai_chart::Chart)) {
     }
 }
 
+/// One setting by its `.phf` name and its value as words (`y_min`, `"0"`; `palette`, `"pastel"`;
+/// `zoom`, `"xy"`...): the same names on the form, in Studio's Properties, in code and on the web.
+/// False for a name it does not know.
+pub fn set(h: HWND, name: &str, value: &str) -> bool {
+    let mut known = false;
+    change(h, |c| known = c.set(name, value));
+    known
+}
+
+/// Whether `name` is a setting [`set`] knows.
+pub fn knows(name: &str) -> bool {
+    phai_chart::Chart::new().set(name, "")
+}
+
+/// Series `k`'s own setting (`color`, `width`, `dash`, `marker`, `axis`, `type`, `values`...):
+/// see `phai_chart::style::STYLE_NAMES`. False for a name it does not know.
+pub fn set_series(h: HWND, k: usize, name: &str, value: &str) -> bool {
+    let mut known = false;
+    change(h, |c| known = c.set_series(k, name, value));
+    known
+}
+
 /// What it draws - see [`Type::from_name`] for the names.
 pub fn set_type(h: HWND, kind: &str) {
-    change(h, |c| {
-        c.kind = Type::from_name(kind);
-        c.hot = None;
-    });
+    set(h, "chart_type", kind);
 }
 
 /// The words over it; empty for none.
 pub fn set_title(h: HWND, title: &str) {
-    change(h, |c| c.title = title.to_string());
+    set(h, "text", title);
 }
 
 /// Whether each series' colour and name shows over it (the slices' beside a pie).
@@ -93,6 +124,8 @@ pub fn set_data_text(h: HWND, text: &str) {
     change(h, |c| {
         c.data = Data::parse(text);
         c.hot = None;
+        // a new table: the part zoomed into may no longer be there
+        c.reset_zoom();
     });
 }
 
@@ -105,49 +138,49 @@ pub fn set_data_heads(h: HWND, heads: &[&str], text: &str) {
 /// A compass's shaded bearings, as words: `120-200` (more after commas; a range may cross north,
 /// `350-10`); empty for none.
 pub fn set_sectors(h: HWND, bearings: &str) {
-    change(h, |c| c.sectors = phai_chart::parse_sectors(bearings));
+    set(h, "sectors", bearings);
 }
 
 /// A wind rose's speed bands' upper edges, as words: `5, 10, 20` (the last band above 20); empty:
 /// those.
 pub fn set_bins(h: HWND, edges: &str) {
-    change(h, |c| c.bins = phai_chart::parse_bins(edges));
+    set(h, "speed_bins", edges);
 }
 
 /// A wind rose's calm speed (below it, calm): `1`; empty: 1, `0`: never calm.
 pub fn set_calm(h: HWND, speed: &str) {
-    change(h, |c| c.calm = speed.trim().parse::<f64>().ok().filter(|v| v.is_finite()));
+    set(h, "calm", speed);
 }
 
 /// How a helideck's H is turned on a wind sock chart, degrees clockwise.
 pub fn set_heading(h: HWND, degrees: &str) {
-    change(h, |c| c.heading = degrees.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0));
+    set(h, "heading", degrees);
 }
 
 /// A wind rose's sectors: 16 or 36 (4 to 72).
 pub fn set_directions(h: HWND, n: &str) {
-    change(h, |c| c.directions = n.trim().parse::<usize>().unwrap_or(0));
+    set(h, "directions", n);
 }
 
-/// The value axis' lowest (`ValueMin`), as words: `0`; empty: from the values.
+/// The value axis' lowest (`YMin`, once `ValueMin`), as words: `0`; empty: from the values.
 pub fn set_value_min(h: HWND, v: &str) {
-    change(h, |c| c.value_min = phai_chart::number_or_none(v));
+    set(h, "y_min", v);
 }
 
-/// The value axis' highest (`ValueMax`), as words: `360`; empty: from the values.
+/// The value axis' highest (`YMax`), as words: `360`; empty: from the values.
 pub fn set_value_max(h: HWND, v: &str) {
-    change(h, |c| c.value_max = phai_chart::number_or_none(v));
+    set(h, "y_max", v);
 }
 
-/// The value axis' step between its lines (`ValueStep`), as words: `90`; empty: as many as fit.
+/// The value axis' step between its lines (`YStep`), as words: `90`; empty: as many as fit.
 pub fn set_value_step(h: HWND, v: &str) {
-    change(h, |c| c.value_step = phai_chart::number_or_none(v).filter(|s| *s > 0.0));
+    set(h, "y_step", v);
 }
 
 /// Values that go round (`Wrap`), as words: `360` for directions - a line crossing north goes off
 /// one edge and on at the other; empty: none.
 pub fn set_wrap(h: HWND, v: &str) {
-    change(h, |c| c.wrap = phai_chart::number_or_none(v).filter(|w| *w > 0.0));
+    set(h, "wrap", v);
 }
 
 /// Each point of a line marked, each series its own shape (`Markers`).
@@ -157,7 +190,37 @@ pub fn set_markers(h: HWND, on: bool) {
 
 /// Where the legend is (`LegendDocking`): `top`, `right` or `bottom`.
 pub fn set_legend_docking(h: HWND, at: &str) {
-    change(h, |c| c.legend_at = phai_chart::Dock::from_name(at));
+    set(h, "legend_docking", at);
+}
+
+/// Zoomed into categories `from` to `to` (their places from 0; a scatter chart's X values).
+pub fn zoom_to(h: HWND, from: f64, to: f64) {
+    change(h, |c| c.zoom_to(from, to));
+}
+
+/// The whole shown again.
+pub fn reset_zoom(h: HWND) {
+    change(h, |c| c.reset_zoom());
+}
+
+/// Whether a part is zoomed into.
+pub fn zoomed(h: HWND) -> bool {
+    state(h).is_some_and(|c| c.chart.zoomed())
+}
+
+/// Whether series `k` is shown: a click on its name in the legend hides it.
+pub fn series_shown(h: HWND, k: usize) -> bool {
+    state(h).is_some_and(|c| !c.chart.off.get(k).copied().unwrap_or(false) && !c.chart.styles.get(k).is_some_and(|s| s.hidden))
+}
+
+/// Series `k` shown or hidden, as a click on its name in the legend does.
+pub fn show_series(h: HWND, k: usize, on: bool) {
+    change(h, |c| {
+        if c.off.len() <= k {
+            c.off.resize(k + 1, false);
+        }
+        c.off[k] = !on;
+    });
 }
 
 /// The table it shows now.
@@ -218,6 +281,8 @@ struct Canvas {
     dc: HDC,
     font: HFONT,
     bold: HFONT,
+    /// The device context's state saved before a clip, to be put back.
+    saved: Option<i32>,
 }
 
 impl Canvas {
@@ -227,7 +292,7 @@ impl Canvas {
             gp::GdipCreateFromHDC(dc, &mut g);
             gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias);
         }
-        Canvas { g, dc, font, bold }
+        Canvas { g, dc, font, bold, saved: None }
     }
 
     fn brush(&self, c: Rgba, f: impl FnOnce(*mut gp::GpBrush)) {
@@ -393,6 +458,47 @@ impl Surface for Canvas {
         }
     }
 
+    fn text_turned(&mut self, s: &str, x: f32, y: f32, degrees: f32, c: Rgba, bold: bool) {
+        if s.is_empty() {
+            return;
+        }
+        // the chart's typeface turned: Windows counts tenths of a degree, the other way round
+        unsafe {
+            let mut lf = Gdi::LOGFONTW::default();
+            Gdi::GetObjectW(if bold { self.bold } else { self.font }.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+            let tenths = (-degrees * 10.0).round() as i32;
+            lf.lfEscapement = tenths;
+            lf.lfOrientation = tenths;
+            let turned = Gdi::CreateFontIndirectW(&lf);
+            let old = Gdi::SelectObject(self.dc, turned.into());
+            Gdi::SetBkMode(self.dc, Gdi::TRANSPARENT);
+            Gdi::SetTextColor(self.dc, COLORREF(Color::rgb(c.r, c.g, c.b).colorref()));
+            // across the axis: centred on the point; along it at a slant: ending there
+            let align = if degrees.abs() > 89.0 { Gdi::TA_CENTER | Gdi::TA_TOP } else { Gdi::TA_RIGHT | Gdi::TA_TOP };
+            let before = Gdi::SetTextAlign(self.dc, align);
+            let w: Vec<u16> = s.encode_utf16().collect();
+            let _ = Gdi::TextOutW(self.dc, x.round() as i32, y.round() as i32, &w);
+            Gdi::SetTextAlign(self.dc, Gdi::TEXT_ALIGN_OPTIONS(before));
+            Gdi::SelectObject(self.dc, old);
+            let _ = Gdi::DeleteObject(turned.into());
+        }
+    }
+
+    fn clip(&mut self, r: Option<Rect>) {
+        unsafe {
+            // GDI's (the crisp rectangles, the words) and GDI+'s (the smooth shapes) both
+            if let Some(saved) = self.saved.take() {
+                let _ = Gdi::RestoreDC(self.dc, saved);
+            }
+            gp::GdipResetClip(self.g);
+            if let Some(r) = r {
+                self.saved = Some(Gdi::SaveDC(self.dc));
+                let _ = Gdi::IntersectClipRect(self.dc, r.left.floor() as i32, r.top.floor() as i32, r.right.ceil() as i32, r.bottom.ceil() as i32);
+                gp::GdipSetClipRect(self.g, r.left, r.top, r.right - r.left, r.bottom - r.top, gp::CombineModeReplace);
+            }
+        }
+    }
+
     fn text_width(&mut self, s: &str, bold: bool) -> f32 {
         let mut r = RECT::default();
         self.words(s, &mut r, Rgba::default(), bold, Gdi::DT_CALCRECT | Gdi::DT_SINGLELINE);
@@ -409,6 +515,9 @@ impl Surface for Canvas {
 impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
+            if let Some(saved) = self.saved.take() {
+                let _ = Gdi::RestoreDC(self.dc, saved);
+            }
             gp::GdipDeleteGraphics(self.g);
         }
     }
@@ -434,12 +543,232 @@ fn look(h: HWND) -> phai_chart::Look {
     phai_chart::Look::from_theme(back, text, v("--muted").filter(|_| st.color.is_none()), st.border_color.map(rgba).or(v("--border")), st.accent_color.map(rgba).or(v("--accent")), dark)
 }
 
+fn words(w: &str) -> String {
+    crate::text::lines(w)
+}
+
 fn paint(h: HWND, dc: HDC, r: RECT) {
     let Some(c) = state(h) else { return };
     let lk = look(h);
     let mut canvas = Canvas::on(dc, c.font, c.bold);
     let scale = win::dpi(h) as f32 / 96.0;
-    c.chart.draw(&mut canvas, Rect::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32), scale, &lk, &|w| crate::text::lines(w));
+    c.chart.draw(&mut canvas, Rect::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32), scale, &lk, &words);
+}
+
+fn size_of(h: HWND) -> (i32, i32) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = wm::GetClientRect(h, &mut r);
+    }
+    (r.right.max(1), r.bottom.max(1))
+}
+
+/// What the chart shows, with nothing the mouse is doing (no box of values, no drag), drawn by
+/// `draw` - for a picture to keep.
+fn still<R>(c: &mut Chart, draw: impl FnOnce(&mut Chart) -> R) -> R {
+    let keep = (c.chart.hot.take(), c.chart.pointer.take(), c.chart.drag.take());
+    let out = draw(c);
+    (c.chart.hot, c.chart.pointer, c.chart.drag) = keep;
+    out
+}
+
+/// The chart as a picture `w` by `hh` pixels: red, green, blue and alpha, top row first.
+pub fn pixels(h: HWND, w: i32, hh: i32) -> Vec<u8> {
+    let Some(c) = state(h) else { return vec![255; (w.max(1) * hh.max(1) * 4) as usize] };
+    let lk = look(h);
+    let scale = win::dpi(h) as f32 / 96.0;
+    let back = lk.back.css();
+    still(c, |c| {
+        let (font, bold) = (c.font, c.bold);
+        crate::paint::picture(Some(h), w, hh, &back, |e| {
+            let mut canvas = Canvas::on(e.hdc(), font, bold);
+            c.chart.draw(&mut canvas, Rect::new(0.0, 0.0, w as f32, hh as f32), scale, &lk, &words);
+        })
+    })
+}
+
+/// The chart saved as a PNG picture at `path`, as large as it is on the screen.
+pub fn export_png(h: HWND, path: &Path) -> std::io::Result<()> {
+    let (w, hh) = size_of(h);
+    crate::shot::save_png(path, &pixels(h, w, hh), w as u32, hh as u32)
+}
+
+/// The chart as an SVG picture: the same drawing as shapes and words, sharp at any size.
+pub fn svg(h: HWND) -> String {
+    let Some(c) = state(h) else { return String::new() };
+    let (w, hh) = size_of(h);
+    let lk = look(h);
+    let scale = win::dpi(h) as f32 / 96.0;
+    unsafe {
+        // the words measured with the chart's own fonts, as on the screen
+        let screen = Gdi::GetDC(None);
+        let dc = Gdi::CreateCompatibleDC(Some(screen));
+        Gdi::ReleaseDC(None, screen);
+        let mut lf = Gdi::LOGFONTW::default();
+        Gdi::GetObjectW(c.font.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+        let face = String::from_utf16_lossy(&lf.lfFaceName[..lf.lfFaceName.iter().position(|x| *x == 0).unwrap_or(32)]);
+        let out = {
+            let mut m = Canvas::on(dc, c.font, c.bold);
+            let line_h = m.text_height();
+            let family = format!("'{face}', 'Leelawadee UI', 'Segoe UI', sans-serif");
+            still(c, |c| c.chart.svg(w as f32, hh as f32, scale, &lk, &words, line_h, &family, |s, b| m.text_width(s, b)))
+        };
+        let _ = Gdi::DeleteDC(dc);
+        out
+    }
+}
+
+/// The chart saved as an SVG picture at `path`.
+pub fn export_svg(h: HWND, path: &Path) -> std::io::Result<()> {
+    std::fs::write(path, svg(h))
+}
+
+/// Its table as CSV text: the headings, then each category and its values.
+pub fn csv(h: HWND) -> String {
+    state(h).map(|c| c.chart.csv()).unwrap_or_default()
+}
+
+/// Its table saved as a CSV file at `path` (UTF-8 marked as such, so Excel reads Thai right).
+pub fn export_csv(h: HWND, path: &Path) -> std::io::Result<()> {
+    std::fs::write(path, format!("\u{feff}{}", csv(h)))
+}
+
+/// The chart's picture on the clipboard, to paste into a document.
+pub fn copy(h: HWND) {
+    let (w, hh) = size_of(h);
+    let px = pixels(h, w, hh);
+    // a DIB: its header, then the rows bottom first, blue, green, red
+    let mut dib = Vec::with_capacity(40 + px.len());
+    let head = Gdi::BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: hh, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, biSizeImage: (w * hh * 4) as u32, ..Default::default() };
+    dib.extend_from_slice(unsafe { std::slice::from_raw_parts(&head as *const _ as *const u8, 40) });
+    for row in px.chunks_exact(w as usize * 4).rev() {
+        for p in row.chunks_exact(4) {
+            dib.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
+    }
+    to_clipboard(h, 8 /* CF_DIB */, &dib);
+}
+
+/// Its table on the clipboard as text, tabs between the cells (to paste into a spreadsheet).
+pub fn copy_data(h: HWND) {
+    let text = csv_to_tabs(&csv(h));
+    let w: Vec<u8> = text.encode_utf16().chain(Some(0)).flat_map(|u| u.to_le_bytes()).collect();
+    to_clipboard(h, 13 /* CF_UNICODETEXT */, &w);
+}
+
+fn csv_to_tabs(csv: &str) -> String {
+    let d = Data::parse(csv);
+    let mut out = d.headers.join("\t");
+    for (i, l) in d.labels.iter().enumerate() {
+        out.push_str("\r\n");
+        out.push_str(l);
+        for v in &d.values[i] {
+            out.push('\t');
+            if v.is_finite() {
+                out.push_str(&v.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn to_clipboard(h: HWND, format: u32, bytes: &[u8]) {
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    unsafe {
+        if OpenClipboard(Some(h)).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) {
+            let p = GlobalLock(mem) as *mut u8;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+                let _ = GlobalUnlock(mem);
+                let _ = SetClipboardData(format, Some(windows::Win32::Foundation::HANDLE(mem.0)));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+/// The chart printed: the print preview first, its Print button to the printer. On the page it
+/// is as wide as the margins allow, its shape kept.
+pub fn print(h: HWND) {
+    let (w, hh) = size_of(h);
+    let title = state(h).map(|c| c.chart.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Chart".into());
+    let owner = unsafe { wm::GetAncestor(h, wm::GA_ROOT) };
+    let doc = crate::print::PrintDocument::new(owner, 0, &title, w > hh);
+    doc.set_painter(Box::new(move |e| {
+        e.draw_picture(e.margin_bounds, w, hh, Some(h), |pe| {
+            let Some(c) = state(h) else { return };
+            let lk = look(h);
+            still(c, |c| {
+                let mut canvas = Canvas::on(pe.hdc(), c.font, c.bold);
+                c.chart.draw(&mut canvas, Rect::new(0.0, 0.0, w as f32, hh as f32), 1.0, &lk, &words);
+            });
+        });
+    }));
+    doc.print_preview();
+}
+
+// --- the menu ------------------------------------------------------------------------------------
+
+const ID_COPY: i32 = 1;
+const ID_COPY_DATA: i32 = 2;
+const ID_PNG: i32 = 3;
+const ID_SVG: i32 = 4;
+const ID_CSV: i32 = 5;
+const ID_PRINT: i32 = 6;
+const ID_ALL: i32 = 7;
+
+fn menu(h: HWND, x: i32, y: i32) {
+    use crate::popup::Item;
+    let zoomed = zoomed(h);
+    let item = |id: i32, label: &'static str| Item { name: label, id, label: t(label), ..Default::default() };
+    let mut items = vec![item(ID_COPY, "Copy picture"), item(ID_COPY_DATA, "Copy data"), Item::separator(), item(ID_PNG, "Save as PNG..."), item(ID_SVG, "Save as SVG..."), item(ID_CSV, "Save data as CSV..."), Item::separator(), item(ID_PRINT, "Print...")];
+    if zoomed {
+        items.push(Item::separator());
+        items.push(item(ID_ALL, "Show all"));
+    }
+    crate::popup::show(h, x, y, &items);
+}
+
+fn save_as(h: HWND, filter: &'static str, ext: &str, write: impl FnOnce(&Path) -> std::io::Result<()>) {
+    let name = state(h).map(|c| c.chart.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| "chart".into());
+    let name: String = name.chars().map(|ch| if r#"\/:*?"<>|"#.contains(ch) { '_' } else { ch }).collect();
+    let owner = unsafe { wm::GetAncestor(h, wm::GA_ROOT) };
+    let Some(path) = crate::components::file_dialog(owner, true, "", t(filter), "", ext, &format!("{name}.{ext}"), false).into_iter().next() else { return };
+    if let Err(e) = write(&path) {
+        crate::form::message_box(owner, &format!("{}\n{e}", path.display()), "", crate::form::MessageBoxButtons::Ok, crate::form::MessageBoxIcon::Error);
+    }
+}
+
+fn command(h: HWND, id: i32) {
+    match id {
+        ID_COPY => copy(h),
+        ID_COPY_DATA => copy_data(h),
+        ID_PNG => save_as(h, "PNG picture|*.png", "png", |p| export_png(h, p)),
+        ID_SVG => save_as(h, "SVG picture|*.svg", "svg", |p| export_svg(h, p)),
+        ID_CSV => save_as(h, "CSV file|*.csv", "csv", |p| export_csv(h, p)),
+        ID_PRINT => print(h),
+        ID_ALL => reset_zoom(h),
+        _ => {}
+    }
+}
+
+// --- the mouse -----------------------------------------------------------------------------------
+
+fn ctrl_down() -> bool {
+    unsafe { km::GetKeyState(km::VK_CONTROL.0 as i32) < 0 }
+}
+
+fn with(h: HWND, f: impl FnOnce(&mut phai_chart::Chart) -> bool) {
+    if let Some(c) = state(h) {
+        if f(&mut c.chart) {
+            repaint(h);
+        }
+    }
 }
 
 extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -470,9 +799,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     c.tracking = true;
                 }
-                let k = c.chart.hit(x as f32, y as f32);
-                if k != c.chart.hot {
-                    c.chart.hot = k;
+                if c.chart.hover(x as f32, y as f32) {
                     repaint(h);
                 }
             }
@@ -481,9 +808,98 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         0x02A3 /* WM_MOUSELEAVE */ => {
             if let Some(c) = state(h) {
                 c.tracking = false;
-                if c.chart.hot.take().is_some() {
+                if c.chart.leave() {
                     repaint(h);
                 }
+            }
+            LRESULT(0)
+        }
+        wm::WM_LBUTTONDOWN | wm::WM_MBUTTONDOWN => {
+            let (x, y) = win::point_of(l);
+            let pan = msg == wm::WM_MBUTTONDOWN || ctrl_down();
+            unsafe {
+                let _ = km::SetFocus(Some(h));
+            }
+            with(h, |c| c.press(x as f32, y as f32, pan));
+            // the drag goes on outside the chart until the button is let go
+            if state(h).is_some_and(|c| c.chart.drag.is_some()) {
+                unsafe {
+                    km::SetCapture(h);
+                }
+            }
+            LRESULT(0)
+        }
+        wm::WM_LBUTTONUP | wm::WM_MBUTTONUP => {
+            let (x, y) = win::point_of(l);
+            with(h, |c| c.release(x as f32, y as f32));
+            unsafe {
+                let _ = km::ReleaseCapture();
+            }
+            LRESULT(0)
+        }
+        wm::WM_CAPTURECHANGED => {
+            // the capture taken away mid-drag (a window popped up): the drag ends where it was
+            with(h, |c| c.drag.take().is_some());
+            LRESULT(0)
+        }
+        wm::WM_LBUTTONDBLCLK => {
+            with(h, |c| {
+                let was = c.zoomed();
+                c.reset_zoom();
+                was
+            });
+            LRESULT(0)
+        }
+        wm::WM_MOUSEWHEEL => {
+            // the wheel's place comes on the screen; turns of 120 a notch, finer on a touchpad
+            let mut pt = windows::Win32::Foundation::POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 };
+            unsafe {
+                let _ = Gdi::ScreenToClient(h, &mut pt);
+            }
+            let turn = ((w.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+            let mut used = false;
+            with(h, |c| {
+                used = c.wheel(pt.x as f32, pt.y as f32, turn);
+                used
+            });
+            if used {
+                LRESULT(0)
+            } else {
+                // not over the drawing: the window under it scrolls as it would
+                win::def(h, msg, w, l)
+            }
+        }
+        wm::WM_CONTEXTMENU => {
+            if !state(h).is_some_and(|c| c.chart.menu) {
+                return win::def(h, msg, w, l);
+            }
+            let (mut x, mut y) = ((l.0 & 0xFFFF) as i16 as i32, ((l.0 >> 16) & 0xFFFF) as i16 as i32);
+            if x == -1 && y == -1 {
+                // from the keyboard: at the chart's top-left corner
+                let mut pt = windows::Win32::Foundation::POINT { x: win::px(h, 12), y: win::px(h, 12) };
+                unsafe {
+                    let _ = Gdi::ClientToScreen(h, &mut pt);
+                }
+                (x, y) = (pt.x, pt.y);
+            }
+            with(h, |c| c.leave());
+            menu(h, x, y);
+            LRESULT(0)
+        }
+        wm::WM_COMMAND => {
+            command(h, (w.0 & 0xFFFF) as i32);
+            LRESULT(0)
+        }
+        wm::WM_KEYDOWN => {
+            let key = w.0 as u16;
+            if key == km::VK_ESCAPE.0 {
+                with(h, |c| {
+                    let was = c.zoomed() || c.drag.is_some();
+                    c.reset_zoom();
+                    was
+                });
+            } else if key == b'C' as u16 && ctrl_down() {
+                copy(h);
             }
             LRESULT(0)
         }
@@ -496,5 +912,119 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             win::def(h, msg, w, l)
         }
         _ => win::def(h, msg, w, l),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lp(x: i32, y: i32) -> LPARAM {
+        LPARAM(((y as u16 as isize) << 16) | x as u16 as isize)
+    }
+
+    fn send(h: HWND, msg: u32, w: usize, l: LPARAM) {
+        unsafe {
+            wm::SendMessageW(h, msg, Some(WPARAM(w)), Some(l));
+        }
+    }
+
+    /// A chart in a window of its own (never shown), 600 by 300, a line of `n` points.
+    fn a_chart(n: usize) -> (HWND, HWND) {
+        win::init();
+        extern "system" fn host_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            win::def(h, msg, w, l)
+        }
+        let class = win::register("PhaiChartTestHost", Some(host_proc), None);
+        let host = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 700, 400, None, None, Some(win::instance()), None).unwrap_or_default() };
+        let font = win::font(host, 0, false);
+        let h = chart(host, 7, font);
+        win::move_to(h, 0, 0, 600, 300);
+        let mut t = String::from("Time, Speed, Gust\n");
+        for i in 0..n {
+            t.push_str(&format!("{:02}:{:02}, {}, {}\n", i / 60, i % 60, i % 17, i % 23));
+        }
+        set_type(h, "line");
+        set_data_text(h, &t);
+        // drawn once: where things are is known
+        let _ = pixels(h, 600, 300);
+        (host, h)
+    }
+
+
+    /// The mouse on the window: a drag zooms in, the wheel out goes back to all of it, a
+    /// double-click shows all, Escape too; a click on a legend's name hides its series.
+    #[test]
+    fn the_mouse_zooms_moves_and_shows_all_again() {
+        let (host, h) = a_chart(100);
+        // the middle of the chart is on its drawing
+        let y = 150;
+        assert!(state(h).unwrap().chart.hit(300.0, y as f32).is_some());
+        send(h, wm::WM_LBUTTONDOWN, 1, lp(150, y));
+        send(h, wm::WM_MOUSEMOVE, 1, lp(300, y));
+        send(h, wm::WM_LBUTTONUP, 0, lp(300, y));
+        assert!(zoomed(h), "a drag across a quarter zooms in");
+        let (a, b) = state(h).unwrap().chart.view.unwrap();
+        assert!(b - a < 50.0, "{a} {b}");
+        send(h, wm::WM_LBUTTONDBLCLK, 1, lp(300, y));
+        assert!(!zoomed(h), "a double-click shows all");
+        // the wheel: in, about the mouse; the place comes in screen pixels
+        let _ = pixels(h, 600, 300);
+        let mut pt = windows::Win32::Foundation::POINT { x: 300, y };
+        unsafe {
+            let _ = Gdi::ClientToScreen(h, &mut pt);
+        }
+        send(h, wm::WM_MOUSEWHEEL, (120usize) << 16, lp(pt.x, pt.y));
+        assert!(zoomed(h), "the wheel zooms in");
+        send(h, wm::WM_KEYDOWN, km::VK_ESCAPE.0 as usize, LPARAM(0));
+        assert!(!zoomed(h), "Escape shows all");
+        // code does the same
+        zoom_to(h, 10.0, 20.0);
+        assert!(zoomed(h));
+        reset_zoom(h);
+        assert!(!zoomed(h));
+        // off: nothing zooms
+        assert!(set(h, "zoom", "none"));
+        send(h, wm::WM_LBUTTONDOWN, 1, lp(150, y));
+        send(h, wm::WM_LBUTTONUP, 0, lp(300, y));
+        assert!(!zoomed(h));
+        assert!(!set(h, "nonsense", "1"));
+        // a series hidden and shown again by code
+        show_series(h, 1, false);
+        assert!(!series_shown(h, 1) && series_shown(h, 0));
+        show_series(h, 1, true);
+        assert!(series_shown(h, 1));
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// The picture as PNG and SVG and the table as CSV, written where asked.
+    #[test]
+    fn a_chart_is_saved_as_png_svg_and_csv() {
+        let (host, h) = a_chart(30);
+        set_title(h, "Wind <&> ลม");
+        let dir = std::env::temp_dir().join(format!("phai-chart-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let png = dir.join("wind.png");
+        export_png(h, &png).unwrap();
+        let bytes = std::fs::read(&png).unwrap();
+        assert_eq!(&bytes[1..4], b"PNG");
+        assert!(bytes.len() > 2000, "{}", bytes.len());
+        let svg_path = dir.join("wind.svg");
+        export_svg(h, &svg_path).unwrap();
+        let svg = std::fs::read_to_string(&svg_path).unwrap();
+        assert!(svg.starts_with("<svg") && svg.contains("Wind &lt;&amp;&gt; ลม") && svg.contains("<polyline"), "{}", &svg[..svg.len().min(400)]);
+        let csv_path = dir.join("wind.csv");
+        export_csv(h, &csv_path).unwrap();
+        let csv = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(csv.starts_with("\u{feff}Time,Speed,Gust\n00:00,0,0\n"), "{csv}");
+        // a picture in memory, as large as asked
+        let px = pixels(h, 320, 200);
+        assert_eq!(px.len(), 320 * 200 * 4);
+        let _ = std::fs::remove_dir_all(&dir);
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
     }
 }

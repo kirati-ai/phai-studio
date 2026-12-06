@@ -228,7 +228,8 @@ pub fn invalidate(h: HWND) {
     }
 }
 
-fn paint_now(h: HWND) {
+/// Control `h` drawn now, not at the next frame (a picture of it taken at once).
+pub(crate) fn paint_now(h: HWND) {
     let Some(e) = el(h) else { return };
     let Some(painter) = PAINTERS.with(|p| p.borrow().get(&h.0).cloned()) else { return };
     let Ok(Some(c)) = e.query_selector(":scope > canvas.phai-paint") else { return };

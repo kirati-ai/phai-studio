@@ -2,17 +2,24 @@
 //! candlesticks, laid out and drawn by phai-chart - the same drawing as phai-ui's - on a
 //! `<canvas>` filling the control. Its colours are the theme's: the control's own background
 //! and words, and the page's `--muted`, `--border` and `--accent`. The mouse (or a finger) over
-//! it shows the values there.
+//! it shows the values there. As on Windows: a drag zooms in (the wheel too), the middle button
+//! or Ctrl with a drag moves along, a double-click shows all, a click on a name in the legend
+//! hides or shows its series, a right-click (a long press) opens its menu - copy, save as PNG,
+//! SVG or CSV (downloaded), print, show all - and every setting is [`set`] by its `.phf` name.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use phai_chart::{Across, Down, Rect, Rgba, Surface};
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 use web_sys::CanvasRenderingContext2d;
 
 pub use phai_chart::{nice_step, show_number, Data, Type};
+/// The settings a series has of its own ([`set_series`]), each with what it takes.
+pub use phai_chart::style::STYLE_NAMES as SERIES_NAMES;
+/// The chart's settings [`set`] knows, and each axis' after its letter (`x_`, `y_`, `y2_`).
+pub use phai_chart::{AXIS_NAMES, NAMES};
 
 use crate::paint::{self, PaintEventArgs};
 use crate::win::{self, el, HWND};
@@ -30,42 +37,187 @@ fn change(h: HWND, f: impl FnOnce(&mut phai_chart::Chart)) {
     paint::invalidate(h);
 }
 
+/// `f` on the chart; drawn again when it says so.
+fn with(h: HWND, f: impl FnOnce(&mut phai_chart::Chart) -> bool) -> bool {
+    let again = CHARTS.with(|c| c.borrow_mut().get_mut(&h.0).map(f)).unwrap_or(false);
+    if again {
+        paint::invalidate(h);
+    }
+    again
+}
+
+fn read<R>(h: HWND, f: impl FnOnce(&phai_chart::Chart) -> R) -> Option<R> {
+    CHARTS.with(|c| c.borrow().get(&h.0).map(f))
+}
+
+/// Where a mouse event is on control `h`, in its own pixels.
+fn at(h: HWND, m: &web_sys::MouseEvent) -> (f32, f32) {
+    match el(h) {
+        Some(e) => {
+            let r = e.get_bounding_client_rect();
+            ((m.client_x() as f64 - r.left()) as f32, (m.client_y() as f64 - r.top()) as f32)
+        }
+        None => (m.offset_x() as f32, m.offset_y() as f32),
+    }
+}
+
+fn listen<E: wasm_bindgen::convert::FromWasmAbi + 'static>(target: &web_sys::EventTarget, name: &str, f: impl FnMut(E) + 'static) {
+    let c = Closure::<dyn FnMut(E)>::new(f);
+    let _ = target.add_event_listener_with_callback(name, c.as_ref().unchecked_ref());
+    c.forget();
+}
+
 /// Control `h` (made by `form::control(.., "chart", ..)`) made a chart: empty until
 /// [`set_data`] or [`set_data_text`] gives it a table.
 pub fn chart(h: HWND) {
     CHARTS.with(|c| c.borrow_mut().insert(h.0, phai_chart::Chart::new()));
     paint::on_paint(h, move |e| draw(h, e));
     let Some(e) = el(h) else { return };
-    // The mouse over it: the category there, its values in a box.
-    let moved = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |m: web_sys::MouseEvent| {
-        let (x, y) = (m.offset_x() as f32, m.offset_y() as f32);
-        let k = CHARTS.with(|c| c.borrow().get(&h.0).and_then(|c| c.hit(x, y)));
-        if CHARTS.with(|c| c.borrow().get(&h.0).map(|c| c.hot)) != Some(k) {
-            change(h, |c| c.hot = k);
+    let target: &web_sys::EventTarget = e.as_ref();
+    // The mouse over it: the category there, its values in a box; a drag going on.
+    listen(target, "mousemove", move |m: web_sys::MouseEvent| {
+        if read(h, |c| c.drag.is_none()).unwrap_or(true) {
+            let (x, y) = at(h, &m);
+            with(h, |c| c.hover(x, y));
         }
     });
-    let _ = e.add_event_listener_with_callback("mousemove", moved.as_ref().unchecked_ref());
-    moved.forget();
-    let left = Closure::<dyn FnMut()>::new(move || {
-        if CHARTS.with(|c| c.borrow().get(&h.0).is_some_and(|c| c.hot.is_some())) {
-            change(h, |c| c.hot = None);
+    listen(target, "mouseleave", move |_: web_sys::MouseEvent| {
+        with(h, |c| c.leave());
+    });
+    listen(target, "mousedown", move |m: web_sys::MouseEvent| {
+        if m.button() > 1 {
+            return;
+        }
+        let (x, y) = at(h, &m);
+        let pan = m.button() == 1 || m.ctrl_key();
+        with(h, |c| c.press(x, y, pan));
+        if read(h, |c| c.drag.is_some()).unwrap_or(false) {
+            // no text chosen, no page scrolled while dragging
+            m.prevent_default();
         }
     });
-    let _ = e.add_event_listener_with_callback("mouseleave", left.as_ref().unchecked_ref());
-    left.forget();
+    // A drag goes on outside it until the button is let go: the page hears where the mouse is.
+    let page: web_sys::EventTarget = win::window().into();
+    listen(&page, "mousemove", move |m: web_sys::MouseEvent| {
+        if read(h, |c| c.drag.is_some()).unwrap_or(false) {
+            let (x, y) = at(h, &m);
+            with(h, |c| c.hover(x, y));
+        }
+    });
+    listen(&page, "mouseup", move |m: web_sys::MouseEvent| {
+        if read(h, |c| c.drag.is_some()).unwrap_or(false) {
+            let (x, y) = at(h, &m);
+            with(h, |c| c.release(x, y));
+        }
+    });
+    listen(target, "dblclick", move |_: web_sys::MouseEvent| {
+        with(h, |c| {
+            let was = c.zoomed();
+            c.reset_zoom();
+            was
+        });
+    });
+    listen(target, "wheel", move |w: web_sys::WheelEvent| {
+        let (x, y) = at(h, &w);
+        // a notch is about 100 pixels in a browser; a touchpad's turns are finer
+        let px = match w.delta_mode() {
+            1 => w.delta_y() * 33.0,
+            2 => w.delta_y() * 400.0,
+            _ => w.delta_y(),
+        };
+        let turn = (-px / 100.0).clamp(-3.0, 3.0) as f32;
+        if with(h, |c| c.wheel(x, y, turn)) {
+            // the chart zoomed: the page does not scroll as well
+            w.prevent_default();
+        }
+    });
+    listen(target, "keydown", move |k: web_sys::KeyboardEvent| {
+        if k.key() == "Escape" {
+            with(h, |c| {
+                let was = c.zoomed() || c.drag.is_some();
+                c.reset_zoom();
+                was
+            });
+        }
+    });
+    let items = vec![
+        item(ID_COPY, "Copy picture"),
+        item(ID_COPY_DATA, "Copy data"),
+        crate::menu::Item { separator: true, ..Default::default() },
+        item(ID_PNG, "Save as PNG..."),
+        item(ID_SVG, "Save as SVG..."),
+        item(ID_CSV, "Save data as CSV..."),
+        crate::menu::Item { separator: true, ..Default::default() },
+        item(ID_PRINT, "Print..."),
+        crate::menu::Item { separator: true, ..Default::default() },
+        item(ID_ALL, "Show all"),
+    ];
+    crate::menu::context_menu(
+        h,
+        h,
+        items,
+        move || {
+            // nothing of it when the form turned the menu off; Show all only when zoomed in
+            let (on, zoomed) = read(h, |c| (c.menu, c.zoomed())).unwrap_or((false, false));
+            for id in [ID_COPY, ID_COPY_DATA, ID_PNG, ID_SVG, ID_CSV, ID_PRINT] {
+                crate::popup::set_visible(h, id, on);
+            }
+            crate::popup::set_visible(h, ID_ALL, on && zoomed);
+            with(h, |c| c.leave());
+        },
+        move |id: &String| command(h, id),
+    );
+}
+
+const ID_COPY: &str = "chart_copy";
+const ID_COPY_DATA: &str = "chart_copy_data";
+const ID_PNG: &str = "chart_png";
+const ID_SVG: &str = "chart_svg";
+const ID_CSV: &str = "chart_csv";
+const ID_PRINT: &str = "chart_print";
+const ID_ALL: &str = "chart_all";
+
+fn item(id: &'static str, label: &'static str) -> crate::menu::Item {
+    crate::menu::Item { id, label: crate::text::t(label), ..Default::default() }
+}
+
+fn command(h: HWND, id: &str) {
+    match id {
+        ID_COPY => copy(h),
+        ID_COPY_DATA => copy_data(h),
+        ID_PNG => export_png(h, ""),
+        ID_SVG => export_svg(h, ""),
+        ID_CSV => export_csv(h, ""),
+        ID_PRINT => print(h),
+        ID_ALL => reset_zoom(h),
+        _ => {}
+    }
+}
+
+/// One setting by its `.phf` name and its value as words (`y_min`, `"0"`; `palette`, `"pastel"`;
+/// `zoom`, `"xy"`...): the same names as on Windows. False for a name it does not know.
+pub fn set(h: HWND, name: &str, value: &str) -> bool {
+    let mut known = false;
+    change(h, |c| known = c.set(name, value));
+    known
+}
+
+/// Series `k`'s own setting (`color`, `width`, `dash`, `marker`, `axis`...). False for a name it
+/// does not know.
+pub fn set_series(h: HWND, k: usize, name: &str, value: &str) -> bool {
+    let mut known = false;
+    change(h, |c| known = c.set_series(k, name, value));
+    known
 }
 
 /// What it draws - see [`Type::from_name`] for the names.
 pub fn set_type(h: HWND, kind: &str) {
-    change(h, |c| {
-        c.kind = Type::from_name(kind);
-        c.hot = None;
-    });
+    set(h, "chart_type", kind);
 }
 
 /// The words over it; empty for none.
 pub fn set_title(h: HWND, title: &str) {
-    change(h, |c| c.title = title.to_string());
+    set(h, "text", title);
 }
 
 /// Whether each series' colour and name shows over it (the slices' beside a pie).
@@ -84,6 +236,7 @@ pub fn set_data_text(h: HWND, text: &str) {
     change(h, |c| {
         c.data = Data::parse(text);
         c.hot = None;
+        c.reset_zoom();
     });
 }
 
@@ -96,49 +249,49 @@ pub fn set_data_heads(h: HWND, heads: &[&str], text: &str) {
 /// A compass's shaded bearings, as words: `120-200` (more after commas; a range may cross north,
 /// `350-10`); empty for none.
 pub fn set_sectors(h: HWND, bearings: &str) {
-    change(h, |c| c.sectors = phai_chart::parse_sectors(bearings));
+    set(h, "sectors", bearings);
 }
 
 /// A wind rose's speed bands' upper edges, as words: `5, 10, 20` (the last band above 20); empty:
 /// those.
 pub fn set_bins(h: HWND, edges: &str) {
-    change(h, |c| c.bins = phai_chart::parse_bins(edges));
+    set(h, "speed_bins", edges);
 }
 
 /// A wind rose's calm speed (below it, calm): `1`; empty: 1, `0`: never calm.
 pub fn set_calm(h: HWND, speed: &str) {
-    change(h, |c| c.calm = speed.trim().parse::<f64>().ok().filter(|v| v.is_finite()));
+    set(h, "calm", speed);
 }
 
 /// How a helideck's H is turned on a wind sock chart, degrees clockwise.
 pub fn set_heading(h: HWND, degrees: &str) {
-    change(h, |c| c.heading = degrees.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0));
+    set(h, "heading", degrees);
 }
 
 /// A wind rose's sectors: 16 or 36 (4 to 72).
 pub fn set_directions(h: HWND, n: &str) {
-    change(h, |c| c.directions = n.trim().parse::<usize>().unwrap_or(0));
+    set(h, "directions", n);
 }
 
-/// The value axis' lowest (`ValueMin`), as words: `0`; empty: from the values.
+/// The value axis' lowest (`YMin`, once `ValueMin`), as words: `0`; empty: from the values.
 pub fn set_value_min(h: HWND, v: &str) {
-    change(h, |c| c.value_min = phai_chart::number_or_none(v));
+    set(h, "y_min", v);
 }
 
-/// The value axis' highest (`ValueMax`), as words: `360`; empty: from the values.
+/// The value axis' highest (`YMax`), as words: `360`; empty: from the values.
 pub fn set_value_max(h: HWND, v: &str) {
-    change(h, |c| c.value_max = phai_chart::number_or_none(v));
+    set(h, "y_max", v);
 }
 
-/// The value axis' step between its lines (`ValueStep`), as words: `90`; empty: as many as fit.
+/// The value axis' step between its lines (`YStep`), as words: `90`; empty: as many as fit.
 pub fn set_value_step(h: HWND, v: &str) {
-    change(h, |c| c.value_step = phai_chart::number_or_none(v).filter(|s| *s > 0.0));
+    set(h, "y_step", v);
 }
 
 /// Values that go round (`Wrap`), as words: `360` for directions - a line crossing north goes off
 /// one edge and on at the other; empty: none.
 pub fn set_wrap(h: HWND, v: &str) {
-    change(h, |c| c.wrap = phai_chart::number_or_none(v).filter(|w| *w > 0.0));
+    set(h, "wrap", v);
 }
 
 /// Each point of a line marked, each series its own shape (`Markers`).
@@ -148,7 +301,177 @@ pub fn set_markers(h: HWND, on: bool) {
 
 /// Where the legend is (`LegendDocking`): `top`, `right` or `bottom`.
 pub fn set_legend_docking(h: HWND, at: &str) {
-    change(h, |c| c.legend_at = phai_chart::Dock::from_name(at));
+    set(h, "legend_docking", at);
+}
+
+/// Zoomed into categories `from` to `to` (their places from 0; a scatter chart's X values).
+pub fn zoom_to(h: HWND, from: f64, to: f64) {
+    change(h, |c| c.zoom_to(from, to));
+}
+
+/// The whole shown again.
+pub fn reset_zoom(h: HWND) {
+    change(h, |c| c.reset_zoom());
+}
+
+/// Whether a part is zoomed into.
+pub fn zoomed(h: HWND) -> bool {
+    read(h, |c| c.zoomed()).unwrap_or(false)
+}
+
+/// Whether series `k` is shown: a click on its name in the legend hides it.
+pub fn series_shown(h: HWND, k: usize) -> bool {
+    read(h, |c| !c.off.get(k).copied().unwrap_or(false) && !c.styles.get(k).is_some_and(|s| s.hidden)).unwrap_or(false)
+}
+
+/// Series `k` shown or hidden, as a click on its name in the legend does.
+pub fn show_series(h: HWND, k: usize, on: bool) {
+    change(h, |c| {
+        if c.off.len() <= k {
+            c.off.resize(k + 1, false);
+        }
+        c.off[k] = !on;
+    });
+}
+
+/// Its table as CSV text: the headings, then each category and its values.
+pub fn csv(h: HWND) -> String {
+    read(h, |c| c.csv()).unwrap_or_default()
+}
+
+/// The chart's file name: `given` (a path's file name), else its title, else "chart".
+fn file_name(h: HWND, given: &str, ext: &str) -> String {
+    let given = given.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    if !given.is_empty() {
+        return given.to_string();
+    }
+    let name = read(h, |c| c.title.clone()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "chart".into());
+    let name: String = name.chars().map(|ch| if r#"\/:*?"<>|"#.contains(ch) { '_' } else { ch }).collect();
+    format!("{name}.{ext}")
+}
+
+/// A file the browser downloads: `url` (a data: address) saved as `name`.
+fn download(url: &str, name: &str) {
+    let a = win::make("a");
+    let _ = a.set_attribute("href", url);
+    let _ = a.set_attribute("download", name);
+    let _ = a.style().set_property("display", "none");
+    if let Some(body) = win::document().body() {
+        let _ = body.append_child(&a);
+        a.click();
+        let _ = body.remove_child(&a);
+    }
+}
+
+fn data_url(mime: &str, text: &str) -> String {
+    format!("data:{mime};charset=utf-8,{}", String::from(js_sys::encode_uri_component(text)))
+}
+
+/// The chart's canvas as the page shows it, drawn with nothing the mouse is doing.
+fn still_canvas(h: HWND) -> Option<web_sys::HtmlCanvasElement> {
+    let keep = CHARTS.with(|c| c.borrow_mut().get_mut(&h.0).map(|c| (c.hot.take(), c.pointer.take(), c.drag.take())));
+    paint::paint_now(h);
+    if let Some(k) = keep {
+        CHARTS.with(|c| {
+            if let Some(c) = c.borrow_mut().get_mut(&h.0) {
+                (c.hot, c.pointer, c.drag) = k;
+            }
+        });
+    }
+    let e = el(h)?;
+    let c = e.query_selector(":scope > canvas.phai-paint").ok().flatten()?;
+    Some(c.unchecked_into())
+}
+
+/// The chart downloaded as a PNG picture named `name` (empty: its title), as sharp as the screen shows it.
+pub fn export_png(h: HWND, name: &str) {
+    if let Some(url) = still_canvas(h).and_then(|c| c.to_data_url().ok()) {
+        download(&url, &file_name(h, name, "png"));
+    }
+    paint::invalidate(h);
+}
+
+/// The chart as an SVG picture: the same drawing as shapes and words.
+pub fn svg(h: HWND) -> String {
+    let Some(e) = el(h) else { return String::new() };
+    let (w, hh) = (e.client_width().max(1) as f32, e.client_height().max(1) as f32);
+    let lk = look(h);
+    let font = win::window().get_computed_style(&e).ok().flatten().map(|s| {
+        let g = |p: &str| s.get_property_value(p).unwrap_or_default();
+        (format!("{} {} {}", g("font-weight"), g("font-size"), g("font-family")), g("font-family"))
+    });
+    let (font, family) = font.unwrap_or_else(|| ("400 13px sans-serif".into(), "sans-serif".into()));
+    // the words measured on a canvas of their own, with the page's fonts
+    let probe: web_sys::HtmlCanvasElement = win::make("canvas").unchecked_into();
+    let Some(cx) = probe.get_context("2d").ok().flatten().and_then(|c| c.dyn_into::<CanvasRenderingContext2d>().ok()) else { return String::new() };
+    let mut m = Canvas { cx: &cx, font, clipped: false };
+    let line_h = m.text_height();
+    CHARTS.with(|c| {
+        let mut all = c.borrow_mut();
+        let Some(c) = all.get_mut(&h.0) else { return String::new() };
+        c.svg(w, hh, 1.0, &lk, &|w| crate::text::lines(w), line_h, &family, |s, b| m.text_width(s, b))
+    })
+}
+
+/// The chart downloaded as an SVG picture.
+pub fn export_svg(h: HWND, name: &str) {
+    let s = svg(h);
+    if !s.is_empty() {
+        download(&data_url("image/svg+xml", &s), &file_name(h, name, "svg"));
+    }
+}
+
+/// Its table downloaded as a CSV file (marked UTF-8, so Excel reads Thai right).
+pub fn export_csv(h: HWND, name: &str) {
+    download(&data_url("text/csv", &format!("\u{feff}{}", csv(h))), &file_name(h, name, "csv"));
+}
+
+/// The chart's picture on the clipboard (where the browser allows it: a page over https).
+pub fn copy(h: HWND) {
+    let Some(c) = still_canvas(h) else { return };
+    paint::invalidate(h);
+    let done = Closure::once_into_js(move |blob: JsValue| {
+        if blob.is_null() || blob.is_undefined() {
+            return;
+        }
+        let rec = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&rec, &JsValue::from_str("image/png"), &blob);
+        if let Ok(item) = web_sys::ClipboardItem::new_with_record_from_str_to_blob_promise(&rec) {
+            let _ = win::window().navigator().clipboard().write(&js_sys::Array::of1(&item));
+        }
+    });
+    let _ = c.to_blob(done.unchecked_ref());
+}
+
+/// Its table on the clipboard as text, tabs between the cells (to paste into a spreadsheet).
+pub fn copy_data(h: HWND) {
+    let d = Data::parse(&csv(h));
+    let mut out = d.headers.join("\t");
+    for (i, l) in d.labels.iter().enumerate() {
+        out.push('\n');
+        out.push_str(l);
+        for v in &d.values[i] {
+            out.push('\t');
+            if v.is_finite() {
+                out.push_str(&v.to_string());
+            }
+        }
+    }
+    let _ = win::window().navigator().clipboard().write_text(&out);
+}
+
+/// The chart printed: its picture alone in a window of its own, the browser's print dialog over it.
+pub fn print(h: HWND) {
+    let Some(url) = still_canvas(h).and_then(|c| c.to_data_url().ok()) else { return };
+    paint::invalidate(h);
+    let title = read(h, |c| c.title.clone()).unwrap_or_default();
+    let Ok(Some(w)) = win::window().open_with_url("") else { return };
+    if let Some(doc) = w.document() {
+        doc.set_title(&title);
+        if let Some(body) = doc.body() {
+            body.set_inner_html(&format!("<img src=\"{url}\" style=\"max-width:100%\" onload=\"window.print()\">"));
+        }
+    }
 }
 
 /// The table it shows now.
@@ -210,19 +533,22 @@ fn look(h: HWND) -> phai_chart::Look {
 
 fn draw(h: HWND, e: &PaintEventArgs) {
     let lk = look(h);
-    let mut s = Canvas { cx: e.context(), font: e.font().to_string() };
+    let mut s = Canvas { cx: e.context(), font: e.font().to_string(), clipped: false };
     let all = Rect::new(0.0, 0.0, e.width as f32, e.height as f32);
     CHARTS.with(|c| {
         if let Some(c) = c.borrow_mut().get_mut(&h.0) {
             c.draw(&mut s, all, 1.0, &lk, &|w| crate::text::lines(w));
         }
     });
+    s.clip(None);
 }
 
 /// A chart's surface in the browser: a canvas' 2D context, in the control's own pixels.
 struct Canvas<'a> {
     cx: &'a CanvasRenderingContext2d,
     font: String,
+    /// A clip is on (the context saved before it).
+    clipped: bool,
 }
 
 impl Canvas<'_> {
@@ -404,6 +730,42 @@ impl Surface for Canvas<'_> {
         self.cx.set_text_baseline("middle");
         self.cx.set_fill_style_str(&c.css());
         let _ = self.cx.fill_text(s, ((r.left + r.right) / 2.0) as f64, ((r.top + r.bottom) / 2.0) as f64);
+    }
+
+    fn text_turned(&mut self, s: &str, x: f32, y: f32, degrees: f32, c: Rgba, bold: bool) {
+        if s.is_empty() {
+            return;
+        }
+        self.set_font(bold);
+        let cx = self.cx;
+        cx.save();
+        let _ = cx.translate(x as f64, y as f64);
+        let _ = cx.rotate((degrees as f64).to_radians());
+        // across the axis: centred on the point; along it at a slant: ending there
+        if degrees.abs() > 89.0 {
+            cx.set_text_align("center");
+            cx.set_text_baseline("top");
+        } else {
+            cx.set_text_align("right");
+            cx.set_text_baseline("top");
+        }
+        cx.set_fill_style_str(&c.css());
+        let _ = cx.fill_text(s, 0.0, 0.0);
+        cx.restore();
+    }
+
+    fn clip(&mut self, r: Option<Rect>) {
+        if self.clipped {
+            self.cx.restore();
+            self.clipped = false;
+        }
+        if let Some(r) = r {
+            self.cx.save();
+            self.cx.begin_path();
+            self.cx.rect(r.left as f64, r.top as f64, (r.right - r.left) as f64, (r.bottom - r.top) as f64);
+            self.cx.clip();
+            self.clipped = true;
+        }
     }
 
     fn text_height(&mut self) -> f32 {

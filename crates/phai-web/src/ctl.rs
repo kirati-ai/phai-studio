@@ -872,6 +872,61 @@ impl Chart {
     pub fn clear(self) {
         crate::chart::clear(self.0)
     }
+    /// Any of its settings by its name in the form, its value as words - the same names as in Properties.
+    pub fn set(self, name: &str, value: &str) -> bool {
+        crate::chart::set(self.0, name, value)
+    }
+    /// Series `k`'s own setting (from 0): `color`, `width`, `dash`, `marker`, `axis`...
+    pub fn set_series(self, k: usize, name: &str, value: &str) -> bool {
+        crate::chart::set_series(self.0, k, name, value)
+    }
+    /// Zoomed into categories `from` to `to` (their places from 0; a scatter chart's X values).
+    pub fn zoom_to(self, from: f64, to: f64) {
+        crate::chart::zoom_to(self.0, from, to)
+    }
+    /// The whole shown again, as a double-click does.
+    pub fn reset_zoom(self) {
+        crate::chart::reset_zoom(self.0)
+    }
+    /// Whether a part is zoomed into.
+    pub fn zoomed(self) -> bool {
+        crate::chart::zoomed(self.0)
+    }
+    /// Series `k` shown or hidden, as a click on its name in the legend does.
+    pub fn show_series(self, k: usize, on: bool) {
+        crate::chart::show_series(self.0, k, on)
+    }
+    /// Whether series `k` is shown.
+    pub fn series_shown(self, k: usize) -> bool {
+        crate::chart::series_shown(self.0, k)
+    }
+    /// The chart as a PNG picture: in a browser, downloaded (named as `path`'s file is).
+    pub fn export_png(self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::chart::export_png(self.0, &path.to_string_lossy());
+        Ok(())
+    }
+    /// The chart as an SVG picture: in a browser, downloaded.
+    pub fn export_svg(self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::chart::export_svg(self.0, &path.to_string_lossy());
+        Ok(())
+    }
+    /// Its table as a CSV file: in a browser, downloaded.
+    pub fn export_csv(self, path: &std::path::Path) -> std::io::Result<()> {
+        crate::chart::export_csv(self.0, &path.to_string_lossy());
+        Ok(())
+    }
+    /// Its table as CSV text.
+    pub fn csv(self) -> String {
+        crate::chart::csv(self.0)
+    }
+    /// The chart's picture on the clipboard.
+    pub fn copy(self) {
+        crate::chart::copy(self.0)
+    }
+    /// The chart printed: the browser's print dialog over its picture.
+    pub fn print(self) {
+        crate::chart::print(self.0)
+    }
 }
 
 impl WebBrowser {

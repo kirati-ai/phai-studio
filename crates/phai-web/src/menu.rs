@@ -409,7 +409,10 @@ pub fn context_menu(window: HWND, target: HWND, items: Vec<Item>, mut opening: i
     let open: Rc<RefCell<dyn FnMut(f64, f64)>> = Rc::new(RefCell::new(move |x: f64, y: f64| {
         close_all();
         opening();
-        open_menu(window, &items, x, y, 0, &chosen);
+        // everything hidden by the program just now: no menu, not an empty box
+        if !to_show(window, &items).is_empty() {
+            open_menu(window, &items, x, y, 0, &chosen);
+        }
     }));
     let o = open.clone();
     let c = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |ev: web_sys::MouseEvent| {

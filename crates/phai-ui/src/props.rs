@@ -701,7 +701,7 @@ pub const NAMES: &[(&str, char)] = &[
     ("size_mode", 't'), ("auto_size", 'b'), ("three_state", 'b'), ("indeterminate", 'b'), ("appearance", 't'),
     ("orientation", 't'), ("label_edit", 'b'), ("allow_drop", 'b'), ("chart_type", 't'), ("legend", 'b'), ("max_points", 'n'),
     ("sectors", 't'), ("speed_bins", 't'), ("calm", 't'), ("directions", 't'), ("heading", 't'),
-    ("value_min", 't'), ("value_max", 't'), ("value_step", 't'), ("wrap", 't'), ("markers", 'b'), ("legend_docking", 't'),
+    ("wrap", 't'), ("markers", 'b'), ("legend_docking", 't'),
 ];
 
 /// One property by its `.phf` name and its value as words - `true`, `40`, `left` - as the
@@ -789,6 +789,10 @@ pub fn apply(h: HWND, name: &str, value: &str) {
         "orientation" => orientation(h, value),
         "label_edit" => label_edit(h, yes),
         "allow_drop" => allow_drop(h, yes),
+        // a chart takes every one of its settings by name (y_min, palette, zoom...)
+        _ if win::kind_of(h) == Some(win::Kind::Chart) => {
+            crate::chart::set(h, name, value);
+        }
         _ => {}
     }
 }
