@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.23</b> (5 ธ.ค. 2569 · 2026-12-05)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.24</b> (6 ธ.ค. 2569 · 2026-12-06)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -47,7 +47,7 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 ### เริ่มใช้
 
 1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
-2. ดาวน์โหลด `PhaiStudio-0.2.23-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. ดาวน์โหลด `PhaiStudio-0.2.24-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
 3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
 
@@ -91,7 +91,7 @@ your own machine, running on old hardware, depending on no one's service that co
 ### Getting started
 
 1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
-2. Download `PhaiStudio-0.2.23-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. Download `PhaiStudio-0.2.24-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    and run it. It installs for you alone and needs no administrator.
 3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
 
@@ -121,6 +121,13 @@ button { border-radius: 10px; }
 <a id="whats-new"></a>
 
 ## มีอะไรใหม่ / What's new
+
+**v0.2.24** (2026-12-06)
+- หน้าเว็บในโปรแกรมวาดด้วยเครื่องยนต์เว็บของไผ่เอง (Phai Web Runtime) ติดตั้งครั้งเดียวใช้ทุกโปรแกรม control browser เดิมไม่ต้องแก้ Publish พกตัวติดตั้งไปให้ (ทดสอบบน Windows แล้ว ตัวติดตั้งของ runtime จะแจกตามมา) / web pages in a program drawn by Phai's own web engine (Phai Web Runtime), installed once for every program; the browser control works unchanged and Publish carries its setup (tried on Windows; the runtime's setup will be offered later)
+- Build > รันเป็นแอป: โปรแกรมแบบเว็บเปิดในหน้าต่างของตัวเอง / Build > Run as App: a web program in a window of its own
+- เลขแบบไทย ๑ ๒ ๓, ก ข ค, โรมัน ฯลฯ ตาม CSS Counter Styles ในรายงาน `{page:thai}` (crate phai-counter) / Thai numbers ๑ ๒ ๓, ก ข ค, roman and more, as CSS Counter Styles defines them, in reports `{page:thai}` (crate phai-counter)
+- ฟอร์มของ Phai OS: dock พองเมื่อชี้ หน้าต่างไหลเข้าไอคอน combo รายการแถวบางมีคอลัมน์และเมนู "…" ปุ่มตัวเลือก ลูกตาในช่องรหัสผ่าน ชุด cursor ของโปรเจกต์ ไม่มีตัวหนา / Phai OS forms: a dock that swells under the pointer, windows pouring into their icon, combos, thin rows with columns and a "…" menu, choice buttons, an eye in password boxes, a project's cursors, no bold
+- แก้ตัวติดตั้ง: โปรเจกต์ที่มีกราฟ build ไม่ผ่าน / installer fixed: a project with a chart did not build
 
 **v0.2.23** (2026-12-05)
 - Phai Studio เป็นสีน้ำเงิน (หน้าต่าง โลโก้ ไอคอน) ต่างจากโปรแกรมที่สร้างซึ่งยังเป็นสีเขียว ฟอร์มที่ออกแบบแสดงตามธีมของโปรเจกต์ / Phai Studio in blue (windows, logo, icons), apart from the green programs it makes; the form being designed shows its project's theme

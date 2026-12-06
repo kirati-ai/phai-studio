@@ -44,7 +44,7 @@ jobs:
           rustup default stable
 
       - name: Build Phai Studio and its setup program
-        run: cargo build --release --locked -p phai-studio -p phai-setup
+        run: cargo build --release --locked -p phai-studio -p phai-setup -p phai-webapp
 
       - name: Upload the programs to sign
         if: env.SIGNING == 'true'

@@ -246,6 +246,13 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.24', '6 ธ.ค. 2569', [
+            'หน้าเว็บในโปรแกรมวาดด้วยเครื่องยนต์เว็บของไผ่เอง (Phai Web Runtime) ติดตั้งครั้งเดียวใช้ได้ทุกโปรแกรม ไม่ต้องพึ่งเบราว์เซอร์ที่เครื่องมี control browser เดิมใช้ได้เลยไม่ต้องแก้โค้ด และ Publish ใส่ตัวติดตั้งของมันไปให้เองเมื่อโปรแกรมมีหน้าเว็บ (ทดสอบบน Windows แล้ว ตัวติดตั้งของ Phai Web Runtime จะแจกตามมา)',
+            'Build > รันเป็นแอป: โปรแกรมแบบเว็บเปิดในหน้าต่างของตัวเอง มีชื่อและไอคอนของโปรแกรม',
+            'เลขแบบไทยในรายการและรายงาน: ๑ ๒ ๓, ก ข ค, เลขโรมัน และอื่น ๆ ตามมาตรฐาน CSS Counter Styles เช่นท้ายรายงาน "หน้า {page:thai} จาก {pages:thai}"',
+            'ฟอร์มของ Phai OS ทำได้มากขึ้น: dock ที่ไอคอนพองเมื่อชี้และหน้าต่างไหลเข้าไอคอน, combo, รายการแบบแถวบางมีคอลัมน์และเมนู "…" ของแต่ละแถว, ปุ่มตัวเลือกที่สว่างเมื่อเลือก, ช่องรหัสผ่านมีลูกตาเปิดดู, ชุด cursor ของโปรเจกต์ และเลิกใช้ตัวหนา',
+            'แก้ตัวติดตั้ง: โปรเจกต์ที่มีกราฟ build ไม่ผ่านเพราะตัวติดตั้งขาดไลบรารีของกราฟ',
+        ]],
         ['0.2.23', '5 ธ.ค. 2569', [
             'Phai Studio เป็นสีน้ำเงิน ทั้งหน้าต่าง โลโก้ ไอคอนโปรแกรมและไอคอนไฟล์ จะได้ต่างจากโปรแกรมที่สร้าง ซึ่งยังเป็นสีเขียวของไผ่ ฟอร์มที่ออกแบบ หน้าดูตัวอย่าง และตัวแก้ธีม แสดงตามธีมของโปรเจกต์เหมือนตอนโปรแกรมรันจริง',
             'phai-ui: หน้าต่างแต่ละบานมีธีมของตัวเองได้ (theme::set_for_window) เช่น ช่องดูตัวอย่างในโปรแกรมที่ใช้ธีมต่างจากตัวโปรแกรม',
@@ -535,6 +542,13 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.24', '6 Dec 2026', [
+            'Web pages in a program are drawn by Phai\'s own web engine (Phai Web Runtime), installed once for every program, with no need for a browser on the computer; the browser control works as before without a change in code, and Publish carries its setup when a program shows web pages (tried on Windows; Phai Web Runtime\'s setup will be offered later)',
+            'Build > Run as App: a web program opens in a window of its own, with its name and icon',
+            'Thai numbers in lists and reports: ๑ ๒ ๓, ก ข ค, roman numerals and more, as CSS Counter Styles defines them - a report\'s footer can say "หน้า {page:thai} จาก {pages:thai}"',
+            'More in Phai OS forms: a dock whose icons swell under the pointer and windows that pour into their icon, combos, lists of thin rows with columns and a "…" menu for each row, choice buttons lit when chosen, an eye to show a password, a project\'s own set of cursors, and no bold',
+            'Installer fixed: a project with a chart did not build because the chart\'s library was missing',
+        ]],
         ['0.2.23', '5 Dec 2026', [
             'Phai Studio in blue - its windows, logo, program icon and file icons - apart from the programs it makes, which stay Phai green; the form being designed, the Preview and the Theme Editor show the project\'s theme, as the program will run',
             'phai-ui: a window can have a theme of its own (theme::set_for_window), such as a preview inside a program of another look',
