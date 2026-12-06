@@ -7,6 +7,22 @@
 เหตุผล: ก. ทำให้ทุกโปรแกรมของ Studio เลิกพึ่ง Edge ได้ทั้งบน Windows และ Phai Desktop และเครื่องยนต์ทำงานได้แล้วใน phai-browser
 ส่วน ข. ข้อ 5 รอชั้นล่างของ phai-os และข้อ 1-3 ทำไปได้มากแล้ว ทำแทรกได้ทีละชิ้น
 
+## สถานะ ก. (2026-12-06 เย็น, เจ้านาย: "ทำหมดทุก ว เลยจัดมาา")
+
+เจ้านายเลือกตามข้อเสนอทุกข้อ (แยกโปรเซส, ชื่อ, ใช้ WebView2 เมื่อไม่มี runtime, ผมทำ ว3 ใน phai-browser เอง)
+
+| ขั้น | สถานะ | commit |
+|---|---|---|
+| ว1 phai-counter | เสร็จ (9 เทสต์ + เลขหน้ารายงาน `{page:thai}`) | 8e04c3c |
+| ว2 phai-webview | เสร็จ (ภาพผ่าน pipe 253 ภาพ/วินาที จึงไม่ใช้หน่วยความจำร่วม) | c52cba0 |
+| ว3 phai-web-runtime | เสร็จ ใน phai-browser (เลขไทย @counter-style postMessage ผ่าน) | phai-browser e6f553d, 2643ce8 |
+| ว4 control browser | เสร็จ (โปรแกรมไม่มี feature WebView2 ก็แสดงหน้าได้) | d1500c5 |
+| ว5 ติดตั้งครั้งเดียว | เสร็จ (ลองสองโปรแกรม ถอนหนึ่ง อีกตัวใช้ได้) | 021c0d7, phai-browser 735d32a |
+| ว6 Run as App | เสร็จ (webtest เปิดในหน้าต่างของตัวเอง) | 040cd86 |
+| ว7 Phai Desktop | ฝั่ง Studio เสร็จ: phai-webview phai-surface phai-counter build สำหรับ musl ได้, `phai_webview::rgba` ให้ panel ของฟอร์ม Phai; **ที่ยังติด**: build Servo (runtime) บน Alpine musl ต้องใช้ VM แรม 8 GB ขึ้นไปและดาวน์โหลดแพ็กเกจ (รอเจ้านายอนุญาต) และ phai-app ฝั่ง phai-os ต่อ runtime เข้ากับ panel | - |
+
+รายละเอียดและตัวเลขทั้งหมด: docs/webview.md
+
 ---
 
 ## ก. เครื่องยนต์เว็บของไผ่ตอนรัน (phai-browser, 2026-12-06)
