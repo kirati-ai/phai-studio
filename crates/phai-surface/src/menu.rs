@@ -92,50 +92,138 @@ fn caps_w(keys: &str) -> i32 {
     keys.split('+').map(|k| letters(k) * 6 + 10).sum::<i32>() + 4 * (keys.split('+').count() as i32 - 1)
 }
 
-/// A menu bar's titles from its panel's words, one a line: `file | ไฟล์` (the menu's name in the
-/// form, `[[menu]] label = "file"`, then the words shown); a line of words alone is both.
-pub fn bar_titles(text: &str) -> Vec<(String, String)> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(|l| match l.split_once('|') {
-            Some((name, words)) => (name.trim().to_string(), words.trim().to_string()),
-            None => (l.to_string(), l.to_string()),
-        })
-        .collect()
+/// A title of a menu bar: the name of its menu in the form (`[[menu]] label = "file"`), or what a
+/// click on it means to the program (`start`, `clock`); its words; Phai's icon before them; and
+/// whether it sits at the bar's right end (the language, the sound, the clock: a top bar's status).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BarTitle {
+    pub name: String,
+    pub words: String,
+    pub icon: String,
+    pub right: bool,
 }
 
-/// Each title's place in a menu bar `r`, side by side from its left, as wide as its words.
-pub fn bar_places(r: Rect, titles: &[(String, String)]) -> Vec<Rect> {
+/// A menu bar's titles from its panel's words, one a line: `file | ไฟล์` (the menu's name, then
+/// the words shown); a line of words alone is both. Words starting with `@` begin with Phai's
+/// icon of that name (`start | @mark ไผ่`, `sound | @sound-16 40%`, `lang | @lang-th`). A line `>`
+/// sends the titles after it to the bar's right end, in their order (a desktop's top bar: the
+/// language, the sound, the clock).
+pub fn bar_titles(text: &str) -> Vec<BarTitle> {
+    let mut right = false;
+    let mut v = Vec::new();
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if l == ">" {
+            right = true;
+            continue;
+        }
+        let (name, words) = match l.split_once('|') {
+            Some((name, words)) => (name.trim(), words.trim()),
+            None => (l, l),
+        };
+        let (icon, words) = match words.strip_prefix('@') {
+            Some(rest) => match rest.split_once(char::is_whitespace) {
+                Some((icon, w)) => (icon, w.trim()),
+                None => (rest, ""),
+            },
+            None => ("", words),
+        };
+        // a line without `|` is named by its words, or by its icon when it has no words
+        let name = if l.contains('|') { name } else if words.is_empty() { icon } else { words };
+        v.push(BarTitle { name: name.to_string(), words: words.to_string(), icon: icon.to_string(), right });
+    }
+    v
+}
+
+/// A title's width: 8 px a letter, room round them, 20 more for an icon (an icon alone: 32).
+fn title_w(t: &BarTitle) -> i32 {
+    match (t.icon.is_empty(), t.words.is_empty()) {
+        (false, true) => 32,
+        (false, false) => letters(&t.words) * 8 + 22 + 20,
+        _ => letters(&t.words) * 8 + 22,
+    }
+}
+
+/// Each title's place in a menu bar `r`: the left ones side by side from its left, the right ones
+/// from its right end; a left title that would run into the right ones is not shown (None), nor
+/// a right one past the bar's left edge, so a narrow window keeps its status and loses menus last
+/// to first.
+pub fn bar_places(r: Rect, titles: &[BarTitle]) -> Vec<Option<Rect>> {
     let h = (r.h - 6).clamp(1, 26);
+    let y = r.y + (r.h - h) / 2;
+    let mut places = vec![None; titles.len()];
+    let mut x = r.right() - 6;
+    for (i, t) in titles.iter().enumerate().rev().filter(|(_, t)| t.right) {
+        let w = title_w(t);
+        if x - w < r.x + 6 {
+            break;
+        }
+        x -= w;
+        places[i] = Some(Rect::new(x, y, w, h));
+        x -= 2;
+    }
+    let end = x - 6;
     let mut x = r.x + 6;
-    titles
-        .iter()
-        .map(|(_, words)| {
-            let w = letters(words) * 8 + 22;
-            let t = Rect::new(x, r.y + (r.h - h) / 2, w, h);
-            x += w + 2;
-            t
-        })
-        .collect()
+    for (i, t) in titles.iter().enumerate().filter(|(_, t)| !t.right) {
+        let w = title_w(t);
+        if x + w > end {
+            break;
+        }
+        places[i] = Some(Rect::new(x, y, w, h));
+        x += w + 2;
+    }
+    places
 }
 
 /// Draws a menu bar: its titles, the one whose menu is open (`open`) on a light pill, the one
 /// under the pointer (`lit`, 0 to 1) a fainter one; a thin line under the bar.
-pub fn draw_bar(p: &mut dyn Painter, r: Rect, titles: &[(String, String)], open: &str, t: &Theme, lit: &dyn Fn(usize) -> f32) {
+pub fn draw_bar(p: &mut dyn Painter, r: Rect, titles: &[BarTitle], open: &str, t: &Theme, lit: &dyn Fn(usize) -> f32) {
     p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { rgba(150, 255, 200, 34) } else { t.lit(60) });
-    for (i, ((name, words), place)) in titles.iter().zip(bar_places(r, titles)).enumerate() {
-        let on = !open.is_empty() && name == open;
+    for (i, (title, place)) in titles.iter().zip(bar_places(r, titles)).enumerate() {
+        let Some(place) = place else { continue };
+        let on = !open.is_empty() && title.name == open;
         let k = if on { 1.0 } else { lit(i) * 0.6 };
         if k > 0.01 {
             let a = (if t.glass { 40.0 } else { 34.0 } * k) as u8;
             p.round(place, 7.0, &mut |_, _, _| t.lit(a));
         }
         let size = 13.0;
-        let w = p.width(words, size, false) as i32;
+        let iy = place.y + (place.h - 16) / 2;
+        if title.words.is_empty() {
+            p.icon(&title.icon, place.x + (place.w - 16) / 2, iy, t.text);
+            continue;
+        }
+        let words = fit(p, &title.words, size, false, (place.w - 12) as f32);
+        let w = p.width(&words, size, false) as i32;
         let base = place.y + (place.h as f32 / 2.0 + size * 0.42).round() as i32;
-        p.text(words, size, place.x + (place.w - w) / 2, base, t.text, false);
+        let x = if title.icon.is_empty() {
+            place.x + (place.w - w) / 2
+        } else {
+            let left = place.x + (place.w - w - 20) / 2;
+            p.icon(&title.icon, left, iy, t.text);
+            left + 20
+        };
+        p.text(&words, size, x, base, t.text, false);
     }
+}
+
+/// The bar's words with title `name`'s words changed to `words` (its icon kept): a clock's minute
+/// turning, the sound's level. The words as they were when no title has that name. A `@` the new
+/// words start with is dropped (it would read as an icon), a line break or `|` is a space.
+pub fn set_bar_words(text: &str, name: &str, words: &str) -> String {
+    let words = words.trim_start_matches('@');
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let l = line.trim();
+        let t = bar_titles(l);
+        match t.first() {
+            Some(t) if l != ">" && t.name == name => {
+                let icon = if t.icon.is_empty() { String::new() } else { format!("@{} ", t.icon) };
+                out.push(format!("{name} | {icon}{}", words.replace(['\n', '\r', '|'], " ")).trim_end().to_string());
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    out.join("\n")
 }
 
 impl Menu {
@@ -290,6 +378,56 @@ mod tests {
             1090,
             85,
         )
+    }
+
+    /// A desktop's top bar (phai-os's request 6, phai-display's `menubar` by hand): the bamboo with
+    /// its words, the menus, and at the right end the language, the sound and the clock; on a
+    /// narrow bar the menus go first, the status stays; the clock's words change alone.
+    #[test]
+    fn a_top_bar_with_icons_and_a_right_end() {
+        let text = "start | @mark ไผ่
+file | ไฟล์
+edit | แก้ไข
+>
+@lang-th
+sound | @sound-16 40%
+clock | อา. 6 ธ.ค.  14:05";
+        let t = bar_titles(text);
+        assert_eq!(t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["start", "file", "edit", "lang-th", "sound", "clock"]);
+        assert_eq!((t[0].icon.as_str(), t[0].words.as_str(), t[0].right), ("mark", "ไผ่", false));
+        assert_eq!((t[3].icon.as_str(), t[3].words.as_str(), t[3].right), ("lang-th", "", true));
+        assert!(t[5].right && t[5].icon.is_empty());
+        let r = Rect::new(0, 0, 1280, 28);
+        let p = bar_places(r, &t);
+        let p: Vec<Rect> = p.into_iter().map(|p| p.expect("all fit on a wide bar")).collect();
+        assert_eq!(p[5].right(), 1280 - 6, "the clock at the right end");
+        assert!(p[3].right() < p[4].x && p[4].right() < p[5].x, "the right end in order");
+        assert!(p[0].x == 6 && p[0].right() < p[1].x, "the bamboo first");
+        assert_eq!(p[3].w, 32, "an icon alone");
+        // narrow: the menus give way from the last, the status stays
+        let p = bar_places(Rect::new(0, 0, 420, 28), &t);
+        assert!(p[3].is_some() && p[4].is_some() && p[5].is_some());
+        assert!(p[2].is_none());
+        let left_end = p.iter().take(3).flatten().map(|r| r.right()).max().unwrap_or(0);
+        assert!(left_end < p[3].unwrap().x, "nothing overlaps");
+        // tiny: nothing runs past the bar
+        for w in [0, 10, 60, 200] {
+            let r = Rect::new(0, 0, w, 28);
+            assert!(bar_places(r, &t).iter().flatten().all(|p| p.x >= 6 && p.right() <= w - 6), "{w}");
+        }
+        // the clock's minute turns, the sound's level changes; nothing else does
+        let t2 = set_bar_words(text, "clock", "อา. 6 ธ.ค.  14:06");
+        let t2 = set_bar_words(&t2, "sound", "@55%
+|x");
+        let b = bar_titles(&t2);
+        assert_eq!(b[5].words, "อา. 6 ธ.ค.  14:06");
+        assert_eq!((b[4].icon.as_str(), b[4].words.as_str()), ("sound-16", "55%  x"));
+        assert_eq!(&b[..4], &t[..4]);
+        assert_eq!(set_bar_words(text, "nothing", "x"), text);
+        // an old bar, one title a line, is as before
+        let old = bar_titles("file | ไฟล์
+แก้ไข");
+        assert_eq!((old[1].name.as_str(), old[1].words.as_str(), old[1].right), ("แก้ไข", "แก้ไข", false));
     }
 
     #[test]

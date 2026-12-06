@@ -21,7 +21,9 @@ pub mod dialog;
 pub mod dock;
 pub mod document;
 pub mod edit;
+pub mod find;
 pub mod genie;
+pub mod launcher;
 pub mod list;
 pub mod menu;
 pub mod modern;
@@ -30,6 +32,7 @@ pub mod scaled;
 pub mod spring;
 pub mod tabs;
 pub mod theme;
+pub mod when;
 pub use chips::Chip;
 pub use cursor::Cursor;
 pub use dialog::Dialog;
@@ -37,6 +40,7 @@ pub use dock::Dock;
 pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
 pub use combo::Combo;
+pub use launcher::Launcher;
 pub use list::{List, ListHit, Row};
 pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
@@ -44,6 +48,7 @@ pub use scaled::Scaled;
 pub use spring::{Spring, Springs};
 pub use tabs::{TabGroup, TabHit, Tabs};
 pub use theme::Theme;
+pub use when::When;
 
 use std::collections::{HashMap, HashSet};
 
@@ -157,6 +162,11 @@ pub trait Painter {
     /// graphics card draws under the form (a browser's page), so what is drawn over it later (a
     /// menu) still shows. A painter that has no see-through leaves `r` as it is.
     fn clear(&mut self, r: Rect) {
+        let _ = r;
+    }
+    /// Draws only inside `r` from now on (None: everywhere again): a body that scrolls (the program
+    /// panel's). A painter that cannot clip draws everything.
+    fn clip(&mut self, r: Option<Rect>) {
         let _ = r;
     }
     /// Byte offsets where a caret may stand in `s` (never between a letter and its marks).
@@ -322,6 +332,8 @@ pub struct Live {
     pub chips: HashMap<String, Vec<Chip>>,
     /// Each panel of class `dock`'s tiles, by id ([`dock`]).
     pub docks: HashMap<String, Dock>,
+    /// Each panel of class `launcher`'s programs and state, by id ([`launcher`]).
+    pub launchers: HashMap<String, Launcher>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
     pub theme: Theme,
     /// Pictures from the program on panels and pictures, by id ([`Live::set_image`]).
@@ -478,12 +490,12 @@ impl<'a> Form<'a> {
         let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("menubar") && !live.hidden.contains(c.id) && r.contains(x, y))?;
         let titles = menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
         let places = menu::bar_places(r, &titles);
-        places.into_iter().zip(titles).enumerate().find(|(_, (pl, _))| pl.contains(x, y)).map(|(i, (pl, (name, _)))| (c, i, name, pl))
+        places.into_iter().zip(titles).enumerate().find_map(|(i, (pl, t))| pl.filter(|pl| pl.contains(x, y)).map(|pl| (c, i, t.name, pl)))
     }
 
     /// Every menu bar's menus' names, in order (for the shortcut keys of their rows).
     pub fn bar_menus(&self, live: &Live) -> Vec<String> {
-        self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("menubar")).flat_map(|c| menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text))).map(|(n, _)| n).collect()
+        self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("menubar")).flat_map(|c| menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text))).map(|t| t.name).collect()
     }
 
     /// The text box at (x, y), if any, and where it is.
@@ -726,6 +738,12 @@ impl<'a> Form<'a> {
             live.docs.entry(c.id.to_string()).or_default().scroll_by(r, lines * 48);
             return true;
         }
+        if let Some((c, r)) = self.launcher_box(area, live, x, y) {
+            if let Some(l) = live.launchers.get_mut(c.id) {
+                launcher::scroll(r, l, lines * 48);
+            }
+            return true;
+        }
         let rects = self.layout(area);
         let Some((c, r)) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y)) else { return false };
         let l = live.lists.entry(c.id.to_string()).or_default();
@@ -760,6 +778,9 @@ impl<'a> Form<'a> {
         if let Some((c, i)) = self.dock_hit(area, live, x, y) {
             return vec![format!("{}#dock{i}", self.key(c))];
         }
+        if let Some((c, it)) = self.launcher_hit(area, live, x, y) {
+            return vec![format!("{}{}", self.key(c), it.key())];
+        }
         match self.tab_hit(area, live, x, y, false) {
             Some((c, part)) => {
                 let k = self.key(c);
@@ -793,6 +814,35 @@ impl<'a> Form<'a> {
         } else {
             Cursor::Default
         }
+    }
+
+    /// The program panel (a panel of class `launcher`) at (x, y), if any, and where it is.
+    pub fn launcher_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Panel && c.is("launcher") && !live.hidden.contains(c.id) && live.launchers.contains_key(c.id) && r.contains(x, y))
+    }
+
+    /// What is at (x, y) in a program panel, if anything.
+    pub fn launcher_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, launcher::Item)> {
+        let (c, r) = self.launcher_box(area, live, x, y)?;
+        launcher::hit(r, live.launchers.get(c.id)?, x, y).map(|it| (c, it))
+    }
+
+    /// A click in a program panel: a group card opens its group, back closes it (the panel does
+    /// these itself); the item, for the program to open a program (`Item::App`: its place in
+    /// [`Launcher::apps`]), lock, log out or turn off.
+    pub fn click_launcher(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<(&'a Control<'a>, launcher::Item)> {
+        let (c, r) = self.launcher_box(area, live, x, y)?;
+        launcher::click(r, live.launchers.get_mut(c.id)?, x, y).map(|it| (c, it))
+    }
+
+    /// A key for the shown program panel (the first one not hidden): typing searches, the arrows
+    /// choose, Enter opens ([`launcher::key`]); its painter says where a letter's marks end.
+    pub fn launcher_key(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, k: EditKey) -> Option<(&'a Control<'a>, launcher::KeyDid)> {
+        let (c, r) = self.controls.iter().zip(self.layout(area)).find(|(c, _)| c.kind == Kind::Panel && c.is("launcher") && !live.hidden.contains(c.id) && live.launchers.contains_key(c.id))?;
+        let l = live.launchers.get_mut(c.id)?;
+        let did = launcher::key(r, l, k, &mut |s: &str| p.stops(s));
+        Some((c, did))
     }
 
     /// The tile at (x, y) in a panel of class `dock`, if any: the panel and the tile's place in its
@@ -998,6 +1048,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Panel if c.is("bar") => p.fill(r, Theme::solid(t.bar)),
             // beside a row of tabs (where a window's own buttons go): the colour behind the tabs
             Kind::Panel if c.is("frame") => p.fill(r, Theme::solid(t.frame)),
+            // the program panel, as Windows 11's Start: search, ปักหมุด, the groups, the bottom row
+            Kind::Panel if c.is("launcher") => {
+                if let Some(l) = live.launchers.get(c.id) {
+                    let key = form.key(c);
+                    let lit = |it: &launcher::Item| springs.map(|s| s.get(&format!("{key}{}", it.key()))).unwrap_or(0.0);
+                    launcher::draw(p, r, l, t, live.english.is_some(), &lit);
+                }
+            }
             // a dock: the program's tiles, swelling under the pointer as a Mac's
             Kind::Panel if c.is("dock") => {
                 if let Some(d) = live.docks.get(c.id) {
@@ -1657,6 +1715,46 @@ mod tests {
         assert!(p.glass.iter().any(|g| g.h == dock::H && g.w > tiles.len() as i32 * dock::TILE), "the glass, widened");
         live.docks.clear();
         assert_eq!(FORM.dock_hit(area, &live, tiles[1].x + 5, tiles[1].y + 5), None);
+    }
+
+    /// A program panel in a form (phai-os's request 6): drawn from the program's list, a card
+    /// opening its group by a click, the wheel scrolling it, the keys searching and opening, the
+    /// one under the pointer named for its spring.
+    #[test]
+    fn a_program_panel_in_a_form() {
+        static FORM: Form = Form {
+            name: "Desk",
+            title: "",
+            size: [900, 600],
+            controls: &[ctl(Kind::Panel, "apps", "", [180, 40, 540, 520], NONE, "launcher", "", "")],
+        };
+        let area = Rect::new(0, 0, 900, 600);
+        let r = FORM.rect(area, "apps").unwrap();
+        let mut live = Live::default();
+        let mut l = Launcher { groups: vec!["เครื่องมือ".into()], pinned: vec![0], person: "รุ่ง".into(), ..Launcher::default() };
+        l.apps.push(launcher::App::new("phai-files", "ไฟล์").also("Files").icon("folder").group(0));
+        for i in 0..40 {
+            l.apps.push(launcher::App::new(format!("t{i}"), format!("เครื่องมือ {i}")).icon("settings").group(0));
+        }
+        live.launchers.insert("apps".into(), l);
+        let mut p = Paper::new(900, 600);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "ปักหมุด") && p.words.iter().any(|w| w.0 == "รุ่ง"), "{:?}", p.words);
+        assert!(p.icons.iter().any(|ic| ic.0 == "power-16"));
+        let m = launcher::places(r, &live.launchers["apps"], false);
+        let (card, _) = *m.items.iter().find(|(_, it)| *it == launcher::Item::Group(0)).unwrap();
+        assert_eq!(FORM.hover_keys(area, &live, card.x + 4, card.y + 4), vec!["Desk.apps#group0".to_string()]);
+        let (c, it) = FORM.click_launcher(area, &mut live, card.x + 4, card.y + 4).unwrap();
+        assert_eq!((c.id, it), ("apps", launcher::Item::Group(0)));
+        assert!(FORM.scroll(area, &mut live, r.x + r.w / 2, r.y + 200, 3));
+        assert!(live.launchers["apps"].scroll > 0);
+        for ch in "files".chars() {
+            FORM.launcher_key(&mut p, area, &mut live, EditKey::Char(ch));
+        }
+        let (_, did) = FORM.launcher_key(&mut p, area, &mut live, EditKey::Enter).unwrap();
+        assert_eq!(did, launcher::KeyDid::Open(0));
+        live.hidden.insert("apps".into());
+        assert!(FORM.launcher_key(&mut p, area, &mut live, EditKey::Enter).is_none(), "hidden: no keys");
     }
 
     /// A list of programs as Windows' Installed apps (docs/requests.md 10): class compact's thin

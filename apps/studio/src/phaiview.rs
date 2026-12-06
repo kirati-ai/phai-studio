@@ -118,6 +118,9 @@ impl Painter for GdiPaint {
     fn fill(&mut self, r: Rect, color: u32) {
         self.px.fill(r, color);
     }
+    fn clip(&mut self, r: Option<Rect>) {
+        self.px.set_clip(r);
+    }
     fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
         self.px.round(r, radius, paint);
     }
@@ -238,6 +241,16 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
         let items = names.iter().enumerate().map(|(i, n)| { let it = phai_surface::dock::Item::new(n.clone(), n.clone()).icon(n.clone()); if i == 0 { it.open(true) } else { it } }).collect();
         live.docks.insert(c.id.to_string(), phai_surface::Dock { items, programs: names.len() });
         springs.set(&format!("{}.{}#dock1", f.form.name, c.id), 1.0);
+    }
+    // a program panel: the project's icons as programs, a few pinned, in two groups
+    for c in controls.iter().filter(|c| c.kind == phai_surface::Kind::Panel && c.is("launcher")) {
+        let mut names: Vec<String> = icons.map(crate::icons::list).unwrap_or_default().into_iter().map(|(n, _)| n).take(12).collect();
+        if names.is_empty() {
+            names = ["folder", "settings", "search", "document", "picture", "terminal"].map(String::from).to_vec();
+        }
+        let apps = names.iter().enumerate().map(|(i, n)| phai_surface::launcher::App::new(n.clone(), n.clone()).icon(n.clone()).group(i % 2)).collect();
+        let l = phai_surface::Launcher { apps, pinned: (0..names.len().min(4)).collect(), groups: vec!["เครื่องมือ".into(), "งานเอกสาร".into()], ..Default::default() };
+        live.launchers.insert(c.id.to_string(), l);
     }
     for c in controls.iter().filter(|c| c.kind == phai_surface::Kind::Progress) {
         live.value.insert(c.id.to_string(), 0.6);

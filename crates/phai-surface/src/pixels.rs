@@ -24,6 +24,8 @@ pub struct Pixels {
     pub h: i32,
     pub px: Vec<u32>,
     pub scale: f32,
+    /// Where drawing may go, in device pixels (x0, y0, x1, y1); None: everywhere ([`Pixels::set_clip`]).
+    pub clip: Option<(i32, i32, i32, i32)>,
 }
 
 /// `c` over `under`, both premultiplied.
@@ -56,7 +58,7 @@ fn times(c: u32, k: f32) -> u32 {
 impl Pixels {
     /// A canvas of `w` by `h` device pixels, all clear.
     pub fn new(w: i32, h: i32, scale: f32) -> Pixels {
-        Pixels { w: w.max(0), h: h.max(0), px: vec![0; (w.max(0) * h.max(0)) as usize], scale: if scale > 0.0 { scale } else { 1.0 } }
+        Pixels { w: w.max(0), h: h.max(0), px: vec![0; (w.max(0) * h.max(0)) as usize], scale: if scale > 0.0 { scale } else { 1.0 }, clip: None }
     }
 
     /// The device pixel at (x, y).
@@ -67,7 +69,16 @@ impl Pixels {
         self.px[(y * self.w + x) as usize]
     }
 
+    /// Draws only inside the design rectangle `r` from now on; None: everywhere again.
+    pub fn set_clip(&mut self, r: Option<Rect>) {
+        let s = self.scale;
+        self.clip = r.map(|r| ((r.x as f32 * s).round() as i32, (r.y as f32 * s).round() as i32, (r.right() as f32 * s).round() as i32, (r.bottom() as f32 * s).round() as i32));
+    }
+
     fn put(&mut self, x: i32, y: i32, c: u32) {
+        if self.clip.is_some_and(|(x0, y0, x1, y1)| x < x0 || y < y0 || x >= x1 || y >= y1) {
+            return;
+        }
         if x >= 0 && y >= 0 && x < self.w && y < self.h {
             let i = (y * self.w + x) as usize;
             self.px[i] = over(self.px[i], c);
@@ -192,6 +203,20 @@ impl Pixels {
 mod tests {
     use super::*;
     use crate::rgba;
+
+    /// A clip keeps drawing inside it (at the canvas's scale) until it is taken off.
+    #[test]
+    fn a_clip_keeps_drawing_inside() {
+        let mut p = Pixels::new(40, 40, 2.0);
+        p.set_clip(Some(Rect::new(5, 5, 5, 5)));
+        p.fill(Rect::new(0, 0, 20, 20), rgba(255, 0, 0, 255));
+        assert_eq!(p.at(10, 10), rgba(255, 0, 0, 255));
+        assert_eq!(p.at(9, 10), 0);
+        assert_eq!(p.at(20, 10), 0);
+        p.set_clip(None);
+        p.fill(Rect::new(0, 0, 20, 20), rgba(255, 0, 0, 255));
+        assert_eq!(p.at(0, 0), rgba(255, 0, 0, 255));
+    }
 
     /// The genie on pixels: at first the window's picture where it stands, part way poured toward
     /// its tile (narrower near it), at the end gone; at a scale of 2 in device pixels.

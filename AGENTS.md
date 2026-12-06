@@ -31,6 +31,8 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
 - **Fix gaps in the shared layer.** When a product needs something its foundation lacks (Phai
   Studio's crates, phai-sql), fix it there with tests, so every project gains. Work across Phai
   repositories is normal.
+- **A request is done by lifting the asking project's code and modifying it, not by writing it
+  anew** (the owner, 2026-12-06: "เอา code จากโปรเจคนั้นมา modify จะดีกว่า เขียนใหม่ เสียเวลา").
 - **Thai is drawn right or not at all**, and Thai comes first for people; Linux console text is English.
 - **Free software only** as targets and parts; skip paid-only things.
 - **Phai Studio's licence is PolyForm Perimeter 1.0.1** (its runtime libraries are MIT): never call
