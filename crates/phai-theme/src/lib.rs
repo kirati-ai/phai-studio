@@ -25,6 +25,8 @@
 //! as in a browser. Anything the sheet cannot be read as is an error with its line, never a
 //! silently ignored rule: a theme that half-applies looks like a bug in the control.
 
+pub mod standard;
+
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -588,6 +590,68 @@ pub struct Theme {
     vars: HashMap<String, String>,
     /// `@keyframes name { from { } 50% { } to { } }`: each frame's place (0 to 1) and declarations.
     keyframes: HashMap<String, Vec<Frame>>,
+}
+
+impl Theme {
+    /// Where this sheet steps outside the standard ([`standard`]): a kind, a class or a variable no
+    /// theme on the standard has; a background its words have no colour for, or one they are hard to
+    /// read on (the opaque ones; see-through ones depend on what is under them). Each with its line.
+    pub fn check(&self) -> Vec<standard::Warning> {
+        use standard::{Concern, Warning};
+        let mut out: Vec<Warning> = Vec::new();
+        let mut vars: Vec<&String> = self.vars.keys().filter(|v| !standard::VARIABLES.contains(&v.as_str())).collect();
+        vars.sort();
+        out.extend(vars.into_iter().map(|v| Warning { line: 0, concern: Concern::Variable(v.clone()) }));
+        for r in &self.rules {
+            let line = r.lines.first().copied().unwrap_or(0);
+            for sel in &r.selectors {
+                let text = sel.text();
+                if let Some(k) = sel.kind.as_deref().filter(|k| !standard::KINDS.contains(k)) {
+                    out.push(Warning { line, concern: Concern::Kind(k.to_string()) });
+                }
+                for c in sel.classes.iter().filter(|c| !standard::is_standard_class(sel.kind.as_deref(), c)) {
+                    out.push(Warning { line, concern: Concern::Class(text.clone(), c.clone()) });
+                }
+                // a background given here: are its words given a colour, and can they be read?
+                if !r.decls.iter().any(|(p, _)| matches!(p, Prop::Background)) {
+                    continue;
+                }
+                let classes: Vec<&str> = sel.classes.iter().map(String::as_str).collect();
+                let mut state = State::default();
+                for p in &sel.states {
+                    match p {
+                        Pseudo::Hover => state.hover = true,
+                        Pseudo::Pressed => state.pressed = true,
+                        Pseudo::Focus => state.focus = true,
+                        Pseudo::Disabled => state.disabled = true,
+                        Pseudo::Selected => state.selected = true,
+                        Pseudo::Checked => state.checked = true,
+                    }
+                }
+                let q = Query { kind: sel.kind.as_deref().unwrap_or("*"), classes: &classes, id: sel.id.as_deref(), state };
+                let st = self.sheet_style(&q);
+                let Some(bg) = st.background.filter(|b| b.a == 255) else { continue };
+                // what shows no words of its own needs no colour for them (a check box's background is
+                // its little box, its words beside it); what cannot be used is meant to be faint
+                if matches!(sel.kind.as_deref(), Some("progress" | "slider" | "picture" | "panel" | "checkbox" | "radio" | "canvas")) && sel.classes.iter().all(|c| c != "menubar") {
+                    continue;
+                }
+                if state.disabled {
+                    continue;
+                }
+                match st.color {
+                    None => out.push(Warning { line, concern: Concern::NoWords(text.clone()) }),
+                    Some(fg) => {
+                        let k = standard::contrast(bg, fg);
+                        if k < 3.0 {
+                            out.push(Warning { line, concern: Concern::LowContrast(text.clone(), (k * 10.0).round() / 10.0) });
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 pub const LIGHT_CSS: &str = include_str!("../themes/light.css");
@@ -1597,4 +1661,26 @@ button.alert { background: #ffffff; animation: glow 1s linear infinite alternate
         assert!(Theme::parse("@keyframes x { to { font-weight: 700; } }").is_err(), "only colours move");
         assert!(Theme::parse("button { animation: pulse; }").is_err(), "no time");
     }
+
+    /// The standard: the built-in themes keep to it; a sheet outside it is told where, a background
+    /// without its words' colour (sunset's window) and words that cannot be read too.
+    #[test]
+    fn a_theme_is_checked_against_the_standard() {
+        assert_eq!(Theme::light().check(), Vec::new(), "the standard sheet keeps its own standard");
+        assert_eq!(Theme::dark().check(), Vec::new());
+        let t = Theme::parse(":root { --accent: #12855f; --brand: #ff0000; }\nbuton { color: red; }\nbutton.fancy { color: #000; }\nwindow { background: #1c0a02; }\nlabel.heading { background: #ffffff; color: #f4f4f5; }\npanel.card { background: #1e293b; }\nbutton.primary, picture.tile.tile-blue { color: white; }").unwrap();
+        use standard::Concern::*;
+        let got: Vec<_> = t.check().into_iter().map(|w| (w.line, w.concern)).collect();
+        assert_eq!(got, vec![
+            (0, Variable("--brand".into())),
+            (2, Kind("buton".into())),
+            (3, Class("button.fancy".into(), "fancy".into())),
+            (4, NoWords("window".into())),
+            (5, LowContrast("label.heading".into(), 1.1)),
+        ], "a card shows no words of its own; tile-blue and primary are standard");
+        assert!((standard::contrast(Color::rgb(0, 0, 0), Color::rgb(255, 255, 255)) - 21.0).abs() < 0.01);
+        assert!(standard::is_standard_class(Some("checkbox"), "switch") && !standard::is_standard_class(Some("button"), "switch"));
+        assert!(standard::is_standard_class(None, "muted") && standard::is_standard_class(Some("button"), "cursor-pointer"));
+    }
+
 }
