@@ -1422,7 +1422,10 @@ impl FormFile {
                 }
             }
             // A context menu's items are `method | label`: the label is the words.
-            if c.kind == Kind::ContextMenu {
+            if c.kind == Kind::Chart {
+                // a chart's headings, one name at a time; its rows are values
+                phai_ui::chart::Data::parse(&c.items.join("\n")).headers.iter().for_each(|s| add(s));
+            } else if c.kind == Kind::ContextMenu {
                 c.context_items().iter().flat_map(|it| it.all()).filter_map(|it| it.label.as_deref()).for_each(&mut add);
             } else {
                 c.items.iter().for_each(|s| add(s));

@@ -186,7 +186,9 @@ pub fn make(parent: HWND, c: &Control, id: i32, font: HFONT) -> HWND {
         Kind::Chart => {
             let h = phai_ui::chart::chart(parent, id, font);
             phai_ui::chart::set_title(h, tr(c.text.as_deref().unwrap_or("")));
-            phai_ui::chart::set_data_text(h, &c.items.join("\n"));
+            let text = c.items.join("\n");
+            let heads: Vec<&str> = phai_ui::chart::Data::parse(&text).headers.iter().map(|s| tr(s)).collect();
+            phai_ui::chart::set_data_heads(h, &heads, &text);
             h
         }
         Kind::Flow | Kind::Table => win::panel(parent, id, true),

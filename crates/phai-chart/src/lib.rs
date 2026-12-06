@@ -7,6 +7,9 @@
 //! phai-web's a `<canvas>` - so a chart on a form looks the same on Windows and in a browser.
 //! [`Chart::hit`] says what is under the mouse, from where the last drawing put things.
 
+mod dial;
+pub use dial::{parse_bins, parse_sectors, Rose};
+
 /// A colour with how opaque it is (255: solid).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Rgba {
@@ -55,6 +58,10 @@ pub enum Type {
     Doughnut,
     /// Open, high, low and close for each category - a market's days.
     Candlestick,
+    /// A dial 0-360 with a needle for each series, from the last row ([`dial`]).
+    Compass,
+    /// The time the wind blew from each direction, stacked by speed ([`dial`]).
+    Windrose,
 }
 
 impl Type {
@@ -67,6 +74,8 @@ impl Type {
             "pie" => Type::Pie,
             "doughnut" | "donut" => Type::Doughnut,
             "candlestick" | "candle" | "stock" => Type::Candlestick,
+            "compass" | "dial" => Type::Compass,
+            "windrose" | "wind_rose" | "rose" => Type::Windrose,
             _ => Type::Column,
         }
     }
@@ -111,6 +120,16 @@ impl Data {
     pub fn text_of(rows: &[Vec<String>]) -> String {
         let lines: Vec<String> = rows.iter().map(|r| r.iter().map(|c| if c.contains(',') { format!("\"{c}\"") } else { c.clone() }).collect::<Vec<_>>().join(",")).collect();
         lines.join("\n")
+    }
+
+    /// The table's text with its first line (the headings) put as `heads`, each cell quoted when it
+    /// has a comma: the headings in the program's language, the values as they were (a client project's
+    /// request: a chart's series named in Thai).
+    pub fn with_heads(text: &str, heads: &[&str]) -> String {
+        let head = heads.iter().map(|c| if c.contains(',') || c.contains('"') { format!("\"{}\"", c.replace('"', "")) } else { c.to_string() }).collect::<Vec<_>>().join(",");
+        let mut lines = text.lines().skip_while(|l| l.trim().is_empty());
+        let _ = lines.next();
+        std::iter::once(head).chain(lines.map(str::to_string)).collect::<Vec<_>>().join("\n")
     }
 
     /// The series' names: the headings after the first, or "Series 1"... where there are none.
@@ -307,6 +326,12 @@ pub trait Surface {
     fn text_width(&mut self, s: &str, bold: bool) -> f32;
     /// A line of words' height.
     fn text_height(&mut self) -> f32;
+    /// Words `size` pixels high in the middle of `r` (a dial's bearing in big digits). A surface
+    /// with one size of words writes them as [`Surface::text`] does.
+    fn big_text(&mut self, s: &str, r: Rect, c: Rgba, bold: bool, size: f32) {
+        let _ = size;
+        self.text(s, r, c, bold, Across::Center, Down::Middle);
+    }
 }
 
 /// A chart: what it shows and how, and where its last drawing put things (for the mouse).
@@ -320,6 +345,14 @@ pub struct Chart {
     pub max_points: usize,
     /// The category (or slice) under the mouse, shown with its values.
     pub hot: Option<usize>,
+    /// A compass's shaded bearings, (from, to) clockwise: where no helicopter may land.
+    pub sectors: Vec<(f64, f64)>,
+    /// A wind rose's speed bands' upper edges; none: 5, 10, 20.
+    pub bins: Vec<f64>,
+    /// A wind rose's calm speed (below it, calm); none: 1.
+    pub calm: Option<f64>,
+    /// A wind rose's sectors; 0: 16.
+    pub directions: usize,
     xs: Vec<f32>,
     plot: Rect,
     slices: Vec<(f32, f32)>,
@@ -391,6 +424,21 @@ impl Chart {
         let n = self.data.labels.len();
         self.xs.clear();
         self.slices.clear();
+        // a compass or a wind rose: its dial even with no data
+        if self.kind == Type::Windrose {
+            self.draw_windrose(s, r, top, scale, lk, &|i| lk.palette[i % lk.palette.len()], words);
+            return;
+        }
+        if self.kind == Type::Compass {
+            let pal = lk.palette.clone();
+            let colour = move |i: usize| pal[i % pal.len()];
+            if self.legend && series.len() > 1 {
+                let names: Vec<(String, Rgba)> = series.iter().enumerate().map(|(i, s)| (s.clone(), colour(i))).collect();
+                top = self.legend_row(s, r, top, scale, lk, &names);
+            }
+            self.draw_compass(s, r, top, scale, lk, &colour, words);
+            return;
+        }
         if n == 0 || series.is_empty() {
             s.text(&words("No data yet"), Rect::new(r.left, top, r.right, r.bottom), lk.muted, false, Across::Center, Down::Middle);
             return;

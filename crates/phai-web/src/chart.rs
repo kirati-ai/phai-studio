@@ -87,6 +87,34 @@ pub fn set_data_text(h: HWND, text: &str) {
     });
 }
 
+/// Its table as text (as [`set_data_text`]) with its headings `heads` in place of the text's first
+/// line: Studio's code gives them translated, one name at a time (`&[t("Time"), t("Wind 1")]`).
+pub fn set_data_heads(h: HWND, heads: &[&str], text: &str) {
+    set_data_text(h, &Data::with_heads(text, heads));
+}
+
+/// A compass's shaded bearings, as words: `120-200` (more after commas; a range may cross north,
+/// `350-10`); empty for none.
+pub fn set_sectors(h: HWND, bearings: &str) {
+    change(h, |c| c.sectors = phai_chart::parse_sectors(bearings));
+}
+
+/// A wind rose's speed bands' upper edges, as words: `5, 10, 20` (the last band above 20); empty:
+/// those.
+pub fn set_bins(h: HWND, edges: &str) {
+    change(h, |c| c.bins = phai_chart::parse_bins(edges));
+}
+
+/// A wind rose's calm speed (below it, calm): `1`; empty: 1, `0`: never calm.
+pub fn set_calm(h: HWND, speed: &str) {
+    change(h, |c| c.calm = speed.trim().parse::<f64>().ok().filter(|v| v.is_finite()));
+}
+
+/// A wind rose's sectors: 16 or 36 (4 to 72).
+pub fn set_directions(h: HWND, n: &str) {
+    change(h, |c| c.directions = n.trim().parse::<usize>().unwrap_or(0));
+}
+
 /// The table it shows now.
 pub fn data(h: HWND) -> Data {
     CHARTS.with(|c| c.borrow().get(&h.0).map(|c| c.data.clone())).unwrap_or_default()
@@ -174,6 +202,14 @@ fn bold_font(font: &str) -> String {
         Some((w, rest)) if w.chars().all(|c| c.is_ascii_digit()) || w == "normal" || w == "bold" => format!("700 {rest}"),
         _ => format!("700 {font}"),
     }
+}
+
+/// The canvas's font (`400 13px Segoe UI`) at `size` pixels, bold or not: its size and weight
+/// put in place, its family kept.
+fn sized_font(font: &str, size: f32, bold: bool) -> String {
+    let family: Vec<&str> = font.split_whitespace().skip_while(|w| !w.ends_with("px")).skip(1).collect();
+    let family = if family.is_empty() { "sans-serif".to_string() } else { family.join(" ") };
+    format!("{} {:.0}px {family}", if bold { 700 } else { 400 }, size)
 }
 
 /// `s` cut to fit `room` with an ellipsis, as Windows' DT_END_ELLIPSIS does.
@@ -306,6 +342,17 @@ impl Surface for Canvas<'_> {
     fn text_width(&mut self, s: &str, bold: bool) -> f32 {
         self.set_font(bold);
         self.cx.measure_text(s).map(|m| m.width().ceil() as f32).unwrap_or(0.0)
+    }
+
+    fn big_text(&mut self, s: &str, r: Rect, c: Rgba, bold: bool, size: f32) {
+        if s.is_empty() || size < 1.0 {
+            return;
+        }
+        self.cx.set_font(&sized_font(&self.font, size, bold));
+        self.cx.set_text_align("center");
+        self.cx.set_text_baseline("middle");
+        self.cx.set_fill_style_str(&c.css());
+        let _ = self.cx.fill_text(s, ((r.left + r.right) / 2.0) as f64, ((r.top + r.bottom) / 2.0) as f64);
     }
 
     fn text_height(&mut self) -> f32 {

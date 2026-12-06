@@ -772,7 +772,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
             Kind::Tree => format!("{{ let h = win::tree(hwnd, {id}, {font}); win::tree_items(h, &[{}]); h }}", c.items.iter().map(|s| lit(s)).collect::<Vec<_>>().join(", ")),
             Kind::Picture => format!("phai_ui::picture::picture(hwnd, {id}, {})", lit(c.image.as_deref().unwrap_or(""))),
             Kind::Browser => format!("phai_ui::browser::browser(hwnd, {id}, {})", lit(c.word("url").unwrap_or(""))),
-            Kind::Chart => format!("{{ let h = phai_ui::chart::chart(hwnd, {id}, {font}); phai_ui::chart::set_title(h, {text}); phai_ui::chart::set_data_text(h, {}); h }}", lit(&c.items.join("\n"))),
+            Kind::Chart => format!("{{ let h = phai_ui::chart::chart(hwnd, {id}, {font}); phai_ui::chart::set_title(h, {text}); {}; h }}", chart_data("h", c)),
             Kind::Flow | Kind::Table => format!("win::panel(hwnd, {id}, false)"),
             Kind::Rich => format!("phai_ui::grid::richtext(hwnd, {id}, {font}, {})", lit(&text_of(c))),
             Kind::Grid => {
@@ -1997,6 +1997,19 @@ pub fn add_handler_with(user_src: &str, form_name: &str, handler: &str, param: O
     Some(with_allow_unused(&with_prelude(&more)))
 }
 
+
+/// The code that gives chart `h` its table: its headings (the categories' name, then each
+/// series') translated one name at a time, the rows as they are (a client project's request 1).
+pub(crate) fn chart_data(h: &str, c: &Control) -> String {
+    let text = c.items.join("\n");
+    let heads = phai_ui::chart::Data::parse(&text).headers;
+    if heads.is_empty() {
+        return format!("phai_ui::chart::set_data_text({h}, {})", lit(&text));
+    }
+    let heads: Vec<String> = heads.iter().map(|s| if s.is_empty() { "\"\"".to_string() } else { format!("t({})", lit(s)) }).collect();
+    format!("phai_ui::chart::set_data_heads({h}, &[{}], {})", heads.join(", "), lit(&text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2077,6 +2090,33 @@ page = 1
     /// Two tab controls, each with its own pages (`page_of`): a control on the second's page 0
     /// is not hidden by the first's page 1, each has its own show_page, and either can be hidden
     /// with all its pages. Found by Phai Database Studio (a table's tabs and a database's).
+    /// A chart's series are named in the program's language, one name at a time (a client project's
+    /// request 1: "Wind 1" in Thai while the rows stay numbers), on Windows and on the web; the
+    /// Thai table lists each name, not the whole line.
+    #[test]
+    fn a_charts_series_names_are_translated_one_by_one() {
+        let src = "format = 1\n[form]\nname = \"Wind\"\ntitle = \"Wind\"\nsize = [300, 200]\n\n\
+                   [[control]]\nkind = \"chart\"\nid = \"direction_chart\"\ntext = \"Wind direction (degrees)\"\n\
+                   items = [\"Time, Wind 1, \\\"Wind 1, 2-minute mean\\\"\", \"10:00, 7, 8\"]\nbounds = [0, 0, 300, 200]\n\n\
+                   [[control]]\nkind = \"chart\"\nid = \"empty\"\nbounds = [0, 0, 300, 200]\n";
+        let f = FormFile::parse(src).unwrap();
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        let code = generate(&f, &Options::default());
+        assert!(code.contains(r#"phai_ui::chart::set_data_heads(h, &[t("Time"), t("Wind 1"), t("Wind 1, 2-minute mean")], "Time, Wind 1, \"Wind 1, 2-minute mean\"\n10:00, 7, 8")"#), "{code}");
+        assert!(code.contains(r#"phai_ui::chart::set_data_text(h, "")"#), "an empty chart: {code}");
+        let web = crate::web::generate(&f);
+        assert!(web.contains(r#"phai_ui::chart::set_data_heads(direction_chart, &[t("Time"), t("Wind 1"), t("Wind 1, 2-minute mean")]"#), "{web}");
+        let texts = f.texts();
+        for name in ["Time", "Wind 1", "Wind 1, 2-minute mean", "Wind direction (degrees)"] {
+            assert!(texts.iter().any(|t| t == name), "{name}: {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t.contains("10:00") || t.starts_with("Time,")), "{texts:?}");
+        // the cells come back as the chart reads them: the comma inside the quotes kept
+        let d = phai_ui::chart::Data::parse(&phai_ui::chart::Data::with_heads("Time, A, B\n1, 2, 3", &["เวลา", "ลม 1", "ลม 1, เฉลี่ย"]));
+        assert_eq!(d.headers, ["เวลา", "ลม 1", "ลม 1, เฉลี่ย"]);
+        assert_eq!((d.labels.clone(), d.values.clone()), (vec!["1".to_string()], vec![vec![2.0, 3.0]]));
+    }
+
     #[test]
     fn two_tab_controls_keep_their_own_pages() {
         let src = "format = 1\n[form]\nname = \"Two\"\ntitle = \"Two\"\nsize = [300, 200]\n\n\

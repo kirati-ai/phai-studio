@@ -93,6 +93,34 @@ pub fn set_data_text(h: HWND, text: &str) {
     });
 }
 
+/// Its table as text (as [`set_data_text`]) with its headings `heads` in place of the text's first
+/// line: Studio's code gives them translated, one name at a time (`&[t("Time"), t("Wind 1")]`).
+pub fn set_data_heads(h: HWND, heads: &[&str], text: &str) {
+    set_data_text(h, &Data::with_heads(text, heads));
+}
+
+/// A compass's shaded bearings, as words: `120-200` (more after commas; a range may cross north,
+/// `350-10`); empty for none.
+pub fn set_sectors(h: HWND, bearings: &str) {
+    change(h, |c| c.sectors = phai_chart::parse_sectors(bearings));
+}
+
+/// A wind rose's speed bands' upper edges, as words: `5, 10, 20` (the last band above 20); empty:
+/// those.
+pub fn set_bins(h: HWND, edges: &str) {
+    change(h, |c| c.bins = phai_chart::parse_bins(edges));
+}
+
+/// A wind rose's calm speed (below it, calm): `1`; empty: 1, `0`: never calm.
+pub fn set_calm(h: HWND, speed: &str) {
+    change(h, |c| c.calm = speed.trim().parse::<f64>().ok().filter(|v| v.is_finite()));
+}
+
+/// A wind rose's sectors: 16 or 36 (4 to 72).
+pub fn set_directions(h: HWND, n: &str) {
+    change(h, |c| c.directions = n.trim().parse::<usize>().unwrap_or(0));
+}
+
 /// The table it shows now.
 pub fn data(h: HWND) -> Data {
     state(h).map(|c| c.chart.data.clone()).unwrap_or_default()
@@ -291,6 +319,29 @@ impl Surface for Canvas {
             Down::Bottom => Gdi::DT_BOTTOM,
         };
         self.words(s, &mut rc, c, bold, a | d | Gdi::DT_SINGLELINE | Gdi::DT_END_ELLIPSIS);
+    }
+
+    fn big_text(&mut self, s: &str, r: Rect, c: Rgba, bold: bool, size: f32) {
+        if s.is_empty() || size < 1.0 {
+            return;
+        }
+        // the chart's own typeface at `size` pixels, made for these words and let go after
+        unsafe {
+            let mut lf = Gdi::LOGFONTW::default();
+            Gdi::GetObjectW(self.font.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+            lf.lfHeight = -(size.round() as i32);
+            lf.lfWidth = 0;
+            lf.lfWeight = if bold { 700 } else { 400 };
+            let big = Gdi::CreateFontIndirectW(&lf);
+            let old = Gdi::SelectObject(self.dc, big.into());
+            Gdi::SetBkMode(self.dc, Gdi::TRANSPARENT);
+            Gdi::SetTextColor(self.dc, COLORREF(Color::rgb(c.r, c.g, c.b).colorref()));
+            let mut rc = RECT { left: r.left.round() as i32, top: r.top.round() as i32, right: r.right.round() as i32, bottom: r.bottom.round() as i32 };
+            let mut w: Vec<u16> = s.encode_utf16().collect();
+            win::draw_text_w(self.dc, &mut w, &mut rc, Gdi::DT_CENTER | Gdi::DT_VCENTER | Gdi::DT_SINGLELINE | Gdi::DT_NOPREFIX);
+            Gdi::SelectObject(self.dc, old);
+            let _ = Gdi::DeleteObject(big.into());
+        }
     }
 
     fn text_width(&mut self, s: &str, bold: bool) -> f32 {
