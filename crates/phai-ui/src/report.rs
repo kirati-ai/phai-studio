@@ -292,6 +292,14 @@ impl Now {
 }
 
 const PAGES_MARK: &str = "\u{1}pages\u{1}";
+/// The page count in a counter style, filled in once the pages are known: `\u{1}pages:STYLE\u{1}`.
+const STYLED_PAGES: &str = "\u{1}pages:";
+
+/// `n` in counter style `style` (phai-counter: `thai` ๑ ๒ ๓, `thai-alpha` ก ข ค, `upper-roman`...).
+fn counter(style: &str, n: i64) -> String {
+    static STYLES: std::sync::OnceLock<phai_counter::Styles> = std::sync::OnceLock::new();
+    STYLES.get_or_init(phai_counter::Styles::new).text(style, n)
+}
 
 /// A number as `format` writes it: `#,##0.00` two places and thousands parted, `0` none; what is
 /// before and after the pattern kept (`฿#,##0`, `0.0 kg`). Not a number: as it is.
@@ -523,6 +531,17 @@ impl<'a> Layout<'a> {
                 break;
             };
             let name = after[..close].trim();
+            // `{page:thai}`, `{pages:thai}`, `{row:thai-alpha}`: the number in a CSS counter style
+            if let Some((what, style)) = name.split_once(':').filter(|(w, _)| matches!(w.trim(), "page" | "pages" | "row")) {
+                let style = style.trim();
+                match what.trim() {
+                    "page" => out.push_str(&counter(style, self.pages.len() as i64 + 1)),
+                    "pages" => out.push_str(&format!("{STYLED_PAGES}{style}\u{1}")),
+                    _ => out.push_str(&counter(style, ctx.number as i64)),
+                }
+                rest = &after[close + 1..];
+                continue;
+            }
             match name {
                 "page" => out.push_str(&(self.pages.len() + 1).to_string()),
                 "pages" => out.push_str(PAGES_MARK),
@@ -647,12 +666,19 @@ impl Report {
             l.start_page();
         }
         l.end_page();
-        let n = l.pages.len().to_string();
+        let count = l.pages.len();
+        let n = count.to_string();
         for p in &mut l.pages {
             for d in &mut p.draws {
                 if let Draw::Text { text, .. } = d {
                     if text.contains(PAGES_MARK) {
                         *text = text.replace(PAGES_MARK, &n);
+                    }
+                    while let Some(at) = text.find(STYLED_PAGES) {
+                        let from = at + STYLED_PAGES.len();
+                        let Some(end) = text[from..].find('\u{1}').map(|e| from + e) else { break };
+                        let style = text[from..end].to_string();
+                        text.replace_range(at..end + 1, &counter(&style, count as i64));
                     }
                 }
             }
@@ -873,6 +899,23 @@ mod tests {
         let last = pages.last().unwrap().texts();
         assert_eq!(last.last().copied(), Some(format!("Page {0} of {0}", pages.len()).as_str()));
         assert!(last.contains(&"465.00"), "the report's total, 1 + ... + 30: {last:?}");
+    }
+
+    /// Page and row numbers in a counter style (phai-counter): `{page:thai}` ๑, `{pages:thai}` the
+    /// count in Thai digits, `{row:thai-alpha}` ก ข ค.
+    #[test]
+    fn page_numbers_in_thai_digits() {
+        let (mut report, mut data) = sales();
+        report.groups.clear();
+        report.bands.retain(|b| matches!(b.kind, BandKind::Detail | BandKind::PageFooter));
+        report.bands[0].items = vec![Item { text: "{row:thai-alpha}".into(), ..item(ItemKind::Label, 0, 100) }];
+        report.bands[1].items = vec![Item { text: "หน้า {page:thai} จาก {pages:thai}".into(), ..item(ItemKind::Label, 0, 300) }];
+        data.rows = (1..=10).map(|i| vec!["N".into(), format!("r{i}"), "1".into()]).collect();
+        let pages = report.layout(&data, Bounds { x: 0, y: 0, width: 700, height: 120 }, &now());
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0].texts().first().copied(), Some("ก"));
+        assert_eq!(pages[1].texts().last().copied(), Some("หน้า ๒ จาก ๒"));
+        assert!(pages[1].texts().contains(&"ช"), "the seventh row: {:?}", pages[1].texts());
     }
 
     #[test]

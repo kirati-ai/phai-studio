@@ -31,6 +31,8 @@ required-features = ["shot"]
 [dependencies]
 # How a chart is laid out and drawn - the same drawing as phai-web's.
 phai-chart = { path = "../phai-chart" }
+# Numbers in a counter style (๑ ๒ ๓, ก ข ค, i ii iii): a report's {page:thai}.
+phai-counter = { path = "../phai-counter" }
 png = { workspace = true, optional = true }
 # Microsoft's WebView2 COM bindings, on windows 0.62. Only its interfaces and callback helpers are
 # used: WebView2Loader.dll is loaded at run time from beside the program (browser.rs).

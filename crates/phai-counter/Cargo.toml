@@ -1,0 +1,12 @@
+[package]
+name = "phai-counter"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+authors.workspace = true
+description = "Counter styles as CSS Counter Styles Level 3 and the W3C's Ready-made Counter Styles define them (๑ ๒ ๓, ก ข ค, roman, Armenian, Chinese, Japanese, Korean, Ethiopic...), and @counter-style rules: one crate for Phai's lists, reports and browser. No dependencies."
+
+[lib]
+name = "phai_counter"
+path = "src/lib.rs"
