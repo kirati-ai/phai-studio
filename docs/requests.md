@@ -10,6 +10,8 @@ other sessions") เมื่อโปรเจกต์ไหนต้องก
 
 ## รอทำ
 
+แผนของงานใหญ่ที่เหลือทั้งหมด (phai-browser และ phai-os ข้อ 1-6) พร้อมข้อที่รอเจ้านายตัดสิน: `docs/plan-big-requests.md` (2026-12-06)
+
 ### จาก phai-os (Phai Desktop และ Phai Server), 2026-12-02
 
 เจ้านายสั่งให้ Phai Desktop ออกแบบด้วย Phai Studio ทั้งหมด (phai-os docs/blueprint.md ข้อ 7.1 ข้อ 41,
