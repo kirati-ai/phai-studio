@@ -32,6 +32,52 @@ pub struct Manifest {
     /// Kinds of file the program can open besides (a browser: `.md`, `.svg`...): the setup asks
     /// for each whether to (a box ticked or not), as it is the person's choice, not the program's.
     pub opens: Vec<Opens>,
+    /// Its own install folder under Program Files (for everyone) or %LOCALAPPDATA% (for one person),
+    /// instead of `Programs\<name>`: `Phai\WebRuntime`, where programs look for Phai Web Runtime.
+    pub folder: String,
+    /// A part other programs use (Phai Web Runtime), not a program to start: no shortcuts.
+    pub component: bool,
+    /// What must be on the computer first (Phai Web Runtime): the setup installs each one missing
+    /// from its own setup, packed beside the program's files (`needs/...`, never installed itself).
+    pub needs: Vec<Need>,
+}
+
+/// Something a program needs installed before it: where to look for it, and its setup.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Need {
+    /// What people read: `Phai Web Runtime`.
+    pub name: String,
+    /// Files whose being there means it is installed; `%VAR%` filled from the environment.
+    pub look: Vec<String>,
+    /// Its setup among the packed files: `needs/PhaiWebRuntime-setup.exe`.
+    pub setup: String,
+}
+
+/// Phai Web Runtime as a need: where its setup puts it (phai-webview's `install_folders`), and its
+/// setup packed as `needs/<setup_file>`.
+pub fn web_runtime_need(setup_file: &str) -> Need {
+    Need {
+        name: "Phai Web Runtime".into(),
+        look: vec![r"%ProgramFiles%\Phai\WebRuntime\phai-web-runtime.exe".into(), r"%LOCALAPPDATA%\Phai\WebRuntime\phai-web-runtime.exe".into()],
+        setup: format!("needs/{setup_file}"),
+    }
+}
+
+/// `%VAR%` in `s` filled from the environment (a name not set is left as it is).
+pub fn expand(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(a) = rest.find('%') {
+        let Some(b) = rest[a + 1..].find('%').map(|b| a + 1 + b) else { break };
+        out.push_str(&rest[..a]);
+        match std::env::var(&rest[a + 1..b]) {
+            Ok(v) => out.push_str(&v),
+            Err(_) => out.push_str(&rest[a..=b]),
+        }
+        rest = &rest[b + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// A kind of file a program can open, offered in the setup.
@@ -73,6 +119,15 @@ impl Manifest {
         for o in &self.opens {
             s.push_str(&format!("opens={}|{}|{}\n", o.ext, o.description, o.on as u8));
         }
+        if !self.folder.is_empty() {
+            s.push_str(&format!("folder={}\n", self.folder));
+        }
+        if self.component {
+            s.push_str("component=1\n");
+        }
+        for n in &self.needs {
+            s.push_str(&format!("needs={}|{}|{}\n", n.name, n.setup, n.look.join("|")));
+        }
         s
     }
 
@@ -88,6 +143,14 @@ impl Manifest {
                 "desktop" => m.desktop = v == "1",
                 "all_users" => m.all_users = v == "1",
                 "browser" => m.browser = v == "1",
+                "folder" => m.folder = v.into(),
+                "component" => m.component = v == "1",
+                "needs" => {
+                    let mut p = v.split('|');
+                    let name = p.next().unwrap_or("").to_string();
+                    let setup = p.next().unwrap_or("").to_string();
+                    m.needs.push(Need { name, setup, look: p.map(str::to_string).collect() });
+                }
                 "file" => m.files.push(v.into()),
                 "opens" => {
                     let mut p = v.splitn(3, '|');
@@ -247,7 +310,7 @@ mod tests {
     fn packed_files_come_back_whole() {
         let stub = b"MZ pretend setup program".to_vec();
         let order = FileType { ext: "shop".into(), prog_id: "Shop.Order".into(), description: "ใบสั่งซื้อ Shop order".into(), icon: "order.ico".into() };
-        let m = Manifest { name: "ร้านค้า Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true, opens: vec![Opens { ext: "md".into(), description: "เอกสาร Markdown".into(), on: true }, Opens { ext: "svg".into(), description: "SVG".into(), on: false }] };
+        let m = Manifest { name: "ร้านค้า Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true, opens: vec![Opens { ext: "md".into(), description: "เอกสาร Markdown".into(), on: true }, Opens { ext: "svg".into(), description: "SVG".into(), on: false }], folder: r"Phai\Shop".into(), component: false, needs: vec![web_runtime_need("PhaiWebRuntime-0.1.0-setup.exe")] };
         let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let files = vec![("shop.exe".to_string(), big.clone()), ("data/readme.txt".to_string(), "ไผ่".as_bytes().to_vec())];
         let setup = pack(&stub, &m, &files);
@@ -259,6 +322,11 @@ mod tests {
         assert_eq!(back.files, ["shop.exe", "data/readme.txt"]);
         assert_eq!(back.file_types, vec![order]);
         assert!(back.browser, "a browser stays one");
+        assert_eq!((back.folder.as_str(), back.component), (r"Phai\Shop", false));
+        assert_eq!(back.needs, m.needs, "what it needs, its setup and where to look");
+        assert_eq!(back.needs[0].setup, "needs/PhaiWebRuntime-0.1.0-setup.exe");
+        std::env::set_var("PHAI_PACK_TEST_DIR", r"C:\X");
+        assert_eq!(expand(r"%PHAI_PACK_TEST_DIR%\a %NOT_SET_HERE% 5%"), r"C:\X\a %NOT_SET_HERE% 5%");
         assert_eq!(got, files);
         assert_eq!(strip(&setup), &stub[..]);
         // Packed again onto a packed setup: the old load goes, not doubled.

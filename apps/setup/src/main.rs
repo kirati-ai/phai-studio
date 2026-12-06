@@ -46,6 +46,8 @@ fn tr(en: &'static str) -> &'static str {
         "{0} has been removed." => "ถอนการติดตั้ง {0} แล้ว",
         "Could not install: {0}" => "ติดตั้งไม่สำเร็จ: {0}",
         "Open .{0} files ({1}) with {2}" => "เปิดไฟล์ .{0} ({1}) ด้วย {2}",
+        "{0} needs {1}, which is not on this computer yet. Install {1} now?" => "{0} ต้องใช้ {1} ซึ่งเครื่องนี้ยังไม่มี ติดตั้ง {1} เลยไหม?",
+        "{1} is not installed, so {0} may not work fully." => "ยังไม่ได้ติดตั้ง {1} {0} จึงอาจทำงานได้ไม่ครบ",
         _ => en,
     }
 }
@@ -338,11 +340,42 @@ struct Options {
     opens: Vec<String>,
 }
 
+/// Whether need `n` is on the computer: one of the files it looks for is there.
+fn has(n: &phai_pack::Need) -> bool {
+    n.look.iter().any(|p| Path::new(&phai_pack::expand(p)).is_file())
+}
+
+/// What the program needs first and is missing (Phai Web Runtime): each one's own setup, packed
+/// beside the program's files, run and waited for - asked first unless `quiet` (then run quietly
+/// too). What is still missing afterwards is said, and the program installed all the same.
+fn install_needs(m: &Manifest, files: &[(String, Vec<u8>)], quiet: bool, owner: Option<HWND>) {
+    for n in m.needs.iter().filter(|n| !has(n)) {
+        let Some((_, data)) = files.iter().find(|(p, _)| *p == n.setup) else { continue };
+        if !quiet && win::message(owner, &fill(tr("{0} needs {1}, which is not on this computer yet. Install {1} now?"), &[&m.name, &n.name]), tr("Setup"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
+            continue;
+        }
+        let file = std::env::temp_dir().join(format!("phai-need-{}-{}", std::process::id(), n.setup.rsplit('/').next().unwrap_or("setup.exe")));
+        if std::fs::write(&file, data).is_ok() {
+            let mut c = std::process::Command::new(&file);
+            if quiet {
+                c.arg("/S");
+            }
+            let _ = c.status();
+            let _ = std::fs::remove_file(&file);
+        }
+        if !has(n) && !quiet {
+            win::message(owner, &fill(tr("{1} is not installed, so {0} may not work fully."), &[&m.name, &n.name]), tr("Setup"), wm::MB_ICONWARNING);
+        }
+    }
+}
+
 /// Everything installed: files, the uninstaller, shortcuts, the entry in the list of apps.
 fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) -> Result<(), String> {
     std::fs::create_dir_all(&o.dir).map_err(|e| format!("{}: {e}", o.dir.display()))?;
     let mut size = 0u64;
-    for (path, data) in files {
+    // the setups of what it needs (needs/...) are run first, never installed
+    let files: Vec<&(String, Vec<u8>)> = files.iter().filter(|(p, _)| !p.starts_with("needs/")).collect();
+    for (path, data) in files.iter().map(|f| (&f.0, &f.1)) {
         let at = o.dir.join(path.replace('/', "\\"));
         if let Some(p) = at.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
@@ -352,7 +385,7 @@ fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) ->
     }
     // The uninstaller: this program again, with only the list of what to take away.
     let mut listed = m.clone();
-    listed.files = files.iter().map(|(p, _)| p.clone()).collect();
+    listed.files = files.iter().map(|f| f.0.clone()).collect();
     for x in &mut listed.opens {
         x.on = o.opens.contains(&x.ext);
     }
@@ -360,12 +393,13 @@ fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) ->
     std::fs::write(o.dir.join("uninstall.exe"), &uninstaller).map_err(|e| e.to_string())?;
     let exe = o.dir.join(&m.exe);
     let (start, desk) = shortcut_paths(m);
-    if o.start_menu {
+    // a part other programs use: nothing to start, so no shortcuts
+    if o.start_menu && !m.component {
         if let Some(p) = start {
             make_shortcut(&p, &exe, &o.dir, &m.name)?;
         }
     }
-    if o.desktop {
+    if o.desktop && !m.component {
         if let Some(p) = desk {
             make_shortcut(&p, &exe, &o.dir, &m.name)?;
         }
@@ -502,7 +536,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         wm::WM_COMMAND => {
             match win::loword(w.0) as i32 {
                 ID_OK if s.installed => {
-                    if win::is_checked(s.run) {
+                    if win::is_checked(s.run) && !s.m.component {
                         let dir = PathBuf::from(win::text_of(s.dir));
                         let _ = std::process::Command::new(dir.join(&s.m.exe)).current_dir(&dir).spawn();
                     }
@@ -514,6 +548,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let chose_any = !o.opens.is_empty();
                     win::set_text(s.title, tr("Installing..."));
                     win::enable(s.ok, false);
+                    install_needs(&s.m, &s.files, false, Some(h));
                     match install(&s.me, &s.m, &s.files, &o) {
                         Ok(()) => {
                             s.installed = true;
@@ -527,7 +562,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                                 let (name, _) = browser_names(&s.m);
                                 let _ = std::process::Command::new("explorer.exe").arg(format!("ms-settings:defaultapps?registeredAppUser={}", name.replace(' ', "%20"))).spawn();
                             }
-                            win::show(s.run, true);
+                            win::show(s.run, !s.m.component);
                             win::set_text(s.ok, tr("Finish"));
                             win::enable(s.ok, true);
                         }
@@ -563,8 +598,13 @@ fn wizard(me: Vec<u8>, m: Manifest, files: Vec<(String, Vec<u8>)>, dir: PathBuf)
         let from = win::label(h, &if m.publisher.is_empty() { String::new() } else { fill(tr("From {0}"), &[&m.publisher]) }, 0, font);
         let label = win::label(h, tr("Install to:"), 0, font);
         let dir_box = win::edit(h, &dir.to_string_lossy(), ID_DIR, font, false);
-        let start = win::checkbox(h, tr("A shortcut in the Start menu"), ID_START, font, true);
-        let desk = win::checkbox(h, tr("A shortcut on the desktop"), ID_DESK, font, m.desktop);
+        let start = win::checkbox(h, tr("A shortcut in the Start menu"), ID_START, font, !m.component);
+        let desk = win::checkbox(h, tr("A shortcut on the desktop"), ID_DESK, font, m.desktop && !m.component);
+        // a part other programs use: no shortcuts to choose
+        if m.component {
+            win::show(start, false);
+            win::show(desk, false);
+        }
         let run = win::checkbox(h, &fill(tr("Start {0} now"), &[&m.name]), ID_RUN, font, true);
         win::show(run, false);
         // each kind of file the program can open: the person ticks those to open with it
@@ -652,15 +692,20 @@ fn main() {
         }
         return;
     }
-    let default_dir = if m.all_users {
-        known_folder(&FOLDERID_ProgramFiles).unwrap_or_else(|| PathBuf::from(r"C:\Program Files")).join(m.safe_name())
-    } else {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Programs").join(m.safe_name())
+    let program_files = || known_folder(&FOLDERID_ProgramFiles).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+    let local = || std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let default_dir = match (m.all_users, m.folder.is_empty()) {
+        (true, true) => program_files().join(m.safe_name()),
+        (false, true) => local().join("Programs").join(m.safe_name()),
+        // a folder of its own: where other programs look for it (Phai\WebRuntime)
+        (true, false) => program_files().join(&m.folder),
+        (false, false) => local().join(&m.folder),
     };
     let dir = args.iter().find_map(|a| a.strip_prefix("/D=")).map(PathBuf::from).unwrap_or(default_dir);
     if quiet {
         let opens = m.opens.iter().filter(|o| o.on).map(|o| o.ext.clone()).collect();
         let o = Options { dir, start_menu: !flag("/NOSHORTCUTS"), desktop: m.desktop && !flag("/NOSHORTCUTS"), registry: !flag("/NOREG"), opens };
+        install_needs(&m, &files, true, None);
         if let Err(e) = install(&me, &m, &files, &o) {
             eprintln!("{e}");
             std::process::exit(1);

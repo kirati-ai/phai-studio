@@ -1756,6 +1756,8 @@ pub static THAI: &[(&str, &str)] = &[
     ("Off: the tabs are not shown when it runs - the program chooses the page (a tree beside it, as an Options window's: ui.<id>.select_tab(i) and show_page). The designer still shows them.", "ปิด: ตอนรันไม่แสดงแถบแท็บ - โปรแกรมเลือกหน้าเอง (เช่นมี tree อยู่ข้าง ๆ แบบหน้าต่าง Options: ui.<id>.select_tab(i) และ show_page) หน้าออกแบบยังแสดงแท็บให้เห็น"),
     ("Import Icons (SVG)...", "นำเข้าไอคอน (SVG)..."),
     ("Import Icons", "นำเข้าไอคอน"),
+    ("The setup carries {0} and installs it when the computer has no Phai Web Runtime", "ตัวติดตั้งมี {0} ไปด้วย และติดตั้งให้เมื่อเครื่องยังไม่มี Phai Web Runtime"),
+    ("The program shows web pages, but Phai Web Runtime's setup was not found (PHAI_WEB_RUNTIME_SETUP): without it the pages need Microsoft Edge WebView2", "โปรแกรมนี้แสดงหน้าเว็บ แต่ไม่พบตัวติดตั้งของ Phai Web Runtime (PHAI_WEB_RUNTIME_SETUP) ถ้าไม่มีจะต้องใช้ Microsoft Edge WebView2 แสดงหน้าเว็บ"),
     ("Icon", "ไอคอน"),
     ("One of the project's icons (Project > Import Icons brings SVG icons in); a nav row's icon, or a button's before its words.", "ไอคอนหนึ่งของโปรเจกต์ (เมนู Project > นำเข้าไอคอน นำ SVG เข้ามา) เป็นไอคอนของแถวรายการหน้า หรือของปุ่มหน้าคำ"),
     ("Open a file of a project that has a project file (.phj) first: its icons are kept in the folder the project file names.", "เปิดไฟล์ของโปรเจกต์ที่มีไฟล์โปรเจกต์ (.phj) ก่อน: ไอคอนของโปรเจกต์เก็บในโฟลเดอร์ที่ไฟล์โปรเจกต์บอกไว้"),

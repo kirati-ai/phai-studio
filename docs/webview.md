@@ -66,3 +66,19 @@
   `wake` ถูกเรียกจาก thread ที่อ่านเหตุการณ์ ให้หน้าต่างตื่นมาดู (phai-ui: `PostMessage`)
 - runtime: `Host::stdio(wake)` ได้ `commands` (Receiver) และ `send(&Event)`
 - เทสต์ของ crate ใช้ runtime ปลอมบน pipe สองเส้น ตรวจทุกคำสั่งและเหตุการณ์ทั้งสองทาง
+
+## ติดตั้งครั้งเดียว ใช้ทุกโปรแกรม (แผน ว5, 2026-12-06)
+
+- ตัวติดตั้งของ runtime: `phai-browser/dist/PhaiWebRuntime-<รุ่น>-setup.exe` (99 MB, 92 ไฟล์: runtime, Visual C++ runtime,
+  ANGLE, GStreamer) ทำด้วย `cargo run --release -p phai-browser --example make_installer -- runtime` ใน phai-browser
+  ลงที่ `%LOCALAPPDATA%\Phai\WebRuntime` ไม่ขอสิทธิ์ผู้ดูแลระบบ ไม่มีทางลัด (`Manifest::component`) มีรายการของตัวเองในแอปของ Windows
+- phai-pack: `Manifest::folder` (โฟลเดอร์ของตัวเองแทน `Programs\<ชื่อ>`), `component`, `needs` (`web_runtime_need(...)`):
+  ตัวติดตั้งของโปรแกรมพกตัวติดตั้งของ runtime ไว้เป็น `needs/...` (ไม่ลงเป็นไฟล์ของโปรแกรม) เครื่องไม่มี runtime ก็ถามแล้วติดตั้งให้ก่อน
+  (`/S` ติดตั้งเงียบทั้งคู่)
+- Studio Publish: โปรเจกต์ที่มีฟอร์มใช้ `browser` พกตัวติดตั้ง runtime ไปด้วยเอง (หาจาก `PHAI_WEB_RUNTIME_SETUP`, ข้าง Studio
+  หรือ `phai-browser/dist` ใกล้ Studio) โฟลเดอร์ portable ไม่มีมัน
+- **ลองแล้ว 2026-12-06** (`apps/setup/examples/pack_with_runtime.rs` กับ browser_probe เป็นสองโปรแกรม): เครื่องที่ไม่มี runtime ติดตั้ง
+  Probe A เงียบ 6.7 วินาที runtime ลงพร้อมกัน; Probe B 1.4 วินาที runtime ไม่ลงซ้ำ (ไฟล์เดิม); ถอน Probe A แล้ว Probe B ยังเปิดหน้า
+  เลขไทยด้วย runtime ได้ (`engine=phai`, ชื่อหน้าและ postMessage ได้ครบ)
+- จาก Git Bash ต้องตั้ง `MSYS_NO_PATHCONV=1` ก่อนส่ง `/S` `/D=` `/uninstall` ไม่อย่างนั้น Git Bash แปลงเป็นชื่อโฟลเดอร์ ตัวติดตั้งจึงขึ้นหน้าต่าง
+  ถอนด้วย `uninstall.exe /uninstall /S`

@@ -957,6 +957,39 @@ extern "system" fn code_window_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 /// The kinds of file a published program opens, as Publish's box has them: `.order Shop order,
 /// .quote` - each an extension, then what Explorer calls it (`<product> file` when left out).
 /// Extensions Windows runs or opens itself are refused: a program must not take them over.
+/// Whether a form of the project in `dir` shows web pages (`kind = "browser"`).
+fn uses_browser(dir: &Path) -> bool {
+    let mut stack = vec![dir.join("src")];
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                stack.extend(rd.flatten().map(|e| e.path()));
+            }
+        } else if phai_form::is_form(&p) && std::fs::read_to_string(&p).is_ok_and(|t| t.lines().any(|l| l.replace(' ', "") == "kind=\"browser\"")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Phai Web Runtime's setup to carry in a program's setup: `PHAI_WEB_RUNTIME_SETUP`, else the newest
+/// `PhaiWebRuntime-*-setup.exe` beside Phai Studio or in phai-browser's `dist` near it.
+fn web_runtime_setup() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("PHAI_WEB_RUNTIME_SETUP").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let me = std::env::current_exe().ok()?;
+    let mut dirs: Vec<PathBuf> = vec![me.parent()?.to_path_buf()];
+    dirs.extend(me.ancestors().skip(1).take(5).map(|a| a.join("phai-browser").join("dist")));
+    let mut found: Vec<PathBuf> = dirs
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("PhaiWebRuntime-") && n.ends_with("-setup.exe")))
+        .collect();
+    found.sort();
+    found.pop()
+}
+
 fn publish_file_types(spec: &str, product: &str) -> Result<Vec<(String, String)>, String> {
     const WINDOWS_OWN: [&str; 16] = ["exe", "dll", "com", "bat", "cmd", "lnk", "msi", "ps1", "vbs", "js", "scr", "url", "reg", "sys", "cpl", "pif"];
     let mut out: Vec<(String, String)> = Vec::new();
@@ -7453,9 +7486,29 @@ impl Studio {
                 return fail(self, tf("{0} is not in the project", &[inc]));
             }
         }
+        // A program whose forms show web pages (a `browser` control) needs Phai Web Runtime: its
+        // setup is carried and installed first when the computer has none (docs/webview.md)
+        let mut runtime_note = None;
+        if uses_browser(&dir) {
+            match web_runtime_setup() {
+                Some(p) => {
+                    let file = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    match std::fs::read(&p) {
+                        Ok(data) => {
+                            m.needs.push(phai_pack::web_runtime_need(&file));
+                            files.push((format!("needs/{file}"), data));
+                            runtime_note = Some(tf("The setup carries {0} and installs it when the computer has no Phai Web Runtime", &[&file]));
+                        }
+                        Err(e) => runtime_note = Some(format!("{}: {e}", p.display())),
+                    }
+                }
+                None => runtime_note = Some(t("The program shows web pages, but Phai Web Runtime's setup was not found (PHAI_WEB_RUNTIME_SETUP): without it the pages need Microsoft Edge WebView2").to_string()),
+            }
+        }
         let _ = std::fs::remove_dir_all(&portable);
         let mut written = std::fs::create_dir_all(&portable).and_then(|_| std::fs::write(&setup_path, phai_pack::pack(&stub, &m, &files)));
-        for (rel, data) in &files {
+        // the portable folder is the program alone: what it needs is installed apart
+        for (rel, data) in files.iter().filter(|(r, _)| !r.starts_with("needs/")) {
             if written.is_ok() {
                 let at = portable.join(rel);
                 written = at.parent().map(std::fs::create_dir_all).unwrap_or(Ok(())).and_then(|_| std::fs::write(&at, data));
@@ -7469,6 +7522,9 @@ impl Studio {
         if let Some(b) = self.bottom.as_ref() {
             b.add_line(&said);
             b.add_line(&setup_path.display().to_string());
+            if let Some(n) = &runtime_note {
+                b.add_line(n);
+            }
             // The program is handed to others: a folder of this computer still in it is said.
             for left in cargo::folders_left_in(&bytes, &dir) {
                 b.add_line(&tf("Warning: the program still names {0} - who gets it can read that", &[&left.display().to_string()]));
