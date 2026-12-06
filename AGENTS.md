@@ -83,6 +83,12 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
      Studio's theme system once, for everyone, never to one control for one project. Today the Windows forms'
      CSS has rules for 17 kinds (the rest take the theme's colours); a form for Phai OS has no CSS yet (its look
      is written in phai-surface): Studio's next step (Studio's HANDOFF).
+  7. **the mother may always change her children** (the owner, 2026-12-06: "project แม่ สามารถ แก้ไข project ลูกได้เสมอ"):
+     Studio's session changes a project that is built through Studio whenever Studio's work needs it there (its
+     forms' code written again, a line that takes a new Studio ability, as `live.css = sheet()` in phai-os's phai-app).
+     Then: first `git status` there, and leave alone every file another session has changed and not committed
+     (wait, or say so); `git add` by name; the commit saying it is Studio's session; the change written in that
+     project's HANDOFF; its tests run. Pushing it is the owner's word, as always.
 
 ## Why Phai exists
 
