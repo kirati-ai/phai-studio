@@ -33,6 +33,9 @@ required-features = ["shot"]
 phai-chart = { path = "../phai-chart" }
 # Numbers in a counter style (๑ ๒ ๓, ก ข ค, i ii iii): a report's {page:thai}.
 phai-counter = { path = "../phai-counter" }
+# The browser control's page drawn by Phai's own engine (Phai Web Runtime, installed once): no
+# dependencies, the engine is a process of its own (docs/webview.md).
+phai-webview = { path = "../phai-webview" }
 png = { workspace = true, optional = true }
 # Microsoft's WebView2 COM bindings, on windows 0.62. Only its interfaces and callback helpers are
 # used: WebView2Loader.dll is loaded at run time from beside the program (browser.rs).

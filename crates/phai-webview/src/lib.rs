@@ -169,7 +169,15 @@ pub struct WebView {
 impl WebView {
     /// Starts the runtime at `exe` (from [`runtime`]): no console window, its errors to nowhere.
     pub fn start(exe: &Path, wake: impl Fn() + Send + 'static) -> io::Result<WebView> {
+        WebView::start_with(exe, &[], wake)
+    }
+
+    /// The same with the runtime's arguments: `--profile NAME` keeps this program's cookies and
+    /// site storage apart from other programs' (the program's name; none: kept nowhere),
+    /// `--app` for a web app's own window (phai-webapp).
+    pub fn start_with(exe: &Path, args: &[&str], wake: impl Fn() + Send + 'static) -> io::Result<WebView> {
         let mut cmd = std::process::Command::new(exe);
+        cmd.args(args);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
         {

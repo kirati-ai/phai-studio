@@ -340,6 +340,13 @@ bounds = [0, 0, 640, 480]
 anchor = "left top right bottom"
 ```
 
+**เครื่องยนต์ของไผ่ก่อน** (2026-12-06, คำขอของ phai-browser, docs/webview.md): ถ้าเครื่องมี **Phai Web Runtime**
+(ตัวติดตั้งของมันวางไว้ที่ `%ProgramFiles%\Phai\WebRuntime\` หรือ `%LOCALAPPDATA%\Phai\WebRuntime\`, หรือ `PHAI_WEB_RUNTIME`)
+หน้าเว็บวาดด้วยเครื่องยนต์ของไผ่ (Servo กับ patch ของไผ่: เลขไทย `@counter-style` ฯลฯ) เป็นโปรเซสแยก ไม่ต้องเปิด feature ใด
+โปรแกรมไม่โตขึ้น `window.chrome.webview.postMessage` จากหน้าเว็บมาถึงเหมือนเดิม เพิ่ม `phai_ui::browser::eval(h, script, done)`
+และ `post(h, text)` (ส่งข้อความเข้าหน้า), `engine(h)` บอกว่าใครวาด (`"phai"` / `"edge"`) cookie ของแต่ละโปรแกรมแยกกันที่
+`%LOCALAPPDATA%\Phai\WebRuntime\profiles\<ชื่อโปรแกรม>` ไม่มี runtime (หรือตั้ง `PHAI_WEB_ENGINE=edge`) จึงใช้ WebView2 แบบเดิม:
+
 แสดงหน้าเว็บด้วย Microsoft Edge WebView2 (เหมือน control WebView2 ของ WinForms) ในโค้ด: `ui.page.navigate(url)`
 `ui.page.url()` `ui.page.reload()` `ui.page.go_back()` และ `ui.page.ready()` (เริ่มแสดงได้แล้วหรือยัง)
 `ui.page.allow_certificate_errors_for(host)` ยอมรับใบรับรองที่เซิร์ฟเวอร์ทำขึ้นเองเฉพาะ host นั้น แทนหน้าคำเตือน

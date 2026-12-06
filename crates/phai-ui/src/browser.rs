@@ -1,7 +1,12 @@
 //! A web page inside a window, as WinForms' WebView2 control: `kind = "browser"` in a form,
 //! `url` the page it opens, `ui.<id>.navigate(...)` to open another.
 //!
-//! The page is Microsoft Edge WebView2. It is built only with this crate's `browser` feature,
+//! The page is drawn by **Phai's own engine**, Phai Web Runtime, when it is installed (phai-browser's
+//! request, docs/plan-big-requests.md ว4): a process of its own, Servo with Phai's patches, that
+//! this control talks to through crate phai-webview (docs/webview.md): the page's pictures drawn
+//! here, the mouse and keys sent there, `window.chrome.webview.postMessage` heard as before. No
+//! feature is needed for it. Without the runtime (or with `PHAI_WEB_ENGINE=edge`) the page is
+//! Microsoft Edge WebView2, as before: It is built only with this crate's `browser` feature,
 //! which brings in Microsoft's WebView2 COM bindings (`webview2-com`); a program that does not
 //! turn it on still compiles, and the control says in its place that the page cannot be shown.
 //! The designer never opens a page: it shows the address in a frame ([`placeholder`]).
@@ -42,6 +47,8 @@ struct Browser {
     message: String,
     #[cfg(feature = "browser")]
     view: Option<engine::View>,
+    /// The page in Phai Web Runtime, when it draws it.
+    phai: Option<phai_engine::Page>,
 }
 
 /// A browser control showing `url` (empty: a blank page).
@@ -89,6 +96,7 @@ fn make(parent: HWND, id: i32, url: &str, note: String) -> HWND {
             message: String::new(),
             #[cfg(feature = "browser")]
             view: None,
+            phai: None,
         }),
     );
     h
@@ -99,6 +107,10 @@ pub fn navigate(h: impl Into<HWND>, url: &str) {
     let h: HWND = h.into();
     let Some(b) = (unsafe { win::state::<Browser>(h) }) else { return };
     b.url = url.trim().to_string();
+    if let Some(p) = &mut b.phai {
+        p.open(&b.url);
+        return;
+    }
     #[cfg(feature = "browser")]
     if let Some(v) = &b.view {
         v.navigate(&b.url);
@@ -132,6 +144,9 @@ const WM_MESSAGE: u32 = wm::WM_APP + 0x0B11;
 pub fn url(h: impl Into<HWND>) -> String {
     let h: HWND = h.into();
     let Some(b) = (unsafe { win::state::<Browser>(h) }) else { return String::new() };
+    if let Some(p) = b.phai.as_ref().filter(|p| !p.url.is_empty()) {
+        return p.url.clone();
+    }
     #[cfg(feature = "browser")]
     if let Some(s) = b.view.as_ref().and_then(engine::View::source) {
         return s;
@@ -141,22 +156,57 @@ pub fn url(h: impl Into<HWND>) -> String {
 
 /// Loads the page again.
 pub fn reload(h: impl Into<HWND>) {
+    let Some(b) = (unsafe { win::state::<Browser>(h.into()) }) else { return };
+    if let Some(p) = &mut b.phai {
+        p.view.send(&phai_webview::Command::Reload);
+        return;
+    }
     #[cfg(feature = "browser")]
-    if let Some(v) = unsafe { win::state::<Browser>(h.into()) }.and_then(|b| b.view.as_ref()) {
+    if let Some(v) = b.view.as_ref() {
         v.reload();
     }
-    #[cfg(not(feature = "browser"))]
-    let _ = h.into();
 }
 
 /// The page before this one, as the browser's Back button.
 pub fn go_back(h: impl Into<HWND>) {
+    let Some(b) = (unsafe { win::state::<Browser>(h.into()) }) else { return };
+    if let Some(p) = &mut b.phai {
+        p.view.send(&phai_webview::Command::Back);
+        return;
+    }
     #[cfg(feature = "browser")]
-    if let Some(v) = unsafe { win::state::<Browser>(h.into()) }.and_then(|b| b.view.as_ref()) {
+    if let Some(v) = b.view.as_ref() {
         v.go_back();
     }
-    #[cfg(not(feature = "browser"))]
-    let _ = h.into();
+}
+
+/// Which engine shows the page: `"phai"` (Phai Web Runtime), `"edge"` (WebView2), or `""` (none yet).
+pub fn engine(h: impl Into<HWND>) -> &'static str {
+    let Some(b) = (unsafe { win::state::<Browser>(h.into()) }) else { return "" };
+    if b.phai.is_some() {
+        return "phai";
+    }
+    #[cfg(feature = "browser")]
+    if b.view.is_some() {
+        return "edge";
+    }
+    ""
+}
+
+/// Runs `script` in the page (Phai Web Runtime only); its result comes back to `done` on the
+/// window's thread. False when the page is not Phai's.
+pub fn eval(h: impl Into<HWND>, script: &str, done: impl FnOnce(String) + 'static) -> bool {
+    let Some(p) = (unsafe { win::state::<Browser>(h.into()) }).and_then(|b| b.phai.as_mut()) else { return false };
+    let id = p.view.eval(script);
+    p.waiting.push((id, Box::new(done)));
+    true
+}
+
+/// Sends the page a message: `window.chrome.webview`'s `message` event (Phai Web Runtime only).
+pub fn post(h: impl Into<HWND>, text: &str) -> bool {
+    let Some(p) = (unsafe { win::state::<Browser>(h.into()) }).and_then(|b| b.phai.as_mut()) else { return false };
+    p.view.send(&phai_webview::Command::Post(text.to_string()));
+    true
 }
 
 /// Accepts a certificate the computer does not trust - one a server made itself - for `host` only
@@ -185,20 +235,41 @@ pub fn host_of(url: &str) -> String {
     host.to_ascii_lowercase()
 }
 
-/// Whether a page is showing (WebView2 started).
+/// Whether a page is showing (Phai Web Runtime or WebView2 started).
 pub fn ready(h: impl Into<HWND>) -> bool {
+    let Some(b) = (unsafe { win::state::<Browser>(h.into()) }) else { return false };
     #[cfg(feature = "browser")]
-    {
-        unsafe { win::state::<Browser>(h.into()) }.is_some_and(|b| b.view.is_some())
+    if b.view.is_some() {
+        return true;
     }
-    #[cfg(not(feature = "browser"))]
-    {
-        let _ = h.into();
-        false
-    }
+    b.phai.as_ref().is_some_and(|p| p.ready)
 }
 
 fn start(h: HWND) {
+    // Phai's own engine first (PHAI_WEB_ENGINE=edge: WebView2 even so)
+    let edge_asked = std::env::var("PHAI_WEB_ENGINE").is_ok_and(|e| e.eq_ignore_ascii_case("edge"));
+    if !edge_asked {
+        if let Some(exe) = phai_webview::runtime() {
+            match phai_engine::Page::start(h, &exe) {
+                Ok(mut p) => {
+                    let Some(b) = (unsafe { win::state::<Browser>(h) }) else { return };
+                    if let Some(host) = &b.trusted_host {
+                        p.view.send(&phai_webview::Command::TrustHost(host.clone()));
+                    }
+                    p.open(&b.url);
+                    b.phai = Some(p);
+                    b.note.clear();
+                    fit(h);
+                    return;
+                }
+                Err(e) => {
+                    if let Some(b) = unsafe { win::state::<Browser>(h) } {
+                        b.note = crate::text::tf("The page cannot be opened: {0}", &[&e]);
+                    }
+                }
+            }
+        }
+    }
     #[cfg(feature = "browser")]
     {
         // Making WebView2 pumps messages, and the program's own may run in that time - a
@@ -219,7 +290,9 @@ fn start(h: HWND) {
     #[cfg(not(feature = "browser"))]
     {
         let Some(b) = (unsafe { win::state::<Browser>(h) }) else { return };
-        b.note = t("This program was built without phai-ui's browser feature, so the page cannot be shown.").to_string();
+        if b.note.is_empty() {
+            b.note = t("The page cannot be shown: Phai Web Runtime is not installed on this computer.").to_string();
+        }
     }
     unsafe {
         let _ = Gdi::InvalidateRect(Some(h), None, true);
@@ -227,6 +300,14 @@ fn start(h: HWND) {
 }
 
 fn fit(h: HWND) {
+    if let Some(p) = unsafe { win::state::<Browser>(h) }.and_then(|b| b.phai.as_mut()) {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = wm::GetClientRect(h, &mut r);
+        }
+        p.resize((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32, win::dpi(h) as f32 / 96.0);
+        return;
+    }
     #[cfg(feature = "browser")]
     if let Some(v) = unsafe { win::state::<Browser>(h) }.and_then(|b| b.view.as_ref()) {
         let mut r = RECT::default();
@@ -240,6 +321,10 @@ fn fit(h: HWND) {
 }
 
 extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // the page in Phai Web Runtime: its events, its picture, the mouse and keys
+    if let Some(r) = phai_engine::message(h, msg, w, l) {
+        return r;
+    }
     match msg {
         WM_START => {
             start(h);
@@ -267,6 +352,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             let mut r = RECT::default();
             let _ = wm::GetClientRect(h, &mut r);
             win::fill(dc, &r, win::window_background_for(h));
+            phai_engine::paint(h, dc);
             let note = win::state::<Browser>(h).map(|b| b.note.clone()).unwrap_or_default();
             if !note.is_empty() {
                 // A frame, so the control can be seen and placed, and the note in the middle.
@@ -515,4 +601,315 @@ mod engine {
         }
     }
 
+}
+
+/// The page in Phai Web Runtime (docs/webview.md): started as a process of its own, its pictures
+/// drawn on the control, the mouse and keys sent to it.
+mod phai_engine {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use phai_webview::{Button, Command, DialogKind, Event, Key, Mouse, WebView};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi;
+    use windows::Win32::UI::Input::KeyboardAndMouse as kb;
+    use windows::Win32::UI::WindowsAndMessaging as wm;
+
+    use crate::win;
+
+    /// Posted by the thread that hears the runtime: events wait.
+    const WM_EVENTS: u32 = wm::WM_APP + 0x0B12;
+    const WM_MOUSELEAVE: u32 = 0x02A3;
+
+    pub(super) struct Page {
+        pub view: WebView,
+        /// The runtime said it is up.
+        pub ready: bool,
+        pub url: String,
+        pub title: String,
+        /// The page's last picture: width, height, B G R A.
+        frame: Option<(u32, u32, Vec<u8>)>,
+        cursor: String,
+        /// A WM_EVENTS is on its way (one at a time, however many events come).
+        posted: Arc<AtomicBool>,
+        /// Scripts run with `eval`, waiting for their result.
+        pub waiting: Vec<(u32, Box<dyn FnOnce(String)>)>,
+        size: (u32, u32, f32),
+        tracking: bool,
+    }
+
+    impl Page {
+        pub fn start(h: HWND, exe: &std::path::Path) -> Result<Page, String> {
+            let posted = Arc::new(AtomicBool::new(false));
+            let flag = posted.clone();
+            let window = h.0 as isize;
+            // each program its own cookies and site storage, by its name
+            let profile = std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "phai".into());
+            let view = WebView::start_with(exe, &["--profile", &profile], move || {
+                if !flag.swap(true, Ordering::AcqRel) {
+                    unsafe {
+                        let _ = wm::PostMessageW(Some(HWND(window as *mut _)), WM_EVENTS, WPARAM(0), LPARAM(0));
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+            Ok(Page { view, ready: false, url: String::new(), title: String::new(), frame: None, cursor: "default".into(), posted, waiting: Vec::new(), size: (0, 0, 1.0), tracking: false })
+        }
+
+        pub fn open(&mut self, url: &str) {
+            let target = if url.trim().is_empty() { "about:blank" } else { url.trim() };
+            self.view.send(&Command::Open(target.to_string()));
+        }
+
+        pub fn resize(&mut self, w: u32, h: u32, scale: f32) {
+            if (w, h, scale) != self.size {
+                self.size = (w, h, scale);
+                self.view.send(&Command::Resize { width: w, height: h, scale });
+            }
+        }
+    }
+
+    fn page(h: HWND) -> Option<&'static mut Page> {
+        unsafe { win::state::<super::Browser>(h) }.and_then(|b| b.phai.as_mut())
+    }
+
+    /// The page's picture on `dc` at the control's top left.
+    pub(super) fn paint(h: HWND, dc: Gdi::HDC) {
+        let Some((w, hh, px)) = page(h).and_then(|p| p.frame.as_ref()) else { return };
+        let info = Gdi::BITMAPINFO {
+            bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: *w as i32, biHeight: -(*hh as i32), biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        unsafe {
+            Gdi::SetDIBitsToDevice(dc, 0, 0, *w, *hh, 0, 0, 0, *hh, px.as_ptr() as *const _, &info, Gdi::DIB_RGB_COLORS);
+        }
+    }
+
+    /// The events come: a picture drawn, a message handed on, a dialog asked.
+    fn events(h: HWND) {
+        let Some(p) = page(h) else { return };
+        p.posted.store(false, Ordering::Release);
+        let mut repaint = false;
+        let mut messages = Vec::new();
+        let mut asks = Vec::new();
+        let mut done = Vec::new();
+        for e in p.view.events() {
+            match e {
+                Event::Ready { .. } => p.ready = true,
+                Event::Frame { width, height, bgra } => {
+                    p.frame = Some((width, height, bgra));
+                    repaint = true;
+                }
+                Event::Url(u) => p.url = u,
+                Event::Title(t) => p.title = t,
+                Event::Cursor(c) => p.cursor = c,
+                Event::Message(m) => messages.push(m),
+                Event::EvalDone { id, result } => {
+                    if let Some(i) = p.waiting.iter().position(|(w, _)| *w == id) {
+                        done.push((p.waiting.remove(i).1, result));
+                    }
+                }
+                Event::NewWindow(u) if !u.is_empty() => p.view.send(&Command::Open(u)),
+                Event::Dialog { id, kind, text, value } => asks.push((id, kind, text, value)),
+                Event::Failed(why) => {
+                    if let Some(b) = unsafe { win::state::<super::Browser>(h) } {
+                        b.note = crate::text::tf("The page cannot be opened: {0}", &[&why]);
+                    }
+                    repaint = true;
+                }
+                Event::Gone => {
+                    if let Some(b) = unsafe { win::state::<super::Browser>(h) } {
+                        b.note = crate::text::t("Phai Web Runtime has closed.").to_string();
+                        if let Some(p) = b.phai.as_mut() {
+                            p.frame = None;
+                        }
+                    }
+                    repaint = true;
+                }
+                _ => {}
+            }
+        }
+        if repaint {
+            unsafe {
+                let _ = Gdi::InvalidateRect(Some(h), None, false);
+            }
+        }
+        for (f, r) in done {
+            f(r);
+        }
+        for m in messages {
+            super::receive(h, &m);
+        }
+        // the page's alert, confirm and prompt, asked as Windows asks, then answered
+        for (id, kind, text, value) in asks {
+            let owner = unsafe { wm::GetAncestor(h, wm::GA_ROOT) };
+            let title = page(h).map(|p| p.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| crate::text::t("Web page").to_string());
+            let (ok, typed) = match kind {
+                DialogKind::Alert => (win::message(Some(owner), &text, &title, wm::MB_ICONINFORMATION) != wm::IDCANCEL, String::new()),
+                DialogKind::Confirm => (win::message(Some(owner), &text, &title, wm::MB_OKCANCEL | wm::MB_ICONQUESTION) == wm::IDOK, String::new()),
+                DialogKind::Prompt => match crate::dialogs::ask(Some(owner), &title, &text, &value, false) {
+                    Some(s) => (true, s),
+                    None => (false, String::new()),
+                },
+            };
+            if let Some(p) = page(h) {
+                p.view.send(&Command::Answer { id, ok, text: typed });
+            }
+        }
+    }
+
+    fn xy(l: LPARAM) -> (i32, i32) {
+        ((l.0 & 0xFFFF) as i16 as i32, ((l.0 >> 16) & 0xFFFF) as i16 as i32)
+    }
+
+    fn down(vk: kb::VIRTUAL_KEY) -> bool {
+        unsafe { kb::GetKeyState(vk.0 as i32) < 0 }
+    }
+
+    /// A key's name as the DOM has it, for the keys that are not letters.
+    fn named(vk: u16) -> Option<&'static str> {
+        Some(match vk {
+            0x08 => "Backspace",
+            0x09 => "Tab",
+            0x0D => "Enter",
+            0x1B => "Escape",
+            0x21 => "PageUp",
+            0x22 => "PageDown",
+            0x23 => "End",
+            0x24 => "Home",
+            0x25 => "ArrowLeft",
+            0x26 => "ArrowUp",
+            0x27 => "ArrowRight",
+            0x28 => "ArrowDown",
+            0x2D => "Insert",
+            0x2E => "Delete",
+            0x70 => "F1",
+            0x71 => "F2",
+            0x72 => "F3",
+            0x73 => "F4",
+            0x74 => "F5",
+            0x75 => "F6",
+            0x76 => "F7",
+            0x77 => "F8",
+            0x78 => "F9",
+            0x79 => "F10",
+            0x7A => "F11",
+            0x7B => "F12",
+            _ => return None,
+        })
+    }
+
+    fn key(vk: u16, is_down: bool) -> Option<Key> {
+        let ctrl = down(kb::VK_CONTROL);
+        let alt = down(kb::VK_MENU);
+        let name = match named(vk) {
+            Some(n) => n.to_string(),
+            // with Ctrl or Alt a letter or digit is a shortcut (Ctrl+A, Ctrl+C): its own key
+            None if (ctrl || alt) && (0x30..=0x39).contains(&vk) || (ctrl || alt) && (0x41..=0x5A).contains(&vk) => (vk as u8 as char).to_ascii_lowercase().to_string(),
+            None => return None,
+        };
+        Some(Key { down: is_down, key: name, ctrl, shift: down(kb::VK_SHIFT), alt, meta: false })
+    }
+
+    fn css_cursor(name: &str) -> windows::core::PCWSTR {
+        match name {
+            "pointer" => wm::IDC_HAND,
+            "text" | "vertical-text" => wm::IDC_IBEAM,
+            "wait" => wm::IDC_WAIT,
+            "progress" => wm::IDC_APPSTARTING,
+            "crosshair" | "cell" => wm::IDC_CROSS,
+            "help" => wm::IDC_HELP,
+            "not-allowed" | "no-drop" => wm::IDC_NO,
+            "move" | "all-scroll" | "grab" | "grabbing" => wm::IDC_SIZEALL,
+            "ew-resize" | "e-resize" | "w-resize" | "col-resize" => wm::IDC_SIZEWE,
+            "ns-resize" | "n-resize" | "s-resize" | "row-resize" => wm::IDC_SIZENS,
+            "nwse-resize" | "nw-resize" | "se-resize" => wm::IDC_SIZENWSE,
+            "nesw-resize" | "ne-resize" | "sw-resize" => wm::IDC_SIZENESW,
+            _ => wm::IDC_ARROW,
+        }
+    }
+
+    /// The control's messages the page takes; none: the control's own.
+    pub(super) fn message(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        if msg == WM_EVENTS {
+            events(h);
+            return Some(LRESULT(0));
+        }
+        let p = page(h)?;
+        let button = |m: u32| match m {
+            wm::WM_RBUTTONDOWN | wm::WM_RBUTTONUP => Button::Right,
+            wm::WM_MBUTTONDOWN | wm::WM_MBUTTONUP => Button::Middle,
+            _ => Button::Left,
+        };
+        match msg {
+            wm::WM_MOUSEMOVE => {
+                if !p.tracking {
+                    let mut t = kb::TRACKMOUSEEVENT { cbSize: std::mem::size_of::<kb::TRACKMOUSEEVENT>() as u32, dwFlags: kb::TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+                    unsafe {
+                        let _ = kb::TrackMouseEvent(&mut t);
+                    }
+                    p.tracking = true;
+                }
+                let (x, y) = xy(l);
+                p.view.send(&Command::Mouse(Mouse::Move { x, y }));
+            }
+            WM_MOUSELEAVE => {
+                p.tracking = false;
+                p.view.send(&Command::Mouse(Mouse::Leave));
+            }
+            wm::WM_LBUTTONDOWN | wm::WM_RBUTTONDOWN | wm::WM_MBUTTONDOWN => {
+                unsafe {
+                    let _ = kb::SetFocus(Some(h));
+                    kb::SetCapture(h);
+                }
+                let (x, y) = xy(l);
+                p.view.send(&Command::Mouse(Mouse::Down { x, y, button: button(msg) }));
+            }
+            wm::WM_LBUTTONUP | wm::WM_RBUTTONUP | wm::WM_MBUTTONUP => {
+                unsafe {
+                    let _ = kb::ReleaseCapture();
+                }
+                let (x, y) = xy(l);
+                p.view.send(&Command::Mouse(Mouse::Up { x, y, button: button(msg) }));
+            }
+            wm::WM_MOUSEWHEEL | wm::WM_MOUSEHWHEEL => {
+                // a notch (120) is three lines, as Windows scrolls; on screen coordinates
+                let notches = ((w.0 >> 16) & 0xFFFF) as i16 as f32 / 120.0;
+                let mut pt = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 };
+                unsafe {
+                    let _ = Gdi::ScreenToClient(h, &mut pt);
+                }
+                let (dx, dy) = if msg == wm::WM_MOUSEWHEEL { (0.0, -notches * 3.0) } else { (notches * 3.0, 0.0) };
+                p.view.send(&Command::Wheel { x: pt.x, y: pt.y, dx, dy });
+            }
+            wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN | wm::WM_KEYUP | wm::WM_SYSKEYUP => {
+                let is_down = matches!(msg, wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN);
+                match key(w.0 as u16, is_down) {
+                    Some(k) => p.view.send(&Command::Key(k)),
+                    // letters come as WM_CHAR (Thai from the keyboard's layout, an input method's words)
+                    None => return None,
+                }
+            }
+            wm::WM_CHAR => {
+                let c = w.0 as u32;
+                // control characters are keys (sent as WM_KEYDOWN); a surrogate pair's halves joined
+                if c >= 0x20 && !down(kb::VK_CONTROL) {
+                    if let Some(ch) = char::from_u32(c) {
+                        p.view.send(&Command::Text(ch.to_string()));
+                    }
+                }
+            }
+            wm::WM_GETDLGCODE => return Some(LRESULT((wm::DLGC_WANTALLKEYS | wm::DLGC_WANTARROWS | wm::DLGC_WANTCHARS | wm::DLGC_WANTTAB) as isize)),
+            wm::WM_SETFOCUS => p.view.send(&Command::Focus(true)),
+            wm::WM_KILLFOCUS => p.view.send(&Command::Focus(false)),
+            wm::WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == wm::HTCLIENT => unsafe {
+                if let Ok(c) = wm::LoadCursorW(None, css_cursor(&p.cursor)) {
+                    wm::SetCursor(Some(c));
+                }
+                return Some(LRESULT(1));
+            },
+            _ => return None,
+        }
+        Some(LRESULT(0))
+    }
 }

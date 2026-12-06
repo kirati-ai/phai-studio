@@ -1,9 +1,12 @@
 //! The browser control in a window that is never shown: told an address while WebView2 is still
 //! starting (as a program's `loaded` does), it must open that address once it is ready.
 //!
-//!   cargo run -p phai-ui --features browser --example browser_probe -- <url> [seconds] [trusted host]
+//!   cargo run -p phai-ui --example browser_probe -- <url> [seconds] [trusted host] [picture.png]
 //!
-//! Needs WebView2Loader.dll beside the example. Prints what the control says it shows at the end.
+//! The page is Phai Web Runtime's when it is found (PHAI_WEB_RUNTIME, docs/webview.md); with
+//! `--features browser` and PHAI_WEB_ENGINE=edge, WebView2's (WebView2Loader.dll beside the
+//! example). Prints the engine, what the control shows, the page's title (read with a script) and
+//! the last message the page posted; a fourth argument shows the window and saves its picture.
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -23,6 +26,13 @@ fn main() {
         // WS_OVERLAPPEDWINDOW without WS_VISIBLE, far off the screen: nothing is ever drawn on it.
         wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, -32000, -32000, 800, 600, None, None, Some(phai_ui::win::instance()), None).unwrap()
     };
+    // a fourth argument: the window on screen, to be photographed
+    if args.get(4).is_some() {
+        unsafe {
+            let _ = wm::SetWindowPos(parent, None, 40, 40, 816, 639, wm::SWP_NOZORDER);
+            let _ = wm::ShowWindow(parent, wm::SW_SHOWNOACTIVATE);
+        }
+    }
     let page = phai_ui::browser::browser(parent, 1, "");
     // A third argument: the host whose self-made certificate is accepted.
     if let Some(host) = args.get(3) {
@@ -45,7 +55,27 @@ fn main() {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    println!("ready={} url={}", phai_ui::browser::ready(page), phai_ui::browser::url(page));
+    let title = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let t2 = title.clone();
+    if phai_ui::browser::eval(page, "document.title", move |r| *t2.borrow_mut() = r) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while title.borrow().is_empty() && std::time::Instant::now() < until {
+            unsafe {
+                while wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE).as_bool() {
+                    let _ = wm::TranslateMessage(&msg);
+                    wm::DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+    println!("engine={} ready={} url={} title={} message={}", phai_ui::browser::engine(page), phai_ui::browser::ready(page), phai_ui::browser::url(page), title.borrow(), phai_ui::browser::message(page));
+    #[cfg(feature = "shot")]
+    if let Some(out) = args.get(4) {
+        if let Err(e) = phai_ui::shot::save(page, std::path::Path::new(out)) {
+            eprintln!("{out}: {e}");
+        }
+    }
     unsafe {
         let _ = wm::DestroyWindow(parent);
     }

@@ -191,3 +191,30 @@ fn pictures_per_second_through_a_pipe() {
     let s = t.elapsed().as_secs_f64();
     println!("{n} pictures of 1280x800 in {s:.3} s: {:.0} a second, {:.0} MB/s", n as f64 / s, n as f64 * 4.096 / s);
 }
+
+/// The real runtime (PHAI_WEB_RUNTIME, or one installed): it says it is up, opens a page, draws
+/// it and hears what the page posts. `PHAI_WEB_RUNTIME=... cargo test -p phai-webview -- --ignored real`
+#[test]
+#[ignore]
+fn the_real_runtime_opens_a_page() {
+    let exe = runtime().expect("Phai Web Runtime: set PHAI_WEB_RUNTIME");
+    let mut v = WebView::start(&exe, || {}).unwrap();
+    let t = std::time::Instant::now();
+    let ready = v.wait(Duration::from_secs(20));
+    println!("first event after {:.2} s: {ready:?}", t.elapsed().as_secs_f64());
+    assert!(matches!(ready, Some(Event::Ready { .. })));
+    v.send(&Command::Resize { width: 400, height: 300, scale: 1.0 });
+    v.send(&Command::Open("data:text/html;charset=utf-8,<title>ok</title><ol style='list-style:thai' start=5><li>a</ol><script>chrome.webview.postMessage('hi')</script>".into()));
+    let (mut title, mut message, mut frame) = (String::new(), String::new(), false);
+    while t.elapsed() < Duration::from_secs(20) && (title.is_empty() || message.is_empty() || !frame) {
+        match v.wait(Duration::from_millis(200)) {
+            Some(Event::Title(s)) => title = s,
+            Some(Event::Message(s)) => message = s,
+            Some(Event::Frame { width, height, .. }) => frame = (width, height) == (400, 300),
+            Some(e) => println!("{e:?}"),
+            None => {}
+        }
+    }
+    println!("all heard after {:.2} s", t.elapsed().as_secs_f64());
+    assert_eq!((title.as_str(), message.as_str(), frame), ("ok", "hi", true));
+}
