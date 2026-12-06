@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/phai-chart", "crates/phai-counter", "crates/phai-webview", "crates/phai-surface", "crates/phai-icon", "crates/phai-ui", "crates/phai-form", "crates/phai-design", "crates/phai-editor", "crates/phai-debug", "crates/phai-data", "crates/phai-pack", "crates/phai-web", "crates/phai-update", "apps/setup", "apps/gallery", "apps/studio", "apps/sample", "apps/webapp"]
+members = ["crates/phai-chart", "crates/phai-counter", "crates/phai-theme", "crates/phai-webview", "crates/phai-surface", "crates/phai-icon", "crates/phai-ui", "crates/phai-form", "crates/phai-design", "crates/phai-editor", "crates/phai-debug", "crates/phai-data", "crates/phai-pack", "crates/phai-web", "crates/phai-update", "apps/setup", "apps/gallery", "apps/studio", "apps/sample", "apps/webapp"]
 
 [workspace.package]
 version = "0.2.24"

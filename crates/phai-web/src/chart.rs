@@ -88,7 +88,7 @@ pub fn set_data_text(h: HWND, text: &str) {
 }
 
 /// Its table as text (as [`set_data_text`]) with its headings `heads` in place of the text's first
-/// line: Studio's code gives them translated, one name at a time (`&[t("Time"), t("Wind 1")]`).
+/// line: Studio's code gives them translated, one name at a time (each heading through the program's `t`).
 pub fn set_data_heads(h: HWND, heads: &[&str], text: &str) {
     set_data_text(h, &Data::with_heads(text, heads));
 }

@@ -55,9 +55,9 @@ fn main() {
     // phai-ui's source under phai-ui/, phai-web's (the same program in a browser) under phai-web/,
     // and phai-data's (a form bound to a database table) under
     // phai-data/, each Cargo.toml standing alone; and the crates they take by path beside them
-    // (`../phai-chart`): a chart's drawing, counter styles, the web page's engine. Without them a
+    // (`../phai-chart`): a chart's drawing, counter styles, the web page's engine, the CSS themes. Without them a
     // project made with the installed Studio does not build (seen 2026-12-06: phai-chart missing).
-    for lib in ["phai-ui", "phai-data", "phai-web", "phai-chart", "phai-counter", "phai-webview"] {
+    for lib in ["phai-ui", "phai-data", "phai-web", "phai-chart", "phai-counter", "phai-webview", "phai-theme"] {
         let dir = root.join("crates").join(lib);
         let mut lib_files = Vec::new();
         files_under(&dir, &dir, &mut lib_files);

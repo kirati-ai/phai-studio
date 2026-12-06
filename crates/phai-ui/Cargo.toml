@@ -31,6 +31,8 @@ required-features = ["shot"]
 [dependencies]
 # How a chart is laid out and drawn - the same drawing as phai-web's.
 phai-chart = { path = "../phai-chart" }
+# Themes as CSS: the sheet reader shared with phai-surface (forms for Phai OS).
+phai-theme = { path = "../phai-theme" }
 # Numbers in a counter style (๑ ๒ ๓, ก ข ค, i ii iii): a report's {page:thai}.
 phai-counter = { path = "../phai-counter" }
 # The browser control's page drawn by Phai's own engine (Phai Web Runtime, installed once): no
