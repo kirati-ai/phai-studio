@@ -39,11 +39,51 @@ fn change(h: HWND, f: impl FnOnce(&mut phai_chart::Chart)) {
 
 /// `f` on the chart; drawn again when it says so.
 fn with(h: HWND, f: impl FnOnce(&mut phai_chart::Chart) -> bool) -> bool {
-    let again = CHARTS.with(|c| c.borrow_mut().get_mut(&h.0).map(f)).unwrap_or(false);
+    let (again, told) = CHARTS.with(|c| c.borrow_mut().get_mut(&h.0).map(|c| (f(c), c.take_happened()))).unwrap_or((false, vec![]));
     if again {
         paint::invalidate(h);
     }
+    // the program's events last, once the chart is let go: its handler may change it again
+    for t in told {
+        let name = match t {
+            phai_chart::Happened::PointClicked { series, index } => {
+                LAST.with(|l| l.borrow_mut().entry(h.0).or_default().0 = (series, index));
+                POINT_EVENT
+            }
+            phai_chart::Happened::ZoomChanged => ZOOM_EVENT,
+            phai_chart::Happened::SeriesToggled(k) => {
+                LAST.with(|l| l.borrow_mut().entry(h.0).or_default().1 = k);
+                SERIES_EVENT
+            }
+        };
+        if let (Some(e), Ok(ev)) = (el(h), web_sys::Event::new(name)) {
+            let _ = e.dispatch_event(&ev);
+        }
+    }
     again
+}
+
+/// A point, column or slice clicked: phai-web's own event, its point read with [`point_args`].
+pub const POINT_EVENT: &str = "phai-point";
+/// Zoomed in, moved along or shown all again by the user.
+pub const ZOOM_EVENT: &str = "phai-zoom";
+/// A series hidden or shown by a click on its name in the legend: [`series_args`].
+pub const SERIES_EVENT: &str = "phai-series";
+
+thread_local! {
+    /// Each chart's last point clicked and last series toggled, for the events' arguments.
+    static LAST: RefCell<HashMap<u32, ((usize, usize), usize)>> = RefCell::new(HashMap::new());
+}
+
+/// The point PointClicked was about.
+pub fn point_args(h: HWND) -> crate::events::PointEventArgs {
+    let (series, index) = LAST.with(|l| l.borrow().get(&h.0).map(|x| x.0)).unwrap_or_default();
+    crate::events::PointEventArgs { series, index }
+}
+
+/// The series SeriesToggled was about.
+pub fn series_args(h: HWND) -> crate::events::ItemEventArgs {
+    crate::events::ItemEventArgs { index: LAST.with(|l| l.borrow().get(&h.0).map(|x| x.1)).unwrap_or_default() }
 }
 
 fn read<R>(h: HWND, f: impl FnOnce(&phai_chart::Chart) -> R) -> Option<R> {
@@ -104,6 +144,11 @@ pub fn chart(h: HWND) {
             with(h, |c| c.hover(x, y));
         }
     });
+    // let go on it: a click (a point told) or a drag's end; then the page's, for a drag let go outside
+    listen(target, "mouseup", move |m: web_sys::MouseEvent| {
+        let (x, y) = at(h, &m);
+        with(h, |c| c.release(x, y));
+    });
     listen(&page, "mouseup", move |m: web_sys::MouseEvent| {
         if read(h, |c| c.drag.is_some()).unwrap_or(false) {
             let (x, y) = at(h, &m);
@@ -111,11 +156,7 @@ pub fn chart(h: HWND) {
         }
     });
     listen(target, "dblclick", move |_: web_sys::MouseEvent| {
-        with(h, |c| {
-            let was = c.zoomed();
-            c.reset_zoom();
-            was
-        });
+        with(h, |c| c.reset_by_user());
     });
     listen(target, "wheel", move |w: web_sys::WheelEvent| {
         let (x, y) = at(h, &w);
@@ -134,9 +175,8 @@ pub fn chart(h: HWND) {
     listen(target, "keydown", move |k: web_sys::KeyboardEvent| {
         if k.key() == "Escape" {
             with(h, |c| {
-                let was = c.zoomed() || c.drag.is_some();
-                c.reset_zoom();
-                was
+                let dragging = c.drag.take().is_some();
+                c.reset_by_user() || dragging
             });
         }
     });
@@ -189,7 +229,9 @@ fn command(h: HWND, id: &str) {
         ID_SVG => export_svg(h, ""),
         ID_CSV => export_csv(h, ""),
         ID_PRINT => print(h),
-        ID_ALL => reset_zoom(h),
+        ID_ALL => {
+            with(h, |c| c.reset_by_user());
+        }
         _ => {}
     }
 }
@@ -322,6 +364,21 @@ pub fn zoomed(h: HWND) -> bool {
 /// Whether series `k` is shown: a click on its name in the legend hides it.
 pub fn series_shown(h: HWND, k: usize) -> bool {
     read(h, |c| !c.off.get(k).copied().unwrap_or(false) && !c.styles.get(k).is_some_and(|s| s.hidden)).unwrap_or(false)
+}
+
+/// Category `index`'s value in series `series` (both from 0): NaN where there is none.
+pub fn value(h: HWND, index: usize, series: usize) -> f64 {
+    read(h, |c| c.data.value(index, series)).unwrap_or(f64::NAN)
+}
+
+/// Category `index`'s name - its time, its month.
+pub fn label(h: HWND, index: usize) -> String {
+    read(h, |c| c.data.labels.get(index).cloned().unwrap_or_default()).unwrap_or_default()
+}
+
+/// Series `k`'s name, as in the table's first line.
+pub fn series_name(h: HWND, k: usize) -> String {
+    read(h, |c| c.data.series().get(k).cloned().unwrap_or_default()).unwrap_or_default()
 }
 
 /// Series `k` shown or hidden, as a click on its name in the legend does.

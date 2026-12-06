@@ -5,7 +5,7 @@
 //! the line in every form's code file; phai-web has the same names, so the file builds for the
 //! web too.
 
-pub use crate::events::{ClosingEventArgs, FileDropEventArgs, FileOkEventArgs, ItemEventArgs, KeyEventArgs, KeyPressEventArgs, MouseButton, MouseEventArgs};
+pub use crate::events::{ClosingEventArgs, FileDropEventArgs, FileOkEventArgs, ItemEventArgs, KeyEventArgs, KeyPressEventArgs, MouseButton, MouseEventArgs, PointEventArgs};
 pub use crate::form::{message_box, DialogResult, MessageBoxButtons, MessageBoxIcon};
 pub use crate::paint::PaintEventArgs;
 pub use crate::print::PrintPageEventArgs;

@@ -1705,6 +1705,24 @@ impl Chart {
     pub fn series_shown(self, k: usize) -> bool {
         crate::chart::series_shown(self.0, k)
     }
+    /// Category `index`'s value in series `series` (both from 0, as PointClicked gives them); NaN where there is none.
+    /// ไทย: ค่าของหมวดที่ index ในชุดที่ series (นับจาก 0 เหมือนที่ PointClicked ให้มา) · ไม่มีค่า = NaN
+    /// Example: `let v = ui.sales.value(e.index, e.series);`
+    pub fn value(self, index: usize, series: usize) -> f64 {
+        crate::chart::value(self.0, index, series)
+    }
+    /// Category `index`'s name: its time, its month.
+    /// ไทย: ชื่อของหมวดที่ index เช่น เวลา เดือน
+    /// Example: `let month = ui.sales.label(e.index);`
+    pub fn label(self, index: usize) -> String {
+        crate::chart::label(self.0, index)
+    }
+    /// Series `k`'s name, as in the table's first line.
+    /// ไทย: ชื่อของชุดที่ k ตามแถวแรกของตาราง
+    /// Example: `let name = ui.sales.series_name(e.series);`
+    pub fn series_name(self, k: usize) -> String {
+        crate::chart::series_name(self.0, k)
+    }
     /// The chart saved as a PNG picture, as large as it is on the screen.
     /// ไทย: บันทึกกราฟเป็นภาพ PNG ขนาดเท่าบนจอ
     /// Example: `ui.speed.export_png(std::path::Path::new("wind.png"))?;`

@@ -46,6 +46,13 @@ pub const MOUSE_WHEEL: u16 = 19;
 /// A grid's page chosen on its paging bar, when the program fills its pages
 /// (`crate::grid::set_paged_by_program`): read `page()` and `page_size()`, fill, `set_total()`.
 pub const PAGE_CHANGED: u16 = 20;
+/// A chart's point, column or slice clicked: [`PointEventArgs`].
+pub const POINT_CLICKED: u16 = 21;
+/// A chart zoomed in, moved along or shown all again by the user: read `zoomed()`.
+pub const ZOOM_CHANGED: u16 = 22;
+/// A chart's series hidden or shown by a click on its name in the legend: [`ItemEventArgs`]
+/// `index` the series; `series_shown(index)` says which.
+pub const SERIES_TOGGLED: u16 = 23;
 
 /// The bit of `event` in a [`hook`]'s mask.
 pub const fn bit(event: u16) -> u32 {
@@ -190,6 +197,12 @@ pub struct ItemEventArgs {
     pub index: usize,
 }
 
+/// A chart's point an event is about - PointClicked's: its series and its category, from 0.
+pub struct PointEventArgs {
+    pub series: usize,
+    pub index: usize,
+}
+
 /// A tree's node an event is about - BeforeExpand's: the node about to open.
 pub struct NodeEventArgs {
     pub node: crate::ctl::Node,
@@ -246,6 +259,13 @@ fn hook_of(h: HWND) -> Option<Hook> {
 pub fn fire(h: HWND, event: u16) {
     if let Some(k) = hook_of(h).filter(|k| k.mask & bit(event) != 0) {
         raise(HWND(k.form as *mut _), k.id, event, &());
+    }
+}
+
+/// Event `event` of control `h` with its arguments, to its form when it hears it.
+pub fn fire_with<T>(h: HWND, event: u16, a: &T) {
+    if let Some(k) = hook_of(h).filter(|k| k.mask & bit(event) != 0) {
+        raise(HWND(k.form as *mut _), k.id, event, a);
     }
 }
 

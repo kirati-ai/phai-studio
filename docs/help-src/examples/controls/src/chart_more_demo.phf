@@ -35,6 +35,9 @@ type = "line"
 value_format = "0%"
 width = "2"
 
+[control.events]
+point_clicked = "sales_point_clicked"
+
 [[control]]
 kind = "chart"
 id = "scatter"

@@ -589,6 +589,26 @@ pub struct Chart {
     pub(crate) along: Option<plot::Along>,
     pub(crate) yscale: Option<plot::Scale>,
     pub(crate) y2scale: Option<plot::Scale>,
+    /// Each mark drawn - a column's box, a point - with its series and category, for a click.
+    pub(crate) spots: Vec<(Rect, usize, usize)>,
+    /// A pixel's design size the last drawing had (1 at 96 DPI).
+    pub(crate) scale: f32,
+    /// Where a button went down, and the zoom then: a click, or a zoom changed by the time it is let go.
+    pressed_at: Option<(f32, f32)>,
+    zoom_then: (Option<(f64, f64)>, Option<(f64, f64)>),
+    /// What the user did, for the program's events: read with [`Chart::take_happened`].
+    happened: Vec<Happened>,
+}
+
+/// What the user did to a chart, for its program: its events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Happened {
+    /// A point, column or slice clicked: its series and its category, from 0.
+    PointClicked { series: usize, index: usize },
+    /// Zoomed in, moved along or shown all again by the mouse or the keys.
+    ZoomChanged,
+    /// A series hidden or shown by a click on its name in the legend.
+    SeriesToggled(usize),
 }
 
 impl Default for Chart {
@@ -652,6 +672,11 @@ impl Default for Chart {
             along: None,
             yscale: None,
             y2scale: None,
+            spots: vec![],
+            scale: 1.0,
+            pressed_at: None,
+            zoom_then: (None, None),
+            happened: vec![],
         }
     }
 }
@@ -867,6 +892,43 @@ impl Chart {
         self.xs.iter().enumerate().filter(|(_, v)| **v >= lo - 1.0 && **v <= hi + 1.0).min_by(|a, b| (a.1 - along).abs().total_cmp(&(b.1 - along).abs())).map(|(i, _)| i)
     }
 
+    /// Where the last drawing put its plot: inside the axes.
+    pub fn plot_rect(&self) -> Rect {
+        self.plot
+    }
+
+    /// Where the last drawing put each mark - a column's box, a point - with its series and category.
+    pub fn spots(&self) -> &[(Rect, usize, usize)] {
+        &self.spots
+    }
+
+    /// Where the last drawing put each series' name in the legend.
+    pub fn legend_places(&self) -> &[(Rect, usize)] {
+        &self.legend_hits
+    }
+
+    /// The point under `x, y`: its series and its category (both from 0) - the column or slice
+    /// it is on, or the mark nearest it a few pixels round; a heat map's cell.
+    pub fn point_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+        match self.kind {
+            Type::Pie | Type::Doughnut => return round::hit(self, x, y).map(|i| (0, i)),
+            Type::Heatmap => {
+                let i = self.hit(x, y)?;
+                let (p, ns) = (self.plot, self.data.series().len());
+                return (ns > 0).then(|| ((((x - p.left) / (p.right - p.left) * ns as f32) as usize).min(ns - 1), i));
+            }
+            Type::Gauge | Type::Compass | Type::Windrose | Type::Windsock => return None,
+            _ => {}
+        }
+        let reach = 10.0 * self.scale;
+        let far = |r: &Rect| {
+            let dx = (r.left - x).max(x - r.right).max(0.0);
+            let dy = (r.top - y).max(y - r.bottom).max(0.0);
+            dx * dx + dy * dy
+        };
+        self.spots.iter().map(|(r, k, i)| (far(r), *k, *i)).filter(|(d, _, _)| *d <= reach * reach).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, k, i)| (k, i))
+    }
+
     fn in_plot(&self, x: f32, y: f32) -> bool {
         let p = self.plot;
         x >= p.left && x <= p.right && y >= p.top && y <= p.bottom
@@ -908,6 +970,18 @@ impl Chart {
     /// A button pressed at `x, y` (`pan`: the middle button, or with Ctrl): a name in the legend
     /// hides or shows its series; on the drawing, a drag starts. True when it must be drawn again.
     pub fn press(&mut self, x: f32, y: f32, pan: bool) -> bool {
+        self.pressed_at = Some((x, y));
+        self.zoom_then = (self.view, self.yview);
+        let before = self.off.clone();
+        let again = self.press_in(x, y, pan);
+        if let Some(k) = (0..self.off.len()).find(|k| self.off[*k] != before.get(*k).copied().unwrap_or(false)) {
+            self.pressed_at = None;
+            self.tell(Happened::SeriesToggled(k));
+        }
+        again
+    }
+
+    fn press_in(&mut self, x: f32, y: f32, pan: bool) -> bool {
         if let Some(&(_, k)) = self.legend_hits.iter().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
             if self.off.len() <= k {
                 self.off.resize(k + 1, false);
@@ -926,6 +1000,47 @@ impl Chart {
 
     /// The button let go: a part chosen is zoomed into. True when it must be drawn again.
     pub fn release(&mut self, x: f32, y: f32) -> bool {
+        let again = self.release_in(x, y);
+        if (self.view, self.yview) != self.zoom_then {
+            self.zoom_then = (self.view, self.yview);
+            self.tell(Happened::ZoomChanged);
+        } else if let Some((x0, y0)) = self.pressed_at {
+            // a click: let go where it went down
+            if (x - x0).hypot(y - y0) < 4.0 * self.scale {
+                if let Some((series, index)) = self.point_at(x, y) {
+                    self.tell(Happened::PointClicked { series, index });
+                }
+            }
+        }
+        self.pressed_at = None;
+        again
+    }
+
+    /// The whole shown again by the user (a double-click, Esc, the menu's Show all): true when
+    /// something was zoomed into, and ZoomChanged is told.
+    pub fn reset_by_user(&mut self) -> bool {
+        let was = self.zoomed();
+        self.reset_zoom();
+        if was {
+            self.tell(Happened::ZoomChanged);
+        }
+        was
+    }
+
+    /// What the user did since this was last asked, oldest first, for the program's events.
+    pub fn take_happened(&mut self) -> Vec<Happened> {
+        std::mem::take(&mut self.happened)
+    }
+
+    fn tell(&mut self, h: Happened) {
+        // a program that never asks keeps only the latest few
+        if self.happened.len() >= 64 {
+            self.happened.remove(0);
+        }
+        self.happened.push(h);
+    }
+
+    fn release_in(&mut self, x: f32, y: f32) -> bool {
         let Some(d) = self.drag.take() else { return false };
         if d.pan {
             return true;
@@ -958,6 +1073,15 @@ impl Chart {
 
     /// The mouse wheel at `x, y`: `steps` up (in) or down (out). True when it must be drawn again.
     pub fn wheel(&mut self, x: f32, y: f32, steps: f32) -> bool {
+        let before = (self.view, self.yview);
+        let again = self.wheel_in(x, y, steps);
+        if (self.view, self.yview) != before {
+            self.tell(Happened::ZoomChanged);
+        }
+        again
+    }
+
+    fn wheel_in(&mut self, x: f32, y: f32, steps: f32) -> bool {
         if self.zoom == Zoom::None || !self.on_axes() || !self.in_plot(x, y) || steps == 0.0 {
             return false;
         }
@@ -1034,6 +1158,8 @@ impl Chart {
         self.xs.clear();
         self.slices.clear();
         self.legend_hits.clear();
+        self.spots.clear();
+        self.scale = scale;
         match self.kind {
             Type::Windsock => return self.draw_windsock(s, r, top, scale, lk, words),
             Type::Windrose => return self.draw_windrose(s, r, top, scale, lk, &|i| lk.palette[i % lk.palette.len()], words),
@@ -1664,6 +1790,59 @@ Screen, 8, 8");
         assert!(r.top > 250.0, "at the bottom: {r:?}");
         assert!(c.press((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, false));
         assert_eq!(c.off.get(k), Some(&true));
+    }
+
+    #[test]
+    fn a_click_a_zoom_and_a_legend_name_are_told_to_the_program() {
+        let mut c = Chart::new();
+        c.data = Data::parse("Month, Sales, Cost
+Jan, 120, 80
+Feb, 150, 95
+Mar, 135, 90");
+        drawn(&mut c);
+        // a click on February's Cost column, the second of its pair
+        let (r, k, i) = *c.spots.iter().find(|(_, k, i)| (*k, *i) == (1, 1)).expect("its column drawn");
+        let (x, y) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+        c.press(x, y, false);
+        c.release(x + 1.0, y);
+        assert_eq!(c.take_happened(), [Happened::PointClicked { series: k, index: i }]);
+        assert!(c.take_happened().is_empty(), "told once");
+        // a click on nothing tells nothing
+        c.press(c.plot.left + 1.0, c.plot.top + 1.0, false);
+        c.release(c.plot.left + 1.0, c.plot.top + 1.0);
+        assert!(c.take_happened().is_empty());
+        // dragged across: zoomed, not clicked
+        let p = c.plot;
+        c.press(p.left + 5.0, y, false);
+        c.hover(p.left + (p.right - p.left) * 0.6, y);
+        c.release(p.left + (p.right - p.left) * 0.6, y);
+        assert_eq!(c.take_happened(), [Happened::ZoomChanged]);
+        assert!(c.reset_by_user());
+        assert!(!c.reset_by_user(), "nothing zoomed: nothing told");
+        assert_eq!(c.take_happened(), [Happened::ZoomChanged]);
+        drawn(&mut c);
+        c.wheel((p.left + p.right) / 2.0, y, 1.0);
+        assert_eq!(c.take_happened(), [Happened::ZoomChanged]);
+        // a name in the legend
+        c.reset_zoom();
+        drawn(&mut c);
+        let (r, k) = c.legend_hits[1];
+        c.press(r.left + 2.0, (r.top + r.bottom) / 2.0, false);
+        c.release(r.left + 2.0, (r.top + r.bottom) / 2.0);
+        assert_eq!(c.take_happened(), [Happened::SeriesToggled(k)]);
+        // a line's point: the nearest within a few pixels
+        let mut l = line_of(10);
+        drawn(&mut l);
+        let (r, k, i) = l.spots[l.spots.len() - 3];
+        l.press(r.left + 3.0, r.top - 3.0, false);
+        l.release(r.left + 3.0, r.top - 3.0);
+        assert_eq!(l.take_happened(), [Happened::PointClicked { series: k, index: i }]);
+        // a program that never asks keeps only the latest
+        for _ in 0..200 {
+            l.press(r.left, r.top, false);
+            l.release(r.left, r.top);
+        }
+        assert_eq!(l.take_happened().len(), 64);
     }
 
     #[test]

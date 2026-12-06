@@ -118,8 +118,9 @@ pub(crate) fn radar(c: &mut Chart, s: &mut dyn Surface, mut r: Rect, mut top: f3
         let mut ring = pts.clone();
         ring.push(pts[0]);
         s.line(&ring, col, px(2.0).max(1.5));
-        for p in &pts {
+        for (i, p) in pts.iter().enumerate() {
             s.dot(p.0, p.1, px(3.0), col);
+            c.spots.push((Rect::new(p.0, p.1, p.0, p.1), k, i));
         }
     }
 }

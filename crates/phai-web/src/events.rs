@@ -110,6 +110,12 @@ pub struct ItemEventArgs {
     pub index: usize,
 }
 
+/// A chart's point an event is about - PointClicked's: its series and its category, from 0.
+pub struct PointEventArgs {
+    pub series: usize,
+    pub index: usize,
+}
+
 /// Windows' virtual key for a browser's `KeyboardEvent.key`.
 pub fn virtual_key(key: &str) -> u16 {
     match key {

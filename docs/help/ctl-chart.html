@@ -177,6 +177,9 @@ PieLabelFormat · Explode ดึงชิ้นออก · OthersBelow รว�
 <li><b>Crosshair</b>: เส้นกากบาทตามเมาส์ พร้อมค่าบนแกน</li>
 <li><b>ContextMenu</b> (เปิดอยู่): คลิกขวา - คัดลอกภาพ · คัดลอกข้อมูล (วางใน Excel ได้) · บันทึกเป็น PNG · SVG (คมทุกขนาด) · CSV (Excel อ่านไทยได้) · พิมพ์ · แสดงทั้งหมด</li>
 <li>ในโค้ด: <code>zoom_to</code> <code>reset_zoom</code> <code>export_png</code> <code>export_svg</code> <code>export_csv</code> <code>copy</code> <code>print</code> - ตารางด้านล่าง</li>
+<li><b>เหตุการณ์</b> (แท็บ Events): <b>PointClicked</b> คลิกจุด แท่ง หรือชิ้น - <code>e.series</code> <code>e.index</code> อ่านค่าด้วย
+<code>ui.sales.value(e.index, e.series)</code> <code>label(e.index)</code> <code>series_name(e.series)</code> ·
+<b>ZoomChanged</b> ผู้ใช้ขยายหรือกลับทั้งหมด · <b>SeriesToggled</b> คลิกชื่อในคำอธิบาย - เกิดเฉพาะที่ผู้ใช้ทำ ไม่ใช่ที่โค้ดสั่ง</li>
 <li>ข้อมูลเป็นแสนจุดก็ลื่น: วาดเท่าที่มีพิกเซล ค่าสูงสุดและต่ำสุดของแต่ละช่วงยังอยู่</li></ul>
 <figure><img class="shot" src="img/ctl-chart.png" alt="กราฟ ในหน้าต่างตัวอย่าง" width="880"><figcaption>ตัวอย่างในหน้านี้ตอนรัน</figcaption></figure>
 <p>อยู่ในกล่องเครื่องมือกลุ่ม <b>คอนโทรลทั่วไป</b> (Common controls) - ลากมาวางบนฟอร์ม แล้วตั้ง <b>Id</b> (ชื่อที่ใช้ในโค้ด) ในหน้าต่าง Properties · ในโค้ดเรียกมันว่า <code>ui.ชื่อId</code> ซึ่งเป็นชนิด <code>phai_ui::ctl::Chart</code></p>
@@ -236,6 +239,9 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><code>zoomed() -&gt; bool</code></td><td>กำลังขยายอยู่หรือไม่</td></tr>
 <tr><td><code>show_series(k: usize, on: bool)</code></td><td>แสดงหรือซ่อนชุดที่ k เหมือนคลิกชื่อในคำอธิบาย</td></tr>
 <tr><td><code>series_shown(k: usize) -&gt; bool</code></td><td>ชุดที่ k แสดงอยู่หรือไม่</td></tr>
+<tr><td><code>value(index: usize, series: usize) -&gt; f64</code></td><td>ค่าของหมวดที่ index ในชุดที่ series (นับจาก 0 เหมือนที่ PointClicked ให้มา) ไม่มีค่า = NaN</td></tr>
+<tr><td><code>label(index: usize) -&gt; String</code></td><td>ชื่อของหมวดที่ index เช่น เวลา เดือน</td></tr>
+<tr><td><code>series_name(k: usize) -&gt; String</code></td><td>ชื่อของชุดที่ k ตามแถวแรกของตาราง</td></tr>
 <tr><td><code>export_png(path: &amp;std::path::Path) -&gt; std::io::Result&lt;()&gt;</code></td><td>บันทึกกราฟเป็นภาพ PNG ขนาดเท่าบนจอ (บนเว็บ: ดาวน์โหลดเป็นไฟล์ชื่อนั้น)</td></tr>
 <tr><td><code>export_svg(path: &amp;std::path::Path) -&gt; std::io::Result&lt;()&gt;</code></td><td>บันทึกกราฟเป็นภาพ SVG คมทุกขนาด</td></tr>
 <tr><td><code>export_csv(path: &amp;std::path::Path) -&gt; std::io::Result&lt;()&gt;</code></td><td>บันทึกตารางของกราฟเป็น CSV (Excel เปิดได้ ภาษาไทยถูก)</td></tr>
@@ -398,6 +404,9 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <p>ดับเบิลคลิกชื่อ event ในแท็บ Events ของ Properties แล้ว Phai Studio จะเขียน method ให้ (ชื่อในตารางนี้สมมติว่า Id ของมันคือ <code>chart</code> และอยู่บนฟอร์ม MainWindow) - ชี้เมาส์ที่ชนิดของ <code>e</code> เพื่อดูชื่อเต็ม</p>
 <table class="ref"><tr><th>Event</th><th>ทำอะไร</th><th>method ที่ Phai Studio เขียนให้</th></tr>
 <tr><td><b>DoubleClick</b></td><td>ถูกดับเบิลคลิก</td><td><code>fn chart_double_click(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
+<tr><td><b>PointClicked</b></td><td>คลิกจุด แท่ง หรือชิ้น - e.series และ e.index นับจาก 0: ui.sales.value(e.index, e.series)</td><td><code title="phai_ui::events::PointEventArgs">fn chart_point_clicked(&amp;mut self, ui: &amp;MainWindowUi, e: &amp;PointEventArgs)</code></td></tr>
+<tr><td><b>ZoomChanged</b></td><td>ผู้ใช้ซูมเข้า เลื่อน หรือกลับมาดูทั้งหมด - zoomed() บอกว่าแบบไหน</td><td><code>fn chart_zoom_changed(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
+<tr><td><b>SeriesToggled</b></td><td>ซ่อนหรือแสดงชุดข้อมูลด้วยการคลิกชื่อใน legend - e.index คือชุดข้อมูล; series_shown(e.index) บอกว่าแสดงอยู่ไหม</td><td><code title="phai_ui::events::ItemEventArgs">fn chart_series_toggled(&amp;mut self, ui: &amp;MainWindowUi, e: &amp;ItemEventArgs)</code></td></tr>
 <tr><td><b>MouseEnter</b></td><td>เมาส์เลื่อนเข้ามาบนตัวนี้</td><td><code>fn chart_mouse_enter(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>MouseLeave</b></td><td>เมาส์เลื่อนออกจากตัวนี้</td><td><code>fn chart_mouse_leave(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>MouseDown</b></td><td>กดปุ่มเมาส์บนตัวนี้ - e.x, e.y, e.button</td><td><code title="phai_ui::events::MouseEventArgs">fn chart_mouse_down(&amp;mut self, ui: &amp;MainWindowUi, e: &amp;MouseEventArgs)</code></td></tr>

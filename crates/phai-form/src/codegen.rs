@@ -353,6 +353,9 @@ fn event_const(code: u16) -> &'static str {
         e::PAINT => "PAINT",
         e::MOUSE_WHEEL => "MOUSE_WHEEL",
         e::PAGE_CHANGED => "PAGE_CHANGED",
+        e::POINT_CLICKED => "POINT_CLICKED",
+        e::ZOOM_CHANGED => "ZOOM_CHANGED",
+        e::SERIES_TOGGLED => "SERIES_TOGGLED",
         _ => "RESIZE",
     }
 }
@@ -1993,6 +1996,7 @@ pub fn args_hint(param: &str) -> Option<&'static str> {
         "MouseEventArgs" => "// e.x, e.y: where, in the control; e.button: MouseButton::Left, Right, Middle; e.ctrl, e.shift; e.delta: the wheel, 120 a notch",
         "ClosingEventArgs" => "// e.cancel() - the window stays open",
         "ItemEventArgs" => "// e.index: the item, from 0",
+        "PointEventArgs" => "// e.series, e.index: the series and the category clicked, from 0 - ui.<chart>.value(e.index, e.series), label(e.index), series_name(e.series)",
         "NodeEventArgs" => "// e.node: the node about to open - fill it with ui.tree.nodes_add_under(e.node, words)",
         "FileDropEventArgs" => "// e.files: the files dropped; e.text: words dragged from another control",
         "FileOkEventArgs" => "// e.file(): the file chosen; e.cancel() - the dialog stays open",
@@ -2195,6 +2199,51 @@ bounds = [0, 0, 300, 200]
 
     /// Every setting of a chart - its axes, its kind's own, the run time's - and each series'
     /// own reach Windows and the web as the same call by the same name; words are translated.
+    #[test]
+    fn a_charts_events_reach_windows_and_the_web() {
+        let src = "format = 1
+[form]
+name = \"Sales\"
+title = \"Sales\"
+size = [300, 200]
+
+[[control]]
+kind = \"chart\"
+id = \"sales\"
+bounds = [0, 0, 300, 200]
+events = { point_clicked = \"sales_point_clicked\", zoom_changed = \"sales_zoomed\", series_toggled = \"sales_series_toggled\" }
+";
+        let f = FormFile::parse(src).unwrap();
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        let code = generate(&f, &Options::default());
+        for want in [
+            "(CONTROL_SALES, phai_ui::events::POINT_CLICKED) => events.sales_point_clicked(ui, unsafe { phai_ui::events::args::<phai_ui::events::PointEventArgs>(l) })",
+            "(CONTROL_SALES, phai_ui::events::ZOOM_CHANGED) => events.sales_zoomed(ui)",
+            "(CONTROL_SALES, phai_ui::events::SERIES_TOGGLED) => events.sales_series_toggled(ui, unsafe { phai_ui::events::args::<phai_ui::events::ItemEventArgs>(l) })",
+            "fn sales_point_clicked(&mut self, ui: &SalesUi, e: &phai_ui::events::PointEventArgs)",
+        ] {
+            assert!(code.contains(want), "{want}: {code}");
+        }
+        // the chart hears them: its hook's mask has the three
+        let hook = code.lines().find(|l| l.contains("phai_ui::events::hook(sales,")).expect("the chart hooked");
+        for k in ["POINT_CLICKED", "ZOOM_CHANGED", "SERIES_TOGGLED"] {
+            assert!(hook.contains(&format!("bit(phai_ui::events::{k})")), "{k}: {hook}");
+        }
+        let web = crate::web::generate(&f);
+        for want in [
+            r#"form::on(ui.sales.hwnd(), "phai-point", call(&me, |e: &mut E, ui: &SalesUi| e.sales_point_clicked(ui, &phai_ui::chart::point_args(ui.sales.hwnd()))));"#,
+            r#"form::on(ui.sales.hwnd(), "phai-zoom", call(&me, |e: &mut E, ui: &SalesUi| e.sales_zoomed(ui)));"#,
+            r#"form::on(ui.sales.hwnd(), "phai-series", call(&me, |e: &mut E, ui: &SalesUi| e.sales_series_toggled(ui, &phai_ui::chart::series_args(ui.sales.hwnd()))));"#,
+        ] {
+            assert!(web.contains(want), "{want}: {web}");
+        }
+        // the handler written with its arguments' hint
+        let user = add_handler_with("impl SalesEvents for Sales {
+}
+", "Sales", "sales_point_clicked", Some("phai_ui::events::PointEventArgs")).unwrap();
+        assert!(user.contains("e: &PointEventArgs") && user.contains("e.series, e.index"), "{user}");
+    }
+
     #[test]
     fn a_charts_every_setting_and_each_series_reach_windows_and_the_web() {
         let src = "format = 1
@@ -2446,7 +2495,7 @@ legend_text = \"Gust\"
         assert!(keyed.find("#![allow").unwrap() < keyed.find("use ").unwrap());
         assert_eq!(with_allow_unused("//! A\r\n//! B\r\nuse x;\r\n"), format!("//! A\r\n//! B\r\n{ALLOW_UNUSED}\r\nuse x;\r\n"));
         assert_eq!(with_allow_unused(&keyed), keyed, "once");
-        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint, crate::events::Args::Node] {
+        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint, crate::events::Args::Node, crate::events::Args::Point] {
             assert!(a.param().and_then(args_hint).is_some(), "{a:?} has its hint");
         }
     }

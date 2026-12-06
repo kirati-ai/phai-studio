@@ -822,6 +822,7 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
             let col = if cl >= o { c.up } else { c.down };
             let x = pos(i);
             let (a, b) = (ys.px(o.max(cl)), ys.px(o.min(cl)));
+            c.spots.push((Rect::new(x - w / 2.0, ys.px(hgh).min(ys.px(low)), x + w / 2.0, ys.px(hgh).max(ys.px(low))), 0, i));
             s.fill_rect(x - 0.6, ys.px(hgh), 1.2f32.max(px(1.0)), (ys.px(low) - ys.px(hgh)).max(1.0), col);
             if c.hollow && cl >= o {
                 let t = px(1.0).max(1.0);
@@ -861,6 +862,7 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                 let (lo_p, hi_p) = (p0.min(p1), p0.max(p1));
                 let len = (hi_p - lo_p).max(1.0);
                 let rising = (v - from) >= 0.0 && !c.y.reversed;
+                c.spots.push((if across { Rect::new(lo_p, at, lo_p + len, at + w) } else { Rect::new(at, lo_p, at + w, lo_p + len) }, k, i));
                 if across {
                     s.round_rect(lo_p, at, len, (w - 1.0).max(1.0), if stacked_cols { 0.0 } else { corner.min(px(4.0)) }, col, false);
                 } else if rising && !stacked_cols {
@@ -926,6 +928,7 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                 last.push((x, y));
             }
             points.push((x, y, i));
+            c.spots.push((Rect::new(x, y, x, y), k, i));
             prev = Some((x, v));
         }
         let width = st.width.map(|w| w * scale).unwrap_or(if close { scale.max(1.0) } else { (2.0 * scale).round().max(2.0) + 0.5 });

@@ -74,6 +74,9 @@ PieLabelFormat · Explode ดึงชิ้นออก · OthersBelow รว�
 <li><b>Crosshair</b>: เส้นกากบาทตามเมาส์ พร้อมค่าบนแกน</li>
 <li><b>ContextMenu</b> (เปิดอยู่): คลิกขวา - คัดลอกภาพ · คัดลอกข้อมูล (วางใน Excel ได้) · บันทึกเป็น PNG · SVG (คมทุกขนาด) · CSV (Excel อ่านไทยได้) · พิมพ์ · แสดงทั้งหมด</li>
 <li>ในโค้ด: <code>zoom_to</code> <code>reset_zoom</code> <code>export_png</code> <code>export_svg</code> <code>export_csv</code> <code>copy</code> <code>print</code> - ตารางด้านล่าง</li>
+<li><b>เหตุการณ์</b> (แท็บ Events): <b>PointClicked</b> คลิกจุด แท่ง หรือชิ้น - <code>e.series</code> <code>e.index</code> อ่านค่าด้วย
+<code>ui.sales.value(e.index, e.series)</code> <code>label(e.index)</code> <code>series_name(e.series)</code> ·
+<b>ZoomChanged</b> ผู้ใช้ขยายหรือกลับทั้งหมด · <b>SeriesToggled</b> คลิกชื่อในคำอธิบาย - เกิดเฉพาะที่ผู้ใช้ทำ ไม่ใช่ที่โค้ดสั่ง</li>
 <li>ข้อมูลเป็นแสนจุดก็ลื่น: วาดเท่าที่มีพิกเซล ค่าสูงสุดและต่ำสุดของแต่ละช่วงยังอยู่</li></ul>''',
         examples=[
             ('1. เปลี่ยนชนิดกราฟ', '<p>ข้อมูลยอดขายใส่ไว้ในตัวออกแบบแล้ว (Items) ปุ่มแต่ละปุ่มแค่บอกว่าจะวาดแบบไหน:</p>', ['kinds']),
@@ -113,4 +116,7 @@ TH = {
     'Chart.csv': 'ตารางของกราฟเป็นข้อความ CSV',
     'Chart.copy': 'คัดลอกภาพกราฟไปคลิปบอร์ด',
     'Chart.print': 'พิมพ์กราฟ (เปิดหน้าตัวอย่างก่อนพิมพ์)',
+    'Chart.value': 'ค่าของหมวดที่ index ในชุดที่ series (นับจาก 0 เหมือนที่ PointClicked ให้มา) ไม่มีค่า = NaN',
+    'Chart.label': 'ชื่อของหมวดที่ index เช่น เวลา เดือน',
+    'Chart.series_name': 'ชื่อของชุดที่ k ตามแถวแรกของตาราง',
 }

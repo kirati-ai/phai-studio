@@ -900,6 +900,18 @@ impl Chart {
     pub fn series_shown(self, k: usize) -> bool {
         crate::chart::series_shown(self.0, k)
     }
+    /// Category `index`'s value in series `series` (both from 0); NaN where there is none.
+    pub fn value(self, index: usize, series: usize) -> f64 {
+        crate::chart::value(self.0, index, series)
+    }
+    /// Category `index`'s name.
+    pub fn label(self, index: usize) -> String {
+        crate::chart::label(self.0, index)
+    }
+    /// Series `k`'s name.
+    pub fn series_name(self, k: usize) -> String {
+        crate::chart::series_name(self.0, k)
+    }
     /// The chart as a PNG picture: in a browser, downloaded (named as `path`'s file is).
     pub fn export_png(self, path: &std::path::Path) -> std::io::Result<()> {
         crate::chart::export_png(self.0, &path.to_string_lossy());

@@ -10,6 +10,14 @@
   (แบบเดียวกับ BackColor) ธีมของโปรเจกต์จึงยังเปลี่ยนหน้าตาของทุกกราฟได้ทีเดียว ทั้งสองข้อของเจ้านายจึงเป็นจริงพร้อมกัน
 - ค่าที่เว้นว่างแปลว่า "ให้กราฟเลือกเอง" แบบที่เป็นอยู่ ฟอร์มเดิมทุกฟอร์มจึงหน้าตาไม่เปลี่ยน
 
+**ทำแล้ว (2026-12-06, f7a44b7 176a0f6 8658c21 และ commit เหตุการณ์):** ทั้งห้าขั้นในลำดับท้ายเอกสาร - ทั้งกราฟ แกน X/Y/Y2
+แต่ละชุดข้อมูล (series_props และ Edit Series...) ชนิด advance เส้นอ้างอิง ชนิดใหม่ scatter gauge radar heatmap ตอนรัน
+(zoom pan crosshair เมนู PNG/SVG/CSV คัดลอก พิมพ์ follow) และเหตุการณ์ point_clicked zoom_changed series_toggled
+บน Windows เว็บ และ designer พร้อมคู่มือ (ctl-chart.html) และตัวอย่าง chart_more
+
+**ยังไม่ทำ:** Animation · Padding · BorderColor · Font/TitleFont ของกราฟเอง (ตอนนี้ตามฟอนต์ของ control) · LegendAlign ·
+LegendColumns · TooltipFormat · bubble (scatter ที่ขนาดจุดตามค่า)
+
 แบ่งเป็น 7 ชั้น จากทั้งกราฟลงไปถึงแต่ละจุด ✔ = มีแล้ว
 
 ## 1. ทั้งกราฟ (Chart)

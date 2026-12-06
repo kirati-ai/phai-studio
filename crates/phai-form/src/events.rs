@@ -19,6 +19,7 @@ pub enum Args {
     FileOk,
     Paint,
     Node,
+    Point,
 }
 
 impl Args {
@@ -36,6 +37,7 @@ impl Args {
             Args::Paint => Some("phai_ui::paint::PaintEventArgs"),
             Args::FileOk => Some("phai_ui::events::FileOkEventArgs"),
             Args::Node => Some("phai_ui::events::NodeEventArgs"),
+            Args::Point => Some("phai_ui::events::PointEventArgs"),
         }
     }
 }
@@ -75,6 +77,9 @@ const CLICKABLE: &[Kind] = &[Kind::Label, Kind::Picture, Kind::Group, Kind::Edit
 pub const CONTROL: &[EventSpec] = &[
     ev("click", "Click", Args::None, CLICKABLE, Source::Hook(phai_ui_codes::CLICK), "Clicked with the left button."),
     ev("double_click", "DoubleClick", Args::None, &[], Source::Hook(phai_ui_codes::DOUBLE_CLICK), "Clicked twice, quickly."),
+    ev("point_clicked", "PointClicked", Args::Point, &[Kind::Chart], Source::Hook(phai_ui_codes::POINT_CLICKED), "A point, column or slice clicked - e.series and e.index, from 0: ui.sales.value(e.index, e.series)."),
+    ev("zoom_changed", "ZoomChanged", Args::None, &[Kind::Chart], Source::Hook(phai_ui_codes::ZOOM_CHANGED), "Zoomed in, moved along or shown all again by the user - zoomed() says which."),
+    ev("series_toggled", "SeriesToggled", Args::Item, &[Kind::Chart], Source::Hook(phai_ui_codes::SERIES_TOGGLED), "A series hidden or shown by a click on its name in the legend - e.index the series; series_shown(e.index) says which."),
     ev("page_changed", "PageChanged", Args::None, &[Kind::Grid], Source::Hook(phai_ui_codes::PAGE_CHANGED), "A page chosen on the paging bar (PageSize): heard, the program fills each page itself - grid.page(), grid.page_size(), then fill and set_total."),
     ev("enter", "Enter", Args::None, KEYED, Source::Hook(phai_ui_codes::ENTER), "It takes the focus: the next keys are for it."),
     ev("leave", "Leave", Args::None, KEYED, Source::Hook(phai_ui_codes::LEAVE), "The focus goes elsewhere."),
@@ -172,6 +177,9 @@ pub mod phai_ui_codes {
     pub const PAINT: u16 = phai_ui::events::PAINT;
     pub const MOUSE_WHEEL: u16 = phai_ui::events::MOUSE_WHEEL;
     pub const PAGE_CHANGED: u16 = phai_ui::events::PAGE_CHANGED;
+    pub const POINT_CLICKED: u16 = phai_ui::events::POINT_CLICKED;
+    pub const ZOOM_CHANGED: u16 = phai_ui::events::ZOOM_CHANGED;
+    pub const SERIES_TOGGLED: u16 = phai_ui::events::SERIES_TOGGLED;
 }
 
 /// Whether controls of `kind` raise `e`: an empty list is every control on the form.

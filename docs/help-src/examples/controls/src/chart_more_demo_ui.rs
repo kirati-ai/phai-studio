@@ -85,6 +85,7 @@ pub struct ChartMoreDemoUi {
 pub trait ChartMoreDemoEvents {
     /// The window is made and about to show.
     fn loaded(&mut self, ui: &ChartMoreDemoUi) {}
+    fn sales_point_clicked(&mut self, ui: &ChartMoreDemoUi, e: &phai_ui::events::PointEventArgs) {}
 }
 
 struct Host<E> {
@@ -243,6 +244,7 @@ impl ChartMoreDemoUi {
         phai_ui::chart::set(share, "others_below", "5%");
         phai_ui::chart::set(share, "center_text", t("1,073 kg"));
         layout.add(share, Item { bounds: Rect::new(736, 340, 348, 320), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        phai_ui::events::hook(sales, hwnd, 2000, phai_ui::events::bit(phai_ui::events::POINT_CLICKED), false);
         ChartMoreDemoUi {
             hwnd,
             font,
@@ -425,6 +427,14 @@ extern "system" fn proc_<E: ChartMoreDemoEvents + 'static>(hwnd: HWND, msg: u32,
             let (id, code) = (win::loword(w.0) as i32, win::hiword(w.0));
             let Host { ui, events, .. } = host;
             match id {
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        phai_ui::events::WM_EVENT => {
+            let Host { ui, events, .. } = host;
+            match phai_ui::events::decode(w) {
+                (CONTROL_SALES, phai_ui::events::POINT_CLICKED) => events.sales_point_clicked(ui, unsafe { phai_ui::events::args::<phai_ui::events::PointEventArgs>(l) }),
                 _ => {}
             }
             LRESULT(0)

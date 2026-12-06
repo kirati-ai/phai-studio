@@ -5440,6 +5440,27 @@
           "name": "DoubleClick"
         },
         {
+          "arg": "phai_ui::events::PointEventArgs",
+          "category": "การกระทำ",
+          "help": "คลิกจุด แท่ง หรือชิ้น - e.series และ e.index นับจาก 0: ui.sales.value(e.index, e.series)",
+          "key": "point_clicked",
+          "name": "PointClicked"
+        },
+        {
+          "arg": null,
+          "category": "การกระทำ",
+          "help": "ผู้ใช้ซูมเข้า เลื่อน หรือกลับมาดูทั้งหมด - zoomed() บอกว่าแบบไหน",
+          "key": "zoom_changed",
+          "name": "ZoomChanged"
+        },
+        {
+          "arg": "phai_ui::events::ItemEventArgs",
+          "category": "การกระทำ",
+          "help": "ซ่อนหรือแสดงชุดข้อมูลด้วยการคลิกชื่อใน legend - e.index คือชุดข้อมูล; series_shown(e.index) บอกว่าแสดงอยู่ไหม",
+          "key": "series_toggled",
+          "name": "SeriesToggled"
+        },
+        {
           "arg": null,
           "category": "เมาส์",
           "help": "เมาส์เลื่อนเข้ามาบนตัวนี้",

@@ -446,7 +446,18 @@ bounds = [12, 12, 470, 260]
   ทุกค่าข้างบนตั้งด้วยชื่อเดียวกับใน `.phf`: `ui.speed.set("reference_lines", "15 #ef4444 Limit")` `set_series(1, "axis", "y2")`
   (คืน false เมื่อไม่รู้จักชื่อ) และ `zoom_to(from, to)` `reset_zoom()` `zoomed()` `show_series(k, on)` `series_shown(k)`
   `export_png(path)` `export_svg(path)` `export_csv(path)` `csv()` `copy()` `print()` — เหมือนกันทั้ง Windows และเว็บ
-  (บนเว็บ `export_*` ดาวน์โหลดเป็นไฟล์ชื่อนั้น)
+  (บนเว็บ `export_*` ดาวน์โหลดเป็นไฟล์ชื่อนั้น) อ่านข้อมูลด้วย `value(index, series)` `label(index)` `series_name(k)`
+- เหตุการณ์ (เฉพาะที่ผู้ใช้ทำ ไม่ใช่ที่โค้ดสั่ง): `point_clicked` (`e.series` `e.index` ของจุด แท่ง หรือชิ้นที่คลิก) `zoom_changed`
+  (ขยาย เลื่อน หรือกลับทั้งหมด) `series_toggled` (`e.index` ชุดที่ถูกซ่อน/แสดงจากคำอธิบาย) เหมือนกันบน Windows และเว็บ
+  ```toml
+  events = { point_clicked = "sales_point_clicked" }
+  ```
+  ```rust
+  fn sales_point_clicked(&mut self, ui: &MainWindowUi, e: &PointEventArgs) {
+      let v = ui.sales.value(e.index, e.series);
+      ui.status.set_text(&format!("{} {}: {v}", ui.sales.label(e.index), ui.sales.series_name(e.series)));
+  }
+  ```
 - ใน designer เห็นกราฟจริงจากข้อมูลใน `items` (Edit Data... และ Edit Series... ใน smart tag) ในเว็บ (PWA) วาดด้วย canvas เหมือนกัน
 
 ## การพิมพ์ — component `printdocument`

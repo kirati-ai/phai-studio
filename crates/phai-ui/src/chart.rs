@@ -19,6 +19,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use crate::events;
 use phai_chart::{Across, Down, Rect, Rgba, Surface};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -211,6 +212,21 @@ pub fn zoomed(h: HWND) -> bool {
 /// Whether series `k` is shown: a click on its name in the legend hides it.
 pub fn series_shown(h: HWND, k: usize) -> bool {
     state(h).is_some_and(|c| !c.chart.off.get(k).copied().unwrap_or(false) && !c.chart.styles.get(k).is_some_and(|s| s.hidden))
+}
+
+/// Category `index`'s value in series `series` (both from 0): NaN where there is none.
+pub fn value(h: HWND, index: usize, series: usize) -> f64 {
+    state(h).map_or(f64::NAN, |c| c.chart.data.value(index, series))
+}
+
+/// Category `index`'s name - its time, its month.
+pub fn label(h: HWND, index: usize) -> String {
+    state(h).and_then(|c| c.chart.data.labels.get(index).cloned()).unwrap_or_default()
+}
+
+/// Series `k`'s name, as in the table's first line.
+pub fn series_name(h: HWND, k: usize) -> String {
+    state(h).and_then(|c| c.chart.data.series().get(k).cloned()).unwrap_or_default()
 }
 
 /// Series `k` shown or hidden, as a click on its name in the legend does.
@@ -752,7 +768,7 @@ fn command(h: HWND, id: i32) {
         ID_SVG => save_as(h, "SVG picture|*.svg", "svg", |p| export_svg(h, p)),
         ID_CSV => save_as(h, "CSV file|*.csv", "csv", |p| export_csv(h, p)),
         ID_PRINT => print(h),
-        ID_ALL => reset_zoom(h),
+        ID_ALL => with(h, |c| c.reset_by_user()),
         _ => {}
     }
 }
@@ -764,9 +780,18 @@ fn ctrl_down() -> bool {
 }
 
 fn with(h: HWND, f: impl FnOnce(&mut phai_chart::Chart) -> bool) {
-    if let Some(c) = state(h) {
-        if f(&mut c.chart) {
-            repaint(h);
+    let Some(c) = state(h) else { return };
+    let again = f(&mut c.chart);
+    let told = c.chart.take_happened();
+    if again {
+        repaint(h);
+    }
+    // the program's events last: its handler may change the chart again
+    for t in told {
+        match t {
+            phai_chart::Happened::PointClicked { series, index } => events::fire_with(h, events::POINT_CLICKED, &events::PointEventArgs { series, index }),
+            phai_chart::Happened::ZoomChanged => events::fire(h, events::ZOOM_CHANGED),
+            phai_chart::Happened::SeriesToggled(k) => events::fire_with(h, events::SERIES_TOGGLED, &events::ItemEventArgs { index: k }),
         }
     }
 }
@@ -843,11 +868,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         wm::WM_LBUTTONDBLCLK => {
-            with(h, |c| {
-                let was = c.zoomed();
-                c.reset_zoom();
-                was
-            });
+            with(h, |c| c.reset_by_user());
             LRESULT(0)
         }
         wm::WM_MOUSEWHEEL => {
@@ -894,9 +915,8 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             let key = w.0 as u16;
             if key == km::VK_ESCAPE.0 {
                 with(h, |c| {
-                    let was = c.zoomed() || c.drag.is_some();
-                    c.reset_zoom();
-                    was
+                    let dragging = c.drag.take().is_some();
+                    c.reset_by_user() || dragging
                 });
             } else if key == b'C' as u16 && ctrl_down() {
                 copy(h);
@@ -996,6 +1016,72 @@ mod tests {
         assert!(series_shown(h, 1));
         unsafe {
             let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// The user's click on a column, a drag, a name in the legend and a double-click reach the
+    /// form as its events, with the point and the series they were about.
+    #[test]
+    fn a_click_a_zoom_and_a_legend_name_reach_the_form() {
+        use std::cell::RefCell;
+        thread_local! {
+            static HEARD: RefCell<Vec<(i32, u16, usize, usize)>> = const { RefCell::new(Vec::new()) };
+        }
+        extern "system" fn form_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if msg == events::WM_EVENT {
+                let (id, e) = events::decode(w);
+                let (a, b) = match e {
+                    events::POINT_CLICKED => {
+                        let p = unsafe { events::args::<events::PointEventArgs>(l) };
+                        (p.series, p.index)
+                    }
+                    events::SERIES_TOGGLED => (unsafe { events::args::<events::ItemEventArgs>(l) }.index, 0),
+                    _ => (0, 0),
+                };
+                HEARD.with(|v| v.borrow_mut().push((id, e, a, b)));
+                return LRESULT(0);
+            }
+            win::def(h, msg, w, l)
+        }
+        win::init();
+        let class = win::register("PhaiChartEventHost", Some(form_proc), None);
+        let form = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 700, 400, None, None, Some(win::instance()), None).unwrap_or_default() };
+        let h = chart(form, 9, win::font(form, 0, false));
+        win::move_to(h, 0, 0, 600, 300);
+        set_data_text(h, "Month, Sales, Cost
+Jan, 120, 80
+Feb, 150, 95
+Mar, 135, 90");
+        let _ = pixels(h, 600, 300);
+        events::hook(h, form, 9, events::bit(events::POINT_CLICKED) | events::bit(events::ZOOM_CHANGED) | events::bit(events::SERIES_TOGGLED), false);
+        let take = || HEARD.with(|v| std::mem::take(&mut *v.borrow_mut()));
+        // February's Cost column
+        let (r, k, i) = *state(h).unwrap().chart.spots().iter().find(|(_, k, i)| (*k, *i) == (1, 1)).unwrap();
+        let (x, y) = (((r.left + r.right) / 2.0) as i32, ((r.top + r.bottom) / 2.0) as i32);
+        send(h, wm::WM_LBUTTONDOWN, 1, lp(x, y));
+        send(h, wm::WM_LBUTTONUP, 0, lp(x, y));
+        assert_eq!(take(), [(9, events::POINT_CLICKED, k, i)]);
+        // dragged across: zoomed; a double-click: all again
+        let p = state(h).unwrap().chart.plot_rect();
+        send(h, wm::WM_LBUTTONDOWN, 1, lp(p.left as i32 + 4, y));
+        send(h, wm::WM_MOUSEMOVE, 1, lp((p.left + (p.right - p.left) * 0.6) as i32, y));
+        send(h, wm::WM_LBUTTONUP, 0, lp((p.left + (p.right - p.left) * 0.6) as i32, y));
+        assert_eq!(take(), [(9, events::ZOOM_CHANGED, 0, 0)]);
+        send(h, wm::WM_LBUTTONDBLCLK, 1, lp(x, y));
+        assert_eq!(take(), [(9, events::ZOOM_CHANGED, 0, 0)]);
+        // a name in the legend
+        let _ = pixels(h, 600, 300);
+        let (r, k) = state(h).unwrap().chart.legend_places()[1];
+        send(h, wm::WM_LBUTTONDOWN, 1, lp(r.left as i32 + 2, ((r.top + r.bottom) / 2.0) as i32));
+        send(h, wm::WM_LBUTTONUP, 0, lp(r.left as i32 + 2, ((r.top + r.bottom) / 2.0) as i32));
+        assert_eq!(take(), [(9, events::SERIES_TOGGLED, k, 0)]);
+        assert!(!series_shown(h, k));
+        // code's own changes are not the user's: nothing told
+        zoom_to(h, 0.0, 1.0);
+        reset_zoom(h);
+        assert!(take().is_empty());
+        unsafe {
+            let _ = wm::DestroyWindow(form);
         }
     }
 
