@@ -158,6 +158,8 @@ pub fn picture(parent: HWND, id: i32, path: &str) -> HWND {
         wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_CLIPSIBLINGS, 0, 0, 10, 10, Some(parent), Some(wm::HMENU(id as isize as *mut _)), Some(win::instance()), None).unwrap_or_default()
     };
     win::set_state(h, Box::new(Picture { image: None, mode: 0 }));
+    // the sheet knows it as `picture` (its .class and #id from the form)
+    win::register_kind(h, win::Kind::Picture);
     set_picture(h, path);
     h
 }
@@ -201,7 +203,10 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             let dc = buf.dc;
             let mut r = RECT::default();
             let _ = wm::GetClientRect(h, &mut r);
-            let bg = win::window_background_for(h);
+            // what is behind it and its frame: its sheet's (`picture { background; border-color }`),
+            // else the window's and the theme's line
+            let st = win::style_of(h, win::Kind::Picture, crate::theme::State::default());
+            let bg = st.background.filter(|c| c.a > 0).unwrap_or_else(|| win::window_background_for(h));
             win::fill(dc, &r, bg);
             let mode = win::state::<Picture>(h).map(|p| p.mode).unwrap_or(0);
             match win::state::<Picture>(h).and_then(|p| p.image.as_ref()) {
@@ -225,7 +230,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 None => {
                     // No picture: a faint frame, so the control can be seen and placed.
-                    let line = crate::theme::current().var_color("--border").unwrap_or(crate::theme::Color::rgb(0xc8, 0xc8, 0xc8));
+                    let line = st.border_color.or_else(|| crate::theme::current().var_color("--border")).unwrap_or(crate::theme::Color::rgb(0xc8, 0xc8, 0xc8));
                     win::fill(dc, &RECT { left: r.left, top: r.top, right: r.right, bottom: r.top + 1 }, line);
                     win::fill(dc, &RECT { left: r.left, top: r.bottom - 1, right: r.right, bottom: r.bottom }, line);
                     win::fill(dc, &RECT { left: r.left, top: r.top, right: r.left + 1, bottom: r.bottom }, line);
@@ -238,6 +243,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         },
         wm::WM_NCDESTROY => {
             let _ = unsafe { win::take_state::<Picture>(h) };
+            win::forget_kind(h);
             win::def(h, msg, w, l)
         }
         _ => win::def(h, msg, w, l),

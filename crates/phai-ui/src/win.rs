@@ -260,6 +260,8 @@ pub enum Kind {
     /// A chart: its background, words, lines and series' first colour (`background`, `color`,
     /// `border-color`, `accent-color`).
     Chart,
+    /// A picture: behind it and its frame while it has none (`background`, `border-color`).
+    Picture,
 }
 
 impl Kind {
@@ -282,6 +284,7 @@ impl Kind {
             Kind::Slider => "slider",
             Kind::Calendar => "calendar",
             Kind::Chart => "chart",
+            Kind::Picture => "picture",
         }
     }
 }
