@@ -311,11 +311,14 @@ pub fn draw(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool
 #[allow(clippy::too_many_arguments)]
 pub fn draw_in(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool, focused: bool, phase: f32, hint: &str, t: &crate::Theme) -> usize {
     let (size, inner, line_h) = metrics(r, font_size);
-    let rim = if focused { crate::rgba(t.accent.0, t.accent.1, t.accent.2, if t.glass { 150 } else { 255 }) } else { crate::rgba(t.rim.0, t.rim.1, t.rim.2, if t.glass { 70 } else { 40 }) };
+    // a one-line box with the keyboard rings in the accent; a page (a text area) only a quiet rim
+    let rim = if focused { crate::rgba(t.accent.0, t.accent.1, t.accent.2, if single || !t.glass { 255 } else { 110 }) } else { crate::rgba(t.rim.0, t.rim.1, t.rim.2, if t.glass { 70 } else { 40 }) };
     let inside = crate::rgba(t.field.0, t.field.1, t.field.2, t.field_a);
-    // no box at all when it is bare (its pill is a panel behind it: field_a 0)
+    // no box at all when it is bare (its pill is a panel behind it: field_a 0); Look 2: corners of
+    // 8, a ring of two in the accent while it has the keyboard (the owner, 2026-12-06)
     if t.field_a > 0 {
-        p.round(r, 12.0, &mut |_, _, d| if d > -1.3 { rim } else { inside });
+        let ring = if focused && single { -2.0 } else { -1.3 };
+        p.round(r, 8.0, &mut |_, _, d| if d > ring { rim } else { inside });
     }
     let chosen = if focused { e.selection() } else { None };
     let sel = crate::rgba(t.accent.0, t.accent.1, t.accent.2, 80);

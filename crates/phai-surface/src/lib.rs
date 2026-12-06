@@ -120,6 +120,23 @@ pub trait Painter {
     fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32);
     /// Frosted glass over what is behind: `dark` how much it darkens, `glow` its emerald light.
     fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32);
+    /// A drop of water over what is drawn there (as a phone's clear glass): what is below seen
+    /// through it, bent toward the middle near its rim and lit along its top; `tint` laid over it
+    /// by `tint_a` (0..1). A painter that cannot see what is below lays the tint and a light rim.
+    fn water(&mut self, r: Rect, radius: f32, tint: Rgb, tint_a: f32) {
+        let a = (tint_a.clamp(0.0, 1.0) * 255.0) as u8;
+        let fill = rgba(tint.0, tint.1, tint.2, a.max(10));
+        let y0 = r.y;
+        let h = r.h.max(1) as f32;
+        self.round(r, radius, &mut |_, y, d| {
+            if d > -1.2 {
+                let t = ((y - y0) as f32 / h).clamp(0.0, 1.0);
+                rgba(255, 255, 255, (150.0 * (1.0 - t) + 40.0 * t) as u8)
+            } else {
+                fill
+            }
+        });
+    }
     /// Words at `x`, their baseline at `baseline`; gives their width.
     fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32;
     /// How wide words would be.
@@ -454,6 +471,21 @@ impl<'a> Form<'a> {
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
 
+    /// The menu bar's title at (x, y), if any (a panel of class `menubar`): the bar, the title's
+    /// index, its menu's name and its place.
+    pub fn bar_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize, String, Rect)> {
+        let rects = self.layout(area);
+        let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("menubar") && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        let titles = menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let places = menu::bar_places(r, &titles);
+        places.into_iter().zip(titles).enumerate().find(|(_, (pl, _))| pl.contains(x, y)).map(|(i, (pl, (name, _)))| (c, i, name, pl))
+    }
+
+    /// Every menu bar's menus' names, in order (for the shortcut keys of their rows).
+    pub fn bar_menus(&self, live: &Live) -> Vec<String> {
+        self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("menubar")).flat_map(|c| menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text))).map(|(n, _)| n).collect()
+    }
+
     /// The text box at (x, y), if any, and where it is.
     pub fn text_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
         let rects = self.layout(area);
@@ -722,6 +754,9 @@ impl<'a> Form<'a> {
         if let Some(c) = self.hit(area, live, x, y) {
             return vec![self.key(c)];
         }
+        if let Some((c, i, _, _)) = self.bar_hit(area, live, x, y) {
+            return vec![format!("{}#bar{i}", self.key(c))];
+        }
         if let Some((c, i)) = self.dock_hit(area, live, x, y) {
             return vec![format!("{}#dock{i}", self.key(c))];
         }
@@ -906,9 +941,10 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 if flat {
                     flat_edge_in(p, r, k, t);
                 } else {
-                    capsule(p, r, if lit { 1.0 } else { 0.0 }, k);
+                    modern::drop_button(p, r, lit, k);
                 }
-                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 15.0 };
+                // Look 2's buttons are slim, their words smaller (the owner, 2026-12-06: "เล็ก เรียว")
+                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if flat { 15.0 } else { 13.5 };
                 // words are never bold unless the form says so (the owner, 2026-12-04: "toolbar ไม่เอา
                 // bold"; 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
                 let bold = c.bold;
@@ -934,6 +970,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 }
                 let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
                 p.round(r, 10.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
+            }
+            // a menu bar (ไฟล์ แก้ไข มุมมอง): its titles, the open one lit ([`Form::bar_hit`])
+            Kind::Panel if c.is("menubar") => {
+                let key = form.key(c);
+                let open = live.menu.as_ref().map(|m| m.from.as_str()).unwrap_or("");
+                let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#bar{i}"))).unwrap_or(0.0);
+                menu::draw_bar(p, r, &menu::bar_titles(words), open, t, &lit);
             }
             Kind::Panel if c.is("group") => modern::group(p, r, t),
             Kind::Panel if c.is("card") => {
@@ -1258,11 +1301,12 @@ mod tests {
         words: Vec<(String, i32, i32, Rgb, bool)>,
         icons: Vec<(String, i32, i32, Rgb)>,
         glass: Vec<Rect>,
+        water: Vec<(Rect, Rgb)>,
     }
 
     impl Paper {
         fn new(w: i32, h: i32) -> Paper {
-            Paper { w, px: vec![0; (w * h) as usize], words: vec![], icons: vec![], glass: vec![] }
+            Paper { w, px: vec![0; (w * h) as usize], words: vec![], icons: vec![], glass: vec![], water: vec![] }
         }
         fn at(&self, x: i32, y: i32) -> u32 {
             self.px[(y * self.w + x) as usize]
@@ -1287,6 +1331,9 @@ mod tests {
                     }
                 }
             }
+        }
+        fn water(&mut self, r: Rect, _radius: f32, tint: Rgb, _tint_a: f32) {
+            self.water.push((r, tint));
         }
         fn glass(&mut self, r: Rect, _radius: f32, _dark: f32, _glow: f32) {
             self.glass.push(r);
@@ -1366,7 +1413,7 @@ mod tests {
         assert_eq!(over.3, DIM, "the other row quieter");
         assert!(p.words.iter().any(|w| w.0 == "ประสิทธิภาพ" && w.1 == 180 && w.4), "the heading, as the program set it");
         assert!(p.icons.contains(&("memory-16".to_string(), 22, 54 + 11, EMERALD)));
-        assert!(p.glass.contains(&Rect::new(290, 256, 100, 34)), "the capsule");
+        assert!(p.water.contains(&(Rect::new(290, 258, 100, 30), (16, 185, 129))), "the primary button: a slim drop of water, emerald in it: {:?}", p.water);
         // the liquid: filled near the start, empty near the end
         let y = 256 + 10;
         assert!(p.at(195, y) >> 24 == 255, "liquid at the start");
@@ -1685,10 +1732,10 @@ mod tests {
             assert!(!bold(&p, s), "{s} plain");
         }
         assert!(!p.words.iter().any(|w| w.0.contains('•')));
-        // the chosen one's capsule glows emerald inside; the other's does not
-        let glow = |p: &Paper, x: i32| p.at(x, 50 + 30) >> 24;
-        assert!(glow(&p, 200) > 0, "1920×1080 chosen: lit");
-        assert_eq!(glow(&p, 70), 0, "1280×800 not chosen");
+        // the chosen one's drop has emerald in its water; the other's is clear
+        let tint = |p: &Paper, x: i32| p.water.iter().find(|w| w.0.contains(x, w.0.y + 2)).map(|w| w.1);
+        assert_eq!(tint(&p, 200), Some((16, 185, 129)), "1920×1080 chosen: lit");
+        assert_eq!(tint(&p, 70), Some((255, 255, 255)), "1280×800 not chosen");
         assert!(!live.checked.contains("s1"));
     }
 }

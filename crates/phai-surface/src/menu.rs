@@ -54,6 +54,9 @@ pub struct Menu {
     pub right: i32,
     pub top: i32,
     pub width: i32,
+    /// The menu bar's title that opened it (its menu's name), lit while it is open; empty when a
+    /// button opened it.
+    pub from: String,
 }
 
 /// What a click does to an open menu.
@@ -74,16 +77,79 @@ const LINE: i32 = 9;
 const PAD: i32 = 8;
 const PART_W: i32 = 42;
 
+/// The letters of `words` that take room (Thai marks above and below do not).
+fn letters(words: &str) -> i32 {
+    words.chars().filter(|c| !matches!(*c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)).count() as i32
+}
+
 /// A small button's width for its words: 8 px a letter (Thai marks not counted) and room round them.
 fn part_w(words: &str) -> i32 {
-    let letters = words.chars().filter(|c| !matches!(*c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)).count() as i32;
-    (letters * 8 + 18).max(PART_W)
+    (letters(words) * 8 + 18).max(PART_W)
+}
+
+/// How wide a shortcut's keys are drawn as small caps (`Ctrl+Shift+N`: three caps, 4 apart).
+fn caps_w(keys: &str) -> i32 {
+    keys.split('+').map(|k| letters(k) * 6 + 10).sum::<i32>() + 4 * (keys.split('+').count() as i32 - 1)
+}
+
+/// A menu bar's titles from its panel's words, one a line: `file | ไฟล์` (the menu's name in the
+/// form, `[[menu]] label = "file"`, then the words shown); a line of words alone is both.
+pub fn bar_titles(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| match l.split_once('|') {
+            Some((name, words)) => (name.trim().to_string(), words.trim().to_string()),
+            None => (l.to_string(), l.to_string()),
+        })
+        .collect()
+}
+
+/// Each title's place in a menu bar `r`, side by side from its left, as wide as its words.
+pub fn bar_places(r: Rect, titles: &[(String, String)]) -> Vec<Rect> {
+    let h = (r.h - 6).clamp(1, 26);
+    let mut x = r.x + 6;
+    titles
+        .iter()
+        .map(|(_, words)| {
+            let w = letters(words) * 8 + 22;
+            let t = Rect::new(x, r.y + (r.h - h) / 2, w, h);
+            x += w + 2;
+            t
+        })
+        .collect()
+}
+
+/// Draws a menu bar: its titles, the one whose menu is open (`open`) on a light pill, the one
+/// under the pointer (`lit`, 0 to 1) a fainter one; a thin line under the bar.
+pub fn draw_bar(p: &mut dyn Painter, r: Rect, titles: &[(String, String)], open: &str, t: &Theme, lit: &dyn Fn(usize) -> f32) {
+    p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { rgba(150, 255, 200, 34) } else { t.lit(60) });
+    for (i, ((name, words), place)) in titles.iter().zip(bar_places(r, titles)).enumerate() {
+        let on = !open.is_empty() && name == open;
+        let k = if on { 1.0 } else { lit(i) * 0.6 };
+        if k > 0.01 {
+            let a = (if t.glass { 40.0 } else { 34.0 } * k) as u8;
+            p.round(place, 7.0, &mut |_, _, _| t.lit(a));
+        }
+        let size = 13.0;
+        let w = p.width(words, size, false) as i32;
+        let base = place.y + (place.h as f32 / 2.0 + size * 0.42).round() as i32;
+        p.text(words, size, place.x + (place.w - w) / 2, base, t.text, false);
+    }
 }
 
 impl Menu {
     /// A menu whose top-right corner is at (`right`, `top`).
     pub fn new(items: Vec<MenuItem>, right: i32, top: i32) -> Menu {
-        Menu { items, right, top, width: 320 }
+        Menu { items, right, top, width: 320, from: String::new() }
+    }
+
+    /// The menu of the menu bar's title `name`, dropping from under the title's place `title`
+    /// (its top-left corner at the title's bottom-left), as wide as its rows need.
+    pub fn from_bar(items: Vec<MenuItem>, name: &str, title: Rect) -> Menu {
+        let widest = items.iter().map(|i| letters(&i.words) * 8 + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 }).max().unwrap_or(0);
+        let width = (widest + 72).clamp(200, 360);
+        Menu { items, right: title.x - 4 + width, top: title.bottom() + 4, width, from: name.into() }
     }
 
     /// The menu's paper and each row's place in a window `area` (kept inside it).
@@ -175,13 +241,24 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
         if !item.icon.is_empty() {
             p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, t.dim);
         }
-        let keys_w = if item.keys.is_empty() { 0 } else { p.width(&item.keys, 12.0, false) as i32 + 14 };
+        let keys_w = if item.keys.is_empty() { 0 } else { caps_w(&item.keys) + 14 };
         let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });
         let words = fit(p, &item.words, size, false, (r.w - 44 - keys_w - parts_w) as f32);
         p.text(&words, size, r.x + 42, base, t.text, false);
         if keys_w > 0 {
-            let w = p.width(&item.keys, 12.0, false) as i32;
-            p.text(&item.keys, 12.0, r.right() - 12 - w, base, t.dim, false);
+            // each key a small cap with a faint rim (Ctrl, Shift, N), right to left from the end
+            let keys: Vec<&str> = item.keys.split('+').collect();
+            let mut x = r.right() - 10 - caps_w(&item.keys);
+            let cap_h = 18;
+            let cy = r.y + (r.h - cap_h) / 2;
+            for k in keys {
+                let cw = letters(k) * 6 + 10;
+                let cap = Rect::new(x, cy, cw, cap_h);
+                p.round(cap, 4.0, &mut |_, _, d| if d > -1.0 { rgba(t.dim.0, t.dim.1, t.dim.2, 90) } else { rgba(t.dim.0, t.dim.1, t.dim.2, 22) });
+                let w = p.width(k, 11.0, false) as i32;
+                p.text(k, 11.0, cap.x + (cw - w) / 2, cap.y + 13, t.dim, false);
+                x += cw + 4;
+            }
         }
         for ((id, words), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
             if !id.is_empty() {

@@ -196,6 +196,21 @@ pub fn generate(f: &FormFile, from: &str) -> String {
 /// program as its id (phai-app's `Program::menu`). An item with items of its own is a row of small
 /// buttons (zoom: − 100% +); a disabled one among them is words only (the program sets them).
 fn menus(w: &mut String, f: &FormFile) {
+    // a menu bar's titles name the menus (`file | ไฟล์`): the program gives phai-app this to open them
+    if !f.menu.is_empty() {
+        let _ = writeln!(w, "/// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`).");
+        let _ = writeln!(w, "pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {{");
+        let _ = writeln!(w, "    let _ = english;");
+        let _ = writeln!(w, "    match name {{");
+        for m in &f.menu {
+            let name = snake(&m.label.replace(['&', ' '], ""));
+            let _ = writeln!(w, "        {} => Some(menu_{name}_for(english)),", lit(&name));
+        }
+        let _ = writeln!(w, "        _ => None,");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+    }
     for m in &f.menu {
         let name = snake(&m.label.replace(['&', ' '], ""));
         let _ = writeln!(w, "/// The menu {:?} as designed.", m.label);
@@ -361,6 +376,8 @@ on_click = "restart"
         assert!(code.contains(r#"MenuItem::new("new_tab", if english { "New tab" } else { "แท็บใหม่" }).icon("add").keys("Ctrl+T"),"#), "{code}");
         assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {\n    menu_main_for(false)\n}"), "{code}");
         assert!(code.contains("MenuItem::line(),"));
+        assert!(code.contains("pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {"), "{code}");
+        assert!(code.contains("\"main\" => Some(menu_main_for(english)),"), "{code}");
         assert!(code.contains(r#"MenuItem::new("", "ซูม").icon("").parts(&[("zoom_out", "−"), ("", "100%"), ("zoom_in", "+")]),"#), "{code}");
     }
 

@@ -127,6 +127,32 @@ pub fn segmented(p: &mut dyn Painter, r: Rect, items: &[String], chosen: Option<
     }
 }
 
+/// How tall a button's drop is drawn in its place `r`: slim (the owner, 2026-12-06: "เล็ก เรียว"),
+/// at most 30, in the middle of its place; a key larger than a button (a calculator's, 45 and up)
+/// keeps its whole place.
+pub fn drop_rect(r: Rect) -> Rect {
+    let h = if r.h > 44 { r.h } else { r.h.min(30) };
+    Rect::new(r.x, r.y + (r.h - h) / 2, r.w, h)
+}
+
+/// A button as a drop of water (the owner, 2026-12-06: "โปร่งใสเหมือนหยดน้ำของ iphone"): what is
+/// below seen through it, bent at its rim; `primary` with a little emerald in the water; `swell`
+/// (the pointer on it, 0..1) a little more light. A soft shadow under it.
+pub fn drop_button(p: &mut dyn Painter, r: Rect, primary: bool, swell: f32) {
+    let r = drop_rect(r);
+    let rad = r.h as f32 / 2.0;
+    for (g, a) in [(3, 10u8), (1, 18)] {
+        let sh = Rect::new(r.x - g, r.y - g + 2, r.w + 2 * g, r.h + 2 * g);
+        p.round(sh, rad + g as f32, &mut |_, _, _| rgba(0, 0, 0, a));
+    }
+    let k = swell.clamp(0.0, 1.0);
+    if primary {
+        p.water(r, rad, (16, 185, 129), 0.42 + 0.12 * k);
+    } else {
+        p.water(r, rad, (255, 255, 255), 0.04 + 0.08 * k);
+    }
+}
+
 /// A group of rows: a rounded card, faint, with a rim.
 pub fn group(p: &mut dyn Painter, r: Rect, t: &Theme) {
     let (inside, rim) = if t.glass { (rgba(255, 255, 255, 16), rgba(150, 255, 200, 34)) } else { (t.lit(30), t.lit(70)) };
@@ -136,6 +162,13 @@ pub fn group(p: &mut dyn Painter, r: Rect, t: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buttons_slim_keys_whole() {
+        assert_eq!(drop_rect(Rect::new(0, 10, 100, 38)), Rect::new(0, 14, 100, 30), "a button: slim, in the middle");
+        assert_eq!(drop_rect(Rect::new(0, 10, 100, 26)), Rect::new(0, 10, 100, 26));
+        assert_eq!(drop_rect(Rect::new(0, 10, 66, 58)), Rect::new(0, 10, 66, 58), "a calculator's key keeps its place");
+    }
 
     #[test]
     fn tiles_by_their_class() {

@@ -48,6 +48,10 @@ impl Painter for Scaled<'_> {
         let r = self.rect(r);
         self.inner.clear(r);
     }
+    fn water(&mut self, r: Rect, radius: f32, tint: Rgb, tint_a: f32) {
+        let r = self.rect(r);
+        self.inner.water(r, radius * self.scale, tint, tint_a);
+    }
     fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
         let r = self.rect(r);
         self.inner.glass(r, radius * self.scale, dark, glow);
