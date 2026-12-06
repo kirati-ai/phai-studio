@@ -1,0 +1,68 @@
+# phai-webview: ข้อตกลงระหว่างโปรแกรมกับ Phai Web Runtime
+
+แผน ว2 (docs/plan-big-requests.md) crate `crates/phai-webview` (MIT ไม่มี dependency) เจ้านาย 2026-12-06: "ทำหมดทุก ว เลย"
+
+โปรแกรมที่ทำด้วย Studio ไม่ link เครื่องยนต์เว็บ แต่เปิด **Phai Web Runtime** (`phai-web-runtime`, Servo กับ patch ของไผ่
+ทำใน phai-browser ติดตั้งครั้งเดียวต่อเครื่อง) เป็นโปรเซสลูก แล้วคุยผ่าน stdin (คำสั่ง) กับ stdout (เหตุการณ์) ของมัน
+
+## หา runtime (`phai_webview::runtime()`)
+
+ตามลำดับ: ตัวแปร `PHAI_WEB_RUNTIME` (path ของโปรแกรม) → ข้างโปรแกรม `phai-web-runtime.exe` หรือ `phai-web-runtime\phai-web-runtime.exe`
+→ ที่ตัวติดตั้งวาง `%ProgramFiles%\Phai\WebRuntime\` แล้ว `%LOCALAPPDATA%\Phai\WebRuntime\` (Linux: `/usr/lib/phai/web-runtime/`,
+`~/.local/lib/phai/web-runtime/`)
+
+## รูปข้อความ
+
+ทุกข้อความ: ความยาว (4 ไบต์ little-endian นับ tag กับข้อมูล) · tag (1 ไบต์) · ฟิลด์เรียงกัน
+ตัวเลข little-endian (`u8` `u32` `i32` `f32`) · คำ = ความยาว UTF-8 (`u32`) ตามด้วยไบต์ · ไบต์ = ความยาว (`u32`) ตามด้วยไบต์
+ข้อความยาวเกิน 128 MB ถือว่าสายเสีย
+
+### คำสั่ง (โปรแกรม → runtime)
+
+| tag | คำสั่ง | ฟิลด์ |
+|---|---|---|
+| 1 | Open | url: คำ |
+| 2 | Resize | width u32, height u32, scale f32 (พิกเซลต่อ CSS px) |
+| 3 | Mouse | kind u8 (0 move, 1 down, 2 up, 3 leave), x i32, y i32, button u8 (0 ซ้าย 1 กลาง 2 ขวา 3 back 4 forward) พิกเซลของภาพ |
+| 4 | Wheel | x i32, y i32, dx f32, dy f32 (บรรทัด ลงเป็นบวก) |
+| 5 | Key | down u8, key: คำ (ชื่อแบบ `KeyboardEvent.key` ของ DOM), mods u8 (1 ctrl, 2 shift, 4 alt, 8 meta) |
+| 6 | Text | คำที่พิมพ์ (ตัวไทย, สิ่งที่ IME ทำ) |
+| 7-10 | Back, Forward, Reload, Stop | - |
+| 11 | Eval | id u32, script: คำ → เหตุการณ์ EvalDone |
+| 12 | Post | คำ → event `message` ของ `window.chrome.webview` ในหน้า (แบบ WebView2 หน้าเดิมใช้ได้) |
+| 13 | Focus | u8 |
+| 14 | Answer | id u32, ok u8, text: คำ (คำตอบของ Dialog) |
+| 15 | TrustHost | host: คำ (ยอมใบรับรองที่ไม่น่าเชื่อถือของ host นี้) |
+| 16 | Quit | - (stdin ปิด = Quit เหมือนกัน) |
+
+### เหตุการณ์ (runtime → โปรแกรม)
+
+| tag | เหตุการณ์ | ฟิลด์ |
+|---|---|---|
+| 1 | Ready | engine: คำ (ชื่อและรุ่น) ส่งเป็นอย่างแรก |
+| 2 | Frame | width u32, height u32, bgra: ไบต์ (B G R A แถวบนลงล่าง ยาวพอดี width×height×4) |
+| 3 | Url | คำ |
+| 4 | Title | คำ |
+| 5 | Loading | u8 |
+| 6 | Cursor | คำของ `cursor` ใน CSS (`pointer`) |
+| 7 | Message | คำที่หน้าเว็บส่ง `window.chrome.webview.postMessage(...)` |
+| 8 | EvalDone | id u32, result: คำ (JSON) |
+| 9 | NewWindow | url: คำ |
+| 10 | Dialog | id u32, kind u8 (0 alert 1 confirm 2 prompt), text: คำ, value: คำ (ค่าเริ่มของ prompt) |
+| 11 | Status | คำ (ที่อยู่ของลิงก์ใต้เมาส์) |
+| 12 | Log | คำ (console ของหน้า) |
+| 13 | Failed | คำ (เปิดหน้าไม่ได้เพราะอะไร) |
+| 14 | Gone | - runtime จบ |
+
+## ตัวเลข (วัด 2026-12-06 บนเครื่องนี้, release)
+
+`cargo test -p phai-webview --release -- --ignored --nocapture`: ภาพ 1280×800 ทั้งภาพผ่าน pipe **253 ภาพต่อวินาที (1035 MB/s)**
+มากกว่าจอ 60 ภาพต่อวินาทีหลายเท่า จึงส่งภาพทาง pipe ตรงๆ ไม่ต้องใช้หน่วยความจำร่วมตามที่แผนเขียนไว้ (เรียบกว่า และเหมือนกันทุกระบบ)
+ถ้าวันหนึ่งจอ 4K ช้า ค่อยเพิ่มภาพเฉพาะส่วนที่เปลี่ยน
+
+## ฝั่งโปรแกรมและฝั่ง runtime
+
+- โปรแกรม: `WebView::start(&runtime, wake)` แล้ว `send(&Command)`, `events()` (ภาพหลายภาพที่ค้างเก็บแค่ภาพล่าสุด), `eval(script) -> id`
+  `wake` ถูกเรียกจาก thread ที่อ่านเหตุการณ์ ให้หน้าต่างตื่นมาดู (phai-ui: `PostMessage`)
+- runtime: `Host::stdio(wake)` ได้ `commands` (Receiver) และ `send(&Event)`
+- เทสต์ของ crate ใช้ runtime ปลอมบน pipe สองเส้น ตรวจทุกคำสั่งและเหตุการณ์ทั้งสองทาง

@@ -1,0 +1,12 @@
+[package]
+name = "phai-webview"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+authors.workspace = true
+description = "A web page in a Phai program, drawn by Phai's own web engine (Phai Web Runtime, installed once on the computer): the commands a program sends, the events it hears, and the runtime found and started. No dependencies."
+
+[lib]
+name = "phai_webview"
+path = "src/lib.rs"
