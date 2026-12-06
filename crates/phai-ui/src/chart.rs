@@ -51,6 +51,9 @@ pub fn chart(parent: HWND, id: i32, font: HFONT) -> HWND {
     };
     let bold = win::font(h, 0, true);
     win::set_state(h, Box::new(Chart { chart: phai_chart::Chart::new(), font, bold, tracking: false }));
+    // the sheet knows it as `chart` (its .class and #id from the form): `chart { background; color;
+    // border-color; accent-color }`
+    win::register_kind(h, win::Kind::Chart);
     h
 }
 
@@ -387,11 +390,17 @@ pub fn palette() -> Vec<Color> {
     phai_chart::palette(theme::current().var_color("--accent").map(rgba)).into_iter().map(|c| Color::rgb(c.r, c.g, c.b)).collect()
 }
 
-/// The theme's colours for a chart on `h`.
+/// The colours for a chart on `h`: what the sheet says of it (`chart`, its class, its id: its
+/// `background`, `color`, `border-color` for its lines, `accent-color` for its first series), the
+/// window's and the theme's for the rest.
 fn look(h: HWND) -> phai_chart::Look {
     let cur = theme::current();
     let v = |name: &str| cur.var_color(name).map(rgba);
-    phai_chart::Look::from_theme(rgba(win::window_background_for(h)), rgba(win::window_text_for(h)), v("--muted"), v("--border"), v("--accent"), cur.is_dark())
+    let st = win::style_of(h, win::Kind::Chart, theme::State::default());
+    let back = st.background.map(rgba).unwrap_or_else(|| rgba(win::window_background_for(h)));
+    let text = st.color.map(rgba).unwrap_or_else(|| rgba(win::window_text_for(h)));
+    let dark = st.background.map_or(cur.is_dark(), |b| b.is_dark());
+    phai_chart::Look::from_theme(back, text, v("--muted").filter(|_| st.color.is_none()), st.border_color.map(rgba).or(v("--border")), st.accent_color.map(rgba).or(v("--accent")), dark)
 }
 
 fn paint(h: HWND, dc: HDC, r: RECT) {
@@ -451,6 +460,8 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if let Some(c) = unsafe { win::take_state::<Chart>(h) } {
                 let _ = unsafe { Gdi::DeleteObject(c.bold.into()) };
             }
+            // its entry in the sheet's map goes with it (a window made and closed again and again)
+            win::forget_kind(h);
             win::def(h, msg, w, l)
         }
         _ => win::def(h, msg, w, l),

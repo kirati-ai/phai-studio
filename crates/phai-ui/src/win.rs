@@ -257,6 +257,9 @@ pub enum Kind {
     Slider,
     /// A month to choose a day in (MonthCalendar).
     Calendar,
+    /// A chart: its background, words, lines and series' first colour (`background`, `color`,
+    /// `border-color`, `accent-color`).
+    Chart,
 }
 
 impl Kind {
@@ -278,6 +281,7 @@ impl Kind {
             Kind::Progress => "progress",
             Kind::Slider => "slider",
             Kind::Calendar => "calendar",
+            Kind::Chart => "chart",
         }
     }
 }
