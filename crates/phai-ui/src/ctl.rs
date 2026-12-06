@@ -1624,6 +1624,33 @@ impl Chart {
     pub fn set_legend(self, on: bool) {
         crate::chart::set_legend(self.0, on)
     }
+    /// The value axis' lowest, highest and step between its lines; `None` for each: from the values (ValueMin, ValueMax, ValueStep).
+    /// ไทย: แกนค่าตายตัว: ต่ำสุด สูงสุด ระยะห่าง None = ตามข้อมูล
+    /// Example: `ui.speed.set_axis(Some(0.0), Some(20.0), Some(2.0));`
+    pub fn set_axis(self, min: Option<f64>, max: Option<f64>, step: Option<f64>) {
+        let words = |v: Option<f64>| v.map(|v| v.to_string()).unwrap_or_default();
+        crate::chart::set_value_min(self.0, &words(min));
+        crate::chart::set_value_max(self.0, &words(max));
+        crate::chart::set_value_step(self.0, &words(step))
+    }
+    /// Values that go round, as directions do: `Some(360.0)` - a line crossing north leaves at one edge and comes back at the other (Wrap); `None`: none.
+    /// ไทย: ค่าที่วนรอบ เช่น Some(360.0) สำหรับทิศ เส้นข้ามทิศเหนือไม่ลากผ่านทั้งกราฟ
+    /// Example: `ui.direction.set_wrap(Some(360.0));`
+    pub fn set_wrap(self, round: Option<f64>) {
+        crate::chart::set_wrap(self.0, &round.map(|v| v.to_string()).unwrap_or_default())
+    }
+    /// Each point of a line marked, each series its own shape (Markers).
+    /// ไทย: ทำเครื่องหมายทุกจุดบนเส้น แต่ละชุดคนละรูป
+    /// Example: `ui.speed.set_markers(true);`
+    pub fn set_markers(self, on: bool) {
+        crate::chart::set_markers(self.0, on)
+    }
+    /// Where the legend is: `"top"`, `"right"` or `"bottom"` (LegendDocking).
+    /// ไทย: ตำแหน่งคำอธิบาย: top, right หรือ bottom
+    /// Example: `ui.speed.set_legend_docking("right");`
+    pub fn set_legend_docking(self, at: &str) {
+        crate::chart::set_legend_docking(self.0, at)
+    }
     /// Category `k` shown as the mouse over it would, its values in a box; `None` for none.
     /// ไทย: ชี้ที่หมวดที่ k เหมือนเอาเมาส์ไปวาง แสดงค่าในกล่อง
     /// Example: `ui.chart1.highlight(Some(2));`

@@ -235,9 +235,15 @@ fn number_or_dash(v: f64, step: f64) -> String {
 
 /// The series' colours: the theme's accent first, then colours apart from it and each other.
 pub fn palette(accent: Option<Rgba>) -> Vec<Rgba> {
-    let mut out = vec![accent.unwrap_or(Rgba::rgb(0x12, 0x85, 0x5f))];
-    for c in [(0x3b, 0x82, 0xf6), (0xf5, 0x9e, 0x0b), (0xef, 0x44, 0x44), (0x8b, 0x5c, 0xf6), (0x06, 0xb6, 0xd4), (0xec, 0x48, 0x99), (0x84, 0xcc, 0x16), (0x64, 0x74, 0x8b)] {
-        out.push(Rgba::rgb(c.0, c.1, c.2));
+    let first = accent.unwrap_or(Rgba::rgb(0x12, 0x85, 0x5f));
+    let mut out = vec![first];
+    // one too like the accent (a blue theme's second blue) left out: two series never look alike
+    let near = |c: Rgba| (c.r as i32 - first.r as i32).abs() + (c.g as i32 - first.g as i32).abs() + (c.b as i32 - first.b as i32).abs() < 120;
+    for c in [(0x3b, 0x82, 0xf6), (0xf5, 0x9e, 0x0b), (0xef, 0x44, 0x44), (0x8b, 0x5c, 0xf6), (0x06, 0xb6, 0xd4), (0xec, 0x48, 0x99), (0x84, 0xcc, 0x16), (0x64, 0x74, 0x8b), (0x12, 0x85, 0x5f)] {
+        let c = Rgba::rgb(c.0, c.1, c.2);
+        if !near(c) {
+            out.push(c);
+        }
     }
     out
 }
@@ -345,6 +351,109 @@ pub trait Surface {
     }
 }
 
+/// Where a chart's legend is (`LegendDocking`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Dock {
+    #[default]
+    Top,
+    Right,
+    Bottom,
+}
+
+impl Dock {
+    /// By its `.phf` name: `top`, `right`, `bottom` (anything else: top).
+    pub fn from_name(s: &str) -> Dock {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "right" => Dock::Right,
+            "bottom" => Dock::Bottom,
+            _ => Dock::Top,
+        }
+    }
+}
+
+/// A number from words, or none for empty or not a number (`ValueMin`, `Wrap`...).
+pub fn number_or_none(s: &str) -> Option<f64> {
+    s.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// The time of day a category's name says, in seconds: `11:05`, `11:05:30`, or a date then the
+/// time (`2026-12-06 11:05`); none when it is not a time.
+pub fn clock(label: &str) -> Option<f64> {
+    let t = label.trim().rsplit([' ', 'T']).next()?;
+    let mut parts = t.split(':');
+    let h: f64 = parts.next()?.trim().parse().ok()?;
+    let m: f64 = parts.next()?.trim().parse().ok()?;
+    let s: f64 = match parts.next() {
+        Some(p) => p.trim().parse().ok()?,
+        None => 0.0,
+    };
+    let ok = parts.next().is_none() && (0.0..48.0).contains(&h) && (0.0..60.0).contains(&m) && (0.0..61.0).contains(&s);
+    ok.then_some(h * 3600.0 + m * 60.0 + s)
+}
+
+/// Where along a time axis its names go: for categories whose names are times (each a moment
+/// later than the one before, a new day where the clock goes back), the round times - every 1, 5,
+/// 15 minutes, an hour... as `room` pixels allow names `name_w` wide - as (where between
+/// categories, from 0 for the first, and the name); none when the names are not times.
+pub fn time_marks(labels: &[String], room: f32, name_w: f32) -> Option<Vec<(f32, String)>> {
+    if labels.len() < 2 {
+        return None;
+    }
+    let mut times = Vec::with_capacity(labels.len());
+    let mut day = 0.0;
+    for l in labels {
+        let mut t = clock(l)? + day;
+        if let Some(&prev) = times.last() {
+            if t < prev - 1.0 {
+                day += 86_400.0;
+                t += 86_400.0;
+            }
+        }
+        times.push(t);
+    }
+    let span = times[times.len() - 1] - times[0];
+    if span <= 0.0 {
+        return None;
+    }
+    const STEPS: [f64; 17] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10_800.0, 21_600.0, 43_200.0];
+    let fits = |iv: f64| (span / iv + 1.0) as f32 * name_w <= room.max(1.0);
+    let iv = STEPS.iter().copied().find(|iv| fits(*iv)).unwrap_or(86_400.0);
+    let show = |b: f64| {
+        let d = b.rem_euclid(86_400.0).round() as u64;
+        if iv < 60.0 {
+            format!("{:02}:{:02}:{:02}", d / 3600, d / 60 % 60, d % 60)
+        } else {
+            format!("{:02}:{:02}", d / 3600, d / 60 % 60)
+        }
+    };
+    let mut out = Vec::new();
+    if times[0].rem_euclid(iv) < 1e-6 {
+        out.push((0.0, show(times[0])));
+    }
+    for i in 1..times.len() {
+        let (a, b) = (times[i - 1], times[i]);
+        let mut mark = (a / iv).floor() * iv + iv;
+        // every round time in the gap (a long gap may hold several), each where it falls
+        while mark <= b + 1e-6 {
+            let f = if b > a { ((mark - a) / (b - a)) as f32 } else { 1.0 };
+            out.push((i as f32 - 1.0 + f, show(mark)));
+            mark += iv;
+        }
+    }
+    Some(out)
+}
+
+/// A point's mark, series `k`'s shape: a circle, a triangle, a square, a triangle down, a diamond.
+fn marker(s: &mut dyn Surface, x: f32, y: f32, r: f32, k: usize, c: Rgba) {
+    match k % 5 {
+        0 => s.dot(x, y, r, c),
+        1 => s.polygon(&[(x, y - r * 1.25), (x + r * 1.15, y + r * 0.8), (x - r * 1.15, y + r * 0.8)], c),
+        2 => s.fill_rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7, c),
+        3 => s.polygon(&[(x, y + r * 1.25), (x + r * 1.15, y - r * 0.8), (x - r * 1.15, y - r * 0.8)], c),
+        _ => s.polygon(&[(x, y - r * 1.25), (x + r * 1.05, y), (x, y + r * 1.25), (x - r * 1.05, y)], c),
+    }
+}
+
 /// A chart: what it shows and how, and where its last drawing put things (for the mouse).
 #[derive(Clone, Debug, Default)]
 pub struct Chart {
@@ -366,6 +475,19 @@ pub struct Chart {
     pub directions: usize,
     /// How a helideck's H is turned, degrees clockwise (the platform's heading).
     pub heading: f64,
+    /// The value axis' lowest, highest and step, when set (`ValueMin`, `ValueMax`, `ValueStep`);
+    /// unset, from the values. Values past them are drawn at the edge.
+    pub value_min: Option<f64>,
+    pub value_max: Option<f64>,
+    pub value_step: Option<f64>,
+    /// Values that go round, as directions do (360): a line crossing north leaves at one edge and
+    /// comes back at the other, not a spike across the chart; its axis 0 to this unless set.
+    pub wrap: Option<f64>,
+    /// Each point of a line or an area marked, each series its own shape (circle, triangle,
+    /// square, triangle down, diamond) - told apart in grey print too.
+    pub markers: bool,
+    /// Where the legend is: over the chart, beside it on the right or under it.
+    pub legend_at: Dock,
     xs: Vec<f32>,
     plot: Rect,
     slices: Vec<(f32, f32)>,
@@ -466,21 +588,59 @@ impl Chart {
             self.draw_round(s, r, top, scale, lk, &colour, words);
             return;
         }
+        // The whole chart (for the values' box), and the room left for the drawing once the
+        // legend has its place.
+        let all = r;
+        let mut r = r;
         if self.legend && (series.len() > 1 || self.kind == Type::Candlestick) {
             let names: Vec<(String, Rgba)> = if self.kind == Type::Candlestick { vec![(words("Up"), UP), (words("Down"), DOWN)] } else { series.iter().enumerate().map(|(i, s)| (s.clone(), colour(i))).collect() };
-            let mut x = r.left + pad;
-            let sw = px(10);
-            for (name, col) in names {
-                let w = s.text_width(&name, false);
-                if x + sw + px(6) + w > r.right - pad {
-                    break;
+            // a line's legend shows its line and its mark, as the drawing has them
+            let lined = self.markers && matches!(self.kind, Type::Line | Type::Area);
+            let sw = if lined { px(22) } else { px(10) };
+            let swatch = |s: &mut dyn Surface, x: f32, cy: f32, k: usize, col: Rgba| {
+                if lined {
+                    s.line(&[(x, cy), (x + sw, cy)], col, (1.5 * scale).max(1.5));
+                    marker(s, x + sw / 2.0, cy, 2.5 * scale, k, col);
+                } else {
+                    s.round_rect(x, cy - (sw / 2.0).floor(), sw, sw, px(3), col, false);
                 }
-                let cy = top + px(9);
-                s.round_rect(x, cy - (sw / 2.0).floor(), sw, sw, px(3), col, false);
-                s.text(&name, Rect::new(x + sw + px(6), top, x + sw + px(6) + w + 2.0, top + px(18)), lk.muted, false, Across::Left, Down::Middle);
-                x += sw + px(6) + w + px(18);
+            };
+            match self.legend_at {
+                Dock::Top | Dock::Bottom => {
+                    let row = if self.legend_at == Dock::Top { top } else { r.bottom - pad - px(18) };
+                    let mut x = r.left + pad;
+                    for (k, (name, col)) in names.iter().enumerate() {
+                        let w = s.text_width(name, false);
+                        if x + sw + px(6) + w > r.right - pad {
+                            break;
+                        }
+                        swatch(s, x, row + px(9), k, *col);
+                        s.text(name, Rect::new(x + sw + px(6), row, x + sw + px(6) + w + 2.0, row + px(18)), lk.muted, false, Across::Left, Down::Middle);
+                        x += sw + px(6) + w + px(18);
+                    }
+                    if self.legend_at == Dock::Top {
+                        top += px(26);
+                    } else {
+                        r.bottom -= px(26);
+                    }
+                }
+                Dock::Right => {
+                    // a column beside the drawing, as wide as its longest name (a third at most)
+                    let widest = names.iter().map(|(n, _)| s.text_width(n, false)).fold(0.0f32, f32::max);
+                    let w = (sw + px(6) + widest + px(4)).min((r.right - r.left) / 3.0);
+                    let x = r.right - pad - w;
+                    let mut y = top + px(4);
+                    for (k, (name, col)) in names.iter().enumerate() {
+                        if y + px(18) > r.bottom - pad {
+                            break;
+                        }
+                        swatch(s, x, y + px(9), k, *col);
+                        s.text(name, Rect::new(x + sw + px(6), y, r.right - pad, y + px(18)), lk.muted, false, Across::Left, Down::Middle);
+                        y += px(20);
+                    }
+                    r.right = x - px(4);
+                }
             }
-            top += px(26);
         }
         // The values' range, and the axis' round steps.
         let ser: Vec<usize> = if self.kind == Type::Candlestick { vec![0, 1, 2, 3] } else { (0..series.len()).collect() };
@@ -504,17 +664,55 @@ impl Chart {
             lo = lo.min(0.0);
             hi = hi.max(0.0);
         }
+        // Values that go round sit on 0 to their round (a direction 0 to 360).
+        let wrap = self.wrap.filter(|w| *w > 0.0 && self.kind != Type::Candlestick);
+        if let Some(w) = wrap {
+            lo = 0.0;
+            hi = w;
+        }
+        // The axis as the form sets it, where it does.
+        let (fixed_lo, fixed_hi) = (self.value_min, self.value_max.filter(|h| self.value_min.is_none_or(|l| *h > l)));
+        lo = fixed_lo.unwrap_or(lo);
+        hi = fixed_hi.unwrap_or(hi);
+        // a round's axis is one round long from the end that is set: -180 to 180 puts north in the middle
+        if let Some(w) = wrap {
+            match (fixed_lo, fixed_hi) {
+                (Some(l), None) => hi = l + w,
+                (None, Some(h)) => lo = h - w,
+                _ => {}
+            }
+        }
         if hi - lo < 1e-12 {
-            hi += 1.0;
-            lo -= if lo == 0.0 { 0.0 } else { 1.0 };
+            if fixed_lo.is_some() {
+                hi = lo + 1.0;
+            } else if fixed_hi.is_some() {
+                lo = hi - 1.0;
+            } else {
+                hi += 1.0;
+                lo -= if lo == 0.0 { 0.0 } else { 1.0 };
+            }
         }
         // As many steps as there is room for: about one a 30 pixels up the chart (across, for bars).
         let label_h = px(20);
         let room = if self.kind == Type::Bar { ((r.right - r.left - 2.0 * pad) * 2.0 / 3.0 / px(90)) as i32 } else { ((r.bottom - pad - label_h - top - px(6)) / px(30)) as i32 };
-        let step = nice_step(hi - lo, room.clamp(2, 6) as f64);
-        let lo = (lo / step).floor() * step;
-        let hi = (hi / step).ceil() * step;
-        let ticks: Vec<f64> = (0..=(((hi - lo) / step).round() as usize).min(50)).map(|i| lo + i as f64 * step).collect();
+        let step = match self.value_step.filter(|s| *s > 0.0 && (hi - lo) / s <= 200.0) {
+            Some(s) => s,
+            // a compass' quarters
+            None if wrap == Some(360.0) && (hi - lo - 360.0).abs() < 1e-9 => {
+                if room >= 8 {
+                    45.0
+                } else {
+                    90.0
+                }
+            }
+            None => nice_step(hi - lo, room.clamp(2, 6) as f64),
+        };
+        // the ends set (or a wrap's) stay as they are; those from the values go out to a step
+        let set = |v: Option<f64>| v.is_some() || wrap.is_some();
+        let lo = if set(fixed_lo) { lo } else { (lo / step).floor() * step };
+        let hi = if set(fixed_hi) { hi } else { (hi / step).ceil() * step };
+        let first = if set(fixed_lo) { (lo / step - 1e-9).ceil() * step } else { lo };
+        let ticks: Vec<f64> = (0..=(((hi - first) / step + 1e-9).floor().max(0.0) as usize).min(200)).map(|i| first + i as f64 * step).collect();
         if self.kind == Type::Bar {
             self.draw_bars(s, r, top, scale, lk, &colour, &series, (lo, hi, step), &ticks);
             return;
@@ -525,24 +723,39 @@ impl Chart {
             return;
         }
         self.plot = plot;
-        let y_of = |v: f64| plot.bottom - ((v - lo) / (hi - lo)) as f32 * (plot.bottom - plot.top);
+        // a value past the axis' ends (set on the form) at its edge
+        let y_of = |v: f64| plot.bottom - ((v - lo) / (hi - lo)).clamp(-0.02, 1.02) as f32 * (plot.bottom - plot.top);
         // The lines across at each step, and their numbers.
         for t in &ticks {
             let y = y_of(*t).round();
             s.fill_rect(plot.left, y, plot.right - plot.left, 1.0, if t.abs() < step * 1e-9 { lk.axis } else { lk.grid });
-            s.text(&show_number(*t, step), Rect::new(r.left + pad, y - px(9), plot.left - px(8), y + px(9)), lk.muted, false, Across::Right, Down::Middle);
+            // a round's numbers go round too: -90 is 270
+            let shown = wrap.map_or(*t, |w| t.rem_euclid(w));
+            s.text(&show_number(shown, step), Rect::new(r.left + pad, y - px(9), plot.left - px(8), y + px(9)), lk.muted, false, Across::Right, Down::Middle);
         }
         s.fill_rect(plot.left, plot.bottom, plot.right - plot.left, 1.0, lk.axis);
         let slot = (plot.right - plot.left) / n as f32;
         let x_mid = |i: usize| plot.left + slot * (i as f32 + 0.5);
         self.xs = (0..n).map(|i| x_mid(i).round()).collect();
-        // The categories' names under it - as many as fit.
-        let widest = self.data.labels.iter().map(|l| s.text_width(l, false)).fold(0.0f32, f32::max) + px(10);
-        let every = ((widest / slot).ceil() as usize).max(1);
-        for i in (0..n).step_by(every) {
-            let x = x_mid(i).round();
-            let half = (widest / 2.0).floor();
-            s.text(&self.data.labels[i], Rect::new(x - half - px(20), plot.bottom + px(4), x + half + px(20), plot.bottom + label_h), lk.muted, false, Across::Center, Down::Top);
+        // The categories' names under it: times at round times (every 5 minutes, an hour...) with
+        // a tick each, where they fall; other names as many as fit.
+        let time_w = s.text_width("00:00", false) + px(14);
+        let marks = if n > 1 { time_marks(&self.data.labels, plot.right - plot.left, time_w) } else { None };
+        if let Some(marks) = marks {
+            let half = (s.text_width("00:00:00", false) / 2.0).ceil() + px(4);
+            for (at, name) in marks {
+                let x = (plot.left + slot * (at + 0.5)).round();
+                s.fill_rect(x, plot.bottom + 1.0, 1.0, px(4), lk.axis);
+                s.text(&name, Rect::new(x - half, plot.bottom + px(5), x + half, plot.bottom + label_h + px(1)), lk.muted, false, Across::Center, Down::Top);
+            }
+        } else {
+            let widest = self.data.labels.iter().map(|l| s.text_width(l, false)).fold(0.0f32, f32::max) + px(10);
+            let every = ((widest / slot).ceil() as usize).max(1);
+            for i in (0..n).step_by(every) {
+                let x = x_mid(i).round();
+                let half = (widest / 2.0).floor();
+                s.text(&self.data.labels[i], Rect::new(x - half - px(20), plot.bottom + px(4), x + half + px(20), plot.bottom + label_h), lk.muted, false, Across::Center, Down::Top);
+            }
         }
         // The one under the mouse, behind the data.
         let hot = self.hot.filter(|k| *k < n);
@@ -581,27 +794,63 @@ impl Chart {
                 }
             }
             Type::Line | Type::Area => {
+                // a value that goes round put inside the axis' one round
+                let place = |v: f64| wrap.map_or(v, |w| lo + (v - lo).rem_euclid(w));
+                // many points close together: thinner lines, and marks as small as the room between
+                // points (a fifth of it, 1.5 to 3 design pixels) - a mark never crowds the line out
+                let close = slot < px(16);
+                let width = if close { scale.max(1.0) } else { px(2).max(2.0) + 0.5 };
                 for k in 0..series.len() {
-                    let pts: Vec<(f32, f32)> = (0..n)
+                    let pts: Vec<(f32, f32, f64)> = (0..n)
                         .filter_map(|i| {
                             let v = self.data.value(i, k);
-                            v.is_finite().then(|| (x_mid(i), y_of(v)))
+                            let v = place(v);
+                            v.is_finite().then(|| (x_mid(i), y_of(v), v))
                         })
                         .collect();
-                    if self.kind == Type::Area {
-                        s.area(&pts, y_of(0.0f64.max(lo)), plot.top, colour(k).alpha(if series.len() > 1 { 70 } else { 110 }), 8);
+                    // The line in pieces: one that goes round (350 to 10) leaves at one edge and
+                    // comes back at the other, the shorter way, where it crosses.
+                    let mut pieces: Vec<Vec<(f32, f32)>> = vec![Vec::with_capacity(pts.len())];
+                    for (j, &(x, y, v)) in pts.iter().enumerate() {
+                        if let (Some(w), Some(&(px0, _, pv))) = (wrap, j.checked_sub(1).and_then(|p| pts.get(p))) {
+                            if (v - pv).abs() > w / 2.0 {
+                                let (out, back, v2) = if v < pv { (lo + w, lo, v + w) } else { (lo, lo + w, v - w) };
+                                let xc = px0 + (x - px0) * ((out - pv) / (v2 - pv)) as f32;
+                                if let Some(last) = pieces.last_mut() {
+                                    last.push((xc, y_of(out)));
+                                }
+                                pieces.push(vec![(xc, y_of(back))]);
+                            }
+                        }
+                        if let Some(last) = pieces.last_mut() {
+                            last.push((x, y));
+                        }
                     }
-                    s.line(&pts, colour(k), px(2).max(2.0) + 0.5);
-                    if slot >= px(16) {
-                        for p in &pts {
-                            s.dot(p.0, p.1, px(4), lk.back);
-                            s.dot(p.0, p.1, px(3) - 0.5, colour(k));
+                    for piece in pieces.iter().filter(|p| !p.is_empty()) {
+                        if self.kind == Type::Area {
+                            s.area(piece, y_of(0.0f64.max(lo)), plot.top, colour(k).alpha(if series.len() > 1 { 70 } else { 110 }), 8);
+                        }
+                        s.line(piece, colour(k), width);
+                    }
+                    if self.markers {
+                        let size = (slot * 0.2).clamp(1.5 * scale, 3.0 * scale).max(1.5);
+                        for &(x, y, _) in &pts {
+                            // room to spare: a ring of the background round each, so it stands off its line
+                            if !close {
+                                marker(s, x, y, size + scale, k, lk.back);
+                            }
+                            marker(s, x, y, size, k, colour(k));
+                        }
+                    } else if slot >= px(16) {
+                        for &(x, y, _) in &pts {
+                            s.dot(x, y, px(4), lk.back);
+                            s.dot(x, y, px(3) - 0.5, colour(k));
                         }
                     }
                 }
                 if let Some(h) = hot {
                     for k in 0..series.len() {
-                        let v = self.data.value(h, k);
+                        let v = place(self.data.value(h, k));
                         if v.is_finite() {
                             s.dot(x_mid(h), y_of(v), px(6), colour(k).alpha(60));
                             s.dot(x_mid(h), y_of(v), px(4), colour(k));
@@ -634,7 +883,7 @@ impl Chart {
                 series.iter().enumerate().map(|(i, name)| (name.clone(), number_or_dash(self.data.value(k, i), step), colour(i))).collect()
             };
             let heading = self.data.labels[k].clone();
-            tip(s, r, scale, lk, x_mid(k).trunc(), plot, &heading, &rows);
+            tip(s, all, scale, lk, x_mid(k).trunc(), plot, &heading, &rows);
         }
     }
 
@@ -902,5 +1151,159 @@ mod tests {
         let mut s = Count::default();
         c.draw(&mut s, Rect::new(0.0, 0.0, 200.0, 100.0), 1.0, &look(), &|w| w.to_string());
         assert_eq!(s.words, ["No data yet"]);
+    }
+
+    /// A surface that keeps the lines, the marks and the words drawn.
+    #[derive(Default)]
+    struct Pen {
+        lines: Vec<Vec<(f32, f32)>>,
+        polygons: usize,
+        words: Vec<String>,
+    }
+
+    impl Surface for Pen {
+        fn fill_rect(&mut self, _: f32, _: f32, _: f32, _: f32, _: Rgba) {}
+        fn round_rect(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: Rgba, _: bool) {}
+        fn line(&mut self, pts: &[(f32, f32)], _: Rgba, _: f32) {
+            self.lines.push(pts.to_vec());
+        }
+        fn area(&mut self, _: &[(f32, f32)], _: f32, _: f32, _: Rgba, _: u8) {}
+        fn dot(&mut self, _: f32, _: f32, _: f32, _: Rgba) {}
+        fn pie(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: Rgba, _: Rgba, _: f32) {}
+        fn polygon(&mut self, _: &[(f32, f32)], _: Rgba) {
+            self.polygons += 1;
+        }
+        fn text(&mut self, s: &str, _: Rect, _: Rgba, _: bool, _: Across, _: Down) {
+            self.words.push(s.to_string());
+        }
+        fn text_width(&mut self, s: &str, _: bool) -> f32 {
+            s.chars().count() as f32 * 7.0
+        }
+        fn text_height(&mut self) -> f32 {
+            16.0
+        }
+    }
+
+    fn drawn(c: &mut Chart) -> Pen {
+        let mut s = Pen::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 600.0, 300.0), 1.0, &look(), &|w| w.to_string());
+        s
+    }
+
+    #[test]
+    fn times_are_read_from_names() {
+        assert_eq!(clock("11:05"), Some(11.0 * 3600.0 + 300.0));
+        assert_eq!(clock("2026-12-06 11:05:30"), Some(11.0 * 3600.0 + 330.0));
+        assert_eq!(clock("2026-12-06T00:00"), Some(0.0));
+        for not in ["Jan", "11", "25:99", "11:05:30:1", "", "Time"] {
+            assert_eq!(clock(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn a_time_axis_is_named_at_round_times() {
+        // two hours a minute apart, 11:01 to 13:00, on 1,700 pixels: every 5 minutes
+        let labels: Vec<String> = (0..120).map(|i| format!("{:02}:{:02}", (661 + i) / 60, (661 + i) % 60)).collect();
+        let marks = time_marks(&labels, 1700.0, 50.0).unwrap();
+        assert_eq!(marks.first(), Some(&(4.0, "11:05".to_string())));
+        assert_eq!(marks.last(), Some(&(119.0, "13:00".to_string())));
+        assert_eq!(marks.len(), 24);
+        // less room: every 15 minutes
+        let marks = time_marks(&labels, 500.0, 50.0).unwrap();
+        assert!(marks.iter().all(|(_, n)| n.ends_with(":00") || n.ends_with(":15") || n.ends_with(":30") || n.ends_with(":45")), "{marks:?}");
+        // past midnight the clock goes on
+        let night: Vec<String> = ["23:58", "23:59", "00:00", "00:01"].iter().map(|s| s.to_string()).collect();
+        assert!(time_marks(&night, 300.0, 50.0).unwrap().contains(&(2.0, "00:00".to_string())));
+        // a reading every 7 seconds: the mark where 11:00:10 falls between them
+        let secs: Vec<String> = ["11:00:07", "11:00:14"].iter().map(|s| s.to_string()).collect();
+        let m = time_marks(&secs, 110.0, 60.0).unwrap();
+        assert_eq!(m.len(), 1);
+        assert!((m[0].0 - 3.0 / 7.0).abs() < 1e-4 && m[0].1 == "11:00:10", "{m:?}");
+        // names that are not times: none
+        assert!(time_marks(&["Jan".into(), "Feb".into()], 500.0, 50.0).is_none());
+        // a hundred thousand points: still quick, and no more marks than there is room for
+        let many: Vec<String> = (0..100_000).map(|i| format!("{:02}:{:02}:{:02}", i / 3600 % 24, i / 60 % 60, i % 60)).collect();
+        assert!(time_marks(&many, 1000.0, 50.0).unwrap().len() <= 21);
+    }
+
+    #[test]
+    fn a_direction_going_round_north_is_no_spike() {
+        let mut c = Chart::new();
+        c.kind = Type::Line;
+        c.wrap = Some(360.0);
+        c.data = Data::parse("Time, Wind\n11:00, 340\n11:01, 350\n11:02, 10\n11:03, 20");
+        let s = drawn(&mut c);
+        // two pieces: up to the top edge at 360, on again from the bottom at 0
+        assert_eq!(s.lines.len(), 2, "{:?}", s.lines);
+        let (a, b) = (&s.lines[0], &s.lines[1]);
+        assert_eq!(a.last().unwrap().1, c.plot.top);
+        assert_eq!(b[0].1, c.plot.bottom);
+        // where it crosses: halfway between 350 and 10, both pieces at the same place across
+        assert!((a.last().unwrap().0 - b[0].0).abs() < 1e-3);
+        assert!(s.words.contains(&"90".into()) && s.words.contains(&"270".into()), "a compass' quarters: {:?}", s.words);
+        // north in the middle (-180 to 180): one piece, and the numbers go round
+        c.value_min = Some(-180.0);
+        let s = drawn(&mut c);
+        assert_eq!(s.lines.len(), 1);
+        assert!(s.words.contains(&"270".into()) && !s.words.iter().any(|w| w.starts_with('-')), "{:?}", s.words);
+        // a value past the round (370, -20) is put inside it
+        c.data = Data::parse("Time, Wind\n11:00, 370\n11:01, -20");
+        let s = drawn(&mut c);
+        let ys: Vec<f32> = s.lines[0].iter().map(|p| p.1).collect();
+        assert!(ys.iter().all(|y| *y > c.plot.top && *y < c.plot.bottom), "{ys:?}");
+    }
+
+    #[test]
+    fn an_axis_set_on_the_form_stays() {
+        let mut c = Chart::new();
+        c.kind = Type::Line;
+        c.legend = false;
+        (c.value_min, c.value_max, c.value_step) = (Some(0.0), Some(20.0), Some(5.0));
+        c.data = Data::parse("Time, Speed\n11:00, 3\n11:01, 7\n11:02, 30");
+        let s = drawn(&mut c);
+        for n in ["0", "5", "10", "15", "20"] {
+            assert!(s.words.contains(&n.to_string()), "{n}: {:?}", s.words);
+        }
+        assert!(!s.words.contains(&"30".to_string()));
+        // 30, past the top, is drawn at its edge, not off the chart
+        assert!(s.lines[0].iter().all(|p| p.1 >= c.plot.top - 0.03 * (c.plot.bottom - c.plot.top)));
+        // a step too small for the axis is not taken: no thousands of lines
+        c.value_step = Some(0.0001);
+        let s = drawn(&mut c);
+        assert!(s.words.len() < 40, "{}", s.words.len());
+    }
+
+    #[test]
+    fn the_legend_can_stand_on_the_right_with_each_series_mark() {
+        let mut c = Chart::new();
+        c.kind = Type::Line;
+        c.markers = true;
+        c.legend_at = Dock::Right;
+        c.data = Data::parse("Time, Wind 1, Wind 2\n11:00, 3, 4\n11:01, 5, 6\n11:02, 4, 5");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"Wind 1".into()) && s.words.contains(&"Wind 2".into()));
+        // the drawing leaves the legend its room on the right
+        assert!(c.plot.right < 600.0 - 12.0 - 6.0 * 7.0, "{}", c.plot.right);
+        // the second series' triangles: three points and its mark in the legend
+        assert!(s.polygons >= 4, "{}", s.polygons);
+        // under it: the drawing ends higher
+        let right_bottom = c.plot.bottom;
+        c.legend_at = Dock::Bottom;
+        let _ = drawn(&mut c);
+        assert!(c.plot.bottom < right_bottom && c.plot.right > 560.0);
+        assert_eq!(Dock::from_name("Right"), Dock::Right);
+        assert_eq!(Dock::from_name(""), Dock::Top);
+    }
+
+    #[test]
+    fn no_two_series_look_alike_beside_a_blue_theme() {
+        let blue = Rgba::rgb(0x25, 0x63, 0xeb);
+        let p = palette(Some(blue));
+        let far = |a: Rgba, b: Rgba| (a.r as i32 - b.r as i32).abs() + (a.g as i32 - b.g as i32).abs() + (a.b as i32 - b.b as i32).abs();
+        assert!(far(p[0], p[1]) >= 120, "{:?}", &p[..2]);
+        assert!(p.len() >= 8);
+        // the default (emerald) keeps its colours as they were
+        assert_eq!(palette(None)[1], Rgba::rgb(0x3b, 0x82, 0xf6));
+        assert_eq!(palette(None).len(), 9);
     }
 }

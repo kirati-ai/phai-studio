@@ -25,7 +25,22 @@ PAGES = {
 <li>ตัวอักษรทิศ (N E S W) และ "Calm" ผ่านคำแปลของโปรแกรม: ใส่ <code>เหนือ</code> <code>ออก</code> <code>ใต้</code> <code>ตก</code> <code>ลมสงบ</code> ในตารางคำแปลได้</li></ul>
 <figure><img class="shot" src="img/ctl-chart-compass.png" alt="หน้าปัดเข็มทิศ" width="300"> <img class="shot" src="img/ctl-chart-windsock.png" alt="ถุงลมบนลานจอด" width="290">
 <figcaption>compass (แรเงา 120-200) และ windsock ในหน้าออกแบบ</figcaption></figure>
-<figure><img class="shot" src="img/ctl-chart-windrose.png" alt="wind rose" width="420"><figcaption>windrose แบบโบฟอร์ต</figcaption></figure>''',
+<figure><img class="shot" src="img/ctl-chart-windrose.png" alt="wind rose" width="420"><figcaption>windrose แบบโบฟอร์ต</figcaption></figure>
+<h3>กราฟย้อนหลังตามเวลา: แกนตายตัว ค่าที่วนรอบ จุดแต่ละแบบ</h3>
+<p>เพิ่มเมื่อ 2026-12-06 สำหรับกราฟเส้นที่เก็บค่าจากเครื่องวัดย้อนหลังหลายชั่วโมง (ทิศและความเร็วลม อุณหภูมิ แรงดัน):</p>
+<ul><li><b>ValueMin</b> · <b>ValueMax</b> · <b>ValueStep</b> แกนค่าตายตัว เช่น ความเร็ว 0 ถึง 20 ทีละ 2 - กราฟไม่ขยับตามข้อมูล
+เทียบด้วยตาได้ตลอด ค่าที่เกินแกนวาดชิดขอบ · เว้นว่าง = ตามข้อมูลเหมือนเดิม</li>
+<li><b>Wrap</b> = <code>360</code> ค่าที่วนรอบอย่างทิศลม: เส้นที่ข้ามทิศเหนือ (350 ไป 10) ออกขอบหนึ่งแล้วกลับเข้าอีกขอบ
+<b>ไม่ลากเป็นยอดแหลมทั่วกราฟ</b> · ตั้ง <b>ValueMin</b> = <code>-180</code> ให้ทิศเหนืออยู่กลางกราฟ (ตัวเลขแกนวนตาม: 180 270 0 90 180)
+ลมที่พัดแถวทิศเหนือจึงเป็นเส้นต่อเนื่อง</li>
+<li><b>Markers</b> = True ทุกจุดมีเครื่องหมาย แต่ละชุดคนละรูป (วงกลม สามเหลี่ยม สี่เหลี่ยม สามเหลี่ยมคว่ำ ข้าวหลามตัด)
+จุดและเส้นเล็กลงเองเมื่อจุดถี่</li>
+<li><b>LegendDocking</b> = <code>right</code> คำอธิบายชุดข้อมูลเป็นแนวตั้งด้านขวา (หรือ <code>bottom</code> ด้านล่าง)</li>
+<li>ชื่อหมวดที่เป็น<b>เวลา</b> (<code>11:05</code>, <code>11:05:30</code>, <code>2026-12-06 11:05</code>) แสดงที่เวลาลงตัว
+ทุก 1 5 15 นาที หรือทุกชั่วโมง ตามที่ที่มี พร้อมขีดบนแกน ข้ามเที่ยงคืนได้</li></ul>
+<figure><img class="shot" src="img/ctl-chart-history.png" alt="กราฟทิศและความเร็วลมย้อนหลังสองชั่วโมง" width="760">
+<figcaption>ทิศลม (Wrap 360, ValueMin -180, ValueStep 45) และความเร็วลม (0 ถึง 20 ทีละ 2) ย้อนหลัง 120 นาที
+Markers และ LegendDocking = right - ตัวอย่าง <code>chart_history</code></figcaption></figure>''',
         examples=[
             ('1. เปลี่ยนชนิดกราฟ', '<p>ข้อมูลยอดขายใส่ไว้ในตัวออกแบบแล้ว (Items) ปุ่มแต่ละปุ่มแค่บอกว่าจะวาดแบบไหน:</p>', ['kinds']),
             ('2. ข้อมูลที่เข้ามาเรื่อย ๆ', '<p><a href="ctl-timer.html">ตัวจับเวลา</a> เพิ่มราคาใหม่ทุกครึ่งวินาที กราฟเส้นตั้ง MaxPoints = 30 ไว้ จึงเลื่อนไปเรื่อย ๆ:</p>', ['live']),
@@ -47,4 +62,8 @@ TH = {
     'Chart.set_legend': 'แสดงชื่อและสีของแต่ละชุดหรือไม่',
     'Chart.highlight': 'ชี้หมวดที่ k เหมือนเอาเมาส์ไปวาง แสดงค่าในกล่อง (<code>None</code> = เลิกชี้)',
     'Chart.clear': 'ลบจุดทั้งหมด หัวคอลัมน์ยังอยู่',
+    'Chart.set_axis': 'แกนค่าตายตัว: ต่ำสุด สูงสุด ระยะห่าง (<code>None</code> = ตามข้อมูล) เช่น <code>set_axis(Some(0.0), Some(20.0), Some(2.0))</code>',
+    'Chart.set_wrap': 'ค่าที่วนรอบ เช่น <code>Some(360.0)</code> สำหรับทิศ เส้นที่ข้ามทิศเหนือไม่ลากผ่านทั้งกราฟ (<code>None</code> = ไม่วน)',
+    'Chart.set_markers': 'ทำเครื่องหมายทุกจุดบนเส้น แต่ละชุดคนละรูป',
+    'Chart.set_legend_docking': 'ตำแหน่งคำอธิบาย: <code>"top"</code>, <code>"right"</code> หรือ <code>"bottom"</code>',
 }

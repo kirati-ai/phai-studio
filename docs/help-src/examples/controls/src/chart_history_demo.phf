@@ -1,0 +1,49 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "ChartHistoryDemo"
+title = "Wind history"
+size = [1100, 600]
+start = "center"
+
+[[control]]
+kind = "chart"
+id = "direction"
+text = "Wind direction, last 2 hours (degrees)"
+bounds = [16, 16, 1068, 260]
+items = ["Time, Wind 1, Wind 1 (5-min mean), Wind 2, Wind 2 (5-min mean)"]
+chart_type = "line"
+max_points = 120
+legend_docking = "right"
+markers = true
+wrap = "360"
+value_min = "-180"
+value_step = "45"
+
+[[control]]
+kind = "chart"
+id = "speed"
+text = "Wind speed, last 2 hours (knots)"
+bounds = [16, 284, 1068, 260]
+items = ["Time, Wind 1, Wind 1 (5-min mean), Wind 2, Wind 2 (5-min mean)"]
+chart_type = "line"
+max_points = 120
+legend_docking = "right"
+markers = true
+value_min = "0"
+value_max = "20"
+value_step = "2"
+
+[[control]]
+kind = "button"
+id = "start_stop"
+text = "Stop"
+bounds = [16, 554, 120, 30]
+on_click = "start_stop_clicked"
+
+[[control]]
+kind = "timer"
+id = "clock"
+on_tick = "clock_ticked"
+value = 1000

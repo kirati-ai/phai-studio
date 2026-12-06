@@ -653,6 +653,36 @@ pub fn directions(h: HWND, n: &str) {
     crate::chart::set_directions(h, n);
 }
 
+/// ValueMin of a chart: its value axis' lowest; empty, from the values.
+pub fn value_min(h: HWND, v: &str) {
+    crate::chart::set_value_min(h, v);
+}
+
+/// ValueMax of a chart: its value axis' highest; empty, from the values.
+pub fn value_max(h: HWND, v: &str) {
+    crate::chart::set_value_max(h, v);
+}
+
+/// ValueStep of a chart: the step between its value axis' lines; empty, as many as fit.
+pub fn value_step(h: HWND, v: &str) {
+    crate::chart::set_value_step(h, v);
+}
+
+/// Wrap of a chart: values that go round, `360` for directions.
+pub fn wrap(h: HWND, v: &str) {
+    crate::chart::set_wrap(h, v);
+}
+
+/// Markers of a chart: each point of a line marked, each series its own shape.
+pub fn markers(h: HWND, on: bool) {
+    crate::chart::set_markers(h, on);
+}
+
+/// LegendDocking of a chart: `top`, `right` or `bottom`.
+pub fn legend_docking(h: HWND, at: &str) {
+    crate::chart::set_legend_docking(h, at);
+}
+
 /// SizeMode of a picture: `zoom`, `normal`, `stretch` or `center`.
 pub fn size_mode(h: HWND, mode: &str) {
     crate::picture::set_size_mode(h, mode);
@@ -671,6 +701,7 @@ pub const NAMES: &[(&str, char)] = &[
     ("size_mode", 't'), ("auto_size", 'b'), ("three_state", 'b'), ("indeterminate", 'b'), ("appearance", 't'),
     ("orientation", 't'), ("label_edit", 'b'), ("allow_drop", 'b'), ("chart_type", 't'), ("legend", 'b'), ("max_points", 'n'),
     ("sectors", 't'), ("speed_bins", 't'), ("calm", 't'), ("directions", 't'), ("heading", 't'),
+    ("value_min", 't'), ("value_max", 't'), ("value_step", 't'), ("wrap", 't'), ("markers", 'b'), ("legend_docking", 't'),
 ];
 
 /// One property by its `.phf` name and its value as words - `true`, `40`, `left` - as the
@@ -688,6 +719,12 @@ pub fn apply(h: HWND, name: &str, value: &str) {
         "calm" => calm(h, value),
         "directions" => directions(h, value),
         "heading" => heading(h, value),
+        "value_min" => value_min(h, value),
+        "value_max" => value_max(h, value),
+        "value_step" => value_step(h, value),
+        "wrap" => wrap(h, value),
+        "markers" => markers(h, yes),
+        "legend_docking" => legend_docking(h, value),
         "tooltip" => tooltip(h, value),
         "cursor" => cursor(h, value),
         "text_align" => text_align(h, value),

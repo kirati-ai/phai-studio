@@ -2117,6 +2117,54 @@ page = 1
         assert_eq!((d.labels.clone(), d.values.clone()), (vec!["1".to_string()], vec![vec![2.0, 3.0]]));
     }
 
+    /// A chart's axis, its round (directions), its marks and its legend's place are the same
+    /// properties on Windows and on the web, each written as its call.
+    #[test]
+    fn a_charts_axis_wrap_marks_and_legend_place_reach_windows_and_the_web() {
+        let src = "format = 1
+[form]
+name = \"Wind\"
+title = \"Wind\"
+size = [300, 200]
+
+                   [[control]]
+kind = \"chart\"
+id = \"dir\"
+bounds = [0, 0, 300, 200]
+chart_type = \"line\"
+                   wrap = \"360\"
+value_min = \"-180\"
+value_max = \"180\"
+value_step = \"90\"
+markers = true
+legend_docking = \"right\"
+";
+        let f = FormFile::parse(src).unwrap();
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        let code = generate(&f, &Options::default());
+        for call in [r#"props::wrap(dir, "360")"#, r#"props::value_min(dir, "-180")"#, r#"props::value_max(dir, "180")"#, r#"props::value_step(dir, "90")"#, "props::markers(dir, true)", r#"props::legend_docking(dir, "right")"#] {
+            assert!(code.contains(call), "{call}: {code}");
+        }
+        let web = crate::web::generate(&f);
+        for call in [r#"set_wrap(dir, "360")"#, r#"set_value_min(dir, "-180")"#, r#"set_value_max(dir, "180")"#, r#"set_value_step(dir, "90")"#, "set_markers(dir, true)", r#"set_legend_docking(dir, "right")"#] {
+            assert!(web.contains(call), "{call}: {web}");
+        }
+        // unset, nothing is written: the chart as it was
+        let plain = FormFile::parse("format = 1
+[form]
+name = \"P\"
+title = \"P\"
+size = [300, 200]
+
+[[control]]
+kind = \"chart\"
+id = \"c\"
+bounds = [0, 0, 300, 200]
+").unwrap();
+        let web = crate::web::generate(&plain);
+        assert!(!web.contains("set_markers") && !web.contains("set_legend_docking") && !web.contains("set_wrap"), "{web}");
+    }
+
     #[test]
     fn two_tab_controls_keep_their_own_pages() {
         let src = "format = 1\n[form]\nname = \"Two\"\ntitle = \"Two\"\nsize = [300, 200]\n\n\

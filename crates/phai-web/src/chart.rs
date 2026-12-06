@@ -120,6 +120,37 @@ pub fn set_directions(h: HWND, n: &str) {
     change(h, |c| c.directions = n.trim().parse::<usize>().unwrap_or(0));
 }
 
+/// The value axis' lowest (`ValueMin`), as words: `0`; empty: from the values.
+pub fn set_value_min(h: HWND, v: &str) {
+    change(h, |c| c.value_min = phai_chart::number_or_none(v));
+}
+
+/// The value axis' highest (`ValueMax`), as words: `360`; empty: from the values.
+pub fn set_value_max(h: HWND, v: &str) {
+    change(h, |c| c.value_max = phai_chart::number_or_none(v));
+}
+
+/// The value axis' step between its lines (`ValueStep`), as words: `90`; empty: as many as fit.
+pub fn set_value_step(h: HWND, v: &str) {
+    change(h, |c| c.value_step = phai_chart::number_or_none(v).filter(|s| *s > 0.0));
+}
+
+/// Values that go round (`Wrap`), as words: `360` for directions - a line crossing north goes off
+/// one edge and on at the other; empty: none.
+pub fn set_wrap(h: HWND, v: &str) {
+    change(h, |c| c.wrap = phai_chart::number_or_none(v).filter(|w| *w > 0.0));
+}
+
+/// Each point of a line marked, each series its own shape (`Markers`).
+pub fn set_markers(h: HWND, on: bool) {
+    change(h, |c| c.markers = on);
+}
+
+/// Where the legend is (`LegendDocking`): `top`, `right` or `bottom`.
+pub fn set_legend_docking(h: HWND, at: &str) {
+    change(h, |c| c.legend_at = phai_chart::Dock::from_name(at));
+}
+
 /// The table it shows now.
 pub fn data(h: HWND) -> Data {
     CHARTS.with(|c| c.borrow().get(&h.0).map(|c| c.data.clone())).unwrap_or_default()

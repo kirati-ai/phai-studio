@@ -845,6 +845,25 @@ impl Chart {
     pub fn set_legend(self, on: bool) {
         crate::chart::set_legend(self.0, on)
     }
+    /// The value axis' lowest, highest and step between its lines; `None` for each: from the values (ValueMin, ValueMax, ValueStep).
+    pub fn set_axis(self, min: Option<f64>, max: Option<f64>, step: Option<f64>) {
+        let words = |v: Option<f64>| v.map(|v| v.to_string()).unwrap_or_default();
+        crate::chart::set_value_min(self.0, &words(min));
+        crate::chart::set_value_max(self.0, &words(max));
+        crate::chart::set_value_step(self.0, &words(step))
+    }
+    /// Values that go round, as directions do: `Some(360.0)` - a line crossing north leaves at one edge and comes back at the other (Wrap); `None`: none.
+    pub fn set_wrap(self, round: Option<f64>) {
+        crate::chart::set_wrap(self.0, &round.map(|v| v.to_string()).unwrap_or_default())
+    }
+    /// Each point of a line marked, each series its own shape (Markers).
+    pub fn set_markers(self, on: bool) {
+        crate::chart::set_markers(self.0, on)
+    }
+    /// Where the legend is: `"top"`, `"right"` or `"bottom"` (LegendDocking).
+    pub fn set_legend_docking(self, at: &str) {
+        crate::chart::set_legend_docking(self.0, at)
+    }
     /// Category `k` shown as the mouse over it would, its values in a box; `None` for none.
     pub fn highlight(self, k: Option<usize>) {
         crate::chart::highlight(self.0, k)

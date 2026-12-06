@@ -129,6 +129,21 @@
 <figure><img class="shot" src="img/ctl-chart-compass.png" alt="หน้าปัดเข็มทิศ" width="300"> <img class="shot" src="img/ctl-chart-windsock.png" alt="ถุงลมบนลานจอด" width="290">
 <figcaption>compass (แรเงา 120-200) และ windsock ในหน้าออกแบบ</figcaption></figure>
 <figure><img class="shot" src="img/ctl-chart-windrose.png" alt="wind rose" width="420"><figcaption>windrose แบบโบฟอร์ต</figcaption></figure>
+<h3>กราฟย้อนหลังตามเวลา: แกนตายตัว ค่าที่วนรอบ จุดแต่ละแบบ</h3>
+<p>เพิ่มเมื่อ 2026-12-06 สำหรับกราฟเส้นที่เก็บค่าจากเครื่องวัดย้อนหลังหลายชั่วโมง (ทิศและความเร็วลม อุณหภูมิ แรงดัน):</p>
+<ul><li><b>ValueMin</b> · <b>ValueMax</b> · <b>ValueStep</b> แกนค่าตายตัว เช่น ความเร็ว 0 ถึง 20 ทีละ 2 - กราฟไม่ขยับตามข้อมูล
+เทียบด้วยตาได้ตลอด ค่าที่เกินแกนวาดชิดขอบ · เว้นว่าง = ตามข้อมูลเหมือนเดิม</li>
+<li><b>Wrap</b> = <code>360</code> ค่าที่วนรอบอย่างทิศลม: เส้นที่ข้ามทิศเหนือ (350 ไป 10) ออกขอบหนึ่งแล้วกลับเข้าอีกขอบ
+<b>ไม่ลากเป็นยอดแหลมทั่วกราฟ</b> · ตั้ง <b>ValueMin</b> = <code>-180</code> ให้ทิศเหนืออยู่กลางกราฟ (ตัวเลขแกนวนตาม: 180 270 0 90 180)
+ลมที่พัดแถวทิศเหนือจึงเป็นเส้นต่อเนื่อง</li>
+<li><b>Markers</b> = True ทุกจุดมีเครื่องหมาย แต่ละชุดคนละรูป (วงกลม สามเหลี่ยม สี่เหลี่ยม สามเหลี่ยมคว่ำ ข้าวหลามตัด)
+จุดและเส้นเล็กลงเองเมื่อจุดถี่</li>
+<li><b>LegendDocking</b> = <code>right</code> คำอธิบายชุดข้อมูลเป็นแนวตั้งด้านขวา (หรือ <code>bottom</code> ด้านล่าง)</li>
+<li>ชื่อหมวดที่เป็น<b>เวลา</b> (<code>11:05</code>, <code>11:05:30</code>, <code>2026-12-06 11:05</code>) แสดงที่เวลาลงตัว
+ทุก 1 5 15 นาที หรือทุกชั่วโมง ตามที่ที่มี พร้อมขีดบนแกน ข้ามเที่ยงคืนได้</li></ul>
+<figure><img class="shot" src="img/ctl-chart-history.png" alt="กราฟทิศและความเร็วลมย้อนหลังสองชั่วโมง" width="760">
+<figcaption>ทิศลม (Wrap 360, ValueMin -180, ValueStep 45) และความเร็วลม (0 ถึง 20 ทีละ 2) ย้อนหลัง 120 นาที
+Markers และ LegendDocking = right - ตัวอย่าง <code>chart_history</code></figcaption></figure>
 <figure><img class="shot" src="img/ctl-chart.png" alt="กราฟ ในหน้าต่างตัวอย่าง" width="880"><figcaption>ตัวอย่างในหน้านี้ตอนรัน</figcaption></figure>
 <p>อยู่ในกล่องเครื่องมือกลุ่ม <b>คอนโทรลทั่วไป</b> (Common controls) - ลากมาวางบนฟอร์ม แล้วตั้ง <b>Id</b> (ชื่อที่ใช้ในโค้ด) ในหน้าต่าง Properties · ในโค้ดเรียกมันว่า <code>ui.ชื่อId</code> ซึ่งเป็นชนิด <code>phai_ui::ctl::Chart</code></p>
 <h2>ตัวอย่าง</h2>
@@ -174,6 +189,10 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><code>set_type(kind: &amp;str)</code></td><td>ชนิดกราฟ: <code>"column"</code>, <code>"bar"</code>, <code>"line"</code>, <code>"area"</code>, <code>"pie"</code>, <code>"doughnut"</code>, <code>"candlestick"</code>, <code>"compass"</code>, <code>"windrose"</code>, <code>"windsock"</code></td></tr>
 <tr><td><code>set_title(title: &amp;str)</code></td><td>ชื่อกราฟด้านบน</td></tr>
 <tr><td><code>set_legend(on: bool)</code></td><td>แสดงชื่อและสีของแต่ละชุดหรือไม่</td></tr>
+<tr><td><code>set_axis(min: Option&lt;f64&gt;, max: Option&lt;f64&gt;, step: Option&lt;f64&gt;)</code></td><td>แกนค่าตายตัว: ต่ำสุด สูงสุด ระยะห่าง (<code>None</code> = ตามข้อมูล) เช่น <code>set_axis(Some(0.0), Some(20.0), Some(2.0))</code></td></tr>
+<tr><td><code>set_wrap(round: Option&lt;f64&gt;)</code></td><td>ค่าที่วนรอบ เช่น <code>Some(360.0)</code> สำหรับทิศ เส้นที่ข้ามทิศเหนือไม่ลากผ่านทั้งกราฟ (<code>None</code> = ไม่วน)</td></tr>
+<tr><td><code>set_markers(on: bool)</code></td><td>ทำเครื่องหมายทุกจุดบนเส้น แต่ละชุดคนละรูป</td></tr>
+<tr><td><code>set_legend_docking(at: &amp;str)</code></td><td>ตำแหน่งคำอธิบาย: <code>"top"</code>, <code>"right"</code> หรือ <code>"bottom"</code></td></tr>
 <tr><td><code>highlight(k: Option&lt;usize&gt;)</code></td><td>ชี้หมวดที่ k เหมือนเอาเมาส์ไปวาง แสดงค่าในกล่อง (<code>None</code> = เลิกชี้)</td></tr>
 <tr><td><code>clear()</code></td><td>ลบจุดทั้งหมด หัวคอลัมน์ยังอยู่</td></tr>
 </table>
@@ -237,6 +256,12 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><b>Heading</b></td><td><span class="muted">-</span></td><td>ลานจอดของกราฟถุงลม: หมุนตัว H กี่องศาตามเข็มนาฬิกา (ทิศหัวของแท่น)</td></tr>
 <tr><td><b>Directions</b></td><td><code>16</code></td><td>จำนวนช่องทิศของ wind rose: 16 (N, NNE...) หรือ 36 (ทุก 10 องศา)</td></tr>
 <tr><td><b>Legend</b></td><td><code>True</code></td><td>แสดงสีและชื่อของแต่ละชุดข้อมูลด้านบน (ข้างวงกลมสำหรับกราฟวงกลม)</td></tr>
+<tr><td><b>LegendDocking</b></td><td><code>top</code></td><td>ตำแหน่งคำอธิบายชุดข้อมูล: ด้านบน (top) ด้านขวา (right) หรือด้านล่าง (bottom)</td></tr>
+<tr><td><b>Markers</b></td><td><code>False</code></td><td>ทำเครื่องหมายทุกจุดบนเส้น แต่ละชุดข้อมูลมีรูปของตัวเอง: วงกลม สามเหลี่ยม สี่เหลี่ยม สามเหลี่ยมคว่ำ ข้าวหลามตัด (แยกเส้นได้แม้พิมพ์ขาวดำ)</td></tr>
+<tr><td><b>ValueMin</b></td><td><span class="muted">-</span></td><td>ค่าต่ำสุดของแกนค่า เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินแกนวาดชิดขอบ</td></tr>
+<tr><td><b>ValueMax</b></td><td><span class="muted">-</span></td><td>ค่าสูงสุดของแกนค่า เช่น 360 · เว้นว่าง = ตามข้อมูล</td></tr>
+<tr><td><b>ValueStep</b></td><td><span class="muted">-</span></td><td>ระยะห่างระหว่างเส้นของแกนค่า เช่น 90 · เว้นว่าง = เท่าที่พอดี</td></tr>
+<tr><td><b>Wrap</b></td><td><span class="muted">-</span></td><td>ค่าที่วนรอบอย่างทิศลม: 360 · เส้นที่ข้ามทิศเหนือจะออกขอบหนึ่งแล้วกลับเข้าอีกขอบ ไม่ลากเป็นยอดแหลมทั่วกราฟ · แกน 0 ถึง 360 ถ้าไม่ได้ตั้ง</td></tr>
 <tr class="group"><td colspan="3">พฤติกรรม</td></tr>
 <tr><td><b>ใช้งานได้</b></td><td><code>True</code></td><td>ใช้งานได้ หรือแสดงเป็นสีเทา</td></tr>
 <tr><td><b>มองเห็น</b></td><td><code>True</code></td><td>แสดงเมื่อเปิดหน้าต่างหรือไม่</td></tr>
