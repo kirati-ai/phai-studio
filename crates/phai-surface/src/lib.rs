@@ -998,9 +998,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 list::draw(p, r, l, live.focus.as_deref() == Some(c.id), words, t);
             }
             Kind::Combo if c.is("segmented") => {
+                // the form's items unless the program set its own; the choice is the program's either way
                 let designed = Combo::new(designed_items(c));
-                let cb = live.combos.get(c.id).filter(|b| !b.items.is_empty()).unwrap_or(&designed);
-                modern::segmented(p, r, &cb.items, cb.chosen, t);
+                let own = live.combos.get(c.id);
+                let items = own.filter(|b| !b.items.is_empty()).map(|b| &b.items).unwrap_or(&designed.items);
+                modern::segmented(p, r, items, own.and_then(|b| b.chosen), t);
             }
             Kind::Combo => {
                 // with none from the program (Studio's designer), the form's items, the first as a hint
