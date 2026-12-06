@@ -396,8 +396,42 @@ bounds = [12, 12, 470, 260]
 - `legend_docking` (`top`): ที่ของคำอธิบาย `top` ด้านบน `right` แนวตั้งด้านขวา `bottom` ด้านล่าง
 - `markers` (false): ทุกจุดของเส้น/พื้นที่มีเครื่องหมาย ชุดละรูป (วงกลม สามเหลี่ยม สี่เหลี่ยม สามเหลี่ยมคว่ำ ข้าวหลามตัด) แยกได้แม้พิมพ์ขาวดำ
   จุดเล็กตามระยะห่างของจุด (1.5-3 px) เส้นบาง 1 px เมื่อจุดห่างกันไม่ถึง 16 px
-- `value_min` `value_max` `value_step` (ว่าง = ตามข้อมูล): แกนค่าตายตัว เช่น `"0"` `"20"` `"2"` ค่าที่เกินวาดชิดขอบ
-  ระยะที่เล็กเกินจนเกิน 200 เส้นไม่ถูกใช้
+  `scatter` จุดกระจาย: คอลัมน์แรกเป็นตัวเลข (แกน X เป็นค่า ไม่ใช่หมวด) · `gauge` หน้าปัดครึ่งวง เข็มชี้ค่าล่าสุดของชุดแรก
+  ระหว่าง `y_min` ถึง `y_max` ช่วงสีจาก `reference_lines` · `radar` ใยแมงมุม แกนละหมวด ชุดละรูป · `heatmap` ตารางสี
+  แถวคือหมวด คอลัมน์คือชุด สีไล่ตามค่า ตัวเลขในช่องเมื่อมีที่พอ
+- `y_min` `y_max` `y_step` (ว่าง = ตามข้อมูล): แกนค่าตายตัว เช่น `"0"` `"20"` `"2"` ค่าที่เกินวาดชิดขอบ
+  ระยะที่เล็กเกินจนเกิน 200 เส้นไม่ถูกใช้ (ชื่อเก่า `value_min` `value_max` `value_step` ยังอ่านได้ เป็น `y_*` เมื่อบันทึก)
+- **แกน** `x_` `y_` และ `y2_` (แกนขวา) แต่ละแกนมี `min` `max` `step` `minor_step` (ขีดย่อย) `title` (ชื่อแกน แกน Y เขียนตั้งขึ้น)
+  `format` (`0.0` `#,##0` `0%` `฿#,##0` `0.0 kn` `000°` `HH:mm`) `labels` (คำแทนตัวเลข `"0=N, 90=E, 180=S, 270=W"`)
+  `reversed` `log` `grid` (`solid` `dash` `dot` `none`; แกน Y ทึบ แกน X ไม่มี) `minor_grid` `visible` `crossing` (อีกแกนตัดที่ค่านี้ เช่น 0)
+  `label_angle` (45 หรือ 90 เมื่อชื่อหมวดยาว) — ใน Properties อยู่ในหมวด แกน X แกน Y แกน Y2 (ขวา)
+- **ทั้งกราฟ**: `subtitle` บรรทัดที่สอง `title_align` (`left` `center` `right`) `palette` (`bright` `pastel` `earth` `gray` หรือรายการสี)
+  `plot_back_color` สีพื้นในกรอบที่วาด `empty_text` ข้อความตอนไม่มีข้อมูล `legend_title` `legend_values` (ค่าล่าสุดต่อท้ายชื่อ)
+- **แท่งและพื้นที่**: `stacked` (`none` `stacked` `percent` = รวม 100%) `bar_width` (0.1-1) `bar_corner` (พิกเซล 0 = เหลี่ยม)
+- **วงกลมและโดนัท**: `pie_start` (องศาจากด้านบน) `pie_clockwise` `hole_size` (0-0.95) `pie_labels` (`none` `inside` `outside` มีเส้นโยง)
+  `pie_format` (`percent` `value` `name` `name_percent` `name_value`) `explode` (ชื่อชิ้นที่ดึงออก) `others_below` (`5%` ชิ้นเล็กรวมเป็น "อื่น ๆ")
+  `center_text` (ว่าง = ผลรวม)
+- **แท่งเทียน**: `up_color` `down_color` `hollow` (ขึ้น = กลวง) `volume` (คอลัมน์ที่ห้าเป็นแท่งด้านล่าง)
+- `reference_lines`: เส้นและแถบที่ค่าคงที่ คั่นด้วย `;` — `"30 red ห้ามบิน; 20-30 #fde68a เฝ้าระวัง; y2 50; x 11:00-12:00 ประชุม"`
+  (ค่า หรือช่วง `ต่ำ-สูง` แล้วสี แล้วข้อความ; ขึ้นต้นด้วย `x` หรือ `y2` เพื่อเลือกแกน)
+- **แต่ละชุดข้อมูล** `[[control.series_props]]` ตารางละชุดตามลำดับคอลัมน์ ช่องที่ไม่ได้ใส่ = ตามกราฟ:
+  `type` (กราฟผสม: ชุดหนึ่งแท่ง อีกชุดเส้น) `color` `width` `dash` (`solid` `dash` `dot` `none`) `smooth` `step` `marker`
+  (`auto` `none` `circle` `triangle` `square` `triangle_down` `diamond` `cross`) `marker_size` `fill` `opacity` `axis` (`y2` = แกนขวา) `show_values` `value_format`
+  `visible` `legend_text` (แปลได้) `empty` (`join` ลากต่อ `gap` เว้นช่อง `zero`) `trend` (`linear` เส้นแนวโน้ม `average 5` ค่าเฉลี่ยเคลื่อนที่)
+  ใน Studio: smart tag **Edit Series...** ตั้งทีละชุด
+  ```toml
+  [[control.series_props]]
+  color = "#ef4444"
+  width = "2"
+
+  [[control.series_props]]
+  axis = "y2"
+  type = "column"
+  ```
+- **ตอนรัน**: `zoom` (`x` `y` `xy` `none`) ลากเลือกหรือหมุนล้อเมาส์เพื่อขยาย ลากด้วยปุ่มกลางหรือ Ctrl เพื่อเลื่อน ดับเบิลคลิกหรือ Esc
+  กลับทั้งหมด · `crosshair` เส้นกากบาทตามเมาส์พร้อมค่าบนแกน · คลิกชื่อในคำอธิบายซ่อน/แสดงชุดนั้น · `chart_menu` (true) คลิกขวา:
+  คัดลอกภาพ คัดลอกข้อมูล บันทึก PNG / SVG / CSV (มี BOM, Excel อ่านไทยได้) พิมพ์ แสดงทั้งหมด · Ctrl+C คัดลอกภาพ (Windows)
+  ข้อมูลเป็นแสนจุดถูกย่อให้เหลือตามพิกเซล (ค่าต่ำสุดและสูงสุดของแต่ละพิกเซลยังอยู่) เมื่อจุดใหม่เข้ามาระหว่างขยาย ส่วนที่ดูอยู่เลื่อนตาม
 - `wrap` (ว่าง): ค่าที่วนรอบ `"360"` สำหรับทิศ — เส้นที่ข้ามทิศเหนือออกขอบบนแล้วเข้าขอบล่าง (ทางที่สั้นกว่า) ไม่ลากยอดแหลมทั่วกราฟ
   แกน 0 ถึง 360 ทีละ 90 ถ้าไม่ได้ตั้ง; `value_min = "-180"` ให้ทิศเหนืออยู่กลาง (ตัวเลขแกนวนตาม: -90 เขียนเป็น 270)
   ค่าที่เกินรอบ (370, -20) ถูกวางในรอบเดียวกัน (คำขอของโปรเจกต์ลูกค้า 2026-12-06: กราฟทิศลมย้อนหลัง 2 ชั่วโมงของหน้าจอเดิมเป็นยอดแหลมเต็มกราฟ)
@@ -409,7 +443,11 @@ bounds = [12, 12, 470, 260]
   `phai_ui::chart::set_sectors(h, "120-200")` `set_bins(h, "5, 10, 20")` `set_calm(h, "1")` `set_directions(h, "36")`
   `set_axis(Some(0.0), Some(20.0), Some(2.0))` `set_wrap(Some(360.0))` `set_markers(true)` `set_legend_docking("right")`
   `highlight(Some(k))` (ชี้หมวดที่ k เหมือนเอาเมาส์วาง) `clear()`
-- ใน designer เห็นกราฟจริงจากข้อมูลใน `items` (Edit Data... ใน smart tag) ในเว็บ (PWA) ยังเป็นกรอบว่าง
+  ทุกค่าข้างบนตั้งด้วยชื่อเดียวกับใน `.phf`: `ui.speed.set("reference_lines", "15 #ef4444 Limit")` `set_series(1, "axis", "y2")`
+  (คืน false เมื่อไม่รู้จักชื่อ) และ `zoom_to(from, to)` `reset_zoom()` `zoomed()` `show_series(k, on)` `series_shown(k)`
+  `export_png(path)` `export_svg(path)` `export_csv(path)` `csv()` `copy()` `print()` — เหมือนกันทั้ง Windows และเว็บ
+  (บนเว็บ `export_*` ดาวน์โหลดเป็นไฟล์ชื่อนั้น)
+- ใน designer เห็นกราฟจริงจากข้อมูลใน `items` (Edit Data... และ Edit Series... ใน smart tag) ในเว็บ (PWA) วาดด้วย canvas เหมือนกัน
 
 ## การพิมพ์ — component `printdocument`
 

@@ -3,7 +3,7 @@
 
 use crate::plot::ticks;
 use crate::style::format_number;
-use crate::{Across, Chart, Down, Look, Rect, Rgba, Surface};
+use crate::{Across, Chart, Dock, Down, Look, Rect, Rgba, Surface};
 
 /// The last value of the first series on a dial from the Y axis' lowest to its highest; the
 /// lines and bands across (`ReferenceLines`, `20-30 amber`) its coloured bands.
@@ -39,10 +39,12 @@ pub(crate) fn gauge(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale
     // its numbers inside the ring
     for v in &t.major {
         let a = angle(*v).to_radians();
-        let rr = d * 0.72 / 2.0 - px(14.0);
-        let (x, y) = (cx + a.cos() * rr, cy + a.sin() * rr);
         let w = c.y.show(*v, t.step_for(*v));
-        s.text(&w, Rect::new(x - px(30.0), y - px(9.0), x + px(30.0), y + px(9.0)), lk.muted, false, Across::Center, Down::Middle);
+        let tw = s.text_width(&w, false);
+        // inside the ring by its own size, so long numbers (40.0 kn) stay off the ring
+        let rr = d * 0.72 / 2.0 - px(6.0) - (tw / 2.0 * a.cos().abs() + px(9.0) * a.sin().abs());
+        let (x, y) = (cx + a.cos() * rr, cy + a.sin() * rr);
+        s.text(&w, Rect::new(x - tw / 2.0 - 2.0, y - px(9.0), x + tw / 2.0 + 2.0, y + px(9.0)), lk.muted, false, Across::Center, Down::Middle);
     }
     if let Some(v) = value {
         let a = angle(v).to_radians();
@@ -50,19 +52,28 @@ pub(crate) fn gauge(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale
         s.line(&[(cx, cy), (cx + a.cos() * len, cy + a.sin() * len)], lk.text, px(3.0).max(2.0));
         s.dot(cx, cy, px(6.0), lk.text);
         let big = format_number(v, &c.y.format, t.step_for(v) / 10.0);
-        s.big_text(&big, Rect::new(cx - d / 3.0, cy + d * 0.12, cx + d / 3.0, cy + d * 0.12 + d * 0.16), lk.text, true, (d * 0.12).max(px(14.0)));
+        // between the lowest and highest numbers, not over them
+        s.big_text(&big, Rect::new(cx - d * 0.2, cy + d * 0.1, cx + d * 0.2, cy + d * 0.1 + d * 0.14), lk.text, true, (d * 0.1).max(px(14.0)));
     }
     let name = c.data.series().first().cloned().unwrap_or_default();
-    let below = cy + d * 0.12 + d * 0.16 + px(2.0);
+    let below = cy + d * 0.1 + d * 0.14 + px(2.0);
     s.text(&name, Rect::new(cx - d / 2.0, below, cx + d / 2.0, below + px(20.0)), lk.muted, false, Across::Center, Down::Top);
 }
 
 /// Each series a shape round the categories (spokes), out from the middle as far as its value.
-pub(crate) fn radar(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale: f32, lk: &Look) {
+pub(crate) fn radar(c: &mut Chart, s: &mut dyn Surface, mut r: Rect, mut top: f32, scale: f32, lk: &Look) {
     let px = |v: f32| (v * scale).round();
     let pad = px(12.0);
     let n = c.data.labels.len();
     let names = c.data.series();
+    let colour = |c: &Chart, k: usize| c.styles.get(k).and_then(|st| st.color).unwrap_or(lk.palette[k % lk.palette.len()]);
+    if c.legend && names.len() > 1 {
+        let entries: Vec<(String, Rgba)> = names.iter().enumerate().map(|(k, nm)| {
+            let own = c.styles.get(k).map(|st| st.legend_text.clone()).filter(|t| !t.is_empty());
+            (own.unwrap_or_else(|| nm.clone()), colour(c, k))
+        }).collect();
+        legend(c, s, &mut r, &mut top, scale, lk, &entries);
+    }
     if n < 3 {
         return;
     }
@@ -98,7 +109,7 @@ pub(crate) fn radar(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale
         if c.styles.get(k).is_some_and(|st| st.hidden) || c.off.get(k).copied().unwrap_or(false) {
             continue;
         }
-        let col = c.styles.get(k).and_then(|st| st.color).unwrap_or(lk.palette[k % lk.palette.len()]);
+        let col = colour(c, k);
         let pts: Vec<(f32, f32)> = (0..n).map(|i| {
             let v = c.data.value(i, k);
             at(i, if v.is_finite() { frac(v) } else { 0.0 })
@@ -111,6 +122,54 @@ pub(crate) fn radar(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale
             s.dot(p.0, p.1, px(3.0), col);
         }
     }
+}
+
+/// Colour marks and names where the legend stands (above, below or at the right), a click on
+/// one hiding its series as on the other charts; `r` and `top` give up the room it takes.
+fn legend(c: &mut Chart, s: &mut dyn Surface, r: &mut Rect, top: &mut f32, scale: f32, lk: &Look, entries: &[(String, Rgba)]) {
+    let px = |v: f32| (v * scale).round();
+    let pad = px(12.0);
+    let sw = px(10.0);
+    let shown = |k: usize| !c.off.get(k).copied().unwrap_or(false);
+    let faded = |k: usize, col: Rgba| if shown(k) { col } else { col.alpha(70) };
+    let mut hits = Vec::new();
+    match c.legend_at {
+        Dock::Top | Dock::Bottom => {
+            let row = if c.legend_at == Dock::Top { *top } else { r.bottom - pad - px(18.0) };
+            let mut x = r.left + pad;
+            for (k, (name, col)) in entries.iter().enumerate() {
+                let w = s.text_width(name, false);
+                if x + sw + px(6.0) + w > r.right - pad {
+                    break;
+                }
+                s.round_rect(x, row + px(4.0), sw, sw, px(3.0), faded(k, *col), false);
+                s.text(name, Rect::new(x + sw + px(6.0), row, x + sw + px(6.0) + w + 2.0, row + px(18.0)), faded(k, lk.muted), false, Across::Left, Down::Middle);
+                hits.push((Rect::new(x, row, x + sw + px(6.0) + w, row + px(18.0)), k));
+                x += sw + px(6.0) + w + px(18.0);
+            }
+            if c.legend_at == Dock::Top {
+                *top += px(26.0);
+            } else {
+                r.bottom -= px(26.0);
+            }
+        }
+        Dock::Right => {
+            let widest = entries.iter().map(|(n, _)| sw + px(6.0) + s.text_width(n, false)).fold(0.0f32, f32::max);
+            let x = r.right - pad - (widest + px(4.0)).min((r.right - r.left) / 3.0);
+            let mut y = *top + px(4.0);
+            for (k, (name, col)) in entries.iter().enumerate() {
+                if y + px(18.0) > r.bottom - pad {
+                    break;
+                }
+                s.round_rect(x, y + px(4.0), sw, sw, px(3.0), faded(k, *col), false);
+                s.text(name, Rect::new(x + sw + px(6.0), y, r.right - pad, y + px(18.0)), faded(k, lk.muted), false, Across::Left, Down::Middle);
+                hits.push((Rect::new(x, y, r.right - pad, y + px(18.0)), k));
+                y += px(20.0);
+            }
+            r.right = x - px(4.0);
+        }
+    }
+    c.legend_hits = hits;
 }
 
 /// A table of colours: the categories down, the series across, each cell as strong as its value.

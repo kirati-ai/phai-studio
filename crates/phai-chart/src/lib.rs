@@ -1166,6 +1166,7 @@ mod tests {
     struct Count {
         rects: usize,
         words: Vec<String>,
+        places: Vec<Rect>,
         pies: usize,
     }
 
@@ -1182,8 +1183,9 @@ mod tests {
         fn pie(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: Rgba, _: Rgba, _: f32) {
             self.pies += 1;
         }
-        fn text(&mut self, s: &str, _: Rect, _: Rgba, _: bool, _: Across, _: Down) {
+        fn text(&mut self, s: &str, r: Rect, _: Rgba, _: bool, _: Across, _: Down) {
             self.words.push(s.to_string());
+            self.places.push(r);
         }
         fn text_width(&mut self, s: &str, _: bool) -> f32 {
             s.chars().count() as f32 * 7.0
@@ -1612,6 +1614,56 @@ mod tests {
         assert_eq!(s.pies, 3, "Lime and Fig gathered as one");
         assert!(s.words.iter().any(|w| w.starts_with("Mango") && w.contains("60%")), "{:?}", s.words);
         assert!(s.words.iter().any(|w| w.starts_with("Others")), "{:?}", s.words);
+    }
+
+    #[test]
+    fn words_beside_a_pie_stay_inside_and_apart() {
+        // many thin slices one after another: their words would sit on each other where they are
+        let mut c = Chart::new();
+        c.set("chart_type", "doughnut");
+        let rows: String = (0..14).map(|i| format!("
+A long fruit name {i}, {}", if i == 0 { 300 } else { 4 + i % 3 })).collect();
+        c.data = Data::parse(&format!("Fruit, Kg{rows}"));
+        c.set("pie_labels", "outside");
+        c.set("pie_format", "name_percent");
+        c.set("legend", "false");
+        c.set("center_text", "1,073 kg");
+        let (w, h) = (360.0, 300.0);
+        let mut s = Count::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, w, h), 1.0, &look(), &|w| w.to_string());
+        let beside: Vec<Rect> = s.words.iter().zip(&s.places).filter(|(t, _)| t.starts_with("A long")).map(|(_, r)| *r).collect();
+        assert_eq!(beside.len(), 14);
+        for r in &beside {
+            assert!(r.left >= 0.0 && r.right <= w && r.top >= 0.0 && r.bottom <= h, "inside the chart: {r:?}");
+        }
+        for (i, a) in beside.iter().enumerate() {
+            for b in &beside[i + 1..] {
+                let across = a.left < b.right && b.left < a.right;
+                let down = a.top + 1.0 < b.bottom && b.top + 1.0 < a.bottom;
+                assert!(!(across && down), "apart: {a:?} {b:?}");
+            }
+        }
+        // its own words in the hole, in place of the total
+        assert!(s.words.iter().any(|w| w == "1,073 kg"));
+        assert!(!s.words.iter().any(|w| w == "Total"), "{:?}", s.words);
+    }
+
+    #[test]
+    fn a_radars_legend_hides_a_series() {
+        let mut c = Chart::new();
+        c.set("chart_type", "radar");
+        c.set("legend_docking", "bottom");
+        c.data = Data::parse("Point, A, B
+Battery, 8, 6
+Camera, 7, 9
+Screen, 8, 8");
+        let mut s = Count::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 400.0, 300.0), 1.0, &look(), &|w| w.to_string());
+        assert_eq!(c.legend_hits.len(), 2, "{:?}", s.words);
+        let (r, k) = c.legend_hits[1];
+        assert!(r.top > 250.0, "at the bottom: {r:?}");
+        assert!(c.press((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, false));
+        assert_eq!(c.off.get(k), Some(&true));
     }
 
     #[test]

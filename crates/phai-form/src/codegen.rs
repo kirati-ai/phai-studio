@@ -70,10 +70,31 @@ fn text_of(c: &Control) -> String {
 /// name when `on_ui` - only those of words when `words_only` (the Thai or English again).
 fn prop_calls(c: &Control, on_ui: bool, words_only: bool) -> Vec<String> {
     let name = if on_ui { format!("self.{}.hwnd()", c.id) } else { c.id.clone() };
-    props::of_kind(c.kind)
-        .filter(|s| s.how == props::How::Call && (!words_only || s.ty == props::Ty::Words))
-        .filter_map(|s| c.prop(s.name).map(|v| format!("phai_ui::props::{}({name}, {});", s.name, props::rust_literal(s, v))))
-        .collect()
+    let mut out: Vec<String> = props::of_kind(c.kind)
+        .filter(|s| matches!(s.how, props::How::Call | props::How::Chart) && (!words_only || s.ty == props::Ty::Words))
+        .filter_map(|s| {
+            c.prop(s.name).map(|v| match s.how {
+                props::How::Chart => format!("phai_ui::chart::set({name}, {:?}, {});", s.name, props::chart_literal(s, v)),
+                _ => format!("phai_ui::props::{}({name}, {});", s.name, props::rust_literal(s, v)),
+            })
+        })
+        .collect();
+    // a chart's series, each its own settings
+    if c.kind == Kind::Chart && !words_only {
+        for (k, p) in c.series_props.iter().enumerate() {
+            for (key, v) in p {
+                out.push(format!("phai_ui::chart::set_series({name}, {k}, {key:?}, {v:?});"));
+            }
+        }
+    }
+    if c.kind == Kind::Chart && words_only {
+        for (k, p) in c.series_props.iter().enumerate() {
+            if let Some(v) = p.get("legend_text").filter(|v| !v.is_empty()) {
+                out.push(format!("phai_ui::chart::set_series({name}, {k}, \"legend_text\", t({v:?}));"));
+            }
+        }
+    }
+    out
 }
 
 /// A combo's items in the order shown: sorted when it is `sorted`.
@@ -2141,14 +2162,20 @@ legend_docking = \"right\"
 ";
         let f = FormFile::parse(src).unwrap();
         assert!(f.check().is_empty(), "{:?}", f.check());
+        // ValueMin and the rest, written before the axes had letters, are the Y axis'
+        assert_eq!(f.control[0].word("y_min"), Some("-180"));
+        assert!(f.control[0].prop("value_min").is_none());
         let code = generate(&f, &Options::default());
-        for call in [r#"props::wrap(dir, "360")"#, r#"props::value_min(dir, "-180")"#, r#"props::value_max(dir, "180")"#, r#"props::value_step(dir, "90")"#, "props::markers(dir, true)", r#"props::legend_docking(dir, "right")"#] {
+        for call in [r#"props::wrap(dir, "360")"#, r#"chart::set(dir, "y_min", "-180")"#, r#"chart::set(dir, "y_max", "180")"#, r#"chart::set(dir, "y_step", "90")"#, "props::markers(dir, true)", r#"props::legend_docking(dir, "right")"#] {
             assert!(code.contains(call), "{call}: {code}");
         }
         let web = crate::web::generate(&f);
-        for call in [r#"set_wrap(dir, "360")"#, r#"set_value_min(dir, "-180")"#, r#"set_value_max(dir, "180")"#, r#"set_value_step(dir, "90")"#, "set_markers(dir, true)", r#"set_legend_docking(dir, "right")"#] {
+        for call in [r#"set(dir, "wrap", "360")"#, r#"set(dir, "y_min", "-180")"#, r#"set(dir, "y_max", "180")"#, r#"set(dir, "y_step", "90")"#, r#"set(dir, "markers", "true")"#, r#"set(dir, "legend_docking", "right")"#] {
             assert!(web.contains(call), "{call}: {web}");
         }
+        // saved again, the new names are written
+        let again = FormFile::parse(&f.to_toml()).unwrap();
+        assert!(f.to_toml().contains("y_min = \"-180\"") && again.control[0].word("y_min") == Some("-180"));
         // unset, nothing is written: the chart as it was
         let plain = FormFile::parse("format = 1
 [form]
@@ -2162,7 +2189,69 @@ id = \"c\"
 bounds = [0, 0, 300, 200]
 ").unwrap();
         let web = crate::web::generate(&plain);
-        assert!(!web.contains("set_markers") && !web.contains("set_legend_docking") && !web.contains("set_wrap"), "{web}");
+        assert!(!web.contains("chart::set(") && !web.contains("set_series"), "{web}");
+        assert!(!generate(&plain, &Options::default()).contains("chart::set("));
+    }
+
+    /// Every setting of a chart - its axes, its kind's own, the run time's - and each series'
+    /// own reach Windows and the web as the same call by the same name; words are translated.
+    #[test]
+    fn a_charts_every_setting_and_each_series_reach_windows_and_the_web() {
+        let src = "format = 1
+[form]
+name = \"Wind\"
+title = \"Wind\"
+size = [300, 200]
+
+[[control]]
+kind = \"chart\"
+id = \"speed\"
+bounds = [0, 0, 300, 200]
+chart_type = \"line\"
+y_title = \"Knots\"
+x_label_angle = \"45\"
+stacked = \"percent\"
+zoom = \"xy\"
+crosshair = true
+chart_menu = false
+reference_lines = \"30 red No flying\"
+subtitle = \"Last hour\"
+
+[[control.series_props]]
+color = \"#3b82f6\"
+
+[[control.series_props]]
+axis = \"y2\"
+legend_text = \"Gust\"
+";
+        let f = FormFile::parse(src).unwrap();
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        assert_eq!(f.control[0].series_props.len(), 2);
+        let code = generate(&f, &Options::default());
+        for call in [r#"chart::set(speed, "y_title", t("Knots"))"#, r#"chart::set(speed, "x_label_angle", "45")"#, r#"chart::set(speed, "stacked", "percent")"#, r#"chart::set(speed, "zoom", "xy")"#, r#"chart::set(speed, "crosshair", "true")"#, r#"chart::set(speed, "chart_menu", "false")"#, r#"chart::set(speed, "reference_lines", "30 red No flying")"#, r#"chart::set(speed, "subtitle", t("Last hour"))"#, r##"chart::set_series(speed, 0, "color", "#3b82f6")"##, r#"chart::set_series(speed, 1, "axis", "y2")"#] {
+            assert!(code.contains(call), "{call}: {code}");
+        }
+        // the words again when the language changes
+        assert!(code.contains(r#"phai_ui::chart::set(self.speed.hwnd(), "y_title", t("Knots"));"#) && code.contains(r#"set_series(self.speed.hwnd(), 1, "legend_text", t("Gust"))"#), "{code}");
+        let web = crate::web::generate(&f);
+        for call in [r#"chart::set(speed, "y_title", t("Knots"))"#, r#"chart::set(speed, "zoom", "xy")"#, r##"chart::set_series(speed, 0, "color", "#3b82f6")"##, r#"chart::set_series(speed, 1, "legend_text", t("Gust"))"#] {
+            assert!(web.contains(call), "{call}: {web}");
+        }
+        // the words are the program's to translate
+        let texts = f.texts();
+        for w in ["Knots", "Last hour", "Gust"] {
+            assert!(texts.iter().any(|t| t == w), "{w}: {texts:?}");
+        }
+        // a setting a series has not is caught, and series_props on another control
+        let bad = src.replace("axis = \"y2\"", "wings = \"2\"");
+        assert!(FormFile::parse(&bad).is_err());
+        // every name the table gives a chart is one the chart knows, and every one it knows is in the table
+        for s in crate::props::of_kind(Kind::Chart).filter(|s| s.how == crate::props::How::Chart) {
+            assert!(phai_ui::chart::knows(s.name), "{} is not a chart's setting", s.name);
+        }
+        for n in phai_ui::chart::NAMES.iter().map(|n| n.to_string()).chain(["x", "y", "y2"].iter().flat_map(|a| phai_ui::chart::AXIS_NAMES.iter().map(move |n| format!("{a}_{n}")))) {
+            assert!(crate::props::find(Kind::Chart, &n).is_some() || n == "text", "{n} is not in Properties");
+        }
     }
 
     #[test]

@@ -226,11 +226,23 @@ pub fn make(parent: HWND, c: &Control, id: i32, font: HFONT) -> HWND {
         let _ = win::set_own_style(h, &own);
     }
     // The table's properties, as the generated code gives them - those the canvas shows.
-    for s in props::of_kind(c.kind).filter(|s| s.how == props::How::Call && s.canvas) {
+    for s in props::of_kind(c.kind).filter(|s| matches!(s.how, props::How::Call | props::How::Chart) && s.canvas) {
         if let Some(v) = c.prop(s.name) {
             let text = props::text_of(v);
             let text = if s.ty == props::Ty::Words { tr(&text).to_string() } else { text };
-            phai_ui::props::apply(h, s.name, &text);
+            if s.how == props::How::Chart {
+                phai_ui::chart::set(h, s.name, &text);
+            } else {
+                phai_ui::props::apply(h, s.name, &text);
+            }
+        }
+    }
+    if c.kind == Kind::Chart {
+        for (k, p) in c.series_props.iter().enumerate() {
+            for (key, v) in p {
+                let v = if key == "legend_text" { tr(v).to_string() } else { v.clone() };
+                phai_ui::chart::set_series(h, k, key, &v);
+            }
         }
     }
     if c.kind == Kind::Grid {

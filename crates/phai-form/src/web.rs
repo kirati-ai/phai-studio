@@ -570,24 +570,16 @@ pub fn generate(f: &FormFile) -> String {
                 if !text.is_empty() {
                     let _ = writeln!(w, "        phai_ui::chart::set_title({}, t({}));", c.id, lit(text));
                 }
-                if let Some(kind) = c.word("chart_type").filter(|k| !k.is_empty() && *k != "column") {
-                    let _ = writeln!(w, "        phai_ui::chart::set_type({}, {});", c.id, lit(kind));
+                // every setting by its name, as on Windows (phai-chart's `set`)
+                for s in crate::props::of_kind(Kind::Chart).filter(|s| matches!(s.how, crate::props::How::Call | crate::props::How::Chart)) {
+                    if let Some(v) = c.prop(s.name) {
+                        let _ = writeln!(w, "        phai_ui::chart::set({}, {:?}, {});", c.id, s.name, crate::props::chart_literal(s, v));
+                    }
                 }
-                if !c.flag("legend", true) {
-                    let _ = writeln!(w, "        phai_ui::chart::set_legend({}, false);", c.id);
-                }
-                if let Some(n) = c.int("max_points").filter(|n| *n > 0) {
-                    let _ = writeln!(w, "        phai_ui::chart::set_max_points({}, {n});", c.id);
-                }
-                if c.flag("markers", false) {
-                    let _ = writeln!(w, "        phai_ui::chart::set_markers({}, true);", c.id);
-                }
-                if let Some(at) = c.word("legend_docking").filter(|a| !a.is_empty() && *a != "top") {
-                    let _ = writeln!(w, "        phai_ui::chart::set_legend_docking({}, {});", c.id, lit(at));
-                }
-                for (prop, call) in [("sectors", "set_sectors"), ("speed_bins", "set_bins"), ("calm", "set_calm"), ("directions", "set_directions"), ("heading", "set_heading"), ("value_min", "set_value_min"), ("value_max", "set_value_max"), ("value_step", "set_value_step"), ("wrap", "set_wrap")] {
-                    if let Some(v) = c.word(prop).filter(|v| !v.trim().is_empty()) {
-                        let _ = writeln!(w, "        phai_ui::chart::{call}({}, {});", c.id, lit(v));
+                for (k, p) in c.series_props.iter().enumerate() {
+                    for (key, v) in p {
+                        let v = if key == "legend_text" { format!("t({})", lit(v)) } else { lit(v) };
+                        let _ = writeln!(w, "        phai_ui::chart::set_series({}, {k}, {key:?}, {v});", c.id);
                     }
                 }
                 let _ = writeln!(w, "        {};", crate::codegen::chart_data(c.id.as_str(), c));

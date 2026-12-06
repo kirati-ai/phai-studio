@@ -111,10 +111,12 @@
 คอลัมน์ต่อไปคือข้อมูลแต่ละชุด (ยอดขาย ต้นทุน) เช่น<br><code>Month, Sales, Cost</code><br><code>Jan, 120, 80</code><br>
 แก้ได้ในตัวออกแบบจากเมนูลัด (smart tag) <b>แก้ข้อมูล...</b> หรือในโค้ดด้วย <code>set_data_text</code></li>
 <li><b>ChartType</b>: <code>column</code> แท่งตั้ง · <code>bar</code> แท่งนอน · <code>line</code> เส้น · <code>area</code> พื้นที่ ·
-<code>pie</code> วงกลม · <code>doughnut</code> โดนัท · <code>candlestick</code> แท่งเทียน (คอลัมน์ เปิด สูง ต่ำ ปิด)</li>
+<code>pie</code> วงกลม · <code>doughnut</code> โดนัท · <code>candlestick</code> แท่งเทียน (คอลัมน์ เปิด สูง ต่ำ ปิด) ·
+<code>scatter</code> จุดกระจาย · <code>gauge</code> หน้าปัด · <code>radar</code> ใยแมงมุม · <code>heatmap</code> ตารางสี (ด้านล่าง)</li>
 <li>วงกลมและโดนัทวาด<b>ชุดแรกชุดเดียว</b> ชิ้นละหมวด</li>
 <li><b>ข้อมูลสด</b>: <code>add_point</code> เพิ่มทีละจุด ตั้ง <b>MaxPoints</b> ให้เก็บแค่จุดล่าสุดกี่จุด จุดเก่าหายไปเอง - เหมาะกับราคาหรือค่าจากเครื่องวัด</li>
 <li><b>Legend</b> = False ซ่อนชื่อและสีของแต่ละชุด</li>
+<li>ชนิดแต่ละชุดต่างกันได้ (แท่งกับเส้น) และชุดหนึ่งอยู่แกนขวาได้ - <b>แก้ชุดข้อมูล...</b> ใน smart tag</li>
 <li><b>ชื่อชุดข้อมูล</b>ในแถวแรกผ่านคำแปลของโปรแกรม<b>ทีละชื่อ</b> ("Wind 1" แปลครั้งเดียวใช้ได้ทุกกราฟ) และอยู่ในตารางคำแปลของโปรเจกต์ เทสต์คำแปลจึงจับได้เมื่อลืม</li></ul>
 <h3>กราฟลม: หน้าปัดเข็มทิศ wind rose และถุงลม</h3>
 <p>เพิ่มเมื่อ 2026-12-06 สำหรับหน้าจอลมของลานจอดเฮลิคอปเตอร์ - ยังเป็น control <b>กราฟ</b> ตัวเดิม แค่เลือก <b>ChartType</b>:</p>
@@ -131,19 +133,51 @@
 <figure><img class="shot" src="img/ctl-chart-windrose.png" alt="wind rose" width="420"><figcaption>windrose แบบโบฟอร์ต</figcaption></figure>
 <h3>กราฟย้อนหลังตามเวลา: แกนตายตัว ค่าที่วนรอบ จุดแต่ละแบบ</h3>
 <p>เพิ่มเมื่อ 2026-12-06 สำหรับกราฟเส้นที่เก็บค่าจากเครื่องวัดย้อนหลังหลายชั่วโมง (ทิศและความเร็วลม อุณหภูมิ แรงดัน):</p>
-<ul><li><b>ValueMin</b> · <b>ValueMax</b> · <b>ValueStep</b> แกนค่าตายตัว เช่น ความเร็ว 0 ถึง 20 ทีละ 2 - กราฟไม่ขยับตามข้อมูล
+<ul><li><b>YMin</b> · <b>YMax</b> · <b>YStep</b> (หมวด แกน Y) แกนค่าตายตัว เช่น ความเร็ว 0 ถึง 20 ทีละ 2 - กราฟไม่ขยับตามข้อมูล
 เทียบด้วยตาได้ตลอด ค่าที่เกินแกนวาดชิดขอบ · เว้นว่าง = ตามข้อมูลเหมือนเดิม</li>
 <li><b>Wrap</b> = <code>360</code> ค่าที่วนรอบอย่างทิศลม: เส้นที่ข้ามทิศเหนือ (350 ไป 10) ออกขอบหนึ่งแล้วกลับเข้าอีกขอบ
-<b>ไม่ลากเป็นยอดแหลมทั่วกราฟ</b> · ตั้ง <b>ValueMin</b> = <code>-180</code> ให้ทิศเหนืออยู่กลางกราฟ (ตัวเลขแกนวนตาม: 180 270 0 90 180)
+<b>ไม่ลากเป็นยอดแหลมทั่วกราฟ</b> · ตั้ง <b>YMin</b> = <code>-180</code> ให้ทิศเหนืออยู่กลางกราฟ (ตัวเลขแกนวนตาม: 180 270 0 90 180)
 ลมที่พัดแถวทิศเหนือจึงเป็นเส้นต่อเนื่อง</li>
 <li><b>Markers</b> = True ทุกจุดมีเครื่องหมาย แต่ละชุดคนละรูป (วงกลม สามเหลี่ยม สี่เหลี่ยม สามเหลี่ยมคว่ำ ข้าวหลามตัด)
 จุดและเส้นเล็กลงเองเมื่อจุดถี่</li>
 <li><b>LegendDocking</b> = <code>right</code> คำอธิบายชุดข้อมูลเป็นแนวตั้งด้านขวา (หรือ <code>bottom</code> ด้านล่าง)</li>
 <li>ชื่อหมวดที่เป็น<b>เวลา</b> (<code>11:05</code>, <code>11:05:30</code>, <code>2026-12-06 11:05</code>) แสดงที่เวลาลงตัว
 ทุก 1 5 15 นาที หรือทุกชั่วโมง ตามที่ที่มี พร้อมขีดบนแกน ข้ามเที่ยงคืนได้</li></ul>
-<figure><img class="shot" src="img/ctl-chart-history.png" alt="กราฟทิศและความเร็วลมย้อนหลังสองชั่วโมง" width="760">
-<figcaption>ทิศลม (Wrap 360, ValueMin -180, ValueStep 45) และความเร็วลม (0 ถึง 20 ทีละ 2) ย้อนหลัง 120 นาที
-Markers และ LegendDocking = right - ตัวอย่าง <code>chart_history</code></figcaption></figure>
+<figure><img class="shot" src="img/ctl-chart_history.png" alt="กราฟทิศและความเร็วลมย้อนหลังสองชั่วโมง" width="760">
+<figcaption>ทิศลม (Wrap 360, YMin -180, YStep 45, YLabels เป็น N NE E...) และความเร็วลม (0 ถึง 20 ทีละ 2, YTitle เขียนตั้งขึ้น,
+ReferenceLines เส้นประที่ 15 นอต) ย้อนหลัง 120 นาที Markers และ LegendDocking = right - ตัวอย่าง <code>chart_history</code></figcaption></figure>
+<h3>ปรับได้ทุกอย่างใน Properties</h3>
+<p>ทุกค่าของกราฟอยู่ในหน้าต่าง Properties แยกเป็นหมวด และตั้งในโค้ดได้ด้วยชื่อเดียวกัน <code>ui.speed.set("y_max", "30")</code> ทั้งบน Windows และเว็บ:</p>
+<ul><li><b>ทั้งกราฟ</b>: Subtitle บรรทัดที่สอง · TitleAlign · Palette (<code>bright</code> <code>pastel</code> <code>earth</code> <code>gray</code> หรือรายการสี) ·
+PlotBackColor · EmptyText ข้อความตอนยังไม่มีข้อมูล</li>
+<li><b>แกน X แกน Y และแกน Y2 (ขวา)</b> แต่ละแกน: Min Max Step MinorStep · Title ชื่อแกน · Format รูปแบบตัวเลข
+(<code>0.0</code> <code>#,##0</code> <code>0%</code> <code>฿#,##0</code> <code>0.0 kn</code> <code>000°</code> <code>HH:mm</code>) · Labels คำแทนตัวเลข
+(<code>0=N, 90=E</code>) · Reversed กลับด้าน · Logarithmic · Grid และ MinorGrid (ทึบ ประ จุด) · Crossing · LabelAngle หมุนชื่อที่ยาว</li>
+<li><b>คำอธิบาย</b>: Legend · LegendDocking · LegendTitle · LegendValues ค่าล่าสุดต่อท้ายชื่อ - ตอนรัน <b>คลิกชื่อเพื่อซ่อนหรือแสดงชุดนั้น</b></li>
+<li><b>แท่งและพื้นที่</b>: Stacked (<code>stacked</code> ซ้อน · <code>percent</code> รวม 100%) · BarWidth · BarCorner</li>
+<li><b>วงกลมและโดนัท</b>: PieStartAngle · PieClockwise · HoleSize · PieLabels (<code>inside</code> บนชิ้น · <code>outside</code> ข้างชิ้นพร้อมเส้นโยง) ·
+PieLabelFormat · Explode ดึงชิ้นออก · OthersBelow รวมชิ้นเล็กเป็น "อื่น ๆ" · CenterText</li>
+<li><b>แท่งเทียน</b>: UpColor · DownColor · Hollow · Volume</li>
+<li><b>ReferenceLines</b> เส้นและแถบที่ค่าคงที่พร้อมข้อความ คั่นด้วย <code>;</code> เช่น
+<code>30 red ห้ามบิน; 20-30 #fde68a เฝ้าระวัง; y2 50; x 11:00-12:00 ประชุม</code></li>
+<li><b>แต่ละชุดข้อมูล</b>: smart tag <b>แก้ชุดข้อมูล...</b> ตั้งทีละชุด - ชนิด (กราฟผสม: แท่งกับเส้น) สี ความหนา เส้นประ เส้นโค้ง ขั้นบันได
+เครื่องหมาย พื้นใต้เส้น แกน (<code>y2</code> = แกนขวา) ค่าบนจุด ชื่อในคำอธิบาย ช่องว่างในข้อมูล เส้นแนวโน้ม (<code>linear</code>, <code>average 5</code>)
+ช่องที่ว่าง = ตามกราฟ ในโค้ด <code>ui.sales.set_series(2, "axis", "y2")</code></li></ul>
+<h3>ชนิดอื่น ๆ: จุดกระจาย หน้าปัด ใยแมงมุม ตารางสี</h3>
+<ul><li><code>scatter</code> คอลัมน์แรกเป็นตัวเลข จุดอยู่ตามค่าทั้งสองแกน ใส่ <b>trend</b> = <code>linear</code> ที่ชุดข้อมูลเพื่อดูแนวโน้ม</li>
+<li><code>gauge</code> หน้าปัดของค่าล่าสุดของชุดแรก จาก YMin ถึง YMax แถบสีจาก ReferenceLines (<code>0-15 #86efac ปกติ; 15-25 #fde68a เฝ้าระวัง</code>)</li>
+<li><code>radar</code> แกนละหมวด ชุดละรูป เทียบหลายด้านพร้อมกัน</li>
+<li><code>heatmap</code> แถวคือหมวด คอลัมน์คือชุด สีเข้มตามค่า ตัวเลขในช่องเมื่อมีที่</li></ul>
+<figure><img class="shot" src="img/ctl-chart_more.png" alt="กราฟหกแบบ" width="760">
+<figcaption>เส้นบนแกนขวากับแท่ง จุดกระจายกับเส้นแนวโน้ม หน้าปัด ใยแมงมุม ตารางสี และโดนัทที่ชื่ออยู่ข้างชิ้น -
+ตั้งใน Properties ทั้งหมด ไม่มีโค้ด (ตัวอย่าง <code>chart_more</code>)</figcaption></figure>
+<h3>ตอนรัน: ขยาย เลื่อน ส่งออก</h3>
+<ul><li><b>Zoom</b> (<code>x</code>): ลากเลือกช่วงหรือหมุนล้อเมาส์เพื่อขยาย ลากด้วยปุ่มกลางหรือกด Ctrl เพื่อเลื่อน <b>ดับเบิลคลิก</b>หรือ Esc กลับแสดงทั้งหมด ·
+<code>y</code> ขยายแกนค่า · <code>xy</code> ทั้งสอง · <code>none</code> ปิด ข้อมูลสดที่เข้ามาระหว่างขยาย ส่วนที่ดูเลื่อนตาม</li>
+<li><b>Crosshair</b>: เส้นกากบาทตามเมาส์ พร้อมค่าบนแกน</li>
+<li><b>ContextMenu</b> (เปิดอยู่): คลิกขวา - คัดลอกภาพ · คัดลอกข้อมูล (วางใน Excel ได้) · บันทึกเป็น PNG · SVG (คมทุกขนาด) · CSV (Excel อ่านไทยได้) · พิมพ์ · แสดงทั้งหมด</li>
+<li>ในโค้ด: <code>zoom_to</code> <code>reset_zoom</code> <code>export_png</code> <code>export_svg</code> <code>export_csv</code> <code>copy</code> <code>print</code> - ตารางด้านล่าง</li>
+<li>ข้อมูลเป็นแสนจุดก็ลื่น: วาดเท่าที่มีพิกเซล ค่าสูงสุดและต่ำสุดของแต่ละช่วงยังอยู่</li></ul>
 <figure><img class="shot" src="img/ctl-chart.png" alt="กราฟ ในหน้าต่างตัวอย่าง" width="880"><figcaption>ตัวอย่างในหน้านี้ตอนรัน</figcaption></figure>
 <p>อยู่ในกล่องเครื่องมือกลุ่ม <b>คอนโทรลทั่วไป</b> (Common controls) - ลากมาวางบนฟอร์ม แล้วตั้ง <b>Id</b> (ชื่อที่ใช้ในโค้ด) ในหน้าต่าง Properties · ในโค้ดเรียกมันว่า <code>ui.ชื่อId</code> ซึ่งเป็นชนิด <code>phai_ui::ctl::Chart</code></p>
 <h2>ตัวอย่าง</h2>
@@ -186,7 +220,7 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><code>set_data_text(text: &amp;str)</code></td><td>ใส่ข้อมูลเป็นข้อความ บรรทัดละแถว คั่นด้วยจุลภาค บรรทัดแรกคือหัวคอลัมน์</td></tr>
 <tr><td><code>add_point(label: &amp;str, values: &amp;[f64])</code></td><td>เพิ่มจุดต่อท้าย: ชื่อของจุด (เวลา วัน) กับค่าของแต่ละชุด</td></tr>
 <tr><td><code>set_max_points(n: usize)</code></td><td>เก็บจุดล่าสุดไว้กี่จุด จุดเก่าสุดหายไปก่อน (0 = เก็บทั้งหมด)</td></tr>
-<tr><td><code>set_type(kind: &amp;str)</code></td><td>ชนิดกราฟ: <code>"column"</code>, <code>"bar"</code>, <code>"line"</code>, <code>"area"</code>, <code>"pie"</code>, <code>"doughnut"</code>, <code>"candlestick"</code>, <code>"compass"</code>, <code>"windrose"</code>, <code>"windsock"</code></td></tr>
+<tr><td><code>set_type(kind: &amp;str)</code></td><td>ชนิดกราฟ: <code>"column"</code>, <code>"bar"</code>, <code>"line"</code>, <code>"area"</code>, <code>"pie"</code>, <code>"doughnut"</code>, <code>"candlestick"</code>, <code>"scatter"</code>, <code>"gauge"</code>, <code>"radar"</code>, <code>"heatmap"</code>, <code>"compass"</code>, <code>"windrose"</code>, <code>"windsock"</code></td></tr>
 <tr><td><code>set_title(title: &amp;str)</code></td><td>ชื่อกราฟด้านบน</td></tr>
 <tr><td><code>set_legend(on: bool)</code></td><td>แสดงชื่อและสีของแต่ละชุดหรือไม่</td></tr>
 <tr><td><code>set_axis(min: Option&lt;f64&gt;, max: Option&lt;f64&gt;, step: Option&lt;f64&gt;)</code></td><td>แกนค่าตายตัว: ต่ำสุด สูงสุด ระยะห่าง (<code>None</code> = ตามข้อมูล) เช่น <code>set_axis(Some(0.0), Some(20.0), Some(2.0))</code></td></tr>
@@ -195,6 +229,19 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><code>set_legend_docking(at: &amp;str)</code></td><td>ตำแหน่งคำอธิบาย: <code>"top"</code>, <code>"right"</code> หรือ <code>"bottom"</code></td></tr>
 <tr><td><code>highlight(k: Option&lt;usize&gt;)</code></td><td>ชี้หมวดที่ k เหมือนเอาเมาส์ไปวาง แสดงค่าในกล่อง (<code>None</code> = เลิกชี้)</td></tr>
 <tr><td><code>clear()</code></td><td>ลบจุดทั้งหมด หัวคอลัมน์ยังอยู่</td></tr>
+<tr><td><code>set(name: &amp;str, value: &amp;str) -&gt; bool</code></td><td>ตั้งค่าใดก็ได้ด้วยชื่อเดียวกับใน Properties ค่าเป็นข้อความ เช่น <code>ui.speed.set("reference_lines", "30 red ห้ามบิน")</code> คืน false เมื่อไม่รู้จักชื่อ</td></tr>
+<tr><td><code>set_series(k: usize, name: &amp;str, value: &amp;str) -&gt; bool</code></td><td>ค่าของชุดข้อมูลที่ k (นับจาก 0): <code>color</code> <code>width</code> <code>dash</code> <code>marker</code> <code>axis</code> <code>type</code> <code>trend</code>... เช่น <code>ui.speed.set_series(1, "axis", "y2")</code></td></tr>
+<tr><td><code>zoom_to(from: f64, to: f64)</code></td><td>ขยายหมวดที่ from ถึง to (ลำดับจาก 0; กราฟจุดกระจายใช้ค่า X)</td></tr>
+<tr><td><code>reset_zoom()</code></td><td>แสดงทั้งหมดอีกครั้ง เหมือนดับเบิลคลิก</td></tr>
+<tr><td><code>zoomed() -&gt; bool</code></td><td>กำลังขยายอยู่หรือไม่</td></tr>
+<tr><td><code>show_series(k: usize, on: bool)</code></td><td>แสดงหรือซ่อนชุดที่ k เหมือนคลิกชื่อในคำอธิบาย</td></tr>
+<tr><td><code>series_shown(k: usize) -&gt; bool</code></td><td>ชุดที่ k แสดงอยู่หรือไม่</td></tr>
+<tr><td><code>export_png(path: &amp;std::path::Path) -&gt; std::io::Result&lt;()&gt;</code></td><td>บันทึกกราฟเป็นภาพ PNG ขนาดเท่าบนจอ (บนเว็บ: ดาวน์โหลดเป็นไฟล์ชื่อนั้น)</td></tr>
+<tr><td><code>export_svg(path: &amp;std::path::Path) -&gt; std::io::Result&lt;()&gt;</code></td><td>บันทึกกราฟเป็นภาพ SVG คมทุกขนาด</td></tr>
+<tr><td><code>export_csv(path: &amp;std::path::Path) -&gt; std::io::Result&lt;()&gt;</code></td><td>บันทึกตารางของกราฟเป็น CSV (Excel เปิดได้ ภาษาไทยถูก)</td></tr>
+<tr><td><code>csv() -&gt; String</code></td><td>ตารางของกราฟเป็นข้อความ CSV</td></tr>
+<tr><td><code>copy()</code></td><td>คัดลอกภาพกราฟไปคลิปบอร์ด</td></tr>
+<tr><td><code>print()</code></td><td>พิมพ์กราฟ (เปิดหน้าตัวอย่างก่อนพิมพ์)</td></tr>
 </table>
 <details class="common"><summary>Method ที่ control ทุกตัวมี (ข้อความ เปิด/ปิด แสดง/ซ่อน ตำแหน่ง …)</summary><table class="ref"><tr><th>Method</th><th>ทำอะไร</th></tr>
 <tr><td><code>hwnd() -&gt; HWND</code></td><td>ตัว control เอง (HWND) ใช้กับคำสั่งของ Windows ที่ต้องการหน้าต่าง - เหมือน <code>Handle</code></td></tr>
@@ -249,24 +296,27 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><b>Animation</b></td><td><span class="muted">-</span></td><td>สีเคลื่อนไหวเอง: blink 1s infinite (กะพริบ), pulse 1.5s infinite (เต้น), fade-in 400ms (ค่อย ๆ ปรากฏ) หรือ @keyframes ในธีม - #id { animation }</td></tr>
 <tr><td><b>FontFamily</b></td><td><span class="muted">-</span></td><td>แบบตัวอักษรของข้อความ เช่น Consolas สำหรับ log ส่วน Segoe UI คือแบบของ Windows เอง</td></tr>
 <tr><td><b>Transition</b></td><td><span class="muted">-</span></td><td>สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }</td></tr>
-<tr><td><b>ChartType</b></td><td><code>column</code></td><td>วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) หรือถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย)</td></tr>
+<tr><td><b>ChartType</b></td><td><code>column</code></td><td>วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) ถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย) จุดกระจาย X-Y (scatter) หน้าปัดเข็มพร้อมแถบสี (gauge) ใยแมงมุม (radar) หรือตารางสี (heatmap)</td></tr>
 <tr><td><b>Sectors</b></td><td><span class="muted">-</span></td><td>ช่วงทิศที่แรเงาบนหน้าปัด ตามเข็มนาฬิกา: 120-200 (หลายช่วงคั่นด้วยจุลภาค; 350-10 ข้ามทิศเหนือ) เช่นทิศที่ห้ามเฮลิคอปเตอร์ลง</td></tr>
 <tr><td><b>SpeedBins</b></td><td><span class="muted">-</span></td><td>ช่วงความเร็วของ wind rose: 5, 10, 20 ได้ 0-5, 5-10, 10-20 และเกิน 20 (ค่านี้ถ้าไม่ตั้ง); beaufort: มาตราโบฟอร์ตเป็นนอต (1-4, 4-7 ... เกิน 64)</td></tr>
 <tr><td><b>Calm</b></td><td><span class="muted">-</span></td><td>ลมสงบของ wind rose: ต่ำกว่าความเร็วนี้ถือว่าสงบ (1 ถ้าไม่ตั้ง; 0 ไม่มีลมสงบ) ร้อยละแสดงตรงกลาง</td></tr>
 <tr><td><b>Heading</b></td><td><span class="muted">-</span></td><td>ลานจอดของกราฟถุงลม: หมุนตัว H กี่องศาตามเข็มนาฬิกา (ทิศหัวของแท่น)</td></tr>
 <tr><td><b>Directions</b></td><td><code>16</code></td><td>จำนวนช่องทิศของ wind rose: 16 (N, NNE...) หรือ 36 (ทุก 10 องศา)</td></tr>
-<tr><td><b>Legend</b></td><td><code>True</code></td><td>แสดงสีและชื่อของแต่ละชุดข้อมูลด้านบน (ข้างวงกลมสำหรับกราฟวงกลม)</td></tr>
-<tr><td><b>LegendDocking</b></td><td><code>top</code></td><td>ตำแหน่งคำอธิบายชุดข้อมูล: ด้านบน (top) ด้านขวา (right) หรือด้านล่าง (bottom)</td></tr>
 <tr><td><b>Markers</b></td><td><code>False</code></td><td>ทำเครื่องหมายทุกจุดบนเส้น แต่ละชุดข้อมูลมีรูปของตัวเอง: วงกลม สามเหลี่ยม สี่เหลี่ยม สามเหลี่ยมคว่ำ ข้าวหลามตัด (แยกเส้นได้แม้พิมพ์ขาวดำ)</td></tr>
-<tr><td><b>ValueMin</b></td><td><span class="muted">-</span></td><td>ค่าต่ำสุดของแกนค่า เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินแกนวาดชิดขอบ</td></tr>
-<tr><td><b>ValueMax</b></td><td><span class="muted">-</span></td><td>ค่าสูงสุดของแกนค่า เช่น 360 · เว้นว่าง = ตามข้อมูล</td></tr>
-<tr><td><b>ValueStep</b></td><td><span class="muted">-</span></td><td>ระยะห่างระหว่างเส้นของแกนค่า เช่น 90 · เว้นว่าง = เท่าที่พอดี</td></tr>
 <tr><td><b>Wrap</b></td><td><span class="muted">-</span></td><td>ค่าที่วนรอบอย่างทิศลม: 360 · เส้นที่ข้ามทิศเหนือจะออกขอบหนึ่งแล้วกลับเข้าอีกขอบ ไม่ลากเป็นยอดแหลมทั่วกราฟ · แกน 0 ถึง 360 ถ้าไม่ได้ตั้ง</td></tr>
+<tr><td><b>Subtitle</b></td><td><span class="muted">-</span></td><td>บรรทัดที่สองใต้ชื่อกราฟ ตัวเล็กกว่า</td></tr>
+<tr><td><b>TitleAlign</b></td><td><code>left</code></td><td>ตำแหน่งชื่อกราฟและบรรทัดที่สอง: ชิดซ้าย กลาง หรือชิดขวา</td></tr>
+<tr><td><b>Palette</b></td><td><span class="muted">-</span></td><td>ชุดสีของชุดข้อมูล: bright, pastel, earth หรือ gray หรือรายการสีคั่นด้วยจุลภาค (#12855f, #3b82f6) · เว้นว่าง = ตามสีเน้นของธีม</td></tr>
+<tr><td><b>PlotBackColor</b></td><td><span class="muted">-</span></td><td>สีพื้นในกรอบที่วาด หลังเส้นและแท่ง · เว้นว่าง = สีพื้นของกราฟ</td></tr>
+<tr><td><b>EmptyText</b></td><td><span class="muted">-</span></td><td>ข้อความตอนยังไม่มีข้อมูล · เว้นว่าง = ยังไม่มีข้อมูล</td></tr>
 <tr class="group"><td colspan="3">พฤติกรรม</td></tr>
 <tr><td><b>ใช้งานได้</b></td><td><code>True</code></td><td>ใช้งานได้ หรือแสดงเป็นสีเทา</td></tr>
 <tr><td><b>มองเห็น</b></td><td><code>True</code></td><td>แสดงเมื่อเปิดหน้าต่างหรือไม่</td></tr>
 <tr><td><b>AllowDrop</b></td><td><code>False</code></td><td>ลากไฟล์จาก Explorer มาวางได้ - ใช้ event DragDrop</td></tr>
 <tr><td><b>MaxPoints</b></td><td><code>0</code></td><td>เก็บจุดข้อมูลไว้กี่จุดเมื่อเพิ่มด้วย add_point จุดเก่าสุดหายไปก่อน 0 คือเก็บทั้งหมด</td></tr>
+<tr><td><b>Zoom</b></td><td><code>x</code></td><td>ตอนรัน ลากเลือกหรือหมุนล้อเมาส์เพื่อขยายตามแกนหมวด (x) แกนค่า (y) ทั้งสอง (xy) หรือไม่ขยาย (none) · ดับเบิลคลิกกลับแสดงทั้งหมด · ลากด้วยปุ่มกลางหรือกด Ctrl เพื่อเลื่อน</td></tr>
+<tr><td><b>Crosshair</b></td><td><code>False</code></td><td>เส้นกากบาทตามเมาส์ พร้อมค่าบนแกน</td></tr>
+<tr><td><b>ContextMenu</b></td><td><code>True</code></td><td>คลิกขวาเปิดเมนู: คัดลอกภาพหรือข้อมูล บันทึกเป็น PNG, SVG หรือ CSV พิมพ์ แสดงทั้งหมด</td></tr>
 <tr class="group"><td colspan="3">การจัดวาง</td></tr>
 <tr><td><b>ตำแหน่ง</b></td><td><code>12, 12</code></td><td>มุมซ้ายบนนับจากของฟอร์ม ที่สเกล 100%</td></tr>
 <tr><td>&nbsp;&nbsp;&nbsp;<b>X</b></td><td><code>12</code></td><td>ระยะจากซ้ายของฟอร์ม ที่สเกล 100%</td></tr>
@@ -276,6 +326,73 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td>&nbsp;&nbsp;&nbsp;<b>สูง</b></td><td><code>24</code></td><td>ที่สเกล 100%</td></tr>
 <tr><td><b>ติดขอบ</b></td><td><code>none</code></td><td>ติดขอบหนึ่งของฟอร์ม หรือเต็มพื้นที่ที่เหลือ</td></tr>
 <tr><td><b>ยึดขอบ</b></td><td><code>left top</code></td><td>ขอบที่รักษาระยะไว้เมื่อหน้าต่างขยาย</td></tr>
+<tr class="group"><td colspan="3">คำอธิบาย</td></tr>
+<tr><td><b>Legend</b></td><td><code>True</code></td><td>แสดงสีและชื่อของแต่ละชุดข้อมูลด้านบน (ข้างวงกลมสำหรับกราฟวงกลม)</td></tr>
+<tr><td><b>LegendDocking</b></td><td><code>top</code></td><td>ตำแหน่งคำอธิบายชุดข้อมูล: ด้านบน (top) ด้านขวา (right) หรือด้านล่าง (bottom)</td></tr>
+<tr><td><b>LegendTitle</b></td><td><span class="muted">-</span></td><td>หัวข้อเหนือรายชื่อในคำอธิบาย</td></tr>
+<tr><td><b>LegendValues</b></td><td><code>False</code></td><td>แสดงค่าล่าสุดของแต่ละชุดต่อท้ายชื่อในคำอธิบาย เช่น Wind 1  8.6 kn</td></tr>
+<tr class="group"><td colspan="3">กราฟ</td></tr>
+<tr><td><b>Stacked</b></td><td><code>none</code></td><td>แท่งและพื้นที่วางเคียงกัน (none) ซ้อนกัน (stacked) หรือซ้อนเป็นร้อยละรวม 100% (percent)</td></tr>
+<tr><td><b>BarWidth</b></td><td><span class="muted">-</span></td><td>ความกว้างของแท่งเทียบกับช่อง: 0.1 ถึง 1 (หรือ 10 ถึง 100) · เว้นว่าง = 0.72</td></tr>
+<tr><td><b>BarCorner</b></td><td><span class="muted">-</span></td><td>ความมนของมุมแท่ง เป็นพิกเซล · เว้นว่าง = มนเล็กน้อย · 0 = เหลี่ยม</td></tr>
+<tr><td><b>PieStartAngle</b></td><td><span class="muted">-</span></td><td>จุดเริ่มชิ้นแรกของกราฟวงกลม องศาตามเข็มนาฬิกาจากด้านบน</td></tr>
+<tr><td><b>PieClockwise</b></td><td><code>True</code></td><td>ชิ้นของกราฟวงกลมเรียงตามเข็มนาฬิกา · ปิด = ทวนเข็ม</td></tr>
+<tr><td><b>HoleSize</b></td><td><span class="muted">-</span></td><td>ขนาดรูกลางโดนัท: 0 ถึง 0.95 ของความกว้าง (หรือเป็นร้อยละ) · เว้นว่าง = 0.58</td></tr>
+<tr><td><b>PieLabels</b></td><td><code>none</code></td><td>ข้อความบนแต่ละชิ้น (inside) ข้างชิ้นพร้อมเส้นโยง (outside) หรือไม่มี (none)</td></tr>
+<tr><td><b>PieLabelFormat</b></td><td><code>percent</code></td><td>ข้อความของแต่ละชิ้น: ร้อยละ ค่า ชื่อ หรือชื่อพร้อมร้อยละหรือค่า</td></tr>
+<tr><td><b>Explode</b></td><td><span class="muted">-</span></td><td>ชิ้นที่ดึงออกจากวงกลม ตามชื่อ คั่นด้วยจุลภาค เช่น ทุเรียน, มะม่วง</td></tr>
+<tr><td><b>OthersBelow</b></td><td><span class="muted">-</span></td><td>ชิ้นที่เล็กกว่าร้อยละนี้รวมเป็นชิ้นเดียว &quot;อื่น ๆ&quot; เช่น 5%</td></tr>
+<tr><td><b>CenterText</b></td><td><span class="muted">-</span></td><td>ข้อความกลางโดนัท · เว้นว่าง = ผลรวม</td></tr>
+<tr><td><b>UpColor</b></td><td><span class="muted">-</span></td><td>สีแท่งเทียนเมื่อปิดสูงกว่าเปิด · เว้นว่าง = เขียว</td></tr>
+<tr><td><b>DownColor</b></td><td><span class="muted">-</span></td><td>สีแท่งเทียนเมื่อปิดต่ำกว่าเปิด · เว้นว่าง = แดง</td></tr>
+<tr><td><b>Hollow</b></td><td><code>False</code></td><td>แท่งเทียนที่ปิดสูงกว่าเปิดวาดเป็นแท่งกลวง</td></tr>
+<tr><td><b>Volume</b></td><td><code>False</code></td><td>คอลัมน์ที่ห้าของตาราง (ปริมาณ) เป็นแท่งใต้แท่งเทียน</td></tr>
+<tr><td><b>ReferenceLines</b></td><td><span class="muted">-</span></td><td>เส้นและแถบที่ค่าคงที่ คั่นด้วย ; เช่น 30 red ห้ามบิน; 20-30 #fde68a เฝ้าระวัง; y2 50; x 11:00-12:00 ประชุม</td></tr>
+<tr class="group"><td colspan="3">แกน X</td></tr>
+<tr><td><b>XMin</b></td><td><span class="muted">-</span></td><td>ค่าต่ำสุดของแกน เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินวาดชิดขอบ</td></tr>
+<tr><td><b>XMax</b></td><td><span class="muted">-</span></td><td>ค่าสูงสุดของแกน เช่น 360 · เว้นว่าง = ตามข้อมูล</td></tr>
+<tr><td><b>XStep</b></td><td><span class="muted">-</span></td><td>ระยะห่างระหว่างตัวเลขและเส้นของแกน เช่น 90 · เว้นว่าง = เท่าที่พอดี</td></tr>
+<tr><td><b>XMinorStep</b></td><td><span class="muted">-</span></td><td>ขีดย่อยระหว่างตัวเลข ห่างกันเท่านี้ · เว้นว่าง = ไม่มี</td></tr>
+<tr><td><b>XTitle</b></td><td><span class="muted">-</span></td><td>ชื่อแกน เช่น นอต องศา (แกน Y เขียนตั้งขึ้น)</td></tr>
+<tr><td><b>XFormat</b></td><td><span class="muted">-</span></td><td>รูปแบบตัวเลขของแกน: 0.0, #,##0, 0%, ฿#,##0, 0.0 kn, 000°, HH:mm</td></tr>
+<tr><td><b>XLabels</b></td><td><span class="muted">-</span></td><td>ข้อความแทนตัวเลข เช่น 0=N, 90=E, 180=S, 270=W</td></tr>
+<tr><td><b>XReversed</b></td><td><code>False</code></td><td>กลับด้านแกน: ค่ามากอยู่ล่าง (เช่นความลึก) หรืออยู่ซ้าย</td></tr>
+<tr><td><b>XLogarithmic</b></td><td><code>False</code></td><td>แกนลอการิทึม: 1, 10, 100, 1000 ห่างเท่ากัน</td></tr>
+<tr><td><b>XGrid</b></td><td><code>none</code></td><td>เส้นตารางที่ตัวเลขของแกน: ทึบ (solid) ประ (dash) จุด (dot) หรือไม่มี (none)</td></tr>
+<tr><td><b>XMinorGrid</b></td><td><code>none</code></td><td>เส้นตารางจาง ๆ ที่ขีดย่อย</td></tr>
+<tr><td><b>XVisible</b></td><td><code>True</code></td><td>แสดงแกนและตัวเลขของแกน</td></tr>
+<tr><td><b>XCrossing</b></td><td><span class="muted">-</span></td><td>แกนอีกแกนตัดที่ค่าเท่าไร เช่น 0 ให้เส้นของหมวดอยู่ที่ศูนย์ · เว้นว่าง = ที่ขอบ</td></tr>
+<tr><td><b>XLabelAngle</b></td><td><span class="muted">-</span></td><td>หมุนตัวหนังสือบนแกนเมื่อยาว: 45 หรือ 90 องศา · เว้นว่าง = แนวนอน</td></tr>
+<tr class="group"><td colspan="3">แกน Y</td></tr>
+<tr><td><b>YMin</b></td><td><span class="muted">-</span></td><td>ค่าต่ำสุดของแกน เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินวาดชิดขอบ</td></tr>
+<tr><td><b>YMax</b></td><td><span class="muted">-</span></td><td>ค่าสูงสุดของแกน เช่น 360 · เว้นว่าง = ตามข้อมูล</td></tr>
+<tr><td><b>YStep</b></td><td><span class="muted">-</span></td><td>ระยะห่างระหว่างตัวเลขและเส้นของแกน เช่น 90 · เว้นว่าง = เท่าที่พอดี</td></tr>
+<tr><td><b>YMinorStep</b></td><td><span class="muted">-</span></td><td>ขีดย่อยระหว่างตัวเลข ห่างกันเท่านี้ · เว้นว่าง = ไม่มี</td></tr>
+<tr><td><b>YTitle</b></td><td><span class="muted">-</span></td><td>ชื่อแกน เช่น นอต องศา (แกน Y เขียนตั้งขึ้น)</td></tr>
+<tr><td><b>YFormat</b></td><td><span class="muted">-</span></td><td>รูปแบบตัวเลขของแกน: 0.0, #,##0, 0%, ฿#,##0, 0.0 kn, 000°, HH:mm</td></tr>
+<tr><td><b>YLabels</b></td><td><span class="muted">-</span></td><td>ข้อความแทนตัวเลข เช่น 0=N, 90=E, 180=S, 270=W</td></tr>
+<tr><td><b>YReversed</b></td><td><code>False</code></td><td>กลับด้านแกน: ค่ามากอยู่ล่าง (เช่นความลึก) หรืออยู่ซ้าย</td></tr>
+<tr><td><b>YLogarithmic</b></td><td><code>False</code></td><td>แกนลอการิทึม: 1, 10, 100, 1000 ห่างเท่ากัน</td></tr>
+<tr><td><b>YGrid</b></td><td><code>solid</code></td><td>เส้นตารางที่ตัวเลขของแกน: ทึบ (solid) ประ (dash) จุด (dot) หรือไม่มี (none)</td></tr>
+<tr><td><b>YMinorGrid</b></td><td><code>none</code></td><td>เส้นตารางจาง ๆ ที่ขีดย่อย</td></tr>
+<tr><td><b>YVisible</b></td><td><code>True</code></td><td>แสดงแกนและตัวเลขของแกน</td></tr>
+<tr><td><b>YCrossing</b></td><td><span class="muted">-</span></td><td>แกนอีกแกนตัดที่ค่าเท่าไร เช่น 0 ให้เส้นของหมวดอยู่ที่ศูนย์ · เว้นว่าง = ที่ขอบ</td></tr>
+<tr><td><b>YLabelAngle</b></td><td><span class="muted">-</span></td><td>หมุนตัวหนังสือบนแกนเมื่อยาว: 45 หรือ 90 องศา · เว้นว่าง = แนวนอน</td></tr>
+<tr class="group"><td colspan="3">แกน Y2 (ขวา)</td></tr>
+<tr><td><b>Y2Min</b></td><td><span class="muted">-</span></td><td>ค่าต่ำสุดของแกน เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินวาดชิดขอบ</td></tr>
+<tr><td><b>Y2Max</b></td><td><span class="muted">-</span></td><td>ค่าสูงสุดของแกน เช่น 360 · เว้นว่าง = ตามข้อมูล</td></tr>
+<tr><td><b>Y2Step</b></td><td><span class="muted">-</span></td><td>ระยะห่างระหว่างตัวเลขและเส้นของแกน เช่น 90 · เว้นว่าง = เท่าที่พอดี</td></tr>
+<tr><td><b>Y2MinorStep</b></td><td><span class="muted">-</span></td><td>ขีดย่อยระหว่างตัวเลข ห่างกันเท่านี้ · เว้นว่าง = ไม่มี</td></tr>
+<tr><td><b>Y2Title</b></td><td><span class="muted">-</span></td><td>ชื่อแกน เช่น นอต องศา (แกน Y เขียนตั้งขึ้น)</td></tr>
+<tr><td><b>Y2Format</b></td><td><span class="muted">-</span></td><td>รูปแบบตัวเลขของแกน: 0.0, #,##0, 0%, ฿#,##0, 0.0 kn, 000°, HH:mm</td></tr>
+<tr><td><b>Y2Labels</b></td><td><span class="muted">-</span></td><td>ข้อความแทนตัวเลข เช่น 0=N, 90=E, 180=S, 270=W</td></tr>
+<tr><td><b>Y2Reversed</b></td><td><code>False</code></td><td>กลับด้านแกน: ค่ามากอยู่ล่าง (เช่นความลึก) หรืออยู่ซ้าย</td></tr>
+<tr><td><b>Y2Logarithmic</b></td><td><code>False</code></td><td>แกนลอการิทึม: 1, 10, 100, 1000 ห่างเท่ากัน</td></tr>
+<tr><td><b>Y2Grid</b></td><td><code>solid</code></td><td>เส้นตารางที่ตัวเลขของแกน: ทึบ (solid) ประ (dash) จุด (dot) หรือไม่มี (none)</td></tr>
+<tr><td><b>Y2MinorGrid</b></td><td><code>none</code></td><td>เส้นตารางจาง ๆ ที่ขีดย่อย</td></tr>
+<tr><td><b>Y2Visible</b></td><td><code>True</code></td><td>แสดงแกนและตัวเลขของแกน</td></tr>
+<tr><td><b>Y2Crossing</b></td><td><span class="muted">-</span></td><td>แกนอีกแกนตัดที่ค่าเท่าไร เช่น 0 ให้เส้นของหมวดอยู่ที่ศูนย์ · เว้นว่าง = ที่ขอบ</td></tr>
+<tr><td><b>Y2LabelAngle</b></td><td><span class="muted">-</span></td><td>หมุนตัวหนังสือบนแกนเมื่อยาว: 45 หรือ 90 องศา · เว้นว่าง = แนวนอน</td></tr>
 </table>
 <h2>Events</h2>
 <p>ดับเบิลคลิกชื่อ event ในแท็บ Events ของ Properties แล้ว Phai Studio จะเขียน method ให้ (ชื่อในตารางนี้สมมติว่า Id ของมันคือ <code>chart</code> และอยู่บนฟอร์ม MainWindow) - ชี้เมาส์ที่ชนิดของ <code>e</code> เพื่อดูชื่อเต็ม</p>

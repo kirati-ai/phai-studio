@@ -1,5 +1,5 @@
 //! Chart: two hours of wind, a point a minute - its direction, which goes round (Wrap 360), and its
-//! speed on a set axis (ValueMin, ValueMax, ValueStep); each series its own mark, the legend beside.
+//! speed on a set axis (YMin, YMax, YStep, a title and a limit line); each series its own mark, the legend beside.
 //! The wind is made up here; a real program adds what its sensors read.
 
 use crate::chart_history_demo_ui::{ChartHistoryDemoEvents, ChartHistoryDemoUi};

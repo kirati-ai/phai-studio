@@ -466,6 +466,11 @@ pub struct Control {
     /// read only, how a cell is edited, sorting and sizing. Missing ones are the defaults.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub column_props: Vec<ColumnProps>,
+    /// A chart's series' own settings, by place: `[[control.series_props]]` with `color`,
+    /// `width`, `dash`, `marker`, `axis`... (phai-chart's `STYLE_NAMES`), each as words. A series
+    /// with none set has an empty table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series_props: Vec<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tabs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -738,6 +743,7 @@ impl Control {
             items: vec![],
             columns: vec![],
             column_props: vec![],
+            series_props: vec![],
             tabs: vec![],
             page: None,
             page_of: None,
@@ -1023,7 +1029,15 @@ impl FormFile {
     }
 
     pub fn parse(src: &str) -> Result<FormFile, FormError> {
-        let f: FormFile = toml::from_str(src).map_err(|e| FormError { line: e.span().map(|s| src[..s.start.min(src.len())].matches('\n').count() + 1).unwrap_or(0), message: e.message().to_string() })?;
+        let mut f: FormFile = toml::from_str(src).map_err(|e| FormError { line: e.span().map(|s| src[..s.start.min(src.len())].matches('\n').count() + 1).unwrap_or(0), message: e.message().to_string() })?;
+        // a chart's value axis before the axes had letters (ValueMin...): its Y axis' now
+        for c in f.control.iter_mut().filter(|c| c.kind == Kind::Chart) {
+            for (old, new) in [("value_min", "y_min"), ("value_max", "y_max"), ("value_step", "y_step")] {
+                if let Some(v) = c.more.remove(old) {
+                    c.more.entry(new.to_string()).or_insert(v);
+                }
+            }
+        }
         let problems = f.check();
         if let Some(p) = problems.into_iter().next() {
             let line = p.1.as_deref().map(|n| line_of(src, n)).unwrap_or(0);
@@ -1195,6 +1209,14 @@ impl FormFile {
             out.extend(wrong("cols", c.cols.is_none() || c.kind == Kind::Table));
             out.extend(wrong("columns", c.columns.is_empty() || matches!(c.kind, Kind::List | Kind::Grid)));
             out.extend(wrong("column_props", c.column_props.is_empty() || c.kind == Kind::Grid));
+            out.extend(wrong("series_props", c.series_props.is_empty() || c.kind == Kind::Chart));
+            for (k, p) in c.series_props.iter().enumerate() {
+                for name in p.keys() {
+                    if !phai_ui::chart::SERIES_NAMES.iter().any(|(n, _)| n == name) {
+                        out.push((format!("{}: series {} has no setting {name} - {}", c.id, k + 1, phai_ui::chart::SERIES_NAMES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")), Some(format!("{name} ="))));
+                    }
+                }
+            }
             out.extend(wrong("tabs", c.tabs.is_empty() || c.kind == Kind::Tabs));
             out.extend(wrong("bind", c.bind.is_none() || matches!(c.kind, Kind::Grid | Kind::BindingSource)));
             out.extend(wrong("bind_action", c.bind_action.is_none() || c.kind == Kind::Button));
@@ -1470,6 +1492,8 @@ impl FormFile {
                     add(w);
                 }
             }
+            // a chart's series' own names in its legend
+            c.series_props.iter().filter_map(|p| p.get("legend_text")).for_each(|s| add(s));
         }
         out
     }

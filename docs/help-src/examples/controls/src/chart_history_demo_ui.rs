@@ -23,6 +23,7 @@ pub const TEXTS: &[&str] = &[
     "Wind 2",
     "Wind 2 (5-min mean)",
     "Wind speed, last 2 hours (knots)",
+    "knots",
     "Stop",
 ];
 
@@ -165,20 +166,25 @@ impl ChartHistoryDemoUi {
         phai_ui::props::chart_type(direction, "line");
         phai_ui::props::legend_docking(direction, "right");
         phai_ui::props::markers(direction, true);
-        phai_ui::props::value_min(direction, "-180");
-        phai_ui::props::value_step(direction, "45");
         phai_ui::props::wrap(direction, "360");
         phai_ui::props::max_points(direction, 120);
+        phai_ui::chart::set(direction, "crosshair", "true");
+        phai_ui::chart::set(direction, "y_min", "-180");
+        phai_ui::chart::set(direction, "y_step", "45");
+        phai_ui::chart::set(direction, "y_labels", "0=N, 45=NE, 90=E, 135=SE, 180=S, 225=SW, 270=W, 315=NW");
         layout.add(direction, Item { bounds: Rect::new(16, 16, 1068, 260), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let speed = { let h = phai_ui::chart::chart(hwnd, CONTROL_SPEED, font); phai_ui::chart::set_title(h, t("Wind speed, last 2 hours (knots)")); phai_ui::chart::set_data_heads(h, &[t("Time"), t("Wind 1"), t("Wind 1 (5-min mean)"), t("Wind 2"), t("Wind 2 (5-min mean)")], "Time, Wind 1, Wind 1 (5-min mean), Wind 2, Wind 2 (5-min mean)"); h };
         win::set_css(speed, "", "speed");
         phai_ui::props::chart_type(speed, "line");
         phai_ui::props::legend_docking(speed, "right");
         phai_ui::props::markers(speed, true);
-        phai_ui::props::value_min(speed, "0");
-        phai_ui::props::value_max(speed, "20");
-        phai_ui::props::value_step(speed, "2");
         phai_ui::props::max_points(speed, 120);
+        phai_ui::chart::set(speed, "reference_lines", "15 #ef4444 Limit 15 kn");
+        phai_ui::chart::set(speed, "crosshair", "true");
+        phai_ui::chart::set(speed, "y_min", "0");
+        phai_ui::chart::set(speed, "y_max", "20");
+        phai_ui::chart::set(speed, "y_step", "2");
+        phai_ui::chart::set(speed, "y_title", t("knots"));
         layout.add(speed, Item { bounds: Rect::new(16, 284, 1068, 260), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let start_stop = win::button(hwnd, t("Stop"), CONTROL_START_STOP, font, false);
         win::set_css(start_stop, "", "start_stop");
@@ -345,6 +351,7 @@ impl ChartHistoryDemoUi {
     /// Every word again in the language now chosen - after `phai_ui::text::set_thai`.
     pub fn relabel(&self) {
         win::set_text(self.hwnd, t("Wind history"));
+        phai_ui::chart::set(self.speed.hwnd(), "y_title", t("knots"));
         win::set_text(self.start_stop, t("Stop"));
     }
 }

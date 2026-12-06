@@ -5705,7 +5705,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "column",
-          "help": "วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) หรือถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย)",
+          "help": "วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) ถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย) จุดกระจาย X-Y (scatter) หน้าปัดเข็มพร้อมแถบสี (gauge) ใยแมงมุม (radar) หรือตารางสี (heatmap)",
           "name": "ChartType",
           "part": false
         },
@@ -5745,14 +5745,14 @@
           "part": false
         },
         {
-          "category": "รูปลักษณ์",
+          "category": "คำอธิบาย",
           "default": "True",
           "help": "แสดงสีและชื่อของแต่ละชุดข้อมูลด้านบน (ข้างวงกลมสำหรับกราฟวงกลม)",
           "name": "Legend",
           "part": false
         },
         {
-          "category": "รูปลักษณ์",
+          "category": "คำอธิบาย",
           "default": "top",
           "help": "ตำแหน่งคำอธิบายชุดข้อมูล: ด้านบน (top) ด้านขวา (right) หรือด้านล่าง (bottom)",
           "name": "LegendDocking",
@@ -5768,27 +5768,6 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "ค่าต่ำสุดของแกนค่า เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินแกนวาดชิดขอบ",
-          "name": "ValueMin",
-          "part": false
-        },
-        {
-          "category": "รูปลักษณ์",
-          "default": "",
-          "help": "ค่าสูงสุดของแกนค่า เช่น 360 · เว้นว่าง = ตามข้อมูล",
-          "name": "ValueMax",
-          "part": false
-        },
-        {
-          "category": "รูปลักษณ์",
-          "default": "",
-          "help": "ระยะห่างระหว่างเส้นของแกนค่า เช่น 90 · เว้นว่าง = เท่าที่พอดี",
-          "name": "ValueStep",
-          "part": false
-        },
-        {
-          "category": "รูปลักษณ์",
-          "default": "",
           "help": "ค่าที่วนรอบอย่างทิศลม: 360 · เส้นที่ข้ามทิศเหนือจะออกขอบหนึ่งแล้วกลับเข้าอีกขอบ ไม่ลากเป็นยอดแหลมทั่วกราฟ · แกน 0 ถึง 360 ถ้าไม่ได้ตั้ง",
           "name": "Wrap",
           "part": false
@@ -5798,6 +5777,482 @@
           "default": "0",
           "help": "เก็บจุดข้อมูลไว้กี่จุดเมื่อเพิ่มด้วย add_point จุดเก่าสุดหายไปก่อน 0 คือเก็บทั้งหมด",
           "name": "MaxPoints",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "บรรทัดที่สองใต้ชื่อกราฟ ตัวเล็กกว่า",
+          "name": "Subtitle",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "left",
+          "help": "ตำแหน่งชื่อกราฟและบรรทัดที่สอง: ชิดซ้าย กลาง หรือชิดขวา",
+          "name": "TitleAlign",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "ชุดสีของชุดข้อมูล: bright, pastel, earth หรือ gray หรือรายการสีคั่นด้วยจุลภาค (#12855f, #3b82f6) · เว้นว่าง = ตามสีเน้นของธีม",
+          "name": "Palette",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "สีพื้นในกรอบที่วาด หลังเส้นและแท่ง · เว้นว่าง = สีพื้นของกราฟ",
+          "name": "PlotBackColor",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "ข้อความตอนยังไม่มีข้อมูล · เว้นว่าง = ยังไม่มีข้อมูล",
+          "name": "EmptyText",
+          "part": false
+        },
+        {
+          "category": "คำอธิบาย",
+          "default": "",
+          "help": "หัวข้อเหนือรายชื่อในคำอธิบาย",
+          "name": "LegendTitle",
+          "part": false
+        },
+        {
+          "category": "คำอธิบาย",
+          "default": "False",
+          "help": "แสดงค่าล่าสุดของแต่ละชุดต่อท้ายชื่อในคำอธิบาย เช่น Wind 1  8.6 kn",
+          "name": "LegendValues",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "none",
+          "help": "แท่งและพื้นที่วางเคียงกัน (none) ซ้อนกัน (stacked) หรือซ้อนเป็นร้อยละรวม 100% (percent)",
+          "name": "Stacked",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "ความกว้างของแท่งเทียบกับช่อง: 0.1 ถึง 1 (หรือ 10 ถึง 100) · เว้นว่าง = 0.72",
+          "name": "BarWidth",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "ความมนของมุมแท่ง เป็นพิกเซล · เว้นว่าง = มนเล็กน้อย · 0 = เหลี่ยม",
+          "name": "BarCorner",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "จุดเริ่มชิ้นแรกของกราฟวงกลม องศาตามเข็มนาฬิกาจากด้านบน",
+          "name": "PieStartAngle",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "True",
+          "help": "ชิ้นของกราฟวงกลมเรียงตามเข็มนาฬิกา · ปิด = ทวนเข็ม",
+          "name": "PieClockwise",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "ขนาดรูกลางโดนัท: 0 ถึง 0.95 ของความกว้าง (หรือเป็นร้อยละ) · เว้นว่าง = 0.58",
+          "name": "HoleSize",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "none",
+          "help": "ข้อความบนแต่ละชิ้น (inside) ข้างชิ้นพร้อมเส้นโยง (outside) หรือไม่มี (none)",
+          "name": "PieLabels",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "percent",
+          "help": "ข้อความของแต่ละชิ้น: ร้อยละ ค่า ชื่อ หรือชื่อพร้อมร้อยละหรือค่า",
+          "name": "PieLabelFormat",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "ชิ้นที่ดึงออกจากวงกลม ตามชื่อ คั่นด้วยจุลภาค เช่น ทุเรียน, มะม่วง",
+          "name": "Explode",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "ชิ้นที่เล็กกว่าร้อยละนี้รวมเป็นชิ้นเดียว \"อื่น ๆ\" เช่น 5%",
+          "name": "OthersBelow",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "ข้อความกลางโดนัท · เว้นว่าง = ผลรวม",
+          "name": "CenterText",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "สีแท่งเทียนเมื่อปิดสูงกว่าเปิด · เว้นว่าง = เขียว",
+          "name": "UpColor",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "สีแท่งเทียนเมื่อปิดต่ำกว่าเปิด · เว้นว่าง = แดง",
+          "name": "DownColor",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "False",
+          "help": "แท่งเทียนที่ปิดสูงกว่าเปิดวาดเป็นแท่งกลวง",
+          "name": "Hollow",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "False",
+          "help": "คอลัมน์ที่ห้าของตาราง (ปริมาณ) เป็นแท่งใต้แท่งเทียน",
+          "name": "Volume",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "เส้นและแถบที่ค่าคงที่ คั่นด้วย ; เช่น 30 red ห้ามบิน; 20-30 #fde68a เฝ้าระวัง; y2 50; x 11:00-12:00 ประชุม",
+          "name": "ReferenceLines",
+          "part": false
+        },
+        {
+          "category": "พฤติกรรม",
+          "default": "x",
+          "help": "ตอนรัน ลากเลือกหรือหมุนล้อเมาส์เพื่อขยายตามแกนหมวด (x) แกนค่า (y) ทั้งสอง (xy) หรือไม่ขยาย (none) · ดับเบิลคลิกกลับแสดงทั้งหมด · ลากด้วยปุ่มกลางหรือกด Ctrl เพื่อเลื่อน",
+          "name": "Zoom",
+          "part": false
+        },
+        {
+          "category": "พฤติกรรม",
+          "default": "False",
+          "help": "เส้นกากบาทตามเมาส์ พร้อมค่าบนแกน",
+          "name": "Crosshair",
+          "part": false
+        },
+        {
+          "category": "พฤติกรรม",
+          "default": "True",
+          "help": "คลิกขวาเปิดเมนู: คัดลอกภาพหรือข้อมูล บันทึกเป็น PNG, SVG หรือ CSV พิมพ์ แสดงทั้งหมด",
+          "name": "ContextMenu",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "ค่าต่ำสุดของแกน เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินวาดชิดขอบ",
+          "name": "XMin",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "ค่าสูงสุดของแกน เช่น 360 · เว้นว่าง = ตามข้อมูล",
+          "name": "XMax",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "ระยะห่างระหว่างตัวเลขและเส้นของแกน เช่น 90 · เว้นว่าง = เท่าที่พอดี",
+          "name": "XStep",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "ขีดย่อยระหว่างตัวเลข ห่างกันเท่านี้ · เว้นว่าง = ไม่มี",
+          "name": "XMinorStep",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "ชื่อแกน เช่น นอต องศา (แกน Y เขียนตั้งขึ้น)",
+          "name": "XTitle",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "รูปแบบตัวเลขของแกน: 0.0, #,##0, 0%, ฿#,##0, 0.0 kn, 000°, HH:mm",
+          "name": "XFormat",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "ข้อความแทนตัวเลข เช่น 0=N, 90=E, 180=S, 270=W",
+          "name": "XLabels",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "False",
+          "help": "กลับด้านแกน: ค่ามากอยู่ล่าง (เช่นความลึก) หรืออยู่ซ้าย",
+          "name": "XReversed",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "False",
+          "help": "แกนลอการิทึม: 1, 10, 100, 1000 ห่างเท่ากัน",
+          "name": "XLogarithmic",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "none",
+          "help": "เส้นตารางที่ตัวเลขของแกน: ทึบ (solid) ประ (dash) จุด (dot) หรือไม่มี (none)",
+          "name": "XGrid",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "none",
+          "help": "เส้นตารางจาง ๆ ที่ขีดย่อย",
+          "name": "XMinorGrid",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "True",
+          "help": "แสดงแกนและตัวเลขของแกน",
+          "name": "XVisible",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "แกนอีกแกนตัดที่ค่าเท่าไร เช่น 0 ให้เส้นของหมวดอยู่ที่ศูนย์ · เว้นว่าง = ที่ขอบ",
+          "name": "XCrossing",
+          "part": false
+        },
+        {
+          "category": "แกน X",
+          "default": "",
+          "help": "หมุนตัวหนังสือบนแกนเมื่อยาว: 45 หรือ 90 องศา · เว้นว่าง = แนวนอน",
+          "name": "XLabelAngle",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "ค่าต่ำสุดของแกน เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินวาดชิดขอบ",
+          "name": "YMin",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "ค่าสูงสุดของแกน เช่น 360 · เว้นว่าง = ตามข้อมูล",
+          "name": "YMax",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "ระยะห่างระหว่างตัวเลขและเส้นของแกน เช่น 90 · เว้นว่าง = เท่าที่พอดี",
+          "name": "YStep",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "ขีดย่อยระหว่างตัวเลข ห่างกันเท่านี้ · เว้นว่าง = ไม่มี",
+          "name": "YMinorStep",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "ชื่อแกน เช่น นอต องศา (แกน Y เขียนตั้งขึ้น)",
+          "name": "YTitle",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "รูปแบบตัวเลขของแกน: 0.0, #,##0, 0%, ฿#,##0, 0.0 kn, 000°, HH:mm",
+          "name": "YFormat",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "ข้อความแทนตัวเลข เช่น 0=N, 90=E, 180=S, 270=W",
+          "name": "YLabels",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "False",
+          "help": "กลับด้านแกน: ค่ามากอยู่ล่าง (เช่นความลึก) หรืออยู่ซ้าย",
+          "name": "YReversed",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "False",
+          "help": "แกนลอการิทึม: 1, 10, 100, 1000 ห่างเท่ากัน",
+          "name": "YLogarithmic",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "solid",
+          "help": "เส้นตารางที่ตัวเลขของแกน: ทึบ (solid) ประ (dash) จุด (dot) หรือไม่มี (none)",
+          "name": "YGrid",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "none",
+          "help": "เส้นตารางจาง ๆ ที่ขีดย่อย",
+          "name": "YMinorGrid",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "True",
+          "help": "แสดงแกนและตัวเลขของแกน",
+          "name": "YVisible",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "แกนอีกแกนตัดที่ค่าเท่าไร เช่น 0 ให้เส้นของหมวดอยู่ที่ศูนย์ · เว้นว่าง = ที่ขอบ",
+          "name": "YCrossing",
+          "part": false
+        },
+        {
+          "category": "แกน Y",
+          "default": "",
+          "help": "หมุนตัวหนังสือบนแกนเมื่อยาว: 45 หรือ 90 องศา · เว้นว่าง = แนวนอน",
+          "name": "YLabelAngle",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "ค่าต่ำสุดของแกน เช่น 0 · เว้นว่าง = ตามข้อมูล · ค่าที่เกินวาดชิดขอบ",
+          "name": "Y2Min",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "ค่าสูงสุดของแกน เช่น 360 · เว้นว่าง = ตามข้อมูล",
+          "name": "Y2Max",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "ระยะห่างระหว่างตัวเลขและเส้นของแกน เช่น 90 · เว้นว่าง = เท่าที่พอดี",
+          "name": "Y2Step",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "ขีดย่อยระหว่างตัวเลข ห่างกันเท่านี้ · เว้นว่าง = ไม่มี",
+          "name": "Y2MinorStep",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "ชื่อแกน เช่น นอต องศา (แกน Y เขียนตั้งขึ้น)",
+          "name": "Y2Title",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "รูปแบบตัวเลขของแกน: 0.0, #,##0, 0%, ฿#,##0, 0.0 kn, 000°, HH:mm",
+          "name": "Y2Format",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "ข้อความแทนตัวเลข เช่น 0=N, 90=E, 180=S, 270=W",
+          "name": "Y2Labels",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "False",
+          "help": "กลับด้านแกน: ค่ามากอยู่ล่าง (เช่นความลึก) หรืออยู่ซ้าย",
+          "name": "Y2Reversed",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "False",
+          "help": "แกนลอการิทึม: 1, 10, 100, 1000 ห่างเท่ากัน",
+          "name": "Y2Logarithmic",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "solid",
+          "help": "เส้นตารางที่ตัวเลขของแกน: ทึบ (solid) ประ (dash) จุด (dot) หรือไม่มี (none)",
+          "name": "Y2Grid",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "none",
+          "help": "เส้นตารางจาง ๆ ที่ขีดย่อย",
+          "name": "Y2MinorGrid",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "True",
+          "help": "แสดงแกนและตัวเลขของแกน",
+          "name": "Y2Visible",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "แกนอีกแกนตัดที่ค่าเท่าไร เช่น 0 ให้เส้นของหมวดอยู่ที่ศูนย์ · เว้นว่าง = ที่ขอบ",
+          "name": "Y2Crossing",
+          "part": false
+        },
+        {
+          "category": "แกน Y2 (ขวา)",
+          "default": "",
+          "help": "หมุนตัวหนังสือบนแกนเมื่อยาว: 45 หรือ 90 องศา · เว้นว่าง = แนวนอน",
+          "name": "Y2LabelAngle",
           "part": false
         }
       ],

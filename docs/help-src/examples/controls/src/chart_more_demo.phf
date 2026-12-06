@@ -1,0 +1,97 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "ChartMoreDemo"
+title = "Charts"
+size = [1100, 680]
+start = "center"
+
+[[control]]
+kind = "chart"
+id = "sales"
+text = "Sales and margin"
+bounds = [16, 16, 348, 310]
+items = ["Month, Sales, Cost, Margin", "Jan, 120, 80, 0.33", "Feb, 150, 95, 0.37", "Mar, 135, 90, 0.33", "Apr, 170, 100, 0.41", "May, 190, 105, 0.45", "Jun, 160, 98, 0.39"]
+chart_type = "column"
+legend_docking = "bottom"
+reference_lines = "150 #f59e0b Target"
+subtitle = "columns on the left axis, the margin's line on the right"
+y2_format = "0%"
+y2_max = "0.6"
+y2_min = "0"
+y_min = "0"
+y_title = "thousand baht"
+
+[[control.series_props]]
+
+[[control.series_props]]
+
+[[control.series_props]]
+axis = "y2"
+marker = "circle"
+show_values = "true"
+type = "line"
+value_format = "0%"
+width = "2"
+
+[[control]]
+kind = "chart"
+id = "scatter"
+text = "Height and weight"
+bounds = [376, 16, 348, 310]
+items = ["Height, Pupils", "150, 42", "152, 45", "155, 44", "157, 50", "158, 48", "160, 52", "162, 51", "163, 56", "165, 55", "167, 60", "168, 58", "170, 63", "172, 62", "175, 68"]
+chart_type = "scatter"
+legend = false
+x_title = "cm"
+y_title = "kg"
+
+[[control.series_props]]
+trend = "linear"
+
+[[control]]
+kind = "chart"
+id = "gauge"
+text = "Wind speed now"
+bounds = [736, 16, 348, 310]
+items = ["Time, Speed", "11:05, 17.4"]
+chart_type = "gauge"
+legend = false
+reference_lines = "0-15 #86efac Normal; 15-25 #fde68a Watch; 25-40 #fca5a5 No flying"
+y_format = "0.0 kn"
+y_max = "40"
+y_min = "0"
+
+[[control]]
+kind = "chart"
+id = "radar"
+text = "Two phones side by side"
+bounds = [16, 340, 348, 320]
+items = ["Point, Phone A, Phone B", "Battery, 8, 6", "Camera, 7, 9", "Screen, 8, 8", "Speed, 6, 9", "Price, 9, 5"]
+chart_type = "radar"
+legend_docking = "bottom"
+y_max = "10"
+y_min = "0"
+
+[[control]]
+kind = "chart"
+id = "heat"
+text = "Visitors by day and hour"
+bounds = [376, 340, 348, 320]
+items = ["Day, 9:00, 11:00, 13:00, 15:00, 17:00", "Mon, 12, 30, 45, 28, 16", "Tue, 10, 26, 40, 31, 18", "Wed, 14, 33, 52, 36, 20", "Thu, 9, 22, 38, 27, 15", "Fri, 18, 41, 60, 47, 33"]
+chart_type = "heatmap"
+legend = false
+
+[[control]]
+kind = "chart"
+id = "share"
+text = "Fruit sold"
+bounds = [736, 340, 348, 320]
+items = ["Fruit, Kilos", "Durian, 420", "Mango, 310", "Mangosteen, 180", "Rambutan, 120", "Longan, 25", "Lychee, 18"]
+center_text = "1,073 kg"
+chart_type = "doughnut"
+explode = "Durian"
+legend = false
+others_below = "5%"
+pie_format = "name_percent"
+pie_labels = "outside"

@@ -14,6 +14,7 @@ mod look;
 mod helpdata;
 mod canvas;
 mod coledit;
+mod seriesedit;
 mod menudesign;
 mod tooldesign;
 mod explorer;
@@ -1826,6 +1827,25 @@ impl Studio {
         self.refresh_props();
     }
 
+    /// The chosen chart's series in the series editor: each one's own colour, line, marker,
+    /// axis... - one undo step for all of it.
+    pub fn edit_chart_series(&mut self) {
+        let Some(i) = self.selected.filter(|i| self.doc.form.control.get(*i).is_some_and(|c| c.kind == Kind::Chart)) else { return };
+        let c = &self.doc.form.control[i];
+        let series = phai_ui::chart::Data::parse(&c.items.join("
+")).series();
+        let Some(out) = seriesedit::edit(self.hwnd, series, c.series_props.clone()) else { return };
+        self.edit(|f| {
+            let c = &mut f.control[i];
+            c.series_props = out;
+            while c.series_props.last().is_some_and(|p| p.is_empty()) {
+                c.series_props.pop();
+            }
+        });
+        self.rebuild();
+        self.refresh_props();
+    }
+
     /// One change, one undo step.
     pub fn edit(&mut self, change: impl FnOnce(&mut FormFile)) {
         self.checkpoint();
@@ -2343,6 +2363,7 @@ impl Studio {
         const DOCK: usize = 4;
         const EVENT: usize = 5;
         const LOCK: usize = 6;
+        const SERIES: usize = 7;
         let mut tasks: Vec<(usize, String)> = Vec::new();
         if c.kind.has_text() {
             tasks.push((TEXT, t("Edit Text...").to_string()));
@@ -2350,7 +2371,10 @@ impl Studio {
         match c.kind {
             Kind::List | Kind::Grid => tasks.push((ITEMS, t("Edit Columns...").to_string())),
             Kind::Combo | Kind::Tree | Kind::ListBox | Kind::CheckedList => tasks.push((ITEMS, t("Edit Items...").to_string())),
-            Kind::Chart => tasks.push((ITEMS, t("Edit Data...").to_string())),
+            Kind::Chart => {
+                tasks.push((ITEMS, t("Edit Data...").to_string()));
+                tasks.push((SERIES, t("Edit Series...").to_string()));
+            }
             Kind::Tabs => tasks.push((ITEMS, t("Edit Tabs...").to_string())),
             Kind::Picture => tasks.push((IMAGE, t("Choose Image...").to_string())),
             _ => {}
@@ -2403,6 +2427,7 @@ impl Studio {
                 }
             }
             ITEMS if c.kind == Kind::Grid => self.edit_grid_columns(),
+            SERIES => self.edit_chart_series(),
             ITEMS => {
                 let now = match c.kind {
                     Kind::Tabs => c.tabs.join("\n"),
@@ -11839,6 +11864,11 @@ fn main() {
         // a picture of it.
         if args.iter().any(|a| a == "--grid-columns") {
             s.edit_grid_columns();
+        }
+        // `--chart-series` (a chart chosen with --select): its Chart Series - PHAI_SERIES_SHOT
+        // takes a picture of it.
+        if args.iter().any(|a| a == "--chart-series") {
+            s.edit_chart_series();
         }
         // `--theme-editor`: the Theme Editor opened; with PHAI_THEME_SHOT a picture of it taken and
         // the program ended (PHAI_THEME_PAGE: 1 the Controls tab; PHAI_THEME_SET: `--name=#hex`
