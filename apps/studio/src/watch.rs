@@ -179,7 +179,7 @@ mod tests {
         let seen = check(&root.join("Phai.phw")).unwrap();
         let has = |p: &str, w: &str| seen.iter().any(|s| s.project == p && s.what.contains(w));
         assert!(has("gone", "ไม่พบโฟลเดอร์"), "{seen:#?}");
-        assert!(has("app", "ไม่ตรงกับที่ Studio เขียน"), "{seen:#?}");
+        assert!(has("app", "ไม่ตรงกับที่ Studio รุ่นนี้เขียน"), "{seen:#?}");
         assert!(has("app-copy", "สำเนาของ app"), "{seen:#?}");
         assert!(has("other", "ไม่อยู่ใน workspace"), "{seen:#?}");
         assert!(!seen.iter().any(|s| s.project == "early"), "no Cargo.toml, no .phj: no project yet");
