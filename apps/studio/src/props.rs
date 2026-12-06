@@ -214,7 +214,7 @@ fn control_rows(f: &phai_form::FormFile, c: &phai_form::Control, theme: Option<&
     let colour = |o: &Option<String>| o.clone().unwrap_or_default();
     let mut v = vec![
         p(t("Design"), Key::Id, t("Id"), c.id.clone(), Ed::Text, t("The control's name in code, and its #id in CSS.")),
-        p(t("Design"), Key::Class, t("Class"), c.class.clone().unwrap_or_default(), Ed::Choice(theme_classes(), true), t("CSS classes from the theme, like primary. Several, space between.")),
+        p(t("Design"), Key::Class, t("Class"), c.class.clone().unwrap_or_default(), Ed::Choice(classes_for(c.kind), true), t("CSS classes from the theme, like primary. Several, space between.")),
         p(t("Design"), Key::Locked, t("Locked"), yes_no(c.locked == Some(true)), bools.clone(), t("Locked: the mouse and the arrows do not move or size it in the designer.")),
     ];
     if has_text {
@@ -600,6 +600,15 @@ fn yes_no(b: bool) -> String {
 }
 
 /// Every class the project's theme sheet names - `button.primary` gives `primary`.
+/// The Class list for a control of `kind`: on a form for Phai OS what phai-surface draws for it (a
+/// checkbox's `switch`, a panel's `dock`...), else the theme's classes.
+fn classes_for(kind: Kind) -> Vec<String> {
+    if studio().is_some_and(|s| phai_form::surface::is_phai(&s.doc.form)) {
+        return phai_form::surface::classes_for(kind).iter().map(|s| s.to_string()).collect();
+    }
+    theme_classes()
+}
+
 fn theme_classes() -> Vec<String> {
     let Some(s) = studio() else { return vec![] };
     let (Some(path), Some(theme)) = (s.doc.path.as_ref(), s.form_theme()) else { return vec!["primary".into(), "muted".into()] };

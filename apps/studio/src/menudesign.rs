@@ -537,7 +537,12 @@ fn apply(h: HWND) {
     d.busy = true;
     if let Some(s) = studio() {
         if s.doc.form.menu != menus {
-            s.edit(|f| f.menu = menus);
+            s.edit(|f| {
+                // a form for Phai OS: its menu bar panel names the menus (as a Windows form's bar does)
+                let before: Vec<String> = f.menu.iter().map(|m| m.label.clone()).collect();
+                f.menu = menus;
+                phai_form::surface::sync_menubar(f, &before);
+            });
             s.rebuild();
             if let Some(c) = s.canvas.as_ref() {
                 let (bar, _) = c.menu_bar_screen(&s.doc.form);

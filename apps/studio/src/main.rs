@@ -2292,6 +2292,8 @@ impl Studio {
     }
 
     pub fn rebuild(&mut self) {
+        // a form for Phai OS: the Toolbox has what Phai OS draws
+        toolbox::set_phai(self.toolbox, phai_form::surface::is_phai(&self.doc.form));
         // The controls' looks in their states, for the canvas as for the program.
         let _ = phai_ui::theme::set_state_rules(&self.doc.form.state_css());
         // Pictures with a relative path are the project's.

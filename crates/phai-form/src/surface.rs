@@ -33,14 +33,90 @@ pub fn css_cursor(v: &str) -> Option<&'static str> {
     })
 }
 
-/// A control's classes as its `_ui.rs` has them: its own, and `cursor-<css>` for its `cursor`.
+/// The classes phai-surface draws for each kind on a form for Phai OS: what Studio's Class offers
+/// there, so a control of the Toolbox's own becomes a switch, a segmented choice, a dock... by its
+/// class (the owner, 2026-12-06: "ทำไมไม่แก้ของเดิมให้ใช้ได้?").
+pub fn classes_for(k: Kind) -> &'static [&'static str] {
+    match k {
+        Kind::Label => &["heading", "dim", "section", "right", "center", "float"],
+        Kind::Button => &["primary", "choice", "flat", "quiet", "nav"],
+        Kind::Panel => &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame"],
+        Kind::Group => &["group", "card"],
+        Kind::Picture => &["tile tile-green", "tile tile-blue", "tile tile-violet", "tile tile-orange", "tile tile-pink", "tile tile-teal", "tile tile-red", "tile tile-indigo", "tile tile-gray", "tile tile-slate"],
+        Kind::Edit => &["password", "address"],
+        Kind::List | Kind::ListBox => &["compact"],
+        Kind::Combo => &["segmented"],
+        Kind::Checkbox => &["switch"],
+        _ => &[],
+    }
+}
+
+/// A control's classes as its `_ui.rs` has them: its own, and `cursor-<css>` for its `cursor`;
+/// on Phai OS what its Windows properties mean there too: a text box with `password` is class
+/// `password`, a group box with no class of its own is a settings group (`group`).
 pub fn classes(c: &crate::Control) -> String {
-    let own = c.class.as_deref().unwrap_or("").trim().to_string();
+    let mut own = c.class.as_deref().unwrap_or("").trim().to_string();
+    let has = |own: &str, w: &str| own.split_whitespace().any(|x| x == w);
+    if c.kind == Kind::Edit && c.password == Some(true) && !has(&own, "password") {
+        own = format!("{own} password").trim().to_string();
+    }
+    if c.kind == Kind::Group && own.is_empty() {
+        own = "group".into();
+    }
     match c.word("cursor").and_then(css_cursor) {
         Some(css) if own.is_empty() => format!("cursor-{css}"),
         Some(css) => format!("{own} cursor-{css}"),
         None => own,
     }
+}
+
+/// A form for Phai OS whose menus were just designed (Studio's Menu bar, as on a Windows form): its
+/// panel of class `menubar` names them, one title a line (`file | ไฟล์`), made at the top when it
+/// has none. Titles that are no menu of `before` (a top bar's `start`) and the right end stay; a
+/// menu's words stay as they were, a new one's are its name until changed.
+pub fn sync_menubar(f: &mut FormFile, before: &[String]) {
+    if !is_phai(f) {
+        return;
+    }
+    let names: Vec<String> = f.menu.iter().map(|m| m.label.clone()).filter(|n| !n.trim().is_empty()).collect();
+    let at = f.control.iter().position(|c| c.kind == Kind::Panel && c.class.as_deref().is_some_and(|k| k.split_whitespace().any(|x| x == "menubar")));
+    let Some(at) = at.or_else(|| {
+        if names.is_empty() {
+            return None;
+        }
+        let id = f.next_id(Kind::Panel);
+        let mut c = crate::Control::new(Kind::Panel, &id, [0, 0, f.form.size[0], 28]);
+        c.class = Some("menubar".into());
+        c.anchor = Some("left top right".into());
+        f.control.insert(0, c);
+        Some(0)
+    }) else {
+        return;
+    };
+    let text = f.control[at].text.clone().unwrap_or_default();
+    let (mut left, mut right): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let mut on_right = false;
+    let mut words: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line == ">" {
+            on_right = true;
+            continue;
+        }
+        let name = line.split('|').next().unwrap_or("").trim().to_string();
+        if on_right {
+            right.push(line.to_string());
+        } else if names.contains(&name) || before.contains(&name) {
+            words.insert(name, line.to_string());
+        } else {
+            left.push(line.to_string());
+        }
+    }
+    left.extend(names.iter().map(|n| words.remove(n).unwrap_or_else(|| format!("{n} | {n}"))));
+    if !right.is_empty() {
+        left.push(">".into());
+        left.extend(right);
+    }
+    f.control[at].text = Some(left.join("\n"));
 }
 
 /// Whether `f` is a form for Phai OS.
@@ -422,4 +498,41 @@ bounds = [10, 300, 100, 36]
         assert_eq!(css_cursor("hand"), Some("pointer"));
         assert_eq!(css_cursor("finger"), None);
     }
+
+    /// The Toolbox's own controls on Phai OS: a password text box, a group box, and the Menu bar
+    /// tool making the bar of the menus designed (a top bar's `start` and right end kept).
+    #[test]
+    fn windows_tools_work_on_phai_os() {
+        let mut f = FormFile::parse("format = 1\n[form]\nname = \"N\"\ntitle = \"N\"\nsize = [640, 400]\nplatform = \"phai\"\n").unwrap();
+        let mut pw = crate::Control::new(Kind::Edit, "secret", [0, 40, 200, 30]);
+        pw.password = Some(true);
+        assert_eq!(classes(&pw), "password");
+        pw.class = Some("password".into());
+        assert_eq!(classes(&pw), "password");
+        assert_eq!(classes(&crate::Control::new(Kind::Group, "g", [0, 0, 10, 10])), "group");
+        assert!(classes_for(Kind::Checkbox).contains(&"switch") && classes_for(Kind::Timer).is_empty());
+        // no menus: no bar
+        sync_menubar(&mut f, &[]);
+        assert!(f.control.iter().all(|c| c.kind != Kind::Panel));
+        for name in ["file", "edit"] {
+            f.menu.push(crate::Menu { label: name.into(), ..Default::default() });
+        }
+        sync_menubar(&mut f, &[]);
+        let bar = &f.control[0];
+        assert_eq!((bar.class.as_deref(), bar.text.as_deref(), bar.bounds), (Some("menubar"), Some("file | file\nedit | edit"), Some([0, 0, 640, 28])));
+        // the words given stay; a top bar's start and right end stay; a menu taken out goes
+        f.control[0].text = Some("start | @mark ไผ่\nfile | ไฟล์\nedit | แก้ไข\n>\nclock | 14:05".into());
+        let before: Vec<String> = f.menu.iter().map(|m| m.label.clone()).collect();
+        f.menu.remove(1);
+        f.menu.push(crate::Menu { label: "view".into(), ..Default::default() });
+        sync_menubar(&mut f, &before);
+        assert_eq!(f.control[0].text.as_deref(), Some("start | @mark ไผ่\nfile | ไฟล์\nview | view\n>\nclock | 14:05"));
+        assert_eq!(f.control.len(), 1, "the same bar, not another");
+        // a Windows form is left alone
+        let mut w = FormFile::parse("format = 1\n[form]\nname = \"W\"\ntitle = \"W\"\nsize = [640, 400]\n").unwrap();
+        w.menu.push(crate::Menu { label: "File".into(), ..Default::default() });
+        sync_menubar(&mut w, &[]);
+        assert!(w.control.is_empty());
+    }
+
 }

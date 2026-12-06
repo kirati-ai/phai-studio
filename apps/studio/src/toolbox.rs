@@ -78,6 +78,28 @@ struct Toolbox {
     bold: HFONT,
     /// Icons drawn for the colour and size they were drawn at.
     icons: HashMap<(u16, u32, i32), HICON>,
+    /// A form for Phai OS is open: only the controls Phai OS draws, and the Menu bar (each control's
+    /// looks there are its Class: a check box's `switch`, a panel's `dock`...).
+    phai: bool,
+}
+
+/// Whether the form open is for Phai OS: the Toolbox then has only what Phai OS draws.
+pub fn set_phai(h: HWND, on: bool) {
+    let Some(s) = state(h) else { return };
+    if s.phai != on {
+        s.phai = on;
+        fill(h);
+    }
+}
+
+/// Whether tool `id` is on the Toolbox for a form for Phai OS: a kind phai-surface draws, the Menu
+/// bar (its panel of class `menubar`), the Pointer.
+pub(crate) fn on_phai(id: i32) -> bool {
+    match id {
+        crate::ID_TOOL_MENUBAR => true,
+        crate::ID_TOOL_TOOLBAR => false,
+        _ => crate::tool_kind(id).is_none_or(|k| phai_form::surface::kind_of(k).is_some()),
+    }
 }
 
 fn state<'a>(h: HWND) -> Option<&'a mut Toolbox> {
@@ -92,7 +114,7 @@ pub fn new(parent: HWND, id: i32, font: HFONT) -> HWND {
         let caption = phai_ui::controls::caption(h, t("Toolbox"), ID_CAPTION, font);
         let search = win::edit(h, "", ID_SEARCH, font, false);
         let bold = win::font(h, 0, true);
-        win::set_state(h, Box::new(Toolbox { caption, search, lines: vec![], folded: folded_at_start(), chosen: crate::ID_TOOL_PUB, hover: None, top: 0, font, bold, icons: HashMap::new() }));
+        win::set_state(h, Box::new(Toolbox { caption, search, lines: vec![], folded: folded_at_start(), chosen: crate::ID_TOOL_PUB, hover: None, top: 0, font, bold, icons: HashMap::new(), phai: false }));
         relabel(h);
         h
     }
@@ -122,7 +144,10 @@ pub fn relabel(h: HWND) {
 fn fill(h: HWND) {
     let Some(s) = state(h) else { return };
     let query = win::text_of(s.search).trim().to_lowercase();
-    let tools = crate::toolbox_items();
+    let mut tools = crate::toolbox_items();
+    if s.phai {
+        tools.retain(|(id, _, _)| on_phai(*id));
+    }
     s.lines.clear();
     for (g, _) in groups().iter().enumerate() {
         // The group's tools by name, as Visual Studio sorts them; the Pointer above them.
@@ -136,9 +161,10 @@ fn fill(h: HWND) {
         let mut mine: Vec<(i32, String, u16)> = tools.iter().filter(|(id, _, _)| mine_of(*id)).map(|(id, n, gl)| (*id, n.to_string(), *gl)).collect();
         if !query.is_empty() {
             mine.retain(|(id, n, _)| n.to_lowercase().contains(&query) || crate::tool_kind(*id).is_some_and(|k| k.name().contains(&query)));
-            if mine.is_empty() {
-                continue;
-            }
+        }
+        // a group with nothing in it (searched away, or nothing of it on a form for Phai OS): not shown
+        if mine.is_empty() {
+            continue;
         }
         mine.sort_by_key(|(_, n, _)| n.to_lowercase());
         s.lines.push(Line::Group(g));
@@ -429,5 +455,24 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             LRESULT(0)
         }
         _ => win::def(h, msg, w, l),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a form for Phai OS the Toolbox has what Phai OS draws: a check box (a switch by its
+    /// class), a panel (a dock by its class), the Menu bar; not a timer, a grid, a toolbar.
+    #[test]
+    fn a_phai_form_has_what_phai_os_draws() {
+        let id = |k: Kind| crate::toolbox_items().iter().find(|(id, _, _)| crate::tool_kind(*id) == Some(k)).map(|(id, _, _)| *id).unwrap();
+        for k in [Kind::Checkbox, Kind::Panel, Kind::Button, Kind::Combo, Kind::Edit, Kind::Slider] {
+            assert!(on_phai(id(k)), "{k:?}");
+        }
+        for k in [Kind::Timer, Kind::Grid, Kind::Chart] {
+            assert!(!on_phai(id(k)), "{k:?}");
+        }
+        assert!(on_phai(crate::ID_TOOL_MENUBAR) && !on_phai(crate::ID_TOOL_TOOLBAR) && on_phai(crate::ID_TOOL_PUB));
     }
 }
