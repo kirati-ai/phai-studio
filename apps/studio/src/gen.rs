@@ -168,6 +168,11 @@ pub fn main(args: &[String]) -> ! {
     std::process::exit(if o.failed.is_empty() && o.stale.is_empty() && o.forms > 0 { 0 } else { 1 });
 }
 
+/// The console it was started from, for another command's printing (`check`).
+pub fn attach_console_pub() {
+    attach_console();
+}
+
 /// A release Phai Studio is a windowed program, with no console of its own: what `--gen` prints
 /// goes to the console it was started from.
 fn attach_console() {

@@ -17,15 +17,12 @@ use windows::Win32::UI::WindowsAndMessaging as wm;
 pub const TEXTS: &[&str] = &[
     "Chart",
     "Sales by month",
-    "Month, Sales, Cost",
-    "Jan, 120, 80",
-    "Feb, 150, 95",
-    "Mar, 135, 90",
-    "Apr, 180, 110",
-    "May, 210, 120",
-    "Jun, 195, 130",
+    "Month",
+    "Sales",
+    "Cost",
     "Live price",
-    "Time, Price",
+    "Time",
+    "Price",
     "Columns",
     "Lines",
     "Pie",
@@ -184,10 +181,10 @@ impl ChartDemoUi {
         let dpi = win::dpi(hwnd);
         #[allow(unused_mut)]
         let mut layout = Layout::new((660, 340));
-        let sales = { let h = phai_ui::chart::chart(hwnd, CONTROL_SALES, font); phai_ui::chart::set_title(h, t("Sales by month")); phai_ui::chart::set_data_text(h, "Month, Sales, Cost\nJan, 120, 80\nFeb, 150, 95\nMar, 135, 90\nApr, 180, 110\nMay, 210, 120\nJun, 195, 130"); h };
+        let sales = { let h = phai_ui::chart::chart(hwnd, CONTROL_SALES, font); phai_ui::chart::set_title(h, t("Sales by month")); phai_ui::chart::set_data_heads(h, &[t("Month"), t("Sales"), t("Cost")], "Month, Sales, Cost\nJan, 120, 80\nFeb, 150, 95\nMar, 135, 90\nApr, 180, 110\nMay, 210, 120\nJun, 195, 130"); h };
         win::set_css(sales, "", "sales");
         layout.add(sales, Item { bounds: Rect::new(16, 16, 306, 250), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let price = { let h = phai_ui::chart::chart(hwnd, CONTROL_PRICE, font); phai_ui::chart::set_title(h, t("Live price")); phai_ui::chart::set_data_text(h, "Time, Price"); h };
+        let price = { let h = phai_ui::chart::chart(hwnd, CONTROL_PRICE, font); phai_ui::chart::set_title(h, t("Live price")); phai_ui::chart::set_data_heads(h, &[t("Time"), t("Price")], "Time, Price"); h };
         win::set_css(price, "", "price");
         phai_ui::props::chart_type(price, "line");
         phai_ui::props::max_points(price, 30);

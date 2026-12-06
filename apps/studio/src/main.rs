@@ -70,6 +70,7 @@ mod copilot;
 mod extend;
 mod diskuse;
 mod gen;
+mod watch;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -6769,6 +6770,17 @@ impl Studio {
         if !missing.is_empty() {
             said += &format!(" · {}", tf("not found: {0}", &[&missing.iter().map(|m| m.display().to_string()).collect::<Vec<_>>().join(", ")]));
         }
+        // nothing slips past Studio: what it sees in every project, in Output
+        if let Ok(seen) = watch::check(file) {
+            if !seen.is_empty() {
+                said += &format!(" · {}", tf("{0} things to look at: Output", &[&seen.len()]));
+            }
+            if let Some(b) = self.bottom.as_ref() {
+                for l in watch::lines(file, &seen) {
+                    b.add_line_from(bottom::OUT_TOOLS, &l);
+                }
+            }
+        }
         controls::status_text(self.status, 0, &said);
         self.rebuild_menu();
     }
@@ -11511,6 +11523,10 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("gen") {
         gen::main(&args[2..]);
+    }
+    // `phai-studio check [Phai.phw]`: every project of the workspace looked over (watch.rs)
+    if args.get(1).map(String::as_str) == Some("check") {
+        watch::main(&args[2..]);
     }
     words::add(text::THAI);
     phai_form::live::set_translate(false);

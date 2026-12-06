@@ -43,6 +43,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Anchor", "ยึดขอบ"),
     ("Dock", "ติดขอบ"),
     ("Class", "คลาส"),
+    ("{0} things to look at: Output", "พบ {0} เรื่องที่ต้องดู: ดูที่ Output"),
     ("Event", "เหตุการณ์"),
     ("Items", "รายการ"),
     ("Left", "ซ้าย"),

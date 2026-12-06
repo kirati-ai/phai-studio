@@ -78,12 +78,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-chart"
+version = "0.2.24"
+
+[[package]]
+name = "phai-counter"
+version = "0.2.24"
+
+[[package]]
 name = "phai-ui"
-version = "0.2.15"
+version = "0.2.24"
 dependencies = [
+ "phai-chart",
+ "phai-counter",
+ "phai-webview",
  "png",
  "windows",
 ]
+
+[[package]]
+name = "phai-webview"
+version = "0.2.24"
 
 [[package]]
 name = "png"

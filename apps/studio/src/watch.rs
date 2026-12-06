@@ -1,0 +1,193 @@
+//! Nothing slips past Phai Studio (the owner, 2026-12-06: "ฉันให้ phai studio เป็นพี่ใหญ่สุดเลยใน
+//! project ของฉันทั้งหมด ทุกอย่างต้องมาผ่าน phai studio", "ใหญ่สุดแล้ว จะต้องรอดสายตาเราไม่ได้").
+//! For a workspace (`Phai.phw`) Studio looks over every project and says:
+//! - a project beside the workspace that is not in it (a folder with a Cargo.toml or a `.phj`),
+//!   and one that looks like a copy of a project in it (its `.phj` names the same project);
+//! - a project of the workspace that is not there, or has no `.phj`;
+//! - a form whose `_ui.rs` is not what Studio writes (code edited by hand, or a form changed
+//!   without Studio), or a form Studio cannot read;
+//! - the requests other projects wrote to Studio (docs/requests.md, "รอทำ") still waiting.
+//!
+//! `phai-studio check [WORKSPACE.phw]` prints them and ends with 1 when there is one; opening a
+//! workspace in Studio writes them in Output. A folder with neither a Cargo.toml nor a `.phj` is
+//! no project yet (phai-suite, the owner: "ยังก่อน มันเป็น project เริ่มแรก"), nor are hidden
+//! folders and `target`.
+
+use std::path::{Path, PathBuf};
+
+use crate::projfile::{self, Workspace};
+
+/// One thing Studio saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    /// The project it is in (its folder's name).
+    pub project: String,
+    /// What it is, in Thai.
+    pub what: String,
+    pub path: PathBuf,
+}
+
+fn name_of(dir: &Path) -> String {
+    dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// The project name a folder's `.phj` gives, if it has one.
+fn phj_name(dir: &Path) -> Option<String> {
+    let file = projfile::project_file_in(dir)?;
+    let p = projfile::Project::read(&file).ok()?;
+    Some(if p.name.trim().is_empty() { name_of(dir) } else { p.name })
+}
+
+/// Same folder, however it is written (`a/../b`, slashes, case on Windows).
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_lowercase();
+    norm(a) == norm(b)
+}
+
+/// Everything Studio sees in workspace `file`.
+pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
+    let ws = Workspace::read(file)?;
+    let base = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let dirs = ws.project_dirs(file);
+    let mut seen = Vec::new();
+    // the workspace's own projects: there, with a .phj, their forms as Studio writes them
+    let mut names: Vec<(String, PathBuf)> = Vec::new();
+    for d in &dirs {
+        if !d.is_dir() {
+            seen.push(Seen { project: name_of(d), what: "ไม่พบโฟลเดอร์ของโปรเจกต์นี้ (Phai.phw ชี้ไว้)".into(), path: d.clone() });
+            continue;
+        }
+        match phj_name(d) {
+            Some(n) => names.push((n, d.clone())),
+            None => seen.push(Seen { project: name_of(d), what: "ไม่มีไฟล์โปรเจกต์ .phj (Studio สร้างให้ได้: File > Open แล้วเลือกโฟลเดอร์)".into(), path: d.clone() }),
+        }
+        // a `templates` folder's forms are Studio's raw material for new projects: their code is
+        // written when a project is made from them, so they have none of their own
+        let forms: Vec<PathBuf> = crate::gen::forms_in(d).into_iter().filter(|f| !f.strip_prefix(d).unwrap_or(f).components().any(|c| c.as_os_str() == "templates")).collect();
+        let out = crate::gen::run(&forms, true);
+        for ui in out.stale {
+            seen.push(Seen { project: name_of(d), what: "โค้ดของฟอร์มไม่ตรงกับที่ Studio รุ่นนี้เขียน (แก้ _ui.rs ด้วยมือ แก้ฟอร์มนอก Studio หรือเขียนโดย Studio รุ่นเก่า) - เปิดฟอร์มใน Studio แล้วบันทึก หรือ phai-studio --gen".into(), path: ui });
+        }
+        for (form, why) in out.failed {
+            seen.push(Seen { project: name_of(d), what: format!("ฟอร์มที่ Studio อ่านไม่ได้: {why}"), path: form });
+        }
+    }
+    // the folders beside the workspace that are projects but not in it
+    let mut beside: Vec<PathBuf> = std::fs::read_dir(&base).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+    beside.sort();
+    for d in beside {
+        let n = name_of(&d);
+        if n.starts_with('.') || n == "target" || dirs.iter().any(|w| same_dir(w, &d)) {
+            continue;
+        }
+        let has_phj = projfile::project_file_in(&d).is_some();
+        if !has_phj && !d.join("Cargo.toml").is_file() {
+            continue;
+        }
+        let copy = phj_name(&d).and_then(|pn| names.iter().find(|(wn, _)| *wn == pn).map(|(_, wd)| name_of(wd)));
+        let what = match copy {
+            Some(of) => format!("ไม่อยู่ใน workspace และดูเป็นสำเนาของ {of} (.phj ชื่อเดียวกัน)"),
+            None => "เป็นโปรเจกต์ (มี Cargo.toml หรือ .phj) แต่ไม่อยู่ใน workspace".into(),
+        };
+        seen.push(Seen { project: n, what, path: d });
+    }
+    // the requests to Studio still waiting
+    if let Some((_, studio)) = names.iter().find(|(_, d)| d.join("docs").join("requests.md").is_file() && d.join("apps").join("studio").is_dir()) {
+        let path = studio.join("docs").join("requests.md");
+        let waiting = waiting_requests(&std::fs::read_to_string(&path).unwrap_or_default());
+        for r in waiting {
+            seen.push(Seen { project: name_of(studio), what: format!("คำขอที่ยังรอ: {r}"), path: path.clone() });
+        }
+    }
+    Ok(seen)
+}
+
+/// The requests under "## รอทำ" (each `### ` heading) until the next `## `.
+pub fn waiting_requests(text: &str) -> Vec<String> {
+    let mut on = false;
+    let mut out = Vec::new();
+    for l in text.lines() {
+        if let Some(h) = l.strip_prefix("## ") {
+            on = h.trim_start().starts_with("รอทำ");
+            continue;
+        }
+        if on {
+            if let Some(h) = l.strip_prefix("### ") {
+                out.push(h.trim().to_string());
+            }
+        }
+    }
+    out
+}
+
+/// The lines Output shows, one a thing seen; the first says how many.
+pub fn lines(file: &Path, seen: &[Seen]) -> Vec<String> {
+    let mut v = vec![format!("Phai Studio ตรวจ {}: {}", file.display(), if seen.is_empty() { "ทุกโปรเจกต์ผ่าน Studio ครบ".to_string() } else { format!("พบ {} เรื่อง", seen.len()) })];
+    v.extend(seen.iter().map(|s| format!("  [{}] {} - {}", s.project, s.what, s.path.display())));
+    v
+}
+
+/// `phai-studio check [WORKSPACE.phw]`: no path, the `.phw` in this folder or the one above it.
+pub fn main(args: &[String]) -> ! {
+    crate::gen::attach_console_pub();
+    let file = args.first().map(PathBuf::from).or_else(|| {
+        let here = std::env::current_dir().ok()?;
+        [here.clone(), here.parent()?.to_path_buf()].into_iter().find_map(|d| std::fs::read_dir(&d).ok()?.flatten().map(|e| e.path()).find(|p| projfile::is_workspace_file(p)))
+    });
+    let Some(file) = file else {
+        eprintln!("phai-studio check WORKSPACE.phw");
+        std::process::exit(2);
+    };
+    match check(&file) {
+        Ok(seen) => {
+            for l in lines(&file, &seen) {
+                println!("{l}");
+            }
+            std::process::exit(if seen.is_empty() { 0 } else { 1 });
+        }
+        Err(e) => {
+            eprintln!("{}: {e}", file.display());
+            std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A workspace with one project, a copy of it beside, a project not in it, a folder that is no
+    /// project yet, and a form whose code was edited by hand: each said, nothing else.
+    #[test]
+    fn nothing_slips_past() {
+        let root = std::env::temp_dir().join(format!("phai-watch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mk = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        mk("Phai.phw", "name = \"T\"\n\n[[project]]\npath = \"app/app.phj\"\n\n[[project]]\npath = \"gone/gone.phj\"\n");
+        mk("app/app.phj", "name = \"App\"\n");
+        mk("app/Cargo.toml", "[package]\nname = \"app\"\n");
+        mk("app/src/main_window.phf", "format = 1\n[form]\nname = \"MainWindow\"\ntitle = \"Main\"\nsize = [300, 200]\n");
+        mk("app/src/main_window_ui.rs", "// edited by hand\n");
+        mk("app-copy/app.phj", "name = \"App\"\n");
+        mk("other/Cargo.toml", "[package]\nname = \"other\"\n");
+        mk("early/index.php", "<?php\n");
+        mk("app/docs/requests.md", "## รอทำ\n\n### จาก a: one\n\n## ทำแล้ว\n\n### old\n");
+        let seen = check(&root.join("Phai.phw")).unwrap();
+        let has = |p: &str, w: &str| seen.iter().any(|s| s.project == p && s.what.contains(w));
+        assert!(has("gone", "ไม่พบโฟลเดอร์"), "{seen:#?}");
+        assert!(has("app", "ไม่ตรงกับที่ Studio เขียน"), "{seen:#?}");
+        assert!(has("app-copy", "สำเนาของ app"), "{seen:#?}");
+        assert!(has("other", "ไม่อยู่ใน workspace"), "{seen:#?}");
+        assert!(!seen.iter().any(|s| s.project == "early"), "no Cargo.toml, no .phj: no project yet");
+        assert_eq!(seen.len(), 4, "{seen:#?}");
+        assert_eq!(waiting_requests("## รอทำ\n### a\n### b\n## ทำแล้ว\n### c"), ["a", "b"]);
+        // the form's code as Studio writes it: no more said about it
+        crate::gen::run(&[root.join("app/src/main_window.phf")], false);
+        assert!(!check(&root.join("Phai.phw")).unwrap().iter().any(|s| s.what.contains("ไม่ตรง")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
