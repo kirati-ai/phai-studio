@@ -75,6 +75,14 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
      adds only 5 and 6): read first what it does (its page in the guide, docs/phaiform.md, Studio's HANDOFF), use
      what is there, add only what is missing, and grow what is close rather than make a second way. So one TextBox
      does 1 to 6 for every project.
+  6. **a control's properties and methods are the same everywhere; its look is each project's CSS** (the owner,
+     2026-12-06: "css ต่างกัน แต่ properties และ method ไม่ต่างกัน"; a transparent button is CSS, not a property).
+     What changes what the program does or what code calls (Text, Enabled, Checked, Click) is a property or a
+     method of the control, for every project; what only changes how it looks (colour, see-through, corners,
+     shadow; a Class names a look) is in the project's theme CSS. A look the theme cannot say yet is added to
+     Studio's theme system once, for everyone, never to one control for one project. Today the Windows forms'
+     CSS has rules for 17 kinds (the rest take the theme's colours); a form for Phai OS has no CSS yet (its look
+     is written in phai-surface): Studio's next step (Studio's HANDOFF).
 
 ## Why Phai exists
 
