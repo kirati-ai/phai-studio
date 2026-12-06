@@ -11,6 +11,26 @@
 //! pictures; any list's rows may have cells on the right (a version, a date, a size: each column
 //! as wide as its widest, its words to the right) and a "…" at the end that opens the row's menu
 //! ([`Row::menu`]; the program learns the choice with [`crate::Live::row_choice`]).
+//!
+//! Grown for phai-os's ไฟล์ (phai-files, 2026-12-07; the owner: "ทำ phai-files ให้เหมือน windows
+//! explorer ... ให้เหมือนทุกอย่างเลย", "ทำผ่าน phai studio"), the same list for every program:
+//! - **views** ([`List::view`], the program's: a file manager's View menu): rows (with second
+//!   lines: Content), icons in a grid at any size (extra large, large, medium), small icons read
+//!   across, a list read down in columns, details (a header of [`List::columns`], a click on one
+//!   sorts: [`ListHit::Head`]) and tiles;
+//! - **many rows chosen** ([`List::marked`]): Ctrl+click adds or takes one, Shift+click and
+//!   Shift with the keys choose a run from the anchor, Ctrl+A all, a band dragged over the list
+//!   chooses what it touches ([`band`]); [`List::selected`] says which;
+//! - **headings** among the rows ([`Row::heading`]: a file manager's side, ปักหมุด, เครื่องนี้),
+//!   never chosen; a **meter** under a row's words ([`Row::meter`]: a disk's space used) and a
+//!   small **button** at its end ([`Row::action`]: a USB stick's ⏏, [`ListHit::Action`]);
+//! - the keys move in two directions in a grid ([`move_key`]: ← → ↑ ↓, Page Up/Down by a page),
+//!   and a word typed finds the next row it begins ([`find`]).
+//!
+//! Only the rows in view are drawn and measured, so a folder of a hundred thousand files draws as
+//! fast as one of ten; nothing here grows as the square of the rows.
+
+use std::collections::BTreeSet;
 
 use crate::{fit, Painter, Picture, Rect, Theme};
 
@@ -23,18 +43,30 @@ pub struct Row {
     pub more: String,
     /// Phai's icon name when it has no picture; empty: none.
     pub icon: String,
-    /// A picture from the program (a program's own icon), drawn in the row's 36 px square (24 in a
-    /// compact list).
+    /// A picture from the program (a program's own icon, a photo's small copy), drawn as large as
+    /// the view's square for it, its shape kept.
     pub picture: Option<Picture>,
-    /// Cells on the right of the row, quieter: a version, a date, a size.
+    /// Cells on the right of the row, quieter: a version, a date, a size (in a details view, one a
+    /// column after the first: [`List::columns`]).
     pub cells: Vec<String>,
     /// The words of the row's menu, opened by the "…" at its end; none: no "…".
     pub menu: Vec<String>,
+    /// A heading among the rows (ปักหมุด, เครื่องนี้): quieter words, never chosen.
+    pub heading: bool,
+    /// A thin meter under the words, 0 to 1 (a disk's space used); none: no meter.
+    pub meter: Option<f32>,
+    /// Phai's icon of a small button at the row's end (`eject` on a USB stick); a click on it is
+    /// [`ListHit::Action`]. Empty: none.
+    pub action: String,
 }
 
 impl Row {
     pub fn new(id: impl Into<String>, words: impl Into<String>) -> Row {
         Row { id: id.into(), words: words.into(), ..Row::default() }
+    }
+    /// A heading among the rows (never chosen).
+    pub fn heading(words: impl Into<String>) -> Row {
+        Row { words: words.into(), heading: true, ..Row::default() }
     }
     /// With a second line.
     pub fn more(mut self, s: impl Into<String>) -> Row {
@@ -61,17 +93,81 @@ impl Row {
         self.picture = Some(Picture::new(w, h, rgba));
         self
     }
+    /// With a meter under its words (0 to 1).
+    pub fn meter(mut self, v: f32) -> Row {
+        self.meter = Some(v.clamp(0.0, 1.0));
+        self
+    }
+    /// With a small button at its end, Phai's icon `name`.
+    pub fn action(mut self, name: impl Into<String>) -> Row {
+        self.action = name.into();
+        self
+    }
+}
+
+/// How a list shows its rows: a file manager's views. The program's choice, kept in
+/// [`List::view`]; the same rows in each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    /// One under another, as a list always was (with second lines: a file manager's Content).
+    #[default]
+    Rows,
+    /// Pictures `px` square in a grid, the words under each in up to two lines (extra large 192,
+    /// large 96, medium 48).
+    Icons(i32),
+    /// A small picture with its words beside it, in a grid read across (small icons).
+    Small,
+    /// The same read down, column after column, scrolled across (a file manager's List).
+    Columns,
+    /// Thin rows under a header of columns ([`List::columns`]): the words, then a column a cell.
+    Details,
+    /// A 48 px picture with its words, second line and first cell beside it, in a grid.
+    Tiles,
+}
+
+/// A column of a details view: its words in the header, how wide (the first takes the rest),
+/// and whether its cells sit to the right (sizes).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Column {
+    pub words: String,
+    pub width: i32,
+    pub right: bool,
+}
+
+impl Column {
+    pub fn new(words: impl Into<String>, width: i32) -> Column {
+        Column { words: words.into(), width, right: false }
+    }
+    /// Its cells to the right (numbers, sizes).
+    pub fn right(mut self) -> Column {
+        self.right = true;
+        self
+    }
 }
 
 /// A list's rows, the one chosen and the first shown.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct List {
     pub rows: Vec<Row>,
+    /// The row with the keyboard (and, when [`List::marked`] is empty, the one chosen).
     pub chosen: Option<usize>,
-    /// The first row shown.
+    /// The first row shown (in a grid, the first of its line).
     pub top: usize,
     /// Thin rows (the list's class `compact`; the form keeps it so).
     pub compact: bool,
+    /// How the rows are shown.
+    pub view: View,
+    /// The rows chosen together (Ctrl, Shift, a band, Ctrl+A); empty: only [`List::chosen`].
+    pub marked: BTreeSet<usize>,
+    /// Where Shift's run starts (the last row clicked without Shift).
+    pub anchor: Option<usize>,
+    /// A details view's header: the first column is the words' (it takes what the others leave).
+    pub columns: Vec<Column>,
+    /// The column the rows are sorted by, and whether from the largest (shown in its header; the
+    /// program sorts).
+    pub sort: Option<(usize, bool)>,
+    /// A band being dragged over the list: where it began and where the pointer is.
+    pub band: Option<((i32, i32), (i32, i32))>,
 }
 
 /// A row's height: 56 when some row has a second line, else 36; in a compact list 44 and 32.
@@ -86,6 +182,9 @@ pub fn row_height(l: &List) -> i32 {
 
 /// The width of the "…" at a row's end.
 pub const MORE_W: i32 = 32;
+/// A details view's header's height, and its rows'.
+pub const HEAD_H: i32 = 30;
+pub const DETAIL_H: i32 = 28;
 
 /// Where a click lands in a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +193,87 @@ pub enum ListHit {
     Row(usize),
     /// On row `i`'s "…" (it has a menu).
     More(usize),
+    /// On row `i`'s small button ([`Row::action`]).
+    Action(usize),
+    /// On column `k`'s header in a details view (sort by it).
+    Head(usize),
+    /// On the edge at column `k`'s right in the header (drag it to widen the column).
+    Edge(usize),
+}
+
+/// Where a view puts its rows in a place: cells `cw` x `ch` under a header `head` high, `per`
+/// cells in a line, `lines` whole lines in view; `down`: the lines are columns (read down).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Geo {
+    pub r: Rect,
+    pub cw: i32,
+    pub ch: i32,
+    pub head: i32,
+    pub per: usize,
+    pub lines: usize,
+    pub down: bool,
+}
+
+/// The cells of a view in the place `r`.
+pub fn geo(r: Rect, l: &List) -> Geo {
+    let (cw, ch, head, down) = match l.view {
+        View::Rows => (r.w, row_height(l), 0, false),
+        View::Details => (r.w, DETAIL_H, HEAD_H, false),
+        View::Icons(px) => {
+            let px = px.clamp(16, 256);
+            ((px + 28).max(96), px + 14 + 36, 0, false)
+        }
+        View::Small => (220, 28, 0, false),
+        View::Columns => (240, 28, 0, true),
+        View::Tiles => (280, 72, 0, false),
+    };
+    let inner_h = (r.h - head).max(1);
+    let (per, lines) = match l.view {
+        View::Rows | View::Details => (1, (inner_h / ch).max(1) as usize),
+        _ if down => ((inner_h / ch).max(1) as usize, (r.w / cw).max(1) as usize),
+        _ => (((r.w - 8) / cw).max(1) as usize, (inner_h / ch).max(1) as usize),
+    };
+    Geo { r, cw, ch, head, per, lines, down }
+}
+
+impl Geo {
+    /// How many cells are in view (whole lines).
+    pub fn fit(&self) -> usize {
+        self.per * self.lines
+    }
+    /// The place of row `i` when the first shown is `top` (it may be out of view).
+    pub fn cell(&self, top: usize, i: usize) -> Rect {
+        let line = (i / self.per) as i64 - (top / self.per) as i64;
+        let pos = (i % self.per) as i32;
+        if self.down {
+            Rect::new(self.r.x + line as i32 * self.cw, self.r.y + self.head + pos * self.ch, self.cw, self.ch)
+        } else if self.per == 1 && self.cw == self.r.w {
+            Rect::new(self.r.x, self.r.y + self.head + line as i32 * self.ch, self.cw, self.ch)
+        } else {
+            Rect::new(self.r.x + 4 + pos * self.cw, self.r.y + self.head + line as i32 * self.ch, self.cw, self.ch)
+        }
+    }
+    /// The row at (x, y) when the first shown is `top`, if it is a place a row could be.
+    fn index(&self, top: usize, x: i32, y: i32) -> Option<usize> {
+        if !self.r.contains(x, y) || y < self.r.y + self.head {
+            return None;
+        }
+        let grid = !self.down && !(self.per == 1 && self.cw == self.r.w);
+        let (line, pos) = if self.down {
+            ((x - self.r.x) / self.cw, (y - self.r.y - self.head) / self.ch)
+        } else if !grid {
+            ((y - self.r.y - self.head) / self.ch, 0)
+        } else {
+            if x < self.r.x + 4 {
+                return None;
+            }
+            ((y - self.r.y - self.head) / self.ch, (x - self.r.x - 4) / self.cw)
+        };
+        if pos as usize >= self.per {
+            return None;
+        }
+        Some((top / self.per + line as usize) * self.per + pos as usize)
+    }
 }
 
 /// The "…" of a row at `y` (its top) in a list whose rows are `w` wide from `x`.
@@ -101,19 +281,119 @@ pub fn more_rect(x: i32, w: i32, y: i32, h: i32) -> Rect {
     Rect::new(x + w - MORE_W - 4, y + (h - 28) / 2, MORE_W, 28)
 }
 
-/// How many whole rows the place `r` shows.
+/// How many rows the place `r` shows whole (in a grid, its whole lines' cells).
 pub fn rows_fit(r: Rect, l: &List) -> usize {
-    (r.h / row_height(l)).max(1) as usize
+    geo(r, l).fit()
 }
 
 impl List {
     pub fn new(rows: Vec<Row>) -> List {
-        List { rows, chosen: None, top: 0, compact: false }
+        List { rows, ..List::default() }
     }
 
     /// The row chosen, if any.
     pub fn chosen_row(&self) -> Option<&Row> {
         self.rows.get(self.chosen?)
+    }
+
+    /// Whether row `i` is chosen (one of the marked, or the chosen when none are marked).
+    pub fn is_chosen(&self, i: usize) -> bool {
+        if self.marked.is_empty() {
+            self.chosen == Some(i)
+        } else {
+            self.marked.contains(&i)
+        }
+    }
+
+    /// The rows chosen, in order.
+    pub fn selected(&self) -> Vec<usize> {
+        if self.marked.is_empty() {
+            self.chosen.filter(|&i| i < self.rows.len()).into_iter().collect()
+        } else {
+            self.marked.iter().copied().filter(|&i| i < self.rows.len()).collect()
+        }
+    }
+
+    /// New rows (a folder read again): the choice kept on the rows with the same ids; the view,
+    /// header and sort kept; scrolled to stay in range.
+    pub fn set_rows(&mut self, rows: Vec<Row>) {
+        let ids: std::collections::HashSet<String> = self.selected().iter().map(|&i| self.rows[i].id.clone()).collect();
+        let chosen_id = self.chosen_row().map(|r| r.id.clone());
+        let mut marked = BTreeSet::new();
+        let mut chosen = None;
+        for (i, r) in rows.iter().enumerate() {
+            if !r.heading && ids.contains(&r.id) {
+                marked.insert(i);
+            }
+            if chosen.is_none() && chosen_id.as_deref() == Some(r.id.as_str()) {
+                chosen = Some(i);
+            }
+        }
+        if marked.len() <= 1 {
+            marked.clear();
+        }
+        self.rows = rows;
+        self.marked = marked;
+        self.chosen = chosen;
+        self.anchor = chosen;
+        self.band = None;
+        self.top = self.top.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// A click on row `i`: alone it is the one chosen; with Ctrl it is added or taken away; with
+    /// Shift the run from the anchor to it is chosen. A heading is never chosen.
+    pub fn click(&mut self, i: usize, ctrl: bool, shift: bool) {
+        if self.rows.get(i).is_none_or(|r| r.heading) {
+            return;
+        }
+        if shift {
+            let a = self.anchor.or(self.chosen).unwrap_or(i);
+            if !ctrl {
+                self.marked.clear();
+            }
+            self.mark_run(a, i);
+            self.anchor = Some(a);
+            self.chosen = Some(i);
+        } else if ctrl {
+            if self.marked.is_empty() {
+                if let Some(c) = self.chosen {
+                    self.marked.insert(c);
+                }
+            }
+            if !self.marked.remove(&i) {
+                self.marked.insert(i);
+            }
+            self.chosen = Some(i);
+            self.anchor = Some(i);
+        } else {
+            self.marked.clear();
+            self.chosen = Some(i);
+            self.anchor = Some(i);
+        }
+    }
+
+    /// Every row chosen (Ctrl+A), headings apart.
+    pub fn choose_all(&mut self) {
+        self.marked = (0..self.rows.len()).filter(|&i| !self.rows[i].heading).collect();
+        if self.chosen.is_none() {
+            self.chosen = self.marked.first().copied();
+        }
+    }
+
+    /// Nothing chosen.
+    pub fn choose_none(&mut self) {
+        self.marked.clear();
+        self.chosen = None;
+        self.anchor = None;
+    }
+
+    fn mark_run(&mut self, a: usize, b: usize) {
+        let (lo, hi) = (a.min(b), a.max(b));
+        for k in lo..=hi.min(self.rows.len().saturating_sub(1)) {
+            if !self.rows[k].heading {
+                self.marked.insert(k);
+            }
+        }
     }
 
     /// Scrolls so the row chosen is in view in a place showing `fit` rows.
@@ -136,22 +416,95 @@ impl List {
     }
 }
 
+/// The first row shown of the last page: the most a list may scroll in `g`.
+fn last_top(g: &Geo, n: usize) -> usize {
+    let lines = n.div_ceil(g.per);
+    lines.saturating_sub(g.lines) * g.per
+}
+
+/// Scrolls the list in the place `r` by `lines` of its lines (rows; in a grid its lines of
+/// cells; read down, its columns), never past either end.
+pub fn scroll_in(r: Rect, l: &mut List, lines: i32) {
+    let g = geo(r, l);
+    let top_line = (l.top / g.per) as i64 + lines as i64;
+    let last = (last_top(&g, l.rows.len()) / g.per) as i64;
+    l.top = top_line.clamp(0, last.max(0)) as usize * g.per;
+}
+
+/// Scrolls the list in `r` so the row chosen is in view, a whole line at a time.
+pub fn keep_chosen_in_view(r: Rect, l: &mut List) {
+    let g = geo(r, l);
+    if let Some(c) = l.chosen {
+        let (line, top) = (c / g.per, l.top / g.per);
+        if line < top {
+            l.top = line * g.per;
+        } else if line >= top + g.lines {
+            l.top = (line + 1 - g.lines) * g.per;
+        }
+    }
+    l.top = (l.top / g.per * g.per).min(last_top(&g, l.rows.len()));
+}
+
 /// The row at (x, y) in the list's place `r`, if any.
 pub fn hit(r: Rect, l: &List, x: i32, y: i32) -> Option<usize> {
-    if !r.contains(x, y) {
-        return None;
-    }
-    let i = l.top + ((y - r.y) / row_height(l)) as usize;
+    let g = geo(r, l);
+    let i = g.index(l.top, x, y)?;
     (i < l.rows.len()).then_some(i)
 }
 
-/// Where (x, y) lands in the list's place `r`: a row, or a row's "…".
+/// The place of a row's small button (its action) in its cell `c`, the rows `w` wide.
+pub fn action_rect(c: Rect, w: i32) -> Rect {
+    Rect::new(c.x + w - 30, c.y + (c.h - 24) / 2, 24, 24)
+}
+
+/// The header's columns in a details view in `r`: each column's place (the first takes what the
+/// others leave).
+pub fn column_rects(r: Rect, l: &List) -> Vec<Rect> {
+    let w = r.w - if bar_shown(r, l) { 8 } else { 0 };
+    let fixed: i32 = l.columns.iter().skip(1).map(|c| c.width.max(40)).sum();
+    let first = (w - fixed).max(120);
+    let mut x = r.x;
+    l.columns
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+            let cw = if k == 0 { first } else { c.width.max(40) };
+            let out = Rect::new(x, r.y, cw, HEAD_H);
+            x += cw;
+            out
+        })
+        .collect()
+}
+
+fn bar_shown(r: Rect, l: &List) -> bool {
+    let g = geo(r, l);
+    l.rows.len().div_ceil(g.per) > g.lines
+}
+
+/// Where (x, y) lands in the list's place `r`: a header, a row, a row's "…" or its button.
 pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
+    if l.view == View::Details && r.contains(x, y) && y < r.y + HEAD_H {
+        let cols = column_rects(r, l);
+        for (k, c) in cols.iter().enumerate() {
+            if (x - c.right()).abs() <= 3 && k + 1 < cols.len() {
+                return Some(ListHit::Edge(k));
+            }
+        }
+        return cols.iter().position(|c| c.contains(x, y)).map(ListHit::Head);
+    }
     let i = hit(r, l, x, y)?;
-    let h = row_height(l);
-    let w = if l.rows.len() > rows_fit(r, l) { r.w - 8 } else { r.w };
-    let y0 = r.y + (i - l.top) as i32 * h;
-    Some(if !l.rows[i].menu.is_empty() && more_rect(r.x, w, y0, h).contains(x, y) { ListHit::More(i) } else { ListHit::Row(i) })
+    if l.view == View::Rows {
+        let g = geo(r, l);
+        let cell = g.cell(l.top, i);
+        let w = if bar_shown(r, l) { r.w - 8 } else { r.w };
+        if !l.rows[i].menu.is_empty() && more_rect(r.x, w, cell.y, cell.h).contains(x, y) {
+            return Some(ListHit::More(i));
+        }
+        if !l.rows[i].action.is_empty() && action_rect(cell, w).contains(x, y) {
+            return Some(ListHit::Action(i));
+        }
+    }
+    Some(ListHit::Row(i))
 }
 
 /// The id a row's menu item `k` has in [`crate::Menu`]: the list's id, the row's id and `k`,
@@ -186,6 +539,131 @@ pub fn key(l: &mut List, k: crate::EditKey, fit: usize) -> bool {
     true
 }
 
+/// The keys a list moves by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKey {
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// Ctrl+A.
+    All,
+}
+
+/// A key of a list's own, in any view: the arrows move the one chosen (in a grid ← → along a
+/// line, ↑ ↓ a line; read down, ↑ ↓ along a column and ← → a column), Home End to the ends, Page
+/// Up and Page Down a page; with `shift` the run from the anchor is chosen, else the choice is
+/// that one alone; Ctrl+A chooses all. Headings are stepped over. True when the key is the list's
+/// (← → are not, in a list of rows).
+pub fn move_key(r: Rect, l: &mut List, k: ListKey, shift: bool) -> bool {
+    if k == ListKey::All {
+        l.choose_all();
+        return true;
+    }
+    let g = geo(r, l);
+    let rows_only = matches!(l.view, View::Rows | View::Details);
+    if rows_only && matches!(k, ListKey::Left | ListKey::Right) {
+        return false;
+    }
+    let n = l.rows.len();
+    if n == 0 {
+        return true;
+    }
+    let per = g.per as i64;
+    let page = g.fit().max(1) as i64;
+    let step: i64 = match k {
+        ListKey::Left => if g.down { -per } else { -1 },
+        ListKey::Right => if g.down { per } else { 1 },
+        ListKey::Up => if g.down { -1 } else { -per },
+        ListKey::Down => if g.down { 1 } else { per },
+        ListKey::PageUp => -page,
+        ListKey::PageDown => page,
+        ListKey::Home | ListKey::End | ListKey::All => 0,
+    };
+    let from = l.chosen;
+    let mut to: i64 = match (k, from) {
+        (ListKey::Home, _) => 0,
+        (ListKey::End, _) => n as i64 - 1,
+        (_, None) => 0,
+        (_, Some(i)) => (i as i64 + step).clamp(0, n as i64 - 1),
+    };
+    // step over headings the way the key went
+    let dir: i64 = if step < 0 || k == ListKey::End { -1 } else { 1 };
+    while (0..n as i64).contains(&to) && l.rows[to as usize].heading {
+        to += dir;
+    }
+    if !(0..n as i64).contains(&to) {
+        to = from.map(|f| f as i64).unwrap_or(0).clamp(0, n as i64 - 1);
+        if l.rows[to as usize].heading {
+            return true;
+        }
+    }
+    let to = to as usize;
+    l.marked.clear();
+    if shift {
+        let a = l.anchor.or(from).unwrap_or(to);
+        l.mark_run(a, to);
+        l.anchor = Some(a);
+    } else {
+        l.anchor = Some(to);
+    }
+    l.chosen = Some(to);
+    keep_chosen_in_view(r, l);
+    true
+}
+
+/// The next row (after the one chosen, round to the first) whose words begin with `typed`, letters
+/// of any case: a file manager's typing to jump to a name. None: no row does.
+pub fn find(l: &List, typed: &str) -> Option<usize> {
+    if typed.is_empty() || l.rows.is_empty() {
+        return None;
+    }
+    let t = typed.to_lowercase();
+    let n = l.rows.len();
+    // the same letter again goes to the next row with it; more letters may stay on the one chosen
+    let start = match l.chosen {
+        Some(c) if typed.chars().count() == 1 => c + 1,
+        Some(c) => c,
+        None => 0,
+    };
+    (0..n).map(|k| (start + k) % n).find(|&i| !l.rows[i].heading && l.rows[i].words.to_lowercase().starts_with(&t))
+}
+
+/// A band dragged from `a` to `b` over the list in `r`: the rows in view it touches are chosen
+/// (with `keep`, those chosen before stay: Ctrl held). The band is kept, to be drawn.
+pub fn band(r: Rect, l: &mut List, a: (i32, i32), b: (i32, i32), keep: &BTreeSet<usize>) {
+    l.band = Some((a, b));
+    let g = geo(r, l);
+    let br = Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs().max(1), (a.1 - b.1).abs().max(1));
+    let mut marked = keep.clone();
+    let end = (l.top + g.fit()).min(l.rows.len());
+    for i in l.top..end {
+        if l.rows[i].heading {
+            continue;
+        }
+        let c = shape_of(&g, l, i);
+        if c.x < br.right() && br.x < c.right() && c.y < br.bottom() && br.y < c.bottom() {
+            marked.insert(i);
+        }
+    }
+    l.chosen = marked.iter().next_back().copied();
+    l.marked = marked;
+}
+
+/// The part of a row's cell that a band must touch to choose it (a grid's cell is mostly air).
+fn shape_of(g: &Geo, l: &List, i: usize) -> Rect {
+    let c = g.cell(l.top, i);
+    match l.view {
+        View::Icons(_) => c.grow(-6),
+        View::Details | View::Rows => Rect::new(c.x, c.y + 2, c.w.min(360), c.h - 4),
+        _ => c.grow(-2),
+    }
+}
+
 /// Where a picture `w` x `h` goes in `r`: as large as fits, its shape kept, in the middle.
 pub fn fit_in(w: usize, h: usize, r: Rect) -> Rect {
     if w == 0 || h == 0 || r.w <= 0 || r.h <= 0 {
@@ -196,17 +674,191 @@ pub fn fit_in(w: usize, h: usize, r: Rect) -> Rect {
     Rect::new(r.x + (r.w - dw) / 2, r.y + (r.h - dh) / 2, dw, dh)
 }
 
+/// A row's picture, or its icon, in the square `sq`; false when it has neither.
+fn draw_picture(p: &mut dyn Painter, row: &Row, sq: Rect, on: bool, t: &Theme) -> bool {
+    if let Some(pic) = &row.picture {
+        p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, sq));
+        true
+    } else if !row.icon.is_empty() {
+        let c = if on { t.accent } else { t.text };
+        if sq.w <= 18 {
+            p.icon(&format!("{}-16", row.icon), sq.x + (sq.w - 16) / 2, sq.y + (sq.h - 16) / 2, c);
+        } else if sq.w <= 26 {
+            p.icon(&row.icon, sq.x + (sq.w - 24) / 2, sq.y + (sq.h - 24) / 2, c);
+        } else {
+            p.icon_sized(&row.icon, sq, c);
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// The light behind a row chosen (stronger while the list has the keyboard).
+fn light(p: &mut dyn Painter, r: Rect, radius: f32, focused: bool, t: &Theme) {
+    let a = t.accent;
+    p.round(r, radius, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, if focused { 80 } else { 50 }));
+}
+
 /// Draws the list in `r`: the rows that fit from `top`, the one chosen lit (stronger while the
 /// list has the keyboard), and a thin bar when there are more rows than fit. With no rows, `empty`
 /// (the control's words: what to say when there is nothing) quietly.
 pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, t: &Theme) {
+    if l.view == View::Details {
+        draw_head(p, r, l, t);
+    }
     if l.rows.is_empty() {
         if !empty.is_empty() {
             let s = fit(p, empty, 14.0, false, r.w as f32);
-            p.text(&s, 14.0, r.x + 4, r.y + 24, t.dim, false);
+            let y = r.y + if l.view == View::Details { HEAD_H } else { 0 };
+            p.text(&s, 14.0, r.x + 4, y + 24, t.dim, false);
         }
         return;
     }
+    match l.view {
+        View::Rows => draw_rows(p, r, l, focused, t),
+        _ => draw_cells(p, r, l, focused, t),
+    }
+    if let Some((a, b)) = l.band {
+        let br = Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs());
+        if br.w > 0 && br.h > 0 {
+            let ac = t.accent;
+            p.round(br, 2.0, &mut |_, _, d| if d > -1.2 { crate::rgba(ac.0, ac.1, ac.2, 200) } else { crate::rgba(ac.0, ac.1, ac.2, 46) });
+        }
+    }
+    if l.view != View::Rows {
+        draw_bar(p, r, l, t);
+    }
+}
+
+/// The thin bar: where the rows shown are among all of them (along the bottom when the list is
+/// read down and scrolls across).
+fn draw_bar(p: &mut dyn Painter, r: Rect, l: &List, t: &Theme) {
+    let g = geo(r, l);
+    let lines = l.rows.len().div_ceil(g.per);
+    if lines <= g.lines {
+        return;
+    }
+    let (n, shown, at) = (lines as f32, g.lines as f32, (l.top / g.per) as f32);
+    if g.down {
+        let track = Rect::new(r.x + 2, r.bottom() - 4, r.w - 4, 3);
+        let tw = ((track.w as f32 * shown / n) as i32).max(16).min(track.w);
+        let tx = track.x + ((track.w - tw) as f32 * at / (n - shown).max(1.0)) as i32;
+        p.round(Rect::new(tx, track.y, tw, track.h), 1.5, &mut |_, _, _| t.lit(90));
+    } else {
+        let track = Rect::new(r.right() - 4, r.y + g.head + 2, 3, r.h - g.head - 4);
+        let th = ((track.h as f32 * shown / n) as i32).max(16).min(track.h);
+        let ty = track.y + ((track.h - th) as f32 * at / (n - shown).max(1.0)) as i32;
+        p.round(Rect::new(track.x, ty, track.w, th), 1.5, &mut |_, _, _| t.lit(90));
+    }
+}
+
+/// A details view's header: each column's words, the one sorted by with its arrow, thin lines
+/// between them and under the header.
+fn draw_head(p: &mut dyn Painter, r: Rect, l: &List, t: &Theme) {
+    let cols = column_rects(r, l);
+    let line = crate::rgba(t.rim.0, t.rim.1, t.rim.2, 36);
+    for (k, (c, col)) in cols.iter().zip(&l.columns).enumerate() {
+        let words = fit(p, &col.words, 12.0, false, (c.w - 26) as f32);
+        let ww = p.width(&words, 12.0, false) as i32;
+        let x = if col.right { c.right() - 12 - ww } else { c.x + 10 };
+        p.text(&words, 12.0, x, c.y + 19, t.dim, false);
+        if let Some((_, down)) = l.sort.filter(|s| s.0 == k) {
+            // a small arrow: up when from the smallest, down when from the largest
+            let ax = if col.right { x - 12 } else { x + ww + 6 };
+            let ac = t.accent;
+            for row in 0..4 {
+                let half = if down { 3 - row } else { row };
+                p.fill(Rect::new(ax + 3 - half, c.y + 12 + row, half * 2 + 1, 1), crate::rgba(ac.0, ac.1, ac.2, 255));
+            }
+        }
+        if k + 1 < cols.len() {
+            p.fill(Rect::new(c.right() - 1, c.y + 7, 1, c.h - 14), line);
+        }
+    }
+    p.fill(Rect::new(r.x, r.y + HEAD_H - 1, r.w, 1), line);
+}
+
+/// Every view but rows: each cell of the whole lines in view.
+fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
+    let g = geo(r, l);
+    let end = (l.top + g.fit()).min(l.rows.len());
+    let cols = if l.view == View::Details { column_rects(r, l) } else { Vec::new() };
+    let bar = bar_shown(r, l);
+    for i in l.top..end {
+        let row = &l.rows[i];
+        let c = g.cell(l.top, i);
+        let on = l.is_chosen(i);
+        match l.view {
+            View::Icons(px) => {
+                let px = px.clamp(16, 256);
+                if on {
+                    light(p, c.grow(-2), 10.0, focused, t);
+                }
+                let sq = Rect::new(c.x + (c.w - px) / 2, c.y + 6, px, px);
+                draw_picture(p, row, sq, on, t);
+                // the words under it, in up to two lines, each in the middle (the second ends in
+                // "…" when there is more)
+                let size = if px >= 64 { 13.0 } else { 12.5 };
+                let room = (c.w - 10) as f32;
+                let lines = crate::edit::wrap(p, &row.words, size, room);
+                let mut y = sq.bottom() + 6 + 13;
+                for (n, (a, b)) in lines.iter().copied().enumerate().take(2) {
+                    let s = if n == 1 { &row.words[a..] } else { &row.words[a..b] };
+                    let s = fit(p, s.trim_end(), size, false, room);
+                    let w = p.width(&s, size, false) as i32;
+                    p.text(&s, size, c.x + (c.w - w) / 2, y, t.text, false);
+                    y += 17;
+                }
+            }
+            View::Small | View::Columns => {
+                if on {
+                    light(p, Rect::new(c.x, c.y + 1, c.w - 6, c.h - 2), 7.0, focused, t);
+                }
+                let sq = Rect::new(c.x + 6, c.y + (c.h - 18) / 2, 18, 18);
+                let x = if draw_picture(p, row, sq, on, t) { c.x + 30 } else { c.x + 8 };
+                let s = fit(p, &row.words, 13.0, false, (c.right() - 10 - x) as f32);
+                p.text(&s, 13.0, x, c.y + 19, t.text, false);
+            }
+            View::Tiles => {
+                if on {
+                    light(p, c.grow(-3), 10.0, focused, t);
+                }
+                let sq = Rect::new(c.x + 10, c.y + (c.h - 48) / 2, 48, 48);
+                draw_picture(p, row, sq, on, t);
+                let x = c.x + 68;
+                let room = (c.right() - 10 - x) as f32;
+                let s = fit(p, &row.words, 13.5, false, room);
+                p.text(&s, 13.5, x, c.y + 24, t.text, false);
+                for (n, s) in [row.more.as_str(), row.cells.first().map(String::as_str).unwrap_or("")].iter().enumerate() {
+                    let s = fit(p, s, 12.0, false, room);
+                    p.text(&s, 12.0, x, c.y + 42 + n as i32 * 16, t.dim, false);
+                }
+            }
+            View::Details | View::Rows => {
+                let w = if bar { c.w - 8 } else { c.w };
+                if on {
+                    light(p, Rect::new(c.x, c.y + 1, w, c.h - 2), 7.0, focused, t);
+                }
+                let first = cols.first().copied().unwrap_or(Rect::new(c.x, c.y, w, c.h));
+                let sq = Rect::new(c.x + 8, c.y + (c.h - 18) / 2, 18, 18);
+                let x = if draw_picture(p, row, sq, on, t) { c.x + 32 } else { c.x + 10 };
+                let s = fit(p, &row.words, 13.0, false, (first.right() - 8 - x) as f32);
+                p.text(&s, 13.0, x, c.y + 19, t.text, false);
+                for (k, (cr, col)) in cols.iter().zip(&l.columns).enumerate().skip(1) {
+                    let Some(cell) = row.cells.get(k - 1) else { continue };
+                    let s = fit(p, cell, 12.5, false, (cr.w - 20) as f32);
+                    let cw = p.width(&s, 12.5, false) as i32;
+                    let x = if col.right { cr.right() - 12 - cw } else { cr.x + 10 };
+                    p.text(&s, 12.5, x, c.y + 19, t.dim, false);
+                }
+            }
+        }
+    }
+}
+
+/// The rows view, one under another (a list as it always was, with headings, meters and buttons).
+fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
     let h = row_height(l);
     let two = l.rows.iter().any(|r| !r.more.is_empty());
     let compact = l.compact;
@@ -214,7 +866,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
     let bar = l.rows.len() > fit_n;
     let w = if bar { r.w - 8 } else { r.w };
     // the cells' columns, from the right: each as wide as its widest among the rows shown, after
-    // the "…" when any row has a menu
+    // the "…" (or a row's button) when any row has one
     const CELL: f32 = 12.0;
     let shown = || l.rows.iter().skip(l.top).take(fit_n);
     let columns = shown().map(|r| r.cells.len()).max().unwrap_or(0);
@@ -224,7 +876,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
             widths[k] = widths[k].max(p.width(c, CELL, false).ceil() as i32);
         }
     }
-    let more = shown().any(|r| !r.menu.is_empty());
+    let more = shown().any(|r| !r.menu.is_empty() || !r.action.is_empty());
     let mut right = r.x + w - 8 - if more { MORE_W + 4 } else { 0 };
     let mut col_right = vec![0i32; columns];
     for k in (0..columns).rev() {
@@ -234,10 +886,15 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
     let words_end = if columns > 0 { right + 12 } else { right };
     for (i, row) in l.rows.iter().enumerate().skip(l.top).take(fit_n) {
         let y = r.y + (i - l.top) as i32 * h;
-        let on = l.chosen == Some(i);
+        if row.heading {
+            // a heading: small quiet words near the row's foot
+            let s = fit(p, &row.words, 11.5, false, (w - 16) as f32);
+            p.text(&s, 11.5, r.x + 8, y + h - 9, t.dim, false);
+            continue;
+        }
+        let on = l.is_chosen(i);
         if on {
-            let a = t.accent;
-            p.round(Rect::new(r.x, y + 2, w, h - 4), 10.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, if focused { 80 } else { 50 }));
+            light(p, Rect::new(r.x, y + 2, w, h - 4), 10.0, focused, t);
         }
         let (side, inset) = if compact { (24, 10) } else if two { (36, 10) } else { (20, 8) };
         let square = Rect::new(r.x + 8, y + (h - side) / 2, side, side);
@@ -259,26 +916,39 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
         // the row chosen shows by its light, its words plain (the owner: "font ก้ไม่ต้องเอา bold ด้วย")
         let size = if two && !compact { 15.0 } else { 14.0 };
         let words = fit(p, &row.words, size, false, room);
+        // a meter under the words lifts them a little
+        let lift = if row.meter.is_some() && !two { 4 } else { 0 };
         if two {
             let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + 26, y + 45) };
             p.text(&words, size, x, wb, t.text, false);
             let more = fit(p, &row.more, 12.0, false, room);
             p.text(&more, 12.0, x, mb, t.dim, false);
         } else {
-            p.text(&words, 14.0, x, y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32, t.text, false);
+            p.text(&words, 14.0, x, y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32 - lift, t.text, false);
+        }
+        if let Some(v) = row.meter {
+            let track = Rect::new(x, y + h - 8, (words_end - x - 4).max(10), 3);
+            p.round(track, 1.5, &mut |_, _, _| crate::rgba(255, 255, 255, 34));
+            let fill = Rect::new(track.x, track.y, ((track.w as f32 * v.clamp(0.0, 1.0)) as i32).max(2), 3);
+            // nearly full: red, as a disk that needs room
+            let a = if v > 0.9 { (248, 113, 113) } else { t.accent };
+            p.round(fill, 1.5, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 230));
         }
         // its cells, each to the right of its column
         for (k, c) in row.cells.iter().enumerate() {
             let cw = p.width(c, CELL, false) as i32;
             p.text(c, CELL, col_right[k] - cw, y + (h as f32 / 2.0 + CELL * 0.42).round() as i32, t.dim, false);
         }
-        // its "…": three dots
+        // its "…": three dots; or its button
         if !row.menu.is_empty() {
             let m = more_rect(r.x, w, y, h);
             for d in 0..3 {
                 let dot = Rect::new(m.x + m.w / 2 - 8 + d * 7, m.y + m.h / 2 - 1, 3, 3);
                 p.round(dot, 1.5, &mut |_, _, _| crate::rgba(t.dim.0, t.dim.1, t.dim.2, 255));
             }
+        } else if !row.action.is_empty() {
+            let a = action_rect(Rect::new(r.x, y, w, h), w);
+            p.icon(&format!("{}-16", row.action), a.x + 4, a.y + 4, t.dim);
         }
     }
     if bar {
@@ -361,5 +1031,189 @@ mod tests {
         assert_eq!(fit_in(32, 32, Rect::new(0, 0, 36, 36)), Rect::new(0, 0, 36, 36));
         assert_eq!(fit_in(64, 32, Rect::new(0, 0, 36, 36)), Rect::new(0, 9, 36, 18));
         assert_eq!(fit_in(0, 32, Rect::new(5, 5, 36, 36)).w, 0);
+    }
+
+    fn files(n: usize) -> List {
+        List::new((0..n).map(|i| Row::new(format!("f{i}"), format!("ไฟล์ {i:03}")).icon("files").cells([format!("{i} KB")])).collect())
+    }
+
+    /// Icons in a grid (phai-files' large icons): cells along a line, a click finds its cell, the
+    /// keys move along and across, the wheel scrolls a line of cells, the chosen kept in view.
+    #[test]
+    fn icons_in_a_grid() {
+        let mut l = files(50);
+        l.view = View::Icons(96);
+        let r = Rect::new(0, 0, 4 + 124 * 5 + 10, 146 * 3 + 40);
+        let g = geo(r, &l);
+        assert_eq!((g.cw, g.ch, g.per, g.lines), (124, 146, 5, 3), "five to a line, three lines whole");
+        assert_eq!(rows_fit(r, &l), 15);
+        assert_eq!(hit(r, &l, 4 + 124 * 2 + 10, 146 + 10), Some(7), "line two, third cell");
+        assert_eq!(hit(r, &l, 2, 10), None, "the margin is no cell");
+        l.chosen = Some(7);
+        assert!(move_key(r, &mut l, ListKey::Right, false));
+        assert_eq!(l.chosen, Some(8));
+        move_key(r, &mut l, ListKey::Down, false);
+        assert_eq!(l.chosen, Some(13), "↓ goes a line: five on");
+        move_key(r, &mut l, ListKey::Down, false);
+        assert_eq!((l.chosen, l.top), (Some(18), 5), "the fourth line: scrolled one line");
+        move_key(r, &mut l, ListKey::End, false);
+        assert_eq!((l.chosen, l.top), (Some(49), 35), "the last, its line the last in view");
+        move_key(r, &mut l, ListKey::Home, false);
+        assert_eq!((l.chosen, l.top), (Some(0), 0));
+        scroll_in(r, &mut l, 2);
+        assert_eq!(l.top, 10, "two lines of five");
+        scroll_in(r, &mut l, 100);
+        assert_eq!(l.top, 35, "never past the last page");
+        move_key(r, &mut l, ListKey::PageDown, false);
+        assert_eq!(l.chosen, Some(15), "a page is the cells in view");
+    }
+
+    /// A list read down in columns (a file manager's List): ↓ goes along a column, → a column on.
+    #[test]
+    fn a_list_read_down() {
+        let mut l = files(30);
+        l.view = View::Columns;
+        let r = Rect::new(0, 0, 240 * 2 + 20, 28 * 10);
+        let g = geo(r, &l);
+        assert_eq!((g.per, g.lines, g.down), (10, 2, true));
+        assert_eq!(hit(r, &l, 240 + 10, 28 * 3 + 5), Some(13), "the second column's fourth");
+        l.chosen = Some(3);
+        move_key(r, &mut l, ListKey::Down, false);
+        assert_eq!(l.chosen, Some(4));
+        move_key(r, &mut l, ListKey::Right, false);
+        assert_eq!(l.chosen, Some(14));
+        move_key(r, &mut l, ListKey::Right, false);
+        assert_eq!((l.chosen, l.top), (Some(24), 10), "the third column: scrolled a column across");
+    }
+
+    /// Details: a header of columns, a click on one is a sort, near its edge a widening; the
+    /// rows under the header; ← → are not the list's.
+    #[test]
+    fn details_with_a_header() {
+        let mut l = files(5);
+        l.view = View::Details;
+        l.columns = vec![Column::new("ชื่อ", 0), Column::new("วันที่แก้ไข", 150), Column::new("ขนาด", 90).right()];
+        let r = Rect::new(0, 0, 600, 300);
+        let cols = column_rects(r, &l);
+        assert_eq!(cols.iter().map(|c| c.w).collect::<Vec<_>>(), vec![360, 150, 90], "the first takes the rest");
+        assert_eq!(hit_part(r, &l, 400, 10), Some(ListHit::Head(1)));
+        assert_eq!(hit_part(r, &l, 360, 10), Some(ListHit::Edge(0)), "the edge between the first two");
+        assert_eq!(hit_part(r, &l, 100, HEAD_H + DETAIL_H + 5), Some(ListHit::Row(1)), "under the header, the second row");
+        assert!(!move_key(r, &mut l, ListKey::Left, false));
+    }
+
+    /// Many chosen: Ctrl adds and takes one, Shift a run from the anchor (and with the keys),
+    /// Ctrl+A all; headings never.
+    #[test]
+    fn many_rows_chosen() {
+        let mut l = files(10);
+        l.rows.insert(0, Row::heading("ปักหมุด"));
+        l.click(0, false, false);
+        assert_eq!(l.chosen, None, "a heading is never chosen");
+        l.click(2, false, false);
+        assert_eq!(l.selected(), vec![2]);
+        l.click(5, true, false);
+        assert_eq!(l.selected(), vec![2, 5], "Ctrl adds");
+        l.click(2, true, false);
+        assert_eq!(l.selected(), vec![5], "Ctrl again takes it away");
+        l.click(8, false, true);
+        assert_eq!(l.selected(), vec![2, 3, 4, 5, 6, 7, 8], "Shift: a run from the anchor (the last Ctrl+click, as Explorer has it)");
+        l.click(5, false, false);
+        l.click(7, false, true);
+        assert_eq!(l.selected(), vec![5, 6, 7], "a plain click moves the anchor");
+        l.click(3, false, false);
+        assert_eq!(l.selected(), vec![3], "a plain click: that one alone");
+        let r = Rect::new(0, 0, 300, 36 * 20);
+        move_key(r, &mut l, ListKey::Down, true);
+        move_key(r, &mut l, ListKey::Down, true);
+        assert_eq!(l.selected(), vec![3, 4, 5], "Shift with ↓");
+        move_key(r, &mut l, ListKey::Home, false);
+        assert_eq!(l.selected(), vec![1], "Home steps over the heading");
+        move_key(r, &mut l, ListKey::Up, false);
+        assert_eq!(l.selected(), vec![1], "↑ at the top stays: a heading is no row to stand on");
+        move_key(r, &mut l, ListKey::All, false);
+        assert_eq!(l.selected().len(), 10, "Ctrl+A: every row but the heading");
+    }
+
+    /// A band dragged over a grid chooses what it touches; with Ctrl what was chosen stays.
+    #[test]
+    fn a_band_chooses_what_it_touches() {
+        let mut l = files(20);
+        l.view = View::Icons(48);
+        let r = Rect::new(0, 0, 4 + 96 * 4 + 10, 400);
+        // over the first two cells of the first two lines
+        band(r, &mut l, (10, 10), (4 + 96 + 40, 98 + 40), &BTreeSet::new());
+        assert_eq!(l.selected(), vec![0, 1, 4, 5]);
+        assert!(l.band.is_some());
+        let keep: BTreeSet<usize> = [10].into();
+        band(r, &mut l, (10, 10), (20, 20), &keep);
+        assert_eq!(l.selected(), vec![0, 10], "Ctrl: the one before stays");
+    }
+
+    /// Typing finds the next row its words begin: again the same letter goes on to the next.
+    #[test]
+    fn typing_finds_a_row() {
+        let l = List::new(vec![Row::new("a", "เอกสาร"), Row::new("b", "Downloads"), Row::new("c", "ดนตรี"), Row::new("d", "desktop")]);
+        assert_eq!(find(&l, "d"), Some(1), "letters of any case");
+        let mut l2 = l.clone();
+        l2.chosen = Some(1);
+        assert_eq!(find(&l2, "d"), Some(3), "the next with it");
+        assert_eq!(find(&l2, "do"), Some(1), "more letters stay on the one chosen");
+        assert_eq!(find(&l, "ด"), Some(2), "Thai");
+        assert_eq!(find(&l, "x"), None);
+    }
+
+    /// New rows (a folder read again) keep the choice on the same ids.
+    #[test]
+    fn new_rows_keep_the_choice() {
+        let mut l = files(5);
+        l.click(1, false, false);
+        l.click(3, true, false);
+        let mut again = files(6);
+        again.rows.swap(1, 4);
+        l.set_rows(again.rows);
+        assert_eq!(l.selected(), vec![3, 4], "f3 stays fourth, f1 is now fifth");
+    }
+
+    /// The side of a file manager: headings, a meter, a button at a row's end.
+    #[test]
+    fn a_side_with_headings_meters_and_a_button() {
+        let mut l = List::new(vec![Row::heading("เครื่องนี้"), Row::new("disk", "ดิสก์ระบบ").icon("disk").meter(0.18), Row::new("usb", "PHAITEST").icon("usb").meter(0.42).action("eject")]);
+        l.compact = true;
+        let r = Rect::new(0, 0, 200, 32 * 3);
+        assert_eq!(hit_part(r, &l, 50, 32 + 10), Some(ListHit::Row(1)));
+        let a = action_rect(Rect::new(0, 64, 200, 32), 200);
+        assert_eq!(hit_part(r, &l, a.x + 4, a.y + 4), Some(ListHit::Action(2)));
+        assert_eq!(l.rows[1].meter, Some(0.18));
+    }
+
+    /// Only the rows in view are drawn: a hundred thousand files draw no slower than a page.
+    #[test]
+    fn a_huge_folder_draws_only_what_is_in_view() {
+        struct Count(usize);
+        impl Painter for Count {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                self.0 += 1;
+                10.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        for view in [View::Rows, View::Details, View::Icons(96), View::Small, View::Columns, View::Tiles] {
+            let mut l = files(100_000);
+            l.view = view;
+            l.columns = vec![Column::new("ชื่อ", 0), Column::new("ขนาด", 90)];
+            l.top = 50_000;
+            let mut p = Count(0);
+            let t = std::time::Instant::now();
+            draw(&mut p, Rect::new(0, 0, 800, 600), &l, true, "", &Theme::PHAI);
+            assert!(p.0 > 0 && p.0 < 400, "{view:?}: {} words drawn", p.0);
+            assert!(t.elapsed().as_millis() < 300, "{view:?}: {:?}", t.elapsed());
+        }
     }
 }

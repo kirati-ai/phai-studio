@@ -42,7 +42,7 @@ pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
 pub use combo::Combo;
 pub use launcher::Launcher;
-pub use list::{List, ListHit, Row};
+pub use list::{Column, List, ListHit, ListKey, Row, View};
 pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
 pub use scaled::Scaled;
@@ -258,6 +258,59 @@ fn text_rect(c: &Control, r: Rect) -> Rect {
     }
 }
 
+/// The parts of an address box's path that fit its place `r`, each with its place among them: from
+/// the last back, a "…" first (the part before them) when the first do not fit, as a file
+/// manager's address does.
+pub fn crumb_rects(p: &mut dyn Painter, r: Rect, parts: &[String], font_size: i32) -> Vec<(Rect, usize, bool)> {
+    let (size, _, _) = edit::metrics(r, font_size);
+    const SEP: i32 = 16;
+    let widths: Vec<i32> = parts.iter().map(|s| p.width(s, size, false).ceil() as i32 + 12).collect();
+    let room = r.w - 16;
+    let mut start = 0;
+    let dots = p.width("…", size, false).ceil() as i32 + 12 + SEP;
+    while start + 1 < parts.len() {
+        let w: i32 = widths[start..].iter().sum::<i32>() + SEP * (parts.len() - start - 1) as i32 + if start > 0 { dots } else { 0 };
+        if w <= room {
+            break;
+        }
+        start += 1;
+    }
+    let mut out = Vec::new();
+    let mut x = r.x + 6;
+    let (y, h) = (r.y + (r.h - 26) / 2, 26);
+    if start > 0 {
+        out.push((Rect::new(x, y, dots - SEP, h), start - 1, true));
+        x += dots;
+    }
+    for (k, w) in widths.iter().enumerate().skip(start) {
+        let w = (*w).min(r.right() - 8 - x).max(0);
+        out.push((Rect::new(x, y, w, h), k, false));
+        x += w + SEP;
+    }
+    out
+}
+
+/// An address box's path in parts with › between them, the last brighter.
+fn draw_crumbs(p: &mut dyn Painter, r: Rect, parts: &[String], font_size: i32, t: &Theme) {
+    let (size, _, _) = edit::metrics(r, font_size);
+    let base = r.y + (r.h as f32 / 2.0 + size * 0.36).round() as i32;
+    let rects = crumb_rects(p, r, parts, font_size);
+    let last = parts.len().saturating_sub(1);
+    for (n, &(cr, k, dots)) in rects.iter().enumerate() {
+        let words = if dots { "…".to_string() } else { fit(p, &parts[k], size, false, (cr.w - 12).max(0) as f32) };
+        let color = if k == last && !dots { t.text } else { t.dim };
+        p.text(&words, size, cr.x + 6, base, color, false);
+        if n + 1 < rects.len() {
+            // the › between two parts
+            let (cx, cy) = (cr.right() + 6, r.y + r.h / 2);
+            for d in 0..4 {
+                p.fill(Rect::new(cx + d, cy - 3 + d, 1, 1), crate::rgba(t.dim.0, t.dim.1, t.dim.2, 220));
+                p.fill(Rect::new(cx + d, cy + 3 - d, 1, 1), crate::rgba(t.dim.0, t.dim.1, t.dim.2, 220));
+            }
+        }
+    }
+}
+
 /// A combo's items as designed: its words, one a line (Studio writes the form's `items` so).
 pub fn designed_items(c: &Control) -> Vec<String> {
     c.text.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
@@ -357,6 +410,10 @@ pub struct Live {
     /// The form in English: its controls' English words by id (`ENGLISH` of its `_ui.rs`, from
     /// each control's `text_en`); none: its own (Thai) words.
     pub english: Option<&'static [(&'static str, &'static str)]>,
+    /// An address box's path as parts to click, by id (a file manager's ⌂ › phai › เอกสาร): shown
+    /// in place of its words while it has not the keyboard ([`Form::crumb_hit`]); a click beside
+    /// them gives it the keyboard to type a path, as before.
+    pub crumbs: HashMap<String, Vec<String>>,
 }
 
 impl Live {
@@ -487,6 +544,12 @@ impl<'a> Form<'a> {
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
 
+    /// The control of any kind at (x, y), if any (the last one drawn, on top; a right-click's).
+    pub fn hit_any(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).rev().find(|(c, r)| !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
+    }
+
     /// The menu bar's title at (x, y), if any (a panel of class `menubar`): the bar, the title's
     /// index, its menu's name and its place.
     pub fn bar_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize, String, Rect)> {
@@ -506,6 +569,18 @@ impl<'a> Form<'a> {
     pub fn text_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| matches!(c.kind, Kind::Edit | Kind::Text) && !live.hidden.contains(c.id) && r.contains(x, y))
+    }
+
+    /// A click on a part of an address box's path (it has not the keyboard): the box and the part's
+    /// place among [`Live::crumbs`] (the program goes there). None: not on a part (a click beside
+    /// them gives the box the keyboard, [`Form::click_text`]).
+    pub fn crumb_hit(&self, p: &mut dyn Painter, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        let (c, r) = self.text_box(area, live, x, y)?;
+        if !(c.kind == Kind::Edit && c.is("address")) || live.focus.as_deref() == Some(c.id) {
+            return None;
+        }
+        let parts = live.crumbs.get(c.id)?;
+        crumb_rects(p, r, parts, c.font_size).into_iter().find(|(cr, _, _)| cr.contains(x, y)).map(|(_, k, _)| (c, k))
     }
 
     /// A click at (x, y): a text box takes the keyboard and its caret goes where the click landed
@@ -557,12 +632,12 @@ impl<'a> Form<'a> {
             let cb = live.combo_mut(c);
             return combo::key(cb, k) != combo::KeyDid::Nothing;
         }
-        // a list: ↑ ↓ Home End choose a row
+        // a list: ↑ ↓ Home End choose a row (in a grid ← → too), Ctrl+A all of them
         if c.kind == Kind::List {
             let l = live.lists.entry(id).or_default();
             l.compact = c.is("compact");
-            let fit = list::rows_fit(r, l);
-            return list::key(l, k, fit);
+            let Some(lk) = list_key_of(k) else { return false };
+            return list::move_key(r, l, lk, false);
         }
         // a document's keys are its program's (it lays out its own words); anything else is not a box
         if !matches!(c.kind, Kind::Edit | Kind::Text) {
@@ -617,27 +692,80 @@ impl<'a> Form<'a> {
     /// on a row's "…" chooses it too and opens its menu under the "…" ([`Live::menu`]); the item
     /// chosen comes to the program as a menu's does, read with [`Live::row_choice`].
     pub fn click_list(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        match self.press_list(area, live, x, y, false, false)? {
+            (c, Some(ListHit::Row(i) | ListHit::More(i) | ListHit::Action(i))) => Some((c, i)),
+            _ => None,
+        }
+    }
+
+    /// A press in a list, with the keys held: it takes the keyboard; on a row, that row chosen
+    /// (`ctrl`: added or taken away, `shift`: the run from the anchor; a row's "…" opens its menu,
+    /// its button is the program's); on a details view's header, the column (to sort by) or the
+    /// edge between two (to widen); on the empty part (None), the choice cleared unless `ctrl` (a
+    /// band may be dragged from there: [`Form::band_list`]). None: not on a list.
+    pub fn press_list(&self, area: Rect, live: &mut Live, x: i32, y: i32, ctrl: bool, shift: bool) -> Option<(&'a Control<'a>, Option<ListHit>)> {
         let rects = self.layout(area);
         let (c, r) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y))?;
         live.focus = Some(c.id.to_string());
         let l = live.lists.entry(c.id.to_string()).or_default();
         l.compact = c.is("compact");
-        let at = list::hit_part(r, l, x, y)?;
-        let i = match at {
-            ListHit::Row(i) | ListHit::More(i) => i,
+        let Some(at) = list::hit_part(r, l, x, y) else {
+            if !ctrl && !shift {
+                l.marked.clear();
+                l.chosen = None;
+            }
+            return Some((c, None));
         };
-        l.chosen = Some(i);
-        if let ListHit::More(i) = at {
-            let h = list::row_height(l);
-            let w = if l.rows.len() > list::rows_fit(r, l) { r.w - 8 } else { r.w };
-            let m = list::more_rect(r.x, w, r.y + (i - l.top) as i32 * h, h);
-            let row = &l.rows[i];
-            let items = row.menu.iter().enumerate().map(|(k, words)| MenuItem::new(&list::menu_id(c.id, &row.id, k), words)).collect();
-            let mut menu = Menu::new(items, m.right(), m.bottom());
-            menu.width = 220;
-            live.menu = Some(menu);
+        match at {
+            ListHit::Row(i) => {
+                // a press on a row already among many chosen keeps them (it may be dragged away)
+                if ctrl || shift || !(l.marked.len() > 1 && l.marked.contains(&i)) {
+                    l.click(i, ctrl, shift);
+                } else {
+                    l.chosen = Some(i);
+                }
+            }
+            ListHit::More(i) => {
+                l.click(i, false, false);
+                let h = list::row_height(l);
+                let w = if l.rows.len() > list::rows_fit(r, l) { r.w - 8 } else { r.w };
+                let m = list::more_rect(r.x, w, r.y + (i - l.top) as i32 * h, h);
+                let row = &l.rows[i];
+                let items = row.menu.iter().enumerate().map(|(k, words)| MenuItem::new(&list::menu_id(c.id, &row.id, k), words)).collect();
+                let mut menu = Menu::new(items, m.right(), m.bottom());
+                menu.width = 220;
+                live.menu = Some(menu);
+            }
+            ListHit::Action(_) | ListHit::Head(_) | ListHit::Edge(_) => {}
         }
-        Some((c, i))
+        Some((c, Some(at)))
+    }
+
+    /// A band dragged over list `id` from `from` to `to`: the rows it touches chosen (`keep`:
+    /// those chosen when it began stay, Ctrl held); `None` for `to` ends the band.
+    pub fn band_list(&self, area: Rect, live: &mut Live, id: &str, from: (i32, i32), to: Option<(i32, i32)>, keep: &std::collections::BTreeSet<usize>) {
+        let Some(r) = self.rect(area, id) else { return };
+        let Some(l) = live.lists.get_mut(id) else { return };
+        match to {
+            Some(to) => list::band(r, l, from, to, keep),
+            None => l.band = None,
+        }
+    }
+
+    /// A key of list `id`'s own with Shift's state ([`list::move_key`]): Shift and the arrows
+    /// choose a run. True when the key was the list's.
+    pub fn list_key(&self, area: Rect, live: &mut Live, id: &str, k: list::ListKey, shift: bool) -> bool {
+        let Some(r) = self.rect(area, id) else { return false };
+        let compact = self.get(id).is_some_and(|c| c.is("compact"));
+        let l = live.lists.entry(id.to_string()).or_default();
+        l.compact = compact;
+        list::move_key(r, l, k, shift)
+    }
+
+    /// The row of list `id` at (x, y), if any (a double-click's, a right-click's).
+    pub fn list_row_at(&self, area: Rect, live: &Live, id: &str, x: i32, y: i32) -> Option<usize> {
+        let r = self.rect(area, id)?;
+        list::hit(r, live.lists.get(id)?, x, y)
     }
 
     /// A click for the form's combos, asked before anything else (an open list lies over the
@@ -752,8 +880,7 @@ impl<'a> Form<'a> {
         let Some((c, r)) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y)) else { return false };
         let l = live.lists.entry(c.id.to_string()).or_default();
         l.compact = c.is("compact");
-        let fit = list::rows_fit(r, l);
-        l.scroll(lines, fit);
+        list::scroll_in(r, l, lines);
         true
     }
 
@@ -1258,6 +1385,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 };
                 let focused = live.focus.as_deref() == Some(c.id);
                 let bare = c.kind == Kind::Edit && c.is("address");
+                // an address box's path in parts, while it has not the keyboard
+                if let Some(parts) = live.crumbs.get(c.id).filter(|v| bare && !focused && !v.is_empty()) {
+                    draw_crumbs(p, r, parts, c.font_size, t);
+                    continue;
+                }
                 edit::draw_in(p, e, text_rect(c, r), c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
                 if c.kind == Kind::Edit && c.is("password") {
                     let eye = eye_rect(r);
@@ -1309,6 +1441,21 @@ pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, spri
         let lit = |id: &str| springs.map(|s| s.get(&format!("dialog#{id}"))).unwrap_or(0.0);
         dialog::draw(p, d, area, t, live.phase, &lit);
     }
+}
+
+/// The list's key an edit key is (↑ ↓ ← → Home End; Ctrl+A all), if any.
+pub fn list_key_of(k: EditKey) -> Option<list::ListKey> {
+    use list::ListKey as L;
+    Some(match k {
+        EditKey::Up => L::Up,
+        EditKey::Down => L::Down,
+        EditKey::Left => L::Left,
+        EditKey::Right => L::Right,
+        EditKey::Home => L::Home,
+        EditKey::End => L::End,
+        EditKey::SelectAll => L::All,
+        _ => return None,
+    })
 }
 
 /// Words cut to fit `max` pixels, with an ellipsis (cut between characters, never inside a Thai
@@ -1665,6 +1812,44 @@ mod tests {
         assert!(p.words.iter().any(|w| w.0 == "Go") && p.words.iter().any(|w| w.0 == "Search or type a web address"), "{:?}", p.words);
     }
 
+    /// An address box with a path in parts (phai-files): the parts drawn while it has not the
+    /// keyboard, a click on one is the program's (where to go), a click beside them gives the box
+    /// the keyboard with its words all chosen; a long path shows a "…" for its first parts.
+    #[test]
+    fn an_address_box_with_a_path_in_parts() {
+        static BAR: Form = Form {
+            name: "Files",
+            title: "",
+            size: [400, 60],
+            controls: &[ctl(Kind::Edit, "path", "", [10, 10, 380, 36], LEFT | TOP | RIGHT, "address", "", "")],
+        };
+        let area = Rect::new(0, 0, 400, 60);
+        let mut live = Live::default();
+        live.edits.insert("path".into(), Edit::new("/home/phai/เอกสาร"));
+        live.crumbs.insert("path".into(), vec!["phai".into(), "เอกสาร".into(), "งานประชุม".into()]);
+        let mut p = Paper::new(400, 60);
+        draw(&mut p, &BAR, area, &live, None);
+        let words: Vec<&str> = p.words.iter().map(|w| w.0.as_str()).collect();
+        assert_eq!(words, vec!["phai", "เอกสาร", "งานประชุม"], "the parts, not the words");
+        let rects = crumb_rects(&mut p, Rect::new(10, 10, 380, 36), &live.crumbs["path"], 0);
+        let second = rects[1].0;
+        assert_eq!(BAR.crumb_hit(&mut p, area, &live, second.x + 4, 28).map(|(c, k)| (c.id, k)), Some(("path", 1)));
+        assert_eq!(BAR.crumb_hit(&mut p, area, &live, 370, 28), None, "beside the parts");
+        assert!(BAR.click_text(&mut p, area, &mut live, 370, 28));
+        assert_eq!(live.edits["path"].selection(), Some((0, "/home/phai/เอกสาร".len())), "typing a path: all of it chosen");
+        assert_eq!(BAR.crumb_hit(&mut p, area, &live, second.x + 4, 28), None, "with the keyboard it is a box to type in");
+        let mut p = Paper::new(400, 60);
+        draw(&mut p, &BAR, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0.contains("home")), "with the keyboard: the words");
+        // a long path: its first parts behind a "…" that goes to the part before those shown
+        let long: Vec<String> = (0..12).map(|i| format!("โฟลเดอร์ที่ {i}")).collect();
+        let rects = crumb_rects(&mut p, Rect::new(10, 10, 380, 36), &long, 0);
+        assert!(rects[0].2, "a \"…\" first");
+        assert_eq!(rects.last().unwrap().1, 11, "the last part always shown");
+        assert_eq!(rects[0].1 + 1, rects[1].1, "the \"…\" is the part before the first shown");
+        assert!(rects.iter().all(|r| r.0.right() <= 390), "inside the box");
+    }
+
     /// A flat button shows no edge at rest; under the pointer its rim comes up.
     #[test]
     fn a_flat_button_shows_its_edge_only_under_the_pointer() {
@@ -1974,7 +2159,7 @@ mod tests {
         let mut live = Live::default();
         live.check_choice(&["s1", "s2"], "s1");
         live.check_choice(&["s1", "s2"], "s2");
-        live.lists.insert("apps".into(), List { rows: vec![Row::new("a", "ไผ่")], chosen: Some(0), top: 0, compact: false });
+        live.lists.insert("apps".into(), List { rows: vec![Row::new("a", "ไผ่")], chosen: Some(0), ..List::default() });
         let mut p = Paper::new(400, 300);
         draw(&mut p, &FORM, area, &live, None);
         let bold = |p: &Paper, s: &str| p.words.iter().find(|w| w.0 == s).unwrap_or_else(|| panic!("{s}: {:?}", p.words)).4;
