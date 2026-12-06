@@ -887,7 +887,10 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 if k > 0.01 && !on {
                     p.round(r, 9.0, &mut |_, _, _| t.lit((22.0 * k.min(1.2)) as u8));
                 }
-                if !c.image.is_empty() {
+                // class `tile tile-<colour>` (Look 2): its icon white on a tile of its colour
+                if !c.image.is_empty() && c.is("tile") {
+                    modern::tile(p, Rect::new(r.x + 8, r.y + (r.h - 22) / 2, 22, 22), &format!("{}-16", c.image), modern::tile_colour(c.class));
+                } else if !c.image.is_empty() {
                     p.icon(&format!("{}-16", c.image), r.x + 12, r.y + (r.h - 16) / 2, if on { t.accent } else { t.dim });
                 }
                 // the row checked shows by its pill and brighter words, never bold (the owner, 2026-12-05:

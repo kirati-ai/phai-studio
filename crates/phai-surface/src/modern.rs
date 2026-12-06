@@ -39,7 +39,9 @@ pub fn tile(p: &mut dyn Painter, r: Rect, icon: &str, col: Rgb) {
         let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
         rgba(m(top.0, col.0), m(top.1, col.1), m(top.2, col.2), 255)
     });
-    if !icon.is_empty() {
+    if icon.ends_with("-16") {
+        p.icon(icon, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, (255, 255, 255));
+    } else if !icon.is_empty() {
         if r.w >= 28 {
             p.icon_sized(icon, r, (255, 255, 255));
         } else {

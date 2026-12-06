@@ -587,6 +587,7 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     ผ่าน `FORM.click_combo` เหมือน combo ปกติ (`ComboClick::Chose`)
   - `panel` class `group` = การ์ดกลุ่มมนของแถวตั้งค่า; `label` class `section` = หัวข้อกลุ่มเล็กจาง
   - `picture` class `tile tile-<สี>` = ไอคอนขาวบนสี่เหลี่ยมมนสี (`gray slate blue violet green orange pink teal red indigo`)
+  - `button` class `nav tile tile-<สี>` = แถวของรายการหน้าที่ไอคอนอยู่บนสี่เหลี่ยมสี (แถบข้างของหน้าตั้งค่า)
 - **หน้าตาเลือกด้วย `class`**:
   - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`, `right` / `center` (ชิดขวา / กลาง)
   - `button`: แคปซูลแก้ว ชี้แล้วพองเด้งแบบหยดน้ำ; `primary` มีแสงมรกต; มี `image` = ไอคอนหน้าคำ;
