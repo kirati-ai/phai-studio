@@ -8,7 +8,14 @@
 //! [`Chart::hit`] says what is under the mouse, from where the last drawing put things.
 
 mod dial;
+mod more;
+pub mod plot;
+pub mod round;
+pub mod style;
+pub mod svg;
 pub use dial::{parse_bins, parse_sectors, Rose};
+pub use round::{PieLabels, PieWords};
+pub use style::{format_number, number_or_none, parse_color, parse_marks, parse_palette, yes, Axis, Dash, Empty, Mark, Marker, Style, Trend};
 
 /// A colour with how opaque it is (255: solid).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -64,6 +71,14 @@ pub enum Type {
     Windrose,
     /// A helideck seen from above with its wind sock blowing as the last row says ([`dial`]).
     Windsock,
+    /// Points at X (the first column: numbers or times) and Y.
+    Scatter,
+    /// One value on a dial with coloured bands: the first series' last.
+    Gauge,
+    /// Each series a shape round the categories.
+    Radar,
+    /// A table of colours: categories down, series across.
+    Heatmap,
 }
 
 impl Type {
@@ -79,6 +94,10 @@ impl Type {
             "compass" | "dial" => Type::Compass,
             "windrose" | "wind_rose" | "rose" => Type::Windrose,
             "windsock" | "wind_sock" | "helideck" => Type::Windsock,
+            "scatter" | "xy" | "point" => Type::Scatter,
+            "gauge" | "meter" => Type::Gauge,
+            "radar" | "spider" => Type::Radar,
+            "heatmap" | "heat_map" | "heat" => Type::Heatmap,
             _ => Type::Column,
         }
     }
@@ -225,14 +244,6 @@ pub fn show_number(v: f64, step: f64) -> String {
     out
 }
 
-fn number_or_dash(v: f64, step: f64) -> String {
-    if v.is_finite() {
-        show_number(v, if v.fract().abs() > 1e-9 { step.min(0.01) } else { step.max(1.0) })
-    } else {
-        "-".into()
-    }
-}
-
 /// The series' colours: the theme's accent first, then colours apart from it and each other.
 pub fn palette(accent: Option<Rgba>) -> Vec<Rgba> {
     let first = accent.unwrap_or(Rgba::rgb(0x12, 0x85, 0x5f));
@@ -343,6 +354,23 @@ pub trait Surface {
             self.line(&v, c, 1.0);
         }
     }
+    /// Words turned by `degrees` (-90: up the left) about `x, y` - for 90 and -90 centred on it
+    /// (an axis' title), for others ending there (names along an axis). A surface that cannot
+    /// turn words writes them level.
+    fn text_turned(&mut self, s: &str, x: f32, y: f32, degrees: f32, c: Rgba, bold: bool) {
+        let w = self.text_width(s, bold);
+        let h = self.text_height();
+        if degrees.abs() > 89.0 {
+            self.text(s, Rect::new(x, y - w / 2.0, x + w + 2.0, y + w / 2.0), c, bold, Across::Left, Down::Middle);
+        } else {
+            self.text(s, Rect::new(x - w - 2.0, y, x, y + h), c, bold, Across::Right, Down::Top);
+        }
+    }
+    /// What is drawn from now on kept inside `r`; `None`: everywhere again. A surface without
+    /// it draws everywhere.
+    fn clip(&mut self, r: Option<Rect>) {
+        let _ = r;
+    }
     /// Words `size` pixels high in the middle of `r` (a dial's bearing in big digits). A surface
     /// with one size of words writes them as [`Surface::text`] does.
     fn big_text(&mut self, s: &str, r: Rect, c: Rgba, bold: bool, size: f32) {
@@ -369,11 +397,6 @@ impl Dock {
             _ => Dock::Top,
         }
     }
-}
-
-/// A number from words, or none for empty or not a number (`ValueMin`, `Wrap`...).
-pub fn number_or_none(s: &str) -> Option<f64> {
-    s.trim().parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 /// The time of day a category's name says, in seconds: `11:05`, `11:05:30`, or a date then the
@@ -443,24 +466,49 @@ pub fn time_marks(labels: &[String], room: f32, name_w: f32) -> Option<Vec<(f32,
     Some(out)
 }
 
-/// A point's mark, series `k`'s shape: a circle, a triangle, a square, a triangle down, a diamond.
-fn marker(s: &mut dyn Surface, x: f32, y: f32, r: f32, k: usize, c: Rgba) {
-    match k % 5 {
-        0 => s.dot(x, y, r, c),
-        1 => s.polygon(&[(x, y - r * 1.25), (x + r * 1.15, y + r * 0.8), (x - r * 1.15, y + r * 0.8)], c),
-        2 => s.fill_rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7, c),
-        3 => s.polygon(&[(x, y + r * 1.25), (x + r * 1.15, y - r * 0.8), (x - r * 1.15, y - r * 0.8)], c),
-        _ => s.polygon(&[(x, y - r * 1.25), (x + r * 1.05, y), (x, y + r * 1.25), (x - r * 1.05, y)], c),
-    }
+/// How columns, bars and areas stand: side by side, one on another, or as shares of 100%.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Stack {
+    #[default]
+    None,
+    Stacked,
+    Percent,
+}
+
+/// What dragging and the mouse wheel zoom into at run time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Zoom {
+    None,
+    /// Along the categories (time).
+    #[default]
+    X,
+    Y,
+    XY,
+}
+
+/// A drag at run time: choosing a part to zoom into, or moving the part shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drag {
+    pub start: (f32, f32),
+    pub now: (f32, f32),
+    pub pan: bool,
+    view0: (f64, f64),
 }
 
 /// A chart: what it shows and how, and where its last drawing put things (for the mouse).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Chart {
     pub kind: Type,
     pub title: String,
+    pub subtitle: String,
+    pub title_align: Across,
     pub data: Data,
     pub legend: bool,
+    /// Where the legend is: over the chart, beside it on the right or under it.
+    pub legend_at: Dock,
+    pub legend_title: String,
+    /// Each series' last value after its name.
+    pub legend_values: bool,
     /// How many categories [`Chart::add_point`] keeps; 0 all.
     pub max_points: usize,
     /// The category (or slice) under the mouse, shown with its values.
@@ -475,39 +523,281 @@ pub struct Chart {
     pub directions: usize,
     /// How a helideck's H is turned, degrees clockwise (the platform's heading).
     pub heading: f64,
-    /// The value axis' lowest, highest and step, when set (`ValueMin`, `ValueMax`, `ValueStep`);
-    /// unset, from the values. Values past them are drawn at the edge.
-    pub value_min: Option<f64>,
-    pub value_max: Option<f64>,
-    pub value_step: Option<f64>,
+    /// Its colours in place of the theme's (`Palette`).
+    pub palette: Option<Vec<Rgba>>,
+    /// The drawing's own background (`PlotBackColor`).
+    pub plot_back: Option<Rgba>,
+    /// The words while there is no data; empty: "No data yet".
+    pub empty_text: String,
+    /// Each point of a line or an area marked, each series its own shape.
+    pub markers: bool,
     /// Values that go round, as directions do (360): a line crossing north leaves at one edge and
     /// comes back at the other, not a spike across the chart; its axis 0 to this unless set.
     pub wrap: Option<f64>,
-    /// Each point of a line or an area marked, each series its own shape (circle, triangle,
-    /// square, triangle down, diamond) - told apart in grey print too.
-    pub markers: bool,
-    /// Where the legend is: over the chart, beside it on the right or under it.
-    pub legend_at: Dock,
-    xs: Vec<f32>,
-    plot: Rect,
-    slices: Vec<(f32, f32)>,
-    center: (f32, f32, f32),
+    /// The axes: across, up the left, up the right.
+    pub x: Axis,
+    pub y: Axis,
+    pub y2: Axis,
+    /// Each series' own settings, by place.
+    pub styles: Vec<Style>,
+    pub stacked: Stack,
+    /// How much of its room a group of columns fills, 0.05 to 1.
+    pub bar_width: f32,
+    /// Columns' corners in design pixels; none: rounded a little.
+    pub bar_corner: Option<f32>,
+    /// Where a pie starts, degrees from the top.
+    pub pie_start: f32,
+    pub clockwise: bool,
+    /// A doughnut's hole, a share of its width.
+    pub hole: f32,
+    pub pie_labels: PieLabels,
+    pub pie_words: PieWords,
+    /// Slices pulled out, by name.
+    pub explode: Vec<String>,
+    /// Slices smaller than this percent gathered as "Others".
+    pub others_below: Option<f64>,
+    /// A doughnut's middle in place of "Total".
+    pub center_text: String,
+    pub up: Rgba,
+    pub down: Rgba,
+    /// Candles that rose drawn hollow.
+    pub hollow: bool,
+    /// A fifth column as bars along the bottom.
+    pub volume: bool,
+    /// Lines and bands across (`ReferenceLines`).
+    pub marks: Vec<Mark>,
+    pub zoom: Zoom,
+    pub crosshair: bool,
+    /// Its own menu on a right click: copy, save as PNG, SVG or CSV, print, the whole.
+    pub menu: bool,
+    /// The part zoomed into, along the categories (their places from 0) or a scatter chart's X.
+    pub view: Option<(f64, f64)>,
+    /// The values zoomed into.
+    pub yview: Option<(f64, f64)>,
+    /// Series hidden by a click on their names in the legend.
+    pub off: Vec<bool>,
+    /// The mouse over it, and what it is dragging.
+    pub pointer: Option<(f32, f32)>,
+    pub drag: Option<Drag>,
+    // where the last drawing put things
+    pub(crate) xs: Vec<f32>,
+    pub(crate) plot: Rect,
+    pub(crate) slices: Vec<(f32, f32)>,
+    pub(crate) slice_of: Vec<Option<usize>>,
+    pub(crate) center: (f32, f32, f32),
+    pub(crate) legend_hits: Vec<(Rect, usize)>,
+    pub(crate) along: Option<plot::Along>,
+    pub(crate) yscale: Option<plot::Scale>,
+    pub(crate) y2scale: Option<plot::Scale>,
 }
+
+impl Default for Chart {
+    fn default() -> Chart {
+        Chart {
+            kind: Type::Column,
+            title: String::new(),
+            subtitle: String::new(),
+            title_align: Across::Left,
+            data: Data::default(),
+            legend: true,
+            legend_at: Dock::Top,
+            legend_title: String::new(),
+            legend_values: false,
+            max_points: 0,
+            hot: None,
+            sectors: vec![],
+            bins: vec![],
+            calm: None,
+            directions: 0,
+            heading: 0.0,
+            palette: None,
+            plot_back: None,
+            empty_text: String::new(),
+            markers: false,
+            wrap: None,
+            x: Axis::categories(),
+            y: Axis::values(),
+            y2: Axis::values(),
+            styles: vec![],
+            stacked: Stack::None,
+            bar_width: 0.72,
+            bar_corner: None,
+            pie_start: 0.0,
+            clockwise: true,
+            hole: 0.58,
+            pie_labels: PieLabels::None,
+            pie_words: PieWords::Percent,
+            explode: vec![],
+            others_below: None,
+            center_text: String::new(),
+            up: UP,
+            down: DOWN,
+            hollow: false,
+            volume: false,
+            marks: vec![],
+            zoom: Zoom::X,
+            crosshair: false,
+            menu: true,
+            view: None,
+            yview: None,
+            off: vec![],
+            pointer: None,
+            drag: None,
+            xs: vec![],
+            plot: Rect::default(),
+            slices: vec![],
+            slice_of: vec![],
+            center: (0.0, 0.0, 0.0),
+            legend_hits: vec![],
+            along: None,
+            yscale: None,
+            y2scale: None,
+        }
+    }
+}
+
+/// Every setting [`Chart::set`] knows, by its `.phf` name (besides each axis' own: `x_`, `y_` and
+/// `y2_` before one of [`AXIS_NAMES`]).
+pub const NAMES: &[&str] = &[
+    "chart_type", "text", "subtitle", "title_align", "legend", "legend_docking", "legend_title", "legend_values", "max_points",
+    "sectors", "speed_bins", "calm", "heading", "directions", "palette", "plot_back_color", "empty_text", "markers", "wrap",
+    "stacked", "bar_width", "bar_corner", "pie_start", "pie_clockwise", "hole_size", "pie_labels", "pie_format", "explode",
+    "others_below", "center_text", "up_color", "down_color", "hollow", "volume", "reference_lines", "zoom", "crosshair",
+    "chart_menu",
+];
+
+/// The names each axis takes after its letter (`x_title`, `y_min`, `y2_format`...).
+pub const AXIS_NAMES: &[&str] = &["min", "max", "step", "minor_step", "title", "format", "labels", "reversed", "log", "grid", "minor_grid", "visible", "crossing", "label_angle"];
 
 impl Chart {
     /// An empty chart of columns with its legend.
     pub fn new() -> Chart {
-        Chart { legend: true, ..Default::default() }
+        Chart::default()
     }
 
-    /// One more category at the end with its values, the first dropped past `max_points`.
+    /// One setting by its `.phf` name and its value as words, as the form, code and Studio's
+    /// Properties give it - the same names everywhere. False for a name it does not know.
+    pub fn set(&mut self, name: &str, v: &str) -> bool {
+        let num = number_or_none;
+        match name {
+            "chart_type" => {
+                self.kind = Type::from_name(v);
+                self.hot = None;
+                self.view = None;
+                self.yview = None;
+            }
+            "text" | "title" => self.title = v.to_string(),
+            "subtitle" => self.subtitle = v.to_string(),
+            "title_align" => {
+                self.title_align = match v.trim().to_ascii_lowercase().as_str() {
+                    "center" => Across::Center,
+                    "right" => Across::Right,
+                    _ => Across::Left,
+                }
+            }
+            "legend" => self.legend = v.trim().is_empty() || yes(v),
+            "legend_docking" => self.legend_at = Dock::from_name(v),
+            "legend_title" => self.legend_title = v.to_string(),
+            "legend_values" => self.legend_values = yes(v),
+            "max_points" => self.max_points = v.trim().parse::<usize>().unwrap_or(0),
+            "sectors" => self.sectors = parse_sectors(v),
+            "speed_bins" => self.bins = parse_bins(v),
+            "calm" => self.calm = num(v),
+            "heading" => self.heading = num(v).unwrap_or(0.0),
+            "directions" => self.directions = v.trim().parse::<usize>().unwrap_or(0),
+            "palette" => self.palette = parse_palette(v),
+            "plot_back_color" => self.plot_back = parse_color(v),
+            "empty_text" => self.empty_text = v.to_string(),
+            "markers" => self.markers = yes(v),
+            "wrap" => self.wrap = num(v).filter(|w| *w > 0.0),
+            // the names before the axes had letters (2026-12-06): the values' axis
+            "value_min" => self.y.min = num(v),
+            "value_max" => self.y.max = num(v),
+            "value_step" => self.y.step = num(v).filter(|s| *s > 0.0),
+            "stacked" => {
+                self.stacked = match v.trim().to_ascii_lowercase().as_str() {
+                    "stacked" | "true" | "yes" => Stack::Stacked,
+                    "percent" | "stacked100" | "100" => Stack::Percent,
+                    _ => Stack::None,
+                }
+            }
+            "bar_width" => self.bar_width = num(v).map_or(0.72, |w| (w as f32 / if w > 1.0 { 100.0 } else { 1.0 }).clamp(0.05, 1.0)),
+            "bar_corner" => self.bar_corner = num(v).map(|c| c.clamp(0.0, 50.0) as f32),
+            "pie_start" => self.pie_start = num(v).unwrap_or(0.0) as f32,
+            "pie_clockwise" => self.clockwise = v.trim().is_empty() || yes(v),
+            "hole_size" => self.hole = num(v).map_or(0.58, |h| (h as f32 / if h > 1.0 { 100.0 } else { 1.0 }).clamp(0.0, 0.95)),
+            "pie_labels" => self.pie_labels = PieLabels::from_name(v),
+            "pie_format" => self.pie_words = PieWords::from_name(v),
+            "explode" => self.explode = v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+            "others_below" => self.others_below = num(v.trim().trim_end_matches('%')).filter(|p| *p > 0.0),
+            "center_text" => self.center_text = v.to_string(),
+            "up_color" => self.up = parse_color(v).unwrap_or(UP),
+            "down_color" => self.down = parse_color(v).unwrap_or(DOWN),
+            "hollow" => self.hollow = yes(v),
+            "volume" => self.volume = yes(v),
+            "reference_lines" => self.marks = parse_marks(v),
+            "zoom" => {
+                self.zoom = match v.trim().to_ascii_lowercase().as_str() {
+                    "none" | "false" | "no" => Zoom::None,
+                    "y" => Zoom::Y,
+                    "xy" | "both" => Zoom::XY,
+                    _ => Zoom::X,
+                };
+                if self.zoom == Zoom::None {
+                    self.view = None;
+                    self.yview = None;
+                }
+            }
+            "crosshair" => self.crosshair = yes(v),
+            "chart_menu" => self.menu = v.trim().is_empty() || yes(v),
+            _ => {
+                let axis = if let Some(rest) = name.strip_prefix("y2_") {
+                    Some((&mut self.y2, rest))
+                } else if let Some(rest) = name.strip_prefix("y_") {
+                    Some((&mut self.y, rest))
+                } else {
+                    name.strip_prefix("x_").map(|rest| (&mut self.x, rest))
+                };
+                return match axis {
+                    Some((a, rest)) => a.set(rest, v),
+                    None => false,
+                };
+            }
+        }
+        true
+    }
+
+    /// Series `k`'s own setting by its name (`color`, `marker`, `axis`...; [`style::STYLE_NAMES`]).
+    pub fn set_series(&mut self, k: usize, name: &str, v: &str) -> bool {
+        if k > 1000 {
+            return false;
+        }
+        if self.styles.len() <= k {
+            self.styles.resize(k + 1, Style::default());
+        }
+        self.styles[k].set(name, v)
+    }
+
+    /// One more category at the end with its values, the first dropped past `max_points`. A part
+    /// zoomed into stays on the same points as the oldest go - or, when it showed the newest,
+    /// goes on showing the newest.
     pub fn add_point(&mut self, label: &str, values: &[f64]) {
+        let before = self.data.labels.len();
+        let follow = self.view.is_some_and(|(_, b)| b >= before as f64 - 1.0);
         self.data.labels.push(label.to_string());
         self.data.values.push(values.to_vec());
+        let mut over = 0;
         if self.max_points > 0 {
-            let over = self.data.labels.len().saturating_sub(self.max_points);
+            over = self.data.labels.len().saturating_sub(self.max_points);
             self.data.labels.drain(..over);
             self.data.values.drain(..over);
+        }
+        if self.kind != Type::Scatter {
+            if let Some((a, b)) = self.view {
+                let shift = if follow { 1.0 - over as f64 } else { -(over as f64) };
+                let (a, b) = (a + shift, b + shift);
+                self.view = (b > -0.5 && a < self.data.labels.len() as f64 - 0.5).then_some((a, b));
+            }
         }
     }
 
@@ -516,22 +806,53 @@ impl Chart {
         self.data.labels.clear();
         self.data.values.clear();
         self.hot = None;
+        self.view = None;
+        self.yview = None;
+    }
+
+    /// The table as CSV text (Export > CSV): its headings, then each category and its values.
+    pub fn csv(&self) -> String {
+        let cell = |c: &str| if c.contains([',', '"', '\n']) { format!("\"{}\"", c.replace('"', "\"\"")) } else { c.to_string() };
+        let mut out = String::new();
+        let heads: Vec<String> = if self.data.headers.is_empty() { std::iter::once(String::new()).chain(self.data.series()).collect() } else { self.data.headers.clone() };
+        out.push_str(&heads.iter().map(|h| cell(h)).collect::<Vec<_>>().join(","));
+        out.push('\n');
+        for (i, l) in self.data.labels.iter().enumerate() {
+            let mut row = vec![cell(l)];
+            row.extend(self.data.values[i].iter().map(|v| if v.is_finite() { format!("{v}") } else { String::new() }));
+            out.push_str(&row.join(","));
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Whether this chart has axes (and so zooms, pans and shows a crosshair).
+    pub fn on_axes(&self) -> bool {
+        matches!(self.kind, Type::Column | Type::Bar | Type::Line | Type::Area | Type::Candlestick | Type::Scatter)
     }
 
     /// The category, or the slice, at a point - as the last drawing put them.
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        if self.kind.round() {
-            let (cx, cy, rad) = self.center;
-            let (dx, dy) = (x - cx, y - cy);
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist > rad || (self.kind == Type::Doughnut && dist < rad * 0.58) {
-                return None;
+        let n = self.data.labels.len();
+        match self.kind {
+            Type::Pie | Type::Doughnut => return round::hit(self, x, y),
+            Type::Radar => {
+                let (cx, cy, rad) = self.center;
+                if n < 3 || ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() > rad * 1.15 {
+                    return None;
+                }
+                let a = ((y - cy).atan2(x - cx).to_degrees() + 90.0).rem_euclid(360.0);
+                return Some(((a / (360.0 / n as f32)).round() as usize) % n);
             }
-            let mut a = dy.atan2(dx).to_degrees();
-            while a < -90.0 {
-                a += 360.0;
+            Type::Heatmap => {
+                let p = self.plot;
+                if n == 0 || x < p.left || x > p.right || y < p.top || y >= p.bottom {
+                    return None;
+                }
+                return Some((((y - p.top) / (p.bottom - p.top) * n as f32) as usize).min(n - 1));
             }
-            return self.slices.iter().position(|(s, w)| a >= *s && a < s + w);
+            Type::Gauge | Type::Compass | Type::Windrose | Type::Windsock => return None,
+            _ => {}
         }
         if self.xs.is_empty() {
             return None;
@@ -540,464 +861,231 @@ impl Chart {
         if x < p.left || x > p.right || y < p.top || y > p.bottom {
             return None;
         }
-        let along = if self.kind == Type::Bar { y } else { x };
-        self.xs.iter().enumerate().min_by(|a, b| (a.1 - along).abs().total_cmp(&(b.1 - along).abs())).map(|(i, _)| i)
+        let across = self.kind == Type::Bar;
+        let along = if across { y } else { x };
+        let (lo, hi) = if across { (p.top, p.bottom) } else { (p.left, p.right) };
+        self.xs.iter().enumerate().filter(|(_, v)| **v >= lo - 1.0 && **v <= hi + 1.0).min_by(|a, b| (a.1 - along).abs().total_cmp(&(b.1 - along).abs())).map(|(i, _)| i)
+    }
+
+    fn in_plot(&self, x: f32, y: f32) -> bool {
+        let p = self.plot;
+        x >= p.left && x <= p.right && y >= p.top && y <= p.bottom
+    }
+
+    /// The mouse moved to `x, y`: what is under it, a drag going on. True when it must be drawn again.
+    pub fn hover(&mut self, x: f32, y: f32) -> bool {
+        let before = (self.hot, self.pointer);
+        self.pointer = Some((x, y));
+        if let Some(mut d) = self.drag {
+            d.now = (x, y);
+            self.drag = Some(d);
+            if d.pan {
+                if let Some(a) = &self.along {
+                    let (p0, p1) = if a.across { (d.start.1, y) } else { (d.start.0, x) };
+                    let dv = a.value(p1) - a.value(p0);
+                    let (v0, v1) = d.view0;
+                    let span = v1 - v0;
+                    let (lo, hi) = a.all;
+                    let start = (v0 - dv).clamp(lo, (hi - span).max(lo));
+                    self.view = Some((start, start + span));
+                }
+            }
+            return true;
+        }
+        self.hot = self.hit(x, y);
+        self.hot != before.0 || (self.crosshair && self.pointer != before.1)
+    }
+
+    /// The mouse left it.
+    pub fn leave(&mut self) -> bool {
+        self.pointer = None;
+        if self.drag.is_some() {
+            return false;
+        }
+        self.hot.take().is_some() || self.crosshair
+    }
+
+    /// A button pressed at `x, y` (`pan`: the middle button, or with Ctrl): a name in the legend
+    /// hides or shows its series; on the drawing, a drag starts. True when it must be drawn again.
+    pub fn press(&mut self, x: f32, y: f32, pan: bool) -> bool {
+        if let Some(&(_, k)) = self.legend_hits.iter().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+            if self.off.len() <= k {
+                self.off.resize(k + 1, false);
+            }
+            self.off[k] = !self.off[k];
+            return true;
+        }
+        if self.zoom == Zoom::None || !self.on_axes() || !self.in_plot(x, y) {
+            return false;
+        }
+        let view0 = self.along.as_ref().map_or((0.0, 1.0), |a| (a.v0, a.v1));
+        let pan = pan && self.view.is_some();
+        self.drag = Some(Drag { start: (x, y), now: (x, y), pan, view0 });
+        pan
+    }
+
+    /// The button let go: a part chosen is zoomed into. True when it must be drawn again.
+    pub fn release(&mut self, x: f32, y: f32) -> bool {
+        let Some(d) = self.drag.take() else { return false };
+        if d.pan {
+            return true;
+        }
+        let (Some(a), Some(ys)) = (self.along.clone(), self.yscale) else { return true };
+        let across = a.across;
+        let (dx, dy) = ((x - d.start.0).abs(), (y - d.start.1).abs());
+        let cat = matches!(self.zoom, Zoom::X | Zoom::XY);
+        let val = matches!(self.zoom, Zoom::Y | Zoom::XY);
+        let (cat_d, val_d) = if across { (dy, dx) } else { (dx, dy) };
+        if cat && cat_d >= 5.0 {
+            let (p0, p1) = if across { (d.start.1, y) } else { (d.start.0, x) };
+            let (v0, v1) = (a.value(p0), a.value(p1));
+            let (v0, v1) = (v0.min(v1), v0.max(v1));
+            // at least one category (or a little of a scatter chart's span)
+            let least = if a.xs.is_some() { (a.all.1 - a.all.0) * 1e-6 } else { 1.0 };
+            if v1 - v0 >= least {
+                self.view = Some((v0.max(a.all.0), v1.min(a.all.1)));
+            }
+        }
+        if val && val_d >= 5.0 {
+            let (p0, p1) = if across { (d.start.0, x) } else { (d.start.1, y) };
+            let (v0, v1) = (ys.value(p0), ys.value(p1));
+            if (v1 - v0).abs() > 1e-12 {
+                self.yview = Some((v0.min(v1), v0.max(v1)));
+            }
+        }
+        true
+    }
+
+    /// The mouse wheel at `x, y`: `steps` up (in) or down (out). True when it must be drawn again.
+    pub fn wheel(&mut self, x: f32, y: f32, steps: f32) -> bool {
+        if self.zoom == Zoom::None || !self.on_axes() || !self.in_plot(x, y) || steps == 0.0 {
+            return false;
+        }
+        let Some(a) = self.along.clone() else { return false };
+        let f = 0.8f64.powf(steps as f64);
+        if matches!(self.zoom, Zoom::X | Zoom::XY) {
+            // the part shown now: turns of the wheel before the next drawing add up
+            let (v0, v1) = self.view.unwrap_or(a.all);
+            // where the mouse is as a share of the drawing's width, then on the part shown now
+            let share = if a.v1 > a.v0 { ((a.value(if a.across { y } else { x }) - a.v0) / (a.v1 - a.v0)).clamp(0.0, 1.0) } else { 0.5 };
+            let at = v0 + share * (v1 - v0);
+            let (lo, hi) = a.all;
+            let least = if a.xs.is_some() { (hi - lo) * 1e-6 } else { 2.0 };
+            let span = ((v1 - v0) * f).clamp(least.min(hi - lo), hi - lo);
+            let t = if v1 > v0 { (at - v0) / (v1 - v0) } else { 0.5 };
+            let start = (at - span * t).clamp(lo, hi - span);
+            self.view = if span >= hi - lo - 1e-9 { None } else { Some((start, start + span)) };
+        }
+        if matches!(self.zoom, Zoom::Y | Zoom::XY) {
+            if let Some(ys) = self.yscale {
+                let at = ys.value(if a.across { x } else { y });
+                let (v0, v1) = self.yview.unwrap_or((ys.lo, ys.hi));
+                let (n0, n1) = (at - (at - v0) * f, at + (v1 - at) * f);
+                self.yview = Some((n0, n1));
+            }
+        }
+        true
+    }
+
+    /// Whether a part is zoomed into.
+    pub fn zoomed(&self) -> bool {
+        self.view.is_some() || self.yview.is_some()
+    }
+
+    /// The whole shown again.
+    pub fn reset_zoom(&mut self) {
+        self.view = None;
+        self.yview = None;
+        self.drag = None;
+    }
+
+    /// Zoomed into categories `from` to `to` (their places from 0; a scatter chart's X values).
+    pub fn zoom_to(&mut self, from: f64, to: f64) {
+        if from.is_finite() && to.is_finite() && to > from {
+            self.view = Some(if self.kind == Type::Scatter { (from, to) } else { (from - 0.5, to + 0.5) });
+        }
     }
 
     /// The chart drawn in `r` of `s`: `scale` the pixels a design pixel is (1 at 96 DPI), `words`
     /// the program's words for "No data yet", "Up", "Down", "Total", "Open"...
     pub fn draw(&mut self, s: &mut dyn Surface, r: Rect, scale: f32, lk: &Look, words: &dyn Fn(&str) -> String) {
         let px = |v: i32| (v as f32 * scale).round();
+        let own;
+        let lk = match &self.palette {
+            Some(p) if !p.is_empty() => {
+                own = Look { palette: p.clone(), ..lk.clone() };
+                &own
+            }
+            _ => lk,
+        };
         s.fill_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, lk.back);
         let pad = px(12);
         let mut top = r.top + pad;
         if !self.title.is_empty() {
-            s.text(&self.title, Rect::new(r.left + pad, top, r.right - pad, top + px(24)), lk.text, true, Across::Left, Down::Middle);
+            s.text(&self.title, Rect::new(r.left + pad, top, r.right - pad, top + px(24)), lk.text, true, self.title_align, Down::Middle);
             top += px(28);
+        }
+        if !self.subtitle.is_empty() {
+            s.text(&self.subtitle, Rect::new(r.left + pad, top - px(6), r.right - pad, top + px(14)), lk.muted, false, self.title_align, Down::Middle);
+            top += px(18);
         }
         let series = self.data.series();
         let n = self.data.labels.len();
         self.xs.clear();
         self.slices.clear();
-        // a compass or a wind rose: its dial even with no data
-        if self.kind == Type::Windsock {
-            self.draw_windsock(s, r, top, scale, lk, words);
-            return;
-        }
-        if self.kind == Type::Windrose {
-            self.draw_windrose(s, r, top, scale, lk, &|i| lk.palette[i % lk.palette.len()], words);
-            return;
-        }
-        if self.kind == Type::Compass {
-            let pal = lk.palette.clone();
-            let colour = move |i: usize| pal[i % pal.len()];
-            if self.legend && series.len() > 1 {
-                let names: Vec<(String, Rgba)> = series.iter().enumerate().map(|(i, s)| (s.clone(), colour(i))).collect();
-                top = self.legend_row(s, r, top, scale, lk, &names);
-            }
-            self.draw_compass(s, r, top, scale, lk, &colour, words);
-            return;
-        }
-        if n == 0 || series.is_empty() {
-            s.text(&words("No data yet"), Rect::new(r.left, top, r.right, r.bottom), lk.muted, false, Across::Center, Down::Middle);
-            return;
-        }
-        let pal = lk.palette.clone();
-        let colour = move |i: usize| pal[i % pal.len()];
-        if self.kind.round() {
-            self.draw_round(s, r, top, scale, lk, &colour, words);
-            return;
-        }
-        // The whole chart (for the values' box), and the room left for the drawing once the
-        // legend has its place.
-        let all = r;
-        let mut r = r;
-        if self.legend && (series.len() > 1 || self.kind == Type::Candlestick) {
-            let names: Vec<(String, Rgba)> = if self.kind == Type::Candlestick { vec![(words("Up"), UP), (words("Down"), DOWN)] } else { series.iter().enumerate().map(|(i, s)| (s.clone(), colour(i))).collect() };
-            // a line's legend shows its line and its mark, as the drawing has them
-            let lined = self.markers && matches!(self.kind, Type::Line | Type::Area);
-            let sw = if lined { px(22) } else { px(10) };
-            let swatch = |s: &mut dyn Surface, x: f32, cy: f32, k: usize, col: Rgba| {
-                if lined {
-                    s.line(&[(x, cy), (x + sw, cy)], col, (1.5 * scale).max(1.5));
-                    marker(s, x + sw / 2.0, cy, 2.5 * scale, k, col);
-                } else {
-                    s.round_rect(x, cy - (sw / 2.0).floor(), sw, sw, px(3), col, false);
-                }
-            };
-            match self.legend_at {
-                Dock::Top | Dock::Bottom => {
-                    let row = if self.legend_at == Dock::Top { top } else { r.bottom - pad - px(18) };
-                    let mut x = r.left + pad;
-                    for (k, (name, col)) in names.iter().enumerate() {
-                        let w = s.text_width(name, false);
-                        if x + sw + px(6) + w > r.right - pad {
-                            break;
-                        }
-                        swatch(s, x, row + px(9), k, *col);
-                        s.text(name, Rect::new(x + sw + px(6), row, x + sw + px(6) + w + 2.0, row + px(18)), lk.muted, false, Across::Left, Down::Middle);
-                        x += sw + px(6) + w + px(18);
-                    }
-                    if self.legend_at == Dock::Top {
-                        top += px(26);
-                    } else {
-                        r.bottom -= px(26);
-                    }
-                }
-                Dock::Right => {
-                    // a column beside the drawing, as wide as its longest name (a third at most)
-                    let widest = names.iter().map(|(n, _)| s.text_width(n, false)).fold(0.0f32, f32::max);
-                    let w = (sw + px(6) + widest + px(4)).min((r.right - r.left) / 3.0);
-                    let x = r.right - pad - w;
-                    let mut y = top + px(4);
-                    for (k, (name, col)) in names.iter().enumerate() {
-                        if y + px(18) > r.bottom - pad {
-                            break;
-                        }
-                        swatch(s, x, y + px(9), k, *col);
-                        s.text(name, Rect::new(x + sw + px(6), y, r.right - pad, y + px(18)), lk.muted, false, Across::Left, Down::Middle);
-                        y += px(20);
-                    }
-                    r.right = x - px(4);
-                }
-            }
-        }
-        // The values' range, and the axis' round steps.
-        let ser: Vec<usize> = if self.kind == Type::Candlestick { vec![0, 1, 2, 3] } else { (0..series.len()).collect() };
-        let mut lo = f64::INFINITY;
-        let mut hi = f64::NEG_INFINITY;
-        for row in 0..n {
-            for &k in &ser {
-                let v = self.data.value(row, k);
-                if v.is_finite() {
-                    lo = lo.min(v);
-                    hi = hi.max(v);
-                }
-            }
-        }
-        if !lo.is_finite() {
-            lo = 0.0;
-            hi = 1.0;
-        }
-        // Bars and areas stand on zero; lines and candles fit their values.
-        if matches!(self.kind, Type::Column | Type::Bar | Type::Area) {
-            lo = lo.min(0.0);
-            hi = hi.max(0.0);
-        }
-        // Values that go round sit on 0 to their round (a direction 0 to 360).
-        let wrap = self.wrap.filter(|w| *w > 0.0 && self.kind != Type::Candlestick);
-        if let Some(w) = wrap {
-            lo = 0.0;
-            hi = w;
-        }
-        // The axis as the form sets it, where it does.
-        let (fixed_lo, fixed_hi) = (self.value_min, self.value_max.filter(|h| self.value_min.is_none_or(|l| *h > l)));
-        lo = fixed_lo.unwrap_or(lo);
-        hi = fixed_hi.unwrap_or(hi);
-        // a round's axis is one round long from the end that is set: -180 to 180 puts north in the middle
-        if let Some(w) = wrap {
-            match (fixed_lo, fixed_hi) {
-                (Some(l), None) => hi = l + w,
-                (None, Some(h)) => lo = h - w,
-                _ => {}
-            }
-        }
-        if hi - lo < 1e-12 {
-            if fixed_lo.is_some() {
-                hi = lo + 1.0;
-            } else if fixed_hi.is_some() {
-                lo = hi - 1.0;
-            } else {
-                hi += 1.0;
-                lo -= if lo == 0.0 { 0.0 } else { 1.0 };
-            }
-        }
-        // As many steps as there is room for: about one a 30 pixels up the chart (across, for bars).
-        let label_h = px(20);
-        let room = if self.kind == Type::Bar { ((r.right - r.left - 2.0 * pad) * 2.0 / 3.0 / px(90)) as i32 } else { ((r.bottom - pad - label_h - top - px(6)) / px(30)) as i32 };
-        let step = match self.value_step.filter(|s| *s > 0.0 && (hi - lo) / s <= 200.0) {
-            Some(s) => s,
-            // a compass' quarters
-            None if wrap == Some(360.0) && (hi - lo - 360.0).abs() < 1e-9 => {
-                if room >= 8 {
-                    45.0
-                } else {
-                    90.0
-                }
-            }
-            None => nice_step(hi - lo, room.clamp(2, 6) as f64),
-        };
-        // the ends set (or a wrap's) stay as they are; those from the values go out to a step
-        let set = |v: Option<f64>| v.is_some() || wrap.is_some();
-        let lo = if set(fixed_lo) { lo } else { (lo / step).floor() * step };
-        let hi = if set(fixed_hi) { hi } else { (hi / step).ceil() * step };
-        let first = if set(fixed_lo) { (lo / step - 1e-9).ceil() * step } else { lo };
-        let ticks: Vec<f64> = (0..=(((hi - first) / step + 1e-9).floor().max(0.0) as usize).min(200)).map(|i| first + i as f64 * step).collect();
-        if self.kind == Type::Bar {
-            self.draw_bars(s, r, top, scale, lk, &colour, &series, (lo, hi, step), &ticks);
-            return;
-        }
-        let tick_w = ticks.iter().map(|t| s.text_width(&show_number(*t, step), false)).fold(0.0f32, f32::max);
-        let plot = Rect::new(r.left + pad + tick_w + px(8), top + px(6), r.right - pad, r.bottom - pad - label_h);
-        if plot.right - plot.left < px(20) || plot.bottom - plot.top < px(20) {
-            return;
-        }
-        self.plot = plot;
-        // a value past the axis' ends (set on the form) at its edge
-        let y_of = |v: f64| plot.bottom - ((v - lo) / (hi - lo)).clamp(-0.02, 1.02) as f32 * (plot.bottom - plot.top);
-        // The lines across at each step, and their numbers.
-        for t in &ticks {
-            let y = y_of(*t).round();
-            s.fill_rect(plot.left, y, plot.right - plot.left, 1.0, if t.abs() < step * 1e-9 { lk.axis } else { lk.grid });
-            // a round's numbers go round too: -90 is 270
-            let shown = wrap.map_or(*t, |w| t.rem_euclid(w));
-            s.text(&show_number(shown, step), Rect::new(r.left + pad, y - px(9), plot.left - px(8), y + px(9)), lk.muted, false, Across::Right, Down::Middle);
-        }
-        s.fill_rect(plot.left, plot.bottom, plot.right - plot.left, 1.0, lk.axis);
-        let slot = (plot.right - plot.left) / n as f32;
-        let x_mid = |i: usize| plot.left + slot * (i as f32 + 0.5);
-        self.xs = (0..n).map(|i| x_mid(i).round()).collect();
-        // The categories' names under it: times at round times (every 5 minutes, an hour...) with
-        // a tick each, where they fall; other names as many as fit.
-        let time_w = s.text_width("00:00", false) + px(14);
-        let marks = if n > 1 { time_marks(&self.data.labels, plot.right - plot.left, time_w) } else { None };
-        if let Some(marks) = marks {
-            let half = (s.text_width("00:00:00", false) / 2.0).ceil() + px(4);
-            for (at, name) in marks {
-                let x = (plot.left + slot * (at + 0.5)).round();
-                s.fill_rect(x, plot.bottom + 1.0, 1.0, px(4), lk.axis);
-                s.text(&name, Rect::new(x - half, plot.bottom + px(5), x + half, plot.bottom + label_h + px(1)), lk.muted, false, Across::Center, Down::Top);
-            }
-        } else {
-            let widest = self.data.labels.iter().map(|l| s.text_width(l, false)).fold(0.0f32, f32::max) + px(10);
-            let every = ((widest / slot).ceil() as usize).max(1);
-            for i in (0..n).step_by(every) {
-                let x = x_mid(i).round();
-                let half = (widest / 2.0).floor();
-                s.text(&self.data.labels[i], Rect::new(x - half - px(20), plot.bottom + px(4), x + half + px(20), plot.bottom + label_h), lk.muted, false, Across::Center, Down::Top);
-            }
-        }
-        // The one under the mouse, behind the data.
-        let hot = self.hot.filter(|k| *k < n);
-        if let Some(k) = hot {
-            let x = x_mid(k);
-            if matches!(self.kind, Type::Column | Type::Candlestick) {
-                s.fill_rect(x - slot / 2.0, plot.top, slot, plot.bottom - plot.top, lk.text.alpha(14));
-            } else {
-                s.fill_rect(x - 0.5, plot.top, 1.0, plot.bottom - plot.top, lk.muted.alpha(160));
-            }
-        }
+        self.legend_hits.clear();
         match self.kind {
-            Type::Column => {
-                let group = slot * if n > 60 { 0.9 } else { 0.72 };
-                let s_n = series.len() as f32;
-                let gap = if s_n > 1.0 { (group * 0.06).min(px(3)) } else { 0.0 };
-                let w = ((group - gap * (s_n - 1.0)) / s_n).max(1.0);
-                let zero = y_of(0.0f64.max(lo).min(hi));
-                for i in 0..n {
-                    let x0 = x_mid(i) - group / 2.0;
-                    for k in 0..series.len() {
-                        let v = self.data.value(i, k);
-                        if !v.is_finite() {
-                            continue;
-                        }
-                        let y = y_of(v);
-                        let (top_y, height) = if y < zero { (y, zero - y) } else { (zero, y - zero) };
-                        let alpha = if hot.is_some_and(|h| h != i) { 150 } else { 255 };
-                        let x = x0 + k as f32 * (w + gap);
-                        if v >= 0.0 {
-                            s.round_rect(x, top_y, w, height.max(1.0), (w * 0.22).min(px(5)), colour(k).alpha(alpha), true);
-                        } else {
-                            s.fill_rect(x, top_y, w, height.max(1.0), colour(k).alpha(alpha));
-                        }
-                    }
+            Type::Windsock => return self.draw_windsock(s, r, top, scale, lk, words),
+            Type::Windrose => return self.draw_windrose(s, r, top, scale, lk, &|i| lk.palette[i % lk.palette.len()], words),
+            Type::Compass => {
+                let pal = lk.palette.clone();
+                let colour = move |i: usize| pal[i % pal.len()];
+                if self.legend && series.len() > 1 {
+                    let names: Vec<(String, Rgba)> = series.iter().enumerate().map(|(i, s)| (s.clone(), colour(i))).collect();
+                    top = self.legend_row(s, r, top, scale, lk, &names);
                 }
-            }
-            Type::Line | Type::Area => {
-                // a value that goes round put inside the axis' one round
-                let place = |v: f64| wrap.map_or(v, |w| lo + (v - lo).rem_euclid(w));
-                // many points close together: thinner lines, and marks as small as the room between
-                // points (a fifth of it, 1.5 to 3 design pixels) - a mark never crowds the line out
-                let close = slot < px(16);
-                let width = if close { scale.max(1.0) } else { px(2).max(2.0) + 0.5 };
-                for k in 0..series.len() {
-                    let pts: Vec<(f32, f32, f64)> = (0..n)
-                        .filter_map(|i| {
-                            let v = self.data.value(i, k);
-                            let v = place(v);
-                            v.is_finite().then(|| (x_mid(i), y_of(v), v))
-                        })
-                        .collect();
-                    // The line in pieces: one that goes round (350 to 10) leaves at one edge and
-                    // comes back at the other, the shorter way, where it crosses.
-                    let mut pieces: Vec<Vec<(f32, f32)>> = vec![Vec::with_capacity(pts.len())];
-                    for (j, &(x, y, v)) in pts.iter().enumerate() {
-                        if let (Some(w), Some(&(px0, _, pv))) = (wrap, j.checked_sub(1).and_then(|p| pts.get(p))) {
-                            if (v - pv).abs() > w / 2.0 {
-                                let (out, back, v2) = if v < pv { (lo + w, lo, v + w) } else { (lo, lo + w, v - w) };
-                                let xc = px0 + (x - px0) * ((out - pv) / (v2 - pv)) as f32;
-                                if let Some(last) = pieces.last_mut() {
-                                    last.push((xc, y_of(out)));
-                                }
-                                pieces.push(vec![(xc, y_of(back))]);
-                            }
-                        }
-                        if let Some(last) = pieces.last_mut() {
-                            last.push((x, y));
-                        }
-                    }
-                    for piece in pieces.iter().filter(|p| !p.is_empty()) {
-                        if self.kind == Type::Area {
-                            s.area(piece, y_of(0.0f64.max(lo)), plot.top, colour(k).alpha(if series.len() > 1 { 70 } else { 110 }), 8);
-                        }
-                        s.line(piece, colour(k), width);
-                    }
-                    if self.markers {
-                        let size = (slot * 0.2).clamp(1.5 * scale, 3.0 * scale).max(1.5);
-                        for &(x, y, _) in &pts {
-                            // room to spare: a ring of the background round each, so it stands off its line
-                            if !close {
-                                marker(s, x, y, size + scale, k, lk.back);
-                            }
-                            marker(s, x, y, size, k, colour(k));
-                        }
-                    } else if slot >= px(16) {
-                        for &(x, y, _) in &pts {
-                            s.dot(x, y, px(4), lk.back);
-                            s.dot(x, y, px(3) - 0.5, colour(k));
-                        }
-                    }
-                }
-                if let Some(h) = hot {
-                    for k in 0..series.len() {
-                        let v = place(self.data.value(h, k));
-                        if v.is_finite() {
-                            s.dot(x_mid(h), y_of(v), px(6), colour(k).alpha(60));
-                            s.dot(x_mid(h), y_of(v), px(4), colour(k));
-                        }
-                    }
-                }
-            }
-            Type::Candlestick => {
-                let w = (slot * 0.62).max(1.0);
-                for i in 0..n {
-                    let (o, hgh, low, cl) = (self.data.value(i, 0), self.data.value(i, 1), self.data.value(i, 2), self.data.value(i, 3));
-                    if ![o, hgh, low, cl].iter().all(|v| v.is_finite()) {
-                        continue;
-                    }
-                    let col = if cl >= o { UP } else { DOWN };
-                    let x = x_mid(i);
-                    s.fill_rect(x - 0.6, y_of(hgh), 1.2f32.max(px(1)), (y_of(low) - y_of(hgh)).max(1.0), col);
-                    let (a, b) = (y_of(o.max(cl)), y_of(o.min(cl)));
-                    s.round_rect(x - w / 2.0, a, w, (b - a).max(1.5), (w * 0.15).min(px(2)), col, false);
-                }
+                return self.draw_compass(s, r, top, scale, lk, &colour, words);
             }
             _ => {}
         }
-        if let Some(k) = hot {
-            let rows: Vec<(String, String, Rgba)> = if self.kind == Type::Candlestick {
-                let names = ["Open", "High", "Low", "Close"];
-                let col = if self.data.value(k, 3) >= self.data.value(k, 0) { UP } else { DOWN };
-                (0..4).map(|i| (self.data.headers.get(i + 1).cloned().unwrap_or_else(|| words(names[i])), show_number(self.data.value(k, i), step.min(1.0) / 10.0), col)).collect()
-            } else {
-                series.iter().enumerate().map(|(i, name)| (name.clone(), number_or_dash(self.data.value(k, i), step), colour(i))).collect()
-            };
-            let heading = self.data.labels[k].clone();
-            tip(s, all, scale, lk, x_mid(k).trunc(), plot, &heading, &rows);
-        }
-    }
-
-    /// Bars lying across: the categories down the left, the values along the bottom.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_bars(&mut self, s: &mut dyn Surface, r: Rect, top: f32, scale: f32, lk: &Look, colour: &dyn Fn(usize) -> Rgba, series: &[String], (lo, hi, step): (f64, f64, f64), ticks: &[f64]) {
-        let px = |v: i32| (v as f32 * scale).round();
-        let pad = px(12);
-        let n = self.data.labels.len();
-        let names_w = self.data.labels.iter().map(|l| s.text_width(l, false)).fold(0.0f32, f32::max).min((r.right - r.left) / 3.0);
-        let plot = Rect::new(r.left + pad + names_w + px(10), top + px(4), r.right - pad - px(10), r.bottom - pad - px(20));
-        if plot.right - plot.left < px(20) || plot.bottom - plot.top < px(10) {
+        if n == 0 || series.is_empty() {
+            let w = if self.empty_text.is_empty() { words("No data yet") } else { self.empty_text.clone() };
+            s.text(&w, Rect::new(r.left, top, r.right, r.bottom), lk.muted, false, Across::Center, Down::Middle);
             return;
         }
-        self.plot = plot;
-        let x_of = |v: f64| plot.left + ((v - lo) / (hi - lo)) as f32 * (plot.right - plot.left);
-        for t in ticks {
-            let x = x_of(*t).round();
-            s.fill_rect(x, plot.top, 1.0, plot.bottom - plot.top, if t.abs() < step * 1e-9 { lk.axis } else { lk.grid });
-            s.text(&show_number(*t, step), Rect::new(x - px(40), plot.bottom + px(4), x + px(40), plot.bottom + px(20)), lk.muted, false, Across::Center, Down::Top);
+        match self.kind {
+            Type::Pie | Type::Doughnut => round::draw(self, s, r, top, scale, lk, words),
+            Type::Gauge => more::gauge(self, s, r, top, scale, lk),
+            Type::Radar => more::radar(self, s, r, top, scale, lk),
+            Type::Heatmap => more::heatmap(self, s, r, top, scale, lk),
+            _ => plot::draw(self, s, r, top, scale, lk, words),
         }
-        let slot = (plot.bottom - plot.top) / n as f32;
-        let y_mid = |i: usize| plot.top + slot * (i as f32 + 0.5);
-        self.xs = (0..n).map(|i| y_mid(i).round()).collect();
-        let every = ((s.text_height() / slot).ceil() as usize).max(1);
-        for i in (0..n).step_by(every) {
-            let y = y_mid(i).round();
-            s.text(&self.data.labels[i], Rect::new(r.left + pad, y - px(10), plot.left - px(10), y + px(10)), lk.muted, false, Across::Right, Down::Middle);
-        }
-        let hot = self.hot.filter(|k| *k < n);
-        if let Some(k) = hot {
-            s.fill_rect(plot.left, y_mid(k) - slot / 2.0, plot.right - plot.left, slot, lk.text.alpha(14));
-        }
-        let group = slot * 0.72;
-        let hgt = (group / series.len() as f32).max(1.0);
-        let zero = x_of(0.0f64.max(lo).min(hi));
-        for i in 0..n {
-            let y0 = y_mid(i) - group / 2.0;
-            for k in 0..series.len() {
-                let v = self.data.value(i, k);
-                if !v.is_finite() {
-                    continue;
-                }
-                let x = x_of(v);
-                let (left, w) = if x < zero { (x, zero - x) } else { (zero, x - zero) };
-                s.round_rect(left, y0 + k as f32 * hgt, w.max(1.0), (hgt - 1.0).max(1.0), (hgt * 0.25).min(px(4)), colour(k), false);
+        // the box with the values for a radar's or a heat map's category under the mouse
+        if matches!(self.kind, Type::Radar | Type::Heatmap) {
+            if let Some(k) = self.hot.filter(|k| *k < n) {
+                let rows: Vec<(String, String, Rgba)> = series.iter().enumerate().map(|(i, name)| (name.clone(), style::format_number(self.data.value(k, i), &self.y.format, 0.01), lk.palette[i % lk.palette.len()])).collect();
+                let at = self.pointer.map_or((r.left + r.right) / 2.0, |p| p.0);
+                let heading = self.data.labels[k].clone();
+                tip(s, r, scale, lk, at, Rect::new(r.left, top, r.right, r.bottom), &heading, &rows);
             }
-        }
-        if let Some(k) = hot {
-            let rows: Vec<(String, String, Rgba)> = series.iter().enumerate().map(|(i, name)| (name.clone(), number_or_dash(self.data.value(k, i), step), colour(i))).collect();
-            let heading = self.data.labels[k].clone();
-            tip(s, r, scale, lk, ((plot.left + plot.right) / 2.0).round(), plot, &heading, &rows);
         }
     }
 
-    /// A pie or a doughnut of the first series, its slices named on the right.
+    /// The chart as an SVG picture `w` by `h`; `measure` gives words' widths as the platform's
+    /// fonts have them, `line_h` a line's height, `font` the CSS font family.
     #[allow(clippy::too_many_arguments)]
-    fn draw_round(&mut self, s: &mut dyn Surface, r: Rect, top: f32, scale: f32, lk: &Look, colour: &dyn Fn(usize) -> Rgba, words: &dyn Fn(&str) -> String) {
-        let px = |v: i32| (v as f32 * scale).round();
-        let pad = px(12);
-        let n = self.data.labels.len();
-        let values: Vec<f64> = (0..n).map(|i| self.data.value(i, 0).max(0.0)).map(|v| if v.is_finite() { v } else { 0.0 }).collect();
-        let total: f64 = values.iter().sum();
-        let legend_w = if self.legend { (self.data.labels.iter().map(|l| s.text_width(l, false)).fold(0.0f32, f32::max) + px(90)).min((r.right - r.left) / 2.0).floor() } else { 0.0 };
-        let avail_w = r.right - r.left - 2.0 * pad - legend_w;
-        let avail_h = r.bottom - top - pad;
-        let d = avail_w.min(avail_h).max(px(20));
-        let cx = r.left + pad + avail_w / 2.0;
-        let cy = top + avail_h / 2.0;
-        self.center = (cx, cy, d / 2.0);
-        let mut start = -90.0f32;
-        for (i, v) in values.iter().enumerate() {
-            let sweep = if total > 0.0 { (*v / total * 360.0) as f32 } else { 0.0 };
-            self.slices.push((start, sweep));
-            if sweep > 0.0 {
-                let grow = if self.hot == Some(i) { px(5) } else { 0.0 };
-                let mid = (start + sweep / 2.0).to_radians();
-                let (dx, dy) = (mid.cos() * grow, mid.sin() * grow);
-                s.pie(cx - d / 2.0 + dx, cy - d / 2.0 + dy, d, start, sweep, colour(i), lk.back, if n > 1 { px(2) } else { 0.0 });
-            }
-            start += sweep;
-        }
-        if self.kind == Type::Doughnut {
-            s.dot(cx, cy, d * 0.58 / 2.0, lk.back);
-            let (heading, value) = match self.hot.filter(|k| *k < n) {
-                Some(k) => (self.data.labels[k].clone(), show_number(values[k], 1.0)),
-                None => (words("Total"), show_number(total, 1.0)),
-            };
-            let t = |v: f32| v.trunc();
-            s.text(&heading, Rect::new(t(cx - d * 0.28), t(cy - px(22)), t(cx + d * 0.28), t(cy)), lk.muted, false, Across::Center, Down::Bottom);
-            s.text(&value, Rect::new(t(cx - d * 0.3), t(cy), t(cx + d * 0.3), t(cy + px(26))), lk.text, true, Across::Center, Down::Top);
-        }
-        if self.legend {
-            let x = r.right - pad - legend_w + px(10);
-            let row_h = px(22).min(((r.bottom - pad - top) / n.max(1) as f32).floor()).max(s.text_height());
-            let y0 = (cy - row_h * n as f32 / 2.0).floor().max(top);
-            for (i, label) in self.data.labels.iter().enumerate() {
-                let y = y0 + row_h * i as f32;
-                if y + row_h > r.bottom - pad {
-                    break;
-                }
-                s.round_rect(x, (y + row_h / 2.0).floor() - px(5), px(10), px(10), px(3), colour(i), false);
-                let pct = if total > 0.0 { values[i] / total * 100.0 } else { 0.0 };
-                let nr = Rect::new(x + px(16), y, r.right - pad, y + row_h);
-                s.text(label, nr, lk.text, self.hot == Some(i), Across::Left, Down::Middle);
-                s.text(&format!("{pct:.0}%"), nr, lk.muted, false, Across::Right, Down::Middle);
-            }
-        }
+    pub fn svg(&mut self, w: f32, h: f32, scale: f32, lk: &Look, words: &dyn Fn(&str) -> String, line_h: f32, font: &str, measure: impl FnMut(&str, bool) -> f32) -> String {
+        let (hot, pointer, drag) = (self.hot.take(), self.pointer.take(), self.drag.take());
+        let mut svg = svg::Svg::new(w, h, line_h, font, measure);
+        self.draw(&mut svg, Rect::new(0.0, 0.0, w, h), scale, lk, words);
+        (self.hot, self.pointer, self.drag) = (hot, pointer, drag);
+        svg.finish()
     }
 }
 
 /// The box with the values under the mouse, beside the line at `x`, kept inside the chart.
 #[allow(clippy::too_many_arguments)]
-fn tip(s: &mut dyn Surface, all: Rect, scale: f32, lk: &Look, x: f32, plot: Rect, heading: &str, rows: &[(String, String, Rgba)]) {
+pub(crate) fn tip(s: &mut dyn Surface, all: Rect, scale: f32, lk: &Look, x: f32, plot: Rect, heading: &str, rows: &[(String, String, Rgba)]) {
     let px = |v: i32| (v as f32 * scale).round();
     let line_h = px(20);
     let names_w = rows.iter().map(|(n, _, _)| s.text_width(n, false)).fold(0.0f32, f32::max);
@@ -1156,6 +1244,7 @@ mod tests {
     /// A surface that keeps the lines, the marks and the words drawn.
     #[derive(Default)]
     struct Pen {
+        clipped: Option<Rect>,
         lines: Vec<Vec<(f32, f32)>>,
         polygons: usize,
         words: Vec<String>,
@@ -1165,7 +1254,14 @@ mod tests {
         fn fill_rect(&mut self, _: f32, _: f32, _: f32, _: f32, _: Rgba) {}
         fn round_rect(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: Rgba, _: bool) {}
         fn line(&mut self, pts: &[(f32, f32)], _: Rgba, _: f32) {
-            self.lines.push(pts.to_vec());
+            // what a clip keeps: the points inside it (the test's own simple cut)
+            match self.clipped {
+                Some(r) => self.lines.push(pts.iter().copied().filter(|p| p.1 >= r.top - 1.0 && p.1 <= r.bottom + 1.0).collect()),
+                None => self.lines.push(pts.to_vec()),
+            }
+        }
+        fn clip(&mut self, r: Option<Rect>) {
+            self.clipped = r;
         }
         fn area(&mut self, _: &[(f32, f32)], _: f32, _: f32, _: Rgba, _: u8) {}
         fn dot(&mut self, _: f32, _: f32, _: f32, _: Rgba) {}
@@ -1242,7 +1338,7 @@ mod tests {
         assert!((a.last().unwrap().0 - b[0].0).abs() < 1e-3);
         assert!(s.words.contains(&"90".into()) && s.words.contains(&"270".into()), "a compass' quarters: {:?}", s.words);
         // north in the middle (-180 to 180): one piece, and the numbers go round
-        c.value_min = Some(-180.0);
+        c.y.min = Some(-180.0);
         let s = drawn(&mut c);
         assert_eq!(s.lines.len(), 1);
         assert!(s.words.contains(&"270".into()) && !s.words.iter().any(|w| w.starts_with('-')), "{:?}", s.words);
@@ -1258,7 +1354,7 @@ mod tests {
         let mut c = Chart::new();
         c.kind = Type::Line;
         c.legend = false;
-        (c.value_min, c.value_max, c.value_step) = (Some(0.0), Some(20.0), Some(5.0));
+        (c.y.min, c.y.max, c.y.step) = (Some(0.0), Some(20.0), Some(5.0));
         c.data = Data::parse("Time, Speed\n11:00, 3\n11:01, 7\n11:02, 30");
         let s = drawn(&mut c);
         for n in ["0", "5", "10", "15", "20"] {
@@ -1268,7 +1364,7 @@ mod tests {
         // 30, past the top, is drawn at its edge, not off the chart
         assert!(s.lines[0].iter().all(|p| p.1 >= c.plot.top - 0.03 * (c.plot.bottom - c.plot.top)));
         // a step too small for the axis is not taken: no thousands of lines
-        c.value_step = Some(0.0001);
+        c.y.step = Some(0.0001);
         let s = drawn(&mut c);
         assert!(s.words.len() < 40, "{}", s.words.len());
     }
@@ -1305,5 +1401,259 @@ mod tests {
         // the default (emerald) keeps its colours as they were
         assert_eq!(palette(None)[1], Rgba::rgb(0x3b, 0x82, 0xf6));
         assert_eq!(palette(None).len(), 9);
+    }
+
+    fn line_of(n: usize) -> Chart {
+        let mut c = Chart::new();
+        c.kind = Type::Line;
+        let mut t = String::from("Time, Speed, Gust\n");
+        for i in 0..n {
+            t.push_str(&format!("{:02}:{:02}, {}, {}\n", i / 60 % 24, i % 60, (i % 17) as f64, (i % 23) as f64 + 2.0));
+        }
+        c.data = Data::parse(&t);
+        c
+    }
+
+    #[test]
+    fn dragging_zooms_in_the_wheel_moves_and_a_reset_shows_all() {
+        let mut c = line_of(100);
+        let _ = drawn(&mut c);
+        let p = c.plot;
+        let (y, w) = ((p.top + p.bottom) / 2.0, p.right - p.left);
+        // a drag across a quarter of the drawing
+        assert!(!c.press(p.left + w * 0.25, y, false));
+        assert!(c.drag.is_some());
+        assert!(c.hover(p.left + w * 0.5, y), "the chosen part is drawn while dragging");
+        assert!(c.release(p.left + w * 0.5, y));
+        let (a, b) = c.view.expect("zoomed");
+        assert!(a > 20.0 && b < 55.0 && b - a > 15.0, "{a} {b}");
+        assert!(c.zoomed());
+        let s = drawn(&mut c);
+        let longest = s.lines.iter().map(|l| l.len()).max().unwrap();
+        assert!(longest > 10 && longest < 40, "only the part chosen is drawn: {longest}");
+        // a click (no drag) does not zoom
+        let before = c.view;
+        c.press(p.left + 10.0, y, false);
+        c.release(p.left + 11.0, y);
+        assert_eq!(c.view, before);
+        // panning with the middle button moves it, keeping its width
+        let _ = drawn(&mut c);
+        let p = c.plot;
+        assert!(c.press(p.left + 200.0, y, true));
+        c.hover(p.left + 100.0, y);
+        c.release(p.left + 100.0, y);
+        let (a2, b2) = c.view.unwrap();
+        assert!(a2 > a && ((b2 - a2) - (b - a)).abs() < 1e-9, "{a2} {b2}");
+        // the wheel out goes back to all of it, never past it
+        for _ in 0..20 {
+            c.wheel(p.left + 50.0, y, -1.0);
+        }
+        assert_eq!(c.view, None);
+        // the wheel in zooms about the mouse
+        c.wheel(p.left + 1.0, y, 3.0);
+        let (a3, b3) = c.view.unwrap();
+        assert!(a3 < 5.0 && b3 < 60.0, "{a3} {b3}");
+        c.reset_zoom();
+        assert!(!c.zoomed());
+        // none: no zooming
+        c.set("zoom", "none");
+        assert!(!c.press(p.left + 10.0, y, false) && c.drag.is_none());
+        assert!(!c.wheel(p.left + 10.0, y, 1.0));
+    }
+
+    #[test]
+    fn zooming_up_and_down_takes_the_values_axis() {
+        let mut c = line_of(50);
+        c.legend = false;
+        c.set("zoom", "y");
+        let _ = drawn(&mut c);
+        let p = c.plot;
+        c.press(p.left + 50.0, p.top + 10.0, false);
+        c.release(p.left + 52.0, (p.top + p.bottom) / 2.0);
+        let (lo, hi) = c.yview.expect("values zoomed");
+        assert!(lo > 0.0 && hi > lo, "{lo} {hi}");
+        assert_eq!(c.view, None, "the categories stay");
+        let s = drawn(&mut c);
+        // the lines are drawn inside the drawing's clip
+        let out: Vec<_> = s.lines.iter().filter(|l| l.iter().any(|q| q.1 < c.plot.top - 8.0 || q.1 > c.plot.bottom + 8.0)).collect();
+        assert!(out.is_empty(), "{:?} {out:?}", c.plot);
+    }
+
+    #[test]
+    fn new_points_while_zoomed_keep_the_newest_in_view() {
+        let mut c = line_of(30);
+        c.max_points = 30;
+        c.zoom_to(20.0, 29.0);
+        c.add_point("99:99", &[1.0, 2.0]);
+        let (a, b) = c.view.unwrap();
+        assert_eq!((a, b), (19.5, 29.5), "still the newest ten");
+        c.zoom_to(0.0, 5.0);
+        c.add_point("99:98", &[1.0, 2.0]);
+        assert_eq!(c.view.unwrap(), (-1.5, 4.5), "the same points as the oldest go");
+    }
+
+    #[test]
+    fn a_name_in_the_legend_hides_its_series() {
+        let mut c = line_of(10);
+        let s = drawn(&mut c);
+        let lines_before = s.lines.len();
+        assert_eq!(c.legend_hits.len(), 2);
+        let (r, k) = c.legend_hits[1];
+        assert!(c.press((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0, false));
+        assert_eq!(c.off.get(k), Some(&true));
+        let s = drawn(&mut c);
+        assert!(s.lines.len() < lines_before, "{} {}", s.lines.len(), lines_before);
+        assert!(s.words.contains(&"Gust".to_string()), "its name stays, faded, to click again");
+        let (r, _) = c.legend_hits[1];
+        c.press(r.left + 1.0, r.top + 1.0, false);
+        assert_eq!(c.off.get(1), Some(&false));
+    }
+
+    #[test]
+    fn every_name_is_known_and_the_old_ones_still_work() {
+        let mut c = Chart::new();
+        for n in NAMES {
+            assert!(c.set(n, ""), "{n}");
+        }
+        for a in ["x", "y", "y2"] {
+            for n in AXIS_NAMES {
+                assert!(c.set(&format!("{a}_{n}"), ""), "{a}_{n}");
+            }
+        }
+        for (n, _) in style::STYLE_NAMES {
+            assert!(c.set_series(2, n, ""), "{n}");
+        }
+        assert!(!c.set("nonsense", "1") && !c.set("y_nonsense", "1"));
+        assert!(c.set("value_min", "-180") && c.set("value_step", "45"));
+        assert_eq!((c.y.min, c.y.step), (Some(-180.0), Some(45.0)));
+        c.set("y_title", "Knots");
+        c.set("chart_type", "scatter");
+        assert_eq!((c.y.title.as_str(), c.kind), ("Knots", Type::Scatter));
+        c.set("hole_size", "40");
+        assert!((c.hole - 0.4).abs() < 1e-6);
+        c.set("bar_width", "0.5");
+        assert!((c.bar_width - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn stacked_columns_and_shares_of_a_hundred() {
+        let mut c = Chart::new();
+        c.data = Data::parse("Month, A, B\nJan, 30, 70\nFeb, 10, 30");
+        c.set("stacked", "stacked");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"100".to_string()), "the axis reaches the total: {:?}", s.words);
+        c.set("stacked", "percent");
+        let s = drawn(&mut c);
+        assert!(s.words.iter().any(|w| w == "100%"), "{:?}", s.words);
+        c.set("chart_type", "area");
+        let s = drawn(&mut c);
+        assert!(s.polygons >= 2, "stacked areas are filled between: {}", s.polygons);
+    }
+
+    #[test]
+    fn a_series_on_the_right_axis_has_its_own_numbers() {
+        let mut c = Chart::new();
+        c.kind = Type::Line;
+        c.legend = false;
+        c.data = Data::parse("Time, Speed, Pressure\n11:00, 3, 1012\n11:01, 7, 1013\n11:02, 5, 1011");
+        c.set_series(1, "axis", "y2");
+        c.set("y2_title", "hPa");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"hPa".to_string()), "{:?}", s.words);
+        let speed_top = s.lines[0].iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        let pressure_top = s.lines[1].iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        // each fills its own height: 1013 is not far above 7
+        assert!((speed_top - pressure_top).abs() < (c.plot.bottom - c.plot.top) / 2.0, "{speed_top} {pressure_top}");
+        assert!(c.y2scale.is_some());
+    }
+
+    #[test]
+    fn lines_across_and_bands_are_drawn_with_their_words() {
+        let mut c = line_of(20);
+        c.set("reference_lines", "12 red Too fast; 4-8 #fde68a Calm");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"Too fast".to_string()) && s.words.contains(&"Calm".to_string()), "{:?}", s.words);
+    }
+
+    #[test]
+    fn a_gauge_a_radar_and_a_heat_map_are_drawn() {
+        let mut c = Chart::new();
+        c.data = Data::parse("Skill, Ann, Bo\nThai, 8, 5\nMaths, 6, 9\nArt, 9, 4\nSport, 5, 7");
+        c.set("chart_type", "gauge");
+        c.set("reference_lines", "0-6 #22c55e; 6-8 #f59e0b; 8-10 #ef4444");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"Ann".to_string()), "{:?}", s.words);
+        assert_eq!(c.hit(300.0, 150.0), None);
+        c.set("chart_type", "radar");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"Maths".to_string()) && s.polygons >= 2, "{:?}", s.words);
+        let (cx, cy, rad) = c.center;
+        // straight up is the first spoke; to the right the second
+        assert_eq!(c.hit(cx, cy - rad * 0.9), Some(0));
+        assert_eq!(c.hit(cx + rad * 0.9, cy), Some(1));
+        c.set("chart_type", "heatmap");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"9".to_string()) && s.words.contains(&"Bo".to_string()), "{:?}", s.words);
+        let p = c.plot;
+        assert_eq!(c.hit(p.left + 2.0, p.bottom - 2.0), Some(3));
+    }
+
+    #[test]
+    fn pie_slices_can_be_named_pulled_out_and_gathered() {
+        let mut c = Chart::new();
+        c.set("chart_type", "pie");
+        c.data = Data::parse("Fruit, Kg\nMango, 60\nDurian, 30\nLime, 6\nFig, 4");
+        c.set("pie_labels", "outside");
+        c.set("pie_format", "name_percent");
+        c.set("others_below", "8%");
+        c.set("explode", "Durian");
+        let mut s = Count::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 500.0, 300.0), 1.0, &look(), &|w| w.to_string());
+        assert_eq!(s.pies, 3, "Lime and Fig gathered as one");
+        assert!(s.words.iter().any(|w| w.starts_with("Mango") && w.contains("60%")), "{:?}", s.words);
+        assert!(s.words.iter().any(|w| w.starts_with("Others")), "{:?}", s.words);
+    }
+
+    #[test]
+    fn a_hundred_thousand_points_are_thinned_to_the_pixels() {
+        let mut c = line_of(100_000);
+        let s = drawn(&mut c);
+        let most = s.lines.iter().map(|l| l.len()).max().unwrap();
+        assert!(most <= 4 * 600, "no more than a few points per pixel column: {most}");
+        // the highest and lowest are kept
+        let first = s.lines.iter().max_by_key(|l| l.len()).unwrap();
+        let ys: Vec<f32> = first.iter().map(|p| p.1).collect();
+        let (lo, hi) = ys.iter().fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(*y), b.max(*y)));
+        assert!(hi - lo > (c.plot.bottom - c.plot.top) * 0.5);
+    }
+
+    #[test]
+    fn the_picture_as_svg_and_the_table_as_csv() {
+        let mut c = line_of(5);
+        c.title = "Wind & <sea>".into();
+        c.hot = Some(2);
+        let svg = c.svg(400.0, 200.0, 1.0, &look(), &|w| w.to_string(), 16.0, "Segoe UI", |s, _| s.chars().count() as f32 * 7.0);
+        assert!(svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"));
+        assert!(svg.contains("Wind &amp; &lt;sea&gt;") && svg.contains("<polyline"));
+        assert_eq!(c.hot, Some(2), "what was under the mouse is back");
+        assert_eq!(svg.matches("<g ").count(), svg.matches("</g>").count());
+        let csv = c.csv();
+        assert!(csv.starts_with("Time,Speed,Gust\n00:00,0,2\n"), "{csv}");
+        let back = Data::parse(&csv);
+        assert_eq!(back.values, c.data.values);
+        let mut q = Chart::new();
+        q.data = Data::parse("Name, Value\n\"Lee, Ann\", 5");
+        assert!(q.csv().contains("\"Lee, Ann\",5"), "{}", q.csv());
+    }
+
+    #[test]
+    fn a_scatter_chart_puts_points_at_their_x() {
+        let mut c = Chart::new();
+        c.set("chart_type", "scatter");
+        c.data = Data::parse("Speed, Wave\n2, 0.5\n10, 1.5\n4, 0.8");
+        let s = drawn(&mut c);
+        assert!(s.words.contains(&"10".to_string()), "{:?}", s.words);
+        // 10 is at the right, 2 at the left, whatever their order
+        assert!(c.xs[1] > c.xs[2] && c.xs[2] > c.xs[0], "{:?}", c.xs);
     }
 }
