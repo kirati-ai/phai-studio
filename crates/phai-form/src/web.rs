@@ -825,11 +825,17 @@ pub fn grids_css(forms: &[&FormFile]) -> String {
 
 pub fn theme_css(theme: &str) -> String {
     let mut text = theme.to_string();
-    for (key, sheet) in [("\"phai:light\"", phai_ui::theme::STANDARD_CSS), ("\"phai:dark\"", phai_ui::theme::DARK_CSS)] {
-        let import = format!("@import {key};");
+    for key in ["phai:light", "phai:dark"] {
+        let import = format!("@import \"{key}\";");
         if text.contains(&import) {
-            text = text.replace(&import, sheet);
+            text = text.replace(&import, &phai_ui::theme::builtin(key).unwrap_or_default());
         }
+    }
+    // What Phai's reader works out and a browser does not: the brand's scale, each intent's shades,
+    // in every mode the theme holds.
+    if let Ok(t) = phai_ui::theme::Theme::parse(theme) {
+        text.push('\n');
+        text.push_str(&t.worked_out_css());
     }
     // Comments out.
     let mut clean = String::new();
@@ -839,6 +845,8 @@ pub fn theme_css(theme: &str) -> String {
         rest = rest[i + 2..].find("*/").map(|j| &rest[i + 2 + j + 2..]).unwrap_or("");
     }
     clean.push_str(rest);
+    // a rule for every intent written out (`button.intent` is button.primary, button.danger...)
+    let clean = phai_ui::theme::expand_intents(&clean);
     let mut out = String::new();
     for rule in clean.split('}') {
         let Some((sel, body)) = rule.split_once('{') else { continue };
@@ -1065,7 +1073,11 @@ self.addEventListener("fetch", (e) => {{
 
 /// A variable's colour in the theme (`--accent`), as `#rrggbb`.
 pub fn theme_var(theme: &str, name: &str) -> Option<String> {
-    let full = theme.replace("@import \"phai:light\";", phai_ui::theme::STANDARD_CSS).replace("@import \"phai:dark\";", phai_ui::theme::DARK_CSS);
+    // as Phai reads it (a worked-out shade too); a sheet it cannot read, as text
+    if let Some(c) = phai_ui::theme::Theme::parse(theme).ok().and_then(|t| t.var_color(name)) {
+        return Some(c.hex());
+    }
+    let full = theme.replace("@import \"phai:light\";", phai_ui::theme::STANDARD_CSS).replace("@import \"phai:dark\";", &phai_ui::theme::builtin("phai:dark").unwrap_or_default());
     // The last definition wins, as in CSS.
     let mut found = None;
     for line in full.split([';', '{', '}']) {
@@ -1095,6 +1107,12 @@ mod tests {
         assert!(std.contains(".phai-statusbar"), "{std}");
         assert_eq!(theme_var("@import \"phai:light\";\n:root { --accent: #2563eb; }", "--accent").as_deref(), Some("#2563eb"));
         assert_eq!(theme_var("@import \"phai:light\";", "--accent").as_deref(), Some("#12855f"));
+        // the theme's foundation on the web: every intent written out, the shades a browser cannot
+        // work out given, the modes as classes of the page
+        assert!(std.contains(".phai-button.outline.danger:hover") && std.contains(".phai-button.danger, .phai-button.solid.danger {"), "{std}");
+        assert!(!std.contains("intent"), "no rule left for the placeholder");
+        assert!(std.contains("--danger-tint:") && std.contains("--accent: #12855f") && std.contains(":root.dark {"));
+        assert_eq!(theme_var("@import \"phai:light\";\n:root { --brand: #2563eb; }", "--accent-hover").as_deref(), Some(phai_ui::theme::Color::rgb(0x25, 0x63, 0xeb).mix(phai_ui::theme::Color::rgb(0, 0, 0), 0.13).hex().as_str()));
     }
 
     #[test]

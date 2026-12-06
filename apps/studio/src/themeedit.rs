@@ -893,7 +893,7 @@ mod tests {
             for (name, v) in &vars {
                 css = theme_edit::set_var(&css, name, v);
             }
-            let th = theme::Theme::parse_with(&css, &|n| Ok(if n == "phai:dark" { theme::DARK_CSS.to_string() } else { theme::LIGHT_CSS.to_string() })).unwrap();
+            let th = theme::Theme::parse(&css).unwrap();
             assert_eq!(th.var_color("--accent"), Some(rgb(p.accent)), "{}", p.name);
         }
     }

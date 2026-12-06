@@ -7,36 +7,22 @@
 
 use phai_ui::theme::{self, Theme};
 
-/// Studio's blue over phai-ui's light theme: the accent, its hover and pressed shades, the light
-/// tint behind what is hovered or chosen, and the pressed primary button's words.
-pub const LIGHT_CSS: &str = r#"@import "phai:light";
-:root {
-  --accent: #1a64c8;
-  --accent-hover: #1557b0;
-  --accent-pressed: #114690;
-  --accent-tint: #e8f0fb;
-  --accent-tint-pressed: #d2e2f7;
-}
-button.primary:pressed { color: #e3edfa; }
-"#;
-
-/// The same over the dark theme: the blue lifted so it reads on dark grey, dark words on it.
-pub const DARK_CSS: &str = r#"@import "phai:dark";
-:root {
-  --accent: #4c9be8;
-  --accent-hover: #63aaf0;
-  --accent-pressed: #3a86d4;
-  --accent-tint: #1d2d42;
-  --accent-tint-pressed: #233a56;
-}
-button.primary, button.primary:hover, button.primary:pressed { color: #0b1726; }
-button.pager, button.pager:hover, button.pager:pressed, button.pager:disabled, button.pager-current, button.pager-current:disabled { color: #0b1726; }
-checkbox, radio { accent-color: #0b1726; }
+/// Studio's blue over Phai's standard theme, light and dark in one sheet: only the accent is
+/// Studio's; its hover, pressed and tint shades and the words on it are worked out from it (the
+/// theme's foundation, docs/theme-plan.md), lifted on dark.
+pub const CSS: &str = r#"@import "phai:light";
+:root { --accent: #1a64c8; }
+:root.dark { --accent: #4c9be8; }
 "#;
 
 /// Studio's theme, light or dark.
 pub fn studio(dark: bool) -> Theme {
-    Theme::parse(if dark { DARK_CSS } else { LIGHT_CSS }).expect("Studio's own theme reads")
+    let t = Theme::parse(CSS).expect("Studio's own theme reads");
+    if dark {
+        t.in_mode("dark")
+    } else {
+        t
+    }
 }
 
 /// The theme of a form with no theme of its own: Phai's standard, as the program will show it.

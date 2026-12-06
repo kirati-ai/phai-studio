@@ -75,6 +75,17 @@ mod tests {
         let chosen = style(None, "button", &button("choice"), State { checked: true, ..State::default() }).background.unwrap();
         assert_eq!(chosen, primary, "a choice chosen is lit as a primary");
         assert_eq!(style(None, "button", &button("choice"), at_rest).background, Some(plain), "not chosen: plain");
+        // the variants table on Phai OS: an intent is a fifth of its colour in the water, more
+        // under the pointer; solid an opaque capsule with words that read on it; ghost no shadow
+        let danger = style(None, "button", &button("danger"), at_rest).background.unwrap();
+        assert_eq!((danger.r, danger.g, danger.b, danger.a), (0xf4, 0x3f, 0x5e, 51));
+        assert_eq!(style(None, "button", &button("danger"), State { hover: true, ..State::default() }).background.map(|c| c.a), Some(77));
+        let solid = style(None, "button", &button("success solid"), at_rest);
+        assert_eq!(solid.background, Some(Color::rgb(0x10, 0xb9, 0x81)));
+        assert!(phai_theme::standard::contrast(solid.background.unwrap(), solid.color.unwrap()) >= 4.5);
+        assert_eq!(style(None, "button", &button("ghost"), at_rest).shadow, Some(None));
+        let rim = style(None, "button", &button("warning outline"), at_rest);
+        assert_eq!((rim.border_color, rim.background.map(|c| c.a)), (Some(Color::rgb(0xf5, 0x9e, 0x0b)), Some(255)));
         // phai-desk's sheet: opaque buttons, its own words' colour; a primary still emerald water
         // unless it says so; one button by its id
         let desk = Sheet::parse("button { background: #f4f4f5; color: #18181b; border-radius: 6px; }\n#ok { background: #12855f; color: white; }").unwrap();

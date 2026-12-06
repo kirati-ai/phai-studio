@@ -14,7 +14,7 @@ pub const KINDS: &[&str] = &[
 /// Each kind's standard classes (the looks a theme gives them; a form chooses one in Class). `*`:
 /// any kind. A picture's tiles are `tile tile-<colour>` (see [`TILE_COLOURS`]).
 pub const CLASSES: &[(&str, &[&str])] = &[
-    ("*", &["muted", "float"]),
+    ("*", &["muted", "float", "primary", "secondary", "danger", "success", "warning", "info", "solid", "soft", "outline", "ghost", "glass", "sm", "md", "lg"]),
     ("button", &["primary", "choice", "flat", "quiet", "nav", "pager", "pager-page", "pager-current", "pager-gap"]),
     ("label", &["heading", "dim", "section", "right", "center", "emerald"]),
     ("panel", &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame"]),
@@ -29,10 +29,45 @@ pub const CLASSES: &[(&str, &[&str])] = &[
 /// A tile's colours: `tile-blue`.
 pub const TILE_COLOURS: &[&str] = &["green", "blue", "violet", "orange", "pink", "teal", "red", "indigo", "gray", "slate"];
 
-/// The variables of `:root` every theme gives (the standard sheet's own, light.css).
+/// The variables of `:root` every theme speaks (the standard sheet's own, light.css), in layers
+/// (docs/theme-plan.md 1): the raw colours (`--brand`, the intents), what they mean (`--surface`,
+/// `--text`, `--accent`...), sizes and motion (`--radius-*`, `--text-*`, `--elevation-*`,
+/// `--motion-*`). Each intent's shades and the brand's scale are worked out by the reader when a
+/// theme does not give them ([`is_standard_variable`]).
 pub const VARIABLES: &[&str] = &[
-    "--accent", "--accent-hover", "--accent-pressed", "--accent-tint", "--accent-tint-pressed", "--border", "--disabled-bg", "--disabled-border", "--disabled-text", "--icon", "--muted", "--raised", "--rule", "--surface", "--text",
+    "--brand", "--secondary", "--danger", "--success", "--warning", "--info",
+    "--accent", "--accent-hover", "--accent-pressed", "--accent-tint", "--accent-tint-pressed", "--border", "--border-strong", "--disabled-bg", "--disabled-border", "--disabled-text", "--icon", "--muted", "--raised", "--rule", "--surface", "--text", "--hover", "--canvas", "--bar", "--track",
+    "--radius-s", "--radius-m", "--radius-l", "--radius-pill", "--text-s", "--text-m", "--text-l", "--text-xl", "--elevation-0", "--elevation-1", "--elevation-2", "--elevation-3", "--motion-fast", "--motion-normal",
 ];
+
+/// The variants table (docs/theme-plan.md 3): classes any control takes, one from each axis,
+/// together - `button.danger.outline.sm`. Intent: what it means; look: how it is drawn; size.
+pub const INTENTS: &[&str] = &["primary", "secondary", "danger", "success", "warning", "info"];
+pub const LOOKS: &[&str] = &["solid", "soft", "outline", "ghost", "glass"];
+pub const SIZES: &[&str] = &["sm", "md", "lg"];
+
+/// The modes one theme may hold, `:root.dark { }` beside `:root { }` (docs/theme-plan.md 2).
+pub const MODES: &[&str] = &["light", "dark", "contrast"];
+
+/// An intent's colour variable's name: `primary` is the accent.
+pub fn intent_var(intent: &str) -> &str {
+    if intent == "primary" {
+        "accent"
+    } else {
+        intent
+    }
+}
+
+/// The shades the reader works out for each intent colour (`--danger-hover`...), and `--on-danger`.
+pub const SHADES: &[&str] = &["-hover", "-pressed", "-tint", "-tint-pressed", "-text", "-glass", "-glass-edge"];
+
+/// Whether a variable is the standard's: listed, a step of the brand's scale, or an intent's shade.
+pub fn is_standard_variable(name: &str) -> bool {
+    if VARIABLES.contains(&name) || name.strip_prefix("--brand-").is_some_and(|n| crate::tokens::BRAND_STEPS.iter().any(|(s, _)| s.to_string() == n)) {
+        return true;
+    }
+    INTENTS.iter().map(|i| intent_var(i)).any(|v| name.strip_prefix("--on-") == Some(v) || name.strip_prefix("--").and_then(|n| n.strip_prefix(v)).is_some_and(|shade| SHADES.contains(&shade)))
+}
 
 /// Whether `class` is a standard class of `kind` (or of any kind).
 pub fn is_standard_class(kind: Option<&str>, class: &str) -> bool {
@@ -51,6 +86,8 @@ pub enum Concern {
     Class(String, String),
     /// A variable outside the standard: other themes will not give it.
     Variable(String),
+    /// A mode outside the standard (`:root.sepia`): programs will not choose it.
+    Mode(String),
     /// A background with no colour for the words on it, here or in a rule under it (the selector).
     NoWords(String),
     /// Words hard to read on their background: the selector and the contrast (1 to 21; 4.5 is

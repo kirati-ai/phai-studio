@@ -747,16 +747,24 @@ pub fn brush(c: Color) -> Gdi::HBRUSH {
     Gdi::HBRUSH(*b as *mut _)
 }
 
-/// A rounded rectangle filled with `fill` and outlined in `border`, `radius` device pixels.
+/// A rounded rectangle filled with `fill` and outlined in `border`, `radius` device pixels; a
+/// `transparent` fill or border is not drawn (a ghost button's edge).
 pub fn round_rect(dc: HDC, r: RECT, fill: Color, border: Color, radius: i32) {
     unsafe {
-        let pen = Gdi::CreatePen(Gdi::PS_SOLID, 1, cr(border));
-        let old_pen = Gdi::SelectObject(dc, pen.into());
+        let pen = (border.a > 0).then(|| Gdi::CreatePen(Gdi::PS_SOLID, 1, cr(border)));
+        let old_pen = match pen {
+            Some(pen) => Gdi::SelectObject(dc, pen.into()),
+            None => Gdi::SelectObject(dc, Gdi::GetStockObject(Gdi::NULL_PEN)),
+        };
         let old_brush = if fill.a == 0 { Gdi::SelectObject(dc, Gdi::GetStockObject(Gdi::NULL_BRUSH)) } else { Gdi::SelectObject(dc, brush(fill).into()) };
-        let _ = Gdi::RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+        // with no pen the box is a pixel smaller each way: grow it back
+        let k = if pen.is_some() { 0 } else { 1 };
+        let _ = Gdi::RoundRect(dc, r.left, r.top, r.right + k, r.bottom + k, radius, radius);
         Gdi::SelectObject(dc, old_brush);
         Gdi::SelectObject(dc, old_pen);
-        let _ = Gdi::DeleteObject(pen.into());
+        if let Some(pen) = pen {
+            let _ = Gdi::DeleteObject(pen.into());
+        }
     }
 }
 
@@ -1209,8 +1217,10 @@ pub fn draw_item(l: LPARAM) -> bool {
         }
         _ => {
             let radius = px(h, s.border_radius.unwrap_or(4) * 2);
-            // A gradient or a shadow: drawn as CSS draws them, the corners smooth; else plainly.
-            let body = if s.gradient.is_some() || s.shadow.flatten().is_some() {
+            // A gradient, a shadow or a see-through fill or edge (a glass button): drawn as CSS
+            // draws them, over what is under it, the corners smooth; else plainly.
+            let see_through = |c: Option<Color>| c.is_some_and(|c| c.a > 0 && c.a < 255);
+            let body = if s.gradient.is_some() || s.shadow.flatten().is_some() || see_through(s.background) || see_through(s.border_color) {
                 paint_box(dc, r, s.background_or(Color::rgb(255, 255, 255)), s.gradient.as_ref(), shadow_px(h, &s), s.border_or(Color::rgb(212, 212, 212)), px(h, s.border_width.unwrap_or(1)), radius)
             } else {
                 round_rect(dc, r, s.background_or(Color::rgb(255, 255, 255)), s.border_or(Color::rgb(212, 212, 212)), radius);

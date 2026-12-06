@@ -374,14 +374,37 @@ button.primary  { background: var(--accent); color: #ffffff; }
 </table>
 
 <h2>ตัวแปร: เปลี่ยนสีหลักทั้งโปรแกรมในบรรทัดเดียว</h2>
-<p>ตั้งค่าไว้ใน <code>:root</code> แล้วเรียกใช้ด้วย <code>var(--ชื่อ)</code> ธีมมาตรฐานใช้ <code>--accent</code> เป็นสีหลัก เปลี่ยนตัวเดียว ปุ่ม แท็บ และช่องที่ถูกเลือก เปลี่ยนตามหมด</p>
-<pre><code>:root { --accent: #2563eb; }   /* จากเขียวเป็นน้ำเงิน */</code></pre>
+<p>ตั้งค่าไว้ใน <code>:root</code> แล้วเรียกใช้ด้วย <code>var(--ชื่อ)</code> ธีมมาตรฐานเริ่มจากสีแบรนด์ <code>--brand</code> สีเดียว แล้ว Phai คิดที่เหลือให้เอง: สีหลัก <code>--accent</code> เฉดตอนชี้ ตอนกด สีอ่อนที่รองหลัง สีตัวหนังสือบนสีนั้น และขั้นสี <code>--brand-50</code> ถึง <code>--brand-900</code> เปลี่ยนตัวเดียว ปุ่ม แท็บ ช่องที่ถูกเลือก เปลี่ยนตามหมดทั้งโหมดสว่างและมืด</p>
+<pre><code>:root { --brand: #2563eb; }   /* จากเขียวเป็นน้ำเงิน */</code></pre>
+<p>ตัวแปรแบ่งเป็นชั้น: สีตั้งต้น (<code>--brand</code> <code>--secondary</code> <code>--danger</code> <code>--success</code> <code>--warning</code> <code>--info</code>), สีตามความหมาย (<code>--surface</code> <code>--text</code> <code>--accent</code> <code>--border</code> ...), ขนาดและจังหวะ (<code>--radius-s/m/l/pill</code> <code>--text-s/m/l/xl</code> <code>--elevation-0..3</code> <code>--motion-fast/normal</code>) กฎของ control ใช้ชั้นความหมายและขนาด ธีมไหนก็ใช้ชื่อชุดเดียวกัน เอาธีมของใครมาใส่โปรแกรมของใครก็เข้ากัน</p>
+<p>เฉดที่ธีมไม่ได้บอก Phai คิดให้จากสีนั้น (<code>-hover</code> <code>-pressed</code> <code>-tint</code> <code>-tint-pressed</code> <code>-text</code> <code>-glass</code> <code>-glass-edge</code> และ <code>--on-danger</code> สำหรับตัวหนังสือบนสีแดง) ถ้าธีมบอกเองก็ใช้ของธีม</p>
+
+<h2>สว่าง มืด คอนทราสต์สูง ในไฟล์เดียว</h2>
+<p>ธีมหนึ่งไฟล์มีหลายโหมดได้ <code>:root</code> คือโหมดของมันเอง <code>:root.dark</code> และ <code>:root.contrast</code> บอกเฉพาะสิ่งที่เปลี่ยน โปรแกรมเลือกโหมดตามเครื่องหรือตามผู้ใช้ <code>"phai:dark"</code> คือไฟล์มาตรฐานไฟล์เดียวกันในโหมดมืด</p>
+<pre><code>@import "phai:light";
+:root      { --brand: #2563eb; }
+:root.dark { --text: #f5f5f5; }   /* โหมดมืดเปลี่ยนแค่นี้ สีอื่นมาจากธีมมาตรฐาน */</code></pre>
+
+<h2>ตารางรูปแบบ: เจตนา x ลักษณะ x ขนาด</h2>
+<p>class ไม่ใช่ชื่อลอย ๆ แต่เป็นแกนที่ผสมกันได้ เลือกแกนละหนึ่ง ใส่ใน Class ของ control เช่น <code>danger outline sm</code></p>
+<table>
+  <tr><th>แกน</th><th>class</th></tr>
+  <tr><td>เจตนา</td><td><code>primary</code> <code>secondary</code> <code>danger</code> <code>success</code> <code>warning</code> <code>info</code></td></tr>
+  <tr><td>ลักษณะ</td><td><code>solid</code> <code>soft</code> <code>outline</code> <code>ghost</code> <code>glass</code></td></tr>
+  <tr><td>ขนาด</td><td><code>sm</code> <code>md</code> <code>lg</code></td></tr>
+</table>
+<p>เจตนาอย่างเดียวคือปุ่มทึบสีนั้น ช่องพิมพ์ <code>danger</code> ขอบแดง (กรอกผิด) แถบความคืบหน้า <code>warning</code> สีส้ม ป้าย <code>info</code> ตัวหนังสือสีฟ้า</p>
+<p>คนทำธีมเขียนแต่ละลักษณะครั้งเดียว ด้วย <code>.intent</code> และ <code>var(--intent)</code> Phai เขียนให้ครบทุกเจตนาเอง:</p>
+<pre><code>button.outline       { background: var(--raised); border-color: var(--intent); color: var(--intent-text); }
+button.outline:hover { background: var(--intent-tint); }
+/* = ปุ่ม outline สีหลัก และ button.outline.danger, button.outline.success ... ครบทุกสี */</code></pre>
+<figure><img class="shot" src="img/theme-variants.png" alt="ตารางรูปแบบ ในธีมสว่าง ธีมมืด และธีมที่เปลี่ยนแค่ --brand" width="760"><figcaption>ฟอร์มเดียวกัน: phai:light, phai:dark (โหมดมืดในไฟล์เดียวกัน) และ phai:light ที่เปลี่ยนแค่ --brand เป็นสีม่วง</figcaption></figure>
 
 <h2>แก้นิดเดียว ไม่ต้องคัดลอกทั้งไฟล์</h2>
 <p>ถ้าชอบธีมมาตรฐานอยู่แล้ว แค่อยากเปลี่ยนบางอย่าง เขียนไฟล์ของตัวเองสั้น ๆ แบบนี้ได้</p>
 <pre><code>@import "phai:light";          /* หรือ "phai:dark" ธีมมืด */
 
-:root  { --accent: #2563eb; }
+:root  { --brand: #2563eb; }
 button { border-radius: 10px; }</code></pre>
 <p><code>@import "other.css";</code> ดึงไฟล์อื่นที่อยู่ข้างกันเข้ามาได้ด้วย</p>
 

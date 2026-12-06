@@ -26,8 +26,10 @@
 //! silently ignored rule: a theme that half-applies looks like a bug in the control.
 
 pub mod standard;
+mod tokens;
+pub use tokens::{expand_intents, step, BRAND_STEPS};
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -614,9 +616,17 @@ type Frame = (f32, Vec<(Prop, Value)>);
 #[derive(Clone, Debug)]
 pub struct Theme {
     rules: Vec<Rule>,
+    /// Every variable of the mode in use: what the sheet gave, its mode's over it, what was worked
+    /// out from them (the brand's scale, the intents' shades).
     vars: HashMap<String, String>,
     /// `@keyframes name { from { } 50% { } to { } }`: each frame's place (0 to 1) and declarations.
     keyframes: HashMap<String, Vec<Frame>>,
+    /// What `:root` gave, and each mode's own (`:root.dark { }`), as written: a mode is chosen by
+    /// reading the rules again with its variables ([`Theme::in_mode`]).
+    given: HashMap<String, String>,
+    modes: BTreeMap<String, HashMap<String, String>>,
+    raw: Arc<(Vec<RawRule>, Vec<RawFrames>)>,
+    mode: Option<String>,
 }
 
 impl Theme {
@@ -626,9 +636,74 @@ impl Theme {
     pub fn check(&self) -> Vec<standard::Warning> {
         use standard::{Concern, Warning};
         let mut out: Vec<Warning> = Vec::new();
-        let mut vars: Vec<&String> = self.vars.keys().filter(|v| !standard::VARIABLES.contains(&v.as_str())).collect();
+        let mut vars: Vec<&String> = self.vars.keys().chain(self.modes.values().flat_map(|m| m.keys())).filter(|v| !standard::is_standard_variable(v)).collect();
         vars.sort();
+        vars.dedup();
         out.extend(vars.into_iter().map(|v| Warning { line: 0, concern: Concern::Variable(v.clone()) }));
+        out.extend(self.modes.keys().filter(|m| !standard::MODES.contains(&m.as_str())).map(|m| Warning { line: 0, concern: Concern::Mode(m.clone()) }));
+        out.extend(self.check_rules());
+        // each mode's words on its backgrounds, named with the mode
+        for m in self.modes.keys() {
+            for w in self.in_mode(m).check_rules() {
+                if let Concern::LowContrast(sel, k) = w.concern {
+                    out.push(Warning { line: w.line, concern: Concern::LowContrast(format!("{sel} ({m})"), k) });
+                }
+            }
+        }
+        out
+    }
+
+    /// The cells of the variants table this theme gives buttons no look for: `button.glass`,
+    /// `button.danger`... (none for a theme that imports a standard one).
+    pub fn gaps(&self) -> Vec<String> {
+        let has = |class: &str| self.rules.iter().any(|r| r.selectors.iter().any(|s| matches!(s.kind.as_deref(), None | Some("button")) && s.classes.iter().any(|c| c == class)));
+        standard::INTENTS.iter().chain(standard::LOOKS).chain(standard::SIZES).filter(|c| !has(c)).map(|c| format!("button.{c}")).collect()
+    }
+
+    /// The modes this theme holds (`:root.dark { }`...), by name.
+    pub fn modes(&self) -> Vec<&str> {
+        self.modes.keys().map(String::as_str).collect()
+    }
+
+    /// The mode in use, None for the sheet's own `:root`.
+    pub fn mode(&self) -> Option<&str> {
+        self.mode.as_deref()
+    }
+
+    /// The theme in one of its modes: its rules read again with that mode's variables over its own
+    /// (a mode it does not hold is its own `:root`). Every mode was read when the sheet was, so this
+    /// does not fail.
+    pub fn in_mode(&self, mode: &str) -> Theme {
+        let mode = self.modes.contains_key(mode).then(|| mode.to_string());
+        if mode == self.mode {
+            return self.clone();
+        }
+        Theme::build(self.given.clone(), self.modes.clone(), self.raw.clone(), mode).unwrap_or_else(|_| self.clone())
+    }
+
+    /// The variables the reader worked out, as CSS a browser reads: `:root { }`, then each mode's
+    /// `:root.dark { }` - for what turns a theme into a web page's sheet, since a browser does not
+    /// work them out.
+    pub fn worked_out_css(&self) -> String {
+        let write = |t: &Theme, sel: &str, given: &dyn Fn(&str) -> bool| {
+            let mut names: Vec<&String> = t.vars.keys().filter(|k| !given(k)).collect();
+            names.sort();
+            let body: String = names.iter().map(|k| format!(" {k}: {};", t.vars[*k])).collect();
+            format!("{sel} {{{body} }}\n")
+        };
+        let base = self.in_mode("");
+        let mut out = write(&base, ":root", &|k| base.given.contains_key(k));
+        for m in self.modes.keys() {
+            let t = self.in_mode(m);
+            out += &write(&t, &format!(":root.{m}"), &|k| t.given.contains_key(k) || t.modes[m].contains_key(k));
+        }
+        out
+    }
+
+    /// The rules' own concerns: kinds, classes, words on backgrounds.
+    fn check_rules(&self) -> Vec<standard::Warning> {
+        use standard::{Concern, Warning};
+        let mut out: Vec<Warning> = Vec::new();
         for r in &self.rules {
             let line = r.lines.first().copied().unwrap_or(0);
             for sel in &r.selectors {
@@ -681,8 +756,18 @@ impl Theme {
     }
 }
 
+/// Phai's standard theme: light, with its dark and high-contrast modes in the same file.
 pub const LIGHT_CSS: &str = include_str!("../themes/light.css");
-pub const DARK_CSS: &str = include_str!("../themes/dark.css");
+
+/// A built-in sheet by the name an `@import` gives it: `phai:light`, or `phai:dark` - the same
+/// file with its dark mode as its own `:root` (written after the light one, so it wins).
+pub fn builtin(name: &str) -> Option<String> {
+    match name {
+        "phai:light" => Some(LIGHT_CSS.to_string()),
+        "phai:dark" => Some(LIGHT_CSS.replacen("\n:root.dark {", "\n:root {", 1)),
+        _ => None,
+    }
+}
 
 impl Theme {
     pub fn light() -> Theme {
@@ -690,7 +775,7 @@ impl Theme {
     }
 
     pub fn dark() -> Theme {
-        Theme::parse(DARK_CSS).expect("the built-in dark theme reads")
+        Theme::light().in_mode("dark")
     }
 
     /// Reads a sheet. Every rule, every value and every `var()` is checked here, so a theme that
@@ -703,16 +788,33 @@ impl Theme {
     /// As [`Theme::parse`], with `files` reading any `@import` that is not built in.
     pub fn parse_with(css: &str, files: &dyn Fn(&str) -> Result<String, String>) -> Result<Theme, ThemeError> {
         let mut vars = HashMap::new();
+        let mut modes = BTreeMap::new();
         let mut raw = Vec::new();
         let mut raw_frames = Vec::new();
-        collect(css, "", files, 0, &mut vars, &mut raw, &mut raw_frames)?;
+        collect(css, "", files, 0, &mut vars, &mut modes, &mut raw, &mut raw_frames)?;
+        let raw = Arc::new((raw, raw_frames));
+        // every mode read now, so choosing one later cannot fail
+        for m in modes.keys() {
+            Theme::build(vars.clone(), modes.clone(), raw.clone(), Some(m.clone())).map_err(|e| ThemeError { line: e.line, message: format!("in :root.{m}: {}", e.message) })?;
+        }
+        Theme::build(vars, modes, raw, None)
+    }
+
+    /// The rules and frames read with the variables of `mode` (None: `:root`'s own).
+    fn build(given: HashMap<String, String>, modes: BTreeMap<String, HashMap<String, String>>, raw: Arc<(Vec<RawRule>, Vec<RawFrames>)>, mode: Option<String>) -> Result<Theme, ThemeError> {
+        let mut vars = given.clone();
+        if let Some(over) = mode.as_ref().and_then(|m| modes.get(m)) {
+            vars.extend(over.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        tokens::derive(&mut vars);
         // Every value is read now, with every sheet's variables: a `--accent` set after an
         // `@import` recolours what the imported sheet said, as in a browser.
         let mut rules = Vec::new();
-        for (selectors, decls, source) in raw {
+        for (selectors, decls, source) in raw.0.iter() {
+            let (selectors, source) = (selectors.clone(), source.clone());
             let mut out = Vec::new();
             let mut lines = Vec::new();
-            for (name, value, line) in decls {
+            for (name, value, line) in decls.iter().cloned() {
                 lines.push(line);
                 let err = |message: String| ThemeError { line, message: if source.is_empty() { message } else { format!("{source}: {message}") } };
                 let mut prop = Prop::parse(&name).ok_or_else(|| err(format!("unknown property {name}")))?;
@@ -727,24 +829,24 @@ impl Theme {
             rules.push(Rule { selectors, decls: out, order, source, lines });
         }
         let mut keyframes = HashMap::new();
-        for (name, frames, source) in raw_frames {
+        for (name, frames, source) in raw.1.iter() {
             let mut out: Vec<Frame> = Vec::new();
             for (at, decls) in frames {
                 let mut d = Vec::new();
-                for (pname, value, line) in decls {
+                for (pname, value, line) in decls.iter().cloned() {
                     let err = |message: String| ThemeError { line, message: if source.is_empty() { message } else { format!("{source}: {message}") } };
                     let prop = Prop::parse(&pname).filter(|p| p.is_color() || *p == Prop::BorderWidth).ok_or_else(|| err(format!("@keyframes {name}: {pname} cannot move - colours and border-width can")))?;
                     let text = resolve_vars(&value, &vars, line, 0).map_err(|e| err(e.message))?;
                     d.push((prop, parse_value(prop, &text).ok_or_else(|| err(format!("{pname}: cannot read {text:?}")))?));
                 }
                 for a in at {
-                    out.push((a, d.clone()));
+                    out.push((*a, d.clone()));
                 }
             }
             out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            keyframes.insert(name, out);
+            keyframes.insert(name.clone(), out);
         }
-        Ok(Theme { rules, vars, keyframes })
+        Ok(Theme { rules, vars, keyframes, given, modes, raw, mode })
     }
 
     /// A `:root` variable's value, its own `var()`s read - what the theme says `--accent` is.
@@ -905,7 +1007,8 @@ type RawRule = (Vec<Selector>, Vec<(String, String, usize)>, String);
 type RawFrames = (String, Vec<(Vec<f32>, Vec<(String, String, usize)>)>, String);
 
 /// One sheet's imports, variables and rules, in order, values still unread.
-fn collect(css: &str, source: &str, files: &dyn Fn(&str) -> Result<String, String>, depth: usize, vars: &mut HashMap<String, String>, raw: &mut Vec<RawRule>, frames: &mut Vec<RawFrames>) -> Result<(), ThemeError> {
+#[allow(clippy::too_many_arguments)]
+fn collect(css: &str, source: &str, files: &dyn Fn(&str) -> Result<String, String>, depth: usize, vars: &mut HashMap<String, String>, modes: &mut BTreeMap<String, HashMap<String, String>>, raw: &mut Vec<RawRule>, frames: &mut Vec<RawFrames>) -> Result<(), ThemeError> {
     let named = |e: ThemeError| if source.is_empty() { e } else { ThemeError { line: e.line, message: format!("{source}: {}", e.message) } };
     if depth > 8 {
         return Err(ThemeError { line: 0, message: "@import goes too deep - sheets that import each other?".into() });
@@ -916,12 +1019,11 @@ fn collect(css: &str, source: &str, files: &dyn Fn(&str) -> Result<String, Strin
         let line = line_at(&css, i);
         let end = css[i..].find(';').map(|e| i + e).ok_or_else(|| named(ThemeError { line, message: "@import without ;".into() }))?;
         let what = css[i + 7..end].trim().trim_matches(|c| c == '"' || c == '\'').to_string();
-        let text = match what.as_str() {
-            "phai:light" => LIGHT_CSS.to_string(),
-            "phai:dark" => DARK_CSS.to_string(),
-            _ => files(&what).map_err(|m| named(ThemeError { line, message: m }))?,
+        let text = match builtin(&what) {
+            Some(text) => text,
+            None => files(&what).map_err(|m| named(ThemeError { line, message: m }))?,
         };
-        collect(&text, &what, files, depth + 1, vars, raw, frames)?;
+        collect(&text, &what, files, depth + 1, vars, modes, raw, frames)?;
         let blank: String = css[i..=end].chars().map(|c| if c == '\n' { '\n' } else { ' ' }).collect();
         css.replace_range(i..=end, &blank);
     }
@@ -974,22 +1076,39 @@ fn collect(css: &str, source: &str, files: &dyn Fn(&str) -> Result<String, Strin
         css.replace_range(i..=close, &blank);
     }
     let blocks = split_blocks(&css).map_err(named)?;
+    // `:root { }` the sheet's variables, `:root.dark { }` a mode's (the same file, another set)
+    let root_of = |sel: &str| -> Option<Option<String>> {
+        let sel = sel.trim();
+        if sel == ":root" {
+            return Some(None);
+        }
+        sel.strip_prefix(":root.").map(|m| Some(m.to_string()))
+    };
     for b in &blocks {
-        if b.selectors.trim() == ":root" {
-            for (name, value, line) in declarations(&b.body, b.body_line).map_err(named)? {
-                if !name.starts_with("--") {
-                    return Err(named(ThemeError { line, message: format!("only --variables belong in :root, not {name}") }));
-                }
-                vars.insert(name, value);
+        let Some(mode) = root_of(&b.selectors) else { continue };
+        if let Some(m) = mode.as_deref().filter(|m| !is_ident(m)) {
+            return Err(named(ThemeError { line: b.line, message: format!(":root.{m}: a mode is one name, as :root.dark") }));
+        }
+        for (name, value, line) in declarations(&b.body, b.body_line).map_err(named)? {
+            if !name.starts_with("--") {
+                return Err(named(ThemeError { line, message: format!("only --variables belong in :root, not {name}") }));
             }
+            match &mode {
+                None => vars.insert(name, value),
+                Some(m) => modes.entry(m.clone()).or_default().insert(name, value),
+            };
         }
     }
     for b in &blocks {
-        if b.selectors.trim() == ":root" {
+        if root_of(&b.selectors).is_some() {
             continue;
         }
-        let selectors = b.selectors.split(',').map(|s| parse_selector(s.trim(), b.line)).collect::<Result<Vec<_>, _>>().map_err(named)?;
-        raw.push((selectors, declarations(&b.body, b.body_line).map_err(named)?, source.to_string()));
+        // a rule for `.intent` (or of `var(--intent)`) stands for one rule per intent
+        let blocks = tokens::expand(&b.selectors, &b.body).unwrap_or_else(|| vec![(b.selectors.clone(), b.body.clone())]);
+        for (sels, body) in blocks {
+            let selectors = sels.split(',').map(|s| parse_selector(s.trim(), b.line)).collect::<Result<Vec<_>, _>>().map_err(named)?;
+            raw.push((selectors, declarations(&body, b.body_line).map_err(named)?, source.to_string()));
+        }
     }
     Ok(())
 }
@@ -1695,11 +1814,11 @@ button.alert { background: #ffffff; animation: glow 1s linear infinite alternate
     fn a_theme_is_checked_against_the_standard() {
         assert_eq!(Theme::light().check(), Vec::new(), "the standard sheet keeps its own standard");
         assert_eq!(Theme::dark().check(), Vec::new());
-        let t = Theme::parse(":root { --accent: #12855f; --brand: #ff0000; }\nbuton { color: red; }\nbutton.fancy { color: #000; }\nwindow { background: #1c0a02; }\nlabel.heading { background: #ffffff; color: #f4f4f5; }\npanel.card { background: #1e293b; }\nbutton.primary, picture.tile.tile-blue { color: white; }").unwrap();
+        let t = Theme::parse(":root { --accent: #12855f; --sparkle: #ff0000; }\nbuton { color: red; }\nbutton.fancy { color: #000; }\nwindow { background: #1c0a02; }\nlabel.heading { background: #ffffff; color: #f4f4f5; }\npanel.card { background: #1e293b; }\nbutton.primary, picture.tile.tile-blue { color: white; }").unwrap();
         use standard::Concern::*;
         let got: Vec<_> = t.check().into_iter().map(|w| (w.line, w.concern)).collect();
         assert_eq!(got, vec![
-            (0, Variable("--brand".into())),
+            (0, Variable("--sparkle".into())),
             (2, Kind("buton".into())),
             (3, Class("button.fancy".into(), "fancy".into())),
             (4, NoWords("window".into())),
@@ -1718,6 +1837,85 @@ button.alert { background: #ffffff; animation: glow 1s linear infinite alternate
             let p = Prop::parse(name).unwrap_or_else(|| panic!("{name} is not read"));
             assert_eq!((p.place(), p.name()), (i, *name));
         }
+    }
+
+
+    /// One file holds its modes: `:root.dark { }` changes only what it says, chosen by name; the
+    /// shades are worked out again for each, and `phai:dark` is the standard file in its dark mode.
+    #[test]
+    fn a_theme_holds_its_modes_in_one_file() {
+        let light = Theme::light();
+        assert_eq!(light.modes(), vec!["contrast", "dark"]);
+        assert_eq!((light.mode(), light.var("--accent").as_deref()), (None, Some("#12855f")));
+        let dark = light.in_mode("dark");
+        assert_eq!(dark.mode(), Some("dark"));
+        assert_eq!(dark.var_color("--surface"), Some(Color::rgb(0x20, 0x20, 0x20)));
+        assert!(dark.var_color("--accent").unwrap().luma() > light.var_color("--accent").unwrap().luma(), "lifted on the dark");
+        assert_eq!(light.in_mode("sepia").mode(), None, "a mode it does not hold is its own :root");
+        // the window and a button follow the mode
+        let q = Query { kind: "window", classes: &[], id: None, state: State::default() };
+        assert_eq!(dark.style(&q).background, Some(Color::rgb(0x20, 0x20, 0x20)));
+        assert_eq!(Theme::dark().var("--surface"), dark.var("--surface"));
+        let imported = Theme::parse("@import \"phai:dark\";").unwrap();
+        assert_eq!(imported.var("--surface").as_deref(), Some("#202020"));
+        assert_eq!(imported.var("--accent"), dark.var("--accent"), "phai:dark is the same file in its dark mode");
+        // a program's own sheet: one brand colour recolours every mode; its own mode wins
+        let mine = Theme::parse("@import \"phai:light\";
+:root { --brand: #2563eb; }
+:root.dark { --text: #ffffee; }").unwrap();
+        let b = Query { kind: "button", classes: &["primary"], id: None, state: State::default() };
+        assert_eq!(mine.style(&b).background, Some(Color::rgb(0x25, 0x63, 0xeb)));
+        let mine_dark = mine.in_mode("dark");
+        assert_eq!(mine_dark.var("--text").as_deref(), Some("#ffffee"));
+        assert_eq!(mine_dark.var("--accent").as_deref(), Some(step(Color::rgb(0x25, 0x63, 0xeb), 0.22).hex().as_str()));
+        assert_eq!(mine_dark.var("--surface").as_deref(), Some("#202020"));
+        // a mode's mistake is found when the sheet is read, not when the mode is chosen
+        let e = Theme::parse(":root { --a: #fff; }
+:root.dark { --a: var(--nothing); }
+label { color: var(--a); }").unwrap_err();
+        assert!(e.message.contains(":root.dark"), "{e}");
+        assert!(Theme::parse(":root.dark { color: red; }").is_err(), "only --variables in a mode");
+        assert!(Theme::parse(":root.dark.big { --a: #fff; }").is_err());
+        use standard::Concern;
+        let sepia = Theme::parse(":root { --surface: #fff; }
+:root.sepia { --surface: #f4ecd8; }").unwrap();
+        assert!(sepia.check().iter().any(|w| w.concern == Concern::Mode("sepia".into())));
+        // every mode of the standard sheet keeps the standard, words readable
+        for m in light.modes() {
+            assert_eq!(light.in_mode(m).check(), Vec::new(), "{m}");
+        }
+    }
+
+    /// The variants table: every intent, look and size has a look for buttons in the standard
+    /// sheet, and they join - `button.danger.outline.sm`.
+    #[test]
+    fn the_variants_table_is_full_and_joins() {
+        assert_eq!(Theme::light().gaps(), Vec::<String>::new());
+        assert_eq!(Theme::parse("button { color: red; }
+button.primary { color: blue; }").unwrap().gaps().len(), standard::INTENTS.len() + standard::LOOKS.len() + standard::SIZES.len() - 1);
+        let t = Theme::light();
+        let st = |classes: &[&str], state: State| t.style(&Query { kind: "button", classes, id: None, state });
+        let red = t.var_color("--danger");
+        assert_eq!(st(&["danger"], State::default()).background, red, "an intent alone is solid");
+        let outline = st(&["danger", "outline", "sm"], State::default());
+        assert_eq!((outline.border_color, outline.background), (red, t.var_color("--raised")));
+        assert_eq!(outline.color, t.var_color("--danger-text"));
+        assert_eq!(outline.font_size, Some(8));
+        assert_eq!(outline.border_radius, Some(3));
+        let hover = st(&["outline", "danger"], State { hover: true, ..State::default() });
+        assert_eq!(hover.background, t.var_color("--danger-tint"), "the outline's hover, in red");
+        assert_eq!(st(&["outline"], State::default()).border_color, t.var_color("--accent"), "a look alone is the accent's");
+        let off = st(&["success", "soft"], State { disabled: true, ..State::default() });
+        assert_eq!(off.background, t.var_color("--disabled-bg"));
+        assert_eq!(st(&["ghost"], State::default()).background, Some(Color::TRANSPARENT));
+        assert!(st(&["glass", "info"], State::default()).background.is_some_and(|c| c.a < 255));
+        // other kinds take an intent too
+        let e = t.style(&Query { kind: "edit", classes: &["danger"], id: None, state: State::default() });
+        assert_eq!(e.border_color, red, "a wrong entry's edge");
+        // and the web gets the shades a browser cannot work out
+        let css = t.worked_out_css();
+        assert!(css.starts_with(":root {") && css.contains("--danger-tint:") && css.contains(":root.dark {") && css.contains(":root.contrast {"), "{css}");
+        assert!(!css.lines().next().unwrap().contains("--surface:"), "what the sheet gives is not written again");
     }
 
 }
