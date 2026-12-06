@@ -201,6 +201,20 @@
       },
       {
         "category": "อื่น ๆ",
+        "default": "windows",
+        "help": "ฟอร์มนี้รันที่ไหน: Windows (control ของ Windows เอง) หรือ Phai OS (ไผ่วาดเองเป็นแก้วหยดน้ำ ด้วย phai-surface)",
+        "name": "Platform",
+        "part": false
+      },
+      {
+        "category": "รูปลักษณ์",
+        "default": "none",
+        "help": "ข้อความของปุ่มบนแถบเครื่องมือ: แสดงเป็น tooltip อย่างเดียว หรือแสดงใต้ไอคอนด้วย",
+        "name": "ToolbarText",
+        "part": false
+      },
+      {
+        "category": "อื่น ๆ",
         "default": "",
         "help": "ปุ่มที่ถูกกดเมื่อกด Enter ไม่ว่าโฟกัสอยู่ที่ไหน",
         "name": "AcceptButton",
@@ -649,6 +663,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -1013,6 +1034,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -1394,6 +1422,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -1466,6 +1501,13 @@
           "default": "vertical",
           "help": "มีแถบเลื่อนแบบไหน",
           "name": "ScrollBars",
+          "part": false
+        },
+        {
+          "category": "พฤติกรรม",
+          "default": "text",
+          "help": "ภาษาโค้ดทำให้เป็นช่องเขียนโค้ด: สีตามภาษา เลขบรรทัด ช่วยเติมคำ (phai-editor ใส่ใน Cargo.toml ให้เอง) text = ช่องข้อความธรรมดา",
+          "name": "Language",
           "part": false
         },
         {
@@ -1765,6 +1807,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -2127,6 +2176,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -2510,6 +2566,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -2912,6 +2975,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -3276,6 +3346,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -3657,6 +3734,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -3801,6 +3885,13 @@
           "help": "ถูกดับเบิลคลิก",
           "key": "double_click",
           "name": "DoubleClick"
+        },
+        {
+          "arg": null,
+          "category": "การกระทำ",
+          "help": "เลือกหน้าบนแถบแบ่งหน้า (PageSize): ใส่ event นี้แล้วโปรแกรมดึงข้อมูลแต่ละหน้าเอง - grid.page(), grid.page_size() แล้ว fill และ set_total",
+          "key": "page_changed",
+          "name": "PageChanged"
         },
         {
           "arg": null,
@@ -4075,6 +4166,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -4210,6 +4308,20 @@
           "default": "0",
           "help": "ความสูงของแถว (พิกเซล) 0 = ตามขนาดตัวอักษร",
           "name": "RowHeight",
+          "part": false
+        },
+        {
+          "category": "พฤติกรรม",
+          "default": "0",
+          "help": "จำนวนแถวต่อหน้า พร้อมแถบแบ่งหน้าใต้ตาราง (หน้าแรก ก่อนหน้า แถว a-b จาก n ถัดไป สุดท้าย จำนวนแถวต่อหน้า) 0 = แสดงทุกแถว ถ้าใส่ event PageChanged โปรแกรมจะดึงข้อมูลแต่ละหน้าเอง",
+          "name": "PageSize",
+          "part": false
+        },
+        {
+          "category": "พฤติกรรม",
+          "default": "7",
+          "help": "จำนวนปุ่มเลขหน้าบนแถบแบ่งหน้า: หน้าแรก หน้าสุดท้าย และหน้ารอบหน้าที่แสดง คั่นด้วย ... (1 ... 4 5 [6] 7 8 ... 40) 0 = มีแต่ปุ่มลูกศร",
+          "name": "PageButtons",
           "part": false
         },
         {
@@ -4387,6 +4499,13 @@
           "help": "มีของถูกวางลงมา: ไฟล์จาก Explorer (e.files) หรือข้อความที่ลากมาจาก control อื่น (e.text, e.source)",
           "key": "drag_drop",
           "name": "DragDrop"
+        },
+        {
+          "arg": "phai_ui::events::NodeEventArgs",
+          "category": "การกระทำ",
+          "help": "โหนดที่กำลังจะเปิด - e.node: ใส่สิ่งที่อยู่ใต้มันตอนนี้ อ่านเฉพาะเมื่อต้องใช้ (ลูกตัวแทนใต้มันทำให้เห็นลูกศรจนกว่าจะเปิด)",
+          "key": "before_expand",
+          "name": "BeforeExpand"
         }
       ],
       "group": 1,
@@ -4556,6 +4675,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -4607,6 +4733,13 @@
           "default": "False",
           "help": "ลากไฟล์จาก Explorer มาวางได้ - ใช้ event DragDrop",
           "name": "AllowDrop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "รูปที่แต่ละแถวแสดง (LargeImageList, SmallImageList): ชื่อไอคอนพร้อมสี เช่น MONITOR #12855f, MONITOR #8a9a90 แถวไหนใช้รูปไหน เลือกในโค้ดตามลำดับ: items_add_with_icon",
+          "name": "Icons",
           "part": false
         },
         {
@@ -4939,6 +5072,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -5005,8 +5145,15 @@
     },
     {
       "component": false,
-      "event": null,
+      "event": "on_change",
       "events": [
+        {
+          "arg": null,
+          "category": "การกระทำ",
+          "help": "เมธอดที่ทำงานเมื่อเกิดเหตุการณ์นี้ ดับเบิลคลิก control เพื่อเขียน",
+          "key": "on_change",
+          "name": "เปลี่ยน"
+        },
         {
           "arg": null,
           "category": "การกระทำ",
@@ -5212,6 +5359,13 @@
           "default": "left top",
           "help": "ขอบที่รักษาระยะไว้เมื่อหน้าต่างขยาย",
           "name": "ยึดขอบ",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -5495,6 +5649,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -5544,8 +5705,43 @@
         {
           "category": "รูปลักษณ์",
           "default": "column",
-          "help": "วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก หรือแท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด)",
+          "help": "วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) หรือถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย)",
           "name": "ChartType",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "ช่วงทิศที่แรเงาบนหน้าปัด ตามเข็มนาฬิกา: 120-200 (หลายช่วงคั่นด้วยจุลภาค; 350-10 ข้ามทิศเหนือ) เช่นทิศที่ห้ามเฮลิคอปเตอร์ลง",
+          "name": "Sectors",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "ช่วงความเร็วของ wind rose: 5, 10, 20 ได้ 0-5, 5-10, 10-20 และเกิน 20 (ค่านี้ถ้าไม่ตั้ง); beaufort: มาตราโบฟอร์ตเป็นนอต (1-4, 4-7 ... เกิน 64)",
+          "name": "SpeedBins",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "ลมสงบของ wind rose: ต่ำกว่าความเร็วนี้ถือว่าสงบ (1 ถ้าไม่ตั้ง; 0 ไม่มีลมสงบ) ร้อยละแสดงตรงกลาง",
+          "name": "Calm",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "ลานจอดของกราฟถุงลม: หมุนตัว H กี่องศาตามเข็มนาฬิกา (ทิศหัวของแท่น)",
+          "name": "Heading",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "16",
+          "help": "จำนวนช่องทิศของ wind rose: 16 (N, NNE...) หรือ 36 (ทุก 10 องศา)",
+          "name": "Directions",
           "part": false
         },
         {
@@ -5831,6 +6027,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -6233,6 +6436,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -6623,6 +6833,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -6957,6 +7174,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -7258,6 +7482,13 @@
           "default": "left top",
           "help": "ขอบที่รักษาระยะไว้เมื่อหน้าต่างขยาย",
           "name": "ยึดขอบ",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -7597,6 +7828,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -7655,6 +7893,13 @@
           "default": "0",
           "help": "หน้าที่แสดงตอนเปิดหน้าต่าง นับจาก 0",
           "name": "SelectedIndex",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "True",
+          "help": "ปิด: ตอนรันไม่แสดงแถบแท็บ - โปรแกรมเลือกหน้าเอง (เช่นมี tree อยู่ข้าง ๆ แบบหน้าต่าง Options: ui.<id>.select_tab(i) และ show_page) หน้าออกแบบยังแสดงแท็บให้เห็น",
+          "name": "TabStrip",
           "part": false
         }
       ],
@@ -7877,6 +8122,13 @@
           "default": "left top",
           "help": "ขอบที่รักษาระยะไว้เมื่อหน้าต่างขยาย",
           "name": "ยึดขอบ",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -8181,6 +8433,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -8433,6 +8692,13 @@
           "default": "bottom",
           "help": "ติดขอบหนึ่งของฟอร์ม หรือเต็มพื้นที่ที่เหลือ",
           "name": "ติดขอบ",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -8831,6 +9097,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -9167,6 +9440,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -9527,6 +9807,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -9854,6 +10141,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -10176,6 +10470,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -10517,6 +10818,13 @@
           "default": "True",
           "help": "ปุ่ม Tab หยุดที่ตัวนี้หรือไม่",
           "name": "TabStop",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {
@@ -11062,6 +11370,13 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
           "help": "ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้",
           "name": "ToolTip",
           "part": false
@@ -11415,6 +11730,13 @@
           "default": "left top",
           "help": "ขอบที่รักษาระยะไว้เมื่อหน้าต่างขยาย",
           "name": "ยึดขอบ",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม",
+          "name": "Text (English)",
           "part": false
         },
         {

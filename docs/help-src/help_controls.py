@@ -274,6 +274,11 @@ def control_page(tag, data):
                     p.append(snippet('controls', f'{tag}_demo.rs', n))
         p.append(f'<p class="muted">หน้าต่างตัวอย่างทั้งหมด: <code>{tag}_demo.phf</code> กับ <code>{tag}_demo.rs</code> ในโปรเจกต์ <code>docs/help-src/examples/controls</code> - รันด้วย <code>cargo run -- {tag}</code></p>')
 
+    # what it does more on a form for Phai OS (its Class there)
+    import phai_os
+    if tag in phai_os.PHAI:
+        p.append(phai_os.INTRO + phai_os.PHAI[tag])
+
     if c.get('methods'):
         p.append(f'<h2>Method</h2>')
         p.append(methods_table(c['methods']))

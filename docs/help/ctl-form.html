@@ -279,6 +279,7 @@ impl NameFormEvents for NameForm {
 <tr><td><b>หัวเรื่อง</b></td><td><code>MainWindow</code></td><td>ข้อความบนแถบชื่อ - คีย์ภาษาอังกฤษ โปรแกรมแปลให้</td></tr>
 <tr><td><b>ขนาดฟอนต์</b></td><td><span class="muted">-</span></td><td>ขนาดตัวอักษร (พอยต์) ของทุก control ว่างไว้คือ 9 ของ Windows</td></tr>
 <tr><td><b>ธีม</b></td><td><span class="muted">-</span></td><td>ไฟล์ CSS ที่ทุก control ใช้สี</td></tr>
+<tr><td><b>ToolbarText</b></td><td><code>none</code></td><td>ข้อความของปุ่มบนแถบเครื่องมือ: แสดงเป็น tooltip อย่างเดียว หรือแสดงใต้ไอคอนด้วย</td></tr>
 <tr><td><b>FormBorderStyle</b></td><td><code>sizable</code></td><td>Sizable: ลากขอบย่อขยายได้, Fixed: ลากไม่ได้, Dialog: กรอบแบบกล่องโต้ตอบ, Tool: แถบชื่อเล็ก, None: ไม่มีกรอบเลย</td></tr>
 <tr><td><b>BackColor</b></td><td><span class="muted">-</span></td><td>สีพื้นหลังของหน้าต่างนี้ทับธีม control ข้างในวางบนสีนี้</td></tr>
 <tr><td><b>ForeColor</b></td><td><span class="muted">-</span></td><td>สีตัวอักษรของหน้าต่างนี้ทับธีม</td></tr>
@@ -296,6 +297,7 @@ impl NameFormEvents for NameForm {
 <tr><td><b>AutoScroll</b></td><td><code>False</code></td><td>เมื่อหน้าต่างเล็กกว่าที่ออกแบบ จะมีแถบเลื่อนและ control เลื่อนตาม</td></tr>
 <tr><td><b>Padding</b></td><td><code>0</code></td><td>ระยะว่างรอบขอบหน้าต่าง (พิกเซล) สำหรับ control ที่ dock</td></tr>
 <tr class="group"><td colspan="3">อื่น ๆ</td></tr>
+<tr><td><b>Platform</b></td><td><code>windows</code></td><td>ฟอร์มนี้รันที่ไหน: Windows (control ของ Windows เอง) หรือ Phai OS (ไผ่วาดเองเป็นแก้วหยดน้ำ ด้วย phai-surface)</td></tr>
 <tr><td><b>AcceptButton</b></td><td><span class="muted">-</span></td><td>ปุ่มที่ถูกกดเมื่อกด Enter ไม่ว่าโฟกัสอยู่ที่ไหน</td></tr>
 <tr><td><b>CancelButton</b></td><td><span class="muted">-</span></td><td>ปุ่มที่ถูกกดเมื่อกด Esc</td></tr>
 <tr><td><b>KeyPreview</b></td><td><code>False</code></td><td>KeyDown, KeyUp และ KeyPress ของหน้าต่างได้รับแป้นที่กดใน control ก่อนตัว control</td></tr>

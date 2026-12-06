@@ -180,6 +180,8 @@
 <tr><td><code>set_tooltip(text: &amp;str)</code></td><td>ข้อความเล็ก ๆ ที่ขึ้นเมื่อชี้เมาส์ค้างไว้ - เหมือน ToolTip</td></tr>
 <tr><td><code>do_drag_drop(text: &amp;str) -&gt; bool</code></td><td>เริ่มลากข้อความนี้ออกไปวางที่อื่น</td></tr>
 <tr><td><code>set_cursor(name: &amp;str)</code></td><td>รูปเมาส์เมื่อชี้มัน เช่น <code>"hand"</code>, <code>"wait"</code>, <code>"ibeam"</code></td></tr>
+<tr><td><code>set_capture(on: bool)</code></td><td>The mouse kept by it while a button is down, so a drag goes on off it (Capture). Example: `ui.canvas.set_capture(true);` in MouseDown, `set_capture(false)` in MouseUp</td></tr>
+<tr><td><code>capture() -&gt; bool</code></td><td>Whether it has the mouse (Capture). Example: `if ui.canvas.capture() { ... }`</td></tr>
 </table></details>
 <h2>Properties</h2>
 <p>ตั้งได้ในหน้าต่าง Properties เมื่อเลือกมันบนฟอร์ม - ตารางนี้สร้างจาก Phai Studio เอง จึงตรงกับที่เห็นในโปรแกรมเสมอ</p>
@@ -197,6 +199,7 @@
 <tr><td><b>สีตัวอักษร</b></td><td><span class="muted">-</span></td><td>สีข้อความ ทับธีม - #id { color }</td></tr>
 <tr><td><b>สีขอบ</b></td><td><span class="muted">-</span></td><td>สีขอบ ทับธีม - #id { border-color }</td></tr>
 <tr><td><b>มุมมน</b></td><td><span class="muted">-</span></td><td>ความมนของมุม เป็นพิกเซล - #id { border-radius }</td></tr>
+<tr><td><b>Text (English)</b></td><td><span class="muted">-</span></td><td>คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม</td></tr>
 <tr><td><b>ToolTip</b></td><td><span class="muted">-</span></td><td>ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้</td></tr>
 <tr><td><b>Cursor</b></td><td><code>default</code></td><td>รูปตัวชี้เมาส์เมื่ออยู่บนตัวนี้</td></tr>
 <tr><td><b>Border width</b></td><td><span class="muted">-</span></td><td>ความหนาของขอบ (พิกเซล) - #id { border-width }</td></tr>
@@ -213,6 +216,7 @@
 <tr><td><b>MaxLength</b></td><td><span class="muted">-</span></td><td>จำนวนตัวอักษรสูงสุดที่รับได้ ถ้าไม่ตั้งจำกัดตาม Windows</td></tr>
 <tr><td><b>CharacterCasing</b></td><td><code>normal</code></td><td>เปลี่ยนสิ่งที่พิมพ์เป็นตัวพิมพ์ใหญ่หรือพิมพ์เล็ก</td></tr>
 <tr><td><b>WordWrap</b></td><td><code>True</code></td><td>บรรทัดยาวตัดขึ้นบรรทัดใหม่ที่ขอบ ถ้าปิดจะเลื่อนไปทางข้าง</td></tr>
+<tr><td><b>Language</b></td><td><code>text</code></td><td>ภาษาโค้ดทำให้เป็นช่องเขียนโค้ด: สีตามภาษา เลขบรรทัด ช่วยเติมคำ (phai-editor ใส่ใน Cargo.toml ให้เอง) text = ช่องข้อความธรรมดา</td></tr>
 <tr><td><b>AllowDrop</b></td><td><code>False</code></td><td>ลากไฟล์จาก Explorer มาวางได้ - ใช้ event DragDrop</td></tr>
 <tr class="group"><td colspan="3">การจัดวาง</td></tr>
 <tr><td><b>ตำแหน่ง</b></td><td><code>12, 12</code></td><td>มุมซ้ายบนนับจากของฟอร์ม ที่สเกล 100%</td></tr>

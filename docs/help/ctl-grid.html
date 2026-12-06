@@ -142,12 +142,26 @@
 <tr><td><code>rows() -&gt; Vec&lt;Vec&lt;String&gt;&gt;</code></td><td>ทุกแถว เป็นข้อความของแต่ละช่อง</td></tr>
 <tr><td><code>rows_add(cells: &amp;[&amp;str])</code></td><td>เพิ่มแถวท้ายตาราง</td></tr>
 <tr><td><code>rows_clear()</code></td><td>ลบทุกแถว</td></tr>
+<tr><td><code>set_page_size(size: usize)</code></td><td>How many rows it has. Example: `let n = ui.grid1.rows_count();` Paging: `size` rows a page, the bar under the rows; 0, every row - PageSize. Example: `ui.grid1.set_page_size(25); ui.grid1.fill(&amp;rows);` - the grid shows them a page at a time.</td></tr>
+<tr><td><code>page_size() -&gt; usize</code></td><td><span class="muted">-</span></td></tr>
+<tr><td><code>page() -&gt; usize</code></td><td>The page shown, from 0.</td></tr>
+<tr><td><code>set_page(p: usize)</code></td><td>Page `p` shown (or, when the program fills the pages, asked for: PageChanged).</td></tr>
+<tr><td><code>move_to_page(p: usize)</code></td><td>When the program fills the pages: page `p` made the one shown, without PageChanged - it is the program moving there (a new table: 0), and it fills the page itself.</td></tr>
+<tr><td><code>set_page_buttons(n: usize)</code></td><td>Page number buttons on the paging bar - PageButtons (7 unless set; 0, only the arrows).</td></tr>
+<tr><td><code>page_count() -&gt; usize</code></td><td><span class="muted">-</span></td></tr>
+<tr><td><code>set_total(total: usize)</code></td><td>When the program fills the pages (it hears PageChanged): the rows in all, for the bar. Example: `ui.grid1.fill(&amp;page_rows); ui.grid1.set_total(count);`</td></tr>
+<tr><td><code>total_rows() -&gt; usize</code></td><td><span class="muted">-</span></td></tr>
+<tr><td><code>all_rows() -&gt; Vec&lt;Vec&lt;String&gt;&gt;</code></td><td>Every row, on every page.</td></tr>
 <tr><td><code>rows_count() -&gt; usize</code></td><td>มีกี่แถว</td></tr>
 <tr><td><code>fill(rows: &amp;[Vec&lt;String&gt;])</code></td><td>ใส่ทุกแถวทีเดียว แทนของเดิม</td></tr>
 <tr><td><code>cell(row: usize, col: usize) -&gt; String</code></td><td>ข้อความในช่อง (แถว, คอลัมน์)</td></tr>
 <tr><td><code>set_cell(row: usize, col: usize, text: &amp;str)</code></td><td>เปลี่ยนข้อความในช่อง</td></tr>
 <tr><td><code>selected_row() -&gt; Option&lt;usize&gt;</code></td><td>แถวที่เลือก - <code>None</code> ถ้าไม่มี</td></tr>
 <tr><td><code>clear_selection()</code></td><td>ไม่เลือกแถวไหน</td></tr>
+<tr><td><code>set_columns(columns: &amp;[(&amp;str, i32)])</code></td><td>New columns - a heading and a width each - and no rows: a query&#x27;s result has its own. Example: `ui.grid1.set_columns(&amp;[(&quot;Name&quot;, 160), (&quot;Phone&quot;, 120)]);`</td></tr>
+<tr><td><code>rows_remove_at(at: usize)</code></td><td>Takes out row `at` (as shown, from 0). Example: `if let Some(r) = ui.grid1.selected_row() { ui.grid1.rows_remove_at(r); }`</td></tr>
+<tr><td><code>rows_swap(a: usize, b: usize)</code></td><td>Rows `a` and `b` change places, cells and all - Move up, Move down. Example: `ui.grid1.rows_swap(r, r - 1); ui.grid1.select_row(r - 1);`</td></tr>
+<tr><td><code>select_row(at: usize)</code></td><td>Chooses row `at` alone, the caret on it and scrolled into sight. Example: `ui.grid1.select_row(0);`</td></tr>
 <tr><td><code>set_read_only(on: bool)</code></td><td><code>true</code> แก้ในช่องไม่ได้</td></tr>
 <tr><td><code>selected_rows() -&gt; Vec&lt;usize&gt;</code></td><td>ทุกแถวที่เลือก</td></tr>
 <tr><td><code>sort_by(col: usize, up: bool)</code></td><td>เรียงตามคอลัมน์ <code>col</code> (<code>true</code> น้อยไปมาก) เหมือนคลิกหัวคอลัมน์</td></tr>
@@ -191,6 +205,8 @@
 <tr><td><code>set_tooltip(text: &amp;str)</code></td><td>ข้อความเล็ก ๆ ที่ขึ้นเมื่อชี้เมาส์ค้างไว้ - เหมือน ToolTip</td></tr>
 <tr><td><code>do_drag_drop(text: &amp;str) -&gt; bool</code></td><td>เริ่มลากข้อความนี้ออกไปวางที่อื่น</td></tr>
 <tr><td><code>set_cursor(name: &amp;str)</code></td><td>รูปเมาส์เมื่อชี้มัน เช่น <code>"hand"</code>, <code>"wait"</code>, <code>"ibeam"</code></td></tr>
+<tr><td><code>set_capture(on: bool)</code></td><td>The mouse kept by it while a button is down, so a drag goes on off it (Capture). Example: `ui.canvas.set_capture(true);` in MouseDown, `set_capture(false)` in MouseUp</td></tr>
+<tr><td><code>capture() -&gt; bool</code></td><td>Whether it has the mouse (Capture). Example: `if ui.canvas.capture() { ... }`</td></tr>
 </table></details>
 <h2>Properties</h2>
 <p>ตั้งได้ในหน้าต่าง Properties เมื่อเลือกมันบนฟอร์ม - ตารางนี้สร้างจาก Phai Studio เอง จึงตรงกับที่เห็นในโปรแกรมเสมอ</p>
@@ -207,6 +223,7 @@
 <tr><td><b>สีตัวอักษร</b></td><td><span class="muted">-</span></td><td>สีข้อความ ทับธีม - #id { color }</td></tr>
 <tr><td><b>สีขอบ</b></td><td><span class="muted">-</span></td><td>สีขอบ ทับธีม - #id { border-color }</td></tr>
 <tr><td><b>มุมมน</b></td><td><span class="muted">-</span></td><td>ความมนของมุม เป็นพิกเซล - #id { border-radius }</td></tr>
+<tr><td><b>Text (English)</b></td><td><span class="muted">-</span></td><td>คำภาษาอังกฤษของ control สำหรับฟอร์มของ Phai OS ที่แสดงเป็นภาษาอังกฤษ (phai_surface::Live::english) ไม่ใส่ = ใช้คำไทยเดิม</td></tr>
 <tr><td><b>ToolTip</b></td><td><span class="muted">-</span></td><td>ข้อความที่ขึ้นเมื่อวางเมาส์ค้างไว้</td></tr>
 <tr><td><b>Cursor</b></td><td><code>default</code></td><td>รูปตัวชี้เมาส์เมื่ออยู่บนตัวนี้</td></tr>
 <tr><td><b>Border width</b></td><td><span class="muted">-</span></td><td>ความหนาของขอบ (พิกเซล) - #id { border-width }</td></tr>
@@ -232,6 +249,8 @@
 <tr><td><b>AllowDeleteRows</b></td><td><code>True</code></td><td>กด Delete เพื่อลบแถวที่เลือก</td></tr>
 <tr><td><b>EditorShowMode</b></td><td><code>double_click</code></td><td>สิ่งที่เปิดช่องให้พิมพ์: ดับเบิลคลิก คลิก หรือ F2 เท่านั้น</td></tr>
 <tr><td><b>EnterMoveNextColumn</b></td><td><code>False</code></td><td>Enter เก็บค่าแล้วไปช่องถัดไป</td></tr>
+<tr><td><b>PageSize</b></td><td><code>0</code></td><td>จำนวนแถวต่อหน้า พร้อมแถบแบ่งหน้าใต้ตาราง (หน้าแรก ก่อนหน้า แถว a-b จาก n ถัดไป สุดท้าย จำนวนแถวต่อหน้า) 0 = แสดงทุกแถว ถ้าใส่ event PageChanged โปรแกรมจะดึงข้อมูลแต่ละหน้าเอง</td></tr>
+<tr><td><b>PageButtons</b></td><td><code>7</code></td><td>จำนวนปุ่มเลขหน้าบนแถบแบ่งหน้า: หน้าแรก หน้าสุดท้าย และหน้ารอบหน้าที่แสดง คั่นด้วย ... (1 ... 4 5 [6] 7 8 ... 40) 0 = มีแต่ปุ่มลูกศร</td></tr>
 <tr><td><b>FindPanel</b></td><td><code>ctrl_f</code></td><td>ช่องค้นหา: กด Ctrl+F เพื่อเปิด, แสดงตลอด หรือไม่มี</td></tr>
 <tr><td><b>FindFilter</b></td><td><code>True</code></td><td>ช่องค้นหากรองให้เหลือเฉพาะแถวที่พบ; ปิด = แค่ไฮไลต์</td></tr>
 <tr><td><b>AllowFilter</b></td><td><code>True</code></td><td>ปุ่มลูกศรที่หัวคอลัมน์ กรองแถวตามค่าในคอลัมน์นั้น แบบ Excel</td></tr>
@@ -259,6 +278,7 @@ Value:120</code></td><td>บรรทัดละหนึ่งรายกา�
 <tr><td><b>เปลี่ยน</b></td><td>เมธอดที่ทำงานเมื่อเกิดเหตุการณ์นี้ ดับเบิลคลิก control เพื่อเขียน</td><td><code>fn grid_changed(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>Click</b></td><td>ถูกคลิกด้วยปุ่มซ้าย</td><td><code>fn grid_click(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>DoubleClick</b></td><td>ถูกดับเบิลคลิก</td><td><code>fn grid_double_click(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
+<tr><td><b>PageChanged</b></td><td>เลือกหน้าบนแถบแบ่งหน้า (PageSize): ใส่ event นี้แล้วโปรแกรมดึงข้อมูลแต่ละหน้าเอง - grid.page(), grid.page_size() แล้ว fill และ set_total</td><td><code>fn grid_page_changed(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>Enter</b></td><td>ได้รับโฟกัส แป้นที่กดต่อไปจะเข้าตัวนี้</td><td><code>fn grid_enter(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>Leave</b></td><td>โฟกัสย้ายไปที่อื่น</td><td><code>fn grid_leave(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>KeyDown</b></td><td>กดแป้นขณะมีโฟกัส - e.key, e.ctrl; เรียก e.set_handled() เพื่อไม่ให้ control ได้รับแป้นนั้น</td><td><code title="phai_ui::events::KeyEventArgs">fn grid_key_down(&amp;mut self, ui: &amp;MainWindowUi, e: &amp;KeyEventArgs)</code></td></tr>

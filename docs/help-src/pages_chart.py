@@ -11,7 +11,21 @@ PAGES = {
 <code>pie</code> วงกลม · <code>doughnut</code> โดนัท · <code>candlestick</code> แท่งเทียน (คอลัมน์ เปิด สูง ต่ำ ปิด)</li>
 <li>วงกลมและโดนัทวาด<b>ชุดแรกชุดเดียว</b> ชิ้นละหมวด</li>
 <li><b>ข้อมูลสด</b>: <code>add_point</code> เพิ่มทีละจุด ตั้ง <b>MaxPoints</b> ให้เก็บแค่จุดล่าสุดกี่จุด จุดเก่าหายไปเอง - เหมาะกับราคาหรือค่าจากเครื่องวัด</li>
-<li><b>Legend</b> = False ซ่อนชื่อและสีของแต่ละชุด</li></ul>''',
+<li><b>Legend</b> = False ซ่อนชื่อและสีของแต่ละชุด</li>
+<li><b>ชื่อชุดข้อมูล</b>ในแถวแรกผ่านคำแปลของโปรแกรม<b>ทีละชื่อ</b> ("Wind 1" แปลครั้งเดียวใช้ได้ทุกกราฟ) และอยู่ในตารางคำแปลของโปรเจกต์ เทสต์คำแปลจึงจับได้เมื่อลืม</li></ul>
+<h3>กราฟลม: หน้าปัดเข็มทิศ wind rose และถุงลม</h3>
+<p>เพิ่มเมื่อ 2026-12-06 สำหรับหน้าจอลมของลานจอดเฮลิคอปเตอร์ - ยังเป็น control <b>กราฟ</b> ตัวเดิม แค่เลือก <b>ChartType</b>:</p>
+<ul><li><code>compass</code> หน้าปัด 0-360 เหนืออยู่บน หมุนตามเข็มนาฬิกา <b>เข็มละชุดข้อมูลจากแถวสุดท้าย</b> (ขณะนั้น เฉลี่ย 2 นาที เฉลี่ย 10 นาที)
+ชุดที่ไม่มีค่าไม่มีเข็ม กลางวงเป็นทิศของเข็มแรกสามหลัก <code>007°</code> ใต้ลงมาเป็นชื่อของแถวสุดท้าย - โปรแกรมใส่ความเร็วตรงนั้น:
+<code>ui.dial.add_point("5.31 kn", &amp;[7.0, 15.0])</code> · <b>Sectors</b> = <code>120-200</code> แรเงาช่วงทิศ (เช่นทิศที่ห้ามลงจอด)</li>
+<li><code>windrose</code> แต่ละแถวคือการวัดหนึ่งครั้ง <code>เวลา, ทิศ, ความเร็ว</code> (ตั้ง MaxPoints เป็นช่วงเวลาที่นับ) แต่ละช่องทิศซ้อนสีตามความเร็ว
+ยาวตามร้อยละของเวลา ลมสงบอยู่กลาง · <b>SpeedBins</b> = <code>5, 10, 20</code> หรือ <code>beaufort</code> (มาตราโบฟอร์ตเป็นนอต) · <b>Calm</b> ความเร็วที่ถือว่าลมสงบ ·
+<b>Directions</b> 16 หรือ 36 ช่อง (ช่องเหนืออยู่กลาง 0° ทิศ 359 กับ 001 จึงอยู่ช่องเดียวกัน)</li>
+<li><code>windsock</code> ลานจอดมองจากด้านบน ถุงลมชี้ไปทางที่ลมพัดไป ยาวขึ้นเมื่อลมแรง (ทิศและความเร็วของแถวสุดท้าย) · <b>Heading</b> หมุนตัว H ตามทิศหัวของแท่น</li>
+<li>ตัวอักษรทิศ (N E S W) และ "Calm" ผ่านคำแปลของโปรแกรม: ใส่ <code>เหนือ</code> <code>ออก</code> <code>ใต้</code> <code>ตก</code> <code>ลมสงบ</code> ในตารางคำแปลได้</li></ul>
+<figure><img class="shot" src="img/ctl-chart-compass.png" alt="หน้าปัดเข็มทิศ" width="300"> <img class="shot" src="img/ctl-chart-windsock.png" alt="ถุงลมบนลานจอด" width="290">
+<figcaption>compass (แรเงา 120-200) และ windsock ในหน้าออกแบบ</figcaption></figure>
+<figure><img class="shot" src="img/ctl-chart-windrose.png" alt="wind rose" width="420"><figcaption>windrose แบบโบฟอร์ต</figcaption></figure>''',
         examples=[
             ('1. เปลี่ยนชนิดกราฟ', '<p>ข้อมูลยอดขายใส่ไว้ในตัวออกแบบแล้ว (Items) ปุ่มแต่ละปุ่มแค่บอกว่าจะวาดแบบไหน:</p>', ['kinds']),
             ('2. ข้อมูลที่เข้ามาเรื่อย ๆ', '<p><a href="ctl-timer.html">ตัวจับเวลา</a> เพิ่มราคาใหม่ทุกครึ่งวินาที กราฟเส้นตั้ง MaxPoints = 30 ไว้ จึงเลื่อนไปเรื่อย ๆ:</p>', ['live']),
@@ -28,7 +42,7 @@ TH = {
     'Chart.set_data_text': 'ใส่ข้อมูลเป็นข้อความ บรรทัดละแถว คั่นด้วยจุลภาค บรรทัดแรกคือหัวคอลัมน์',
     'Chart.add_point': 'เพิ่มจุดต่อท้าย: ชื่อของจุด (เวลา วัน) กับค่าของแต่ละชุด',
     'Chart.set_max_points': 'เก็บจุดล่าสุดไว้กี่จุด จุดเก่าสุดหายไปก่อน (0 = เก็บทั้งหมด)',
-    'Chart.set_type': 'ชนิดกราฟ: <code>"column"</code>, <code>"bar"</code>, <code>"line"</code>, <code>"area"</code>, <code>"pie"</code>, <code>"doughnut"</code>, <code>"candlestick"</code>',
+    'Chart.set_type': 'ชนิดกราฟ: <code>"column"</code>, <code>"bar"</code>, <code>"line"</code>, <code>"area"</code>, <code>"pie"</code>, <code>"doughnut"</code>, <code>"candlestick"</code>, <code>"compass"</code>, <code>"windrose"</code>, <code>"windsock"</code>',
     'Chart.set_title': 'ชื่อกราฟด้านบน',
     'Chart.set_legend': 'แสดงชื่อและสีของแต่ละชุดหรือไม่',
     'Chart.highlight': 'ชี้หมวดที่ k เหมือนเอาเมาส์ไปวาง แสดงค่าในกล่อง (<code>None</code> = เลิกชี้)',
