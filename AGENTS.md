@@ -70,7 +70,11 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
      Studio's crate (no rewriting), with Studio's tests passing; commit in phai-studio only the files it changed
      (another session may be at work there: `git add` by name, never `-A`), the commit saying whose session it is;
      write it in Studio's HANDOFF and move the request to "ทำแล้ว" in docs/requests.md; run the check again. Each
-     control grows (a class, a property), no look-alike control is made.
+     control grows (a class, a property), no look-alike control is made. **What a control does already is not made
+     again** (the owner, 2026-12-06: if phai-os gave the TextBox 1, 2, 3, 4 and phai-desk wants 4, 5, 6, phai-desk
+     adds only 5 and 6): read first what it does (its page in the guide, docs/phaiform.md, Studio's HANDOFF), use
+     what is there, add only what is missing, and grow what is close rather than make a second way. So one TextBox
+     does 1 to 6 for every project.
 
 ## Why Phai exists
 
