@@ -82,3 +82,16 @@
   เลขไทยด้วย runtime ได้ (`engine=phai`, ชื่อหน้าและ postMessage ได้ครบ)
 - จาก Git Bash ต้องตั้ง `MSYS_NO_PATHCONV=1` ก่อนส่ง `/S` `/D=` `/uninstall` ไม่อย่างนั้น Git Bash แปลงเป็นชื่อโฟลเดอร์ ตัวติดตั้งจึงขึ้นหน้าต่าง
   ถอนด้วย `uninstall.exe /uninstall /S`
+
+## โหมด app: โปรแกรมแบบเว็บเปิดในหน้าต่างของไผ่เอง (แผน ว6, 2026-12-06)
+
+- `apps/webapp` (**phai-webapp**, MIT): โปรเจกต์ Studio ฟอร์ม `main_window.phf` มี control `browser` เต็มหน้าต่าง
+  `phai-webapp URL [--title ชื่อ] [--icon app.ico]` หน้าเว็บวาดด้วย Phai Web Runtime ไม่ต้องมีเบราว์เซอร์ของผู้ใช้
+- Studio: **Build > Run as App** (รันเป็นแอป) build สำหรับเว็บ เปิดเซิร์ฟเวอร์ในเครื่องเหมือน Run in Browser แล้วเปิด phai-webapp
+  (ข้าง Studio) ด้วยชื่อแอป (`[package.metadata.phai-web] name` หรือชื่อ package) และไอคอนของโปรเจกต์ ตัวติดตั้งของ Studio ใส่
+  phai-webapp.exe ไปด้วยแล้ว
+- **ลองแล้ว 2026-12-06** (`cargo test -p phai-studio --bin phai-studio run_as_app_for_real -- --ignored`, `PHAI_WEB_PROJECT`):
+  webtest (WebAssembly) build 82 วินาที เปิดใน phai-webapp ภาพหน้าต่างครบ (หัวข้อ ช่องพิมพ์ ปุ่ม "ตกลง" แถบ "พร้อม")
+- พบระหว่างทาง: ตัวติดตั้งของ Studio ไม่ได้ใส่ `phai-chart` ข้าง phai-ui โปรเจกต์ที่ใช้ phai-ui ของ Studio ที่ติดตั้งจึง build ไม่ผ่าน
+  แก้แล้วใน `apps/setup/examples/make_installer.rs` (ใส่ phai-chart, phai-counter, phai-webview ด้วย) ส่วน phai-data ยังชี้ไป
+  `../../../phai-sql` นอก Studio ต้องแก้ต่อ

@@ -270,6 +270,9 @@ const ID_RUN_WEB: i32 = 295;
 const ID_RUN_PHONE: i32 = 296;
 /// Project > Web App (PWA): its name, short name, colours, orientation and icon on a phone.
 const ID_WEB_APP: i32 = 297;
+/// Build > Run as App: built for the web, served on this computer, opened in a window of its own
+/// by Phai's web engine (phai-webapp and Phai Web Runtime), not the person's browser.
+const ID_RUN_APP: i32 = 2971;
 /// View > Device Preview: the form on a phone's and a tablet's screen.
 const ID_DEVICES: i32 = 298;
 /// Build > Publish Web App: built for the web, then put on a folder, a server or GitHub Pages.
@@ -343,6 +346,8 @@ const WM_WEB_DONE: u32 = wm::WM_APP + 0x0E03;
 enum WebRun {
     No,
     Browser,
+    /// In a window of its own, drawn by Phai's web engine (phai-webapp).
+    App,
     Phone,
     /// Put where Cargo.toml's `[package.metadata.phai-web] publish` says.
     Publish,
@@ -957,6 +962,14 @@ extern "system" fn code_window_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 /// The kinds of file a published program opens, as Publish's box has them: `.order Shop order,
 /// .quote` - each an extension, then what Explorer calls it (`<product> file` when left out).
 /// Extensions Windows runs or opens itself are refused: a program must not take them over.
+/// Whether Phai Web Runtime is not on this computer (docs/webview.md: where it is looked for).
+fn phai_webview_runtime_missing() -> bool {
+    let exe = if cfg!(windows) { "phai-web-runtime.exe" } else { "phai-web-runtime" };
+    let env = std::env::var_os("PHAI_WEB_RUNTIME").map(PathBuf::from).filter(|p| p.is_file());
+    let installed = ["ProgramFiles", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(|d| PathBuf::from(d).join("Phai").join("WebRuntime").join(exe)).any(|p| p.is_file());
+    env.is_none() && !installed
+}
+
 /// Whether a form of the project in `dir` shows web pages (`kind = "browser"`).
 fn uses_browser(dir: &Path) -> bool {
     let mut stack = vec![dir.join("src")];
@@ -1597,6 +1610,7 @@ fn build_menu() -> HMENU {
         add(build, ID_PUBLISH, &tf("Publish {0}...", &[&project]), "");
         add(build, ID_BUILD_WEB, t("Build for Web (PWA)"), "");
         add(build, ID_RUN_WEB, t("Run in Browser"), "");
+        add(build, ID_RUN_APP, t("Run as App"), "");
         add(build, ID_RUN_PHONE, t("Run on Phone..."), "");
         add(build, ID_PUBLISH_WEB, t("Publish Web App..."), "");
         sep(build);
@@ -6839,7 +6853,7 @@ impl Studio {
                 self.say_status(&format!("{}{left}", tf("Built for the web in {0}", &[&b.folder.display()])));
                 // Tried here or on a phone: the tables from the project's data server, started now.
                 let mut key = String::new();
-                if b.data_server && matches!(then_run, WebRun::Browser | WebRun::Phone) {
+                if b.data_server && matches!(then_run, WebRun::Browser | WebRun::Phone | WebRun::App) {
                     let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else { return };
                     if then_run == WebRun::Phone {
                         // The phone is another computer: it asks for the key once. This
@@ -6874,6 +6888,41 @@ impl Studio {
                             None => {}
                         }
                     }
+                    WebRun::App => match web::serve(b.folder.clone()) {
+                        Ok(port) => {
+                            let url = format!("http://localhost:{port}/");
+                            let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else { return };
+                            let toml = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+                            // the app's own name and icon, as Project > Web App and Properties give them
+                            let title = cargo::table_field(&toml, cargo::WEB_APP_TABLE, "name").filter(|n| !n.is_empty()).or_else(|| cargo::package_name(&dir)).unwrap_or_default();
+                            let icon = cargo::table_field(&toml, cargo::PHAI_TABLE, "icon").map(|i| dir.join(i)).filter(|p| p.is_file());
+                            let app = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("phai-webapp.exe"))).filter(|p| p.is_file());
+                            match app {
+                                None => {
+                                    win::message(Some(self.hwnd), t("phai-webapp.exe is not beside Phai Studio, so the app cannot open in a window of its own."), t("Run as App"), wm::MB_ICONWARNING);
+                                }
+                                Some(app) => {
+                                    if phai_webview_runtime_missing() {
+                                        win::message(Some(self.hwnd), t("Phai Web Runtime is not installed on this computer: the app's window will say so. Its setup is PhaiWebRuntime-<version>-setup.exe."), t("Run as App"), wm::MB_ICONINFORMATION);
+                                    }
+                                    let mut c = std::process::Command::new(app);
+                                    c.arg(&url).arg("--title").arg(&title);
+                                    if let Some(i) = icon {
+                                        c.arg("--icon").arg(i);
+                                    }
+                                    match c.spawn() {
+                                        Ok(_) => self.say_status(&tf("Running {0} as an app", &[&title])),
+                                        Err(e) => {
+                                            win::message(Some(self.hwnd), &e.to_string(), t("Run as App"), wm::MB_ICONWARNING);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            win::message(Some(self.hwnd), &e.to_string(), t("Run as App"), wm::MB_ICONWARNING);
+                        }
+                    },
                     WebRun::Browser => match web::serve(b.folder.clone()) {
                         Ok(port) => open_with_windows(&format!("http://localhost:{port}/")),
                         Err(e) => {
@@ -10142,6 +10191,7 @@ impl Studio {
             ID_PUBLISH => self.publish(),
             ID_BUILD_WEB => self.build_web(WebRun::No),
             ID_RUN_WEB => self.build_web(WebRun::Browser),
+            ID_RUN_APP => self.build_web(WebRun::App),
             ID_RUN_PHONE => self.build_web(WebRun::Phone),
             ID_PUBLISH_WEB => self.publish_web(),
             ID_NEXT_ERROR | ID_PREV_ERROR => self.step_diagnostic(id == ID_NEXT_ERROR),

@@ -122,6 +122,16 @@ pub enum Event {
     Gone,
 }
 
+/// A picture's B G R A as R G B A: for a Phai form's panel on Phai OS (phai-surface's
+/// `Live::set_image(id, w, h, rgba)`), where a program on phai-app shows the page.
+pub fn rgba(bgra: &[u8]) -> Vec<u8> {
+    let mut v = bgra.to_vec();
+    for px in v.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    v
+}
+
 /// Where Phai Web Runtime is on this computer, if it is: `PHAI_WEB_RUNTIME` (the program's path),
 /// then beside the running program (`phai-web-runtime.exe` or in `phai-web-runtime/`), then where
 /// its installer puts it.

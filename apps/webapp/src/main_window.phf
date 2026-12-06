@@ -1,0 +1,16 @@
+# Phai Studio form - docs/phaiform.md
+# A web app in its own window: the page fills it (Phai Web Runtime draws it, docs/webview.md).
+format = 1
+
+[form]
+name = "MainWindow"
+title = "Phai Web App"
+size = [1024, 720]
+min_size = [320, 240]
+
+[[control]]
+kind = "browser"
+id = "page"
+url = ""
+bounds = [0, 0, 1024, 720]
+anchor = "left top right bottom"

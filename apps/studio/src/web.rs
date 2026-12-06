@@ -1042,4 +1042,21 @@ opt-level = "s"
         let _ = std::fs::remove_dir_all(&web);
         let _ = std::fs::remove_dir_all(&to);
     }
+
+    /// Build > Run as App for real (plan ว6): project PHAI_WEB_PROJECT built for the web, served,
+    /// and opened in phai-webapp (beside this test's program: `cargo build -p phai-webapp`), drawn by
+    /// Phai Web Runtime, its window photographed to PHAI_WEBAPP_SHOT after 8 s.
+    #[test]
+    #[ignore]
+    fn run_as_app_for_real() {
+        let project = PathBuf::from(std::env::var("PHAI_WEB_PROJECT").expect("PHAI_WEB_PROJECT"));
+        let shot = std::env::var("PHAI_WEBAPP_SHOT").expect("PHAI_WEBAPP_SHOT");
+        let b = build(&project, |s| println!("{s}")).expect("the web build");
+        let port = serve(b.folder.clone()).unwrap();
+        let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/phai-webapp.exe");
+        let t = std::time::Instant::now();
+        let status = std::process::Command::new(&app).arg(format!("http://localhost:{port}/")).args(["--title", "webtest เป็นแอป"]).env("PHAI_SHOT", &shot).env("PHAI_SHOT_DELAY", "8000").status().expect("phai-webapp");
+        println!("phai-webapp {status} after {:.1} s, picture in {shot}", t.elapsed().as_secs_f64());
+        assert!(std::path::Path::new(&shot).is_file());
+    }
 }

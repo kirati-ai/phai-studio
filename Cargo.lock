@@ -1280,6 +1280,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-webapp"
+version = "0.2.23"
+dependencies = [
+ "phai-ui",
+ "windows",
+]
+
+[[package]]
 name = "phai-webview"
 version = "0.2.23"
 

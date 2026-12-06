@@ -218,3 +218,8 @@ fn the_real_runtime_opens_a_page() {
     println!("all heard after {:.2} s", t.elapsed().as_secs_f64());
     assert_eq!((title.as_str(), message.as_str(), frame), ("ok", "hi", true));
 }
+
+#[test]
+fn a_picture_turns_into_rgba() {
+    assert_eq!(rgba(&[1, 2, 3, 4, 5, 6, 7, 8]), vec![3, 2, 1, 4, 7, 6, 5, 8]);
+}

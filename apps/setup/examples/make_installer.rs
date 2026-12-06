@@ -1,7 +1,7 @@
 //! Makes Phai Studio's own setup program: `cargo run -p phai-setup --example make_installer
-//! --release` after `cargo build --release -p phai-studio -p phai-setup`. It packs, onto the
-//! setup program, Phai Studio, the setup program again (Publish needs it beside Phai Studio), and
-//! phai-ui's source - the library every new project builds with - its Cargo.toml made to stand
+//! --release` after `cargo build --release -p phai-studio -p phai-setup -p phai-webapp`. It packs, onto the
+//! setup program, Phai Studio, the setup program again (Publish needs it beside Phai Studio),
+//! phai-webapp (Build > Run as App), and phai-ui's source - the library every new project builds with - its Cargo.toml made to stand
 //! alone. Out comes `dist/PhaiStudio-<version>-setup.exe`.
 
 use std::path::{Path, PathBuf};
@@ -50,10 +50,14 @@ fn main() {
         .unwrap_or_else(|| "0.1.0".into());
     let stub = read(release.join("phai-setup.exe"));
     let mut files = vec![("phai-studio.exe".to_string(), read(release.join("phai-studio.exe"))), ("phai-setup.exe".to_string(), stub.clone())];
+    // Build > Run as App opens a web app in phai-webapp, beside Phai Studio (docs/webview.md)
+    files.push(("phai-webapp.exe".to_string(), read(release.join("phai-webapp.exe"))));
     // phai-ui's source under phai-ui/, phai-web's (the same program in a browser) under phai-web/,
     // and phai-data's (a form bound to a database table) under
-    // phai-data/, each Cargo.toml standing alone.
-    for lib in ["phai-ui", "phai-data", "phai-web"] {
+    // phai-data/, each Cargo.toml standing alone; and the crates they take by path beside them
+    // (`../phai-chart`): a chart's drawing, counter styles, the web page's engine. Without them a
+    // project made with the installed Studio does not build (seen 2026-12-06: phai-chart missing).
+    for lib in ["phai-ui", "phai-data", "phai-web", "phai-chart", "phai-counter", "phai-webview"] {
         let dir = root.join("crates").join(lib);
         let mut lib_files = Vec::new();
         files_under(&dir, &dir, &mut lib_files);
