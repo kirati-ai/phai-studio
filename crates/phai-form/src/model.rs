@@ -1159,7 +1159,8 @@ impl FormFile {
                     out.push((format!("{}: no context menu {m}", c.id), at.clone()));
                 }
             }
-            out.extend(wrong("image", c.image.is_none() || c.kind == Kind::Picture || (phai && matches!(c.kind, Kind::Button | Kind::Tabs))));
+            // on Phai OS a slider shows its icon at its left too (Look 2)
+            out.extend(wrong("image", c.image.is_none() || c.kind == Kind::Picture || (phai && matches!(c.kind, Kind::Button | Kind::Tabs | Kind::Slider))));
             out.extend(wrong("cols", c.cols.is_none() || c.kind == Kind::Table));
             out.extend(wrong("columns", c.columns.is_empty() || matches!(c.kind, Kind::List | Kind::Grid)));
             out.extend(wrong("column_props", c.column_props.is_empty() || c.kind == Kind::Grid));

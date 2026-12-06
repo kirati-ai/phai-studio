@@ -134,7 +134,8 @@ pub fn generate(f: &FormFile, from: &str) -> String {
         // `on_change` is the method its choice calls
         let combo = c.kind == Kind::Combo;
         let words = if combo && !c.items.is_empty() { c.items.join("\n") } else { c.text.clone().unwrap_or_default() };
-        let method = if combo { c.on_change.as_deref().or(c.on_click.as_deref()).unwrap_or("") } else { c.on_click.as_deref().unwrap_or("") };
+        // a slider's method is its `on_change` too (it moved)
+        let method = if combo || c.kind == Kind::Slider { c.on_change.as_deref().or(c.on_click.as_deref()).unwrap_or("") } else { c.on_click.as_deref().unwrap_or("") };
         let _ = writeln!(
             w,
             "        Control {{ kind: Kind::{}, id: {}, text: {}, bounds: [{x}, {y}, {cw}, {ch}], anchor: {}, class: {}, image: {}, font_size: {}, bold: {}, on_click: {} }},",
@@ -237,7 +238,7 @@ fn menus(w: &mut String, f: &FormFile) {
 fn clicks(f: &FormFile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
-        let m = if c.kind == Kind::Combo { c.on_change.as_deref().or(c.on_click.as_deref()) } else { c.on_click.as_deref() };
+        let m = if matches!(c.kind, Kind::Combo | Kind::Slider) { c.on_change.as_deref().or(c.on_click.as_deref()) } else { c.on_click.as_deref() };
         if let Some(m) = m.filter(|m| !m.is_empty()) {
             if !out.iter().any(|x| x == m) {
                 out.push(m.to_string());
