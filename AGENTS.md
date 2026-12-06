@@ -51,7 +51,8 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
   the same in Output). It ends with 1 when it sees something. **If it says:**
   1. **a project beside the workspace that is not in it** (a folder with a Cargo.toml or a `.phj`; "a copy of" one
      in it): tell the owner. Add it to Phai.phw with its `.phj` only when the owner says; a copy is never deleted
-     without asking. phai-suite waits (the owner, 2026-12-06: "ยังก่อน มันเป็น project เริ่มแรก"): it has neither,
+     without asking; what the owner keeps out goes in Phai.phw's `outside` and the check says nothing of it
+     (phai-sql-fast, phai-sql-gemini-carbon, 2026-12-06: "ปล่อยไว้นอก workspace"). phai-suite waits (the owner, 2026-12-06: "ยังก่อน มันเป็น project เริ่มแรก"): it has neither,
      so the check does not count it.
   2. **a project of the workspace missing, or without its `.phj`**: the project's own session gives it one
      (Studio: File > Open the folder writes it), or Phai.phw is corrected with the owner.
@@ -60,7 +61,14 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
      `phai-studio --gen <its folder>`, builds, and commits. Never edit `_ui.rs` by hand: if Studio cannot write
      what the program needs, that is a request to Studio (3 becomes 4).
   4. **requests still waiting** (phai-studio/docs/requests.md, "รอทำ"): Studio's session takes them, in the order
-     the owner gives; another project's session only writes them.
+     the owner gives; another project's session writes them, or does them itself as 5 says.
+  5. **children may change the mother** (the owner, 2026-12-06: "บางที project ลูกๆ ก็มาแก้ไข project แม่ได้ด้วย",
+     "ลงไปเลย เกื้อกุลกัน"): a project's session that needs what Studio lacks may make Studio able to do it itself
+     (as phai-os's session did for Look 2 that day), so each helps the other. Then: lift the project's own code into
+     Studio's crate (no rewriting), with Studio's tests passing; commit in phai-studio only the files it changed
+     (another session may be at work there: `git add` by name, never `-A`), the commit saying whose session it is;
+     write it in Studio's HANDOFF and move the request to "ทำแล้ว" in docs/requests.md; run the check again. Each
+     control grows (a class, a property), no look-alike control is made.
 
 ## Why Phai exists
 

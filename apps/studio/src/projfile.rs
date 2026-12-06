@@ -39,6 +39,9 @@ pub struct Workspace {
     pub about: String,
     /// Each project as written: a `.phj` or a folder, from the `.phw`'s folder.
     pub projects: Vec<String>,
+    /// Folders beside it the owner keeps out of it (`outside = "a, b"`): copies, tries; Studio's
+    /// check of the workspace says nothing of them.
+    pub outside: Vec<String>,
 }
 
 /// Is `path` a project file (`.phj`)?
@@ -186,6 +189,7 @@ impl Workspace {
                 Line::Pair(k, v) => match (open, k.as_str()) {
                     (None, "name") => w.name = v,
                     (None, "about") => w.about = v,
+                    (None, "outside") => w.outside = v.split([',', ';']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
                     (Some((at, false)), "path") => {
                         if v.trim().is_empty() {
                             return Err(format!("line {}: a project's path is empty", i + 1));
@@ -209,7 +213,8 @@ impl Workspace {
     #[allow(dead_code)]
     pub fn write(&self) -> String {
         let mut out = String::from("# Phai Studio workspace: the projects that open together (docs/phaiproject.md).\n");
-        for (k, v) in [("name", &self.name), ("about", &self.about)] {
+        let outside = self.outside.join(", ");
+        for (k, v) in [("name", &self.name), ("about", &self.about), ("outside", &outside)] {
             if !v.is_empty() {
                 out += &format!("{k} = {}\n", quote(v));
             }

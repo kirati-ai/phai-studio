@@ -8,6 +8,8 @@
 //!   without Studio), or a form Studio cannot read;
 //! - the requests other projects wrote to Studio (docs/requests.md, "รอทำ") still waiting.
 //!
+//! Folders the owner keeps out (`outside = "phai-sql-fast, ..."` in the `.phw`) are not said.
+//!
 //! `phai-studio check [WORKSPACE.phw]` prints them and ends with 1 when there is one; opening a
 //! workspace in Studio writes them in Output. A folder with neither a Cargo.toml nor a `.phj` is
 //! no project yet (phai-suite, the owner: "ยังก่อน มันเป็น project เริ่มแรก"), nor are hidden
@@ -77,7 +79,8 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
     beside.sort();
     for d in beside {
         let n = name_of(&d);
-        if n.starts_with('.') || n == "target" || dirs.iter().any(|w| same_dir(w, &d)) {
+        // kept out by the owner (the .phw's `outside`): said nothing of
+        if n.starts_with('.') || n == "target" || dirs.iter().any(|w| same_dir(w, &d)) || ws.outside.iter().any(|o| o.eq_ignore_ascii_case(&n)) {
             continue;
         }
         let has_phj = projfile::project_file_in(&d).is_some();
@@ -184,6 +187,14 @@ mod tests {
         assert!(has("other", "ไม่อยู่ใน workspace"), "{seen:#?}");
         assert!(!seen.iter().any(|s| s.project == "early"), "no Cargo.toml, no .phj: no project yet");
         assert_eq!(seen.len(), 4, "{seen:#?}");
+        // the owner keeps the copy and the other out: no more said of them
+        mk("Phai.phw", "name = \"T\"\noutside = \"app-copy, Other\"\n\n[[project]]\npath = \"app/app.phj\"\n\n[[project]]\npath = \"gone/gone.phj\"\n");
+        let kept = check(&root.join("Phai.phw")).unwrap();
+        assert!(!kept.iter().any(|s| s.project == "app-copy" || s.project == "other"), "{kept:#?}");
+        assert_eq!(kept.len(), 2);
+        let ws = Workspace::read(&root.join("Phai.phw")).unwrap();
+        assert_eq!(ws.outside, ["app-copy", "Other"]);
+        assert_eq!(Workspace::parse(&ws.write()).unwrap(), ws, "written as read");
         assert_eq!(waiting_requests("## รอทำ\n### a\n### b\n## ทำแล้ว\n### c"), ["a", "b"]);
         // the form's code as Studio writes it: no more said about it
         crate::gen::run(&[root.join("app/src/main_window.phf")], false);
