@@ -575,8 +575,18 @@ impl MainWindowEvents for MainWindow {
 Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
 studio ทำได้เหมือนๆ กับที่แกทำ"
 
-- **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo` ชนิดอื่นในฟอร์ม Phai
+- **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo`, `checkbox`, `slider` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
+- **Look 2** (เพิ่ม 2026-12-06 สำหรับแผงควบคุมแบบใหม่ของ Phai Desktop; เจ้านาย: "ทำให้มันล้ำๆ หน่อยสิ", "รับ แก้ Studio
+  เองเลย"; phai-os `desktop/docs/look2.md`; ตัววาดอยู่ใน `crates/phai-surface/src/modern.rs`):
+  - `checkbox` class `switch` = สวิตช์เปิด/ปิด (ไม่มี class = ช่องติ๊กพร้อมคำ) สถานะใน `Live::checked`
+    คลิก: `FORM.click_check(area, &mut live, x, y)` สลับให้แล้วคืน control (เรียกเมธอดของมัน)
+  - `slider` = แถบเลื่อน ค่า 0..1 ใน `Live::value` มีไอคอน `image` ทางซ้ายได้ กด/ลาก:
+    `FORM.slide(area, &mut live, x, y, held)` (`held` = id ของแถบที่กำลังลาก เมาส์ออกนอกแถบก็ยังเลื่อนต่อ)
+  - `combo` class `segmented` = ตัวเลือกเรียงในแคปซูลเดียว คลิกที่ไหนเลือกตัวนั้นทันที (ไม่มีรายการเปิดลงมา)
+    ผ่าน `FORM.click_combo` เหมือน combo ปกติ (`ComboClick::Chose`)
+  - `panel` class `group` = การ์ดกลุ่มมนของแถวตั้งค่า; `label` class `section` = หัวข้อกลุ่มเล็กจาง
+  - `picture` class `tile tile-<สี>` = ไอคอนขาวบนสี่เหลี่ยมมนสี (`gray slate blue violet green orange pink teal red indigo`)
 - **หน้าตาเลือกด้วย `class`**:
   - `label`: `heading` (ใหญ่ หนา), `dim` (จาง), `emerald`, `right` / `center` (ชิดขวา / กลาง)
   - `button`: แคปซูลแก้ว ชี้แล้วพองเด้งแบบหยดน้ำ; `primary` มีแสงมรกต; มี `image` = ไอคอนหน้าคำ;

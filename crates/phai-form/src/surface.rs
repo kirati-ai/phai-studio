@@ -61,6 +61,9 @@ pub fn kind_of(k: Kind) -> Option<&'static str> {
         Kind::Tabs => "Tabs",
         Kind::List | Kind::ListBox => "List",
         Kind::Combo => "Combo",
+        // Look 2 (phai-os desktop/docs/look2.md): a switch or tick box, a slider
+        Kind::Checkbox => "Check",
+        Kind::Slider => "Slider",
         _ => return None,
     })
 }
@@ -73,7 +76,7 @@ pub fn problems(f: &FormFile) -> Vec<(String, Option<String>)> {
     f.control
         .iter()
         .filter(|c| kind_of(c.kind).is_none())
-        .map(|c| (format!("{}: a form for Phai OS (platform = \"phai\") holds label, button, panel, group, picture, progress, edit, textarea, tabs, list and combo; not this kind yet", c.id), Some(c.id.clone())))
+        .map(|c| (format!("{}: a form for Phai OS (platform = \"phai\") holds label, button, panel, group, picture, progress, edit, textarea, tabs, list, combo, checkbox and slider; not this kind yet", c.id), Some(c.id.clone())))
         .collect()
 }
 

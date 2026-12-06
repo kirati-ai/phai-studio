@@ -1,0 +1,163 @@
+//! Look 2's controls (phai-os desktop/docs/look2.md; the owner, 2026-12-06: "control panel ดูแล้วมัน
+//! ล้าสมัยมากๆ ... ทำให้มันล้ำๆ หน่อยสิ", "รับ แก้ Studio เองเลย"), so every form of every Phai program
+//! can have them: a switch (`checkbox` class `switch`), a slider, a segmented choice (`combo` class
+//! `segmented`), a group of rows (`panel` class `group`), an icon on a coloured tile (`picture` class
+//! `tile tile-<colour>`) and a group's small heading (`label` class `section`).
+
+use crate::theme::Theme;
+use crate::{rgba, Painter, Rect, Rgb};
+
+/// The tiles' colours by name (`tile-blue`), as a phone's or a Mac's settings colour each kind.
+pub const TILES: [(&str, Rgb); 10] = [
+    ("gray", (100, 116, 139)),
+    ("slate", (71, 85, 105)),
+    ("blue", (37, 99, 235)),
+    ("violet", (124, 58, 237)),
+    ("green", (16, 185, 129)),
+    ("orange", (234, 88, 12)),
+    ("pink", (219, 39, 119)),
+    ("teal", (14, 116, 144)),
+    ("red", (220, 38, 38)),
+    ("indigo", (79, 70, 229)),
+];
+
+/// A tile's colour from its classes (`tile tile-blue`); green when none is named.
+pub fn tile_colour(class: &str) -> Rgb {
+    class
+        .split_whitespace()
+        .filter_map(|c| c.strip_prefix("tile-"))
+        .find_map(|n| TILES.iter().find(|(k, _)| *k == n).map(|(_, c)| *c))
+        .unwrap_or((16, 185, 129))
+}
+
+/// An icon, white, on a rounded square of `col`, lighter at its top.
+pub fn tile(p: &mut dyn Painter, r: Rect, icon: &str, col: Rgb) {
+    let top = (col.0.saturating_add(40), col.1.saturating_add(40), col.2.saturating_add(40));
+    let (y0, h) = (r.y as f32, r.h.max(1) as f32);
+    p.round(r, r.w.min(r.h) as f32 * 0.28, &mut |_, y, _| {
+        let t = ((y as f32 - y0) / h).clamp(0.0, 1.0);
+        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+        rgba(m(top.0, col.0), m(top.1, col.1), m(top.2, col.2), 255)
+    });
+    if !icon.is_empty() {
+        if r.w >= 28 {
+            p.icon_sized(icon, r, (255, 255, 255));
+        } else {
+            p.icon(icon, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, (255, 255, 255));
+        }
+    }
+}
+
+/// A switch: a pill, emerald with the knob at the right when on.
+pub fn switch(p: &mut dyn Painter, r: Rect, on: bool, t: &Theme) {
+    let h = r.h.min(26).max(16);
+    let w = (h * 46 / 26).min(r.w);
+    let s = Rect::new(r.x, r.y + (r.h - h) / 2, w, h);
+    let track = if on { rgba(16, 185, 129, 255) } else if t.glass { rgba(255, 255, 255, 46) } else { t.lit(90) };
+    p.round(s, h as f32 / 2.0, &mut |_, _, _| track);
+    let d = h - 4;
+    let k = Rect::new(if on { s.right() - d - 2 } else { s.x + 2 }, s.y + 2, d, d);
+    p.round(k, d as f32 / 2.0, &mut |_, _, _| rgba(250, 255, 252, 255));
+}
+
+/// A tick box (a `checkbox` that is not a switch), its words after it.
+pub fn tick(p: &mut dyn Painter, r: Rect, on: bool, words: &str, t: &Theme) {
+    let b = Rect::new(r.x, r.y + (r.h - 18) / 2, 18, 18);
+    if on {
+        p.round(b, 5.0, &mut |_, _, _| rgba(16, 185, 129, 255));
+        p.icon("ok", b.x + 1, b.y + 1, (255, 255, 255));
+    } else {
+        let rim = Theme::solid(t.dim);
+        p.round(b, 5.0, &mut |_, _, d| if d > -1.4 { rim } else { 0 });
+    }
+    if !words.is_empty() {
+        p.text(words, 14.0, b.right() + 8, r.y + r.h / 2 + 5, t.text, false);
+    }
+}
+
+/// Where a slider's bar is in its place `r` (after its icon when it has one).
+pub fn slider_bar(r: Rect, has_icon: bool) -> Rect {
+    let x = if has_icon { r.x + 26 } else { r.x + 10 };
+    Rect::new(x, r.y + r.h / 2 - 3, (r.right() - 10 - x).max(1), 6)
+}
+
+/// The value (0..1) at `x` along a slider in `r`.
+pub fn slider_value(r: Rect, has_icon: bool, x: i32) -> f32 {
+    let b = slider_bar(r, has_icon);
+    ((x - b.x) as f32 / b.w.max(1) as f32).clamp(0.0, 1.0)
+}
+
+/// A slider at `v` (0..1), its icon `icon` at the left when it has one.
+pub fn slider(p: &mut dyn Painter, r: Rect, v: f32, icon: &str, t: &Theme) {
+    if !icon.is_empty() {
+        p.icon(icon, r.x, r.y + (r.h - 16) / 2, t.dim);
+    }
+    let b = slider_bar(r, !icon.is_empty());
+    let back = if t.glass { rgba(255, 255, 255, 34) } else { t.lit(80) };
+    p.round(b, 3.0, &mut |_, _, _| back);
+    let fill = Rect::new(b.x, b.y, (b.w as f32 * v.clamp(0.0, 1.0)) as i32, b.h);
+    if fill.w > 0 {
+        p.round(fill, 3.0, &mut |_, _, _| rgba(52, 211, 153, 255));
+    }
+    let k = Rect::new(fill.right() - 9, b.y - 6, 18, 18);
+    p.round(k, 9.0, &mut |_, _, d| if d > -1.0 { rgba(0, 40, 24, 90) } else { rgba(250, 255, 252, 255) });
+}
+
+/// Each choice's place in a segmented choice of `n` in `r`.
+pub fn segments(r: Rect, n: usize) -> Vec<Rect> {
+    let n = n.max(1) as i32;
+    let w = (r.w - 4) / n;
+    (0..n).map(|k| Rect::new(r.x + 2 + k * w, r.y + 2, w, r.h - 4)).collect()
+}
+
+/// A segmented choice: the items side by side in one pill, the chosen one lit.
+pub fn segmented(p: &mut dyn Painter, r: Rect, items: &[String], chosen: Option<usize>, t: &Theme) {
+    let back = if t.glass { rgba(0, 0, 0, 70) } else { t.lit(60) };
+    p.round(r, r.h as f32 / 2.0, &mut |_, _, _| back);
+    for (k, (s, words)) in segments(r, items.len()).into_iter().zip(items).enumerate() {
+        let on = chosen == Some(k);
+        if on {
+            p.round(s, s.h as f32 / 2.0, &mut |_, _, _| rgba(52, 211, 153, 235));
+        }
+        let size = 13.0;
+        let w = p.width(words, size, on) as i32;
+        p.text(words, size, s.x + (s.w - w) / 2, s.y + s.h / 2 + 5, if on { (4, 40, 28) } else { t.text }, on);
+    }
+}
+
+/// A group of rows: a rounded card, faint, with a rim.
+pub fn group(p: &mut dyn Painter, r: Rect, t: &Theme) {
+    let (inside, rim) = if t.glass { (rgba(255, 255, 255, 16), rgba(150, 255, 200, 34)) } else { (t.lit(30), t.lit(70)) };
+    p.round(r, 12.0, &mut |_, _, d| if d > -1.0 { rim } else { inside });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_by_their_class() {
+        assert_eq!(tile_colour("tile tile-blue"), (37, 99, 235));
+        assert_eq!(tile_colour("tile"), (16, 185, 129), "green when none is named");
+        assert_eq!(tile_colour("tile tile-nothing"), (16, 185, 129));
+    }
+
+    #[test]
+    fn a_slider_from_one_end_to_the_other() {
+        let r = Rect::new(100, 10, 236, 30);
+        let b = slider_bar(r, true);
+        assert_eq!((b.x, b.right()), (126, 326));
+        assert_eq!(slider_value(r, true, b.x), 0.0);
+        assert_eq!(slider_value(r, true, b.x + b.w / 2), 0.5);
+        assert_eq!(slider_value(r, true, 999), 1.0);
+        assert_eq!(slider_value(r, true, 0), 0.0);
+    }
+
+    #[test]
+    fn segments_side_by_side() {
+        let s = segments(Rect::new(0, 0, 404, 30), 4);
+        assert_eq!(s.len(), 4);
+        assert_eq!((s[0].x, s[1].x, s[3].right()), (2, 102, 402));
+        assert!(s.windows(2).all(|w| w[0].right() == w[1].x), "touching, no gaps");
+    }
+}

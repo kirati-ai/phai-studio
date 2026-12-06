@@ -24,6 +24,7 @@ pub mod edit;
 pub mod genie;
 pub mod list;
 pub mod menu;
+pub mod modern;
 pub mod pixels;
 pub mod scaled;
 pub mod spring;
@@ -192,8 +193,15 @@ pub enum Kind {
     /// One of a few items, chosen from a list that opens under it ([`combo`]): its items are the
     /// program's ([`Live::set_items`]) or the form's, one a line in its words; its method
     /// (`on_change` in the form) is called when the choice changes ([`Form::click_combo`],
-    /// [`Form::combo_key`]).
+    /// [`Form::combo_key`]). Class `segmented`: the items side by side in one pill, a click on one
+    /// chooses it ([`modern::segmented`]).
     Combo,
+    /// On or off ([`Live::checked`]; [`Form::click_check`] turns it). Class `switch`: a switch
+    /// ([`modern::switch`]); else a tick box with its words.
+    Check,
+    /// A value from 0 to 1 along a bar ([`Live::value`]; [`Form::slide`] sets it from the pointer),
+    /// its icon `image` at the left ([`modern::slider`]).
+    Slider,
 }
 
 /// What a click did to the form's combos ([`Form::click_combo`]).
@@ -590,6 +598,29 @@ impl<'a> Form<'a> {
     /// list open, the list closed and the click spent ([`ComboClick::Closed`]); on a closed combo,
     /// its list opened and the keyboard given to it ([`ComboClick::Opened`]). None: not the combos'.
     pub fn click_combo(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<ComboClick<'a>> {
+        self.click_combo_in(area, live, x, y)
+    }
+
+    /// A click on a `checkbox` (a switch or a tick box) turns it; gives it (call its method then).
+    pub fn click_check(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
+        let (c, _) = self.controls.iter().zip(self.layout(area)).rev().find(|(c, r)| c.kind == Kind::Check && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        if !live.checked.remove(c.id) {
+            live.checked.insert(c.id.to_string());
+        }
+        Some(c)
+    }
+
+    /// The pointer pressed (or dragged) on a slider: its value from where the pointer is along it;
+    /// gives it and the value (call its method then). `held`: the slider being dragged, by id, so
+    /// the pointer may leave its place and still move it.
+    pub fn slide(&self, area: Rect, live: &mut Live, x: i32, y: i32, held: Option<&str>) -> Option<(&'a Control<'a>, f32)> {
+        let (c, r) = self.controls.iter().zip(self.layout(area)).rev().find(|(c, r)| c.kind == Kind::Slider && !live.hidden.contains(c.id) && (held == Some(c.id) || (held.is_none() && r.contains(x, y))))?;
+        let v = modern::slider_value(r, !c.image.is_empty(), x);
+        live.value.insert(c.id.to_string(), v);
+        Some((c, v))
+    }
+
+    fn click_combo_in(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<ComboClick<'a>> {
         let rects = self.layout(area);
         let open = self.controls.iter().zip(rects.iter().copied()).find(|(c, _)| c.kind == Kind::Combo && !live.hidden.contains(c.id) && live.combos.get(c.id).is_some_and(|b| b.open));
         if let Some((c, r)) = open {
@@ -604,7 +635,15 @@ impl<'a> Form<'a> {
             cb.close();
             return Some(ComboClick::Closed(c));
         }
-        let (c, _) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Combo && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        let (c, r) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Combo && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        // a segmented choice: the item under the pointer chosen at once, no list
+        if c.is("segmented") {
+            let cb = live.combo_mut(c);
+            let i = modern::segments(r, cb.items.len()).iter().position(|s| s.contains(x, y))?;
+            let changed = cb.chosen != Some(i);
+            cb.chosen = Some(i);
+            return Some(ComboClick::Chose(c, i, changed));
+        }
         live.focus = Some(c.id.to_string());
         live.combo_mut(c).open();
         Some(ComboClick::Opened(c))
@@ -820,6 +859,10 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     p.text(&s, size, chip.x + 10, baseline(chip, size), if c.is("dim") { t.dim } else { t.text }, false);
                 }
             }
+            // a group's small heading (Look 2)
+            Kind::Label if c.is("section") => {
+                p.text(live.designed(c), 12.0, r.x + 4, r.y + r.h - 6, t.dim, true);
+            }
             Kind::Label => {
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if c.is("heading") { 22.0 } else { 14.0 };
                 let color = if c.is("dim") { t.dim } else if c.is("emerald") { t.accent } else { t.text };
@@ -889,6 +932,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
                 p.round(r, 10.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
             }
+            Kind::Panel if c.is("group") => modern::group(p, r, t),
             Kind::Panel if c.is("card") => {
                 let (rim, inside) = if t.glass { (rgba(150, 255, 200, 70), rgba(6, 18, 13, 200)) } else { (t.lit(70), Theme::solid(t.bar)) };
                 p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rim } else { inside });
@@ -950,6 +994,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 };
                 list::draw(p, r, l, live.focus.as_deref() == Some(c.id), words, t);
             }
+            Kind::Combo if c.is("segmented") => {
+                let designed = Combo::new(designed_items(c));
+                let cb = live.combos.get(c.id).filter(|b| !b.items.is_empty()).unwrap_or(&designed);
+                modern::segmented(p, r, &cb.items, cb.chosen, t);
+            }
             Kind::Combo => {
                 // with none from the program (Studio's designer), the form's items, the first as a hint
                 let designed = Combo::new(designed_items(c));
@@ -957,11 +1006,16 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let hint = designed.items.first().map(String::as_str).unwrap_or("");
                 combo::draw(p, r, cb, live.focus.as_deref() == Some(c.id), hint, swell(c), t);
             }
+            // an icon on a coloured tile (Look 2's settings rows and side bars)
+            Kind::Picture if c.is("tile") => modern::tile(p, r, c.image, modern::tile_colour(c.class)),
             Kind::Picture => {
                 if !c.image.is_empty() {
                     p.icon(c.image, r.x, r.y, if c.is("dim") { t.dim } else { t.accent });
                 }
             }
+            Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t),
+            Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t),
+            Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t),
             Kind::Progress => {
                 let k = live.value.get(c.id).copied().unwrap_or(0.0);
                 liquid_bar(p, r, k, live.phase);
@@ -1145,6 +1199,51 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Look 2's controls in a form: a switch turns, a slider follows the pointer (and keeps
+    /// following while held), a segmented choice chooses at once, each is drawn.
+    #[test]
+    fn look_2_controls() {
+        let form = Form {
+            name: "f",
+            title: "",
+            size: [400, 200],
+            controls: &[
+                Control { kind: Kind::Check, id: "mute", text: "", bounds: [10, 10, 46, 26], anchor: LEFT | TOP, class: "switch", image: "", font_size: 0, bold: false, on_click: "muted" },
+                Control { kind: Kind::Slider, id: "vol", text: "", bounds: [10, 50, 236, 30], anchor: LEFT | TOP, class: "", image: "sound", font_size: 0, bold: false, on_click: "volume" },
+                Control { kind: Kind::Combo, id: "scale", text: "100%
+125%
+150%
+200%", bounds: [10, 100, 404, 30], anchor: LEFT | TOP, class: "segmented", image: "", font_size: 0, bold: false, on_click: "scaled" },
+                Control { kind: Kind::Panel, id: "g", text: "", bounds: [0, 140, 200, 50], anchor: LEFT | TOP, class: "group", image: "", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Picture, id: "t", text: "", bounds: [300, 10, 28, 28], anchor: LEFT | TOP, class: "tile tile-blue", image: "wifi", font_size: 0, bold: false, on_click: "" },
+            ],
+        };
+        let area = Rect::new(0, 0, 420, 200);
+        let mut live = Live::default();
+        assert_eq!(form.click_check(area, &mut live, 20, 20).map(|c| c.id), Some("mute"));
+        assert!(live.checked.contains("mute"));
+        form.click_check(area, &mut live, 20, 20);
+        assert!(!live.checked.contains("mute"), "a second click turns it off");
+        assert!(form.click_check(area, &mut live, 200, 190).is_none());
+        let b = modern::slider_bar(Rect::new(10, 50, 236, 30), true);
+        let (c, v) = form.slide(area, &mut live, b.x + b.w / 2, 60, None).unwrap();
+        assert_eq!((c.id, v), ("vol", 0.5));
+        // held: the pointer may leave the slider and still move it
+        assert_eq!(form.slide(area, &mut live, 999, 5, Some("vol")).map(|(_, v)| v), Some(1.0));
+        assert_eq!(live.value["vol"], 1.0);
+        match form.click_combo(area, &mut live, 10 + 2 + 101 * 2 + 50, 110) {
+            Some(ComboClick::Chose(c, i, changed)) => assert_eq!((c.id, i, changed), ("scale", 2, true)),
+            other => panic!("{other:?}"),
+        }
+        assert!(!live.combos["scale"].open, "no list opens");
+        let mut p = Paper::new(420, 200);
+        draw(&mut p, &form, area, &live, None);
+        assert_eq!(p.at(10 + 46 - 5, 10 + 13), rgba(250, 255, 252, 255).max(p.at(10 + 46 - 5, 10 + 13)).min(p.at(10 + 46 - 5, 10 + 13)));
+        assert!(p.words.iter().any(|w| w.0 == "150%" && w.4), "the chosen segment's words in bold");
+        assert!(p.icons.iter().any(|i| i.0 == "sound"), "the slider's icon");
+        assert_ne!(p.at(300 + 14, 10 + 2), 0, "the tile's colour");
+    }
 
     /// A painter that writes down what it was asked to draw, and draws fills and rounds into
     /// pixels (no text: words are recorded).
