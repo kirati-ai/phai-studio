@@ -153,6 +153,15 @@ pub fn drop_button(p: &mut dyn Painter, r: Rect, primary: bool, swell: f32) {
     }
 }
 
+/// A quieter button (class `quiet`: a scientific calculator's sin, cos, memory): a slim pill of a
+/// faint rim and almost nothing inside, a little light under the pointer (`swell`).
+pub fn quiet_button(p: &mut dyn Painter, r: Rect, swell: f32, t: &Theme) {
+    let r = drop_rect(r);
+    let k = swell.clamp(0.0, 1.0);
+    let (rim, inside) = if t.glass { (rgba(150, 255, 200, (40.0 + 50.0 * k) as u8), rgba(255, 255, 255, (8.0 + 22.0 * k) as u8)) } else { (t.lit((60.0 + 40.0 * k) as u8), t.lit((10.0 + 30.0 * k) as u8)) };
+    p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -1.0 { rim } else { inside });
+}
+
 /// A group of rows: a rounded card, faint, with a rim.
 pub fn group(p: &mut dyn Painter, r: Rect, t: &Theme) {
     let (inside, rim) = if t.glass { (rgba(255, 255, 255, 16), rgba(150, 255, 200, 34)) } else { (t.lit(30), t.lit(70)) };

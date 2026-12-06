@@ -940,11 +940,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let lit = c.is("primary") || (c.is("choice") && live.checked.contains(c.id));
                 if flat {
                     flat_edge_in(p, r, k, t);
+                } else if c.is("quiet") {
+                    modern::quiet_button(p, r, k, t);
                 } else {
                     modern::drop_button(p, r, lit, k);
                 }
                 // Look 2's buttons are slim, their words smaller (the owner, 2026-12-06: "เล็ก เรียว")
-                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if flat { 15.0 } else { 13.5 };
+                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if flat { 15.0 } else if c.is("quiet") { 12.5 } else { 13.5 };
                 // words are never bold unless the form says so (the owner, 2026-12-04: "toolbar ไม่เอา
                 // bold"; 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
                 let bold = c.bold;
