@@ -288,6 +288,37 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kind a theme's rules name it by (phai-theme's standard: `edit` for every box words are
+    /// typed in, `list` for every list, `panel` for what holds controls); None for a component, which
+    /// is not seen. Every kind must say (no `_` here): a control added to the Toolbox is in the
+    /// theme's standard, the Theme Editor and the theme check at once, or Studio does not build (the
+    /// owner: "เพิ่ม control ใหม่เข้าไปมันน่าจะ ได้ด้วยนะ").
+    pub fn css_kind(self) -> Option<&'static str> {
+        Some(match self {
+            Kind::Label | Kind::Link => "label",
+            Kind::Edit | Kind::Textarea | Kind::Masked | Kind::Number | Kind::Rich => "edit",
+            Kind::Button => "button",
+            Kind::Checkbox => "checkbox",
+            Kind::Radio => "radio",
+            Kind::Combo => "combo",
+            Kind::List | Kind::ListBox | Kind::CheckedList | Kind::Grid => "list",
+            Kind::Tree => "tree",
+            Kind::Tabs => "tabs",
+            Kind::Group | Kind::Split | Kind::Browser => "group",
+            Kind::Date => "date",
+            Kind::Calendar => "calendar",
+            Kind::Progress => "progress",
+            Kind::Slider => "slider",
+            Kind::Statusbar => "statusbar",
+            Kind::Picture => "picture",
+            Kind::Chart => "chart",
+            Kind::Panel | Kind::Flow | Kind::Table | Kind::UserControl => "panel",
+            Kind::Timer | Kind::ContextMenu | Kind::OpenFile | Kind::SaveFile | Kind::FolderDialog | Kind::ColorDialog | Kind::FontDialog | Kind::PrintDocument | Kind::BindingSource | Kind::ErrorProvider | Kind::NotifyIcon => return None,
+        })
+    }
+}
+
+impl Kind {
     pub const ALL: [Kind; 42] = [Kind::Label, Kind::Edit, Kind::Textarea, Kind::Rich, Kind::Button, Kind::Checkbox, Kind::Radio, Kind::Combo, Kind::List, Kind::Grid, Kind::Tree, Kind::Picture, Kind::Browser, Kind::Chart, Kind::Date, Kind::Number, Kind::Slider, Kind::Progress, Kind::Group, Kind::Tabs, Kind::Flow, Kind::Table, Kind::Statusbar, Kind::Timer, Kind::ContextMenu, Kind::Panel, Kind::ListBox, Kind::CheckedList, Kind::Link, Kind::Masked, Kind::Calendar, Kind::OpenFile, Kind::SaveFile, Kind::FolderDialog, Kind::ColorDialog, Kind::FontDialog, Kind::ErrorProvider, Kind::NotifyIcon, Kind::Split, Kind::PrintDocument, Kind::BindingSource, Kind::UserControl];
 
     /// A container that places the controls in it itself.

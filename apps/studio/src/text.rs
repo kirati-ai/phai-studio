@@ -321,6 +321,8 @@ pub static THAI: &[(&str, &str)] = &[
     ("Editors", "ช่องกรอก"),
     ("Lists", "รายการ"),
     ("Bars", "แถบ"),
+    ("Canvas", "พื้นวาด"),
+    ("Charts and pictures", "กราฟ รูปภาพ และแผง"),
     ("Palette", "ชุดสี"),
     ("The colours every control takes - :root", "สีที่ control ทุกตัวใช้ - :root"),
     ("Ready themes - click one to start from it", "ธีมสำเร็จรูป - คลิกเพื่อเริ่มจากธีมนั้น"),

@@ -680,4 +680,22 @@ bounds = [10, 300, 100, 36]
         assert!(generate(&f, "n.phf").contains("pub const THEME_CSS: &str = \"\";"));
     }
 
+
+    /// Every control of the Toolbox is in the theme's standard (its kind's name there), and so is
+    /// every class Studio offers on Phai OS: a control added is themed at once.
+    #[test]
+    fn every_control_is_in_the_themes_standard() {
+        use phai_ui::theme::standard;
+        for k in Kind::ALL {
+            if let Some(css) = k.css_kind() {
+                assert!(standard::KINDS.contains(&css), "{k:?} is {css}, not in the standard");
+            }
+            for class in classes_for(k) {
+                for c in class.split_whitespace() {
+                    assert!(standard::is_standard_class(k.css_kind(), c), "{k:?}'s class {c}");
+                }
+            }
+        }
+    }
+
 }

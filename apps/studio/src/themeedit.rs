@@ -45,8 +45,9 @@ pub const VARS: [(&str, &str); 15] = [
     ("--icon", "Toolbar icons"),
 ];
 
-/// Every kind of control the theme draws, as its selector.
-pub const KINDS: [&str; 17] = ["window", "label", "button", "checkbox", "radio", "edit", "combo", "list", "tree", "tabs", "group", "date", "progress", "slider", "statusbar", "toolbar", "menubar"];
+/// Every kind of control the theme draws, as its selector: the standard's, every one of them (the
+/// owner: "theme editer แสดงครบทุก control ไหม"), in the standard's order.
+pub const KINDS: &[&str] = phai_ui::theme::standard::KINDS;
 
 /// The states a rule can be for; the first is none.
 pub const STATES: [&str; 7] = ["", "hover", "pressed", "focus", "disabled", "selected", "checked"];
@@ -59,9 +60,14 @@ fn var_name(i: usize) -> &'static str {
     [t("Accent"), t("Accent, pointed at"), t("Accent, pressed"), t("Tint"), t("Tint, pressed"), t("Background"), t("Boxes and buttons"), t("Words"), t("Quiet words"), t("Borders"), t("Dividing lines"), t("Disabled background"), t("Disabled border"), t("Disabled words"), t("Icons")][i]
 }
 
+/// What each kind of the standard is called in the tree, in its order.
+const KIND_NAMES: [&str; 22] = ["Window", "Label", "Button", "Check box", "Option", "Text box", "Drop-down", "List", "Tree view", "Tabs", "Group", "Date", "Progress bar", "Slider", "Status bar", "Toolbar", "Menu bar", "Month calendar", "Chart", "Picture", "Panel", "Canvas"];
+// a kind added to the standard has its name here, or Studio does not build
+const _: () = assert!(KIND_NAMES.len() == KINDS.len(), "a kind of the theme standard has no name in the Theme Editor");
+
 /// What each kind is called in the tree.
 fn kind_name(k: usize) -> &'static str {
-    [t("Window"), t("Label"), t("Button"), t("Check box"), t("Option"), t("Text box"), t("Drop-down"), t("List"), t("Tree view"), t("Tabs"), t("Group"), t("Date"), t("Progress bar"), t("Slider"), t("Status bar"), t("Toolbar"), t("Menu bar")][k]
+    t(KIND_NAMES[k])
 }
 
 fn state_name(s: usize) -> &'static str {
@@ -73,8 +79,8 @@ fn prop_name(p: usize) -> &'static str {
 }
 
 /// The tree's groups: their names and kinds, by place in `KINDS`.
-fn groups() -> [(&'static str, &'static [usize]); 4] {
-    [(t("Common"), &[0, 1, 2, 10]), (t("Editors"), &[5, 6, 11, 3, 4, 13]), (t("Lists"), &[7, 8, 9]), (t("Bars"), &[17 - 1, 15, 14, 12])]
+fn groups() -> [(&'static str, &'static [usize]); 5] {
+    [(t("Common"), &[0, 1, 2, 10, 20]), (t("Editors"), &[5, 6, 11, 17, 3, 4, 13]), (t("Lists"), &[7, 8, 9]), (t("Bars"), &[16, 15, 14, 12]), (t("Charts and pictures"), &[18, 19, 21])]
 }
 
 /// A ready theme: its name, accent, light or dark, and its own background if it has one.
@@ -706,7 +712,7 @@ fn preview(parent: HWND, f: HFONT, x: i32, y: i32) -> HWND {
     let px = |v| win::px(parent, v);
     let at = |h: HWND, dx: i32, dy: i32, w: i32, ht: i32| win::move_to(h, px(x + dx), px(y + dy), px(w), px(ht));
     let g = controls::group(parent, t("Preview"), 0, f);
-    at(g, 0, 0, 460, 548);
+    at(g, 0, 0, 460, 598);
     at(win::label(parent, t("A label"), 0, f), 16, 28, 200, 23);
     let muted = win::label(parent, t("Quiet words"), 0, f);
     win::set_css(muted, "muted", "");
@@ -739,10 +745,19 @@ fn preview(parent: HWND, f: HFONT, x: i32, y: i32) -> HWND {
     let sl = win::slider(parent, 0, 0, 100, 30);
     phai_ui::props::tick_frequency(sl, 10);
     at(sl, 16, 398, 410, 34);
+    // a chart, a picture (none yet: its frame) and a panel, in one row: the kinds a theme also gives
+    // (a month calendar is chosen in the tree; Windows' cannot be drawn small enough to fit here)
+    let chart = phai_ui::chart::chart(parent, 0, f);
+    phai_ui::chart::set_type(chart, "column");
+    phai_ui::chart::set_data_text(chart, "Month, Sales, Cost\nJan, 120, 80\nFeb, 150, 95\nMar, 135, 90");
+    at(chart, 16, 440, 250, 112);
+    at(phai_ui::picture::picture(parent, 0, ""), 276, 446, 74, 60);
+    let panel = win::panel(parent, 0, true);
+    at(panel, 360, 446, 74, 60);
     let status = controls::status_bar(parent, 0, f);
     controls::status_parts(status, &[120]);
     controls::status_text(status, 0, t("Ready"));
-    at(status, 16, 500, 428, 26);
+    at(status, 16, 562, 428, 26);
     // The group's frame behind what it gathers, or it paints over them.
     unsafe {
         let _ = wm::SetWindowPos(g, Some(wm::HWND_BOTTOM), 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
