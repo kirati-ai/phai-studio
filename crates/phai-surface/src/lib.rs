@@ -947,6 +947,14 @@ fn themed(live: &Live, c: &Control, hover: bool) -> (Theme, sheet::Style) {
     (t, st)
 }
 
+/// What the form's sheet (the project's, not Phai OS's own) gives the window behind its controls:
+/// `window { background }`; none, the program's own backdrop stays.
+pub fn window_background(live: &Live) -> Option<u32> {
+    let sheet = live.css.as_deref()?;
+    let bg = sheet.style(&sheet::Query { kind: "window", classes: &[], id: None, state: sheet::State::default() }).background?;
+    Some(rgba(bg.r, bg.g, bg.b, bg.a))
+}
+
 /// A box drawn as its sheet says (a card's, a group's, a panel's `background`, `border-color`,
 /// `border-width`, `border-radius`); false when the sheet gives it no background (the kind's own
 /// look then).
@@ -976,6 +984,13 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
 fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>, over: bool) {
     let rects = form.layout(area);
     let t = &live.theme;
+    // the window's own background when the form's sheet gives one (`window { background }`, as on a
+    // Windows form), over what the program laid behind the form (Phai OS's dark glass)
+    if !over {
+        if let Some(bg) = window_background(live) {
+            p.fill(area, bg);
+        }
+    }
     let swell = |c: &Control| springs.map(|s| s.get(&form.key(c))).unwrap_or(0.0);
     // the nav pill, under the rows: between the rows it is passing, springing
     let navs: Vec<(usize, &Control)> = form.controls.iter().enumerate().filter(|(_, c)| c.is("nav") && !live.hidden.contains(c.id)).collect();
@@ -1815,6 +1830,12 @@ mod tests {
         // the flat button: a drop of its own background
         assert!(p.water.iter().any(|(r, c)| r.x == 10 && *c == (255, 255, 255)), "{:?}", p.water);
         assert_eq!(css_kind(Kind::Text), "edit", "a text area is an edit, as on Windows");
+        // the window's background: none in that sheet; one that says so is laid over the backdrop
+        assert_eq!(window_background(&live), None);
+        live.css = sheet::layered("window { background: #f4f4f5; }", "");
+        let mut p = Paper::new(400, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        assert_eq!(p.px[(290 * 400 + 5) as usize], rgba(0xf4, 0xf4, 0xf5, 255), "behind the controls");
     }
 
     /// A dock in a form (docs/requests.md 7): its tiles drawn from the program's items, the one under
