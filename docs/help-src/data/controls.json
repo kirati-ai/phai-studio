@@ -529,6 +529,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -881,6 +902,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -1274,6 +1316,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -1664,6 +1727,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -2030,6 +2114,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -2413,6 +2518,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -2813,6 +2939,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -3203,6 +3350,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -3583,6 +3751,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -4015,6 +4204,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -4527,6 +4737,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -4938,6 +5169,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -5237,6 +5489,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -5533,6 +5806,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -6409,6 +6703,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -6789,6 +7104,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -7189,6 +7525,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -7544,6 +7901,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -7868,6 +8246,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -8198,6 +8597,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -8518,6 +8938,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -8817,6 +9258,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -9106,6 +9568,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -9488,6 +9971,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -9812,6 +10316,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -10177,6 +10702,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -10508,6 +11054,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -10849,6 +11416,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -11197,6 +11785,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
@@ -11761,6 +12370,27 @@
         },
         {
           "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
           "default": "False",
           "help": "ล็อกไว้: เมาส์และปุ่มลูกศรจะไม่ย้ายหรือปรับขนาดในหน้าออกแบบ",
           "name": "ล็อก",
@@ -12123,6 +12753,27 @@
           "help": "คลาส CSS จากธีม เช่น primary หลายคลาสคั่นด้วยช่องว่าง",
           "name": "คลาส",
           "part": false
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ความหมายของมัน - primary, danger... - class หนึ่งในมาตรฐานของธีม ทุกธีมให้หน้าตาของแต่ละตัว",
+          "name": "เจตนา",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "วาดแบบไหน - solid, soft, outline, ghost หรือ glass - ด้วยสีของเจตนา",
+          "name": "ลักษณะ",
+          "part": true
+        },
+        {
+          "category": "ออกแบบ",
+          "default": "",
+          "help": "ตัวหนังสือ (และมุม) เล็ก กลาง ใหญ่: sm, md, lg",
+          "name": "ขนาด",
+          "part": true
         },
         {
           "category": "ออกแบบ",
