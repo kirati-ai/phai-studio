@@ -40,6 +40,14 @@ pub fn style(project: Option<&Sheet>, kind: &str, c: &Control, state: State) -> 
     }
 }
 
+/// What the project's sheet alone says of `c` (not Phai OS's own): for a look Phai OS draws its own
+/// way (a flat button, a quiet key) until the project says otherwise.
+pub fn project_style(project: Option<&Sheet>, kind: &str, c: &Control, state: State) -> Style {
+    let classes: Vec<&str> = c.class.split_whitespace().collect();
+    let q = Query { kind, classes: &classes, id: Some(c.id), state };
+    project.map(|p| p.style(&q)).unwrap_or_default()
+}
+
 /// `a` part of the way (`k`, 0 to 1) to `b`, alpha too: a drop swelling under the pointer.
 pub fn mix(a: Color, b: Color, k: f32) -> Color {
     let k = k.clamp(0.0, 1.0);

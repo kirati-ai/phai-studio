@@ -17,3 +17,7 @@ button:hover { background: rgba(255, 255, 255, 0.118); }
    below still shows through */
 button.primary, button.choice:checked { background: rgba(16, 185, 129, 0.2); }
 button.primary:hover, button.choice:checked:hover { background: rgba(16, 185, 129, 0.3); }
+
+/* a switch's track and a tick box when on; a slider's part filled */
+checkbox { accent-color: #10b981; }
+slider { accent-color: #34d399; }

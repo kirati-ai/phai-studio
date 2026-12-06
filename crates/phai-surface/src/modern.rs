@@ -51,22 +51,23 @@ pub fn tile(p: &mut dyn Painter, r: Rect, icon: &str, col: Rgb) {
 }
 
 /// A switch: a pill, emerald with the knob at the right when on.
-pub fn switch(p: &mut dyn Painter, r: Rect, on: bool, t: &Theme) {
+/// `accent`: its track when on (its sheet's `accent-color`; Phai OS's own is emerald).
+pub fn switch(p: &mut dyn Painter, r: Rect, on: bool, t: &Theme, accent: Rgb) {
     let h = r.h.min(26).max(16);
     let w = (h * 46 / 26).min(r.w);
     let s = Rect::new(r.x, r.y + (r.h - h) / 2, w, h);
-    let track = if on { rgba(16, 185, 129, 255) } else if t.glass { rgba(255, 255, 255, 46) } else { t.lit(90) };
+    let track = if on { rgba(accent.0, accent.1, accent.2, 255) } else if t.glass { rgba(255, 255, 255, 46) } else { t.lit(90) };
     p.round(s, h as f32 / 2.0, &mut |_, _, _| track);
     let d = h - 4;
     let k = Rect::new(if on { s.right() - d - 2 } else { s.x + 2 }, s.y + 2, d, d);
     p.round(k, d as f32 / 2.0, &mut |_, _, _| rgba(250, 255, 252, 255));
 }
 
-/// A tick box (a `checkbox` that is not a switch), its words after it.
-pub fn tick(p: &mut dyn Painter, r: Rect, on: bool, words: &str, t: &Theme) {
+/// A tick box (a `checkbox` that is not a switch), its words after it; `accent` its box when ticked.
+pub fn tick(p: &mut dyn Painter, r: Rect, on: bool, words: &str, t: &Theme, accent: Rgb) {
     let b = Rect::new(r.x, r.y + (r.h - 18) / 2, 18, 18);
     if on {
-        p.round(b, 5.0, &mut |_, _, _| rgba(16, 185, 129, 255));
+        p.round(b, 5.0, &mut |_, _, _| rgba(accent.0, accent.1, accent.2, 255));
         p.icon("ok", b.x + 1, b.y + 1, (255, 255, 255));
     } else {
         let rim = Theme::solid(t.dim);
@@ -89,8 +90,8 @@ pub fn slider_value(r: Rect, has_icon: bool, x: i32) -> f32 {
     ((x - b.x) as f32 / b.w.max(1) as f32).clamp(0.0, 1.0)
 }
 
-/// A slider at `v` (0..1), its icon `icon` at the left when it has one.
-pub fn slider(p: &mut dyn Painter, r: Rect, v: f32, icon: &str, t: &Theme) {
+/// A slider at `v` (0..1), its icon `icon` at the left when it has one; `accent` the part filled.
+pub fn slider(p: &mut dyn Painter, r: Rect, v: f32, icon: &str, t: &Theme, accent: Rgb) {
     if !icon.is_empty() {
         p.icon(icon, r.x, r.y + (r.h - 16) / 2, t.dim);
     }
@@ -99,7 +100,7 @@ pub fn slider(p: &mut dyn Painter, r: Rect, v: f32, icon: &str, t: &Theme) {
     p.round(b, 3.0, &mut |_, _, _| back);
     let fill = Rect::new(b.x, b.y, (b.w as f32 * v.clamp(0.0, 1.0)) as i32, b.h);
     if fill.w > 0 {
-        p.round(fill, 3.0, &mut |_, _, _| rgba(52, 211, 153, 255));
+        p.round(fill, 3.0, &mut |_, _, _| rgba(accent.0, accent.1, accent.2, 255));
     }
     let k = Rect::new(fill.right() - 9, b.y - 6, 18, 18);
     p.round(k, 9.0, &mut |_, _, d| if d > -1.0 { rgba(0, 40, 24, 90) } else { rgba(250, 255, 252, 255) });

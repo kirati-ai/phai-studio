@@ -901,6 +901,65 @@ impl<'a> Form<'a> {
     }
 }
 
+/// The kind's name in a sheet, as Windows forms' sheets name it (`edit` for a text area too, as a
+/// number box is there): a rule for `checkbox` is the same rule on Windows and on Phai OS.
+pub fn css_kind(k: Kind) -> &'static str {
+    match k {
+        Kind::Label => "label",
+        Kind::Button => "button",
+        Kind::Panel => "panel",
+        Kind::Picture => "picture",
+        Kind::Progress => "progress",
+        Kind::Edit | Kind::Text => "edit",
+        Kind::Tabs => "tabs",
+        Kind::List => "list",
+        Kind::Combo => "combo",
+        Kind::Check => "checkbox",
+        Kind::Slider => "slider",
+    }
+}
+
+/// The form's theme as control `c`'s sheets change it ([`sheet`]: the project's, the control's own),
+/// and what they say: its words' `color`, its `accent-color`, a box's `background` and
+/// `border-color` over the theme's; what they do not say stays the theme's (today's look).
+fn themed(live: &Live, c: &Control, hover: bool) -> (Theme, sheet::Style) {
+    let state = sheet::State { hover, focus: live.focus.as_deref() == Some(c.id), checked: live.checked.contains(c.id), ..Default::default() };
+    let st = sheet::style(live.css.as_deref(), css_kind(c.kind), c, state);
+    let mut t = live.theme;
+    let rgb = |c: sheet::Color| (c.r, c.g, c.b);
+    if let Some(col) = st.color {
+        t.text = rgb(col);
+        // what matters less (a hint, a second line): the words' colour, faded toward what is behind
+        let behind = st.background.filter(|b| b.a > 128).map(rgb).unwrap_or(live.theme.window);
+        let fade = |a: u8, b: u8| ((a as u16 * 55 + b as u16 * 45) / 100) as u8;
+        t.dim = (fade(col.r, behind.0), fade(col.g, behind.1), fade(col.b, behind.2));
+    }
+    if let Some(col) = st.accent_color {
+        t.accent = rgb(col);
+    }
+    if let Some(col) = st.background {
+        t.field = rgb(col);
+        t.field_a = col.a;
+    }
+    if let Some(col) = st.border_color {
+        t.rim = rgb(col);
+    }
+    (t, st)
+}
+
+/// A box drawn as its sheet says (a card's, a group's, a panel's `background`, `border-color`,
+/// `border-width`, `border-radius`); false when the sheet gives it no background (the kind's own
+/// look then).
+fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32) -> bool {
+    let Some(bg) = st.background else { return false };
+    let fill = rgba(bg.r, bg.g, bg.b, bg.a);
+    let width = st.border_width.unwrap_or(if st.border_color.is_some() { 1 } else { 0 }) as f32;
+    let rim = st.border_color.map(|c| rgba(c.r, c.g, c.b, c.a)).unwrap_or(fill);
+    let rad = st.border_radius.map_or(corner, |v| v as f32);
+    p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill });
+    true
+}
+
 /// The baseline of words of `size` centred in a row `r`.
 fn baseline(r: Rect, size: f32) -> i32 {
     r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32
@@ -935,6 +994,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             continue;
         }
         let words = live.words(c);
+        // its look from the sheets over the form's theme (what they do not say: the theme's)
+        let (themed_t, st) = themed(live, c, swell(c) > 0.5);
+        let t = &themed_t;
+        // a card's, a group's, a plain panel's box as its sheet says
+        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }) && (c.is("card") || c.is("group")) {
+            continue;
+        }
         match c.kind {
             // a floating label: a small chip while it has words
             Kind::Label if c.is("float") => {
@@ -950,11 +1016,17 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             }
             // a group's small heading (Look 2)
             Kind::Label if c.is("section") => {
-                p.text(live.designed(c), 12.0, r.x + 4, r.y + r.h - 6, t.dim, true);
+                let col = st.color.map_or(t.dim, |c| (c.r, c.g, c.b));
+                p.text(live.designed(c), 12.0, r.x + 4, r.y + r.h - 6, col, true);
             }
             Kind::Label => {
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if c.is("heading") { 22.0 } else { 14.0 };
-                let color = if c.is("dim") { t.dim } else if c.is("emerald") { t.accent } else { t.text };
+                let color = match st.color {
+                    Some(col) => (col.r, col.g, col.b),
+                    None if c.is("dim") => t.dim,
+                    None if c.is("emerald") => t.accent,
+                    None => t.text,
+                };
                 let bold = c.bold || c.is("heading");
                 let t = fit(p, words, size, bold, r.w as f32);
                 // class `right` or `center`: where the words sit in the label
@@ -994,7 +1066,15 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let flat = c.is("flat");
                 // a choice chosen (class `choice`, checked) is lit as a primary is: its sheet says so
                 // (`button.choice:checked`)
-                if flat {
+                // a flat button, a quiet key: Phai OS's own way, unless the project's sheet gives them a
+                // background of their own
+                let state = sheet::State { checked: live.checked.contains(c.id), ..Default::default() };
+                let own_rest = sheet::project_style(live.css.as_deref(), "button", c, state);
+                if (flat || c.is("quiet")) && own_rest.background.is_some() {
+                    let own_over = sheet::project_style(live.css.as_deref(), "button", c, sheet::State { hover: true, ..state });
+                    modern::css_button(p, r, &own_rest, &own_over, k);
+                    ink = own_rest.color.map(|c| (c.r, c.g, c.b));
+                } else if flat {
                     flat_edge_in(p, r, k, t);
                 } else if c.is("quiet") {
                     modern::quiet_button(p, r, k, t);
@@ -1133,9 +1213,10 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     p.icon(c.image, r.x, r.y, if c.is("dim") { t.dim } else { t.accent });
                 }
             }
-            Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t),
-            Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t),
-            Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t),
+            // their on colour from the sheet (Phai OS's own: phai-glass.css)
+            Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
+            Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
+            Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
             Kind::Progress => {
                 let k = live.value.get(c.id).copied().unwrap_or(0.0);
                 liquid_bar(p, r, k, live.phase);
@@ -1699,6 +1780,41 @@ mod tests {
         assert_eq!(FORM.cursor_at(area, &live, 10, 60), Cursor::Text);
         assert_eq!(FORM.cursor_at(area, &live, 250, 60), Cursor::Help);
         assert_eq!(FORM.controls[1].cursor(), None);
+    }
+
+    /// Every kind takes its look from the sheets (the owner: "css ต่างกัน แต่ properties และ method
+    /// ไม่ต่างกัน"): a label's words, a text box's background and rim, a switch's accent, a card's box,
+    /// a flat button's own background; with no sheet, the theme's look as before.
+    #[test]
+    fn every_kind_takes_its_look_from_the_sheet() {
+        static FORM: Form = Form {
+            name: "Look",
+            title: "",
+            size: [400, 300],
+            controls: &[
+                ctl(Kind::Label, "title", "หัวเรื่อง", [10, 10, 200, 24], LEFT | TOP, "", "", ""),
+                ctl(Kind::Edit, "name", "ชื่อ", [10, 40, 200, 32], LEFT | TOP, "", "", ""),
+                ctl(Kind::Check, "wifi", "Wi-Fi", [10, 80, 200, 28], LEFT | TOP, "switch", "", ""),
+                ctl(Kind::Panel, "box", "", [220, 10, 160, 100], LEFT | TOP, "card", "", ""),
+                ctl(Kind::Button, "back", "", [10, 120, 40, 40], LEFT | TOP, "flat", "back", "back"),
+            ],
+        };
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        let plain = themed(&live, &FORM.controls[1], false).0;
+        assert_eq!(plain, live.theme, "no sheet: the theme as it is");
+        live.css = sheet::layered("label#title { color: #fbbf24; }\nedit { background: #ffffff; color: #18181b; border-color: #d4d4d8; }\ncheckbox.switch { accent-color: #f59e0b; }\npanel.card { background: #1e293b; border-color: #334155; border-radius: 6px; }\nbutton.flat { background: rgba(255, 255, 255, 0.15); }", "");
+        let (t, _) = themed(&live, &FORM.controls[1], false);
+        assert_eq!((t.field, t.field_a, t.text, t.rim), ((255, 255, 255), 255, (24, 24, 27), (212, 212, 216)));
+        assert_eq!(themed(&live, &FORM.controls[2], false).0.accent, (245, 158, 11));
+        let mut p = Paper::new(400, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "หัวเรื่อง" && w.3 == (251, 191, 36)), "{:?}", p.words);
+        // the card's box from the sheet: its slate inside
+        assert_eq!(p.px[(60 * 400 + 300) as usize], rgba(0x1e, 0x29, 0x3b, 255));
+        // the flat button: a drop of its own background
+        assert!(p.water.iter().any(|(r, c)| r.x == 10 && *c == (255, 255, 255)), "{:?}", p.water);
+        assert_eq!(css_kind(Kind::Text), "edit", "a text area is an edit, as on Windows");
     }
 
     /// A dock in a form (docs/requests.md 7): its tiles drawn from the program's items, the one under

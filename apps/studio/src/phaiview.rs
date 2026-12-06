@@ -25,6 +25,9 @@ pub fn kind_of(k: Kind) -> Option<phai_surface::Kind> {
         "Tabs" => phai_surface::Kind::Tabs,
         "List" => phai_surface::Kind::List,
         "Combo" => phai_surface::Kind::Combo,
+        // Look 2: a switch or tick box, a slider (they were drawn as empty panels)
+        "Check" => phai_surface::Kind::Check,
+        "Slider" => phai_surface::Kind::Slider,
         _ => phai_surface::Kind::Panel,
     })
 }
@@ -268,6 +271,17 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
         let apps = names.iter().enumerate().map(|(i, n)| phai_surface::launcher::App::new(n.clone(), n.clone()).icon(n.clone()).group(i % 2)).collect();
         let l = phai_surface::Launcher { apps, pinned: (0..names.len().min(4)).collect(), groups: vec!["เครื่องมือ".into(), "งานเอกสาร".into()], ..Default::default() };
         live.launchers.insert(c.id.to_string(), l);
+    }
+    // a check box as designed (`checked`), a slider where its value sits between its min and max
+    for c in f.control.iter() {
+        if c.checked == Some(true) {
+            live.checked.insert(c.id.clone());
+        }
+        if c.kind == phai_form::Kind::Slider {
+            let (lo, hi) = (c.min.unwrap_or(0), c.max.unwrap_or(100));
+            let v = c.value.unwrap_or(lo);
+            live.value.insert(c.id.clone(), if hi > lo { (v - lo) as f32 / (hi - lo) as f32 } else { 0.0 });
+        }
     }
     for c in controls.iter().filter(|c| c.kind == phai_surface::Kind::Progress) {
         live.value.insert(c.id.to_string(), 0.6);
