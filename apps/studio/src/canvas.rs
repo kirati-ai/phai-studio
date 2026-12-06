@@ -1820,7 +1820,8 @@ extern "system" fn surface_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
                 let rects: Vec<[i32; 4]> = (0..f.control.len()).map(|i| c.rect_of(i)).collect();
                 let icons = s.doc.path.as_deref().and_then(crate::icons::folder);
                 let cursors = s.doc.path.as_deref().and_then(crate::icons::cursor_folder);
-                let pic = crate::phaiview::picture_with(f, &rects, win::dpi(h) as f32 / 96.0, icons.as_deref(), cursors.as_deref());
+                let theme = s.doc.path.as_deref().zip(f.form.theme.as_deref()).map(|(p, t)| p.with_file_name(t));
+                let pic = crate::phaiview::picture_with(f, &rects, win::dpi(h) as f32 / 96.0, icons.as_deref(), cursors.as_deref(), theme.as_deref());
                 crate::phaiview::show(dc, &pic);
             }
             let _ = Gdi::EndPaint(h, &ps);

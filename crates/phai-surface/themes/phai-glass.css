@@ -1,0 +1,19 @@
+/* Phai OS's own look (Look 2, phai-os desktop/docs/look2.md): what a form for Phai OS looks like
+   when its project's sheet says nothing else. A project's theme.css is laid over this one, so it
+   says only what it changes (phai-desk: an opaque button is `button { background: #12855f; }`).
+   The owner, 2026-12-06: "css ต่างกัน แต่ properties และ method ไม่ต่างกัน".
+
+   A button's `background`: see-through (an alpha below 1) is a drop of water of that colour, as
+   much as the alpha says ("โปร่งใสเหมือนหยดน้ำของ iphone", "ปุ่ม ก็โปร่งใสด้วย"); solid is an opaque
+   capsule, its `border-color` and `border-width` its rim. `border-radius` rounds it (none: a pill).
+   `color` its words (none: the form's theme). `box-shadow: none` takes its soft shadow away.
+   `:hover` is where the drop swells to under the pointer. */
+
+/* clear water, a little light in it; more under the pointer */
+button { background: rgba(255, 255, 255, 0.04); }
+button:hover { background: rgba(255, 255, 255, 0.118); }
+
+/* the button that matters, and the choice chosen: a fifth of emerald in the water, so what is
+   below still shows through */
+button.primary, button.choice:checked { background: rgba(16, 185, 129, 0.2); }
+button.primary:hover, button.choice:checked:hover { background: rgba(16, 185, 129, 0.3); }

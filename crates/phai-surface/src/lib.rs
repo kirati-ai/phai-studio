@@ -29,6 +29,7 @@ pub mod menu;
 pub mod modern;
 pub mod pixels;
 pub mod scaled;
+pub mod sheet;
 pub mod spring;
 pub mod tabs;
 pub mod theme;
@@ -350,6 +351,9 @@ pub struct Live {
     pub menu: Option<Menu>,
     /// A dialog open over everything, waiting for an answer (phai-app draws it and sends its button).
     pub dialog: Option<Dialog>,
+    /// The project's sheet (its theme.css), laid over Phai OS's own look ([`sheet`]): a control's
+    /// properties and methods are the same everywhere, its look the project's CSS. None: Phai OS's own.
+    pub css: Option<std::sync::Arc<sheet::Sheet>>,
     /// The form in English: its controls' English words by id (`ENGLISH` of its `_ui.rs`, from
     /// each control's `text_en`); none: its own (Thai) words.
     pub english: Option<&'static [(&'static str, &'static str)]>,
@@ -985,15 +989,23 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             }
             Kind::Button => {
                 let k = swell(c);
+                // its words' colour, when its sheet says one
+                let mut ink: Option<Rgb> = None;
                 let flat = c.is("flat");
-                // a choice chosen (class `choice`, checked) is lit as a primary capsule is
-                let lit = c.is("primary") || (c.is("choice") && live.checked.contains(c.id));
+                // a choice chosen (class `choice`, checked) is lit as a primary is: its sheet says so
+                // (`button.choice:checked`)
                 if flat {
                     flat_edge_in(p, r, k, t);
                 } else if c.is("quiet") {
                     modern::quiet_button(p, r, k, t);
                 } else {
-                    modern::drop_button(p, r, lit, k);
+                    // its look from the sheets (themes/phai-glass.css under the project's): at rest,
+                    // and where it swells to under the pointer
+                    let checked = live.checked.contains(c.id);
+                    let rest = sheet::style(live.css.as_deref(), "button", c, sheet::State { checked, ..Default::default() });
+                    let over = sheet::style(live.css.as_deref(), "button", c, sheet::State { checked, hover: true, ..Default::default() });
+                    modern::css_button(p, r, &rest, &over, k);
+                    ink = rest.color.map(|a| { let c = over.color.map_or(a, |b| sheet::mix(a, b, k)); (c.r, c.g, c.b) });
                 }
                 // Look 2's buttons are slim, their words smaller (the owner, 2026-12-06: "เล็ก เรียว")
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if flat { 15.0 } else if c.is("quiet") { 12.5 } else { 13.5 };
@@ -1006,12 +1018,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, ink);
                 } else if c.image.is_empty() {
                     let w = p.width(words, size, bold) as i32;
-                    p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), t.text, bold);
+                    p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), ink.unwrap_or(t.text), bold);
                 } else {
                     // its icon on the left, the words after it
-                    p.icon(&format!("{}-16", c.image), r.x + 18, r.y + (r.h - 16) / 2, t.text);
+                    p.icon(&format!("{}-16", c.image), r.x + 18, r.y + (r.h - 16) / 2, ink.unwrap_or(t.text));
                     let s = fit(p, words, size, bold, (r.w - 58) as f32);
-                    p.text(&s, size, r.x + 44, baseline(r, size), t.text, bold);
+                    p.text(&s, size, r.x + 44, baseline(r, size), ink.unwrap_or(t.text), bold);
                 }
             }
             // a box that lies over the program's drawing (a find bar): the menu's paper and a shadow

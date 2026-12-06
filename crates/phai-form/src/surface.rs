@@ -187,6 +187,21 @@ pub fn shown_controls(f: &FormFile) -> Vec<crate::Control> {
     f.control.iter().filter(|c| kind_of(c.kind).is_some()).cloned().chain(toolbar_controls(f)).collect()
 }
 
+/// The controls' own looks as CSS, the last layer of a form for Phai OS's sheet (over Phai OS's own
+/// and the form's theme): each control's own properties (BackColor, ForeColor, BorderColor, its
+/// corners, bold, the Appearance properties written as CSS) as `#id { ... }`, then its looks in its
+/// states from the Style tab (`#id:hover { ... }`) - as a Windows form has them.
+pub fn own_sheet(f: &FormFile) -> String {
+    let mut out = String::new();
+    for c in &f.control {
+        if let Some(decls) = c.own_css() {
+            out.push_str(&format!("#{} {{ {decls} }}\n", c.id));
+        }
+    }
+    out.push_str(&f.state_css());
+    out
+}
+
 /// Whether `f` is a form for Phai OS.
 pub fn is_phai(f: &FormFile) -> bool {
     f.form.word("platform") == Some(PLATFORM)
@@ -306,6 +321,24 @@ pub fn generate(f: &FormFile, from: &str) -> String {
         }
     }
     let _ = writeln!(w, "];");
+    let _ = writeln!(w);
+    // its look: the form's theme (the project's theme.css) over Phai OS's own, then the controls' own
+    let _ = writeln!(w, "/// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.");
+    match f.form.theme.as_deref().filter(|t| !t.trim().is_empty()) {
+        Some(th) => {
+            let _ = writeln!(w, "pub const THEME_CSS: &str = include_str!({});", lit(&th.replace('\\', "/")));
+        }
+        None => {
+            let _ = writeln!(w, "pub const THEME_CSS: &str = \"\";");
+        }
+    }
+    let _ = writeln!(w, "/// The controls' own looks (their properties, their states): over the theme.");
+    let _ = writeln!(w, "pub const OWN_CSS: &str = {};", lit(&own_sheet(f)));
+    let _ = writeln!(w, "/// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).");
+    let _ = writeln!(w, "pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {{");
+    let _ = writeln!(w, "    static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();");
+    let _ = writeln!(w, "    SHEET.get_or_init(|| phai_surface::sheet::layered(THEME_CSS, OWN_CSS)).clone()");
+    let _ = writeln!(w, "}}");
     let _ = writeln!(w);
     menus(w, f);
     let clicks = clicks(f);
@@ -628,6 +661,23 @@ bounds = [10, 300, 100, 36]
         assert!(!code.contains("fn gone("), "a disabled tool calls nothing");
         assert_eq!(icon_of("OPEN_FILE"), "folder");
         assert_eq!(icon_of("ZOOM_IN"), "zoom-in");
+    }
+
+
+    /// A form for Phai OS's look in its code: its theme by path, its controls' own looks after it.
+    #[test]
+    fn a_phai_forms_sheet_is_its_theme_then_its_controls_own() {
+        let mut f = FormFile::parse("format = 1\n[form]\nname = \"N\"\ntitle = \"N\"\nsize = [640, 400]\nplatform = \"phai\"\ntheme = \"../theme.css\"\n").unwrap();
+        let mut ok = crate::Control::new(Kind::Button, "ok", [0, 0, 100, 30]);
+        ok.back_color = Some("#12855f".into());
+        ok.states.insert("hover".into(), "background: #0e6b4c".into());
+        f.control.push(ok);
+        let code = generate(&f, "n.phf");
+        assert!(code.contains("pub const THEME_CSS: &str = include_str!(\"../theme.css\");"), "{code}");
+        assert!(code.contains("pub const OWN_CSS: &str = \"#ok { background: #12855f }\\n#ok:hover { background: #0e6b4c }\\n\";"), "{code}");
+        assert!(code.contains("phai_surface::sheet::layered(THEME_CSS, OWN_CSS)"), "{code}");
+        f.form.theme = None;
+        assert!(generate(&f, "n.phf").contains("pub const THEME_CSS: &str = \"\";"));
     }
 
 }

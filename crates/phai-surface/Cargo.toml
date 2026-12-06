@@ -5,8 +5,12 @@ edition.workspace = true
 publish.workspace = true
 license = "MIT"
 authors.workspace = true
-description = "Forms Phai Studio designs (.phf with platform = \"phai\"), drawn by Phai itself onto pixels in water-drop glass: Phai Desktop's and Phai Server's screens. No Windows, no dependencies."
+description = "Forms Phai Studio designs (.phf with platform = \"phai\"), drawn by Phai itself onto pixels in water-drop glass: Phai Desktop's and Phai Server's screens, their look from CSS (phai-theme). No Windows, no dependencies but Phai's own."
 
 [lib]
 name = "phai_surface"
 path = "src/lib.rs"
+
+[dependencies]
+# The look as CSS, read the same as Windows forms' sheets (themes/phai-glass.css, a project's theme.css).
+phai-theme = { path = "../phai-theme" }

@@ -195,7 +195,9 @@ impl Painter for GdiPaint {
 /// The form as phai-surface draws it, each control where `rects` puts it (design pixels, in the
 /// form's order: where the canvas's windows are now, so a drag shows as it goes); each control
 /// that has a cursor (`cursor = "pointer"`) shows it at its bottom-right corner, drawn from the project's `cursors` folder as Phai OS will show it (phai-os's request 8).
-pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>) -> Pixels {
+/// `theme`: the form's theme file (its `theme` beside the form), laid over Phai OS's own look with
+/// the controls' own looks over it, as the running program's `sheet()` has them.
+pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>, theme: Option<&std::path::Path>) -> Pixels {
     let [fw, fh] = f.form.size;
     let mut p = GdiPaint::new((fw as f32 * scale).round() as i32, (fh as f32 * scale).round() as i32, scale);
     p.icons = icons.map(std::path::Path::to_path_buf);
@@ -240,6 +242,9 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
     let form = Form { name: &f.form.name, title: &f.form.title, size: f.form.size, controls: &controls };
     // as it opens: the first row of a page list chosen, a progress part way
     let mut live = Live::default();
+    // its look: the form's theme, then its controls' own, over Phai OS's own (phai-glass.css)
+    let theme_css = theme.and_then(|t| std::fs::read_to_string(t).ok()).unwrap_or_default();
+    live.css = phai_surface::sheet::layered(&theme_css, &phai_form::surface::own_sheet(f));
     if let Some(first) = controls.iter().find(|c| c.is("nav")) {
         live.check_nav(&form, first.id);
     }
@@ -344,7 +349,7 @@ bounds = [280, 150, 100, 34]
 "#;
         let f = FormFile::parse(src).unwrap();
         let rects: Vec<[i32; 4]> = f.control.iter().map(|c| c.bounds.unwrap()).collect();
-        let pic = picture_with(&f, &rects, 1.5, None, None);
+        let pic = picture_with(&f, &rects, 1.5, None, None, None);
         assert_eq!((pic.w, pic.h), (600, 300), "at the screen's scale");
         let green = |c: u32| (c >> 8 & 0xff) as i32 - (c >> 16 & 0xff) as i32;
         // the pill under the first row is emerald, lighter than the glass beside it
@@ -391,7 +396,7 @@ bounds = [150, 10, 100, 40]
 ";
         let f = FormFile::parse(src).unwrap();
         let rects: Vec<[i32; 4]> = f.control.iter().map(|c| c.bounds.unwrap()).collect();
-        let pic = picture_with(&f, &rects, 1.0, None, Some(&dir));
+        let pic = picture_with(&f, &rects, 1.0, None, Some(&dir), None);
         let red = |x: i32, y: i32| {
             let c = pic.at(x, y);
             (c >> 16 & 0xff) > 200 && (c >> 8 & 0xff) < 60

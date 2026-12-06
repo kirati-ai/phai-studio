@@ -159,6 +159,35 @@ pub fn drop_button(p: &mut dyn Painter, r: Rect, primary: bool, swell: f32) {
     }
 }
 
+/// A button as its sheet says ([`crate::sheet`]; Phai OS's own is themes/phai-glass.css): its
+/// `background` see-through is a drop of water of that colour as strong as its alpha (as
+/// [`drop_button`]), solid an opaque capsule with its `border-color` rim; `rest` at rest, `over`
+/// where it swells to under the pointer (`swell`, 0..1); `border-radius` its corners (none: a
+/// pill); `box-shadow: none` no shadow. Slim as [`drop_rect`] says.
+pub fn css_button(p: &mut dyn Painter, r: Rect, rest: &crate::sheet::Style, over: &crate::sheet::Style, swell: f32) {
+    use crate::sheet::{mix, Color};
+    let r = drop_rect(r);
+    let pill = r.h as f32 / 2.0;
+    let rad = rest.border_radius.map_or(pill, |v| (v as f32).min(pill));
+    if rest.shadow != Some(None) {
+        for (g, a) in [(3, 10u8), (1, 18)] {
+            let sh = Rect::new(r.x - g, r.y - g + 2, r.w + 2 * g, r.h + 2 * g);
+            p.round(sh, rad + g as f32, &mut |_, _, _| rgba(0, 0, 0, a));
+        }
+    }
+    let clear = Color { r: 255, g: 255, b: 255, a: 0 };
+    let a = rest.background.unwrap_or(clear);
+    let bg = mix(a, over.background.unwrap_or(a), swell);
+    if bg.a == 255 {
+        let fill = rgba(bg.r, bg.g, bg.b, 255);
+        let width = rest.border_width.unwrap_or(if rest.border_color.is_some() { 1 } else { 0 }) as f32;
+        let rim = rest.border_color.map(|c| rgba(c.r, c.g, c.b, c.a)).unwrap_or(fill);
+        p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill });
+    } else {
+        p.water(r, rad, (bg.r, bg.g, bg.b), bg.a as f32 / 255.0);
+    }
+}
+
 /// A quieter button (class `quiet`: a scientific calculator's sin, cos, memory): a slim pill of a
 /// faint rim and almost nothing inside, a little light under the pointer (`swell`).
 pub fn quiet_button(p: &mut dyn Painter, r: Rect, swell: f32, t: &Theme) {
