@@ -82,7 +82,11 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
      shadow; a Class names a look) is in the project's theme CSS. A look the theme cannot say yet is added to
      Studio's theme system once, for everyone, never to one control for one project. Today the Windows forms'
      CSS has rules for 17 kinds (the rest take the theme's colours); a form for Phai OS has no CSS yet (its look
-     is written in phai-surface): Studio's next step (Studio's HANDOFF).
+     is written in phai-surface): Studio's next step (Studio's HANDOFF). **Freedom on one standard** (the
+     owner, 2026-12-06: "อิสระของคนสร้างงาน สร้างโปรแกรม มันต้องเป็น standardize"): every theme speaks the same
+     names - the kinds (`button`, `edit`, `checkbox`...), the classes (`primary`, `flat`, `card`...), the
+     variables (`--accent`...) - so anyone's theme fits anyone's program and a program can change theme
+     without breaking; Studio keeps the list and checks a theme against it.
   7. **the mother may always change her children** (the owner, 2026-12-06: "project แม่ สามารถ แก้ไข project ลูกได้เสมอ"):
      Studio's session changes a project that is built through Studio whenever Studio's work needs it there (its
      forms' code written again, a line that takes a new Studio ability, as `live.css = sheet()` in phai-os's phai-app).
