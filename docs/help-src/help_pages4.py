@@ -80,6 +80,16 @@ button.primary  { background: var(--accent); color: #ffffff; }
 button.outline:hover { background: var(--intent-tint); }
 /* = ปุ่ม outline สีหลัก และ button.outline.danger, button.outline.success ... ครบทุกสี */</code></pre>
 <figure><img class="shot" src="img/theme-variants.png" alt="ตารางรูปแบบ ในธีมสว่าง ธีมมืด และธีมที่เปลี่ยนแค่ --brand" width="760"><figcaption>ฟอร์มเดียวกัน: phai:light, phai:dark (โหมดมืดในไฟล์เดียวกัน) และ phai:light ที่เปลี่ยนแค่ --brand เป็นสีม่วง</figcaption></figure>
+<p>ในหน้าต่าง Properties ใต้ Class มีช่อง <b>Intent</b> <b>Look</b> และ <b>Size</b> เลือกแกนละหนึ่งจากรายการ ไม่ต้องพิมพ์ class เอง class อื่นที่มีอยู่ไม่ถูกแตะ</p>
+
+<h2>ให้โปรแกรมเปลี่ยนตามเครื่อง</h2>
+<p>ธีมที่เขียน <code>color-scheme: light dark</code> ไว้ใน <code>:root</code> (คำของ CSS เอง) จะเปลี่ยนตามเครื่อง: Windows ตั้งเป็นมืด โปรแกรมใช้โหมด <code>:root.dark</code>, เปิดคอนทราสต์สูง ใช้ <code>:root.contrast</code> และเปลี่ยนทันทีตอนผู้ใช้สลับในการตั้งค่า ไม่ต้องเปิดโปรแกรมใหม่ บนเว็บ เบราว์เซอร์ถามเครื่องเองแบบเดียวกัน ธีมที่ไม่ได้เขียนไว้ อยู่ในโหมดของตัวเองเสมอ เหมือนตอนที่ออกแบบ</p>
+<pre><code>@import "phai:light";
+:root { color-scheme: light dark; --brand: #2563eb; }</code></pre>
+
+<h2>Theme Editor: โหมดและตารางรูปแบบ</h2>
+<p>เมนู <b>Mode</b> ของ Theme Editor เลือกดูและแก้ธีมในโหมดสว่าง มืด หรือคอนทราสต์สูง สีที่ตั้งตอนอยู่ในโหมดมืดจะไปอยู่ใน <code>:root.dark</code> เฉพาะสิ่งที่โหมดนั้นเปลี่ยน และมีข้อ <b>Programs follow the computer's mode</b> ใส่หรือเอา <code>color-scheme</code> ออกให้ Palette มีสีแบรนด์และสีของทุกเจตนา เลือก control ทางซ้ายแล้วเลือก class จากช่องข้างหัวข้อ (เช่น <code>.danger</code>) เพื่อดูและแก้ <code>button.danger</code> ตัวอย่างทางขวาเปลี่ยนตามทันที</p>
+<figure><img class="shot" src="img/theme-editor-mode.png" alt="Theme Editor ในโหมดมืด แก้ปุ่ม button.danger" width="760"><figcaption>Theme Editor ในโหมดมืด เลือกปุ่มกับ class .danger: ปุ่มในตัวอย่างเป็นสีแดงอ่อนของโหมดมืด</figcaption></figure>
 
 <h2>แก้นิดเดียว ไม่ต้องคัดลอกทั้งไฟล์</h2>
 <p>ถ้าชอบธีมมาตรฐานอยู่แล้ว แค่อยากเปลี่ยนบางอย่าง เขียนไฟล์ของตัวเองสั้น ๆ แบบนี้ได้</p>

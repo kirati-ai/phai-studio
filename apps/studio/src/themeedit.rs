@@ -28,7 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging as wm;
 use crate::colortray;
 
 /// The variables of the standard themes, and what each colours.
-pub const VARS: [(&str, &str); 15] = [
+pub const VARS: [(&str, &str); 21] = [
+    ("--brand", "Brand: the one colour the accent and its shades are worked out from"),
     ("--accent", "Accent: what is chosen, the default button, ticks"),
     ("--accent-hover", "Accent under the pointer"),
     ("--accent-pressed", "Accent while pressed"),
@@ -44,6 +45,11 @@ pub const VARS: [(&str, &str); 15] = [
     ("--disabled-border", "Border of what cannot be used"),
     ("--disabled-text", "Words of what cannot be used"),
     ("--icon", "Toolbar icons"),
+    ("--secondary", "Secondary: the quieter intent"),
+    ("--danger", "Danger: what deletes, what is wrong"),
+    ("--success", "Success: done, safe"),
+    ("--warning", "Warning: take care"),
+    ("--info", "Info: good to know"),
 ];
 
 /// Every kind of control the theme draws, as its selector: the standard's, every one of them (the
@@ -59,7 +65,7 @@ pub const PROPS: &[&str] = phai_ui::theme::PROPERTIES;
 
 /// Each palette colour's short name; what it colours is its tooltip.
 fn var_name(i: usize) -> &'static str {
-    [t("Accent"), t("Accent, pointed at"), t("Accent, pressed"), t("Tint"), t("Tint, pressed"), t("Background"), t("Boxes and buttons"), t("Words"), t("Quiet words"), t("Borders"), t("Dividing lines"), t("Disabled background"), t("Disabled border"), t("Disabled words"), t("Icons")][i]
+    [t("Brand"), t("Accent"), t("Accent, pointed at"), t("Accent, pressed"), t("Tint"), t("Tint, pressed"), t("Background"), t("Boxes and buttons"), t("Words"), t("Quiet words"), t("Borders"), t("Dividing lines"), t("Disabled background"), t("Disabled border"), t("Disabled words"), t("Icons"), t("Secondary"), t("Danger"), t("Success"), t("Warning"), t("Info")][i]
 }
 
 /// What each kind of the standard is called in the tree, in its order.
@@ -133,7 +139,9 @@ pub fn preset_vars(p: &Preset) -> Vec<(&'static str, String)> {
     VARS.iter()
         .map(|(name, _)| {
             let c = match *name {
-                "--accent" => Some(accent),
+                "--accent" | "--brand" => Some(accent),
+                // the intents stay the base theme's (not written into the file)
+                "--secondary" | "--danger" | "--success" | "--warning" | "--info" => None,
                 "--accent-hover" => Some(if p.dark { accent.mix(white, 0.14) } else { accent.mix(black, 0.12) }),
                 "--accent-pressed" => Some(if p.dark { accent.mix(black, 0.16) } else { accent.mix(black, 0.25) }),
                 "--accent-tint" => Some(accent.mix(surface, if p.dark { 0.8 } else { 0.9 })),
@@ -171,6 +179,22 @@ const TOP: i32 = 10;
 
 /// The menu Ready themes: `ID_PRESET + i` is `PRESETS[i]`.
 const ID_PRESET: i32 = 900;
+/// The menu Mode: `ID_MODE + i` is `MODES[i]`; then whether the theme follows the computer.
+const ID_MODE: i32 = 950;
+const ID_FOLLOW: i32 = 960;
+/// The variant chosen for the element: `VARIANTS[i]`.
+const ID_VARIANT: i32 = 12;
+
+/// The modes the editor shows and writes into (the theme's own `:root`, `:root.dark`,
+/// `:root.contrast`), and what the menu calls them.
+const MODES: [(&str, &str); 3] = [("", "Light (the theme's own)"), ("dark", "Dark"), ("contrast", "High contrast")];
+
+/// The classes of the variants table an element may be shown and edited with: none, each intent,
+/// each look, each size.
+fn variants() -> Vec<&'static str> {
+    use theme::standard;
+    std::iter::once("").chain(standard::INTENTS.iter().chain(standard::LOOKS).chain(standard::SIZES).copied()).collect()
+}
 const ID_VAR_SWATCH: i32 = 100;
 const ID_VAR_EDIT: i32 = 200;
 const ID_PROP_SWATCH: i32 = 300;
@@ -224,6 +248,12 @@ struct Editor {
     cancel: HWND,
     /// The element chosen: the Palette, or (kind, state).
     on: Option<(usize, usize)>,
+    /// The mode shown and written into (`MODES`), and the menu that shows it.
+    mode: usize,
+    mode_menu: wm::HMENU,
+    /// The class of the variants table the element is shown with (`variants()`), and its box.
+    variant: usize,
+    variant_box: HWND,
     /// Filling the boxes: their changes are not the person's.
     filling: bool,
     saved: bool,
@@ -243,10 +273,41 @@ impl Editor {
     /// The selector of the element chosen: `button`, `button:hover`.
     fn selector(&self) -> String {
         let (k, s) = self.on.unwrap_or((2, 0));
+        let v = variants()[self.variant];
+        let class = if v.is_empty() { String::new() } else { format!(".{v}") };
         if s == 0 {
-            KINDS[k].to_string()
+            format!("{}{class}", KINDS[k])
         } else {
-            format!("{}:{}", KINDS[k], STATES[s])
+            format!("{}{class}:{}", KINDS[k], STATES[s])
+        }
+    }
+
+    /// Where the palette's colours are written: `:root`, or the mode's own block.
+    fn root(&self) -> String {
+        match MODES[self.mode].0 {
+            "" => ":root".into(),
+            m => format!(":root.{m}"),
+        }
+    }
+
+    /// The mode shown: its tick in the menu, the theme again in it, a word of where colours go.
+    fn show_mode(&mut self, i: usize) {
+        self.mode = i;
+        unsafe {
+            let _ = wm::CheckMenuRadioItem(self.mode_menu, ID_MODE as u32, (ID_MODE + MODES.len() as i32 - 1) as u32, (ID_MODE + i as i32) as u32, wm::MF_BYCOMMAND.0);
+        }
+        self.apply(self.css.clone());
+        if i > 0 {
+            win::set_text(self.status, &tf("Mode {0}: colours set now go into {1}, only what it changes", &[&t(MODES[i].1), &self.root()]));
+        }
+    }
+
+    /// Whether the theme follows the computer's mode (`color-scheme: light dark` in `:root`), its
+    /// tick in the menu.
+    fn show_follow(&self) {
+        let on = theme_edit::prop(&self.css, ":root", "color-scheme").is_some_and(|v| v.contains("dark"));
+        unsafe {
+            let _ = wm::CheckMenuItem(self.mode_menu, ID_FOLLOW as u32, (wm::MF_BYCOMMAND | if on { wm::MF_CHECKED } else { wm::MF_UNCHECKED }).0);
         }
     }
 
@@ -273,7 +334,10 @@ impl Editor {
         match theme::parse_in(&css, &self.dir()) {
             Ok(th) => {
                 self.css = css;
-                crate::look::set_form(th);
+                // shown in the mode chosen in the menu, whatever the computer is set to
+                let m = MODES[self.mode].0;
+                crate::look::set_form(th.choose_mode((!m.is_empty()).then_some(m)));
+                self.show_follow();
                 theme::set_for_window(self.hwnd.0 as isize, Some((*crate::look::form_theme()).clone()));
                 win::set_text(self.status, "");
                 win::retheme(self.hwnd);
@@ -310,7 +374,7 @@ impl Editor {
             if r.edit != focus {
                 win::set_text(r.edit, &v);
             }
-            let set = own_vars.iter().any(|(k, _)| k == name);
+            let set = if self.mode == 0 { own_vars.iter().any(|(k, _)| k == name) } else { theme_edit::prop(&self.css, &self.root(), name).is_some() };
             win::set_font(r.label, if set { self.bold } else { self.font });
             let _ = what;
             win::set_text(r.label, var_name(i));
@@ -320,14 +384,16 @@ impl Editor {
         match self.on {
             None => {
                 win::set_text(self.heading, t("Palette"));
-                win::set_text(self.selector_label, t("The colours every control takes - :root"));
+                win::set_text(self.selector_label, &tf("The colours every control takes - {0}", &[&self.root()]));
             }
             Some((k, s)) => {
                 win::set_text(self.heading, &format!("{}  ›  {}", kind_name(k), state_name(s)));
                 let sel = self.selector();
                 win::set_text(self.selector_label, &sel);
                 let st = State { hover: s == 1, pressed: s == 2, focus: s == 3, disabled: s == 4, selected: s == 5, checked: s == 6 };
-                let look = cur.style(&Query { kind: KINDS[k], classes: &[], id: None, state: st });
+                let v = variants()[self.variant];
+                let classes: Vec<&str> = if v.is_empty() { vec![] } else { vec![v] };
+                let look = cur.style(&Query { kind: KINDS[k], classes: &classes, id: None, state: st });
                 for (i, p) in PROPS.iter().enumerate() {
                     let r = &self.props[i];
                     let v = match *p {
@@ -362,6 +428,7 @@ impl Editor {
     /// The Palette's rows, or the chosen control's.
     fn show_rows(&self) {
         let palette = self.on.is_none();
+        win::show(self.variant_box, !palette);
         for r in &self.vars {
             for h in [r.label, r.swatch, r.edit, r.reset] {
                 win::show(h, palette);
@@ -390,10 +457,13 @@ impl Editor {
     /// pressed, focused...), the one shown before put back as it is.
     fn display(&mut self) {
         if let Some(h) = self.shown_in_state.take() {
+            win::set_css(h, "", "");
             win::set_preview_state(h, None);
         }
         let Some((k, s)) = self.on else { return };
         let Some(&(_, h)) = self.samples.iter().find(|(kind, _)| *kind == k) else { return };
+        // the sample with the variant chosen: button > danger shows the preview's button red
+        win::set_css(h, variants()[self.variant], "");
         let mut st = theme::State::default();
         match STATES[s] {
             "hover" => st.hover = true,
@@ -437,7 +507,7 @@ impl Editor {
         if theme::parse_color(v).is_none() {
             return;
         }
-        let css = theme_edit::set_var(&self.css, VARS[i].0, v);
+        let css = if self.mode == 0 { theme_edit::set_var(&self.css, VARS[i].0, v) } else { theme_edit::set_prop(&self.css, &self.root(), VARS[i].0, v) };
         self.change(css);
     }
 
@@ -492,6 +562,17 @@ impl Editor {
         }
         match (id, code) {
             (k, 0) if (ID_PRESET..ID_PRESET + PRESETS.len() as i32).contains(&k) => self.use_preset((k - ID_PRESET) as usize),
+            (k, 0) if (ID_MODE..ID_MODE + MODES.len() as i32).contains(&k) => self.show_mode((k - ID_MODE) as usize),
+            (ID_FOLLOW, 0) => {
+                // `color-scheme: light dark` in :root, or taken out
+                let css = if theme_edit::prop(&self.css, ":root", "color-scheme").is_some() { theme_edit::remove_prop(&self.css, ":root", "color-scheme") } else { theme_edit::set_prop(&self.css, ":root", "color-scheme", "light dark") };
+                self.change(css);
+            }
+            (ID_VARIANT, 1 /* CBN_SELCHANGE */) => {
+                self.variant = (win::combo_selected(self.variant_box).max(0) as usize).min(variants().len() - 1);
+                self.fill();
+                self.display();
+            }
             (ID_SAVE, 0) => match std::fs::write(&self.path, &self.css) {
                 Ok(()) => {
                     self.saved = true;
@@ -527,7 +608,7 @@ impl Editor {
             }
             (i, 0) if (ID_VAR_RESET..ID_VAR_RESET + VARS.len() as i32).contains(&i) => {
                 let k = (i - ID_VAR_RESET) as usize;
-                let css = theme_edit::remove_prop(&self.css, ":root", VARS[k].0);
+                let css = theme_edit::remove_prop(&self.css, &self.root(), VARS[k].0);
                 self.change(css);
             }
             // A colour typed: taken as soon as it reads as one.
@@ -779,6 +860,24 @@ pub fn open(owner: HWND, path: &Path) {
         let _ = wm::AppendMenuW(bar, wm::MF_POPUP, list.0 as usize, PCWSTR(title.as_ptr()));
         let _ = wm::SetMenu(hwnd, Some(bar));
     }
+    // The mode shown and edited: light, dark, high contrast in the one file; and whether a program
+    // follows the computer's (the theme plan, 2)
+    let mode_menu = unsafe {
+        let bar = wm::GetMenu(hwnd);
+        let list = wm::CreatePopupMenu().unwrap_or_default();
+        for (i, (_, name)) in MODES.iter().enumerate() {
+            let name = win::wide(t(name));
+            let _ = wm::AppendMenuW(list, wm::MF_STRING, (ID_MODE + i as i32) as usize, PCWSTR(name.as_ptr()));
+        }
+        let _ = wm::AppendMenuW(list, wm::MF_SEPARATOR, 0, PCWSTR::null());
+        let follow = win::wide(t("Programs follow the computer's mode"));
+        let _ = wm::AppendMenuW(list, wm::MF_STRING, ID_FOLLOW as usize, PCWSTR(follow.as_ptr()));
+        let title = win::wide(t("Mode"));
+        let _ = wm::AppendMenuW(bar, wm::MF_POPUP, list.0 as usize, PCWSTR(title.as_ptr()));
+        let _ = wm::CheckMenuRadioItem(list, ID_MODE as u32, (ID_MODE + MODES.len() as i32 - 1) as u32, ID_MODE as u32, wm::MF_BYCOMMAND.0);
+        let _ = wm::DrawMenuBar(hwnd);
+        list
+    };
     // The elements on the left.
     let search = win::edit(hwnd, "", ID_SEARCH, font, false);
     phai_ui::props::placeholder(search, t("Search elements"));
@@ -790,7 +889,13 @@ pub fn open(owner: HWND, path: &Path) {
     at(heading, 254, TOP, 380, 24);
     let selector_label = win::label(hwnd, "", 0, font);
     win::set_css(selector_label, "muted", "");
-    at(selector_label, 254, TOP + 24, 380, 20);
+    at(selector_label, 254, TOP + 24, 240, 20);
+    // the variants table: the element shown and edited as `button.danger`, `button.outline`...
+    let names: Vec<String> = variants().iter().map(|v| if v.is_empty() { t("(no class)").to_string() } else { format!(".{v}") }).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let variant_box = win::combo(hwnd, ID_VARIANT, font, &refs);
+    phai_ui::props::tooltip(variant_box, t("Show and edit it with a class of the variants table: an intent, a look or a size"));
+    at(variant_box, 504, TOP + 20, 130, 300);
     let row = |label_x: i32, y: i32, swatch_id: i32, edit_id: i32, reset_id: i32| {
         let label = win::label(hwnd, "", 0, font);
         at(label, label_x, y, 170, 26);
@@ -803,7 +908,8 @@ pub fn open(owner: HWND, path: &Path) {
         at(reset, 606, y, 28, 26);
         Row { label, swatch, edit, reset }
     };
-    let vars: Vec<Row> = (0..VARS.len()).map(|i| row(254, TOP + 52 + i as i32 * 32, ID_VAR_SWATCH + i as i32, ID_VAR_EDIT + i as i32, ID_VAR_RESET + i as i32)).collect();
+    // 21 colours: a little closer than the properties' rows
+    let vars: Vec<Row> = (0..VARS.len()).map(|i| row(254, TOP + 52 + i as i32 * 29, ID_VAR_SWATCH + i as i32, ID_VAR_EDIT + i as i32, ID_VAR_RESET + i as i32)).collect();
     // What each palette colour colours, on its name and its swatch.
     for (i, r) in vars.iter().enumerate() {
         phai_ui::props::tooltip(r.label, t(VARS[i].1));
@@ -826,7 +932,7 @@ pub fn open(owner: HWND, path: &Path) {
     at(save, 920, 646, 90, 28);
     let cancel = win::button(hwnd, t("Cancel"), ID_CANCEL, font, false);
     at(cancel, 1020, 646, 90, 28);
-    let mut ed = Box::new(Editor { hwnd, path: path.to_path_buf(), original: css.clone(), css, undo: vec![], redo: vec![], font, bold, tree, search, heading, selector_label, vars, props, status, undo_button, redo_button, samples, shown_in_state: None, hint, preview_frame, save, cancel, on: None, filling: false, saved: false });
+    let mut ed = Box::new(Editor { hwnd, path: path.to_path_buf(), original: css.clone(), css, undo: vec![], redo: vec![], font, bold, tree, search, heading, selector_label, vars, props, status, undo_button, redo_button, samples, shown_in_state: None, hint, preview_frame, save, cancel, on: None, mode: 0, mode_menu, variant: 0, variant_box, filling: false, saved: false });
     ed.fill_tree();
     ed.show_rows();
     ed.fill();
@@ -836,7 +942,7 @@ pub fn open(owner: HWND, path: &Path) {
     unsafe {
         let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
         let exs = wm::GetWindowLongW(hwnd, wm::GWL_EXSTYLE) as u32;
-        let mut r = RECT { left: 0, top: 0, right: px(1120), bottom: px(700) };
+        let mut r = RECT { left: 0, top: 0, right: px(1120), bottom: px(760) };
         let _ = windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi(&mut r, wm::WINDOW_STYLE(style), false, wm::WINDOW_EX_STYLE(exs), win::dpi(hwnd) as u32);
         let _ = wm::SetWindowPos(hwnd, None, 0, 0, r.right - r.left, r.bottom - r.top, wm::SWP_NOMOVE | wm::SWP_NOZORDER);
     }
@@ -846,6 +952,21 @@ pub fn open(owner: HWND, path: &Path) {
         if std::env::var("PHAI_THEME_PAGE").ok().and_then(|p| p.parse::<usize>().ok()) == Some(1) {
             if let Some(e) = unsafe { win::state::<Editor>(hwnd) } {
                 e.choose(element(2, 0));
+                // `PHAI_THEME_VARIANT=danger`: the button shown as button.danger
+                if let Some(v) = std::env::var("PHAI_THEME_VARIANT").ok().and_then(|v| variants().iter().position(|x| *x == v)) {
+                    e.variant = v;
+                    unsafe {
+                        wm::SendMessageW(e.variant_box, 0x014E /* CB_SETCURSEL */, Some(WPARAM(v)), None);
+                    }
+                    e.fill();
+                    e.display();
+                }
+            }
+        }
+        // `PHAI_THEME_MODE=1`: shown and edited in the dark mode
+        if let Some(m) = std::env::var("PHAI_THEME_MODE").ok().and_then(|p| p.parse::<usize>().ok()).filter(|m| *m < MODES.len()) {
+            if let Some(e) = unsafe { win::state::<Editor>(hwnd) } {
+                e.show_mode(m);
             }
         }
         // `PHAI_THEME_PRESET=N`: ready theme N used (not saved); `PHAI_TRAY_SHOT`: the colour tray
@@ -884,13 +1005,13 @@ mod tests {
             let vars = preset_vars(p);
             assert_eq!(vars.len(), VARS.len());
             for (name, v) in &vars {
-                assert!(theme::parse_color(v).is_some(), "{} {name}: {v:?}", p.name);
+                assert!(theme::parse_color(v).is_some() || (v.is_empty() && theme::standard::INTENTS.iter().any(|i| format!("--{i}") == *name)), "{} {name}: {v:?}", p.name);
             }
             // Words stand out from the background.
             let get = |n: &str| theme::parse_color(&vars.iter().find(|(k, _)| *k == n).unwrap().1).unwrap();
             assert!((get("--text").luma() as i32 - get("--surface").luma() as i32).abs() > 120, "{}", p.name);
             let mut css = theme_edit::set_base("", if p.dark { "phai:dark" } else { "phai:light" });
-            for (name, v) in &vars {
+            for (name, v) in vars.iter().filter(|(_, v)| !v.is_empty()) {
                 css = theme_edit::set_var(&css, name, v);
             }
             let th = theme::Theme::parse(&css).unwrap();

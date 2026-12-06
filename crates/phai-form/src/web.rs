@@ -214,6 +214,10 @@ fn hook_event(name: &str) -> Option<&'static str> {
         "text_changed" => "input",
         // A grid's page chosen (PageSize): phai-web's own event; hearing it, the program fills each page.
         "page_changed" => "phai-page",
+        // a chart's: phai-web's own events, their arguments read from the chart
+        "point_clicked" => "phai-point",
+        "zoom_changed" => "phai-zoom",
+        "series_toggled" => "phai-series",
         _ => return None,
     })
 }
@@ -694,6 +698,12 @@ pub fn generate(f: &FormFile) -> String {
                 Args::Mouse => {
                     let _ = writeln!(w, "        form::on_mouse(ui.{}.hwnd(), {}, call_with(&me, |e: &mut E, ui: &{ui}, a: &phai_ui::events::MouseEventArgs| e.{h}(ui, a)));", c.id, lit(browser));
                 }
+                Args::Point => {
+                    let _ = writeln!(w, "        form::on(ui.{0}.hwnd(), {1}, call(&me, |e: &mut E, ui: &{ui}| e.{h}(ui, &phai_ui::chart::point_args(ui.{0}.hwnd()))));", c.id, lit(browser));
+                }
+                Args::Item if c.kind == Kind::Chart => {
+                    let _ = writeln!(w, "        form::on(ui.{0}.hwnd(), {1}, call(&me, |e: &mut E, ui: &{ui}| e.{h}(ui, &phai_ui::chart::series_args(ui.{0}.hwnd()))));", c.id, lit(browser));
+                }
                 _ => {}
             }
         }
@@ -849,6 +859,10 @@ pub fn theme_css(theme: &str) -> String {
         let first_kind = sel.split(',').next().unwrap_or("").trim();
         let kind = &first_kind[..first_kind.find(['.', '#', ':']).unwrap_or(first_kind.len())];
         let _ = writeln!(out, "{} {{ {} }}", selector(sel), declarations(kind, body));
+    }
+    // a theme that follows the computer: the browser asks for its dark or high-contrast mode
+    if let Ok(t) = phai_ui::theme::Theme::parse(theme) {
+        out.push_str(&t.computer_css());
     }
     out
 }
@@ -1104,6 +1118,9 @@ mod tests {
         assert!(std.contains(".phai-button.outline.danger:hover") && std.contains(".phai-button.danger, .phai-button.solid.danger {"), "{std}");
         assert!(!std.contains("intent"), "no rule left for the placeholder");
         assert!(std.contains("--danger-tint:") && std.contains("--accent: #12855f") && std.contains(":root.dark {"));
+        assert!(!std.contains("@media"), "the standard sheet alone does not follow the computer");
+        let follows = theme_css("@import \"phai:light\";\n:root { color-scheme: light dark; }");
+        assert!(follows.contains("color-scheme: light dark") && follows.contains("@media (prefers-color-scheme: dark) { :root {"), "{follows}");
         assert_eq!(theme_var("@import \"phai:light\";\n:root { --brand: #2563eb; }", "--accent-hover").as_deref(), Some(phai_ui::theme::Color::rgb(0x25, 0x63, 0xeb).mix(phai_ui::theme::Color::rgb(0, 0, 0), 0.13).hex().as_str()));
     }
 

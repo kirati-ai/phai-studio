@@ -627,6 +627,8 @@ pub struct Theme {
     modes: BTreeMap<String, HashMap<String, String>>,
     raw: Arc<(Vec<RawRule>, Vec<RawFrames>)>,
     mode: Option<String>,
+    /// Its mode chosen by a person ([`Theme::choose_mode`]): kept whatever the computer asks.
+    chosen: bool,
 }
 
 impl Theme {
@@ -636,7 +638,7 @@ impl Theme {
     pub fn check(&self) -> Vec<standard::Warning> {
         use standard::{Concern, Warning};
         let mut out: Vec<Warning> = Vec::new();
-        let mut vars: Vec<&String> = self.vars.keys().chain(self.modes.values().flat_map(|m| m.keys())).filter(|v| !standard::is_standard_variable(v)).collect();
+        let mut vars: Vec<&String> = self.vars.keys().chain(self.modes.values().flat_map(|m| m.keys())).filter(|v| *v != "color-scheme" && !standard::is_standard_variable(v)).collect();
         vars.sort();
         vars.dedup();
         out.extend(vars.into_iter().map(|v| Warning { line: 0, concern: Concern::Variable(v.clone()) }));
@@ -658,6 +660,63 @@ impl Theme {
     pub fn gaps(&self) -> Vec<String> {
         let has = |class: &str| self.rules.iter().any(|r| r.selectors.iter().any(|s| matches!(s.kind.as_deref(), None | Some("button")) && s.classes.iter().any(|c| c == class)));
         standard::INTENTS.iter().chain(standard::LOOKS).chain(standard::SIZES).filter(|c| !has(c)).map(|c| format!("button.{c}")).collect()
+    }
+
+    /// Whether the theme follows the computer's mode: its `:root` says `color-scheme: light dark`
+    /// (or names `contrast`). A theme that does not stays in its own `:root` whatever the computer
+    /// is set to, as a program written for it was drawn.
+    pub fn follows_computer(&self) -> bool {
+        self.given.get("color-scheme").is_some_and(|v| v.split_whitespace().any(|w| w != "light" && w != "only" && w != "normal"))
+    }
+
+    /// The theme as the computer asks for it now ([`set_computer_mode`]): in its mode when it
+    /// follows and holds that mode (high contrast without a contrast mode: its dark one), else its
+    /// own `:root`.
+    pub fn for_computer(&self) -> Theme {
+        if !self.follows_computer() || self.chosen {
+            return self.clone();
+        }
+        let want = computer_mode();
+        let m = match want.as_deref() {
+            Some(m) if self.modes.contains_key(m) => m,
+            Some("contrast") if self.modes.contains_key("dark") => "dark",
+            _ => "",
+        };
+        self.in_mode(m)
+    }
+
+    /// For a web page: each mode the computer may ask for, as the browser asks it
+    /// (`@media (prefers-color-scheme: dark)`, `(prefers-contrast: more)`), every variable that mode
+    /// changes. Empty for a theme that does not follow the computer.
+    pub fn computer_css(&self) -> String {
+        if !self.follows_computer() {
+            return String::new();
+        }
+        let base = self.in_mode("");
+        let mut out = String::new();
+        for (m, media) in [("dark", "(prefers-color-scheme: dark)"), ("contrast", "(prefers-contrast: more)")] {
+            if !self.modes.contains_key(m) {
+                continue;
+            }
+            let t = self.in_mode(m);
+            let mut names: Vec<&String> = t.vars.keys().filter(|k| base.vars.get(*k) != t.vars.get(*k)).collect();
+            names.sort();
+            let body: String = names.iter().map(|k| format!(" {k}: {};", t.vars[*k])).collect();
+            out += &format!("@media {media} {{ :root {{{body} }} }}\n");
+        }
+        out
+    }
+
+    /// The theme in the mode a person chose (a program's Options, the Theme Editor's Mode): kept
+    /// when the computer changes its own. None: its own `:root`, following the computer again
+    /// when it says so.
+    pub fn choose_mode(&self, mode: Option<&str>) -> Theme {
+        let mut t = self.in_mode(mode.unwrap_or(""));
+        t.chosen = mode.is_some();
+        if !t.chosen {
+            return t.for_computer();
+        }
+        t
     }
 
     /// The modes this theme holds (`:root.dark { }`...), by name.
@@ -846,7 +905,7 @@ impl Theme {
             out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             keyframes.insert(name.clone(), out);
         }
-        Ok(Theme { rules, vars, keyframes, given, modes, raw, mode })
+        Ok(Theme { rules, vars, keyframes, given, modes, raw, mode, chosen: false })
     }
 
     /// A `:root` variable's value, its own `var()`s read - what the theme says `--accent` is.
@@ -1090,8 +1149,10 @@ fn collect(css: &str, source: &str, files: &dyn Fn(&str) -> Result<String, Strin
             return Err(named(ThemeError { line: b.line, message: format!(":root.{m}: a mode is one name, as :root.dark") }));
         }
         for (name, value, line) in declarations(&b.body, b.body_line).map_err(named)? {
-            if !name.starts_with("--") {
-                return Err(named(ThemeError { line, message: format!("only --variables belong in :root, not {name}") }));
+            // `color-scheme: light dark` - the theme follows the computer's mode (CSS's own word)
+            let scheme = name == "color-scheme" && mode.is_none();
+            if !name.starts_with("--") && !scheme {
+                return Err(named(ThemeError { line, message: format!("only --variables and color-scheme belong in :root, not {name}") }));
             }
             match &mode {
                 None => vars.insert(name, value),
@@ -1175,8 +1236,41 @@ pub fn current() -> Arc<Theme> {
 }
 
 /// Switches every window's theme. Open windows repaint with it after phai-ui's `win::retheme`.
+/// A theme that follows the computer is put in the computer's mode ([`Theme::for_computer`]).
 pub fn set(theme: Theme) {
-    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme));
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme.for_computer()));
+}
+
+/// The mode the computer asks for (`dark`, `contrast`; None: light), as the platform said it last
+/// ([`set_computer_mode`]: phai-ui from Windows' settings, Phai OS from its own).
+static COMPUTER: RwLock<Option<String>> = RwLock::new(None);
+
+/// The mode the computer asks for now.
+pub fn computer_mode() -> Option<String> {
+    COMPUTER.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The computer's mode changed (or is said for the first time): every theme in use that follows
+/// it is put in it. True when it changed - then the windows repaint (phai-ui's `win::retheme_all`).
+pub fn set_computer_mode(mode: Option<&str>) -> bool {
+    {
+        let mut c = COMPUTER.write().unwrap_or_else(|e| e.into_inner());
+        if c.as_deref() == mode {
+            return false;
+        }
+        *c = mode.map(str::to_string);
+    }
+    let mut cur = CURRENT.write().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = cur.as_ref().filter(|t| t.follows_computer()) {
+        *cur = Some(Arc::new(t.for_computer()));
+    }
+    drop(cur);
+    if let Some(m) = WINDOW_THEMES.write().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        for t in m.values_mut().filter(|t| t.follows_computer()) {
+            *t = Arc::new(t.for_computer());
+        }
+    }
+    true
 }
 
 /// Windows with a theme of their own, by handle: a window and everything in it draw with it
@@ -1191,7 +1285,7 @@ pub fn set_for_window(h: isize, theme: Option<Theme>) {
     let m = m.get_or_insert_with(HashMap::new);
     match theme {
         Some(t) => {
-            m.insert(h, Arc::new(t));
+            m.insert(h, Arc::new(t.for_computer()));
         }
         None => {
             m.remove(&h);
@@ -1916,6 +2010,42 @@ button.primary { color: blue; }").unwrap().gaps().len(), standard::INTENTS.len()
         let css = t.worked_out_css();
         assert!(css.starts_with(":root {") && css.contains("--danger-tint:") && css.contains(":root.dark {") && css.contains(":root.contrast {"), "{css}");
         assert!(!css.lines().next().unwrap().contains("--surface:"), "what the sheet gives is not written again");
+    }
+
+
+    /// A theme that says `color-scheme: light dark` follows the computer: dark when it is dark,
+    /// back when it is light, high contrast in its contrast mode; one that does not stays as drawn.
+    #[test]
+    fn a_theme_that_says_so_follows_the_computer() {
+        let follows = Theme::parse("@import \"phai:light\";\n:root { color-scheme: light dark; --brand: #2563eb; }").unwrap();
+        let stays = Theme::parse("@import \"phai:light\";\n:root { --brand: #2563eb; }").unwrap();
+        assert!(follows.follows_computer() && !stays.follows_computer());
+        assert!(!Theme::parse(":root { color-scheme: light; }").unwrap().follows_computer());
+        assert!(Theme::parse(":root.dark { color-scheme: dark; }").is_err(), "said once, in :root");
+        assert_eq!(follows.check(), Vec::new(), "color-scheme is not a variable outside the standard");
+        // the computer's mode, as a platform says it (one test, as it is the whole program's)
+        let window = 0x5eed_isize;
+        set_for_window(window, Some(follows.clone()));
+        assert!(set_computer_mode(Some("dark")));
+        assert!(!set_computer_mode(Some("dark")), "said again: nothing to do");
+        assert_eq!(window_theme(window).unwrap().mode(), Some("dark"));
+        assert_eq!(stays.for_computer().mode(), None);
+        set_computer_mode(Some("contrast"));
+        assert_eq!(window_theme(window).unwrap().mode(), Some("contrast"));
+        assert_eq!(window_theme(window).unwrap().var("--surface").as_deref(), Some("#000000"));
+        set_computer_mode(None);
+        assert_eq!(window_theme(window).unwrap().mode(), None);
+        // a person's choice stays whatever the computer says
+        set_for_window(window, Some(follows.choose_mode(Some("dark"))));
+        set_computer_mode(Some("contrast"));
+        assert_eq!(window_theme(window).unwrap().mode(), Some("dark"));
+        assert_eq!(follows.choose_mode(None).mode(), Some("contrast"), "chosen back: the computer's again");
+        set_computer_mode(None);
+        set_for_window(window, None);
+        // a web page asks its browser
+        let css = follows.computer_css();
+        assert!(css.contains("@media (prefers-color-scheme: dark) { :root {") && css.contains("--surface: #202020;") && css.contains("(prefers-contrast: more)"), "{css}");
+        assert!(stays.computer_css().is_empty());
     }
 
 }

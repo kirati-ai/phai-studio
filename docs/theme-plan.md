@@ -8,6 +8,11 @@
 Phai OS (`phai-glass.css`) และเว็บ (`web::theme_css`) ได้ด้วย ภาพ: คู่มือ css.html `img/theme-variants.png`
 ใช้ชื่อแกนตามข้อเสนอ (ข้อตัดสิน 1); ความแน่น (`compact` `comfortable`) ยังไม่ได้ใส่ เพราะ CSS ของไผ่ยังไม่มี padding/ความสูงแถว
 
+**ทำแล้วต่อจากฐาน (คืนเดียวกัน, เจ้านาย: "ทำต่อเลยให้จบๆ")**: โปรแกรมเปลี่ยนตามเครื่องเมื่อธีมเขียน `color-scheme: light dark`
+(Windows มืด/คอนทราสต์สูง เปลี่ยนทันทีตอนสลับ; เว็บใช้ `@media (prefers-color-scheme)`), ผู้ใช้เลือกโหมดเองได้ (`Theme::choose_mode`
+ชนะโหมดของเครื่อง), Properties มี Intent / Look / Size ใต้ Class, Theme Editor มีเมนู Mode (แก้ลง `:root.dark` ฯลฯ) สีแบรนด์และสีเจตนาใน
+Palette และช่องเลือก class ของตารางรูปแบบ (แก้ `button.danger` ได้ตรงๆ)
+
 ## วันนี้มีอะไรแล้ว
 
 - control ชุดเดียว properties และ method เหมือนกันทุกที่ หน้าตามาจาก CSS (`phai-theme`)

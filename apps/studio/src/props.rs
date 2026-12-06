@@ -74,6 +74,9 @@ pub enum Key {
     On(&'static str),
     /// The form's event.
     FormOn(&'static str),
+    /// One axis of the variants table under Class (0 intent, 1 look, 2 size): a choice that
+    /// changes the Class's words - not a field of the model of its own.
+    Variant(u8),
     /// The Style tab's state, shown on the canvas - not the model's.
     StyleState,
     /// A CSS property of the chosen control in a state (0 normal, then `phai_form::STATES`).
@@ -215,6 +218,9 @@ fn control_rows(f: &phai_form::FormFile, c: &phai_form::Control, theme: Option<&
     let mut v = vec![
         p(t("Design"), Key::Id, t("Id"), c.id.clone(), Ed::Text, t("The control's name in code, and its #id in CSS.")),
         p(t("Design"), Key::Class, t("Class"), c.class.clone().unwrap_or_default(), Ed::Choice(classes_for(c.kind), true), t("CSS classes from the theme, like primary. Several, space between.")),
+        part(Key::Class, t("Design"), Key::Variant(0), t("Intent"), variant_of(c.class.as_deref().unwrap_or(""), 0), Ed::Choice(variant_choices(0), false), t("What it means - primary, danger... - one class of the theme's standard; every theme gives each a look.")),
+        part(Key::Class, t("Design"), Key::Variant(1), t("Look"), variant_of(c.class.as_deref().unwrap_or(""), 1), Ed::Choice(variant_choices(1), false), t("How it is drawn - solid, soft, outline, ghost or glass - in its intent's colour.")),
+        part(Key::Class, t("Design"), Key::Variant(2), t("Size"), variant_of(c.class.as_deref().unwrap_or(""), 2), Ed::Choice(variant_choices(2), false), t("Small, medium or large words (and corners): sm, md, lg.")),
         p(t("Design"), Key::Locked, t("Locked"), yes_no(c.locked == Some(true)), bools.clone(), t("Locked: the mouse and the arrows do not move or size it in the designer.")),
     ];
     if has_text {
@@ -594,6 +600,38 @@ fn bar_items() -> Vec<(i32, &'static str, u16)> {
 const ID_EDITOR: i32 = 3304;
 /// Posted to the pane to fill itself again after an edit, once the editor's message is done.
 const WM_REFILL: u32 = wm::WM_APP + 0x0D01;
+
+/// The variants table's axes (phai-theme's standard): intent, look, size.
+fn variant_axis(axis: u8) -> &'static [&'static str] {
+    use phai_ui::theme::standard;
+    match axis {
+        0 => standard::INTENTS,
+        1 => standard::LOOKS,
+        _ => standard::SIZES,
+    }
+}
+
+/// An axis' choices in the Properties list: none first.
+fn variant_choices(axis: u8) -> Vec<String> {
+    std::iter::once(String::new()).chain(variant_axis(axis).iter().map(|s| s.to_string())).collect()
+}
+
+/// The class of `axis` in a Class's words (the first, if there are several), or none.
+pub fn variant_of(class: &str, axis: u8) -> String {
+    class.split_whitespace().find(|w| variant_axis(axis).contains(w)).unwrap_or("").to_string()
+}
+
+/// A Class's words with `axis` set to `choice` (none: taken out): the other classes kept where they
+/// are, the axis' own class put where it was or at the end.
+pub fn with_variant(class: &str, axis: u8, choice: &str) -> String {
+    let words: Vec<&str> = class.split_whitespace().collect();
+    let at = words.iter().position(|w| variant_axis(axis).contains(w));
+    let mut out: Vec<&str> = words.iter().copied().filter(|w| !variant_axis(axis).contains(w)).collect();
+    if !choice.is_empty() {
+        out.insert(at.unwrap_or(out.len()).min(out.len()), choice);
+    }
+    out.join(" ")
+}
 
 fn yes_no(b: bool) -> String {
     if b { "True" } else { "False" }.to_string()
@@ -1467,7 +1505,13 @@ impl Props {
             return;
         }
         s.checkpoint();
-        s.apply(key, value);
+        // an axis of the variants table is the Class's words changed
+        if let Key::Variant(axis) = key {
+            let class = self.props.iter().find(|q| q.key == Key::Class).map(|q| q.value.clone()).unwrap_or_default();
+            s.apply(Key::Class, &with_variant(&class, axis, value.trim()));
+        } else {
+            s.apply(key, value);
+        }
         unsafe {
             let _ = wm::PostMessageW(Some(self.hwnd), WM_REFILL, WPARAM(0), LPARAM(0));
         }
@@ -2009,5 +2053,30 @@ mod tests {
         assert!(is_set(Key::FontAll, "Segoe UI, 9pt, Bold"));
         assert!(!is_set(Key::FontAll, "Segoe UI, 9pt"));
         assert!(!is_set(Key::Enabled, "True") && is_set(Key::Enabled, "False"));
+    }
+}
+#[cfg(test)]
+mod variant_tests {
+    use super::*;
+
+    /// Intent, Look and Size under Class change only their own word of the Class.
+    #[test]
+    fn an_axis_changes_only_its_own_class() {
+        assert_eq!(variant_of("card danger outline", 0), "danger");
+        assert_eq!(variant_of("card", 1), "");
+        assert_eq!(with_variant("card danger outline", 0, "success"), "card success outline");
+        assert_eq!(with_variant("card", 1, "ghost"), "card ghost");
+        assert_eq!(with_variant("danger outline sm", 2, ""), "danger outline");
+        assert_eq!(with_variant("", 0, "primary"), "primary");
+        assert_eq!(with_variant("primary danger", 0, "info"), "info", "two of one axis: one left");
+        assert_eq!(variant_choices(1)[0], "");
+        // the rows under Class in the Properties pane, from the control's Class
+        let mut f = phai_form::FormFile::new("MainWindow");
+        let mut c = phai_form::Control::new(Kind::Button, "delete", [12, 12, 120, 24]);
+        c.class = Some("danger outline".into());
+        f.control.push(c.clone());
+        let rows = control_rows(&f, &c, None);
+        let under: Vec<(Key, String)> = rows.iter().filter(|q| q.parent == Some(Key::Class)).map(|q| (q.key, q.value.clone())).collect();
+        assert_eq!(under, vec![(Key::Variant(0), "danger".into()), (Key::Variant(1), "outline".into()), (Key::Variant(2), String::new())]);
     }
 }

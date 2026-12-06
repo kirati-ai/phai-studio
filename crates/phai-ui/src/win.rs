@@ -3560,6 +3560,11 @@ fn app_dark(dark: bool) {
 /// corners rounded on Windows 11. Older Windows ignore what they do not know.
 pub fn theme_frame(hwnd: HWND) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+    // the window hears Windows' colour settings change: a theme that follows the computer goes
+    // dark, light or high contrast with it (once per window; set again it only stays)
+    unsafe {
+        let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(settings_proc), 0x7A12, 0);
+    }
     const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
     const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
     const DWMWCP_ROUND: u32 = 2;
@@ -3569,6 +3574,15 @@ pub fn theme_frame(hwnd: HWND) {
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(DWMWA_USE_IMMERSIVE_DARK_MODE), &dark as *const _ as *const _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(DWMWA_WINDOW_CORNER_PREFERENCE), &DWMWCP_ROUND as *const _ as *const _, 4);
     }
+}
+
+/// Windows' settings changed (dark or light for apps, high contrast): told to phai-theme, and every
+/// window repainted when a theme in use follows the computer into a new mode.
+unsafe extern "system" fn settings_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if (msg == wm::WM_SETTINGCHANGE || msg == wm::WM_SYSCOLORCHANGE) && theme::follow_windows() {
+        retheme_all();
+    }
+    unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, msg, w, l) }
 }
 
 /// After [`theme::set`]: the frame, every native control, every toolbar's icons and every pixel
