@@ -1,7 +1,8 @@
 //! The Theme Editor, as DevExpress' Skin Editor: a project's theme changed by choosing, not by
 //! writing CSS.
 //!
-//! - At the top, a gallery of ready themes - one click makes the whole palette, light or dark.
+//! - The menu Ready themes: one of them makes the whole palette, light or dark (the owner,
+//!   2026-12-06: "theme editor ไม่ต้องแสดง theme ด้านบน", "ควรจะเป็นเมนู ให้เลือก").
 //! - On the left, every element: the Palette (the `:root` colours every control takes), then
 //!   each kind of control by group, each with its states (hover, pressed, focus...), and a box to
 //!   search them.
@@ -19,8 +20,8 @@ use phai_ui::theme::{self, Color, Query, State};
 use phai_ui::theme_edit;
 use phai_ui::win;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{self, HFONT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::HFONT;
 use windows::Win32::UI::Controls as cc;
 use windows::Win32::UI::WindowsAndMessaging as wm;
 
@@ -53,7 +54,8 @@ pub const KINDS: &[&str] = phai_ui::theme::standard::KINDS;
 pub const STATES: [&str; 7] = ["", "hover", "pressed", "focus", "disabled", "selected", "checked"];
 
 /// The properties of a control's rule.
-pub const PROPS: [&str; 10] = ["background", "background-image", "box-shadow", "color", "border-color", "border-width", "border-radius", "font-weight", "accent-color", "icon-color"];
+/// Every one a sheet may set (the owner: "มี properties ทุกอย่างที่ css จะปรับได้"): the reader's own list.
+pub const PROPS: &[&str] = phai_ui::theme::PROPERTIES;
 
 /// Each palette colour's short name; what it colours is its tooltip.
 fn var_name(i: usize) -> &'static str {
@@ -74,8 +76,13 @@ fn state_name(s: usize) -> &'static str {
     [t("Normal"), t("Under the pointer"), t("Pressed"), t("Focused"), t("Disabled"), t("Chosen"), t("Ticked")][s]
 }
 
+/// What each property is called, in [`PROPS`]' order.
+const PROP_NAMES: [&str; 14] = ["Background", "Gradient", "Shadow", "Words", "Border colour", "Border width", "Corner radius", "Boldness", "Font size", "Font", "Accent (ticks, bars)", "Icon colour", "Transition", "Animation"];
+// a property the sheet reader learns has its name here, or Studio does not build
+const _: () = assert!(PROP_NAMES.len() == PROPS.len(), "a CSS property has no name in the Theme Editor");
+
 fn prop_name(p: usize) -> &'static str {
-    [t("Background"), t("Gradient"), t("Shadow"), t("Words"), t("Border colour"), t("Border width"), t("Corner radius"), t("Boldness"), t("Accent (ticks, bars)"), t("Icon colour")][p]
+    t(PROP_NAMES[p])
 }
 
 /// The tree's groups: their names and kinds, by place in `KINDS`.
@@ -158,7 +165,12 @@ const ID_UNDO: i32 = 3;
 const ID_REDO: i32 = 4;
 const ID_TREE: i32 = 10;
 const ID_SEARCH: i32 = 11;
-const ID_GALLERY: i32 = 12;
+/// Where the tree, the properties and the preview start, design pixels from the top (the ready
+/// themes are a menu now, not a row of tiles over them).
+const TOP: i32 = 10;
+
+/// The menu Ready themes: `ID_PRESET + i` is `PRESETS[i]`.
+const ID_PRESET: i32 = 900;
 const ID_VAR_SWATCH: i32 = 100;
 const ID_VAR_EDIT: i32 = 200;
 const ID_PROP_SWATCH: i32 = 300;
@@ -194,7 +206,6 @@ struct Editor {
     bold: HFONT,
     tree: HWND,
     search: HWND,
-    gallery: HWND,
     heading: HWND,
     selector_label: HWND,
     vars: Vec<Row>,
@@ -202,9 +213,11 @@ struct Editor {
     status: HWND,
     undo_button: HWND,
     redo_button: HWND,
-    /// What the layout moves as the window is sized: the heading over the gallery, the hint, the
-    /// preview's frame, Save and Cancel.
-    themes_label: HWND,
+    /// Each kind's sample in the preview (by its place in `KINDS`), and the one shown in the chosen
+    /// state now: choosing `button` > Hover shows the preview's button hovered (the owner: "มี display").
+    samples: Vec<(usize, HWND)>,
+    shown_in_state: Option<HWND>,
+    /// What the layout moves as the window is sized: the hint, the preview's frame, Save and Cancel.
     hint: HWND,
     preview_frame: HWND,
     save: HWND,
@@ -216,8 +229,10 @@ struct Editor {
     saved: bool,
 }
 
+/// Whether property `p` is a colour (its row has a swatch): said for each, so a property added to
+/// the reader is not taken for a colour by default.
 fn is_colour(p: &str) -> bool {
-    !matches!(p, "border-width" | "border-radius" | "font-weight" | "background-image" | "box-shadow")
+    matches!(p, "background" | "color" | "border-color" | "accent-color" | "icon-color")
 }
 
 impl Editor {
@@ -266,9 +281,6 @@ impl Editor {
                     s.after_theme_pub();
                 }
                 self.fill();
-                unsafe {
-                    let _ = Gdi::InvalidateRect(Some(self.gallery), None, false);
-                }
                 true
             }
             Err(e) => {
@@ -371,6 +383,29 @@ impl Editor {
         };
         self.show_rows();
         self.fill();
+        self.display();
+    }
+
+    /// The display: the chosen kind's sample in the preview shown in the chosen state (pointed at,
+    /// pressed, focused...), the one shown before put back as it is.
+    fn display(&mut self) {
+        if let Some(h) = self.shown_in_state.take() {
+            win::set_preview_state(h, None);
+        }
+        let Some((k, s)) = self.on else { return };
+        let Some(&(_, h)) = self.samples.iter().find(|(kind, _)| *kind == k) else { return };
+        let mut st = theme::State::default();
+        match STATES[s] {
+            "hover" => st.hover = true,
+            "pressed" => st.pressed = true,
+            "focus" => st.focus = true,
+            "disabled" => st.disabled = true,
+            "selected" => st.selected = true,
+            "checked" => st.checked = true,
+            _ => {}
+        }
+        win::set_preview_state(h, Some(st));
+        self.shown_in_state = Some(h);
     }
 
     /// The tree again, only what has the words searched for.
@@ -456,6 +491,7 @@ impl Editor {
             return;
         }
         match (id, code) {
+            (k, 0) if (ID_PRESET..ID_PRESET + PRESETS.len() as i32).contains(&k) => self.use_preset((k - ID_PRESET) as usize),
             (ID_SAVE, 0) => match std::fs::write(&self.path, &self.css) {
                 Ok(()) => {
                     self.saved = true;
@@ -530,7 +566,7 @@ fn cur_var(name: &str) -> Option<String> {
     crate::look::form_theme().var(name)
 }
 
-/// Everything placed for the window's size: the gallery across the top, the tree down the left,
+/// Everything placed for the window's size: the tree down the left,
 /// the properties in the middle, the preview's frame filling the rest, the buttons along the foot.
 fn layout(h: HWND) {
     let Some(e) = (unsafe { win::state::<Editor>(h) }) else { return };
@@ -540,116 +576,25 @@ fn layout(h: HWND) {
     }
     let px = |v| win::px(h, v);
     let (cw, ch) = (r.right, r.bottom);
-    win::move_to(e.themes_label, px(10), px(8), cw - px(20), px(22));
-    win::move_to(e.gallery, px(10), px(32), cw - px(20), px(TILE_H));
     let foot = ch - px(38);
-    win::move_to(e.search, px(10), px(100), px(230), px(26));
-    win::move_to(e.tree, px(10), px(132), px(230), foot - px(10) - px(132));
+    win::move_to(e.search, px(10), px(TOP), px(230), px(26));
+    win::move_to(e.tree, px(10), px(TOP + 32), px(230), foot - px(10) - px(TOP + 32));
     win::move_to(e.hint, px(254), foot - px(36), px(380), px(22));
     // The preview's controls keep their places; its frame takes the room to the right and down.
-    win::move_to(e.preview_frame, px(650), px(96), (cw - px(10) - px(650)).max(px(460)), (foot - px(10) - px(96)).max(px(548)));
+    win::move_to(e.preview_frame, px(650), px(TOP - 4), (cw - px(10) - px(650)).max(px(460)), (foot - px(10) - px(TOP - 4)).max(px(598)));
     win::move_to(e.undo_button, px(10), foot, px(84), px(28));
     win::move_to(e.redo_button, px(100), foot, px(84), px(28));
     win::move_to(e.status, px(196), foot + px(4), cw - px(196) - px(220), px(22));
     win::move_to(e.save, cw - px(200), foot, px(90), px(28));
     win::move_to(e.cancel, cw - px(100), foot, px(90), px(28));
-    unsafe {
-        let _ = Gdi::InvalidateRect(Some(e.gallery), None, false);
-    }
 }
 
-/// The gallery's tiles: as wide as the window lets them be, within reason - device pixels.
-fn tile_width(gallery: HWND) -> i32 {
-    let mut r = RECT::default();
-    unsafe {
-        let _ = wm::GetClientRect(gallery, &mut r);
-    }
-    let n = PRESETS.len() as i32;
-    ((r.right - (n - 1) * win::px(gallery, TILE_GAP)) / n).clamp(win::px(gallery, 70), win::px(gallery, 150))
-}
 
 /// Windows' colour dialog, starting at `start`; the colour chosen as `#rrggbb` - the colour
 /// tray's "More colours".
 pub fn choose_colour(owner: HWND, start: &str) -> Option<String> {
     // Beside the click that asked for it.
     phai_ui::components::choose_colour(owner, start)
-}
-
-// --- the gallery of ready themes ----------------------------------------------------------------
-
-const TILE_H: i32 = 54;
-const TILE_GAP: i32 = 6;
-
-fn gallery_paint(h: HWND) {
-    let cur = crate::look::form_theme();
-    let accent_now = cur.var_color("--accent");
-    let dark_now = cur.is_dark();
-    unsafe {
-        let mut ps = Gdi::PAINTSTRUCT::default();
-        let screen = Gdi::BeginPaint(h, &mut ps);
-        let buf = phai_ui::win::off_screen(h, screen);
-        let dc = buf.dc;
-        let mut r = RECT::default();
-        let _ = wm::GetClientRect(h, &mut r);
-        win::fill(dc, &r, cur.var_color("--surface").unwrap_or(Color::rgb(255, 255, 255)));
-        let font = win::font(h, 0, false);
-        let old = Gdi::SelectObject(dc, font.into());
-        Gdi::SetBkMode(dc, Gdi::TRANSPARENT);
-        let px = |v| win::px(h, v);
-        for (k, p) in PRESETS.iter().enumerate() {
-            let vars = preset_vars(p);
-            let get = |n: &str| vars.iter().find(|(k, _)| *k == n).and_then(|(_, v)| theme::parse_color(v)).unwrap_or(Color::rgb(128, 128, 128));
-            let tw = tile_width(h);
-            let x = k as i32 * (tw + px(TILE_GAP));
-            let tile = RECT { left: x, top: 0, right: x + tw, bottom: px(TILE_H) };
-            let on = accent_now == Some(rgb(p.accent)) && dark_now == p.dark;
-            // Its frame: the accent when it is the theme now.
-            win::fill(dc, &tile, if on { get("--accent") } else { get("--border") });
-            let inner = RECT { left: tile.left + px(if on { 2 } else { 1 }), top: tile.top + px(if on { 2 } else { 1 }), right: tile.right - px(if on { 2 } else { 1 }), bottom: tile.bottom - px(if on { 2 } else { 1 }) };
-            win::fill(dc, &inner, get("--surface"));
-            // A bar of its accent, a row of its tint, and its name in its words.
-            win::fill(dc, &RECT { bottom: inner.top + px(10), ..inner }, get("--accent"));
-            let dot = |i: i32, c: Color| win::fill(dc, &RECT { left: inner.left + px(6 + i * 14), top: inner.top + px(16), right: inner.left + px(16 + i * 14), bottom: inner.top + px(26) }, c);
-            dot(0, get("--accent"));
-            dot(1, get("--accent-tint"));
-            dot(2, get("--text"));
-            Gdi::SetTextColor(dc, COLORREF(get("--text").colorref()));
-            let mut tr = RECT { left: inner.left + px(6), top: inner.top + px(28), right: inner.right - px(2), bottom: inner.bottom };
-            let mut w: Vec<u16> = t(p.name).encode_utf16().collect();
-            phai_ui::win::draw_text_w(dc, &mut w, &mut tr, Gdi::DT_LEFT | Gdi::DT_SINGLELINE | Gdi::DT_VCENTER | Gdi::DT_END_ELLIPSIS);
-        }
-        Gdi::SelectObject(dc, old);
-        drop(buf);
-        let _ = Gdi::EndPaint(h, &ps);
-    }
-}
-
-extern "system" fn gallery_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    match msg {
-        wm::WM_PAINT => {
-            gallery_paint(h);
-            LRESULT(0)
-        }
-        wm::WM_ERASEBKGND => LRESULT(1),
-        wm::WM_LBUTTONDOWN => {
-            let (x, _) = win::point_of(l);
-            let step = tile_width(h) + win::px(h, TILE_GAP);
-            let k = (x / step) as usize;
-            if k < PRESETS.len() && x % step < tile_width(h) {
-                if let Some(ed) = unsafe { wm::GetParent(h) }.ok().and_then(|p| unsafe { win::state::<Editor>(p) }) {
-                    ed.use_preset(k);
-                }
-            }
-            LRESULT(0)
-        }
-        wm::WM_SETCURSOR => {
-            unsafe {
-                let _ = wm::SetCursor(wm::LoadCursorW(None, wm::IDC_HAND).ok());
-            }
-            LRESULT(1)
-        }
-        _ => win::def(h, msg, w, l),
-    }
 }
 
 extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -708,61 +653,88 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 /// The controls a theme is for, one of each kind, in a group on the right - each drawn as the
 /// theme now says.
-fn preview(parent: HWND, f: HFONT, x: i32, y: i32) -> HWND {
+fn preview(parent: HWND, f: HFONT, x: i32, y: i32) -> (HWND, Vec<(usize, HWND)>) {
+    let mut samples: Vec<(&str, HWND)> = Vec::new();
     let px = |v| win::px(parent, v);
     let at = |h: HWND, dx: i32, dy: i32, w: i32, ht: i32| win::move_to(h, px(x + dx), px(y + dy), px(w), px(ht));
     let g = controls::group(parent, t("Preview"), 0, f);
     at(g, 0, 0, 460, 598);
-    at(win::label(parent, t("A label"), 0, f), 16, 28, 200, 23);
+    samples.push(("group", g));
+    let label = win::label(parent, t("A label"), 0, f);
+    samples.push(("label", label));
+    at(label, 16, 28, 200, 23);
     let muted = win::label(parent, t("Quiet words"), 0, f);
     win::set_css(muted, "muted", "");
     at(muted, 230, 28, 200, 23);
-    at(win::button(parent, t("Button"), 0, f, false), 16, 60, 100, 28);
+    let button = win::button(parent, t("Button"), 0, f, false);
+    samples.push(("button", button));
+    at(button, 16, 60, 100, 28);
     at(win::button(parent, t("Default"), 0, f, true), 126, 60, 100, 28);
     let off = win::button(parent, t("Disabled"), 0, f, false);
     win::enable(off, false);
     at(off, 236, 60, 100, 28);
     let cb = win::checkbox(parent, t("Check box"), 0, f, true);
     at(cb, 16, 100, 140, 24);
-    at(win::radio(parent, t("Option"), 0, f, 9, true), 166, 100, 120, 24);
+    samples.push(("checkbox", cb));
+    let radio = win::radio(parent, t("Option"), 0, f, 9, true);
+    samples.push(("radio", radio));
+    at(radio, 166, 100, 120, 24);
     at(win::radio(parent, t("Other"), 0, f, 9, false), 296, 100, 120, 24);
-    at(win::edit(parent, t("Words typed in"), 0, f, false), 16, 134, 200, 23);
-    at(win::combo(parent, 0, f, &[t("Drop-down"), t("Other")]), 226, 134, 200, 23);
+    let edit = win::edit(parent, t("Words typed in"), 0, f, false);
+    samples.push(("edit", edit));
+    at(edit, 16, 134, 200, 23);
+    let combo = win::combo(parent, 0, f, &[t("Drop-down"), t("Other")]);
+    samples.push(("combo", combo));
+    at(combo, 226, 134, 200, 23);
     let list = win::list(parent, 0, f, &[(t("Name"), 120), (t("Value"), 90)]);
     for (a, b) in [("Somchai", "081"), ("Monrak", "02"), ("Phai", "1")] {
         win::list_add(list, &[a, b]);
     }
     win::list_select(list, 1);
     at(list, 16, 168, 230, 110);
+    samples.push(("list", list));
     let tree = win::tree(parent, 0, f);
     win::tree_items(tree, &["Thailand", "  Bangkok", "  Chiang Mai"]);
     phai_ui::props::expand_all(tree, true);
     at(tree, 256, 168, 170, 110);
-    at(controls::tabs(parent, 0, f, &[t("General"), t("Advanced")]), 16, 290, 410, 30);
-    at(win::date(parent, 0, f), 16, 332, 200, 23);
+    samples.push(("tree", tree));
+    let tabs = controls::tabs(parent, 0, f, &[t("General"), t("Advanced")]);
+    samples.push(("tabs", tabs));
+    at(tabs, 16, 290, 410, 30);
+    let date = win::date(parent, 0, f);
+    samples.push(("date", date));
+    at(date, 16, 332, 200, 23);
     at(win::number(parent, 0, f, 0, 100, 42), 226, 332, 100, 23);
-    at(win::progress(parent, 0, 0, 100, 60), 16, 370, 410, 18);
+    let progress = win::progress(parent, 0, 0, 100, 60);
+    samples.push(("progress", progress));
+    at(progress, 16, 370, 410, 18);
     let sl = win::slider(parent, 0, 0, 100, 30);
     phai_ui::props::tick_frequency(sl, 10);
     at(sl, 16, 398, 410, 34);
+    samples.push(("slider", sl));
     // a chart, a picture (none yet: its frame) and a panel, in one row: the kinds a theme also gives
     // (a month calendar is chosen in the tree; Windows' cannot be drawn small enough to fit here)
     let chart = phai_ui::chart::chart(parent, 0, f);
     phai_ui::chart::set_type(chart, "column");
     phai_ui::chart::set_data_text(chart, "Month, Sales, Cost\nJan, 120, 80\nFeb, 150, 95\nMar, 135, 90");
     at(chart, 16, 440, 250, 112);
-    at(phai_ui::picture::picture(parent, 0, ""), 276, 446, 74, 60);
+    samples.push(("chart", chart));
+    let picture = phai_ui::picture::picture(parent, 0, "");
+    samples.push(("picture", picture));
+    at(picture, 276, 446, 74, 60);
     let panel = win::panel(parent, 0, true);
+    samples.push(("panel", panel));
     at(panel, 360, 446, 74, 60);
     let status = controls::status_bar(parent, 0, f);
     controls::status_parts(status, &[120]);
     controls::status_text(status, 0, t("Ready"));
     at(status, 16, 562, 428, 26);
+    samples.push(("statusbar", status));
     // The group's frame behind what it gathers, or it paints over them.
     unsafe {
         let _ = wm::SetWindowPos(g, Some(wm::HWND_BOTTOM), 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
     }
-    g
+    (g, samples.into_iter().filter_map(|(k, h)| KINDS.iter().position(|x| *x == k).map(|i| (i, h))).collect())
 }
 
 /// For checking: the open editor on `kind` and `state` (`""` normal), `prop` set to `value` as
@@ -784,7 +756,6 @@ pub fn test_set(editor: HWND, kind: &str, state: &str, prop: &str, value: &str, 
 pub fn open(owner: HWND, path: &Path) {
     let Ok(css) = std::fs::read_to_string(path) else { return };
     let class = win::register("PhaiThemeEditor", Some(proc_), None);
-    let gallery_class = win::register("PhaiThemeGallery", Some(gallery_proc), None);
     let title = win::wide(&tf("Theme Editor - {0}", &[&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()]));
     // Sizable, opened filling the screen.
     let (style, ex) = phai_ui::form::frame("sizable", true, true, true, false);
@@ -793,23 +764,33 @@ pub fn open(owner: HWND, path: &Path) {
     let bold = win::font(hwnd, 0, true);
     let px = |v| win::px(hwnd, v);
     let at = |h: HWND, x: i32, y: i32, w: i32, ht: i32| win::move_to(h, px(x), px(y), px(w), px(ht));
-    // The ready themes along the top.
-    let themes_label = win::label(hwnd, t("Ready themes - click one to start from it"), 0, bold);
-    at(themes_label, 10, 8, 600, 22);
-    let gallery = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(gallery_class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE, 0, 0, 10, 10, Some(hwnd), Some(wm::HMENU(ID_GALLERY as isize as *mut _)), Some(win::instance()), None).unwrap_or_default() };
-    at(gallery, 10, 32, 1100, TILE_H);
+    // The ready themes as a menu (the owner: "ควรจะเป็นเมนู ให้เลือก"): the light ones, a line, the dark
+    unsafe {
+        let bar = wm::CreateMenu().unwrap_or_default();
+        let list = wm::CreatePopupMenu().unwrap_or_default();
+        for (i, p) in PRESETS.iter().enumerate() {
+            if i > 0 && p.dark && !PRESETS[i - 1].dark {
+                let _ = wm::AppendMenuW(list, wm::MF_SEPARATOR, 0, PCWSTR::null());
+            }
+            let name = win::wide(t(p.name));
+            let _ = wm::AppendMenuW(list, wm::MF_STRING, (ID_PRESET + i as i32) as usize, PCWSTR(name.as_ptr()));
+        }
+        let title = win::wide(t("Ready themes"));
+        let _ = wm::AppendMenuW(bar, wm::MF_POPUP, list.0 as usize, PCWSTR(title.as_ptr()));
+        let _ = wm::SetMenu(hwnd, Some(bar));
+    }
     // The elements on the left.
     let search = win::edit(hwnd, "", ID_SEARCH, font, false);
     phai_ui::props::placeholder(search, t("Search elements"));
-    at(search, 10, 100, 230, 26);
+    at(search, 10, TOP, 230, 26);
     let tree = win::tree(hwnd, ID_TREE, font);
-    at(tree, 10, 132, 230, 498);
+    at(tree, 10, TOP + 32, 230, 498);
     // The chosen element's properties in the middle.
     let heading = win::label(hwnd, "", 0, bold);
-    at(heading, 254, 100, 380, 24);
+    at(heading, 254, TOP, 380, 24);
     let selector_label = win::label(hwnd, "", 0, font);
     win::set_css(selector_label, "muted", "");
-    at(selector_label, 254, 124, 380, 20);
+    at(selector_label, 254, TOP + 24, 380, 20);
     let row = |label_x: i32, y: i32, swatch_id: i32, edit_id: i32, reset_id: i32| {
         let label = win::label(hwnd, "", 0, font);
         at(label, label_x, y, 170, 26);
@@ -822,18 +803,18 @@ pub fn open(owner: HWND, path: &Path) {
         at(reset, 606, y, 28, 26);
         Row { label, swatch, edit, reset }
     };
-    let vars: Vec<Row> = (0..VARS.len()).map(|i| row(254, 152 + i as i32 * 32, ID_VAR_SWATCH + i as i32, ID_VAR_EDIT + i as i32, ID_VAR_RESET + i as i32)).collect();
+    let vars: Vec<Row> = (0..VARS.len()).map(|i| row(254, TOP + 52 + i as i32 * 32, ID_VAR_SWATCH + i as i32, ID_VAR_EDIT + i as i32, ID_VAR_RESET + i as i32)).collect();
     // What each palette colour colours, on its name and its swatch.
     for (i, r) in vars.iter().enumerate() {
         phai_ui::props::tooltip(r.label, t(VARS[i].1));
         phai_ui::props::tooltip(r.swatch, t(VARS[i].1));
     }
-    let props: Vec<Row> = (0..PROPS.len()).map(|i| row(254, 152 + i as i32 * 32, ID_PROP_SWATCH + i as i32, ID_PROP_EDIT + i as i32, ID_PROP_RESET + i as i32)).collect();
+    let props: Vec<Row> = (0..PROPS.len()).map(|i| row(254, TOP + 52 + i as i32 * 32, ID_PROP_SWATCH + i as i32, ID_PROP_EDIT + i as i32, ID_PROP_RESET + i as i32)).collect();
     let hint = win::label(hwnd, t("Bold: set in this file. ×: take it out - the theme it starts from shows."), 0, font);
     win::set_css(hint, "muted", "");
     at(hint, 254, 604, 380, 22);
     // Every kind of control on the right.
-    let preview_frame = preview(hwnd, font, 650, 96);
+    let (preview_frame, samples) = preview(hwnd, font, 650, TOP - 4);
     // Below: Undo, Redo, what happened, Save, Cancel.
     let undo_button = win::button(hwnd, t("Undo"), ID_UNDO, font, false);
     at(undo_button, 10, 646, 84, 28);
@@ -845,7 +826,7 @@ pub fn open(owner: HWND, path: &Path) {
     at(save, 920, 646, 90, 28);
     let cancel = win::button(hwnd, t("Cancel"), ID_CANCEL, font, false);
     at(cancel, 1020, 646, 90, 28);
-    let mut ed = Box::new(Editor { hwnd, path: path.to_path_buf(), original: css.clone(), css, undo: vec![], redo: vec![], font, bold, tree, search, gallery, heading, selector_label, vars, props, status, undo_button, redo_button, themes_label, hint, preview_frame, save, cancel, on: None, filling: false, saved: false });
+    let mut ed = Box::new(Editor { hwnd, path: path.to_path_buf(), original: css.clone(), css, undo: vec![], redo: vec![], font, bold, tree, search, heading, selector_label, vars, props, status, undo_button, redo_button, samples, shown_in_state: None, hint, preview_frame, save, cancel, on: None, filling: false, saved: false });
     ed.fill_tree();
     ed.show_rows();
     ed.fill();

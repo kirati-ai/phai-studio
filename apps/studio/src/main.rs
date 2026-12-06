@@ -11861,7 +11861,8 @@ fn main() {
                     if let Some((sel, rest)) = set.split_once('|') {
                         let (kind, state) = sel.split_once(':').unwrap_or((sel, ""));
                         if let Some((p, v)) = rest.split_once('=') {
-                            themeedit::test_set(editor, kind, state, p, v, true);
+                            // PHAI_THEME_KEEP: left open, not saved, for its picture (the display in that state)
+                            themeedit::test_set(editor, kind, state, p, v, std::env::var_os("PHAI_THEME_KEEP").is_none());
                         }
                     }
                 }

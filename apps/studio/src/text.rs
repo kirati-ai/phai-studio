@@ -325,7 +325,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Charts and pictures", "กราฟ รูปภาพ และแผง"),
     ("Palette", "ชุดสี"),
     ("The colours every control takes - :root", "สีที่ control ทุกตัวใช้ - :root"),
-    ("Ready themes - click one to start from it", "ธีมสำเร็จรูป - คลิกเพื่อเริ่มจากธีมนั้น"),
+    ("Ready themes", "ธีมสำเร็จรูป"),
     ("Search elements", "ค้นหาองค์ประกอบ"),
     ("Take it out of this file: the theme it starts from shows again", "เอาออกจากไฟล์นี้: กลับไปใช้ค่าของธีมตั้งต้น"),
     ("Bold: set in this file. ×: take it out - the theme it starts from shows.", "ตัวหนา: ตั้งในไฟล์นี้  ×: เอาออก ใช้ค่าของธีมตั้งต้น"),

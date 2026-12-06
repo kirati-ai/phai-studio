@@ -507,7 +507,34 @@ enum Prop {
     Animation,
 }
 
+/// Every property a sheet may set, in the order a theme editor lists them: what this reader takes,
+/// no more and no less (a property the reader learns is here, or the test fails; the Theme Editor
+/// shows each).
+pub const PROPERTIES: &[&str] = &["background", "background-image", "box-shadow", "color", "border-color", "border-width", "border-radius", "font-weight", "font-size", "font-family", "accent-color", "icon-color", "transition", "animation"];
+
 impl Prop {
+    /// Every property, each once (its place in [`PROPERTIES`]): a property added to the reader has
+    /// a place here or this does not build.
+    #[allow(dead_code)]
+    fn place(self) -> usize {
+        match self {
+            Prop::Background => 0,
+            Prop::BackgroundImage => 1,
+            Prop::BoxShadow => 2,
+            Prop::Color => 3,
+            Prop::BorderColor => 4,
+            Prop::BorderWidth => 5,
+            Prop::BorderRadius => 6,
+            Prop::FontWeight => 7,
+            Prop::FontSize => 8,
+            Prop::FontFamily => 9,
+            Prop::AccentColor => 10,
+            Prop::IconColor => 11,
+            Prop::Transition => 12,
+            Prop::Animation => 13,
+        }
+    }
+
     fn parse(name: &str) -> Option<Prop> {
         Some(match name {
             "background" | "background-color" => Prop::Background,
@@ -1681,6 +1708,16 @@ button.alert { background: #ffffff; animation: glow 1s linear infinite alternate
         assert!((standard::contrast(Color::rgb(0, 0, 0), Color::rgb(255, 255, 255)) - 21.0).abs() < 0.01);
         assert!(standard::is_standard_class(Some("checkbox"), "switch") && !standard::is_standard_class(Some("button"), "switch"));
         assert!(standard::is_standard_class(None, "muted") && standard::is_standard_class(Some("button"), "cursor-pointer"));
+    }
+
+
+    /// Every property the reader takes is listed, in its place, and every name listed is read.
+    #[test]
+    fn every_property_is_listed() {
+        for (i, name) in PROPERTIES.iter().enumerate() {
+            let p = Prop::parse(name).unwrap_or_else(|| panic!("{name} is not read"));
+            assert_eq!((p.place(), p.name()), (i, *name));
+        }
     }
 
 }
