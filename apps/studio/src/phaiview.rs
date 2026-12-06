@@ -190,13 +190,8 @@ impl Painter for GdiPaint {
 }
 
 /// The form as phai-surface draws it, each control where `rects` puts it (design pixels, in the
-/// form's order: where the canvas's windows are now, so a drag shows as it goes).
-pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>) -> Pixels {
-    picture_with(f, rects, scale, icons, None)
-}
-
-/// The same, each control that has a cursor (`cursor = "pointer"`) showing it at its bottom-right
-/// corner, drawn from the project's `cursors` folder as Phai OS will show it (phai-os's request 8).
+/// form's order: where the canvas's windows are now, so a drag shows as it goes); each control
+/// that has a cursor (`cursor = "pointer"`) shows it at its bottom-right corner, drawn from the project's `cursors` folder as Phai OS will show it (phai-os's request 8).
 pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>) -> Pixels {
     let [fw, fh] = f.form.size;
     let mut p = GdiPaint::new((fw as f32 * scale).round() as i32, (fh as f32 * scale).round() as i32, scale);
@@ -324,7 +319,7 @@ bounds = [280, 150, 100, 34]
 "#;
         let f = FormFile::parse(src).unwrap();
         let rects: Vec<[i32; 4]> = f.control.iter().map(|c| c.bounds.unwrap()).collect();
-        let pic = picture(&f, &rects, 1.5, None);
+        let pic = picture_with(&f, &rects, 1.5, None, None);
         assert_eq!((pic.w, pic.h), (600, 300), "at the screen's scale");
         let green = |c: u32| (c >> 8 & 0xff) as i32 - (c >> 16 & 0xff) as i32;
         // the pill under the first row is emerald, lighter than the glass beside it
