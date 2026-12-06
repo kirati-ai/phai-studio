@@ -118,12 +118,13 @@ pub fn segmented(p: &mut dyn Painter, r: Rect, items: &[String], chosen: Option<
     p.round(r, r.h as f32 / 2.0, &mut |_, _, _| back);
     for (k, (s, words)) in segments(r, items.len()).into_iter().zip(items).enumerate() {
         let on = chosen == Some(k);
+        // the one chosen: the primary button's water, not a solid pill ("ปุ่ม ก็โปร่งใสด้วย")
         if on {
-            p.round(s, s.h as f32 / 2.0, &mut |_, _, _| rgba(52, 211, 153, 235));
+            p.water(s, s.h as f32 / 2.0, (16, 185, 129), PRIMARY_TINT + 0.1);
         }
         let size = 13.0;
-        let w = p.width(words, size, on) as i32;
-        p.text(words, size, s.x + (s.w - w) / 2, s.y + s.h / 2 + 5, if on { (4, 40, 28) } else { t.text }, on);
+        let w = p.width(words, size, false) as i32;
+        p.text(words, size, s.x + (s.w - w) / 2, s.y + s.h / 2 + 5, if on { t.text } else { t.dim }, false);
     }
 }
 
@@ -135,9 +136,14 @@ pub fn drop_rect(r: Rect) -> Rect {
     Rect::new(r.x, r.y + (r.h - h) / 2, r.w, h)
 }
 
-/// A button as a drop of water (the owner, 2026-12-06: "โปร่งใสเหมือนหยดน้ำของ iphone"): what is
-/// below seen through it, bent at its rim; `primary` with a little emerald in the water; `swell`
-/// (the pointer on it, 0..1) a little more light. A soft shadow under it.
+/// How much emerald is in a primary button's water: a fifth, so most of what is below shows through
+/// (it was 0.42, which read as a solid green pill).
+pub const PRIMARY_TINT: f32 = 0.2;
+
+/// A button as a drop of water (the owner, 2026-12-06: "โปร่งใสเหมือนหยดน้ำของ iphone", and again:
+/// "ปุ่ม ก็โปร่งใสด้วย"): what is below seen through it, bent at its rim; `primary` with a little
+/// emerald in the water ([`PRIMARY_TINT`]: what is below still shows through it); `swell` (the
+/// pointer on it, 0..1) a little more light. A soft shadow under it.
 pub fn drop_button(p: &mut dyn Painter, r: Rect, primary: bool, swell: f32) {
     let r = drop_rect(r);
     let rad = r.h as f32 / 2.0;
@@ -147,7 +153,7 @@ pub fn drop_button(p: &mut dyn Painter, r: Rect, primary: bool, swell: f32) {
     }
     let k = swell.clamp(0.0, 1.0);
     if primary {
-        p.water(r, rad, (16, 185, 129), 0.42 + 0.12 * k);
+        p.water(r, rad, (16, 185, 129), PRIMARY_TINT + 0.10 * k);
     } else {
         p.water(r, rad, (255, 255, 255), 0.04 + 0.08 * k);
     }

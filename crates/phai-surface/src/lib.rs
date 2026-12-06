@@ -1348,7 +1348,10 @@ mod tests {
         let mut p = Paper::new(420, 200);
         draw(&mut p, &form, area, &live, None);
         assert_eq!(p.at(10 + 46 - 5, 10 + 13), rgba(250, 255, 252, 255).max(p.at(10 + 46 - 5, 10 + 13)).min(p.at(10 + 46 - 5, 10 + 13)));
-        assert!(p.words.iter().any(|w| w.0 == "150%" && w.4), "the chosen segment's words in bold");
+        // the chosen segment is emerald water (phai-os's ข้อ 47: "ปุ่ม ก็โปร่งใสด้วย"), its words bright, never bold
+        let chosen = p.words.iter().find(|w| w.0 == "150%").expect("the chosen segment's words");
+        let other = p.words.iter().find(|w| w.0 == "100%").expect("another segment's words");
+        assert!(!chosen.4 && chosen.3 != other.3, "the chosen segment's words brighter, not bold");
         assert!(p.icons.iter().any(|i| i.0 == "sound"), "the slider's icon");
         assert_ne!(p.at(300 + 14, 10 + 2), 0, "the tile's colour");
     }
