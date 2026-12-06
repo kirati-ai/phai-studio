@@ -172,6 +172,7 @@ fn save_note(&amp;mut self, ui: &amp;ToolbarDemoUi) {
     ui.status.set_part_text(0, if on { &quot;Bold on&quot; } else { &quot;Bold off&quot; });
 }</code></pre>
 <p class="muted">หน้าต่างตัวอย่างทั้งหมด: <code>toolbar_demo.phf</code> กับ <code>toolbar_demo.rs</code> ในโปรเจกต์ <code>docs/help-src/examples/controls</code> - รันด้วย <code>cargo run -- toolbar</code></p>
+<h2>บนฟอร์ม Phai OS</h2><p>ฟอร์มที่ตั้ง <code>platform = "phai"</code> วาดด้วย phai-surface เป็นแก้วหยดน้ำแบบ Phai OS control ตัวเดิมนี้ทำได้มากขึ้นด้วยช่อง <b>Class</b> ในหน้าต่าง Properties ซึ่งบนฟอร์ม Phai OS จะมีรายการให้เลือกตามชนิดของมัน (ไม่ต้องหา control ใหม่ในกล่องเครื่องมือ) ดูเพิ่มที่ <code>docs/phaiform.md</code> หัวข้อ "ฟอร์มของ Phai OS"</p><p>บนฟอร์ม Phai OS แถบเครื่องมือเดิมนี้เป็น<b>แถวปุ่มไอคอน</b> (ปุ่ม class <code>flat</code>) ใต้แถบเมนู ปุ่มละรายการ กดแล้วเรียก method เดียวกับบนฟอร์ม Windows เส้นคั่นเป็นช่องว่างเล็กๆ รายการที่ปิด (Enabled = False) กดไม่ได้ ไอคอนใช้ชื่อเดียวกัน (SAVE เป็น <code>save</code> ของ Phai) ไม่ต้องวางปุ่มเอง: แก้ที่ปุ่ม <b>แถบเครื่องมือ</b> ในกล่องเครื่องมือเหมือนฟอร์ม Windows</p>
 <h2>Method</h2>
 <table class="ref"><tr><th>Method</th><th>ทำอะไร</th></tr>
 <tr><td><code>ui.item_checked(&quot;id&quot;)</code></td><td>รายการนี้ติ๊กอยู่ไหม (เมนู หรือปุ่มบนแถบเครื่องมือที่ id เดียวกัน)</td></tr>

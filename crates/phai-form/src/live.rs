@@ -286,7 +286,9 @@ pub fn item(parent: HWND, c: &Control, h: HWND) -> Item {
 /// `page` is the tab page to show; controls on others are hidden.
 pub fn build(parent: HWND, f: &FormFile, font: HFONT, page: usize) -> Live {
     let mut layout = Layout::new((f.form.size[0], f.form.size[1]));
-    let toolbar = (!f.toolbar.is_empty()).then(|| {
+    // a form for Phai OS has no Windows toolbar: its tools are a row of its own buttons
+    // (surface::toolbar_controls), drawn by phai-surface
+    let toolbar = (!f.toolbar.is_empty() && !crate::surface::is_phai(f)).then(|| {
         let items: Vec<(i32, &str, u16)> = f.toolbar.iter().enumerate().map(|(i, tool)| if tool.separator { (0, "", 0) } else { (1000 + i as i32, tr(&tool.label), phai_ui::icon::glyph::by_name(&tool.glyph).unwrap_or(0)) }).collect();
         let h = win::toolbar(parent, 1999, &items);
         for (i, tool) in f.toolbar.iter().enumerate().filter(|(_, t)| !t.separator) {

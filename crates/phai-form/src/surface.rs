@@ -119,6 +119,74 @@ pub fn sync_menubar(f: &mut FormFile, before: &[String]) {
     f.control[at].text = Some(left.join("\n"));
 }
 
+/// A Windows toolbar glyph's name (`SAVE`, `REFRESH`) as one of Phai's icons (`save`, `restart`):
+/// the few Phai names apart, the rest the same word in small letters.
+pub fn icon_of(glyph: &str) -> String {
+    let g = glyph.trim().to_ascii_uppercase();
+    match g.as_str() {
+        "NEW" | "ADD" => "add".into(),
+        "OPEN" | "OPEN_FILE" | "FOLDER" => "folder".into(),
+        "SAVE" | "SAVE_ALL" | "SAVE_FILE" => "save".into(),
+        "REFRESH" => "restart".into(),
+        "RENAME" => "edit".into(),
+        "STOP" => "close".into(),
+        "DOCUMENT" => "document".into(),
+        "PICTURE" => "picture".into(),
+        _ => g.to_ascii_lowercase().replace('_', "-"),
+    }
+}
+
+/// The form's toolbar (`[[tool]]`) on Phai OS: a row of flat buttons, one a tool, as the Toolbox's
+/// own Toolbar works on a Windows form (the owner: "ทำไมไม่แก้ของเดิมให้ใช้ได้?"). Each is the tool's
+/// icon (its words when it has no glyph), calls the tool's method, and sits in a row under the menu
+/// bar (or at the top); a separator is a little room. Not saved in the form: made from it each time.
+pub fn toolbar_controls(f: &FormFile) -> Vec<crate::Control> {
+    let top = toolbar_row(f)[1];
+    let mut x = 6;
+    let mut out = Vec::new();
+    for (i, t) in f.toolbar.iter().enumerate() {
+        if t.separator {
+            x += 10;
+            continue;
+        }
+        let words = if t.glyph.trim().is_empty() { t.label.clone() } else { String::new() };
+        let w = if words.is_empty() { 34 } else { (words.chars().count() as i32 * 8 + 24).max(34) };
+        let id = if t.id.is_empty() { format!("tool{i}") } else { format!("tool_{}", t.id) };
+        let mut c = crate::Control::new(Kind::Button, &id, [x, top + 3, w, 30]);
+        c.class = Some("flat".into());
+        c.anchor = Some("left top".into());
+        if !words.is_empty() {
+            c.text = Some(words);
+        }
+        if !t.glyph.trim().is_empty() {
+            c.image = Some(icon_of(&t.glyph));
+        }
+        if !t.id.is_empty() && !t.disabled {
+            c.on_click = Some(t.id.clone());
+        }
+        x += w + 2;
+        out.push(c);
+    }
+    out
+}
+
+/// The form's menu bar panel (class `menubar`) as designed, if it has one.
+pub fn menubar_rect(f: &FormFile) -> Option<[i32; 4]> {
+    f.control.iter().find(|c| c.kind == Kind::Panel && c.class.as_deref().is_some_and(|k| k.split_whitespace().any(|x| x == "menubar"))).and_then(|c| c.bounds)
+}
+
+/// Where the toolbar's row of buttons is on Phai OS: under the menu bar (or at the top), the
+/// form's width, 36 high - where Studio designs it.
+pub fn toolbar_row(f: &FormFile) -> [i32; 4] {
+    let top = menubar_rect(f).map(|b| b[1] + b[3]).unwrap_or(0);
+    [0, top, f.form.size[0], 36]
+}
+
+/// What a form for Phai OS shows: its controls phai-surface draws, then its toolbar's buttons.
+pub fn shown_controls(f: &FormFile) -> Vec<crate::Control> {
+    f.control.iter().filter(|c| kind_of(c.kind).is_some()).cloned().chain(toolbar_controls(f)).collect()
+}
+
 /// Whether `f` is a form for Phai OS.
 pub fn is_phai(f: &FormFile) -> bool {
     f.form.word("platform") == Some(PLATFORM)
@@ -204,7 +272,7 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     let _ = writeln!(w, "    title: {},", lit(&f.form.title));
     let _ = writeln!(w, "    size: [{}, {}],", f.form.size[0], f.form.size[1]);
     let _ = writeln!(w, "    controls: &[");
-    for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
+    for c in shown_controls(f).iter() {
         let [x, y, cw, ch] = c.bounds.unwrap_or([0, 0, 80, 24]);
         // a combo's items go in its words, one a line (phai_surface::designed_items), and its
         // `on_change` is the method its choice calls
@@ -328,7 +396,7 @@ fn menus(w: &mut String, f: &FormFile) {
 /// The methods the form's clicks call, each once, in the form's order.
 fn clicks(f: &FormFile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
+    for c in shown_controls(f).iter() {
         let m = if matches!(c.kind, Kind::Combo | Kind::Slider) { c.on_change.as_deref().or(c.on_click.as_deref()) } else { c.on_click.as_deref() };
         if let Some(m) = m.filter(|m| !m.is_empty()) {
             if !out.iter().any(|x| x == m) {
@@ -533,6 +601,33 @@ bounds = [10, 300, 100, 36]
         w.menu.push(crate::Menu { label: "File".into(), ..Default::default() });
         sync_menubar(&mut w, &[]);
         assert!(w.control.is_empty());
+    }
+
+
+    /// The Toolbox's Toolbar on Phai OS: a row of flat icon buttons under the menu bar, each
+    /// calling its tool's method; a separator a little room; a disabled one calls nothing.
+    #[test]
+    fn a_toolbar_on_phai_os_is_a_row_of_buttons() {
+        let mut f = FormFile::parse("format = 1\n[form]\nname = \"N\"\ntitle = \"N\"\nsize = [640, 400]\nplatform = \"phai\"\n").unwrap();
+        f.menu.push(crate::Menu { label: "file".into(), ..Default::default() });
+        sync_menubar(&mut f, &[]);
+        f.toolbar = vec![
+            crate::Tool { id: "save_file".into(), label: "Save".into(), glyph: "SAVE".into(), ..Default::default() },
+            crate::Tool { separator: true, ..Default::default() },
+            crate::Tool { id: "find".into(), label: "ค้นหา".into(), ..Default::default() },
+            crate::Tool { id: "gone".into(), glyph: "REFRESH".into(), disabled: true, ..Default::default() },
+        ];
+        let t = toolbar_controls(&f);
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[0].id.as_str(), t[0].image.as_deref(), t[0].on_click.as_deref(), t[0].bounds), ("tool_save_file", Some("save"), Some("save_file"), Some([6, 31, 34, 30])));
+        assert_eq!(t[1].bounds.unwrap()[0], 6 + 34 + 2 + 10, "after the separator's room");
+        assert_eq!((t[1].text.as_deref(), t[1].image.as_deref()), (Some("ค้นหา"), None), "no glyph: its words");
+        assert_eq!((t[2].image.as_deref(), t[2].on_click.as_deref()), (Some("restart"), None));
+        let code = generate(&f, "n.phf");
+        assert!(code.contains("id: \"tool_save_file\"") && code.contains("class: \"flat\"") && code.contains("fn save_file(&mut self"), "{code}");
+        assert!(!code.contains("fn gone("), "a disabled tool calls nothing");
+        assert_eq!(icon_of("OPEN_FILE"), "folder");
+        assert_eq!(icon_of("ZOOM_IN"), "zoom-in");
     }
 
 }

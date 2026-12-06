@@ -93,11 +93,11 @@ pub fn set_phai(h: HWND, on: bool) {
 }
 
 /// Whether tool `id` is on the Toolbox for a form for Phai OS: a kind phai-surface draws, the Menu
-/// bar (its panel of class `menubar`), the Pointer.
+/// bar (its panel of class `menubar`), the Toolbar (a row of flat buttons), the Pointer.
 pub(crate) fn on_phai(id: i32) -> bool {
     match id {
-        crate::ID_TOOL_MENUBAR => true,
-        crate::ID_TOOL_TOOLBAR => false,
+        // the Menu bar and the Toolbar: on Phai OS a panel of class menubar, a row of flat buttons
+        crate::ID_TOOL_MENUBAR | crate::ID_TOOL_TOOLBAR => true,
         _ => crate::tool_kind(id).is_none_or(|k| phai_form::surface::kind_of(k).is_some()),
     }
 }
@@ -473,6 +473,6 @@ mod tests {
         for k in [Kind::Timer, Kind::Grid, Kind::Chart] {
             assert!(!on_phai(id(k)), "{k:?}");
         }
-        assert!(on_phai(crate::ID_TOOL_MENUBAR) && !on_phai(crate::ID_TOOL_TOOLBAR) && on_phai(crate::ID_TOOL_PUB));
+        assert!(on_phai(crate::ID_TOOL_MENUBAR) && on_phai(crate::ID_TOOL_TOOLBAR) && on_phai(crate::ID_TOOL_PUB));
     }
 }

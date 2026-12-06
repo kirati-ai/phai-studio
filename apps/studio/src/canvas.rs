@@ -29,7 +29,19 @@ pub const MENU: i32 = 22;
 
 /// The height of the window frame drawn above the form: its title bar, and its menu bar.
 pub fn chrome(f: &phai_form::FormFile) -> i32 {
-    TITLE + if f.menu.is_empty() { 0 } else { MENU }
+    // a form for Phai OS has its menu bar inside it (a panel of class menubar), not over it
+    TITLE + if f.menu.is_empty() || phai_form::surface::is_phai(f) { 0 } else { MENU }
+}
+
+/// Where the form's toolbar is, in the form: its top and height - along the top on Windows, the
+/// row of buttons under the menu bar on Phai OS.
+fn tool_strip(f: &phai_form::FormFile) -> (i32, i32) {
+    if phai_form::surface::is_phai(f) {
+        let r = phai_form::surface::toolbar_row(f);
+        (r[1], r[3])
+    } else {
+        (0, win::TOOLBAR_HEIGHT)
+    }
 }
 
 /// The tray chip of the form's menu bar, and of its toolbar - not controls, so no index of one.
@@ -709,9 +721,15 @@ impl Canvas {
             let _ = Gdi::ClientToScreen(self.hwnd, &mut o);
         }
         let ty = top_left().1;
-        let bar = RECT { left: o.x + p(ox), top: o.y + p(ty + TITLE), right: o.x + p(ox + width), bottom: o.y + p(ty + TITLE + MENU) };
-        let font = win::font(self.hwnd, 0, false);
+        let mut bar = RECT { left: o.x + p(ox), top: o.y + p(ty + TITLE), right: o.x + p(ox + width), bottom: o.y + p(ty + TITLE + MENU) };
         let mut x = ox + 8;
+        // a form for Phai OS: its menu bar is its panel of class menubar
+        if let Some(b) = phai_form::surface::menubar_rect(f).filter(|_| phai_form::surface::is_phai(f)) {
+            let oy = origin(f).1;
+            bar = RECT { left: o.x + p(ox + b[0]), top: o.y + p(oy + b[1]), right: o.x + p(ox + b[0] + b[2]), bottom: o.y + p(oy + b[1] + b[3]) };
+            x = ox + b[0] + 6;
+        }
+        let font = win::font(self.hwnd, 0, false);
         let mut tops = Vec::new();
         for m in &f.menu {
             let (w, _) = win::measure(self.hwnd, font, &phai_form::bars::shown(&m.label));
@@ -732,7 +750,8 @@ impl Canvas {
         unsafe {
             let _ = Gdi::ClientToScreen(self.hwnd, &mut o);
         }
-        RECT { left: o.x + p(ox), top: o.y + p(oy), right: o.x + p(ox + f.form.size[0]), bottom: o.y + p(oy + win::TOOLBAR_HEIGHT) }
+        let (at, h) = tool_strip(f);
+        RECT { left: o.x + p(ox), top: o.y + p(oy + at), right: o.x + p(ox + f.form.size[0]), bottom: o.y + p(oy + at + h) }
     }
 
     /// The toolbar button under a screen point, on the form's own toolbar.
@@ -1121,7 +1140,8 @@ impl Canvas {
         let (lx, ly) = top_left();
         let inside_x = p.0 >= lx && p.0 < lx + size[0];
         // The form's toolbar: designed on it, the button clicked chosen.
-        if inside_x && !s.doc.form.toolbar.is_empty() && p.1 >= top && p.1 < top + win::TOOLBAR_HEIGHT {
+        let (at, strip) = tool_strip(&s.doc.form);
+        if inside_x && !s.doc.form.toolbar.is_empty() && p.1 >= top + at && p.1 < top + at + strip {
             s.select(None);
             self.place_handles();
             let mut sp = POINT::default();
@@ -1385,8 +1405,8 @@ fn paint_frame(dc: Gdi::HDC, h: HWND, f: &phai_form::FormFile, size: [i32; 2]) {
     unsafe {
         Gdi::SelectObject(dc, font.into());
     }
-    // The menu bar, on the window's own colour.
-    if !f.menu.is_empty() {
+    // The menu bar, on the window's own colour (a form for Phai OS has its own, inside it).
+    if !f.menu.is_empty() && !phai_form::surface::is_phai(f) {
         let bar = RECT { left: p(ox), top: p(top + TITLE), right: p(ox + width), bottom: p(top + TITLE + MENU) };
         win::fill(dc, &bar, window);
         let mut x = ox + 8;
@@ -1770,7 +1790,8 @@ extern "system" fn surface_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
         wm::WM_LBUTTONDBLCLK => {
             if let Some(s) = studio() {
                 let y = phai_ui::layout::unscale(win::point_of(l).1, win::dpi(h));
-                if !s.doc.form.toolbar.is_empty() && y < win::TOOLBAR_HEIGHT && s.selected.is_none() {
+                let (at, strip) = tool_strip(&s.doc.form);
+                if !s.doc.form.toolbar.is_empty() && y >= at && y < at + strip && s.selected.is_none() {
                     s.edit_toolbar();
                 } else {
                     s.add_handler_for_selected();

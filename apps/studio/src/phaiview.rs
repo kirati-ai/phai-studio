@@ -205,9 +205,21 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
         phai_surface::rgba((14.0 - 6.0 * t) as u8, (34.0 - 12.0 * t) as u8, (24.0 - 9.0 * t) as u8, 255)
     });
     // each control's classes as its `_ui.rs` will have them (its cursor among them)
-    let classes: Vec<String> = f.control.iter().map(phai_form::surface::classes).collect();
-    let controls: Vec<Control> = f
+    // the form's controls where the canvas has them, then its toolbar's buttons (the Toolbar on
+    // Phai OS: a row of flat icon buttons, phai_form::surface::toolbar_controls)
+    let all: Vec<phai_form::Control> = f
         .control
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let mut c = c.clone();
+            c.bounds = rects.get(i).copied().or(c.bounds);
+            c
+        })
+        .chain(phai_form::surface::toolbar_controls(f))
+        .collect();
+    let classes: Vec<String> = all.iter().map(phai_form::surface::classes).collect();
+    let controls: Vec<Control> = all
         .iter()
         .enumerate()
         .filter_map(|(i, c)| {
@@ -215,7 +227,7 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
                 kind: kind_of(c.kind)?,
                 id: &c.id,
                 text: c.text.as_deref().unwrap_or(""),
-                bounds: rects.get(i).copied().or(c.bounds).unwrap_or([0, 0, 80, 24]),
+                bounds: c.bounds.unwrap_or([0, 0, 80, 24]),
                 anchor: phai_surface::LEFT | phai_surface::TOP,
                 class: classes[i].as_str(),
                 image: c.image.as_deref().unwrap_or(""),
