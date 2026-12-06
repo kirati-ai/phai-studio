@@ -41,6 +41,27 @@ Phai Studio, part of the Phai family by Monrak Net. Read this first, then:
   when it changes a decision in front of you. What looks "too big" is judged by the world before AI.
 - Write down what you did, as the repository's handoff does, so the next person or AI can carry on.
 
+## Phai Studio is the eldest (in step with D:\Project.Rust\CLAUDE.md)
+
+- **Phai Studio is the eldest: nothing slips past it** (the owner, 2026-12-06: "ฉันให้ phai studio เป็นพี่ใหญ่สุดเลยใน
+  project ของฉันทั้งหมด ทุกอย่างต้องมาผ่าน phai studio", "ใหญ่สุดแล้ว จะต้องรอดสายตาเราไม่ได้"). Every session, when it
+  starts and before it commits, runs Studio's check of the whole garden:
+  `D:\Project.Rust\phai-studio\target\debug\phai-studio.exe check D:\Project.Rust\Phai.phw`
+  (Studio's `apps/studio/src/watch.rs`; build Studio first if the exe is missing; opening Phai.phw in Studio shows
+  the same in Output). It ends with 1 when it sees something. **If it says:**
+  1. **a project beside the workspace that is not in it** (a folder with a Cargo.toml or a `.phj`; "a copy of" one
+     in it): tell the owner. Add it to Phai.phw with its `.phj` only when the owner says; a copy is never deleted
+     without asking. phai-suite waits (the owner, 2026-12-06: "ยังก่อน มันเป็น project เริ่มแรก"): it has neither,
+     so the check does not count it.
+  2. **a project of the workspace missing, or without its `.phj`**: the project's own session gives it one
+     (Studio: File > Open the folder writes it), or Phai.phw is corrected with the owner.
+  3. **a form whose `_ui.rs` is not what this Studio writes** (edited by hand, a form changed outside Studio, or
+     written by an older Studio): the project's own session opens the form in Studio and saves it, or runs
+     `phai-studio --gen <its folder>`, builds, and commits. Never edit `_ui.rs` by hand: if Studio cannot write
+     what the program needs, that is a request to Studio (3 becomes 4).
+  4. **requests still waiting** (phai-studio/docs/requests.md, "รอทำ"): Studio's session takes them, in the order
+     the owner gives; another project's session only writes them.
+
 ## Why Phai exists
 
 Phai (ไผ่, bamboo) is digital bamboo, given as วิทยาทาน: free to use, to learn from and to build
@@ -59,6 +80,7 @@ That includes AI: Phai AI is to be a local AI, so the work never depends on any 
 | D:\Project.Rust\phai-os | Phai OS (Alpine + Rust), two editions: server/ (later home of Phai AI and Phai Security) and desktop/ (one install, everything, in Thai: "anything") |
 | D:\Project.Rust\phai-desk | Phai Desk: remote support and IT assets (Rust agent, console made with Studio) |
 | D:\Project.NET\phai-suite | Phai Suite: a server plus all Phai programs, installed in one go |
+| D:\Project.Rust\phai-browser | **Phai Browser**: Phai's web browser, a Rust shell designed in Studio on Servo with Phai's patches (Thai numbers, @counter-style); its engine is Phai Web Runtime, which Studio's browser control uses |
 | Phai ERP (phai-erp.monrak.net) | Thai ERP on the web (PHP), MIT |
 
 This section and the ones above are the same in every Phai repository; keep them alike.
