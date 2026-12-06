@@ -157,6 +157,16 @@ impl Painter for GdiPaint {
     fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
         self.measure(s, size, bold).0 as f32 / self.px.scale
     }
+    fn icon_sized(&mut self, name: &str, r: Rect, color: (u8, u8, u8)) {
+        // the project's icon drawn as large as the place (a dock's swollen tile), else as any icon
+        let s = self.px.scale;
+        let size = (r.w.min(r.h) as f32 * s).round() as i32;
+        if let Some(cov) = self.icons.as_deref().and_then(|f| crate::icons::coverage(f, name, size)) {
+            self.px.mask(&cov, size, size, (r.x as f32 * s).round() as i32, (r.y as f32 * s).round() as i32, color);
+        } else {
+            self.icon(name, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, color);
+        }
+    }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: (u8, u8, u8)) {
         let s = self.px.scale;
         let size = (16.0 * s).round() as i32;
@@ -223,10 +233,21 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
     if let Some(first) = controls.iter().find(|c| c.is("nav")) {
         live.check_nav(&form, first.id);
     }
+    // a dock: a few of the project's icons, the second swollen as under the pointer
+    let mut springs = phai_surface::spring::Springs::default();
+    for c in controls.iter().filter(|c| c.kind == phai_surface::Kind::Panel && c.is("dock")) {
+        let mut names: Vec<String> = icons.map(crate::icons::list).unwrap_or_default().into_iter().map(|(n, _)| n).take(6).collect();
+        if names.is_empty() {
+            names = ["folder", "settings", "search", "document", "picture"].map(String::from).to_vec();
+        }
+        let items = names.iter().enumerate().map(|(i, n)| { let it = phai_surface::dock::Item::new(n.clone(), n.clone()).icon(n.clone()); if i == 0 { it.open(true) } else { it } }).collect();
+        live.docks.insert(c.id.to_string(), phai_surface::Dock { items, programs: names.len() });
+        springs.set(&format!("{}.{}#dock1", f.form.name, c.id), 1.0);
+    }
     for c in controls.iter().filter(|c| c.kind == phai_surface::Kind::Progress) {
         live.value.insert(c.id.to_string(), 0.6);
     }
-    phai_surface::draw(&mut p, &form, Rect::new(0, 0, fw, fh), &live, None);
+    phai_surface::draw(&mut p, &form, Rect::new(0, 0, fw, fh), &live, Some(&springs));
     // floating words and the window's thin edge, as the running program shows them
     phai_surface::draw_over(&mut p, &form, Rect::new(0, 0, fw, fh), &live, None);
     phai_surface::edge(&mut p, Rect::new(0, 0, fw, fh), &live.theme);

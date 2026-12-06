@@ -135,6 +135,31 @@ impl Pixels {
         });
     }
 
+    /// The genie ([`crate::genie`]): `pic` (`pw` by `ph`, premultiplied `0xAARRGGBB` as these
+    /// pixels are) poured between `from` (the window) and `to` (its tile), design pixels, at `t`.
+    pub fn genie(&mut self, pic: &[u32], pw: usize, ph: usize, from: Rect, to: Rect, t: f32) {
+        if pw == 0 || ph == 0 || pic.len() < pw * ph {
+            return;
+        }
+        let s = self.scale;
+        let dev = |r: Rect| Rect::new((r.x as f32 * s).round() as i32, (r.y as f32 * s).round() as i32, (r.w as f32 * s).round() as i32, (r.h as f32 * s).round() as i32);
+        let alpha = crate::genie::alpha(t);
+        for row in crate::genie::rows(dev(from), dev(to), t) {
+            if row.y < 0 || row.y >= self.h {
+                continue;
+            }
+            let sy = ((row.v * ph as f32) as usize).min(ph - 1);
+            for x in (row.left as i32).max(0)..(row.right.ceil() as i32).min(self.w) {
+                let u = (x as f32 + 0.5 - row.left) / (row.right - row.left);
+                let sx = ((u.clamp(0.0, 0.999) * pw as f32) as usize).min(pw - 1);
+                let c = pic[sy * pw + sx];
+                if c >> 24 != 0 {
+                    self.put(x, row.y, times(c, alpha));
+                }
+            }
+        }
+    }
+
     /// A picture (`pw` by `ph`, R G B A each, not premultiplied) at device (x, y), over what is
     /// there, pixel for pixel: a cursor shown in the designer.
     pub fn picture(&mut self, rgba: &[u8], pw: i32, ph: i32, x: i32, y: i32) {
@@ -167,6 +192,27 @@ impl Pixels {
 mod tests {
     use super::*;
     use crate::rgba;
+
+    /// The genie on pixels: at first the window's picture where it stands, part way poured toward
+    /// its tile (narrower near it), at the end gone; at a scale of 2 in device pixels.
+    #[test]
+    fn the_genie_pours_a_picture() {
+        let pic = vec![rgba(255, 0, 0, 255); 40 * 30];
+        let (win, tile) = (Rect::new(10, 10, 40, 30), Rect::new(60, 80, 10, 10));
+        let mut p = Pixels::new(200, 200, 2.0);
+        p.genie(&pic, 40, 30, win, tile, 0.0);
+        assert_eq!(p.at(30, 30), rgba(255, 0, 0, 255), "the window as it is");
+        assert_eq!(p.at(110, 30), 0);
+        let width = |p: &Pixels, y: i32| (0..p.w).filter(|&x| p.at(x, y) != 0).count();
+        let mut p = Pixels::new(200, 200, 2.0);
+        p.genie(&pic, 40, 30, win, tile, 0.6);
+        let ys: Vec<i32> = (0..200).filter(|&y| width(&p, y) > 0).collect();
+        assert!(!ys.is_empty() && ys[0] > 20, "slid down: {:?}", ys.first());
+        assert!(width(&p, *ys.last().unwrap()) < width(&p, ys[0]), "narrower toward the tile");
+        let mut p = Pixels::new(200, 200, 2.0);
+        p.genie(&pic, 40, 30, win, tile, 1.0);
+        assert!(p.px.iter().all(|c| *c == 0), "gone");
+    }
 
     /// The distance is negative inside, zero on the edge, and rounds the corners.
     #[test]

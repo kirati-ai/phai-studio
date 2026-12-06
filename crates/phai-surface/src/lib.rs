@@ -18,8 +18,10 @@ pub mod chips;
 pub mod combo;
 pub mod cursor;
 pub mod dialog;
+pub mod dock;
 pub mod document;
 pub mod edit;
+pub mod genie;
 pub mod list;
 pub mod menu;
 pub mod pixels;
@@ -30,6 +32,7 @@ pub mod theme;
 pub use chips::Chip;
 pub use cursor::Cursor;
 pub use dialog::Dialog;
+pub use dock::Dock;
 pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
 pub use combo::Combo;
@@ -122,6 +125,11 @@ pub trait Painter {
     fn width(&mut self, s: &str, size: f32, bold: bool) -> f32;
     /// Phai's 16 px icon `name` (assets/icons in phai-os), its top-left at (x, y).
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb);
+    /// Icon `name` drawn to fill `r` (a dock's tile, swollen): a painter that draws icons at one
+    /// size draws it at 24 in the middle of `r`.
+    fn icon_sized(&mut self, name: &str, r: Rect, color: Rgb) {
+        self.icon(name, r.x + (r.w - 24) / 2, r.y + (r.h - 24) / 2, color);
+    }
     /// A picture (`w` x `h`, R G B A each) drawn into `dest` (the program has scaled it to fit:
     /// `dest` is its size). A painter that cannot draw pictures draws nothing.
     fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: Rect) {
@@ -287,6 +295,8 @@ pub struct Live {
     pub tabs: HashMap<String, Tabs>,
     /// Each panel of class `chips`'s chips, by id (a bookmarks bar).
     pub chips: HashMap<String, Vec<Chip>>,
+    /// Each panel of class `dock`'s tiles, by id ([`dock`]).
+    pub docks: HashMap<String, Dock>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
     pub theme: Theme,
     /// Pictures from the program on panels and pictures, by id ([`Live::set_image`]).
@@ -673,6 +683,9 @@ impl<'a> Form<'a> {
         if let Some(c) = self.hit(area, live, x, y) {
             return vec![self.key(c)];
         }
+        if let Some((c, i)) = self.dock_hit(area, live, x, y) {
+            return vec![format!("{}#dock{i}", self.key(c))];
+        }
         match self.tab_hit(area, live, x, y, false) {
             Some((c, part)) => {
                 let k = self.key(c);
@@ -706,6 +719,16 @@ impl<'a> Form<'a> {
         } else {
             Cursor::Default
         }
+    }
+
+    /// The tile at (x, y) in a panel of class `dock`, if any: the panel and the tile's place in its
+    /// items ([`Live::docks`]); the program knows what it is by its id.
+    pub fn dock_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::Panel && c.is("dock") && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
+            let d = live.docks.get(c.id)?;
+            dock::hit(r, d, x, y).map(|i| (c, i))
+        })
     }
 
     /// The chip at (x, y) in a panel of class `chips`, if any: the panel and the chip's place in
@@ -883,6 +906,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Panel if c.is("bar") => p.fill(r, Theme::solid(t.bar)),
             // beside a row of tabs (where a window's own buttons go): the colour behind the tabs
             Kind::Panel if c.is("frame") => p.fill(r, Theme::solid(t.frame)),
+            // a dock: the program's tiles, swelling under the pointer as a Mac's
+            Kind::Panel if c.is("dock") => {
+                if let Some(d) = live.docks.get(c.id) {
+                    let key = form.key(c);
+                    let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#dock{i}"))).unwrap_or(0.0);
+                    dock::draw(p, r, d, t, &lit);
+                }
+            }
             // a row of chips the program fills (a bookmarks bar)
             Kind::Panel if c.is("chips") => {
                 if let Some(list) = live.chips.get(c.id) {
@@ -1442,6 +1473,37 @@ mod tests {
         assert_eq!(FORM.cursor_at(area, &live, 10, 60), Cursor::Text);
         assert_eq!(FORM.cursor_at(area, &live, 250, 60), Cursor::Help);
         assert_eq!(FORM.controls[1].cursor(), None);
+    }
+
+    /// A dock in a form (docs/requests.md 7): its tiles drawn from the program's items, the one under
+    /// the pointer found and its spring named, swelling with its name over it.
+    #[test]
+    fn a_dock_in_a_form() {
+        static FORM: Form = Form {
+            name: "Desk",
+            title: "",
+            size: [800, 200],
+            controls: &[ctl(Kind::Panel, "dock", "", [0, 100, 800, 100], LEFT | BOTTOM | RIGHT, "dock", "", "")],
+        };
+        let area = Rect::new(0, 0, 800, 200);
+        let mut live = Live::default();
+        live.docks.insert(
+            "dock".into(),
+            Dock { items: vec![dock::Item::new("files", "ไฟล์").icon("folder").open(true), dock::Item::new("term", "เทอร์มินัล").icon("terminal")], programs: 2 },
+        );
+        let (_, tiles) = dock::places(Rect::new(0, 100, 800, 100), &live.docks["dock"]);
+        let (c, i) = FORM.dock_hit(area, &live, tiles[1].x + 5, tiles[1].y + 5).expect("the second tile");
+        assert_eq!((c.id, i), ("dock", 1));
+        assert_eq!(FORM.hover_keys(area, &live, tiles[1].x + 5, tiles[1].y + 5), vec!["Desk.dock#dock1".to_string()]);
+        let mut s = Springs::default();
+        s.set("Desk.dock#dock1", 1.0);
+        let mut p = Paper::new(800, 200);
+        draw(&mut p, &FORM, area, &live, Some(&s));
+        assert!(p.words.iter().any(|w| w.0 == "เทอร์มินัล"), "its name over it: {:?}", p.words);
+        assert!(p.icons.iter().any(|ic| ic.0 == "folder") && p.icons.iter().any(|ic| ic.0 == "terminal" && ic.3 == EMERALD), "{:?}", p.icons);
+        assert!(p.glass.iter().any(|g| g.h == dock::H && g.w > tiles.len() as i32 * dock::TILE), "the glass, widened");
+        live.docks.clear();
+        assert_eq!(FORM.dock_hit(area, &live, tiles[1].x + 5, tiles[1].y + 5), None);
     }
 
     /// A list of programs as Windows' Installed apps (docs/requests.md 10): class compact's thin
