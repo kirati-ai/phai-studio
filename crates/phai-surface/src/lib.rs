@@ -236,7 +236,7 @@ pub struct Control<'a> {
     /// x, y, width, height in the form as designed.
     pub bounds: [i32; 4],
     pub anchor: u8,
-    /// Classes, space-separated: `nav`, `primary`, `choice`, `flat`, `heading`, `dim`, `card`, `line`, `bar`, `frame`.
+    /// Classes, space-separated (`cursor-<css>`: the pointer's shape over it): `nav`, `primary`, `choice`, `flat`, `heading`, `dim`, `card`, `line`, `bar`, `frame`.
     pub class: &'a str,
     /// An icon's name (a nav row's, a picture's).
     pub image: &'a str,
@@ -251,6 +251,11 @@ impl Control<'_> {
     /// Whether it has class `name`.
     pub fn is(&self, name: &str) -> bool {
         self.class.split_whitespace().any(|c| c == name)
+    }
+    /// The pointer's shape over it, as the form says (`cursor = "pointer"`, written by Studio as
+    /// the class `cursor-pointer`); none: the kind's own.
+    pub fn cursor(&self) -> Option<Cursor> {
+        self.class.split_whitespace().find_map(|c| Cursor::from_css(c.strip_prefix("cursor-")?))
     }
 }
 
@@ -688,6 +693,12 @@ impl<'a> Form<'a> {
             if m.hit(area, x, y) != MenuHit::Outside {
                 return Cursor::Default;
             }
+        }
+        // the shape the form gives the control under the pointer (phai-os's request 8: no longer
+        // guessed from its class by the program)
+        let rects = self.layout(area);
+        if let Some(shape) = self.controls.iter().zip(rects).rev().find(|(c, r)| !live.hidden.contains(c.id) && r.contains(x, y)).and_then(|(c, _)| c.cursor()) {
+            return shape;
         }
         let on_page = self.doc_box(area, live, x, y).is_some_and(|(c, r)| live.docs.get(c.id).cloned().unwrap_or_default().at(r, x, y).is_some());
         if self.text_box(area, live, x, y).is_some() || on_page {
@@ -1407,6 +1418,30 @@ mod tests {
         live.focus = None;
         assert!(FORM.tab(&mut live, false));
         assert_eq!(live.focus.as_deref(), Some("scale"));
+    }
+
+    /// The pointer's shape the form gives a control (docs/requests.md 8): a hand over a button
+    /// that says pointer, an arrow over one that says nothing, the I-beam in a text box.
+    #[test]
+    fn a_control_s_own_cursor() {
+        static FORM: Form = Form {
+            name: "C",
+            title: "",
+            size: [300, 100],
+            controls: &[
+                ctl(Kind::Button, "go", "ไป", [0, 0, 100, 40], LEFT | TOP, "primary cursor-pointer", "", "go"),
+                ctl(Kind::Button, "plain", "เฉยๆ", [100, 0, 100, 40], LEFT | TOP, "", "", "x"),
+                ctl(Kind::Edit, "e", "", [0, 50, 200, 40], LEFT | TOP, "", "", ""),
+                ctl(Kind::Panel, "help", "", [200, 0, 100, 100], LEFT | TOP, "cursor-help nonsense", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 300, 100);
+        let live = Live::default();
+        assert_eq!(FORM.cursor_at(area, &live, 10, 10), Cursor::Pointer);
+        assert_eq!(FORM.cursor_at(area, &live, 110, 10), Cursor::Default);
+        assert_eq!(FORM.cursor_at(area, &live, 10, 60), Cursor::Text);
+        assert_eq!(FORM.cursor_at(area, &live, 250, 60), Cursor::Help);
+        assert_eq!(FORM.controls[1].cursor(), None);
     }
 
     /// A list of programs as Windows' Installed apps (docs/requests.md 10): class compact's thin

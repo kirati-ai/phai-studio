@@ -7,6 +7,7 @@ phai-icon - Phai's icons (docs/icons.md)
 
 Usage:
   phai-icon check FILE...              say what in each file is outside the subset, by line
+                                       (in a folder cursors/: fixed colours, and a hotspot)
   phai-icon draw FILE SIZE OUT.png [RRGGBB]
                                        draw FILE at SIZE x SIZE pixels (colour 000000)
   phai-icon sheet DIR OUT SIZE...      draw every icon of DIR at each SIZE into OUT/SIZE/NAME.png
@@ -18,8 +19,8 @@ fn kind_of(path: &str) -> phai_icon::Kind {
     if p.ends_with("-logo.svg") {
         return phai_icon::Kind::Logo;
     }
-    // the mark and the program icons in colour (assets/apps) may use fixed colours
-    if p.contains("/mark/") || p.contains("/apps/") {
+    // the mark, the program icons in colour (assets/apps) and the cursors may use fixed colours
+    if p.contains("/mark/") || p.contains("/apps/") || p.contains("/cursors/") {
         phai_icon::Kind::Mark
     } else {
         phai_icon::Kind::Icon
@@ -28,6 +29,10 @@ fn kind_of(path: &str) -> phai_icon::Kind {
 
 fn load(path: &str) -> Result<phai_icon::Icon, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    // a cursor (in a folder named cursors) also needs its hotspot inside it
+    if kind_of(path) == phai_icon::Kind::Mark && path.replace(std::path::MAIN_SEPARATOR, "/").contains("/cursors/") {
+        return phai_icon::cursor::read_cursor(&text).map(|c| c.icon).map_err(|ps| ps.iter().map(|p| format!("{path}: {p}")).collect::<Vec<_>>().join("\n"));
+    }
     phai_icon::read(&text, kind_of(path)).map_err(|ps| ps.iter().map(|p| format!("{path}: {p}")).collect::<Vec<_>>().join("\n"))
 }
 

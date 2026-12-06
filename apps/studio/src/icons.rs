@@ -35,6 +35,31 @@ pub fn folder(path: &Path) -> Option<PathBuf> {
     Some(dir.join(if p.icons.trim().is_empty() { "icons" } else { p.icons.trim() }))
 }
 
+/// The cursor folder of the project `path` is in (phai-os's request 8): the one its `.phj` names
+/// (`cursors = "assets/cursors"`), else `cursors` beside it.
+pub fn cursor_folder(path: &Path) -> Option<PathBuf> {
+    let phj = project_file(path)?;
+    let p = Project::read(&phj).ok()?;
+    let dir = phj.parent()?;
+    Some(dir.join(if p.cursors.trim().is_empty() { "cursors" } else { p.cursors.trim() }))
+}
+
+/// The cursors of `folder`: each file's name (a CSS `cursor` keyword), sorted.
+pub fn cursor_names(folder: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".svg").map(str::to_string)).collect();
+    v.sort();
+    v
+}
+
+/// Cursor `name` of `folder` drawn `px` square in its own colours: R G B A, and its hotspot in
+/// pixels. None when there is no such file or it is not a cursor (phai-icon's check).
+pub fn cursor(folder: &Path, name: &str, px: usize) -> Option<(Vec<u8>, (usize, usize))> {
+    let text = std::fs::read_to_string(folder.join(format!("{name}.svg"))).ok()?;
+    let c = phai_icon::cursor::read_cursor(&text).ok()?;
+    let img = phai_icon::draw::draw(&c.icon, px, px, (0, 0, 0));
+    Some((img.rgba, phai_icon::cursor::hotspot_px(&c, px)))
+}
+
 /// The file of icon `name` for `px` pixels in `folder`: `16/name.svg` for 16 or fewer when there
 /// is one, else `name.svg`. A name may end in `-16` (phai-display's 16 px names).
 pub fn file(folder: &Path, name: &str, px: i32) -> Option<PathBuf> {
@@ -171,6 +196,33 @@ mod tests {
             Imported::Refused(why) => assert!(why.starts_with("bad.svg: "), "{why}"),
             other => panic!("{other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project's cursors (phai-os's request 8): the `.phj` names their folder, each is listed by
+    /// its CSS name and drawn in its own colours with its hotspot; a file without one is not a cursor.
+    #[test]
+    fn a_project_s_cursors() {
+        let root = std::env::temp_dir().join(format!("phai-cursors-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets/cursors")).unwrap();
+        std::fs::write(root.join("try.phj"), "name = \"Try\"
+cursors = \"assets/cursors\"
+").unwrap();
+        let arrow = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">
+<!-- the arrow. hotspot 4 2 -->
+<path d=\"M4 2V18.6L8.2 15.1L11 21.3L13.9 20L11.3 14H16.3Z\" fill=\"#F0FFF7\" stroke=\"#041E12\" stroke-width=\"1.2\"/>
+</svg>
+";
+        std::fs::write(root.join("assets/cursors/default.svg"), arrow).unwrap();
+        std::fs::write(root.join("assets/cursors/pointer.svg"), arrow.replace(" hotspot 4 2", "")).unwrap();
+        let folder = cursor_folder(&root.join("src/main.phf")).unwrap();
+        assert_eq!(folder, root.join("assets/cursors"));
+        assert_eq!(cursor_names(&folder), vec!["default".to_string(), "pointer".to_string()]);
+        let (rgba, hot) = cursor(&folder, "default", 32).expect("drawn");
+        assert_eq!((rgba.len(), hot), (32 * 32 * 4, (5, 3)));
+        assert!(rgba.chunks(4).any(|p| p[3] == 255 && p[0] > 200), "its light fill in its own colour");
+        assert!(cursor(&folder, "pointer", 32).is_none(), "no hotspot: not a cursor");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -28,6 +28,8 @@ repository = "https://github.com/kirati-ai/phai-os"
 | `cargo` | `Cargo.toml` ของ project (crate หรือ workspace) นับจาก folder ของ `.phj` | `Cargo.toml` ใน folder นั้น หรือ folder ที่อยู่สูงขึ้นไป |
 | `open` | ไฟล์ที่เปิดก่อน เป็นฟอร์มหรือไฟล์โค้ดก็ได้ นับจาก folder ของ `.phj` | ฟอร์มหลัก (`main_window`) ถ้าไม่มีก็ฟอร์มแรก ถ้าไม่มีก็ `src/main.rs` ถ้าไม่มีก็ `Cargo.toml` |
 | `repository` | ที่เก็บ source เช่นหน้า GitHub | ว่าง |
+| `icons` | โฟลเดอร์ไอคอน SVG ของไผ่ (docs/phaiform.md "ไอคอนของโปรเจกต์") | `icons` |
+| `cursors` | โฟลเดอร์ cursor SVG ของไผ่ ชื่อไฟล์เป็นคำของ `cursor` ใน CSS (`pointer.svg`) มีจุดชี้ในคอมเมนต์ `hotspot X Y` | `cursors` |
 
 Studio ข้าม key ที่ไม่รู้จัก ไฟล์ที่ Studio รุ่นใหม่กว่าเขียนจึงยังเปิดในรุ่นเก่าได้ New Project เขียน `<folder>.phj` ให้ทุกครั้ง
 

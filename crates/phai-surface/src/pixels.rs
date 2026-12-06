@@ -135,6 +135,21 @@ impl Pixels {
         });
     }
 
+    /// A picture (`pw` by `ph`, R G B A each, not premultiplied) at device (x, y), over what is
+    /// there, pixel for pixel: a cursor shown in the designer.
+    pub fn picture(&mut self, rgba: &[u8], pw: i32, ph: i32, x: i32, y: i32) {
+        for j in 0..ph {
+            for i in 0..pw {
+                let k = ((j * pw + i) * 4) as usize;
+                if let [r, g, b, a] = rgba[k..k + 4] {
+                    if a > 0 {
+                        self.put(x + i, y + j, crate::rgba(r, g, b, a));
+                    }
+                }
+            }
+        }
+    }
+
     /// Coverage `cov` (`mw` by `mh`, 0 to 255) at device (x, y), in `color`: words, icons.
     pub fn mask(&mut self, cov: &[u8], mw: i32, mh: i32, x: i32, y: i32, color: (u8, u8, u8)) {
         for j in 0..mh {

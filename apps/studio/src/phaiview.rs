@@ -182,6 +182,12 @@ impl Painter for GdiPaint {
 /// The form as phai-surface draws it, each control where `rects` puts it (design pixels, in the
 /// form's order: where the canvas's windows are now, so a drag shows as it goes).
 pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>) -> Pixels {
+    picture_with(f, rects, scale, icons, None)
+}
+
+/// The same, each control that has a cursor (`cursor = "pointer"`) showing it at its bottom-right
+/// corner, drawn from the project's `cursors` folder as Phai OS will show it (phai-os's request 8).
+pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>) -> Pixels {
     let [fw, fh] = f.form.size;
     let mut p = GdiPaint::new((fw as f32 * scale).round() as i32, (fh as f32 * scale).round() as i32, scale);
     p.icons = icons.map(std::path::Path::to_path_buf);
@@ -190,6 +196,8 @@ pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std:
         let t = (y as f32 / fh.max(1) as f32).clamp(0.0, 1.0);
         phai_surface::rgba((14.0 - 6.0 * t) as u8, (34.0 - 12.0 * t) as u8, (24.0 - 9.0 * t) as u8, 255)
     });
+    // each control's classes as its `_ui.rs` will have them (its cursor among them)
+    let classes: Vec<String> = f.control.iter().map(phai_form::surface::classes).collect();
     let controls: Vec<Control> = f
         .control
         .iter()
@@ -201,7 +209,7 @@ pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std:
                 text: c.text.as_deref().unwrap_or(""),
                 bounds: rects.get(i).copied().or(c.bounds).unwrap_or([0, 0, 80, 24]),
                 anchor: phai_surface::LEFT | phai_surface::TOP,
-                class: c.class.as_deref().unwrap_or(""),
+                class: classes[i].as_str(),
                 image: c.image.as_deref().unwrap_or(""),
                 font_size: c.font_size.unwrap_or(0),
                 bold: c.bold.unwrap_or(false),
@@ -222,6 +230,17 @@ pub fn picture(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std:
     // floating words and the window's thin edge, as the running program shows them
     phai_surface::draw_over(&mut p, &form, Rect::new(0, 0, fw, fh), &live, None);
     phai_surface::edge(&mut p, Rect::new(0, 0, fw, fh), &live.theme);
+    if let Some(folder) = cursors {
+        let px = (20.0 * scale).round() as usize;
+        for c in &controls {
+            let Some(shape) = c.cursor() else { continue };
+            if let Some((rgba, _)) = crate::icons::cursor(folder, shape.css(), px) {
+                let [x, y, w, h] = c.bounds;
+                let (dx, dy) = (((x + w) as f32 * scale) as i32 - px as i32 - 2, ((y + h) as f32 * scale) as i32 - px as i32 - 2);
+                p.px.picture(&rgba, px as i32, px as i32, dx, dy);
+            }
+        }
+    }
     std::mem::replace(&mut p.px, Pixels::new(0, 0, 1.0))
 }
 
@@ -294,5 +313,50 @@ bounds = [280, 150, 100, 34]
         // the heading's words: some pixels in its row are near white
         let lit = (180 * 3 / 2..390 * 3 / 2).flat_map(|x| (12 * 3 / 2..44 * 3 / 2).map(move |y| (x, y))).filter(|&(x, y)| pic.at(x, y) >> 16 & 0xff > 180).count();
         assert!(lit > 100, "the heading drawn: {lit} light pixels");
+    }
+
+    /// A control's cursor shows at its bottom-right corner, drawn from the project's cursors in
+    /// their own colours (phai-os's request 8); one without a cursor shows none.
+    #[test]
+    fn a_control_s_cursor_shows_in_the_designer() {
+        let dir = std::env::temp_dir().join(format!("phai-view-cursors-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a solid red square, its hotspot in its corner: easy to find among the glass
+        std::fs::write(dir.join("pointer.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">
+<!-- hotspot 0 0 -->
+<rect width=\"24\" height=\"24\" fill=\"#FF0000\"/>
+</svg>
+").unwrap();
+        let src = "format = 1
+
+[form]
+name = \"C\"
+title = \"\"
+size = [300, 100]
+platform = \"phai\"
+
+[[control]]
+kind = \"button\"
+id = \"go\"
+text = \"ไป\"
+cursor = \"pointer\"
+bounds = [10, 10, 100, 40]
+
+[[control]]
+kind = \"button\"
+id = \"plain\"
+text = \"เฉยๆ\"
+bounds = [150, 10, 100, 40]
+";
+        let f = FormFile::parse(src).unwrap();
+        let rects: Vec<[i32; 4]> = f.control.iter().map(|c| c.bounds.unwrap()).collect();
+        let pic = picture_with(&f, &rects, 1.0, None, Some(&dir));
+        let red = |x: i32, y: i32| {
+            let c = pic.at(x, y);
+            (c >> 16 & 0xff) > 200 && (c >> 8 & 0xff) < 60
+        };
+        assert!(red(110 - 12, 50 - 12), "the cursor at go's corner: {:08x}", pic.at(98, 38));
+        assert!(!red(250 - 12, 50 - 12), "none at plain's");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

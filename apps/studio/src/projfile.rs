@@ -27,6 +27,9 @@ pub struct Project {
     pub repository: String,
     /// The project's icon folder (Phai's SVG icons, icons.rs), from the `.phj`'s folder; empty = `icons`.
     pub icons: String,
+    /// The project's cursors (Phai's SVG cursors, one a CSS `cursor` keyword), from the `.phj`'s
+    /// folder; empty = `cursors`.
+    pub cursors: String,
 }
 
 /// A `.phw`: several projects opened together.
@@ -124,6 +127,7 @@ impl Project {
                     "open" => p.open = v,
                     "repository" => p.repository = v,
                     "icons" => p.icons = v,
+                    "cursors" => p.cursors = v,
                     _ => {}
                 },
                 Line::Blank => {}
@@ -135,7 +139,7 @@ impl Project {
     /// The text of a `.phj`: what is set, in a fixed order, under a line saying what the file is.
     pub fn write(&self) -> String {
         let mut out = String::from("# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md).\n");
-        for (k, v) in [("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository), ("icons", &self.icons)] {
+        for (k, v) in [("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository), ("icons", &self.icons), ("cursors", &self.cursors)] {
             if !v.is_empty() {
                 out += &format!("{k} = {}\n", quote(v));
             }
@@ -305,7 +309,7 @@ later = "a key a newer Studio writes"
 
     #[test]
     fn a_project_written_reads_back_the_same() {
-        let p = Project { name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into(), icons: "assets/icons".into() };
+        let p = Project { name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into(), icons: "assets/icons".into(), cursors: "assets/cursors".into() };
         let text = p.write();
         assert!(text.starts_with("# Phai Studio project"), "{text}");
         assert!(!text.contains("open ="), "what is not set is not written: {text}");

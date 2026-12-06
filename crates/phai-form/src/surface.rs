@@ -12,6 +12,37 @@ use crate::{parse_anchor, snake, FormFile, HasProps, Kind};
 /// The word in the form that makes it a form for Phai OS.
 pub const PLATFORM: &str = "phai";
 
+/// The CSS `cursor` keyword for a control's `cursor` (CSS's own words, or the Windows forms' older
+/// ones: hand, ibeam, cross, no, size_all, size_we, size_ns); none for the default or a word not known.
+pub fn css_cursor(v: &str) -> Option<&'static str> {
+    const CSS: &[&str] = &[
+        "none", "pointer", "context-menu", "help", "progress", "wait", "cell", "crosshair", "text", "vertical-text", "alias", "copy", "move", "no-drop", "not-allowed",
+        "grab", "grabbing", "e-resize", "n-resize", "ne-resize", "nw-resize", "s-resize", "se-resize", "sw-resize", "w-resize", "ew-resize", "ns-resize", "nesw-resize",
+        "nwse-resize", "col-resize", "row-resize", "all-scroll", "zoom-in", "zoom-out",
+    ];
+    let v = v.trim();
+    Some(match v {
+        "hand" => "pointer",
+        "ibeam" => "text",
+        "cross" => "crosshair",
+        "no" => "not-allowed",
+        "size_all" => "move",
+        "size_we" => "ew-resize",
+        "size_ns" => "ns-resize",
+        other => CSS.iter().copied().find(|c| *c == other)?,
+    })
+}
+
+/// A control's classes as its `_ui.rs` has them: its own, and `cursor-<css>` for its `cursor`.
+pub fn classes(c: &crate::Control) -> String {
+    let own = c.class.as_deref().unwrap_or("").trim().to_string();
+    match c.word("cursor").and_then(css_cursor) {
+        Some(css) if own.is_empty() => format!("cursor-{css}"),
+        Some(css) => format!("{own} cursor-{css}"),
+        None => own,
+    }
+}
+
 /// Whether `f` is a form for Phai OS.
 pub fn is_phai(f: &FormFile) -> bool {
     f.form.word("platform") == Some(PLATFORM)
@@ -108,7 +139,7 @@ pub fn generate(f: &FormFile, from: &str) -> String {
             lit(&c.id),
             lit(&words),
             anchor_bits(c.anchor.as_deref()),
-            lit(c.class.as_deref().unwrap_or("")),
+            lit(&classes(c)),
             lit(c.image.as_deref().unwrap_or("")),
             c.font_size.unwrap_or(0),
             c.bold.unwrap_or(false),
@@ -348,5 +379,26 @@ on_click = "restart"
         assert!(code.contains(r#"Control { kind: Kind::Combo, id: "scale", text: "ตามจอ\n100%\n200%", bounds: [10, 300, 200, 36], anchor: 3, class: "", image: "", font_size: 0, bold: false, on_click: "scale_changed" },"#), "{code}");
         assert!(code.contains("fn scale_changed(&mut self, sender: &Control)"), "its method in the trait");
         assert!(code.contains("\"scale_changed\" => events.scale_changed(c),"));
+    }
+
+    /// A control's cursor (docs/requests.md 8) goes into its classes as `cursor-<css>`, CSS's own
+    /// word or the Windows forms' older one; the default and words not known add nothing.
+    #[test]
+    fn a_phai_control_carries_its_cursor() {
+        let src = format!("{SRC}
+[[control]]
+kind = \"button\"
+id = \"go\"
+text = \"ไป\"
+class = \"primary\"
+cursor = \"hand\"
+bounds = [10, 300, 100, 36]
+");
+        let f = FormFile::parse(&src).unwrap();
+        assert!(generate(&f, "x.phf").contains(r#"class: "primary cursor-pointer""#));
+        assert_eq!(css_cursor("not-allowed"), Some("not-allowed"));
+        assert_eq!(css_cursor("default"), None);
+        assert_eq!(css_cursor("hand"), Some("pointer"));
+        assert_eq!(css_cursor("finger"), None);
     }
 }

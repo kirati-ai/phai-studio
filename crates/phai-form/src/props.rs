@@ -76,7 +76,13 @@ const EDIT_ON: &[&str] = &["double_click", "click", "f2"];
 const FIND: &[&str] = &["ctrl_f", "always", "off"];
 const FOCUSABLE: &[Kind] = &[Kind::Edit, Kind::Textarea, Kind::Rich, Kind::Button, Kind::Checkbox, Kind::Radio, Kind::Combo, Kind::List, Kind::Grid, Kind::Tree, Kind::Date, Kind::Number, Kind::Slider, Kind::Tabs, Kind::ListBox, Kind::CheckedList, Kind::Link, Kind::Masked, Kind::Calendar];
 const TEXTS: &[Kind] = &[Kind::Edit, Kind::Textarea, Kind::Rich, Kind::Number];
-const CURSORS: &[&str] = &["default", "hand", "ibeam", "wait", "cross", "help", "no", "size_all", "size_we", "size_ns"];
+// The Windows forms' words first, then CSS's `cursor` keywords (a Phai form's, and Phai's own
+// cursors are named so: phai-os's request 8).
+const CURSORS: &[&str] = &[
+    "default", "hand", "ibeam", "wait", "cross", "help", "no", "size_all", "size_we", "size_ns", "none", "pointer", "context-menu", "progress", "cell", "crosshair",
+    "text", "vertical-text", "alias", "copy", "move", "no-drop", "not-allowed", "grab", "grabbing", "e-resize", "n-resize", "ne-resize", "nw-resize", "s-resize",
+    "se-resize", "sw-resize", "w-resize", "ew-resize", "ns-resize", "nesw-resize", "nwse-resize", "col-resize", "row-resize", "all-scroll", "zoom-in", "zoom-out",
+];
 
 pub const CONTROL: &[Spec] = &[
     // Every control.

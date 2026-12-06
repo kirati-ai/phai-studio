@@ -90,18 +90,22 @@ pub fn tooltip(h: HWND, text: &str) {
 static CURSORS: Mutex<Option<HashMap<isize, u16>>> = Mutex::new(None);
 
 /// Cursor: the mouse pointer over the control - `default`, `hand`, `ibeam`, `wait`, `cross`,
-/// `help`, `no`, `size_all`, `size_we`, `size_ns`.
+/// `help`, `no`, `size_all`, `size_we`, `size_ns`, or CSS's `cursor` word for the same (`pointer`,
+/// `text`, `crosshair`, `not-allowed`, `move`, `ew-resize`...), Windows' nearest shape.
 pub fn cursor(h: HWND, name: &str) {
     let id: u16 = match name {
-        "hand" => 32649,
-        "ibeam" => 32513,
+        "hand" | "pointer" => 32649,
+        "ibeam" | "text" | "vertical-text" => 32513,
         "wait" => 32514,
-        "cross" => 32515,
-        "help" => 32651,
-        "no" => 32648,
-        "size_all" => 32646,
-        "size_we" => 32644,
-        "size_ns" => 32645,
+        "progress" => 32650,
+        "cross" | "crosshair" | "cell" => 32515,
+        "help" | "context-menu" => 32651,
+        "no" | "not-allowed" | "no-drop" => 32648,
+        "size_all" | "move" | "all-scroll" | "grab" | "grabbing" => 32646,
+        "size_we" | "ew-resize" | "e-resize" | "w-resize" | "col-resize" => 32644,
+        "size_ns" | "ns-resize" | "n-resize" | "s-resize" | "row-resize" => 32645,
+        "nwse-resize" | "nw-resize" | "se-resize" => 32642,
+        "nesw-resize" | "ne-resize" | "sw-resize" => 32643,
         _ => 0,
     };
     let mut c = CURSORS.lock().unwrap_or_else(|e| e.into_inner());

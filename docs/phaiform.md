@@ -660,6 +660,14 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   phai-os มาอยู่ใน Studio แล้ว) ช่อง Icon ใน Properties เลือกจากรายการไอคอนของโปรเจกต์
   **Project > นำเข้าไอคอน (SVG)...** นำไฟล์ SVG เข้ามา (เลือกไฟล์เดียว หรือทั้งโฟลเดอร์) ตรวจกับส่วนของ SVG ที่ไผ่รับก่อน
   ไฟล์ที่ไม่ผ่านบอกเหตุผลเป็นบรรทัด ไฟล์ 16 หน่วยไปอยู่ใน `16/` ชื่อใหม่ลง `names.txt` ให้เขียนชื่อไทย
+- **cursor ของโปรเจกต์** (phai-os ข้อ 8, 2026-12-06; เจ้านาย: "ทำชุด cursor ของไผ่เลย ให้ครบ"): `.phj` บอกโฟลเดอร์
+  (`cursors = "assets/cursors"`; ไม่บอก = `cursors`) แต่ละไฟล์เป็น SVG ชุดย่อยของ phai-icon สีตายตัวแบบ mark ชื่อตามคำของ
+  `cursor` ใน CSS (`default.svg`, `pointer.svg`, `wait.svg`...) จุดชี้อยู่ในคอมเมนต์ `<!-- hotspot X Y -->`
+  ตรวจได้ด้วย `phai-icon check assets/cursors/*.svg` (ในโฟลเดอร์ `cursors/` รับสีตายตัวและต้องมี hotspot ในกรอบ;
+  `phai_icon::cursor::read_cursor`) control ใดๆ ใส่ `cursor = "pointer"` ได้ (คำของ CSS หรือคำเดิมของฟอร์ม Windows
+  `hand` `ibeam`...) ช่อง Cursor ใน Properties ของฟอร์ม Phai เลือกจาก cursor ของโปรเจกต์ หน้าออกแบบวาด cursor นั้นที่มุมขวาล่าง
+  ของ control; Studio เขียนลงคลาสเป็น `cursor-pointer` แล้ว `FORM.cursor_at` คืนรูปนั้นเมื่อชี้ (`Control::cursor`)
+  phai-display จึงไม่ต้องเดาจาก class เอง
 - ยังไม่มี: กระจกบน Windows เป็นสีเข้ม ไม่ฝ้าเหมือนบนเครื่องจริง; ปุ่มยังไม่พองเด้งตอนชี้ในหน้าออกแบบ; ไอคอนที่
   โปรเจกต์ไม่มีใช้ไอคอน Windows ที่ใกล้เคียงแทน
 

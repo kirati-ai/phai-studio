@@ -2,6 +2,7 @@
 //! with the line of every problem ([`read`]), then drawn to pixels ([`draw`]) and written as PNG
 //! ([`png`]). The same file is what a browser shows on the admin pages.
 
+pub mod cursor;
 pub mod draw;
 pub mod path;
 pub mod png;

@@ -322,7 +322,19 @@ fn control_rows(f: &phai_form::FormFile, c: &phai_form::Control, theme: Option<&
                 value = x;
             }
         }
-        v.push(Prop { category: t(sp.category), key: Key::More(sp.name), name: sp.label, value, ed: ed_of(sp, &[]), help: t(sp.help).into(), parent: None, set: val.is_some() });
+        // a Phai form's cursor: the project's own cursors by their CSS names (phai-os's request 8),
+        // every CSS name when the project has none
+        let ed = if sp.name == "cursor" && phai_form::surface::is_phai(f) {
+            let folder = crate::studio().and_then(|s| s.doc.path.clone()).and_then(|p| crate::icons::cursor_folder(&p));
+            let mut names = folder.as_deref().map(crate::icons::cursor_names).unwrap_or_default();
+            if names.is_empty() {
+                names = phai_surface::Cursor::ALL.iter().map(|c| c.css().to_string()).collect();
+            }
+            Ed::Choice(names, true)
+        } else {
+            ed_of(sp, &[])
+        };
+        v.push(Prop { category: t(sp.category), key: Key::More(sp.name), name: sp.label, value, ed, help: t(sp.help).into(), parent: None, set: val.is_some() });
     }
     v
 }
