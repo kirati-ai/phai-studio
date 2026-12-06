@@ -20,6 +20,10 @@ pub struct MenuItem {
     /// Small buttons on the right of the row, (id, words): an empty id is words only (`100%`); words
     /// starting with `@` are Phai's icon of that name.
     pub parts: Vec<(String, String)>,
+    /// The choice in force among a few (a file manager's view): a dot of the accent at its end.
+    pub checked: bool,
+    /// Not to be chosen now (วาง with nothing copied): its words quiet, a click does nothing.
+    pub off: bool,
 }
 
 impl MenuItem {
@@ -40,6 +44,16 @@ impl MenuItem {
     }
     pub fn parts(mut self, parts: &[(&str, &str)]) -> MenuItem {
         self.parts = parts.iter().map(|(i, w)| (i.to_string(), w.to_string())).collect();
+        self
+    }
+    /// With the dot of the choice in force (`on`).
+    pub fn checked(mut self, on: bool) -> MenuItem {
+        self.checked = on;
+        self
+    }
+    /// Not to be chosen now (`off`).
+    pub fn off(mut self, off: bool) -> MenuItem {
+        self.off = off;
         self
     }
     fn is_line(&self) -> bool {
@@ -289,6 +303,9 @@ impl Menu {
                 }
                 return MenuHit::Inside;
             }
+            if item.off {
+                return MenuHit::Inside;
+            }
             return MenuHit::Item(item.id.clone());
         }
         MenuHit::Inside
@@ -320,7 +337,7 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
         }
         let size = 13.0;
         let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
-        if item.parts.is_empty() {
+        if item.parts.is_empty() && !item.off {
             let k = lit(&item.id);
             if k > 0.01 {
                 p.round(r, 8.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
@@ -331,12 +348,18 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
         }
         let keys_w = if item.keys.is_empty() { 0 } else { caps_w(&item.keys) + 14 };
         let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });
-        let words = fit(p, &item.words, size, false, (r.w - 44 - keys_w - parts_w) as f32);
-        p.text(&words, size, r.x + 42, base, t.text, false);
+        // the choice in force: a dot of the accent at the row's end (its keys before it)
+        let dot_w = if item.checked { 18 } else { 0 };
+        if item.checked {
+            let a = t.accent;
+            p.round(Rect::new(r.right() - 16, r.y + r.h / 2 - 3, 6, 6), 3.0, &mut |_, _, _| rgba(a.0, a.1, a.2, 255));
+        }
+        let words = fit(p, &item.words, size, false, (r.w - 44 - keys_w - parts_w - dot_w) as f32);
+        p.text(&words, size, r.x + 42, base, if item.off { t.dim } else { t.text }, false);
         if keys_w > 0 {
             // each key a small cap with a faint rim (Ctrl, Shift, N), right to left from the end
             let keys: Vec<&str> = item.keys.split('+').collect();
-            let mut x = r.right() - 10 - caps_w(&item.keys);
+            let mut x = r.right() - 10 - dot_w - caps_w(&item.keys);
             let cap_h = 18;
             let cy = r.y + (r.h - cap_h) / 2;
             for k in keys {
@@ -366,6 +389,16 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The choice in force has its dot; a row that is off cannot be chosen.
+    #[test]
+    fn a_checked_row_and_one_that_is_off() {
+        let m = Menu::new(vec![MenuItem::new("large", "ไอคอนใหญ่").checked(true), MenuItem::new("paste", "วาง").off(true)], 400, 0);
+        let area = Rect::new(0, 0, 400, 300);
+        let (_, rows) = m.places(area);
+        assert_eq!(m.hit(area, rows[0].x + 20, rows[0].y + 5), MenuHit::Item("large".into()));
+        assert_eq!(m.hit(area, rows[1].x + 20, rows[1].y + 5), MenuHit::Inside, "off: nothing chosen");
+    }
 
     fn sample() -> Menu {
         Menu::new(
