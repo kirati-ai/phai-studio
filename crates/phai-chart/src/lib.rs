@@ -62,6 +62,8 @@ pub enum Type {
     Compass,
     /// The time the wind blew from each direction, stacked by speed ([`dial`]).
     Windrose,
+    /// A helideck seen from above with its wind sock blowing as the last row says ([`dial`]).
+    Windsock,
 }
 
 impl Type {
@@ -76,6 +78,7 @@ impl Type {
             "candlestick" | "candle" | "stock" => Type::Candlestick,
             "compass" | "dial" => Type::Compass,
             "windrose" | "wind_rose" | "rose" => Type::Windrose,
+            "windsock" | "wind_sock" | "helideck" => Type::Windsock,
             _ => Type::Column,
         }
     }
@@ -326,6 +329,14 @@ pub trait Surface {
     fn text_width(&mut self, s: &str, bold: bool) -> f32;
     /// A line of words' height.
     fn text_height(&mut self) -> f32;
+    /// A shape closed by `pts`, filled. A surface without it draws its outline.
+    fn polygon(&mut self, pts: &[(f32, f32)], c: Rgba) {
+        if pts.len() > 1 {
+            let mut v = pts.to_vec();
+            v.push(pts[0]);
+            self.line(&v, c, 1.0);
+        }
+    }
     /// Words `size` pixels high in the middle of `r` (a dial's bearing in big digits). A surface
     /// with one size of words writes them as [`Surface::text`] does.
     fn big_text(&mut self, s: &str, r: Rect, c: Rgba, bold: bool, size: f32) {
@@ -353,6 +364,8 @@ pub struct Chart {
     pub calm: Option<f64>,
     /// A wind rose's sectors; 0: 16.
     pub directions: usize,
+    /// How a helideck's H is turned, degrees clockwise (the platform's heading).
+    pub heading: f64,
     xs: Vec<f32>,
     plot: Rect,
     slices: Vec<(f32, f32)>,
@@ -425,6 +438,10 @@ impl Chart {
         self.xs.clear();
         self.slices.clear();
         // a compass or a wind rose: its dial even with no data
+        if self.kind == Type::Windsock {
+            self.draw_windsock(s, r, top, scale, lk, words);
+            return;
+        }
         if self.kind == Type::Windrose {
             self.draw_windrose(s, r, top, scale, lk, &|i| lk.palette[i % lk.palette.len()], words);
             return;

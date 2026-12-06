@@ -110,6 +110,11 @@ pub fn set_calm(h: HWND, speed: &str) {
     change(h, |c| c.calm = speed.trim().parse::<f64>().ok().filter(|v| v.is_finite()));
 }
 
+/// How a helideck's H is turned on a wind sock chart, degrees clockwise.
+pub fn set_heading(h: HWND, degrees: &str) {
+    change(h, |c| c.heading = degrees.trim().parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.0));
+}
+
 /// A wind rose's sectors: 16 or 36 (4 to 72).
 pub fn set_directions(h: HWND, n: &str) {
     change(h, |c| c.directions = n.trim().parse::<usize>().unwrap_or(0));
@@ -286,6 +291,21 @@ impl Surface for Canvas<'_> {
         let _ = g.add_color_stop(0.0, &c.css());
         let _ = g.add_color_stop(1.0, &c.alpha(faint).css());
         cx.set_fill_style_canvas_gradient(&g);
+        cx.fill();
+    }
+
+    fn polygon(&mut self, pts: &[(f32, f32)], c: Rgba) {
+        if pts.len() < 3 {
+            return;
+        }
+        let cx = self.cx;
+        cx.begin_path();
+        cx.move_to(pts[0].0 as f64, pts[0].1 as f64);
+        for p in &pts[1..] {
+            cx.line_to(p.0 as f64, p.1 as f64);
+        }
+        cx.close_path();
+        cx.set_fill_style_str(&c.css());
         cx.fill();
     }
 

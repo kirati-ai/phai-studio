@@ -67,12 +67,40 @@ pub fn parse_sectors(s: &str) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Numbers from a line of words, in order, each above the one before: `5, 10, 20`.
+/// The Beaufort scale's edges in knots: calm below 1, then 1-4, 4-7 ... 56-64 and 64 up (the old
+/// wind screen's rose bands).
+pub const BEAUFORT: [f64; 11] = [4.0, 7.0, 11.0, 17.0, 22.0, 28.0, 34.0, 41.0, 48.0, 56.0, 64.0];
+
+/// Numbers from a line of words, in order, each above the one before: `5, 10, 20`; `beaufort`:
+/// [`BEAUFORT`].
 pub fn parse_bins(s: &str) -> Vec<f64> {
+    if s.trim().eq_ignore_ascii_case("beaufort") {
+        return BEAUFORT.to_vec();
+    }
     let mut v: Vec<f64> = s.split([',', ';', ' ']).filter_map(|p| p.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0).collect();
     v.sort_by(f64::total_cmp);
     v.dedup();
     v
+}
+
+/// Speed band `b`'s colour among `count`: from cool (slow) to hot (fast), any number of them, so
+/// the eye reads the speed from the colour (cyan, green, yellow, orange, red, then darker).
+pub fn band_colour(b: usize, count: usize) -> Rgba {
+    let t = if count <= 1 { 0.0 } else { b as f32 / (count - 1) as f32 };
+    let hue = 195.0 * (1.0 - t);
+    let (sat, val) = (0.8, 0.92 - 0.3 * (t - 0.75).max(0.0) / 0.25);
+    let c = val * sat;
+    let h = hue / 60.0;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let (r, g, bl) = match h as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        _ => (0.0, x, c),
+    };
+    let m = val - c;
+    let v = |f: f32| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Rgba::rgb(v(r), v(g), v(bl))
 }
 
 impl Chart {
@@ -199,24 +227,55 @@ impl Chart {
         let bins = self.speed_bins();
         let n = rose.counts.len();
         let th = s.text_height();
-        // the legend: each speed band's colour, then the calm share
+        let _ = colour;
+        let bands = bins.len() + 1;
+        let colour = |b: usize| band_colour(b, bands);
+        // the legend: each speed band's colour (from the calm speed up), then the calm share; beside
+        // the rose, fastest on top, as the old wind screen had it, when there is room; else a row on top
         let mut top = top;
+        let mut dial_r = r;
         if self.legend {
             let show = |v: f64| crate::show_number(v, if v.fract() == 0.0 { 1.0 } else { 0.1 });
-            let mut names: Vec<(String, Rgba)> = (0..=bins.len())
+            let calm = self.calm_limit();
+            let mut names: Vec<(String, Rgba)> = (0..bands)
                 .map(|b| {
                     let name = match b {
+                        0 if calm > 0.0 && calm < bins[0] => format!("{}–{}", show(calm), show(bins[0])),
                         0 => format!("< {}", show(bins[0])),
-                        b if b == bins.len() => format!("≥ {}", show(bins[b - 1])),
+                        b if b == bins.len() => format!("> {}", show(bins[b - 1])),
                         b => format!("{}–{}", show(bins[b - 1]), show(bins[b])),
                     };
                     (name, colour(b))
                 })
                 .collect();
-            names.push((format!("{} {:.1}%", words("Calm"), rose.calm_percent()), lk.muted));
-            top = self.legend_row(s, r, top, scale, lk, &names);
+            let calm_words = format!("{}: {:.0}%", words("Calm"), rose.calm_percent());
+            let heading = self.data.series().get(1).cloned().unwrap_or_else(|| words("Wind"));
+            let sw = px(10);
+            let extra = [s.text_width(&calm_words, false), s.text_width(&heading, true)];
+            let col_w = names.iter().map(|(n, _)| s.text_width(n, false)).collect::<Vec<_>>().into_iter().chain(extra).fold(0.0f32, f32::max) + sw + px(16);
+            let row = th.max(px(16));
+            let rows_h = row * (names.len() as f32 + 2.0);
+            let (w, h) = (r.right - r.left, r.bottom - top);
+            if w - col_w - px(12) >= h.min(w) * 0.75 && rows_h <= h {
+                // a column at the right, the rose in what is left
+                let x = r.right - px(12) - col_w;
+                dial_r = Rect::new(r.left, r.top, x, r.bottom);
+                let mut y = top + (h - rows_h) / 2.0;
+                s.text(&heading, Rect::new(x, y, r.right - px(4), y + row), lk.text, true, Across::Left, Down::Middle);
+                y += row;
+                names.reverse();
+                for (name, col) in &names {
+                    s.dot(x + sw / 2.0, y + row / 2.0, sw / 2.0, *col);
+                    s.text(name, Rect::new(x + sw + px(6), y, r.right - px(4), y + row), lk.text, false, Across::Left, Down::Middle);
+                    y += row;
+                }
+                s.text(&calm_words, Rect::new(x, y, r.right - px(4), y + row), lk.text, false, Across::Left, Down::Middle);
+            } else {
+                names.push((calm_words, lk.muted));
+                top = self.legend_row(s, r, top, scale, lk, &names);
+            }
         }
-        let (cx, cy, rad) = Chart::dial(r, top, px(12), th + px(4));
+        let (cx, cy, rad) = Chart::dial(dial_r, top, px(12), th + px(4));
         self.center = (cx, cy, rad);
         // the rings at round shares of the time, the longest sector inside the outer ring
         let most = (0..n).map(|i| rose.percent_to(i, bins.len())).fold(0.0f64, f64::max);
@@ -266,6 +325,63 @@ impl Chart {
         }
     }
 
+    /// A helideck seen from above, as the old wind screen's "wind sock (instant)": a green octagon
+    /// with a grey rim, a yellow ring, the H turned by [`Chart::heading`], and the wind sock on its
+    /// mast in the middle, striped orange and white, blowing away from where the wind comes from
+    /// (the last row's first series); longer the stronger the wind (its second series, full at 10
+    /// knots), 0.6 of its length in calm air. No direction: no sock.
+    pub(crate) fn draw_windsock(&mut self, s: &mut dyn Surface, r: Rect, top: f32, scale: f32, lk: &Look, words: &dyn Fn(&str) -> String) {
+        let px = |v: i32| (v as f32 * scale).round();
+        let _ = words;
+        let (cx, cy, rad) = Chart::dial(r, top, px(12), px(2));
+        self.center = (cx, cy, rad);
+        let octagon = |d: f32| -> Vec<(f32, f32)> { (0..8).map(|k| toward(cx, cy, 22.5 + k as f32 * 45.0, d)).collect() };
+        s.polygon(&octagon(rad), Rgba::rgb(0x8a, 0x8f, 0x8c));
+        s.polygon(&octagon(rad * 0.9), Rgba::rgb(0x0b, 0x7a, 0x3b));
+        // the touchdown ring and the H, turned as the platform heads
+        s.dot(cx, cy, rad * 0.5, Rgba::rgb(0xf2, 0xe6, 0x1f));
+        s.dot(cx, cy, rad * 0.4, Rgba::rgb(0x0b, 0x7a, 0x3b));
+        let turn = self.heading as f32;
+        let at = |x: f32, y: f32| {
+            // (x across, y down) in the H's own frame, turned by `turn` round the middle
+            let a = turn.to_radians();
+            (cx + x * a.cos() - y * a.sin(), cy + x * a.sin() + y * a.cos())
+        };
+        let (hw, hh, bar) = (rad * 0.2, rad * 0.27, rad * 0.075);
+        let white = Rgba::rgb(255, 255, 255);
+        for (x0, y0, x1, y1) in [(-hw, -hh, -hw + bar, hh), (hw - bar, -hh, hw, hh), (-hw, -bar / 2.0, hw, bar / 2.0)] {
+            s.polygon(&[at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)], white);
+        }
+        // the sock: from the mast, downwind
+        let Some(last) = self.data.values.len().checked_sub(1) else { return };
+        let dir = self.data.value(last, 0);
+        if !dir.is_finite() {
+            return;
+        }
+        let speed = self.data.value(last, 1);
+        let k = if speed.is_finite() { (speed / 10.0).clamp(0.6, 1.0) as f32 } else { 1.0 };
+        let to = dir.rem_euclid(360.0) as f32 + 180.0;
+        let len = rad * 0.62 * k;
+        let (w0, w1) = (rad * 0.13, rad * 0.07);
+        let side = |b: f32, d: f32, w: f32| {
+            let (x, y) = toward(cx, cy, b, d);
+            let a = pie_angle(b + 90.0).to_radians();
+            ((x + a.cos() * w / 2.0, y + a.sin() * w / 2.0), (x - a.cos() * w / 2.0, y - a.sin() * w / 2.0))
+        };
+        let parts = 5;
+        for p in 0..parts {
+            let (t0, t1) = (p as f32 / parts as f32, (p + 1) as f32 / parts as f32);
+            let (a0, b0) = side(to, len * t0, w0 + (w1 - w0) * t0);
+            let (a1, b1) = side(to, len * t1, w0 + (w1 - w0) * t1);
+            let c = if p % 2 == 0 { Rgba::rgb(0xf2, 0x6b, 0x1d) } else { Rgba::rgb(0xff, 0xf4, 0xe8) };
+            s.polygon(&[a0, a1, b1, b0], c);
+        }
+        // its ring on the mast
+        let (m0, m1) = side(to, 0.0, w0);
+        s.line(&[m0, m1], lk.text, px(2));
+        s.dot(cx, cy, px(3), lk.text);
+    }
+
     /// A row of colour marks and names across the top; gives the top under it.
     pub(crate) fn legend_row(&self, s: &mut dyn Surface, r: Rect, top: f32, scale: f32, lk: &Look, names: &[(String, Rgba)]) -> f32 {
         let px = |v: i32| (v as f32 * scale).round();
@@ -287,7 +403,7 @@ impl Chart {
 
     /// Whether this chart is drawn round a compass.
     pub fn dial_kind(&self) -> bool {
-        matches!(self.kind, Type::Compass | Type::Windrose)
+        matches!(self.kind, Type::Compass | Type::Windrose | Type::Windsock)
     }
 }
 
@@ -427,14 +543,102 @@ mod tests {
         let north: Vec<_> = s.pies.iter().filter(|p| p.2 == -90.0 - 22.5 * 0.45 * 1.0 && (p.3 - 22.5 * 0.9).abs() < 1e-3).collect();
         assert_eq!(north.len(), 2, "{:?}", s.pies);
         assert!(north[0].1 > north[1].1, "the faster band outside");
-        assert!(s.words.iter().any(|w| w == "ลมสงบ 25.0%"), "{:?}", s.words);
-        assert!(s.words.iter().any(|w| w == "< 5") && s.words.iter().any(|w| w == "≥ 20") && s.words.iter().any(|w| w == "5–10"), "{:?}", s.words);
+        // beside the rose as the old wind screen: the speed's name, the fastest band first, calm last
+        let at = |w: &str| s.words.iter().position(|x| x == w).unwrap_or_else(|| panic!("{w}: {:?}", s.words));
+        assert!(at("Speed") < at("> 20") && at("> 20") < at("10–20") && at("5–10") < at("1–5") && at("1–5") < at("ลมสงบ: 25%"));
+        assert!(c.center.0 < 250.0, "the rose moved left of the legend: {:?}", c.center);
+        // narrow: the legend is a row on top instead
+        let mut s = Keep::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 300.0, 400.0), 1.0, &look(), &thai);
+        assert_eq!(c.center.0, 150.0);
         // no data: the rings and a word, no wedges
         let mut e = Chart::new();
         e.kind = Type::Windrose;
         let mut s = Keep::default();
         e.draw(&mut s, Rect::new(0.0, 0.0, 300.0, 300.0), 1.0, &look(), &thai);
         assert!(s.pies.is_empty() && s.words.contains(&"No data yet".to_string()));
+    }
+
+    /// The old wind screen's rose: Beaufort's bands in knots, calm below 1, twelve colours from cool to hot.
+    #[test]
+    fn beaufort_bands_and_their_colours() {
+        let mut c = Chart::new();
+        c.kind = Type::Windrose;
+        c.bins = parse_bins(" Beaufort ");
+        assert_eq!(c.bins.len(), 11);
+        c.data = Data::parse("Time, Dir, Speed (kn)\na, 10, 0.5\nb, 10, 2\nc, 10, 65\nd, 10, 30");
+        let r = c.rose();
+        assert_eq!((r.calm, r.counts[0][0], r.counts[0][11], r.counts[0][6]), (1, 1, 1, 1), "10 degrees is in the north sector");
+        let mut s = Keep::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 700.0, 400.0), 1.0, &look(), &thai);
+        for w in ["Speed (kn)", "> 64", "56–64", "1–4", "ลมสงบ: 25%"] {
+            assert!(s.words.iter().any(|x| x == w), "{w}: {:?}", s.words);
+        }
+        let all: Vec<Rgba> = (0..12).map(|b| band_colour(b, 12)).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[i + 1..].iter().all(|b| b != a), "colour {i} twice");
+        }
+        assert!(all[0].b > all[0].r && all[11].r > all[11].b, "cool to hot: {:?} {:?}", all[0], all[11]);
+        assert_eq!(band_colour(0, 1), band_colour(0, 1));
+    }
+
+    /// The wind sock blows away from the wind, limp in calm air, gone with no direction; the deck
+    /// is drawn always.
+    #[test]
+    fn a_wind_sock_blows_downwind() {
+        #[derive(Default)]
+        struct Shapes(Vec<Vec<(f32, f32)>>);
+        impl Surface for Shapes {
+            fn fill_rect(&mut self, _: f32, _: f32, _: f32, _: f32, _: Rgba) {}
+            fn round_rect(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: Rgba, _: bool) {}
+            fn line(&mut self, _: &[(f32, f32)], _: Rgba, _: f32) {}
+            fn area(&mut self, _: &[(f32, f32)], _: f32, _: f32, _: Rgba, _: u8) {}
+            fn dot(&mut self, _: f32, _: f32, _: f32, _: Rgba) {}
+            fn pie(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: Rgba, _: Rgba, _: f32) {}
+            fn polygon(&mut self, pts: &[(f32, f32)], _: Rgba) {
+                self.0.push(pts.to_vec());
+            }
+            fn text(&mut self, _: &str, _: Rect, _: Rgba, _: bool, _: Across, _: Down) {}
+            fn text_width(&mut self, _: &str, _: bool) -> f32 {
+                10.0
+            }
+            fn text_height(&mut self) -> f32 {
+                16.0
+            }
+        }
+        let tip = |dir: &str| {
+            let mut c = Chart::new();
+            c.kind = Type::from_name("windsock");
+            c.data = Data::parse(&format!("Time, Dir, Speed\n10:00, {dir}"));
+            let mut s = Shapes::default();
+            c.draw(&mut s, Rect::new(0.0, 0.0, 400.0, 400.0), 1.0, &look(), &|w: &str| w.to_string());
+            let (cx, cy, _) = c.center;
+            // the deck: two octagons and the H's three bars; then the sock's five stripes
+            assert!(s.0.len() == 5 || s.0.len() == 10, "{}", s.0.len());
+            s.0.get(9).map(|last| {
+                let (x, y) = ((last[1].0 + last[2].0) / 2.0, (last[1].1 + last[2].1) / 2.0);
+                (x - cx, y - cy)
+            })
+        };
+        // from the north: the sock points south (down); from the east: west (left)
+        let (dx, dy) = tip("0, 20").unwrap();
+        assert!(dy > 100.0 && dx.abs() < 1.0, "{dx} {dy}");
+        let (dx, dy) = tip("90, 20").unwrap();
+        assert!(dx < -100.0 && dy.abs() < 1.0, "{dx} {dy}");
+        // calm: 0.6 as long
+        let (_, calm) = tip("0, 0").unwrap();
+        assert!((calm / 0.6 - tip("0, 20").unwrap().1).abs() < 2.0, "{calm}");
+        // no direction: the deck alone
+        assert_eq!(tip(", 5"), None);
+        // the H turns with the heading
+        let mut c = Chart::new();
+        c.kind = Type::Windsock;
+        c.heading = 90.0;
+        let mut s = Shapes::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 400.0, 400.0), 1.0, &look(), &|w: &str| w.to_string());
+        let bar = &s.0[2];
+        let (w, h) = ((bar[1].0 - bar[0].0).abs() + (bar[2].0 - bar[1].0).abs(), (bar[1].1 - bar[0].1).abs() + (bar[2].1 - bar[1].1).abs());
+        assert!(w > h, "a leg of the H lies across when turned 90: {w} {h}");
     }
 
     #[test]

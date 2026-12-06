@@ -579,7 +579,7 @@ pub fn generate(f: &FormFile) -> String {
                 if let Some(n) = c.int("max_points").filter(|n| *n > 0) {
                     let _ = writeln!(w, "        phai_ui::chart::set_max_points({}, {n});", c.id);
                 }
-                for (prop, call) in [("sectors", "set_sectors"), ("speed_bins", "set_bins"), ("calm", "set_calm"), ("directions", "set_directions")] {
+                for (prop, call) in [("sectors", "set_sectors"), ("speed_bins", "set_bins"), ("calm", "set_calm"), ("directions", "set_directions"), ("heading", "set_heading")] {
                     if let Some(v) = c.word(prop).filter(|v| !v.trim().is_empty()) {
                         let _ = writeln!(w, "        phai_ui::chart::{call}({}, {});", c.id, lit(v));
                     }

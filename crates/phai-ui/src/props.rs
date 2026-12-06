@@ -612,8 +612,8 @@ pub fn allow_drop(h: HWND, on: bool) {
     unsafe { windows::Win32::UI::Shell::DragAcceptFiles(h, on) };
 }
 
-/// ChartType of a chart: `column`, `bar`, `line`, `area`, `pie`, `doughnut`, `candlestick`, `compass` or
-/// `windrose`.
+/// ChartType of a chart: `column`, `bar`, `line`, `area`, `pie`, `doughnut`, `candlestick`, `compass`,
+/// `windrose` or `windsock`.
 pub fn chart_type(h: HWND, kind: &str) {
     crate::chart::set_type(h, kind);
 }
@@ -643,6 +643,11 @@ pub fn calm(h: HWND, speed: &str) {
     crate::chart::set_calm(h, speed);
 }
 
+/// Heading of a wind sock chart: how its helideck's H is turned.
+pub fn heading(h: HWND, degrees: &str) {
+    crate::chart::set_heading(h, degrees);
+}
+
 /// Directions of a wind rose: 16 or 36 sectors.
 pub fn directions(h: HWND, n: &str) {
     crate::chart::set_directions(h, n);
@@ -665,7 +670,7 @@ pub const NAMES: &[(&str, char)] = &[
     ("expand_all", 'b'), ("format", 't'), ("custom_format", 't'), ("date", 't'), ("min_date", 't'), ("max_date", 't'),
     ("size_mode", 't'), ("auto_size", 'b'), ("three_state", 'b'), ("indeterminate", 'b'), ("appearance", 't'),
     ("orientation", 't'), ("label_edit", 'b'), ("allow_drop", 'b'), ("chart_type", 't'), ("legend", 'b'), ("max_points", 'n'),
-    ("sectors", 't'), ("speed_bins", 't'), ("calm", 't'), ("directions", 't'),
+    ("sectors", 't'), ("speed_bins", 't'), ("calm", 't'), ("directions", 't'), ("heading", 't'),
 ];
 
 /// One property by its `.phf` name and its value as words - `true`, `40`, `left` - as the
@@ -682,6 +687,7 @@ pub fn apply(h: HWND, name: &str, value: &str) {
         "speed_bins" => speed_bins(h, value),
         "calm" => calm(h, value),
         "directions" => directions(h, value),
+        "heading" => heading(h, value),
         "tooltip" => tooltip(h, value),
         "cursor" => cursor(h, value),
         "text_align" => text_align(h, value),
