@@ -41,6 +41,11 @@ pub struct Doc {
     pub chosen: Vec<(usize, Rect)>,
     /// Each page's picture as the program drew it (any size: drawn to fill the page), by page.
     pub pictures: std::collections::HashMap<usize, Picture>,
+    /// The width of a column beside each page's right edge, in the page's own pixels at 100 %
+    /// (0: none): where a word processor draws its comments and changes (Word's markup area).
+    /// The pages move left to make room for it; a click there is a place on the page whose x is
+    /// past the page's width ([`Doc::at`], [`Doc::nearest`]); the program draws in it.
+    pub markup: i32,
 }
 
 impl Default for Doc {
@@ -52,7 +57,12 @@ impl Default for Doc {
 impl Doc {
     /// `pages` pages of A4 (210 x 297 mm) at 100 %.
     pub fn a4(pages: usize) -> Doc {
-        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default() }
+        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default(), markup: 0 }
+    }
+
+    /// The markup column's width on the screen.
+    fn markup_w(&self) -> i32 {
+        (self.markup.max(0) as f32 * self.zoom).round() as i32
     }
 
     fn scaled(&self) -> (i32, i32) {
@@ -73,9 +83,26 @@ impl Doc {
     /// Where page `i` is on the screen when the control is at `r` (it may be out of `r`).
     pub fn page_rect(&self, r: Rect, i: usize) -> Rect {
         let (pw, ph) = self.scaled();
-        // centred across; when wider than the control, from its left edge
-        let x = if pw + 2 * GAP <= r.w { r.x + (r.w - pw) / 2 } else { r.x + GAP };
+        // the page and its markup column centred across; when wider than the control, from its left edge
+        let all = pw + self.markup_w();
+        let x = if all + 2 * GAP <= r.w { r.x + (r.w - all) / 2 } else { r.x + GAP };
         Rect::new(x, r.y + GAP + i as i32 * (ph + GAP) - self.scroll, pw, ph)
+    }
+
+    /// Where page `i`'s markup column is on the screen (beside its right edge, as tall), when the
+    /// document has one.
+    pub fn markup_rect(&self, r: Rect, i: usize) -> Option<Rect> {
+        let w = self.markup_w();
+        (w > 0).then(|| {
+            let pr = self.page_rect(r, i);
+            Rect::new(pr.right(), pr.y, w, pr.h)
+        })
+    }
+
+    /// The page and its markup column together.
+    fn sheet_rect(&self, r: Rect, i: usize) -> Rect {
+        let pr = self.page_rect(r, i);
+        Rect::new(pr.x, pr.y, pr.w + self.markup_w(), pr.h)
     }
 
     /// A place on page `page` (its own pixels) on the screen.
@@ -94,10 +121,18 @@ impl Doc {
         if !r.contains(x, y) {
             return None;
         }
-        (0..self.pages).find_map(|i| {
-            let pr = self.page_rect(r, i);
-            pr.contains(x, y).then(|| DocPoint { page: i, x: (x - pr.x) as f32 / self.zoom, y: (y - pr.y) as f32 / self.zoom })
-        })
+        // the page under y, found by arithmetic (a document of thousands of pages)
+        let (_, ph) = self.scaled();
+        let rel = y - (r.y + GAP - self.scroll);
+        if rel < 0 || ph + GAP <= 0 {
+            return None;
+        }
+        let i = (rel / (ph + GAP)) as usize;
+        if i >= self.pages {
+            return None;
+        }
+        let sr = self.sheet_rect(r, i);
+        sr.contains(x, y).then(|| DocPoint { page: i, x: (x - sr.x) as f32 / self.zoom, y: (y - sr.y) as f32 / self.zoom })
     }
 
     /// The nearest place on a page to (x, y), even in the grey (a drag that runs past a page's
@@ -107,7 +142,8 @@ impl Doc {
         let rel = y - (r.y + GAP - self.scroll) + GAP / 2;
         let i = (rel.max(0) / (ph + GAP)).min(self.pages.saturating_sub(1) as i32) as usize;
         let pr = self.page_rect(r, i);
-        let cx = (x - pr.x).clamp(0, pw);
+        // in the markup column: a place there (past the page's width); else up to the page's edge
+        let cx = if self.markup > 0 && x >= pr.right() { (x - pr.x).min(pw + self.markup_w()) } else { (x - pr.x).clamp(0, pw) };
         let cy = (y - pr.y).clamp(0, ph);
         DocPoint { page: i, x: cx as f32 / self.zoom, y: cy as f32 / self.zoom }
     }
@@ -142,7 +178,12 @@ impl Doc {
 
     /// The pages any of which shows in `r`.
     pub fn shown(&self, r: Rect) -> Vec<usize> {
-        (0..self.pages).filter(|&i| overlap(self.page_rect(r, i), r).is_some()).collect()
+        // only the pages near the view are looked at (a document of thousands of pages)
+        let (_, ph) = self.scaled();
+        let step = (ph + GAP).max(1);
+        let first = ((self.scroll - GAP) / step).max(0) as usize;
+        let last = (((self.scroll + r.h) / step) as usize + 1).min(self.pages);
+        (first.min(last)..last).filter(|&i| overlap(self.sheet_rect(r, i), r).is_some()).collect()
     }
 }
 
@@ -183,13 +224,24 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Doc, t: &Theme) {
     p.fill(r, if t.glass { crate::rgba(4, 14, 10, 255) } else { Theme::solid(t.frame) });
     for i in d.shown(r) {
         let pr = d.page_rect(r, i);
+        // the shadow round the page and its markup column together, as one sheet
+        let sr = d.sheet_rect(r, i);
         for (g, a) in [(3, 20u8), (1, 40)] {
-            if let Some(s) = overlap(Rect::new(pr.x - g + 1, pr.y - g + 2, pr.w + 2 * g, pr.h + 2 * g), r) {
+            if let Some(s) = overlap(Rect::new(sr.x - g + 1, sr.y - g + 2, sr.w + 2 * g, sr.h + 2 * g), r) {
                 p.fill(s, crate::rgba(0, 0, 0, a));
             }
         }
         if let Some(paper) = overlap(pr, r) {
             p.fill(paper, crate::rgba(255, 255, 255, 255));
+        }
+        // the markup column: a paler grey than the desk, a line between it and the page
+        if let Some(m) = d.markup_rect(r, i) {
+            if let Some(s) = overlap(m, r) {
+                p.fill(s, crate::rgba(243, 243, 243, 255));
+            }
+            if let Some(s) = overlap(Rect::new(m.x, m.y, 1, m.h), r) {
+                p.fill(s, crate::rgba(220, 220, 220, 255));
+            }
         }
         if let Some((pic, to)) = d.pictures.get(&i).and_then(|pic| cut(pic, pr, r)) {
             p.image(&pic.rgba, pic.w, pic.h, to);
@@ -271,6 +323,38 @@ mod tests {
         d.caret = Some((0, Rect::new(96, 96, 2, 20)));
         d.show_caret(r);
         assert_eq!(d.scroll, GAP + 96 - 24, "back up, a line's room above the caret");
+    }
+
+    #[test]
+    fn a_markup_column_beside_each_page_moves_the_pages_left_and_takes_clicks() {
+        let r = Rect::new(0, 0, 1400, 700);
+        let mut d = Doc::a4(3);
+        let alone = d.page_rect(r, 0);
+        d.markup = 300;
+        let pr = d.page_rect(r, 0);
+        assert_eq!(pr.x, (1400 - 794 - 300) / 2, "the page and its column centred together");
+        assert!(pr.x < alone.x);
+        let m = d.markup_rect(r, 0).unwrap();
+        assert_eq!((m.x, m.y, m.w, m.h), (pr.right(), pr.y, 300, pr.h));
+        // a click in the column: a place past the page's width
+        let p = d.at(r, m.x + 20, m.y + 50).unwrap();
+        assert_eq!((p.page, p.x, p.y), (0, 814.0, 50.0));
+        assert_eq!(d.nearest(r, m.x + 20, m.y + 50).x, 814.0);
+        assert_eq!(d.at(r, m.right() + 5, m.y + 50), None, "past the column: the desk");
+        assert_eq!(d.nearest(r, m.right() + 50, m.y + 50).x, 1094.0, "no further than the column's edge");
+        // without a column a click past the page is its edge, as before
+        d.markup = 0;
+        assert_eq!(d.nearest(r, pr.right() + 400, pr.y + 50).x, 794.0);
+        // at half size the column is half as wide; the pages the view shows are found among thousands
+        d.markup = 300;
+        d.zoom = 0.5;
+        assert_eq!(d.markup_rect(r, 0).unwrap().w, 150);
+        let mut many = Doc::a4(20_000);
+        many.markup = 300;
+        many.scroll = 10_000 * (1123 + GAP);
+        assert_eq!(many.shown(r), vec![10_000]);
+        let p = many.at(r, many.page_rect(r, 10_000).x + 5, 300).unwrap();
+        assert_eq!(p.page, 10_000);
     }
 
     #[test]

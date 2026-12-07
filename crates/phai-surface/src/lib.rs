@@ -1491,7 +1491,11 @@ impl<'a> Form<'a> {
         if let Some(shape) = self.controls.iter().zip(rects).rev().find(|(c, r)| !live.hidden.contains(c.id) && r.contains(x, y)).and_then(|(c, _)| c.cursor()) {
             return shape;
         }
-        let on_page = self.doc_box(area, live, x, y).is_some_and(|(c, r)| live.docs.get(c.id).cloned().unwrap_or_default().at(r, x, y).is_some());
+        // on a page's words (not in its markup column, where the program's comments are clicked)
+        let on_page = self.doc_box(area, live, x, y).is_some_and(|(c, r)| {
+            let d = live.docs.get(c.id).cloned().unwrap_or_default();
+            d.at(r, x, y).is_some_and(|p| p.x <= d.page.0 as f32)
+        });
         if self.text_box(area, live, x, y).is_some() || on_page {
             Cursor::Text
         } else {
