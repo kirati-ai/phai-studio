@@ -18,6 +18,7 @@ pub mod backdrop;
 pub mod chips;
 pub mod combo;
 pub mod cursor;
+pub mod desktop;
 pub mod dialog;
 pub mod dock;
 pub mod document;
@@ -1269,7 +1270,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             // a floating label: a small chip while it has words
             Kind::Label if c.is("float") => {
                 if !words.is_empty() {
-                    let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 12.0 };
+                    let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { desktop::or_own(12.0) };
                     let s = fit(p, words, size, false, (r.w - 20) as f32);
                     let w = p.width(&s, size, false) as i32 + 20;
                     let chip = Rect::new(r.x, r.y, w.min(r.w), r.h);
@@ -1284,7 +1285,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 p.text(live.designed(c), 12.0, r.x + 4, r.y + r.h - 6, col, true);
             }
             Kind::Label => {
-                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if c.is("heading") { 22.0 } else { 14.0 };
+                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { desktop::or_own(if c.is("heading") { 22.0 } else { 14.0 }) };
                 let color = match st.color {
                     Some(col) => (col.r, col.g, col.b),
                     None if c.is("dim") => t.dim,
@@ -1354,7 +1355,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     ink = rest.color.map(|a| { let c = over.color.map_or(a, |b| sheet::mix(a, b, k)); (c.r, c.g, c.b) });
                 }
                 // Look 2's buttons are slim, their words smaller (the owner, 2026-12-06: "เล็ก เรียว")
-                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else if flat { 15.0 } else if c.is("quiet") { 12.5 } else { 13.5 };
+                let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { desktop::or_own(if flat { 15.0 } else if c.is("quiet") { 12.5 } else { 13.5 }) };
                 // words are never bold unless the form says so (the owner, 2026-12-04: "toolbar ไม่เอา
                 // bold"; 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
                 let bold = c.bold;

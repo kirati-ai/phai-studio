@@ -86,7 +86,10 @@ pub enum MenuHit {
     Outside,
 }
 
-const ROW: i32 = 30;
+/// A menu's row: 30 px for Studio's own size, the desktop's when the program follows it.
+fn row() -> i32 {
+    crate::desktop::room(30)
+}
 const LINE: i32 = 9;
 const PAD: i32 = 8;
 const PART_W: i32 = 42;
@@ -98,7 +101,7 @@ fn letters(words: &str) -> i32 {
 
 /// A small button's width for its words: 8 px a letter (Thai marks not counted) and room round them.
 fn part_w(words: &str) -> i32 {
-    (letters(words) * 8 + 18).max(PART_W)
+    (letters(words) * crate::desktop::room(8) + 18).max(PART_W)
 }
 
 /// How wide a shortcut's keys are drawn as small caps (`Ctrl+Shift+N`: three caps, 4 apart).
@@ -200,7 +203,7 @@ pub fn draw_bar(p: &mut dyn Painter, r: Rect, titles: &[BarTitle], open: &str, t
             let a = (if t.glass { 40.0 } else { 34.0 } * k) as u8;
             p.round(place, 7.0, &mut |_, _, _| t.lit(a));
         }
-        let size = 13.0;
+        let size = crate::desktop::or_own(13.0);
         let iy = place.y + (place.h - 16) / 2;
         if title.words.is_empty() {
             p.icon(&title.icon, place.x + (place.w - 16) / 2, iy, t.text);
@@ -256,14 +259,14 @@ impl Menu {
 
     /// The menu's paper and each row's place in a window `area` (kept inside it).
     pub fn places(&self, area: Rect) -> (Rect, Vec<Rect>) {
-        let h: i32 = PAD * 2 + self.items.iter().map(|i| if i.is_line() { LINE } else { ROW }).sum::<i32>();
+        let h: i32 = PAD * 2 + self.items.iter().map(|i| if i.is_line() { LINE } else { row() }).sum::<i32>();
         let x = (self.right - self.width).clamp(area.x, (area.right() - self.width).max(area.x));
         let y = if self.top + h > area.bottom() { (area.bottom() - h).max(area.y) } else { self.top };
         let paper = Rect::new(x, y, self.width, h);
         let mut rows = Vec::new();
         let mut at = y + PAD;
         for i in &self.items {
-            let rh = if i.is_line() { LINE } else { ROW };
+            let rh = if i.is_line() { LINE } else { row() };
             rows.push(Rect::new(x + 6, at, self.width - 12, rh));
             at += rh;
         }
@@ -335,7 +338,7 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
             p.fill(Rect::new(r.x + 8, r.y + r.h / 2, r.w - 16, 1), rgba(t.dim.0, t.dim.1, t.dim.2, 60));
             continue;
         }
-        let size = 13.0;
+        let size = crate::desktop::or_own(13.0);
         let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
         if item.parts.is_empty() && !item.off {
             let k = lit(&item.id);
@@ -366,8 +369,8 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
                 let cw = letters(k) * 6 + 10;
                 let cap = Rect::new(x, cy, cw, cap_h);
                 p.round(cap, 4.0, &mut |_, _, d| if d > -1.0 { rgba(t.dim.0, t.dim.1, t.dim.2, 90) } else { rgba(t.dim.0, t.dim.1, t.dim.2, 22) });
-                let w = p.width(k, 11.0, false) as i32;
-                p.text(k, 11.0, cap.x + (cw - w) / 2, cap.y + 13, t.dim, false);
+                let w = p.width(k, crate::desktop::or_own(11.0), false) as i32;
+                p.text(k, crate::desktop::or_own(11.0), cap.x + (cw - w) / 2, cap.y + 13, t.dim, false);
                 x += cw + 4;
             }
         }
