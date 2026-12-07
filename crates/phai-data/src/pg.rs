@@ -4,7 +4,7 @@
 //! HMAC, PBKDF2 and TLS come from crates and from Windows; none is written here.
 
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use crate::net::Socket;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -21,11 +21,13 @@ pub struct Login<'a> {
     pub database: &'a str,
     pub ssl: bool,
     pub trust_cert: bool,
+    /// Through an SSH server, `host` and `port` then being where it finds the database.
+    pub ssh: Option<crate::net::Ssh<'a>>,
 }
 
 enum Stream {
-    Plain(TcpStream),
-    Tls(Box<native_tls::TlsStream<TcpStream>>),
+    Plain(Socket),
+    Tls(Box<native_tls::TlsStream<Socket>>),
     Gone,
 }
 
@@ -158,8 +160,7 @@ impl Conn {
     }
 
     pub fn connect(l: &Login) -> Result<Conn, String> {
-        let addr = (l.host, l.port).to_socket_addrs().map_err(io)?.next().ok_or_else(|| format!("{} not found", l.host))?;
-        let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(6)).map_err(io)?;
+        let tcp = crate::net::dial(l.host, l.port, Duration::from_secs(6), l.ssh.as_ref()).map_err(io)?;
         tcp.set_read_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         let _ = tcp.set_nodelay(true);
         let mut c = Conn { s: Stream::Plain(tcp), server_version: String::new() };

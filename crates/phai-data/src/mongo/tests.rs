@@ -141,7 +141,7 @@ impl Live {
     }
 
     fn as_user(&self, user: &str, password: &str, database: &str) -> Result<Conn, String> {
-        Conn::connect(&Login { host: &self.host, port: self.port, user, password, database, ssl: false, trust_cert: false })
+        Conn::connect(&Login { host: &self.host, port: self.port, user, password, database, ssl: false, trust_cert: false, ssh: None })
     }
 
     fn conn(&self) -> Conn {

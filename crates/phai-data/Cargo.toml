@@ -27,6 +27,9 @@ md5 = { package = "md-5", version = "0.10" }
 # Database files (SQLite's format, SQLCipher 4's encryption): phai-sql, Phai's own engine, beside
 # this repository (D:\Project.Rust\phai-sql). Not the SQLite library: that is only the tests' referee.
 phai-sql = { path = "../../../phai-sql" }
+# SSH, to reach a server whose port the host keeps closed: phai-ssh's client, Phai's own from the
+# RFCs on phai-crypto (D:\Project.Rust\phai-os, MIT), not a crate from outside.
+phai-ssh = { path = "../../../phai-os/crates/phai-ssh" }
 
 [dev-dependencies]
 # The referee: SQLite itself reads what phai-sql wrote, and writes what it must read.

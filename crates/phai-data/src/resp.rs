@@ -5,7 +5,7 @@
 //! stream's entries - and the Query window takes commands a line each, as redis-cli does.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use crate::net::Socket;
 use std::time::Duration;
 
 use crate::wire::Result1;
@@ -16,8 +16,8 @@ pub use crate::pg::Login;
 pub const MAX_KEYS: usize = 1000;
 
 enum Stream {
-    Plain(TcpStream),
-    Tls(Box<native_tls::TlsStream<TcpStream>>),
+    Plain(Socket),
+    Tls(Box<native_tls::TlsStream<Socket>>),
 }
 
 impl Read for Stream {
@@ -300,8 +300,7 @@ impl Conn {
     /// Connects and logs in. `l.database`: the database's number (`0` when empty). A user is
     /// logged in by ACL (AUTH user password), a password alone by AUTH password.
     pub fn connect(l: &Login) -> Result<Conn, String> {
-        let addr = (l.host, l.port).to_socket_addrs().map_err(|e| format!("{}:{}: {e}", l.host, l.port))?.next().ok_or_else(|| format!("{}: no address", l.host))?;
-        let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| format!("{}:{}: {e}", l.host, l.port))?;
+        let tcp = crate::net::dial(l.host, l.port, Duration::from_secs(10), l.ssh.as_ref()).map_err(|e| format!("{}:{}: {e}", l.host, l.port))?;
         tcp.set_read_timeout(Some(Duration::from_secs(60))).ok();
         tcp.set_nodelay(true).ok();
         let stream = if l.ssl {
@@ -734,7 +733,7 @@ mod tests {
     fn live() -> Option<Login<'static>> {
         let v = std::env::var("PHAI_TEST_REDIS").ok()?;
         let f: Vec<&'static str> = Box::leak(v.into_boxed_str()).splitn(5, ':').collect();
-        Some(Login { host: f[0], port: f[1].parse().ok()?, user: f[2], password: f[3], database: f.get(4).copied().unwrap_or("0"), ssl: false, trust_cert: false })
+        Some(Login { host: f[0], port: f[1].parse().ok()?, user: f[2], password: f[3], database: f.get(4).copied().unwrap_or("0"), ssl: false, trust_cert: false, ssh: None })
     }
 
     #[test]

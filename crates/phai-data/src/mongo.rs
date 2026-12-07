@@ -11,7 +11,7 @@ mod scram;
 mod shell;
 
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use crate::net::Socket;
 use std::time::Duration;
 
 use bson::{Doc, Value};
@@ -31,8 +31,8 @@ const MAX_MESSAGE: usize = 64 << 20;
 const SAMPLE: usize = 100;
 
 enum Stream {
-    Plain(TcpStream),
-    Tls(Box<native_tls::TlsStream<TcpStream>>),
+    Plain(Socket),
+    Tls(Box<native_tls::TlsStream<Socket>>),
 }
 
 impl Read for Stream {
@@ -596,8 +596,7 @@ impl Conn {
     /// Connects and logs in. `l.database`: the database to start in (`admin` when empty), and
     /// the one the user is looked for in first (then `admin`).
     pub fn connect(l: &Login) -> Result<Conn, String> {
-        let addr = (l.host, l.port).to_socket_addrs().map_err(io)?.next().ok_or_else(|| format!("{} not found", l.host))?;
-        let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(6)).map_err(io)?;
+        let tcp = crate::net::dial(l.host, l.port, Duration::from_secs(6), l.ssh.as_ref()).map_err(io)?;
         tcp.set_read_timeout(Some(Duration::from_secs(120))).map_err(io)?;
         let _ = tcp.set_nodelay(true);
         let s = if l.ssl {

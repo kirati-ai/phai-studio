@@ -10,7 +10,7 @@
 //! are UTF-16 and always whole.
 
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use crate::net::Socket;
 use std::time::Duration;
 
 use crate::wire::Result1;
@@ -1076,7 +1076,7 @@ fn tokens<R: Read>(r: &mut R, st: &mut Session, max: usize) -> Result<Vec<(Resul
 /// socket taken away (login-only encryption ends), writes go nowhere.
 #[derive(Debug)]
 struct Tunnel {
-    tcp: Option<TcpStream>,
+    tcp: Option<Socket>,
     handshake: bool,
     inbuf: Vec<u8>,
     at: usize,
@@ -1125,7 +1125,7 @@ impl Write for Tunnel {
 }
 
 enum Stream {
-    Plain(TcpStream),
+    Plain(Socket),
     Tls(Box<native_tls::TlsStream<Tunnel>>),
     /// A test's server: what it answers, and what was sent to it.
     #[cfg(test)]
@@ -1246,8 +1246,7 @@ impl Conn {
 
     /// Connects and logs in. `l.database`: the database to start in, `master` when empty.
     pub fn connect(l: &Login) -> Result<Conn, String> {
-        let addr = (l.host, l.port).to_socket_addrs().map_err(io)?.next().ok_or_else(|| format!("{} not found", l.host))?;
-        let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(6)).map_err(io)?;
+        let tcp = crate::net::dial(l.host, l.port, Duration::from_secs(6), l.ssh.as_ref()).map_err(io)?;
         tcp.set_read_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         let _ = tcp.set_nodelay(true);
         let mut c = Conn::with(Stream::Plain(tcp));
@@ -2109,7 +2108,7 @@ mod tests {
             assert_eq!(o[1], (1, vec![client_enc]));
             let answer = prelogin(&[(0, vec![16, 0, 0x10, 0x27, 0, 0]), (1, vec![server_enc]), (2, vec![0]), (3, vec![]), (4, vec![0])]);
             tcp.write_all(&reply(&answer)).unwrap();
-            let mut s = Stream::Plain(tcp);
+            let mut s = Stream::Plain(tcp.into());
             if server_enc != ENCRYPT_NOT_SUP {
                 let Stream::Plain(tcp) = s else { unreachable!() };
                 let pfx = base64::engine::general_purpose::STANDARD.decode(TEST_PFX).unwrap();
@@ -2184,7 +2183,7 @@ mod tests {
     /// certificate is refused when it is to be checked.
     #[test]
     fn connects_to_a_server_over_tcp() {
-        let login = Login { host: "127.0.0.1", port: 0, user: "sa", password: "รหัสผ่าน", database: "shop", ssl: false, trust_cert: false };
+        let login = Login { host: "127.0.0.1", port: 0, user: "sa", password: "รหัสผ่าน", database: "shop", ssl: false, trust_cert: false, ssh: None };
         for (client, server, ssl, tls) in [
             (ENCRYPT_OFF, ENCRYPT_NOT_SUP, false, false),
             (ENCRYPT_OFF, ENCRYPT_OFF, false, true),
@@ -2246,7 +2245,7 @@ mod tests {
             eprintln!("PHAI_TEST_SQLSERVER not set: the live SQL Server test is skipped");
             return;
         };
-        let login = |password: &str, ssl: bool| Conn::connect(&Login { host: &host, port, user: &user, password, database: &database, ssl, trust_cert: true });
+        let login = |password: &str, ssl: bool| Conn::connect(&Login { host: &host, port, user: &user, password, database: &database, ssl, trust_cert: true, ssh: None });
         let mut c = login(&password, false).unwrap();
         assert_eq!(c.server_version.split('.').count(), 3, "{}", c.server_version);
         // Thai both ways, in nvarchar and in a Thai varchar; a NULL value.

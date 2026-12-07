@@ -9,6 +9,7 @@
 
 pub mod firebird;
 pub mod mongo;
+pub mod net;
 pub mod pg;
 pub mod resp;
 pub mod server;
@@ -118,6 +119,17 @@ pub struct Connection {
     pub tunnel: String,
     /// The tunnel file's key ([`tunnel::new_key`]), written into the file when it was made.
     pub tunnel_key: String,
+    /// An SSH server to go through (`user@host` or `user@host:port`, see [`net`]): `host` and
+    /// `port` are then where that server finds the database (often `127.0.0.1`). Every kind of
+    /// server but a SQLite file. Empty: straight to `host`.
+    pub ssh: String,
+    /// The SSH user's password.
+    pub ssh_password: String,
+    /// An OpenSSH private key file (ssh-ed25519, no passphrase), tried instead of the password.
+    pub ssh_key_file: String,
+    /// The SSH server's key as remembered the first time (`SHA256:...`); a different one is
+    /// refused. [`Connection::ssh_check`] gives it.
+    pub ssh_host_key: String,
 }
 
 /// A column of a table, as the server describes it.
@@ -256,8 +268,14 @@ impl Connection {
         }
     }
 
-    /// ` via <the tunnel's host>`, or nothing when the connection is direct.
+    /// ` via <the tunnel's host>` or ` via SSH <host>`, or nothing when the connection is direct.
     pub fn via(&self) -> String {
+        if !self.ssh.trim().is_empty() {
+            return match net::parse_server(&self.ssh) {
+                Ok((_, host, _)) => format!(" via SSH {host}"),
+                Err(_) => " via SSH".into(),
+            };
+        }
         if self.tunnel.trim().is_empty() {
             return String::new();
         }
@@ -265,6 +283,26 @@ impl Connection {
             Ok(u) => format!(" via {}", u.host),
             Err(_) => " via a tunnel".into(),
         }
+    }
+
+    /// The SSH server the drivers go through, if any.
+    fn route(&self) -> Option<net::Ssh<'_>> {
+        (!self.ssh.trim().is_empty()).then(|| net::Ssh { server: &self.ssh, password: &self.ssh_password, key_file: &self.ssh_key_file, host_key: &self.ssh_host_key })
+    }
+
+    /// A SQLite file is opened on this computer: neither the PHP tunnel nor SSH reaches it.
+    fn file(&self) -> Result<&str, String> {
+        if !self.ssh.trim().is_empty() || !self.tunnel.trim().is_empty() {
+            return Err("A SQLite file is opened on this computer; SSH and the PHP tunnel are for servers".into());
+        }
+        Ok(&self.host)
+    }
+
+    /// Logs in to the SSH server only: its key (`SHA256:...`) and the key's kind, to remember in
+    /// `ssh_host_key` (a changed one is refused, as at every connection).
+    pub fn ssh_check(&self) -> Result<(String, String), String> {
+        let Some(s) = self.route() else { return Err("No SSH server is set".into()) };
+        net::ssh_check(&s, std::time::Duration::from_secs(10))
     }
 
     /// Only MySQL and MariaDB go through the PHP tunnel.
@@ -338,22 +376,25 @@ impl Connection {
     fn mysql(&self, database: Option<&str>) -> Result<My, String> {
         let db = database.filter(|d| !d.is_empty()).map(str::to_string).or_else(|| (!self.database.is_empty()).then(|| self.database.clone()));
         if !self.tunnel.trim().is_empty() {
+            if !self.ssh.trim().is_empty() {
+                return Err("A connection goes through the PHP tunnel or through SSH, not both".into());
+            }
             let l = tunnel::Login { url: &self.tunnel, key: &self.tunnel_key, trust_cert: self.trust_cert, host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db.as_deref() };
             return Ok(My::Tunnel(tunnel::Conn::new(&l)?));
         }
-        Ok(My::Wire(wire::Conn::connect(&wire::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db.as_deref(), ssl: self.ssl, trust_cert: self.trust_cert })?))
+        Ok(My::Wire(wire::Conn::connect(&wire::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db.as_deref(), ssl: self.ssl, trust_cert: self.trust_cert, ssh: self.route() })?))
     }
 
     fn postgres(&self, database: Option<&str>) -> Result<pg::Conn, String> {
         self.direct()?;
         let db = database.filter(|d| !d.is_empty()).unwrap_or(&self.database).to_string();
-        pg::Conn::connect(&pg::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: &db, ssl: self.ssl, trust_cert: self.trust_cert })
+        pg::Conn::connect(&pg::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: &db, ssl: self.ssl, trust_cert: self.trust_cert, ssh: self.route() })
     }
 
     /// The login a driver of its own takes, in `database` or the connection's.
     fn login<'a>(&'a self, database: Option<&'a str>) -> pg::Login<'a> {
         let db = database.filter(|d| !d.is_empty()).unwrap_or(&self.database);
-        pg::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db, ssl: self.ssl, trust_cert: self.trust_cert }
+        pg::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db, ssl: self.ssl, trust_cert: self.trust_cert, ssh: self.route() }
     }
 
     fn firebird(&self, database: Option<&str>) -> Result<firebird::Conn, String> {
@@ -381,7 +422,7 @@ impl Connection {
         match self.kind {
             Kind::MySql => self.mysql(database)?.query(sql, max),
             Kind::Postgres => self.postgres(database)?.query(sql, max),
-            Kind::Sqlite => sqlite::query(&self.host, &self.password, sql, max),
+            Kind::Sqlite => sqlite::query(self.file()?, &self.password, sql, max),
             Kind::Firebird => self.firebird(database)?.query(sql, max),
             Kind::SqlServer => self.tds(database)?.query(sql, max),
             Kind::Redis => self.resp(database)?.query(sql, max),
@@ -393,7 +434,7 @@ impl Connection {
         match self.kind {
             Kind::MySql => self.mysql(database)?.execute(sql, params, max),
             Kind::Postgres => self.postgres(database)?.execute(sql, params, max),
-            Kind::Sqlite => sqlite::execute(&self.host, &self.password, sql, params, max),
+            Kind::Sqlite => sqlite::execute(self.file()?, &self.password, sql, params, max),
             Kind::Firebird => self.firebird(database)?.execute(sql, params, max),
             Kind::SqlServer => self.tds(database)?.execute(sql, params, max),
             Kind::Redis => self.resp(database)?.execute(sql, params, max),
@@ -414,7 +455,7 @@ impl Connection {
                 My::Tunnel(mut c) => c.hello(),
             },
             Kind::Postgres => Ok(self.postgres(None)?.server_version.clone()),
-            Kind::Sqlite => sqlite::version(&self.host, &self.password),
+            Kind::Sqlite => sqlite::version(self.file()?, &self.password),
             Kind::Firebird => Ok(self.firebird(None)?.server_version.clone()),
             Kind::SqlServer => Ok(self.tds(None)?.server_version.clone()),
             Kind::Redis => Ok(self.resp(None)?.server_version.clone()),
@@ -644,7 +685,7 @@ impl Connection {
                 My::Tunnel(c) => Open::Tunnel(tunnel::Tx::new(c)),
             },
             Kind::Postgres => Open::Postgres(self.postgres(Some(database))?),
-            Kind::Sqlite => Open::Sqlite(sqlite::open(&self.host, &self.password)?),
+            Kind::Sqlite => Open::Sqlite(sqlite::open(self.file()?, &self.password)?),
             Kind::Firebird => Open::Firebird(self.firebird(Some(database))?),
             Kind::SqlServer => Open::SqlServer(self.tds(Some(database))?),
             Kind::Redis => Open::Redis(self.resp(Some(database))?),
@@ -695,7 +736,7 @@ impl Connection {
     pub fn plan(&self, database: Option<&str>, sql: &str) -> Result<Vec<(usize, String)>, String> {
         let sql = sql.trim().trim_end_matches(';').trim();
         match self.kind {
-            Kind::Sqlite => sqlite::plan(&self.host, &self.password, sql),
+            Kind::Sqlite => sqlite::plan(self.file()?, &self.password, sql),
             Kind::MySql => match self.run(database, &format!("EXPLAIN FORMAT=TREE {sql}"), usize::MAX) {
                 Ok(results) => {
                     let text = results.into_iter().next().and_then(|(r, _)| r.rows.into_iter().next()).and_then(|r| r.into_iter().next().flatten()).unwrap_or_default();
@@ -723,7 +764,10 @@ impl Connection {
     /// what ran before it kept (a file's; a server's is all or nothing).
     pub fn query_sets(&self, database: Option<&str>, sql: &str) -> Batch {
         let (results, error) = match self.kind {
-            Kind::Sqlite => sqlite::query_each(&self.host, &self.password, sql, result_rows()),
+            Kind::Sqlite => match self.file() {
+                Ok(file) => sqlite::query_each(file, &self.password, sql, result_rows()),
+                Err(e) => (Vec::new(), Some(e)),
+            },
             _ => match self.run(database, sql, result_rows()) {
                 Ok(v) => (v, None),
                 Err(e) => (Vec::new(), Some(e)),
@@ -893,7 +937,14 @@ pub fn to_lines(list: &[Connection]) -> String {
         .map(|c| {
             let pw = if c.password.is_empty() { String::new() } else { protect(c.password.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
             let key = if c.tunnel_key.is_empty() { String::new() } else { protect(c.tunnel_key.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
-            format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.host, c.port, c.user, c.database, c.ssl as u8, pw, c.trust_cert as u8, c.kind.word(), c.tunnel, key)
+            let ssh_pw = if c.ssh_password.is_empty() { String::new() } else { protect(c.ssh_password.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
+            // a tab or a line break in a field would split the line: kept out
+            let f = |t: &str| t.replace(['\t', '\n', '\r'], " ");
+            format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                c.host, c.port, c.user, c.database, c.ssl as u8, pw, c.trust_cert as u8, c.kind.word(), c.tunnel, key,
+                f(&c.ssh), ssh_pw, f(&c.ssh_key_file), f(&c.ssh_host_key)
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -924,6 +975,10 @@ pub fn from_lines(text: &str) -> Vec<Connection> {
                 kind: Kind::from_word(f.get(7).copied().unwrap_or("mysql")),
                 tunnel: f.get(8).map(|t| t.to_string()).unwrap_or_default(),
                 tunnel_key: secret(9).unwrap_or_default(),
+                ssh: f.get(10).map(|t| t.to_string()).unwrap_or_default(),
+                ssh_password: secret(11).unwrap_or_default(),
+                ssh_key_file: f.get(12).map(|t| t.to_string()).unwrap_or_default(),
+                ssh_host_key: f.get(13).map(|t| t.to_string()).unwrap_or_default(),
             })
         })
         .collect()
@@ -950,9 +1005,9 @@ mod tests {
 
     #[test]
     fn remembered_passwords_are_encrypted_and_come_back() {
-        let list = vec![Connection { host: "db.local".into(), port: 3307, user: "u".into(), password: "ไผ่-pw".into(), database: String::new(), ssl: true, trust_cert: true, kind: Kind::Postgres, ..Default::default() }, Connection { host: "localhost".into(), port: 3306, user: "shop".into(), password: "pw".into(), tunnel: "https://shop.example.com/phai-tunnel.php".into(), tunnel_key: "ab".repeat(32), ..Default::default() }];
+        let list = vec![Connection { host: "db.local".into(), port: 3307, user: "u".into(), password: "ไผ่-pw".into(), database: String::new(), ssl: true, trust_cert: true, kind: Kind::Postgres, ..Default::default() }, Connection { host: "localhost".into(), port: 3306, user: "shop".into(), password: "pw".into(), tunnel: "https://shop.example.com/phai-tunnel.php".into(), tunnel_key: "ab".repeat(32), ..Default::default() }, Connection { host: "127.0.0.1".into(), port: 5432, user: "app".into(), kind: Kind::Postgres, ssh: "deploy@db.example.com:2222".into(), ssh_password: "ssh-ไผ่".into(), ssh_key_file: r"C:\Users\u\.ssh\id_ed25519".into(), ssh_host_key: "SHA256:WYQvhNopz3nxJdv1rk/Z1MN2me9agbcRt595AHx5Wjk".into(), ..Default::default() }];
         let lines = to_lines(&list);
-        assert!(!lines.contains("pw"), "{lines}");
+        assert!(!lines.contains("pw") && !lines.contains("ssh-ไผ่"), "{lines}");
         assert!(!lines.contains(&"ab".repeat(32)), "the tunnel's key kept encrypted: {lines}");
         assert_eq!(from_lines(&lines), list);
     }

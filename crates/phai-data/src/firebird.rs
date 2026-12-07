@@ -8,7 +8,7 @@
 //! written here from its description.
 
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use crate::net::Socket;
 use std::time::Duration;
 
 use rsa::BigUint;
@@ -459,7 +459,7 @@ struct Response {
 
 /// One connection to the server, open until dropped.
 pub struct Conn {
-    tcp: TcpStream,
+    tcp: Socket,
     read_key: Option<Box<Rc4>>,
     write_key: Option<Box<Rc4>>,
     buf: Vec<u8>,
@@ -593,8 +593,7 @@ impl Conn {
         if l.database.trim().is_empty() {
             return Err("A Firebird connection needs its database: the file's path on the server, or its alias".into());
         }
-        let addr = (l.host, l.port).to_socket_addrs().map_err(|e| format!("{}:{}: {e}", l.host, l.port))?.next().ok_or_else(|| format!("{}: no address", l.host))?;
-        let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| format!("{}:{}: {e}", l.host, l.port))?;
+        let tcp = crate::net::dial(l.host, l.port, Duration::from_secs(10), l.ssh.as_ref()).map_err(|e| format!("{}:{}: {e}", l.host, l.port))?;
         tcp.set_read_timeout(Some(Duration::from_secs(60))).ok();
         tcp.set_nodelay(true).ok();
         let mut c = Conn { tcp, read_key: None, write_key: None, buf: Vec::new(), pos: 0, db: 0, tx: None, server_version: String::new() };
@@ -1264,7 +1263,7 @@ mod tests {
     fn live() -> Option<Login<'static>> {
         let v = std::env::var("PHAI_TEST_FIREBIRD").ok()?;
         let f: Vec<&'static str> = Box::leak(v.into_boxed_str()).splitn(5, ':').collect();
-        Some(Login { host: f[0], port: f[1].parse().ok()?, user: f[2], password: f[3], database: f[4], ssl: false, trust_cert: false })
+        Some(Login { host: f[0], port: f[1].parse().ok()?, user: f[2], password: f[3], database: f[4], ssl: false, trust_cert: false, ssh: None })
     }
 
     #[test]
