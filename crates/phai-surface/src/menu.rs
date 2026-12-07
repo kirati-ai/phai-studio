@@ -11,6 +11,12 @@
 //! to the window and scrolls (the wheel, ↑ ↓ PageUp PageDown Home End with the lit row kept in
 //! view, small arrows at its top and bottom). Only the rows in view are drawn; nothing is kept per
 //! row, so thousands of rows cost a walk down the list and no more.
+//!
+//! A grid to choose a size on (Word's Insert Table: ten squares across, eight down, the words over
+//! it changing to `ตาราง 3x2` as the pointer moves; phai-office's ใบไผ่, 2026-12-08): a row made by
+//! [`MenuItem::grid`]. A click on a square sends `<id>:<columns>x<rows>` (`table_grid:3x2`), the
+//! squares from the top left to the pointer lit. The pointer's square is found as phai-app asks
+//! for the springs to light ([`Menu::hover_key`]) and kept in [`Menu::grid_at`].
 
 use crate::{fit, fit_face, rgba, Painter, Rect, Rgb, Theme};
 
@@ -40,6 +46,9 @@ pub struct MenuItem {
     /// The font face its words are drawn in (a font menu: each font in itself); empty: the
     /// menu's own. A painter that cannot load faces draws them in its own.
     pub face: String,
+    /// A grid of squares to choose a size on: (columns, rows), (0, 0) for an ordinary row. The row
+    /// is `words` over the squares; see [`MenuItem::grid`].
+    pub grid: (u8, u8),
 }
 
 impl MenuItem {
@@ -86,16 +95,24 @@ impl MenuItem {
         self.face = name.into();
         self
     }
+    /// A grid of `cols` x `rows` squares to choose a size on, `words` over it (`แทรกตาราง`); as the
+    /// pointer moves over the squares the words become `sample` and the size (`ตาราง 3x2`, or just
+    /// `3x2` with no sample). A click sends `<id>:<cols>x<rows>`.
+    pub fn grid(id: &str, words: &str, cols: u8, rows: u8) -> MenuItem {
+        MenuItem { id: id.into(), words: words.into(), grid: (cols.clamp(1, 32), rows.clamp(1, 32)), ..MenuItem::default() }
+    }
     fn is_line(&self) -> bool {
         !self.heading && self.id.is_empty() && self.words.is_empty()
     }
     /// What the keys may light and Enter choose: a row of words, not off, without small buttons.
     fn choosable(&self) -> bool {
-        !self.heading && !self.is_line() && !self.off && self.parts.is_empty()
+        !self.heading && !self.is_line() && !self.off && self.parts.is_empty() && self.grid.0 == 0
     }
     /// Its height: a line's, a heading's or a row's (`rows`: [`row`] and [`head`], asked once).
     fn tall(&self, rows: (i32, i32)) -> i32 {
-        if self.is_line() {
+        if self.grid.0 > 0 {
+            rows.0 + self.grid.1 as i32 * GRID + 10
+        } else if self.is_line() {
             LINE
         } else if self.heading {
             rows.1
@@ -133,6 +150,9 @@ pub struct Menu {
     pub scroll: i32,
     /// The row lit by the keys (↑ ↓), by its index ([`Menu::key`], [`Menu::light`]).
     pub lit: Option<usize>,
+    /// The square of a grid row the pointer is over, (column, row) from 0, kept while the pointer
+    /// is asked about ([`Menu::hover_key`]); none off the squares.
+    pub grid_at: std::cell::Cell<Option<(u8, u8)>>,
 }
 
 /// Where an open menu lies in a window ([`Menu::frame`]).
@@ -188,6 +208,8 @@ const REST_ROWS: f32 = 15.0;
 /// Rows a notch of the wheel moves.
 const WHEEL_ROWS: i32 = 3;
 const LINE: i32 = 9;
+/// A grid's squares are this far apart (20 px and a 2 px gap).
+const GRID: i32 = 22;
 const PAD: i32 = 8;
 const PART_W: i32 = 42;
 
@@ -354,7 +376,9 @@ impl Menu {
             .map(|i| letters(&i.words) * 8 + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 } + if i.sample.is_empty() { 0 } else { letters(&i.sample) * 8 + 24 })
             .max()
             .unwrap_or(0);
-        let width = (widest + 72).clamp(200, 360);
+        // a grid is as wide as its squares and room round them
+        let grid_w = items.iter().filter(|i| i.grid.0 > 0).map(|i| i.grid.0 as i32 * GRID + 28).max().unwrap_or(0);
+        let width = (widest + 72).clamp(200, 360).max(grid_w);
         Menu { items, right: title.x - 4 + width, top: title.bottom() + 4, width, from: name.into(), ..Menu::default() }
     }
 
@@ -458,6 +482,12 @@ impl Menu {
         if item.is_line() || item.heading {
             return MenuHit::Inside;
         }
+        if item.grid.0 > 0 {
+            return match grid_square(item, r, x, y) {
+                Some((c, rw)) => MenuHit::Item(format!("{}:{}x{}", item.id, c + 1, rw + 1)),
+                None => MenuHit::Inside,
+            };
+        }
         if !item.parts.is_empty() {
             for ((id, _), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
                 if pr.contains(x, y) && !id.is_empty() {
@@ -475,6 +505,10 @@ impl Menu {
     /// The spring to light for the pointer at (x, y): `menu#<id>` of what a click there would
     /// choose; `menu#^up` and `menu#^down` on the arrows of a menu that scrolls.
     pub fn hover_key(&self, area: Rect, x: i32, y: i32) -> Option<String> {
+        // a grid's square under the pointer (asked every frame, so it follows the pointer)
+        let f = self.frame(area);
+        let square = if f.view.contains(x, y) { self.shown(&f).find(|(_, _, r)| r.contains(x, y)).and_then(|(_, item, r)| grid_square(item, r, x, y)) } else { None };
+        self.grid_at.set(square);
         match Menu::arrow_at(&self.frame(area), x, y) {
             Some(-1) => return Some("menu#^up".into()),
             Some(_) => return Some("menu#^down".into()),
@@ -631,12 +665,62 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
         p.clip(Some(f.view));
     }
     for (i, item, r) in m.shown(&f) {
+        if item.grid.0 > 0 {
+            draw_grid(p, item, r, t, m.grid_at.get());
+            continue;
+        }
         draw_row(p, item, r, t, lit(&item.id).max(if m.lit == Some(i) { 1.0 } else { 0.0 }), lit);
     }
     if let (Some(up), Some(down)) = (f.up, f.down) {
         p.clip(None);
         draw_arrow(p, up, true, f.scroll > 0, lit("^up"), t);
         draw_arrow(p, down, false, f.scroll < f.max_scroll(), lit("^down"), t);
+    }
+}
+
+/// Where a grid's squares start in its row `r`: its words' band on top, the squares under it.
+fn grid_origin(r: Rect) -> (i32, i32) {
+    (r.x + 8, r.y + row())
+}
+
+/// The square (column, row) of grid row `item` (at `r`) that (x, y) is over, none between squares
+/// and off them.
+fn grid_square(item: &MenuItem, r: Rect, x: i32, y: i32) -> Option<(u8, u8)> {
+    if item.grid.0 == 0 {
+        return None;
+    }
+    let (gx, gy) = grid_origin(r);
+    let (dx, dy) = (x - gx, y - gy);
+    if dx < 0 || dy < 0 {
+        return None;
+    }
+    let (c, rw) = (dx / GRID, dy / GRID);
+    // the gap after each square belongs to it, so the pointer crossing the grid never drops out
+    (c < item.grid.0 as i32 && rw < item.grid.1 as i32).then_some((c as u8, rw as u8))
+}
+
+/// A grid row: its words (the size under the pointer while it is over the squares), the squares
+/// from the top left to the pointer lit.
+fn draw_grid(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, at: Option<(u8, u8)>) {
+    let size = crate::desktop::or_own(13.0);
+    let head = row();
+    let base = r.y + (head as f32 / 2.0 + size * 0.42).round() as i32;
+    let words = match at {
+        Some((c, rw)) if item.sample.is_empty() => format!("{}x{}", c + 1, rw + 1),
+        Some((c, rw)) => format!("{} {}x{}", item.sample, c + 1, rw + 1),
+        None => item.words.clone(),
+    };
+    let words = fit(p, &words, size, false, (r.w - 24) as f32);
+    p.text(&words, size, r.x + 12, base, t.text, false);
+    let (gx, gy) = grid_origin(r);
+    let a = t.accent;
+    for rw in 0..item.grid.1 as i32 {
+        for c in 0..item.grid.0 as i32 {
+            let on = at.is_some_and(|(hc, hr)| c <= hc as i32 && rw <= hr as i32);
+            let sq = Rect::new(gx + c * GRID + 1, gy + rw * GRID + 1, GRID - 2, GRID - 2);
+            let (fill, rim) = if on { (rgba(a.0, a.1, a.2, 70), rgba(a.0, a.1, a.2, 255)) } else { (rgba(t.dim.0, t.dim.1, t.dim.2, 14), rgba(t.dim.0, t.dim.1, t.dim.2, 90)) };
+            p.round(sq, 2.0, &mut |_, _, d| if d > -1.2 { rim } else { fill });
+        }
     }
 }
 
@@ -721,6 +805,81 @@ mod tests {
         let (_, rows) = m.places(area);
         assert_eq!(m.hit(area, rows[0].x + 20, rows[0].y + 5), MenuHit::Item("large".into()));
         assert_eq!(m.hit(area, rows[1].x + 20, rows[1].y + 5), MenuHit::Inside, "off: nothing chosen");
+    }
+
+    /// A grid of squares to choose a size on (Word's Insert Table): the pointer's square is found as
+    /// the springs are asked for, a click sends the size, the squares are not for the keys, and a
+    /// menu with one is as wide as its squares.
+    #[test]
+    fn a_grid_row_chooses_a_size_by_the_square_under_the_pointer() {
+        let items = vec![MenuItem::grid("table_grid", "แทรกตาราง", 10, 8).sample("ตาราง"), MenuItem::line(), MenuItem::new("table_dialog", "แทรกตาราง…")];
+        let m = Menu::from_bar(items, "", Rect::new(100, 20, 80, 30));
+        let area = Rect::new(0, 0, 1360, 800);
+        assert!(m.width >= 10 * GRID + 28, "as wide as the squares: {}", m.width);
+        let (_, rows) = m.places(area);
+        let g = rows[0];
+        assert_eq!(g.h, row() + 8 * GRID + 10);
+        let (gx, gy) = grid_origin(g);
+        let at = |c: i32, r: i32| (gx + c * GRID + 10, gy + r * GRID + 10);
+        // the pointer over the third square across and the second down: 3x2
+        let (x, y) = at(2, 1);
+        assert_eq!(m.hit(area, x, y), MenuHit::Item("table_grid:3x2".into()));
+        assert_eq!(m.hover_key(area, x, y).as_deref(), Some("menu#table_grid:3x2"));
+        assert_eq!(m.grid_at.get(), Some((2, 1)));
+        // the last square, and the words band (nothing to choose)
+        let (x, y) = at(9, 7);
+        assert_eq!(m.hit(area, x, y), MenuHit::Item("table_grid:10x8".into()));
+        assert_eq!(m.hit(area, g.x + 20, g.y + 5), MenuHit::Inside);
+        m.hover_key(area, g.x + 20, g.y + 5);
+        assert_eq!(m.grid_at.get(), None, "off the squares the words come back");
+        // past the squares' right edge: nothing
+        assert_eq!(m.hit(area, gx + 10 * GRID + 3, gy + 5), MenuHit::Inside);
+        // the row below the grid is an ordinary one, and the keys pass the grid by
+        assert_eq!(m.hit(area, rows[2].x + 20, rows[2].y + 5), MenuHit::Item("table_dialog".into()));
+        let mut k = m.clone();
+        k.key(area, MenuKey::Down);
+        assert_eq!(k.lit, Some(2), "the keys light the next row to choose, not the grid");
+        // drawn: the lit squares are the block from the top left to the pointer, the words say the size
+        struct Count {
+            fills: usize,
+            words: Vec<String>,
+        }
+        impl Painter for Count {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                if r.w == GRID - 2 && paint(r.x, r.y, -5.0) >> 24 == 70 {
+                    self.fills += 1;
+                }
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                self.words.push(s.to_string());
+                s.chars().count() as f32 * 8.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 8.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+        }
+        let t = Theme::default();
+        let (x, y) = at(2, 1);
+        m.hover_key(area, x, y);
+        let mut c = Count { fills: 0, words: Vec::new() };
+        draw(&mut c, &m, area, &t, &|_| 0.0);
+        assert_eq!(c.fills, 3 * 2, "squares lit from the top left to the pointer");
+        assert!(c.words.iter().any(|w| w == "ตาราง 3x2"), "{:?}", c.words);
+        m.hover_key(area, 0, 0);
+        let mut c = Count { fills: 0, words: Vec::new() };
+        draw(&mut c, &m, area, &t, &|_| 0.0);
+        assert_eq!(c.fills, 0);
+        assert!(c.words.iter().any(|w| w == "แทรกตาราง"), "{:?}", c.words);
+        // a menu cut short by a window smaller than the grid never panics
+        for h in [0, 10, 100, 200] {
+            let small = Rect::new(0, 0, 150, h);
+            let _ = m.places(small);
+            let _ = m.hit(small, 20, 20);
+            m.hover_key(small, 20, 20);
+        }
     }
 
     fn sample_menu() -> Menu {
