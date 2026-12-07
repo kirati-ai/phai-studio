@@ -376,23 +376,19 @@ const SMALL_ICON: i32 = 16;
 const WORDS: f32 = 12.0;
 const ARROW_W: i32 = 13;
 
-/// A big button's words in one or two lines (the second where Thai or a space lets it break,
-/// nearest the middle), so it is no wider than it must be.
+/// A big button's words in one or two lines: broken at the space nearest the middle (the
+/// form's author says where a name breaks: `แทรก เชิงอรรถ`, as Word's big buttons take two
+/// lines). Never at a guessed place inside Thai: a word list that does not know a word would
+/// cut it in two (เค้าโครงเห|มือนพิมพ์); a name without a space stays one line.
 fn big_lines(p: &mut dyn Painter, words: &str) -> Vec<String> {
-    let w = p.width(words, WORDS, false);
-    if w <= 64.0 || words.chars().count() < 6 {
-        return vec![words.to_string()];
-    }
-    let mut breaks: Vec<usize> = p.breaks(words).into_iter().filter(|&b| b > 0 && b < words.len() && words.is_char_boundary(b)).collect();
-    breaks.extend(words.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i));
-    let best = breaks.into_iter().min_by_key(|&b| {
+    let best = words.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i).min_by_key(|&b| {
         let (a, c) = words.split_at(b);
         (p.width(a.trim(), WORDS, false) - p.width(c.trim(), WORDS, false)).abs() as i32
     });
     match best {
         Some(b) => {
             let (a, c) = words.split_at(b);
-            vec![a.trim().to_string(), c.trim().to_string()]
+            [a.trim(), c.trim()].into_iter().filter(|l| !l.is_empty()).map(str::to_string).collect()
         }
         None => vec![words.to_string()],
     }
@@ -964,6 +960,10 @@ mod tests {
         fn image(&mut self, _: &[u8], _: usize, _: usize, _: Rect) {
             self.pictures += 1;
         }
+        /// A word list that knows nothing: a break after every letter.
+        fn breaks(&mut self, s: &str) -> Vec<usize> {
+            s.char_indices().map(|(i, c)| i + c.len_utf8()).collect()
+        }
     }
 
     const WORD: &str = "
@@ -1048,6 +1048,20 @@ mod tests {
             assert_eq!(st.on.contains("ruler"), want);
         }
         assert_eq!(press(&placed, &spec, &mut st, 5, 150), None, "nothing there");
+    }
+
+    #[test]
+    fn a_big_name_breaks_only_where_its_author_put_a_space() {
+        let mut p = Mono::default();
+        // what if: the painter's word list would break anywhere (it does not know the word)
+        assert_eq!(big_lines(&mut p, "เค้าโครงเหมือนพิมพ์"), ["เค้าโครงเหมือนพิมพ์"]);
+        assert_eq!(big_lines(&mut p, "เค้าโครง เหมือนพิมพ์"), ["เค้าโครง", "เหมือนพิมพ์"]);
+        // the space nearest the middle; short names stay one line; odd spaces leave no empty line
+        assert_eq!(big_lines(&mut p, "ทำ เครื่องหมาย รายการ"), ["ทำ เครื่องหมาย", "รายการ"]);
+        assert_eq!(big_lines(&mut p, "วาง"), ["วาง"]);
+        assert_eq!(big_lines(&mut p, "หน้าต่าง ใหม่"), ["หน้าต่าง", "ใหม่"], "a space is never shown on one line");
+        assert_eq!(big_lines(&mut p, "เครื่องหมายรายการ "), ["เครื่องหมายรายการ"]);
+        assert_eq!(big_lines(&mut p, ""), [""]);
     }
 
     #[test]
