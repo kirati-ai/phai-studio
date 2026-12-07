@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.24</b> (6 ธ.ค. 2569 · 2026-12-06)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.25</b> (7 ธ.ค. 2569 · 2026-12-07)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -47,7 +47,7 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 ### เริ่มใช้
 
 1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
-2. ดาวน์โหลด `PhaiStudio-0.2.24-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. ดาวน์โหลด `PhaiStudio-0.2.25-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
 3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
 
@@ -91,7 +91,7 @@ your own machine, running on old hardware, depending on no one's service that co
 ### Getting started
 
 1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
-2. Download `PhaiStudio-0.2.24-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. Download `PhaiStudio-0.2.25-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    and run it. It installs for you alone and needs no administrator.
 3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
 
@@ -121,6 +121,16 @@ button { border-radius: 10px; }
 <a id="whats-new"></a>
 
 ## มีอะไรใหม่ / What's new
+
+**v0.2.25** (2026-12-07)
+- คลังธีม 10 ชุด แต่ละชุดมีโหมดมืด เปลี่ยนทั้งโปรเจกต์ด้วย @import บรรทัดเดียว ธีมตามโหมดสว่าง/มืด/คอนทราสต์สูงของเครื่อง / a Theme Gallery of 10 themes, each with its dark mode, one @import line for the whole project; themes follow the computer's light, dark or high-contrast mode
+- Theme Editor ดูตัวอย่างบน Windows, Phai OS และเว็บพร้อมกัน / the Theme Editor previews on Windows, Phai OS and the web at once
+- ป่าไผ่เป็นพื้นหลังหน้าต่าง กระจกฝ้า กระจกเงา แสงที่ขอบตามเมาส์ ด้วย CSS (grove(), backdrop-filter) การ์ดจอวาดเมื่อมี / the bamboo grove as a window's backdrop, frosted and mirror glass, a rim of light following the pointer, in CSS (grove(), backdrop-filter), drawn by the graphics card when there is one
+- กราฟครบชุด: ทุกค่าใน Properties ซูม เลื่อน เส้นเล็ง บันทึก PNG/SVG/CSV พิมพ์ เหตุการณ์ของกราฟ กราฟลม / the Chart in full: every setting in Properties, zoom, pan, crosshair, save as PNG/SVG/CSV, print, chart events, wind charts
+- ฐานข้อมูลผ่าน SSH ทุกชนิด และ Phai Tunnel: MySQL ผ่านไฟล์ PHP ไฟล์เดียวบนเว็บโฮสต์ / every database through SSH, and Phai Tunnel: MySQL through one PHP file on a web host
+- ฟอร์มของ Phai OS: ริบบอนพร้อมไอคอนสี 147 ตัว เมนูฟอนต์ ตัวอักษรตามขนาดของเครื่อง สวิตช์ แถบเลื่อน รายการแบบตัวจัดการไฟล์ หน้าตาจาก CSS / Phai OS forms: a ribbon with 147 colour icons, a font menu, text at the computer's size, switches, sliders, a file manager's list, every look from CSS
+- phai-studio check ตรวจทุกโปรเจกต์ใน workspace / phai-studio check looks over every project of a workspace
+- แก้ชื่อคอลัมน์ที่มองไม่เห็นบนธีมมืด / fixed a list's column names unseen on a dark theme
 
 **v0.2.24** (2026-12-06)
 - หน้าเว็บในโปรแกรมวาดด้วยเครื่องยนต์เว็บของไผ่เอง (Phai Web Runtime) ติดตั้งครั้งเดียวใช้ทุกโปรแกรม control browser เดิมไม่ต้องแก้ Publish พกตัวติดตั้งไปให้ (ทดสอบบน Windows แล้ว ตัวติดตั้งของ runtime จะแจกตามมา) / web pages in a program drawn by Phai's own web engine (Phai Web Runtime), installed once for every program; the browser control works unchanged and Publish carries its setup (tried on Windows; the runtime's setup will be offered later)

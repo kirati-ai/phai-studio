@@ -246,6 +246,16 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.25', '7 ธ.ค. 2569', [
+            'คลังธีม (Tools > Theme > Theme Gallery): ธีมสำเร็จรูป 10 ชุด (ไผ่, แก้วไผ่, ป่าไผ่, มหาสมุทร, ราชา, อาทิตย์ตก, กุหลาบ, เขียวน้ำทะเล, แกรไฟต์, กระดาษ) แต่ละชุดมีโหมดมืด เลือกแล้วเปลี่ยนทั้งโปรเจกต์ด้วยบรรทัด @import บรรทัดเดียว ได้หน้าตาเดียวกันทั้งบน Windows เว็บ และ Phai OS นำเข้าชุดธีมของคนอื่นหรือเก็บธีมของเราไว้ใช้ครั้งหน้าได้ ธีมเปลี่ยนตามโหมดสว่าง มืด หรือคอนทราสต์สูงของเครื่องเอง และช่อง Properties มี Intent, Look, Size ใต้ Class',
+            'Theme Editor ดูตัวอย่างได้ทั้งบน Windows, Phai OS และเว็บพร้อมกัน แก้ได้ทุก control และแก้แยกโหมดสว่าง มืด คอนทราสต์สูง',
+            'ป่าไผ่เป็นพื้นหลังหน้าต่างและกระจกฝ้า ใช้คำของ CSS เอง: background-image: grove(...) ให้ป่าไผ่ไหวลม, backdrop-filter: blur() เบลอสิ่งที่อยู่หลังแผง, กระจกเงา (brightness, saturate) และแสงที่ขอบกระจกตามเมาส์ ถ้ามีการ์ดจอก็ให้การ์ดจอวาด ไม่มีก็วาดด้วย CPU ส่วนบนเว็บเป็นภาพสามมิติ และเครื่องที่ตั้งให้ลดการเคลื่อนไหวจะได้ภาพนิ่ง',
+            'กราฟ (Chart) ครบชุด: ตั้งได้ทุกค่าในช่อง Properties ตอนรันลากเพื่อซูม เลื่อน มีเส้นเล็ง คลิกชื่อเส้นเพื่อซ่อน คลิกขวาแล้วคัดลอก บันทึกเป็น PNG, SVG, CSV (Excel อ่านภาษาไทยได้) หรือพิมพ์ มีเหตุการณ์ PointClicked, ZoomChanged, SeriesToggled และกราฟลมแบบโบฟอร์ตกับเข็มทิศ',
+            'ต่อฐานข้อมูลผ่าน SSH ได้ทุกชนิด (MySQL, PostgreSQL, SQL Server, Redis, MongoDB, Firebird) และ Phai Tunnel ต่อ MySQL/MariaDB บนเว็บโฮสต์ที่ไม่เปิดพอร์ตฐานข้อมูล ผ่านไฟล์ PHP ไฟล์เดียว ข้อมูลเข้ารหัสและลงลายเซ็นทุกครั้ง (phai-data)',
+            'ฟอร์มของ Phai OS ทำได้มากขึ้น: ริบบอนแบบโปรแกรมเอกสารพร้อมไอคอนสี 147 ตัว เมนูฟอนต์ที่แสดงแต่ละแถวด้วยฟอนต์ของมันเอง และเลื่อนดูได้เป็นพันฟอนต์ ตัวอักษรใหญ่เล็กตามที่ตั้งไว้ในเครื่อง สวิตช์ แถบเลื่อน ตัวเลือกแบบแคปซูล ไอคอนบนช่องสี ปุ่มหยดน้ำ แถบเมนู รายการแบบตัวจัดการไฟล์ ช่องที่อยู่แบ่งเป็นส่วน ๆ และ control ที่ปิดใช้งาน หน้าตาทั้งหมดมาจาก CSS',
+            'phai-studio check ไฟล์.phw ตรวจทุกโปรเจกต์ใน workspace: โปรเจกต์ที่ยังไม่ได้อยู่ใน workspace โปรเจกต์ที่หายไป ฟอร์มที่โค้ดไม่ตรงกับที่ Studio เขียน และคำขอที่ยังรอ ผลขึ้นในหน้าต่าง Output เมื่อเปิด workspace',
+            'แก้: ชื่อคอลัมน์ของรายการมองไม่เห็นบนธีมมืด และ --gen ได้โค้ดเหมือนกันไม่ว่าจะสั่งจากโฟลเดอร์ไหน',
+        ]],
         ['0.2.24', '6 ธ.ค. 2569', [
             'หน้าเว็บในโปรแกรมวาดด้วยเครื่องยนต์เว็บของไผ่เอง (Phai Web Runtime) ติดตั้งครั้งเดียวใช้ได้ทุกโปรแกรม ไม่ต้องพึ่งเบราว์เซอร์ที่เครื่องมี control browser เดิมใช้ได้เลยไม่ต้องแก้โค้ด และ Publish ใส่ตัวติดตั้งของมันไปให้เองเมื่อโปรแกรมมีหน้าเว็บ (ทดสอบบน Windows แล้ว ตัวติดตั้งของ Phai Web Runtime จะแจกตามมา)',
             'Build > รันเป็นแอป: โปรแกรมแบบเว็บเปิดในหน้าต่างของตัวเอง มีชื่อและไอคอนของโปรแกรม',
@@ -542,6 +552,16 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.25', '7 Dec 2026', [
+            'Theme Gallery (Tools > Theme > Theme Gallery): 10 ready themes (Bamboo, Phai Glass, Bamboo Grove, Ocean, Royal, Sunset, Rose, Teal, Graphite, Paper), each with its dark mode; choosing one changes the whole project through one @import line, the same on Windows, the web and Phai OS; import someone\'s theme pack or keep your own for next time; a theme follows the computer\'s light, dark or high-contrast mode; Properties has Intent, Look and Size under Class',
+            'The Theme Editor previews on Windows, Phai OS and the web at once, edits every control, and each mode (light, dark, high contrast) on its own',
+            'The bamboo grove as a window\'s backdrop and frosted glass, in CSS\'s own words: background-image: grove(...) sways in the wind, backdrop-filter: blur() frosts what lies behind a panel, mirror glass (brightness, saturate) and a rim of light that follows the pointer; drawn by the graphics card when there is one, by the CPU when not, in 3D on the web, and still when the computer asks for less movement',
+            'The Chart in full: every setting in Properties; at run time drag to zoom, pan, a crosshair, click a series\' name to hide it, right-click to copy, save as PNG, SVG or CSV (Excel reads its Thai) or print; events PointClicked, ZoomChanged and SeriesToggled; wind charts by Beaufort and a compass',
+            'Every database through SSH (MySQL, PostgreSQL, SQL Server, Redis, MongoDB, Firebird), and Phai Tunnel: MySQL / MariaDB on a web host that opens no database port, through one PHP file, every request encrypted and signed (phai-data)',
+            'More in Phai OS forms: a ribbon like a word processor\'s with 147 colour icons, a font menu with each row in its own font that scrolls through thousands, text at the size the computer is set to, switches, sliders, segmented choices, icons on coloured tiles, water-drop buttons, a menu bar, a file manager\'s list, an address box in parts and controls that are off; every look from CSS',
+            'phai-studio check FILE.phw looks over every project of a workspace: projects beside it not in it, projects missing, forms whose code is not what Studio writes, requests still waiting; shown in Output when a workspace opens',
+            'Fixed: a list\'s column names unseen on a dark theme; --gen writes the same code from whichever folder it is run',
+        ]],
         ['0.2.24', '6 Dec 2026', [
             'Web pages in a program are drawn by Phai\'s own web engine (Phai Web Runtime), installed once for every program, with no need for a browser on the computer; the browser control works as before without a change in code, and Publish carries its setup when a program shows web pages (tried on Windows; Phai Web Runtime\'s setup will be offered later)',
             'Build > Run as App: a web program opens in a window of its own, with its name and icon',
