@@ -368,12 +368,17 @@ pub fn shown(spec: &Spec, st: Option<&State>) -> usize {
 }
 
 /// The tabs' row height.
-pub const TABS_H: i32 = 32;
+pub const TABS_H: i32 = 26;
 /// The groups' names' row at the bottom.
-const LABEL_H: i32 = 20;
-const BIG_ICON: i32 = 32;
+const LABEL_H: i32 = 16;
+const BIG_ICON: i32 = 26;
 const SMALL_ICON: i32 = 16;
-const WORDS: f32 = 12.0;
+const WORDS: f32 = 11.0;
+/// The tabs' words, the groups' names, and a big button's line step: as compact as Word's
+/// ribbon at 100 % (the owner, 2026-12-07: "ทั้ง menubar และ toolbar size ใหญ่เกินไป").
+const TAB_WORDS: f32 = 12.0;
+const LABEL_WORDS: f32 = 10.5;
+const BIG_LINE: i32 = 13;
 const ARROW_W: i32 = 13;
 
 /// A big button's words in one or two lines: broken at the space nearest the middle (the
@@ -436,7 +441,7 @@ fn column_width(p: &mut dyn Painter, c: &Column, squeeze: i32) -> i32 {
 
 fn group_width(p: &mut dyn Painter, g: &Group, squeeze: i32) -> i32 {
     let inner: i32 = g.columns.iter().map(|c| column_width(p, c, squeeze)).sum::<i32>() + 4 * (g.columns.len() as i32 - 1).max(0);
-    let label = p.width(&g.name, 11.5, false) as i32 + if g.more.is_empty() { 16 } else { 34 };
+    let label = p.width(&g.name, LABEL_WORDS, false) as i32 + if g.more.is_empty() { 16 } else { 34 };
     (inner + 12).max(label)
 }
 
@@ -450,8 +455,8 @@ fn tab_places(p: &mut dyn Painter, r: Rect, spec: &Spec) -> Vec<Rect> {
     spec.tabs
         .iter()
         .map(|t| {
-            let w = p.width(&t.name, 13.0, !t.menu.is_empty()) as i32 + if t.menu.is_empty() { 26 } else { 34 };
-            let place = Rect::new(x, r.y + 4, w, TABS_H - 6);
+            let w = p.width(&t.name, TAB_WORDS, !t.menu.is_empty()) as i32 + if t.menu.is_empty() { 22 } else { 30 };
+            let place = Rect::new(x, r.y + 3, w, TABS_H - 5);
             x += w + 2;
             place
         })
@@ -555,7 +560,7 @@ fn push_item(parts: &mut Vec<(Rect, Part)>, b: Rect, i: &Item, big: bool) {
     parts.push((b, whole));
     if i.drop == Drop::Split {
         // the arrow part: a big button's lower part (its words), a small one's right end
-        let a = if big { Rect::new(b.x, b.y + BIG_ICON + 10, b.w, b.h - BIG_ICON - 10) } else { Rect::new(b.right() - ARROW_W, b.y, ARROW_W, b.h) };
+        let a = if big { Rect::new(b.x, b.y + BIG_ICON + 7, b.w, b.h - BIG_ICON - 7) } else { Rect::new(b.right() - ARROW_W, b.y, ARROW_W, b.h) };
         parts.push((a, Part::Item { id: i.id.clone(), arrow: true, drop: i.drop, size: i.size }));
     }
 }
@@ -745,10 +750,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
             let w = widths.get(gi).copied().unwrap_or(0);
             if !folded.get(gi).copied().unwrap_or(false) {
                 let room = w - if g.more.is_empty() { 8 } else { 26 };
-                let name = fit(p, &g.name, 11.5, false, room as f32);
-                let nw = p.width(&name, 11.5, false) as i32;
+                let name = fit(p, &g.name, LABEL_WORDS, false, room as f32);
+                let nw = p.width(&name, LABEL_WORDS, false) as i32;
                 let lx = x + (room - nw) / 2 + 4;
-                p.text(&name, 11.5, lx, inside.bottom() + LABEL_H - 5, t.dim, false);
+                p.text(&name, LABEL_WORDS, lx, inside.bottom() + LABEL_H - 4, t.dim, false);
             }
             let line = if t.glass { rgba(150, 255, 200, 34) } else { t.lit(90) };
             p.fill(Rect::new(x + w, inside.y + 4, 1, inside.h + LABEL_H - 8), line);
@@ -780,16 +785,16 @@ fn draw_tab(p: &mut dyn Painter, r: Rect, tab: &Tab, shown: bool, k: f32, t: &Th
                 rgba(c.0, c.1, c.2, 255)
             }
         });
-        let w = p.width(&tab.name, 13.0, true) as i32;
-        p.text(&tab.name, 13.0, r.x + (r.w - w) / 2, r.y + r.h / 2 + 5, (255, 255, 255), true);
+        let w = p.width(&tab.name, TAB_WORDS, true) as i32;
+        p.text(&tab.name, TAB_WORDS, r.x + (r.w - w) / 2, r.y + r.h / 2 + 4, (255, 255, 255), true);
         return;
     }
     if k > 0.01 && !shown {
         p.round(r, 6.0, &mut |_, _, _| t.lit((34.0 * k.min(1.2)) as u8));
     }
-    let w = p.width(&tab.name, 13.0, shown) as i32;
+    let w = p.width(&tab.name, TAB_WORDS, shown) as i32;
     let color = if shown { t.text } else { mix(t.dim, t.text, (k * 0.6).min(1.0)) };
-    p.text(&tab.name, 13.0, r.x + (r.w - w) / 2, r.y + r.h / 2 + 4, color, shown);
+    p.text(&tab.name, TAB_WORDS, r.x + (r.w - w) / 2, r.y + r.h / 2 + 4, color, shown);
     if shown {
         // the accent under the words, with a soft glow round it
         let bar = Rect::new(r.x + (r.w - w) / 2 - 2, r.bottom() - 3, w + 4, 3);
@@ -823,13 +828,13 @@ fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k
             button_back(p, r, on, k, t);
             if i.drop == Drop::Split && arrow_k > 0.01 && !off {
                 // the menu part lit a little more than the rest, and a line between
-                let a = Rect::new(r.x, r.y + BIG_ICON + 10, r.w, r.h - BIG_ICON - 10);
+                let a = Rect::new(r.x, r.y + BIG_ICON + 7, r.w, r.h - BIG_ICON - 7);
                 p.round(a, 5.0, &mut |_, _, _| t.lit((26.0 * arrow_k.min(1.2)) as u8));
                 p.fill(Rect::new(r.x + 4, a.y, r.w - 8, 1), t.lit(80));
             }
-            draw_icon(p, &i.icon, r.x + (r.w - BIG_ICON) / 2, r.y + 5, BIG_ICON, t.text, off);
+            draw_icon(p, &i.icon, r.x + (r.w - BIG_ICON) / 2, r.y + 4, BIG_ICON, t.text, off);
             let lines = big_lines(p, &i.words);
-            let mut y = r.y + BIG_ICON + 9 + 12;
+            let mut y = r.y + BIG_ICON + 4 + 13;
             let n = lines.len();
             for (li, line) in lines.iter().enumerate() {
                 let lw = p.width(line, WORDS, false) as i32;
@@ -840,7 +845,7 @@ fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k
                 if with_arrow {
                     arrow_down(p, x + lw + 7, y - 4, Theme::solid(t.dim));
                 }
-                y += 15;
+                y += BIG_LINE;
             }
         }
         Size::Small | Size::Icon => {
@@ -920,9 +925,9 @@ fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, chosen: bool, k
     let sample = "กขค Aa";
     let sw = p.width(sample, size, bold) as i32;
     p.text(sample, size, r.x + (r.w - sw) / 2, r.y + r.h / 2 + 2, color, bold);
-    let s = fit(p, name, 10.5, false, (r.w - 8) as f32);
-    let nw = p.width(&s, 10.5, false) as i32;
-    p.text(&s, 10.5, r.x + (r.w - nw) / 2, r.bottom() - 6, (90, 104, 97), false);
+    let s = fit(p, name, 9.5, false, (r.w - 8) as f32);
+    let nw = p.width(&s, 9.5, false) as i32;
+    p.text(&s, 9.5, r.x + (r.w - nw) / 2, r.bottom() - 5, (90, 104, 97), false);
 }
 
 fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
@@ -931,7 +936,7 @@ fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
     let s = fit(p, &g.name, WORDS, false, (r.w - ARROW_W - 8) as f32);
     let w = p.width(&s, WORDS, false) as i32;
     let x = r.x + (r.w - w - ARROW_W) / 2;
-    let y = r.y + BIG_ICON + 24;
+    let y = r.y + BIG_ICON + 18;
     p.text(&s, WORDS, x, y, t.text, false);
     arrow_down(p, x + w + 7, y - 4, Theme::solid(t.dim));
 }
