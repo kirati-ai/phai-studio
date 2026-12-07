@@ -54,6 +54,16 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
     let mut seen = Vec::new();
     // the workspace's own projects: there, with a .phj, their forms as Studio writes them
     let mut names: Vec<(String, PathBuf)> = Vec::new();
+    // a `.phj` the workspace names that is not there while its folder is: the project file was
+    // renamed (yadana-ems.phj became helix.phj, 2026-12-07) and Phai.phw still names the old one
+    for p in &ws.projects {
+        let full = base.join(p.replace('\\', "/"));
+        let Some(dir) = full.parent() else { continue };
+        if projfile::is_project_file(&full) && !full.is_file() && dir.is_dir() {
+            let now = projfile::project_file_in(dir).map(|f| format!(" (ในโฟลเดอร์มี {})", name_of(&f))).unwrap_or_default();
+            seen.push(Seen { project: name_of(dir), what: format!("Phai.phw ชี้ไปที่ {} ซึ่งไม่มีแล้ว{now} - แก้ path ใน Phai.phw", p), path: full.clone() });
+        }
+    }
     for d in &dirs {
         if !d.is_dir() {
             seen.push(Seen { project: name_of(d), what: "ไม่พบโฟลเดอร์ของโปรเจกต์นี้ (Phai.phw ชี้ไว้)".into(), path: d.clone() });
@@ -168,6 +178,28 @@ pub fn main(args: &[String]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A project whose `.phj` was renamed while the workspace still names the old one: said, with
+    /// the name the folder has now; named right, nothing said.
+    #[test]
+    fn a_renamed_project_file_is_seen() {
+        let root = std::env::temp_dir().join(format!("phai-watch-renamed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        std::fs::write(root.join("Phai.phw"), "name = \"T\"\n\n[[project]]\npath = \"app/old.phj\"\n").unwrap();
+        std::fs::write(root.join("app/new.phj"), "name = \"New\"\n").unwrap();
+        let seen = check(&root.join("Phai.phw")).unwrap();
+        assert!(seen.iter().any(|s| s.project == "app" && s.what.contains("app/old.phj") && s.what.contains("new.phj")), "{seen:#?}");
+        // written with a backslash, as Windows people do: the same file
+        std::fs::write(root.join("Phai.phw"), "name = \"T\"\n\n[[project]]\npath = \"app\\\\new.phj\"\n").unwrap();
+        let seen = check(&root.join("Phai.phw")).unwrap();
+        assert!(!seen.iter().any(|s| s.what.contains("ไม่มีแล้ว")), "{seen:#?}");
+        // named right: nothing said
+        std::fs::write(root.join("Phai.phw"), "name = \"T\"\n\n[[project]]\npath = \"app/new.phj\"\n").unwrap();
+        let seen = check(&root.join("Phai.phw")).unwrap();
+        assert!(!seen.iter().any(|s| s.what.contains("ไม่มีแล้ว")), "{seen:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// A workspace with one project, a copy of it beside, a project not in it, a folder that is no
     /// project yet, and a form whose code was edited by hand: each said, nothing else.
