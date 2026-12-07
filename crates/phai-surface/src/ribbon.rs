@@ -1,0 +1,1089 @@
+//! A ribbon (a panel of class `ribbon`): a row of tabs, and under the tab shown its groups of
+//! commands, as an office program has them (docs/spec-office.md `Ribbon`). The panel's words say
+//! what is on it, line by line:
+//!
+//! ```text
+//! [ไฟล์ | file]                    a tab that opens the program's menu `file` (Backstage's place)
+//! [หน้าแรก]                        a tab
+//! คลิปบอร์ด | clipboard_more        a group (and the id its corner arrow sends, if it has one)
+//!   big+ paste | วาง | paste        one big button: its id, words, icon; `+` its lower part a menu
+//!   small cut | ตัด | cut           small ones stack up to three in a column
+//!   icon bold | ตัวหนา | bold ; icon italic | ตัวเอียง | italic     a row of several
+//!   box font_name | TH Sarabun | 140                                a box that opens a menu
+//!   check ruler | ไม้บรรทัด                                          a tick
+//!   gallery style | ปกติ/หัวเรื่อง 1/ชื่อเรื่อง | 380                 a row of cards to choose from
+//!   -                               a new column
+//! ```
+//!
+//! After a kind, `+` splits the button (the main part does the command, the arrow opens its
+//! menu) and `*` makes the whole button open the menu. Icons are the colour ones of
+//! `ribbon-icons/` (Phai Studio's own set; [`icon`]), their words the theme's colour.
+//!
+//! What the program says: [`State`] in [`crate::Live::ribbons`] (the tab shown, the buttons
+//! pressed in such as Bold, those that cannot be used now, what each box shows). What a click
+//! does: [`crate::Form::press_ribbon`]. When the window is narrower than every group needs, the
+//! groups from the right are folded, each into one button that opens a menu of its commands, as
+//! an office program's ribbon does.
+
+use crate::{fit, menu::MenuItem, rgba, Painter, Rect, Rgb, Theme};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// How a command is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    /// A big icon, its words under it.
+    Big,
+    /// A small icon and its words.
+    Small,
+    /// A small icon alone (its words are its tip).
+    Icon,
+    /// A box showing words (a font's name) that opens a menu.
+    Box,
+    /// A tick and its words.
+    Check,
+}
+
+/// Whether a command opens a menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drop {
+    No,
+    /// The main part does the command, the arrow opens its menu.
+    Split,
+    /// The whole button opens its menu.
+    Whole,
+}
+
+/// One command on the ribbon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub size: Size,
+    pub drop: Drop,
+    pub id: String,
+    pub words: String,
+    pub icon: String,
+    /// A box's width (0: its own).
+    pub width: i32,
+}
+
+/// A row of cards to choose one of (a document's styles).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gallery {
+    pub id: String,
+    pub names: Vec<String>,
+    pub width: i32,
+}
+
+/// What stands side by side in a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Column {
+    Big(Item),
+    /// Up to three rows, each a few commands.
+    Rows(Vec<Vec<Item>>),
+    Gallery(Gallery),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub name: String,
+    /// What its corner arrow sends (a dialog with everything of the group); empty: none.
+    pub more: String,
+    pub columns: Vec<Column>,
+}
+
+impl Group {
+    /// Every command in it, in order (a gallery's cards as `id:n`), for its menu when folded.
+    pub fn commands(&self) -> Vec<(String, String, Drop)> {
+        let mut out = Vec::new();
+        for c in &self.columns {
+            match c {
+                Column::Big(i) => out.push((i.id.clone(), i.words.clone(), i.drop)),
+                Column::Rows(rows) => out.extend(rows.iter().flatten().map(|i| (i.id.clone(), i.words.clone(), i.drop))),
+                Column::Gallery(g) => out.extend(g.names.iter().enumerate().map(|(n, w)| (format!("{}:{n}", g.id), w.clone(), Drop::No))),
+            }
+        }
+        out
+    }
+
+    /// The icon that stands for it when folded: its first big button's, else the first it has.
+    pub fn icon(&self) -> String {
+        let big = self.columns.iter().find_map(|c| match c {
+            Column::Big(i) => Some(i.icon.clone()),
+            _ => None,
+        });
+        let any = || {
+            self.columns.iter().find_map(|c| match c {
+                Column::Rows(rows) => rows.iter().flatten().find(|i| !i.icon.is_empty()).map(|i| i.icon.clone()),
+                _ => None,
+            })
+        };
+        big.or_else(any).unwrap_or_else(|| "group-more".into())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    pub name: String,
+    /// A tab that opens the program's menu of this name instead of showing groups (ไฟล์).
+    pub menu: String,
+    pub groups: Vec<Group>,
+}
+
+/// The ribbon the panel's words describe.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Spec {
+    pub tabs: Vec<Tab>,
+}
+
+impl Spec {
+    /// The first tab that shows groups (the one shown at first).
+    pub fn first_shown(&self) -> usize {
+        self.tabs.iter().position(|t| t.menu.is_empty()).unwrap_or(0)
+    }
+
+    /// A command's words, wherever it is (for the program's status line: "ตัวหนา").
+    pub fn words_of(&self, id: &str) -> Option<String> {
+        self.tabs.iter().flat_map(|t| &t.groups).flat_map(|g| g.commands()).find(|c| c.0 == id).map(|c| c.1)
+    }
+}
+
+/// What the program tells the ribbon.
+#[derive(Debug, Clone, Default)]
+pub struct State {
+    /// The tab shown (a tab that opens a menu is never shown: the first that is, instead).
+    pub tab: Option<usize>,
+    /// Commands pressed in (Bold where the caret is; a tick ticked).
+    pub on: HashSet<String>,
+    /// Commands that cannot be used now: quiet, a click does nothing.
+    pub off: HashSet<String>,
+    /// What a box shows now (the font where the caret is), by its id.
+    pub boxes: HashMap<String, String>,
+    /// The card chosen in each gallery (the style where the caret is).
+    pub chosen: HashMap<String, usize>,
+}
+
+/// What a click on the ribbon asks of the program ([`crate::Form::press_ribbon`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Press {
+    /// Do this command (a gallery's card: `id:n`; a tick: [`State::on`] already turned).
+    Command(String),
+    /// Open the menu of this command (or of a menu tab, or a box) under `at`.
+    Menu(String, Rect),
+    /// A group's corner arrow: its id.
+    More(String),
+    /// Nothing for the program: a tab shown, a folded group's menu opened. Draw again.
+    Shown,
+}
+
+/// A part of the ribbon a click or the pointer can be on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    Tab(usize),
+    /// A command; `arrow`: its menu part.
+    Item { id: String, arrow: bool, drop: Drop, size: Size },
+    More(String),
+    /// A folded group (its place in the tab).
+    Folded(usize),
+    Card(String, usize),
+}
+
+impl Part {
+    /// Its name among the springs (what lights under the pointer).
+    pub fn key(&self) -> String {
+        match self {
+            Part::Tab(i) => format!("t{i}"),
+            Part::Item { id, arrow, .. } => format!("{}{id}", if *arrow { "a" } else { "i" }),
+            Part::More(id) => format!("m{id}"),
+            Part::Folded(g) => format!("f{g}"),
+            Part::Card(id, n) => format!("c{id}:{n}"),
+        }
+    }
+}
+
+/// Reads the panel's words ([module docs](self)). A line it cannot read is left out: a ribbon
+/// never fails to show for one wrong line.
+pub fn parse(text: &str) -> Spec {
+    let mut tabs: Vec<Tab> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indented = line.starts_with([' ', '\t']);
+        if !indented && trimmed.starts_with('[') && trimmed.ends_with(']') {
+            let inner = &trimmed[1..trimmed.len() - 1];
+            let (name, menu) = match inner.split_once('|') {
+                Some((n, m)) => (n.trim(), m.trim()),
+                None => (inner.trim(), ""),
+            };
+            tabs.push(Tab { name: name.into(), menu: menu.into(), groups: Vec::new() });
+            continue;
+        }
+        let Some(tab) = tabs.last_mut() else { continue };
+        if !indented {
+            let (name, more) = match trimmed.split_once('|') {
+                Some((n, m)) => (n.trim(), m.trim()),
+                None => (trimmed, ""),
+            };
+            tab.groups.push(Group { name: name.into(), more: more.into(), columns: Vec::new() });
+            continue;
+        }
+        let Some(group) = tab.groups.last_mut() else { continue };
+        if trimmed == "-" {
+            // the next row starts a column of its own
+            group.columns.push(Column::Rows(Vec::new()));
+            continue;
+        }
+        if let Some(g) = gallery(trimmed) {
+            group.columns.push(Column::Gallery(g));
+            continue;
+        }
+        let row: Vec<Item> = trimmed.split(';').filter_map(item).collect();
+        if row.is_empty() {
+            continue;
+        }
+        if row.len() == 1 && row[0].size == Size::Big {
+            group.columns.push(Column::Big(row.into_iter().next().expect("one")));
+            continue;
+        }
+        match group.columns.last_mut() {
+            Some(Column::Rows(rows)) if rows.len() < 3 => rows.push(row),
+            _ => group.columns.push(Column::Rows(vec![row])),
+        }
+    }
+    // a `-` with nothing after it leaves an empty column: gone
+    for g in tabs.iter_mut().flat_map(|t| t.groups.iter_mut()) {
+        g.columns.retain(|c| !matches!(c, Column::Rows(r) if r.is_empty()));
+    }
+    Spec { tabs }
+}
+
+fn item(s: &str) -> Option<Item> {
+    let mut parts = s.split('|').map(str::trim);
+    let head = parts.next()?;
+    let (kind, id) = head.split_once(char::is_whitespace)?;
+    let (kind, drop) = match kind.strip_suffix('+') {
+        Some(k) => (k, Drop::Split),
+        None => match kind.strip_suffix('*') {
+            Some(k) => (k, Drop::Whole),
+            None => (kind, Drop::No),
+        },
+    };
+    let size = match kind {
+        "big" => Size::Big,
+        "small" => Size::Small,
+        "icon" => Size::Icon,
+        "box" => Size::Box,
+        "check" => Size::Check,
+        _ => return None,
+    };
+    let id = id.trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let words = parts.next().unwrap_or("").to_string();
+    let third = parts.next().unwrap_or("");
+    // a box's third part is its width; the others' their icon (a box may give both)
+    let (icon, width) = match (size, third.parse::<i32>()) {
+        (Size::Box, Ok(w)) => (String::new(), w),
+        _ => (third.to_string(), parts.next().and_then(|w| w.parse().ok()).unwrap_or(0)),
+    };
+    let drop = if size == Size::Box { Drop::Whole } else { drop };
+    Some(Item { size, drop, id, words, icon, width: width.clamp(0, 2000) })
+}
+
+fn gallery(s: &str) -> Option<Gallery> {
+    let rest = s.strip_prefix("gallery")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let mut parts = rest.split('|').map(str::trim);
+    let id = parts.next()?.to_string();
+    let names: Vec<String> = parts.next().unwrap_or("").split('/').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+    let width = parts.next().and_then(|w| w.parse().ok()).unwrap_or(360).clamp(120, 2000);
+    (!id.is_empty() && !names.is_empty()).then_some(Gallery { id, names, width })
+}
+
+thread_local! {
+    /// The ribbons read, by their words: a form's words do not change, so each is read once,
+    /// not at every frame. At most 16 kept (a designer showing many forms clears it).
+    static READ: RefCell<HashMap<String, Rc<Spec>>> = RefCell::new(HashMap::new());
+    /// Where each ribbon's parts were drawn last, by the panel's key: a click goes to what was
+    /// seen, measured with the painter's own words. Kept per panel, so it does not grow.
+    static PLACES: RefCell<HashMap<String, Placed>> = RefCell::new(HashMap::new());
+}
+
+/// The ribbon of these words, read once.
+pub fn spec(text: &str) -> Rc<Spec> {
+    READ.with(|m| {
+        let mut m = m.borrow_mut();
+        if let Some(s) = m.get(text) {
+            return s.clone();
+        }
+        if m.len() >= 16 {
+            m.clear();
+        }
+        let s = Rc::new(parse(text));
+        m.insert(text.to_string(), s.clone());
+        s
+    })
+}
+
+/// A drawn ribbon: where it was, and each part's place.
+#[derive(Debug, Clone, Default)]
+pub struct Placed {
+    pub r: Rect,
+    pub parts: Vec<(Rect, Part)>,
+}
+
+impl Placed {
+    /// The part at (x, y): the smallest that holds it (an arrow over its button).
+    pub fn at(&self, x: i32, y: i32) -> Option<(Rect, Part)> {
+        self.parts.iter().filter(|(r, _)| r.contains(x, y)).min_by_key(|(r, _)| r.w as i64 * r.h as i64).cloned()
+    }
+}
+
+/// Where the panel `key`'s parts were drawn last, if it was drawn at `r`.
+pub fn placed(key: &str, r: Rect) -> Option<Placed> {
+    PLACES.with(|m| m.borrow().get(key).filter(|p| p.r == r).cloned())
+}
+
+fn remember(key: &str, placed: Placed) {
+    PLACES.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 64 && !m.contains_key(key) {
+            m.clear();
+        }
+        m.insert(key.to_string(), placed);
+    });
+}
+
+/// The tab shown: the program's, unless it is a menu tab or gone; else the first that shows.
+pub fn shown(spec: &Spec, st: Option<&State>) -> usize {
+    match st.and_then(|s| s.tab) {
+        Some(i) if spec.tabs.get(i).is_some_and(|t| t.menu.is_empty()) => i,
+        _ => spec.first_shown(),
+    }
+}
+
+/// The tabs' row height.
+pub const TABS_H: i32 = 32;
+/// The groups' names' row at the bottom.
+const LABEL_H: i32 = 20;
+const BIG_ICON: i32 = 32;
+const SMALL_ICON: i32 = 16;
+const WORDS: f32 = 12.0;
+const ARROW_W: i32 = 13;
+
+/// A big button's words in one or two lines (the second where Thai or a space lets it break,
+/// nearest the middle), so it is no wider than it must be.
+fn big_lines(p: &mut dyn Painter, words: &str) -> Vec<String> {
+    let w = p.width(words, WORDS, false);
+    if w <= 64.0 || words.chars().count() < 6 {
+        return vec![words.to_string()];
+    }
+    let mut breaks: Vec<usize> = p.breaks(words).into_iter().filter(|&b| b > 0 && b < words.len() && words.is_char_boundary(b)).collect();
+    breaks.extend(words.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i));
+    let best = breaks.into_iter().min_by_key(|&b| {
+        let (a, c) = words.split_at(b);
+        (p.width(a.trim(), WORDS, false) - p.width(c.trim(), WORDS, false)).abs() as i32
+    });
+    match best {
+        Some(b) => {
+            let (a, c) = words.split_at(b);
+            vec![a.trim().to_string(), c.trim().to_string()]
+        }
+        None => vec![words.to_string()],
+    }
+}
+
+fn big_width(p: &mut dyn Painter, i: &Item) -> i32 {
+    let lines = big_lines(p, &i.words);
+    let mut w = lines.iter().map(|l| p.width(l, WORDS, false) as i32).max().unwrap_or(0);
+    if i.drop != Drop::No {
+        // the arrow after the last line
+        let last = lines.last().map(|l| p.width(l, WORDS, false) as i32).unwrap_or(0);
+        w = w.max(last + ARROW_W);
+    }
+    (w + 14).max(BIG_ICON + 18)
+}
+
+fn small_width(p: &mut dyn Painter, i: &Item) -> i32 {
+    let arrow = if i.drop == Drop::No { 0 } else { ARROW_W };
+    match i.size {
+        Size::Icon => SMALL_ICON + 12 + arrow,
+        Size::Box => if i.width > 0 { i.width } else { 120 },
+        Size::Check => 22 + p.width(&i.words, WORDS, false) as i32 + 8,
+        _ => {
+            let icon = if i.icon.is_empty() { 0 } else { SMALL_ICON + 6 };
+            10 + icon + p.width(&i.words, WORDS, false) as i32 + 8 + arrow
+        }
+    }
+}
+
+fn row_width(p: &mut dyn Painter, row: &[Item]) -> i32 {
+    row.iter().map(|i| small_width(p, i)).sum::<i32>() + 2 * (row.len() as i32 - 1).max(0)
+}
+
+/// The narrowest a gallery is made before groups are folded: two cards and its arrow.
+const GALLERY_MIN: i32 = 2 * 82 + 18;
+
+/// A column's width; a gallery `squeeze` narrower (down to [`GALLERY_MIN`]).
+fn column_width(p: &mut dyn Painter, c: &Column, squeeze: i32) -> i32 {
+    match c {
+        Column::Big(i) => big_width(p, i),
+        Column::Rows(rows) => rows.iter().map(|r| row_width(p, r)).max().unwrap_or(0),
+        Column::Gallery(g) => (g.width - squeeze).max(GALLERY_MIN.min(g.width)),
+    }
+}
+
+fn group_width(p: &mut dyn Painter, g: &Group, squeeze: i32) -> i32 {
+    let inner: i32 = g.columns.iter().map(|c| column_width(p, c, squeeze)).sum::<i32>() + 4 * (g.columns.len() as i32 - 1).max(0);
+    let label = p.width(&g.name, 11.5, false) as i32 + if g.more.is_empty() { 16 } else { 34 };
+    (inner + 12).max(label)
+}
+
+fn folded_width(p: &mut dyn Painter, g: &Group) -> i32 {
+    (p.width(&g.name, WORDS, false) as i32 + ARROW_W + 16).max(BIG_ICON + 24)
+}
+
+/// The tabs' places in the row at the top of `r`.
+fn tab_places(p: &mut dyn Painter, r: Rect, spec: &Spec) -> Vec<Rect> {
+    let mut x = r.x + 8;
+    spec.tabs
+        .iter()
+        .map(|t| {
+            let w = p.width(&t.name, 13.0, !t.menu.is_empty()) as i32 + if t.menu.is_empty() { 26 } else { 34 };
+            let place = Rect::new(x, r.y + 4, w, TABS_H - 6);
+            x += w + 2;
+            place
+        })
+        .collect()
+}
+
+/// Lays the ribbon out in `r`: every part's place, which groups are folded to fit, and each
+/// group's width. A window too narrow first shows fewer cards of its galleries, then folds groups.
+pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) -> (Placed, Vec<bool>, Vec<i32>) {
+    let mut parts: Vec<(Rect, Part)> = tab_places(p, r, spec).into_iter().enumerate().map(|(i, t)| (t, Part::Tab(i))).collect();
+    let tab = shown(spec, st);
+    let Some(t) = spec.tabs.get(tab) else { return (Placed { r, parts }, Vec::new(), Vec::new()) };
+    let body = Rect::new(r.x, r.y + TABS_H, r.w, r.h - TABS_H);
+    let inside = Rect::new(body.x, body.y + 4, body.w, body.h - LABEL_H - 6);
+    // fold from the right until every group fits (Word folds by its own order; the right first
+    // keeps the most used, on the left, open)
+    // galleries narrower first, all by the same amount, as far as they go
+    let full: i32 = t.groups.iter().map(|g| group_width(p, g, 0) + 1).sum::<i32>() + 8;
+    let galleries: Vec<i32> = t.groups.iter().flat_map(|g| &g.columns).filter_map(|c| match c {
+        Column::Gallery(g) => Some((g.width - GALLERY_MIN).max(0)),
+        _ => None,
+    }).collect();
+    let squeeze = match (full - body.w, galleries.iter().max()) {
+        (over, Some(&most)) if over > 0 => ((over + galleries.len() as i32 - 1) / galleries.len() as i32).min(most),
+        _ => 0,
+    };
+    let widths: Vec<i32> = t.groups.iter().map(|g| group_width(p, g, squeeze)).collect();
+    let folds: Vec<i32> = t.groups.iter().map(|g| folded_width(p, g)).collect();
+    let mut folded = vec![false; t.groups.len()];
+    let total = |folded: &[bool]| -> i32 { (0..t.groups.len()).map(|i| if folded[i] { folds[i] } else { widths[i] } + 1).sum::<i32>() + 8 };
+    for i in (0..t.groups.len()).rev() {
+        if total(&folded) <= body.w {
+            break;
+        }
+        folded[i] = true;
+    }
+    let mut x = body.x + 6;
+    for (gi, g) in t.groups.iter().enumerate() {
+        if folded[gi] {
+            let w = folds[gi];
+            parts.push((Rect::new(x, inside.y, w, inside.h + LABEL_H), Part::Folded(gi)));
+            x += w + 1;
+            continue;
+        }
+        let gw = widths[gi];
+        let mut cx = x + 6;
+        for c in &g.columns {
+            let cw = column_width(p, c, squeeze);
+            match c {
+                Column::Big(i) => {
+                    let b = Rect::new(cx, inside.y, cw, inside.h);
+                    push_item(&mut parts, b, i, true);
+                }
+                Column::Rows(rows) => {
+                    // three rows fill the height; fewer are spread over it evenly (a group of two
+                    // rows, as a font's, stands in the middle, not at the top)
+                    let rh = (inside.h / 3).max(18);
+                    let n = rows.len() as i32;
+                    let gap = (inside.h - n * rh) / (n + 1);
+                    for (ri, row) in rows.iter().enumerate() {
+                        let mut ix = cx;
+                        let top = inside.y + gap * (ri as i32 + 1) + ri as i32 * rh;
+                        for i in row {
+                            let w = small_width(p, i);
+                            let b = Rect::new(ix, top + 1, w, rh - 2);
+                            push_item(&mut parts, b, i, false);
+                            ix += w + 2;
+                        }
+                    }
+                }
+                Column::Gallery(gal) => {
+                    for (n, card) in cards(Rect::new(cx, inside.y + 2, cw, inside.h - 4), gal.names.len()).into_iter().enumerate() {
+                        parts.push((card, Part::Card(gal.id.clone(), n)));
+                    }
+                    // the arrow at its right: every card in a menu
+                    let more = Rect::new(cx + cw - 16, inside.y + 2, 16, inside.h - 4);
+                    parts.push((more, Part::Item { id: gal.id.clone(), arrow: true, drop: Drop::Whole, size: Size::Small }));
+                }
+            }
+            cx += cw + 4;
+        }
+        if !g.more.is_empty() {
+            parts.push((Rect::new(x + gw - 18, inside.bottom() + 3, 16, LABEL_H - 4), Part::More(g.more.clone())));
+        }
+        x += gw + 1;
+    }
+    let shown_w = (0..t.groups.len()).map(|i| if folded[i] { folds[i] } else { widths[i] }).collect();
+    (Placed { r, parts }, folded, shown_w)
+}
+
+/// A gallery's cards in `r` (as many as fit, the room for its arrow kept at the right).
+fn cards(r: Rect, n: usize) -> Vec<Rect> {
+    const W: i32 = 78;
+    let room = r.w - 18;
+    let fit = ((room + 4) / (W + 4)).max(1) as usize;
+    (0..n.min(fit)).map(|i| Rect::new(r.x + i as i32 * (W + 4), r.y, W, r.h)).collect()
+}
+
+fn push_item(parts: &mut Vec<(Rect, Part)>, b: Rect, i: &Item, big: bool) {
+    let whole = Part::Item { id: i.id.clone(), arrow: i.drop == Drop::Whole, drop: i.drop, size: i.size };
+    parts.push((b, whole));
+    if i.drop == Drop::Split {
+        // the arrow part: a big button's lower part (its words), a small one's right end
+        let a = if big { Rect::new(b.x, b.y + BIG_ICON + 10, b.w, b.h - BIG_ICON - 10) } else { Rect::new(b.right() - ARROW_W, b.y, ARROW_W, b.h) };
+        parts.push((a, Part::Item { id: i.id.clone(), arrow: true, drop: i.drop, size: i.size }));
+    }
+}
+
+/// What a click at (x, y) does, from where the ribbon was drawn last; the tab shown and a
+/// tick's state are changed here, a folded group's menu is given to be opened.
+pub fn press(placed: &Placed, spec: &Spec, st: &mut State, x: i32, y: i32) -> Option<(Press, Option<(Vec<MenuItem>, Rect)>)> {
+    let (r, part) = placed.at(x, y)?;
+    let tab = shown(spec, Some(st));
+    match part {
+        Part::Tab(i) => {
+            let t = spec.tabs.get(i)?;
+            if !t.menu.is_empty() {
+                return Some((Press::Menu(t.menu.clone(), r), None));
+            }
+            st.tab = Some(i);
+            Some((Press::Shown, None))
+        }
+        Part::Item { id, arrow, size, .. } => {
+            if st.off.contains(&id) {
+                return Some((Press::Shown, None));
+            }
+            if arrow {
+                return Some((Press::Menu(id, r), None));
+            }
+            if size == Size::Check && !st.on.remove(&id) {
+                st.on.insert(id.clone());
+            }
+            Some((Press::Command(id), None))
+        }
+        Part::More(id) => Some((Press::More(id), None)),
+        Part::Card(id, n) => {
+            st.chosen.insert(id.clone(), n);
+            Some((Press::Command(format!("{id}:{n}")), None))
+        }
+        Part::Folded(gi) => {
+            let g = spec.tabs.get(tab)?.groups.get(gi)?;
+            let items = g.commands().into_iter().map(|(id, words, _)| MenuItem::new(&id, &words).checked(st.on.contains(&id)).off(st.off.contains(&id))).collect();
+            Some((Press::Shown, Some((items, r))))
+        }
+    }
+}
+
+thread_local! {
+    /// The colour icons drawn, by name, size in pixels and ink: each drawn from its SVG once.
+    static ICONS: RefCell<HashMap<(String, u32, Rgb), Option<Rc<Vec<u8>>>>> = RefCell::new(HashMap::new());
+}
+
+/// The SVG of each icon in `ribbon-icons/` (Phai Studio's colour set), built in.
+mod files {
+    include!(concat!(env!("OUT_DIR"), "/ribbon_icons.rs"));
+}
+
+/// The names of the colour icons there are.
+pub fn icon_names() -> Vec<&'static str> {
+    files::ICONS.iter().map(|(n, _)| *n).collect()
+}
+
+/// Colour icon `name` at `px` pixels, `ink` for its `currentColor` (the theme's words): R G B A,
+/// drawn once. None: no such icon (or one phai-icon refuses).
+pub fn icon(name: &str, px: u32, ink: Rgb) -> Option<Rc<Vec<u8>>> {
+    ICONS.with(|m| {
+        let mut m = m.borrow_mut();
+        let key = (name.to_string(), px, ink);
+        if let Some(i) = m.get(&key) {
+            return i.clone();
+        }
+        // a theme changed often leaves old inks behind: kept to one screen's worth
+        if m.len() > 1024 {
+            m.clear();
+        }
+        let drawn = files::ICONS.iter().find(|(n, _)| *n == name).and_then(|(_, svg)| phai_icon::read(svg, phai_icon::Kind::Logo).ok()).map(|i| Rc::new(phai_icon::draw::draw(&i, px as usize, px as usize, ink).rgba));
+        m.insert(key, drawn.clone());
+        drawn
+    })
+}
+
+/// Draws icon `name` with its top-left at (x, y), `units` across in the form's units, sharp at
+/// the painter's scale.
+fn draw_icon(p: &mut dyn Painter, name: &str, x: i32, y: i32, units: i32, ink: Rgb, quiet: bool) {
+    let px = ((units as f32 * p.scale()).round() as u32).clamp(8, 256);
+    let ink = if quiet { mix(ink, (128, 128, 128), 0.5) } else { ink };
+    if let Some(rgba) = icon(name, px, ink) {
+        if quiet {
+            let faded: Vec<u8> = rgba.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2], c[3] / 3]).collect();
+            p.image(&faded, px as usize, px as usize, Rect::new(x, y, units, units));
+        } else {
+            p.image(&rgba, px as usize, px as usize, Rect::new(x, y, units, units));
+        }
+    }
+}
+
+fn mix(a: Rgb, b: Rgb, k: f32) -> Rgb {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
+    (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+/// A small arrow pointing down, its middle at (cx, cy).
+fn arrow_down(p: &mut dyn Painter, cx: i32, cy: i32, color: u32) {
+    for k in 0..3 {
+        p.fill(Rect::new(cx - 3 + k, cy - 1 + k, 7 - 2 * k, 1), color);
+    }
+}
+
+/// A group's corner arrow (↘): a small square corner.
+fn corner(p: &mut dyn Painter, r: Rect, color: u32) {
+    let (x, y) = (r.x + r.w / 2 - 4, r.y + r.h / 2 - 4);
+    p.fill(Rect::new(x, y, 7, 1), color);
+    p.fill(Rect::new(x, y, 1, 7), color);
+    for k in 0..5 {
+        p.fill(Rect::new(x + 2 + k, y + 2 + k, 1, 1), color);
+    }
+    p.fill(Rect::new(x + 4, y + 7, 4, 1), color);
+    p.fill(Rect::new(x + 7, y + 4, 1, 4), color);
+}
+
+/// Draws the ribbon in `r`; `lit(part key)` how lit each part is under the pointer. Remembers
+/// where every part went, under `key`, for [`placed`].
+pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &Theme, key: &str, lit: &dyn Fn(&str) -> f32) {
+    let (placed, folded, widths) = lay_out(p, r, spec, st);
+    let tab = shown(spec, st);
+    let empty = State::default();
+    let st = st.unwrap_or(&empty);
+    let accent = t.accent;
+    // the body: a band of glass, lit along its top edge, a quiet line under it
+    let body = Rect::new(r.x, r.y + TABS_H, r.w, r.h - TABS_H);
+    if t.glass {
+        // darker toward the bottom, as light falling on glass from above
+        let (y0, h) = (body.y, body.h.max(1) as f32);
+        p.round(body, 0.0, &mut |_, y, _| {
+            let k = ((y - y0) as f32 / h).clamp(0.0, 1.0);
+            rgba(4, (22.0 - 8.0 * k) as u8, (15.0 - 5.0 * k) as u8, (120.0 + 70.0 * k) as u8)
+        });
+        p.fill(Rect::new(body.x, body.y, body.w, 1), rgba(150, 255, 200, 70));
+    } else {
+        p.fill(body, Theme::solid(t.bar));
+        p.fill(Rect::new(body.x, body.y, body.w, 1), t.lit(60));
+    }
+    p.fill(Rect::new(body.x, body.bottom() - 1, body.w, 1), if t.glass { rgba(0, 0, 0, 90) } else { t.lit(80) });
+    let inside = Rect::new(body.x, body.y + 4, body.w, body.h - LABEL_H - 6);
+    for (pr, part) in &placed.parts {
+        let k = lit(&part.key());
+        match part {
+            Part::Tab(i) => draw_tab(p, *pr, &spec.tabs[*i], *i == tab, k, t),
+            Part::Item { id, arrow, drop, size } => {
+                if *arrow && *drop == Drop::Split {
+                    // drawn with its button
+                    continue;
+                }
+                let item = find_item(spec, tab, id);
+                let Some(item) = item else {
+                    // a gallery's arrow
+                    if k > 0.01 {
+                        p.round(*pr, 4.0, &mut |_, _, _| t.lit((40.0 * k) as u8));
+                    }
+                    arrow_down(p, pr.x + pr.w / 2, pr.y + pr.h / 2, Theme::solid(t.dim));
+                    continue;
+                };
+                let arrow_k = if item.drop == Drop::Split { lit(&Part::Item { id: id.clone(), arrow: true, drop: *drop, size: *size }.key()) } else { 0.0 };
+                draw_item(p, *pr, &item, st, k.max(arrow_k), arrow_k, t);
+            }
+            Part::More(_) => {
+                if k > 0.01 {
+                    p.round(*pr, 3.0, &mut |_, _, _| t.lit((40.0 * k) as u8));
+                }
+                corner(p, *pr, Theme::solid(t.dim));
+            }
+            Part::Card(id, n) => {
+                let names = spec.tabs[tab].groups.iter().flat_map(|g| &g.columns).find_map(|c| match c {
+                    Column::Gallery(g) if g.id == *id => Some(&g.names),
+                    _ => None,
+                });
+                if let Some(name) = names.and_then(|ns| ns.get(*n)) {
+                    draw_card(p, *pr, name, *n, st.chosen.get(id) == Some(n), k, t);
+                }
+            }
+            Part::Folded(gi) => {
+                let g = &spec.tabs[tab].groups[*gi];
+                draw_folded(p, *pr, g, k, t);
+            }
+        }
+    }
+    // the groups' names under them, and a line between groups
+    if let Some(tb) = spec.tabs.get(tab) {
+        let mut x = body.x + 6;
+        for (gi, g) in tb.groups.iter().enumerate() {
+            let w = widths.get(gi).copied().unwrap_or(0);
+            if !folded.get(gi).copied().unwrap_or(false) {
+                let room = w - if g.more.is_empty() { 8 } else { 26 };
+                let name = fit(p, &g.name, 11.5, false, room as f32);
+                let nw = p.width(&name, 11.5, false) as i32;
+                let lx = x + (room - nw) / 2 + 4;
+                p.text(&name, 11.5, lx, inside.bottom() + LABEL_H - 5, t.dim, false);
+            }
+            let line = if t.glass { rgba(150, 255, 200, 34) } else { t.lit(90) };
+            p.fill(Rect::new(x + w, inside.y + 4, 1, inside.h + LABEL_H - 8), line);
+            x += w + 1;
+        }
+    }
+    let _ = accent;
+    remember(key, placed);
+}
+
+fn find_item(spec: &Spec, tab: usize, id: &str) -> Option<Item> {
+    spec.tabs.get(tab)?.groups.iter().flat_map(|g| &g.columns).find_map(|c| match c {
+        Column::Big(i) if i.id == id => Some(i.clone()),
+        Column::Rows(rows) => rows.iter().flatten().find(|i| i.id == id).cloned(),
+        _ => None,
+    })
+}
+
+fn draw_tab(p: &mut dyn Painter, r: Rect, tab: &Tab, shown: bool, k: f32, t: &Theme) {
+    if !tab.menu.is_empty() {
+        // the program's own menu (ไฟล์): a pill of the accent, its words bold
+        let (a, b) = (mix(t.accent, (255, 255, 255), 0.18), mix(t.accent, (0, 0, 0), 0.28 - 0.12 * k.min(1.0)));
+        let (y0, h) = (r.y, r.h.max(1) as f32);
+        p.round(r, 6.0, &mut |_, y, d| {
+            let c = mix(a, b, ((y - y0) as f32 / h).clamp(0.0, 1.0));
+            if d > -1.2 {
+                rgba(255, 255, 255, 90)
+            } else {
+                rgba(c.0, c.1, c.2, 255)
+            }
+        });
+        let w = p.width(&tab.name, 13.0, true) as i32;
+        p.text(&tab.name, 13.0, r.x + (r.w - w) / 2, r.y + r.h / 2 + 5, (255, 255, 255), true);
+        return;
+    }
+    if k > 0.01 && !shown {
+        p.round(r, 6.0, &mut |_, _, _| t.lit((34.0 * k.min(1.2)) as u8));
+    }
+    let w = p.width(&tab.name, 13.0, shown) as i32;
+    let color = if shown { t.text } else { mix(t.dim, t.text, (k * 0.6).min(1.0)) };
+    p.text(&tab.name, 13.0, r.x + (r.w - w) / 2, r.y + r.h / 2 + 4, color, shown);
+    if shown {
+        // the accent under the words, with a soft glow round it
+        let bar = Rect::new(r.x + (r.w - w) / 2 - 2, r.bottom() - 3, w + 4, 3);
+        let glow = Rect::new(bar.x - 4, bar.y - 4, bar.w + 8, bar.h + 6);
+        let (ar, ag, ab) = t.accent;
+        p.round(glow, 6.0, &mut |_, _, d| rgba(ar, ag, ab, (40.0 * (-d / 5.0).clamp(0.0, 1.0)) as u8));
+        p.round(bar, 1.5, &mut |_, _, _| Theme::solid(t.accent));
+    }
+}
+
+/// The light behind a button: under the pointer, pressed in, or both.
+fn button_back(p: &mut dyn Painter, r: Rect, on: bool, k: f32, t: &Theme) {
+    if on {
+        let (ar, ag, ab) = t.accent;
+        let lift = (40.0 * k.min(1.0)) as u8;
+        p.round(r, 5.0, &mut |_, _, d| if d > -1.2 { rgba(ar, ag, ab, 170) } else { rgba(ar, ag, ab, 52 + lift) });
+    } else if k > 0.01 {
+        let rim = t.lit((70.0 * k.min(1.2)) as u8);
+        let fill = t.lit((30.0 * k.min(1.2)) as u8);
+        p.round(r, 5.0, &mut |_, _, d| if d > -1.2 { rim } else { fill });
+    }
+}
+
+fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k: f32, t: &Theme) {
+    let on = st.on.contains(&i.id);
+    let off = st.off.contains(&i.id);
+    let k = if off { 0.0 } else { k };
+    let words_c = if off { mix(t.dim, (128, 128, 128), 0.4) } else { t.text };
+    match i.size {
+        Size::Big => {
+            button_back(p, r, on, k, t);
+            if i.drop == Drop::Split && arrow_k > 0.01 && !off {
+                // the menu part lit a little more than the rest, and a line between
+                let a = Rect::new(r.x, r.y + BIG_ICON + 10, r.w, r.h - BIG_ICON - 10);
+                p.round(a, 5.0, &mut |_, _, _| t.lit((26.0 * arrow_k.min(1.2)) as u8));
+                p.fill(Rect::new(r.x + 4, a.y, r.w - 8, 1), t.lit(80));
+            }
+            draw_icon(p, &i.icon, r.x + (r.w - BIG_ICON) / 2, r.y + 5, BIG_ICON, t.text, off);
+            let lines = big_lines(p, &i.words);
+            let mut y = r.y + BIG_ICON + 9 + 12;
+            let n = lines.len();
+            for (li, line) in lines.iter().enumerate() {
+                let lw = p.width(line, WORDS, false) as i32;
+                let with_arrow = li + 1 == n && i.drop != Drop::No;
+                let total = lw + if with_arrow { ARROW_W } else { 0 };
+                let x = r.x + (r.w - total) / 2;
+                p.text(line, WORDS, x, y, words_c, false);
+                if with_arrow {
+                    arrow_down(p, x + lw + 7, y - 4, Theme::solid(t.dim));
+                }
+                y += 15;
+            }
+        }
+        Size::Small | Size::Icon => {
+            button_back(p, r, on, k, t);
+            let mut x = r.x + 6;
+            if !i.icon.is_empty() {
+                draw_icon(p, &i.icon, x, r.y + (r.h - SMALL_ICON) / 2, SMALL_ICON, t.text, off);
+                x += SMALL_ICON + 6;
+            }
+            if i.size == Size::Small {
+                let room = r.right() - x - if i.drop == Drop::No { 4 } else { ARROW_W };
+                let s = fit(p, &i.words, WORDS, false, room as f32);
+                p.text(&s, WORDS, x, r.y + r.h / 2 + 4, words_c, false);
+            }
+            if i.drop != Drop::No {
+                if i.drop == Drop::Split && k > 0.01 {
+                    p.fill(Rect::new(r.right() - ARROW_W, r.y + 3, 1, r.h - 6), t.lit(70));
+                }
+                arrow_down(p, r.right() - ARROW_W / 2 - 1, r.y + r.h / 2, Theme::solid(t.dim));
+            }
+        }
+        Size::Box => {
+            let (fr, fg, fb) = t.field;
+            let rim = if k > 0.01 { Theme::solid(t.accent) } else { rgba(t.rim.0, t.rim.1, t.rim.2, 110) };
+            let fill = rgba(fr, fg, fb, t.field_a.max(120));
+            p.round(Rect::new(r.x, r.y + 1, r.w, r.h - 2), 5.0, &mut |_, _, d| if d > -1.1 { rim } else { fill });
+            let shows = st.boxes.get(&i.id).cloned().unwrap_or_else(|| i.words.clone());
+            let s = fit(p, &shows, WORDS, false, (r.w - ARROW_W - 12) as f32);
+            p.text(&s, WORDS, r.x + 7, r.y + r.h / 2 + 4, words_c, false);
+            arrow_down(p, r.right() - ARROW_W / 2 - 3, r.y + r.h / 2, Theme::solid(t.dim));
+        }
+        Size::Check => {
+            if k > 0.01 {
+                p.round(r, 5.0, &mut |_, _, _| t.lit((26.0 * k.min(1.2)) as u8));
+            }
+            let b = Rect::new(r.x + 5, r.y + (r.h - 14) / 2, 14, 14);
+            if on {
+                let (ar, ag, ab) = t.accent;
+                p.round(b, 3.0, &mut |_, _, _| rgba(ar, ag, ab, 255));
+                // the tick: two strokes of white squares
+                for s in 0..3 {
+                    p.fill(Rect::new(b.x + 3 + s, b.y + 6 + s, 2, 2), rgba(255, 255, 255, 255));
+                }
+                for s in 0..5 {
+                    p.fill(Rect::new(b.x + 6 + s, b.y + 8 - s, 2, 2), rgba(255, 255, 255, 255));
+                }
+            } else {
+                let rim = rgba(t.dim.0, t.dim.1, t.dim.2, 200);
+                p.round(b, 3.0, &mut |_, _, d| if d > -1.3 { rim } else { 0 });
+            }
+            p.text(&i.words, WORDS, r.x + 24, r.y + r.h / 2 + 4, words_c, false);
+        }
+    }
+}
+
+/// A card of a gallery of styles: a sheet of paper showing the style on Thai words, its name under.
+fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, chosen: bool, k: f32, t: &Theme) {
+    let rim = if chosen {
+        Theme::solid(t.accent)
+    } else if k > 0.01 {
+        rgba(t.accent.0, t.accent.1, t.accent.2, (150.0 * k.min(1.0)) as u8)
+    } else {
+        rgba(0, 0, 0, 40)
+    };
+    let width = if chosen { -2.2 } else { -1.2 };
+    p.round(r, 5.0, &mut |_, _, d| if d > width { rim } else { rgba(252, 253, 252, 255) });
+    // the sample: how a style of this kind looks (its look is the document's; here its kind)
+    let (size, bold, color): (f32, bool, Rgb) = match n {
+        0 => (14.0, false, (30, 41, 36)),
+        1 => (14.0, false, (30, 41, 36)),
+        2 => (16.0, true, (5, 120, 87)),
+        3 => (15.0, true, (37, 99, 235)),
+        4 => (19.0, true, (20, 30, 26)),
+        5 => (14.0, false, (100, 116, 108)),
+        _ => (14.0, false, (124, 58, 237)),
+    };
+    let sample = "กขค Aa";
+    let sw = p.width(sample, size, bold) as i32;
+    p.text(sample, size, r.x + (r.w - sw) / 2, r.y + r.h / 2 + 2, color, bold);
+    let s = fit(p, name, 10.5, false, (r.w - 8) as f32);
+    let nw = p.width(&s, 10.5, false) as i32;
+    p.text(&s, 10.5, r.x + (r.w - nw) / 2, r.bottom() - 6, (90, 104, 97), false);
+}
+
+fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
+    button_back(p, Rect::new(r.x + 2, r.y, r.w - 4, r.h - 4), false, k, t);
+    draw_icon(p, &g.icon(), r.x + (r.w - BIG_ICON) / 2, r.y + 6, BIG_ICON, t.text, false);
+    let s = fit(p, &g.name, WORDS, false, (r.w - ARROW_W - 8) as f32);
+    let w = p.width(&s, WORDS, false) as i32;
+    let x = r.x + (r.w - w - ARROW_W) / 2;
+    let y = r.y + BIG_ICON + 24;
+    p.text(&s, WORDS, x, y, t.text, false);
+    arrow_down(p, x + w + 7, y - 4, Theme::solid(t.dim));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Measures words as 7 pixels a letter and keeps the pictures drawn.
+    #[derive(Default)]
+    struct Mono {
+        pictures: usize,
+    }
+
+    impl Painter for Mono {
+        fn fill(&mut self, _: Rect, _: u32) {}
+        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+            self.width(s, size, b)
+        }
+        fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+            s.chars().count() as f32 * 7.0
+        }
+        fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        fn image(&mut self, _: &[u8], _: usize, _: usize, _: Rect) {
+            self.pictures += 1;
+        }
+    }
+
+    const WORD: &str = "
+[ไฟล์ | file]
+[หน้าแรก]
+คลิปบอร์ด | clip_more
+  big+ paste | วาง | paste
+  small cut | ตัด | cut
+  small copy | คัดลอก | copy
+แบบอักษร
+  box font_name | Sarabun | 120 ; box font_size | 16 | 44
+  icon bold | ตัวหนา | bold ; icon italic | ตัวเอียง | italic ; icon+ font_color | สีแบบอักษร | font-color
+สไตล์
+  gallery style | ปกติ/หัวเรื่อง 1/ชื่อเรื่อง | 300
+[มุมมอง]
+แสดง
+  check ruler | ไม้บรรทัด
+";
+
+    #[test]
+    fn the_words_say_tabs_groups_and_commands() {
+        let s = parse(WORD);
+        assert_eq!(s.tabs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["ไฟล์", "หน้าแรก", "มุมมอง"]);
+        assert_eq!(s.tabs[0].menu, "file");
+        assert_eq!(s.first_shown(), 1, "a menu tab is never the one shown");
+        let home = &s.tabs[1];
+        assert_eq!(home.groups[0].more, "clip_more");
+        assert!(matches!(&home.groups[0].columns[0], Column::Big(i) if i.id == "paste" && i.drop == Drop::Split && i.icon == "paste"));
+        assert!(matches!(&home.groups[0].columns[1], Column::Rows(r) if r.len() == 2 && r[1][0].id == "copy"));
+        let Column::Rows(font) = &home.groups[1].columns[0] else { panic!("rows") };
+        assert_eq!((font[0][0].size, font[0][0].width, font[0][0].drop), (Size::Box, 120, Drop::Whole));
+        assert_eq!(font[1].iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["bold", "italic", "font_color"]);
+        assert!(matches!(&home.groups[2].columns[0], Column::Gallery(g) if g.names.len() == 3 && g.width == 300));
+        assert_eq!(s.words_of("italic").as_deref(), Some("ตัวเอียง"));
+        assert_eq!(s.words_of("style:2").as_deref(), Some("ชื่อเรื่อง"));
+        // more than three rows start a new column; a line it cannot read is left out
+        let more = parse("[t]\ng\n  small a | a\n  small b | b\n  small c | c\n  small d | d\n  wobble x | y\n  big | no id\n  -\n");
+        let cols = &more.tabs[0].groups[0].columns;
+        assert_eq!(cols.len(), 2);
+        assert!(matches!(&cols[1], Column::Rows(r) if r.len() == 1 && r[0][0].id == "d"));
+        assert_eq!(parse("  small orphan | x\nno tab\n").tabs.len(), 0, "commands before any tab are left out");
+    }
+
+    #[test]
+    fn a_click_does_what_the_part_under_it_says() {
+        let mut p = Mono::default();
+        let spec = parse(WORD);
+        let r = Rect::new(0, 0, 1400, 156);
+        let mut st = State::default();
+        let t = Theme::default();
+        draw(&mut p, r, &spec, Some(&st), &t, "test.ribbon", &|_| 0.0);
+        assert!(p.pictures > 0, "the colour icons are drawn");
+        let placed = super::placed("test.ribbon", r).expect("remembered");
+        assert!(super::placed("test.ribbon", Rect::new(0, 0, 900, 156)).is_none(), "only where it was drawn");
+        let at = |part: &Part| placed.parts.iter().find(|(_, p)| p == part).map(|(r, _)| *r).expect("drawn");
+        let click = |st: &mut State, part: &Part| {
+            let r = at(part);
+            press(&placed, &spec, st, r.x + r.w / 2, r.y + r.h / 2).map(|p| p.0)
+        };
+        let item = |id: &str, arrow: bool, drop: Drop, size: Size| Part::Item { id: id.into(), arrow, drop, size };
+        assert_eq!(click(&mut st, &item("bold", false, Drop::No, Size::Icon)), Some(Press::Command("bold".into())));
+        // the big paste: its icon pastes, its words open its menu
+        let paste = at(&item("paste", false, Drop::Split, Size::Big));
+        assert_eq!(press(&placed, &spec, &mut st, paste.x + paste.w / 2, paste.y + 12).map(|p| p.0), Some(Press::Command("paste".into())));
+        assert!(matches!(press(&placed, &spec, &mut st, paste.x + paste.w / 2, paste.bottom() - 6).map(|p| p.0), Some(Press::Menu(id, _)) if id == "paste"));
+        assert!(matches!(click(&mut st, &item("font_name", true, Drop::Whole, Size::Box)), Some(Press::Menu(id, _)) if id == "font_name"));
+        assert!(matches!(click(&mut st, &Part::Tab(0)), Some(Press::Menu(id, _)) if id == "file"));
+        assert_eq!(click(&mut st, &Part::More("clip_more".into())), Some(Press::More("clip_more".into())));
+        assert_eq!(click(&mut st, &Part::Card("style".into(), 1)), Some(Press::Command("style:1".into())));
+        assert_eq!(st.chosen.get("style"), Some(&1));
+        // a command that cannot be used now does nothing
+        st.off.insert("cut".into());
+        assert_eq!(click(&mut st, &item("cut", false, Drop::No, Size::Small)), Some(Press::Shown));
+        // another tab: shown, and its tick turns on and off
+        assert_eq!(click(&mut st, &Part::Tab(2)), Some(Press::Shown));
+        assert_eq!(st.tab, Some(2));
+        draw(&mut p, r, &spec, Some(&st), &t, "test.ribbon", &|_| 0.0);
+        let placed = super::placed("test.ribbon", r).expect("remembered");
+        let ruler = placed.parts.iter().find(|(_, p)| matches!(p, Part::Item { id, .. } if id == "ruler")).map(|(r, _)| *r).expect("the tick");
+        for want in [true, false] {
+            press(&placed, &spec, &mut st, ruler.x + 4, ruler.y + 4);
+            assert_eq!(st.on.contains("ruler"), want);
+        }
+        assert_eq!(press(&placed, &spec, &mut st, 5, 150), None, "nothing there");
+    }
+
+    #[test]
+    fn a_narrow_window_folds_groups_from_the_right_into_menus() {
+        let mut p = Mono::default();
+        let spec = parse(WORD);
+        let st = State::default();
+        let wide = lay_out(&mut p, Rect::new(0, 0, 1400, 156), &spec, Some(&st)).1;
+        assert_eq!(wide, [false, false, false]);
+        let narrow_r = Rect::new(0, 0, 420, 156);
+        let (placed, folded, _) = lay_out(&mut p, narrow_r, &spec, Some(&st));
+        assert_eq!(folded.first(), Some(&false), "the first group stays open as long as it can");
+        assert_eq!(folded.last(), Some(&true), "the last folds first");
+        // everything still inside the window, and a folded group opens its commands as a menu
+        assert!(placed.parts.iter().all(|(r, _)| r.right() <= narrow_r.right()), "{:?}", placed.parts);
+        let (fr, _) = placed.parts.iter().find(|(_, p)| *p == Part::Folded(2)).expect("folded styles");
+        let mut st = st;
+        let (press_, menu) = press(&placed, &spec, &mut st, fr.x + 5, fr.y + 5).expect("a click");
+        assert_eq!(press_, Press::Shown);
+        let (items, _) = menu.expect("its menu");
+        assert_eq!(items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["style:0", "style:1", "style:2"]);
+        // a window too narrow for even the folded ones: nothing drawn outside, nothing panics
+        let tiny = lay_out(&mut p, Rect::new(0, 0, 60, 156), &spec, Some(&st));
+        assert!(tiny.1.iter().all(|f| *f));
+    }
+
+    #[test]
+    fn every_colour_icon_is_read_and_drawn_once() {
+        let names = icon_names();
+        assert!(names.len() >= 140, "{}", names.len());
+        for n in &names {
+            assert!(icon(n, 16, (255, 255, 255)).is_some(), "{n} is refused by phai-icon");
+        }
+        let a = icon("bold", 32, (1, 2, 3)).expect("bold");
+        let b = icon("bold", 32, (1, 2, 3)).expect("bold");
+        assert!(Rc::ptr_eq(&a, &b), "drawn once, kept");
+        assert!(icon("no-such-icon", 16, (0, 0, 0)).is_none());
+    }
+}

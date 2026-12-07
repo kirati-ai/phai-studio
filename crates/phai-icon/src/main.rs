@@ -11,12 +11,18 @@ Usage:
   phai-icon draw FILE SIZE OUT.png [RRGGBB]
                                        draw FILE at SIZE x SIZE pixels (colour 000000)
   phai-icon sheet DIR OUT SIZE...      draw every icon of DIR at each SIZE into OUT/SIZE/NAME.png
+  phai-icon contact DIR OUT.png SIZE...
+                                       every icon of DIR at each SIZE in one picture, in rows, on a
+                                       dark ground (left) and a light one (right), to look at all
 ";
 
 fn kind_of(path: &str) -> phai_icon::Kind {
-    let p = path.replace('\\', "/");
-    // a program's logo (a file named *-logo.svg) may use gradients, defs and use too
-    if p.ends_with("-logo.svg") {
+    // the whole path, so a bare name given inside ribbon-icons/ is known by its folder too
+    let full = std::fs::canonicalize(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string());
+    let p = full.replace('\\', "/");
+    // a program's logo (a file named *-logo.svg) and the colour icons of a ribbon (a folder
+    // ribbon-icons/) may use gradients, defs and use too
+    if p.ends_with("-logo.svg") || p.contains("/ribbon-icons/") {
         return phai_icon::Kind::Logo;
     }
     // the mark, the program icons in colour (assets/apps) and the cursors may use fixed colours
@@ -92,8 +98,58 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{} icons at {} sizes", names.len(), args.len() - 3);
             Ok(())
         }
+        Some("contact") if args.len() >= 4 => contact(std::path::Path::new(&args[1]), std::path::Path::new(&args[2]), &args[3..]),
         _ => Err(USAGE.trim_end().to_string()),
     }
+}
+
+/// Every icon of `dir` at each size, one row per size, wrapped at 12 a row: on Phai's dark ground
+/// on the left and a light one on the right, so a colour icon is seen on both at once.
+fn contact(dir: &std::path::Path, out: &std::path::Path, sizes: &[String]) -> Result<(), String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".svg")).collect();
+    names.sort();
+    let icons: Vec<phai_icon::Icon> = names.iter().map(|n| load(&dir.join(n).to_string_lossy())).collect::<Result<_, _>>()?;
+    let sizes: Vec<usize> = sizes.iter().map(|s| s.parse().ok().filter(|s| (8..=256).contains(s)).ok_or(format!("size {s:?}"))).collect::<Result<_, _>>()?;
+    const PER_ROW: usize = 12;
+    let rows_of = |n: usize| n.div_ceil(PER_ROW).max(1);
+    let cell = |s: usize| s + s / 2;
+    let half_w = sizes.iter().map(|&s| cell(s) * PER_ROW.min(icons.len().max(1))).max().unwrap_or(0) + 16;
+    let h: usize = sizes.iter().map(|&s| cell(s) * rows_of(icons.len()) + 8).sum::<usize>() + 8;
+    let w = half_w * 2;
+    let mut img = phai_icon::draw::Image { width: w, height: h, rgba: vec![0; w * h * 4] };
+    for y in 0..h {
+        for x in 0..w {
+            let c: [u8; 3] = if x < half_w { [0x0d, 0x24, 0x1b] } else { [0xf3, 0xf6, 0xf4] };
+            img.rgba[(y * w + x) * 4..][..4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+    let mut top = 8;
+    for &s in &sizes {
+        for (i, icon) in icons.iter().enumerate() {
+            let (cx, cy) = ((i % PER_ROW) * cell(s) + 8, top + (i / PER_ROW) * cell(s));
+            // `currentColor` as a theme's words are: light on the dark ground, dark on the light
+            for (half, ink) in [(0, (0xe6, 0xf2, 0xec)), (half_w, (0x1f, 0x2d, 0x27))] {
+                let pic = phai_icon::draw::draw(icon, s, s, ink);
+                for y in 0..s {
+                    for x in 0..s {
+                        let src = &pic.rgba[(y * s + x) * 4..][..4];
+                        let a = src[3] as u32;
+                        let d = &mut img.rgba[((cy + y) * w + half + cx + x) * 4..][..3];
+                        for k in 0..3 {
+                            d[k] = ((src[k] as u32 * a + d[k] as u32 * (255 - a) + 127) / 255) as u8;
+                        }
+                    }
+                }
+            }
+        }
+        top += cell(s) * rows_of(icons.len()) + 8;
+    }
+    if let Some(d) = out.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    std::fs::write(out, phai_icon::png::encode(&img)).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("{} icons at {} sizes, in order: {}", icons.len(), sizes.len(), names.join(" "));
+    Ok(())
 }
 
 fn main() -> ExitCode {

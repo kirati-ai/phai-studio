@@ -1706,6 +1706,7 @@ name = "phai-surface"
 version = "0.2.24"
 dependencies = [
  "phai-gpu",
+ "phai-icon",
  "phai-theme",
 ]
 

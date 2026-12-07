@@ -29,6 +29,7 @@ pub mod list;
 pub mod menu;
 pub mod modern;
 pub mod pixels;
+pub mod ribbon;
 pub mod scaled;
 pub mod sheet;
 pub mod spring;
@@ -46,6 +47,7 @@ pub use launcher::Launcher;
 pub use list::{Column, List, ListHit, ListKey, Row, View};
 pub use menu::{Menu, MenuHit, MenuItem};
 pub use pixels::Pixels;
+pub use ribbon::{Press as RibbonPress, State as RibbonState};
 pub use scaled::Scaled;
 pub use spring::{Spring, Springs};
 pub use tabs::{TabGroup, TabHit, Tabs};
@@ -154,6 +156,11 @@ pub trait Painter {
     /// size draws it at 24 in the middle of `r`.
     fn icon_sized(&mut self, name: &str, r: Rect, color: Rgb) {
         self.icon(name, r.x + (r.w - 24) / 2, r.y + (r.h - 24) / 2, color);
+    }
+    /// Device pixels for each of the form's units (1.5 on a screen at 150 %): a picture drawn by
+    /// the program for `dest` is made this many times larger to be sharp ([`ribbon`]'s icons).
+    fn scale(&self) -> f32 {
+        1.0
     }
     /// A picture (`w` x `h`, R G B A each) drawn into `dest` (the program has scaled it to fit:
     /// `dest` is its size). A painter that cannot draw pictures draws nothing.
@@ -387,6 +394,9 @@ pub struct Live {
     pub chips: HashMap<String, Vec<Chip>>,
     /// Each panel of class `dock`'s tiles, by id ([`dock`]).
     pub docks: HashMap<String, Dock>,
+    /// What the program tells each panel of class `ribbon`, by id ([`ribbon`]): the tab shown,
+    /// the commands pressed in or not usable now, what its boxes show.
+    pub ribbons: HashMap<String, RibbonState>,
     /// Each panel of class `launcher`'s programs and state, by id ([`launcher`]).
     pub launchers: HashMap<String, Launcher>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
@@ -565,6 +575,38 @@ impl<'a> Form<'a> {
         let titles = menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
         let places = menu::bar_places(r, &titles);
         places.into_iter().zip(titles).enumerate().find_map(|(i, (pl, t))| pl.filter(|pl| pl.contains(x, y)).map(|pl| (c, i, t.name, pl)))
+    }
+
+    /// The ribbon's part at (x, y), if any (a panel of class `ribbon`, as it was drawn last).
+    pub fn ribbon_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect, ribbon::Part)> {
+        let rects = self.layout(area);
+        let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("ribbon") && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        let (pr, part) = ribbon::placed(&self.key(c), r)?.at(x, y)?;
+        Some((c, pr, part))
+    }
+
+    /// A click at (x, y) on a ribbon: a tab shown, a tick turned, a folded group's menu opened
+    /// ([`Live::menu`]), here; what the program must do, given ([`RibbonPress`]). None: no
+    /// ribbon there (the click is for something else).
+    pub fn press_ribbon(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<RibbonPress> {
+        if live.dialog.is_some() || live.menu.is_some() {
+            return None;
+        }
+        let rects = self.layout(area);
+        let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("ribbon") && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        let placed = ribbon::placed(&self.key(c), r)?;
+        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let st = live.ribbons.entry(c.id.to_string()).or_default();
+        let (press, menu) = ribbon::press(&placed, &spec, st, x, y)?;
+        if let Some((items, at)) = menu {
+            live.menu = Some(Menu::from_bar(items, "", at));
+        }
+        Some(press)
+    }
+
+    /// A ribbon command's words (`bold`: ตัวหนา), from the form's ribbons.
+    pub fn ribbon_words(&self, live: &Live, id: &str) -> Option<String> {
+        self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("ribbon")).find_map(|c| ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text)).words_of(id))
     }
 
     /// Every menu bar's menus' names, in order (for the shortcut keys of their rows).
@@ -917,6 +959,9 @@ impl<'a> Form<'a> {
         }
         if let Some((c, i, _, _)) = self.bar_hit(area, live, x, y) {
             return vec![format!("{}#bar{i}", self.key(c))];
+        }
+        if let Some((c, _, part)) = self.ribbon_hit(area, live, x, y) {
+            return vec![format!("{}#rb.{}", self.key(c), part.key())];
         }
         if let Some((c, i)) = self.dock_hit(area, live, x, y) {
             return vec![format!("{}#dock{i}", self.key(c))];
@@ -1348,6 +1393,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let open = live.menu.as_ref().map(|m| m.from.as_str()).unwrap_or("");
                 let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#bar{i}"))).unwrap_or(0.0);
                 menu::draw_bar(p, r, &menu::bar_titles(words), open, t, &lit);
+            }
+            // a ribbon: tabs, and the tab shown's groups of commands ([`ribbon`])
+            Kind::Panel if c.is("ribbon") => {
+                let key = form.key(c);
+                let spec = ribbon::spec(words);
+                let lit = |part: &str| springs.map(|s| s.get(&format!("{key}#rb.{part}"))).unwrap_or(0.0);
+                ribbon::draw(p, r, &spec, live.ribbons.get(c.id), t, &key, &lit);
             }
             Kind::Panel if c.is("group") => modern::group(p, r, t),
             Kind::Panel if c.is("card") => {

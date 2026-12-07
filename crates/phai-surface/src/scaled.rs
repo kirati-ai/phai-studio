@@ -83,6 +83,9 @@ impl Painter for Scaled<'_> {
         let (cx, cy) = (self.n(x) + self.n(units / 2), self.n(y) + self.n(units / 2));
         self.inner.icon(&name, cx - px / 2, cy - px / 2, color);
     }
+    fn scale(&self) -> f32 {
+        self.scale * self.inner.scale()
+    }
     fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: Rect) {
         let d = self.rect(dest);
         if (d.w - w as i32).abs() <= 1 && (d.h - h as i32).abs() <= 1 {
