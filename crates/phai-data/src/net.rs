@@ -145,16 +145,8 @@ fn ssh_login(s: &Ssh, timeout: Duration) -> io::Result<Client> {
     } else {
         let path = s.key_file.trim();
         let text = std::fs::read_to_string(path).map_err(|e| ssh_error(s.server, format!("the key file {path}: {e}")))?;
-        key = HostKey::from_openssh(&text).ok_or_else(|| {
-            let why = if text.contains("PuTTY-User-Key-File") {
-                "a PuTTY key (.ppk): save it in OpenSSH's format (PuTTYgen: Conversions, Export OpenSSH key)"
-            } else if text.contains("BEGIN OPENSSH PRIVATE KEY") {
-                "not an ssh-ed25519 key without a passphrase: keys with a passphrase, RSA and ECDSA keys are not read yet"
-            } else {
-                "not an OpenSSH private key"
-            };
-            ssh_error(s.server, format!("the key file {path} is {why}"))
-        })?;
+        // phai-ssh says what is wrong with a key file it can't read (a passphrase, PuTTY, RSA...)
+        key = HostKey::read_openssh(&text).map_err(|e| ssh_error(s.server, format!("the key file {path} is {e}")))?;
         Auth::Key(&key)
     };
     let known = Some(s.host_key.trim()).filter(|k| !k.is_empty());
