@@ -948,6 +948,14 @@ impl<'a> Form<'a> {
         self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("ribbon")).find_map(|c| ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text)).words_of(id))
     }
 
+    /// The contextual tabs of ribbon `id` to show now, `(tab id, choose it as it appears)` (see
+    /// [`RibbonState::set_contexts`]); call it each time the ribbon is lit.
+    pub fn ribbon_contexts(&self, live: &mut Live, id: &str, now: &[(&str, bool)]) {
+        let Some(c) = self.controls.iter().find(|c| c.kind == Kind::Panel && c.is("ribbon") && c.id == id) else { return };
+        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        live.ribbons.entry(id.to_string()).or_default().set_contexts(&spec, now);
+    }
+
     /// Every menu bar's menus' names, in order (for the shortcut keys of their rows).
     pub fn bar_menus(&self, live: &Live) -> Vec<String> {
         self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("menubar")).flat_map(|c| menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text))).map(|t| t.name).collect()
