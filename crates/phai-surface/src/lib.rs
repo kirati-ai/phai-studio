@@ -27,6 +27,7 @@ pub mod edit;
 pub mod find;
 pub mod genie;
 pub mod grid;
+pub mod keytips;
 pub mod launcher;
 pub mod list;
 pub mod menu;
@@ -53,6 +54,7 @@ pub use menu::{Menu, MenuHit, MenuItem, MenuKey};
 pub use pixels::Pixels;
 pub use backstage::{Press as BackstagePress, RecentFile, State as BackstageState};
 pub use taskpane::{Page as PanePage, Press as TaskPanePress, Row as PaneRow, State as TaskPaneState};
+pub use keytips::TipKey;
 pub use ribbon::{Press as RibbonPress, State as RibbonState};
 pub use scaled::Scaled;
 pub use spring::{Spring, Springs};
@@ -721,6 +723,78 @@ impl<'a> Form<'a> {
         let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
         let st = live.ribbons.entry(c.id.to_string()).or_default();
         let (press, menu) = ribbon::press(&placed, &spec, st, x, y)?;
+        if let Some((items, at)) = menu {
+            live.menu = Some(Menu::from_bar(items, "", at));
+        }
+        Some(press)
+    }
+
+    /// The ribbon a person sees on the form (the first panel of class `ribbon` not hidden), and where.
+    fn ribbon_box(&self, area: Rect, live: &Live) -> Option<(&'a Control<'a>, Rect)> {
+        let rects = self.layout_live(area, live);
+        self.controls.iter().zip(rects).find(|(c, _)| c.kind == Kind::Panel && c.is("ribbon") && !live.hidden.contains(c.id))
+    }
+
+    /// Whether KeyTips are shown on a ribbon of the form ([`keytips`]).
+    pub fn ribbon_tips_shown(&self, live: &Live) -> bool {
+        live.ribbons.values().any(|s| s.tips.is_some())
+    }
+
+    /// Puts KeyTips away, wherever they are shown.
+    pub fn hide_ribbon_tips(&self, live: &mut Live) {
+        for s in live.ribbons.values_mut() {
+            s.tips = None;
+        }
+    }
+
+    /// Shows KeyTips on the form's ribbon (Alt, or F10): the tabs' letters; with `letter` (Alt+H) that
+    /// tab's commands straight away. False when there is no ribbon to show them on (a dialog or a menu
+    /// open, the Backstage over it), or `letter` is no tab's: nothing changed then.
+    pub fn show_ribbon_tips(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, letter: Option<char>) -> bool {
+        if live.dialog.is_some() || live.menu.is_some() {
+            return false;
+        }
+        let Some((c, _)) = self.ribbon_box(area, live) else { return false };
+        live.ribbons.entry(c.id.to_string()).or_default().tips = Some(keytips::Tips::default());
+        let Some(l) = letter else { return true };
+        let before = live.ribbons.get(c.id).map(|s| s.tab);
+        match self.ribbon_tip_key(p, area, live, TipKey::Letter(l)) {
+            Some(RibbonPress::Shown) if live.ribbons.get(c.id).is_some_and(|s| s.tips.as_ref().is_some_and(|t| t.tab.is_some())) => true,
+            _ => {
+                if let Some(s) = live.ribbons.get_mut(c.id) {
+                    s.tips = None;
+                    if let Some(b) = before {
+                        s.tab = b;
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    /// A key while KeyTips are shown on the form's ribbon ([`keytips::key`]): `None` when none are
+    /// shown or the key put them away and goes on to do what it does; else what to do, as a click on
+    /// the command would say ([`RibbonPress::Shown`]: only drawn again). A folded group's menu is opened
+    /// here ([`Live::menu`]). The ribbon is laid out afresh for it, so a tab chosen by its letter has its
+    /// commands' letters at once, before it is drawn.
+    pub fn ribbon_tip_key(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, k: TipKey) -> Option<RibbonPress> {
+        if !self.ribbon_tips_shown(live) {
+            return None;
+        }
+        let Some((c, r)) = self.ribbon_box(area, live) else {
+            self.hide_ribbon_tips(live);
+            return None;
+        };
+        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let st = live.ribbons.entry(c.id.to_string()).or_default();
+        if st.tips.is_none() {
+            // shown on another ribbon than the one seen now: put away
+            self.hide_ribbon_tips(live);
+            return None;
+        }
+        let (placed, folded, _) = ribbon::lay_out(p, r, &spec, Some(st));
+        let (press, menu) = keytips::key(&spec, st, &placed, &folded, k)?;
+        // after a tab's letter its commands' letters: laid out again for the tab it shows
         if let Some((items, at)) = menu {
             live.menu = Some(Menu::from_bar(items, "", at));
         }

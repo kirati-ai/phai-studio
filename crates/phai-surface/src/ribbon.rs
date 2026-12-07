@@ -74,6 +74,8 @@ pub struct Item {
     pub icon: String,
     /// A box's width (0: its own).
     pub width: i32,
+    /// Its KeyTip (`^V` in the panel's words; [`crate::keytips`]): empty, one is given it.
+    pub tip: String,
 }
 
 /// A row of cards to choose one of (a document's styles).
@@ -82,6 +84,8 @@ pub struct Gallery {
     pub id: String,
     pub names: Vec<String>,
     pub width: i32,
+    /// Its KeyTip (opens every card in a menu); empty: one is given it.
+    pub tip: String,
 }
 
 /// What stands side by side in a group.
@@ -99,6 +103,8 @@ pub struct Group {
     /// What its corner arrow sends (a dialog with everything of the group); empty: none.
     pub more: String,
     pub columns: Vec<Column>,
+    /// The KeyTip of its corner arrow (`^FN` on the group's line); empty: one is given it.
+    pub tip: String,
 }
 
 impl Group {
@@ -139,6 +145,8 @@ pub struct Tab {
     /// A contextual tab's id (what the program names it in [`State::set_contexts`]); empty: an ordinary tab.
     pub context: String,
     pub groups: Vec<Group>,
+    /// Its KeyTip (`[หน้าแรก | ^H]`, Word's letters); empty: one is given it.
+    pub tip: String,
 }
 
 /// The ribbon the panel's words describe.
@@ -181,6 +189,8 @@ pub struct State {
     pub contexts: HashSet<String>,
     /// The tab that was shown before a contextual one was chosen as it appeared.
     pub back: Option<usize>,
+    /// KeyTips shown (Alt): which level, and the letters typed so far ([`crate::keytips`]).
+    pub tips: Option<crate::keytips::Tips>,
 }
 
 impl State {
@@ -262,7 +272,7 @@ pub fn parse(text: &str) -> Spec {
         }
         let indented = line.starts_with([' ', '\t']);
         if !indented && trimmed.starts_with('[') && trimmed.ends_with(']') {
-            let inner = &trimmed[1..trimmed.len() - 1];
+            let (inner, tip) = tip_of(&trimmed[1..trimmed.len() - 1]);
             let mut parts = inner.split('|').map(str::trim);
             let name = parts.next().unwrap_or("");
             let (mut menu, mut context) = ("", String::new());
@@ -273,16 +283,17 @@ pub fn parse(text: &str) -> Spec {
                     _ => menu = part,
                 }
             }
-            tabs.push(Tab { name: name.into(), menu: menu.into(), context, groups: Vec::new() });
+            tabs.push(Tab { name: name.into(), menu: menu.into(), context, groups: Vec::new(), tip });
             continue;
         }
         let Some(tab) = tabs.last_mut() else { continue };
         if !indented {
-            let (name, more) = match trimmed.split_once('|') {
+            let (line, tip) = tip_of(trimmed);
+            let (name, more) = match line.split_once('|') {
                 Some((n, m)) => (n.trim(), m.trim()),
-                None => (trimmed, ""),
+                None => (line.trim(), ""),
             };
-            tab.groups.push(Group { name: name.into(), more: more.into(), columns: Vec::new() });
+            tab.groups.push(Group { name: name.into(), more: more.into(), columns: Vec::new(), tip });
             continue;
         }
         let Some(group) = tab.groups.last_mut() else { continue };
@@ -315,7 +326,25 @@ pub fn parse(text: &str) -> Spec {
     Spec { tabs }
 }
 
+/// A line's (or a command's) parts without its KeyTip, and the KeyTip: a part of its own that is `^`
+/// and one to three letters or digits (`^H`, `^FF`, `^1`), upper case; empty when it has none.
+fn tip_of(s: &str) -> (String, String) {
+    let mut tip = String::new();
+    let kept: Vec<&str> = s
+        .split('|')
+        .filter(|part| match part.trim().strip_prefix('^') {
+            Some(t) if (1..=3).contains(&t.len()) && t.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                tip = t.to_ascii_uppercase();
+                false
+            }
+            _ => true,
+        })
+        .collect();
+    (kept.join("|"), tip)
+}
+
 fn item(s: &str) -> Option<Item> {
+    let (s, tip) = tip_of(s);
     let mut parts = s.split('|').map(str::trim);
     let head = parts.next()?;
     let (kind, id) = head.split_once(char::is_whitespace)?;
@@ -346,10 +375,11 @@ fn item(s: &str) -> Option<Item> {
         _ => (third.to_string(), parts.next().and_then(|w| w.parse().ok()).unwrap_or(0)),
     };
     let drop = if size == Size::Box { Drop::Whole } else { drop };
-    Some(Item { size, drop, id, words, icon, width: width.clamp(0, 2000) })
+    Some(Item { size, drop, id, words, icon, width: width.clamp(0, 2000), tip })
 }
 
 fn gallery(s: &str) -> Option<Gallery> {
+    let (s, tip) = tip_of(s);
     let rest = s.strip_prefix("gallery")?;
     if !rest.starts_with(char::is_whitespace) {
         return None;
@@ -358,7 +388,7 @@ fn gallery(s: &str) -> Option<Gallery> {
     let id = parts.next()?.to_string();
     let names: Vec<String> = parts.next().unwrap_or("").split('/').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
     let width = parts.next().and_then(|w| w.parse().ok()).unwrap_or(360).clamp(120, 2000);
-    (!id.is_empty() && !names.is_empty()).then_some(Gallery { id, names, width })
+    (!id.is_empty() && !names.is_empty()).then_some(Gallery { id, names, width, tip })
 }
 
 thread_local! {
@@ -661,10 +691,20 @@ fn push_item(parts: &mut Vec<(Rect, Part)>, b: Rect, i: &Item, big: bool) {
     }
 }
 
+/// What a press asks of the program, and a folded group's menu to open (its commands, where).
+pub type Pressed = (Press, Option<(Vec<MenuItem>, Rect)>);
+
 /// What a click at (x, y) does, from where the ribbon was drawn last; the tab shown and a
 /// tick's state are changed here, a folded group's menu is given to be opened.
-pub fn press(placed: &Placed, spec: &Spec, st: &mut State, x: i32, y: i32) -> Option<(Press, Option<(Vec<MenuItem>, Rect)>)> {
+pub fn press(placed: &Placed, spec: &Spec, st: &mut State, x: i32, y: i32) -> Option<Pressed> {
     let (r, part) = placed.at(x, y)?;
+    // a click puts KeyTips away
+    st.tips = None;
+    press_part(spec, st, r, part)
+}
+
+/// What pressing `part` (at `r`) does: a click on it, or its KeyTip typed ([`crate::keytips`]).
+pub fn press_part(spec: &Spec, st: &mut State, r: Rect, part: Part) -> Option<Pressed> {
     let tab = shown(spec, Some(st));
     match part {
         Part::Tab(i) => {
@@ -875,6 +915,8 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
         }
     }
     let _ = accent;
+    // KeyTips (Alt): a letter on each tab, or on each command of the tab shown
+    crate::keytips::draw(p, spec, st, &placed, &folded, t);
     remember(key, placed);
 }
 
@@ -1285,6 +1327,103 @@ mod tests {
         draw(&mut p, wide, &spec, Some(&st), &t, "test.context", &|_| 0.0);
         let placed = super::placed("test.context", wide).expect("drawn");
         assert!(placed.parts.iter().any(|(_, p)| matches!(p, Part::Item { id, .. } if id == "close_hf")));
+    }
+
+    /// Word's KeyTips: Alt shows the tabs' letters, a tab's letter its commands', a command's letter does
+    /// what a click does; two letters narrow then choose; Escape goes back a level; a click puts them away.
+    #[test]
+    fn keytips_choose_a_tab_then_a_command_and_escape_goes_back() {
+        use crate::keytips::{key, tips, TipKey, Tips};
+        const TIPS: &str = "
+[ไฟล์ | file | ^F]
+[หน้าแรก | ^H]
+คลิปบอร์ด | clip_more | ^FO
+  big+ paste | วาง | paste | ^V
+  small cut | ตัด | cut
+  small copy | คัดลอก | copy
+แบบอักษร
+  box font_name | Sarabun | 120 | ^FF ; box font_size | 16 | 44 | ^FS
+  icon bold | ตัวหนา | bold | ^1 ; icon italic | ตัวเอียง | italic | ^2 ; icon+ font_color | สีแบบอักษร | font-color
+สไตล์
+  gallery style | ปกติ/หัวเรื่อง 1/ชื่อเรื่อง | 300 | ^L
+[มุมมอง | ^W]
+แสดง
+  check ruler | ไม้บรรทัด
+";
+        let spec = parse(TIPS);
+        assert_eq!((spec.tabs[1].name.as_str(), spec.tabs[1].tip.as_str()), ("หน้าแรก", "H"), "a tip is its own part, not the name's");
+        assert_eq!(spec.tabs[1].groups[0].more, "clip_more");
+        assert_eq!(spec.tabs[1].groups[0].tip, "FO");
+        assert_eq!(find_item(&spec, 1, "paste").map(|i| (i.icon, i.tip)), Some(("paste".to_string(), "V".to_string())));
+        assert_eq!(find_item(&spec, 1, "font_name").map(|i| (i.width, i.tip)), Some((120, "FF".to_string())));
+        let r = Rect::new(0, 0, 1000, 106);
+        let mut p = Mono::default();
+        let mut st = State { tips: Some(Tips::default()), ..State::default() };
+        let (placed, folded, _) = lay_out(&mut p, r, &spec, Some(&st));
+        let at_tabs: Vec<String> = tips(&spec, &st, &placed, &folded).into_iter().map(|t| t.0).collect();
+        assert_eq!(at_tabs, ["F", "H", "W"]);
+        // W: the View tab and its commands' letters
+        assert_eq!(key(&spec, &mut st, &placed, &folded, TipKey::Letter('w')).map(|p| p.0), Some(Press::Shown));
+        assert_eq!((st.tab, st.tips.clone()), (Some(2), Some(Tips { tab: Some(2), typed: String::new() })));
+        let (placed, folded, _) = lay_out(&mut p, r, &spec, Some(&st));
+        let view: Vec<String> = tips(&spec, &st, &placed, &folded).into_iter().map(|t| t.0).collect();
+        assert_eq!(view, ["R"], "ruler: R from its id");
+        // R turns the tick, as a click does, and the tips go
+        assert_eq!(key(&spec, &mut st, &placed, &folded, TipKey::Letter('R')).map(|p| p.0), Some(Press::Command("ruler".into())));
+        assert!(st.on.contains("ruler") && st.tips.is_none());
+        // again: Alt, H, then F narrows to FO FF FS (and font_color's F-pair), S chooses the size box
+        st.tips = Some(Tips::default());
+        let (placed, folded, _) = lay_out(&mut p, r, &spec, Some(&st));
+        key(&spec, &mut st, &placed, &folded, TipKey::Letter('h'));
+        let (placed, folded, _) = lay_out(&mut p, r, &spec, Some(&st));
+        let home = tips(&spec, &st, &placed, &folded);
+        let names: Vec<&str> = home.iter().map(|t| t.0.as_str()).collect();
+        assert!(names.contains(&"V") && names.contains(&"1") && names.contains(&"L") && names.contains(&"FO"), "{names:?}");
+        for (i, a) in names.iter().enumerate() {
+            assert!(!a.is_empty());
+            assert!(names.iter().enumerate().all(|(j, b)| i == j || !b.starts_with(a)), "{a}: {names:?}");
+        }
+        assert_eq!(key(&spec, &mut st, &placed, &folded, TipKey::Letter('f')).map(|p| p.0), Some(Press::Shown));
+        assert_eq!(st.tips.as_ref().map(|t| t.typed.as_str()), Some("F"));
+        assert!(matches!(key(&spec, &mut st, &placed, &folded, TipKey::Letter('s')), Some((Press::Menu(id, _), None)) if id == "font_size"));
+        assert!(st.tips.is_none());
+        // a letter of none stays; Escape: the letters typed, then the tabs, then away
+        st.tips = Some(Tips { tab: Some(1), typed: "F".into() });
+        assert_eq!(key(&spec, &mut st, &placed, &folded, TipKey::Letter('Q')).map(|p| p.0), Some(Press::Shown));
+        assert_eq!(st.tips.as_ref().map(|t| t.typed.as_str()), Some("F"), "nothing begins FQ: as it was");
+        key(&spec, &mut st, &placed, &folded, TipKey::Back);
+        assert_eq!(st.tips, Some(Tips { tab: Some(1), typed: String::new() }));
+        key(&spec, &mut st, &placed, &folded, TipKey::Back);
+        assert_eq!(st.tips, Some(Tips::default()));
+        key(&spec, &mut st, &placed, &folded, TipKey::Back);
+        assert_eq!(st.tips, None);
+        // the file tab's letter opens its menu; any other key puts them away and is not theirs
+        st.tips = Some(Tips::default());
+        let (placed, folded, _) = lay_out(&mut p, r, &spec, Some(&st));
+        assert!(matches!(key(&spec, &mut st, &placed, &folded, TipKey::Letter('F')), Some((Press::Menu(m, _), None)) if m == "file"));
+        st.tips = Some(Tips::default());
+        assert_eq!(key(&spec, &mut st, &placed, &folded, TipKey::Other), None);
+        assert_eq!(st.tips, None);
+        // a click puts them away
+        st.tips = Some(Tips::default());
+        draw(&mut p, r, &spec, Some(&st), &Theme::default(), "test.tips", &|_| 0.0);
+        let placed = super::placed("test.tips", r).expect("drawn");
+        let (tr, _) = placed.parts.iter().find(|(_, p)| *p == Part::Tab(1)).cloned().expect("home");
+        press(&placed, &spec, &mut st, tr.x + 2, tr.y + 2);
+        assert_eq!(st.tips, None);
+        // narrow: the folded groups have letters, and one opens its commands in a menu
+        let narrow = Rect::new(0, 0, 200, 106);
+        st.tab = Some(1);
+        st.tips = Some(Tips { tab: Some(1), typed: String::new() });
+        let (placed, folded, _) = lay_out(&mut p, narrow, &spec, Some(&st));
+        assert!(folded.iter().any(|f| *f));
+        let list = tips(&spec, &st, &placed, &folded);
+        let (k, _, _) = list.iter().find(|t| matches!(t.2, Part::Folded(_))).cloned().expect("a folded group's tip");
+        let mut got = None;
+        for c in k.chars() {
+            got = key(&spec, &mut st, &placed, &folded, TipKey::Letter(c));
+        }
+        assert!(matches!(&got, Some((Press::Shown, Some((items, _)))) if !items.is_empty()), "{got:?}");
     }
 
     #[test]
