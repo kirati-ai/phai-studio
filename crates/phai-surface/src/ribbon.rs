@@ -5,6 +5,8 @@
 //! ```text
 //! [ไฟล์ | file]                    a tab that opens the program's menu `file` (Backstage's place)
 //! [หน้าแรก]                        a tab
+//! [ออกแบบตาราง | context:table]    a contextual tab (Word's): hidden until the program shows `table`
+//! [หัวกระดาษ | file | context]     `context` alone: the tab's own name is its id; the other part is its menu
 //! คลิปบอร์ด | clipboard_more        a group (and the id its corner arrow sends, if it has one)
 //!   big+ paste | วาง | paste        one big button: its id, words, icon; `+` its lower part a menu
 //!   small cut | ตัด | cut           small ones stack up to three in a column
@@ -24,6 +26,13 @@
 //! does: [`crate::Form::press_ribbon`]. When the window is narrower than every group needs, the
 //! groups from the right are folded, each into one button that opens a menu of its commands, as
 //! an office program's ribbon does.
+//!
+//! A **contextual tab** (Word's "หัวกระดาษและท้ายกระดาษ" while a header is edited, "เค้าโครงตาราง" with the
+//! caret in a table, "รูปแบบรูปภาพ" with a picture chosen) is in the row only while the program says so,
+//! each time it lights the ribbon: [`State::set_contexts`]. It is drawn with the accent (its words, a
+//! band above the contextual tabs) and, if the program asks, chosen when it first appears; when it goes
+//! the tab before it comes back. The row never outgrows the window: tabs narrow, then the ordinary ones
+//! not chosen leave it.
 
 use crate::{fit, menu::MenuItem, rgba, Painter, Rect, Rgb, Theme};
 use std::cell::RefCell;
@@ -127,6 +136,8 @@ pub struct Tab {
     pub name: String,
     /// A tab that opens the program's menu of this name instead of showing groups (ไฟล์).
     pub menu: String,
+    /// A contextual tab's id (what the program names it in [`State::set_contexts`]); empty: an ordinary tab.
+    pub context: String,
     pub groups: Vec<Group>,
 }
 
@@ -139,7 +150,12 @@ pub struct Spec {
 impl Spec {
     /// The first tab that shows groups (the one shown at first).
     pub fn first_shown(&self) -> usize {
-        self.tabs.iter().position(|t| t.menu.is_empty()).unwrap_or(0)
+        self.tabs.iter().position(|t| t.menu.is_empty() && t.context.is_empty()).or_else(|| self.tabs.iter().position(|t| t.menu.is_empty())).unwrap_or(0)
+    }
+
+    /// Whether tab `i` is in the row now: an ordinary tab always, a contextual one while the program shows it.
+    pub fn visible(&self, i: usize, st: Option<&State>) -> bool {
+        self.tabs.get(i).is_some_and(|t| t.context.is_empty() || st.is_some_and(|s| s.contexts.contains(&t.context)))
     }
 
     /// A command's words, wherever it is (for the program's status line: "ตัวหนา").
@@ -161,6 +177,40 @@ pub struct State {
     pub boxes: HashMap<String, String>,
     /// The card chosen in each gallery (the style where the caret is).
     pub chosen: HashMap<String, usize>,
+    /// The contextual tabs in the row now, by id ([`State::set_contexts`] keeps it).
+    pub contexts: HashSet<String>,
+    /// The tab that was shown before a contextual one was chosen as it appeared.
+    pub back: Option<usize>,
+}
+
+impl State {
+    /// The contextual tabs to show now, `(id, choose)`: `choose` makes one the tab shown when it first
+    /// appears (not at every call: the user may go to another tab). Ids the spec does not have are
+    /// left out; the tabs not named go, and if one of them was shown the tab before comes back. Call it
+    /// each time the ribbon is lit: the same ids again change nothing.
+    pub fn set_contexts(&mut self, spec: &Spec, now: &[(&str, bool)]) {
+        let index = |id: &str| spec.tabs.iter().position(|t| !t.context.is_empty() && t.context == id);
+        let new: HashSet<String> = now.iter().filter(|(id, _)| index(id).is_some()).map(|(id, _)| id.to_string()).collect();
+        // the tab shown goes: the one before comes back
+        let on_gone = self.tab.and_then(|i| spec.tabs.get(i)).is_some_and(|t| !t.context.is_empty() && !new.contains(&t.context));
+        if on_gone {
+            self.tab = self.back.take();
+        }
+        for (id, choose) in now {
+            let Some(i) = index(id) else { continue };
+            if *choose && !self.contexts.contains(*id) && spec.tabs[i].menu.is_empty() {
+                let before = shown(spec, Some(&*self));
+                if spec.tabs[before].context.is_empty() {
+                    self.back = Some(before);
+                }
+                self.tab = Some(i);
+            }
+        }
+        self.contexts = new;
+        if self.contexts.is_empty() {
+            self.back = None;
+        }
+    }
 }
 
 /// What a click on the ribbon asks of the program ([`crate::Form::press_ribbon`]).
@@ -213,11 +263,17 @@ pub fn parse(text: &str) -> Spec {
         let indented = line.starts_with([' ', '\t']);
         if !indented && trimmed.starts_with('[') && trimmed.ends_with(']') {
             let inner = &trimmed[1..trimmed.len() - 1];
-            let (name, menu) = match inner.split_once('|') {
-                Some((n, m)) => (n.trim(), m.trim()),
-                None => (inner.trim(), ""),
-            };
-            tabs.push(Tab { name: name.into(), menu: menu.into(), groups: Vec::new() });
+            let mut parts = inner.split('|').map(str::trim);
+            let name = parts.next().unwrap_or("");
+            let (mut menu, mut context) = ("", String::new());
+            for part in parts {
+                match part.strip_prefix("context") {
+                    Some("") => context = name.to_string(),
+                    Some(id) if id.starts_with(':') => context = id[1..].trim().to_string(),
+                    _ => menu = part,
+                }
+            }
+            tabs.push(Tab { name: name.into(), menu: menu.into(), context, groups: Vec::new() });
             continue;
         }
         let Some(tab) = tabs.last_mut() else { continue };
@@ -362,7 +418,7 @@ fn remember(key: &str, placed: Placed) {
 /// The tab shown: the program's, unless it is a menu tab or gone; else the first that shows.
 pub fn shown(spec: &Spec, st: Option<&State>) -> usize {
     match st.and_then(|s| s.tab) {
-        Some(i) if spec.tabs.get(i).is_some_and(|t| t.menu.is_empty()) => i,
+        Some(i) if spec.visible(i, st) && spec.tabs[i].menu.is_empty() => i,
         _ => spec.first_shown(),
     }
 }
@@ -459,16 +515,46 @@ fn folded_width(p: &mut dyn Painter, g: &Group) -> i32 {
     (p.width(&g.name, words(), false) as i32 + ARROW_W + 16).max(BIG_ICON + 24)
 }
 
-/// The tabs' places in the row at the top of `r`.
-fn tab_places(p: &mut dyn Painter, r: Rect, spec: &Spec) -> Vec<Rect> {
+/// The tabs in the row at the top of `r`, as (tab, place): those in the row now ([`Spec::visible`]).
+/// Too many for the width: first they narrow (less room round the words), then the ordinary tabs that
+/// are not the one shown leave from the right (a menu tab and the contextual ones stay), then all share
+/// what there is (no less than 24 pixels each; the words are cut to fit when drawn).
+fn tab_places(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) -> Vec<(usize, Rect)> {
+    let cur = shown(spec, st);
+    let avail = (r.w - 12).max(0);
+    let text: Vec<(usize, i32, bool)> = (0..spec.tabs.len())
+        .filter(|&i| spec.visible(i, st))
+        .map(|i| {
+            let t = &spec.tabs[i];
+            (i, p.width(&t.name, tab_words(), !t.menu.is_empty() || i == cur) as i32, !t.menu.is_empty())
+        })
+        .collect();
+    let widths = |keep: &[(usize, i32, bool)], pad: i32| -> Vec<i32> { keep.iter().map(|&(_, w, menu)| w + pad + if menu { 8 } else { 0 }).collect() };
+    let total = |ws: &[i32]| ws.iter().sum::<i32>() + 2 * (ws.len() as i32 - 1).max(0);
+    let mut keep = text.clone();
+    let mut ws = widths(&keep, 18);
+    if total(&ws) > avail {
+        ws = widths(&keep, 8);
+    }
+    while total(&ws) > avail {
+        let Some(at) = keep.iter().rposition(|&(i, _, menu)| !menu && i != cur && spec.tabs[i].context.is_empty()) else { break };
+        keep.remove(at);
+        ws = widths(&keep, 8);
+    }
+    if total(&ws) > avail && !ws.is_empty() {
+        let room = (avail - 2 * (ws.len() as i32 - 1)).max(0);
+        let each = (room / ws.len() as i32).max(24);
+        ws = vec![each; ws.len()];
+    }
     let mut x = r.x + 8;
-    spec.tabs
-        .iter()
-        .map(|t| {
-            let w = p.width(&t.name, tab_words(), !t.menu.is_empty()) as i32 + if t.menu.is_empty() { 18 } else { 26 };
-            let place = Rect::new(x, r.y + 2, w, TABS_H - 4);
+    // a tab with no room left (a window of a few pixels) is not placed: nothing to click outside
+    keep.iter()
+        .zip(ws)
+        .filter_map(|(&(i, _, _), w)| {
+            let w = w.min((r.right() - x).max(0));
+            let place = (i, Rect::new(x, r.y + 2, w, TABS_H - 4));
             x += w + 2;
-            place
+            (w >= 8).then_some(place)
         })
         .collect()
 }
@@ -476,7 +562,7 @@ fn tab_places(p: &mut dyn Painter, r: Rect, spec: &Spec) -> Vec<Rect> {
 /// Lays the ribbon out in `r`: every part's place, which groups are folded to fit, and each
 /// group's width. A window too narrow first shows fewer cards of its galleries, then folds groups.
 pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) -> (Placed, Vec<bool>, Vec<i32>) {
-    let mut parts: Vec<(Rect, Part)> = tab_places(p, r, spec).into_iter().enumerate().map(|(i, t)| (t, Part::Tab(i))).collect();
+    let mut parts: Vec<(Rect, Part)> = tab_places(p, r, spec, st).into_iter().map(|(i, t)| (t, Part::Tab(i))).collect();
     let tab = shown(spec, st);
     let Some(t) = spec.tabs.get(tab) else { return (Placed { r, parts }, Vec::new(), Vec::new()) };
     let body = Rect::new(r.x, r.y + TABS_H, r.w, r.h - TABS_H);
@@ -711,6 +797,24 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     }
     p.fill(Rect::new(body.x, body.bottom() - 1, body.w, 1), if t.glass { rgba(0, 0, 0, 90) } else { t.lit(80) });
     let inside = Rect::new(body.x, body.y + 4, body.w, body.h - LABEL_H - 6);
+    // the contextual tabs: a tint behind each run of them and a band of the accent above it
+    let mut run: Option<Rect> = None;
+    let tabs: Vec<(Rect, usize)> = placed.parts.iter().filter_map(|(pr, part)| if let Part::Tab(i) = part { Some((*pr, *i)) } else { None }).collect();
+    for (n, (pr, i)) in tabs.iter().enumerate() {
+        let context = !spec.tabs[*i].context.is_empty();
+        if context {
+            run = Some(match run {
+                Some(a) => Rect::new(a.x, a.y, pr.right() - a.x, a.h),
+                None => *pr,
+            });
+        }
+        if run.is_some() && (!context || n + 1 == tabs.len()) {
+            let a = run.take().expect("run");
+            let (ar, ag, ab) = t.accent;
+            p.round(Rect::new(a.x - 2, r.y, a.w + 4, TABS_H), 4.0, &mut |_, _, _| rgba(ar, ag, ab, 30));
+            p.fill(Rect::new(a.x - 2, r.y, a.w + 4, 3), Theme::solid(t.accent));
+        }
+    }
     for (pr, part) in &placed.parts {
         let k = lit(&part.key());
         match part {
@@ -802,9 +906,16 @@ fn draw_tab(p: &mut dyn Painter, r: Rect, tab: &Tab, shown: bool, k: f32, t: &Th
     if k > 0.01 && !shown {
         p.round(r, 6.0, &mut |_, _, _| t.lit((34.0 * k.min(1.2)) as u8));
     }
-    let w = p.width(&tab.name, tab_words(), shown) as i32;
-    let color = if shown { t.text } else { mix(t.dim, t.text, (k * 0.6).min(1.0)) };
-    p.text(&tab.name, tab_words(), r.x + (r.w - w) / 2, r.y + r.h / 2 + 4, color, shown);
+    let name = fit(p, &tab.name, tab_words(), shown, (r.w - 4).max(0) as f32);
+    let w = p.width(&name, tab_words(), shown) as i32;
+    let color = if !tab.context.is_empty() {
+        mix(t.accent, (255, 255, 255), if shown { 0.0 } else { 0.25 * k.min(1.0) })
+    } else if shown {
+        t.text
+    } else {
+        mix(t.dim, t.text, (k * 0.6).min(1.0))
+    };
+    p.text(&name, tab_words(), r.x + (r.w - w) / 2, r.y + r.h / 2 + 4, color, shown);
     if shown {
         // the accent under the words, with a soft glow round it
         let bar = Rect::new(r.x + (r.w - w) / 2 - 2, r.bottom() - 3, w + 4, 3);
@@ -1101,6 +1212,106 @@ mod tests {
         // a window too narrow for even the folded ones: nothing drawn outside, nothing panics
         let tiny = lay_out(&mut p, Rect::new(0, 0, 60, 156), &spec, Some(&st));
         assert!(tiny.1.iter().all(|f| *f));
+    }
+
+    const CONTEXT: &str = "
+[ไฟล์ | file]
+[หน้าแรก]
+กลุ่ม
+  small a | เอ
+[แทรก]
+กลุ่ม
+  small b | บี
+[หัวกระดาษและท้ายกระดาษ | context:hf]
+ปิด
+  big close_hf | ปิด หัวกระดาษ | close
+[เค้าโครงตาราง | context:table]
+แถว
+  small row_above | แทรกแถวบน
+[รูปแบบรูปภาพ | context]
+ขนาด
+  small width | กว้าง
+";
+
+    fn tab_names(spec: &Spec, st: &State, r: Rect) -> Vec<usize> {
+        let mut p = Mono::default();
+        lay_out(&mut p, r, spec, Some(st)).0.parts.iter().filter_map(|(_, p)| if let Part::Tab(i) = p { Some(*i) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_contextual_tab_is_hidden_until_the_program_shows_it() {
+        let spec = parse(CONTEXT);
+        assert_eq!(spec.tabs[3].context, "hf");
+        assert_eq!(spec.tabs[5].context, "รูปแบบรูปภาพ", "`context` alone: its own name");
+        assert_eq!(spec.tabs[0].menu, "file");
+        assert_eq!(spec.first_shown(), 1);
+        let wide = Rect::new(0, 0, 1000, 156);
+        let mut st = State::default();
+        assert_eq!(tab_names(&spec, &st, wide), [0, 1, 2], "none shown: not in the row, and not clickable");
+        // the program says: the header's tab, chosen as it appears
+        st.set_contexts(&spec, &[("hf", true)]);
+        assert_eq!(tab_names(&spec, &st, wide), [0, 1, 2, 3]);
+        assert_eq!(shown(&spec, Some(&st)), 3);
+        // lit again with the same words (each frame): nothing changes, the user's own choice stays
+        st.tab = Some(2);
+        st.set_contexts(&spec, &[("hf", true)]);
+        assert_eq!(shown(&spec, Some(&st)), 2, "chosen only when it first appears");
+        // a second one appears without asking to be chosen
+        st.set_contexts(&spec, &[("hf", true), ("table", false), ("no-such", true)]);
+        assert_eq!(tab_names(&spec, &st, wide), [0, 1, 2, 3, 4], "an id the form does not have is left out");
+        assert_eq!(shown(&spec, Some(&st)), 2);
+        // it goes while it is the tab shown: the tab before comes back
+        st.set_contexts(&spec, &[("hf", true)]);
+        st.tab = Some(3);
+        st.back = Some(2);
+        st.set_contexts(&spec, &[]);
+        assert_eq!(tab_names(&spec, &st, wide), [0, 1, 2]);
+        assert_eq!(shown(&spec, Some(&st)), 2);
+        assert_eq!(st.back, None);
+        // a tab the program set that is hidden is never the one shown
+        st.tab = Some(4);
+        assert_eq!(shown(&spec, Some(&st)), 1);
+        assert_eq!(shown(&spec, None), 1);
+        // a contextual tab is clickable once shown, and shows its groups
+        let mut p = Mono::default();
+        let mut st = State::default();
+        st.set_contexts(&spec, &[("hf", false)]);
+        let t = Theme::default();
+        draw(&mut p, wide, &spec, Some(&st), &t, "test.context", &|_| 0.0);
+        let placed = super::placed("test.context", wide).expect("drawn");
+        let (r, _) = placed.parts.iter().find(|(_, p)| *p == Part::Tab(3)).expect("its tab");
+        assert_eq!(press(&placed, &spec, &mut st, r.x + 3, r.y + 3).map(|p| p.0), Some(Press::Shown));
+        assert_eq!(st.tab, Some(3));
+        draw(&mut p, wide, &spec, Some(&st), &t, "test.context", &|_| 0.0);
+        let placed = super::placed("test.context", wide).expect("drawn");
+        assert!(placed.parts.iter().any(|(_, p)| matches!(p, Part::Item { id, .. } if id == "close_hf")));
+    }
+
+    #[test]
+    fn a_row_of_many_contextual_tabs_fits_a_narrow_window() {
+        let spec = parse(CONTEXT);
+        let mut st = State::default();
+        st.set_contexts(&spec, &[("hf", true), ("table", false), ("รูปแบบรูปภาพ", false)]);
+        for w in [1000, 420, 300, 200, 120, 40, 0] {
+            let r = Rect::new(0, 0, w, 156);
+            let mut p = Mono::default();
+            let placed = lay_out(&mut p, r, &spec, Some(&st)).0;
+            let tabs: Vec<(Rect, usize)> = placed.parts.iter().filter_map(|(r, p)| if let Part::Tab(i) = p { Some((*r, *i)) } else { None }).collect();
+            assert!(tabs.iter().all(|(t, _)| t.right() <= r.right().max(8 + 1) && t.w >= 0), "width {w}: {tabs:?}");
+            assert!(tabs.windows(2).all(|p| p[0].0.right() <= p[1].0.x), "width {w}: no overlap");
+            // the contextual ones and the tab shown are never the ones that leave
+            if w >= 200 {
+                for i in [3, 4, 5] {
+                    assert!(tabs.iter().any(|(_, t)| *t == i), "width {w}: contextual tab {i} stays");
+                }
+                assert!(tabs.iter().any(|(_, t)| *t == 0), "the menu tab stays");
+            }
+        }
+        // drawing it at every width does not panic (the band and the cut words)
+        for w in [1000, 200, 40] {
+            let mut p = Mono::default();
+            draw(&mut p, Rect::new(0, 0, w, 156), &spec, Some(&st), &Theme::default(), "test.many", &|_| 0.0);
+        }
     }
 
     #[test]
