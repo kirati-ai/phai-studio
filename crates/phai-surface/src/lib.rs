@@ -15,6 +15,7 @@
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
 pub mod backdrop;
+pub mod backstage;
 pub mod chips;
 pub mod combo;
 pub mod cursor;
@@ -48,6 +49,7 @@ pub use launcher::Launcher;
 pub use list::{Column, List, ListHit, ListKey, Row, View};
 pub use menu::{Menu, MenuHit, MenuItem, MenuKey};
 pub use pixels::Pixels;
+pub use backstage::{Press as BackstagePress, RecentFile, State as BackstageState};
 pub use ribbon::{Press as RibbonPress, State as RibbonState};
 pub use scaled::Scaled;
 pub use spring::{Spring, Springs};
@@ -411,6 +413,9 @@ pub struct Live {
     /// What the program tells each panel of class `ribbon`, by id ([`ribbon`]): the tab shown,
     /// the commands pressed in or not usable now, what its boxes show.
     pub ribbons: HashMap<String, RibbonState>,
+    /// What the program tells each panel of class `backstage`, by id ([`backstage`]): the templates,
+    /// the files lately opened, the page shown, whether it is open over the form.
+    pub backstages: HashMap<String, BackstageState>,
     /// Each panel of class `launcher`'s programs and state, by id ([`launcher`]).
     pub launchers: HashMap<String, Launcher>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
@@ -506,6 +511,10 @@ impl Live {
         let (list, row, k) = list::parse_menu_id(menu_id)?;
         let words = self.lists.get(list)?.rows.iter().find(|r| r.id == row)?.menu.get(k)?.clone();
         Some((list.to_string(), row.to_string(), words))
+    }
+    /// Whether Backstage `id` is open over the form ([`Form::open_backstage`]).
+    pub fn backstage_open(&self, id: &str) -> bool {
+        self.backstages.get(id).is_some_and(|b| b.open) && !self.hidden.contains(id)
     }
     /// Checks `id` alone among the controls of its class `nav` (the page shown).
     pub fn check_nav(&mut self, form: &Form, id: &str) {
@@ -616,6 +625,95 @@ impl<'a> Form<'a> {
             live.menu = Some(Menu::from_bar(items, "", at));
         }
         Some(press)
+    }
+
+    /// The Backstage open over the form, and where it is.
+    fn backstage_box(&self, area: Rect, live: &Live) -> Option<(&'a Control<'a>, Rect)> {
+        let rects = self.layout(area);
+        self.controls.iter().zip(rects).find(|(c, _)| c.kind == Kind::Panel && c.is("backstage") && live.backstage_open(c.id))
+    }
+
+    /// The Backstage's part at (x, y), if any (as it was drawn last).
+    pub fn backstage_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect, backstage::Part)> {
+        let (c, r) = self.backstage_box(area, live)?;
+        let (pr, part) = backstage::placed(&self.key(c), r)?.at(x, y)?;
+        Some((c, pr, part))
+    }
+
+    /// Shows Backstage `id` (a panel of class `backstage`) over the whole form: every other control
+    /// shown now is hidden until [`Form::close_backstage`], so no click, key or wheel reaches what is
+    /// under it; an open menu or combo list is closed, the keyboard kept to give back. Opened
+    /// again while open: nothing changes.
+    pub fn open_backstage(&self, live: &mut Live, id: &str) {
+        if live.backstage_open(id) || self.get(id).is_none() {
+            return;
+        }
+        let covered: Vec<String> = self.controls.iter().filter(|c| c.id != id && !live.hidden.contains(c.id)).map(|c| c.id.to_string()).collect();
+        for c in &covered {
+            live.hidden.insert(c.clone());
+        }
+        live.hidden.remove(id);
+        live.menu = None;
+        live.close_combos();
+        let focus = live.focus.take();
+        let st = live.backstages.entry(id.to_string()).or_default();
+        st.open = true;
+        st.covered = covered;
+        st.focus_was = focus;
+        st.searching = false;
+        st.top = 0;
+    }
+
+    /// Hides Backstage `id` and shows again what it covered (what the program hid meanwhile stays
+    /// hidden only if it hides it again), the keyboard given back.
+    pub fn close_backstage(&self, live: &mut Live, id: &str) {
+        live.hidden.insert(id.to_string());
+        let Some(st) = live.backstages.get_mut(id) else { return };
+        if !st.open {
+            return;
+        }
+        st.open = false;
+        st.searching = false;
+        let covered = std::mem::take(&mut st.covered);
+        let focus = st.focus_was.take();
+        for c in covered {
+            live.hidden.remove(&c);
+        }
+        if focus.is_some() {
+            live.focus = focus;
+        }
+    }
+
+    /// A click at (x, y) on the open Backstage: a page or tab shown, the search box given the
+    /// keyboard, a file pinned, here; the back arrow closes it. What the program must do, given
+    /// ([`BackstagePress`]). None: no Backstage open there.
+    pub fn press_backstage(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<BackstagePress> {
+        if live.dialog.is_some() || live.menu.is_some() {
+            return None;
+        }
+        let (c, r) = self.backstage_box(area, live)?;
+        let placed = backstage::placed(&self.key(c), r)?;
+        let spec = backstage::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let st = live.backstages.entry(c.id.to_string()).or_default();
+        let press = backstage::press(&placed, &spec, st, x, y)?;
+        if press == BackstagePress::Back {
+            self.close_backstage(live, c.id);
+        }
+        Some(press)
+    }
+
+    /// A key for the open Backstage: letters search, Backspace, ↑ ↓ Home End scroll its list. False:
+    /// none open, or the key is the program's (Escape, Enter).
+    pub fn backstage_key(&self, area: Rect, live: &mut Live, k: EditKey) -> bool {
+        let Some((c, r)) = self.backstage_box(area, live) else { return false };
+        let placed = backstage::placed(&self.key(c), r);
+        let st = live.backstages.entry(c.id.to_string()).or_default();
+        backstage::key(placed.as_ref(), st, k)
+    }
+
+    /// A Backstage item's words (`save`: บันทึก), from the form's Backstages.
+    pub fn backstage_words(&self, live: &Live, id: &str) -> Option<String> {
+        self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("backstage")).find_map(|c| backstage::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text)).words_of(id))
     }
 
     /// A ribbon command's words (`bold`: ตัวหนา), from the form's ribbons.
@@ -942,6 +1040,12 @@ impl<'a> Form<'a> {
                 return true;
             }
         }
+        // the open Backstage's list of files
+        if let Some((c, r)) = self.backstage_box(area, live) {
+            let Some(placed) = backstage::placed(&self.key(c), r) else { return false };
+            let st = live.backstages.entry(c.id.to_string()).or_default();
+            return backstage::wheel(&placed, st, x, y, lines);
+        }
         // an open combo list under the pointer scrolls its items
         for (c, r) in self.controls.iter().zip(self.layout(area)) {
             if c.kind == Kind::Combo && !live.hidden.contains(c.id) {
@@ -987,6 +1091,10 @@ impl<'a> Form<'a> {
             // an open menu is over everything: only its rows light
             return m.hover_key(area, x, y).into_iter().collect();
         }
+        // an open Backstage is over everything else
+        if let Some((c, _)) = self.backstage_box(area, live) {
+            return self.backstage_hit(area, live, x, y).map(|(_, _, part)| format!("{}#bs.{}", self.key(c), part.key())).into_iter().collect();
+        }
         if let Some(c) = self.hit(area, live, x, y) {
             return vec![self.key(c)];
         }
@@ -1022,6 +1130,10 @@ impl<'a> Form<'a> {
             if m.hit(area, x, y) != MenuHit::Outside {
                 return Cursor::Default;
             }
+        }
+        // the Backstage's search box: an I-beam
+        if self.backstage_box(area, live).is_some() {
+            return if matches!(self.backstage_hit(area, live, x, y), Some((_, _, backstage::Part::Search))) { Cursor::Text } else { Cursor::Default };
         }
         // the shape the form gives the control under the pointer (phai-os's request 8: no longer
         // guessed from its class by the program)
@@ -1433,6 +1545,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let spec = ribbon::spec(words);
                 let lit = |part: &str| springs.map(|s| s.get(&format!("{key}#rb.{part}"))).unwrap_or(0.0);
                 ribbon::draw(p, r, &spec, live.ribbons.get(c.id), t, &key, &lit);
+            }
+            // a Backstage: the side bar and the page shown ([`backstage`])
+            Kind::Panel if c.is("backstage") => {
+                let key = form.key(c);
+                let spec = backstage::spec(words);
+                let lit = |part: &str| springs.map(|s| s.get(&format!("{key}#bs.{part}"))).unwrap_or(0.0);
+                backstage::draw(p, r, &spec, live.backstages.get(c.id), t, &key, &lit);
             }
             Kind::Panel if c.is("group") => modern::group(p, r, t),
             Kind::Panel if c.is("card") => {

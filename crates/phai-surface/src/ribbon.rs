@@ -650,7 +650,7 @@ pub fn icon(name: &str, px: u32, ink: Rgb) -> Option<Rc<Vec<u8>>> {
 
 /// Draws icon `name` with its top-left at (x, y), `units` across in the form's units, sharp at
 /// the painter's scale.
-fn draw_icon(p: &mut dyn Painter, name: &str, x: i32, y: i32, units: i32, ink: Rgb, quiet: bool) {
+pub(crate) fn draw_icon(p: &mut dyn Painter, name: &str, x: i32, y: i32, units: i32, ink: Rgb, quiet: bool) {
     let px = ((units as f32 * p.scale()).round() as u32).clamp(8, 256);
     let ink = if quiet { mix(ink, (128, 128, 128), 0.5) } else { ink };
     if let Some(rgba) = icon(name, px, ink) {
@@ -663,7 +663,7 @@ fn draw_icon(p: &mut dyn Painter, name: &str, x: i32, y: i32, units: i32, ink: R
     }
 }
 
-fn mix(a: Rgb, b: Rgb, k: f32) -> Rgb {
+pub(crate) fn mix(a: Rgb, b: Rgb, k: f32) -> Rgb {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * k).round() as u8;
     (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
 }
