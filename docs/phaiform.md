@@ -727,6 +727,8 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     (96 ต่อนิ้ว) คลิก: `FORM.click_doc` ได้หน้าและตำแหน่งบนหน้า (ลากเลยขอบได้ตำแหน่งใกล้สุด `Doc::nearest`)
     โปรแกรมบอก caret (`doc.caret`) และส่วนที่เลือก (`doc.chosen`) control วาด caret กะพริบเหนือหน้า (`show_caret` เลื่อนให้เห็น)
     แป้นพิมพ์ทุกตัวเป็นของโปรแกรม (`type_key` คืน false) ตัวอักษรไทย Kedmanee มาจาก phai-app เป็น `Key::Char`
+    class `document typing` = เอกสารที่พิมพ์ลงได้: Tab เป็นของโปรแกรมด้วย (พิมพ์แท็บแบบโปรแกรมเอกสาร ไม่ย้ายไป control ถัดไป;
+    `Form::tab` คืน false) ไม่มี `typing` = Tab ผ่านเอกสารไปตามลำดับ (2026-12-07, phai-office ใบไผ่ `apps/phai-bai/src/bai.phf`)
   - รูปจากโปรแกรมลง `panel` หรือ `picture`: `live.set_image(id, w, h, rgba)` (ใหญ่สุดที่พอดี คงสัดส่วน อยู่กลาง), `clear_image`
   - `edit` class `password` = วาดจุด • แทนแต่ละตัวอักษร (ตัวไทยกับสระวรรณยุกต์เป็นหนึ่งจุด) ตัวอักษรจริงอยู่ใน `live.edits` ตามเดิม
     คัดลอกออกไม่ได้: ให้ใช้ `FORM.copy_words(&live)` ซึ่งไม่ให้ของรหัสผ่าน

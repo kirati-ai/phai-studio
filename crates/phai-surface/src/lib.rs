@@ -672,8 +672,13 @@ impl<'a> Form<'a> {
     /// Tab: the keyboard goes to the next place to type or choose in the form's order (`back`,
     /// Shift+Tab: the one before), round to the first after the last: text boxes, lists and
     /// documents, not hidden. A one-line box's words are all chosen, to type over them. False
-    /// when the form has no such place.
+    /// when the form has no such place, or when a document typed in (class `document typing`)
+    /// has the keyboard: there Tab is the program's to type, as a word processor keeps it
+    /// (phai-office's ใบไผ่); a document only read lets Tab move on.
     pub fn tab(&self, live: &mut Live, back: bool) -> bool {
+        if live.focus.as_deref().and_then(|f| self.get(f)).is_some_and(|c| c.kind == Kind::Panel && c.is("document") && c.is("typing")) {
+            return false;
+        }
         let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List | Kind::Combo) || (c.kind == Kind::Panel && c.is("document"))) && !live.hidden.contains(c.id)).collect();
         let n = order.len();
         if n == 0 {
@@ -2072,6 +2077,28 @@ mod tests {
         live.focus = None;
         assert!(FORM.tab(&mut live, false));
         assert_eq!(live.focus.as_deref(), Some("scale"));
+    }
+
+    /// Tab in a document typed in is the program's (it types a tab there); elsewhere it moves
+    /// on, to the document too.
+    #[test]
+    fn tab_stays_in_a_document_typed_in() {
+        static FORM: Form = Form {
+            name: "D",
+            title: "",
+            size: [300, 200],
+            controls: &[
+                ctl(Kind::Edit, "find", "", [0, 0, 300, 30], LEFT | TOP, "", "", ""),
+                ctl(Kind::Panel, "pages", "", [0, 40, 300, 160], LEFT | TOP, "document typing", "", ""),
+            ],
+        };
+        let mut live = Live::default();
+        live.focus = Some("find".into());
+        assert!(FORM.tab(&mut live, false));
+        assert_eq!(live.focus.as_deref(), Some("pages"), "Tab reaches the document");
+        assert!(!FORM.tab(&mut live, false), "and is the document's own there");
+        assert!(!FORM.tab(&mut live, true));
+        assert_eq!(live.focus.as_deref(), Some("pages"));
     }
 
     /// The pointer's shape the form gives a control (docs/requests.md 8): a hand over a button
