@@ -83,6 +83,7 @@ impl Dialog {
             ssl: win::is_checked(self.f.ssl),
             trust_cert: win::is_checked(self.f.trust),
             kind,
+            ..Default::default()
         }
     }
 }

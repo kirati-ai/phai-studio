@@ -17,6 +17,7 @@ pub mod script;
 pub mod sqlite;
 pub mod sqltext;
 pub mod tds;
+pub mod tunnel;
 pub mod wire;
 
 use wire::Result1;
@@ -111,6 +112,12 @@ pub struct Connection {
     /// self-signed one, as SQL Server Management Studio's "Trust server certificate".
     pub trust_cert: bool,
     pub kind: Kind,
+    /// A Phai Tunnel's address (`https://host/phai-tunnel.php`, see [`tunnel`]): the server is
+    /// reached through that PHP file on a web host, `host` and `port` then being where the file
+    /// finds it (often `localhost`). MySQL / MariaDB only. Empty: straight to `host`.
+    pub tunnel: String,
+    /// The tunnel file's key ([`tunnel::new_key`]), written into the file when it was made.
+    pub tunnel_key: String,
 }
 
 /// A column of a table, as the server describes it.
@@ -245,7 +252,27 @@ impl Connection {
         let db = if self.database.is_empty() { String::new() } else { format!("/{}", self.database) };
         match self.kind {
             Kind::Sqlite => format!("SQLite · {}", std::path::Path::new(&self.host).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| self.host.clone())),
-            k => format!("{} · {}@{}:{}{}", k.name(), self.user, self.host, self.port, db),
+            k => format!("{} · {}@{}:{}{}{}", k.name(), self.user, self.host, self.port, db, self.via()),
+        }
+    }
+
+    /// ` via <the tunnel's host>`, or nothing when the connection is direct.
+    pub fn via(&self) -> String {
+        if self.tunnel.trim().is_empty() {
+            return String::new();
+        }
+        match tunnel::parse_url(&self.tunnel) {
+            Ok(u) => format!(" via {}", u.host),
+            Err(_) => " via a tunnel".into(),
+        }
+    }
+
+    /// Only MySQL and MariaDB go through the PHP tunnel.
+    fn direct(&self) -> Result<(), String> {
+        if self.tunnel.trim().is_empty() || self.kind == Kind::MySql {
+            Ok(())
+        } else {
+            Err(format!("The PHP tunnel reaches MySQL and MariaDB only, not {}", self.kind.name()))
         }
     }
 
@@ -308,12 +335,17 @@ impl Connection {
         }
     }
 
-    fn mysql(&self, database: Option<&str>) -> Result<wire::Conn, String> {
+    fn mysql(&self, database: Option<&str>) -> Result<My, String> {
         let db = database.filter(|d| !d.is_empty()).map(str::to_string).or_else(|| (!self.database.is_empty()).then(|| self.database.clone()));
-        wire::Conn::connect(&wire::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db.as_deref(), ssl: self.ssl, trust_cert: self.trust_cert })
+        if !self.tunnel.trim().is_empty() {
+            let l = tunnel::Login { url: &self.tunnel, key: &self.tunnel_key, trust_cert: self.trust_cert, host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db.as_deref() };
+            return Ok(My::Tunnel(tunnel::Conn::new(&l)?));
+        }
+        Ok(My::Wire(wire::Conn::connect(&wire::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: db.as_deref(), ssl: self.ssl, trust_cert: self.trust_cert })?))
     }
 
     fn postgres(&self, database: Option<&str>) -> Result<pg::Conn, String> {
+        self.direct()?;
         let db = database.filter(|d| !d.is_empty()).unwrap_or(&self.database).to_string();
         pg::Conn::connect(&pg::Login { host: &self.host, port: self.port, user: &self.user, password: &self.password, database: &db, ssl: self.ssl, trust_cert: self.trust_cert })
     }
@@ -325,18 +357,22 @@ impl Connection {
     }
 
     fn firebird(&self, database: Option<&str>) -> Result<firebird::Conn, String> {
+        self.direct()?;
         firebird::Conn::connect(&self.login(database))
     }
 
     fn tds(&self, database: Option<&str>) -> Result<tds::Conn, String> {
+        self.direct()?;
         tds::Conn::connect(&self.login(database))
     }
 
     fn resp(&self, database: Option<&str>) -> Result<resp::Conn, String> {
+        self.direct()?;
         resp::Conn::connect(&self.login(database))
     }
 
     fn mongo(&self, database: Option<&str>) -> Result<mongo::Conn, String> {
+        self.direct()?;
         mongo::Conn::connect(&self.login(database))
     }
 
@@ -373,7 +409,10 @@ impl Connection {
     /// Connects and says which server it is: `8.0.36`, `16.2`, the SQLite library's version.
     pub fn test(&self) -> Result<String, String> {
         match self.kind {
-            Kind::MySql => Ok(self.mysql(None)?.server_version.clone()),
+            Kind::MySql => match self.mysql(None)? {
+                My::Wire(c) => Ok(c.server_version.clone()),
+                My::Tunnel(mut c) => c.hello(),
+            },
             Kind::Postgres => Ok(self.postgres(None)?.server_version.clone()),
             Kind::Sqlite => sqlite::version(&self.host, &self.password),
             Kind::Firebird => Ok(self.firebird(None)?.server_version.clone()),
@@ -600,7 +639,10 @@ impl Connection {
     /// MySQL's tables must be InnoDB's (its default) for that; MyISAM's keep what was done.
     pub fn transaction<T>(&self, database: &str, work: impl FnOnce(&mut Transaction) -> Result<T, String>) -> Result<T, String> {
         let open = match self.kind {
-            Kind::MySql => Open::MySql(self.mysql(Some(database))?),
+            Kind::MySql => match self.mysql(Some(database))? {
+                My::Wire(c) => Open::MySql(c),
+                My::Tunnel(c) => Open::Tunnel(tunnel::Tx::new(c)),
+            },
             Kind::Postgres => Open::Postgres(self.postgres(Some(database))?),
             Kind::Sqlite => Open::Sqlite(sqlite::open(&self.host, &self.password)?),
             Kind::Firebird => Open::Firebird(self.firebird(Some(database))?),
@@ -850,7 +892,8 @@ pub fn to_lines(list: &[Connection]) -> String {
     list.iter()
         .map(|c| {
             let pw = if c.password.is_empty() { String::new() } else { protect(c.password.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
-            format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.host, c.port, c.user, c.database, c.ssl as u8, pw, c.trust_cert as u8, c.kind.word())
+            let key = if c.tunnel_key.is_empty() { String::new() } else { protect(c.tunnel_key.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
+            format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", c.host, c.port, c.user, c.database, c.ssl as u8, pw, c.trust_cert as u8, c.kind.word(), c.tunnel, key)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -864,11 +907,24 @@ pub fn from_lines(text: &str) -> Vec<Connection> {
             if f.len() < 5 {
                 return None;
             }
-            let pw = f.get(5).filter(|h| !h.is_empty()).and_then(|h| {
-                let bytes: Option<Vec<u8>> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()).collect();
-                unprotect(&bytes?).and_then(|b| String::from_utf8(b).ok())
-            });
-            Some(Connection { host: f[0].into(), port: f[1].parse().ok()?, user: f[2].into(), database: f[3].into(), ssl: f[4] == "1", password: pw.unwrap_or_default(), trust_cert: f.get(6) == Some(&"1"), kind: Kind::from_word(f.get(7).copied().unwrap_or("mysql")) })
+            let secret = |at: usize| {
+                f.get(at).filter(|h| !h.is_empty()).and_then(|h| {
+                    let bytes: Option<Vec<u8>> = (0..h.len() / 2).map(|i| h.get(i * 2..i * 2 + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect();
+                    unprotect(&bytes?).and_then(|b| String::from_utf8(b).ok())
+                })
+            };
+            Some(Connection {
+                host: f[0].into(),
+                port: f[1].parse().ok()?,
+                user: f[2].into(),
+                database: f[3].into(),
+                ssl: f[4] == "1",
+                password: secret(5).unwrap_or_default(),
+                trust_cert: f.get(6) == Some(&"1"),
+                kind: Kind::from_word(f.get(7).copied().unwrap_or("mysql")),
+                tunnel: f.get(8).map(|t| t.to_string()).unwrap_or_default(),
+                tunnel_key: secret(9).unwrap_or_default(),
+            })
         })
         .collect()
 }
@@ -883,7 +939,7 @@ mod tests {
         assert_eq!(rust_type("int(10) unsigned", false), "u32");
         assert_eq!(rust_type("varchar(64)", true), "Option<String>");
         assert_eq!(rust_type("tinyint(1)", false), "bool");
-        let c = Connection { host: "localhost".into(), port: 3306, user: "app".into(), password: "secret".into(), database: "shop".into(), ssl: false, trust_cert: false, kind: Kind::MySql };
+        let c = Connection { host: "localhost".into(), port: 3306, user: "app".into(), password: "secret".into(), database: "shop".into(), ssl: false, trust_cert: false, kind: Kind::MySql, ..Default::default() };
         assert_eq!(c.url_without_password(), "mysql://app@localhost:3306/shop");
         let cols = vec![Column { name: "id".into(), ty: "int(11)".into(), nullable: false, key: "PRI".into() }, Column { name: "type".into(), ty: "varchar(10)".into(), nullable: true, key: String::new() }];
         let code = code_for(&c, Some(("order_items", &cols)));
@@ -894,9 +950,10 @@ mod tests {
 
     #[test]
     fn remembered_passwords_are_encrypted_and_come_back() {
-        let list = vec![Connection { host: "db.local".into(), port: 3307, user: "u".into(), password: "ไผ่-pw".into(), database: String::new(), ssl: true, trust_cert: true, kind: Kind::Postgres }];
+        let list = vec![Connection { host: "db.local".into(), port: 3307, user: "u".into(), password: "ไผ่-pw".into(), database: String::new(), ssl: true, trust_cert: true, kind: Kind::Postgres, ..Default::default() }, Connection { host: "localhost".into(), port: 3306, user: "shop".into(), password: "pw".into(), tunnel: "https://shop.example.com/phai-tunnel.php".into(), tunnel_key: "ab".repeat(32), ..Default::default() }];
         let lines = to_lines(&list);
         assert!(!lines.contains("pw"), "{lines}");
+        assert!(!lines.contains(&"ab".repeat(32)), "the tunnel's key kept encrypted: {lines}");
         assert_eq!(from_lines(&lines), list);
     }
 
@@ -905,7 +962,7 @@ mod tests {
     #[test]
     fn a_wrong_user_is_turned_away_by_the_server() {
         let ssl = std::env::var_os("PHAI_TEST_SSL").is_some();
-        let c = Connection { host: "127.0.0.1".into(), port: 3306, user: "phai_studio_no_such_user".into(), password: "x".into(), database: String::new(), ssl, trust_cert: ssl, kind: Kind::MySql };
+        let c = Connection { host: "127.0.0.1".into(), port: 3306, user: "phai_studio_no_such_user".into(), password: "x".into(), database: String::new(), ssl, trust_cert: ssl, kind: Kind::MySql, ..Default::default() };
         match c.test() {
             Ok(v) => panic!("let in as nobody, server {v}"),
             Err(e) if e.contains("Access denied") || e.contains("1045") => eprintln!("server said: {e}"),
@@ -1124,9 +1181,33 @@ impl Binding {
 /// language by this line (phai-ui's text tables have it).
 pub const SAVE_CONFLICT: &str = "Someone else changed or deleted these rows since they were read, so nothing was saved. Reload, then make the changes again.";
 
+/// A MySQL / MariaDB connection: straight to the server, or through a PHP tunnel.
+enum My {
+    Wire(wire::Conn),
+    Tunnel(tunnel::Conn),
+}
+
+impl My {
+    fn query(&mut self, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String> {
+        match self {
+            My::Wire(c) => c.query(sql, max),
+            My::Tunnel(c) => c.query(sql, max),
+        }
+    }
+
+    fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+        match self {
+            My::Wire(c) => c.execute(sql, params, max),
+            My::Tunnel(c) => c.execute(sql, params, max),
+        }
+    }
+}
+
 /// One connection, kept open while its statements run.
 enum Open {
     MySql(wire::Conn),
+    /// Through a PHP tunnel: the writes kept and sent when the transaction ends.
+    Tunnel(tunnel::Tx),
     Postgres(pg::Conn),
     Sqlite(Box<dyn sqlite::FileSession>),
     Firebird(firebird::Conn),
@@ -1149,6 +1230,7 @@ impl Transaction<'_> {
         let refs: Vec<Option<&str>> = params.iter().map(|p| p.as_deref()).collect();
         let (r, _) = match &mut self.open {
             Open::MySql(c) => c.execute(sql, &refs, MAX_ROWS)?,
+            Open::Tunnel(c) => c.execute(sql, &refs)?,
             Open::Postgres(c) => c.execute(sql, &refs, MAX_ROWS)?,
             Open::Sqlite(c) => c.execute(sql, &refs, MAX_ROWS)?,
             Open::Firebird(c) => c.execute(sql, &refs, MAX_ROWS)?,
@@ -1163,6 +1245,7 @@ impl Transaction<'_> {
     pub fn query(&mut self, sql: &str) -> Result<Vec<Vec<String>>, String> {
         let results = match &mut self.open {
             Open::MySql(c) => c.query(sql, usize::MAX)?,
+            Open::Tunnel(c) => c.query(sql)?,
             Open::Postgres(c) => c.query(sql, usize::MAX)?,
             Open::Sqlite(c) => c.query(sql, usize::MAX)?,
             Open::Firebird(c) => c.query(sql, usize::MAX)?,
@@ -1176,6 +1259,7 @@ impl Transaction<'_> {
     fn statement(&mut self, sql: &str) -> Result<(), String> {
         match &mut self.open {
             Open::MySql(c) => c.query(sql, 0).map(|_| ()),
+            Open::Tunnel(c) => c.execute(sql, &[]).map(|_| ()),
             Open::Postgres(c) => c.query(sql, 0).map(|_| ()),
             Open::Sqlite(c) => c.query(sql, 0).map(|_| ()),
             Open::Firebird(c) => c.query(sql, 0).map(|_| ()),
@@ -1192,7 +1276,7 @@ impl Transaction<'_> {
             Open::MySql(_) => "START TRANSACTION",
             Open::Postgres(_) => "BEGIN",
             Open::Sqlite(_) => "BEGIN IMMEDIATE",
-            Open::Firebird(_) | Open::SqlServer(_) | Open::Redis(_) | Open::MongoDb(_) => "",
+            Open::Firebird(_) | Open::SqlServer(_) | Open::Redis(_) | Open::MongoDb(_) | Open::Tunnel(_) => "",
         };
         if !sql.is_empty() {
             return self.statement(sql);
@@ -1213,6 +1297,14 @@ impl Transaction<'_> {
             Open::SqlServer(c) => if commit { c.commit() } else { c.rollback() },
             Open::Redis(c) => if commit { c.commit() } else { c.rollback() },
             Open::MongoDb(c) => if commit { c.commit() } else { c.rollback() },
+            Open::Tunnel(c) => {
+                if commit {
+                    c.commit()
+                } else {
+                    c.rollback();
+                    Ok(())
+                }
+            }
             _ => self.statement(if commit { "COMMIT" } else { "ROLLBACK" }),
         }
     }
