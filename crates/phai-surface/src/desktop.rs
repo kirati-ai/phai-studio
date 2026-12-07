@@ -15,6 +15,7 @@ use std::cell::Cell;
 
 thread_local! {
     static POINTS: Cell<Option<f32>> = const { Cell::new(None) };
+    static FOLLOWED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The size Studio's own sizes were drawn for.
@@ -39,8 +40,16 @@ pub fn follow() -> Option<f32> {
     let pt = read();
     if pt.is_some() {
         set_points(pt);
+        FOLLOWED.with(|c| c.set(true));
     }
     pt
+}
+
+/// Whether the program asked to follow the desktop ([`follow`] found its size at least once), so a
+/// window may follow it again when the desktop's text size changes while the program runs; a
+/// program that never called [`follow`] (or only [`set_points`]) is left as it is.
+pub fn followed() -> bool {
+    FOLLOWED.with(Cell::get)
 }
 
 /// `px` (a size drawn for Studio's 9 pt) at the desktop's size, Phai's face measured: always,
@@ -111,6 +120,17 @@ mod tests {
         assert_eq!(points(), Some(36.0));
         set_points(Some(f32::NAN));
         assert_eq!(points(), None);
+        set_points(None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn following_is_remembered_and_set_points_alone_is_not_following() {
+        assert!(!followed());
+        set_points(Some(12.0));
+        assert!(!followed(), "a size set by hand is not the desktop followed");
+        assert!(follow().is_some());
+        assert!(followed());
         set_points(None);
     }
 
