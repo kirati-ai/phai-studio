@@ -368,18 +368,20 @@ pub fn shown(spec: &Spec, st: Option<&State>) -> usize {
 }
 
 /// The tabs' row height.
-pub const TABS_H: i32 = 26;
+pub const TABS_H: i32 = 22;
 /// The groups' names' row at the bottom.
-const LABEL_H: i32 = 16;
-const BIG_ICON: i32 = 26;
+const LABEL_H: i32 = 14;
+const BIG_ICON: i32 = 22;
 const SMALL_ICON: i32 = 16;
-const WORDS: f32 = 11.0;
-/// The tabs' words, the groups' names, and a big button's line step: as compact as Word's
-/// ribbon at 100 % (the owner, 2026-12-07: "ทั้ง menubar และ toolbar size ใหญ่เกินไป").
-const TAB_WORDS: f32 = 12.0;
-const LABEL_WORDS: f32 = 10.5;
-const BIG_LINE: i32 = 13;
-const ARROW_W: i32 = 13;
+/// The desktop's text: Windows draws its menus and ribbons in 9 pt, and Phai's Thai face at
+/// 10.5 px stands as tall as Windows' Thai at 9 pt (the owner, 2026-12-07: "ทั้ง menubar และ
+/// toolbar size ใหญ่เกินไป", "menubar ลด font size ลงอีก ใช้ font size ของ desktop",
+/// "ทุกอย่าง ต้องทำให้ slim และ compact"). The tabs and commands in it; the groups' names smaller.
+const WORDS: f32 = 10.5;
+const TAB_WORDS: f32 = WORDS;
+const LABEL_WORDS: f32 = 9.5;
+const BIG_LINE: i32 = 12;
+const ARROW_W: i32 = 11;
 
 /// A big button's words in one or two lines: broken at the space nearest the middle (the
 /// form's author says where a name breaks: `แทรก เชิงอรรถ`, as Word's big buttons take two
@@ -407,7 +409,7 @@ fn big_width(p: &mut dyn Painter, i: &Item) -> i32 {
         let last = lines.last().map(|l| p.width(l, WORDS, false) as i32).unwrap_or(0);
         w = w.max(last + ARROW_W);
     }
-    (w + 14).max(BIG_ICON + 18)
+    (w + 12).max(BIG_ICON + 16)
 }
 
 fn small_width(p: &mut dyn Painter, i: &Item) -> i32 {
@@ -428,7 +430,7 @@ fn row_width(p: &mut dyn Painter, row: &[Item]) -> i32 {
 }
 
 /// The narrowest a gallery is made before groups are folded: two cards and its arrow.
-const GALLERY_MIN: i32 = 2 * 82 + 18;
+const GALLERY_MIN: i32 = 2 * 70 + 18;
 
 /// A column's width; a gallery `squeeze` narrower (down to [`GALLERY_MIN`]).
 fn column_width(p: &mut dyn Painter, c: &Column, squeeze: i32) -> i32 {
@@ -455,8 +457,8 @@ fn tab_places(p: &mut dyn Painter, r: Rect, spec: &Spec) -> Vec<Rect> {
     spec.tabs
         .iter()
         .map(|t| {
-            let w = p.width(&t.name, TAB_WORDS, !t.menu.is_empty()) as i32 + if t.menu.is_empty() { 22 } else { 30 };
-            let place = Rect::new(x, r.y + 3, w, TABS_H - 5);
+            let w = p.width(&t.name, TAB_WORDS, !t.menu.is_empty()) as i32 + if t.menu.is_empty() { 18 } else { 26 };
+            let place = Rect::new(x, r.y + 2, w, TABS_H - 4);
             x += w + 2;
             place
         })
@@ -513,7 +515,7 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) ->
                 Column::Rows(rows) => {
                     // three rows fill the height; fewer are spread over it evenly (a group of two
                     // rows, as a font's, stands in the middle, not at the top)
-                    let rh = (inside.h / 3).max(18);
+                    let rh = (inside.h / 3).max(16);
                     let n = rows.len() as i32;
                     let gap = (inside.h - n * rh) / (n + 1);
                     for (ri, row) in rows.iter().enumerate() {
@@ -549,7 +551,7 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) ->
 
 /// A gallery's cards in `r` (as many as fit, the room for its arrow kept at the right).
 fn cards(r: Rect, n: usize) -> Vec<Rect> {
-    const W: i32 = 78;
+    const W: i32 = 66;
     let room = r.w - 18;
     let fit = ((room + 4) / (W + 4)).max(1) as usize;
     (0..n.min(fit)).map(|i| Rect::new(r.x + i as i32 * (W + 4), r.y, W, r.h)).collect()
@@ -560,7 +562,7 @@ fn push_item(parts: &mut Vec<(Rect, Part)>, b: Rect, i: &Item, big: bool) {
     parts.push((b, whole));
     if i.drop == Drop::Split {
         // the arrow part: a big button's lower part (its words), a small one's right end
-        let a = if big { Rect::new(b.x, b.y + BIG_ICON + 7, b.w, b.h - BIG_ICON - 7) } else { Rect::new(b.right() - ARROW_W, b.y, ARROW_W, b.h) };
+        let a = if big { Rect::new(b.x, b.y + BIG_ICON + 5, b.w, b.h - BIG_ICON - 5) } else { Rect::new(b.right() - ARROW_W, b.y, ARROW_W, b.h) };
         parts.push((a, Part::Item { id: i.id.clone(), arrow: true, drop: i.drop, size: i.size }));
     }
 }
@@ -828,13 +830,13 @@ fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k
             button_back(p, r, on, k, t);
             if i.drop == Drop::Split && arrow_k > 0.01 && !off {
                 // the menu part lit a little more than the rest, and a line between
-                let a = Rect::new(r.x, r.y + BIG_ICON + 7, r.w, r.h - BIG_ICON - 7);
+                let a = Rect::new(r.x, r.y + BIG_ICON + 5, r.w, r.h - BIG_ICON - 5);
                 p.round(a, 5.0, &mut |_, _, _| t.lit((26.0 * arrow_k.min(1.2)) as u8));
                 p.fill(Rect::new(r.x + 4, a.y, r.w - 8, 1), t.lit(80));
             }
-            draw_icon(p, &i.icon, r.x + (r.w - BIG_ICON) / 2, r.y + 4, BIG_ICON, t.text, off);
+            draw_icon(p, &i.icon, r.x + (r.w - BIG_ICON) / 2, r.y + 3, BIG_ICON, t.text, off);
             let lines = big_lines(p, &i.words);
-            let mut y = r.y + BIG_ICON + 4 + 13;
+            let mut y = r.y + BIG_ICON + 3 + 12;
             let n = lines.len();
             for (li, line) in lines.iter().enumerate() {
                 let lw = p.width(line, WORDS, false) as i32;
@@ -914,20 +916,20 @@ fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, chosen: bool, k
     p.round(r, 5.0, &mut |_, _, d| if d > width { rim } else { rgba(252, 253, 252, 255) });
     // the sample: how a style of this kind looks (its look is the document's; here its kind)
     let (size, bold, color): (f32, bool, Rgb) = match n {
-        0 => (14.0, false, (30, 41, 36)),
-        1 => (14.0, false, (30, 41, 36)),
-        2 => (16.0, true, (5, 120, 87)),
-        3 => (15.0, true, (37, 99, 235)),
-        4 => (19.0, true, (20, 30, 26)),
-        5 => (14.0, false, (100, 116, 108)),
-        _ => (14.0, false, (124, 58, 237)),
+        0 => (12.0, false, (30, 41, 36)),
+        1 => (12.0, false, (30, 41, 36)),
+        2 => (13.5, true, (5, 120, 87)),
+        3 => (13.0, true, (37, 99, 235)),
+        4 => (15.0, true, (20, 30, 26)),
+        5 => (12.0, false, (100, 116, 108)),
+        _ => (12.0, false, (124, 58, 237)),
     };
     let sample = "กขค Aa";
     let sw = p.width(sample, size, bold) as i32;
     p.text(sample, size, r.x + (r.w - sw) / 2, r.y + r.h / 2 + 2, color, bold);
-    let s = fit(p, name, 9.5, false, (r.w - 8) as f32);
-    let nw = p.width(&s, 9.5, false) as i32;
-    p.text(&s, 9.5, r.x + (r.w - nw) / 2, r.bottom() - 5, (90, 104, 97), false);
+    let s = fit(p, name, 8.5, false, (r.w - 8) as f32);
+    let nw = p.width(&s, 8.5, false) as i32;
+    p.text(&s, 8.5, r.x + (r.w - nw) / 2, r.bottom() - 4, (90, 104, 97), false);
 }
 
 fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
@@ -936,7 +938,7 @@ fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
     let s = fit(p, &g.name, WORDS, false, (r.w - ARROW_W - 8) as f32);
     let w = p.width(&s, WORDS, false) as i32;
     let x = r.x + (r.w - w - ARROW_W) / 2;
-    let y = r.y + BIG_ICON + 18;
+    let y = r.y + BIG_ICON + 15;
     p.text(&s, WORDS, x, y, t.text, false);
     arrow_down(p, x + w + 7, y - 4, Theme::solid(t.dim));
 }
