@@ -30,8 +30,17 @@
 //! from its rows' and columns' sizes, never by looking at each of them; a merge that crosses
 //! another is grown to hold both, a bounded number of times; frozen rows or columns wider than the
 //! view leave no room to scroll and nothing breaks; wrapped words never run over their cell.
+//!
+//! A spreadsheet's AutoFilter ([`Grid::filter`]) puts a button in each cell of its header row (a
+//! press gives [`Did::FilterButton`] for the program's list of values); the small square at the
+//! choice's corner is the fill handle (dragged, it shows the cells it reaches and leaves
+//! [`Grid::filled`] for the program to fill); the sheet zooms ([`Grid::zoom`], 10 to 400 per cent:
+//! sizes, words and headings drawn bigger or smaller, the program's sizes kept as they are).
+//! What if: a filter over thousands of columns draws only the buttons in view; a fill dragged past
+//! the edge scrolls as a choice does and never past the sheet; zooming keeps hidden rows hidden and
+//! the active cell in view.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{desktop, edit, rgba, Control, Edit, EditKey, Form, Kind, Live, Painter, Rect, Rgb, Theme};
 
@@ -291,6 +300,8 @@ pub enum Did {
     Scrolled,
     /// A column's width or a row's height changed ([`Grid::widths`], [`Grid::heights`]).
     Sized,
+    /// A filter button was pressed: its column, and where the button is (the list opens under it).
+    FilterButton { col: u32, at: crate::Rect },
 }
 
 /// The box typed in over a cell.
@@ -315,6 +326,8 @@ pub enum Drag {
     /// A scroll bar's thumb: where the press was, the first row or column then, and the bar's span.
     VThumb { y0: i32, top0: u32, span: u32 },
     HThumb { x0: i32, left0: u32, span: u32 },
+    /// The fill handle: the cells it reaches are [`Grid::fill`].
+    Fill,
 }
 
 /// A part of the grid under the pointer ([`Grid::hit`]).
@@ -334,8 +347,31 @@ pub enum Part {
     VTrack(bool),
     HThumb,
     HTrack(bool),
+    /// A filter button in the header row: its column.
+    Filter(u32),
+    /// The fill handle at the choice's corner.
+    Fill,
     None,
 }
+
+/// An AutoFilter's buttons as a spreadsheet draws them ([`Grid::filter`]): one in each cell of the
+/// header row from `first` to `last`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Filter {
+    pub row: u32,
+    pub first: u32,
+    pub last: u32,
+    /// The last row of the data under the header: its rows' numbers are blue while a filter is in force.
+    pub end: u32,
+    /// The columns with a filter in force: their button shows a funnel.
+    pub on: BTreeSet<u32>,
+    /// The column the data was sorted by, and whether up (A to Z): its button shows an arrow.
+    pub sorted: Option<(u32, bool)>,
+}
+
+/// The least and the most zoom, in per cent.
+pub const ZOOM_MIN: u16 = 10;
+pub const ZOOM_MAX: u16 = 400;
 
 /// A grid's state (in [`crate::Live::grids`]): where it is scrolled, the cells chosen, the
 /// columns' and rows' sizes that differ from the rest, what is being typed.
@@ -373,6 +409,15 @@ pub struct Grid {
     /// How many rows at the top and columns at the left are frozen (0, 0: none): they stay in
     /// view while the rest scrolls ([`Grid::freeze`]).
     pub frozen: At,
+    /// An AutoFilter's buttons, if the sheet has one.
+    pub filter: Option<Filter>,
+    /// How big the sheet is drawn, in per cent (100: as the program's sizes say).
+    pub zoom: u16,
+    /// While the fill handle is dragged: the cells it reaches (the choice grown, or shrunk to clear).
+    pub fill: Option<(At, At)>,
+    /// A fill dragged and let go: the cells chosen and the cells the fill reaches, for the program
+    /// to fill ([`Grid::take_fill`]).
+    pub filled: Option<((At, At), (At, At))>,
 }
 
 impl Default for Grid {
@@ -397,6 +442,10 @@ impl Default for Grid {
             tab_from: None,
             merges: Vec::new(),
             frozen: At::default(),
+            filter: None,
+            zoom: 100,
+            fill: None,
+            filled: None,
         }
     }
 }
@@ -433,14 +482,67 @@ const INK: Rgb = (24, 24, 27);
 const GRIDLINE: Rgb = (222, 225, 229);
 
 impl Grid {
-    /// A column's width in pixels (0: hidden).
+    /// A column's width on the screen in pixels, zoomed (0: hidden).
     pub fn width(&self, col: u32) -> i32 {
+        self.zoomed(self.own_width(col))
+    }
+
+    /// A row's height on the screen in pixels, zoomed (0: hidden).
+    pub fn height(&self, row: u32) -> i32 {
+        self.zoomed(self.own_height(row))
+    }
+
+    /// A column's width as the program gave it (at 100 per cent).
+    pub fn own_width(&self, col: u32) -> i32 {
         self.widths.get(&col).copied().unwrap_or(self.col_w)
     }
 
-    /// A row's height in pixels (0: hidden).
-    pub fn height(&self, row: u32) -> i32 {
+    pub fn own_height(&self, row: u32) -> i32 {
         self.heights.get(&row).copied().unwrap_or(self.row_h)
+    }
+
+    /// A size at 100 per cent as it is drawn at the zoom (a size not 0 stays at least 1).
+    pub fn zoomed(&self, px: i32) -> i32 {
+        if px <= 0 || self.zoom == 100 {
+            return px.max(0);
+        }
+        ((i64::from(px) * i64::from(self.zoom) + 50) / 100).clamp(1, i64::from(i32::MAX / 4)) as i32
+    }
+
+    /// A size on the screen back at 100 per cent.
+    pub fn unzoomed(&self, px: i32) -> i32 {
+        if self.zoom == 100 {
+            return px;
+        }
+        ((i64::from(px) * 100 + i64::from(self.zoom) / 2) / i64::from(self.zoom.max(1))) as i32
+    }
+
+    /// The zoom as a factor (1.0 at 100 per cent).
+    pub fn scale(&self) -> f32 {
+        f32::from(self.zoom.clamp(ZOOM_MIN, ZOOM_MAX)) / 100.0
+    }
+
+    /// Zooms to `pct` per cent (kept from [`ZOOM_MIN`] to [`ZOOM_MAX`]); the active cell stays in
+    /// view. True when the zoom changed.
+    pub fn set_zoom(&mut self, r: Rect, pct: u16) -> bool {
+        let z = pct.clamp(ZOOM_MIN, ZOOM_MAX);
+        if z == self.zoom {
+            return false;
+        }
+        self.zoom = z;
+        self.show(r, self.active);
+        true
+    }
+
+    /// The wheel with Ctrl: ten per cent a notch (up: bigger).
+    pub fn zoom_by(&mut self, r: Rect, notches: i32) -> bool {
+        let z = (i32::from(self.zoom) - notches.clamp(-40, 40) * 10).clamp(i32::from(ZOOM_MIN), i32::from(ZOOM_MAX));
+        self.set_zoom(r, z as u16)
+    }
+
+    /// The fill dragged and let go, taken (once).
+    pub fn take_fill(&mut self) -> Option<((At, At), (At, At))> {
+        self.filled.take()
     }
 
     /// Sets a column's width (kept between 0 and [`MAX_W`]); the usual width is not kept apart.
@@ -465,14 +567,14 @@ impl Grid {
 
     /// The headings' height.
     pub fn head_h(&self) -> i32 {
-        desktop::room(20).max(14)
+        self.zoomed(desktop::room(20)).max(14)
     }
 
     /// The row numbers' width: room for the digits of the last row in view (1,048,576's seven).
     pub fn head_w(&self, r: Rect) -> i32 {
         let last = (u64::from(self.top) + (r.h.max(0) / self.row_h.max(1)) as u64 + 2).min(u64::from(self.rows.max(1)));
         let digits = last.to_string().len().max(2) as i32;
-        desktop::room(7 * digits + 14)
+        self.zoomed(desktop::room(7 * digits + 14)).max(20)
     }
 
     /// Where the cells are in the grid at `r`: below the headings, beside the row numbers, inside
@@ -764,6 +866,16 @@ impl Grid {
             let t = self.hthumb(r);
             return if t.contains(x, y) { Part::HThumb } else { Part::HTrack(x >= t.right()) };
         }
+        if c.contains(x, y) {
+            if let (Some(f), Some(at)) = (&self.filter, self.cell_at(r, x, y)) {
+                if at.row == f.row && (f.first..=f.last).contains(&at.col) && self.filter_button(r, at.col).is_some_and(|b| b.contains(x, y)) {
+                    return Part::Filter(at.col);
+                }
+            }
+            if self.editing.is_none() && self.fill_handle(r).is_some_and(|h| h.contains(x, y)) {
+                return Part::Fill;
+            }
+        }
         if y < c.y && x < c.x {
             return Part::Corner;
         }
@@ -790,6 +902,28 @@ impl Grid {
         let col = self.cols_in_view(r).into_iter().find(|(_, cx, w)| x >= *cx && x < cx + w)?.0;
         let row = self.rows_in_view(r).into_iter().find(|(_, ry, h)| y >= *ry && y < ry + h)?.0;
         Some(At::new(row, col))
+    }
+
+    /// Where the filter button of column `col` is (in the header row's cell, at its right), when
+    /// that cell is in view.
+    pub fn filter_button(&self, r: Rect, col: u32) -> Option<Rect> {
+        let f = self.filter.as_ref().filter(|f| (f.first..=f.last).contains(&col))?;
+        let cell = self.cell_rect(r, At::new(f.row, col))?;
+        let s = (cell.h - 3).min(17).min(cell.w - 2);
+        (s >= 6).then(|| Rect::new(cell.right() - 1 - s, cell.bottom() - 1 - s, s, s))
+    }
+
+    /// The fill handle: the small square at the choice's last corner, when that corner is in view.
+    pub fn fill_handle(&self, r: Rect) -> Option<Rect> {
+        let (a, b) = self.selection();
+        let s = span_rect(r, self, a, b)?;
+        let corner = self.merge_at(b).map_or(b, |m| m.1);
+        if !self.rows_in_view(r).iter().any(|t| t.0 == corner.row) || !self.cols_in_view(r).iter().any(|t| t.0 == corner.col) {
+            return None;
+        }
+        // the square drawn is 7 pixels; the place a press takes it stops a little short of the
+        // next cell's words (a press 3 pixels into the cell beside is that cell)
+        Some(Rect::new(s.right() - 3, s.bottom() - 3, 6, 6))
     }
 
     /// The cell nearest (x, y), even outside the cells (a drag past the edge): the first or last in
@@ -1130,6 +1264,20 @@ impl Grid {
                 self.drag = Some(Drag::VThumb { y0: y, top0: self.top, span: self.v_span(r) });
                 false
             }
+            Part::Filter(col) => {
+                if did != Did::Nothing {
+                    return did;
+                }
+                return match self.filter_button(r, col) {
+                    Some(at) => Did::FilterButton { col, at },
+                    None => Did::Nothing,
+                };
+            }
+            Part::Fill => {
+                self.drag = Some(Drag::Fill);
+                self.fill = Some(self.selection());
+                false
+            }
             Part::HThumb => {
                 self.drag = Some(Drag::HThumb { x0: x, left0: self.left, span: self.h_span(r) });
                 false
@@ -1184,12 +1332,33 @@ impl Grid {
                 Did::Moved
             }
             Drag::ColEdge { col, x0, w0 } => {
-                self.set_width(col, w0.saturating_add(x - x0));
+                self.set_width(col, self.unzoomed(w0.saturating_add(x - x0)));
                 Did::Sized
             }
             Drag::RowEdge { row, y0, h0 } => {
-                self.set_height(row, h0.saturating_add(y - y0));
+                self.set_height(row, self.unzoomed(h0.saturating_add(y - y0)));
                 Did::Sized
+            }
+            Drag::Fill => {
+                // past an edge the view moves on by one, as a choice's drag
+                if y >= c.bottom() {
+                    self.top = self.top.saturating_add(1).min(self.rows.saturating_sub(1));
+                } else if y < c.y && self.top > self.frozen.row {
+                    self.top -= 1;
+                }
+                if x >= c.right() {
+                    self.left = self.left.saturating_add(1).min(self.cols.saturating_sub(1));
+                } else if x < c.x && self.left > self.frozen.col {
+                    self.left -= 1;
+                }
+                let at = self.nearest(r, x, y);
+                let (a, b) = self.selection();
+                let to = fill_target(a, b, at);
+                if self.fill == Some(to) {
+                    return Did::Nothing;
+                }
+                self.fill = Some(to);
+                Did::Moved
             }
             Drag::VThumb { y0, top0, span } => {
                 let track = self.vbar(r);
@@ -1216,7 +1385,47 @@ impl Grid {
 
     /// The button let go: whatever was held is let go. True when something was.
     pub fn release(&mut self) -> bool {
+        if self.drag == Some(Drag::Fill) {
+            if let Some(to) = self.fill.take() {
+                let from = self.selection();
+                if to != from {
+                    self.filled = Some((from, to));
+                }
+            }
+        }
         self.drag.take().is_some()
+    }
+}
+
+/// The cells a fill dragged from the choice `a`..`b` to cell `at` reaches: the choice grown down,
+/// up, right or left (the way the pointer went furthest), or shrunk to the rows (else the columns)
+/// up to `at` when it is inside (the rest to be cleared, as a spreadsheet does).
+pub fn fill_target(a: At, b: At, at: At) -> (At, At) {
+    let (r, c) = (i64::from(at.row), i64::from(at.col));
+    let down = r - i64::from(b.row);
+    let up = i64::from(a.row) - r;
+    let right = c - i64::from(b.col);
+    let left = i64::from(a.col) - c;
+    let (vert, horiz) = (down.max(up), right.max(left));
+    if vert <= 0 && horiz <= 0 {
+        return if at.row < b.row {
+            (a, At::new(at.row.max(a.row), b.col))
+        } else if at.col < b.col {
+            (a, At::new(b.row, at.col.max(a.col)))
+        } else {
+            (a, b)
+        };
+    }
+    if vert >= horiz {
+        if down > 0 {
+            (a, At::new(at.row, b.col))
+        } else {
+            (At::new(at.row, a.col), b)
+        }
+    } else if right > 0 {
+        (a, At::new(b.row, at.col))
+    } else {
+        (At::new(a.row, at.col), b)
     }
 }
 
@@ -1226,6 +1435,7 @@ pub fn cursor(part: Part) -> crate::Cursor {
         Part::ColEdge(_) => crate::Cursor::ColResize,
         Part::RowEdge(_) => crate::Cursor::RowResize,
         Part::Cell(_) => crate::Cursor::Cell,
+        Part::Fill => crate::Cursor::Crosshair,
         _ => crate::Cursor::Default,
     }
 }
@@ -1269,7 +1479,9 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
     let (first, last) = g.selection();
     let a = t.accent;
     let lit_fill = rgba(a.0, a.1, a.2, if t.glass { 70 } else { 45 });
-    let size = head_size();
+    let size = head_size() * g.scale();
+    // the rows of a filtered range: their numbers blue, as a spreadsheet shows them
+    let filtered = g.filter.as_ref().filter(|f| !f.on.is_empty()).map(|f| (f.row + 1, f.end));
     // the gridlines: one line a column and a row, not a box a cell
     if g.gridlines {
         let line = solid(GRIDLINE);
@@ -1323,7 +1535,9 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
         }
         p.fill(Rect::new(hr.x + 3, hr.bottom() - 1, hr.w - 6, 1), head_line);
         if *h >= 8 {
-            centred(p, hr, &(u64::from(*i) + 1).to_string(), size, if lit { if t.glass { t.text } else { a } } else { head_ink }, lit);
+            let blue = filtered.is_some_and(|(f0, f1)| (f0..=f1).contains(i));
+            let ink = if lit { if t.glass { t.text } else { a } } else if blue { (0, 102, 204) } else { head_ink };
+            centred(p, hr, &(u64::from(*i) + 1).to_string(), size, ink, lit);
         }
     }
     p.clip(None);
@@ -1352,6 +1566,16 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
 /// in its own `paint`, over the form's layer ([`draw`]).
 pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: &Theme) {
     let _ = t;
+    // the zoom: each cell's words drawn bigger or smaller (the program's sizes are at 100 per cent)
+    let z = g.scale();
+    let zoom = |s: Option<Shown>| -> Option<Shown> {
+        s.map(|mut s| {
+            if z != 1.0 {
+                s.size = Some(s.size.unwrap_or_else(cell_size) * z);
+            }
+            s
+        })
+    };
     let area = g.cells_rect(r);
     let cols = g.cols_in_view(r);
     let rows = g.rows_in_view(r);
@@ -1364,7 +1588,7 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
     let mut line: Vec<Option<Shown>> = Vec::with_capacity(cols.len());
     for &(row, y, h) in &rows {
         line.clear();
-        line.extend(cols.iter().map(|&(col, _, _)| if merged(row, col).is_some() { None } else { cells.shown(At::new(row, col)) }));
+        line.extend(cols.iter().map(|&(col, _, _)| if merged(row, col).is_some() { None } else { zoom(cells.shown(At::new(row, col))) }));
         let in_merge: Vec<bool> = cols.iter().map(|&(col, _, _)| merged(row, col).is_some()).collect();
         // a merged cell is never empty: words do not run into it
         let empty = |i: usize, line: &[Option<Shown>]| !in_merge[i] && line[i].as_ref().is_none_or(|s| s.text.is_empty());
@@ -1384,7 +1608,7 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
             let (_, x, w) = cols[i];
             let cell = Rect::new(x, y, w, h);
             if s.wrap && !s.number {
-                words_in(p, cell, cell, area, s);
+                words_in(p, cell, cell, area, s, z);
                 continue;
             }
             let size = s.size.unwrap_or_else(cell_size);
@@ -1397,14 +1621,14 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
                     let hashes = "#".repeat(n.min(256));
                     let hx = x + w - 3 - (hw * n as f32).round() as i32;
                     p.clip(rect_and(cell, area));
-                    p.text(&hashes, size, hx, base_of(cell, s, size), s.color.unwrap_or(INK), false);
+                    p.text(&hashes, size, hx, base_of(cell, s, size, z), s.color.unwrap_or(INK), false);
                     p.clip(Some(area));
                 }
                 continue;
             }
             // how far the words may run: over empty cells beside, as far as they need
             let (mut a, mut b) = (i, i);
-            let mut room = w - 6 - i32::from(s.indent) * INDENT;
+            let mut room = w - 6 - (f32::from(s.indent) * INDENT as f32 * z) as i32;
             match s.align {
                 Align::Left => {
                     while room < tw && b + 1 < line.len() && empty(b + 1, &line) {
@@ -1436,15 +1660,15 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
                 // the gridlines under the words that run over are hidden, as a sheet hides them
                 p.fill(Rect::new(span.x, y, span.w - 1, (h - 1).max(0)), solid(s.fill.unwrap_or(PAPER)));
             }
-            words_in(p, cell, span, area, s);
+            words_in(p, cell, span, area, s, z);
         }
     }
     // the merged ranges: one fill over the cells' gridlines, their first cell's words and borders
     for (a, b, m) in &merges {
-        let s = cells.shown(*a).unwrap_or_default();
+        let s = zoom(cells.shown(*a)).unwrap_or_default();
         p.fill(Rect::new(m.x, m.y, (m.w - 1).max(0), (m.h - 1).max(0)), solid(s.fill.unwrap_or(PAPER)));
         if !s.text.is_empty() {
-            words_in(p, *m, *m, area, &s);
+            words_in(p, *m, *m, area, &s, z);
         }
         // the range's outer edges take the borders of the cells along them: its first cell's left
         // and top, the top right cell's right, the bottom left cell's bottom
@@ -1474,9 +1698,9 @@ fn width_of(p: &mut dyn Painter, s: &Shown, text: &str, size: f32) -> f32 {
 
 /// The baseline of one line of words of `size` in `cell`, as `s` sits up and down: at the bottom
 /// (a sheet's own way), in the middle, at the top.
-fn base_of(cell: Rect, s: &Shown, size: f32) -> i32 {
+fn base_of(cell: Rect, s: &Shown, size: f32, z: f32) -> i32 {
     match s.valign {
-        VAlign::Bottom => cell.y + cell.h - ((ROW_H as f32 - size * 1.05) / 2.0).max(3.0).round() as i32,
+        VAlign::Bottom => cell.y + cell.h - ((ROW_H as f32 * z - size * 1.05) / 2.0).max(3.0 * z.min(1.0)).round() as i32,
         VAlign::Center => cell.y + ((cell.h as f32 + size * 0.72) / 2.0).round() as i32,
         VAlign::Top => cell.y + 3 + (size * 0.95).round() as i32,
     }
@@ -1485,19 +1709,19 @@ fn base_of(cell: Rect, s: &Shown, size: f32) -> i32 {
 /// `s`'s words in `cell` (their place across it from `s`'s alignment and indent), allowed to show
 /// in `span` (the cell, or the cell and the empty ones its words run over), cut to `area`; wrapped
 /// in lines when `s` wraps. Underline and strike drawn as lines under and through the words.
-fn words_in(p: &mut dyn Painter, cell: Rect, span: Rect, area: Rect, s: &Shown) {
+fn words_in(p: &mut dyn Painter, cell: Rect, span: Rect, area: Rect, s: &Shown, z: f32) {
     let size = s.size.unwrap_or_else(cell_size);
     let ink = s.color.unwrap_or(INK);
-    let indent = i32::from(s.indent) * INDENT;
+    let indent = (f32::from(s.indent) * INDENT as f32 * z) as i32;
     p.clip(rect_and(span, area));
     let lines: Vec<(usize, usize)> = if s.wrap && !s.number { edit::wrap(p, &s.text, size, ((cell.w - 6 - indent).max(8)) as f32) } else { vec![(0, s.text.len())] };
     let step = (size * 1.3).round() as i32;
     let n = lines.len() as i32;
     // the first line's baseline: the block of lines sits as one line would
     let first = match s.valign {
-        VAlign::Top => base_of(cell, s, size),
-        VAlign::Center => base_of(cell, s, size) - (n - 1) * step / 2,
-        VAlign::Bottom => base_of(cell, s, size) - (n - 1) * step,
+        VAlign::Top => base_of(cell, s, size, z),
+        VAlign::Center => base_of(cell, s, size, z) - (n - 1) * step / 2,
+        VAlign::Bottom => base_of(cell, s, size, z) - (n - 1) * step,
     };
     for (k, (a, b)) in lines.iter().enumerate() {
         let text = s.text[*a..*b].trim_end_matches(['\n', '\r']);
@@ -1581,9 +1805,10 @@ impl Grid {
             return 0;
         }
         let (sizes, usual) = if rows { (&self.heights, self.row_h) } else { (&self.widths, self.col_w) };
+        let usual = self.zoomed(usual);
         let mut total = i64::from(to - from) * i64::from(usual);
         for (_, v) in sizes.range(from..to) {
-            total += i64::from(*v) - i64::from(usual);
+            total += i64::from(self.zoomed(*v)) - i64::from(usual);
         }
         total.clamp(0, i64::from(i32::MAX / 4)) as i32
     }
@@ -1652,7 +1877,7 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, g: &Grid, focused: bool, phase: f
     }
     if let Some(e) = &g.editing {
         if let Some(cr) = g.area_rect(r, e.at) {
-            let size = cell_size();
+            let size = cell_size() * g.scale();
             let text = &e.edit.text;
             let tw = p.width(text, size, false).ceil() as i32;
             // the box grows to the right as the words do, as far as the view
@@ -1681,7 +1906,69 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, g: &Grid, focused: bool, phase: f
             p.fill(Rect::new(bx.right() - 1, bx.y - 1, 2, bx.h + 2), ring);
         }
     }
+    // the cells a fill handle being dragged reaches: a dashed grey outline
+    if let Some((fa, fb)) = g.fill.filter(|_| g.drag == Some(Drag::Fill)) {
+        if let Some(s) = span_rect(r, g, fa, fb) {
+            dashed(p, s, rgba(90, 96, 104, 255));
+        }
+    }
+    draw_filter_buttons(p, r, g, t);
     p.clip(None);
+}
+
+/// A dashed outline round `s`, two pixels: four on, three off (only what is in view is drawn).
+fn dashed(p: &mut dyn Painter, s: Rect, color: u32) {
+    let mut x = s.x;
+    while x < s.right() {
+        let w = 4.min(s.right() - x);
+        p.fill(Rect::new(x, s.y, w, 2), color);
+        p.fill(Rect::new(x, s.bottom() - 1, w, 2), color);
+        x += 7;
+    }
+    let mut y = s.y;
+    while y < s.bottom() {
+        let h = 4.min(s.bottom() - y);
+        p.fill(Rect::new(s.x, y, 2, h), color);
+        p.fill(Rect::new(s.right() - 1, y, 2, h), color);
+        y += 7;
+    }
+}
+
+/// The filter buttons of the header row's cells in view: a small box with a down arrow; a column
+/// with a filter in force has the box in the accent with a funnel, the sorted one a small arrow.
+fn draw_filter_buttons(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
+    let Some(f) = &g.filter else { return };
+    if !g.rows_in_view(r).iter().any(|x| x.0 == f.row) {
+        return;
+    }
+    let a = t.accent;
+    for (col, _, _) in g.cols_in_view(r).into_iter().filter(|(c, _, _)| (f.first..=f.last).contains(c)) {
+        let Some(b) = g.filter_button(r, col) else { continue };
+        let on = f.on.contains(&col);
+        p.fill(b, rgba(150, 156, 164, 255));
+        p.fill(Rect::new(b.x + 1, b.y + 1, b.w - 2, b.h - 2), if on { rgba(a.0, a.1, a.2, 255) } else { rgba(243, 244, 246, 255) });
+        let ink = if on { rgba(255, 255, 255, 255) } else { rgba(60, 64, 70, 255) };
+        // a down arrow (a funnel's head when filtered), its middle at the box's middle
+        let (cx, cy) = (b.x + b.w / 2, b.y + b.h / 2);
+        let half = (b.w / 4).clamp(2, 4);
+        for k in 0..=half {
+            let wide = 2 * (half - k) + 1;
+            p.fill(Rect::new(cx - (half - k), cy - half / 2 + k, wide, 1), ink);
+        }
+        if on {
+            // the funnel's stem
+            p.fill(Rect::new(cx, cy + half / 2 + 1, 1, (half / 2 + 1).max(2)), ink);
+        }
+        if let Some((sc, up)) = f.sorted {
+            if sc == col {
+                // a small arrow at the box's left: up or down
+                let x = b.x + 2;
+                p.fill(Rect::new(x, b.y + 3, 1, b.h - 6), ink);
+                let tip = if up { b.y + 3 } else { b.bottom() - 4 };
+                p.fill(Rect::new(x - 1, if up { tip + 1 } else { tip - 1 }, 3, 1), ink);
+            }
+        }
+    }
 }
 
 /// Whether control `c` is a grid.
@@ -1729,6 +2016,14 @@ impl<'a> Form<'a> {
     pub fn grid_key(&self, area: Rect, live: &mut Live, id: &str, k: GridKey, shift: bool, ctrl: bool, cells: &dyn Cells) -> Did {
         let Some(r) = self.get(id).filter(|c| is_grid(c)).and_then(|_| self.rect_live(area, live, id)) else { return Did::Nothing };
         live.grids.entry(id.to_string()).or_default().key(r, k, shift, ctrl, cells)
+    }
+
+    /// The wheel with Ctrl over a grid: it zooms, ten per cent a notch ([`Grid::zoom_by`]). True
+    /// when a grid was under the pointer (the program then saves its zoom: `live.grids[id].zoom`).
+    pub fn zoom_grid(&self, area: Rect, live: &mut Live, x: i32, y: i32, notches: i32) -> bool {
+        let Some((c, r)) = self.grid_box(area, live, x, y) else { return false };
+        live.grids.entry(c.id.to_string()).or_default().zoom_by(r, notches);
+        true
     }
 
     /// The part of a grid under (x, y), for the pointer's shape ([`cursor`]).

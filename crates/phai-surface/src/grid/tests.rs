@@ -607,3 +607,139 @@ fn a_merge_over_the_whole_view_asks_for_one_cell_and_many_merges_stay_quick() {
     assert_eq!(g.active, At::new(9_002, 0));
     assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
 }
+
+#[test]
+fn filter_buttons_sit_in_the_header_row_and_a_press_names_the_column() {
+    let mut g = Grid { filter: Some(Filter { row: 1, first: 0, last: 3, end: 50, ..Filter::default() }), ..Grid::default() };
+    // a button in B2, at the cell's right; a press there gives the column and where it is
+    let b2 = g.cell_rect(R, At::new(1, 1)).unwrap();
+    let b = g.filter_button(R, 1).unwrap();
+    assert!(b.right() <= b2.right() && b.x > b2.x + b2.w / 2 && b.bottom() <= b2.bottom());
+    assert_eq!(g.hit(R, b.x + 2, b.y + 2), Part::Filter(1));
+    assert_eq!(g.press(R, b.x + 2, b.y + 2, false, &NoCells), Did::FilterButton { col: 1, at: b });
+    assert_eq!(g.active, At::new(0, 0), "a button press chooses nothing");
+    // the cell's left part is the cell; E2 (past the last column) and B3 have no button
+    assert_eq!(g.hit(R, b2.x + 3, b2.y + 3), Part::Cell(At::new(1, 1)));
+    assert_eq!(g.filter_button(R, 4), None);
+    let b3 = g.cell_rect(R, At::new(2, 1)).unwrap();
+    assert_eq!(g.hit(R, b.x + 2, b3.y + b.y - b2.y + 2), Part::Cell(At::new(2, 1)));
+    // drawn only in view: a filter over every column draws the few in view
+    g.filter = Some(Filter { row: 1, first: 0, last: COLS - 1, end: ROWS - 1, on: [2u32].into_iter().collect(), sorted: Some((1, true)) });
+    let mut p = Count::default();
+    draw_over(&mut p, R, &g, true, 0.0, &Theme::LIGHT);
+    assert!(p.fills < 2000, "{} fills", p.fills);
+    // filtered rows' numbers are blue; the header row scrolled away: no buttons, no hit
+    g.top = 10;
+    assert_eq!(g.filter_button(R, 1), None);
+}
+
+#[test]
+fn the_fill_handle_drags_a_fill_down_across_or_back_to_clear() {
+    // the cases of where the fill reaches
+    let (a, b) = (At::new(1, 1), At::new(2, 2));
+    assert_eq!(fill_target(a, b, At::new(9, 3)), (a, At::new(9, 2)), "down (further down than right)");
+    assert_eq!(fill_target(a, b, At::new(3, 8)), (a, At::new(2, 8)), "right");
+    assert_eq!(fill_target(a, b, At::new(0, 1)), (At::new(0, 1), b), "up");
+    assert_eq!(fill_target(a, b, At::new(2, 0)), (At::new(1, 0), b), "left");
+    assert_eq!(fill_target(a, b, At::new(1, 2)), (a, At::new(1, 2)), "back inside: the last row to clear");
+    assert_eq!(fill_target(a, b, b), (a, b));
+    // the handle at the corner of B2:C3, pressed and dragged to C7, let go
+    let mut g = Grid::default();
+    g.choose(R, a, b);
+    let h = g.fill_handle(R).unwrap();
+    assert_eq!(g.hit(R, h.x + 3, h.y + 3), Part::Fill);
+    assert_eq!(cursor(Part::Fill), crate::Cursor::Crosshair);
+    g.press(R, h.x + 3, h.y + 3, false, &NoCells);
+    let c7 = g.cell_rect(R, At::new(6, 2)).unwrap();
+    assert_eq!(g.drag_to(R, c7.x + 3, c7.y + 3), Did::Moved);
+    assert_eq!(g.fill, Some((a, At::new(6, 2))));
+    let mut p = Count::default();
+    draw_over(&mut p, R, &g, true, 0.0, &Theme::LIGHT);
+    assert!(g.release());
+    assert_eq!(g.take_fill(), Some(((a, b), (a, At::new(6, 2)))));
+    assert_eq!(g.take_fill(), None, "taken once");
+    assert_eq!(g.selection(), (a, b), "the program chooses what it filled");
+    // a press and let go on the handle without moving: nothing to fill
+    g.press(R, h.x + 3, h.y + 3, false, &NoCells);
+    g.release();
+    assert_eq!(g.take_fill(), None);
+    // dragged past the bottom: the view moves on, never past the sheet
+    g.go(R, At::new(ROWS - 2, 0));
+    let h = g.fill_handle(R).unwrap();
+    g.press(R, h.x + 3, h.y + 3, false, &NoCells);
+    let c = g.cells_rect(R);
+    for _ in 0..5 {
+        g.drag_to(R, h.x, c.bottom() + 40);
+    }
+    g.release();
+    assert_eq!(g.take_fill(), Some(((At::new(ROWS - 2, 0), At::new(ROWS - 2, 0)), (At::new(ROWS - 2, 0), At::new(ROWS - 1, 0)))));
+    // typing: no handle
+    g.begin("x", true);
+    assert_ne!(g.hit(R, h.x + 3, h.y + 3), Part::Fill);
+}
+
+#[test]
+fn zoom_draws_sizes_and_words_bigger_and_keeps_the_program_s_sizes() {
+    let mut g = Grid::default();
+    g.set_width(1, 100);
+    g.set_height(2, 0);
+    let (w0, cols0) = (g.width(1), g.cols_in_view(R).len());
+    assert!(g.set_zoom(R, 200));
+    assert_eq!((g.width(0), g.width(1), g.own_width(1), g.height(0), g.height(2)), (128, 200, 100, 40, 0), "hidden stays hidden");
+    assert!(g.cols_in_view(R).len() < cols0);
+    assert_eq!(g.span_px(0, 3, false), 128 + 200 + 128);
+    assert_eq!(g.span_px(0, 1_000_000, true), (1_000_000 - 1) * 40, "a million rows summed, not walked");
+    // words twice the size
+    let cells = Some_::with(&[("A1", Shown::text("ไผ่"))]);
+    let mut p = Sizes::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    assert_eq!(p.sizes, vec![cell_size() * 2.0]);
+    // a column's edge dragged at 200 %: the width kept is at 100 %
+    let a1 = g.cell_rect(R, At::new(0, 0)).unwrap();
+    g.press(R, a1.right() - 1, R.y + 5, false, &NoCells);
+    g.drag_to(R, a1.right() - 1 + 40, R.y + 5);
+    g.release();
+    assert_eq!(g.own_width(0), 64 + 20);
+    // the limits, Ctrl+wheel, the active cell kept in view
+    g.go(R, At::new(500, 30));
+    assert!(!g.set_zoom(R, 200));
+    assert!(g.zoom_by(R, -100));
+    assert_eq!(g.zoom, ZOOM_MAX);
+    assert!(g.zoom_by(R, 100));
+    assert_eq!(g.zoom, ZOOM_MIN);
+    assert!(g.cell_rect(R, At::new(500, 30)).is_some());
+    g.set_zoom(R, 100);
+    assert_eq!(g.width(1), w0);
+}
+
+#[test]
+fn the_form_zooms_a_grid_with_ctrl_and_the_wheel() {
+    let ctl = |kind, id: &'static str, class: &'static str, bounds| Control { kind, id, text: "", bounds, anchor: crate::LEFT | crate::TOP | crate::RIGHT | crate::BOTTOM, class, image: "", font_size: 0, bold: false, on_click: "" };
+    let controls = [ctl(Kind::Edit, "formula", "", [0, 0, 600, 24]), ctl(Kind::Panel, "grid", "sheet", [0, 30, 800, 500])];
+    let form = Form { name: "Plong", title: "ปล้องไผ่", size: [800, 530], controls: &controls };
+    let area = Rect::new(0, 0, 800, 530);
+    let mut live = Live::default();
+    assert!(form.zoom_grid(area, &mut live, 300, 300, -2));
+    assert_eq!(live.grids["grid"].zoom, 120);
+    assert!(!form.zoom_grid(area, &mut live, 300, 10, -2), "over the formula bar");
+}
+
+/// Keeps the sizes words are drawn at.
+#[derive(Default)]
+struct Sizes {
+    sizes: Vec<f32>,
+}
+
+impl Painter for Sizes {
+    fn fill(&mut self, _: Rect, _: u32) {}
+    fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+    fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+    fn text(&mut self, _: &str, size: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+        self.sizes.push(size);
+        0.0
+    }
+    fn width(&mut self, _: &str, _: f32, _: bool) -> f32 {
+        7.0
+    }
+    fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+}
