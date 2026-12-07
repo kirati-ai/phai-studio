@@ -40,7 +40,7 @@ pub mod theme;
 pub mod when;
 pub use chips::Chip;
 pub use cursor::Cursor;
-pub use dialog::Dialog;
+pub use dialog::{Dialog, DialogHit, DialogLayout};
 pub use dock::Dock;
 pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
