@@ -26,6 +26,7 @@ pub mod document;
 pub mod edit;
 pub mod find;
 pub mod genie;
+pub mod grid;
 pub mod launcher;
 pub mod list;
 pub mod menu;
@@ -421,6 +422,9 @@ pub struct Live {
     /// What the program tells each panel of class `taskpane`, by id ([`taskpane`]): the rows, the page
     /// shown, what is typed, the width dragged, whether it is open.
     pub taskpanes: HashMap<String, TaskPaneState>,
+    /// Each panel of class `sheet`'s grid, by id ([`grid`]): where it is scrolled, the cells chosen,
+    /// the columns' widths, what is typed in a cell.
+    pub grids: HashMap<String, grid::Grid>,
     /// Each panel of class `launcher`'s programs and state, by id ([`launcher`]).
     pub launchers: HashMap<String, Launcher>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
@@ -1058,7 +1062,7 @@ impl<'a> Form<'a> {
     /// has the keyboard: there Tab is the program's to type, as a word processor keeps it
     /// (phai-office's ใบไผ่); a document only read lets Tab move on.
     pub fn tab(&self, live: &mut Live, back: bool) -> bool {
-        if live.focus.as_deref().and_then(|f| self.get(f)).is_some_and(|c| c.kind == Kind::Panel && c.is("document") && c.is("typing")) {
+        if live.focus.as_deref().and_then(|f| self.get(f)).is_some_and(|c| c.kind == Kind::Panel && ((c.is("document") && c.is("typing")) || c.is("sheet"))) {
             return false;
         }
         let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List | Kind::Combo) || (c.kind == Kind::Panel && c.is("document"))) && !live.hidden.contains(c.id)).collect();
@@ -1292,6 +1296,11 @@ impl<'a> Form<'a> {
                 }
             }
         }
+        // a spreadsheet's grid: three rows a notch
+        if let Some((c, _)) = self.grid_box(area, live, x, y) {
+            live.grids.entry(c.id.to_string()).or_default().wheel(lines);
+            return true;
+        }
         if let Some((c, r)) = self.doc_box(area, live, x, y) {
             live.docs.entry(c.id.to_string()).or_default().scroll_by(r, lines * 48);
             return true;
@@ -1473,7 +1482,7 @@ impl<'a> Form<'a> {
         self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::Tabs && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
             let one = Tabs { names: vec![String::new()], ..Tabs::default() };
             let t = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
-            tabs::hit_in(r, t, x, y, middle).map(|h| (c, h))
+            if c.is("sheets") { tabs::hit_sheets(r, t, x, y, middle) } else { tabs::hit_in(r, t, x, y, middle) }.map(|h| (c, h))
         })
     }
 
@@ -1865,6 +1874,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     chips::draw(p, r, list, t, &lit);
                 }
             }
+            // a spreadsheet's grid: paper, gridlines, headings, scroll bars ([`grid`]); its cells' words
+            // are the program's to draw, what is chosen lies over them
+            Kind::Panel if c.is("sheet") => match live.grids.get(c.id) {
+                Some(g) => grid::draw(p, r, g, t),
+                None => grid::draw(p, r, &grid::Grid::default(), t),
+            },
             // a document's pages on their desk ([`document`]); its caret and choice are drawn over
             Kind::Panel if c.is("document") => {
                 let d = live.docs.get(c.id).cloned().unwrap_or_default();
@@ -1928,7 +1943,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let tb = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
                 let key = form.key(c);
                 let lit = |part: TabHit| springs.map(|s| s.get(&tabs::part_key(&key, part))).unwrap_or(0.0);
-                tabs::draw_in(p, r, tb, c.image, &lit, t);
+                if c.is("sheets") {
+                    tabs::draw_sheets(p, r, tb, &lit, t);
+                } else {
+                    tabs::draw_in(p, r, tb, c.image, &lit, t);
+                }
             }
             Kind::Edit | Kind::Text => {
                 let empty = Edit::default();
@@ -1974,6 +1993,14 @@ pub fn edge(p: &mut dyn Painter, area: Rect, t: &Theme) {
 /// as small chips while they have words, then an open menu. phai-app draws it last.
 pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
     let t = &live.theme;
+    // a grid's cells chosen and the box typed in, over the cells' words the program drew
+    for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
+        if c.kind == Kind::Panel && c.is("sheet") && !live.hidden.contains(c.id) {
+            if let Some(g) = live.grids.get(c.id) {
+                grid::draw_over(p, r, g, live.focus.as_deref() == Some(c.id), live.phase, t);
+            }
+        }
+    }
     // a document's caret and the words chosen, over the program's own drawing of its pages
     for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
         if c.kind == Kind::Panel && c.is("document") && !live.hidden.contains(c.id) {

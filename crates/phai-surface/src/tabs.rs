@@ -272,6 +272,92 @@ pub fn draw_in(p: &mut dyn Painter, r: Rect, tabs: &Tabs, icon: &str, swell: &dy
     p.icon("add-16", plus.x + 6, plus.y + 6, th.text);
 }
 
+/// Class `sheets`: a spreadsheet's sheet tabs at the foot of the window (phai-office's ปล้องไผ่;
+/// spec-plong `SheetTabs`): flat, as wide as their words, no close marks, the tab shown on the bar's
+/// colour with a line of the accent under its words, a `+` after the last. Many sheets: the tabs
+/// from the shown one's left go first until it fits, so the shown one is always in the row. Where
+/// each tab is (None: out of the row) and the `+`.
+pub fn sheet_places(r: Rect, tabs: &Tabs) -> (Vec<Option<Rect>>, Rect) {
+    let n = tabs.names.len().max(1);
+    let shown = tabs.shown.min(n - 1);
+    // a tab's width from its words: 7 a letter (Thai's marks above and below take no room), room round them
+    let w = |i: usize| {
+        let letters = tabs.names.get(i).map_or(4, |s| s.chars().filter(|c| !matches!(*c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)).count()) as i32;
+        (letters.min(40) * 7 + 24).clamp(44, 300)
+    };
+    let room = (r.w - SHEET_PLUS - 8).max(0);
+    // the first tab in the row: as far left as the shown one still fits
+    let mut first = 0;
+    let mut upto: i32 = (0..=shown).map(w).sum();
+    while first < shown && upto > room {
+        upto -= w(first);
+        first += 1;
+    }
+    let mut x = r.x + 4;
+    let mut out = vec![None; n];
+    for (i, slot) in out.iter_mut().enumerate().skip(first) {
+        let tw = w(i);
+        if x + tw > r.x + 4 + room && i != shown {
+            break;
+        }
+        *slot = Some(Rect::new(x, r.y, tw, r.h));
+        x += tw;
+    }
+    let plus = Rect::new((x + 4).min(r.right() - SHEET_PLUS), r.y + (r.h - 22) / 2, 22, 22);
+    (out, plus)
+}
+
+/// The `+`'s room after the sheet tabs.
+const SHEET_PLUS: i32 = 30;
+
+/// What is at (x, y) in a row of sheet tabs: a tab, or the `+`; the middle button does nothing
+/// (a sheet is not closed by a click).
+pub fn hit_sheets(r: Rect, tabs: &Tabs, x: i32, y: i32, middle: bool) -> Option<TabHit> {
+    if middle {
+        return None;
+    }
+    let (places, plus) = sheet_places(r, tabs);
+    if plus.contains(x, y) {
+        return Some(TabHit::New);
+    }
+    places.iter().position(|t| t.is_some_and(|t| t.contains(x, y))).map(TabHit::Show)
+}
+
+/// Draws a row of sheet tabs (class `sheets`) in theme `th`'s colours.
+pub fn draw_sheets(p: &mut dyn Painter, r: Rect, tabs: &Tabs, swell: &dyn Fn(TabHit) -> f32, th: &Theme) {
+    p.fill(r, color(th.frame, 255));
+    p.fill(Rect::new(r.x, r.y, r.w, 1), th.lit(50));
+    let n = tabs.names.len().max(1);
+    let shown = tabs.shown.min(n - 1);
+    let (places, plus) = sheet_places(r, tabs);
+    let size = crate::desktop::or_own(12.0);
+    for (i, t) in places.iter().enumerate() {
+        let Some(t) = *t else { continue };
+        let on = i == shown;
+        if on {
+            p.fill(Rect::new(t.x, t.y, t.w, t.h - 1), color(th.bar, 255));
+            p.fill(Rect::new(t.x + 6, t.bottom() - 4, t.w - 12, 2), color(th.accent, 255));
+        } else {
+            let k = swell(TabHit::Show(i));
+            if k > 0.01 {
+                p.fill(Rect::new(t.x, t.y + 1, t.w, t.h - 2), th.lit((26.0 * k.min(1.2)) as u8));
+            }
+        }
+        // a thin line after each tab
+        p.fill(Rect::new(t.right() - 1, t.y + 5, 1, t.h - 10), th.lit(60));
+        let words = tabs.names.get(i).map(String::as_str).unwrap_or("");
+        let s = fit(p, words, size, on, (t.w - 12) as f32);
+        let tw = p.width(&s, size, on);
+        let tx = t.x + ((t.w as f32 - tw) / 2.0).round() as i32;
+        p.text(&s, size, tx, t.y + (t.h as f32 / 2.0 + size * 0.38).round() as i32, if on { th.accent } else { th.dim }, on);
+    }
+    let k = swell(TabHit::New);
+    if k > 0.01 {
+        p.round(plus, 11.0, &mut |_, _, _| th.lit((34.0 * k.min(1.2)) as u8));
+    }
+    p.icon("add-16", plus.x + 3, plus.y + 3, th.dim);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,6 +380,27 @@ mod tests {
         // without groups, as before
         let plain = Tabs { names: vec!["a".into(), "b".into()], ..Tabs::default() };
         assert_eq!(layout(r, &plain).0.iter().map(|p| p.unwrap()).collect::<Vec<_>>(), places_of(r, 2));
+    }
+
+    /// Sheet tabs: as wide as their words, no close marks, the shown one always in the row.
+    #[test]
+    fn sheet_tabs_fit_their_words_and_keep_the_shown_one_in_the_row() {
+        let r = Rect::new(0, 770, 600, 24);
+        let t = Tabs { names: vec!["Sheet1".into(), "ยอดขาย".into(), "สรุปทั้งปี".into()], shown: 1, ..Tabs::default() };
+        let (places, plus) = sheet_places(r, &t);
+        let p: Vec<Rect> = places.iter().map(|p| p.unwrap()).collect();
+        assert_eq!((p[0].x, p[0].w, p[1].x), (4, 6 * 7 + 24, 4 + 66));
+        assert_eq!(p[2].w, 6 * 7 + 24, "สรุปทั้งปี: six letters, its four marks take no room");
+        assert_eq!(plus.x, p[2].right() + 4);
+        assert_eq!(hit_sheets(r, &t, p[2].x + 5, 780, false), Some(TabHit::Show(2)));
+        assert_eq!(hit_sheets(r, &t, plus.x + 5, plus.y + 5, false), Some(TabHit::New));
+        assert_eq!(hit_sheets(r, &t, p[2].x + 5, 780, true), None, "no middle-click close");
+        // two hundred sheets, the last shown: it is in the row, the first ones are not
+        let many = Tabs { names: (1..=200).map(|i| format!("ชีต{i}")).collect(), shown: 199, ..Tabs::default() };
+        let (places, plus) = sheet_places(r, &many);
+        let last = places[199].expect("the shown one is in the row");
+        assert!(last.right() <= r.right() && places[0].is_none() && plus.right() <= r.right());
+        assert!(places.iter().flatten().all(|t| t.x >= r.x && t.right() <= r.right()));
     }
 
     fn places_of(r: Rect, n: usize) -> Vec<Rect> {

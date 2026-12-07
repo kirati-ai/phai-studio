@@ -1,0 +1,398 @@
+use super::*;
+use std::cell::Cell;
+use std::collections::HashMap;
+
+/// Counts what is drawn: words (with where), fills, and keeps the words.
+#[derive(Default)]
+struct Count {
+    words: Vec<(String, i32, i32)>,
+    fills: usize,
+    clips: usize,
+}
+
+impl Painter for Count {
+    fn fill(&mut self, _: Rect, _: u32) {
+        self.fills += 1;
+    }
+    fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+    fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+    fn text(&mut self, s: &str, size: f32, x: i32, y: i32, _: Rgb, b: bool) -> f32 {
+        self.words.push((s.to_string(), x, y));
+        self.width(s, size, b)
+    }
+    fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+        edit::plain_stops(s).len().saturating_sub(1) as f32 * 7.0
+    }
+    fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+    fn clip(&mut self, _: Option<Rect>) {
+        self.clips += 1;
+    }
+}
+
+/// A sheet where every one of its 1,048,576 x 16,384 cells has words (its name), counting how
+/// many it was asked for.
+struct Full {
+    asked: Cell<usize>,
+}
+
+impl Cells for Full {
+    fn shown(&self, at: At) -> Option<Shown> {
+        self.asked.set(self.asked.get() + 1);
+        Some(Shown::text(name(at)))
+    }
+    fn extent(&self) -> At {
+        At::new(ROWS - 1, COLS - 1)
+    }
+}
+
+/// A few cells by place.
+#[derive(Default)]
+struct Some_ {
+    cells: HashMap<At, Shown>,
+}
+
+impl Some_ {
+    fn with(list: &[(&str, Shown)]) -> Some_ {
+        Some_ { cells: list.iter().map(|(n, s)| (parse_name(n).unwrap(), s.clone())).collect() }
+    }
+}
+
+impl Cells for Some_ {
+    fn shown(&self, at: At) -> Option<Shown> {
+        self.cells.get(&at).cloned()
+    }
+    fn extent(&self) -> At {
+        self.cells.keys().fold(At::default(), |e, a| At::new(e.row.max(a.row), e.col.max(a.col)))
+    }
+}
+
+const R: Rect = Rect { x: 10, y: 100, w: 1000, h: 500 };
+
+#[test]
+fn names_of_columns_and_cells_at_the_sheet_s_edges() {
+    assert_eq!((col_name(0), col_name(25), col_name(26), col_name(701), col_name(702), col_name(COLS - 1)), ("A".into(), "Z".into(), "AA".into(), "ZZ".into(), "AAA".into(), "XFD".into()));
+    assert_eq!(name(At::new(ROWS - 1, COLS - 1)), "XFD1048576");
+    assert_eq!(parse_name(" xfd1048576 "), Some(At::new(ROWS - 1, COLS - 1)));
+    assert_eq!(parse_name("$B$3"), Some(At::new(2, 1)));
+    for bad in ["", "A", "1", "A0", "A01", "XFE1", "A1048577", "ก1", "A1B", "AAAA1", "A-1"] {
+        assert_eq!(parse_name(bad), None, "{bad}");
+    }
+    assert_eq!(parse_range("C5:a1"), Some((At::new(0, 0), At::new(4, 2))));
+    assert_eq!(parse_range("B2"), Some((At::new(1, 1), At::new(1, 1))));
+    assert_eq!(parse_range("A1:"), None);
+}
+
+/// The whole sheet full: only the cells in view are asked for and drawn, at the top and at the
+/// very last row and column; the headings say XFD and 1048576 there and nothing past them.
+#[test]
+fn a_full_sheet_draws_only_the_cells_in_view() {
+    let full = Full { asked: Cell::new(0) };
+    let mut g = Grid::default();
+    let t = Theme::LIGHT;
+    for (top, left) in [(0, 0), (500_000, 8_000), (ROWS - 1, COLS - 1), (ROWS - 3, COLS - 2)] {
+        g.top = top;
+        g.left = left;
+        full.asked.set(0);
+        let (cols, rows) = (g.cols_in_view(R), g.rows_in_view(R));
+        let seen = cols.len() * rows.len();
+        assert!((1..=16 * 25).contains(&seen), "{seen} cells in view");
+        assert!(cols.iter().all(|(c, _, _)| *c < COLS) && rows.iter().all(|(r, _, _)| *r < ROWS));
+        let mut p = Count::default();
+        draw_cells(&mut p, R, &g, &full, &t);
+        assert_eq!(full.asked.get(), seen, "asked only for the cells in view");
+        assert!(p.words.len() <= seen, "{} words for {seen} cells", p.words.len());
+        let mut h = Count::default();
+        draw(&mut h, R, &g, &t);
+        let heads: Vec<&str> = h.words.iter().map(|w| w.0.as_str()).collect();
+        assert_eq!(heads.len(), cols.len() + rows.len(), "one heading a column and a row in view");
+        assert!(h.fills < 4 * (cols.len() + rows.len()) + 40, "{} fills", h.fills);
+        if top == ROWS - 1 {
+            assert_eq!(heads, ["XFD", "1048576"]);
+            assert_eq!(p.words[0].0, "XFD1048576");
+        }
+    }
+    // a window of the same size at the start: about 15 columns and 24 rows
+    g.top = 0;
+    g.left = 0;
+    assert_eq!((g.cols_in_view(R).len(), g.rows_in_view(R).len()), (15, 24));
+}
+
+#[test]
+fn keys_move_choose_and_stop_at_the_sheet_s_edges() {
+    let cells = Some_::with(&[("B2", Shown::number("1")), ("B3", Shown::number("2")), ("B4", Shown::number("3")), ("B9", Shown::text("ท้าย")), ("F2", Shown::text("ขวา"))]);
+    let mut g = Grid::default();
+    let k = |g: &mut Grid, k: GridKey, shift: bool, ctrl: bool| g.key(R, k, shift, ctrl, &cells);
+    assert_eq!(k(&mut g, GridKey::Up, false, false), Did::Moved);
+    assert_eq!(g.active, At::new(0, 0), "A1 stays at the top");
+    k(&mut g, GridKey::Left, false, false);
+    assert_eq!(g.active, At::new(0, 0));
+    k(&mut g, GridKey::Down, false, false);
+    k(&mut g, GridKey::Right, false, false);
+    assert_eq!(g.active, At::new(1, 1), "B2");
+    // Ctrl+Down: the end of the run, then the next filled, then the sheet's last row
+    k(&mut g, GridKey::Down, false, true);
+    assert_eq!(name(g.active), "B4");
+    k(&mut g, GridKey::Down, false, true);
+    assert_eq!(name(g.active), "B9");
+    k(&mut g, GridKey::Down, false, true);
+    assert_eq!(name(g.active), "B1048576");
+    assert!(g.top > ROWS - 40, "scrolled to it");
+    k(&mut g, GridKey::Down, false, false);
+    assert_eq!(name(g.active), "B1048576", "never past the last row");
+    // Ctrl+Up from the bottom: straight to the data, not 1,048,567 looks
+    k(&mut g, GridKey::Up, false, true);
+    assert_eq!(name(g.active), "B9");
+    k(&mut g, GridKey::Home, false, true);
+    assert_eq!((g.active, g.top, g.left), (At::new(0, 0), 0, 0));
+    k(&mut g, GridKey::End, false, true);
+    assert_eq!(name(g.active), "F9", "the data's last row and column");
+    k(&mut g, GridKey::Right, false, true);
+    assert_eq!(name(g.active), "XFD9");
+    k(&mut g, GridKey::Right, false, false);
+    assert_eq!(name(g.active), "XFD9", "never past XFD");
+    k(&mut g, GridKey::Home, false, false);
+    assert_eq!(name(g.active), "A9");
+    // Shift: the choice grows from the active cell, which stays
+    g.go(R, At::new(1, 1));
+    k(&mut g, GridKey::Down, true, false);
+    k(&mut g, GridKey::Right, true, false);
+    assert_eq!((g.active, g.selection()), (At::new(1, 1), (At::new(1, 1), At::new(2, 2))));
+    assert!(g.many() && g.chosen(At::new(2, 2)) && !g.chosen(At::new(3, 2)));
+    k(&mut g, GridKey::Down, true, true);
+    assert_eq!(g.selection(), (At::new(1, 1), At::new(ROWS - 1, 2)), "Ctrl+Shift+Down from the far corner C3: column C is empty, so to its last row");
+    // a plain arrow lets the choice go
+    k(&mut g, GridKey::Up, false, false);
+    assert!(!g.many());
+    // Page Down moves by a page and the view with it; Page Up back
+    g.go(R, At::new(0, 0));
+    let page = g.page_rows(R);
+    k(&mut g, GridKey::PageDown, false, false);
+    assert_eq!((g.active.row, g.top), (page, page));
+    k(&mut g, GridKey::PageUp, false, false);
+    assert_eq!((g.active.row, g.top), (0, 0));
+    // Tab right, Enter down, Shift with them back
+    k(&mut g, GridKey::Tab, false, false);
+    k(&mut g, GridKey::Enter, false, false);
+    assert_eq!(name(g.active), "B2");
+    k(&mut g, GridKey::Tab, true, false);
+    k(&mut g, GridKey::Enter, true, false);
+    assert_eq!(name(g.active), "A1");
+    // Ctrl+A: everything
+    k(&mut g, GridKey::All, false, false);
+    assert_eq!(g.selection(), (At::new(0, 0), At::new(ROWS - 1, COLS - 1)));
+    assert!(g.whole_cols() && g.whole_rows());
+    assert_eq!(k(&mut g, GridKey::Delete, false, false), Did::Clear);
+}
+
+#[test]
+fn typing_in_a_cell_thai_too_enter_keeps_escape_gives_up() {
+    let cells = Some_::with(&[("A2", Shown::text("เดิม"))]);
+    let mut g = Grid::default();
+    let k = |g: &mut Grid, key: GridKey| g.key(R, key, false, false, &cells);
+    assert_eq!(k(&mut g, GridKey::Char('ส')), Did::Began);
+    for c in "วัสดี".chars() {
+        assert_eq!(k(&mut g, GridKey::Char(c)), Did::Typed);
+    }
+    assert_eq!(g.typing(), Some("สวัสดี"));
+    // the caret steps over whole letters: ั stays with ว
+    k(&mut g, GridKey::Backspace);
+    assert_eq!(g.typing(), Some("สวัสด"));
+    let did = k(&mut g, GridKey::Enter);
+    assert_eq!(did, Did::Commit { at: At::new(0, 0), text: "สวัสด".into() });
+    assert_eq!((g.active, g.editing.is_none()), (At::new(1, 0), true), "Enter: kept and down");
+    // F2: what the cell holds, the arrows move in it
+    assert_eq!(k(&mut g, GridKey::F2), Did::Began);
+    assert_eq!(g.typing(), Some("เดิม"));
+    k(&mut g, GridKey::Left);
+    k(&mut g, GridKey::Char('ๆ'));
+    assert_eq!(g.typing(), Some("เดิๆม"), "inserted before the last letter");
+    assert_eq!(g.active, At::new(1, 0), "F2's arrows do not move the cell");
+    assert_eq!(k(&mut g, GridKey::Escape), Did::Cancelled);
+    assert_eq!((g.typing(), g.active), (None, At::new(1, 0)));
+    // typed by a letter: an arrow keeps it and moves
+    k(&mut g, GridKey::Char('5'));
+    assert_eq!(k(&mut g, GridKey::Right), Did::Commit { at: At::new(1, 0), text: "5".into() });
+    assert_eq!(g.active, At::new(1, 1));
+    // Backspace on a cell: typing begins with nothing
+    assert_eq!(k(&mut g, GridKey::Backspace), Did::Began);
+    assert_eq!(g.typing(), Some(""));
+    // Tab keeps it and goes right
+    assert_eq!(k(&mut g, GridKey::Tab), Did::Commit { at: At::new(1, 1), text: String::new() });
+    assert_eq!(g.active, At::new(1, 2));
+}
+
+#[test]
+fn the_pointer_chooses_cells_headings_and_sizes_columns() {
+    let cells = NoCells;
+    let mut g = Grid::default();
+    let c = g.cells_rect(R);
+    let b3 = g.cell_rect(R, At::new(2, 1)).unwrap();
+    assert_eq!(g.press(R, b3.x + 5, b3.y + 5, false, &cells), Did::Moved);
+    assert_eq!(g.active, At::new(2, 1));
+    // a drag to D6
+    let d6 = g.cell_rect(R, At::new(5, 3)).unwrap();
+    assert_eq!(g.drag_to(R, d6.x + 5, d6.y + 5), Did::Moved);
+    assert_eq!((g.active, g.selection()), (At::new(2, 1), (At::new(2, 1), At::new(5, 3))));
+    // past the bottom edge: the view moves down a row at a time
+    g.drag_to(R, d6.x + 5, c.bottom() + 30);
+    assert_eq!(g.top, 1);
+    assert!(g.release());
+    // Shift+press: from the active cell to there
+    g.go(R, At::new(0, 0));
+    let a1 = g.cell_rect(R, At::new(0, 0)).unwrap();
+    g.press(R, a1.x + a1.w * 2 + 5, a1.y + a1.h * 3 + 5, true, &cells);
+    assert_eq!(g.selection(), (At::new(0, 0), At::new(3, 2)));
+    g.release();
+    // a column's heading: the whole column; a row's: the whole row; the corner: all
+    g.press(R, a1.x + a1.w + 10, R.y + 5, false, &cells);
+    assert_eq!(g.selection(), (At::new(0, 1), At::new(ROWS - 1, 1)));
+    assert!(g.whole_cols() && !g.whole_rows());
+    g.release();
+    g.press(R, R.x + 5, a1.y + a1.h + 5, false, &cells);
+    assert_eq!(g.selection(), (At::new(1, 0), At::new(1, COLS - 1)));
+    g.release();
+    g.press(R, R.x + 2, R.y + 2, false, &cells);
+    assert_eq!(g.selection(), (At::new(0, 0), At::new(ROWS - 1, COLS - 1)));
+    g.release();
+    // a column's right edge dragged: its width; far past the limit: the widest a column may be
+    let edge = a1.right() - 1;
+    assert_eq!(g.hit(R, edge, R.y + 5), Part::ColEdge(0));
+    assert_eq!(cursor(g.hit(R, edge, R.y + 5)), crate::Cursor::ColResize);
+    g.press(R, edge, R.y + 5, false, &cells);
+    assert_eq!(g.drag_to(R, edge + 36, R.y + 5), Did::Sized);
+    assert_eq!(g.width(0), COL_W + 36);
+    g.drag_to(R, edge + 1_000_000, R.y + 5);
+    assert_eq!(g.width(0), MAX_W);
+    g.drag_to(R, edge - 10_000, R.y + 5);
+    assert_eq!(g.width(0), 0, "dragged to nothing: hidden");
+    g.release();
+    assert_eq!(g.cols_in_view(R)[0].0, 1, "a hidden column is passed");
+    // a row's edge
+    let row_edge = a1.bottom() - 1;
+    g.set_width(0, COL_W);
+    assert_eq!(g.hit(R, R.x + 5, row_edge), Part::RowEdge(0));
+    g.press(R, R.x + 5, row_edge, false, &cells);
+    g.drag_to(R, R.x + 5, row_edge + 20);
+    g.release();
+    assert_eq!(g.height(0), ROW_H + 20);
+    // a second press soon after on the same cell types in it with what it holds
+    let full = Some_::with(&[("C3", Shown::text("ค่า"))]);
+    let c3 = g.cell_rect(R, At::new(2, 2)).unwrap();
+    g.press(R, c3.x + 4, c3.y + 4, false, &full);
+    g.release();
+    assert_eq!(g.press(R, c3.x + 4, c3.y + 4, false, &full), Did::Began);
+    assert_eq!(g.typing(), Some("ค่า"));
+    // a press on another cell while typing keeps what was typed first
+    let d3 = g.cell_rect(R, At::new(2, 3)).unwrap();
+    assert_eq!(g.press(R, d3.x + 4, d3.y + 4, false, &full), Did::Commit { at: At::new(2, 2), text: "ค่า".into() });
+    assert_eq!(g.active, At::new(2, 3));
+}
+
+#[test]
+fn wheel_and_bars_scroll_to_the_end_and_no_further() {
+    let mut g = Grid { extent: At::new(99_999, 9), ..Grid::default() };
+    g.wheel(2);
+    assert_eq!(g.top, 6);
+    g.wheel(-100);
+    assert_eq!(g.top, 0);
+    g.wheel(i32::MAX / 4);
+    assert_eq!(g.top, ROWS - 1, "the last row at the top at most");
+    g.top = 0;
+    // the thumb dragged to the track's foot: the data's end in view
+    let t = g.vthumb(R);
+    let bar = g.vbar(R);
+    assert_eq!(g.hit(R, t.x + 2, t.y + 2), Part::VThumb);
+    g.press(R, t.x + 2, t.y + 2, false, &NoCells);
+    assert_eq!(g.drag_to(R, t.x + 2, t.y + 2 + bar.h), Did::Scrolled);
+    g.release();
+    assert!(g.top >= 99_999 && g.top < 99_999 + 2 * g.page_rows(R), "{}", g.top);
+    // the track below the thumb: a page down
+    g.top = 0;
+    let t = g.vthumb(R);
+    assert_eq!(g.hit(R, t.x + 2, t.bottom() + 5), Part::VTrack(true));
+    g.press(R, t.x + 2, t.bottom() + 5, false, &NoCells);
+    assert_eq!(g.top, g.page_rows(R));
+    // the horizontal bar reaches XFD
+    let h = g.hthumb(R);
+    g.press(R, h.x + 2, h.y + 2, false, &NoCells);
+    g.drag_to(R, h.x + 2 + 100_000, h.y + 2);
+    g.release();
+    assert!(g.left < COLS);
+    // a column wider than the view: it shows from its start, and the next one is reached
+    let mut g = Grid::default();
+    g.set_width(1, MAX_W);
+    g.go(R, At::new(0, 1));
+    assert_eq!(g.left, 1);
+    assert_eq!(g.cols_in_view(R).len(), 1);
+    g.key(R, GridKey::Right, false, false, &NoCells);
+    assert_eq!((g.active.col, g.left), (2, 2));
+    // many hidden columns: at most SCAN looks, never a hang
+    let mut g = Grid::default();
+    for c in 0..2000 {
+        g.set_width(c, 0);
+    }
+    assert_eq!(g.cols_in_view(R)[0].0, 2000);
+}
+
+#[test]
+fn words_run_over_empty_cells_and_numbers_too_wide_show_hashes() {
+    let long = "รายงานยอดขายประจำปีของบริษัทไผ่";
+    let cells = Some_::with(&[("A1", Shown::text(long)), ("A2", Shown::text(long)), ("C2", Shown::number("7")), ("A3", Shown::number("1234567890123")), ("B4", Shown { text: "กลาง".into(), align: Align::Center, ..Shown::default() })]);
+    let g = Grid::default();
+    let mut p = Count::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    let words: Vec<&str> = p.words.iter().map(|w| w.0.as_str()).collect();
+    assert!(words.contains(&long), "the long words drawn whole (cut only by the clip)");
+    assert!(words.iter().any(|w| w.chars().all(|c| c == '#') && !w.is_empty()), "a number too wide: #s: {words:?}");
+    assert!(!words.contains(&"1234567890123"));
+    assert!(words.contains(&"7") && words.contains(&"กลาง"));
+    // the number at the right of its cell, words at the left
+    let c2 = g.cell_rect(R, At::new(1, 2)).unwrap();
+    let seven = p.words.iter().find(|w| w.0 == "7").unwrap();
+    assert!(seven.1 > c2.x + c2.w / 2 && seven.1 < c2.right());
+    let a1 = g.cell_rect(R, At::new(0, 0)).unwrap();
+    assert_eq!(p.words.iter().find(|w| w.0 == long).unwrap().1, a1.x + 3);
+}
+
+#[test]
+fn the_form_gives_a_sheet_the_wheel_presses_and_its_drawing() {
+    let ctl = |kind, id: &'static str, class: &'static str, bounds| Control { kind, id, text: "", bounds, anchor: crate::LEFT | crate::TOP | crate::RIGHT | crate::BOTTOM, class, image: "", font_size: 0, bold: false, on_click: "" };
+    let controls = [ctl(Kind::Edit, "formula", "", [0, 0, 600, 24]), ctl(Kind::Panel, "grid", "sheet", [0, 30, 800, 500])];
+    let form = Form { name: "Plong", title: "ปล้องไผ่", size: [800, 530], controls: &controls };
+    let area = Rect::new(0, 0, 800, 530);
+    let mut live = Live { focus: Some("formula".into()), ..Live::default() };
+    let r = form.grid_rect(area, &live, "grid").unwrap();
+    let g = Grid::default();
+    let b2 = g.cell_rect(r, At::new(1, 1)).unwrap();
+    let (c, did) = form.press_grid(area, &mut live, b2.x + 3, b2.y + 3, false, &NoCells).unwrap();
+    assert_eq!((c.id, did, live.focus.as_deref()), ("grid", Did::Moved, Some("grid")));
+    assert_eq!(live.grids["grid"].active, At::new(1, 1));
+    let d4 = g.cell_rect(r, At::new(3, 3)).unwrap();
+    assert_eq!(form.drag_grid(area, &mut live, d4.x + 3, d4.y + 3).map(|x| x.1), Some(Did::Moved));
+    assert!(form.release_grid(&mut live));
+    assert_eq!(form.drag_grid(area, &mut live, 5, 5), None, "nothing held");
+    // Tab is the grid's, not the form's
+    assert!(!form.tab(&mut live, false));
+    assert_eq!(form.grid_key(area, &mut live, "grid", GridKey::Tab, false, false, &NoCells), Did::Moved);
+    assert_eq!(live.grids["grid"].active, At::new(1, 2));
+    // the wheel over it scrolls it; over the formula bar it does not
+    assert!(form.scroll(area, &mut live, 300, 300, 2));
+    assert_eq!(live.grids["grid"].top, 6);
+    assert!(!form.scroll(area, &mut live, 300, 10, 2));
+    // the form draws its headings; the program its cells; the box typed in lies over
+    let mut p = Count::default();
+    crate::draw(&mut p, &form, area, &live, None);
+    assert!(p.words.iter().any(|w| w.0 == "A") && p.words.iter().any(|w| w.0 == "7"), "column A, row 7 (scrolled by 6)");
+    for c in "พิมพ์".chars() {
+        form.grid_key(area, &mut live, "grid", GridKey::Char(c), false, false, &NoCells);
+    }
+    assert_eq!(live.grids["grid"].top, 1, "typing brings the active cell (C2) into view");
+    let mut p = Count::default();
+    crate::draw_over(&mut p, &form, area, &live, None);
+    assert!(p.words.iter().any(|w| w.0 == "พิมพ์"));
+    let cells = Some_::with(&[("A2", Shown::text("สอง"))]);
+    let mut p = Count::default();
+    form.draw_grid_cells(&mut p, area, &live, "grid", &cells);
+    assert_eq!(p.words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), ["สอง"]);
+    assert_eq!(form.grid_hit(area, &live, b2.x + 3, b2.y + 3).map(|h| h.1), Some(Part::Cell(At::new(2, 1))));
+}
