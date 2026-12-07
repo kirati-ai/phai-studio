@@ -135,6 +135,45 @@ pub enum MenuKey {
     Enter,
 }
 
+/// The square of a grid row under the pointer, set through `&Menu` (the window is drawn from several
+/// threads, so it is an atomic rather than a `Cell`).
+#[derive(Debug)]
+pub struct GridAt(std::sync::atomic::AtomicU16);
+
+impl Default for GridAt {
+    fn default() -> GridAt {
+        GridAt(std::sync::atomic::AtomicU16::new(GridAt::NONE))
+    }
+}
+
+impl GridAt {
+    const NONE: u16 = u16::MAX;
+
+    /// (column, row) from 0, or none.
+    pub fn get(&self) -> Option<(u8, u8)> {
+        let v = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        (v != Self::NONE).then_some(((v >> 8) as u8, v as u8))
+    }
+
+    pub fn set(&self, at: Option<(u8, u8)>) {
+        self.0.store(at.map_or(Self::NONE, |(c, r)| (c as u16) << 8 | r as u16), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for GridAt {
+    fn clone(&self) -> GridAt {
+        let g = GridAt::default();
+        g.set(self.get());
+        g
+    }
+}
+
+impl PartialEq for GridAt {
+    fn eq(&self, other: &GridAt) -> bool {
+        self.get() == other.get()
+    }
+}
+
 /// A menu open in the window: its rows, its top-right corner (under the button that opened it).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Menu {
@@ -152,7 +191,7 @@ pub struct Menu {
     pub lit: Option<usize>,
     /// The square of a grid row the pointer is over, (column, row) from 0, kept while the pointer
     /// is asked about ([`Menu::hover_key`]); none off the squares.
-    pub grid_at: std::cell::Cell<Option<(u8, u8)>>,
+    pub grid_at: GridAt,
 }
 
 /// Where an open menu lies in a window ([`Menu::frame`]).
