@@ -27,8 +27,20 @@ pub struct Dialog {
     pub fields: Vec<(String, Edit)>,
     /// The field with the keyboard (of `fields`).
     pub focus: usize,
-    /// Tick boxes under the fields: (id, words, ticked). A click turns one.
+    /// Tick boxes under the fields: (id, words, ticked). A click turns one. An id written
+    /// `group=value` is a round choice (a radio button): choosing it takes the choice from the
+    /// others of its group, and choosing it again keeps it ([`Dialog::toggle`], [`radio`]).
     pub ticks: Vec<(String, String, bool)>,
+}
+
+/// The group of a round choice's id (`format=red` is in `format`); None for a tick box.
+pub fn radio_group(id: &str) -> Option<&str> {
+    id.split_once('=').map(|(g, _)| g)
+}
+
+/// The value chosen in `group` among a dialog's answered ticks (`format=red` gives `red`).
+pub fn radio<'a>(ticks: &'a [(String, bool)], group: &str) -> Option<&'a str> {
+    ticks.iter().find(|(id, on)| *on && radio_group(id) == Some(group)).and_then(|(id, _)| id.split_once('=')).map(|(_, v)| v)
 }
 
 /// What lies under the pointer in an open dialog.
@@ -129,8 +141,18 @@ impl Dialog {
         true
     }
 
-    /// Turns tick `i`; its new state (None: no such tick).
+    /// Turns tick `i`; its new state (None: no such tick). A round choice is chosen (and the
+    /// others of its group not); chosen again it stays.
     pub fn toggle(&mut self, i: usize) -> Option<bool> {
+        let id = self.ticks.get(i)?.0.clone();
+        if let Some(group) = radio_group(&id) {
+            for (j, t) in self.ticks.iter_mut().enumerate() {
+                if radio_group(&t.0) == Some(group) {
+                    t.2 = j == i;
+                }
+            }
+            return Some(true);
+        }
         let t = self.ticks.get_mut(i)?;
         t.2 = !t.2;
         Some(t.2)
@@ -154,17 +176,20 @@ impl Dialog {
         let lines = self.lines(p, w).len() as i32;
         let head = PAD + 30 + lines * 22;
         let line_h = 34;
+        // many ticks in a low window: two to a row
+        let tick_rows = |compact: bool| if compact && self.ticks.len() > 4 { self.ticks.len().div_ceil(2) } else { self.ticks.len() } as i32;
         let full = |compact: bool| {
             let mut h = head;
             if self.input.is_some() {
                 h += 40;
             }
             h += self.fields.len() as i32 * if compact { line_h + 6 } else { 18 + line_h + 8 };
-            h += self.ticks.len() as i32 * TICK_H;
+            h += tick_rows(compact) * TICK_H;
             h + BUTTON_H + 2 * PAD
         };
         let compact = full(false) > area.h - 8;
         let h = full(compact);
+        let two = tick_rows(compact) < self.ticks.len() as i32;
         let x = area.x + (area.w - w) / 2;
         let y = (area.y + self.top.max(8)).min(area.bottom() - h).max(area.y);
         let card = Rect::new(x, y, w, h);
@@ -187,9 +212,18 @@ impl Dialog {
             }
         }
         let mut ticks = Vec::new();
-        for _ in &self.ticks {
-            ticks.push(Rect::new(x + PAD, cy, inner, TICK_H));
-            cy += TICK_H;
+        if two {
+            let half = (inner - 8) / 2;
+            let rows = tick_rows(compact) as usize;
+            for i in 0..self.ticks.len() {
+                let (col, row) = (i / rows, i % rows);
+                ticks.push(Rect::new(x + PAD + col as i32 * (half + 8), cy + row as i32 * TICK_H, half, TICK_H));
+            }
+        } else {
+            for _ in &self.ticks {
+                ticks.push(Rect::new(x + PAD, cy, inner, TICK_H));
+                cy += TICK_H;
+            }
         }
         let mut buttons = Vec::new();
         let n = self.buttons.len() as i32;
@@ -262,11 +296,19 @@ pub fn draw(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, 
         p.text(&words, 13.0, lab.x, lab.y + (lab.h as f32 / 2.0 + 13.0 * 0.42).round() as i32, t.text, false);
         edit::draw_in(p, e, *r, 10, true, i == focus, phase, "", t);
     }
-    for ((_, words, on), r) in d.ticks.iter().zip(&l.ticks) {
+    for ((id, words, on), r) in d.ticks.iter().zip(&l.ticks) {
         let b = Rect::new(r.x, r.y + (r.h - 18) / 2, 18, 18);
         let (fill, edge) = if *on { (rgba(t.accent.0, t.accent.1, t.accent.2, 255), rgba(t.accent.0, t.accent.1, t.accent.2, 255)) } else { (rgba(t.field.0, t.field.1, t.field.2, t.field_a.max(60)), rgba(t.rim.0, t.rim.1, t.rim.2, 140)) };
-        p.round(b, 4.0, &mut |_, _, dd| if dd > -1.4 { edge } else { fill });
-        if *on {
+        if radio_group(id).is_some() {
+            // a round choice: a ring, a dot in it when chosen
+            p.round(b, 9.0, &mut |_, _, dd| if dd > -1.4 { edge } else { rgba(t.field.0, t.field.1, t.field.2, t.field_a.max(60)) });
+            if *on {
+                p.round(Rect::new(b.x + 5, b.y + 5, 8, 8), 4.0, &mut |_, _, _| fill);
+            }
+        } else {
+            p.round(b, 4.0, &mut |_, _, dd| if dd > -1.4 { edge } else { fill });
+        }
+        if *on && radio_group(id).is_none() {
             // the tick: two short strokes made of small squares
             for k in 0..4 {
                 p.fill(Rect::new(b.x + 3 + k, b.y + 8 + k, 2, 2), rgba(255, 255, 255, 255));
@@ -416,5 +458,32 @@ mod tests {
         let area = Rect::new(0, 0, 1100, 720);
         let l = find_window(10).layout(&mut p, area);
         assert!(l.card.bottom() <= 720 && l.buttons[0].bottom() <= 720);
+    }
+
+    #[test]
+    fn round_choices_take_the_choice_from_their_group_and_many_go_two_to_a_row() {
+        let mut p = Mono;
+        let mut d = Dialog { ticks: vec![("look=red".into(), "แดง".into(), true), ("look=yellow".into(), "เหลือง".into(), false), ("look=green".into(), "เขียว".into(), false), ("stop".into(), "หยุด".into(), false)], ..Dialog::confirm("a", "b", "ยกเลิก", "ตกลง") };
+        assert_eq!(d.toggle(1), Some(true));
+        assert_eq!(d.tick_states().iter().filter(|t| t.1).count(), 1, "one of the group");
+        assert_eq!(radio(&d.tick_states(), "look"), Some("yellow"));
+        assert_eq!(d.toggle(1), Some(true), "chosen again, it stays");
+        assert_eq!(d.toggle(3), Some(true), "a tick box beside them turns on its own");
+        assert_eq!(radio(&d.tick_states(), "look"), Some("yellow"));
+        assert_eq!(d.toggle(3), Some(false));
+        assert_eq!((radio_group("look=red"), radio_group("stop")), (Some("look"), None));
+        assert_eq!(radio(&d.tick_states(), "other"), None);
+        // sixteen choices in a low window: two to a row, all inside
+        d.ticks = (0..16).map(|i| (format!("p={i}"), format!("ข้อ {i}"), i == 0)).collect();
+        for h in [900, 560, 420] {
+            let area = Rect::new(0, 0, 1100, h);
+            let l = d.layout(&mut p, area);
+            assert!(l.card.bottom() <= h || l.card.y == 0, "{h}: {:?}", l.card);
+            assert!(l.ticks.iter().all(|r| r.x >= l.card.x && r.right() <= l.card.right() && r.bottom() <= l.buttons[0].y), "{h}");
+            let (x, y) = (l.ticks[15].x + 3, l.ticks[15].y + 3);
+            assert_eq!(d.hit_part(&mut p, area, x, y), Some(DialogHit::Tick(15)));
+            draw(&mut p, &d, area, &Theme::PHAI, 0.0, &|_| 0.0);
+        }
+        assert!(d.layout(&mut p, Rect::new(0, 0, 1100, 420)).ticks[8].y == d.layout(&mut p, Rect::new(0, 0, 1100, 420)).ticks[0].y, "the ninth beside the first");
     }
 }
