@@ -1564,4 +1564,30 @@ mod binding_tests {
         assert!(plan[0].1.starts_with("SEARCH t USING COVERING INDEX ta"), "{plan:?}");
         let _ = std::fs::remove_file(&path);
     }
+
+    /// CREATE / DROP DATABASE through `execute`, which prepares every statement, against
+    /// phai-sql-server in this process: once refused there as prepared (1235), now as MySQL 8
+    /// takes them. Run twice, each answers as MySQL does the second time (1007, 1008).
+    #[test]
+    fn databases_made_and_dropped_through_execute() {
+        let dir = std::env::temp_dir().join(format!("phai-data-prepdb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        phai_sql::server::set_password(&dir, "admin", "ไผ่-pass-1").unwrap();
+        let mut cfg = phai_sql::server::Config::new(&dir);
+        cfg.addr = "127.0.0.1:0".parse().unwrap();
+        let server = phai_sql::server::Server::bind(cfg).unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || server.run());
+        let c = Connection { kind: Kind::MySql, host: "127.0.0.1".into(), port, user: "admin".into(), password: "ไผ่-pass-1".into(), ..Default::default() };
+        assert_eq!(c.execute(None, "CREATE DATABASE `ร้าน`", &[]).unwrap().affected, 1);
+        assert!(dir.join("ร้าน.phdb").exists());
+        assert!(c.execute(None, "CREATE DATABASE `ร้าน`", &[]).unwrap_err().starts_with("(1007)"));
+        c.execute(Some("ร้าน"), "CREATE TABLE t (id INT PRIMARY KEY)", &[]).unwrap();
+        assert_eq!(c.execute(None, "DROP DATABASE `ร้าน`", &[]).unwrap().affected, 1);
+        assert!(!dir.join("ร้าน.phdb").exists());
+        assert!(c.execute(None, "DROP DATABASE `ร้าน`", &[]).unwrap_err().starts_with("(1008)"));
+        assert_eq!(c.execute(None, "DROP DATABASE IF EXISTS `ร้าน`", &[]).unwrap().affected, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
