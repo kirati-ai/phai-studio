@@ -779,10 +779,13 @@ fn draw_head(p: &mut dyn Painter, r: Rect, l: &List, t: &Theme) {
     p.fill(Rect::new(r.x, r.y + HEAD_H - 1, r.w, 1), line);
 }
 
-/// Every view but rows: each cell of the whole lines in view.
+/// Every view but rows: each cell of the lines in view, the last partly (inside the list's place:
+/// a painter that cannot clip draws whole lines only).
 fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
     let g = geo(r, l);
-    let end = (l.top + g.fit()).min(l.rows.len());
+    let body = Rect::new(r.x, r.y + g.head, r.w, r.h - g.head);
+    p.clip(Some(body));
+    let end = (l.top + g.fit() + g.per).min(l.rows.len());
     let cols = if l.view == View::Details { column_rects(r, l) } else { Vec::new() };
     let bar = bar_shown(r, l);
     for i in l.top..end {
@@ -855,6 +858,7 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
             }
         }
     }
+    p.clip(None);
 }
 
 /// The rows view, one under another (a list as it always was, with headings, meters and buttons).

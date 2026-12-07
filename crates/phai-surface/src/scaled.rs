@@ -22,13 +22,23 @@ impl Scaled<'_> {
         let (x0, y0, x1, y1) = (self.n(r.x), self.n(r.y), self.n(r.right()), self.n(r.bottom()));
         Rect::new(x0, y0, x1 - x0, y1 - y0)
     }
-    /// The 16-unit icons at this scale: Phai's 24-pixel ones from 1.4 on (a 16 drawn at 1.5
-    /// would be small), placed so their middle stays where the 16 would be.
-    fn icon_name<'n>(&self, name: &'n str) -> (&'n str, i32) {
-        match name.strip_suffix("-16") {
-            Some(big) if self.scale >= 1.4 => (big, 24),
-            _ => (name, 16),
-        }
+    /// An icon at this scale: a 16-unit one (`name-16`) or a 24-unit one (`name`), drawn from the
+    /// size every Phai icon is made at (16, 24, 32, 40 pixels) nearest to its units times the
+    /// scale, never enlarged (a 16 at 150 % is the 24; at 200 % the 32; a 24 at 200 % the 40).
+    /// Its name at that size, the pixels, and its units.
+    fn icon_name(&self, name: &str) -> (String, i32, i32) {
+        let (base, units) = match name.strip_suffix("-16") {
+            Some(b) => (b, 16),
+            None => (name, 24),
+        };
+        let want = units as f32 * self.scale;
+        // the nearest; a tie goes to the smaller (125 %: the 16 stays)
+        let px = [16, 24, 32, 40].into_iter().min_by(|a, b| ((*a as f32 - want).abs(), *a).partial_cmp(&((*b as f32 - want).abs(), *b)).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(units);
+        let named = match px {
+            24 => base.to_string(),
+            n => format!("{base}-{n}"),
+        };
+        (named, px, units)
     }
 }
 
@@ -68,10 +78,10 @@ impl Painter for Scaled<'_> {
         self.inner.width(s, size * self.scale, bold) / self.scale
     }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
-        let (name, px) = self.icon_name(name);
-        // centred on where the 16-unit icon's middle would be
-        let (cx, cy) = (self.n(x) + self.n(8), self.n(y) + self.n(8));
-        self.inner.icon(name, cx - px / 2, cy - px / 2, color);
+        let (name, px, units) = self.icon_name(name);
+        // centred on where the icon's middle would be at its own units
+        let (cx, cy) = (self.n(x) + self.n(units / 2), self.n(y) + self.n(units / 2));
+        self.inner.icon(&name, cx - px / 2, cy - px / 2, color);
     }
     fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: Rect) {
         let d = self.rect(dest);
@@ -162,5 +172,12 @@ mod tests {
         let mut log = Log::default();
         Scaled { inner: &mut log, scale: 1.25 }.icon("web-16", 0, 0, (0, 0, 0));
         assert_eq!(log.icons[0].0, "web-16", "at 125 % the 16 stays");
+        // at 200 %: a 16 is the 32, a 24 the 40, each centred where it was
+        let mut log = Log::default();
+        let mut s = Scaled { inner: &mut log, scale: 2.0 };
+        s.icon("folder-16", 10, 10, (0, 0, 0));
+        s.icon("folder", 10, 10, (0, 0, 0));
+        assert_eq!(log.icons[0], ("folder-32".into(), 20, 20));
+        assert_eq!(log.icons[1], ("folder-40".into(), 24, 24), "the 24-unit icon's middle at (22, 22) units");
     }
 }

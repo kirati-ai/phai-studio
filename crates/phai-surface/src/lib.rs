@@ -414,6 +414,9 @@ pub struct Live {
     /// in place of its words while it has not the keyboard ([`Form::crumb_hit`]); a click beside
     /// them gives it the keyboard to type a path, as before.
     pub crumbs: HashMap<String, Vec<String>>,
+    /// The controls not to be used now, by id (WinForms' Enabled = false): drawn quiet, a click
+    /// on one does nothing (← with nowhere to go back to).
+    pub off: HashSet<String>,
 }
 
 impl Live {
@@ -541,7 +544,7 @@ impl<'a> Form<'a> {
     /// The button at (x, y), if any (the last one drawn, which is on top).
     pub fn hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
         let rects = self.layout(area);
-        self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
+        self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && !live.off.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
 
     /// The control of any kind at (x, y), if any (the last one drawn, on top; a right-click's).
@@ -1202,7 +1205,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 p.text(&s, 14.0, r.x + 38, baseline(r, 14.0), if on { t.text } else { t.dim }, c.bold);
             }
             Kind::Button => {
-                let k = swell(c);
+                // not to be used now: no swell, its icon and words quiet
+                let off = live.off.contains(c.id);
+                let k = if off { 0.0 } else { swell(c) };
                 // its words' colour, when its sheet says one
                 let mut ink: Option<Rgb> = None;
                 let flat = c.is("flat");
@@ -1234,9 +1239,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 // words are never bold unless the form says so (the owner, 2026-12-04: "toolbar ไม่เอา
                 // bold"; 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
                 let bold = c.bold;
+                if off {
+                    ink = Some(t.dim);
+                }
                 if !c.image.is_empty() && words.is_empty() {
                     // an icon alone, in the middle; a flat one checked (a page bookmarked: ☆) in the accent
-                    let ink = if flat && live.checked.contains(c.id) { t.accent } else { t.text };
+                    let ink = if off { t.dim } else if flat && live.checked.contains(c.id) { t.accent } else { t.text };
                     p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, ink);
                 } else if c.image.is_empty() {
                     let w = p.width(words, size, bold) as i32;
@@ -1848,6 +1856,20 @@ mod tests {
         assert_eq!(rects.last().unwrap().1, 11, "the last part always shown");
         assert_eq!(rects[0].1 + 1, rects[1].1, "the \"…\" is the part before the first shown");
         assert!(rects.iter().all(|r| r.0.right() <= 390), "inside the box");
+    }
+
+    /// A button not to be used now (Live::off): a click finds nothing, its icon quiet.
+    #[test]
+    fn a_button_that_is_off() {
+        static BAR: Form = Form { name: "Bar", title: "", size: [100, 50], controls: &[Control { kind: Kind::Button, id: "back", text: "", bounds: [10, 10, 32, 32], anchor: LEFT | TOP, class: "flat", image: "back", font_size: 0, bold: false, on_click: "back" }] };
+        let area = Rect::new(0, 0, 100, 50);
+        let mut live = Live::default();
+        assert!(BAR.hit(area, &live, 20, 20).is_some());
+        live.off.insert("back".into());
+        assert!(BAR.hit(area, &live, 20, 20).is_none(), "off: nothing to click");
+        let mut p = Paper::new(100, 50);
+        draw(&mut p, &BAR, area, &live, None);
+        assert_eq!(p.icons[0].3, Theme::PHAI.dim, "its icon quiet");
     }
 
     /// A flat button shows no edge at rest; under the pointer its rim comes up.
