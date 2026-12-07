@@ -711,7 +711,14 @@ pub fn paint_behind(h: HWND, dc: HDC, r: &RECT) {
         // frosted glass (`backdrop-filter: blur()`): what shows through, blurred; on a frosted
         // panel, the panel as it looks
         if let Some(n) = frost_of(h).filter(|_| kind_of(h) != Some(Kind::Panel)) {
-            blur_rect(dc, r, px(h, n));
+            // inside its own rounded edge: what shows round its corners stays sharp
+            let s = kind_of(h).map(|k| style_of(h, k, State::default())).unwrap_or_default();
+            let mut own = RECT::default();
+            unsafe {
+                let _ = wm::GetClientRect(h, &mut own);
+            }
+            let radius = if own == *r { px(h, s.border_radius.unwrap_or(3) * 2) } else { 0 };
+            blur_inside(dc, r, px(h, n), radius);
         } else {
             frost_under(h, dc, r);
         }
@@ -782,22 +789,7 @@ fn frost_picture(p: HWND) -> Option<(i32, i32)> {
         // what is behind it, sharp; then blurred inside its rounded edge, the corners left sharp
         let _ = windows::Win32::UI::Controls::DrawThemeParentBackground(p, mem, Some(&r));
         let radius = px(p, s.border_radius.unwrap_or(0) * 2);
-        // rounded: a sharp copy kept for the corners
-        let sharp = (radius > 0).then(|| {
-            let c = off_screen_area(mem, r);
-            let _ = Gdi::BitBlt(c.dc, 0, 0, w, hh, Some(mem), 0, 0, Gdi::SRCCOPY);
-            c
-        });
-        blur_rect(mem, &r, px(p, s.blur.unwrap_or(0)));
-        if let Some(sharp) = sharp {
-            let rgn = Gdi::CreateRoundRectRgn(0, 0, w + 1, hh + 1, radius, radius);
-            let _ = Gdi::SelectClipRgn(sharp.dc, Some(rgn));
-            let _ = Gdi::BitBlt(sharp.dc, 0, 0, w, hh, Some(mem), 0, 0, Gdi::SRCCOPY);
-            let _ = Gdi::SelectClipRgn(sharp.dc, None);
-            let _ = Gdi::DeleteObject(rgn.into());
-            // dropped: the sharp corners round the blurred inside, back onto `mem`
-            drop(sharp);
-        }
+        blur_inside(mem, &r, px(p, s.blur.unwrap_or(0)), radius);
         paint_box(mem, r, s.background.unwrap_or(Color::TRANSPARENT), s.gradient.as_ref(), None, s.border_color.unwrap_or(Color::TRANSPARENT), px(p, s.border_width.unwrap_or(if s.border_color.is_some() { 1 } else { 0 })), radius);
         let _ = Gdi::GdiFlush();
         let bgra = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize).to_vec();
@@ -896,6 +888,35 @@ pub fn blur_rect(dc: HDC, r: &RECT, radius: i32) {
     }
 }
 
+/// `r` of `dc` blurred inside its rounded edge (`radius`: the corners' diameter, as `round_rect`
+/// takes it; 0 square), what is outside the corners left sharp - frosted glass of a rounded box.
+pub fn blur_inside(dc: HDC, r: &RECT, blur: i32, radius: i32) {
+    let (w, hh) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || hh <= 0 || blur <= 0 {
+        return;
+    }
+    // rounded: a sharp copy kept for the corners
+    let sharp = (radius > 0).then(|| {
+        let c = off_screen_area(dc, *r);
+        unsafe {
+            let _ = Gdi::BitBlt(c.dc, r.left, r.top, w, hh, Some(dc), r.left, r.top, Gdi::SRCCOPY);
+        }
+        c
+    });
+    blur_rect(dc, r, blur);
+    if let Some(sharp) = sharp {
+        unsafe {
+            let rgn = Gdi::CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, radius, radius);
+            let _ = Gdi::SelectClipRgn(sharp.dc, Some(rgn));
+            let _ = Gdi::BitBlt(sharp.dc, r.left, r.top, w, hh, Some(dc), r.left, r.top, Gdi::SRCCOPY);
+            let _ = Gdi::SelectClipRgn(sharp.dc, None);
+            let _ = Gdi::DeleteObject(rgn.into());
+        }
+        // dropped: the sharp corners round the blurred inside, back onto `dc`
+        drop(sharp);
+    }
+}
+
 /// Three box blurs of `k` pixels each way over BGRA pixels, in place (phai-theme's, as Phai OS's).
 pub fn box_blur(px: &mut [u8], w: usize, h: usize, k: usize) {
     theme::backdrop::blur(px, w, h, k);
@@ -933,9 +954,28 @@ fn motion_off() -> bool {
 /// never shows the next one over the last.
 static GROVE_FRAMES: Mutex<Option<HashMap<isize, u64>>> = Mutex::new(None);
 
+/// Windows whose grove stays still whatever the theme says (a Theme Editor: dense with controls,
+/// it shows the grove, it need not move it).
+static GROVE_STILL: Mutex<Option<std::collections::HashSet<isize>>> = Mutex::new(None);
+
+/// Window `w`'s grove kept still (`true`), or swaying as its theme says again.
+pub fn grove_still(w: HWND, still: bool) {
+    let mut s = GROVE_STILL.lock().unwrap_or_else(|e| e.into_inner());
+    let set = s.get_or_insert_with(Default::default);
+    if still {
+        set.insert(w.0 as isize);
+    } else {
+        set.remove(&(w.0 as isize));
+    }
+}
+
+fn held_still(w: HWND) -> bool {
+    GROVE_STILL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(&(w.0 as isize)))
+}
+
 /// The frame window `w`'s grove is at (0: still, or less movement asked for).
 fn grove_moment(w: HWND, g: &theme::Grove) -> u64 {
-    if !g.sways() || motion_off() {
+    if !g.sways() || motion_off() || held_still(w) {
         return 0;
     }
     GROVE_FRAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(w.0 as isize)).copied()).unwrap_or(0)
@@ -972,7 +1012,7 @@ fn paint_grove(root: HWND, dc: HDC, r: &RECT, g: &theme::Grove) {
     unsafe {
         let _ = Gdi::SetStretchBltMode(dc, Gdi::HALFTONE);
         Gdi::StretchDIBits(dc, r.left, r.top, cw, ch, 0, 0, f.w, f.h, Some(f.bgra.as_ptr() as *const _), &info, Gdi::DIB_RGB_COLORS, Gdi::SRCCOPY);
-        if g.sways() && !motion_off() {
+        if g.sways() && !motion_off() && !held_still(root) {
             wm::SetTimer(Some(root), TIMER_GROVE, (1000.0 / GROVE_FPS) as u32, None);
         }
     }
@@ -982,7 +1022,7 @@ fn paint_grove(root: HWND, dc: HDC, r: &RECT, g: &theme::Grove) {
 /// the backdrop through), unless the window is minimised or its grove is still now.
 fn grove_tick(root: HWND) {
     let s = window_style_of(root);
-    let sways = root_colors(root).0.is_none() && s.backdrop.is_some_and(|g| g.sways()) && !motion_off();
+    let sways = root_colors(root).0.is_none() && s.backdrop.is_some_and(|g| g.sways()) && !motion_off() && !held_still(root);
     unsafe {
         if !sways {
             let _ = wm::KillTimer(Some(root), TIMER_GROVE);
@@ -4457,7 +4497,9 @@ fn menu_bar_rect(hwnd: HWND) -> Option<RECT> {
 
 fn themed_menu(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     use windows::Win32::UI::Controls::{ODS_DISABLED, ODS_GRAYED, ODS_HOTLIGHT, ODS_NOACCEL, ODS_SELECTED};
-    let bar = theme::style("menubar", State::default());
+    // the window's own theme (a Theme Editor shows the theme it edits), else the program's
+    let menubar = |state: State| theme_of(hwnd).style(&theme::Query { kind: "menubar", classes: &[], id: None, state });
+    let bar = menubar(State::default());
     // A sheet that says nothing about the menu bar leaves it to Windows.
     bar.background?;
     let bg = bar.background_or(window_background_for(hwnd));
@@ -4482,7 +4524,7 @@ fn themed_menu(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
             let st = it.dis.itemState.0;
             let hot = st & (ODS_HOTLIGHT.0 | ODS_SELECTED.0) != 0;
             let off = st & (ODS_DISABLED.0 | ODS_GRAYED.0) != 0;
-            let item = theme::style("menubar", State { hover: hot, disabled: off, ..Default::default() });
+            let item = menubar(State { hover: hot, disabled: off, ..Default::default() });
             fill(it.um.hdc, &it.dis.rcItem, if hot { item.background_or(bg) } else { bg });
             Gdi::SetBkMode(it.um.hdc, Gdi::TRANSPARENT);
             Gdi::SetTextColor(it.um.hdc, cr(item.color_or(window_text_for(hwnd))));
@@ -4532,6 +4574,7 @@ pub fn def(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if let Some(m) = GROVE_FRAMES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.remove(&(hwnd.0 as isize));
             }
+            grove_still(hwnd, false);
             if let Some(m) = WATCHES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.remove(&(hwnd.0 as isize));
             }

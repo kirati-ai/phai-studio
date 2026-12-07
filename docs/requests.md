@@ -33,6 +33,8 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
      grove(สี, ชั้น, ความเร็ว) }` ยก grove.rs (ฉาก) และการไหวของ glass.js มาเป็น `phai_theme::backdrop` วาดด้วย CPU บน Windows,
      Phai OS (`phai_surface::backdrop`) และหน้าออกแบบ เว็บเป็น SVG ไหวด้วย SMIL (ไม่ต้องมีการ์ดจอทุกที่) แก้วฝ้า `backdrop-filter:
      blur()` ด้วย ชุดธีม `phai:grove` ที่เหลือของข้อนี้: เลนส์และแสงขอบ 3D ของ glass.js ด้วยการ์ดจอ (WebGL บนเว็บ, wgpu บนเครื่อง)
+   - **ความคืบหน้า 2026-12-07 บ่าย**: บนเว็บทำแล้ว (glass.js ยกมาเป็น `phai-form/src/glass.js`: สี ชั้น ความเร็วของธีม เลนส์และแสงขอบที่ทุก
+     control แก้วฝ้า) ที่เหลือ: เลนส์บน Windows/Phai OS ด้วยการ์ดจอ ต้องใช้ wgpu ซึ่งยังไม่มีในโปรเจกต์ (ต้องดาวน์โหลด: รอเจ้านายอนุญาต)
 3. **ไอคอนชุดของไผ่**
    - ของจริง: `phai-os/assets/icons/` (27 รูป ขนาด 24 และ 16 ชื่อไทยใน `names.txt`), `assets/mark/` (ต้นไผ่),
      crate `phai-os/crates/phai-icon` (อ่านและตรวจ SVG ส่วนย่อย บอกบรรทัด วาดเป็นพิกเซล PNG) สเปก `phai-os/docs/icons.md`

@@ -204,6 +204,19 @@ impl Painter for GdiPaint {
 /// `theme`: the form's theme file (its `theme` beside the form), laid over Phai OS's own look with
 /// the controls' own looks over it, as the running program's `sheet()` has them.
 pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>, theme: Option<&std::path::Path>) -> Pixels {
+    // the theme with what it imports beside it (a pack the project carries) put in place
+    let theme_css = theme
+        .and_then(|t| {
+            let css = std::fs::read_to_string(t).ok()?;
+            let dir = t.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            Some(phai_ui::theme::flatten(&css, &|n| std::fs::read_to_string(dir.join(n)).map_err(|e| e.to_string())).unwrap_or(css))
+        })
+        .unwrap_or_default();
+    picture_css(f, rects, scale, icons, cursors, &theme_css)
+}
+
+/// As [`picture_with`], the theme given as its words (the Theme Editor's, not saved yet).
+pub fn picture_css(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>, theme_css: &str) -> Pixels {
     let [fw, fh] = f.form.size;
     let mut p = GdiPaint::new((fw as f32 * scale).round() as i32, (fh as f32 * scale).round() as i32, scale);
     p.icons = icons.map(std::path::Path::to_path_buf);
@@ -249,8 +262,7 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
     // as it opens: the first row of a page list chosen, a progress part way
     let mut live = Live::default();
     // its look: the form's theme, then its controls' own, over Phai OS's own (phai:os)
-    let theme_css = theme.and_then(|t| std::fs::read_to_string(t).ok()).unwrap_or_default();
-    live.css = phai_surface::sheet::layered(&theme_css, &phai_form::surface::own_sheet(f));
+    live.css = phai_surface::sheet::layered(theme_css, &phai_form::surface::own_sheet(f));
     if let Some(first) = controls.iter().find(|c| c.is("nav")) {
         live.check_nav(&form, first.id);
     }

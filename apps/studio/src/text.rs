@@ -69,6 +69,13 @@ pub static THAI: &[(&str, &str)] = &[
     ("Mode {0}: colours set now go into {1}, only what it changes", "โหมด{0}: สีที่ตั้งตอนนี้ไปอยู่ใน {1} เฉพาะสิ่งที่โหมดนี้เปลี่ยน"),
     ("The colours every control takes - {0}", "สีที่ทุก control ใช้ - {0}"),
     ("Frosted (blur behind)", "แก้วฝ้า (เบลอสิ่งที่อยู่ข้างหลัง)"),
+    // the Theme Editor's three platforms (docs/theme-plan.md 7)
+    ("All three", "ทั้งสาม"),
+    ("Web", "เว็บ"),
+    ("Danger", "อันตราย"),
+    ("A card", "การ์ด"),
+    ("Phai Web Runtime is not installed: the web page cannot be shown here.", "ยังไม่ได้ติดตั้ง Phai Web Runtime: แสดงหน้าเว็บตรงนี้ไม่ได้"),
+    ("Phai Web Runtime could not draw the page.", "Phai Web Runtime วาดหน้าเว็บไม่ได้"),
     // the theme gallery (docs/theme-plan.md 6)
     ("Theme Gallery", "คลังธีม"),
     ("Gallery", "คลังธีม"),

@@ -887,6 +887,28 @@ pub fn theme_files(theme: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Phai's glass in 3D for a page whose theme draws a grove (lifted from phai-os's glass.js).
+pub const GLASS_JS: &str = include_str!("glass.js");
+
+/// For a page whose theme draws a grove behind its main window: the WebGL grove (the theme's
+/// colour, depths and speed), with the lens and rim light at every frosted control - put before
+/// `</body>`. Without WebGL or JavaScript the page keeps the grove's SVG picture. None: no grove.
+pub fn grove_script(theme: &str) -> Option<String> {
+    let text = phai_ui::theme::flatten(theme, &|_| Err(String::new())).unwrap_or_else(|_| theme.to_string());
+    // the grove the window's own rule draws (as Windows and Phai OS read it)
+    let g = phai_ui::theme::Theme::parse_with(&text, &|_| Err(String::new())).ok().and_then(|t| t.style(&phai_ui::theme::Query::kind("window")).backdrop).or_else(|| groves_in(&text, theme).first().map(|g| g.1))?;
+    let c = |v: u8| format!("{:.3}", v as f32 / 255.0);
+    Some(format!(
+        "<style>#glass3d {{ position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; }} .phai-gl .phai-main.phai-window {{ background: transparent !important; }}</style>\n<script>window.PHAI_GROVE = {{ c: [{}, {}, {}], layers: {}, speed: {} }};\n{}</script>",
+        c(g.color.r),
+        c(g.color.g),
+        c(g.color.b),
+        g.layers,
+        g.speed,
+        GLASS_JS.replace("</script", "<\\/script")
+    ))
+}
+
 pub fn theme_css(theme: &str) -> String {
     // Phai's own sheets put in place (phai:light, phai:dark, the gallery's phai:ocean...); a
     // project's files are put in before (Studio's web build: `phai_theme::flatten` with the files).
@@ -1166,6 +1188,30 @@ pub fn theme_var(theme: &str, name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A page to look at the 3D glass in a browser: `cargo test -p phai-form -- --ignored glass_page`,
+    /// then open target/glass-page.html. Its controls placed as a form's would be.
+    #[test]
+    #[ignore]
+    fn glass_page() {
+        let theme = "@import \"phai:grove\";\nbutton { backdrop-filter: blur(10px); background: rgba(255, 255, 255, 0.08); border-radius: 14px; }";
+        let page = format!(
+            "<!doctype html><html lang=\"th\"><head><meta charset=\"utf-8\"><style>{}\n{}</style></head><body><div class=\"phai-window phai-main\"><div class=\"phai-body\"><div class=\"phai-area\" style=\"width: 100%; height: 100%\">\
+<div class=\"phai phai-panel card\" style=\"left: 40px; top: 40px; width: 320px; height: 240px\"></div>\
+<span class=\"phai phai-label\" style=\"left: 64px; top: 60px; width: 200px; height: 30px\">เข้าสู่ระบบ</span>\
+<input class=\"phai phai-edit\" style=\"left: 64px; top: 104px; width: 270px; height: 30px\" value=\"ชื่อผู้ใช้\">\
+<button class=\"phai phai-button primary\" style=\"left: 64px; top: 220px; width: 120px; height: 34px\">ตกลง</button>\
+<span class=\"phai phai-label\" style=\"left: 420px; top: 140px; width: 200px; height: 30px\">ป่าไผ่ไม่เบลอ</span></div></div></div>\n{}\n</body></html>",
+            super::BASE_CSS,
+            super::theme_css(theme),
+            super::grove_script(theme).unwrap()
+        );
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        std::fs::write(dir.join("glass-page.html"), page).unwrap();
+        for (name, svg) in super::theme_files(theme) {
+            std::fs::write(dir.join(name), svg).unwrap();
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -1198,6 +1244,10 @@ mod tests {
         assert_eq!(files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["grove-10b981-5-50.svg", "grove-10b981-5-50-still.svg"]);
         assert!(files[0].1.contains("<animateTransform") && !files[1].1.contains("<animateTransform"));
         assert!(theme_files("@import \"phai:light\";").is_empty());
+        // and in 3D where the browser can: the theme's colour, depths and speed, glass.js after
+        let script = grove_script(theme).unwrap();
+        assert!(script.contains("window.PHAI_GROVE = { c: [0.063, 0.725, 0.506], layers: 5, speed: 0.5 };") && script.contains("getContext('webgl'") && script.contains("backdropFilter"), "{}", &script[..300]);
+        assert!(grove_script("@import \"phai:light\";").is_none());
         // a pack of the gallery by its name, as the Windows forms read it
         let ocean = theme_css("@import \"phai:ocean\";");
         assert!(!ocean.contains("@import") && ocean.contains("--brand: #1c6fd1"), "{ocean}");

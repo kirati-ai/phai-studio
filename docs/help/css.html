@@ -226,6 +226,12 @@ window { background-image: grove(var(--accent)); }   /* สีหลักขอ
              border-color: rgba(255, 255, 255, 0.2); border-radius: 14px; }</code></pre>
 <p>คลังธีมมีชุด <b>ป่าไผ่</b> (<code>phai:grove</code>) ที่รวมทั้งสองอย่างไว้แล้ว: แก้วไผ่ + ป่าไผ่หลังทุกหน้าต่าง + การ์ดแก้วฝ้า</p>
 <figure><img class="shot" src="img/theme-grove.png" alt="ฟอร์มเข้าสู่ระบบบนป่าไผ่ การ์ดเป็นแก้วฝ้า บน Windows และ Phai OS" width="760"><figcaption>ฟอร์มเดียวกัน ธีมเดียวกัน: ซ้าย Windows ขวา Phai OS การ์ดเบลอป่าไผ่ข้างหลัง ตัวหนังสือนอกการ์ดเห็นป่าไผ่ชัด</figcaption></figure>
+<p>ปุ่มหรือ control อื่นที่เขียน <code>backdrop-filter</code> ก็เป็นแก้วฝ้าได้ (ข้างในขอบโค้งเบลอ นอกขอบยังคม) บนเว็บ ถ้าเบราว์เซอร์มี WebGL ป่าไผ่วาดเป็นสามมิติ (ยกมาจาก glass.js ของ Phai OS) มีเลนส์หักแสงที่ขอบของทุก control ที่เป็นแก้วฝ้า และแสงขอบตามการเอียงมือถือหรือเมาส์ ถ้าไม่มี WebGL หรือปิด JavaScript ก็ใช้ภาพ SVG แทน</p>
+<figure><img class="shot" src="img/theme-glass-web.png" alt="ป่าไผ่สามมิติบนหน้าเว็บ การ์ดแก้วฝ้ามีแสงขอบ" width="640"><figcaption>หน้าเว็บที่ Studio สร้าง: ป่าไผ่สามมิติ การ์ดแก้วฝ้ามีแสงที่ขอบ</figcaption></figure>
+
+<h2>Theme Editor: ดูสามแพลตฟอร์ม</h2>
+<p>เมนู <b>ดูตัวอย่าง</b> ของ Theme Editor เลือกได้ว่าจะดูธีมบน <b>Windows</b> (control จริงของ Windows), <b>Phai OS</b> (ฟอร์มที่ phai-surface วาด), <b>เว็บ</b> (หน้าที่ Studio สร้างเว็บ วาดด้วย Phai Web Runtime) หรือ <b>ทั้งสาม</b> พร้อมกัน แก้สีหรือ property แล้วทั้งสามเปลี่ยนตามเมื่อหยุดแก้ครู่หนึ่ง ตามโหมดที่เลือกในเมนูโหมด (สว่าง มืด คอนทราสต์สูง)</p>
+<figure><img class="shot" src="img/theme-editor-three.png" alt="Theme Editor แสดงธีมป่าไผ่บน Windows Phai OS และเว็บพร้อมกัน" width="760"><figcaption>ธีมเดียว สามแพลตฟอร์ม: ซ้าย control ของ Windows ขวาบน Phai OS ขวาล่างหน้าเว็บ</figcaption></figure>
 
 <h2>แก้นิดเดียว ไม่ต้องคัดลอกทั้งไฟล์</h2>
 <p>ถ้าชอบธีมมาตรฐานอยู่แล้ว แค่อยากเปลี่ยนบางอย่าง เขียนไฟล์ของตัวเองสั้น ๆ แบบนี้ได้</p>

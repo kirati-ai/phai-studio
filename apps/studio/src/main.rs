@@ -972,10 +972,14 @@ extern "system" fn code_window_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 /// Extensions Windows runs or opens itself are refused: a program must not take them over.
 /// Whether Phai Web Runtime is not on this computer (docs/webview.md: where it is looked for).
 fn phai_webview_runtime_missing() -> bool {
+    phai_webview_runtime().is_none()
+}
+
+/// Where Phai Web Runtime is on this computer (`PHAI_WEB_RUNTIME`, else where it installs).
+pub fn phai_webview_runtime() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "phai-web-runtime.exe" } else { "phai-web-runtime" };
     let env = std::env::var_os("PHAI_WEB_RUNTIME").map(PathBuf::from).filter(|p| p.is_file());
-    let installed = ["ProgramFiles", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(|d| PathBuf::from(d).join("Phai").join("WebRuntime").join(exe)).any(|p| p.is_file());
-    env.is_none() && !installed
+    env.or_else(|| ["ProgramFiles", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(|d| PathBuf::from(d).join("Phai").join("WebRuntime").join(exe)).find(|p| p.is_file()))
 }
 
 /// Whether a form of the project in `dir` shows web pages (`kind = "browser"`).
@@ -12033,10 +12037,19 @@ fn main() {
                         }
                     }
                 }
+                // its messages handled until the picture is due (PHAI_SHOT_DELAY ms, none: at once):
+                // what draws later - the previews of Phai OS and the web - drawn by then
+                let due = std::time::Instant::now() + std::time::Duration::from_millis(std::env::var("PHAI_SHOT_DELAY").ok().and_then(|d| d.parse().ok()).unwrap_or(0));
                 let mut msg = wm::MSG::default();
-                while wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE).as_bool() {
-                    let _ = wm::TranslateMessage(&msg);
-                    wm::DispatchMessageW(&msg);
+                loop {
+                    while wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE).as_bool() {
+                        let _ = wm::TranslateMessage(&msg);
+                        wm::DispatchMessageW(&msg);
+                    }
+                    if std::time::Instant::now() >= due {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(15));
                 }
                 let _ = phai_ui::shot::save(editor, std::path::Path::new(&out));
                 let _ = phai_ui::shot::save(hwnd, &std::path::Path::new(&out).with_extension("studio.png"));
