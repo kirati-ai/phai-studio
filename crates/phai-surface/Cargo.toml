@@ -11,6 +11,11 @@ description = "Forms Phai Studio designs (.phf with platform = \"phai\"), drawn 
 name = "phai_surface"
 path = "src/lib.rs"
 
+[features]
+# A theme's grove drawn by the graphics card, the lens and rim at every frosted card (phai-gpu).
+gpu = ["dep:phai-gpu"]
+
 [dependencies]
+phai-gpu = { path = "../phai-gpu", optional = true }
 # The look as CSS, read the same as Windows forms' sheets (themes/phai-glass.css, a project's theme.css).
 phai-theme = { path = "../phai-theme" }

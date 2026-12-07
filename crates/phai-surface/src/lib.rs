@@ -1096,13 +1096,13 @@ pub fn window_grove(live: &Live) -> Option<sheet::Grove> {
 /// `border-width`, `border-radius`); false when the sheet gives it no background (the kind's own
 /// look then). Frosted (`backdrop-filter: blur()`) over the window's grove: the grove under it
 /// blurred, its see-through colour over that.
-fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: Option<(&sheet::Grove, Rect, f32)>) -> bool {
+fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: Option<(&sheet::Grove, Rect, f32, &[backdrop::GlassBox])>) -> bool {
     let Some(bg) = st.background else { return false };
     let fill = rgba(bg.r, bg.g, bg.b, bg.a);
     let width = st.border_width.unwrap_or(if st.border_color.is_some() { 1 } else { 0 }) as f32;
     let rim = st.border_color.map(|c| rgba(c.r, c.g, c.b, c.a)).unwrap_or(fill);
     let rad = st.border_radius.map_or(corner, |v| v as f32);
-    let blurred = frost.zip(st.blur.filter(|b| *b > 0)).map(|((g, area, phase), b)| backdrop::frosted(g, area, r, b, phase));
+    let blurred = frost.zip(st.blur.filter(|b| *b > 0)).map(|((g, area, phase, glass), b)| backdrop::frosted(g, area, r, b, phase, glass));
     match blurred {
         Some(px) => {
             // over the blurred grove: the box's colour by its alpha, the rim by its own
@@ -1143,8 +1143,22 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
     // Windows form), over what the program laid behind the form (Phai OS's dark glass)
     // or its grove (`window { background-image: grove(...) }`), drawn here as on Windows
     let grove = if over { None } else { window_grove(live) };
+    // the frosted cards on it: where the card's lens bends the light, and what each blurs
+    let glass: Vec<backdrop::GlassBox> = if grove.is_some() {
+        form.controls
+            .iter()
+            .zip(rects.iter().copied())
+            .filter(|(c, _)| c.kind == Kind::Panel && !live.hidden.contains(c.id))
+            .filter_map(|(c, r)| {
+                let st = themed(live, c, false).1;
+                st.blur.filter(|b| *b > 0).map(|_| (r, st.border_radius.unwrap_or(14) as f32))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     if let Some(g) = &grove {
-        backdrop::paint(p, area, g, live.phase);
+        backdrop::paint(p, area, g, live.phase, &glass);
     } else if !over {
         if let Some(bg) = window_background(live) {
             p.fill(area, bg);
@@ -1172,7 +1186,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
         let (themed_t, st) = themed(live, c, swell(c) > 0.5);
         let t = &themed_t;
         // a card's, a group's, a plain panel's box as its sheet says
-        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }, grove.as_ref().map(|g| (g, area, live.phase))) && (c.is("card") || c.is("group")) {
+        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }, grove.as_ref().map(|g| (g, area, live.phase, glass.as_slice()))) && (c.is("card") || c.is("group")) {
             continue;
         }
         match c.kind {

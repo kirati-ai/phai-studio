@@ -767,8 +767,22 @@ fn frost_picture(p: HWND) -> Option<(i32, i32)> {
     let parent = unsafe { wm::GetParent(p) }.unwrap_or_default();
     let moment = window_style_of(p).backdrop.map(|g| grove_moment(parent, &g)).unwrap_or(0);
     let key = (w, hh, format!("{s:?}"), moment);
-    FROSTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(parent.0 as isize).or_default().retain(|q| *q != p.0 as isize && unsafe { wm::IsWindow(Some(HWND(*q as *mut _))).as_bool() });
-    FROSTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(parent.0 as isize).or_default().push(p.0 as isize);
+    let new = {
+        let mut f = FROSTED.lock().unwrap_or_else(|e| e.into_inner());
+        let list = f.get_or_insert_with(HashMap::new).entry(parent.0 as isize).or_default();
+        list.retain(|q| unsafe { wm::IsWindow(Some(HWND(*q as *mut _))).as_bool() });
+        let new = !list.contains(&(p.0 as isize));
+        if new {
+            list.push(p.0 as isize);
+        }
+        new
+    };
+    // a panel the window did not know was frosted: its grove drawn again, the card's lens at it
+    if new {
+        unsafe {
+            let _ = Gdi::InvalidateRect(Some(parent), None, true);
+        }
+    }
     if FROSTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(p.0 as isize))).is_some_and(|f| f.key == key) {
         return Some((w, hh));
     }
@@ -990,14 +1004,17 @@ fn paint_grove(root: HWND, dc: HDC, r: &RECT, g: &theme::Grove) {
         return;
     }
     let moment = grove_moment(root, g);
-    let key = (cw, ch, g.css(), moment);
+    let k = (cw + GROVE_MAX_W - 1) / GROVE_MAX_W;
+    let (w, h) = ((cw / k).max(1), (ch / k).max(1));
+    // the frosted panels on it, where the card's lens bends the light (in the drawn picture's pixels)
+    let glass = glass_on(root, k);
+    let key = (cw, ch, format!("{}{glass:?}", g.css()), moment);
     let mut map = GROVES.lock().unwrap_or_else(|e| e.into_inner());
     let m = map.get_or_insert_with(HashMap::new);
     let fresh = m.get(&(root.0 as isize)).is_none_or(|f| f.key != key);
     if fresh {
-        let k = (cw + GROVE_MAX_W - 1) / GROVE_MAX_W;
-        let (w, h) = ((cw / k).max(1), (ch / k).max(1));
-        let rgba = g.paint(w as usize, h as usize, moment as f64 / GROVE_FPS);
+        let t = moment as f64 / GROVE_FPS;
+        let rgba = grove_by_card(g, w as u32, h as u32, t, &glass).unwrap_or_else(|| g.paint(w as usize, h as usize, t));
         let mut bgra = rgba;
         for p in bgra.chunks_exact_mut(4) {
             p.swap(0, 2);
@@ -1016,6 +1033,44 @@ fn paint_grove(root: HWND, dc: HDC, r: &RECT, g: &theme::Grove) {
             wm::SetTimer(Some(root), TIMER_GROVE, (1000.0 / GROVE_FPS) as u32, None);
         }
     }
+}
+
+/// The frosted panels on window `root` (its children), as boxes in its grove's picture drawn `k`
+/// times smaller: where the card's lens bends the light.
+fn glass_on(root: HWND, k: i32) -> Vec<([f32; 4], f32)> {
+    let panels: Vec<isize> = FROSTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(root.0 as isize)).cloned()).unwrap_or_default();
+    let mut out = Vec::new();
+    for q in panels {
+        let p = HWND(q as *mut _);
+        if !unsafe { wm::IsWindowVisible(p) }.as_bool() {
+            continue;
+        }
+        let mut r = RECT::default();
+        unsafe {
+            let _ = wm::GetWindowRect(p, &mut r);
+            let mut pts = [windows::Win32::Foundation::POINT { x: r.left, y: r.top }, windows::Win32::Foundation::POINT { x: r.right, y: r.bottom }];
+            Gdi::MapWindowPoints(None, Some(root), &mut pts);
+            r = RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y };
+        }
+        let s = style_of(p, Kind::Panel, State::default());
+        let k = k.max(1) as f32;
+        out.push(([r.left as f32 / k, r.top as f32 / k, (r.right - r.left) as f32 / k, (r.bottom - r.top) as f32 / k], px(p, s.border_radius.unwrap_or(0)) as f32 / k));
+    }
+    out
+}
+
+/// The grove drawn by the graphics card (phai-gpu, the `gpu` feature): the theme's colour, depths
+/// and sway, a lens and a rim of light at each of `glass`. None without the feature, without a card,
+/// or once the card has failed (the CPU's grove from then on).
+#[cfg(feature = "gpu")]
+fn grove_by_card(g: &theme::Grove, w: u32, h: u32, t: f64, glass: &[([f32; 4], f32)]) -> Option<Vec<u8>> {
+    let c = g.color;
+    phai_gpu::draw(&phai_gpu::Scene { width: w, height: h, time: (t * g.speed as f64) as f32, tilt: [0.0, 0.0], color: [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0], layers: g.layers as u32, glass: glass.to_vec() })
+}
+
+#[cfg(not(feature = "gpu"))]
+fn grove_by_card(_: &theme::Grove, _: u32, _: u32, _: f64, _: &[([f32; 4], f32)]) -> Option<Vec<u8>> {
+    None
 }
 
 /// The next frame of a swaying grove: the window and every control on it drawn again (they show

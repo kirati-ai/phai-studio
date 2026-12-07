@@ -1,0 +1,16 @@
+[package]
+name = "phai-gpu"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+authors.workspace = true
+description = "Phai's water-drop glass drawn by the graphics card: the bamboo grove with a lens and a rim of light at every frosted control (phai-os's glass.js, as WGSL), into pixels Windows and Phai OS forms show. None where there is no card: the CPU's grove then."
+
+[lib]
+name = "phai_gpu"
+path = "src/lib.rs"
+
+[dependencies]
+wgpu = "30.0.2"
+bytemuck = { version = "1.25", features = ["derive"] }
