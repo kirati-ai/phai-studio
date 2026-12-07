@@ -516,7 +516,7 @@ pub fn create_with(dir: &Path, phone: bool) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(&src)?;
     let f = if phone { phone_form() } else { first_form() };
     let form_path = src.join("main_window.phf");
-    let opts = codegen::Options { theme_include: Some("../theme.css".into()), theme_watch: Some("theme.css".into()), form_file: Some("src/main_window.phf".into()) };
+    let opts = codegen::Options { theme_include: Some("../theme.css".into()), theme_watch: Some("theme.css".into()), form_file: Some("src/main_window.phf".into()), ..Default::default() };
     let files: [(PathBuf, String); 9] = [
         (dir.join("Cargo.toml"), cargo_toml(&name)),
         (dir.join("build.rs"), BUILD_RS.to_string()),

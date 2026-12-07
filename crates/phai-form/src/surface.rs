@@ -269,6 +269,12 @@ fn lit(s: &str) -> String {
 
 /// `<name>_ui.rs` of a form for Phai OS. `from` is the form file's name, for the header.
 pub fn generate(f: &FormFile, from: &str) -> String {
+    generate_with(f, from, &[])
+}
+
+/// As [`generate`], with the files the theme imports built in (a theme pack the project carries:
+/// the name the sheet asks for, its `include_str!` path; codegen's `Options::theme_files`).
+pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)]) -> String {
     let name = &f.form.name;
     let events = format!("{name}Events");
     let mut o = String::new();
@@ -337,7 +343,12 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     let _ = writeln!(w, "/// The form's sheet, read once: `live.css = sheet()` (None: Phai OS's own look alone).");
     let _ = writeln!(w, "pub fn sheet() -> Option<std::sync::Arc<phai_surface::sheet::Sheet>> {{");
     let _ = writeln!(w, "    static SHEET: std::sync::OnceLock<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> = std::sync::OnceLock::new();");
-    let _ = writeln!(w, "    SHEET.get_or_init(|| phai_surface::sheet::layered(THEME_CSS, OWN_CSS)).clone()");
+    if theme_files.is_empty() {
+        let _ = writeln!(w, "    SHEET.get_or_init(|| phai_surface::sheet::layered(THEME_CSS, OWN_CSS)).clone()");
+    } else {
+        // the theme pack the project carries, put in place of its @import
+        let _ = writeln!(w, "    SHEET.get_or_init(|| phai_surface::sheet::layered(&phai_surface::sheet::flatten(THEME_CSS, {}).unwrap_or_default(), OWN_CSS)).clone()", crate::codegen::theme_files_fn(theme_files));
+    }
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
     menus(w, f);
@@ -676,6 +687,9 @@ bounds = [10, 300, 100, 36]
         assert!(code.contains("pub const THEME_CSS: &str = include_str!(\"../theme.css\");"), "{code}");
         assert!(code.contains("pub const OWN_CSS: &str = \"#ok { background: #12855f }\\n#ok:hover { background: #0e6b4c }\\n\";"), "{code}");
         assert!(code.contains("phai_surface::sheet::layered(THEME_CSS, OWN_CSS)"), "{code}");
+        // a theme pack the project carries: built in, put in place of its @import
+        let packed = generate_with(&f, "n.phf", &[("themes/ocean/theme.css".into(), "../themes/ocean/theme.css".into())]);
+        assert!(packed.contains("phai_surface::sheet::flatten(THEME_CSS, &|n: &str| match n { \"themes/ocean/theme.css\" => Ok(include_str!(\"../themes/ocean/theme.css\").to_string()), "), "{packed}");
         f.form.theme = None;
         assert!(generate(&f, "n.phf").contains("pub const THEME_CSS: &str = \"\";"));
     }

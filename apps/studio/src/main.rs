@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bottom;
+mod gallery;
 mod look;
 mod helpdata;
 mod canvas;
@@ -253,6 +254,11 @@ const ID_THEME_FILE: i32 = 760;
 const THEME_FILES_MAX: usize = 20;
 const ID_THEME_EDIT: i32 = 790;
 const ID_THEME_EDITOR: i32 = 791;
+/// Tools > Theme > Theme Gallery: `ID_GALLERY + i` is `gallery::entries(..)[i]`.
+const ID_GALLERY: i32 = 3300;
+const GALLERY_MAX: usize = 60;
+const ID_PACK_IMPORT: i32 = 3390;
+const ID_PACK_SAVE: i32 = 3391;
 /// Project > Add Form: a second window for the project.
 const ID_ADD_FORM: i32 = 291;
 /// Project > Add User Control: a control of the project's own, made as a form.
@@ -1710,6 +1716,27 @@ fn build_menu() -> HMENU {
         }
         add(th, ID_THEME_NEW, t("New theme from the standard..."), "");
         add(th, ID_THEME_IMPORT, t("Import CSS..."), "");
+        sep(th);
+        // The gallery: one line of the project's theme.css, the whole project's theme
+        // (docs/theme-plan.md 6): Phai's packs, the project's, the person's library.
+        let root = studio().and_then(|s| s.project_root());
+        let packs = gallery::entries(root.as_deref());
+        let using = root.as_ref().and_then(|r| std::fs::read_to_string(r.join("theme.css")).ok()).and_then(|css| gallery::current(&css, &packs).map(|e| e.import()));
+        let g = wm::CreatePopupMenu().unwrap_or_default();
+        let mut last = None;
+        for (i, e) in packs.iter().enumerate().take(GALLERY_MAX) {
+            if last.is_some_and(|p| p != e.place) {
+                sep(g);
+            }
+            last = Some(e.place);
+            add(g, ID_GALLERY + i as i32, &e.label(), "");
+            if using.as_deref() == Some(e.import().as_str()) {
+                wm::CheckMenuItem(g, (ID_GALLERY + i as i32) as u32, wm::MF_CHECKED.0);
+            }
+        }
+        sub_of(th, t("Theme Gallery"), g);
+        add(th, ID_PACK_IMPORT, t("Import Theme Pack..."), "");
+        add(th, ID_PACK_SAVE, t("Save Theme to Your Library..."), "");
         sep(th);
         add(th, ID_THEME_NONE, t("No theme"), "");
         if current.is_none() {
@@ -6431,6 +6458,85 @@ impl Studio {
         out
     }
 
+    /// The project's folder: the open form's, or the one open in Solution Explorer.
+    pub fn project_root(&self) -> Option<PathBuf> {
+        self.doc.path.as_deref().filter(|_| !self.nothing).and_then(cargo::project_of).or_else(|| self.explorer.as_ref().and_then(|e| e.root()))
+    }
+
+    /// A pack of the gallery as the whole project's theme: the first line of its `theme.css`
+    /// (made when it has none), every form's code written again (a pack the project carries is
+    /// built into the program), the designer redrawn. A form that names a sheet of its own keeps it,
+    /// and is said.
+    fn use_pack(&mut self, e: &gallery::Entry) {
+        let Some(root) = self.project_root() else {
+            win::message(Some(self.hwnd), t("Open a project first: a theme pack is the whole project's theme."), "Phai Studio", wm::MB_ICONINFORMATION);
+            return;
+        };
+        if let Err(err) = gallery::use_in_project(&root, e) {
+            win::message(Some(self.hwnd), &err, t("Theme Gallery"), wm::MB_ICONWARNING);
+            return;
+        }
+        // the open form's code first, then every form's: the pack's files built in where they must be
+        let done = gen::run(&gen::forms_in(&root), false);
+        let own: Vec<String> = gen::forms_in(&root)
+            .iter()
+            .filter_map(|p| {
+                let f = phai_form::FormFile::parse(&std::fs::read_to_string(p).ok()?).ok()?;
+                let th = f.form.theme?;
+                let named = tidy_path(&p.with_file_name("").join(&th));
+                (named != root.join("theme.css")).then(|| f.form.name.clone())
+            })
+            .collect();
+        self.load_theme();
+        self.refresh_props();
+        self.rebuild_menu();
+        let name = e.pack.title(phai_ui::text::is_thai()).to_string();
+        let mut said = tf("Theme: {0} - the whole project's ({1} forms written again)", &[&name, &done.written.iter().filter(|p| p.to_string_lossy().ends_with("_ui.rs")).count().to_string()]);
+        if !own.is_empty() {
+            said += " · ";
+            said += &tf("{0} keep a theme of their own", &[&own.join(", ")]);
+        }
+        controls::status_text(self.status, 0, &said);
+    }
+
+    /// Tools > Theme > Import Theme Pack...: a pack's folder (its theme.css or theme.toml chosen)
+    /// copied into the project's `themes/` and made the project's theme.
+    fn import_pack(&mut self) {
+        let Some(root) = self.project_root() else {
+            win::message(Some(self.hwnd), t("Open a project first: a theme pack is the whole project's theme."), "Phai Studio", wm::MB_ICONINFORMATION);
+            return;
+        };
+        let Some(chosen) = file_dialog(self.hwnd, false, t("Theme pack (theme.css, theme.toml)"), "theme.css;theme.toml", "") else { return };
+        let Some(dir) = chosen.parent() else { return };
+        match gallery::bring_in(&root, dir) {
+            Ok(e) => self.use_pack(&e),
+            Err(err) => {
+                win::message(Some(self.hwnd), &err, t("Import Theme Pack"), wm::MB_ICONWARNING);
+            }
+        }
+    }
+
+    /// Tools > Theme > Save Theme to Your Library...: the project's theme as a pack of the person's
+    /// library, to use in another project (or give to someone: the folder is the pack).
+    fn save_pack(&mut self) {
+        let Some(root) = self.project_root().filter(|r| r.join("theme.css").is_file()) else {
+            win::message(Some(self.hwnd), t("The project has no theme.css to save - choose one from the Theme Gallery first."), "Phai Studio", wm::MB_ICONINFORMATION);
+            return;
+        };
+        let suggested = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let Some(name) = phai_ui::dialogs::ask(Some(self.hwnd), t("Save Theme to Your Library"), t("The theme pack's name:"), &suggested, false).filter(|n| !n.trim().is_empty()) else { return };
+        let author = std::process::Command::new("git").args(["config", "user.name"]).current_dir(&root).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        match gallery::save_to_library(&root, name.trim(), &author) {
+            Ok(dir) => {
+                self.rebuild_menu();
+                controls::status_text(self.status, 0, &tf("Theme pack saved: {0} - in the Theme Gallery of every project", &[&dir.display().to_string()]));
+            }
+            Err(err) => {
+                win::message(Some(self.hwnd), &err, t("Save Theme to Your Library"), wm::MB_ICONWARNING);
+            }
+        }
+    }
+
     fn theme_from_standard(&mut self) {
         let Some(path) = self.doc.path.clone() else {
             win::message(Some(self.hwnd), t("Save the form first, so its theme can sit beside it."), "Phai Studio", wm::MB_ICONINFORMATION);
@@ -10058,6 +10164,14 @@ impl Studio {
                 }
             }
             ID_THEME_EDITOR => self.theme_editor(),
+            id if (ID_GALLERY..ID_GALLERY + GALLERY_MAX as i32).contains(&id) => {
+                let root = self.project_root();
+                if let Some(e) = gallery::entries(root.as_deref()).get((id - ID_GALLERY) as usize).cloned() {
+                    self.use_pack(&e);
+                }
+            }
+            ID_PACK_IMPORT => self.import_pack(),
+            ID_PACK_SAVE => self.save_pack(),
             ID_THEME_NEW => self.theme_from_standard(),
             ID_THEME_IMPORT => self.theme_import(),
             ID_NEW_PROJECT => self.new_project(),
@@ -10381,7 +10495,30 @@ pub fn theme_options(form: &Path, theme_file: Option<&str>) -> codegen::Options 
     // The Live Inspector saves into the form itself.
     let form_file = rel(form.to_path_buf());
     let Some(th) = theme_file else { return codegen::Options { form_file, ..Default::default() } };
-    codegen::Options { theme_include: Some(th.replace('\\', "/")), theme_watch: rel(lexical(&dir.join(th))), form_file }
+    let th = th.replace('\\', "/");
+    codegen::Options { theme_files: theme_imports(&dir, &th), theme_include: Some(th.clone()), theme_watch: rel(lexical(&dir.join(&th))), form_file }
+}
+
+/// The files theme `th` (seen from `dir`, the form's folder) imports, as deep as they go - a theme
+/// pack the project carries: each by the name the sheet asks for, and its path from `dir` for
+/// `include_str!`. Phai's own sheets (`phai:ocean`) are built in already; a file that is not there
+/// is left for the build to say.
+pub fn theme_imports(dir: &Path, th: &str) -> Vec<(String, String)> {
+    let Ok(css) = std::fs::read_to_string(dir.join(th)) else { return vec![] };
+    let at = match th.rfind('/') {
+        Some(k) => format!("{}/", &th[..k]),
+        None => String::new(),
+    };
+    let theme_dir = dir.join(&at);
+    let found = std::cell::RefCell::new(Vec::new());
+    let _ = theme::flatten(&css, &|n| {
+        let text = std::fs::read_to_string(theme_dir.join(n)).map_err(|e| e.to_string());
+        if text.is_ok() && !found.borrow().iter().any(|(k, _): &(String, String)| k == n) {
+            found.borrow_mut().push((n.to_string(), format!("{at}{n}")));
+        }
+        text
+    });
+    found.into_inner()
 }
 
 /// `p` with its `.` and `..` taken away by the words alone (`src/../theme.css` is `theme.css`):

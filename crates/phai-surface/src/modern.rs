@@ -146,7 +146,7 @@ pub const PRIMARY_TINT: f32 = 0.2;
 /// emerald in the water ([`PRIMARY_TINT`]: what is below still shows through it); `swell` (the
 /// pointer on it, 0..1) a little more light. A soft shadow under it.
 pub fn drop_button(p: &mut dyn Painter, r: Rect, primary: bool, swell: f32) {
-    // from Phai OS's own sheet, as a form's button is (themes/phai-glass.css): a button drawn by
+    // from Phai OS's own sheet, as a form's button is (phai:os): a button drawn by
     // hand on a screen and a form's button are one button
     let c = crate::Control { kind: crate::Kind::Button, id: "", text: "", bounds: [r.x, r.y, r.w, r.h], anchor: 0, class: if primary { "primary" } else { "" }, image: "", font_size: 0, bold: false, on_click: "" };
     let rest = crate::sheet::style(None, "button", &c, crate::sheet::State::default());
@@ -154,7 +154,7 @@ pub fn drop_button(p: &mut dyn Painter, r: Rect, primary: bool, swell: f32) {
     css_button(p, r, &rest, &over, swell);
 }
 
-/// A button as its sheet says ([`crate::sheet`]; Phai OS's own is themes/phai-glass.css): its
+/// A button as its sheet says ([`crate::sheet`]; Phai OS's own is phai:os): its
 /// `background` see-through is a drop of water of that colour as strong as its alpha (as
 /// [`drop_button`]), solid an opaque capsule with its `border-color` rim; `rest` at rest, `over`
 /// where it swells to under the pointer (`swell`, 0..1); `border-radius` its corners (none: a

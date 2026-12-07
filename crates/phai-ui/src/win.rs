@@ -3687,11 +3687,29 @@ pub fn unwatch_theme(top: HWND) {
     }
 }
 
+/// When the theme file, or a file it imports (a theme pack the project carries, as deep as it
+/// goes), last changed: a pack's sheet saved shows at once too. None: the theme file is not there.
+pub fn theme_stamp(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    let when = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let newest = std::cell::Cell::new(when(path)?);
+    let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+    if let Ok(css) = std::fs::read_to_string(path) {
+        let _ = theme::flatten(&css, &|n| {
+            let file = dir.join(n);
+            if let Some(t) = when(&file) {
+                newest.set(newest.get().max(t));
+            }
+            std::fs::read_to_string(&file).map_err(|e| e.to_string())
+        });
+    }
+    Some(newest.get())
+}
+
 fn check_theme(top: HWND) {
     let (path, into) = {
         let mut map = WATCHES.lock().unwrap_or_else(|e| e.into_inner());
         let Some(w) = map.get_or_insert_with(HashMap::new).get_mut(&(top.0 as isize)) else { return };
-        let stamp = std::fs::metadata(&w.path).and_then(|m| m.modified()).ok();
+        let stamp = theme_stamp(&w.path);
         if stamp.is_none() || stamp == w.stamp {
             return;
         }
@@ -4421,6 +4439,27 @@ pub fn modal_loop(dialog: HWND, owner: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A debug build sees a theme pack's sheet saved, not only its theme.css.
+    #[test]
+    fn a_theme_is_new_when_a_file_it_imports_is() {
+        let dir = std::env::temp_dir().join(format!("phai-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("themes/harbour")).unwrap();
+        std::fs::write(dir.join("theme.css"), "@import \"themes/harbour/theme.css\";").unwrap();
+        std::fs::write(dir.join("themes/harbour/theme.css"), "@import \"phai:ocean\";\n@import \"more.css\";").unwrap();
+        std::fs::write(dir.join("themes/harbour/more.css"), "button { border-radius: 9px; }").unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for f in ["theme.css", "themes/harbour/theme.css", "themes/harbour/more.css"] {
+            std::fs::File::options().write(true).open(dir.join(f)).unwrap().set_modified(then).unwrap();
+        }
+        let before = theme_stamp(&dir.join("theme.css")).unwrap();
+        // the pack's own import, two files down, saved now
+        std::fs::File::options().write(true).open(dir.join("themes/harbour/more.css")).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+        assert!(theme_stamp(&dir.join("theme.css")).unwrap() > before);
+        assert!(theme_stamp(&dir.join("gone.css")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A window opened over another goes in its middle, and stays on the owner's screen.
     #[test]

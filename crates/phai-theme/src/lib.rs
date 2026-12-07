@@ -25,8 +25,10 @@
 //! as in a browser. Anything the sheet cannot be read as is an error with its line, never a
 //! silently ignored rule: a theme that half-applies looks like a bug in the control.
 
+pub mod pack;
 pub mod standard;
 mod tokens;
+pub use pack::flatten;
 pub use tokens::{expand_intents, step, BRAND_STEPS};
 
 use std::collections::{BTreeMap, HashMap};
@@ -663,10 +665,24 @@ impl Theme {
     }
 
     /// Whether the theme follows the computer's mode: its `:root` says `color-scheme: light dark`
-    /// (or names `contrast`). A theme that does not stays in its own `:root` whatever the computer
-    /// is set to, as a program written for it was drawn.
+    /// (two modes or more: `light contrast`, `light dark contrast`). A theme that does not stays in
+    /// one mode whatever the computer is set to, as a program written for it was drawn.
     pub fn follows_computer(&self) -> bool {
-        self.given.get("color-scheme").is_some_and(|v| v.split_whitespace().any(|w| w != "light" && w != "only" && w != "normal"))
+        self.scheme_modes().len() > 1
+    }
+
+    /// The one mode the theme is always in when its `:root` names only that one - `color-scheme:
+    /// dark` (or `only dark`), as CSS means it: a pack's dark mode, every time. None: its `:root`.
+    pub fn fixed_mode(&self) -> Option<&str> {
+        match self.scheme_modes().as_slice() {
+            [m] if *m != "light" && self.modes.contains_key(*m) => Some(*m),
+            _ => None,
+        }
+    }
+
+    /// The modes `color-scheme` names (`light`, `dark`, `contrast`), in its order.
+    fn scheme_modes(&self) -> Vec<&str> {
+        self.given.get("color-scheme").map(|v| v.split_whitespace().filter(|w| matches!(*w, "light" | "dark" | "contrast")).collect()).unwrap_or_default()
     }
 
     /// The theme as the computer asks for it now ([`set_computer_mode`]): in its mode when it
@@ -689,11 +705,19 @@ impl Theme {
     /// (`@media (prefers-color-scheme: dark)`, `(prefers-contrast: more)`), every variable that mode
     /// changes. Empty for a theme that does not follow the computer.
     pub fn computer_css(&self) -> String {
+        let base = self.in_mode("");
+        let mut out = String::new();
+        // one mode always (`color-scheme: dark`): the page's :root is that mode's
+        if let Some(m) = self.fixed_mode() {
+            let t = self.in_mode(m);
+            let mut names: Vec<&String> = t.vars.keys().filter(|k| base.vars.get(*k) != t.vars.get(*k)).collect();
+            names.sort();
+            let body: String = names.iter().map(|k| format!(" {k}: {};", t.vars[*k])).collect();
+            return format!(":root {{{body} }}\n");
+        }
         if !self.follows_computer() {
             return String::new();
         }
-        let base = self.in_mode("");
-        let mut out = String::new();
         for (m, media) in [("dark", "(prefers-color-scheme: dark)"), ("contrast", "(prefers-contrast: more)")] {
             if !self.modes.contains_key(m) {
                 continue;
@@ -818,13 +842,21 @@ impl Theme {
 /// Phai's standard theme: light, with its dark and high-contrast modes in the same file.
 pub const LIGHT_CSS: &str = include_str!("../themes/light.css");
 
-/// A built-in sheet by the name an `@import` gives it: `phai:light`, or `phai:dark` - the same
-/// file with its dark mode as its own `:root` (written after the light one, so it wins).
+/// Phai OS's own look: what a form for Phai OS looks like when its project's sheet says nothing
+/// else (`phai:os`; phai-surface lays a project's sheet over it). Only what Phai OS draws its own
+/// way - glass buttons, its colours - so a theme for every platform imports it over the standard
+/// (the gallery's Phai Glass).
+pub const PHAI_OS_CSS: &str = include_str!("../themes/phai-os.css");
+
+/// A built-in sheet by the name an `@import` gives it: `phai:light`; `phai:dark` - the same file
+/// with its dark mode as its own `:root` (written after the light one, so it wins); `phai:os`;
+/// or a pack of the gallery, `phai:ocean` ([`pack::gallery`]).
 pub fn builtin(name: &str) -> Option<String> {
     match name {
         "phai:light" => Some(LIGHT_CSS.to_string()),
         "phai:dark" => Some(LIGHT_CSS.replacen("\n:root.dark {", "\n:root {", 1)),
-        _ => None,
+        "phai:os" => Some(PHAI_OS_CSS.to_string()),
+        _ => pack::builtin_css(name.strip_prefix("phai:")?).map(str::to_string),
     }
 }
 
@@ -841,7 +873,7 @@ impl Theme {
     /// loads is a theme that applies. `@import "phai:light";` and `"phai:dark"` bring in a
     /// built-in theme to change only part of; a file path needs [`load`].
     pub fn parse(css: &str) -> Result<Theme, ThemeError> {
-        Theme::parse_with(css, &|name| Err(format!("{name:?}: only phai:light and phai:dark can be imported here")))
+        Theme::parse_with(css, &|name| Err(format!("{name:?}: only Phai's own sheets (phai:light, phai:dark, the gallery's phai:ocean...) can be imported here")))
     }
 
     /// As [`Theme::parse`], with `files` reading any `@import` that is not built in.
@@ -856,7 +888,12 @@ impl Theme {
         for m in modes.keys() {
             Theme::build(vars.clone(), modes.clone(), raw.clone(), Some(m.clone())).map_err(|e| ThemeError { line: e.line, message: format!("in :root.{m}: {}", e.message) })?;
         }
-        Theme::build(vars, modes, raw, None)
+        let t = Theme::build(vars, modes, raw, None)?;
+        // `color-scheme: dark` alone: always in that mode
+        Ok(match t.fixed_mode().map(str::to_string) {
+            Some(m) => t.in_mode(&m),
+            None => t,
+        })
     }
 
     /// The rules and frames read with the variables of `mode` (None: `:root`'s own).
@@ -1077,7 +1114,7 @@ fn collect(css: &str, source: &str, files: &dyn Fn(&str) -> Result<String, Strin
     while let Some(i) = css.find("@import") {
         let line = line_at(&css, i);
         let end = css[i..].find(';').map(|e| i + e).ok_or_else(|| named(ThemeError { line, message: "@import without ;".into() }))?;
-        let what = css[i + 7..end].trim().trim_matches(|c| c == '"' || c == '\'').to_string();
+        let what = pack::import_name(source, css[i + 7..end].trim().trim_matches(|c| c == '"' || c == '\''));
         let text = match builtin(&what) {
             Some(text) => text,
             None => files(&what).map_err(|m| named(ThemeError { line, message: m }))?,
@@ -2021,6 +2058,14 @@ button.primary { color: blue; }").unwrap().gaps().len(), standard::INTENTS.len()
         let stays = Theme::parse("@import \"phai:light\";\n:root { --brand: #2563eb; }").unwrap();
         assert!(follows.follows_computer() && !stays.follows_computer());
         assert!(!Theme::parse(":root { color-scheme: light; }").unwrap().follows_computer());
+        // one mode only, as CSS means it: a pack's dark mode always, on Windows and the web
+        let dark = Theme::parse("@import \"phai:light\";\n:root { color-scheme: dark; --brand: #2563eb; }").unwrap();
+        assert!(!dark.follows_computer());
+        assert_eq!(dark.fixed_mode(), Some("dark"));
+        assert_eq!(dark.var_color("--surface"), Theme::dark().var_color("--surface"));
+        assert_eq!(dark.for_computer().var_color("--surface"), Theme::dark().var_color("--surface"), "the computer's mode does not move it");
+        assert!(dark.computer_css().starts_with(":root { ") && dark.computer_css().contains("--surface: #202020;"), "{}", dark.computer_css());
+        assert_eq!(Theme::parse(":root { color-scheme: dark; }").unwrap().fixed_mode(), None, "no dark mode to be in");
         assert!(Theme::parse(":root.dark { color-scheme: dark; }").is_err(), "said once, in :root");
         assert_eq!(follows.check(), Vec::new(), "color-scheme is not a variable outside the standard");
         // the computer's mode, as a platform says it (one test, as it is the whole program's)

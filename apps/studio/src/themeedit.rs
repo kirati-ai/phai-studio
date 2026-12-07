@@ -96,77 +96,6 @@ fn groups() -> [(&'static str, &'static [usize]); 5] {
     [(t("Common"), &[0, 1, 2, 10, 20]), (t("Editors"), &[5, 6, 11, 17, 3, 4, 13]), (t("Lists"), &[7, 8, 9]), (t("Bars"), &[16, 15, 14, 12]), (t("Charts and pictures"), &[18, 19, 21])]
 }
 
-/// A ready theme: its name, accent, light or dark, and its own background if it has one.
-pub struct Preset {
-    pub name: &'static str,
-    pub accent: u32,
-    pub dark: bool,
-    pub surface: Option<u32>,
-}
-
-pub const PRESETS: [Preset; 13] = [
-    Preset { name: "Bamboo", accent: 0x12855f, dark: false, surface: None },
-    Preset { name: "Ocean", accent: 0x1c6fd1, dark: false, surface: None },
-    Preset { name: "Royal", accent: 0x6b3fc8, dark: false, surface: None },
-    Preset { name: "Sunset", accent: 0xc8561a, dark: false, surface: None },
-    Preset { name: "Rose", accent: 0xc2185b, dark: false, surface: None },
-    Preset { name: "Teal", accent: 0x00838f, dark: false, surface: None },
-    Preset { name: "Graphite", accent: 0x4a5568, dark: false, surface: None },
-    Preset { name: "Paper", accent: 0x8a5a2b, dark: false, surface: Some(0xfbf8f2) },
-    Preset { name: "Night", accent: 0x2fb487, dark: true, surface: None },
-    Preset { name: "Midnight", accent: 0x4f9cf5, dark: true, surface: Some(0x1b2230) },
-    Preset { name: "Violet", accent: 0xa78bfa, dark: true, surface: None },
-    Preset { name: "Ember", accent: 0xf08a3c, dark: true, surface: None },
-    Preset { name: "Slate", accent: 0x94a3b8, dark: true, surface: Some(0x1e2329) },
-];
-
-fn rgb(v: u32) -> Color {
-    Color::rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
-}
-
-fn hex(c: Color) -> String {
-    colortray::hex(c)
-}
-
-/// Every palette colour of a ready theme: the accent's family made from its accent, the rest
-/// from the standard theme it starts from (its own background, and colours that go with it,
-/// when it has one).
-pub fn preset_vars(p: &Preset) -> Vec<(&'static str, String)> {
-    let base = if p.dark { theme::Theme::dark() } else { theme::Theme::light() };
-    let accent = rgb(p.accent);
-    let (white, black) = (Color::rgb(255, 255, 255), Color::rgb(0, 0, 0));
-    let surface = p.surface.map(rgb).or_else(|| base.var_color("--surface")).unwrap_or(if p.dark { Color::rgb(0x20, 0x20, 0x20) } else { white });
-    VARS.iter()
-        .map(|(name, _)| {
-            let c = match *name {
-                "--accent" | "--brand" => Some(accent),
-                // the intents stay the base theme's (not written into the file)
-                "--secondary" | "--danger" | "--success" | "--warning" | "--info" => None,
-                "--accent-hover" => Some(if p.dark { accent.mix(white, 0.14) } else { accent.mix(black, 0.12) }),
-                "--accent-pressed" => Some(if p.dark { accent.mix(black, 0.16) } else { accent.mix(black, 0.25) }),
-                "--accent-tint" => Some(accent.mix(surface, if p.dark { 0.8 } else { 0.9 })),
-                "--accent-tint-pressed" => Some(accent.mix(surface, if p.dark { 0.72 } else { 0.8 })),
-                "--surface" => Some(surface),
-                // Boxes a shade off the background: white on light, lifted on dark.
-                "--raised" if p.surface.is_some() || p.dark => Some(if p.dark { surface.mix(white, 0.07) } else { white }),
-                // A background of its own: lines and quiet colours leaning to it.
-                "--border" | "--rule" | "--disabled-bg" | "--disabled-border" if p.surface.is_some() => {
-                    let fallback = if p.dark { white } else { black };
-                    let t = match *name {
-                        "--border" => 0.2,
-                        "--rule" => 0.12,
-                        "--disabled-bg" => 0.04,
-                        _ => 0.1,
-                    };
-                    Some(surface.mix(fallback, t))
-                }
-                _ => base.var_color(name),
-            };
-            (*name, c.map(hex).unwrap_or_default())
-        })
-        .collect()
-}
-
 const ID_SAVE: i32 = 1;
 const ID_CANCEL: i32 = 2;
 const ID_UNDO: i32 = 3;
@@ -177,7 +106,7 @@ const ID_SEARCH: i32 = 11;
 /// themes are a menu now, not a row of tiles over them).
 const TOP: i32 = 10;
 
-/// The menu Ready themes: `ID_PRESET + i` is `PRESETS[i]`.
+/// The menu Gallery: `ID_PRESET + i` is `Editor::packs[i]`.
 const ID_PRESET: i32 = 900;
 /// The menu Mode: `ID_MODE + i` is `MODES[i]`; then whether the theme follows the computer.
 const ID_MODE: i32 = 950;
@@ -254,6 +183,8 @@ struct Editor {
     /// The class of the variants table the element is shown with (`variants()`), and its box.
     variant: usize,
     variant_box: HWND,
+    /// The gallery's packs, as the menu Gallery lists them.
+    packs: Vec<crate::gallery::Entry>,
     /// Filling the boxes: their changes are not the person's.
     filling: bool,
     saved: bool,
@@ -263,6 +194,10 @@ struct Editor {
 /// the reader is not taken for a colour by default.
 fn is_colour(p: &str) -> bool {
     matches!(p, "background" | "color" | "border-color" | "accent-color" | "icon-color")
+}
+
+fn hex(c: Color) -> String {
+    colortray::hex(c)
 }
 
 impl Editor {
@@ -527,24 +462,31 @@ impl Editor {
         self.change(css);
     }
 
-    /// A ready theme: its base and every palette colour.
-    fn use_preset(&mut self, k: usize) {
-        let p = &PRESETS[k];
-        let mut css = theme_edit::set_base(&self.css, if p.dark { "phai:dark" } else { "phai:light" });
-        // A copy of the standard light theme from before `--raised`: its white boxes take the
-        // palette's, or a dark theme would keep them white.
-        for sel in ["button", "checkbox, radio", "edit", "combo", "date", "calendar"] {
-            if theme_edit::prop(&css, sel, "background").is_some_and(|v| v.eq_ignore_ascii_case("#ffffff")) {
-                css = theme_edit::set_prop(&css, sel, "background", "var(--raised)");
+    /// A pack of the gallery: the theme starts from it, letting go of the palette colours it set
+    /// itself (its rules stay); a library pack is copied into the project first. Saved with Save.
+    fn use_pack(&mut self, k: usize) {
+        let Some(mut e) = self.packs.get(k).cloned() else { return };
+        if e.place == crate::gallery::Place::Library {
+            let root = crate::cargo::project_of(&self.path).unwrap_or_else(|| self.dir());
+            match e.pack.dir.as_deref().map(|d| crate::gallery::bring_in(&root, d)) {
+                Some(Ok(inside)) => e = inside,
+                Some(Err(err)) => {
+                    win::set_text(self.status, &err);
+                    return;
+                }
+                None => return,
             }
         }
-        for (name, v) in preset_vars(p) {
-            if !v.is_empty() {
-                css = theme_edit::set_var(&css, name, &v);
+        // a pack the project carries, seen from this file's folder
+        let import = match e.place {
+            crate::gallery::Place::Phai => e.import(),
+            _ => {
+                let root = crate::cargo::project_of(&self.path).unwrap_or_else(|| self.dir());
+                crate::relative_to(&self.dir(), &root.join(e.import())).unwrap_or_else(|| e.import())
             }
-        }
-        self.change(css);
-        win::set_text(self.status, &tf("Theme \"{0}\" - every colour can still be changed on the left", &[&t(p.name)]));
+        };
+        self.change(crate::gallery::apply(&self.css, &import));
+        win::set_text(self.status, &tf("Theme \"{0}\" - every colour can still be changed on the left", &[&e.pack.title(phai_ui::text::is_thai())]));
     }
 
     /// The colour tray under a swatch, starting at what its box says.
@@ -561,7 +503,7 @@ impl Editor {
             return;
         }
         match (id, code) {
-            (k, 0) if (ID_PRESET..ID_PRESET + PRESETS.len() as i32).contains(&k) => self.use_preset((k - ID_PRESET) as usize),
+            (k, 0) if (ID_PRESET..ID_PRESET + self.packs.len() as i32).contains(&k) => self.use_pack((k - ID_PRESET) as usize),
             (k, 0) if (ID_MODE..ID_MODE + MODES.len() as i32).contains(&k) => self.show_mode((k - ID_MODE) as usize),
             (ID_FOLLOW, 0) => {
                 // `color-scheme: light dark` in :root, or taken out
@@ -845,18 +787,20 @@ pub fn open(owner: HWND, path: &Path) {
     let bold = win::font(hwnd, 0, true);
     let px = |v| win::px(hwnd, v);
     let at = |h: HWND, x: i32, y: i32, w: i32, ht: i32| win::move_to(h, px(x), px(y), px(w), px(ht));
-    // The ready themes as a menu (the owner: "ควรจะเป็นเมนู ให้เลือก"): the light ones, a line, the dark
+    // The gallery as a menu (the owner: "ควรจะเป็นเมนู ให้เลือก"; docs/theme-plan.md 6): Phai's packs,
+    // a line, the project's and the person's library - the same list as Tools > Theme > Theme Gallery
+    let packs = crate::gallery::entries(crate::cargo::project_of(path).as_deref());
     unsafe {
         let bar = wm::CreateMenu().unwrap_or_default();
         let list = wm::CreatePopupMenu().unwrap_or_default();
-        for (i, p) in PRESETS.iter().enumerate() {
-            if i > 0 && p.dark && !PRESETS[i - 1].dark {
+        for (i, e) in packs.iter().enumerate() {
+            if i > 0 && e.place != packs[i - 1].place {
                 let _ = wm::AppendMenuW(list, wm::MF_SEPARATOR, 0, PCWSTR::null());
             }
-            let name = win::wide(t(p.name));
+            let name = win::wide(&e.label());
             let _ = wm::AppendMenuW(list, wm::MF_STRING, (ID_PRESET + i as i32) as usize, PCWSTR(name.as_ptr()));
         }
-        let title = win::wide(t("Ready themes"));
+        let title = win::wide(t("Gallery"));
         let _ = wm::AppendMenuW(bar, wm::MF_POPUP, list.0 as usize, PCWSTR(title.as_ptr()));
         let _ = wm::SetMenu(hwnd, Some(bar));
     }
@@ -932,7 +876,7 @@ pub fn open(owner: HWND, path: &Path) {
     at(save, 920, 646, 90, 28);
     let cancel = win::button(hwnd, t("Cancel"), ID_CANCEL, font, false);
     at(cancel, 1020, 646, 90, 28);
-    let mut ed = Box::new(Editor { hwnd, path: path.to_path_buf(), original: css.clone(), css, undo: vec![], redo: vec![], font, bold, tree, search, heading, selector_label, vars, props, status, undo_button, redo_button, samples, shown_in_state: None, hint, preview_frame, save, cancel, on: None, mode: 0, mode_menu, variant: 0, variant_box, filling: false, saved: false });
+    let mut ed = Box::new(Editor { hwnd, path: path.to_path_buf(), original: css.clone(), css, undo: vec![], redo: vec![], font, bold, tree, search, heading, selector_label, vars, props, status, undo_button, redo_button, samples, shown_in_state: None, hint, preview_frame, save, cancel, on: None, mode: 0, mode_menu, variant: 0, variant_box, packs, filling: false, saved: false });
     ed.fill_tree();
     ed.show_rows();
     ed.fill();
@@ -969,11 +913,11 @@ pub fn open(owner: HWND, path: &Path) {
                 e.show_mode(m);
             }
         }
-        // `PHAI_THEME_PRESET=N`: ready theme N used (not saved); `PHAI_TRAY_SHOT`: the colour tray
+        // `PHAI_THEME_PRESET=N`: the gallery's pack N used (not saved); `PHAI_TRAY_SHOT`: the colour tray
         // of the first palette colour photographed.
         if let Some(e) = unsafe { win::state::<Editor>(hwnd) } {
-            if let Some(k) = std::env::var("PHAI_THEME_PRESET").ok().and_then(|p| p.parse::<usize>().ok()).filter(|k| *k < PRESETS.len()) {
-                e.use_preset(k);
+            if let Some(k) = std::env::var("PHAI_THEME_PRESET").ok().and_then(|p| p.parse::<usize>().ok()).filter(|k| *k < e.packs.len()) {
+                e.use_pack(k);
             }
             if std::env::var_os("PHAI_TRAY_SHOT").is_some() {
                 win::show_top(hwnd);
@@ -999,24 +943,29 @@ pub fn open(owner: HWND, path: &Path) {
 mod tests {
     use super::*;
 
+    /// The menu Gallery's packs, chosen in the editor: the palette shows each pack's own colours,
+    /// and words stand out from the background in every mode.
     #[test]
-    fn every_ready_theme_makes_a_palette_that_reads() {
-        for p in &PRESETS {
-            let vars = preset_vars(p);
-            assert_eq!(vars.len(), VARS.len());
-            for (name, v) in &vars {
-                assert!(theme::parse_color(v).is_some() || (v.is_empty() && theme::standard::INTENTS.iter().any(|i| format!("--{i}") == *name)), "{} {name}: {v:?}", p.name);
-            }
-            // Words stand out from the background.
-            let get = |n: &str| theme::parse_color(&vars.iter().find(|(k, _)| *k == n).unwrap().1).unwrap();
-            assert!((get("--text").luma() as i32 - get("--surface").luma() as i32).abs() > 120, "{}", p.name);
-            let mut css = theme_edit::set_base("", if p.dark { "phai:dark" } else { "phai:light" });
-            for (name, v) in vars.iter().filter(|(_, v)| !v.is_empty()) {
-                css = theme_edit::set_var(&css, name, v);
-            }
+    fn every_pack_of_the_gallery_makes_a_palette_that_reads() {
+        let mine = "@import \"phai:light\";
+:root { --accent: #ff0000; }
+button { border-radius: 10px; }
+";
+        for e in crate::gallery::entries(None).iter().filter(|e| e.place == crate::gallery::Place::Phai) {
+            let css = crate::gallery::apply(mine, &e.import());
             let th = theme::Theme::parse(&css).unwrap();
-            assert_eq!(th.var_color("--accent"), Some(rgb(p.accent)), "{}", p.name);
+            assert_eq!(th.var_color("--brand"), e.pack.theme().unwrap().var_color("--brand"), "{}", e.pack.id);
+            for m in [None, Some("dark")] {
+                let th = match m {
+                    Some(m) => th.in_mode(m),
+                    None => th.clone(),
+                };
+                let get = |n: &str| th.var_color(n).unwrap();
+                assert!((get("--text").luma() as i32 - get("--surface").luma() as i32).abs() > 120, "{} {m:?}", e.pack.id);
+                for (name, _) in VARS.iter() {
+                    assert!(th.var_color(name).is_some(), "{} {m:?}: {name}", e.pack.id);
+                }
+            }
         }
     }
 }
-

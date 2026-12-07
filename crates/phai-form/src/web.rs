@@ -826,13 +826,9 @@ pub fn grids_css(forms: &[&FormFile]) -> String {
 }
 
 pub fn theme_css(theme: &str) -> String {
-    let mut text = theme.to_string();
-    for key in ["phai:light", "phai:dark"] {
-        let import = format!("@import \"{key}\";");
-        if text.contains(&import) {
-            text = text.replace(&import, &phai_ui::theme::builtin(key).unwrap_or_default());
-        }
-    }
+    // Phai's own sheets put in place (phai:light, phai:dark, the gallery's phai:ocean...); a
+    // project's files are put in before (Studio's web build: `phai_theme::flatten` with the files).
+    let mut text = phai_ui::theme::flatten(theme, &|_| Err(String::new())).unwrap_or_else(|_| theme.to_string());
     // What Phai's reader works out and a browser does not: the brand's scale, each intent's shades,
     // in every mode the theme holds.
     if let Ok(t) = phai_ui::theme::Theme::parse(theme) {
@@ -1083,7 +1079,7 @@ pub fn theme_var(theme: &str, name: &str) -> Option<String> {
     if let Some(c) = phai_ui::theme::Theme::parse(theme).ok().and_then(|t| t.var_color(name)) {
         return Some(c.hex());
     }
-    let full = theme.replace("@import \"phai:light\";", phai_ui::theme::STANDARD_CSS).replace("@import \"phai:dark\";", &phai_ui::theme::builtin("phai:dark").unwrap_or_default());
+    let full = phai_ui::theme::flatten(theme, &|_| Err(String::new())).unwrap_or_else(|_| theme.to_string());
     // The last definition wins, as in CSS.
     let mut found = None;
     for line in full.split([';', '{', '}']) {
@@ -1119,6 +1115,10 @@ mod tests {
         assert!(!std.contains("intent"), "no rule left for the placeholder");
         assert!(std.contains("--danger-tint:") && std.contains("--accent: #12855f") && std.contains(":root.dark {"));
         assert!(!std.contains("@media"), "the standard sheet alone does not follow the computer");
+        // a pack of the gallery by its name, as the Windows forms read it
+        let ocean = theme_css("@import \"phai:ocean\";");
+        assert!(!ocean.contains("@import") && ocean.contains("--brand: #1c6fd1"), "{ocean}");
+        assert_eq!(theme_var("@import \"phai:ocean\";", "--brand").as_deref(), Some("#1c6fd1"));
         let follows = theme_css("@import \"phai:light\";\n:root { color-scheme: light dark; }");
         assert!(follows.contains("color-scheme: light dark") && follows.contains("@media (prefers-color-scheme: dark) { :root {"), "{follows}");
         assert_eq!(theme_var("@import \"phai:light\";\n:root { --brand: #2563eb; }", "--accent-hover").as_deref(), Some(phai_ui::theme::Color::rgb(0x25, 0x63, 0xeb).mix(phai_ui::theme::Color::rgb(0, 0, 0), 0.13).hex().as_str()));

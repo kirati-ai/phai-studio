@@ -23,6 +23,21 @@ pub struct Options {
     /// Relative to the crate's `Cargo.toml`: the form file itself, which a debug build's Live
     /// Inspector (F12) saves into.
     pub form_file: Option<String>,
+    /// The files the theme imports - a theme pack the project carries (`@import
+    /// "themes/ocean/theme.css";`), as deep as they go: the name the sheet asks for, and its
+    /// `include_str!` path. Built into the program with the theme, so it reads them where it runs.
+    pub theme_files: Vec<(String, String)>,
+}
+
+/// The theme's imported files as a closure the program reads them through (`parse_with`,
+/// `flatten`): each name its `include_str!`.
+pub(crate) fn theme_files_fn(files: &[(String, String)]) -> String {
+    let mut s = String::from("&|n: &str| match n { ");
+    for (name, path) in files {
+        s += &format!("{} => Ok(include_str!({}).to_string()), ", lit(name), lit(path));
+    }
+    s += "_ => Err(format!(\"@import {n:?}: not built into the program\")) }";
+    s
 }
 
 /// The id a control's window gets: 2000 and up, in form order.
@@ -380,7 +395,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
 
     let from = opts.form_file.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).unwrap_or_else(|| format!("{file}.{}", crate::FORM_EXT));
     if crate::surface::is_phai(f) {
-        return crate::surface::generate(f, &from);
+        return crate::surface::generate_with(f, &from, &opts.theme_files);
     }
     let _ = writeln!(w, "// Made by Phai Studio from {from} - do not change this file; change the form.");
     let _ = writeln!(w, "// Everything here is written again on every save.");
@@ -591,7 +606,12 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     let _ = writeln!(w, "    fn make<E: {events} + 'static>(owner: Option<HWND>, events: E) -> HWND {{");
     let _ = writeln!(w, "        win::init();");
     if let Some(inc) = &opts.theme_include {
-        let _ = writeln!(w, "        if let Ok(sheet) = theme::Theme::parse(include_str!({})) {{", lit(inc));
+        if opts.theme_files.is_empty() {
+            let _ = writeln!(w, "        if let Ok(sheet) = theme::Theme::parse(include_str!({})) {{", lit(inc));
+        } else {
+            // a theme pack the project carries: its files built in beside the theme
+            let _ = writeln!(w, "        if let Ok(sheet) = theme::Theme::parse_with(include_str!({}), {}) {{", lit(inc), theme_files_fn(&opts.theme_files));
+        }
         let _ = writeln!(w, "            theme::set_from_form(sheet);");
         let _ = writeln!(w, "        }}");
     }
@@ -2043,7 +2063,28 @@ mod tests {
     const GENERATED: &str = include_str!("../../../apps/sample/src/main_window_ui.rs");
 
     pub fn sample_options() -> Options {
-        Options { theme_include: Some("../theme.css".into()), theme_watch: Some("theme.css".into()), form_file: Some("src/main_window.phf".into()) }
+        Options { theme_include: Some("../theme.css".into()), theme_watch: Some("theme.css".into()), form_file: Some("src/main_window.phf".into()), ..Default::default() }
+    }
+
+    /// A theme that imports a pack the project carries: the program reads the pack's files from
+    /// its own code, as it reads the theme; with none, the code is as it always was.
+    #[test]
+    fn a_theme_packs_files_are_built_in() {
+        let f = FormFile::parse(FORM).unwrap();
+        let plain = generate(&f, &sample_options());
+        assert!(plain.contains("theme::Theme::parse(include_str!(\"../theme.css\"))"));
+        let files = vec![("themes/ocean/theme.css".to_string(), "../themes/ocean/theme.css".to_string()), ("themes/ocean/more.css".to_string(), "../themes/ocean/more.css".to_string())];
+        let code = generate(&f, &Options { theme_files: files, ..sample_options() });
+        assert!(code.contains("theme::Theme::parse_with(include_str!(\"../theme.css\"), &|n: &str| match n { \"themes/ocean/theme.css\" => Ok(include_str!(\"../themes/ocean/theme.css\").to_string()), \"themes/ocean/more.css\" => Ok(include_str!(\"../themes/ocean/more.css\").to_string()), _ => Err("), "{code}");
+        // the closure the program gets reads as the theme reader asks
+        let css = "@import \"themes/ocean/theme.css\";";
+        let read = |n: &str| match n {
+            "themes/ocean/theme.css" => Ok("@import \"phai:ocean\";\n@import \"more.css\";".to_string()),
+            "themes/ocean/more.css" => Ok("button { border-radius: 9px; }".to_string()),
+            _ => Err(format!("@import {n:?}: not built into the program")),
+        };
+        let th = phai_ui::theme::Theme::parse_with(css, &read).unwrap();
+        assert_eq!(th.var_color("--brand").unwrap().hex(), "#1c6fd1");
     }
 
     /// The sample program builds from `main_window_ui.rs`, so the generator's output compiles; and

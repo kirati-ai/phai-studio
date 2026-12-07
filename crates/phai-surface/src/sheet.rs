@@ -1,22 +1,23 @@
 //! A form's look from CSS, read by phai-theme as Windows forms' sheets are (the owner, 2026-12-06:
 //! "css ต่างกัน แต่ properties และ method ไม่ต่างกัน"): Phai OS's own look is a sheet,
-//! `themes/phai-glass.css`, and a project's sheet ([`crate::Live::css`]) is laid over it, saying
+//! `phai:os` (phai-theme's `themes/phai-os.css`, where every built-in sheet lives), and a project's sheet ([`crate::Live::css`]) is laid over it, saying
 //! only what it changes. Its rules go by the control's kind (`button`), its classes (`.primary`),
 //! its id (`#ok`) and its state (`:hover`, `:checked`); the more particular wins, as in a browser.
 
 use std::sync::{Arc, OnceLock};
 
-pub use phai_theme::{Color, Query, State, Style, Theme as Sheet, ThemeError};
+pub use phai_theme::{flatten, Color, Query, State, Style, Theme as Sheet, ThemeError};
 
 use crate::Control;
 
-/// Phai OS's own look, as CSS.
-pub const PHAI_GLASS_CSS: &str = include_str!("../themes/phai-glass.css");
+/// Phai OS's own look, as CSS: `phai:os`, kept with the other built-in sheets in phai-theme (it
+/// was this crate's `themes/phai-glass.css` until the theme gallery, 2026-12-07).
+pub const PHAI_GLASS_CSS: &str = phai_theme::PHAI_OS_CSS;
 
 /// Phai OS's own sheet, read once.
 pub fn glass() -> Arc<Sheet> {
     static GLASS: OnceLock<Arc<Sheet>> = OnceLock::new();
-    GLASS.get_or_init(|| Arc::new(Sheet::parse(PHAI_GLASS_CSS).expect("phai-glass.css reads"))).clone()
+    GLASS.get_or_init(|| Arc::new(Sheet::parse(PHAI_GLASS_CSS).expect("phai:os reads"))).clone()
 }
 
 /// A form's sheet from its theme's words and its controls' own (`THEME_CSS`, `OWN_CSS` of its

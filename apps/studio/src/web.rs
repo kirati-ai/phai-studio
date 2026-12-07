@@ -276,6 +276,9 @@ pub fn build(project: &Path, mut say: impl FnMut(&str)) -> Result<WebBuild, Stri
 
     say("index.html, manifest, service worker");
     let theme = std::fs::read_to_string(project.join("theme.css")).unwrap_or_else(|_| "@import \"phai:light\";".into());
+    // a theme pack the project carries (`@import "themes/ocean/theme.css";`) put in place: the
+    // page reads one sheet
+    let theme = phai_ui::theme::flatten(&theme, &|n| std::fs::read_to_string(project.join(n)).map_err(|e| format!("{n}: {e}"))).unwrap_or(theme);
     let main_form = all.iter().find(|(p, _)| p.file_stem().is_some_and(|s| s == "main_window")).or(all.first()).map(|(_, f)| f).ok_or("no form")?;
     let app = WebApp::of(project, &main_form.form.title, &theme);
     let version = version_stamp();

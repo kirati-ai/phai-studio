@@ -73,6 +73,16 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
         for (form, why) in out.failed {
             seen.push(Seen { project: name_of(d), what: format!("ฟอร์มที่ Studio อ่านไม่ได้: {why}"), path: form });
         }
+        // its theme and the theme packs it carries (docs/theme-plan.md 6): each must read
+        let sheet = d.join("theme.css");
+        if sheet.is_file() {
+            if let Err(e) = phai_ui::theme::load(&sheet) {
+                seen.push(Seen { project: name_of(d), what: format!("ธีมของโปรเจกต์อ่านไม่ได้: {}", e.message), path: sheet });
+            }
+        }
+        for why in phai_ui::theme::pack::packs_in(&d.join("themes")).into_iter().filter_map(Result::err) {
+            seen.push(Seen { project: name_of(d), what: format!("ชุดธีมที่อ่านไม่ได้: {why}"), path: d.join("themes") });
+        }
     }
     // the folders beside the workspace that are projects but not in it
     let mut beside: Vec<PathBuf> = std::fs::read_dir(&base).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
@@ -179,6 +189,10 @@ mod tests {
         mk("other/Cargo.toml", "[package]\nname = \"other\"\n");
         mk("early/index.php", "<?php\n");
         mk("app/docs/requests.md", "## รอทำ\n\n### จาก a: one\n\n## ทำแล้ว\n\n### old\n");
+        // a theme pack it carries that does not read; a theme that imports a pack that does
+        mk("app/themes/broken/theme.css", "button { bogus: 1; }");
+        mk("app/themes/harbour/theme.css", "@import \"phai:ocean\";");
+        mk("app/theme.css", "@import \"themes/harbour/theme.css\";");
         let seen = check(&root.join("Phai.phw")).unwrap();
         let has = |p: &str, w: &str| seen.iter().any(|s| s.project == p && s.what.contains(w));
         assert!(has("gone", "ไม่พบโฟลเดอร์"), "{seen:#?}");
@@ -186,12 +200,14 @@ mod tests {
         assert!(has("app-copy", "สำเนาของ app"), "{seen:#?}");
         assert!(has("other", "ไม่อยู่ใน workspace"), "{seen:#?}");
         assert!(!seen.iter().any(|s| s.project == "early"), "no Cargo.toml, no .phj: no project yet");
-        assert_eq!(seen.len(), 4, "{seen:#?}");
+        assert!(has("app", "ชุดธีมที่อ่านไม่ได้") && seen.iter().any(|s| s.what.contains("bogus")), "{seen:#?}");
+        assert!(!has("app", "ธีมของโปรเจกต์อ่านไม่ได้"), "{seen:#?}");
+        assert_eq!(seen.len(), 5, "{seen:#?}");
         // the owner keeps the copy and the other out: no more said of them
         mk("Phai.phw", "name = \"T\"\noutside = \"app-copy, Other\"\n\n[[project]]\npath = \"app/app.phj\"\n\n[[project]]\npath = \"gone/gone.phj\"\n");
         let kept = check(&root.join("Phai.phw")).unwrap();
         assert!(!kept.iter().any(|s| s.project == "app-copy" || s.project == "other"), "{kept:#?}");
-        assert_eq!(kept.len(), 2);
+        assert_eq!(kept.len(), 3);
         let ws = Workspace::read(&root.join("Phai.phw")).unwrap();
         assert_eq!(ws.outside, ["app-copy", "Other"]);
         assert_eq!(Workspace::parse(&ws.write()).unwrap(), ws, "written as read");

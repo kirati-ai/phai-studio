@@ -245,7 +245,7 @@ pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<
     let form = Form { name: &f.form.name, title: &f.form.title, size: f.form.size, controls: &controls };
     // as it opens: the first row of a page list chosen, a progress part way
     let mut live = Live::default();
-    // its look: the form's theme, then its controls' own, over Phai OS's own (phai-glass.css)
+    // its look: the form's theme, then its controls' own, over Phai OS's own (phai:os)
     let theme_css = theme.and_then(|t| std::fs::read_to_string(t).ok()).unwrap_or_default();
     live.css = phai_surface::sheet::layered(&theme_css, &phai_form::surface::own_sheet(f));
     if let Some(first) = controls.iter().find(|c| c.is("nav")) {

@@ -194,6 +194,27 @@ button.outline:hover { background: var(--intent-tint); }
 <p>เมนู <b>Mode</b> ของ Theme Editor เลือกดูและแก้ธีมในโหมดสว่าง มืด หรือคอนทราสต์สูง สีที่ตั้งตอนอยู่ในโหมดมืดจะไปอยู่ใน <code>:root.dark</code> เฉพาะสิ่งที่โหมดนั้นเปลี่ยน และมีข้อ <b>Programs follow the computer's mode</b> ใส่หรือเอา <code>color-scheme</code> ออกให้ Palette มีสีแบรนด์และสีของทุกเจตนา เลือก control ทางซ้ายแล้วเลือก class จากช่องข้างหัวข้อ (เช่น <code>.danger</code>) เพื่อดูและแก้ <code>button.danger</code> ตัวอย่างทางขวาเปลี่ยนตามทันที</p>
 <figure><img class="shot" src="img/theme-editor-mode.png" alt="Theme Editor ในโหมดมืด แก้ปุ่ม button.danger" width="760"><figcaption>Theme Editor ในโหมดมืด เลือกปุ่มกับ class .danger: ปุ่มในตัวอย่างเป็นสีแดงอ่อนของโหมดมืด</figcaption></figure>
 
+<h2>คลังธีม: บรรทัดเดียว ทั้งโปรเจกต์เปลี่ยน</h2>
+<p>ชุดธีม (theme pack) คือโฟลเดอร์หนึ่ง: <code>theme.css</code> กับ <code>theme.toml</code> ที่บอกชื่อ ชื่อไทย ใช้ทำอะไร ใครทำ รุ่น สัญญาอนุญาต และธีมที่ต่อยอดมา (ฟอนต์ ไอคอน ภาพฉากหลัง และ <code>preview.png</code> วางไว้ข้างกันได้) ไผ่มีชุดในตัวให้เลือกแล้ว ทุกชุดมีโหมดสว่างและมืด ผ่านการตรวจความครบและสีตัดกัน:</p>
+<table>
+<tr><th>ชุด</th><th>นำเข้าด้วย</th><th>ลักษณะ</th></tr>
+<tr><td>ไผ่</td><td><code>phai:light</code></td><td>ธีมมาตรฐาน สีเขียวไผ่</td></tr>
+<tr><td>มหาสมุทร</td><td><code>phai:ocean</code></td><td>น้ำเงินเข้ม โหมดมืดเป็นน้ำเงินยามค่ำ</td></tr>
+<tr><td>ราชา</td><td><code>phai:royal</code></td><td>ม่วง</td></tr>
+<tr><td>อาทิตย์ตก</td><td><code>phai:sunset</code></td><td>ส้มอบอุ่น</td></tr>
+<tr><td>กุหลาบ</td><td><code>phai:rose</code></td><td>ชมพูกุหลาบเข้ม</td></tr>
+<tr><td>เขียวน้ำทะเล</td><td><code>phai:teal</code></td><td>เขียวอมฟ้า</td></tr>
+<tr><td>แกรไฟต์</td><td><code>phai:graphite</code></td><td>เทาเงียบ โหมดมืดเป็นสีหินชนวน</td></tr>
+<tr><td>กระดาษ</td><td><code>phai:paper</code></td><td>หมึกน้ำตาลบนกระดาษสีนวล</td></tr>
+<tr><td>แก้วไผ่</td><td><code>phai:glass</code></td><td>หน้าตาของ Phai OS บนทุกแพลตฟอร์ม ปุ่มเป็นหยดน้ำใส</td></tr>
+</table>
+<p>เลือกที่ <b>Tools &gt; Theme &gt; Theme Gallery</b> (หรือเมนู <b>Gallery</b> ใน Theme Editor) Studio เขียนบรรทัดแรกของ <code>theme.css</code> ของโปรเจกต์ให้ แล้วเขียนโค้ดของทุกฟอร์มใหม่ ทุกฟอร์มที่ใช้ธีมของโปรเจกต์ ทุกแพลตฟอร์ม (Windows เว็บ Phai OS) หน้าออกแบบ และโปรแกรม debug ที่รันอยู่ เปลี่ยนตาม สิ่งที่ไฟล์เขียนต่อจากบรรทัดนั้น (ของโปรเจกต์เอง) ยังชนะเสมอ ฟอร์มที่ตั้งธีมของตัวเองไว้ Studio บอกชื่อให้รู้</p>
+<pre><code>@import "phai:ocean";
+button { border-radius: 10px; }   /* ของโปรเจกต์เอง ชนะชุดธีม */</code></pre>
+<p>อยากได้โหมดมืดของชุดธีมตลอดเวลา เขียน <code>:root { color-scheme: dark; }</code> (คำของ CSS เอง เหมือนในเบราว์เซอร์) อยากให้เปลี่ยนตามเครื่อง เขียน <code>color-scheme: light dark</code></p>
+<figure><img class="shot" src="img/theme-gallery.png" alt="ฟอร์มตารางรูปแบบในชุดธีม ไผ่ มหาสมุทร อาทิตย์ตก กระดาษ แกรไฟต์โหมดมืด และแก้วไผ่" width="760"><figcaption>ฟอร์มเดียวกันในหกชุดธีม: เปลี่ยนแค่บรรทัด @import บรรทัดเดียว</figcaption></figure>
+<p><b>ชุดธีมของใครก็ได้</b>: <b>Import Theme Pack...</b> เลือก <code>theme.css</code> หรือ <code>theme.toml</code> ของชุดนั้น Studio คัดลอกทั้งโฟลเดอร์เข้า <code>themes/&lt;ชื่อ&gt;/</code> ของโปรเจกต์ (โปรเจกต์พกทุกอย่างที่มันสร้างจาก) แล้วนำเข้าด้วยเส้นทาง <code>@import "themes/ocean2/theme.css";</code> โปรแกรมที่ build แล้วพกไฟล์ของชุดไปในตัว ไม่ต้องมีโฟลเดอร์อยู่ข้างโปรแกรม <b>Save Theme to Your Library...</b> บันทึกธีมของโปรเจกต์เป็นชุดในคลังของคุณ (<code>%APPDATA%\Phai Studio\themes</code>) ใช้กับโปรเจกต์อื่นได้ หรือส่งโฟลเดอร์ให้คนอื่น <code>phai-studio check</code> บอกชุดธีมของโปรเจกต์ที่อ่านไม่ได้</p>
+
 <h2>แก้นิดเดียว ไม่ต้องคัดลอกทั้งไฟล์</h2>
 <p>ถ้าชอบธีมมาตรฐานอยู่แล้ว แค่อยากเปลี่ยนบางอย่าง เขียนไฟล์ของตัวเองสั้น ๆ แบบนี้ได้</p>
 <pre><code>@import "phai:light";          /* หรือ "phai:dark" ธีมมืด */

@@ -104,7 +104,7 @@ fn create_files(dir: &Path, key: &str) -> std::io::Result<PathBuf> {
         let Some(stem) = rel.strip_prefix("src/").and_then(|r| r.strip_suffix(".phf")) else { continue };
         let text = String::from_utf8_lossy(bytes);
         let form = FormFile::parse(&text).map_err(|e| std::io::Error::other(format!("{rel}: {}", e.message)))?;
-        let opts = codegen::Options { theme_include: Some("../theme.css".into()), theme_watch: Some("theme.css".into()), form_file: Some(rel.to_string()) };
+        let opts = codegen::Options { theme_include: Some("../theme.css".into()), theme_watch: Some("theme.css".into()), form_file: Some(rel.to_string()), ..Default::default() };
         std::fs::write(dir.join("src").join(format!("{stem}_ui.rs")), codegen::generate(&form, &opts))?;
     }
     Ok(dir.join("src").join(t.first))

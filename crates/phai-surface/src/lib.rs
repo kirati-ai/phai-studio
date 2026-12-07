@@ -1221,7 +1221,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 } else if c.is("quiet") {
                     modern::quiet_button(p, r, k, t);
                 } else {
-                    // its look from the sheets (themes/phai-glass.css under the project's): at rest,
+                    // its look from the sheets (phai:os under the project's): at rest,
                     // and where it swells to under the pointer
                     let checked = live.checked.contains(c.id);
                     let rest = sheet::style(live.css.as_deref(), "button", c, sheet::State { checked, ..Default::default() });
@@ -1355,7 +1355,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     p.icon(c.image, r.x, r.y, if c.is("dim") { t.dim } else { t.accent });
                 }
             }
-            // their on colour from the sheet (Phai OS's own: phai-glass.css)
+            // their on colour from the sheet (Phai OS's own: phai:os)
             Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
             Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
             Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),

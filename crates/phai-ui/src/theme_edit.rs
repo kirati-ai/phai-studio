@@ -20,25 +20,20 @@ pub fn vars(css: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The built-in theme the file starts from - `phai:light` or `phai:dark` - if it imports one.
-pub fn base(css: &str) -> Option<&'static str> {
+/// The theme the file starts from - its first `@import`: `phai:light`, `phai:dark`, a pack of the
+/// gallery (`phai:ocean`) or one the project carries (`themes/harbour/theme.css`) - if it has one.
+pub fn base(css: &str) -> Option<String> {
     // Lines outside comments: an `@import` in a comment is an example, not the file's.
-    for line in plain(css).lines() {
-        let l = line.trim();
-        if l.starts_with("@import") {
-            if l.contains("phai:dark") {
-                return Some("phai:dark");
-            }
-            if l.contains("phai:light") {
-                return Some("phai:light");
-            }
-        }
-    }
-    None
+    plain(css).lines().map(str::trim).find(|l| l.starts_with("@import")).map(import_of)
 }
 
-/// The file starting from `phai:light` or `phai:dark` instead: its `@import` line changed, or one
-/// put first.
+/// What an `@import` line imports: `@import "phai:light";` is `phai:light`.
+fn import_of(l: &str) -> String {
+    l.trim_start_matches("@import").trim().trim_end_matches(';').trim().trim_matches(|c| c == '"' || c == '\'').to_string()
+}
+
+/// The file starting from `to` instead (`phai:dark`, `phai:ocean`, `themes/harbour/theme.css`): its
+/// first `@import` line changed, or one put first. Everything after it - the file's own - stays.
 pub fn set_base(css: &str, to: &str) -> String {
     let mut done = false;
     let code = plain(css);
@@ -47,7 +42,7 @@ pub fn set_base(css: &str, to: &str) -> String {
         .zip(code.lines())
         .map(|(line, bare)| {
             let l = bare.trim();
-            if !done && l.starts_with("@import") && (l.contains("phai:light") || l.contains("phai:dark")) {
+            if !done && l.starts_with("@import") {
                 done = true;
                 format!("@import \"{to}\";")
             } else {
@@ -245,15 +240,21 @@ mod tests {
         assert!(crate::theme::Theme::parse(&s).unwrap().var_color("--accent") == crate::theme::parse_color("#4f9cf5"), "changed where it is");
         let s = set_base(css, "phai:dark");
         assert!(s.starts_with("@import \"phai:dark\";\n/*"), "put first, the comment left as it was");
-        assert_eq!(base(&s), Some("phai:dark"));
+        assert_eq!(base(&s).as_deref(), Some("phai:dark"));
     }
 
     #[test]
     fn the_base_and_a_rules_property() {
-        assert_eq!(base(SHEET), Some("phai:light"));
+        assert_eq!(base(SHEET).as_deref(), Some("phai:light"));
         let d = set_base(SHEET, "phai:dark");
         assert!(d.starts_with("@import \"phai:dark\";\n"));
-        assert_eq!(base(&d), Some("phai:dark"));
+        assert_eq!(base(&d).as_deref(), Some("phai:dark"));
+        // a pack: of the gallery, or one the project carries; the file's own lines stay
+        let o = set_base(&d, "phai:ocean");
+        assert_eq!(base(&o).as_deref(), Some("phai:ocean"));
+        let h = set_base(&o, "themes/harbour/theme.css");
+        assert_eq!(base(&h).as_deref(), Some("themes/harbour/theme.css"));
+        assert_eq!(h.matches("@import").count(), d.matches("@import").count());
         assert_eq!(set_base("button { color: red; }", "phai:light"), "@import \"phai:light\";\nbutton { color: red; }");
         assert_eq!(prop(SHEET, "button", "border-radius").as_deref(), Some("4px"));
         let s = set_prop(SHEET, "button", "border-radius", "10px");
