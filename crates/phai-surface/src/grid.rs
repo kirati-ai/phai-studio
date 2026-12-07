@@ -44,6 +44,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{desktop, edit, rgba, Control, Edit, EditKey, Form, Kind, Live, Painter, Rect, Rgb, Theme};
 
+mod marks;
+pub use marks::{icon_rect, icon_room, Bar, Icon, IconShape, Tip, ICON};
+
 /// Rows in a sheet (as a spreadsheet's file can hold them: ECMA-376 18.3.1.73).
 pub const ROWS: u32 = 1_048_576;
 /// Columns in a sheet: `A` to `XFD`.
@@ -216,6 +219,10 @@ pub struct Shown {
     /// Steps of indent from the side the words sit at (about ten pixels each).
     pub indent: u8,
     pub border: Lines,
+    /// A data bar under the words (a conditional format's; [`Bar`]).
+    pub bar: Option<Bar>,
+    /// An icon at the cell's left (a conditional format's icon set; [`Icon`]); the words make room.
+    pub icon: Option<Icon>,
 }
 
 impl Shown {
@@ -302,6 +309,9 @@ pub enum Did {
     Sized,
     /// A filter button was pressed: its column, and where the button is (the list opens under it).
     FilterButton { col: u32, at: crate::Rect },
+    /// The drop arrow of a cell with a list ([`Grid::list_button`]) was pressed: the cell, and
+    /// where the arrow is (the list opens under the cell).
+    ListButton { at: At, rect: crate::Rect },
 }
 
 /// The box typed in over a cell.
@@ -351,6 +361,8 @@ pub enum Part {
     Filter(u32),
     /// The fill handle at the choice's corner.
     Fill,
+    /// The drop arrow beside a cell with a list.
+    List,
     None,
 }
 
@@ -418,6 +430,13 @@ pub struct Grid {
     /// A fill dragged and let go: the cells chosen and the cells the fill reaches, for the program
     /// to fill ([`Grid::take_fill`]).
     pub filled: Option<((At, At), (At, At))>,
+    /// The cell whose drop arrow shows at its right (a validation's list; the program sets it
+    /// to the active cell when that cell has one).
+    pub list_button: Option<At>,
+    /// Cells ringed in red (values that fail their validation).
+    pub circles: Vec<At>,
+    /// A message beside a cell (a validation's input message).
+    pub tip: Option<Tip>,
 }
 
 impl Default for Grid {
@@ -446,6 +465,9 @@ impl Default for Grid {
             zoom: 100,
             fill: None,
             filled: None,
+            list_button: None,
+            circles: Vec::new(),
+            tip: None,
         }
     }
 }
@@ -867,6 +889,9 @@ impl Grid {
             return if t.contains(x, y) { Part::HThumb } else { Part::HTrack(x >= t.right()) };
         }
         if c.contains(x, y) {
+            if self.editing.is_none() && self.list_button_rect(r).is_some_and(|b| b.contains(x, y)) {
+                return Part::List;
+            }
             if let (Some(f), Some(at)) = (&self.filter, self.cell_at(r, x, y)) {
                 if at.row == f.row && (f.first..=f.last).contains(&at.col) && self.filter_button(r, at.col).is_some_and(|b| b.contains(x, y)) {
                     return Part::Filter(at.col);
@@ -1273,6 +1298,15 @@ impl Grid {
                     None => Did::Nothing,
                 };
             }
+            Part::List => {
+                if did != Did::Nothing {
+                    return did;
+                }
+                return match (self.list_button, self.list_button_rect(r)) {
+                    (Some(at), Some(rect)) => Did::ListButton { at, rect },
+                    _ => Did::Nothing,
+                };
+            }
             Part::Fill => {
                 self.drag = Some(Drag::Fill);
                 self.fill = Some(self.selection());
@@ -1598,6 +1632,16 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
                 let (_, x, w) = cols[i];
                 p.fill(Rect::new(x, y, (w - 1).max(0), (h - 1).max(0)), solid(f));
             }
+            if let Some(b) = s.as_ref().and_then(|s| s.bar.as_ref()) {
+                let (_, x, w) = cols[i];
+                marks::draw_bar(p, Rect::new(x, y, w, h), b);
+            }
+            if let Some(ic) = s.as_ref().and_then(|s| s.icon.as_ref()) {
+                let (_, x, w) = cols[i];
+                if let Some(sq) = icon_rect(Rect::new(x, y, w, h), z) {
+                    marks::draw_icon(p, sq, ic);
+                }
+            }
             if let Some(s) = s.as_ref().filter(|s| !s.border.is_none()) {
                 let (_, x, w) = cols[i];
                 borders.push((Rect::new(x, y, w, h), s.border));
@@ -1628,7 +1672,7 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
             }
             // how far the words may run: over empty cells beside, as far as they need
             let (mut a, mut b) = (i, i);
-            let mut room = w - 6 - (f32::from(s.indent) * INDENT as f32 * z) as i32;
+            let mut room = w - 6 - (f32::from(s.indent) * INDENT as f32 * z) as i32 - if s.icon.is_some() { icon_room(z) } else { 0 };
             match s.align {
                 Align::Left => {
                     while room < tw && b + 1 < line.len() && empty(b + 1, &line) {
@@ -1712,7 +1756,8 @@ fn base_of(cell: Rect, s: &Shown, size: f32, z: f32) -> i32 {
 fn words_in(p: &mut dyn Painter, cell: Rect, span: Rect, area: Rect, s: &Shown, z: f32) {
     let size = s.size.unwrap_or_else(cell_size);
     let ink = s.color.unwrap_or(INK);
-    let indent = (f32::from(s.indent) * INDENT as f32 * z) as i32;
+    // an icon at the cell's left: the words begin after it
+    let indent = (f32::from(s.indent) * INDENT as f32 * z) as i32 + if s.icon.is_some() && s.align != Align::Right { icon_room(z) } else { 0 };
     p.clip(rect_and(span, area));
     let lines: Vec<(usize, usize)> = if s.wrap && !s.number { edit::wrap(p, &s.text, size, ((cell.w - 6 - indent).max(8)) as f32) } else { vec![(0, s.text.len())] };
     let step = (size * 1.3).round() as i32;
@@ -1913,6 +1958,7 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, g: &Grid, focused: bool, phase: f
         }
     }
     draw_filter_buttons(p, r, g, t);
+    marks::draw_marks(p, r, g, t);
     p.clip(None);
 }
 

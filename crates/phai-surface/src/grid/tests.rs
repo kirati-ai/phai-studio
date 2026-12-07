@@ -743,3 +743,120 @@ impl Painter for Sizes {
     }
     fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
 }
+
+/// Keeps fills, words, and each `round` with how many of its pixels were painted.
+#[derive(Default)]
+struct Marks {
+    fills: Vec<(Rect, u32)>,
+    rounds: Vec<(Rect, usize)>,
+    words: Vec<(String, i32)>,
+}
+
+impl Painter for Marks {
+    fn fill(&mut self, r: Rect, c: u32) {
+        self.fills.push((r, c));
+    }
+    fn round(&mut self, r: Rect, _: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+        let mut n = 0;
+        for y in r.y..r.bottom() {
+            for x in r.x..r.right() {
+                if paint(x, y, -1.0) >> 24 > 0 {
+                    n += 1;
+                }
+            }
+        }
+        self.rounds.push((r, n));
+    }
+    fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+    fn text(&mut self, s: &str, size: f32, x: i32, _: i32, _: Rgb, b: bool) -> f32 {
+        self.words.push((s.to_string(), x));
+        self.width(s, size, b)
+    }
+    fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+        edit::plain_stops(s).len().saturating_sub(1) as f32 * 7.0
+    }
+    fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+}
+
+#[test]
+fn data_bars_and_icons_are_drawn_in_their_cells_and_the_words_make_room() {
+    let green: Rgb = (99, 190, 123);
+    let solid_bar = Bar { from: 0.0, to: 0.5, color: green, gradient: false, border: None, axis: None };
+    let fading = Bar { from: 0.0, to: 1.0, color: green, gradient: true, border: Some((0, 0, 0)), axis: Some(0.25) };
+    let up = Icon { shape: IconShape::Up, color: (0, 176, 80) };
+    let cells = Some_::with(&[
+        ("A1", Shown { bar: Some(solid_bar), ..Shown::number("50") }),
+        ("A2", Shown { bar: Some(fading), ..Shown::number("100") }),
+        ("B1", Shown { icon: Some(up), ..Shown::text("ไผ่") }),
+        ("C1", Shown { icon: Some(up), ..Shown::number("7") }),
+    ]);
+    let g = Grid::default();
+    let mut p = Marks::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    let a1 = g.cell_rect(R, At::new(0, 0)).unwrap();
+    let green_fills: Vec<Rect> = p.fills.iter().filter(|(_, c)| *c == solid(green)).map(|(r, _)| *r).collect();
+    // the solid bar: half the cell's inside, from its left
+    assert!(green_fills.iter().any(|r| r.x == a1.x + 2 && (r.w - (a1.w - 5) / 2).abs() <= 1 && r.y > a1.y && r.bottom() < a1.bottom()), "{green_fills:?}");
+    // the gradient: bands lighter toward the far end, a border, a dashed axis
+    let a2 = g.cell_rect(R, At::new(1, 0)).unwrap();
+    let bands: Vec<&(Rect, u32)> = p.fills.iter().filter(|(r, _)| r.y == a2.y + 2 && r.w == 4).collect();
+    assert!(bands.len() >= 10 && bands.first().unwrap().1 != bands.last().unwrap().1, "{} bands", bands.len());
+    assert!(p.fills.iter().any(|(r, c)| *c == solid((0, 0, 0)) && r.h == 1 && r.y == a2.y + 2));
+    assert!(p.fills.iter().filter(|(r, c)| *c == solid((40, 40, 40)) && r.w == 1).count() >= 3, "the axis dashed");
+    // the icon at B1's left, painted; its words after it; a number keeps its place at the right
+    let b1 = g.cell_rect(R, At::new(0, 1)).unwrap();
+    let icon = p.rounds.iter().find(|(r, _)| r.x == b1.x + 2).expect("an icon in B1");
+    assert!(icon.1 > 40, "{} pixels", icon.1);
+    let w = p.words.iter().find(|w| w.0 == "ไผ่").unwrap();
+    assert!(w.1 >= b1.x + icon_room(1.0), "words after the icon: {} vs {}", w.1, b1.x);
+    let c1 = g.cell_rect(R, At::new(0, 2)).unwrap();
+    let n = p.words.iter().find(|w| w.0 == "7").unwrap();
+    assert!(n.1 > c1.x + c1.w / 2, "a number stays at the right");
+    // zoomed out so far a cell has no room: no icon
+    assert!(icon_rect(Rect::new(0, 0, 8, 6), 1.0).is_none());
+}
+
+#[test]
+fn every_icon_shape_has_its_own_picture() {
+    let shapes = [
+        IconShape::Up, IconShape::UpRight, IconShape::Right, IconShape::DownRight, IconShape::Down, IconShape::Dot, IconShape::RimDot, IconShape::Triangle,
+        IconShape::Diamond, IconShape::Flag, IconShape::Check, IconShape::Exclaim, IconShape::Cross, IconShape::CheckDot, IconShape::ExclaimDot, IconShape::CrossDot,
+        IconShape::Star(0), IconShape::Star(1), IconShape::Star(2), IconShape::TriUp, IconShape::Dash, IconShape::TriDown, IconShape::Bars(1), IconShape::Bars(3),
+        IconShape::Quarter(0), IconShape::Quarter(2), IconShape::Quarter(4), IconShape::Boxes(1), IconShape::Boxes(3),
+    ];
+    let red: Rgb = (230, 30, 30);
+    let mut seen: Vec<Vec<Option<Rgb>>> = Vec::new();
+    for s in shapes {
+        let ic = Icon { shape: s, color: red };
+        let pic: Vec<Option<Rgb>> = (0..24).flat_map(|j| (0..24).map(move |i| (i, j))).map(|(i, j)| super::marks::shade(&ic, i as f32 / 24.0 - 0.48, j as f32 / 24.0 - 0.48)).collect();
+        let n = pic.iter().filter(|c| c.is_some()).count();
+        assert!(n > 20, "{s:?}: {n} pixels");
+        assert!(!seen.contains(&pic), "{s:?} looks like another");
+        seen.push(pic);
+    }
+}
+
+#[test]
+fn a_list_s_drop_arrow_sits_beside_its_cell_and_a_press_names_the_cell() {
+    let mut g = Grid { list_button: Some(At::new(1, 1)), ..Grid::default() };
+    let b2 = g.cell_rect(R, At::new(1, 1)).unwrap();
+    let b = g.list_button_rect(R).unwrap();
+    assert_eq!((b.x, b.y, b.h), (b2.right(), b2.y, b2.h));
+    assert_eq!(g.hit(R, b.x + 2, b.y + 2), Part::List);
+    assert_eq!(g.press(R, b.x + 2, b.y + 2, false, &NoCells), Did::ListButton { at: At::new(1, 1), rect: b });
+    // typing in the cell hides the arrow; scrolled away, there is none
+    g.begin("x", true);
+    assert_ne!(g.hit(R, b.x + 2, b.y + 2), Part::List);
+    g.cancel();
+    g.top = 5;
+    assert_eq!(g.list_button_rect(R), None);
+    // rings and the message: only those in view are drawn, the message beside its cell
+    g.top = 0;
+    g.circles = (0..5_000).map(|r| At::new(r, 0)).collect();
+    g.tip = Some(Tip { at: At::new(1, 1), title: "จำนวน".into(), text: "ใส่ 1 ถึง 10".into() });
+    let mut p = Marks::default();
+    draw_over(&mut p, R, &g, true, 0.0, &Theme::LIGHT);
+    let rings = p.rounds.iter().filter(|(_, n)| *n > 0).count();
+    assert!(rings > 5 && rings < 60, "{rings} rings");
+    assert!(p.words.iter().any(|w| w.0 == "จำนวน") && p.words.iter().any(|w| w.0 == "ใส่ 1 ถึง 10"));
+}
