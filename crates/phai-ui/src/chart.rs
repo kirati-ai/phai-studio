@@ -43,6 +43,12 @@ struct Chart {
     font: HFONT,
     bold: HFONT,
     tracking: bool,
+    /// Drawn on the screen once: a table given after this grows in.
+    painted: bool,
+    /// When its growing in began; none while it stands still.
+    growing: Option<std::time::Instant>,
+    /// It never grows in: in the designer, which builds it again at every change.
+    still: bool,
 }
 
 fn state<'a>(h: HWND) -> Option<&'a mut Chart> {
@@ -63,11 +69,86 @@ pub fn chart(parent: HWND, id: i32, font: HFONT) -> HWND {
         wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_CLIPSIBLINGS, 0, 0, 10, 10, Some(parent), Some(wm::HMENU(id as isize as *mut _)), Some(win::instance()), None).unwrap_or_default()
     };
     let bold = win::font(h, 0, true);
-    win::set_state(h, Box::new(Chart { chart: phai_chart::Chart::new(), font, bold, tracking: false }));
+    win::set_state(h, Box::new(Chart { chart: phai_chart::Chart::new(), font, bold, tracking: false, painted: false, growing: None, still: false }));
     // the sheet knows it as `chart` (its .class and #id from the form): `chart { background; color;
     // border-color; accent-color }`
     win::register_kind(h, win::Kind::Chart);
     h
+}
+
+/// Whether it ever grows in (true, as made): false keeps it still whatever the theme says - the
+/// designer, which builds the chart again at every change.
+pub fn set_growing(h: HWND, on: bool) {
+    if let Some(c) = state(h) {
+        c.still = !on;
+        if !on {
+            stop_growing(h, c);
+        }
+    }
+}
+
+/// Its marks grow in from nothing over the theme's `transition` for `chart` (`chart { transition:
+/// 400ms ease-out }`): as it is first shown with a table, and when a new table or kind is given.
+/// Not when it says no transition, when Windows' "Animation effects" are off, nor for a point
+/// added ([`add_point`]: the chart moves along as it is). The axes stand still; only the marks grow.
+fn grow_in(h: HWND) {
+    let Some(c) = state(h) else { return };
+    let ms = win::style_of(h, win::Kind::Chart, theme::State::default()).transition.map_or(0, |t| t.0);
+    if c.still || ms <= 0 || c.chart.data.labels.is_empty() || !motion_on() {
+        stop_growing(h, c);
+        return;
+    }
+    c.chart.grow = 0.0;
+    c.growing = Some(std::time::Instant::now());
+    unsafe {
+        wm::SetTimer(Some(h), GROW_TIMER, 15, None);
+    }
+}
+
+fn stop_growing(h: HWND, c: &mut Chart) {
+    c.chart.grow = 1.0;
+    if c.growing.take().is_some() {
+        unsafe {
+            let _ = wm::KillTimer(Some(h), GROW_TIMER);
+        }
+    }
+}
+
+/// One step of its growing in, on its timer.
+fn grow_step(h: HWND) {
+    let Some(c) = state(h) else { return };
+    let Some(start) = c.growing else {
+        unsafe {
+            let _ = wm::KillTimer(Some(h), GROW_TIMER);
+        }
+        return;
+    };
+    let (ms, easing) = win::style_of(h, win::Kind::Chart, theme::State::default()).transition.unwrap_or((0, theme::Easing::Ease));
+    let t = if ms > 0 { start.elapsed().as_millis() as f32 / ms as f32 } else { 1.0 };
+    if t >= 1.0 {
+        stop_growing(h, c);
+    } else {
+        c.chart.grow = easing.at(t);
+    }
+    repaint(h);
+}
+
+const GROW_TIMER: usize = 0x6C52;
+
+/// Whether Windows shows animations (Settings > Accessibility > Visual effects > Animation effects).
+fn motion_on() -> bool {
+    let mut on = windows::core::BOOL(1);
+    unsafe {
+        let _ = wm::SystemParametersInfoW(wm::SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), Default::default());
+    }
+    on.as_bool()
+}
+
+/// After a new table or kind: it grows in again, once it has been on the screen.
+fn grow_again(h: HWND) {
+    if state(h).is_some_and(|c| c.painted) {
+        grow_in(h);
+    }
 }
 
 fn change(h: HWND, f: impl FnOnce(&mut phai_chart::Chart)) {
@@ -83,6 +164,9 @@ fn change(h: HWND, f: impl FnOnce(&mut phai_chart::Chart)) {
 pub fn set(h: HWND, name: &str, value: &str) -> bool {
     let mut known = false;
     change(h, |c| known = c.set(name, value));
+    if known && matches!(name, "chart_type" | "data") {
+        grow_again(h);
+    }
     known
 }
 
@@ -128,6 +212,7 @@ pub fn set_data_text(h: HWND, text: &str) {
         // a new table: the part zoomed into may no longer be there
         c.reset_zoom();
     });
+    grow_again(h);
 }
 
 /// Its table as text (as [`set_data_text`]) with its headings `heads` in place of the text's first
@@ -556,7 +641,29 @@ fn look(h: HWND) -> phai_chart::Look {
     let back = st.background.map(rgba).unwrap_or_else(|| rgba(win::window_background_for(h)));
     let text = st.color.map(rgba).unwrap_or_else(|| rgba(win::window_text_for(h)));
     let dark = st.background.map_or(cur.is_dark(), |b| b.is_dark());
-    phai_chart::Look::from_theme(back, text, v("--muted").filter(|_| st.color.is_none()), st.border_color.map(rgba).or(v("--border")), st.accent_color.map(rgba).or(v("--accent")), dark)
+    let mut lk = phai_chart::Look::from_theme(back, text, v("--muted").filter(|_| st.color.is_none()), st.border_color.map(rgba).or(v("--border")), st.accent_color.map(rgba).or(v("--accent")), dark);
+    // its box as CSS says it (`chart { padding: 16px; border-width: 1px; border-radius: 8px }`):
+    // the room inside, a line round it in `border-color`, round corners on the window behind it
+    // (0 as none: the usual room, as on the web, where every box has a padding)
+    lk.pad = st.padding.filter(|p| *p > 0).map(|p| p.min(400) as f32);
+    lk.frame = st.border_width.unwrap_or(0).clamp(0, 40) as f32;
+    lk.radius = st.border_radius.unwrap_or(0).clamp(0, 400) as f32;
+    lk.outside = Some(rgba(win::window_background_for(h)));
+    lk
+}
+
+/// The chart's words and its titles' bold: the fonts its CSS asks for (`chart { font-family;
+/// font-size; font-weight }`, its class's, its id's: the form's Font, Bold and FontFamily), else
+/// the form's.
+fn fonts(h: HWND, c: &Chart) -> (HFONT, HFONT) {
+    let st = win::style_of(h, win::Kind::Chart, theme::State::default());
+    match win::css_font(h, &st) {
+        Some(font) => {
+            let heavy = theme::Style { font_weight: Some(st.font_weight.unwrap_or(400).max(700)), ..st.clone() };
+            (font, win::css_font(h, &heavy).unwrap_or(c.bold))
+        }
+        None => (c.font, c.bold),
+    }
 }
 
 fn words(w: &str) -> String {
@@ -565,8 +672,15 @@ fn words(w: &str) -> String {
 
 fn paint(h: HWND, dc: HDC, r: RECT) {
     let Some(c) = state(h) else { return };
+    if !c.painted {
+        // first on the screen: it grows in, if the theme asks
+        c.painted = true;
+        grow_in(h);
+    }
+    let Some(c) = state(h) else { return };
     let lk = look(h);
-    let mut canvas = Canvas::on(dc, c.font, c.bold);
+    let (font, bold) = fonts(h, c);
+    let mut canvas = Canvas::on(dc, font, bold);
     let scale = win::dpi(h) as f32 / 96.0;
     c.chart.draw(&mut canvas, Rect::new(r.left as f32, r.top as f32, r.right as f32, r.bottom as f32), scale, &lk, &words);
 }
@@ -582,9 +696,9 @@ fn size_of(h: HWND) -> (i32, i32) {
 /// What the chart shows, with nothing the mouse is doing (no box of values, no drag), drawn by
 /// `draw` - for a picture to keep.
 fn still<R>(c: &mut Chart, draw: impl FnOnce(&mut Chart) -> R) -> R {
-    let keep = (c.chart.hot.take(), c.chart.pointer.take(), c.chart.drag.take());
+    let keep = (c.chart.hot.take(), c.chart.pointer.take(), c.chart.drag.take(), std::mem::replace(&mut c.chart.grow, 1.0));
     let out = draw(c);
-    (c.chart.hot, c.chart.pointer, c.chart.drag) = keep;
+    (c.chart.hot, c.chart.pointer, c.chart.drag, c.chart.grow) = keep;
     out
 }
 
@@ -594,8 +708,8 @@ pub fn pixels(h: HWND, w: i32, hh: i32) -> Vec<u8> {
     let lk = look(h);
     let scale = win::dpi(h) as f32 / 96.0;
     let back = lk.back.css();
+    let (font, bold) = fonts(h, c);
     still(c, |c| {
-        let (font, bold) = (c.font, c.bold);
         crate::paint::picture(Some(h), w, hh, &back, |e| {
             let mut canvas = Canvas::on(e.hdc(), font, bold);
             c.chart.draw(&mut canvas, Rect::new(0.0, 0.0, w as f32, hh as f32), scale, &lk, &words);
@@ -620,11 +734,12 @@ pub fn svg(h: HWND) -> String {
         let screen = Gdi::GetDC(None);
         let dc = Gdi::CreateCompatibleDC(Some(screen));
         Gdi::ReleaseDC(None, screen);
+        let (font, bold) = fonts(h, c);
         let mut lf = Gdi::LOGFONTW::default();
-        Gdi::GetObjectW(c.font.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+        Gdi::GetObjectW(font.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
         let face = String::from_utf16_lossy(&lf.lfFaceName[..lf.lfFaceName.iter().position(|x| *x == 0).unwrap_or(32)]);
         let out = {
-            let mut m = Canvas::on(dc, c.font, c.bold);
+            let mut m = Canvas::on(dc, font, bold);
             let line_h = m.text_height();
             let family = format!("'{face}', 'Leelawadee UI', 'Segoe UI', sans-serif");
             still(c, |c| c.chart.svg(w as f32, hh as f32, scale, &lk, &words, line_h, &family, |s, b| m.text_width(s, b)))
@@ -719,8 +834,9 @@ pub fn print(h: HWND) {
         e.draw_picture(e.margin_bounds, w, hh, Some(h), |pe| {
             let Some(c) = state(h) else { return };
             let lk = look(h);
+            let (font, bold) = fonts(h, c);
             still(c, |c| {
-                let mut canvas = Canvas::on(pe.hdc(), c.font, c.bold);
+                let mut canvas = Canvas::on(pe.hdc(), font, bold);
                 c.chart.draw(&mut canvas, Rect::new(0.0, 0.0, w as f32, hh as f32), 1.0, &lk, &words);
             });
         });
@@ -799,6 +915,10 @@ fn with(h: HWND, f: impl FnOnce(&mut phai_chart::Chart) -> bool) {
 extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         wm::WM_ERASEBKGND => LRESULT(1),
+        wm::WM_TIMER if w.0 == GROW_TIMER => {
+            grow_step(h);
+            LRESULT(0)
+        }
         wm::WM_SIZE => {
             repaint(h);
             LRESULT(0)
@@ -974,6 +1094,68 @@ mod tests {
 
     /// The mouse on the window: a drag zooms in, the wheel out goes back to all of it, a
     /// double-click shows all, Escape too; a click on a legend's name hides its series.
+    #[test]
+    fn its_box_fonts_and_growing_in_come_from_the_css() {
+        let (host, h) = a_chart(30);
+        let plain = look(h);
+        assert!(plain.pad.is_none() && plain.frame == 0.0 && plain.radius == 0.0, "no CSS: no room, no frame");
+        let before = fonts(h, state(h).unwrap());
+        // the window's own sheet, as Studio's designer gives a form its theme (not the program's,
+        // which the other tests draw with)
+        let sheet = "chart { padding: 20px; border-width: 2px; border-radius: 6px; font-size: 14pt; font-family: Tahoma; transition: 300ms ease-out }";
+        theme::set_for_window(host.0 as isize, Some(theme::Theme::parse(sheet).unwrap()));
+        let lk = look(h);
+        assert_eq!((lk.pad, lk.frame, lk.radius), (Some(20.0), 2.0, 6.0));
+        let (font, bold) = fonts(h, state(h).unwrap());
+        assert!(font != before.0 && bold != before.1 && font != bold, "its own fonts, the title's bold");
+        let height = |f: HFONT| unsafe {
+            let mut lf = Gdi::LOGFONTW::default();
+            Gdi::GetObjectW(f.into(), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+            (lf.lfHeight.abs(), lf.lfWeight)
+        };
+        assert_eq!(height(font).0, 14 * win::dpi(h) / 72, "14 pt at the window's scale");
+        assert!(height(bold).1 >= 700);
+        // a new table after it was on the screen grows in, if Windows shows animations
+        state(h).unwrap().painted = true;
+        set_data_text(h, "Day, Rain
+Mon, 4
+Tue, 9
+");
+        if motion_on() {
+            let c = state(h).unwrap();
+            assert!(c.growing.is_some() && c.chart.grow == 0.0, "it starts from nothing");
+            // a picture is the whole chart, never a moment of its growing
+            let _ = pixels(h, 300, 200);
+            assert_eq!(state(h).unwrap().chart.grow, 0.0, "the picture left it where it was");
+            let start = std::time::Instant::now();
+            while state(h).unwrap().growing.is_some() && start.elapsed().as_millis() < 3000 {
+                let mut msg = wm::MSG::default();
+                while unsafe { wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE) }.as_bool() {
+                    unsafe {
+                        wm::DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let c = state(h).unwrap();
+            assert!(c.growing.is_none() && c.chart.grow == 1.0, "grown in {:?}", start.elapsed());
+            assert!(start.elapsed().as_millis() >= 250, "over the transition's time");
+        }
+        // adding a point moves it along as it is
+        add_point(h, "Wed", &[3.0]);
+        assert!(state(h).unwrap().growing.is_none());
+        // the designer keeps it still
+        set_growing(h, false);
+        set_data_text(h, "Day, Rain
+Mon, 1
+");
+        assert!(state(h).unwrap().growing.is_none() && state(h).unwrap().chart.grow == 1.0);
+        theme::set_for_window(host.0 as isize, None);
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
     #[test]
     fn the_mouse_zooms_moves_and_shows_all_again() {
         let (host, h) = a_chart(100);

@@ -185,6 +185,10 @@ pub fn make(parent: HWND, c: &Control, id: i32, font: HFONT) -> HWND {
         Kind::Browser => phai_ui::browser::placeholder(parent, id, c.word("url").unwrap_or("")),
         Kind::Chart => {
             let h = phai_ui::chart::chart(parent, id, font);
+            // the designer builds it again at every change: it never grows in there
+            if !TRANSLATE.with(|t| t.get()) {
+                phai_ui::chart::set_growing(h, false);
+            }
             phai_ui::chart::set_title(h, tr(c.text.as_deref().unwrap_or("")));
             let text = c.items.join("\n");
             let heads: Vec<&str> = phai_ui::chart::Data::parse(&text).headers.iter().map(|s| tr(s)).collect();

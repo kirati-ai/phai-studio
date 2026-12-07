@@ -111,8 +111,10 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     c.slice_of.clear();
     let mut at = -90.0 + c.pie_start;
     let edge = if slices.len() > 1 { px(2) } else { 0.0 };
+    // while it grows in, the slices turn out from the start together
+    let grow = c.grow.clamp(0.0, 1.0);
     for (label, v, ci, orig) in &slices {
-        let sweep = if total > 0.0 { (*v / total * 360.0) as f32 } else { 0.0 };
+        let sweep = if total > 0.0 { (*v / total * 360.0) as f32 * grow } else { 0.0 };
         let start = if c.clockwise { at } else { at - sweep };
         c.slices.push((start, sweep));
         c.slice_of.push(*orig);

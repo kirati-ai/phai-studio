@@ -112,7 +112,7 @@
 แก้ได้ในตัวออกแบบจากเมนูลัด (smart tag) <b>แก้ข้อมูล...</b> หรือในโค้ดด้วย <code>set_data_text</code></li>
 <li><b>ChartType</b>: <code>column</code> แท่งตั้ง · <code>bar</code> แท่งนอน · <code>line</code> เส้น · <code>area</code> พื้นที่ ·
 <code>pie</code> วงกลม · <code>doughnut</code> โดนัท · <code>candlestick</code> แท่งเทียน (คอลัมน์ เปิด สูง ต่ำ ปิด) ·
-<code>scatter</code> จุดกระจาย · <code>gauge</code> หน้าปัด · <code>radar</code> ใยแมงมุม · <code>heatmap</code> ตารางสี (ด้านล่าง)</li>
+<code>scatter</code> จุดกระจาย · <code>bubble</code> วงตามขนาด · <code>gauge</code> หน้าปัด · <code>radar</code> ใยแมงมุม · <code>heatmap</code> ตารางสี (ด้านล่าง)</li>
 <li>วงกลมและโดนัทวาด<b>ชุดแรกชุดเดียว</b> ชิ้นละหมวด</li>
 <li><b>ข้อมูลสด</b>: <code>add_point</code> เพิ่มทีละจุด ตั้ง <b>MaxPoints</b> ให้เก็บแค่จุดล่าสุดกี่จุด จุดเก่าหายไปเอง - เหมาะกับราคาหรือค่าจากเครื่องวัด</li>
 <li><b>Legend</b> = False ซ่อนชื่อและสีของแต่ละชุด</li>
@@ -149,11 +149,18 @@ ReferenceLines เส้นประที่ 15 นอต) ย้อนหล�
 <h3>ปรับได้ทุกอย่างใน Properties</h3>
 <p>ทุกค่าของกราฟอยู่ในหน้าต่าง Properties แยกเป็นหมวด และตั้งในโค้ดได้ด้วยชื่อเดียวกัน <code>ui.speed.set("y_max", "30")</code> ทั้งบน Windows และเว็บ:</p>
 <ul><li><b>ทั้งกราฟ</b>: Subtitle บรรทัดที่สอง · TitleAlign · Palette (<code>bright</code> <code>pastel</code> <code>earth</code> <code>gray</code> หรือรายการสี) ·
-PlotBackColor · EmptyText ข้อความตอนยังไม่มีข้อมูล</li>
+PlotBackColor · EmptyText ข้อความตอนยังไม่มีข้อมูล · TooltipFormat รูปแบบตัวเลขในกล่องค่าตามเมาส์ (<code>0.0 kg</code>)</li>
+<li><b>หน้าตาของกล่องกราฟ</b> เป็น CSS เหมือน control อื่น: ตั้งในธีมทีเดียวทุกกราฟ (<code>chart { ... }</code>) หรือทีละกราฟใน Properties -
+<b>Padding</b> ระยะขอบใน · <b>Border width</b> · <b>BorderColor</b> · มุมมน (เส้นรอบกราฟและมุมโค้ง) · <b>FontFamily</b> · <b>Font</b> · <b>Bold</b>
+(ชื่อกราฟเป็นตัวหนาของฟอนต์เดียวกัน) · <b>Transition</b> เช่น <code>400ms ease-out</code> กราฟ<b>ค่อย ๆ โตขึ้นจากศูนย์</b>ตอนเปิดหน้าจอ
+และเมื่อได้ข้อมูลหรือชนิดใหม่ (แกนอยู่นิ่ง <code>add_point</code> ไม่โต) ไม่โตเมื่อเครื่องตั้งให้ลดการเคลื่อนไหว และไม่โตในหน้าออกแบบ<br>
+<code>chart { padding: 16px; border-width: 1px; border-radius: 8px; transition: 400ms ease-out }</code> - ธีมมาตรฐานตั้ง
+<code>chart { transition: 400ms ease-out }</code> ไว้แล้ว ตั้ง <code>transition: none</code> ถ้าอยากให้นิ่ง</li>
 <li><b>แกน X แกน Y และแกน Y2 (ขวา)</b> แต่ละแกน: Min Max Step MinorStep · Title ชื่อแกน · Format รูปแบบตัวเลข
 (<code>0.0</code> <code>#,##0</code> <code>0%</code> <code>฿#,##0</code> <code>0.0 kn</code> <code>000°</code> <code>HH:mm</code>) · Labels คำแทนตัวเลข
 (<code>0=N, 90=E</code>) · Reversed กลับด้าน · Logarithmic · Grid และ MinorGrid (ทึบ ประ จุด) · Crossing · LabelAngle หมุนชื่อที่ยาว</li>
-<li><b>คำอธิบาย</b>: Legend · LegendDocking · LegendTitle · LegendValues ค่าล่าสุดต่อท้ายชื่อ - ตอนรัน <b>คลิกชื่อเพื่อซ่อนหรือแสดงชุดนั้น</b></li>
+<li><b>คำอธิบาย</b>: Legend · LegendDocking · LegendAlign ชิดต้น กลาง หรือท้าย · LegendColumns แบ่งชื่อเป็นกี่คอลัมน์
+(0 = เรียงต่อกันแล้วขึ้นแถวใหม่) · LegendTitle · LegendValues ค่าล่าสุดต่อท้ายชื่อ - ตอนรัน <b>คลิกชื่อเพื่อซ่อนหรือแสดงชุดนั้น</b></li>
 <li><b>แท่งและพื้นที่</b>: Stacked (<code>stacked</code> ซ้อน · <code>percent</code> รวม 100%) · BarWidth · BarCorner</li>
 <li><b>วงกลมและโดนัท</b>: PieStartAngle · PieClockwise · HoleSize · PieLabels (<code>inside</code> บนชิ้น · <code>outside</code> ข้างชิ้นพร้อมเส้นโยง) ·
 PieLabelFormat · Explode ดึงชิ้นออก · OthersBelow รวมชิ้นเล็กเป็น "อื่น ๆ" · CenterText</li>
@@ -165,12 +172,17 @@ PieLabelFormat · Explode ดึงชิ้นออก · OthersBelow รว�
 ช่องที่ว่าง = ตามกราฟ ในโค้ด <code>ui.sales.set_series(2, "axis", "y2")</code></li></ul>
 <h3>ชนิดอื่น ๆ: จุดกระจาย หน้าปัด ใยแมงมุม ตารางสี</h3>
 <ul><li><code>scatter</code> คอลัมน์แรกเป็นตัวเลข จุดอยู่ตามค่าทั้งสองแกน ใส่ <b>trend</b> = <code>linear</code> ที่ชุดข้อมูลเพื่อดูแนวโน้ม</li>
+<li><code>bubble</code> จุดกระจายที่วงใหญ่ตามค่า: <b>คอลัมน์ถัดจากแต่ละชุดคือขนาด</b> เช่น <code>น้ำหนัก, ส่วนสูง, อายุ</code> =
+ชุดส่วนสูงหนึ่งชุด วงใหญ่ตามอายุ (พื้นที่วงตามค่า) ขนาดอยู่ในกล่องค่าด้วย</li>
 <li><code>gauge</code> หน้าปัดของค่าล่าสุดของชุดแรก จาก YMin ถึง YMax แถบสีจาก ReferenceLines (<code>0-15 #86efac ปกติ; 15-25 #fde68a เฝ้าระวัง</code>)</li>
 <li><code>radar</code> แกนละหมวด ชุดละรูป เทียบหลายด้านพร้อมกัน</li>
 <li><code>heatmap</code> แถวคือหมวด คอลัมน์คือชุด สีเข้มตามค่า ตัวเลขในช่องเมื่อมีที่</li></ul>
 <figure><img class="shot" src="img/ctl-chart_more.png" alt="กราฟหกแบบ" width="760">
 <figcaption>เส้นบนแกนขวากับแท่ง จุดกระจายกับเส้นแนวโน้ม หน้าปัด ใยแมงมุม ตารางสี และโดนัทที่ชื่ออยู่ข้างชิ้น -
 ตั้งใน Properties ทั้งหมด ไม่มีโค้ด (ตัวอย่าง <code>chart_more</code>)</figcaption></figure>
+<figure><img class="shot" src="img/ctl-chart_style.png" alt="กราฟวงตามขนาด คำอธิบายสามคอลัมน์ และคำอธิบายด้านขวา" width="760">
+<figcaption>bubble (วงใหญ่ตามอายุ TooltipFormat <code>0 cm</code>) ในกล่องที่ CSS ตั้ง (Padding 20, เส้นรอบ มุมมน 10, Transition) ·
+LegendColumns 3 กับ LegendAlign center และ FontFamily Tahoma · คำอธิบายด้านขวาอยู่กลางด้าน - ตัวอย่าง <code>chart_style</code></figcaption></figure>
 <h3>ตอนรัน: ขยาย เลื่อน ส่งออก</h3>
 <ul><li><b>Zoom</b> (<code>x</code>): ลากเลือกช่วงหรือหมุนล้อเมาส์เพื่อขยาย ลากด้วยปุ่มกลางหรือกด Ctrl เพื่อเลื่อน <b>ดับเบิลคลิก</b>หรือ Esc กลับแสดงทั้งหมด ·
 <code>y</code> ขยายแกนค่า · <code>xy</code> ทั้งสอง · <code>none</code> ปิด ข้อมูลสดที่เข้ามาระหว่างขยาย ส่วนที่ดูเลื่อนตาม</li>
@@ -223,7 +235,7 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><code>set_data_text(text: &amp;str)</code></td><td>ใส่ข้อมูลเป็นข้อความ บรรทัดละแถว คั่นด้วยจุลภาค บรรทัดแรกคือหัวคอลัมน์</td></tr>
 <tr><td><code>add_point(label: &amp;str, values: &amp;[f64])</code></td><td>เพิ่มจุดต่อท้าย: ชื่อของจุด (เวลา วัน) กับค่าของแต่ละชุด</td></tr>
 <tr><td><code>set_max_points(n: usize)</code></td><td>เก็บจุดล่าสุดไว้กี่จุด จุดเก่าสุดหายไปก่อน (0 = เก็บทั้งหมด)</td></tr>
-<tr><td><code>set_type(kind: &amp;str)</code></td><td>ชนิดกราฟ: <code>"column"</code>, <code>"bar"</code>, <code>"line"</code>, <code>"area"</code>, <code>"pie"</code>, <code>"doughnut"</code>, <code>"candlestick"</code>, <code>"scatter"</code>, <code>"gauge"</code>, <code>"radar"</code>, <code>"heatmap"</code>, <code>"compass"</code>, <code>"windrose"</code>, <code>"windsock"</code></td></tr>
+<tr><td><code>set_type(kind: &amp;str)</code></td><td>ชนิดกราฟ: <code>"column"</code>, <code>"bar"</code>, <code>"line"</code>, <code>"area"</code>, <code>"pie"</code>, <code>"doughnut"</code>, <code>"candlestick"</code>, <code>"scatter"</code>, <code>"bubble"</code>, <code>"gauge"</code>, <code>"radar"</code>, <code>"heatmap"</code>, <code>"compass"</code>, <code>"windrose"</code>, <code>"windsock"</code></td></tr>
 <tr><td><code>set_title(title: &amp;str)</code></td><td>ชื่อกราฟด้านบน</td></tr>
 <tr><td><code>set_legend(on: bool)</code></td><td>แสดงชื่อและสีของแต่ละชุดหรือไม่</td></tr>
 <tr><td><code>set_axis(min: Option&lt;f64&gt;, max: Option&lt;f64&gt;, step: Option&lt;f64&gt;)</code></td><td>แกนค่าตายตัว: ต่ำสุด สูงสุด ระยะห่าง (<code>None</code> = ตามข้อมูล) เช่น <code>set_axis(Some(0.0), Some(20.0), Some(2.0))</code></td></tr>
@@ -304,8 +316,8 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><b>Border width</b></td><td><span class="muted">-</span></td><td>ความหนาของขอบ (พิกเซล) - #id { border-width }</td></tr>
 <tr><td><b>Animation</b></td><td><span class="muted">-</span></td><td>สีเคลื่อนไหวเอง: blink 1s infinite (กะพริบ), pulse 1.5s infinite (เต้น), fade-in 400ms (ค่อย ๆ ปรากฏ) หรือ @keyframes ในธีม - #id { animation }</td></tr>
 <tr><td><b>FontFamily</b></td><td><span class="muted">-</span></td><td>แบบตัวอักษรของข้อความ เช่น Consolas สำหรับ log ส่วน Segoe UI คือแบบของ Windows เอง</td></tr>
-<tr><td><b>Transition</b></td><td><span class="muted">-</span></td><td>สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }</td></tr>
-<tr><td><b>ChartType</b></td><td><code>column</code></td><td>วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) ถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย) จุดกระจาย X-Y (scatter) หน้าปัดเข็มพร้อมแถบสี (gauge) ใยแมงมุม (radar) หรือตารางสี (heatmap)</td></tr>
+<tr><td><b>Transition</b></td><td><span class="muted">-</span></td><td>สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }</td></tr>
+<tr><td><b>ChartType</b></td><td><code>column</code></td><td>วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) ถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย) จุดกระจาย X-Y (scatter) วงกลมที่ใหญ่ตามคอลัมน์ถัดจากแต่ละชุดข้อมูล (bubble) หน้าปัดเข็มพร้อมแถบสี (gauge) ใยแมงมุม (radar) หรือตารางสี (heatmap)</td></tr>
 <tr><td><b>Sectors</b></td><td><span class="muted">-</span></td><td>ช่วงทิศที่แรเงาบนหน้าปัด ตามเข็มนาฬิกา: 120-200 (หลายช่วงคั่นด้วยจุลภาค; 350-10 ข้ามทิศเหนือ) เช่นทิศที่ห้ามเฮลิคอปเตอร์ลง</td></tr>
 <tr><td><b>SpeedBins</b></td><td><span class="muted">-</span></td><td>ช่วงความเร็วของ wind rose: 5, 10, 20 ได้ 0-5, 5-10, 10-20 และเกิน 20 (ค่านี้ถ้าไม่ตั้ง); beaufort: มาตราโบฟอร์ตเป็นนอต (1-4, 4-7 ... เกิน 64)</td></tr>
 <tr><td><b>Calm</b></td><td><span class="muted">-</span></td><td>ลมสงบของ wind rose: ต่ำกว่าความเร็วนี้ถือว่าสงบ (1 ถ้าไม่ตั้ง; 0 ไม่มีลมสงบ) ร้อยละแสดงตรงกลาง</td></tr>
@@ -318,6 +330,7 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><b>Palette</b></td><td><span class="muted">-</span></td><td>ชุดสีของชุดข้อมูล: bright, pastel, earth หรือ gray หรือรายการสีคั่นด้วยจุลภาค (#12855f, #3b82f6) · เว้นว่าง = ตามสีเน้นของธีม</td></tr>
 <tr><td><b>PlotBackColor</b></td><td><span class="muted">-</span></td><td>สีพื้นในกรอบที่วาด หลังเส้นและแท่ง · เว้นว่าง = สีพื้นของกราฟ</td></tr>
 <tr><td><b>EmptyText</b></td><td><span class="muted">-</span></td><td>ข้อความตอนยังไม่มีข้อมูล · เว้นว่าง = ยังไม่มีข้อมูล</td></tr>
+<tr><td><b>Padding</b></td><td><span class="muted">-</span></td><td>ระยะว่างระหว่างขอบกับสิ่งที่วาด (พิกเซล); ว่างหรือ 0: 12 - #id { padding }</td></tr>
 <tr class="group"><td colspan="3">พฤติกรรม</td></tr>
 <tr><td><b>ใช้งานได้</b></td><td><code>True</code></td><td>ใช้งานได้ หรือแสดงเป็นสีเทา</td></tr>
 <tr><td><b>มองเห็น</b></td><td><code>True</code></td><td>แสดงเมื่อเปิดหน้าต่างหรือไม่</td></tr>
@@ -339,8 +352,11 @@ fn pie_clicked(&amp;mut self, ui: &amp;ChartDemoUi) {
 <tr><td><b>Legend</b></td><td><code>True</code></td><td>แสดงสีและชื่อของแต่ละชุดข้อมูลด้านบน (ข้างวงกลมสำหรับกราฟวงกลม)</td></tr>
 <tr><td><b>LegendDocking</b></td><td><code>top</code></td><td>ตำแหน่งคำอธิบายชุดข้อมูล: ด้านบน (top) ด้านขวา (right) หรือด้านล่าง (bottom)</td></tr>
 <tr><td><b>LegendTitle</b></td><td><span class="muted">-</span></td><td>หัวข้อเหนือรายชื่อในคำอธิบาย</td></tr>
+<tr><td><b>LegendAlign</b></td><td><code>start</code></td><td>ชื่อในคำอธิบายชุดข้อมูลอยู่ตรงไหน: ชิดต้น (ซ้าย หรือบนสุดเมื่ออยู่ด้านขวา) กลาง หรือชิดท้าย</td></tr>
+<tr><td><b>LegendColumns</b></td><td><code>0</code></td><td>แบ่งชื่อในคำอธิบายชุดข้อมูลเป็นกี่คอลัมน์ กว้างเท่ากัน; 0: เรียงต่อกันไปและขึ้นแถวใหม่เท่าที่ต้องใช้ (คอลัมน์เดียวเมื่ออยู่ด้านขวา)</td></tr>
 <tr><td><b>LegendValues</b></td><td><code>False</code></td><td>แสดงค่าล่าสุดของแต่ละชุดต่อท้ายชื่อในคำอธิบาย เช่น Wind 1  8.6 kn</td></tr>
 <tr class="group"><td colspan="3">กราฟ</td></tr>
+<tr><td><b>TooltipFormat</b></td><td><span class="muted">-</span></td><td>รูปแบบตัวเลขในกล่องค่าที่ขึ้นตรงเมาส์ แบบเดียวกับ YFormat เช่น 0.0 kg, #,##0, ฿#,##0; ว่าง: เขียนแบบแกน Y</td></tr>
 <tr><td><b>Stacked</b></td><td><code>none</code></td><td>แท่งและพื้นที่วางเคียงกัน (none) ซ้อนกัน (stacked) หรือซ้อนเป็นร้อยละรวม 100% (percent)</td></tr>
 <tr><td><b>BarWidth</b></td><td><span class="muted">-</span></td><td>ความกว้างของแท่งเทียบกับช่อง: 0.1 ถึง 1 (หรือ 10 ถึง 100) · เว้นว่าง = 0.72</td></tr>
 <tr><td><b>BarCorner</b></td><td><span class="muted">-</span></td><td>ความมนของมุมแท่ง เป็นพิกเซล · เว้นว่าง = มนเล็กน้อย · 0 = เหลี่ยม</td></tr>

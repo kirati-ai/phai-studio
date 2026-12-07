@@ -14,6 +14,8 @@ mod chart_history_demo;
 mod chart_history_demo_ui;
 mod chart_more_demo;
 mod chart_more_demo_ui;
+mod chart_style_demo;
+mod chart_style_demo_ui;
 mod checkbox_demo;
 mod checkbox_demo_ui;
 mod checkedlist_demo;
@@ -103,6 +105,7 @@ fn main() {
         "chart" => chart_demo_ui::ChartDemoUi::run(chart_demo::ChartDemo::default()),
         "chart_history" => chart_history_demo_ui::ChartHistoryDemoUi::run(chart_history_demo::ChartHistoryDemo::default()),
         "chart_more" => chart_more_demo_ui::ChartMoreDemoUi::run(chart_more_demo::ChartMoreDemo::default()),
+        "chart_style" => chart_style_demo_ui::ChartStyleDemoUi::run(chart_style_demo::ChartStyleDemo::default()),
         "checkbox" => checkbox_demo_ui::CheckboxDemoUi::run(checkbox_demo::CheckboxDemo::default()),
         "checkedlist" => checkedlist_demo_ui::CheckedlistDemoUi::run(checkedlist_demo::CheckedlistDemo::default()),
         "colordialog" => colordialog_demo_ui::ColordialogDemoUi::run(colordialog_demo::ColordialogDemo::default()),

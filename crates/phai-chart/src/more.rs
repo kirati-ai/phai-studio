@@ -15,6 +15,8 @@ pub(crate) fn gauge(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale
     let most = c.marks.iter().filter(|m| !m.along_x).map(|m| m.to.unwrap_or(m.from)).fold(value.unwrap_or(0.0), f64::max);
     let t = ticks(&c.y, 0.0, most.max(1e-9), px(160.0), px(40.0), None, true, None);
     let (lo, hi) = (t.lo, t.hi);
+    // while it grows in, the needle rises from the lowest and its number counts up
+    let value = value.map(|v| lo + (v - lo) * c.grow.clamp(0.0, 1.0) as f64);
     let w = r.right - r.left - 2.0 * pad;
     let h = r.bottom - top - pad;
     // a 240-degree arc: its circle as wide as there is room for, its foot cut off below
@@ -89,6 +91,7 @@ pub(crate) fn radar(c: &mut Chart, s: &mut dyn Surface, mut r: Rect, mut top: f3
         (cx + a.cos() * rad * f, cy + a.sin() * rad * f)
     };
     let frac = |v: f64| (((v - t.lo) / (t.hi - t.lo)).clamp(0.0, 1.0)) as f32;
+    let grow = c.grow.clamp(0.0, 1.0);
     for v in &t.major {
         let f = frac(*v);
         let mut ring: Vec<(f32, f32)> = (0..n).map(|i| at(i, f)).collect();
@@ -112,7 +115,7 @@ pub(crate) fn radar(c: &mut Chart, s: &mut dyn Surface, mut r: Rect, mut top: f3
         let col = colour(c, k);
         let pts: Vec<(f32, f32)> = (0..n).map(|i| {
             let v = c.data.value(i, k);
-            at(i, if v.is_finite() { frac(v) } else { 0.0 })
+            at(i, if v.is_finite() { frac(v) * grow } else { 0.0 })
         }).collect();
         s.polygon(&pts, col.alpha(50));
         let mut ring = pts.clone();
@@ -132,43 +135,21 @@ fn legend(c: &mut Chart, s: &mut dyn Surface, r: &mut Rect, top: &mut f32, scale
     let pad = px(12.0);
     let sw = px(10.0);
     let shown = |k: usize| !c.off.get(k).copied().unwrap_or(false);
-    let faded = |k: usize, col: Rgba| if shown(k) { col } else { col.alpha(70) };
+    let widths: Vec<f32> = entries.iter().map(|(n, _)| sw + px(6.0) + s.text_width(n, false)).collect();
+    let area = Rect::new(r.left + pad, *top, r.right - pad, r.bottom - pad);
+    let laid = crate::legend::lay(&widths, area, c.legend_at, c.legend_align, c.legend_columns, scale);
     let mut hits = Vec::new();
+    for (k, ((name, col), p)) in entries.iter().zip(laid.places).enumerate() {
+        let Some(p) = p else { continue };
+        let faded = |x: Rgba| if shown(k) { x } else { x.alpha(70) };
+        s.round_rect(p.left, p.top + px(4.0), sw, sw, px(3.0), faded(*col), false);
+        s.text(name, Rect::new(p.left + sw + px(6.0), p.top, p.right + 2.0, p.bottom), faded(lk.muted), false, Across::Left, Down::Middle);
+        hits.push((p, k));
+    }
     match c.legend_at {
-        Dock::Top | Dock::Bottom => {
-            let row = if c.legend_at == Dock::Top { *top } else { r.bottom - pad - px(18.0) };
-            let mut x = r.left + pad;
-            for (k, (name, col)) in entries.iter().enumerate() {
-                let w = s.text_width(name, false);
-                if x + sw + px(6.0) + w > r.right - pad {
-                    break;
-                }
-                s.round_rect(x, row + px(4.0), sw, sw, px(3.0), faded(k, *col), false);
-                s.text(name, Rect::new(x + sw + px(6.0), row, x + sw + px(6.0) + w + 2.0, row + px(18.0)), faded(k, lk.muted), false, Across::Left, Down::Middle);
-                hits.push((Rect::new(x, row, x + sw + px(6.0) + w, row + px(18.0)), k));
-                x += sw + px(6.0) + w + px(18.0);
-            }
-            if c.legend_at == Dock::Top {
-                *top += px(26.0);
-            } else {
-                r.bottom -= px(26.0);
-            }
-        }
-        Dock::Right => {
-            let widest = entries.iter().map(|(n, _)| sw + px(6.0) + s.text_width(n, false)).fold(0.0f32, f32::max);
-            let x = r.right - pad - (widest + px(4.0)).min((r.right - r.left) / 3.0);
-            let mut y = *top + px(4.0);
-            for (k, (name, col)) in entries.iter().enumerate() {
-                if y + px(18.0) > r.bottom - pad {
-                    break;
-                }
-                s.round_rect(x, y + px(4.0), sw, sw, px(3.0), faded(k, *col), false);
-                s.text(name, Rect::new(x + sw + px(6.0), y, r.right - pad, y + px(18.0)), faded(k, lk.muted), false, Across::Left, Down::Middle);
-                hits.push((Rect::new(x, y, r.right - pad, y + px(18.0)), k));
-                y += px(20.0);
-            }
-            r.right = x - px(4.0);
-        }
+        Dock::Top => *top += laid.room,
+        Dock::Bottom => r.bottom -= laid.room,
+        Dock::Right => r.right = area.right - laid.room,
     }
     c.legend_hits = hits;
 }

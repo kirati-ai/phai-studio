@@ -26,6 +26,85 @@ use crate::win::{self, el, HWND};
 
 thread_local! {
     static CHARTS: RefCell<HashMap<u32, phai_chart::Chart>> = RefCell::new(HashMap::new());
+    /// Charts drawn on the page once, and when each one's growing in began (`performance.now()`).
+    static SHOWN: RefCell<HashMap<u32, Option<f64>>> = RefCell::new(HashMap::new());
+}
+
+fn now() -> f64 {
+    win::window().performance().map_or(0.0, |p| p.now())
+}
+
+/// Its marks grow in from nothing over its CSS `transition` (`chart { transition: 400ms ease-out }`),
+/// as on Windows: as it is first drawn with a table, and when a new table or kind is given. Not
+/// when the transition is none or the person asked for less motion (`prefers-reduced-motion`),
+/// nor for a point added.
+fn grow_in(h: HWND) {
+    let (ms, _) = transition(h);
+    let calm = win::window().match_media("(prefers-reduced-motion: reduce)").ok().flatten().is_some_and(|m| m.matches());
+    let has_data = CHARTS.with(|c| c.borrow().get(&h.0).is_some_and(|c| !c.data.labels.is_empty()));
+    let start = (ms > 0.0 && !calm && has_data).then(now);
+    SHOWN.with(|s| s.borrow_mut().insert(h.0, start));
+    CHARTS.with(|c| {
+        if let Some(c) = c.borrow_mut().get_mut(&h.0) {
+            c.grow = if start.is_some() { 0.0 } else { 1.0 };
+        }
+    });
+}
+
+/// After a new table or kind: it grows in again, once it has been on the page.
+fn grow_again(h: HWND) {
+    if SHOWN.with(|s| s.borrow().contains_key(&h.0)) {
+        grow_in(h);
+        paint::invalidate(h);
+    }
+}
+
+/// Its CSS transition: how long, milliseconds (the longest of a list), and how it moves.
+fn transition(h: HWND) -> (f64, String) {
+    let style = el(h).and_then(|e| win::window().get_computed_style(&e).ok().flatten());
+    let get = |p: &str| style.as_ref().and_then(|s| s.get_property_value(p).ok()).unwrap_or_default();
+    let ms = get("transition-duration")
+        .split(',')
+        .filter_map(|d| {
+            let d = d.trim();
+            d.strip_suffix("ms").and_then(|n| n.parse::<f64>().ok()).or_else(|| d.strip_suffix('s').and_then(|n| n.parse::<f64>().ok()).map(|s| s * 1000.0))
+        })
+        .fold(0.0, f64::max);
+    (ms.min(10_000.0), get("transition-timing-function").split(',').next().unwrap_or("ease").trim().to_string())
+}
+
+/// How far along at `t` (0 to 1), as the theme's easings move on Windows.
+fn ease(kind: &str, t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    match kind {
+        "linear" => t,
+        "ease-in" => t * t * t,
+        "ease-out" => 1.0 - (1.0 - t).powi(3),
+        _ if t < 0.5 => 4.0 * t * t * t,
+        _ => 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0,
+    }
+}
+
+/// How far grown it is drawn now; the next frame asked for while it grows.
+fn growing(h: HWND) {
+    if !SHOWN.with(|s| s.borrow().contains_key(&h.0)) {
+        // first drawn on the page: it grows in, if its CSS asks
+        grow_in(h);
+    }
+    let Some(start) = SHOWN.with(|s| s.borrow().get(&h.0).copied().flatten()) else { return };
+    let (ms, kind) = transition(h);
+    let t = if ms > 0.0 { ((now() - start) / ms) as f32 } else { 1.0 };
+    let grow = if t >= 1.0 { 1.0 } else { ease(&kind, t) };
+    if t >= 1.0 {
+        SHOWN.with(|s| s.borrow_mut().insert(h.0, None));
+    } else {
+        paint::invalidate(h);
+    }
+    CHARTS.with(|c| {
+        if let Some(c) = c.borrow_mut().get_mut(&h.0) {
+            c.grow = grow;
+        }
+    });
 }
 
 fn change(h: HWND, f: impl FnOnce(&mut phai_chart::Chart)) {
@@ -113,6 +192,10 @@ pub fn chart(h: HWND) {
     CHARTS.with(|c| c.borrow_mut().insert(h.0, phai_chart::Chart::new()));
     paint::on_paint(h, move |e| draw(h, e));
     let Some(e) = el(h) else { return };
+    // the canvas keeps inside its box's round corners (`border-radius`), which the browser draws
+    if let Ok(Some(c)) = e.query_selector(":scope > canvas.phai-paint") {
+        let _ = c.unchecked_into::<web_sys::HtmlElement>().style().set_property("border-radius", "inherit");
+    }
     let target: &web_sys::EventTarget = e.as_ref();
     // The mouse over it: the category there, its values in a box; a drag going on.
     listen(target, "mousemove", move |m: web_sys::MouseEvent| {
@@ -241,6 +324,9 @@ fn command(h: HWND, id: &str) {
 pub fn set(h: HWND, name: &str, value: &str) -> bool {
     let mut known = false;
     change(h, |c| known = c.set(name, value));
+    if known && matches!(name, "chart_type" | "data") {
+        grow_again(h);
+    }
     known
 }
 
@@ -280,6 +366,7 @@ pub fn set_data_text(h: HWND, text: &str) {
         c.hot = None;
         c.reset_zoom();
     });
+    grow_again(h);
 }
 
 /// Its table as text (as [`set_data_text`]) with its headings `heads` in place of the text's first
@@ -426,7 +513,9 @@ fn data_url(mime: &str, text: &str) -> String {
 
 /// The chart's canvas as the page shows it, drawn with nothing the mouse is doing.
 fn still_canvas(h: HWND) -> Option<web_sys::HtmlCanvasElement> {
+    // and grown: a picture is the whole chart, never a moment of its growing in
     let keep = CHARTS.with(|c| c.borrow_mut().get_mut(&h.0).map(|c| (c.hot.take(), c.pointer.take(), c.drag.take())));
+    let grows = SHOWN.with(|s| s.borrow_mut().get_mut(&h.0).and_then(Option::take));
     paint::paint_now(h);
     if let Some(k) = keep {
         CHARTS.with(|c| {
@@ -434,6 +523,9 @@ fn still_canvas(h: HWND) -> Option<web_sys::HtmlCanvasElement> {
                 (c.hot, c.pointer, c.drag) = k;
             }
         });
+    }
+    if grows.is_some() {
+        SHOWN.with(|s| s.borrow_mut().insert(h.0, grows));
     }
     let e = el(h)?;
     let c = e.query_selector(":scope > canvas.phai-paint").ok().flatten()?;
@@ -466,7 +558,10 @@ pub fn svg(h: HWND) -> String {
     CHARTS.with(|c| {
         let mut all = c.borrow_mut();
         let Some(c) = all.get_mut(&h.0) else { return String::new() };
-        c.svg(w, hh, 1.0, &lk, &|w| crate::text::lines(w), line_h, &family, |s, b| m.text_width(s, b))
+        let grow = std::mem::replace(&mut c.grow, 1.0);
+        let out = c.svg(w, hh, 1.0, &lk, &|w| crate::text::lines(w), line_h, &family, |s, b| m.text_width(s, b));
+        c.grow = grow;
+        out
     })
 }
 
@@ -585,10 +680,16 @@ fn look(h: HWND) -> phai_chart::Look {
     let back = get("background-color").or_else(|| var("--surface")).unwrap_or(Rgba::rgb(255, 255, 255));
     let text = get("color").unwrap_or(Rgba::rgb(27, 27, 27));
     let dark = (back.r as u32 * 299 + back.g as u32 * 587 + back.b as u32 * 114) / 1000 < 128;
-    phai_chart::Look::from_theme(back, text, var("--muted"), var("--border"), var("--accent"), dark)
+    let mut lk = phai_chart::Look::from_theme(back, text, var("--muted"), var("--border"), var("--accent"), dark);
+    // its CSS padding is room inside the drawing (the canvas fills the box, padding and all); its
+    // border and round corners the browser draws itself
+    let pad = own.as_ref().and_then(|s| s.get_property_value("padding-top").ok()).and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok());
+    lk.pad = pad.filter(|p| *p > 0.0).map(|p| p.min(400.0));
+    lk
 }
 
 fn draw(h: HWND, e: &PaintEventArgs) {
+    growing(h);
     let lk = look(h);
     let mut s = Canvas { cx: e.context(), font: e.font().to_string(), clipped: false };
     let all = Rect::new(0.0, 0.0, e.width as f32, e.height as f32);

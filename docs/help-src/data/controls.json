@@ -726,7 +726,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -1123,7 +1123,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -1527,7 +1527,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -1938,7 +1938,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -2335,7 +2335,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -2746,7 +2746,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -3171,7 +3171,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -3561,7 +3561,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -3965,7 +3965,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -4418,7 +4418,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -4948,7 +4948,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -5366,7 +5366,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -5679,7 +5679,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -6006,7 +6006,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -6020,7 +6020,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "column",
-          "help": "วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) ถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย) จุดกระจาย X-Y (scatter) หน้าปัดเข็มพร้อมแถบสี (gauge) ใยแมงมุม (radar) หรือตารางสี (heatmap)",
+          "help": "วาดเป็นอะไร: แท่งตั้ง แท่งนอน เส้น พื้นที่ วงกลมหรือโดนัทของชุดข้อมูลแรก แท่งเทียน (เปิด สูงสุด ต่ำสุด ปิด) หน้าปัดเข็มทิศ (เข็มละชุดข้อมูล จากแถวสุดท้าย) wind rose (แต่ละแถวคือทิศและความเร็ว) ถุงลมบนลานจอดเฮลิคอปเตอร์ (ทิศและความเร็วของแถวสุดท้าย) จุดกระจาย X-Y (scatter) วงกลมที่ใหญ่ตามคอลัมน์ถัดจากแต่ละชุดข้อมูล (bubble) หน้าปัดเข็มพร้อมแถบสี (gauge) ใยแมงมุม (radar) หรือตารางสี (heatmap)",
           "name": "ChartType",
           "part": false
         },
@@ -6138,9 +6138,37 @@
         },
         {
           "category": "คำอธิบาย",
+          "default": "start",
+          "help": "ชื่อในคำอธิบายชุดข้อมูลอยู่ตรงไหน: ชิดต้น (ซ้าย หรือบนสุดเมื่ออยู่ด้านขวา) กลาง หรือชิดท้าย",
+          "name": "LegendAlign",
+          "part": false
+        },
+        {
+          "category": "คำอธิบาย",
+          "default": "0",
+          "help": "แบ่งชื่อในคำอธิบายชุดข้อมูลเป็นกี่คอลัมน์ กว้างเท่ากัน; 0: เรียงต่อกันไปและขึ้นแถวใหม่เท่าที่ต้องใช้ (คอลัมน์เดียวเมื่ออยู่ด้านขวา)",
+          "name": "LegendColumns",
+          "part": false
+        },
+        {
+          "category": "คำอธิบาย",
           "default": "False",
           "help": "แสดงค่าล่าสุดของแต่ละชุดต่อท้ายชื่อในคำอธิบาย เช่น Wind 1  8.6 kn",
           "name": "LegendValues",
+          "part": false
+        },
+        {
+          "category": "กราฟ",
+          "default": "",
+          "help": "รูปแบบตัวเลขในกล่องค่าที่ขึ้นตรงเมาส์ แบบเดียวกับ YFormat เช่น 0.0 kg, #,##0, ฿#,##0; ว่าง: เขียนแบบแกน Y",
+          "name": "TooltipFormat",
+          "part": false
+        },
+        {
+          "category": "รูปลักษณ์",
+          "default": "",
+          "help": "ระยะว่างระหว่างขอบกับสิ่งที่วาด (พิกเซล); ว่างหรือ 0: 12 - #id { padding }",
+          "name": "Padding",
           "part": false
         },
         {
@@ -6907,7 +6935,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -7332,7 +7360,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -7757,7 +7785,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -8119,7 +8147,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -8446,7 +8474,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -8815,7 +8843,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -9128,7 +9156,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -9455,7 +9483,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -9740,7 +9768,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -10161,7 +10189,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -10530,7 +10558,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -10913,7 +10941,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -11268,7 +11296,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -11623,7 +11651,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -11992,7 +12020,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -12560,7 +12588,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },
@@ -12946,7 +12974,7 @@
         {
           "category": "รูปลักษณ์",
           "default": "",
-          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out - #id { transition }",
+          "help": "สีค่อย ๆ เปลี่ยนเมื่อสถานะเปลี่ยน เช่น 150ms, 0.3s ease-out (กราฟจะค่อย ๆ โตขึ้นจนเต็มในเวลานี้) - #id { transition }",
           "name": "Transition",
           "part": false
         },

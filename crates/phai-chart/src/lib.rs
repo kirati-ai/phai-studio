@@ -8,6 +8,7 @@
 //! [`Chart::hit`] says what is under the mouse, from where the last drawing put things.
 
 mod dial;
+mod legend;
 mod more;
 pub mod plot;
 pub mod round;
@@ -94,7 +95,7 @@ impl Type {
             "compass" | "dial" => Type::Compass,
             "windrose" | "wind_rose" | "rose" => Type::Windrose,
             "windsock" | "wind_sock" | "helideck" => Type::Windsock,
-            "scatter" | "xy" | "point" => Type::Scatter,
+            "scatter" | "xy" | "point" | "bubble" => Type::Scatter,
             "gauge" | "meter" => Type::Gauge,
             "radar" | "spider" => Type::Radar,
             "heatmap" | "heat_map" | "heat" => Type::Heatmap,
@@ -275,6 +276,14 @@ pub struct Look {
     /// The box with the values under the mouse.
     pub card: Rgba,
     pub palette: Vec<Rgba>,
+    /// Room inside its edge, design pixels (`padding`); none (and 0): 12.
+    pub pad: Option<f32>,
+    /// A line round it this wide, design pixels (`border-width`, in `axis`'s colour), its corners
+    /// this round (`border-radius`), what is outside them `outside` (the window it stands on).
+    /// A browser draws these itself: there they stay 0.
+    pub frame: f32,
+    pub radius: f32,
+    pub outside: Option<Rgba>,
 }
 
 impl Look {
@@ -290,6 +299,10 @@ impl Look {
             axis: line,
             card: if dark { back.mix(Rgba::rgb(255, 255, 255), 0.08) } else { Rgba::rgb(255, 255, 255) },
             palette: palette(accent),
+            pad: None,
+            frame: 0.0,
+            radius: 0.0,
+            outside: None,
         }
     }
 }
@@ -509,6 +522,17 @@ pub struct Chart {
     pub legend_title: String,
     /// Each series' last value after its name.
     pub legend_values: bool,
+    /// The legend's names at the start, the middle or the end of their side.
+    pub legend_align: Across,
+    /// The legend's names in this many columns of one width; 0: each as wide as it is.
+    pub legend_columns: usize,
+    /// How the values in the box under the mouse are written (`0.0 kn`); empty: each series' own.
+    pub tooltip_format: String,
+    /// A scatter chart drawn as bubbles: each series' next column its bubbles' sizes.
+    pub bubble: bool,
+    /// How far it has grown in, 0 to 1 (1: all there): its program moves it while the chart's
+    /// `transition` runs, after its data is replaced.
+    pub grow: f32,
     /// How many categories [`Chart::add_point`] keeps; 0 all.
     pub max_points: usize,
     /// The category (or slice) under the mouse, shown with its values.
@@ -623,6 +647,11 @@ impl Default for Chart {
             legend_at: Dock::Top,
             legend_title: String::new(),
             legend_values: false,
+            legend_align: Across::Left,
+            legend_columns: 0,
+            tooltip_format: String::new(),
+            bubble: false,
+            grow: 1.0,
             max_points: 0,
             hot: None,
             sectors: vec![],
@@ -684,7 +713,8 @@ impl Default for Chart {
 /// Every setting [`Chart::set`] knows, by its `.phf` name (besides each axis' own: `x_`, `y_` and
 /// `y2_` before one of [`AXIS_NAMES`]).
 pub const NAMES: &[&str] = &[
-    "chart_type", "text", "subtitle", "title_align", "legend", "legend_docking", "legend_title", "legend_values", "max_points",
+    "chart_type", "text", "subtitle", "title_align", "legend", "legend_docking", "legend_title", "legend_values", "legend_align",
+    "legend_columns", "tooltip_format", "max_points",
     "sectors", "speed_bins", "calm", "heading", "directions", "palette", "plot_back_color", "empty_text", "markers", "wrap",
     "stacked", "bar_width", "bar_corner", "pie_start", "pie_clockwise", "hole_size", "pie_labels", "pie_format", "explode",
     "others_below", "center_text", "up_color", "down_color", "hollow", "volume", "reference_lines", "zoom", "crosshair",
@@ -707,6 +737,7 @@ impl Chart {
         match name {
             "chart_type" => {
                 self.kind = Type::from_name(v);
+                self.bubble = v.trim().eq_ignore_ascii_case("bubble");
                 self.hot = None;
                 self.view = None;
                 self.yview = None;
@@ -724,6 +755,15 @@ impl Chart {
             "legend_docking" => self.legend_at = Dock::from_name(v),
             "legend_title" => self.legend_title = v.to_string(),
             "legend_values" => self.legend_values = yes(v),
+            "legend_align" => {
+                self.legend_align = match v.trim().to_ascii_lowercase().as_str() {
+                    "center" | "middle" => Across::Center,
+                    "end" | "right" | "bottom" => Across::Right,
+                    _ => Across::Left,
+                }
+            }
+            "legend_columns" => self.legend_columns = v.trim().parse::<usize>().unwrap_or(0).min(12),
+            "tooltip_format" => self.tooltip_format = v.trim().to_string(),
             "max_points" => self.max_points = v.trim().parse::<usize>().unwrap_or(0),
             "sectors" => self.sectors = parse_sectors(v),
             "speed_bins" => self.bins = parse_bins(v),
@@ -1142,7 +1182,29 @@ impl Chart {
             }
             _ => lk,
         };
-        s.fill_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, lk.back);
+        // its frame: what is outside its round corners, its own background, a line round it
+        let (frame, radius) = ((lk.frame * scale).round(), (lk.radius * scale).round());
+        if radius > 0.0 {
+            s.fill_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, lk.outside.unwrap_or(lk.back));
+        }
+        if frame > 0.0 {
+            s.round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, radius, lk.axis, false);
+            s.round_rect(r.left + frame, r.top + frame, r.right - r.left - 2.0 * frame, r.bottom - r.top - 2.0 * frame, (radius - frame).max(0.0), lk.back, false);
+        } else if radius > 0.0 {
+            s.round_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, radius, lk.back, false);
+        } else {
+            s.fill_rect(r.left, r.top, r.right - r.left, r.bottom - r.top, lk.back);
+        }
+        // its padding in place of the 12 pixels every part keeps from the edge (and the frame's width)
+        let inset = lk.pad.map_or(0.0, |p| (p * scale).round() - px(12)) + frame;
+        let r = Rect::new(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset);
+        if r.right - r.left < px(24) || r.bottom - r.top < px(24) {
+            // too small inside its padding: nothing drawn, nothing to click
+            self.xs.clear();
+            self.spots.clear();
+            self.legend_hits.clear();
+            return;
+        }
         let pad = px(12);
         let mut top = r.top + pad;
         if !self.title.is_empty() {
@@ -1189,7 +1251,7 @@ impl Chart {
         // the box with the values for a radar's or a heat map's category under the mouse
         if matches!(self.kind, Type::Radar | Type::Heatmap) {
             if let Some(k) = self.hot.filter(|k| *k < n) {
-                let rows: Vec<(String, String, Rgba)> = series.iter().enumerate().map(|(i, name)| (name.clone(), style::format_number(self.data.value(k, i), &self.y.format, 0.01), lk.palette[i % lk.palette.len()])).collect();
+                let rows: Vec<(String, String, Rgba)> = series.iter().enumerate().map(|(i, name)| (name.clone(), style::format_number(self.data.value(k, i), if self.tooltip_format.is_empty() { &self.y.format } else { &self.tooltip_format }, 0.01), lk.palette[i % lk.palette.len()])).collect();
                 let at = self.pointer.map_or((r.left + r.right) / 2.0, |p| p.0);
                 let heading = self.data.labels[k].clone();
                 tip(s, r, scale, lk, at, Rect::new(r.left, top, r.right, r.bottom), &heading, &rows);
@@ -1843,6 +1905,69 @@ Mar, 135, 90");
             l.release(r.left, r.top);
         }
         assert_eq!(l.take_happened().len(), 64);
+    }
+
+    #[test]
+    fn bubbles_take_their_size_from_the_next_column() {
+        let mut c = Chart::new();
+        c.set("chart_type", "bubble");
+        c.data = Data::parse("Height, Weight, Age
+150, 42, 9
+160, 52, 36
+170, 63, 4");
+        let mut s = Count::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 500.0, 300.0), 1.0, &look(), &|w| w.to_string());
+        assert_eq!(c.kind, Type::Scatter);
+        // each bubble's box, as wide as the square root of its size says
+        let boxes: Vec<(f32, usize)> = c.spots.iter().filter(|(r, _, _)| r.right > r.left).map(|(r, _, i)| (r.right - r.left, *i)).collect();
+        assert_eq!(boxes.len(), 3);
+        let w = |i: usize| boxes.iter().find(|b| b.1 == i).unwrap().0;
+        assert!((w(1) / w(0) - 2.0).abs() < 0.1, "36 is twice 9 across: {} {}", w(1), w(0));
+        // the axes keep room at their ends: the first and last bubbles are whole inside the plot
+        for (r, _, i) in &c.spots {
+            assert!(r.left >= c.plot.left - 1.0 && r.right <= c.plot.right + 1.0 && r.top >= c.plot.top - 1.0 && r.bottom <= c.plot.bottom + 1.0, "bubble {i} {r:?} outside {:?}", c.plot);
+        }
+        assert!(c.legend_hits.is_empty(), "one series: no legend, Age is no series");
+        // the size in the box under the mouse, and TooltipFormat on the value
+        c.set("tooltip_format", "0.0 kg");
+        c.hot = Some(1);
+        let mut s = Count::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 500.0, 300.0), 1.0, &look(), &|w| w.to_string());
+        assert!(s.words.iter().any(|w| w == "52.0 kg") && s.words.iter().any(|w| w == "36"), "{:?}", s.words);
+    }
+
+    #[test]
+    fn padding_and_a_frame_keep_it_inside_and_growing_leaves_the_axes_still() {
+        let mut c = line_of(10);
+        c.set("legend", "false");
+        drawn(&mut c);
+        let (plain, ys) = (c.plot, c.yscale.unwrap());
+        let mut lk = look();
+        lk.pad = Some(30.0);
+        lk.frame = 2.0;
+        lk.radius = 8.0;
+        let mut s = Pen::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 600.0, 300.0), 1.0, &lk, &|w| w.to_string());
+        assert!(c.plot.left >= plain.left + 18.0 && c.plot.top >= plain.top + 18.0, "{:?} {:?}", c.plot, plain);
+        // grown half way: the same axis, the line nearer its foot
+        let full = drawn(&mut c);
+        let top_full = full.lines.iter().flatten().map(|p| p.1).fold(f32::MAX, f32::min);
+        c.grow = 0.5;
+        let half = drawn(&mut c);
+        assert_eq!((c.yscale.unwrap().lo, c.yscale.unwrap().hi), (ys.lo, ys.hi), "the axis does not move");
+        let top_half = half.lines.iter().flatten().map(|p| p.1).fold(f32::MAX, f32::min);
+        assert!(top_half > top_full + 20.0, "{top_half} {top_full}");
+        // a legend's names in two columns at the middle
+        let mut c = Chart::new();
+        c.data = Data::parse("M, Alpha, Beta, Gamma, Delta
+Jan, 1, 2, 3, 4");
+        c.set("legend_columns", "2");
+        c.set("legend_align", "center");
+        drawn(&mut c);
+        let h = &c.legend_hits;
+        assert_eq!(h.len(), 4);
+        assert_eq!(h[0].0.left, h[2].0.left);
+        assert!(h[0].0.left > 100.0, "in the middle: {:?}", h[0].0);
     }
 
     #[test]

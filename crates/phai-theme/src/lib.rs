@@ -103,6 +103,9 @@ pub struct Style {
     /// Design pixels at 96 DPI.
     pub border_width: Option<i32>,
     pub border_radius: Option<i32>,
+    /// Room inside its edge, design pixels - one for every side (`padding: 16px`; of a longer
+    /// `padding`, its first).
+    pub padding: Option<i32>,
     pub font_weight: Option<i32>,
     /// Points.
     pub font_size: Option<i32>,
@@ -352,7 +355,7 @@ impl Style {
         if top.background.is_some() && top.gradient.is_none() {
             self.gradient = None;
         }
-        over!(background, color, border_color, border_width, border_radius, font_weight, font_size, font_family, accent_color, icon_color, transition, gradient, shadow, animation);
+        over!(background, color, border_color, border_width, border_radius, padding, font_weight, font_size, font_family, accent_color, icon_color, transition, gradient, shadow, animation);
         self
     }
 
@@ -509,12 +512,13 @@ enum Prop {
     BackgroundImage,
     BoxShadow,
     Animation,
+    Padding,
 }
 
 /// Every property a sheet may set, in the order a theme editor lists them: what this reader takes,
 /// no more and no less (a property the reader learns is here, or the test fails; the Theme Editor
 /// shows each).
-pub const PROPERTIES: &[&str] = &["background", "background-image", "box-shadow", "color", "border-color", "border-width", "border-radius", "font-weight", "font-size", "font-family", "accent-color", "icon-color", "transition", "animation"];
+pub const PROPERTIES: &[&str] = &["background", "background-image", "box-shadow", "color", "border-color", "border-width", "border-radius", "font-weight", "font-size", "font-family", "accent-color", "icon-color", "transition", "animation", "padding"];
 
 impl Prop {
     /// Every property, each once (its place in [`PROPERTIES`]): a property added to the reader has
@@ -536,6 +540,7 @@ impl Prop {
             Prop::IconColor => 11,
             Prop::Transition => 12,
             Prop::Animation => 13,
+            Prop::Padding => 14,
         }
     }
 
@@ -555,6 +560,7 @@ impl Prop {
             "background-image" => Prop::BackgroundImage,
             "box-shadow" => Prop::BoxShadow,
             "animation" => Prop::Animation,
+            "padding" => Prop::Padding,
             _ => return None,
         })
     }
@@ -575,6 +581,7 @@ impl Prop {
             Prop::BackgroundImage => "background-image",
             Prop::BoxShadow => "box-shadow",
             Prop::Animation => "animation",
+            Prop::Padding => "padding",
         }
     }
 
@@ -1088,6 +1095,7 @@ fn apply(s: &mut Style, p: Prop, v: &Value) {
         (Prop::IconColor, Value::Color(c)) => s.icon_color = Some(*c),
         (Prop::BorderWidth, Value::Number(n)) => s.border_width = Some(*n),
         (Prop::BorderRadius, Value::Number(n)) => s.border_radius = Some(*n),
+        (Prop::Padding, Value::Number(n)) => s.padding = Some(*n),
         (Prop::FontWeight, Value::Number(n)) => s.font_weight = Some(*n),
         (Prop::FontSize, Value::Number(n)) => s.font_size = Some(*n),
         (Prop::FontFamily, Value::Text(f)) => s.font_family = Some(f.clone()),
@@ -1670,6 +1678,8 @@ fn parse_value(prop: Prop, text: &str) -> Option<Value> {
     if prop.is_color() {
         return parse_color(t).map(Value::Color);
     }
+    // `padding: 8px 12px`: one room for every side, its first
+    let t = if prop == Prop::Padding { t.split_whitespace().next().unwrap_or("") } else { t };
     if prop == Prop::FontWeight {
         match t {
             "normal" => return Some(Value::Number(400)),
@@ -1820,6 +1830,10 @@ mod tests {
         let checked = State { checked: true, ..Default::default() };
         let s = t.style(&q("checkbox", &[], None, checked));
         assert_eq!((s.border_radius, s.font_size, s.font_weight, s.border_width), (Some(4), Some(9), Some(700), Some(1)));
+        // padding: one room for every side, of a longer one its first
+        let t = Theme::parse("chart { padding: 16px } #wide { padding: 8px 24px }").unwrap();
+        assert_eq!(t.style(&Query::kind("chart")).padding, Some(16));
+        assert_eq!(t.style(&Query { id: Some("wide"), ..Query::kind("chart") }).padding, Some(8));
     }
 
     #[test]

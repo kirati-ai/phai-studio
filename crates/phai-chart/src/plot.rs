@@ -9,7 +9,7 @@ use crate::style::{format_number, Dash, Empty, Marker, Style, Trend};
 use crate::{clock, nice_step, time_marks, tip, Across, Chart, Dock, Down, Look, Rect, Rgba, Stack, Surface, Type, Zoom};
 
 /// A value axis laid on pixels: `a` where its lowest is, `b` its highest.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scale {
     pub lo: f64,
     pub hi: f64,
@@ -17,6 +17,15 @@ pub struct Scale {
     pub rev: bool,
     pub a: f32,
     pub b: f32,
+    /// Grown in this far (1: all there): a value's place drawn this much of the way from `from`'s.
+    pub grow: f32,
+    pub from: f64,
+}
+
+impl Default for Scale {
+    fn default() -> Scale {
+        Scale { lo: 0.0, hi: 1.0, log: false, rev: false, a: 0.0, b: 1.0, grow: 1.0, from: 0.0 }
+    }
 }
 
 impl Scale {
@@ -36,7 +45,13 @@ impl Scale {
 
     /// Where `v` is, kept a little past the ends (a value past a set axis at its edge).
     pub fn px(&self, v: f64) -> f32 {
-        self.a + (self.b - self.a) * self.t(v).clamp(-0.02, 1.02) as f32
+        let p = self.a + (self.b - self.a) * self.t(v).clamp(-0.02, 1.02) as f32;
+        if self.grow < 1.0 {
+            let base = self.a + (self.b - self.a) * self.t(self.from).clamp(0.0, 1.0) as f32;
+            base + (p - base) * self.grow.max(0.0)
+        } else {
+            p
+        }
     }
 
     /// The value at pixel `p`.
@@ -338,7 +353,10 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     if c.off.len() < ns {
         c.off.resize(ns, false);
     }
-    let shown: Vec<bool> = (0..ns).map(|k| !styles[k].hidden && !c.off[k]).collect();
+    // a bubble chart: X, then each series' Y and its size, the size columns no series of their own
+    let bubble = c.kind == Type::Scatter && c.bubble;
+    let is_size = move |k: usize| bubble && k % 2 == 1;
+    let shown: Vec<bool> = (0..ns).map(|k| !styles[k].hidden && !c.off[k] && !is_size(k)).collect();
     let pal = c.palette.clone().unwrap_or_else(|| lk.palette.clone());
     let colour = |k: usize| styles.get(k).and_then(|st| st.color).unwrap_or(pal[k % pal.len().max(1)]);
     let candle = c.kind == Type::Candlestick;
@@ -366,11 +384,13 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
 
     // --- the legend, where it stands -------------------------------------------------------
     let mut hits: Vec<(Rect, usize)> = Vec::new();
-    if c.legend && (ns > 1 || candle || !c.legend_title.is_empty()) {
+    let real = (0..ns).filter(|k| !is_size(*k)).count();
+    if c.legend && (real > 1 || candle || !c.legend_title.is_empty()) {
         let entries: Vec<(String, Rgba, Option<usize>)> = if candle {
             vec![(words("Up"), c.up, None), (words("Down"), c.down, None)]
         } else {
             (0..ns)
+                .filter(|k| !is_size(*k))
                 .map(|k| {
                     let mut name = if styles[k].legend_text.is_empty() { names[k].clone() } else { styles[k].legend_text.clone() };
                     if c.legend_values {
@@ -396,61 +416,36 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
             }
         };
         let faded = |k: Option<usize>, col: Rgba| if k.is_some_and(|k| !shown[k]) { col.alpha(70) } else { col };
+        // the title first, then each name; where each goes, legend::lay
+        let titled = !c.legend_title.is_empty();
+        let mut widths: Vec<f32> = Vec::new();
+        if titled {
+            widths.push(s.text_width(&c.legend_title, true) + 2.0);
+        }
+        for (name, _, k) in &entries {
+            widths.push(sw(*k) + px(6.0) + s.text_width(name, false));
+        }
+        let area = Rect::new(r.left + pad, top, r.right - pad, r.bottom - pad);
+        let laid = crate::legend::lay(&widths, area, c.legend_at, c.legend_align, c.legend_columns, scale);
+        let mut places = laid.places.into_iter();
+        if titled {
+            if let Some(Some(p)) = places.next() {
+                s.text(&c.legend_title, Rect::new(p.left, p.top, p.right + 2.0, p.bottom), lk.text, true, Across::Left, Down::Middle);
+            }
+        }
+        for ((name, col, k), p) in entries.iter().zip(places) {
+            let Some(p) = p else { continue };
+            let sww = sw(*k);
+            swatch(s, p.left, p.top + px(9.0), *k, faded(*k, *col));
+            s.text(name, Rect::new(p.left + sww + px(6.0), p.top, p.right + 2.0, p.bottom), faded(*k, lk.muted), false, Across::Left, Down::Middle);
+            if let Some(k) = k {
+                hits.push((p, *k));
+            }
+        }
         match c.legend_at {
-            Dock::Top | Dock::Bottom => {
-                let row = if c.legend_at == Dock::Top { top } else { r.bottom - pad - px(18.0) };
-                let mut x = r.left + pad;
-                if !c.legend_title.is_empty() {
-                    let w = s.text_width(&c.legend_title, true);
-                    s.text(&c.legend_title, Rect::new(x, row, x + w + 2.0, row + px(18.0)), lk.text, true, Across::Left, Down::Middle);
-                    x += w + px(12.0);
-                }
-                for (name, col, k) in &entries {
-                    let w = s.text_width(name, false);
-                    let sww = sw(*k);
-                    if x + sww + px(6.0) + w > r.right - pad {
-                        break;
-                    }
-                    swatch(s, x, row + px(9.0), *k, faded(*k, *col));
-                    s.text(name, Rect::new(x + sww + px(6.0), row, x + sww + px(6.0) + w + 2.0, row + px(18.0)), faded(*k, lk.muted), false, Across::Left, Down::Middle);
-                    if let Some(k) = k {
-                        hits.push((Rect::new(x, row, x + sww + px(6.0) + w, row + px(18.0)), *k));
-                    }
-                    x += sww + px(6.0) + w + px(18.0);
-                }
-                if c.legend_at == Dock::Top {
-                    top += px(26.0);
-                } else {
-                    r.bottom -= px(26.0);
-                }
-            }
-            Dock::Right => {
-                let title_w = if c.legend_title.is_empty() { 0.0 } else { s.text_width(&c.legend_title, true) };
-                let mut widest = title_w;
-                for (n, _, k) in &entries {
-                    widest = widest.max(sw(*k) + px(6.0) + s.text_width(n, false));
-                }
-                let w = (widest + px(4.0)).min((r.right - r.left) / 3.0);
-                let x = r.right - pad - w;
-                let mut y = top + px(4.0);
-                if !c.legend_title.is_empty() {
-                    s.text(&c.legend_title, Rect::new(x, y, r.right - pad, y + px(18.0)), lk.text, true, Across::Left, Down::Middle);
-                    y += px(22.0);
-                }
-                for (name, col, k) in &entries {
-                    if y + px(18.0) > r.bottom - pad {
-                        break;
-                    }
-                    let sww = sw(*k);
-                    swatch(s, x, y + px(9.0), *k, faded(*k, *col));
-                    s.text(name, Rect::new(x + sww + px(6.0), y, r.right - pad, y + px(18.0)), faded(*k, lk.muted), false, Across::Left, Down::Middle);
-                    if let Some(k) = k {
-                        hits.push((Rect::new(x, y, r.right - pad, y + px(18.0)), *k));
-                    }
-                    y += px(20.0);
-                }
-                r.right = x - px(4.0);
-            }
+            Dock::Top => top += laid.room,
+            Dock::Bottom => r.bottom -= laid.room,
+            Dock::Right => r.right = area.right - laid.room,
         }
     }
     c.legend_hits = hits;
@@ -469,7 +464,8 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
             if b - a < 1e-12 {
                 (a - 1.0, b + 1.0)
             } else {
-                let p = (b - a) * 0.03;
+                // room at each end: a tenth for bubbles, which are wide, so the end ones are whole
+                let p = (b - a) * if bubble { 0.1 } else { 0.03 };
                 (if c.x.min.is_some() { a } else { a - p }, if c.x.max.is_some() { b } else { b + p })
             }
         }
@@ -544,7 +540,12 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         (lo, hi, any)
     };
     let zero = |y2: bool| !candle && (0..ns).any(|k| shown[k] && styles[k].y2 == y2 && matches!(kinds[k], Type::Column | Type::Bar | Type::Area));
-    let (ylo, yhi, _) = range(false);
+    let (mut ylo, mut yhi, _) = range(false);
+    if bubble && yhi > ylo {
+        // a tenth more above and below: the top and bottom bubbles whole
+        let p = (yhi - ylo) * 0.1;
+        (ylo, yhi) = (ylo - p, yhi + p);
+    }
     let (y2lo, y2hi, has_y2) = range(true);
     let use_y2 = has_y2 && !across;
     let label_h = px(20.0);
@@ -579,9 +580,12 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         return;
     }
     c.plot = plot;
-    let ys = if across { Scale { lo: yt.lo, hi: yt.hi, log: c.y.log, rev: c.y.reversed, a: plot.left, b: plot.right } } else { Scale { lo: yt.lo, hi: yt.hi, log: c.y.log, rev: c.y.reversed, a: plot.bottom, b: plot.top } };
-    let y2s = Scale { lo: y2t.lo, hi: y2t.hi, log: c.y2.log, rev: c.y2.reversed, a: plot.bottom, b: plot.top };
-    let scale_of = |k: usize| if styles[k].y2 && use_y2 { y2s } else { ys };
+    let ys = if across { Scale { lo: yt.lo, hi: yt.hi, log: c.y.log, rev: c.y.reversed, a: plot.left, b: plot.right, grow: 1.0, from: 0.0 } } else { Scale { lo: yt.lo, hi: yt.hi, log: c.y.log, rev: c.y.reversed, a: plot.bottom, b: plot.top, grow: 1.0, from: 0.0 } };
+    let y2s = Scale { lo: y2t.lo, hi: y2t.hi, log: c.y2.log, rev: c.y2.reversed, a: plot.bottom, b: plot.top, grow: 1.0, from: 0.0 };
+    // the marks grow in from the line across zero (or the axis' foot) while the chart's transition runs;
+    // the axes, their numbers and lines stay where they are
+    let grown = |sc: Scale| Scale { grow: c.grow, from: if sc.log { sc.lo } else { c.y.crossing.unwrap_or(0.0).clamp(sc.lo.min(sc.hi), sc.hi.max(sc.lo)) }, ..sc };
+    let scale_of = |k: usize| grown(if styles[k].y2 && use_y2 { y2s } else { ys });
     let along = Along { v0, v1, all: full, a: if across { plot.top } else { plot.left }, b: if across { plot.bottom } else { plot.right }, across, xs: xvals.clone() };
     let pos = |i: usize| -> f32 {
         match &along.xs {
@@ -798,6 +802,7 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     s.clip(Some(Rect::new(plot.left - px(6.0), plot.top - px(6.0), plot.right + px(6.0), plot.bottom + px(1.0))));
     // --- candlesticks ---------------------------------------------------------------------------
     if candle {
+        let ys = grown(ys);
         let w = (slot * c.bar_width.min(0.9)).max(1.0);
         // the volume (a fifth column) as faint bars along the bottom fifth
         if c.volume && c.data.headers.len() >= 6 || c.volume && c.data.values.iter().any(|v| v.len() >= 5) {
@@ -966,7 +971,19 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         }
         // the marks: its own shape, the chart's (Markers), or small dots where there is room
         let m = st.marker.unwrap_or(if c.markers || scatter { Marker::nth(k) } else if slot >= px(16.0) && !close { Marker::Circle } else { Marker::None });
-        if m != Marker::None && points.len() <= (plot.right - plot.left) as usize * 2 {
+        if bubble {
+            // a bubble's area as its size (the next column) is to the largest
+            let most = (0..n).map(|i| c.data.value(i, k + 1)).filter(|v| v.is_finite() && *v > 0.0).fold(0.0, f64::max);
+            // the largest no wider than a tenth of the plot (the room the axes keep at their ends)
+            let biggest = px(24.0).min((plot.right - plot.left).min(plot.bottom - plot.top) / 10.0).max(px(3.0));
+            for &(x, y, i) in &points {
+                let z = c.data.value(i, k + 1);
+                let rr = if most > 0.0 && z.is_finite() && z > 0.0 { (z / most).sqrt() as f32 * biggest } else { 0.0 }.max(px(3.0));
+                s.dot(x, y, rr, col.alpha(if hot == Some(i) { 200 } else { 120 }));
+                s.dot(x, y, px(1.5), col);
+                c.spots.push((Rect::new(x - rr, y - rr, x + rr, y + rr), k, i));
+            }
+        } else if m != Marker::None && points.len() <= (plot.right - plot.left) as usize * 2 {
             let size = st.marker_size.map(|z| z * scale / 2.0).unwrap_or(if scatter { 3.5 * scale } else if c.markers { (slot * 0.2).clamp(1.5 * scale, 3.0 * scale).max(1.5) } else { px(3.0) - 0.5 });
             for &(x, y, _) in &points {
                 if !close {
@@ -1118,13 +1135,16 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
             let heads = ["Open", "High", "Low", "Close", "Volume"];
             let col = if c.data.value(k, 3) >= c.data.value(k, 0) { c.up } else { c.down };
             let cols = if c.volume { 5 } else { 4 };
-            (0..cols).map(|i| (c.data.headers.get(i + 1).cloned().unwrap_or_else(|| words(heads[i])), format_number(c.data.value(k, i), &c.y.format, yt.step_for(1.0).min(1.0) / 10.0), col)).collect()
+            (0..cols).map(|i| (c.data.headers.get(i + 1).cloned().unwrap_or_else(|| words(heads[i])), format_number(c.data.value(k, i), if c.tooltip_format.is_empty() { &c.y.format } else { &c.tooltip_format }, yt.step_for(1.0).min(1.0) / 10.0), col)).collect()
         } else {
             (0..ns)
-                .filter(|j| shown[*j])
+                .filter(|j| shown[*j] || (is_size(*j) && shown[*j - 1]))
                 .map(|j| {
                     let name = if styles[j].legend_text.is_empty() { names[j].clone() } else { styles[j].legend_text.clone() };
-                    (name, format_number(c.data.value(k, j), &y_fmt(j), yt.step_for(c.data.value(k, j))), colour(j))
+                    let v = c.data.value(k, j);
+                    // TooltipFormat over the series' own and the axis'
+                    let fmt = if is_size(j) { String::new() } else if !c.tooltip_format.is_empty() { c.tooltip_format.clone() } else { y_fmt(j) };
+                    (name, format_number(v, &fmt, yt.step_for(v)), colour(if is_size(j) { j - 1 } else { j }))
                 })
                 .collect()
         };

@@ -235,6 +235,11 @@ tabs:selected { color: var(--text); }
 date          { background: var(--raised); color: var(--text); border-color: var(--border); accent-color: var(--accent); }
 calendar      { background: var(--raised); color: var(--text); accent-color: var(--accent); }
 
+/* Charts: their marks grow in over the transition as a chart is first shown and as it is given a
+   new table (the axes stand still; never while Windows or the browser asks for less motion).
+   transition: none keeps them still. */
+chart         { transition: 400ms ease-out; }
+
 /* Progress bars and sliders: background is the track, accent-color what is done or chosen. */
 progress      { background: var(--track); accent-color: var(--accent); border-radius: var(--radius-s); }
 slider        { background: var(--border); color: var(--text); accent-color: var(--accent); border-color: var(--border-strong); }

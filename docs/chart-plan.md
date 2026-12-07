@@ -15,8 +15,16 @@
 (zoom pan crosshair เมนู PNG/SVG/CSV คัดลอก พิมพ์ follow) และเหตุการณ์ point_clicked zoom_changed series_toggled
 บน Windows เว็บ และ designer พร้อมคู่มือ (ctl-chart.html) และตัวอย่าง chart_more
 
-**ยังไม่ทำ:** Animation · Padding · BorderColor · Font/TitleFont ของกราฟเอง (ตอนนี้ตามฟอนต์ของ control) · LegendAlign ·
-LegendColumns · TooltipFormat · bubble (scatter ที่ขนาดจุดตามค่า)
+**ทำแล้วอีกแปดข้อ (2026-12-07, "กราฟ ยังไม่ได้ทำ 8 ข้อ << ทำเลย"):** ตามหลัก "หน้าตาคือ CSS" แต่ละข้อเลือกดังนี้
+- **CSS** (ธีมตั้งได้ทุกกราฟ `chart { }` หรือทีละกราฟใน Properties เป็น `#id { }`): Padding (`padding` ใหม่ใน phai-theme
+  และ Properties) · BorderColor / Border width / มุมมน (`border-color` `border-width` `border-radius` ที่ทุก control มีอยู่แล้ว)
+  · ฟอนต์ของกราฟ (`font-family` `font-size` `font-weight` ชื่อกราฟเป็นตัวหนาของฟอนต์เดียวกัน: ไม่มี TitleFont แยก) ·
+  Animation = `transition` ที่มีอยู่แล้ว (กราฟโตจากศูนย์ในเวลานั้น ตอนขึ้นจอและตอนได้ตารางหรือชนิดใหม่ ไม่โตตอน add_point
+  ไม่โตเมื่อระบบขอให้ลดการเคลื่อนไหว และไม่โตใน designer) จึงไม่มี property "Animation" แยก ปิดได้ด้วย `transition: none`
+- **property ของกราฟ** (เปลี่ยนสิ่งที่วาด): LegendAlign · LegendColumns · TooltipFormat · ChartType `bubble`
+  (คอลัมน์ถัดจากแต่ละชุดคือขนาดวง)
+- ธีมมาตรฐาน phai:light (และ phai:dark) ตั้ง `chart { transition: 400ms ease-out }` (เจ้านาย 2026-12-07: "ใส่ transition ใน phai:light เลย")
+  ทุกกราฟของธีมที่ import phai:light จึงโตตอนเปิด ปิดได้ด้วย `transition: none`
 
 แบ่งเป็น 7 ชั้น จากทั้งกราฟลงไปถึงแต่ละจุด ✔ = มีแล้ว
 
@@ -28,10 +36,10 @@ LegendColumns · TooltipFormat · bubble (scatter ที่ขนาดจุด
 | Text ✔ / TitleAlign / Subtitle | ชื่อกราฟ ชิดซ้าย/กลาง/ขวา ชื่อรองบรรทัดที่สอง |
 | Palette | ชุดสี: `theme` (accent ของธีม) `bright` `pastel` `earth` `gray` หรือรายการสี `#12855f, #3b82f6...` |
 | BackColor ✔ / PlotBackColor / BorderColor | พื้นทั้งกราฟ พื้นในกรอบที่วาด ขอบ (เขียนลง CSS ของ control) |
-| Padding | ระยะขอบใน |
-| Font / TitleFont | ฟอนต์ตัวเลขและชื่อ |
+| Padding ✔ | ระยะขอบใน (CSS `padding`) |
+| Font ✔ / TitleFont | ฟอนต์ตัวเลขและชื่อ (CSS; ชื่อเป็นตัวหนาของฟอนต์เดียวกัน) |
 | EmptyText | ข้อความตอนยังไม่มีข้อมูล ("No data yet") |
-| Animation | ค่อย ๆ ขึ้นตอนเปิดและตอนข้อมูลเปลี่ยน (ปิดได้) |
+| Animation ✔ | ค่อย ๆ ขึ้นตอนเปิดและตอนข้อมูลเปลี่ยน (CSS `transition`; ปิดได้) |
 
 ## 2. แกน (X, Y และ Y ที่สองทางขวา)
 
@@ -86,7 +94,7 @@ LegendColumns · TooltipFormat · bubble (scatter ที่ขนาดจุด
 | compass ✔ | Sectors ✔ · Ticks (ขีดทุกกี่องศา) · Digits (ตัวเลขกลางกี่หลัก) · NeedleStyle · หน่วยใต้ตัวเลข |
 | windrose ✔ | SpeedBins ✔ · Calm ✔ · Directions ✔ · RingStep (วงร้อยละทุกกี่ %) · Colors ของแต่ละช่วงความเร็ว |
 | windsock ✔ | Heading ✔ · FullSpeed (ความเร็วที่ถุงลมเต็ม: 10 นอต) · สีลานจอด |
-| ใหม่: scatter | จุดกระจาย X-Y (สองค่าต่อจุด) · ขนาดจุดจากค่าที่สาม (bubble) |
+| ใหม่: scatter | จุดกระจาย X-Y (สองค่าต่อจุด) · ขนาดจุดจากค่าที่สาม (bubble ✔) |
 | ใหม่: radar | ใยแมงมุม เปรียบเทียบหลายด้าน |
 | ใหม่: gauge | หน้าปัดเข็มเดียวพร้อมช่วงสี เขียว/เหลือง/แดง (ความเร็วลม อุณหภูมิ) |
 | ใหม่: heatmap | ตารางสี (ชั่วโมง × วัน) |
@@ -100,7 +108,7 @@ LegendColumns · TooltipFormat · bubble (scatter ที่ขนาดจุด
 
 ## 6. คำอธิบาย (Legend)
 
-Legend ✔ · LegendDocking ✔ · LegendAlign (ต้น/กลาง/ท้าย) · LegendTitle · LegendColumns (กี่คอลัมน์) ·
+Legend ✔ · LegendDocking ✔ · LegendAlign ✔ (ต้น/กลาง/ท้าย) · LegendTitle · LegendColumns ✔ (กี่คอลัมน์) ·
 LegendValues (ค่าล่าสุดของแต่ละชุดต่อท้ายชื่อ เช่น "Wind 1  8.6 kn") · คลิกเพื่อซ่อน/แสดงชุด
 
 ## 7. ตอนรัน: zoom, export, เครื่องมือ
@@ -110,7 +118,7 @@ LegendValues (ค่าล่าสุดของแต่ละชุดต่
 | Zoom | `none` `x` `y` `xy`: ลากเลือกช่วงเพื่อขยาย ล้อเมาส์ซูม คลิกขวา/ดับเบิลคลิกกลับเต็ม (นิ้วบนจอสัมผัสและเว็บก็ทำได้) |
 | Pan | ลากเลื่อนเมื่อขยายอยู่ |
 | Crosshair | เส้นกากบาทตามเมาส์ พร้อมค่าบนแกน |
-| Tooltip ✔ / TooltipFormat | กล่องค่าตามเมาส์ (มีแล้ว) รูปแบบข้อความ |
+| Tooltip ✔ / TooltipFormat ✔ | กล่องค่าตามเมาส์ (มีแล้ว) รูปแบบข้อความ |
 | ContextMenu | คลิกขวามีเมนู: คัดลอกภาพ · บันทึกเป็น PNG / SVG · บันทึกข้อมูลเป็น CSV · พิมพ์ · กลับเต็ม |
 | Follow | ข้อมูลสด: เลื่อนตามจุดล่าสุด หยุดเลื่อนเมื่อผู้ใช้ซูมดูย้อนหลัง |
 
