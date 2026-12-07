@@ -718,9 +718,19 @@ pub fn pixels(h: HWND, w: i32, hh: i32) -> Vec<u8> {
 }
 
 /// The chart saved as a PNG picture at `path`, as large as it is on the screen.
+/// PNG is written by phai-ui's feature `shot` (on by default); a program built without it is told so
+/// (`ErrorKind::Unsupported`) and no file is made: SVG and CSV still work.
 pub fn export_png(h: HWND, path: &Path) -> std::io::Result<()> {
-    let (w, hh) = size_of(h);
-    crate::shot::save_png(path, &pixels(h, w, hh), w as u32, hh as u32)
+    #[cfg(feature = "shot")]
+    {
+        let (w, hh) = size_of(h);
+        crate::shot::save_png(path, &pixels(h, w, hh), w as u32, hh as u32)
+    }
+    #[cfg(not(feature = "shot"))]
+    {
+        let _ = (h, path);
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "PNG needs phai-ui's feature \"shot\"; SVG and CSV can be saved"))
+    }
 }
 
 /// The chart as an SVG picture: the same drawing as shapes and words, sharp at any size.
@@ -1275,10 +1285,18 @@ Mar, 135, 90");
         let dir = std::env::temp_dir().join(format!("phai-chart-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let png = dir.join("wind.png");
-        export_png(h, &png).unwrap();
-        let bytes = std::fs::read(&png).unwrap();
-        assert_eq!(&bytes[1..4], b"PNG");
-        assert!(bytes.len() > 2000, "{}", bytes.len());
+        #[cfg(feature = "shot")]
+        {
+            export_png(h, &png).unwrap();
+            let bytes = std::fs::read(&png).unwrap();
+            assert_eq!(&bytes[1..4], b"PNG");
+            assert!(bytes.len() > 2000, "{}", bytes.len());
+        }
+        #[cfg(not(feature = "shot"))]
+        {
+            assert_eq!(export_png(h, &png).unwrap_err().kind(), std::io::ErrorKind::Unsupported);
+            assert!(!png.exists(), "no file without shot");
+        }
         let svg_path = dir.join("wind.svg");
         export_svg(h, &svg_path).unwrap();
         let svg = std::fs::read_to_string(&svg_path).unwrap();

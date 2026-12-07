@@ -38,6 +38,18 @@ jobs:
       - name: phai-sql beside this repository
         run: Move-Item phai-sql-checkout ..\phai-sql
 
+      # phai-os's SSH client (phai-ssh, on phai-crypto) carries phai-data's connections through SSH
+      # (crates/phai-data names ../../../phai-os/crates/phai-ssh). phai-os is private too - the secret
+      # PHAI_OS_KEY is a read-only deploy key of phai-os ("phai-studio CI (read only)", 2026-12-07).
+      - uses: actions/checkout@v4
+        with:
+          repository: kirati-ai/phai-os
+          ssh-key: ${{ secrets.PHAI_OS_KEY }}
+          path: phai-os-checkout
+
+      - name: phai-os beside this repository
+        run: Move-Item phai-os-checkout ..\phai-os
+
       - name: Rust
         run: |
           rustup toolchain install stable --profile minimal
