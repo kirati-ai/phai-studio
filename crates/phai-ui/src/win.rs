@@ -262,6 +262,9 @@ pub enum Kind {
     Chart,
     /// A picture: behind it and its frame while it has none (`background`, `border-color`).
     Picture,
+    /// A panel that holds others (flow and table ones too): `panel`, as the theme's standard and a
+    /// form for Phai OS name it - a card's frosted glass, its corners and edge.
+    Panel,
 }
 
 impl Kind {
@@ -285,6 +288,7 @@ impl Kind {
             Kind::Calendar => "calendar",
             Kind::Chart => "chart",
             Kind::Picture => "picture",
+            Kind::Panel => "panel",
         }
     }
 }
@@ -704,6 +708,13 @@ pub fn paint_behind(h: HWND, dc: HDC, r: &RECT) {
         unsafe {
             let _ = windows::Win32::UI::Controls::DrawThemeParentBackground(h, dc, Some(r));
         }
+        // frosted glass (`backdrop-filter: blur()`): what shows through, blurred; on a frosted
+        // panel, the panel as it looks
+        if let Some(n) = frost_of(h).filter(|_| kind_of(h) != Some(Kind::Panel)) {
+            blur_rect(dc, r, px(h, n));
+        } else {
+            frost_under(h, dc, r);
+        }
     } else {
         fill(dc, r, window_background_for(h));
     }
@@ -713,7 +724,277 @@ pub fn paint_behind(h: HWND, dc: HDC, r: &RECT) {
 /// a picture.
 pub fn window_patterned(h: HWND) -> bool {
     let root = unsafe { wm::GetAncestor(h, wm::GA_ROOT) };
-    crate::form::has_background_image(root) || (root_colors(h).0.is_none() && window_style_of(h).gradient.is_some())
+    crate::form::has_background_image(root) || (root_colors(h).0.is_none() && { let s = window_style_of(h); s.gradient.is_some() || s.backdrop.is_some() })
+}
+
+/// A frosted panel's picture (what is behind it blurred, its colour, edge and corners over that):
+/// made once for each size, look and frame of the backdrop, and used by the panel and by every
+/// control lying on it - they are its parent's children, not its own, and show it through.
+struct Frost {
+    key: (i32, i32, String, u64),
+    w: i32,
+    h: i32,
+    bgra: Vec<u8>,
+}
+
+static FROSTS: Mutex<Option<HashMap<isize, Frost>>> = Mutex::new(None);
+/// The frosted panels on each window (by the window): a control asks only these, not every
+/// window beside it.
+static FROSTED: Mutex<Option<HashMap<isize, Vec<isize>>>> = Mutex::new(None);
+
+/// Panel `p`'s frosted picture, made if it is not up to date; None when it is not frosted.
+fn frost_picture(p: HWND) -> Option<(i32, i32)> {
+    frost_of(p)?;
+    if !window_patterned(p) {
+        return None;
+    }
+    let mut r = RECT::default();
+    unsafe {
+        let _ = wm::GetClientRect(p, &mut r);
+    }
+    let (w, hh) = (r.right, r.bottom);
+    if w <= 0 || hh <= 0 {
+        return None;
+    }
+    let s = style_of(p, Kind::Panel, State::default());
+    let parent = unsafe { wm::GetParent(p) }.unwrap_or_default();
+    let moment = window_style_of(p).backdrop.map(|g| grove_moment(parent, &g)).unwrap_or(0);
+    let key = (w, hh, format!("{s:?}"), moment);
+    FROSTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(parent.0 as isize).or_default().retain(|q| *q != p.0 as isize && unsafe { wm::IsWindow(Some(HWND(*q as *mut _))).as_bool() });
+    FROSTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(parent.0 as isize).or_default().push(p.0 as isize);
+    if FROSTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(p.0 as isize))).is_some_and(|f| f.key == key) {
+        return Some((w, hh));
+    }
+    unsafe {
+        let screen = Gdi::GetDC(Some(p));
+        let mem = Gdi::CreateCompatibleDC(Some(screen));
+        let info = Gdi::BITMAPINFO {
+            bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -hh, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(bmp) = Gdi::CreateDIBSection(Some(mem), &info, Gdi::DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = Gdi::DeleteDC(mem);
+            Gdi::ReleaseDC(Some(p), screen);
+            return None;
+        };
+        let old = Gdi::SelectObject(mem, bmp.into());
+        // what is behind it, sharp; then blurred inside its rounded edge, the corners left sharp
+        let _ = windows::Win32::UI::Controls::DrawThemeParentBackground(p, mem, Some(&r));
+        let radius = px(p, s.border_radius.unwrap_or(0) * 2);
+        // rounded: a sharp copy kept for the corners
+        let sharp = (radius > 0).then(|| {
+            let c = off_screen_area(mem, r);
+            let _ = Gdi::BitBlt(c.dc, 0, 0, w, hh, Some(mem), 0, 0, Gdi::SRCCOPY);
+            c
+        });
+        blur_rect(mem, &r, px(p, s.blur.unwrap_or(0)));
+        if let Some(sharp) = sharp {
+            let rgn = Gdi::CreateRoundRectRgn(0, 0, w + 1, hh + 1, radius, radius);
+            let _ = Gdi::SelectClipRgn(sharp.dc, Some(rgn));
+            let _ = Gdi::BitBlt(sharp.dc, 0, 0, w, hh, Some(mem), 0, 0, Gdi::SRCCOPY);
+            let _ = Gdi::SelectClipRgn(sharp.dc, None);
+            let _ = Gdi::DeleteObject(rgn.into());
+            // dropped: the sharp corners round the blurred inside, back onto `mem`
+            drop(sharp);
+        }
+        paint_box(mem, r, s.background.unwrap_or(Color::TRANSPARENT), s.gradient.as_ref(), None, s.border_color.unwrap_or(Color::TRANSPARENT), px(p, s.border_width.unwrap_or(if s.border_color.is_some() { 1 } else { 0 })), radius);
+        let _ = Gdi::GdiFlush();
+        let bgra = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize).to_vec();
+        Gdi::SelectObject(mem, old);
+        let _ = Gdi::DeleteObject(bmp.into());
+        let _ = Gdi::DeleteDC(mem);
+        Gdi::ReleaseDC(Some(p), screen);
+        FROSTS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(p.0 as isize, Frost { key, w, h: hh, bgra });
+    }
+    Some((w, hh))
+}
+
+/// Puts panel `p`'s frosted picture on `dc`, its corner at `at`, inside `clip`; false when it is
+/// not frosted.
+fn put_frost(p: HWND, dc: HDC, clip: &RECT, at: (i32, i32)) -> bool {
+    if frost_picture(p).is_none() {
+        return false;
+    }
+    let map = FROSTS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(f) = map.as_ref().and_then(|m| m.get(&(p.0 as isize))) else { return false };
+    let info = Gdi::BITMAPINFO {
+        bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: f.w, biHeight: -f.h, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    };
+    unsafe {
+        let saved = Gdi::SaveDC(dc);
+        let _ = Gdi::IntersectClipRect(dc, clip.left, clip.top, clip.right, clip.bottom);
+        Gdi::SetDIBitsToDevice(dc, at.0, at.1, f.w as u32, f.h as u32, 0, 0, 0, f.h as u32, f.bgra.as_ptr() as *const _, &info, Gdi::DIB_RGB_COLORS);
+        let _ = Gdi::RestoreDC(dc, saved);
+    }
+    true
+}
+
+/// Over what is behind control `h`, the frosted panels it lies on (its window's), as they look.
+fn frost_under(h: HWND, dc: HDC, r: &RECT) {
+    let parent = unsafe { wm::GetParent(h) }.unwrap_or_default();
+    let panels: Vec<isize> = FROSTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(parent.0 as isize)).cloned()).unwrap_or_default();
+    if panels.is_empty() {
+        return;
+    }
+    let mut me = RECT::default();
+    unsafe {
+        let _ = wm::GetWindowRect(h, &mut me);
+    }
+    for q in panels {
+        let p = HWND(q as *mut _);
+        if p == h || !unsafe { wm::IsWindowVisible(p) }.as_bool() {
+            continue;
+        }
+        let mut pr = RECT::default();
+        unsafe {
+            let _ = wm::GetWindowRect(p, &mut pr);
+        }
+        if pr.right <= me.left || pr.left >= me.right || pr.bottom <= me.top || pr.top >= me.bottom {
+            continue;
+        }
+        // the panel's corner in `h`'s own coordinates
+        put_frost(p, dc, r, (pr.left - me.left, pr.top - me.top));
+    }
+}
+
+/// How much control `h`'s theme blurs what is behind it (`backdrop-filter: blur(Npx)`), when it does.
+pub fn frost_of(h: HWND) -> Option<i32> {
+    let k = kind_of(h)?;
+    style_of(h, k, State::default()).blur.filter(|n| *n > 0)
+}
+
+/// `r` of `dc` blurred by about `radius` pixels: three box blurs, across then down (as near a
+/// Gaussian as the eye tells), its edges held at their own colour. Drawn on any DC: copied out
+/// to a picture, blurred, copied back.
+pub fn blur_rect(dc: HDC, r: &RECT, radius: i32) {
+    let (w, hh) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || hh <= 0 || radius <= 0 {
+        return;
+    }
+    unsafe {
+        let mem = Gdi::CreateCompatibleDC(Some(dc));
+        let info = Gdi::BITMAPINFO {
+            bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -hh, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(bmp) = Gdi::CreateDIBSection(Some(mem), &info, Gdi::DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = Gdi::DeleteDC(mem);
+            return;
+        };
+        let old = Gdi::SelectObject(mem, bmp.into());
+        let _ = Gdi::BitBlt(mem, 0, 0, w, hh, Some(dc), r.left, r.top, Gdi::SRCCOPY);
+        let _ = Gdi::GdiFlush();
+        let px = std::slice::from_raw_parts_mut(bits as *mut u8, (w * hh * 4) as usize);
+        box_blur(px, w as usize, hh as usize, ((radius as f32) / 1.7).ceil().max(1.0) as usize);
+        let _ = Gdi::BitBlt(dc, r.left, r.top, w, hh, Some(mem), 0, 0, Gdi::SRCCOPY);
+        Gdi::SelectObject(mem, old);
+        let _ = Gdi::DeleteObject(bmp.into());
+        let _ = Gdi::DeleteDC(mem);
+    }
+}
+
+/// Three box blurs of `k` pixels each way over BGRA pixels, in place (phai-theme's, as Phai OS's).
+pub fn box_blur(px: &mut [u8], w: usize, h: usize, k: usize) {
+    theme::backdrop::blur(px, w, h, k);
+}
+
+// --- a backdrop drawn by code: the grove (`window { background-image: grove(...) }`) ------------
+
+/// A window's grove as last drawn: for which size, which grove and which moment, in BGRA at
+/// `w` x `h` (smaller than the window when it is large: stretched, it is soft anyway).
+struct GroveFrame {
+    key: (i32, i32, String, u64),
+    w: i32,
+    h: i32,
+    bgra: Vec<u8>,
+}
+
+static GROVES: Mutex<Option<HashMap<isize, GroveFrame>>> = Mutex::new(None);
+const TIMER_GROVE: usize = 0x7A13;
+/// Frames a second a swaying grove is drawn at: a slow sway needs few.
+const GROVE_FPS: f64 = 8.0;
+/// The widest a grove is drawn before it is stretched: its cost stays the same on a large screen.
+const GROVE_MAX_W: i32 = 960;
+
+/// Whether Windows asks for less movement (Settings > Accessibility > Animation effects off).
+fn motion_off() -> bool {
+    let mut on = windows::core::BOOL(1);
+    unsafe {
+        let _ = wm::SystemParametersInfoW(wm::SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as *mut _), wm::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    !on.as_bool()
+}
+
+/// Each swaying grove's frame, by its window: moved on only by the window's timer, so the window
+/// and every control on it show the same frame - a control drawn again alone (under the pointer)
+/// never shows the next one over the last.
+static GROVE_FRAMES: Mutex<Option<HashMap<isize, u64>>> = Mutex::new(None);
+
+/// The frame window `w`'s grove is at (0: still, or less movement asked for).
+fn grove_moment(w: HWND, g: &theme::Grove) -> u64 {
+    if !g.sways() || motion_off() {
+        return 0;
+    }
+    GROVE_FRAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(w.0 as isize)).copied()).unwrap_or(0)
+}
+
+/// Draws window `root`'s grove over `r` (its client area) on `dc`: drawn again only for a new
+/// size, grove or frame. A swaying grove keeps a timer on the window that asks for the next frame
+/// (not while the window is minimised); a still one, none.
+fn paint_grove(root: HWND, dc: HDC, r: &RECT, g: &theme::Grove) {
+    let (cw, ch) = (r.right - r.left, r.bottom - r.top);
+    if cw <= 0 || ch <= 0 {
+        return;
+    }
+    let moment = grove_moment(root, g);
+    let key = (cw, ch, g.css(), moment);
+    let mut map = GROVES.lock().unwrap_or_else(|e| e.into_inner());
+    let m = map.get_or_insert_with(HashMap::new);
+    let fresh = m.get(&(root.0 as isize)).is_none_or(|f| f.key != key);
+    if fresh {
+        let k = (cw + GROVE_MAX_W - 1) / GROVE_MAX_W;
+        let (w, h) = ((cw / k).max(1), (ch / k).max(1));
+        let rgba = g.paint(w as usize, h as usize, moment as f64 / GROVE_FPS);
+        let mut bgra = rgba;
+        for p in bgra.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        m.insert(root.0 as isize, GroveFrame { key, w, h, bgra });
+    }
+    let f = &m[&(root.0 as isize)];
+    let info = Gdi::BITMAPINFO {
+        bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: f.w, biHeight: -f.h, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    };
+    unsafe {
+        let _ = Gdi::SetStretchBltMode(dc, Gdi::HALFTONE);
+        Gdi::StretchDIBits(dc, r.left, r.top, cw, ch, 0, 0, f.w, f.h, Some(f.bgra.as_ptr() as *const _), &info, Gdi::DIB_RGB_COLORS, Gdi::SRCCOPY);
+        if g.sways() && !motion_off() {
+            wm::SetTimer(Some(root), TIMER_GROVE, (1000.0 / GROVE_FPS) as u32, None);
+        }
+    }
+}
+
+/// The next frame of a swaying grove: the window and every control on it drawn again (they show
+/// the backdrop through), unless the window is minimised or its grove is still now.
+fn grove_tick(root: HWND) {
+    let s = window_style_of(root);
+    let sways = root_colors(root).0.is_none() && s.backdrop.is_some_and(|g| g.sways()) && !motion_off();
+    unsafe {
+        if !sways {
+            let _ = wm::KillTimer(Some(root), TIMER_GROVE);
+            let _ = Gdi::InvalidateRect(Some(root), None, true);
+            return;
+        }
+        if wm::IsIconic(root).as_bool() || !wm::IsWindowVisible(root).as_bool() {
+            return;
+        }
+        *GROVE_FRAMES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(root.0 as isize).or_insert(0) += 1;
+        let _ = Gdi::RedrawWindow(Some(root), None, None, Gdi::RDW_INVALIDATE | Gdi::RDW_ERASE | Gdi::RDW_ALLCHILDREN);
+    }
 }
 
 /// The background of the window `h` is in: its own, or the theme's.
@@ -2173,7 +2454,7 @@ pub fn panel(parent: HWND, id: i32, outline: bool) -> HWND {
         // Under the controls it holds, which are made after it and would lie below - and kept
         // there by the layout, as it keeps a group frame.
         let _ = wm::SetWindowPos(h, Some(wm::HWND_BOTTOM), 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
-        register_kind(h, Kind::Group);
+        register_kind(h, Kind::Panel);
         h
     }
 }
@@ -2186,10 +2467,12 @@ fn panel_paint(h: HWND, outline: bool) {
         let dc = buf.dc;
         let mut r = RECT::default();
         let _ = wm::GetClientRect(h, &mut r);
-        // A panel with a colour of its own (its BackColor) shows it; else what is behind it.
+        // A panel with a colour of its own (its BackColor) shows it; else what is behind it -
+        // frosted, with its theme's colour, edge and corners over the blur, when its theme says so.
         match with_css(h, |c| c.own.background).flatten() {
             Some(c) => fill(dc, &r, c),
-            None => paint_behind(h, dc, &r),
+            None if !put_frost(h, dc, &r, (0, 0)) => paint_behind(h, dc, &r),
+            None => {}
         }
         if outline {
             let line = theme_of(h).var_color("--border").unwrap_or(Color::rgb(0xb0, 0xb0, 0xb0));
@@ -2214,6 +2497,12 @@ fn panel_paint(h: HWND, outline: bool) {
 extern "system" fn panel_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         wm::WM_ERASEBKGND => LRESULT(1),
+        wm::WM_NCDESTROY => {
+            if let Some(m) = FROSTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                m.remove(&(h.0 as isize));
+            }
+            def(h, msg, w, l)
+        }
         wm::WM_PAINT => {
             panel_paint(h, false);
             LRESULT(0)
@@ -2225,6 +2514,12 @@ extern "system" fn panel_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
 extern "system" fn panel_outlined_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         wm::WM_ERASEBKGND => LRESULT(1),
+        wm::WM_NCDESTROY => {
+            if let Some(m) = FROSTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                m.remove(&(h.0 as isize));
+            }
+            def(h, msg, w, l)
+        }
         wm::WM_PAINT => {
             panel_paint(h, true);
             LRESULT(0)
@@ -4226,7 +4521,17 @@ pub fn def(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             check_theme(hwnd);
             return LRESULT(0);
         }
+        wm::WM_TIMER if w.0 == TIMER_GROVE => {
+            grove_tick(hwnd);
+            return LRESULT(0);
+        }
         wm::WM_NCDESTROY => {
+            if let Some(m) = GROVES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                m.remove(&(hwnd.0 as isize));
+            }
+            if let Some(m) = GROVE_FRAMES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                m.remove(&(hwnd.0 as isize));
+            }
             if let Some(m) = WATCHES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.remove(&(hwnd.0 as isize));
             }
@@ -4241,9 +4546,12 @@ pub fn def(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             let buf = off_screen_area(HDC(w.0 as *mut _), r);
             let dc = buf.dc;
             fill(dc, &r, window_background_for(hwnd));
-            // A gradient for the window, where its own colour does not stand over it.
+            // A gradient for the window, or a grove, where its own colour does not stand over it.
             if root_colors(hwnd).0.is_none() {
-                if let Some(g) = window_style().gradient {
+                let s = window_style_of(hwnd);
+                if let Some(g) = s.backdrop {
+                    paint_grove(hwnd, dc, &r, &g);
+                } else if let Some(g) = s.gradient {
                     paint_box(dc, r, window_background(), Some(&g), None, Color::TRANSPARENT, 0, 0);
                 }
             }
@@ -4439,6 +4747,55 @@ pub fn modal_loop(dialog: HWND, owner: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window whose theme draws a grove: its backdrop drawn (green light and culms, not one
+    /// colour), its frame moved on only by its timer, and nothing more once the theme has none.
+    #[test]
+    fn a_windows_grove_is_drawn_and_moves_on_its_timer() {
+        extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            def(h, msg, w, l)
+        }
+        let class = register("PhaiGroveTest", Some(plain), None);
+        let h = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_POPUP, 0, 0, 300, 200, None, None, None, None).unwrap() };
+        theme::set_for_window(h.0 as isize, Some(theme::Theme::parse("@import \"phai:glass\";\nwindow { background-image: grove(#1f8a4c, 4, 1); }").unwrap()));
+        let shot = || unsafe {
+            let screen = Gdi::GetDC(None);
+            let mem = Gdi::CreateCompatibleDC(Some(screen));
+            let bmp = Gdi::CreateCompatibleBitmap(screen, 300, 200);
+            let old = Gdi::SelectObject(mem, bmp.into());
+            wm::SendMessageW(h, wm::WM_ERASEBKGND, Some(WPARAM(mem.0 as usize)), None);
+            let row: Vec<u32> = (0..300).map(|x| Gdi::GetPixel(mem, x, 100).0).collect();
+            Gdi::SelectObject(mem, old);
+            let _ = Gdi::DeleteObject(bmp.into());
+            let _ = Gdi::DeleteDC(mem);
+            Gdi::ReleaseDC(None, screen);
+            row
+        };
+        let first = shot();
+        let green = |c: u32| ((c >> 8) & 255) > (c & 255) && ((c >> 8) & 255) > ((c >> 16) & 255);
+        assert!(first.iter().filter(|c| green(**c)).count() > 150, "green light");
+        let mut shades = first.clone();
+        shades.dedup();
+        assert!(shades.len() > 20, "culms in it, not one colour: {}", shades.len());
+        assert!(window_patterned(h), "controls on it show it through");
+        assert_eq!(shot(), first, "no timer yet: the same frame for every control");
+        // not shown: its timer does not move it on (nor when minimised)
+        grove_tick(h);
+        assert_eq!(shot(), first);
+        if !motion_off() {
+            // some seconds of ticks later: the culms have leant
+            GROVE_FRAMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(h.0 as isize, 20);
+            assert_ne!(shot(), first, "a later frame");
+        }
+        theme::set_for_window(h.0 as isize, Some(theme::Theme::parse("@import \"phai:glass\";").unwrap()));
+        grove_tick(h);
+        assert!(!window_patterned(h));
+        unsafe {
+            let _ = wm::DestroyWindow(h);
+        }
+        theme::set_for_window(h.0 as isize, None);
+        assert!(GROVES.lock().unwrap().as_ref().is_none_or(|m| !m.contains_key(&(h.0 as isize))), "let go with the window");
+    }
 
     /// A debug build sees a theme pack's sheet saved, not only its theme.css.
     #[test]

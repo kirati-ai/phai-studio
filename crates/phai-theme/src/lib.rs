@@ -25,9 +25,11 @@
 //! as in a browser. Anything the sheet cannot be read as is an error with its line, never a
 //! silently ignored rule: a theme that half-applies looks like a bug in the control.
 
+pub mod backdrop;
 pub mod pack;
 pub mod standard;
 mod tokens;
+pub use backdrop::Grove;
 pub use pack::flatten;
 pub use tokens::{expand_intents, step, BRAND_STEPS};
 
@@ -124,6 +126,12 @@ pub struct Style {
     pub shadow: Option<Option<Shadow>>,
     /// CSS `animation`: the colours moved through a `@keyframes`' (or a built-in one's) frames.
     pub animation: Option<Animation>,
+    /// `background-image: grove(...)`: a backdrop drawn by code (a window's), `background` then
+    /// its sky's colour for what is drawn before it ([`backdrop`]).
+    pub backdrop: Option<Grove>,
+    /// `backdrop-filter: blur(12px)`: frosted glass - what is behind the control blurred this many
+    /// design pixels, its (see-through) `background` over it. 0: clear.
+    pub blur: Option<i32>,
 }
 
 /// CSS's `animation: name 1s ease-in-out infinite alternate`: a `@keyframes` (or `blink`,
@@ -352,10 +360,18 @@ impl Style {
             ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* };
         }
         // A colour of its own over a gradient below: the colour, as CSS's `background` shorthand.
-        if top.background.is_some() && top.gradient.is_none() {
+        if top.background.is_some() && top.gradient.is_none() && top.backdrop.is_none() {
+            self.gradient = None;
+            self.backdrop = None;
+        }
+        // one picture: a gradient over a grove, or a grove over a gradient
+        if top.gradient.is_some() {
+            self.backdrop = None;
+        }
+        if top.backdrop.is_some() {
             self.gradient = None;
         }
-        over!(background, color, border_color, border_width, border_radius, padding, font_weight, font_size, font_family, accent_color, icon_color, transition, gradient, shadow, animation);
+        over!(background, color, border_color, border_width, border_radius, padding, font_weight, font_size, font_family, accent_color, icon_color, transition, gradient, shadow, animation, backdrop, blur);
         self
     }
 
@@ -443,6 +459,7 @@ enum Value {
     Number(i32),
     Transition(i32, Easing),
     Gradient(Gradient),
+    Grove(Grove),
     Shadow(Option<Shadow>),
     Animation(Option<Animation>),
     Text(String),
@@ -513,12 +530,13 @@ enum Prop {
     BoxShadow,
     Animation,
     Padding,
+    BackdropFilter,
 }
 
 /// Every property a sheet may set, in the order a theme editor lists them: what this reader takes,
 /// no more and no less (a property the reader learns is here, or the test fails; the Theme Editor
 /// shows each).
-pub const PROPERTIES: &[&str] = &["background", "background-image", "box-shadow", "color", "border-color", "border-width", "border-radius", "font-weight", "font-size", "font-family", "accent-color", "icon-color", "transition", "animation", "padding"];
+pub const PROPERTIES: &[&str] = &["background", "background-image", "box-shadow", "color", "border-color", "border-width", "border-radius", "font-weight", "font-size", "font-family", "accent-color", "icon-color", "transition", "animation", "padding", "backdrop-filter"];
 
 impl Prop {
     /// Every property, each once (its place in [`PROPERTIES`]): a property added to the reader has
@@ -541,6 +559,7 @@ impl Prop {
             Prop::Transition => 12,
             Prop::Animation => 13,
             Prop::Padding => 14,
+            Prop::BackdropFilter => 15,
         }
     }
 
@@ -561,6 +580,7 @@ impl Prop {
             "box-shadow" => Prop::BoxShadow,
             "animation" => Prop::Animation,
             "padding" => Prop::Padding,
+            "backdrop-filter" => Prop::BackdropFilter,
             _ => return None,
         })
     }
@@ -582,6 +602,7 @@ impl Prop {
             Prop::BoxShadow => "box-shadow",
             Prop::Animation => "animation",
             Prop::Padding => "padding",
+            Prop::BackdropFilter => "backdrop-filter",
         }
     }
 
@@ -921,7 +942,7 @@ impl Theme {
                 lines.push(line);
                 let err = |message: String| ThemeError { line, message: if source.is_empty() { message } else { format!("{source}: {message}") } };
                 let mut prop = Prop::parse(&name).ok_or_else(|| err(format!("unknown property {name}")))?;
-                if prop == Prop::Background && value.trim_start().starts_with("linear-gradient(") {
+                if prop == Prop::Background && (value.trim_start().starts_with("linear-gradient(") || value.trim_start().starts_with("grove(")) {
                     prop = Prop::BackgroundImage;
                 }
                 let text = resolve_vars(&value, &vars, line, 0).map_err(|e| err(e.message))?;
@@ -1083,10 +1104,17 @@ fn apply(s: &mut Style, p: Prop, v: &Value) {
         (Prop::Background, Value::Color(c)) => {
             s.background = Some(*c);
             s.gradient = None;
+            s.backdrop = None;
         }
         (Prop::BackgroundImage, Value::Gradient(g)) => {
             s.background = Some(g.stops[0].0);
             s.gradient = Some(g.clone());
+            s.backdrop = None;
+        }
+        (Prop::BackgroundImage, Value::Grove(g)) => {
+            s.background = Some(g.base());
+            s.gradient = None;
+            s.backdrop = Some(*g);
         }
         (Prop::BoxShadow, Value::Shadow(sh)) => s.shadow = Some(*sh),
         (Prop::Color, Value::Color(c)) => s.color = Some(*c),
@@ -1096,6 +1124,7 @@ fn apply(s: &mut Style, p: Prop, v: &Value) {
         (Prop::BorderWidth, Value::Number(n)) => s.border_width = Some(*n),
         (Prop::BorderRadius, Value::Number(n)) => s.border_radius = Some(*n),
         (Prop::Padding, Value::Number(n)) => s.padding = Some(*n),
+        (Prop::BackdropFilter, Value::Number(n)) => s.blur = Some(*n),
         (Prop::FontWeight, Value::Number(n)) => s.font_weight = Some(*n),
         (Prop::FontSize, Value::Number(n)) => s.font_size = Some(*n),
         (Prop::FontFamily, Value::Text(f)) => s.font_family = Some(f.clone()),
@@ -1647,7 +1676,13 @@ pub fn parse_shadow(t: &str) -> Option<Option<Shadow>> {
 fn parse_value(prop: Prop, text: &str) -> Option<Value> {
     let t = text.trim();
     if prop == Prop::BackgroundImage {
-        return if t == "none" { None } else { parse_gradient(t).map(Value::Gradient) };
+        return if t == "none" {
+            None
+        } else if t.starts_with("grove(") {
+            Grove::parse(t).map(Value::Grove)
+        } else {
+            parse_gradient(t).map(Value::Gradient)
+        };
     }
     if prop == Prop::BoxShadow {
         return parse_shadow(t).map(Value::Shadow);
@@ -1680,6 +1715,15 @@ fn parse_value(prop: Prop, text: &str) -> Option<Value> {
     }
     // `padding: 8px 12px`: one room for every side, its first
     let t = if prop == Prop::Padding { t.split_whitespace().next().unwrap_or("") } else { t };
+    // `backdrop-filter: blur(12px)` - frosted glass: what is behind it, blurred this much (`none`: 0)
+    if prop == Prop::BackdropFilter {
+        if t == "none" {
+            return Some(Value::Number(0));
+        }
+        let n = t.strip_prefix("blur(")?.strip_suffix(')')?.trim();
+        let n = n.strip_suffix("px").unwrap_or(n).trim();
+        return n.parse::<i32>().ok().filter(|n| (0..=64).contains(n)).map(Value::Number);
+    }
     if prop == Prop::FontWeight {
         match t {
             "normal" => return Some(Value::Number(400)),
@@ -1830,6 +1874,16 @@ mod tests {
         let checked = State { checked: true, ..Default::default() };
         let s = t.style(&q("checkbox", &[], None, checked));
         assert_eq!((s.border_radius, s.font_size, s.font_weight, s.border_width), (Some(4), Some(9), Some(700), Some(1)));
+        // a backdrop drawn by code, and frosted glass over it
+        let t = Theme::parse("window { background-image: grove(#2563eb, 5, 0.5); }\npanel, group { backdrop-filter: blur(12px); background: rgba(255, 255, 255, 0.08); }\ngroup.clear { backdrop-filter: none; }\nwindow.plain { background: #fff; }").unwrap();
+        let w = t.style(&Query::kind("window"));
+        assert_eq!(w.backdrop.map(|g| (g.layers, g.speed)), Some((5, 0.5)));
+        assert_eq!(w.background, Some(w.backdrop.unwrap().base()), "what is drawn before it");
+        assert_eq!(t.style(&Query { classes: &["plain"], ..Query::kind("window") }).backdrop, None, "a colour over it is plain");
+        assert_eq!(t.style(&Query::kind("group")).blur, Some(12));
+        assert_eq!(t.style(&Query { classes: &["clear"], ..Query::kind("group") }).blur, Some(0));
+        assert!(Theme::parse("group { backdrop-filter: sepia(1); }").is_err());
+        assert!(Theme::parse("window { background: grove(); }").unwrap().style(&Query::kind("window")).backdrop.is_some(), "the shorthand too");
         // padding: one room for every side, of a longer one its first
         let t = Theme::parse("chart { padding: 16px } #wide { padding: 8px 24px }").unwrap();
         assert_eq!(t.style(&Query::kind("chart")).padding, Some(16));

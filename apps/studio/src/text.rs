@@ -68,6 +68,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Show and edit it with a class of the variants table: an intent, a look or a size", "ดูและแก้มันพร้อม class ในตารางรูปแบบ: เจตนา ลักษณะ หรือขนาด"),
     ("Mode {0}: colours set now go into {1}, only what it changes", "โหมด{0}: สีที่ตั้งตอนนี้ไปอยู่ใน {1} เฉพาะสิ่งที่โหมดนี้เปลี่ยน"),
     ("The colours every control takes - {0}", "สีที่ทุก control ใช้ - {0}"),
+    ("Frosted (blur behind)", "แก้วฝ้า (เบลอสิ่งที่อยู่ข้างหลัง)"),
     // the theme gallery (docs/theme-plan.md 6)
     ("Theme Gallery", "คลังธีม"),
     ("Gallery", "คลังธีม"),

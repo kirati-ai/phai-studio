@@ -775,6 +775,13 @@ fn declarations(kind: &str, body: &str) -> String {
                 out.push(format!("--phai-check: {v}"));
                 continue;
             }
+            // a grove's picture: covering the window, behind the controls
+            "background" | "background-image" if v.starts_with("url(\"grove-") => {
+                out.push(format!("background-image: {v}"));
+                out.push("background-size: cover".to_string());
+                out.push("background-position: center".to_string());
+                continue;
+            }
             "border-width" | "border-radius" => {
                 let v = if v.chars().all(|c| c.is_ascii_digit()) { format!("{v}px") } else { v.to_string() };
                 if p == "border-width" {
@@ -825,6 +832,61 @@ pub fn grids_css(forms: &[&FormFile]) -> String {
     out
 }
 
+/// The groves a sheet draws (`grove(...)` in a `background`), each as written, read with the
+/// theme's variables (`grove(var(--accent))`), and the name of the picture the page takes it from.
+fn groves_in(text: &str, theme: &str) -> Vec<(String, phai_ui::theme::Grove, String)> {
+    let t = phai_ui::theme::Theme::parse(theme).ok();
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("grove(").map(|i| from + i) {
+        // its closing bracket, brackets inside it counted
+        let mut depth = 0;
+        let mut end = None;
+        for (k, ch) in text[i..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(i + k + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else { break };
+        let written = &text[i..end];
+        let mut read = written.to_string();
+        while let Some(v) = read.find("var(") {
+            let close = read[v..].find(')').map(|c| v + c + 1).unwrap_or(read.len());
+            let name = read[v + 4..close - 1].split(',').next().unwrap_or("").trim().to_string();
+            let colour = t.as_ref().and_then(|t| t.var_color(&name)).map(|c| c.hex()).unwrap_or_default();
+            read.replace_range(v..close, &colour);
+        }
+        if let Some(g) = phai_ui::theme::Grove::parse(&read) {
+            let name = format!("grove-{}-{}-{}", g.color.hex().trim_start_matches('#'), g.layers, (g.speed * 100.0).round() as i32);
+            out.push((written.to_string(), g, name));
+        }
+        from = end;
+    }
+    out
+}
+
+/// The pictures the page's CSS takes (a window's grove: swaying, and still for a person who asks
+/// for less movement), to be written beside the page: (file name, its words).
+pub fn theme_files(theme: &str) -> Vec<(String, String)> {
+    let text = phai_ui::theme::flatten(theme, &|_| Err(String::new())).unwrap_or_else(|_| theme.to_string());
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (_, g, name) in groves_in(&text, theme) {
+        if !out.iter().any(|(n, _)| *n == format!("{name}.svg")) {
+            out.push((format!("{name}.svg"), g.svg_moving()));
+            out.push((format!("{name}-still.svg"), g.svg()));
+        }
+    }
+    out
+}
+
 pub fn theme_css(theme: &str) -> String {
     // Phai's own sheets put in place (phai:light, phai:dark, the gallery's phai:ocean...); a
     // project's files are put in before (Studio's web build: `phai_theme::flatten` with the files).
@@ -843,6 +905,11 @@ pub fn theme_css(theme: &str) -> String {
         rest = rest[i + 2..].find("*/").map(|j| &rest[i + 2 + j + 2..]).unwrap_or("");
     }
     clean.push_str(rest);
+    // a grove behind a window: the picture written beside the page ([`theme_files`])
+    let mut clean = clean;
+    for (written, _, name) in groves_in(&clean.clone(), theme) {
+        clean = clean.replacen(&written, &format!("url(\"{name}.svg\")"), 1);
+    }
     // a rule for every intent written out (`button.intent` is button.primary, button.danger...)
     let clean = phai_ui::theme::expand_intents(&clean);
     let mut out = String::new();
@@ -855,6 +922,11 @@ pub fn theme_css(theme: &str) -> String {
         let first_kind = sel.split(',').next().unwrap_or("").trim();
         let kind = &first_kind[..first_kind.find(['.', '#', ':']).unwrap_or(first_kind.len())];
         let _ = writeln!(out, "{} {{ {} }}", selector(sel), declarations(kind, body));
+        // a grove: still for a person who asks for less movement
+        if let Some(i) = body.find("url(\"grove-") {
+            let name = &body[i + 5..body[i..].find(".svg").map(|e| i + e).unwrap_or(i + 5)];
+            let _ = writeln!(out, "@media (prefers-reduced-motion: reduce) {{ {} {{ background-image: url(\"{name}-still.svg\") }} }}", selector(sel));
+        }
     }
     // a theme that follows the computer: the browser asks for its dark or high-contrast mode
     if let Ok(t) = phai_ui::theme::Theme::parse(theme) {
@@ -1115,6 +1187,17 @@ mod tests {
         assert!(!std.contains("intent"), "no rule left for the placeholder");
         assert!(std.contains("--danger-tint:") && std.contains("--accent: #12855f") && std.contains(":root.dark {"));
         assert!(!std.contains("@media"), "the standard sheet alone does not follow the computer");
+        // a grove behind the window: a picture beside the page, swaying, still when asked
+        let theme = "@import \"phai:glass\";\nwindow { background-image: grove(var(--accent), 5, 0.5); }\npanel.card { backdrop-filter: blur(12px); }";
+        let css = theme_css(theme);
+        assert!(css.contains("background-image: url(\"grove-10b981-5-50.svg\"); background-size: cover"), "{css}");
+        assert!(css.contains("@media (prefers-reduced-motion: reduce) { .phai-window { background-image: url(\"grove-10b981-5-50-still.svg\") } }"), "{css}");
+        assert!(css.contains("backdrop-filter: blur(12px)"), "frosted glass is CSS's own");
+        assert!(!css.contains("grove("));
+        let files = theme_files(theme);
+        assert_eq!(files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["grove-10b981-5-50.svg", "grove-10b981-5-50-still.svg"]);
+        assert!(files[0].1.contains("<animateTransform") && !files[1].1.contains("<animateTransform"));
+        assert!(theme_files("@import \"phai:light\";").is_empty());
         // a pack of the gallery by its name, as the Windows forms read it
         let ocean = theme_css("@import \"phai:ocean\";");
         assert!(!ocean.contains("@import") && ocean.contains("--brand: #1c6fd1"), "{ocean}");

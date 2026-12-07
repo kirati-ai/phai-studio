@@ -43,6 +43,7 @@ const BUILT_IN: &[(&str, &str, &str)] = &[
     ("graphite", include_str!("../themes/packs/graphite/theme.toml"), include_str!("../themes/packs/graphite/theme.css")),
     ("paper", include_str!("../themes/packs/paper/theme.toml"), include_str!("../themes/packs/paper/theme.css")),
     ("glass", include_str!("../themes/packs/glass/theme.toml"), include_str!("../themes/packs/glass/theme.css")),
+    ("grove", include_str!("../themes/packs/grove/theme.toml"), include_str!("../themes/packs/grove/theme.css")),
 ];
 
 /// The standard theme as the gallery's first pack (`phai:light`, its modes with it).
@@ -301,7 +302,7 @@ mod tests {
             let concerns = th.check();
             assert!(concerns.is_empty(), "{}: {concerns:?}", p.id);
             // each with its dark mode (Phai Glass is dark already)
-            assert!(p.id == "glass" || th.modes().iter().any(|m| *m == "dark"), "{}", p.id);
+            assert!(p.id == "glass" || p.id == "grove" || th.modes().iter().any(|m| *m == "dark"), "{}", p.id);
             // imported by name, as a theme file says it
             assert!(Theme::parse(&format!("@import \"{}\";", p.import(""))).is_ok(), "{}", p.id);
         }

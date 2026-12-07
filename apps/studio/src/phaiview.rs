@@ -130,6 +130,9 @@ impl Painter for GdiPaint {
     fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
         self.px.glass(r, radius, dark, glow);
     }
+    fn image(&mut self, rgba: &[u8], w: usize, h: usize, dest: Rect) {
+        self.px.image(rgba, w, h, dest);
+    }
     fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: (u8, u8, u8), bold: bool) -> f32 {
         let (tw, th, ascent) = self.measure(s, size, bold);
         if tw <= 0 || th <= 0 {

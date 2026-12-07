@@ -14,6 +14,7 @@
 //!
 //! No Windows and no dependencies: it builds for Linux (musl), for ARM, and for Windows.
 
+pub mod backdrop;
 pub mod chips;
 pub mod combo;
 pub mod cursor;
@@ -1085,16 +1086,40 @@ pub fn window_background(live: &Live) -> Option<u32> {
     Some(rgba(bg.r, bg.g, bg.b, bg.a))
 }
 
+/// The grove the form's sheet draws behind the window (`window { background-image: grove() }`).
+pub fn window_grove(live: &Live) -> Option<sheet::Grove> {
+    let sheet = live.css.as_deref()?;
+    sheet.style(&sheet::Query { kind: "window", classes: &[], id: None, state: sheet::State::default() }).backdrop
+}
+
 /// A box drawn as its sheet says (a card's, a group's, a panel's `background`, `border-color`,
 /// `border-width`, `border-radius`); false when the sheet gives it no background (the kind's own
-/// look then).
-fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32) -> bool {
+/// look then). Frosted (`backdrop-filter: blur()`) over the window's grove: the grove under it
+/// blurred, its see-through colour over that.
+fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: Option<(&sheet::Grove, Rect, f32)>) -> bool {
     let Some(bg) = st.background else { return false };
     let fill = rgba(bg.r, bg.g, bg.b, bg.a);
     let width = st.border_width.unwrap_or(if st.border_color.is_some() { 1 } else { 0 }) as f32;
     let rim = st.border_color.map(|c| rgba(c.r, c.g, c.b, c.a)).unwrap_or(fill);
     let rad = st.border_radius.map_or(corner, |v| v as f32);
-    p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill });
+    let blurred = frost.zip(st.blur.filter(|b| *b > 0)).map(|((g, area, phase), b)| backdrop::frosted(g, area, r, b, phase));
+    match blurred {
+        Some(px) => {
+            // over the blurred grove: the box's colour by its alpha, the rim by its own
+            let over = |under: u32, c: u32| {
+                let a = (c >> 24) as f32 / 255.0;
+                let mix = |s: u32| (((under >> s) & 255) as f32 * (1.0 - a) + ((c >> s) & 255) as f32 * a).round() as u32;
+                0xff00_0000 | (mix(16) << 16) | (mix(8) << 8) | mix(0)
+            };
+            p.round(r, rad, &mut |x, y, d| {
+                let (i, j) = ((x - r.x).clamp(0, r.w - 1) as usize, (y - r.y).clamp(0, r.h - 1) as usize);
+                let k = (j * r.w as usize + i) * 4;
+                let under = rgba(px[k], px[k + 1], px[k + 2], 255);
+                over(under, if width > 0.0 && d > -width - 0.2 { rim } else { fill })
+            });
+        }
+        None => p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill }),
+    }
     true
 }
 
@@ -1116,7 +1141,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
     let t = &live.theme;
     // the window's own background when the form's sheet gives one (`window { background }`, as on a
     // Windows form), over what the program laid behind the form (Phai OS's dark glass)
-    if !over {
+    // or its grove (`window { background-image: grove(...) }`), drawn here as on Windows
+    let grove = if over { None } else { window_grove(live) };
+    if let Some(g) = &grove {
+        backdrop::paint(p, area, g, live.phase);
+    } else if !over {
         if let Some(bg) = window_background(live) {
             p.fill(area, bg);
         }
@@ -1143,7 +1172,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
         let (themed_t, st) = themed(live, c, swell(c) > 0.5);
         let t = &themed_t;
         // a card's, a group's, a plain panel's box as its sheet says
-        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }) && (c.is("card") || c.is("group")) {
+        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }, grove.as_ref().map(|g| (g, area, live.phase))) && (c.is("card") || c.is("group")) {
             continue;
         }
         match c.kind {

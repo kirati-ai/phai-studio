@@ -29,6 +29,10 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
    - ของจริง: `phai-os/crates/phai-admin/src/glass.js` (WebGL: ป่าไผ่สี่ชั้น ข้อปล้อง ใบ แสงลอด ไหว เอียงตามมือถือ
      และเลนส์ที่ขอบแก้ว) กับ `grove.rs` (ภาพนิ่ง SVG ฉากเดียวกัน สำหรับเครื่องที่ไม่มี 3D)
    - เสร็จเมื่อ: ฟอร์มใน Studio ใส่ฉากหลังแบบนี้ได้ ปรับสี ความเร็ว จำนวนชั้นได้ และวาดได้ทั้งเครื่องที่มีและไม่มีการ์ดจอ
+   - **ความคืบหน้า 2026-12-07** (session ของ Studio, เจ้านาย: "ทำข้อต่อไปของธีมเลย"): ใส่ได้แล้ว `window { background-image:
+     grove(สี, ชั้น, ความเร็ว) }` ยก grove.rs (ฉาก) และการไหวของ glass.js มาเป็น `phai_theme::backdrop` วาดด้วย CPU บน Windows,
+     Phai OS (`phai_surface::backdrop`) และหน้าออกแบบ เว็บเป็น SVG ไหวด้วย SMIL (ไม่ต้องมีการ์ดจอทุกที่) แก้วฝ้า `backdrop-filter:
+     blur()` ด้วย ชุดธีม `phai:grove` ที่เหลือของข้อนี้: เลนส์และแสงขอบ 3D ของ glass.js ด้วยการ์ดจอ (WebGL บนเว็บ, wgpu บนเครื่อง)
 3. **ไอคอนชุดของไผ่**
    - ของจริง: `phai-os/assets/icons/` (27 รูป ขนาด 24 และ 16 ชื่อไทยใน `names.txt`), `assets/mark/` (ต้นไผ่),
      crate `phai-os/crates/phai-icon` (อ่านและตรวจ SVG ส่วนย่อย บอกบรรทัด วาดเป็นพิกเซล PNG) สเปก `phai-os/docs/icons.md`

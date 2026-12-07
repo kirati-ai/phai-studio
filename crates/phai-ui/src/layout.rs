@@ -203,7 +203,7 @@ impl Layout {
     pub fn apply(&self, parent: HWND) {
         /// A window other controls lie on: a group frame, a panel (flow and table ones too), a split container.
         fn holds_others(h: HWND) -> bool {
-            if crate::win::kind_of(h) == Some(crate::win::Kind::Group) {
+            if matches!(crate::win::kind_of(h), Some(crate::win::Kind::Group | crate::win::Kind::Panel)) {
                 return true;
             }
             let mut buf = [0u16; 32];

@@ -293,6 +293,10 @@ pub fn build(project: &Path, mut say: impl FnMut(&str)) -> Result<WebBuild, Stri
     for (name, data) in files {
         std::fs::write(web.join(name), data).map_err(|e| e.to_string())?;
     }
+    // the pictures the theme draws (a window's grove), beside the page
+    for (name, data) in phai_form::web::theme_files(&theme) {
+        std::fs::write(web.join(&name), data).map_err(|e| e.to_string())?;
+    }
     // The data server elsewhere than beside the page: Cargo.toml's `data-url`, in the page.
     let data_url = std::fs::read_to_string(&toml_path).ok().and_then(|t| crate::cargo::table_field(&t, crate::cargo::WEB_APP_TABLE, "data-url")).filter(|u| !u.trim().is_empty());
     if let Some(u) = data_url {

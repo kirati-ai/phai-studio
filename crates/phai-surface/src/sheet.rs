@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-pub use phai_theme::{flatten, Color, Query, State, Style, Theme as Sheet, ThemeError};
+pub use phai_theme::{flatten, Color, Grove, Query, State, Style, Theme as Sheet, ThemeError};
 
 use crate::Control;
 

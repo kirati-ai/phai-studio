@@ -1,0 +1,6 @@
+/* Bamboo Grove (ป่าไผ่) - Phai Glass in the grove: the bamboo grove drawn behind every window
+   (swaying slowly, still when the computer asks for less movement), and cards of frosted glass.
+   A theme pack of Phai's gallery. Change the grove in one line: grove(colour, depths, speed). */
+@import "phai:glass";
+window { background-image: grove(var(--accent), 4, 1); }
+panel.card { backdrop-filter: blur(14px); background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.2); border-radius: 14px; }

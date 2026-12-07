@@ -83,7 +83,7 @@ fn state_name(s: usize) -> &'static str {
 }
 
 /// What each property is called, in [`PROPS`]' order.
-const PROP_NAMES: [&str; 15] = ["Background", "Gradient", "Shadow", "Words", "Border colour", "Border width", "Corner radius", "Boldness", "Font size", "Font", "Accent (ticks, bars)", "Icon colour", "Transition", "Animation", "Room inside"];
+const PROP_NAMES: [&str; 16] = ["Background", "Gradient", "Shadow", "Words", "Border colour", "Border width", "Corner radius", "Boldness", "Font size", "Font", "Accent (ticks, bars)", "Icon colour", "Transition", "Animation", "Room inside", "Frosted (blur behind)"];
 // a property the sheet reader learns has its name here, or Studio does not build
 const _: () = assert!(PROP_NAMES.len() == PROPS.len(), "a CSS property has no name in the Theme Editor");
 
@@ -340,7 +340,8 @@ impl Editor {
                         "border-width" => look.border_width.map(|n| n.to_string()),
                         "border-radius" => look.border_radius.map(|n| n.to_string()),
                         "padding" => look.padding.map(|n| n.to_string()),
-                        "background-image" => look.gradient.as_ref().map(|g| g.css()),
+                        "backdrop-filter" => look.blur.map(|n| format!("blur({n}px)")),
+                        "background-image" => look.gradient.as_ref().map(|g| g.css()).or(look.backdrop.map(|g| g.css())),
                         "box-shadow" => look.shadow.flatten().map(|s| s.css()),
                         _ => look.font_weight.map(|n| n.to_string()),
                     }
@@ -454,7 +455,13 @@ impl Editor {
         let css = if v.is_empty() {
             theme_edit::remove_prop(&self.css, &sel, p)
         } else {
-            let v = if matches!(p, "border-width" | "border-radius" | "padding") && v.parse::<i32>().is_ok() { format!("{v}px") } else { v.to_string() };
+            let v = if matches!(p, "border-width" | "border-radius" | "padding") && v.parse::<i32>().is_ok() {
+                format!("{v}px")
+            } else if p == "backdrop-filter" && v.parse::<i32>().is_ok() {
+                format!("blur({v}px)")
+            } else {
+                v.to_string()
+            };
             if theme::declarations_style(&format!("{p}: {v}")).is_err() {
                 return;
             }

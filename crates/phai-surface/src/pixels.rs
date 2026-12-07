@@ -186,6 +186,39 @@ impl Pixels {
         }
     }
 
+    /// A picture (`pw` by `ph`, R G B A, not premultiplied) stretched over the design rectangle
+    /// `dest`, smoothly (each device pixel the mean of the four nearest): a form's grove, a
+    /// program's image.
+    pub fn image(&mut self, rgba: &[u8], pw: usize, ph: usize, dest: Rect) {
+        if pw == 0 || ph == 0 || rgba.len() < pw * ph * 4 {
+            return;
+        }
+        let (x0, y0, x1, y1) = self.span(dest);
+        let s = self.scale;
+        let (dw, dh) = (dest.w as f32 * s, dest.h as f32 * s);
+        if dw <= 0.0 || dh <= 0.0 {
+            return;
+        }
+        let at = |x: usize, y: usize, c: usize| rgba[(y.min(ph - 1) * pw + x.min(pw - 1)) * 4 + c] as f32;
+        for y in y0..y1 {
+            let fy = ((y as f32 + 0.5 - dest.y as f32 * s) * ph as f32 / dh - 0.5).max(0.0);
+            let (iy, ty) = (fy.floor() as usize, fy.fract());
+            for x in x0..x1 {
+                let fx = ((x as f32 + 0.5 - dest.x as f32 * s) * pw as f32 / dw - 0.5).max(0.0);
+                let (ix, tx) = (fx.floor() as usize, fx.fract());
+                let c = |k: usize| {
+                    let top = at(ix, iy, k) * (1.0 - tx) + at(ix + 1, iy, k) * tx;
+                    let bottom = at(ix, iy + 1, k) * (1.0 - tx) + at(ix + 1, iy + 1, k) * tx;
+                    (top * (1.0 - ty) + bottom * ty).round() as u8
+                };
+                let a = c(3);
+                if a > 0 {
+                    self.put(x, y, crate::rgba(c(0), c(1), c(2), a));
+                }
+            }
+        }
+    }
+
     /// Coverage `cov` (`mw` by `mh`, 0 to 255) at device (x, y), in `color`: words, icons.
     pub fn mask(&mut self, cov: &[u8], mw: i32, mh: i32, x: i32, y: i32, color: (u8, u8, u8)) {
         for j in 0..mh {
