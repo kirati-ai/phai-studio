@@ -151,3 +151,52 @@ fn letters_count_a_thai_letter_with_its_marks_as_one() {
     assert_eq!(letters("กี้"), 1);
     assert_eq!(letters("๑๒"), 2);
 }
+
+/// Word's number formats: values Microsoft Word gave (phai-office's tests/files/word/numfmt-word.tsv,
+/// where all 3,816 of the formats matched are checked; these are the ones that show Word's ways).
+#[test]
+fn word_writes_numbers_its_own_way() {
+    let s = s();
+    let list = |f: &str, v: i64| s.marker(crate::word::list_style(f).unwrap(), v);
+    let field = |f: &str, v: i64| s.marker(crate::word::switch_style(f).unwrap(), v);
+    // letters: each round once more, the count round 30; Thai's 41 letters the same way
+    assert_eq!(list("lowerLetter", 27), "aa");
+    assert_eq!(list("upperLetter", 121), "QQQQQ");
+    assert_eq!(list("upperLetter", 32767), "G", "1261 rounds: one letter");
+    assert_eq!(list("thaiLetters", 42), "กก");
+    assert_eq!(list("thaiLetters", 1000), "ณ".repeat(25));
+    assert_eq!(list("lowerLetter", 0), " ", "a space where it cannot");
+    assert_eq!(list("chicago", 5), "**");
+    // Roman numerals: MMMM, and round 32767 past it
+    assert_eq!(list("upperRoman", 4000), "MMMM");
+    assert_eq!(list("upperRoman", 99999), "MDCXCVIII");
+    // digits: Thai and Hindi round 32767 in a list, decimal not
+    assert_eq!(list("thaiNumbers", 99999), "๑๖๙๘");
+    assert_eq!(list("decimal", 99999), "99999");
+    // words
+    assert_eq!(list("cardinalText", 121), "One hundred twenty-one");
+    assert_eq!(list("ordinalText", 1000), "One thousandth");
+    assert_eq!(list("cardinalText", 1_000_000), "");
+    assert_eq!(list("thaiCounting", 121), "หนึ่งร้อยยี่สิบเอ็ด");
+    assert_eq!(list("thaiCounting", 1_000_000), "หนึ่งล้าน");
+    assert_eq!(list("bahtText", 5), "5", "lists write money as decimal");
+    assert_eq!(list("numberInDash", 7), "- 7 -");
+    assert_eq!(list("hex", 99999), "");
+    // fields: the same within Word's bounds for fields, its error past them
+    assert_eq!(field("CardText", 21), "twenty-one");
+    assert_eq!(field("DollarText", 1), "one and 00/100");
+    assert_eq!(field("ROMAN", 4), "IV");
+    assert_eq!(field("roman", 0), " ");
+    assert_eq!(field("roman", 99999), crate::word::FIELD_ERROR);
+    assert_eq!(field("ThaiArabic", 0), crate::word::FIELD_ERROR);
+    assert_eq!(field("ThaiLetter", 27), "พ");
+    assert_eq!(field("Ordinal", 22), "22nd");
+    // East Asia: Word's own symbols, its 戍 for 11 among them
+    assert_eq!(list("ideographZodiac", 11), "戍");
+    assert_eq!(list("decimalEnclosedCircle", 21), "21");
+    assert_eq!(list("koreanDigital2", 0), "\u{F9B2}");
+    assert_eq!(list("koreanDigital2", 10), "一零");
+    assert_eq!(list("iroha", 121), "ヰ");
+    // a format not matched to Word yet has no style: its caller writes decimal
+    assert_eq!(crate::word::list_style("hebrew1"), None);
+}

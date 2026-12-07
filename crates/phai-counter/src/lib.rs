@@ -19,8 +19,11 @@ use std::collections::HashMap;
 
 mod parse;
 mod predefined;
+mod spelled;
+pub mod word;
 
 pub use parse::ParseError;
+pub use spelled::{spell, thai as thai_words, Spelling};
 
 /// How a style makes its representation (CSS Counter Styles 3, section 3.1), and the two complex
 /// algorithms of section 7.
@@ -39,6 +42,18 @@ pub enum System {
     Chinese { formal: bool, simplified: bool },
     /// `ethiopic-numeric` (section 7.2).
     Ethiopic,
+    /// Not CSS: the number in words (Word's `cardinalText`, `thaiCounting`...; see [`Spelling`]).
+    Spelled(Spelling),
+    /// Not CSS: Word's letters (`lowerLetter`, `chicago`, `thaiLetters`): the symbols in turn,
+    /// each round written once more (a... z, aa... zz, aaa...), the number of times counted round
+    /// 30 as Word counts it (the 31st round is one letter again).
+    WordRepeat,
+    /// Not CSS: Word's digits in a list (`thaiNumbers`, `hindiNumbers`...): numeric, a value past
+    /// 32767 taken round 32767 first, as Word's lists do (`decimal` alone does not).
+    WordNumeric,
+    /// Not CSS: Word's Roman numerals: past 3999 one more M for each thousand; a value past
+    /// 32767 taken round 32767 first (Word's numbers there are 15 bits).
+    WordRoman { upper: bool },
 }
 
 /// One end of a range: a number, or none (infinite).
@@ -114,7 +129,9 @@ impl Style {
     /// The range `auto` means for its system (section 3.5).
     fn auto_range(&self) -> (Bound, Bound) {
         match self.system {
-            System::Alphabetic | System::Symbolic | System::Ethiopic => (Some(1), None),
+            System::Alphabetic | System::Symbolic | System::Ethiopic | System::WordRepeat | System::WordRoman { .. } => (Some(1), None),
+            System::WordNumeric => (Some(0), None),
+            System::Spelled(_) => (Some(0), None),
             System::Additive => (Some(0), None),
             System::Chinese { .. } => (Some(-9999), Some(9999)),
             _ => (None, None),
@@ -161,7 +178,8 @@ impl Style {
                 out.reverse();
                 Some(out.concat())
             }
-            System::Numeric => {
+            System::Numeric | System::WordNumeric => {
+                let v = if matches!(self.system, System::WordNumeric) && v > 32767 { v % 32767 } else { v };
                 if n < 2 || v < 0 {
                     return None;
                 }
@@ -180,8 +198,38 @@ impl Style {
             System::Additive => additive(&self.additive, v),
             System::Chinese { formal, simplified } => Some(chinese(v, *formal, *simplified)),
             System::Ethiopic => (v >= 1).then(|| ethiopic(v as u64)),
+            System::Spelled(how) => spell(v, *how),
+            System::WordRepeat => {
+                if n == 0 || v < 1 {
+                    return None;
+                }
+                let times = ((v - 1) / n) % 30 + 1;
+                Some(sym((v - 1) % n).repeat(times as usize))
+            }
+            System::WordRoman { upper } => {
+                let v = if v > 32767 { v % 32767 } else { v };
+                (v >= 1).then(|| word_roman(v, *upper))
+            }
             System::Extends(_) => None,
         }
+    }
+}
+
+/// Roman numerals with as many M's as there are thousands (Word writes 4000 as MMMM).
+fn word_roman(v: i64, upper: bool) -> String {
+    let mut out = "M".repeat((v / 1000) as usize);
+    let table = [(900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+    let mut v = v % 1000;
+    for (w, r) in table {
+        while v >= w {
+            out.push_str(r);
+            v -= w;
+        }
+    }
+    if upper {
+        out
+    } else {
+        out.to_lowercase()
     }
 }
 
@@ -323,7 +371,7 @@ impl Styles {
     /// The predefined styles of CSS Counter Styles 3 and Ready-made's `thai-alpha`.
     pub fn new() -> Styles {
         let mut s = Styles { rules: HashMap::new(), resolved: HashMap::new() };
-        for st in predefined::all() {
+        for st in predefined::all().into_iter().chain(word::styles()) {
             s.resolved.insert(st.name.clone(), st);
         }
         s
