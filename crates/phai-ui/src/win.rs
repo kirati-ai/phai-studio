@@ -2375,6 +2375,12 @@ pub fn list_colors(h: HWND) -> (Color, Color) {
     (s.background_or(window_background_for(h)), s.color_or(window_text_for(h)))
 }
 
+/// The colour a list's column names are drawn in: its own text colour where its header has
+/// Windows' dark look (a dark theme, as [`theme_native`] chooses), else `None` for Windows' own.
+fn header_text_colour(h: HWND) -> Option<Color> {
+    theme_of(h).is_dark().then(|| list_colors(h).1)
+}
+
 /// A list's border colour, for lines drawn to match it.
 pub fn list_border_color(h: HWND) -> Color {
     list_border(h).1
@@ -2463,6 +2469,30 @@ unsafe extern "system" fn list_frame_proc(h: HWND, msg: u32, w: WPARAM, l: LPARA
         LVM_GETEXTENDEDLISTVIEWSTYLE => {
             let r = unsafe { DefSubclassProc(h, msg, w, l) };
             LRESULT(r.0 | if has_own_lines(h) { LVS_EX_GRIDLINES as isize } else { 0 })
+        }
+        // The column names in the list's own text colour. On a dark list Windows' dark header
+        // look draws them near black on near black, so a table seemed to have no column names
+        // (helix' Alerts and Sensors pages, 2026-12-07). A grid draws its headings itself and
+        // answers before this; a light list keeps Windows' own.
+        wm::WM_NOTIFY if l.0 != 0 => {
+            use windows::Win32::UI::Controls as cc;
+            let hdr = unsafe { &*(l.0 as *const cc::NMHDR) };
+            let header = unsafe { wm::SendMessageW(h, cc::LVM_GETHEADER, None, None).0 };
+            if hdr.code == cc::NM_CUSTOMDRAW && hdr.hwndFrom.0 as isize == header {
+                if let Some(fore) = header_text_colour(h) {
+                    let cd = unsafe { &*(l.0 as *const cc::NMCUSTOMDRAW) };
+                    if cd.dwDrawStage == cc::CDDS_PREPAINT {
+                        return LRESULT(cc::CDRF_NOTIFYITEMDRAW as isize);
+                    }
+                    if cd.dwDrawStage == cc::CDDS_ITEMPREPAINT {
+                        unsafe {
+                            Gdi::SetTextColor(cd.hdc, windows::Win32::Foundation::COLORREF(fore.colorref()));
+                        }
+                        return LRESULT(cc::CDRF_DODEFAULT as isize);
+                    }
+                }
+            }
+            unsafe { DefSubclassProc(h, msg, w, l) }
         }
         wm::WM_PAINT => {
             // The lines only where the list has just painted: drawn over all of it, a line left
@@ -5118,6 +5148,58 @@ mod tests {
         }
         theme::set_for_window(h.0 as isize, None);
         assert!(GROVES.lock().unwrap().as_ref().is_none_or(|m| !m.contains_key(&(h.0 as isize))), "let go with the window");
+    }
+
+    /// A list's column names can be read on a dark theme: drawn in the list's own text colour, not
+    /// Windows' dark header's near black (helix, 2026-12-07: "หัว table มันน่าจะมีชื่อแต่ละ column").
+    /// A light theme leaves them to Windows. The header's own drawing asks the list as Windows
+    /// does (NM_CUSTOMDRAW): a picture of it is not used here, since a test process does not get
+    /// Windows' dark header look a program on screen gets (the program's photograph is the proof).
+    #[test]
+    fn a_dark_lists_column_names_are_light() {
+        use windows::Win32::UI::Controls as cc;
+        extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            def(h, msg, w, l)
+        }
+        let class = register("PhaiListHeaderTest", Some(plain), None);
+        let h = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_POPUP, 0, 0, 400, 200, None, None, None, None).unwrap() };
+        theme::set_for_window(h.0 as isize, Some(theme::Theme::parse("window { background: #0c1830; color: #e8eef8; } list { background: #101c30; color: #f0f4ff; }").unwrap()));
+        let list = list(h, 9, HFONT::default(), &[("Level", 100), ("Raised (UTC)", 120)]);
+        let header = HWND(unsafe { wm::SendMessageW(list, cc::LVM_GETHEADER, None, None) }.0 as *mut _);
+        assert!(!header.is_invalid());
+        // The header's drawing as Windows asks for it: the whole first, then each name, into `dc`.
+        let ask = |stage: cc::NMCUSTOMDRAW_DRAW_STAGE, from: HWND, dc: Gdi::HDC| unsafe {
+            let mut cd = cc::NMCUSTOMDRAW { dwDrawStage: stage, hdc: dc, ..Default::default() };
+            cd.hdr = cc::NMHDR { hwndFrom: from, idFrom: 0, code: cc::NM_CUSTOMDRAW };
+            wm::SendMessageW(list, wm::WM_NOTIFY, Some(WPARAM(0)), Some(LPARAM(&mut cd as *mut _ as isize))).0
+        };
+        let (screen, dc) = unsafe {
+            let screen = Gdi::GetDC(None);
+            (screen, Gdi::CreateCompatibleDC(Some(screen)))
+        };
+        assert!(theme_of(list).is_dark());
+        assert_eq!(header_text_colour(list), Some(Color::rgb(0xf0, 0xf4, 0xff)));
+        assert_eq!(ask(cc::CDDS_PREPAINT, header, dc), cc::CDRF_NOTIFYITEMDRAW as isize, "each name asked for");
+        unsafe {
+            Gdi::SetTextColor(dc, windows::Win32::Foundation::COLORREF(0));
+        }
+        assert_eq!(ask(cc::CDDS_ITEMPREPAINT, header, dc), cc::CDRF_DODEFAULT as isize, "Windows draws the name");
+        assert_eq!(unsafe { Gdi::GetTextColor(dc) }.0, Color::rgb(0xf0, 0xf4, 0xff).colorref(), "in the list's text colour");
+        // Another control's drawing is not the header's: left alone.
+        unsafe {
+            Gdi::SetTextColor(dc, windows::Win32::Foundation::COLORREF(0));
+        }
+        ask(cc::CDDS_ITEMPREPAINT, h, dc);
+        assert_eq!(unsafe { Gdi::GetTextColor(dc) }.0, 0);
+        // A light theme: Windows' own colours.
+        theme::set_for_window(h.0 as isize, Some(theme::Theme::parse("window { background: #ffffff; color: #000000; } list { background: #ffffff; color: #000000; }").unwrap()));
+        assert_eq!(header_text_colour(list), None);
+        assert_ne!(ask(cc::CDDS_PREPAINT, header, dc), cc::CDRF_NOTIFYITEMDRAW as isize);
+        unsafe {
+            let _ = Gdi::DeleteDC(dc);
+            Gdi::ReleaseDC(None, screen);
+            let _ = wm::DestroyWindow(h);
+        }
     }
 
     /// A window with a gradient keeps its background drawn once (yadana-ems' session, 2026-12-07:
