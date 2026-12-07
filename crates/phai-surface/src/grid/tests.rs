@@ -542,6 +542,21 @@ fn a_merged_range_is_drawn_once_chosen_whole_and_passed_over() {
     assert_eq!(g.selection(), (At::new(0, 0), At::new(2, 3)));
     // the box drawn over it is the range's
     assert_eq!(g.area_rect(R, At::new(2, 3)), Some(m));
+    // its edges take the borders of the cells along them: B2's top, D2's right, B3's bottom
+    let red: Rgb = (200, 0, 0);
+    let side = |l: Lines| Shown { border: l, ..Shown::default() };
+    let line = Some(Line::new(2, red));
+    let cells = Some_::with(&[
+        ("B2", Shown { border: Lines { top: line, ..Lines::default() }, ..Shown::text("รวม") }),
+        ("D2", side(Lines { right: line, ..Lines::default() })),
+        ("B3", side(Lines { bottom: line, ..Lines::default() })),
+    ]);
+    let mut p = Looks::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    let reds: Vec<Rect> = p.fills.iter().filter(|(_, c)| *c == solid(red)).map(|(r, _)| *r).collect();
+    assert_eq!(reds.len(), 3, "{reds:?}");
+    assert!(reds.iter().any(|r| r.w == 2 && (r.x - (m.right() - 1)).abs() <= 1 && r.h >= m.h), "right edge: {reds:?}");
+    assert!(reds.iter().any(|r| r.h == 2 && (r.y - (m.bottom() - 1)).abs() <= 1 && r.w >= m.w), "bottom edge: {reds:?}");
 }
 
 #[test]
@@ -579,7 +594,7 @@ fn a_merge_over_the_whole_view_asks_for_one_cell_and_many_merges_stay_quick() {
     g.merges.push((At::new(0, 0), At::new(ROWS - 1, COLS - 1)));
     let mut p = Count::default();
     draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
-    assert_eq!(cells.asked.get(), 1, "only the range's first cell");
+    assert_eq!(cells.asked.get(), 3, "the range's first cell (and its top right and bottom left ones, for the borders along them)");
     assert_eq!(p.words.iter().filter(|w| w.0 == "A1").count(), 1);
     // ten thousand merges of two cells each down column A: a frame and a move stay quick
     g.merges = (0..10_000).map(|i| (At::new(i * 2, 0), At::new(i * 2 + 1, 0))).collect();

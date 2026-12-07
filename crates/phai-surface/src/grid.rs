@@ -1446,10 +1446,13 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
         if !s.text.is_empty() {
             words_in(p, *m, *m, area, &s);
         }
-        // the range's outer edges take the borders of the cells along them
-        let _ = b;
-        if !s.border.is_none() {
-            borders.push((*m, s.border));
+        // the range's outer edges take the borders of the cells along them: its first cell's left
+        // and top, the top right cell's right, the bottom left cell's bottom
+        let mut lines = Lines { left: s.border.left, top: s.border.top, ..Lines::default() };
+        lines.right = if b.col == a.col { s.border.right } else { cells.shown(At::new(a.row, b.col)).and_then(|x| x.border.right) };
+        lines.bottom = if b.row == a.row { s.border.bottom } else { cells.shown(At::new(b.row, a.col)).and_then(|x| x.border.bottom) };
+        if !lines.is_none() {
+            borders.push((*m, lines));
         }
     }
     for (cell, lines) in &borders {
