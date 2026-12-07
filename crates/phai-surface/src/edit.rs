@@ -86,24 +86,17 @@ pub fn wrap(p: &mut dyn Painter, text: &str, size: f32, width: f32) -> Vec<(usiz
         let breaks: Vec<usize> = p.breaks(para).into_iter().map(|b| base + b).filter(|b| *b > base && *b < end_para).collect();
         let mut line = base;
         while p.width(&text[line..end_para], size, false) > width {
-            // the furthest break that fits, else the furthest caret stop that does
-            let fits = |p: &mut dyn Painter, e: usize| p.width(&text[line..e], size, false) <= width;
-            let mut cut = None;
-            for &b in breaks.iter().filter(|b| **b > line).rev() {
-                if fits(p, b) {
-                    cut = Some(b);
-                    break;
-                }
-            }
+            // the furthest break that fits, else the furthest caret stop that does (widths only grow
+            // with the end, so each is found by halving: a few measures, not one for every stop)
+            let furthest = |p: &mut dyn Painter, ends: &[usize]| {
+                let k = ends.partition_point(|&e| p.width(&text[line..e], size, false) <= width);
+                k.checked_sub(1).map(|k| ends[k])
+            };
+            let after: Vec<usize> = breaks.iter().copied().filter(|b| *b > line).collect();
+            let mut cut = furthest(p, &after);
             if cut.is_none() {
                 let stops: Vec<usize> = p.stops(&text[line..end_para]).into_iter().map(|s| line + s).filter(|s| *s > line).collect();
-                for &s in stops.iter().rev() {
-                    if fits(p, s) {
-                        cut = Some(s);
-                        break;
-                    }
-                }
-                cut = cut.or(stops.first().copied());
+                cut = furthest(p, &stops).or(stops.first().copied());
             }
             let Some(c) = cut else { break };
             out.push((line, c));

@@ -1,0 +1,855 @@
+//! A task pane (a panel of class `taskpane`): the pane Word keeps at the right of its window
+//! (ช่วยเหลือ, การนำทาง, สไตล์...) (docs/spec-office.md `TaskPane`). A title row with a close ×, a search
+//! box, and under them a list of rows or one page of text (with a back arrow). The panel's words
+//! are its first line, `title | hint` (`ช่วยเหลือ | ค้นหาความช่วยเหลือ`), the title and what the empty
+//! search box says.
+//!
+//! The panel's bounds are the pane's place when it is as wide as the form made it, anchored to the
+//! right (`anchor = "top right bottom"`); the person may drag its left edge to make it wider or
+//! narrower, within [`limits`] (the width is kept in [`State::width`], so it stays while the window
+//! lives). Hidden until the program opens it.
+//!
+//! **The pane lies over the right side of the window** (it does not shrink what is beside it): it
+//! is drawn after the controls before it, and every control under it is out of reach of the pointer
+//! ([`crate::Form::pane_over`]: a click, the wheel, the pointer's light and shape), so a click in
+//! the pane never lands on the document. What lies beside it stays usable. The program that draws
+//! over its form (a document's words) clips to what the pane leaves ([`crate::Form::pane_rect`]).
+//!
+//! What the program gives: [`State`] in [`crate::Live::taskpanes`]: the rows ([`Row`]: id, title,
+//! words that are searched too) and, when a row is chosen, the page ([`Page`]: a title and
+//! paragraphs; a paragraph starting `• ` is a bullet). Opened by [`crate::Form::open_taskpane`],
+//! closed by [`crate::Form::close_taskpane`] or its ×. Clicks: [`crate::Form::press_taskpane`] gives a
+//! [`Press`] (a row chosen: the program shows its page by [`State::show`]); the drag of the edge:
+//! [`crate::Form::drag_taskpane`] / [`crate::Form::release_taskpane`]; keys while the search box has
+//! the keyboard: [`crate::Form::taskpane_key`] (typing filters the rows with [`find`]'s Thai search,
+//! ↑ ↓ Home End scroll, Backspace on a page with nothing typed goes back; Escape and Enter are the
+//! program's); the wheel: [`crate::Form::scroll`]. Only the rows and lines in view are drawn and
+//! placed: a list of thousands costs what a screen of them does, and a page's lines are wrapped once
+//! for each width and kept.
+
+use crate::{edit, find, fit, rgba, ribbon, Painter, Rect, Theme};
+use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+/// The longest search kept (letters).
+const SEARCH_MAX: usize = 100;
+/// The most paragraphs, the most letters of one, and the most lines of a page that are laid out
+/// (what is beyond is not shown: a page is never longer than a person reads).
+const PARAS_MAX: usize = 300;
+const PARA_LETTERS: usize = 4_000;
+const LINES_MAX: usize = 5_000;
+const NO_RESULT: &str = "ไม่พบหัวข้อที่ตรงกับ";
+const NO_ROWS: &str = "ยังไม่มีหัวข้อ";
+
+/// What the panel's words say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Spec {
+    pub title: String,
+    pub hint: String,
+}
+
+/// Reads the panel's words: the first line `title | hint`, anything after it is left out.
+pub fn parse(text: &str) -> Spec {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("");
+    let mut parts = line.split('|').map(str::trim);
+    Spec { title: parts.next().unwrap_or("").into(), hint: parts.next().unwrap_or("").into() }
+}
+
+/// One row of the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Row {
+    /// What the program knows it by.
+    pub id: String,
+    pub title: String,
+    /// More words the search finds it by (not shown).
+    pub words: String,
+}
+
+impl Row {
+    pub fn new(id: &str, title: &str, words: &str) -> Row {
+        Row { id: id.into(), title: title.into(), words: words.into() }
+    }
+}
+
+/// A page of text shown in place of the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Page {
+    pub title: String,
+    pub paragraphs: Vec<String>,
+}
+
+/// What the program tells the pane, and what it keeps while open.
+#[derive(Debug, Clone, Default)]
+pub struct State {
+    pub rows: Vec<Row>,
+    /// The page shown (None: the list).
+    pub page: Option<Page>,
+    /// What is typed in the search box ([`find`]: Thai without its marks, the wrong keyboard too).
+    pub search: String,
+    /// The search box has the keyboard (its caret shows).
+    pub searching: bool,
+    /// The first row in view, and the first line of the page in view.
+    pub top: usize,
+    pub page_top: usize,
+    /// The width the person dragged it to (None: the form's).
+    pub width: Option<i32>,
+    /// Its left edge is being dragged.
+    pub dragging: bool,
+    /// Shown ([`crate::Form::open_taskpane`]).
+    pub open: bool,
+}
+
+impl State {
+    /// The rows the search finds, by their place in [`State::rows`], best first (nothing typed:
+    /// all, in order). Grows with the number of rows, never as its square.
+    pub fn shown(&self) -> Vec<usize> {
+        if self.search.is_empty() {
+            return (0..self.rows.len()).collect();
+        }
+        find::find(&self.search, self.rows.iter().map(|r| [r.title.as_str(), r.words.as_str()]))
+    }
+
+    /// Shows a page in place of the list, from its top.
+    pub fn show(&mut self, page: Page) {
+        self.page = Some(page);
+        self.page_top = 0;
+    }
+
+    /// Back to the list (the search kept).
+    pub fn back(&mut self) {
+        self.page = None;
+        self.page_top = 0;
+    }
+}
+
+/// What a click on the pane asks of the program ([`crate::Form::press_taskpane`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Press {
+    /// The ×: the pane is closed already.
+    Close,
+    /// A row, by its id: the program shows its page ([`State::show`]) or does what it means.
+    Row(String),
+    /// Nothing for the program: the back arrow, the search box given the keyboard, the edge taken
+    /// to be dragged. Draw again.
+    Shown,
+}
+
+/// A part of the pane a click or the pointer can be on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// The left edge, to drag.
+    Edge,
+    Close,
+    Back,
+    Search,
+    /// A row, by its place in [`State::rows`].
+    Row(usize),
+}
+
+impl Part {
+    /// Its name among the springs (what lights under the pointer).
+    pub fn key(&self) -> String {
+        match self {
+            Part::Edge => "edge".into(),
+            Part::Close => "close".into(),
+            Part::Back => "back".into(),
+            Part::Search => "search".into(),
+            Part::Row(i) => format!("r{i}"),
+        }
+    }
+}
+
+/// One line of a page: a range of a paragraph (the title is paragraph `usize::MAX`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ln {
+    pub para: usize,
+    pub s: usize,
+    pub e: usize,
+    /// The first line of a bullet (its • is drawn), and the lines of a bullet (hung under its words).
+    pub bullet: bool,
+    pub hang: bool,
+}
+
+/// A drawn pane: where it was, and each part's place.
+#[derive(Debug, Clone, Default)]
+pub struct Placed {
+    pub r: Rect,
+    pub parts: Vec<(Rect, Part)>,
+    /// Where the title is written (x, baseline), shifted right of the back arrow on a page.
+    pub title: (i32, i32),
+    /// The body: the rows or the lines.
+    pub body: Rect,
+    /// Rows (or lines) that fit, how many there are, the first shown.
+    pub fit: usize,
+    pub count: usize,
+    pub top: usize,
+    /// The page's lines, wrapped for this width.
+    pub lines: Option<Rc<Vec<Ln>>>,
+}
+
+impl Placed {
+    /// The part at (x, y): the smallest that holds it.
+    pub fn at(&self, x: i32, y: i32) -> Option<(Rect, Part)> {
+        self.parts.iter().filter(|(r, _)| r.contains(x, y)).min_by_key(|(r, _)| r.w as i64 * r.h as i64).cloned()
+    }
+}
+
+/// A page's wrapped lines and what they are for (its page and width, hashed).
+type Kept = (u64, Rc<Vec<Ln>>);
+
+thread_local! {
+    /// Where each pane's parts were drawn last, by the panel's key (at most 64 panels).
+    static PLACES: RefCell<HashMap<String, Placed>> = RefCell::new(HashMap::new());
+    /// A page's wrapped lines, by the panel's key and the page and width they are for (at most 16).
+    static WRAPS: RefCell<HashMap<String, Kept>> = RefCell::new(HashMap::new());
+}
+
+/// Where the panel `key`'s parts were drawn last, if it was drawn at `r`.
+pub fn placed(key: &str, r: Rect) -> Option<Placed> {
+    PLACES.with(|m| m.borrow().get(key).filter(|p| p.r == r).cloned())
+}
+
+fn remember(key: &str, placed: Placed) {
+    PLACES.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 64 && !m.contains_key(key) {
+            m.clear();
+        }
+        m.insert(key.to_string(), placed);
+    });
+}
+
+/// Lengths grow with the desktop's text ([`crate::desktop`]): at Windows' 9 pt, as written.
+fn k() -> f32 {
+    (crate::desktop::text(12.0) / 10.5).clamp(0.6, 4.0)
+}
+fn u(n: i32) -> i32 {
+    (n as f32 * k()).round() as i32
+}
+fn head_words() -> f32 {
+    crate::desktop::text(15.0)
+}
+fn words() -> f32 {
+    crate::desktop::text(12.5)
+}
+fn small() -> f32 {
+    crate::desktop::text(11.0)
+}
+/// A row of the list, and a line of a page.
+pub fn row_h() -> i32 {
+    u(34)
+}
+pub fn line_h() -> i32 {
+    u(22)
+}
+
+/// The baseline of words of `size` in the middle of `r`.
+fn base(r: Rect, size: f32) -> i32 {
+    r.y + r.h / 2 + (size * 0.36).round() as i32
+}
+
+/// The narrowest and the widest the pane may be in a window `area_w` wide: never under 220 (at
+/// Windows' size), never over three fifths of the window (and never under the least).
+pub fn limits(area_w: i32) -> (i32, i32) {
+    let least = u(220);
+    (least, (area_w.saturating_mul(3) / 5).max(least))
+}
+
+/// The pane's place: at the right end of the panel `panel` (where the form put it), as wide as
+/// the person made it ([`State::width`]) within [`limits`], else as the panel is.
+pub fn pane_rect(panel: Rect, width: Option<i32>, area_w: i32) -> Rect {
+    let (lo, hi) = limits(area_w);
+    let w = width.unwrap_or(panel.w).clamp(lo, hi);
+    Rect::new(panel.right() - w, panel.y, w, panel.h)
+}
+
+/// Lays the pane out in `r`: every part's place, only the rows or lines in view.
+pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str) -> Placed {
+    let mut pl = Placed { r, ..Placed::default() };
+    pl.parts.push((Rect::new(r.x, r.y, u(5).min(r.w), r.h), Part::Edge));
+    let head = Rect::new(r.x, r.y, r.w, u(40));
+    let close = Rect::new(r.right() - u(34), r.y + u(6), u(28), u(28));
+    if close.x >= r.x && close.bottom() <= r.bottom() {
+        pl.parts.push((close, Part::Close));
+    }
+    let mut tx = r.x + u(14);
+    if st.page.is_some() {
+        pl.parts.push((Rect::new(r.x + u(8), r.y + u(6), u(28), u(28)), Part::Back));
+        tx += u(30);
+    }
+    pl.title = (tx, base(head, head_words()));
+    let search = Rect::new(r.x + u(12), r.y + u(44), (r.w - u(24)).max(0), u(28));
+    let mut y = r.y + u(44);
+    if search.w >= u(60) && search.bottom() <= r.bottom() {
+        pl.parts.push((search, Part::Search));
+        y = search.bottom() + u(10);
+    }
+    let body = Rect::new(r.x + u(8), y, (r.w - u(16)).max(0), (r.bottom() - u(8) - y).max(0));
+    pl.body = body;
+    if body.w < u(60) {
+        return pl;
+    }
+    match &st.page {
+        None => {
+            let shown = st.shown();
+            let fit = (body.h / row_h()).max(0) as usize;
+            let top = st.top.min(shown.len().saturating_sub(fit));
+            let rw = body.w - if shown.len() > fit { u(10) } else { 0 };
+            for (n, &i) in shown.iter().skip(top).take(fit).enumerate() {
+                pl.parts.push((Rect::new(body.x, body.y + n as i32 * row_h(), rw, row_h()), Part::Row(i)));
+            }
+            (pl.fit, pl.count, pl.top) = (fit, shown.len(), top);
+        }
+        Some(page) => {
+            let lines = wrapped(p, key, page, (body.w - u(14)) as f32);
+            let fit = (body.h / line_h()).max(0) as usize;
+            pl.top = st.page_top.min(lines.len().saturating_sub(fit));
+            (pl.fit, pl.count) = (fit, lines.len());
+            pl.lines = Some(lines);
+        }
+    }
+    pl
+}
+
+/// A page's lines for `width` pixels, wrapped once and kept: the title (bold, larger), a blank line
+/// between paragraphs. A page changed or a pane resized wraps again; the same page at the same
+/// width never does.
+fn wrapped(p: &mut dyn Painter, key: &str, page: &Page, width: f32) -> Rc<Vec<Ln>> {
+    let mut h = DefaultHasher::new();
+    page.hash(&mut h);
+    (width as i32, words().to_bits()).hash(&mut h);
+    let id = h.finish();
+    if let Some(w) = WRAPS.with(|m| m.borrow().get(key).filter(|(i, _)| *i == id).map(|(_, w)| w.clone())) {
+        return w;
+    }
+    let mut out: Vec<Ln> = Vec::new();
+    let cut = |s: &str| -> usize { s.char_indices().nth(PARA_LETTERS).map(|(i, _)| i).unwrap_or(s.len()) };
+    let title = &page.title[..cut(&page.title)];
+    for (s, e) in edit::wrap(p, title, head_words(), width) {
+        out.push(Ln { para: usize::MAX, s, e, bullet: false, hang: false });
+    }
+    out.push(Ln { para: usize::MAX - 1, s: 0, e: 0, bullet: false, hang: false });
+    let hang = p.width("•  ", words(), false);
+    for (n, para) in page.paragraphs.iter().enumerate().take(PARAS_MAX) {
+        if out.len() >= LINES_MAX {
+            break;
+        }
+        let text = &para[..cut(para)];
+        let bullet = text.starts_with("• ");
+        let from = if bullet { "• ".len() } else { 0 };
+        let w = if bullet { width - hang } else { width };
+        for (i, (s, e)) in edit::wrap(p, &text[from..], words(), w.max(10.0)).into_iter().enumerate() {
+            out.push(Ln { para: n, s: s + from, e: e + from, bullet: bullet && i == 0, hang: bullet });
+        }
+        // a blank line between paragraphs, but not between the items of a list
+        if !(bullet && page.paragraphs.get(n + 1).is_some_and(|p| p.starts_with("• "))) {
+            out.push(Ln { para: usize::MAX - 1, s: 0, e: 0, bullet: false, hang: false });
+        }
+    }
+    out.truncate(LINES_MAX);
+    let out = Rc::new(out);
+    WRAPS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 16 && !m.contains_key(key) {
+            m.clear();
+        }
+        m.insert(key.to_string(), (id, out.clone()));
+    });
+    out
+}
+
+/// What a click at (x, y) does, from where the pane was drawn last: the back arrow, the search
+/// box's keyboard and the edge's drag taken here; what the program must do, given. None: not on it.
+pub fn press(placed: &Placed, st: &mut State, x: i32, y: i32) -> Option<Press> {
+    if !placed.r.contains(x, y) {
+        return None;
+    }
+    let Some((_, part)) = placed.at(x, y) else {
+        st.searching = false;
+        return Some(Press::Shown);
+    };
+    if part != Part::Edge {
+        // the back arrow keeps the keyboard in the box: a person goes back to search again
+        st.searching = matches!(part, Part::Search | Part::Back);
+    }
+    Some(match part {
+        Part::Edge => {
+            st.dragging = true;
+            Press::Shown
+        }
+        Part::Close => Press::Close,
+        Part::Back => {
+            st.back();
+            Press::Shown
+        }
+        Part::Search => Press::Shown,
+        Part::Row(i) => Press::Row(st.rows.get(i)?.id.clone()),
+    })
+}
+
+/// The edge dragged to `x`: the width the panel `panel` gives, within [`limits`]. False when it is
+/// not being dragged.
+pub fn drag(st: &mut State, panel: Rect, x: i32, area_w: i32) -> bool {
+    if !st.dragging {
+        return false;
+    }
+    let (lo, hi) = limits(area_w);
+    st.width = Some(panel.right().saturating_sub(x).clamp(lo, hi));
+    true
+}
+
+/// The wheel over the pane: `lines` notches (down when positive), three rows or lines a notch.
+/// True when it was over the pane.
+pub fn wheel(placed: &Placed, st: &mut State, x: i32, y: i32, lines: i32) -> bool {
+    if !placed.r.contains(x, y) {
+        return false;
+    }
+    scroll(placed, st, lines.saturating_mul(3));
+    true
+}
+
+fn scroll(placed: &Placed, st: &mut State, by: i32) {
+    let most = placed.count.saturating_sub(placed.fit) as i64;
+    let now = if st.page.is_some() { st.page_top } else { st.top };
+    let to = (now as i64 + by as i64).clamp(0, most) as usize;
+    if st.page.is_some() {
+        st.page_top = to;
+    } else {
+        st.top = to;
+    }
+}
+
+/// A key while the search box has the keyboard: letters search (a page goes back to the list),
+/// Backspace takes one back (none left on a page: back), ↑ ↓ Home End scroll. False: not the
+/// pane's (the box has not the keyboard; Escape, Enter).
+pub fn key(placed: Option<&Placed>, st: &mut State, k: crate::EditKey) -> bool {
+    use crate::EditKey as K;
+    if !st.searching {
+        return false;
+    }
+    match k {
+        K::Char(c) if !c.is_control() => {
+            if st.search.chars().count() < SEARCH_MAX {
+                st.search.push(c);
+            }
+            st.back();
+            st.top = 0;
+            true
+        }
+        K::Backspace => {
+            if st.search.pop().is_some() {
+                st.top = 0;
+            } else if st.page.is_some() {
+                st.back();
+            }
+            true
+        }
+        K::Up | K::Down | K::Home | K::End => {
+            let Some(pl) = placed else { return false };
+            let by = match k {
+                K::Up => -1,
+                K::Down => 1,
+                K::Home => i32::MIN / 2,
+                _ => i32::MAX / 2,
+            };
+            scroll(pl, st, by);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Draws the pane in `r`; `lit(part key)` how lit each part is under the pointer. Remembers where
+/// every part went, under `key`, for [`placed`].
+pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &Theme, key: &str, lit: &dyn Fn(&str) -> f32) {
+    let empty = State::default();
+    let st = st.unwrap_or(&empty);
+    let pl = lay_out(p, r, st, key);
+    p.clip(Some(r));
+    let line = if t.glass { rgba(150, 255, 200, 46) } else { t.lit(90) };
+    if t.glass {
+        p.fill(r, rgba(5, 20, 14, 250));
+    } else {
+        p.fill(r, Theme::solid(t.window));
+    }
+    p.fill(Rect::new(r.x, r.y, 1, r.h), if t.glass { rgba(150, 255, 200, 70) } else { t.lit(110) });
+    // the edge lights when the pointer is on it or it is dragged
+    let e = lit("edge");
+    if e > 0.01 || st.dragging {
+        p.fill(Rect::new(r.x, r.y, u(3), r.h), rgba(t.accent.0, t.accent.1, t.accent.2, if st.dragging { 200 } else { (150.0 * e.min(1.0)) as u8 }));
+    }
+    // the title: the spec's, or the page's when one is shown
+    let (tx, ty) = pl.title;
+    let close_x = pl.parts.iter().find(|(_, q)| *q == Part::Close).map(|(c, _)| c.x).unwrap_or(r.right());
+    let title = fit(p, &spec.title, head_words(), true, (close_x - tx - u(8)).max(0) as f32);
+    p.text(&title, head_words(), tx, ty, t.text, true);
+    for (pr, part) in &pl.parts {
+        let k = lit(&part.key());
+        match part {
+            Part::Edge => {}
+            Part::Close => {
+                if k > 0.01 {
+                    p.round(*pr, 5.0, &mut |_, _, _| t.lit((44.0 * k.min(1.2)) as u8));
+                }
+                crate::backstage::cross(p, *pr, Theme::solid(if k > 0.01 { t.text } else { t.dim }));
+            }
+            Part::Back => {
+                if k > 0.01 {
+                    p.round(*pr, pr.h as f32 / 2.0, &mut |_, _, _| t.lit((40.0 * k.min(1.2)) as u8));
+                }
+                ribbon::draw_icon(p, "go-back", pr.x + (pr.w - u(20)) / 2, pr.y + (pr.h - u(20)) / 2, u(20), t.text, false);
+            }
+            Part::Search => {
+                let (fr, fg, fb) = t.field;
+                let rim = if st.searching { Theme::solid(t.accent) } else if k > 0.01 { rgba(t.accent.0, t.accent.1, t.accent.2, 160) } else { rgba(t.rim.0, t.rim.1, t.rim.2, 90) };
+                let fill = rgba(fr, fg, fb, t.field_a.max(140));
+                p.round(*pr, 6.0, &mut |_, _, d| if d > -1.1 { rim } else { fill });
+                ribbon::draw_icon(p, "find", pr.x + u(8), pr.y + (pr.h - u(16)) / 2, u(16), t.text, false);
+                let x = pr.x + u(30);
+                let room = (pr.right() - x - u(8)) as f32;
+                let caret = |p: &mut dyn Painter, cx: i32| {
+                    if st.searching {
+                        p.fill(Rect::new(cx, pr.y + u(6), 1, pr.h - u(12)), Theme::solid(t.accent));
+                    }
+                };
+                if st.search.is_empty() {
+                    let s = fit(p, &spec.hint, words(), false, room);
+                    p.text(&s, words(), x, base(*pr, words()), t.dim, false);
+                    caret(p, x);
+                } else {
+                    let s = crate::backstage::tail(p, &st.search, words(), room - 4.0);
+                    let w = p.text(&s, words(), x, base(*pr, words()), t.text, false) as i32;
+                    caret(p, x + w + 1);
+                }
+            }
+            Part::Row(i) => {
+                let Some(row) = st.rows.get(*i) else { continue };
+                if k > 0.01 {
+                    p.round(*pr, 6.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
+                }
+                let s = fit(p, &row.title, words(), false, (pr.w - u(26)) as f32);
+                p.text(&s, words(), pr.x + u(10), base(*pr, words()), t.text, false);
+                // a chevron: the row opens a page
+                let (cx, cy) = (pr.right() - u(12), pr.y + pr.h / 2);
+                for d in 0..u(4) {
+                    p.fill(Rect::new(cx - d, cy - d, 2, 2), Theme::solid(t.dim));
+                    p.fill(Rect::new(cx - d, cy + d, 2, 2), Theme::solid(t.dim));
+                }
+            }
+        }
+    }
+    let b = pl.body;
+    match (&st.page, &pl.lines) {
+        (Some(page), Some(lines)) if b.w > 0 => {
+            for (n, ln) in lines.iter().skip(pl.top).take(pl.fit).enumerate() {
+                let by = b.y + n as i32 * line_h();
+                let row = Rect::new(b.x, by, b.w, line_h());
+                match ln.para {
+                    usize::MAX => {
+                        let s = &page.title[ln.s..ln.e];
+                        p.text(s, head_words(), b.x + u(6), base(row, head_words()), t.text, true);
+                    }
+                    n if n < usize::MAX - 1 => {
+                        let Some(para) = page.paragraphs.get(n) else { continue };
+                        let x = b.x + u(6) + if ln.hang { (p.width("•  ", words(), false)) as i32 } else { 0 };
+                        if ln.bullet {
+                            p.text("•", words(), b.x + u(6), base(row, words()), t.dim, false);
+                        }
+                        p.text(&para[ln.s..ln.e], words(), x, base(row, words()), t.text, false);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (None, _) if b.w > 0 && pl.count == 0 && b.h >= u(30) => {
+            let say = if st.rows.is_empty() { NO_ROWS.to_string() } else { format!("{NO_RESULT} «{}»", st.search) };
+            let s = fit(p, &say, small(), false, (b.w - u(16)) as f32);
+            p.text(&s, small(), b.x + u(8), b.y + u(20), t.dim, false);
+        }
+        _ => {}
+    }
+    // the scroll bar: where what is in view is among it all
+    if pl.count > pl.fit && pl.fit > 0 && b.h > 0 {
+        let track = Rect::new(b.right() - u(5), b.y, u(4), b.h);
+        p.round(track, 2.0, &mut |_, _, _| t.lit(22));
+        let th = ((b.h as i64 * pl.fit as i64 / pl.count as i64) as i32).max(u(20)).min(b.h);
+        let most = (pl.count - pl.fit) as i64;
+        let ty = b.y + ((b.h - th) as i64 * pl.top as i64 / most.max(1)) as i32;
+        p.round(Rect::new(track.x, ty, track.w, th), 2.0, &mut |_, _, _| t.lit(90));
+    }
+    p.fill(Rect::new(r.x + u(12), r.y + u(40), (r.w - u(24)).max(0), 1), line);
+    p.clip(None);
+    remember(key, pl);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::EditKey;
+
+    /// Measures words as 7 pixels a letter and keeps what is written.
+    #[derive(Default)]
+    struct Mono {
+        words: Vec<String>,
+    }
+
+    impl Painter for Mono {
+        fn fill(&mut self, _: Rect, _: u32) {}
+        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+            self.words.push(s.to_string());
+            self.width(s, size, b)
+        }
+        fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+            s.chars().count() as f32 * 7.0
+        }
+        fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+    }
+
+    const WORDS: &str = "ช่วยเหลือ | ค้นหาความช่วยเหลือ";
+
+    fn spec() -> Spec {
+        parse(WORDS)
+    }
+
+    fn state(n: usize) -> State {
+        let rows = (0..n).map(|i| Row::new(&format!("t{i}"), &format!("หัวข้อที่ {i}"), if i == 2 { "ตัวหนา bold" } else { "" })).collect();
+        State { rows, open: true, ..State::default() }
+    }
+
+    fn drawn(r: Rect, st: &State, key: &str) -> (Placed, Mono) {
+        let mut p = Mono::default();
+        draw(&mut p, r, &spec(), Some(st), &Theme::default(), key, &|_| 0.0);
+        (placed(key, r).expect("remembered"), p)
+    }
+
+    fn find_part(pl: &Placed, part: &Part) -> Rect {
+        pl.parts.iter().find(|(_, p)| p == part).map(|(r, _)| *r).unwrap_or_else(|| panic!("{part:?} not placed"))
+    }
+
+    fn click(pl: &Placed, st: &mut State, part: &Part) -> Option<Press> {
+        let r = find_part(pl, part);
+        press(pl, st, r.x + r.w / 2, r.y + r.h / 2)
+    }
+
+    fn page(paras: usize) -> Page {
+        Page { title: "ตัวหนา".into(), paragraphs: (0..paras).map(|i| format!("ย่อหน้าที่ {i} มีคำไทยและ English words ที่ยาวพอจะขึ้นบรรทัดใหม่ในบานข้าง")).collect() }
+    }
+
+    const R: Rect = Rect { x: 1000, y: 106, w: 320, h: 600 };
+
+    #[test]
+    fn the_words_say_the_title_and_the_hint() {
+        assert_eq!(spec(), Spec { title: "ช่วยเหลือ".into(), hint: "ค้นหาความช่วยเหลือ".into() });
+        assert_eq!(parse("# note\n\n  สไตล์  \nอีกบรรทัด"), Spec { title: "สไตล์".into(), hint: String::new() });
+        assert_eq!(parse(""), Spec::default());
+    }
+
+    #[test]
+    fn the_title_the_close_the_search_box_and_the_rows_are_drawn() {
+        let (pl, p) = drawn(R, &state(5), "t.pane");
+        assert!(p.words.contains(&"ช่วยเหลือ".to_string()));
+        assert!(p.words.contains(&"ค้นหาความช่วยเหลือ".to_string()), "the hint of the empty search box");
+        assert!(p.words.contains(&"หัวข้อที่ 3".to_string()));
+        for part in [Part::Edge, Part::Close, Part::Search, Part::Row(0), Part::Row(4)] {
+            assert!(find_part(&pl, &part).w > 0);
+        }
+        assert!(pl.parts.iter().all(|(r, _)| r.x >= R.x && r.right() <= R.right() && r.bottom() <= R.bottom()), "every part inside the pane");
+        assert!(!pl.parts.iter().any(|(_, p)| *p == Part::Back), "no back arrow on the list");
+    }
+
+    #[test]
+    fn a_click_on_a_row_asks_the_program_and_the_close_closes() {
+        let mut st = state(5);
+        let (pl, _) = drawn(R, &st, "t.pane");
+        assert_eq!(click(&pl, &mut st, &Part::Row(3)), Some(Press::Row("t3".into())));
+        assert_eq!(click(&pl, &mut st, &Part::Close), Some(Press::Close));
+        // the search box takes the keyboard; a click on nothing gives it back
+        assert_eq!(click(&pl, &mut st, &Part::Search), Some(Press::Shown));
+        assert!(st.searching);
+        assert_eq!(press(&pl, &mut st, R.x + 30, R.bottom() - 2), Some(Press::Shown));
+        assert!(!st.searching);
+        // a click outside the pane is not the pane's
+        assert_eq!(press(&pl, &mut st, R.x - 5, R.y + 100), None);
+    }
+
+    #[test]
+    fn typing_filters_the_rows_with_the_thai_search_and_backspace_widens() {
+        let mut st = state(30);
+        let (pl, _) = drawn(R, &st, "t.pane");
+        click(&pl, &mut st, &Part::Search);
+        // not searching: keys are the program's
+        let mut other = state(3);
+        assert!(!key(Some(&pl), &mut other, EditKey::Char('a')));
+        // "หัวข้อที่ 2" has 2 in its title; the hidden words of row 2 find "bold"
+        for c in "bold".chars() {
+            assert!(key(Some(&pl), &mut st, EditKey::Char(c)));
+        }
+        assert_eq!(st.shown(), vec![2], "the words that are not shown are searched too");
+        let (pl, p) = drawn(R, &st, "t.pane");
+        assert_eq!(pl.count, 1);
+        assert!(p.words.contains(&"หัวข้อที่ 2".to_string()) && !p.words.contains(&"หัวข้อที่ 3".to_string()));
+        // the wrong keyboard: ตัวหนา typed on the English keys
+        st.search = "wzj".into();
+        assert!(st.shown().is_empty() || st.shown().len() < 30);
+        // nothing found: it says so
+        st.search = "zzzzqq".into();
+        let (pl, p) = drawn(R, &st, "t.pane");
+        assert_eq!(pl.count, 0);
+        assert!(p.words.iter().any(|w| w.starts_with(NO_RESULT)));
+        for _ in 0..6 {
+            key(Some(&pl), &mut st, EditKey::Backspace);
+        }
+        assert_eq!(st.shown().len(), 30);
+        // a long search is cut, not kept without end
+        for _ in 0..500 {
+            key(Some(&pl), &mut st, EditKey::Char('ก'));
+        }
+        assert_eq!(st.search.chars().count(), SEARCH_MAX);
+    }
+
+    #[test]
+    fn a_page_wraps_scrolls_and_back_returns() {
+        let mut st = state(5);
+        st.show(page(40));
+        let (pl, p) = drawn(R, &st, "t.pane");
+        assert!(pl.parts.iter().any(|(_, p)| *p == Part::Back));
+        assert!(!pl.parts.iter().any(|(_, p)| matches!(p, Part::Row(_))), "the list is not shown with a page");
+        assert!(pl.count > pl.fit, "forty paragraphs do not fit");
+        assert!(p.words.contains(&"ตัวหนา".to_string()));
+        // each line fits the width
+        assert!(p.words.iter().all(|w| w.chars().count() as f32 * 7.0 <= (R.w - u(16)) as f32 + 1.0));
+        // the keys scroll; End shows the last line, Home the first
+        st.searching = true;
+        assert!(key(Some(&pl), &mut st, EditKey::End));
+        let (pl, _) = drawn(R, &st, "t.pane");
+        assert_eq!(pl.top, pl.count - pl.fit);
+        assert!(key(Some(&pl), &mut st, EditKey::Home));
+        assert_eq!(st.page_top, 0);
+        // the wheel: three lines a notch, never past the end
+        assert!(wheel(&pl, &mut st, R.x + 50, R.y + 200, 2));
+        assert_eq!(st.page_top, 6);
+        assert!(wheel(&pl, &mut st, R.x + 50, R.y + 200, 100_000));
+        let (pl, _) = drawn(R, &st, "t.pane");
+        assert_eq!(pl.top, pl.count - pl.fit);
+        assert!(!wheel(&pl, &mut st, R.x - 10, R.y + 200, 1), "off the pane");
+        // the back arrow: the list again, from its top
+        assert_eq!(click(&pl, &mut st, &Part::Back), Some(Press::Shown));
+        assert!(st.page.is_none() && st.page_top == 0);
+    }
+
+    #[test]
+    fn typing_on_a_page_goes_back_to_the_list_and_backspace_goes_back() {
+        let mut st = state(5);
+        st.show(page(3));
+        st.searching = true;
+        assert!(key(None, &mut st, EditKey::Backspace));
+        assert!(st.page.is_none(), "nothing typed: Backspace goes back");
+        st.show(page(3));
+        assert!(key(None, &mut st, EditKey::Char('ห')));
+        assert!(st.page.is_none() && st.search == "ห", "typing searches the list");
+        // Escape and Enter are the program's
+        assert!(!key(None, &mut st, EditKey::Enter));
+    }
+
+    #[test]
+    fn only_the_rows_in_view_are_placed_however_many_there_are() {
+        let st = state(100_000);
+        let t0 = std::time::Instant::now();
+        let (pl, p) = drawn(R, &st, "t.pane");
+        assert!(pl.parts.len() < 40, "{} parts", pl.parts.len());
+        assert_eq!(pl.count, 100_000);
+        assert!(p.words.len() < 40);
+        assert!(t0.elapsed().as_millis() < 2000, "{:?}", t0.elapsed());
+        // the wheel and End reach the last row, never beyond
+        let mut st = st;
+        st.searching = true;
+        key(Some(&pl), &mut st, EditKey::End);
+        let (pl, _) = drawn(R, &st, "t.pane");
+        assert_eq!(pl.top + pl.fit, 100_000);
+        assert!(matches!(pl.parts.iter().filter_map(|(_, p)| if let Part::Row(i) = p { Some(*i) } else { None }).max(), Some(99_999)));
+    }
+
+    #[test]
+    fn a_huge_page_is_cut_and_wrapped_once_for_each_width() {
+        let mut st = state(1);
+        st.show(Page { title: "ยาว".repeat(5000), paragraphs: (0..2000).map(|_| "ก".repeat(30_000)).collect() });
+        let t0 = std::time::Instant::now();
+        let (pl, _) = drawn(R, &st, "t.big");
+        assert!(pl.count <= LINES_MAX);
+        let first = t0.elapsed();
+        // the same page at the same width is not wrapped again
+        let t1 = std::time::Instant::now();
+        let (again, _) = drawn(R, &st, "t.big");
+        assert!(Rc::ptr_eq(pl.lines.as_ref().unwrap(), again.lines.as_ref().unwrap()));
+        assert!(t1.elapsed() <= first, "{:?} vs {first:?}", t1.elapsed());
+        // another width wraps again
+        let narrow = Rect::new(R.x + 40, R.y, R.w - 40, R.h);
+        let (n, _) = drawn(narrow, &st, "t.big");
+        assert!(!Rc::ptr_eq(pl.lines.as_ref().unwrap(), n.lines.as_ref().unwrap()));
+        // an empty page, and a page of nothing
+        st.show(Page::default());
+        let (e, _) = drawn(R, &st, "t.big");
+        assert!(e.count >= 1);
+    }
+
+    #[test]
+    fn bullets_hang_their_lines_under_the_words() {
+        let mut st = state(1);
+        st.show(Page { title: "ปุ่มลัด".into(), paragraphs: vec!["• ".to_string() + &"คำ ".repeat(60), "ปกติ".into()] });
+        let (pl, _) = drawn(R, &st, "t.pane");
+        let lines = pl.lines.unwrap();
+        let bullets: Vec<&Ln> = lines.iter().filter(|l| l.para == 0).collect();
+        assert!(bullets.len() > 2, "long: several lines");
+        assert!(bullets[0].bullet && bullets.iter().skip(1).all(|l| !l.bullet && l.hang));
+        assert!(lines.iter().filter(|l| l.para == 1).all(|l| !l.hang));
+    }
+
+    #[test]
+    fn the_edge_is_dragged_within_the_limits_and_kept() {
+        let panel = R;
+        let mut st = state(3);
+        assert!(!drag(&mut st, panel, 800, 1360), "not taken yet");
+        let (pl, _) = drawn(R, &st, "t.pane");
+        let e = find_part(&pl, &Part::Edge);
+        assert_eq!(press(&pl, &mut st, e.x + 1, e.y + 50), Some(Press::Shown));
+        assert!(st.dragging);
+        // 100 px to the left: wider by 100
+        assert!(drag(&mut st, panel, R.x - 100, 1360));
+        assert_eq!(st.width, Some(R.w + 100));
+        assert_eq!(pane_rect(panel, st.width, 1360), Rect::new(panel.right() - 420, panel.y, 420, panel.h));
+        // what if: dragged far left (not past three fifths of the window), far right (not under the least)
+        drag(&mut st, panel, -5000, 1360);
+        assert_eq!(st.width, Some(1360 * 3 / 5));
+        drag(&mut st, panel, 5000, 1360);
+        assert_eq!(st.width, Some(limits(1360).0));
+        // a tiny window: the least wins over three fifths
+        assert_eq!(limits(100), (u(220), u(220)));
+        // the width is kept: the pane drawn again is as wide
+        assert_eq!(pane_rect(panel, st.width, 1360).w, u(220));
+    }
+
+    #[test]
+    fn a_tiny_pane_places_what_fits_and_never_panics() {
+        for (w, h) in [(0, 0), (10, 10), (60, 50), (90, 130), (200, 40), (320, 5000)] {
+            let r = Rect::new(500, 100, w, h);
+            let mut st = state(50);
+            let (pl, _) = drawn(r, &st, "t.tiny");
+            assert!(pl.parts.iter().all(|(p, _)| p.right() <= r.right() && p.bottom() <= r.bottom() || p.w == 0), "{w}x{h}: {:?}", pl.parts);
+            st.show(page(10));
+            let _ = drawn(r, &st, "t.tiny");
+        }
+    }
+
+    #[test]
+    fn what_was_drawn_somewhere_else_is_not_clicked() {
+        let st = state(5);
+        let (_, _) = drawn(R, &st, "t.moved");
+        assert!(placed("t.moved", R).is_some());
+        assert!(placed("t.moved", Rect::new(R.x + 1, R.y, R.w, R.h)).is_none(), "drawn at another place: nothing to click yet");
+    }
+}

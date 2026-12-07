@@ -839,7 +839,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
 
 /// The end of `s` that fits in `max` (what is typed last, where the caret is), cut at a letter with
 /// its marks.
-fn tail(p: &mut dyn Painter, s: &str, size: f32, max: f32) -> String {
+pub(crate) fn tail(p: &mut dyn Painter, s: &str, size: f32, max: f32) -> String {
     if p.width(s, size, false) <= max {
         return s.to_string();
     }
@@ -858,7 +858,7 @@ fn tail(p: &mut dyn Painter, s: &str, size: f32, max: f32) -> String {
 }
 
 /// A small ×.
-fn cross(p: &mut dyn Painter, r: Rect, color: u32) {
+pub(crate) fn cross(p: &mut dyn Painter, r: Rect, color: u32) {
     let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
     for d in -4..=4 {
         p.fill(Rect::new(cx + d, cy + d, 2, 2), color);

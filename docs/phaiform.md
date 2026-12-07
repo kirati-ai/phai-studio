@@ -795,6 +795,24 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   สปริง `<ฟอร์ม>.<id>#bs.r3` ... วาดเฉพาะแถวที่เห็น รับไฟล์ได้หลายพัน หน้าต่างแคบแถบข้างเหลือไอคอน
   ยังไม่มี: หน้า แชร์ พิมพ์ ส่งออก บัญชี ตัวเลือก (เป็นคำสั่งให้โปรแกรม) หน้าสร้างยังเลื่อนไม่ได้ ภาพแม่แบบจริง คำภาษาอังกฤษ
   ตัวอย่าง: `phai-office/apps/phai-bai/src/bai.phf`
+- **Task pane (บานข้าง)** (2026-12-07, session ของ phai-office สำหรับบานช่วยเหลือของใบไผ่ แบบ Task pane ของ Word; spec-office `TaskPane`):
+  `kind = "panel"` `class = "taskpane"` `anchor = "top right bottom"` ซ่อนไว้จนโปรแกรมเปิด (`live.hidden.insert(id)` ตอนเริ่ม) bounds คือที่ของมัน
+  ตอนกว้างตามที่ฟอร์มวาง (ชิดขอบขวาของ panel) ข้อความของ panel บรรทัดแรก `ชื่อ | คำในช่องค้นหาเมื่อว่าง` (`ช่วยเหลือ | ค้นหาความช่วยเหลือ`)
+  **บานนอนทับด้านขวาของหน้าต่าง ไม่ได้ดันของข้างๆ ให้แคบลง** (เลือกแบบนี้เพราะ `Form::layout(area)` ไม่รู้ `Live`): วาดหลัง control ก่อนหน้า
+  และทุก control ใต้มันเอื้อมไม่ถึง (`Form::pane_over`: `hit` `hit_any` `bar_hit` `ribbon_hit` `press_ribbon` `text_box` `press_list` `click_combo`
+  `click_check` `doc_box` `launcher_box` `dock_hit` `chip_hit` `tab_hit` คืน None ตรงนั้น ล้อ แสงใต้ตัวชี้ และรูปตัวชี้ก็ไม่ทะลุ) ของที่อยู่ข้างๆ
+  ใช้ได้ตามปกติ; โปรแกรมที่วาดทับฟอร์มเอง (คำในเอกสาร) ตัดการวาดด้วย `FORM.pane_rect(area, &live)` (None: ไม่มีบานเปิด)
+  สิ่งที่โปรแกรมบอก: `live.taskpanes["<id>"]` (`TaskPaneState`): `rows` (`PaneRow::new(id, ชื่อ, คำที่ค้นหาด้วยแต่ไม่แสดง)`), `page`
+  (`PanePage { title, paragraphs }`; ย่อหน้าขึ้นต้น `• ` เป็นหัวข้อย่อยที่เยื้องบรรทัดต่อ; `state.show(page)` / `state.back()`), `search`, `searching`
+  (ช่องค้นหามีคีย์บอร์ด), `top` `page_top`, `width` (ที่ผู้ใช้ลากไว้ จำไว้ใน Live ตอนปิดแล้วเปิดใหม่ก็กว้างเท่าเดิม), `open`
+  เปิด/ปิด: `FORM.open_taskpane(&mut live, id)` (ช่องค้นหารับคีย์บอร์ด) `FORM.close_taskpane`; `live.taskpane_open(id)`; `FORM.taskpane_typing(&live)`
+  คลิก `FORM.press_taskpane` จาก `Program::pointer` คืน `TaskPanePress`: `Close` (ปิดให้แล้ว) `Row(id)` (โปรแกรมเรียก `show(page)`) `Shown`;
+  ลากขอบซ้าย (กว้าง 5px ตัวชี้เป็นลูกศรซ้ายขวา) `press_taskpane` จับขอบ → `FORM.drag_taskpane(area, &mut live, x)` ตอน `Pointer::Move` →
+  `FORM.release_taskpane` ตอน `Pointer::Up`; กว้างได้ 220 ถึง 3/5 ของหน้าต่าง (`taskpane::limits`); ปุ่ม `FORM.taskpane_key` (เฉพาะตอนช่องค้นหามีคีย์บอร์ด:
+  พิมพ์ = ค้นหาแบบไทยของ `find` จาก ชื่อและคำที่ซ่อน, บนหน้าบทความพิมพ์แล้วกลับไปรายการ, Backspace ตอนไม่มีคำค้นบนหน้าบทความ = กลับ, ↑ ↓ Home End เลื่อน;
+  Escape Enter เป็นของโปรแกรม) ล้อ `FORM.scroll` (3 แถว/บรรทัดต่อรอบ) สปริง `<ฟอร์ม>.<id>#tp.<ส่วน>` (`edge` `close` `back` `search` `r3`)
+  วาดและวางเฉพาะแถว/บรรทัดที่เห็น (100,000 แถวทดสอบ) บทความตัดบรรทัดครั้งเดียวต่อความกว้างแล้วจำ (สูงสุด 300 ย่อหน้า ย่อหน้าละ 4,000 ตัวอักษร 5,000 บรรทัด)
+  ยังไม่มี: บานดันเอกสารให้แคบลงแบบ Word, ปุ่ม ▾ ย้าย/ปิด บนหัวบาน, ลิงก์ในบทความ, ตารางในบทความ, CSS ของธีม (ใช้สีธีม)
 - **แผงโปรแกรม** (phai-os ข้อ 6, 2026-12-06 ยกจาก `shell::menu` ของ phai-display แบบ Start ของ Windows 11):
   `panel` class `launcher` เต็มที่ของ panel: ช่องค้นหา ปักหมุด ทั้งหมดเป็นการ์ดกลุ่ม (สี่ไอคอน คลิกแล้วเห็นโปรแกรมในกลุ่ม
   และปุ่มกลับ) ไม่มีกลุ่ม = ตารางโปรแกรมทั้งหมด โปรแกรมที่ไม่มีกลุ่มอยู่ใต้ "อื่น ๆ" เลื่อนได้ แถวล่างมีชื่อผู้ใช้ ล็อก

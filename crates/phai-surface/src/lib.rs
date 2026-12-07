@@ -36,6 +36,7 @@ pub mod scaled;
 pub mod sheet;
 pub mod spring;
 pub mod tabs;
+pub mod taskpane;
 pub mod theme;
 pub mod when;
 pub use chips::Chip;
@@ -50,6 +51,7 @@ pub use list::{Column, List, ListHit, ListKey, Row, View};
 pub use menu::{Menu, MenuHit, MenuItem, MenuKey};
 pub use pixels::Pixels;
 pub use backstage::{Press as BackstagePress, RecentFile, State as BackstageState};
+pub use taskpane::{Page as PanePage, Press as TaskPanePress, Row as PaneRow, State as TaskPaneState};
 pub use ribbon::{Press as RibbonPress, State as RibbonState};
 pub use scaled::Scaled;
 pub use spring::{Spring, Springs};
@@ -416,6 +418,9 @@ pub struct Live {
     /// What the program tells each panel of class `backstage`, by id ([`backstage`]): the templates,
     /// the files lately opened, the page shown, whether it is open over the form.
     pub backstages: HashMap<String, BackstageState>,
+    /// What the program tells each panel of class `taskpane`, by id ([`taskpane`]): the rows, the page
+    /// shown, what is typed, the width dragged, whether it is open.
+    pub taskpanes: HashMap<String, TaskPaneState>,
     /// Each panel of class `launcher`'s programs and state, by id ([`launcher`]).
     pub launchers: HashMap<String, Launcher>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
@@ -516,6 +521,10 @@ impl Live {
     pub fn backstage_open(&self, id: &str) -> bool {
         self.backstages.get(id).is_some_and(|b| b.open) && !self.hidden.contains(id)
     }
+    /// Whether task pane `id` is open ([`Form::open_taskpane`]) and not hidden (a Backstage over it hides it).
+    pub fn taskpane_open(&self, id: &str) -> bool {
+        self.taskpanes.get(id).is_some_and(|b| b.open) && !self.hidden.contains(id)
+    }
     /// Checks `id` alone among the controls of its class `nav` (the page shown).
     pub fn check_nav(&mut self, form: &Form, id: &str) {
         for c in form.controls.iter().filter(|c| c.is("nav")) {
@@ -580,12 +589,18 @@ impl<'a> Form<'a> {
 
     /// The button at (x, y), if any (the last one drawn, which is on top).
     pub fn hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && !live.off.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
 
     /// The control of any kind at (x, y), if any (the last one drawn, on top; a right-click's).
     pub fn hit_any(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| !live.hidden.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
@@ -593,6 +608,9 @@ impl<'a> Form<'a> {
     /// The menu bar's title at (x, y), if any (a panel of class `menubar`): the bar, the title's
     /// index, its menu's name and its place.
     pub fn bar_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize, String, Rect)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("menubar") && !live.hidden.contains(c.id) && r.contains(x, y))?;
         let titles = menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
@@ -602,6 +620,9 @@ impl<'a> Form<'a> {
 
     /// The ribbon's part at (x, y), if any (a panel of class `ribbon`, as it was drawn last).
     pub fn ribbon_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect, ribbon::Part)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("ribbon") && !live.hidden.contains(c.id) && r.contains(x, y))?;
         let (pr, part) = ribbon::placed(&self.key(c), r)?.at(x, y)?;
@@ -612,6 +633,9 @@ impl<'a> Form<'a> {
     /// ([`Live::menu`]), here; what the program must do, given ([`RibbonPress`]). None: no
     /// ribbon there (the click is for something else).
     pub fn press_ribbon(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<RibbonPress> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         if live.dialog.is_some() || live.menu.is_some() {
             return None;
         }
@@ -716,6 +740,111 @@ impl<'a> Form<'a> {
         self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("backstage")).find_map(|c| backstage::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text)).words_of(id))
     }
 
+    /// The task pane open now (a panel of class `taskpane`, shown) and where it lies: the right end
+    /// of the panel the form made, as wide as the person dragged it ([`taskpane::pane_rect`]).
+    fn taskpane_box(&self, area: Rect, live: &Live) -> Option<(&'a Control<'a>, Rect)> {
+        let rects = self.layout(area);
+        let (c, r) = self.controls.iter().zip(rects).rev().find(|(c, _)| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id))?;
+        Some((c, taskpane::pane_rect(r, live.taskpanes.get(c.id).and_then(|s| s.width), area.w)))
+    }
+
+    /// Where the open task pane lies (None: none open). A program that draws over its form clips to
+    /// what the pane leaves.
+    pub fn pane_rect(&self, area: Rect, live: &Live) -> Option<Rect> {
+        self.taskpane_box(area, live).map(|(_, r)| r)
+    }
+
+    /// Whether (x, y) is on the open task pane: what is under it is out of the pointer's reach.
+    pub fn pane_over(&self, area: Rect, live: &Live, x: i32, y: i32) -> bool {
+        if live.taskpanes.is_empty() {
+            return false;
+        }
+        self.pane_rect(area, live).is_some_and(|r| r.contains(x, y))
+    }
+
+    /// The task pane's part at (x, y), if any (as it was drawn last).
+    pub fn taskpane_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect, taskpane::Part)> {
+        let (c, r) = self.taskpane_box(area, live)?;
+        let (pr, part) = taskpane::placed(&self.key(c), r)?.at(x, y)?;
+        Some((c, pr, part))
+    }
+
+    /// Shows task pane `id` (a panel of class `taskpane`) at the right of the window, its search box
+    /// given the keyboard (what was typed before is kept). The controls beside it stay usable; those
+    /// under it are out of reach until it closes. Opened again while open: the search box is given
+    /// the keyboard again, nothing else changes.
+    pub fn open_taskpane(&self, live: &mut Live, id: &str) {
+        if self.get(id).is_none() {
+            return;
+        }
+        live.hidden.remove(id);
+        live.menu = None;
+        live.close_combos();
+        let st = live.taskpanes.entry(id.to_string()).or_default();
+        st.open = true;
+        st.searching = true;
+        st.dragging = false;
+    }
+
+    /// Hides task pane `id`; what it lay over is reachable again. The page, the search and the width
+    /// stay for the next time.
+    pub fn close_taskpane(&self, live: &mut Live, id: &str) {
+        live.hidden.insert(id.to_string());
+        if let Some(st) = live.taskpanes.get_mut(id) {
+            st.open = false;
+            st.searching = false;
+            st.dragging = false;
+        }
+    }
+
+    /// A click at (x, y) on the open task pane: the back arrow, the search box's keyboard and the
+    /// edge to drag taken here; the × closes it. What the program must do, given ([`TaskPanePress`]).
+    /// None: not on the pane. A click on the pane before it was drawn is taken and does nothing.
+    pub fn press_taskpane(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<TaskPanePress> {
+        if live.dialog.is_some() || live.menu.is_some() {
+            return None;
+        }
+        let (c, r) = self.taskpane_box(area, live)?;
+        if !r.contains(x, y) {
+            return None;
+        }
+        let Some(placed) = taskpane::placed(&self.key(c), r) else { return Some(TaskPanePress::Shown) };
+        let st = live.taskpanes.entry(c.id.to_string()).or_default();
+        let press = taskpane::press(&placed, st, x, y)?;
+        if press == TaskPanePress::Close {
+            self.close_taskpane(live, c.id);
+        }
+        Some(press)
+    }
+
+    /// The pointer moved to `x` while the pane's edge is dragged: its width follows, within
+    /// [`taskpane::limits`]. True when a pane was being dragged (draw again).
+    pub fn drag_taskpane(&self, area: Rect, live: &mut Live, x: i32) -> bool {
+        let rects = self.layout(area);
+        let Some((c, r)) = self.controls.iter().zip(rects).rev().find(|(c, _)| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id)) else { return false };
+        live.taskpanes.get_mut(c.id).is_some_and(|st| taskpane::drag(st, r, x, area.w))
+    }
+
+    /// The button let go: the edge is not dragged any more. True when one was.
+    pub fn release_taskpane(&self, live: &mut Live) -> bool {
+        live.taskpanes.values_mut().fold(false, |was, st| std::mem::replace(&mut st.dragging, false) | was)
+    }
+
+    /// A key for the open task pane while its search box has the keyboard: letters search, Backspace,
+    /// ↑ ↓ Home End scroll. False: none open, the box has not the keyboard, or the key is the
+    /// program's (Escape, Enter).
+    pub fn taskpane_key(&self, area: Rect, live: &mut Live, k: EditKey) -> bool {
+        let Some((c, r)) = self.taskpane_box(area, live) else { return false };
+        let placed = taskpane::placed(&self.key(c), r);
+        let st = live.taskpanes.entry(c.id.to_string()).or_default();
+        taskpane::key(placed.as_ref(), st, k)
+    }
+
+    /// Whether the open task pane's search box has the keyboard.
+    pub fn taskpane_typing(&self, live: &Live) -> bool {
+        self.controls.iter().any(|c| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id) && live.taskpanes.get(c.id).is_some_and(|s| s.searching))
+    }
+
     /// A ribbon command's words (`bold`: ตัวหนา), from the form's ribbons.
     pub fn ribbon_words(&self, live: &Live, id: &str) -> Option<String> {
         self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("ribbon")).find_map(|c| ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text)).words_of(id))
@@ -728,6 +857,9 @@ impl<'a> Form<'a> {
 
     /// The text box at (x, y), if any, and where it is.
     pub fn text_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| matches!(c.kind, Kind::Edit | Kind::Text) && !live.hidden.contains(c.id) && r.contains(x, y))
     }
@@ -883,6 +1015,9 @@ impl<'a> Form<'a> {
     /// edge between two (to widen); on the empty part (None), the choice cleared unless `ctrl` (a
     /// band may be dragged from there: [`Form::band_list`]). None: not on a list.
     pub fn press_list(&self, area: Rect, live: &mut Live, x: i32, y: i32, ctrl: bool, shift: bool) -> Option<(&'a Control<'a>, Option<ListHit>)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         let (c, r) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y))?;
         live.focus = Some(c.id.to_string());
@@ -953,11 +1088,17 @@ impl<'a> Form<'a> {
     /// list open, the list closed and the click spent ([`ComboClick::Closed`]); on a closed combo,
     /// its list opened and the keyboard given to it ([`ComboClick::Opened`]). None: not the combos'.
     pub fn click_combo(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<ComboClick<'a>> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         self.click_combo_in(area, live, x, y)
     }
 
     /// A click on a `checkbox` (a switch or a tick box) turns it; gives it (call its method then).
     pub fn click_check(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let (c, _) = self.controls.iter().zip(self.layout(area)).rev().find(|(c, r)| c.kind == Kind::Check && !live.hidden.contains(c.id) && r.contains(x, y))?;
         if !live.checked.remove(c.id) {
             live.checked.insert(c.id.to_string());
@@ -1017,6 +1158,9 @@ impl<'a> Form<'a> {
 
     /// The document (panel of class `document`) at (x, y), if any, and where it is.
     pub fn doc_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Panel && c.is("document") && !live.hidden.contains(c.id) && r.contains(x, y))
     }
@@ -1045,6 +1189,16 @@ impl<'a> Form<'a> {
             let Some(placed) = backstage::placed(&self.key(c), r) else { return false };
             let st = live.backstages.entry(c.id.to_string()).or_default();
             return backstage::wheel(&placed, st, x, y, lines);
+        }
+        // the open task pane: its rows or page (the wheel over it never reaches what is under it)
+        if let Some((c, r)) = self.taskpane_box(area, live) {
+            if r.contains(x, y) {
+                if let Some(placed) = taskpane::placed(&self.key(c), r) {
+                    let st = live.taskpanes.entry(c.id.to_string()).or_default();
+                    taskpane::wheel(&placed, st, x, y, lines);
+                }
+                return true;
+            }
         }
         // an open combo list under the pointer scrolls its items
         for (c, r) in self.controls.iter().zip(self.layout(area)) {
@@ -1095,6 +1249,12 @@ impl<'a> Form<'a> {
         if let Some((c, _)) = self.backstage_box(area, live) {
             return self.backstage_hit(area, live, x, y).map(|(_, _, part)| format!("{}#bs.{}", self.key(c), part.key())).into_iter().collect();
         }
+        // the open task pane is over what lies under it
+        if let Some((c, r)) = self.taskpane_box(area, live) {
+            if r.contains(x, y) {
+                return self.taskpane_hit(area, live, x, y).map(|(_, _, part)| format!("{}#tp.{}", self.key(c), part.key())).into_iter().collect();
+            }
+        }
         if let Some(c) = self.hit(area, live, x, y) {
             return vec![self.key(c)];
         }
@@ -1135,6 +1295,15 @@ impl<'a> Form<'a> {
         if self.backstage_box(area, live).is_some() {
             return if matches!(self.backstage_hit(area, live, x, y), Some((_, _, backstage::Part::Search))) { Cursor::Text } else { Cursor::Default };
         }
+        // the task pane: its search box an I-beam, its edge a resize arrow
+        if self.pane_over(area, live, x, y) {
+            return match self.taskpane_hit(area, live, x, y) {
+                Some((_, _, taskpane::Part::Search)) => Cursor::Text,
+                Some((_, _, taskpane::Part::Edge)) => Cursor::EwResize,
+                Some((_, _, taskpane::Part::Row(_) | taskpane::Part::Close | taskpane::Part::Back)) => Cursor::Pointer,
+                _ => Cursor::Default,
+            };
+        }
         // the shape the form gives the control under the pointer (phai-os's request 8: no longer
         // guessed from its class by the program)
         let rects = self.layout(area);
@@ -1151,6 +1320,9 @@ impl<'a> Form<'a> {
 
     /// The program panel (a panel of class `launcher`) at (x, y), if any, and where it is.
     pub fn launcher_box(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, Rect)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Panel && c.is("launcher") && !live.hidden.contains(c.id) && live.launchers.contains_key(c.id) && r.contains(x, y))
     }
@@ -1181,6 +1353,9 @@ impl<'a> Form<'a> {
     /// The tile at (x, y) in a panel of class `dock`, if any: the panel and the tile's place in its
     /// items ([`Live::docks`]); the program knows what it is by its id.
     pub fn dock_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::Panel && c.is("dock") && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
             let d = live.docks.get(c.id)?;
@@ -1191,6 +1366,9 @@ impl<'a> Form<'a> {
     /// The chip at (x, y) in a panel of class `chips`, if any: the panel and the chip's place in
     /// its list ([`Live::chips`]).
     pub fn chip_hit(&self, p: &mut dyn Painter, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).filter(|(c, r)| c.kind == Kind::Panel && c.is("chips") && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
             let list = live.chips.get(c.id)?;
@@ -1209,6 +1387,9 @@ impl<'a> Form<'a> {
     /// The row of tabs at (x, y), if any, and what a click there does (`middle`: the middle
     /// button, which closes the tab it is on).
     pub fn tab_hit(&self, area: Rect, live: &Live, x: i32, y: i32, middle: bool) -> Option<(&'a Control<'a>, TabHit)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
         let rects = self.layout(area);
         self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::Tabs && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
             let one = Tabs { names: vec![String::new()], ..Tabs::default() };
@@ -1552,6 +1733,15 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let spec = backstage::spec(words);
                 let lit = |part: &str| springs.map(|s| s.get(&format!("{key}#bs.{part}"))).unwrap_or(0.0);
                 backstage::draw(p, r, &spec, live.backstages.get(c.id), t, &key, &lit);
+            }
+            // a task pane at the right of the window: a title, a search box, rows or a page ([`taskpane`])
+            Kind::Panel if c.is("taskpane") => {
+                let key = form.key(c);
+                let spec = taskpane::parse(words);
+                let lit = |part: &str| springs.map(|s| s.get(&format!("{key}#tp.{part}"))).unwrap_or(0.0);
+                let st = live.taskpanes.get(c.id);
+                let r = taskpane::pane_rect(r, st.and_then(|s| s.width), area.w);
+                taskpane::draw(p, r, &spec, st, t, &key, &lit);
             }
             Kind::Panel if c.is("group") => modern::group(p, r, t),
             Kind::Panel if c.is("card") => {
@@ -2537,5 +2727,83 @@ mod tests {
         assert_eq!(tint(&p, 200), Some((16, 185, 129)), "1920×1080 chosen: lit");
         assert_eq!(tint(&p, 70), Some((255, 255, 255)), "1280×800 not chosen");
         assert!(!live.checked.contains("s1"));
+    }
+    /// A task pane lies over the right of the window: opening shows it, a click or the wheel on it
+    /// never reaches the document or the button under it, what is beside it stays usable, the edge is
+    /// dragged, a row asks the program, the × closes and gives back what it lay over.
+    #[test]
+    fn a_task_pane_lies_over_the_right_side_and_nothing_under_it_is_reached() {
+        static FORM: Form = Form {
+            name: "TP",
+            title: "",
+            size: [600, 400],
+            controls: &[
+                ctl(Kind::Panel, "pages", "", [0, 40, 600, 360], LEFT | TOP | RIGHT | BOTTOM, "document typing", "", ""),
+                ctl(Kind::Button, "under", "ใต้", [520, 60, 60, 30], RIGHT | TOP, "", "", "under"),
+                ctl(Kind::Button, "beside", "ข้าง", [10, 60, 60, 30], LEFT | TOP, "", "", "beside"),
+                ctl(Kind::Panel, "pane", "ช่วยเหลือ | ค้นหา", [350, 40, 250, 360], RIGHT | TOP | BOTTOM, "taskpane", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 600, 400);
+        let mut live = Live::default();
+        live.hidden.insert("pane".into());
+        let st = TaskPaneState { rows: (0..8).map(|i| PaneRow::new(&format!("t{i}"), &format!("หัวข้อ {i}"), "")).collect(), ..TaskPaneState::default() };
+        live.taskpanes.insert("pane".into(), st);
+        // closed: the button under it is reachable, nothing is over
+        assert!(!live.taskpane_open("pane") && !FORM.pane_over(area, &live, 540, 70));
+        assert_eq!(FORM.hit(area, &live, 540, 70).map(|c| c.id), Some("under"));
+        FORM.open_taskpane(&mut live, "pane");
+        assert!(live.taskpane_open("pane") && FORM.taskpane_typing(&live));
+        assert_eq!(FORM.pane_rect(area, &live), Some(Rect::new(350, 40, 250, 360)));
+        let mut p = Paper::new(600, 400);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "ช่วยเหลือ") && p.words.iter().any(|w| w.0 == "หัวข้อ 3"));
+        // under the pane: not reached (button, document, the wheel, the pointer's light)
+        assert!(FORM.hit(area, &live, 540, 70).is_none());
+        assert!(FORM.doc_box(area, &live, 500, 300).is_none());
+        assert!(FORM.hover_keys(area, &live, 540, 70).iter().all(|k| !k.ends_with("under")));
+        let before = live.docs.get("pages").map(|d| d.scroll).unwrap_or(0);
+        assert!(FORM.scroll(area, &mut live, 500, 300, 5), "the wheel on the pane is the pane's");
+        assert_eq!(live.docs.get("pages").map(|d| d.scroll).unwrap_or(0), before);
+        // beside it: usable
+        assert_eq!(FORM.hit(area, &live, 20, 70).map(|c| c.id), Some("beside"));
+        assert!(FORM.doc_box(area, &live, 100, 300).is_some());
+        // a click on a row asks the program; a click on the × closes
+        let r = taskpane::placed("TP.pane", Rect::new(350, 40, 250, 360)).unwrap();
+        let (row, _) = r.parts.iter().find(|(_, p)| *p == taskpane::Part::Row(2)).cloned().unwrap();
+        assert_eq!(FORM.press_taskpane(area, &mut live, row.x + 5, row.y + 5), Some(TaskPanePress::Row("t2".into())));
+        assert_eq!(FORM.press_taskpane(area, &mut live, 100, 300), None, "not on the pane");
+        // typing: the search filters; the cursor over its box is an I-beam, over the edge a resize
+        let (search, _) = r.parts.iter().find(|(_, p)| *p == taskpane::Part::Search).cloned().unwrap();
+        assert!(!FORM.taskpane_key(area, &mut live, EditKey::Char('5')), "a click on a row gave the keyboard back");
+        assert!(FORM.press_taskpane(area, &mut live, search.x + 5, search.y + 5).is_some());
+        assert!(FORM.taskpane_key(area, &mut live, EditKey::Char('5')));
+        assert_eq!(live.taskpanes["pane"].shown(), vec![5]);
+        assert_eq!(FORM.cursor_at(area, &live, search.x + 20, search.y + 5), Cursor::Text);
+        assert_eq!(FORM.cursor_at(area, &live, 351, 200), Cursor::EwResize);
+        // the edge dragged 50 px left: 300 wide, kept
+        assert!(FORM.press_taskpane(area, &mut live, 351, 200).is_some());
+        assert!(FORM.drag_taskpane(area, &mut live, 300));
+        assert!(FORM.release_taskpane(&mut live));
+        assert!(!FORM.drag_taskpane(area, &mut live, 100), "let go: no more");
+        assert_eq!(FORM.pane_rect(area, &live), Some(Rect::new(300, 40, 300, 360)));
+        // the × closes it and the button under is reachable again; the width and the search are kept
+        let mut p = Paper::new(600, 400);
+        draw(&mut p, &FORM, area, &live, None);
+        let r = taskpane::placed("TP.pane", Rect::new(300, 40, 300, 360)).unwrap();
+        let (x, _) = r.parts.iter().find(|(_, p)| *p == taskpane::Part::Close).cloned().unwrap();
+        assert_eq!(FORM.press_taskpane(area, &mut live, x.x + 3, x.y + 3), Some(TaskPanePress::Close));
+        assert!(!live.taskpane_open("pane") && !FORM.taskpane_typing(&live));
+        assert_eq!(FORM.hit(area, &live, 540, 70).map(|c| c.id), Some("under"));
+        assert_eq!((live.taskpanes["pane"].width, live.taskpanes["pane"].search.as_str()), (Some(300), "5"));
+        // opening again: the same width
+        FORM.open_taskpane(&mut live, "pane");
+        assert_eq!(FORM.pane_rect(area, &live).map(|r| r.w), Some(300));
+        // what if: a Backstage-style hide of the pane's id hides it (no pane over anything)
+        live.hidden.insert("pane".into());
+        assert!(FORM.pane_rect(area, &live).is_none());
+        // what if: an unknown id opens nothing
+        FORM.open_taskpane(&mut live, "nope");
+        assert!(!live.taskpanes.contains_key("nope"));
     }
 }
