@@ -282,6 +282,9 @@ pub struct Grid {
     pub drag: Option<Drag>,
     /// The last press on a cell and when (a second one soon after on the same cell types in it).
     pub last_press: Option<(At, std::time::Instant)>,
+    /// The column Tab began from along a row: Enter goes on to the next row in that column, as a
+    /// spreadsheet's data entry does (A1 Tab B1 Tab C1 Enter: A2). Any other move forgets it.
+    pub tab_from: Option<u32>,
 }
 
 impl Default for Grid {
@@ -303,6 +306,7 @@ impl Default for Grid {
             gridlines: true,
             drag: None,
             last_press: None,
+            tab_from: None,
         }
     }
 }
@@ -738,6 +742,8 @@ impl Grid {
             return self.edit_key(r, k, shift, ctrl, cells);
         }
         let from = if shift { self.end } else { self.active };
+        // Tab's column is kept across Tab and typing, used by Enter, forgotten by any other move
+        let tab_from = self.tab_from.take();
         let arrow = |dr: i32, dc: i32, g: &mut Grid| -> Did {
             let to = if ctrl { g.edge(from, dr, dc, cells) } else { g.step(from, dr, dc).unwrap_or(from) };
             g.move_to(r, to, shift)
@@ -749,10 +755,14 @@ impl Grid {
             GridKey::Right => arrow(0, 1, self),
             GridKey::Tab => {
                 let to = if shift { self.step(self.active, 0, -1) } else { self.step(self.active, 0, 1) }.unwrap_or(self.active);
-                self.move_to(r, to, false)
+                let col = tab_from.unwrap_or(self.active.col);
+                let did = self.move_to(r, to, false);
+                self.tab_from = Some(col);
+                did
             }
             GridKey::Enter => {
                 let to = if shift { self.step(self.active, -1, 0) } else { self.step(self.active, 1, 0) }.unwrap_or(self.active);
+                let to = if shift { to } else { At::new(to.row, tab_from.unwrap_or(to.col)) };
                 self.move_to(r, to, false)
             }
             GridKey::Home if ctrl => self.move_to(r, At::new(0, 0), shift),
@@ -782,19 +792,25 @@ impl Grid {
                 let s = cells.source(self.active);
                 self.begin(&s, false);
                 self.show(r, self.active);
+                self.tab_from = tab_from;
                 Did::Began
             }
             GridKey::Char(c) if !c.is_control() && !ctrl => {
                 self.begin(&c.to_string(), true);
                 self.show(r, self.active);
+                self.tab_from = tab_from;
                 Did::Began
             }
             GridKey::Backspace => {
                 self.begin("", true);
                 self.show(r, self.active);
+                self.tab_from = tab_from;
                 Did::Began
             }
-            GridKey::Delete => Did::Clear,
+            GridKey::Delete => {
+                self.tab_from = tab_from;
+                Did::Clear
+            }
             _ => Did::Nothing,
         }
     }
@@ -870,6 +886,7 @@ impl Grid {
                 let now = std::time::Instant::now();
                 let again = !shift && self.last_press.is_some_and(|(a, t)| a == at && now.duration_since(t) <= std::time::Duration::from_millis(500));
                 self.last_press = Some((at, now));
+                self.tab_from = None;
                 if shift {
                     self.end = at;
                 } else {

@@ -170,11 +170,14 @@ fn keys_move_choose_and_stop_at_the_sheet_s_edges() {
     assert_eq!((g.active.row, g.top), (page, page));
     k(&mut g, GridKey::PageUp, false, false);
     assert_eq!((g.active.row, g.top), (0, 0));
-    // Tab right, Enter down, Shift with them back
+    // Tab right, Enter down (to the column Tab began from), Shift with them back
     k(&mut g, GridKey::Tab, false, false);
+    assert_eq!(name(g.active), "B1");
     k(&mut g, GridKey::Enter, false, false);
-    assert_eq!(name(g.active), "B2");
+    assert_eq!(name(g.active), "A2");
+    k(&mut g, GridKey::Right, false, false);
     k(&mut g, GridKey::Tab, true, false);
+    assert_eq!(name(g.active), "A2");
     k(&mut g, GridKey::Enter, true, false);
     assert_eq!(name(g.active), "A1");
     // Ctrl+A: everything
@@ -219,6 +222,38 @@ fn typing_in_a_cell_thai_too_enter_keeps_escape_gives_up() {
     // Tab keeps it and goes right
     assert_eq!(k(&mut g, GridKey::Tab), Did::Commit { at: At::new(1, 1), text: String::new() });
     assert_eq!(g.active, At::new(1, 2));
+}
+
+#[test]
+fn tab_then_enter_goes_on_from_where_tab_began() {
+    let cells = NoCells;
+    let mut g = Grid::default();
+    let k = |g: &mut Grid, key: GridKey| g.key(R, key, false, false, &cells);
+    // B1: typed, Tab, typed, Tab, typed, Enter: B2, as a spreadsheet's data entry
+    g.go(R, At::new(0, 1));
+    for key in [GridKey::Char('ก'), GridKey::Tab, GridKey::Char('1'), GridKey::Tab, GridKey::Char('2')] {
+        k(&mut g, key);
+    }
+    assert_eq!(g.active, At::new(0, 3));
+    assert_eq!(k(&mut g, GridKey::Enter), Did::Commit { at: At::new(0, 3), text: "2".into() });
+    assert_eq!(g.active, At::new(1, 1), "back to the column Tab began from");
+    // Tab without typing, then Enter: the same
+    k(&mut g, GridKey::Tab);
+    k(&mut g, GridKey::Tab);
+    k(&mut g, GridKey::Enter);
+    assert_eq!(g.active, At::new(2, 1));
+    // an arrow forgets it: Enter goes straight down
+    k(&mut g, GridKey::Tab);
+    k(&mut g, GridKey::Right);
+    k(&mut g, GridKey::Enter);
+    assert_eq!(g.active, At::new(3, 3));
+    // and so does a press on a cell
+    k(&mut g, GridKey::Tab);
+    let c = g.cell_rect(R, At::new(3, 5)).unwrap();
+    g.press(R, c.x + 3, c.y + 3, false, &cells);
+    g.release();
+    k(&mut g, GridKey::Enter);
+    assert_eq!(g.active, At::new(4, 5));
 }
 
 #[test]
