@@ -169,6 +169,17 @@ pub trait Painter {
         let _ = face;
         self.width(s, size, bold)
     }
+    /// Words in the face `face` (none: the painter's own), bold and or slanted (a spreadsheet's
+    /// cell, a document's run); gives their width. A painter with no slanted face draws them
+    /// upright, as [`Painter::text_face`] does.
+    #[allow(clippy::too_many_arguments)]
+    fn text_styled(&mut self, face: Option<&str>, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool, italic: bool) -> f32 {
+        let _ = italic;
+        match face {
+            Some(f) => self.text_face(f, s, size, x, baseline, color, bold),
+            None => self.text(s, size, x, baseline, color, bold),
+        }
+    }
     /// Phai's 16 px icon `name` (assets/icons in phai-os), its top-left at (x, y).
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb);
     /// Icon `name` drawn to fill `r` (a dock's tile, swollen): a painter that draws icons at one

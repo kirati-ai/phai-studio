@@ -15,12 +15,21 @@
 //! pointer goes through [`crate::Form::press_grid`], [`crate::Form::drag_grid`],
 //! [`crate::Form::release_grid`] and the wheel through [`crate::Form::scroll`].
 //!
+//! Each cell's look is the program's to say ([`Shown`]): its font face, size, bold, italic,
+//! underline and strike, its colour and fill, its borders ([`Lines`]), where its words sit across
+//! and up and down ([`Align`], [`VAlign`], indent) and whether they wrap. Merged cells
+//! ([`Grid::merges`]) are drawn, chosen and moved over as one; frozen rows and columns
+//! ([`Grid::frozen`]) stay at the top and left while the rest scrolls.
+//!
 //! What if: the last row and column are reached and kept (never past 1,048,576 or XFD); a column
 //! as wide as the window or wider shows its start and scrolls by whole columns; hidden columns
 //! and rows (size 0) are passed, at most [`SCAN`] of them in one look; a drag past the grid's edge
 //! scrolls it a row or column at a time; Thai typed in a cell keeps its marks with their letters
 //! (the caret stops at whole letters); a number too wide for its column shows `#` as a spreadsheet
-//! does, never a part of the number.
+//! does, never a part of the number; a merged range larger than the view (a whole column) is drawn
+//! from its rows' and columns' sizes, never by looking at each of them; a merge that crosses
+//! another is grown to hold both, a bounded number of times; frozen rows or columns wider than the
+//! view leave no room to scroll and nothing breaks; wrapped words never run over their cell.
 
 use std::collections::BTreeMap;
 
@@ -132,6 +141,45 @@ pub enum Align {
     Right,
 }
 
+/// Where a cell's words sit up and down (a sheet's are at the bottom unless it says).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VAlign {
+    Top,
+    Center,
+    #[default]
+    Bottom,
+}
+
+/// One side's line of a cell's border: how thick (1 thin, 2 medium, 3 thick), its colour, and
+/// whether it is two thin lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Line {
+    pub weight: u8,
+    pub color: Rgb,
+    pub double: bool,
+}
+
+impl Line {
+    pub fn new(weight: u8, color: Rgb) -> Line {
+        Line { weight: weight.clamp(1, 3), color, double: false }
+    }
+}
+
+/// A cell's border: a line on each side, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lines {
+    pub left: Option<Line>,
+    pub right: Option<Line>,
+    pub top: Option<Line>,
+    pub bottom: Option<Line>,
+}
+
+impl Lines {
+    pub fn is_none(&self) -> bool {
+        self.left.is_none() && self.right.is_none() && self.top.is_none() && self.bottom.is_none()
+    }
+}
+
 /// What a cell shows, as the program says ([`Cells::shown`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shown {
@@ -139,12 +187,26 @@ pub struct Shown {
     pub text: String,
     pub align: Align,
     pub bold: bool,
+    /// Slanted ([`Painter::text_styled`]: a painter with no slanted face draws it upright).
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    /// The words' size in pixels; none: the grid's ([`cell_size`]).
+    pub size: Option<f32>,
+    /// The font face (`Sarabun`, `Tahoma`); none: the painter's own.
+    pub face: Option<String>,
     /// The words' colour; none: the paper's ink.
     pub color: Option<Rgb>,
     /// The cell's fill; none: the paper.
     pub fill: Option<Rgb>,
     /// A number: too wide for its column it shows `#` across the cell, never a part of it.
     pub number: bool,
+    pub valign: VAlign,
+    /// The words broken into lines inside the cell (never running over its neighbours).
+    pub wrap: bool,
+    /// Steps of indent from the side the words sit at (about ten pixels each).
+    pub indent: u8,
+    pub border: Lines,
 }
 
 impl Shown {
@@ -305,6 +367,12 @@ pub struct Grid {
     /// The column Tab began from along a row: Enter goes on to the next row in that column, as a
     /// spreadsheet's data entry does (A1 Tab B1 Tab C1 Enter: A2). Any other move forgets it.
     pub tab_from: Option<u32>,
+    /// Merged ranges (first and last cell): each drawn as one cell with its first cell's words,
+    /// chosen whole, passed over by the arrows. The program keeps them as its sheet has them.
+    pub merges: Vec<(At, At)>,
+    /// How many rows at the top and columns at the left are frozen (0, 0: none): they stay in
+    /// view while the rest scrolls ([`Grid::freeze`]).
+    pub frozen: At,
 }
 
 impl Default for Grid {
@@ -327,6 +395,8 @@ impl Default for Grid {
             drag: None,
             last_press: None,
             tab_from: None,
+            merges: Vec::new(),
+            frozen: At::default(),
         }
     }
 }
@@ -441,16 +511,81 @@ impl Grid {
     }
 
     /// The columns in view at `r`: each its index, its left edge on the screen and its width (the
-    /// last may run past the edge).
+    /// last may run past the edge). The frozen ones come first, then those from `left`.
     pub fn cols_in_view(&self, r: Rect) -> Vec<(u32, i32, i32)> {
         let c = self.cells_rect(r);
-        Grid::run(self.left, self.cols, c.w, &|i| self.width(i)).into_iter().map(|(i, at, w)| (i, c.x + at, w)).collect()
+        Grid::frozen_run(self.frozen.col.min(self.cols), self.left, self.cols, c.w, &|i| self.width(i)).into_iter().map(|(i, at, w)| (i, c.x + at, w)).collect()
     }
 
     /// The rows in view at `r`: each its index, its top on the screen and its height.
     pub fn rows_in_view(&self, r: Rect) -> Vec<(u32, i32, i32)> {
         let c = self.cells_rect(r);
-        Grid::run(self.top, self.rows, c.h, &|i| self.height(i)).into_iter().map(|(i, at, h)| (i, c.y + at, h)).collect()
+        Grid::frozen_run(self.frozen.row.min(self.rows), self.top, self.rows, c.h, &|i| self.height(i)).into_iter().map(|(i, at, h)| (i, c.y + at, h)).collect()
+    }
+
+    /// The frozen ones (0 to `fixed`) then the rest from `first` (never before `fixed`) across
+    /// `len` pixels.
+    fn frozen_run(fixed: u32, first: u32, limit: u32, len: i32, size: &dyn Fn(u32) -> i32) -> Vec<(u32, i32, i32)> {
+        let mut out = Grid::run(0, fixed, len, size);
+        let used = out.last().map_or(0, |(_, at, s)| at + s);
+        out.extend(Grid::run(first.max(fixed), limit, len - used, size).into_iter().map(|(i, at, s)| (i, used + at, s)));
+        out
+    }
+
+    /// The pixels the frozen rows (or columns) take, as far as `len`.
+    fn frozen_px(fixed: u32, len: i32, size: &dyn Fn(u32) -> i32) -> i32 {
+        Grid::run(0, fixed, len, size).last().map_or(0, |(_, at, s)| at + s)
+    }
+
+    /// Freezes `rows` rows at the top and `cols` columns at the left (0, 0 unfreezes); the view
+    /// scrolls on from there.
+    pub fn freeze(&mut self, rows: u32, cols: u32) {
+        self.frozen = At::new(rows.min(self.rows.saturating_sub(1)), cols.min(self.cols.saturating_sub(1)));
+        self.top = self.top.max(self.frozen.row);
+        self.left = self.left.max(self.frozen.col);
+    }
+
+    /// The merged range that holds `at`, if any.
+    pub fn merge_at(&self, at: At) -> Option<(At, At)> {
+        self.merges.iter().copied().find(|(a, b)| (a.row..=b.row).contains(&at.row) && (a.col..=b.col).contains(&at.col))
+    }
+
+    /// The choice grown to hold every merged range it touches (a merge that crosses another
+    /// grows it again: at most 64 rounds), its anchor kept at its own corner.
+    fn cover(&mut self) {
+        if self.merges.is_empty() {
+            return;
+        }
+        let (mut a, mut b) = self.selection();
+        for _ in 0..64 {
+            let mut grown = false;
+            for (m0, m1) in &self.merges {
+                let touches = m0.row <= b.row && m1.row >= a.row && m0.col <= b.col && m1.col >= a.col;
+                if touches && (m0.row < a.row || m0.col < a.col || m1.row > b.row || m1.col > b.col) {
+                    a = At::new(a.row.min(m0.row), a.col.min(m0.col));
+                    b = At::new(b.row.max(m1.row), b.col.max(m1.col));
+                    grown = true;
+                }
+            }
+            if !grown {
+                break;
+            }
+        }
+        let (down, right) = (self.end.row >= self.anchor.row, self.end.col >= self.anchor.col);
+        self.anchor = At::new(if down { a.row } else { b.row }, if right { a.col } else { b.col });
+        self.end = At::new(if down { b.row } else { a.row }, if right { b.col } else { a.col });
+        if let Some((m0, _)) = self.merge_at(self.active) {
+            self.active = m0;
+        }
+    }
+
+    /// Where the cell at `at` is drawn: its merged range's whole rectangle (a part of which may lie
+    /// outside the view), else the cell's own.
+    pub fn area_rect(&self, r: Rect, at: At) -> Option<Rect> {
+        match self.merge_at(at) {
+            Some((a, b)) => merge_rect(r, self, a, b),
+            None => self.cell_rect(r, at),
+        }
     }
 
     /// How many rows fit whole in the view (at least 1): a page for Page Up and Page Down.
@@ -510,6 +645,7 @@ impl Grid {
         self.active = at;
         self.anchor = at;
         self.end = at;
+        self.cover();
         self.show(r, at);
     }
 
@@ -519,14 +655,23 @@ impl Grid {
         self.active = first;
         self.anchor = first;
         self.end = last;
+        self.cover();
         self.show(r, first);
     }
 
     /// Scrolls so cell `at` is in view, whole when it fits.
     pub fn show(&mut self, r: Rect, at: At) {
         let c = self.cells_rect(r);
-        self.top = Grid::bring(self.top, at.row, c.h, &|i| self.height(i));
-        self.left = Grid::bring(self.left, at.col, c.w, &|i| self.width(i));
+        let (fr, fc) = (self.frozen.row, self.frozen.col);
+        // a frozen row or column is always in view; the rest scroll in what the frozen ones leave
+        if at.row >= fr {
+            let room = c.h - Grid::frozen_px(fr, c.h, &|i| self.height(i));
+            self.top = Grid::bring(self.top.max(fr), at.row, room, &|i| self.height(i)).max(fr);
+        }
+        if at.col >= fc {
+            let room = c.w - Grid::frozen_px(fc, c.w, &|i| self.width(i));
+            self.left = Grid::bring(self.left.max(fc), at.col, room, &|i| self.width(i)).max(fc);
+        }
     }
 
     /// The first index in view so that `want` shows, from `first`: unchanged when it shows already.
@@ -564,7 +709,7 @@ impl Grid {
     /// The wheel: `lines` notches (down when positive), three rows each, never past the last row.
     pub fn wheel(&mut self, lines: i32) {
         let to = i64::from(self.top) + i64::from(lines) * 3;
-        self.top = to.clamp(0, i64::from(self.rows.saturating_sub(1))) as u32;
+        self.top = to.clamp(i64::from(self.frozen.row), i64::from(self.rows.saturating_sub(1)).max(i64::from(self.frozen.row))) as u32;
     }
 
     /// The rows the vertical bar spans: the data, the view and a view more (a spreadsheet's bar
@@ -690,6 +835,19 @@ impl Grid {
         (row >= 0 && col >= 0 && row < i64::from(self.rows) && col < i64::from(self.cols)).then(|| At::new(row as u32, col as u32))
     }
 
+    /// The cell on the far side of `at`'s merged range going (dr, dc): a step from there leaves
+    /// the range (`at` itself when it is in none).
+    fn beyond(&self, at: At, dr: i32, dc: i32) -> At {
+        let Some((a, b)) = self.merge_at(at) else { return at };
+        match (dr, dc) {
+            (1, _) => At::new(b.row, at.col),
+            (-1, _) => At::new(a.row, at.col),
+            (_, 1) => At::new(at.row, b.col),
+            (_, -1) => At::new(at.row, a.col),
+            _ => at,
+        }
+    }
+
     /// Ctrl and an arrow from `from`: along a run of filled cells to its last one, else to the next
     /// filled cell, else to the sheet's edge. Never looks past the data's extent cell by cell: past
     /// it there is nothing, so the edge.
@@ -752,6 +910,7 @@ impl Grid {
             self.anchor = to;
             self.end = to;
         }
+        self.cover();
         self.show(r, to);
         Did::Moved
     }
@@ -765,6 +924,8 @@ impl Grid {
         // Tab's column is kept across Tab and typing, used by Enter, forgotten by any other move
         let tab_from = self.tab_from.take();
         let arrow = |dr: i32, dc: i32, g: &mut Grid| -> Did {
+            // out of a merged range from its far side
+            let from = g.beyond(from, dr, dc);
             let to = if ctrl { g.edge(from, dr, dc, cells) } else { g.step(from, dr, dc).unwrap_or(from) };
             g.move_to(r, to, shift)
         };
@@ -774,14 +935,16 @@ impl Grid {
             GridKey::Left => arrow(0, -1, self),
             GridKey::Right => arrow(0, 1, self),
             GridKey::Tab => {
-                let to = if shift { self.step(self.active, 0, -1) } else { self.step(self.active, 0, 1) }.unwrap_or(self.active);
+                let dc = if shift { -1 } else { 1 };
+                let to = self.step(self.beyond(self.active, 0, dc), 0, dc).unwrap_or(self.active);
                 let col = tab_from.unwrap_or(self.active.col);
                 let did = self.move_to(r, to, false);
                 self.tab_from = Some(col);
                 did
             }
             GridKey::Enter => {
-                let to = if shift { self.step(self.active, -1, 0) } else { self.step(self.active, 1, 0) }.unwrap_or(self.active);
+                let dr = if shift { -1 } else { 1 };
+                let to = self.step(self.beyond(self.active, dr, 0), dr, 0).unwrap_or(self.active);
                 let to = if shift { to } else { At::new(to.row, tab_from.unwrap_or(to.col)) };
                 self.move_to(r, to, false)
             }
@@ -799,7 +962,7 @@ impl Grid {
                 let n = self.page_rows(r);
                 let down = k == GridKey::PageDown;
                 let row = if down { from.row.saturating_add(n).min(self.rows.saturating_sub(1)) } else { from.row.saturating_sub(n) };
-                self.top = if down { self.top.saturating_add(n).min(self.rows.saturating_sub(1)) } else { self.top.saturating_sub(n) };
+                self.top = if down { self.top.saturating_add(n).min(self.rows.saturating_sub(1)) } else { self.top.saturating_sub(n).max(self.frozen.row) };
                 self.move_to(r, At::new(row, from.col), shift)
             }
             GridKey::All => {
@@ -915,9 +1078,10 @@ impl Grid {
                     self.end = at;
                 }
                 self.drag = Some(Drag::Cells);
+                self.cover();
                 if again && did == Did::Nothing {
                     self.drag = None;
-                    let s = cells.source(at);
+                    let s = cells.source(self.active);
                     self.begin(&s, false);
                     return Did::Began;
                 }
@@ -972,12 +1136,12 @@ impl Grid {
             }
             Part::VTrack(down) => {
                 let n = self.page_rows(r);
-                self.top = if down { self.top.saturating_add(n).min(last) } else { self.top.saturating_sub(n) };
+                self.top = if down { self.top.saturating_add(n).min(last) } else { self.top.saturating_sub(n).max(self.frozen.row) };
                 return if did == Did::Nothing { Did::Scrolled } else { did };
             }
             Part::HTrack(right) => {
                 let n = self.page_cols(r);
-                self.left = if right { self.left.saturating_add(n).min(self.cols.saturating_sub(1)) } else { self.left.saturating_sub(n) };
+                self.left = if right { self.left.saturating_add(n).min(self.cols.saturating_sub(1)) } else { self.left.saturating_sub(n).max(self.frozen.col) };
                 return if did == Did::Nothing { Did::Scrolled } else { did };
             }
             Part::None => false,
@@ -998,12 +1162,12 @@ impl Grid {
                 // past an edge: the view moves on by one
                 if y >= c.bottom() && d != Drag::Cols {
                     self.top = self.top.saturating_add(1).min(self.rows.saturating_sub(1));
-                } else if y < c.y && d != Drag::Cols && self.top > 0 {
+                } else if y < c.y && d != Drag::Cols && self.top > self.frozen.row {
                     self.top -= 1;
                 }
                 if x >= c.right() && d != Drag::Rows {
                     self.left = self.left.saturating_add(1).min(self.cols.saturating_sub(1));
-                } else if x < c.x && d != Drag::Rows && self.left > 0 {
+                } else if x < c.x && d != Drag::Rows && self.left > self.frozen.col {
                     self.left -= 1;
                 }
                 let at = self.nearest(r, x, y);
@@ -1016,6 +1180,7 @@ impl Grid {
                     return Did::Nothing;
                 }
                 self.end = end;
+                self.cover();
                 Did::Moved
             }
             Drag::ColEdge { col, x0, w0 } => {
@@ -1033,7 +1198,7 @@ impl Grid {
                 let room = i64::from((track.h - t.h).max(1));
                 let moved = i64::from(span.saturating_sub(view));
                 let to = i64::from(top0) + i64::from(y - y0) * moved / room;
-                self.top = to.clamp(0, moved.max(i64::from(top0)).min(i64::from(self.rows.saturating_sub(1)))) as u32;
+                self.top = to.clamp(0, moved.max(i64::from(top0)).min(i64::from(self.rows.saturating_sub(1)))).max(i64::from(self.frozen.row)) as u32;
                 Did::Scrolled
             }
             Drag::HThumb { x0, left0, span } => {
@@ -1043,7 +1208,7 @@ impl Grid {
                 let room = i64::from((track.w - t.w).max(1));
                 let moved = i64::from(span.saturating_sub(view));
                 let to = i64::from(left0) + i64::from(x - x0) * moved / room;
-                self.left = to.clamp(0, moved.max(i64::from(left0)).min(i64::from(self.cols.saturating_sub(1)))) as u32;
+                self.left = to.clamp(0, moved.max(i64::from(left0)).min(i64::from(self.cols.saturating_sub(1)))).max(i64::from(self.frozen.col)) as u32;
                 Did::Scrolled
             }
         }
@@ -1121,6 +1286,18 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
             }
         }
     }
+    // the frozen panes' edges: a darker line under the last frozen row and right of the last column
+    let edge = rgba(110, 116, 124, 255);
+    if g.frozen.row > 0 {
+        if let Some((_, y, h)) = rows.iter().find(|(i, _, _)| *i + 1 == g.frozen.row) {
+            p.fill(Rect::new(r.x, y + h - 1, r.w - BAR, 1), edge);
+        }
+    }
+    if g.frozen.col > 0 {
+        if let Some((_, x, w)) = cols.iter().find(|(i, _, _)| *i + 1 == g.frozen.col) {
+            p.fill(Rect::new(x + w - 1, r.y, 1, r.h - BAR), edge);
+        }
+    }
     // the column letters
     p.clip(Some(Rect::new(c.x, r.y, c.w, c.y - r.y)));
     for (i, x, w) in &cols {
@@ -1168,35 +1345,50 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
     p.fill(Rect::new(r.right() - BAR, r.bottom() - BAR, BAR, BAR), track);
 }
 
-/// The cells' fills and words in view, asked of the program's `cells` one by one (only those in
-/// view): numbers at the right (`#` across a cell too narrow for them), words at the left running
-/// on over the empty cells beside them, stopping at a filled one. Drawn by the program in its own
-/// `paint`, over the form's layer ([`draw`]).
+/// The cells' fills, words and borders in view, asked of the program's `cells` one by one (only
+/// those in view): numbers at the right (`#` across a cell too narrow for them), words at the left
+/// running on over the empty cells beside them, stopping at a filled one; wrapped words in lines
+/// inside their cell; a merged range as one cell with its first cell's look. Drawn by the program
+/// in its own `paint`, over the form's layer ([`draw`]).
 pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: &Theme) {
     let _ = t;
     let area = g.cells_rect(r);
     let cols = g.cols_in_view(r);
     let rows = g.rows_in_view(r);
-    let size = cell_size();
     p.clip(Some(area));
+    // the merged ranges that show: each with its rectangle (some of it may be out of view)
+    let in_view = |a: At, b: At| rows.iter().any(|(i, _, _)| (a.row..=b.row).contains(i)) && cols.iter().any(|(i, _, _)| (a.col..=b.col).contains(i));
+    let merges: Vec<(At, At, Rect)> = g.merges.iter().filter(|(a, b)| in_view(*a, *b)).filter_map(|&(a, b)| merge_rect(r, g, a, b).map(|m| (a, b, m))).collect();
+    let merged = |row: u32, col: u32| merges.iter().position(|(a, b, _)| (a.row..=b.row).contains(&row) && (a.col..=b.col).contains(&col));
+    let mut borders: Vec<(Rect, Lines)> = Vec::new();
     let mut line: Vec<Option<Shown>> = Vec::with_capacity(cols.len());
     for &(row, y, h) in &rows {
         line.clear();
-        line.extend(cols.iter().map(|&(col, _, _)| cells.shown(At::new(row, col))));
-        let empty = |i: usize, line: &[Option<Shown>]| line[i].as_ref().is_none_or(|s| s.text.is_empty());
+        line.extend(cols.iter().map(|&(col, _, _)| if merged(row, col).is_some() { None } else { cells.shown(At::new(row, col)) }));
+        let in_merge: Vec<bool> = cols.iter().map(|&(col, _, _)| merged(row, col).is_some()).collect();
+        // a merged cell is never empty: words do not run into it
+        let empty = |i: usize, line: &[Option<Shown>]| !in_merge[i] && line[i].as_ref().is_none_or(|s| s.text.is_empty());
         // the fills first, a gridline's room kept at the right and the foot
         for (i, s) in line.iter().enumerate() {
             if let Some(f) = s.as_ref().and_then(|s| s.fill) {
                 let (_, x, w) = cols[i];
                 p.fill(Rect::new(x, y, (w - 1).max(0), (h - 1).max(0)), solid(f));
             }
+            if let Some(s) = s.as_ref().filter(|s| !s.border.is_none()) {
+                let (_, x, w) = cols[i];
+                borders.push((Rect::new(x, y, w, h), s.border));
+            }
         }
         for i in 0..line.len() {
             let Some(s) = line[i].as_ref().filter(|s| !s.text.is_empty()) else { continue };
             let (_, x, w) = cols[i];
-            let ink = s.color.unwrap_or(INK);
-            let tw = p.width(&s.text, size, s.bold).ceil() as i32;
-            let base = y + h - ((h as f32 - size * 1.05) / 2.0).max(3.0).round() as i32;
+            let cell = Rect::new(x, y, w, h);
+            if s.wrap && !s.number {
+                words_in(p, cell, cell, area, s);
+                continue;
+            }
+            let size = s.size.unwrap_or_else(cell_size);
+            let tw = width_of(p, s, &s.text, size).ceil() as i32;
             if s.number && tw + 6 > w {
                 // too narrow for the number: #s across the cell, never a part of it
                 let hw = p.width("#", size, false).max(1.0);
@@ -1204,15 +1396,15 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
                 if n > 0 {
                     let hashes = "#".repeat(n.min(256));
                     let hx = x + w - 3 - (hw * n as f32).round() as i32;
-                    p.clip(rect_and(Rect::new(x, y, w, h), area));
-                    p.text(&hashes, size, hx, base, ink, false);
+                    p.clip(rect_and(cell, area));
+                    p.text(&hashes, size, hx, base_of(cell, s, size), s.color.unwrap_or(INK), false);
                     p.clip(Some(area));
                 }
                 continue;
             }
             // how far the words may run: over empty cells beside, as far as they need
             let (mut a, mut b) = (i, i);
-            let mut room = w - 6;
+            let mut room = w - 6 - i32::from(s.indent) * INDENT;
             match s.align {
                 Align::Left => {
                     while room < tw && b + 1 < line.len() && empty(b + 1, &line) {
@@ -1244,18 +1436,154 @@ pub fn draw_cells(p: &mut dyn Painter, r: Rect, g: &Grid, cells: &dyn Cells, t: 
                 // the gridlines under the words that run over are hidden, as a sheet hides them
                 p.fill(Rect::new(span.x, y, span.w - 1, (h - 1).max(0)), solid(s.fill.unwrap_or(PAPER)));
             }
-            let tx = match s.align {
-                Align::Left => x + 3,
-                Align::Right => x + w - 4 - tw,
-                Align::Center => x + (w - tw) / 2,
-            };
-            let tx = tx.max(span.x + 2).min((span.right() - 4 - tw).max(span.x + 2));
-            p.clip(rect_and(span, area));
-            p.text(&s.text, size, tx, base, ink, s.bold);
-            p.clip(Some(area));
+            words_in(p, cell, span, area, s);
         }
     }
+    // the merged ranges: one fill over the cells' gridlines, their first cell's words and borders
+    for (a, b, m) in &merges {
+        let s = cells.shown(*a).unwrap_or_default();
+        p.fill(Rect::new(m.x, m.y, (m.w - 1).max(0), (m.h - 1).max(0)), solid(s.fill.unwrap_or(PAPER)));
+        if !s.text.is_empty() {
+            words_in(p, *m, *m, area, &s);
+        }
+        // the range's outer edges take the borders of the cells along them
+        let _ = b;
+        if !s.border.is_none() {
+            borders.push((*m, s.border));
+        }
+    }
+    for (cell, lines) in &borders {
+        draw_lines(p, *cell, lines);
+    }
     p.clip(None);
+}
+
+/// One step of indent in pixels.
+const INDENT: i32 = 10;
+
+/// How wide `text` is in `s`'s face, size and weight.
+fn width_of(p: &mut dyn Painter, s: &Shown, text: &str, size: f32) -> f32 {
+    match &s.face {
+        Some(face) => p.width_face(face, text, size, s.bold),
+        None => p.width(text, size, s.bold),
+    }
+}
+
+/// The baseline of one line of words of `size` in `cell`, as `s` sits up and down: at the bottom
+/// (a sheet's own way), in the middle, at the top.
+fn base_of(cell: Rect, s: &Shown, size: f32) -> i32 {
+    match s.valign {
+        VAlign::Bottom => cell.y + cell.h - ((ROW_H as f32 - size * 1.05) / 2.0).max(3.0).round() as i32,
+        VAlign::Center => cell.y + ((cell.h as f32 + size * 0.72) / 2.0).round() as i32,
+        VAlign::Top => cell.y + 3 + (size * 0.95).round() as i32,
+    }
+}
+
+/// `s`'s words in `cell` (their place across it from `s`'s alignment and indent), allowed to show
+/// in `span` (the cell, or the cell and the empty ones its words run over), cut to `area`; wrapped
+/// in lines when `s` wraps. Underline and strike drawn as lines under and through the words.
+fn words_in(p: &mut dyn Painter, cell: Rect, span: Rect, area: Rect, s: &Shown) {
+    let size = s.size.unwrap_or_else(cell_size);
+    let ink = s.color.unwrap_or(INK);
+    let indent = i32::from(s.indent) * INDENT;
+    p.clip(rect_and(span, area));
+    let lines: Vec<(usize, usize)> = if s.wrap && !s.number { edit::wrap(p, &s.text, size, ((cell.w - 6 - indent).max(8)) as f32) } else { vec![(0, s.text.len())] };
+    let step = (size * 1.3).round() as i32;
+    let n = lines.len() as i32;
+    // the first line's baseline: the block of lines sits as one line would
+    let first = match s.valign {
+        VAlign::Top => base_of(cell, s, size),
+        VAlign::Center => base_of(cell, s, size) - (n - 1) * step / 2,
+        VAlign::Bottom => base_of(cell, s, size) - (n - 1) * step,
+    };
+    for (k, (a, b)) in lines.iter().enumerate() {
+        let text = s.text[*a..*b].trim_end_matches(['\n', '\r']);
+        if text.is_empty() {
+            continue;
+        }
+        let base = first + k as i32 * step;
+        if base - (size as i32) > cell.bottom() || base < cell.y {
+            continue;
+        }
+        let tw = width_of(p, s, text, size).ceil() as i32;
+        let tx = match s.align {
+            Align::Left => cell.x + 3 + indent,
+            Align::Right => cell.right() - 4 - tw - indent,
+            Align::Center => cell.x + (cell.w - tw) / 2,
+        };
+        let tx = tx.max(span.x + 2).min((span.right() - 4 - tw).max(span.x + 2));
+        p.text_styled(s.face.as_deref(), text, size, tx, base, ink, s.bold, s.italic);
+        let thick = ((size / 14.0).round() as i32).max(1);
+        if s.underline {
+            p.fill(Rect::new(tx, base + 2, tw, thick), solid(ink));
+        }
+        if s.strike {
+            p.fill(Rect::new(tx, base - (size * 0.3).round() as i32, tw, thick), solid(ink));
+        }
+    }
+    p.clip(Some(area));
+}
+
+/// A cell's border lines on its edges: the left and top on the gridlines before it, the right and
+/// bottom on its own; a thick line centred on the gridline, a double one as two thin lines.
+fn draw_lines(p: &mut dyn Painter, c: Rect, l: &Lines) {
+    let side = |p: &mut dyn Painter, line: &Line, at: i32, vertical: bool| {
+        let paint = |p: &mut dyn Painter, off: i32, wt: i32| {
+            let r = if vertical { Rect::new(at + off, c.y - 1, wt, c.h + 1) } else { Rect::new(c.x - 1, at + off, c.w + 1, wt) };
+            p.fill(r, solid(line.color));
+        };
+        if line.double {
+            paint(p, -1, 1);
+            paint(p, 1, 1);
+        } else {
+            let wt = i32::from(line.weight.clamp(1, 3));
+            paint(p, -(wt - 1) / 2, wt);
+        }
+    };
+    if let Some(line) = &l.left {
+        side(p, line, c.x - 1, true);
+    }
+    if let Some(line) = &l.right {
+        side(p, line, c.right() - 1, true);
+    }
+    if let Some(line) = &l.top {
+        side(p, line, c.y - 1, false);
+    }
+    if let Some(line) = &l.bottom {
+        side(p, line, c.bottom() - 1, false);
+    }
+}
+
+/// The screen's rectangle of the merged range `a`..`b` whole, from its rows' and columns' sizes:
+/// its first row and column may be above or left of the view (scrolled away or frozen), its last
+/// below or right of it. None when no row or no column of it is in view.
+pub fn merge_rect(r: Rect, g: &Grid, a: At, b: At) -> Option<Rect> {
+    let cols = g.cols_in_view(r);
+    let rows = g.rows_in_view(r);
+    let c0 = cols.iter().find(|(c, _, _)| (a.col..=b.col).contains(c))?;
+    let r0 = rows.iter().find(|(rw, _, _)| (a.row..=b.row).contains(rw))?;
+    // what lies before the first one in view, and the whole size of the range
+    let before_x = g.span_px(a.col, c0.0, false);
+    let before_y = g.span_px(a.row, r0.0, true);
+    let w = g.span_px(a.col, b.col.saturating_add(1), false);
+    let h = g.span_px(a.row, b.row.saturating_add(1), true);
+    Some(Rect::new(c0.1 - before_x, r0.1 - before_y, w.min(1 << 24), h.min(1 << 24)))
+}
+
+impl Grid {
+    /// The pixels of rows (or columns) `from` up to `to` (not included): the usual size each, the
+    /// ones that differ looked up (never each one of a million).
+    pub fn span_px(&self, from: u32, to: u32, rows: bool) -> i32 {
+        if to <= from {
+            return 0;
+        }
+        let (sizes, usual) = if rows { (&self.heights, self.row_h) } else { (&self.widths, self.col_w) };
+        let mut total = i64::from(to - from) * i64::from(usual);
+        for (_, v) in sizes.range(from..to) {
+            total += i64::from(*v) - i64::from(usual);
+        }
+        total.clamp(0, i64::from(i32::MAX / 4)) as i32
+    }
 }
 
 /// Where two rectangles overlap, if they do.
@@ -1291,7 +1619,7 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, g: &Grid, focused: bool, phase: f
     if let Some(s) = span_rect(r, g, first, last) {
         if g.many() {
             let tint = rgba(a.0, a.1, a.2, 38);
-            match g.cell_rect(r, g.active) {
+            match g.area_rect(r, g.active) {
                 Some(ac) => {
                     // round the active cell: above, below, left, right of it
                     let inner = Rect::new(s.x + 1, s.y + 1, s.w - 1, s.h - 1);
@@ -1320,7 +1648,7 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, g: &Grid, focused: bool, phase: f
         }
     }
     if let Some(e) = &g.editing {
-        if let Some(cr) = g.cell_rect(r, e.at) {
+        if let Some(cr) = g.area_rect(r, e.at) {
             let size = cell_size();
             let text = &e.edit.text;
             let tw = p.width(text, size, false).ceil() as i32;

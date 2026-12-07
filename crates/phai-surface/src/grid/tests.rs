@@ -437,3 +437,158 @@ fn the_form_gives_a_sheet_the_wheel_presses_and_its_drawing() {
     assert_eq!(p.words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), ["สอง"]);
     assert_eq!(form.grid_hit(area, &live, b2.x + 3, b2.y + 3).map(|h| h.1), Some(Part::Cell(At::new(2, 1))));
 }
+
+/// Keeps every fill with its colour and every word with its face, size and slant.
+#[derive(Default)]
+struct Looks {
+    fills: Vec<(Rect, u32)>,
+    words: Vec<(String, i32, i32, Option<String>, f32, bool)>,
+}
+
+impl Painter for Looks {
+    fn fill(&mut self, r: Rect, c: u32) {
+        self.fills.push((r, c));
+    }
+    fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+    fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+    fn text(&mut self, s: &str, size: f32, x: i32, y: i32, _: Rgb, b: bool) -> f32 {
+        self.words.push((s.to_string(), x, y, None, size, false));
+        self.width(s, size, b)
+    }
+    fn text_styled(&mut self, face: Option<&str>, s: &str, size: f32, x: i32, y: i32, _: Rgb, b: bool, italic: bool) -> f32 {
+        self.words.push((s.to_string(), x, y, face.map(str::to_string), size, italic));
+        self.width(s, size, b)
+    }
+    fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+        edit::plain_stops(s).len().saturating_sub(1) as f32 * size * 0.5
+    }
+    fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+}
+
+#[test]
+fn a_cell_s_face_size_slant_lines_and_borders_are_drawn() {
+    let red: Rgb = (255, 0, 0);
+    let blue: Rgb = (0, 0, 255);
+    let a1 = Shown { face: Some("Tahoma".into()), size: Some(20.0), italic: true, underline: true, color: Some(blue), ..Shown::text("ไผ่") };
+    let thick = Lines { bottom: Some(Line::new(3, red)), top: Some(Line { weight: 1, color: red, double: true }), ..Lines::default() };
+    let b3 = Shown { border: thick, strike: true, ..Shown::text("เส้น") };
+    let cells = Some_::with(&[("A1", a1), ("B3", b3)]);
+    let g = Grid::default();
+    let mut p = Looks::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    let w = p.words.iter().find(|w| w.0 == "ไผ่").unwrap();
+    assert_eq!((w.3.as_deref(), w.4, w.5), (Some("Tahoma"), 20.0, true), "its face, size and slant");
+    // the underline: a line in the words' colour just under them, as wide as they are
+    let ink = solid(blue);
+    assert!(p.fills.iter().any(|(r, c)| *c == ink && r.y > w.2 && r.y <= w.2 + 4 && r.x == w.1 && r.w == 20), "underline: {:?}", p.fills);
+    let s = p.words.iter().find(|w| w.0 == "เส้น").unwrap();
+    assert!(p.fills.iter().any(|(r, c)| *c == solid(INK) && r.y < s.2 && r.y > s.2 - 11 && r.x == s.1), "strike through the words");
+    // the border: a thick line 3 pixels high at the cell's foot, two thin ones at its top
+    let c = g.cell_rect(R, At::new(2, 1)).unwrap();
+    let reds: Vec<Rect> = p.fills.iter().filter(|(_, k)| *k == solid(red)).map(|(r, _)| *r).collect();
+    assert!(reds.iter().any(|r| r.h == 3 && (r.y..r.y + 3).contains(&(c.bottom() - 1)) && r.w >= c.w), "thick foot: {reds:?}");
+    assert_eq!(reds.iter().filter(|r| r.h == 1 && (r.y - (c.y - 1)).abs() <= 1).count(), 2, "double top: two lines");
+}
+
+#[test]
+fn wrapped_words_stay_in_their_cell_on_more_than_one_line() {
+    let long = "รายงานยอดขายประจำปี ของบริษัทไผ่ ทั้งสี่ไตรมาส";
+    let tall = Shown { wrap: true, valign: VAlign::Top, ..Shown::text(long) };
+    let cells = Some_::with(&[("A1", tall)]);
+    let mut g = Grid::default();
+    g.set_height(0, 120);
+    let mut p = Looks::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    let a1 = g.cell_rect(R, At::new(0, 0)).unwrap();
+    assert!(p.words.len() > 1, "broken in lines: {:?}", p.words);
+    let mut ys: Vec<i32> = p.words.iter().map(|w| w.2).collect();
+    ys.dedup();
+    assert_eq!(ys.len(), p.words.len(), "each line lower than the one before");
+    for w in &p.words {
+        let width = edit::plain_stops(&w.0).len().saturating_sub(1) as i32 * 6;
+        assert!(w.1 >= a1.x && w.1 + width <= a1.right(), "{} inside A1", w.0);
+        assert!(w.2 > a1.y && w.2 - 14 < a1.bottom(), "{} inside A1 up and down (a last line cut by the clip): {a1:?} {:?}", w.0, p.words);
+    }
+}
+
+#[test]
+fn a_merged_range_is_drawn_once_chosen_whole_and_passed_over() {
+    let cells = Some_::with(&[("B2", Shown { align: Align::Center, ..Shown::text("รวม") }), ("C2", Shown::text("ซ่อน")), ("F2", Shown::text("ขวา"))]);
+    let mut g = Grid::default();
+    g.merges.push((At::new(1, 1), At::new(2, 3)));
+    let mut p = Looks::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    let words: Vec<&str> = p.words.iter().map(|w| w.0.as_str()).collect();
+    assert_eq!(words.iter().filter(|w| **w == "รวม").count(), 1);
+    assert!(!words.contains(&"ซ่อน"), "a cell under a merge is not drawn");
+    let m = merge_rect(R, &g, At::new(1, 1), At::new(2, 3)).unwrap();
+    assert_eq!((m.w, m.h), (g.col_w * 3, g.row_h * 2));
+    let w = p.words.iter().find(|w| w.0 == "รวม").unwrap();
+    assert!((w.1 + 11 - (m.x + m.w / 2)).abs() <= 2, "centred across the range");
+    // a press, a move or a choice into it takes all of it
+    g.go(R, At::new(2, 2));
+    assert_eq!(g.active, At::new(1, 1), "C3 is B2's");
+    assert_eq!(g.selection(), (At::new(1, 1), At::new(2, 3)));
+    g.go(R, At::new(1, 0));
+    g.key(R, GridKey::Right, false, false, &cells);
+    assert_eq!((g.active, g.selection()), (At::new(1, 1), (At::new(1, 1), At::new(2, 3))));
+    g.key(R, GridKey::Right, false, false, &cells);
+    assert_eq!(name(g.active), "E2", "Right steps out past D2");
+    g.go(R, At::new(1, 1));
+    g.key(R, GridKey::Down, false, false, &cells);
+    assert_eq!(name(g.active), "B4", "Down steps out past row 3");
+    // choosing A1:B2 grows to hold the merge
+    g.choose(R, At::new(0, 0), At::new(1, 1));
+    assert_eq!(g.selection(), (At::new(0, 0), At::new(2, 3)));
+    // the box drawn over it is the range's
+    assert_eq!(g.area_rect(R, At::new(2, 3)), Some(m));
+}
+
+#[test]
+fn frozen_rows_and_columns_stay_in_view_as_the_rest_scrolls() {
+    let mut g = Grid::default();
+    g.freeze(2, 1);
+    g.wheel(40);
+    let rows = g.rows_in_view(R);
+    let cols = g.cols_in_view(R);
+    assert_eq!(rows.iter().take(3).map(|r| r.0).collect::<Vec<_>>()[..2], [0, 1], "rows 1 and 2 first");
+    assert!(rows[2].0 >= 2 && g.top >= 2, "then the rest from where it scrolled");
+    assert_eq!(rows[1].1 + rows[1].2, rows[2].1, "no gap at the freeze");
+    assert_eq!(cols[0].0, 0);
+    g.left = 50;
+    let cols = g.cols_in_view(R);
+    assert_eq!((cols[0].0, cols[1].0), (0, 50));
+    // going to a frozen cell does not scroll; going back up stops at the freeze
+    let (top, left) = (g.top, g.left);
+    g.go(R, At::new(0, 0));
+    assert_eq!((g.top, g.left), (top, left));
+    g.wheel(-1000);
+    assert_eq!(g.top, 2, "never scrolled into the frozen rows");
+    g.freeze(0, 0);
+    g.wheel(-1000);
+    assert_eq!((g.frozen, g.top), (At::default(), 0));
+    // a freeze far down the sheet is kept within it
+    g.freeze(u32::MAX, u32::MAX);
+    assert!(g.frozen.row < g.rows && g.frozen.col < g.cols);
+}
+
+#[test]
+fn a_merge_over_the_whole_view_asks_for_one_cell_and_many_merges_stay_quick() {
+    let cells = Full { asked: Cell::new(0) };
+    let mut g = Grid::default();
+    g.merges.push((At::new(0, 0), At::new(ROWS - 1, COLS - 1)));
+    let mut p = Count::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    assert_eq!(cells.asked.get(), 1, "only the range's first cell");
+    assert_eq!(p.words.iter().filter(|w| w.0 == "A1").count(), 1);
+    // ten thousand merges of two cells each down column A: a frame and a move stay quick
+    g.merges = (0..10_000).map(|i| (At::new(i * 2, 0), At::new(i * 2 + 1, 0))).collect();
+    g.top = 9_000;
+    let t = std::time::Instant::now();
+    let mut p = Count::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    g.go(R, At::new(9_001, 0));
+    g.key(R, GridKey::Down, false, false, &cells);
+    assert_eq!(g.active, At::new(9_002, 0));
+    assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+}
