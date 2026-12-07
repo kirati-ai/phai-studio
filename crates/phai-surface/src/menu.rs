@@ -4,8 +4,15 @@
 //! lights the row under the pointer, sends a click on a row to the program (`Program::menu`) and
 //! closes it on a click outside or Escape. The owner, 2026-12-04: "คลิกแล้ว มีเมนู ด้านข้าง แบบนี้
 //! เอาทั้งหมดเลย ถ้าเป็นไปได้".
+//!
+//! A font menu as Word's (phai-office's ใบไผ่, 2026-12-07): headings over its groups
+//! ([`MenuItem::heading`]), each font's name in its own face ([`MenuItem::face`]) with a sample at
+//! the row's end ([`MenuItem::sample`]), and hundreds of rows: a menu taller than its window is cut
+//! to the window and scrolls (the wheel, ↑ ↓ PageUp PageDown Home End with the lit row kept in
+//! view, small arrows at its top and bottom). Only the rows in view are drawn; nothing is kept per
+//! row, so thousands of rows cost a walk down the list and no more.
 
-use crate::{fit, rgba, Painter, Rect, Theme};
+use crate::{fit, fit_face, rgba, Painter, Rect, Rgb, Theme};
 
 /// One row of a menu.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -24,6 +31,15 @@ pub struct MenuItem {
     pub checked: bool,
     /// Not to be chosen now (วาง with nothing copied): its words quiet, a click does nothing.
     pub off: bool,
+    /// A heading over a group (`ฟอนต์ของธีม`, `ใช้ล่าสุด`): small, dim, bold words; nothing to
+    /// choose, the keys pass it by.
+    pub heading: bool,
+    /// Words at the row's right end, dim, in the row's face (a font's sample: `สวัสดี`,
+    /// `(เนื้อความ)`).
+    pub sample: String,
+    /// The font face its words are drawn in (a font menu: each font in itself); empty: the
+    /// menu's own. A painter that cannot load faces draws them in its own.
+    pub face: String,
 }
 
 impl MenuItem {
@@ -56,9 +72,50 @@ impl MenuItem {
         self.off = off;
         self
     }
-    fn is_line(&self) -> bool {
-        self.id.is_empty() && self.words.is_empty()
+    /// A heading over a group: small, dim, bold `words`, nothing to choose.
+    pub fn heading(words: &str) -> MenuItem {
+        MenuItem { words: words.into(), heading: true, ..MenuItem::default() }
     }
+    /// With `words` at the row's right end, dim (a font's sample).
+    pub fn sample(mut self, words: &str) -> MenuItem {
+        self.sample = words.into();
+        self
+    }
+    /// With its words (and sample) drawn in the font face `name`.
+    pub fn face(mut self, name: &str) -> MenuItem {
+        self.face = name.into();
+        self
+    }
+    fn is_line(&self) -> bool {
+        !self.heading && self.id.is_empty() && self.words.is_empty()
+    }
+    /// What the keys may light and Enter choose: a row of words, not off, without small buttons.
+    fn choosable(&self) -> bool {
+        !self.heading && !self.is_line() && !self.off && self.parts.is_empty()
+    }
+    /// Its height: a line's, a heading's or a row's (`rows`: [`row`] and [`head`], asked once).
+    fn tall(&self, rows: (i32, i32)) -> i32 {
+        if self.is_line() {
+            LINE
+        } else if self.heading {
+            rows.1
+        } else {
+            rows.0
+        }
+    }
+}
+
+/// A key for an open menu ([`Menu::key`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKey {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    /// Chooses the lit row.
+    Enter,
 }
 
 /// A menu open in the window: its rows, its top-right corner (under the button that opened it).
@@ -71,6 +128,34 @@ pub struct Menu {
     /// The menu bar's title that opened it (its menu's name), lit while it is open; empty when a
     /// button opened it.
     pub from: String,
+    /// How far its rows are scrolled up, in pixels (a menu taller than its window); kept within
+    /// reach wherever it is used, so a window grown or rows taken away never leave it past the end.
+    pub scroll: i32,
+    /// The row lit by the keys (↑ ↓), by its index ([`Menu::key`], [`Menu::light`]).
+    pub lit: Option<usize>,
+}
+
+/// Where an open menu lies in a window ([`Menu::frame`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuFrame {
+    /// Its paper.
+    pub paper: Rect,
+    /// Where its rows show (a menu that scrolls: between its arrows).
+    pub view: Rect,
+    /// The small arrows at its top and bottom, when it is taller than the room it has.
+    pub up: Option<Rect>,
+    pub down: Option<Rect>,
+    /// How tall all its rows are together.
+    pub content: i32,
+    /// How far they are scrolled, kept within reach.
+    pub scroll: i32,
+}
+
+impl MenuFrame {
+    /// As far as the rows scroll: the last row at the view's bottom.
+    pub fn max_scroll(&self) -> i32 {
+        (self.content - self.view.h).max(0)
+    }
 }
 
 /// What a click does to an open menu.
@@ -90,6 +175,18 @@ pub enum MenuHit {
 fn row() -> i32 {
     crate::desktop::room(30)
 }
+/// A heading's row: 24 px, grown with the desktop's words as [`row`] is.
+fn head() -> i32 {
+    crate::desktop::room(24)
+}
+/// The small arrows at a scrolling menu's top and bottom.
+fn arrow() -> i32 {
+    crate::desktop::room(16)
+}
+/// How fast the rows go by while the pointer rests on an arrow: rows a second.
+const REST_ROWS: f32 = 15.0;
+/// Rows a notch of the wheel moves.
+const WHEEL_ROWS: i32 = 3;
 const LINE: i32 = 9;
 const PAD: i32 = 8;
 const PART_W: i32 = 42;
@@ -246,31 +343,79 @@ pub fn set_bar_words(text: &str, name: &str, words: &str) -> String {
 impl Menu {
     /// A menu whose top-right corner is at (`right`, `top`).
     pub fn new(items: Vec<MenuItem>, right: i32, top: i32) -> Menu {
-        Menu { items, right, top, width: 320, from: String::new() }
+        Menu { items, right, top, width: 320, ..Menu::default() }
     }
 
     /// The menu of the menu bar's title `name`, dropping from under the title's place `title`
     /// (its top-left corner at the title's bottom-left), as wide as its rows need.
     pub fn from_bar(items: Vec<MenuItem>, name: &str, title: Rect) -> Menu {
-        let widest = items.iter().map(|i| letters(&i.words) * 8 + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 }).max().unwrap_or(0);
+        let widest = items
+            .iter()
+            .map(|i| letters(&i.words) * 8 + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 } + if i.sample.is_empty() { 0 } else { letters(&i.sample) * 8 + 24 })
+            .max()
+            .unwrap_or(0);
         let width = (widest + 72).clamp(200, 360);
-        Menu { items, right: title.x - 4 + width, top: title.bottom() + 4, width, from: name.into() }
+        Menu { items, right: title.x - 4 + width, top: title.bottom() + 4, width, from: name.into(), ..Menu::default() }
     }
 
-    /// The menu's paper and each row's place in a window `area` (kept inside it).
-    pub fn places(&self, area: Rect) -> (Rect, Vec<Rect>) {
-        let h: i32 = PAD * 2 + self.items.iter().map(|i| if i.is_line() { LINE } else { row() }).sum::<i32>();
-        let x = (self.right - self.width).clamp(area.x, (area.right() - self.width).max(area.x));
-        let y = if self.top + h > area.bottom() { (area.bottom() - h).max(area.y) } else { self.top };
-        let paper = Rect::new(x, y, self.width, h);
-        let mut rows = Vec::new();
-        let mut at = y + PAD;
-        for i in &self.items {
-            let rh = if i.is_line() { LINE } else { row() };
-            rows.push(Rect::new(x + 6, at, self.width - 12, rh));
-            at += rh;
+    /// Where the menu lies in a window `area`, kept inside it: under its button when it fits,
+    /// moved up when it does not; taller than the window, cut to the room it has (from its button
+    /// to the window's bottom when that is half the window or more, else the whole window's
+    /// height) with small arrows at its top and bottom, and its rows scrolled.
+    pub fn frame(&self, area: Rect) -> MenuFrame {
+        let rows = (row(), head());
+        let content: i32 = self.items.iter().map(|i| i.tall(rows)).sum();
+        let full = content + PAD * 2;
+        let w = self.width.min(area.w).max(0);
+        let x = (self.right - w).clamp(area.x, (area.right() - w).max(area.x));
+        let room = area.h.max(0);
+        let (y, h) = if self.top + full <= area.bottom() {
+            (self.top, full)
+        } else if full <= room {
+            (area.bottom() - full, full)
+        } else {
+            let below = area.bottom() - self.top;
+            let y = if self.top >= area.y && below * 2 >= room { self.top } else { area.y };
+            (y, (area.bottom() - y).max(0))
+        };
+        let paper = Rect::new(x, y, w, h);
+        let inner = (w - 12).max(0);
+        if full <= h {
+            return MenuFrame { paper, view: Rect::new(x + 6, y + PAD, inner, content), up: None, down: None, content, scroll: 0 };
         }
-        (paper, rows)
+        // a window too small for even the arrows: they share what there is, no row shows
+        let a = arrow().min(((h - 8) / 2).max(0));
+        let up = Rect::new(x + 6, y + 4, inner, a);
+        let down = Rect::new(x + 6, y + h - 4 - a, inner, a);
+        let view = Rect::new(x + 6, up.bottom(), inner, (down.y - up.bottom()).max(0));
+        let scroll = self.scroll.clamp(0, (content - view.h).max(0));
+        MenuFrame { paper, view, up: Some(up), down: Some(down), content, scroll }
+    }
+
+    /// Each row's index, item and place in frame `f` (scrolled), from the first.
+    fn placed<'a>(&'a self, f: &MenuFrame) -> impl Iterator<Item = (usize, &'a MenuItem, Rect)> + 'a {
+        let rows = (row(), head());
+        let (x, w) = (f.view.x, f.view.w);
+        let mut at = f.view.y - f.scroll;
+        self.items.iter().enumerate().map(move |(i, it)| {
+            let h = it.tall(rows);
+            let r = Rect::new(x, at, w, h);
+            at += h;
+            (i, it, r)
+        })
+    }
+
+    /// Only the rows in view (whole or in part): the walk stops at the view's bottom.
+    fn shown<'a>(&'a self, f: &MenuFrame) -> impl Iterator<Item = (usize, &'a MenuItem, Rect)> + 'a {
+        let (top, bottom) = (f.view.y, f.view.bottom());
+        self.placed(f).skip_while(move |(_, _, r)| r.bottom() <= top).take_while(move |(_, _, r)| r.y < bottom)
+    }
+
+    /// The menu's paper and each row's place in a window `area` (kept inside it; a row scrolled
+    /// out of view lies outside the view, [`Menu::frame`]).
+    pub fn places(&self, area: Rect) -> (Rect, Vec<Rect>) {
+        let f = self.frame(area);
+        (f.paper, self.placed(&f).map(|(_, _, r)| r).collect())
     }
 
     /// Where the small buttons of a row are, right to left from its end.
@@ -288,44 +433,191 @@ impl Menu {
             .collect()
     }
 
-    /// What is at (x, y): a row, one of its buttons, the menu itself, or outside it.
-    pub fn hit(&self, area: Rect, x: i32, y: i32) -> MenuHit {
-        let (paper, rows) = self.places(area);
-        if !paper.contains(x, y) {
-            return MenuHit::Outside;
+    /// The arrow at (x, y), if the menu scrolls: -1 the top one, 1 the bottom one.
+    fn arrow_at(f: &MenuFrame, x: i32, y: i32) -> Option<i32> {
+        if f.up.is_some_and(|r| r.contains(x, y)) {
+            Some(-1)
+        } else if f.down.is_some_and(|r| r.contains(x, y)) {
+            Some(1)
+        } else {
+            None
         }
-        for (item, r) in self.items.iter().zip(rows) {
-            if !r.contains(x, y) || item.is_line() {
-                continue;
-            }
-            if !item.parts.is_empty() {
-                for ((id, _), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
-                    if pr.contains(x, y) && !id.is_empty() {
-                        return MenuHit::Part(id.clone());
-                    }
-                }
-                return MenuHit::Inside;
-            }
-            if item.off {
-                return MenuHit::Inside;
-            }
-            return MenuHit::Item(item.id.clone());
-        }
-        MenuHit::Inside
     }
 
-    /// The spring to light for the pointer at (x, y): `menu#<id>` of what a click there would choose.
+    /// What is at (x, y): a row, one of its buttons, the menu itself, or outside it. A heading,
+    /// a line, an arrow or a row scrolled out of view is the menu itself.
+    pub fn hit(&self, area: Rect, x: i32, y: i32) -> MenuHit {
+        let f = self.frame(area);
+        if !f.paper.contains(x, y) {
+            return MenuHit::Outside;
+        }
+        if !f.view.contains(x, y) {
+            return MenuHit::Inside;
+        }
+        let Some((_, item, r)) = self.shown(&f).find(|(_, _, r)| r.contains(x, y)) else { return MenuHit::Inside };
+        if item.is_line() || item.heading {
+            return MenuHit::Inside;
+        }
+        if !item.parts.is_empty() {
+            for ((id, _), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
+                if pr.contains(x, y) && !id.is_empty() {
+                    return MenuHit::Part(id.clone());
+                }
+            }
+            return MenuHit::Inside;
+        }
+        if item.off {
+            return MenuHit::Inside;
+        }
+        MenuHit::Item(item.id.clone())
+    }
+
+    /// The spring to light for the pointer at (x, y): `menu#<id>` of what a click there would
+    /// choose; `menu#^up` and `menu#^down` on the arrows of a menu that scrolls.
     pub fn hover_key(&self, area: Rect, x: i32, y: i32) -> Option<String> {
+        match Menu::arrow_at(&self.frame(area), x, y) {
+            Some(-1) => return Some("menu#^up".into()),
+            Some(_) => return Some("menu#^down".into()),
+            None => {}
+        }
         match self.hit(area, x, y) {
             MenuHit::Item(id) | MenuHit::Part(id) => Some(format!("menu#{id}")),
             _ => None,
         }
     }
+
+    /// A click at (x, y), as [`Menu::hit`] says, and on an arrow its rows scroll by one.
+    pub fn press(&mut self, area: Rect, x: i32, y: i32) -> MenuHit {
+        if let Some(d) = Menu::arrow_at(&self.frame(area), x, y) {
+            self.scroll_by(area, d * row());
+            return MenuHit::Inside;
+        }
+        self.hit(area, x, y)
+    }
+
+    /// The pointer resting at (x, y) for `dt` seconds: on an arrow the rows go by (15 a second,
+    /// a pixel at the least each time). True when they moved (draw again). Called each frame.
+    pub fn rest(&mut self, area: Rect, x: i32, y: i32, dt: f32) -> bool {
+        let Some(d) = Menu::arrow_at(&self.frame(area), x, y) else { return false };
+        let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
+        let px = (row() as f32 * REST_ROWS * dt).round().max(1.0) as i32;
+        self.scroll_by(area, d * px)
+    }
+
+    /// The rows scrolled by `px` (down positive), kept within reach. True when they moved.
+    pub fn scroll_by(&mut self, area: Rect, px: i32) -> bool {
+        let f = self.frame(area);
+        let to = f.scroll.saturating_add(px).clamp(0, f.max_scroll());
+        self.scroll = to;
+        to != f.scroll
+    }
+
+    /// The wheel at (x, y), `notches` down: on the menu its rows scroll, three a notch, and the
+    /// wheel is the menu's (true) even at an end; elsewhere it is not (false).
+    pub fn wheel(&mut self, area: Rect, x: i32, y: i32, notches: i32) -> bool {
+        if !self.frame(area).paper.contains(x, y) {
+            return false;
+        }
+        self.scroll_by(area, notches.clamp(-1000, 1000) * WHEEL_ROWS * row());
+        true
+    }
+
+    /// Row `i` lit (as by the keys) and scrolled into view; the first row to choose shows the
+    /// headings above it too. Nothing when there is no such row.
+    pub fn light(&mut self, area: Rect, i: usize) {
+        let Some(item) = self.items.get(i) else { return };
+        self.lit = Some(i);
+        let rows = (row(), head());
+        let h = item.tall(rows);
+        let top: i32 = self.items[..i].iter().map(|it| it.tall(rows)).sum();
+        let f = self.frame(area);
+        let mut s = f.scroll;
+        if top + h <= f.view.h && !self.items[..i].iter().any(MenuItem::choosable) {
+            s = 0;
+        } else if top < s || f.view.h < h {
+            s = top;
+        } else if top + h > s + f.view.h {
+            s = top + h - f.view.h;
+        }
+        self.scroll = s.clamp(0, f.max_scroll());
+    }
+
+    /// A key on the open menu: ↑ ↓ the row before or after (round from the ends, headings and
+    /// lines passed by), PageUp PageDown a view's worth, Home End the first and the last, each
+    /// kept in view; Enter chooses the lit row (`Item`). Else `Inside`.
+    pub fn key(&mut self, area: Rect, k: MenuKey) -> MenuHit {
+        let n = self.items.len();
+        let ok = |i: usize| self.items[i].choosable();
+        let Some(first) = (0..n).find(|&i| ok(i)) else {
+            self.lit = None;
+            return MenuHit::Inside;
+        };
+        let last = (0..n).rev().find(|&i| ok(i)).unwrap_or(first);
+        let now = self.lit.filter(|&i| i < n && ok(i));
+        let page = (self.frame(area).view.h / row()).max(1);
+        let to = match k {
+            MenuKey::Enter => return now.map_or(MenuHit::Inside, |i| MenuHit::Item(self.items[i].id.clone())),
+            MenuKey::Home => first,
+            MenuKey::End => last,
+            MenuKey::Down => now.and_then(|i| (i + 1..n).find(|&j| ok(j))).unwrap_or(first),
+            MenuKey::Up => now.and_then(|i| (0..i).rev().find(|&j| ok(j))).unwrap_or(last),
+            MenuKey::PageDown => match now {
+                None => first,
+                Some(i) => (i + 1..n).filter(|&j| ok(j)).take(page as usize).last().unwrap_or(i),
+            },
+            MenuKey::PageUp => match now {
+                None => first,
+                Some(i) => (0..i).rev().filter(|&j| ok(j)).take(page as usize).last().unwrap_or(i),
+            },
+        };
+        self.light(area, to);
+        MenuHit::Inside
+    }
 }
 
-/// Draws an open menu over the window; `lit(id)` is how lit a row or button is (0 to 1).
+/// Words in a face (empty: the painter's own).
+#[allow(clippy::too_many_arguments)]
+fn say(p: &mut dyn Painter, face: &str, s: &str, size: f32, x: i32, base: i32, color: Rgb, bold: bool) -> f32 {
+    if face.is_empty() {
+        p.text(s, size, x, base, color, bold)
+    } else {
+        p.text_face(face, s, size, x, base, color, bold)
+    }
+}
+
+/// How wide words are in a face (empty: the painter's own).
+fn measure(p: &mut dyn Painter, face: &str, s: &str, size: f32) -> f32 {
+    if face.is_empty() {
+        p.width(s, size, false)
+    } else {
+        p.width_face(face, s, size, false)
+    }
+}
+
+/// A small arrow of a menu that scrolls (`up` or down), lit under the pointer (`k`), quiet when
+/// its end is reached (`can`: false).
+fn draw_arrow(p: &mut dyn Painter, r: Rect, up: bool, can: bool, k: f32, t: &Theme) {
+    if r.h <= 0 || r.w <= 0 {
+        return;
+    }
+    if can && k > 0.01 {
+        p.round(r, 6.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
+    }
+    let c = if can { t.text } else { t.dim };
+    let color = rgba(c.0, c.1, c.2, if can { 220 } else { 70 });
+    // a chevron of 5 rows, 9 px at its wide end, in the middle of the strip
+    let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2 - 2);
+    for i in 0..5.min(r.h) {
+        let half = if up { i } else { 4 - i };
+        p.fill(Rect::new(cx - half, cy + i, half * 2 + 1, 1), color);
+    }
+}
+
+/// Draws an open menu over the window; `lit(id)` is how lit a row or button is (0 to 1), the row
+/// the keys lit ([`Menu::lit`]) wholly. Only the rows in view are drawn.
 pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32) {
-    let (paper, rows) = m.places(area);
+    let f = m.frame(area);
+    let paper = f.paper;
     // a soft shadow, then the paper and its rim
     for (g, a) in [(6, 10u8), (4, 16), (2, 24)] {
         let s = Rect::new(paper.x - g, paper.y - g + 3, paper.w + 2 * g, paper.h + 2 * g);
@@ -333,58 +625,86 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
     }
     let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
     p.round(paper, 10.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
-    for (item, r) in m.items.iter().zip(rows) {
-        if item.is_line() {
-            p.fill(Rect::new(r.x + 8, r.y + r.h / 2, r.w - 16, 1), rgba(t.dim.0, t.dim.1, t.dim.2, 60));
-            continue;
-        }
-        let size = crate::desktop::or_own(13.0);
+    let scrolls = f.up.is_some();
+    if scrolls {
+        // a row half in view is cut at the arrows
+        p.clip(Some(f.view));
+    }
+    for (i, item, r) in m.shown(&f) {
+        draw_row(p, item, r, t, lit(&item.id).max(if m.lit == Some(i) { 1.0 } else { 0.0 }), lit);
+    }
+    if let (Some(up), Some(down)) = (f.up, f.down) {
+        p.clip(None);
+        draw_arrow(p, up, true, f.scroll > 0, lit("^up"), t);
+        draw_arrow(p, down, false, f.scroll < f.max_scroll(), lit("^down"), t);
+    }
+}
+
+/// One row of a menu at `r`, lit by `k` (0 to 1).
+fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, lit: &dyn Fn(&str) -> f32) {
+    if item.is_line() {
+        p.fill(Rect::new(r.x + 8, r.y + r.h / 2, r.w - 16, 1), rgba(t.dim.0, t.dim.1, t.dim.2, 60));
+        return;
+    }
+    if item.heading {
+        // a faint band with small bold dim words (Word's ฟอนต์ของธีม)
+        p.fill(Rect::new(r.x, r.y + 1, r.w, (r.h - 2).max(0)), rgba(t.dim.0, t.dim.1, t.dim.2, 18));
+        let size = crate::desktop::or_own(11.0);
         let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
-        if item.parts.is_empty() && !item.off {
-            let k = lit(&item.id);
-            if k > 0.01 {
-                p.round(r, 8.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
-            }
+        let words = fit(p, &item.words, size, true, (r.w - 20) as f32);
+        p.text(&words, size, r.x + 10, base, t.dim, true);
+        return;
+    }
+    let size = crate::desktop::or_own(13.0);
+    let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
+    if item.parts.is_empty() && !item.off && k > 0.01 {
+        p.round(r, 8.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
+    }
+    if !item.icon.is_empty() {
+        p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, t.dim);
+    }
+    let keys_w = if item.keys.is_empty() { 0 } else { caps_w(&item.keys) + 14 };
+    let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });
+    // the choice in force: a dot of the accent at the row's end (its keys before it)
+    let dot_w = if item.checked { 18 } else { 0 };
+    if item.checked {
+        let a = t.accent;
+        p.round(Rect::new(r.right() - 16, r.y + r.h / 2 - 3, 6, 6), 3.0, &mut |_, _, _| rgba(a.0, a.1, a.2, 255));
+    }
+    // a sample at the row's end, in the row's face, never more than a third of the row
+    let face = item.face.as_str();
+    let sample = if item.sample.is_empty() { String::new() } else { fit_face(p, face, &item.sample, size, false, (r.w / 3) as f32) };
+    let sample_w = if sample.is_empty() { 0 } else { measure(p, face, &sample, size) as i32 };
+    let words = fit_face(p, face, &item.words, size, false, (r.w - 44 - keys_w - parts_w - dot_w - if sample_w > 0 { sample_w + 12 } else { 0 }) as f32);
+    say(p, face, &words, size, r.x + 42, base, if item.off { t.dim } else { t.text }, false);
+    if sample_w > 0 {
+        say(p, face, &sample, size, r.right() - 10 - dot_w - keys_w - sample_w, base, t.dim, false);
+    }
+    if keys_w > 0 {
+        // each key a small cap with a faint rim (Ctrl, Shift, N), right to left from the end
+        let keys: Vec<&str> = item.keys.split('+').collect();
+        let mut x = r.right() - 10 - dot_w - caps_w(&item.keys);
+        let cap_h = 18;
+        let cy = r.y + (r.h - cap_h) / 2;
+        for k in keys {
+            let cw = letters(k) * 6 + 10;
+            let cap = Rect::new(x, cy, cw, cap_h);
+            p.round(cap, 4.0, &mut |_, _, d| if d > -1.0 { rgba(t.dim.0, t.dim.1, t.dim.2, 90) } else { rgba(t.dim.0, t.dim.1, t.dim.2, 22) });
+            let w = p.width(k, crate::desktop::or_own(11.0), false) as i32;
+            p.text(k, crate::desktop::or_own(11.0), cap.x + (cw - w) / 2, cap.y + 13, t.dim, false);
+            x += cw + 4;
         }
-        if !item.icon.is_empty() {
-            p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, t.dim);
+    }
+    for ((id, words), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
+        if !id.is_empty() {
+            let k = lit(id);
+            p.round(pr, 8.0, &mut |_, _, d| if d > -1.2 { t.lit(50) } else { t.lit((14.0 + 30.0 * k.min(1.2)) as u8) });
         }
-        let keys_w = if item.keys.is_empty() { 0 } else { caps_w(&item.keys) + 14 };
-        let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });
-        // the choice in force: a dot of the accent at the row's end (its keys before it)
-        let dot_w = if item.checked { 18 } else { 0 };
-        if item.checked {
-            let a = t.accent;
-            p.round(Rect::new(r.right() - 16, r.y + r.h / 2 - 3, 6, 6), 3.0, &mut |_, _, _| rgba(a.0, a.1, a.2, 255));
-        }
-        let words = fit(p, &item.words, size, false, (r.w - 44 - keys_w - parts_w - dot_w) as f32);
-        p.text(&words, size, r.x + 42, base, if item.off { t.dim } else { t.text }, false);
-        if keys_w > 0 {
-            // each key a small cap with a faint rim (Ctrl, Shift, N), right to left from the end
-            let keys: Vec<&str> = item.keys.split('+').collect();
-            let mut x = r.right() - 10 - dot_w - caps_w(&item.keys);
-            let cap_h = 18;
-            let cy = r.y + (r.h - cap_h) / 2;
-            for k in keys {
-                let cw = letters(k) * 6 + 10;
-                let cap = Rect::new(x, cy, cw, cap_h);
-                p.round(cap, 4.0, &mut |_, _, d| if d > -1.0 { rgba(t.dim.0, t.dim.1, t.dim.2, 90) } else { rgba(t.dim.0, t.dim.1, t.dim.2, 22) });
-                let w = p.width(k, crate::desktop::or_own(11.0), false) as i32;
-                p.text(k, crate::desktop::or_own(11.0), cap.x + (cw - w) / 2, cap.y + 13, t.dim, false);
-                x += cw + 4;
-            }
-        }
-        for ((id, words), pr) in item.parts.iter().zip(Menu::part_rects(r, &item.parts)) {
-            if !id.is_empty() {
-                let k = lit(id);
-                p.round(pr, 8.0, &mut |_, _, d| if d > -1.2 { t.lit(50) } else { t.lit((14.0 + 30.0 * k.min(1.2)) as u8) });
-            }
-            if let Some(icon) = words.strip_prefix('@') {
-                p.icon(&format!("{icon}-16"), pr.x + (pr.w - 16) / 2, pr.y + (pr.h - 16) / 2, t.text);
-            } else {
-                let w = p.width(words, size, false) as i32;
-                p.text(words, size, pr.x + (pr.w - w) / 2, base, if id.is_empty() { t.dim } else { t.text }, false);
-            }
+        if let Some(icon) = words.strip_prefix('@') {
+            p.icon(&format!("{icon}-16"), pr.x + (pr.w - 16) / 2, pr.y + (pr.h - 16) / 2, t.text);
+        } else {
+            let w = p.width(words, size, false) as i32;
+            p.text(words, size, pr.x + (pr.w - w) / 2, base, if id.is_empty() { t.dim } else { t.text }, false);
         }
     }
 }
@@ -403,7 +723,7 @@ mod tests {
         assert_eq!(m.hit(area, rows[1].x + 20, rows[1].y + 5), MenuHit::Inside, "off: nothing chosen");
     }
 
-    fn sample() -> Menu {
+    fn sample_menu() -> Menu {
         Menu::new(
             vec![
                 MenuItem::new("new_tab", "แท็บใหม่").keys("Ctrl+T"),
@@ -468,7 +788,7 @@ clock | อา. 6 ธ.ค.  14:05";
 
     #[test]
     fn a_menu_drops_from_its_button_and_finds_its_rows() {
-        let m = sample();
+        let m = sample_menu();
         let area = Rect::new(0, 0, 1100, 720);
         let (paper, rows) = m.places(area);
         assert_eq!((paper.right(), paper.y), (1090, 85), "its top-right corner under the button");
@@ -486,5 +806,296 @@ clock | อา. 6 ธ.ค.  14:05";
         let small = Rect::new(0, 0, 400, 150);
         let (paper, _) = m.places(small);
         assert!(paper.y >= 0 && paper.bottom() <= 150 && paper.x >= 0);
+    }
+
+    /// Records what a menu draws: (face, words, x, bold), how many times words were measured,
+    /// the clips asked.
+    #[derive(Default)]
+    struct Rec {
+        words: Vec<(String, String, i32, bool)>,
+        measures: usize,
+        clips: Vec<Option<Rect>>,
+    }
+    impl Painter for Rec {
+        fn fill(&mut self, _: Rect, _: u32) {}
+        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn text(&mut self, s: &str, size: f32, x: i32, _: i32, _: Rgb, bold: bool) -> f32 {
+            self.words.push((String::new(), s.into(), x, bold));
+            self.width(s, size, bold)
+        }
+        fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+            self.measures += 1;
+            letters(s) as f32 * size * 0.5
+        }
+        fn text_face(&mut self, face: &str, s: &str, size: f32, x: i32, _: i32, _: Rgb, bold: bool) -> f32 {
+            self.words.push((face.into(), s.into(), x, bold));
+            self.width_face(face, s, size, bold)
+        }
+        fn width_face(&mut self, _: &str, s: &str, size: f32, _: bool) -> f32 {
+            self.measures += 1;
+            letters(s) as f32 * size * 0.6
+        }
+        fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+        fn clip(&mut self, r: Option<Rect>) {
+            self.clips.push(r);
+        }
+    }
+
+    /// Word's font menu: headings over its groups, each font in its face with a sample.
+    fn fonts(n: usize) -> Vec<MenuItem> {
+        let mut v = vec![
+            MenuItem::heading("ฟอนต์ของธีม"),
+            MenuItem::new("font_theme_head", "Sarabun").face("Sarabun").sample("(หัวเรื่อง)"),
+            MenuItem::new("font_theme_body", "Sarabun").face("Sarabun").sample("(เนื้อความ)"),
+            MenuItem::heading("ใช้ล่าสุด"),
+            MenuItem::new("font_recent_0", "Noto Sans Thai").face("Noto Sans Thai").sample("สวัสดี"),
+            MenuItem::heading("ฟอนต์ทั้งหมด"),
+        ];
+        v.extend((0..n).map(|i| MenuItem::new(&format!("font_{i}"), &format!("Font {i}")).face(&format!("Font {i}")).sample("สวัสดี")));
+        v
+    }
+
+    /// A heading is nothing to choose: a click on it, ↑ ↓ pass it by (lines and rows that are
+    /// off too), round from the ends; Home End; Enter chooses the lit row. A menu of headings
+    /// alone, or of nothing, lights nothing.
+    #[test]
+    fn headings_are_passed_by_keys_and_clicks() {
+        let mut m = Menu::new(
+            vec![
+                MenuItem::heading("ฟอนต์ของธีม"),
+                MenuItem::new("a", "Sarabun"),
+                MenuItem::new("b", "Noto Sans Thai"),
+                MenuItem::heading("ใช้ล่าสุด"),
+                MenuItem::new("c", "IBM Plex Sans Thai"),
+                MenuItem::line(),
+                MenuItem::new("d", "วาง").off(true),
+            ],
+            400,
+            0,
+        );
+        let area = Rect::new(0, 0, 400, 400);
+        let (paper, rows) = m.places(area);
+        assert_eq!(rows[0].h, 24, "a heading's row is smaller");
+        assert_eq!(paper.h, 8 * 2 + 24 * 2 + 30 * 4 + 9);
+        assert_eq!(m.hit(area, rows[0].x + 50, rows[0].y + 5), MenuHit::Inside, "a heading: nothing to choose");
+        assert_eq!(m.hover_key(area, rows[0].x + 50, rows[0].y + 5), None, "and it does not light");
+        assert_eq!(m.hit(area, rows[1].x + 50, rows[1].y + 5), MenuHit::Item("a".into()));
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            m.key(area, MenuKey::Down);
+            seen.push(m.lit.unwrap());
+        }
+        assert_eq!(seen, [1, 2, 4, 1], "headings, the line and the row that is off passed by; round from the end");
+        m.key(area, MenuKey::Up);
+        assert_eq!(m.lit, Some(4), "↑ from the first: the last");
+        assert_eq!(m.key(area, MenuKey::Enter), MenuHit::Item("c".into()));
+        m.key(area, MenuKey::Home);
+        assert_eq!(m.lit, Some(1));
+        m.key(area, MenuKey::End);
+        assert_eq!(m.lit, Some(4));
+        // the program changed the rows under the lit one: Enter chooses nothing that is gone
+        m.items.truncate(3);
+        assert_eq!(m.key(area, MenuKey::Enter), MenuHit::Inside);
+        // headings alone; nothing at all
+        for items in [vec![MenuItem::heading("ฟอนต์ของธีม"), MenuItem::heading("ใช้ล่าสุด")], vec![]] {
+            let mut m = Menu::new(items, 400, 0);
+            for k in [MenuKey::Down, MenuKey::Up, MenuKey::PageDown, MenuKey::PageUp, MenuKey::Home, MenuKey::End] {
+                assert_eq!(m.key(area, k), MenuHit::Inside);
+                assert_eq!(m.lit, None);
+            }
+            assert_eq!(m.key(area, MenuKey::Enter), MenuHit::Inside);
+            let (paper, _) = m.places(area);
+            assert_eq!(m.hit(area, paper.x + 20, paper.y + 4), MenuHit::Inside);
+            draw(&mut Rec::default(), &m, area, &Theme::PHAI, &|_| 0.0);
+        }
+        // one row
+        let mut one = Menu::new(vec![MenuItem::new("x", "x")], 400, 0);
+        one.key(area, MenuKey::Up);
+        assert_eq!((one.lit, one.key(area, MenuKey::Enter)), (Some(0), MenuHit::Item("x".into())));
+    }
+
+    /// Each font's name in its own face, its sample dim at the row's end in the same face; a
+    /// heading in the menu's own words, bold; a very long name cut to fit, measured a few times only.
+    #[test]
+    fn a_font_row_in_its_face_with_a_sample() {
+        let mut items = fonts(0);
+        items.push(MenuItem::new("long", &"ยาว".repeat(5000)).face("Long").sample("สวัสดี"));
+        let m = Menu::new(items, 400, 0);
+        let area = Rect::new(0, 0, 400, 600);
+        let (_, rows) = m.places(area);
+        let mut p = Rec::default();
+        draw(&mut p, &m, area, &Theme::PHAI, &|_| 0.0);
+        let at = |w: &str| p.words.iter().find(|x| x.1 == w).cloned().unwrap_or_else(|| panic!("{w} drawn"));
+        assert_eq!(at("ฟอนต์ของธีม"), (String::new(), "ฟอนต์ของธีม".into(), rows[0].x + 10, true), "a heading: the menu's own words, bold");
+        let name = at("Noto Sans Thai");
+        let sample = at("สวัสดี");
+        assert_eq!((name.0.as_str(), sample.0.as_str()), ("Noto Sans Thai", "Noto Sans Thai"), "the name and its sample in the font's face");
+        assert!(sample.2 > name.2 + 100 && sample.2 < rows[4].right(), "the sample at the row's end");
+        assert_eq!(at("(หัวเรื่อง)").0, "Sarabun");
+        // the long name: cut with … to fit before its sample, and not measured 5,000 times
+        let long = p.words.iter().find(|w| w.0 == "Long" && w.1.ends_with('…')).expect("the long name, cut");
+        let size = crate::desktop::or_own(13.0);
+        let room = rows[6].w - 44 - (letters("สวัสดี") as f32 * size * 0.6) as i32 - 12;
+        assert!(letters(&long.1) as f32 * size * 0.6 <= room as f32, "it fits");
+        assert!(p.measures < 200, "measured {} times", p.measures);
+        // a menu without faces is drawn as before: no face asked
+        let mut p = Rec::default();
+        draw(&mut p, &sample_menu(), Rect::new(0, 0, 1100, 720), &Theme::PHAI, &|_| 0.0);
+        assert!(p.words.iter().all(|w| w.0.is_empty()) && p.clips.is_empty());
+    }
+
+    /// Thousands of fonts: the menu is cut to the window under its box and scrolls; End, Home,
+    /// PageDown, ↓ and a row lit by the program keep the lit row in view; only the rows in view
+    /// are drawn; the wheel on it scrolls three rows a notch, off it is not the menu's.
+    #[test]
+    fn two_thousand_fonts_scroll_with_the_lit_row_in_view() {
+        let mut m = Menu::new(fonts(2000), 500, 100);
+        let area = Rect::new(0, 0, 800, 600);
+        let f = m.frame(area);
+        assert_eq!((f.paper.y, f.paper.bottom()), (100, 600), "under its box to the window's bottom");
+        assert!(f.up.is_some() && f.down.is_some() && f.view.h > 0 && f.view.h < 500);
+        assert_eq!(f.content, 24 * 3 + 30 * 2003);
+        let in_view = |m: &Menu| {
+            let f = m.frame(area);
+            let (_, rows) = m.places(area);
+            let r = rows[m.lit.expect("a row lit")];
+            r.y >= f.view.y && r.bottom() <= f.view.bottom()
+        };
+        m.key(area, MenuKey::End);
+        assert_eq!(m.lit, Some(2005));
+        assert!(in_view(&m) && m.frame(area).scroll == m.frame(area).max_scroll(), "the last row at the bottom");
+        let mut p = Rec::default();
+        draw(&mut p, &m, area, &Theme::PHAI, &|_| 0.0);
+        assert!(p.words.iter().any(|w| w.1 == "Font 1999"));
+        assert!(p.words.len() < 2 * (f.view.h / 30 + 2) as usize, "only the rows in view: {} words drawn", p.words.len());
+        assert_eq!(p.clips.first(), Some(&Some(f.view)), "rows cut at the arrows");
+        assert_eq!(p.clips.last(), Some(&None));
+        m.key(area, MenuKey::Down);
+        assert_eq!((m.lit, m.frame(area).scroll), (Some(1), 0), "round to the first, its heading shown");
+        m.key(area, MenuKey::PageDown);
+        let page = (f.view.h / 30) as usize;
+        assert!(m.lit.unwrap() > page && in_view(&m), "a view's worth down");
+        m.key(area, MenuKey::PageUp);
+        assert_eq!(m.lit, Some(1));
+        m.light(area, 1000);
+        assert!(in_view(&m), "a row the program lights (the font in use) is shown");
+        m.key(area, MenuKey::Home);
+        assert_eq!(m.frame(area).scroll, 0);
+        // the wheel on the menu: three rows a notch, kept in reach; off it, not the menu's
+        let (x, y) = (f.view.x + 50, f.view.y + 50);
+        assert!(m.wheel(area, x, y, 1));
+        assert_eq!(m.frame(area).scroll, 90);
+        assert!(m.wheel(area, x, y, -5));
+        assert_eq!(m.frame(area).scroll, 0, "not above the first");
+        assert!(m.wheel(area, x, y, i32::MAX));
+        assert_eq!(m.frame(area).scroll, m.frame(area).max_scroll(), "not past the last");
+        assert!(!m.wheel(area, 5, 5, 1), "off the menu");
+        // the window grew: the scroll kept in reach
+        let big = Rect::new(0, 0, 800, 100_000);
+        assert_eq!(m.frame(big).scroll, 0);
+        assert!(m.frame(big).up.is_none());
+        // a click on a row in view chooses it; one scrolled out of view is not there to choose
+        m.key(area, MenuKey::Home);
+        let (_, rows) = m.places(area);
+        assert_eq!(m.hit(area, rows[1].x + 50, rows[1].y + 5), MenuHit::Item("font_theme_head".into()));
+        m.scroll_by(area, 3000);
+        let (_, rows) = m.places(area);
+        assert_eq!(m.hit(area, rows[1].x + 50, rows[1].y.max(-1000) + 5), MenuHit::Outside, "above the paper now");
+        let r = rows.iter().position(|r| r.y >= f.view.y && r.bottom() <= f.view.bottom()).unwrap();
+        assert_eq!(m.hit(area, rows[r].x + 50, rows[r].y + 5), MenuHit::Item(m.items[r].id.clone()));
+    }
+
+    /// The small arrows: a click scrolls a row, resting on one scrolls 15 rows a second; at an
+    /// end the arrow does nothing; neither chooses anything, both light.
+    #[test]
+    fn the_arrows_scroll_a_tall_menu() {
+        let mut m = Menu::new(fonts(200), 500, 100);
+        let area = Rect::new(0, 0, 800, 600);
+        let f = m.frame(area);
+        let (up, down) = (f.up.unwrap(), f.down.unwrap());
+        let (ux, uy, dx, dy) = (up.x + 20, up.y + 4, down.x + 20, down.y + 4);
+        assert_eq!(m.hit(area, ux, uy), MenuHit::Inside);
+        assert_eq!(m.hit(area, dx, dy), MenuHit::Inside);
+        assert_eq!(m.hover_key(area, ux, uy).as_deref(), Some("menu#^up"));
+        assert_eq!(m.hover_key(area, dx, dy).as_deref(), Some("menu#^down"));
+        assert_eq!(m.press(area, ux, uy), MenuHit::Inside);
+        assert_eq!(m.frame(area).scroll, 0, "at the top the top arrow does nothing");
+        assert_eq!(m.press(area, dx, dy), MenuHit::Inside);
+        assert_eq!(m.frame(area).scroll, 30, "a click: a row");
+        assert!(m.rest(area, dx, dy, 0.1));
+        assert_eq!(m.frame(area).scroll, 30 + 45, "resting 0.1 s: a row and a half");
+        assert!(m.rest(area, dx, dy, 0.001) && m.frame(area).scroll == 76, "a pixel at the least");
+        assert!(m.rest(area, dx, dy, 99.0) && m.frame(area).scroll == 76 + 45, "a long pause is not a jump");
+        assert!(!m.rest(area, dx, dy, f32::NAN) || m.frame(area).scroll == 122);
+        assert!(m.rest(area, ux, uy, 0.1));
+        assert!(!m.rest(area, f.view.x + 20, f.view.y + 20, 0.1), "on a row: nothing");
+        m.key(area, MenuKey::End);
+        assert!(!m.rest(area, dx, dy, 0.1), "at the end the bottom arrow does nothing");
+        assert_eq!(m.press(area, f.paper.x - 5, f.paper.y + 5), MenuHit::Outside);
+        // a press on a row is a hit
+        let (_, rows) = m.places(area);
+        let r = rows[m.lit.unwrap()];
+        assert_eq!(m.press(area, r.x + 50, r.y + 5), MenuHit::Item("font_199".into()));
+        // drawn: the arrows' chevrons
+        let mut p = Rec::default();
+        draw(&mut p, &m, area, &Theme::PHAI, &|k| if k == "^up" { 1.0 } else { 0.0 });
+    }
+
+    /// What if the window is small or the menu opens at its edge: a window smaller than three
+    /// rows, none at all, opened at the very bottom or past the right edge; it stays inside,
+    /// nothing panics.
+    #[test]
+    fn a_tall_menu_at_the_window_s_edges() {
+        let area = Rect::new(0, 0, 800, 600);
+        // at the bottom: too little room below, it takes the whole window
+        let m = Menu::new(fonts(2000), 500, 580);
+        let f = m.frame(area);
+        assert_eq!((f.paper.y, f.paper.h), (0, 600));
+        // past the right edge, wider than the window
+        let mut wide = Menu::new(fonts(10), 2000, 50);
+        wide.width = 5000;
+        let f = wide.frame(area);
+        assert!(f.paper.x >= 0 && f.paper.right() <= 800);
+        // short windows, none at all
+        for h in [70, 50, 30, 10, 1, 0] {
+            for w in [400, 10, 0] {
+                let area = Rect::new(0, 0, w, h);
+                let mut m = Menu::new(fonts(2000), 300, 20);
+                let f = m.frame(area);
+                assert!(f.paper.y >= 0 && f.paper.bottom() <= h.max(0) && f.view.h >= 0 && f.view.w >= 0, "{w}x{h}: {f:?}");
+                for k in [MenuKey::Down, MenuKey::PageDown, MenuKey::End, MenuKey::PageUp, MenuKey::Up, MenuKey::Home] {
+                    m.key(area, k);
+                }
+                m.wheel(area, 5, 5, 3);
+                m.rest(area, 5, 5, 0.1);
+                let _ = m.press(area, 5, 5);
+                draw(&mut Rec::default(), &m, area, &Theme::PHAI, &|_| 0.0);
+            }
+        }
+        // a short menu near the bottom moves up whole, as before (no arrows)
+        let m = Menu::new(vec![MenuItem::new("a", "a"), MenuItem::new("b", "b")], 400, 590);
+        let f = m.frame(area);
+        assert!(f.up.is_none() && f.paper.bottom() == 600);
+    }
+
+    /// The form gives an open menu the wheel (phai-app's wheel goes to [`crate::Form::scroll`])
+    /// and ↑ ↓ Home End ([`crate::Form::type_key`]); Enter is left to the program.
+    #[test]
+    fn the_form_gives_an_open_menu_the_wheel_and_the_keys() {
+        static F: crate::Form = crate::Form { name: "F", title: "", size: [800, 600], controls: &[] };
+        let area = Rect::new(0, 0, 800, 600);
+        let mut live = crate::Live { menu: Some(Menu::new(fonts(500), 500, 100)), ..crate::Live::default() };
+        let f = live.menu.as_ref().unwrap().frame(area);
+        assert!(F.scroll(area, &mut live, f.view.x + 10, f.view.y + 10, 2));
+        assert_eq!(live.menu.as_ref().unwrap().frame(area).scroll, 180);
+        assert!(!F.scroll(area, &mut live, 5, 5, 2), "off the menu: not the menu's");
+        let mut p = Rec::default();
+        assert!(F.type_key(&mut p, area, &mut live, crate::EditKey::End));
+        assert_eq!(live.menu.as_ref().unwrap().lit, Some(505));
+        assert!(F.type_key(&mut p, area, &mut live, crate::EditKey::Down));
+        assert_eq!(live.menu.as_ref().unwrap().lit, Some(1));
+        assert!(!F.type_key(&mut p, area, &mut live, crate::EditKey::Enter), "Enter: the program's");
+        assert_eq!(live.menu.as_mut().unwrap().key(area, MenuKey::Enter), MenuHit::Item("font_theme_head".into()));
     }
 }

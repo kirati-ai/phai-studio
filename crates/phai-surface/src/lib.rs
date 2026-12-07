@@ -46,7 +46,7 @@ pub use edit::{Edit, EditKey};
 pub use combo::Combo;
 pub use launcher::Launcher;
 pub use list::{Column, List, ListHit, ListKey, Row, View};
-pub use menu::{Menu, MenuHit, MenuItem};
+pub use menu::{Menu, MenuHit, MenuItem, MenuKey};
 pub use pixels::Pixels;
 pub use ribbon::{Press as RibbonPress, State as RibbonState};
 pub use scaled::Scaled;
@@ -151,6 +151,19 @@ pub trait Painter {
     fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32;
     /// How wide words would be.
     fn width(&mut self, s: &str, size: f32, bold: bool) -> f32;
+    /// Words drawn in the font face named `face` (a font menu's row in its own face: `Sarabun`,
+    /// `TH Sarabun New`); gives their width. A painter that cannot load faces draws them as
+    /// [`Painter::text`] does.
+    #[allow(clippy::too_many_arguments)]
+    fn text_face(&mut self, face: &str, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32 {
+        let _ = face;
+        self.text(s, size, x, baseline, color, bold)
+    }
+    /// How wide words would be in the font face `face` ([`Painter::width`] when it has no faces).
+    fn width_face(&mut self, face: &str, s: &str, size: f32, bold: bool) -> f32 {
+        let _ = face;
+        self.width(s, size, bold)
+    }
     /// Phai's 16 px icon `name` (assets/icons in phai-os), its top-left at (x, y).
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb);
     /// Icon `name` drawn to fill `r` (a dock's tile, swollen): a painter that draws icons at one
@@ -673,6 +686,19 @@ impl<'a> Form<'a> {
     /// A key for the text box with the keyboard: true when it took the key (the program's own
     /// keys, Escape and the like, are not its). The words changed: `live.edits[id]`.
     pub fn type_key(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, k: EditKey) -> bool {
+        // an open menu takes ↑ ↓ Home End (its lit row, kept in view); Enter is the program's, which
+        // chooses with `Menu::key` (phai-app gives a menu Escape alone)
+        if let Some(m) = live.menu.as_mut() {
+            let mk = match k {
+                EditKey::Up => MenuKey::Up,
+                EditKey::Down => MenuKey::Down,
+                EditKey::Home => MenuKey::Home,
+                EditKey::End => MenuKey::End,
+                _ => return false,
+            };
+            m.key(area, mk);
+            return true;
+        }
         let Some(id) = live.focus.clone() else { return false };
         let Some(i) = self.controls.iter().position(|c| c.id == id) else { return false };
         let c = &self.controls[i];
@@ -910,6 +936,12 @@ impl<'a> Form<'a> {
     /// The wheel at (x, y), `lines` notches (down when positive): a list scrolls by rows, a
     /// document by 48 pixels a notch. True when something scrolled there.
     pub fn scroll(&self, area: Rect, live: &mut Live, x: i32, y: i32, lines: i32) -> bool {
+        // an open menu under the pointer scrolls its rows (a font menu of hundreds)
+        if let Some(m) = live.menu.as_mut() {
+            if m.wheel(area, x, y, lines) {
+                return true;
+            }
+        }
         // an open combo list under the pointer scrolls its items
         for (c, r) in self.controls.iter().zip(self.layout(area)) {
             if c.kind == Kind::Combo && !live.hidden.contains(c.id) {
@@ -1599,18 +1631,34 @@ pub fn list_key_of(k: EditKey) -> Option<list::ListKey> {
 /// Words cut to fit `max` pixels, with an ellipsis (cut between characters, never inside a Thai
 /// letter's vowel or tone mark: a mark joins the letter before it).
 pub fn fit(p: &mut dyn Painter, s: &str, size: f32, bold: bool, max: f32) -> String {
-    if p.width(s, size, bold) <= max {
+    fit_face(p, "", s, size, bold, max)
+}
+
+/// [`fit`] for words drawn in the font face `face` (empty: the painter's own), measured with
+/// [`Painter::width_face`]. The cut is found by halving: a few measures however long the words
+/// (a name of thousands of letters is not measured thousands of times).
+pub fn fit_face(p: &mut dyn Painter, face: &str, s: &str, size: f32, bold: bool, max: f32) -> String {
+    let mut measure = |t: &str| if face.is_empty() { p.width(t, size, bold) } else { p.width_face(face, t, size, bold) };
+    if measure(s) <= max {
         return s.to_string();
     }
-    let mut ends: Vec<usize> = s.char_indices().filter(|(_, ch)| !is_thai_mark(*ch)).map(|(i, _)| i).collect();
-    ends.push(s.len());
-    for &end in ends.iter().rev().skip(1) {
-        let t = format!("{}…", &s[..end]);
-        if p.width(&t, size, bold) <= max {
-            return t;
+    // where a cut may fall (never before a Thai mark), each shorter than the whole
+    let ends: Vec<usize> = s.char_indices().filter(|(_, ch)| !is_thai_mark(*ch)).map(|(i, _)| i).collect();
+    let cut = |k: usize| format!("{}…", &s[..ends[k]]);
+    if ends.is_empty() || measure(&cut(0)) > max {
+        return String::new();
+    }
+    // the longest cut that fits (words grow wider with each letter kept)
+    let (mut lo, mut hi) = (0, ends.len() - 1);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if measure(&cut(mid)) <= max {
+            lo = mid;
+        } else {
+            hi = mid - 1;
         }
     }
-    String::new()
+    cut(lo)
 }
 
 /// A Thai vowel or tone mark that sits above or below the letter before it (U+0E31, U+0E34-0E3A,

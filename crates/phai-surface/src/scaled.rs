@@ -77,6 +77,13 @@ impl Painter for Scaled<'_> {
     fn width(&mut self, s: &str, size: f32, bold: bool) -> f32 {
         self.inner.width(s, size * self.scale, bold) / self.scale
     }
+    fn text_face(&mut self, face: &str, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32 {
+        let (x, b) = (self.n(x), self.n(baseline));
+        self.inner.text_face(face, s, size * self.scale, x, b, color, bold) / self.scale
+    }
+    fn width_face(&mut self, face: &str, s: &str, size: f32, bold: bool) -> f32 {
+        self.inner.width_face(face, s, size * self.scale, bold) / self.scale
+    }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
         let (name, px, units) = self.icon_name(name);
         // centred on where the icon's middle would be at its own units
@@ -182,5 +189,45 @@ mod tests {
         s.icon("folder", 10, 10, (0, 0, 0));
         assert_eq!(log.icons[0], ("folder-32".into(), 20, 20));
         assert_eq!(log.icons[1], ("folder-40".into(), 24, 24), "the 24-unit icon's middle at (22, 22) units");
+    }
+
+    /// A font menu's row in its own face at 150 %: the face passed on, its size and place
+    /// scaled as plain words are; a painter without faces draws them in its own.
+    #[test]
+    fn words_in_a_face_are_scaled_as_words_are() {
+        #[derive(Default)]
+        struct Faces {
+            drawn: Vec<(String, f32, i32, i32)>,
+        }
+        impl Painter for Faces {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, x: i32, b: i32, _: Rgb, _: bool) -> f32 {
+                self.drawn.push((String::new(), size, x, b));
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn text_face(&mut self, face: &str, s: &str, size: f32, x: i32, b: i32, _: Rgb, _: bool) -> f32 {
+                self.drawn.push((face.into(), size, x, b));
+                s.chars().count() as f32 * size
+            }
+            fn width_face(&mut self, _: &str, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+        }
+        let mut f = Faces::default();
+        let mut s = Scaled { inner: &mut f, scale: 1.5 };
+        assert_eq!(s.width_face("Sarabun", "abcd", 12.0, false), 48.0, "in the form's units");
+        assert_eq!(s.text_face("Sarabun", "ab", 12.0, 10, 20, (0, 0, 0), false), 24.0);
+        assert_eq!(f.drawn[0], ("Sarabun".into(), 18.0, 15, 30));
+        // a painter with no faces: drawn as words
+        let mut log = Log::default();
+        assert_eq!(log.width_face("Sarabun", "abcd", 12.0, false), log.width("abcd", 12.0, false));
+        log.text_face("Sarabun", "ab", 12.0, 10, 20, (0, 0, 0), false);
+        assert_eq!(log.words[0], (12.0, 10, 20));
     }
 }
