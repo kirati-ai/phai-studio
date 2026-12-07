@@ -703,6 +703,74 @@ impl Drop for OffScreen {
     }
 }
 
+/// A window's background kept as a picture: its colour, gradient and picture, drawn for one size
+/// and look (`key`).
+struct KeptBackground {
+    key: String,
+    dc: HDC,
+    bmp: Gdi::HBITMAP,
+    old: Gdi::HGDIOBJ,
+}
+
+impl Drop for KeptBackground {
+    fn drop(&mut self) {
+        unsafe {
+            Gdi::SelectObject(self.dc, self.old);
+            let _ = Gdi::DeleteObject(self.bmp.into());
+            let _ = Gdi::DeleteDC(self.dc);
+        }
+    }
+}
+
+thread_local! {
+    /// Each window's kept background, by the window; a window's windows are all on its thread.
+    static KEPT_BACKGROUNDS: std::cell::RefCell<HashMap<isize, KeptBackground>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Erases window `hwnd` - `r` its client area - on `target`, from its background kept for `key`,
+/// drawn first by `draw` when there is none for that key yet; only the part `target` may paint on
+/// is copied. Each control on a gradient or a picture has the window erased into its own place
+/// (`DrawThemeParentBackground` in `paint_behind`): drawing the whole gradient for each of them,
+/// a live display with some eighty labels changing twice a second never stopped painting - 12
+/// CPU-seconds a second, a plain colour 0.8 (yadana-ems' session, 2026-12-07; the owner: "น่าจะ
+/// เป็นเพราะ css ไม่เสถียร"). One picture a window, its size: a new size or look draws it again
+/// and lets the old one go; the window's end frees it ([`forget_background`]).
+fn kept_background(hwnd: HWND, target: HDC, r: RECT, key: &str, draw: impl FnOnce(HDC)) {
+    let (w, h) = (r.right.max(1), r.bottom.max(1));
+    KEPT_BACKGROUNDS.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let id = hwnd.0 as isize;
+        if kept.get(&id).is_none_or(|k| k.key != key) {
+            kept.remove(&id);
+            unsafe {
+                let dc = Gdi::CreateCompatibleDC(Some(target));
+                let bmp = Gdi::CreateCompatibleBitmap(target, w, h);
+                let old = Gdi::SelectObject(dc, bmp.into());
+                draw(dc);
+                kept.insert(id, KeptBackground { key: key.to_string(), dc, bmp, old });
+            }
+        }
+        let Some(k) = kept.get(&id) else { return };
+        unsafe {
+            // In `target`'s own terms: the window's, or a control's place in it (shifted).
+            let mut clip = RECT::default();
+            let part = if Gdi::GetClipBox(target, &mut clip) == Gdi::NULLREGION || clip.right <= clip.left { r } else { clip };
+            let left = part.left.clamp(0, w);
+            let top = part.top.clamp(0, h);
+            let right = part.right.clamp(left, w);
+            let bottom = part.bottom.clamp(top, h);
+            let _ = Gdi::BitBlt(target, left, top, right - left, bottom - top, Some(k.dc), left, top, Gdi::SRCCOPY);
+        }
+    });
+}
+
+/// Lets window `hwnd`'s kept background go (it is closing).
+fn forget_background(hwnd: HWND) {
+    KEPT_BACKGROUNDS.with(|kept| {
+        kept.borrow_mut().remove(&(hwnd.0 as isize));
+    });
+}
+
 pub fn paint_behind(h: HWND, dc: HDC, r: &RECT) {
     if window_patterned(h) {
         unsafe {
@@ -1720,8 +1788,50 @@ pub fn label(parent: HWND, text: &str, id: i32, f: HFONT) -> HWND {
     const SS_CENTERIMAGE: u32 = 0x200;
     let h = child(parent, "STATIC", text, WINDOW_STYLE(SS_NOPREFIX | SS_CENTERIMAGE), WINDOW_EX_STYLE(0), id, f);
     mark(h, Kind::Label);
+    unsafe {
+        let _ = windows::Win32::UI::Shell::SetWindowSubclass(h, Some(label_proc), LABEL_SUBCLASS, 0);
+    }
     theme_native(h);
     h
+}
+
+const LABEL_SUBCLASS: usize = 0x1AB;
+
+/// A label drawn off screen and put on it at once, as the library's own controls are: Windows'
+/// STATIC fills its place (or, on a window with a gradient or picture, has what is behind it
+/// painted) straight on the screen and then writes its words, so a label whose words change twice
+/// a second showed its background without them each time - a flicker on a live display
+/// (yadana-ems' session, 2026-12-07; the owner: "ใน form ก้ไม่มี buffer"). Here its place is
+/// filled as its WM_CTLCOLORSTATIC says, Windows writes the words on that with WM_PRINTCLIENT,
+/// and the whole is copied at once; erasing does nothing.
+unsafe extern "system" fn label_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    match msg {
+        wm::WM_ERASEBKGND => LRESULT(1),
+        wm::WM_PAINT => unsafe {
+            let mut ps = Gdi::PAINTSTRUCT::default();
+            let screen = Gdi::BeginPaint(h, &mut ps);
+            let mut r = RECT::default();
+            let _ = wm::GetClientRect(h, &mut r);
+            if r.right > r.left && r.bottom > r.top {
+                let buf = off_screen_area(screen, r);
+                // Its place: what is behind it (painted by the answer itself), or its colour.
+                let parent = wm::GetParent(h).unwrap_or_default();
+                let brush = wm::SendMessageW(parent, wm::WM_CTLCOLORSTATIC, Some(WPARAM(buf.dc.0 as usize)), Some(LPARAM(h.0 as isize)));
+                if brush.0 != 0 {
+                    Gdi::FillRect(buf.dc, &r, Gdi::HBRUSH(brush.0 as *mut _));
+                }
+                windows::Win32::UI::Shell::DefSubclassProc(h, wm::WM_PRINTCLIENT, WPARAM(buf.dc.0 as usize), LPARAM(wm::PRF_CLIENT as isize));
+                drop(buf);
+            }
+            let _ = Gdi::EndPaint(h, &ps);
+            LRESULT(0)
+        },
+        wm::WM_NCDESTROY => unsafe {
+            let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(h, Some(label_proc), LABEL_SUBCLASS);
+            windows::Win32::UI::Shell::DefSubclassProc(h, msg, w, l)
+        },
+        _ => unsafe { windows::Win32::UI::Shell::DefSubclassProc(h, msg, w, l) },
+    }
 }
 
 /// A one-line edit with a thin border in the theme's colour - the accent while it has focus.
@@ -3350,6 +3460,11 @@ pub fn textarea_with(parent: HWND, text: &str, id: i32, f: HFONT, word_wrap: boo
 /// rule would say. Phai Studio writes it from a control's colour properties.
 pub fn set_own_style(h: HWND, decls: &str) -> Result<(), theme::ThemeError> {
     let own = theme::declarations_style(decls)?;
+    // The look it has already (a live display gives each label its colours every second): nothing
+    // to draw again.
+    if with_css(h, |c| c.own_text == decls.trim()).unwrap_or(false) {
+        return Ok(());
+    }
     with_css(h, |c| {
         c.own = own;
         c.own_text = decls.trim().to_string();
@@ -4239,19 +4354,30 @@ pub fn text_of(h: impl Into<HWND>) -> String {
     }
 }
 
+/// Whether window `h`'s words are `w` exactly (UTF-16, without the closing 0).
+fn same_text(h: HWND, w: &[u16]) -> bool {
+    unsafe {
+        let n = wm::GetWindowTextLengthW(h);
+        if n < 0 || n as usize != w.len() {
+            return false;
+        }
+        let mut buf = vec![0u16; w.len() + 1];
+        let got = wm::GetWindowTextW(h, &mut buf) as usize;
+        got == w.len() && buf[..got] == *w
+    }
+}
+
 /// Fits a label that sizes itself once its words are in.
 struct AutoFit(HWND);
 
 impl Drop for AutoFit {
     fn drop(&mut self) {
-        // A label the window shows through: the window under it painted again, or the old
-        // words stay.
+        // A label the window shows through: painted again whole, what is behind it first, off
+        // screen (`label_proc`) - not the window under it, which showed the gradient without the
+        // words for a moment at every change.
         if kind_of(self.0) == Some(Kind::Label) && window_patterned(self.0) {
             unsafe {
-                if let Ok(parent) = wm::GetParent(self.0) {
-                    let r = rect_in_parent(self.0);
-                    let _ = Gdi::InvalidateRect(Some(parent), Some(&r), true);
-                }
+                let _ = Gdi::InvalidateRect(Some(self.0), None, false);
             }
         }
         if with_css(self.0, |c| c.auto).unwrap_or(false) {
@@ -4262,8 +4388,13 @@ impl Drop for AutoFit {
 
 pub fn set_text(h: impl Into<HWND>, s: &str) {
     let h: HWND = h.into();
-    let _fit = AutoFit(h);
     let w = wide(s);
+    // A label given the words it already shows (a live display sets every one each second):
+    // nothing to draw. Only a label's: an edit's program may count on its change event.
+    if kind_of(h) == Some(Kind::Label) && same_text(h, &w[..w.len() - 1]) {
+        return;
+    }
+    let _fit = AutoFit(h);
     unsafe {
         let _ = wm::SetWindowTextW(h, PCWSTR(w.as_ptr()));
     }
@@ -4708,27 +4839,46 @@ pub fn def(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if let Some(m) = WATCHES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.remove(&(hwnd.0 as isize));
             }
+            forget_background(hwnd);
         }
         wm::WM_ERASEBKGND => {
             let mut r = RECT::default();
             unsafe {
                 let _ = wm::GetClientRect(hwnd, &mut r);
             }
-            // Its colour, gradient and picture drawn off screen and put on at once - one over the
-            // other on the screen, they flickered.
-            let buf = off_screen_area(HDC(w.0 as *mut _), r);
-            let dc = buf.dc;
-            fill(dc, &r, window_background_for(hwnd));
-            // A gradient for the window, or a grove, where its own colour does not stand over it.
-            if root_colors(hwnd).0.is_none() {
-                let s = window_style_of(hwnd);
-                if let Some(g) = s.backdrop {
-                    paint_grove(hwnd, dc, &r, &g);
-                } else if let Some(g) = s.gradient {
-                    paint_box(dc, r, window_background(), Some(&g), None, Color::TRANSPARENT, 0, 0);
-                }
+            let target = HDC(w.0 as *mut _);
+            let own = root_colors(hwnd).0;
+            let s = window_style_of(hwnd);
+            // A grove moves with time: drawn each time, as before.
+            if let (None, Some(g)) = (own, s.backdrop.as_ref()) {
+                // Its colour and grove drawn off screen and put on at once - one over the other
+                // on the screen, they flickered.
+                let buf = off_screen_area(target, r);
+                fill(buf.dc, &r, window_background_for(hwnd));
+                paint_grove(hwnd, buf.dc, &r, g);
+                crate::form::paint_background(hwnd, buf.dc, &r);
+                return LRESULT(1);
             }
-            crate::form::paint_background(hwnd, dc, &r);
+            // Anything else stands still: drawn once for its size and look, kept, and the part
+            // asked for copied from it (`kept_background`).
+            let key = format!(
+                "{}x{} {:?} {:?} {:?} {:?} {}",
+                r.right,
+                r.bottom,
+                window_background_for(hwnd),
+                window_background(),
+                own,
+                own.is_none().then_some(&s.gradient),
+                crate::form::background_generation()
+            );
+            kept_background(hwnd, target, r, &key, |dc| {
+                fill(dc, &r, window_background_for(hwnd));
+                // A gradient for the window, where its own colour does not stand over it.
+                if let (None, Some(g)) = (own, s.gradient.as_ref()) {
+                    paint_box(dc, r, window_background(), Some(g), None, Color::TRANSPARENT, 0, 0);
+                }
+                crate::form::paint_background(hwnd, dc, &r);
+            });
             return LRESULT(1);
         }
         wm::WM_CTLCOLORSTATIC | wm::WM_CTLCOLOREDIT | wm::WM_CTLCOLORLISTBOX | wm::WM_CTLCOLORBTN => {
@@ -4968,6 +5118,90 @@ mod tests {
         }
         theme::set_for_window(h.0 as isize, None);
         assert!(GROVES.lock().unwrap().as_ref().is_none_or(|m| !m.contains_key(&(h.0 as isize))), "let go with the window");
+    }
+
+    /// A window with a gradient keeps its background drawn once (yadana-ems' session, 2026-12-07:
+    /// drawn whole for every label on it, a live display never stopped painting): a control's place
+    /// erased gets just those pixels, the same as the whole erase has there, and nothing outside it;
+    /// a new look draws it again; the window's end lets it go. A label given the words it already
+    /// shows is not drawn again; new words are.
+    #[test]
+    fn a_gradient_is_drawn_once_and_a_labels_same_words_draw_nothing() {
+        extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            def(h, msg, w, l)
+        }
+        let class = register("PhaiKeptBackgroundTest", Some(plain), None);
+        let h = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_POPUP, 0, 0, 300, 200, None, None, None, None).unwrap() };
+        theme::set_for_window(h.0 as isize, Some(theme::Theme::parse("window { background: linear-gradient(180deg, #000080, #00c000); }").unwrap()));
+        assert!(window_patterned(h));
+        // Erased onto a picture first filled magenta, inside `clip` only when one is given.
+        let erase = |clip: Option<RECT>| unsafe {
+            let screen = Gdi::GetDC(None);
+            let mem = Gdi::CreateCompatibleDC(Some(screen));
+            let bmp = Gdi::CreateCompatibleBitmap(screen, 300, 200);
+            let old = Gdi::SelectObject(mem, bmp.into());
+            fill(mem, &RECT { left: 0, top: 0, right: 300, bottom: 200 }, Color::rgb(255, 0, 255));
+            if let Some(c) = clip {
+                let rgn = Gdi::CreateRectRgn(c.left, c.top, c.right, c.bottom);
+                Gdi::SelectClipRgn(mem, Some(rgn));
+                let _ = Gdi::DeleteObject(rgn.into());
+            }
+            wm::SendMessageW(h, wm::WM_ERASEBKGND, Some(WPARAM(mem.0 as usize)), None);
+            // read with no clip: outside one, GetPixel gives none
+            Gdi::SelectClipRgn(mem, None);
+            let column: Vec<u32> = (0..200).map(|y| Gdi::GetPixel(mem, 80, y).0).collect();
+            Gdi::SelectObject(mem, old);
+            let _ = Gdi::DeleteObject(bmp.into());
+            let _ = Gdi::DeleteDC(mem);
+            Gdi::ReleaseDC(None, screen);
+            column
+        };
+        let whole = erase(None);
+        let magenta = Color::rgb(255, 0, 255).colorref();
+        assert!(whole.iter().all(|c| *c != magenta), "all erased");
+        assert_ne!(whole[2], whole[197], "a gradient, top to bottom");
+        let key = || KEPT_BACKGROUNDS.with(|k| k.borrow().get(&(h.0 as isize)).map(|k| k.key.clone()));
+        let kept = key().expect("kept");
+        // A label's place: those pixels, as the whole had them; none outside it.
+        let part = erase(Some(RECT { left: 50, top: 40, right: 120, bottom: 90 }));
+        assert_eq!(part[40..90], whole[40..90]);
+        assert!(part[..40].iter().chain(&part[90..]).all(|c| *c == magenta), "nothing outside the place");
+        assert_eq!(key(), Some(kept.clone()), "drawn once");
+        // A new look: drawn again.
+        theme::set_for_window(h.0 as isize, Some(theme::Theme::parse("window { background: linear-gradient(180deg, #800000, #c0c000); }").unwrap()));
+        assert_ne!(erase(None), whole);
+        assert_ne!(key(), Some(kept));
+        // A label's words: the same draw nothing, new ones do.
+        let l = label(h, "12.5 kn", 7, HFONT::default());
+        let pending = || unsafe { Gdi::GetUpdateRect(l, None, false).as_bool() };
+        unsafe {
+            // Shown - a hidden window gathers nothing to draw - far off the screen, not activated.
+            let _ = wm::SetWindowPos(h, None, -4000, -4000, 300, 200, wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+            let _ = wm::ShowWindow(h, wm::SW_SHOWNOACTIVATE);
+            let _ = Gdi::ValidateRect(Some(h), None);
+            let _ = Gdi::ValidateRect(Some(l), None);
+        }
+        assert!(!pending());
+        set_text(l, "12.5 kn");
+        assert!(!pending(), "the same words: nothing to draw");
+        assert_eq!(text_of(l), "12.5 kn");
+        set_text(l, "12.6 kn");
+        assert!(pending(), "new words: drawn");
+        assert_eq!(text_of(l), "12.6 kn");
+        // The same own look: nothing to draw either.
+        set_own_style(l, "background: #33270a; color: #fbbf24").unwrap();
+        unsafe {
+            let _ = Gdi::ValidateRect(Some(l), None);
+        }
+        set_own_style(l, "background: #33270a; color: #fbbf24").unwrap();
+        assert!(!pending(), "the same look: nothing to draw");
+        set_own_style(l, "background: #7f1d1d; color: #fee2e2").unwrap();
+        assert!(pending(), "a new look: drawn");
+        unsafe {
+            let _ = wm::DestroyWindow(h);
+        }
+        theme::set_for_window(h.0 as isize, None);
+        assert_eq!(key(), None, "let go with the window");
     }
 
     /// A debug build sees a theme pack's sheet saved, not only its theme.css.

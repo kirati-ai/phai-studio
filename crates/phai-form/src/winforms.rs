@@ -1171,7 +1171,7 @@ impl<'a> Build<'a> {
             control: vec![],
         };
         if set.is_some() && (size - 9.0).abs() >= 0.5 {
-            form.form.font_size = Some((size.round() as i32).clamp(6, 48));
+            form.form.font_size = Some((size.round() as i32).clamp(*crate::FONT_POINTS.start(), *crate::FONT_POINTS.end()));
         }
         Build { r, form, warn: vec![], scale, form_font: size, form_family: family, ids: HashMap::new(), taken: HashSet::new(), placed: HashSet::new(), left_out: BTreeSet::new(), handlers: HashMap::new(), menu_h: 0, tool_bottom: 0, tool_delta: 0, ambient: None, resx: HashMap::new(), files: vec![] }
     }
@@ -1908,7 +1908,7 @@ impl<'a> Build<'a> {
                 size *= 0.75;
             }
             if (size - self.form_font).abs() >= 0.5 {
-                c.font_size = Some((size.round() as i32).clamp(6, 48));
+                c.font_size = Some((size.round() as i32).clamp(*crate::FONT_POINTS.start(), *crate::FONT_POINTS.end()));
             }
             if rest.contains(&"Bold") {
                 c.bold = Some(true);

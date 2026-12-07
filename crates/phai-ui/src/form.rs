@@ -450,9 +450,19 @@ pub fn set_background_image(hwnd: HWND, path: &str, layout: &str) {
             m.remove(&(hwnd.0 as isize));
         }
     }
+    BACKGROUND_SETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
     }
+}
+
+/// Counts the background pictures given or taken: a window's kept background (`win`'s
+/// `WM_ERASEBKGND`) is drawn again when it moves on.
+static BACKGROUND_SETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many times a background picture has been given or taken, in any window.
+pub fn background_generation() -> u64 {
+    BACKGROUND_SETS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether the window has a background picture.

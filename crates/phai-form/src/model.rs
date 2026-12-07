@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 
 pub const FORMAT: u32 = 1;
 
+/// The font sizes a form or a control may ask for, in points. Up to 200, not 48: a figure on a
+/// wall screen is read from across a room (yadana-ems' "Read to pilot", 2026-12-07: about 110 pt
+/// for 4 m on a 24-inch screen at a 40 arc-minute viewing angle).
+pub const FONT_POINTS: std::ops::RangeInclusive<i32> = 6..=200;
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FormFile {
@@ -1083,12 +1088,12 @@ impl FormFile {
         if !is_pascal(&self.form.name) {
             out.push((format!("form name {:?} must be PascalCase, like MainWindow", self.form.name), Some("name".into())));
         }
-        let font_ok = |f: Option<i32>| f.is_none_or(|n| (6..=48).contains(&n));
+        let font_ok = |f: Option<i32>| f.is_none_or(|n| FONT_POINTS.contains(&n));
         if !font_ok(self.form.font_size) {
-            out.push(("font_size: 6 to 48 points".into(), Some("font_size".into())));
+            out.push((format!("font_size: {} to {} points", FONT_POINTS.start(), FONT_POINTS.end()), Some("font_size".into())));
         }
         if let Some(c) = self.control.iter().find(|c| !font_ok(c.font_size)) {
-            out.push((format!("{}: font_size 6 to 48 points", c.id), Some(format!("id = \"{}\"", c.id))));
+            out.push((format!("{}: font_size {} to {} points", c.id, FONT_POINTS.start(), FONT_POINTS.end()), Some(format!("id = \"{}\"", c.id))));
         }
         if let Some(st) = &self.form.start {
             if !["center", "windows"].contains(&st.as_str()) {
@@ -1605,6 +1610,29 @@ on_tick = \"clock_ticked\"
         f.control[0].set_handler(Some("go".into()));
         assert_eq!(f.handlers(), vec!["go".to_string()]);
         assert!(f.texts().contains(&"Button".to_string()));
+    }
+
+    #[test]
+    fn big_fonts_for_wall_screens() {
+        let form = |pt: i32| format!("format = 1
+[form]
+name = \"Main\"
+title = \"T\"
+size = [480, 320]
+
+[[control]]
+kind = \"label\"
+id = \"big\"
+text = \"270\"
+bounds = [0, 0, 400, 200]
+font_size = {pt}
+");
+        // A wrong size is refused when the form is read, with its line.
+        let read = |pt: i32| crate::FormFile::parse(&form(pt)).map(|_| ()).map_err(|e| e.message);
+        assert_eq!(read(110), Ok(()));
+        assert_eq!(read(200), Ok(()));
+        assert_eq!(read(201), Err("big: font_size 6 to 200 points".to_string()));
+        assert!(read(5).is_err());
     }
 
     #[test]

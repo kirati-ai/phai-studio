@@ -529,7 +529,7 @@ pub fn font_spec(text: &str) -> Option<(Option<i32>, bool)> {
         if low == "bold" {
             bold = true;
         } else if let Ok(n) = low.trim_end_matches("pt").trim().parse::<i32>() {
-            if !(6..=48).contains(&n) {
+            if !phai_form::FONT_POINTS.contains(&n) {
                 return None;
             }
             size = Some(n);
@@ -1567,7 +1567,7 @@ impl Props {
                 let (points, bold) = font_spec(&p.value).map(|(n, b)| (n.unwrap_or(9), b)).unwrap_or((9, false));
                 let start = phai_ui::components::ChosenFont { face, points, bold, italic: false };
                 if let Some(f) = phai_ui::components::FontDialog::new(self.hwnd).show_dialog_from(&start) {
-                    self.commit(p.key, &format!("{}, {}pt{}", f.face, f.points.clamp(6, 48), if f.bold { ", Bold" } else { "" }));
+                    self.commit(p.key, &format!("{}, {}pt{}", f.face, f.points.clamp(*phai_form::FONT_POINTS.start(), *phai_form::FONT_POINTS.end()), if f.bold { ", Bold" } else { "" }));
                 }
             }
             Key::StyleToTheme => {

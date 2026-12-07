@@ -429,9 +429,10 @@ pub fn clock(label: &str) -> Option<f64> {
 
 /// Where along a time axis its names go: for categories whose names are times (each a moment
 /// later than the one before, a new day where the clock goes back), the round times - every 1, 5,
-/// 15 minutes, an hour... as `room` pixels allow names `name_w` wide - as (where between
-/// categories, from 0 for the first, and the name); none when the names are not times.
-pub fn time_marks(labels: &[String], room: f32, name_w: f32) -> Option<Vec<(f32, String)>> {
+/// 15 minutes, an hour... as `room` pixels allow names `name_w` wide (`00:00`), or `secs_w` wide
+/// when the marks are under a minute apart and their names say seconds too (`00:00:00`) - as
+/// (where between categories, from 0 for the first, and the name); none when the names are not times.
+pub fn time_marks(labels: &[String], room: f32, name_w: f32, secs_w: f32) -> Option<Vec<(f32, String)>> {
     if labels.len() < 2 {
         return None;
     }
@@ -452,7 +453,9 @@ pub fn time_marks(labels: &[String], room: f32, name_w: f32) -> Option<Vec<(f32,
         return None;
     }
     const STEPS: [f64; 17] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10_800.0, 21_600.0, 43_200.0];
-    let fits = |iv: f64| (span / iv + 1.0) as f32 * name_w <= room.max(1.0);
+    // (yadana-ems' session: a minute of readings once a second named every 5 s with `name_w` of
+    // `00:00` drew `13:58:10` over `13:58:15`)
+    let fits = |iv: f64| (span / iv + 1.0) as f32 * if iv < 60.0 { secs_w.max(name_w) } else { name_w } <= room.max(1.0);
     let iv = STEPS.iter().copied().find(|iv| fits(*iv)).unwrap_or(86_400.0);
     let show = |b: f64| {
         let d = b.rem_euclid(86_400.0).round() as u64;
@@ -1490,26 +1493,42 @@ mod tests {
     fn a_time_axis_is_named_at_round_times() {
         // two hours a minute apart, 11:01 to 13:00, on 1,700 pixels: every 5 minutes
         let labels: Vec<String> = (0..120).map(|i| format!("{:02}:{:02}", (661 + i) / 60, (661 + i) % 60)).collect();
-        let marks = time_marks(&labels, 1700.0, 50.0).unwrap();
+        let marks = time_marks(&labels, 1700.0, 50.0, 80.0).unwrap();
         assert_eq!(marks.first(), Some(&(4.0, "11:05".to_string())));
         assert_eq!(marks.last(), Some(&(119.0, "13:00".to_string())));
         assert_eq!(marks.len(), 24);
         // less room: every 15 minutes
-        let marks = time_marks(&labels, 500.0, 50.0).unwrap();
+        let marks = time_marks(&labels, 500.0, 50.0, 80.0).unwrap();
         assert!(marks.iter().all(|(_, n)| n.ends_with(":00") || n.ends_with(":15") || n.ends_with(":30") || n.ends_with(":45")), "{marks:?}");
         // past midnight the clock goes on
         let night: Vec<String> = ["23:58", "23:59", "00:00", "00:01"].iter().map(|s| s.to_string()).collect();
-        assert!(time_marks(&night, 300.0, 50.0).unwrap().contains(&(2.0, "00:00".to_string())));
+        assert!(time_marks(&night, 300.0, 50.0, 80.0).unwrap().contains(&(2.0, "00:00".to_string())));
         // a reading every 7 seconds: the mark where 11:00:10 falls between them
         let secs: Vec<String> = ["11:00:07", "11:00:14"].iter().map(|s| s.to_string()).collect();
-        let m = time_marks(&secs, 110.0, 60.0).unwrap();
+        let m = time_marks(&secs, 110.0, 60.0, 60.0).unwrap();
         assert_eq!(m.len(), 1);
         assert!((m[0].0 - 3.0 / 7.0).abs() < 1e-4 && m[0].1 == "11:00:10", "{m:?}");
         // names that are not times: none
-        assert!(time_marks(&["Jan".into(), "Feb".into()], 500.0, 50.0).is_none());
+        assert!(time_marks(&["Jan".into(), "Feb".into()], 500.0, 50.0, 80.0).is_none());
         // a hundred thousand points: still quick, and no more marks than there is room for
         let many: Vec<String> = (0..100_000).map(|i| format!("{:02}:{:02}:{:02}", i / 3600 % 24, i / 60 % 60, i % 60)).collect();
-        assert!(time_marks(&many, 1000.0, 50.0).unwrap().len() <= 21);
+        assert!(time_marks(&many, 1000.0, 50.0, 80.0).unwrap().len() <= 21);
+    }
+
+    /// Marks under a minute apart say seconds, so they need the room of `00:00:00`: 80 seconds of
+    /// readings once a second on 600 pixels never put more names than 600 / 80 fit (yadana-ems).
+    #[test]
+    fn names_with_seconds_get_the_room_of_seconds() {
+        let labels: Vec<String> = (0..80).map(|i| format!("13:{:02}:{:02}", 57 + (50 + i) / 60, (50 + i) % 60)).collect();
+        let marks = time_marks(&labels, 600.0, 50.0, 80.0).unwrap();
+        assert!(marks.len() as f32 * 80.0 <= 600.0, "{marks:?}");
+        assert!(marks.iter().all(|(_, n)| n.len() == 8), "{marks:?}");
+        // the gaps between them are as wide as a name, everywhere
+        let at: Vec<f32> = marks.iter().map(|m| m.0 / 79.0 * 600.0).collect();
+        assert!(at.windows(2).all(|w| w[1] - w[0] >= 80.0 - 1e-3), "{at:?}");
+        // a minute apart or more: the narrower names, more of them may fit
+        let hours: Vec<String> = (0..120).map(|i| format!("{:02}:{:02}", 11 + i / 60, i % 60)).collect();
+        assert!(time_marks(&hours, 600.0, 50.0, 80.0).unwrap().iter().all(|(_, n)| n.len() == 5));
     }
 
     #[test]

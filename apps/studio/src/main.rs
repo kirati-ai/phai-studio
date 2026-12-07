@@ -2086,7 +2086,7 @@ impl Studio {
                 _ => return,
             },
             (Key::FormFont, _) => {
-                f.form.font_size = num.filter(|n| (6..=48).contains(n));
+                f.form.font_size = num.filter(|n| phai_form::FONT_POINTS.contains(n));
                 if !text.trim().is_empty() && f.form.font_size.is_none() {
                     return;
                 }
@@ -2182,7 +2182,7 @@ impl Studio {
                     Key::H => c.bounds = Some([x, y, w, num.unwrap_or(h).max(1)]),
                     Key::Class => c.class = (!text.trim().is_empty()).then(|| text.trim().to_string()),
                     Key::Font => {
-                        c.font_size = num.filter(|n| (6..=48).contains(n));
+                        c.font_size = num.filter(|n| phai_form::FONT_POINTS.contains(n));
                         if !text.trim().is_empty() && c.font_size.is_none() {
                             return;
                         }
