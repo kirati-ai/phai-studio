@@ -804,8 +804,8 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   (anchor ซ้ายอย่างเดียว; ไม่ใช่ class ใหม่) ขอบที่ลากคือขอบขวา เปิดได้สองบานพร้อมกัน (ซ้ายและขวา) คีย์บอร์ดเป็นของบานที่เปิด/คลิกล่าสุด
   บานยังกัน control ใต้มันไม่ให้เอื้อมถึง (`Form::pane_over`: `hit` `hit_any` `bar_hit` `ribbon_hit` `press_ribbon` `text_box` `press_list` `click_combo`
   `click_check` `doc_box` `launcher_box` `dock_hit` `chip_hit` `tab_hit` ล้อ แสงใต้ตัวชี้ และรูปตัวชี้ไม่ทะลุ) `FORM.pane_rect(area, &live)` คือที่ของบาน (None: ไม่มีบานเปิด)
-  สิ่งที่โปรแกรมบอก: `live.taskpanes["<id>"]` (`TaskPaneState`): `rows` (`PaneRow::new(id, ชื่อ, คำที่ค้นหาด้วยแต่ไม่แสดง)`), `page`
-  (`PanePage { title, paragraphs }`; ย่อหน้าขึ้นต้น `• ` เป็นหัวข้อย่อยที่เยื้องบรรทัดต่อ; `state.show(page)` / `state.back()`), `search`, `searching`
+  สิ่งที่โปรแกรมบอก: `live.taskpanes["<id>"]` (`TaskPaneState`): `rows` (`PaneRow::new(id, ชื่อ, คำที่ค้นหาด้วยแต่ไม่แสดง)`) (`.indented(n)` เยื้องตามระดับ ก้าวละ 14px ไม่เกิน 1/3 ของแถว; `current` = แถวที่ผู้ใช้อยู่ วาดสว่างและหนา), `page`
+  (`PanePage { title, paragraphs }`; ย่อหน้าขึ้นต้น `• ` เป็นหัวข้อย่อยที่เยื้องบรรทัดต่อ; `state.show(page)` / `state.back()`), `search`, `searching`, `plain` (รายการที่แถวพาไปที่ใดที่หนึ่ง ไม่เปิดหน้า: ไม่วาดลูกศร ›; เช่นหัวเรื่องของบานนำทาง)
   (ช่องค้นหามีคีย์บอร์ด), `top` `page_top`, `width` (ที่ผู้ใช้ลากไว้ จำไว้ใน Live ตอนปิดแล้วเปิดใหม่ก็กว้างเท่าเดิม), `open`
   เปิด/ปิด: `FORM.open_taskpane(&mut live, id)` (ช่องค้นหารับคีย์บอร์ด) `FORM.close_taskpane`; `live.taskpane_open(id)`; `FORM.taskpane_typing(&live)`
   คลิก `FORM.press_taskpane` จาก `Program::pointer` คืน `TaskPanePress`: `Close` (ปิดให้แล้ว) `Row(id)` (โปรแกรมเรียก `show(page)`) `Shown`;

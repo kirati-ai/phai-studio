@@ -72,11 +72,22 @@ pub struct Row {
     pub title: String,
     /// More words the search finds it by (not shown).
     pub words: String,
+    /// How far in the title starts, in steps (a heading's level: 0 is at the edge); the step is
+    /// 14 px and never more than a third of the row, so a deep one still shows its words.
+    pub indent: u8,
+    /// The row is the place the person is at (a heading the caret is under): drawn lit.
+    pub current: bool,
 }
 
 impl Row {
     pub fn new(id: &str, title: &str, words: &str) -> Row {
-        Row { id: id.into(), title: title.into(), words: words.into() }
+        Row { id: id.into(), title: title.into(), words: words.into(), ..Row::default() }
+    }
+
+    /// The row indented `n` steps.
+    pub fn indented(mut self, n: u8) -> Row {
+        self.indent = n;
+        self
     }
 }
 
@@ -97,6 +108,9 @@ pub struct State {
     pub search: String,
     /// The search box has the keyboard (its caret shows).
     pub searching: bool,
+    /// A plain list: its rows take you somewhere (a heading's place), they do not open a page, so no
+    /// chevron is drawn on them.
+    pub plain: bool,
     /// The first row in view, and the first line of the page in view.
     pub top: usize,
     pub page_top: usize,
@@ -553,13 +567,20 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 if k > 0.01 {
                     p.round(*pr, 6.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
                 }
-                let s = fit(p, &row.title, words(), false, (pr.w - u(26)) as f32);
-                p.text(&s, words(), pr.x + u(10), base(*pr, words()), t.text, false);
-                // a chevron: the row opens a page
-                let (cx, cy) = (pr.right() - u(12), pr.y + pr.h / 2);
-                for d in 0..u(4) {
-                    p.fill(Rect::new(cx - d, cy - d, 2, 2), Theme::solid(t.dim));
-                    p.fill(Rect::new(cx - d, cy + d, 2, 2), Theme::solid(t.dim));
+                if row.current {
+                    p.round(*pr, 6.0, &mut |_, _, _| t.lit(34));
+                    p.fill(Rect::new(pr.x, pr.y + u(6), u(3), (pr.h - u(12)).max(1)), Theme::solid(t.accent));
+                }
+                let step = (row.indent as i32 * u(14)).min((pr.w - u(26)).max(0) / 3);
+                let s = fit(p, &row.title, words(), false, (pr.w - u(26) - step) as f32);
+                p.text(&s, words(), pr.x + u(10) + step, base(*pr, words()), t.text, row.current);
+                // a chevron: the row opens a page (not on a plain list, where a row only goes somewhere)
+                if !st.plain {
+                    let (cx, cy) = (pr.right() - u(12), pr.y + pr.h / 2);
+                    for d in 0..u(4) {
+                        p.fill(Rect::new(cx - d, cy - d, 2, 2), Theme::solid(t.dim));
+                        p.fill(Rect::new(cx - d, cy + d, 2, 2), Theme::solid(t.dim));
+                    }
                 }
             }
         }
@@ -830,6 +851,50 @@ mod tests {
         assert!(bullets.len() > 2, "long: several lines");
         assert!(bullets[0].bullet && bullets.iter().skip(1).all(|l| !l.bullet && l.hang));
         assert!(lines.iter().filter(|l| l.para == 1).all(|l| !l.hang));
+    }
+
+    /// Where each row's words start, and whether bold: indented rows (a heading's level) start further
+    /// in, never more than a third of the row; the current row is bold; a plain list has no chevrons.
+    #[test]
+    fn rows_are_indented_by_level_and_the_current_one_is_bold() {
+        #[derive(Default)]
+        struct Rec {
+            at: Vec<(String, i32, bool)>,
+            marks: usize,
+        }
+        impl Painter for Rec {
+            fn fill(&mut self, r: Rect, _: u32) {
+                if r.w == 2 && r.h == 2 {
+                    self.marks += 1;
+                }
+            }
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.at.push((s.to_string(), x, b));
+                s.chars().count() as f32 * 7.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let mut st = State { rows: vec![Row::new("a", "หนึ่ง", ""), Row::new("b", "สอง", "").indented(1), Row::new("c", "สาม", "").indented(3), Row::new("d", "สี่", "").indented(255)], open: true, ..State::default() };
+        st.rows[1].current = true;
+        let mut p = Rec::default();
+        draw(&mut p, R, &spec(), Some(&st), &Theme::default(), "t.indent", &|_| 0.0);
+        let x_of = |p: &Rec, w: &str| p.at.iter().find(|(s, _, _)| s == w).map(|(_, x, b)| (*x, *b)).unwrap();
+        let (x0, b0) = x_of(&p, "หนึ่ง");
+        assert_eq!(x_of(&p, "สอง"), (x0 + u(14), true));
+        assert!(!b0);
+        assert_eq!(x_of(&p, "สาม").0, x0 + 3 * u(14));
+        assert!(x_of(&p, "สี่").0 - x0 <= (R.w - u(16) - u(26)) / 3, "never more than a third of the row");
+        let with = p.marks;
+        st.plain = true;
+        let mut q = Rec::default();
+        draw(&mut q, R, &spec(), Some(&st), &Theme::default(), "t.indent2", &|_| 0.0);
+        assert!(q.marks < with, "no chevrons on a plain list ({} < {with})", q.marks);
+        assert_eq!(with - q.marks, 4 * 2 * u(4) as usize, "two dots a step, four rows");
     }
 
     #[test]
