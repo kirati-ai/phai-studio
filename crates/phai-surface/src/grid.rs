@@ -92,10 +92,30 @@ pub fn parse_name(s: &str) -> Option<At> {
     ((1..=COLS).contains(&col) && (1..=ROWS).contains(&row)).then(|| At::new(row - 1, col - 1))
 }
 
-/// A range from the name box: `A1:C5` (either corner first), or one cell.
+/// A whole column's letters (`B`, `$xfd`) or a whole row's number (`7`), as a range's end: the
+/// column, or the row (None: neither).
+fn parse_line(s: &str) -> Option<(Option<u32>, Option<u32>)> {
+    let s = s.trim();
+    let s = s.strip_prefix('$').unwrap_or(s);
+    if !s.is_empty() && s.len() <= 3 && s.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return parse_name(&format!("{s}1")).map(|a| (Some(a.col), None));
+    }
+    if !s.is_empty() && s.len() <= 7 && s.bytes().all(|b| b.is_ascii_digit()) {
+        return parse_name(&format!("A{s}")).map(|a| (None, Some(a.row)));
+    }
+    None
+}
+
+/// A range from the name box: `A1:C5` (either corner first), whole columns `B:D`, whole rows
+/// `3:5`, or one cell.
 pub fn parse_range(s: &str) -> Option<(At, At)> {
     match s.split_once(':') {
         Some((a, b)) => {
+            match (parse_line(a), parse_line(b)) {
+                (Some((Some(c1), None)), Some((Some(c2), None))) => return Some((At::new(0, c1.min(c2)), At::new(ROWS - 1, c1.max(c2)))),
+                (Some((None, Some(r1))), Some((None, Some(r2)))) => return Some((At::new(r1.min(r2), 0), At::new(r1.max(r2), COLS - 1))),
+                _ => {}
+            }
             let (a, b) = (parse_name(a)?, parse_name(b)?);
             Some((At::new(a.row.min(b.row), a.col.min(b.col)), At::new(a.row.max(b.row), a.col.max(b.col))))
         }

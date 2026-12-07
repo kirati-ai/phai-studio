@@ -80,6 +80,12 @@ fn names_of_columns_and_cells_at_the_sheet_s_edges() {
     assert_eq!(parse_range("C5:a1"), Some((At::new(0, 0), At::new(4, 2))));
     assert_eq!(parse_range("B2"), Some((At::new(1, 1), At::new(1, 1))));
     assert_eq!(parse_range("A1:"), None);
+    // whole columns and rows, as a name box takes them
+    assert_eq!(parse_range("d:$B"), Some((At::new(0, 1), At::new(ROWS - 1, 3))));
+    assert_eq!(parse_range("7:3"), Some((At::new(2, 0), At::new(6, COLS - 1))));
+    assert_eq!(parse_range("XFE:XFE"), None);
+    assert_eq!(parse_range("0:3"), None);
+    assert_eq!(parse_range("B:3"), None);
 }
 
 /// The whole sheet full: only the cells in view are asked for and drawn, at the top and at the
