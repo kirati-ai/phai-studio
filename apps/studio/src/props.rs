@@ -2049,7 +2049,8 @@ mod tests {
         assert_eq!(pair("a, 2"), None);
         assert_eq!(font_spec("Segoe UI, 10pt, Bold"), Some((Some(10), true)));
         assert_eq!(font_spec("12"), Some((Some(12), false)));
-        assert_eq!(font_spec("Segoe UI, 99pt"), None);
+        assert_eq!(font_spec("Segoe UI, 201pt"), None, "above FONT_POINTS (6 to 200)");
+        assert_eq!(font_spec("Segoe UI, 200pt"), Some((Some(200), false)));
         assert!(is_set(Key::FontAll, "Segoe UI, 9pt, Bold"));
         assert!(!is_set(Key::FontAll, "Segoe UI, 9pt"));
         assert!(!is_set(Key::Enabled, "True") && is_set(Key::Enabled, "False"));

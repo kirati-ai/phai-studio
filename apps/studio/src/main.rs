@@ -10492,7 +10492,16 @@ impl Studio {
 /// Where the theme is for the generated code: beside the form for `include_str!`, and from the
 /// crate's `Cargo.toml` for a debug build to watch.
 pub fn theme_options(form: &Path, theme_file: Option<&str>) -> codegen::Options {
-    let form = &lexical(form);
+    let here = std::env::current_dir().unwrap_or_default();
+    theme_options_from(&here, form, theme_file)
+}
+
+/// [`theme_options`] for a form path that may be relative to `here`. The crate's `Cargo.toml`
+/// is looked for from the form's absolute folder: `phai-studio --gen .` run inside `src` once
+/// found none and wrote code without the theme watch and the Live Inspector, while the same
+/// forms generated from the crate's root had them (yadana-ems' session, 2026-12-07).
+fn theme_options_from(here: &Path, form: &Path, theme_file: Option<&str>) -> codegen::Options {
+    let form = &lexical(&here.join(form));
     let dir = form.with_file_name("");
     let root = dir.ancestors().find(|d| d.join("Cargo.toml").exists()).map(Path::to_path_buf);
     let rel = |p: PathBuf| root.as_ref().and_then(|r| p.strip_prefix(r).ok().map(|p| p.to_string_lossy().replace('\\', "/")));
@@ -13121,6 +13130,31 @@ mod {file}_ui;
 #[cfg(test)]
 mod add_form_tests {
     use super::*;
+
+    /// The same form gives the same code from wherever `--gen` is run: from the crate's root,
+    /// from inside `src` (`--gen .`), or by its absolute path.
+    #[test]
+    fn theme_options_do_not_depend_on_where_gen_is_run() {
+        let dir = std::env::temp_dir().join(format!("phai-theme-opts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]
+name = \"x\"
+").unwrap();
+        let th = Some("../theme.css");
+        let from_root = theme_options_from(&dir, Path::new("src/main_window.phf"), th);
+        let from_src = theme_options_from(&dir.join("src"), Path::new("./main_window.phf"), th);
+        let absolute = theme_options_from(Path::new(r"C:\elsewhere"), &dir.join("src").join("main_window.phf"), th);
+        assert_eq!(from_root.theme_watch.as_deref(), Some("theme.css"));
+        assert_eq!(from_root.form_file.as_deref(), Some("src/main_window.phf"));
+        for o in [&from_src, &absolute] {
+            assert_eq!(o.theme_watch, from_root.theme_watch);
+            assert_eq!(o.form_file, from_root.form_file);
+        }
+        // No Cargo.toml above the form: nothing to watch, and no panic.
+        let none = theme_options_from(&std::env::temp_dir(), Path::new("lonely/form.phf"), th);
+        assert_eq!(none.theme_watch, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Visual Studio's keys for what Studio has (the owner, 2026-12-02), and what they leave to
     /// the code editor.
