@@ -132,6 +132,9 @@ pub struct Style {
     /// `backdrop-filter: blur(12px)`: frosted glass - what is behind the control blurred this many
     /// design pixels, its (see-through) `background` over it. 0: clear.
     pub blur: Option<i32>,
+    /// `backdrop-filter`'s `brightness()` and `saturate()` (1 each: as it is): what is behind made
+    /// brighter and its colours deeper - with a sheen of `background-image`, mirror glass.
+    pub tone: Option<(f32, f32)>,
 }
 
 /// CSS's `animation: name 1s ease-in-out infinite alternate`: a `@keyframes` (or `blink`,
@@ -236,6 +239,33 @@ impl Gradient {
             }
         }
         s[s.len() - 1].0
+    }
+
+    /// Laid over `px` (`w` x `h`, four bytes a pixel; `bgra`: Windows' order) as CSS draws it on a
+    /// box that size, each stop's alpha kept: a sheen of see-through white over frosted glass.
+    pub fn over(&self, px: &mut [u8], w: usize, h: usize, bgra: bool) {
+        if w == 0 || h == 0 || px.len() < w * h * 4 || self.stops.is_empty() {
+            return;
+        }
+        // the line through the box's middle, 0 degrees up, clockwise; its length as CSS has it
+        let a = self.angle.to_radians();
+        let (dx, dy) = (a.sin(), -a.cos());
+        let len = (w as f32 * dx.abs() + h as f32 * dy.abs()).max(1.0);
+        let order = if bgra { [2, 1, 0] } else { [0, 1, 2] };
+        for y in 0..h {
+            for x in 0..w {
+                let (px_, py_) = (x as f32 + 0.5 - w as f32 / 2.0, y as f32 + 0.5 - h as f32 / 2.0);
+                let c = self.at((px_ * dx + py_ * dy) / len + 0.5);
+                let al = c.a as f32 / 255.0;
+                if al <= 0.0 {
+                    continue;
+                }
+                let i = (y * w + x) * 4;
+                for (k, v) in order.iter().zip([c.r, c.g, c.b]) {
+                    px[i + k] = (px[i + k] as f32 * (1.0 - al) + v as f32 * al).round() as u8;
+                }
+            }
+        }
     }
 
     /// As CSS writes it.
@@ -371,7 +401,7 @@ impl Style {
         if top.backdrop.is_some() {
             self.gradient = None;
         }
-        over!(background, color, border_color, border_width, border_radius, padding, font_weight, font_size, font_family, accent_color, icon_color, transition, gradient, shadow, animation, backdrop, blur);
+        over!(background, color, border_color, border_width, border_radius, padding, font_weight, font_size, font_family, accent_color, icon_color, transition, gradient, shadow, animation, backdrop, blur, tone);
         self
     }
 
@@ -1098,6 +1128,47 @@ impl Theme {
     }
 }
 
+/// `backdrop-filter`'s functions: `blur(12px) brightness(1.2) saturate(1.4)` - the blur in pixels
+/// (0 when not given), the brightness and saturation when either is (1 the other). None: a function
+/// Phai does not draw, or a number out of bounds.
+fn backdrop_filter(t: &str) -> Option<(i32, Option<(f32, f32)>)> {
+    let (mut blur, mut bright, mut sat) = (0, None, None);
+    let mut rest = t.trim();
+    while !rest.is_empty() {
+        let open = rest.find('(')?;
+        let close = rest.find(')')?;
+        let (name, arg) = (rest[..open].trim(), rest[open + 1..close].trim());
+        let num = |s: &str| -> Option<f32> {
+            match s.strip_suffix('%') {
+                Some(p) => p.trim().parse::<f32>().ok().map(|v| v / 100.0),
+                None => s.parse::<f32>().ok(),
+            }
+        };
+        match name {
+            "blur" => blur = arg.strip_suffix("px").unwrap_or(arg).trim().parse::<i32>().ok().filter(|n| (0..=64).contains(n))?,
+            "brightness" => bright = Some(num(arg).filter(|v| (0.0..=3.0).contains(v))?),
+            "saturate" => sat = Some(num(arg).filter(|v| (0.0..=4.0).contains(v))?),
+            _ => return None,
+        }
+        rest = rest[close + 1..].trim();
+    }
+    let tone = (bright.is_some() || sat.is_some()).then(|| (bright.unwrap_or(1.0), sat.unwrap_or(1.0)));
+    Some((blur, tone))
+}
+
+/// `backdrop-filter`'s brightness `b` and saturation `s` over pixels (four bytes each, any order:
+/// the grey they turn about is their own mean of red, green, blue weighted as the eye sees them).
+pub fn tone(px: &mut [u8], (b, s): (f32, f32), bgra: bool) {
+    let (r, g, bl) = if bgra { (2, 1, 0) } else { (0, 1, 2) };
+    for q in px.chunks_exact_mut(4) {
+        let (vr, vg, vb) = (q[r] as f32 * b, q[g] as f32 * b, q[bl] as f32 * b);
+        let l = 0.2126 * vr + 0.7152 * vg + 0.0722 * vb;
+        q[r] = (l + (vr - l) * s).round().clamp(0.0, 255.0) as u8;
+        q[g] = (l + (vg - l) * s).round().clamp(0.0, 255.0) as u8;
+        q[bl] = (l + (vb - l) * s).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
 /// What one declaration does to a style.
 fn apply(s: &mut Style, p: Prop, v: &Value) {
     match (p, v) {
@@ -1124,7 +1195,16 @@ fn apply(s: &mut Style, p: Prop, v: &Value) {
         (Prop::BorderWidth, Value::Number(n)) => s.border_width = Some(*n),
         (Prop::BorderRadius, Value::Number(n)) => s.border_radius = Some(*n),
         (Prop::Padding, Value::Number(n)) => s.padding = Some(*n),
-        (Prop::BackdropFilter, Value::Number(n)) => s.blur = Some(*n),
+        (Prop::BackdropFilter, Value::Number(n)) => {
+            s.blur = Some(*n);
+            s.tone = None;
+        }
+        (Prop::BackdropFilter, Value::Text(t)) => {
+            // blur(N) brightness(B) saturate(S), any of them, in any order (as CSS)
+            let (b, tone) = backdrop_filter(t).unwrap_or((0, None));
+            s.blur = Some(b);
+            s.tone = tone;
+        }
         (Prop::FontWeight, Value::Number(n)) => s.font_weight = Some(*n),
         (Prop::FontSize, Value::Number(n)) => s.font_size = Some(*n),
         (Prop::FontFamily, Value::Text(f)) => s.font_family = Some(f.clone()),
@@ -1715,14 +1795,14 @@ fn parse_value(prop: Prop, text: &str) -> Option<Value> {
     }
     // `padding: 8px 12px`: one room for every side, its first
     let t = if prop == Prop::Padding { t.split_whitespace().next().unwrap_or("") } else { t };
-    // `backdrop-filter: blur(12px)` - frosted glass: what is behind it, blurred this much (`none`: 0)
+    // `backdrop-filter: blur(12px)` - frosted glass: what is behind it, blurred this much (`none`: 0);
+    // with brightness() and saturate(), mirror glass
     if prop == Prop::BackdropFilter {
         if t == "none" {
             return Some(Value::Number(0));
         }
-        let n = t.strip_prefix("blur(")?.strip_suffix(')')?.trim();
-        let n = n.strip_suffix("px").unwrap_or(n).trim();
-        return n.parse::<i32>().ok().filter(|n| (0..=64).contains(n)).map(Value::Number);
+        let (b, tone) = backdrop_filter(t)?;
+        return Some(if tone.is_none() { Value::Number(b) } else { Value::Text(t.to_string()) });
     }
     if prop == Prop::FontWeight {
         match t {
@@ -1883,6 +1963,16 @@ mod tests {
         assert_eq!(t.style(&Query::kind("group")).blur, Some(12));
         assert_eq!(t.style(&Query { classes: &["clear"], ..Query::kind("group") }).blur, Some(0));
         assert!(Theme::parse("group { backdrop-filter: sepia(1); }").is_err());
+        // mirror glass: brighter, deeper colours behind it, and a sheen
+        let m = Theme::parse("panel.mirror { backdrop-filter: blur(3px) brightness(1.3) saturate(140%); background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 45%); }").unwrap();
+        let st = m.style(&Query { classes: &["mirror"], ..Query::kind("panel") });
+        assert_eq!((st.blur, st.tone), (Some(3), Some((1.3, 1.4))));
+        let mut px = vec![100u8, 50, 50, 255];
+        tone(&mut px, (1.3, 1.4), false);
+        assert!(px[0] > 130 && px[1] < 65, "{px:?}");
+        let mut sheen = vec![0u8; 10 * 10 * 4];
+        st.gradient.as_ref().unwrap().over(&mut sheen, 10, 10, false);
+        assert!(sheen[0] > 60 && sheen[(9 * 10 + 9) * 4] == 0, "bright at the top left, clear at the bottom right: {} {}", sheen[0], sheen[(9 * 10 + 9) * 4]);
         assert!(Theme::parse("window { background: grove(); }").unwrap().style(&Query::kind("window")).backdrop.is_some(), "the shorthand too");
         // padding: one room for every side, of a longer one its first
         let t = Theme::parse("chart { padding: 16px } #wide { padding: 8px 24px }").unwrap();

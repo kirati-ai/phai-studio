@@ -418,6 +418,9 @@ pub struct Live {
     /// The controls not to be used now, by id (WinForms' Enabled = false): drawn quiet, a click
     /// on one does nothing (← with nowhere to go back to).
     pub off: HashSet<String>,
+    /// Where the light falls on the glass from, -1..1 each way: the program follows the pointer
+    /// or a tilt sensor with it (glass.js's tilt); 0, 0 from above. A frosted card's rim follows it.
+    pub tilt: [f32; 2],
 }
 
 impl Live {
@@ -1096,13 +1099,35 @@ pub fn window_grove(live: &Live) -> Option<sheet::Grove> {
 /// `border-width`, `border-radius`); false when the sheet gives it no background (the kind's own
 /// look then). Frosted (`backdrop-filter: blur()`) over the window's grove: the grove under it
 /// blurred, its see-through colour over that.
-fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: Option<(&sheet::Grove, Rect, f32, &[backdrop::GlassBox])>) -> bool {
+fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: Option<(&sheet::Grove, Rect, f32, &[backdrop::GlassBox], [f32; 2])>) -> bool {
     let Some(bg) = st.background else { return false };
     let fill = rgba(bg.r, bg.g, bg.b, bg.a);
     let width = st.border_width.unwrap_or(if st.border_color.is_some() { 1 } else { 0 }) as f32;
     let rim = st.border_color.map(|c| rgba(c.r, c.g, c.b, c.a)).unwrap_or(fill);
     let rad = st.border_radius.map_or(corner, |v| v as f32);
-    let blurred = frost.zip(st.blur.filter(|b| *b > 0)).map(|((g, area, phase, glass), b)| backdrop::frosted(g, area, r, b, phase, glass));
+    let rad_px = st.border_radius.map_or(corner, |v| v as f32);
+    let blurred = frost.zip(st.blur.filter(|b| *b > 0)).map(|((g, area, phase, glass, tilt), b)| {
+        let mut px = backdrop::frosted(g, area, r, b, phase, glass);
+        // mirror glass: brighter, deeper colours behind
+        if let Some(t) = st.tone {
+            phai_theme::tone(&mut px, t, false);
+        }
+        // the box's own colour over the blur (a gradient: a sheen), then the rim of light over all
+        match &st.gradient {
+            Some(gr) => gr.over(&mut px, r.w.max(1) as usize, r.h.max(1) as usize, false),
+            None => {
+                let fill = st.background.unwrap_or(sheet::Color::TRANSPARENT);
+                let a = fill.a as f32 / 255.0;
+                for q in px.chunks_exact_mut(4) {
+                    for (v, c) in q.iter_mut().zip([fill.r, fill.g, fill.b]) {
+                        *v = (*v as f32 * (1.0 - a) + c as f32 * a).round() as u8;
+                    }
+                }
+            }
+        }
+        phai_theme::backdrop::rim(&mut px, r.w.max(1) as usize, r.h.max(1) as usize, rad_px, tilt, g.color, false);
+        px
+    });
     match blurred {
         Some(px) => {
             // over the blurred grove: the box's colour by its alpha, the rim by its own
@@ -1115,7 +1140,8 @@ fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: 
                 let (i, j) = ((x - r.x).clamp(0, r.w - 1) as usize, (y - r.y).clamp(0, r.h - 1) as usize);
                 let k = (j * r.w as usize + i) * 4;
                 let under = rgba(px[k], px[k + 1], px[k + 2], 255);
-                over(under, if width > 0.0 && d > -width - 0.2 { rim } else { fill })
+                // the box's colour is in the picture already; its edge colour over it
+                if width > 0.0 && d > -width - 0.2 { over(under, rim) } else { under }
             });
         }
         None => p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill }),
@@ -1186,7 +1212,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
         let (themed_t, st) = themed(live, c, swell(c) > 0.5);
         let t = &themed_t;
         // a card's, a group's, a plain panel's box as its sheet says
-        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }, grove.as_ref().map(|g| (g, area, live.phase, glass.as_slice()))) && (c.is("card") || c.is("group")) {
+        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group") || c.is("mirror")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }, grove.as_ref().map(|g| (g, area, live.phase, glass.as_slice(), live.tilt))) && (c.is("card") || c.is("group") || c.is("mirror")) {
             continue;
         }
         match c.kind {
@@ -1740,6 +1766,27 @@ mod tests {
             ctl(Kind::Progress, "bar", "", [180, 256, 100, 20], LEFT | BOTTOM, "", "", ""),
         ],
     };
+
+    /// Frosted and mirror glass over the grove: the frosted card a blur of it in its colour, the
+    /// mirror brighter, a sheen at its top left; both lit along their top edge.
+    #[test]
+    fn frosted_and_mirror_cards_over_the_grove() {
+        static GLASS: Form<'static> = Form {
+            name: "Glass",
+            title: "Glass",
+            size: [400, 200],
+            controls: &[ctl(Kind::Panel, "card", "", [20, 20, 160, 160], LEFT | TOP, "card", "", ""), ctl(Kind::Panel, "mirror", "", [220, 20, 160, 160], LEFT | TOP, "mirror", "", "")],
+        };
+        let mut live = Live::default();
+        live.css = sheet::layered("@import \"phai:grove\";", "");
+        let mut p = Paper::new(400, 200);
+        draw(&mut p, &GLASS, Rect::new(0, 0, 400, 200), &live, None);
+        let lum = |c: u32| ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255);
+        let (card, mirror) = (lum(p.at(100, 100)), lum(p.at(300, 100)));
+        assert!(card > 0 && mirror > 0, "both drawn: {card} {mirror}");
+        assert!(lum(p.at(235, 30)) > lum(p.at(365, 170)) + 40, "the mirror's sheen at its top left");
+        assert!(lum(p.at(100, 20)) > lum(p.at(100, 179)) + 60, "the rim along the top edge: {} {}", lum(p.at(100, 20)), lum(p.at(100, 179)));
+    }
 
     /// Anchors keep a control at its distance to the edges it holds, and stretch it between two.
     #[test]

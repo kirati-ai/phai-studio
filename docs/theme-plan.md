@@ -61,7 +61,11 @@ Properties ของ Studio มีช่องเลือกสามแกน�
 บน Windows, Phai OS และหน้าออกแบบ ไหว 8 ภาพ/วินาที หยุดเมื่อเครื่องขอลดการเคลื่อนไหว เว็บเป็น SVG ไหวด้วย SMIL; แก้วฝ้า
 `backdrop-filter: blur(Npx)` (แผงบน Windows และ Phai OS เบลอป่าไผ่ข้างหลัง control บนแผงเห็นแก้วฝ้าของแผง เว็บใช้ของเบราว์เซอร์);
 แผงบน Windows เป็นชนิด `panel` ตามมาตรฐานแล้ว (เดิมเป็น `group`); ชุดธีม "ป่าไผ่" (`phai:grove`) ยังไม่ได้ทำ: เลนส์และแสงขอบแบบ
-~~3D ของ glass.js บนเครื่อง~~ ทำแล้ว (wgpu, เจ้านาย: "ลองไปหาดูใน phai-os ถ้าไม่มีก็โหลดเลย"), กระจกสะท้อน
+~~3D ของ glass.js บนเครื่อง~~ ทำแล้ว (wgpu, เจ้านาย: "ลองไปหาดูใน phai-os ถ้าไม่มีก็โหลดเลย"), ~~กระจกสะท้อน~~ ทำแล้ว
+**ทำต่อ 2026-12-07 ค่ำ** (เจ้านาย: "ยังไม่ได้ทำ << ทำเลย"): แสงขอบ (`backdrop::rim`) วาดทับบนแก้วฝ้าทุกแพลตฟอร์ม ไม่ถูกเบลอ ทิศแสงตามเมาส์
+(Windows: `follow_pointer` ในตัวจับเวลา วาดใหม่เฉพาะแผง; Phai OS: `Live::tilt` ที่ phai-app ตั้งจากเมาส์); กระจกสะท้อนด้วยคำของ CSS:
+`backdrop-filter: blur() brightness() saturate()` + `background-image` เงาโปร่ง (`Gradient::over`, `tone`), class `panel.mirror` ในมาตรฐาน
+และในชุดป่าไผ่; phai-os: feature `gpu` ใน phai-app/phai-display (ปิดไว้: โปรแกรม static ของ Phai OS link `-ldl` ไม่ได้ รอ ด9)
 **ทำต่อ 2026-12-07 เย็น**: crate `phai-gpu` (wgpu 30, shader ของ glass.js เป็น WGSL) วาดป่าไผ่พร้อมเลนส์และแสงขอบด้วยการ์ดจอ
 แล้วอ่านภาพกลับมาให้ Windows (`paint_grove`) และ Phai OS (`phai_surface::backdrop`) ใช้ (feature `gpu` ของ phai-ui/phai-surface;
 Studio เปิดไว้) ไม่มีการ์ดหรือการ์ดล้ม: ป่าไผ่ของ CPU; ทดสอบบน Intel Arc (Vulkan)

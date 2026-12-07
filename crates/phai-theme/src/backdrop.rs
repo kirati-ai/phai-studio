@@ -328,6 +328,61 @@ impl Grove {
     }
 }
 
+/// Signed distance to a rounded box `w` x `h` with corners `k` (negative inside), glass.js's `sdr`.
+fn rounded(x: f32, y: f32, w: f32, h: f32, k: f32) -> f32 {
+    let (dx, dy) = ((x - w / 2.0).abs() - w / 2.0 + k, (y - h / 2.0).abs() - h / 2.0 + k);
+    let out = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt();
+    out + dx.max(dy).min(0.0) - k
+}
+
+/// The rim of light on a glass box, as glass.js draws it - over the frost, so the blur never
+/// softens it: the pixels within 3.5 of its rounded edge lit where the edge faces the light (from
+/// above and a little left, moved by `tilt`, -1..1 each way: the pointer, a phone's tilt).
+/// `px` is the box's own picture, `w` x `h`, four bytes a pixel (`bgra`: Windows' order), its
+/// corners `radius`; `tint` the grove's colour turns the light a little.
+pub fn rim(px: &mut [u8], w: usize, h: usize, radius: f32, tilt: [f32; 2], tint: Color, bgra: bool) {
+    if w < 8 || h < 8 || px.len() < w * h * 4 {
+        return;
+    }
+    let (fw, fh) = (w as f32, h as f32);
+    let k = radius.clamp(0.0, fw.min(fh) / 2.0);
+    let (lx, ly) = (-0.35 + tilt[0], -1.0 + tilt[1]);
+    let ll = (lx * lx + ly * ly).sqrt().max(1e-5);
+    let (lx, ly) = (lx / ll, ly / ll);
+    // glass.js's light (0.75, 1, 0.85), a third of the way to the grove's colour
+    let mix = |c: u8, l: f32| (l * (1.0 - 0.35) + l * 0.35 * (c as f32 / 255.0) * 1.6).min(1.0);
+    let light = [mix(tint.r, 0.75), mix(tint.g, 1.0), mix(tint.b, 0.85)];
+    let d = |x: f32, y: f32| rounded(x, y, fw, fh, k);
+    // only the band along the edge: rows and columns near it, not the whole box
+    for y in 0..h {
+        let near_row = y < 5 || y + 5 > h;
+        for x in 0..w {
+            if !near_row && x >= 5 && x + 5 <= w && (k < 5.0 || (x as f32 > k + 4.0 && (x as f32) < fw - k - 4.0) || (y as f32 > k + 4.0 && (y as f32) < fh - k - 4.0)) {
+                continue;
+            }
+            let (qx, qy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dd = d(qx, qy);
+            if dd >= 0.0 || dd < -3.5 {
+                continue;
+            }
+            let e = 0.6;
+            let (gx, gy) = (d(qx + e, qy) - d(qx - e, qy), d(qx, qy + e) - d(qx, qy - e));
+            let gl = (gx * gx + gy * gy).sqrt().max(1e-5);
+            let sp = ((gx / gl) * lx + (gy / gl) * ly).max(0.0).powi(3);
+            let t = (-dd / 3.5).clamp(0.0, 1.0);
+            let a = sp * (1.0 - t * t * (3.0 - 2.0 * t)) * 0.9;
+            if a <= 0.0 {
+                continue;
+            }
+            let i = (y * w + x) * 4;
+            let order = if bgra { [2, 1, 0] } else { [0, 1, 2] };
+            for (c, l) in order.iter().zip(light) {
+                px[i + c] = (px[i + c] as f32 + l * a * 255.0).min(255.0) as u8;
+            }
+        }
+    }
+}
+
 /// Three box blurs of `k` pixels each way over 4-byte pixels (RGBA or BGRA alike), in place - as
 /// near a Gaussian as the eye tells, `k` about a third of the radius asked for; the edges held at
 /// their own colour. Frosted glass (`backdrop-filter: blur()`) on Windows and Phai OS.
@@ -503,6 +558,17 @@ mod tests {
         assert_eq!(moving.matches("<animateTransform").count(), 4);
         assert!(moving.len() < 125_000);
         assert_eq!(still.svg_moving(), still.svg());
+        // the rim: lit at the top edge (the light from above), dark at the bottom, nothing inside;
+        // tilted to the right, the right edge lights
+        let mut glass = vec![20u8; 60 * 40 * 4];
+        rim(&mut glass, 60, 40, 8.0, [0.0, 0.0], Color::rgb(0x10, 0xb9, 0x81), false);
+        let lum = |px: &[u8], x: usize, y: usize| px[(y * 60 + x) * 4..(y * 60 + x) * 4 + 3].iter().map(|v| *v as i32).sum::<i32>();
+        assert!(lum(&glass, 30, 0) > 3 * 20 + 150, "{}", lum(&glass, 30, 0));
+        assert_eq!(lum(&glass, 30, 39), 60);
+        assert_eq!(lum(&glass, 30, 20), 60);
+        let mut right = vec![20u8; 60 * 40 * 4];
+        rim(&mut right, 60, 40, 8.0, [1.6, 1.0], Color::rgb(0x10, 0xb9, 0x81), false);
+        assert!(lum(&right, 59, 20) > lum(&glass, 59, 20) + 50, "{} {}", lum(&right, 59, 20), lum(&glass, 59, 20));
         // frosted: a sharp edge spread, a flat colour kept
         let mut edge: Vec<u8> = (0..40).flat_map(|x| if x < 20 { [0, 0, 0, 255] } else { [200, 200, 200, 255] }).collect();
         blur(&mut edge, 40, 1, 3);

@@ -766,7 +766,8 @@ fn frost_picture(p: HWND) -> Option<(i32, i32)> {
     let s = style_of(p, Kind::Panel, State::default());
     let parent = unsafe { wm::GetParent(p) }.unwrap_or_default();
     let moment = window_style_of(p).backdrop.map(|g| grove_moment(parent, &g)).unwrap_or(0);
-    let key = (w, hh, format!("{s:?}"), moment);
+    let tilt = tilt_of(parent);
+    let key = (w, hh, format!("{s:?}{:.2}{:.2}", tilt[0], tilt[1]), moment);
     let new = {
         let mut f = FROSTED.lock().unwrap_or_else(|e| e.into_inner());
         let list = f.get_or_insert_with(HashMap::new).entry(parent.0 as isize).or_default();
@@ -777,10 +778,14 @@ fn frost_picture(p: HWND) -> Option<(i32, i32)> {
         }
         new
     };
-    // a panel the window did not know was frosted: its grove drawn again, the card's lens at it
+    // a panel the window did not know was frosted: its grove drawn again, the card's lens at it,
+    // and the window's timer on (its light follows the pointer)
     if new {
         unsafe {
             let _ = Gdi::InvalidateRect(Some(parent), None, true);
+            if !motion_off() {
+                wm::SetTimer(Some(parent), TIMER_GROVE, (1000.0 / GROVE_FPS) as u32, None);
+            }
         }
     }
     if FROSTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(p.0 as isize))).is_some_and(|f| f.key == key) {
@@ -804,9 +809,22 @@ fn frost_picture(p: HWND) -> Option<(i32, i32)> {
         let _ = windows::Win32::UI::Controls::DrawThemeParentBackground(p, mem, Some(&r));
         let radius = px(p, s.border_radius.unwrap_or(0) * 2);
         blur_inside(mem, &r, px(p, s.blur.unwrap_or(0)), radius);
-        paint_box(mem, r, s.background.unwrap_or(Color::TRANSPARENT), s.gradient.as_ref(), None, s.border_color.unwrap_or(Color::TRANSPARENT), px(p, s.border_width.unwrap_or(if s.border_color.is_some() { 1 } else { 0 })), radius);
+        // mirror glass: what is behind brighter and deeper (`brightness()`, `saturate()`)
         let _ = Gdi::GdiFlush();
-        let bgra = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize).to_vec();
+        if let Some(t) = s.tone {
+            theme::tone(std::slice::from_raw_parts_mut(bits as *mut u8, (w * hh * 4) as usize), t, true);
+        }
+        // its colour (a gradient: a sheen, its see-through kept) and its edge
+        if let Some(gr) = &s.gradient {
+            gr.over(std::slice::from_raw_parts_mut(bits as *mut u8, (w * hh * 4) as usize), w as usize, hh as usize, true);
+        }
+        paint_box(mem, r, if s.gradient.is_some() { Color::TRANSPARENT } else { s.background.unwrap_or(Color::TRANSPARENT) }, None, None, s.border_color.unwrap_or(Color::TRANSPARENT), px(p, s.border_width.unwrap_or(if s.border_color.is_some() { 1 } else { 0 })), radius);
+        let _ = Gdi::GdiFlush();
+        let mut bgra = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize).to_vec();
+        // the rim of light over the frost, where the edge faces the light (the pointer moves it)
+        if let Some(g) = window_style_of(p).backdrop {
+            theme::backdrop::rim(&mut bgra, w as usize, hh as usize, (radius / 2) as f32, tilt_of(parent), g.color, true);
+        }
         Gdi::SelectObject(mem, old);
         let _ = Gdi::DeleteObject(bmp.into());
         let _ = Gdi::DeleteDC(mem);
@@ -1065,7 +1083,13 @@ fn glass_on(root: HWND, k: i32) -> Vec<([f32; 4], f32)> {
 #[cfg(feature = "gpu")]
 fn grove_by_card(g: &theme::Grove, w: u32, h: u32, t: f64, glass: &[([f32; 4], f32)]) -> Option<Vec<u8>> {
     let c = g.color;
-    phai_gpu::draw(&phai_gpu::Scene { width: w, height: h, time: (t * g.speed as f64) as f32, tilt: [0.0, 0.0], color: [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0], layers: g.layers as u32, glass: glass.to_vec() })
+    phai_gpu::draw(&phai_gpu::Scene { width: w, height: h, time: (t * g.speed as f64) as f32, tilt: tilt_now(), color: [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0], layers: g.layers as u32, glass: glass.to_vec() })
+}
+
+/// The light's tilt for the card's picture now (its frosted panels' rims are drawn over the frost).
+#[cfg(feature = "gpu")]
+fn tilt_now() -> [f32; 2] {
+    [0.0, 0.0]
 }
 
 #[cfg(not(feature = "gpu"))]
@@ -1073,18 +1097,69 @@ fn grove_by_card(_: &theme::Grove, _: u32, _: u32, _: f64, _: &[([f32; 4], f32)]
     None
 }
 
+/// Where the light falls on each window's glass from, by the window: -1..1 each way, following the
+/// pointer (glass.js follows it, or a phone's tilt), eased.
+static TILTS: Mutex<Option<HashMap<isize, [f32; 2]>>> = Mutex::new(None);
+
+/// The light's tilt on window `w`'s glass (0, 0: from above, as when the pointer is in its middle).
+fn tilt_of(w: HWND) -> [f32; 2] {
+    TILTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(w.0 as isize)).copied()).unwrap_or([0.0, 0.0])
+}
+
+/// The light moved toward the pointer (eased, a step a tick); true when it moved enough to draw
+/// the glass again. Still when Windows asks for less movement.
+fn follow_pointer(root: HWND) -> bool {
+    if motion_off() {
+        return false;
+    }
+    let mut r = RECT::default();
+    let mut p = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = wm::GetWindowRect(root, &mut r);
+        let _ = wm::GetCursorPos(&mut p);
+    }
+    let (w, h) = ((r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32);
+    let want = [(((p.x - r.left) as f32 / w - 0.5) * 1.6).clamp(-1.0, 1.0), (((p.y - r.top) as f32 / h - 0.5) * 1.6).clamp(-1.0, 1.0)];
+    let mut map = TILTS.lock().unwrap_or_else(|e| e.into_inner());
+    let t = map.get_or_insert_with(HashMap::new).entry(root.0 as isize).or_insert([0.0, 0.0]);
+    let next = [t[0] + (want[0] - t[0]) * 0.35, t[1] + (want[1] - t[1]) * 0.35];
+    let moved = (next[0] - t[0]).abs() > 0.02 || (next[1] - t[1]).abs() > 0.02;
+    if moved {
+        *t = next;
+    }
+    moved
+}
+
 /// The next frame of a swaying grove: the window and every control on it drawn again (they show
-/// the backdrop through), unless the window is minimised or its grove is still now.
+/// the backdrop through), unless the window is minimised or its grove is still now. And the light
+/// on its frosted panels following the pointer: those drawn again when it moves.
 fn grove_tick(root: HWND) {
     let s = window_style_of(root);
     let sways = root_colors(root).0.is_none() && s.backdrop.is_some_and(|g| g.sways()) && !motion_off() && !held_still(root);
+    let panels: Vec<isize> = if s.backdrop.is_some() { FROSTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(root.0 as isize)).cloned()).unwrap_or_default() } else { Vec::new() };
     unsafe {
-        if !sways {
+        if !sways && panels.is_empty() {
             let _ = wm::KillTimer(Some(root), TIMER_GROVE);
             let _ = Gdi::InvalidateRect(Some(root), None, true);
             return;
         }
         if wm::IsIconic(root).as_bool() || !wm::IsWindowVisible(root).as_bool() {
+            return;
+        }
+        let lit = !panels.is_empty() && follow_pointer(root);
+        if !sways {
+            // a still grove: only the frosted panels and what lies on them, when the light moved
+            if lit {
+                for q in panels {
+                    let p = HWND(q as *mut _);
+                    let mut r = RECT::default();
+                    let _ = wm::GetWindowRect(p, &mut r);
+                    let mut pts = [windows::Win32::Foundation::POINT { x: r.left, y: r.top }, windows::Win32::Foundation::POINT { x: r.right, y: r.bottom }];
+                    Gdi::MapWindowPoints(None, Some(root), &mut pts);
+                    let area = RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y };
+                    let _ = Gdi::RedrawWindow(Some(root), Some(&area), None, Gdi::RDW_INVALIDATE | Gdi::RDW_ERASE | Gdi::RDW_ALLCHILDREN);
+                }
+            }
             return;
         }
         *GROVE_FRAMES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(root.0 as isize).or_insert(0) += 1;

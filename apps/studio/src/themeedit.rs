@@ -699,7 +699,7 @@ impl Editor {
                         "border-width" => look.border_width.map(|n| n.to_string()),
                         "border-radius" => look.border_radius.map(|n| n.to_string()),
                         "padding" => look.padding.map(|n| n.to_string()),
-                        "backdrop-filter" => look.blur.map(|n| format!("blur({n}px)")),
+                        "backdrop-filter" => look.blur.map(|n| match look.tone { Some((b, sa)) => format!("blur({n}px) brightness({b}) saturate({sa})"), None => format!("blur({n}px)") }),
                         "background-image" => look.gradient.as_ref().map(|g| g.css()).or(look.backdrop.map(|g| g.css())),
                         "box-shadow" => look.shadow.flatten().map(|s| s.css()),
                         _ => look.font_weight.map(|n| n.to_string()),

@@ -121,7 +121,13 @@ window { background-image: grove(var(--accent)); }   /* สีหลักขอ
 <p><b>แก้วฝ้า</b> ใช้คำของ CSS เอง <code>backdrop-filter: blur(14px)</code> กับพื้นโปร่งใส สิ่งที่อยู่ข้างหลังเบลอลงตามที่บอก มุมโค้งและขอบตามธีม และ control ที่วางบนแผงเห็นแก้วฝ้าของแผง เว็บใช้ของเบราว์เซอร์เอง:</p>
 <pre><code>panel.card { backdrop-filter: blur(14px); background: rgba(255, 255, 255, 0.07);
              border-color: rgba(255, 255, 255, 0.2); border-radius: 14px; }</code></pre>
-<p>คลังธีมมีชุด <b>ป่าไผ่</b> (<code>phai:grove</code>) ที่รวมทั้งสองอย่างไว้แล้ว: แก้วไผ่ + ป่าไผ่หลังทุกหน้าต่าง + การ์ดแก้วฝ้า</p>
+<p>ขอบของแก้วมีแสง ทิศของแสงตามเมาส์ (บนเว็บตามการเอียงมือถือด้วย) และวาดทับบนแก้ว ไม่ถูกเบลอ</p>
+<p><b>กระจกสะท้อน</b> ก็ใช้คำของ CSS เอง: <code>brightness()</code> และ <code>saturate()</code> ใน <code>backdrop-filter</code> ทำให้ด้านหลังสว่างและสีจัดขึ้น ส่วน <code>background-image</code> แบบโปร่งใสเป็นแถบเงาสะท้อน:</p>
+<pre><code>panel.mirror { backdrop-filter: blur(3px) brightness(1.3) saturate(1.4);
+               background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 60%);
+               border-color: rgba(255, 255, 255, 0.45); border-radius: 14px; }</code></pre>
+<figure><img class="shot" src="img/theme-mirror.png" alt="แผงแก้วฝ้าและแผงกระจกสะท้อนบนป่าไผ่" width="640"><figcaption>ซ้าย แก้วฝ้า (card) ขวา กระจกสะท้อน (mirror)</figcaption></figure>
+<p>คลังธีมมีชุด <b>ป่าไผ่</b> (<code>phai:grove</code>) ที่รวมไว้แล้ว: แก้วไผ่ + ป่าไผ่หลังทุกหน้าต่าง + การ์ดแก้วฝ้า + <code>panel.mirror</code></p>
 <figure><img class="shot" src="img/theme-grove.png" alt="ฟอร์มเข้าสู่ระบบบนป่าไผ่ การ์ดเป็นแก้วฝ้า บน Windows และ Phai OS" width="760"><figcaption>ฟอร์มเดียวกัน ธีมเดียวกัน: ซ้าย Windows ขวา Phai OS การ์ดเบลอป่าไผ่ข้างหลัง ตัวหนังสือนอกการ์ดเห็นป่าไผ่ชัด</figcaption></figure>
 <p>ปุ่มหรือ control อื่นที่เขียน <code>backdrop-filter</code> ก็เป็นแก้วฝ้าได้ (ข้างในขอบโค้งเบลอ นอกขอบยังคม) บนเว็บ ถ้าเบราว์เซอร์มี WebGL ป่าไผ่วาดเป็นสามมิติ (ยกมาจาก glass.js ของ Phai OS) มีเลนส์หักแสงที่ขอบของทุก control ที่เป็นแก้วฝ้า และแสงขอบตามการเอียงมือถือหรือเมาส์ ถ้าไม่มี WebGL หรือปิด JavaScript ก็ใช้ภาพ SVG แทน บน Windows และ Phai OS เครื่องที่มีการ์ดจอก็วาดป่าไผ่ฉากเดียวกันนี้ (เลนส์และแสงขอบที่การ์ดแก้วฝ้า) ด้วยการ์ดจอ เครื่องที่ไม่มีใช้ป่าไผ่ที่ CPU วาด</p>
 <figure><img class="shot" src="img/theme-glass-web.png" alt="ป่าไผ่สามมิติบนหน้าเว็บ การ์ดแก้วฝ้ามีแสงขอบ" width="640"><figcaption>หน้าเว็บที่ Studio สร้าง: ป่าไผ่สามมิติ การ์ดแก้วฝ้ามีแสงที่ขอบ</figcaption></figure>
