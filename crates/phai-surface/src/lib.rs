@@ -50,7 +50,7 @@ pub use edit::{Edit, EditKey};
 pub use combo::Combo;
 pub use launcher::Launcher;
 pub use list::{Column, List, ListHit, ListKey, Row, View};
-pub use menu::{Menu, MenuHit, MenuItem, MenuKey};
+pub use menu::{Card as MenuCard, Menu, MenuHit, MenuItem, MenuKey};
 pub use pixels::Pixels;
 pub use backstage::{Press as BackstagePress, RecentFile, State as BackstageState};
 pub use taskpane::{Page as PanePage, Press as TaskPanePress, Row as PaneRow, State as TaskPaneState};
@@ -85,6 +85,10 @@ impl Rect {
     }
     pub fn contains(&self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
+    }
+    /// Whether the two share any pixel.
+    pub fn intersects(&self, o: &Rect) -> bool {
+        self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
     }
     /// Larger by `d` on every side (smaller when `d` is negative).
     pub fn grow(&self, d: i32) -> Rect {

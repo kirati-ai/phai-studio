@@ -17,8 +17,25 @@
 //! [`MenuItem::grid`]. A click on a square sends `<id>:<columns>x<rows>` (`table_grid:3x2`), the
 //! squares from the top left to the pointer lit. The pointer's square is found as phai-app asks
 //! for the springs to light ([`Menu::hover_key`]) and kept in [`Menu::grid_at`].
+//!
+//! A row of pictures to choose from (a spreadsheet's table styles under Format as Table: each style
+//! a small drawn table; phai-office's ปล้องไผ่, 2026-12-08): [`MenuItem::cards`], each card its own
+//! id, words (said when the pointer rests on it) and picture; headings between rows of cards make
+//! the gallery's sections. The menu is as wide as its widest row of cards.
 
-use crate::{fit, fit_face, rgba, Painter, Rect, Rgb, Theme};
+use crate::{fit, fit_face, rgba, Painter, Picture, Rect, Rgb, Theme};
+
+/// A card in a row of pictures ([`MenuItem::cards`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    /// What a click on it sends the program.
+    pub id: String,
+    /// Its name (its tip).
+    pub words: String,
+    pub picture: Picture,
+    /// The one in force (a table's style): ringed in the accent.
+    pub chosen: bool,
+}
 
 /// One row of a menu.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,9 +70,30 @@ pub struct MenuItem {
     /// program hears of it as of a row's small button ([`MenuHit::Part`]) and may change the
     /// open menu's rows (`live.menu`).
     pub stays: bool,
+    /// A row of pictures to choose one of ([`MenuItem::cards`]); empty for any other row.
+    pub cards: Vec<Card>,
 }
 
+/// The room round a card's picture, and between cards.
+const CARD_PAD: i32 = 4;
+const CARD_GAP: i32 = 4;
+
 impl MenuItem {
+    /// A row of picture cards (Format as Table's styles): a click on one sends its id.
+    pub fn cards(cards: Vec<Card>) -> MenuItem {
+        MenuItem { cards, ..MenuItem::default() }
+    }
+    /// A card's size in this row: the largest picture and its room.
+    fn card_size(&self) -> (i32, i32) {
+        let w = self.cards.iter().map(|c| c.picture.w as i32).max().unwrap_or(0);
+        let h = self.cards.iter().map(|c| c.picture.h as i32).max().unwrap_or(0);
+        (w + 2 * CARD_PAD, h + 2 * CARD_PAD)
+    }
+    /// Where each card of this row lies in the row's place `r`.
+    pub fn card_rects(&self, r: Rect) -> Vec<Rect> {
+        let (w, h) = self.card_size();
+        (0..self.cards.len() as i32).map(|i| Rect::new(r.x + 6 + i * (w + CARD_GAP), r.y + (r.h - h) / 2, w, h)).collect()
+    }
     pub fn new(id: &str, words: &str) -> MenuItem {
         MenuItem { id: id.into(), words: words.into(), ..MenuItem::default() }
     }
@@ -111,16 +149,18 @@ impl MenuItem {
         MenuItem { id: id.into(), words: words.into(), grid: (cols.clamp(1, 32), rows.clamp(1, 32)), ..MenuItem::default() }
     }
     fn is_line(&self) -> bool {
-        !self.heading && self.id.is_empty() && self.words.is_empty()
+        !self.heading && self.id.is_empty() && self.words.is_empty() && self.cards.is_empty()
     }
     /// What the keys may light and Enter choose: a row of words, not off, without small buttons.
     fn choosable(&self) -> bool {
-        !self.heading && !self.is_line() && !self.off && self.parts.is_empty() && self.grid.0 == 0
+        !self.heading && !self.is_line() && !self.off && self.parts.is_empty() && self.grid.0 == 0 && self.cards.is_empty()
     }
     /// Its height: a line's, a heading's or a row's (`rows`: [`row`] and [`head`], asked once).
     fn tall(&self, rows: (i32, i32)) -> i32 {
         if self.grid.0 > 0 {
             rows.0 + self.grid.1 as i32 * GRID + 10
+        } else if !self.cards.is_empty() {
+            self.card_size().1 + CARD_GAP
         } else if self.is_line() {
             LINE
         } else if self.heading {
@@ -201,6 +241,10 @@ pub struct Menu {
     /// The square of a grid row the pointer is over, (column, row) from 0, kept while the pointer
     /// is asked about ([`Menu::hover_key`]); none off the squares.
     pub grid_at: GridAt,
+    /// The top of what opened it (a cell, a button), when the menu may go above it: a menu that does
+    /// not fit below is then put with its bottom there (a spreadsheet's list near the window's
+    /// bottom opens upward from its cell), not over what opened it.
+    pub above: Option<i32>,
 }
 
 /// Where an open menu lies in a window ([`Menu::frame`]).
@@ -426,7 +470,9 @@ impl Menu {
             .unwrap_or(0);
         // a grid is as wide as its squares and room round them
         let grid_w = items.iter().filter(|i| i.grid.0 > 0).map(|i| i.grid.0 as i32 * GRID + 28).max().unwrap_or(0);
-        let width = (widest + 72).clamp(200, 360).max(grid_w);
+        // a row of cards is as wide as its cards
+        let cards_w = items.iter().filter(|i| !i.cards.is_empty()).map(|i| i.cards.len() as i32 * (i.card_size().0 + CARD_GAP) + 24).max().unwrap_or(0);
+        let width = (widest + 72).clamp(200, 360).max(grid_w).max(cards_w);
         Menu { items, right: title.x - 4 + width, top: title.bottom() + 4, width, from: name.into(), ..Menu::default() }
     }
 
@@ -443,6 +489,8 @@ impl Menu {
         let room = area.h.max(0);
         let (y, h) = if self.top + full <= area.bottom() {
             (self.top, full)
+        } else if let Some(t) = self.above.filter(|t| t - full - 2 >= area.y && t - 2 <= area.bottom()) {
+            (t - 2 - full, full)
         } else if full <= room {
             (area.bottom() - full, full)
         } else {
@@ -533,6 +581,12 @@ impl Menu {
         if item.grid.0 > 0 {
             return match grid_square(item, r, x, y) {
                 Some((c, rw)) => MenuHit::Item(format!("{}:{}x{}", item.id, c + 1, rw + 1)),
+                None => MenuHit::Inside,
+            };
+        }
+        if !item.cards.is_empty() {
+            return match item.cards.iter().zip(item.card_rects(r)).find(|(_, cr)| cr.contains(x, y)) {
+                Some((c, _)) => MenuHit::Item(c.id.clone()),
                 None => MenuHit::Inside,
             };
         }
@@ -722,6 +776,10 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
             draw_grid(p, item, r, t, m.grid_at.get());
             continue;
         }
+        if !item.cards.is_empty() {
+            draw_cards(p, item, r, t, lit);
+            continue;
+        }
         draw_row(p, item, r, t, lit(&item.id).max(if m.lit == Some(i) { 1.0 } else { 0.0 }), lit);
     }
     if let (Some(up), Some(down)) = (f.up, f.down) {
@@ -774,6 +832,27 @@ fn draw_grid(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, at: Optio
             let (fill, rim) = if on { (rgba(a.0, a.1, a.2, 70), rgba(a.0, a.1, a.2, 255)) } else { (rgba(t.dim.0, t.dim.1, t.dim.2, 14), rgba(t.dim.0, t.dim.1, t.dim.2, 90)) };
             p.round(sq, 2.0, &mut |_, _, d| if d > -1.2 { rim } else { fill });
         }
+    }
+}
+
+/// A row of picture cards: each picture on white in a thin rim, the one under the pointer lit, the
+/// one in force ringed in the accent.
+fn draw_cards(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32) {
+    let a = t.accent;
+    for (c, cr) in item.cards.iter().zip(item.card_rects(r)) {
+        let k = lit(&c.id);
+        let rim = if c.chosen {
+            rgba(a.0, a.1, a.2, 255)
+        } else if k > 0.01 {
+            rgba(a.0, a.1, a.2, (90.0 + 160.0 * k.min(1.0)) as u8)
+        } else {
+            rgba(t.dim.0, t.dim.1, t.dim.2, 50)
+        };
+        let width = if c.chosen || k > 0.5 { -2.2 } else { -1.2 };
+        p.round(cr, 3.0, &mut |_, _, d| if d > width { rim } else { rgba(255, 255, 255, 255) });
+        let pic = &c.picture;
+        let (pw, ph) = (pic.w as i32, pic.h as i32);
+        p.image(&pic.rgba, pic.w, pic.h, Rect::new(cr.x + (cr.w - pw) / 2, cr.y + (cr.h - ph) / 2, pw, ph));
     }
 }
 
@@ -863,6 +942,80 @@ mod tests {
     /// A grid of squares to choose a size on (Word's Insert Table): the pointer's square is found as
     /// the springs are asked for, a click sends the size, the squares are not for the keys, and a
     /// menu with one is as wide as its squares.
+    #[test]
+    fn rows_of_picture_cards_choose_by_the_card_and_set_the_menu_s_width() {
+        let pic = Picture::new(56, 42, vec![200u8; 56 * 42 * 4]);
+        let card = |id: &str| Card { id: id.into(), words: id.into(), picture: pic.clone(), chosen: id == "s:3" };
+        let items = vec![
+            MenuItem::heading("สีอ่อน"),
+            MenuItem::cards((0..7).map(|k| card(&format!("s:{k}"))).collect()),
+            MenuItem::cards((7..10).map(|k| card(&format!("s:{k}"))).collect()),
+            MenuItem::line(),
+            MenuItem::new("new_style", "สไตล์ตารางใหม่…"),
+        ];
+        let m = Menu::from_bar(items, "", Rect::new(100, 20, 80, 30));
+        let area = Rect::new(0, 0, 1360, 800);
+        assert!(m.width >= 7 * (56 + 8 + 4), "as wide as seven cards: {}", m.width);
+        let (_, rows) = m.places(area);
+        assert_eq!(rows[1].h, 42 + 8 + 4);
+        let cards = m.items[1].card_rects(rows[1]);
+        assert_eq!(cards.len(), 7);
+        let c = cards[2];
+        assert_eq!(m.hit(area, c.x + 5, c.y + 5), MenuHit::Item("s:2".into()));
+        assert_eq!(m.hover_key(area, c.x + 5, c.y + 5).as_deref(), Some("menu#s:2"));
+        // between two cards and past the last of a short row: nothing
+        assert_eq!(m.hit(area, c.right() + 1, c.y + 5), MenuHit::Inside);
+        let short = m.items[2].card_rects(rows[2]);
+        assert_eq!(m.hit(area, short[2].right() + 30, short[2].y + 5), MenuHit::Inside);
+        assert_eq!(m.hit(area, short[1].x + 3, short[1].y + 3), MenuHit::Item("s:8".into()));
+        // the keys pass the cards by, to the row of words
+        let mut k = m.clone();
+        k.key(area, MenuKey::Down);
+        assert_eq!(k.lit, Some(4));
+        // drawn: a picture a card
+        struct Pics(usize);
+        impl Painter for Pics {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn image(&mut self, _: &[u8], w: usize, h: usize, d: Rect) {
+                assert_eq!((w, h, d.w, d.h), (56, 42, 56, 42));
+                self.0 += 1;
+            }
+        }
+        let mut p = Pics(0);
+        draw(&mut p, &m, area, &Theme::LIGHT, &|_| 0.0);
+        assert_eq!(p.0, 10);
+    }
+
+    #[test]
+    fn a_menu_near_the_bottom_opens_above_what_opened_it() {
+        let items: Vec<MenuItem> = (0..8).map(|k| MenuItem::new(&format!("v{k}"), "ค่า")).collect();
+        let area = Rect::new(0, 0, 800, 600);
+        // under a cell at y 560..580: no room below, so its bottom sits at the cell's top
+        let mut m = Menu::from_bar(items.clone(), "", Rect::new(100, 560, 80, 20));
+        m.above = Some(560);
+        let f = m.frame(area);
+        assert_eq!(f.paper.bottom(), 558, "above the cell, not over it");
+        // room below: under the cell as before
+        let mut low = Menu::from_bar(items.clone(), "", Rect::new(100, 100, 80, 20));
+        low.above = Some(100);
+        assert_eq!(low.frame(area).paper.y, 124);
+        // no room above either: moved up as before, inside the window
+        let tall: Vec<MenuItem> = (0..40).map(|k| MenuItem::new(&format!("v{k}"), "ค่า")).collect();
+        let mut t = Menu::from_bar(tall, "", Rect::new(100, 300, 80, 20));
+        t.above = Some(300);
+        let f = t.frame(area);
+        assert!(f.paper.y >= 0 && f.paper.bottom() <= 600);
+    }
+
     #[test]
     fn a_grid_row_chooses_a_size_by_the_square_under_the_pointer() {
         let items = vec![MenuItem::grid("table_grid", "แทรกตาราง", 10, 8).sample("ตาราง"), MenuItem::line(), MenuItem::new("table_dialog", "แทรกตาราง…")];

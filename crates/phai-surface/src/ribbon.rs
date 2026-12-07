@@ -34,7 +34,7 @@
 //! the tab before it comes back. The row never outgrows the window: tabs narrow, then the ordinary ones
 //! not chosen leave it.
 
-use crate::{fit, menu::MenuItem, rgba, Painter, Rect, Rgb, Theme};
+use crate::{fit, menu::MenuItem, rgba, Painter, Picture, Rect, Rgb, Theme};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -185,6 +185,10 @@ pub struct State {
     pub boxes: HashMap<String, String>,
     /// The card chosen in each gallery (the style where the caret is).
     pub chosen: HashMap<String, usize>,
+    /// Pictures the program draws for a gallery's cards, by the gallery's id, one a card in order
+    /// (a spreadsheet's table styles, each a small table): a card with a picture shows it in place of
+    /// the words sample; its name is its tip. A card past the list shows the sample.
+    pub pictures: HashMap<String, Vec<Picture>>,
     /// The contextual tabs in the row now, by id ([`State::set_contexts`] keeps it).
     pub contexts: HashSet<String>,
     /// The tab that was shown before a contextual one was chosen as it appeared.
@@ -887,7 +891,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                     Column::Gallery(g) if g.id == *id => Some(&g.names),
                     _ => None,
                 });
-                if let Some(name) = names.and_then(|ns| ns.get(*n)) {
+                let pic = st.pictures.get(id).and_then(|v| v.get(*n));
+                if let Some(pic) = pic {
+                    draw_picture_card(p, *pr, pic, st.chosen.get(id) == Some(n), k, t);
+                } else if let Some(name) = names.and_then(|ns| ns.get(*n)) {
                     draw_card(p, *pr, name, *n, st.chosen.get(id) == Some(n), k, t);
                 }
             }
@@ -1064,6 +1071,23 @@ fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k
     }
 }
 
+/// A card of a gallery that shows the program's picture (a table style), centred on white.
+fn draw_picture_card(p: &mut dyn Painter, r: Rect, pic: &Picture, chosen: bool, k: f32, t: &Theme) {
+    let rim = if chosen {
+        Theme::solid(t.accent)
+    } else if k > 0.01 {
+        rgba(t.accent.0, t.accent.1, t.accent.2, (150.0 * k.min(1.0)) as u8)
+    } else {
+        rgba(0, 0, 0, 40)
+    };
+    let width = if chosen { -2.2 } else { -1.2 };
+    p.round(r, 4.0, &mut |_, _, d| if d > width { rim } else { rgba(255, 255, 255, 255) });
+    let (w, h) = ((pic.w as i32).min(r.w - 4), (pic.h as i32).min(r.h - 4));
+    if w > 0 && h > 0 && w == pic.w as i32 && h == pic.h as i32 {
+        p.image(&pic.rgba, pic.w, pic.h, Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h));
+    }
+}
+
 /// A card of a gallery of styles: a sheet of paper showing the style on Thai words, its name under.
 fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, chosen: bool, k: f32, t: &Theme) {
     let rim = if chosen {
@@ -1150,6 +1174,20 @@ mod tests {
 แสดง
   check ruler | ไม้บรรทัด
 ";
+
+    #[test]
+    fn a_gallery_s_cards_show_the_program_s_pictures() {
+        let spec = parse(WORD);
+        let mut st = State::default();
+        let area = Rect::new(0, 0, 1400, 106);
+        let mut p = Mono::default();
+        draw(&mut p, area, &spec, Some(&st), &Theme::LIGHT, "", &|_| 0.0);
+        let before = p.pictures;
+        st.pictures.insert("style".into(), vec![Picture::new(50, 36, vec![0u8; 50 * 36 * 4]); 2]);
+        let mut q = Mono::default();
+        draw(&mut q, area, &spec, Some(&st), &Theme::LIGHT, "", &|_| 0.0);
+        assert_eq!(q.pictures, before + 2, "two cards drew the program's pictures, the third its sample");
+    }
 
     #[test]
     fn the_words_say_tabs_groups_and_commands() {

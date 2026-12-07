@@ -77,6 +77,10 @@ pub struct Tip {
     pub at: At,
     pub title: String,
     pub text: String,
+    /// A place the message must not cover (a list opened under its cell, in the window's pixels):
+    /// the message goes to its right, or to its left when the window has no room there, as a
+    /// spreadsheet moves its input message aside for the list.
+    pub beside: Option<crate::Rect>,
 }
 
 /// An icon's side at 100 per cent.
@@ -373,6 +377,13 @@ pub(super) fn draw_marks(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
             }
             if y + h > area.bottom() {
                 y = (c.y - h - 6).max(area.y);
+            }
+            if let Some(b) = tip.beside.filter(|b| b.w > 0 && b.h > 0) {
+                // beside the list: at its right (its top), else its left, never over it
+                if Rect::new(x, y, width, h).intersects(&b) {
+                    x = if b.right() + 4 + width <= area.right() { b.right() + 4 } else { (b.x - 4 - width).max(area.x) };
+                    y = b.y.clamp(area.y, (area.bottom() - h).max(area.y));
+                }
             }
             let bx = Rect::new(x, y, width, h);
             p.fill(bx, rgba(120, 120, 120, 255));

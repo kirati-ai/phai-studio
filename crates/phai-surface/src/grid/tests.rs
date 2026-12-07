@@ -615,8 +615,8 @@ fn filter_buttons_sit_in_the_header_row_and_a_press_names_the_column() {
     let b2 = g.cell_rect(R, At::new(1, 1)).unwrap();
     let b = g.filter_button(R, 1).unwrap();
     assert!(b.right() <= b2.right() && b.x > b2.x + b2.w / 2 && b.bottom() <= b2.bottom());
-    assert_eq!(g.hit(R, b.x + 2, b.y + 2), Part::Filter(1));
-    assert_eq!(g.press(R, b.x + 2, b.y + 2, false, &NoCells), Did::FilterButton { col: 1, at: b });
+    assert_eq!(g.hit(R, b.x + 2, b.y + 2), Part::Filter(At::new(1, 1)));
+    assert_eq!(g.press(R, b.x + 2, b.y + 2, false, &NoCells), Did::FilterButton { row: 1, col: 1, at: b });
     assert_eq!(g.active, At::new(0, 0), "a button press chooses nothing");
     // the cell's left part is the cell; E2 (past the last column) and B3 have no button
     assert_eq!(g.hit(R, b2.x + 3, b2.y + 3), Part::Cell(At::new(1, 1)));
@@ -631,6 +631,43 @@ fn filter_buttons_sit_in_the_header_row_and_a_press_names_the_column() {
     // filtered rows' numbers are blue; the header row scrolled away: no buttons, no hit
     g.top = 10;
     assert_eq!(g.filter_button(R, 1), None);
+}
+
+#[test]
+fn tables_have_their_own_filter_rows_and_a_press_names_the_row() {
+    // the sheet's filter on row 2 and two tables' header rows (row 5, columns B:C; row 9, D:E)
+    let mut g = Grid { filter: Some(Filter { row: 1, first: 0, last: 1, end: 3, ..Filter::default() }), ..Grid::default() };
+    g.filters = vec![Filter { row: 4, first: 1, last: 2, end: 7, ..Filter::default() }, Filter { row: 8, first: 3, last: 4, end: 12, on: [4u32].into_iter().collect(), ..Filter::default() }];
+    for (row, col) in [(1, 0), (4, 2), (8, 3)] {
+        let b = g.filter_button_at(R, At::new(row, col)).unwrap();
+        assert_eq!(g.hit(R, b.x + 2, b.y + 2), Part::Filter(At::new(row, col)));
+        assert_eq!(g.press(R, b.x + 2, b.y + 2, false, &NoCells), Did::FilterButton { row, col, at: b });
+    }
+    // no button outside a header row or its columns
+    assert_eq!(g.filter_button_at(R, At::new(4, 3)), None);
+    assert_eq!(g.filter_button_at(R, At::new(5, 1)), None);
+    assert_eq!(g.filter_of(At::new(8, 4)).map(|f| f.end), Some(12));
+    // a thousand tables: only the rows in view draw buttons
+    g.filters = (0..1000u32).map(|k| Filter { row: k * 30, first: 0, last: 5, end: k * 30 + 20, ..Filter::default() }).collect();
+    let mut p = Count::default();
+    draw_over(&mut p, R, &g, true, 0.0, &Theme::LIGHT);
+    assert!(p.fills < 2000, "{} fills", p.fills);
+}
+
+#[test]
+fn copied_cells_are_framed_by_marching_dashes_cut_to_the_view() {
+    let mut g = Grid { copied: Some((At::new(1, 1), At::new(3, 2))), ..Grid::default() };
+    let mut a = Count::default();
+    draw_over(&mut a, R, &g, true, 0.0, &Theme::LIGHT);
+    let mut none = Count::default();
+    g.copied = None;
+    draw_over(&mut none, R, &g, true, 0.0, &Theme::LIGHT);
+    assert!(a.fills > none.fills + 8, "the frame is drawn: {} against {}", a.fills, none.fills);
+    // a whole column copied: the frame is the view's height, not a million rows' dashes
+    g.copied = Some((At::new(0, 1), At::new(ROWS - 1, 1)));
+    let mut whole = Count::default();
+    draw_over(&mut whole, R, &g, true, 0.7, &Theme::LIGHT);
+    assert!(whole.fills < none.fills + 600, "{} fills", whole.fills);
 }
 
 #[test]
@@ -853,10 +890,18 @@ fn a_list_s_drop_arrow_sits_beside_its_cell_and_a_press_names_the_cell() {
     // rings and the message: only those in view are drawn, the message beside its cell
     g.top = 0;
     g.circles = (0..5_000).map(|r| At::new(r, 0)).collect();
-    g.tip = Some(Tip { at: At::new(1, 1), title: "จำนวน".into(), text: "ใส่ 1 ถึง 10".into() });
+    g.tip = Some(Tip { at: At::new(1, 1), title: "จำนวน".into(), text: "ใส่ 1 ถึง 10".into(), ..Tip::default() });
     let mut p = Marks::default();
     draw_over(&mut p, R, &g, true, 0.0, &Theme::LIGHT);
     let rings = p.rounds.iter().filter(|(_, n)| *n > 0).count();
     assert!(rings > 5 && rings < 60, "{rings} rings");
     assert!(p.words.iter().any(|w| w.0 == "จำนวน") && p.words.iter().any(|w| w.0 == "ใส่ 1 ถึง 10"));
+    // a list opened under the cell: the message goes to the list's right, never over it
+    let c = g.area_rect(R, At::new(1, 1)).unwrap();
+    let list = Rect::new(c.x, c.bottom() + 1, 200, 160);
+    g.tip.as_mut().unwrap().beside = Some(list);
+    let mut q = Marks::default();
+    draw_over(&mut q, R, &g, true, 0.0, &Theme::LIGHT);
+    let x = q.words.iter().find(|w| w.0 == "จำนวน").unwrap().1;
+    assert!(x >= list.right(), "the message at x {x}, the list ends at {}", list.right());
 }

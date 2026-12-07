@@ -32,7 +32,8 @@
 //! view leave no room to scroll and nothing breaks; wrapped words never run over their cell.
 //!
 //! A spreadsheet's AutoFilter ([`Grid::filter`]) puts a button in each cell of its header row (a
-//! press gives [`Did::FilterButton`] for the program's list of values); the small square at the
+//! press gives [`Did::FilterButton`] for the program's list of values; a sheet's tables have their
+//! own, [`Grid::filters`]); cells copied are framed by marching dashes ([`Grid::copied`]); the small square at the
 //! choice's corner is the fill handle (dragged, it shows the cells it reaches and leaves
 //! [`Grid::filled`] for the program to fill); the sheet zooms ([`Grid::zoom`], 10 to 400 per cent:
 //! sizes, words and headings drawn bigger or smaller, the program's sizes kept as they are).
@@ -307,8 +308,10 @@ pub enum Did {
     Scrolled,
     /// A column's width or a row's height changed ([`Grid::widths`], [`Grid::heights`]).
     Sized,
-    /// A filter button was pressed: its column, and where the button is (the list opens under it).
-    FilterButton { col: u32, at: crate::Rect },
+    /// A filter button was pressed: its header row and column, and where the button is (the list
+    /// opens under it). The row tells the sheet's filter ([`Grid::filter`]) from a table's
+    /// ([`Grid::filters`]).
+    FilterButton { row: u32, col: u32, at: crate::Rect },
     /// The drop arrow of a cell with a list ([`Grid::list_button`]) was pressed: the cell, and
     /// where the arrow is (the list opens under the cell).
     ListButton { at: At, rect: crate::Rect },
@@ -357,8 +360,8 @@ pub enum Part {
     VTrack(bool),
     HThumb,
     HTrack(bool),
-    /// A filter button in the header row: its column.
-    Filter(u32),
+    /// A filter button in a header row: its cell.
+    Filter(At),
     /// The fill handle at the choice's corner.
     Fill,
     /// The drop arrow beside a cell with a list.
@@ -423,6 +426,9 @@ pub struct Grid {
     pub frozen: At,
     /// An AutoFilter's buttons, if the sheet has one.
     pub filter: Option<Filter>,
+    /// More rows of filter buttons, each its own (a spreadsheet's tables: each table's header row
+    /// has its AutoFilter). Drawn and pressed as [`Grid::filter`]'s; only those in view are drawn.
+    pub filters: Vec<Filter>,
     /// How big the sheet is drawn, in per cent (100: as the program's sizes say).
     pub zoom: u16,
     /// While the fill handle is dragged: the cells it reaches (the choice grown, or shrunk to clear).
@@ -437,6 +443,9 @@ pub struct Grid {
     pub circles: Vec<At>,
     /// A message beside a cell (a validation's input message).
     pub tip: Option<Tip>,
+    /// The cells copied or cut, framed by moving dashes (a spreadsheet's "marching ants") until the
+    /// program clears it (Escape, typing, a paste of cut cells). Drawn only where it is in view.
+    pub copied: Option<(At, At)>,
 }
 
 impl Default for Grid {
@@ -462,12 +471,14 @@ impl Default for Grid {
             merges: Vec::new(),
             frozen: At::default(),
             filter: None,
+            filters: Vec::new(),
             zoom: 100,
             fill: None,
             filled: None,
             list_button: None,
             circles: Vec::new(),
             tip: None,
+            copied: None,
         }
     }
 }
@@ -892,9 +903,9 @@ impl Grid {
             if self.editing.is_none() && self.list_button_rect(r).is_some_and(|b| b.contains(x, y)) {
                 return Part::List;
             }
-            if let (Some(f), Some(at)) = (&self.filter, self.cell_at(r, x, y)) {
-                if at.row == f.row && (f.first..=f.last).contains(&at.col) && self.filter_button(r, at.col).is_some_and(|b| b.contains(x, y)) {
-                    return Part::Filter(at.col);
+            if let Some(at) = self.cell_at(r, x, y) {
+                if self.filter_button_at(r, at).is_some_and(|b| b.contains(x, y)) {
+                    return Part::Filter(at);
                 }
             }
             if self.editing.is_none() && self.fill_handle(r).is_some_and(|h| h.contains(x, y)) {
@@ -933,7 +944,19 @@ impl Grid {
     /// that cell is in view.
     pub fn filter_button(&self, r: Rect, col: u32) -> Option<Rect> {
         let f = self.filter.as_ref().filter(|f| (f.first..=f.last).contains(&col))?;
-        let cell = self.cell_rect(r, At::new(f.row, col))?;
+        self.filter_button_at(r, At::new(f.row, col))
+    }
+
+    /// The filter (the sheet's or a table's) whose header row holds cell `at`.
+    pub fn filter_of(&self, at: At) -> Option<&Filter> {
+        self.filter.iter().chain(self.filters.iter()).find(|f| f.row == at.row && (f.first..=f.last).contains(&at.col))
+    }
+
+    /// Where the filter button of header cell `at` is (any filter's: [`Grid::filter`] or one of
+    /// [`Grid::filters`]), when that cell is in view.
+    pub fn filter_button_at(&self, r: Rect, at: At) -> Option<Rect> {
+        self.filter_of(at)?;
+        let cell = self.cell_rect(r, at)?;
         let s = (cell.h - 3).min(17).min(cell.w - 2);
         (s >= 6).then(|| Rect::new(cell.right() - 1 - s, cell.bottom() - 1 - s, s, s))
     }
@@ -1289,12 +1312,12 @@ impl Grid {
                 self.drag = Some(Drag::VThumb { y0: y, top0: self.top, span: self.v_span(r) });
                 false
             }
-            Part::Filter(col) => {
+            Part::Filter(cell) => {
                 if did != Did::Nothing {
                     return did;
                 }
-                return match self.filter_button(r, col) {
-                    Some(at) => Did::FilterButton { col, at },
+                return match self.filter_button_at(r, cell) {
+                    Some(at) => Did::FilterButton { row: cell.row, col: cell.col, at },
                     None => Did::Nothing,
                 };
             }
@@ -1515,7 +1538,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
     let lit_fill = rgba(a.0, a.1, a.2, if t.glass { 70 } else { 45 });
     let size = head_size() * g.scale();
     // the rows of a filtered range: their numbers blue, as a spreadsheet shows them
-    let filtered = g.filter.as_ref().filter(|f| !f.on.is_empty()).map(|f| (f.row + 1, f.end));
+    let filtered: Vec<(u32, u32)> = g.filter.iter().chain(g.filters.iter()).filter(|f| !f.on.is_empty()).map(|f| (f.row + 1, f.end)).collect();
     // the gridlines: one line a column and a row, not a box a cell
     if g.gridlines {
         let line = solid(GRIDLINE);
@@ -1569,7 +1592,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
         }
         p.fill(Rect::new(hr.x + 3, hr.bottom() - 1, hr.w - 6, 1), head_line);
         if *h >= 8 {
-            let blue = filtered.is_some_and(|(f0, f1)| (f0..=f1).contains(i));
+            let blue = filtered.iter().any(|&(f0, f1)| (f0..=f1).contains(i));
             let ink = if lit { if t.glass { t.text } else { a } } else if blue { (0, 102, 204) } else { head_ink };
             centred(p, hr, &(u64::from(*i) + 1).to_string(), size, ink, lit);
         }
@@ -1957,9 +1980,44 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, g: &Grid, focused: bool, phase: f
             dashed(p, s, rgba(90, 96, 104, 255));
         }
     }
+    if let Some((ca, cb)) = g.copied {
+        if let Some(s) = span_rect(r, g, ca, cb) {
+            marching(p, s, solid(a), phase);
+        }
+    }
     draw_filter_buttons(p, r, g, t);
     marks::draw_marks(p, r, g, t);
     p.clip(None);
+}
+
+/// The frame of cells copied: dashes of the accent on white, two pixels, moved along by `phase`
+/// (seconds) so that they march as the window is drawn again. Only the frame's sides are walked,
+/// a dash at a time, and `s` is already cut to the view (a whole column copied is the view's height).
+fn marching(p: &mut dyn Painter, s: Rect, ink: u32, phase: f32) {
+    let shift = if phase.is_finite() { ((phase * 16.0) as i64).rem_euclid(8) as i32 } else { 0 };
+    let white = rgba(255, 255, 255, 255);
+    p.fill(Rect::new(s.x, s.y, s.w, 2), white);
+    p.fill(Rect::new(s.x, s.bottom() - 1, s.w, 2), white);
+    p.fill(Rect::new(s.x, s.y, 2, s.h), white);
+    p.fill(Rect::new(s.right() - 1, s.y, 2, s.h), white);
+    let mut x = s.x - 8 + shift;
+    while x < s.right() {
+        let (a, b) = (x.max(s.x), (x + 4).min(s.right()));
+        if b > a {
+            p.fill(Rect::new(a, s.y, b - a, 2), ink);
+            p.fill(Rect::new(a, s.bottom() - 1, b - a, 2), ink);
+        }
+        x += 8;
+    }
+    let mut y = s.y - 8 + shift;
+    while y < s.bottom() {
+        let (a, b) = (y.max(s.y), (y + 4).min(s.bottom()));
+        if b > a {
+            p.fill(Rect::new(s.x, a, 2, b - a), ink);
+            p.fill(Rect::new(s.right() - 1, a, 2, b - a), ink);
+        }
+        y += 8;
+    }
 }
 
 /// A dashed outline round `s`, two pixels: four on, three off (only what is in view is drawn).
@@ -1983,13 +2041,23 @@ fn dashed(p: &mut dyn Painter, s: Rect, color: u32) {
 /// The filter buttons of the header row's cells in view: a small box with a down arrow; a column
 /// with a filter in force has the box in the accent with a funnel, the sorted one a small arrow.
 fn draw_filter_buttons(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
-    let Some(f) = &g.filter else { return };
-    if !g.rows_in_view(r).iter().any(|x| x.0 == f.row) {
+    if g.filter.is_none() && g.filters.is_empty() {
         return;
     }
+    let rows = g.rows_in_view(r);
+    let cols = g.cols_in_view(r);
+    for f in g.filter.iter().chain(g.filters.iter()) {
+        if rows.iter().any(|x| x.0 == f.row) {
+            draw_filter_row(p, r, g, f, &cols, t);
+        }
+    }
+}
+
+/// One filter's buttons in its header row, the columns in view (`cols`) only.
+fn draw_filter_row(p: &mut dyn Painter, r: Rect, g: &Grid, f: &Filter, cols: &[(u32, i32, i32)], t: &Theme) {
     let a = t.accent;
-    for (col, _, _) in g.cols_in_view(r).into_iter().filter(|(c, _, _)| (f.first..=f.last).contains(c)) {
-        let Some(b) = g.filter_button(r, col) else { continue };
+    for &(col, _, _) in cols.iter().filter(|(c, _, _)| (f.first..=f.last).contains(c)) {
+        let Some(b) = g.filter_button_at(r, At::new(f.row, col)) else { continue };
         let on = f.on.contains(&col);
         p.fill(b, rgba(150, 156, 164, 255));
         p.fill(Rect::new(b.x + 1, b.y + 1, b.w - 2, b.h - 2), if on { rgba(a.0, a.1, a.2, 255) } else { rgba(243, 244, 246, 255) });
