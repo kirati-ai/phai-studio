@@ -1239,12 +1239,15 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 // words are never bold unless the form says so (the owner, 2026-12-04: "toolbar ไม่เอา
                 // bold"; 2026-12-05: "font ก้ไม่ต้องเอา bold ด้วย")
                 let bold = c.bold;
+                // off: quieter than dim words, halfway to the window's own colour (as a greyed button)
+                let half = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
+                let quiet = (half(t.dim.0, t.window.0), half(t.dim.1, t.window.1), half(t.dim.2, t.window.2));
                 if off {
-                    ink = Some(t.dim);
+                    ink = Some(quiet);
                 }
                 if !c.image.is_empty() && words.is_empty() {
                     // an icon alone, in the middle; a flat one checked (a page bookmarked: ☆) in the accent
-                    let ink = if off { t.dim } else if flat && live.checked.contains(c.id) { t.accent } else { t.text };
+                    let ink = if off { quiet } else if flat && live.checked.contains(c.id) { t.accent } else { t.text };
                     p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, ink);
                 } else if c.image.is_empty() {
                     let w = p.width(words, size, bold) as i32;
@@ -1869,7 +1872,8 @@ mod tests {
         assert!(BAR.hit(area, &live, 20, 20).is_none(), "off: nothing to click");
         let mut p = Paper::new(100, 50);
         draw(&mut p, &BAR, area, &live, None);
-        assert_eq!(p.icons[0].3, Theme::PHAI.dim, "its icon quiet");
+        let (d, w) = (Theme::PHAI.dim, Theme::PHAI.window);
+        assert_eq!(p.icons[0].3, (((d.0 as u16 + w.0 as u16) / 2) as u8, ((d.1 as u16 + w.1 as u16) / 2) as u8, ((d.2 as u16 + w.2 as u16) / 2) as u8), "its icon quieter than dim");
     }
 
     /// A flat button shows no edge at rest; under the pointer its rim comes up.
