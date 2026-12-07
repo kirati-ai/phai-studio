@@ -5,15 +5,19 @@
 //! search box says.
 //!
 //! The panel's bounds are the pane's place when it is as wide as the form made it, anchored to the
-//! right (`anchor = "top right bottom"`); the person may drag its left edge to make it wider or
+//! right (`anchor = "top right bottom"`; to the left: `"top left bottom"`); the person may drag its left edge to make it wider or
 //! narrower, within [`limits`] (the width is kept in [`State::width`], so it stays while the window
 //! lives). Hidden until the program opens it.
 //!
-//! **The pane lies over the right side of the window** (it does not shrink what is beside it): it
-//! is drawn after the controls before it, and every control under it is out of reach of the pointer
-//! ([`crate::Form::pane_over`]: a click, the wheel, the pointer's light and shape), so a click in
-//! the pane never lands on the document. What lies beside it stays usable. The program that draws
-//! over its form (a document's words) clips to what the pane leaves ([`crate::Form::pane_rect`]).
+//! **An open pane takes its room from what is beside it, as Word's does** ([`crate::Form::layout_live`]):
+//! the controls that share its rows are laid out in a window narrower by the pane's width (a document
+//! anchored to both sides gets narrower, a scroll bar anchored right moves left); the ribbon above and
+//! the status row below are not touched. With none open, the layout is the plain one. A pane
+//! anchored left only (`anchor = "top left bottom"`) sits at the left of the window, its edge to drag
+//! is its right one, and the others start after it: one property (the anchor), one class. Two panes
+//! may be open (left and right); the keyboard is one's, the last opened or clicked. A pane over
+//! nothing but itself still keeps what is under it out of reach ([`crate::Form::pane_over`]); a program
+//! that draws over its form takes its place from [`crate::Form::rect_live`].
 //!
 //! What the program gives: [`State`] in [`crate::Live::taskpanes`]: the rows ([`Row`]: id, title,
 //! words that are searched too) and, when a row is chosen, the page ([`Page`]: a title and
@@ -49,13 +53,15 @@ const NO_ROWS: &str = "ยังไม่มีหัวข้อ";
 pub struct Spec {
     pub title: String,
     pub hint: String,
+    /// The pane sits at the left of the window ([`sits_left`]; set by the form, not by the words).
+    pub left: bool,
 }
 
 /// Reads the panel's words: the first line `title | hint`, anything after it is left out.
 pub fn parse(text: &str) -> Spec {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("");
     let mut parts = line.split('|').map(str::trim);
-    Spec { title: parts.next().unwrap_or("").into(), hint: parts.next().unwrap_or("").into() }
+    Spec { title: parts.next().unwrap_or("").into(), hint: parts.next().unwrap_or("").into(), left: false }
 }
 
 /// One row of the list.
@@ -140,7 +146,7 @@ pub enum Press {
 /// A part of the pane a click or the pointer can be on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
-    /// The left edge, to drag.
+    /// The edge beside the document (the left one of a pane at the right, the right one of a pane at the left), to drag.
     Edge,
     Close,
     Back,
@@ -177,6 +183,8 @@ pub struct Ln {
 #[derive(Debug, Clone, Default)]
 pub struct Placed {
     pub r: Rect,
+    /// The pane sits at the left of the window (its edge to drag is its right one).
+    pub left: bool,
     pub parts: Vec<(Rect, Part)>,
     /// Where the title is written (x, baseline), shifted right of the back arrow on a page.
     pub title: (i32, i32),
@@ -258,18 +266,31 @@ pub fn limits(area_w: i32) -> (i32, i32) {
     (least, (area_w.saturating_mul(3) / 5).max(least))
 }
 
-/// The pane's place: at the right end of the panel `panel` (where the form put it), as wide as
+/// Whether a panel anchored `anchor` sits at the left of the window: anchored to the left and not
+/// to the right (`anchor = "top left bottom"`). Anchored to the right, to both, or to neither (as
+/// every pane was before there was a left): at the right.
+pub fn sits_left(anchor: u8) -> bool {
+    anchor & crate::LEFT != 0 && anchor & crate::RIGHT == 0
+}
+
+/// The pane's place: at the right end of the panel `panel` (where the form put it; at its left end
+/// when `left`: the pane sits at the left of the window), as wide as
 /// the person made it ([`State::width`]) within [`limits`], else as the panel is.
-pub fn pane_rect(panel: Rect, width: Option<i32>, area_w: i32) -> Rect {
+pub fn pane_rect(panel: Rect, width: Option<i32>, area_w: i32, left: bool) -> Rect {
     let (lo, hi) = limits(area_w);
     let w = width.unwrap_or(panel.w).clamp(lo, hi);
-    Rect::new(panel.right() - w, panel.y, w, panel.h)
+    if left {
+        Rect::new(panel.x, panel.y, w, panel.h)
+    } else {
+        Rect::new(panel.right() - w, panel.y, w, panel.h)
+    }
 }
 
 /// Lays the pane out in `r`: every part's place, only the rows or lines in view.
-pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str) -> Placed {
-    let mut pl = Placed { r, ..Placed::default() };
-    pl.parts.push((Rect::new(r.x, r.y, u(5).min(r.w), r.h), Part::Edge));
+pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str, left: bool) -> Placed {
+    let mut pl = Placed { r, left, ..Placed::default() };
+    let ew = u(5).min(r.w);
+    pl.parts.push((Rect::new(if left { r.right() - ew } else { r.x }, r.y, ew, r.h), Part::Edge));
     let head = Rect::new(r.x, r.y, r.w, u(40));
     let close = Rect::new(r.right() - u(34), r.y + u(6), u(28), u(28));
     if close.x >= r.x && close.bottom() <= r.bottom() {
@@ -392,12 +413,12 @@ pub fn press(placed: &Placed, st: &mut State, x: i32, y: i32) -> Option<Press> {
 
 /// The edge dragged to `x`: the width the panel `panel` gives, within [`limits`]. False when it is
 /// not being dragged.
-pub fn drag(st: &mut State, panel: Rect, x: i32, area_w: i32) -> bool {
+pub fn drag(st: &mut State, panel: Rect, x: i32, area_w: i32, left: bool) -> bool {
     if !st.dragging {
         return false;
     }
     let (lo, hi) = limits(area_w);
-    st.width = Some(panel.right().saturating_sub(x).clamp(lo, hi));
+    st.width = Some(if left { x.saturating_sub(panel.x) } else { panel.right().saturating_sub(x) }.clamp(lo, hi));
     true
 }
 
@@ -467,7 +488,8 @@ pub fn key(placed: Option<&Placed>, st: &mut State, k: crate::EditKey) -> bool {
 pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &Theme, key: &str, lit: &dyn Fn(&str) -> f32) {
     let empty = State::default();
     let st = st.unwrap_or(&empty);
-    let pl = lay_out(p, r, st, key);
+    let left = spec.left;
+    let pl = lay_out(p, r, st, key, left);
     p.clip(Some(r));
     let line = if t.glass { rgba(150, 255, 200, 46) } else { t.lit(90) };
     if t.glass {
@@ -475,11 +497,12 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     } else {
         p.fill(r, Theme::solid(t.window));
     }
-    p.fill(Rect::new(r.x, r.y, 1, r.h), if t.glass { rgba(150, 255, 200, 70) } else { t.lit(110) });
+    let rim_x = if left { r.right() - 1 } else { r.x };
+    p.fill(Rect::new(rim_x, r.y, 1, r.h), if t.glass { rgba(150, 255, 200, 70) } else { t.lit(110) });
     // the edge lights when the pointer is on it or it is dragged
     let e = lit("edge");
     if e > 0.01 || st.dragging {
-        p.fill(Rect::new(r.x, r.y, u(3), r.h), rgba(t.accent.0, t.accent.1, t.accent.2, if st.dragging { 200 } else { (150.0 * e.min(1.0)) as u8 }));
+        p.fill(Rect::new(if left { r.right() - u(3) } else { r.x }, r.y, u(3), r.h), rgba(t.accent.0, t.accent.1, t.accent.2, if st.dragging { 200 } else { (150.0 * e.min(1.0)) as u8 }));
     }
     // the title: the spec's, or the page's when one is shown
     let (tx, ty) = pl.title;
@@ -644,8 +667,8 @@ mod tests {
 
     #[test]
     fn the_words_say_the_title_and_the_hint() {
-        assert_eq!(spec(), Spec { title: "ช่วยเหลือ".into(), hint: "ค้นหาความช่วยเหลือ".into() });
-        assert_eq!(parse("# note\n\n  สไตล์  \nอีกบรรทัด"), Spec { title: "สไตล์".into(), hint: String::new() });
+        assert_eq!(spec(), Spec { title: "ช่วยเหลือ".into(), hint: "ค้นหาความช่วยเหลือ".into(), left: false });
+        assert_eq!(parse("# note\n\n  สไตล์  \nอีกบรรทัด"), Spec { title: "สไตล์".into(), hint: String::new(), left: false });
         assert_eq!(parse(""), Spec::default());
     }
 
@@ -810,27 +833,52 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_at_the_left_has_its_edge_at_the_right_and_drags_from_there() {
+        use crate::{BOTTOM, LEFT, RIGHT, TOP};
+        assert!(sits_left(LEFT | TOP | BOTTOM) && !sits_left(RIGHT | TOP | BOTTOM) && !sits_left(LEFT | RIGHT) && !sits_left(0));
+        let panel = Rect::new(0, R.y, 300, R.h);
+        let mut st = state(3);
+        assert_eq!(pane_rect(panel, None, 1360, true), panel);
+        let mut p = Mono::default();
+        draw(&mut p, panel, &Spec { left: true, ..spec() }, Some(&st), &Theme::default(), "t.left", &|_| 0.0);
+        let pl = placed("t.left", panel).expect("remembered");
+        assert!(pl.left);
+        let e = find_part(&pl, &Part::Edge);
+        assert_eq!(e.right(), panel.right(), "the edge is the right one");
+        assert!(pl.parts.iter().all(|(r, _)| r.x >= panel.x && r.right() <= panel.right()), "every part inside the pane");
+        assert_eq!(press(&pl, &mut st, e.x + 1, e.y + 50), Some(Press::Shown));
+        assert!(st.dragging);
+        assert!(drag(&mut st, panel, 400, 1360, true));
+        assert_eq!(st.width, Some(400));
+        assert_eq!(pane_rect(panel, st.width, 1360, true), Rect::new(0, panel.y, 400, panel.h));
+        drag(&mut st, panel, -5000, 1360, true);
+        assert_eq!(st.width, Some(limits(1360).0));
+        drag(&mut st, panel, 5000, 1360, true);
+        assert_eq!(st.width, Some(1360 * 3 / 5));
+    }
+
+    #[test]
     fn the_edge_is_dragged_within_the_limits_and_kept() {
         let panel = R;
         let mut st = state(3);
-        assert!(!drag(&mut st, panel, 800, 1360), "not taken yet");
+        assert!(!drag(&mut st, panel, 800, 1360, false), "not taken yet");
         let (pl, _) = drawn(R, &st, "t.pane");
         let e = find_part(&pl, &Part::Edge);
         assert_eq!(press(&pl, &mut st, e.x + 1, e.y + 50), Some(Press::Shown));
         assert!(st.dragging);
         // 100 px to the left: wider by 100
-        assert!(drag(&mut st, panel, R.x - 100, 1360));
+        assert!(drag(&mut st, panel, R.x - 100, 1360, false));
         assert_eq!(st.width, Some(R.w + 100));
-        assert_eq!(pane_rect(panel, st.width, 1360), Rect::new(panel.right() - 420, panel.y, 420, panel.h));
+        assert_eq!(pane_rect(panel, st.width, 1360, false), Rect::new(panel.right() - 420, panel.y, 420, panel.h));
         // what if: dragged far left (not past three fifths of the window), far right (not under the least)
-        drag(&mut st, panel, -5000, 1360);
+        drag(&mut st, panel, -5000, 1360, false);
         assert_eq!(st.width, Some(1360 * 3 / 5));
-        drag(&mut st, panel, 5000, 1360);
+        drag(&mut st, panel, 5000, 1360, false);
         assert_eq!(st.width, Some(limits(1360).0));
         // a tiny window: the least wins over three fifths
         assert_eq!(limits(100), (u(220), u(220)));
         // the width is kept: the pane drawn again is as wide
-        assert_eq!(pane_rect(panel, st.width, 1360).w, u(220));
+        assert_eq!(pane_rect(panel, st.width, 1360, false).w, u(220));
     }
 
     #[test]
