@@ -49,6 +49,10 @@ pub struct MenuItem {
     /// A grid of squares to choose a size on: (columns, rows), (0, 0) for an ordinary row. The row
     /// is `words` over the squares; see [`MenuItem::grid`].
     pub grid: (u8, u8),
+    /// Chosen, it keeps the menu open (a tick in a list of values: a spreadsheet's filter): the
+    /// program hears of it as of a row's small button ([`MenuHit::Part`]) and may change the
+    /// open menu's rows (`live.menu`).
+    pub stays: bool,
 }
 
 impl MenuItem {
@@ -79,6 +83,11 @@ impl MenuItem {
     /// Not to be chosen now (`off`).
     pub fn off(mut self, off: bool) -> MenuItem {
         self.off = off;
+        self
+    }
+    /// Chosen, the menu stays open ([`MenuItem::stays`]).
+    pub fn stays(mut self) -> MenuItem {
+        self.stays = true;
         self
     }
     /// A heading over a group: small, dim, bold `words`, nothing to choose.
@@ -538,6 +547,9 @@ impl Menu {
         if item.off {
             return MenuHit::Inside;
         }
+        if item.stays {
+            return MenuHit::Part(item.id.clone());
+        }
         MenuHit::Item(item.id.clone())
     }
 
@@ -629,7 +641,9 @@ impl Menu {
         let now = self.lit.filter(|&i| i < n && ok(i));
         let page = (self.frame(area).view.h / row()).max(1);
         let to = match k {
-            MenuKey::Enter => return now.map_or(MenuHit::Inside, |i| MenuHit::Item(self.items[i].id.clone())),
+            MenuKey::Enter => {
+                return now.map_or(MenuHit::Inside, |i| if self.items[i].stays { MenuHit::Part(self.items[i].id.clone()) } else { MenuHit::Item(self.items[i].id.clone()) });
+            }
             MenuKey::Home => first,
             MenuKey::End => last,
             MenuKey::Down => now.and_then(|i| (i + 1..n).find(|&j| ok(j))).unwrap_or(first),
@@ -1057,6 +1071,22 @@ clock | อา. 6 ธ.ค.  14:05";
     /// A heading is nothing to choose: a click on it, ↑ ↓ pass it by (lines and rows that are
     /// off too), round from the ends; Home End; Enter chooses the lit row. A menu of headings
     /// alone, or of nothing, lights nothing.
+    /// A row that stays: a click or Enter on it is a `Part` (the menu stays open), the other rows
+    /// close it as before; one turned off stays quiet.
+    #[test]
+    fn a_row_that_stays_keeps_the_menu_open() {
+        let mut m = Menu::new(vec![MenuItem::new("all", "(เลือกทั้งหมด)").stays(), MenuItem::new("v:0", "ก").icon("ok").stays(), MenuItem::new("v:1", "ข").stays().off(true), MenuItem::new("ok", "ตกลง")], 400, 0);
+        let area = Rect::new(0, 0, 400, 400);
+        let (_, rows) = m.places(area);
+        assert_eq!(m.hit(area, rows[1].x + 50, rows[1].y + 5), MenuHit::Part("v:0".into()));
+        assert_eq!(m.hit(area, rows[2].x + 50, rows[2].y + 5), MenuHit::Inside, "off");
+        assert_eq!(m.hit(area, rows[3].x + 50, rows[3].y + 5), MenuHit::Item("ok".into()));
+        m.key(area, MenuKey::Home);
+        assert_eq!(m.key(area, MenuKey::Enter), MenuHit::Part("all".into()));
+        m.key(area, MenuKey::End);
+        assert_eq!(m.key(area, MenuKey::Enter), MenuHit::Item("ok".into()));
+    }
+
     #[test]
     fn headings_are_passed_by_keys_and_clicks() {
         let mut m = Menu::new(
