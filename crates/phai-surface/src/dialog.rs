@@ -5,7 +5,8 @@
 //! (`Program::dialog`), takes Enter as the main button and Escape as the cancel one, and types into
 //! its line. It sits at the top middle of the window, under the toolbar, as Chrome puts a page's.
 
-use crate::{edit, fit, rgba, Edit, Painter, Rect, Theme};
+use crate::dialogparts::{self as parts, DialogKey, DialogPress, Page, PartKind, PartRects};
+use crate::{edit, fit, rgba, Edit, Painter, Rect, Rgb, Theme};
 
 /// A dialog open in the window.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -31,6 +32,19 @@ pub struct Dialog {
     /// `group=value` is a round choice (a radio button): choosing it takes the choice from the
     /// others of its group, and choosing it again keeps it ([`Dialog::toggle`], [`radio`]).
     pub ticks: Vec<(String, String, bool)>,
+    /// A full settings window's pages (Word's Font window: แบบอักษร, ขั้นสูง), each of rows of
+    /// parts ([`crate::dialogparts`]); with more than one, tabs across the top choose the page
+    /// shown. Empty: a plain dialog, as before.
+    pub pages: Vec<Page>,
+    /// The page shown.
+    pub page: usize,
+    /// How wide it wants to be (0: 440); never wider than the window.
+    pub width: i32,
+    /// The part with the keyboard on the page shown: (row, column).
+    pub part_focus: Option<(usize, usize)>,
+    /// The last press on a box the program draws ([`PartKind::Own`]: a grid of symbols), from the
+    /// box's top-left; the press answers `Pressed(id)` and the program reads it here.
+    pub own_at: Option<(i32, i32)>,
 }
 
 /// The group of a round choice's id (`format=red` is in `format`); None for a tick box.
@@ -54,6 +68,10 @@ pub enum DialogHit {
     Field(usize),
     /// A tick box's index.
     Tick(usize),
+    /// A page's tab.
+    Page(usize),
+    /// A part of the page shown: (row, column).
+    Part(usize, usize),
 }
 
 /// Where everything is in a dialog (see [`Dialog::layout`]).
@@ -66,6 +84,10 @@ pub struct DialogLayout {
     /// Each tick: its whole row (box and words).
     pub ticks: Vec<Rect>,
     pub buttons: Vec<Rect>,
+    /// The pages' tabs (none for one page).
+    pub tabs: Vec<Rect>,
+    /// The parts of the page shown, row by row.
+    pub parts: Vec<Vec<PartRects>>,
 }
 
 const W: i32 = 440;
@@ -98,9 +120,19 @@ impl Dialog {
         self.cancel.and_then(|i| self.buttons.get(i)).map(|(id, _)| id.as_str())
     }
 
-    /// The card's width in `area`: 440, less in a window narrower than that.
-    fn width(area: Rect) -> i32 {
-        W.min((area.w - 16).max(area.w.min(160)))
+    /// The card's width in `area`: 440 (or the width asked), less in a window narrower than that.
+    fn card_width(&self, area: Rect) -> i32 {
+        let want = if self.width > 0 { self.width } else { W };
+        want.min((area.w - 16).max(area.w.min(160)))
+    }
+
+    /// The tabs' row and the tallest page (the card keeps one size as the pages change, as Word's).
+    fn pages_height(&self, inner: i32) -> i32 {
+        if self.pages.is_empty() {
+            return 0;
+        }
+        let tabs = if self.pages.len() > 1 { parts::TABS + 10 } else { 0 };
+        tabs + self.pages.iter().map(|pg| parts::page_height(pg, inner)).max().unwrap_or(0) + 12
     }
 
     /// The message's lines in the box (wrapped between words).
@@ -172,14 +204,15 @@ impl Dialog {
     /// fit what it holds; a window too low for it gets the labels beside the lines (a tighter
     /// pitch), and the box lifted so its buttons stay in the window.
     pub fn layout(&self, p: &mut dyn Painter, area: Rect) -> DialogLayout {
-        let w = Self::width(area);
+        let w = self.card_width(area);
         let lines = self.lines(p, w).len() as i32;
         let head = PAD + 30 + lines * 22;
+        let pages_h = self.pages_height(w - 2 * PAD);
         let line_h = 34;
         // many ticks in a low window: two to a row
         let tick_rows = |compact: bool| if compact && self.ticks.len() > 4 { self.ticks.len().div_ceil(2) } else { self.ticks.len() } as i32;
         let full = |compact: bool| {
-            let mut h = head;
+            let mut h = head + pages_h;
             if self.input.is_some() {
                 h += 40;
             }
@@ -195,6 +228,28 @@ impl Dialog {
         let card = Rect::new(x, y, w, h);
         let inner = w - 2 * PAD;
         let mut cy = y + head + 4;
+        let mut tabs = Vec::new();
+        let mut part_rects = Vec::new();
+        if !self.pages.is_empty() {
+            let mut py = cy;
+            if self.pages.len() > 1 {
+                // the tabs: as wide as their words, left to right, squeezed when they do not fit
+                let ws: Vec<i32> = self.pages.iter().map(|pg| p.width(&pg.title, 13.0, false) as i32 + 28).collect();
+                let total: i32 = ws.iter().sum::<i32>() + 4 * (ws.len() as i32 - 1);
+                let k = if total > inner { inner as f32 / total as f32 } else { 1.0 };
+                let mut tx = x + PAD;
+                for tw in ws {
+                    let tw = ((tw as f32 * k) as i32).max(16);
+                    tabs.push(Rect::new(tx, py, tw, parts::TABS));
+                    tx += tw + 4;
+                }
+                py += parts::TABS + 10;
+            }
+            if let Some(pg) = self.pages.get(self.page.min(self.pages.len() - 1)) {
+                part_rects = parts::page_layout(pg, x + PAD, py, inner).0;
+            }
+            cy += pages_h;
+        }
         let input = self.input.as_ref().map(|_| {
             let r = Rect::new(x + PAD, cy, inner, line_h);
             cy += 40;
@@ -237,7 +292,7 @@ impl Dialog {
             bx -= 8;
         }
         buttons.reverse();
-        DialogLayout { card, input, fields, ticks, buttons }
+        DialogLayout { card, input, fields, ticks, buttons, tabs, parts: part_rects }
     }
 
     /// Where the box, its line to type and its buttons are in `area`.
@@ -266,12 +321,492 @@ impl Dialog {
         if let Some(i) = l.fields.iter().position(|(lab, r)| r.contains(x, y) || lab.contains(x, y)) {
             return Some(DialogHit::Field(i));
         }
+        if let Some(i) = l.tabs.iter().position(|r| r.contains(x, y)) {
+            return Some(DialogHit::Page(i));
+        }
+        for (ri, row) in l.parts.iter().enumerate() {
+            for (ci, r) in row.iter().enumerate() {
+                if r.body.contains(x, y) || r.label.contains(x, y) || r.up.is_some_and(|a| a.contains(x, y)) || r.down.is_some_and(|a| a.contains(x, y)) || r.rows.is_some_and(|a| a.contains(x, y)) {
+                    return Some(DialogHit::Part(ri, ci));
+                }
+            }
+        }
         l.ticks.iter().position(|r| r.contains(x, y)).map(DialogHit::Tick)
+    }
+}
+
+impl Dialog {
+    /// A full settings window: `pages` of parts, `width` wide (0: 440), with Cancel and OK.
+    pub fn with_pages(title: &str, pages: Vec<Page>, width: i32, cancel: &str, ok: &str) -> Dialog {
+        let mut d = Dialog { pages, width, ..Dialog::confirm(title, "", cancel, ok) };
+        d.part_focus = d.focusable().first().copied();
+        d
+    }
+
+    /// Every part of every page, with its page.
+    fn all_parts(&self) -> impl Iterator<Item = &parts::Part> {
+        self.pages.iter().flat_map(|pg| pg.rows.iter().flatten())
+    }
+
+    /// The part named `id` on any page.
+    pub fn part(&self, id: &str) -> Option<&parts::Part> {
+        self.all_parts().find(|p| p.id == id)
+    }
+
+    /// The part named `id` on any page, to change.
+    pub fn part_mut(&mut self, id: &str) -> Option<&mut parts::Part> {
+        self.pages.iter_mut().flat_map(|pg| pg.rows.iter_mut().flatten()).find(|p| p.id == id)
+    }
+
+    /// The words of part `id`: a line typed, a number box's words, a choice's item, a list's line.
+    pub fn text_of(&self, id: &str) -> Option<String> {
+        match &self.part(id)?.kind {
+            PartKind::Text(e) => Some(e.text.clone()),
+            PartKind::Number(n) => Some(n.edit.text.clone()),
+            PartKind::Choice(c) => c.chosen_item().map(str::to_string),
+            PartKind::List(l) => Some(l.typed.text.clone()),
+            _ => None,
+        }
+    }
+
+    /// A number box's number (None: empty or not a number).
+    pub fn number(&self, id: &str) -> Option<f64> {
+        match &self.part(id)?.kind {
+            PartKind::Number(n) => n.value(),
+            PartKind::Text(e) => parts::leading_number(&e.text),
+            PartKind::List(l) => parts::leading_number(&l.typed.text),
+            _ => None,
+        }
+    }
+
+    /// Whether tick `id` is ticked.
+    pub fn ticked(&self, id: &str) -> Option<bool> {
+        match self.part(id)?.kind {
+            PartKind::Tick(on) => Some(on),
+            _ => None,
+        }
+    }
+
+    /// The value chosen among the round choices of `group` (parts whose id is `group=value`).
+    pub fn choice_of(&self, group: &str) -> Option<String> {
+        self.all_parts().find(|p| matches!(p.kind, PartKind::Tick(true)) && radio_group(&p.id) == Some(group)).and_then(|p| p.id.split_once('=')).map(|(_, v)| v.to_string())
+    }
+
+    /// The index chosen in a choice or a list.
+    pub fn chosen(&self, id: &str) -> Option<usize> {
+        match &self.part(id)?.kind {
+            PartKind::Choice(c) => c.chosen,
+            PartKind::List(l) => l.combo.chosen,
+            _ => None,
+        }
+    }
+
+    /// A colour button's colour: Some(None) for automatic.
+    pub fn colour(&self, id: &str) -> Option<Option<Rgb>> {
+        match &self.part(id)?.kind {
+            PartKind::Colour(c) => Some(c.value),
+            _ => None,
+        }
+    }
+
+    /// The parts Tab stops on, on the page shown, in reading order.
+    fn focusable(&self) -> Vec<(usize, usize)> {
+        let Some(pg) = self.pages.get(self.page) else { return Vec::new() };
+        let mut v = Vec::new();
+        for (ri, row) in pg.rows.iter().enumerate() {
+            for (ci, part) in row.iter().enumerate() {
+                if part.takes_keys() {
+                    v.push((ri, ci));
+                }
+            }
+        }
+        v
+    }
+
+    fn part_at_mut(&mut self, at: (usize, usize)) -> Option<&mut parts::Part> {
+        self.pages.get_mut(self.page)?.rows.get_mut(at.0)?.get_mut(at.1)
+    }
+
+    /// Closes every open list and palette; true when one was open.
+    fn close_open(&mut self) -> bool {
+        let mut was = false;
+        for part in self.pages.iter_mut().flat_map(|pg| pg.rows.iter_mut().flatten()) {
+            match &mut part.kind {
+                PartKind::Choice(c) if c.open => {
+                    c.close();
+                    was = true;
+                }
+                PartKind::Colour(c) if c.open => {
+                    c.open = false;
+                    was = true;
+                }
+                _ => {}
+            }
+        }
+        was
+    }
+
+    /// Shows page `i` (its first part takes the keyboard).
+    pub fn show_page(&mut self, i: usize) {
+        if i < self.pages.len() {
+            self.close_open();
+            self.page = i;
+            self.part_focus = self.focusable().first().copied();
+        }
+    }
+
+    /// A press of the main button at (x, y) in `area`: a button answers, a field or a part takes
+    /// the keyboard, a tick turns, a tab shows its page, a number's arrow steps, a choice or a
+    /// colour opens its list, a row of a list or a swatch is chosen. A press outside an open list
+    /// closes it (and does nothing else).
+    pub fn press(&mut self, p: &mut dyn Painter, area: Rect, x: i32, y: i32) -> DialogPress {
+        let l = self.layout(p, area);
+        // an open list or palette first: it lies over everything
+        if let Some(pg) = self.pages.get_mut(self.page) {
+            for (row, rr) in pg.rows.iter_mut().zip(&l.parts) {
+                for (part, r) in row.iter_mut().zip(rr) {
+                    match &mut part.kind {
+                        PartKind::Choice(c) if c.open => {
+                            let lr = crate::combo::list_rect(r.body, c, area);
+                            if let Some(i) = crate::combo::hit(lr, c, x, y) {
+                                c.chosen = Some(i);
+                                c.close();
+                                return DialogPress::Changed(part.id.clone());
+                            }
+                            c.close();
+                            if lr.contains(x, y) {
+                                return DialogPress::Nothing;
+                            }
+                            return DialogPress::Nothing;
+                        }
+                        PartKind::Colour(c) if c.open => {
+                            let has_auto = !c.auto.is_empty();
+                            let lr = parts::palette_rect(r.body, has_auto, area);
+                            c.open = false;
+                            if let Some((_, v)) = parts::palette_cells(lr, has_auto).into_iter().find(|(cr, _)| cr.contains(x, y)) {
+                                c.value = v;
+                                return DialogPress::Changed(part.id.clone());
+                            }
+                            return DialogPress::Nothing;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        match self.hit_part(p, area, x, y) {
+            Some(DialogHit::Button(id)) => DialogPress::Answer(id),
+            Some(DialogHit::Field(i)) => {
+                if let Some((_, r)) = l.fields.get(i) {
+                    self.focus = i;
+                    self.part_focus = None;
+                    if let Some((_, e)) = self.fields.get_mut(i) {
+                        edit::click(p, e, *r, 10, true, x, y);
+                    }
+                }
+                DialogPress::Nothing
+            }
+            Some(DialogHit::Input) => {
+                if let (Some(r), Some(e)) = (l.input, self.input.as_mut()) {
+                    edit::click(p, e, r, 10, true, x, y);
+                }
+                DialogPress::Nothing
+            }
+            Some(DialogHit::Tick(i)) => {
+                self.toggle(i);
+                DialogPress::Changed(self.ticks.get(i).map(|t| t.0.clone()).unwrap_or_default())
+            }
+            Some(DialogHit::Page(i)) => {
+                self.show_page(i);
+                DialogPress::Nothing
+            }
+            Some(DialogHit::Part(ri, ci)) => {
+                let Some(r) = l.parts.get(ri).and_then(|row| row.get(ci)).copied() else { return DialogPress::Nothing };
+                let page = self.page;
+                let Some(part) = self.pages.get(page).and_then(|pg| pg.rows.get(ri)).and_then(|row| row.get(ci)) else { return DialogPress::Nothing };
+                if part.off {
+                    return DialogPress::Nothing;
+                }
+                let id = part.id.clone();
+                let group = radio_group(&id).map(str::to_string);
+                if part.takes_keys() {
+                    self.part_focus = Some((ri, ci));
+                }
+                let part = self.part_at_mut((ri, ci)).expect("the part pressed");
+                let did = match &mut part.kind {
+                    PartKind::Text(e) => {
+                        edit::click(p, e, r.body, 10, true, x, y);
+                        DialogPress::Nothing
+                    }
+                    PartKind::Number(n) => {
+                        if r.up.is_some_and(|a| a.contains(x, y)) {
+                            n.step_by(1);
+                            DialogPress::Changed(id)
+                        } else if r.down.is_some_and(|a| a.contains(x, y)) {
+                            n.step_by(-1);
+                            DialogPress::Changed(id)
+                        } else {
+                            edit::click(p, &mut n.edit, r.body, 10, true, x, y);
+                            DialogPress::Nothing
+                        }
+                    }
+                    PartKind::Choice(c) => {
+                        if r.body.contains(x, y) {
+                            c.open();
+                        }
+                        DialogPress::Nothing
+                    }
+                    PartKind::Colour(c) => {
+                        if r.body.contains(x, y) {
+                            c.open = true;
+                        }
+                        DialogPress::Nothing
+                    }
+                    PartKind::List(lb) => match r.rows.filter(|b| b.contains(x, y)) {
+                        Some(b) => {
+                            let i = lb.combo.top + ((y - b.y - 2).max(0) / parts::LIST_ROW) as usize;
+                            if i < lb.combo.items.len() && i < lb.combo.top + lb.rows {
+                                lb.choose(i);
+                                DialogPress::Changed(id)
+                            } else {
+                                DialogPress::Nothing
+                            }
+                        }
+                        None => {
+                            edit::click(p, &mut lb.typed, r.body, 10, true, x, y);
+                            DialogPress::Nothing
+                        }
+                    },
+                    PartKind::Tick(on) => {
+                        if group.is_some() {
+                            *on = true;
+                        } else {
+                            *on = !*on;
+                        }
+                        DialogPress::Changed(id.clone())
+                    }
+                    PartKind::Button => DialogPress::Pressed(id),
+                    PartKind::Own(_) if r.body.contains(x, y) => {
+                        self.own_at = Some((x - r.body.x, y - r.body.y));
+                        DialogPress::Pressed(id)
+                    }
+                    PartKind::Heading | PartKind::Words | PartKind::Own(_) => DialogPress::Nothing,
+                };
+                // a round choice takes the choice from the others of its group, on every page
+                if let (Some(g), DialogPress::Changed(id)) = (group, &did) {
+                    for other in self.pages.iter_mut().flat_map(|pg| pg.rows.iter_mut().flatten()) {
+                        if other.id != *id && radio_group(&other.id) == Some(g.as_str()) {
+                            if let PartKind::Tick(on) = &mut other.kind {
+                                *on = false;
+                            }
+                        }
+                    }
+                }
+                did
+            }
+            None => DialogPress::Nothing,
+        }
+    }
+
+    /// A key: Enter the main button (or the lit row of an open list, or a button part with the
+    /// keyboard), Escape closes an open list, else the cancel button; Tab and Shift+Tab move
+    /// between the fields or the parts; PageDown and PageUp show the next and previous page; ↑ ↓
+    /// step a number, move a choice or a list; a space turns a tick; other keys are typed in the
+    /// box with the keyboard.
+    pub fn key(&mut self, p: &mut dyn Painter, k: DialogKey) -> DialogPress {
+        use crate::EditKey as E;
+        if self.pages.is_empty() {
+            return match k {
+                DialogKey::Edit(E::Enter) => DialogPress::Answer(self.main_id().unwrap_or("ok").to_string()),
+                DialogKey::Escape => self.cancel_id().map(|c| DialogPress::Answer(c.to_string())).unwrap_or(DialogPress::Nothing),
+                DialogKey::Tab | DialogKey::BackTab => {
+                    self.focus_step(k == DialogKey::BackTab);
+                    DialogPress::Nothing
+                }
+                DialogKey::Edit(ek) => {
+                    if let Some(e) = self.focused_mut() {
+                        edit::key(p, e, ek, true, 15.0, 380.0);
+                    }
+                    DialogPress::Nothing
+                }
+                _ => DialogPress::Nothing,
+            };
+        }
+        // an open choice takes the arrows and Enter; Escape closes it
+        if let Some(at) = self.part_focus {
+            if let Some(part) = self.part_at_mut(at) {
+                let id = part.id.clone();
+                if let PartKind::Choice(c) = &mut part.kind {
+                    if c.open {
+                        return match k {
+                            DialogKey::Escape => {
+                                c.close();
+                                DialogPress::Nothing
+                            }
+                            DialogKey::Edit(ek) => match crate::combo::key(c, ek) {
+                                crate::combo::KeyDid::Chose(_) => DialogPress::Changed(id),
+                                _ => DialogPress::Nothing,
+                            },
+                            _ => {
+                                c.close();
+                                DialogPress::Nothing
+                            }
+                        };
+                    }
+                }
+            }
+        }
+        if self.close_open() && matches!(k, DialogKey::Escape | DialogKey::Edit(E::Enter)) {
+            return DialogPress::Nothing;
+        }
+        match k {
+            DialogKey::Escape => return self.cancel_id().map(|c| DialogPress::Answer(c.to_string())).unwrap_or(DialogPress::Nothing),
+            DialogKey::Tab | DialogKey::BackTab => {
+                let f = self.focusable();
+                if !f.is_empty() {
+                    let at = self.part_focus.and_then(|a| f.iter().position(|&x| x == a));
+                    let n = f.len();
+                    let i = match (at, k == DialogKey::BackTab) {
+                        (None, false) => 0,
+                        (None, true) => n - 1,
+                        (Some(i), false) => (i + 1) % n,
+                        (Some(i), true) => (i + n - 1) % n,
+                    };
+                    self.part_focus = Some(f[i]);
+                    if let Some(part) = self.part_at_mut(f[i]) {
+                        match &mut part.kind {
+                            PartKind::Text(e) => e.select_all(),
+                            PartKind::Number(nb) => nb.edit.select_all(),
+                            PartKind::List(lb) => lb.typed.select_all(),
+                            _ => {}
+                        }
+                    }
+                }
+                return DialogPress::Nothing;
+            }
+            DialogKey::PageDown | DialogKey::PageUp => {
+                let n = self.pages.len();
+                if n > 1 {
+                    self.show_page(if k == DialogKey::PageDown { (self.page + 1) % n } else { (self.page + n - 1) % n });
+                }
+                return DialogPress::Nothing;
+            }
+            DialogKey::Edit(_) => {}
+        }
+        let DialogKey::Edit(ek) = k else { return DialogPress::Nothing };
+        let Some(at) = self.part_focus else {
+            return if ek == E::Enter { DialogPress::Answer(self.main_id().unwrap_or("ok").to_string()) } else { DialogPress::Nothing };
+        };
+        let main = self.main_id().unwrap_or("ok").to_string();
+        let Some(part) = self.part_at_mut(at) else { return DialogPress::Nothing };
+        let id = part.id.clone();
+        let round = radio_group(&id).map(str::to_string);
+        let did = match (&mut part.kind, ek) {
+            (PartKind::Button, E::Enter | E::Char(' ')) => DialogPress::Pressed(id),
+            (_, E::Enter) => DialogPress::Answer(main),
+            (PartKind::Text(e), ek) => {
+                let before = e.text.clone();
+                edit::key(p, e, ek, true, 15.0, 380.0);
+                if e.text != before { DialogPress::Changed(id) } else { DialogPress::Nothing }
+            }
+            (PartKind::Number(n), E::Up) => {
+                n.step_by(1);
+                DialogPress::Changed(id)
+            }
+            (PartKind::Number(n), E::Down) => {
+                n.step_by(-1);
+                DialogPress::Changed(id)
+            }
+            (PartKind::Number(n), ek) => {
+                let before = n.edit.text.clone();
+                edit::key(p, &mut n.edit, ek, true, 15.0, 380.0);
+                if n.edit.text != before { DialogPress::Changed(id) } else { DialogPress::Nothing }
+            }
+            (PartKind::Choice(c), ek) => match crate::combo::key(c, ek) {
+                crate::combo::KeyDid::Chose(_) => DialogPress::Changed(id),
+                _ => DialogPress::Nothing,
+            },
+            (PartKind::List(lb), E::Up | E::Down | E::Home | E::End) => {
+                let last = lb.combo.items.len().saturating_sub(1);
+                let now = lb.combo.chosen;
+                let to = match (ek, now) {
+                    (E::Home, _) | (E::Down, None) | (E::Up, None) => 0,
+                    (E::End, _) => last,
+                    (E::Down, Some(i)) => (i + 1).min(last),
+                    (E::Up, Some(i)) => i.saturating_sub(1),
+                    _ => 0,
+                };
+                if lb.combo.items.is_empty() || now == Some(to) {
+                    DialogPress::Nothing
+                } else {
+                    lb.choose(to);
+                    DialogPress::Changed(id)
+                }
+            }
+            (PartKind::List(lb), ek) => {
+                let before = lb.typed.text.clone();
+                edit::key(p, &mut lb.typed, ek, true, 15.0, 380.0);
+                if lb.typed.text != before {
+                    lb.follow_typed();
+                    DialogPress::Changed(id)
+                } else {
+                    DialogPress::Nothing
+                }
+            }
+            (PartKind::Colour(c), E::Down) => {
+                c.open = true;
+                DialogPress::Nothing
+            }
+            (PartKind::Tick(on), E::Char(' ')) => {
+                *on = round.is_some() || !*on;
+                DialogPress::Changed(id)
+            }
+            _ => DialogPress::Nothing,
+        };
+        if let (Some(g), DialogPress::Changed(id)) = (round, &did) {
+            for other in self.pages.iter_mut().flat_map(|pg| pg.rows.iter_mut().flatten()) {
+                if other.id != *id && radio_group(&other.id) == Some(g.as_str()) {
+                    if let PartKind::Tick(on) = &mut other.kind {
+                        *on = false;
+                    }
+                }
+            }
+        }
+        did
+    }
+
+    /// The wheel at (x, y), `notches` down (negative up): an open choice's list or a list part
+    /// under the pointer scrolls (three rows a notch). True when something scrolled.
+    pub fn wheel(&mut self, p: &mut dyn Painter, area: Rect, x: i32, y: i32, notches: i32) -> bool {
+        let l = self.layout(p, area);
+        let Some(pg) = self.pages.get_mut(self.page) else { return false };
+        for (row, rr) in pg.rows.iter_mut().zip(&l.parts) {
+            for (part, r) in row.iter_mut().zip(rr) {
+                match &mut part.kind {
+                    PartKind::Choice(c) if c.open && crate::combo::list_rect(r.body, c, area).contains(x, y) => {
+                        c.scroll(notches * 3);
+                        return true;
+                    }
+                    PartKind::List(lb) if r.rows.is_some_and(|b| b.contains(x, y)) => {
+                        lb.scroll(notches * 3);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
     }
 }
 
 /// Draws an open dialog over the window, the window dimmed behind it; `lit(id)` lights a button.
 pub fn draw(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, lit: &dyn Fn(&str) -> f32) {
+    draw_with(p, d, area, t, phase, lit, &mut |_, _, _| {});
+}
+
+/// [`draw`], the program drawing its own boxes ([`PartKind::Own`]: a preview) through `own(painter,
+/// id, rect)`.
+pub fn draw_with(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, lit: &dyn Fn(&str) -> f32, own: &mut dyn FnMut(&mut dyn Painter, &str, Rect)) {
     p.fill(area, rgba(0, 0, 0, 70));
     let l = d.layout(p, area);
     let (card, input, buttons) = (l.card, l.input, l.buttons.clone());
@@ -297,28 +832,25 @@ pub fn draw(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, 
         edit::draw_in(p, e, *r, 10, true, i == focus, phase, "", t);
     }
     for ((id, words, on), r) in d.ticks.iter().zip(&l.ticks) {
-        let b = Rect::new(r.x, r.y + (r.h - 18) / 2, 18, 18);
-        let (fill, edge) = if *on { (rgba(t.accent.0, t.accent.1, t.accent.2, 255), rgba(t.accent.0, t.accent.1, t.accent.2, 255)) } else { (rgba(t.field.0, t.field.1, t.field.2, t.field_a.max(60)), rgba(t.rim.0, t.rim.1, t.rim.2, 140)) };
-        if radio_group(id).is_some() {
-            // a round choice: a ring, a dot in it when chosen
-            p.round(b, 9.0, &mut |_, _, dd| if dd > -1.4 { edge } else { rgba(t.field.0, t.field.1, t.field.2, t.field_a.max(60)) });
-            if *on {
-                p.round(Rect::new(b.x + 5, b.y + 5, 8, 8), 4.0, &mut |_, _, _| fill);
-            }
-        } else {
-            p.round(b, 4.0, &mut |_, _, dd| if dd > -1.4 { edge } else { fill });
+        parts::draw_tick(p, *r, words, *on, radio_group(id).is_some(), false, t);
+    }
+    // the pages' tabs, the page shown lit with a line under it; then its parts
+    let shown = d.page.min(d.pages.len().saturating_sub(1));
+    for (i, (pg, r)) in d.pages.iter().zip(&l.tabs).enumerate() {
+        if i == shown {
+            p.round(*r, 8.0, &mut |_, _, _| t.lit(45));
+            p.fill(Rect::new(r.x + 8, r.bottom() - 3, r.w - 16, 3), rgba(t.accent.0, t.accent.1, t.accent.2, 255));
         }
-        if *on && radio_group(id).is_none() {
-            // the tick: two short strokes made of small squares
-            for k in 0..4 {
-                p.fill(Rect::new(b.x + 3 + k, b.y + 8 + k, 2, 2), rgba(255, 255, 255, 255));
-            }
-            for k in 0..7 {
-                p.fill(Rect::new(b.x + 6 + k, b.y + 11 - k, 2, 2), rgba(255, 255, 255, 255));
-            }
-        }
-        let words = fit(p, words, 13.0, false, (r.w - 28) as f32);
-        p.text(&words, 13.0, r.x + 28, r.y + (r.h as f32 / 2.0 + 13.0 * 0.42).round() as i32, t.text, false);
+        let words = fit(p, &pg.title, 13.0, false, (r.w - 12) as f32);
+        let w = p.width(&words, 13.0, false) as i32;
+        p.text(&words, 13.0, r.x + (r.w - w) / 2, r.y + (r.h as f32 / 2.0 + 13.0 * 0.42).round() as i32, if i == shown { t.text } else { t.dim }, false);
+    }
+    if let Some(last) = l.tabs.last() {
+        let first = l.tabs[0];
+        p.fill(Rect::new(first.x, last.bottom() + 1, card.right() - PAD - first.x, 1), rgba(t.rim.0, t.rim.1, t.rim.2, 70));
+    }
+    if let Some(pg) = d.pages.get(shown) {
+        parts::draw_page(p, pg, &l.parts, d.part_focus, phase, t, own);
     }
     let last = d.buttons.len().saturating_sub(1);
     for (i, ((id, words), r)) in d.buttons.iter().zip(buttons).enumerate() {
@@ -332,6 +864,10 @@ pub fn draw(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, 
         }
         let w = p.width(words, 13.0, false) as i32;
         p.text(words, 13.0, r.x + (r.w - w) / 2, r.y + (r.h as f32 / 2.0 + 13.0 * 0.42).round() as i32, ink, false);
+    }
+    // an open choice's list or a colour's palette, over the rest
+    if let Some(pg) = d.pages.get(shown) {
+        parts::draw_open(p, pg, &l.parts, area, t);
     }
 }
 
@@ -485,5 +1021,139 @@ mod tests {
             draw(&mut p, &d, area, &Theme::PHAI, 0.0, &|_| 0.0);
         }
         assert!(d.layout(&mut p, Rect::new(0, 0, 1100, 420)).ticks[8].y == d.layout(&mut p, Rect::new(0, 0, 1100, 420)).ticks[0].y, "the ninth beside the first");
+    }
+
+    fn font_window() -> Dialog {
+        use crate::dialogparts::Part;
+        let faces: Vec<String> = (0..40).map(|i| format!("Face {i:02}")).collect();
+        Dialog::with_pages(
+            "แบบอักษร",
+            vec![
+                Page::new("แบบอักษร")
+                    .row(vec![Part::list("face", "แบบอักษร", faces, Some(3), 5, true).weight(2), Part::number("size", "ขนาด", 16.0, "", 0.5, 1.0, 1638.0, 1)])
+                    .row(vec![Part::choice("under", "ขีดเส้นใต้", &["(ไม่มี)", "เส้นเดียว", "เส้นคู่"], Some(0)), Part::colour("color", "สี", None, "อัตโนมัติ")])
+                    .row(vec![Part::tick("strike", "ขีดทับ", false), Part::tick("pos=sup", "ตัวยก", false), Part::tick("pos=sub", "ตัวห้อย", false)])
+                    .row(vec![Part::own("preview", "ตัวอย่าง", 60)]),
+                Page::new("ขั้นสูง").row(vec![Part::number("scale", "มาตราส่วน", 100.0, "%", 1.0, 1.0, 600.0, 0), Part::button("set", "ตั้ง")]),
+            ],
+            600,
+            "ยกเลิก",
+            "ตกลง",
+        )
+    }
+
+    #[test]
+    fn pages_of_parts_are_pressed_and_typed_in() {
+        use crate::EditKey as E;
+        let mut p = Mono;
+        let area = Rect::new(0, 0, 1200, 800);
+        let mut d = font_window();
+        let l = d.layout(&mut p, area);
+        assert_eq!((l.card.w, l.tabs.len(), l.parts.len()), (600, 2, 4), "as wide as asked, two tabs, four rows");
+        assert!(l.parts[3][0].body.bottom() <= l.buttons[0].y, "the parts above the buttons");
+        assert_eq!(d.part_focus, Some((0, 0)), "the first part has the keyboard");
+        let at = |r: Rect| (r.x + 3, r.y + 3);
+        // the size's arrows
+        let (x, y) = at(l.parts[0][1].up.unwrap());
+        assert_eq!(d.press(&mut p, area, x, y), DialogPress::Changed("size".into()));
+        assert_eq!(d.number("size"), Some(16.5));
+        // a row of the list chosen
+        let rows = l.parts[0][0].rows.unwrap();
+        let (x, y) = (rows.x + 5, rows.y + 2 + parts::LIST_ROW + 5);
+        assert_eq!(d.press(&mut p, area, x, y), DialogPress::Changed("face".into()));
+        assert_eq!((d.chosen("face"), d.text_of("face").as_deref()), (Some(1), Some("Face 01")), "the second row shown");
+        // typed in the list's line: the list follows
+        d.part_focus = Some((0, 0));
+        d.key(&mut p, DialogKey::Edit(E::SelectAll));
+        for c in "face 2".chars() {
+            d.key(&mut p, DialogKey::Edit(E::Char(c)));
+        }
+        assert_eq!(d.chosen("face"), Some(20));
+        assert!(d.wheel(&mut p, area, x, y, 2) && matches!(&d.pages[0].rows[0][0].kind, PartKind::List(lb) if lb.combo.top == 22), "the wheel scrolls the list");
+        // the choice opens, a row of it chosen; the list is over everything
+        let (x, y) = at(l.parts[1][0].body);
+        assert_eq!(d.press(&mut p, area, x, y), DialogPress::Nothing);
+        let lr = crate::combo::list_rect(l.parts[1][0].body, match &d.pages[0].rows[1][0].kind { PartKind::Choice(c) => c, _ => unreachable!() }, area);
+        assert_eq!(d.press(&mut p, area, lr.x + 10, lr.y + 4 + 2 * crate::combo::ROW + 4), DialogPress::Changed("under".into()));
+        assert_eq!(d.text_of("under").as_deref(), Some("เส้นคู่"));
+        // the colour's palette: a swatch
+        let (x, y) = at(l.parts[1][1].body);
+        d.press(&mut p, area, x, y);
+        let pl = parts::palette_rect(l.parts[1][1].body, true, area);
+        let red = parts::palette_cells(pl, true).into_iter().find(|(_, c)| *c == Some((255, 0, 0))).unwrap().0;
+        assert_eq!(d.press(&mut p, area, red.x + 2, red.y + 2), DialogPress::Changed("color".into()));
+        assert_eq!(d.colour("color"), Some(Some((255, 0, 0))));
+        // open again, Escape closes the palette, not the window
+        d.press(&mut p, area, x, y);
+        assert_eq!(d.key(&mut p, DialogKey::Escape), DialogPress::Nothing);
+        assert!(matches!(&d.pages[0].rows[1][1].kind, PartKind::Colour(c) if !c.open));
+        // round choices: one of the group
+        let (x, y) = at(l.parts[2][1].body);
+        d.press(&mut p, area, x, y);
+        let (x, y) = at(l.parts[2][2].body);
+        d.press(&mut p, area, x, y);
+        assert_eq!((d.choice_of("pos").as_deref(), d.ticked("pos=sup")), (Some("sub"), Some(false)));
+        let (x, y) = at(l.parts[2][0].body);
+        d.press(&mut p, area, x, y);
+        assert_eq!(d.ticked("strike"), Some(true));
+        // Tab goes round the parts; space turns a tick
+        d.part_focus = Some((2, 0));
+        assert_eq!(d.key(&mut p, DialogKey::Edit(E::Char(' '))), DialogPress::Changed("strike".into()));
+        assert_eq!(d.ticked("strike"), Some(false));
+        d.key(&mut p, DialogKey::Tab);
+        assert_eq!(d.part_focus, Some((2, 1)));
+        d.key(&mut p, DialogKey::BackTab);
+        d.key(&mut p, DialogKey::BackTab);
+        assert_eq!(d.part_focus, Some((1, 1)));
+        // the second page by its tab: its parts, its button keeps the window open
+        let (x, y) = at(l.tabs[1]);
+        d.press(&mut p, area, x, y);
+        assert_eq!((d.page, d.part_focus), (1, Some((0, 0))));
+        let l2 = d.layout(&mut p, area);
+        assert_eq!(l2.card, l.card, "the card keeps its size between pages");
+        let (x, y) = at(l2.parts[0][1].body);
+        assert_eq!(d.press(&mut p, area, x, y), DialogPress::Pressed("set".into()));
+        assert_eq!(d.key(&mut p, DialogKey::Edit(E::Down)), DialogPress::Nothing, "the button has the keyboard");
+        d.part_focus = Some((0, 0));
+        assert_eq!(d.key(&mut p, DialogKey::Edit(E::Down)), DialogPress::Changed("scale".into()));
+        assert_eq!(d.text_of("scale").as_deref(), Some("99 %"));
+        d.key(&mut p, DialogKey::PageDown);
+        assert_eq!(d.page, 0, "round to the first page");
+        // Enter answers with the main button; Escape with cancel
+        assert_eq!(d.key(&mut p, DialogKey::Edit(E::Enter)), DialogPress::Answer("ok".into()));
+        assert_eq!(d.key(&mut p, DialogKey::Escape), DialogPress::Answer("cancel".into()));
+        let (x, y) = at(l.buttons[1]);
+        assert_eq!(d.press(&mut p, area, x, y), DialogPress::Answer("ok".into()));
+        // drawing, the program's box drawn by it
+        let mut drawn = Vec::new();
+        draw_with(&mut p, &d, area, &Theme::PHAI, 0.0, &|_| 0.0, &mut |_, id, r| drawn.push((id.to_string(), r)));
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].0, "preview");
+        // a window too small: nothing panics, the buttons stay inside
+        for (w, h) in [(300, 300), (120, 90)] {
+            let small = Rect::new(0, 0, w, h);
+            let l = d.layout(&mut p, small);
+            assert!(l.card.right() <= w && l.buttons.iter().all(|b| b.x >= l.card.x));
+            draw(&mut p, &d, small, &Theme::PHAI, 0.0, &|_| 0.0);
+            d.press(&mut p, small, 10, 10);
+        }
+    }
+
+    #[test]
+    fn a_plain_dialog_answers_keys_as_before() {
+        use crate::EditKey as E;
+        let mut p = Mono;
+        let mut d = find_window(2);
+        assert_eq!(d.key(&mut p, DialogKey::Tab), DialogPress::Nothing);
+        assert_eq!(d.focus, 1);
+        d.key(&mut p, DialogKey::Edit(E::Char('z')));
+        assert_eq!(d.texts()[1], "z", "typed over the field chosen by Tab");
+        assert_eq!(d.key(&mut p, DialogKey::Edit(E::Enter)), DialogPress::Answer("go".into()));
+        assert_eq!(d.key(&mut p, DialogKey::Escape), DialogPress::Answer("cancel".into()));
+        assert_eq!(Dialog::alert("a", "b", "ok").key(&mut p, DialogKey::PageDown), DialogPress::Nothing);
+        let area = Rect::new(0, 0, 1100, 720);
+        let l = d.layout(&mut p, area);
+        assert_eq!(d.press(&mut p, area, l.ticks[0].x + 2, l.ticks[0].y + 2), DialogPress::Changed("case".into()));
+        assert!(d.tick_states()[0].1);
     }
 }

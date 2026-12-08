@@ -960,6 +960,20 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   ตัวเลือกกลม (radio, 2026-12-08, ปล้องไผ่: หน้าต่างจัดรูปแบบตามเงื่อนไข): tick ที่ id เขียน `กลุ่ม=ค่า` เป็นวงกลม เลือกแล้วตัวอื่นในกลุ่ม
   ไม่ถูกเลือก เลือกซ้ำยังอยู่ (`toggle`) โปรแกรมอ่านค่าด้วย `phai_surface::dialog::radio(&ticks, "กลุ่ม")`; หน้าต่างเตี้ยและ tick เกิน 4 ตัว
   วางสองตัวต่อแถว
+  หน้าต่างหลายหน้า (2026-12-08, ใบไผ่: หน้าต่างแบบอักษร ย่อหน้า แท็บ ตั้งค่าหน้ากระดาษ เส้นขอบ สัญลักษณ์ ลิงก์ วันที่ วางแบบพิเศษ):
+  `Dialog::with_pages(title, vec![DialogPage::new("แบบอักษร").row(vec![DialogPart::list(..), ...]), ...], กว้าง, "cancel", "ok")`
+  หน้าละแถบที่หัว (คลิกหรือ Ctrl+PageUp/PageDown, `show_page(i)`) แต่ละแถวแบ่งความกว้างตาม `.weight(n)`; `.off(true)` จาง
+  ชิ้น (`DialogPart`, `dialogparts.rs`): `heading` (คำพร้อมเส้น), `words`, `text` (ช่องพิมพ์), `number(id, ป้าย, ค่า, หน่วย, ก้าว,
+  ต่ำสุด, สูงสุด, ทศนิยม)` กับ `number_blank` (ช่องตัวเลขมีลูกศรขึ้นลง พิมพ์ "2 ซม." หรือ "1.5 นิ้ว" ก็ได้ `length_points`),
+  `choice` (รายการเลื่อนลง), `list(id, ป้าย, รายการ, เลือก, แถว, faces)` (รายการเปิดค้างมีช่องพิมพ์ทับ พิมพ์แล้วเลื่อนตาม;
+  `faces = true` เขียนชื่อแบบอักษรแต่ละตัวด้วยหน้าของมันเอง), `colour(id, ป้าย, สี, "อัตโนมัติ")` (ปุ่มสี คลิกเปิดจานสี),
+  `tick` (id `กลุ่ม=ค่า` เป็นตัวเลือกกลม), `button` (ปุ่มที่ไม่ปิดหน้าต่าง), `own(id, ป้าย, สูง)` กล่องที่โปรแกรมวาดเอง (ตัวอย่าง)
+  ผ่าน `Program::paint_part(painter, id, rect)` ของ phai-app (`draw_over_with` / `dialog::draw_with`)
+  กดและพิมพ์: `d.press(painter, area, x, y)` และ `d.key(painter, DialogKey::Edit(..) / Tab / BackTab / Escape / PageUp / PageDown)`
+  คืน `DialogPress::{Nothing, Answer(ปุ่มปิด), Changed(id), Pressed(id)}`; คลิกในกล่อง `own` ได้ `Pressed(id)` และ
+  `d.own_at = Some((x, y))` จุดในกล่อง (ตารางสัญลักษณ์) อ่านค่า: `text_of`, `number`, `ticked`, `choice_of(กลุ่ม)`, `chosen`,
+  `colour`, `part(_mut)`. phai-app: `Program::dialog_changed(id)` เมื่อค่าเปลี่ยน (วาดตัวอย่างใหม่) และ
+  `Program::dialog_closed(id, Dialog)` เมื่อปิดด้วยปุ่ม (`phai_app::dialog_values(&d)` ให้ทุกค่าเป็นคำ)
 - ยังไม่มี: กระจกบน Windows เป็นสีเข้ม ไม่ฝ้าเหมือนบนเครื่องจริง; ปุ่มยังไม่พองเด้งตอนชี้ในหน้าออกแบบ; ไอคอนที่
   โปรเจกต์ไม่มีใช้ไอคอน Windows ที่ใกล้เคียงแทน
 

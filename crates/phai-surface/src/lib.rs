@@ -21,6 +21,7 @@ pub mod combo;
 pub mod cursor;
 pub mod desktop;
 pub mod dialog;
+pub mod dialogparts;
 pub mod dock;
 pub mod document;
 pub mod edit;
@@ -44,6 +45,7 @@ pub mod when;
 pub use chips::Chip;
 pub use cursor::Cursor;
 pub use dialog::{Dialog, DialogHit, DialogLayout};
+pub use dialogparts::{DialogKey, DialogPress, Page as DialogPage, Part as DialogPart, PartKind as DialogPartKind};
 pub use dock::Dock;
 pub use document::{Doc, DocPoint};
 pub use edit::{Edit, EditKey};
@@ -2135,6 +2137,12 @@ pub fn edge(p: &mut dyn Painter, area: Rect, t: &Theme) {
 /// What goes over everything, the program's own drawing too (a web page): labels of class `float`
 /// as small chips while they have words, then an open menu. phai-app draws it last.
 pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>) {
+    draw_over_with(p, form, area, live, springs, &mut |_, _, _| {});
+}
+
+/// [`draw_over`], an open dialog's boxes of the program's own ([`DialogPartKind::Own`]: a preview)
+/// drawn by `own(painter, id, rect)` (phai-app gives `Program::paint_part`).
+pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>, own: &mut dyn FnMut(&mut dyn Painter, &str, Rect)) {
     let t = &live.theme;
     // a grid's cells chosen and the box typed in, over the cells' words the program drew
     for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
@@ -2168,7 +2176,7 @@ pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, spri
     }
     if let Some(d) = &live.dialog {
         let lit = |id: &str| springs.map(|s| s.get(&format!("dialog#{id}"))).unwrap_or(0.0);
-        dialog::draw(p, d, area, t, live.phase, &lit);
+        dialog::draw_with(p, d, area, t, live.phase, &lit, own);
     }
 }
 
