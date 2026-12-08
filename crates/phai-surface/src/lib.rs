@@ -1618,6 +1618,10 @@ impl<'a> Form<'a> {
         if let Some((c, _)) = self.taskpane_at(area, live, x, y) {
             return self.taskpane_hit(area, live, x, y).map(|(_, _, part)| format!("{}#tp.{}", self.key(c), part.key())).into_iter().collect();
         }
+        // a list of icons on a desktop: the icon under the pointer swells (`<list>#row<i>`)
+        if let Some((c, i)) = self.desktop_hit(area, live, x, y) {
+            return vec![format!("{}#row{i}", self.key(c))];
+        }
         if let Some(c) = self.hit(area, live, x, y) {
             return vec![self.key(c)];
         }
@@ -1715,6 +1719,19 @@ impl<'a> Form<'a> {
         let l = live.launchers.get_mut(c.id)?;
         let did = launcher::key(r, l, k, &mut |s: &str| p.stops(s));
         Some((c, did))
+    }
+
+    /// The row at (x, y) of a list of class `desktop` (icons on a desktop: [`list::draw_desktop`]),
+    /// if any: the list and the row's place in it. Between the icons, nothing.
+    pub fn desktop_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize)> {
+        if self.pane_over(area, live, x, y) {
+            return None;
+        }
+        let rects = self.layout_live(area, live);
+        self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::List && c.is("desktop") && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
+            let l = live.lists.get(c.id)?;
+            list::hit(r, l, x, y).map(|i| (c, i))
+        })
     }
 
     /// The tile at (x, y) in a panel of class `dock`, if any: the panel and the tile's place in its
@@ -2201,7 +2218,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 } else {
                     l
                 };
-                list::draw(p, r, l, live.focus.as_deref() == Some(c.id), words, t);
+                if c.is("desktop") {
+                    // icons on a desktop itself (phai-display's): each row swells under the pointer
+                    let key = form.key(c);
+                    let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#row{i}"))).unwrap_or(0.0);
+                    list::draw_desktop(p, r, l, &lit, t);
+                } else {
+                    list::draw(p, r, l, live.focus.as_deref() == Some(c.id), words, t);
+                }
             }
             Kind::Combo if c.is("segmented") => {
                 // the form's items unless the program set its own; the choice is the program's either way

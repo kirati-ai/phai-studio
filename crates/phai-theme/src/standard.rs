@@ -22,7 +22,7 @@ pub const CLASSES: &[(&str, &[&str])] = &[
     ("group", &["group", "card"]),
     ("checkbox", &["switch"]),
     ("combo", &["segmented"]),
-    ("list", &["compact"]),
+    ("list", &["compact", "desktop"]),
     ("edit", &["password", "address"]),
     ("picture", &["tile"]),
 ];

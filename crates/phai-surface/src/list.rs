@@ -703,6 +703,51 @@ fn draw_picture(p: &mut dyn Painter, row: &Row, sq: Rect, on: bool, t: &Theme) -
     }
 }
 
+/// A list of class `desktop` in a grid of icons (`View::Icons(px)`): icons on a desktop itself, on
+/// the wallpaper (Phai Desktop's, lifted from phai-display's `draw_desk_icons`; the owner,
+/// 2026-12-02: "แสดง icon ที่หน้า desktop เลย", "icon ไม่ต้องใส่กรอบมา"). No band behind the one chosen
+/// and no frame: each row's colour icon ([`Painter::app_icon_lit`]: its soft shadow, or its glow
+/// under the pointer), up to 18 % larger and 6 higher as its spring `lit(i)` goes from 0 to 1, its
+/// words under it in up to two lines as the icons view has them (a long name goes on, not cut;
+/// the second ends in "…" when there is more), each with a dark shadow so they read on any
+/// picture. In the other views it is drawn as any list.
+pub fn draw_desktop(p: &mut dyn Painter, r: Rect, l: &List, lit: &dyn Fn(usize) -> f32, t: &Theme) {
+    let View::Icons(px) = l.view else {
+        return draw(p, r, l, false, "", t);
+    };
+    let base = px.clamp(16, 256);
+    let g = geo(r, l);
+    p.clip(Some(r));
+    let end = (l.top + g.fit() + g.per).min(l.rows.len());
+    for i in l.top..end {
+        let row = &l.rows[i];
+        let c = g.cell(l.top, i);
+        let k = lit(i);
+        let k = if k.is_finite() { k.clamp(0.0, 1.5) } else { 0.0 };
+        let side = (base as f32 * (1.0 + 0.36 * k)).round() as i32;
+        let sq = Rect::new(c.x + (c.w - side) / 2, c.y + 8 - (side - base) / 2 - (k * 6.0) as i32, side, side);
+        if let Some(pic) = &row.picture {
+            p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, sq));
+        } else if !row.icon.is_empty() {
+            p.app_icon_lit(&row.icon, sq, if k > 0.05 { t.accent } else { t.text }, k > 0.05);
+        }
+        let size = 12.0;
+        let room = (c.w - 4) as f32;
+        let lines = crate::edit::wrap(p, &row.words, size, room);
+        let mut y = c.y + 8 + base + 17;
+        for (n, (a, b)) in lines.iter().copied().enumerate().take(2) {
+            let s = if n == 1 { &row.words[a..] } else { &row.words[a..b] };
+            let s = fit(p, s.trim(), size, false, room);
+            let w = p.width(&s, size, false) as i32;
+            let x = c.x + (c.w - w) / 2;
+            p.text(&s, size, x + 1, y + 1, (0, 10, 5), false);
+            p.text(&s, size, x, y, t.text, false);
+            y += 17;
+        }
+    }
+    p.clip(None);
+}
+
 /// The light behind a row chosen (stronger while the list has the keyboard).
 fn light(p: &mut dyn Painter, r: Rect, radius: f32, focused: bool, t: &Theme) {
     let a = t.accent;
@@ -1248,6 +1293,70 @@ mod tests {
         let a = action_rect(Rect::new(0, 64, 200, 32), 200);
         assert_eq!(hit_part(r, &l, a.x + 4, a.y + 4), Some(ListHit::Action(2)));
         assert_eq!(l.rows[1].meter, Some(0.18));
+    }
+
+    /// Icons on a desktop (class `desktop`): a colour icon a cell, no band behind the one chosen, the
+    /// one whose spring is up larger, higher and glowing, its words with a shadow under them; in a
+    /// column one cell wide; a hundred thousand draw only what is in view.
+    #[test]
+    fn icons_on_a_desktop() {
+        #[derive(Default)]
+        struct Seen {
+            icons: Vec<(String, Rect, bool)>,
+            rounds: usize,
+            words: Vec<(String, i32, i32)>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.rounds += 1;
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, y: i32, _: crate::Rgb, _: bool) -> f32 {
+                self.words.push((s.into(), x, y));
+                10.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+            fn app_icon_lit(&mut self, name: &str, r: Rect, _: crate::Rgb, lit: bool) {
+                self.icons.push((name.into(), r, lit));
+            }
+        }
+        let mut l = List::new(vec![Row::new("about", "ไผ่มีอะไรให้").icon("mark"), Row::new("files", "ไฟล์").icon("files"), Row::new("set", "ตั้งค่า").icon("settings")]);
+        l.view = View::Icons(28);
+        l.chosen = Some(0);
+        let r = Rect::new(8, 46, 104, 600);
+        let mut p = Seen::default();
+        draw_desktop(&mut p, r, &l, &|i| if i == 1 { 1.0 } else { 0.0 }, &Theme::PHAI);
+        assert_eq!(p.rounds, 0, "no band, no frame");
+        assert_eq!(p.icons.len(), 3);
+        let (a, b) = (p.icons[0].1, p.icons[1].1);
+        let c0 = geo(r, &l).cell(0, 0);
+        assert_eq!((a.w, a.x + a.w / 2), (28, c0.x + c0.w / 2), "in the middle of its cell");
+        assert!(b.w == 38 && p.icons[1].2 && !p.icons[0].2, "swollen and glowing: {:?}", p.icons[1]);
+        assert!(b.y < geo(r, &l).cell(0, 1).y + 8, "raised");
+        assert_eq!(p.words.len(), 6, "each name and its shadow");
+        // a name longer than its cell goes on to a second line, not cut
+        let mut long = List::new(vec![Row::new("win", "แอป Windows ของเครื่องนี้").icon("window")]);
+        long.view = View::Icons(28);
+        let mut q = Seen::default();
+        draw_desktop(&mut q, Rect::new(0, 0, 104, 200), &long, &|_| 0.0, &Theme::PHAI);
+        assert_eq!(q.words.len(), 4, "two lines, each with its shadow: {:?}", q.words);
+        assert!(q.words[2].2 > q.words[0].2);
+        assert_eq!((p.words[0].1 - 1, p.words[0].2 - 1), (p.words[1].1, p.words[1].2), "the shadow 1 down and right");
+        assert!(geo(r, &l).per == 1, "one column");
+        assert_eq!(hit(r, &l, r.x + 40, r.y + 20), Some(0));
+        // a spring past its end or not a number: no wilder than its swell
+        let mut p = Seen::default();
+        draw_desktop(&mut p, r, &l, &|_| f32::NAN, &Theme::PHAI);
+        assert!(p.icons.iter().all(|i| i.1.w == 28 && !i.2));
+        let mut big = files(100_000);
+        big.view = View::Icons(28);
+        let mut p = Seen::default();
+        draw_desktop(&mut p, Rect::new(0, 0, 800, 600), &big, &|_| 0.0, &Theme::PHAI);
+        assert!(p.icons.len() < 200, "{}", p.icons.len());
     }
 
     /// Only the rows in view are drawn: a hundred thousand files draw no slower than a page.

@@ -44,7 +44,7 @@ pub fn classes_for(k: Kind) -> &'static [&'static str] {
         Kind::Group => &["group", "card"],
         Kind::Picture => &["tile tile-green", "tile tile-blue", "tile tile-violet", "tile tile-orange", "tile tile-pink", "tile tile-teal", "tile tile-red", "tile tile-indigo", "tile tile-gray", "tile tile-slate"],
         Kind::Edit => &["password", "address"],
-        Kind::List | Kind::ListBox => &["compact"],
+        Kind::List | Kind::ListBox => &["compact", "desktop"],
         Kind::Combo => &["segmented"],
         Kind::Checkbox => &["switch"],
         _ => &[],
