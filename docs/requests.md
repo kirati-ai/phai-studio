@@ -84,6 +84,10 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
      ภาพก่อน/หลัง: ช่องตรงเดิม ต่างตรงที่ช่องขวาห่างกันเท่ากันขึ้น นาฬิกาเลื่อนซ้ายราว 6 px ไผ่เลื่อนขวาราว 7 px แท็บของโปรแกรม
      ไผ่ที่ไม่มีไอคอนสีได้ไอคอนเส้นแทนช่องว่าง ยังไม่ได้ลองบน VM
      ที่เหลือ: dock แล้ว `phai_surface::When` แทน `shell::When`
+   - **ความคืบหน้า 2026-12-08 ดึก** (เจ้านาย: "ทำต่อ"; Studio's session): **dock ของ phai-display มาจากฟอร์มแล้ว**
+     `phai-os/crates/phai-display/src/dock.phf` (panel class `dock ghost`) `dock.rs` บอกโปรแกรมที่ปักและหน้าต่างที่เปิด main.rs คลิก
+     ลากสลับ genie แสงใต้ตัวชี้ผ่าน `FORM`; `shell::Dock` `dock()` `dock_slot` และโค้ดวาด dock ลบแล้ว Studio โต: class `ghost` ของ dock
+     (ไม่มีแก้ว), `Painter::app_icon_lit`, `dock::first_letter`, `dock::slot` ยังไม่ได้ลองบน VM ที่เหลือ: `phai_surface::When`
 
 ### จาก phai-browser: หน้าเว็บตอนรันวาดด้วยเครื่องยนต์ของไผ่ ไม่ใช่ Edge, 2026-12-06
 

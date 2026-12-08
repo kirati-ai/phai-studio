@@ -92,8 +92,29 @@ pub fn hit(r: Rect, d: &Dock, x: i32, y: i32) -> Option<usize> {
     places(r, d).1.iter().position(|t| t.contains(x, y))
 }
 
-/// Draws the dock in `r`; `lit(i)` is tile i's spring.
-pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usize) -> f32) {
+/// Which program tile's place `x` is nearest, for a tile dragged along the dock: 1 at least (the
+/// first program's place is its own, as phai-display's ไผ่ stays first); None with no other
+/// program tile shown.
+pub fn slot(r: Rect, d: &Dock, x: i32) -> Option<usize> {
+    let tiles = places(r, d).1;
+    let programs = d.programs.min(tiles.len());
+    (1..programs).min_by_key(|&k| (tiles[k].x + tiles[k].w / 2 - x).abs())
+}
+
+/// The first letter of a name, past a leading vowel (เ แ โ ใ ไ) and with its marks: what a tile
+/// with no picture shows.
+pub fn first_letter(p: &mut dyn Painter, words: &str) -> String {
+    let skip = words.char_indices().find(|(_, ch)| !matches!(ch, 'เ'..='ไ')).map(|(i, _)| i).unwrap_or(0);
+    let rest = &words[skip..];
+    let stops = p.stops(rest);
+    let end = stops.iter().copied().find(|&e| e > 0).unwrap_or(rest.len());
+    rest[..end].to_string()
+}
+
+/// Draws the dock in `r`; `lit(i)` is tile i's spring. `ghost` (the class): no glass behind the
+/// tiles, each icon standing on what is behind it as it is (the owner, 2026-12-07: "ไม่ต้องมี card
+/// อะไรเลยตรงนี้"), the dots ringed dark to be seen on any ground.
+pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usize) -> f32, ghost: bool) {
     let (bar, tiles) = places(r, d);
     let n = tiles.len();
     if n == 0 {
@@ -102,8 +123,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usiz
     let ks = balanced(n, lit);
     let extra: Vec<i32> = ks.iter().map(|k| icon_size(*k) - ICON).collect();
     let grow: i32 = extra.iter().sum();
-    let glass = Rect::new(bar.x - grow / 2, bar.y, bar.w + grow, bar.h);
-    p.glass(glass, 18.0, 0.36, 0.2);
+    if !ghost {
+        let glass = Rect::new(bar.x - grow / 2, bar.y, bar.w + grow, bar.h);
+        p.glass(glass, 18.0, 0.36, 0.2);
+    }
     let programs = d.programs.min(n);
     if programs > 0 && n > programs {
         let x = tiles[programs].x - 10 + (extra[..programs].iter().sum::<i32>() - extra[programs..].iter().sum::<i32>()) / 2;
@@ -115,15 +138,25 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usiz
         let shift = (extra[..i].iter().sum::<i32>() - extra[i + 1..].iter().sum::<i32>()) / 2;
         let lift = (k.min(1.2) * 6.0) as i32;
         let place = Rect::new(tr.x + (tr.w - px) / 2 + shift, tr.y + 4 - (px - ICON) - lift, px, px);
+        let over = lit(i) > 0.5;
         if let Some(pic) = &it.picture {
             p.image(&pic.rgba, pic.w, pic.h, crate::list::fit_in(pic.w, pic.h, place));
         } else if !it.icon.is_empty() {
-            let over = lit(i) > 0.5;
-            p.icon_sized(&it.icon, place, if over { t.accent } else { t.text });
+            p.app_icon_lit(&it.icon, place, if over { t.accent } else { t.text }, over);
+        } else {
+            // a program with no picture: its first letter, as large as an icon's middle
+            let first = first_letter(p, &it.words);
+            let fw = p.width(&first, 20.0, true) as i32;
+            let colour = if over { t.accent } else if it.front { t.text } else { t.dim };
+            p.text(&first, 20.0, tr.x + (tr.w - fw) / 2 + shift, tr.y + 30 - lift, colour, true);
         }
         if it.open {
-            let c = if it.front { rgba(t.accent.0, t.accent.1, t.accent.2, 255) } else { rgba(t.dim.0, t.dim.1, t.dim.2, 160) };
-            p.round(Rect::new(tr.x + tr.w / 2 - 2 + shift, bar.bottom() - 6, 4, 4), 2.0, &mut |_, _, _| c);
+            let c = if it.front { rgba(t.accent.0, t.accent.1, t.accent.2, 255) } else { rgba(t.dim.0, t.dim.1, t.dim.2, 200) };
+            let x = tr.x + tr.w / 2 + shift;
+            if ghost {
+                p.round(Rect::new(x - 3, bar.bottom() - 7, 6, 6), 3.0, &mut |_, _, _| rgba(0, 0, 0, 110));
+            }
+            p.round(Rect::new(x - 2, bar.bottom() - 6, 4, 4), 2.0, &mut |_, _, _| c);
         }
         let own = lit(i);
         if own > 0.5 && label.is_none_or(|(_, l)| own > l) {
@@ -173,5 +206,16 @@ mod tests {
         assert!((sizes[2] - 1.3).abs() < 0.03 && (sizes[4] - 1.3).abs() < 0.03, "1.3 beside it");
         assert!((sizes[1] - 1.1).abs() < 0.03 && (sizes[5] - 1.1).abs() < 0.03, "1.1 next");
         assert_eq!(sizes[0], 1.0);
+    }
+
+    #[test]
+    fn a_dragged_tile_finds_its_slot_and_the_first_stays() {
+        let r = Rect::new(0, 0, 1280, 800);
+        let d = dock(7, 2);
+        let tiles = places(r, &d).1;
+        assert_eq!(slot(r, &d, tiles[4].x + 3), Some(4));
+        assert_eq!(slot(r, &d, tiles[0].x), Some(1), "never before the first");
+        assert_eq!(slot(r, &d, tiles[8].right()), Some(6), "never among the windows");
+        assert_eq!(slot(r, &dock(1, 3), 640), None);
     }
 }

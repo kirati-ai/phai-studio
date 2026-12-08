@@ -243,6 +243,13 @@ pub trait Painter {
     fn app_icon(&mut self, name: &str, r: Rect, color: Rgb) {
         self.icon_sized(name, r, color);
     }
+    /// A program's icon as [`Self::app_icon`], `lit` when the pointer is on it (a dock's tile): a
+    /// painter with colour icons gives it a glow in place of its shadow; one without draws it as
+    /// [`Self::app_icon`] (`color` is then the accent).
+    fn app_icon_lit(&mut self, name: &str, r: Rect, color: Rgb, lit: bool) {
+        let _ = lit;
+        self.app_icon(name, r, color);
+    }
     /// A soft shadow under the rounded box `r` (corners `radius`) that floats over what is behind
     /// it (the program panel): a painter that cannot blur draws three faint rounded boxes.
     fn shadow(&mut self, r: Rect, radius: f32) {
@@ -2072,7 +2079,8 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 if let Some(d) = live.docks.get(c.id) {
                     let key = form.key(c);
                     let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#dock{i}"))).unwrap_or(0.0);
-                    dock::draw(p, r, d, t, &lit);
+                    // `ghost`: the tiles stand on what is behind them, no glass (phai-display's)
+                    dock::draw(p, r, d, t, &lit, c.is("ghost"));
                 }
             }
             // a row of chips the program fills (a bookmarks bar)
@@ -2937,6 +2945,23 @@ mod tests {
         assert!(p.glass.iter().any(|g| g.h == dock::H && g.w > tiles.len() as i32 * dock::TILE), "the glass, widened");
         live.docks.clear();
         assert_eq!(FORM.dock_hit(area, &live, tiles[1].x + 5, tiles[1].y + 5), None);
+    }
+
+    /// The ghost dock (phai-display's): no glass, the dots ringed dark; a window with no picture
+    /// shows its first letter past a leading vowel; the icon under the pointer is lit.
+    #[test]
+    fn a_ghost_dock_draws_no_glass_and_first_letters() {
+        let r = Rect::new(0, 0, 800, 100);
+        let d = Dock { items: vec![dock::Item::new("p0", "ไฟล์").icon("files").open(true), dock::Item::new("w0", "เครื่องคิด").open(false)], programs: 1 };
+        let t = Theme::default();
+        let mut p = Paper::new(800, 100);
+        dock::draw(&mut p, r, &d, &t, &|i| if i == 0 { 1.0 } else { 0.0 }, true);
+        assert!(p.glass.iter().all(|g| g.h != dock::H), "no glass behind the tiles: {:?}", p.glass);
+        assert!(p.words.iter().any(|w| w.0 == "ค"), "the first letter past เ: {:?}", p.words);
+        assert!(p.icons.iter().any(|ic| ic.0 == "files" && ic.3 == t.accent), "lit: {:?}", p.icons);
+        let mut q = Paper::new(800, 100);
+        dock::draw(&mut q, r, &d, &t, &|_| 0.0, false);
+        assert!(q.glass.iter().any(|g| g.h == dock::H), "the glass of a dock that is not ghost");
     }
 
     /// A program panel in a form (phai-os's request 6): drawn from the program's list, a card
