@@ -46,6 +46,12 @@ pub struct Doc {
     /// The pages move left to make room for it; a click there is a place on the page whose x is
     /// past the page's width ([`Doc::at`], [`Doc::nearest`]); the program draws in it.
     pub markup: i32,
+    /// Each page's own size, where pages differ (a landscape section among upright ones): set by
+    /// [`Doc::set_sizes`]; empty: every page is `page`. A page past its end is `page` too.
+    sizes: Vec<(i32, i32)>,
+    /// The pages' heights added up before each page in `sizes` (and after the last): a page's
+    /// place is found without going through the pages before it.
+    heights: Vec<i64>,
 }
 
 impl Default for Doc {
@@ -57,7 +63,7 @@ impl Default for Doc {
 impl Doc {
     /// `pages` pages of A4 (210 x 297 mm) at 100 %.
     pub fn a4(pages: usize) -> Doc {
-        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default(), markup: 0 }
+        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new() }
     }
 
     /// The markup column's width on the screen.
@@ -65,14 +71,95 @@ impl Doc {
         (self.markup.max(0) as f32 * self.zoom).round() as i32
     }
 
+    /// A page of the size `page` on the screen.
     fn scaled(&self) -> (i32, i32) {
         ((self.page.0 as f32 * self.zoom).round() as i32, (self.page.1 as f32 * self.zoom).round() as i32)
     }
 
+    /// Each page's own size (its own pixels at 100 %), where pages differ; none (empty): every page
+    /// is `page`.
+    pub fn set_sizes(&mut self, sizes: Vec<(i32, i32)>) {
+        let mut heights = Vec::with_capacity(sizes.len() + 1);
+        let mut h = 0i64;
+        for &(_, ph) in &sizes {
+            heights.push(h);
+            h += ph.max(0) as i64;
+        }
+        heights.push(h);
+        self.heights = if sizes.is_empty() { Vec::new() } else { heights };
+        self.sizes = sizes;
+    }
+
+    /// Page `i`'s own size at 100 %.
+    pub fn size_of(&self, i: usize) -> (i32, i32) {
+        self.sizes.get(i).copied().unwrap_or(self.page)
+    }
+
+    /// Whether every page is the same size (found by arithmetic then).
+    fn uniform(&self) -> bool {
+        self.sizes.is_empty()
+    }
+
+    /// The pages' own heights added up before page `i`.
+    fn above(&self, i: usize) -> i64 {
+        let n = self.sizes.len();
+        if i <= n {
+            self.heights.get(i).copied().unwrap_or(0)
+        } else {
+            self.heights.get(n).copied().unwrap_or(0) + (i - n) as i64 * self.page.1.max(0) as i64
+        }
+    }
+
+    /// Page `i`'s top on the desk (from the desk's top, the first grey included).
+    fn top_of(&self, i: usize) -> i32 {
+        if self.uniform() {
+            let (_, ph) = self.scaled();
+            GAP + i as i32 * (ph + GAP)
+        } else {
+            GAP + i as i32 * GAP + (self.above(i) as f64 * self.zoom as f64).round() as i32
+        }
+    }
+
+    /// Page `i`'s size on the screen (its height so that each page ends where the next one's grey
+    /// starts).
+    fn scaled_of(&self, i: usize) -> (i32, i32) {
+        if self.uniform() {
+            return self.scaled();
+        }
+        let z = self.zoom as f64;
+        let w = (self.size_of(i).0 as f64 * z).round() as i32;
+        let h = (self.above(i + 1) as f64 * z).round() as i32 - (self.above(i) as f64 * z).round() as i32;
+        (w, h)
+    }
+
+    /// The page whose band (it and the grey under it) holds `y`, measured from the first page's
+    /// top (may be past the last page): arithmetic, or a binary search (thousands of pages).
+    fn page_at(&self, y: i32) -> usize {
+        if self.uniform() {
+            let (_, ph) = self.scaled();
+            return (y.max(0) / (ph + GAP).max(1)) as usize;
+        }
+        let (mut lo, mut hi) = (0usize, self.pages + 1);
+        // the last i (up to pages) whose top is at or above y
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if self.top_of(mid) - GAP <= y {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
     /// The whole desk's height at this zoom: every page and the grey between.
     pub fn height(&self) -> i32 {
-        let (_, ph) = self.scaled();
-        GAP + self.pages as i32 * (ph + GAP)
+        if self.uniform() {
+            let (_, ph) = self.scaled();
+            GAP + self.pages as i32 * (ph + GAP)
+        } else {
+            self.top_of(self.pages)
+        }
     }
 
     /// The furthest the desk scrolls in a place `r`.
@@ -82,11 +169,11 @@ impl Doc {
 
     /// Where page `i` is on the screen when the control is at `r` (it may be out of `r`).
     pub fn page_rect(&self, r: Rect, i: usize) -> Rect {
-        let (pw, ph) = self.scaled();
+        let (pw, ph) = self.scaled_of(i);
         // the page and its markup column centred across; when wider than the control, from its left edge
         let all = pw + self.markup_w();
         let x = if all + 2 * GAP <= r.w { r.x + (r.w - all) / 2 } else { r.x + GAP };
-        Rect::new(x, r.y + GAP + i as i32 * (ph + GAP) - self.scroll, pw, ph)
+        Rect::new(x, r.y + self.top_of(i) - self.scroll, pw, ph)
     }
 
     /// Where page `i`'s markup column is on the screen (beside its right edge, as tall), when the
@@ -121,13 +208,12 @@ impl Doc {
         if !r.contains(x, y) {
             return None;
         }
-        // the page under y, found by arithmetic (a document of thousands of pages)
-        let (_, ph) = self.scaled();
+        // the page under y, found by arithmetic or a binary search (a document of thousands of pages)
         let rel = y - (r.y + GAP - self.scroll);
-        if rel < 0 || ph + GAP <= 0 {
+        if rel < 0 {
             return None;
         }
-        let i = (rel / (ph + GAP)) as usize;
+        let i = self.page_at(rel);
         if i >= self.pages {
             return None;
         }
@@ -138,9 +224,9 @@ impl Doc {
     /// The nearest place on a page to (x, y), even in the grey (a drag that runs past a page's
     /// edge still chooses up to it): the page whose band (it and half the grey round it) holds y.
     pub fn nearest(&self, r: Rect, x: i32, y: i32) -> DocPoint {
-        let (pw, ph) = self.scaled();
         let rel = y - (r.y + GAP - self.scroll) + GAP / 2;
-        let i = (rel.max(0) / (ph + GAP)).min(self.pages.saturating_sub(1) as i32) as usize;
+        let i = self.page_at(rel.max(0)).min(self.pages.saturating_sub(1));
+        let (pw, ph) = self.scaled_of(i);
         let pr = self.page_rect(r, i);
         // in the markup column: a place there (past the page's width); else up to the page's edge
         let cx = if self.markup > 0 && x >= pr.right() { (x - pr.x).min(pw + self.markup_w()) } else { (x - pr.x).clamp(0, pw) };
@@ -179,10 +265,8 @@ impl Doc {
     /// The pages any of which shows in `r`.
     pub fn shown(&self, r: Rect) -> Vec<usize> {
         // only the pages near the view are looked at (a document of thousands of pages)
-        let (_, ph) = self.scaled();
-        let step = (ph + GAP).max(1);
-        let first = ((self.scroll - GAP) / step).max(0) as usize;
-        let last = (((self.scroll + r.h) / step) as usize + 1).min(self.pages);
+        let first = self.page_at(self.scroll - GAP).min(self.pages);
+        let last = (self.page_at(self.scroll + r.h) + 1).min(self.pages);
         (first.min(last)..last).filter(|&i| overlap(self.sheet_rect(r, i), r).is_some()).collect()
     }
 }
@@ -295,6 +379,42 @@ mod tests {
         assert_eq!((n.page, n.x, n.y), (1, 0.0, 200.0));
         assert_eq!(d.nearest(r, pr.x + 10, 0).page, 0, "above the control: the page above");
         assert_eq!(d.shown(r), vec![1, 2]);
+    }
+
+    /// Pages of their own sizes (a landscape section among upright pages): each where the ones
+    /// above it end, a click found on the right one, the desk as tall as them all; what if there
+    /// are thousands, sizes for fewer pages than there are, or none again.
+    #[test]
+    fn pages_of_their_own_sizes_lie_one_under_another() {
+        let r = Rect::new(0, 0, 1400, 700);
+        let mut d = Doc::a4(3);
+        d.set_sizes(vec![(816, 1056), (1056, 816), (816, 1056)]);
+        assert_eq!(d.page_rect(r, 0), Rect::new((1400 - 816) / 2, GAP, 816, 1056));
+        let p1 = d.page_rect(r, 1);
+        assert_eq!(p1, Rect::new((1400 - 1056) / 2, GAP + 1056 + GAP, 1056, 816), "the landscape page, wider and lower");
+        assert_eq!(d.page_rect(r, 2).y, p1.bottom() + GAP);
+        assert_eq!(d.height(), GAP + 1056 + GAP + 816 + GAP + 1056 + GAP);
+        d.scroll = p1.y - 10;
+        let p1 = d.page_rect(r, 1);
+        let p = d.at(r, p1.x + 1000, p1.y + 100).unwrap();
+        assert_eq!((p.page, p.x, p.y), (1, 1000.0, 100.0), "past an upright page's width, on the landscape one");
+        assert_eq!(d.nearest(r, p1.x + 5, p1.bottom() + 3).page, 1);
+        assert_eq!(d.nearest(r, p1.x + 5, p1.bottom() + GAP - 2).page, 2);
+        assert_eq!(d.shown(r), vec![1], "the landscape page fills the view");
+        // at half size each page's height still meets the next one's grey
+        d.zoom = 0.5;
+        for i in 0..2 {
+            assert_eq!(d.page_rect(r, i).bottom() + GAP, d.page_rect(r, i + 1).y);
+        }
+        // sizes for fewer pages than there are: the rest are `page`
+        let mut d = Doc::a4(10_000);
+        d.set_sizes(vec![(1123, 794)]);
+        assert_eq!(d.page_rect(r, 1).h, 1123);
+        assert_eq!(d.height(), GAP + 794 + GAP + 9_999 * (1123 + GAP));
+        d.scroll = d.max_scroll(r);
+        assert_eq!(d.shown(r).last(), Some(&9_999));
+        d.set_sizes(Vec::new());
+        assert_eq!(d.height(), GAP + 10_000 * (1123 + GAP));
     }
 
     #[test]
