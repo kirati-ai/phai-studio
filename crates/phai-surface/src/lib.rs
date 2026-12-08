@@ -229,6 +229,14 @@ pub trait Painter {
             None => self.width(s, f.size, f.bold),
         }
     }
+    /// The free font drawing `face` in its place when `face` is missing here (a stand-in nearest in
+    /// width: phai-os phai_font::substitute), for a font box or a status bar that says so; None
+    /// when the face is there, has no stand-in, or the painter cannot tell. Asked by Phai Office
+    /// (ใบไผ่, 2026-12-08).
+    fn stand_in_for(&mut self, face: &str) -> Option<String> {
+        let _ = face;
+        None
+    }
     /// The room a line of the run's face takes at its size, in pixels, as Word sets a line of
     /// single spacing ([`RunMetrics`]); None when the painter cannot read fonts (the program then
     /// guesses from the size).
