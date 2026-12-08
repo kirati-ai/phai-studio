@@ -278,6 +278,20 @@ pub fn overlap(a: Rect, b: Rect) -> Option<Rect> {
     (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
 
+/// What of `outer` lies outside `inner`: up to four strips (above, below, left, right), none empty.
+pub fn around(outer: Rect, inner: Rect) -> Vec<Rect> {
+    let Some(i) = overlap(outer, inner) else { return vec![outer] };
+    [
+        Rect::new(outer.x, outer.y, outer.w, i.y - outer.y),
+        Rect::new(outer.x, i.bottom(), outer.w, outer.bottom() - i.bottom()),
+        Rect::new(outer.x, i.y, i.x - outer.x, i.h),
+        Rect::new(i.right(), i.y, outer.right() - i.right(), i.h),
+    ]
+    .into_iter()
+    .filter(|s| s.w > 0 && s.h > 0)
+    .collect()
+}
+
 /// The part of a picture (`w` x `h`) that shows when it fills `dest` and only `shown` is seen:
 /// its pixels cut out (a new picture) and where they go. None when nothing shows.
 pub fn cut(pic: &Picture, dest: Rect, shown: Rect) -> Option<(Picture, Rect)> {
@@ -310,9 +324,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Doc, t: &Theme) {
         let pr = d.page_rect(r, i);
         // the shadow round the page and its markup column together, as one sheet
         let sr = d.sheet_rect(r, i);
+        // only its strips outside the sheet: the sheet is painted over opaque, so the inside of a page
+        // (a million pixels and more at 150 %) is not blended twice for nothing every frame
         for (g, a) in [(3, 20u8), (1, 40)] {
-            if let Some(s) = overlap(Rect::new(sr.x - g + 1, sr.y - g + 2, sr.w + 2 * g, sr.h + 2 * g), r) {
-                p.fill(s, crate::rgba(0, 0, 0, a));
+            for strip in around(Rect::new(sr.x - g + 1, sr.y - g + 2, sr.w + 2 * g, sr.h + 2 * g), sr) {
+                if let Some(s) = overlap(strip, r) {
+                    p.fill(s, crate::rgba(0, 0, 0, a));
+                }
             }
         }
         if let Some(paper) = overlap(pr, r) {
@@ -355,6 +373,38 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, d: &Doc, focused: bool, phase: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shadow drawn as strips outside the sheet is, pixel for pixel, the shadow drawn whole under it
+    /// (the sheet is opaque), cut by the desk at any edge: above, below, at a side, a page wider than the desk.
+    #[test]
+    fn a_pages_shadow_as_strips_is_the_whole_shadow_under_it() {
+        use crate::pixels::Pixels;
+        let desk = Rect::new(10, 10, 200, 150);
+        for sheet in [Rect::new(40, 30, 100, 80), Rect::new(40, -50, 100, 120), Rect::new(40, 120, 100, 300), Rect::new(-20, 30, 300, 80), Rect::new(0, 0, 400, 400), Rect::new(300, 300, 20, 20)] {
+            let mut whole = Pixels::new(240, 200, 1.0);
+            let mut strips = whole.clone();
+            for (g, a) in [(3, 20u8), (1, 40)] {
+                let s = Rect::new(sheet.x - g + 1, sheet.y - g + 2, sheet.w + 2 * g, sheet.h + 2 * g);
+                if let Some(o) = overlap(s, desk) {
+                    whole.fill(o, crate::rgba(0, 0, 0, a));
+                }
+                for st in around(s, sheet) {
+                    assert!(overlap(st, sheet).is_none(), "a strip never lies on the sheet");
+                    if let Some(o) = overlap(st, desk) {
+                        strips.fill(o, crate::rgba(0, 0, 0, a));
+                    }
+                }
+            }
+            for c in [&mut whole, &mut strips] {
+                if let Some(o) = overlap(sheet, desk) {
+                    c.fill(o, crate::rgba(255, 255, 255, 255));
+                }
+            }
+            assert_eq!(whole.px, strips.px, "sheet {sheet:?}");
+        }
+        assert_eq!(around(Rect::new(0, 0, 10, 10), Rect::new(50, 50, 5, 5)), vec![Rect::new(0, 0, 10, 10)], "apart: all of it");
+        assert!(around(Rect::new(0, 0, 10, 10), Rect::new(-5, -5, 30, 30)).is_empty(), "covered: none");
+    }
 
     #[test]
     fn pages_lie_on_the_desk_and_a_click_finds_its_place() {
