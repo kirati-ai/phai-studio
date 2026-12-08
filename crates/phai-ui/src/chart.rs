@@ -49,6 +49,46 @@ struct Chart {
     growing: Option<std::time::Instant>,
     /// It never grows in: in the designer, which builds it again at every change.
     still: bool,
+    /// Pixels it has grown down by under the mouse (`hover_grow`), and the height that made it.
+    grown: i32,
+    grown_to: i32,
+}
+
+/// Grown down by `hover_grow` while the mouse is over it, over its neighbours (raised to the top),
+/// and back. What if: the window's layout set its size meanwhile (the window resized) - the
+/// height is then the layout's and is left as it is; the mouse leaves mid-drag - it stays open
+/// till the button is let go; the designer - never (it is still).
+fn grow(h: HWND, open: bool) {
+    let Some(c) = state(h) else { return };
+    let want = if open && !c.still { (c.chart.hover_grow * win::dpi(h) as f32 / 96.0).round() as i32 } else { 0 };
+    let mut r = RECT::default();
+    unsafe {
+        let _ = wm::GetWindowRect(h, &mut r);
+    }
+    let now_h = r.bottom - r.top;
+    let base = if c.grown > 0 && now_h == c.grown_to { now_h - c.grown } else { now_h };
+    if base + want == now_h {
+        c.grown = want;
+        c.grown_to = now_h;
+        return;
+    }
+    c.grown = want;
+    c.grown_to = base + want;
+    let flags = wm::SWP_NOMOVE | wm::SWP_NOACTIVATE | if want > 0 { wm::SET_WINDOW_POS_FLAGS(0) } else { wm::SWP_NOZORDER };
+    unsafe {
+        let _ = wm::SetWindowPos(h, Some(wm::HWND_TOP), 0, 0, r.right - r.left, base + want, flags);
+    }
+}
+
+/// Whether the mouse is over it now.
+fn mouse_in(h: HWND) -> bool {
+    let mut p = windows::Win32::Foundation::POINT::default();
+    let mut r = RECT::default();
+    unsafe {
+        let _ = wm::GetCursorPos(&mut p);
+        let _ = wm::GetWindowRect(h, &mut r);
+    }
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }
 
 fn state<'a>(h: HWND) -> Option<&'a mut Chart> {
@@ -69,7 +109,7 @@ pub fn chart(parent: HWND, id: i32, font: HFONT) -> HWND {
         wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_CLIPSIBLINGS, 0, 0, 10, 10, Some(parent), Some(wm::HMENU(id as isize as *mut _)), Some(win::instance()), None).unwrap_or_default()
     };
     let bold = win::font(h, 0, true);
-    win::set_state(h, Box::new(Chart { chart: phai_chart::Chart::new(), font, bold, tracking: false, painted: false, growing: None, still: false }));
+    win::set_state(h, Box::new(Chart { chart: phai_chart::Chart::new(), font, bold, tracking: false, painted: false, growing: None, still: false, grown: 0, grown_to: 0 }));
     // the sheet knows it as `chart` (its .class and #id from the form): `chart { background; color;
     // border-color; accent-color }`
     win::register_kind(h, win::Kind::Chart);
@@ -346,6 +386,24 @@ pub fn set_max_points(h: HWND, n: usize) {
 /// program can point at the row chosen in a grid, say.
 pub fn highlight(h: HWND, k: Option<usize>) {
     change(h, |c| c.hot = k.filter(|k| *k < c.data.labels.len()));
+}
+
+/// A states strip's cursor (`chart_type = "states"`): the time it is at, as the table's times are -
+/// moved by the user's click or drag (the program hears `point_clicked` each time) or by
+/// [`set_cursor_time`]; `None` when none is shown.
+pub fn cursor_time(h: HWND) -> Option<f64> {
+    state(h).and_then(|c| c.chart.cursor)
+}
+
+/// Puts a states strip's cursor at time `t` (`None`: takes it away), as the program wants it -
+/// back at the end when it goes live again.
+pub fn set_cursor_time(h: HWND, t: Option<f64>) {
+    if let Some(c) = state(h) {
+        if c.chart.cursor != t {
+            c.chart.cursor = t;
+            repaint(h);
+        }
+    }
 }
 
 /// Every category taken out; the headings stay.
@@ -957,6 +1015,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     c.tracking = true;
                     // its `:hover` look, if the sheet gives one
                     repaint(h);
+                    grow(h, true);
                 }
                 if c.chart.hover(x as f32, y as f32) {
                     repaint(h);
@@ -969,6 +1028,9 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 c.tracking = false;
                 c.chart.leave();
                 repaint(h);
+                if !c.chart.scrubbing() && c.chart.drag.is_none() {
+                    grow(h, false);
+                }
             }
             LRESULT(0)
         }
@@ -980,7 +1042,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             with(h, |c| c.press(x as f32, y as f32, pan));
             // the drag goes on outside the chart until the button is let go
-            if state(h).is_some_and(|c| c.chart.drag.is_some()) {
+            if state(h).is_some_and(|c| c.chart.drag.is_some() || c.chart.scrubbing()) {
                 unsafe {
                     km::SetCapture(h);
                 }
@@ -993,11 +1055,18 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             unsafe {
                 let _ = km::ReleaseCapture();
             }
+            // let go away from it: no leave comes after a drag that went out, so it closes here
+            if !mouse_in(h) {
+                if let Some(c) = state(h) {
+                    c.tracking = false;
+                }
+                grow(h, false);
+            }
             LRESULT(0)
         }
         wm::WM_CAPTURECHANGED => {
             // the capture taken away mid-drag (a window popped up): the drag ends where it was
-            with(h, |c| c.drag.take().is_some());
+            with(h, |c| c.drag.take().is_some() | c.stop_scrubbing());
             LRESULT(0)
         }
         wm::WM_LBUTTONDBLCLK => {
@@ -1104,6 +1173,56 @@ mod tests {
         (host, h)
     }
 
+
+    fn height(h: HWND) -> i32 {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = wm::GetWindowRect(h, &mut r);
+        }
+        r.bottom - r.top
+    }
+
+    /// `hover_grow`: the mouse over it opens it down, leaving closes it; leaving mid-drag keeps
+    /// it open; a size the window's layout gave meanwhile is left as it is; 0 never grows.
+    #[test]
+    fn it_grows_under_the_mouse_and_back() {
+        let (host, h) = a_chart(30);
+        let grow_px = (40.0 * win::dpi(h) as f32 / 96.0).round() as i32;
+        let leave = 0x02A3;
+        send(h, wm::WM_MOUSEMOVE, 0, lp(50, 50));
+        assert_eq!(height(h), 300, "no hover_grow: it stays");
+        send(h, leave, 0, LPARAM(0));
+        assert!(set(h, "hover_grow", "40"));
+        send(h, wm::WM_MOUSEMOVE, 0, lp(50, 50));
+        assert_eq!(height(h), 300 + grow_px, "the mouse in: open");
+        send(h, wm::WM_MOUSEMOVE, 0, lp(60, 50));
+        assert_eq!(height(h), 300 + grow_px, "moving inside: once only");
+        send(h, leave, 0, LPARAM(0));
+        assert_eq!(height(h), 300, "the mouse out: back");
+        // the window laid out again while it was open: its size is the layout's
+        send(h, wm::WM_MOUSEMOVE, 0, lp(50, 50));
+        win::move_to(h, 0, 0, 500, 260);
+        send(h, leave, 0, LPARAM(0));
+        assert_eq!(height(h), 260);
+        // a states strip dragged out of it stays open till the button is let go
+        set_type(h, "states");
+        set_data_text(h, "Time, State
+100, 0
+200, 1
+300, 2
+");
+        let _ = pixels(h, 500, 260);
+        send(h, wm::WM_MOUSEMOVE, 0, lp(50, 50));
+        send(h, wm::WM_LBUTTONDOWN, 1, lp(100, 40));
+        assert!(state(h).unwrap().chart.scrubbing());
+        send(h, leave, 0, LPARAM(0));
+        assert_eq!(height(h), 260 + grow_px, "mid-drag: still open");
+        assert!(cursor_time(h).is_some());
+        unsafe {
+            let _ = km::ReleaseCapture();
+            let _ = wm::DestroyWindow(host);
+        }
+    }
 
     /// The mouse on the window: a drag zooms in, the wheel out goes back to all of it, a
     /// double-click shows all, Escape too; a click on a legend's name hides its series.

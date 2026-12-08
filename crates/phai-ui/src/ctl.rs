@@ -1693,6 +1693,18 @@ impl Chart {
     pub fn zoomed(self) -> bool {
         crate::chart::zoomed(self.0)
     }
+    /// A states strip's cursor (`chart_type = "states"`): the time it is at, moved by the user's click or drag (PointClicked each time); `None`: none shown.
+    /// ไทย: เคอร์เซอร์ของแถบสถานะ: เวลาที่ชี้อยู่ ผู้ใช้คลิกหรือลากย้ายได้ (เกิด PointClicked ทุกครั้ง) None = ไม่แสดง
+    /// Example: `if let Some(t) = ui.timeline.cursor_time() { self.show_moment(t); }`
+    pub fn cursor_time(self) -> Option<f64> {
+        crate::chart::cursor_time(self.0)
+    }
+    /// Puts a states strip's cursor at time `t`, as the table's times are; `None` takes it away.
+    /// ไทย: ย้ายเคอร์เซอร์ของแถบสถานะไปที่เวลา t (หน่วยเดียวกับเวลาในตาราง) None = เอาออก
+    /// Example: `ui.timeline.set_cursor_time(None);`
+    pub fn set_cursor_time(self, t: Option<f64>) {
+        crate::chart::set_cursor_time(self.0, t)
+    }
     /// Series `k` shown or hidden, as a click on its name in the legend does.
     /// ไทย: แสดงหรือซ่อนชุดข้อมูลที่ k เหมือนคลิกชื่อในคำอธิบาย
     /// Example: `ui.speed.show_series(1, false);`

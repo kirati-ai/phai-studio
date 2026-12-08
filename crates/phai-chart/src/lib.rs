@@ -12,6 +12,7 @@ mod legend;
 mod more;
 pub mod plot;
 pub mod round;
+mod states;
 pub mod style;
 pub mod svg;
 pub use dial::{parse_bins, parse_sectors, Rose};
@@ -80,6 +81,8 @@ pub enum Type {
     Radar,
     /// A table of colours: categories down, series across.
     Heatmap,
+    /// What something was over time, as coloured stretches, with a cursor to look back ([`states`]).
+    States,
 }
 
 impl Type {
@@ -99,6 +102,7 @@ impl Type {
             "gauge" | "meter" => Type::Gauge,
             "radar" | "spider" => Type::Radar,
             "heatmap" | "heat_map" | "heat" => Type::Heatmap,
+            "states" | "timeline" | "state" => Type::States,
             _ => Type::Column,
         }
     }
@@ -595,6 +599,9 @@ pub struct Chart {
     pub marks: Vec<Mark>,
     pub zoom: Zoom,
     pub crosshair: bool,
+    /// Design pixels it grows down by while the mouse is over it, above what is under it - a
+    /// thin strip opened up to be read and dragged (`hover_grow`; 0: it stays as it is).
+    pub hover_grow: f32,
     /// Its own menu on a right click: copy, save as PNG, SVG or CSV, print, the whole.
     pub menu: bool,
     /// The part zoomed into, along the categories (their places from 0) or a scatter chart's X.
@@ -625,6 +632,10 @@ pub struct Chart {
     zoom_then: (Option<(f64, f64)>, Option<(f64, f64)>),
     /// What the user did, for the program's events: read with [`Chart::take_happened`].
     happened: Vec<Happened>,
+    /// A states strip's cursor: the time looked at (`None`: none shown), moved by a click or a drag.
+    pub cursor: Option<f64>,
+    /// The cursor being dragged along a states strip.
+    scrubbing: bool,
 }
 
 /// What the user did to a chart, for its program: its events.
@@ -689,6 +700,7 @@ impl Default for Chart {
             marks: vec![],
             zoom: Zoom::X,
             crosshair: false,
+            hover_grow: 0.0,
             menu: true,
             view: None,
             yview: None,
@@ -709,6 +721,8 @@ impl Default for Chart {
             pressed_at: None,
             zoom_then: (None, None),
             happened: vec![],
+            cursor: None,
+            scrubbing: false,
         }
     }
 }
@@ -721,7 +735,7 @@ pub const NAMES: &[&str] = &[
     "sectors", "speed_bins", "calm", "heading", "directions", "palette", "plot_back_color", "empty_text", "markers", "wrap",
     "stacked", "bar_width", "bar_corner", "pie_start", "pie_clockwise", "hole_size", "pie_labels", "pie_format", "explode",
     "others_below", "center_text", "up_color", "down_color", "hollow", "volume", "reference_lines", "zoom", "crosshair",
-    "chart_menu",
+    "chart_menu", "hover_grow",
 ];
 
 /// The names each axis takes after its letter (`x_title`, `y_min`, `y2_format`...).
@@ -817,6 +831,7 @@ impl Chart {
                 }
             }
             "crosshair" => self.crosshair = yes(v),
+            "hover_grow" => self.hover_grow = num(v).map_or(0.0, |g| (g as f32).clamp(0.0, 400.0)),
             "chart_menu" => self.menu = v.trim().is_empty() || yes(v),
             _ => {
                 let axis = if let Some(rest) = name.strip_prefix("y2_") {
@@ -920,6 +935,7 @@ impl Chart {
                 return Some((((y - p.top) / (p.bottom - p.top) * n as f32) as usize).min(n - 1));
             }
             Type::Gauge | Type::Compass | Type::Windrose | Type::Windsock => return None,
+            Type::States => return self.in_plot(x, y).then(|| states::time_at(self, x).and_then(|t| states::stretch_at(self, t))).flatten(),
             _ => {}
         }
         if self.xs.is_empty() {
@@ -961,6 +977,7 @@ impl Chart {
                 return (ns > 0).then(|| ((((x - p.left) / (p.right - p.left) * ns as f32) as usize).min(ns - 1), i));
             }
             Type::Gauge | Type::Compass | Type::Windrose | Type::Windsock => return None,
+            Type::States => return self.hit(x, y).map(|i| (0, i)),
             _ => {}
         }
         let reach = 10.0 * self.scale;
@@ -981,6 +998,10 @@ impl Chart {
     pub fn hover(&mut self, x: f32, y: f32) -> bool {
         let before = (self.hot, self.pointer);
         self.pointer = Some((x, y));
+        if self.scrubbing {
+            self.scrub(x);
+            return true;
+        }
         if let Some(mut d) = self.drag {
             d.now = (x, y);
             self.drag = Some(d);
@@ -1024,7 +1045,41 @@ impl Chart {
         again
     }
 
+    /// Whether a states strip's cursor is being dragged (the window keeps the mouse till it is let go).
+    pub fn scrubbing(&self) -> bool {
+        self.scrubbing
+    }
+
+    /// The drag of the cursor ends where it is (the mouse taken away by another window).
+    pub fn stop_scrubbing(&mut self) -> bool {
+        std::mem::take(&mut self.scrubbing)
+    }
+
+    /// A states strip's cursor moved to `x` by the user: the program hears of it as a point
+    /// clicked (its stretch) and reads the time from [`Chart::cursor`].
+    fn scrub(&mut self, x: f32) {
+        let Some(t) = states::time_at(self, x) else { return };
+        if self.cursor == Some(t) {
+            return;
+        }
+        self.cursor = Some(t);
+        if let Some(i) = states::stretch_at(self, t) {
+            self.tell(Happened::PointClicked { series: 0, index: i });
+        }
+    }
+
     fn press_in(&mut self, x: f32, y: f32, pan: bool) -> bool {
+        if self.kind == Type::States {
+            // the whole strip and the times under it take the cursor, not only the coloured part
+            let p = self.plot;
+            if x >= p.left - 6.0 && x <= p.right + 6.0 && y >= p.top - 8.0 && y <= p.bottom + 24.0 * self.scale {
+                self.pressed_at = None;
+                self.scrubbing = true;
+                self.scrub(x);
+                return true;
+            }
+            return false;
+        }
         if let Some(&(_, k)) = self.legend_hits.iter().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
             if self.off.len() <= k {
                 self.off.resize(k + 1, false);
@@ -1043,6 +1098,11 @@ impl Chart {
 
     /// The button let go: a part chosen is zoomed into. True when it must be drawn again.
     pub fn release(&mut self, x: f32, y: f32) -> bool {
+        if std::mem::take(&mut self.scrubbing) {
+            self.scrub(x);
+            self.pressed_at = None;
+            return true;
+        }
         let again = self.release_in(x, y);
         if (self.view, self.yview) != self.zoom_then {
             self.zoom_then = (self.view, self.yview);
@@ -1125,6 +1185,9 @@ impl Chart {
     }
 
     fn wheel_in(&mut self, x: f32, y: f32, steps: f32) -> bool {
+        if self.kind == Type::States {
+            return self.wheel_states(x, y, steps);
+        }
         if self.zoom == Zoom::None || !self.on_axes() || !self.in_plot(x, y) || steps == 0.0 {
             return false;
         }
@@ -1154,6 +1217,22 @@ impl Chart {
         true
     }
 
+    /// A states strip zoomed in time round the mouse, within the table's time; at least 10 s shown.
+    fn wheel_states(&mut self, x: f32, y: f32, steps: f32) -> bool {
+        let p = self.plot;
+        if self.zoom == Zoom::None || steps == 0.0 || x < p.left || x > p.right || y < p.top - 8.0 || y > p.bottom + 24.0 * self.scale {
+            return false;
+        }
+        let (Some((v0, v1)), Some((lo, hi)), Some(at)) = (states::span(self), states::whole(self), states::time_at(self, x)) else { return false };
+        if hi <= lo || v1 <= v0 {
+            return false;
+        }
+        let span = ((v1 - v0) * 0.8f64.powf(steps as f64)).clamp(10.0f64.min(hi - lo), hi - lo);
+        let start = (at - span * (at - v0) / (v1 - v0)).clamp(lo, hi - span);
+        self.view = if span >= hi - lo - 1e-9 { None } else { Some((start, start + span)) };
+        true
+    }
+
     /// Whether a part is zoomed into.
     pub fn zoomed(&self) -> bool {
         self.view.is_some() || self.yview.is_some()
@@ -1169,7 +1248,8 @@ impl Chart {
     /// Zoomed into categories `from` to `to` (their places from 0; a scatter chart's X values).
     pub fn zoom_to(&mut self, from: f64, to: f64) {
         if from.is_finite() && to.is_finite() && to > from {
-            self.view = Some(if self.kind == Type::Scatter { (from, to) } else { (from - 0.5, to + 0.5) });
+            // a scatter's X values and a states strip's times are values, not places of categories
+            self.view = Some(if matches!(self.kind, Type::Scatter | Type::States) { (from, to) } else { (from - 0.5, to + 0.5) });
         }
     }
 
@@ -1227,6 +1307,7 @@ impl Chart {
         self.scale = scale;
         match self.kind {
             Type::Windsock => return self.draw_windsock(s, r, top, scale, lk, words),
+            Type::States => return states::draw(self, s, r, top, scale, lk),
             Type::Windrose => return self.draw_windrose(s, r, top, scale, lk, &|i| lk.palette[i % lk.palette.len()], words),
             Type::Compass => {
                 let pal = lk.palette.clone();
