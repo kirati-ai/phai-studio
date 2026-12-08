@@ -76,6 +76,12 @@ pub struct MenuItem {
     /// `ทั้งเอกสาร`): the row is two lines tall and its icon is Studio's colour icon, larger
     /// ([`MenuItem::detail`]).
     pub detail: String,
+    /// Its look's classes, as a control's: `tile tile-red` draws its icon white on a tile of that
+    /// colour (Look 2's menus: Phai Desktop's Phai menu; [`crate::modern::TILES`]).
+    pub class: String,
+    /// A menu of its own that opens beside it while the pointer is on its row or in it (รายการล่าสุด's
+    /// programs); empty for any other row. Its row has an arrow at its end and chooses nothing.
+    pub sub: Vec<MenuItem>,
 }
 
 /// The room round a card's picture, and between cards.
@@ -137,6 +143,20 @@ impl MenuItem {
         self.detail = words.into();
         self
     }
+    /// With the classes `class` (`tile tile-red`: its icon on a red tile).
+    pub fn class(mut self, class: &str) -> MenuItem {
+        self.class = class.into();
+        self
+    }
+    /// With a menu of its own, `items`, opening beside it ([`MenuItem::sub`]).
+    pub fn sub(mut self, items: Vec<MenuItem>) -> MenuItem {
+        self.sub = items;
+        self
+    }
+    /// Whether its classes say `name`.
+    fn is(&self, name: &str) -> bool {
+        self.class.split_whitespace().any(|c| c == name)
+    }
     /// A heading over a group: small, dim, bold `words`, nothing to choose.
     pub fn heading(words: &str) -> MenuItem {
         MenuItem { words: words.into(), heading: true, ..MenuItem::default() }
@@ -162,7 +182,7 @@ impl MenuItem {
     }
     /// What the keys may light and Enter choose: a row of words, not off, without small buttons.
     fn choosable(&self) -> bool {
-        !self.heading && !self.is_line() && !self.off && self.parts.is_empty() && self.grid.0 == 0 && self.cards.is_empty()
+        !self.heading && !self.is_line() && !self.off && self.parts.is_empty() && self.grid.0 == 0 && self.cards.is_empty() && self.sub.is_empty()
     }
     /// Its height: a line's, a heading's or a row's (`rows`: [`row`] and [`head`], asked once).
     fn tall(&self, rows: (i32, i32)) -> i32 {
@@ -256,6 +276,12 @@ pub struct Menu {
     /// not fit below is then put with its bottom there (a spreadsheet's list near the window's
     /// bottom opens upward from its cell), not over what opened it.
     pub above: Option<i32>,
+    /// The row whose side menu is open ([`MenuItem::sub`], [`Menu::point`]), by its index.
+    pub sub_open: Option<usize>,
+    /// The title it hangs from, joined to it as one sheet ([`Menu::hanging`]).
+    pub tab: Option<Rect>,
+    /// Where it may lie when that is not the form's area (a top bar's menu: the screen under it).
+    pub room: Option<Rect>,
 }
 
 /// Where an open menu lies in a window ([`Menu::frame`]).
@@ -723,11 +749,64 @@ impl Menu {
         Menu { items, right: title.x - 4 + width, top: title.bottom() + 4, width, from: name.into(), ..Menu::default() }
     }
 
+    /// The menu of a top bar's title `name` (Phai Desktop's ไผ่), hanging from the title's place
+    /// `title` with no gap, its left at the title's, `width` wide: the title's place and the paper
+    /// are drawn as one sheet ([`Menu::tab`]). It lies in `room` (the screen under the bar), not in
+    /// the bar's own form.
+    pub fn hanging(items: Vec<MenuItem>, name: &str, title: Rect, width: i32, room: Rect) -> Menu {
+        Menu { items, right: title.x + width, top: title.bottom(), width, from: name.into(), tab: Some(title), room: Some(room), ..Menu::default() }
+    }
+
+    /// Where the side menu of the row [`Menu::sub_open`] lies, and its rows' places: against the
+    /// paper's right edge (its left when the room ends), its first row level with its row, kept in
+    /// the room. None when no side menu is open.
+    pub fn sub_frame(&self, area: Rect) -> Option<(Rect, Vec<Rect>)> {
+        let i = self.sub_open?;
+        let f = self.frame(area);
+        let (_, item, r) = self.placed(&f).find(|(k, _, _)| *k == i)?;
+        if item.sub.is_empty() || r.bottom() <= f.view.y || r.y >= f.view.bottom() {
+            return None;
+        }
+        let room = self.room.unwrap_or(area);
+        let rows = (row(), head());
+        let h = item.sub.iter().map(|s| s.tall(rows)).sum::<i32>() + PAD * 2;
+        let widest = item.sub.iter().map(|s| letters(&s.words) * 8).max().unwrap_or(0);
+        let w = (widest + 48).clamp(200, 360).min(room.w.max(0));
+        let x = if f.paper.right() - 1 + w <= room.right() { f.paper.right() - 1 } else { (f.paper.x + 1 - w).max(room.x) };
+        let y = (r.y - PAD).min(room.bottom() - h).max(room.y);
+        let mut at = y + PAD;
+        let places = item
+            .sub
+            .iter()
+            .map(|s| {
+                let p = Rect::new(x + 6, at, (w - 12).max(0), s.tall(rows));
+                at += p.h;
+                p
+            })
+            .collect();
+        Some((Rect::new(x, y, w, h), places))
+    }
+
+    /// The pointer at (x, y): on a row with a side menu ([`MenuItem::sub`]) it opens it; it stays
+    /// open while the pointer is on that row or in it, and closes when the pointer goes to another
+    /// row or off both. True when one opened or closed (draw again). [`Menu::rest`] asks it too.
+    pub fn point(&mut self, area: Rect, x: i32, y: i32) -> bool {
+        if self.sub_frame(area).is_some_and(|(p, _)| p.contains(x, y)) {
+            return false;
+        }
+        let f = self.frame(area);
+        let on = if f.view.contains(x, y) { self.shown(&f).find(|(_, _, r)| r.contains(x, y)).filter(|(_, it, _)| !it.sub.is_empty()).map(|(i, _, _)| i) } else { None };
+        let changed = on != self.sub_open;
+        self.sub_open = on;
+        changed
+    }
+
     /// Where the menu lies in a window `area`, kept inside it: under its button when it fits,
     /// moved up when it does not; taller than the window, cut to the room it has (from its button
     /// to the window's bottom when that is half the window or more, else the whole window's
     /// height) with small arrows at its top and bottom, and its rows scrolled.
     pub fn frame(&self, area: Rect) -> MenuFrame {
+        let area = self.room.unwrap_or(area);
         let rows = (row(), head());
         let content: i32 = self.items.iter().map(|i| i.tall(rows)).sum();
         let full = content + PAD * 2;
@@ -814,6 +893,15 @@ impl Menu {
     /// What is at (x, y): a row, one of its buttons, the menu itself, or outside it. A heading,
     /// a line, an arrow or a row scrolled out of view is the menu itself.
     pub fn hit(&self, area: Rect, x: i32, y: i32) -> MenuHit {
+        // the side menu open, over the paper's edge
+        if let (Some(i), Some((paper, places))) = (self.sub_open, self.sub_frame(area)) {
+            if paper.contains(x, y) {
+                return match self.items[i].sub.iter().zip(places).find(|(_, r)| r.contains(x, y)) {
+                    Some((s, _)) if s.choosable() => MenuHit::Item(s.id.clone()),
+                    _ => MenuHit::Inside,
+                };
+            }
+        }
         let f = self.frame(area);
         if !f.paper.contains(x, y) {
             return MenuHit::Outside;
@@ -845,7 +933,8 @@ impl Menu {
             }
             return MenuHit::Inside;
         }
-        if item.off {
+        // a row with a side menu chooses nothing: its side menu is what it opens
+        if item.off || !item.sub.is_empty() {
             return MenuHit::Inside;
         }
         if item.stays {
@@ -868,6 +957,8 @@ impl Menu {
         }
         match self.hit(area, x, y) {
             MenuHit::Item(id) | MenuHit::Part(id) => Some(format!("menu#{id}")),
+            // a row with a side menu lights as its side menu opens
+            MenuHit::Inside if f.view.contains(x, y) && !self.sub_frame(area).is_some_and(|(p, _)| p.contains(x, y)) => self.shown(&f).find(|(_, it, r)| r.contains(x, y) && !it.sub.is_empty() && !it.off).map(|(_, it, _)| format!("menu#{}", it.id)),
             _ => None,
         }
     }
@@ -884,6 +975,10 @@ impl Menu {
     /// The pointer resting at (x, y) for `dt` seconds: on an arrow the rows go by (15 a second,
     /// a pixel at the least each time). True when they moved (draw again). Called each frame.
     pub fn rest(&mut self, area: Rect, x: i32, y: i32, dt: f32) -> bool {
+        // a side menu opens or closes as the pointer comes and goes
+        if self.point(area, x, y) {
+            return true;
+        }
         let Some(d) = Menu::arrow_at(&self.frame(area), x, y) else { return false };
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.1) } else { 0.0 };
         let px = (row() as f32 * REST_ROWS * dt).round().max(1.0) as i32;
@@ -1067,27 +1162,18 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
         tt.text = c;
     }
     let t = &tt;
-    if let Some(dark) = look.frost {
-        // frosted: a blurred shadow, the glass, its line
-        p.shadow(paper, look.radius);
-        p.frost(paper, look.radius, dark);
-    } else {
-        // a soft shadow, then the paper and its rim
-        for (g, a) in [(6, 10u8), (4, 16), (2, 24)] {
-            let s = Rect::new(paper.x - g, paper.y - g + 3, paper.w + 2 * g, paper.h + 2 * g);
-            p.round(s, look.radius + 2.0 + g as f32, &mut |_, _, _| rgba(0, 0, 0, a));
+    sheet(p, paper, t, look);
+    // hanging from its title: the title's place and the paper one sheet, no line between them (the
+    // title's words are drawn again over it by the form: `draw_over`)
+    if let Some(tab) = m.tab {
+        let joined = Rect::new(tab.x, tab.y, tab.w, (paper.y - tab.y + 1).max(0));
+        match look.frost {
+            Some(dark) => p.frost(joined, 0.0, dark),
+            None => p.fill(joined, look.paper.unwrap_or(Theme::solid(t.menu))),
         }
-        let (bg, rim) = (look.paper.unwrap_or(Theme::solid(t.menu)), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
-        let rim = if look.edge.is_some() { bg } else { rim };
-        p.round(paper, look.radius, &mut |_, _, d| if d > -1.2 { rim } else { bg });
-    }
-    if let Some(e) = look.edge {
-        if look.radius <= 0.5 {
-            for l in [Rect::new(paper.x, paper.y, paper.w, 1), Rect::new(paper.x, paper.bottom() - 1, paper.w, 1), Rect::new(paper.x, paper.y, 1, paper.h), Rect::new(paper.right() - 1, paper.y, 1, paper.h)] {
-                p.fill(l, e);
-            }
-        } else {
-            p.round(paper, look.radius, &mut |_, _, d| if d > -1.2 { e } else { 0 });
+        if let Some(e) = look.edge {
+            p.fill(Rect::new(joined.x, joined.y, 1, joined.h), e);
+            p.fill(Rect::new(joined.right() - 1, joined.y, 1, joined.h), e);
         }
     }
     let scrolls = f.up.is_some();
@@ -1104,7 +1190,7 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
             draw_cards(p, item, r, t, lit);
             continue;
         }
-        let k = lit(&item.id).max(if m.lit == Some(i) { 1.0 } else { 0.0 });
+        let k = lit(&item.id).max(if m.lit == Some(i) || m.sub_open == Some(i) { 1.0 } else { 0.0 });
         // the sheet's band under the pointer, from the paper's edge to edge
         if let (Some(band), false) = (look.lit, item.is_line() || item.heading || item.off || !item.parts.is_empty() || k <= 0.5) {
             p.fill(Rect::new(paper.x + 1, r.y, paper.w - 2, r.h), band);
@@ -1115,6 +1201,43 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
         p.clip(None);
         draw_arrow(p, up, true, f.scroll > 0, lit("^up"), t);
         draw_arrow(p, down, false, f.scroll < f.max_scroll(), lit("^down"), t);
+    }
+    // the side menu open, beside its row, on a sheet of its own
+    if let (Some(i), Some((side, places))) = (m.sub_open, m.sub_frame(area)) {
+        sheet(p, side, t, look);
+        for (s, r) in m.items[i].sub.iter().zip(places) {
+            let k = lit(&s.id);
+            if let (Some(band), false) = (look.lit, s.is_line() || s.heading || s.off || k <= 0.5) {
+                p.fill(Rect::new(side.x + 1, r.y, side.w - 2, r.h), band);
+            }
+            draw_row(p, s, r, t, if look.lit.is_some() { 0.0 } else { k }, lit, look);
+        }
+    }
+}
+
+/// A menu's paper at `paper` in its sheet's look: frosted (a blurred shadow, the glass) or a soft
+/// shadow and the paper with its rim; its line round it when the sheet gives one.
+fn sheet(p: &mut dyn Painter, paper: Rect, t: &Theme, look: &MenuLook) {
+    if let Some(dark) = look.frost {
+        p.shadow(paper, look.radius);
+        p.frost(paper, look.radius, dark);
+    } else {
+        for (g, a) in [(6, 10u8), (4, 16), (2, 24)] {
+            let s = Rect::new(paper.x - g, paper.y - g + 3, paper.w + 2 * g, paper.h + 2 * g);
+            p.round(s, look.radius + 2.0 + g as f32, &mut |_, _, _| rgba(0, 0, 0, a));
+        }
+        let (bg, rim) = (look.paper.unwrap_or(Theme::solid(t.menu)), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
+        let rim = if look.edge.is_some() { bg } else { rim };
+        p.round(paper, look.radius, &mut |_, _, d| if d > -1.2 { rim } else { bg });
+    }
+    if let Some(e) = look.edge {
+        if look.radius <= 0.5 {
+            for l in [Rect::new(paper.x, paper.y, paper.w, 1), Rect::new(paper.x, paper.bottom() - 1, paper.w, 1), Rect::new(paper.x, paper.y, 1, paper.h), Rect::new(paper.right() - 1, paper.y, 1, paper.h)] {
+                p.fill(l, e);
+            }
+        } else {
+            p.round(paper, look.radius, &mut |_, _, d| if d > -1.2 { e } else { 0 });
+        }
     }
 }
 
@@ -1208,11 +1331,22 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     if !item.detail.is_empty() {
         return draw_two_lines(p, item, r, t, size);
     }
-    if !item.icon.is_empty() {
+    if !item.icon.is_empty() && item.is("tile") {
+        // its icon white on a tile of its colour (class `tile tile-red`)
+        crate::modern::tile(p, Rect::new(r.x + 8, r.y + (r.h - 22) / 2, 22, 22), &format!("{}-16", item.icon), crate::modern::tile_colour(&item.class));
+    } else if !item.icon.is_empty() {
         let ic = if item.off { t.dim } else { look.icon.unwrap_or(t.dim) };
         p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, ic);
     }
-    let keys_w = if item.keys.is_empty() { 0 } else { caps_w(&item.keys) + 14 };
+    // a row with a side menu: an arrow at its end, in place of keys
+    let keys_w = if !item.sub.is_empty() {
+        p.icon("forward-16", r.right() - 24, r.y + (r.h - 16) / 2, t.dim);
+        26
+    } else if item.keys.is_empty() {
+        0
+    } else {
+        caps_w(&item.keys) + 14
+    };
     let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });
     // the choice in force: a dot of the accent at the row's end (its keys before it)
     let dot_w = if item.checked { 18 } else { 0 };
@@ -1229,7 +1363,7 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     if sample_w > 0 {
         say(p, face, &sample, size, r.right() - 10 - dot_w - keys_w - sample_w, base, t.dim, false);
     }
-    if keys_w > 0 {
+    if keys_w > 0 && item.sub.is_empty() {
         // each key a small cap with a faint rim (Ctrl, Shift, N), right to left from the end
         let keys: Vec<&str> = item.keys.split('+').collect();
         let mut x = r.right() - 10 - dot_w - caps_w(&item.keys);
@@ -1986,5 +2120,111 @@ clock | อา. 6 ธ.ค.  14:05";
         assert_eq!(live.menu.as_ref().unwrap().lit, Some(1));
         assert!(!F.type_key(&mut p, area, &mut live, crate::EditKey::Enter), "Enter: the program's");
         assert_eq!(live.menu.as_mut().unwrap().key(area, MenuKey::Enter), MenuHit::Item("font_theme_head".into()));
+    }
+
+    /// What a test painter was asked to draw: its icons (name, place, colour), its fills and frost.
+    #[derive(Default)]
+    struct Seen {
+        icons: Vec<(String, i32, i32, Rgb)>,
+        fills: Vec<(Rect, u32)>,
+        frost: Vec<Rect>,
+        words: Vec<(String, i32, i32)>,
+    }
+    impl Painter for Seen {
+        fn fill(&mut self, r: Rect, c: u32) {
+            self.fills.push((r, c));
+        }
+        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn frost(&mut self, r: Rect, _: f32, _: f32) {
+            self.frost.push(r);
+        }
+        fn text(&mut self, s: &str, _: f32, x: i32, b: i32, _: Rgb, _: bool) -> f32 {
+            self.words.push((s.into(), x, b));
+            0.0
+        }
+        fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+            s.chars().count() as f32 * 7.0
+        }
+        fn icon(&mut self, name: &str, x: i32, y: i32, c: Rgb) {
+            self.icons.push((name.into(), x, y, c));
+        }
+    }
+
+    /// A row of class `tile tile-red`: its icon white on a red tile (Look 2's Phai menu); a row
+    /// without it, its icon as before.
+    #[test]
+    fn a_row_s_icon_on_a_tile_of_its_colour() {
+        let m = Menu::new(vec![MenuItem::new("off", "ปิดเครื่อง").icon("power").class("tile tile-red"), MenuItem::new("plain", "เปิด").icon("forward")], 400, 0);
+        let area = Rect::new(0, 0, 400, 300);
+        let mut p = Seen::default();
+        draw(&mut p, &m, area, &Theme::default(), &|_| 0.0);
+        let (_, rows) = m.places(area);
+        let power = p.icons.iter().find(|i| i.0 == "power-16").expect("the tile's icon");
+        assert_eq!(power.3, (255, 255, 255), "white on its tile");
+        assert_eq!((power.1, power.2), (rows[0].x + 8 + 3, rows[0].y + (rows[0].h - 22) / 2 + 3), "in the middle of a 22 px tile");
+        assert_ne!(p.icons.iter().find(|i| i.0 == "forward-16").map(|i| i.3), Some((255, 255, 255)), "no tile: the menu's icon colour");
+    }
+
+    /// A row with a side menu (รายการล่าสุด): an arrow at its end; the pointer on it opens the side
+    /// menu against the paper's right edge, level with it; the side menu's rows are chosen, its row
+    /// itself chooses nothing and lights while its side menu is open; another row or off both
+    /// closes it; with no room at the right it opens at the left.
+    #[test]
+    fn a_side_menu_opens_beside_its_row() {
+        let recent = vec![MenuItem::new("recent:0", "เครื่องคิดเลข"), MenuItem::new("recent:1", "ไฟล์"), MenuItem::new("", "ยังไม่มี").off(true)];
+        let items = vec![MenuItem::new("about", "เกี่ยวกับ"), MenuItem::new("recent", "รายการล่าสุด").sub(recent), MenuItem::new("lock", "ล็อก")];
+        let area = Rect::new(0, 0, 800, 600);
+        let mut m = Menu::new(items.clone(), 300, 40);
+        let (paper, rows) = m.places(area);
+        assert!(m.sub_frame(area).is_none(), "closed until the pointer comes");
+        assert!(m.point(area, rows[1].x + 10, rows[1].y + 5), "opened");
+        assert_eq!(m.sub_open, Some(1));
+        let (side, places) = m.sub_frame(area).unwrap();
+        assert_eq!(side.x, paper.right() - 1, "against the paper's right edge");
+        assert_eq!(places[0].y, rows[1].y, "its first row level with its row");
+        assert_eq!(m.hit(area, places[1].x + 10, places[1].y + 5), MenuHit::Item("recent:1".into()));
+        assert_eq!(m.hit(area, places[2].x + 10, places[2].y + 5), MenuHit::Inside, "off: nothing");
+        assert_eq!(m.hit(area, rows[1].x + 10, rows[1].y + 5), MenuHit::Inside, "its row chooses nothing");
+        assert_eq!(m.hover_key(area, rows[1].x + 10, rows[1].y + 5).as_deref(), Some("menu#recent"), "its row lights");
+        assert_eq!(m.hover_key(area, places[0].x + 10, places[0].y + 5).as_deref(), Some("menu#recent:0"));
+        assert!(!m.point(area, places[0].x + 10, places[0].y + 5), "in it: it stays");
+        assert!(m.point(area, rows[2].x + 10, rows[2].y + 5) && m.sub_open.is_none(), "another row closes it");
+        m.point(area, rows[1].x + 10, rows[1].y + 5);
+        assert!(m.point(area, 700, 500) && m.sub_open.is_none(), "off both closes it");
+        assert!(m.rest(area, rows[1].x + 10, rows[1].y + 5, 0.016), "rest opens it too");
+        // drawn: an arrow on its row, its sheet and its rows
+        let mut p = Seen::default();
+        draw(&mut p, &m, area, &Theme::default(), &|_| 0.0);
+        assert!(p.icons.iter().any(|i| i.0 == "forward-16" && i.1 > rows[1].right() - 30 && i.2 > rows[1].y && i.2 < rows[1].bottom()));
+        assert!(p.words.iter().any(|w| w.0 == "เครื่องคิดเลข" && w.1 > side.x));
+        // no room at the right: at the left of the paper
+        let mut m = Menu::new(items, 790, 40);
+        let (paper, rows) = m.places(area);
+        m.point(area, rows[1].x + 10, rows[1].y + 5);
+        let (side, _) = m.sub_frame(area).unwrap();
+        assert_eq!(side.right(), paper.x + 1);
+        assert!(side.x >= 0);
+    }
+
+    /// A menu hanging from a top bar's title (Phai Desktop's ไผ่): its top at the title's bottom,
+    /// its left at the title's, as wide as asked, lying in the room under the bar (not cut to the
+    /// bar's own form); the title's place frosted with the paper as one sheet with its edge on
+    /// both sides.
+    #[test]
+    fn a_menu_hangs_from_its_title_as_one_sheet() {
+        let bar = Rect::new(0, 0, 1280, 28);
+        let title = Rect::new(6, 0, 58, 28);
+        let room = Rect::new(0, 0, 1280, 800);
+        let m = Menu::hanging(vec![MenuItem::new("about", "เกี่ยวกับ"), MenuItem::line(), MenuItem::new("lock", "ล็อก")], "start", title, 320, room);
+        let (paper, rows) = m.places(bar);
+        assert_eq!((paper.x, paper.y, paper.w), (6, 28, 320));
+        assert!(paper.h > 28 && rows[2].bottom() <= paper.bottom(), "in the room, not cut to the bar: {paper:?}");
+        assert_eq!(m.hit(bar, rows[2].x + 10, rows[2].y + 5), MenuHit::Item("lock".into()));
+        let look = MenuLook { radius: 0.0, frost: Some(0.55), edge: Some(0xFF2E_5C46), ..MenuLook::default() };
+        let mut p = Seen::default();
+        draw_look(&mut p, &m, bar, &Theme::default(), &|_| 0.0, &look);
+        assert_eq!(p.frost, vec![paper, Rect::new(6, 0, 58, 29)], "the paper, then the title's place down over the paper's top line");
+        assert!(p.fills.iter().any(|(r, c)| *r == Rect::new(6, 0, 1, 29) && *c == 0xFF2E_5C46) && p.fills.iter().any(|(r, _)| *r == Rect::new(63, 0, 1, 29)), "its edges on both sides");
     }
 }

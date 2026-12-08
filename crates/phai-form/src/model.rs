@@ -134,6 +134,10 @@ pub struct MenuItem {
     /// A picture beside it: a glyph's name, as a toolbar button's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
+    /// Its look's classes, as a control's (a form for Phai OS: `tile tile-red`, its icon white on a
+    /// red tile, as Phai Desktop's Phai menu has them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
     /// Ticked - Checked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub checked: bool,
@@ -861,6 +865,7 @@ impl Control {
                     "check_on_click" => it.check_on_click = true,
                     "disabled" => it.disabled = true,
                     "hidden" => it.hidden = true,
+                    c if c.starts_with("class:") => it.class = Some(c["class:".len()..].trim().to_string()),
                     g if phai_ui::icon::glyph::by_name(g).is_some() => it.glyph = Some(g.to_string()),
                     k => it.key = Some(k.to_string()),
                 }
@@ -908,7 +913,7 @@ impl Control {
                     None if !it.items.is_empty() && !it.checked && !it.disabled && !it.hidden => format!("{pad}{label}"),
                     None => format!("{pad} | {label}"),
                 };
-                for extra in [it.key.clone(), it.glyph.clone(), it.checked.then(|| "checked".into()), it.check_on_click.then(|| "check_on_click".into()), it.disabled.then(|| "disabled".into()), it.hidden.then(|| "hidden".into())].into_iter().flatten() {
+                for extra in [it.key.clone(), it.glyph.clone(), it.class.as_ref().map(|c| format!("class: {c}")), it.checked.then(|| "checked".into()), it.check_on_click.then(|| "check_on_click".into()), it.disabled.then(|| "disabled".into()), it.hidden.then(|| "hidden".into())].into_iter().flatten() {
                     line.push_str(" | ");
                     line.push_str(&extra);
                 }

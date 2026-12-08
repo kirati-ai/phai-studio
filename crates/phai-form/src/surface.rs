@@ -507,7 +507,10 @@ fn menus(w: &mut String, f: &FormFile) {
                 let parts: Vec<String> = it.items.iter().enumerate().map(|(j, p)| format!("({}, {})", lit(if p.disabled { "" } else { p.id.as_deref().unwrap_or("") }), words(p, &format!("{i}.{j}")))).collect();
                 let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).parts(&[{}]),", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), parts.join(", "));
             } else {
-                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}),", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
+                // its classes, and off (`disabled`), only when said, so no other form's code changes
+                let class = it.class.as_deref().filter(|c| !c.trim().is_empty()).map(|c| format!(".class({})", lit(c.trim()))).unwrap_or_default();
+                let off = if it.disabled { ".off(true)" } else { "" };
+                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}){class}{off},", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
             }
         }
         let _ = writeln!(w, "    ]");
@@ -675,6 +678,19 @@ maximized = false
         let code = generate(&f, "browser.phf");
         assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {"), "{code}");
         assert!(code.contains(r#"MenuItem::new("new_tab", word(table, "menu.main.new_tab", "แท็บใหม่")).icon("add").keys("Ctrl+T"),"#), "{code}");
+        assert!(!code.contains(".class("), "no classes said: none written (no other form's code changes)");
+        // a row's classes (Phai Desktop's Phai menu: its icon on a tile of its colour), and they
+        // come back from the menus' text as they went
+        let tiled = FormFile::parse(&src.replace("glyph = \"add\" }", "glyph = \"add\", class = \"tile tile-red\" }")).unwrap();
+        assert!(generate(&tiled, "browser.phf").contains(r#".icon("add").keys("Ctrl+T").class("tile tile-red"),"#));
+        // a row not to be chosen (`disabled`: รายการล่าสุด's "nothing yet") is off
+        let off = FormFile::parse(&src.replace("glyph = \"add\" }", "glyph = \"add\", disabled = true }")).unwrap();
+        assert!(generate(&off, "browser.phf").contains(r#".icon("add").keys("Ctrl+T").off(true),"#));
+        let text = crate::bars::menus_to_text(&tiled.menu);
+        assert!(text.contains("| class: tile tile-red"), "{text}");
+        let mut c = crate::Control::new(crate::Kind::ContextMenu, "menu", [0, 0, 0, 0]);
+        c.set_context_items(&tiled.menu[0].items);
+        assert_eq!(c.context_items()[0].class.as_deref(), Some("tile tile-red"), "{:?}", c.items);
         assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {\n    menu_main_in(None)\n}"), "{code}");
         assert!(code.contains("pub fn menu_main_for(english: bool) -> Vec<phai_surface::MenuItem> {\n    menu_main_in(if english { words(\"en\") } else { None })\n}"), "{code}");
         assert!(code.contains("MenuItem::line(),"));

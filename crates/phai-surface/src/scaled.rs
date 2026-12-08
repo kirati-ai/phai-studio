@@ -25,11 +25,20 @@ impl Scaled<'_> {
     /// An icon at this scale: a 16-unit one (`name-16`) or a 24-unit one (`name`), drawn from the
     /// size every Phai icon is made at (16, 24, 32, 40 pixels) nearest to its units times the
     /// scale, never enlarged (a 16 at 150 % is the 24; at 200 % the 32; a 24 at 200 % the 40).
+    /// Any other size its name asks for (`mark-18`: Phai's mark at 18, as a menu bar's title has
+    /// it) is asked for at that size times the scale (`mark-27` at 150 %), as a painter that draws
+    /// any size draws it.
     /// Its name at that size, the pixels, and its units.
     fn icon_name(&self, name: &str) -> (String, i32, i32) {
         let (base, units) = match name.strip_suffix("-16") {
             Some(b) => (b, 16),
-            None => (name, 24),
+            None => match name.rsplit_once('-').and_then(|(b, n)| Some((b, n.parse::<i32>().ok().filter(|n| (1..=512).contains(n))?))) {
+                Some((b, n)) => {
+                    let px = ((n as f32 * self.scale).round() as i32).max(1);
+                    return (format!("{b}-{px}"), px, n);
+                }
+                None => (name, 24),
+            },
         };
         let want = units as f32 * self.scale;
         // the nearest; a tie goes to the smaller (125 %: the 16 stays)
@@ -243,6 +252,15 @@ mod tests {
         s.icon("folder", 10, 10, (0, 0, 0));
         assert_eq!(log.icons[0], ("folder-32".into(), 20, 20));
         assert_eq!(log.icons[1], ("folder-40".into(), 24, 24), "the 24-unit icon's middle at (22, 22) units");
+        // a size of its own (a menu bar's mark at 18): that size times the scale, centred
+        let mut log = Log::default();
+        let mut s = Scaled { inner: &mut log, scale: 1.5 };
+        s.icon("mark-18", 10, 10, (0, 0, 0));
+        s.icon("lang-th-16", 10, 10, (0, 0, 0));
+        s.icon("lang-th", 10, 10, (0, 0, 0));
+        assert_eq!(log.icons[0], ("mark-27".into(), 16, 16), "18 units at 150 %: 27 pixels, its middle where it was");
+        assert_eq!(log.icons[1].0, "lang-th", "a name with a dash, at 16: the 24 as before");
+        assert_eq!(log.icons[2].0, "lang-th-32", "a name with a dash and no size: the 24-unit one (36: the 32)");
     }
 
     /// A font menu's row in its own face at 150 %: the face passed on, its size and place

@@ -2336,6 +2336,15 @@ pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live,
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
         menu::draw_look(p, m, area, t, &lit, &menu::MenuLook::from_sheet(live.css.as_deref()));
+        // a menu hanging from its title ([`Menu::hanging`]): the title's words again, on its sheet
+        if m.tab.is_some() && !m.from.is_empty() {
+            for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
+                if c.kind == Kind::Panel && c.is("menubar") && !live.hidden.contains(c.id) {
+                    let own = menu::Bar::default();
+                    menu::draw_bar_title(p, r, &menu::bar_titles(live.words(c)), &m.from, &themed(live, c, false).0, live.bars.get(c.id).unwrap_or(&own));
+                }
+            }
+        }
     }
     if let Some(d) = &live.dialog {
         let lit = |id: &str| springs.map(|s| s.get(&format!("dialog#{id}"))).unwrap_or(0.0);
