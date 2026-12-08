@@ -40,7 +40,7 @@ pub fn classes_for(k: Kind) -> &'static [&'static str] {
     match k {
         Kind::Label => &["heading", "dim", "section", "right", "center", "float"],
         Kind::Button => &["primary", "choice", "flat", "quiet", "nav"],
-        Kind::Panel => &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame"],
+        Kind::Panel => &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame", "ribbon", "backstage"],
         Kind::Group => &["group", "card"],
         Kind::Picture => &["tile tile-green", "tile tile-blue", "tile tile-violet", "tile tile-orange", "tile tile-pink", "tile tile-teal", "tile tile-red", "tile tile-indigo", "tile tile-gray", "tile tile-slate"],
         Kind::Edit => &["password", "address"],
@@ -623,6 +623,8 @@ bounds = [10, 300, 100, 36]
         assert_eq!(classes(&pw), "password");
         assert_eq!(classes(&crate::Control::new(Kind::Group, "g", [0, 0, 10, 10])), "group");
         assert!(classes_for(Kind::Checkbox).contains(&"switch") && classes_for(Kind::Timer).is_empty());
+        // a ribbon and a File page are a panel's classes, offered in Class (phai-office's ใบไผ่ made them)
+        assert!(["ribbon", "backstage"].iter().all(|c| classes_for(Kind::Panel).contains(c)));
         // no menus: no bar
         sync_menubar(&mut f, &[]);
         assert!(f.control.iter().all(|c| c.kind != Kind::Panel));

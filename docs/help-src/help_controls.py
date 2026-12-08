@@ -177,6 +177,9 @@ def form_page(data):
     p.append(f'<p>ดับเบิลคลิกชื่อ event ในแท็บ Events ของ Properties แล้ว Phai Studio จะเขียน method ให้ (ชื่อ = ชื่อฟอร์ม + ชื่อ event เช่น <code>main_window_closing</code>) - ชี้เมาส์ที่ชนิดของ <code>e</code> เพื่อดูชื่อเต็ม</p>')
     p.append(events_table(f['events'], 'main_window', ui))
 
+    import phai_os
+    p.append(phai_os.DIALOG)
+
     p.append('''<h2>ลองทำเอง</h2>
 <div class="try"><ol>
 <li>เปลี่ยน <code>loaded</code> ให้แถบชื่อแสดงชื่อของเราเอง</li>

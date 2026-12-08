@@ -623,6 +623,54 @@ BODY['database.html'] = r'''
 <p>โค้ดนี้ใช้ <code>phai-data</code> ตัวเดียวกับที่ Server Explorer ใช้ ให้เพิ่มใน <code>Cargo.toml</code> ของโปรเจกต์ตามบรรทัดแรกของโค้ด</p>
 <div class="note">โค้ดที่สร้างให้ไม่ได้เขียนรหัสผ่านลงในโค้ด แต่อ่านจากตัวแปรสภาพแวดล้อม <code>PHAI_DB_PASSWORD</code> เพราะโค้ดมักถูกแชร์หรือขึ้น Git รหัสผ่านไม่ควรอยู่ในนั้น</div>
 
+<h2>ต่อผ่าน SSH หรือ Phai Tunnel</h2>
+<p>เซิร์ฟเวอร์จริงมักไม่เปิดพอร์ตฐานข้อมูลให้คนนอก <code>phai-data</code> จึงต่อได้อีกสองทาง โดยเติมช่องในฟังก์ชัน <code>connection()</code> ที่ Phai Studio เขียนให้ ส่วนที่เหลือของโปรแกรมไม่ต้องแก้</p>
+
+<h3>ผ่าน SSH</h3>
+<p>ใช้ได้กับ MySQL/MariaDB, PostgreSQL, SQL Server, Firebird, Redis และ MongoDB (ไม่ใช่ไฟล์ SQLite) ข้อมูลวิ่งในท่อของ SSH ที่ Phai เขียนเองจากมาตรฐาน ตั้ง <code>host</code> เป็นที่ที่เครื่อง SSH มองเห็นฐานข้อมูล ซึ่งมักเป็น <code>127.0.0.1</code>:</p>
+<pre><code>pub fn connection() -&gt; phai_data::Connection {
+    phai_data::Connection {
+        kind: phai_data::Kind::MySql,
+        host: "127.0.0.1".into(),                 // ฐานข้อมูล เมื่อมองจากเครื่อง SSH
+        user: "shop".into(),
+        database: "shop".into(),
+        ssh: "admin@server.example.com".into(),   // หรือ admin@server.example.com:2222
+        ssh_key_file: r"C:\Users\me\.ssh\id_ed25519".into(), // หรือ ssh_password
+        ssh_host_key: "SHA256:...".into(),        // กุญแจของเครื่อง SSH ที่จำไว้
+        ..Default::default()
+    }
+}</code></pre>
+<ul>
+  <li>กุญแจของผู้ใช้เป็นแบบ ssh-ed25519 ของ OpenSSH ที่ไม่มีรหัสผ่าน หรือใช้ <code>ssh_password</code> แทน</li>
+  <li>ต่อครั้งแรกให้เรียก <code>connection().ssh_check()</code> ได้กุญแจของเครื่อง (<code>SHA256:...</code>) มาเก็บใน <code>ssh_host_key</code> ครั้งต่อไปถ้ากุญแจเปลี่ยนจะต่อไม่ได้ กันมีคนมาแอบอยู่กลางทาง</li>
+</ul>
+
+<h3>Phai Tunnel: MySQL บนเว็บโฮสต์ ผ่านไฟล์ PHP ไฟล์เดียว</h3>
+<p>เว็บโฮสต์ราคาถูกส่วนใหญ่ไม่เปิดพอร์ตฐานข้อมูลและไม่ให้ SSH แต่รัน PHP ได้ Phai Tunnel วางไฟล์ PHP หนึ่งไฟล์ข้างเว็บ แล้วโปรแกรมคุยกับ MySQL/MariaDB ผ่านไฟล์นั้น:</p>
+<ol>
+  <li>สร้างกุญแจและไฟล์ (ครั้งเดียว):
+<pre><code>let key = phai_data::tunnel::new_key();
+std::fs::write("phai-tunnel.php", phai_data::tunnel::php_file(&amp;key)?)?;</code></pre></li>
+  <li>อัปโหลด <code>phai-tunnel.php</code> ขึ้นโฮสต์ข้างเว็บไซต์ (ตัวจัดการไฟล์ของโฮสต์หรือ FTP) โฮสต์ต้องมี PHP 5.6 ขึ้นไปพร้อม mysqli</li>
+  <li>ตั้ง <code>tunnel</code> เป็นที่อยู่ของไฟล์ และ <code>tunnel_key</code> เป็นกุญแจเดียวกัน <code>host</code> คือที่ที่ PHP มองเห็นฐานข้อมูล ซึ่งมักเป็น <code>localhost</code>:
+<pre><code>phai_data::Connection {
+    kind: phai_data::Kind::MySql,
+    host: "localhost".into(),
+    user: "shop".into(),
+    database: "shop".into(),
+    tunnel: "https://www.example.com/phai-tunnel.php".into(),
+    tunnel_key: key,
+    ..Default::default()
+}</code></pre></li>
+</ol>
+<ul>
+  <li>ทุกคำขอและคำตอบเข้ารหัสและลงลายเซ็นด้วยกุญแจ ไฟร์วอลล์ของเว็บจึงไม่เห็นคำสั่ง SQL คำตอบที่ถูกแก้หรือขาดจะถูกจับได้ คำขอที่ไม่มีกุญแจหรือเก่ากว่า 5 นาทีถูกปฏิเสธ</li>
+  <li>ที่อยู่ต้องเป็น <code>https://</code> (<code>http://</code> ใช้ได้เฉพาะเครื่องตัวเองตอนทดสอบ)</li>
+  <li>การบันทึกเป็นชุด (transaction) ยังใช้ได้: คำสั่งเขียนถูกเก็บแล้วส่งพร้อมกันตอนจบ ถ้าระหว่างนั้นมีคนอื่นแก้ข้อมูลที่อ่านไว้ จะไม่บันทึกอะไรเลยและบอกว่าข้อมูลชนกัน</li>
+  <li>เก็บกุญแจไว้นอกโค้ดเหมือนรหัสผ่าน ใครได้กุญแจกับที่อยู่ไฟล์ไปก็สั่งฐานข้อมูลได้</li>
+</ul>
+<div class="note">หน้าต่าง Add Connection ของ Phai Studio ยังไม่มีช่อง SSH และ Phai Tunnel ตอนนี้จึงต้องเขียนในโค้ดตามตัวอย่างข้างบน</div>
+
 <h2>ลองทำ: สมุดรายชื่อลูกค้าด้วย SQLite</h2>
 <p>SQLite ไม่ต้องติดตั้งเซิร์ฟเวอร์ ฐานข้อมูลทั้งก้อนเป็นไฟล์เดียว เหมาะกับการหัด</p>
 <ol>

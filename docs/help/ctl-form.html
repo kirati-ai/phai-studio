@@ -337,6 +337,16 @@ impl NameFormEvents for NameForm {
 <tr><td><b>MenuComplete</b></td><td>เลิกใช้แถบเมนูแล้ว</td><td><code>fn main_window_menu_complete(&amp;mut self, ui: &amp;MainWindowUi)</code></td></tr>
 <tr><td><b>ItemClicked</b></td><td>คลิกปุ่มบนแถบเครื่องมือ - e.index คือลำดับของปุ่มเริ่มจาก 0 (นับเส้นคั่นด้วย)</td><td><code title="phai_ui::events::ItemEventArgs">fn main_window_toolbar_item_clicked(&amp;mut self, ui: &amp;MainWindowUi, e: &amp;ItemEventArgs)</code></td></tr>
 </table>
+<h2>บนฟอร์ม Phai OS</h2><h3>หน้าต่างถาม (Dialog) หลายหน้า</h3><p>บนฟอร์ม Phai OS หน้าต่างถามคือ <code>live.dialog</code> นอกจากข้อความ ช่องพิมพ์หลายช่อง (<code>fields</code>) และกล่องติ๊ก (<code>ticks</code>; id แบบ <code>กลุ่ม=ค่า</code> เป็นตัวเลือกกลม) ยังทำหน้าต่างหลายหน้าแบบ "แบบอักษร" หรือ "ตั้งค่าหน้ากระดาษ" ได้:</p><pre><code>let d = Dialog::with_pages(&quot;ย่อหน้า&quot;, vec![
+    DialogPage::new(&quot;การเยื้องและระยะห่าง&quot;)
+        .row(vec![DialogPart::heading(&quot;ทั่วไป&quot;)])
+        .row(vec![
+            DialogPart::choice(&quot;align&quot;, &quot;การจัดแนว&quot;, &amp;[&quot;ชิดซ้าย&quot;, &quot;กึ่งกลาง&quot;, &quot;ชิดขวา&quot;], Some(0)),
+            DialogPart::number(&quot;left&quot;, &quot;เยื้องซ้าย&quot;, 0.0, &quot;ซม.&quot;, 0.5, 0.0, 10.0, 1),
+        ]),
+    DialogPage::new(&quot;การแบ่งบรรทัดและหน้า&quot;).row(vec![DialogPart::heading(&quot;การแบ่งหน้า&quot;)]),
+], 520, &quot;cancel&quot;, &quot;ok&quot;);
+live.dialog = Some(d);</code></pre><p>หน้าละแถบที่หัว (คลิก หรือ Ctrl+PageUp/PageDown) แต่ละแถวแบ่งความกว้างตาม <code>.weight(n)</code> ชิ้นที่มีคือ <code>heading</code>, <code>words</code>, <code>text</code>, <code>number</code> (มีลูกศร พิมพ์ "2 ซม." หรือ "1.5 นิ้ว" ได้), <code>choice</code>, <code>list</code> (รายการเปิดค้างที่พิมพ์ทับได้) และอื่นๆ อ่านค่าด้วย <code>text_of</code>, <code>number</code>, <code>ticked</code>, <code>chosen</code> โปรแกรมได้ <code>Program::dialog_changed(id)</code> เมื่อค่าเปลี่ยน และ <code>Program::dialog_closed(id, dialog)</code> เมื่อปิด</p><p class="muted">อ่านละเอียดที่ <code>docs/phaiform.md</code> หัวข้อ "กล่องถาม"</p>
 <h2>ลองทำเอง</h2>
 <div class="try"><ol>
 <li>เปลี่ยน <code>loaded</code> ให้แถบชื่อแสดงชื่อของเราเอง</li>
