@@ -194,7 +194,7 @@ impl MainWindowUi {
             }
             // F12 in a debug build: the Live Inspector, which saves into the form.
             #[cfg(debug_assertions)]
-            phai_ui::inspect::attach(hwnd, std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main_window.phf")));
+            phai_ui::inspect::attach(hwnd, std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/coffee/main_window.phf")));
             hwnd
         }
     }
