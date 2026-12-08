@@ -330,6 +330,14 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)],
     let _ = writeln!(w, "    ],");
     let _ = writeln!(w, "}};");
     let _ = writeln!(w);
+    // the window opens maximized (Properties > Window Style > WindowState): phai-app's Program
+    // takes it as `fn maximized(&self) -> bool { MAXIMIZED }`; written only when set, so the forms
+    // that do not set it are written as before
+    if f.form.maximized == Some(true) {
+        let _ = writeln!(w, "/// The window opens maximized (the form's `maximized`): the program's `maximized()` gives it.");
+        let _ = writeln!(w, "pub const MAXIMIZED: bool = true;");
+        let _ = writeln!(w);
+    }
     // the form's words in its other languages: each table beside it (`<form>.<lang>.phs`), and
     // for English the controls' own text_en; built in, sorted, so a word is found by halving
     let mut langs: Vec<(String, Vec<(String, String)>)> = Vec::new();
@@ -628,6 +636,32 @@ on_click = "restart"
         let bare = FormFile::parse("format = 1\n\n[form]\nname = \"Desktop\"\ntitle = \"เดสก์ท็อป\"\nsize = [1280, 800]\nplatform = \"phai\"\n").unwrap();
         let code = generate(&bare, "desktop.phf");
         assert!(code.contains("use phai_surface::{Control, Form};\n") && code.contains("    controls: &[\n    ],"), "{code}");
+    }
+
+    /// A form for Phai OS that opens maximized (ใบไผ่, the owner 2026-12-09: "เปิดโปรแกรมมา ให้
+    /// maximized เลย"): `maximized = true` in its [form] is written as MAXIMIZED, which phai-app's
+    /// Program gives; a form without it, or with it false, is written as before (no MAXIMIZED).
+    #[test]
+    fn a_phai_form_that_opens_maximized_says_so() {
+        let f = FormFile::parse(&SRC.replace("[form]
+", "[form]
+maximized = true
+")).unwrap();
+        assert_eq!(f.form.maximized, Some(true));
+        let code = generate(&f, "x.phf");
+        assert!(code.contains("}};
+
+/// The window opens maximized".replace("}};", "};").as_str()), "{code}");
+        assert!(code.contains("pub const MAXIMIZED: bool = true;"), "{code}");
+        let plain = generate(&FormFile::parse(SRC).unwrap(), "x.phf");
+        assert!(!plain.contains("MAXIMIZED"));
+        let no = generate(&FormFile::parse(&SRC.replace("[form]
+", "[form]
+maximized = false
+")).unwrap(), "x.phf");
+        assert_eq!(no, plain, "false is as not set");
+        // the form saved again keeps it
+        assert!(f.to_toml().contains("maximized = true"), "{}", f.to_toml());
     }
 
     /// A menu designed in the form (a web browser's ⋮): rows with icons and keys, lines, and a row

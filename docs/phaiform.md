@@ -669,6 +669,10 @@ impl MainWindowEvents for MainWindow {
 Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
 studio ทำได้เหมือนๆ กับที่แกทำ"
 
+- **`maximized = true`** ใน `[form]` (เพิ่ม 2026-12-09 สำหรับใบไผ่; เจ้านาย: "เปิดโปรแกรมมา ให้ maximized เลย"):
+  Studio เขียน `pub const MAXIMIZED: bool = true;` ไว้ใน `_ui.rs` (ไม่ตั้งหรือ `false` ก็ไม่เขียน) โปรแกรมให้
+  `fn maximized(&self) -> bool { MAXIMIZED }` ของ `phai_app::Program` แล้วหน้าต่างเปิดขยายเต็ม (Windows: SW_SHOWMAXIMIZED,
+  Phai Desktop: `set_maximized` ของ xdg_toplevel) ย่อกลับเป็นขนาด `size` ของฟอร์ม
 - **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo`, `checkbox`, `slider` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **Look 2** (เพิ่ม 2026-12-06 สำหรับแผงควบคุมแบบใหม่ของ Phai Desktop; เจ้านาย: "ทำให้มันล้ำๆ หน่อยสิ", "รับ แก้ Studio
