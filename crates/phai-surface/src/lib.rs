@@ -119,6 +119,42 @@ impl Picture {
     pub fn new(w: usize, h: usize, rgba: impl Into<std::sync::Arc<[u8]>>) -> Picture {
         Picture { w, h, rgba: rgba.into() }
     }
+
+    /// A picture from pixels as phai-display keeps them (`0xAARRGGBB`, alpha premultiplied: a
+    /// window's buffer, a part of the screen), made no larger than `max_w` x `max_h`, its shape
+    /// kept: each pixel the average of up to 4 x 4 of those it stands for, so a window's picture
+    /// for a card (Alt+Tab) costs the card's size, not the window's. None when there is nothing.
+    pub fn shrunk(px: &[u32], w: usize, h: usize, max_w: usize, max_h: usize) -> Option<Picture> {
+        if w == 0 || h == 0 || px.len() < w * h || max_w == 0 || max_h == 0 {
+            return None;
+        }
+        let k = (max_w as f64 / w as f64).min(max_h as f64 / h as f64).min(1.0);
+        let (dw, dh) = (((w as f64 * k).round() as usize).max(1), ((h as f64 * k).round() as usize).max(1));
+        let mut out = Vec::with_capacity(dw * dh * 4);
+        for y in 0..dh {
+            let (y0, y1) = (y * h / dh, ((y + 1) * h / dh).max(y * h / dh + 1));
+            for x in 0..dw {
+                let (x0, x1) = (x * w / dw, ((x + 1) * w / dw).max(x * w / dw + 1));
+                let (sx, sy) = ((x1 - x0).min(4), (y1 - y0).min(4));
+                let mut sum = [0u32; 4];
+                for j in 0..sy {
+                    let yy = y0 + (y1 - y0) * (2 * j + 1) / (2 * sy);
+                    for i in 0..sx {
+                        let p = px[yy * w + x0 + (x1 - x0) * (2 * i + 1) / (2 * sx)];
+                        for (s, sh) in sum.iter_mut().zip([24u32, 16, 8, 0]) {
+                            *s += (p >> sh) & 255;
+                        }
+                    }
+                }
+                let n = (sx * sy) as u32;
+                let a = (sum[0] + n / 2) / n;
+                // back from premultiplied: the colour as it is, by its alpha
+                let un = |c: u32| if a == 0 { 0 } else { (((c + n / 2) / n) * 255 / a).min(255) as u8 };
+                out.extend_from_slice(&[un(sum[1]), un(sum[2]), un(sum[3]), a as u8]);
+            }
+        }
+        Some(Picture::new(dw, dh, out))
+    }
 }
 
 /// Words, light on the dark glass.
@@ -1790,7 +1826,9 @@ pub fn window_grove(live: &Live) -> Option<sheet::Grove> {
 /// A box drawn as its sheet says (a card's, a group's, a panel's `background`, `border-color`,
 /// `border-width`, `border-radius`); false when the sheet gives it no background (the kind's own
 /// look then). Frosted (`backdrop-filter: blur()`) over the window's grove: the grove under it
-/// blurred, its see-through colour over that.
+/// blurred, its see-through colour over that; with no grove (a form over Phai Desktop's own
+/// wallpaper: the window switcher), the painter's frost as dark as the background's alpha
+/// ([`Painter::frost`]), its `box-shadow` under it and its border round it.
 fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: Option<(&sheet::Grove, Rect, f32, &[backdrop::GlassBox], [f32; 2])>) -> bool {
     let Some(bg) = st.background else { return false };
     let fill = rgba(bg.r, bg.g, bg.b, bg.a);
@@ -1835,6 +1873,15 @@ fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: 
                 // the box's colour is in the picture already; its edge colour over it
                 if width > 0.0 && d > -width - 0.2 { over(under, rim) } else { under }
             });
+        }
+        None if st.blur.is_some_and(|b| b > 0) => {
+            if matches!(st.shadow, Some(Some(_))) {
+                p.shadow(r, rad);
+            }
+            p.frost(r, rad, bg.a as f32 / 255.0);
+            if width > 0.0 {
+                p.round(r, rad, &mut |_, _, d| if d > -width - 0.2 { rim } else { 0 });
+            }
         }
         None => p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill }),
     }
@@ -3004,6 +3051,61 @@ menu:hover { background: rgba(52, 211, 153, 0.31); }", "");
         assert_ne!(p.at(paper.x + 2, rows[1].y + 2), rgba(52, 211, 153, 79), "not under a row that cannot be chosen");
         assert!(p.icons.iter().any(|i| i.0 == "forward-16" && i.3 == EMERALD) && p.icons.iter().any(|i| i.0 == "delete-16" && i.3 == DIM), "{:?}", p.icons);
         assert!(p.words.iter().any(|w| w.0 == "เปิด" && w.3 == (0xe8, 0xff, 0xf3)));
+    }
+
+    /// A window's picture made small for its card: its shape kept, each pixel an average, the
+    /// colour back from premultiplied; a small one kept as it is; nothing from nothing.
+    #[test]
+    fn a_picture_shrunk_for_a_card() {
+        let (w, h) = (1280, 800);
+        let px: Vec<u32> = (0..w * h).map(|i| if (i % w) < w / 2 { 0xFFFF_0000 } else { 0x8000_0080 }).collect();
+        let p = Picture::shrunk(&px, w, h, 220, 150).unwrap();
+        assert_eq!((p.w, p.h), (220, 138), "as wide as the card, its shape kept");
+        assert_eq!(&p.rgba[..4], &[255, 0, 0, 255]);
+        let k = (10 * 220 + 200) * 4;
+        assert_eq!(&p.rgba[k..k + 4], &[0, 0, 255, 128], "half see-through blue, unpremultiplied");
+        let small = Picture::shrunk(&px[..4], 2, 2, 220, 150).unwrap();
+        assert_eq!((small.w, small.h), (2, 2), "never made larger");
+        assert_eq!(Picture::shrunk(&[], 0, 0, 220, 150), None);
+        assert_eq!(Picture::shrunk(&px[..3], 2, 2, 220, 150), None, "fewer pixels than it says");
+    }
+
+    /// A window switcher in a form (phai-display's Alt+Tab): its card frosted from the project's
+    /// CSS with no grove behind it, its line around it; the list's cards, the chosen ringed in the
+    /// accent with its words lit, the one with no picture its icon large.
+    #[test]
+    fn a_window_switcher_in_a_form() {
+        static FORM: Form = Form {
+            name: "Switcher",
+            title: "",
+            size: [744, 246],
+            controls: &[
+                ctl(Kind::Panel, "box", "", [0, 0, 744, 246], LEFT | TOP | RIGHT | BOTTOM, "card", "", ""),
+                ctl(Kind::List, "cards", "", [15, 16, 714, 200], LEFT | TOP | RIGHT | BOTTOM, "", "", ""),
+            ],
+        };
+        let area = Rect::new(20, 30, 744, 246);
+        let mut live = Live::default();
+        live.css = sheet::layered("panel.card { background: rgba(6, 20, 13, 0.75); backdrop-filter: blur(16px); border-color: #2e5c46; border-radius: 18px; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55); }", "");
+        let mut l = List::new(vec![
+            list::Row::new("a", "รูปภาพ").icon("photos").picture(2, 1, vec![255u8, 0, 0, 255, 0, 255, 0, 255]),
+            list::Row::new("b", "ไผ่มีอะไรให้").icon("help"),
+        ]);
+        l.view = list::View::Cards(220, 150);
+        l.chosen = Some(1);
+        live.lists.insert("cards".into(), l);
+        let mut p = Paper::new(800, 300);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(p.glass.contains(&area), "frosted with no grove: {:?}", p.glass);
+        assert_eq!(p.at(area.x + 100, area.y), rgba(0x2e, 0x5c, 0x46, 255), "its line");
+        let cell = 220 + list::CARD_GAP;
+        let slot = Rect::new(area.x + 15 + cell + list::CARD_GAP / 2, area.y + 16 + 8, 220, 150);
+        assert_eq!((slot.x, slot.y), (area.x + 24 + cell, area.y + 24), "where Alt+Tab had its second card");
+        let a = live.theme.accent;
+        assert_eq!(p.at(slot.x + 100, slot.y - 6), rgba(a.0, a.1, a.2, 255), "the chosen ringed");
+        assert!(p.icons.iter().any(|i| i.0 == "help" && i.1 > slot.x + 70 && i.2 > slot.y + 40 && i.2 < slot.bottom() - 40), "its icon large, in the middle: {:?}", p.icons);
+        assert!(p.words.iter().any(|w| w.0 == "ไผ่มีอะไรให้" && w.3 == live.theme.text && w.2 == slot.bottom() + 25));
+        assert!(p.words.iter().any(|w| w.0 == "รูปภาพ" && w.3 == live.theme.dim), "the other quieter");
     }
 
     /// A program panel in a form (phai-os's request 6): drawn from the program's list, a card

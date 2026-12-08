@@ -1031,6 +1031,19 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
 - ตัวอย่าง: `phai-os/crates/phai-display/src/desktop.css` (เมนูคลิกขวาของเดสก์ท็อป: เหลี่ยม แก้วฝ้าของแถบบน เส้นของแถบ)
 - เมนูวาดใน `phai_surface::draw_over` (เหนือสิ่งที่โปรแกรมวาดเอง) ฟอร์มที่ไม่มี control เลยก็ได้ (`desktop.phf`: เมนูอย่างเดียว)
 
+### การ์ดเรียงแถว (`list::View::Cards`) และการ์ดแก้วฝ้าจาก CSS ที่ไม่มีป่าไผ่ข้างหลัง (Alt+Tab ของ Phai Desktop 2026-12-09)
+
+- List มุมมองใหม่ `l.view = View::Cards(กว้าง, สูง)`: การ์ดเรียงในแถวเดียว เลื่อนไปทางข้าง (พื้นที่สูงหนึ่งใบ)
+  แต่ละใบคือรูปของแถว (`Row::picture` ย่อลงแต่คงสัดส่วน) หรือไม่มีรูป = การ์ดจางกับไอคอนใหญ่ (`Painter::app_icon`)
+  ใต้การ์ดมีไอคอนเล็กกับคำ ใบที่เลือกมีวงสีเน้นรอบ ระยะห่างระหว่างการ์ด `list::CARD_GAP` (18)
+  ใช้ `list::keep_chosen_in_view`, `hit`, `move_key` (← →) แบบเดียวกับมุมมองอื่น
+- `Picture::shrunk(px, w, h, max_w, max_h)`: ย่อพิกเซลแบบของ phai-display (`0xAARRGGBB` premultiplied: buffer ของหน้าต่าง)
+  ครั้งเดียว ให้เล็กไม่เกินที่กำหนด แต่ละจุดเฉลี่ยไม่เกิน 4x4 จุด ให้ภาพของการ์ดใช้ที่เท่าการ์ด ไม่ใช่เท่าหน้าต่าง
+- panel class `card` ที่ CSS บอก `backdrop-filter: blur()` แต่หน้าต่างไม่มี grove ข้างหลัง (ฟอร์มที่วางบนภาพพื้นหลังของ Phai Desktop):
+  วาดเป็นแก้วฝ้าของ painter (`Painter::frost`) มืดเท่า alpha ของ `background`, มี `box-shadow` = เงาใต้ (`Painter::shadow`),
+  `border-color` = เส้นรอบ (เดิมวาดเป็นสีทึบ)
+- ตัวอย่าง: `phai-os/crates/phai-display/src/switcher.phf` (การ์ดแก้วฝ้าของ `desktop.css` กับ list `cards`), `switcher.rs`
+
 ### แถวของรูปภาพ (`MenuItem::cards`, สไตล์ตารางของปล้องไผ่; 2026-12-08) และเมนูที่เปิดขึ้นข้างบน (`Menu::above`)
 
 - `MenuItem::cards(vec![MenuCard { id, words, picture, chosen }])` แถวของการ์ดรูป (โปรแกรมวาดรูปเอง `Picture`) คลิกการ์ดส่ง

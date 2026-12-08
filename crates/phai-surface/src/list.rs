@@ -123,6 +123,11 @@ pub enum View {
     Details,
     /// A 48 px picture with its words, second line and first cell beside it, in a grid.
     Tiles,
+    /// Cards `w` x `h` in a line read across, scrolled across: each row's picture as large as
+    /// fits (a window's, as a window switcher shows them), or on a faint card its icon large; its
+    /// icon small and words under it; the one chosen ringed in the accent (phai-display's Alt+Tab,
+    /// 2026-12-09). A place one card high shows one line.
+    Cards(i32, i32),
 }
 
 /// A column of a details view: its words in the header, how wide (the first takes the rest),
@@ -180,6 +185,9 @@ pub fn row_height(l: &List) -> i32 {
     }
 }
 
+/// The room between two cards of a [`View::Cards`] (the card is in the middle of its cell).
+pub const CARD_GAP: i32 = 18;
+
 /// The width of the "…" at a row's end.
 pub const MORE_W: i32 = 32;
 /// A details view's header's height, and its rows'.
@@ -226,6 +234,7 @@ pub fn geo(r: Rect, l: &List) -> Geo {
         View::Small => (220, 28, 0, false),
         View::Columns => (240, 28, 0, true),
         View::Tiles => (280, 72, 0, false),
+        View::Cards(w, h) => (w.max(40) + CARD_GAP, h.max(30) + 50, 0, true),
     };
     let inner_h = (r.h - head).max(1);
     let (per, lines) = match l.view {
@@ -838,6 +847,32 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                     p.text(&s, 12.0, x, c.y + 42 + n as i32 * 16, t.dim, false);
                 }
             }
+            View::Cards(w, h) => {
+                let slot = Rect::new(c.x + CARD_GAP / 2, c.y + 8, w.max(40), h.max(30));
+                if on {
+                    let a = t.accent;
+                    p.round(slot.grow(6), 12.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, if focused { 60 } else { 40 }));
+                    p.round(slot.grow(6), 12.0, &mut |_, _, d| if d > -2.5 { crate::rgba(a.0, a.1, a.2, 255) } else { 0 });
+                }
+                match &row.picture {
+                    Some(pic) if pic.w > 0 && pic.h > 0 && pic.rgba.len() >= pic.w * pic.h * 4 => p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, slot)),
+                    // no picture (a window minimized before it was seen): its icon large on a faint card
+                    _ => {
+                        p.round(slot, 8.0, &mut |_, _, _| crate::rgba(255, 255, 255, 14));
+                        let side = 64.min(slot.w).min(slot.h);
+                        if !row.icon.is_empty() {
+                            p.app_icon(&row.icon, Rect::new(slot.x + (slot.w - side) / 2, slot.y + (slot.h - side) / 2, side, side), t.dim);
+                        }
+                    }
+                }
+                let mut x = slot.x + 2;
+                if !row.icon.is_empty() {
+                    p.app_icon(&row.icon, Rect::new(slot.x + 2, slot.bottom() + 12, 18, 18), if on { t.accent } else { t.dim });
+                    x += 24;
+                }
+                let s = fit(p, &row.words, 12.0, false, (slot.right() - x) as f32);
+                p.text(&s, 12.0, x, slot.bottom() + 25, if on { t.text } else { t.dim }, false);
+            }
             View::Details | View::Rows => {
                 let w = if bar { c.w - 8 } else { c.w };
                 if on {
@@ -1028,6 +1063,30 @@ mod tests {
         let id = menu_id("apps", "a/b", 1);
         assert_eq!(parse_menu_id(&id), Some(("apps", "a/b", 1)));
         assert_eq!(parse_menu_id("quit"), None, "a menu's own ids are not a row's");
+    }
+
+    /// Cards in a line (phai-display's Alt+Tab): read across one card high, a click finds its card,
+    /// → steps along, the chosen kept in view as the line scrolls across.
+    #[test]
+    fn cards_in_a_line_scroll_across() {
+        let mut l = List::new((0..5).map(|i| Row::new(format!("w{i}"), format!("หน้าต่าง {i}")).icon("files")).collect());
+        l.view = View::Cards(220, 150);
+        let cell = 220 + CARD_GAP;
+        let r = Rect::new(15, 16, cell * 3, 200);
+        let g = geo(r, &l);
+        assert_eq!((g.cw, g.ch, g.per, g.lines, g.down), (cell, 200, 1, 3, true), "one line of three");
+        assert_eq!(g.cell(0, 1), Rect::new(15 + cell, 16, cell, 200));
+        assert_eq!(hit(r, &l, 15 + cell * 2 + 30, 60), Some(2));
+        assert_eq!(hit(r, &l, 15 + cell * 3 + 2, 60), None, "past the last card in view");
+        l.chosen = Some(4);
+        keep_chosen_in_view(r, &mut l);
+        assert_eq!(l.top, 2, "the fifth card the last shown");
+        assert_eq!(hit(r, &l, 20, 60), Some(2));
+        l.chosen = Some(0);
+        keep_chosen_in_view(r, &mut l);
+        assert_eq!(l.top, 0);
+        assert!(move_key(r, &mut l, ListKey::Right, false));
+        assert_eq!(l.chosen, Some(1), "→ the next card");
     }
 
     #[test]
