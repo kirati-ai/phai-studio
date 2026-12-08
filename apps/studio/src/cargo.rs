@@ -447,6 +447,120 @@ mod web_app_tests {
     }
 }
 
+/// The computers a build is for (Build > Platform; the owner, 2026-12-08: "rust เป็น universal
+/// compiler ... compile เป็น win หรือ linux"): this Windows, or Linux on x86-64 or 64-bit ARM as
+/// Rust names them. Linux is musl's: one static program, needing nothing on the computer it is
+/// copied to (Alpine, Phai OS, any other), linked by Rust's own linker - no C tools on Windows.
+pub const PLATFORMS: [(&str, &str, Option<&str>); 3] = [
+    ("windows", "Windows", None),
+    ("linux", "Linux (x86-64)", Some("x86_64-unknown-linux-musl")),
+    ("linux-arm64", "Linux (ARM64)", Some("aarch64-unknown-linux-musl")),
+];
+
+/// The platform by its key in settings (`windows` for anything unknown).
+pub fn platform_of(key: &str) -> usize {
+    PLATFORMS.iter().position(|p| p.0 == key).unwrap_or(0)
+}
+
+/// What a build for `triple` adds to Cargo's words: `--target` and, unless the project's own
+/// `.cargo/config.toml` names a linker for it, Rust's own (`rust-lld`), as phai-os does.
+pub fn target_args(triple: Option<&str>, project: &Path) -> Vec<String> {
+    let Some(t) = triple else { return Vec::new() };
+    let mut a = vec!["--target".to_string(), t.to_string()];
+    if !own_linker(project, t) {
+        a.push("--config".into());
+        a.push(format!("target.{t}.linker=\"rust-lld\""));
+    }
+    a
+}
+
+/// Whether a `.cargo/config.toml` (or `config`) in the project's folder or one above it names a
+/// linker for `triple`: Cargo reads those too, and the project's choice stays.
+pub fn own_linker(project: &Path, triple: &str) -> bool {
+    let head = format!("[target.{triple}]");
+    project.ancestors().any(|d| {
+        ["config.toml", "config"].iter().any(|n| {
+            let text = std::fs::read_to_string(d.join(".cargo").join(n)).unwrap_or_default();
+            let Some(at) = text.find(&head) else { return false };
+            // the table's own lines: up to the next table
+            let rest = &text[at + head.len()..];
+            let end = rest.find("\n[").unwrap_or(rest.len());
+            rest[..end].lines().any(|l| l.trim_start().starts_with("linker"))
+        })
+    })
+}
+
+/// `rustup target add triple` in the background, its words in Output as they come, then a line
+/// saying whether it was added (a download: the window stays free meanwhile).
+pub fn add_target(window: HWND, triple: &'static str) {
+    let target = window.0 as isize;
+    std::thread::spawn(move || {
+        let mut cmd = Command::new("rustup");
+        cmd.args(["target", "add", triple]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        post_line(target, format!("> rustup target add {triple}"));
+        match cmd.output() {
+            Ok(o) => {
+                for l in String::from_utf8_lossy(&o.stderr).lines().chain(String::from_utf8_lossy(&o.stdout).lines()) {
+                    post_line(target, l.to_string());
+                }
+            }
+            Err(e) => post_line(target, format!("rustup: {e}")),
+        }
+        let words = if target_installed(triple) == Some(true) { phai_ui::text::tf("{0} added: build again.", &[&triple]) } else { phai_ui::text::tf("rustup could not add {0}. In a terminal: rustup target add {0}", &[&triple]) };
+        post_line(target, words);
+    });
+}
+
+/// Whether Rust has the standard library for `triple` on this computer (`rustup target add` puts
+/// it in the toolchain's `lib/rustlib/<triple>`); None when rustc cannot be asked.
+pub fn target_installed(triple: &str) -> Option<bool> {
+    let mut cmd = Command::new("rustc");
+    cmd.args(["--print", "sysroot"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd.output().ok().filter(|o| o.status.success())?;
+    let root = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    Some(root.join("lib").join("rustlib").join(triple).join("lib").is_dir())
+}
+
+/// Why a project cannot be built for Linux yet, or None: it takes phai-ui or the `windows` crate
+/// (Windows forms, drawn by Win32), as its Cargo.toml says. Forms for Phai OS (`platform =
+/// "phai"`, phai-surface) and programs without windows build for Linux.
+pub fn windows_only(project: &Path) -> Option<&'static str> {
+    windows_only_in(&std::fs::read_to_string(project.join("Cargo.toml")).unwrap_or_default())
+}
+
+/// [`windows_only`] of a Cargo.toml's words: only what the program is built of counts (its
+/// `[dependencies]`, and `[target.X.dependencies]` but for Windows' own X), not its metadata.
+pub fn windows_only_in(text: &str) -> Option<&'static str> {
+    let mut deps = false;
+    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        if l.starts_with('[') {
+            let table = l.trim_matches(|c| c == '[' || c == ']').replace(' ', "");
+            let for_windows = table.contains("cfg(windows)") || table.contains("target_os=\"windows\"") || table.contains("-windows-");
+            deps = (table == "dependencies" || table == "build-dependencies" || (table.starts_with("target.") && table.ends_with(".dependencies"))) && !for_windows;
+            continue;
+        }
+        if !deps || !l.contains('=') {
+            continue;
+        }
+        match l.split(['=', ' ', '.']).next().unwrap_or("") {
+            "phai-ui" => return Some("phai-ui"),
+            "windows" | "windows-sys" => return Some("windows"),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Cargo's arguments for one step of a job: the subcommand and its flags. `whole` is every
 /// project of the workspace (Visual Studio's Solution), else the one project `package`.
 pub fn job_args(job: Job, whole: bool, package: Option<&str>, release: bool) -> Vec<Vec<String>> {
@@ -747,7 +861,9 @@ pub fn cancel() -> bool {
 
 /// Does `job` to `project` (all of its workspace when `whole`) on another thread, each step in
 /// turn, and posts [`WM_BUILD_DONE`] to `window` when it ends.
-pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: bool, release: bool) {
+/// `triple`: the platform built for ([`PLATFORMS`]; None: this Windows). Tests always run here: a
+/// test is a program too, and a Linux one cannot run on Windows.
+pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: bool, release: bool, triple: Option<&'static str>) {
     let target = window.0 as isize;
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
@@ -756,6 +872,9 @@ pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: 
         let one = if job == Job::Test { TEST_FILTER.lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
         CANCELLED.store(false, std::sync::atomic::Ordering::Relaxed);
         for mut args in job_args(job, whole, package.as_deref(), release) {
+            if job != Job::Test {
+                args.extend(target_args(triple, &project));
+            }
             // One test only: its path ends so (`web::tests::name` in `app::web::tests::name`).
             if let Some(name) = &one {
                 args.push(name.clone());
@@ -810,7 +929,7 @@ pub fn workspace_members(ws: &Path) -> Vec<PathBuf> {
 
 /// Batch Build: each (project, Release?) built one after another with `job`, as one outcome -
 /// every diagnostic, ok only when all were.
-pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job) {
+pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job, triple: Option<&'static str>) {
     let target = window.0 as isize;
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
@@ -818,8 +937,12 @@ pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job) {
         for (project, release) in list {
             let mut out = Outcome { job, ok: true, ..Default::default() };
             let package = package_name(&project);
-            post_line(target, format!("------ {} {} ------", package.as_deref().unwrap_or("?"), if release { "Release" } else { "Debug" }));
-            for args in job_args(job, false, package.as_deref(), release) {
+            let on = PLATFORMS.iter().find(|p| p.2 == triple).map_or("Windows", |p| p.1);
+            post_line(target, format!("------ {} {} {on} ------", package.as_deref().unwrap_or("?"), if release { "Release" } else { "Debug" }));
+            for mut args in job_args(job, false, package.as_deref(), release) {
+                if job != Job::Test {
+                    args.extend(target_args(triple, &project));
+                }
                 step(target, &project, &args, &mut out);
                 if !out.ok || out.no_cargo {
                     break;
@@ -1136,6 +1259,52 @@ edition = \"2021\"
         // version.workspace = true is replaced by a version of its own.
         let w = with_package_field("[package]\nname = \"a\"\nversion.workspace = true\n", "version", "2.0.0", false);
         assert!(w.contains("version = \"2.0.0\"") && !w.contains("workspace"));
+    }
+
+    /// Build > Platform: Linux adds --target and Rust's own linker, Windows nothing; a project
+    /// that names its own linker keeps it.
+    #[test]
+    fn a_build_for_linux_names_its_target_and_linker() {
+        let dir = std::env::temp_dir().join(format!("phai-platform-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        let app = dir.join("app");
+        assert!(target_args(None, &app).is_empty(), "Windows: as before");
+        let a = target_args(PLATFORMS[1].2, &app);
+        assert_eq!(a, ["--target", "x86_64-unknown-linux-musl", "--config", "target.x86_64-unknown-linux-musl.linker=\"rust-lld\""]);
+        assert_eq!(target_args(PLATFORMS[2].2, &app)[1], "aarch64-unknown-linux-musl");
+        // the workspace above says its own linker for x86-64 (not for ARM): that one is kept
+        std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+        let config = "[target.x86_64-unknown-linux-musl]\nlinker = \"musl-gcc\"\n\n[target.aarch64-unknown-linux-musl]\nrunner = \"qemu\"\n";
+        std::fs::write(dir.join(".cargo").join("config.toml"), config).unwrap();
+        assert_eq!(target_args(PLATFORMS[1].2, &app), ["--target", "x86_64-unknown-linux-musl"]);
+        assert_eq!(target_args(PLATFORMS[2].2, &app).len(), 4, "a runner is no linker");
+        assert_eq!(platform_of("linux-arm64"), 2);
+        assert_eq!(platform_of("beos"), 0, "unknown: Windows");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What cannot be built for Linux yet: Windows forms (phai-ui) or the windows crate, in what
+    /// the program is built of; not when they are only for Windows, nor a word in metadata.
+    #[test]
+    fn windows_forms_are_told_apart_from_phai_os_forms() {
+        let ui = "[package]\nname = \"shop\"\n\n[dependencies]\nphai-ui = { path = \"../phai-ui\" }\n";
+        assert_eq!(windows_only_in(ui), Some("phai-ui"));
+        assert_eq!(windows_only_in("[dependencies]\nwindows = { version = \"0.62\" }\n"), Some("windows"));
+        assert_eq!(windows_only_in("[dependencies]\nphai-ui.workspace = true\n"), Some("phai-ui"));
+        let os = "[package]\nname = \"calc\"\n\n[dependencies]\nphai-surface = { path = \"x\" }\n\n[target.'cfg(windows)'.dependencies]\nwindows = \"0.62\"\nphai-ui = { path = \"y\" }\n";
+        assert_eq!(windows_only_in(os), None, "Windows' own table");
+        assert_eq!(windows_only_in("[package.metadata.phai]\nwindows = \"yes\"\nphai-ui = 1\n"), None, "metadata");
+        assert_eq!(windows_only_in("[target.x86_64-pc-windows-msvc.dependencies]\nwindows = \"0.62\"\n"), None);
+        assert_eq!(windows_only_in("[target.'cfg(unix)'.dependencies]\nphai-ui = \"1\"\n"), Some("phai-ui"));
+        assert_eq!(windows_only_in(""), None);
+    }
+
+    /// Rust on this computer answers whether a platform's library is installed.
+    #[test]
+    fn rust_says_whether_a_platform_is_installed() {
+        assert_eq!(target_installed("x86_64-pc-windows-msvc"), Some(true));
+        assert_eq!(target_installed("no-such-target-at-all"), Some(false));
     }
 
     #[test]

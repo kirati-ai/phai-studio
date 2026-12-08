@@ -281,6 +281,8 @@ const ID_WEB_APP: i32 = 297;
 /// Build > Run as App: built for the web, served on this computer, opened in a window of its own
 /// by Phai's web engine (phai-webapp and Phai Web Runtime), not the person's browser.
 const ID_RUN_APP: i32 = 2971;
+/// Build > Platform: one an entry of `cargo::PLATFORMS` (2972 Windows, 2973 Linux, 2974 Linux ARM64).
+const ID_PLATFORM: i32 = 2972;
 /// View > Device Preview: the form on a phone's and a tablet's screen.
 const ID_DEVICES: i32 = 298;
 /// Build > Publish Web App: built for the web, then put on a folder, a server or GitHub Pages.
@@ -639,6 +641,8 @@ pub struct Studio {
     bottom: Option<Box<bottom::Bottom>>,
     /// Build with `--release`.
     release: bool,
+    /// The platform built for: its place in `cargo::PLATFORMS` (0: this Windows).
+    platform: usize,
     diagnostics: Vec<cargo::Diagnostic>,
     /// Diagnostic Tools: the running program watched.
     pub sampler: Option<diag::Sampler>,
@@ -1630,6 +1634,13 @@ fn build_menu() -> HMENU {
         add(build, ID_RELEASE, "Release", "");
         let release = studio().is_some_and(|s| s.release);
         wm::CheckMenuItem(build, if release { ID_RELEASE } else { ID_DEBUG } as u32, wm::MF_CHECKED.0);
+        // the computer the program is built for (Rust builds Linux programs here too)
+        sep(build);
+        for (i, p) in cargo::PLATFORMS.iter().enumerate() {
+            add(build, ID_PLATFORM + i as i32, p.1, "");
+        }
+        let platform = studio().map_or(0, |s| s.platform);
+        wm::CheckMenuItem(build, (ID_PLATFORM + platform as i32) as u32, wm::MF_CHECKED.0);
         sub(t("&Build"), build);
         let debug = wm::CreatePopupMenu().unwrap_or_default();
         let paused = studio().is_some_and(|s| s.paused);
@@ -5136,7 +5147,7 @@ impl Studio {
             b.show_tab(1);
         }
         self.show_errors(true);
-        cargo::run_batch(self.hwnd, chosen, job);
+        cargo::run_batch(self.hwnd, chosen, job, cargo::PLATFORMS[self.platform].2);
     }
 
     /// Task List: every `// TODO`, `FIXME`, `HACK` and `UNDONE` comment in the solution's code, in
@@ -7541,6 +7552,11 @@ impl Studio {
             return;
         };
         let Some(dir) = cargo::project_of(&path) else { return };
+        // Publish makes a Windows setup program; a Linux program is the file Build makes
+        if let (_, name, Some(_)) = cargo::PLATFORMS[self.platform] {
+            win::message(Some(self.hwnd), &tf("Publish makes a setup program for Windows. For {0}, Build (Release) makes the one program file to copy; or choose Windows in Build to publish.", &[&name]), "Phai Studio", wm::MB_ICONINFORMATION);
+            return;
+        }
         let package = cargo::package_name(&dir).unwrap_or_else(|| "program".into());
         let version = cargo::package_version(&dir).unwrap_or_else(|| "0.1.0".into());
         // What was said last time, kept beside the project.
@@ -8513,6 +8529,10 @@ impl Studio {
         // A Phai library's path that leads nowhere (Phai Studio uninstalled or moved, the project
         // copied from another machine): named again from where this Phai Studio has it.
         let mended = project::mend_libraries(&dir) || cargo::project_of(&path).is_some_and(|p| p != dir && project::mend_libraries(&p));
+        if !self.ready_for_platform(&dir, job) {
+            self.debug_after_build = false;
+            return;
+        }
         if then_run {
             self.stop();
         }
@@ -8537,7 +8557,7 @@ impl Studio {
         if forward {
             self.show_errors(true);
         }
-        cargo::run_job(self.hwnd, dir, job, whole, then_run, self.release);
+        cargo::run_job(self.hwnd, dir, job, whole, then_run, self.release, cargo::PLATFORMS[self.platform].2);
     }
 
     fn stop(&mut self) {
@@ -9416,7 +9436,7 @@ impl Studio {
         }
     }
 
-    fn build_done(&mut self, out: cargo::Outcome) {
+    fn build_done(&mut self, mut out: cargo::Outcome) {
         self.building = false;
         if out.no_cargo {
             controls::status_text(self.status, 0, t("Rust is not installed"));
@@ -9433,6 +9453,18 @@ impl Studio {
         self.fill_errors();
         let errors = self.diagnostics.iter().filter(|d| d.error).count();
         let warnings = self.diagnostics.len() - errors;
+        // Built for Linux: it cannot run here (F5, Ctrl+F5); where it is, to copy to a Linux computer.
+        if let (_, name, Some(_)) = cargo::PLATFORMS[self.platform] {
+            if out.ok && matches!(out.job, cargo::Job::Build | cargo::Job::Rebuild) {
+                let ran = out.then_run || self.debug_after_build;
+                out.then_run = false;
+                self.debug_after_build = false;
+                if let (Some(exe), Some(b)) = (out.executable.as_ref(), self.bottom.as_ref()) {
+                    b.add_line(&tf("Built for {0}: {1}", &[&name, &exe.display()]));
+                    b.add_line(t(if ran { "A program for Linux cannot run on Windows: copy it to a Linux computer (or Phai OS) and run it there." } else { "Copy it to a Linux computer (or Phai OS) and run it there." }));
+                }
+            }
+        }
         // Publish: built as Release, now packed.
         if let Some(m) = self.publish_after_build.take() {
             if out.ok {
@@ -10428,12 +10460,20 @@ impl Studio {
                     self.open_path(&p);
                 }
             }
+            r if (ID_PLATFORM..ID_PLATFORM + cargo::PLATFORMS.len() as i32).contains(&r) => {
+                self.platform = (r - ID_PLATFORM) as usize;
+                if setting("remember_config").as_deref() == Some("1") {
+                    remember_setting("platform", cargo::PLATFORMS[self.platform].0);
+                }
+                controls::status_text(self.status, 2, &self.config_words());
+                self.rebuild_menu();
+            }
             ID_DEBUG | ID_RELEASE => {
                 self.release = id == ID_RELEASE;
                 if setting("remember_config").as_deref() == Some("1") {
                     remember_setting("config", if self.release { "release" } else { "debug" });
                 }
-                controls::status_text(self.status, 2, if self.release { "Release" } else { "Debug" });
+                controls::status_text(self.status, 2, &self.config_words());
                 unsafe {
                     let old = wm::GetMenu(self.hwnd);
                     let _ = wm::SetMenu(self.hwnd, Some(build_menu()));
@@ -10448,6 +10488,46 @@ impl Studio {
             }
             _ => {}
         }
+    }
+
+    /// The status bar's words for how a build is made: `Debug`, `Release`, and the platform when
+    /// it is not this Windows (`Release · Linux (x86-64)`).
+    fn config_words(&self) -> String {
+        let config = if self.release { "Release" } else { "Debug" };
+        match cargo::PLATFORMS[self.platform] {
+            (_, _, None) => config.to_string(),
+            (_, name, Some(_)) => format!("{config} · {name}"),
+        }
+    }
+
+    /// Before a build for Linux: the project can be (not Windows forms, or the person builds it
+    /// anyway to see why) and Rust has Linux's library. False: nothing is built.
+    fn ready_for_platform(&mut self, dir: &std::path::Path, job: cargo::Job) -> bool {
+        let (_, name, Some(triple)) = cargo::PLATFORMS[self.platform] else { return true };
+        if matches!(job, cargo::Job::Test | cargo::Job::Clean) {
+            return true;
+        }
+        if let Some(what) = cargo::windows_only(dir) {
+            let ask = tf("This project is made with {0}, which draws with Windows itself: it cannot be built for {1} yet. Forms for Phai OS (Platform = phai) build for Linux.\n\nBuild anyway, to see what stops it?", &[&what, &name]);
+            if win::message(Some(self.hwnd), &ask, "Phai Studio", wm::MB_YESNO | wm::MB_ICONINFORMATION) != wm::IDYES {
+                return false;
+            }
+        }
+        if cargo::target_installed(triple) == Some(false) {
+            let ask = tf("Rust cannot build for {0} on this computer yet: its library for {1} is not installed. Add it now? (rustup downloads about 40 MB)", &[&name, &triple]);
+            if win::message(Some(self.hwnd), &ask, "Phai Studio", wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
+                return false;
+            }
+            // downloaded in the background, its words in Output; the person builds again after
+            if let Some(b) = self.bottom.as_ref() {
+                b.clear_output();
+                b.show_tab(1);
+            }
+            controls::status_text(self.status, 0, &tf("Adding {0}...", &[&triple]));
+            cargo::add_target(self.hwnd, triple);
+            return false;
+        }
+        true
     }
 
     fn rebuild_menu(&self) {
@@ -11801,6 +11881,7 @@ fn main() {
             bottom: Some(bottom),
             // Debug or Release as last time, when Options keeps it.
             release: chosen.remember_config && setting("config").as_deref() == Some("release"),
+            platform: if chosen.remember_config { setting("platform").map_or(0, |k| cargo::platform_of(&k)) } else { 0 },
             diagnostics: vec![],
             diag_rows: vec![],
             error_sort: None,
@@ -11910,6 +11991,8 @@ fn main() {
         });
         STUDIO.store(Box::into_raw(studio_box), Ordering::Relaxed);
         let s = studio().unwrap();
+        // Debug or Release, and the platform, as Options kept them
+        controls::status_text(s.status, 2, &s.config_words());
         let _ = load_snippets();
         // The right side: the project's files above, the chosen thing's properties below.
         let side = explorer::side_panel(hwnd);

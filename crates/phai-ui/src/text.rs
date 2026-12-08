@@ -206,6 +206,8 @@ pub fn scan(dir: &std::path::Path, skip: &[&str]) -> Vec<String> {
                             Some(o) => s.push(o),
                             None => {}
                         },
+                        // A line break written in the literal: Rust reads CR LF as LF.
+                        '\r' => {}
                         '"' => break,
                         c => s.push(c),
                     }

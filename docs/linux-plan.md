@@ -1,0 +1,101 @@
+# ข้อเสนอ: โปรแกรมฟอร์ม Windows ของ Phai Studio ไปรันบน Linux
+
+ร่างให้เจ้านายแก้ (2026-12-08) · คำถามของเจ้านาย: "phai-ui ไปหาวิธีมานำเสนอว่า จะทำยังไง ให้มันได้"
+
+## 1. วันนี้อยู่ตรงไหน
+
+- **Studio เลือก Platform ได้แล้ว** (เมนู Build: Windows / Linux (x86-64) / Linux (ARM64), จำค่าไว้, แถบสถานะบอก
+  เช่น "Release · Linux (x86-64)"). Studio ส่ง `--target` ให้ cargo และใช้ linker ของ Rust เอง (`rust-lld`)
+  เมื่อโปรเจกต์ไม่ได้ตั้ง linker ไว้เอง ไม่ต้องลง C toolchain. ถ้าเครื่องยังไม่มีไลบรารีของ Linux, Studio ถามแล้ว
+  `rustup target add` ให้ (ราว 40 MB).
+- **ฟอร์มของ Phai OS (Platform = phai) build ให้ Linux ได้แล้ว**: phai-calc ของ phai-os build ด้วยคำสั่งเดียวกับที่
+  Studio ส่ง ได้ ELF แบบ static ทั้งสองแบบ (2026-12-08, release):
+  x86-64 2,364,944 ไบต์ (56.6 วินาที), ARM64 2,040,808 ไบต์ (70.7 วินาที).
+- **ฟอร์มของ Windows ยัง build ให้ Linux ไม่ได้**: phai-ui วาดด้วย Win32 (38 ไฟล์, 26,661 บรรทัด) และ `_ui.rs` ที่
+  Studio เขียนเรียก Win32 ตรง (`CreateWindowExW`, `HWND`, `wm::`). Studio ตอนนี้บอกก่อน build ว่า "โปรเจกต์นี้ใช้
+  phai-ui ... ยัง build ให้ Linux ไม่ได้" แทนที่จะปล่อยให้ cargo ล้มด้วย error ยาว ๆ.
+- ข่าวดี: **โค้ดของคนเขียนโปรแกรม (`<form>.rs`) แทบไม่แตะ Win32** - ใช้ `phai_ui::prelude` และ
+  `ui.<id>.method()` เกือบทั้งหมด. ส่วนที่ผูกกับ Windows คือ phai-ui และ `_ui.rs` ที่ Studio เขียน ซึ่งเป็นของ Studio เอง.
+
+## 2. ทางที่เสนอ: ทำแบบที่ phai-web ทำสำเร็จแล้ว
+
+Studio เคยพาฟอร์ม Windows ไปที่อื่นมาแล้วหนึ่งครั้ง คือเว็บ (PWA): phai-web (4,873 บรรทัด) มีชื่อเหมือน phai-ui ทุกตัว
+(`HWND`, ชนิด control, prelude), phai-form เขียน `_ui.rs` ชุดที่สอง (`web/<form>_ui.rs`), และโปรเจกต์สลับด้วยสองบรรทัด:
+
+```rust
+#[cfg(target_arch = "wasm32")]
+extern crate phai_web as phai_ui;
+#[cfg_attr(target_arch = "wasm32", path = "web/main_window_ui.rs")]
+mod main_window_ui;
+```
+
+**เสนอให้ทำ Linux แบบเดียวกัน:**
+
+1. **crate ใหม่ใน Studio: `phai-ui-os`** (ชื่อให้เจ้านายแก้) มีชื่อสาธารณะเหมือน phai-ui ทุกตัวที่ `<form>.rs` ใช้
+   (prelude, ชนิด control และ method ของมัน, `message_box`, event) - properties และ methods เหมือนกันทุกที่
+   (กฎข้อ 6 "css ต่างกัน แต่ properties และ method ไม่ต่างกัน").
+2. **ข้างใน วาดด้วย phai-surface** (ของ Studio อยู่แล้ว: 12 ชนิด, panel classes, `trait Painter`, `Form`/`Live`)
+   - control แต่ละตัวของ phai-ui ชี้ไปที่ชนิดของ phai-surface ที่ตรงกัน, ตัวไหนยังไม่มี ทำเพิ่มใน phai-surface
+   (โตจากตัวที่มี ไม่ทำตัวหน้าตาเหมือนกันขึ้นมาใหม่).
+3. **หน้าต่างและ event ใช้ phai-app** (ของ phai-os, 4,268 บรรทัด): บน Linux เป็น Wayland client, บน Windows มี
+   win.rs ของมันเอง - **ทดสอบบน Windows เครื่องนี้ได้ก่อนส่งไป Linux** (ใบไผ่ก็รันผ่านทางนี้อยู่แล้ว).
+4. **phai-form เขียน `_ui.rs` ชุดที่สาม: `os/<form>_ui.rs`** - Studio เขียนให้เหมือนชุดเว็บ, คนไม่ต้องแก้เอง.
+5. **โปรเจกต์สลับด้วย cfg** (Studio ใส่ให้เมื่อเลือก Linux ครั้งแรก):
+   ```rust
+   #[cfg(target_os = "linux")]
+   extern crate phai_ui_os as phai_ui;
+   #[cfg_attr(target_os = "linux", path = "os/main_window_ui.rs")]
+   mod main_window_ui;
+   ```
+   ```toml
+   [target.'cfg(windows)'.dependencies]
+   phai-ui = { ... }
+   [target.'cfg(target_os = "linux")'.dependencies]
+   phai-ui-os = { ... }
+   ```
+6. **`<form>.rs` ไม่ต้องแก้สักบรรทัด** - โปรแกรมเดียว build ได้ทั้ง Windows (หน้าตา Windows) และ Linux
+   (หน้าตาแก้วหยดน้ำของ Phai OS ตาม theme CSS).
+
+## 3. ทำเป็นขั้น แต่ละขั้นมีของจริงให้เห็น
+
+| ขั้น | ทำอะไร | หลักฐานว่าเสร็จ |
+|---|---|---|
+| ล1 | crate, หน้าต่าง, Label, Button, TextBox, CheckBox, RadioButton, ListBox, ComboBox, `message_box`, event หลัก (Click, Changed, Load, Closing), Timer | โปรแกรม sample และ score_book build เป็น Linux แล้วรันบน Phai Desktop (VM Alpine-Phai) พร้อมภาพหน้าจอ; บน Windows รันผ่าน phai-app ได้หน้าเดียวกัน |
+| ล2 | เมนู, Tab, Panel/Group, Grid (phai-surface มี grid แล้ว), Dialog, เปิด/บันทึกไฟล์, clipboard | ฟอร์มที่ใช้ทุกตัวในขั้นนี้ ทั้งสองระบบ ได้ตำแหน่ง control ตรงกัน (test เทียบ layout จาก phai-form) |
+| ล3 | Chart (phai-chart มี `trait Surface` อยู่แล้ว ทำอีกตัวบน `Painter`), Picture, Tree, ข้อความหลายบรรทัด | ภาพกราฟเดียวกันจาก Windows/Linux เทียบกัน |
+| ล4 | พิมพ์/รายงาน, หน้าเว็บ (Phai Web Runtime), โปรแกรมใหญ่ (console ของ Phai Desk, Phai Database Studio) | Phai Database Studio รันบน Phai Desktop |
+
+ระหว่างนี้ Studio บอกตอน build ว่าฟอร์มไหนใช้ control ที่ฝั่ง Linux ยังไม่มี (รายชื่อ control) - ไม่ build ผ่านแล้วไปพังตอนรัน.
+
+## 4. "ถ้า..." ที่เตรียมไว้
+
+- **ฟอร์มใช้ control ที่ฝั่ง Linux ยังไม่มี** → Studio บอกก่อน build ว่าตัวไหน; `os/<form>_ui.rs` ไม่ถูกเขียนครึ่ง ๆ.
+- **`<form>.rs` เรียก Win32 ตรง** (`HWND`, `wm::`, `windows::`) → Studio หาให้และบอกบรรทัด; สิ่งที่คนต้องใช้บ่อย
+  ยกขึ้นเป็น method ของ control แทน.
+- **เครื่อง Linux ทั่วไป (ไม่ใช่ Phai OS)** → phai-app เป็น Wayland client: ต้องตรวจว่ามันใช้ protocol อะไรบ้าง
+  แล้วลองบน desktop Wayland อื่นด้วย; X11 อย่างเดียวยังไม่รองรับ (บอกให้ชัดตอนรัน ไม่ใช่จอดำ).
+- **ภาษาไทย** → ฟอร์มของ Phai OS แสดงไทยอยู่แล้ว (ใบไผ่, phai-calc); ใน ล1 ตรวจด้วยภาพบน Linux ว่าสระและ
+  วรรณยุกต์ซ้อนถูก ("ไทยต้องถูกหรือไม่แสดงเลย"); ฟอนต์ติดไปกับโปรแกรม ไม่พึ่งเครื่องปลายทาง.
+- **จอ HiDPI / ย่อขยาย** → ใช้ scale ของ phai-surface (`scaled.rs`).
+- **path ไฟล์** (`\` กับ `/`, ไดรฟ์ C:) → method เปิด/บันทึกไฟล์คืน `PathBuf` ไม่ใช่ string.
+- **ฟอร์มใหญ่ (พันแถวใน grid, หลายร้อย control)** → ใช้การวาดเฉพาะส่วนที่เห็นของ phai-surface; test ด้วยหมื่นแถว.
+- **คนแก้ phai-ui (Windows) เพิ่ม method** → test ใน Studio เทียบรายชื่อ method ของ phai-ui กับ phai-ui-os
+  ทุกครั้ง: ตัวที่ฝั่ง Linux ยังไม่มีต้องอยู่ในรายการ "ยังไม่ทำ" ที่เห็นได้ ไม่หายเงียบ.
+
+## 5. ทางอื่นที่คิดแล้วไม่เลือก
+
+- **แก้ phai-ui ข้างในให้มี backend สลับได้** - 26,661 บรรทัด, หลาย session แก้อยู่ทุกวัน, เสี่ยงทำโปรแกรม Windows
+  ทุกตัวพัง. ทางที่เสนอไม่แตะ phai-ui เลย.
+- **GTK / Qt** - เป็น C/C++ และต้องมีในเครื่องปลายทาง ขัดกับ "Rust ทั้งหมดผ่าน Phai Studio".
+- **รัน .exe ผ่าน Wine หรือสะพานไผ่** - ใช้ลองได้ระหว่างรอ แต่ได้หน้าตา Windows บน Linux และพึ่งชั้นแปลอีกชั้น;
+  สะพานไผ่มีไว้สำหรับโปรแกรม Windows ของคนอื่น โปรแกรมของเราเองควร build เป็น Linux ตรง ๆ.
+
+## 6. สิ่งที่ขอให้เจ้านายตัดสิน
+
+1. **ชื่อ crate**: `phai-ui-os` (หรือชื่ออื่นที่เจ้านายชอบ).
+2. **phai-app ย้ายเข้ามาเป็น crate ของ Studio** - Studio ไม่ควรพึ่ง project ลูก แต่ phai-ui-os ต้องใช้ phai-app.
+   เสนอยกโค้ด phai-app เข้า `crates/` ของ Studio แบบที่ phai-surface อยู่ในนี้ (ยกโค้ด ไม่เขียนใหม่) แล้ว phai-os
+   ใช้จาก Studio; ทำร่วมกับ session ของ phai-os.
+3. **เป้าแรกคือ Phai Desktop** (Wayland ผ่าน phai-app) แล้วค่อยขยายไป Linux desktop อื่น.
+4. **ลำดับเทียบกับงานอื่น**: นี่คือข้อ 5 ใน docs/requests.md ("backend ของ phai-ui สำหรับ Phai Desktop") และ ด6/ด8
+   ใน blueprint ของ phai-os (decision 41); เสนอเริ่ม ล1 ต่อจากงานที่เจ้านายสั่งอยู่ตอนนี้.
