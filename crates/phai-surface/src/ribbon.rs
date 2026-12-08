@@ -189,6 +189,10 @@ pub struct State {
     /// (a spreadsheet's table styles, each a small table): a card with a picture shows it in place of
     /// the words sample; its name is its tip. A card past the list shows the sample.
     pub pictures: HashMap<String, Vec<Picture>>,
+    /// How each card of a gallery of styles shows its sample, by the gallery's id, one a card in order
+    /// (a word processor's quick styles: each in its own size, weight, slant, colour and font). A card
+    /// past the list shows the sample by its place, as before.
+    pub looks: HashMap<String, Vec<CardLook>>,
     /// The contextual tabs in the row now, by id ([`State::set_contexts`] keeps it).
     pub contexts: HashSet<String>,
     /// The tab that was shown before a contextual one was chosen as it appeared.
@@ -225,6 +229,19 @@ impl State {
             self.back = None;
         }
     }
+}
+
+/// How a style's card shows its sample ([`State::looks`]): the size in points (made smaller to fit
+/// the card, never larger than it), bold, italic, underlined, its colour, its font by name (none: the
+/// theme's).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardLook {
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub color: Rgb,
+    pub face: Option<String>,
 }
 
 /// What a click on the ribbon asks of the program ([`crate::Form::press_ribbon`]).
@@ -895,7 +912,8 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 if let Some(pic) = pic {
                     draw_picture_card(p, *pr, pic, st.chosen.get(id) == Some(n), k, t);
                 } else if let Some(name) = names.and_then(|ns| ns.get(*n)) {
-                    draw_card(p, *pr, name, *n, st.chosen.get(id) == Some(n), k, t);
+                    let look = st.looks.get(id).and_then(|v| v.get(*n));
+                    draw_card(p, *pr, name, *n, look, st.chosen.get(id) == Some(n), k, t);
                 }
             }
             Part::Folded(gi) => {
@@ -1089,7 +1107,7 @@ fn draw_picture_card(p: &mut dyn Painter, r: Rect, pic: &Picture, chosen: bool, 
 }
 
 /// A card of a gallery of styles: a sheet of paper showing the style on Thai words, its name under.
-fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, chosen: bool, k: f32, t: &Theme) {
+fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, look: Option<&CardLook>, chosen: bool, k: f32, t: &Theme) {
     let rim = if chosen {
         Theme::solid(t.accent)
     } else if k > 0.01 {
@@ -1110,11 +1128,40 @@ fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, chosen: bool, k
         _ => (12.0, false, (124, 58, 237)),
     };
     let sample = "กขค Aa";
-    let sw = p.width(sample, size, bold) as i32;
-    p.text(sample, size, r.x + (r.w - sw) / 2, r.y + r.h / 2 + 2, color, bold);
+    match look {
+        Some(l) => {
+            // the style's own look, made smaller until the sample fits the card's width and its upper part
+            let face = l.face.as_deref();
+            let room = (r.w - 8) as f32;
+            let mut size = l.size.clamp(4.0, ((r.h - 18) as f32 * 0.72).max(6.0));
+            let mut sw = width_styled(p, face, sample, size, l.bold);
+            if sw > room && sw > 0.0 {
+                size = (size * room / sw).max(4.0);
+                sw = width_styled(p, face, sample, size, l.bold);
+            }
+            let x = r.x + ((r.w as f32 - sw) / 2.0) as i32;
+            let base = r.y + (r.h - 14) / 2 + (size * 0.45) as i32;
+            p.text_styled(face, sample, size, x, base, l.color, l.bold, l.italic);
+            if l.underline {
+                p.fill(Rect::new(x, base + 2, sw as i32, 1), rgba(l.color.0, l.color.1, l.color.2, 255));
+            }
+        }
+        None => {
+            let sw = p.width(sample, size, bold) as i32;
+            p.text(sample, size, r.x + (r.w - sw) / 2, r.y + r.h / 2 + 2, color, bold);
+        }
+    }
     let s = fit(p, name, crate::desktop::text(9.75), false, (r.w - 8) as f32);
     let nw = p.width(&s, crate::desktop::text(9.75), false) as i32;
     p.text(&s, crate::desktop::text(9.75), r.x + (r.w - nw) / 2, r.bottom() - 4, (90, 104, 97), false);
+}
+
+/// A sample's width in a font by name (none: the theme's).
+fn width_styled(p: &mut dyn Painter, face: Option<&str>, s: &str, size: f32, bold: bool) -> f32 {
+    match face {
+        Some(f) => p.width_face(f, s, size, bold),
+        None => p.width(s, size, bold),
+    }
 }
 
 fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
@@ -1187,6 +1234,54 @@ mod tests {
         let mut q = Mono::default();
         draw(&mut q, area, &spec, Some(&st), &Theme::LIGHT, "", &|_| 0.0);
         assert_eq!(q.pictures, before + 2, "two cards drew the program's pictures, the third its sample");
+    }
+
+    /// Keeps each sample's words, size, colour, weight, slant and face.
+    #[derive(Default)]
+    struct Seen {
+        texts: Vec<(String, f32, Rgb, bool, bool, Option<String>)>,
+    }
+
+    impl Painter for Seen {
+        fn fill(&mut self, _: Rect, _: u32) {}
+        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn text(&mut self, s: &str, size: f32, _: i32, _: i32, c: Rgb, b: bool) -> f32 {
+            self.texts.push((s.into(), size, c, b, false, None));
+            self.width(s, size, b)
+        }
+        fn text_styled(&mut self, face: Option<&str>, s: &str, size: f32, _: i32, _: i32, c: Rgb, b: bool, i: bool) -> f32 {
+            self.texts.push((s.into(), size, c, b, i, face.map(String::from)));
+            self.width(s, size, b)
+        }
+        fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+            s.chars().count() as f32 * size * 0.5
+        }
+        fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        fn breaks(&mut self, s: &str) -> Vec<usize> {
+            s.char_indices().map(|(i, c)| i + c.len_utf8()).collect()
+        }
+    }
+
+    #[test]
+    fn a_gallery_of_styles_shows_each_card_in_its_own_look() {
+        let spec = parse(WORD);
+        let mut st = State::default();
+        let area = Rect::new(0, 0, 1400, 106);
+        let big = CardLook { size: 14.0, bold: false, italic: true, underline: false, color: (15, 71, 97), face: Some("TH Sarabun New".into()) };
+        let huge = CardLook { size: 72.0, bold: true, italic: false, underline: true, color: (200, 0, 0), face: None };
+        st.looks.insert("style".into(), vec![big.clone(), huge]);
+        let mut p = Seen::default();
+        draw(&mut p, area, &spec, Some(&st), &Theme::LIGHT, "", &|_| 0.0);
+        let samples: Vec<_> = p.texts.iter().filter(|t| t.0 == "กขค Aa").collect();
+        assert_eq!(samples.len(), 3, "three cards");
+        // the first in its own size, slant, colour and face
+        assert_eq!((samples[0].1, samples[0].2, samples[0].4, samples[0].5.as_deref()), (14.0, (15, 71, 97), true, Some("TH Sarabun New")));
+        // the second made small enough to fit its card (66 wide), bold and red still
+        assert!(samples[1].1 < 72.0 && samples[1].1 * 0.5 * 6.0 <= 58.5, "{}", samples[1].1);
+        assert!(samples[1].3 && samples[1].2 == (200, 0, 0));
+        // the third, past the list, shows the sample by its place
+        assert!(samples[2].5.is_none() && !samples[2].4);
     }
 
     #[test]
