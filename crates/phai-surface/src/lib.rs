@@ -408,12 +408,34 @@ pub fn eye_rect(r: Rect) -> Rect {
     Rect::new(r.right() - 34, r.y + (r.h - 24) / 2, 28, 24)
 }
 
-/// Where a text box's words go: a password box's stop short of its eye.
+/// Where a text box's words go: a password box's stop short of its eye (inside its ring: the ring
+/// is the box's whole place, as the form has it).
 fn text_rect(c: &Control, r: Rect) -> Rect {
     if c.kind == Kind::Edit && c.is("password") {
         Rect::new(r.x, r.y, (r.w - 32).max(0), r.h)
     } else {
         r
+    }
+}
+
+/// How much of the right of a one-line text box the language typed takes ([`Live::typing`]).
+const TYPING_W: i32 = 26;
+
+/// The language typed in box `c` at `r` (its ring, [`text_rect`]), if shown there: a one-line box
+/// with the keyboard (`focused`) while the program says the language.
+fn typing_rect(c: &Control, r: Rect, live: &Live, focused: bool) -> Option<Rect> {
+    if c.kind != Kind::Edit || !focused || r.w < TYPING_W + 40 {
+        return None;
+    }
+    live.typing.as_ref()?;
+    Some(Rect::new(r.right() - TYPING_W, r.y + (r.h - 16) / 2, 16, 16))
+}
+
+/// Where the words of box `c` go in its ring `r`: short of the language typed when it is shown.
+fn words_rect(c: &Control, r: Rect, live: &Live, focused: bool) -> Rect {
+    match typing_rect(c, r, live, focused) {
+        Some(m) => Rect::new(r.x, r.y, (m.x - 4 - r.x + 12).max(0), r.h),
+        None => r,
     }
 }
 
@@ -597,6 +619,11 @@ pub struct Live {
     /// Where the light falls on the glass from, -1..1 each way: the program follows the pointer
     /// or a tilt sensor with it (glass.js's tilt); 0, 0 from above. A frosted card's rim follows it.
     pub tilt: [f32; 2],
+    /// The language the keyboard types, as an icon's name (`lang-th`, `lang-en`): shown at the
+    /// right inside the one-line text box with the keyboard, its words stopping short of it, where
+    /// nothing else says it (phai-display's login page has no menu bar; a password is dots).
+    /// None: not shown.
+    pub typing: Option<String>,
 }
 
 impl Live {
@@ -1250,7 +1277,8 @@ impl<'a> Form<'a> {
             live.focus = Some(c.id.to_string());
             return true;
         }
-        let r = text_rect(c, r);
+        // the box has the keyboard after this click: its words as they are drawn then
+        let r = words_rect(c, text_rect(c, r), live, true);
         let shown = live.shown.contains(c.id);
         let was = live.focus.as_deref() == Some(c.id);
         let e = live.edits.entry(c.id.to_string()).or_default();
@@ -1315,7 +1343,7 @@ impl<'a> Form<'a> {
         if c.kind == Kind::Edit && k == EditKey::Enter {
             return false;
         }
-        let (size, inner, _) = edit::metrics(text_rect(c, r), c.font_size);
+        let (size, inner, _) = edit::metrics(words_rect(c, text_rect(c, r), live, true), c.font_size);
         let e = live.edits.entry(id).or_default();
         edit::key(p, e, k, c.kind == Kind::Edit, size, inner.w as f32);
         true
@@ -2290,7 +2318,15 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     draw_crumbs(p, r, parts, c.font_size, t);
                     continue;
                 }
-                edit::draw_in(p, e, text_rect(c, r), c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
+                // the ring round the whole box, its eye and the language typed inside it (as
+                // phai-display's own password fields drew them)
+                let room = text_rect(c, r);
+                let radius = st.border_radius.map_or(8.0, |k| k as f32);
+                edit::draw_box(p, e, r, words_rect(c, room, live, focused), radius, c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
+                // the language typed, inside at its right (`lang-th-16`)
+                if let (Some(m), Some(lang)) = (typing_rect(c, room, live, focused), live.typing.as_deref()) {
+                    p.icon(&format!("{lang}-16"), m.x, m.y, t.text);
+                }
                 if c.kind == Kind::Edit && c.is("password") {
                     let eye = eye_rect(r);
                     p.icon(if shown { "eye-off-16" } else { "eye-16" }, eye.x + 6, eye.y + 4, t.dim);
@@ -3546,5 +3582,66 @@ label.dim:checked { color: #d2ffe8; }",
         // what if: an unknown id opens nothing
         FORM.open_taskpane(&mut live, "nope");
         assert!(!live.taskpanes.contains_key("nope"));
+    }
+
+    /// The language typed inside the text box with the keyboard (phai-display's login page: no
+    /// menu bar says it, and a password is dots): at its right, left of a password's eye, the words
+    /// stopping short of it; not in a box without the keyboard, nor when the program says none.
+    /// The ring round the whole box, a password's eye inside it; its corners from its sheet's
+    /// `border-radius`.
+    #[test]
+    fn the_language_typed_in_the_box_with_the_keyboard() {
+        static FORM: Form = Form {
+            name: "Login",
+            title: "",
+            size: [400, 120],
+            controls: &[ctl(Kind::Edit, "pw", "", [10, 10, 340, 36], LEFT | TOP, "password", "", ""), ctl(Kind::Edit, "name", "", [10, 60, 340, 36], LEFT | TOP, "", "", "")],
+        };
+        let area = Rect::new(0, 0, 400, 120);
+        let mut live = Live { typing: Some("lang-th".into()), focus: Some("pw".into()), ..Live::default() };
+        live.edits.insert("pw".into(), Edit::new("phai-test"));
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &FORM, area, &live, None);
+        let mark = p.icons.iter().find(|i| i.0 == "lang-th-16").expect("the language typed");
+        let eye = eye_rect(Rect::new(10, 10, 340, 36));
+        assert!(mark.1 + 16 <= eye.x && mark.1 > 10 + 340 - 70, "inside at the right, left of the eye: {mark:?} {eye:?}");
+        assert_eq!(p.icons.iter().filter(|i| i.0.starts_with("lang-")).count(), 1, "only in the box with the keyboard");
+        // the words stop short of it: a click right of the last dot lands at the end
+        let ring = text_rect(FORM.get("pw").unwrap(), Rect::new(10, 10, 340, 36));
+        assert!(words_rect(FORM.get("pw").unwrap(), ring, &live, true).right() < ring.right());
+        // the keyboard in the other box: the mark goes with it
+        live.focus = Some("name".into());
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &FORM, area, &live, None);
+        let mark = p.icons.iter().find(|i| i.0 == "lang-th-16").expect("in the name box");
+        assert_eq!((mark.1, mark.2), (10 + 340 - TYPING_W, 60 + 10));
+        // none said: none shown
+        live.typing = None;
+        let mut p = Paper::new(400, 120);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(!p.icons.iter().any(|i| i.0.starts_with("lang-")));
+        // the ring round the whole box (its eye inside), its sheet's corners
+        struct Corners(Vec<(Rect, f32)>);
+        impl Painter for Corners {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, radius: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push((r, radius));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+        }
+        let mut c = Corners(vec![]);
+        draw(&mut c, &FORM, area, &live, None);
+        assert_eq!(c.0, [(Rect::new(10, 10, 340, 36), 8.0), (Rect::new(10, 60, 340, 36), 8.0)], "Look 2's own, the eye inside the password's");
+        live.css = Some(std::sync::Arc::new(sheet::Sheet::parse("edit { border-radius: 10px; }").unwrap()));
+        let mut c = Corners(vec![]);
+        draw(&mut c, &FORM, area, &live, None);
+        assert_eq!(c.0.iter().map(|c| c.1).collect::<Vec<_>>(), [10.0, 10.0], "the sheet's");
     }
 }

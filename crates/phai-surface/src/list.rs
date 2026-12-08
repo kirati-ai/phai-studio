@@ -128,6 +128,10 @@ pub enum View {
     /// icon small and words under it; the one chosen ringed in the accent (phai-display's Alt+Tab,
     /// 2026-12-09). A place one card high shows one line.
     Cards(i32, i32),
+    /// People to choose from, in one line in the middle of the place (a login page's, phai-display,
+    /// 2026-12-09): each a round picture (theirs, or the row's icon: `user`), the name under it,
+    /// the one chosen on a faint card ringed in the accent. More than fit go on lines below.
+    People,
 }
 
 /// A column of a details view: its words in the header, how wide (the first takes the rest),
@@ -188,6 +192,11 @@ pub fn row_height(l: &List) -> i32 {
 /// The room between two cards of a [`View::Cards`] (the card is in the middle of its cell).
 pub const CARD_GAP: i32 = 18;
 
+/// A person of a [`View::People`]: its card, and the room between two.
+pub const PERSON_W: i32 = 112;
+pub const PERSON_H: i32 = 104;
+pub const PERSON_GAP: i32 = 12;
+
 /// The width of the "…" at a row's end.
 pub const MORE_W: i32 = 32;
 /// A details view's header's height, and its rows'.
@@ -235,11 +244,20 @@ pub fn geo(r: Rect, l: &List) -> Geo {
         View::Columns => (240, 28, 0, true),
         View::Tiles => (280, 72, 0, false),
         View::Cards(w, h) => (w.max(40) + CARD_GAP, h.max(30) + 50, 0, true),
+        View::People => (PERSON_W + PERSON_GAP, PERSON_H, 0, false),
     };
     let inner_h = (r.h - head).max(1);
     let (per, lines) = match l.view {
         View::Rows | View::Details => (1, (inner_h / ch).max(1) as usize),
         _ if down => ((inner_h / ch).max(1) as usize, (r.w / cw).max(1) as usize),
+        // as many as fit in a line, that line in the middle (its cells from the place's left + 4)
+        View::People => {
+            let per = ((r.w + PERSON_GAP) / cw).max(1) as usize;
+            let shown = l.rows.len().clamp(1, per) as i32;
+            let w = shown * cw - PERSON_GAP;
+            let r = Rect::new(r.x + (r.w - w) / 2 - 4, r.y, w + 4, r.h);
+            return Geo { r, cw, ch, head, per, lines: (inner_h / ch).max(1) as usize, down };
+        }
         _ => (((r.w - 8) / cw).max(1) as usize, (inner_h / ch).max(1) as usize),
     };
     Geo { r, cw, ch, head, per, lines, down }
@@ -868,6 +886,7 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                     y += 17;
                 }
             }
+            View::People => draw_person(p, Rect::new(c.x, c.y, PERSON_W, PERSON_H), row, on, t),
             View::Small | View::Columns => {
                 if on {
                     light(p, Rect::new(c.x, c.y + 1, c.w - 6, c.h - 2), 7.0, focused, t);
@@ -939,6 +958,28 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
         }
     }
     p.clip(None);
+}
+
+/// A person in its card `r` ([`View::People`], lifted from phai-display's login page): a round
+/// picture 52 across (theirs, or the row's icon on the accent's dark), the name under it (cut with
+/// "…" when long: not a first letter, as Phai's loopless Thai ร alone reads as a Latin s), the one
+/// chosen (`on`) on a faint card ringed in the accent, its name bold.
+fn draw_person(p: &mut dyn Painter, r: Rect, row: &Row, on: bool, t: &Theme) {
+    let a = t.accent;
+    let mix = |k: f32, to: u8| ((a.0 as f32 + (to as f32 - a.0 as f32) * k) as u8, (a.1 as f32 + (to as f32 - a.1 as f32) * k) as u8, (a.2 as f32 + (to as f32 - a.2 as f32) * k) as u8);
+    if on {
+        p.round(r, 16.0, &mut |_, _, d| if d > -1.4 { crate::rgba(a.0, a.1, a.2, 200) } else { crate::rgba(a.0, a.1, a.2, 46) });
+    }
+    let disc = Rect::new(r.x + (r.w - 52) / 2, r.y + 10, 52, 52);
+    let (rim, deep) = (mix(0.5, 255), mix(if on { 0.45 } else { 0.78 }, 0));
+    p.round(disc, 26.0, &mut |_, _, d| if d > -1.4 { crate::rgba(rim.0, rim.1, rim.2, 120) } else { crate::rgba(deep.0, deep.1, deep.2, if on { 235 } else { 200 }) });
+    match &row.picture {
+        Some(pic) if pic.w > 0 && pic.h > 0 && pic.rgba.len() >= pic.w * pic.h * 4 => p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, disc.grow(-8))),
+        _ => p.icon(if row.icon.is_empty() { "user" } else { &row.icon }, disc.x + 14, disc.y + 14, if on { t.text } else { t.dim }),
+    }
+    let s = fit(p, &row.words, 13.0, on, (r.w - 8) as f32);
+    let w = p.width(&s, 13.0, on) as i32;
+    p.text(&s, 13.0, r.x + (r.w - w) / 2, r.y + 88, if on { t.text } else { t.dim }, on);
 }
 
 /// The rows view, one under another (a list as it always was, with headings, meters and buttons).
@@ -1387,5 +1428,62 @@ mod tests {
             assert!(p.0 > 0 && p.0 < 400, "{view:?}: {} words drawn", p.0);
             assert!(t.elapsed().as_millis() < 300, "{view:?}: {:?}", t.elapsed());
         }
+    }
+
+    /// People to choose from (phai-display's login page): one line in the middle of the place,
+    /// each a round picture with the name under it, the one chosen on a ringed card with its name
+    /// bold; a click and the arrows find them where they are drawn; more than fit go below.
+    #[test]
+    fn people_in_a_line_in_the_middle() {
+        #[derive(Default)]
+        struct Seen {
+            rounds: Vec<Rect>,
+            icons: Vec<(String, i32, i32)>,
+            words: Vec<(String, i32, bool)>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.rounds.push(r);
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: crate::Rgb, bold: bool) -> f32 {
+                self.words.push((s.into(), x, bold));
+                10.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, name: &str, x: i32, y: i32, _: crate::Rgb) {
+                self.icons.push((name.into(), x, y));
+            }
+        }
+        let mut l = List::new(vec![Row::new("somchai", "สมชาย"), Row::new("malee", "มาลี"), Row::new("", "คนอื่นในออฟฟิศ").icon("users")]);
+        l.view = View::People;
+        l.chosen = Some(1);
+        let r = Rect::new(0, 400, 1280, 104);
+        let g = geo(r, &l);
+        let x0 = (1280 - (3 * PERSON_W + 2 * PERSON_GAP)) / 2;
+        assert_eq!((g.cell(0, 0).x, g.cell(0, 1).x, g.cell(0, 2).x), (x0, x0 + 124, x0 + 248), "in the middle");
+        assert_eq!(hit(r, &l, x0 + 124 + 50, 450), Some(1));
+        assert_eq!(hit(r, &l, 20, 450), None, "beside them, no one");
+        let mut p = Seen::default();
+        draw(&mut p, r, &l, false, "", &crate::Theme::PHAI);
+        assert_eq!(p.rounds.len(), 4, "three pictures and the chosen one's card: {:?}", p.rounds);
+        assert_eq!(p.rounds[1], Rect::new(x0 + 124, 400, PERSON_W, PERSON_H), "the chosen one's card");
+        assert_eq!(p.icons.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["user", "user", "users"], "the row's icon, else a person");
+        assert!(p.words.iter().any(|w| w.0 == "มาลี" && w.2) && p.words.iter().any(|w| w.0 == "สมชาย" && !w.2), "the chosen name bold: {:?}", p.words);
+        // the arrows go along the line
+        assert!(move_key(r, &mut l, ListKey::Right, false));
+        assert_eq!(l.chosen, Some(2));
+        // a narrow screen: as many as fit in the line, its middle kept
+        let narrow = Rect::new(0, 400, 250, 300);
+        let g = geo(narrow, &l);
+        assert_eq!(g.per, 2);
+        assert_eq!(g.cell(0, 0).x, (250 - 236) / 2);
+        assert_eq!(g.cell(0, 2).y, 400 + PERSON_H, "the third below");
+        // none: nothing drawn, no panic
+        let none = List { view: View::People, ..List::default() };
+        assert_eq!(hit(r, &none, 640, 450), None);
     }
 }

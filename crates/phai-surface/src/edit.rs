@@ -303,7 +303,15 @@ pub fn draw(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool
 /// The same in theme `t`'s colours; the words chosen (with the keyboard) on the accent's light.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_in(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: bool, focused: bool, phase: f32, hint: &str, t: &crate::Theme) -> usize {
-    let (size, inner, line_h) = metrics(r, font_size);
+    draw_box(p, e, r, r, 8.0, font_size, single, focused, phase, hint, t)
+}
+
+/// The same with the box's ring at `r` and its words in `room`, a part of it from its left (the
+/// language typed sits at its right: [`crate::Live::typing`]), its corners `radius` (8, or the
+/// sheet's `border-radius`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32, font_size: i32, single: bool, focused: bool, phase: f32, hint: &str, t: &crate::Theme) -> usize {
+    let (size, inner, line_h) = metrics(room, font_size);
     // a one-line box with the keyboard rings in the accent; a page (a text area) only a quiet rim
     let rim = if focused { crate::rgba(t.accent.0, t.accent.1, t.accent.2, if single || !t.glass { 255 } else { 110 }) } else { crate::rgba(t.rim.0, t.rim.1, t.rim.2, if t.glass { 70 } else { 40 }) };
     let inside = crate::rgba(t.field.0, t.field.1, t.field.2, t.field_a);
@@ -311,7 +319,7 @@ pub fn draw_in(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32, single: b
     // 8, a ring of two in the accent while it has the keyboard (the owner, 2026-12-06)
     if t.field_a > 0 {
         let ring = if focused && single { -2.0 } else { -1.3 };
-        p.round(r, 8.0, &mut |_, _, d| if d > ring { rim } else { inside });
+        p.round(r, radius, &mut |_, _, d| if d > ring { rim } else { inside });
     }
     let chosen = if focused { e.selection() } else { None };
     let sel = crate::rgba(t.accent.0, t.accent.1, t.accent.2, 80);
