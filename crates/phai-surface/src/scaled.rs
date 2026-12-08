@@ -70,6 +70,32 @@ impl Painter for Scaled<'_> {
         let r = self.rect(r);
         self.inner.glass(r, radius * self.scale, dark, glow);
     }
+    // the painter's own frost, shadow and icons, not the trait's stand-ins for a painter without
+    // them (a frosted card drawn as large as the desktop's words: Phai Desktop's quick settings,
+    // 2026-12-09)
+    fn frost(&mut self, r: Rect, radius: f32, dark: f32) {
+        let r = self.rect(r);
+        self.inner.frost(r, radius * self.scale, dark);
+    }
+    fn shadow(&mut self, r: Rect, radius: f32) {
+        let r = self.rect(r);
+        self.inner.shadow(r, radius * self.scale);
+    }
+    fn icon_sized(&mut self, name: &str, r: Rect, color: Rgb) {
+        let r = self.rect(r);
+        self.inner.icon_sized(name, r, color);
+    }
+    fn app_icon(&mut self, name: &str, r: Rect, color: Rgb) {
+        let r = self.rect(r);
+        self.inner.app_icon(name, r, color);
+    }
+    fn app_icon_lit(&mut self, name: &str, r: Rect, color: Rgb, lit: bool) {
+        let r = self.rect(r);
+        self.inner.app_icon_lit(name, r, color, lit);
+    }
+    fn stand_in_for(&mut self, face: &str) -> Option<String> {
+        self.inner.stand_in_for(face)
+    }
     fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32 {
         let (x, b) = (self.n(x), self.n(baseline));
         self.inner.text(s, size * self.scale, x, b, color, bold) / self.scale
@@ -145,6 +171,7 @@ mod tests {
     #[derive(Default)]
     struct Log {
         fills: Vec<Rect>,
+        own: Vec<(&'static str, Rect, f32)>,
         words: Vec<(f32, i32, i32)>,
         icons: Vec<(String, i32, i32)>,
         images: Vec<(usize, usize, Rect)>,
@@ -157,6 +184,18 @@ mod tests {
             let _ = paint(30, 15, -3.0);
         }
         fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+        fn frost(&mut self, r: Rect, radius: f32, _: f32) {
+            self.own.push(("frost", r, radius));
+        }
+        fn shadow(&mut self, r: Rect, radius: f32) {
+            self.own.push(("shadow", r, radius));
+        }
+        fn app_icon(&mut self, _: &str, r: Rect, _: Rgb) {
+            self.own.push(("app_icon", r, 0.0));
+        }
+        fn stand_in_for(&mut self, face: &str) -> Option<String> {
+            (face == "Calibri").then(|| "Carlito".into())
+        }
         fn text(&mut self, s: &str, size: f32, x: i32, b: i32, _: Rgb, bold: bool) -> f32 {
             self.words.push((size, x, b));
             self.width(s, size, bold)
@@ -288,5 +327,20 @@ mod tests {
         let mut s = Scaled { inner: &mut plain, scale: 2.0 };
         assert_eq!(s.metrics_run(&f), None);
         assert_eq!(s.width_run(&crate::RunFace { face: None, size: 10.0, bold: false, italic: false }, "abcd"), 20.0);
+    }
+
+    /// The painter's own frost, shadow and program icons go through, scaled (not the trait's
+    /// stand-ins: three faint boxes for a shadow, glass for frost), and so does its answer of a
+    /// missing face.
+    #[test]
+    fn the_painter_s_own_frost_and_shadow_go_through() {
+        let mut log = Log::default();
+        let mut s = Scaled { inner: &mut log, scale: 1.5 };
+        s.frost(Rect::new(10, 10, 100, 40), 14.0, 0.0);
+        s.shadow(Rect::new(10, 10, 100, 40), 14.0);
+        s.app_icon("notes", Rect::new(0, 0, 32, 32), (0, 0, 0));
+        assert_eq!(s.stand_in_for("Calibri").as_deref(), Some("Carlito"));
+        assert_eq!(log.own, vec![("frost", Rect::new(15, 15, 150, 60), 21.0), ("shadow", Rect::new(15, 15, 150, 60), 21.0), ("app_icon", Rect::new(0, 0, 48, 48), 0.0)]);
+        assert!(log.fills.is_empty());
     }
 }

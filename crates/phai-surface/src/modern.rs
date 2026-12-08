@@ -131,9 +131,10 @@ pub fn segmented(p: &mut dyn Painter, r: Rect, items: &[String], chosen: Option<
 
 /// How tall a button's drop is drawn in its place `r`: slim (the owner, 2026-12-06: "เล็ก เรียว"),
 /// at most 30, in the middle of its place; a key larger than a button (a calculator's, 45 and up)
-/// keeps its whole place.
+/// keeps its whole place, and so does a key as wide as it is high (a round icon key: Phai Desktop's
+/// quick settings' แผงควบคุม and power, 36 x 36; 2026-12-09).
 pub fn drop_rect(r: Rect) -> Rect {
-    let h = if r.h > 44 { r.h } else { r.h.min(30) };
+    let h = if r.h > 44 || r.w == r.h { r.h } else { r.h.min(30) };
     Rect::new(r.x, r.y + (r.h - h) / 2, r.w, h)
 }
 
@@ -210,6 +211,7 @@ mod tests {
         assert_eq!(drop_rect(Rect::new(0, 10, 100, 38)), Rect::new(0, 14, 100, 30), "a button: slim, in the middle");
         assert_eq!(drop_rect(Rect::new(0, 10, 100, 26)), Rect::new(0, 10, 100, 26));
         assert_eq!(drop_rect(Rect::new(0, 10, 66, 58)), Rect::new(0, 10, 66, 58), "a calculator's key keeps its place");
+        assert_eq!(drop_rect(Rect::new(0, 10, 36, 36)), Rect::new(0, 10, 36, 36), "a round icon key keeps its shape");
     }
 
     #[test]

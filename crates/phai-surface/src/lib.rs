@@ -1798,9 +1798,11 @@ pub fn css_kind(k: Kind) -> &'static str {
 
 /// The form's theme as control `c`'s sheets change it ([`sheet`]: the project's, the control's own),
 /// and what they say: its words' `color`, its `accent-color`, a box's `background` and
-/// `border-color` over the theme's; what they do not say stays the theme's (today's look).
+/// `border-color` over the theme's; what they do not say stays the theme's (today's look). A control
+/// the program turned off ([`Live::off`]) is `:disabled` (a switch the machine lacks: Phai Desktop's
+/// quick settings, 2026-12-09).
 fn themed(live: &Live, c: &Control, hover: bool) -> (Theme, sheet::Style) {
-    let state = sheet::State { hover, focus: live.focus.as_deref() == Some(c.id), checked: live.checked.contains(c.id), ..Default::default() };
+    let state = sheet::State { hover, focus: live.focus.as_deref() == Some(c.id), checked: live.checked.contains(c.id), disabled: live.off.contains(c.id), ..Default::default() };
     let st = sheet::style(live.css.as_deref(), css_kind(c.kind), c, state);
     let mut t = live.theme;
     let rgb = |c: sheet::Color| (c.r, c.g, c.b);
@@ -2217,9 +2219,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             }
             // an icon on a coloured tile (Look 2's settings rows and side bars)
             Kind::Picture if c.is("tile") => modern::tile(p, r, c.image, modern::tile_colour(c.class)),
+            // an icon: in its sheet's `color` when the project's sheet gives one (its state's too:
+            // `:checked`, `:disabled`), else the accent (`dim`: the quieter words' colour)
             Kind::Picture => {
                 if !c.image.is_empty() {
-                    p.icon(c.image, r.x, r.y, if c.is("dim") { t.dim } else { t.accent });
+                    let ink = st.color.map(|k| (k.r, k.g, k.b)).unwrap_or(if c.is("dim") { t.dim } else { t.accent });
+                    p.icon(c.image, r.x, r.y, ink);
                 }
             }
             // their on colour from the sheet (Phai OS's own: phai:os)
@@ -3115,6 +3120,66 @@ button.ghost:hover { background: #34d399; }", "");
         assert!(p.water.is_empty(), "no water drops: {:?}", p.water);
         assert_eq!(p.at(30, 60), rgba(255, 255, 255, 33), "a flat tile");
         assert_eq!(p.at(80, 60), rgba(0x34, 0xd3, 0x99, 255), "lit under the pointer");
+    }
+
+    /// Switches in a form (phai-display's quick settings): a `choice` button checked is lit as its
+    /// sheet says; the icons on it in the sheet's `color`, brighter `:checked`, faded `:disabled`
+    /// (the program turned them off: the machine lacks it); the words likewise; with no sheet an
+    /// icon is the accent, as before.
+    #[test]
+    fn switches_and_their_icons_by_their_state() {
+        static FORM: Form = Form {
+            name: "Quick",
+            title: "",
+            size: [300, 100],
+            controls: &[
+                ctl(Kind::Button, "wifi", "", [0, 0, 100, 60], LEFT | TOP, "choice", "", ""),
+                ctl(Kind::Picture, "wifi_icon", "", [10, 9, 24, 24], LEFT | TOP, "", "wifi", ""),
+                ctl(Kind::Label, "wifi_line", "office", [10, 40, 80, 16], LEFT | TOP, "dim", "", ""),
+                ctl(Kind::Button, "night", "", [100, 0, 100, 60], LEFT | TOP, "choice", "", ""),
+                ctl(Kind::Picture, "night_icon", "", [110, 9, 24, 24], LEFT | TOP, "", "night", ""),
+                ctl(Kind::Picture, "bt_icon", "", [210, 9, 24, 24], LEFT | TOP, "", "bluetooth", ""),
+                ctl(Kind::Label, "bt_name", "Bluetooth", [210, 40, 80, 16], LEFT | TOP, "", "", ""),
+                ctl(Kind::Picture, "battery", "", [10, 70, 24, 24], LEFT | TOP, "success", "battery", ""),
+            ],
+        };
+        // a little in from the paper's edge, room for what is drawn round the buttons
+        let area = Rect::new(10, 10, 300, 100);
+        let mut live = Live::default();
+        live.css = sheet::layered(
+            "button.choice { background: rgba(255, 255, 255, 0.08); backdrop-filter: none; box-shadow: none; }
+button.choice:checked { background: rgba(16, 150, 100, 0.92); }
+picture { color: #e8fff3; }
+picture:checked { color: #f0fff8; }
+picture:disabled { color: #6e9680; }
+picture.success { color: #34d399; }
+label:disabled { color: #82aa94; }
+label.dim:checked { color: #d2ffe8; }",
+            "",
+        );
+        for id in ["wifi", "wifi_icon", "wifi_line"] {
+            live.checked.insert(id.into());
+        }
+        for id in ["bt_icon", "bt_name"] {
+            live.off.insert(id.into());
+        }
+        let mut p = Paper::new(320, 120);
+        draw(&mut p, &FORM, area, &live, None);
+        assert_eq!(p.at(60, 60), rgba(16, 150, 100, 235), "on: lit");
+        assert_eq!(p.at(160, 60), rgba(255, 255, 255, 20), "off: faint");
+        let ink = |name: &str| p.icons.iter().find(|i| i.0 == name).map(|i| i.3);
+        assert_eq!(ink("wifi"), Some((0xf0, 0xff, 0xf8)), "on");
+        assert_eq!(ink("night"), Some((0xe8, 0xff, 0xf3)), "at rest");
+        assert_eq!(ink("bluetooth"), Some((0x6e, 0x96, 0x80)), "the machine lacks it");
+        assert_eq!(ink("battery"), Some((0x34, 0xd3, 0x99)), "by its class");
+        let col = |s: &str| p.words.iter().find(|w| w.0 == s).map(|w| w.3);
+        assert_eq!(col("office"), Some((0xd2, 0xff, 0xe8)));
+        assert_eq!(col("Bluetooth"), Some((0x82, 0xaa, 0x94)));
+        // no sheet: the accent, as before
+        live.css = None;
+        let mut p = Paper::new(320, 120);
+        draw(&mut p, &FORM, area, &live, None);
+        assert_eq!(p.icons.iter().find(|i| i.0 == "night").map(|i| i.3), Some(live.theme.accent));
     }
 
     /// A window switcher in a form (phai-display's Alt+Tab): its card frosted from the project's
