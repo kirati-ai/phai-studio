@@ -34,6 +34,7 @@ mod designer;
 mod gitpane;
 mod startwin;
 mod icons;
+mod iconedit;
 mod outline;
 mod phaiview;
 mod gotoall;
@@ -266,6 +267,8 @@ const ID_ADD_FORM: i32 = 291;
 const ID_ADD_USER_CONTROL: i32 = 293;
 const ID_IMPORT_WINFORMS: i32 = 2903;
 const ID_IMPORT_ICONS: i32 = 2970;
+/// Project > Icons: the project's icons drawn and changed (iconedit.rs).
+const ID_ICONS: i32 = 3392;
 const ID_VIEW_AI: i32 = 2904;
 const ID_USER_SNIPPETS: i32 = 2905;
 const ID_SUPPORT: i32 = 2906;
@@ -1682,6 +1685,7 @@ fn build_menu() -> HMENU {
         add(proj, ID_ADD_USER_CONTROL, t("Add User Control..."), "");
         add(proj, ID_ADD_REPORT, t("Add Report..."), "");
         add(proj, ID_IMPORT_WINFORMS, t("Import WinForms Form..."), "");
+        add(proj, ID_ICONS, t("Icons..."), "");
         add(proj, ID_IMPORT_ICONS, t("Import Icons (SVG)..."), "");
         sep(proj);
         add(proj, ID_MANAGE_CRATES, t("Manage Crates..."), "");
@@ -6392,6 +6396,25 @@ impl Studio {
         self.say_status(&tf("{0} icons imported", &[&taken.len()]));
     }
 
+    /// Project > Icons: the project's icons drawn and changed, each checked by phai-icon before it
+    /// is saved (iconedit.rs; phai-os's request 3); a Phai form shows them at once.
+    fn edit_icons(&mut self) {
+        let Some(folder) = self.doc.path.as_deref().and_then(icons::folder) else {
+            win::message(Some(self.hwnd), t("Open a file of a project that has a project file (.phj) first: its icons are kept in the folder the project file names."), t("Icons"), wm::MB_ICONINFORMATION);
+            return;
+        };
+        // the icon of the chosen control (a Phai form's button, picture or tab), when it has one
+        let first = phai_form::surface::is_phai(&self.doc.form)
+            .then(|| self.chosen_controls().into_iter().next().and_then(|c| c.image))
+            .flatten()
+            .filter(|n| icons::file(&folder, n, 24).is_some());
+        if iconedit::open(self.hwnd, &folder, first.as_deref()) {
+            icons::forget();
+            self.rebuild();
+            self.say_status(t("Icons saved"));
+        }
+    }
+
     fn import_winforms(&mut self) {
         let caption = t("Import WinForms Form");
         let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else {
@@ -9991,6 +10014,7 @@ impl Studio {
             ID_ADD_USER_CONTROL => self.add_form(true),
             ID_IMPORT_WINFORMS => self.import_winforms(),
             ID_IMPORT_ICONS => self.import_icons(),
+            ID_ICONS => self.edit_icons(),
             ID_ADD_REPORT => match self.doc.path.as_deref().and_then(cargo::project_of) {
                 Some(dir) => {
                     if let Some(path) = repdesign::add_report(self.hwnd, &dir) {

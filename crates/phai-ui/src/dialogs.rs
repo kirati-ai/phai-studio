@@ -306,6 +306,9 @@ pub enum Field<'a> {
     Text(&'a str, &'a str),
     Password(&'a str, &'a str),
     Check(&'a str, bool),
+    /// A drop-down of `choices` that takes typed words too (WinForms' ComboBox, DropDown): the
+    /// answer is its words as they stand. What it starts with need not be one of the choices.
+    Choice(&'a str, &'a str, &'a [&'a str]),
 }
 
 struct Fields {
@@ -333,7 +336,9 @@ extern "system" fn fields_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     win::move_to(*b, m + label_w, y, cw - 2 * m - label_w, row);
                 } else {
                     win::move_to(*label, m, y, label_w - gap, row);
-                    win::move_to(*b, m + label_w, y, cw - 2 * m - label_w, row);
+                    // a drop-down's window is the room for its list as well
+                    let tall = if win::kind_of(*b) == Some(win::Kind::Combo) { win::px(hwnd, 240) } else { row };
+                    win::move_to(*b, m + label_w, y, cw - 2 * m - label_w, tall);
                 }
                 y += row + gap;
             }
@@ -396,6 +401,13 @@ pub fn ask_fields(owner: Option<HWND>, title: &str, fields: &[Field]) -> Option<
                     let c = win::checkbox(hwnd, label, id, font, *on);
                     boxes.push((HWND::default(), c, true));
                 }
+                Field::Choice(label, initial, choices) => {
+                    let l = win::label(hwnd, label, 0, font);
+                    let c = win::combo_with(hwnd, id, font, choices, true);
+                    // what it starts with, even when it is none of the choices (or there are none)
+                    win::set_text(c, initial);
+                    boxes.push((l, c, false));
+                }
             }
         }
         let ok = win::button(hwnd, t("OK"), ID_OK, font, true);
@@ -403,7 +415,7 @@ pub fn ask_fields(owner: Option<HWND>, title: &str, fields: &[Field]) -> Option<
         let first = boxes.first().map(|b| b.1).unwrap_or_default();
         // The labels' column fits the longest label (110 to 300 design pixels); the window grows with it.
         let widest = fields.iter().filter_map(|f| match f {
-            Field::Text(l, _) | Field::Password(l, _) => Some(win::measure(hwnd, font, l).0),
+            Field::Text(l, _) | Field::Password(l, _) | Field::Choice(l, _, _) => Some(win::measure(hwnd, font, l).0),
             Field::Check(..) => None,
         }).max().unwrap_or(0);
         // Only tick boxes: no labels' column, the boxes at the left edge.

@@ -60,6 +60,13 @@ struct Designer {
     done: bool,
 }
 
+/// A form for Phai OS: its menus show the project's own icons (icons.rs) by name, and the folder
+/// they are in (none when the project has no project file); None for a Windows form (glyphs).
+fn phai_icons() -> Option<Option<std::path::PathBuf>> {
+    let s = studio()?;
+    phai_form::surface::is_phai(&s.doc.form).then(|| s.doc.path.as_deref().and_then(crate::icons::folder))
+}
+
 fn state<'a>(h: HWND) -> Option<&'a mut Designer> {
     unsafe { win::state::<Designer>(h) }
 }
@@ -311,6 +318,19 @@ fn paint(h: HWND) {
             }
         }
     };
+    // a Phai form's item: its icon as Phai OS draws a menu's (the 16 px drawing), in the words' colour
+    let icons = phai_icons();
+    let phai_icon = |name: &str, x: i32, r: RECT, colour: Color| {
+        let size = px(h, 16);
+        let Some(cov) = icons.as_ref().and_then(|f| f.as_deref()).and_then(|f| crate::icons::coverage(f, &format!("{name}-16"), size)) else { return };
+        let bgra: Vec<u8> = cov.iter().flat_map(|a| [colour.b, colour.g, colour.r, *a]).collect();
+        if let Some(i) = phai_ui::icon::from_bgra(&bgra, size, size, 0, 0, true) {
+            unsafe {
+                let _ = wm::DrawIconEx(mem, x, r.top + (r.bottom - r.top - size) / 2, i, size, size, 0, None, wm::DI_NORMAL);
+                let _ = wm::DestroyIcon(i);
+            }
+        }
+    };
     for c in &d.cells {
         let r = local(d, c.r);
         let chosen = d.sel == Some(c.slot);
@@ -348,6 +368,8 @@ fn paint(h: HWND) {
                 let colour = if it.disabled { grey } else { text };
                 if it.checked {
                     glyph(0xE73E, r.left + px(h, 6), r, colour);
+                } else if let (Some(name), Some(_)) = (it.glyph.as_deref(), &icons) {
+                    phai_icon(name, r.left + px(h, 6), r, colour);
                 } else if let Some(g) = it.glyph.as_deref().and_then(phai_ui::icon::glyph::by_name) {
                     glyph(g, r.left + px(h, 6), r, colour);
                 }
@@ -709,6 +731,16 @@ fn properties(h: HWND) {
     let label = it.label.clone().unwrap_or_default();
     let key = it.key.clone().unwrap_or_default();
     let glyph = it.glyph.clone().unwrap_or_default();
+    // a Phai form's item takes one of the project's icons, chosen from them with their Thai names
+    let phai = phai_icons();
+    let have = phai.as_ref().and_then(|f| f.as_deref()).map(crate::icons::list).unwrap_or_default();
+    let choices: Vec<String> = have.iter().map(|(n, thai)| icon_choice(n, thai)).collect();
+    let choice_refs: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let shown_glyph = have.iter().find(|(n, _)| *n == glyph).map(|(n, thai)| icon_choice(n, thai)).unwrap_or_else(|| glyph.clone());
+    let picture = match phai {
+        Some(_) => Field::Choice(t("Icon (one of the project's)"), &shown_glyph, &choice_refs),
+        None => Field::Text(t("Picture (a glyph's name, e.g. SAVE)"), &glyph),
+    };
     let answer = phai_ui::dialogs::ask_fields(
         Some(h),
         &tf("Menu item {0}", &[&phai_form::bars::shown(&label)]),
@@ -716,7 +748,7 @@ fn properties(h: HWND) {
             Field::Text(t("Id (its Click method)"), &id),
             Field::Text(t("Text (& before the underlined letter)"), &label),
             Field::Text(t("Shortcut, e.g. Ctrl+S"), &key),
-            Field::Text(t("Picture (a glyph's name, e.g. SAVE)"), &glyph),
+            picture,
             Field::Check(t("Checked"), it.checked),
             Field::Check(t("Check on click"), it.check_on_click),
             Field::Check(t("Disabled"), it.disabled),
@@ -725,8 +757,23 @@ fn properties(h: HWND) {
     let Some(d) = state(h) else { return };
     d.busy = false;
     let Some(a) = answer else { return };
-    let new_glyph = a[3].trim().to_uppercase();
-    if !new_glyph.is_empty() && phai_ui::icon::glyph::by_name(&new_glyph).is_none() {
+    let new_glyph = match &phai {
+        Some(_) => {
+            let name = icon_name_of(&a[3]).to_string();
+            if !name.is_empty() && !have.iter().any(|(n, _)| *n == name) {
+                let why = if have.is_empty() {
+                    t("The project has no icons yet: Project > Icons draws them, Project > Import Icons brings them in.").to_string()
+                } else {
+                    tf("{0} is not one of the project's icons - one of {1}", &[&name, &have.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", ")])
+                };
+                win::message(Some(h), &why, t("Menus"), wm::MB_ICONWARNING);
+                return;
+            }
+            name
+        }
+        None => a[3].trim().to_uppercase(),
+    };
+    if phai.is_none() && !new_glyph.is_empty() && phai_ui::icon::glyph::by_name(&new_glyph).is_none() {
         let names: Vec<&str> = phai_ui::icon::glyph::NAMES.iter().map(|(n, _)| *n).collect();
         win::message(Some(h), &tf("{0} is not a glyph - one of {1}", &[&new_glyph, &names.join(", ")]), t("Menus"), wm::MB_ICONWARNING);
         return;
@@ -751,6 +798,16 @@ fn properties(h: HWND) {
     x.check_on_click = a[5] == "true";
     x.disabled = a[6] == "true";
     apply(h);
+}
+
+/// An icon as the list of choices shows it: its name, then its Thai name when it has one.
+fn icon_choice(name: &str, thai: &str) -> String {
+    if thai.is_empty() || thai == name { name.to_string() } else { format!("{name} — {thai}") }
+}
+
+/// The icon's name in what the choice box holds: a choice as listed, or a name typed in.
+fn icon_name_of(answer: &str) -> &str {
+    answer.split('—').next().unwrap_or("").trim()
 }
 
 fn right_click(h: HWND, slot: Slot) {
@@ -996,6 +1053,19 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Phai form's menu icon is chosen as "name — Thai name" and kept as its name; one typed in
+    /// by name is taken as it is.
+    #[test]
+    fn a_menu_icon_is_chosen_by_its_thai_name_and_kept_by_its_name() {
+        assert_eq!(icon_choice("folder", "โฟลเดอร์"), "folder — โฟลเดอร์");
+        assert_eq!(icon_choice("ring", "ring"), "ring");
+        assert_eq!(icon_choice("ring", ""), "ring");
+        for (shown, name) in [("folder — โฟลเดอร์", "folder"), (" folder ", "folder"), ("ring", "ring"), ("", "")] {
+            assert_eq!(icon_name_of(shown), name);
+        }
+        assert_eq!(icon_name_of(&icon_choice("battery-low", "แบตใกล้หมด")), "battery-low");
+    }
 
     /// An item's id comes from its words, a Rust name that is not taken.
     #[test]
