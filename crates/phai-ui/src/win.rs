@@ -1804,9 +1804,21 @@ const LABEL_SUBCLASS: usize = 0x1AB;
 /// (yadana-ems' session, 2026-12-07; the owner: "ใน form ก้ไม่มี buffer"). Here its place is
 /// filled as its WM_CTLCOLORSTATIC says, Windows writes the words on that with WM_PRINTCLIENT,
 /// and the whole is copied at once; erasing does nothing.
+///
+/// New words are kept by Windows' plain window code, not by the STATIC's own: the STATIC paints
+/// itself straight on the screen when its words change (its place filled, then the words), so a
+/// label changing each second still showed blank for a moment - caught on HELIX's wind tile, one
+/// photo in about 25 a second showing "Coverage ... age" without its words (helix's session,
+/// 2026-12-08; the owner: "ทำยังไง ให้หน้าจอไม่กระพริบๆ", "แต่ละ control"). Kept that way, the
+/// label is only marked to be drawn again, and its WM_PAINT here draws it off screen.
 unsafe extern "system" fn label_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
     match msg {
         wm::WM_ERASEBKGND => LRESULT(1),
+        wm::WM_SETTEXT => unsafe {
+            let r = wm::DefWindowProcW(h, msg, w, l);
+            let _ = Gdi::InvalidateRect(Some(h), None, false);
+            r
+        },
         wm::WM_PAINT => unsafe {
             let mut ps = Gdi::PAINTSTRUCT::default();
             let screen = Gdi::BeginPaint(h, &mut ps);

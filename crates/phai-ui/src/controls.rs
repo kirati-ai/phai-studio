@@ -67,6 +67,7 @@ pub fn group(parent: HWND, text: &str, id: i32, f: HFONT) -> HWND {
     let h = create(parent, "PhaiGroup", Some(group_proc), text, id, f, WINDOW_EX_STYLE(0));
     win::set_state(h, Box::new(Common { font: f }));
     mark(h, Kind::Group);
+    hover::watch(h);
     unsafe {
         // Below its siblings, so it never paints over what it gathers.
         let _ = wm::SetWindowPos(h, Some(wm::HWND_BOTTOM), 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
@@ -93,7 +94,7 @@ extern "system" fn group_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 let screen = Gdi::BeginPaint(h, &mut ps);
                 let buf = crate::win::off_screen(h, screen);
                 let dc = buf.dc;
-                let st = win::style_of(h, Kind::Group, State::default());
+                let st = win::style_of(h, Kind::Group, State { hover: hover::is_hot(h), ..State::default() });
                 let mut r = RECT::default();
                 let _ = wm::GetClientRect(h, &mut r);
                 win::paint_behind(h, dc, &r);
@@ -115,11 +116,104 @@ extern "system" fn group_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 LRESULT(0)
             }
             wm::WM_NCDESTROY => {
+                hover::forget(h);
                 win::forget_kind(h);
                 drop(win::take_state::<Common>(h));
                 LRESULT(0)
             }
             _ => wm::DefWindowProcW(h, msg, w, l),
+        }
+    }
+}
+
+/// `group:hover` (a card under the mouse). A group lets the mouse through to the controls laid
+/// over it (they are its parent's, not its own), so it never hears the mouse itself: one hook per
+/// thread sees every mouse move and leave of the thread's windows, and a group is hot while the
+/// mouse is inside its place on a window of the same top-level window. What if:
+/// - the mouse leaves the program, or another program's window covers the card: the window under
+///   the mouse is not this one's, so nothing is hot (a leave is asked for while something is hot);
+/// - groups inside groups: each that holds the mouse is hot, as CSS's `:hover` on parents;
+/// - a hidden tab page's groups: not hot (only visible ones count);
+/// - a group destroyed while hot: forgotten (`forget`), nothing kept;
+/// - many windows and groups: only groups are kept (a list per thread), each move looks at them
+///   once, and a group is drawn again only when it changes - not on every move.
+mod hover {
+    use std::cell::{Cell, RefCell};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+    use windows::Win32::UI::WindowsAndMessaging as wm;
+
+    const WM_MOUSELEAVE: u32 = 0x02A3;
+    const WM_NCMOUSELEAVE: u32 = 0x02A2;
+
+    thread_local! {
+        static HOOK: Cell<Option<isize>> = const { Cell::new(None) };
+        /// Every group of this thread, and whether it is hot now.
+        static GROUPS: RefCell<Vec<(isize, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn watch(h: HWND) {
+        GROUPS.with(|g| g.borrow_mut().push((h.0 as isize, false)));
+        if HOOK.with(Cell::get).is_none() {
+            let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+            if let Ok(k) = unsafe { wm::SetWindowsHookExW(wm::WH_GETMESSAGE, Some(hook), None, thread) } {
+                HOOK.with(|c| c.set(Some(k.0 as isize)));
+            }
+        }
+    }
+
+    pub fn forget(h: HWND) {
+        GROUPS.with(|g| g.borrow_mut().retain(|(k, _)| *k != h.0 as isize));
+    }
+
+    pub fn is_hot(h: HWND) -> bool {
+        GROUPS.with(|g| g.borrow().iter().any(|(k, hot)| *k == h.0 as isize && *hot))
+    }
+
+    extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        // Only as a message is taken from the queue (PM_REMOVE), not each time one is peeked at.
+        if code >= 0 && w.0 == 1 {
+            let m = unsafe { &*(l.0 as *const wm::MSG) };
+            if matches!(m.message, wm::WM_MOUSEMOVE | wm::WM_NCMOUSEMOVE | WM_MOUSELEAVE | WM_NCMOUSELEAVE) {
+                update(m.hwnd, m.message == wm::WM_MOUSEMOVE);
+            }
+        }
+        unsafe { wm::CallNextHookEx(None, code, w, l) }
+    }
+
+    fn update(from: HWND, client_move: bool) {
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = wm::GetCursorPos(&mut pt);
+        }
+        let under = unsafe { wm::WindowFromPoint(pt) };
+        let top = unsafe { wm::GetAncestor(under, wm::GA_ROOT) };
+        let mine = !under.0.is_null() && unsafe { wm::GetWindowThreadProcessId(under, None) == windows::Win32::System::Threading::GetCurrentThreadId() };
+        let mut changed = Vec::new();
+        let mut any = false;
+        GROUPS.with(|g| {
+            for (k, hot) in g.borrow_mut().iter_mut() {
+                let h = HWND(*k as *mut _);
+                let now = mine && unsafe { wm::IsWindowVisible(h).as_bool() } && unsafe { wm::GetAncestor(h, wm::GA_ROOT) } == top && {
+                    let mut r = RECT::default();
+                    let _ = unsafe { wm::GetWindowRect(h, &mut r) };
+                    pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
+                };
+                if now != *hot {
+                    *hot = now;
+                    changed.push(h);
+                }
+                any |= now;
+            }
+        });
+        // Something hot: hear when the mouse leaves the window it is on, which may be leaving the program.
+        if any && client_move && !from.0.is_null() {
+            let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: from, dwHoverTime: 0 };
+            let _ = unsafe { TrackMouseEvent(&mut t) };
+        }
+        for h in changed {
+            let _ = unsafe { Gdi::InvalidateRect(Some(h), None, false) };
         }
     }
 }

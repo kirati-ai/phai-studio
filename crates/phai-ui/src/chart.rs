@@ -637,7 +637,9 @@ pub fn palette() -> Vec<Color> {
 fn look(h: HWND) -> phai_chart::Look {
     let cur = theme::current();
     let v = |name: &str| cur.var_color(name).map(rgba);
-    let st = win::style_of(h, win::Kind::Chart, theme::State::default());
+    // `chart:hover`: the mouse on it (a chart card that lights up under the mouse)
+    let hot = state(h).is_some_and(|c| c.tracking);
+    let st = win::style_of(h, win::Kind::Chart, theme::State { hover: hot, ..theme::State::default() });
     let back = st.background.map(rgba).unwrap_or_else(|| rgba(win::window_background_for(h)));
     let text = st.color.map(rgba).unwrap_or_else(|| rgba(win::window_text_for(h)));
     let dark = st.background.map_or(cur.is_dark(), |b| b.is_dark());
@@ -953,6 +955,8 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         let _ = km::TrackMouseEvent(&mut tme);
                     }
                     c.tracking = true;
+                    // its `:hover` look, if the sheet gives one
+                    repaint(h);
                 }
                 if c.chart.hover(x as f32, y as f32) {
                     repaint(h);
@@ -963,9 +967,8 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         0x02A3 /* WM_MOUSELEAVE */ => {
             if let Some(c) = state(h) {
                 c.tracking = false;
-                if c.chart.leave() {
-                    repaint(h);
-                }
+                c.chart.leave();
+                repaint(h);
             }
             LRESULT(0)
         }
