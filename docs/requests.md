@@ -51,7 +51,7 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
    - ชั้นล่างที่ phai-os ทำ: `phai-wayland` (Wayland ของไผ่, ด1 เริ่ม 2026-12-02), ต่อด้วยการวาดลงจอ แป้นพิมพ์ ฟอนต์ไทย
    - เสร็จเมื่อ: โปรแกรมที่สร้างด้วย Studio รันบน Phai Desktop โดยไม่ต้องแก้โค้ด (phai-os desktop/docs/plan.md ขั้น 8 เดิม)
 
-6. **เปลือกเดสก์ท็อปของ Phai Desktop** (เพิ่ม 2026-12-02 คืน)
+6. **เปลือกเดสก์ท็อปของ Phai Desktop** (เพิ่ม 2026-12-02 คืน) **ทำแล้ว 2026-12-08**
    - ของจริงที่ทำด้วยมือแล้ว รันบนจอ VM ผ่าน DRM/KMS: `phai-os/crates/phai-display/src/shell.rs`
      (แถบเมนูบนสุด เมนูต้นไผ่ที่ค้นหาภาษาไทยได้ dock กลางด้านล่าง กรอบหน้าต่างแก้ว ปุ่มย่อ/ขยาย/ปิดด้านขวา)
      ภาพ: `phai-os/server/out/shots/desktop/vm-8-menu.png`, `vm-9-second.png`
@@ -88,6 +88,9 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
      `phai-os/crates/phai-display/src/dock.phf` (panel class `dock ghost`) `dock.rs` บอกโปรแกรมที่ปักและหน้าต่างที่เปิด main.rs คลิก
      ลากสลับ genie แสงใต้ตัวชี้ผ่าน `FORM`; `shell::Dock` `dock()` `dock_slot` และโค้ดวาด dock ลบแล้ว Studio โต: class `ghost` ของ dock
      (ไม่มีแก้ว), `Painter::app_icon_lit`, `dock::first_letter`, `dock::slot` ยังไม่ได้ลองบน VM ที่เหลือ: `phai_surface::When`
+   - **ทำแล้ว 2026-12-08 ดึก** (ครบตาม "เสร็จเมื่อ": แถบเมนู dock และเมนูไผ่เป็นฟอร์ม `.phf` และ phai-display วาดจากฟอร์ม): ดู
+     "ทำแล้ว 2026-12-08: phai-os ข้อ 6" หน้าจออื่นที่ยังเขียนในโค้ดของ shell.rs (เข้าสู่ระบบ ติดตั้ง การตั้งค่าด่วน เมนูไผ่ เมนูคลิกขวา
+     สลับหน้าต่าง Snap) ย้ายมาทีละชิ้นตามกฎ "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด" ไม่ใช่ส่วนของข้อนี้
 
 ### จาก phai-browser: หน้าเว็บตอนรันวาดด้วยเครื่องยนต์ของไผ่ ไม่ใช่ Edge, 2026-12-06
 
@@ -117,6 +120,19 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
   WebView2 และบน Phai Desktop; โปรแกรมเดิมที่ใช้ `browser` ทำงานเหมือนเดิม
 
 ## ทำแล้ว
+
+### 2026-12-08: phai-os ข้อ 6 เปลือกเดสก์ท็อปจากฟอร์ม (session ของ Studio, เจ้านาย: "ทุกอย่าง ต้องออกจาก phai studio ทั้งหมด", "ทำแถบบนต่อ", "ทำต่อ")
+
+- **แผงโปรแกรม** `programs.phf` (panel class `launcher`), **แถบบนสุด** `topbar.phf` (class `menubar top`), **dock** `dock.phf`
+  (class `dock ghost`) ใน `phai-os/crates/phai-display/src` แต่ละฟอร์มมี `.rs` ของตัวเองบอกสถานะ (`live`) และที่ (`area`, `hit`) main.rs
+  คลิก ลาก ล้อ แสงใต้ตัวชี้ผ่าน `FORM`; โค้ดวาดเดิมใน shell.rs ลบแล้ว (phai-os a425f77, b64d522, 45d0092)
+- **เวลา**: `shell::When` เป็น `phai_surface::When` (คำไทย พ.ศ.) ตามโซนเวลาของเครื่อง: Studio โต `When::from_unix_in(secs, offset)`
+  (ค่าเดิม `from_unix` = UTC+7) phai-display `shell::when(secs)` อ่าน /etc/localtime เหมือนเดิม; `DAYS` `MONTHS` ของ shell.rs เป็นของ
+  phai-surface; เทสต์ `time_in_the_machine_s_own_zone`
+- Studio โต: `Launcher::text_k`, `Painter::app_icon`, `Painter::shadow`, `menu::Bar`/`BarTab`, `set_bar_icon`, `draw_bar_title`,
+  `@icon:accent`, ฟอร์ม Phai สูงได้ตั้งแต่ 16, dock `ghost`, `Painter::app_icon_lit`, `dock::first_letter`, `dock::slot`, `When::from_unix_in`
+- หลักฐาน: ภาพ preview ก่อน/หลังแต่ละชิ้น (HANDOFF ของ Studio และ phai-os desktop/HANDOFF.md) phai-display 80 เทสต์
+  `cargo check --target x86_64-unknown-linux-musl` ผ่าน **ยังไม่ได้รันบน VM (Alpine-Phai)**
 
 ### 2026-12-08: phai-os ข้อ 3 ไอคอนชุดของไผ่ (session ของ Studio, เจ้านาย: "เริ่มข้อ 3 เลย")
 

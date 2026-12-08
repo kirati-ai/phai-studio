@@ -32,7 +32,14 @@ impl When {
     /// From seconds since 1970 (UTC), in Thailand (UTC+7, no summer time). Any second, before 1970
     /// too.
     pub fn from_unix(secs: i64) -> When {
-        let t = secs.saturating_add(7 * 3600);
+        When::from_unix_in(secs, 7 * 3600)
+    }
+
+    /// From seconds since 1970 (UTC), `offset` seconds from UTC: the machine's own time zone, as
+    /// the program reads it (phai-display reads /etc/localtime; -12 h to +14 h, half and quarter
+    /// hours too). The words stay Thai and the year Buddhist wherever the machine is.
+    pub fn from_unix_in(secs: i64, offset: i32) -> When {
+        let t = secs.saturating_add(offset as i64);
         let days = t.div_euclid(86400);
         let sod = t.rem_euclid(86400);
         // the civil day from the days since 1970 (H. Hinnant's algorithm)
@@ -112,5 +119,22 @@ mod tests {
         // the ends of time do not overflow
         let _ = When::from_unix(i64::MAX);
         let _ = When::from_unix(i64::MIN);
+        let _ = When::from_unix_in(i64::MIN, i32::MIN);
+        let _ = When::from_unix_in(i64::MAX, i32::MAX);
+    }
+
+    /// Another time zone: London (0), New York in winter (-5 h, the day before), Kathmandu (+5:45).
+    #[test]
+    fn time_in_the_machine_s_own_zone() {
+        // 2026-12-06 03:05:09 UTC
+        let s = 1_796_526_309;
+        assert_eq!(When::from_unix_in(s, 7 * 3600), When::from_unix(s));
+        let w = When::from_unix_in(s, 0);
+        assert_eq!((w.day, w.hour, w.minute, w.weekday), (6, 3, 5, 0));
+        let w = When::from_unix_in(s, -5 * 3600);
+        assert_eq!((w.day, w.hour, w.weekday), (5, 22, 6), "Saturday evening");
+        let w = When::from_unix_in(s, 5 * 3600 + 45 * 60);
+        assert_eq!((w.hour, w.minute), (8, 50));
+        assert_eq!(w.clock(), "อา. 6 ธ.ค.  08:50");
     }
 }
