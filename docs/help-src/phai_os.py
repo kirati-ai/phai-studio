@@ -16,6 +16,15 @@ def pre(text):
     return '<pre><code>' + html.escape(text.strip('\n')) + '</code></pre>'
 
 
+# Not on the web until the owner has finished the ribbon (the owner, 2026-12-08: "ribbon มันยังไม่สมบูรณ์นะ"
+# "อย่าพึ่งอัพขึ้นเว็บเลย ขอแก้ไขก่อน"): True puts the rows and the sections back, with img/phai-ribbon.png
+# (its picture waits in data/drafts/; take a new one of the finished ribbon).
+RIBBON_READY = False
+RIBBON_ROWS = [
+    ('ribbon', 'ริบบอนแบบโปรแกรมเอกสาร: แท็บ กลุ่ม ปุ่มใหญ่ ปุ่มเล็ก ช่องฟอนต์ การ์ดสไตล์ (ดูหัวข้อข้างล่าง)'),
+    ('backstage', 'หน้า "ไฟล์" เต็มหน้าต่าง: ไฟล์ล่าสุด แม่แบบ เปิด ข้อมูล และหน้าของโปรแกรมเอง (ดูหัวข้อข้างล่าง)'),
+] if RIBBON_READY else []
+
 # The ribbon and the File page, lifted from docs/phaiform.md (phai-office's session made them for
 # ใบไผ่, 2026-12-07 and 08; the owner: "ให้มันยิ่งใหญ่อลังการงานสร้าง"). Their example: ใบไผ่'s bai.phf.
 RIBBON = ('<h3>ริบบอน (class <code>ribbon</code>)</h3>'
@@ -132,9 +141,7 @@ PHAI = {
         ('document', 'หน้าเอกสาร (กระดาษเป็นหน้าๆ) ของโปรแกรมแบบ Phai Office'),
         ('card', 'การ์ดแก้ว'), ('group', 'กลุ่มของหน้าตั้งค่า'), ('chips', 'แถบที่คั่นหน้า (โปรแกรมใส่ชิปเอง)'),
         ('line', 'เส้นแบ่งบางๆ'), ('field', 'แคปซูลหลังช่อง address และปุ่มข้างๆ'), ('bar', 'แถบใต้แท็บ สีเดียวกับแท็บที่เลือก'), ('frame', 'สีข้างแท็บ'),
-        ('ribbon', 'ริบบอนแบบโปรแกรมเอกสาร: แท็บ กลุ่ม ปุ่มใหญ่ ปุ่มเล็ก ช่องฟอนต์ การ์ดสไตล์ (ดูหัวข้อข้างล่าง)'),
-        ('backstage', 'หน้า "ไฟล์" เต็มหน้าต่าง: ไฟล์ล่าสุด แม่แบบ เปิด ข้อมูล และหน้าของโปรแกรมเอง (ดูหัวข้อข้างล่าง)'),
-    ]) + RIBBON + BACKSTAGE,
+    ] + RIBBON_ROWS) + (RIBBON + BACKSTAGE if RIBBON_READY else ''),
     'checkbox': rows([('switch', 'สวิตช์เลื่อนเปิดปิด (ไม่ใส่ = ช่องติ๊กกับข้อความ)')]),
     'combo': rows([('segmented', 'ตัวเลือกเรียงในแคปซูลเดียว คลิกแล้วเลือกทันที (เช่น องศา / เรเดียน)')]),
     'button': rows([
