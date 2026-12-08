@@ -20,6 +20,7 @@ mod menudesign;
 mod tooldesign;
 mod explorer;
 mod cargo;
+mod linux;
 mod project;
 mod projfile;
 mod preview;
@@ -643,6 +644,8 @@ pub struct Studio {
     release: bool,
     /// The platform built for: its place in `cargo::PLATFORMS` (0: this Windows).
     platform: usize,
+    /// What making the project ready for the platform did, said in Output as its build starts.
+    platform_notes: Vec<String>,
     diagnostics: Vec<cargo::Diagnostic>,
     /// Diagnostic Tools: the running program watched.
     pub sampler: Option<diag::Sampler>,
@@ -6846,6 +6849,11 @@ impl Studio {
             return;
         };
         remember_project(&root);
+        // its forms' code written again where it is not this Studio's: never left behind
+        let fresh = gen::refresh(&root);
+        if !fresh.written.is_empty() {
+            controls::status_text(self.status, 0, &tf("{0} forms' code written again as this Phai Studio writes it", &[&fresh.written.len()]));
+        }
         // A project outside the workspace shown: the workspace closed, as opening another
         // project closes Visual Studio's solution.
         if let Some(e) = self.explorer.as_mut() {
@@ -8533,6 +8541,14 @@ impl Studio {
             self.debug_after_build = false;
             return;
         }
+        // every form's code as this Studio writes it, before cargo reads it
+        let fresh = if matches!(job, cargo::Job::Clean) { gen::Outcome::default() } else { gen::refresh(&dir) };
+        for (p, e) in &fresh.failed {
+            self.platform_notes.push(format!("{}: {e}", p.display()));
+        }
+        if !fresh.written.is_empty() {
+            self.platform_notes.insert(0, tf("{0} forms' code written again as this Phai Studio writes it", &[&fresh.written.len()]));
+        }
         if then_run {
             self.stop();
         }
@@ -8552,6 +8568,9 @@ impl Studio {
             }
             if mended {
                 b.add_line(t("Cargo.toml: the Phai libraries' folder was gone - now named where this Phai Studio has them."));
+            }
+            for line in std::mem::take(&mut self.platform_notes) {
+                b.add_line(&line);
             }
         }
         if forward {
@@ -10503,9 +10522,29 @@ impl Studio {
     /// Before a build for Linux: the project can be (not Windows forms, or the person builds it
     /// anyway to see why) and Rust has Linux's library. False: nothing is built.
     fn ready_for_platform(&mut self, dir: &std::path::Path, job: cargo::Job) -> bool {
+        self.platform_notes.clear();
         let (_, name, Some(triple)) = cargo::PLATFORMS[self.platform] else { return true };
         if matches!(job, cargo::Job::Test | cargo::Job::Clean) {
             return true;
+        }
+        // Windows forms (phai-ui): made ready for Linux with phai-ui-os, as a build for the web makes
+        // them ready for the web - each form's src/os/ written again, Cargo.toml and main.rs once.
+        if cargo::windows_only(dir) == Some("phai-ui") {
+            match linux::prepare(dir) {
+                Ok((left_out, changed)) => {
+                    self.platform_notes.push(tf("Windows forms made ready for {0}: src/os/ written from the forms (phai-ui-os draws them)", &[&name]));
+                    if changed {
+                        self.platform_notes.push(t("Cargo.toml and main.rs: phai-ui on Windows, phai-ui-os on Linux (once; the program's code is the same)").to_string());
+                    }
+                    for x in left_out {
+                        self.platform_notes.push(tf("Not on Linux yet: {0}", &[&x]));
+                    }
+                }
+                Err(e) => {
+                    win::message(Some(self.hwnd), &e, "Phai Studio", wm::MB_ICONWARNING);
+                    return false;
+                }
+            }
         }
         if let Some(what) = cargo::windows_only(dir) {
             let ask = tf("This project is made with {0}, which draws with Windows itself: it cannot be built for {1} yet. Forms for Phai OS (Platform = phai) build for Linux.\n\nBuild anyway, to see what stops it?", &[&what, &name]);
@@ -11779,6 +11818,25 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("gen") {
         gen::main(&args[2..]);
     }
+    // `phai-studio linux FOLDER`: a Windows-forms project made ready for Linux (phai-ui-os), as
+    // Build > Platform: Linux does before it builds
+    if args.get(1).map(String::as_str) == Some("linux") {
+        gen::attach_console_pub();
+        let dir = std::path::PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
+        match linux::prepare(&dir) {
+            Ok((left_out, changed)) => {
+                println!("{}: src/os/ written{}", dir.display(), if changed { ", Cargo.toml and main.rs take phai-ui-os on Linux" } else { "" });
+                for x in left_out {
+                    println!("not on Linux yet: {x}");
+                }
+                std::process::exit(0);
+            }
+            Err(e) => {
+                println!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // `phai-studio check [Phai.phw]`: every project of the workspace looked over (watch.rs)
     if args.get(1).map(String::as_str) == Some("check") {
         watch::main(&args[2..]);
@@ -11882,6 +11940,7 @@ fn main() {
             // Debug or Release as last time, when Options keeps it.
             release: chosen.remember_config && setting("config").as_deref() == Some("release"),
             platform: if chosen.remember_config { setting("platform").map_or(0, |k| cargo::platform_of(&k)) } else { 0 },
+            platform_notes: Vec::new(),
             diagnostics: vec![],
             diag_rows: vec![],
             error_sort: None,

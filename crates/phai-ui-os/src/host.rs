@@ -1,0 +1,309 @@
+//! The window: the controls the form made become a `phai_surface::Form`, run by phai-app as a
+//! `Program`. Whenever the program's code is to run (a click, words typed, a timer), the window
+//! lends what it shows (`Live`) back to the world the controls' methods read and change, then
+//! takes it again to draw.
+
+use phai_surface::{Control, Form, Kind, Live};
+
+use crate::form::{fire, group_of, handle_of, Ctl, WORLD};
+use crate::win::HWND;
+
+/// The kind phai-surface draws for a form's kind, and a class it adds; none: not drawn here yet.
+pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
+    Some(match kind {
+        "label" | "link" => (Kind::Label, ""),
+        "statusbar" => (Kind::Label, "dim"),
+        "button" => (Kind::Button, ""),
+        "edit" | "masked" | "number" => (Kind::Edit, ""),
+        "textarea" | "richtext" => (Kind::Text, ""),
+        "checkbox" | "radio" => (Kind::Check, ""),
+        "list" | "listbox" | "checkedlist" => (Kind::List, ""),
+        "combo" => (Kind::Combo, ""),
+        "group" => (Kind::Panel, "card"),
+        "panel" | "flow" | "table" => (Kind::Panel, ""),
+        "progress" => (Kind::Progress, ""),
+        "slider" => (Kind::Slider, ""),
+        "picture" => (Kind::Picture, ""),
+        _ => return None,
+    })
+}
+
+/// The anchor bits phai-surface keeps (left 1, top 2, right 4, bottom 8) from the form's words;
+/// none written: left and top, as WinForms.
+pub(crate) fn anchor_bits(words: &str) -> u8 {
+    let mut bits = 0;
+    for w in words.split([' ', ',', '|']).filter(|w| !w.is_empty()) {
+        bits |= match w.to_ascii_lowercase().as_str() {
+            "left" => 1,
+            "top" => 2,
+            "right" => 4,
+            "bottom" => 8,
+            "all" => 15,
+            _ => 0,
+        };
+    }
+    if bits == 0 {
+        3
+    } else {
+        bits
+    }
+}
+
+/// Each control's bounds and anchor in a window `size` big: docked ones take their edge of what
+/// is left, in the order made, and `fill` takes the rest after them (as WinForms lays them out).
+pub(crate) fn places(ctls: &[&Ctl], size: (i32, i32)) -> Vec<([i32; 4], u8)> {
+    let mut rest = [0, 0, size.0, size.1];
+    let mut out: Vec<([i32; 4], u8)> = ctls.iter().map(|c| ([c.place.x, c.place.y, c.place.w, c.place.h], anchor_bits(c.place.anchor))).collect();
+    for (i, c) in ctls.iter().enumerate() {
+        let (w, h) = (c.place.w.max(0), c.place.h.max(0));
+        let [x, y, rw, rh] = rest;
+        out[i] = match c.place.dock {
+            "top" => {
+                rest = [x, y + h, rw, (rh - h).max(0)];
+                ([x, y, rw, h], 1 | 2 | 4)
+            }
+            "bottom" => {
+                rest = [x, y, rw, (rh - h).max(0)];
+                ([x, y + rh - h, rw, h], 1 | 4 | 8)
+            }
+            "left" => {
+                rest = [x + w, y, (rw - w).max(0), rh];
+                ([x, y, w, rh], 1 | 2 | 8)
+            }
+            "right" => {
+                rest = [x, y, (rw - w).max(0), rh];
+                ([x + rw - w, y, w, rh], 2 | 4 | 8)
+            }
+            _ => continue,
+        };
+    }
+    for (i, c) in ctls.iter().enumerate() {
+        if c.place.dock == "fill" {
+            out[i] = (rest, 15);
+        }
+    }
+    out
+}
+
+fn leak(s: &str) -> &'static str {
+    Box::leak(s.to_string().into_boxed_str())
+}
+
+/// The first window's form, made once from its controls (it lives as long as the program).
+pub(crate) fn build() -> (&'static Form<'static>, String) {
+    WORLD.with(|w| {
+        let w = w.borrow();
+        let Some(win) = w.ctls.iter().position(|c| c.kind == "form") else {
+            return (&*Box::leak(Box::new(Form { name: "", title: "", size: [400, 300], controls: &[] })), String::new());
+        };
+        let window = &w.ctls[win];
+        let size = (window.place.w, window.place.h);
+        let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && surface_kind(&c.kind).is_some()).collect();
+        let at = places(&mine, size);
+        let controls: Vec<Control<'static>> = mine
+            .iter()
+            .zip(at)
+            .map(|(c, (bounds, anchor))| {
+                let (kind, extra) = surface_kind(&c.kind).unwrap_or((Kind::Label, ""));
+                // a status bar's words a little in from its edges, as Windows' are
+                let bounds = if c.kind == "statusbar" { [bounds[0] + 8, bounds[1], (bounds[2] - 16).max(0), bounds[3]] } else { bounds };
+                let class = format!("{} {extra}", c.class);
+                // a text box's words are what is typed (Live); the form's are its hint
+                let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
+                Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: 0, bold: false, on_click: "" }
+            })
+            .collect();
+        let form = Form { name: leak(&window.id), title: leak(&window.text), size: [size.0, size.1], controls: Box::leak(controls.into_boxed_slice()) };
+        (&*Box::leak(Box::new(form)), window.text.clone())
+    })
+}
+
+/// A form shown by phai-app: the window's program (made by `form::run`; a test makes its own
+/// with [`Os::new`] after the form's `create`, and clicks and types into it as phai-app does).
+pub struct Os {
+    form: &'static Form<'static>,
+    live: Live,
+    shown: bool,
+}
+
+impl Os {
+    /// The program of the window the form made last.
+    pub fn new() -> Os {
+        let (form, _) = build();
+        let live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
+        Os { form, live, shown: false }
+    }
+
+    /// Runs `f` with what the window shows lent to the controls' methods.
+    fn lend<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        let live = std::mem::take(&mut self.live);
+        WORLD.with(|w| w.borrow_mut().live = Some(live));
+        let r = f();
+        self.live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
+        r
+    }
+
+    fn kind_of(&self, id: &str) -> Option<(HWND, String)> {
+        let h = handle_of(id)?;
+        let kind = crate::form::ctl_of(h)?.0;
+        Some((h, kind))
+    }
+}
+
+impl Default for Os {
+    fn default() -> Os {
+        Os::new()
+    }
+}
+
+impl phai_app::Program for Os {
+    fn form(&self) -> &Form<'static> {
+        self.form
+    }
+    fn live(&self) -> &Live {
+        &self.live
+    }
+    fn live_mut(&mut self) -> &mut Live {
+        &mut self.live
+    }
+    fn typed(&mut self, id: &str) {
+        if let Some((h, _)) = self.kind_of(id) {
+            self.lend(|| fire(h, "input"));
+        }
+    }
+    fn clicked(&mut self, c: &Control<'static>) {
+        let Some((h, kind)) = self.kind_of(c.id) else { return };
+        if self.live.off.contains(c.id) {
+            return;
+        }
+        match kind.as_str() {
+            "radio" => {
+                // a round choice stays chosen when clicked again, and takes it from its group
+                for o in group_of(h) {
+                    self.live.checked.remove(&o);
+                }
+                self.live.checked.insert(c.id.to_string());
+                self.lend(|| {
+                    fire(h, "click");
+                    fire(h, "change");
+                });
+            }
+            "checkbox" => self.lend(|| {
+                fire(h, "click");
+                fire(h, "change");
+            }),
+            "combo" => {
+                self.lend(|| fire(h, "change"));
+            }
+            _ => {
+                self.lend(|| fire(h, "click"));
+            }
+        }
+    }
+    fn chose(&mut self, id: &str, _index: usize) {
+        if let Some((h, _)) = self.kind_of(id) {
+            self.lend(|| fire(h, "change"));
+        }
+    }
+    fn selection(&mut self, id: &str) {
+        self.chose(id, 0);
+    }
+    fn tick(&mut self) -> bool {
+        let mut ran = false;
+        if !self.shown {
+            self.shown = true;
+            let after: Vec<Box<dyn FnOnce()>> = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().after_shown));
+            if !after.is_empty() {
+                self.lend(|| after.into_iter().for_each(|f| f()));
+                ran = true;
+            }
+        }
+        let now = std::time::Instant::now();
+        let due: Vec<usize> = WORLD.with(|w| {
+            let mut w = w.borrow_mut();
+            let mut due = Vec::new();
+            for (i, t) in w.timers.iter_mut().enumerate() {
+                if t.running && t.next <= now {
+                    // the next tick from now: a slow tick does not make many at once after it
+                    t.next = now + std::time::Duration::from_millis(t.ms as u64);
+                    due.push(i);
+                }
+            }
+            due
+        });
+        for i in due {
+            let Some(mut f) = WORLD.with(|w| w.borrow_mut().timers.get_mut(i).and_then(|t| t.tick.take())) else { continue };
+            self.lend(&mut f);
+            WORLD.with(|w| {
+                if let Some(t) = w.borrow_mut().timers.get_mut(i) {
+                    t.tick.get_or_insert(f);
+                }
+            });
+            ran = true;
+        }
+        ran
+    }
+    fn busy(&self) -> bool {
+        // a timer running wants the window to come back soon
+        WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running))
+    }
+    fn order(&mut self) -> Option<phai_app::Order> {
+        WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit)).then_some(phai_app::Order::Close)
+    }
+}
+
+/// Runs the first window until it closes. `PHAI_PICTURE=out.png` draws it to a picture instead
+/// (and `PHAI_SCALE=2` at 200 %): to see a program's window where it cannot be opened.
+pub(crate) fn run() {
+    let mut os = Os::new();
+    let title = os.form.title.to_string();
+    if let Ok(out) = std::env::var("PHAI_PICTURE") {
+        use phai_app::Program;
+        if let Some(s) = std::env::var("PHAI_SCALE").ok().and_then(|s| s.parse::<f32>().ok()) {
+            phai_app::set_scale(s);
+        }
+        os.tick();
+        let c = phai_app::picture_scaled(&mut os, None);
+        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+            eprintln!("{out}: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let app_id: String = os.form.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    if let Err(e) = phai_app::run(&title, &app_id, &mut os) {
+        eprintln!("{title}: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::Place;
+
+    fn ctl(dock: &'static str, anchor: &'static str, b: [i32; 4]) -> Ctl {
+        Ctl { window: 1, kind: "label".into(), id: "x".into(), class: String::new(), text: String::new(), hint: String::new(), place: Place { x: b[0], y: b[1], w: b[2], h: b[3], anchor, dock, within: (400, 300) }, range: (0, 100), group: None, read_only: false, max_length: None }
+    }
+
+    #[test]
+    fn docks_take_their_edges_and_fill_takes_the_rest() {
+        let a = ctl("fill", "", [0, 0, 10, 10]);
+        let b = ctl("bottom", "", [0, 0, 0, 26]);
+        let c = ctl("top", "", [0, 0, 0, 30]);
+        let d = ctl("none", "left top right", [16, 40, 100, 20]);
+        let got = places(&[&a, &b, &c, &d], (400, 300));
+        assert_eq!(got[1], ([0, 274, 400, 26], 13), "a status bar at the bottom");
+        assert_eq!(got[2], ([0, 0, 400, 30], 7));
+        assert_eq!(got[0], ([0, 30, 400, 244], 15), "fill between them, though made first");
+        assert_eq!(got[3], ([16, 40, 100, 20], 7));
+        assert_eq!(anchor_bits(""), 3);
+        assert_eq!(anchor_bits("all"), 15);
+        assert_eq!(anchor_bits("Left, Bottom"), 9);
+        // a dock taller than what is left: nothing negative
+        let big = ctl("top", "", [0, 0, 0, 500]);
+        let after = ctl("fill", "", [0, 0, 0, 0]);
+        let got = places(&[&big, &after], (400, 300));
+        assert_eq!(got[1].0, [0, 500, 400, 0]);
+    }
+}

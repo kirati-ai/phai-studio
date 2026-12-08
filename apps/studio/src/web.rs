@@ -29,7 +29,7 @@ pub fn phai_web_dependency() -> String {
     crate::project::library_dependency(&phai_web_path())
 }
 
-const NATIVE: &str = "[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]";
+pub(crate) const NATIVE: &str = "[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]";
 const WEB: &str = "[target.'cfg(target_arch = \"wasm32\")'.dependencies]";
 
 /// The project's Cargo.toml taking `phai-web` for `phai-ui` on the web: phai-ui, windows and
@@ -38,9 +38,15 @@ pub fn web_cargo_toml(text: &str, web_dep: &str) -> String {
     if text.contains("target_arch = \"wasm32\"") {
         return text.to_string();
     }
+    move_dependencies(text, &["phai-ui", "windows", "phai-data"], NATIVE, &[WEB.to_string(), format!("phai-web = {web_dep}")])
+}
+
+/// `text` (a Cargo.toml) with the entries `keys` of `[dependencies]` moved into a table `header`
+/// of their own, and the lines `then` after it, both where `[dependencies]` ends.
+pub fn move_dependencies(text: &str, keys: &[&str], header: &str, then: &[String]) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<String> = Vec::new();
-    let mut native: Vec<String> = Vec::new();
+    let mut moved: Vec<String> = Vec::new();
     let mut in_deps = false;
     let mut i = 0;
     while i < lines.len() {
@@ -49,8 +55,8 @@ pub fn web_cargo_toml(text: &str, web_dep: &str) -> String {
         if t.starts_with('[') && !t.starts_with("[[") {
             in_deps = t == "[dependencies]";
         }
-        let key = t.split(['=', ' ']).next().unwrap_or("");
-        if in_deps && matches!(key, "phai-ui" | "windows" | "phai-data") {
+        let key = t.split(['=', ' ', '.']).next().unwrap_or("");
+        if in_deps && keys.contains(&key) {
             // The entry, over as many lines as its brackets take.
             let mut entry = vec![l.to_string()];
             let mut depth = balance(l);
@@ -59,7 +65,7 @@ pub fn web_cargo_toml(text: &str, web_dep: &str) -> String {
                 entry.push(lines[i].to_string());
                 depth += balance(lines[i]);
             }
-            native.extend(entry);
+            moved.extend(entry);
         } else {
             out.push(l.to_string());
         }
@@ -67,12 +73,13 @@ pub fn web_cargo_toml(text: &str, web_dep: &str) -> String {
     }
     // After [dependencies], before the next table.
     let at = out.iter().position(|l| l.trim() == "[dependencies]").map(|p| out.iter().skip(p + 1).position(|l| l.trim().starts_with('[')).map(|q| p + 1 + q).unwrap_or(out.len())).unwrap_or(out.len());
-    let mut block = vec![NATIVE.to_string()];
-    block.extend(native);
+    let mut block = vec![header.to_string()];
+    block.extend(moved);
     block.push(String::new());
-    block.push(WEB.to_string());
-    block.push(format!("phai-web = {web_dep}"));
-    block.push(String::new());
+    if !then.is_empty() {
+        block.extend(then.iter().cloned());
+        block.push(String::new());
+    }
     let mut result = out[..at].to_vec();
     if result.last().is_some_and(|l| !l.trim().is_empty()) {
         result.push(String::new());
@@ -96,19 +103,40 @@ fn balance(l: &str) -> i32 {
 /// What main.rs says on the web: phai-web is `phai_ui` there, for every file of the program.
 const AS_PHAI_UI: &str = "#[cfg(target_arch = \"wasm32\")]\nextern crate phai_web as phai_ui;\n";
 
+/// The attribute lines right above line `i` (`#[cfg_attr(...)]`), as one string.
+pub fn attributes_above(lines: &[&str], i: usize) -> String {
+    let mut k = i;
+    let mut out = String::new();
+    while k > 0 && lines[k - 1].trim_start().starts_with("#[") {
+        k -= 1;
+        out.push_str(lines[k]);
+    }
+    out
+}
+
+/// The first line of main.rs's first `mod`, with the attributes above it: where a line for the
+/// whole program goes (`extern crate ... as phai_ui;`). None when it has no `mod`.
+pub fn before_first_mod(lines: &[&str]) -> Option<usize> {
+    let mut at = lines.iter().position(|l| l.trim_start().starts_with("mod "))?;
+    while at > 0 && lines[at - 1].trim_start().starts_with("#[") {
+        at -= 1;
+    }
+    Some(at)
+}
+
 /// main.rs with phai-web called `phai_ui` on the web, each form's `_ui` module taken from
 /// `src/web/` there, and the database's module left to Windows.
 pub fn web_main_rs(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::new();
-    let first_mod = if text.contains("extern crate phai_web") { None } else { lines.iter().position(|l| l.trim_start().starts_with("mod ")) };
+    let first_mod = if text.contains("extern crate phai_web") { None } else { before_first_mod(&lines) };
     for (i, l) in lines.iter().enumerate() {
         let t = l.trim();
         if Some(i) == first_mod {
             out.push_str(AS_PHAI_UI);
             out.push('\n');
         }
-        let before = if i > 0 { lines[i - 1].trim() } else { "" };
+        let before = attributes_above(&lines, i);
         if let Some(m) = t.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) {
             if m.ends_with("_ui") && !before.contains("target_arch") {
                 out.push_str(&format!("#[cfg_attr(target_arch = \"wasm32\", path = \"web/{m}.rs\")]\n"));
@@ -123,7 +151,7 @@ pub fn web_main_rs(text: &str) -> String {
 }
 
 /// The project's forms: each `.phf` under `src`.
-fn forms(src: &Path) -> Vec<(PathBuf, FormFile)> {
+pub fn forms(src: &Path) -> Vec<(PathBuf, FormFile)> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(src) else { return out };
     for e in rd.flatten() {

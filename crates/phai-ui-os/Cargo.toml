@@ -1,0 +1,19 @@
+[package]
+name = "phai-ui-os"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license = "MIT"
+authors.workspace = true
+description = "Phai forms on Linux (Phai Desktop): the same program as on Windows, its windows drawn by Phai itself with phai-surface and run by phai-app"
+
+[lib]
+name = "phai_ui_os"
+path = "src/lib.rs"
+
+[dependencies]
+# The form laid out and drawn in water-drop glass: the same drawing as a form for Phai OS.
+phai-surface = { path = "../phai-surface" }
+# The window: a Wayland client on Linux, a window of its own on Windows (to try it here first).
+# phai-os's crate (as phai-data takes phai-os's phai-ssh), beside this repository.
+phai-app = { path = "../../../phai-os/crates/phai-app" }

@@ -56,6 +56,29 @@ mod main_window_ui;
 6. **`<form>.rs` ไม่ต้องแก้สักบรรทัด** - โปรแกรมเดียว build ได้ทั้ง Windows (หน้าตา Windows) และ Linux
    (หน้าตาแก้วหยดน้ำของ Phai OS ตาม theme CSS).
 
+## ล1 ทำแล้ว (2026-12-08, เจ้านาย: "เริ่ม ล1 เลย")
+
+- **crates/phai-ui-os** (MIT): `form` (หน้าต่าง, control, event, timer, message box), `ctl` (Label, Button, TextBox,
+  CheckBox, RadioButton, ComboBox, ListBox, CheckedListBox, ProgressBar, TrackBar, StatusBar, PictureBox, Panel, GroupBox,
+  Timer พร้อม method ชื่อเดียวกับ phai-ui), `app` (เวลาท้องถิ่นจากไฟล์โซนเวลา `/etc/localtime`, เปิดไฟล์ด้วย xdg-open),
+  `events.rs` ของ phai-web และ `text.rs` / `convert.rs` ของ phai-ui ใช้ไฟล์เดียวกัน (ไม่คัดลอก); `host` ทำ
+  `phai_surface::Form` จาก control แล้วให้ phai-app รัน (dock: status bar ล่าง, fill ตรงกลาง)
+- **phai-form `os`**: เขียน `src/os/<form>_ui.rs` ด้วยตัวเขียนของเว็บ (`web::generate_for(f, true)`) - เว้นสิ่งที่ยังไม่มี
+  (`os::left_out`: grid, tree, tabs, chart, เมนู, toolbar)
+- **Studio**: Build > Platform: Linux กับโปรเจกต์ฟอร์ม Windows → เขียน `src/os/` ใหม่ทุกครั้ง, Cargo.toml (phai-ui ไป
+  `cfg(windows)`, phai-ui-os ที่ `cfg(target_os = "linux")`) และ main.rs (`extern crate phai_ui_os as phai_ui;`, path ของ
+  `_ui`) ครั้งเดียว, บอกใน Output ว่าอะไรยังไม่มีบน Linux; คำสั่ง `phai-studio linux <โฟลเดอร์>` ทำแบบเดียวกัน;
+  `gen` เขียน `os/` ให้ด้วยเมื่อโปรเจกต์มีโฟลเดอร์นั้น
+- **หลักฐาน**: โปรเจกต์ทดสอบ (สั่งกาแฟ: ชื่อ, combo, list, radio, checkbox, progress, timer, status bar, ไทยทั้งฟอร์ม)
+  build เป็น Linux x86-64 ได้ ELF static 2,257,776 ไบต์ ใน 43 วินาที ไม่มี warning และ build เป็น Windows (phai-ui) จาก
+  โค้ดเดียวกันได้ 538,624 ไบต์; เทสต์ `phai-ui-os/tests/coffee.rs` กดและพิมพ์ผ่าน `Program` ของ phai-app ครบทุกขั้น
+  (ไม่มีชื่อ → กล่องข้อความ, radio กลุ่มเดียว, ปุ่มปิดระหว่างชง, timer 10 ครั้งไม่เร็วกว่า 900 ms, ล้าง) และวาดภาพแต่ละขั้น
+- **ยังไม่ได้** (ล2): กล่องข้อความที่ "รอคำตอบ" (YesNo ตอบ `None` ทันที เพราะ phai-app ยังไม่มีวงรอซ้อน), `input_box`,
+  clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
+  (Phai Desktop ใน VM); ตัวติดตั้ง Studio ยังไม่มี phai-ui-os และ phai-app (ใช้ได้จาก repository นี้)
+- phai-app ยังอยู่ใน phai-os (ใช้ phai-wayland, phai-display, phai-input ของ phai-os และ session อื่นกำลังแก้ win.rs อยู่):
+  phai-ui-os ใช้ด้วย path แบบที่ phai-data ใช้ phai-ssh; ย้ายเข้า Studio เมื่อเจ้านายสั่ง
+
 ## 3. ทำเป็นขั้น แต่ละขั้นมีของจริงให้เห็น
 
 | ขั้น | ทำอะไร | หลักฐานว่าเสร็จ |

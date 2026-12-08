@@ -1,0 +1,93 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "MainWindow"
+title = "สั่งกาแฟ"
+size = [420, 420]
+
+[[control]]
+kind = "label"
+id = "hello"
+text = "สวัสดี เลือกกาแฟของคุณ"
+bounds = [16, 12, 388, 28]
+
+[[control]]
+kind = "edit"
+id = "name"
+bounds = [16, 48, 388, 36]
+anchor = "left top right"
+placeholder = "ชื่อของคุณ"
+
+[[control]]
+kind = "combo"
+id = "drink"
+items = ["ลาเต้", "คาปูชิโน่", "อเมริกาโน่"]
+bounds = [16, 92, 190, 36]
+on_change = "drink_changed"
+
+[[control]]
+kind = "listbox"
+id = "size"
+items = ["เล็ก", "กลาง", "ใหญ่"]
+bounds = [214, 92, 190, 110]
+
+[[control]]
+kind = "radio"
+id = "hot"
+text = "ร้อน"
+bounds = [16, 140, 90, 26]
+group = 1
+checked = true
+
+[[control]]
+kind = "radio"
+id = "iced"
+text = "เย็น"
+bounds = [110, 140, 90, 26]
+group = 1
+
+[[control]]
+kind = "checkbox"
+id = "sweet"
+text = "หวานน้อย"
+bounds = [16, 176, 190, 26]
+on_click = "sweet_clicked"
+
+[[control]]
+kind = "progress"
+id = "brew"
+bounds = [16, 214, 388, 18]
+anchor = "left top right"
+value = 0
+
+[[control]]
+kind = "button"
+id = "order"
+text = "สั่งเลย"
+bounds = [16, 244, 388, 44]
+anchor = "left right top"
+class = "primary"
+on_click = "order_clicked"
+
+[[control]]
+kind = "button"
+id = "clear"
+text = "ล้าง"
+bounds = [16, 296, 388, 40]
+anchor = "left right top"
+on_click = "clear_clicked"
+
+[[control]]
+kind = "timer"
+id = "tick"
+value = 100
+enabled = false
+on_tick = "brewing"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+text = "พร้อม"
+bounds = [0, 0, 0, 26]
+dock = "bottom"

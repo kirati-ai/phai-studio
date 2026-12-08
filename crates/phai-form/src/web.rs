@@ -275,6 +275,12 @@ pub const TOOLBAR_HEIGHT: i32 = 34;
 
 /// `src/web/<form>_ui.rs`.
 pub fn generate(f: &FormFile) -> String {
+    generate_for(f, false)
+}
+
+/// The code of `f` for the web, or (`os`) for Linux with phai-ui-os: the same `form::` calls,
+/// less what phai-ui-os does not have yet ([`crate::os::on_os`]).
+pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let name = &f.form.name;
     let file = snake(name);
     let ui = format!("{name}Ui");
@@ -282,8 +288,18 @@ pub fn generate(f: &FormFile) -> String {
     let handlers = f.handlers();
     let mut o = String::new();
     let w = &mut o;
-    let _ = writeln!(w, "// Made by Phai Studio from {file}.phf for the web - do not change this file; change the form.");
-    let _ = writeln!(w, "// The same {ui} and {events} as {file}_ui.rs, on a web page.");
+    let on_web = |k: Kind| if os { crate::os::on_os(k) } else { on_web(k) };
+    let bound_list = if os { Vec::new() } else { bound(f) };
+    let ids_list = if os { Vec::new() } else { item_ids(f) };
+    let bound = |_: &FormFile| bound_list.clone();
+    let item_ids = |_: &FormFile| ids_list.clone();
+    if os {
+        let _ = writeln!(w, "// Made by Phai Studio from {file}.phf for Linux - do not change this file; change the form.");
+        let _ = writeln!(w, "// The same {ui} and {events} as {file}_ui.rs, drawn by Phai (phai-ui-os).");
+    } else {
+        let _ = writeln!(w, "// Made by Phai Studio from {file}.phf for the web - do not change this file; change the form.");
+        let _ = writeln!(w, "// The same {ui} and {events} as {file}_ui.rs, on a web page.");
+    }
     let _ = writeln!(w);
     let _ = writeln!(w, "#![allow(dead_code, unused_imports, unused_variables, unused_mut, clippy::all)]");
     let _ = writeln!(w);
@@ -306,7 +322,7 @@ pub fn generate(f: &FormFile) -> String {
     let _ = writeln!(w, "pub struct {ui} {{");
     let _ = writeln!(w, "    pub hwnd: HWND,");
     let _ = writeln!(w, "    area: HWND,");
-    if !f.toolbar.is_empty() {
+    if !os && !f.toolbar.is_empty() {
         let _ = writeln!(w, "    pub toolbar: HWND,");
     }
     for c in &shown {
@@ -398,7 +414,7 @@ pub fn generate(f: &FormFile) -> String {
         let _ = writeln!(w);
     }
     let named: Vec<crate::model::MenuItem> = f.control.iter().filter(|c| c.kind == Kind::ContextMenu).flat_map(|c| c.context_items()).flat_map(|it| it.all().into_iter().cloned().collect::<Vec<_>>()).filter(|it| it.id.is_some()).collect();
-    if !named.is_empty() {
+    if !os && !named.is_empty() {
         let from_form = |pick: &dyn Fn(&crate::model::MenuItem) -> bool| {
             let mut names: Vec<String> = named.iter().filter(|it| pick(it)).filter_map(|it| it.id.as_deref().map(lit)).collect();
             names.dedup();
@@ -417,10 +433,18 @@ pub fn generate(f: &FormFile) -> String {
             let _ = writeln!(w);
         }
     }
-    let _ = writeln!(w, "    /// Puts the window on the page; the page runs it.");
-    let _ = writeln!(w, "    pub fn run<E: {events} + 'static>(events: E) {{");
-    let _ = writeln!(w, "        Self::make(true, events);");
-    let _ = writeln!(w, "    }}");
+    if os {
+        let _ = writeln!(w, "    /// Runs the window until it closes.");
+        let _ = writeln!(w, "    pub fn run<E: {events} + 'static>(events: E) {{");
+        let _ = writeln!(w, "        Self::make(true, events);");
+        let _ = writeln!(w, "        form::run();");
+        let _ = writeln!(w, "    }}");
+    } else {
+        let _ = writeln!(w, "    /// Puts the window on the page; the page runs it.");
+        let _ = writeln!(w, "    pub fn run<E: {events} + 'static>(events: E) {{");
+        let _ = writeln!(w, "        Self::make(true, events);");
+        let _ = writeln!(w, "    }}");
+    }
     let _ = writeln!(w);
     let _ = writeln!(w, "    pub fn create<E: {events} + 'static>(events: E) -> HWND {{");
     let _ = writeln!(w, "        Self::make(true, events)");
@@ -606,8 +630,10 @@ pub fn generate(f: &FormFile) -> String {
         if let Some(tip) = c.word("tooltip").filter(|s| !s.is_empty()) {
             let _ = writeln!(w, "        phai_ui::ctl::Control::set_tooltip(phai_ui::ctl::Label({}), t({}));", c.id, lit(tip));
         }
-        if let Some(p) = c.word("placeholder").filter(|s| !s.is_empty()) {
-            let _ = writeln!(w, "        if let Some(e) = phai_ui::win::el({}) {{ let _ = e.set_attribute(\"placeholder\", t({})); }}", c.id, lit(p));
+        if let Some(p) = c.word("placeholder").filter(|s| !s.is_empty() && os) {
+            let _ = writeln!(w, "        form::set_placeholder({}, t({}));", c.id, lit(p));
+        } else if let Some(p) = c.word("placeholder").filter(|s| !s.is_empty()) {
+            let _ = writeln!(w,"        if let Some(e) = phai_ui::win::el({}) {{ let _ = e.set_attribute(\"placeholder\", t({})); }}", c.id, lit(p));
         }
         if c.flag("read_only", false) {
             let _ = writeln!(w, "        phai_ui::ctl::TextBox({}).set_read_only(true);", c.id);
@@ -620,13 +646,13 @@ pub fn generate(f: &FormFile) -> String {
         }
     }
     let _ = writeln!(w, "        let me: Me<E> = Rc::new(OnceCell::new());");
-    if !f.menu.is_empty() {
+    if !os && !f.menu.is_empty() {
         let menus = f.menu.iter().map(|m| format!("phai_ui::menu::Menu {{ label: t({}), items: {} }}", lit(&m.label), items_code(&m.items))).collect::<Vec<_>>().join(", ");
         let _ = writeln!(w, "        let menus = vec![{menus}];");
         let _ = writeln!(w, "        phai_ui::menu::shortcuts(hwnd, &menus, chosen(&me));");
         let _ = writeln!(w, "        phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));");
     }
-    if !f.toolbar.is_empty() {
+    if !os && !f.toolbar.is_empty() {
         let tools = f.toolbar.iter().filter(|t| !t.separator).map(|t| format!("phai_ui::menu::Tool {{ id: {}, label: t({}), glyph: {}, toggle: {} }}", lit(&t.id), lit(&t.label), glyph_code(Some(&t.glyph)), t.toggle)).collect::<Vec<_>>().join(", ");
         let _ = writeln!(w, "        let toolbar = phai_ui::menu::toolbar(hwnd, area, vec![{tools}], {TOOLBAR_HEIGHT}, chosen(&me));");
     }
@@ -638,7 +664,7 @@ pub fn generate(f: &FormFile) -> String {
     let _ = writeln!(w, "        let ui = {ui} {{");
     let _ = writeln!(w, "            hwnd,");
     let _ = writeln!(w, "            area,");
-    if !f.toolbar.is_empty() {
+    if !os && !f.toolbar.is_empty() {
         let _ = writeln!(w, "            toolbar,");
     }
     for c in &shown {
@@ -676,6 +702,10 @@ pub fn generate(f: &FormFile) -> String {
         for (e, h) in &c.events {
             let Some(spec) = ev::find(c.kind, e) else { continue };
             let Some(browser) = hook_event(e) else { continue };
+            // phai-ui-os hears clicks, choices and typing (step ล1); keys and the mouse come later
+            if os && !(matches!(spec.args, Args::None) && matches!(browser, "click" | "change" | "input")) {
+                continue;
+            }
             if !matches!(spec.source, Source::Hook(_) | Source::Command(_)) && e != "text_changed" {
                 continue;
             }
@@ -709,7 +739,7 @@ pub fn generate(f: &FormFile) -> String {
         }
     }
     // Context menus: a right-click (a long press on a phone) on the control that has one.
-    for c in shown.iter().filter(|c| c.kind != Kind::ContextMenu) {
+    for c in shown.iter().filter(|c| c.kind != Kind::ContextMenu && !os) {
         let Some(menu) = c.context_menu.as_ref().and_then(|m| f.control.iter().find(|x| x.kind == Kind::ContextMenu && &x.id == m)) else { continue };
         let items = items_code(&menu.context_items());
         let opening = menu.events.get("opening").map(|h| format!("call(&me, |e: &mut E, ui: &{ui}| e.{h}(ui))")).unwrap_or_else(|| "|| {}".to_string());

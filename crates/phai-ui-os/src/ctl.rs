@@ -1,0 +1,542 @@
+//! The controls as a program's code uses them - `ui.name.text()`, `ui.ok.set_enabled(false)` -
+//! the same types and methods as `phai_ui::ctl` on Windows (and phai-web's), working on what the
+//! form shows (phai-surface's `Live`).
+
+use crate::form::{ctl_of, rows, with_ctl, with_live, WORLD};
+use crate::win::HWND;
+
+/// Whether a kind is typed into (its words are what is typed).
+fn typed_in(kind: &str) -> bool {
+    matches!(kind, "edit" | "textarea" | "richtext" | "masked" | "number")
+}
+
+/// The words a control shows: a box's text, a button's, a check box's, the line chosen.
+fn text_of(h: HWND) -> String {
+    let Some((kind, id)) = ctl_of(h) else { return String::new() };
+    with_live(|l| match kind.as_str() {
+        k if typed_in(k) => l.edits.get(&id).map(|e| e.text.clone()).unwrap_or_default(),
+        "combo" => l.combos.get(&id).and_then(|c| c.chosen.and_then(|i| c.items.get(i).cloned())).or_else(|| l.text.get(&id).cloned()).unwrap_or_default(),
+        "list" | "listbox" | "checkedlist" => l.chosen(&id).map(|r| r.words.clone()).unwrap_or_default(),
+        _ => l.text.get(&id).cloned().unwrap_or_default(),
+    })
+}
+
+fn set_text_of(h: HWND, s: &str) {
+    let Some((kind, id)) = ctl_of(h) else { return };
+    let max = with_ctl(h, |c| c.max_length).flatten();
+    with_live(|l| match kind.as_str() {
+        k if typed_in(k) => {
+            let s: String = match max {
+                Some(n) => s.chars().take(n).collect(),
+                None => s.to_string(),
+            };
+            let e = l.edits.entry(id).or_default();
+            e.caret = s.len();
+            e.anchor = None;
+            e.text = s;
+        }
+        "combo" => {
+            let at = l.combos.get(&id).and_then(|c| c.items.iter().position(|x| x == s));
+            l.choose(&id, at);
+            l.set_text(&id, s);
+        }
+        "list" | "listbox" | "checkedlist" => {
+            if let Some(list) = l.lists.get_mut(&id) {
+                list.chosen = list.rows.iter().position(|r| r.words == s);
+            }
+        }
+        _ => l.set_text(&id, s),
+    })
+}
+
+fn id_of(h: HWND) -> String {
+    ctl_of(h).map(|c| c.1).unwrap_or_default()
+}
+
+/// What every control does - WinForms' Control.
+pub trait Control: Copy {
+    fn hwnd(self) -> HWND;
+    fn text(self) -> String {
+        text_of(self.hwnd())
+    }
+    fn set_text(self, s: &str) {
+        set_text_of(self.hwnd(), s)
+    }
+    fn enabled(self) -> bool {
+        let id = id_of(self.hwnd());
+        with_live(|l| !l.off.contains(&id))
+    }
+    fn set_enabled(self, on: bool) {
+        let id = id_of(self.hwnd());
+        with_live(|l| {
+            if on {
+                l.off.remove(&id);
+            } else {
+                l.off.insert(id);
+            }
+        });
+    }
+    fn visible(self) -> bool {
+        let id = id_of(self.hwnd());
+        with_live(|l| !l.hidden.contains(&id))
+    }
+    fn set_visible(self, on: bool) {
+        let id = id_of(self.hwnd());
+        with_live(|l| {
+            if on {
+                l.hidden.remove(&id);
+            } else {
+                l.hidden.insert(id);
+            }
+        });
+    }
+    fn show(self) {
+        self.set_visible(true)
+    }
+    fn hide(self) {
+        self.set_visible(false)
+    }
+    /// The keyboard to it (a text box: its caret).
+    fn focus(self) {
+        let id = id_of(self.hwnd());
+        with_live(|l| l.focus = Some(id));
+    }
+    fn focused(self) -> bool {
+        let id = id_of(self.hwnd());
+        with_live(|l| l.focus.as_deref() == Some(id.as_str()))
+    }
+    /// The words shown when the pointer rests on it (phai-surface's tips: step ล2).
+    fn set_tooltip(self, _text: &str) {}
+    /// Colours are the theme's (its CSS), as on Phai OS's forms: a control's own colour is a class
+    /// the theme names, so these change nothing here.
+    fn set_back_color(self, _css: &str) {}
+    fn set_fore_color(self, _css: &str) {}
+    fn bring_to_front(self) {}
+    fn send_to_back(self) {}
+    fn refresh(self) {}
+    fn invalidate(self) {}
+    /// The size inside it, in the form's pixels as designed - ClientSize.
+    fn client_size(self) -> (i32, i32) {
+        with_ctl(self.hwnd(), |c| (c.place.w, c.place.h)).unwrap_or((0, 0))
+    }
+    fn suspend_layout(self) {}
+    fn resume_layout(self) {}
+}
+
+macro_rules! control {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+        pub struct $name(pub HWND);
+
+        impl std::ops::Deref for $name {
+            type Target = HWND;
+            fn deref(&self) -> &HWND {
+                &self.0
+            }
+        }
+        impl From<$name> for HWND {
+            fn from(c: $name) -> HWND {
+                c.0
+            }
+        }
+        impl Control for $name {
+            fn hwnd(self) -> HWND {
+                self.0
+            }
+        }
+        #[allow(dead_code)]
+        impl $name {
+            pub fn hwnd(self) -> HWND {
+                self.0
+            }
+            pub fn text(self) -> String {
+                Control::text(self)
+            }
+            pub fn set_text(self, s: &str) {
+                Control::set_text(self, s)
+            }
+            pub fn enabled(self) -> bool {
+                Control::enabled(self)
+            }
+            pub fn set_enabled(self, on: bool) {
+                Control::set_enabled(self, on)
+            }
+            pub fn visible(self) -> bool {
+                Control::visible(self)
+            }
+            pub fn set_visible(self, on: bool) {
+                Control::set_visible(self, on)
+            }
+            pub fn show(self) {
+                Control::show(self)
+            }
+            pub fn hide(self) {
+                Control::hide(self)
+            }
+            pub fn focus(self) {
+                Control::focus(self)
+            }
+            pub fn focused(self) -> bool {
+                Control::focused(self)
+            }
+            pub fn set_tooltip(self, text: &str) {
+                Control::set_tooltip(self, text)
+            }
+            pub fn set_back_color(self, css: &str) {
+                Control::set_back_color(self, css)
+            }
+            pub fn set_fore_color(self, css: &str) {
+                Control::set_fore_color(self, css)
+            }
+            pub fn bring_to_front(self) {}
+            pub fn send_to_back(self) {}
+            pub fn refresh(self) {}
+            pub fn invalidate(self) {}
+            pub fn client_size(self) -> (i32, i32) {
+                Control::client_size(self)
+            }
+            pub fn suspend_layout(self) {}
+            pub fn resume_layout(self) {}
+        }
+    };
+}
+
+control!(Label);
+control!(Button);
+control!(CheckBox);
+control!(RadioButton);
+control!(TextBox);
+control!(RichTextBox);
+control!(MaskedTextBox);
+control!(ComboBox);
+control!(ListBox);
+control!(CheckedListBox);
+control!(NumericUpDown);
+control!(TrackBar);
+control!(ProgressBar);
+control!(GroupBox);
+control!(Panel);
+control!(StatusBar);
+control!(PictureBox);
+
+impl Button {
+    /// A click, as the pointer would make it: its method runs.
+    pub fn perform_click(self) {
+        crate::form::fire(self.0, "click");
+    }
+}
+
+fn checked_of(h: HWND) -> bool {
+    let id = id_of(h);
+    with_live(|l| l.checked.contains(&id))
+}
+
+impl CheckBox {
+    pub fn checked(self) -> bool {
+        checked_of(self.0)
+    }
+    pub fn set_checked(self, on: bool) {
+        crate::form::set_checked(self.0, on)
+    }
+}
+
+impl RadioButton {
+    pub fn checked(self) -> bool {
+        checked_of(self.0)
+    }
+    pub fn set_checked(self, on: bool) {
+        crate::form::set_checked(self.0, on)
+    }
+}
+
+macro_rules! text_edit {
+    ($name:ident) => {
+        impl $name {
+            pub fn clear(self) {
+                self.set_text("");
+            }
+            pub fn append_text(self, s: &str) {
+                let t = self.text();
+                self.set_text(&format!("{t}{s}"));
+            }
+            pub fn select_all(self) {
+                let id = id_of(self.0);
+                with_live(|l| {
+                    if let Some(e) = l.edits.get_mut(&id) {
+                        e.anchor = Some(0);
+                        e.caret = e.text.len();
+                    }
+                });
+            }
+            /// Whether it cannot be typed in. (Typing is stopped by the window: step ล2 draws it
+            /// as read-only too.)
+            pub fn read_only(self) -> bool {
+                with_ctl(self.0, |c| c.read_only).unwrap_or(false)
+            }
+            pub fn set_read_only(self, on: bool) {
+                with_ctl(self.0, |c| c.read_only = on);
+            }
+            /// The most letters it takes.
+            pub fn set_max_length(self, n: i32) {
+                with_ctl(self.0, |c| c.max_length = usize::try_from(n).ok().filter(|n| *n > 0));
+            }
+            /// Its words line by line.
+            pub fn lines(self) -> Vec<String> {
+                self.text().lines().map(str::to_string).collect()
+            }
+        }
+    };
+}
+
+text_edit!(TextBox);
+text_edit!(RichTextBox);
+text_edit!(MaskedTextBox);
+
+impl MaskedTextBox {
+    /// What was typed.
+    pub fn value(self) -> String {
+        self.text()
+    }
+    pub fn mask_completed(self) -> bool {
+        !self.text().is_empty()
+    }
+}
+
+/// A list's or combo's lines, read.
+fn lines_of(h: HWND) -> Vec<String> {
+    let Some((kind, id)) = ctl_of(h) else { return Vec::new() };
+    with_live(|l| {
+        if kind == "combo" {
+            l.combos.get(&id).map(|c| c.items.clone()).unwrap_or_default()
+        } else {
+            l.lists.get(&id).map(|x| x.rows.iter().map(|r| r.words.clone()).collect()).unwrap_or_default()
+        }
+    })
+}
+
+/// A list's or combo's lines changed by `f`, the choice kept on the same line where it can be.
+fn change_lines(h: HWND, f: impl FnOnce(&mut Vec<String>, &mut Option<usize>)) {
+    let Some((kind, id)) = ctl_of(h) else { return };
+    with_live(|l| {
+        if kind == "combo" {
+            let c = l.combos.entry(id).or_default();
+            let mut chosen = c.chosen;
+            f(&mut c.items, &mut chosen);
+            c.chosen = chosen.filter(|i| *i < c.items.len());
+        } else {
+            let list = l.lists.entry(id).or_default();
+            let mut lines: Vec<String> = list.rows.iter().map(|r| r.words.clone()).collect();
+            let mut chosen = list.chosen;
+            f(&mut lines, &mut chosen);
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            list.rows = rows(&refs);
+            list.chosen = chosen.filter(|i| *i < list.rows.len());
+            list.marked.retain(|i| *i < list.rows.len());
+        }
+    });
+}
+
+fn chosen_of(h: HWND) -> Option<usize> {
+    let (kind, id) = ctl_of(h)?;
+    with_live(|l| if kind == "combo" { l.chosen_index(&id) } else { l.lists.get(&id).and_then(|x| x.chosen) })
+}
+
+macro_rules! items {
+    ($name:ident) => {
+        impl $name {
+            /// A line at the end: its place.
+            pub fn items_add(self, s: &str) -> usize {
+                let mut at = 0;
+                change_lines(self.0, |v, _| {
+                    v.push(s.to_string());
+                    at = v.len() - 1;
+                });
+                at
+            }
+            pub fn items_insert(self, at: usize, s: &str) {
+                change_lines(self.0, |v, chosen| {
+                    let at = at.min(v.len());
+                    v.insert(at, s.to_string());
+                    if let Some(c) = chosen.as_mut().filter(|c| **c >= at) {
+                        *c += 1;
+                    }
+                });
+            }
+            pub fn items_remove_at(self, at: usize) {
+                change_lines(self.0, |v, chosen| {
+                    if at < v.len() {
+                        v.remove(at);
+                        *chosen = match *chosen {
+                            Some(c) if c == at => None,
+                            Some(c) if c > at => Some(c - 1),
+                            c => c,
+                        };
+                    }
+                });
+            }
+            pub fn items_clear(self) {
+                change_lines(self.0, |v, chosen| {
+                    v.clear();
+                    *chosen = None;
+                });
+            }
+            pub fn items_count(self) -> usize {
+                lines_of(self.0).len()
+            }
+            pub fn item(self, at: usize) -> String {
+                lines_of(self.0).get(at).cloned().unwrap_or_default()
+            }
+            pub fn items(self) -> Vec<String> {
+                lines_of(self.0)
+            }
+            pub fn selected_index(self) -> Option<usize> {
+                chosen_of(self.0)
+            }
+            pub fn set_selected_index(self, i: Option<usize>) {
+                change_lines(self.0, |v, chosen| *chosen = i.filter(|i| *i < v.len()));
+            }
+            pub fn selected_item(self) -> Option<String> {
+                self.selected_index().map(|i| self.item(i))
+            }
+            pub fn find_string_exact(self, s: &str) -> Option<usize> {
+                lines_of(self.0).iter().position(|x| x == s)
+            }
+            pub fn find_string(self, prefix: &str) -> Option<usize> {
+                let p = prefix.to_lowercase();
+                lines_of(self.0).iter().position(|x| x.to_lowercase().starts_with(&p))
+            }
+            pub fn begin_update(self) {}
+            pub fn end_update(self) {}
+        }
+    };
+}
+
+items!(ComboBox);
+items!(ListBox);
+items!(CheckedListBox);
+
+impl ListBox {
+    /// Every chosen line - SelectedIndices.
+    pub fn selected_indices(self) -> Vec<usize> {
+        let id = id_of(self.0);
+        with_live(|l| l.lists.get(&id).map(|x| x.selected().into_iter().collect()).unwrap_or_default())
+    }
+}
+
+/// A progress bar's or slider's value, kept as 0 to 1 for phai-surface.
+fn number(h: HWND) -> i32 {
+    let id = id_of(h);
+    let (lo, hi) = with_ctl(h, |c| c.range).unwrap_or((0, 100));
+    let v = with_live(|l| l.value.get(&id).copied().unwrap_or(0.0));
+    lo + ((hi - lo) as f32 * v).round() as i32
+}
+
+fn set_number(h: HWND, v: i32) {
+    let id = id_of(h);
+    let (lo, hi) = with_ctl(h, |c| c.range).unwrap_or((0, 100));
+    let at = if hi > lo { (v.clamp(lo, hi) - lo) as f32 / (hi - lo) as f32 } else { 0.0 };
+    with_live(|l| {
+        l.value.insert(id, at);
+    });
+}
+
+impl ProgressBar {
+    pub fn value(self) -> i32 {
+        number(self.0)
+    }
+    pub fn set_value(self, v: i32) {
+        set_number(self.0, v)
+    }
+    pub fn increment(self, n: i32) {
+        self.set_value(self.value() + n)
+    }
+    pub fn perform_step(self) {
+        self.increment(10)
+    }
+}
+
+impl TrackBar {
+    pub fn value(self) -> i32 {
+        number(self.0)
+    }
+    pub fn set_value(self, v: i32) {
+        set_number(self.0, v)
+    }
+}
+
+impl StatusBar {
+    /// The words in part `part` (from 0): one line here, its parts side by side.
+    pub fn set_part_text(self, part: usize, text: &str) {
+        let id = id_of(self.0);
+        WORLD.with(|w| {
+            let mut w = w.borrow_mut();
+            let key = format!("{id}#parts");
+            let mut parts: Vec<String> = w.live.as_ref().and_then(|l| l.text.get(&key)).map(|s| s.split('\u{1f}').map(str::to_string).collect()).unwrap_or_default();
+            if parts.len() <= part {
+                parts.resize(part + 1, String::new());
+            }
+            parts[part] = text.to_string();
+            if let Some(l) = w.live.as_mut() {
+                l.set_text(&key, parts.join("\u{1f}"));
+                l.set_text(&id, parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join("   "));
+            }
+        });
+    }
+    pub fn set_parts(self, _widths: &[i32]) {}
+}
+
+impl PictureBox {
+    /// A picture from a file: PNG and the rest come with step ล3; until then its icon or nothing.
+    pub fn load(self, _path: &str) {}
+}
+
+/// A timer - WinForms' Timer: its tick every so many milliseconds while it runs (the window
+/// ticks it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Timer(pub usize);
+
+impl Timer {
+    pub fn start(self) {
+        WORLD.with(|w| {
+            if let Some(t) = w.borrow_mut().timers.get_mut(self.0) {
+                if !t.running {
+                    t.running = true;
+                    t.next = std::time::Instant::now() + std::time::Duration::from_millis(t.ms as u64);
+                }
+            }
+        });
+    }
+    pub fn stop(self) {
+        WORLD.with(|w| {
+            if let Some(t) = w.borrow_mut().timers.get_mut(self.0) {
+                t.running = false;
+            }
+        });
+    }
+    pub fn enabled(self) -> bool {
+        WORLD.with(|w| w.borrow().timers.get(self.0).is_some_and(|t| t.running))
+    }
+    pub fn set_enabled(self, on: bool) {
+        if on {
+            self.start()
+        } else {
+            self.stop()
+        }
+    }
+    pub fn interval(self) -> u32 {
+        WORLD.with(|w| w.borrow().timers.get(self.0).map(|t| t.ms).unwrap_or(0))
+    }
+    pub fn set_interval(self, ms: u32) {
+        let was = self.enabled();
+        self.stop();
+        WORLD.with(|w| {
+            if let Some(t) = w.borrow_mut().timers.get_mut(self.0) {
+                t.ms = ms.max(1);
+            }
+        });
+        if was {
+            self.start();
+        }
+    }
+}

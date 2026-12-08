@@ -51,12 +51,32 @@ pub fn forms_in(p: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// A project's forms: every form under `root` but a `templates` folder's (Studio's raw material
+/// for new projects: their code is written when a project is made from them).
+pub fn project_forms(root: &Path) -> Vec<PathBuf> {
+    forms_in(root).into_iter().filter(|f| !f.strip_prefix(root).unwrap_or(f).components().any(|c| c.as_os_str() == "templates")).collect()
+}
+
+/// Every form's code under `root` written again where it is not what this Studio writes (an
+/// older Studio's, a form changed outside Studio, a hand's edit): only `_ui.rs` (and `os/`),
+/// never the program's own code. Studio does it as a project opens and before each build, so a
+/// form's code is never left behind (the owner, 2026-12-08: "เปิดมาก็ทำ buffer").
+pub fn refresh(root: &Path) -> Outcome {
+    run_with(&project_forms(root), false, true)
+}
+
 fn same_text(a: &str, b: &str) -> bool {
     a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
 }
 
 /// Each form in `forms` read, checked and its code written (or, with `check`, compared).
 pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
+    run_with(forms, check, false)
+}
+
+/// [`run`]; `only_code`: the forms' `_ui.rs` (and `os/`) alone - no new `<name>.rs`, main.rs or
+/// Thai table touched.
+pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
     let mut out = Outcome::default();
     for form in forms {
         out.forms += 1;
@@ -86,7 +106,21 @@ pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
                 out.written.push(ui_path.clone());
             }
         }
-        if check {
+        // A project made ready for Linux (src/os/): its forms' code there kept in step too.
+        if let Some(os) = form.parent().map(|d| d.join("os")).filter(|d| d.is_dir() && !phai_form::surface::is_phai(&f)) {
+            let os_path = os.join(format!("{file}_ui.rs"));
+            let code = phai_form::os::generate(&f);
+            if !std::fs::read_to_string(&os_path).ok().is_some_and(|c| same_text(&c, &code)) {
+                if check {
+                    out.stale.push(os_path);
+                } else if let Err(e) = std::fs::write(&os_path, &code) {
+                    out.failed.push((os_path, e.to_string()));
+                } else {
+                    out.written.push(os_path);
+                }
+            }
+        }
+        if check || only_code {
             continue;
         }
         // A code editor on the form: the project names phai-editor.
@@ -192,6 +226,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("src")).unwrap();
         d
+    }
+
+    /// Opening or building a project: a form's code left behind (an older Studio's, a hand's
+    /// edit) written again, its `os/` too; the program's own code, main.rs, a template's form and
+    /// code already in step left alone.
+    #[test]
+    fn a_projects_forms_code_is_never_left_behind() {
+        let d = scratch("refresh");
+        let main = "mod orders;\nmod orders_ui;\nfn main() {}\n";
+        std::fs::write(d.join("src").join("main.rs"), main).unwrap();
+        let mut f = crate::project::first_form();
+        f.form.name = "Orders".into();
+        std::fs::write(d.join("src").join("orders.phf"), f.to_toml()).unwrap();
+        std::fs::write(d.join("src").join("orders_ui.rs"), "// an older Studio's code\n").unwrap();
+        std::fs::create_dir_all(d.join("src").join("os")).unwrap();
+        std::fs::create_dir_all(d.join("templates")).unwrap();
+        std::fs::write(d.join("templates").join("blank.phf"), f.to_toml()).unwrap();
+        let o = refresh(&d);
+        assert!(o.failed.is_empty(), "{:?}", o.failed);
+        assert_eq!(o.forms, 1, "a template's form is not the project's");
+        assert_eq!(o.written.len(), 2, "{:?}", o.written);
+        let ui = std::fs::read_to_string(d.join("src").join("orders_ui.rs")).unwrap();
+        assert!(ui.contains("pub struct OrdersUi"), "{ui}");
+        assert!(std::fs::read_to_string(d.join("src").join("os").join("orders_ui.rs")).unwrap().contains("for Linux"));
+        assert!(!d.join("src").join("orders.rs").exists(), "the program's own code is not made here");
+        assert_eq!(std::fs::read_to_string(d.join("src").join("main.rs")).unwrap(), main);
+        assert!(!d.join("templates").join("blank_ui.rs").exists());
+        // in step now: nothing written the second time
+        assert!(refresh(&d).written.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

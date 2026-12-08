@@ -1367,7 +1367,7 @@ impl<'a> Form<'a> {
         if self.pane_over(area, live, x, y) {
             return None;
         }
-        let (c, _) = self.controls.iter().zip(self.layout_live(area, live)).rev().find(|(c, r)| c.kind == Kind::Check && !live.hidden.contains(c.id) && r.contains(x, y))?;
+        let (c, _) = self.controls.iter().zip(self.layout_live(area, live)).rev().find(|(c, r)| c.kind == Kind::Check && !live.hidden.contains(c.id) && !live.off.contains(c.id) && r.contains(x, y))?;
         if !live.checked.remove(c.id) {
             live.checked.insert(c.id.to_string());
         }

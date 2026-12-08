@@ -73,9 +73,8 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
             Some(n) => names.push((n, d.clone())),
             None => seen.push(Seen { project: name_of(d), what: "ไม่มีไฟล์โปรเจกต์ .phj (Studio สร้างให้ได้: File > Open แล้วเลือกโฟลเดอร์)".into(), path: d.clone() }),
         }
-        // a `templates` folder's forms are Studio's raw material for new projects: their code is
-        // written when a project is made from them, so they have none of their own
-        let forms: Vec<PathBuf> = crate::gen::forms_in(d).into_iter().filter(|f| !f.strip_prefix(d).unwrap_or(f).components().any(|c| c.as_os_str() == "templates")).collect();
+        // a `templates` folder's forms are Studio's raw material for new projects: not counted
+        let forms: Vec<PathBuf> = crate::gen::project_forms(d);
         let out = crate::gen::run(&forms, true);
         for ui in out.stale {
             seen.push(Seen { project: name_of(d), what: "โค้ดของฟอร์มไม่ตรงกับที่ Studio รุ่นนี้เขียน (แก้ _ui.rs ด้วยมือ แก้ฟอร์มนอก Studio หรือเขียนโดย Studio รุ่นเก่า) - เปิดฟอร์มใน Studio แล้วบันทึก หรือ phai-studio --gen".into(), path: ui });

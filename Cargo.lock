@@ -1542,6 +1542,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-app"
+version = "0.1.0"
+dependencies = [
+ "phai-display",
+ "phai-icon",
+ "phai-input",
+ "phai-surface",
+ "phai-wayland",
+]
+
+[[package]]
 name = "phai-chart"
 version = "0.2.25"
 
@@ -1573,6 +1584,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-dbus"
+version = "0.1.0"
+
+[[package]]
 name = "phai-debug"
 version = "0.2.25"
 dependencies = [
@@ -1588,6 +1603,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-directory"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+ "phai-json",
+]
+
+[[package]]
+name = "phai-display"
+version = "0.1.0"
+dependencies = [
+ "phai-crypto",
+ "phai-directory",
+ "phai-drm",
+ "phai-font",
+ "phai-icon",
+ "phai-image",
+ "phai-init",
+ "phai-input",
+ "phai-install",
+ "phai-ipc",
+ "phai-json",
+ "phai-surface",
+ "phai-sys",
+ "phai-wayland",
+ "phai-wifi",
+]
+
+[[package]]
+name = "phai-drm"
+version = "0.1.0"
+
+[[package]]
 name = "phai-editor"
 version = "0.2.25"
 dependencies = [
@@ -1598,6 +1646,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-font"
+version = "0.1.0"
+
+[[package]]
 name = "phai-form"
 version = "0.2.25"
 dependencies = [
@@ -1606,6 +1658,10 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "windows",
 ]
+
+[[package]]
+name = "phai-fs"
+version = "0.1.0"
 
 [[package]]
 name = "phai-gallery"
@@ -1624,8 +1680,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-gzip"
+version = "0.1.0"
+
+[[package]]
 name = "phai-icon"
 version = "0.2.25"
+
+[[package]]
+name = "phai-image"
+version = "0.1.0"
+dependencies = [
+ "phai-gzip",
+]
+
+[[package]]
+name = "phai-init"
+version = "0.1.0"
+
+[[package]]
+name = "phai-input"
+version = "0.1.0"
+
+[[package]]
+name = "phai-install"
+version = "0.1.0"
+dependencies = [
+ "phai-fs",
+ "phai-sys",
+]
+
+[[package]]
+name = "phai-ipc"
+version = "0.1.0"
+dependencies = [
+ "phai-json",
+ "phai-sys",
+]
+
+[[package]]
+name = "phai-json"
+version = "0.1.0"
 
 [[package]]
 name = "phai-pack"
@@ -1711,6 +1806,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-sys"
+version = "0.1.0"
+
+[[package]]
 name = "phai-theme"
 version = "0.2.25"
 
@@ -1729,6 +1828,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-ui-os"
+version = "0.2.25"
+dependencies = [
+ "phai-app",
+ "phai-surface",
+]
+
+[[package]]
 name = "phai-update"
 version = "0.2.25"
 dependencies = [
@@ -1736,6 +1843,13 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "windows",
+]
+
+[[package]]
+name = "phai-wayland"
+version = "0.1.0"
+dependencies = [
+ "phai-xml",
 ]
 
 [[package]]
@@ -1759,6 +1873,17 @@ dependencies = [
 [[package]]
 name = "phai-webview"
 version = "0.2.25"
+
+[[package]]
+name = "phai-wifi"
+version = "0.1.0"
+dependencies = [
+ "phai-dbus",
+]
+
+[[package]]
+name = "phai-xml"
+version = "0.1.0"
 
 [[package]]
 name = "pin-project-lite"
