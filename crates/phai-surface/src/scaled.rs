@@ -84,6 +84,21 @@ impl Painter for Scaled<'_> {
     fn width_face(&mut self, face: &str, s: &str, size: f32, bold: bool) -> f32 {
         self.inner.width_face(face, s, size * self.scale, bold) / self.scale
     }
+    fn text_styled(&mut self, face: Option<&str>, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool, italic: bool) -> f32 {
+        let (x, b) = (self.n(x), self.n(baseline));
+        self.inner.text_styled(face, s, size * self.scale, x, b, color, bold, italic) / self.scale
+    }
+    fn text_run(&mut self, f: &crate::RunFace, s: &str, x: i32, baseline: i32, color: Rgb) -> f32 {
+        let (x, b) = (self.n(x), self.n(baseline));
+        self.inner.text_run(&crate::RunFace { size: f.size * self.scale, ..*f }, s, x, b, color) / self.scale
+    }
+    fn width_run(&mut self, f: &crate::RunFace, s: &str) -> f32 {
+        self.inner.width_run(&crate::RunFace { size: f.size * self.scale, ..*f }, s) / self.scale
+    }
+    fn metrics_run(&mut self, f: &crate::RunFace) -> Option<crate::RunMetrics> {
+        let k = self.scale;
+        self.inner.metrics_run(&crate::RunFace { size: f.size * k, ..*f }).map(|m| crate::RunMetrics { ascent: m.ascent / k, descent: m.descent / k, gap: m.gap / k })
+    }
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
         let (name, px, units) = self.icon_name(name);
         // centred on where the icon's middle would be at its own units
@@ -229,5 +244,49 @@ mod tests {
         assert_eq!(log.width_face("Sarabun", "abcd", 12.0, false), log.width("abcd", 12.0, false));
         log.text_face("Sarabun", "ab", 12.0, 10, 20, (0, 0, 0), false);
         assert_eq!(log.words[0], (12.0, 10, 20));
+    }
+
+    /// A document's run at 150 %: its face, bold and slant passed on, its size and place scaled
+    /// as words are, its width and its line's room given back in the form's units.
+    #[test]
+    fn a_document_s_runs_are_scaled_as_words_are() {
+        #[derive(Default)]
+        struct Runs {
+            drawn: Vec<(Option<String>, f32, bool, bool, i32, i32)>,
+        }
+        impl Painter for Runs {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+            fn text_run(&mut self, f: &crate::RunFace, s: &str, x: i32, b: i32, _: Rgb) -> f32 {
+                self.drawn.push((f.face.map(str::to_string), f.size, f.bold, f.italic, x, b));
+                self.width_run(f, s)
+            }
+            fn width_run(&mut self, f: &crate::RunFace, s: &str) -> f32 {
+                s.chars().count() as f32 * f.size * 0.6
+            }
+            fn metrics_run(&mut self, f: &crate::RunFace) -> Option<crate::RunMetrics> {
+                Some(crate::RunMetrics { ascent: f.size, descent: f.size / 4.0, gap: 0.0 })
+            }
+        }
+        let mut log = Runs::default();
+        let mut s = Scaled { inner: &mut log, scale: 1.5 };
+        let f = crate::RunFace { face: Some("Sarabun"), size: 20.0, bold: true, italic: true };
+        assert_eq!(s.text_run(&f, "ไผ่ab", 10, 20, (0, 0, 0)), 60.0, "the width in the form's units");
+        assert_eq!(s.width_run(&f, "ab"), 24.0);
+        assert_eq!(s.metrics_run(&f), Some(crate::RunMetrics { ascent: 20.0, descent: 5.0, gap: 0.0 }));
+        assert_eq!(log.drawn, vec![(Some("Sarabun".into()), 30.0, true, true, 15, 30)]);
+        // a painter that reads no fonts: no room said, the words drawn as styled words
+        let mut plain = Log::default();
+        let mut s = Scaled { inner: &mut plain, scale: 2.0 };
+        assert_eq!(s.metrics_run(&f), None);
+        assert_eq!(s.width_run(&crate::RunFace { face: None, size: 10.0, bold: false, italic: false }, "abcd"), 20.0);
     }
 }

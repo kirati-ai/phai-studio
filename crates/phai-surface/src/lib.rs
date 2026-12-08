@@ -132,6 +132,27 @@ pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
     (a as u32) << 24 | m(r) << 16 | m(g) << 8 | m(b)
 }
 
+/// A run of a document's words as a painter draws it ([`Painter::text_run`]): the face's family
+/// (none: the painter's own), its size in the page's pixels (exact: a document is not grown with
+/// the desktop's text size), bold and slanted.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RunFace<'a> {
+    pub face: Option<&'a str>,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// The room a line of a face takes at a size, in pixels ([`Painter::metrics_run`]): above the
+/// baseline, below it, and the extra a line takes besides (Windows' external leading). Word's line
+/// of single spacing is their sum.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RunMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+    pub gap: f32,
+}
+
 /// What the program drawing a form gives it: its canvas, its text, its icons.
 pub trait Painter {
     /// A rectangle of one colour, blended over what is there.
@@ -185,6 +206,27 @@ pub trait Painter {
             Some(f) => self.text_face(f, s, size, x, baseline, color, bold),
             None => self.text(s, size, x, baseline, color, bold),
         }
+    }
+    /// A document's run of words ([`RunFace`]: its face, bold and slanted, at its exact size, which
+    /// the desktop's text size does not change) at `x`, its baseline at `baseline`; gives its
+    /// width. A family with no italic face is leaned, one with no bold face made heavier, as
+    /// Word does. A painter with no faces draws it as [`Painter::text_styled`].
+    fn text_run(&mut self, f: &RunFace, s: &str, x: i32, baseline: i32, color: Rgb) -> f32 {
+        self.text_styled(f.face, s, f.size, x, baseline, color, f.bold, f.italic)
+    }
+    /// How wide a document's run would be ([`Painter::text_run`]).
+    fn width_run(&mut self, f: &RunFace, s: &str) -> f32 {
+        match f.face {
+            Some(n) => self.width_face(n, s, f.size, f.bold),
+            None => self.width(s, f.size, f.bold),
+        }
+    }
+    /// The room a line of the run's face takes at its size, in pixels, as Word sets a line of
+    /// single spacing ([`RunMetrics`]); None when the painter cannot read fonts (the program then
+    /// guesses from the size).
+    fn metrics_run(&mut self, f: &RunFace) -> Option<RunMetrics> {
+        let _ = f;
+        None
     }
     /// Phai's 16 px icon `name` (assets/icons in phai-os), its top-left at (x, y).
     fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb);
