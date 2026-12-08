@@ -1843,7 +1843,8 @@ pub fn window_grove(live: &Live) -> Option<sheet::Grove> {
 /// look then). Frosted (`backdrop-filter: blur()`) over the window's grove: the grove under it
 /// blurred, its see-through colour over that; with no grove (a form over Phai Desktop's own
 /// wallpaper: the window switcher), the painter's frost as dark as the background's alpha
-/// ([`Painter::frost`]), its `box-shadow` under it and its border round it.
+/// ([`Painter::frost`]) with its `background` over it (a see-through emerald: Snap's target), its
+/// `box-shadow` under it and its border round it.
 fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: Option<(&sheet::Grove, Rect, f32, &[backdrop::GlassBox], [f32; 2])>) -> bool {
     let Some(bg) = st.background else { return false };
     let fill = rgba(bg.r, bg.g, bg.b, bg.a);
@@ -1893,10 +1894,9 @@ fn css_box(p: &mut dyn Painter, r: Rect, st: &sheet::Style, corner: f32, frost: 
             if matches!(st.shadow, Some(Some(_))) {
                 p.shadow(r, rad);
             }
-            p.frost(r, rad, bg.a as f32 / 255.0);
-            if width > 0.0 {
-                p.round(r, rad, &mut |_, _, d| if d > -width - 0.2 { rim } else { 0 });
-            }
+            // what is behind blurred, then the box's own colour over it by its alpha, then its rim
+            p.frost(r, rad, 0.0);
+            p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill });
         }
         None => p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill }),
     }
@@ -3083,6 +3083,38 @@ menu:hover { background: rgba(52, 211, 153, 0.31); }", "");
         assert_eq!((small.w, small.h), (2, 2), "never made larger");
         assert_eq!(Picture::shrunk(&[], 0, 0, 220, 150), None);
         assert_eq!(Picture::shrunk(&px[..3], 2, 2, 220, 150), None, "fewer pixels than it says");
+    }
+
+    /// Snap's menu and target in forms (phai-display): a see-through button with no backdrop effect
+    /// (`backdrop-filter: none`) is a flat tile, not a water drop, its hover colour under the
+    /// pointer; a frosted card with no grove behind it has its own colour over the frost.
+    #[test]
+    fn flat_tiles_and_a_coloured_frost() {
+        static FORM: Form = Form {
+            name: "Snap",
+            title: "",
+            size: [200, 120],
+            controls: &[
+                ctl(Kind::Panel, "card", "", [0, 0, 200, 120], LEFT | TOP | RIGHT | BOTTOM, "card success", "", ""),
+                ctl(Kind::Button, "left", "", [10, 10, 40, 100], LEFT | TOP, "ghost", "", ""),
+                ctl(Kind::Button, "right", "", [60, 10, 40, 100], LEFT | TOP, "ghost", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 200, 120);
+        let mut live = Live::default();
+        live.css = sheet::layered("panel.card.success { border-radius: 12px; background: rgba(52, 211, 153, 0.16); backdrop-filter: blur(12px); border-color: rgba(52, 211, 153, 0.86); border-width: 2px; }
+button.ghost { background: rgba(255, 255, 255, 0.13); backdrop-filter: none; border-radius: 5px; box-shadow: none; }
+button.ghost:hover { background: #34d399; }", "");
+        let mut s = Springs::default();
+        s.set(&FORM.key(&FORM.controls[2]), 1.0);
+        let mut p = Paper::new(200, 120);
+        draw(&mut p, &FORM, area, &live, Some(&s));
+        assert!(p.glass.contains(&area), "frosted: {:?}", p.glass);
+        assert_eq!(p.at(100, 1), rgba(52, 211, 153, 219), "its rim");
+        assert_eq!(p.at(150, 60), rgba(52, 211, 153, 41), "its own colour over the frost");
+        assert!(p.water.is_empty(), "no water drops: {:?}", p.water);
+        assert_eq!(p.at(30, 60), rgba(255, 255, 255, 33), "a flat tile");
+        assert_eq!(p.at(80, 60), rgba(0x34, 0xd3, 0x99, 255), "lit under the pointer");
     }
 
     /// A window switcher in a form (phai-display's Alt+Tab): its card frosted from the project's

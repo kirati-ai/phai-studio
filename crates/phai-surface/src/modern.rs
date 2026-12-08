@@ -173,8 +173,10 @@ pub fn css_button(p: &mut dyn Painter, r: Rect, rest: &crate::sheet::Style, over
     let clear = Color { r: 255, g: 255, b: 255, a: 0 };
     let a = rest.background.unwrap_or(clear);
     let bg = mix(a, over.background.unwrap_or(a), swell);
-    if bg.a == 255 {
-        let fill = rgba(bg.r, bg.g, bg.b, 255);
+    // opaque, or see-through with no backdrop effect (`backdrop-filter: none`: a flat tile of that
+    // colour over what is behind, as Snap's zones; Phai Desktop, 2026-12-09): a plain rounded fill
+    if bg.a == 255 || rest.blur == Some(0) {
+        let fill = rgba(bg.r, bg.g, bg.b, bg.a);
         let width = rest.border_width.unwrap_or(if rest.border_color.is_some() { 1 } else { 0 }) as f32;
         let rim = rest.border_color.map(|c| rgba(c.r, c.g, c.b, c.a)).unwrap_or(fill);
         p.round(r, rad, &mut |_, _, d| if width > 0.0 && d > -width - 0.2 { rim } else { fill });

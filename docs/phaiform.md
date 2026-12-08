@@ -1064,6 +1064,9 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   วาดเป็นแก้วฝ้าของ painter (`Painter::frost`) มืดเท่า alpha ของ `background`, มี `box-shadow` = เงาใต้ (`Painter::shadow`),
   `border-color` = เส้นรอบ (เดิมวาดเป็นสีทึบ)
 - ตัวอย่าง: `phai-os/crates/phai-display/src/switcher.phf` (การ์ดแก้วฝ้าของ `desktop.css` กับ list `cards`), `switcher.rs`
+- (2026-12-09, Snap) การ์ดแก้วฝ้าแบบนี้วาดแก้วฝ้าก่อน แล้ว `background` ทับตาม alpha ของมัน (สีเขียวโปร่งของเป้าหมาย Snap ได้);
+  ปุ่มที่ CSS ให้พื้นโปร่ง + `backdrop-filter: none` = แผ่นเรียบสีนั้น ไม่ใช่หยดน้ำ (`modern::css_button`) ใช้กับช่องของเมนู Snap
+  (`button.ghost` ใน `desktop.css`, ฟอร์ม `snap.phf`: 11 ปุ่มวางตามช่องของแต่ละแบบ, `snap_target.phf`: `panel.card.success`)
 
 ### แถวของรูปภาพ (`MenuItem::cards`, สไตล์ตารางของปล้องไผ่; 2026-12-08) และเมนูที่เปิดขึ้นข้างบน (`Menu::above`)
 
