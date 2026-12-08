@@ -845,12 +845,11 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     // the body: a band of glass, lit along its top edge, a quiet line under it
     let body = Rect::new(r.x, r.y + TABS_H, r.w, r.h - TABS_H);
     if t.glass {
-        // darker toward the bottom, as light falling on glass from above
-        let (y0, h) = (body.y, body.h.max(1) as f32);
-        p.round(body, 0.0, &mut |_, y, _| {
-            let k = ((y - y0) as f32 / h).clamp(0.0, 1.0);
-            rgba(4, (22.0 - 8.0 * k) as u8, (15.0 - 5.0 * k) as u8, (120.0 + 70.0 * k) as u8)
-        });
+        // darker toward the bottom, as light falling on glass from above: one colour a row, so a
+        // row at a time (asked of the painter pixel by pixel it was most of a frame: 8 ms at 150 %)
+        for (y, color) in glass_rows(body) {
+            p.fill(Rect::new(body.x, y, body.w, 1), color);
+        }
         p.fill(Rect::new(body.x, body.y, body.w, 1), rgba(150, 255, 200, 70));
     } else {
         p.fill(body, Theme::solid(t.bar));
@@ -943,6 +942,15 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     // KeyTips (Alt): a letter on each tab, or on each command of the tab shown
     crate::keytips::draw(p, spec, st, &placed, &folded, t);
     remember(key, placed);
+}
+
+/// The ribbon's glass body, row by row (the form's units): darker toward the bottom.
+fn glass_rows(body: Rect) -> impl Iterator<Item = (i32, u32)> {
+    let (y0, h) = (body.y, body.h.max(1) as f32);
+    (body.y..body.bottom()).map(move |y| {
+        let k = ((y - y0) as f32 / h).clamp(0.0, 1.0);
+        (y, rgba(4, (22.0 - 8.0 * k) as u8, (15.0 - 5.0 * k) as u8, (120.0 + 70.0 * k) as u8))
+    })
 }
 
 fn find_item(spec: &Spec, tab: usize, id: &str) -> Option<Item> {
@@ -1178,6 +1186,22 @@ fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The glass body is a row of one colour each, every row of it once, top to bottom, darker as it goes
+    /// down (a ribbon of any height, none at all, one row): no pixel of it asked for one by one.
+    #[test]
+    fn the_glass_body_is_drawn_a_row_at_a_time() {
+        for body in [Rect::new(0, 30, 1360, 76), Rect::new(5, 0, 10, 1), Rect::new(0, 40, 800, 0), Rect::new(0, -10, 200, 500)] {
+            let rows: Vec<(i32, u32)> = glass_rows(body).collect();
+            assert_eq!(rows.len() as i32, body.h.max(0));
+            assert!(rows.iter().enumerate().all(|(n, &(y, _))| y == body.y + n as i32), "each row once, in order");
+            assert!(rows.windows(2).all(|w| (w[1].1 >> 24) >= (w[0].1 >> 24)), "darker toward the bottom");
+            if let (Some(a), Some(b)) = (rows.first(), rows.last()) {
+                assert_eq!(a.1 >> 24, 120, "the top as light falls on it");
+                assert!(body.h < 2 || (b.1 >> 24) > 180, "the bottom");
+            }
+        }
+    }
 
     /// Measures words as 7 pixels a letter and keeps the pictures drawn.
     #[derive(Default)]
