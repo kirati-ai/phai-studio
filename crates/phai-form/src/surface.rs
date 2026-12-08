@@ -269,12 +269,19 @@ fn lit(s: &str) -> String {
 
 /// `<name>_ui.rs` of a form for Phai OS. `from` is the form file's name, for the header.
 pub fn generate(f: &FormFile, from: &str) -> String {
-    generate_with(f, from, &[])
+    generate_with(f, from, &[], &[])
+}
+
+/// The name of the static holding a language's words: `WORDS_EN`, `WORDS_ZH_HANT`.
+fn words_static(lang: &str) -> String {
+    format!("WORDS_{}", lang.to_ascii_uppercase().replace('-', "_"))
 }
 
 /// As [`generate`], with the files the theme imports built in (a theme pack the project carries:
-/// the name the sheet asks for, its `include_str!` path; codegen's `Options::theme_files`).
-pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)]) -> String {
+/// the name the sheet asks for, its `include_str!` path; codegen's `Options::theme_files`) and
+/// the form's string tables (`tables`: each language and its `.phs`'s text; codegen's
+/// `Options::words`).
+pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)], tables: &[(String, String)]) -> String {
     let name = &f.form.name;
     let events = format!("{name}Events");
     let mut o = String::new();
@@ -323,15 +330,55 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)])
     let _ = writeln!(w, "    ],");
     let _ = writeln!(w, "}};");
     let _ = writeln!(w);
-    // the controls' words in English (text_en), for the form shown in English
-    let _ = writeln!(w, "/// The controls' words in English, by id: `live.english = Some(ENGLISH)` shows the form in English.");
-    let _ = writeln!(w, "pub static ENGLISH: &[(&str, &str)] = &[");
-    for c in f.control.iter().filter(|c| kind_of(c.kind).is_some()) {
-        if let Some(en) = c.word("text_en").filter(|s| !s.is_empty()) {
-            let _ = writeln!(w, "    ({}, {}),", lit(&c.id), lit(en));
+    // the form's words in its other languages: each table beside it (`<form>.<lang>.phs`), and
+    // for English the controls' own text_en; built in, sorted, so a word is found by halving
+    let mut langs: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for (lang, src) in tables {
+        if phai_surface::words::is_language(lang) && lang != crate::strings::FIRST && !langs.iter().any(|l| l.0 == *lang) {
+            langs.push((lang.clone(), crate::strings::table_for(f, lang, Some(src))));
         }
     }
-    let _ = writeln!(w, "];");
+    if !langs.iter().any(|l| l.0 == "en") {
+        let inline = crate::strings::table_for(f, "en", None);
+        if !inline.is_empty() {
+            langs.push(("en".into(), inline));
+        }
+    }
+    langs.sort_by(|a, b| a.0.cmp(&b.0));
+    let names: Vec<String> = langs.iter().map(|l| lit(&l.0)).collect();
+    let _ = writeln!(w, "/// The languages the form has words in besides its own (Thai): a table beside it each");
+    let _ = writeln!(w, "/// (`<form>.<lang>.phs`), and English from its controls' `text_en` too.");
+    let _ = writeln!(w, "pub const LANGUAGES: &[&str] = &[{}];", names.join(", "));
+    let _ = writeln!(w);
+    for (lang, words) in &langs {
+        let _ = writeln!(w, "/// The form's words in {lang}, by key (`ok.Text`, `menu.file.new`), sorted.");
+        let _ = writeln!(w, "pub static {}: phai_surface::words::Table = &[", words_static(lang));
+        for (k, v) in words {
+            let _ = writeln!(w, "    ({}, {}),", lit(k), lit(v));
+        }
+        let _ = writeln!(w, "];");
+        let _ = writeln!(w);
+    }
+    let _ = writeln!(w, "/// The form's words in `lang` (`en`); none when it has none in that language: its own then.");
+    let _ = writeln!(w, "pub fn words(lang: &str) -> Option<phai_surface::words::Table> {{");
+    let _ = writeln!(w, "    match lang {{");
+    for (lang, _) in &langs {
+        let _ = writeln!(w, "        {} => Some({}),", lit(lang), words_static(lang));
+    }
+    let _ = writeln!(w, "        _ => None,");
+    let _ = writeln!(w, "    }}");
+    let _ = writeln!(w, "}}");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "/// Shows the form in `lang` (`en`; empty, or one it has no words in: its own, Thai): every");
+    let _ = writeln!(w, "/// word changes at once, on the next drawing.");
+    let _ = writeln!(w, "pub fn set_language(live: &mut phai_surface::Live, lang: &str) {{");
+    let _ = writeln!(w, "    live.set_words(lang, words(lang));");
+    let _ = writeln!(w, "}}");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "/// The form's title in the language of `table` (`live.words`).");
+    let _ = writeln!(w, "pub fn title_in(table: Option<phai_surface::words::Table>) -> &'static str {{");
+    let _ = writeln!(w, "    phai_surface::words::word(table, \"form.Title\", FORM.title)");
+    let _ = writeln!(w, "}}");
     let _ = writeln!(w);
     // its look: the form's theme (the project's theme.css) over Phai OS's own, then the controls' own
     let _ = writeln!(w, "/// The form's theme as designed (its `theme`, the project's sheet): laid over Phai OS's own look.");
@@ -391,13 +438,19 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)])
 fn menus(w: &mut String, f: &FormFile) {
     // a menu bar's titles name the menus (`file | ไฟล์`): the program gives phai-app this to open them
     if !f.menu.is_empty() {
-        let _ = writeln!(w, "/// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`).");
+        let _ = writeln!(w, "/// A menu by its name (`file` for `menu_file`), for a menu bar's titles (a panel of class `menubar`),");
+        let _ = writeln!(w, "/// in English when `english` (`live.english()`).");
         let _ = writeln!(w, "pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {{");
-        let _ = writeln!(w, "    let _ = english;");
+        let _ = writeln!(w, "    menu_named_in(name, if english {{ words(\"en\") }} else {{ None }})");
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+        let _ = writeln!(w, "/// A menu by its name in the language of `table` (`live.words`; none: the form's own words).");
+        let _ = writeln!(w, "pub fn menu_named_in(name: &str, table: Option<phai_surface::words::Table>) -> Option<Vec<phai_surface::MenuItem>> {{");
+        let _ = writeln!(w, "    let _ = table;");
         let _ = writeln!(w, "    match name {{");
         for m in &f.menu {
-            let name = snake(&m.label.replace(['&', ' '], ""));
-            let _ = writeln!(w, "        {} => Some(menu_{name}_for(english)),", lit(&name));
+            let name = crate::strings::menu_name(&m.label);
+            let _ = writeln!(w, "        {} => Some(menu_{name}_in(table)),", lit(&name));
         }
         let _ = writeln!(w, "        _ => None,");
         let _ = writeln!(w, "    }}");
@@ -405,32 +458,39 @@ fn menus(w: &mut String, f: &FormFile) {
         let _ = writeln!(w);
     }
     for m in &f.menu {
-        let name = snake(&m.label.replace(['&', ' '], ""));
+        let name = crate::strings::menu_name(&m.label);
         let _ = writeln!(w, "/// The menu {:?} as designed.", m.label);
         let _ = writeln!(w, "pub fn menu_{name}() -> Vec<phai_surface::MenuItem> {{");
-        let _ = writeln!(w, "    menu_{name}_for(false)");
+        let _ = writeln!(w, "    menu_{name}_in(None)");
         let _ = writeln!(w, "}}");
         let _ = writeln!(w);
-        let _ = writeln!(w, "/// The menu {:?}, its words in English when `english` (each item's label_en; none: its Thai).", m.label);
+        let _ = writeln!(w, "/// The menu {:?}, in English when `english`.", m.label);
         let _ = writeln!(w, "pub fn menu_{name}_for(english: bool) -> Vec<phai_surface::MenuItem> {{");
+        let _ = writeln!(w, "    menu_{name}_in(if english {{ words(\"en\") }} else {{ None }})");
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+        let _ = writeln!(w, "/// The menu {:?} in the language of `table` (`live.words`; none: the form's own words).", m.label);
+        let _ = writeln!(w, "pub fn menu_{name}_in(table: Option<phai_surface::words::Table>) -> Vec<phai_surface::MenuItem> {{");
         let _ = writeln!(w, "    use phai_surface::MenuItem;");
-        let _ = writeln!(w, "    let _ = english;");
+        let _ = writeln!(w, "    use phai_surface::words::word;");
+        let _ = writeln!(w, "    let _ = table;");
         let _ = writeln!(w, "    vec![");
-        // words as `if english { "New tab" } else { "แท็บใหม่" }` when the item has both
-        let words = |it: &crate::MenuItem| -> String {
+        // each row's words looked up by its key, the form's own when the table has none
+        let words = |it: &crate::MenuItem, place: &str| -> String {
             let th = it.label.as_deref().unwrap_or("");
-            match it.label_en.as_deref().filter(|e| !e.is_empty()) {
-                Some(en) => format!("if english {{ {} }} else {{ {} }}", lit(en), lit(th)),
-                None => lit(th),
+            if th.is_empty() {
+                return lit(th);
             }
+            format!("word(table, {}, {})", lit(&crate::strings::menu_key(&name, it, place)), lit(th))
         };
-        for it in &m.items {
+        for (i, it) in m.items.iter().enumerate() {
             let id = it.id.as_deref().unwrap_or("");
-            let label = &words(it);
+            let here = i.to_string();
+            let label = &words(it, &here);
             if it.separator {
                 let _ = writeln!(w, "        MenuItem::line(),");
             } else if !it.items.is_empty() {
-                let parts: Vec<String> = it.items.iter().map(|p| format!("({}, {})", lit(if p.disabled { "" } else { p.id.as_deref().unwrap_or("") }), words(p))).collect();
+                let parts: Vec<String> = it.items.iter().enumerate().map(|(j, p)| format!("({}, {})", lit(if p.disabled { "" } else { p.id.as_deref().unwrap_or("") }), words(p, &format!("{i}.{j}")))).collect();
                 let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).parts(&[{}]),", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), parts.join(", "));
             } else {
                 let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}),", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
@@ -543,7 +603,9 @@ on_click = "restart"
         assert!(code.contains("pub trait ServerManagerEvents {\n    fn page_overview(&mut self, sender: &Control) {\n        let _ = sender;\n    }\n"), "{code}");
         assert!(code.contains("        \"restart\" => events.restart(c),"));
         let en = generate(&FormFile::parse(&SRC.replace("text = \"เริ่มเครื่องใหม่\"", "text = \"เริ่มเครื่องใหม่\"\ntext_en = \"Restart\"")).unwrap(), "x.phf");
-        assert!(en.contains("pub static ENGLISH: &[(&str, &str)] = &[\n    (\"restart\", \"Restart\"),\n];"), "{en}");
+        assert!(en.contains("pub static WORDS_EN: phai_surface::words::Table = &[\n    (\"restart.Text\", \"Restart\"),\n];"), "{en}");
+        assert!(en.contains("pub const LANGUAGES: &[&str] = &[\"en\"];"), "{en}");
+        assert!(code.contains("pub const LANGUAGES: &[&str] = &[];") && code.contains("    match lang {\n        _ => None,\n    }"), "no words in another language: {code}");
         assert_eq!(lit("ก\"\\ข\n"), "\"ก\\\"\\\\ข\\n\"", "quotes, backslashes and new lines escaped");
         // the program's own file, once
         let stub = user_stub(&f);
@@ -572,12 +634,26 @@ on_click = "restart"
         let f = FormFile::parse(&src).expect("a Phai form's menu names Phai's icons");
         let code = generate(&f, "browser.phf");
         assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {"), "{code}");
-        assert!(code.contains(r#"MenuItem::new("new_tab", if english { "New tab" } else { "แท็บใหม่" }).icon("add").keys("Ctrl+T"),"#), "{code}");
-        assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {\n    menu_main_for(false)\n}"), "{code}");
+        assert!(code.contains(r#"MenuItem::new("new_tab", word(table, "menu.main.new_tab", "แท็บใหม่")).icon("add").keys("Ctrl+T"),"#), "{code}");
+        assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {\n    menu_main_in(None)\n}"), "{code}");
+        assert!(code.contains("pub fn menu_main_for(english: bool) -> Vec<phai_surface::MenuItem> {\n    menu_main_in(if english { words(\"en\") } else { None })\n}"), "{code}");
         assert!(code.contains("MenuItem::line(),"));
-        assert!(code.contains("pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {"), "{code}");
-        assert!(code.contains("\"main\" => Some(menu_main_for(english)),"), "{code}");
-        assert!(code.contains(r#"MenuItem::new("", "ซูม").icon("").parts(&[("zoom_out", "−"), ("", "100%"), ("zoom_in", "+")]),"#), "{code}");
+        assert!(code.contains("pub fn menu_named(name: &str, english: bool) -> Option<Vec<phai_surface::MenuItem>> {
+    menu_named_in(name, if english { words(\"en\") } else { None })
+}"), "{code}");
+        assert!(code.contains("pub fn menu_named_in(name: &str, table: Option<phai_surface::words::Table>) -> Option<Vec<phai_surface::MenuItem>> {"), "{code}");
+        assert!(code.contains("\"main\" => Some(menu_main_in(table)),"), "{code}");
+        assert!(code.contains(r#"MenuItem::new("", word(table, "menu.main.2", "ซูม")).icon("").parts(&[("zoom_out", word(table, "menu.main.zoom_out", "−")), ("", word(table, "menu.main.zoom_level", "100%")), ("zoom_in", word(table, "menu.main.zoom_in", "+"))]),"#), "{code}");
+        assert!(code.contains("    (\"menu.main.new_tab\", \"New tab\"),"), "label_en built into the English table: {code}");
+        // a table beside the form: its words over the form's own English, sorted; a key the form
+        // has not is left out; a language with a bad code is no language
+        let tables = [("en".to_string(), "menu.main.new_tab = Open a tab\nmenu.main.2 = Zoom\ngone.Text = x\n".to_string()), ("lo".into(), "menu.main.new_tab = ແຖບໃໝ່\n".into()), ("../x".into(), "".into())];
+        let code = generate_with(&f, "browser.phf", &[], &tables);
+        assert!(code.contains("pub const LANGUAGES: &[&str] = &[\"en\", \"lo\"];"), "{code}");
+        assert!(code.contains("pub static WORDS_EN: phai_surface::words::Table = &[\n    (\"menu.main.2\", \"Zoom\"),\n    (\"menu.main.new_tab\", \"Open a tab\"),\n];"), "{code}");
+        assert!(code.contains("pub static WORDS_LO: phai_surface::words::Table = &[\n    (\"menu.main.new_tab\", \"ແຖບໃໝ່\"),\n];"), "{code}");
+        assert!(code.contains("        \"lo\" => Some(WORDS_LO),"), "{code}");
+        assert!(!code.contains("gone.Text"));
     }
 
     /// What Phai OS cannot draw yet is named, not left out quietly.
@@ -701,7 +777,7 @@ bounds = [10, 300, 100, 36]
         assert!(code.contains("pub const OWN_CSS: &str = \"#ok { background: #12855f }\\n#ok:hover { background: #0e6b4c }\\n\";"), "{code}");
         assert!(code.contains("phai_surface::sheet::layered(THEME_CSS, OWN_CSS)"), "{code}");
         // a theme pack the project carries: built in, put in place of its @import
-        let packed = generate_with(&f, "n.phf", &[("themes/ocean/theme.css".into(), "../themes/ocean/theme.css".into())]);
+        let packed = generate_with(&f, "n.phf", &[("themes/ocean/theme.css".into(), "../themes/ocean/theme.css".into())], &[]);
         assert!(packed.contains("phai_surface::sheet::flatten(THEME_CSS, &|n: &str| match n { \"themes/ocean/theme.css\" => Ok(include_str!(\"../themes/ocean/theme.css\").to_string()), "), "{packed}");
         f.form.theme = None;
         assert!(generate(&f, "n.phf").contains("pub const THEME_CSS: &str = \"\";"));

@@ -6,6 +6,8 @@
 //! - a project of the workspace that is not there, or has no `.phj`;
 //! - a form whose `_ui.rs` is not what Studio writes (code edited by hand, or a form changed
 //!   without Studio), or a form Studio cannot read;
+//! - a form for Phai OS's string tables (`topbar.en.phs`): words not translated yet, keys the form
+//!   has no more, lines that do not read, and a language its project's other forms have and it lacks;
 //! - the requests other projects wrote to Studio (docs/requests.md, "รอทำ") still waiting.
 //!
 //! Folders the owner keeps out (`outside = "phai-sql-fast, ..."` in the `.phw`) are not said.
@@ -81,6 +83,31 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
         }
         for (form, why) in out.failed {
             seen.push(Seen { project: name_of(d), what: format!("ฟอร์มที่ Studio อ่านไม่ได้: {why}"), path: form });
+        }
+        // a form's words in other languages (its `.phs` tables): what is not translated yet, keys
+        // the form has no more, lines that do not read; a language its other forms have and it has not
+        for (table, r) in out.words {
+            let some = |keys: &[String]| {
+                let mut s = keys.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                if keys.len() > 5 {
+                    s += &format!(" และอีก {}", keys.len() - 5);
+                }
+                s
+            };
+            let mut parts = Vec::new();
+            if !r.missing.is_empty() {
+                parts.push(format!("ยังไม่แปล {} คำ ({})", r.missing.len(), some(&r.missing)));
+            }
+            if !r.stale.is_empty() {
+                parts.push(format!("มีกุญแจที่ฟอร์มไม่มีแล้ว {} ตัว ({})", r.stale.len(), some(&r.stale)));
+            }
+            for p in r.problems.iter().take(3) {
+                parts.push(format!("บรรทัด {}: {}", p.line, p.what));
+            }
+            seen.push(Seen { project: name_of(d), what: format!("ตารางคำภาษา {}: {}", r.lang, parts.join("; ")), path: table });
+        }
+        for (form, lang) in out.untranslated {
+            seen.push(Seen { project: name_of(d), what: format!("ฟอร์มนี้ยังไม่มีตารางคำภาษา {lang} (ฟอร์มอื่นของโปรเจกต์มีแล้ว): Studio เขียนให้ได้ - phai-studio --words {lang} <ฟอร์ม>"), path: form });
         }
         // one line a project: its forms are built on a phai-ui this Studio did not write
         if let Some((_, pin)) = out.pinned.first() {

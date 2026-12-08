@@ -111,6 +111,9 @@ const ID_THAI: i32 = 123;
 const ID_ENGLISH: i32 = 124;
 const ID_LANG: i32 = 125;
 const ID_THEME_TOGGLE: i32 = 126;
+/// View: a form for Phai OS shown in its own words (Thai), and in the next language it has a table for.
+const ID_FORM_OWN_WORDS: i32 = 127;
+const ID_FORM_NEXT_LANGUAGE: i32 = 128;
 const ID_NEW_PROJECT: i32 = 105;
 const ID_BUILD: i32 = 140;
 const ID_RUN: i32 = 141;
@@ -1568,6 +1571,10 @@ fn build_menu() -> HMENU {
         add(view, ID_THAI, "ไทย", "");
         add(view, ID_ENGLISH, "English", "");
         wm::CheckMenuItem(view, if words::is_thai() { ID_THAI } else { ID_ENGLISH } as u32, wm::MF_CHECKED.0);
+        // a form for Phai OS in the languages of its string tables (`topbar.en.phs`)
+        sep(view);
+        add(view, ID_FORM_OWN_WORDS, t("Form in Its Own Words"), "");
+        add(view, ID_FORM_NEXT_LANGUAGE, t("Form in the Next Language"), "");
         sub(t("&View"), view);
         // As Visual Studio's Format menu: each kind of arranging in a menu of its own, by the
         // place in `FORMATS` (0 = a line between), with the Layout bar's pictures beside them.
@@ -10229,6 +10236,16 @@ impl Studio {
                 self.load_theme();
                 remember_setting("theme", if dark { "dark" } else { "light" });
             }
+            ID_FORM_OWN_WORDS | ID_FORM_NEXT_LANGUAGE => {
+                let lang = if id == ID_FORM_OWN_WORDS { String::new() } else { crate::phaiview::next_language(self.doc.path.as_deref()) };
+                crate::phaiview::set_language(&lang);
+                if phai_form::surface::is_phai(&self.doc.form) {
+                    self.say_status(&crate::phaiview::language_note(&self.doc.form, self.doc.path.as_deref()));
+                } else {
+                    self.say_status(t("Only a form for Phai OS has string tables (.phs)."));
+                }
+                self.rebuild();
+            }
             ID_THAI | ID_ENGLISH | ID_LANG => {
                 words::set_thai(if id == ID_LANG { !words::is_thai() } else { id == ID_THAI });
                 self.relabel();
@@ -10656,9 +10673,12 @@ fn theme_options_from(here: &Path, form: &Path, theme_file: Option<&str>) -> cod
     let rel = |p: PathBuf| root.as_ref().and_then(|r| p.strip_prefix(r).ok().map(|p| p.to_string_lossy().replace('\\', "/")));
     // The Live Inspector saves into the form itself.
     let form_file = rel(form.to_path_buf());
-    let Some(th) = theme_file else { return codegen::Options { form_file, ..Default::default() } };
+    // the form's string tables beside it (`topbar.en.phs`), built into a form for Phai OS; one
+    // that cannot be read is left out here and said by `check`
+    let words = phai_form::strings::tables_beside(form).into_iter().filter_map(|(lang, p)| Some((lang, std::fs::read_to_string(p).ok()?))).collect();
+    let Some(th) = theme_file else { return codegen::Options { form_file, words, ..Default::default() } };
     let th = th.replace('\\', "/");
-    codegen::Options { theme_files: theme_imports(&dir, &th), theme_include: Some(th.clone()), theme_watch: rel(lexical(&dir.join(&th))), form_file }
+    codegen::Options { theme_files: theme_imports(&dir, &th), theme_include: Some(th.clone()), theme_watch: rel(lexical(&dir.join(&th))), form_file, words }
 }
 
 /// The files theme `th` (seen from `dir`, the form's folder) imports, as deep as they go - a theme
@@ -11847,6 +11867,11 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("gen") {
         gen::main(&args[2..]);
+    }
+    // `--words LANG <form.phf | folder>...`: a form for Phai OS's string table in LANG written
+    // whole beside it, for a person to fill in (gen.rs, docs/phaiform.md "ตารางคำ")
+    if let Some(i) = args.iter().position(|a| a == "--words") {
+        gen::words_main(&args[i + 1..]);
     }
     // `phai-studio linux FOLDER`: a Windows-forms project made ready for Linux (phai-ui-os), as
     // Build > Platform: Linux does before it builds

@@ -127,7 +127,8 @@ pub struct MenuItem {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub separator: bool,
-    /// Its words in English, for a form for Phai OS shown in English (`menu_<label>_for(true)`).
+    /// Its words in English, for a form for Phai OS shown in English (`menu_<label>_for(true)`); a
+    /// table beside the form (`<form>.en.phs`, key `menu.<label>.<id>`) over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_en: Option<String>,
     /// A picture beside it: a glyph's name, as a toolbar button's.

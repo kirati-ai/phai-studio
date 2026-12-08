@@ -27,6 +27,9 @@ pub struct Options {
     /// "themes/ocean/theme.css";`), as deep as they go: the name the sheet asks for, and its
     /// `include_str!` path. Built into the program with the theme, so it reads them where it runs.
     pub theme_files: Vec<(String, String)>,
+    /// The form's string tables, read from beside it (`topbar.en.phs`): each language and the
+    /// table's text, built into a form for Phai OS (`strings::tables_beside`).
+    pub words: Vec<(String, String)>,
 }
 
 /// The theme's imported files as a closure the program reads them through (`parse_with`,
@@ -395,7 +398,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
 
     let from = opts.form_file.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).unwrap_or_else(|| format!("{file}.{}", crate::FORM_EXT));
     if crate::surface::is_phai(f) {
-        return crate::surface::generate_with(f, &from, &opts.theme_files);
+        return crate::surface::generate_with(f, &from, &opts.theme_files, &opts.words);
     }
     let _ = writeln!(w, "// Made by Phai Studio from {from} - do not change this file; change the form.");
     let _ = writeln!(w, "// Everything here is written again on every save.");

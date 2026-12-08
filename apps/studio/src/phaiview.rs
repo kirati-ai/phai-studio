@@ -203,20 +203,138 @@ impl Painter for GdiPaint {
 /// that has a cursor (`cursor = "pointer"`) shows it at its bottom-right corner, drawn from the project's `cursors` folder as Phai OS will show it (phai-os's request 8).
 /// `theme`: the form's theme file (its `theme` beside the form), laid over Phai OS's own look with
 /// the controls' own looks over it, as the running program's `sheet()` has them.
+#[cfg(test)]
 pub fn picture_with(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>, theme: Option<&std::path::Path>) -> Pixels {
-    // the theme with what it imports beside it (a pack the project carries) put in place
-    let theme_css = theme
+    picture_in(f, rects, scale, icons, cursors, &theme_css_of(theme), None)
+}
+
+/// The theme with what it imports beside it (a pack the project carries) put in place.
+fn theme_css_of(theme: Option<&std::path::Path>) -> String {
+    theme
         .and_then(|t| {
             let css = std::fs::read_to_string(t).ok()?;
             let dir = t.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
             Some(phai_ui::theme::flatten(&css, &|n| std::fs::read_to_string(dir.join(n)).map_err(|e| e.to_string())).unwrap_or(css))
         })
-        .unwrap_or_default();
-    picture_css(f, rects, scale, icons, cursors, &theme_css)
+        .unwrap_or_default()
+}
+
+/// As [`picture_with`], in the designer's language ([`language`]): the words of the tables beside
+/// the form at `path` (`topbar.en.phs`), a red frame round each control they overflow.
+pub fn picture_at(f: &FormFile, path: Option<&std::path::Path>, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>, theme: Option<&std::path::Path>) -> Pixels {
+    let words = table(f, path);
+    picture_in(f, rects, scale, icons, cursors, &theme_css_of(theme), words.as_deref())
 }
 
 /// As [`picture_with`], the theme given as its words (the Theme Editor's, not saved yet).
 pub fn picture_css(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>, theme_css: &str) -> Pixels {
+    picture_in(f, rects, scale, icons, cursors, theme_css, None)
+}
+
+// ---- the form in another language (its string tables, `topbar.en.phs`) ----
+
+/// The language the designer shows forms for Phai OS in: empty for their own words (Thai).
+static LANGUAGE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// The last table's text, kept while its file is unchanged: the canvas draws at every step of a
+/// drag, and a file read each time would slow it.
+type TableCache = Option<(std::path::PathBuf, Option<std::time::SystemTime>, String)>;
+static TABLE: std::sync::Mutex<TableCache> = std::sync::Mutex::new(None);
+
+/// The language the designer shows forms for Phai OS in ("" their own).
+pub fn language() -> String {
+    LANGUAGE.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+/// Shows forms for Phai OS in `lang` ("" their own words).
+pub fn set_language(lang: &str) {
+    if let Ok(mut l) = LANGUAGE.lock() {
+        *l = lang.to_string();
+    }
+}
+
+/// The language after the one shown, among the tables beside form `path`: its own words ("")
+/// after the last, and when it has none.
+pub fn next_language(path: Option<&std::path::Path>) -> String {
+    let langs: Vec<String> = path.map(phai_form::strings::tables_beside).unwrap_or_default().into_iter().map(|t| t.0).collect();
+    let now = language();
+    match langs.iter().position(|l| *l == now) {
+        Some(i) => langs.get(i + 1).cloned().unwrap_or_default(),
+        None => langs.first().cloned().unwrap_or_default(),
+    }
+}
+
+/// The words of form `f` (at `path`) in the designer's language, sorted by key; none in its own.
+pub fn table(f: &FormFile, path: Option<&std::path::Path>) -> Option<Vec<(String, String)>> {
+    let lang = language();
+    if lang.is_empty() {
+        return None;
+    }
+    let stem = path?.file_name()?.to_str().and_then(phai_form::form_stem)?.to_string();
+    let file = path?.with_file_name(format!("{stem}.{lang}.phs"));
+    let when = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    let mut cache = TABLE.lock().ok()?;
+    if !cache.as_ref().is_some_and(|(p, w, _)| *p == file && *w == when) {
+        *cache = Some((file, when, std::fs::read_to_string(path?.with_file_name(format!("{stem}.{lang}.phs"))).unwrap_or_default()));
+    }
+    // the form as it is now (its keys change as it is edited), with the table's words
+    Some(phai_form::strings::table_for(f, &lang, cache.as_ref().map(|c| c.2.as_str())))
+}
+
+/// What form `f` lacks in the designer's language, and how many of its controls' words overflow
+/// them there: for the status bar (`ฟอร์มเป็นภาษา en: ยังไม่แปล 3 คำ`).
+pub fn language_note(f: &FormFile, path: Option<&std::path::Path>) -> String {
+    let lang = language();
+    if lang.is_empty() {
+        return "ฟอร์มแสดงเป็นภาษาของฟอร์มเอง (ไทย)".into();
+    }
+    let src = path.and_then(|p| {
+        let stem = p.file_name()?.to_str().and_then(phai_form::form_stem)?.to_string();
+        std::fs::read_to_string(p.with_file_name(format!("{stem}.{lang}.phs"))).ok()
+    });
+    let r = phai_form::strings::compare(f, &lang, src.as_deref().unwrap_or(""));
+    let over = overflowing(f, &table(f, path).unwrap_or_default()).len();
+    let mut s = format!("ฟอร์มแสดงเป็นภาษา {lang}");
+    if src.is_none() {
+        s += &format!(" (ยังไม่มีตาราง: phai-studio --words {lang} เขียนให้)");
+    }
+    if !r.missing.is_empty() {
+        s += &format!(": ยังไม่แปล {} คำ", r.missing.len());
+    }
+    if over > 0 {
+        s += &format!(", คำยาวเกินช่อง {over} ช่อง (กรอบแดง)");
+    }
+    s
+}
+
+/// The words of control `id` in `words` (sorted by key), if any.
+fn word_of<'a>(words: &'a [(String, String)], id: &str) -> Option<&'a str> {
+    let key = format!("{id}.Text");
+    words.binary_search_by(|(k, _)| k.as_str().cmp(&key)).ok().map(|i| words[i].1.as_str()).filter(|w| !w.is_empty())
+}
+
+/// The controls (by place in the form) whose words in `words` are wider than they are: a button,
+/// a label or a tick box on one line, measured as Windows draws the words.
+pub fn overflowing(f: &FormFile, words: &[(String, String)]) -> Vec<usize> {
+    let p = GdiPaint::new(1, 1, 1.0);
+    f.control
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| matches!(c.kind, Kind::Button | Kind::Label | Kind::Checkbox))
+        .filter_map(|(i, c)| {
+            let w = word_of(words, &c.id)?;
+            if w.contains('\n') {
+                return None;
+            }
+            let size = c.font_size.filter(|s| *s > 0).unwrap_or(14) as f32;
+            let room = c.bounds?[2] - if c.kind == Kind::Label { 0 } else { 16 };
+            (p.measure(w, size, c.bold.unwrap_or(false)).0 > room).then_some(i)
+        })
+        .collect()
+}
+
+/// As [`picture_css`], each control's words from `words` (the form in another language) when it
+/// has them there, and a red frame round each whose words are wider than it.
+pub fn picture_in(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&std::path::Path>, cursors: Option<&std::path::Path>, theme_css: &str, words: Option<&[(String, String)]>) -> Pixels {
     let [fw, fh] = f.form.size;
     let mut p = GdiPaint::new((fw as f32 * scale).round() as i32, (fh as f32 * scale).round() as i32, scale);
     p.icons = icons.map(std::path::Path::to_path_buf);
@@ -247,7 +365,7 @@ pub fn picture_css(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&
             Some(Control {
                 kind: kind_of(c.kind)?,
                 id: &c.id,
-                text: c.text.as_deref().unwrap_or(""),
+                text: words.and_then(|w| word_of(w, &c.id)).unwrap_or(c.text.as_deref().unwrap_or("")),
                 bounds: c.bounds.unwrap_or([0, 0, 80, 24]),
                 anchor: phai_surface::LEFT | phai_surface::TOP,
                 class: classes[i].as_str(),
@@ -305,6 +423,16 @@ pub fn picture_css(f: &FormFile, rects: &[[i32; 4]], scale: f32, icons: Option<&
     // floating words and the window's thin edge, as the running program shows them
     phai_surface::draw_over(&mut p, &form, Rect::new(0, 0, fw, fh), &live, None);
     phai_surface::edge(&mut p, Rect::new(0, 0, fw, fh), &live.theme);
+    // words wider than their control in this language: a red frame round it
+    if let Some(w) = words {
+        for i in overflowing(f, w) {
+            let Some([x, y, cw, ch]) = rects.get(i).copied().or(f.control[i].bounds) else { continue };
+            let red = phai_surface::rgba(220, 50, 50, 255);
+            for r in [Rect::new(x, y, cw, 2), Rect::new(x, y + ch - 2, cw, 2), Rect::new(x, y, 2, ch), Rect::new(x + cw - 2, y, 2, ch)] {
+                p.px.fill(r, red);
+            }
+        }
+    }
     if let Some(folder) = cursors {
         let px = (20.0 * scale).round() as usize;
         for c in &controls {
@@ -388,6 +516,65 @@ bounds = [280, 150, 100, 34]
         // the heading's words: some pixels in its row are near white
         let lit = (180 * 3 / 2..390 * 3 / 2).flat_map(|x| (12 * 3 / 2..44 * 3 / 2).map(move |y| (x, y))).filter(|&(x, y)| pic.at(x, y) >> 16 & 0xff > 180).count();
         assert!(lit > 100, "the heading drawn: {lit} light pixels");
+    }
+
+    /// The form in another language in the designer: the table's words drawn in place of the
+    /// Thai, a red frame round a button whose words are wider than it; the language steps through
+    /// the tables beside the form and back to its own words.
+    #[test]
+    fn a_phai_form_is_shown_in_its_tables_languages() {
+        let dir = std::env::temp_dir().join(format!("phai-view-words-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = "format = 1
+
+[form]
+name = \"W\"
+title = \"ลอง\"
+size = [300, 100]
+platform = \"phai\"
+
+[[control]]
+kind = \"button\"
+id = \"ok\"
+text = \"ตกลง\"
+bounds = [10, 10, 80, 40]
+
+[[control]]
+kind = \"button\"
+id = \"wide\"
+text = \"ลบ\"
+bounds = [150, 10, 60, 40]
+";
+        let form = dir.join("w.phf");
+        std::fs::write(&form, src).unwrap();
+        std::fs::write(dir.join("w.en.phs"), "ok.Text = OK
+wide.Text = Remove everything for good
+").unwrap();
+        std::fs::write(dir.join("w.lo.phs"), "ok.Text = ຕົກລົງ
+").unwrap();
+        let f = FormFile::parse(src).unwrap();
+        set_language("");
+        assert!(table(&f, Some(&form)).is_none(), "its own words");
+        assert_eq!(next_language(Some(&form)), "en");
+        set_language("en");
+        let words = table(&f, Some(&form)).unwrap();
+        assert_eq!(word_of(&words, "ok"), Some("OK"));
+        assert_eq!(overflowing(&f, &words), [1], "the long English overflows its button, OK does not");
+        assert!(language_note(&f, Some(&form)).contains("คำยาวเกินช่อง 1 ช่อง"), "{}", language_note(&f, Some(&form)));
+        let rects: Vec<[i32; 4]> = f.control.iter().map(|c| c.bounds.unwrap()).collect();
+        let pic = picture_in(&f, &rects, 1.0, None, None, "", Some(&words));
+        let red = |x: i32, y: i32| {
+            let c = pic.at(x, y);
+            (c >> 16 & 0xff) > 200 && (c >> 8 & 0xff) < 80
+        };
+        assert!(red(150, 30) && red(209, 30), "a red frame round the button it overflows");
+        assert!(!red(10, 30), "none round OK");
+        assert_eq!(next_language(Some(&form)), "lo");
+        set_language("lo");
+        assert_eq!(next_language(Some(&form)), "", "after the last, its own words");
+        assert!(language_note(&f, Some(&form)).contains("ยังไม่แปล 2 คำ"), "the title and wide: {}", language_note(&f, Some(&form)));
+        set_language("");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A control's cursor shows at its bottom-right corner, drawn from the project's cursors in

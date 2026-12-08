@@ -13,6 +13,8 @@ path = "src/lib.rs"
 
 [dependencies]
 phai-ui = { path = "../phai-ui" }
+# A form's string tables (`.phs`) read as Phai OS reads them where it runs.
+phai-surface = { path = "../phai-surface" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 windows = { workspace = true, features = [

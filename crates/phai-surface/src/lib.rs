@@ -42,6 +42,7 @@ pub mod tabs;
 pub mod taskpane;
 pub mod theme;
 pub mod when;
+pub mod words;
 pub use chips::Chip;
 pub use cursor::Cursor;
 pub use dialog::{Dialog, DialogHit, DialogLayout};
@@ -580,9 +581,12 @@ pub struct Live {
     /// The project's sheet (its theme.css), laid over Phai OS's own look ([`sheet`]): a control's
     /// properties and methods are the same everywhere, its look the project's CSS. None: Phai OS's own.
     pub css: Option<std::sync::Arc<sheet::Sheet>>,
-    /// The form in English: its controls' English words by id (`ENGLISH` of its `_ui.rs`, from
-    /// each control's `text_en`); none: its own (Thai) words.
-    pub english: Option<&'static [(&'static str, &'static str)]>,
+    /// The form's words in the language it is shown in (`words(lang)` of its `_ui.rs`: its
+    /// `<form>.<lang>.phs` and each control's `text_en`, by key `ok.Text`); none: its own (Thai)
+    /// words. The generated `set_language(&mut live, "en")` sets it and [`Live::language`].
+    pub words: Option<words::Table>,
+    /// The language the form is shown in (`en`, `lo`...); empty: its first (Thai).
+    pub language: String,
     /// An address box's path as parts to click, by id (a file manager's ⌂ › phai › เอกสาร): shown
     /// in place of its words while it has not the keyboard ([`Form::crumb_hit`]); a click beside
     /// them gives it the keyboard to type a path, as before.
@@ -596,6 +600,17 @@ pub struct Live {
 }
 
 impl Live {
+    /// Whether the form is shown in English (Studio's own words beside it - a launcher's - have
+    /// Thai and English only).
+    pub fn english(&self) -> bool {
+        self.language == "en" || self.language.starts_with("en-")
+    }
+    /// Shows the form in `lang` with its `table` (none: its own words): the generated
+    /// `set_language` gives the form's table.
+    pub fn set_words(&mut self, lang: &str, table: Option<words::Table>) {
+        self.language = lang.to_string();
+        self.words = table;
+    }
     /// Sets control `id`'s words.
     pub fn set_text(&mut self, id: &str, s: impl Into<String>) {
         self.text.insert(id.to_string(), s.into());
@@ -683,7 +698,7 @@ impl Live {
     }
     /// A control's words as designed, in the form's language (a text box's hint, a button's words).
     pub fn designed<'a>(&'a self, c: &'a Control) -> &'a str {
-        self.english.and_then(|en| en.iter().find(|(id, _)| *id == c.id).map(|(_, w)| *w)).unwrap_or(c.text)
+        self.words.and_then(|t| words::find2(t, c.id, ".Text")).unwrap_or(c.text)
     }
 }
 
@@ -2132,7 +2147,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 if let Some(l) = live.launchers.get(c.id) {
                     let key = form.key(c);
                     let lit = |it: &launcher::Item| springs.map(|s| s.get(&format!("{key}{}", it.key()))).unwrap_or(0.0);
-                    launcher::draw(p, r, l, t, live.english.is_some(), &lit);
+                    launcher::draw(p, r, l, t, live.english(), &lit);
                 }
             }
             // a dock: the program's tiles, swelling under the pointer as a Mac's
@@ -2720,9 +2735,9 @@ mod tests {
         draw_over(&mut p, &BAR, area, &live, None);
         assert!(p.words.iter().any(|w| w.0 == "ออก"), "the menu drawn over everything");
         // in English: the form's English words (its hint, its button)
-        static EN: [(&str, &str); 2] = [("address", "Search or type a web address"), ("go", "Go")];
+        static EN: [(&str, &str); 2] = [("address.Text", "Search or type a web address"), ("go.Text", "Go")];
         live.menu = None;
-        live.english = Some(&EN);
+        live.set_words("en", Some(&EN));
         live.edits.insert("address".into(), Edit::new(""));
         let mut p = Paper::new(400, 120);
         draw(&mut p, &BAR, area, &live, None);

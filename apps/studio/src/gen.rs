@@ -32,6 +32,12 @@ pub struct Outcome {
     /// phai-desk pins a released Studio), with that pin: their code is what that Studio wrote and is
     /// left as it is - this Studio's would call what that phai-ui does not have, and break the build.
     pub pinned: Vec<(PathBuf, String)>,
+    /// A form for Phai OS's string tables (`topbar.en.phs`) that lack words, have keys the form has
+    /// no more, or lines that do not read: each table's path and what was found (`check` says it).
+    pub words: Vec<(PathBuf, phai_form::strings::Report)>,
+    /// A form for Phai OS with words, without a table in a language its project's other forms
+    /// have (`topbar.en.phs` there, none beside `dock.phf`): the form and the language.
+    pub untranslated: Vec<(PathBuf, String)>,
 }
 
 /// The phai-ui the crate holding `form` is built on, when it is not this Studio's own (`path = ...`
@@ -149,6 +155,8 @@ pub fn run(forms: &[PathBuf], check: bool) -> Outcome {
 /// Thai table touched.
 pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
     let mut out = Outcome::default();
+    // the forms for Phai OS that have words, each with the languages of its tables
+    let mut phai_forms: Vec<(PathBuf, Vec<String>)> = Vec::new();
     for form in forms {
         out.forms += 1;
         let f = match std::fs::read_to_string(form).map_err(|e| e.to_string()).and_then(|s| FormFile::parse(&s).map_err(|e| e.to_string())) {
@@ -177,7 +185,24 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
         }
         let ui_path = form.with_file_name(format!("{file}_ui.rs"));
         let user_path = form.with_file_name(format!("{file}.rs"));
-        let code = codegen::generate(&f, &crate::theme_options(form, f.form.theme.as_deref()));
+        let opts = crate::theme_options(form, f.form.theme.as_deref());
+        // a form for Phai OS: its string tables, each compared with it
+        if phai_form::surface::is_phai(&f) {
+            let tables = phai_form::strings::tables_beside(form);
+            for (lang, path) in &tables {
+                let report = match std::fs::read_to_string(path) {
+                    Ok(src) => phai_form::strings::compare(&f, lang, &src),
+                    Err(e) => phai_form::strings::Report { lang: lang.clone(), problems: vec![phai_surface::words::Problem { line: 0, what: e.to_string() }], ..Default::default() },
+                };
+                if !report.is_clean() {
+                    out.words.push((path.clone(), report));
+                }
+            }
+            if phai_form::strings::words_of(&f).iter().any(|w| phai_form::strings::needs_words(&w.first)) {
+                phai_forms.push((form.clone(), tables.into_iter().map(|t| t.0).collect::<Vec<_>>()));
+            }
+        }
+        let code = codegen::generate(&f, &opts);
         let current = std::fs::read_to_string(&ui_path).ok();
         // a form that has its code already is not new to the crate, wherever the program declares
         // it (a library's lib.rs, a module of its own): no first `<name>.rs`, Thai rows or main.rs line
@@ -248,6 +273,19 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
             }
         }
     }
+    // a language one form of a crate is translated into, every form of it with words should be
+    let crate_of = |p: &Path| p.ancestors().skip(1).find(|d| d.join("Cargo.toml").is_file()).map(Path::to_path_buf);
+    for (form, langs) in &phai_forms {
+        let root = crate_of(form);
+        let mut wanted: Vec<&String> = phai_forms.iter().filter(|(o, _)| crate_of(o) == root).flat_map(|(_, l)| l).collect();
+        wanted.sort();
+        wanted.dedup();
+        for lang in wanted {
+            if !langs.contains(lang) {
+                out.untranslated.push((form.clone(), lang.clone()));
+            }
+        }
+    }
     out
 }
 
@@ -293,6 +331,59 @@ pub fn main(args: &[String]) -> ! {
     let errors = o.failed.len() + o.misnamed.len();
     println!("{} form(s), {} file(s) written, {} not up to date, {errors} error(s)", o.forms, o.written.len(), o.stale.len());
     std::process::exit(if errors == 0 && o.stale.is_empty() && o.forms > 0 { 0 } else { 1 });
+}
+
+/// `--words LANG <form.phf | folder>...`: each form for Phai OS with words gets its table in `LANG`
+/// written whole beside it (`topbar.en.phs`): every key in the form's order with its Thai as a
+/// note, the words a table had kept, the rest empty for a person to fill in (strings::write_table).
+/// Then the forms' code is written again, with the tables built in. Ends with 0 when every word
+/// is translated, 1 when some are not yet (it says how many), 2 for a mistake.
+pub fn words_main(args: &[String]) -> ! {
+    attach_console();
+    let Some(lang) = args.first().filter(|l| phai_surface::words::is_language(l) && l.as_str() != phai_form::strings::FIRST) else {
+        println!("phai-studio --words LANG FORM.phf|FOLDER...   (LANG: en, lo, km, my... not th, the forms' own)");
+        std::process::exit(2);
+    };
+    let paths: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
+    let paths = if paths.is_empty() { vec![PathBuf::from(".")] } else { paths };
+    let forms: Vec<PathBuf> = paths.iter().flat_map(|p| forms_in(p)).collect();
+    let (mut missing, mut errors) = (0, 0);
+    for form in &forms {
+        let f = match std::fs::read_to_string(form).map_err(|e| e.to_string()).and_then(|s| FormFile::parse(&s).map_err(|e| e.to_string())) {
+            Ok(f) => f,
+            Err(e) => {
+                println!("error: {}: {e}", form.display());
+                errors += 1;
+                continue;
+            }
+        };
+        if !phai_form::surface::is_phai(&f) || !phai_form::strings::words_of(&f).iter().any(|w| phai_form::strings::needs_words(&w.first)) {
+            continue;
+        }
+        let Some(stem) = form.file_name().and_then(|n| n.to_str()).and_then(phai_form::form_stem) else { continue };
+        let table = form.with_file_name(format!("{stem}.{lang}.phs"));
+        let old = std::fs::read_to_string(&table).ok();
+        let text = phai_form::strings::write_table(&f, lang, old.as_deref());
+        if old.as_deref() != Some(text.as_str()) {
+            if let Err(e) = std::fs::write(&table, &text) {
+                println!("error: {}: {e}", table.display());
+                errors += 1;
+                continue;
+            }
+            println!("wrote {}", table.display());
+        }
+        let r = phai_form::strings::compare(&f, lang, &text);
+        if !r.missing.is_empty() {
+            println!("{}: {} word(s) not translated yet", table.display(), r.missing.len());
+            missing += r.missing.len();
+        }
+    }
+    let o = run(&forms, false);
+    for p in &o.written {
+        println!("wrote {}", p.display());
+    }
+    errors += o.failed.len();
+    std::process::exit(if errors > 0 { 2 } else if missing > 0 { 1 } else { 0 });
 }
 
 /// The console it was started from, for another command's printing (`check`).
@@ -393,6 +484,55 @@ phai-ui = { path = \"../phai-studio/crates/phai-ui\" }
     /// A form whose file is not named as its form is (phai-desk's `signin_form.phf` holding
     /// `SignInForm`, its code `signin_form_ui.rs`): nothing written beside it, not a second copy
     /// named from the form, and it is said, with the name it should have; opening the project too.
+    /// A form for Phai OS's string tables: built into its code; what a table lacks or has more is
+    /// said, and a form of the same crate with no table in a language the others have; `--words`'
+    /// table written whole reads back with only the empty words missing.
+    #[test]
+    fn a_phai_form_s_tables_are_built_in_and_checked() {
+        let d = scratch("words");
+        let src = d.join("src");
+        let form = |name: &str, title: &str| format!("format = 1
+
+[form]
+name = \"{name}\"
+title = \"{title}\"
+size = [200, 50]
+platform = \"phai\"
+
+[[control]]
+kind = \"button\"
+id = \"ok\"
+text = \"ตกลง\"
+bounds = [0, 0, 80, 30]
+");
+        std::fs::write(src.join("bar.phf"), form("Bar", "แถบ")).unwrap();
+        std::fs::write(src.join("dock.phf"), form("Dock", "ท่า")).unwrap();
+        std::fs::write(src.join("bar.en.phs"), "ok.Text = OK
+old.Text = Gone
+").unwrap();
+        let forms = vec![src.join("bar.phf"), src.join("dock.phf")];
+        let out = run(&forms, true);
+        assert_eq!(out.words.len(), 1, "{:?}", out.words);
+        assert_eq!((out.words[0].1.missing.clone(), out.words[0].1.stale.clone()), (vec!["form.Title".to_string()], vec!["old.Text".to_string()]));
+        assert_eq!(out.untranslated, [(src.join("dock.phf"), "en".to_string())], "dock has no English while bar has");
+        let out = run(&forms, false);
+        assert!(out.failed.is_empty(), "{:?}", out.failed);
+        let ui = std::fs::read_to_string(src.join("bar_ui.rs")).unwrap();
+        assert!(ui.contains("pub static WORDS_EN: phai_surface::words::Table = &[
+    (\"ok.Text\", \"OK\"),
+];"), "{ui}");
+        // a changed table: the code is no longer what Studio writes, and check says so
+        std::fs::write(src.join("bar.en.phs"), "ok.Text = Okay
+form.Title = Bar
+").unwrap();
+        assert_eq!(run(&forms, true).stale, [src.join("bar_ui.rs")]);
+        // the table Studio writes for a person to fill in
+        let dock = FormFile::parse(&form("Dock", "ท่า")).unwrap();
+        let t = phai_form::strings::write_table(&dock, "en", None);
+        assert_eq!(phai_form::strings::compare(&dock, "en", &t).missing, ["form.Title", "ok.Text"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_form_not_named_as_its_file_gets_no_second_copy() {
         let d = scratch("misnamed");
