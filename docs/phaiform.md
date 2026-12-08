@@ -811,8 +811,26 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   `Back` (ปิดให้แล้ว) `Command(id)` `OpenFile(path)` `Template(i)` `Browse` `Pinned(path, เปิด/ปิด)` `Forgot(path)` `Shown`;
   ปุ่ม `FORM.backstage_key` (พิมพ์ = ค้นหาแบบไทยของ `find`, ↑ ↓ Home End เลื่อน; Escape Enter เป็นของโปรแกรม) ล้อ `FORM.scroll`
   สปริง `<ฟอร์ม>.<id>#bs.r3` ... วาดเฉพาะแถวที่เห็น รับไฟล์ได้หลายพัน หน้าต่างแคบแถบข้างเหลือไอคอน
-  ยังไม่มี: หน้า แชร์ พิมพ์ ส่งออก บัญชี ตัวเลือก (เป็นคำสั่งให้โปรแกรม) หน้าสร้างยังเลื่อนไม่ได้ ภาพแม่แบบจริง คำภาษาอังกฤษ
-  ตัวอย่าง: `phai-office/apps/phai-bai/src/bai.phf`
+  **หน้าของโปรแกรมเอง** (2026-12-08, session ของ phai-office สำหรับหน้าพิมพ์ของใบไผ่ แบบหน้า Print ของ Word; `backstage/sheet.rs`):
+  โปรแกรมใส่ `Sheet` ลงใน `live.backstages["<id>"].set_sheet(..)` id ของมันคือ id ของรายการในแถบข้าง (`print`) คลิกรายการนั้นแสดงหน้า
+  และได้ `BackstagePress::Page(id)` (เติมค่าใหม่ได้) หรือเปิดตรงๆ ด้วย `st.page = "print"` (Ctrl+P) หน้ามีคอลัมน์ของชิ้น (`Piece`) บนลงล่าง
+  `.beside()` วางข้างชิ้นก่อน (สำเนาข้างปุ่มพิมพ์): `Piece::heading` (คำหนาพร้อมเส้น) `words` `big(id, คำ, ไอคอน)` (ปุ่มใหญ่ไอคอนบนคำ →
+  `Pressed(id)`) `number(id, ป้าย, ค่า, ต่ำสุด, สูงสุด)` (ช่องตัวเลขมีลูกศร พิมพ์เลขไทยได้ → `Changed(id)`) `text(id, ป้าย, ค่า, คำเมื่อว่าง)`
+  `pick(id, vec![Choice::new(ไอคอน, คำ, บรรทัดที่สอง)], เลือก)` (แถวไอคอนสีกับสองบรรทัด คลิกเปิดเมนูแถวสองบรรทัดใต้มัน `Pick(id)`;
+  แถวที่เลือกมาถึง `Program::menu("<id>=<n>")` ให้เรียก `FORM.backstage_choose(&mut live, id)` เก็บไว้และได้ id ของ pick คืน)
+  `link(id, คำ)` (คำสีเน้น → `Pressed(id)`) `.off(true)` จาง; อ่านค่า `sheet.number(id)` `text_of` `chosen` ตั้ง `set_text`
+  `set_chosen` `set_options` (เช่นสถานะเครื่องพิมพ์ใหม่). ตัวอย่าง (`Preview::new(id, ขนาดแต่ละหน้า)`): หน้าบนพื้นเทา ใหญ่เต็มที่หรือตาม
+  ซูม ข้างล่าง ◀ [n] จาก N ▶ (ช่องพิมพ์เลขหน้า) มุมขวาล่าง แถบเลื่อนซูม 10%-500% (100% กลาง คลิกหรือลาก `FORM.drag_backstage`
+  /`release_backstage` จาก `Program::pointer`) − + และปุ่มทั้งหน้า; ล้อเลื่อนเปลี่ยนหน้า (หน้าใหญ่กว่าที่เห็นเลื่อนดูก่อนแล้วไปหน้าถัดไป)
+  ← → Home End เปลี่ยนหน้าเมื่อไม่มีช่องถือแป้น; เนื้อหน้าโปรแกรมวาดเองผ่าน `Program::paint_part(painter, id ของตัวอย่าง, ที่ของกระดาษ)`
+  (`draw_over_with`) ปุ่มที่หน้าใช้: `FORM.backstage_typed` คืน `Option<BackstagePress>` (`backstage_key` คืน bool เหมือนเดิม)
+  หน้าต่างแคบตัวอย่างหายไปคอลัมน์เต็มหน้า เตี้ยคอลัมน์เลื่อนด้วยล้อ หน้าพันหน้าวาดเฉพาะหน้าที่เห็น
+  เมนูแถวสองบรรทัด (ใช้ได้ทุกเมนู): `MenuItem::new(id, คำ).icon(ไอคอนสี).detail("บรรทัดที่สอง")` สูงสองบรรทัด ไอคอนสี 32
+  ไอคอนใหม่สำหรับหน้าพิมพ์: `print-one-side` `print-two-sides` `print-flip-short` `collated` `uncollated` `portrait` `landscape`
+  `pages-custom` `pages-per-sheet`
+  ยังไม่มี: หน้า แชร์ บัญชี ตัวเลือก (เป็นคำสั่งให้โปรแกรม) หน้าสร้างยังเลื่อนไม่ได้ ภาพแม่แบบจริง คำภาษาอังกฤษ; ตัวอย่างที่ซูมกว้างกว่าที่เห็น
+  ยังเลื่อนซ้ายขวาไม่ได้ (อยู่กลาง ขอบสองข้างถูกตัด)
+  ตัวอย่าง: `phai-office/apps/phai-bai/src/bai.phf`, `phai-office/apps/phai-bai/src/bai/print.rs`
 - **Task pane (บานข้าง)** (2026-12-07, session ของ phai-office สำหรับบานช่วยเหลือของใบไผ่ แบบ Task pane ของ Word; spec-office `TaskPane`):
   `kind = "panel"` `class = "taskpane"` `anchor = "top right bottom"` ซ่อนไว้จนโปรแกรมเปิด (`live.hidden.insert(id)` ตอนเริ่ม) bounds คือที่ของมัน
   ตอนกว้างตามที่ฟอร์มวาง (ชิดขอบขวาของ panel) ข้อความของ panel บรรทัดแรก `ชื่อ | คำในช่องค้นหาเมื่อว่าง` (`ช่วยเหลือ | ค้นหาความช่วยเหลือ`)

@@ -22,6 +22,9 @@
 //! - สร้าง (`new`): every template, in rows (no scrolling yet: as many rows as fit).
 //! - เปิด (`open`): เรียกดู… ([`Press::Browse`]: the program's own way to choose a file), then the files.
 //! - ข้อมูล (`info`): the lines the program gives ([`State::info`]: ชื่อ, โฟลเดอร์, ขนาด...).
+//! - a page of the program's own ([`Sheet`] in [`State::sheets`], by its item's id): a column of
+//!   controls (a big button, number boxes, lines to type in, picks of icon-and-two-line rows that
+//!   open a menu, links) and a preview of pages the program draws, as Word's พิมพ์ page ([`sheet`]).
 //!
 //! What the program gives: [`State`] in [`crate::Live::backstages`] (the templates, the files with
 //! their times, the info lines, a note). Opened over the form by [`crate::Form::open_backstage`]
@@ -36,6 +39,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+
+pub mod sheet;
+pub use sheet::{Choice, Piece, PieceKind, Preview, Sheet};
 
 /// The pages the Backstage draws itself; any other item is the program's command.
 pub const PAGES: [&str; 4] = ["home", "new", "open", "info"];
@@ -220,16 +226,41 @@ pub struct State {
     /// The controls it hid when it opened, shown again when it closes; and who had the keyboard.
     pub covered: Vec<String>,
     pub focus_was: Option<String>,
+    /// The program's own pages, by the side bar item each is the page of ([`Sheet`]).
+    pub sheets: Vec<Sheet>,
 }
 
 impl State {
     /// The page shown: one of [`PAGES`].
     pub fn page(&self) -> &str {
-        if PAGES.contains(&self.page.as_str()) {
+        if PAGES.contains(&self.page.as_str()) || self.sheets.iter().any(|s| s.id == self.page) {
             &self.page
         } else {
             "home"
         }
+    }
+
+    /// The program's page `id`.
+    pub fn sheet(&self, id: &str) -> Option<&Sheet> {
+        self.sheets.iter().find(|s| s.id == id)
+    }
+    pub fn sheet_mut(&mut self, id: &str) -> Option<&mut Sheet> {
+        self.sheets.iter_mut().find(|s| s.id == id)
+    }
+    /// Puts the program's page in (in place of one of the same id).
+    pub fn set_sheet(&mut self, sheet: Sheet) {
+        match self.sheets.iter_mut().find(|s| s.id == sheet.id) {
+            Some(s) => *s = sheet,
+            None => self.sheets.push(sheet),
+        }
+    }
+    /// The program's page shown now, if one is.
+    pub fn shown_sheet(&self) -> Option<&Sheet> {
+        self.sheet(self.page())
+    }
+    fn shown_sheet_mut(&mut self) -> Option<&mut Sheet> {
+        let page = self.page().to_string();
+        self.sheet_mut(&page)
     }
 
     /// The files the list shows, by their place in [`State::files`]: the tab's (all, or the pinned),
@@ -263,6 +294,16 @@ pub enum Press {
     Forgot(PathBuf),
     /// Nothing for the program: a page or a tab shown, the search box given the keyboard. Draw again.
     Shown,
+    /// The program's page `id` ([`Sheet`]) shown from the side bar: the program may fill it again.
+    Page(String),
+    /// A big button or a link of the program's page: its id.
+    Pressed(String),
+    /// A number box or a line of the program's page changed (an arrow, a key, Enter), or the
+    /// preview's page: its id (the preview's for a page).
+    Changed(String),
+    /// A pick of the program's page opened its menu ([`crate::Live::menu`]); the row chosen comes to
+    /// the program's `menu(id)` as `<pick>=<n>` ([`crate::Form::backstage_choose`]).
+    Pick(String),
 }
 
 /// A part of the Backstage a click or the pointer can be on.
@@ -282,6 +323,20 @@ pub enum Part {
     Pin(usize),
     Forget(usize),
     Browse,
+    /// A piece of the program's page ([`Sheet::pieces`]): a heading, words, a button, a pick, a link.
+    Piece(usize),
+    /// A number box or a line of the program's page, and a number box's arrows (true: up).
+    Field(usize),
+    Step(usize, bool),
+    /// The preview: its page, ◀ and ▶, the page box, the zoom's −, slider, + and whole page.
+    Preview,
+    Prev,
+    Next,
+    PageBox,
+    ZoomOut,
+    ZoomTrack,
+    ZoomIn,
+    ZoomFit,
 }
 
 impl Part {
@@ -298,6 +353,17 @@ impl Part {
             Part::Pin(i) => format!("p{i}"),
             Part::Forget(i) => format!("x{i}"),
             Part::Browse => "browse".into(),
+            Part::Piece(i) => format!("pc{i}"),
+            Part::Field(i) => format!("fd{i}"),
+            Part::Step(i, up) => format!("st{i}{}", if *up { "u" } else { "d" }),
+            Part::Preview => "pv".into(),
+            Part::Prev => "prev".into(),
+            Part::Next => "next".into(),
+            Part::PageBox => "pagebox".into(),
+            Part::ZoomOut => "zout".into(),
+            Part::ZoomTrack => "ztrack".into(),
+            Part::ZoomIn => "zin".into(),
+            Part::ZoomFit => "zfit".into(),
         }
     }
 }
@@ -322,6 +388,17 @@ pub struct Placed {
     pub top: usize,
     /// ข้อมูล's first line's place.
     pub info: Option<Rect>,
+    /// The program's page: its column, how far it is scrolled and may be; the preview's ground,
+    /// its view, the page's paper there (the preview's id with it: the program draws on it), the
+    /// zoom it is drawn at, and the words `จาก N` with their place.
+    pub column: Option<Rect>,
+    pub sheet_top: i32,
+    pub sheet_most: i32,
+    pub preview_area: Option<Rect>,
+    pub preview: Option<Rect>,
+    pub own: Option<(String, Rect)>,
+    pub percent: f32,
+    pub of: Option<(i32, i32, String)>,
 }
 
 impl Placed {
@@ -487,7 +564,10 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: &State) -> Placed 
             }
             list(p, &mut pl, st, px, pw, y + u(44), foot);
         }
-        _ => pl.info = Some(Rect::new(px, y, pw, u(26))),
+        _ => match st.sheet(&page) {
+            Some(sh) => sheet::lay_out(p, &mut pl, sh, px, pw, y, foot, (r.y, r.right(), r.bottom())),
+            None => pl.info = Some(Rect::new(px, y, pw, u(26))),
+        },
     }
     pl
 }
@@ -551,6 +631,10 @@ pub fn press(placed: &Placed, spec: &Spec, st: &mut State, x: i32, y: i32) -> Op
                 st.top = 0;
                 st.note.clear();
                 Press::Shown
+            } else if st.sheet(&id).is_some() {
+                st.page = id.clone();
+                st.note.clear();
+                Press::Page(id)
             } else {
                 Press::Command(id)
             }
@@ -581,12 +665,19 @@ pub fn press(placed: &Placed, spec: &Spec, st: &mut State, x: i32, y: i32) -> Op
             Press::Forgot(f.path)
         }
         Part::Browse => Press::Browse,
+        part => match st.shown_sheet_mut() {
+            Some(sh) => sheet::press(placed, sh, &part, x),
+            None => Press::Shown,
+        },
     })
 }
 
 /// The wheel over the list: `lines` notches (down when positive), two rows a notch. True when it
 /// was over the list.
 pub fn wheel(placed: &Placed, st: &mut State, x: i32, y: i32, lines: i32) -> bool {
+    if let Some(sh) = st.shown_sheet_mut() {
+        return sheet::wheel(placed, sh, x, y, lines);
+    }
     if !placed.list.contains(x, y) {
         return false;
     }
@@ -602,6 +693,31 @@ fn scroll_rows(placed: &Placed, st: &mut State, rows: i32) {
 /// A key while the Backstage is open: letters search (the search box takes the keyboard),
 /// Backspace takes one back, ↑ ↓ Home End scroll the list. False: the program's key (Escape, Enter).
 pub fn key(placed: Option<&Placed>, st: &mut State, k: crate::EditKey) -> bool {
+    typed(placed, st, k).is_some()
+}
+
+/// A key while the Backstage is open, as [`key`], saying what changed: on the program's page
+/// ([`Sheet`]) typed into its box with the keyboard, or its preview's page turned. None: the
+/// program's key.
+pub fn typed(placed: Option<&Placed>, st: &mut State, k: crate::EditKey) -> Option<Press> {
+    if let Some(sh) = st.shown_sheet_mut() {
+        return sheet::key(sh, k);
+    }
+    list_key(placed, st, k).then_some(Press::Shown)
+}
+
+/// The slider of the program's page's preview dragged to `x` (after a press on it). True when it
+/// moved.
+pub fn drag(placed: &Placed, st: &mut State, x: i32) -> bool {
+    st.shown_sheet_mut().is_some_and(|sh| sheet::drag(placed, sh, x))
+}
+
+/// The button let go: no slider is dragged any more. True when one was.
+pub fn release(st: &mut State) -> bool {
+    st.sheets.iter_mut().fold(false, |was, sh| std::mem::replace(&mut sh.sliding, false) | was)
+}
+
+fn list_key(placed: Option<&Placed>, st: &mut State, k: crate::EditKey) -> bool {
     use crate::EditKey as K;
     match k {
         K::Char(c) if !c.is_control() => {
@@ -777,6 +893,8 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 ribbon::draw_icon(p, "file-open", pr.x + u(8), pr.y + (pr.h - u(20)) / 2, u(20), t.text, false);
                 p.text(BROWSE, words(), pr.x + u(36), base(*pr, words()), t.text, false);
             }
+            // the program's page: drawn by [`sheet::draw`] below
+            _ => {}
         }
     }
     if let Some((x, y, w)) = &pl.heading {
@@ -827,6 +945,9 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
             let b = fit(p, value, words(), false, (row.w - label) as f32);
             p.text(&b, words(), row.x + label, base(row, words()), t.text, false);
         }
+    }
+    if let Some(sh) = st.shown_sheet() {
+        sheet::draw(p, &pl, sh, t, lit);
     }
     if !st.note.is_empty() {
         let x = pl.side.right() + u(16);

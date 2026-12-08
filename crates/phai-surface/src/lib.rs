@@ -921,7 +921,47 @@ impl<'a> Form<'a> {
         if press == BackstagePress::Back {
             self.close_backstage(live, c.id);
         }
+        // a pick of the program's page: its menu under it
+        if let BackstagePress::Pick(id) = &press {
+            let row = placed.at(x, y).map(|(r, _)| r);
+            let menu = row.and_then(|row| live.backstages.get(c.id)?.shown_sheet()?.menu_for(id, row));
+            if menu.is_some() {
+                live.menu = menu;
+            }
+        }
         Some(press)
+    }
+
+    /// A key for the open Backstage, as [`Form::backstage_key`], saying what changed (on a page of
+    /// the program's own: [`BackstagePress::Changed`] with a box's id). None: none open, or the
+    /// key is the program's.
+    pub fn backstage_typed(&self, area: Rect, live: &mut Live, k: EditKey) -> Option<BackstagePress> {
+        let (c, r) = self.backstage_box(area, live)?;
+        let placed = backstage::placed(&self.key(c), r);
+        let st = live.backstages.entry(c.id.to_string()).or_default();
+        backstage::typed(placed.as_ref(), st, k)
+    }
+
+    /// The pointer moved to `x` with the button down: the open Backstage's zoom slider follows it
+    /// after a press on it. True when it moved (draw again).
+    pub fn drag_backstage(&self, area: Rect, live: &mut Live, x: i32) -> bool {
+        let Some((c, r)) = self.backstage_box(area, live) else { return false };
+        let Some(placed) = backstage::placed(&self.key(c), r) else { return false };
+        live.backstages.get_mut(c.id).is_some_and(|st| backstage::drag(&placed, st, x))
+    }
+
+    /// The button let go: a Backstage's slider is dragged no more. True when one was.
+    pub fn release_backstage(&self, live: &mut Live) -> bool {
+        live.backstages.values_mut().fold(false, |was, st| backstage::release(st) | was)
+    }
+
+    /// A row of a menu a Backstage's pick opened (`<pick>=<n>`, as `Program::menu` hears it): kept
+    /// as the pick's choice; the pick's id given. None: no open Backstage's.
+    pub fn backstage_choose(&self, live: &mut Live, menu_id: &str) -> Option<String> {
+        live.backstages.values_mut().filter(|st| st.open).find_map(|st| {
+            let page = st.page().to_string();
+            st.sheet_mut(&page)?.choose(menu_id)
+        })
     }
 
     /// A key for the open Backstage: letters search, Backspace, ↑ ↓ Home End scroll its list. False:
@@ -1522,7 +1562,7 @@ impl<'a> Form<'a> {
         }
         // the Backstage's search box: an I-beam
         if self.backstage_box(area, live).is_some() {
-            return if matches!(self.backstage_hit(area, live, x, y), Some((_, _, backstage::Part::Search))) { Cursor::Text } else { Cursor::Default };
+            return if matches!(self.backstage_hit(area, live, x, y), Some((_, _, backstage::Part::Search | backstage::Part::Field(_) | backstage::Part::PageBox))) { Cursor::Text } else { Cursor::Default };
         }
         // the task pane: its search box an I-beam, its edge a resize arrow
         if self.pane_over(area, live, x, y) {
@@ -2167,6 +2207,16 @@ pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live,
         if c.kind == Kind::Combo && !live.hidden.contains(c.id) {
             if let Some(cb) = live.combos.get(c.id).filter(|b| b.open) {
                 combo::draw_open(p, combo::list_rect(r, cb, area), cb, t);
+            }
+        }
+    }
+    // a Backstage's preview: the program draws its page on the paper (`own(painter, id, paper)`)
+    for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
+        if c.kind == Kind::Panel && c.is("backstage") && live.backstage_open(c.id) {
+            if let Some((pl, (id, paper))) = backstage::placed(&form.key(c), r).and_then(|pl| pl.own.clone().map(|o| (pl, o))) {
+                p.clip(pl.preview);
+                own(p, &id, paper);
+                p.clip(None);
             }
         }
     }

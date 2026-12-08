@@ -72,6 +72,10 @@ pub struct MenuItem {
     pub stays: bool,
     /// A row of pictures to choose one of ([`MenuItem::cards`]); empty for any other row.
     pub cards: Vec<Card>,
+    /// A second line under its words, dim and smaller (Word's print settings: `พิมพ์ทุกหน้า` over
+    /// `ทั้งเอกสาร`): the row is two lines tall and its icon is Studio's colour icon, larger
+    /// ([`MenuItem::detail`]).
+    pub detail: String,
 }
 
 /// The room round a card's picture, and between cards.
@@ -128,6 +132,11 @@ impl MenuItem {
         self.stays = true;
         self
     }
+    /// With a second line `words` under its words: a row two lines tall, its icon in colour.
+    pub fn detail(mut self, words: &str) -> MenuItem {
+        self.detail = words.into();
+        self
+    }
     /// A heading over a group: small, dim, bold `words`, nothing to choose.
     pub fn heading(words: &str) -> MenuItem {
         MenuItem { words: words.into(), heading: true, ..MenuItem::default() }
@@ -165,6 +174,8 @@ impl MenuItem {
             LINE
         } else if self.heading {
             rows.1
+        } else if !self.detail.is_empty() {
+            two()
         } else {
             rows.0
         }
@@ -290,6 +301,10 @@ fn row() -> i32 {
 /// A heading's row: 24 px, grown with the desktop's words as [`row`] is.
 fn head() -> i32 {
     crate::desktop::room(24)
+}
+/// A row with a second line ([`MenuItem::detail`]): 54 px, grown as [`row`] is.
+fn two() -> i32 {
+    crate::desktop::room(54)
 }
 /// The small arrows at a scrolling menu's top and bottom.
 fn arrow() -> i32 {
@@ -465,7 +480,7 @@ impl Menu {
     pub fn from_bar(items: Vec<MenuItem>, name: &str, title: Rect) -> Menu {
         let widest = items
             .iter()
-            .map(|i| letters(&i.words) * 8 + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 } + if i.sample.is_empty() { 0 } else { letters(&i.sample) * 8 + 24 })
+            .map(|i| (letters(&i.words) * 8).max(letters(&i.detail) * 7 + 20) + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 } + if i.sample.is_empty() { 0 } else { letters(&i.sample) * 8 + 24 })
             .max()
             .unwrap_or(0);
         // a grid is as wide as its squares and room round them
@@ -876,6 +891,9 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     if item.parts.is_empty() && !item.off && k > 0.01 {
         p.round(r, 8.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
     }
+    if !item.detail.is_empty() {
+        return draw_two_lines(p, item, r, t, size);
+    }
     if !item.icon.is_empty() {
         p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, t.dim);
     }
@@ -925,6 +943,28 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     }
 }
 
+/// A row of two lines ([`MenuItem::detail`]): Studio's colour icon, its words, the second line dim
+/// and smaller under them, the choice in force a dot at the end.
+fn draw_two_lines(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, size: f32) {
+    let icon = crate::desktop::room(32).min(r.h - 8).max(8);
+    let mut x = r.x + 10;
+    if !item.icon.is_empty() {
+        crate::ribbon::draw_icon(p, &item.icon, x, r.y + (r.h - icon) / 2, icon, t.text, item.off);
+    }
+    x += icon + 12;
+    let dot_w = if item.checked { 18 } else { 0 };
+    if item.checked {
+        let a = t.accent;
+        p.round(Rect::new(r.right() - 16, r.y + r.h / 2 - 3, 6, 6), 3.0, &mut |_, _, _| rgba(a.0, a.1, a.2, 255));
+    }
+    let room = (r.right() - 10 - dot_w - x) as f32;
+    let small = crate::desktop::or_own(11.5);
+    let words = fit(p, &item.words, size, false, room);
+    p.text(&words, size, x, r.y + r.h / 2 - 3, if item.off { t.dim } else { t.text }, false);
+    let detail = fit(p, &item.detail, small, false, room);
+    p.text(&detail, small, x, r.y + r.h / 2 + (small * 1.15).round() as i32, t.dim, false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -937,6 +977,42 @@ mod tests {
         let (_, rows) = m.places(area);
         assert_eq!(m.hit(area, rows[0].x + 20, rows[0].y + 5), MenuHit::Item("large".into()));
         assert_eq!(m.hit(area, rows[1].x + 20, rows[1].y + 5), MenuHit::Inside, "off: nothing chosen");
+    }
+
+    /// Rows of two lines (Word's print settings): twice as tall as a plain row, chosen as any row,
+    /// the menu wide enough for the longer line, the words and the second line both written.
+    #[test]
+    fn rows_of_two_lines_are_tall_and_chosen_as_any() {
+        let items = vec![
+            MenuItem::new("pp_range=0", "พิมพ์ทุกหน้า").icon("print").detail("ทั้งเอกสาร").checked(true),
+            MenuItem::new("pp_range=1", "พิมพ์หน้าปัจจุบัน").detail("เฉพาะหน้านี้ ที่เคอร์เซอร์อยู่ในหน้านี้ของเอกสาร"),
+            MenuItem::new("plain", "แถวธรรมดา"),
+        ];
+        let m = Menu::from_bar(items, "", Rect::new(10, 10, 80, 30));
+        assert!(m.width >= 34 * 7 + 20, "wide enough for the second line: {}", m.width);
+        let area = Rect::new(0, 0, 800, 600);
+        let (_, rows) = m.places(area);
+        assert_eq!(rows[0].h, two());
+        assert!(rows[0].h > rows[2].h * 3 / 2);
+        assert_eq!(m.hit(area, rows[1].x + 30, rows[1].y + rows[1].h - 4), MenuHit::Item("pp_range=1".into()));
+        #[derive(Default)]
+        struct Said(Vec<String>);
+        impl Painter for Said {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                self.0.push(s.into());
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+        }
+        let mut p = Said::default();
+        draw(&mut p, &m, area, &Theme::default(), &|_| 0.0);
+        assert!(p.0.iter().any(|w| w == "พิมพ์ทุกหน้า") && p.0.iter().any(|w| w == "ทั้งเอกสาร"), "{:?}", p.0);
     }
 
     /// A grid of squares to choose a size on (Word's Insert Table): the pointer's square is found as

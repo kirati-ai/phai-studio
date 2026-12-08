@@ -485,7 +485,7 @@ impl Default for Grid {
 
 /// A painter that measures words as 7 pixels a letter (marks none) and draws nothing: the box's
 /// keys need caret stops, not a screen.
-struct Plain;
+pub(crate) struct Plain;
 
 impl Painter for Plain {
     fn fill(&mut self, _: Rect, _: u32) {}
