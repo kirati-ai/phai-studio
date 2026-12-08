@@ -82,6 +82,9 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
         for (form, why) in out.failed {
             seen.push(Seen { project: name_of(d), what: format!("ฟอร์มที่ Studio อ่านไม่ได้: {why}"), path: form });
         }
+        for (form, want) in out.misnamed {
+            seen.push(Seen { project: name_of(d), what: format!("ชื่อไฟล์ของฟอร์มไม่ตรงกับชื่อฟอร์ม: Studio ตั้งชื่อโค้ดของฟอร์มตามชื่อฟอร์ม ไฟล์จึงต้องเป็น {want} (เปลี่ยนชื่อ .rs, _ui.rs และบรรทัด mod ให้ตรงด้วย) Studio จึงไม่เขียนโค้ดให้ฟอร์มนี้"), path: form });
+        }
         // its theme and the theme packs it carries (docs/theme-plan.md 6): each must read
         let sheet = d.join("theme.css");
         if sheet.is_file() {

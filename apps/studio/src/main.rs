@@ -8546,6 +8546,9 @@ impl Studio {
         for (p, e) in &fresh.failed {
             self.platform_notes.push(format!("{}: {e}", p.display()));
         }
+        for (p, want) in &fresh.misnamed {
+            self.platform_notes.push(tf("{0}: the file is not named as its form is, so Studio did not write its code: rename it {1} (its .rs, _ui.rs and mod lines too)", &[&p.display(), want]));
+        }
         if !fresh.written.is_empty() {
             self.platform_notes.insert(0, tf("{0} forms' code written again as this Phai Studio writes it", &[&fresh.written.len()]));
         }

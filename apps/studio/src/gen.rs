@@ -23,6 +23,11 @@ pub struct Outcome {
     pub stale: Vec<PathBuf>,
     /// Forms that could not be read, or have a mistake, and why.
     pub failed: Vec<(PathBuf, String)>,
+    /// Forms whose file is not named as their form is (`signin_form.phf` holding `SignInForm`), with
+    /// the file name their name asks for: Studio names a form's code by its name (`sign_in_form_ui.rs`,
+    /// `crate::sign_in_form_ui` from a form that holds it), so nothing is written for them - a second
+    /// copy of the code beside the one the program uses would only mislead.
+    pub misnamed: Vec<(PathBuf, String)>,
 }
 
 /// The form files at `p`: `p` itself when it is a file; every `.phf` (and old `.phaiform`) under
@@ -92,10 +97,17 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
             continue;
         }
         let file = snake(&f.form.name);
+        if form.file_stem().and_then(|s| s.to_str()) != Some(file.as_str()) {
+            out.misnamed.push((form.clone(), format!("{file}.{}", phai_form::FORM_EXT)));
+            continue;
+        }
         let ui_path = form.with_file_name(format!("{file}_ui.rs"));
         let user_path = form.with_file_name(format!("{file}.rs"));
         let code = codegen::generate(&f, &crate::theme_options(form, f.form.theme.as_deref()));
         let current = std::fs::read_to_string(&ui_path).ok();
+        // a form that has its code already is not new to the crate, wherever the program declares
+        // it (a library's lib.rs, a module of its own): no first `<name>.rs`, Thai rows or main.rs line
+        let existed = current.is_some();
         if !current.as_deref().is_some_and(|c| same_text(c, &code)) {
             if check {
                 out.stale.push(ui_path.clone());
@@ -120,7 +132,7 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
                 }
             }
         }
-        if check || only_code {
+        if check || only_code || existed {
             continue;
         }
         // A code editor on the form: the project names phai-editor.
@@ -198,8 +210,12 @@ pub fn main(args: &[String]) -> ! {
     for (p, e) in &o.failed {
         println!("error: {}: {e}", p.display());
     }
-    println!("{} form(s), {} file(s) written, {} not up to date, {} error(s)", o.forms, o.written.len(), o.stale.len(), o.failed.len());
-    std::process::exit(if o.failed.is_empty() && o.stale.is_empty() && o.forms > 0 { 0 } else { 1 });
+    for (p, want) in &o.misnamed {
+        println!("error: {}: the file is not named as its form is: Studio names a form's code by the form's name, so it should be {want} (its .rs, _ui.rs and mod lines too); nothing written", p.display());
+    }
+    let errors = o.failed.len() + o.misnamed.len();
+    println!("{} form(s), {} file(s) written, {} not up to date, {errors} error(s)", o.forms, o.written.len(), o.stale.len());
+    std::process::exit(if errors == 0 && o.stale.is_empty() && o.forms > 0 { 0 } else { 1 });
 }
 
 /// The console it was started from, for another command's printing (`check`).
@@ -226,6 +242,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("src")).unwrap();
         d
+    }
+
+    /// A form whose file is not named as its form is (phai-desk's `signin_form.phf` holding
+    /// `SignInForm`, its code `signin_form_ui.rs`): nothing written beside it, not a second copy
+    /// named from the form, and it is said, with the name it should have; opening the project too.
+    #[test]
+    fn a_form_not_named_as_its_file_gets_no_second_copy() {
+        let d = scratch("misnamed");
+        std::fs::write(d.join("src").join("main.rs"), "mod signin_form;
+mod signin_form_ui;
+fn main() {}
+").unwrap();
+        let mut f = crate::project::first_form();
+        f.form.name = "SignInForm".into();
+        std::fs::write(d.join("src").join("signin_form.phf"), f.to_toml()).unwrap();
+        std::fs::write(d.join("src").join("signin_form_ui.rs"), "// the code the program uses
+").unwrap();
+        for o in [run(&forms_in(&d), false), run(&forms_in(&d), true), refresh(&d)] {
+            assert_eq!(o.misnamed, vec![(d.join("src").join("signin_form.phf"), "sign_in_form.phf".to_string())]);
+            assert!(o.written.is_empty() && o.stale.is_empty(), "{:?} {:?}", o.written, o.stale);
+        }
+        assert!(!d.join("src").join("sign_in_form_ui.rs").exists() && !d.join("src").join("sign_in_form.rs").exists());
+        assert_eq!(std::fs::read_to_string(d.join("src").join("main.rs")).unwrap(), "mod signin_form;
+mod signin_form_ui;
+fn main() {}
+");
+    }
+
+    /// A form that has its code already is not new to the crate, though main.rs does not declare it
+    /// and it has no `<name>.rs` (phai-desk's tray form: declared in lib.rs, its program in tray.rs):
+    /// only its `_ui.rs` is written again; no first `.rs`, Thai rows or main.rs line.
+    #[test]
+    fn a_form_with_code_already_is_not_added_again() {
+        let d = scratch("existing");
+        let main = "fn main() {}
+";
+        std::fs::write(d.join("src").join("main.rs"), main).unwrap();
+        std::fs::write(d.join("src").join("lib.rs"), "pub mod tray_form_ui;
+").unwrap();
+        let mut f = crate::project::first_form();
+        f.form.name = "TrayForm".into();
+        std::fs::write(d.join("src").join("tray_form.phf"), f.to_toml()).unwrap();
+        std::fs::write(d.join("src").join("tray_form_ui.rs"), "// an older Studio's code
+").unwrap();
+        let o = run(&forms_in(&d), false);
+        assert_eq!(o.written, vec![d.join("src").join("tray_form_ui.rs")]);
+        assert!(!d.join("src").join("tray_form.rs").exists() && !d.join("src").join("text.rs").exists());
+        assert_eq!(std::fs::read_to_string(d.join("src").join("main.rs")).unwrap(), main);
     }
 
     /// Opening or building a project: a form's code left behind (an older Studio's, a hand's
