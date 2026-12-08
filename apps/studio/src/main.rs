@@ -8546,6 +8546,9 @@ impl Studio {
         for (p, e) in &fresh.failed {
             self.platform_notes.push(format!("{}: {e}", p.display()));
         }
+        if let Some((_, pin)) = fresh.pinned.first() {
+            self.platform_notes.push(tf("{0} forms are built on a pinned phai-ui ({1}), not this Studio's: their code is that Studio's and is left as it is", &[&fresh.pinned.len(), pin]));
+        }
         for (p, want) in &fresh.misnamed {
             self.platform_notes.push(tf("{0}: the file is not named as its form is, so Studio did not write its code: rename it {1} (its .rs, _ui.rs and mod lines too)", &[&p.display(), want]));
         }

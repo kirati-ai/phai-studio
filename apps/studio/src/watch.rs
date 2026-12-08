@@ -82,6 +82,11 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
         for (form, why) in out.failed {
             seen.push(Seen { project: name_of(d), what: format!("ฟอร์มที่ Studio อ่านไม่ได้: {why}"), path: form });
         }
+        // one line a project: its forms are built on a phai-ui this Studio did not write
+        if let Some((_, pin)) = out.pinned.first() {
+            let toml = d.join("Cargo.toml");
+            seen.push(Seen { project: name_of(d), what: format!("ใช้ phai-ui ที่ปักรุ่นไว้ ({pin}) ไม่ใช่ของ Studio รุ่นนี้: ฟอร์ม {} ตัวเป็นโค้ดของ Studio รุ่นนั้น Studio จึงไม่เขียนทับ (เขียนทับแล้ว build ไม่ผ่าน) จะให้เป็นรุ่นนี้ ให้ย้าย phai-ui ใน Cargo.toml มาที่ Studio รุ่นนี้ก่อน (ดาวน์โหลดรุ่นใหม่ หรือชี้ path) แล้วเปิดโปรเจกต์ใน Studio", out.pinned.len()), path: toml });
+        }
         for (form, want) in out.misnamed {
             seen.push(Seen { project: name_of(d), what: format!("ชื่อไฟล์ของฟอร์มไม่ตรงกับชื่อฟอร์ม: Studio ตั้งชื่อโค้ดของฟอร์มตามชื่อฟอร์ม ไฟล์จึงต้องเป็น {want} (เปลี่ยนชื่อ .rs, _ui.rs และบรรทัด mod ให้ตรงด้วย) Studio จึงไม่เขียนโค้ดให้ฟอร์มนี้"), path: form });
         }

@@ -28,6 +28,72 @@ pub struct Outcome {
     /// `crate::sign_in_form_ui` from a form that holds it), so nothing is written for them - a second
     /// copy of the code beside the one the program uses would only mislead.
     pub misnamed: Vec<(PathBuf, String)>,
+    /// Forms of a crate built on a phai-ui that is not this Studio's (a git rev or a version, as
+    /// phai-desk pins a released Studio), with that pin: their code is what that Studio wrote and is
+    /// left as it is - this Studio's would call what that phai-ui does not have, and break the build.
+    pub pinned: Vec<(PathBuf, String)>,
+}
+
+/// The phai-ui the crate holding `form` is built on, when it is not this Studio's own (`path = ...`
+/// is): "git <url> rev <rev>", "version <v>"... None when it names none or a path. Read from the
+/// crate's Cargo.toml, `[dependencies]` or a target's, inline or as a table of its own; `workspace =
+/// true` from the workspace's Cargo.toml above it.
+pub fn pinned_ui(form: &Path) -> Option<String> {
+    let krate = form.ancestors().skip(1).map(|d| d.join("Cargo.toml")).find(|p| p.is_file())?;
+    let spec = ui_spec(&std::fs::read_to_string(&krate).ok()?)?;
+    let spec = if spec.contains("workspace") {
+        let root = krate.parent()?.ancestors().skip(1).map(|d| d.join("Cargo.toml")).find(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("[workspace")))?;
+        ui_spec(&std::fs::read_to_string(root).ok()?)?
+    } else {
+        spec
+    };
+    pin_of(&spec)
+}
+
+/// What a Cargo.toml says of phai-ui (the value after `phai-ui =`, or a `[...phai-ui]` table's
+/// lines; `phai-ui.workspace = true` as `workspace`).
+fn ui_spec(toml: &str) -> Option<String> {
+    let lines: Vec<&str> = toml.lines().map(str::trim).collect();
+    for (i, l) in lines.iter().enumerate() {
+        if l.starts_with('[') && l.trim_end_matches(']').ends_with(".phai-ui") {
+            return Some(lines[i + 1..].iter().take_while(|l| !l.starts_with('[')).copied().collect::<Vec<_>>().join(" "));
+        }
+        if let Some(rest) = l.strip_prefix("phai-ui") {
+            let rest = rest.trim_start();
+            if let Some(v) = rest.strip_prefix('=') {
+                return Some(v.trim().to_string());
+            }
+            if rest.starts_with(".workspace") {
+                return Some("workspace".into());
+            }
+        }
+    }
+    None
+}
+
+/// A pin in a phai-ui spec: its git and rev (or tag, branch), or its version; None for a path.
+fn pin_of(spec: &str) -> Option<String> {
+    let value = |key: &str| {
+        let at = spec.find(&format!("{key} "))
+            .or_else(|| spec.find(&format!("{key}=")))
+            .filter(|&i| i == 0 || !spec.as_bytes()[i - 1].is_ascii_alphanumeric())?;
+        let rest = &spec[at + key.len()..];
+        let q = rest.find('"')?;
+        let rest = &rest[q + 1..];
+        Some(rest[..rest.find('"')?].to_string())
+    };
+    if value("path").is_some() {
+        return None;
+    }
+    if let Some(g) = value("git") {
+        let at = ["rev", "tag", "branch"].into_iter().find_map(|k| value(k).map(|v| format!(" {k} {}", if k == "rev" { &v[..v.len().min(7)] } else { &v })));
+        return Some(format!("git {g}{}", at.unwrap_or_default()));
+    }
+    if let Some(v) = value("version") {
+        return Some(format!("version {v}"));
+    }
+    // phai-ui = "0.2"
+    spec.starts_with('"').then(|| format!("version {}", spec.trim_matches('"')))
 }
 
 /// The form files at `p`: `p` itself when it is a file; every `.phf` (and old `.phaiform`) under
@@ -95,6 +161,14 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
         if let Some((message, _)) = f.check().into_iter().next() {
             out.failed.push((form.clone(), message));
             continue;
+        }
+        // built on another Studio's phai-ui: that Studio's code, left as it is (a Phai OS form's
+        // code needs no phai-ui)
+        if !phai_form::surface::is_phai(&f) {
+            if let Some(pin) = pinned_ui(form) {
+                out.pinned.push((form.clone(), pin));
+                continue;
+            }
         }
         let file = snake(&f.form.name);
         if form.file_stem().and_then(|s| s.to_str()) != Some(file.as_str()) {
@@ -213,6 +287,9 @@ pub fn main(args: &[String]) -> ! {
     for (p, want) in &o.misnamed {
         println!("error: {}: the file is not named as its form is: Studio names a form's code by the form's name, so it should be {want} (its .rs, _ui.rs and mod lines too); nothing written", p.display());
     }
+    for (p, pin) in &o.pinned {
+        println!("pinned: {}: built on phai-ui {pin}, not this Studio's: its code is that Studio's and is left as it is", p.display());
+    }
     let errors = o.failed.len() + o.misnamed.len();
     println!("{} form(s), {} file(s) written, {} not up to date, {errors} error(s)", o.forms, o.written.len(), o.stale.len());
     std::process::exit(if errors == 0 && o.stale.is_empty() && o.forms > 0 { 0 } else { 1 });
@@ -242,6 +319,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("src")).unwrap();
         d
+    }
+
+    /// A crate built on a phai-ui pinned to another Studio (phai-desk: a git rev of a released
+    /// Studio): its forms' code is that Studio's - not written over by --gen, opening or building
+    /// (this Studio's would call what that phai-ui lacks), not counted out of date, and said with the pin.
+    /// A path is this Studio's own, written as before.
+    #[test]
+    fn a_crate_on_a_pinned_phai_ui_keeps_its_forms_code() {
+        assert_eq!(pin_of(r#"{ git = "https://github.com/kirati-ai/phai-studio", rev = "75c39ab0619a52426551670e9f0d81b082e1b601", features = ["browser"] }"#).as_deref(), Some("git https://github.com/kirati-ai/phai-studio rev 75c39ab"));
+        assert_eq!(pin_of(r#"{ version = "0.2", default-features = false }"#).as_deref(), Some("version 0.2"));
+        assert_eq!(pin_of(r#""0.2.25""#).as_deref(), Some("version 0.2.25"));
+        assert_eq!(pin_of(r#"{ path = "D:/Project.NET/phai-studio/crates/phai-ui" }"#), None);
+        assert_eq!(ui_spec("[dependencies.phai-ui]
+git = \"x\"
+tag = \"v1\"
+[dev-dependencies]
+").as_deref().and_then(pin_of).as_deref(), Some("git x tag v1"));
+        assert_eq!(ui_spec("[dependencies]
+phai-ui-os = { path = \"p\" }
+"), None, "phai-ui-os is not phai-ui");
+        let d = scratch("pinned");
+        std::fs::write(d.join("Cargo.toml"), "[package]
+name = \"p\"
+[dependencies]
+phai-ui = { git = \"https://example/phai-studio\", rev = \"abcdef123456\" }
+").unwrap();
+        std::fs::write(d.join("src").join("main.rs"), "fn main() {}
+").unwrap();
+        let mut f = crate::project::first_form();
+        f.form.name = "Orders".into();
+        std::fs::write(d.join("src").join("orders.phf"), f.to_toml()).unwrap();
+        std::fs::write(d.join("src").join("orders_ui.rs"), "// the pinned Studio's code
+").unwrap();
+        for o in [run(&forms_in(&d), false), run(&forms_in(&d), true), refresh(&d)] {
+            assert_eq!(o.pinned, vec![(d.join("src").join("orders.phf"), "git https://example/phai-studio rev abcdef1".to_string())]);
+            assert!(o.written.is_empty() && o.stale.is_empty() && o.failed.is_empty());
+        }
+        assert_eq!(std::fs::read_to_string(d.join("src").join("orders_ui.rs")).unwrap(), "// the pinned Studio's code
+");
+        // pinned by the workspace above it
+        std::fs::write(d.join("Cargo.toml"), "[package]
+name = \"p\"
+[dependencies]
+phai-ui.workspace = true
+").unwrap();
+        let root = d.parent().unwrap().join(format!("phai-gen-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("app").join("src")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[workspace]
+members = [\"app\"]
+[workspace.dependencies]
+phai-ui = { version = \"0.2\" }
+").unwrap();
+        std::fs::write(root.join("app").join("Cargo.toml"), "[package]
+name = \"app\"
+[dependencies]
+phai-ui = { workspace = true }
+").unwrap();
+        std::fs::write(root.join("app").join("src").join("orders.phf"), f.to_toml()).unwrap();
+        assert_eq!(pinned_ui(&root.join("app").join("src").join("orders.phf")).as_deref(), Some("version 0.2"));
+        // this Studio's own, by path: written
+        std::fs::write(d.join("Cargo.toml"), "[package]
+name = \"p\"
+[dependencies]
+phai-ui = { path = \"../phai-studio/crates/phai-ui\" }
+").unwrap();
+        let o = run(&forms_in(&d), false);
+        assert!(o.pinned.is_empty() && o.written.contains(&d.join("src").join("orders_ui.rs")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A form whose file is not named as its form is (phai-desk's `signin_form.phf` holding

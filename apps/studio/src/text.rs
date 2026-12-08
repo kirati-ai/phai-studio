@@ -1382,6 +1382,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Cargo.toml and main.rs: phai-ui on Windows, phai-ui-os on Linux (once; the program's code is the same)", "Cargo.toml และ main.rs: ใช้ phai-ui บน Windows และ phai-ui-os บน Linux (ทำครั้งเดียว โค้ดของโปรแกรมเหมือนเดิม)"),
     ("Not on Linux yet: {0}", "ยังไม่มีบน Linux: {0}"),
     ("{0} forms' code written again as this Phai Studio writes it", "เขียนโค้ดของฟอร์มใหม่ {0} ไฟล์ ตามที่ Phai Studio รุ่นนี้เขียน"),
+    ("{0} forms are built on a pinned phai-ui ({1}), not this Studio's: their code is that Studio's and is left as it is", "ฟอร์ม {0} ตัวใช้ phai-ui ที่ปักรุ่นไว้ ({1}) ไม่ใช่ของ Studio รุ่นนี้: โค้ดของฟอร์มเป็นของ Studio รุ่นนั้น จึงไม่เขียนทับ"),
     ("{0}: the file is not named as its form is, so Studio did not write its code: rename it {1} (its .rs, _ui.rs and mod lines too)", "{0}: ชื่อไฟล์ไม่ตรงกับชื่อฟอร์ม Studio จึงไม่เขียนโค้ดให้: เปลี่ยนชื่อเป็น {1} (รวม .rs, _ui.rs และบรรทัด mod)"),
     ("Publish makes a setup program for Windows. For {0}, Build (Release) makes the one program file to copy; or choose Windows in Build to publish.", "Publish ทำตัวติดตั้งของ Windows สำหรับ {0} ให้ใช้ Build (Release) ได้โปรแกรมไฟล์เดียวไปคัดลอก หรือเลือก Windows ในเมนู Build ก่อน Publish"),
     ("Run in Browser", "รันในเบราว์เซอร์"),
