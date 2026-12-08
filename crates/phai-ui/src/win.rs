@@ -4889,6 +4889,19 @@ pub fn def(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let _ = wm::GetClientRect(hwnd, &mut r);
             }
             let target = HDC(w.0 as *mut _);
+            // A form laid inside another window (a user control: HELIX's wind and value tiles) is
+            // part of that window's page: what shows behind it is the window's background at that
+            // place. Drawn for itself, a gradient began again at its own top-left - a lighter
+            // square box behind each card on HELIX's dark gradient (helix's session, 2026-12-08;
+            // the owner: "ยังไม่เนียนนะ", "พื้นหลัง"). An MDI child has a caption and is a window
+            // of its own: it keeps its own background. Nested user controls ask up the chain.
+            let style = unsafe { wm::GetWindowLongW(hwnd, wm::GWL_STYLE) } as u32;
+            if style & wm::WS_CHILD.0 != 0 && style & wm::WS_CAPTION.0 != wm::WS_CAPTION.0 {
+                unsafe {
+                    let _ = cc::DrawThemeParentBackground(hwnd, target, Some(&r));
+                }
+                return LRESULT(1);
+            }
             let own = root_colors(hwnd).0;
             let s = window_style_of(hwnd);
             // A grove moves with time: drawn each time, as before.
