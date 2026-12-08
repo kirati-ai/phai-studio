@@ -28,9 +28,8 @@ pub const LANGUAGES: &[&str] = &[];
 
 /// The form's words in `lang` (`en`); none when it has none in that language: its own then.
 pub fn words(lang: &str) -> Option<phai_surface::words::Table> {
-    match lang {
-        _ => None,
-    }
+    let _ = lang;
+    None
 }
 
 /// Shows the form in `lang` (`en`; empty, or one it has no words in: its own, Thai): every

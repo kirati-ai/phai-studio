@@ -361,12 +361,18 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)],
     }
     let _ = writeln!(w, "/// The form's words in `lang` (`en`); none when it has none in that language: its own then.");
     let _ = writeln!(w, "pub fn words(lang: &str) -> Option<phai_surface::words::Table> {{");
-    let _ = writeln!(w, "    match lang {{");
-    for (lang, _) in &langs {
-        let _ = writeln!(w, "        {} => Some({}),", lit(lang), words_static(lang));
+    if langs.is_empty() {
+        // Not a match with only `_` (clippy's match_single_binding; phai-office keeps clippy clean).
+        let _ = writeln!(w, "    let _ = lang;");
+        let _ = writeln!(w, "    None");
+    } else {
+        let _ = writeln!(w, "    match lang {{");
+        for (lang, _) in &langs {
+            let _ = writeln!(w, "        {} => Some({}),", lit(lang), words_static(lang));
+        }
+        let _ = writeln!(w, "        _ => None,");
+        let _ = writeln!(w, "    }}");
     }
-    let _ = writeln!(w, "        _ => None,");
-    let _ = writeln!(w, "    }}");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
     let _ = writeln!(w, "/// Shows the form in `lang` (`en`; empty, or one it has no words in: its own, Thai): every");
@@ -605,7 +611,7 @@ on_click = "restart"
         let en = generate(&FormFile::parse(&SRC.replace("text = \"เริ่มเครื่องใหม่\"", "text = \"เริ่มเครื่องใหม่\"\ntext_en = \"Restart\"")).unwrap(), "x.phf");
         assert!(en.contains("pub static WORDS_EN: phai_surface::words::Table = &[\n    (\"restart.Text\", \"Restart\"),\n];"), "{en}");
         assert!(en.contains("pub const LANGUAGES: &[&str] = &[\"en\"];"), "{en}");
-        assert!(code.contains("pub const LANGUAGES: &[&str] = &[];") && code.contains("    match lang {\n        _ => None,\n    }"), "no words in another language: {code}");
+        assert!(code.contains("pub const LANGUAGES: &[&str] = &[];") && code.contains("    let _ = lang;\n    None\n}") && !code.contains("match lang"), "no words in another language: {code}");
         assert_eq!(lit("ก\"\\ข\n"), "\"ก\\\"\\\\ข\\n\"", "quotes, backslashes and new lines escaped");
         // the program's own file, once
         let stub = user_stub(&f);
