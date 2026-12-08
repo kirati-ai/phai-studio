@@ -921,6 +921,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Symbol", "สัญลักษณ์"),
     ("Context menu", "เมนูคลิกขวา"),
     ("Menu bar", "แถบเมนู"),
+    ("Menu", "เมนู"),
     ("The menu a right-click on it opens.", "เมนูที่ขึ้นเมื่อคลิกขวาที่ตัวนี้"),
     ("One a line: method | label - the method runs when it is chosen; - alone a separator.", "บรรทัดละรายการ: เมธอด | ข้อความ - เลือกแล้วเมธอดนั้นทำงาน; - อย่างเดียวคือเส้นคั่น"),
     ("One a line: method | label - the method runs when it is chosen - then checked, disabled, hidden or check_on_click if wanted; - alone a separator; words with lines indented under them, a menu within the menu.", "บรรทัดละรายการ: เมธอด | ข้อความ - เลือกแล้วเมธอดนั้นทำงาน - ต่อด้วย checked, disabled, hidden หรือ check_on_click ถ้าต้องการ; - อย่างเดียวคือเส้นคั่น; ข้อความที่มีบรรทัดย่อหน้าอยู่ใต้มัน คือเมนูย่อย"),

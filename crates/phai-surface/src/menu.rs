@@ -1004,15 +1004,92 @@ fn draw_arrow(p: &mut dyn Painter, r: Rect, up: bool, can: bool, k: f32, t: &The
 /// Draws an open menu over the window; `lit(id)` is how lit a row or button is (0 to 1), the row
 /// the keys lit ([`Menu::lit`]) wholly. Only the rows in view are drawn.
 pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32) {
+    draw_look(p, m, area, t, lit, &MenuLook::default())
+}
+
+/// How a menu's paper and rows look, from the project's sheet (`menu { }` and `menu:hover { }`,
+/// [`MenuLook::from_sheet`]): the look is CSS, the menu the same everywhere (the owner, 2026-12-06:
+/// "css ต่างกัน แต่ properties และ method ไม่ต่างกัน"). Unsaid: Studio's own paper, rounded 10.
+/// Phai Desktop's (Look 2): square, frosted, the bar's line round it, a band under the pointer
+/// from edge to edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MenuLook {
+    /// `border-radius`.
+    pub radius: f32,
+    /// `background` (opaque, or see-through over frost).
+    pub paper: Option<u32>,
+    /// `backdrop-filter: blur()`: frosted glass, as dark as the background's alpha (0 to 1).
+    pub frost: Option<f32>,
+    /// `border-color`: a line of 1 px round the paper in place of its faint rim.
+    pub edge: Option<u32>,
+    /// `menu:hover { background }`: the row under the pointer, a band from edge to edge.
+    pub lit: Option<u32>,
+    /// `color`, `icon-color` (the icons, dim when unsaid), `font-size`.
+    pub text: Option<Rgb>,
+    pub icon: Option<Rgb>,
+    pub size: Option<f32>,
+}
+
+impl Default for MenuLook {
+    fn default() -> MenuLook {
+        MenuLook { radius: 10.0, paper: None, frost: None, edge: None, lit: None, text: None, icon: None, size: None }
+    }
+}
+
+impl MenuLook {
+    /// What the project's sheet says of `menu` (Phai OS's own sheet says nothing: Studio's paper).
+    pub fn from_sheet(sheet: Option<&crate::sheet::Sheet>) -> MenuLook {
+        let Some(sh) = sheet else { return MenuLook::default() };
+        let q = |hover: bool| crate::sheet::Query { kind: "menu", classes: &[], id: None, state: crate::sheet::State { hover, ..Default::default() } };
+        let (st, over) = (sh.style(&q(false)), sh.style(&q(true)));
+        let col = |c: crate::sheet::Color| rgba(c.r, c.g, c.b, c.a);
+        let frost = st.blur.filter(|b| *b > 0).map(|_| st.background.map(|c| c.a as f32 / 255.0).unwrap_or(0.5));
+        let lit = over.background.filter(|b| Some(*b) != st.background).map(col);
+        MenuLook {
+            radius: st.border_radius.map(|r| r as f32).unwrap_or(10.0),
+            paper: if frost.is_some() { None } else { st.background.map(col) },
+            frost,
+            edge: st.border_color.map(col),
+            lit,
+            text: st.color.map(|c| (c.r, c.g, c.b)),
+            icon: st.icon_color.map(|c| (c.r, c.g, c.b)),
+            size: st.font_size.filter(|s| *s > 0).map(|s| s as f32),
+        }
+    }
+}
+
+/// [`draw`] in a look of the sheet's ([`MenuLook`]).
+pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32, look: &MenuLook) {
     let f = m.frame(area);
     let paper = f.paper;
-    // a soft shadow, then the paper and its rim
-    for (g, a) in [(6, 10u8), (4, 16), (2, 24)] {
-        let s = Rect::new(paper.x - g, paper.y - g + 3, paper.w + 2 * g, paper.h + 2 * g);
-        p.round(s, 12.0 + g as f32, &mut |_, _, _| rgba(0, 0, 0, a));
+    let mut tt = *t;
+    if let Some(c) = look.text {
+        tt.text = c;
     }
-    let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
-    p.round(paper, 10.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
+    let t = &tt;
+    if let Some(dark) = look.frost {
+        // frosted: a blurred shadow, the glass, its line
+        p.shadow(paper, look.radius);
+        p.frost(paper, look.radius, dark);
+    } else {
+        // a soft shadow, then the paper and its rim
+        for (g, a) in [(6, 10u8), (4, 16), (2, 24)] {
+            let s = Rect::new(paper.x - g, paper.y - g + 3, paper.w + 2 * g, paper.h + 2 * g);
+            p.round(s, look.radius + 2.0 + g as f32, &mut |_, _, _| rgba(0, 0, 0, a));
+        }
+        let (bg, rim) = (look.paper.unwrap_or(Theme::solid(t.menu)), rgba(t.rim.0, t.rim.1, t.rim.2, 60));
+        let rim = if look.edge.is_some() { bg } else { rim };
+        p.round(paper, look.radius, &mut |_, _, d| if d > -1.2 { rim } else { bg });
+    }
+    if let Some(e) = look.edge {
+        if look.radius <= 0.5 {
+            for l in [Rect::new(paper.x, paper.y, paper.w, 1), Rect::new(paper.x, paper.bottom() - 1, paper.w, 1), Rect::new(paper.x, paper.y, 1, paper.h), Rect::new(paper.right() - 1, paper.y, 1, paper.h)] {
+                p.fill(l, e);
+            }
+        } else {
+            p.round(paper, look.radius, &mut |_, _, d| if d > -1.2 { e } else { 0 });
+        }
+    }
     let scrolls = f.up.is_some();
     if scrolls {
         // a row half in view is cut at the arrows
@@ -1027,7 +1104,12 @@ pub fn draw(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn Fn(&
             draw_cards(p, item, r, t, lit);
             continue;
         }
-        draw_row(p, item, r, t, lit(&item.id).max(if m.lit == Some(i) { 1.0 } else { 0.0 }), lit);
+        let k = lit(&item.id).max(if m.lit == Some(i) { 1.0 } else { 0.0 });
+        // the sheet's band under the pointer, from the paper's edge to edge
+        if let (Some(band), false) = (look.lit, item.is_line() || item.heading || item.off || !item.parts.is_empty() || k <= 0.5) {
+            p.fill(Rect::new(paper.x + 1, r.y, paper.w - 2, r.h), band);
+        }
+        draw_row(p, item, r, t, if look.lit.is_some() { 0.0 } else { k }, lit, look);
     }
     if let (Some(up), Some(down)) = (f.up, f.down) {
         p.clip(None);
@@ -1104,7 +1186,7 @@ fn draw_cards(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dy
 }
 
 /// One row of a menu at `r`, lit by `k` (0 to 1).
-fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, lit: &dyn Fn(&str) -> f32) {
+fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, lit: &dyn Fn(&str) -> f32, look: &MenuLook) {
     if item.is_line() {
         p.fill(Rect::new(r.x + 8, r.y + r.h / 2, r.w - 16, 1), rgba(t.dim.0, t.dim.1, t.dim.2, 60));
         return;
@@ -1118,7 +1200,7 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
         p.text(&words, size, r.x + 10, base, t.dim, true);
         return;
     }
-    let size = crate::desktop::or_own(13.0);
+    let size = crate::desktop::or_own(look.size.unwrap_or(13.0));
     let base = r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32;
     if item.parts.is_empty() && !item.off && k > 0.01 {
         p.round(r, 8.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
@@ -1127,7 +1209,8 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
         return draw_two_lines(p, item, r, t, size);
     }
     if !item.icon.is_empty() {
-        p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, t.dim);
+        let ic = if item.off { t.dim } else { look.icon.unwrap_or(t.dim) };
+        p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, ic);
     }
     let keys_w = if item.keys.is_empty() { 0 } else { caps_w(&item.keys) + 14 };
     let parts_w = item.parts.iter().map(|(_, w)| part_w(w)).sum::<i32>() + (if item.parts.is_empty() { 0 } else { 12 });

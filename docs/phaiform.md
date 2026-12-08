@@ -1022,6 +1022,15 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
 - ยังไม่มี: กระจกบน Windows เป็นสีเข้ม ไม่ฝ้าเหมือนบนเครื่องจริง; ปุ่มยังไม่พองเด้งตอนชี้ในหน้าออกแบบ; ไอคอนที่
   โปรเจกต์ไม่มีใช้ไอคอน Windows ที่ใกล้เคียงแทน
 
+### หน้าตาของเมนูจาก CSS (`menu`, `menu:hover`; เมนูคลิกขวาของ Phai Desktop 2026-12-08)
+
+- เมนู (`live.menu`) วาดตามธีมของฟอร์ม (`live.css`) kind `menu` อยู่ในมาตรฐานของธีมแล้ว (Theme Editor: "เมนู"):
+  `border-radius` (0 = เหลี่ยม), `background`, `backdrop-filter: blur()` (แก้วฝ้า มืดเท่า alpha ของ background, `Painter::frost`),
+  `border-color` (เส้น 1 px รอบ), `color`, `icon-color`, `font-size`; `menu:hover { background }` = แถบใต้ตัวชี้เต็มขอบถึงขอบ
+  ไม่ใส่อะไร = กระดาษมุมมนของ Studio เหมือนเดิม (`menu::MenuLook::from_sheet`, `menu::draw_look`)
+- ตัวอย่าง: `phai-os/crates/phai-display/src/desktop.css` (เมนูคลิกขวาของเดสก์ท็อป: เหลี่ยม แก้วฝ้าของแถบบน เส้นของแถบ)
+- เมนูวาดใน `phai_surface::draw_over` (เหนือสิ่งที่โปรแกรมวาดเอง) ฟอร์มที่ไม่มี control เลยก็ได้ (`desktop.phf`: เมนูอย่างเดียว)
+
 ### แถวของรูปภาพ (`MenuItem::cards`, สไตล์ตารางของปล้องไผ่; 2026-12-08) และเมนูที่เปิดขึ้นข้างบน (`Menu::above`)
 
 - `MenuItem::cards(vec![MenuCard { id, words, picture, chosen }])` แถวของการ์ดรูป (โปรแกรมวาดรูปเอง `Picture`) คลิกการ์ดส่ง

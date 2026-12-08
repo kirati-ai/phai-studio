@@ -6,9 +6,10 @@
 
 /// The kinds of control a rule may name, Windows and Phai OS alike (`edit` is a text area and a
 /// number box too; a grid is a `list`, rich text an `edit`, a link a `label`, a split a `group`;
-/// `canvas` a program's own drawing surface).
+/// `canvas` a program's own drawing surface; `menu` a menu that drops down or opens on a right-click:
+/// its paper, `menu:hover` the row under the pointer).
 pub const KINDS: &[&str] = &[
-    "window", "label", "button", "checkbox", "radio", "edit", "combo", "list", "tree", "tabs", "group", "date", "progress", "slider", "statusbar", "toolbar", "menubar", "calendar", "chart", "picture", "panel", "canvas",
+    "window", "label", "button", "checkbox", "radio", "edit", "combo", "list", "tree", "tabs", "group", "date", "progress", "slider", "statusbar", "toolbar", "menubar", "menu", "calendar", "chart", "picture", "panel", "canvas",
 ];
 
 /// Each kind's standard classes (the looks a theme gives them; a form chooses one in Class). `*`:

@@ -164,6 +164,12 @@ pub trait Painter {
     fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32);
     /// Frosted glass over what is behind: `dark` how much it darkens, `glow` its emerald light.
     fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32);
+    /// Frosted glass with no rim and no sheen: what is behind seen through frost, darkened by
+    /// `dark`, one even shade (Phai Desktop's menus, CSS `backdrop-filter: blur()`); a painter
+    /// without it draws its glass.
+    fn frost(&mut self, r: Rect, radius: f32, dark: f32) {
+        self.glass(r, radius, dark, 0.0);
+    }
     /// A drop of water over what is drawn there (as a phone's clear glass): what is below seen
     /// through it, bent toward the middle near its rim and lit along its top; `tint` laid over it
     /// by `tint_a` (0..1). A painter that cannot see what is below lays the tint and a light rim.
@@ -2254,7 +2260,7 @@ pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live,
     }
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
-        menu::draw(p, m, area, t, &lit);
+        menu::draw_look(p, m, area, t, &lit, &menu::MenuLook::from_sheet(live.css.as_deref()));
     }
     if let Some(d) = &live.dialog {
         let lit = |id: &str| springs.map(|s| s.get(&format!("dialog#{id}"))).unwrap_or(0.0);
@@ -2962,6 +2968,34 @@ mod tests {
         let mut q = Paper::new(800, 100);
         dock::draw(&mut q, r, &d, &t, &|_| 0.0, false);
         assert!(q.glass.iter().any(|g| g.h == dock::H), "the glass of a dock that is not ghost");
+    }
+
+    /// A menu's look is the project's CSS (`menu`, `menu:hover`): Phai Desktop's square frosted
+    /// menu with its line and a band under the pointer; nothing said, Studio's own paper.
+    #[test]
+    fn a_menu_takes_its_look_from_the_sheet() {
+        static FORM: Form = Form { name: "Desk", title: "", size: [800, 600], controls: &[] };
+        let area = Rect::new(0, 0, 800, 600);
+        assert_eq!(menu::MenuLook::from_sheet(None), menu::MenuLook::default());
+        let mut live = Live::default();
+        live.css = sheet::layered("menu { border-radius: 0; background: rgba(6, 20, 14, 0.55); backdrop-filter: blur(12px); border-color: #2e5c46; color: #e8fff3; icon-color: #34d399; font-size: 12px; }
+menu:hover { background: rgba(52, 211, 153, 0.31); }", "");
+        let look = menu::MenuLook::from_sheet(live.css.as_deref());
+        assert_eq!((look.radius, look.frost.map(|d| (d * 100.0).round()), look.size), (0.0, Some(55.0), Some(12.0)));
+        assert_eq!((look.edge, look.lit), (Some(rgba(0x2e, 0x5c, 0x46, 255)), Some(rgba(52, 211, 153, 79))));
+        live.menu = Some(menu::Menu::new(vec![menu::MenuItem::new("open", "เปิด").icon("forward"), menu::MenuItem::new("gone", "ถอน").icon("delete").off(true)], 300, 100));
+        let (paper, rows) = live.menu.as_ref().unwrap().places(area);
+        let mut s = Springs::default();
+        s.set("menu#open", 1.0);
+        let mut p = Paper::new(800, 600);
+        draw(&mut p, &FORM, area, &live, Some(&s));
+        draw_over(&mut p, &FORM, area, &live, Some(&s));
+        assert!(p.glass.contains(&paper), "frosted: {:?}", p.glass);
+        assert_eq!(p.at(paper.x, paper.y + 3), rgba(0x2e, 0x5c, 0x46, 255), "its line");
+        assert_eq!(p.at(paper.x + 2, rows[0].y + 2), rgba(52, 211, 153, 79), "the band from edge to edge");
+        assert_ne!(p.at(paper.x + 2, rows[1].y + 2), rgba(52, 211, 153, 79), "not under a row that cannot be chosen");
+        assert!(p.icons.iter().any(|i| i.0 == "forward-16" && i.3 == EMERALD) && p.icons.iter().any(|i| i.0 == "delete-16" && i.3 == DIM), "{:?}", p.icons);
+        assert!(p.words.iter().any(|w| w.0 == "เปิด" && w.3 == (0xe8, 0xff, 0xf3)));
     }
 
     /// A program panel in a form (phai-os's request 6): drawn from the program's list, a card

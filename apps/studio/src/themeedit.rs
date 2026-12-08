@@ -69,7 +69,7 @@ fn var_name(i: usize) -> &'static str {
 }
 
 /// What each kind of the standard is called in the tree, in its order.
-const KIND_NAMES: [&str; 22] = ["Window", "Label", "Button", "Check box", "Option", "Text box", "Drop-down", "List", "Tree view", "Tabs", "Group", "Date", "Progress bar", "Slider", "Status bar", "Toolbar", "Menu bar", "Month calendar", "Chart", "Picture", "Panel", "Canvas"];
+const KIND_NAMES: [&str; 23] = ["Window", "Label", "Button", "Check box", "Option", "Text box", "Drop-down", "List", "Tree view", "Tabs", "Group", "Date", "Progress bar", "Slider", "Status bar", "Toolbar", "Menu bar", "Menu", "Month calendar", "Chart", "Picture", "Panel", "Canvas"];
 // a kind added to the standard has its name here, or Studio does not build
 const _: () = assert!(KIND_NAMES.len() == KINDS.len(), "a kind of the theme standard has no name in the Theme Editor");
 

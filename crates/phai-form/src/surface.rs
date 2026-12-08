@@ -285,7 +285,12 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)])
     let _ = writeln!(w);
     let _ = writeln!(w, "#![allow(dead_code)]");
     let _ = writeln!(w);
-    let _ = writeln!(w, "use phai_surface::{{Control, Form, Kind}};");
+    // a form with no controls yet (Phai Desktop's desktop.phf: its menu alone) names no kind
+    if f.control.is_empty() {
+        let _ = writeln!(w, "use phai_surface::{{Control, Form}};");
+    } else {
+        let _ = writeln!(w, "use phai_surface::{{Control, Form, Kind}};");
+    }
     let _ = writeln!(w);
     let _ = writeln!(w, "/// The form as designed.");
     let _ = writeln!(w, "pub static FORM: Form = Form {{");
@@ -549,6 +554,12 @@ on_click = "restart"
         assert!(FormFile::parse(&win).is_err_and(|e| e.message == "image does not belong on a button"));
         let win = FormFile::parse(&win.replace("image = \"ok\"\n", "")).unwrap();
         assert!(!is_phai(&win));
+        assert!(code.contains("use phai_surface::{Control, Form, Kind};"));
+        // a form with no controls yet (Phai Desktop's desktop, its menu alone) names no kind: its
+        // code builds without a warning
+        let bare = FormFile::parse("format = 1\n\n[form]\nname = \"Desktop\"\ntitle = \"เดสก์ท็อป\"\nsize = [1280, 800]\nplatform = \"phai\"\n").unwrap();
+        let code = generate(&bare, "desktop.phf");
+        assert!(code.contains("use phai_surface::{Control, Form};\n") && code.contains("    controls: &[\n    ],"), "{code}");
     }
 
     /// A menu designed in the form (a web browser's ⋮): rows with icons and keys, lines, and a row
