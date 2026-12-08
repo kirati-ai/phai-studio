@@ -501,6 +501,9 @@ pub struct Live {
     pub grids: HashMap<String, grid::Grid>,
     /// Each panel of class `launcher`'s programs and state, by id ([`launcher`]).
     pub launchers: HashMap<String, Launcher>,
+    /// What the program says of each panel of class `menubar` while it runs, by id
+    /// ([`menu::Bar`]: titles lit, faint, hidden..., a battery's level, the windows as tabs).
+    pub bars: HashMap<String, menu::Bar>,
     /// The colours the form is drawn in (Phai's emerald glass unless the program chooses).
     pub theme: Theme,
     /// Pictures from the program on panels and pictures, by id ([`Live::set_image`]).
@@ -745,7 +748,8 @@ impl<'a> Form<'a> {
     }
 
     /// The menu bar's title at (x, y), if any (a panel of class `menubar`): the bar, the title's
-    /// index, its menu's name and its place.
+    /// index, its menu's name and its place. A window's tab ([`menu::Bar::tabs`]) is counted after
+    /// the titles (title count + its place among the tabs) and named by its own name.
     pub fn bar_hit(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a Control<'a>, usize, String, Rect)> {
         if self.pane_over(area, live, x, y) {
             return None;
@@ -753,8 +757,13 @@ impl<'a> Form<'a> {
         let rects = self.layout_live(area, live);
         let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("menubar") && !live.hidden.contains(c.id) && r.contains(x, y))?;
         let titles = menu::bar_titles(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
-        let places = menu::bar_places(r, &titles);
-        places.into_iter().zip(titles).enumerate().find_map(|(i, (pl, t))| pl.filter(|pl| pl.contains(x, y)).map(|pl| (c, i, t.name, pl)))
+        let own = menu::Bar::default();
+        let bar = live.bars.get(c.id).unwrap_or(&own);
+        let places = menu::bar_layout(r, &titles, bar);
+        if let Some((j, tr)) = places.tabs.iter().enumerate().find(|(_, tr)| tr.contains(x, y)) {
+            return Some((c, titles.len() + j, bar.tabs[j].name.clone(), *tr));
+        }
+        places.titles.into_iter().zip(titles).enumerate().find_map(|(i, (pl, t))| pl.filter(|pl| pl.contains(x, y)).map(|pl| (c, i, t.name, pl)))
     }
 
     /// The ribbon's part at (x, y), if any (a panel of class `ribbon`, as it was drawn last).
@@ -2004,7 +2013,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let key = form.key(c);
                 let open = live.menu.as_ref().map(|m| m.from.as_str()).unwrap_or("");
                 let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#bar{i}"))).unwrap_or(0.0);
-                menu::draw_bar(p, r, &menu::bar_titles(words), open, t, &lit);
+                let own = menu::Bar::default();
+                let bar = live.bars.get(c.id).unwrap_or(&own);
+                menu::draw_bar_with(p, r, &menu::bar_titles(words), open, t, &lit, bar, c.is("top"));
             }
             // a ribbon: tabs, and the tab shown's groups of commands ([`ribbon`])
             Kind::Panel if c.is("ribbon") => {

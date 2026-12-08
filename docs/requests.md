@@ -76,6 +76,14 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
      (สีคำ "ค้นหาโปรแกรม" มาจากธีม) Studio โต: `Launcher::text_k` (แผงโตตามขนาดตัวอักษรของเดสก์ท็อป), `Painter::app_icon`
      (ไอคอนสีของโปรแกรม) และ `Painter::shadow` (เงาเบลอ) ที่ painter ให้ของตัวเองได้ ยังไม่ได้ลองบน VM
      ที่เหลือ: แถบบนสุด (menubar ต้องโต: แท็บหน้าต่าง แบตเตอรี่ ก/A กับ Caps ปุ่มไดรฟ์) แล้ว dock แล้ว `phai_surface::When`
+   - **ความคืบหน้า 2026-12-08 ดึก** (เจ้านาย: "ทำแถบบนต่อ"; Studio's session): **แถบบนสุดของ phai-display มาจากฟอร์มแล้ว**
+     `phai-os/crates/phai-display/src/topbar.phf` (panel class `menubar top`) `topbar.rs` บอกสถานะ (นาฬิกา แบตเตอรี่ เสียง ภาษา
+     ไดรฟ์ หน้าต่าง ที่ซ่อนตอนติดตั้ง); main.rs คลิก ล้อ แสงใต้ตัวชี้ผ่าน `FORM`; เมนูไผ่วาดช่องไผ่ด้วย `menu::draw_bar_title`;
+     `shell::MenuBar` `menubar()` `tabs()` `mb_base` `mb_icon_y` และโค้ดวาดแถบลบแล้ว Studio โต: `menu::Bar`/`BarTab`
+     (docs/phaiform.md "แถบเมนู"), `set_bar_icon`, `draw_bar_title`, `@icon:accent`, class `top`, ฟอร์ม Phai สูงได้ตั้งแต่ 16
+     ภาพก่อน/หลัง: ช่องตรงเดิม ต่างตรงที่ช่องขวาห่างกันเท่ากันขึ้น นาฬิกาเลื่อนซ้ายราว 6 px ไผ่เลื่อนขวาราว 7 px แท็บของโปรแกรม
+     ไผ่ที่ไม่มีไอคอนสีได้ไอคอนเส้นแทนช่องว่าง ยังไม่ได้ลองบน VM
+     ที่เหลือ: dock แล้ว `phai_surface::When` แทน `shell::When`
 
 ### จาก phai-browser: หน้าเว็บตอนรันวาดด้วยเครื่องยนต์ของไผ่ ไม่ใช่ Edge, 2026-12-06
 

@@ -1116,7 +1116,10 @@ impl FormFile {
                 }
             }
         }
-        if self.form.size[0] < 50 || self.form.size[1] < 30 {
+        // a window needs room for its title and a control; a form for Phai OS may be a bar (the
+        // desktop's top bar, 28 high) or a strip, so it may be as thin as one row of small words
+        let min_h = if crate::surface::is_phai(self) { 16 } else { 30 };
+        if self.form.size[0] < 50 || self.form.size[1] < min_h {
             out.push(("form size is too small".into(), Some("size".into())));
         }
         for (e, h) in &self.form.events {
@@ -1657,5 +1660,16 @@ font_size = {pt}
         n.max = Some(5);
         f.control = vec![n];
         assert!(f.check()[0].0.contains("more than max"));
+    }
+
+    /// A form for Phai OS may be a bar, as thin as the desktop's top bar (28); a window may not,
+    /// and nothing is thinner than one row of small words.
+    #[test]
+    fn a_phai_form_may_be_a_bar() {
+        let src = |platform: &str, h: i32| format!("format = 1\n\n[form]\nname = \"Topbar\"\ntitle = \"แถบบนสุด\"\nsize = [1280, {h}]\n{platform}\n");
+        let phai = FormFile::parse(&src("platform = \"phai\"", 28)).unwrap();
+        assert!(phai.check().iter().all(|(e, _)| !e.contains("too small")), "{:?}", phai.check());
+        assert!(FormFile::parse(&src("", 28)).is_err_and(|e| e.message.contains("too small")), "a window");
+        assert!(FormFile::parse(&src("platform = \"phai\"", 10)).is_err_and(|e| e.message.contains("too small")));
     }
 }

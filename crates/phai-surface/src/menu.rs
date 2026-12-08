@@ -371,18 +371,107 @@ pub fn bar_titles(text: &str) -> Vec<BarTitle> {
             None => ("", words),
         };
         // a line without `|` is named by its words, or by its icon when it has no words
-        let name = if l.contains('|') { name } else if words.is_empty() { icon } else { words };
+        let name = if l.contains('|') { name } else if words.is_empty() { icon_parts(icon).0 } else { words };
         v.push(BarTitle { name: name.to_string(), words: words.to_string(), icon: icon.to_string(), right });
     }
     v
 }
 
-/// A title's width: 8 px a letter, room round them, 20 more for an icon (an icon alone: 32).
-fn title_w(t: &BarTitle) -> i32 {
+/// What a program says of a menu bar while it runs (a desktop's top bar; phai-os's request 6,
+/// lifted from phai-display's own bar, `shell::menubar` and its drawing): by title name, which
+/// are lit as an open menu's, faint, warning, ringed, underlined or hidden; a level filled inside
+/// a title's icon; the open windows as tabs after the left titles; how much larger the words are.
+/// With none of it ([`crate::Live::bars`] has nothing for the bar) the bar is as its words say.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Bar {
+    /// Lit as an open menu's title (phai-display's program panel open: `start`).
+    pub on: Vec<String>,
+    /// Drawn faint (the sound muted).
+    pub faint: Vec<String>,
+    /// Its icon in amber (the battery low).
+    pub warn: Vec<String>,
+    /// On a ringed pill: something there to do (the drives to take off safely).
+    pub ringed: Vec<String>,
+    /// A short accent line under its icon (Caps Lock on, under the A).
+    pub under: Vec<String>,
+    /// Not shown and given no room (no battery, no sound; the installer's bar).
+    pub hidden: Vec<String>,
+    /// A level, 0 to 1, filled inside the title's icon: the box a battery icon has (Phai's
+    /// `battery-16`: 3 px in, 6 down, 8 wide, 4 high), in the accent colour.
+    pub levels: Vec<(String, f32)>,
+    /// The open windows as tabs after the left titles, in the order given (the owner, 2026-12-05:
+    /// "โปรแกรมก้ไปซ้อนๆ กันที่ taskbar ด้านบน ให้คลิกเลือกได้"): each as wide as the room allows
+    /// between 72 and 136 px; what does not fit has no tab.
+    pub tabs: Vec<BarTab>,
+    /// How much larger than Phai's own the words are (the desktop's text size over 13 px, as
+    /// phai-display's แผงควบคุม sets it); 0 or 1: Phai's own. The painter draws the words that much
+    /// larger; the titles' room grows with them here.
+    pub text_k: f32,
+}
+
+/// A window's tab on a menu bar ([`Bar::tabs`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BarTab {
+    /// What a click on it names ([`crate::Form::bar_hit`], as a title's name).
+    pub name: String,
+    pub words: String,
+    /// Its program's icon: the program's colour icon where the painter has one ([`Painter::app_icon`]).
+    pub icon: String,
+    /// In front: on an accent pill.
+    pub front: bool,
+    /// Minimized: its words faint, no pill.
+    pub faint: bool,
+}
+
+impl Bar {
+    fn has(list: &[String], name: &str) -> bool {
+        list.iter().any(|n| n == name)
+    }
+
+    fn k(&self) -> f32 {
+        if self.text_k > 0.0 && self.text_k.is_finite() { self.text_k } else { 1.0 }
+    }
+
+    fn level(&self, name: &str) -> Option<f32> {
+        self.levels.iter().find(|(n, _)| n == name).map(|(_, v)| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 })
+    }
+}
+
+/// A size that holds words, grown by `k`: never below what the smallest text (11 px of 13) needs.
+fn grown(v: i32, k: f32) -> i32 {
+    ((v as f32 * k).round() as i32).max(v * 11 / 13)
+}
+
+/// The tabs' narrowest and widest, and the room between them.
+const TAB_MIN: i32 = 72;
+const TAB_MAX: i32 = 136;
+const TAB_GAP: i32 = 4;
+
+/// A title's icon without its colour word (`mark-18:accent`: `mark-18`), and the word.
+fn icon_parts(icon: &str) -> (&str, &str) {
+    icon.split_once(':').unwrap_or((icon, ""))
+}
+
+/// An icon's size from its name's end (`mark-18`: 18), else 16.
+fn icon_px(name: &str) -> i32 {
+    name.rsplit_once('-').and_then(|(_, n)| n.parse::<i32>().ok()).filter(|n| (10..=48).contains(n)).unwrap_or(16)
+}
+
+/// How many letters' room `words` take in a title: a space, a dot, a comma or a colon half of
+/// one (a clock's `อ. 8 ธ.ค.  20:59` is not as wide as sixteen letters), Thai marks none.
+fn units(words: &str) -> f32 {
+    words.chars().filter(|c| !matches!(*c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)).map(|c| if matches!(c, ' ' | '.' | ',' | ':' | ';') { 0.5 } else { 1.0 }).sum()
+}
+
+/// A title's width: 8 px a letter (grown with the words; [`units`]), room round them, the icon
+/// and 4 more before them (an icon alone: 32).
+fn title_w(t: &BarTitle, k: f32) -> i32 {
+    let ic = icon_px(icon_parts(&t.icon).0) + 4;
+    let words = (units(&t.words) * grown(8, k) as f32).round() as i32;
     match (t.icon.is_empty(), t.words.is_empty()) {
-        (false, true) => 32,
-        (false, false) => letters(&t.words) * 8 + 22 + 20,
-        _ => letters(&t.words) * 8 + 22,
+        (false, true) => 32.max(ic + 12),
+        (false, false) => words + 22 + ic,
+        _ => words + 22,
     }
 }
 
@@ -391,62 +480,205 @@ fn title_w(t: &BarTitle) -> i32 {
 /// a right one past the bar's left edge, so a narrow window keeps its status and loses menus last
 /// to first.
 pub fn bar_places(r: Rect, titles: &[BarTitle]) -> Vec<Option<Rect>> {
-    let h = (r.h - 6).clamp(1, 26);
+    bar_layout(r, titles, &Bar::default()).titles
+}
+
+/// Where a bar's titles and window tabs are ([`bar_layout`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BarPlaces {
+    /// Each title's place (None: not shown).
+    pub titles: Vec<Option<Rect>>,
+    /// The first tabs' places, as many as fit.
+    pub tabs: Vec<Rect>,
+}
+
+/// [`bar_places`] with what the program says of the bar: hidden titles take no room, the room
+/// grows with the words, and the tabs share what is left between the left titles and the right
+/// end (10 px after the one, 12 before the other).
+pub fn bar_layout(r: Rect, titles: &[BarTitle], bar: &Bar) -> BarPlaces {
+    let k = bar.k();
+    let h = (r.h - 6).clamp(1, grown(26, k));
     let y = r.y + (r.h - h) / 2;
     let mut places = vec![None; titles.len()];
+    let shown = |t: &BarTitle| !Bar::has(&bar.hidden, &t.name);
     let mut x = r.right() - 6;
-    for (i, t) in titles.iter().enumerate().rev().filter(|(_, t)| t.right) {
-        let w = title_w(t);
+    let mut right_at = None;
+    for (i, t) in titles.iter().enumerate().rev().filter(|(_, t)| t.right && shown(t)) {
+        let w = title_w(t, k);
         if x - w < r.x + 6 {
             break;
         }
         x -= w;
         places[i] = Some(Rect::new(x, y, w, h));
+        right_at = Some(x);
         x -= 2;
     }
     let end = x - 6;
     let mut x = r.x + 6;
-    for (i, t) in titles.iter().enumerate().filter(|(_, t)| !t.right) {
-        let w = title_w(t);
+    let mut left_end = None;
+    for (i, t) in titles.iter().enumerate().filter(|(_, t)| !t.right && shown(t)) {
+        let w = title_w(t, k);
         if x + w > end {
             break;
         }
         places[i] = Some(Rect::new(x, y, w, h));
+        left_end = Some(x + w);
         x += w + 2;
     }
-    places
+    let mut tabs = Vec::new();
+    if !bar.tabs.is_empty() {
+        let left = left_end.unwrap_or(r.x) + 10;
+        let right = right_at.unwrap_or(r.right()) - 12;
+        let room = right - left;
+        if room >= TAB_MIN {
+            let n = bar.tabs.len().min(((room + TAB_GAP) / (TAB_MIN + TAB_GAP)) as usize).max(1);
+            let tw = ((room + TAB_GAP) / n as i32 - TAB_GAP).clamp(TAB_MIN, TAB_MAX);
+            tabs = (0..n as i32).map(|j| Rect::new(left + j * (tw + TAB_GAP), r.y + 3, tw, (r.h - 6).max(1))).collect();
+        }
+    }
+    BarPlaces { titles: places, tabs }
 }
 
-/// Draws a menu bar: its titles, the one whose menu is open (`open`) on a light pill, the one
-/// under the pointer (`lit`, 0 to 1) a fainter one; a thin line under the bar.
+/// Amber: a title that warns (the battery low).
+const WARN: Rgb = (251, 191, 36);
+
+/// Draws a menu bar: its titles, the one whose menu is open (`open`, or lit by the program) on a
+/// light pill, the one under the pointer (`lit`, 0 to 1; the tabs after the titles) a fainter
+/// one; a thin line under the bar. A desktop's top bar (`top`, class `menubar top`) lies on
+/// frosted glass, its line the panel's rim.
 pub fn draw_bar(p: &mut dyn Painter, r: Rect, titles: &[BarTitle], open: &str, t: &Theme, lit: &dyn Fn(usize) -> f32) {
-    p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { rgba(150, 255, 200, 34) } else { t.lit(60) });
-    for (i, (title, place)) in titles.iter().zip(bar_places(r, titles)).enumerate() {
-        let Some(place) = place else { continue };
-        let on = !open.is_empty() && title.name == open;
-        let k = if on { 1.0 } else { lit(i) * 0.6 };
-        if k > 0.01 {
-            let a = (if t.glass { 40.0 } else { 34.0 } * k) as u8;
-            p.round(place, 7.0, &mut |_, _, _| t.lit(a));
-        }
-        let size = crate::desktop::or_own(13.0);
-        let iy = place.y + (place.h - 16) / 2;
-        if title.words.is_empty() {
-            p.icon(&title.icon, place.x + (place.w - 16) / 2, iy, t.text);
-            continue;
-        }
-        let words = fit(p, &title.words, size, false, (place.w - 12) as f32);
-        let w = p.width(&words, size, false) as i32;
-        let base = place.y + (place.h as f32 / 2.0 + size * 0.42).round() as i32;
-        let x = if title.icon.is_empty() {
-            place.x + (place.w - w) / 2
-        } else {
-            let left = place.x + (place.w - w - 20) / 2;
-            p.icon(&title.icon, left, iy, t.text);
-            left + 20
-        };
-        p.text(&words, size, x, base, t.text, false);
+    draw_bar_with(p, r, titles, open, t, lit, &Bar::default(), false)
+}
+
+/// [`draw_bar`] with what the program says of the bar ([`Bar`]), on glass when `top`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_bar_with(p: &mut dyn Painter, r: Rect, titles: &[BarTitle], open: &str, t: &Theme, lit: &dyn Fn(usize) -> f32, bar: &Bar, top: bool) {
+    if top {
+        // past the screen's edges, so the frost's blur has no seam at them
+        p.glass(Rect::new(r.x - 20, r.y - 20, r.w + 40, r.h + 20), 0.0, 0.5, 0.0);
+        p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { 0xFF2E_5C46 } else { t.lit(60) });
+    } else {
+        p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { rgba(150, 255, 200, 34) } else { t.lit(60) });
     }
+    let places = bar_layout(r, titles, bar);
+    let accent = t.accent;
+    for (i, (title, place)) in titles.iter().zip(places.titles.iter().copied()).enumerate() {
+        let Some(place) = place else { continue };
+        let on = (!open.is_empty() && title.name == open) || Bar::has(&bar.on, &title.name);
+        draw_title(p, place, title, t, bar, if on { 1.0 } else { lit(i) * 0.6 });
+    }
+    // the windows' tabs: the one in front on an accent pill, the rest faintly; the program's
+    // colour icon, then its name, cut with … when too long; a minimized one's name faint
+    for (j, (tr, tab)) in places.tabs.iter().zip(&bar.tabs).enumerate() {
+        if tab.front && !tab.faint {
+            let (rim, fill) = (t.lit(70), rgba(accent.0, accent.1, accent.2, 60));
+            p.round(*tr, 6.0, &mut |_, _, d| if d > -1.2 { rim } else { fill });
+        } else {
+            let a = 12.0 + lit(titles.len() + j) * 24.0;
+            p.round(*tr, 6.0, &mut |_, _, _| t.lit(a as u8));
+        }
+        let mut x = tr.x + 8;
+        if !tab.icon.is_empty() {
+            p.app_icon(&tab.icon, Rect::new(tr.x + 6, tr.y + (tr.h - 16) / 2, 16, 16), t.text);
+            x = tr.x + 27;
+        }
+        let tsize = crate::desktop::or_own(12.0);
+        let words = fit(p, &tab.words, tsize, false, (tr.right() - 8 - x) as f32);
+        let base = tr.y + (tr.h as f32 / 2.0 + tsize * 0.42).round() as i32;
+        p.text(&words, tsize, x, base, if tab.faint { t.dim } else { t.text }, false);
+    }
+}
+
+/// Title `name` of a bar `r` drawn alone, at its place, as the bar draws it (not lit): a menu that
+/// hangs from it lays its own sheet over the title and draws it again on it (phai-display's Phai
+/// menu under ไผ่). Nothing when the bar has no such title shown.
+pub fn draw_bar_title(p: &mut dyn Painter, r: Rect, titles: &[BarTitle], name: &str, t: &Theme, bar: &Bar) {
+    let places = bar_layout(r, titles, bar);
+    if let Some((title, Some(place))) = titles.iter().zip(places.titles).find(|(x, _)| x.name == name) {
+        draw_title(p, place, title, t, bar, 0.0);
+    }
+}
+
+/// One title at its place: its ring, its light (`k`, 0 to 1), its icon in its colour with a
+/// level in it or a line under it, its words.
+fn draw_title(p: &mut dyn Painter, place: Rect, title: &BarTitle, t: &Theme, bar: &Bar, k: f32) {
+    let accent = t.accent;
+    let size = crate::desktop::or_own(13.0);
+    let has = |l: &[String]| Bar::has(l, &title.name);
+    if has(&bar.ringed) {
+        let (rim, fill) = (t.lit(70), rgba(accent.0, accent.1, accent.2, 26));
+        p.round(place, 6.0, &mut |_, _, d| if d > -1.2 { rim } else { fill });
+    }
+    if k > 0.01 {
+        let a = (if t.glass { 40.0 } else { 34.0 } * k) as u8;
+        p.round(place, 7.0, &mut |_, _, _| t.lit(a));
+    }
+    let faint = has(&bar.faint);
+    let words_col = if faint { t.dim } else { t.text };
+    let (icon, colour) = icon_parts(&title.icon);
+    let px = icon_px(icon);
+    let icon_col = if has(&bar.warn) {
+        WARN
+    } else if faint {
+        t.dim
+    } else if colour == "accent" {
+        accent
+    } else {
+        t.text
+    };
+    let iy = place.y + (place.h - px) / 2;
+    // a level inside the icon (a battery's), and a line under it (Caps Lock)
+    let marks = |p: &mut dyn Painter, ix: i32| {
+        if let Some(v) = bar.level(&title.name).filter(|_| !has(&bar.warn)) {
+            let fill = (v * 8.0).round() as i32;
+            if fill > 0 {
+                p.fill(Rect::new(ix + 3, iy + 6, fill, 4), Theme::solid(accent));
+            }
+        }
+        if has(&bar.under) {
+            p.fill(Rect::new(ix + px / 2 - 4, iy + px + 1, 8, 2), Theme::solid(accent));
+        }
+    };
+    if title.words.is_empty() {
+        let ix = place.x + (place.w - px) / 2;
+        p.icon(icon, ix, iy, icon_col);
+        marks(p, ix);
+        return;
+    }
+    let words = fit(p, &title.words, size, false, (place.w - 12) as f32);
+    let w = p.width(&words, size, false) as i32;
+    let base = place.y + (place.h as f32 / 2.0 + size * 0.42).round() as i32;
+    let x = if icon.is_empty() {
+        place.x + (place.w - w) / 2
+    } else {
+        let left = place.x + (place.w - w - px - 4) / 2;
+        p.icon(icon, left, iy, icon_col);
+        marks(p, left);
+        left + px + 4
+    };
+    p.text(&words, size, x, base, words_col, false);
+}
+
+/// The bar's words with title `name`'s icon changed to `icon` (its colour word kept when `icon`
+/// has none): the sound's speaker by its level, the battery charging, the language typed. The
+/// words as they were when no title has that name; an empty `icon` takes the icon away.
+pub fn set_bar_icon(text: &str, name: &str, icon: &str) -> String {
+    let icon = icon.trim().trim_start_matches('@');
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let l = line.trim();
+        let t = bar_titles(l);
+        match t.first() {
+            Some(t) if l != ">" && t.name == name => {
+                let colour = icon_parts(&t.icon).1;
+                let icon = if icon.is_empty() || icon.contains(':') || colour.is_empty() { icon.to_string() } else { format!("{icon}:{colour}") };
+                let icon = if icon.is_empty() { String::new() } else { format!("@{icon} ") };
+                out.push(format!("{name} | {icon}{}", t.words).trim_end().to_string());
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    out.join("\n")
 }
 
 /// The bar's words with title `name`'s words changed to `words` (its icon kept): a clock's minute
@@ -1177,6 +1409,123 @@ mod tests {
         )
     }
 
+    /// What a bar draws: its icons (name, x, y, colour), words (words, x, colour), app icons, fills,
+    /// and whether glass was laid.
+    #[derive(Default)]
+    struct Ink {
+        icons: Vec<(String, i32, i32, Rgb)>,
+        apps: Vec<(String, Rect)>,
+        words: Vec<(String, i32, Rgb)>,
+        fills: Vec<(Rect, u32)>,
+        glass: usize,
+    }
+    impl Painter for Ink {
+        fn fill(&mut self, r: Rect, c: u32) {
+            self.fills.push((r, c));
+        }
+        fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+        fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {
+            self.glass += 1;
+        }
+        fn text(&mut self, s: &str, size: f32, x: i32, _: i32, c: Rgb, bold: bool) -> f32 {
+            self.words.push((s.into(), x, c));
+            self.width(s, size, bold)
+        }
+        fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+            letters(s) as f32 * size * 0.5
+        }
+        fn icon(&mut self, name: &str, x: i32, y: i32, c: Rgb) {
+            self.icons.push((name.into(), x, y, c));
+        }
+        fn app_icon(&mut self, name: &str, r: Rect, _: Rgb) {
+            self.apps.push((name.into(), r));
+        }
+    }
+
+    /// phai-display's top bar as a form's bar: the bamboo in the accent colour, the windows as tabs
+    /// between the left titles and the right end (72 to 136 px, what does not fit has none, a
+    /// click names the tab), titles hidden take no room, faint and warning colours, a battery's
+    /// level inside its icon, a line under ก/A for Caps Lock, frosted glass under a `top` bar, and
+    /// the room growing with the desktop's words.
+    #[test]
+    fn a_desktop_top_bar_holds_windows_and_states() {
+        let text = "start | @mark-18:accent ไผ่\n>\ndrive | @disk-16\nbattery | @battery-16 80%\nsound | @sound-16 40%\nlang | @lang-th-16\nclock | อา. 6 ธ.ค.  14:05";
+        let t = bar_titles(text);
+        assert_eq!(t.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["start", "drive", "battery", "sound", "lang", "clock"]);
+        assert_eq!(bar_titles("@mark-18:accent")[0].name, "mark-18", "named by its icon, not its colour");
+        let r = Rect::new(0, 0, 1280, 28);
+        let tab = |k: usize| BarTab { name: format!("win{k}"), words: format!("หน้าต่าง {k}"), icon: "folder".into(), front: k == 1, faint: k == 2 };
+        let mut bar = Bar { tabs: (0..3).map(tab).collect(), ..Bar::default() };
+        let m = bar_layout(r, &t, &bar);
+        let start = m.titles[0].unwrap();
+        let drive = m.titles[1].unwrap();
+        assert_eq!(m.tabs.len(), 3);
+        assert_eq!(m.tabs[0].x, start.right() + 10, "after the bamboo");
+        assert!(m.tabs.iter().all(|tr| (TAB_MIN..=TAB_MAX).contains(&tr.w) && tr.right() <= drive.x - 12));
+        // a drive hidden: no room kept, the clock still at the right end
+        bar.hidden = vec!["drive".into(), "battery".into()];
+        let h = bar_layout(r, &t, &bar);
+        assert!(h.titles[1].is_none() && h.titles[2].is_none());
+        assert_eq!(h.titles[5].unwrap().right(), 1280 - 6);
+        assert!(h.titles[3].unwrap().x > drive.x, "the sound moves right");
+        // more windows than fit: the first that fit, none past the right end
+        bar.tabs = (0..40).map(tab).collect();
+        let many = bar_layout(r, &t, &bar);
+        assert!(many.tabs.len() < 40 && many.tabs.len() > 5);
+        assert!(many.tabs.last().unwrap().right() <= h.titles[3].unwrap().x - 12);
+        // a narrow bar: no tabs rather than tabs under the titles; nothing past the bar
+        for w in [0, 60, 200, 300] {
+            let n = bar_layout(Rect::new(0, 0, w, 28), &t, &bar);
+            assert!(n.tabs.iter().all(|tr| tr.right() <= w), "{w}");
+            assert!(n.titles.iter().flatten().all(|p| p.x >= 6 && p.right() <= w - 6), "{w}");
+        }
+        // larger words: more room for each title, the bar's places still inside it
+        let big = Bar { text_k: 24.0 / 13.0, ..Bar::default() };
+        let b = bar_layout(Rect::new(0, 0, 1920, 52), &t, &big);
+        let own = bar_layout(Rect::new(0, 0, 1920, 52), &t, &Bar::default());
+        assert!(b.titles[5].unwrap().w > own.titles[5].unwrap().w);
+        assert!(b.titles.iter().flatten().all(|p| p.y >= 0 && p.bottom() <= 52));
+        // drawn: glass under a top bar, the bamboo's icon in the accent, a muted sound faint, a low
+        // battery amber with no level, a full one's level, Caps Lock's line under the lang icon
+        let th = Theme::default();
+        let mut s = Bar { tabs: (0..3).map(tab).collect(), faint: vec!["sound".into()], levels: vec![("battery".into(), 0.5)], under: vec!["lang".into()], ..Bar::default() };
+        let mut ink = Ink::default();
+        draw_bar_with(&mut ink, r, &t, "", &th, &|_| 0.0, &s, true);
+        assert_eq!(ink.glass, 1);
+        let icon = |ink: &Ink, n: &str| ink.icons.iter().find(|i| i.0 == n).cloned().unwrap();
+        assert_eq!(icon(&ink, "mark-18").3, th.accent);
+        assert_eq!(icon(&ink, "sound-16").3, th.dim);
+        assert_eq!(icon(&ink, "battery-16").3, th.text);
+        let bat = icon(&ink, "battery-16");
+        assert!(ink.fills.iter().any(|(f, _)| *f == Rect::new(bat.1 + 3, bat.2 + 6, 4, 4)), "half full: 4 of 8");
+        let lang = icon(&ink, "lang-th-16");
+        assert!(ink.fills.iter().any(|(f, _)| *f == Rect::new(lang.1 + 4, lang.2 + 17, 8, 2)), "the Caps line");
+        assert_eq!(ink.apps.len(), 3, "each tab its program's icon");
+        assert_eq!(ink.words.iter().find(|w| w.0 == "หน้าต่าง 2").unwrap().2, th.dim, "minimized: faint");
+        s.warn = vec!["battery".into()];
+        let mut ink = Ink::default();
+        draw_bar_with(&mut ink, r, &t, "", &th, &|_| 0.0, &s, false);
+        assert_eq!(ink.glass, 0);
+        let bat = icon(&ink, "battery-16");
+        assert_eq!(bat.3, WARN);
+        assert!(!ink.fills.iter().any(|(f, _)| f.x == bat.1 + 3 && f.y == bat.2 + 6), "low: no level");
+        // an icon changed by its level, its colour word kept; others untouched
+        let t2 = set_bar_icon(text, "sound", "mute-16");
+        let t2 = set_bar_icon(&t2, "start", "mark-16");
+        let b = bar_titles(&t2);
+        assert_eq!((b[3].icon.as_str(), b[3].words.as_str()), ("mute-16", "40%"));
+        assert_eq!(b[0].icon, "mark-16:accent");
+        assert_eq!(&b[1..3], &t[1..3]);
+        assert_eq!(bar_titles(&set_bar_icon(text, "lang", ""))[4].icon, "");
+        assert_eq!(set_bar_icon(text, "nothing", "x"), text);
+        // the bar with nothing said of it draws as before
+        let mut a = Ink::default();
+        let mut b = Ink::default();
+        draw_bar(&mut a, r, &t, "", &th, &|_| 0.0);
+        draw_bar_with(&mut b, r, &t, "", &th, &|_| 0.0, &Bar::default(), false);
+        assert_eq!((a.icons, a.words), (b.icons, b.words));
+    }
+
     /// A desktop's top bar (phai-os's request 6, phai-display's `menubar` by hand): the bamboo with
     /// its words, the menus, and at the right end the language, the sound and the clock; on a
     /// narrow bar the menus go first, the status stays; the clock's words change alone.
@@ -1202,7 +1551,7 @@ clock | อา. 6 ธ.ค.  14:05";
         assert!(p[0].x == 6 && p[0].right() < p[1].x, "the bamboo first");
         assert_eq!(p[3].w, 32, "an icon alone");
         // narrow: the menus give way from the last, the status stays
-        let p = bar_places(Rect::new(0, 0, 420, 28), &t);
+        let p = bar_places(Rect::new(0, 0, 400, 28), &t);
         assert!(p[3].is_some() && p[4].is_some() && p[5].is_some());
         assert!(p[2].is_none());
         let left_end = p.iter().take(3).flatten().map(|r| r.right()).max().unwrap_or(0);
