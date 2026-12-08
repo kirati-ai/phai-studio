@@ -237,6 +237,19 @@ pub trait Painter {
     fn icon_sized(&mut self, name: &str, r: Rect, color: Rgb) {
         self.icon(name, r.x + (r.w - 24) / 2, r.y + (r.h - 24) / 2, color);
     }
+    /// A program's icon filling `r` (the program panel's cells): its own colour picture where the
+    /// painter has one (phai-display's programs), else Phai's icon `name` in `color`, as
+    /// [`Self::icon_sized`].
+    fn app_icon(&mut self, name: &str, r: Rect, color: Rgb) {
+        self.icon_sized(name, r, color);
+    }
+    /// A soft shadow under the rounded box `r` (corners `radius`) that floats over what is behind
+    /// it (the program panel): a painter that cannot blur draws three faint rounded boxes.
+    fn shadow(&mut self, r: Rect, radius: f32) {
+        for g in [10, 5, 2] {
+            self.round(r.grow(g), radius + g as f32, &mut |_, _, _| rgba(0, 0, 0, 14));
+        }
+    }
     /// Device pixels for each of the form's units (1.5 on a screen at 150 %): a picture drawn by
     /// the program for `dest` is made this many times larger to be sharp ([`ribbon`]'s icons).
     fn scale(&self) -> f32 {

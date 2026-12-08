@@ -61,6 +61,17 @@ pub struct Launcher {
     pub chosen: usize,
     /// Who is signed in, at the bottom.
     pub person: String,
+    /// How much larger the words are than Phai's own (the desktop's text size over 13 px, as
+    /// phai-display's แผงควบคุม > หน้าตา > ขนาดตัวอักษร sets it); 0 or 1: Phai's own. What holds
+    /// words grows with them: the search field, the cells, the headings, the bottom row.
+    pub text_k: f32,
+}
+
+/// A size that holds words, grown with them (phai-display's `tx`): never smaller than it is at
+/// the smallest text, 11 px.
+pub fn tx(l: &Launcher, v: i32) -> i32 {
+    let k = if l.text_k > 0.0 { l.text_k } else { 1.0 };
+    ((v as f32 * k).round() as i32).max(v * 11 / 13)
 }
 
 /// A place to click in the panel.
@@ -141,20 +152,26 @@ pub fn found(l: &Launcher) -> Vec<usize> {
 }
 
 /// How many cells across a panel `r` holds.
-pub fn cols(r: Rect) -> usize {
-    ((r.w - 40) / CELL.0).clamp(1, 6) as usize
+pub fn cols(r: Rect, l: &Launcher) -> usize {
+    ((r.w - 40) / tx(l, CELL.0)).clamp(1, 6) as usize
+}
+
+/// The width of a panel of `cols` cells (what [`cols`] gives back for it).
+pub fn width_for(cols: usize, l: &Launcher) -> i32 {
+    cols as i32 * tx(l, CELL.0) + 40
 }
 
 /// The panel's parts when it fills `r`.
 pub fn places(r: Rect, l: &Launcher, english: bool) -> Places {
-    let cw = CELL.0;
-    let ch = CELL.1;
-    let cols = cols(r) as i32;
+    // a cell: the icon (32) and its name under it, the name's room grown with the words
+    let cw = tx(l, CELL.0);
+    let ch = CELL.1 - 18 + tx(l, 18);
+    let cols = cols(r, l) as i32;
     let panel = r;
     let pw = panel.w;
-    let search = Rect::new(panel.x + 20, panel.y + 14, pw - 40, 28);
-    let top = 24 + 28;
-    let bar_h = 30;
+    let search = Rect::new(panel.x + 20, panel.y + 14, pw - 40, tx(l, 28));
+    let top = 24 + tx(l, 28);
+    let bar_h = tx(l, 30);
     let body = Rect::new(panel.x + 8, panel.y + top, pw - 16, (panel.h - top - bar_h - 22).max(0));
     let mut items = Vec::new();
     let mut heads = Vec::new();
@@ -180,13 +197,12 @@ pub fn places(r: Rect, l: &Launcher, english: bool) -> Places {
     } else {
         let pinned: Vec<usize> = l.pinned.iter().copied().filter(|&i| i < l.apps.len()).collect();
         if !pinned.is_empty() {
-            heads.push((Rect::new(x0 + 6, y, 200, 22), w[0].into()));
-            y += 26;
+            heads.push((Rect::new(x0 + 6, y, 200, tx(l, 22)), w[0].into()));
+            y += tx(l, 26);
             grid(&mut items, &mut y, &pinned);
-            y += 4;
         }
-        heads.push((Rect::new(x0 + 6, y, 200, 22), w[1].into()));
-        y += 30;
+        heads.push((Rect::new(x0 + 6, y + 4, 200, tx(l, 22)), w[1].into()));
+        y += tx(l, 30);
         if l.groups.is_empty() {
             // no groups: every program in one grid
             let all: Vec<usize> = (0..l.apps.len()).collect();
@@ -195,7 +211,7 @@ pub fn places(r: Rect, l: &Launcher, english: bool) -> Places {
             let per = 3;
             let card_w = (pw - 40 - (per - 1) * 12) / per;
             // a card: four icons in two rows, its name under them
-            let card_h = 100;
+            let card_h = 80 + tx(l, 20);
             for (k, &g) in groups.iter().enumerate() {
                 let k = k as i32;
                 items.push((Rect::new(panel.x + 20 + (k % per) * (card_w + 12), y + (k / per) * (card_h + 4), card_w, card_h), Item::Group(g)));
@@ -206,7 +222,7 @@ pub fn places(r: Rect, l: &Launcher, english: bool) -> Places {
     let content_h = y + l.scroll - body.y + 8;
     let mut items: Vec<(Rect, Item)> = items.into_iter().filter(|(r, it)| matches!(it, Item::Back) || (r.bottom() > body.y && r.y < body.bottom())).collect();
     let bar_y = panel.bottom() - bar_h - 10;
-    let person = Rect::new(panel.x + 20, bar_y, (pw - 40 - 3 * 36).clamp(0, 240), bar_h);
+    let person = Rect::new(panel.x + 20, bar_y, (pw - 40 - 3 * 36).clamp(0, tx(l, 240)), bar_h);
     items.push((Rect::new(panel.right() - 20 - 3 * 36, bar_y, 32, bar_h), Item::Lock));
     items.push((Rect::new(panel.right() - 20 - 2 * 36, bar_y, 32, bar_h), Item::Logout));
     items.push((Rect::new(panel.right() - 20 - 36, bar_y, 32, bar_h), Item::Power));
@@ -264,7 +280,7 @@ pub enum KeyDid {
 /// marks, as `stops` says), ← → move the choice one, ↑ ↓ a row, Enter opens it. Escape is the
 /// program's (it closes the panel).
 pub fn key(r: Rect, l: &mut Launcher, k: EditKey, stops: &mut dyn FnMut(&str) -> Vec<usize>) -> KeyDid {
-    let cols = cols(r);
+    let cols = cols(r, l);
     match k {
         EditKey::Char(c) if !c.is_control() => {
             l.query.push(c);
@@ -327,9 +343,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &Launcher, t: &Theme, english: bool
     let list = shown(&m);
     let edge = if t.glass { 0xFF2E_5C46 } else { t.lit(60) };
     // Look 2: rounded frosted glass, its rim the menu bar's line; a shadow under it
-    for g in [10, 5, 2] {
-        p.round(m.panel.grow(g), 16.0 + g as f32, &mut |_, _, _| rgba(0, 0, 0, 14));
-    }
+    p.shadow(m.panel, 16.0);
     p.glass(m.panel, 16.0, 0.5, 0.0);
     let inside = if t.glass { rgba(6, 20, 13, 160) } else { rgba(t.menu.0, t.menu.1, t.menu.2, 235) };
     p.round(m.panel, 16.0, &mut |_, _, d| if d > -1.0 { edge } else { inside });
@@ -350,7 +364,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &Launcher, t: &Theme, english: bool
     // the body, clipped to where it scrolls
     p.clip(Some(m.body));
     for (hr, words) in &m.heads {
-        p.text(words, 11.5, hr.x, hr.y + hr.h * 3 / 4, t.dim, false);
+        p.text(words, 11.5, hr.x, hr.y + hr.h * 3 / 4, t.dim, true);
     }
     let view = view_apps(r, l);
     let chosen = view.get(l.chosen.min(view.len().saturating_sub(1))).copied();
@@ -370,7 +384,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &Launcher, t: &Theme, english: bool
                 app_icon(p, a, place, if on { t.accent } else { t.text });
                 let name = fit(p, &a.words, 12.0, false, (ir.w - 6) as f32);
                 let nw = p.width(&name, 12.0, false) as i32;
-                p.text(&name, 12.0, ir.x + (ir.w - nw) / 2, ir.y + 58, t.text, false);
+                p.text(&name, 12.0, ir.x + (ir.w - nw) / 2, ir.y + 44 + tx(l, 14), t.text, false);
             }
             Item::Group(g) => {
                 // a card of the group's first four programs, its name inside it at the foot
@@ -424,7 +438,7 @@ fn app_icon(p: &mut dyn Painter, a: &App, place: Rect, colour: crate::Rgb) {
     if let Some(pic) = &a.picture {
         p.image(&pic.rgba, pic.w, pic.h, crate::list::fit_in(pic.w, pic.h, place));
     } else if !a.icon.is_empty() {
-        p.icon_sized(&a.icon, place, colour);
+        p.app_icon(&a.icon, place, colour);
     }
 }
 
@@ -452,8 +466,35 @@ mod tests {
     }
 
     fn panel(w: i32, h: i32) -> Rect {
-        let pw = (cols(Rect::new(0, 0, w - 80, h)) as i32) * CELL.0 + 40;
+        let pw = width_for(cols(Rect::new(0, 0, w - 80, h), &Launcher::default()), &Launcher::default());
         Rect::new((w - pw) / 2, 28 + 12, pw, (h - 74 - 40).min(540))
+    }
+
+    /// Larger words (the desktop's text size, phai-display's 11 to 24 px): the cells, the field and
+    /// the rows grow with them, as phai-display's own panel did; everything still in the panel.
+    #[test]
+    fn the_panel_grows_with_the_desktop_s_words() {
+        let own = desktop();
+        assert_eq!((tx(&own, 88), tx(&own, 28)), (88, 28), "0: Phai's own size");
+        for k in [11.0 / 13.0, 1.0, 18.0 / 13.0, 24.0 / 13.0] {
+            let mut l = desktop();
+            l.text_k = k;
+            let pw = width_for(3, &l);
+            assert_eq!(cols(Rect::new(0, 0, pw, 600), &l), 3, "the width for three cells holds three: {k}");
+            let r = Rect::new(100, 40, pw, 600);
+            let m = places(r, &l, false);
+            assert_eq!(m.search.h, tx(&l, 28));
+            assert!(m.items.iter().all(|(ir, _)| ir.x >= m.panel.x && ir.right() <= m.panel.right()), "{k}");
+            let cell = m.items.iter().find(|(_, it)| matches!(it, Item::App(_))).unwrap().0;
+            assert_eq!(cell.w, tx(&l, CELL.0) - 4);
+            assert!(m.person.bottom() <= m.panel.bottom() && m.body.bottom() <= m.person.y, "{k}");
+        }
+        let mut big = desktop();
+        big.text_k = 24.0 / 13.0;
+        assert!(tx(&big, 88) > 150 && tx(&own, 88) == 88);
+        let mut small = desktop();
+        small.text_k = 0.5;
+        assert_eq!(tx(&small, 26), 22, "never below the smallest text's room");
     }
 
     #[test]
