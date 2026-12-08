@@ -760,7 +760,7 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
             let visible = &c.data.labels[first..=last];
             let time_w = s.text_width("00:00", false) + px(14.0);
             let secs_w = s.text_width("00:00:00", false) + px(14.0);
-            let marks = if across || angle >= 1.0 || c.x.step.is_some() { None } else { time_marks(visible, plot.right - plot.left - slot * ((first as f64 - v0) as f32).max(0.0), time_w, secs_w) };
+            let marks = if across || angle >= 1.0 || c.x.step.is_some() { None } else { time_marks(visible, plot.right - plot.left - slot * ((first as f64 - v0) as f32).max(0.0), time_w, secs_w, if c.x.format.eq_ignore_ascii_case("hh:mm") { 60.0 } else { 0.0 }) };
             if let Some(marks) = marks {
                 for (at, w) in marks {
                     let p = along.px(first as f64 + at as f64).round();
