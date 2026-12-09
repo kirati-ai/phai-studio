@@ -1321,11 +1321,52 @@ impl<'a> Form<'a> {
         live.taskpanes.values_mut().fold(false, |was, st| std::mem::replace(&mut st.dragging, false) | was)
     }
 
+    /// The pointer at `y` while a row of an open task pane is held ([`TaskPaneState::reorder`]): past
+    /// a third of a row it is dragged, the place it would go drawn. True when a row is held.
+    pub fn move_taskpane_row(&self, live: &mut Live, y: i32) -> bool {
+        live.taskpanes.values_mut().any(|st| st.open && taskpane::move_row(st, y))
+    }
+
+    /// The button let go while a row is held: [`TaskPanePress::Moved`] when it was dragged to another
+    /// place (call it before [`Form::release_taskpane`]); None otherwise (the row let go).
+    pub fn drop_taskpane_row(&self, area: Rect, live: &mut Live) -> Option<TaskPanePress> {
+        let (c, r) = self.taskpane_boxes(area, live).into_iter().find(|(c, _)| live.taskpanes.get(c.id).is_some_and(|s| s.moving.is_some()))?;
+        let placed = taskpane::placed(&self.key(c), r);
+        let st = live.taskpanes.get_mut(c.id)?;
+        match placed {
+            Some(pl) => taskpane::drop_row(&pl, st),
+            None => {
+                st.moving = None;
+                None
+            }
+        }
+    }
+
+    /// Row `row`'s title of task pane `id` typed in place from now (F2, a double-click): the keys go
+    /// to it ([`Form::taskpane_key`]); Enter keeps it ([`Form::finish_taskpane_rename`]), Escape lets
+    /// it go ([`Form::cancel_taskpane_rename`]). False when there is no such row.
+    pub fn rename_taskpane_row(&self, live: &mut Live, id: &str, row: &str) -> bool {
+        let Some(st) = live.taskpanes.get_mut(id) else { return false };
+        let Some(i) = st.rows.iter().position(|r| r.id == row) else { return false };
+        st.rename(i)
+    }
+
+    /// The title typed in place kept: [`TaskPanePress::Renamed`] for the program; None when none was
+    /// being typed (or nothing changed).
+    pub fn finish_taskpane_rename(&self, live: &mut Live) -> Option<TaskPanePress> {
+        live.taskpanes.values_mut().find(|st| st.renaming.is_some()).and_then(taskpane::finish_rename)
+    }
+
+    /// The title typed in place let go (Escape): the row as it was. True when one was being typed.
+    pub fn cancel_taskpane_rename(&self, live: &mut Live) -> bool {
+        live.taskpanes.values_mut().fold(false, |was, st| st.renaming.take().is_some() | was)
+    }
+
     /// A key for the open task pane while its search box has the keyboard: letters search, Backspace,
     /// ↑ ↓ Home End scroll. False: none open, the box has not the keyboard, or the key is the
     /// program's (Escape, Enter).
     pub fn taskpane_key(&self, area: Rect, live: &mut Live, k: EditKey) -> bool {
-        let Some((c, r)) = self.taskpane_boxes(area, live).into_iter().find(|(c, _)| live.taskpanes.get(c.id).is_some_and(|s| s.searching)) else { return false };
+        let Some((c, r)) = self.taskpane_boxes(area, live).into_iter().find(|(c, _)| live.taskpanes.get(c.id).is_some_and(|s| s.searching || s.renaming.is_some())) else { return false };
         let placed = taskpane::placed(&self.key(c), r);
         let st = live.taskpanes.entry(c.id.to_string()).or_default();
         taskpane::key(placed.as_ref(), st, k)
@@ -1333,7 +1374,7 @@ impl<'a> Form<'a> {
 
     /// Whether the open task pane's search box has the keyboard.
     pub fn taskpane_typing(&self, live: &Live) -> bool {
-        self.controls.iter().any(|c| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id) && live.taskpanes.get(c.id).is_some_and(|s| s.searching))
+        self.controls.iter().any(|c| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id) && live.taskpanes.get(c.id).is_some_and(|s| s.searching || s.renaming.is_some()))
     }
 
     /// A ribbon command's words (`bold`: ตัวหนา), from the form's ribbons.
@@ -2367,8 +2408,10 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let l = live.lists.get(c.id).unwrap_or(&empty);
                 // class `compact`: thin rows (the program's list need not know)
                 let thin;
-                let l = if l.compact != c.is("compact") {
-                    thin = List { compact: c.is("compact"), ..l.clone() };
+                // and the words' size from the control's font_size (points)
+                let font = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 0.0 };
+                let l = if l.compact != c.is("compact") || l.font != font {
+                    thin = List { compact: c.is("compact"), font, ..l.clone() };
                     &thin
                 } else {
                     l

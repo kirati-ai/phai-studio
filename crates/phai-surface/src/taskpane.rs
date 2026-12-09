@@ -77,6 +77,9 @@ pub struct Row {
     pub indent: u8,
     /// The row is the place the person is at (a heading the caret is under): drawn lit.
     pub current: bool,
+    /// An eye button at the row's end (Word's selection pane: what it stands for shown or hidden):
+    /// `Some(true)` shown, `Some(false)` hidden (the eye crossed, the title dim); None: no button.
+    pub eye: Option<bool>,
 }
 
 impl Row {
@@ -89,7 +92,28 @@ impl Row {
         self.indent = n;
         self
     }
+
+    /// The row with an eye button, `shown` or not.
+    pub fn with_eye(mut self, shown: bool) -> Row {
+        self.eye = Some(shown);
+        self
+    }
 }
+
+/// A row held by the pointer to be dragged to another place ([`State::reorder`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Moving {
+    /// The row held, by its place in [`State::rows`].
+    pub from: usize,
+    /// Where the press was, and where the pointer is now (y).
+    pub y0: i32,
+    pub y: i32,
+    /// Moved far enough to be a drag (a third of a row): the place it would go is drawn.
+    pub past: bool,
+}
+
+/// The longest name typed in place (letters).
+const NAME_MAX: usize = 255;
 
 /// A page of text shown in place of the list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -120,6 +144,14 @@ pub struct State {
     pub dragging: bool,
     /// Shown ([`crate::Form::open_taskpane`]).
     pub open: bool,
+    /// The rows may be dragged to another place (Word's selection pane: the order of what is on
+    /// the page); a drag gives [`Press::Moved`] when let go ([`drop_row`]).
+    pub reorder: bool,
+    /// A row held to be dragged.
+    pub moving: Option<Moving>,
+    /// A row's title being typed in place (its place in [`State::rows`], the words so far): keys go
+    /// to it ([`key`]); Enter keeps it ([`finish_rename`]), Escape lets it go.
+    pub renaming: Option<(usize, String)>,
 }
 
 impl State {
@@ -143,6 +175,28 @@ impl State {
         self.page = None;
         self.page_top = 0;
     }
+
+    /// Row `i`'s title typed in place from now (F2 or a double-click, as Word renames in its
+    /// selection pane): the search box lets the keyboard go. False when there is no such row.
+    pub fn rename(&mut self, i: usize) -> bool {
+        let Some(row) = self.rows.get(i) else { return false };
+        self.renaming = Some((i, row.title.clone()));
+        self.searching = false;
+        true
+    }
+}
+
+/// The title typed in place kept: `Press::Renamed(id, words)` for the program (which writes it and
+/// gives the rows again); None when nothing was being renamed or the words are empty or the same.
+pub fn finish_rename(st: &mut State) -> Option<Press> {
+    let (i, name) = st.renaming.take()?;
+    let row = st.rows.get_mut(i)?;
+    let name = name.trim().to_string();
+    if name.is_empty() || name == row.title {
+        return None;
+    }
+    row.title = name.clone();
+    Some(Press::Renamed(row.id.clone(), name))
 }
 
 /// What a click on the pane asks of the program ([`crate::Form::press_taskpane`]).
@@ -155,6 +209,14 @@ pub enum Press {
     /// Nothing for the program: the back arrow, the search box given the keyboard, the edge taken
     /// to be dragged. Draw again.
     Shown,
+    /// A row's eye button, by the row's id: the program shows or hides what it stands for and gives
+    /// the rows again.
+    Eye(String),
+    /// A row dragged (its id) and let go before the row now at this place in [`State::rows`]
+    /// (`rows.len()`: after the last).
+    Moved(String, usize),
+    /// A row's title typed in place (its id, the new words).
+    Renamed(String, String),
 }
 
 /// A part of the pane a click or the pointer can be on.
@@ -167,6 +229,8 @@ pub enum Part {
     Search,
     /// A row, by its place in [`State::rows`].
     Row(usize),
+    /// A row's eye button, by the row's place in [`State::rows`].
+    Eye(usize),
 }
 
 impl Part {
@@ -178,6 +242,7 @@ impl Part {
             Part::Back => "back".into(),
             Part::Search => "search".into(),
             Part::Row(i) => format!("r{i}"),
+            Part::Eye(i) => format!("e{i}"),
         }
     }
 }
@@ -334,7 +399,11 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str, left: bool) 
             let top = st.top.min(shown.len().saturating_sub(fit));
             let rw = body.w - if shown.len() > fit { u(10) } else { 0 };
             for (n, &i) in shown.iter().skip(top).take(fit).enumerate() {
-                pl.parts.push((Rect::new(body.x, body.y + n as i32 * row_h(), rw, row_h()), Part::Row(i)));
+                let row = Rect::new(body.x, body.y + n as i32 * row_h(), rw, row_h());
+                pl.parts.push((row, Part::Row(i)));
+                if st.rows.get(i).is_some_and(|r| r.eye.is_some()) {
+                    pl.parts.push((eye_of(row), Part::Eye(i)));
+                }
             }
             (pl.fit, pl.count, pl.top) = (fit, shown.len(), top);
         }
@@ -347,6 +416,12 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str, left: bool) 
         }
     }
     pl
+}
+
+/// A row's eye button: a square at its right end.
+fn eye_of(row: Rect) -> Rect {
+    let s = u(26).min(row.h);
+    Rect::new(row.right() - s - u(4), row.y + (row.h - s) / 2, s, s)
 }
 
 /// A page's lines for `width` pixels, wrapped once and kept: the title (bold, larger), a blank line
@@ -404,8 +479,16 @@ pub fn press(placed: &Placed, st: &mut State, x: i32, y: i32) -> Option<Press> {
     }
     let Some((_, part)) = placed.at(x, y) else {
         st.searching = false;
-        return Some(Press::Shown);
+        return Some(finish_rename(st).unwrap_or(Press::Shown));
     };
+    // a press away from the row being renamed keeps what was typed
+    if st.renaming.as_ref().is_some_and(|(i, _)| part != Part::Row(*i)) {
+        if let Some(done) = finish_rename(st) {
+            return Some(done);
+        }
+    } else if st.renaming.is_some() {
+        return Some(Press::Shown);
+    }
     if part != Part::Edge {
         // the back arrow keeps the keyboard in the box: a person goes back to search again
         st.searching = matches!(part, Part::Search | Part::Back);
@@ -421,8 +504,51 @@ pub fn press(placed: &Placed, st: &mut State, x: i32, y: i32) -> Option<Press> {
             Press::Shown
         }
         Part::Search => Press::Shown,
-        Part::Row(i) => Press::Row(st.rows.get(i)?.id.clone()),
+        Part::Row(i) => {
+            let id = st.rows.get(i)?.id.clone();
+            if st.reorder {
+                // held: a drag takes it to another place ([`move_row`], [`drop_row`])
+                st.moving = Some(Moving { from: i, y0: y, y, past: false });
+            }
+            Press::Row(id)
+        }
+        Part::Eye(i) => Press::Eye(st.rows.get(i)?.id.clone()),
     })
+}
+
+/// The pointer at `y` while a row is held: past a third of a row it is a drag. True when a row is
+/// held (draw again).
+pub fn move_row(st: &mut State, y: i32) -> bool {
+    let Some(m) = st.moving.as_mut() else { return false };
+    m.y = y;
+    if (y - m.y0).abs() > row_h() / 3 {
+        m.past = true;
+    }
+    true
+}
+
+/// The place among the rows shown a row dragged to `y` would go before (`shown.len()`: after the
+/// last), from where the pane was drawn.
+fn slot_at(placed: &Placed, y: i32) -> usize {
+    let rows = (y - placed.body.y + row_h() / 2).div_euclid(row_h().max(1));
+    (placed.top as i64 + rows as i64).clamp(placed.top as i64, (placed.top + placed.fit).min(placed.count) as i64) as usize
+}
+
+/// The button let go while a row is held: [`Press::Moved`] when it was dragged to another place
+/// (the row before which it goes, by its place in [`State::rows`]); None for a press that did not
+/// move it, or a place where it already is.
+pub fn drop_row(placed: &Placed, st: &mut State) -> Option<Press> {
+    let m = st.moving.take()?;
+    if !m.past {
+        return None;
+    }
+    let shown = st.shown();
+    let slot = slot_at(placed, m.y);
+    let to = shown.get(slot).copied().unwrap_or(st.rows.len());
+    if to == m.from || to == m.from + 1 {
+        return None;
+    }
+    Some(Press::Moved(st.rows.get(m.from)?.id.clone(), to))
 }
 
 /// The edge dragged to `x`: the width the panel `panel` gives, within [`limits`]. False when it is
@@ -462,6 +588,22 @@ fn scroll(placed: &Placed, st: &mut State, by: i32) {
 /// pane's (the box has not the keyboard; Escape, Enter).
 pub fn key(placed: Option<&Placed>, st: &mut State, k: crate::EditKey) -> bool {
     use crate::EditKey as K;
+    if let Some((_, name)) = st.renaming.as_mut() {
+        // a title typed in place: letters, Backspace; Enter and Escape are the program's
+        return match k {
+            K::Char(c) if !c.is_control() => {
+                if name.chars().count() < NAME_MAX {
+                    name.push(c);
+                }
+                true
+            }
+            K::Backspace => {
+                name.pop();
+                true
+            }
+            _ => false,
+        };
+    }
     if !st.searching {
         return false;
     }
@@ -527,6 +669,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
         let k = lit(&part.key());
         match part {
             Part::Edge => {}
+            Part::Eye(i) => {
+                let shown = st.rows.get(*i).and_then(|r| r.eye).unwrap_or(true);
+                if k > 0.01 {
+                    p.round(*pr, 5.0, &mut |_, _, _| t.lit((40.0 * k.min(1.2)) as u8));
+                }
+                p.icon(if shown { "eye-16" } else { "eye-off-16" }, pr.x + (pr.w - 16) / 2, pr.y + (pr.h - 16) / 2, if shown { t.text } else { t.dim });
+            }
             Part::Close => {
                 if k > 0.01 {
                     p.round(*pr, 5.0, &mut |_, _, _| t.lit((44.0 * k.min(1.2)) as u8));
@@ -571,11 +720,31 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                     p.round(*pr, 6.0, &mut |_, _, _| t.lit(34));
                     p.fill(Rect::new(pr.x, pr.y + u(6), u(3), (pr.h - u(12)).max(1)), Theme::solid(t.accent));
                 }
+                if st.moving.is_some_and(|m| m.past && m.from == *i) {
+                    // the row being dragged: lit where it was
+                    p.round(*pr, 6.0, &mut |_, _, _| t.lit(26));
+                }
                 let step = (row.indent as i32 * u(14)).min((pr.w - u(26)).max(0) / 3);
-                let s = fit(p, &row.title, words(), false, (pr.w - u(26) - step) as f32);
-                p.text(&s, words(), pr.x + u(10) + step, base(*pr, words()), t.text, row.current);
+                let eye = if row.eye.is_some() { u(30) } else { 0 };
+                let tx = pr.x + u(10) + step;
+                match st.renaming.as_ref().filter(|(k, _)| k == i) {
+                    Some((_, name)) => {
+                        // typed in place: a field with the words so far and the caret at their end
+                        let f = Rect::new(tx - u(4), pr.y + u(4), (pr.right() - eye - u(6) - (tx - u(4))).max(u(20)), pr.h - u(8));
+                        let (fr, fg, fb) = t.field;
+                        let (rim, fill) = (Theme::solid(t.accent), rgba(fr, fg, fb, t.field_a.max(200)));
+                        p.round(f, 4.0, &mut |_, _, d| if d > -1.1 { rim } else { fill });
+                        let s = crate::backstage::tail(p, name, words(), (f.w - u(10)) as f32);
+                        let w = p.text(&s, words(), tx, base(*pr, words()), t.text, false) as i32;
+                        p.fill(Rect::new(tx + w + 1, f.y + u(4), 1, (f.h - u(8)).max(1)), Theme::solid(t.accent));
+                    }
+                    None => {
+                        let s = fit(p, &row.title, words(), false, (pr.w - u(26) - step - eye) as f32);
+                        p.text(&s, words(), tx, base(*pr, words()), if row.eye == Some(false) { t.dim } else { t.text }, row.current);
+                    }
+                }
                 // a chevron: the row opens a page (not on a plain list, where a row only goes somewhere)
-                if !st.plain {
+                if !st.plain && row.eye.is_none() {
                     let (cx, cy) = (pr.right() - u(12), pr.y + pr.h / 2);
                     for d in 0..u(4) {
                         p.fill(Rect::new(cx - d, cy - d, 2, 2), Theme::solid(t.dim));
@@ -614,6 +783,12 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
             p.text(&s, small(), b.x + u(8), b.y + u(20), t.dim, false);
         }
         _ => {}
+    }
+    // a row dragged: an accent line where it would go
+    if let Some(m) = st.moving.filter(|m| m.past && st.page.is_none()) {
+        let slot = slot_at(&pl, m.y);
+        let ly = b.y + (slot - pl.top) as i32 * row_h();
+        p.fill(Rect::new(b.x + u(4), ly - 1, (b.w - u(8)).max(1), 2), Theme::solid(t.accent));
     }
     // the scroll bar: where what is in view is among it all
     if pl.count > pl.fit && pl.fit > 0 && b.h > 0 {
@@ -964,5 +1139,130 @@ mod tests {
         let (_, _) = drawn(R, &st, "t.moved");
         assert!(placed("t.moved", R).is_some());
         assert!(placed("t.moved", Rect::new(R.x + 1, R.y, R.w, R.h)).is_none(), "drawn at another place: nothing to click yet");
+    }
+
+    fn eyes(n: usize) -> State {
+        let rows = (0..n).map(|i| Row::new(&format!("s{i}"), &format!("รูปร่าง {i}"), "").with_eye(i != 1)).collect();
+        State { rows, open: true, plain: true, reorder: true, ..State::default() }
+    }
+
+    #[test]
+    fn a_row_s_eye_is_its_own_button_and_a_hidden_one_is_dim() {
+        let mut st = eyes(3);
+        let (pl, _) = drawn(R, &st, "t.eyes");
+        let eye = find_part(&pl, &Part::Eye(1));
+        let row = find_part(&pl, &Part::Row(1));
+        assert!(row.contains(eye.x, eye.y) && eye.right() <= row.right(), "the eye sits at the row's end");
+        assert_eq!(click(&pl, &mut st, &Part::Eye(1)), Some(Press::Eye("s1".into())));
+        assert!(st.moving.is_none(), "the eye is not a row to drag");
+        // a press on the row beside the eye is the row's
+        assert_eq!(press(&pl, &mut st, row.x + 12, row.y + row.h / 2), Some(Press::Row("s1".into())));
+        // no eye: no part for one
+        let plain = state(3);
+        let (pl, _) = drawn(R, &plain, "t.noeye");
+        assert!(!pl.parts.iter().any(|(_, p)| matches!(p, Part::Eye(_))));
+        assert_eq!(Part::Eye(4).key(), "e4");
+    }
+
+    #[test]
+    fn a_row_dragged_is_dropped_before_another_and_a_press_alone_moves_nothing() {
+        let mut st = eyes(6);
+        let (pl, _) = drawn(R, &st, "t.drag");
+        let r0 = find_part(&pl, &Part::Row(0));
+        // a press without a drag: the row chosen, nothing moved
+        assert_eq!(press(&pl, &mut st, r0.x + 10, r0.y + 5), Some(Press::Row("s0".into())));
+        assert!(move_row(&mut st, r0.y + 7));
+        assert_eq!(drop_row(&pl, &mut st), None);
+        assert!(st.moving.is_none());
+        // dragged down past row 3: goes before row 4 (between 3 and 4)
+        press(&pl, &mut st, r0.x + 10, r0.y + r0.h / 2);
+        let r4 = find_part(&pl, &Part::Row(4));
+        assert!(move_row(&mut st, r4.y + 2));
+        let (_, _) = drawn(R, &st, "t.drag");
+        assert_eq!(drop_row(&pl, &mut st), Some(Press::Moved("s0".into(), 4)));
+        // dragged up to the top
+        let r3 = find_part(&pl, &Part::Row(3));
+        press(&pl, &mut st, r3.x + 10, r3.y + r3.h / 2);
+        move_row(&mut st, pl.body.y - 40);
+        assert_eq!(drop_row(&pl, &mut st), Some(Press::Moved("s3".into(), 0)));
+        // dragged below the last: after it
+        press(&pl, &mut st, r0.x + 10, r0.y + r0.h / 2);
+        move_row(&mut st, pl.body.bottom() + 400);
+        assert_eq!(drop_row(&pl, &mut st), Some(Press::Moved("s0".into(), 6)));
+        // dragged to where it is (just above or just below itself): nothing
+        let r2 = find_part(&pl, &Part::Row(2));
+        press(&pl, &mut st, r2.x + 10, r2.y + r2.h / 2);
+        move_row(&mut st, r2.y + r2.h - 2);
+        assert_eq!(drop_row(&pl, &mut st), None);
+        // a list that is not to be reordered never holds a row
+        let mut fixed = state(4);
+        let (pl, _) = drawn(R, &fixed, "t.fixed");
+        click(&pl, &mut fixed, &Part::Row(1));
+        assert!(fixed.moving.is_none() && !move_row(&mut fixed, 900));
+    }
+
+    #[test]
+    fn rows_dragged_in_a_long_list_scrolled_and_searched_go_by_their_own_places() {
+        let mut st = eyes(5_000);
+        st.top = 4_990;
+        let (pl, _) = drawn(R, &st, "t.long");
+        assert_eq!(pl.top, 5_000 - pl.fit);
+        let first = pl.top;
+        let r = find_part(&pl, &Part::Row(first + 2));
+        press(&pl, &mut st, r.x + 10, r.y + r.h / 2);
+        move_row(&mut st, pl.body.y - 100);
+        assert_eq!(drop_row(&pl, &mut st), Some(Press::Moved(format!("s{}", first + 2), first)), "only up to the first row in view");
+        // a search shows rows out of order: a drop goes before the row shown at that place
+        st.search = "รูปร่าง 49".into();
+        st.top = 0;
+        let (pl, _) = drawn(R, &st, "t.long");
+        let shown = st.shown();
+        let r = find_part(&pl, &Part::Row(shown[2]));
+        press(&pl, &mut st, r.x + 10, r.y + r.h / 2);
+        move_row(&mut st, pl.body.y + 1);
+        assert_eq!(drop_row(&pl, &mut st), Some(Press::Moved(format!("s{}", shown[2]), shown[0])));
+    }
+
+    #[test]
+    fn a_title_is_typed_in_place_kept_by_enter_or_a_press_away_and_let_go_by_escape() {
+        let mut st = eyes(3);
+        st.searching = true;
+        assert!(st.rename(2));
+        assert!(!st.searching, "the keys are the title's now");
+        assert!(!st.rename(9));
+        assert!(st.rename(2));
+        for _ in 0.."รูปร่าง 2".chars().count() {
+            assert!(key(None, &mut st, EditKey::Backspace));
+        }
+        assert!(key(None, &mut st, EditKey::Backspace), "nothing left: still the title's");
+        for c in "โลโก้ ไผ่".chars() {
+            assert!(key(None, &mut st, EditKey::Char(c)));
+        }
+        assert!(!key(None, &mut st, EditKey::Enter), "Enter is the program's");
+        let (_, p) = drawn(R, &st, "t.rename");
+        assert!(p.words.iter().any(|w| w == "โลโก้ ไผ่"), "drawn in its field: {:?}", p.words);
+        assert_eq!(finish_rename(&mut st), Some(Press::Renamed("s2".into(), "โลโก้ ไผ่".into())));
+        assert_eq!(st.rows[2].title, "โลโก้ ไผ่");
+        assert!(st.renaming.is_none());
+        // the same words, or none: nothing to write
+        st.rename(0);
+        assert_eq!(finish_rename(&mut st), None);
+        st.rename(0);
+        st.renaming.as_mut().unwrap().1 = "   ".into();
+        assert_eq!(finish_rename(&mut st), None);
+        assert_eq!(st.rows[0].title, "รูปร่าง 0");
+        // a press on another row keeps what was typed; a press on the row itself keeps typing
+        let (pl, _) = drawn(R, &st, "t.rename");
+        st.rename(1);
+        key(None, &mut st, EditKey::Char('!'));
+        assert_eq!(click(&pl, &mut st, &Part::Row(1)), Some(Press::Shown));
+        assert!(st.renaming.is_some());
+        assert_eq!(click(&pl, &mut st, &Part::Row(0)), Some(Press::Renamed("s1".into(), "รูปร่าง 1!".into())));
+        // a name never grows past its limit
+        st.rename(0);
+        for _ in 0..NAME_MAX + 50 {
+            key(None, &mut st, EditKey::Char('ก'));
+        }
+        assert_eq!(st.renaming.as_ref().unwrap().1.chars().count(), NAME_MAX);
     }
 }
