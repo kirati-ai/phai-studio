@@ -18,6 +18,27 @@ pub struct Tabs {
     /// Groups of tabs, as Chrome's: a coloured label before the first tab of each, a line of its
     /// colour under its tabs; folded, its tabs hidden behind the label.
     pub groups: Vec<TabGroup>,
+    /// Each tab's own colour, if any (a spreadsheet's tab colour, Excel's `tabColor`): a sheet tab
+    /// not shown is filled with it, its words light or dark against it; the one shown keeps its
+    /// look with a line of the colour under its words. Missing entries: no colour.
+    pub colors: Vec<Option<Rgb>>,
+}
+
+/// How a sheet tab of colour `c` looks: (its fill, the line under its words, its words), `None`
+/// where the theme's own is used. Shown: the theme's fill and words, a line of `c`. Not shown:
+/// filled with `c`, words black or white, whichever stands out more (WCAG's relative luminance).
+pub fn colored_tab(c: Rgb, on: bool) -> (Option<Rgb>, Option<Rgb>, Option<Rgb>) {
+    if on {
+        return (None, Some(c), None);
+    }
+    let lin = |v: u8| {
+        let x = f64::from(v) / 255.0;
+        if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    let l = 0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2);
+    // contrast with white (1.05 / (l + 0.05)) against black ((l + 0.05) / 0.05)
+    let words = if 1.05 / (l + 0.05) >= (l + 0.05) / 0.05 { (255, 255, 255) } else { (0, 0, 0) };
+    (Some(c), None, Some(words))
 }
 
 /// A group of tabs: its name (may be empty: a dot of its colour), its colour (an index into
@@ -334,9 +355,13 @@ pub fn draw_sheets(p: &mut dyn Painter, r: Rect, tabs: &Tabs, swell: &dyn Fn(Tab
     for (i, t) in places.iter().enumerate() {
         let Some(t) = *t else { continue };
         let on = i == shown;
+        let own = tabs.colors.get(i).copied().flatten().map(|c| colored_tab(c, on));
         if on {
             p.fill(Rect::new(t.x, t.y, t.w, t.h - 1), color(th.bar, 255));
-            p.fill(Rect::new(t.x + 6, t.bottom() - 4, t.w - 12, 2), color(th.accent, 255));
+            let line = own.and_then(|o| o.1).unwrap_or(th.accent);
+            p.fill(Rect::new(t.x + 6, t.bottom() - 4, t.w - 12, 2), color(line, 255));
+        } else if let Some(fill) = own.and_then(|o| o.0) {
+            p.fill(Rect::new(t.x, t.y + 1, t.w - 1, t.h - 2), color(fill, 255));
         } else {
             let k = swell(TabHit::Show(i));
             if k > 0.01 {
@@ -349,7 +374,8 @@ pub fn draw_sheets(p: &mut dyn Painter, r: Rect, tabs: &Tabs, swell: &dyn Fn(Tab
         let s = fit(p, words, size, on, (t.w - 12) as f32);
         let tw = p.width(&s, size, on);
         let tx = t.x + ((t.w as f32 - tw) / 2.0).round() as i32;
-        p.text(&s, size, tx, t.y + (t.h as f32 / 2.0 + size * 0.38).round() as i32, if on { th.accent } else { th.dim }, on);
+        let words = own.and_then(|o| o.2).unwrap_or(if on { th.accent } else { th.dim });
+        p.text(&s, size, tx, t.y + (t.h as f32 / 2.0 + size * 0.38).round() as i32, words, on);
     }
     let k = swell(TabHit::New);
     if k > 0.01 {
@@ -380,6 +406,16 @@ mod tests {
         // without groups, as before
         let plain = Tabs { names: vec!["a".into(), "b".into()], ..Tabs::default() };
         assert_eq!(layout(r, &plain).0.iter().map(|p| p.unwrap()).collect::<Vec<_>>(), places_of(r, 2));
+    }
+
+    /// A coloured sheet tab: filled when not shown, its words readable on it; a line when shown.
+    #[test]
+    fn coloured_sheet_tabs_look_as_excel_s() {
+        assert_eq!(colored_tab((0, 112, 192), false), (Some((0, 112, 192)), None, Some((255, 255, 255))), "dark blue: white words");
+        assert_eq!(colored_tab((255, 255, 0), false), (Some((255, 255, 0)), None, Some((0, 0, 0))), "yellow: black words");
+        assert_eq!(colored_tab((255, 0, 0), true), (None, Some((255, 0, 0)), None), "shown: a red line, the theme's look");
+        let t = Tabs { names: vec!["a".into(), "b".into()], colors: vec![None, Some((0, 176, 80))], ..Tabs::default() };
+        assert_eq!(t.colors.get(5).copied().flatten(), None, "past the list: no colour");
     }
 
     /// Sheet tabs: as wide as their words, no close marks, the shown one always in the row.
