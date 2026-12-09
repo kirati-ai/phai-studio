@@ -52,6 +52,10 @@ pub struct Doc {
     /// The pages' heights added up before each page in `sizes` (and after the last): a page's
     /// place is found without going through the pages before it.
     heights: Vec<i64>,
+    /// Web layout (Word's เค้าโครงเว็บ, Outlook's message body): one page as wide as the control, no
+    /// grey desk round it, no shadow, no gap above; the program lays its lines to the control's width
+    /// ([`Doc::web_width`]).
+    pub web: bool,
 }
 
 impl Default for Doc {
@@ -63,7 +67,22 @@ impl Default for Doc {
 impl Doc {
     /// `pages` pages of A4 (210 x 297 mm) at 100 %.
     pub fn a4(pages: usize) -> Doc {
-        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new() }
+        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new(), web: false }
+    }
+
+    /// The grey above, between and below the pages: none in web layout.
+    pub fn gap(&self) -> i32 {
+        if self.web {
+            0
+        } else {
+            GAP
+        }
+    }
+
+    /// In web layout, the width (in the page's own pixels at this zoom) a program lays its lines out to
+    /// in a control at `r`: the whole control, so lines wrap at the window's edge at any zoom.
+    pub fn web_width(&self, r: Rect) -> i32 {
+        ((r.w.max(1) as f32) / self.zoom.max(0.1)).floor().max(1.0) as i32
     }
 
     /// The markup column's width on the screen.
@@ -114,9 +133,9 @@ impl Doc {
     fn top_of(&self, i: usize) -> i32 {
         if self.uniform() {
             let (_, ph) = self.scaled();
-            GAP + i as i32 * (ph + GAP)
+            self.gap() + i as i32 * (ph + self.gap())
         } else {
-            GAP + i as i32 * GAP + (self.above(i) as f64 * self.zoom as f64).round() as i32
+            self.gap() + i as i32 * self.gap() + (self.above(i) as f64 * self.zoom as f64).round() as i32
         }
     }
 
@@ -137,13 +156,13 @@ impl Doc {
     fn page_at(&self, y: i32) -> usize {
         if self.uniform() {
             let (_, ph) = self.scaled();
-            return (y.max(0) / (ph + GAP).max(1)) as usize;
+            return (y.max(0) / (ph + self.gap()).max(1)) as usize;
         }
         let (mut lo, mut hi) = (0usize, self.pages + 1);
         // the last i (up to pages) whose top is at or above y
         while hi - lo > 1 {
             let mid = (lo + hi) / 2;
-            if self.top_of(mid) - GAP <= y {
+            if self.top_of(mid) - self.gap() <= y {
                 lo = mid;
             } else {
                 hi = mid;
@@ -156,7 +175,7 @@ impl Doc {
     pub fn height(&self) -> i32 {
         if self.uniform() {
             let (_, ph) = self.scaled();
-            GAP + self.pages as i32 * (ph + GAP)
+            self.gap() + self.pages as i32 * (ph + self.gap())
         } else {
             self.top_of(self.pages)
         }
@@ -172,7 +191,7 @@ impl Doc {
         let (pw, ph) = self.scaled_of(i);
         // the page and its markup column centred across; when wider than the control, from its left edge
         let all = pw + self.markup_w();
-        let x = if all + 2 * GAP <= r.w { r.x + (r.w - all) / 2 } else { r.x + GAP };
+        let x = if all + 2 * self.gap() <= r.w { r.x + (r.w - all) / 2 } else { r.x + self.gap() };
         Rect::new(x, r.y + self.top_of(i) - self.scroll, pw, ph)
     }
 
@@ -209,7 +228,7 @@ impl Doc {
             return None;
         }
         // the page under y, found by arithmetic or a binary search (a document of thousands of pages)
-        let rel = y - (r.y + GAP - self.scroll);
+        let rel = y - (r.y + self.gap() - self.scroll);
         if rel < 0 {
             return None;
         }
@@ -224,7 +243,7 @@ impl Doc {
     /// The nearest place on a page to (x, y), even in the grey (a drag that runs past a page's
     /// edge still chooses up to it): the page whose band (it and half the grey round it) holds y.
     pub fn nearest(&self, r: Rect, x: i32, y: i32) -> DocPoint {
-        let rel = y - (r.y + GAP - self.scroll) + GAP / 2;
+        let rel = y - (r.y + self.gap() - self.scroll) + self.gap() / 2;
         let i = self.page_at(rel.max(0)).min(self.pages.saturating_sub(1));
         let (pw, ph) = self.scaled_of(i);
         let pr = self.page_rect(r, i);
@@ -265,7 +284,7 @@ impl Doc {
     /// The pages any of which shows in `r`.
     pub fn shown(&self, r: Rect) -> Vec<usize> {
         // only the pages near the view are looked at (a document of thousands of pages)
-        let first = self.page_at(self.scroll - GAP).min(self.pages);
+        let first = self.page_at(self.scroll - self.gap()).min(self.pages);
         let last = (self.page_at(self.scroll + r.h) + 1).min(self.pages);
         (first.min(last)..last).filter(|&i| overlap(self.sheet_rect(r, i), r).is_some()).collect()
     }
@@ -319,6 +338,16 @@ pub fn cut(pic: &Picture, dest: Rect, shown: Rect) -> Option<(Picture, Rect)> {
 /// Draws the desk in `r`: grey, the pages shown, each with its shadow and its picture (white
 /// when the program has none yet), cut to the control.
 pub fn draw(p: &mut dyn Painter, r: Rect, d: &Doc, t: &Theme) {
+    // web layout: the page is the whole control, white, with nothing round it
+    if d.web {
+        p.fill(r, crate::rgba(255, 255, 255, 255));
+        for i in d.shown(r) {
+            if let Some((pic, to)) = d.pictures.get(&i).and_then(|pic| cut(pic, d.page_rect(r, i), r)) {
+                p.image(&pic.rgba, pic.w, pic.h, to);
+            }
+        }
+        return;
+    }
     p.fill(r, if t.glass { crate::rgba(4, 14, 10, 255) } else { Theme::solid(t.frame) });
     for i in d.shown(r) {
         let pr = d.page_rect(r, i);
@@ -540,5 +569,52 @@ mod tests {
         assert_eq!((c.w, c.h, to.x, to.w), (2, 4, 14, 4), "its right half");
         assert_eq!(c.rgba[0], 2);
         assert!(cut(&pic, Rect::new(10, 10, 8, 8), Rect::new(50, 50, 5, 5)).is_none());
+    }
+
+    #[test]
+    fn web_layout_is_one_page_as_wide_as_the_control_with_no_grey_round_it() {
+        let r = Rect::new(100, 50, 900, 600);
+        let mut d = Doc::a4(1);
+        d.web = true;
+        d.zoom = 1.5;
+        // lines laid to the control's width at this zoom: the page fills it edge to edge
+        let w = d.web_width(r);
+        assert_eq!(w, 600);
+        d.page = (w, 2000);
+        let pr = d.page_rect(r, 0);
+        assert_eq!((pr.x, pr.y, pr.w), (100, 50, 900), "no grey above or beside");
+        assert_eq!(d.height(), 3000, "no grey below either");
+        assert_eq!(d.max_scroll(r), 2400);
+        // a click at the control's top-left corner is the page's own (0, 0)
+        let at = d.at(r, 100, 50).expect("on the page");
+        assert_eq!((at.page, at.x, at.y), (0, 0.0, 0.0));
+        // what if: a tiny or zero-wide control, a tiny zoom: still at least a pixel, never a panic
+        assert_eq!(d.web_width(Rect::new(0, 0, 0, 0)), 1);
+        d.zoom = 0.0;
+        assert!(d.web_width(r) >= 1);
+        // the desk drawn: white over the whole control, nothing darker (no shadow, no grey)
+        d.zoom = 1.0;
+        d.page = (900, 600);
+        let mut fills = Vec::new();
+        struct Fills<'a>(&'a mut Vec<(Rect, u32)>);
+        impl Painter for Fills<'_> {
+            fn fill(&mut self, r: Rect, c: u32) {
+                self.0.push((r, c));
+            }
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        draw(&mut Fills(&mut fills), r, &d, &Theme::default());
+        assert!(!fills.is_empty() && fills.iter().all(|(_, c)| *c == crate::rgba(255, 255, 255, 255)), "{fills:?}");
+        // and back to pages: the grey is there again
+        d.web = false;
+        assert_eq!(d.page_rect(r, 0).y, 50 + GAP);
     }
 }
