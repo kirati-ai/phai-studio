@@ -1,8 +1,8 @@
 //! A task pane (a panel of class `taskpane`): the pane Word keeps at the right of its window
 //! (ช่วยเหลือ, การนำทาง, สไตล์...) (docs/spec-office.md `TaskPane`). A title row with a close ×, a search
 //! box, and under them a list of rows or one page of text (with a back arrow). The panel's words
-//! are its first line, `title | hint` (`ช่วยเหลือ | ค้นหาความช่วยเหลือ`), the title and what the empty
-//! search box says.
+//! are its first line, `title | hint | empty` (`ช่วยเหลือ | ค้นหาความช่วยเหลือ`), the title, what the empty
+//! search box says, and what a list with no rows says (none: ยังไม่มีหัวข้อ).
 //!
 //! The panel's bounds are the pane's place when it is as wide as the form made it, anchored to the
 //! right (`anchor = "top right bottom"`; to the left: `"top left bottom"`); the person may drag its left edge to make it wider or
@@ -53,15 +53,17 @@ const NO_ROWS: &str = "ยังไม่มีหัวข้อ";
 pub struct Spec {
     pub title: String,
     pub hint: String,
+    /// What the list says when it has no rows (empty: [`NO_ROWS`]'s words).
+    pub empty: String,
     /// The pane sits at the left of the window ([`sits_left`]; set by the form, not by the words).
     pub left: bool,
 }
 
-/// Reads the panel's words: the first line `title | hint`, anything after it is left out.
+/// Reads the panel's words: the first line `title | hint | empty`, anything after it is left out.
 pub fn parse(text: &str) -> Spec {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("");
     let mut parts = line.split('|').map(str::trim);
-    Spec { title: parts.next().unwrap_or("").into(), hint: parts.next().unwrap_or("").into(), left: false }
+    Spec { title: parts.next().unwrap_or("").into(), hint: parts.next().unwrap_or("").into(), empty: parts.next().unwrap_or("").into(), left: false }
 }
 
 /// One row of the list.
@@ -778,7 +780,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
             }
         }
         (None, _) if b.w > 0 && pl.count == 0 && b.h >= u(30) => {
-            let say = if st.rows.is_empty() { NO_ROWS.to_string() } else { format!("{NO_RESULT} «{}»", st.search) };
+            let say = if st.rows.is_empty() { if spec.empty.is_empty() { NO_ROWS.to_string() } else { spec.empty.clone() } } else { format!("{NO_RESULT} «{}»", st.search) };
             let s = fit(p, &say, small(), false, (b.w - u(16)) as f32);
             p.text(&s, small(), b.x + u(8), b.y + u(20), t.dim, false);
         }
@@ -863,8 +865,15 @@ mod tests {
 
     #[test]
     fn the_words_say_the_title_and_the_hint() {
-        assert_eq!(spec(), Spec { title: "ช่วยเหลือ".into(), hint: "ค้นหาความช่วยเหลือ".into(), left: false });
-        assert_eq!(parse("# note\n\n  สไตล์  \nอีกบรรทัด"), Spec { title: "สไตล์".into(), hint: String::new(), left: false });
+        assert_eq!(spec(), Spec { title: "ช่วยเหลือ".into(), hint: "ค้นหาความช่วยเหลือ".into(), empty: String::new(), left: false });
+        assert_eq!(parse("# note\n\n  สไตล์  \nอีกบรรทัด"), Spec { title: "สไตล์".into(), hint: String::new(), empty: String::new(), left: false });
+        assert_eq!(parse("การเลือก | ค้นหา | ไม่มีรูปบนหน้า ").empty, "ไม่มีรูปบนหน้า");
+        // a list with no rows says the panel's own words, else the pane's
+        for (words, says) in [("การเลือก | ค้นหา | ไม่มีรูปบนหน้า", "ไม่มีรูปบนหน้า"), ("การเลือก | ค้นหา", NO_ROWS)] {
+            let mut p = Mono::default();
+            draw(&mut p, R, &parse(words), Some(&State { open: true, ..State::default() }), &Theme::default(), "t.empty", &|_| 0.0);
+            assert!(p.words.iter().any(|w| w == says), "{says}: {:?}", p.words);
+        }
         assert_eq!(parse(""), Spec::default());
     }
 
