@@ -1404,6 +1404,12 @@ impl<'a> Form<'a> {
         if c.kind == Kind::Edit && k == EditKey::Enter {
             return false;
         }
+        // a box of class `readonly` (a mail's words in สารไผ่'s reading pane): its words are read,
+        // chosen with the keys and copied, never changed (typing, Enter, Backspace, Delete, and so a
+        // paste or a cut, which come here as keys, do nothing)
+        if c.is("readonly") && matches!(k, EditKey::Char(_) | EditKey::Enter | EditKey::Backspace | EditKey::Delete) {
+            return false;
+        }
         let (size, inner, _) = edit::metrics(words_rect(c, text_rect(c, r), live, true), c.font_size);
         let e = live.edits.entry(id).or_default();
         edit::key(p, e, k, c.kind == Kind::Edit, size, inner.w as f32);
@@ -2867,6 +2873,37 @@ mod tests {
     }
 
     /// A web browser's bar: an address box whose first click chooses all of it, an I-beam over it,
+    /// A text area of class `readonly` (สารไผ่'s reading pane, 2026-12-09, phai-office's session):
+    /// the keys move and choose in it, Ctrl+A chooses all, but nothing typed, deleted or pasted
+    /// changes its words; a text area without the class is typed in as before.
+    #[test]
+    fn a_readonly_text_area_is_read_and_chosen_never_changed() {
+        static READ: Form = Form {
+            name: "Read",
+            title: "",
+            size: [400, 200],
+            controls: &[
+                ctl(Kind::Text, "body", "", [0, 0, 400, 100], LEFT | TOP | RIGHT, "readonly", "", ""),
+                ctl(Kind::Text, "note", "", [0, 100, 400, 100], LEFT | TOP | RIGHT, "", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 400, 200);
+        let mut live = Live::default();
+        live.edits.insert("body".into(), Edit::new("สวัสดีครับ"));
+        live.focus = Some("body".into());
+        let mut p = Paper::new(400, 200);
+        for k in [EditKey::Char('x'), EditKey::Enter, EditKey::Backspace, EditKey::Delete] {
+            assert!(!READ.type_key(&mut p, area, &mut live, k), "{k:?} is not taken");
+        }
+        assert_eq!(live.edits["body"].text, "สวัสดีครับ", "the words are as they were");
+        assert!(READ.type_key(&mut p, area, &mut live, EditKey::SelectAll));
+        assert!(READ.copy_words(&live).is_some_and(|w| w == "สวัสดีครับ"), "chosen and copied");
+        assert!(READ.type_key(&mut p, area, &mut live, EditKey::Home), "the keys move in it");
+        live.focus = Some("note".into());
+        assert!(READ.type_key(&mut p, area, &mut live, EditKey::Char('ก')));
+        assert_eq!(live.edits["note"].text, "ก", "a text area without the class is typed in");
+    }
+
     /// the light theme's white bar, flat buttons' words not bold, and a menu over all of it.
     #[test]
     fn an_address_box_a_light_bar_and_a_menu() {
