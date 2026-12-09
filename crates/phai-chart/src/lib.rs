@@ -1513,6 +1513,44 @@ mod tests {
         assert_eq!(c.hit(cx, cy), None, "the hole");
     }
 
+    /// Values written on columns, bars and slices (phai-office's data labels): each one where it has room, none where
+    /// it would run into a neighbour's (a thousand thin columns or bars show none, never a smudge); a slice's value
+    /// with its own decimals.
+    #[test]
+    fn values_on_marks_never_run_into_each_other() {
+        let words = |kind: &str, stacked: &str, rows: usize, w: f32, h: f32| {
+            let mut c = Chart::new();
+            c.set("chart_type", kind);
+            c.set("stacked", stacked);
+            let mut text = String::from("Name, A, B, C");
+            for i in 0..rows {
+                text.push_str(&format!("\nr{i}, 4.3, 2.5, 3.5"));
+            }
+            c.data = Data::parse(&text);
+            for k in 0..3 {
+                c.set_series(k, "show_values", "true");
+            }
+            let mut s = Count::default();
+            c.draw(&mut s, Rect::new(0.0, 0.0, w, h), 1.0, &look(), &|w| w.to_string());
+            s.words.iter().filter(|w| ["4.3", "2.5", "3.5"].contains(&w.as_str())).count()
+        };
+        for kind in ["column", "bar"] {
+            for stacked in ["none", "stacked"] {
+                assert_eq!(words(kind, stacked, 4, 800.0, 600.0), 12, "{kind} {stacked}: every value where there is room");
+                assert_eq!(words(kind, stacked, 1000, 800.0, 600.0), 0, "{kind} {stacked}: a thousand thin marks, none");
+            }
+        }
+        let mut c = Chart::new();
+        c.set("chart_type", "pie");
+        c.set("pie_labels", "inside");
+        c.set("pie_format", "value");
+        c.data = Data::parse("Q, Sales\n1st, 8.2\n2nd, 3.2\n3rd, 1.4\n4th, 1");
+        let mut s = Count::default();
+        c.draw(&mut s, Rect::new(0.0, 0.0, 400.0, 300.0), 1.0, &look(), &|w| w.to_string());
+        assert!(s.words.contains(&"8.2".to_string()) && s.words.contains(&"3.2".to_string()), "{:?}", s.words);
+        assert!(!s.words.contains(&"8".to_string()) && !s.words.contains(&"1.0".to_string()), "{:?}", s.words);
+    }
+
     #[test]
     fn nothing_to_show_says_so() {
         let mut c = Chart::new();

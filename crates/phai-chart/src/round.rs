@@ -72,10 +72,11 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         let pct = if total > 0.0 { v / total * 100.0 } else { 0.0 };
         match c.pie_words {
             PieWords::Percent => format!("{pct:.0}%"),
-            PieWords::Value => show_number(v, 1.0),
+            // a value with its own decimals (8.2, not 8; 9, not 9.0)
+            PieWords::Value => crate::format_number(v, "", 1.0),
             PieWords::Name => label.to_string(),
             PieWords::NamePercent => format!("{label} {pct:.0}%"),
-            PieWords::NameValue => format!("{label} {}", show_number(v, 1.0)),
+            PieWords::NameValue => format!("{label} {}", crate::format_number(v, "", 1.0)),
         }
     };
     let legend_w = if c.legend { (slices.iter().map(|x| s.text_width(&x.0, false)).fold(0.0f32, f32::max) + px(90)).min((r.right - r.left) / 2.0).floor() } else { 0.0 };

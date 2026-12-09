@@ -880,9 +880,20 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                     let shown_v = if c.stacked == Stack::Percent { v - b.max(0.0) } else { c.data.value(i, k) };
                     let words_v = format_number(shown_v, &y_fmt(k), yt.step_for(shown_v));
                     let tw = s.text_width(&words_v, false);
-                    if across {
-                        s.text(&words_v, Rect::new(hi_p + px(4.0), at, hi_p + px(6.0) + tw, at + w), lk.muted, false, Across::Left, Down::Middle);
-                    } else if tw <= w + px(16.0) {
+                    let th = s.text_height();
+                    // written only where they do not run into a neighbour's: each bar's words have its own
+                    // width and the gap to the next of its group (alone in a group, its whole slot); stacked,
+                    // inside their piece. So a thousand thin bars show none rather than a smudge.
+                    let room = if stacked_cols || s_n <= 1.0 { slot.max(w) } else { w + gap };
+                    if across && stacked_cols {
+                        if tw + px(4.0) <= len && th <= room {
+                            s.text(&words_v, Rect::new(lo_p, at, lo_p + len, at + w), lk.back, false, Across::Center, Down::Middle);
+                        }
+                    } else if across {
+                        if th <= room {
+                            s.text(&words_v, Rect::new(hi_p + px(4.0), at, hi_p + px(6.0) + tw, at + w), lk.muted, false, Across::Left, Down::Middle);
+                        }
+                    } else if tw <= room && (!stacked_cols || th <= len) {
                         let (y0, y1) = if stacked_cols { (lo_p, hi_p) } else { (lo_p - px(18.0), lo_p) };
                         s.text(&words_v, Rect::new(at - px(8.0), y0, at + w + px(8.0), y1), if stacked_cols { lk.back } else { lk.muted }, false, Across::Center, if stacked_cols { Down::Middle } else { Down::Bottom });
                     }
