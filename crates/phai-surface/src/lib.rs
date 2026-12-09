@@ -1553,6 +1553,10 @@ impl<'a> Form<'a> {
                 menu.width = 220;
                 live.menu = Some(menu);
             }
+            // a tree's ▸ or ▾: the row chosen too; the program opens or closes it (list_part)
+            ListHit::Fold(i) => l.click(i, false, false),
+            // a tick box: the program ticks it (list_part); the choice stays where it was
+            ListHit::Check(_) => {}
             ListHit::Action(_) | ListHit::Head(_) | ListHit::Edge(_) => {}
         }
         Some((c, Some(at)))

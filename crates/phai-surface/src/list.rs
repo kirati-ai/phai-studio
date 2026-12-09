@@ -61,6 +61,15 @@ pub struct Row {
     /// The icon is one of the colour icons (the ribbon's set, `crate::ribbon::icon_names`), drawn
     /// in its own colours: a mail list's flag, attachment and folders (สารไผ่, 2026-12-09).
     pub colour: bool,
+    /// How deep the row is in a tree (a details view indents its words 16 a step; 0: not in one).
+    /// รากไผ่'s folders, 2026-12-09.
+    pub depth: u16,
+    /// A tree's row that has rows under it: Some(true) open (▾), Some(false) closed (▸), drawn
+    /// before its picture in a details view; a click there is [`ListHit::Fold`]. None: a leaf.
+    pub fold: Option<bool>,
+    /// A tick box at the row's left in a details view, ticked or not (รากไผ่: the folders to
+    /// delete, 2026-12-09); a click on it is [`ListHit::Check`]. None: no box.
+    pub check: Option<bool>,
 }
 
 impl Row {
@@ -108,6 +117,21 @@ impl Row {
         self.meter = Some(v.clamp(0.0, 1.0));
         self
     }
+    /// `n` steps deep in a tree (a details view indents it).
+    pub fn depth(mut self, n: u16) -> Row {
+        self.depth = n;
+        self
+    }
+    /// A tree's row with rows under it, open or closed (its ▾ or ▸ is a [`ListHit::Fold`]).
+    pub fn fold(mut self, open: bool) -> Row {
+        self.fold = Some(open);
+        self
+    }
+    /// With a tick box at its left, ticked or not (its click is a [`ListHit::Check`]).
+    pub fn check(mut self, ticked: bool) -> Row {
+        self.check = Some(ticked);
+        self
+    }
     /// With a small button at its end, Phai's icon `name`.
     pub fn action(mut self, name: impl Into<String>) -> Row {
         self.action = name.into();
@@ -151,11 +175,19 @@ pub struct Column {
     pub words: String,
     pub width: i32,
     pub right: bool,
+    /// The row's [`Row::meter`] drawn as a bar behind this column's cell (a folder's share of its
+    /// parent), instead of under the row's words.
+    pub meter: bool,
 }
 
 impl Column {
     pub fn new(words: impl Into<String>, width: i32) -> Column {
-        Column { words: words.into(), width, right: false }
+        Column { words: words.into(), width, right: false, meter: false }
+    }
+    /// The row's meter drawn as a bar behind its cell here.
+    pub fn meter(mut self) -> Column {
+        self.meter = true;
+        self
     }
     /// Its cells to the right (numbers, sizes).
     pub fn right(mut self) -> Column {
@@ -226,6 +258,10 @@ pub enum ListHit {
     Head(usize),
     /// On the edge at column `k`'s right in the header (drag it to widen the column).
     Edge(usize),
+    /// On row `i`'s ▸ or ▾ in a tree ([`Row::fold`]): the program opens or closes it.
+    Fold(usize),
+    /// On row `i`'s tick box ([`Row::check`]): the program ticks or unticks it.
+    Check(usize),
 }
 
 /// Where a view puts its rows in a place: cells `cw` x `ch` under a header `head` high, `per`
@@ -530,6 +566,16 @@ pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
         return cols.iter().position(|c| c.contains(x, y)).map(ListHit::Head);
     }
     let i = hit(r, l, x, y)?;
+    if l.view == View::Details {
+        let cell = geo(r, l).cell(l.top, i);
+        let boxes = has_checks(l);
+        if l.rows[i].check.is_some() && check_rect(cell).grow(3).contains(x, y) {
+            return Some(ListHit::Check(i));
+        }
+        if l.rows[i].fold.is_some() && fold_rect(tree_cell(cell, boxes), l.rows[i].depth).grow(3).contains(x, y) {
+            return Some(ListHit::Fold(i));
+        }
+    }
     if l.view == View::Rows {
         let g = geo(r, l);
         let cell = g.cell(l.top, i);
@@ -957,11 +1003,34 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                     light(p, Rect::new(c.x, c.y + 1, w, c.h - 2), 7.0, focused, t);
                 }
                 let first = cols.first().copied().unwrap_or(Rect::new(c.x, c.y, w, c.h));
-                let sq = Rect::new(c.x + 8, c.y + (c.h - 18) / 2, 18, 18);
-                let x = if draw_picture(p, row, sq, on, t) { c.x + 32 } else { c.x + 10 };
+                // a tree's row: indented, its ▸ or ▾ before the picture (the indent stops where
+                // the first column would have no room left for the words)
+                let tree = l.rows.iter().any(|r| r.fold.is_some() || r.depth > 0);
+                // tick boxes in a column of their own at the left, the tree after them
+                let boxes = has_checks(l);
+                if let Some(ticked) = row.check {
+                    draw_check(p, check_rect(c), ticked, t);
+                }
+                let tc = tree_cell(c, boxes);
+                let left = if tree { (fold_rect(tc, row.depth).right() + 2).min(first.right() - 60).max(tc.x) } else { tc.x };
+                if let Some(open) = row.fold {
+                    draw_fold(p, fold_rect(tc, row.depth), open, t);
+                }
+                let sq = Rect::new(left + 8, c.y + (c.h - 18) / 2, 18, 18);
+                let x = if draw_picture(p, row, sq, on, t) { left + 32 } else { left + 10 };
                 let s = fit(p, &row.words, 13.0, false, (first.right() - 8 - x) as f32);
                 p.text(&s, 13.0, x, c.y + 19, t.text, false);
                 for (k, (cr, col)) in cols.iter().zip(&l.columns).enumerate().skip(1) {
+                    if let (true, Some(v)) = (col.meter, row.meter) {
+                        // the share as a bar behind the cell, from its left
+                        let track = Rect::new(cr.x + 4, c.y + 4, cr.w - 8, c.h - 8);
+                        let a = t.accent;
+                        p.round(track, 4.0, &mut |_, _, _| t.lit(18));
+                        let bw = (track.w as f32 * v.clamp(0.0, 1.0)).round() as i32;
+                        if bw > 0 {
+                            p.round(Rect::new(track.x, track.y, bw, track.h), 4.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 110));
+                        }
+                    }
                     let Some(cell) = row.cells.get(k - 1) else { continue };
                     let s = fit(p, cell, 12.5, false, (cr.w - 20) as f32);
                     let cw = p.width(&s, 12.5, false) as i32;
@@ -972,6 +1041,65 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
         }
     }
     p.clip(None);
+}
+
+/// Whether any row has a tick box (then every row's tree starts after the boxes' column).
+fn has_checks(l: &List) -> bool {
+    l.rows.iter().any(|r| r.check.is_some())
+}
+
+/// Where a row's tick box is in its cell `c`: 16 square at its left.
+pub fn check_rect(c: Rect) -> Rect {
+    Rect::new(c.x + 8, c.y + (c.h - 16) / 2, 16, 16)
+}
+
+/// A row's cell less the tick boxes' column when the list has one.
+fn tree_cell(c: Rect, boxes: bool) -> Rect {
+    if boxes {
+        Rect::new(c.x + 24, c.y, (c.w - 24).max(0), c.h)
+    } else {
+        c
+    }
+}
+
+/// A tick box in `r`: a rim in the words' quiet colour; ticked, filled in the accent with a white
+/// tick drawn in lines (as a checkbox's).
+fn draw_check(p: &mut dyn Painter, r: Rect, ticked: bool, t: &Theme) {
+    let (a, d) = (t.accent, t.dim);
+    if ticked {
+        p.round(r, 3.5, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 255));
+        let white = crate::rgba(255, 255, 255, 255);
+        // the short stroke down, then the long one up
+        for k in 0..4 {
+            p.fill(Rect::new(r.x + 3 + k, r.y + 7 + k, 2, 2), white);
+        }
+        for k in 0..7 {
+            p.fill(Rect::new(r.x + 6 + k, r.y + 9 - k, 2, 2), white);
+        }
+    } else {
+        p.round(r, 3.5, &mut |_, _, dist| if dist > -1.5 { crate::rgba(d.0, d.1, d.2, 220) } else { 0 });
+    }
+}
+
+/// Where a tree row's ▸ or ▾ is in its cell `c`, `depth` steps in (16 a step).
+pub fn fold_rect(c: Rect, depth: u16) -> Rect {
+    Rect::new(c.x + 6 + depth as i32 * 16, c.y + (c.h - 12) / 2, 12, 12)
+}
+
+/// A tree row's ▸ (closed) or ▾ (open) in `r`, in the words' quiet colour.
+fn draw_fold(p: &mut dyn Painter, r: Rect, open: bool, t: &Theme) {
+    let d = t.dim;
+    let ink = crate::rgba(d.0, d.1, d.2, 255);
+    for k in 0..5 {
+        let half = 4 - k;
+        if open {
+            // ▾: rows narrowing downward
+            p.fill(Rect::new(r.x + 6 - half, r.y + 4 + k, half * 2 + 1, 1), ink);
+        } else {
+            // ▸: columns narrowing rightward
+            p.fill(Rect::new(r.x + 4 + k, r.y + 6 - half, 1, half * 2 + 1), ink);
+        }
+    }
 }
 
 /// A person in its card `r` ([`View::People`], lifted from phai-display's login page): a round
@@ -1311,6 +1439,77 @@ mod tests {
         assert_eq!(hit_part(r, &l, 360, 10), Some(ListHit::Edge(0)), "the edge between the first two");
         assert_eq!(hit_part(r, &l, 100, HEAD_H + DETAIL_H + 5), Some(ListHit::Row(1)), "under the header, the second row");
         assert!(!move_key(r, &mut l, ListKey::Left, false));
+    }
+
+    /// A tree in a details view (รากไผ่'s folders, 2026-12-09): each row indented 16 a step, its
+    /// ▸ or ▾ a [`ListHit::Fold`] (the row chosen too), the rest of the row a plain row; a column
+    /// of class meter draws the row's share as a bar behind its cell; an indent deeper than the
+    /// first column can hold stops short of the words' last room; a row without a meter, no bar.
+    #[test]
+    fn a_tree_with_folds_and_a_meter_column() {
+        #[derive(Default)]
+        struct Seen {
+            rounds: Vec<Rect>,
+            words: Vec<(String, i32)>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.rounds.push(r);
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                self.words.push((s.into(), x));
+                10.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let mut l = List::new(vec![
+            Row::new("0", "D:").fold(true).meter(1.0).cells(["100 %"]),
+            Row::new("1", "Project.Rust").depth(1).fold(false).meter(0.5).cells(["50 %"]),
+            Row::new("2", "[ไฟล์ 12 ไฟล์]").depth(1).cells(["0 %"]),
+            Row::new("3", "ลึกมาก").depth(400).fold(false),
+        ]);
+        l.view = View::Details;
+        l.columns = vec![Column::new("ชื่อ", 0), Column::new("% ของโฟลเดอร์แม่", 120).meter()];
+        let r = Rect::new(0, 0, 520, 300);
+        let row_y = |i: i32| HEAD_H + i * DETAIL_H + DETAIL_H / 2;
+        // the ▸ of the second row, one step in
+        let f = fold_rect(Rect::new(0, HEAD_H + DETAIL_H, 520, DETAIL_H), 1);
+        assert_eq!(f.x, 6 + 16);
+        assert_eq!(hit_part(r, &l, f.x + 6, row_y(1)), Some(ListHit::Fold(1)));
+        assert_eq!(hit_part(r, &l, 200, row_y(1)), Some(ListHit::Row(1)), "the rest of the row is the row");
+        assert_eq!(hit_part(r, &l, 6 + 16 + 6, row_y(2)), Some(ListHit::Row(2)), "a leaf has no fold");
+        let mut p = Seen::default();
+        draw(&mut p, r, &l, true, "", &crate::Theme::PHAI);
+        let x_of = |w: &str| p.words.iter().find(|x| x.0 == w).map(|x| x.1).unwrap();
+        assert_eq!(x_of("Project.Rust") - x_of("D:"), 16, "one step deeper, 16 further in");
+        assert_eq!(x_of("[ไฟล์ 12 ไฟล์]"), x_of("Project.Rust"), "a leaf at the same depth lines up");
+        assert!(x_of("ลึกมาก") <= 400 - 60 + 12, "a deep row stops where the words still have room: {}", x_of("ลึกมาก"));
+        // the meter column: a track and a bar per row that has a meter, the bar its share wide
+        let col = column_rects(r, &l)[1];
+        let bars: Vec<Rect> = p.rounds.iter().copied().filter(|b| b.x == col.x + 4).collect();
+        assert_eq!(bars.len(), 4, "two rows with meters: a track and a bar each: {bars:?}");
+        assert_eq!(bars[1].w, col.w - 8, "100 %: the whole track");
+        assert_eq!(bars[3].w, (col.w - 8) / 2, "50 %: half");
+
+        // tick boxes (the folders to delete): a column of their own, the tree after it
+        l.rows[1].check = Some(true);
+        l.rows[2].check = Some(false);
+        let c1 = Rect::new(0, HEAD_H + DETAIL_H, 520, DETAIL_H);
+        assert_eq!(hit_part(r, &l, check_rect(c1).x + 8, row_y(1)), Some(ListHit::Check(1)));
+        let f = fold_rect(tree_cell(c1, true), 1);
+        assert_eq!(f.x, 24 + 6 + 16, "the fold moves right past the boxes");
+        assert_eq!(hit_part(r, &l, f.x + 6, row_y(1)), Some(ListHit::Fold(1)));
+        assert_eq!(hit_part(r, &l, check_rect(c1).x + 8, row_y(0)), Some(ListHit::Row(0)), "a row with no box: its left is the row");
+        let mut p = Seen::default();
+        draw(&mut p, r, &l, true, "", &crate::Theme::PHAI);
+        let x_of = |w: &str| p.words.iter().find(|x| x.0 == w).map(|x| x.1).unwrap();
+        assert_eq!(x_of("Project.Rust") - x_of("D:"), 16, "still one step deeper");
+        assert_eq!(p.rounds.iter().filter(|b| b.x == check_rect(c1).x && b.w == 16).count(), 2, "two boxes drawn");
     }
 
     /// Many chosen: Ctrl adds and takes one, Shift a run from the anchor (and with the keys),
