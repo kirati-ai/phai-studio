@@ -1423,6 +1423,18 @@ impl<'a> Form<'a> {
         self.controls.iter().zip(rects).rev().find(|(c, r)| matches!(c.kind, Kind::Edit | Kind::Text) && !live.hidden.contains(c.id) && r.contains(x, y))
     }
 
+    /// The wheel with Ctrl over a text box the program zooms (one with an entry in [`Live::zoom`],
+    /// as สารไผ่'s reading pane; a search box without one is not zoomed): ten per cent a notch, the
+    /// wheel up larger, kept 10 to 500. True when such a box was under the pointer (the program
+    /// then shows the zoom it reads in `live.zoom[id]`).
+    pub fn zoom_text(&self, area: Rect, live: &mut Live, x: i32, y: i32, notches: i32) -> bool {
+        let Some((c, _)) = self.text_box(area, live, x, y) else { return false };
+        let Some(z) = live.zoom.get_mut(c.id) else { return false };
+        let to = (i32::from(*z) - notches.clamp(-50, 50) * 10).clamp(i32::from(ZOOM_LEAST), i32::from(ZOOM_MOST));
+        *z = to as u16;
+        true
+    }
+
     /// A click on a part of an address box's path (it has not the keyboard): the box and the part's
     /// place among [`Live::crumbs`] (the program goes there). None: not on a part (a click beside
     /// them gives the box the keyboard, [`Form::click_text`]).
@@ -3105,6 +3117,23 @@ mod tests {
         let big = Control { font_size: 12, ..*c };
         live.zoom.insert("body".into(), 150);
         assert_eq!(zoomed_font(&big, &live), 18);
+        // Ctrl with the wheel over the box: ten a notch, up larger; a box not zoomed by its program,
+        // or a place beside every box, is left alone
+        live.zoom.clear();
+        assert!(!PANE.zoom_text(area, &mut live, 30, 30, -1), "not zoomed by its program");
+        assert!(live.zoom.is_empty());
+        live.zoom.insert("body".into(), 100);
+        assert!(PANE.zoom_text(area, &mut live, 30, 30, -1));
+        assert_eq!(live.zoom["body"], 110);
+        assert!(PANE.zoom_text(area, &mut live, 30, 30, 3));
+        assert_eq!(live.zoom["body"], 80);
+        assert!(PANE.zoom_text(area, &mut live, 30, 30, -1000));
+        assert_eq!(live.zoom["body"], 500, "no more");
+        assert!(PANE.zoom_text(area, &mut live, 30, 30, 1000));
+        assert_eq!(live.zoom["body"], 10, "no less");
+        assert!(!PANE.zoom_text(area, &mut live, 30, 900, -1), "beside the box");
+        live.hidden.insert("body".into());
+        assert!(!PANE.zoom_text(area, &mut live, 30, 30, -1), "a hidden box");
     }
 
     #[test]
