@@ -79,7 +79,17 @@ pub struct Row {
     /// second line in the accent colour, a thin accent bar at its left (สารไผ่, 2026-12-10). How a row
     /// chosen shows is not changed by it (its light).
     pub strong: bool,
+    /// Small colour icons at the row's right in a rows view, as Outlook's mail list shows a mail's
+    /// attachment, flag and importance: on a two-line row under its cells, on a one-line row before
+    /// them; the words make room. At most [`MOST_MARKS`] are drawn.
+    pub marks: Vec<String>,
 }
+
+/// The most [`Row::marks`] drawn on a row.
+pub const MOST_MARKS: usize = 4;
+/// A mark's size and the room it takes.
+const MARK: i32 = 16;
+const MARK_STEP: i32 = 20;
 
 impl Row {
     pub fn new(id: impl Into<String>, words: impl Into<String>) -> Row {
@@ -103,6 +113,11 @@ impl Row {
     /// See [`Row::strong`].
     pub fn strong(mut self, on: bool) -> Row {
         self.strong = on;
+        self
+    }
+    /// See [`Row::marks`].
+    pub fn marks<S: Into<String>>(mut self, icons: impl IntoIterator<Item = S>) -> Row {
+        self.marks = icons.into_iter().map(Into::into).collect();
         self
     }
     pub fn more(mut self, s: impl Into<String>) -> Row {
@@ -1284,6 +1299,8 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         }
     }
     let more = shown().any(|r| !r.menu.is_empty() || !r.action.is_empty());
+    // a two-line list with marks has its cells on the first line, the marks under them (Outlook's)
+    let cells_up = two && shown().any(|r| !r.marks.is_empty());
     let mut right = r.x + w - 8 - if more { MORE_W + 4 } else { 0 };
     let mut col_right = vec![0i32; columns];
     for k in (0..columns).rev() {
@@ -1330,7 +1347,19 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             }
             x += side + inset;
         }
-        let room = (words_end - x) as f32;
+        // its marks: under the cells on a two-line row (the second line makes room), before them on a
+        // one-line row (the words make room)
+        let n_marks = row.marks.len().min(MOST_MARKS) as i32;
+        let marks_w = n_marks * MARK_STEP;
+        let (room, more_room) = if two { ((words_end - x) as f32, (words_end - x - marks_w) as f32) } else { ((words_end - x - marks_w) as f32, (words_end - x) as f32) };
+        if n_marks > 0 {
+            let right = if two { r.x + w - 8 - if more { MORE_W + 4 } else { 0 } } else { words_end - 4 };
+            let my = if two { (if compact { y + 35 } else { y + 45 }) - 13 } else { y + (h - MARK) / 2 };
+            for (k, icon) in row.marks.iter().take(MOST_MARKS).enumerate() {
+                let mx = right - marks_w + k as i32 * MARK_STEP + (MARK_STEP - MARK);
+                crate::ribbon::draw_icon(p, icon, mx, my, MARK, t.text, false);
+            }
+        }
         // the row chosen shows by its light, its words plain (the owner: "font ก้ไม่ต้องเอา bold ด้วย");
         // a strong row (unread mail) is bold with an accent bar, chosen or not
         let size = if two && !compact { 15.0 } else { 14.0 };
@@ -1346,7 +1375,7 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + 26, y + 45) };
             draw_hits(p, (&words, &row.words), &row.hits, (x, wb), (size, bold), t);
             p.text(&words, size, x, wb, t.text, bold);
-            let more = fit(p, &row.more, 12.0, false, room);
+            let more = fit(p, &row.more, 12.0, false, more_room);
             draw_hits(p, (&more, &row.more), &row.more_hits, (x, mb), (12.0, false), t);
             p.text(&more, 12.0, x, mb, if bold { t.accent } else { t.dim }, false);
         } else {
@@ -1363,9 +1392,10 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             p.round(fill, 1.5, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 230));
         }
         // its cells, each to the right of its column
+        let cell_base = if cells_up { if compact { y + 19 } else { y + 26 } } else { y + (h as f32 / 2.0 + CELL * 0.42).round() as i32 };
         for (k, c) in row.cells.iter().enumerate() {
             let cw = p.width(c, CELL, false) as i32;
-            p.text(c, CELL, col_right[k] - cw, y + (h as f32 / 2.0 + CELL * 0.42).round() as i32, t.dim, false);
+            p.text(c, CELL, col_right[k] - cw, cell_base, t.dim, false);
         }
         // its "…": three dots; or its button
         if !row.menu.is_empty() {
@@ -2109,5 +2139,50 @@ mod tests {
         assert!(bars[0].y < h, "in the first row");
         // the hit is as wide as its bold letters
         assert!(p.0.iter().any(|b| b.w == 2 * 12 + 2), "{:?}", p.0);
+    }
+
+    /// A row's marks (Outlook's attachment, flag, importance): drawn at its right, under the cells on a
+    /// two-line row and before them on a one-line one, never more than MOST_MARKS; the words they sit
+    /// beside are cut shorter to make room.
+    #[test]
+    fn marks_sit_at_the_row_s_right_and_the_words_make_room() {
+        #[derive(Default)]
+        struct Seen(Vec<String>, Vec<(String, i32)>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                self.1.push((s.to_string(), x));
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 10.0
+            }
+            fn icon(&mut self, name: &str, _: i32, _: i32, _: crate::Rgb) {
+                self.0.push(name.to_string());
+            }
+        }
+        let r = Rect::new(0, 0, 400, 200);
+        let long = "ก".repeat(60);
+        let draw_one = |row: Row| {
+            let mut p = Seen::default();
+            draw(&mut p, r, &List::new(vec![row]), false, "", &Theme::LIGHT);
+            p
+        };
+        let plain = draw_one(Row::new("a", "สมชาย").more(long.as_str()).cells(["10:20"]));
+        let marked = draw_one(Row::new("a", "สมชาย").more(long.as_str()).cells(["10:20"]).marks(["attach", "flag", "high-importance", "low-importance", "reply", "mark-read"]));
+        let cut = |p: &Seen| p.1.iter().find(|(s, _)| s.starts_with('ก')).map(|(s, _)| s.chars().count()).unwrap();
+        assert!(cut(&marked) < cut(&plain), "the second line makes room: {} < {}", cut(&marked), cut(&plain));
+        assert_eq!(MOST_MARKS, 4);
+        // one-line rows: the words make room
+        let one = |marks: &[&str]| {
+            let mut l = List::new(vec![Row::new("a", long.as_str()).cells(["10:20"]).marks(marks.iter().copied())]);
+            l.compact = true;
+            let mut p = Seen::default();
+            draw(&mut p, r, &l, false, "", &Theme::LIGHT);
+            cut(&p)
+        };
+        assert!(one(&["attach"]) < one(&[]));
     }
 }
