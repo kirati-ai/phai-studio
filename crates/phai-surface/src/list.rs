@@ -263,6 +263,9 @@ pub struct List {
     pub top: usize,
     /// Thin rows (the list's class `compact`; the form keeps it so).
     pub compact: bool,
+    /// Roomy rows (Outlook's โปร่ง beside แน่น and ปกติ): [`ROOMY`] more room above and below each row's
+    /// words; a compact list stays compact.
+    pub roomy: bool,
     /// The words' size in pixels in a details view (the control's `font_size`, in points, the
     /// form keeps it so); 0: its own, 13 (the owner, 2026-12-09, รากไผ่: "ลด font size ลงอีก").
     pub font: f32,
@@ -281,13 +284,25 @@ pub struct List {
     pub band: Option<((i32, i32), (i32, i32))>,
 }
 
-/// A row's height: 56 when some row has a second line, else 36; in a compact list 44 and 32.
+/// A row's height: 56 when some row has a second line, else 36; in a compact list 44 and 32; a
+/// roomy one has [`ROOMY`] more above and below its words.
 pub fn row_height(l: &List) -> i32 {
     match (l.rows.iter().any(|r| !r.more.is_empty()), l.compact) {
-        (true, false) => 56,
-        (false, false) => 36,
+        (true, false) => 56 + 2 * roomy_pad(l),
+        (false, false) => 36 + 2 * roomy_pad(l),
         (true, true) => 44,
         (false, true) => 32,
+    }
+}
+
+/// The room a roomy list adds above (and below) each row's words.
+pub const ROOMY: i32 = 8;
+
+fn roomy_pad(l: &List) -> i32 {
+    if l.roomy && !l.compact {
+        ROOMY
+    } else {
+        0
     }
 }
 
@@ -1284,6 +1299,7 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
     let h = row_height(l);
     let two = l.rows.iter().any(|r| !r.more.is_empty());
     let compact = l.compact;
+    let pad = roomy_pad(l);
     let fit_n = rows_fit(r, l);
     let bar = l.rows.len() > fit_n;
     let w = if bar { r.w - 8 } else { r.w };
@@ -1354,7 +1370,7 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         let (room, more_room) = if two { ((words_end - x) as f32, (words_end - x - marks_w) as f32) } else { ((words_end - x - marks_w) as f32, (words_end - x) as f32) };
         if n_marks > 0 {
             let right = if two { r.x + w - 8 - if more { MORE_W + 4 } else { 0 } } else { words_end - 4 };
-            let my = if two { (if compact { y + 35 } else { y + 45 }) - 13 } else { y + (h - MARK) / 2 };
+            let my = if two { (if compact { y + 35 } else { y + pad + 45 }) - 13 } else { y + (h - MARK) / 2 };
             for (k, icon) in row.marks.iter().take(MOST_MARKS).enumerate() {
                 let mx = right - marks_w + k as i32 * MARK_STEP + (MARK_STEP - MARK);
                 crate::ribbon::draw_icon(p, icon, mx, my, MARK, t.text, false);
@@ -1372,7 +1388,7 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         // a meter under the words lifts them a little
         let lift = if row.meter.is_some() && !two { 4 } else { 0 };
         if two {
-            let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + 26, y + 45) };
+            let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + pad + 26, y + pad + 45) };
             draw_hits(p, (&words, &row.words), &row.hits, (x, wb), (size, bold), t);
             p.text(&words, size, x, wb, t.text, bold);
             let more = fit(p, &row.more, 12.0, false, more_room);
@@ -1392,7 +1408,7 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             p.round(fill, 1.5, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 230));
         }
         // its cells, each to the right of its column
-        let cell_base = if cells_up { if compact { y + 19 } else { y + 26 } } else { y + (h as f32 / 2.0 + CELL * 0.42).round() as i32 };
+        let cell_base = if cells_up { if compact { y + 19 } else { y + pad + 26 } } else { y + (h as f32 / 2.0 + CELL * 0.42).round() as i32 };
         for (k, c) in row.cells.iter().enumerate() {
             let cw = p.width(c, CELL, false) as i32;
             p.text(c, CELL, col_right[k] - cw, cell_base, t.dim, false);
@@ -1475,6 +1491,42 @@ mod tests {
         assert_eq!(row_height(&l), 56);
         l.compact = true;
         assert_eq!(row_height(&l), 44, "compact: thinner");
+        l.roomy = true;
+        assert_eq!(row_height(&l), 44, "compact wins over roomy");
+        l.compact = false;
+        assert_eq!(row_height(&l), 56 + 2 * ROOMY, "roomy: room above and below");
+        let mut short = List::new(vec![Row::new("a", "หนึ่ง")]);
+        short.roomy = true;
+        assert_eq!(row_height(&short), 36 + 2 * ROOMY);
+        // the two lines move down by the room added: the same place within the words' band
+        #[derive(Default)]
+        struct Bases(Vec<(String, i32)>);
+        impl Painter for Bases {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, base: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.0.push((s.to_string(), base));
+                self.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let at = |l: &List| {
+            let mut p = Bases::default();
+            draw(&mut p, Rect::new(0, 0, 400, 400), l, false, "", &Theme::LIGHT);
+            p.0.iter().filter(|w| w.0 == "x" || w.0 == "y" || w.0 == "1 MB").map(|w| w.1).collect::<Vec<i32>>()
+        };
+        let mut plain = List::new(vec![Row::new("1", "x").more("y").cells(["1 MB"]).marks(["flag"])]);
+        let normal = at(&plain);
+        plain.roomy = true;
+        let roomy = at(&plain);
+        assert_eq!(roomy.len(), 3, "{roomy:?}");
+        assert_eq!(roomy, normal.iter().map(|b| b + ROOMY).collect::<Vec<_>>(), "{normal:?} then {roomy:?}");
+        l.roomy = false;
+        l.compact = true;
         let r = Rect::new(0, 0, 500, 200);
         assert_eq!(hit_part(r, &l, 100, 10), Some(ListHit::Row(0)));
         let m = more_rect(0, 500, 44, 44);
