@@ -173,6 +173,13 @@ impl Painter for Scaled<'_> {
         }
         self.inner.image(&out, dw, dh, d);
     }
+    // a path at the device's own pixels (sharp), by the painter's own drawing of paths
+    fn fill_path(&mut self, path: &crate::path::Path, color: u32) {
+        self.inner.fill_path(&path.scaled(self.scale), color);
+    }
+    fn stroke_path(&mut self, path: &crate::path::Path, width: f32, round: bool, color: u32) {
+        self.inner.stroke_path(&path.scaled(self.scale), width * self.scale, round, color);
+    }
     fn stops(&mut self, s: &str) -> Vec<usize> {
         self.inner.stops(s)
     }

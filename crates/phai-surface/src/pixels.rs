@@ -219,6 +219,28 @@ impl Pixels {
         }
     }
 
+    /// A path (in design pixels) drawn as `ink` in `color` (premultiplied), its edges smooth, only
+    /// where the canvas and its clip are: the coverage is worked out for that part alone.
+    pub fn fill_path(&mut self, path: &crate::path::Path, ink: crate::path::Ink, color: u32) {
+        if color >> 24 == 0 || path.is_empty() {
+            return;
+        }
+        let polys = crate::path::outlines(path, ink, self.scale);
+        let Some((x0, y0, x1, y1)) = crate::path::reach(&polys) else { return };
+        let (cx0, cy0, cx1, cy1) = self.clip.unwrap_or((0, 0, self.w, self.h));
+        let (x0, y0, x1, y1) = (x0.max(cx0).max(0), y0.max(cy0).max(0), x1.min(cx1).min(self.w), y1.min(cy1).min(self.h));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let w = (x1 - x0) as usize;
+        let c = crate::path::cover(&polys, x0, y0, w, (y1 - y0) as usize);
+        for (i, v) in c.iter().enumerate() {
+            if *v > 0.002 {
+                self.put(x0 + (i % w) as i32, y0 + (i / w) as i32, times(color, v.min(1.0)));
+            }
+        }
+    }
+
     /// Coverage `cov` (`mw` by `mh`, 0 to 255) at device (x, y), in `color`: words, icons.
     pub fn mask(&mut self, cov: &[u8], mw: i32, mh: i32, x: i32, y: i32, color: (u8, u8, u8)) {
         for j in 0..mh {

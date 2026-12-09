@@ -33,6 +33,7 @@ pub mod launcher;
 pub mod list;
 pub mod menu;
 pub mod modern;
+pub mod path;
 pub mod pixels;
 pub mod ribbon;
 pub mod scaled;
@@ -342,6 +343,30 @@ pub trait Painter {
     /// panel's). A painter that cannot clip draws everything.
     fn clip(&mut self, r: Option<Rect>) {
         let _ = r;
+    }
+    /// The inside of `path` (the form's units) filled with `color` (premultiplied, as [`Self::fill`]
+    /// takes it) by the non-zero rule, its edges anti-aliased, clipped as the rest ([`path`]). A
+    /// painter that cannot lay coverage itself is given pictures of it ([`Self::image`]).
+    fn fill_path(&mut self, path: &path::Path, color: u32) {
+        path::by_pictures(self, path, path::Ink::Fill, color);
+    }
+    /// A line `width` wide along `path` in `color`: round joins, butt ends (round ends when
+    /// `round`), anti-aliased, clipped as the rest. A painter that cannot is given pictures.
+    fn stroke_path(&mut self, path: &path::Path, width: f32, round: bool, color: u32) {
+        path::by_pictures(self, path, path::Ink::Stroke { width, round }, color);
+    }
+    /// A straight line from (x0, y0) to (x1, y1), `width` wide, butt ends ([`Self::stroke_path`]).
+    #[allow(clippy::too_many_arguments)]
+    fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: u32) {
+        self.stroke_path(&path::Path::polyline(&[(x0, y0), (x1, y1)]), width, false, color);
+    }
+    /// A line through `pts`, `width` wide, its joins round ([`Self::stroke_path`]).
+    fn polyline(&mut self, pts: &[(f32, f32)], width: f32, color: u32) {
+        self.stroke_path(&path::Path::polyline(pts), width, false, color);
+    }
+    /// The shape closed by `pts`, filled ([`Self::fill_path`]).
+    fn polygon(&mut self, pts: &[(f32, f32)], color: u32) {
+        self.fill_path(&path::Path::polygon(pts), color);
     }
     /// Byte offsets where a caret may stand in `s` (never between a letter and its marks).
     fn stops(&mut self, s: &str) -> Vec<usize> {

@@ -26,8 +26,9 @@ fn apply(m: &Matrix, p: P) -> P {
     (m[0] * p.0 + m[2] * p.1 + m[4], m[1] * p.0 + m[3] * p.1 + m[5])
 }
 
-/// Points along a subpath, curves split until each piece is within a tenth of a pixel.
-fn flatten(sub: &Sub, m: &Matrix) -> Vec<P> {
+/// Points along a subpath in pixels (`m`: its units to pixels), curves split until each piece is
+/// within a tenth of a pixel. Shared: phai-surface's `Painter::fill_path` draws with it.
+pub fn flatten(sub: &Sub, m: &Matrix) -> Vec<P> {
     let mut pts = vec![apply(m, sub.start)];
     let mut cur = sub.start;
     for s in &sub.segs {
@@ -82,8 +83,9 @@ fn disc(c: P, r: f64) -> Vec<P> {
     }).collect()
 }
 
-/// The outlines a stroke of `width` covers along `pts`.
-fn stroke_outlines(pts: &[P], closed: bool, width: f64, cap: Cap, out: &mut Vec<Vec<P>>) {
+/// The outlines a stroke of `width` covers along `pts` (round joins; `cap` at the ends), each
+/// turning the same way, for [`cover`] with the non-zero rule.
+pub fn stroke_outlines(pts: &[P], closed: bool, width: f64, cap: Cap, out: &mut Vec<Vec<P>>) {
     let r = width / 2.0;
     if r <= 0.0 || pts.is_empty() {
         return;
@@ -110,31 +112,59 @@ fn stroke_outlines(pts: &[P], closed: bool, width: f64, cap: Cap, out: &mut Vec<
     }
 }
 
+/// How much of each pixel of a window `w` x `h` whose top-left is pixel (`x0`, `y0`) the outlines
+/// `polys` (in pixels) cover by `rule`, 0 to 1 each, row after row: what is outside the window is
+/// not looked at. Points that are not numbers (NaN, infinite) are left out. Shared: phai-surface's
+/// `Painter::fill_path` and `stroke_path` draw with it, into a picture or a canvas's clip.
+pub fn cover(polys: &[Vec<P>], rule: FillRule, x0: i32, y0: i32, w: usize, h: usize) -> Vec<f32> {
+    let mut c = vec![0f32; w * h];
+    fill_at(polys, rule, (x0 as f64, y0 as f64), w, h, &mut c);
+    c
+}
+
 /// Fills `polys` into `cover` (one value per pixel, 0 to 1) by the rule.
 fn fill(polys: &[Vec<P>], rule: FillRule, w: usize, h: usize, cover: &mut [f32]) {
+    fill_at(polys, rule, (0.0, 0.0), w, h, cover);
+}
+
+/// [`fill`] of a window whose top-left is `at`: exact across each row, 16 samples down each pixel.
+/// The edges are sorted by their tops and only those crossing a row are looked at (an active list),
+/// so a line of thousands of points costs its length, not its points times its rows.
+fn fill_at(polys: &[Vec<P>], rule: FillRule, at: P, w: usize, h: usize, cover: &mut [f32]) {
     let mut edges: Vec<(P, P, i32)> = Vec::new();
     for poly in polys {
         for i in 0..poly.len() {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if !(a.0.is_finite() && a.1.is_finite() && b.0.is_finite() && b.1.is_finite()) {
+                continue;
+            }
+            let (a, b) = ((a.0 - at.0, a.1 - at.1), (b.0 - at.0, b.1 - at.1));
             if a.1 != b.1 {
                 edges.push(if a.1 < b.1 { (a, b, 1) } else { (b, a, -1) });
             }
         }
     }
-    if edges.is_empty() {
+    if edges.is_empty() || w == 0 || h == 0 {
         return;
     }
-    let ymin = edges.iter().map(|e| e.0 .1).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
-    let ymax = (edges.iter().map(|e| e.1 .1).fold(f64::MIN, f64::max).ceil().max(0.0) as usize).min(h);
+    edges.sort_by(|p, q| p.0 .1.total_cmp(&q.0 .1));
+    let ymin = edges.iter().map(|e| e.0 .1).fold(f64::MAX, f64::min).floor().clamp(0.0, h as f64) as usize;
+    let ymax = edges.iter().map(|e| e.1 .1).fold(f64::MIN, f64::max).ceil().clamp(0.0, h as f64) as usize;
     let mut xs: Vec<(f64, i32)> = Vec::new();
+    let mut active: Vec<usize> = Vec::new();
+    let mut next = 0;
     for py in ymin..ymax {
         for sy in 0..SUB {
             let y = py as f64 + (sy as f64 + 0.5) / SUB as f64;
+            while next < edges.len() && edges[next].0 .1 <= y {
+                active.push(next);
+                next += 1;
+            }
+            active.retain(|&i| edges[i].1 .1 > y);
             xs.clear();
-            for (a, b, dir) in &edges {
-                if y >= a.1 && y < b.1 {
-                    xs.push((a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1), *dir));
-                }
+            for &i in &active {
+                let (a, b, dir) = edges[i];
+                xs.push((a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1), dir));
             }
             xs.sort_by(|p, q| p.0.total_cmp(&q.0));
             let mut wind = 0;
