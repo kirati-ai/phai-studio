@@ -688,6 +688,25 @@ pub struct Live {
     /// nothing else says it (phai-display's login page has no menu bar; a password is dots).
     /// None: not shown.
     pub typing: Option<String>,
+    /// A text box's words larger or smaller, in per cent, by its id (Outlook's zoom of the reading
+    /// pane, the status row's slider): its lines, caret and clicks follow. None or 100: as designed;
+    /// kept between [`ZOOM_LEAST`] and [`ZOOM_MOST`].
+    pub zoom: HashMap<String, u16>,
+}
+
+/// The least and most a text box's words are zoomed ([`Live::zoom`]), as Outlook's reading pane.
+pub const ZOOM_LEAST: u16 = 10;
+pub const ZOOM_MOST: u16 = 500;
+
+/// The size in points a text box's words are drawn at: its designed `font_size` (0: the usual
+/// 15 px) zoomed as [`Live::zoom`] says; at 100 % exactly the designed value (0 stays 0).
+pub fn zoomed_font(c: &Control, live: &Live) -> i32 {
+    let pct = live.zoom.get(c.id).copied().unwrap_or(100).clamp(ZOOM_LEAST, ZOOM_MOST);
+    if pct == 100 {
+        return c.font_size;
+    }
+    let pt = if c.font_size > 0 { c.font_size as f32 } else { 15.0 * 3.0 / 4.0 };
+    ((pt * pct as f32 / 100.0).round() as i32).max(1)
 }
 
 impl Live {
@@ -1432,6 +1451,7 @@ impl<'a> Form<'a> {
         let r = words_rect(c, text_rect(c, r), live, true);
         let shown = live.shown.contains(c.id);
         let was = live.focus.as_deref() == Some(c.id);
+        let font = zoomed_font(c, live);
         let e = live.edits.entry(c.id.to_string()).or_default();
         if !was && c.kind == Kind::Edit {
             // a line without the keyboard is shown from its start: the click lands on that
@@ -1440,11 +1460,11 @@ impl<'a> Form<'a> {
         if c.is("password") && !shown {
             // the click lands among the dots shown, not the words behind them
             let mut m = edit::masked(p, e);
-            edit::click(p, &mut m, r, c.font_size, true, x, y);
+            edit::click(p, &mut m, r, font, true, x, y);
             e.caret = edit::unmasked(p, &e.text, m.caret);
             e.anchor = None;
         } else {
-            edit::click(p, e, r, c.font_size, c.kind == Kind::Edit, x, y);
+            edit::click(p, e, r, font, c.kind == Kind::Edit, x, y);
         }
         if !was && c.is("address") {
             // an address box: the first click chooses all of it, to type a new one over it
@@ -1500,7 +1520,7 @@ impl<'a> Form<'a> {
         if c.is("readonly") && matches!(k, EditKey::Char(_) | EditKey::Enter | EditKey::Backspace | EditKey::Delete) {
             return false;
         }
-        let (size, inner, _) = edit::metrics(words_rect(c, text_rect(c, r), live, true), c.font_size);
+        let (size, inner, _) = edit::metrics(words_rect(c, text_rect(c, r), live, true), zoomed_font(c, live));
         let e = live.edits.entry(id).or_default();
         edit::key(p, e, k, c.kind == Kind::Edit, size, inner.w as f32);
         true
@@ -2494,7 +2514,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 // phai-display's own password fields drew them)
                 let room = text_rect(c, r);
                 let radius = st.border_radius.map_or(8.0, |k| k as f32);
-                edit::draw_box(p, e, r, words_rect(c, room, live, focused), radius, c.font_size, c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
+                edit::draw_box(p, e, r, words_rect(c, room, live, focused), radius, zoomed_font(c, live), c.kind == Kind::Edit, focused, live.phase, live.designed(c), &if bare { Theme { field_a: 0, rim: t.field, ..*t } } else { *t });
                 // the language typed, inside at its right (`lang-th-16`)
                 if let (Some(m), Some(lang)) = (typing_rect(c, room, live, focused), live.typing.as_deref()) {
                     p.icon(&format!("{lang}-16"), m.x, m.y, t.text);
@@ -3046,6 +3066,47 @@ mod tests {
     }
 
     /// the light theme's white bar, flat buttons' words not bold, and a menu over all of it.
+    /// A text box's words zoomed (Outlook's reading pane at 200 %): drawn larger, their lines further
+    /// apart, a click landing on the line drawn there; 100 % is the design itself; kept 10 to 500.
+    #[test]
+    fn a_text_box_s_words_zoom() {
+        static PANE: Form = Form { name: "Read", title: "", size: [400, 300], controls: &[ctl(Kind::Text, "body", "", [0, 0, 400, 300], LEFT | TOP, "readonly", "", "")] };
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live { theme: Theme::LIGHT, ..Live::default() };
+        live.edits.insert("body".into(), Edit::new("aaaa\nbbbb\ncccc"));
+        let c = &PANE.controls[0];
+        assert_eq!(zoomed_font(c, &live), 0, "as designed: the usual size");
+        let lines = |live: &Live| {
+            let mut p = Paper::new(400, 300);
+            draw(&mut p, &PANE, area, live, None);
+            p.words.iter().filter(|w| ["aaaa", "bbbb", "cccc"].contains(&w.0.as_str())).map(|w| w.2).collect::<Vec<i32>>()
+        };
+        let at100 = lines(&live);
+        assert_eq!(at100.len(), 3, "{at100:?}");
+        live.zoom.insert("body".into(), 200);
+        assert_eq!(zoomed_font(c, &live), 23, "11.25 points twice");
+        let at200 = lines(&live);
+        let (gap1, gap2) = (at100[1] - at100[0], at200[1] - at200[0]);
+        assert!(gap2 >= gap1 * 2 - 2 && gap2 <= gap1 * 2 + 2, "{gap1} then {gap2}");
+        // a click between the first two lines as drawn at 100 %: on the second at 100 %, the first at 200 %
+        let y = at100[1] - 2;
+        live.zoom.remove("body");
+        let mut p = Paper::new(400, 300);
+        assert!(PANE.click_text(&mut p, area, &mut live, 30, y));
+        assert!(live.edits["body"].caret >= 5, "the second line at 100 %: {}", live.edits["body"].caret);
+        live.zoom.insert("body".into(), 200);
+        assert!(PANE.click_text(&mut p, area, &mut live, 30, y));
+        assert!(live.edits["body"].caret <= 4, "the first line at 200 %: {}", live.edits["body"].caret);
+        // out of range: kept 10 to 500; a size of its own zooms from that
+        live.zoom.insert("body".into(), 1);
+        assert_eq!(zoomed_font(c, &live), 1);
+        live.zoom.insert("body".into(), 60000);
+        assert_eq!(zoomed_font(c, &live), 56);
+        let big = Control { font_size: 12, ..*c };
+        live.zoom.insert("body".into(), 150);
+        assert_eq!(zoomed_font(&big, &live), 18);
+    }
+
     #[test]
     fn an_address_box_a_light_bar_and_a_menu() {
         static BAR: Form = Form {
