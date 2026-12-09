@@ -568,11 +568,12 @@ pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
     let i = hit(r, l, x, y)?;
     if l.view == View::Details {
         let cell = geo(r, l).cell(l.top, i);
-        let boxes = has_checks(l);
-        if l.rows[i].check.is_some() && check_rect(cell).grow(3).contains(x, y) {
+        let first = column_rects(r, l).first().copied().unwrap_or(cell);
+        let parts = tree_parts(l, &l.rows[i], cell, first);
+        if l.rows[i].check.is_some() && parts.check.grow(3).contains(x, y) {
             return Some(ListHit::Check(i));
         }
-        if l.rows[i].fold.is_some() && fold_rect(tree_cell(cell, boxes), l.rows[i].depth).grow(3).contains(x, y) {
+        if l.rows[i].fold.is_some() && parts.fold.grow(3).contains(x, y) {
             return Some(ListHit::Fold(i));
         }
     }
@@ -1003,19 +1004,15 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                     light(p, Rect::new(c.x, c.y + 1, w, c.h - 2), 7.0, focused, t);
                 }
                 let first = cols.first().copied().unwrap_or(Rect::new(c.x, c.y, w, c.h));
-                // a tree's row: indented, its ▸ or ▾ before the picture (the indent stops where
-                // the first column would have no room left for the words)
-                let tree = l.rows.iter().any(|r| r.fold.is_some() || r.depth > 0);
-                // tick boxes in a column of their own at the left, the tree after them
-                let boxes = has_checks(l);
-                if let Some(ticked) = row.check {
-                    draw_check(p, check_rect(c), ticked, t);
-                }
-                let tc = tree_cell(c, boxes);
-                let left = if tree { (fold_rect(tc, row.depth).right() + 2).min(first.right() - 60).max(tc.x) } else { tc.x };
+                // a tree's row: indented, its ▸ or ▾, its tick box, then the picture
+                let parts = tree_parts(l, row, c, first);
                 if let Some(open) = row.fold {
-                    draw_fold(p, fold_rect(tc, row.depth), open, t);
+                    draw_fold(p, parts.fold, open, t);
                 }
+                if let Some(ticked) = row.check {
+                    draw_check(p, parts.check, ticked, t);
+                }
+                let left = parts.left;
                 let sq = Rect::new(left + 8, c.y + (c.h - 18) / 2, 18, 18);
                 let x = if draw_picture(p, row, sq, on, t) { left + 32 } else { left + 10 };
                 let s = fit(p, &row.words, 13.0, false, (first.right() - 8 - x) as f32);
@@ -1043,23 +1040,30 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
     p.clip(None);
 }
 
-/// Whether any row has a tick box (then every row's tree starts after the boxes' column).
-fn has_checks(l: &List) -> bool {
-    l.rows.iter().any(|r| r.check.is_some())
+/// Where the parts of a details row's first cell are: its ▸ or ▾, its tick box, and where its
+/// picture and words begin (`left`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeParts {
+    pub fold: Rect,
+    pub check: Rect,
+    pub left: i32,
 }
 
-/// Where a row's tick box is in its cell `c`: 16 square at its left.
-pub fn check_rect(c: Rect) -> Rect {
-    Rect::new(c.x + 8, c.y + (c.h - 16) / 2, 16, 16)
-}
-
-/// A row's cell less the tick boxes' column when the list has one.
-fn tree_cell(c: Rect, boxes: bool) -> Rect {
+/// A details row's parts in its cell `c` (`first`: the first column): indented 16 a step after
+/// its ▸ or ▾ when the list is a tree, then its tick box right beside the fold (the owner,
+/// 2026-12-09: "เอาปุ่มติ๊ก ไปไว้ถัดจาก folder"), the room for one kept in every row when any row
+/// has one so pictures line up; the indent stops where the words would have no room left.
+pub fn tree_parts(l: &List, row: &Row, c: Rect, first: Rect) -> TreeParts {
+    let tree = l.rows.iter().any(|r| r.fold.is_some() || r.depth > 0);
+    let boxes = l.rows.iter().any(|r| r.check.is_some());
+    let fold = fold_rect(c, row.depth);
+    let mut left = if tree { fold.right() + 2 } else { c.x };
+    left = left.min(first.right() - 60 - if boxes { 22 } else { 0 }).max(c.x);
+    let check = Rect::new(left + 6, c.y + (c.h - 16) / 2, 16, 16);
     if boxes {
-        Rect::new(c.x + 24, c.y, (c.w - 24).max(0), c.h)
-    } else {
-        c
+        left += 22;
     }
+    TreeParts { fold, check, left }
 }
 
 /// A tick box in `r`: a rim in the words' quiet colour; ticked, filled in the accent with a white
@@ -1500,16 +1504,22 @@ mod tests {
         l.rows[1].check = Some(true);
         l.rows[2].check = Some(false);
         let c1 = Rect::new(0, HEAD_H + DETAIL_H, 520, DETAIL_H);
-        assert_eq!(hit_part(r, &l, check_rect(c1).x + 8, row_y(1)), Some(ListHit::Check(1)));
-        let f = fold_rect(tree_cell(c1, true), 1);
-        assert_eq!(f.x, 24 + 6 + 16, "the fold moves right past the boxes");
-        assert_eq!(hit_part(r, &l, f.x + 6, row_y(1)), Some(ListHit::Fold(1)));
-        assert_eq!(hit_part(r, &l, check_rect(c1).x + 8, row_y(0)), Some(ListHit::Row(0)), "a row with no box: its left is the row");
+        let first = column_rects(r, &l)[0];
+        let parts = tree_parts(&l, &l.rows[1], c1, first);
+        assert_eq!(parts.fold.x, 6 + 16, "the fold stays where the tree puts it");
+        assert_eq!(parts.check.x, parts.fold.right() + 2 + 6, "the box right beside the fold");
+        assert_eq!(hit_part(r, &l, parts.check.x + 8, row_y(1)), Some(ListHit::Check(1)));
+        assert_eq!(hit_part(r, &l, parts.fold.x + 6, row_y(1)), Some(ListHit::Fold(1)));
+        let root = tree_parts(&l, &l.rows[0], Rect::new(0, HEAD_H, 520, DETAIL_H), first);
+        assert_eq!(hit_part(r, &l, root.check.x + 8, row_y(0)), Some(ListHit::Row(0)), "a row with no box: there is the row");
+        assert_eq!(parts.left - root.left, 16, "pictures line up a step apart, box or not");
+        let c1_check = parts.check;
         let mut p = Seen::default();
         draw(&mut p, r, &l, true, "", &crate::Theme::PHAI);
         let x_of = |w: &str| p.words.iter().find(|x| x.0 == w).map(|x| x.1).unwrap();
         assert_eq!(x_of("Project.Rust") - x_of("D:"), 16, "still one step deeper");
-        assert_eq!(p.rounds.iter().filter(|b| b.x == check_rect(c1).x && b.w == 16).count(), 2, "two boxes drawn");
+        assert_eq!(p.rounds.iter().filter(|b| *b == &c1_check).count(), 1, "the box drawn beside its fold");
+        assert_eq!(p.rounds.iter().filter(|b| b.w == 16 && b.h == 16).count(), 2, "two boxes drawn");
     }
 
     /// Many chosen: Ctrl adds and takes one, Shift a run from the anchor (and with the keys),
