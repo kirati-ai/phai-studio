@@ -1627,7 +1627,7 @@ mod tests {
     /// pixels, its outline in the theme's words (currentColor) and a colour of its own.
     #[test]
     fn mail_s_icons_are_there_and_inked() {
-        let mail = ["new-mail", "reply", "reply-all", "forward-mail", "send", "inbox", "sent-items", "outbox", "junk", "archive", "flag", "attach", "mark-read", "mark-unread", "send-receive", "address-book", "move-to-folder", "mail-folder"];
+        let mail = ["new-mail", "reply", "reply-all", "forward-mail", "send", "inbox", "sent-items", "outbox", "junk", "archive", "flag", "attach", "mark-read", "mark-unread", "send-receive", "address-book", "move-to-folder", "mail-folder", "high-importance", "low-importance", "html", "text"];
         for n in mail {
             for px in [16u32, 32] {
                 let rgba = icon(n, px, (10, 20, 30)).unwrap_or_else(|| panic!("{n}"));
