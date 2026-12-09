@@ -1622,4 +1622,19 @@ mod tests {
         assert!(Rc::ptr_eq(&a, &b), "drawn once, kept");
         assert!(icon("no-such-icon", 16, (0, 0, 0)).is_none());
     }
+
+    /// Mail's icons (สารไผ่, 2026-12-09, phai-office's session): each there, inked at 16 and 32
+    /// pixels, its outline in the theme's words (currentColor) and a colour of its own.
+    #[test]
+    fn mail_s_icons_are_there_and_inked() {
+        let mail = ["new-mail", "reply", "reply-all", "forward-mail", "send", "inbox", "sent-items", "outbox", "junk", "archive", "flag", "attach", "mark-read", "mark-unread", "send-receive", "address-book", "move-to-folder", "mail-folder"];
+        for n in mail {
+            for px in [16u32, 32] {
+                let rgba = icon(n, px, (10, 20, 30)).unwrap_or_else(|| panic!("{n}"));
+                let inked = rgba.chunks(4).filter(|c| c[3] > 128).count();
+                assert!(inked * 8 > (px * px) as usize, "{n} at {px}: {inked} pixels inked");
+                assert!(rgba.chunks(4).any(|c| c[3] > 200 && (c[0], c[1], c[2]) != (10, 20, 30) && (c[0], c[1], c[2]) != (255, 255, 255)), "{n}: a colour of its own");
+            }
+        }
+    }
 }
