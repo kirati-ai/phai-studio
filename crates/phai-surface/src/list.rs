@@ -294,7 +294,8 @@ pub enum ListHit {
     Head(usize),
     /// On the edge at column `k`'s right in the header (drag it to widen the column).
     Edge(usize),
-    /// On row `i`'s ▸ or ▾ in a tree ([`Row::fold`]): the program opens or closes it.
+    /// On row `i`'s ▸ or ▾ in a tree ([`Row::fold`]), or anywhere on a heading that folds in a rows
+    /// view: the program opens or closes it.
     Fold(usize),
     /// On row `i`'s tick box ([`Row::check`]): the program ticks or unticks it.
     Check(usize),
@@ -615,6 +616,10 @@ pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
         }
     }
     if l.view == View::Rows {
+        // a heading that folds: a press anywhere on it opens or closes its group (the row is not chosen)
+        if l.rows[i].heading && l.rows[i].fold.is_some() {
+            return Some(ListHit::Fold(i));
+        }
         let g = geo(r, l);
         let cell = g.cell(l.top, i);
         let w = if bar_shown(r, l) { r.w - 8 } else { r.w };
@@ -1206,6 +1211,12 @@ pub fn fold_rect(c: Rect, depth: u16) -> Rect {
     Rect::new(c.x + 6 + depth as i32 * 16, c.y + (c.h - 12) / 2, 12, 12)
 }
 
+/// A folding heading's ▸ or ▾ in a rows view: at the row's left, beside the heading's words (whose
+/// foot is `h - 9` down the row).
+pub fn heading_fold_rect(x: i32, y: i32, h: i32) -> Rect {
+    Rect::new(x + 6, y + h - 9 - 12, 12, 12)
+}
+
 /// A tree row's ▸ (closed) or ▾ (open) in `r`, in the words' quiet colour.
 fn draw_fold(p: &mut dyn Painter, r: Rect, open: bool, t: &Theme) {
     let d = t.dim;
@@ -1274,9 +1285,15 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
     for (i, row) in l.rows.iter().enumerate().skip(l.top).take(fit_n) {
         let y = r.y + (i - l.top) as i32 * h;
         if row.heading {
-            // a heading: small quiet words near the row's foot
-            let s = fit(p, &row.words, 11.5, false, (w - 16) as f32);
-            p.text(&s, 11.5, r.x + 8, y + h - 9, t.dim, false);
+            // a heading: small quiet words near the row's foot; a group that folds (สารไผ่'s groups by
+            // date, as Outlook's) has its ▾ or ▸ before them
+            let mut x = r.x + 8;
+            if let Some(open) = row.fold {
+                draw_fold(p, heading_fold_rect(r.x, y, h), open, t);
+                x += 16;
+            }
+            let s = fit(p, &row.words, 11.5, false, (r.x + w - 8 - x) as f32);
+            p.text(&s, 11.5, x, y + h - 9, t.dim, false);
             continue;
         }
         let on = l.is_chosen(i);
@@ -1998,5 +2015,46 @@ mod tests {
         let mut p = Lit::default();
         draw(&mut p, Rect::new(0, 0, 300, 200), &List::new(vec![row]), false, "", &Theme::LIGHT);
         assert!(p.0.is_empty(), "{:?}", p.0);
+    }
+
+    /// A heading that folds in a rows view (a mail list's group by date): its ▾ or ▸ drawn before its
+    /// words, which move over; a press anywhere on it is a Fold, never a choice; a heading that does
+    /// not fold stays as it was.
+    #[test]
+    fn a_heading_folds_its_group_in_a_rows_view() {
+        #[derive(Default)]
+        struct Seen(Vec<Rect>, Vec<(String, i32)>);
+        impl Painter for Seen {
+            fn fill(&mut self, r: Rect, _: u32) {
+                self.0.push(r);
+            }
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                self.1.push((s.to_string(), x));
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let r = Rect::new(0, 0, 400, 300);
+        let rows = vec![Row::heading("วันนี้").fold(true), Row::new("a", "สมชาย"), Row::heading("เมื่อวาน").fold(false), Row::heading("เก่ากว่า")];
+        let mut l = List::new(rows);
+        let mut p = Seen::default();
+        draw(&mut p, r, &l, false, "", &Theme::LIGHT);
+        let x_of = |p: &Seen, w: &str| p.1.iter().find(|(s, _)| s == w).unwrap().1;
+        assert_eq!(x_of(&p, "วันนี้"), r.x + 24, "after its ▾");
+        assert_eq!(x_of(&p, "เก่ากว่า"), r.x + 8, "a heading that does not fold: as before");
+        let h = row_height(&l);
+        let open = heading_fold_rect(r.x, r.y, h);
+        let shut = heading_fold_rect(r.x, r.y + 2 * h, h);
+        assert!(p.0.iter().any(|f| open.contains(f.x, f.y)) && p.0.iter().any(|f| shut.contains(f.x, f.y)), "each drawn in its place");
+        assert_eq!(hit_part(r, &l, 300, h / 2), Some(ListHit::Fold(0)), "anywhere on the heading");
+        assert_eq!(hit_part(r, &l, 20, 2 * h + h / 2), Some(ListHit::Fold(2)));
+        assert_eq!(hit_part(r, &l, 20, 3 * h + h / 2), Some(ListHit::Row(3)), "a heading that does not fold");
+        l.click(0, false, false);
+        assert_eq!(l.chosen, None, "a heading is never chosen");
     }
 }
