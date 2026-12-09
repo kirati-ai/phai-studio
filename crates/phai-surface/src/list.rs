@@ -1050,7 +1050,8 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                     if let (true, Some(v)) = (col.meter, row.meter) {
                         // the share as a bar behind the cell, from its left
                         let track = Rect::new(cr.x + 4, c.y + 4, cr.w - 8, c.h - 8);
-                        let a = t.accent;
+                        // a sizes column's bar in its unit's colour ([`unit_hue`]), else the accent
+                        let a = row.cells.get(k - 1).filter(|_| col.units).map_or(t.accent, |cell| unit_hue(cell, t));
                         p.round(track, 4.0, &mut |_, _, _| t.lit(18));
                         let bw = (track.w as f32 * v.clamp(0.0, 1.0)).round() as i32;
                         if bw > 0 {
@@ -1113,6 +1114,18 @@ pub fn unit_ink(cell: &str, t: &Theme) -> crate::Rgb {
         "TB" | "GB" => t.text,
         "MB" => (mid(t.text.0, t.dim.0), mid(t.text.1, t.dim.1), mid(t.text.2, t.dim.2)),
         _ => t.dim,
+    }
+}
+
+/// The colour of a sizes column's bar by its unit, so the large show at a glance as a picture
+/// (the owner, 2026-12-09: "แสดงสี เป็น graphics ด้วย"): TB and GB coral, MB amber, KB and less
+/// the theme's accent.
+pub fn unit_hue(cell: &str, t: &Theme) -> crate::Rgb {
+    let u = cell.trim_end().rsplit(' ').next().unwrap_or("").to_ascii_uppercase();
+    match u.as_str() {
+        "TB" | "GB" => (232, 96, 76),
+        "MB" => (240, 168, 48),
+        _ => t.accent,
     }
 }
 
@@ -1526,6 +1539,9 @@ mod tests {
         assert_eq!(unit_ink("12 B", &t), t.dim);
         assert_eq!(unit_ink("", &t), t.dim);
         assert_eq!(unit_ink("gb", &t), t.text, "one word: the unit alone");
+        let (g, m, k) = (unit_hue("14.7 GB", &t), unit_hue("59 MB", &t), unit_hue("3 KB", &t));
+        assert!(g != m && m != k && g != k, "three hues");
+        assert_eq!(k, t.accent);
         #[derive(Default)]
         struct Inks(Vec<(String, crate::Rgb, bool)>);
         impl Painter for Inks {
