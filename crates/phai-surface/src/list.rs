@@ -75,6 +75,10 @@ pub struct Row {
     /// one not on a letter's edge is left out). สารไผ่'s search box, 2026-12-09.
     pub hits: Vec<(usize, usize)>,
     pub more_hits: Vec<(usize, usize)>,
+    /// A row that asks to be seen, as Outlook's unread mail: in a rows view its words bold, its
+    /// second line in the accent colour, a thin accent bar at its left (สารไผ่, 2026-12-10). How a row
+    /// chosen shows is not changed by it (its light).
+    pub strong: bool,
 }
 
 impl Row {
@@ -94,6 +98,11 @@ impl Row {
     /// Words found by a search in [`Row::more`] (byte ranges), lit behind them.
     pub fn more_hits(mut self, ranges: Vec<(usize, usize)>) -> Row {
         self.more_hits = ranges;
+        self
+    }
+    /// See [`Row::strong`].
+    pub fn strong(mut self, on: bool) -> Row {
+        self.strong = on;
         self
     }
     pub fn more(mut self, s: impl Into<String>) -> Row {
@@ -874,7 +883,7 @@ pub fn draw_desktop(p: &mut dyn Painter, r: Rect, l: &List, lit: &dyn Fn(usize) 
 /// "…"), its letters starting at `x`, their baseline `base`: the theme's accent, softly. Ranges past
 /// the cut, empty, reversed or not on a letter's edge are left out; at most 64 (a page of hits draws
 /// quickly).
-fn draw_hits(p: &mut dyn Painter, (drawn, whole): (&str, &str), hits: &[(usize, usize)], (x, base): (i32, i32), size: f32, t: &Theme) {
+fn draw_hits(p: &mut dyn Painter, (drawn, whole): (&str, &str), hits: &[(usize, usize)], (x, base): (i32, i32), (size, bold): (f32, bool), t: &Theme) {
     if hits.is_empty() || drawn.is_empty() {
         return;
     }
@@ -885,8 +894,8 @@ fn draw_hits(p: &mut dyn Painter, (drawn, whole): (&str, &str), hits: &[(usize, 
         if from >= to || !drawn.is_char_boundary(from) || !drawn.is_char_boundary(to) {
             continue;
         }
-        let x0 = x + p.width(&drawn[..from], size, false).round() as i32;
-        let x1 = x + p.width(&drawn[..to], size, false).round() as i32;
+        let x0 = x + p.width(&drawn[..from], size, bold).round() as i32;
+        let x1 = x + p.width(&drawn[..to], size, bold).round() as i32;
         let top = base - (size * 0.98).round() as i32;
         let r = Rect::new(x0 - 1, top, (x1 - x0 + 2).max(2), (size * 1.32).round() as i32);
         p.round(r, 3.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 96));
@@ -1322,22 +1331,28 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             x += side + inset;
         }
         let room = (words_end - x) as f32;
-        // the row chosen shows by its light, its words plain (the owner: "font ก้ไม่ต้องเอา bold ด้วย")
+        // the row chosen shows by its light, its words plain (the owner: "font ก้ไม่ต้องเอา bold ด้วย");
+        // a strong row (unread mail) is bold with an accent bar, chosen or not
         let size = if two && !compact { 15.0 } else { 14.0 };
-        let words = fit(p, &row.words, size, false, room);
+        let bold = row.strong;
+        if bold {
+            let a = t.accent;
+            p.round(Rect::new(r.x + 1, y + 6, 3, (h - 12).max(4)), 1.5, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 255));
+        }
+        let words = fit(p, &row.words, size, bold, room);
         // a meter under the words lifts them a little
         let lift = if row.meter.is_some() && !two { 4 } else { 0 };
         if two {
             let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + 26, y + 45) };
-            draw_hits(p, (&words, &row.words), &row.hits, (x, wb), size, t);
-            p.text(&words, size, x, wb, t.text, false);
+            draw_hits(p, (&words, &row.words), &row.hits, (x, wb), (size, bold), t);
+            p.text(&words, size, x, wb, t.text, bold);
             let more = fit(p, &row.more, 12.0, false, room);
-            draw_hits(p, (&more, &row.more), &row.more_hits, (x, mb), 12.0, t);
-            p.text(&more, 12.0, x, mb, t.dim, false);
+            draw_hits(p, (&more, &row.more), &row.more_hits, (x, mb), (12.0, false), t);
+            p.text(&more, 12.0, x, mb, if bold { t.accent } else { t.dim }, false);
         } else {
             let base = y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32 - lift;
-            draw_hits(p, (&words, &row.words), &row.hits, (x, base), 14.0, t);
-            p.text(&words, 14.0, x, base, t.text, false);
+            draw_hits(p, (&words, &row.words), &row.hits, (x, base), (14.0, bold), t);
+            p.text(&words, 14.0, x, base, t.text, bold);
         }
         if let Some(v) = row.meter {
             let track = Rect::new(x, y + h - 8, (words_end - x - 4).max(10), 3);
@@ -2056,5 +2071,43 @@ mod tests {
         assert_eq!(hit_part(r, &l, 20, 3 * h + h / 2), Some(ListHit::Row(3)), "a heading that does not fold");
         l.click(0, false, false);
         assert_eq!(l.chosen, None, "a heading is never chosen");
+    }
+
+    /// A strong row (Outlook's unread mail): its words bold, its second line in the accent colour, an
+    /// accent bar at its left; a row that is not strong as before; its hits measured in bold.
+    #[test]
+    fn a_strong_row_is_bold_with_a_bar() {
+        #[derive(Default)]
+        struct Seen(Vec<Rect>, Vec<(String, bool, crate::Rgb)>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push(r);
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, c: crate::Rgb, bold: bool) -> f32 {
+                self.1.push((s.to_string(), bold, c));
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, bold: bool) -> f32 {
+                s.chars().count() as f32 * if bold { 12.0 } else { 10.0 }
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let t = &Theme::LIGHT;
+        let r = Rect::new(0, 0, 500, 200);
+        let rows = vec![Row::new("a", "สมชาย").more("ประชุม").strong(true).hits(vec![(0, "สม".len())]), Row::new("b", "สมศรี").more("งบ")];
+        let mut p = Seen::default();
+        draw(&mut p, r, &List::new(rows), false, "", t);
+        let of = |w: &str| p.1.iter().find(|(s, _, _)| s == w).cloned().unwrap();
+        assert!(of("สมชาย").1 && !of("สมศรี").1, "bold only when strong");
+        assert_eq!(of("ประชุม").2, t.accent);
+        assert_eq!(of("งบ").2, t.dim);
+        let h = row_height(&List::new(vec![Row::new("x", "x").more("y")]));
+        let bars: Vec<&Rect> = p.0.iter().filter(|b| b.w == 3 && b.x == r.x + 1).collect();
+        assert_eq!(bars.len(), 1, "one bar, the strong row's");
+        assert!(bars[0].y < h, "in the first row");
+        // the hit is as wide as its bold letters
+        assert!(p.0.iter().any(|b| b.w == 2 * 12 + 2), "{:?}", p.0);
     }
 }
