@@ -266,6 +266,10 @@ pub struct List {
     /// Roomy rows (Outlook's โปร่ง beside แน่น and ปกติ): [`ROOMY`] more room above and below each row's
     /// words; a compact list stays compact.
     pub roomy: bool,
+    /// How many lines a row's second words take in a rows view (Outlook's ตัวอย่างข้อความ 1, 2 or 3
+    /// บรรทัด): wrapped between words (Thai's too, by the painter's breaks), the last cut with "…";
+    /// 0 or 1: one line, as always; more than 3 is 3. Every row is as tall as the lines need.
+    pub more_lines: u8,
     /// The words' size in pixels in a details view (the control's `font_size`, in points, the
     /// form keeps it so); 0: its own, 13 (the owner, 2026-12-09, รากไผ่: "ลด font size ลงอีก").
     pub font: f32,
@@ -287,12 +291,24 @@ pub struct List {
 /// A row's height: 56 when some row has a second line, else 36; in a compact list 44 and 32; a
 /// roomy one has [`ROOMY`] more above and below its words.
 pub fn row_height(l: &List) -> i32 {
+    let extra = (more_lines(l) - 1) * MORE_LINE;
     match (l.rows.iter().any(|r| !r.more.is_empty()), l.compact) {
-        (true, false) => 56 + 2 * roomy_pad(l),
+        (true, false) => 56 + 2 * roomy_pad(l) + extra,
         (false, false) => 36 + 2 * roomy_pad(l),
-        (true, true) => 44,
+        (true, true) => 44 + extra,
         (false, true) => 32,
     }
+}
+
+/// The most of a row's second words wrapped into lines (the rest is past the "…" anyway).
+const MOST_WRAPPED: usize = 4000;
+
+/// The room each line of a row's second words after the first takes ([`List::more_lines`]).
+pub const MORE_LINE: i32 = 17;
+
+/// The lines a row's second words take: [`List::more_lines`] kept 1 to 3.
+pub fn more_lines(l: &List) -> i32 {
+    i32::from(l.more_lines.clamp(1, 3))
 }
 
 /// The room a roomy list adds above (and below) each row's words.
@@ -1391,9 +1407,31 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + pad + 26, y + pad + 45) };
             draw_hits(p, (&words, &row.words), &row.hits, (x, wb), (size, bold), t);
             p.text(&words, size, x, wb, t.text, bold);
-            let more = fit(p, &row.more, 12.0, false, more_room);
-            draw_hits(p, (&more, &row.more), &row.more_hits, (x, mb), (12.0, false), t);
-            p.text(&more, 12.0, x, mb, if bold { t.accent } else { t.dim }, false);
+            let ink = if bold { t.accent } else { t.dim };
+            let lines = more_lines(l) as usize;
+            if lines <= 1 {
+                let more = fit(p, &row.more, 12.0, false, more_room);
+                draw_hits(p, (&more, &row.more), &row.more_hits, (x, mb), (12.0, false), t);
+                p.text(&more, 12.0, x, mb, ink, false);
+            } else {
+                // wrapped between words; the last line shown takes the rest, cut with "…"
+                // (only the head of very long words is wrapped: three lines never need more)
+                let mut end = row.more.len().min(MOST_WRAPPED);
+                while !row.more.is_char_boundary(end) {
+                    end -= 1;
+                }
+                let text = &row.more[..end];
+                let spans = crate::edit::wrap(p, text, 12.0, more_room);
+                let more_after = spans.len() > lines || end < row.more.len();
+                for (k, &(from, to)) in spans.iter().take(lines).enumerate() {
+                    let rest = &text[from..];
+                    let (drawn, whole) = if k + 1 == lines && more_after { (fit(p, rest, 12.0, false, more_room), rest) } else { (text[from..to].to_string(), &text[from..to]) };
+                    let hits: Vec<(usize, usize)> = row.more_hits.iter().filter(|h| h.1 > from).map(|h| (h.0.saturating_sub(from), h.1 - from)).collect();
+                    let base = mb + k as i32 * MORE_LINE;
+                    draw_hits(p, (&drawn, whole), &hits, (x, base), (12.0, false), t);
+                    p.text(&drawn, 12.0, x, base, ink, false);
+                }
+            }
         } else {
             let base = y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32 - lift;
             draw_hits(p, (&words, &row.words), &row.hits, (x, base), (14.0, bold), t);
@@ -1525,6 +1563,35 @@ mod tests {
         let roomy = at(&plain);
         assert_eq!(roomy.len(), 3, "{roomy:?}");
         assert_eq!(roomy, normal.iter().map(|b| b + ROOMY).collect::<Vec<_>>(), "{normal:?} then {roomy:?}");
+        // the second words over three lines (Outlook's ตัวอย่างข้อความ 3 บรรทัด): wrapped, the last cut
+        let long = "หนึ่ง สอง สาม สี่ ห้า หก เจ็ด แปด เก้า สิบ ".repeat(8);
+        let mut three = List::new(vec![Row::new("1", "x").more(&long)]);
+        let one_h = row_height(&three);
+        three.more_lines = 3;
+        assert_eq!(row_height(&three), one_h + 2 * MORE_LINE);
+        three.more_lines = 9;
+        assert_eq!(more_lines(&three), 3, "no more than three");
+        let mut p = Bases::default();
+        draw(&mut p, Rect::new(0, 0, 400, 400), &three, false, "", &Theme::LIGHT);
+        let lines: Vec<&(String, i32)> = p.0.iter().filter(|w| long.contains(w.0.trim_end_matches('…')) && w.0 != "x").collect();
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[1].1 - lines[0].1 == MORE_LINE && lines[2].1 - lines[1].1 == MORE_LINE, "{lines:?}");
+        assert!(lines[2].0.ends_with('…'), "the last cut: {:?}", lines[2].0);
+        assert!(!lines[0].0.ends_with('…') && long.starts_with(lines[0].0.as_str()));
+        // very long words: only their head is wrapped, the last line still cut
+        let mut huge = List::new(vec![Row::new("1", "x").more(&"ไผ่ ".repeat(200_000))]);
+        huge.more_lines = 2;
+        let mut p = Bases::default();
+        let t0 = std::time::Instant::now();
+        draw(&mut p, Rect::new(0, 0, 400, 400), &huge, false, "", &Theme::LIGHT);
+        assert!(t0.elapsed().as_millis() < 500, "{:?}", t0.elapsed());
+        assert!(p.0.iter().any(|w| w.0.starts_with("ไผ่") && w.0.ends_with('…')));
+        // short words take one line, the others none
+        let mut short3 = List::new(vec![Row::new("1", "x").more("สั้น")]);
+        short3.more_lines = 3;
+        let mut p = Bases::default();
+        draw(&mut p, Rect::new(0, 0, 400, 400), &short3, false, "", &Theme::LIGHT);
+        assert_eq!(p.0.iter().filter(|w| w.0 == "สั้น").count(), 1);
         l.roomy = false;
         l.compact = true;
         let r = Rect::new(0, 0, 500, 200);
