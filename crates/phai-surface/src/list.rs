@@ -182,11 +182,20 @@ pub struct Column {
     /// beside the row's picture (the owner, 2026-12-09: "ช่องติ๊ก เอาไปไว้หลัง column โฟลเดอร์"):
     /// a click anywhere in the cell ticks. The row's cell for it is left empty.
     pub check: bool,
+    /// Its cells are sizes ("14.7 GB", "365.2 KB"), inked by their unit so the large stand out at
+    /// a glance (the owner, 2026-12-09: "แสดงเป็น gb, mb, kb", ใส่สีตามหน่วย): TB and GB in the
+    /// words' colour and bold, MB in the words' colour, KB and bytes quiet ([`unit_ink`]).
+    pub units: bool,
 }
 
 impl Column {
     pub fn new(words: impl Into<String>, width: i32) -> Column {
-        Column { words: words.into(), width, right: false, meter: false, check: false }
+        Column { words: words.into(), width, right: false, meter: false, check: false, units: false }
+    }
+    /// Its cells inked by their unit (sizes).
+    pub fn units(mut self) -> Column {
+        self.units = true;
+        self
     }
     /// The rows' tick boxes in this column.
     pub fn check(mut self) -> Column {
@@ -1050,10 +1059,11 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                         continue;
                     }
                     let Some(cell) = row.cells.get(k - 1) else { continue };
-                    let s = fit(p, cell, 12.5, false, (cr.w - 20) as f32);
-                    let cw = p.width(&s, 12.5, false) as i32;
+                    let (ink, bold) = if col.units { unit_ink(cell, t) } else { (t.dim, false) };
+                    let s = fit(p, cell, 12.5, bold, (cr.w - 20) as f32);
+                    let cw = p.width(&s, 12.5, bold) as i32;
                     let x = if col.right { cr.right() - 12 - cw } else { cr.x + 10 };
-                    p.text(&s, 12.5, x, c.y + 19, t.dim, false);
+                    p.text(&s, 12.5, x, c.y + 19, ink, bold);
                 }
             }
         }
@@ -1085,6 +1095,17 @@ pub fn tree_parts(l: &List, row: &Row, c: Rect, first: Rect) -> TreeParts {
         left += 22;
     }
     TreeParts { fold, check, left }
+}
+
+/// How a size's words are inked by their unit: TB and GB the words' colour and bold, MB the
+/// words' colour, KB, bytes and anything else quiet.
+pub fn unit_ink(cell: &str, t: &Theme) -> (crate::Rgb, bool) {
+    let u = cell.trim_end().rsplit(' ').next().unwrap_or("").to_ascii_uppercase();
+    match u.as_str() {
+        "TB" | "GB" => (t.text, true),
+        "MB" => (t.text, false),
+        _ => (t.dim, false),
+    }
 }
 
 /// The wash behind a ticked row: warm, seen on light and dark themes alike.
@@ -1480,6 +1501,42 @@ mod tests {
     /// ▸ or ▾ a [`ListHit::Fold`] (the row chosen too), the rest of the row a plain row; a column
     /// of class meter draws the row's share as a bar behind its cell; an indent deeper than the
     /// first column can hold stops short of the words' last room; a row without a meter, no bar.
+    /// Sizes inked by their unit: GB stands out, MB plain, KB quiet; the theme's own colours.
+    #[test]
+    fn sizes_inked_by_their_unit() {
+        let t = crate::Theme::LIGHT;
+        assert_eq!(unit_ink("14.7 GB", &t), (t.text, true));
+        assert_eq!(unit_ink("2.1 TB", &t), (t.text, true));
+        assert_eq!(unit_ink("1,024 MB", &t), (t.text, false));
+        assert_eq!(unit_ink("365.2 KB", &t), (t.dim, false));
+        assert_eq!(unit_ink("12 B", &t), (t.dim, false));
+        assert_eq!(unit_ink("", &t), (t.dim, false));
+        assert_eq!(unit_ink("gb", &t), (t.text, true), "one word: the unit alone");
+        #[derive(Default)]
+        struct Inks(Vec<(String, crate::Rgb, bool)>);
+        impl Painter for Inks {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, c: crate::Rgb, b: bool) -> f32 {
+                self.0.push((s.to_string(), c, b));
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let mut l = List::new(vec![Row::new("a", "a").cells(["14.7 GB", "14.7 GB"]), Row::new("b", "b").cells(["73 KB", "73 KB"])]);
+        l.view = View::Details;
+        l.columns = vec![Column::new("ชื่อ", 0), Column::new("ขนาด", 90).right().units(), Column::new("เดิม", 90)];
+        let mut p = Inks::default();
+        draw(&mut p, Rect::new(0, 0, 500, 200), &l, false, "", &t);
+        let of = |w: &str| p.0.iter().filter(|x| x.0 == w).map(|x| (x.1, x.2)).collect::<Vec<_>>();
+        assert_eq!(of("14.7 GB"), vec![(t.text, true), (t.dim, false)], "the units column inked, the other as before");
+        assert_eq!(of("73 KB"), vec![(t.dim, false), (t.dim, false)]);
+    }
+
     #[test]
     fn a_tree_with_folds_and_a_meter_column() {
         #[derive(Default)]
