@@ -17,7 +17,7 @@ pub mod style;
 pub mod svg;
 pub use dial::{parse_bins, parse_sectors, Rose};
 pub use round::{PieLabels, PieWords};
-pub use style::{format_number, number_or_none, parse_color, parse_marks, parse_palette, yes, Axis, Dash, Empty, Mark, Marker, Style, Trend};
+pub use style::{format_number, number_or_none, parse_color, parse_marks, parse_palette, yes, Axis, Dash, Empty, ErrorBar, Mark, Marker, Style, Trend, ValueAt, ValueWords};
 
 /// A colour with how opaque it is (255: solid).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -589,6 +589,8 @@ pub struct Chart {
     pub hole: f32,
     pub pie_labels: PieLabels,
     pub pie_words: PieWords,
+    /// The data table under the plot (Office's ตารางข้อมูล): Some(with each series' key), None: none.
+    pub table: Option<bool>,
     /// Slices pulled out, by name.
     pub explode: Vec<String>,
     /// Slices smaller than this percent gathered as "Others".
@@ -696,6 +698,7 @@ impl Default for Chart {
             hole: 0.58,
             pie_labels: PieLabels::None,
             pie_words: PieWords::Percent,
+            table: None,
             explode: vec![],
             others_below: None,
             center_text: String::new(),
@@ -741,11 +744,11 @@ pub const NAMES: &[&str] = &[
     "sectors", "speed_bins", "calm", "heading", "directions", "palette", "plot_back_color", "empty_text", "markers", "wrap",
     "stacked", "bar_width", "bar_corner", "pie_start", "pie_clockwise", "hole_size", "pie_labels", "pie_format", "explode",
     "others_below", "center_text", "up_color", "down_color", "hollow", "volume", "reference_lines", "zoom", "crosshair",
-    "chart_menu", "hover_grow",
+    "chart_menu", "hover_grow", "data_table",
 ];
 
 /// The names each axis takes after its letter (`x_title`, `y_min`, `y2_format`...).
-pub const AXIS_NAMES: &[&str] = &["min", "max", "step", "minor_step", "title", "format", "labels", "reversed", "log", "grid", "minor_grid", "visible", "crossing", "label_angle"];
+pub const AXIS_NAMES: &[&str] = &["min", "max", "step", "minor_step", "title", "format", "labels", "reversed", "log", "grid", "minor_grid", "visible", "crossing", "label_angle", "between"];
 
 impl Chart {
     /// An empty chart of columns with its legend.
@@ -816,6 +819,13 @@ impl Chart {
             "hole_size" => self.hole = num(v).map_or(0.58, |h| (h as f32 / if h > 1.0 { 100.0 } else { 1.0 }).clamp(0.0, 0.95)),
             "pie_labels" => self.pie_labels = PieLabels::from_name(v),
             "pie_format" => self.pie_words = PieWords::from_name(v),
+            "data_table" => {
+                self.table = match v.trim().to_ascii_lowercase().as_str() {
+                    "show" | "yes" | "true" => Some(false),
+                    "keys" => Some(true),
+                    _ => None,
+                }
+            }
             "explode" => self.explode = v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
             "others_below" => self.others_below = num(v.trim().trim_end_matches('%')).filter(|p| *p > 0.0),
             "center_text" => self.center_text = v.to_string(),
@@ -1390,6 +1400,8 @@ pub(crate) fn tip(s: &mut dyn Surface, all: Rect, scale: f32, lk: &Look, x: f32,
     }
 }
 
+#[cfg(test)]
+mod tests_office;
 #[cfg(test)]
 mod tests {
     use super::*;

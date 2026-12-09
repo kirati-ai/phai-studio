@@ -59,12 +59,15 @@ pub struct Axis {
     pub crossing: Option<f64>,
     /// The names along it turned by this many degrees (0, 45, 90).
     pub angle: f32,
+    /// An axis of categories whose gridlines stand between them (at each category's edge), its minor ones at their
+    /// middles, as Office draws a column, bar or line chart's; else on the categories.
+    pub between: bool,
 }
 
 impl Axis {
     /// A value axis: lines across at its numbers.
     pub fn values() -> Axis {
-        Axis { min: None, max: None, step: None, minor: None, title: String::new(), format: String::new(), labels: vec![], reversed: false, log: false, grid: Dash::Solid, minor_grid: Dash::None, visible: true, crossing: None, angle: 0.0 }
+        Axis { min: None, max: None, step: None, minor: None, title: String::new(), format: String::new(), labels: vec![], reversed: false, log: false, grid: Dash::Solid, minor_grid: Dash::None, visible: true, crossing: None, angle: 0.0, between: false }
     }
 
     /// The axis of categories: no lines up the chart unless asked.
@@ -90,6 +93,7 @@ impl Axis {
             "visible" => self.visible = v.trim().is_empty() || yes(v),
             "crossing" => self.crossing = number_or_none(v),
             "label_angle" => self.angle = v.trim().parse::<f32>().unwrap_or(0.0).clamp(-90.0, 90.0),
+            "between" => self.between = yes(v),
             _ => return false,
         }
         true
@@ -162,6 +166,8 @@ pub enum Trend {
     Linear,
     /// Each point the mean of the last n.
     Average(usize),
+    /// The curve `a·e^(b·x)` nearest its points above nought (Office's exponential trendline).
+    Exp,
 }
 
 impl Trend {
@@ -170,10 +176,136 @@ impl Trend {
         if s == "linear" {
             return Trend::Linear;
         }
+        if s == "exp" || s == "exponential" {
+            return Trend::Exp;
+        }
         if let Some(n) = s.strip_prefix("average").map(str::trim) {
             return Trend::Average(n.parse::<usize>().unwrap_or(5).clamp(2, 1000));
         }
         Trend::None
+    }
+}
+
+/// A series' error bars (Office's แถบข้อผิดพลาด), both ways from each point with end caps.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum ErrorBar {
+    #[default]
+    None,
+    /// The standard error of its values: `sqrt(sum of y² / (n (n - 1)))`, as Office's equations say.
+    StdErr,
+    /// This per cent of each value.
+    Percent(f64),
+    /// This many standard deviations about the series' mean (each bar stands at the mean, as Office's do).
+    StdDev(f64),
+    /// This amount.
+    Fixed(f64),
+}
+
+impl ErrorBar {
+    /// `stderr`, `percent 5`, `stddev 1`, `fixed 2`; anything else none.
+    pub fn from_name(s: &str) -> ErrorBar {
+        let s = s.trim().to_ascii_lowercase();
+        let (word, rest) = s.split_once(' ').map_or((s.as_str(), ""), |(a, b)| (a, b.trim()));
+        let amount = |d: f64| rest.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(d);
+        match word {
+            "stderr" | "standard_error" => ErrorBar::StdErr,
+            "percent" | "percentage" => ErrorBar::Percent(amount(5.0)),
+            "stddev" | "standard_deviation" => ErrorBar::StdDev(amount(1.0)),
+            "fixed" => ErrorBar::Fixed(amount(1.0)),
+            _ => ErrorBar::None,
+        }
+    }
+
+    /// Each point's bar for `values` (gaps NaN): its middle and half its length; None where it has none. The
+    /// series' sums are taken once, so a million points cost their count.
+    pub fn spans(self, values: &[f64]) -> Vec<Option<(f64, f64)>> {
+        let finite: Vec<f64> = values.iter().copied().filter(|v| v.is_finite()).collect();
+        let m = finite.len() as f64;
+        let mean = if m > 0.0 { finite.iter().sum::<f64>() / m } else { 0.0 };
+        let se = if m > 1.0 { (finite.iter().map(|v| v * v).sum::<f64>() / (m * (m - 1.0))).sqrt() } else { 0.0 };
+        let sd = if m > 1.0 { (finite.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (m - 1.0)).sqrt() } else { 0.0 };
+        values
+            .iter()
+            .map(|v| {
+                if !v.is_finite() {
+                    return None;
+                }
+                match self {
+                    ErrorBar::None => None,
+                    ErrorBar::StdErr => Some((*v, se)),
+                    ErrorBar::Percent(p) => Some((*v, v.abs() * p / 100.0)),
+                    ErrorBar::StdDev(k) => Some((mean, sd * k)),
+                    ErrorBar::Fixed(a) => Some((*v, a)),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Where a series' values are written by its marks (Office's ป้ายชื่อข้อมูล positions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ValueAt {
+    /// Where the chart puts them: over a column, beside a bar, inside a stacked piece, over a line's point.
+    #[default]
+    Auto,
+    Center,
+    InsideEnd,
+    InsideBase,
+    OutsideEnd,
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+impl ValueAt {
+    pub fn from_name(s: &str) -> ValueAt {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "center" | "centre" | "middle" => ValueAt::Center,
+            "inside_end" => ValueAt::InsideEnd,
+            "inside_base" => ValueAt::InsideBase,
+            "outside_end" => ValueAt::OutsideEnd,
+            "left" => ValueAt::Left,
+            "right" => ValueAt::Right,
+            "above" | "top" => ValueAt::Above,
+            "below" | "bottom" => ValueAt::Below,
+            _ => ValueAt::Auto,
+        }
+    }
+}
+
+/// What a series' values say (`value_words`: `series,category,value`, in Office's order and with its `, `).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ValueWords {
+    pub series: bool,
+    pub category: bool,
+    /// The value itself left out (a label of names only).
+    pub no_value: bool,
+}
+
+impl ValueWords {
+    pub fn from_name(s: &str) -> ValueWords {
+        let parts: Vec<String> = s.split([',', ' ', '+']).map(|p| p.trim().to_ascii_lowercase()).filter(|p| !p.is_empty()).collect();
+        if parts.is_empty() {
+            return ValueWords::default();
+        }
+        let has = |w: &str| parts.iter().any(|p| p == w);
+        ValueWords { series: has("series"), category: has("category"), no_value: !has("value") }
+    }
+
+    /// The words written: the series' name, the category's, the value, joined as Office joins them.
+    pub fn join(self, series: &str, category: &str, value: &str) -> String {
+        let mut out: Vec<&str> = Vec::new();
+        if self.series {
+            out.push(series);
+        }
+        if self.category {
+            out.push(category);
+        }
+        if !self.no_value {
+            out.push(value);
+        }
+        out.join(", ")
     }
 }
 
@@ -206,6 +338,13 @@ pub struct Style {
     pub legend_text: String,
     pub empty: Empty,
     pub trend: Trend,
+    /// Its trend carried on this many categories (or X units) past its last point (a forecast).
+    pub trend_forward: f64,
+    pub errors: ErrorBar,
+    /// Where its values are written.
+    pub value_at: ValueAt,
+    /// What its values say besides (or in place of) the value.
+    pub value_words: ValueWords,
 }
 
 impl Style {
@@ -235,6 +374,10 @@ impl Style {
                 }
             }
             "trend" => self.trend = Trend::from_name(v),
+            "trend_forward" => self.trend_forward = number_or_none(v).map_or(0.0, |f| f.clamp(0.0, 1000.0)),
+            "error_bars" => self.errors = ErrorBar::from_name(v),
+            "value_position" => self.value_at = ValueAt::from_name(v),
+            "value_words" => self.value_words = ValueWords::from_name(v),
             _ => return false,
         }
         true
@@ -259,7 +402,11 @@ pub const STYLE_NAMES: &[(&str, &str)] = &[
     ("visible", "bool"),
     ("legend_text", "text"),
     ("empty", "join|gap|zero"),
-    ("trend", "none|linear|average 5"),
+    ("trend", "none|linear|exp|average 5"),
+    ("trend_forward", "number"),
+    ("error_bars", "none|stderr|percent 5|stddev 1|fixed 1"),
+    ("value_position", "auto|center|inside_end|inside_base|outside_end|left|right|above|below"),
+    ("value_words", "text"),
 ];
 
 /// A line or a band across the chart at set values: a limit, a range thought normal.

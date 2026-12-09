@@ -5,7 +5,7 @@
 //! lines and bands across, the legend (where it stands, values, a click hides a series), and at
 //! run time the part zoomed into, the crosshair and the box with the values.
 
-use crate::style::{format_number, Dash, Empty, Marker, Style, Trend};
+use crate::style::{format_number, Dash, Empty, ErrorBar, Marker, Style, Trend, ValueAt};
 use crate::{clock, nice_step, time_marks, tip, Across, Chart, Dock, Down, Look, Rect, Rgba, Stack, Surface, Type, Zoom};
 
 /// A value axis laid on pixels: `a` where its lowest is, `b` its highest.
@@ -453,6 +453,8 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     // --- along the categories (or X values) --------------------------------------------------
     let xvals: Option<Vec<f64>> = scatter.then(|| c.data.labels.iter().map(|l| l.trim().parse::<f64>().ok().filter(|v| v.is_finite()).or_else(|| clock(l)).unwrap_or(f64::NAN)).collect());
     let x_times = scatter && c.data.labels.iter().all(|l| clock(l).is_some());
+    // a trend carried on past the last category (a forecast) takes that many more places along the axis
+    let forward = if scatter || candle { 0.0 } else { (0..ns).filter(|k| shown[*k] && styles[*k].trend != Trend::None).map(|k| styles[k].trend_forward).fold(0.0, f64::max).ceil().min(1000.0) };
     let full = match &xvals {
         Some(xs) => {
             let (mut a, mut b) = xs.iter().filter(|v| v.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
@@ -469,7 +471,7 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                 (if c.x.min.is_some() { a } else { a - p }, if c.x.max.is_some() { b } else { b + p })
             }
         }
-        None => (-0.5, n as f64 - 0.5),
+        None => (-0.5, n as f64 - 0.5 + forward),
     };
     let (v0, v1) = match c.view {
         Some((a, b)) if b > a => (a.max(full.0), b.min(full.1)).max_order(),
@@ -569,13 +571,23 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     let x_title_h = if c.x.title.is_empty() { 0.0 } else { text_h + px(4.0) };
     let angle = c.x.angle.abs();
     let widest_label = if across || angle < 1.0 { 0.0 } else { c.data.labels[i0.min(n.saturating_sub(1))..=i1.min(n.saturating_sub(1))].iter().map(|l| s.text_width(l, false)).fold(0.0f32, f32::max).min((r.bottom - top) / 3.0) };
-    let names_h = if !c.x.visible { px(4.0) } else if angle >= 1.0 { widest_label * angle.to_radians().sin() + text_h * angle.to_radians().cos() + px(8.0) } else { label_h };
+    // the data table under the plot (Office's ตารางข้อมูล): a row of the categories, a row for each series, its
+    // names (with their keys) in a column at the left; it stands in for the categories' names
+    let table = c.table.filter(|_| !scatter && !candle && n > 0);
+    let table_rows: Vec<usize> = (0..ns).filter(|k| shown[*k]).collect();
+    let row_h = text_h + px(6.0);
+    let key_w = if table == Some(true) { px(14.0) } else { 0.0 };
+    let table_name_w = if table.is_some() { table_rows.iter().map(|k| s.text_width(&names[*k], false)).fold(0.0f32, f32::max).min((r.right - r.left) / 3.0) + key_w + px(10.0) } else { 0.0 };
+    let table_h = if table.is_some() { row_h * (table_rows.len() + 1) as f32 } else { 0.0 };
+    let names_h = if table.is_some() && !across { table_h + px(4.0) } else if !c.x.visible { px(4.0) } else if angle >= 1.0 { widest_label * angle.to_radians().sin() + text_h * angle.to_radians().cos() + px(8.0) } else { label_h };
     let cat_w = if across { c.data.labels.iter().map(|l| s.text_width(l, false)).fold(0.0f32, f32::max).min((r.right - r.left) / 3.0) + px(10.0) } else { 0.0 };
     let plot = if across {
-        Rect::new(r.left + pad + cat_w + y_title_w, top + px(4.0), r.right - pad - px(10.0), r.bottom - pad - px(20.0) - x_title_h)
+        Rect::new(r.left + pad + cat_w + y_title_w, top + px(4.0), r.right - pad - px(10.0), r.bottom - pad - px(20.0) - x_title_h - table_h)
     } else {
         Rect::new(r.left + pad + y_title_w + if c.y.visible { y_w + px(8.0) } else { 0.0 }, top + px(6.0), r.right - pad - y2_title_w - if use_y2 && c.y2.visible { y2_w + px(8.0) } else { 0.0 }, r.bottom - pad - names_h - x_title_h)
     };
+    // the table's names stand left of the plot, under the values' numbers: the plot starts after them
+    let plot = if table.is_some() && !across { Rect::new(plot.left.max(r.left + pad + table_name_w), plot.top, plot.right, plot.bottom) } else { plot };
     if plot.right - plot.left < px(20.0) || plot.bottom - plot.top < px(10.0) {
         return;
     }
@@ -715,8 +727,31 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         let _ = base_y;
     }
 
+    // --- the categories' gridlines between them (Office's column, bar and line charts), or on them with a table ---
+    let own_grid = !scatter && n > 0 && (c.x.between || table.is_some());
+    if own_grid {
+        let (first, last) = (i0.min(n - 1), i1.min(n - 1));
+        // thousands of categories: a line every so many, never closer than three pixels
+        let every = ((px(3.0) / slot.max(0.01)).ceil() as usize).max(1);
+        let half = slot / 2.0;
+        let inside = |p: f32| if across { p >= plot.top - 1.0 && p <= plot.bottom + 1.0 } else { p >= plot.left - 1.0 && p <= plot.right + 1.0 };
+        for i in (first..=last).step_by(every) {
+            let p = pos(i);
+            let (major, minor) = if c.x.between { (p - half, p) } else { (p, p + half) };
+            if inside(major) {
+                grid_line(s, major, c.x.grid, lk.grid, !across);
+            }
+            if inside(minor) && (c.x.between || i < last) {
+                grid_line(s, minor, c.x.minor_grid, lk.grid.alpha(lk.grid.a / 2), !across);
+            }
+        }
+        if c.x.between && inside(pos(last) + half) {
+            grid_line(s, pos(last) + half, c.x.grid, lk.grid, !across);
+        }
+    }
+
     // --- the names along the categories (or a scatter chart's numbers) ----------------------
-    if c.x.visible {
+    if c.x.visible && table.is_none() {
         let name = |s: &mut dyn Surface, p: f32, w: &str| {
             if across {
                 s.text(w, Rect::new(r.left + pad + y_title_w, p - px(10.0), plot.left - px(10.0), p + px(10.0)), lk.muted, false, Across::Right, Down::Middle);
@@ -767,7 +802,9 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                     if p < plot.left - 1.0 || p > plot.right + 1.0 {
                         continue;
                     }
-                    grid_line(s, p, c.x.grid, lk.grid, true);
+                    if !own_grid {
+                        grid_line(s, p, c.x.grid, lk.grid, true);
+                    }
                     s.fill_rect(p, plot.bottom + 1.0, 1.0, px(4.0), lk.axis);
                     name(s, p, &w);
                 }
@@ -780,10 +817,69 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                     if (across && (p < plot.top - 1.0 || p > plot.bottom + 1.0)) || (!across && (p < plot.left - 1.0 || p > plot.right + 1.0)) {
                         continue;
                     }
-                    grid_line(s, p, c.x.grid, lk.grid, !across);
+                    if !own_grid {
+                        grid_line(s, p, c.x.grid, lk.grid, !across);
+                    }
                     name(s, p, &c.data.labels[i]);
                 }
             }
+        }
+    }
+
+    // --- the data table ------------------------------------------------------------------------
+    if let Some(keys) = table {
+        let (x0, top_y) = if across { (r.left + pad, plot.bottom + px(20.0)) } else { (r.left + pad, plot.bottom) };
+        let name_r = if across { x0 + table_name_w } else { plot.left };
+        // each category's column: under its slot, or (bars, whose categories go down) the width shared
+        let col_w = if across { (plot.right - name_r) / n.max(1) as f32 } else { slot };
+        let col_mid = |i: usize| if across { name_r + col_w * (i as f32 + 0.5) } else { pos(i) };
+        let right = if across { plot.right } else { (pos(n - 1) + slot / 2.0).min(plot.right) };
+        let left_of_cols = if across { name_r } else { (pos(0) - slot / 2.0).max(plot.left) };
+        let rows = table_rows.len() + 1;
+        // its lines: across each row from the names' column (the corner above the names left open), down each
+        // category's edge, its outline
+        for j in 0..=rows {
+            let y = (top_y + row_h * j as f32).round();
+            let from = if j == 0 { left_of_cols } else { x0 };
+            s.fill_rect(from, y, right - from, 1.0, lk.grid);
+        }
+        let bottom = top_y + row_h * rows as f32;
+        s.fill_rect(x0.round(), top_y + row_h, 1.0, bottom - top_y - row_h, lk.grid);
+        let every = ((px(3.0) / col_w.max(0.01)).ceil() as usize).max(1);
+        for i in (0..=n).step_by(every) {
+            let x = (col_mid(i.min(n - 1)) + if i == n { col_w / 2.0 } else { -col_w / 2.0 }).round();
+            if x >= left_of_cols - 1.0 && x <= right + 1.0 {
+                s.fill_rect(x, top_y, 1.0, bottom - top_y, lk.grid);
+            }
+        }
+        // its words: only where a column has room for them, so thousands of categories write none
+        let fits = |s: &mut dyn Surface, w: &str| s.text_width(w, false) + px(4.0) <= col_w;
+        if col_w >= px(8.0) {
+            for i in (0..n).filter(|i| seen(*i)) {
+                let mid = col_mid(i);
+                let label = &c.data.labels[i];
+                if fits(s, label) {
+                    s.text(label, Rect::new(mid - col_w / 2.0, top_y, mid + col_w / 2.0, top_y + row_h), lk.muted, false, Across::Center, Down::Middle);
+                }
+                for (j, &k) in table_rows.iter().enumerate() {
+                    let v = c.data.value(i, k);
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    let w = format_number(v, &y_fmt(k), yt.step_for(v));
+                    if fits(s, &w) {
+                        let y = top_y + row_h * (j + 1) as f32;
+                        s.text(&w, Rect::new(mid - col_w / 2.0, y, mid + col_w / 2.0, y + row_h), lk.muted, false, Across::Center, Down::Middle);
+                    }
+                }
+            }
+        }
+        for (j, &k) in table_rows.iter().enumerate() {
+            let y = top_y + row_h * (j + 1) as f32;
+            if keys {
+                s.fill_rect(x0 + px(4.0), y + row_h / 2.0 - px(3.0), px(6.0), px(6.0), colour(k));
+            }
+            s.text(&names[k], Rect::new(x0 + px(4.0) + key_w, y, name_r - px(2.0), y + row_h), lk.muted, false, Across::Left, Down::Middle);
         }
     }
 
@@ -842,6 +938,94 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         }
     }
 
+    // --- trends and error bars, for any kind of series ---------------------------------------------
+    // a series' trend: a straight line (to the edges, or from its first point to so many past its last), an
+    // exponential curve through its points above nought, or a moving average
+    let trend_of = |k: usize| -> Vec<(f32, f32)> {
+        let st = &styles[k];
+        let sc = scale_of(k);
+        let pts: Vec<(f64, f64)> = (0..n)
+            .filter_map(|i| {
+                let v = value(i, k);
+                let x = along.xs.as_ref().map_or(i as f64, |xs| xs[i]);
+                (v.is_finite() && x.is_finite()).then_some((x, v))
+            })
+            .collect();
+        let (xmin, xmax) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let fwd = st.trend_forward;
+        let at = |x: f64, y: f64| xy(along.px(x), sc.px(y));
+        match st.trend {
+            Trend::None => vec![],
+            Trend::Linear => {
+                let m = pts.len() as f64;
+                if m < 2.0 {
+                    return vec![];
+                }
+                let (sx, sy) = pts.iter().fold((0.0, 0.0), |(a, b), p| (a + p.0, b + p.1));
+                let (mx, my) = (sx / m, sy / m);
+                let (num, den) = pts.iter().fold((0.0, 0.0), |(a, b), p| (a + (p.0 - mx) * (p.1 - my), b + (p.0 - mx).powi(2)));
+                let slope = if den > 0.0 { num / den } else { 0.0 };
+                let (a, b) = if fwd > 0.0 { (xmin.max(v0), (xmax + fwd).min(v1)) } else { (v0.max(full.0), v1.min(full.1 - forward)) };
+                if b <= a {
+                    return vec![];
+                }
+                vec![at(a, my + slope * (a - mx)), at(b, my + slope * (b - mx))]
+            }
+            Trend::Exp => {
+                // ln y = A + B x, by least squares over the points above nought (as Office fits it)
+                let logs: Vec<(f64, f64)> = pts.iter().filter(|p| p.1 > 0.0).map(|p| (p.0, p.1.ln())).collect();
+                let m = logs.len() as f64;
+                if m < 2.0 {
+                    return vec![];
+                }
+                let (sx, sy) = logs.iter().fold((0.0, 0.0), |(a, b), p| (a + p.0, b + p.1));
+                let (mx, my) = (sx / m, sy / m);
+                let (num, den) = logs.iter().fold((0.0, 0.0), |(a, b), p| (a + (p.0 - mx) * (p.1 - my), b + (p.0 - mx).powi(2)));
+                let slope = if den > 0.0 { num / den } else { 0.0 };
+                let (a, b) = (xmin.max(v0), (xmax + fwd).min(v1));
+                if b <= a {
+                    return vec![];
+                }
+                // a curve of so many pieces whatever the count of points
+                (0..=48).map(|j| a + (b - a) * j as f64 / 48.0).map(|x| at(x, (my + slope * (x - mx)).exp())).filter(|p| p.0.is_finite() && p.1.is_finite()).collect()
+            }
+            Trend::Average(m) => {
+                let (lo_i, hi_i) = (i0.saturating_sub(1), (i1 + 1).min(n.saturating_sub(1)));
+                let mut out = Vec::new();
+                let mut window: std::collections::VecDeque<f64> = std::collections::VecDeque::new();
+                let mut sum = 0.0;
+                for i in 0..n {
+                    let v = value(i, k);
+                    if !v.is_finite() {
+                        continue;
+                    }
+                    window.push_back(v);
+                    sum += v;
+                    if window.len() > m {
+                        sum -= window.pop_front().unwrap_or(0.0);
+                    }
+                    if window.len() == m && i + 1 >= lo_i && i <= hi_i + 1 {
+                        out.push(xy(pos(i), sc.px(sum / m as f64)));
+                    }
+                }
+                out
+            }
+        }
+    };
+    // each series' error bars: their middle and half length at each point, the series' sums taken once
+    let errors: Vec<Vec<Option<(f64, f64)>>> = (0..ns).map(|k| if styles[k].errors == ErrorBar::None || !shown[k] { vec![] } else { styles[k].errors.spans(&(0..n).map(|i| value(i, k)).collect::<Vec<_>>()) }).collect();
+    let err_ink = lk.muted;
+    // a bar from `a` to `b` along the values at `cat` along the categories, with caps `cap` wide
+    let error_bar = |s: &mut dyn Surface, cat: f32, a: f32, b: f32, cap: f32| {
+        let w = scale.max(1.0);
+        s.line(&[xy(cat, a), xy(cat, b)], err_ink, w);
+        for e in [a, b] {
+            s.line(&[xy(cat - cap / 2.0, e), xy(cat + cap / 2.0, e)], err_ink, w);
+        }
+    };
+    // a series' value as its words say it: its name, its category's, the value
+    let label_words = |k: usize, i: usize, v: &str| styles[k].value_words.join(&names[k], c.data.labels.get(i).map(String::as_str).unwrap_or(""), v);
+
     // --- columns and bars ---------------------------------------------------------------------
     let cols: Vec<usize> = (0..ns).filter(|k| shown[*k] && matches!(kinds[*k], Type::Column | Type::Bar)).collect();
     if !candle && !cols.is_empty() {
@@ -876,9 +1060,17 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                 } else {
                     s.fill_rect(at, lo_p, w, len, col);
                 }
+                // its error bar at its end (a stacked piece's top)
+                if let Some(Some((mid, half))) = errors.get(k).and_then(|e| e.get(i)) {
+                    let shift = v - value(i, k);
+                    let (a, b) = (sc.px(mid + shift - half), sc.px(mid + shift + half));
+                    if a.is_finite() && b.is_finite() {
+                        error_bar(s, at + w / 2.0, a, b, (w * 0.3).clamp(px(3.0), px(8.0)));
+                    }
+                }
                 if styles[k].values {
                     let shown_v = if c.stacked == Stack::Percent { v - b.max(0.0) } else { c.data.value(i, k) };
-                    let words_v = format_number(shown_v, &y_fmt(k), yt.step_for(shown_v));
+                    let words_v = label_words(k, i, &format_number(shown_v, &y_fmt(k), yt.step_for(shown_v)));
                     let tw = s.text_width(&words_v, false);
                     // a figure's own height (a line's has room above and below it): bars side by side may come as close
                     let th = s.text_height() * 0.6;
@@ -886,7 +1078,35 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                     // width and the gap to the next of its group (alone in a group, its whole slot); stacked,
                     // inside their piece. So a thousand thin bars show none rather than a smudge.
                     let room = if stacked_cols || s_n <= 1.0 { slot.max(w) } else { w + gap };
-                    if across && stacked_cols {
+                    let place = match styles[k].value_at {
+                        ValueAt::Center | ValueAt::InsideEnd | ValueAt::InsideBase => styles[k].value_at,
+                        _ => ValueAt::Auto,
+                    };
+                    if place != ValueAt::Auto {
+                        // inside the bar: at its middle, by its end (the value's end) or by its base
+                        let (end, base) = (p1, p0);
+                        let fits = if across { tw + px(4.0) <= len && th <= room } else { tw <= room && th + px(2.0) <= len };
+                        if fits {
+                            let toward = if end < base { 1.0 } else { -1.0 };
+                            let near = |e: f32, inward: f32, extent: f32| if inward > 0.0 { (e + px(2.0), e + extent + px(4.0)) } else { (e - extent - px(4.0), e - px(2.0)) };
+                            if across {
+                                let (x0, x1) = match place {
+                                    ValueAt::InsideEnd => near(end, toward, tw),
+                                    ValueAt::InsideBase => near(base, -toward, tw),
+                                    _ => (lo_p, lo_p + len),
+                                };
+                                s.text(&words_v, Rect::new(x0, at, x1, at + w), lk.muted, false, Across::Center, Down::Middle);
+                            } else {
+                                let lh = s.text_height();
+                                let (y0, y1) = match place {
+                                    ValueAt::InsideEnd => near(end, toward, lh),
+                                    ValueAt::InsideBase => near(base, -toward, lh),
+                                    _ => (lo_p, lo_p + len),
+                                };
+                                s.text(&words_v, Rect::new(at - px(8.0), y0, at + w + px(8.0), y1), lk.muted, false, Across::Center, Down::Middle);
+                            }
+                        }
+                    } else if across && stacked_cols {
                         if tw + px(4.0) <= len && th <= room {
                             s.text(&words_v, Rect::new(lo_p, at, lo_p + len, at + w), lk.back, false, Across::Center, Down::Middle);
                         }
@@ -899,6 +1119,13 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                         s.text(&words_v, Rect::new(at - px(8.0), y0, at + w + px(8.0), y1), if stacked_cols { lk.back } else { lk.muted }, false, Across::Center, if stacked_cols { Down::Middle } else { Down::Bottom });
                     }
                 }
+            }
+        }
+        // their trends over them
+        for &k in &cols {
+            let t = trend_of(k);
+            if t.len() > 1 {
+                dashed(s, &t, colour(k).mix(lk.text, 0.3), (1.5 * scale).max(1.0), Dash::Dash.pattern(), scale);
             }
         }
     }
@@ -1012,57 +1239,38 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                 s.dot(pos(h), sc.px(v), px(4.0), col);
             }
         }
-        // its values written over its points, as many as there is room for
+        // its error bars at its points (a stacked area's at its top)
+        if let Some(errs) = errors.get(k).filter(|e| !e.is_empty()) {
+            let cap = (slot * 0.2).clamp(px(3.0), px(8.0));
+            for &(x, _, i) in &points {
+                if let Some(Some((mid, half))) = errs.get(i) {
+                    let shift = if stacked_area { top_of(i, k) - value(i, k) } else { 0.0 };
+                    let (a, b) = (sc.px(place(mid + shift - half)), sc.px(place(mid + shift + half)));
+                    if a.is_finite() && b.is_finite() {
+                        error_bar(s, x, a, b, cap);
+                    }
+                }
+            }
+        }
+        // its values written by its points (over them, unless placed), as many as there is room for
         if st.values && !points.is_empty() {
-            let sample = format_number(c.data.value(points[0].2, k), &y_fmt(k), yt.step_for(1.0));
+            let sample = label_words(k, points[0].2, &format_number(c.data.value(points[0].2, k), &y_fmt(k), yt.step_for(1.0)));
             let every = ((s.text_width(&sample, false) + px(6.0)) / slot.max(0.1)).ceil().max(1.0) as usize;
             for &(x, y, i) in points.iter().filter(|p| p.2 % every == 0) {
-                let w = format_number(c.data.value(i, k), &y_fmt(k), yt.step_for(c.data.value(i, k)));
-                s.text(&w, Rect::new(x - px(30.0), y - px(20.0), x + px(30.0), y - px(4.0)), col, false, Across::Center, Down::Bottom);
+                let w = label_words(k, i, &format_number(c.data.value(i, k), &y_fmt(k), yt.step_for(c.data.value(i, k))));
+                let tw = s.text_width(&w, false);
+                let (at, across_, down) = match st.value_at {
+                    ValueAt::Center => (Rect::new(x - tw / 2.0 - px(4.0), y - px(9.0), x + tw / 2.0 + px(4.0), y + px(9.0)), Across::Center, Down::Middle),
+                    ValueAt::Left => (Rect::new(x - tw - px(10.0), y - px(9.0), x - px(5.0), y + px(9.0)), Across::Right, Down::Middle),
+                    ValueAt::Right => (Rect::new(x + px(5.0), y - px(9.0), x + tw + px(10.0), y + px(9.0)), Across::Left, Down::Middle),
+                    ValueAt::Below => (Rect::new(x - tw / 2.0 - px(30.0), y + px(4.0), x + tw / 2.0 + px(30.0), y + px(20.0)), Across::Center, Down::Top),
+                    _ => (Rect::new(x - tw / 2.0 - px(30.0), y - px(20.0), x + tw / 2.0 + px(30.0), y - px(4.0)), Across::Center, Down::Bottom),
+                };
+                s.text(&w, at, col, false, across_, down);
             }
         }
         // its trend
-        let trend: Vec<(f32, f32)> = match st.trend {
-            Trend::None => vec![],
-            Trend::Linear => {
-                let pts: Vec<(f64, f64)> = (0..n).filter_map(|i| {
-                    let v = value(i, k);
-                    let x = along.xs.as_ref().map_or(i as f64, |xs| xs[i]);
-                    (v.is_finite() && x.is_finite()).then_some((x, v))
-                }).collect();
-                let m = pts.len() as f64;
-                if m >= 2.0 {
-                    let (sx, sy) = pts.iter().fold((0.0, 0.0), |(a, b), p| (a + p.0, b + p.1));
-                    let (mx, my) = (sx / m, sy / m);
-                    let (num, den) = pts.iter().fold((0.0, 0.0), |(a, b), p| (a + (p.0 - mx) * (p.1 - my), b + (p.0 - mx).powi(2)));
-                    let slope = if den > 0.0 { num / den } else { 0.0 };
-                    let at = |x: f64| (along.px(x), sc.px(my + slope * (x - mx)));
-                    vec![at(v0.max(full.0)), at(v1.min(full.1))]
-                } else {
-                    vec![]
-                }
-            }
-            Trend::Average(m) => {
-                let mut out = Vec::new();
-                let mut window: std::collections::VecDeque<f64> = std::collections::VecDeque::new();
-                let mut sum = 0.0;
-                for i in 0..n {
-                    let v = value(i, k);
-                    if !v.is_finite() {
-                        continue;
-                    }
-                    window.push_back(v);
-                    sum += v;
-                    if window.len() > m {
-                        sum -= window.pop_front().unwrap_or(0.0);
-                    }
-                    if window.len() == m && i + 1 >= lo_i && i <= hi_i + 1 {
-                        out.push((pos(i), sc.px(sum / m as f64)));
-                    }
-                }
-                out
-            }
-        };
+        let trend: Vec<(f32, f32)> = trend_of(k);
         if trend.len() > 1 {
             dashed(s, &trend, col.mix(lk.text, 0.3), (1.5 * scale).max(1.0), Dash::Dash.pattern(), scale);
         }
