@@ -1537,6 +1537,8 @@ mod tests {
         for kind in ["column", "bar"] {
             for stacked in ["none", "stacked"] {
                 assert_eq!(words(kind, stacked, 4, 800.0, 600.0), 12, "{kind} {stacked}: every value where there is room");
+                // Word's own size for a chart (6 by 3.5 inches): bars closer than a line's height still show theirs
+                assert_eq!(words(kind, stacked, 4, 576.0, 336.0), 12, "{kind} {stacked}: at Word's size");
                 assert_eq!(words(kind, stacked, 1000, 800.0, 600.0), 0, "{kind} {stacked}: a thousand thin marks, none");
             }
         }

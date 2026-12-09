@@ -880,7 +880,8 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                     let shown_v = if c.stacked == Stack::Percent { v - b.max(0.0) } else { c.data.value(i, k) };
                     let words_v = format_number(shown_v, &y_fmt(k), yt.step_for(shown_v));
                     let tw = s.text_width(&words_v, false);
-                    let th = s.text_height();
+                    // a figure's own height (a line's has room above and below it): bars side by side may come as close
+                    let th = s.text_height() * 0.6;
                     // written only where they do not run into a neighbour's: each bar's words have its own
                     // width and the gap to the next of its group (alone in a group, its whole slot); stacked,
                     // inside their piece. So a thousand thin bars show none rather than a smudge.
