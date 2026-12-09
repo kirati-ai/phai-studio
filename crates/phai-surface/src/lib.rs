@@ -834,14 +834,8 @@ impl<'a> Form<'a> {
     /// wheels with a [`Live`] at hand uses this one, so what is seen is what is reached.
     pub fn layout_live(&self, area: Rect, live: &Live) -> Vec<Rect> {
         let mut rects = self.layout(area);
-        if live.taskpanes.is_empty() {
-            return rects;
-        }
-        let panes = self.open_panes(&rects, area, live);
-        if panes.is_empty() {
-            return rects;
-        }
-        for (c, r) in self.controls.iter().zip(rects.iter_mut()) {
+        let panes = if live.taskpanes.is_empty() { Vec::new() } else { self.open_panes(&rects, area, live) };
+        for (c, r) in self.controls.iter().zip(rects.iter_mut()).filter(|_| !panes.is_empty()) {
             if c.kind == Kind::Panel && c.is("taskpane") {
                 continue;
             }
@@ -860,7 +854,59 @@ impl<'a> Form<'a> {
                 *r = self.place(c, Rect::new(area.x.saturating_add(lw), area.y, w, area.h));
             }
         }
+        self.fold(&mut rects, live);
         rects
+    }
+
+    /// **A hidden control of class `fold` gives its rows back** (2026-12-09, สารไผ่'s mail window: the
+    /// สำเนาลับ and จาก rows and the attachments row, shown only when asked, as Outlook's): the rows
+    /// from its top to the top of the nearest control that starts below it close up, so every control
+    /// anchored to the top that starts below them moves up by that much, and one anchored to the top
+    /// and the bottom (the body) grows by it instead of leaving a gap. A label and its field on one
+    /// row are both `fold`: their rows are given back once. Controls anchored to the bottom alone, or
+    /// to the middle, stay; nothing moves while no `fold` control is hidden.
+    fn fold(&self, rects: &mut [Rect], live: &Live) {
+        if live.hidden.is_empty() {
+            return;
+        }
+        let folded = |c: &Control| c.is("fold") && live.hidden.contains(c.id);
+        let mut bands: Vec<(i32, i32)> = self
+            .controls
+            .iter()
+            .filter(|c| folded(c))
+            .map(|c| {
+                let [_, y, _, h] = c.bounds;
+                let next = self.controls.iter().filter(|o| !folded(o) && o.bounds[1] >= y + h).map(|o| o.bounds[1]).min().unwrap_or(y + h);
+                (y, next.max(y + h))
+            })
+            .collect();
+        if bands.is_empty() {
+            return;
+        }
+        // rows shared by several folded controls counted once
+        bands.sort_unstable();
+        let mut merged: Vec<(i32, i32)> = Vec::with_capacity(bands.len());
+        for (a, b) in bands {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        for (c, r) in self.controls.iter().zip(rects.iter_mut()) {
+            let a = if c.anchor == 0 { LEFT | TOP } else { c.anchor };
+            if folded(c) || a & TOP == 0 {
+                continue;
+            }
+            let top = c.bounds[1];
+            let up: i32 = merged.iter().filter(|(_, b)| *b <= top).map(|(a, b)| b - a).sum();
+            if up == 0 {
+                continue;
+            }
+            r.y -= up;
+            if a & BOTTOM != 0 {
+                r.h += up;
+            }
+        }
     }
 
     /// The open task panes' places (as [`taskpane::pane_rect`]) and whether each sits at the left, from
@@ -2756,6 +2802,44 @@ mod tests {
             modern::tick(&mut off, Rect::new(0, 0, 200, 30), false, "", &Theme::PHAI, accent);
             assert_eq!(off.at(7, 17), 0, "no tick when not ticked");
         }
+    }
+
+    #[test]
+    fn a_hidden_fold_gives_its_rows_back() {
+        static ROWS: Form = Form {
+            name: "Rows",
+            title: "",
+            size: [400, 300],
+            controls: &[
+                ctl(Kind::Edit, "to", "", [10, 10, 380, 24], LEFT | TOP | RIGHT, "", "", ""),
+                ctl(Kind::Label, "bcc_label", "", [10, 40, 60, 24], LEFT | TOP, "fold", "", ""),
+                ctl(Kind::Edit, "bcc", "", [80, 40, 310, 24], LEFT | TOP | RIGHT, "fold", "", ""),
+                ctl(Kind::Edit, "subject", "", [10, 70, 380, 24], LEFT | TOP | RIGHT, "", "", ""),
+                ctl(Kind::Panel, "body", "", [10, 100, 380, 170], LEFT | TOP | RIGHT | BOTTOM, "", "", ""),
+                ctl(Kind::Label, "status", "", [10, 276, 380, 20], LEFT | BOTTOM, "", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        let shown = ROWS.layout_live(area, &live);
+        assert_eq!(shown, ROWS.layout(area), "nothing hidden: as designed");
+        live.hidden.insert("bcc".into());
+        live.hidden.insert("bcc_label".into());
+        let r = ROWS.layout_live(area, &live);
+        // the row from 40 to the subject's 70 given back once, though two controls were on it
+        assert_eq!(r[3], Rect::new(10, 40, 380, 24));
+        assert_eq!(r[4], Rect::new(10, 70, 380, 200), "the body grows into the room");
+        assert_eq!(r[5], shown[5], "the bottom row stays");
+        assert_eq!(r[0], shown[0]);
+        // hidden but not fold: its gap stays, as before
+        live.hidden.clear();
+        live.hidden.insert("subject".into());
+        assert_eq!(ROWS.layout_live(area, &live), shown);
+        // clicks follow what is drawn: the subject is reached where it moved to
+        live.hidden.clear();
+        live.hidden.insert("bcc".into());
+        live.hidden.insert("bcc_label".into());
+        assert_eq!(ROWS.rect_live(area, &live, "subject"), Some(Rect::new(10, 40, 380, 24)));
     }
 
     const fn ctl(kind: Kind, id: &'static str, text: &'static str, bounds: [i32; 4], anchor: u8, class: &'static str, image: &'static str, on_click: &'static str) -> Control<'static> {
