@@ -19,6 +19,13 @@
 //! }
 //! ```
 //!
+//! **Signed by its maker** ([`download_signed`]): GitHub's or the site's SHA-256 says only that the
+//! file is the one the server has; whoever holds the server (or the account) could put another
+//! there. A program that keeps its maker's public key checks `<setup>.sig` beside the setup: the
+//! hex of an ed25519 signature (RFC 8032, phai-os's phai-crypto) over [`signed_message`], which
+//! names the file (and so its version: no older setup passes for a newer one). The maker signs
+//! with `cargo run -p phai-update --example sign -- <seed file> <setup.exe>`.
+//!
 //! [`newer_quietly`] looks without asking anything (a thread of its own, as the program starts),
 //! for a program that offers a newer one when there is one.
 //!
@@ -79,7 +86,14 @@ static THAI: &[(&str, &str)] = &[
     ("The download is not the file described - it was deleted. Try again later.", "ไฟล์ที่ดาวน์โหลดมาไม่ตรงกับที่บอกไว้ - ลบทิ้งแล้ว ลองใหม่ภายหลัง"),
     ("The newest version could not be asked for - is the computer online?", "ถามหารุ่นล่าสุดไม่ได้ - เครื่องต่ออินเทอร์เน็ตอยู่ไหม?"),
     ("The answer has no setup program", "คำตอบไม่มีตัวติดตั้ง"),
+    ("The download is not signed by its maker - it was deleted.", "ไฟล์ที่ดาวน์โหลดมาไม่มีลายเซ็นของผู้สร้าง - ลบทิ้งแล้ว"),
 ];
+
+/// One of this crate's messages in Thai (the text as it came, when it is not one): for a program
+/// that draws its own window without phai-ui's string tables.
+pub fn in_thai(english: &str) -> &str {
+    THAI.iter().find(|(en, _)| *en == english).map_or(english, |(_, th)| *th)
+}
 
 fn words() {
     #[cfg(feature = "ui")]
@@ -187,6 +201,78 @@ pub fn download(r: &Release) -> Result<PathBuf, String> {
     Ok(to)
 }
 
+/// What a setup's signature is over: a line naming the kind and the file, then every byte of it.
+pub fn signed_message(file: &str, data: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(data.len() + file.len() + 16);
+    m.extend_from_slice(b"PHAISETUP1\n");
+    m.extend_from_slice(file.as_bytes());
+    m.push(b'\n');
+    m.extend_from_slice(data);
+    m
+}
+
+/// The signature of setup `file` (its bytes `data`) by the maker's secret `seed`: 128 hex digits,
+/// the text of `<file>.sig`.
+pub fn sign_hex(seed: &[u8; 32], file: &str, data: &[u8]) -> String {
+    phai_crypto::hex(&phai_crypto::ed25519::sign(seed, &signed_message(file, data)))
+}
+
+/// The public key of a secret `seed`, in hex: what a program keeps to check its updates.
+pub fn public_hex(seed: &[u8; 32]) -> String {
+    phai_crypto::hex(&phai_crypto::ed25519::public_key(seed))
+}
+
+/// 32 or 64 bytes from hex (spaces and line ends around it ignored): `None` for anything else.
+fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let t = text.trim().as_bytes();
+    if t.len() != N * 2 {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (i, pair) in t.chunks(2).enumerate() {
+        out[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(out)
+}
+
+/// A public key written in hex (64 digits), as a program keeps it.
+pub fn key_of_hex(text: &str) -> Option<[u8; 32]> {
+    unhex::<32>(text)
+}
+
+/// Whether `sig` (the text of a `.sig`) is a signature of setup `file` by one of `keys`. No key,
+/// a signature not 128 hex digits, or one over other bytes or another file name: false.
+pub fn signed_by(file: &str, data: &[u8], sig: &str, keys: &[[u8; 32]]) -> bool {
+    let Some(sig) = unhex::<64>(sig) else { return false };
+    let message = signed_message(file, data);
+    keys.iter().any(|k| phai_crypto::ed25519::verify(k, &message, &sig))
+}
+
+/// [`download`], then the setup checked against its maker's signature (`<url>.sig`) by one of
+/// `keys`: a setup with no signature, a wrong one, or whose name does not carry the release's
+/// version, is deleted and refused.
+pub fn download_signed(r: &Release, keys: &[[u8; 32]]) -> Result<PathBuf, String> {
+    words();
+    let refused = || t("The download is not signed by its maker - it was deleted.").to_string();
+    // the version is signed through the name: a newer tag over an older signed setup is refused
+    if keys.is_empty() || r.version.is_empty() || !r.file.contains(&r.version) || r.file.contains(['/', '\\']) {
+        return Err(refused());
+    }
+    let sig_url = format!("{}.sig", r.url);
+    let (status, sig) = curl_status(&["-s", "-L", "--max-time", "60", "--max-filesize", "4096", &sig_url])?;
+    if status != 200 {
+        return Err(refused());
+    }
+    let sig = String::from_utf8_lossy(&sig).into_owned();
+    let to = download(r)?;
+    let data = std::fs::read(&to).map_err(|e| e.to_string())?;
+    if !signed_by(&r.file, &data, &sig, keys) {
+        let _ = std::fs::remove_file(&to);
+        return Err(refused());
+    }
+    Ok(to)
+}
+
 /// A newer release than `app`'s, looked for without asking anything: `None` when there is none,
 /// or its site (or GitHub) cannot be reached. For a thread of its own as the program starts.
 pub fn newer_quietly(app: &App) -> Option<Release> {
@@ -252,6 +338,8 @@ fn curl_status(args: &[&str]) -> Result<(u16, Vec<u8>), String> {
         .arg("-A")
         .arg(concat!("phai-update/", env!("CARGO_PKG_VERSION")))
         .args(["-w", "\n%{http_code}"])
+        // https only, a redirect too: never a setup or its signature over plain http
+        .args(["--proto", "=https", "--proto-redir", "=https"])
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -269,6 +357,41 @@ fn curl_status(args: &[&str]) -> Result<(u16, Vec<u8>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setup_passes_only_with_its_makers_signature() {
+        let seed = [7u8; 32];
+        let other = [9u8; 32];
+        let key = key_of_hex(&public_hex(&seed)).unwrap();
+        let data = b"MZ the setup".to_vec();
+        let sig = sign_hex(&seed, "Phai-1.0.1-setup.exe", &data);
+        assert_eq!(sig.len(), 128);
+        assert!(signed_by("Phai-1.0.1-setup.exe", &data, &sig, &[key]));
+        assert!(signed_by("Phai-1.0.1-setup.exe", &data, &format!("  {}\r\n", sig.to_uppercase()), &[key]));
+        // another byte, another name (an older version), another maker, no key, bad text
+        let mut changed = data.clone();
+        changed[0] ^= 1;
+        assert!(!signed_by("Phai-1.0.1-setup.exe", &changed, &sig, &[key]));
+        assert!(!signed_by("Phai-1.0.2-setup.exe", &data, &sig, &[key]));
+        assert!(!signed_by("Phai-1.0.1-setup.exe", &data, &sign_hex(&other, "Phai-1.0.1-setup.exe", &data), &[key]));
+        assert!(!signed_by("Phai-1.0.1-setup.exe", &data, &sig, &[]));
+        assert!(!signed_by("Phai-1.0.1-setup.exe", &data, &sig[..127], &[key]));
+        assert!(!signed_by("Phai-1.0.1-setup.exe", &data, "zz", &[key]));
+        assert!(key_of_hex("12").is_none());
+        assert_eq!(in_thai("The download is not signed by its maker - it was deleted."), "ไฟล์ที่ดาวน์โหลดมาไม่มีลายเซ็นของผู้สร้าง - ลบทิ้งแล้ว");
+        assert_eq!(in_thai("curl: gone"), "curl: gone");
+        // a second key kept (the maker's next) passes too
+        let key2 = key_of_hex(&public_hex(&other)).unwrap();
+        assert!(signed_by("Phai-1.0.1-setup.exe", &data, &sig, &[key2, key]));
+    }
+
+    #[test]
+    fn a_release_whose_name_lacks_its_version_is_refused_before_downloading() {
+        let r = Release { version: "2.0.0".into(), file: "Phai-1.0.0-setup.exe".into(), url: "https://example.invalid/Phai-1.0.0-setup.exe".into(), sha256: String::new() };
+        assert!(download_signed(&r, &[[1u8; 32]]).is_err());
+        let r = Release { version: "1.0.0".into(), file: "Phai-1.0.0-setup.exe".into(), url: "https://example.invalid/x".into(), sha256: String::new() };
+        assert!(download_signed(&r, &[]).is_err());
+    }
 
     #[test]
     fn versions_compare_by_number() {

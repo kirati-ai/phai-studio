@@ -1841,6 +1841,7 @@ dependencies = [
 name = "phai-update"
 version = "0.2.25"
 dependencies = [
+ "phai-crypto",
  "phai-ui",
  "serde_json",
  "sha2 0.10.9",

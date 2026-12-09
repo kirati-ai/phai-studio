@@ -22,3 +22,5 @@ phai-ui = { path = "../phai-ui", optional = true }
 serde_json = "1"
 windows = { workspace = true, features = ["Win32_Foundation"], optional = true }
 sha2 = "0.10"
+# ed25519 for the maker's signature (RFC 8032; D:\\Project.Rust\\phai-os, MIT), as phai-data takes phai-ssh
+phai-crypto = { path = "../../../phai-os/crates/phai-crypto" }
