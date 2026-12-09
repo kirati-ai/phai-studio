@@ -1666,7 +1666,7 @@ impl<'a> Form<'a> {
             ListHit::Fold(i) => l.click(i, false, false),
             // a tick box: the program ticks it (list_part); the choice stays where it was
             ListHit::Check(_) => {}
-            ListHit::Action(_) | ListHit::Head(_) | ListHit::Edge(_) => {}
+            ListHit::Action(_) | ListHit::Head(_) | ListHit::Edge(_) | ListHit::Tool(..) => {}
         }
         Some((c, Some(at)))
     }
@@ -1846,6 +1846,30 @@ impl<'a> Form<'a> {
         l.compact = c.is("compact");
         list::scroll_in(r, l, lines);
         true
+    }
+
+    /// The pointer at (x, y) (off the window: -1, -1): each list in a rows view keeps the row under it
+    /// ([`list::List::hover`], a heading is none), for the tools of that row. True when one changed
+    /// (the window is drawn again).
+    pub fn hover_list(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
+        let mut changed = false;
+        let rects = self.layout_live(area, live);
+        for (c, r) in self.controls.iter().zip(rects) {
+            if c.kind != Kind::List {
+                continue;
+            }
+            let shown = !live.hidden.contains(c.id) && live.menu.is_none() && live.dialog.is_none();
+            let Some(l) = live.lists.get_mut(c.id) else { continue };
+            if c.is("compact") {
+                l.compact = true;
+            }
+            let now = if shown && l.view == list::View::Rows && r.contains(x, y) { list::hit(r, l, x, y).filter(|&i| !l.rows[i].heading) } else { None };
+            if l.hover != now {
+                l.hover = now;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// A control's spring's name: the form's name and its id.
@@ -3113,6 +3137,54 @@ mod tests {
     /// the light theme's white bar, flat buttons' words not bold, and a menu over all of it.
     /// A text box's words zoomed (Outlook's reading pane at 200 %): drawn larger, their lines further
     /// apart, a click landing on the line drawn there; 100 % is the design itself; kept 10 to 500.
+    #[test]
+    fn a_row_s_tools_show_while_the_pointer_is_over_it() {
+        use crate::list::{tool_rects, List, ListHit, Row};
+        static MAIL: Form = Form { name: "Mail", title: "", size: [400, 400], controls: &[ctl(Kind::List, "mails", "", [0, 0, 400, 400], LEFT | TOP, "", "", "")] };
+        let area = Rect::new(0, 0, 400, 400);
+        let mut live = Live { theme: Theme::LIGHT, ..Live::default() };
+        let tools = ["delete", "flag", "mark-read"];
+        live.lists.insert("mails".into(), List::new(vec![Row::heading("วันนี้"), Row::new("1", "สมชาย").more("ประชุม").cells(["10:00"]).tools(tools), Row::new("2", "วิภาวดี").more("รายงาน").cells(["09:00"]).tools(tools)]));
+        let r = MAIL.rect_live(area, &live, "mails").unwrap();
+        let h = list::row_height(&live.lists["mails"]);
+        // over the second row (the first mail): it is hovered; its tools at its right, its date gone
+        assert!(MAIL.hover_list(area, &mut live, 100, h + h / 2));
+        assert_eq!(live.lists["mails"].hover, Some(1));
+        assert!(!MAIL.hover_list(area, &mut live, 120, h + h / 2), "the same row: nothing to draw again");
+        let drawn = |live: &Live| {
+            let mut p = Paper::new(400, 400);
+            draw(&mut p, &MAIL, area, live, None);
+            p.words.iter().map(|w| w.0.clone()).collect::<Vec<_>>()
+        };
+        let words = drawn(&live);
+        assert!(!words.contains(&"10:00".to_string()) && words.contains(&"09:00".to_string()), "{words:?}");
+        let rects = tool_rects(r, &live.lists["mails"], 1);
+        assert_eq!(rects.len(), 3);
+        assert!(rects.windows(2).all(|w| w[0].right() <= w[1].x), "left to right");
+        assert!(rects.iter().all(|t| t.y >= h && t.bottom() <= 2 * h && t.right() <= 400), "{rects:?}");
+        let (x, y) = (rects[1].x + 4, rects[1].y + 4);
+        assert_eq!(list::hit_part(r, &live.lists["mails"], x, y), Some(ListHit::Tool(1, 1)), "ธง");
+        // a press there chooses nothing: the program does the tool to that row
+        assert_eq!(MAIL.press_list(area, &mut live, x, y, false, false).map(|(_, h)| h), Some(Some(ListHit::Tool(1, 1))));
+        assert_eq!(live.lists["mails"].chosen, None);
+        // the same place on a row not hovered is the row
+        let other = tool_rects(r, &live.lists["mails"], 2)[1];
+        assert_eq!(list::hit_part(r, &live.lists["mails"], other.x + 4, other.y + 4), Some(ListHit::Row(2)));
+        // a heading is never hovered; off the window, an open menu: none
+        assert!(MAIL.hover_list(area, &mut live, 100, h / 2));
+        assert_eq!(live.lists["mails"].hover, None);
+        MAIL.hover_list(area, &mut live, 100, 2 * h + h / 2);
+        assert_eq!(live.lists["mails"].hover, Some(2));
+        assert!(MAIL.hover_list(area, &mut live, -1, -1));
+        assert_eq!(live.lists["mails"].hover, None);
+        assert!(drawn(&live).contains(&"10:00".to_string()), "the dates back");
+        live.menu = Some(Menu::new(vec![MenuItem::new("x", "x")], 10, 10));
+        MAIL.hover_list(area, &mut live, 100, h + h / 2);
+        assert_eq!(live.lists["mails"].hover, None, "a menu open: no tools under it");
+        // no more than MOST_TOOLS
+        assert_eq!(Row::new("x", "x").tools(["a"; 9]).tools.len(), list::MOST_TOOLS);
+    }
+
     #[test]
     fn a_text_area_scrolls_by_the_wheel_and_by_pages() {
         static PANE: Form = Form { name: "Read", title: "", size: [400, 300], controls: &[ctl(Kind::Text, "body", "", [0, 0, 400, 300], LEFT | TOP, "readonly", "", "")] };

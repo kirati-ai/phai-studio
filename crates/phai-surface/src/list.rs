@@ -87,7 +87,17 @@ pub struct Row {
     /// these words (a sender's name) on a disc in a colour of its own (the same name, the same
     /// colour), as Outlook's mail list without a photo (สารไผ่, 2026-12-10). Empty: none.
     pub face: String,
+    /// Colour icons of small buttons shown at the row's right while the pointer is over it
+    /// ([`List::hover`]), in place of its cells, as Outlook's mail list shows ลบ, ธง and อ่านแล้ว
+    /// (สารไผ่, 2026-12-10); a press on one is [`ListHit::Tool`]. At most [`MOST_TOOLS`]. Empty: none.
+    pub tools: Vec<String>,
 }
+
+/// The most [`Row::tools`] a row shows.
+pub const MOST_TOOLS: usize = 5;
+/// A tool's square and the room it takes.
+const TOOL: i32 = 24;
+const TOOL_STEP: i32 = 26;
 
 /// The colours of [`Row::face`] discs: deep enough for white letters on a light or dark theme.
 pub const FACE_COLOURS: [(u8, u8, u8); 8] = [(0x3E, 0x5C, 0xC9), (0x0E, 0x7C, 0x5F), (0xB4, 0x45, 0x12), (0x7E, 0x45, 0xA6), (0x0F, 0x6E, 0x96), (0xA8, 0x36, 0x5A), (0x55, 0x73, 0x1C), (0x8C, 0x60, 0x0A)];
@@ -162,6 +172,11 @@ impl Row {
     }
     pub fn more(mut self, s: impl Into<String>) -> Row {
         self.more = s.into();
+        self
+    }
+    /// With tools shown while the pointer is over it ([`Row::tools`]).
+    pub fn tools<S: Into<String>>(mut self, icons: impl IntoIterator<Item = S>) -> Row {
+        self.tools = icons.into_iter().map(Into::into).take(MOST_TOOLS).collect();
         self
     }
     /// With `name`'s face where its icon goes ([`Row::face`]).
@@ -315,6 +330,9 @@ pub struct List {
     /// บรรทัด): wrapped between words (Thai's too, by the painter's breaks), the last cut with "…";
     /// 0 or 1: one line, as always; more than 3 is 3. Every row is as tall as the lines need.
     pub more_lines: u8,
+    /// The row under the pointer in a rows view ([`crate::Form::hover_list`] keeps it as the pointer
+    /// moves): a row with [`Row::tools`] shows them there, softly lit. None: the pointer is elsewhere.
+    pub hover: Option<usize>,
     /// The words' size in pixels in a details view (the control's `font_size`, in points, the
     /// form keeps it so); 0: its own, 13 (the owner, 2026-12-09, รากไผ่: "ลด font size ลงอีก").
     pub font: f32,
@@ -399,6 +417,9 @@ pub enum ListHit {
     Fold(usize),
     /// On row `i`'s tick box ([`Row::check`]): the program ticks or unticks it.
     Check(usize),
+    /// On tool `k` of row `i` ([`Row::tools`], shown while the pointer is over the row): the program
+    /// does it to that row.
+    Tool(usize, usize),
 }
 
 /// Where a view puts its rows in a place: cells `cw` x `ch` under a header `head` high, `per`
@@ -489,6 +510,29 @@ impl Geo {
 /// The "…" of a row at `y` (its top) in a list whose rows are `w` wide from `x`.
 pub fn more_rect(x: i32, w: i32, y: i32, h: i32) -> Rect {
     Rect::new(x + w - MORE_W - 4, y + (h - 28) / 2, MORE_W, 28)
+}
+
+/// The places of row `i`'s tools ([`Row::tools`]) in a rows view in `r`, left to right: squares at the
+/// row's right (before its "…" when it has one), on the line its cells are on.
+pub fn tool_rects(r: Rect, l: &List, i: usize) -> Vec<Rect> {
+    let Some(row) = l.rows.get(i) else { return Vec::new() };
+    let n = row.tools.len().min(MOST_TOOLS) as i32;
+    if n == 0 {
+        return Vec::new();
+    }
+    let cell = geo(r, l).cell(l.top, i);
+    let w = if bar_shown(r, l) { r.w - 8 } else { r.w };
+    let right = r.x + w - 8 - if row.menu.is_empty() { 0 } else { MORE_W + 4 };
+    let two = l.rows.iter().any(|r| !r.more.is_empty());
+    let mid = if !two {
+        cell.y + cell.h / 2
+    } else if l.compact {
+        cell.y + 14
+    } else {
+        cell.y + roomy_pad(l) + 21
+    };
+    let start = right - n * TOOL_STEP + (TOOL_STEP - TOOL);
+    (0..n).map(|k| Rect::new(start + k * TOOL_STEP, mid - TOOL / 2, TOOL, TOOL)).collect()
 }
 
 /// How many rows the place `r` shows whole (in a grid, its whole lines' cells).
@@ -728,6 +772,12 @@ pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
         }
         if !l.rows[i].action.is_empty() && action_rect(cell, w).contains(x, y) {
             return Some(ListHit::Action(i));
+        }
+        // a tool of the row the pointer is over (they are shown only there)
+        if l.hover == Some(i) {
+            if let Some(k) = tool_rects(r, l, i).iter().position(|t| t.contains(x, y)) {
+                return Some(ListHit::Tool(i, k));
+            }
         }
     }
     Some(ListHit::Row(i))
@@ -1400,8 +1450,13 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             continue;
         }
         let on = l.is_chosen(i);
+        let tooled = l.hover == Some(i) && !row.tools.is_empty();
         if on {
             light(p, Rect::new(r.x, y + 2, w, h - 4), 10.0, focused, t);
+        } else if tooled {
+            // the row the pointer is over, softly lit
+            let a = t.accent;
+            p.round(Rect::new(r.x, y + 2, w, h - 4), 10.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 22));
         }
         let (side, inset) = if compact { (24, 10) } else if two { (36, 10) } else { (20, 8) };
         let square = Rect::new(r.x + 8, y + (h - side) / 2, side, side);
@@ -1495,9 +1550,17 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         }
         // its cells, each to the right of its column
         let cell_base = if cells_up { if compact { y + 19 } else { y + pad + 26 } } else { y + (h as f32 / 2.0 + CELL * 0.42).round() as i32 };
-        for (k, c) in row.cells.iter().enumerate() {
-            let cw = p.width(c, CELL, false) as i32;
-            p.text(c, CELL, col_right[k] - cw, cell_base, t.dim, false);
+        if tooled {
+            // its tools in place of its cells, each on a soft square
+            for (name, tr) in row.tools.iter().zip(tool_rects(r, l, i)) {
+                p.round(tr, 6.0, &mut |_, _, _| t.lit(40));
+                crate::ribbon::draw_icon(p, name, tr.x + (TOOL - 16) / 2, tr.y + (TOOL - 16) / 2, 16, t.text, false);
+            }
+        } else {
+            for (k, c) in row.cells.iter().enumerate() {
+                let cw = p.width(c, CELL, false) as i32;
+                p.text(c, CELL, col_right[k] - cw, cell_base, t.dim, false);
+            }
         }
         // its "…": three dots; or its button
         if !row.menu.is_empty() {
