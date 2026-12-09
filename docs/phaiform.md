@@ -830,6 +830,10 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   โค้ดที่สร้าง: `pub fn menu_<label>() -> Vec<MenuItem>` โปรแกรมเปิดด้วย `live.menu = Some(Menu::new(menu_main(), ขวา, บน))`
   phai-app วาดเหนือทุกอย่าง ชี้แล้วสว่าง คลิกแถวส่งไป `Program::menu(id)` คลิกข้างนอกหรือ Escape ปิด
   (ตัวอย่าง: เมนู ⋮ ของ `phai-browser/crates/phai-browser/src/browser.phf`)
+  **คำสั่งเดียวอยู่ได้หลายเมนู** (2026-12-10, session ของ phai-office สำหรับสารไผ่): `id` เดียวกันในเมนูบาร์และในเมนูคลิกขวา
+  (ตอบกลับ ลบ ของ Outlook) คือคำสั่งเดียว เมธอดเดียว โค้ดที่สร้างจับคู่ครั้งเดียว; ซ้ำในเมนูเดียวกัน หรือซ้ำกับ id ของ control
+  ที่ไม่ใช่ handler ยังขึ้น "two things are called" (`a_command_may_be_in_two_menus`; ตัวอย่าง: `mail_context` ของ
+  `phai-office/apps/phai-san/src/san.phf` ที่โปรแกรมใส่เมนูข้างให้ ย้าย กฎ ค้นหาที่เกี่ยวข้อง ด้วย `MenuItem::sub`)
   **เมนูฟอนต์แบบ Word** (2026-12-07, session ของ phai-office สำหรับใบไผ่): `MenuItem::heading("ฟอนต์ของธีม")` หัวกลุ่ม
   (เล็ก จาง ตัวหนา คลิกไม่ได้ ปุ่มลูกศรข้ามไป) `.face("Sarabun")` วาดคำของแถวด้วยฟอนต์นั้น (`Painter::text_face`/`width_face`;
   painter ที่โหลดฟอนต์ไม่ได้วาดด้วยฟอนต์ของตัวเอง) `.sample("สวัสดี")` คำตัวอย่างจางๆ ชิดขวาด้วยฟอนต์เดียวกัน

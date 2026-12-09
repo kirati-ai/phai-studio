@@ -1303,7 +1303,11 @@ impl FormFile {
                 out.push((format!("a {} has no events", c.kind.name()), at.clone()));
             }
         }
+        // a command may be in several menus (the menu bar's ตอบกลับ and a right-click menu's): one id,
+        // one method; twice in one menu, or the id of a control that is not a handler, is still refused
+        let mut menu_ids = std::collections::HashSet::new();
         for m in &self.menu {
+            let mut in_this = std::collections::HashSet::new();
             for it in m.all_items() {
                 if it.separator || !it.items.is_empty() {
                     continue;
@@ -1319,9 +1323,12 @@ impl FormFile {
                         if !is_snake(id) || KEYWORDS.contains(&id.as_str()) {
                             out.push((format!("menu id {id:?}: snake_case, not a Rust keyword"), Some(format!("id = \"{id}\""))));
                         }
-                        if !ids.insert(id.clone()) && !handlers.contains(id) {
+                        let again = !in_this.insert(id.clone());
+                        let other = !menu_ids.contains(id) && !ids.insert(id.clone()) && !handlers.contains(id);
+                        if again || other {
                             out.push((format!("two things are called {id:?}"), Some(format!("id = \"{id}\""))));
                         }
+                        menu_ids.insert(id.clone());
                     }
                     _ => out.push((format!("a menu item in {:?} needs an id and a label", m.label), Some(m.label.clone()))),
                 }
@@ -1670,6 +1677,25 @@ font_size = {pt}
 
     /// A form for Phai OS may be a bar, as thin as the desktop's top bar (28); a window may not,
     /// and nothing is thinner than one row of small words.
+    /// One command in two menus (the menu bar's and a right-click menu's, as Outlook's ตอบกลับ) is one id;
+    /// twice in one menu, or a control's id, is still refused; the code made matches it once.
+    #[test]
+    fn a_command_may_be_in_two_menus() {
+        let src = |second: &str| {
+            format!(
+                "format = 1\n\n[form]\nname = \"Main\"\ntitle = \"Main\"\nsize = [400, 300]\n\n[[menu]]\nlabel = \"edit\"\nitems = [\n  {{ id = \"reply\", label = \"ตอบกลับ\", key = \"Ctrl+R\" }},\n]\n\n[[menu]]\nlabel = \"mail_context\"\nitems = [\n{second}]\n\n[[control]]\nkind = \"button\"\nid = \"send\"\ntext = \"ส่ง\"\nbounds = [0, 0, 80, 24]\n"
+            )
+        };
+        let two = FormFile::parse(&src("  { id = \"reply\", label = \"ตอบกลับ\" },\n  { id = \"copy_mail\", label = \"คัดลอก\" },\n")).unwrap();
+        assert!(two.check().is_empty(), "{:?}", two.check());
+        let code = crate::codegen::generate(&two, &crate::codegen::Options::default());
+        assert_eq!(code.matches("\"reply\" => ").count(), 1, "matched once in the code made");
+        let twice = FormFile::parse(&src("  { id = \"copy_mail\", label = \"คัดลอก\" },\n  { id = \"copy_mail\", label = \"คัดลอกอีก\" },\n"));
+        assert_eq!(twice.map(|_| ()).map_err(|e| e.message), Err("two things are called \"copy_mail\"".to_string()), "twice in one menu");
+        let control = FormFile::parse(&src("  { id = \"send\", label = \"ส่ง\" },\n"));
+        assert_eq!(control.map(|_| ()).map_err(|e| e.message), Err("two things are called \"send\"".to_string()), "a control's id");
+    }
+
     #[test]
     fn a_phai_form_may_be_a_bar() {
         let src = |platform: &str, h: i32| format!("format = 1\n\n[form]\nname = \"Topbar\"\ntitle = \"แถบบนสุด\"\nsize = [1280, {h}]\n{platform}\n");

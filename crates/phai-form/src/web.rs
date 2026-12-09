@@ -253,7 +253,13 @@ fn items_code(items: &[crate::model::MenuItem]) -> String {
 
 /// The ids of the form's menu items and toolbar buttons, each once.
 fn item_ids(f: &FormFile) -> Vec<String> {
-    let mut v: Vec<String> = f.menu.iter().flat_map(|m| m.all_items()).filter_map(|it| it.id.clone()).collect();
+    // one command in two menus is one id
+    let mut v: Vec<String> = Vec::new();
+    for id in f.menu.iter().flat_map(|m| m.all_items()).filter_map(|it| it.id.clone()) {
+        if !v.contains(&id) {
+            v.push(id);
+        }
+    }
     for t in f.toolbar.iter().filter(|t| !t.separator) {
         if !v.contains(&t.id) {
             v.push(t.id.clone());

@@ -1029,10 +1029,11 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w);
     }
     let item_ids: Vec<String> = {
-        let mut v: Vec<String> = f.menu.iter().flat_map(|m| m.all_items()).filter_map(|it| it.id.clone()).collect();
-        for t in f.toolbar.iter().filter(|t| !t.separator) {
-            if !v.contains(&t.id) {
-                v.push(t.id.clone());
+        // one command in two menus is one id
+        let mut v: Vec<String> = Vec::new();
+        for id in f.menu.iter().flat_map(|m| m.all_items()).filter_map(|it| it.id.clone()).chain(f.toolbar.iter().filter(|t| !t.separator).map(|t| t.id.clone())) {
+            if !v.contains(&id) {
+                v.push(id);
             }
         }
         v
