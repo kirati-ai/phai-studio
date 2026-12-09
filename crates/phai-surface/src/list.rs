@@ -224,6 +224,9 @@ pub struct List {
     pub top: usize,
     /// Thin rows (the list's class `compact`; the form keeps it so).
     pub compact: bool,
+    /// The words' size in pixels in a details view (the control's `font_size`, in points, the
+    /// form keeps it so); 0: its own, 13 (the owner, 2026-12-09, รากไผ่: "ลด font size ลงอีก").
+    pub font: f32,
     /// How the rows are shown.
     pub view: View,
     /// The rows chosen together (Ctrl, Shift, a band, Ctrl+A); empty: only [`List::chosen`].
@@ -911,10 +914,11 @@ fn draw_head(p: &mut dyn Painter, r: Rect, l: &List, t: &Theme) {
     let cols = column_rects(r, l);
     let line = crate::rgba(t.rim.0, t.rim.1, t.rim.2, 36);
     for (k, (c, col)) in cols.iter().zip(&l.columns).enumerate() {
-        let words = fit(p, &col.words, 12.0, false, (c.w - 26) as f32);
-        let ww = p.width(&words, 12.0, false) as i32;
+        let hs = (words_size(l) - 1.0).min(12.0);
+        let words = fit(p, &col.words, hs, false, (c.w - 26) as f32);
+        let ww = p.width(&words, hs, false) as i32;
         let x = if col.right { c.right() - 12 - ww } else { c.x + 10 };
-        p.text(&words, 12.0, x, c.y + 19, t.dim, false);
+        p.text(&words, hs, x, c.y + 19, t.dim, false);
         if let Some((_, down)) = l.sort.filter(|s| s.0 == k) {
             // a small arrow: up when from the smallest, down when from the largest
             let ax = if col.right { x - 12 } else { x + ww + 6 };
@@ -1039,8 +1043,9 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                 let left = parts.left;
                 let sq = Rect::new(left + 8, c.y + (c.h - 18) / 2, 18, 18);
                 let x = if draw_picture(p, row, sq, on, t) { left + 32 } else { left + 10 };
-                let s = fit(p, &row.words, 13.0, false, (first.right() - 8 - x) as f32);
-                p.text(&s, 13.0, x, c.y + 19, t.text, false);
+                let size = words_size(l);
+                let s = fit(p, &row.words, size, false, (first.right() - 8 - x) as f32);
+                p.text(&s, size, x, c.y + 19, t.text, false);
                 for (k, (cr, col)) in cols.iter().zip(&l.columns).enumerate().skip(1) {
                     if let (true, Some(v)) = (col.meter, row.meter) {
                         // the share as a bar behind the cell, from its left
@@ -1059,11 +1064,12 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                         continue;
                     }
                     let Some(cell) = row.cells.get(k - 1) else { continue };
-                    let (ink, bold) = if col.units { unit_ink(cell, t) } else { (t.dim, false) };
-                    let s = fit(p, cell, 12.5, bold, (cr.w - 20) as f32);
-                    let cw = p.width(&s, 12.5, bold) as i32;
+                    let ink = if col.units { unit_ink(cell, t) } else { t.dim };
+                    let size = words_size(l) - 0.5;
+                    let s = fit(p, cell, size, false, (cr.w - 20) as f32);
+                    let cw = p.width(&s, size, false) as i32;
                     let x = if col.right { cr.right() - 12 - cw } else { cr.x + 10 };
-                    p.text(&s, 12.5, x, c.y + 19, ink, bold);
+                    p.text(&s, size, x, c.y + 19, ink, false);
                 }
             }
         }
@@ -1097,15 +1103,22 @@ pub fn tree_parts(l: &List, row: &Row, c: Rect, first: Rect) -> TreeParts {
     TreeParts { fold, check, left }
 }
 
-/// How a size's words are inked by their unit: TB and GB the words' colour and bold, MB the
-/// words' colour, KB, bytes and anything else quiet.
-pub fn unit_ink(cell: &str, t: &Theme) -> (crate::Rgb, bool) {
+/// How a size's words are inked by their unit, none bold (the owner, 2026-12-09: "ไม่ต้อง
+/// bold"): TB and GB the words' colour, MB halfway to the quiet colour, KB, bytes and anything
+/// else quiet.
+pub fn unit_ink(cell: &str, t: &Theme) -> crate::Rgb {
     let u = cell.trim_end().rsplit(' ').next().unwrap_or("").to_ascii_uppercase();
+    let mid = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
     match u.as_str() {
-        "TB" | "GB" => (t.text, true),
-        "MB" => (t.text, false),
-        _ => (t.dim, false),
+        "TB" | "GB" => t.text,
+        "MB" => (mid(t.text.0, t.dim.0), mid(t.text.1, t.dim.1), mid(t.text.2, t.dim.2)),
+        _ => t.dim,
     }
+}
+
+/// A details view's words' size: the list's [`List::font`], else 13; never under 8.
+pub fn words_size(l: &List) -> f32 {
+    if l.font > 0.0 { l.font.max(8.0) } else { 13.0 }
 }
 
 /// The wash behind a ticked row: warm, seen on light and dark themes alike.
@@ -1505,13 +1518,14 @@ mod tests {
     #[test]
     fn sizes_inked_by_their_unit() {
         let t = crate::Theme::LIGHT;
-        assert_eq!(unit_ink("14.7 GB", &t), (t.text, true));
-        assert_eq!(unit_ink("2.1 TB", &t), (t.text, true));
-        assert_eq!(unit_ink("1,024 MB", &t), (t.text, false));
-        assert_eq!(unit_ink("365.2 KB", &t), (t.dim, false));
-        assert_eq!(unit_ink("12 B", &t), (t.dim, false));
-        assert_eq!(unit_ink("", &t), (t.dim, false));
-        assert_eq!(unit_ink("gb", &t), (t.text, true), "one word: the unit alone");
+        let mb = unit_ink("1,024 MB", &t);
+        assert_eq!(unit_ink("14.7 GB", &t), t.text);
+        assert_eq!(unit_ink("2.1 TB", &t), t.text);
+        assert!(mb != t.text && mb != t.dim, "MB between: {mb:?}");
+        assert_eq!(unit_ink("365.2 KB", &t), t.dim);
+        assert_eq!(unit_ink("12 B", &t), t.dim);
+        assert_eq!(unit_ink("", &t), t.dim);
+        assert_eq!(unit_ink("gb", &t), t.text, "one word: the unit alone");
         #[derive(Default)]
         struct Inks(Vec<(String, crate::Rgb, bool)>);
         impl Painter for Inks {
@@ -1533,8 +1547,30 @@ mod tests {
         let mut p = Inks::default();
         draw(&mut p, Rect::new(0, 0, 500, 200), &l, false, "", &t);
         let of = |w: &str| p.0.iter().filter(|x| x.0 == w).map(|x| (x.1, x.2)).collect::<Vec<_>>();
-        assert_eq!(of("14.7 GB"), vec![(t.text, true), (t.dim, false)], "the units column inked, the other as before");
+        assert_eq!(of("14.7 GB"), vec![(t.text, false), (t.dim, false)], "the units column inked, none bold, the other as before");
         assert_eq!(of("73 KB"), vec![(t.dim, false), (t.dim, false)]);
+        // the words smaller with the list's font: the name and the cells, the header no larger
+        struct Sizes(Vec<(String, f32)>);
+        impl Painter for Sizes {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                self.0.push((s.to_string(), size));
+                10.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        l.font = 12.0;
+        let mut p = Sizes(Vec::new());
+        draw(&mut p, Rect::new(0, 0, 500, 200), &l, false, "", &t);
+        let size = |w: &str| p.0.iter().find(|x| x.0 == w).unwrap().1;
+        assert_eq!((size("a"), size("73 KB"), size("ขนาด")), (12.0, 11.5, 11.0));
+        l.font = 2.0;
+        assert_eq!(words_size(&l), 8.0, "never too small to read");
     }
 
     #[test]
