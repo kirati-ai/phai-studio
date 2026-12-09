@@ -19,13 +19,16 @@ pub struct Edit {
     /// read (สารไผ่, 2026-12-09), lit softly behind them in the theme's accent. Gone when the words
     /// change; a range off the text or off a letter's edge is not drawn.
     pub marks: Vec<(usize, usize)>,
+    /// A text area's view moved by the wheel or a page ([`scroll`]): drawn from `top` (kept on the
+    /// words), not brought back to the caret, until a key or a click moves the caret.
+    pub scrolled: bool,
 }
 
 impl Edit {
     pub fn new(text: impl Into<String>) -> Edit {
         let text = text.into();
         let caret = text.len();
-        Edit { text, caret, top: 0, anchor: None, marks: Vec::new() }
+        Edit { text, caret, top: 0, anchor: None, marks: Vec::new(), scrolled: false }
     }
 
     /// Chooses all the words (the caret at their end): what is typed next replaces them.
@@ -134,6 +137,8 @@ pub fn stop_at(p: &mut dyn Painter, text: &str, (s, e): (usize, usize), size: f3
 /// the words changed.
 pub fn key(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f32, width: f32) -> bool {
     let changed = key_only(p, e, k, single, size, width);
+    // a key moves the caret: the view goes back to it
+    e.scrolled = false;
     if single {
         e.top = line_from(p, &e.text, e.caret, e.top, size, width as f32);
     }
@@ -278,7 +283,7 @@ pub fn masked(p: &mut dyn Painter, e: &Edit) -> Edit {
     let stops = p.stops(&e.text);
     let at = |b: usize| stops.iter().filter(|&&s| s > 0 && s <= b).count() * DOT.len_utf8();
     // a password marks nothing (where its words are would show)
-    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new() }
+    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new(), scrolled: false }
 }
 
 /// The place in the words of a password box for a place among its dots.
@@ -300,8 +305,53 @@ pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single:
     e.anchor = None;
     let from = if single { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
     let lines = if single { vec![(from, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
-    let row = if single { 0 } else { (((y - inner.y).max(0) / line_h) as usize + e.top).min(lines.len().saturating_sub(1)) };
+    let top = if single { 0 } else { view_top(p, e, size, inner, line_h) };
+    let row = if single { 0 } else { (((y - inner.y).max(0) / line_h) as usize + top).min(lines.len().saturating_sub(1)) };
     e.caret = stop_at(p, &e.text, lines[row], size, (x - inner.x) as f32);
+    if !single {
+        // the line clicked is in view where it is: the view stays, and follows the caret from here
+        e.top = top;
+        e.scrolled = false;
+    }
+}
+
+/// The first line a text area shows (its words `size`, inside `inner`, lines `line_h` apart): from
+/// `top`, the caret's line kept in view unless the view was [`scroll`]ed; never past the last page.
+pub fn view_top(p: &mut dyn Painter, e: &Edit, size: f32, inner: Rect, line_h: i32) -> usize {
+    let lines = wrap(p, &e.text, size, inner.w as f32);
+    let rows = (inner.h / line_h.max(1)).max(1) as usize;
+    let last = lines.len().saturating_sub(rows);
+    if e.scrolled {
+        return e.top.min(last);
+    }
+    let cl = caret_line(&lines, e.caret);
+    let mut top = e.top.min(lines.len().saturating_sub(1));
+    if cl < top {
+        top = cl;
+    } else if cl >= top + rows {
+        top = cl + 1 - rows;
+    }
+    top
+}
+
+/// How many lines a page of the text area at `r` is: those in view less one (the last read stays
+/// in sight), at least one.
+pub fn page_lines(r: Rect, font_size: i32) -> i32 {
+    let (_, inner, line_h) = metrics(r, font_size);
+    ((inner.h / line_h.max(1)) - 1).max(1)
+}
+
+/// Scrolls the text area at `r` by `lines` (down when positive), never past its first or last page;
+/// the caret stays where it is. True when the view moved (false at either end).
+pub fn scroll(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, lines: i32) -> bool {
+    let (size, inner, line_h) = metrics(r, font_size);
+    let top = view_top(p, e, size, inner, line_h);
+    let all = wrap(p, &e.text, size, inner.w as f32).len();
+    let last = all.saturating_sub((inner.h / line_h.max(1)).max(1) as usize);
+    let to = (top as i64 + lines as i64).clamp(0, last as i64) as usize;
+    e.top = to;
+    e.scrolled = true;
+    to != top
 }
 
 /// Draws a text box: its glass, its lines (from `top`), and the caret when it has the keyboard
@@ -365,14 +415,9 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
     }
     let lines = wrap(p, &e.text, size, inner.w as f32);
     let rows = (inner.h / line_h).max(1) as usize;
-    // keep the caret's line in view
+    // the caret's line kept in view, unless the view was scrolled
     let cl = caret_line(&lines, e.caret);
-    let mut top = e.top.min(lines.len().saturating_sub(1));
-    if cl < top {
-        top = cl;
-    } else if cl >= top + rows {
-        top = cl + 1 - rows;
-    }
+    let top = view_top(p, e, size, inner, line_h);
     if e.text.is_empty() && !hint.is_empty() {
         p.text(hint, size, inner.x, inner.y + (line_h as f32 * 0.7) as i32, t.dim, false);
     }

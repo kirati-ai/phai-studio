@@ -1532,10 +1532,43 @@ impl<'a> Form<'a> {
         if c.is("readonly") && matches!(k, EditKey::Char(_) | EditKey::Enter | EditKey::Backspace | EditKey::Delete) {
             return false;
         }
-        let (size, inner, _) = edit::metrics(words_rect(c, text_rect(c, r), live, true), zoomed_font(c, live));
+        let (size, inner, line_h) = edit::metrics(words_rect(c, text_rect(c, r), live, true), zoomed_font(c, live));
         let e = live.edits.entry(id).or_default();
         edit::key(p, e, k, c.kind == Kind::Edit, size, inner.w as f32);
+        if c.kind == Kind::Text {
+            // the view kept where it is drawn, so a click after the key lands on the line under it
+            e.top = edit::view_top(p, e, size, inner, line_h);
+        }
         true
+    }
+
+    /// The wheel over a text area (a box of more than one line: a mail being read, a note), `lines`
+    /// notches (down when positive): three lines a notch, never past its first or last page; the
+    /// caret stays. True when one is under (x, y), even at its end (the wheel goes no further).
+    pub fn scroll_text(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, x: i32, y: i32, lines: i32) -> bool {
+        let Some((c, r)) = self.text_box(area, live, x, y).filter(|(c, _)| c.kind == Kind::Text) else { return false };
+        let r = words_rect(c, text_rect(c, r), live, live.focus.as_deref() == Some(c.id));
+        let font = zoomed_font(c, live);
+        let e = live.edits.entry(c.id.to_string()).or_default();
+        edit::scroll(p, e, r, font, lines.saturating_mul(3));
+        true
+    }
+
+    /// A page of the text area `id` (Space in a mail being read, Outlook's อ่านด้วยแป้นเดียว): down, or
+    /// up, by the lines in view less one. False when it was already at that end (or `id` is not a
+    /// text area shown), so the program may go on (to the next mail).
+    pub fn page_text(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, id: &str, down: bool) -> bool {
+        let Some(i) = self.controls.iter().position(|c| c.id == id && c.kind == Kind::Text) else { return false };
+        if live.hidden.contains(id) {
+            return false;
+        }
+        let c = &self.controls[i];
+        let r = self.layout_live(area, live)[i];
+        let r = words_rect(c, text_rect(c, r), live, live.focus.as_deref() == Some(c.id));
+        let font = zoomed_font(c, live);
+        let page = edit::page_lines(r, font);
+        let e = live.edits.entry(id.to_string()).or_default();
+        edit::scroll(p, e, r, font, if down { page } else { -page })
     }
 
     /// The words to copy from the text box with the keyboard (Ctrl+C, Ctrl+X): those chosen, if
@@ -3080,6 +3113,61 @@ mod tests {
     /// the light theme's white bar, flat buttons' words not bold, and a menu over all of it.
     /// A text box's words zoomed (Outlook's reading pane at 200 %): drawn larger, their lines further
     /// apart, a click landing on the line drawn there; 100 % is the design itself; kept 10 to 500.
+    #[test]
+    fn a_text_area_scrolls_by_the_wheel_and_by_pages() {
+        static PANE: Form = Form { name: "Read", title: "", size: [400, 300], controls: &[ctl(Kind::Text, "body", "", [0, 0, 400, 300], LEFT | TOP, "readonly", "", "")] };
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live { theme: Theme::LIGHT, ..Live::default() };
+        let text = (0..60).map(|i| format!("L{i:02}")).collect::<Vec<_>>().join("\n");
+        live.edits.insert("body".into(), Edit { caret: 0, ..Edit::new(text) });
+        let shown = |live: &Live| {
+            let mut p = Paper::new(400, 300);
+            draw(&mut p, &PANE, area, live, None);
+            p.words.iter().filter(|w| w.0.starts_with('L') && w.0.len() == 3).map(|w| (w.0.clone(), w.2)).collect::<Vec<_>>()
+        };
+        let first = shown(&live);
+        assert_eq!(first[0].0, "L00");
+        let rows = first.len() as i32;
+        assert!(rows > 3 && rows < 60, "{rows}");
+        // the wheel: three lines a notch; the caret stays at the start
+        let mut p = Paper::new(400, 300);
+        assert!(PANE.scroll_text(&mut p, area, &mut live, 100, 100, 2));
+        assert_eq!(shown(&live)[0].0, "L06");
+        assert_eq!(live.edits["body"].caret, 0, "the caret stays");
+        // a click on the line drawn there: the caret on it, the view where it is
+        let at = shown(&live)[1].clone();
+        assert!(PANE.click_text(&mut p, area, &mut live, 20, at.1 - 4));
+        assert_eq!(shown(&live)[0].0, "L06", "a click does not move the view");
+        let line_of_caret = live.edits["body"].text[..live.edits["body"].caret].matches('\n').count();
+        assert_eq!(line_of_caret, 7, "the line clicked: L07");
+        // pages: the lines in view less one; at the end, false (the program goes on)
+        assert!(PANE.page_text(&mut p, area, &mut live, "body", true));
+        assert_eq!(shown(&live)[0].0, format!("L{:02}", 6 + rows - 1));
+        let mut n = 0;
+        while PANE.page_text(&mut p, area, &mut live, "body", true) {
+            n += 1;
+            assert!(n < 60, "never past the end");
+        }
+        let last = shown(&live);
+        assert_eq!(last.last().unwrap().0, "L59", "the last page ends with the last line");
+        assert!(!PANE.scroll_text(&mut p, area, &mut live, 100, 100, 5) || shown(&live) == last, "no further");
+        assert_eq!(shown(&live), last);
+        // a key moves the caret: the view goes back to it
+        live.focus = Some("body".into());
+        assert!(PANE.type_key(&mut p, area, &mut live, EditKey::Down));
+        assert!(shown(&live).iter().any(|w| w.0 == "L08"), "the caret's line in view");
+        // back up to the top; at the top, false
+        while PANE.page_text(&mut p, area, &mut live, "body", false) {}
+        assert_eq!(shown(&live)[0].0, "L00");
+        assert!(!PANE.page_text(&mut p, area, &mut live, "body", false));
+        // a short text: no page to go to; a box not shown or not there: false
+        live.edits.insert("body".into(), Edit::new("สั้น"));
+        assert!(!PANE.page_text(&mut p, area, &mut live, "body", true));
+        assert!(!PANE.page_text(&mut p, area, &mut live, "nothing", true));
+        live.hidden.insert("body".into());
+        assert!(!PANE.page_text(&mut p, area, &mut live, "body", true));
+    }
+
     #[test]
     fn a_text_box_s_words_zoom() {
         static PANE: Form = Form { name: "Read", title: "", size: [400, 300], controls: &[ctl(Kind::Text, "body", "", [0, 0, 400, 300], LEFT | TOP, "readonly", "", "")] };
