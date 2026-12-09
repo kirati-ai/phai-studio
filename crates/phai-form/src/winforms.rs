@@ -1169,6 +1169,7 @@ impl<'a> Build<'a> {
             menu: vec![],
             toolbar: vec![],
             control: vec![],
+            dialog: vec![],
         };
         if set.is_some() && (size - 9.0).abs() >= 0.5 {
             form.form.font_size = Some((size.round() as i32).clamp(*crate::FONT_POINTS.start(), *crate::FONT_POINTS.end()));

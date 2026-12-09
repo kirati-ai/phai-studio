@@ -1111,6 +1111,30 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   `d.own_at = Some((x, y))` จุดในกล่อง (ตารางสัญลักษณ์) อ่านค่า: `text_of`, `number`, `ticked`, `choice_of(กลุ่ม)`, `chosen`,
   `colour`, `part(_mut)`. phai-app: `Program::dialog_changed(id)` เมื่อค่าเปลี่ยน (วาดตัวอย่างใหม่) และ
   `Program::dialog_closed(id, Dialog)` เมื่อปิดด้วยปุ่ม (`phai_app::dialog_values(&d)` ให้ทุกค่าเป็นคำ)
+- **หน้าต่างหลายหน้าออกแบบในฟอร์ม (`[[dialog]]`, 2026-12-10, ปล้องไผ่: จัดรูปแบบเซลล์)**: หน้าต่างตั้งค่าไม่ต้องเขียนในโค้ดของโปรแกรม
+  เขียนในไฟล์ `.phf` แล้ว Studio เขียน `dialog_<name>()` ให้ใน `_ui.rs` คืน `phai_surface::Dialog` ปุ่มสองปุ่ม id `<name>:cancel` กับ
+  `<name>:ok` (คำบนปุ่มตั้งด้วย `cancel` / `ok`, ไม่ใส่ = ยกเลิก / ตกลง) โปรแกรมใส่ค่าที่เปิดด้วย `part_mut` อ่านค่าเมื่อปิดใน
+  `dialog_closed` วาดกล่อง `own` ใน `paint_part` ฟังการเปลี่ยนใน `dialog_changed`
+  ```toml
+  [[dialog]]
+  name = "format_cells"          # ตัวเล็ก ตัวเลข _ : ชื่อฟังก์ชัน dialog_format_cells
+  title = "จัดรูปแบบเซลล์"
+  width = 640                    # ไม่ใส่ = 440
+  top = 60                       # ห่างจากหัวหน้าต่าง (ใต้ ribbon)
+
+  [[dialog.page]]
+  label = "ตัวเลข"
+  rows = [
+    [{ kind = "list", id = "fc_cat", label = "ประเภท", items = ["ทั่วไป", "ตัวเลข"], chosen = 0, rows = 11 },
+     { kind = "own", id = "fc_sample", label = "ตัวอย่าง", rows = 44, weight = 2 }],
+    [{ kind = "number", id = "fc_dec", label = "ตำแหน่งทศนิยม", value = 2.0, min = 0.0, max = 30.0 }],
+  ]
+  ```
+  ชนิด (`kind`): `heading` `words` (label) · `text` (id label text) · `number` (value ไม่ใส่ = ช่องว่าง, text = หน่วย, step min max
+  digits) · `choice` และ `list` (items chosen; list: rows faces) · `colour` (auto = คำของแถวไม่มีสี) · `tick` (on; id `กลุ่ม=ค่า` เป็นวงกลม)
+  · `button` (ไม่ปิดหน้าต่าง) · `own` (rows = สูงกี่ pixel) ทุกชนิดมี `weight` (ส่วนของความกว้างแถว) และ `off` (จาง) ชนิดที่ไม่มี
+  ชื่อซ้ำ ชื่อที่เป็นฟังก์ชันไม่ได้ หรือหน้าต่างที่ไม่มีหน้า Studio ไม่รับพร้อมบอกบรรทัด ยังไม่มี: หน้าออกแบบของ Studio ยังไม่แสดง
+  `[[dialog]]` (แก้ในไฟล์ `.phf`) และคำภาษาอังกฤษของหน้าต่าง (`.en.phs`)
 - ยังไม่มี: กระจกบน Windows เป็นสีเข้ม ไม่ฝ้าเหมือนบนเครื่องจริง; ปุ่มยังไม่พองเด้งตอนชี้ในหน้าออกแบบ; ไอคอนที่
   โปรเจกต์ไม่มีใช้ไอคอน Windows ที่ใกล้เคียงแทน
 

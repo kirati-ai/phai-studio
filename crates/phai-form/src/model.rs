@@ -22,6 +22,106 @@ pub struct FormFile {
     pub toolbar: Vec<Tool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub control: Vec<Control>,
+    /// Settings windows of pages (Excel's Format Cells, Word's Font): each written as
+    /// `dialog_<name>()`, a `phai_surface::Dialog` the program opens and fills.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialog: Vec<DialogForm>,
+}
+
+/// A settings window designed in the form (`[[dialog]]`): its pages of rows of parts
+/// (`phai_surface::dialogparts`), ยกเลิก and ตกลง (ids `<name>:cancel`, `<name>:ok`). Studio writes
+/// `dialog_<name>()`; the program puts in the values of what it opens on (`part_mut`), reads them
+/// when ตกลง is pressed, and draws the `own` parts (a sample).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DialogForm {
+    pub name: String,
+    pub title: String,
+    /// How wide it wants to be (0: the dialog's own 440).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub width: i32,
+    /// How far from the window's top (under a ribbon).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub top: i32,
+    /// The buttons' words (none: ยกเลิก and ตกลง).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok: Option<String>,
+    #[serde(default)]
+    pub page: Vec<DialogPageForm>,
+}
+
+/// A page of a settings window: a tab across the top, rows of parts sharing each row's width.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DialogPageForm {
+    pub label: String,
+    #[serde(default)]
+    pub rows: Vec<Vec<DialogPartForm>>,
+}
+
+/// A part of a page: `kind` is one of [`DIALOG_PARTS`], with what that kind takes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DialogPartForm {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// A text box's words; a number's unit.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// A number's value (none: a blank number box).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub digits: u8,
+    /// A choice's or a list's rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<usize>,
+    /// A list's height in rows; an `own` part's height in pixels.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub rows: usize,
+    /// A list of font names, each written in its own face.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faces: bool,
+    /// A colour button's words for no colour of its own (อัตโนมัติ).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub auto: String,
+    /// A tick ticked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+    /// Its share of the row's width (none: 1).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub weight: u8,
+    /// Greyed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+}
+
+/// The kinds a settings window's part may be (`phai_surface::dialogparts::Part`'s makers).
+pub const DIALOG_PARTS: [&str; 10] = ["heading", "words", "text", "number", "choice", "list", "colour", "tick", "button", "own"];
+
+fn is_zero(v: &i32) -> bool {
+    *v == 0
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
+fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1036,7 +1136,7 @@ const LAST: &str = "\u{1}";
 impl FormFile {
     /// A new empty form.
     pub fn new(name: &str) -> FormFile {
-        FormFile { format: FORMAT, form: Form { name: name.to_string(), title: name.to_string(), size: [480, 320], theme: None, font_size: None, start: None, maximized: None, events: Default::default(), more: Props::new() }, menu: vec![], toolbar: vec![], control: vec![] }
+        FormFile { format: FORMAT, form: Form { name: name.to_string(), title: name.to_string(), size: [480, 320], theme: None, font_size: None, start: None, maximized: None, events: Default::default(), more: Props::new() }, menu: vec![], toolbar: vec![], control: vec![], dialog: vec![] }
     }
 
     pub fn parse(src: &str) -> Result<FormFile, FormError> {
@@ -1079,6 +1179,26 @@ impl FormFile {
     pub fn check(&self) -> Vec<(String, Option<String>)> {
         let mut out = Vec::new();
         out.extend(crate::surface::problems(self));
+        // settings windows: names that make a function, parts of a kind there is
+        let mut names: Vec<&str> = Vec::new();
+        for d in &self.dialog {
+            let ok = !d.name.is_empty() && d.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') && !d.name.starts_with(|c: char| c.is_ascii_digit());
+            if !ok {
+                out.push((format!("dialog {:?}: its name makes a function, dialog_<name>: small letters, digits and _", d.name), Some(format!("name = {:?}", d.name))));
+            }
+            if names.contains(&d.name.as_str()) {
+                out.push((format!("two dialogs are called {:?}", d.name), Some(format!("name = {:?}", d.name))));
+            }
+            names.push(&d.name);
+            if d.page.is_empty() {
+                out.push((format!("dialog {:?} has no page", d.name), Some(format!("name = {:?}", d.name))));
+            }
+            for p in d.page.iter().flat_map(|p| p.rows.iter().flatten()) {
+                if !DIALOG_PARTS.contains(&p.kind.as_str()) {
+                    out.push((format!("dialog {:?}: a part of kind {:?}; the kinds are {}", d.name, p.kind, DIALOG_PARTS.join(", ")), Some(format!("kind = {:?}", p.kind))));
+                }
+            }
+        }
         // a nav row of a form for Phai OS has its icon
         let phai = crate::surface::is_phai(self);
         for c in &self.control {

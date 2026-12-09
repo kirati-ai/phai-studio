@@ -418,6 +418,7 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)],
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
     menus(w, f);
+    dialogs(w, f);
     let clicks = clicks(f);
     let _ = writeln!(w, "/// What its controls do: the method each click calls, given the control clicked (as WinForms'");
     let _ = writeln!(w, "/// sender: buttons may share a method). Each does nothing until the program says.");
@@ -514,6 +515,69 @@ fn menus(w: &mut String, f: &FormFile) {
             }
         }
         let _ = writeln!(w, "    ]");
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+    }
+}
+
+/// The form's settings windows (`[[dialog]]`), each a function giving the window as designed.
+fn dialogs(w: &mut String, f: &FormFile) {
+    let num = |v: f64| {
+        let s = format!("{v:?}");
+        if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") { s } else { format!("{s}.0") }
+    };
+    for d in &f.dialog {
+        let _ = writeln!(w, "/// The window \"{}\" as designed: its pages, then its two buttons (ids `{}:cancel`, `{}:ok`).", d.title.replace(['\n', '\r'], " "), d.name, d.name);
+        let _ = writeln!(w, "pub fn dialog_{}() -> phai_surface::Dialog {{", d.name);
+        let _ = writeln!(w, "    use phai_surface::dialogparts::{{Page, Part}};");
+        let _ = writeln!(w, "    let pages = vec![");
+        for p in &d.page {
+            let _ = writeln!(w, "        Page::new({})", lit(&p.label));
+            for row in &p.rows {
+                let parts: Vec<String> = row
+                    .iter()
+                    .map(|x| {
+                        let (id, label) = (lit(&x.id), lit(&x.label));
+                        let items = format!("[{}]", x.items.iter().map(|i| lit(i)).collect::<Vec<_>>().join(", "));
+                        let chosen = x.chosen.map(|c| format!("Some({c})")).unwrap_or_else(|| "None".into());
+                        let (step, min, max) = (num(x.step.unwrap_or(1.0)), num(x.min.unwrap_or(0.0)), num(x.max.unwrap_or(f64::from(i32::MAX))));
+                        let mut s = match x.kind.as_str() {
+                            "heading" => format!("Part::heading({label})"),
+                            "words" => format!("Part::words({label})"),
+                            "text" => format!("Part::text({id}, {label}, {})", lit(&x.text)),
+                            "number" => match x.value {
+                                Some(v) => format!("Part::number({id}, {label}, {}, {}, {step}, {min}, {max}, {})", num(v), lit(&x.text), x.digits),
+                                None => format!("Part::number_blank({id}, {label}, {}, {step}, {min}, {max}, {})", lit(&x.text), x.digits),
+                            },
+                            "choice" => format!("Part::choice({id}, {label}, &{items}, {chosen})"),
+                            // a list the program fills (the fonts on the machine) may be designed empty
+                            "list" => format!("Part::list({id}, {label}, vec![{}], {chosen}, {}, {})", x.items.iter().map(|i| format!("{}.to_string()", lit(i))).collect::<Vec<_>>().join(", "), x.rows.max(1), x.faces),
+                            "colour" => format!("Part::colour({id}, {label}, None, {})", lit(&x.auto)),
+                            "tick" => format!("Part::tick({id}, {label}, {})", x.on),
+                            "button" => format!("Part::button({id}, {label})"),
+                            _ => format!("Part::own({id}, {label}, {})", x.rows.max(1)),
+                        };
+                        if x.weight > 1 {
+                            s.push_str(&format!(".weight({})", x.weight));
+                        }
+                        if x.off {
+                            s.push_str(".off(true)");
+                        }
+                        s
+                    })
+                    .collect();
+                let _ = writeln!(w, "            .row(vec![{}])", parts.join(", "));
+            }
+            let _ = writeln!(w, "            ,");
+        }
+        let _ = writeln!(w, "    ];");
+        let (cancel, ok) = (d.cancel.as_deref().unwrap_or("ยกเลิก"), d.ok.as_deref().unwrap_or("ตกลง"));
+        let _ = writeln!(w, "    let mut d = phai_surface::Dialog::with_pages({}, pages, {}, {}, {});", lit(&d.title), d.width, lit(cancel), lit(ok));
+        let _ = writeln!(w, "    d.buttons = vec![({}.to_string(), {}.to_string()), ({}.to_string(), {}.to_string())];", lit(&format!("{}:cancel", d.name)), lit(cancel), lit(&format!("{}:ok", d.name)), lit(ok));
+        if d.top != 0 {
+            let _ = writeln!(w, "    d.top = {};", d.top);
+        }
+        let _ = writeln!(w, "    d");
         let _ = writeln!(w, "}}");
         let _ = writeln!(w);
     }
@@ -665,6 +729,40 @@ maximized = false
         assert_eq!(no, plain, "false is as not set");
         // the form saved again keeps it
         assert!(f.to_toml().contains("maximized = true"), "{}", f.to_toml());
+    }
+
+    /// A settings window designed in the form (Excel's Format Cells): its pages of rows of parts
+    /// written as a function, the buttons' ids named by the window; a part of no known kind and a
+    /// name that makes no function are refused with their lines; saved again it comes back the same.
+    #[test]
+    fn a_settings_window_of_pages_is_written_as_a_function() {
+        let src = format!(
+            "{SRC}\n[[dialog]]\nname = \"format_cells\"\ntitle = \"จัดรูปแบบเซลล์\"\nwidth = 600\ntop = 60\n\n[[dialog.page]]\nlabel = \"ตัวเลข\"\nrows = [\n  [{{ kind = \"list\", id = \"fc_cat\", label = \"ประเภท\", items = [\"ทั่วไป\", \"ตัวเลข\"], chosen = 0, rows = 8 }}, {{ kind = \"own\", id = \"fc_sample\", label = \"ตัวอย่าง\", rows = 40, weight = 2 }}],\n  [{{ kind = \"number\", id = \"fc_dec\", label = \"ตำแหน่งทศนิยม\", value = 2.0, min = 0.0, max = 30.0 }}, {{ kind = \"tick\", id = \"fc_sep\", label = \"ใช้ตัวคั่นหลักพัน (,)\" }}],\n]\n\n[[dialog.page]]\nlabel = \"การเติม\"\nrows = [[{{ kind = \"colour\", id = \"fc_fill\", label = \"สีพื้นหลัง\", auto = \"ไม่มีสี\" }}, {{ kind = \"choice\", id = \"fc_pattern\", label = \"ลวดลาย\", items = [\"ไม่มี\", \"ทึบ\"], off = true }}]]\n"
+        );
+        let f = FormFile::parse(&src).expect("a settings window");
+        let code = generate(&f, "plong.phf");
+        assert!(code.contains("pub fn dialog_format_cells() -> phai_surface::Dialog {"), "{code}");
+        assert!(code.contains(r#"Page::new("ตัวเลข")"#), "{code}");
+        assert!(code.contains(r#".row(vec![Part::list("fc_cat", "ประเภท", vec!["ทั่วไป".to_string(), "ตัวเลข".to_string()], Some(0), 8, false), Part::own("fc_sample", "ตัวอย่าง", 40).weight(2)])"#), "{code}");
+        assert!(code.contains("/// The window \"จัดรูปแบบเซลล์\" as designed"), "{code}");
+        assert!(code.contains(r#"Part::number("fc_dec", "ตำแหน่งทศนิยม", 2.0, "", 1.0, 0.0, 30.0, 0)"#), "{code}");
+        assert!(code.contains(r#"Part::tick("fc_sep", "ใช้ตัวคั่นหลักพัน (,)", false)"#), "{code}");
+        assert!(code.contains(r#"Part::colour("fc_fill", "สีพื้นหลัง", None, "ไม่มีสี")"#), "{code}");
+        assert!(code.contains(r#"Part::choice("fc_pattern", "ลวดลาย", &["ไม่มี", "ทึบ"], None).off(true)"#), "{code}");
+        assert!(code.contains(r#"d.buttons = vec![("format_cells:cancel".to_string(), "ยกเลิก".to_string()), ("format_cells:ok".to_string(), "ตกลง".to_string())];"#), "{code}");
+        assert!(code.contains("    d.top = 60;"), "{code}");
+        // saved again: the same window
+        assert_eq!(FormFile::parse(&f.to_toml()).unwrap().dialog, f.dialog);
+        // refused: a kind there is not, a name that makes no function, two of one name, no page
+        let bad = FormFile::parse(&src.replace("kind = \"tick\"", "kind = \"slider\"")).unwrap_err();
+        assert!(bad.message.contains("slider") && bad.line > 0, "{bad:?}");
+        assert!(FormFile::parse(&src.replace("name = \"format_cells\"", "name = \"Format Cells\"")).is_err());
+        let two = format!("{src}\n[[dialog]]\nname = \"format_cells\"\ntitle = \"x\"\n[[dialog.page]]\nlabel = \"a\"\n");
+        assert!(FormFile::parse(&two).unwrap_err().message.contains("two dialogs"));
+        let none = format!("{src}\n[[dialog]]\nname = \"empty\"\ntitle = \"x\"\n");
+        assert!(FormFile::parse(&none).unwrap_err().message.contains("no page"));
+        // no window: nothing written
+        assert!(!generate(&FormFile::parse(SRC).unwrap(), "x.phf").contains("dialog_"));
     }
 
     /// A menu designed in the form (a web browser's ⋮): rows with icons and keys, lines, and a row
