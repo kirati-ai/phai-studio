@@ -58,6 +58,9 @@ pub struct Row {
     /// Phai's icon of a small button at the row's end (`eject` on a USB stick); a click on it is
     /// [`ListHit::Action`]. Empty: none.
     pub action: String,
+    /// The icon is one of the colour icons (the ribbon's set, `crate::ribbon::icon_names`), drawn
+    /// in its own colours: a mail list's flag, attachment and folders (สารไผ่, 2026-12-09).
+    pub colour: bool,
 }
 
 impl Row {
@@ -76,6 +79,13 @@ impl Row {
     /// With Phai's icon `name`.
     pub fn icon(mut self, name: impl Into<String>) -> Row {
         self.icon = name.into();
+        self
+    }
+    /// With colour icon `name` (the ribbon's set: `reply`, `flag`, `attach`, `inbox`...), drawn
+    /// in its own colours where a row's icon goes.
+    pub fn colour_icon(mut self, name: impl Into<String>) -> Row {
+        self.icon = name.into();
+        self.colour = true;
         self
     }
     /// With cells on its right (a version, a date, a size).
@@ -706,6 +716,10 @@ fn draw_picture(p: &mut dyn Painter, row: &Row, sq: Rect, on: bool, t: &Theme) -
     if let Some(pic) = &row.picture {
         p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, sq));
         true
+    } else if !row.icon.is_empty() && row.colour {
+        let side = sq.w.min(sq.h).min(32);
+        crate::ribbon::draw_icon(p, &row.icon, sq.x + (sq.w - side) / 2, sq.y + (sq.h - side) / 2, side, t.text, false);
+        true
     } else if !row.icon.is_empty() {
         let c = if on { t.accent } else { t.text };
         if sq.w <= 18 {
@@ -1027,6 +1041,11 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         if let Some(pic) = &row.picture {
             p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, square));
             x += side + inset;
+        } else if !row.icon.is_empty() && row.colour {
+            // a colour icon: 20 in a compact row, 24 in a two-line one, 16 otherwise
+            let px = if compact { 20 } else if two { 24 } else { 16 };
+            crate::ribbon::draw_icon(p, &row.icon, square.x + (side - px) / 2, square.y + (side - px) / 2, px, t.text, false);
+            x += side + inset;
         } else if !row.icon.is_empty() {
             if compact {
                 p.icon(&row.icon, square.x, square.y, if on { t.accent } else { t.text });
@@ -1173,6 +1192,49 @@ mod tests {
         assert_eq!(l.top, 0);
         assert!(move_key(r, &mut l, ListKey::Right, false));
         assert_eq!(l.chosen, Some(1), "→ the next card");
+    }
+
+    /// A row's colour icon (สารไผ่'s flag, attachment, folders: the ribbon's set) is drawn as a
+    /// picture in its own colours, in rows, compact rows and other views; Phai's icons as before.
+    #[test]
+    fn a_row_s_colour_icon_is_drawn_in_its_colours() {
+        #[derive(Default)]
+        struct Seen {
+            pictures: Vec<Rect>,
+            icons: Vec<String>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, name: &str, _: i32, _: i32, _: (u8, u8, u8)) {
+                self.icons.push(name.to_string());
+            }
+            fn image(&mut self, _: &[u8], _: usize, _: usize, at: Rect) {
+                self.pictures.push(at);
+            }
+        }
+        let r = Rect::new(0, 0, 400, 300);
+        for (compact, more) in [(false, ""), (false, "บรรทัดสอง"), (true, "")] {
+            let mut l = List::new(vec![Row::new("a", "ติดตามผล").more(more).colour_icon("flag"), Row::new("b", "โฟลเดอร์").more(more).icon("folder")]);
+            l.compact = compact;
+            let mut p = Seen::default();
+            draw(&mut p, r, &l, false, "", &Theme::LIGHT);
+            assert_eq!(p.pictures.len(), 1, "the flag as a picture ({compact}, {more:?})");
+            assert!(p.pictures[0].w >= 16 && p.pictures[0].w <= 24);
+            assert!(p.icons.iter().any(|i| i.starts_with("folder")) && !p.icons.iter().any(|i| i.starts_with("flag")), "{:?}", p.icons);
+        }
+        let mut l = List::new(vec![Row::new("a", "ติดตามผล").colour_icon("flag")]);
+        l.view = View::Tiles;
+        let mut p = Seen::default();
+        draw(&mut p, r, &l, false, "", &Theme::LIGHT);
+        assert_eq!(p.pictures.len(), 1, "in tiles too");
     }
 
     #[test]

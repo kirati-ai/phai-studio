@@ -2381,7 +2381,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     e
                 };
                 let focused = live.focus.as_deref() == Some(c.id);
-                let bare = c.kind == Kind::Edit && c.is("address");
+                // an address box, and a text area of class readonly (a reading pane is paper, not a
+                // field): no box of their own, the words on the window's ground
+                let bare = (c.kind == Kind::Edit && c.is("address")) || (c.kind == Kind::Text && c.is("readonly"));
                 // an address box's path in parts, while it has not the keyboard
                 if let Some(parts) = live.crumbs.get(c.id).filter(|v| bare && !focused && !v.is_empty()) {
                     draw_crumbs(p, r, parts, c.font_size, t);
