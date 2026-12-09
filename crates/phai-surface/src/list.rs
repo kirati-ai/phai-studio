@@ -178,11 +178,20 @@ pub struct Column {
     /// The row's [`Row::meter`] drawn as a bar behind this column's cell (a folder's share of its
     /// parent), instead of under the row's words.
     pub meter: bool,
+    /// The row's [`Row::check`] tick box drawn in this column's cell, in its middle, instead of
+    /// beside the row's picture (the owner, 2026-12-09: "ช่องติ๊ก เอาไปไว้หลัง column โฟลเดอร์"):
+    /// a click anywhere in the cell ticks. The row's cell for it is left empty.
+    pub check: bool,
 }
 
 impl Column {
     pub fn new(words: impl Into<String>, width: i32) -> Column {
-        Column { words: words.into(), width, right: false, meter: false }
+        Column { words: words.into(), width, right: false, meter: false, check: false }
+    }
+    /// The rows' tick boxes in this column.
+    pub fn check(mut self) -> Column {
+        self.check = true;
+        self
     }
     /// The row's meter drawn as a bar behind its cell here.
     pub fn meter(mut self) -> Column {
@@ -570,7 +579,8 @@ pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
         let cell = geo(r, l).cell(l.top, i);
         let first = column_rects(r, l).first().copied().unwrap_or(cell);
         let parts = tree_parts(l, &l.rows[i], cell, first);
-        if l.rows[i].check.is_some() && parts.check.grow(3).contains(x, y) {
+        let in_column = column_rects(r, l).iter().zip(&l.columns).any(|(c, col)| col.check && x >= c.x && x < c.right());
+        if l.rows[i].check.is_some() && (in_column || (!check_column(l) && parts.check.grow(3).contains(x, y))) {
             return Some(ListHit::Check(i));
         }
         if l.rows[i].fold.is_some() && parts.fold.grow(3).contains(x, y) {
@@ -1000,6 +1010,11 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
             }
             View::Details | View::Rows => {
                 let w = if bar { c.w - 8 } else { c.w };
+                if row.check == Some(true) {
+                    // a ticked row stands out whether chosen or not (the owner, 2026-12-09:
+                    // "ถ้าติ๊กแล้ว ก็ให้สี rows นั้นเปลี่ยน"): a warm wash, under the light of the chosen
+                    p.round(Rect::new(c.x, c.y + 1, w, c.h - 2), 7.0, &mut |_, _, _| ticked_wash());
+                }
                 if on {
                     light(p, Rect::new(c.x, c.y + 1, w, c.h - 2), 7.0, focused, t);
                 }
@@ -1009,7 +1024,7 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                 if let Some(open) = row.fold {
                     draw_fold(p, parts.fold, open, t);
                 }
-                if let Some(ticked) = row.check {
+                if let (Some(ticked), false) = (row.check, check_column(l)) {
                     draw_check(p, parts.check, ticked, t);
                 }
                 let left = parts.left;
@@ -1027,6 +1042,12 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                         if bw > 0 {
                             p.round(Rect::new(track.x, track.y, bw, track.h), 4.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 110));
                         }
+                    }
+                    if col.check {
+                        if let Some(ticked) = row.check {
+                            draw_check(p, Rect::new(cr.x + (cr.w - 16) / 2, c.y + (c.h - 16) / 2, 16, 16), ticked, t);
+                        }
+                        continue;
                     }
                     let Some(cell) = row.cells.get(k - 1) else { continue };
                     let s = fit(p, cell, 12.5, false, (cr.w - 20) as f32);
@@ -1055,7 +1076,7 @@ pub struct TreeParts {
 /// has one so pictures line up; the indent stops where the words would have no room left.
 pub fn tree_parts(l: &List, row: &Row, c: Rect, first: Rect) -> TreeParts {
     let tree = l.rows.iter().any(|r| r.fold.is_some() || r.depth > 0);
-    let boxes = l.rows.iter().any(|r| r.check.is_some());
+    let boxes = !check_column(l) && l.rows.iter().any(|r| r.check.is_some());
     let fold = fold_rect(c, row.depth);
     let mut left = if tree { fold.right() + 2 } else { c.x };
     left = left.min(first.right() - 60 - if boxes { 22 } else { 0 }).max(c.x);
@@ -1064,6 +1085,16 @@ pub fn tree_parts(l: &List, row: &Row, c: Rect, first: Rect) -> TreeParts {
         left += 22;
     }
     TreeParts { fold, check, left }
+}
+
+/// The wash behind a ticked row: warm, seen on light and dark themes alike.
+pub fn ticked_wash() -> u32 {
+    crate::rgba(245, 158, 50, 60)
+}
+
+/// Whether a details list has a column of tick boxes ([`Column::check`]).
+fn check_column(l: &List) -> bool {
+    l.view == View::Details && l.columns.iter().any(|c| c.check)
 }
 
 /// A tick box in `r`: a rim in the words' quiet colour; ticked, filled in the accent with a white
@@ -1520,6 +1551,27 @@ mod tests {
         assert_eq!(x_of("Project.Rust") - x_of("D:"), 16, "still one step deeper");
         assert_eq!(p.rounds.iter().filter(|b| *b == &c1_check).count(), 1, "the box drawn beside its fold");
         assert_eq!(p.rounds.iter().filter(|b| b.w == 16 && b.h == 16).count(), 2, "two boxes drawn");
+        let washes = |p: &Seen| p.rounds.iter().filter(|b| b.x == 0 && b.w >= 500 && b.h == DETAIL_H - 2).count();
+        assert_eq!(washes(&p), 1, "the ticked row washed (row 1; none chosen)");
+
+        // the boxes in a column of their own (the owner: "ช่องติ๊ก เอาไปไว้หลัง column โฟลเดอร์")
+        l.columns.insert(1, Column::new("ลบ", 50).check());
+        for row in &mut l.rows {
+            row.cells.insert(0, String::new());
+        }
+        let cols = column_rects(r, &l);
+        let tick_col = cols[1];
+        let parts = tree_parts(&l, &l.rows[1], c1, cols[0]);
+        assert_eq!(parts.left, parts.fold.right() + 2, "no room for a box beside the fold now");
+        assert_eq!(hit_part(r, &l, tick_col.x + 3, row_y(1)), Some(ListHit::Check(1)), "anywhere in its cell");
+        assert_eq!(hit_part(r, &l, tick_col.x + 3, row_y(0)), Some(ListHit::Row(0)), "a row with no box");
+        assert_eq!(hit_part(r, &l, parts.left + 4, row_y(1)), Some(ListHit::Row(1)), "beside the fold is the row");
+        let mut p = Seen::default();
+        draw(&mut p, r, &l, false, "", &crate::Theme::LIGHT);
+        let boxes: Vec<Rect> = p.rounds.iter().copied().filter(|b| b.w == 16 && b.h == 16).collect();
+        assert_eq!(boxes.len(), 2);
+        assert!(boxes.iter().all(|b| b.x == tick_col.x + (tick_col.w - 16) / 2), "in the middle of the column: {boxes:?}");
+        assert_eq!(p.words.iter().filter(|w| w.0 == "50 %").count(), 1, "the other cells move along one");
     }
 
     /// Many chosen: Ctrl adds and takes one, Shift a run from the anchor (and with the keys),
