@@ -1,5 +1,7 @@
-//! A combo (a `.phf` `combo` in a Phai form): a capsule of glass showing the item chosen and an
-//! arrow; a click opens its items in a glass list under it (over it when there is no room below),
+//! A combo (a `.phf` `combo` in a Phai form): a box showing the item chosen and an arrow, the
+//! theme's box for typing and choosing ([`Theme::field_box`]: a capsule of glass in Phai's glass
+//! theme, the text box's field in the light and dark ones); a click opens its items in a list under
+//! it, on the menu's paper (over it when there is no room below),
 //! the one chosen lit; a click on an item chooses it and closes the list, a click elsewhere closes
 //! it. ↑ ↓ Home End move through the items (the choice itself while closed, as Windows' combo does;
 //! the lit item while open), Enter chooses the lit one, the wheel scrolls a long list. Its items are
@@ -138,15 +140,25 @@ pub fn key(c: &mut Combo, k: crate::EditKey) -> KeyDid {
     }
 }
 
-/// The closed combo in `r`: a capsule, the item chosen (else `hint`, quietly) and a small arrow on
-/// the right, pointing up while the list is open.
+/// The closed combo in `r`: the theme's box for choosing ([`Theme::field_box`]: Phai's glass
+/// capsule in the glass theme, the text box's field in every other), the item chosen (else `hint`,
+/// quietly) and a small arrow on the right, pointing up while the list is open.
 pub fn draw(p: &mut dyn Painter, r: Rect, c: &Combo, focused: bool, hint: &str, swell: f32, t: &Theme) {
-    crate::capsule(p, r, if focused || c.open { 0.25 } else { 0.0 }, swell);
+    draw_box(p, r, c, focused, hint, swell, 8.0, t);
+}
+
+/// [`draw`] with the box's corners `radius` (a sheet's `border-radius`; the glass capsule is round
+/// whatever it says).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_box(p: &mut dyn Painter, r: Rect, c: &Combo, focused: bool, hint: &str, swell: f32, radius: f32, t: &Theme) {
+    t.field_box(p, r, radius, focused || c.open, swell);
     let size = 14.0;
     let room = (r.w - 44) as f32;
+    // the words on the box's own colour, kept readable (glass: the theme's words, made for it)
+    let (text, dim) = if t.glass { (t.text, t.dim) } else { (t.readable(t.text, t.field, 4.5), t.readable(t.dim, t.field, 3.0)) };
     let (words, ink) = match c.chosen_item() {
-        Some(s) => (fit(p, s, size, false, room), t.text),
-        None => (fit(p, hint, size, false, room), t.dim),
+        Some(s) => (fit(p, s, size, false, room), text),
+        None => (fit(p, hint, size, false, room), dim),
     };
     p.text(&words, size, r.x + 16, crate::baseline(r, size), ink, false);
     // the arrow: a small triangle, its rows one pixel each
@@ -154,18 +166,24 @@ pub fn draw(p: &mut dyn Painter, r: Rect, c: &Combo, focused: bool, hint: &str, 
     for i in 0..4 {
         let w = 9 - 2 * i;
         let y = if c.open { cy + 1 - i } else { cy - 2 + i };
-        p.fill(Rect::new(cx - w / 2, y, w, 1), crate::rgba(t.text.0, t.text.1, t.text.2, 220));
+        p.fill(Rect::new(cx - w / 2, y, w, 1), crate::rgba(text.0, text.1, text.2, 220));
     }
 }
 
-/// The open list at `l`: glass, the items shown from `top`, the one chosen in the accent, the lit
-/// one lighter, a thin bar when there are more than show.
+/// The open list at `l`: the menu's paper (glass over it in the glass theme), the items shown from
+/// `top`, the one chosen in the accent, the lit one lighter, a thin bar when there are more than show.
 pub fn draw_open(p: &mut dyn Painter, l: Rect, c: &Combo, t: &Theme) {
     // the menu's paper first, so the controls under the open list do not show through its glass
     let m = t.menu;
     p.round(l, 12.0, &mut |_, _, _| crate::rgba(m.0, m.1, m.2, 255));
-    p.glass(l, 12.0, 0.7, 0.12);
-    p.round(l, 12.0, &mut |_, _, d| if d > -1.2 { crate::rgba(150, 255, 200, 70) } else { 0 });
+    if t.glass {
+        p.glass(l, 12.0, 0.7, 0.12);
+        p.round(l, 12.0, &mut |_, _, d| if d > -1.2 { crate::rgba(150, 255, 200, 70) } else { 0 });
+    } else {
+        // a light or dark theme: its paper, as its menus, a thin rim round it
+        p.round(l, 12.0, &mut |_, _, d| if d > -1.2 { crate::rgba(t.rim.0, t.rim.1, t.rim.2, 70) } else { 0 });
+    }
+    let ink = if t.glass { t.text } else { t.readable(t.text, m, 4.5) };
     let n = c.shown();
     let bar = c.items.len() > n;
     let w = if bar { l.w - 14 } else { l.w - 8 };
@@ -180,7 +198,7 @@ pub fn draw_open(p: &mut dyn Painter, l: Rect, c: &Combo, t: &Theme) {
             p.round(row, 8.0, &mut |_, _, _| t.lit(70));
         }
         let s = fit(p, item, 14.0, false, (w - 24) as f32);
-        p.text(&s, 14.0, row.x + 12, crate::baseline(row, 14.0), t.text, false);
+        p.text(&s, 14.0, row.x + 12, crate::baseline(row, 14.0), ink, false);
     }
     if bar {
         let all = c.items.len() as f32;
@@ -243,5 +261,65 @@ mod tests {
         let few = Combo::new(vec!["a".into(), "b".into()]);
         assert_eq!(list_rect(r, &few, area).h, 2 * ROW + 8, "as tall as its items");
         assert_eq!(hit(list_rect(r, &few, area), &few, 150, 140 + 4 + 2 * ROW + 2), None);
+    }
+
+    /// A form's combo (a `.phf` `combo`, Phai OS's and phai-app's forms) is the theme's field as
+    /// the text box beside it, in the light and dark themes; its sheet's `background` changes it
+    /// and its words stay readable on it; glass in Phai's own theme.
+    #[test]
+    fn a_form_s_combo_is_its_theme_s_field() {
+        use crate::{Control, Form, Kind, Live, Pixels};
+        struct Px(Pixels, usize, Vec<(String, (u8, u8, u8))>);
+        impl Painter for Px {
+            fn fill(&mut self, r: Rect, c: u32) {
+                self.0.fill(r, c);
+            }
+            fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.round(r, radius, paint);
+            }
+            fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
+                self.1 += 1;
+                self.0.glass(r, radius, dark, glow);
+            }
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, c: (u8, u8, u8), _: bool) -> f32 {
+                self.2.push((s.to_string(), c));
+                s.chars().count() as f32 * 7.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        const fn ctl(kind: Kind, id: &'static str, text: &'static str, y: i32) -> Control<'static> {
+            Control { kind, id, text, bounds: [10, y, 300, 32], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" }
+        }
+        static F: Form<'static> = Form { name: "F", title: "", size: [320, 100], controls: &[ctl(Kind::Edit, "name", "", 10), ctl(Kind::Combo, "lang", "ไทย\nอังกฤษ", 56)] };
+        let area = Rect::new(0, 0, 320, 100);
+        let rgb = |c: u32| (((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8);
+        for t in Theme::ALL {
+            for css in [None, Some("combo { background: #000000; }")] {
+                let mut live = Live { theme: t, css: css.map(|c| std::sync::Arc::new(crate::sheet::Sheet::parse(c).unwrap())), ..Live::default() };
+                let mut c = Combo::new(vec!["ไทย".into(), "อังกฤษ".into()]);
+                c.chosen = Some(1);
+                live.combos.insert("lang".into(), c);
+                let mut p = Px(Pixels::new(320, 100, 1.0), 0, Vec::new());
+                p.0.fill(area, Theme::solid(t.window));
+                crate::draw(&mut p, &F, area, &live, None);
+                let (edit, combo) = (rgb(p.0.at(160, 26)), rgb(p.0.at(160, 72)));
+                let ink = p.2.iter().find(|w| w.0 == "อังกฤษ").expect("the choice drawn").1;
+                let how = format!("{} {css:?}", t.name);
+                assert!(crate::theme::contrast(ink, combo) >= 4.5, "{how}: its words {ink:?} on {combo:?}");
+                if t.glass {
+                    assert!(p.1 > 0, "{how}: Phai's glass");
+                } else {
+                    assert_eq!(p.1, 0, "{how}: no glass");
+                    if css.is_none() {
+                        assert_eq!(combo, edit, "{how}: the same box as the text box");
+                    } else {
+                        assert_eq!(combo, (0, 0, 0), "{how}: its sheet's background");
+                    }
+                }
+            }
+        }
     }
 }

@@ -616,7 +616,9 @@ pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], foc
                     combo::draw(p, r.body, c, focused, "", 0.0, t);
                 }
                 PartKind::Colour(c) => {
-                    crate::capsule(p, r.body, if focused || c.open { 0.25 } else { 0.0 }, 0.0);
+                    // the theme's box for choosing, as a choice's and a text box's ([`Theme::field_box`])
+                    t.field_box(p, r.body, 8.0, focused || c.open, 0.0);
+                    let ink = if t.glass || part.off { ink } else { t.readable(ink, t.field, 4.5) };
                     let sw = Rect::new(r.body.x + 12, r.body.y + 7, 34, r.body.h - 14);
                     match c.value {
                         Some(v) => p.round(sw, 3.0, &mut |_, _, d| if d > -1.2 { rgba(t.rim.0, t.rim.1, t.rim.2, 160) } else { rgba(v.0, v.1, v.2, 255) }),
@@ -660,7 +662,8 @@ pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], foc
                     p.clip(None);
                 }
             }
-            if focused && matches!(part.kind, PartKind::Button | PartKind::Colour(_)) {
+            // a colour box in a light or dark theme is ringed by its own field already
+            if focused && (matches!(part.kind, PartKind::Button) || (t.glass && matches!(part.kind, PartKind::Colour(_)))) {
                 focus_ring(p, r.body, t);
             }
         }
@@ -849,5 +852,110 @@ mod tests {
         assert!(low.bottom() <= 560, "no room below: above");
         assert_eq!((hex((255, 0, 16)), from_hex("#FF0010"), from_hex("12345")), ("FF0010".to_string(), Some((255, 0, 16)), None));
         assert_eq!(from_hex("ฟฟ00"), None);
+    }
+
+    /// A canvas of real pixels on a ground: solid (a Windows window: glass is shaded over what is
+    /// there) or frosted (phai-app's pictures and Phai Desktop: glass shows the desktop's dark grove
+    /// through it, whatever the dialog under it is). Words are kept, not drawn, with their colours.
+    struct Ground {
+        px: crate::Pixels,
+        frosted: bool,
+        glassed: Vec<Rect>,
+        words: Vec<(String, i32, i32, Rgb)>,
+    }
+
+    impl Painter for Ground {
+        fn fill(&mut self, r: Rect, c: u32) {
+            self.px.fill(r, c);
+        }
+        fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+            self.px.round(r, radius, paint);
+        }
+        fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
+            self.glassed.push(r);
+            if self.frosted {
+                self.px.round(r, radius, &mut |_, _, _| rgba(12, 52, 34, 255));
+            }
+            self.px.glass(r, radius, dark, glow);
+        }
+        fn text(&mut self, s: &str, size: f32, x: i32, baseline: i32, color: Rgb, bold: bool) -> f32 {
+            self.words.push((s.to_string(), x, baseline, color));
+            self.width(s, size, bold)
+        }
+        fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+            s.chars().count() as f32 * 7.0
+        }
+        fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+    }
+
+    impl Ground {
+        fn rgb(&self, x: i32, y: i32) -> Rgb {
+            let c = self.px.at(x, y);
+            (((c >> 16) & 255) as u8, ((c >> 8) & 255) as u8, (c & 255) as u8)
+        }
+        /// The middle of a box (words are not drawn: it is the box's own colour).
+        fn middle(&self, r: Rect) -> Rgb {
+            self.rgb(r.x + r.w / 2, r.y + r.h / 2)
+        }
+        fn ink(&self, words: &str) -> Rgb {
+            self.words.iter().find(|w| w.0 == words).unwrap_or_else(|| panic!("{words} drawn")).3
+        }
+    }
+
+    fn near(a: Rgb, b: Rgb) -> bool {
+        (a.0 as i32 - b.0 as i32).abs() <= 2 && (a.1 as i32 - b.1 as i32).abs() <= 2 && (a.2 as i32 - b.2 as i32).abs() <= 2
+    }
+
+    /// ใบไผ่'s watermark window (phai-office, 2026-12-09): its choice boxes were dark green glass with
+    /// dark words in the light theme, unreadable. A choice box and a colour box are the theme's
+    /// field, as the text box beside them, in the light and dark themes, on a solid and on a frosted
+    /// ground; glass only in Phai's glass theme; their words and their open list's always stand out.
+    #[test]
+    fn a_choice_box_is_read_in_every_theme_on_every_ground() {
+        for t in Theme::ALL {
+            for frosted in [false, true] {
+                let how = format!("{} on a {} ground", t.name, if frosted { "frosted" } else { "solid" });
+                let page = Page::new("")
+                    .row(vec![Part::text("text", "ข้อความ", "URGENT")])
+                    .row(vec![Part::choice("lang", "ภาษา", &["ไทย", "อังกฤษ"], Some(0)), Part::colour("colour", "สี", Some((192, 192, 192)), "อัตโนมัติ")])
+                    .row(vec![Part::choice("size", "ขนาด", &["อัตโนมัติ", "36", "72"], None)]);
+                let mut d = crate::Dialog::with_pages("ลายน้ำที่พิมพ์", vec![page], 520, "ยกเลิก", "ตกลง");
+                let area = Rect::new(0, 0, 900, 700);
+                let mut g = Ground { px: crate::Pixels::new(900, 700, 1.0), frosted, glassed: Vec::new(), words: Vec::new() };
+                g.px.fill(area, Theme::solid(t.window));
+                crate::dialog::draw(&mut g, &d, area, &t, 0.0, &|_| 0.0);
+                let l = d.layout(&mut g, area);
+                let (text, choice, colour, hinted) = (l.parts[0][0].body, l.parts[1][0].body, l.parts[1][1].body, l.parts[2][0].body);
+                let (field, words) = (g.middle(choice), g.ink("ไทย"));
+                assert!(crate::theme::contrast(words, field) >= 4.5, "{how}: the choice's words {words:?} stand out from its box {field:?}");
+                assert!(crate::theme::contrast(g.ink("#C0C0C0"), g.middle(colour)) >= 4.5, "{how}: the colour box's words");
+                assert!(!t.glass || g.glassed.contains(&hinted), "{how}: a choice with none chosen too");
+                if !t.glass {
+                    assert!(near(g.middle(hinted), t.field), "{how}: a choice with none chosen is the same box");
+                }
+                if t.glass {
+                    assert!(g.glassed.contains(&choice) && g.glassed.contains(&colour), "{how}: Phai's own glass");
+                } else {
+                    assert!(g.glassed.is_empty(), "{how}: no glass anywhere in the window");
+                    assert!(near(field, t.field) && near(g.middle(text), t.field) && near(g.middle(colour), t.field), "{how}: the choice {field:?}, the colour box and the text box are the theme's field {:?}", t.field);
+                }
+                if t.name == "light" {
+                    assert!(crate::theme::luminance(field) > 0.8, "{how}: a light box {field:?}");
+                }
+                // its list open: the menu's paper, the items readable on it
+                if let Some(PartKind::Choice(c)) = d.part_mut("size").map(|p| &mut p.kind) {
+                    c.open();
+                }
+                let mut g = Ground { px: crate::Pixels::new(900, 700, 1.0), frosted, glassed: Vec::new(), words: Vec::new() };
+                g.px.fill(area, Theme::solid(t.window));
+                crate::dialog::draw(&mut g, &d, area, &t, 0.0, &|_| 0.0);
+                let (row, ink) = g.words.iter().find(|w| w.0 == "72").map(|w| (Rect::new(w.1 - 4, w.2 - 14, 4, 4), w.3)).expect("the open list's items drawn");
+                let paper = g.rgb(row.x, row.y);
+                assert!(crate::theme::contrast(ink, paper) >= 4.5, "{how}: an open list's words {ink:?} on {paper:?}");
+                if !t.glass {
+                    assert!(near(paper, t.menu), "{how}: the open list is the menu's paper {paper:?}");
+                }
+            }
+        }
     }
 }

@@ -109,6 +109,60 @@ impl Theme {
     pub fn solid(c: Rgb) -> u32 {
         rgba(c.0, c.1, c.2, 255)
     }
+
+    /// The box a person types or chooses in: a text box's, a choice box's, a colour box's; one rule
+    /// for all of them, so a choice box looks like the text box beside it. Glass only where the
+    /// theme is glass (Phai's own: the capsule of water-drop glass); in every other theme the
+    /// theme's field (as a sheet's `background` and `border-color` change it: [`crate::Live`]'s
+    /// themed colours), never glass, so it is the same on a solid ground (a Windows window) and on
+    /// a frosted one (a picture, Phai Desktop). `focused` (it has the keyboard, or its list is
+    /// open) rings it in the accent; `swell` (under the pointer, 0 at rest) brightens its rim.
+    /// A field the sheet made see-through (`background: transparent`) draws no box, as a text box.
+    pub fn field_box(&self, p: &mut dyn crate::Painter, r: crate::Rect, radius: f32, focused: bool, swell: f32) {
+        if self.glass {
+            crate::capsule(p, r, if focused { 0.25 } else { 0.0 }, swell);
+            return;
+        }
+        if self.field_a == 0 || r.w <= 0 || r.h <= 0 {
+            return;
+        }
+        let k = if swell.is_finite() { swell.clamp(0.0, 1.0) } else { 0.0 };
+        let rim = if focused { Theme::solid(self.accent) } else { rgba(self.rim.0, self.rim.1, self.rim.2, (40.0 + 70.0 * k) as u8) };
+        let inside = rgba(self.field.0, self.field.1, self.field.2, self.field_a);
+        let ring = if focused { -2.0 } else { -1.3 };
+        let radius = radius.clamp(0.0, r.h.min(r.w) as f32 / 2.0);
+        p.round(r, radius, &mut |_, _, d| if d > ring { rim } else { inside });
+    }
+
+    /// Words of colour `ink` to lie on `under`, kept readable: `ink` itself when it stands out from
+    /// `under` by at least `least` (a contrast ratio, WCAG 2: 4.5 for words, 3 for quieter ones),
+    /// else whichever of the theme's words, near-black and white stands out most (a sheet that gave
+    /// a box a background and no colour; a theme whose words are as light as its field).
+    pub fn readable(&self, ink: Rgb, under: Rgb, least: f32) -> Rgb {
+        if contrast(ink, under) >= least {
+            return ink;
+        }
+        [self.text, (20, 24, 22), (255, 255, 255)].into_iter().max_by(|a, b| contrast(*a, under).total_cmp(&contrast(*b, under))).unwrap_or(ink)
+    }
+}
+
+/// A colour's relative luminance (WCAG 2, sRGB), 0 (black) to 1 (white).
+pub fn luminance(c: Rgb) -> f32 {
+    let ch = |v: u8| {
+        let s = v as f32 / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * ch(c.0) + 0.7152 * ch(c.1) + 0.0722 * ch(c.2)
+}
+
+/// How far apart two colours stand (WCAG 2's contrast ratio): 1 (the same) to 21 (black on white).
+pub fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 impl Default for Theme {
@@ -133,5 +187,56 @@ mod tests {
         assert!(lum(Theme::DARK.bar) < 200 && lum(Theme::DARK.text) > 600, "dark paper, light words");
         assert_eq!(Theme::default(), Theme::PHAI, "forms without a theme look as before");
         assert!(l.lit(100) >> 24 < 100, "the light theme's hover is gentler");
+    }
+
+    /// Words stay readable whatever a sheet does to a box's colour, and every theme's own words
+    /// stand out from its own field and menu.
+    #[test]
+    fn words_are_kept_readable_on_any_box() {
+        assert!((contrast((0, 0, 0), (255, 255, 255)) - 21.0).abs() < 0.01 && (contrast((9, 9, 9), (9, 9, 9)) - 1.0).abs() < 1e-6);
+        for t in Theme::ALL {
+            assert!(contrast(t.text, t.field) >= 4.5 && contrast(t.text, t.menu) >= 4.5, "{}: its words on its field and menu", t.name);
+            assert_eq!(t.readable(t.text, t.field, 4.5), t.text, "{}: its own words kept", t.name);
+        }
+        // a sheet gave a light theme's box a black background and no colour: white words
+        assert_eq!(Theme::LIGHT.readable(Theme::LIGHT.text, (0, 0, 0), 4.5), (255, 255, 255));
+        // a dark theme's light words on a box a sheet made white: dark words
+        assert!(contrast(Theme::DARK.readable(Theme::DARK.text, (255, 255, 255), 4.5), (255, 255, 255)) >= 4.5);
+    }
+
+    /// The box a person types or chooses in: the field in a light or dark theme (a see-through
+    /// one: nothing), glass in the glass theme, whatever odd numbers it is given.
+    #[test]
+    fn a_field_box_is_the_theme_s_own() {
+        struct Rec(Vec<(crate::Rect, u32, u32)>, usize);
+        impl crate::Painter for Rec {
+            fn fill(&mut self, _: crate::Rect, _: u32) {}
+            fn round(&mut self, r: crate::Rect, _: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push((r, paint(r.x, r.y, -0.5), paint(r.x, r.y, -10.0)));
+            }
+            fn glass(&mut self, _: crate::Rect, _: f32, _: f32, _: f32) {
+                self.1 += 1;
+            }
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, _: &str, _: f32, _: bool) -> f32 {
+                0.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+        }
+        let r = crate::Rect::new(10, 10, 200, 30);
+        let mut p = Rec(Vec::new(), 0);
+        Theme::LIGHT.field_box(&mut p, r, 8.0, false, f32::NAN);
+        Theme::LIGHT.field_box(&mut p, r, 500.0, true, 9.0);
+        assert_eq!(p.1, 0, "no glass");
+        assert_eq!(p.0[0].2, Theme::solid(Theme::LIGHT.field), "inside: the field");
+        assert_eq!(p.0[1].1, Theme::solid(Theme::LIGHT.accent), "with the keyboard: an accent ring");
+        let clear = Theme { field_a: 0, ..Theme::DARK };
+        clear.field_box(&mut p, r, 8.0, false, 0.0);
+        Theme::DARK.field_box(&mut p, crate::Rect::new(0, 0, 0, 30), 8.0, false, 0.0);
+        assert_eq!(p.0.len(), 2, "see-through or empty: nothing drawn");
+        Theme::PHAI.field_box(&mut p, r, 8.0, false, 0.0);
+        assert_eq!(p.1, 1, "Phai's own: glass");
     }
 }
