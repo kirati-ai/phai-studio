@@ -83,6 +83,47 @@ pub struct Row {
     /// attachment, flag and importance: on a two-line row under its cells, on a one-line row before
     /// them; the words make room. At most [`MOST_MARKS`] are drawn.
     pub marks: Vec<String>,
+    /// A person's face where the row's icon goes, when it has no picture: the first letter of
+    /// these words (a sender's name) on a disc in a colour of its own (the same name, the same
+    /// colour), as Outlook's mail list without a photo (สารไผ่, 2026-12-10). Empty: none.
+    pub face: String,
+}
+
+/// The colours of [`Row::face`] discs: deep enough for white letters on a light or dark theme.
+pub const FACE_COLOURS: [(u8, u8, u8); 8] = [(0x3E, 0x5C, 0xC9), (0x0E, 0x7C, 0x5F), (0xB4, 0x45, 0x12), (0x7E, 0x45, 0xA6), (0x0F, 0x6E, 0x96), (0xA8, 0x36, 0x5A), (0x55, 0x73, 0x1C), (0x8C, 0x60, 0x0A)];
+
+/// The colour of `name`'s face: one of [`FACE_COLOURS`], by its letters (case and spaces at
+/// either end not counted), so a person has the same colour on every row and every day.
+pub fn face_colour(name: &str) -> (u8, u8, u8) {
+    let mut h: u32 = 0x811C_9DC5;
+    for c in name.trim().chars().flat_map(char::to_lowercase) {
+        h = (h ^ c as u32).wrapping_mul(0x0100_0193);
+    }
+    FACE_COLOURS[(h % FACE_COLOURS.len() as u32) as usize]
+}
+
+/// The letter of `name`'s face: its first letter or digit with its marks, past quotes, brackets
+/// and a leading Thai vowel (เ แ โ ใ ไ), a Latin one in capital; "?" when it has none.
+pub fn face_letter(p: &mut dyn Painter, name: &str) -> String {
+    let rest = name.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if rest.is_empty() {
+        return "?".into();
+    }
+    let first = crate::dock::first_letter(p, rest);
+    if first.is_empty() {
+        return "?".into();
+    }
+    first.to_uppercase()
+}
+
+/// Draws `name`'s face in the square `r`: the disc, the letter in white in its middle.
+fn draw_face(p: &mut dyn Painter, r: Rect, name: &str) {
+    let c = face_colour(name);
+    p.round(r, r.w as f32 / 2.0, &mut |_, _, _| crate::rgba(c.0, c.1, c.2, 255));
+    let letter = face_letter(p, name);
+    let size = (r.h as f32 * 0.46).max(8.0);
+    let w = p.width(&letter, size, true);
+    p.text(&letter, size, r.x + ((r.w as f32 - w) / 2.0).round() as i32, r.y + (r.h as f32 / 2.0 + size * 0.36).round() as i32, (255, 255, 255), true);
 }
 
 /// The most [`Row::marks`] drawn on a row.
@@ -122,6 +163,11 @@ impl Row {
     }
     pub fn more(mut self, s: impl Into<String>) -> Row {
         self.more = s.into();
+        self
+    }
+    /// With `name`'s face where its icon goes ([`Row::face`]).
+    pub fn face(mut self, name: impl Into<String>) -> Row {
+        self.face = name.into();
         self
     }
     /// With Phai's icon `name`.
@@ -1364,6 +1410,9 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         if let Some(pic) = &row.picture {
             p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, square));
             x += side + inset;
+        } else if !row.face.is_empty() {
+            draw_face(p, square, &row.face);
+            x += side + inset;
         } else if !row.icon.is_empty() && row.colour {
             // a colour icon: 20 in a compact row, 24 in a two-line one, 16 otherwise
             let px = if compact { 20 } else if two { 24 } else { 16 };
@@ -2263,6 +2312,64 @@ mod tests {
     /// A row's marks (Outlook's attachment, flag, importance): drawn at its right, under the cells on a
     /// two-line row and before them on a one-line one, never more than MOST_MARKS; the words they sit
     /// beside are cut shorter to make room.
+    #[test]
+    fn a_row_shows_a_face_where_its_icon_goes() {
+        #[derive(Default)]
+        struct Seen {
+            words: Vec<(String, i32, (u8, u8, u8))>,
+            discs: Vec<(Rect, u32)>,
+            icons: usize,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, f: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.discs.push((r, f(0, 0, -5.0)));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, x: i32, _: i32, c: (u8, u8, u8), b: bool) -> f32 {
+                self.words.push((s.to_string(), x, c));
+                self.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {
+                self.icons += 1;
+            }
+        }
+        let l = List::new(vec![
+            Row::new("1", "สมชาย ใจดี").more("ประชุม").face("สมชาย ใจดี").colour_icon("mark-read"),
+            Row::new("2", "wichai").more("x").face(" wichai "),
+            Row::new("3", "เวลา").more("x").face("เวลา"),
+            Row::new("4", "\"(ไม่มีผู้รับ)\"").more("x").face("\"(ไม่มีผู้รับ)\""),
+            Row::new("5", "...").more("x").face("..."),
+        ]);
+        let mut p = Seen::default();
+        draw(&mut p, Rect::new(0, 0, 400, 600), &l, false, "", &Theme::LIGHT);
+        let letters: Vec<&str> = p.words.iter().filter(|w| w.2 == (255, 255, 255)).map(|w| w.0.as_str()).collect();
+        assert_eq!(letters, ["ส", "W", "ว", "ม่", "?"], "first letters with their marks, past quotes, brackets and a leading vowel");
+        // the disc in each row's square, its colour the name's; the words after it
+        let h = row_height(&l);
+        let discs: Vec<&(Rect, u32)> = p.discs.iter().filter(|d| d.0.w == 36 && d.0.h == 36).collect();
+        assert_eq!(discs.len(), 5, "{:?}", p.discs);
+        let c = face_colour("สมชาย ใจดี");
+        assert_eq!(discs[0].1, crate::rgba(c.0, c.1, c.2, 255));
+        assert_eq!(face_colour("Wichai"), face_colour(" wichai "), "case and spaces do not count");
+        assert!(discs[1].0.y >= h && discs[1].0.y < 2 * h);
+        let name_x = p.words.iter().find(|w| w.0 == "สมชาย ใจดี").unwrap().1;
+        assert!(name_x >= discs[0].0.right(), "the words after the face");
+        // a face is drawn in place of the icon; a picture is drawn in place of the face
+        let mut p = Seen::default();
+        let pic = crate::Picture { w: 1, h: 1, rgba: vec![0u8; 4].into() };
+        let l2 = List::new(vec![Row { picture: Some(pic), ..Row::new("1", "x").face("x") }]);
+        draw(&mut p, Rect::new(0, 0, 400, 100), &l2, false, "", &Theme::LIGHT);
+        assert!(!p.words.iter().any(|w| w.2 == (255, 255, 255)), "the picture, not the face");
+        // the names spread over the colours
+        let names = ["สมชาย", "วิภาวดี", "ฝ่ายบุคคล", "ร้านไผ่งาม", "ประเสริฐ", "กนกวรรณ", "ทีมงานไผ่", "somchai@example.com"];
+        let colours: std::collections::BTreeSet<(u8, u8, u8)> = names.iter().map(|n| face_colour(n)).collect();
+        assert!(colours.len() >= 4, "{colours:?}");
+    }
+
     #[test]
     fn marks_sit_at_the_row_s_right_and_the_words_make_room() {
         #[derive(Default)]
