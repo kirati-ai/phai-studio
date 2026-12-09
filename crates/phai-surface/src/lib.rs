@@ -2042,7 +2042,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     None if c.is("emerald") => t.accent,
                     None => t.text,
                 };
-                let bold = c.bold || c.is("heading");
+                // bold by the form, a heading, or its sheet's font-weight (600 and over: a row's label
+                // while its field is typed in, `label:checked`)
+                let bold = c.bold || c.is("heading") || st.font_weight.is_some_and(|w| w >= 600);
                 let t = fit(p, words, size, bold, r.w as f32);
                 // class `right` or `center`: where the words sit in the label
                 let x = if c.is("right") || c.is("center") {
@@ -2650,6 +2652,40 @@ mod tests {
         }
         fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
             self.icons.push((name.to_string(), x, y, color));
+        }
+    }
+
+    /// A label is bold by its sheet's font-weight in a state (phai-os's installer: the label of the
+    /// field typed in, `label.dim:checked`), and quiet otherwise.
+    #[test]
+    fn a_label_bold_by_its_sheet() {
+        static F: Form<'static> = Form { name: "F", title: "", size: [300, 60], controls: &[ctl(Kind::Label, "who", "ชื่อ", [10, 10, 200, 24], LEFT | TOP, "dim", "", "")] };
+        let area = Rect::new(0, 0, 300, 60);
+        let mut live = Live { css: Some(std::sync::Arc::new(sheet::Sheet::parse("label.dim:checked { color: #f0fff8; font-weight: 700; }").unwrap())), ..Live::default() };
+        let mut p = Paper::new(300, 60);
+        draw(&mut p, &F, area, &live, None);
+        assert!(!p.words[0].4, "quiet at rest");
+        live.checked.insert("who".into());
+        let mut p = Paper::new(300, 60);
+        draw(&mut p, &F, area, &live, None);
+        assert_eq!((p.words[0].3, p.words[0].4), ((240, 255, 248), true));
+    }
+
+    /// A tick box's tick is drawn by strokes, not an icon (Phai OS's "ok" is a ticked circle, too
+    /// large for its box): white on an emerald box, dark on an amber one (phai-os's installer).
+    #[test]
+    fn a_tick_in_its_box_by_strokes() {
+        for (accent, ink) in [((16, 185, 129), rgba(255, 255, 255, 255)), ((251, 191, 36), rgba(20, 30, 10, 255))] {
+            let mut p = Paper::new(200, 40);
+            modern::tick(&mut p, Rect::new(0, 0, 200, 30), true, "ลบทุกอย่าง", &Theme::PHAI, accent);
+            assert!(p.icons.is_empty(), "no icon: {:?}", p.icons);
+            // the box 18 at (0, 6); the tick's corner and its long stroke's end inside it
+            assert_eq!((p.at(7, 17), p.at(13, 12)), (ink, ink));
+            assert_eq!(p.at(2, 8), rgba(accent.0, accent.1, accent.2, 255), "the box itself");
+            assert!(p.words.iter().any(|w| w.0 == "ลบทุกอย่าง" && w.1 == 26));
+            let mut off = Paper::new(200, 40);
+            modern::tick(&mut off, Rect::new(0, 0, 200, 30), false, "", &Theme::PHAI, accent);
+            assert_eq!(off.at(7, 17), 0, "no tick when not ticked");
         }
     }
 

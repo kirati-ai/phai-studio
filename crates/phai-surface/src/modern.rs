@@ -68,7 +68,17 @@ pub fn tick(p: &mut dyn Painter, r: Rect, on: bool, words: &str, t: &Theme, acce
     let b = Rect::new(r.x, r.y + (r.h - 18) / 2, 18, 18);
     if on {
         p.round(b, 5.0, &mut |_, _, _| rgba(accent.0, accent.1, accent.2, 255));
-        p.icon("ok", b.x + 1, b.y + 1, (255, 255, 255));
+        // the tick drawn by strokes, never an icon (an icon set's "ok" may be a ticked circle), as
+        // Phai OS's installer drew its own (lifted from phai-display's draw_setup): white on a dark
+        // box, dark on a light one (an amber warning's)
+        let light = accent.0 as u32 * 299 + accent.1 as u32 * 587 + accent.2 as u32 * 114 > 160_000;
+        let ink = if light { rgba(20, 30, 10, 255) } else { rgba(255, 255, 255, 255) };
+        for k in 0..4 {
+            p.fill(Rect::new(b.x + 4 + k, b.y + 8 + k, 2, 2), ink);
+        }
+        for k in 0..6 {
+            p.fill(Rect::new(b.x + 7 + k, b.y + 11 - k, 2, 2), ink);
+        }
     } else {
         let rim = Theme::solid(t.dim);
         p.round(b, 5.0, &mut |_, _, d| if d > -1.4 { rim } else { 0 });
