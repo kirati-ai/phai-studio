@@ -4,6 +4,7 @@
 
 pub mod cursor;
 pub mod draw;
+pub mod ico;
 pub mod path;
 pub mod png;
 pub mod xml;

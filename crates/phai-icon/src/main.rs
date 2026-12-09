@@ -10,6 +10,8 @@ Usage:
                                        (in a folder cursors/: fixed colours, and a hotspot)
   phai-icon draw FILE SIZE OUT.png [RRGGBB]
                                        draw FILE at SIZE x SIZE pixels (colour 000000)
+  phai-icon ico FILE OUT.ico           a program's icon in colour drawn at 16 to 256 pixels into
+                                       an .ico (what Cargo.toml's [package.metadata.phai] icon names)
   phai-icon sheet DIR OUT SIZE...      draw every icon of DIR at each SIZE into OUT/SIZE/NAME.png
   phai-icon contact DIR OUT.png SIZE...
                                        every icon of DIR at each SIZE in one picture, in rows, on a
@@ -79,6 +81,14 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("draw") if args.len() >= 4 => {
             let size: usize = args[2].parse().ok().filter(|s| (1..=1024).contains(s)).ok_or("SIZE is 1 to 1024")?;
             draw_to(&load(&args[1])?, size, std::path::Path::new(&args[3]), colour(args.get(4))?)
+        }
+        Some("ico") if args.len() >= 3 => {
+            let text = std::fs::read_to_string(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
+            let ico = phai_icon::ico::from_svg(&text).map_err(|e| format!("{}:
+{e}", args[1]))?;
+            std::fs::write(&args[2], &ico).map_err(|e| format!("{}: {e}", args[2]))?;
+            println!("{}: {} pictures, {} bytes", args[2], phai_icon::ico::SIZES.len(), ico.len());
+            Ok(())
         }
         Some("sheet") if args.len() >= 4 => {
             let dir = std::path::Path::new(&args[1]);
