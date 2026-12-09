@@ -479,6 +479,9 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     };
     // the categories seen, one past each end (a line runs on to the edge)
     let (i0, i1) = if scatter { (0, n.saturating_sub(1)) } else { ((v0.floor().max(0.0)) as usize, ((v1.ceil()) as usize).min(n.saturating_sub(1))) };
+    // with a forecast, the places past the last category (Office draws their gridlines, ticks and table columns, empty)
+    let slots = if scatter { n } else { n + forward as usize };
+    let last_slot = if scatter { i1 } else { ((v1.ceil().max(0.0)) as usize).min(slots.saturating_sub(1)) };
     let seen = |i: usize| -> bool {
         match &xvals {
             Some(xs) => xs[i] >= v0 && xs[i] <= v1,
@@ -730,7 +733,7 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     // --- the categories' gridlines between them (Office's column, bar and line charts), or on them with a table ---
     let own_grid = !scatter && n > 0 && (c.x.between || table.is_some());
     if own_grid {
-        let (first, last) = (i0.min(n - 1), i1.min(n - 1));
+        let (first, last) = (i0.min(n - 1), last_slot.max(i0.min(n - 1)));
         // thousands of categories: a line every so many, never closer than three pixels
         let every = ((px(3.0) / slot.max(0.01)).ceil() as usize).max(1);
         let half = slot / 2.0;
@@ -822,6 +825,16 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
                     }
                     name(s, p, &c.data.labels[i]);
                 }
+                // a forecast's places: their gridlines, no names
+                if !own_grid {
+                    for i in (n.max(start)..=last_slot).step_by(every) {
+                        let p = pos(i).round();
+                        if (across && (p < plot.top - 1.0 || p > plot.bottom + 1.0)) || (!across && (p < plot.left - 1.0 || p > plot.right + 1.0)) {
+                            continue;
+                        }
+                        grid_line(s, p, c.x.grid, lk.grid, !across);
+                    }
+                }
             }
         }
     }
@@ -830,10 +843,12 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
     if let Some(keys) = table {
         let (x0, top_y) = if across { (r.left + pad, plot.bottom + px(20.0)) } else { (r.left + pad, plot.bottom) };
         let name_r = if across { x0 + table_name_w } else { plot.left };
-        // each category's column: under its slot, or (bars, whose categories go down) the width shared
-        let col_w = if across { (plot.right - name_r) / n.max(1) as f32 } else { slot };
+        // each category's column: under its slot, or (bars, whose categories go down) the width shared; a forecast's
+        // places get columns of their own, empty
+        let cols = slots.max(n);
+        let col_w = if across { (plot.right - name_r) / cols.max(1) as f32 } else { slot };
         let col_mid = |i: usize| if across { name_r + col_w * (i as f32 + 0.5) } else { pos(i) };
-        let right = if across { plot.right } else { (pos(n - 1) + slot / 2.0).min(plot.right) };
+        let right = if across { plot.right } else { (pos(cols - 1) + slot / 2.0).min(plot.right) };
         let left_of_cols = if across { name_r } else { (pos(0) - slot / 2.0).max(plot.left) };
         let rows = table_rows.len() + 1;
         // its lines: across each row from the names' column (the corner above the names left open), down each
@@ -846,8 +861,8 @@ pub(crate) fn draw(c: &mut Chart, s: &mut dyn Surface, r: Rect, top: f32, scale:
         let bottom = top_y + row_h * rows as f32;
         s.fill_rect(x0.round(), top_y + row_h, 1.0, bottom - top_y - row_h, lk.grid);
         let every = ((px(3.0) / col_w.max(0.01)).ceil() as usize).max(1);
-        for i in (0..=n).step_by(every) {
-            let x = (col_mid(i.min(n - 1)) + if i == n { col_w / 2.0 } else { -col_w / 2.0 }).round();
+        for i in (0..=cols).step_by(every) {
+            let x = (col_mid(i.min(cols - 1)) + if i == cols { col_w / 2.0 } else { -col_w / 2.0 }).round();
             if x >= left_of_cols - 1.0 && x <= right + 1.0 {
                 s.fill_rect(x, top_y, 1.0, bottom - top_y, lk.grid);
             }

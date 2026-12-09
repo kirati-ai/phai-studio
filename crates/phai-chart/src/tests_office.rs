@@ -175,6 +175,50 @@ fn labels_stand_where_they_are_placed() {
     assert_eq!(ValueWords::from_name("category").join("s", "A", "1"), "A");
 }
 
+/// A forecast's places past the last category, as Office draws them: their gridlines between them (seven for four
+/// and two ahead) and empty columns of the data table under them (seven edges); no names there; on bars too; a
+/// forecast of a thousand places stays within the axis.
+#[test]
+fn a_forecast_s_places_get_gridlines_and_table_columns() {
+    let vertical = |p: &Paper, plot: Rect| p.rects.iter().filter(|r| r.2 == 1.0 && (r.3 - (plot.bottom - plot.top)).abs() < 1.0).count();
+    let mut c = sample("column");
+    c.set("x_grid", "solid");
+    c.set("x_between", "yes");
+    c.set_series(0, "trend", "linear");
+    c.set_series(0, "trend_forward", "2");
+    let p = draw(&mut c, 600.0, 400.0);
+    assert_eq!(vertical(&p, c.plot), 7, "four categories and two ahead: seven lines between");
+    // the last line at the plot's right edge, under the forecast's end
+    let right = p.rects.iter().filter(|r| r.2 == 1.0 && (r.3 - (c.plot.bottom - c.plot.top)).abs() < 1.0).map(|r| r.0).fold(f32::MIN, f32::max);
+    assert!((right - c.plot.right).abs() <= 2.0, "{right} {:?}", c.plot);
+    // the table: an edge for each of the six places and one more, from the plot's left to its right
+    c.set("x_grid", "none");
+    c.set("data_table", "show");
+    let p = draw(&mut c, 600.0, 400.0);
+    let table_top = c.plot.bottom;
+    let edges: Vec<f32> = p.rects.iter().filter(|r| r.2 == 1.0 && r.1 >= table_top - 1.0 && r.3 > 20.0).map(|r| r.0).collect();
+    assert!(edges.len() >= 7, "{edges:?}");
+    let widest = edges.iter().copied().fold(f32::MIN, f32::max);
+    assert!((widest - c.plot.right).abs() <= 2.0, "the table under the forecast too: {widest} {:?}", c.plot);
+    for cat in ["A", "B", "C", "D"] {
+        assert_eq!(p.words.iter().filter(|w| w.0 == cat).count(), 1, "{cat}");
+    }
+    // bars (their categories down, the table's columns shared across)
+    let mut b = sample("bar");
+    b.set("data_table", "show");
+    b.set_series(0, "trend", "linear");
+    b.set_series(0, "trend_forward", "2");
+    draw(&mut b, 600.0, 400.0);
+    // what if: a thousand places ahead (the most), a table and gridlines: drawn in time, within the plot
+    c.set("x_grid", "solid");
+    c.set_series(0, "trend_forward", "5000");
+    let t = std::time::Instant::now();
+    let p = draw(&mut c, 600.0, 400.0);
+    assert!(t.elapsed().as_secs_f32() < 5.0);
+    assert!(p.rects.iter().filter(|r| r.2 == 1.0).all(|r| r.0 <= c.plot.right + 2.0), "nothing past the plot");
+    assert!(vertical(&p, c.plot) <= 400, "thinned: {}", vertical(&p, c.plot));
+}
+
 /// The categories' gridlines between them (five for four), their minor ones at their middles.
 #[test]
 fn category_gridlines_stand_between() {
