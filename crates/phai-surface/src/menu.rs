@@ -22,6 +22,14 @@
 //! a small drawn table; phai-office's ปล้องไผ่, 2026-12-08): [`MenuItem::cards`], each card its own
 //! id, words (said when the pointer rests on it) and picture; headings between rows of cards make
 //! the gallery's sections. The menu is as wide as its widest row of cards.
+//!
+//! A gallery of icons (Word's แทรก > รูปร่าง: a hundred and seventy shapes in nine groups; phai-office's
+//! ใบไผ่, 2026-12-09): a row of cards with the class `icons` has no paper or rim round each card; its
+//! pictures are masks (only their alpha is read) drawn in the theme's words colour, so one picture
+//! serves every theme; the card under the pointer is lit as a row is. With the class `x2` a row's
+//! pictures are made at twice the size they are shown, sharp on a screen up to twice as fine. In
+//! every row of cards, the card under the pointer says its words in a tip under it (over it at the
+//! menu's foot), once its light is more than half on.
 
 use crate::{fit, fit_face, rgba, Painter, Picture, Rect, Rgb, Theme};
 
@@ -93,11 +101,21 @@ impl MenuItem {
     pub fn cards(cards: Vec<Card>) -> MenuItem {
         MenuItem { cards, ..MenuItem::default() }
     }
-    /// A card's size in this row: the largest picture and its room.
+    /// A card's size in this row: the largest picture as shown (half its pixels with the class
+    /// `x2`) and its room.
     fn card_size(&self) -> (i32, i32) {
+        let (w, h) = self.shown_size();
+        (w + 2 * CARD_PAD, h + 2 * CARD_PAD)
+    }
+    /// The largest picture of this row as it is shown.
+    fn shown_size(&self) -> (i32, i32) {
         let w = self.cards.iter().map(|c| c.picture.w as i32).max().unwrap_or(0);
         let h = self.cards.iter().map(|c| c.picture.h as i32).max().unwrap_or(0);
-        (w + 2 * CARD_PAD, h + 2 * CARD_PAD)
+        if self.is("x2") {
+            ((w + 1) / 2, (h + 1) / 2)
+        } else {
+            (w, h)
+        }
     }
     /// Where each card of this row lies in the row's place `r`.
     pub fn card_rects(&self, r: Rect) -> Vec<Rect> {
@@ -1202,6 +1220,7 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
         draw_arrow(p, up, true, f.scroll > 0, lit("^up"), t);
         draw_arrow(p, down, false, f.scroll < f.max_scroll(), lit("^down"), t);
     }
+    draw_card_tip(p, m, &f, m.room.unwrap_or(area), t, lit);
     // the side menu open, beside its row, on a sheet of its own
     if let (Some(i), Some((side, places))) = (m.sub_open, m.sub_frame(area)) {
         sheet(p, side, t, look);
@@ -1288,9 +1307,29 @@ fn draw_grid(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, at: Optio
 }
 
 /// A row of picture cards: each picture on white in a thin rim, the one under the pointer lit, the
-/// one in force ringed in the accent.
+/// one in force ringed in the accent. A row of `icons`: each picture a mask in the theme's words
+/// colour on the menu's own paper, the one under the pointer lit as a row is.
 fn draw_cards(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32) {
     let a = t.accent;
+    if item.is("icons") {
+        for (c, cr) in item.cards.iter().zip(item.card_rects(r)) {
+            let k = lit(&c.id);
+            if k > 0.01 {
+                p.round(cr, 4.0, &mut |_, _, _| t.lit((40.0 * k.min(1.2)) as u8));
+            }
+            if c.chosen {
+                p.round(cr, 4.0, &mut |_, _, d| if d > -1.6 { rgba(a.0, a.1, a.2, 255) } else { 0 });
+            }
+            let pic = &c.picture;
+            if pic.w == 0 || pic.h == 0 || pic.rgba.len() < pic.w * pic.h * 4 {
+                continue;
+            }
+            let ink: Vec<u8> = pic.rgba.chunks_exact(4).flat_map(|px| [t.text.0, t.text.1, t.text.2, px[3]]).collect();
+            let (pw, ph) = if item.is("x2") { ((pic.w as i32 + 1) / 2, (pic.h as i32 + 1) / 2) } else { (pic.w as i32, pic.h as i32) };
+            p.image(&ink, pic.w, pic.h, Rect::new(cr.x + (cr.w - pw) / 2, cr.y + (cr.h - ph) / 2, pw, ph));
+        }
+        return;
+    }
     for (c, cr) in item.cards.iter().zip(item.card_rects(r)) {
         let k = lit(&c.id);
         let rim = if c.chosen {
@@ -1306,6 +1345,37 @@ fn draw_cards(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dy
         let (pw, ph) = (pic.w as i32, pic.h as i32);
         p.image(&pic.rgba, pic.w, pic.h, Rect::new(cr.x + (cr.w - pw) / 2, cr.y + (cr.h - ph) / 2, pw, ph));
     }
+}
+
+/// The words of the card under the pointer (the one lit most, past half), in a tip under it, or
+/// over it where the window (`area`) ends; kept inside the window. Nothing when no card is lit.
+fn draw_card_tip(p: &mut dyn Painter, m: &Menu, f: &MenuFrame, area: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32) {
+    let mut best: Option<(f32, &Card, Rect)> = None;
+    for (_, item, r) in m.shown(f) {
+        if item.cards.is_empty() {
+            continue;
+        }
+        for (c, cr) in item.cards.iter().zip(item.card_rects(r)) {
+            let k = lit(&c.id);
+            if k > 0.5 && !c.words.trim().is_empty() && cr.bottom() > f.view.y && cr.y < f.view.bottom() && best.as_ref().is_none_or(|b| k > b.0) {
+                best = Some((k, c, cr));
+            }
+        }
+    }
+    let Some((_, c, cr)) = best else { return };
+    let size = crate::desktop::or_own(11.0);
+    let room = (area.w - 8).clamp(0, 480);
+    let words = fit(p, c.words.trim(), size, false, (room - 14).max(0) as f32);
+    let w = ((p.width(&words, size, false).ceil() as i32) + 14).min(room);
+    let h = (size * 2.0).round() as i32;
+    let x = (cr.x + cr.w / 2 - w / 2).clamp(area.x + 4, (area.right() - 4 - w).max(area.x + 4));
+    let y = if cr.bottom() + 4 + h <= area.bottom() - 2 { cr.bottom() + 4 } else { (cr.y - 4 - h).max(area.y) };
+    let tip = Rect::new(x, y, w, h);
+    p.round(tip.grow(1), 5.0, &mut |_, _, _| rgba(0, 0, 0, 40));
+    let (bg, rim) = (Theme::solid(t.menu), rgba(t.dim.0, t.dim.1, t.dim.2, 90));
+    p.round(tip, 4.0, &mut |_, _, d| if d > -1.0 { rim } else { bg });
+    let base = y + (h as f32 / 2.0 + size * 0.42).round() as i32;
+    p.text(&words, size, x + 7, base, t.text, false);
 }
 
 /// One row of a menu at `r`, lit by `k` (0 to 1).
@@ -1518,6 +1588,101 @@ mod tests {
         let mut p = Pics(0);
         draw(&mut p, &m, area, &Theme::LIGHT, &|_| 0.0);
         assert_eq!(p.0, 10);
+    }
+
+    /// Word's shapes gallery (phai-office's ใบไผ่): rows of `icons x2` cards are their pictures at half
+    /// size, masks in the theme's words colour with no paper, the card under the pointer says its
+    /// name in a tip kept inside the menu; any row of cards says its card's words.
+    #[test]
+    fn a_gallery_of_icons_draws_masks_in_the_theme_s_colour_and_names_the_one_pointed_at() {
+        // a 40 x 40 mask: an inked square in its middle
+        let mut px = vec![0u8; 40 * 40 * 4];
+        for y in 10..30 {
+            for x in 10..30 {
+                px[(y * 40 + x) * 4 + 3] = 255;
+            }
+        }
+        let pic = Picture::new(40, 40, px);
+        let card = |id: &str, words: &str| Card { id: id.into(), words: words.into(), picture: pic.clone(), chosen: false };
+        let row = |from: usize| MenuItem::cards((from..from + 12).map(|k| card(&format!("shape:{k}"), &format!("รูปร่างที่ {k}"))).collect()).class("icons x2");
+        let items = vec![MenuItem::heading("รูปร่างพื้นฐาน"), row(0), row(12), MenuItem::heading("ไม่มีชื่อ"), MenuItem::cards(vec![card("shape:x", "  ")]).class("icons x2")];
+        let m = Menu::from_bar(items, "", Rect::new(100, 20, 80, 30));
+        let area = Rect::new(0, 0, 1360, 800);
+        let (paper, rows) = m.places(area);
+        // 20 px shown and 4 round it: 28 a card, twelve and their gaps across
+        assert_eq!(rows[1].h, 20 + 8 + 4);
+        assert!(m.width >= 12 * (28 + 4), "{}", m.width);
+        let cards = m.items[2].card_rects(rows[2]);
+        assert_eq!((cards[0].w, cards[0].h), (28, 28));
+        assert_eq!(m.hit(area, cards[5].x + 14, cards[5].y + 14), MenuHit::Item("shape:17".into()));
+        #[derive(Default)]
+        struct Seen {
+            images: Vec<(Rect, (u8, u8, u8), usize)>,
+            words: Vec<(String, i32, i32)>,
+            white: usize,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                if r.w < 60 && r.h < 60 && paint(r.x + r.w / 2, r.y + r.h / 2, -5.0) == rgba(255, 255, 255, 255) {
+                    self.white += 1;
+                }
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, y: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.words.push((s.into(), x, y));
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 6.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn image(&mut self, rgba: &[u8], w: usize, h: usize, d: Rect) {
+                if w != 40 {
+                    return;
+                }
+                let inked = rgba.chunks_exact(4).filter(|p| p[3] == 255).count();
+                assert_eq!((w, h, d.w, d.h), (40, 40, 20, 20), "twice the pixels, shown at half");
+                let mid = &rgba[(20 * 40 + 20) * 4..(20 * 40 + 20) * 4 + 4];
+                self.images.push((d, (mid[0], mid[1], mid[2]), inked));
+            }
+        }
+        for theme in [Theme::LIGHT, Theme::default()] {
+            let mut p = Seen::default();
+            draw(&mut p, &m, area, &theme, &|id| if id == "shape:17" { 1.0 } else { 0.0 });
+            assert_eq!(p.images.len(), 25);
+            assert!(p.images.iter().all(|(_, c, n)| *c == theme.text && *n == 400), "the mask's ink in the theme's words colour");
+            assert_eq!(p.white, 0, "no paper of their own");
+            let tip = p.words.iter().find(|w| w.0 == "รูปร่างที่ 17").expect("the card pointed at named");
+            assert!(tip.2 > cards[5].bottom() && tip.1 >= paper.x && tip.1 < paper.right(), "under its card: {tip:?}");
+            assert!(!p.words.iter().any(|w| w.0.starts_with("รูปร่างที่ ") && w.0 != "รูปร่างที่ 17"));
+        }
+        // nothing lit, or lit under half, or a card with no words: no tip
+        for k in [0.0, 0.4] {
+            let mut p = Seen::default();
+            draw(&mut p, &m, area, &Theme::LIGHT, &|_| k);
+            assert!(!p.words.iter().any(|w| w.0.starts_with("รูปร่างที่")), "{k}");
+        }
+        let mut p = Seen::default();
+        draw(&mut p, &m, area, &Theme::LIGHT, &|id| if id == "shape:x" { 1.0 } else { 0.0 });
+        assert_eq!(p.words.iter().filter(|w| w.0.trim().is_empty()).count(), 0);
+        // a card at the window's foot: its tip over it, inside the window
+        let named = Menu::from_bar(vec![MenuItem::cards(vec![card("only", "ดาว: 5 แฉก")]).class("icons x2")], "", Rect::new(100, 20, 80, 30));
+        for area in [area, Rect::new(0, 0, 400, 70)] {
+            let mut p = Seen::default();
+            draw(&mut p, &named, area, &Theme::LIGHT, &|_| 1.0);
+            let (_, nr) = named.places(area);
+            let only = named.items[0].card_rects(nr[0])[0];
+            let tip = p.words.iter().find(|w| w.0 == "ดาว: 5 แฉก").unwrap();
+            assert!(tip.2 <= only.y || tip.2 > only.bottom(), "beside its card, not over it: {tip:?} {only:?}");
+            assert!(tip.2 > area.y && tip.2 < area.bottom() && tip.1 >= area.x, "{tip:?} in {area:?}");
+        }
+        // an ordinary row of cards (colours) says its card's words too
+        let swatch = Picture::new(16, 16, vec![255u8; 16 * 16 * 4]);
+        let colours = Menu::from_bar(vec![MenuItem::cards(vec![Card { id: "c:1".into(), words: "แดง".into(), picture: swatch, chosen: false }])], "", Rect::new(100, 20, 80, 30));
+        let mut p = Seen::default();
+        draw(&mut p, &colours, area, &Theme::LIGHT, &|_| 1.0);
+        assert!(p.words.iter().any(|w| w.0 == "แดง") && p.white >= 1, "{}", p.white);
     }
 
     #[test]
