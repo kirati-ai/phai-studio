@@ -70,6 +70,11 @@ pub struct Row {
     /// A tick box at the row's left in a details view, ticked or not (รากไผ่: the folders to
     /// delete, 2026-12-09); a click on it is [`ListHit::Check`]. None: no box.
     pub check: Option<bool>,
+    /// Words found by a search, lit behind them as Outlook's list lights them: byte ranges of
+    /// [`Row::words`] and of [`Row::more`] (in order; a range past the words cut to fit is not drawn,
+    /// one not on a letter's edge is left out). สารไผ่'s search box, 2026-12-09.
+    pub hits: Vec<(usize, usize)>,
+    pub more_hits: Vec<(usize, usize)>,
 }
 
 impl Row {
@@ -81,6 +86,16 @@ impl Row {
         Row { words: words.into(), heading: true, ..Row::default() }
     }
     /// With a second line.
+    /// Words found by a search in [`Row::words`] (byte ranges), lit behind them.
+    pub fn hits(mut self, ranges: Vec<(usize, usize)>) -> Row {
+        self.hits = ranges;
+        self
+    }
+    /// Words found by a search in [`Row::more`] (byte ranges), lit behind them.
+    pub fn more_hits(mut self, ranges: Vec<(usize, usize)>) -> Row {
+        self.more_hits = ranges;
+        self
+    }
     pub fn more(mut self, s: impl Into<String>) -> Row {
         self.more = s.into();
         self
@@ -850,6 +865,29 @@ pub fn draw_desktop(p: &mut dyn Painter, r: Rect, l: &List, lit: &dyn Fn(usize) 
 }
 
 /// The light behind a row chosen (stronger while the list has the keyboard).
+/// The words found lit behind `drawn` (the words as drawn: `whole` itself, or a cut of it ending in
+/// "…"), its letters starting at `x`, their baseline `base`: the theme's accent, softly. Ranges past
+/// the cut, empty, reversed or not on a letter's edge are left out; at most 64 (a page of hits draws
+/// quickly).
+fn draw_hits(p: &mut dyn Painter, (drawn, whole): (&str, &str), hits: &[(usize, usize)], (x, base): (i32, i32), size: f32, t: &Theme) {
+    if hits.is_empty() || drawn.is_empty() {
+        return;
+    }
+    let kept = if drawn == whole { drawn.len() } else { drawn.strip_suffix('…').map_or(0, str::len) };
+    let a = t.accent;
+    for &(from, to) in hits.iter().take(64) {
+        let to = to.min(kept);
+        if from >= to || !drawn.is_char_boundary(from) || !drawn.is_char_boundary(to) {
+            continue;
+        }
+        let x0 = x + p.width(&drawn[..from], size, false).round() as i32;
+        let x1 = x + p.width(&drawn[..to], size, false).round() as i32;
+        let top = base - (size * 0.98).round() as i32;
+        let r = Rect::new(x0 - 1, top, (x1 - x0 + 2).max(2), (size * 1.32).round() as i32);
+        p.round(r, 3.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 96));
+    }
+}
+
 fn light(p: &mut dyn Painter, r: Rect, radius: f32, focused: bool, t: &Theme) {
     let a = t.accent;
     p.round(r, radius, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, if focused { 80 } else { 50 }));
@@ -1274,11 +1312,15 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         let lift = if row.meter.is_some() && !two { 4 } else { 0 };
         if two {
             let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + 26, y + 45) };
+            draw_hits(p, (&words, &row.words), &row.hits, (x, wb), size, t);
             p.text(&words, size, x, wb, t.text, false);
             let more = fit(p, &row.more, 12.0, false, room);
+            draw_hits(p, (&more, &row.more), &row.more_hits, (x, mb), 12.0, t);
             p.text(&more, 12.0, x, mb, t.dim, false);
         } else {
-            p.text(&words, 14.0, x, y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32 - lift, t.text, false);
+            let base = y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32 - lift;
+            draw_hits(p, (&words, &row.words), &row.hits, (x, base), 14.0, t);
+            p.text(&words, 14.0, x, base, t.text, false);
         }
         if let Some(v) = row.meter {
             let track = Rect::new(x, y + h - 8, (words_end - x - 4).max(10), 3);
@@ -1917,5 +1959,44 @@ mod tests {
         // none: nothing drawn, no panic
         let none = List { view: View::People, ..List::default() };
         assert_eq!(hit(r, &none, 640, 450), None);
+    }
+    /// Words found lit behind them, where they stand: in the words and in the second line; one past
+    /// the cut, one off a letter's edge, an empty or reversed one: none drawn, no fault.
+    #[test]
+    fn words_found_are_lit_where_they_stand() {
+        #[derive(Default)]
+        struct Lit(Vec<Rect>, Vec<(String, i32)>);
+        impl Painter for Lit {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push(r);
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                self.1.push((s.to_string(), x));
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let who = "สมชาย ใจดี";
+        let at = who.find("ใจ").unwrap();
+        let more = "ประชุม พรุ่งนี้";
+        let m = more.find("พรุ่ง").unwrap();
+        let row = Row::new("a", who).more(more).hits(vec![(at, at + "ใจ".len()), (1, 2), (5, 5), (9, 3), (999, 1000)]).more_hits(vec![(m, m + "พรุ่ง".len())]);
+        let l = List::new(vec![row]);
+        let mut p = Lit::default();
+        draw(&mut p, Rect::new(0, 0, 600, 200), &l, false, "", &Theme::LIGHT);
+        let x = p.1.iter().find(|(s, _)| s == who).unwrap().1;
+        let mx = p.1.iter().find(|(s, _)| s == more).unwrap().1;
+        let lit: Vec<(i32, i32)> = p.0.iter().map(|r| (r.x, r.w)).collect();
+        assert_eq!(lit, vec![(x + 60 - 1, 20 + 2), (mx + 70 - 1, 50 + 2)], "{lit:?}");
+        // cut to fit: a hit past the cut is not drawn
+        let row = Row::new("b", "ก".repeat(200)).more("x").hits(vec![(3 * 190, 3 * 195)]);
+        let mut p = Lit::default();
+        draw(&mut p, Rect::new(0, 0, 300, 200), &List::new(vec![row]), false, "", &Theme::LIGHT);
+        assert!(p.0.is_empty(), "{:?}", p.0);
     }
 }
