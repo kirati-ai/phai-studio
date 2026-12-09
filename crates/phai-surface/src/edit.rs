@@ -15,13 +15,17 @@ pub struct Edit {
     pub top: usize,
     /// Where a choice of words starts when some are chosen (they run from here to the caret).
     pub anchor: Option<usize>,
+    /// Words the program marks (byte ranges of the text): a search's words found in a mail being
+    /// read (สารไผ่, 2026-12-09), lit softly behind them in the theme's accent. Gone when the words
+    /// change; a range off the text or off a letter's edge is not drawn.
+    pub marks: Vec<(usize, usize)>,
 }
 
 impl Edit {
     pub fn new(text: impl Into<String>) -> Edit {
         let text = text.into();
         let caret = text.len();
-        Edit { text, caret, top: 0, anchor: None }
+        Edit { text, caret, top: 0, anchor: None, marks: Vec::new() }
     }
 
     /// Chooses all the words (the caret at their end): what is typed next replaces them.
@@ -175,6 +179,7 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
         match k {
             EditKey::Char(c) if single && c == '\n' => return false,
             EditKey::Char(_) | EditKey::Backspace | EditKey::Delete => {
+                e.marks.clear();
                 e.text.replace_range(a..b, "");
                 e.caret = a;
                 if matches!(k, EditKey::Backspace | EditKey::Delete) {
@@ -182,6 +187,7 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
                 }
             }
             EditKey::Enter if !single => {
+                e.marks.clear();
                 e.text.replace_range(a..b, "");
                 e.caret = a;
             }
@@ -205,12 +211,14 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
             if single && c == '\n' {
                 return false;
             }
+            e.marks.clear();
             e.text.insert(e.caret, c);
             e.caret += c.len_utf8();
             // a mark typed joins the letter before it: the caret stays after the whole letter
             true
         }
         EditKey::Enter if !single => {
+            e.marks.clear();
             e.text.insert(e.caret, '\n');
             e.caret += 1;
             true
@@ -219,11 +227,13 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
         EditKey::Backspace if e.caret > 0 => {
             // one character back (a tone mark typed by mistake goes alone, as Thai typists expect)
             let c = e.text[..e.caret].chars().next_back().map(char::len_utf8).unwrap_or(1);
+            e.marks.clear();
             e.text.replace_range(e.caret - c..e.caret, "");
             e.caret -= c;
             true
         }
         EditKey::Delete if e.caret < e.text.len() => {
+            e.marks.clear();
             e.text.replace_range(e.caret..next, "");
             true
         }
@@ -267,7 +277,8 @@ pub const DOT: char = '•';
 pub fn masked(p: &mut dyn Painter, e: &Edit) -> Edit {
     let stops = p.stops(&e.text);
     let at = |b: usize| stops.iter().filter(|&&s| s > 0 && s <= b).count() * DOT.len_utf8();
-    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at) }
+    // a password marks nothing (where its words are would show)
+    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new() }
 }
 
 /// The place in the words of a password box for a place among its dots.
@@ -333,6 +344,7 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
         }
         let from = if focused { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
         let to = line_to(p, &e.text, from, size, inner.w as f32);
+        mark(p, e, (from, to), inner.x, y, size, t);
         if let Some((a, b)) = chosen {
             // the words chosen as Chrome shows them: a solid band in the accent, white words on it
             let (a, b) = (a.clamp(from, to), b.clamp(from, to));
@@ -366,6 +378,7 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
     }
     for (i, &(s, en)) in lines.iter().enumerate().skip(top).take(rows) {
         let y = inner.y + (i - top) as i32 * line_h + (line_h as f32 * 0.7) as i32;
+        mark(p, e, (s, en), inner.x, y, size, t);
         if let Some((a, b)) = chosen.filter(|(a, b)| *a < en.max(s + 1) && *b > s) {
             let (a, b) = (a.clamp(s, en), b.clamp(s, en));
             let x0 = inner.x + p.width(&e.text[s..a], size, false).round() as i32;
@@ -379,6 +392,21 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
         }
     }
     top
+}
+
+/// The program's marks that fall in the line `s..en` of `e`'s words (drawn from `x`, baseline `y`), lit
+/// behind them: at most 64 a line, none off the text or a letter's edge.
+fn mark(p: &mut dyn Painter, e: &Edit, (s, en): (usize, usize), x: i32, y: i32, size: f32, t: &crate::Theme) {
+    let a = t.accent;
+    for &(from, to) in e.marks.iter().filter(|(a, b)| *a < en && *b > s).take(64) {
+        let (from, to) = (from.clamp(s, en), to.clamp(s, en));
+        if from >= to || !e.text.is_char_boundary(from) || !e.text.is_char_boundary(to) || !e.text.is_char_boundary(s) {
+            continue;
+        }
+        let x0 = x + p.width(&e.text[s..from], size, false).round() as i32;
+        let x1 = x + p.width(&e.text[s..to], size, false).round() as i32;
+        p.round(Rect::new(x0 - 1, y - (size * 0.98).round() as i32, (x1 - x0 + 2).max(2), (size * 1.32).round() as i32), 3.0, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 96));
+    }
 }
 
 #[cfg(test)]
@@ -501,5 +529,57 @@ mod tests {
         let r = Rect::new(0, 0, 300, 200);
         click(&mut p, &mut e, r, 0, false, 12 + 31, 8 + 26 + 5);
         assert_eq!(&e.text[..e.caret], "abcdef\nxy", "second line, after its third column: its end");
+    }
+
+    /// A program's marks lit behind the words where they stand, on each line they fall on (one across
+    /// a line's end on both); off the text, off a letter's edge, empty: none; a password marks nothing;
+    /// typing takes them away.
+    #[test]
+    fn marks_are_lit_where_they_stand_until_the_words_change() {
+        #[derive(Default)]
+        struct Lit(Vec<Rect>, Vec<(String, i32, i32)>);
+        impl Painter for Lit {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push(r);
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, y: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.1.push((s.to_string(), x, y));
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let text = "สวัสดี ประชุม\nพรุ่งนี้ประชุม";
+        let a = text.find("ประชุม").unwrap();
+        let b = text.rfind("ประชุม").unwrap();
+        let mut e = Edit::new(text);
+        e.marks = vec![(a, a + "ประชุม".len()), (b, b + "ประชุม".len()), (1, 2), (9999, 10000), (5, 5)];
+        let t = crate::Theme::LIGHT;
+        let mut p = Lit::default();
+        draw_in(&mut p, &e, Rect::new(0, 0, 600, 300), 14, false, false, 0.0, "", &t);
+        // the box's own round first (a field), then the two marks
+        let marks: Vec<Rect> = p.0.iter().copied().filter(|r| r.w < 600).collect();
+        assert_eq!(marks.len(), 2, "{marks:?}");
+        let line1 = p.1.iter().find(|x| x.0.starts_with("สวัสดี")).unwrap().clone();
+        let line2 = p.1.iter().find(|x| x.0.starts_with("พรุ่งนี้")).unwrap().clone();
+        assert_eq!(marks[0].x, line1.1 + "สวัสดี ".chars().count() as i32 * 10 - 1);
+        assert_eq!(marks[1].x, line2.1 + "พรุ่งนี้".chars().count() as i32 * 10 - 1);
+        assert!(marks[0].y < line1.2 && marks[1].y < line2.2 && marks[0].y < marks[1].y);
+        // across a line's end: lit on both lines
+        let mut across = Edit::new("กข\nคง");
+        across.marks = vec![(3, "กข\nค".len())];
+        let mut p = Lit::default();
+        draw_in(&mut p, &across, Rect::new(0, 0, 600, 300), 14, false, false, 0.0, "", &t);
+        assert_eq!(p.0.iter().filter(|r| r.w < 600).count(), 2);
+        // a password: its marks are not drawn (nor kept in what is drawn)
+        let mut p = Lit::default();
+        assert!(masked(&mut p, &e).marks.is_empty());
+        // typing takes them away
+        key(&mut p, &mut e, EditKey::Char('ก'), false, 14.0, 600.0);
+        assert!(e.marks.is_empty());
     }
 }
