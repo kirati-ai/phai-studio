@@ -102,25 +102,24 @@ pub fn face_colour(name: &str) -> (u8, u8, u8) {
     FACE_COLOURS[(h % FACE_COLOURS.len() as u32) as usize]
 }
 
-/// The letter of `name`'s face: its first letter or digit with its marks, past quotes, brackets
-/// and a leading Thai vowel (เ แ โ ใ ไ), a Latin one in capital; "?" when it has none.
-pub fn face_letter(p: &mut dyn Painter, name: &str) -> String {
-    let rest = name.trim_start_matches(|c: char| !c.is_alphanumeric());
-    if rest.is_empty() {
-        return "?".into();
-    }
-    let first = crate::dock::first_letter(p, rest);
-    if first.is_empty() {
-        return "?".into();
-    }
-    first.to_uppercase()
+/// The letter of `name`'s face: its first letter or digit alone (a Thai consonant without the
+/// vowels and tone marks over and under it: ฝ of ฝ่ายบุคคล), past quotes, brackets and a leading Thai
+/// vowel (เ แ โ ใ ไ), a Latin one in capital; "?" when it has none.
+pub fn face_letter(name: &str) -> String {
+    let first = name.chars().find(|c| c.is_alphanumeric() && !matches!(c, 'เ'..='ไ') && !is_thai_mark(*c));
+    first.map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect())
+}
+
+/// A Thai vowel or tone mark written over or under its consonant (U+0E31, U+0E34-0E3A, U+0E47-0E4E).
+fn is_thai_mark(c: char) -> bool {
+    matches!(c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)
 }
 
 /// Draws `name`'s face in the square `r`: the disc, the letter in white in its middle.
 fn draw_face(p: &mut dyn Painter, r: Rect, name: &str) {
     let c = face_colour(name);
     p.round(r, r.w as f32 / 2.0, &mut |_, _, _| crate::rgba(c.0, c.1, c.2, 255));
-    let letter = face_letter(p, name);
+    let letter = face_letter(name);
     let size = (r.h as f32 * 0.46).max(8.0);
     let w = p.width(&letter, size, true);
     p.text(&letter, size, r.x + ((r.w as f32 - w) / 2.0).round() as i32, r.y + (r.h as f32 / 2.0 + size * 0.36).round() as i32, (255, 255, 255), true);
@@ -2347,7 +2346,8 @@ mod tests {
         let mut p = Seen::default();
         draw(&mut p, Rect::new(0, 0, 400, 600), &l, false, "", &Theme::LIGHT);
         let letters: Vec<&str> = p.words.iter().filter(|w| w.2 == (255, 255, 255)).map(|w| w.0.as_str()).collect();
-        assert_eq!(letters, ["ส", "W", "ว", "ม่", "?"], "first letters with their marks, past quotes, brackets and a leading vowel");
+        assert_eq!(letters, ["ส", "W", "ว", "ม", "?"], "first letters alone, past quotes, brackets and a leading vowel");
+        assert_eq!((face_letter("ฝ่ายบุคคล"), face_letter("ร้านไผ่งาม"), face_letter("  "), face_letter("123 ทีม")), ("ฝ".into(), "ร".into(), "?".to_string(), "1".to_string()));
         // the disc in each row's square, its colour the name's; the words after it
         let h = row_height(&l);
         let discs: Vec<&(Rect, u32)> = p.discs.iter().filter(|d| d.0.w == 36 && d.0.h == 36).collect();
