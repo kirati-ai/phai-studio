@@ -90,6 +90,14 @@ impl Painter for Scaled<'_> {
         let r = self.rect(r);
         self.inner.shadow(r, radius * self.scale);
     }
+    fn frost_in(&mut self, r: Rect, radius: f32, dark: f32, only: Rect) {
+        let (r, only) = (self.rect(r), self.rect(only));
+        self.inner.frost_in(r, radius * self.scale, dark, only);
+    }
+    fn shadow_soft(&mut self, r: Rect, radius: f32, blur: f32, dy: i32, alpha: f32) {
+        let r = self.rect(r);
+        self.inner.shadow_soft(r, radius * self.scale, blur * self.scale, (dy as f32 * self.scale).round() as i32, alpha);
+    }
     fn icon_sized(&mut self, name: &str, r: Rect, color: Rgb) {
         let r = self.rect(r);
         self.inner.icon_sized(name, r, color);

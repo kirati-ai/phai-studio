@@ -733,6 +733,11 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     `live.typing = Some("lang-th".into())` (หรือ `"lang-en"`) = ไอคอน `lang-th-16` ทางขวาในช่องบรรทัดเดียวที่มีคีย์บอร์ด
     (ซ้ายของลูกตาในช่องรหัสผ่าน) คำในช่องหยุดก่อนถึงมัน; `None` = ไม่แสดง (เหมือนเดิม)
   - มุมของช่องพิมพ์จาก CSS: `edit { border-radius: 10px; }` (ไม่บอก = 8 ของ Look 2)
+  - กรอบหน้าต่างของ Phai OS (2026-12-09, ยกจาก `shell::draw` ของ phai-display: ทุกหน้าต่างของ Phai Desktop เป็นหน้าต่างของฟอร์ม
+    กรอบจึงเป็นของ Studio) `phai_surface::window::draw(p, frame, title_h, &Frame { title, active, hovered, lights, opaque }, css)`
+    เงา แก้วฝ้า (ทั้งกรอบ หรือแถบชื่ออย่างเดียวเมื่อโปรแกรมทึบ: `Painter::frost_in`) ขอบ ชื่อกลาง ไฟสามดวงทางขวา (`window::light(frame, k)`
+    ใช้หาที่กด) แล้ว `window::draw_over` วงแสงของหน้าต่างที่อยู่หน้าสุด; หน้าตาจาก CSS ชนิด `window`: `border-radius` `border-color`
+    `color` (ชื่อ) และ `window:focus` (`color`, `accent-color` = วงแสง); painter ใหม่สองตัว `frost_in`, `shadow_soft` (มีค่าเริ่มต้นให้)
   - `label` หนาได้จาก CSS ด้วย (2026-12-09, ตัวติดตั้งของ phai-display): `font-weight: 700` (600 ขึ้นไป) ในสถานะใดก็ได้
     เช่น `label.dim:checked { color: #f0fff8; font-weight: 700; }` แล้วโปรแกรมใส่ `live.checked` ให้ป้ายของแถวที่กำลังพิมพ์
   - `checkbox` (ไม่ใช่ switch) วาดเครื่องหมายถูกด้วยเส้นเอง ไม่ใช้ไอคอน (2026-12-09: ไอคอน `ok` ของไผ่เป็นวงกลมมีถูก

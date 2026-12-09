@@ -42,6 +42,7 @@ pub mod tabs;
 pub mod taskpane;
 pub mod theme;
 pub mod when;
+pub mod window;
 pub mod words;
 pub use chips::Chip;
 pub use cursor::Cursor;
@@ -207,6 +208,13 @@ pub trait Painter {
     fn frost(&mut self, r: Rect, radius: f32, dark: f32) {
         self.glass(r, radius, dark, 0.0);
     }
+    /// [`Self::frost`] of the box `r` laid only where it meets `only` (a window's glass on its title
+    /// bar alone, its corners still `r`'s: [`window::draw`]); a painter that cannot keep to a part
+    /// frosts all of `r` (what is drawn after covers the rest).
+    fn frost_in(&mut self, r: Rect, radius: f32, dark: f32, only: Rect) {
+        let _ = only;
+        self.frost(r, radius, dark);
+    }
     /// A drop of water over what is drawn there (as a phone's clear glass): what is below seen
     /// through it, bent toward the middle near its rim and lit along its top; `tint` laid over it
     /// by `tint_a` (0..1). A painter that cannot see what is below lays the tint and a light rim.
@@ -307,6 +315,12 @@ pub trait Painter {
         for g in [10, 5, 2] {
             self.round(r.grow(g), radius + g as f32, &mut |_, _, _| rgba(0, 0, 0, 14));
         }
+    }
+    /// [`Self::shadow`] of its own softness: blurred `blur`, `dy` lower, `alpha` dark (a window's, in
+    /// front darker: [`window::draw`]); a painter without it draws its own shadow.
+    fn shadow_soft(&mut self, r: Rect, radius: f32, blur: f32, dy: i32, alpha: f32) {
+        let _ = (blur, dy, alpha);
+        self.shadow(r, radius);
     }
     /// Device pixels for each of the form's units (1.5 on a screen at 150 %): a picture drawn by
     /// the program for `dest` is made this many times larger to be sharp ([`ribbon`]'s icons).
