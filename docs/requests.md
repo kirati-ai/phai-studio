@@ -119,6 +119,19 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
 - **เสร็จเมื่อ:** ฟอร์มที่มี control `browser` เปิดหน้าที่มีรายการเลขไทยและ `@counter-style` ได้ถูก บน Windows ที่ไม่มี
   WebView2 และบน Phai Desktop; โปรแกรมเดิมที่ใช้ `browser` ทำงานเหมือนเดิม
 
+### จาก phai-office ขลุ่ยไผ่: `visible = false` ของ control บนฟอร์มที่วาดเอง (phai-surface), 2026-12-10
+
+- **ตอนนี้:** `visible = false` ใน .phf มีผลเฉพาะฟอร์ม Win32 (phai-form `live.rs`); ฟอร์มที่วาดด้วย phai-surface
+  (ทุกโปรแกรมของกอไผ่) ไม่รู้จัก เพราะ `phai_surface::Control` ไม่มีช่องนี้ control ที่ควรซ่อนตั้งแต่ต้นจึงต้องให้โค้ดของ
+  โปรแกรมใส่ลง `live.hidden` เอง
+- **ของทำมือ:** phai-office `apps/phai-khlui/src/khlui.rs` `READING_ONLY` (ปุ่มก่อนหน้า เมนู ถัดไป ของมุมมองการอ่าน
+  ใส่ `live.hidden` ตอนเปิด แล้วเอาออกตอนเข้ามุมมองการอ่าน)
+- **ขอ:** `Control::visible` (หรือ `start_hidden`) ใน phai-surface, codegen ของ surface เขียนจาก .phf, `Live` ที่สร้างจากฟอร์ม
+  ใส่ id พวกนั้นลง `hidden` เอง
+- **เสร็จเมื่อ:** ปุ่มที่ `visible = false` ไม่ขึ้นบนฟอร์มที่วาดเอง จนโปรแกรมเอาออกจาก `live.hidden`; ขลุ่ยไผ่เลิกใส่เอง
+- **ทำไมไม่ทำเอง:** เพิ่มช่องใน `Control` ทำให้ `_ui.rs` ของทุกโปรเจกต์ต้องเขียนใหม่ (การตรวจของ Studio จะเตือนทุกฟอร์ม)
+  ควรให้ session ของ Studio ทำพร้อม --gen ทุกโปรเจกต์ในคราวเดียว
+
 ## ทำแล้ว
 
 ### 2026-12-09: phai-os คำของฟอร์มหลายภาษาด้วยตารางคำ (session ของ phai-os, ลูกแก้แม่; เจ้านาย 2026-12-09: "ตกลงตามร่างตารางคำแปล ทำใน Studio เลย")
