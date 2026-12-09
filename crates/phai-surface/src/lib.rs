@@ -45,6 +45,7 @@ pub mod stroke;
 pub mod tabs;
 pub mod taskpane;
 pub mod theme;
+pub mod treemap;
 pub mod when;
 pub mod window;
 pub mod words;
@@ -651,6 +652,8 @@ pub struct Live {
     pub images: HashMap<String, Picture>,
     /// Each list's rows and the one chosen, by id.
     pub lists: HashMap<String, List>,
+    /// Each panel of class `treemap`'s tiles and the one chosen, by id ([`treemap`]).
+    pub treemaps: HashMap<String, treemap::Map>,
     /// Each combo's items, the one chosen and whether its list is open, by id.
     pub combos: HashMap<String, Combo>,
     /// The password boxes whose eye is pressed: what is typed shows, by id.
@@ -2343,6 +2346,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Panel if c.is("document") => {
                 let d = live.docs.get(c.id).cloned().unwrap_or_default();
                 document::draw(p, r, &d, t);
+            }
+            // parts of a whole as tiles, each as large as its share ([`treemap`])
+            Kind::Panel if c.is("treemap") => {
+                let empty = treemap::Map::default();
+                treemap::draw(p, r, live.treemaps.get(c.id).unwrap_or(&empty), t);
             }
             // the program's own place: its picture, when it set one
             Kind::Panel => {
