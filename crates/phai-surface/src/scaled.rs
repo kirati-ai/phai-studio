@@ -180,6 +180,12 @@ impl Painter for Scaled<'_> {
     fn stroke_path(&mut self, path: &crate::path::Path, width: f32, round: bool, color: u32) {
         self.inner.stroke_path(&path.scaled(self.scale), width * self.scale, round, color);
     }
+    fn fill_path_with(&mut self, path: &crate::path::Path, brush: &crate::brush::Brush) {
+        self.inner.fill_path_with(&path.scaled(self.scale), &brush.scaled(self.scale));
+    }
+    fn stroke_path_with(&mut self, path: &crate::path::Path, pen: &crate::stroke::Pen, brush: &crate::brush::Brush) {
+        self.inner.stroke_path_with(&path.scaled(self.scale), &pen.scaled(self.scale), &brush.scaled(self.scale));
+    }
     fn stops(&mut self, s: &str) -> Vec<usize> {
         self.inner.stops(s)
     }

@@ -222,10 +222,17 @@ impl Pixels {
     /// A path (in design pixels) drawn as `ink` in `color` (premultiplied), its edges smooth, only
     /// where the canvas and its clip are: the coverage is worked out for that part alone.
     pub fn fill_path(&mut self, path: &crate::path::Path, ink: crate::path::Ink, color: u32) {
-        if color >> 24 == 0 || path.is_empty() {
+        self.paint_path(path, crate::path::Cover::Ink(ink), &crate::brush::Brush::Solid(color));
+    }
+
+    /// A path (in design pixels) covered as `how` (filled, stroked, a pen's line) and painted with
+    /// `brush` (a colour, a gradient, a pattern), as [`Self::fill_path`].
+    pub fn paint_path(&mut self, path: &crate::path::Path, how: crate::path::Cover, brush: &crate::brush::Brush) {
+        if path.is_empty() || brush.solid() == Some(0) || matches!(brush, crate::brush::Brush::Solid(c) if c >> 24 == 0) {
             return;
         }
-        let polys = crate::path::outlines(path, ink, self.scale);
+        let shader = brush.shader(self.scale);
+        let (polys, share) = crate::path::covered(path, how, self.scale);
         let Some((x0, y0, x1, y1)) = crate::path::reach(&polys) else { return };
         let (cx0, cy0, cx1, cy1) = self.clip.unwrap_or((0, 0, self.w, self.h));
         let (x0, y0, x1, y1) = (x0.max(cx0).max(0), y0.max(cy0).max(0), x1.min(cx1).min(self.w), y1.min(cy1).min(self.h));
@@ -234,9 +241,13 @@ impl Pixels {
         }
         let w = (x1 - x0) as usize;
         let c = crate::path::cover(&polys, x0, y0, w, (y1 - y0) as usize);
+        let solid = shader.solid();
         for (i, v) in c.iter().enumerate() {
-            if *v > 0.002 {
-                self.put(x0 + (i % w) as i32, y0 + (i / w) as i32, times(color, v.min(1.0)));
+            let cov = v.min(1.0) * share;
+            if cov > 0.002 {
+                let (x, y) = (x0 + (i % w) as i32, y0 + (i / w) as i32);
+                let colour = solid.unwrap_or_else(|| shader.at(x as f64 + 0.5, y as f64 + 0.5));
+                self.put(x, y, times(colour, cov));
             }
         }
     }

@@ -15,6 +15,8 @@
 //! no width, an empty path and a colour of nothing draw nothing; a painter at 150 % gets the path at
 //! its own pixels (`Scaled` passes it on scaled, not a picture stretched).
 
+use crate::brush::Brush;
+use crate::stroke::Pen;
 use crate::{Painter, Rect};
 use phai_icon::path::{Seg, Sub};
 use phai_icon::{Cap, FillRule};
@@ -222,6 +224,22 @@ pub fn outlines(path: &Path, ink: Ink, k: f32) -> Vec<Vec<(f64, f64)>> {
     out
 }
 
+/// What of a path is covered: as [`Ink`] says, or a line drawn by a [`Pen`] (caps, joins, dashes).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cover<'a> {
+    Ink(Ink),
+    Pen(&'a Pen),
+}
+
+/// The outlines `path` covers drawn as `how`, in pixels `k` to a unit, and the share of the colour
+/// to lay (below 1 only for dashes too fine to draw one by one: [`crate::stroke`]).
+pub fn covered(path: &Path, how: Cover, k: f32) -> (Vec<Vec<(f64, f64)>>, f32) {
+    match how {
+        Cover::Ink(ink) => (outlines(path, ink, k), 1.0),
+        Cover::Pen(pen) => crate::stroke::outlines(path, pen, k),
+    }
+}
+
 /// The device pixels the outlines reach, inside the window [`LIMIT`] allows: (x0, y0, x1, y1).
 pub fn reach(polys: &[Vec<(f64, f64)>]) -> Option<(i32, i32, i32, i32)> {
     let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
@@ -258,12 +276,18 @@ pub fn straight(color: u32) -> [u8; 4] {
 /// lay coverage itself does. At the painter's scale (sharp at 150 %), a band of rows at a time,
 /// each picture only as wide as what is covered in it.
 pub fn by_pictures<P: Painter + ?Sized>(p: &mut P, path: &Path, ink: Ink, color: u32) {
-    let [r, g, b, a] = straight(color);
-    if a == 0 || path.is_empty() {
+    paint_by_pictures(p, path, Cover::Ink(ink), &Brush::Solid(color));
+}
+
+/// `path` covered as `how` and painted with `brush` (a colour, a gradient, a pattern) by pictures
+/// given to `p`, as [`by_pictures`] does: each pixel its brush's colour at its middle.
+pub fn paint_by_pictures<P: Painter + ?Sized>(p: &mut P, path: &Path, how: Cover, brush: &Brush) {
+    if path.is_empty() || brush.solid() == Some(0) || matches!(brush, Brush::Solid(c) if c >> 24 == 0) {
         return;
     }
     let k = p.scale().max(0.01);
-    let polys = outlines(path, ink, k);
+    let shader = brush.shader(k);
+    let (polys, share) = covered(path, how, k);
     let Some((x0, y0, x1, y1)) = reach(&polys) else { return };
     let w = (x1 - x0) as usize;
     // one picture at a scale that is not whole (its edges would not meet a band's), else bands
@@ -283,10 +307,16 @@ pub fn by_pictures<P: Painter + ?Sized>(p: &mut P, path: &Path, ink: Ink, color:
         if c1 > c0 {
             let cw = c1 - c0;
             let mut rgba = Vec::with_capacity(cw * h as usize * 4);
-            for row in c.chunks_exact(w) {
-                for v in &row[c0..c1] {
-                    let al = (v.min(1.0) * a as f32).round() as u8;
-                    rgba.extend_from_slice(&[r, g, b, al]);
+            for (j, row) in c.chunks_exact(w).enumerate() {
+                for (i, v) in row[c0..c1].iter().enumerate() {
+                    let cov = v.min(1.0) * share;
+                    let px = if cov > 0.002 {
+                        let colour = shader.solid().unwrap_or_else(|| shader.at((x0 + (c0 + i) as i32) as f64 + 0.5, (y + j as i32) as f64 + 0.5));
+                        straight(times(colour, cov))
+                    } else {
+                        [0; 4]
+                    };
+                    rgba.extend_from_slice(&px);
                 }
             }
             let dest = if band == BAND {
@@ -300,6 +330,15 @@ pub fn by_pictures<P: Painter + ?Sized>(p: &mut P, path: &Path, ink: Ink, color:
         }
         y += h;
     }
+}
+
+/// A premultiplied colour `k` of the way to nothing (coverage).
+pub fn times(c: u32, k: f32) -> u32 {
+    if k >= 1.0 {
+        return c;
+    }
+    let m = |s: u32| ((((c >> s) & 0xff) as f32 * k.max(0.0)).round() as u32) << s;
+    m(24) | m(16) | m(8) | m(0)
 }
 
 #[cfg(test)]
@@ -468,5 +507,66 @@ mod tests {
         assert_eq!(alpha(&px.px, 30, 21), 0);
         assert_eq!(alpha(&px.px, 30, 18), 0);
         assert_eq!(alpha(&px.px, 71, 20), 0);
+    }
+
+    #[test]
+    fn a_gradient_and_a_pattern_fill_a_path_on_any_painter() {
+        use crate::brush::{Brush, Gradient, Pattern, Shade};
+        let sq = Path::polygon(&[(0.0, 0.0), (100.0, 0.0), (100.0, 40.0), (0.0, 40.0)]);
+        let red_blue = Brush::Gradient(Gradient { shade: Shade::Linear { from: (0.0, 0.0), to: (100.0, 0.0) }, stops: vec![(0.0, rgba(255, 0, 0, 255)), (1.0, rgba(0, 0, 255, 255))], tile: None });
+        let close = |c: u32, r: u8, b: u8| ((c >> 16) & 255).abs_diff(r as u32) <= 3 && (c & 255).abs_diff(b as u32) <= 3 && c >> 24 == 255;
+        // by pictures (any painter), on a canvas's own pixels, and through Scaled at 200 %
+        let mut a = pics(100, 40);
+        a.fill_path_with(&sq, &red_blue);
+        let mut b = crate::Pixels::new(100, 40, 1.0);
+        b.paint_path(&sq, Cover::Ink(Ink::Fill), &red_blue);
+        let mut c = pics(200, 80);
+        crate::Scaled { inner: &mut c, scale: 2.0 }.fill_path_with(&sq, &red_blue);
+        for (px, k) in [(&a.px, 1), (&b, 1), (&c.px, 2)] {
+            assert!(close(px.at(0, 20 * k), 255, 0), "{:08x}", px.at(0, 20 * k));
+            assert!(close(px.at(100 * k - 1, 20 * k), 0, 255), "{:08x}", px.at(100 * k - 1, 20 * k));
+            let mid = px.at(50 * k, 20 * k);
+            assert!(close(mid, 126, 128) || close(mid, 128, 126), "{mid:08x}");
+        }
+        // one colour all over goes to fill_path as before
+        let mut d = pics(100, 40);
+        d.fill_path_with(&sq, &Brush::Solid(rgba(0, 255, 0, 255)));
+        assert_eq!(d.px.at(50, 20), rgba(0, 255, 0, 255));
+        // a pattern: a bit a pixel, the top row set
+        let horz = Brush::Pattern(Pattern { bits: [0xFF, 0, 0, 0, 0, 0, 0, 0], fg: rgba(0, 0, 0, 255), bg: rgba(255, 255, 255, 255), origin: (0.0, 0.0), cell: 1.0 });
+        let mut e = pics(100, 40);
+        e.fill_path_with(&sq, &horz);
+        assert_eq!((e.px.at(10, 8), e.px.at(10, 9), e.px.at(10, 16)), (rgba(0, 0, 0, 255), rgba(255, 255, 255, 255), rgba(0, 0, 0, 255)));
+    }
+
+    #[test]
+    fn a_pen_draws_its_dashes_caps_and_joins_on_any_painter() {
+        use crate::brush::Brush;
+        use crate::stroke::{Cap, Join, Pen};
+        let black = Brush::Solid(rgba(0, 0, 0, 255));
+        let line = Path::polyline(&[(10.0, 20.0), (90.0, 20.0)]);
+        let pen = Pen::new(4.0).with_dash(&[8.0, 4.0], 0.0);
+        let mut a = pics(100, 40);
+        a.stroke_path_with(&line, &pen, &black);
+        let row: Vec<u32> = (0..100).map(|x| alpha(&a.px, x, 20)).collect();
+        assert!(row[12] == 255 && row[17] == 255 && row[19] == 0 && row[21] == 0 && row[23] == 255, "{:?}", &row[8..30]);
+        // a square cap reaches half the width past the end; a round one too, but not at its corner
+        let mut sq = pics(100, 40);
+        sq.stroke_path_with(&line, &Pen::new(10.0).with_cap(Cap::Square), &black);
+        assert_eq!((alpha(&sq.px, 93, 16), alpha(&sq.px, 95, 20)), (255, 0));
+        let mut rd = pics(100, 40);
+        rd.stroke_path_with(&line, &Pen::new(10.0).with_cap(Cap::Round), &black);
+        assert!(alpha(&rd.px, 93, 20) == 255 && alpha(&rd.px, 94, 16) < 60, "{}", alpha(&rd.px, 94, 16));
+        // a mitered corner fills the corner a round join leaves
+        let corner = Path::polyline(&[(20.0, 5.0), (20.0, 30.0), (80.0, 30.0)]);
+        let mut m = pics(100, 40);
+        m.stroke_path_with(&corner, &Pen::new(10.0).with_join(Join::Miter(4.0)), &black);
+        let mut r = pics(100, 40);
+        r.stroke_path_with(&corner, &Pen::new(10.0).with_join(Join::Round), &black);
+        assert!(alpha(&m.px, 15, 34) == 255 && alpha(&r.px, 15, 34) < 30);
+        // at 200 % the dashes are as long on the form (twice the device pixels)
+        let mut s = pics(200, 80);
+        crate::Scaled { inner: &mut s, scale: 2.0 }.stroke_path_with(&line, &pen, &black);
+        assert!(alpha(&s.px, 34, 40) == 255 && alpha(&s.px, 38, 40) == 0 && alpha(&s.px, 46, 40) == 255);
     }
 }

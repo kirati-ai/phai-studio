@@ -16,6 +16,7 @@
 
 pub mod backdrop;
 pub mod backstage;
+pub mod brush;
 pub mod chart;
 pub mod chips;
 pub mod combo;
@@ -40,6 +41,7 @@ pub mod ribbon;
 pub mod scaled;
 pub mod sheet;
 pub mod spring;
+pub mod stroke;
 pub mod tabs;
 pub mod taskpane;
 pub mod theme;
@@ -355,6 +357,25 @@ pub trait Painter {
     /// `round`), anti-aliased, clipped as the rest. A painter that cannot is given pictures.
     fn stroke_path(&mut self, path: &path::Path, width: f32, round: bool, color: u32) {
         path::by_pictures(self, path, path::Ink::Stroke { width, round }, color);
+    }
+    /// The inside of `path` filled with `brush`: one colour, a gradient (linear, radial, out from
+    /// a box or along a shape's own outline, tiled; stops see-through or not) or a pattern of bits
+    /// ([`brush`]). A colour goes to [`Self::fill_path`]; anything else a painter that cannot lay
+    /// it itself is given as pictures.
+    fn fill_path_with(&mut self, path: &path::Path, brush: &brush::Brush) {
+        match brush.solid() {
+            Some(c) => self.fill_path(path, c),
+            None => path::paint_by_pictures(self, path, path::Cover::Ink(path::Ink::Fill), brush),
+        }
+    }
+    /// A line along `path` drawn by `pen` (its width, caps, joins and dashes: [`stroke`]) with
+    /// `brush`. A plain pen and one colour go to [`Self::stroke_path`]; anything else a painter
+    /// that cannot is given as pictures.
+    fn stroke_path_with(&mut self, path: &path::Path, pen: &stroke::Pen, brush: &brush::Brush) {
+        match brush.solid() {
+            Some(c) if pen.is_plain() => self.stroke_path(path, pen.width, pen.cap == stroke::Cap::Round, c),
+            _ => path::paint_by_pictures(self, path, path::Cover::Pen(pen), brush),
+        }
     }
     /// A straight line from (x0, y0) to (x1, y1), `width` wide, butt ends ([`Self::stroke_path`]).
     #[allow(clippy::too_many_arguments)]
