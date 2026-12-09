@@ -21,3 +21,5 @@ phai-gpu = { path = "../phai-gpu", optional = true }
 phai-theme = { path = "../phai-theme" }
 # The colour icons of a ribbon (ribbon-icons/, built in by build.rs) drawn from their SVG.
 phai-icon = { path = "../phai-icon" }
+# Charts drawn on a Painter (chart.rs): every chart of phai-chart on any Phai form, and Phai Office.
+phai-chart = { path = "../phai-chart" }

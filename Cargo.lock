@@ -1801,6 +1801,7 @@ dependencies = [
 name = "phai-surface"
 version = "0.2.25"
 dependencies = [
+ "phai-chart",
  "phai-gpu",
  "phai-icon",
  "phai-theme",

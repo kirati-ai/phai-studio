@@ -16,6 +16,7 @@
 
 pub mod backdrop;
 pub mod backstage;
+pub mod chart;
 pub mod chips;
 pub mod combo;
 pub mod cursor;
