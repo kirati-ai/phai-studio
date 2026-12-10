@@ -9,3 +9,6 @@ __pycache__/
 
 # โน้ตภายในของเจ้าของ เก็บไว้ในเครื่อง ไม่ขึ้น GitHub
 /HANDOFF.md
+
+# CLAUDE.md is kept on this computer only; AGENTS.md is the shared guide
+CLAUDE.md
