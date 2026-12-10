@@ -129,7 +129,17 @@ pub struct ClosingEventArgs {
     cancel: Cell<bool>,
 }
 
+thread_local! {
+    /// While a form closes because Windows signs out, restarts or shuts down (WM_ENDSESSION).
+    pub(crate) static ENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl ClosingEventArgs {
+    /// Windows is signing out, restarting or shutting down (WinForms' CloseReason.WindowsShutDown):
+    /// save now; `cancel()` cannot keep it open then.
+    pub fn windows_ending(&self) -> bool {
+        ENDING.with(|e| e.get())
+    }
     /// It stays open - `e.Cancel = true`.
     pub fn cancel(&self) {
         self.cancel.set(true);

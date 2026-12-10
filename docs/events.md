@@ -54,12 +54,12 @@ speak the same protocols.
 |---|---|---|---|---|
 | Size, maximised, full screen | ทำแล้ว WM_SIZE, WM_GETMINMAXINFO (`RESIZE`, WindowState) | ทำแล้ว WM_SIZE, `maximized`, `Order::Fullscreen` | ทำแล้ว xdg_toplevel configure | size |
 | Close | ทำแล้ว WM_CLOSE (FormClosing) | ทำแล้ว WM_CLOSE | ทำแล้ว xdg_toplevel close | `closing` |
-| Screen scale (DPI) | ยัง WM_DPICHANGED (Per-Monitor V2 ประกาศแล้ว แต่ย้ายจอคนละ DPI ตัวอักษรและที่ของ control ไม่ปรับ) | ทำแล้ว WM_DPICHANGED | ทำแล้ว wl_output scale, wp_fractional_scale_v1 | drawn sharp |
+| Screen scale (DPI) | ทำแล้ว WM_DPICHANGED: ขนาดที่ Windows ให้ ตัวอักษรทุก control ตามสเกลใหม่ (ฟอนต์คู่ไปกลับ ไม่สร้างเพิ่มเมื่อลากไปมา) ที่ของ control ตาม layout | ทำแล้ว WM_DPICHANGED | ทำแล้ว wl_output scale, wp_fractional_scale_v1 | drawn sharp |
 | Dark or light, text size | ทำแล้ว WM_SETTINGCHANGE, WM_SYSCOLORCHANGE (ธีมตาม Windows) | ทำแล้ว WM_SETTINGCHANGE | ยัง xdg-desktop-portal Settings (color-scheme) | `system_dark` |
 | Minimized, shown again (stop drawing while unseen) | ทำแล้ว ระบบไม่วาด control ที่ไม่เห็น | ยัง WM_SIZE SIZE_MINIMIZED, WM_SHOWWINDOW | ยัง xdg_toplevel suspended state | (less work) |
-| A screen added or removed, resolution | ยัง WM_DISPLAYCHANGE | ทำแล้ว WM_DISPLAYCHANGE: a window left on no screen comes back onto one | ยัง wl_output global_remove | — |
+| A screen added or removed, resolution | ทำแล้ว WM_DISPLAYCHANGE: หน้าต่างที่ไม่อยู่บนจอใดกลับมาบนจอ | ทำแล้ว WM_DISPLAYCHANGE: a window left on no screen comes back onto one | ยัง wl_output global_remove | — |
 | Bring to front by another program (single instance) | ยัง | ยัง AllowSetForegroundWindow / WM_COPYDATA | ยัง xdg_activation_v1 | — |
-| Keep the screen awake (video, slides) | ยัง SetThreadExecutionState | ยัง SetThreadExecutionState | ยัง zwp_idle_inhibit_manager_v1 | (a method) |
+| Keep the screen awake (video, slides) | ทำแล้ว `phai_ui::sys::keep_awake` | ทำแล้ว `phai_ui::sys::keep_awake` | ยัง zwp_idle_inhibit_manager_v1 | `phai_ui::sys::keep_awake` |
 
 ## The system and the shell
 
@@ -76,19 +76,19 @@ speak the same protocols.
 | Media keys | ยัง WM_APPCOMMAND | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 | ยัง KEY_PLAYPAUSE... to `AppCommand` | `app_command` |
 | Pick files, save as | ทำแล้ว (OpenFileDialog, SaveFileDialog; `FILE_OK`) | ทำแล้ว IFileDialog | ยัง xdg-desktop-portal FileChooser | `Order::PickFiles` |
 | Print | ทำแล้ว (PrintDocument; `PRINT_PAGE`) | ทำแล้ว | ยัง | `Order::Print` |
-| Progress on the taskbar button | ยัง ITaskbarList3 | ทำแล้ว ITaskbarList3 | ยัง (Phai Desktop's dock: com.canonical Unity LauncherEntry is not ours; a phai-display event) | `set_progress` |
+| Progress on the taskbar button | ทำแล้ว `phai_ui::taskbar::set_progress` (ตัวเดียวกับฟอร์มวาดเอง) | ทำแล้ว ITaskbarList3 | ยัง (Phai Desktop's dock: com.canonical Unity LauncherEntry is not ours; a phai-display event) | `set_progress` |
 | Notifications | ทำแล้ว NotifyIcon (ถาด, Shell_NotifyIcon) | ทำแล้ว Shell_NotifyIcon | ยัง xdg-desktop-portal Notification | `notify`, `notification_clicked` |
-| Jump list | ยัง | ทำแล้ว ICustomDestinationList | ยัง (.desktop Actions, written by the installer) | `taskbar::set_jump_list` |
-| Signed out, shut down, sleep, wake | ทำแล้ว WM_POWERBROADCAST (device.rs); ยัง WM_QUERYENDSESSION/WM_ENDSESSION | ทำแล้ว WM_QUERYENDSESSION/WM_ENDSESSION: `closing` in a turn of its own before Windows ends it (Phai Browser: its tabs saved, 102 ms); ยัง WM_POWERBROADCAST (wake: check the time, the network) | ยัง logind PrepareForSleep through phai-display | `closing` |
+| Jump list | ทำแล้ว `phai_ui::taskbar::set_jump_list` | ทำแล้ว ICustomDestinationList | ยัง (.desktop Actions, written by the installer) | `taskbar::set_jump_list` |
+| Signed out, shut down, sleep, wake | ทำแล้ว WM_POWERBROADCAST (device.rs), WM_QUERYENDSESSION/WM_ENDSESSION: FormClosing ก่อน Windows จบ (`ClosingEventArgs::windows_ending`) | ทำแล้ว WM_QUERYENDSESSION/WM_ENDSESSION: `closing` in a turn of its own before Windows ends it (Phai Browser: its tabs saved, 102 ms); ยัง WM_POWERBROADCAST (wake: check the time, the network) | ยัง logind PrepareForSleep through phai-display | `closing` |
 | Screen readers (Narrator, Orca) | ทำแล้ว control ของระบบ (MSAA ของ Windows); ยัง control ที่วาดเอง (grid, chart) | ยัง UI Automation (WM_GETOBJECT): needs the accesskit crates, a download the owner decides | ยัง AT-SPI | — |
 | High contrast | ทำแล้ว SPI_GETHIGHCONTRAST (theme.rs) | ยัง SPI_GETHIGHCONTRAST: a theme of its own | ยัง portal contrast | — |
 | Reduce motion | ยัง SPI_GETCLIENTAREAANIMATION | ยัง SPI_GETCLIENTAREAANIMATION | ยัง portal | (springs off) |
 
 ## Order of the rows still to do (Windows first, then the same on Linux)
 
-0. Win32 forms (phai-ui): screen scale change (WM_DPICHANGED), signed out and shut down (WM_QUERYENDSESSION), side and media
-   buttons (WM_APPCOMMAND), a screen removed (WM_DISPLAYCHANGE), taskbar progress and jump list, keep awake - the drawn
-   forms' code shared (`phai_ui::sys`, docs/phai-ui-merge.md ม4).
+0. Win32 forms (phai-ui): side and media buttons (WM_APPCOMMAND: a form event in Studio's code), clipboard changed, touch on
+   panels and charts drawn by the program, drag out of the program. Done 2026-12-10: scale change, session end, screen removed,
+   taskbar progress and jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
 1. Windows: sleep and wake, minimized, clipboard changed, IME words drawn inline.
 2. Windows: drag out and words dropped in (OLE), clipboard pictures and files, keep awake, high contrast, reduce motion.
 3. Linux: wl_touch into touch.rs, side and media buttons, axis_value120 and touchpad frames, repeat_info,

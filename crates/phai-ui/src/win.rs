@@ -4187,6 +4187,9 @@ pub fn theme_frame(hwnd: HWND) {
     unsafe {
         let _ = windows::Win32::UI::Shell::SetWindowSubclass(hwnd, Some(settings_proc), 0x7A12, 0);
     }
+    if dpi_kept(hwnd).is_none() {
+        keep_dpi(hwnd, dpi(hwnd));
+    }
     const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
     const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
     const DWMWCP_ROUND: u32 = 2;
@@ -4854,6 +4857,62 @@ fn themed_menu(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     }
 }
 
+/// The scale a top window was last drawn at, kept as a window property ("PhaiDpi") from
+/// [`theme_frame`] on, so a WM_DPICHANGED knows how much its fonts grow or shrink.
+fn dpi_kept(hwnd: HWND) -> Option<i32> {
+    let v = unsafe { wm::GetPropW(hwnd, windows::core::w!("PhaiDpi")) }.0 as isize as i32;
+    (v > 0).then_some(v)
+}
+
+fn keep_dpi(hwnd: HWND, dpi: i32) {
+    unsafe {
+        let _ = wm::SetPropW(hwnd, windows::core::w!("PhaiDpi"), Some(windows::Win32::Foundation::HANDLE(dpi as isize as *mut _)));
+    }
+}
+
+/// Fonts made again at a new scale, by (the font, the scale from, the scale to): controls that
+/// share a font share its new one, and the way back is the font it came from, so a window dragged
+/// back and forth between two screens makes one font for each, once.
+static REFONTS: Mutex<Option<HashMap<(isize, i32, i32), isize>>> = Mutex::new(None);
+
+/// Every control under `top` with its font at `new` dots per inch instead of `old` (WM_DPICHANGED).
+fn refont(top: HWND, old: i32, new: i32) {
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        let (old, new) = unsafe { *(l.0 as *const (i32, i32)) };
+        let f = unsafe { wm::SendMessageW(h, wm::WM_GETFONT, None, None) }.0;
+        if f != 0 {
+            let mut map = REFONTS.lock().unwrap_or_else(|e| e.into_inner());
+            let map = map.get_or_insert_with(HashMap::new);
+            let made = match map.get(&(f, old, new)) {
+                Some(m) => *m,
+                None => {
+                    let mut lf = Gdi::LOGFONTW::default();
+                    let n = unsafe { Gdi::GetObjectW(Gdi::HGDIOBJ(f as *mut _), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _)) };
+                    if n == 0 {
+                        return true.into();
+                    }
+                    lf.lfHeight = (lf.lfHeight as i64 * new as i64 / old.max(1) as i64) as i32;
+                    lf.lfWidth = (lf.lfWidth as i64 * new as i64 / old.max(1) as i64) as i32;
+                    let m = unsafe { Gdi::CreateFontIndirectW(&lf) }.0 as isize;
+                    // and the way back is the font it came from: dragged to and fro, no new fonts
+                    map.insert((f, old, new), m);
+                    map.insert((m, new, old), f);
+                    m
+                }
+            };
+            unsafe {
+                let _ = wm::SendMessageW(h, wm::WM_SETFONT, Some(WPARAM(made as usize)), Some(LPARAM(1)));
+            }
+        }
+        true.into()
+    }
+    let pair = (old, new);
+    unsafe {
+        let _ = wm::EnumChildWindows(Some(top), Some(each), LPARAM(&pair as *const _ as isize));
+        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(top), None, true);
+    }
+}
+
 /// What a window procedure does not handle: the theme's background and colours, the library's
 /// owner-drawn controls and custom-drawn lists and toolbars, then Windows' default.
 pub fn def(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -4869,6 +4928,46 @@ pub fn def(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         wm::WM_TIMER if w.0 == TIMER_GROVE => {
             grove_tick(hwnd);
             return LRESULT(0);
+        }
+        // Windows signs out, restarts or shuts down (docs/events.md): yes; then the form is closed
+        // now, its FormClosing first (`ClosingEventArgs::windows_ending`), so the program saves
+        // before Windows ends the process. Each form hears it, a form inside another (MDI) through
+        // its own top window.
+        wm::WM_QUERYENDSESSION => return LRESULT(1),
+        wm::WM_ENDSESSION => {
+            if w.0 != 0 && unsafe { wm::GetAncestor(hwnd, wm::GA_ROOT) } == hwnd {
+                crate::events::ENDING.with(|e| e.set(true));
+                unsafe {
+                    let _ = wm::SendMessageW(hwnd, wm::WM_CLOSE, None, None);
+                }
+                crate::events::ENDING.with(|e| e.set(false));
+            }
+            return LRESULT(0);
+        }
+        // The window moved onto a screen of another scale (or the scale changed): Windows' own
+        // size for it, then every control's font at the new scale; the places follow, as the
+        // layout reads the window's scale each time it is applied (WM_SIZE).
+        wm::WM_DPICHANGED => {
+            let new = hiword(w.0) as i32;
+            let old = dpi_kept(hwnd).unwrap_or(new);
+            keep_dpi(hwnd, new);
+            let r = unsafe { &*(l.0 as *const RECT) };
+            unsafe {
+                let _ = wm::SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+            }
+            if old != new {
+                refont(hwnd, old, new);
+            }
+            return LRESULT(0);
+        }
+        // A screen taken away (a laptop off its dock): a window on none comes back onto one.
+        wm::WM_DISPLAYCHANGE => {
+            use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONULL};
+            if unsafe { wm::GetAncestor(hwnd, wm::GA_ROOT) } == hwnd && unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) }.is_invalid() {
+                unsafe {
+                    let _ = wm::SetWindowPos(hwnd, None, 40, 40, 0, 0, wm::SWP_NOSIZE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
+                }
+            }
         }
         wm::WM_NCDESTROY => {
             if let Some(m) = GROVES.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -5125,6 +5224,79 @@ pub fn modal_loop(dialog: HWND, owner: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window moved onto a screen of twice the scale (WM_DPICHANGED): Windows' new size taken, each
+    /// control's font made at the new scale (one font for controls that shared one), and back again.
+    #[test]
+    fn a_window_moved_to_another_scale_takes_its_size_and_fonts() {
+        extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            def(h, msg, w, l)
+        }
+        let class = register("PhaiDpiTest", Some(plain), None);
+        let h = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_POPUP, 0, 0, 300, 200, None, None, None, None).unwrap() };
+        keep_dpi(h, 96);
+        let f = font(h, 10, false);
+        let a = label(h, "ก", 1, f);
+        let b = label(h, "ข", 2, f);
+        let height = |c: HWND| unsafe {
+            let hf = wm::SendMessageW(c, wm::WM_GETFONT, None, None).0;
+            let mut lf = Gdi::LOGFONTW::default();
+            Gdi::GetObjectW(Gdi::HGDIOBJ(hf as *mut _), std::mem::size_of::<Gdi::LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _));
+            (hf, lf.lfHeight)
+        };
+        let (f0, h0) = height(a);
+        let to = |dpi: u32, r: RECT| unsafe { wm::SendMessageW(h, wm::WM_DPICHANGED, Some(WPARAM(((dpi << 16) | dpi) as usize)), Some(LPARAM(&r as *const _ as isize))) };
+        to(192, RECT { left: 10, top: 20, right: 610, bottom: 420 });
+        let mut r = RECT::default();
+        unsafe {
+            let _ = wm::GetWindowRect(h, &mut r);
+        }
+        assert_eq!((r.left, r.top, r.right - r.left, r.bottom - r.top), (10, 20, 600, 400), "Windows' size for it");
+        let (fa, ha) = height(a);
+        assert_eq!(ha, h0 * 2, "twice as tall at twice the scale");
+        assert_eq!(height(b).0, fa, "the controls that shared a font share its new one");
+        assert_eq!(dpi_kept(h), Some(192));
+        to(96, RECT { left: 10, top: 20, right: 310, bottom: 220 });
+        assert_eq!(height(a), (f0, h0), "back to the font it had");
+        to(192, RECT { left: 10, top: 20, right: 610, bottom: 420 });
+        assert_eq!(height(a).0, fa, "made once for each change of screen, not every time");
+        assert_ne!(f0, fa);
+        unsafe {
+            let _ = wm::DestroyWindow(h);
+        }
+    }
+
+    /// Windows signs out or shuts down: the form is asked to close now (its FormClosing hears
+    /// `windows_ending`), only a top window, and only when the session really ends.
+    #[test]
+    fn windows_ending_closes_the_form_first() {
+        thread_local! {
+            static HEARD: std::cell::Cell<(u32, bool)> = const { std::cell::Cell::new((0, false)) };
+        }
+        extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if msg == wm::WM_CLOSE {
+                let e = crate::events::ClosingEventArgs::default();
+                HEARD.with(|c| c.set((c.get().0 + 1, e.windows_ending())));
+                return LRESULT(0);
+            }
+            def(h, msg, w, l)
+        }
+        let class = register("PhaiEndTest", Some(plain), None);
+        let h = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_POPUP, 0, 0, 100, 100, None, None, None, None).unwrap() };
+        unsafe {
+            assert_eq!(wm::SendMessageW(h, wm::WM_QUERYENDSESSION, None, None).0, 1, "yes, it may end");
+            wm::SendMessageW(h, wm::WM_ENDSESSION, Some(WPARAM(0)), None);
+        }
+        assert_eq!(HEARD.with(|c| c.get()).0, 0, "not when the ending was called off");
+        unsafe {
+            wm::SendMessageW(h, wm::WM_ENDSESSION, Some(WPARAM(1)), None);
+        }
+        assert_eq!(HEARD.with(|c| c.get()), (1, true), "closed once, knowing why");
+        assert!(!crate::events::ClosingEventArgs::default().windows_ending(), "an ordinary close after it is not");
+        unsafe {
+            let _ = wm::DestroyWindow(h);
+        }
+    }
 
     /// A window whose theme draws a grove: its backdrop drawn (green light and culms, not one
     /// colour), its frame moved on only by its timer, and nothing more once the theme has none.

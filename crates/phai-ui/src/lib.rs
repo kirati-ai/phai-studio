@@ -108,6 +108,13 @@ pub use text::{t, tf};
 
 /// Forms Phai draws itself (platform = "phai"), windows of their own on Windows and on Linux (Wayland): phai-app
 /// until 2026-12-10 (docs/phai-ui-merge.md). The program says what its form is and what each click does ([`drawn::Program`]).
+/// The taskbar button's progress, notifications, the jump list, bringing a window forward: for every
+/// window on Windows, Win32 forms and drawn ones alike (phai-app's until 2026-12-10). `HWND` as `isize`.
+#[cfg(windows)]
+pub mod taskbar;
+/// What the system gives every program, whatever its forms: keeping the screen awake (docs/events.md).
+pub mod sys;
+
 #[cfg(feature = "drawn")]
 pub mod drawn;
 

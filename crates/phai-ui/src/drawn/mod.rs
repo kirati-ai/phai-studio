@@ -2019,7 +2019,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result
 #[cfg(windows)]
 pub mod win;
 #[cfg(windows)]
-pub mod taskbar;
+pub use crate::taskbar;
 
 /// Opens the program's window on Windows and runs until it is closed.
 #[cfg(windows)]
