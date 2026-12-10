@@ -692,6 +692,17 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     และ `Program::system_dark(dark) -> bool` บอกเมื่อเปลี่ยน (เฉพาะตอนเปลี่ยนจริง ไม่ใช่ทุก WM_SETTINGCHANGE)
   - ปุ่มสื่อบนแป้นพิมพ์มาเป็น `AppCommand::PlayPause`, `Play`, `Pause`, `MediaStop`, `NextTrack`, `PreviousTrack`
   - ใช้จริง: เบราว์เซอร์ไผ่ (`files_dropped`, ธีม "ตามระบบ", ปุ่มสื่อไปที่แท็บที่เล่นอยู่)
+- **เมนูคลิกขวาของช่องพิมพ์ทุกช่อง** (phai-app 2026-12-10; เจ้านาย: "คลิกขวาก็ไม่ได้ ใน ช่อง url", "มันต้องได้ ทุกอย่าง ทุก ฟังก์ชั่นใน windows"):
+  คลิกขวาบน `edit` หรือ `textarea` ขึ้นเมนูแบบ Windows: ตัด คัดลอก วาง ลบ เลือกทั้งหมด (พร้อมปุ่มลัด แถวที่ทำไม่ได้เป็นสีจาง
+  รหัสผ่านตัด/คัดลอกไม่ได้) โปรแกรมไม่ต้องเขียนอะไร; จะเพิ่มแถวของตัวเองใส่ `Program::text_menu(id, items)` (เบราว์เซอร์เพิ่ม
+  "วางแล้วไป") แถวของ phai-app ขึ้นต้น `phai-text:` ทำเป็นปุ่มลัดของมันเอง แถวอื่นไปที่ `Program::menu` เหมือนเดิม;
+  ถ้าโปรแกรมเปิดเมนูเองใน `Program::context` (คืน true) เมนูนี้ไม่ขึ้น ยังไม่มี: เลิกทำ (Undo) เพราะ Edit ยังไม่มีประวัติการแก้
+- **ปุ่มบน taskbar, การแจ้งเตือน, jump list** (phai-app `taskbar.rs` 2026-12-10):
+  - `phai_app::set_progress(Progress::{None, Unknown, Part(f), Failed})` แถบความคืบหน้าบนปุ่ม taskbar (ITaskbarList3) เรียกบ่อยแค่ไหนก็ได้
+    Windows ถูกบอกเฉพาะเมื่อเปลี่ยน
+  - `phai_app::notify(tip, title, words)` การแจ้งเตือนของ Windows (ไอคอนใน tray ที่ Windows 10/11 แสดงเป็นการแจ้งเตือน หายไปเมื่อปิดหน้าต่าง)
+    คลิกแล้วหน้าต่างขึ้นหน้าและ `Program::notification_clicked()`; `phai_app::in_front()` หน้าต่างอยู่หน้าสุดไหม
+  - `phai_app::taskbar::set_jump_list(&[Task { words, args, icon }])` งานในเมนูคลิกขวาของปุ่ม taskbar และ Start (ว่าง = เอาออก)
 - **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo`, `checkbox`, `slider` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **Look 2** (เพิ่ม 2026-12-06 สำหรับแผงควบคุมแบบใหม่ของ Phai Desktop; เจ้านาย: "ทำให้มันล้ำๆ หน่อยสิ", "รับ แก้ Studio
