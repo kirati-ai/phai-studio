@@ -12,5 +12,7 @@ name = "phai_gpu"
 path = "src/lib.rs"
 
 [dependencies]
-wgpu = "30.0.2"
+# Vulkan (Phai OS, Windows), DX12 (Windows), Metal; not OpenGL: a card without Vulkan draws by the
+# CPU, and OpenGL would bring C libraries' bindings (wayland-sys) into Phai OS (phai-os's phai-clean)
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
 bytemuck = { version = "1.25", features = ["derive"] }

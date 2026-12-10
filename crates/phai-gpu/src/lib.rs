@@ -7,6 +7,8 @@
 //! [`Glass::new`] is None where there is no card to draw with (a VM without one, a driver that
 //! will not): the CPU's grove (phai-theme's `Grove::paint`) is drawn then, as before.
 
+pub mod grove;
+
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
@@ -99,21 +101,34 @@ fn block_on<F: Future>(f: F) -> F::Output {
     }
 }
 
+/// The machine's graphics card opened: its device, its queue, its name and kind, its limits - or
+/// None: `PHAI_GPU=off`, no card, a driver that will not, or only the CPU pretending to be a card
+/// (no faster than the CPU's own drawing; `PHAI_GPU=any` takes it anyway, to try the card's path
+/// on a machine without one, as a VM). `full`: as much as the card can (large screens), else the
+/// least every card has; and with it 32-bit float pictures blended, where the card can.
+pub(crate) fn open_card(full: bool) -> Option<(wgpu::Device, wgpu::Queue, String, wgpu::Limits, bool)> {
+    let want = std::env::var("PHAI_GPU").unwrap_or_default();
+    if want.eq_ignore_ascii_case("off") {
+        return None;
+    }
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::LowPower, force_fallback_adapter: false, compatible_surface: None, ..Default::default() })).ok()?;
+    let info = adapter.get_info();
+    if info.device_type == wgpu::DeviceType::Cpu && !want.eq_ignore_ascii_case("any") {
+        return None;
+    }
+    let limits = if full { adapter.limits() } else { wgpu::Limits::downlevel_defaults() };
+    let f32_blend = full && adapter.features().contains(wgpu::Features::FLOAT32_BLENDABLE);
+    let required_features = if f32_blend { wgpu::Features::FLOAT32_BLENDABLE } else { wgpu::Features::empty() };
+    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("phai-gpu"), required_features, required_limits: limits.clone(), ..Default::default() })).ok()?;
+    Some((device, queue, format!("{} ({:?})", info.name, info.backend), limits, f32_blend))
+}
+
 impl Glass {
     /// The card ready to draw glass, or None (no card, or a driver that will not).
     /// `PHAI_GPU=off` turns it off (the CPU's grove, as on a machine without one).
     pub fn new() -> Option<Glass> {
-        if std::env::var("PHAI_GPU").is_ok_and(|v| v.eq_ignore_ascii_case("off")) {
-            return None;
-        }
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::LowPower, force_fallback_adapter: false, compatible_surface: None, ..Default::default() })).ok()?;
-        let info = adapter.get_info();
-        // a card the CPU pretends to be is no faster than the CPU's own grove
-        if info.device_type == wgpu::DeviceType::Cpu {
-            return None;
-        }
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("phai-glass"), required_limits: wgpu::Limits::downlevel_defaults(), ..Default::default() })).ok()?;
+        let (device, queue, adapter, _, _) = open_card(false)?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("glass"), source: wgpu::ShaderSource::Wgsl(include_str!("glass.wgsl").into()) });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("glass"),
@@ -128,7 +143,7 @@ impl Glass {
         });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor { label: Some("glass uniforms"), size: std::mem::size_of::<Uniforms>() as u64, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() }] });
-        Some(Glass { device, queue, pipeline, uniforms, bind, target: None, adapter: format!("{} ({:?})", info.name, info.backend) })
+        Some(Glass { device, queue, pipeline, uniforms, bind, target: None, adapter })
     }
 
     /// The scene drawn: RGBA, row by row, `width` x `height`, every pixel opaque. None if the card
