@@ -69,8 +69,24 @@ fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     }
 }
 
+/// Where its shortcuts go, named as people see it (`เบราว์เซอร์ไผ่ · Phai Browser.lnk`: the Start menu
+/// shows the file's name).
 fn shortcut_paths(m: &Manifest) -> (Option<PathBuf>, Option<PathBuf>) {
-    let name = format!("{}.lnk", m.safe_name());
+    shortcuts_named(m, &m.safe_shown())
+}
+
+/// The shortcuts a version before its title had (named by its name, `Phai Browser.lnk`), when they
+/// are not the ones it makes now: taken away as it installs over that version, and as it goes.
+fn old_shortcut_paths(m: &Manifest) -> Vec<PathBuf> {
+    if m.safe_name() == m.safe_shown() {
+        return Vec::new();
+    }
+    let (start, desk) = shortcuts_named(m, &m.safe_name());
+    [start, desk].into_iter().flatten().collect()
+}
+
+fn shortcuts_named(m: &Manifest, file: &str) -> (Option<PathBuf>, Option<PathBuf>) {
+    let name = format!("{file}.lnk");
     // For everyone: the Start menu and desktop every user sees.
     let (programs, desktop) = if m.all_users { (&FOLDERID_CommonPrograms, &FOLDERID_PublicDesktop) } else { (&FOLDERID_Programs, &FOLDERID_Desktop) };
     (known_folder(programs).map(|d| d.join(&name)), known_folder(desktop).map(|d| d.join(&name)))
@@ -135,7 +151,7 @@ fn register(m: &Manifest, dir: &Path, size: u64) -> Result<(), String> {
         return Err(format!("registry: {r:?}"));
     }
     let uninstall = dir.join("uninstall.exe");
-    set_str(key, "DisplayName", &m.name);
+    set_str(key, "DisplayName", m.shown());
     set_str(key, "DisplayVersion", &m.version);
     set_str(key, "Publisher", &m.publisher);
     set_str(key, "InstallLocation", &dir.to_string_lossy());
@@ -282,11 +298,11 @@ fn register_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest
             close(k);
         }
     };
-    put(&client, &[("", &m.name)]);
+    put(&client, &[("", m.shown())]);
     put(&format!("{client}\\DefaultIcon"), &[("", &icon)]);
     put(&format!("{client}\\shell\\open\\command"), &[("", &format!("\"{}\"", exe.display()))]);
     let caps = format!("{client}\\Capabilities");
-    put(&caps, &[("ApplicationName", &m.name), ("ApplicationDescription", &m.name), ("ApplicationIcon", &icon)]);
+    put(&caps, &[("ApplicationName", m.shown()), ("ApplicationDescription", m.shown()), ("ApplicationIcon", &icon)]);
     put(&format!("{caps}\\URLAssociations"), &[("http", &prog_id), ("https", &prog_id)]);
     put(&format!("{caps}\\FileAssociations"), &[(".htm", &prog_id), (".html", &prog_id)]);
     // the kinds the person chose in the setup: offered in Default apps and in "Open with"
@@ -297,7 +313,7 @@ fn register_browser(root: reg::HKEY, software: &str, classes: &str, m: &Manifest
     put(&format!("{caps}\\StartMenu"), &[("StartMenuInternet", &name)]);
     put(&format!("{software}\\RegisteredApplications"), &[(&name, &caps)]);
     let kind = format!("{classes}\\{prog_id}");
-    put(&kind, &[("", &format!("{} HTML Document", m.name)), ("URL Protocol", "")]);
+    put(&kind, &[("", &format!("{} HTML Document", m.shown())), ("URL Protocol", "")]);
     put(&format!("{kind}\\DefaultIcon"), &[("", &icon)]);
     put(&format!("{kind}\\shell\\open\\command"), &[("", &format!("\"{}\" \"%1\"", exe.display()))]);
     associations_changed();
@@ -351,7 +367,7 @@ fn has(n: &phai_pack::Need) -> bool {
 fn install_needs(m: &Manifest, files: &[(String, Vec<u8>)], quiet: bool, owner: Option<HWND>) {
     for n in m.needs.iter().filter(|n| !has(n)) {
         let Some((_, data)) = files.iter().find(|(p, _)| *p == n.setup) else { continue };
-        if !quiet && win::message(owner, &fill(tr("{0} needs {1}, which is not on this computer yet. Install {1} now?"), &[&m.name, &n.name]), tr("Setup"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
+        if !quiet && win::message(owner, &fill(tr("{0} needs {1}, which is not on this computer yet. Install {1} now?"), &[m.shown(), &n.name]), tr("Setup"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
             continue;
         }
         let file = std::env::temp_dir().join(format!("phai-need-{}-{}", std::process::id(), n.setup.rsplit('/').next().unwrap_or("setup.exe")));
@@ -364,7 +380,7 @@ fn install_needs(m: &Manifest, files: &[(String, Vec<u8>)], quiet: bool, owner: 
             let _ = std::fs::remove_file(&file);
         }
         if !has(n) && !quiet {
-            win::message(owner, &fill(tr("{1} is not installed, so {0} may not work fully."), &[&m.name, &n.name]), tr("Setup"), wm::MB_ICONWARNING);
+            win::message(owner, &fill(tr("{1} is not installed, so {0} may not work fully."), &[m.shown(), &n.name]), tr("Setup"), wm::MB_ICONWARNING);
         }
     }
 }
@@ -393,15 +409,18 @@ fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) ->
     std::fs::write(o.dir.join("uninstall.exe"), &uninstaller).map_err(|e| e.to_string())?;
     let exe = o.dir.join(&m.exe);
     let (start, desk) = shortcut_paths(m);
+    for old in old_shortcut_paths(m) {
+        let _ = std::fs::remove_file(old);
+    }
     // a part other programs use: nothing to start, so no shortcuts
     if o.start_menu && !m.component {
         if let Some(p) = start {
-            make_shortcut(&p, &exe, &o.dir, &m.name)?;
+            make_shortcut(&p, &exe, &o.dir, m.shown())?;
         }
     }
     if o.desktop && !m.component {
         if let Some(p) = desk {
-            make_shortcut(&p, &exe, &o.dir, &m.name)?;
+            make_shortcut(&p, &exe, &o.dir, m.shown())?;
         }
     }
     if o.registry {
@@ -437,7 +456,7 @@ fn uninstall(m: &Manifest, dir: &Path, quiet: bool, wait_for: Option<u32>) {
         let _ = std::fs::remove_dir(d);
     }
     let (start, desk) = shortcut_paths(m);
-    for p in [start, desk].into_iter().flatten() {
+    for p in [start, desk].into_iter().flatten().chain(old_shortcut_paths(m)) {
         let _ = std::fs::remove_file(p);
     }
     unsafe {
@@ -448,7 +467,7 @@ fn uninstall(m: &Manifest, dir: &Path, quiet: bool, wait_for: Option<u32>) {
         unregister_browser(root(m), "Software", CLASSES, m);
     }
     if !quiet {
-        win::message(None, &fill(tr("{0} has been removed."), &[&m.name]), tr("Setup"), wm::MB_ICONINFORMATION);
+        win::message(None, &fill(tr("{0} has been removed."), &[m.shown()]), tr("Setup"), wm::MB_ICONINFORMATION);
     }
 }
 
@@ -552,7 +571,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     match install(&s.me, &s.m, &s.files, &o) {
                         Ok(()) => {
                             s.installed = true;
-                            win::set_text(s.title, &fill(tr("{0} is installed."), &[&s.m.name]));
+                            win::set_text(s.title, &fill(tr("{0} is installed."), &[s.m.shown()]));
                             for c in [s.label, s.dir, s.start, s.desk, s.cancel].into_iter().chain(s.opens.iter().copied()) {
                                 win::show(c, false);
                             }
@@ -568,7 +587,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                         Err(e) => {
                             win::enable(s.ok, true);
-                            win::set_text(s.title, &fill(tr("Install {0} {1}"), &[&s.m.name, &s.m.version]));
+                            win::set_text(s.title, &fill(tr("Install {0} {1}"), &[s.m.shown(), &s.m.version]));
                             win::message(Some(h), &fill(tr("Could not install: {0}"), &[&e]), tr("Setup"), wm::MB_ICONWARNING);
                         }
                     }
@@ -589,12 +608,12 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 fn wizard(me: Vec<u8>, m: Manifest, files: Vec<(String, Vec<u8>)>, dir: PathBuf) {
     win::init();
     let class = win::register("PhaiSetup", Some(proc_), phai_ui::icon::app_icon(32));
-    let caption = HSTRING::from(fill(tr("Install {0} {1}"), &[&m.name, &m.version]));
+    let caption = HSTRING::from(fill(tr("Install {0} {1}"), &[m.shown(), &m.version]));
     unsafe {
         let h = wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), &caption, wm::WS_OVERLAPPED | wm::WS_CAPTION | wm::WS_SYSMENU | wm::WS_MINIMIZEBOX, wm::CW_USEDEFAULT, wm::CW_USEDEFAULT, 100, 100, None, None, Some(win::instance()), None).unwrap_or_default();
         let font = win::font(h, 0, false);
         let big = win::font(h, 14, false);
-        let title = win::label(h, &fill(tr("Install {0} {1}"), &[&m.name, &m.version]), 0, big);
+        let title = win::label(h, &fill(tr("Install {0} {1}"), &[m.shown(), &m.version]), 0, big);
         let from = win::label(h, &if m.publisher.is_empty() { String::new() } else { fill(tr("From {0}"), &[&m.publisher]) }, 0, font);
         let label = win::label(h, tr("Install to:"), 0, font);
         let dir_box = win::edit(h, &dir.to_string_lossy(), ID_DIR, font, false);
@@ -605,10 +624,10 @@ fn wizard(me: Vec<u8>, m: Manifest, files: Vec<(String, Vec<u8>)>, dir: PathBuf)
             win::show(start, false);
             win::show(desk, false);
         }
-        let run = win::checkbox(h, &fill(tr("Start {0} now"), &[&m.name]), ID_RUN, font, true);
+        let run = win::checkbox(h, &fill(tr("Start {0} now"), &[m.shown()]), ID_RUN, font, true);
         win::show(run, false);
         // each kind of file the program can open: the person ticks those to open with it
-        let opens: Vec<HWND> = m.opens.iter().enumerate().map(|(i, o)| win::checkbox(h, &fill(tr("Open .{0} files ({1}) with {2}"), &[&o.ext, &o.description, &m.name]), 100 + i as i32, font, o.on)).collect();
+        let opens: Vec<HWND> = m.opens.iter().enumerate().map(|(i, o)| win::checkbox(h, &fill(tr("Open .{0} files ({1}) with {2}"), &[&o.ext, &o.description, m.shown()]), 100 + i as i32, font, o.on)).collect();
         let extra = 26 * opens.len() as i32 + if opens.is_empty() { 0 } else { 8 };
         let ok = win::button(h, tr("Install"), ID_OK, font, true);
         let cancel = win::button(h, tr("Cancel"), ID_CANCEL, font, false);
@@ -674,7 +693,7 @@ fn main() {
             }
             None => {
                 let dir = me_path.parent().map(Path::to_path_buf).unwrap_or_default();
-                if !quiet && win::message(None, &fill(tr("Remove {0} from this computer?"), &[&m.name]), tr("Setup"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
+                if !quiet && win::message(None, &fill(tr("Remove {0} from this computer?"), &[m.shown()]), tr("Setup"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
                     return;
                 }
                 let copy = std::env::temp_dir().join(format!("phai-uninstall-{}.exe", std::process::id()));

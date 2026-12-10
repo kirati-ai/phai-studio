@@ -12,7 +12,12 @@ const MAGIC: &[u8; 8] = b"PHAIPACK";
 /// What is installed: its name, version, publisher, and the program to start.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Manifest {
+    /// Who it is to Windows: its install folder, its key in the list of apps, a browser's name in
+    /// the registry. Kept from version to version, so a new version installs over the old one.
     pub name: String,
+    /// The name people see, Thai first (`เบราว์เซอร์ไผ่ · Phai Browser`): the setup's window, the
+    /// Start menu and desktop shortcuts, the list of apps, Default apps. Empty: [`Manifest::name`].
+    pub title: String,
     pub version: String,
     pub publisher: String,
     /// The program, relative to the install folder: `shop.exe`.
@@ -113,6 +118,9 @@ impl Manifest {
         for t in &self.file_types {
             s.push_str(&format!("file_type={}|{}|{}|{}\n", t.ext, t.prog_id, t.description, t.icon));
         }
+        if !self.title.is_empty() {
+            s.push_str(&format!("title={}\n", self.title));
+        }
         if self.browser {
             s.push_str("browser=1\n");
         }
@@ -137,6 +145,7 @@ impl Manifest {
             let Some((k, v)) = line.split_once('=') else { continue };
             match k {
                 "name" => m.name = v.into(),
+                "title" => m.title = v.into(),
                 "version" => m.version = v.into(),
                 "publisher" => m.publisher = v.into(),
                 "exe" => m.exe = v.into(),
@@ -169,13 +178,27 @@ impl Manifest {
         m
     }
 
-    /// A name safe for folders, shortcuts and the registry: what Windows forbids in a file name
-    /// taken out.
+    /// A name safe for folders and the registry: what Windows forbids in a file name taken out.
     pub fn safe_name(&self) -> String {
-        let s: String = self.name.chars().filter(|c| !"<>:\"/\\|?*".contains(*c) && !c.is_control()).collect();
-        let s = s.trim().trim_end_matches('.').to_string();
-        if s.is_empty() { "Program".into() } else { s }
+        safe(&self.name)
     }
+
+    /// The name people see: [`Manifest::title`], or the name when it has none.
+    pub fn shown(&self) -> &str {
+        if self.title.trim().is_empty() { &self.name } else { &self.title }
+    }
+
+    /// [`Manifest::shown`] safe for a shortcut's file name (what the Start menu shows).
+    pub fn safe_shown(&self) -> String {
+        safe(self.shown())
+    }
+}
+
+/// `name` with what Windows forbids in a file name taken out ("Program" when nothing is left).
+fn safe(name: &str) -> String {
+    let s: String = name.chars().filter(|c| !"<>:\"/\\|?*".contains(*c) && !c.is_control()).collect();
+    let s = s.trim().trim_end_matches('.').to_string();
+    if s.is_empty() { "Program".into() } else { s }
 }
 
 /// Files as packed: a path inside the program's folder, and its bytes.
@@ -310,13 +333,17 @@ mod tests {
     fn packed_files_come_back_whole() {
         let stub = b"MZ pretend setup program".to_vec();
         let order = FileType { ext: "shop".into(), prog_id: "Shop.Order".into(), description: "ใบสั่งซื้อ Shop order".into(), icon: "order.ico".into() };
-        let m = Manifest { name: "ร้านค้า Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true, opens: vec![Opens { ext: "md".into(), description: "เอกสาร Markdown".into(), on: true }, Opens { ext: "svg".into(), description: "SVG".into(), on: false }], folder: r"Phai\Shop".into(), component: false, needs: vec![web_runtime_need("PhaiWebRuntime-0.1.0-setup.exe")] };
+        let m = Manifest { name: "ร้านค้า Shop".into(), title: "ร้านค้าไผ่ · Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true, opens: vec![Opens { ext: "md".into(), description: "เอกสาร Markdown".into(), on: true }, Opens { ext: "svg".into(), description: "SVG".into(), on: false }], folder: r"Phai\Shop".into(), component: false, needs: vec![web_runtime_need("PhaiWebRuntime-0.1.0-setup.exe")] };
         let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let files = vec![("shop.exe".to_string(), big.clone()), ("data/readme.txt".to_string(), "ไผ่".as_bytes().to_vec())];
         let setup = pack(&stub, &m, &files);
         assert!(setup.len() < stub.len() + big.len(), "compressed");
         let (back, got) = unpack(&setup, true).unwrap();
         assert_eq!(back.name, "ร้านค้า Shop");
+        assert_eq!(back.shown(), "ร้านค้าไผ่ · Shop", "the name people see, Thai first");
+        assert_eq!(back.safe_shown(), "ร้านค้าไผ่ · Shop");
+        assert_eq!(back.safe_name(), "ร้านค้า Shop", "who it is to Windows stays its name");
+        assert_eq!(Manifest { title: String::new(), ..back.clone() }.shown(), "ร้านค้า Shop", "no title: its name");
         assert_eq!(back.opens, m.opens, "the kinds it can open, ticked or not");
         assert!(back.all_users);
         assert_eq!(back.files, ["shop.exe", "data/readme.txt"]);
