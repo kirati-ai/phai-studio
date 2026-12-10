@@ -27,7 +27,9 @@ pub fn places(p: &mut dyn Painter, r: Rect, chips: &[Chip]) -> Vec<Rect> {
     let mut out = Vec::new();
     for c in chips {
         let has_pic = !c.picture.is_empty() || !c.icon.is_empty();
-        let w = ((p.width(&c.words, 12.0, false) as i32) + if has_pic { 34 } else { 16 }).min(MAX_W);
+        // 8 before, the picture's 16 and 6 after it, the words, 8 after (as draw puts them): every
+        // name with a picture was 4 pixels short and cut (Phai Browser's bar, 2026-12-10)
+        let w = ((p.width(&c.words, 12.0, false).ceil() as i32) + if has_pic { 38 } else { 16 }).min(MAX_W);
         if x + w > r.right() - 4 {
             break;
         }
@@ -89,7 +91,9 @@ mod tests {
         let at = places(&mut p, r, &chips);
         assert!(at.len() < 20 && !at.is_empty(), "only those that fit: {}", at.len());
         assert!(at.last().unwrap().right() <= 396);
-        assert_eq!(at[0].w, 10 * 7 + 34, "as wide as its words and icon");
+        assert_eq!(at[0].w, 10 * 7 + 38, "as wide as its words and icon");
+        // the words get all the room they were measured at: never cut when they fit
+        assert_eq!(fit(&mut p, "วิกิพีเดีย", 12.0, false, (at[0].right() - 8 - (at[0].x + 8 + 22)) as f32), "วิกิพีเดีย");
         assert_eq!(hit(&mut p, r, &chips, at[1].x + 5, at[1].y + 5), Some(1));
         assert_eq!(hit(&mut p, r, &chips, 399, 115), None);
         let long = vec![chip("x", &"ก".repeat(80))];
