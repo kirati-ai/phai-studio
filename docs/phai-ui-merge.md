@@ -72,3 +72,16 @@ phai-app ไม่มีงานค้างแล้ว (lib.rs/win.rs ที�
 `phai_app::{set_progress, Progress, notify, in_front, mods, win::clipboard_text, taskbar::set_jump_list, taskbar::Task}`
 สคริปต์ทดสอบด้วยการแตะจริง (InjectTouchInput) และ WM_ENDSESSION: `touch.ps1`, `endsession.ps1` อยู่ที่ scratchpad ของ session นั้น
 ขอให้ยกเข้า `tests/` ของ phai-ui ตอน ม4 IME_AT ยังไม่ได้ลองกับ IME จริง
+
+## สถานะ (2026-12-10 ดึก; เจ้านาย: "ทำเลยทุก มxxx", "ฉันอยากให้ phai-ui รองรับทั้ง windows และ linux")
+
+- **ม0 ทำแล้ว:** phai-os, เบราว์เซอร์ไผ่, สำนักงานไผ่ รับทราบ หยุดเพิ่ม event ใน phai-app
+- **ม1 ทำแล้ว** (99c5516; phai-os 333778b)
+- **ม3 ทำแล้ว** (aeabbfd, 7deb7d9; phai-os 6a5705a): ทำก่อน ม2 เพราะ ม2 รองานค้างของ phai-os ชื่อ module คือ `phai_ui::drawn` (ไม่ใช่ `app`:
+  `phai_ui::app` เป็น Application ของฟอร์ม Win32 อยู่แล้ว) และ phai-ui-os รวมเป็น `phai_ui::os` ซึ่งบน Linux คือชื่อของ phai-ui เอง
+  ระหว่างนี้ `phai_ui::drawn` ยังพึ่ง phai-display, phai-wayland, phai-input ของ phai-os (เหมือนที่ phai-ui-os พึ่ง phai-app มาก่อน) ม2 ตัดทิ้ง
+- **ม4 ส่วนแรกทำแล้ว** (2676771): DPI, ปิดเครื่อง, จอหาย, taskbar, keep awake ที่เหลืออยู่ในลำดับของ docs/events.md
+- **ม5:** phai-os 9 โปรแกรม (ebc8c54), รากไผ่ (phai-rak c47bfaa) ทำแล้ว; สำนักงานไผ่ (bai, khlui, plong, san) และเบราว์เซอร์ไผ่ ให้ session
+  ของมันเปลี่ยนเอง (มีงานค้างอยู่) แล้วจึงลบ phai-app และ phai-ui-os
+- **ม2 รอ** phai-os commit ม่านหน้าเข้าสู่ระบบ
+- **ม6** ต่อเนื่อง
