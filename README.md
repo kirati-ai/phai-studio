@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/logo.svg" width="72" alt=""></p>
 
-<h1 align="center">Phai Studio</h1>
+<h1 align="center">สตูดิโอไผ่ · Phai Studio</h1>
 
 <p align="center">
 ออกแบบโปรแกรม Windows ด้วย Rust แบบลากวาง · ภาษาไทยมาก่อน · ใช้ฟรี ดูซอร์สโค้ดได้<br>

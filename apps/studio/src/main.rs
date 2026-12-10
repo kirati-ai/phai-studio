@@ -1964,11 +1964,11 @@ impl Studio {
         let id_ok = |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') && !id.starts_with(|c: char| c.is_ascii_digit());
         match (&sel, name) {
             (_, "id") if !id_ok(&v) => {
-                win::message(Some(self.hwnd), &tf("{0}: an id is snake_case, like save_as", &[&v]), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &tf("{0}: an id is snake_case, like save_as", &[&v]), t("Phai Studio"), wm::MB_ICONWARNING);
                 return self.refresh_props();
             }
             (_, "image") if !glyph_ok(&v.to_uppercase()) => {
-                win::message(Some(self.hwnd), &tf("{0} is not a glyph - one of {1}", &[&v, &phai_ui::icon::glyph::NAMES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")]), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &tf("{0} is not a glyph - one of {1}", &[&v, &phai_ui::icon::glyph::NAMES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")]), t("Phai Studio"), wm::MB_ICONWARNING);
                 return self.refresh_props();
             }
             _ => {}
@@ -2564,7 +2564,7 @@ impl Studio {
     /// file's share of lines run listed, and the editors marked line by line.
     fn analyze_coverage(&mut self) {
         let Some(project) = self.doc.path.as_deref().and_then(cargo::project_of).and_then(|p| std::path::absolute(p).ok()) else {
-            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let Some(cargo) = cargo::find_cargo() else { return };
@@ -3340,7 +3340,7 @@ impl Studio {
             return self.activate(i);
         }
         let Ok(raw) = std::fs::read_to_string(path) else {
-            win::message(Some(self.hwnd), &tf("{0} cannot be opened", &[&path.display()]), "Phai Studio", wm::MB_ICONWARNING);
+            win::message(Some(self.hwnd), &tf("{0} cannot be opened", &[&path.display()]), t("Phai Studio"), wm::MB_ICONWARNING);
             return;
         };
         let (text, crlf) = phai_editor::buffer::normalize(&raw);
@@ -4916,7 +4916,7 @@ impl Studio {
             match std::fs::write(&path, text) {
                 Ok(()) => controls::status_text(self.status, 0, &tf("Saved {0}", &[&path.file_name().unwrap_or_default().to_string_lossy()])),
                 Err(e) => {
-                    win::message(Some(self.hwnd), &e.to_string(), "Phai Studio", wm::MB_ICONWARNING);
+                    win::message(Some(self.hwnd), &e.to_string(), t("Phai Studio"), wm::MB_ICONWARNING);
                 }
             };
         }
@@ -4929,7 +4929,7 @@ impl Studio {
     /// Cargo.toml says of it - changed in a form and written back, the rest of the file kept.
     fn project_properties(&mut self) {
         let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else {
-            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let get = |k: &str| cargo::package_field(&dir, k).unwrap_or_default();
@@ -4955,7 +4955,7 @@ impl Studio {
         };
         let name = answers[0].trim();
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            win::message(Some(self.hwnd), t("A package name is letters, digits, - and _ only."), "Phai Studio", wm::MB_ICONWARNING);
+            win::message(Some(self.hwnd), t("A package name is letters, digits, - and _ only."), t("Phai Studio"), wm::MB_ICONWARNING);
             return;
         }
         let Ok(mut text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return };
@@ -4969,7 +4969,7 @@ impl Studio {
         let icon = answers.get(5).map(|s| s.trim().replace('\\', "/")).unwrap_or_default();
         if icon != now[5] {
             if !icon.is_empty() && !dir.join(&icon).is_file() {
-                win::message(Some(self.hwnd), &tf("{0} is not in the project", &[&icon]), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &tf("{0} is not in the project", &[&icon]), t("Phai Studio"), wm::MB_ICONWARNING);
                 return;
             }
             text = cargo::with_table_field(&text, cargo::PHAI_TABLE, "icon", &icon);
@@ -4982,7 +4982,7 @@ impl Studio {
                     let _ = std::fs::write(&build, project::BUILD_RS);
                 }
             } else if !icon.is_empty() {
-                win::message(Some(self.hwnd), t("build.rs is your own, so it was left as it is: add the icon to it, or rename it and set the icon again for Phai Studio's."), "Phai Studio", wm::MB_ICONINFORMATION);
+                win::message(Some(self.hwnd), t("build.rs is your own, so it was left as it is: add the icon to it, or rename it and set the icon again for Phai Studio's."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             }
         }
         match std::fs::write(dir.join("Cargo.toml"), &text) {
@@ -4994,7 +4994,7 @@ impl Studio {
                 }
             }
             Err(e) => {
-                win::message(Some(self.hwnd), &e.to_string(), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &e.to_string(), t("Phai Studio"), wm::MB_ICONWARNING);
             }
         }
         if std::env::var_os("PHAI_PROPS_TEST").is_some() {
@@ -5007,7 +5007,7 @@ impl Studio {
     /// Cargo.toml's `[package.metadata.phai-web]`, read by the next build for the web.
     fn web_app_settings(&mut self) {
         let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else {
-            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return };
@@ -5054,7 +5054,7 @@ impl Studio {
         match std::fs::write(dir.join("Cargo.toml"), &text) {
             Ok(()) => controls::status_text(self.status, 0, &tf("Saved {0}", &[&"Cargo.toml"])),
             Err(e) => {
-                win::message(Some(self.hwnd), &e.to_string(), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &e.to_string(), t("Phai Studio"), wm::MB_ICONWARNING);
             }
         }
     }
@@ -5118,7 +5118,7 @@ impl Studio {
             return;
         }
         let Some(ws) = self.doc.path.as_deref().and_then(cargo::workspace_of) else {
-            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let ws = std::path::absolute(if ws.as_os_str().is_empty() { Path::new(".") } else { &ws }).unwrap_or(ws);
@@ -6039,7 +6039,7 @@ impl Studio {
             return true;
         }
         let name = self.doc.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| t("Untitled").to_string());
-        match win::message(Some(self.hwnd), &tf("Save changes to {0}?", &[&name]), "Phai Studio", wm::MB_YESNOCANCEL | wm::MB_ICONQUESTION) {
+        match win::message(Some(self.hwnd), &tf("Save changes to {0}?", &[&name]), t("Phai Studio"), wm::MB_YESNOCANCEL | wm::MB_ICONQUESTION) {
             wm::IDYES => self.save(false),
             wm::IDNO => true,
             _ => false,
@@ -6075,7 +6075,7 @@ impl Studio {
                 self.rebuild_menu();
             }
             Err(e) => {
-                win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be opened", &[&name])), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be opened", &[&name])), t("Phai Studio"), wm::MB_ICONWARNING);
             }
         }
     }
@@ -6119,7 +6119,7 @@ impl Studio {
         let file = path.file_name().unwrap_or_default().to_string_lossy().to_string();
         // Asked first when there are unsaved changes here - or always, when Options says so.
         let ask = self.doc.dirty || setting("auto_reload").as_deref() == Some("0");
-        if ask && win::message(Some(self.hwnd), &tf("{0} was changed outside Phai Studio - by the Live Inspector, perhaps. Load it as the file has it now? Undo brings back the form as it is here.", &[&file]), "Phai Studio", wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
+        if ask && win::message(Some(self.hwnd), &tf("{0} was changed outside Phai Studio - by the Live Inspector, perhaps. Load it as the file has it now? Undo brings back the form as it is here.", &[&file]), t("Phai Studio"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
             return false;
         }
         let was_dirty = self.doc.dirty;
@@ -6171,7 +6171,7 @@ impl Studio {
                     true
                 }
                 Err(e) => {
-                    win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be saved", &[&path.display()])), "Phai Studio", wm::MB_ICONWARNING);
+                    win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be saved", &[&path.display()])), t("Phai Studio"), wm::MB_ICONWARNING);
                     false
                 }
             };
@@ -6207,7 +6207,7 @@ impl Studio {
                 true
             }
             Err(e) => {
-                win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be saved", &[&path.display()])), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be saved", &[&path.display()])), t("Phai Studio"), wm::MB_ICONWARNING);
                 false
             }
         }
@@ -6517,7 +6517,7 @@ impl Studio {
     /// and is said.
     fn use_pack(&mut self, e: &gallery::Entry) {
         let Some(root) = self.project_root() else {
-            win::message(Some(self.hwnd), t("Open a project first: a theme pack is the whole project's theme."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Open a project first: a theme pack is the whole project's theme."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         if let Err(err) = gallery::use_in_project(&root, e) {
@@ -6551,7 +6551,7 @@ impl Studio {
     /// copied into the project's `themes/` and made the project's theme.
     fn import_pack(&mut self) {
         let Some(root) = self.project_root() else {
-            win::message(Some(self.hwnd), t("Open a project first: a theme pack is the whole project's theme."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Open a project first: a theme pack is the whole project's theme."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let Some(chosen) = file_dialog(self.hwnd, false, t("Theme pack (theme.css, theme.toml)"), "theme.css;theme.toml", "") else { return };
@@ -6568,7 +6568,7 @@ impl Studio {
     /// library, to use in another project (or give to someone: the folder is the pack).
     fn save_pack(&mut self) {
         let Some(root) = self.project_root().filter(|r| r.join("theme.css").is_file()) else {
-            win::message(Some(self.hwnd), t("The project has no theme.css to save - choose one from the Theme Gallery first."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("The project has no theme.css to save - choose one from the Theme Gallery first."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let suggested = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -6587,7 +6587,7 @@ impl Studio {
 
     fn theme_from_standard(&mut self) {
         let Some(path) = self.doc.path.clone() else {
-            win::message(Some(self.hwnd), t("Save the form first, so its theme can sit beside it."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form first, so its theme can sit beside it."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let css = path.with_file_name("theme.css");
@@ -6602,7 +6602,7 @@ impl Studio {
 
     fn theme_import(&mut self) {
         let Some(path) = self.doc.path.clone() else {
-            win::message(Some(self.hwnd), t("Save the form first, so its theme can sit beside it."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form first, so its theme can sit beside it."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let Some(chosen) = file_dialog(self.hwnd, false, "CSS (*.css)", "*.css", "") else { return };
@@ -6847,7 +6847,7 @@ impl Studio {
 
 {}{more}", tf("Form files are now called .phf (shorter than .phaiform). Rename this project's {0} forms? Git keeps their history; the older name still opens.", &[&forms.len()]), names.join("
 "));
-                win::message(Some(self.hwnd), &ask, "Phai Studio", wm::MB_YESNO | wm::MB_ICONQUESTION) == wm::IDYES
+                win::message(Some(self.hwnd), &ask, t("Phai Studio"), wm::MB_YESNO | wm::MB_ICONQUESTION) == wm::IDYES
             }
         };
         if !yes {
@@ -6857,7 +6857,7 @@ impl Studio {
         if let Some(e) = failed {
             win::message(Some(self.hwnd), &format!("{}
 
-{e}", t("Not every form could be renamed")), "Phai Studio", wm::MB_ICONWARNING);
+{e}", t("Not every form could be renamed")), t("Phai Studio"), wm::MB_ICONWARNING);
         }
         if let Some(e) = self.explorer.as_mut() {
             e.show_project_of(done.first().map(|(_, n)| n.as_path()));
@@ -6875,7 +6875,7 @@ impl Studio {
         let named_cargo = phj.as_ref().map(|p| p.cargo.trim()).filter(|c| !c.is_empty()).map(|c| dir.join(c)).filter(|c| c.is_file()).and_then(|c| c.parent().map(Path::to_path_buf));
         let root = named_cargo.or_else(|| if dir.join("Cargo.toml").is_file() { Some(dir.to_path_buf()) } else { cargo::project_of(&dir.join("_")) });
         let Some(root) = root else {
-            win::message(Some(self.hwnd), &tf("{0} is not a Rust project: it has no Cargo.toml.", &[&dir.display()]), "Phai Studio", wm::MB_ICONWARNING);
+            win::message(Some(self.hwnd), &tf("{0} is not a Rust project: it has no Cargo.toml.", &[&dir.display()]), t("Phai Studio"), wm::MB_ICONWARNING);
             return;
         };
         remember_project(&root);
@@ -6919,7 +6919,7 @@ impl Studio {
             match projfile::Project::read(path) {
                 Ok(_) => self.open_project(path.parent().unwrap_or(Path::new("."))),
                 Err(e) => {
-                    win::message(Some(self.hwnd), &e, "Phai Studio", wm::MB_ICONWARNING);
+                    win::message(Some(self.hwnd), &e, t("Phai Studio"), wm::MB_ICONWARNING);
                 }
             }
         } else if path.is_dir() {
@@ -6937,7 +6937,7 @@ impl Studio {
         let ws = match projfile::Workspace::read(file) {
             Ok(w) => w,
             Err(e) => {
-                win::message(Some(self.hwnd), &e, "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &e, t("Phai Studio"), wm::MB_ICONWARNING);
                 return;
             }
         };
@@ -6983,7 +6983,7 @@ impl Studio {
                 controls::status_text(self.status, 0, &tf("New project in {0}", &[&dir.display()]));
             }
             Err(e) => {
-                win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be made", &[&dir.display()])), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be made", &[&dir.display()])), t("Phai Studio"), wm::MB_ICONWARNING);
             }
         }
     }
@@ -7586,13 +7586,13 @@ impl Studio {
     /// a setup program and a portable folder of it in the project's `publish` folder.
     fn publish(&mut self) {
         let Some(path) = self.doc.path.clone() else {
-            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let Some(dir) = cargo::project_of(&path) else { return };
         // Publish makes a Windows setup program; a Linux program is the file Build makes
         if let (_, name, Some(_)) = cargo::PLATFORMS[self.platform] {
-            win::message(Some(self.hwnd), &tf("Publish makes a setup program for Windows. For {0}, Build (Release) makes the one program file to copy; or choose Windows in Build to publish.", &[&name]), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), &tf("Publish makes a setup program for Windows. For {0}, Build (Release) makes the one program file to copy; or choose Windows in Build to publish.", &[&name]), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         }
         let package = cargo::package_name(&dir).unwrap_or_else(|| "program".into());
@@ -7799,7 +7799,7 @@ impl Studio {
     /// a month ticked. The ticked are emptied - they come back on the next build.
     fn disk_space(&mut self) {
         if self.building {
-            win::message(Some(self.hwnd), t("Wait for the build to finish first."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Wait for the build to finish first."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         }
         let recent = recent_projects();
@@ -8322,7 +8322,7 @@ impl Studio {
             Event::CannotSetNext(why) => {
                 self.say_status(&why);
                 if DEBUG_TEST.load(Ordering::Relaxed) == 0 {
-                    win::message(Some(self.hwnd), &why, "Phai Studio", wm::MB_ICONINFORMATION);
+                    win::message(Some(self.hwnd), &why, t("Phai Studio"), wm::MB_ICONINFORMATION);
                 }
             }
             Event::Exited(code) => {
@@ -8552,7 +8552,7 @@ impl Studio {
             return;
         }
         let Some(path) = self.doc.path.clone() else {
-            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         // Tools > Options > Build and Run: saved first, unless switched off.
@@ -8561,7 +8561,7 @@ impl Studio {
         }
         let found = if whole { cargo::workspace_of(&path) } else { cargo::project_of(&path) };
         let Some(dir) = found else {
-            win::message(Some(self.hwnd), t("This form is not in a Cargo project - make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("This form is not in a Cargo project - make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         // A Phai library's path that leads nowhere (Phai Studio uninstalled or moved, the project
@@ -9495,7 +9495,7 @@ impl Studio {
         self.building = false;
         if out.no_cargo {
             controls::status_text(self.status, 0, t("Rust is not installed"));
-            let answer = win::message(Some(self.hwnd), t("Building needs Rust, and it is not on this computer. Open rustup.rs to install it?"), "Phai Studio", wm::MB_YESNO | wm::MB_ICONINFORMATION);
+            let answer = win::message(Some(self.hwnd), t("Building needs Rust, and it is not on this computer. Open rustup.rs to install it?"), t("Phai Studio"), wm::MB_YESNO | wm::MB_ICONINFORMATION);
             if answer == wm::IDYES {
                 open_with_windows("https://rustup.rs");
             }
@@ -10046,7 +10046,7 @@ impl Studio {
                     }
                 }
                 None => {
-                    win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+                    win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
                 }
             },
             ID_NEW_WINDOW => self.new_window(),
@@ -10588,20 +10588,20 @@ impl Studio {
                     }
                 }
                 Err(e) => {
-                    win::message(Some(self.hwnd), &e, "Phai Studio", wm::MB_ICONWARNING);
+                    win::message(Some(self.hwnd), &e, t("Phai Studio"), wm::MB_ICONWARNING);
                     return false;
                 }
             }
         }
         if let Some(what) = cargo::windows_only(dir) {
             let ask = tf("This project is made with {0}, which draws with Windows itself: it cannot be built for {1} yet. Forms for Phai OS (Platform = phai) build for Linux.\n\nBuild anyway, to see what stops it?", &[&what, &name]);
-            if win::message(Some(self.hwnd), &ask, "Phai Studio", wm::MB_YESNO | wm::MB_ICONINFORMATION) != wm::IDYES {
+            if win::message(Some(self.hwnd), &ask, t("Phai Studio"), wm::MB_YESNO | wm::MB_ICONINFORMATION) != wm::IDYES {
                 return false;
             }
         }
         if cargo::target_installed(triple) == Some(false) {
             let ask = tf("Rust cannot build for {0} on this computer yet: its library for {1} is not installed. Add it now? (rustup downloads about 40 MB)", &[&name, &triple]);
-            if win::message(Some(self.hwnd), &ask, "Phai Studio", wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
+            if win::message(Some(self.hwnd), &ask, t("Phai Studio"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
                 return false;
             }
             // downloaded in the background, its words in Output; the person builds again after
@@ -11850,7 +11850,8 @@ fn selftest(out: &Path) {
 }
 
 /// The windows' title, its version in it - so a screenshot says which Studio it was.
-pub const STUDIO_TITLE: &str = concat!("Phai Studio ", env!("CARGO_PKG_VERSION"));
+/// The main window's name, Thai first (the owner, 2026-12-10: ชื่อไทยก่อน แล้วค่อยอังกฤษ).
+pub const STUDIO_TITLE: &str = concat!("สตูดิโอไผ่ · Phai Studio ", env!("CARGO_PKG_VERSION"));
 
 fn main() {
     #[cfg(debug_assertions)]

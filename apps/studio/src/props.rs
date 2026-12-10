@@ -1529,7 +1529,7 @@ impl Props {
     fn choose_file(&mut self, i: usize, words: &str, pattern: &str) {
         let Some(s) = studio() else { return };
         let Some(dir) = s.doc.path.as_deref().and_then(crate::cargo::project_of) else {
-            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), "Phai Studio", wm::MB_ICONINFORMATION);
+            win::message(Some(self.hwnd), t("Save the form in a project first - or make one with New project."), t("Phai Studio"), wm::MB_ICONINFORMATION);
             return;
         };
         let Some(file) = crate::file_dialog_pub(self.hwnd, false, words, pattern, "") else { return };
@@ -1539,7 +1539,7 @@ impl Props {
                 self.commit(key, &name);
             }
             Err(e) => {
-                win::message(Some(self.hwnd), &e.to_string(), "Phai Studio", wm::MB_ICONWARNING);
+                win::message(Some(self.hwnd), &e.to_string(), t("Phai Studio"), wm::MB_ICONWARNING);
             }
         }
     }

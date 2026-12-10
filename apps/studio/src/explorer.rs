@@ -1203,7 +1203,7 @@ impl crate::Studio {
         let typed = name.trim().to_string();
         let name = crate::form_type_name_pub(&typed);
         if !is_form_name(&name) {
-            win::message(Some(self.hwnd), &tf("{0} is not a form name - PascalCase letters and digits, like CustomerWindow", &[&typed]), "Phai Studio", wm::MB_ICONWARNING);
+            win::message(Some(self.hwnd), &tf("{0} is not a form name - PascalCase letters and digits, like CustomerWindow", &[&typed]), t("Phai Studio"), wm::MB_ICONWARNING);
             return;
         }
         if name != typed {
@@ -1214,7 +1214,7 @@ impl crate::Studio {
         // A form of that name already there, new (.phf) or older (.phaiform).
         let form_path = phai_form::form_path(&src, &file);
         if form_path.exists() {
-            win::message(Some(self.hwnd), &tf("{0} already exists", &[&form_path.display()]), "Phai Studio", wm::MB_ICONWARNING);
+            win::message(Some(self.hwnd), &tf("{0} already exists", &[&form_path.display()]), t("Phai Studio"), wm::MB_ICONWARNING);
             return;
         }
         let mut f = template.map(|t| t.make(&name)).unwrap_or_else(|| FormFile::new(&name));
@@ -1227,7 +1227,7 @@ impl crate::Studio {
             .and_then(|_| std::fs::write(src.join(format!("{file}_ui.rs")), codegen::generate(&f, &opts)))
             .and_then(|_| std::fs::write(src.join(format!("{file}.rs")), codegen::user_stub(&f)));
         if let Err(e) = wrote {
-            win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be made", &[&form_path.display()])), "Phai Studio", wm::MB_ICONWARNING);
+            win::message(Some(self.hwnd), &format!("{}\n\n{e}", tf("{0} cannot be made", &[&form_path.display()])), t("Phai Studio"), wm::MB_ICONWARNING);
             return;
         }
         let main_rs = src.join("main.rs");

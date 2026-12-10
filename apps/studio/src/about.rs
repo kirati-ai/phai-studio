@@ -103,7 +103,7 @@ fn make(owner: HWND) -> HWND {
         let at = |h: HWND, x: i32, y: i32, w: i32, ht: i32| win::move_to(h, px(x), px(y), px(w), px(ht));
         // The name beside the icon, the version under it.
         let x = M + ICON + 16;
-        let name = win::label(hwnd, "Phai Studio", 0, win::font(hwnd, 16, false));
+        let name = win::label(hwnd, "สตูดิโอไผ่ · Phai Studio", 0, win::font(hwnd, 16, false));
         at(name, x, M - 4, 300, 36);
         let version = win::label(hwnd, &tf("Version {0}", &[&env!("CARGO_PKG_VERSION")]), 0, font);
         at(version, x, M + 32, 300, 22);
