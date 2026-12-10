@@ -79,11 +79,21 @@ impl H {
     fn rect(self, r: CRect) -> H {
         self.i(r.x).i(r.y).i(r.w).i(r.h)
     }
+    /// Run on a whole page's picture every frame (18 MB for 2880 x 1600): four lanes of 8 bytes a
+    /// step, which the processor works at side by side (Phai Browser's session measured 3-5 ms down
+    /// to 1.3-2.4 ms); each word still changes its lane whatever its value, as one lane did.
     fn bytes(self, b: &[u8]) -> H {
         let mut h = self.u(b.len() as u64);
-        let mut chunks = b.chunks_exact(8);
+        let mut lanes = [0x243F_6A88_85A3_08D3u64, 0x1319_8A2E_0370_7344, 0xA409_3822_299F_31D0, 0x082E_FA98_EC4E_6C89];
+        let mut chunks = b.chunks_exact(32);
         for c in &mut chunks {
-            h = H((h.0 ^ u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])).wrapping_mul(K));
+            for (i, l) in lanes.iter_mut().enumerate() {
+                let w = u64::from_le_bytes([c[i * 8], c[i * 8 + 1], c[i * 8 + 2], c[i * 8 + 3], c[i * 8 + 4], c[i * 8 + 5], c[i * 8 + 6], c[i * 8 + 7]]);
+                *l = (*l ^ w).wrapping_mul(K);
+            }
+        }
+        for l in lanes {
+            h = h.u(l);
         }
         for &x in chunks.remainder() {
             h = h.u(x as u64);
@@ -638,6 +648,21 @@ fn body(p: &mut dyn Painter, prog: &mut dyn Program, springs: Option<&Springs>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture's check sees one byte changed anywhere: in each of the four lanes, in the bytes
+    /// past the last whole step, and a picture of another length.
+    #[test]
+    fn a_picture_changed_anywhere_is_seen() {
+        let pic: Vec<u8> = (0..1000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let first = H(1).bytes(&pic).0;
+        assert_eq!(H(1).bytes(&pic).0, first, "the same picture, the same check");
+        for at in [0, 8, 16, 24, 31, 500, 991, 999] {
+            let mut p = pic.clone();
+            p[at] ^= 0x80;
+            assert_ne!(H(1).bytes(&p).0, first, "byte {at}");
+        }
+        assert_ne!(H(1).bytes(&pic[..999]).0, first, "shorter");
+    }
     use phai_surface::{Dialog, Kind, List, Menu, MenuItem, Row, LEFT, TOP};
 
     /// A form of every kind, over each other in places, and a program that draws its own page
