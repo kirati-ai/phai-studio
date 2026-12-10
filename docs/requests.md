@@ -151,6 +151,39 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
 
 ทำไมยังไม่เสร็จ: ข้อ 1-2 ต้องมีเครื่องจริงและ HTTPS (เบราว์เซอร์ในแอป Claude ไม่ลง service worker, Claude in Chrome ยังไม่เชื่อมต่อ); ข้อ 3 เป็นงานใน phai-os
 
+### จาก phai-browser: phai-app รับ event ของระบบให้ครบทุกตัว ทั้ง Windows และ Linux, 2026-12-10
+
+เจ้านาย 2026-12-10: "ไอพวก function ต่างๆ บน windows phai browser ตอบรับหมดไหมเนี๊ยะ?", "มันต้องได้ ทุกอย่าง ทุก ฟังก์ชั่นใน windows",
+"เพราะอะไรเราถึงไม่ได้ event ของ windows มาทั้งหมด?", "เขียนไปบอก phai studio หน่อยว่า ทำให้ได้ event ให้ครบๆ ทั้งหมด ทั้ง linux และ windows"
+
+**ทำไมขาด:** โปรแกรมของ Studio ไม่ใช้ control ของระบบ (EDIT, BUTTON, เมนู Win32, GTK) แต่วาดทุกอย่างเองด้วย phai-surface
+เพื่อหน้าตาเดียวทุกที่ ของที่ control ของระบบให้ฟรี (คลิกขวาในช่องพิมพ์, IME, Narrator/Orca, สัมผัส, ลากวาง, ปุ่มสื่อ...) จึงต้องมีใน
+phai-app ทุกอย่าง แต่ phai-app (`phai-os/crates/phai-app`: `win.rs` Windows, `wl.rs` Wayland) โตทีละข้อความตามที่มีคนเจอ
+ไม่เคยไล่เทียบกับรายการทั้งหมดของระบบ: ข้อความที่ไม่ได้เขียนรับก็หายเงียบ (`DefWindowProc`) เช่นที่เจอวันนี้: ปุ่มข้างของเมาส์,
+ลากไฟล์มาวาง, Snap layouts, ปุ่มสื่อ, คลิกขวาในช่องพิมพ์, ความคืบหน้าบน taskbar, การแจ้งเตือน, jump list (session ของ phai-browser
+ทำแล้วใน batch 1-3: phai-os ec5cf50, 3e3e24c และของเดิมใน 9f120e4; เขียนไว้ใน docs/phaiform.md แล้ว)
+
+**ขอ:** ทำจากรายการ ไม่ใช่ตามที่เจอ
+1. เขียน `phai-os/crates/phai-app/docs/events.md`: ทุกอย่างที่ระบบให้โปรแกรม แต่ละแถวบอก ทำแล้ว / ยังไม่ทำ / ไม่ทำเพราะ...
+   และ Program/Ev ตัวไหนรับ
+   - Windows: ข้อความ WM_* ทั้งหมดที่โปรแกรมหน้าต่างควรรับ (เมาส์ แป้นพิมพ์ IME/WM_IME_*, WM_POINTER สัมผัสและปากกา, WM_GESTURE,
+     DPI, ธีม, พลังงาน/ปิดเครื่อง WM_QUERYENDSESSION, WM_POWERBROADCAST, การ์ดจอ/จอที่เปลี่ยน WM_DISPLAYCHANGE, WM_DEVICECHANGE,
+     WM_GETOBJECT/UI Automation, WM_CLIPBOARDUPDATE, WM_COPYDATA ...) และความสามารถของ shell (taskbar, jump list, การแจ้งเตือน,
+     ลากวางทั้งเข้าและออก IDropTarget/IDropSource, เลือกไฟล์ IFileDialog, พิมพ์, แชร์ ...)
+   - Linux (Wayland): ทุก protocol ที่ใช้ได้และ event ของมัน (wl_pointer axis/frame/axis_value120, wl_touch, wl_keyboard repeat_info,
+     text-input-v3 IME, pointer-gestures, tablet-v2, data-device ลากวางและคลิปบอร์ด, primary-selection, xdg-decoration,
+     fractional-scale, xdg-activation, idle-inhibit, cursor-shape, xdg-desktop-portal: เลือกไฟล์ การแจ้งเตือน ธีม; AT-SPI สำหรับ Orca)
+2. ไล่ทำทุกแถวที่ "ยังไม่ทำ" ให้ได้ทั้งสองระบบ ด้วยชื่อเดียวกันใน Program/Ev (โปรแกรมเขียนครั้งเดียว) พร้อมทดสอบ
+3. Studio ใช้รายการนี้: แสดงในคู่มือว่า control แต่ละตัวรับอะไรได้ และ `phai-studio check` บอกเมื่อ phai-app มี event ใหม่ที่ฟอร์มยังไม่ใช้
+
+ของที่มีแล้วให้ดู: `phai-app/src/win.rs` (proc_ และลูป), `wl.rs`, `taskbar.rs`, `touch.rs` (สัมผัส: แตะ ลาก เหวี่ยง กดค้าง หนีบ;
+กำลังเชื่อมกับ WM_POINTER โดย session ของ phai-browser), docs/phaiform.md หัวข้อ input ของ phai-app
+
+เสร็จเมื่อ: events.md ครบทั้งสองระบบ ทุกแถวเป็น "ทำแล้ว" หรือมีเหตุผลที่เจ้านายรับ; เบราว์เซอร์ไผ่ทำได้ทุกอย่างที่ Chrome ทำบน Windows และ Linux
+
+ทำไม session ของ phai-browser ไม่ทำเองทั้งหมด: งานใหญ่ทั้งสองระบบ (Wayland ทดสอบบน VM Alpine-Phai ที่ใช้ร่วมกับ phai-os) และเป็นทิศทางของ
+phai-app ทั้งก้อน เจ้านายสั่งให้แจ้ง Studio; ฝั่ง Windows session ของ phai-browser ทำต่อไปทีละชุด (ตอนนี้: สัมผัส แล้ว Narrator)
+
 ## ทำแล้ว
 
 ### 2026-12-10: จาก phai-saphan มือถือไปทาง PWA ปุ่มติดตั้งตามเครื่อง และ "ข้อมูลเครื่อง" ชุดเดียวทุกที่ (session ที่ phai-saphan เปิด ลูกแก้แม่; เจ้านาย: "ไม่ต้องผ่าน App Store หรือ Google Play <<<< ทิ้งพวกมันไว้ข้างหลัง")
