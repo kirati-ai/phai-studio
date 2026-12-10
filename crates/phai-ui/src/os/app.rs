@@ -38,9 +38,9 @@ pub fn app_folder() -> PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Ends the program: its window closes ([`crate::form::close`] of the main window).
+/// Ends the program: its window closes ([`crate::os::form::close`] of the main window).
 pub fn exit_app() {
-    crate::form::quit();
+    crate::os::form::quit();
 }
 
 /// The local date and time now: the clock in UTC moved by the zone the computer is in

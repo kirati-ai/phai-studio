@@ -5,8 +5,8 @@
 
 use phai_surface::{Control, Form, Kind, Live};
 
-use crate::form::{fire, group_of, handle_of, Ctl, WORLD};
-use crate::win::HWND;
+use crate::os::form::{fire, group_of, handle_of, Ctl, WORLD};
+use crate::os::win::HWND;
 
 /// The kind phai-surface draws for a form's kind, and a class it adds; none: not drawn here yet.
 pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
@@ -145,7 +145,7 @@ impl Os {
 
     fn kind_of(&self, id: &str) -> Option<(HWND, String)> {
         let h = handle_of(id)?;
-        let kind = crate::form::ctl_of(h)?.0;
+        let kind = crate::os::form::ctl_of(h)?.0;
         Some((h, kind))
     }
 }
@@ -156,7 +156,7 @@ impl Default for Os {
     }
 }
 
-impl phai_app::Program for Os {
+impl crate::drawn::Program for Os {
     fn form(&self) -> &Form<'static> {
         self.form
     }
@@ -247,8 +247,8 @@ impl phai_app::Program for Os {
         // a timer running wants the window to come back soon
         WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running))
     }
-    fn order(&mut self) -> Option<phai_app::Order> {
-        WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit)).then_some(phai_app::Order::Close)
+    fn order(&mut self) -> Option<crate::drawn::Order> {
+        WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit)).then_some(crate::drawn::Order::Close)
     }
 }
 
@@ -258,20 +258,20 @@ pub(crate) fn run() {
     let mut os = Os::new();
     let title = os.form.title.to_string();
     if let Ok(out) = std::env::var("PHAI_PICTURE") {
-        use phai_app::Program;
+        use crate::drawn::Program;
         if let Some(s) = std::env::var("PHAI_SCALE").ok().and_then(|s| s.parse::<f32>().ok()) {
-            phai_app::set_scale(s);
+            crate::drawn::set_scale(s);
         }
         os.tick();
-        let c = phai_app::picture_scaled(&mut os, None);
-        if let Err(e) = phai_app::save_png(&c, std::path::Path::new(&out)) {
+        let c = crate::drawn::picture_scaled(&mut os, None);
+        if let Err(e) = crate::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("{out}: {e}");
             std::process::exit(1);
         }
         return;
     }
     let app_id: String = os.form.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    if let Err(e) = phai_app::run(&title, &app_id, &mut os) {
+    if let Err(e) = crate::drawn::run(&title, &app_id, &mut os) {
         eprintln!("{title}: {e}");
         std::process::exit(1);
     }
@@ -280,7 +280,7 @@ pub(crate) fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::form::Place;
+    use crate::os::form::Place;
 
     fn ctl(dock: &'static str, anchor: &'static str, b: [i32; 4]) -> Ctl {
         Ctl { window: 1, kind: "label".into(), id: "x".into(), class: String::new(), text: String::new(), hint: String::new(), place: Place { x: b[0], y: b[1], w: b[2], h: b[3], anchor, dock, within: (400, 300), phone: "read" }, range: (0, 100), group: None, read_only: false, max_length: None }

@@ -16,7 +16,7 @@
 //! (Phai Desktop's settings: phai-app will hand them over), the calendar and digits (Phai OS has
 //! no locale of them yet), being looked at.
 
-#[path = "../../phai-ui/src/device_info.rs"]
+#[path = "../device_info.rs"]
 mod info;
 pub use info::*;
 
@@ -252,7 +252,7 @@ mod linux {
         if cfg!(not(target_pointer_width = "64")) {
             return;
         }
-        let folder = crate::app::app_folder();
+        let folder = crate::os::app::app_folder();
         let Ok(path) = std::ffi::CString::new(folder.to_string_lossy().as_bytes()) else { return };
         let mut s = StatVfs::default();
         if unsafe { statvfs(path.as_ptr(), &mut s) } != 0 || s.frsize == 0 {
@@ -276,7 +276,7 @@ thread_local! {
 pub const EVERY_MS: u64 = 2000;
 
 /// `f` called when the machine changes: the new reading and what changed. Read again by
-/// [`check`] on a timer of the program's window ([`crate::form::timer`]), every [`EVERY_MS`].
+/// [`check`] on a timer of the program's window ([`crate::os::form::timer`]), every [`EVERY_MS`].
 pub fn on_change(f: impl FnMut(&Device, &[What]) + 'static) {
     HEARD.with(|h| h.borrow_mut().push(Box::new(f)));
     let first = LAST.with(|l| {
@@ -288,7 +288,7 @@ pub fn on_change(f: impl FnMut(&Device, &[What]) + 'static) {
         first
     });
     if first {
-        crate::form::timer(EVERY_MS as u32, true, check);
+        crate::os::form::timer(EVERY_MS as u32, true, check);
     }
 }
 

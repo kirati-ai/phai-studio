@@ -15,5 +15,5 @@ impl HWND {
 
 /// Shows a message with OK - WinForms' MessageBox.Show.
 pub fn message(text: &str) {
-    crate::form::message_box(HWND(0), text, "", crate::form::MessageBoxButtons::Ok, crate::form::MessageBoxIcon::Information);
+    crate::os::form::message_box(HWND(0), text, "", crate::os::form::MessageBoxButtons::Ok, crate::os::form::MessageBoxIcon::Information);
 }

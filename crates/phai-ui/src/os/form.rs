@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use phai_surface::Live;
 
-use crate::win::HWND;
+use crate::os::win::HWND;
 
 /// What a dialog answers - WinForms' DialogResult.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -276,11 +276,11 @@ pub fn after_shown(f: impl FnOnce() + 'static) {
 }
 
 /// A timer that calls `f` every `ms` milliseconds while it runs.
-pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::ctl::Timer {
+pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::os::ctl::Timer {
     let t = WORLD.with(|w| {
         let mut w = w.borrow_mut();
         w.timers.push(TimerState { ms: ms.max(1), running: false, next: std::time::Instant::now(), tick: Some(Box::new(f)) });
-        crate::ctl::Timer(w.timers.len() - 1)
+        crate::os::ctl::Timer(w.timers.len() - 1)
     });
     if on {
         t.start();
@@ -343,5 +343,5 @@ pub fn set_page(_h: HWND, _tabs: &str, _page: usize) {}
 /// Runs the window made last until it closes - phai-app's window, on Phai Desktop a Wayland
 /// client; on Windows a window of its own.
 pub fn run() {
-    crate::host::run();
+    crate::os::host::run();
 }

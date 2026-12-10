@@ -3,7 +3,8 @@
 
 use std::cell::Cell;
 
-use crate::win::HWND;
+// `super`: phai-web's crate root, or phai-ui's `os` (it takes this file too)
+use super::win::HWND;
 
 /// A key pressed or let go - WinForms' KeyEventArgs. `key` is Windows' virtual key (`0x0D` Enter).
 #[derive(Debug, Default)]

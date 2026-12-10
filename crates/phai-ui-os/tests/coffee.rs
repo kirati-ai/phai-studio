@@ -12,13 +12,13 @@ mod main_window;
 #[path = "coffee/os/main_window_ui.rs"]
 mod main_window_ui;
 
-use phai_app::Program;
+use phai_ui::drawn::Program;
 
 fn picture(os: &mut phai_ui_os::Os, step: &str) {
     if let Ok(out) = std::env::var("PHAI_PICTURE") {
-        let c = phai_app::picture(os, None);
+        let c = phai_ui::drawn::picture(os, None);
         let path = out.replace(".png", &format!("-{step}.png"));
-        phai_app::save_png(&c, std::path::Path::new(&path)).expect("the picture");
+        phai_ui::drawn::save_png(&c, std::path::Path::new(&path)).expect("the picture");
     }
 }
 

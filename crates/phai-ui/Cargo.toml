@@ -22,6 +22,11 @@ browser = ["dep:webview2-com"]
 # control (phai-gpu, wgpu): Phai Studio has it; a program asks for it. Without it, or on a machine
 # with no card, the CPU's grove.
 gpu = ["dep:phai-gpu"]
+# Forms Phai draws itself (platform = "phai", phai-surface) as windows of their own, on Windows and on Linux
+# (Wayland): phai_ui::drawn, phai-app until 2026-12-10 (docs/phai-ui-merge.md). Off unless a program asks.
+drawn = ["dep:phai-surface", "dep:phai-icon", "dep:phai-display", "dep:phai-wayland", "dep:phai-input"]
+# The drawn forms' grove and glass by the graphics card (wgpu): for a build that can load a card's driver.
+drawn-gpu = ["drawn", "phai-surface/gpu"]
 
 [[example]]
 name = "chart_demo"
@@ -33,6 +38,16 @@ name = "grid_demo"
 required-features = ["shot"]
 
 [dependencies]
+phai-surface = { path = "../phai-surface", optional = true }
+phai-icon = { path = "../phai-icon", optional = true }
+# What the drawn forms still take from phai-os (Phai OS's painter and fonts, Wayland's wire, keyboard layouts):
+# to move into Studio (docs/phai-ui-merge.md ม2).
+phai-display = { path = "../../../phai-os/crates/phai-display", optional = true }
+phai-wayland = { path = "../../../phai-os/crates/phai-wayland", optional = true }
+phai-input = { path = "../../../phai-os/crates/phai-input", optional = true }
+
+# Windows' own controls: the Win32 forms (every module but `drawn` and the plain ones) are built on Windows only.
+[target.'cfg(windows)'.dependencies]
 # How a chart is laid out and drawn - the same drawing as phai-web's.
 phai-chart = { path = "../phai-chart" }
 # Themes as CSS: the sheet reader shared with phai-surface (forms for Phai OS).

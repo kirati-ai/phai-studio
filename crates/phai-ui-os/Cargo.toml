@@ -16,4 +16,5 @@ path = "src/lib.rs"
 phai-surface = { path = "../phai-surface" }
 # The window: a Wayland client on Linux, a window of its own on Windows (to try it here first).
 # phai-os's crate (as phai-data takes phai-os's phai-ssh), beside this repository.
-phai-app = { path = "../../../phai-os/crates/phai-app" }
+# Its code moved into phai-ui (phai_ui::os, 2026-12-10): this crate passes it on for one release.
+phai-ui = { path = "../phai-ui", default-features = false, features = ["drawn"] }

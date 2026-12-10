@@ -1,4 +1,6 @@
-//! **phai-ui** - Win32 windows the Windows 11 way, for Phai Studio and the programs it makes.
+//! **phai-ui** - the windows of every Phai program, on Windows and on Linux (the owner, 2026-12-10: "ฉันอยากให้
+//! phai-ui รองรับทั้ง windows และ linux"): Win32 forms the Windows 11 way (Windows), and forms Phai draws
+//! itself ([`drawn`], feature `drawn`: Windows and Wayland). One list of the events each takes: docs/events.md.
 //!
 //! Real Windows controls (small, no runtime, Thai shaped by Windows itself), themed with CSS,
 //! placed by dock and anchor, worded in Thai and English. Copied - not moved - from PhaiDesk's
@@ -28,44 +30,89 @@
 //! A program needs Common Controls 6 in its manifest, or Windows hands it the old controls:
 //! see `apps/gallery/build.rs`.
 
+#[cfg(windows)]
 pub mod app;
+#[cfg(windows)]
 pub mod binding;
+#[cfg(windows)]
 pub mod browser;
+#[cfg(windows)]
 pub mod chart;
+#[cfg(windows)]
 pub mod components;
+#[cfg(windows)]
 pub mod controls;
 pub mod convert;
+#[cfg(windows)]
 pub mod ctl;
+#[cfg(windows)]
 pub mod device;
+#[cfg(windows)]
 pub mod dialogs;
+#[cfg(windows)]
 pub mod drag;
+#[cfg(windows)]
 pub mod events;
+#[cfg(windows)]
 pub mod extra;
+#[cfg(windows)]
 pub mod form;
+#[cfg(windows)]
 pub mod grid;
+#[cfg(windows)]
 pub mod gridfilter;
+#[cfg(windows)]
 pub mod icon;
+#[cfg(windows)]
 pub mod inspect;
+#[cfg(windows)]
 pub mod invoke;
+#[cfg(windows)]
 pub mod keys;
+#[cfg(windows)]
 pub mod layout;
+#[cfg(windows)]
 pub mod mdi;
+#[cfg(windows)]
 pub mod picture;
+#[cfg(windows)]
 pub mod paint;
 pub mod paging;
+#[cfg(windows)]
 pub mod popup;
+#[cfg(windows)]
 pub mod prelude;
+#[cfg(windows)]
 pub mod print;
+#[cfg(windows)]
 pub mod props;
+#[cfg(windows)]
 pub mod report;
 #[cfg(feature = "shot")]
+#[cfg(windows)]
 pub mod shot;
+#[cfg(windows)]
 pub mod split;
 pub mod text;
+#[cfg(windows)]
 pub mod theme;
+#[cfg(windows)]
 pub mod theme_edit;
+#[cfg(windows)]
 pub mod tray;
+#[cfg(windows)]
 pub mod win;
 pub mod xlsx;
 
 pub use text::{t, tf};
+
+/// Forms Phai draws itself (platform = "phai"), windows of their own on Windows and on Linux (Wayland): phai-app
+/// until 2026-12-10 (docs/phai-ui-merge.md). The program says what its form is and what each click does ([`drawn::Program`]).
+#[cfg(feature = "drawn")]
+pub mod drawn;
+
+/// phai-ui's names served by drawn forms (phai-ui-os until 2026-12-10): on Linux they are phai-ui's own, below.
+#[cfg(feature = "drawn")]
+pub mod os;
+#[cfg(all(not(windows), feature = "drawn"))]
+pub use os::{app, ctl, device, events, form, prelude, win, Os};

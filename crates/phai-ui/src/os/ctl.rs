@@ -2,8 +2,8 @@
 //! the same types and methods as `phai_ui::ctl` on Windows (and phai-web's), working on what the
 //! form shows (phai-surface's `Live`).
 
-use crate::form::{ctl_of, rows, with_ctl, with_live, WORLD};
-use crate::win::HWND;
+use crate::os::form::{ctl_of, rows, with_ctl, with_live, WORLD};
+use crate::os::win::HWND;
 
 /// Whether a kind is typed into (its words are what is typed).
 fn typed_in(kind: &str) -> bool {
@@ -223,7 +223,7 @@ control!(PictureBox);
 impl Button {
     /// A click, as the pointer would make it: its method runs.
     pub fn perform_click(self) {
-        crate::form::fire(self.0, "click");
+        crate::os::form::fire(self.0, "click");
     }
 }
 
@@ -237,7 +237,7 @@ impl CheckBox {
         checked_of(self.0)
     }
     pub fn set_checked(self, on: bool) {
-        crate::form::set_checked(self.0, on)
+        crate::os::form::set_checked(self.0, on)
     }
 }
 
@@ -246,7 +246,7 @@ impl RadioButton {
         checked_of(self.0)
     }
     pub fn set_checked(self, on: bool) {
-        crate::form::set_checked(self.0, on)
+        crate::os::form::set_checked(self.0, on)
     }
 }
 

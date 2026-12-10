@@ -1542,17 +1542,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phai-app"
-version = "0.1.0"
-dependencies = [
- "phai-display",
- "phai-icon",
- "phai-input",
- "phai-surface",
- "phai-wayland",
-]
-
-[[package]]
 name = "phai-chart"
 version = "0.2.25"
 
@@ -1821,8 +1810,13 @@ version = "0.2.25"
 dependencies = [
  "phai-chart",
  "phai-counter",
+ "phai-display",
  "phai-gpu",
+ "phai-icon",
+ "phai-input",
+ "phai-surface",
  "phai-theme",
+ "phai-wayland",
  "phai-webview",
  "png",
  "webview2-com",
@@ -1833,8 +1827,8 @@ dependencies = [
 name = "phai-ui-os"
 version = "0.2.25"
 dependencies = [
- "phai-app",
  "phai-surface",
+ "phai-ui",
 ]
 
 [[package]]
@@ -1882,6 +1876,7 @@ name = "phai-wifi"
 version = "0.1.0"
 dependencies = [
  "phai-dbus",
+ "phai-sys",
 ]
 
 [[package]]
