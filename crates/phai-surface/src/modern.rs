@@ -8,7 +8,7 @@ use crate::theme::Theme;
 use crate::{rgba, Painter, Rect, Rgb};
 
 /// The tiles' colours by name (`tile-blue`), as a phone's or a Mac's settings colour each kind.
-pub const TILES: [(&str, Rgb); 10] = [
+pub const TILES: [(&str, Rgb); 11] = [
     ("gray", (100, 116, 139)),
     ("slate", (71, 85, 105)),
     ("blue", (37, 99, 235)),
@@ -19,6 +19,8 @@ pub const TILES: [(&str, Rgb); 10] = [
     ("teal", (14, 116, 144)),
     ("red", (220, 38, 38)),
     ("indigo", (79, 70, 229)),
+    // Outlook's six categories' colours have yellow too (สารไผ่, 2026-12-10)
+    ("yellow", (234, 179, 8)),
 ];
 
 /// A tile's colour from its classes (`tile tile-blue`); green when none is named.

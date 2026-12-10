@@ -91,6 +91,56 @@ pub struct Row {
     /// ([`List::hover`]), in place of its cells, as Outlook's mail list shows ลบ, ธง and อ่านแล้ว
     /// (สารไผ่, 2026-12-10); a press on one is [`ListHit::Tool`]. At most [`MOST_TOOLS`]. Empty: none.
     pub tools: Vec<String>,
+    /// Small pills of words on colours, as Outlook's mail list shows a mail's categories: (words, a colour
+    /// of [`crate::modern::TILES`] by its name, `red`), drawn left of its marks (on a two-line row on its second
+    /// line); the words make room, the pills taking at most half of it, the rest counted in a `+N` pill
+    /// (สารไผ่, 2026-12-10). Empty: none.
+    pub tags: Vec<(String, String)>,
+}
+
+/// A [`Row::tags`] pill: its height, the room at either end of its words, the gap between pills, its widest
+/// and its words' size.
+const TAG_H: i32 = 16;
+const TAG_PAD: i32 = 6;
+const TAG_GAP: i32 = 4;
+const TAG_MOST_W: i32 = 96;
+const TAG_SIZE: f32 = 10.5;
+
+/// The pills of `tags` that fit in `room`: (words cut to fit, width, colour); those left over as one grey
+/// `+N` pill when it fits.
+fn tag_pills(p: &mut dyn Painter, tags: &[(String, String)], room: i32) -> Vec<(String, i32, (u8, u8, u8))> {
+    let mut out = Vec::new();
+    let mut used = 0;
+    let pill = |p: &mut dyn Painter, words: &str| {
+        let cut = crate::fit(p, words, TAG_SIZE, false, (TAG_MOST_W - 2 * TAG_PAD) as f32);
+        let w = p.width(&cut, TAG_SIZE, false).ceil() as i32 + 2 * TAG_PAD;
+        (cut, w)
+    };
+    for (k, (words, colour)) in tags.iter().enumerate() {
+        let (cut, w) = pill(p, words);
+        let last = k + 1 == tags.len();
+        // room for this one, and for a "+N" after it when more follow
+        let after = if last { 0 } else { pill(p, &format!("+{}", tags.len() - k - 1)).1 + TAG_GAP };
+        if used + w + after > room {
+            let (plus, pw) = pill(p, &format!("+{}", tags.len() - k));
+            if used + pw <= room {
+                out.push((plus, pw, crate::modern::tile_colour("tile-gray")));
+            }
+            break;
+        }
+        out.push((cut, w, crate::modern::tile_colour(&format!("tile-{colour}"))));
+        used += w + TAG_GAP;
+    }
+    out
+}
+
+/// The room [`Row::tags`]' pills take, their gaps and the gap before the marks included (0: none).
+fn pills_width(pills: &[(String, i32, (u8, u8, u8))]) -> i32 {
+    if pills.is_empty() {
+        0
+    } else {
+        pills.iter().map(|(_, w, _)| w + TAG_GAP).sum()
+    }
 }
 
 /// The most [`Row::tools`] a row shows.
@@ -165,6 +215,12 @@ impl Row {
         self.strong = on;
         self
     }
+    /// See [`Row::tags`]: (words, colour name).
+    pub fn tags<A: Into<String>, B: Into<String>>(mut self, tags: impl IntoIterator<Item = (A, B)>) -> Row {
+        self.tags = tags.into_iter().map(|(a, b)| (a.into(), b.into())).collect();
+        self
+    }
+
     /// See [`Row::marks`].
     pub fn marks<S: Into<String>>(mut self, icons: impl IntoIterator<Item = S>) -> Row {
         self.marks = icons.into_iter().map(Into::into).collect();
@@ -1486,13 +1542,29 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
         // one-line row (the words make room)
         let n_marks = row.marks.len().min(MOST_MARKS) as i32;
         let marks_w = n_marks * MARK_STEP;
-        let (room, more_room) = if two { ((words_end - x) as f32, (words_end - x - marks_w) as f32) } else { ((words_end - x - marks_w) as f32, (words_end - x) as f32) };
+        // its tags left of the marks, in at most half the line the words have left
+        let pills = if row.tags.is_empty() { Vec::new() } else { tag_pills(p, &row.tags, (words_end - x - marks_w) / 2) };
+        let tags_w = pills_width(&pills);
+        let (room, more_room) = if two { ((words_end - x) as f32, (words_end - x - marks_w - tags_w) as f32) } else { ((words_end - x - marks_w - tags_w) as f32, (words_end - x) as f32) };
+        let right = if two { r.x + w - 8 - if more { MORE_W + 4 } else { 0 } } else { words_end - 4 };
         if n_marks > 0 {
-            let right = if two { r.x + w - 8 - if more { MORE_W + 4 } else { 0 } } else { words_end - 4 };
             let my = if two { (if compact { y + 35 } else { y + pad + 45 }) - 13 } else { y + (h - MARK) / 2 };
             for (k, icon) in row.marks.iter().take(MOST_MARKS).enumerate() {
                 let mx = right - marks_w + k as i32 * MARK_STEP + (MARK_STEP - MARK);
                 crate::ribbon::draw_icon(p, icon, mx, my, MARK, t.text, false);
+            }
+        }
+        if !pills.is_empty() {
+            let ty = if two { (if compact { y + 35 } else { y + pad + 45 }) - 13 + (MARK - TAG_H) / 2 } else { y + (h - TAG_H) / 2 };
+            let mut tx = right - marks_w - tags_w + if n_marks > 0 { 0 } else { TAG_GAP };
+            for (words, pw, c) in &pills {
+                let c = *c;
+                p.round(Rect::new(tx, ty, *pw, TAG_H), TAG_H as f32 / 2.0, &mut |_, _, _| crate::rgba(c.0, c.1, c.2, 255));
+                // dark words on a light colour (yellow), white on the others
+                let light = c.0 as u32 * 299 + c.1 as u32 * 587 + c.2 as u32 * 114 > 160_000;
+                let ink = if light { (0x1f, 0x29, 0x37) } else { (255, 255, 255) };
+                p.text(words, TAG_SIZE, tx + TAG_PAD, ty + TAG_H - 4, ink, false);
+                tx += pw + TAG_GAP;
             }
         }
         // the row chosen shows by its light, its words plain (the owner: "font ก้ไม่ต้องเอา bold ด้วย");
@@ -2473,5 +2545,68 @@ mod tests {
             cut(&p)
         };
         assert!(one(&["attach"]) < one(&[]));
+    }
+
+    /// A row's tags (a mail's categories): pills of their colours left of the marks, the words making room;
+    /// at most half the line, the rest one `+N`; dark words on yellow, white on the others.
+    #[test]
+    fn a_row_s_tags_are_pills_left_of_its_marks() {
+        #[derive(Default)]
+        struct Seen(Vec<(Rect, u32)>, Vec<(String, i32, crate::Rgb)>, Vec<i32>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, f: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push((r, f(r.x, r.y, 1.0)));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, c: crate::Rgb, _: bool) -> f32 {
+                self.1.push((s.to_string(), x, c));
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, x: i32, _: i32, _: crate::Rgb) {
+                self.2.push(x);
+            }
+        }
+        let r = Rect::new(0, 0, 400, 200);
+        let long = "ก".repeat(60);
+        let draw_one = |row: Row| {
+            let mut p = Seen::default();
+            draw(&mut p, r, &List::new(vec![row]), false, "", &Theme::LIGHT);
+            p
+        };
+        let cut = |p: &Seen| p.1.iter().find(|(s, _, _)| s.starts_with('ก')).map(|(s, _, _)| s.chars().count()).unwrap();
+        let plain = draw_one(Row::new("a", "สมชาย").more(long.as_str()).cells(["10:20"]).marks(["flag"]));
+        let tagged = draw_one(Row::new("a", "สมชาย").more(long.as_str()).cells(["10:20"]).marks(["flag"]).tags([("งาน", "red"), ("ด่วน", "yellow")]));
+        assert!(cut(&tagged) < cut(&plain), "the second line makes room: {} < {}", cut(&tagged), cut(&plain));
+        let pill = |p: &Seen, w: &str| p.1.iter().find(|(s, _, _)| s == w).cloned().unwrap_or_else(|| panic!("{w} drawn"));
+        let (_, gx, white) = pill(&tagged, "งาน");
+        let (_, yx, dark) = pill(&tagged, "ด่วน");
+        assert!(gx < yx, "in order");
+        assert_eq!(white, (255, 255, 255));
+        assert_ne!(dark, (255, 255, 255), "dark words on yellow");
+        // the pills sit left of the more line's end; their colours are the tiles'
+        let red = crate::modern::tile_colour("tile-red");
+        assert!(tagged.0.iter().any(|(_, c)| *c == crate::rgba(red.0, red.1, red.2, 255)), "a red pill");
+        // many: what does not fit in half the line is one "+N"
+        let many: Vec<(String, String)> = (0..12).map(|k| (format!("หมวด{k}"), "blue".to_string())).collect();
+        let crowded = draw_one(Row::new("a", "สมชาย").more(long.as_str()).cells(["10:20"]).tags(many));
+        let shown = crowded.1.iter().filter(|(s, _, _)| s.starts_with("หมวด")).count();
+        assert!((1..12).contains(&shown), "{shown}");
+        assert!(crowded.1.iter().any(|(s, _, _)| *s == format!("+{}", 12 - shown)), "+N for the rest");
+        // a one-line row: the words make room
+        let one = |tags: Vec<(String, String)>| {
+            let mut l = List::new(vec![Row::new("a", long.as_str()).cells(["10:20"]).tags(tags)]);
+            l.compact = true;
+            let mut p = Seen::default();
+            draw(&mut p, r, &l, false, "", &Theme::LIGHT);
+            cut(&p)
+        };
+        assert!(one(vec![("งาน".into(), "red".into())]) < one(Vec::new()));
+        // a colour not known is the tiles' default, never a panic
+        let odd = draw_one(Row::new("a", "x").tags([("?", "no-such")]));
+        assert!(odd.1.iter().any(|(s, _, _)| s == "?"));
     }
 }
