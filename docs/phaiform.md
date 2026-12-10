@@ -683,6 +683,15 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   - Ctrl+Tab และ Ctrl+Shift+Tab มาเป็น `Key::Ctrl('\t', shift)` (ก่อนหน้านี้หายไป) แท็บถัดไป/ก่อนหน้า
   - Alt+← / Alt+→ มาทาง `Program::alt(Alt::With(Key::Left, false, false))` อยู่แล้ว
   - ใช้จริง: `phai-browser/crates/phai-browser/src/browser.rs` (`app_command`, `alt`, Ctrl+Tab, Ctrl+1-9, Ctrl+Shift+T, Ctrl+D)
+- **ลากไฟล์มาวาง, Snap layouts, โหมดมืดของ Windows, ปุ่มสื่อ** (phai-app 2026-12-10, ชุดที่ 2 ของเบราว์เซอร์ไผ่) ทุกโปรแกรมได้ด้วย:
+  - `Program::takes_files() -> bool` (ไม่ใส่ = false: Windows ไม่ให้วาง) และ `Program::files_dropped(x, y, files) -> bool`
+    ไฟล์ที่ลากจาก File Explorer มาวาง ณ (x, y) หน่วยของฟอร์ม (Windows: DragAcceptFiles, WM_DROPFILES)
+  - หน้าต่างไม่มี title bar: ปุ่มขยายของ phai-app ตอบ Windows ว่าเป็น HTMAXBUTTON จึงขึ้น Snap layouts ของ Windows 11
+    เมื่อชี้ค้าง หน้าตาปุ่มและการคลิกเหมือนเดิม (WM_NCMOUSEMOVE / WM_NCLBUTTON* ส่งกลับมาเป็นการชี้และคลิกในหน้าต่าง)
+  - `phai_app::system_dark()` Windows ตั้งโหมดมืดให้แอปไหม (AppsUseLightTheme เหมือน `theme::windows_dark` ของ phai-ui)
+    และ `Program::system_dark(dark) -> bool` บอกเมื่อเปลี่ยน (เฉพาะตอนเปลี่ยนจริง ไม่ใช่ทุก WM_SETTINGCHANGE)
+  - ปุ่มสื่อบนแป้นพิมพ์มาเป็น `AppCommand::PlayPause`, `Play`, `Pause`, `MediaStop`, `NextTrack`, `PreviousTrack`
+  - ใช้จริง: เบราว์เซอร์ไผ่ (`files_dropped`, ธีม "ตามระบบ", ปุ่มสื่อไปที่แท็บที่เล่นอยู่)
 - **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo`, `checkbox`, `slider` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **Look 2** (เพิ่ม 2026-12-06 สำหรับแผงควบคุมแบบใหม่ของ Phai Desktop; เจ้านาย: "ทำให้มันล้ำๆ หน่อยสิ", "รับ แก้ Studio
