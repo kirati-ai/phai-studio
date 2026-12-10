@@ -317,6 +317,9 @@ pub enum GridKey {
     End,
     PageUp,
     PageDown,
+    /// Alt+PageUp, Alt+PageDown: a screen to the left or right (a spreadsheet's).
+    PageLeft,
+    PageRight,
     /// F2: the active cell's words to change, the arrows moving in them.
     F2,
     /// Ctrl+A: the whole sheet chosen.
@@ -1182,6 +1185,14 @@ impl Grid {
                 self.top = if down { self.top.saturating_add(n).min(self.rows.saturating_sub(1)) } else { self.top.saturating_sub(n).max(self.frozen.row) };
                 self.move_to(r, At::new(row, from.col), shift)
             }
+            GridKey::PageLeft | GridKey::PageRight => {
+                let n = self.page_cols(r);
+                let right = k == GridKey::PageRight;
+                let last = self.cols.saturating_sub(1);
+                let col = if right { from.col.saturating_add(n).min(last) } else { from.col.saturating_sub(n) };
+                self.left = if right { self.left.saturating_add(n).min(last) } else { self.left.saturating_sub(n).max(self.frozen.col) };
+                self.move_to(r, At::new(from.row, col), shift)
+            }
             GridKey::All => {
                 self.anchor = At::new(0, 0);
                 self.end = At::new(self.rows.saturating_sub(1), self.cols.saturating_sub(1));
@@ -1240,7 +1251,7 @@ impl Grid {
                 }
                 return Did::Nothing;
             }
-            GridKey::Up | GridKey::Down | GridKey::PageUp | GridKey::PageDown => return Did::Nothing,
+            GridKey::Up | GridKey::Down | GridKey::PageUp | GridKey::PageDown | GridKey::PageLeft | GridKey::PageRight => return Did::Nothing,
             GridKey::Char(c) if !ctrl => EditKey::Char(c),
             GridKey::All => EditKey::SelectAll,
             GridKey::Backspace => EditKey::Backspace,

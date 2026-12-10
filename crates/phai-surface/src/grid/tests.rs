@@ -932,3 +932,28 @@ fn dashed_borders_are_drawn_in_pieces_that_meet_from_cell_to_cell() {
     let reds: Vec<Rect> = p.fills.iter().filter(|(_, k)| *k == solid(red)).map(|(r, _)| *r).collect();
     assert!(reds.len() > 3 && reds.iter().all(|r| r.h == 1 && r.w <= 3), "{reds:?}");
 }
+
+#[test]
+fn alt_page_keys_go_a_screen_across_and_stop_at_the_edges() {
+    let mut g = Grid::default();
+    let cells = Some_::with(&[]);
+    let n = g.page_cols(R);
+    assert!(n > 1);
+    g.key(R, GridKey::PageRight, false, false, &cells);
+    assert_eq!((g.active.col, g.left), (n, n), "a screen to the right, the view with it");
+    g.key(R, GridKey::PageLeft, false, false, &cells);
+    assert_eq!((g.active.col, g.left), (0, 0));
+    g.key(R, GridKey::PageLeft, false, false, &cells);
+    assert_eq!((g.active.col, g.left), (0, 0), "never past the first column");
+    for _ in 0..100_000 {
+        g.key(R, GridKey::PageRight, false, false, &cells);
+        if g.active.col + 1 == g.cols {
+            break;
+        }
+    }
+    assert_eq!(g.active.col, g.cols - 1, "the last column at most");
+    // typing: the keys do nothing to the words
+    g.begin("ไผ่", true);
+    assert_eq!(g.key(R, GridKey::PageRight, false, false, &cells), Did::Nothing);
+    assert_eq!(g.typing(), Some("ไผ่"));
+}
