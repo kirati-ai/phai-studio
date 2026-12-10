@@ -957,3 +957,34 @@ fn alt_page_keys_go_a_screen_across_and_stop_at_the_edges() {
     assert_eq!(g.key(R, GridKey::PageRight, false, false, &cells), Did::Nothing);
     assert_eq!(g.typing(), Some("ไผ่"));
 }
+
+#[test]
+fn the_fill_handle_pressed_twice_fills_down_as_far_as_the_column_beside_goes() {
+    // A2:A6 has data under B1, which is chosen: down to B6
+    let x = || Shown::text("x");
+    let mut list: Vec<(String, Shown)> = (1..=6).map(|r| (format!("A{r}"), x())).collect();
+    list.push(("B1".into(), Shown::text("1")));
+    let of = |l: &[(String, Shown)]| Some_ { cells: l.iter().map(|(n, s)| (parse_name(n).unwrap(), s.clone())).collect() };
+    let c = of(&list);
+    let g = Grid::default();
+    let b1 = At::new(0, 1);
+    assert_eq!(g.fill_down_end(b1, b1, &c), Some(5));
+    // nothing beside under it: nothing
+    assert_eq!(g.fill_down_end(At::new(0, 3), At::new(0, 3), &c), None);
+    // the right-hand column when the left has nothing (A1 chosen, B2:B3 beside)
+    let right = of(&[("B2".into(), x()), ("B3".into(), x())]);
+    assert_eq!(g.fill_down_end(At::new(0, 0), At::new(0, 0), &right), Some(2));
+    // stops before what the column filled already has
+    list.push(("B4".into(), Shown::text("kept")));
+    assert_eq!(g.fill_down_end(b1, b1, &of(&list)), Some(2));
+    // pressed twice on the handle: handed over as a drag let go would be
+    let mut g = Grid { active: b1, anchor: b1, end: b1, ..Grid::default() };
+    let h = g.fill_handle(R).expect("the handle");
+    let (px, py) = (h.x + h.w / 2, h.y + h.h / 2);
+    g.press(R, px, py, false, &c);
+    g.release();
+    assert_eq!(g.take_fill(), None, "a press alone fills nothing");
+    g.press(R, px, py, false, &c);
+    g.release();
+    assert_eq!(g.take_fill(), Some(((b1, b1), (b1, At::new(5, 1)))));
+}

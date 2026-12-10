@@ -474,6 +474,9 @@ pub struct Grid {
     /// A fill dragged and let go: the cells chosen and the cells the fill reaches, for the program
     /// to fill ([`Grid::take_fill`]).
     pub filled: Option<((At, At), (At, At))>,
+    /// When the fill handle was last pressed (a second press soon after fills down as far as the
+    /// column beside goes).
+    pub last_fill_press: Option<std::time::Instant>,
     /// The cell whose drop arrow shows at its right (a validation's list; the program sets it
     /// to the active cell when that cell has one).
     pub list_button: Option<At>,
@@ -513,6 +516,7 @@ impl Default for Grid {
             zoom: 100,
             fill: None,
             filled: None,
+            last_fill_press: None,
             list_button: None,
             circles: Vec::new(),
             tip: None,
@@ -609,6 +613,25 @@ impl Grid {
     pub fn zoom_by(&mut self, r: Rect, notches: i32) -> bool {
         let z = (i32::from(self.zoom) - notches.clamp(-40, 40) * 10).clamp(i32::from(ZOOM_MIN), i32::from(ZOOM_MAX));
         self.set_zoom(r, z as u16)
+    }
+
+    /// The last row a double click on the fill handle of `a`..`b` fills down to: the column on its
+    /// left, else on its right, read down from the row under the choice while it has something; it
+    /// stops before a cell that already has something in the columns filled. None when neither
+    /// column has anything under the choice's last row.
+    pub fn fill_down_end(&self, a: At, b: At, cells: &dyn Cells) -> Option<u32> {
+        let next = b.row.checked_add(1).filter(|&r| r < self.rows)?;
+        let beside = [a.col.checked_sub(1), b.col.checked_add(1).filter(|&c| c < self.cols)];
+        let c = beside.into_iter().flatten().find(|&c| cells.filled(At::new(next, c)))?;
+        let taken = |r: u32| (a.col..=b.col).any(|col| cells.filled(At::new(r, col)));
+        if taken(next) {
+            return None;
+        }
+        let mut end = next;
+        while end + 1 < self.rows && cells.filled(At::new(end + 1, c)) && !taken(end + 1) {
+            end += 1;
+        }
+        Some(end)
     }
 
     /// The fill dragged and let go, taken (once).
@@ -1377,6 +1400,20 @@ impl Grid {
                 };
             }
             Part::Fill => {
+                // pressed twice: down as far as the column beside goes, as a spreadsheet's double
+                // click on the handle; taken by the program as a drag let go ([`Grid::take_fill`])
+                let now = std::time::Instant::now();
+                let again = self.last_fill_press.is_some_and(|t| now.duration_since(t) <= std::time::Duration::from_millis(500));
+                self.last_fill_press = (!again).then_some(now);
+                if again {
+                    self.drag = None;
+                    self.fill = None;
+                    let (a, b) = self.selection();
+                    if let Some(end) = self.fill_down_end(a, b, cells) {
+                        self.filled = Some(((a, b), (a, At::new(end, b.col))));
+                    }
+                    return did;
+                }
                 self.drag = Some(Drag::Fill);
                 self.fill = Some(self.selection());
                 false
