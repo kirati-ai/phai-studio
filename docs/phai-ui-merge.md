@@ -48,3 +48,18 @@
 - **รีโมทไผ่ปักรุ่น phai-ui (rev 75c39ab):** ไม่กระทบจนกว่าจะย้ายมาใช้ Studio รุ่นนี้ (เรื่องเดิมใน check)
 - **ข้อความที่ไม่มีใครรับ:** ยังส่งให้ `DefWindowProcW` ตามเดิม รายการบอกว่าไม่รับเพราะอะไร
 - **ทดสอบ Wayland:** บน VM Alpine-Phai ที่ใช้ร่วม ดู `VBoxManage list runningvms` ก่อน และปิดเฉพาะที่ตัวเองเปิด
+
+## ที่ phai-os ขอให้รักษา (session ของ phai-os ตอบ 2026-12-10)
+
+phai-app ไม่มีงานค้างแล้ว (lib.rs/win.rs ที่ค้างเป็นของเบราว์เซอร์ไผ่ commit แล้ว: e8e47f7, 70b25f0, 3e3e24c) Studio เริ่มได้
+
+- **ก. ฉากไผ่ (`phai-display/src/bamboo.rs`)** เปลี่ยนมากคืนนี้ (`Grove`, `Wind`, `frost`, ม่านหน้าเข้าสู่ระบบ) ถ้า ม2 ยก wallpaper
+  ให้ยกหลัง commit ของ phai-os ไม่ใช่จาก HEAD วันนี้; main.rs ใช้ `Grove::new/frame/size`, `bamboo::frost`; `boot_ground` และ phai-splash ใช้ `bamboo::grove`
+- **ข. phai-clean** ระบุไฟล์เฉพาะ Windows ตาม path (`WINDOWS_ONLY = ["phai-app/src/win.rs", "phai-app/src/taskbar.rs"]`, `SYSTEM_LIBS` มี
+  `imm32` `ole32`) ย้ายแล้วกฎ 6 ต้องยังหาโค้ดเฉพาะ Windows ใน crate ของ Studio เจอ; รัน `cargo run -p phai-clean` หลัง ม2/ม3 (iso-build.sh หยุดเมื่อไม่ผ่าน)
+- **ค.** งบขนาดของกฎ 5 คือ 1 GB โปรแกรมตอนนี้ 50 MB ขนาดไม่ใช่ปัญหา
+- **ง. phai-wayland:** ย้ายเฉพาะฝั่ง client ฝั่ง server (`server.rs`) กับตารางที่สร้างจาก `desktop/protocol/*.xml` ใช้ร่วมสองฝั่ง: ตัวสร้างต้องมีตัวเดียว
+- **จ. phai-input:** phai-display ใช้ `Keyboard`, `Press`, KEY_*, evdev, touchpad, uinput บน Linux: ทิ้ง `pub use` ใน phai-input หนึ่งรุ่น
+  ให้ phai-display และ phai-initramfs build ได้โดยไม่แก้
+- **ฉ. CD ของ Linux** build สำหรับ x86_64 และ aarch64-unknown-linux-musl ผ่าน path ไป ../phai-studio แบบออฟไลน์: ของที่ย้ายต้อง build บน musl
+  ได้ และไม่มี crate ใหม่จากข้างนอก
