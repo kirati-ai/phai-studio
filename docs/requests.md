@@ -179,6 +179,10 @@ phai-app ทุกอย่าง แต่ phai-app (`phai-os/crates/phai-app`:
 ของที่มีแล้วให้ดู: `phai-app/src/win.rs` (proc_ และลูป), `wl.rs`, `taskbar.rs`, `touch.rs` (สัมผัส: แตะ ลาก เหวี่ยง กดค้าง หนีบ;
 กำลังเชื่อมกับ WM_POINTER โดย session ของ phai-browser), docs/phaiform.md หัวข้อ input ของ phai-app
 
+ความคืบหน้า 2026-12-10 (session ของ phai-browser, เจ้านาย: "ถ้าแก้แล้ว ก็ push เองเลย"): ข้อ 1 ทำแล้ว `phai-app/docs/events.md`
+(phai-os, ทุกแถวของสองระบบ ทำแล้ว/ยัง/ไม่ทำ และลำดับที่เหลือ); ข้อ 2 ฝั่ง Windows ทำแล้ว: ปิดเครื่องแล้วบันทึกก่อน, focus กลับ, จอถูกถอด,
+IME เปิดที่ช่องพิมพ์, จอสัมผัส; ที่เหลือตามลำดับใน events.md
+
 เสร็จเมื่อ: events.md ครบทั้งสองระบบ ทุกแถวเป็น "ทำแล้ว" หรือมีเหตุผลที่เจ้านายรับ; เบราว์เซอร์ไผ่ทำได้ทุกอย่างที่ Chrome ทำบน Windows และ Linux
 
 ทำไม session ของ phai-browser ไม่ทำเองทั้งหมด: งานใหญ่ทั้งสองระบบ (Wayland ทดสอบบน VM Alpine-Phai ที่ใช้ร่วมกับ phai-os) และเป็นทิศทางของ
