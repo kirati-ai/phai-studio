@@ -63,3 +63,12 @@ phai-app ไม่มีงานค้างแล้ว (lib.rs/win.rs ที�
   ให้ phai-display และ phai-initramfs build ได้โดยไม่แก้
 - **ฉ. CD ของ Linux** build สำหรับ x86_64 และ aarch64-unknown-linux-musl ผ่าน path ไป ../phai-studio แบบออฟไลน์: ของที่ย้ายต้อง build บน musl
   ได้ และไม่มี crate ใหม่จากข้างนอก
+
+## ที่เบราว์เซอร์ไผ่ใช้ ต้องคงชื่อผ่านตัวส่งต่อ (session ของเบราว์เซอร์ไผ่ตอบ 2026-12-10)
+
+ไม่มีงานค้างใน phai-app หยุดเพิ่ม event แล้ว (ของใหม่เป็นแถวใน events.md) ของที่ทำไว้: ec5cf50, 3e3e24c, 70b25f0, e8e47f7, 9f120e4
+(phai-os main ยังไม่ push) ชื่อที่ phai-browser ใช้และต้องอยู่ครบหลัง ม3 (หรือบอกชื่อใหม่ก่อนเปลี่ยน):
+`Program::{app_command, takes_files, files_dropped, system_dark, text_menu, notification_clicked}`,
+`phai_app::{set_progress, Progress, notify, in_front, mods, win::clipboard_text, taskbar::set_jump_list, taskbar::Task}`
+สคริปต์ทดสอบด้วยการแตะจริง (InjectTouchInput) และ WM_ENDSESSION: `touch.ps1`, `endsession.ps1` อยู่ที่ scratchpad ของ session นั้น
+ขอให้ยกเข้า `tests/` ของ phai-ui ตอน ม4 IME_AT ยังไม่ได้ลองกับ IME จริง
