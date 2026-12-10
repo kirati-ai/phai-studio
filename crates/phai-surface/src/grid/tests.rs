@@ -470,7 +470,7 @@ fn a_cell_s_face_size_slant_lines_and_borders_are_drawn() {
     let red: Rgb = (255, 0, 0);
     let blue: Rgb = (0, 0, 255);
     let a1 = Shown { face: Some("Tahoma".into()), size: Some(20.0), italic: true, underline: true, color: Some(blue), ..Shown::text("ไผ่") };
-    let thick = Lines { bottom: Some(Line::new(3, red)), top: Some(Line { weight: 1, color: red, double: true }), ..Lines::default() };
+    let thick = Lines { bottom: Some(Line::new(3, red)), top: Some(Line { double: true, ..Line::new(1, red) }), ..Lines::default() };
     let b3 = Shown { border: thick, strike: true, ..Shown::text("เส้น") };
     let cells = Some_::with(&[("A1", a1), ("B3", b3)]);
     let g = Grid::default();
@@ -904,4 +904,31 @@ fn a_list_s_drop_arrow_sits_beside_its_cell_and_a_press_names_the_cell() {
     draw_over(&mut q, R, &g, true, 0.0, &Theme::LIGHT);
     let x = q.words.iter().find(|w| w.0 == "จำนวน").unwrap().1;
     assert!(x >= list.right(), "the message at x {x}, the list ends at {}", list.right());
+}
+
+#[test]
+fn dashed_borders_are_drawn_in_pieces_that_meet_from_cell_to_cell() {
+    // a dash of 4 on and 2 off, counted from the sheet's edge: the pieces of two cells side by side
+    // are the pieces of one long line
+    let one = dash_pieces(0, 30, &[4, 2]);
+    assert_eq!(&one[..3], &[(0, 4), (6, 4), (12, 4)]);
+    let mut two = dash_pieces(0, 14, &[4, 2]);
+    two.extend(dash_pieces(14, 30, &[4, 2]));
+    let joined: i32 = two.iter().map(|p| p.1).sum();
+    assert_eq!(joined, one.iter().map(|p| p.1).sum::<i32>(), "the same pixels drawn");
+    // dash-dot-dot, a start before 0, solid and odd patterns
+    assert_eq!(dash_pieces(-3, 3, &[2, 1]), vec![(-3, 2), (0, 2)]);
+    assert_eq!(dash_pieces(5, 9, &[]), vec![(5, 4)]);
+    assert_eq!(dash_pieces(5, 9, &[0, 3]), vec![(5, 4)], "nothing on: solid, never an endless loop");
+    assert!(dash_pieces(9, 5, &[2, 2]).is_empty());
+    assert_eq!(dash_pieces(0, 1_000_000, &[1, 1]).len(), 500_000, "a piece per two pixels, no more");
+    // drawn: a cell's dashed foot in pieces, none longer than the dash
+    let red: Rgb = (255, 0, 0);
+    let b2 = Shown { border: Lines { bottom: Some(Line::new(1, red).dashed(&[3, 3])), ..Lines::default() }, ..Shown::text("") };
+    let cells = Some_::with(&[("B2", b2)]);
+    let g = Grid::default();
+    let mut p = Looks::default();
+    draw_cells(&mut p, R, &g, &cells, &Theme::LIGHT);
+    let reds: Vec<Rect> = p.fills.iter().filter(|(_, k)| *k == solid(red)).map(|(r, _)| *r).collect();
+    assert!(reds.len() > 3 && reds.iter().all(|r| r.h == 1 && r.w <= 3), "{reds:?}");
 }

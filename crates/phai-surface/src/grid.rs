@@ -163,19 +163,54 @@ pub enum VAlign {
     Bottom,
 }
 
-/// One side's line of a cell's border: how thick (1 thin, 2 medium, 3 thick), its colour, and
-/// whether it is two thin lines.
+/// One side's line of a cell's border: how thick (1 thin, 2 medium, 3 thick), its colour,
+/// whether it is two thin lines, and its dashes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Line {
     pub weight: u8,
     pub color: Rgb,
     pub double: bool,
+    /// Pixels drawn, then left, then drawn... along the line, again and again (`[4, 2]` a dash
+    /// line; a spreadsheet's dotted, dash-dot, hair lines); empty: a solid line. Counted from the
+    /// sheet's edge, not the cell's, so the dashes of a row of cells meet as one line.
+    pub dash: &'static [u8],
 }
 
 impl Line {
     pub fn new(weight: u8, color: Rgb) -> Line {
-        Line { weight: weight.clamp(1, 3), color, double: false }
+        Line { weight: weight.clamp(1, 3), color, double: false, dash: &[] }
     }
+
+    /// The same line in dashes ([`Line::dash`]).
+    pub fn dashed(mut self, dash: &'static [u8]) -> Line {
+        self.dash = dash;
+        self
+    }
+}
+
+/// The pieces `from`..`to` of a line drawn in `dash` runs (on, off, on...) counted from 0: each
+/// (start, length). A pattern of only zeros, or none, is solid. At most one piece per pixel, so a
+/// line never costs more than its length.
+pub fn dash_pieces(from: i32, to: i32, dash: &[u8]) -> Vec<(i32, i32)> {
+    let period: i32 = dash.iter().map(|&d| i32::from(d)).sum();
+    if dash.is_empty() || period == 0 || dash.iter().step_by(2).all(|&d| d == 0) {
+        return if to > from { vec![(from, to - from)] } else { Vec::new() };
+    }
+    let mut out = Vec::new();
+    let mut t = from - from.rem_euclid(period);
+    while t < to {
+        for (i, &d) in dash.iter().enumerate() {
+            let d = i32::from(d);
+            if i % 2 == 0 && d > 0 {
+                let (a, b) = (t.max(from), (t + d).min(to));
+                if b > a {
+                    out.push((a, b - a));
+                }
+            }
+            t += d;
+        }
+    }
+    out
 }
 
 /// A cell's border: a line on each side, or none.
@@ -1824,8 +1859,11 @@ fn words_in(p: &mut dyn Painter, cell: Rect, span: Rect, area: Rect, s: &Shown, 
 fn draw_lines(p: &mut dyn Painter, c: Rect, l: &Lines) {
     let side = |p: &mut dyn Painter, line: &Line, at: i32, vertical: bool| {
         let paint = |p: &mut dyn Painter, off: i32, wt: i32| {
-            let r = if vertical { Rect::new(at + off, c.y - 1, wt, c.h + 1) } else { Rect::new(c.x - 1, at + off, c.w + 1, wt) };
-            p.fill(r, solid(line.color));
+            let (from, to) = if vertical { (c.y - 1, c.bottom()) } else { (c.x - 1, c.right()) };
+            for (a, n) in dash_pieces(from, to, line.dash) {
+                let r = if vertical { Rect::new(at + off, a, wt, n) } else { Rect::new(a, at + off, n, wt) };
+                p.fill(r, solid(line.color));
+            }
         };
         if line.double {
             paint(p, -1, 1);
