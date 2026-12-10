@@ -134,6 +134,18 @@ phai-studio web examples/devicepage
   Windows ด้วยข้อมูลที่สร้างเอง และ `cargo check --target x86_64-unknown-linux-musl` ผ่าน ยังไม่ได้รันบน Alpine)
   ตาราง "ค่าไหนอ่านได้ที่ไหน" ข้างบนช่องเว็บบน iPhone/Android ยังมาจากเอกสารของเบราว์เซอร์ ไม่ได้ตรวจบนเครื่อง
 
+### งานถัดไป เรียงตามลำดับ (2026-12-10)
+
+1. **ทดสอบบนเครื่องจริง**: `phai-studio web examples/devicepage` แล้ววาง `web/` บน HTTPS (service worker และการติดตั้งต้องเป็น HTTPS;
+   Run on Phone ผ่าน LAN เป็น http จึงติดตั้งไม่ได้) เปิดบน iPhone, iPad, Android, Chrome/Edge บน Windows จดค่าลงตารางข้างบนแทนค่าจากเอกสาร
+   ยืนยันขนาดจอและตัวคูณ ×2/×3 ของ Apple, ปุ่มติดตั้งเปิดคำถามจริง, หลังติดตั้งแถบไม่ขึ้นอีก
+2. **Phai OS บน VM Alpine-Phai**: devicepage สำหรับ Linux (phai-ui-os) แล้วจดค่า
+3. **phai-app ส่งขนาดจอ สัมผัส ธีมมืด ลดภาพเคลื่อนไหว และการถูกดูให้โปรแกรม** ให้ค่า "ไม่ทราบ" บน Phai OS เหลือน้อยที่สุด
+4. **ช่อง install ในหน้าต่าง Web App (PWA)...** ของ Studio (ตอนนี้ต้องแก้ Cargo.toml เอง)
+5. **Device Preview แสดงแถบติดตั้งและ safe area ของ iPhone** (รอยบาก แถบล่าง) ทับจอ ให้ผู้ออกแบบเห็นว่าบังอะไร
+6. **ขนาดแท็บเล็ต Android** ตรวจกับเอกสารผู้ผลิตหรือวัดด้วยหน้าทดสอบ
+7. Windows: ชื่อเขตเวลาแบบ IANA ถ้าโปรแกรมต้องเทียบกับเว็บ
+
 ## ทำงานอย่างไร
 
 - `phai-web` (crate ใหม่) มีชนิดและเมธอดชื่อเดียวกับ `phai_ui::ctl` (`TextBox::text()`, `ComboBox::selected_item()`,
