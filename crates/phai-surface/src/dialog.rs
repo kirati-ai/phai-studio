@@ -566,7 +566,10 @@ impl Dialog {
                         Some(b) => {
                             let i = lb.combo.top + ((y - b.y - 2).max(0) / parts::LIST_ROW) as usize;
                             if i < lb.combo.items.len() && i < lb.combo.top + lb.rows {
-                                lb.choose(i);
+                                // on a row's tick box: it turns too
+                                if !(x < b.x + 2 + parts::LIST_TICK && lb.toggle(i)) {
+                                    lb.choose(i);
+                                }
                                 DialogPress::Changed(id)
                             } else {
                                 DialogPress::Nothing
@@ -741,6 +744,15 @@ impl Dialog {
                 } else {
                     lb.choose(to);
                     DialogPress::Changed(id)
+                }
+            }
+            // Space turns the chosen row's tick, in a list that has them
+            (PartKind::List(lb), E::Char(' ')) if !lb.ticks.is_empty() => {
+                let chosen = lb.combo.chosen;
+                if chosen.is_some_and(|i| lb.toggle(i)) {
+                    DialogPress::Changed(id)
+                } else {
+                    DialogPress::Nothing
                 }
             }
             (PartKind::List(lb), ek) => {
@@ -1155,5 +1167,70 @@ mod tests {
         let l = d.layout(&mut p, area);
         assert_eq!(d.press(&mut p, area, l.ticks[0].x + 2, l.ticks[0].y + 2), DialogPress::Changed("case".into()));
         assert!(d.tick_states()[0].1);
+    }
+
+    /// A list with a tick box and a colour square a row (Outlook's Color Categories): a click on the tick turns
+    /// it and chooses the row, a click on the words only chooses it, Space turns the chosen row's tick; a list
+    /// without ticks types its Space as before; drawn with the swatches in light and glass.
+    #[test]
+    fn a_list_s_rows_may_have_ticks_and_colours() {
+        use crate::dialogparts::Part;
+        use crate::EditKey as E;
+        let mut p = Mono;
+        let area = Rect::new(0, 0, 1200, 800);
+        let names: Vec<String> = ["แดง", "ส้ม", "เหลือง"].iter().map(|s| s.to_string()).collect();
+        let page = Page::new("หมวด").row(vec![Part::list("cats", "หมวด", names.clone(), Some(0), 5, false)
+            .ticks(vec![true])
+            .swatches(vec![(220, 40, 40), (240, 140, 20), (240, 200, 0)])]);
+        let mut d = Dialog::with_pages("หมวดทั้งหมด", vec![page], 400, "ปิด", "ปิด");
+        let ticks = |d: &Dialog| match &d.pages[0].rows[0][0].kind {
+            PartKind::List(lb) => lb.ticks.clone(),
+            _ => panic!(),
+        };
+        assert_eq!(ticks(&d), [true, false, false], "padded to the rows");
+        let l = d.layout(&mut p, area);
+        let rows = l.parts[0][0].rows.unwrap();
+        let row_y = |i: i32| rows.y + 2 + i * parts::LIST_ROW + 5;
+        // the second row's tick
+        assert_eq!(d.press(&mut p, area, rows.x + 8, row_y(1)), DialogPress::Changed("cats".into()));
+        assert_eq!((ticks(&d), d.chosen("cats")), (vec![true, true, false], Some(1)));
+        // the third row's words: chosen, its tick as it was
+        assert_eq!(d.press(&mut p, area, rows.x + 120, row_y(2)), DialogPress::Changed("cats".into()));
+        assert_eq!((ticks(&d), d.chosen("cats")), (vec![true, true, false], Some(2)));
+        // Space
+        d.part_focus = Some((0, 0));
+        assert_eq!(d.key(&mut p, DialogKey::Edit(E::Char(' '))), DialogPress::Changed("cats".into()));
+        assert_eq!(ticks(&d), [true, true, true]);
+        assert_eq!(d.text_of("cats").as_deref(), Some("เหลือง"), "Space is not typed");
+        // drawn: the red square, inside its row, after the tick
+        #[derive(Default)]
+        struct Seen(Vec<(Rect, u32)>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, f: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push((r, f(r.x, r.y, -5.0)));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                s.chars().count() as f32 * 8.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 8.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let mut seen = Seen::default();
+        draw(&mut seen, &d, area, &Theme::LIGHT, 0.0, &|_| 0.0);
+        let red = seen.0.iter().find(|(_, c)| *c == crate::rgba(220, 40, 40, 255)).map(|(r, _)| *r).expect("the red square");
+        assert!(red.w == 14 && red.x >= rows.x + parts::LIST_TICK && red.y >= rows.y && red.bottom() <= rows.y + parts::LIST_ROW + 2);
+        // a list without ticks: Space typed into its line, no tick made
+        let mut plain = Dialog::with_pages("x", vec![Page::new("x").row(vec![Part::list("l", "l", names, Some(0), 3, false)])], 400, "ปิด", "ปิด");
+        plain.part_focus = Some((0, 0));
+        plain.key(&mut p, DialogKey::Edit(E::Char(' ')));
+        assert!(matches!(&plain.pages[0].rows[0][0].kind, PartKind::List(lb) if lb.ticks.is_empty()));
+        // ticks on a part that is not a list: nothing
+        assert!(matches!(Part::tick("t", "t", false).ticks(vec![true]).kind, PartKind::Tick(false)));
+        // none given: none
+        assert!(matches!(Part::list("l", "l", vec!["ก".into()], None, 3, false).ticks(Vec::new()).kind, PartKind::List(lb) if lb.ticks.is_empty()));
     }
 }

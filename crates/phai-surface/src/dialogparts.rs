@@ -106,7 +106,7 @@ impl Part {
         let typed = Edit::new(chosen.and_then(|i| items.get(i)).cloned().unwrap_or_default());
         let mut combo = Combo::new(items);
         combo.chosen = chosen.filter(|&i| i < combo.items.len());
-        let mut l = ListBox { combo, rows: rows.max(1), faces, typed };
+        let mut l = ListBox { combo, rows: rows.max(1), faces, typed, ticks: Vec::new(), swatches: Vec::new() };
         l.keep_in_view();
         Part::new(id, label, PartKind::List(l))
     }
@@ -126,6 +126,23 @@ impl Part {
     }
     pub fn weight(mut self, w: u8) -> Part {
         self.weight = w;
+        self
+    }
+    /// A list's tick boxes, one a row, as given (a row past them is unticked); none when `on` is empty; nothing
+    /// for another part.
+    pub fn ticks(mut self, on: Vec<bool>) -> Part {
+        if let (PartKind::List(l), false) = (&mut self.kind, on.is_empty()) {
+            let mut on = on;
+            on.resize(l.combo.items.len(), false);
+            l.ticks = on;
+        }
+        self
+    }
+    /// A list's colour squares, one a row (a row past them has none); nothing for another part.
+    pub fn swatches(mut self, colours: Vec<Rgb>) -> Part {
+        if let PartKind::List(l) = &mut self.kind {
+            l.swatches = colours;
+        }
         self
     }
     pub fn off(mut self, off: bool) -> Part {
@@ -280,9 +297,24 @@ pub struct ListBox {
     pub faces: bool,
     /// The line over it: the item chosen, or what is being typed.
     pub typed: Edit,
+    /// A tick box at the start of each row (Outlook's Color Categories); empty: none. Clicked, or Space on the
+    /// row chosen, it turns and the row is chosen ([`Part::ticks`]).
+    pub ticks: Vec<bool>,
+    /// A colour square before each row's words (a category's colour); empty: none ([`Part::swatches`]).
+    pub swatches: Vec<Rgb>,
 }
 
+/// How far a row's words start when the list has ticks: past the box.
+pub const LIST_TICK: i32 = 24;
+
 impl ListBox {
+    /// Turns row `i`'s tick and chooses the row; false when there are no ticks or no such row.
+    pub fn toggle(&mut self, i: usize) -> bool {
+        let Some(on) = self.ticks.get_mut(i) else { return false };
+        *on = !*on;
+        self.choose(i);
+        true
+    }
     fn keep_in_view(&mut self) {
         let n = self.rows.max(1);
         if let Some(i) = self.combo.chosen {
@@ -686,12 +718,23 @@ fn draw_list_rows(p: &mut dyn Painter, b: Rect, l: &ListBox, t: &Theme) {
             p.round(row, 4.0, &mut |_, _, _| rgba(a.0, a.1, a.2, 90));
         }
         let size = 13.5;
+        let mut x = row.x + 8;
+        if let Some(on) = l.ticks.get(i) {
+            draw_tick(p, Rect::new(row.x + 4, row.y, 18, row.h), "", *on, false, false, t);
+            x = row.x + LIST_TICK;
+        }
+        if let Some(&c) = l.swatches.get(i) {
+            let sq = Rect::new(x, row.y + (row.h - 14) / 2, 14, 14);
+            p.round(sq, 3.0, &mut |_, _, d| if d > -1.2 { rgba(c.0 / 2, c.1 / 2, c.2 / 2, 200) } else { rgba(c.0, c.1, c.2, 255) });
+            x += 22;
+        }
+        let room = (row.right() - x - 8) as f32;
         if l.faces {
-            let s = fit_face(p, item, item, size, false, (w - 16) as f32);
-            p.text_face(item, &s, size, row.x + 8, baseline(row, size), t.text, false);
+            let s = fit_face(p, item, item, size, false, room);
+            p.text_face(item, &s, size, x, baseline(row, size), t.text, false);
         } else {
-            let s = fit(p, item, size, false, (w - 16) as f32);
-            p.text(&s, size, row.x + 8, baseline(row, size), t.text, false);
+            let s = fit(p, item, size, false, room);
+            p.text(&s, size, x, baseline(row, size), t.text, false);
         }
     }
     p.clip(None);
