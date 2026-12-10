@@ -138,10 +138,12 @@ impl Part {
         }
         self
     }
-    /// A list's colour squares, one a row (a row past them has none); nothing for another part.
+    /// A list's or a choice's colour squares, one a row (a row past them has none); nothing for another part.
     pub fn swatches(mut self, colours: Vec<Rgb>) -> Part {
-        if let PartKind::List(l) = &mut self.kind {
-            l.swatches = colours;
+        match &mut self.kind {
+            PartKind::List(l) => l.swatches = colours,
+            PartKind::Choice(c) => c.swatches = colours,
+            _ => {}
         }
         self
     }

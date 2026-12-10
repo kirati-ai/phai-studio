@@ -8,7 +8,7 @@ use crate::theme::Theme;
 use crate::{rgba, Painter, Rect, Rgb};
 
 /// The tiles' colours by name (`tile-blue`), as a phone's or a Mac's settings colour each kind.
-pub const TILES: [(&str, Rgb); 11] = [
+pub const TILES: [(&str, Rgb); 28] = [
     ("gray", (100, 116, 139)),
     ("slate", (71, 85, 105)),
     ("blue", (37, 99, 235)),
@@ -21,6 +21,25 @@ pub const TILES: [(&str, Rgb); 11] = [
     ("indigo", (79, 70, 229)),
     // Outlook's six categories' colours have yellow too (สารไผ่, 2026-12-10)
     ("yellow", (234, 179, 8)),
+    // the rest of Outlook's 25 category colours (จดหมายไผ่, 2026-12-11): with red, orange, yellow, green, teal,
+    // blue, violet (its purple), slate (its dark steel) and gray above, every one of them has a name here
+    ("peach", (251, 146, 110)),
+    ("olive", (132, 148, 52)),
+    ("maroon", (157, 23, 77)),
+    ("steel", (148, 163, 184)),
+    ("dark-gray", (82, 82, 91)),
+    ("black", (24, 24, 27)),
+    ("dark-red", (153, 27, 27)),
+    ("dark-orange", (154, 52, 18)),
+    ("dark-peach", (180, 83, 9)),
+    ("dark-yellow", (161, 98, 7)),
+    ("dark-green", (6, 95, 70)),
+    ("dark-teal", (17, 94, 89)),
+    ("dark-olive", (77, 92, 32)),
+    ("dark-blue", (30, 58, 138)),
+    ("dark-purple", (76, 29, 149)),
+    ("dark-maroon", (112, 26, 62)),
+    ("dark-steel", (51, 65, 85)),
 ];
 
 /// A tile's colour from its classes (`tile tile-blue`); green when none is named.
@@ -231,6 +250,11 @@ mod tests {
         assert_eq!(tile_colour("tile tile-blue"), (37, 99, 235));
         assert_eq!(tile_colour("tile"), (16, 185, 129), "green when none is named");
         assert_eq!(tile_colour("tile tile-nothing"), (16, 185, 129));
+        assert_eq!(tile_colour("tile tile-dark-red"), (153, 27, 27), "a name with a dash");
+        // every name once
+        for (i, (n, _)) in TILES.iter().enumerate() {
+            assert!(!TILES[..i].iter().any(|(k, _)| k == n), "{n} twice");
+        }
     }
 
     #[test]

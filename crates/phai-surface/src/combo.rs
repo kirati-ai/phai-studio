@@ -22,6 +22,9 @@ pub struct Combo {
     pub open: bool,
     pub lit: Option<usize>,
     pub top: usize,
+    /// A colour square before each item's words, in the list and on the box (a category's colour, Outlook's
+    /// 25; จดหมายไผ่, 2026-12-11); an item past them has none; empty: none at all.
+    pub swatches: Vec<crate::Rgb>,
 }
 
 /// An item's height in the open list.
@@ -156,11 +159,18 @@ pub fn draw_box(p: &mut dyn Painter, r: Rect, c: &Combo, focused: bool, hint: &s
     let room = (r.w - 44) as f32;
     // the words on the box's own colour, kept readable (glass: the theme's words, made for it)
     let (text, dim) = if t.glass { (t.text, t.dim) } else { (t.readable(t.text, t.field, 4.5), t.readable(t.dim, t.field, 3.0)) };
+    let sw = c.chosen.and_then(|i| c.swatches.get(i)).copied();
+    let (x, room) = if let Some(col) = sw {
+        swatch(p, Rect::new(r.x + 14, r.y + (r.h - 14) / 2, 14, 14), col);
+        (r.x + 36, room - 20.0)
+    } else {
+        (r.x + 16, room)
+    };
     let (words, ink) = match c.chosen_item() {
         Some(s) => (fit(p, s, size, false, room), text),
         None => (fit(p, hint, size, false, room), dim),
     };
-    p.text(&words, size, r.x + 16, crate::baseline(r, size), ink, false);
+    p.text(&words, size, x, crate::baseline(r, size), ink, false);
     // the arrow: a small triangle, its rows one pixel each
     let (cx, cy) = (r.right() - 22, r.y + r.h / 2);
     for i in 0..4 {
@@ -197,8 +207,13 @@ pub fn draw_open(p: &mut dyn Painter, l: Rect, c: &Combo, t: &Theme) {
         } else if c.lit == Some(i) {
             p.round(row, 8.0, &mut |_, _, _| t.lit(70));
         }
-        let s = fit(p, item, 14.0, false, (w - 24) as f32);
-        p.text(&s, 14.0, row.x + 12, crate::baseline(row, 14.0), ink, false);
+        let mut x = row.x + 12;
+        if let Some(&col) = c.swatches.get(i) {
+            swatch(p, Rect::new(x, row.y + (row.h - 14) / 2, 14, 14), col);
+            x += 22;
+        }
+        let s = fit(p, item, 14.0, false, (row.right() - x - 12) as f32);
+        p.text(&s, 14.0, x, crate::baseline(row, 14.0), ink, false);
     }
     if bar {
         let all = c.items.len() as f32;
@@ -207,6 +222,11 @@ pub fn draw_open(p: &mut dyn Painter, l: Rect, c: &Combo, t: &Theme) {
         let ty = track.y + ((track.h - th) as f32 * c.top as f32 / (all - n as f32).max(1.0)) as i32;
         p.round(Rect::new(track.x, ty, track.w, th), 1.5, &mut |_, _, _| t.lit(90));
     }
+}
+
+/// A colour square of an item, its rim the colour darker, so a light one shows on light paper.
+fn swatch(p: &mut dyn Painter, sq: Rect, c: crate::Rgb) {
+    p.round(sq, 3.0, &mut |_, _, d| if d > -1.2 { crate::rgba(c.0 / 2, c.1 / 2, c.2 / 2, 200) } else { crate::rgba(c.0, c.1, c.2, 255) });
 }
 
 #[cfg(test)]
@@ -321,5 +341,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A choice of colours (Outlook's Color Categories, จดหมายไผ่ 2026-12-11): each item in the open list has its
+    /// colour square left of its words, the box shows the chosen one's; an item past the squares has none, and a
+    /// combo without them draws its words where it always did.
+    #[test]
+    fn items_may_have_colour_squares() {
+        #[derive(Default)]
+        struct Seen(Vec<(Rect, u32)>, Vec<(String, i32)>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, f: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push((r, f(r.x, r.y, -5.0)));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.1.push((s.to_string(), x));
+                s.chars().count() as f32 * 7.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let colour = |p: &Seen, c: (u8, u8, u8)| p.0.iter().find(|(_, k)| *k == crate::rgba(c.0, c.1, c.2, 255)).map(|(r, _)| *r);
+        let word_x = |p: &Seen, w: &str| p.1.iter().find(|(s, _)| s == w).map(|(_, x)| *x).expect(w);
+        let mut c = Combo::new(vec!["แดง".into(), "พีช".into(), "ไม่มีสี".into()]);
+        c.swatches = vec![(220, 38, 38), (251, 146, 110)];
+        c.chosen = Some(1);
+        let r = Rect::new(10, 10, 200, 32);
+        let mut p = Seen::default();
+        draw(&mut p, r, &c, false, "", 0.0, &Theme::LIGHT);
+        let sq = colour(&p, (251, 146, 110)).expect("the chosen one's square on the box");
+        assert!(r.contains(sq.x, sq.y) && sq.right() < word_x(&p, "พีช"), "inside the box, before the words");
+        c.open();
+        let l = list_rect(r, &c, Rect::new(0, 0, 400, 400));
+        let mut p = Seen::default();
+        draw_open(&mut p, l, &c, &Theme::LIGHT);
+        let red = colour(&p, (220, 38, 38)).expect("the first item's square");
+        assert!(l.contains(red.x, red.y) && red.y < l.y + ROW && red.right() < word_x(&p, "แดง"));
+        assert!(colour(&p, (251, 146, 110)).is_some_and(|q| q.y >= l.y + ROW), "the second's in its row");
+        assert_eq!(word_x(&p, "ไม่มีสี"), l.x + 4 + 12, "past the squares: no square, its words where they were");
+        // none at all: as before
+        let plain = Combo { swatches: Vec::new(), ..c.clone() };
+        let mut p = Seen::default();
+        draw_open(&mut p, l, &plain, &Theme::LIGHT);
+        assert_eq!(word_x(&p, "แดง"), l.x + 4 + 12);
     }
 }

@@ -1232,5 +1232,8 @@ mod tests {
         assert!(matches!(Part::tick("t", "t", false).ticks(vec![true]).kind, PartKind::Tick(false)));
         // none given: none
         assert!(matches!(Part::list("l", "l", vec!["ก".into()], None, 3, false).ticks(Vec::new()).kind, PartKind::List(lb) if lb.ticks.is_empty()));
+        // a choice takes colour squares too (one of Outlook's 25 colours, จดหมายไผ่); a tick box does not
+        assert!(matches!(Part::choice("c", "สี", &["แดง", "พีช"], Some(0)).swatches(vec![(220, 38, 38)]).kind, PartKind::Choice(c) if c.swatches == [(220, 38, 38)]));
+        assert!(matches!(Part::tick("t", "t", false).swatches(vec![(1, 2, 3)]).kind, PartKind::Tick(false)));
     }
 }
