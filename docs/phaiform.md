@@ -703,6 +703,9 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   - `phai_app::notify(tip, title, words)` การแจ้งเตือนของ Windows (ไอคอนใน tray ที่ Windows 10/11 แสดงเป็นการแจ้งเตือน หายไปเมื่อปิดหน้าต่าง)
     คลิกแล้วหน้าต่างขึ้นหน้าและ `Program::notification_clicked()`; `phai_app::in_front()` หน้าต่างอยู่หน้าสุดไหม
   - `phai_app::taskbar::set_jump_list(&[Task { words, args, icon }])` งานในเมนูคลิกขวาของปุ่ม taskbar และ Start (ว่าง = เอาออก)
+- **จอสัมผัส** (phai-app `touch.rs` 2026-12-10, Windows WM_POINTER; ใช้กับ wl_touch ของ Phai Desktop ได้): โปรแกรมไม่ต้องเขียนอะไร
+  แตะ = คลิก, ลากนิ้ว = เลื่อน (ปล่อยขณะเลื่อนแล้วไหลต่อ), กดค้าง 0.6 วิ = คลิกขวา, สองนิ้วถ่าง/หุบ = ซูม (เหมือน Ctrl+ล้อ: `mods()` บอก Ctrl ระหว่างนั้น)
+  ปากกาและเมาส์ไปทาง Windows เป็นเมาส์ตามเดิม
 - **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo`, `checkbox`, `slider` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **Look 2** (เพิ่ม 2026-12-06 สำหรับแผงควบคุมแบบใหม่ของ Phai Desktop; เจ้านาย: "ทำให้มันล้ำๆ หน่อยสิ", "รับ แก้ Studio
