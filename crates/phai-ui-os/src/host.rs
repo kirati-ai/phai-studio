@@ -283,7 +283,7 @@ mod tests {
     use crate::form::Place;
 
     fn ctl(dock: &'static str, anchor: &'static str, b: [i32; 4]) -> Ctl {
-        Ctl { window: 1, kind: "label".into(), id: "x".into(), class: String::new(), text: String::new(), hint: String::new(), place: Place { x: b[0], y: b[1], w: b[2], h: b[3], anchor, dock, within: (400, 300) }, range: (0, 100), group: None, read_only: false, max_length: None }
+        Ctl { window: 1, kind: "label".into(), id: "x".into(), class: String::new(), text: String::new(), hint: String::new(), place: Place { x: b[0], y: b[1], w: b[2], h: b[3], anchor, dock, within: (400, 300), phone: "read" }, range: (0, 100), group: None, read_only: false, max_length: None }
     }
 
     #[test]

@@ -120,13 +120,61 @@ fn place(c: &Control, f: &FormFile) -> String {
         _ => "none",
     };
     format!(
-        "Place {{ x: {x}, y: {y}, w: {w}, h: {h}, anchor: {}, dock: {}, within: ({}, {}) }}",
+        "Place {{ x: {x}, y: {y}, w: {w}, h: {h}, anchor: {}, dock: {}, within: ({}, {}), phone: {} }}",
         lit(c.anchor.as_deref().unwrap_or("")),
         lit(dock),
         f.form.size[0],
-        f.form.size[1]
+        f.form.size[1],
+        lit(phone_place(f, c))
     )
 }
+
+/// Where `c` goes when its form stacks (PhoneOrder): its own `first` or `last`, else that of the
+/// panel, group or frame it sits in (the innermost that says one), else `read`. Only the
+/// containers that say one are looked at, so a form of thousands of controls stays quick.
+pub fn phone_place<'a>(f: &'a FormFile, c: &'a Control) -> &'a str {
+    let own = |c: &'a Control| c.word("phone_place").filter(|w| matches!(*w, "first" | "last"));
+    if let Some(w) = own(c) {
+        return w;
+    }
+    let [x, y, w, h] = c.rect();
+    let mut best: Option<(i64, &str)> = None;
+    for o in f.control.iter().filter(|o| matches!(o.kind, Kind::Panel | Kind::Group | Kind::Flow | Kind::Table | Kind::Split) && !std::ptr::eq(*o, c) && o.page == c.page) {
+        let Some(word) = own(o) else { continue };
+        let [ox, oy, ow, oh] = o.rect();
+        let inside = x >= ox && y >= oy && x + w <= ox + ow && y + h <= oy + oh;
+        let area = ow as i64 * oh as i64;
+        if inside && best.is_none_or(|(a, _)| area < a) {
+            best = Some((area, word));
+        }
+    }
+    best.map(|b| b.1).unwrap_or("read")
+}
+
+/// Where a control comes when its form stacks, smaller first - the same numbers the page puts in
+/// CSS's `order` (phai-web's `stack_order`): what is docked at the top first, then the controls
+/// marked first, the rest in the order the page reads (top to bottom, then left to right), those
+/// marked last, and what is docked at the bottom (a status bar) at the very end.
+pub fn stack_key(dock: &str, phone: &str, x: i32, y: i32) -> i32 {
+    match dock {
+        "top" => STACK_TOP + y.clamp(0, 9_999),
+        "bottom" => STACK_BOTTOM,
+        _ => {
+            let read = y.clamp(0, 9_999) * 10_000 + x.clamp(0, 9_999);
+            match phone {
+                "first" => STACK_FIRST + read,
+                "last" => STACK_LAST + read,
+                _ => read,
+            }
+        }
+    }
+}
+/// The bands of [`stack_key`], each apart from the next (a place read is under 100,000,000), all
+/// inside CSS's `order` (an i32); the page's toolbar is before them all (-2,000,000,000).
+pub const STACK_TOP: i32 = -1_500_000_000;
+pub const STACK_FIRST: i32 = -1_000_000_000;
+pub const STACK_LAST: i32 = 200_000_000;
+pub const STACK_BOTTOM: i32 = 1_000_000_000;
 
 /// Whether `f` stacks its controls on a screen `width` wide (PhoneLayout = stack, narrower than
 /// the form).
@@ -141,20 +189,20 @@ pub fn stacks(f: &FormFile, width: i32) -> bool {
 pub fn stacked_rects(f: &FormFile, width: i32, height: i32, top: i32) -> Vec<Option<[i32; 4]>> {
     const PAD: i32 = 12;
     const GAP: i32 = 10;
-    let mut order: Vec<(i64, usize)> = Vec::new();
+    let mut order: Vec<(i32, usize)> = Vec::new();
     for (i, c) in f.control.iter().enumerate() {
         let gone = c.visible == Some(false) || c.kind.is_component() || c.page.is_some_and(|p| p != 0) || (matches!(c.kind, Kind::Panel | Kind::Flow | Kind::Table | Kind::Split) && !c.events.contains_key("paint"));
         if gone {
             continue;
         }
         let [x, y, _, _] = c.rect();
-        let key = match c.dock.as_deref() {
-            Some("top") => -1_000_000 + y as i64,
-            Some("bottom") => 100_000_000,
-            _ if c.kind == Kind::Statusbar => 100_000_000,
-            _ => y.clamp(0, 9_999) as i64 * 10_000 + x.clamp(0, 9_999) as i64,
+        let dock = match c.dock.as_deref() {
+            Some("top") => "top",
+            Some("bottom") => "bottom",
+            _ if c.kind == Kind::Statusbar => "bottom",
+            _ => "none",
         };
-        order.push((key, i));
+        order.push((stack_key(dock, phone_place(f, c), x, y), i));
     }
     order.sort();
     let mut out = vec![None; f.control.len()];
@@ -162,7 +210,7 @@ pub fn stacked_rects(f: &FormFile, width: i32, height: i32, top: i32) -> Vec<Opt
     for (key, i) in order {
         let c = &f.control[i];
         let [_, _, _, h] = c.rect();
-        if key == 100_000_000 {
+        if key == STACK_BOTTOM {
             // The status bar: along the bottom, the whole width.
             out[i] = Some([0, height - h, width, h]);
             continue;
@@ -1037,8 +1085,23 @@ textarea.phai-edit { padding: 4px 6px; resize: none; }
 .phai-stacked > .phai-group { height: auto !important; border-width: 0 0 1px; padding: 0; margin-top: 6px; }
 .phai-stacked > .phai-panel:empty, .phai-stacked > .phai-k-flow:empty { display: none; }
 .phai-stacked > .phai-statusbar { margin: auto -12px calc(-12px - env(safe-area-inset-bottom)); }
-.phai-stacked > .phai-toolbar { position: relative !important; inset: auto !important; order: -2000000; flex: none; margin: -12px -12px 0; }
+.phai-stacked > .phai-toolbar { position: relative !important; inset: auto !important; order: -2000000000; flex: none; margin: -12px -12px 0; }
 .phai-stacked .phai-checkbox input, .phai-stacked .phai-radio input { width: 22px; height: 22px; }
+/* "ติดตั้งแอปนี้" (phai-web's install.rs): a panel.card with a label.heading and buttons primary and
+   quiet - the theme draws them; here only where it sits, along the bottom, over the page. */
+.phai-install { position: fixed; z-index: 1000; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--surface, #fff); color: var(--text, #1b1b1b); border: 1px solid var(--rule, #e5e5e5); border-radius: var(--radius-l, 12px); box-shadow: 0 8px 28px rgba(0, 0, 0, .18); animation: phai-install-in var(--motion-normal, 200ms) ease-out; }
+.phai-install .phai { position: static; }
+.phai-install-icon { width: 44px; height: 44px; border-radius: 10px; flex: none; }
+.phai-install-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.phai-install-words .heading { font-weight: 600; }
+.phai-install-steps { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.phai-install-step { display: inline-flex; align-items: center; gap: 4px; }
+.phai-install-step svg { flex: none; color: var(--accent, #12855f); }
+.phai-install-buttons { display: flex; gap: 8px; flex: none; }
+.phai-install .phai-button { min-height: 36px; padding: 0 14px; border-radius: var(--radius-m, 8px); }
+@media (max-width: 420px) { .phai-install { flex-wrap: wrap; } .phai-install-buttons { width: 100%; justify-content: flex-end; } }
+@media (prefers-reduced-motion: reduce) { .phai-install { animation: none; } }
+@keyframes phai-install-in { from { transform: translateY(16px); opacity: 0; } }
 .phai-k-list, .phai-k-grid { overflow: auto; padding: 0; }
 .phai-k-list table, .phai-k-grid table { border-collapse: collapse; width: 100%; }
 .phai-k-list th, .phai-k-grid th { position: sticky; top: 0; text-align: left; font-weight: 400; padding: 3px 6px; background: var(--surface, #fff); border-bottom: 1px solid var(--rule, #e5e5e5); }
@@ -1095,10 +1158,21 @@ textarea.phai-edit { padding: 4px 6px; resize: none; }
 @media (pointer: coarse) { .phai-edit, .phai-combo, .phai-date { font-size: 16px; } .phai-menu-item { min-height: 40px; font-size: 15px; } .phai-menubar { height: 36px; } }
 "#;
 
+/// The page's first lines when it offers to be installed (`install`): the browser's word that it
+/// can be (`beforeinstallprompt`, Chrome, Edge, Android) may come before the program has started,
+/// so it is kept for phai-web's `install` (`window.phaiInstall`) and told again as `phai-install`;
+/// the browser's own little bar is kept away, ours is shown instead (phai-web's install.rs).
+pub const INSTALL_JS: &str = r#"<script>
+window.phaiInstall = null;
+addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); window.phaiInstall = e; dispatchEvent(new Event("phai-install")); });
+</script>"#;
+
 /// The page: the window's title, the theme, the program started.
 /// `version` names this build on the program's files, so a browser never pairs a new page with
-/// an old program it kept.
-pub fn index_html(title: &str, package: &str, theme: &str, color: &str, version: &str) -> String {
+/// an old program it kept. `install`: whether it offers to be installed ("ติดตั้งแอปนี้"; the
+/// project's `[package.metadata.phai-web] install = "off"` turns it off).
+pub fn index_html(title: &str, package: &str, theme: &str, color: &str, version: &str, install: bool) -> String {
+    let install = if install { INSTALL_JS.to_string() } else { "<meta name=\"phai-install\" content=\"off\">".to_string() };
     format!(
         r#"<!doctype html>
 <html lang="th">
@@ -1112,6 +1186,7 @@ pub fn index_html(title: &str, package: &str, theme: &str, color: &str, version:
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+{install}
 <style>{BASE_CSS}
 {theme}</style>
 </head>
@@ -1310,7 +1385,7 @@ mod tests {
         let code = generate(&f);
         assert!(code.contains("fn ok_clicked(&mut self, ui: &MainWindowUi) {}"), "{code}");
         assert!(code.contains("fn name_key(&mut self, ui: &MainWindowUi, e: &phai_ui::events::KeyEventArgs) {}"), "{code}");
-        assert!(code.contains("form::control(area, \"button\", \"ok\", \"\", t(\"OK\"), Place { x: 394, y: 260, w: 75, h: 23, anchor: \"right bottom\", dock: \"none\", within: (480, 320) });"), "{code}");
+        assert!(code.contains("form::control(area, \"button\", \"ok\", \"\", t(\"OK\"), Place { x: 394, y: 260, w: 75, h: 23, anchor: \"right bottom\", dock: \"none\", within: (480, 320), phone: \"read\" });"), "{code}");
         assert!(code.contains("form::on(ui.ok.hwnd(), \"click\", call(&me, |e: &mut E, ui: &MainWindowUi| e.ok_clicked(ui)));"), "{code}");
         assert!(code.contains("form::on_key(ui.name.hwnd(), \"keydown\""), "{code}");
         assert!(code.contains("form::after_shown"), "{code}");
@@ -1373,9 +1448,79 @@ dock = "bottom"
         assert!(!code.contains("stack_when_narrow"), "zoom: shrunk as before");
     }
 
+    /// PhoneOrder: a side panel at the left goes under the page on a phone, its controls with
+    /// it; one marked first goes before the rest; the status bar stays at the very end.
+    #[test]
+    fn a_side_panel_goes_under_the_page_on_a_phone() {
+        let f = FormFile::parse(
+            r#"format = 1
+
+[form]
+name = "MainWindow"
+title = "Shop"
+size = [800, 500]
+
+[[control]]
+kind = "panel"
+id = "side"
+bounds = [0, 0, 200, 500]
+phone_place = "last"
+events = { paint = "side_paint" }
+
+[[control]]
+kind = "button"
+id = "home"
+text = "Home"
+bounds = [10, 10, 180, 30]
+
+[[control]]
+kind = "label"
+id = "title"
+text = "Orders"
+bounds = [220, 10, 300, 30]
+
+[[control]]
+kind = "edit"
+id = "find"
+bounds = [220, 50, 300, 30]
+
+[[control]]
+kind = "button"
+id = "new"
+text = "New"
+bounds = [600, 50, 100, 30]
+phone_place = "first"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+dock = "bottom"
+"#,
+        )
+        .unwrap();
+        let place_of = |id: &str| phone_place(&f, f.control.iter().find(|c| c.id == id).unwrap());
+        assert_eq!((place_of("side"), place_of("home"), place_of("title"), place_of("new")), ("last", "last", "read", "first"));
+        let r = stacked_rects(&f, 390, 844, 0);
+        let y = |i: usize| r[i].unwrap()[1];
+        assert!(y(4) < y(2) && y(2) < y(3), "first before the rest, the rest as read: {r:?}");
+        assert!(y(3) < y(0) && y(0) <= y(1), "the side panel and its button under the page: {r:?}");
+        assert_eq!(y(5) + r[5].unwrap()[3], 844, "the status bar still at the very end");
+        let code = generate(&f);
+        assert!(code.contains("phone: \"last\" });") && code.contains("phone: \"first\" });"), "{code}");
+        // The same bands as the page's CSS order: every key apart, inside an i32.
+        assert!(stack_key("top", "read", 0, 9_999) < stack_key("none", "first", 0, 0));
+        assert!(stack_key("none", "first", 9_999, 9_999) < stack_key("none", "read", 0, 0));
+        assert!(stack_key("none", "read", 9_999, 9_999) < stack_key("none", "last", 0, 0));
+        assert!(stack_key("none", "last", 99_999, 99_999) < stack_key("bottom", "read", 0, 0));
+        assert!(stack_key("none", "read", -50, 1_000_000) >= 0, "odd places are clamped, never past a band");
+    }
+
     #[test]
     fn the_pwa_files_name_the_program() {
-        let page = index_html("Shop <1>", "shop", ".phai-button { }", "#12855f", "7");
+        let page = index_html("Shop <1>", "shop", ".phai-button { }", "#12855f", "7", true);
+        assert!(page.contains("beforeinstallprompt") && page.find("beforeinstallprompt") < page.find("import start"), "caught before the program starts");
+        let off = index_html("Shop", "shop", "", "#12855f", "7", false);
+        assert!(off.contains("name=\"phai-install\" content=\"off\"") && !off.contains("beforeinstallprompt"), "off: the browser's own way left as it is");
         assert!(page.contains("./pkg/shop.js?v=7") && page.contains("module_or_path: \"./pkg/shop_bg.wasm?v=7\""), "{page}");
         assert!(page.contains("./pkg/shop.js") && page.contains("Shop &lt;1&gt;") && page.contains("manifest.webmanifest"));
         let m = manifest("ร้านค้าของฉันทั้งหมดเลย", "", "#12855f", "#ffffff", "");

@@ -90,6 +90,7 @@ const CURSORS: &[&str] = &[
 pub const CONTROL: &[Spec] = &[
     // Every control.
     spec("tab_index", "TabIndex", "Behavior", Ty::Int(0, 999), "", FOCUSABLE, How::Code, "Its place in the order Tab moves through; unset, the form's order."),
+    spec("phone_place", "PhoneOrder", "Layout", Ty::Choice(&["read", "first", "last"]), "read", &[], How::Code, "Where it goes when the form stacks on a narrow screen (PhoneLayout = stack): read keeps the order the page reads in; first puts it before the others, last after them, as a side panel goes under the page on a phone. A panel's, group's or frame's controls go with it."),
     spec("tab_stop", "TabStop", "Behavior", Ty::Bool, "true", FOCUSABLE, How::Call, "Whether Tab stops on it."),
     spec("text_en", "Text (English)", "Appearance", Ty::Words, "", &[], How::Code, "Its words in English, for a form for Phai OS shown in English (`set_language(&mut live, \"en\")`); a table beside the form (`<form>.en.phs`) over it; none: its Thai words."),
     runtime_only(spec("tooltip", "ToolTip", "Appearance", Ty::Words, "", &[], How::Call, "Words shown when the mouse rests on it.")),

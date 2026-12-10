@@ -36,6 +36,7 @@ pub mod components;
 pub mod controls;
 pub mod convert;
 pub mod ctl;
+pub mod device;
 pub mod dialogs;
 pub mod drag;
 pub mod events;

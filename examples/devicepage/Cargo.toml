@@ -1,0 +1,38 @@
+[package]
+name = "devicepage"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "ข้อมูลเครื่อง: one page that shows every value of phai_ui::device on Windows, Phai OS and the web (a PWA), to read them on real phones, tablets and computers"
+
+# Made with Phai Studio. A workspace of its own: it is built for the web too, and keeps its
+# own Cargo.lock apart from Studio's.
+[workspace]
+
+[dependencies]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+phai-ui = { path = "../../crates/phai-ui" }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+phai-web = { path = "../../crates/phai-web" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[package.metadata.phai-web]
+name = "ข้อมูลเครื่อง · Device info"
+short-name = "ข้อมูลเครื่อง"

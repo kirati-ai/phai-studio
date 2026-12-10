@@ -14,6 +14,7 @@ pub mod app;
 #[path = "../../phai-ui/src/convert.rs"]
 pub mod convert;
 pub mod ctl;
+pub mod device;
 #[path = "../../phai-web/src/events.rs"]
 pub mod events;
 pub mod form;

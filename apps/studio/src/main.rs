@@ -11874,6 +11874,25 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--words") {
         gen::words_main(&args[i + 1..]);
     }
+    // `phai-studio web FOLDER`: the project built for the web (a PWA in FOLDER/web), as Build >
+    // Build for Web (PWA) does, without a window - for a script, and to try a page Studio makes
+    if args.get(1).map(String::as_str) == Some("web") {
+        gen::attach_console_pub();
+        let dir = std::path::PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
+        match web::build(&dir, |step| println!("{step}")) {
+            Ok(b) => {
+                println!("{}: ready to serve", b.folder.display());
+                for x in b.left_out {
+                    println!("not on the web yet: {x}");
+                }
+                std::process::exit(0);
+            }
+            Err(e) => {
+                println!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // `phai-studio linux FOLDER`: a Windows-forms project made ready for Linux (phai-ui-os), as
     // Build > Platform: Linux does before it builds
     if args.get(1).map(String::as_str) == Some("linux") {

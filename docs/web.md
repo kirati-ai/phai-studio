@@ -25,10 +25,114 @@ WebAssembly แล้วติดตั้งลงมือถือ Android �
 ติดตั้งลงมือถือ: อัปโหลดโฟลเดอร์ `web/` ขึ้นเว็บที่เป็น **HTTPS** (เว็บไซต์ของเราเอง, GitHub Pages ฯลฯ — service
 worker ทำงานเฉพาะบน HTTPS หรือ localhost) แล้วเปิดในมือถือ:
 
-- Android (Chrome): เมนู ⋮ > **ติดตั้งแอป** / **เพิ่มลงหน้าจอหลัก**
-- iPhone (Safari): ปุ่มแชร์ > **เพิ่มลงหน้าจอโฮม**
+- Android (Chrome): เมนู ⋮ > **ติดตั้งแอป** / **เพิ่มลงหน้าจอหลัก** หรือกดปุ่ม **ติดตั้ง** ในแถบ "ติดตั้งแอปนี้" ที่หน้าเว็บขึ้นเอง
+- iPhone (Safari): ปุ่มแชร์ > **เพิ่มลงหน้าจอโฮม** (หน้าเว็บขึ้นแถบบอกวิธีนี้พร้อมภาพปุ่มแชร์)
 
 ภาษา: ไทยเมื่อเครื่องตั้งภาษาไทย หรือบังคับด้วย `?lang=th` / `?lang=en` ต่อท้ายที่อยู่
+
+## มือถือไปทาง PWA เป็นทางหลัก (เจ้านาย 2026-12-10)
+
+เจ้านาย: **"ไม่ต้องผ่าน App Store หรือ Google Play <<<< ทิ้งพวกมันไว้ข้างหลัง"**, **"ฉันมั่นใจว่า pwa จะเป้นเทคโนโลยีต่อไป
+ถัดจาก app"**, **"phai studio เองต้องพร้อม รับ กับจุดนี้ ต้องมี การวาดบน desktop หลายๆ size เหมือนๆ กับ มือถือ ไอแพด แทบเล็ต
+และรองรับ rust"** (คำขอจาก phai-saphan ใน docs/requests.md) โค้ดของโปรแกรมยังเป็น Rust ตัวเดียวทุกที่
+
+### ปุ่ม "ติดตั้งแอปนี้" (`crates/phai-web/src/install.rs`)
+
+PWA ที่ Studio สร้างเสนอให้ติดตั้งตัวเอง เป็นภาษาไทย ตามวิธีของแต่ละเครื่อง:
+
+| ที่ไหน | ขึ้นอะไร |
+|---|---|
+| Chrome, Edge, Samsung Internet, Android | แถบล่าง: ไอคอนแอป "ติดตั้งแอปนี้" "เปิดจากหน้าจอโฮมได้ ใช้ได้แม้ไม่มีเน็ต" ปุ่ม **ติดตั้ง** (เปิดคำถามติดตั้งของเบราว์เซอร์เอง) และ **ไม่ใช่ตอนนี้** ขึ้นเมื่อเบราว์เซอร์บอกว่าติดตั้งได้ (`beforeinstallprompt`; เบราว์เซอร์อาจบอกช้า หลังคนใช้หน้าไปสักพัก) |
+| iPhone, iPad (ทุกเบราว์เซอร์ ไม่มีเหตุการณ์นี้) | แถบเดียวกัน บอกวิธี: ภาพปุ่มแชร์ "1. แตะปุ่มแชร์" ภาพปุ่มบวก "2. เพิ่มลงหน้าจอโฮม" ปุ่ม **ไม่ใช่ตอนนี้**; iPad ที่บอกว่าเป็น Mac แต่มีจอสัมผัสก็นับเป็น iPad |
+| ติดตั้งแล้ว (เปิดแบบ standalone/fullscreen/minimal-ui หรือ `navigator.standalone`), อยู่ใน frame ของหน้าอื่น, กด **ไม่ใช่ตอนนี้** ไปแล้ว (จำใน localStorage `phai-install`; หรือกด ติดตั้ง แล้วปิดคำถามของเบราว์เซอร์), เบราว์เซอร์ที่ไม่มีทั้งสองทาง (Firefox บนคอมพิวเตอร์) | ไม่ขึ้นอะไรเลย ไม่ถามซ้ำ |
+
+- หน้าตามาจากธีมของโปรเจกต์: แถบเป็น `panel` class `card` คำหัวเป็น `label` class `heading` ปุ่มเป็น `button` class `primary` และ
+  `quiet` ชื่อตามมาตรฐานธีม (phai-theme `standard.rs`) ธีมไหนก็วาดได้; CSS ของหน้า (`.phai-install` ใน `BASE_CSS`) แค่วางไว้ล่างจอ
+  ไม่ทับขอบจอมือถือ (`safe-area-inset-bottom`) ลดภาพเคลื่อนไหวเมื่อคนตั้งไว้
+- หน้าเว็บจับเหตุการณ์ของเบราว์เซอร์ตั้งแต่บรรทัดแรก (`INSTALL_JS` ใน `index_html`) เพราะมันมาก่อนโปรแกรม (WebAssembly) จะเริ่มได้
+- ปิดได้ทั้งโปรเจกต์: `[package.metadata.phai-web] install = "off"` (หน้าเว็บมี `<meta name="phai-install" content="off">`
+  และเบราว์เซอร์ใช้วิธีของมันเองตามเดิม)
+- โปรแกรมทำปุ่มของตัวเองได้ (เมนู "ติดตั้งแอปนี้"): `phai_ui::device::install()` เปิดคำถามของเบราว์เซอร์ หรือบน iPhone/iPad
+  ขึ้นแถบบอกวิธี (แม้เคยกดไม่ใช่ตอนนี้ เพราะคนขอเอง) และ `device::now().installable` บอกว่าทำได้ตอนนี้ไหม
+  บน Windows และ Phai OS เป็น `false` และ `install()` ไม่ทำอะไร (โปรแกรมติดตั้งอยู่แล้ว) โค้ดเดียวกันใช้ได้ทุกที่
+
+### "ข้อมูลเครื่อง" ชุดเดียวทุกที่ (`phai_ui::device`)
+
+`device::now()` คืน `Device` ชื่อเดียวกันบน Windows (`crates/phai-ui/src/device.rs`), Phai OS (`crates/phai-ui-os/src/device.rs`)
+และเว็บ/PWA (`crates/phai-web/src/device.rs`) ตัวค่าและคำไทยอยู่ไฟล์เดียว `crates/phai-ui/src/device_info.rs`
+`device::on_change(|d, what| ...)` บอกเมื่อเปลี่ยน (`What::Online`, `Battery`, `Screen`, `Theme`, `Visible`...), `device::rows(&d)`
+ได้ทุกค่าเป็นคำที่คนอ่าน ค่าที่ที่นั้นอ่านไม่ได้เป็น `None` แสดง "ไม่ทราบ" ไม่เดา ไม่มีอะไรที่ระบุตัวคนหรือเครื่อง (ไม่มีเลขเครื่อง บัญชี
+ชื่อ ที่อยู่ ตำแหน่ง กล้อง ไมค์ การแจ้งเตือน: สิ่งเหล่านี้ต้องถามคนก่อน และไม่อยู่ในชุดนี้)
+
+| ค่า | Windows | Phai OS | เว็บ / PWA |
+|---|---|---|---|
+| วันเวลา, เขตเวลา | GetDynamicTimeZoneInformation (ชื่อแบบ Windows: SE Asia Standard Time) | /etc/localtime (ชื่อ IANA, offset จากข้อมูล TZif) | Intl (ชื่อ IANA: Asia/Bangkok) |
+| ภาษา (ลำดับ) | GetUserPreferredUILanguages | LANGUAGE, LC_ALL, LC_MESSAGES, LANG | navigator.languages |
+| ปฏิทิน, ตัวเลข | GetLocaleInfoEx (CAL_THAI = พ.ศ.; เลขไทยเมื่อตั้งให้แทนตัวเลข) | ไม่ทราบ (Phai OS ยังไม่มี locale ของเรื่องนี้) | Intl resolvedOptions (calendar, numberingSystem) |
+| ต่อเน็ตอยู่ไหม, ชนิดเน็ต | GetNetworkConnectivityHint (Windows 10 2004 ขึ้นไป), GetAdaptersAddresses (Wi-Fi/สาย/มือถือ) | default route ใน /proc/net, /sys/class/net | navigator.onLine; ชนิด: `connection.type` (Chrome บน Android เท่านั้น ที่อื่นไม่ทราบ) |
+| แบต | GetSystemPowerStatus (ไม่มีแบต = "ไม่มีแบตเตอรี่") | /sys/class/power_supply | getBattery() (Chrome, Edge; Safari/Firefox ไม่ทราบ) |
+| จอ (ขนาด แนว ความละเอียด), สัมผัส | GetSystemMetrics, GetDpiForSystem, SM_MAXIMUMTOUCHES | ไม่ทราบ (รอ phai-app ส่งให้) | screen, devicePixelRatio, maxTouchPoints |
+| ธีมมืด, ลดภาพเคลื่อนไหว | AppsUseLightTheme, SPI_GETCLIENTAREAANIMATION | ไม่ทราบ (รอ phai-app) | prefers-color-scheme, prefers-reduced-motion |
+| แกน CPU, RAM | available_parallelism, GlobalMemoryStatusEx | available_parallelism, /proc/meminfo | hardwareConcurrency, deviceMemory (Chrome เป็นขั้น ไม่เกิน 8) |
+| พื้นที่เก็บ | ไดรฟ์ที่โปรแกรมอยู่ (GetDiskFreeSpaceExW) | statvfs ของโฟลเดอร์โปรแกรม | storage.estimate() (ที่หน้านี้ใช้ และที่ยังใช้ได้) |
+| ถูกดูอยู่ไหม | หน้าต่างของโปรแกรมแสดงอยู่และไม่ถูกย่อ | ไม่ทราบ | document.visibilityState |
+| ติดตั้งเป็นแอป / ติดตั้งได้ตอนนี้ | ใช่ / ไม่ | ใช่ / ไม่ | display-mode / beforeinstallprompt หรือ iPhone-iPad |
+
+event: เว็บใช้เหตุการณ์ของเบราว์เซอร์เอง (online, offline, resize, orientationchange, languagechange, visibilitychange,
+appinstalled, media query change, battery, connection) และอ่านใหม่ทุกนาทีสำหรับสิ่งที่ไม่มีเหตุการณ์ (เขตเวลา พื้นที่เก็บ); Windows อ่านใหม่ทุก
+2 วินาที (thread timer ของ message loop); Phai OS ทุก 2 วินาทีบน timer ของฟอร์ม นาฬิกาเดินเองไม่นับเป็นการเปลี่ยน พื้นที่เก็บนับเมื่อขยับ 1 MB ขึ้นไป
+
+### ออกแบบทุกขนาดจอบนเดสก์ท็อป: View > Device Preview (Shift+F4)
+
+จอที่มี (ขนาดออกแบบ = CSS px บนเว็บ = points บน iPhone/iPad = dp บน Android; ตั้งตรง):
+
+| จอ | ขนาด | มาจาก |
+|---|---|---|
+| มือถือ | 390 × 844 | เดิม |
+| มือถือจอเล็ก | 360 × 640 | เดิม |
+| แท็บเล็ต | 820 × 1180 | เดิม |
+| เดสก์ท็อป | 1280 × 800 | เดิม |
+| มือถือจอใหญ่ | 440 × 956 | apple.com/iphone/compare: "2868-by-1320-pixel resolution at 460 ppi" ÷ 3 |
+| iPad mini | 756 × 1158 | apple.com/ipad-mini/specs: "2316-by-1512 resolution at 326 ppi" ÷ 2 (ร่างในคำขอ 744 × 1133 คือรุ่นก่อน) |
+| iPad Pro 11 นิ้ว | 834 × 1210 | apple.com/ipad-pro/specs: "2420-by-1668-pixel" ÷ 2 |
+| iPad Pro 13 นิ้ว | 1032 × 1376 | apple.com/ipad-pro/specs: "2752-by-2064-pixel" ÷ 2 (ร่างในคำขอ 1024 × 1366 คือ 12.9 นิ้วรุ่นก่อน) |
+| แท็บเล็ต Android | 800 × 1280 | ร่างในคำขอ (แท็บเล็ต 10 นิ้วทั่วไป) **ยังไม่ได้ตรวจกับเอกสารของผู้ผลิต** |
+
+อ่านจากหน้าผู้ผลิตเมื่อ 2026-12-10 หน้าของ Apple ให้แค่พิกเซล ตัวหาร (×3 iPhone, ×2 iPad) ยังเป็นความรู้ ไม่ได้มาจากเอกสาร
+(หน้า Layout ของ Apple HIG ไม่มีตารางขนาดจอแล้ว) จึงต้องเปิดหน้าทดสอบบนเครื่องจริง แถว "จอ" บอกขนาดที่เครื่องนั้นเห็นจริง
+- ป้ายใต้จอบอกชั้นขนาดของ Android (developer.android.com, window size classes ที่อ่านแล้ว): จอแคบ < 600, จอกลาง 600-839,
+  จอกว้าง 840-1199, จอใหญ่ 1200-1599, จอใหญ่มาก ≥ 1600
+- **เพิ่มจอ...**: ชื่อและขนาด เช่น `ตู้คีออสก์ 1080x1920` จำใน Cargo.toml ของโปรเจกต์ `[package.metadata.phai] screens =
+  "ตู้คีออสก์ 1080x1920; เครื่องสแกน 480x800"` (120 ถึง 8192, ชื่อไม่ซ้ำ, ไม่เกิน 24 จอ) **เอาออก** ลบจอของโปรเจกต์ที่เลือกอยู่
+
+ฟอร์มเดียวจัดตัวเองได้ทุกขนาด: anchor, dock, flow ขยายตามจอ และบนจอแคบกว่าฟอร์ม `PhoneLayout = stack` (ค่าเริ่มต้น) เรียงลงมาทีละตัว
+**PhoneOrder** (ใหม่, property ของ control): `read` ตามลำดับการอ่าน, `first` ขึ้นก่อนตัวอื่น, `last` ไปท้ายสุด เช่นแผงข้างทางซ้ายบนจอกว้าง
+ลงไปอยู่ใต้หน้าบนมือถือ control ที่อยู่ใน panel, group หรือกรอบ ไปกับค่าของมัน (ตัวในสุดที่ตั้งไว้) เป็นฟอร์มชุดเดียว ไม่ใช่ฟอร์มแยกต่อขนาด
+Device Preview และหน้าเว็บเรียงด้วยตัวเลขชุดเดียวกัน (phai-form `stack_key`, phai-web `stack_order`)
+
+### หน้าทดสอบ: `examples/devicepage` (ข้อมูลเครื่อง · Device info)
+
+ฟอร์มเดียว (`main_window.phf`): ตารางทุกค่าของ `device::now()`, ปุ่ม อ่านใหม่, ปุ่ม ติดตั้งแอปนี้ (เปิดเมื่อ `installable`), กล่อง
+"สิ่งที่เปลี่ยน" บันทึกทุก `on_change` โปรแกรมเดียวกันรันบน Windows และเว็บ
+```
+phai-studio web examples/devicepage
+```
+(`phai-studio web FOLDER` คำสั่งใหม่: Build for Web แบบไม่เปิดหน้าต่าง) แล้วเปิด `examples/devicepage/web` ผ่าน HTTPS หรือ localhost
+
+ผลจริงที่จดไว้ (2026-12-10, เครื่องพัฒนา Windows 11, 22 แกน, RAM 32 GB, แบต):
+- **Windows (phai-ui)**: ทราบครบ 19 จาก 19 ค่า: เขตเวลา SE Asia Standard Time (UTC+7:00), ภาษา en-US, ค.ศ., เลขอารบิก, ต่อเน็ต
+  ผ่าน Wi-Fi, แบต 80% ไม่ได้ชาร์จ (Windows ตั้งชาร์จถึง 80%), จอ 1440 × 900, ไม่มีจอสัมผัส, สว่าง, 22 แกน, 31.7 GB
+- **เบราว์เซอร์ในแอป Claude (Chromium 156 บน Windows)**: ทราบ 18 จาก 19 (ชนิดเน็ต "ไม่ทราบ" ตามที่คาด) เขตเวลา Asia/Bangkok
+  (UTC+7:00), ภาษา en-US, th, แบต 80% "กำลังชาร์จ" (เบราว์เซอร์นับเสียบปลั๊กว่าชาร์จ ต่างจาก Windows), จอ 1440 × 900 ×2,
+  RAM 32 GB (deviceMemory), พื้นที่เก็บ 0 MB / 4.8 GB; event ที่เห็น: battery, storage (มาทีหลัง), screen (เปลี่ยนเป็น 390 × 844
+  แล้วฟอร์มเรียงลง), theme (สลับเป็นมืด), installed (เหตุการณ์ติดตั้งมา ปุ่มของฟอร์มเปิด)
+- **แถบติดตั้ง**: ส่ง `beforeinstallprompt` แบบที่ Chrome ส่ง: แถบขึ้นตามธีม กด ติดตั้ง แล้วปิดคำถาม: แถบหาย จำ "no" โหลดใหม่แล้ว
+  ไม่ขึ้นอีก; หน้าที่บอกว่าเป็น iPad (ทดสอบด้วยสำเนาหน้าที่ตั้ง userAgent ไว้นอก repo): แถบบอกวิธีพร้อมภาพปุ่มแชร์ ขึ้นเอง และปุ่ม
+  ติดตั้งแอปนี้ ของฟอร์มเปิดแถบนี้อีกครั้งหลังกดไม่ใช่ตอนนี้
+- **ยังไม่ได้ทดสอบ (รอเครื่องจริง)**: iPhone, iPad, แท็บเล็ต Android, มือถือ Android จริง; Chrome/Edge จริงบน Windows ที่ติดตั้ง
+  ได้จริง (เบราว์เซอร์ในแอปไม่ยอมลง service worker จึงไม่ส่งเหตุการณ์ติดตั้งเอง); Phai OS บน VM (เทสต์ของตัวอ่าน Linux ผ่านบน
+  Windows ด้วยข้อมูลที่สร้างเอง และ `cargo check --target x86_64-unknown-linux-musl` ผ่าน ยังไม่ได้รันบน Alpine)
+  ตาราง "ค่าไหนอ่านได้ที่ไหน" ข้างบนช่องเว็บบน iPhone/Android ยังมาจากเอกสารของเบราว์เซอร์ ไม่ได้ตรวจบนเครื่อง
 
 ## ทำงานอย่างไร
 

@@ -1,0 +1,59 @@
+# Phai Studio form - docs/phaiform.md
+format = 1
+
+[form]
+name = "MainWindow"
+title = "Device info"
+size = [560, 640]
+
+[[control]]
+kind = "label"
+id = "title"
+text = "What this machine is"
+bounds = [16, 12, 300, 32]
+class = "heading"
+
+[[control]]
+kind = "button"
+id = "refresh"
+text = "Read again"
+bounds = [330, 12, 100, 32]
+anchor = "top right"
+on_click = "refresh_clicked"
+
+[[control]]
+kind = "button"
+id = "install"
+text = "Install this app"
+bounds = [440, 12, 104, 32]
+anchor = "top right"
+class = "primary"
+on_click = "install_clicked"
+
+[[control]]
+kind = "list"
+id = "values"
+columns = [["Value", 170], ["Reading", 340]]
+bounds = [16, 54, 528, 380]
+anchor = "all"
+
+[[control]]
+kind = "label"
+id = "log_label"
+text = "What changed (unplug the network, turn the phone, switch tabs, change dark mode...)"
+bounds = [16, 444, 528, 22]
+anchor = "left right bottom"
+
+[[control]]
+kind = "textarea"
+id = "log"
+bounds = [16, 468, 528, 130]
+anchor = "left right bottom"
+read_only = true
+
+[[control]]
+kind = "statusbar"
+id = "status"
+text = "Ready"
+bounds = [0, 0, 0, 26]
+dock = "bottom"

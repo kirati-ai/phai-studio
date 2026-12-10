@@ -57,6 +57,9 @@ pub struct Place {
     pub dock: &'static str,
     /// The window's size in the designer, which the distances are measured in.
     pub within: (i32, i32),
+    /// Where it goes when the window stacks on a narrow screen (PhoneOrder): `read`, `first`,
+    /// `last` - the same field as on the web; a window on Phai OS does not stack yet.
+    pub phone: &'static str,
 }
 
 /// A control as the form made it.
@@ -138,7 +141,7 @@ pub fn start() {}
 
 /// A window: its handle and the handle of its inside, where its controls go.
 pub fn window(name: &str, title: &str, size: (i32, i32), _main: bool) -> (HWND, HWND) {
-    let place = Place { x: 0, y: 0, w: size.0, h: size.1, anchor: "", dock: "none", within: size };
+    let place = Place { x: 0, y: 0, w: size.0, h: size.1, anchor: "", dock: "none", within: size, phone: "read" };
     let make = |kind: &str, window: u32| Ctl { window, kind: kind.into(), id: name.into(), class: String::new(), text: title.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new() };
     WORLD.with(|w| {
         let mut w = w.borrow_mut();

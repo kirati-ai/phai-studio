@@ -313,7 +313,7 @@ pub fn build(project: &Path, mut say: impl FnMut(&str)) -> Result<WebBuild, Stri
     let icon = |size: u32| app.icon_file(project).and_then(|f| scaled_icon(&f, size, hex(&app.color))).unwrap_or_else(|| icon_png(size, hex(&app.color)));
     let files: Vec<(&str, Vec<u8>)> = vec![
         ("index.html", {
-            let page = phai_form::web::index_html(&app.name, &package, &(page_css(project, &theme) + "\n/* grids */\n" + &phai_form::web::grids_css(&all.iter().map(|(_, f)| f).collect::<Vec<_>>())), &app.color, &version);
+            let page = phai_form::web::index_html(&app.name, &package, &(page_css(project, &theme) + "\n/* grids */\n" + &phai_form::web::grids_css(&all.iter().map(|(_, f)| f).collect::<Vec<_>>())), &app.color, &version, app.install);
             // a grove behind the window: in 3D where the browser can (its SVG picture stays under)
             match phai_form::web::grove_script(&theme) {
                 Some(s) => page.replacen("</body>", &format!("{s}\n</body>"), 1),
@@ -373,6 +373,8 @@ pub struct WebApp {
     pub orientation: String,
     /// A PNG of the project's for its icon; the leaf in `color` when empty.
     pub icon: String,
+    /// Whether the page offers to be installed ("ติดตั้งแอปนี้"): `install = "off"` turns it off.
+    pub install: bool,
 }
 
 /// The keys in Cargo.toml, in [`WebApp`]'s order.
@@ -389,6 +391,7 @@ impl WebApp {
             background: get("background-color").filter(|c| is_colour(c)).or_else(|| phai_form::web::theme_var(theme, "--surface")).unwrap_or_else(|| "#ffffff".into()),
             orientation: get("orientation").unwrap_or_else(|| "any".into()),
             icon: get("icon").unwrap_or_default(),
+            install: get("install").is_none_or(|v| v.trim() != "off"),
         }
     }
 

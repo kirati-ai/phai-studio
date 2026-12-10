@@ -83,6 +83,9 @@ pub struct Place {
     pub dock: &'static str,
     /// The window's size in the designer, which the distances are measured in.
     pub within: (i32, i32),
+    /// Where it goes when the window stacks (PhoneOrder): `read`, `first` or `last`; Studio
+    /// works out a control's from the panel it sits in.
+    pub phone: &'static str,
 }
 
 /// The CSS that puts a control at `p`.
@@ -138,13 +141,22 @@ pub fn stack_when_narrow(area: HWND) {
     }
 }
 
-/// Where a control comes when stacked: in the order a page is read - top to bottom, then left
-/// to right; what is docked at the top first, at the bottom last.
+/// Where a control comes when stacked (CSS's `order`), as phai-form's `stack_key` says for
+/// Studio's Device Preview: what is docked at the top first, then the controls marked first,
+/// the rest in the order a page is read - top to bottom, then left to right - those marked
+/// last, and what is docked at the bottom at the very end.
 pub fn stack_order(p: &Place) -> i32 {
     match p.dock {
-        "top" => -1_000_000 + p.y,
-        "bottom" => 100_000_000,
-        _ => p.y.clamp(0, 9_999) * 10_000 + p.x.clamp(0, 9_999),
+        "top" => -1_500_000_000 + p.y.clamp(0, 9_999),
+        "bottom" => 1_000_000_000,
+        _ => {
+            let read = p.y.clamp(0, 9_999) * 10_000 + p.x.clamp(0, 9_999);
+            match p.phone {
+                "first" => -1_000_000_000 + read,
+                "last" => 200_000_000 + read,
+                _ => read,
+            }
+        }
     }
 }
 
@@ -166,6 +178,8 @@ pub fn start() {
     let fit = Closure::<dyn FnMut()>::new(fit_all);
     let _ = win::window().add_event_listener_with_callback("resize", fit.as_ref().unchecked_ref());
     fit.forget();
+    // "ติดตั้งแอปนี้", when this device can and the person has not said no (install.rs).
+    crate::install::offer();
 }
 
 /// Every window as big as the page lets it be: shrunk to the screen's width when its design is
@@ -637,7 +651,7 @@ mod tests {
     use super::*;
 
     fn p(x: i32, y: i32, w: i32, h: i32, anchor: &'static str, dock: &'static str) -> Place {
-        Place { x, y, w, h, anchor, dock, within: (480, 320) }
+        Place { x, y, w, h, anchor, dock, within: (480, 320), phone: "read" }
     }
 
     #[test]
