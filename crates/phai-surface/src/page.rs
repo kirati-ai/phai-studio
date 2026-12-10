@@ -13,7 +13,7 @@
 //! - `<template data-if="name">...</template>`: the part between when `name` is set and not empty
 //!   or "0", and `<template data-unless="name">` when it is not.
 //!
-//! Templates nest. What-ifs: a value holding `{other}` or `<template` is text, never read again; a
+//! Templates nest; a comment (`<!-- -->`) is left exactly as written, templates named in it too. What-ifs: a value holding `{other}` or `<template` is text, never read again; a
 //! template never closed is left as written (and [`problems`] says so); the work is one pass over
 //! the page for each level of nesting, never growing as the square of the rows.
 
@@ -117,6 +117,14 @@ fn fill_in(t: &str, scope: &[&Values]) -> String {
     let mut out = String::with_capacity(t.len() + t.len() / 4);
     let mut rest = t;
     while let Some(at) = rest.find(OPEN) {
+        // a comment before it is left exactly as written, and a template named in it is not one
+        if let Some(c) = rest[..at].find("<!--") {
+            out.push_str(&names(&rest[..c], scope));
+            let end = rest[c..].find("-->").map(|e| c + e + 3).unwrap_or(rest.len());
+            out.push_str(&rest[c..end]);
+            rest = &rest[end..];
+            continue;
+        }
         out.push_str(&names(&rest[..at], scope));
         let from = &rest[at..];
         match template_at(from) {
@@ -176,6 +184,11 @@ fn template_at(s: &str) -> Option<(&str, &str, &str, usize)> {
     loop {
         let next_open = s[i..].find("<template").map(|p| p + i);
         let next_close = s[i..].find("</template>").map(|p| p + i)?;
+        // a comment inside: passed over whole, whatever it names
+        if let Some(c) = s[i..].find("<!--").map(|p| p + i).filter(|c| *c < next_close && next_open.is_none_or(|o| *c < o)) {
+            i = c + s[c..].find("-->")? + 3;
+            continue;
+        }
         match next_open {
             Some(o) if o < next_close => {
                 depth += 1;
@@ -227,6 +240,10 @@ pub fn problems(template: &str) -> Vec<String> {
     let mut i = 0;
     while let Some(p) = template[i..].find(OPEN) {
         let at = i + p;
+        if let Some(c) = template[i..at].find("<!--").map(|c| i + c) {
+            i = template[c..].find("-->").map(|e| c + e + 3).unwrap_or(template.len());
+            continue;
+        }
         match template_at(&template[at..]) {
             Some((kind, name, _, _)) if !matches!(kind, "each" | "if" | "unless") => v.push(format!("template data-{kind}=\"{name}\": not each, if or unless")),
             Some(_) => {}
@@ -292,6 +309,17 @@ mod tests {
         assert_eq!(wanted(t), vec!["h", "n"]);
         // names that are not names: left alone
         assert_eq!(fill("{1x}{a-b}{}{ a}", &Values::new().text("a", "!")).into_string(), "{1x}{a-b}{}{ a}");
+    }
+
+    #[test]
+    fn a_comment_is_left_as_written() {
+        let t = "<!-- rows come in <template data-each> and {name} --><template data-each=\"r\">{n}</template><!-- unclosed {n}";
+        assert!(problems(t).is_empty(), "{:?}", problems(t));
+        let h = fill(t, &Values::new().list("r", vec![Values::new().text("n", "a")]).text("name", "X")).into_string();
+        assert_eq!(h, "<!-- rows come in <template data-each> and {name} -->a<!-- unclosed {n}");
+        // inside a template too
+        let t = "<template data-each=\"r\"><!-- </template> <template --><i>{n}</i></template>";
+        assert_eq!(fill(t, &Values::new().list("r", vec![Values::new().text("n", "a")])).into_string(), "<!-- </template> <template --><i>a</i>");
     }
 
     #[test]
