@@ -1062,8 +1062,8 @@ fn show_shape(idc: usize) {
     unsafe { SetCursor(if idc == 0 { 0 } else { LoadCursorW(0, idc) }) };
 }
 
-/// The key a WM_KEYDOWN is with Ctrl held: a letter (lower case), a digit, `=`, `-`, `[`, `]`, `.`, `,`
-/// or a space (by the key's place, whatever the keyboard's language: Ctrl+] in Thai too, as Office takes
+/// The key a WM_KEYDOWN is with Ctrl held: a letter (lower case), a digit, `=`, `-`, `[`, `]`, `.`, `,`,
+/// `;` (Excel's Ctrl+; today's date, Ctrl+Shift+; the time) or a space (by the key's place, whatever the keyboard's language: Ctrl+] in Thai too, as Office takes
 /// it; Ctrl+Shift+. is Office's Ctrl+Shift+>).
 pub fn ctrl_key(vk: usize, shift: bool) -> Option<Key> {
     let c = match vk {
@@ -1075,6 +1075,7 @@ pub fn ctrl_key(vk: usize, shift: bool) -> Option<Key> {
         0xDD => ']',        // VK_OEM_6
         0xBE => '.',        // VK_OEM_PERIOD
         0xBC => ',',        // VK_OEM_COMMA
+        0xBA => ';',        // VK_OEM_1: Excel's Ctrl+; and Ctrl+Shift+; (ตารางไผ่ 2026-12-11)
         0x20 => ' ',        // VK_SPACE
         0x09 => '\t',       // VK_TAB: Ctrl+Tab and Ctrl+Shift+Tab (a browser's next and last tab)
         _ => return None,
@@ -2197,6 +2198,8 @@ mod tests {
         assert_eq!(ctrl_key(0xBE, true), Some(Key::Ctrl('.', true)), "Ctrl+Shift+> (Office)");
         assert_eq!(ctrl_key(0xBC, true), Some(Key::Ctrl(',', true)));
         assert_eq!(ctrl_key(0x20, false), Some(Key::Ctrl(' ', false)), "Ctrl+Space");
+        assert_eq!(ctrl_key(0xBA, false), Some(Key::Ctrl(';', false)), "Ctrl+; (Excel: today's date)");
+        assert_eq!(ctrl_key(0xBA, true), Some(Key::Ctrl(';', true)), "Ctrl+Shift+; (Excel: the time)");
         assert_eq!(ctrl_key(0x70, false), None);
         assert_eq!(idc(Cursor::Pointer), 32649, "a link: the hand");
         assert_eq!(idc(Cursor::Text), 32513, "text: the I-beam");

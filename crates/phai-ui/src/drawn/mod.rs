@@ -39,7 +39,8 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
-    /// Ctrl with a letter (lower case), a digit, `=`, `-` or `\t` (Ctrl+Tab); true with Shift too (Ctrl+Shift+N).
+    /// Ctrl with a letter (lower case), a digit, `=`, `-`, `[`, `]`, `.`, `,`, `;`, a space or `\t` (Ctrl+Tab);
+    /// true with Shift too (Ctrl+Shift+N).
     Ctrl(char, bool),
     /// A function key: F1 to F12.
     F(u8),
@@ -141,7 +142,7 @@ pub fn ctrl_f_or_plain(prog: &mut dyn Program, k: Key) -> Option<Key> {
     }
 }
 
-/// The key an evdev code means with Ctrl held too: Ctrl with a letter, digit, `=`, `-`, `[`, `]`, `.`, `,` or
+/// The key an evdev code means with Ctrl held too: Ctrl with a letter, digit, `=`, `-`, `[`, `]`, `.`, `,`, `;` or
 /// a space (by the
 /// US layout, whatever the language: Ctrl+S is Ctrl+S in Thai too), F1 to F12; else [`key_of`].
 pub fn key_with_ctrl(code: u16, shift: bool, ctrl: bool, group: u32) -> Option<Key> {
@@ -156,7 +157,7 @@ pub fn key_with_ctrl(code: u16, shift: bool, ctrl: bool, group: u32) -> Option<K
         return Some(if ctrl { Key::CtrlF(n, shift) } else { Key::F(n) });
     }
     if ctrl {
-        if let Some(c) = phai_input::US.char(code, false).filter(|c| c.is_ascii_alphanumeric() || "=-[]., ".contains(*c)) {
+        if let Some(c) = phai_input::US.char(code, false).filter(|c| c.is_ascii_alphanumeric() || "=-[].,; ".contains(*c)) {
             return Some(Key::Ctrl(c.to_ascii_lowercase(), shift));
         }
     }
@@ -3067,6 +3068,9 @@ mod tests {
         assert_eq!(place_of('!'), Some('1'));
         assert_eq!(key_with_ctrl(31, false, true, 1), Some(Key::Ctrl('s', false)));
         assert_eq!(key_with_ctrl(49, true, true, 0), Some(Key::Ctrl('n', true)));
+        assert_eq!(key_with_ctrl(39, false, true, 1), Some(Key::Ctrl(';', false)), "Ctrl+; by its place, Thai typed too");
+        assert_eq!(key_with_ctrl(39, true, true, 0), Some(Key::Ctrl(';', true)));
+        assert_eq!(key_words(Key::Ctrl(';', true)).as_deref(), Some("Ctrl+Shift+;"));
         assert_eq!(key_with_ctrl(63, false, false, 0), Some(Key::F(5)));
         assert_eq!(key_with_ctrl(31, false, false, 0), Some(Key::Char('s')));
         assert!(!menu_key(&mut m, Key::Escape), "no menu: Escape is the program's");
