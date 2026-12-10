@@ -673,6 +673,16 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   Studio เขียน `pub const MAXIMIZED: bool = true;` ไว้ใน `_ui.rs` (ไม่ตั้งหรือ `false` ก็ไม่เขียน) โปรแกรมให้
   `fn maximized(&self) -> bool { MAXIMIZED }` ของ `phai_app::Program` แล้วหน้าต่างเปิดขยายเต็ม (Windows: SW_SHOWMAXIMIZED,
   Phai Desktop: `set_maximized` ของ xdg_toplevel) ย่อกลับเป็นขนาด `size` ของฟอร์ม
+- **คำสั่งของระบบ ล้อเลื่อนข้าง และ Ctrl+Tab** (เพิ่มใน phai-app 2026-12-10 สำหรับเบราว์เซอร์ไผ่; เจ้านาย: "function ต่างๆ บน windows
+  ... ตอบรับหมดไหม", "phai-app ถ้าเกี่ยวข้องกับ studio ก้ต้องไปบอกมันด้วย") ทุกโปรแกรมที่ทำด้วย Studio ได้ด้วย:
+  - `Program::app_command(c: AppCommand) -> bool`: ปุ่มข้างเมาส์ (ย้อนกลับ/ไปหน้า) และปุ่มเบราว์เซอร์บนคีย์บอร์ด
+    (`AppCommand::Back`, `Forward`, `Refresh`, `Stop`, `Search`, `Favorites`, `Home`; Windows: WM_APPCOMMAND) คืน true เมื่อทำแล้ว
+    ไม่ใส่ = false = ปล่อยให้ Windows เหมือนเดิม; คำสั่งอื่น (เสียง สื่อ) เป็นของ Windows เสมอ
+  - ล้อเลื่อนข้าง (ล้อเอียง สองนิ้วเลื่อนซ้ายขวาบน touchpad; WM_MOUSEHWHEEL) มาทาง `wheel_with` เป็นค่า across: ช่องที่เลื่อนได้เลื่อนเอง
+    โปรแกรมได้ `Pointer::Wheel(x, y, across, 0.0)`
+  - Ctrl+Tab และ Ctrl+Shift+Tab มาเป็น `Key::Ctrl('\t', shift)` (ก่อนหน้านี้หายไป) แท็บถัดไป/ก่อนหน้า
+  - Alt+← / Alt+→ มาทาง `Program::alt(Alt::With(Key::Left, false, false))` อยู่แล้ว
+  - ใช้จริง: `phai-browser/crates/phai-browser/src/browser.rs` (`app_command`, `alt`, Ctrl+Tab, Ctrl+1-9, Ctrl+Shift+T, Ctrl+D)
 - **control ที่ใช้ได้** (`draw` แล้วโปรแกรมวาดของตัวเอง แล้ว `draw_over` สำหรับป้าย `float` และเมนู): `label`, `button`, `panel`, `group`, `picture`, `progress`, `edit`, `textarea`, `tabs`, `list` (`listbox`), `combo`, `checkbox`, `slider` ชนิดอื่นในฟอร์ม Phai
   ถูกตรวจว่าผิดตอนเปิดหรือบันทึก (ยังวาดไม่ได้ ไม่ปล่อยหายเงียบๆ)
 - **Look 2** (เพิ่ม 2026-12-06 สำหรับแผงควบคุมแบบใหม่ของ Phai Desktop; เจ้านาย: "ทำให้มันล้ำๆ หน่อยสิ", "รับ แก้ Studio
