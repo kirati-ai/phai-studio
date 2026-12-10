@@ -1401,7 +1401,12 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     if !item.detail.is_empty() {
         return draw_two_lines(p, item, r, t, size);
     }
-    if !item.icon.is_empty() && item.is("tile") {
+    if item.is("swatch") {
+        // class `swatch tile-red`: a small square of that colour where the icon goes (Outlook's categories)
+        let c = crate::modern::tile_colour(&item.class);
+        let off = item.off;
+        p.round(Rect::new(r.x + 12, r.y + (r.h - 16) / 2, 16, 16), 4.0, &mut |_, _, _| crate::rgba(c.0, c.1, c.2, if off { 110 } else { 255 }));
+    } else if !item.icon.is_empty() && item.is("tile") {
         // its icon white on a tile of its colour (class `tile tile-red`)
         crate::modern::tile(p, Rect::new(r.x + 8, r.y + (r.h - 22) / 2, 22, 22), &format!("{}-16", item.icon), crate::modern::tile_colour(&item.class));
     } else if !item.icon.is_empty() && item.is("colour") {
@@ -2344,6 +2349,35 @@ clock | อา. 6 ธ.ค.  14:05";
         assert_eq!(p.images, [Rect::new(rows[0].x + 12, rows[0].y + (rows[0].h - 16) / 2, 16, 16)], "the colour icon, once, in the icon's place");
         assert!(!p.icons.iter().any(|i| i.0.starts_with("merge-cells") || i.0.starts_with("no-such-icon")), "no line icon for a colour row");
         assert!(p.icons.iter().any(|i| i.0 == "cut-16"), "a row without the class: its line icon");
+    }
+
+    /// A row of class `swatch tile-yellow`: a square of that colour where its icon goes, with no icon (a
+    /// category's colour in สารไผ่'s หมวด menu); faded when the row is off.
+    #[test]
+    fn a_swatch_row_shows_its_colour() {
+        #[derive(Default)]
+        struct Seen(Vec<(Rect, u32)>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, f: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push((r, f(r.x, r.y, 1.0)));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                s.chars().count() as f32 * 8.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 8.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let y = crate::modern::tile_colour("tile-yellow");
+        let mut p = Seen::default();
+        let m = Menu::new(vec![MenuItem::new("cat_0", "หมวดสีเหลือง").class("swatch tile-yellow"), MenuItem::new("cat_1", "ปิด").class("swatch tile-red").off(true)], 400, 0);
+        draw(&mut p, &m, Rect::new(0, 0, 800, 600), &Theme::LIGHT, &|_| 0.0);
+        assert!(p.0.iter().any(|(r, c)| r.w == 16 && r.h == 16 && *c == crate::rgba(y.0, y.1, y.2, 255)), "a yellow square");
+        let red = crate::modern::tile_colour("tile-red");
+        assert!(p.0.iter().any(|(r, c)| r.w == 16 && *c == crate::rgba(red.0, red.1, red.2, 110)), "faded when off");
     }
 
     /// A row of class `tile tile-red`: its icon white on a red tile (Look 2's Phai menu); a row
