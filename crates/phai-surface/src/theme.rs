@@ -99,6 +99,40 @@ impl Theme {
         Theme::ALL.into_iter().find(|t| t.name == name.trim())
     }
 
+    /// The theme as the standard's CSS variables (phai_theme::standard::VARIABLES), for a program's
+    /// own HTML pages ([`crate::page`]): a page's stylesheet says `var(--surface)`, `var(--accent)`...,
+    /// and the page then wears the window's theme, whichever is chosen, with no colour of its own
+    /// (asked by phai-browser's session, 2026-12-10, whose pages kept a copy of each theme's colours).
+    /// `--canvas` the page's ground, `--surface` a card's paper, `--raised` a box to type in,
+    /// `--hover` a row under the pointer, `--accent-tint` a chosen one, `--border` a rule between rows.
+    pub fn page_css(&self) -> String {
+        let mix = |a: Rgb, b: Rgb, k: f32| -> String {
+            let m = |x: u8, y: u8| (x as f32 * k + y as f32 * (1.0 - k)).round().clamp(0.0, 255.0) as u8;
+            format!("#{:02x}{:02x}{:02x}", m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+        };
+        let hex = |c: Rgb| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
+        let paper = self.menu;
+        let light = (paper.0 as u32 + paper.1 as u32 + paper.2 as u32) > 3 * 128;
+        format!(
+            ":root{{color-scheme:{scheme};--canvas:{canvas};--surface:{surface};--raised:{raised};--text:{text};--muted:{muted};--accent:{accent};--accent-hover:{accent_hover};--accent-tint:{tint};--on-accent:{on};--border:{border};--hover:{hover};--elevation-1:{shadow};--elevation-2:{shadow2}}}
+",
+            scheme = if light { "light" } else { "dark" },
+            canvas = mix(self.field, self.window, 0.5),
+            surface = hex(paper),
+            raised = mix(self.text, paper, 0.06),
+            text = hex(self.text),
+            muted = hex(self.dim),
+            accent = hex(self.accent),
+            accent_hover = mix(self.text, self.accent, 0.15),
+            tint = mix(self.accent, paper, 0.18),
+            on = if light { "#ffffff".to_string() } else { hex(paper) },
+            border = mix(self.text, paper, 0.11),
+            hover = mix(self.text, paper, 0.07),
+            shadow = if light { "0 1px 2px rgba(0,0,0,.06),0 1px 3px 1px rgba(0,0,0,.05)" } else { "none" },
+            shadow2 = if light { "0 4px 18px rgba(0,0,0,.14)" } else { "0 4px 18px rgba(0,0,0,.45)" },
+        )
+    }
+
     /// The light under the pointer at strength `a` (the emerald glass's alpha; scaled for the theme).
     pub fn lit(&self, a: u8) -> u32 {
         let a = (a as u32 * self.hover_k / 100).min(255) as u8;
@@ -238,5 +272,23 @@ mod tests {
         assert_eq!(p.0.len(), 2, "see-through or empty: nothing drawn");
         Theme::PHAI.field_box(&mut p, r, 8.0, false, 0.0);
         assert_eq!(p.1, 1, "Phai's own: glass");
+    }
+}
+
+#[cfg(test)]
+mod page_css_tests {
+    use super::Theme;
+
+    #[test]
+    fn a_theme_gives_a_page_the_standard_variables() {
+        for t in Theme::ALL {
+            let css = t.page_css();
+            for v in ["--canvas", "--surface", "--raised", "--text", "--muted", "--accent", "--accent-tint", "--on-accent", "--border", "--hover", "--elevation-1"] {
+                assert!(css.contains(&format!("{v}:")), "{} lacks {v}", t.name);
+                assert!(phai_theme::standard::is_standard_variable(v), "{v} not the standard's");
+            }
+        }
+        assert!(Theme::LIGHT.page_css().contains("--surface:#ffffff") && Theme::LIGHT.page_css().contains("color-scheme:light"));
+        assert!(Theme::DARK.page_css().contains("color-scheme:dark"));
     }
 }

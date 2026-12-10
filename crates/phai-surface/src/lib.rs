@@ -35,6 +35,7 @@ pub mod launcher;
 pub mod list;
 pub mod menu;
 pub mod modern;
+pub mod page;
 pub mod path;
 pub mod pixels;
 pub mod ribbon;
