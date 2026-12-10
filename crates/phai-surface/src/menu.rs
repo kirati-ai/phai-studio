@@ -1404,6 +1404,10 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     if !item.icon.is_empty() && item.is("tile") {
         // its icon white on a tile of its colour (class `tile tile-red`)
         crate::modern::tile(p, Rect::new(r.x + 8, r.y + (r.h - 22) / 2, 22, 22), &format!("{}-16", item.icon), crate::modern::tile_colour(&item.class));
+    } else if !item.icon.is_empty() && item.is("colour") {
+        // class `colour`: Studio's colour icon of that name (the ribbon's: a context menu's ผสานเซลล์, จัดกลุ่ม),
+        // faded when the row is off; a name it does not have draws nothing, as a line icon's
+        crate::ribbon::draw_icon(p, &item.icon, r.x + 12, r.y + (r.h - 16) / 2, 16, t.text, item.off);
     } else if !item.icon.is_empty() {
         let ic = if item.off { t.dim } else { look.icon.unwrap_or(t.dim) };
         p.icon(&format!("{}-16", item.icon), r.x + 12, r.y + (r.h - 16) / 2, ic);
@@ -2291,6 +2295,7 @@ clock | อา. 6 ธ.ค.  14:05";
     #[derive(Default)]
     struct Seen {
         icons: Vec<(String, i32, i32, Rgb)>,
+        images: Vec<Rect>,
         fills: Vec<(Rect, u32)>,
         frost: Vec<Rect>,
         words: Vec<(String, i32, i32)>,
@@ -2314,6 +2319,31 @@ clock | อา. 6 ธ.ค.  14:05";
         fn icon(&mut self, name: &str, x: i32, y: i32, c: Rgb) {
             self.icons.push((name.into(), x, y, c));
         }
+        fn image(&mut self, _: &[u8], _: usize, _: usize, dest: Rect) {
+            self.images.push(dest);
+        }
+    }
+
+    /// A row of class `colour`: Studio's colour icon (the ribbon's) in the icon's place, not a line icon; a
+    /// name the colour icons do not have draws nothing; a row without it, its line icon as before.
+    #[test]
+    fn a_row_of_class_colour_draws_studio_s_colour_icon() {
+        let m = Menu::new(
+            vec![
+                MenuItem::new("merge", "ผสานเซลล์").icon("merge-cells").class("colour"),
+                MenuItem::new("none", "ไม่มี").icon("no-such-icon").class("colour"),
+                MenuItem::new("cut", "ตัด").icon("cut"),
+            ],
+            400,
+            0,
+        );
+        let area = Rect::new(0, 0, 400, 300);
+        let mut p = Seen::default();
+        draw(&mut p, &m, area, &Theme::default(), &|_| 0.0);
+        let (_, rows) = m.places(area);
+        assert_eq!(p.images, [Rect::new(rows[0].x + 12, rows[0].y + (rows[0].h - 16) / 2, 16, 16)], "the colour icon, once, in the icon's place");
+        assert!(!p.icons.iter().any(|i| i.0.starts_with("merge-cells") || i.0.starts_with("no-such-icon")), "no line icon for a colour row");
+        assert!(p.icons.iter().any(|i| i.0 == "cut-16"), "a row without the class: its line icon");
     }
 
     /// A row of class `tile tile-red`: its icon white on a red tile (Look 2's Phai menu); a row
