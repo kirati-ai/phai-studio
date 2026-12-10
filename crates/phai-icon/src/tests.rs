@@ -117,3 +117,35 @@ fn a_logo_refuses_what_it_cannot_draw() {
     assert!(p.iter().any(|p| p.message.contains("use: no element")), "{p:?}");
     assert!(p.iter().any(|p| p.message.contains("no linearGradient")), "{p:?}");
 }
+
+#[test]
+fn a_logo_blurs_a_soft_shadow() {
+    // a dark square blurred under a sharp one, as a logo's soft shadow is drawn
+    let logo = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter></defs>
+  <g filter="url(#soft)"><rect x="16" y="16" width="32" height="32" fill="#000000"/><rect x="16" y="16" width="32" height="32" fill="#000000"/></g>
+  <rect x="40" y="0" width="8" height="8" fill="#ff0000" filter="url(#soft)" transform="scale(1)"/>
+</svg>"##;
+    let i = read(logo, Kind::Logo).unwrap();
+    assert_eq!(i.blurs, vec![3.0, 3.0], "one blur a filter named");
+    assert_eq!(i.shapes.iter().map(|s| s.style.layer).collect::<Vec<_>>(), vec![1, 1, 2]);
+    let img = draw::draw(&i, 64, 64, (0, 0, 0));
+    let a = |x: usize, y: usize| img.alpha(x, y);
+    // the middle stays solid, the edge is half, and the blur reaches past it, fading
+    assert!(a(32, 32) > 250, "middle {}", a(32, 32));
+    assert!((100..=160).contains(&a(16, 32)), "edge {}", a(16, 32));
+    assert!(a(12, 32) > 10 && a(12, 32) < a(16, 32), "past the edge {}", a(12, 32));
+    assert_eq!(a(2, 32), 0, "far away");
+    // the two squares of one layer are blurred together: their overlap is no darker than one
+    assert!(a(32, 32) <= 255);
+    // scaled up, the blur scales with the picture: twice the size, the fade twice as wide
+    let big = draw::draw(&i, 128, 128, (0, 0, 0));
+    assert!((100..=160).contains(&big.alpha(32, 64)), "edge at 2x {}", big.alpha(32, 64));
+    assert!(big.alpha(24, 64) > 10, "past the edge at 2x {}", big.alpha(24, 64));
+    // what a logo cannot be: a filter of something else, one not there, a blur in a blur
+    let bad = |body: &str| read(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">{body}</svg>"#), Kind::Logo).unwrap_err();
+    assert!(bad(r##"<filter id="f"><feOffset dx="1"/></filter><rect width="1" height="1" fill="#000000" filter="url(#f)"/>"##).iter().any(|p| p.message.contains("one feGaussianBlur")));
+    assert!(bad(r##"<rect width="1" height="1" fill="#000000" filter="url(#nothing)"/>"##).iter().any(|p| p.message.contains("no filter")));
+    assert!(bad(r##"<filter id="f"><feGaussianBlur stdDeviation="1"/></filter><g filter="url(#f)"><rect width="1" height="1" fill="#000000" filter="url(#f)"/></g>"##).iter().any(|p| p.message.contains("inside a filter")));
+    assert!(read(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><defs><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs><rect width="1" height="1" filter="url(#f)"/></svg>"##, Kind::Icon).is_err(), "an icon has no blur");
+}

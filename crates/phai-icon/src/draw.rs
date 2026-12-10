@@ -2,6 +2,8 @@
 //! cover (a band for each line, a disc at each corner and round end: round joins and caps are
 //! exactly that union), then every outline filled by scanlines with the non-zero or even-odd rule,
 //! exact across each row and 16 samples down each pixel, and laid over what is drawn already.
+//! A logo's blurred shapes (a soft shadow) are drawn together in a layer of their own, blurred,
+//! then laid over the picture.
 
 use crate::path::{Seg, Sub, P};
 use crate::{Cap, FillRule, Icon, Matrix, Paint};
@@ -253,57 +255,28 @@ pub fn draw(icon: &Icon, width: usize, height: usize, color: (u8, u8, u8)) -> Im
     let (ox, oy) = ((width as f64 - vw * s) / 2.0, (height as f64 - vh * s) / 2.0);
     let view: Matrix = [s, 0.0, 0.0, s, ox - vx * s, oy - vy * s];
     let mut acc = vec![[0f32; 4]; width * height]; // premultiplied
-    for shape in &icon.shapes {
-        let m = crate::then(&shape.style.transform, &view);
-        let scale = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
-        let lines: Vec<(Vec<P>, bool)> = shape.subs.iter().map(|sb| (flatten(sb, &m), sb.closed)).collect();
-        let mut layers: Vec<(Paint, Vec<Vec<P>>, FillRule, f64)> = Vec::new();
-        if shape.style.fill != Paint::None {
-            let polys: Vec<Vec<P>> = lines.iter().filter(|(p, _)| p.len() > 2).map(|(p, _)| p.clone()).collect();
-            layers.push((shape.style.fill, polys, shape.style.rule, shape.style.fill_opacity));
+    let mut i = 0;
+    while i < icon.shapes.len() {
+        let layer = icon.shapes[i].style.layer;
+        if layer == 0 {
+            paint_shape(icon, &icon.shapes[i], &view, width, height, color, &mut acc);
+            i += 1;
+            continue;
         }
-        if shape.style.stroke != Paint::None {
-            let mut polys = Vec::new();
-            for (p, closed) in &lines {
-                stroke_outlines(p, *closed, shape.style.width * scale, shape.style.cap, &mut polys);
-            }
-            layers.push((shape.style.stroke, polys, FillRule::NonZero, shape.style.stroke_opacity));
+        // the shapes of one layer, drawn apart, blurred, then laid over what is there
+        let mut own = vec![[0f32; 4]; width * height];
+        while i < icon.shapes.len() && icon.shapes[i].style.layer == layer {
+            paint_shape(icon, &icon.shapes[i], &view, width, height, color, &mut own);
+            i += 1;
         }
-        for (paint, polys, rule, own_opacity) in layers {
-            // the colour of each pixel: one, or along a gradient
-            let solid = |(r, g, b): (u8, u8, u8)| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
-            let gradient = match paint {
-                Paint::Gradient(i) => match icon.gradients.get(i as usize) {
-                    Some(g) => match gradient_place(g, &shape.subs, &m) {
-                        Some(place) => Some((g, place)),
-                        None => continue,
-                    },
-                    None => continue,
-                },
-                _ => None,
-            };
-            let one = match paint {
-                Paint::Rgb(r, g, b) => solid((r, g, b)),
-                _ => solid(color),
-            };
-            let mut cover = vec![0f32; width * height];
-            fill(&polys, rule, width, height, &mut cover);
-            let opacity = (shape.style.opacity * own_opacity) as f32;
-            for (i, (px, c)) in acc.iter_mut().zip(&cover).enumerate() {
-                let cov = c.min(1.0) * opacity;
-                if cov <= 0.0 {
-                    continue;
-                }
-                let src = match &gradient {
-                    Some((g, place)) => g.at(place((i % width) as f64 + 0.5, (i / width) as f64 + 0.5)),
-                    None => one,
-                };
-                let a = cov * src[3];
-                for k in 0..3 {
-                    px[k] = src[k] * a + px[k] * (1.0 - a);
-                }
-                px[3] = a + px[3] * (1.0 - a);
+        let sigma = icon.blurs.get(layer as usize - 1).copied().unwrap_or(0.0) * s;
+        blur(&mut own, width, height, sigma);
+        for (px, o) in acc.iter_mut().zip(&own) {
+            let a = o[3].min(1.0);
+            for k in 0..3 {
+                px[k] = o[k] + px[k] * (1.0 - a);
             }
+            px[3] = a + px[3] * (1.0 - a);
         }
     }
     let mut rgba = Vec::with_capacity(width * height * 4);
@@ -313,4 +286,118 @@ pub fn draw(icon: &Icon, width: usize, height: usize, color: (u8, u8, u8)) -> Im
         rgba.extend_from_slice(&[un(px[0]), un(px[1]), un(px[2]), (a * 255.0).round().clamp(0.0, 255.0) as u8]);
     }
     Image { width, height, rgba }
+}
+
+/// Draws one shape over `acc` (premultiplied R G B A, a value per pixel).
+fn paint_shape(icon: &Icon, shape: &crate::Shape, view: &Matrix, width: usize, height: usize, color: (u8, u8, u8), acc: &mut [[f32; 4]]) {
+    let m = crate::then(&shape.style.transform, view);
+    let scale = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
+    let lines: Vec<(Vec<P>, bool)> = shape.subs.iter().map(|sb| (flatten(sb, &m), sb.closed)).collect();
+    let mut layers: Vec<(Paint, Vec<Vec<P>>, FillRule, f64)> = Vec::new();
+    if shape.style.fill != Paint::None {
+        let polys: Vec<Vec<P>> = lines.iter().filter(|(p, _)| p.len() > 2).map(|(p, _)| p.clone()).collect();
+        layers.push((shape.style.fill, polys, shape.style.rule, shape.style.fill_opacity));
+    }
+    if shape.style.stroke != Paint::None {
+        let mut polys = Vec::new();
+        for (p, closed) in &lines {
+            stroke_outlines(p, *closed, shape.style.width * scale, shape.style.cap, &mut polys);
+        }
+        layers.push((shape.style.stroke, polys, FillRule::NonZero, shape.style.stroke_opacity));
+    }
+    for (paint, polys, rule, own_opacity) in layers {
+        // the colour of each pixel: one, or along a gradient
+        let solid = |(r, g, b): (u8, u8, u8)| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
+        let gradient = match paint {
+            Paint::Gradient(i) => match icon.gradients.get(i as usize) {
+                Some(g) => match gradient_place(g, &shape.subs, &m) {
+                    Some(place) => Some((g, place)),
+                    None => continue,
+                },
+                None => continue,
+            },
+            _ => None,
+        };
+        let one = match paint {
+            Paint::Rgb(r, g, b) => solid((r, g, b)),
+            _ => solid(color),
+        };
+        let mut cover = vec![0f32; width * height];
+        fill(&polys, rule, width, height, &mut cover);
+        let opacity = (shape.style.opacity * own_opacity) as f32;
+        for (i, (px, c)) in acc.iter_mut().zip(&cover).enumerate() {
+            let cov = c.min(1.0) * opacity;
+            if cov <= 0.0 {
+                continue;
+            }
+            let src = match &gradient {
+                Some((g, place)) => g.at(place((i % width) as f64 + 0.5, (i / width) as f64 + 0.5)),
+                None => one,
+            };
+            let a = cov * src[3];
+            for k in 0..3 {
+                px[k] = src[k] * a + px[k] * (1.0 - a);
+            }
+            px[3] = a + px[3] * (1.0 - a);
+        }
+    }
+}
+
+/// A Gaussian blur of standard deviation `sigma` pixels over premultiplied R G B A, as SVG's
+/// feGaussianBlur allows it to be done: three box blurs each way, each box
+/// d = floor(sigma * 3 * sqrt(2 pi) / 4 + 0.5) wide (odd: centred; even: two boxes leaning each
+/// way, then one d + 1 wide). Each pass is a running sum: its cost is the picture's size, whatever
+/// the blur. What spreads past the edge is lost, as past a filter's region.
+pub fn blur(px: &mut [[f32; 4]], width: usize, height: usize, sigma: f64) {
+    if sigma <= 0.0 || width == 0 || height == 0 {
+        return;
+    }
+    let d = (sigma * 3.0 * (2.0 * std::f64::consts::PI).sqrt() / 4.0 + 0.5).floor() as usize;
+    if d <= 1 {
+        return;
+    }
+    // (box width, its first sample's offset from the pixel)
+    let boxes: [(usize, isize); 3] = if d % 2 == 1 {
+        let h = (d / 2) as isize;
+        [(d, -h), (d, -h), (d, -h)]
+    } else {
+        let h = (d / 2) as isize;
+        [(d, -h), (d, -h + 1), (d + 1, -h)]
+    };
+    let mut line: Vec<[f32; 4]> = Vec::new();
+    for &(w, off) in &boxes {
+        // across each row
+        for y in 0..height {
+            line.clear();
+            line.extend_from_slice(&px[y * width..y * width + width]);
+            box_line(&line, w, off, |x, v| px[y * width + x] = v);
+        }
+        // down each column
+        for x in 0..width {
+            line.clear();
+            line.extend((0..height).map(|y| px[y * width + x]));
+            box_line(&line, w, off, |y, v| px[y * width + x] = v);
+        }
+    }
+}
+
+/// One box blur along `src`: each place the mean of the `w` samples from `off` past it, the
+/// samples past either end taken as clear.
+fn box_line(src: &[[f32; 4]], w: usize, off: isize, mut put: impl FnMut(usize, [f32; 4])) {
+    let n = src.len() as isize;
+    let at = |i: isize| if i >= 0 && i < n { src[i as usize] } else { [0.0; 4] };
+    let mut sum = [0f32; 4];
+    for j in 0..w as isize {
+        let v = at(off + j);
+        for k in 0..4 {
+            sum[k] += v[k];
+        }
+    }
+    for i in 0..n {
+        put(i as usize, sum.map(|v| v / w as f32));
+        let (out, inn) = (at(i + off), at(i + off + w as isize));
+        for k in 0..4 {
+            sum[k] += inn[k] - out[k];
+        }
+    }
 }

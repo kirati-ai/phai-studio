@@ -94,11 +94,15 @@ pub struct Style {
     pub fill_opacity: f64,
     pub stroke_opacity: f64,
     pub transform: Matrix,
+    /// (logos only) the blur layer the shape is drawn in: 0 for none, else 1 + its place in
+    /// [`Icon::blurs`]. The shapes of one layer are drawn together apart, blurred, then laid over
+    /// what is drawn already, as SVG's `filter` on a group does.
+    pub layer: u16,
 }
 
 impl Default for Style {
     fn default() -> Style {
-        Style { fill: Paint::Current, stroke: Paint::None, width: 1.0, cap: Cap::Butt, rule: FillRule::NonZero, opacity: 1.0, fill_opacity: 1.0, stroke_opacity: 1.0, transform: IDENTITY }
+        Style { fill: Paint::Current, stroke: Paint::None, width: 1.0, cap: Cap::Butt, rule: FillRule::NonZero, opacity: 1.0, fill_opacity: 1.0, stroke_opacity: 1.0, transform: IDENTITY, layer: 0 }
     }
 }
 
@@ -117,11 +121,16 @@ pub struct Icon {
     pub shapes: Vec<Shape>,
     /// The linear gradients the shapes paint with (logos only).
     pub gradients: Vec<Gradient>,
+    /// The blurs of the layers (logos only): each a Gaussian's standard deviation in the
+    /// viewBox's units (`<filter><feGaussianBlur stdDeviation/></filter>`, through the transform
+    /// of the element that names it).
+    pub blurs: Vec<f64>,
 }
 
 /// What a file may use (docs/icons.md 1 and 4): an icon one colour (`currentColor`), the mark
-/// fixed colours too, a program's logo also linear gradients, `defs` and `use`, and
-/// `fill-opacity`/`stroke-opacity`.
+/// fixed colours too, a program's logo also linear gradients, `defs` and `use`,
+/// `fill-opacity`/`stroke-opacity`, and a soft shadow: `filter` naming a `<filter>` of one
+/// `<feGaussianBlur>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Icon,
@@ -130,7 +139,7 @@ pub enum Kind {
 }
 
 /// The attributes a logo may use besides an icon's.
-const LOGO_ATTRS: [&str; 3] = ["fill-opacity", "stroke-opacity", "id"];
+const LOGO_ATTRS: [&str; 4] = ["fill-opacity", "stroke-opacity", "id", "filter"];
 
 /// What a logo's `defs` give: gradients by id (their place in the icon's list) and the elements
 /// `use` may draw again, by id.
@@ -139,6 +148,34 @@ struct Defs<'a> {
     gradients: std::collections::HashMap<String, u16>,
     list: Vec<Gradient>,
     elements: std::collections::HashMap<String, &'a xml::Element>,
+    /// `<filter>`s by id: their blur (stdDeviation, in the units of the element that names it).
+    filters: std::collections::HashMap<String, f64>,
+}
+
+/// A `<filter>`: one `<feGaussianBlur stdDeviation="s"/>` (the soft shadow a logo has). Its region
+/// (`x`, `y`, `width`, `height`) is taken as wide as the blur reaches: nothing is cut.
+fn filter(e: &xml::Element) -> Result<f64, String> {
+    for (a, _, _) in &e.attrs {
+        if !["id", "x", "y", "width", "height"].contains(&a.as_str()) {
+            return Err(format!("the attribute {a} of a filter is not part of a logo"));
+        }
+    }
+    match e.children.as_slice() {
+        [b] if b.name == "feGaussianBlur" => {
+            for (a, _, _) in &b.attrs {
+                if a != "stdDeviation" {
+                    return Err(format!("the attribute {a} of feGaussianBlur is not part of a logo"));
+                }
+            }
+            // one number, or two the same (a blur as wide as it is tall)
+            let v = b.attr("stdDeviation").unwrap_or("0");
+            match numbers(v) {
+                Some(n) if (1..=2).contains(&n.len()) && n[0] >= 0.0 && n.iter().all(|x| *x == n[0]) => Ok(n[0]),
+                _ => Err(format!("feGaussianBlur stdDeviation={v:?}: one number, 0 or more")),
+            }
+        }
+        _ => Err("a filter of a logo is one feGaussianBlur".into()),
+    }
 }
 
 const SHAPES: [&str; 7] = ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"];
@@ -240,6 +277,16 @@ fn collect_defs<'a>(e: &'a xml::Element, defs: &mut Defs<'a>, problems: &mut Vec
                     defs.list.push(g);
                 }
                 (None, _) => problems.push(Problem { line: c.line, message: "a linearGradient without an id".into() }),
+                (_, Err(m)) => problems.push(Problem { line: c.line, message: m }),
+            }
+            continue;
+        }
+        if c.name == "filter" {
+            match (c.attr("id"), filter(c)) {
+                (Some(id), Ok(s)) => {
+                    defs.filters.insert(id.to_string(), s);
+                }
+                (None, _) => problems.push(Problem { line: c.line, message: "a filter without an id".into() }),
                 (_, Err(m)) => problems.push(Problem { line: c.line, message: m }),
             }
             continue;
@@ -402,17 +449,24 @@ fn element_style(e: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, prob
     s
 }
 
-fn walk(e: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, shapes: &mut Vec<Shape>, problems: &mut Vec<Problem>) {
+fn walk(e: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, out: &mut Out, problems: &mut Vec<Problem>) {
     for c in &e.children {
-        one(c, parent, kind, defs, depth, shapes, problems);
+        one(c, parent, kind, defs, depth, out, problems);
     }
 }
 
+/// What reading gives: the shapes, and the blurs of their layers.
+#[derive(Default)]
+struct Out {
+    shapes: Vec<Shape>,
+    blurs: Vec<f64>,
+}
+
 /// One element drawn: a shape, a group, or (logos) what a `use` points at.
-fn one(c: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, shapes: &mut Vec<Shape>, problems: &mut Vec<Problem>) {
+fn one(c: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, out: &mut Out, problems: &mut Vec<Problem>) {
     let logo = kind == Kind::Logo;
     // a logo's defs are drawn only where a use points at them
-    if logo && (c.name == "defs" || c.name == "linearGradient") {
+    if logo && (c.name == "defs" || c.name == "linearGradient" || c.name == "filter") {
         return;
     }
     let is_shape = SHAPES.contains(&c.name.as_str());
@@ -427,8 +481,21 @@ fn one(c: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, 
         }
     }
     let mut style = element_style(c, parent, kind, defs, problems);
+    if let (true, Some(f)) = (logo, c.attr("filter")) {
+        let f = f.trim();
+        match f.strip_prefix("url(#").and_then(|r| r.strip_suffix(')')).and_then(|id| defs.filters.get(id)) {
+            None => return problems.push(Problem { line: c.line, message: format!("filter {f:?}: no filter with that id") }),
+            // a blur inside a blur would be blurred once only: refused, so the picture is never other than it says
+            Some(_) if parent.layer != 0 => return problems.push(Problem { line: c.line, message: "a filter inside a filter is not part of a logo".into() }),
+            Some(s) => {
+                let m = style.transform;
+                out.blurs.push(s * (m[0] * m[3] - m[1] * m[2]).abs().sqrt());
+                style.layer = out.blurs.len() as u16;
+            }
+        }
+    }
     match c.name.as_str() {
-        "g" => walk(c, &style, kind, defs, depth, shapes, problems),
+        "g" => walk(c, &style, kind, defs, depth, out, problems),
         "use" => {
             // what it points at, drawn again where x and y move it (after its own transform)
             let id = c.attr("href").or(c.attr("xlink:href")).unwrap_or("").trim();
@@ -440,14 +507,14 @@ fn one(c: &xml::Element, parent: &Style, kind: Kind, defs: &Defs, depth: usize, 
             }
             let at = |k: &str| c.attr(k).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
             style.transform = then(&[1.0, 0.0, 0.0, 1.0, at("x"), at("y")], &style.transform);
-            one(target, &style, kind, defs, depth + 1, shapes, problems);
+            one(target, &style, kind, defs, depth + 1, out, problems);
         }
         _ => {
             if !c.children.is_empty() {
                 problems.push(Problem { line: c.line, message: format!("<{}> has elements inside it", c.name) });
             }
             match outline(c) {
-                Ok(subs) => shapes.push(Shape { subs, style }),
+                Ok(subs) => out.shapes.push(Shape { subs, style }),
                 Err(m) => problems.push(Problem { line: c.line, message: m }),
             }
         }
@@ -476,7 +543,7 @@ pub fn read(text: &str, kind: Kind) -> Result<Icon, Vec<Problem>> {
             [0.0, 0.0, 24.0, 24.0]
         }
     };
-    let mut shapes = Vec::new();
+    let mut out = Out::default();
     let mut defs = Defs::default();
     if kind == Kind::Logo {
         collect_defs(&root, &mut defs, &mut problems);
@@ -485,9 +552,9 @@ pub fn read(text: &str, kind: Kind) -> Result<Icon, Vec<Problem>> {
     // the presentation attributes are allowed on <svg> too, and pass down
     let svg_style = xml::Element { name: "svg".into(), attrs: root.attrs.iter().filter(|(a, _, _)| STYLE_ATTRS.contains(&a.as_str())).cloned().collect(), children: vec![], line: root.line };
     base = element_style(&svg_style, &base, kind, &defs, &mut problems);
-    walk(&root, &base, kind, &defs, 0, &mut shapes, &mut problems);
+    walk(&root, &base, kind, &defs, 0, &mut out, &mut problems);
     if problems.is_empty() {
-        Ok(Icon { view, shapes, gradients: defs.list })
+        Ok(Icon { view, shapes: out.shapes, gradients: defs.list, blurs: out.blurs })
     } else {
         problems.sort_by_key(|p| p.line);
         Err(problems)
