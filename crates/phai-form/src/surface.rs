@@ -42,7 +42,7 @@ pub fn classes_for(k: Kind) -> &'static [&'static str] {
         Kind::Button => &["primary", "choice", "flat", "quiet", "nav"],
         Kind::Panel => &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame", "ribbon", "backstage"],
         Kind::Group => &["group", "card"],
-        Kind::Picture => &["tile tile-green", "tile tile-blue", "tile tile-violet", "tile tile-orange", "tile tile-pink", "tile tile-teal", "tile tile-red", "tile tile-indigo", "tile tile-gray", "tile tile-slate"],
+        Kind::Picture => &["app", "tile tile-green", "tile tile-blue", "tile tile-violet", "tile tile-orange", "tile tile-pink", "tile tile-teal", "tile tile-red", "tile tile-indigo", "tile tile-gray", "tile tile-slate"],
         Kind::Edit => &["password", "address"],
         Kind::List | Kind::ListBox => &["compact", "desktop"],
         Kind::Combo => &["segmented"],

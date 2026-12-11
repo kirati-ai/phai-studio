@@ -2581,6 +2581,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             }
             // an icon on a coloured tile (Look 2's settings rows and side bars)
             Kind::Picture if c.is("tile") => modern::tile(p, r, c.image, modern::tile_colour(c.class)),
+            // a program's colour icon as large as the picture (a boot screen's mark: phai-os's
+            // phai-splash), its glyph in the accent where the painter has no colour icon
+            Kind::Picture if c.is("app") => {
+                if !c.image.is_empty() {
+                    p.app_icon(c.image, r, st.color.map(|k| (k.r, k.g, k.b)).unwrap_or(t.accent));
+                }
+            }
             // an icon: in its sheet's `color` when the project's sheet gives one (its state's too:
             // `:checked`, `:disabled`), else the accent (`dim`: the quieter words' colour)
             Kind::Picture => {
@@ -3058,6 +3065,44 @@ mod tests {
         let mut p = Paper::new(300, 200);
         draw(&mut p, &form, area, &live, None);
         assert!(p.px.iter().all(|c| *c == 0));
+    }
+
+    /// A picture of class `app`: the program's colour icon drawn as large as the picture (a boot
+    /// screen's mark at 128), not the 24-unit glyph.
+    #[test]
+    fn a_picture_as_an_app_icon() {
+        struct Icons(Vec<(String, Rect)>, Vec<String>);
+        impl Painter for Icons {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, _: &str, _: f32, _: bool) -> f32 {
+                0.0
+            }
+            fn icon(&mut self, name: &str, _: i32, _: i32, _: Rgb) {
+                self.1.push(name.to_string());
+            }
+            fn app_icon(&mut self, name: &str, r: Rect, _: Rgb) {
+                self.0.push((name.to_string(), r));
+            }
+        }
+        let form = Form {
+            name: "boot",
+            title: "",
+            size: [400, 300],
+            controls: &[
+                Control { kind: Kind::Picture, id: "mark", text: "", bounds: [136, 50, 128, 128], anchor: NONE, class: "app", image: "mark", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Picture, id: "ok", text: "", bounds: [10, 10, 24, 24], anchor: LEFT | TOP, class: "", image: "ok", font_size: 0, bold: false, on_click: "" },
+            ],
+        };
+        let mut p = Icons(vec![], vec![]);
+        draw(&mut p, &form, Rect::new(0, 0, 600, 400), &Live::default(), None);
+        // in the middle of a larger screen, as large as it was made
+        assert_eq!(p.0, [("mark".to_string(), Rect::new(236, 100, 128, 128))]);
+        assert_eq!(p.1, ["ok"], "a plain picture stays a glyph");
     }
 
     /// A label is bold by its sheet's font-weight in a state (phai-os's installer: the label of the
