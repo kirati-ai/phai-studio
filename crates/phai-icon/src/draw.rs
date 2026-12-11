@@ -155,6 +155,9 @@ fn fill_at(polys: &[Vec<P>], rule: FillRule, at: P, w: usize, h: usize, cover: &
     let mut xs: Vec<(f64, i32)> = Vec::new();
     let mut active: Vec<usize> = Vec::new();
     let mut next = 0;
+    // the whole pixels a sub-row covers, counted at their two ends and summed once a row: a wide
+    // shape costs its rows' widths and its edges, not its width sixteen times a row
+    let mut whole = vec![0i32; w + 1];
     for py in ymin..ymax {
         for sy in 0..SUB {
             let y = py as f64 + (sy as f64 + 0.5) / SUB as f64;
@@ -182,12 +185,79 @@ fn fill_at(polys: &[Vec<P>], rule: FillRule, at: P, w: usize, h: usize, cover: &
                         continue;
                     }
                     let row = &mut cover[py * w..py * w + w];
-                    let (i0, i1) = (x0.floor() as usize, (x1.ceil() as usize).min(w));
-                    for (i, c) in row.iter_mut().enumerate().take(i1).skip(i0) {
-                        let lo = x0.max(i as f64);
-                        let hi = x1.min(i as f64 + 1.0);
+                    let (f0, f1) = (x0.ceil() as usize, (x1.floor() as usize).min(w));
+                    if f1 > f0 {
+                        // a part of the pixel before the whole ones, the whole ones, a part after
+                        if (f0 as f64) > x0 {
+                            row[f0 - 1] += ((f0 as f64 - x0) / SUB as f64) as f32;
+                        }
+                        whole[f0] += 1;
+                        whole[f1] -= 1;
+                        if f1 < w && x1 > f1 as f64 {
+                            row[f1] += ((x1 - f1 as f64) / SUB as f64) as f32;
+                        }
+                    } else {
+                        // within one pixel, or parts of two side by side
+                        let (i0, i1) = (x0.floor() as usize, (x1.ceil() as usize).min(w));
+                        for (i, c) in row.iter_mut().enumerate().take(i1).skip(i0) {
+                            let lo = x0.max(i as f64);
+                            let hi = x1.min(i as f64 + 1.0);
+                            if hi > lo {
+                                *c += ((hi - lo) / SUB as f64) as f32;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // the row's whole pixels: how many sub-rows covered each
+        let row = &mut cover[py * w..py * w + w];
+        let mut n = 0;
+        for (c, d) in row.iter_mut().zip(whole.iter_mut()) {
+            n += *d;
+            *d = 0;
+            if n != 0 {
+                *c += n as f32 / SUB as f32;
+            }
+        }
+        whole[w] = 0;
+    }
+}
+
+/// [`fill_at`] as it was, each sub-row walking every pixel it covers: the reference its tests
+/// check the counted one against.
+#[cfg(test)]
+pub(crate) fn fill_at_by_pixel(polys: &[Vec<P>], rule: FillRule, at: P, w: usize, h: usize, cover: &mut [f32]) {
+    for py in 0..h {
+        for sy in 0..SUB {
+            let y = py as f64 + (sy as f64 + 0.5) / SUB as f64 + at.1;
+            let mut xs: Vec<(f64, i32)> = Vec::new();
+            for poly in polys {
+                for i in 0..poly.len() {
+                    let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+                    if !(a.0.is_finite() && a.1.is_finite() && b.0.is_finite() && b.1.is_finite()) || a.1 == b.1 {
+                        continue;
+                    }
+                    let (a, b, dir) = if a.1 < b.1 { (a, b, 1) } else { (b, a, -1) };
+                    if a.1 <= y && b.1 > y {
+                        xs.push((a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1) - at.0, dir));
+                    }
+                }
+            }
+            xs.sort_by(|p, q| p.0.total_cmp(&q.0));
+            let mut wind = 0;
+            for k in 0..xs.len() {
+                wind += xs[k].1;
+                let inside = match rule {
+                    FillRule::NonZero => wind != 0,
+                    FillRule::EvenOdd => wind % 2 != 0,
+                };
+                if inside && k + 1 < xs.len() {
+                    let (x0, x1) = (xs[k].0.max(0.0), xs[k + 1].0.min(w as f64));
+                    for i in (x0.floor().max(0.0) as usize)..((x1.ceil().max(0.0) as usize).min(w)) {
+                        let (lo, hi) = (x0.max(i as f64), x1.min(i as f64 + 1.0));
                         if hi > lo {
-                            *c += ((hi - lo) / SUB as f64) as f32;
+                            cover[py * w + i] += ((hi - lo) / SUB as f64) as f32;
                         }
                     }
                 }

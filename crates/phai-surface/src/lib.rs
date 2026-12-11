@@ -453,6 +453,12 @@ pub enum Kind {
     /// A value from 0 to 1 along a bar ([`Live::value`]; [`Form::slide`] sets it from the pointer),
     /// its icon `image` at the left ([`modern::slider`]).
     Slider,
+    /// A chart of phai-chart's ([`chart`]): columns, lines, areas, a pie... It is the program's
+    /// ([`Live::charts`]: what it shows and how), drawn on what is behind it in the form's
+    /// colours: its words and lines the theme's, its first series the sheet's `accent-color`
+    /// (so each project's CSS colours it). Its words are said in its middle while the program has
+    /// given none (Studio's designer, data not come yet).
+    Chart,
 }
 
 /// What a click did to the form's combos ([`Form::click_combo`]).
@@ -658,6 +664,8 @@ pub struct Live {
     pub images: HashMap<String, Picture>,
     /// Each list's rows and the one chosen, by id.
     pub lists: HashMap<String, List>,
+    /// Each chart's chart, by id: what it shows and how ([`Kind::Chart`]).
+    pub charts: HashMap<String, chart::phai_chart::Chart>,
     /// Each panel of class `treemap`'s tiles and the one chosen, by id ([`treemap`]).
     pub treemaps: HashMap<String, treemap::Map>,
     /// Each combo's items, the one chosen and whether its list is open, by id.
@@ -2092,6 +2100,29 @@ impl<'a> Form<'a> {
     }
 }
 
+/// Chart `c` in `r`: the program's ([`Live::charts`]) in the theme's words and lines on what is
+/// behind it, its series from the sheet's `accent-color` on; its words in the middle while it has
+/// none. The chart is drawn from a copy (drawing keeps its layout, and the form is only read).
+fn draw_chart(p: &mut dyn Painter, r: Rect, c: &Control, live: &Live, t: &Theme, st: &sheet::Style, words: &str) {
+    use chart::phai_chart::{Look, Rgba};
+    let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 12.0 };
+    let Some(ch) = live.charts.get(c.id) else {
+        if !words.is_empty() {
+            let s = fit(p, words, size, false, r.w as f32);
+            let w = p.width(&s, size, false) as i32;
+            p.text(&s, size, r.x + (r.w - w) / 2, baseline(r, size), t.dim, false);
+        }
+        return;
+    };
+    let col = |k: Rgb| Rgba::rgb(k.0, k.1, k.2);
+    let accent = st.accent_color.map(|a| Rgba::rgb(a.r, a.g, a.b)).unwrap_or(col(t.accent));
+    // nothing painted behind it: the form's glass shows through
+    let mut look = Look::from_theme(col(t.window).alpha(0), col(t.text), Some(col(t.dim)), Some(col(t.rim).alpha(70)), Some(accent), true);
+    look.pad = Some(0.0);
+    let mut ch = ch.clone();
+    chart::draw(&mut ch, p, r, &look, size, None, &|s| s.to_string());
+}
+
 /// The kind's name in a sheet, as Windows forms' sheets name it (`edit` for a text area too, as a
 /// number box is there): a rule for `checkbox` is the same rule on Windows and on Phai OS.
 pub fn css_kind(k: Kind) -> &'static str {
@@ -2107,6 +2138,7 @@ pub fn css_kind(k: Kind) -> &'static str {
         Kind::Combo => "combo",
         Kind::Check => "checkbox",
         Kind::Slider => "slider",
+        Kind::Chart => "chart",
     }
 }
 
@@ -2565,6 +2597,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let k = live.value.get(c.id).copied().unwrap_or(0.0);
                 liquid_bar(p, r, k, live.phase);
             }
+            Kind::Chart => draw_chart(p, r, c, live, t, &st, words),
             Kind::Tabs => {
                 // with none from the program (Studio's designer), one tab of the control's words
                 let one = Tabs { names: vec![if c.text.is_empty() { "แท็บ".to_string() } else { c.text.to_string() }], shown: 0, ..Tabs::default() };
@@ -2934,6 +2967,97 @@ mod tests {
         fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
             self.icons.push((name.to_string(), x, y, color));
         }
+    }
+
+    /// A chart on a form (phai-os's ประสิทธิภาพ): the program's drawn inside its place only, its area
+    /// in the sheet's `accent-color`, nothing behind it (the glass shows through); with none from
+    /// the program its words in its middle; hidden, nothing.
+    #[test]
+    fn a_chart_on_a_form() {
+        use chart::phai_chart::{Chart, Type};
+        let form = Form {
+            name: "f",
+            title: "",
+            size: [300, 200],
+            controls: &[Control { kind: Kind::Chart, id: "cpu", text: "กำลังวัด…", bounds: [20, 30, 200, 100], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" }],
+        };
+        let area = Rect::new(0, 0, 300, 200);
+        let mut live = Live::default();
+        let mut p = Paper::new(300, 200);
+        draw(&mut p, &form, area, &live, None);
+        let w = p.words.iter().find(|w| w.0 == "กำลังวัด…").expect("its words while it has no chart");
+        assert!(w.1 > 20 && w.1 < 120 && w.2 > 30 && w.2 < 130, "in its middle");
+        // a minute filling from the right: the seconds not come yet are empty
+        let mut ch = Chart::new();
+        ch.kind = Type::Area;
+        ch.legend = false;
+        ch.x.visible = false;
+        ch.y.visible = false;
+        ch.y.min = Some(0.0);
+        ch.y.max = Some(1.0);
+        ch.data.headers = vec!["s".into(), "cpu".into()];
+        for i in 0..60 {
+            ch.data.labels.push(i.to_string());
+            ch.data.values.push(vec![if i < 30 { f64::NAN } else { 0.5 }]);
+        }
+        live.charts.insert("cpu".into(), ch);
+        live.css = Some(std::sync::Arc::new(sheet::Sheet::parse("#cpu { accent-color: #2db4e6; }").unwrap()));
+        // pixels that take the chart's shapes (Paper keeps only fills and rounds)
+        struct Px(Pixels, Vec<String>);
+        impl Painter for Px {
+            fn fill(&mut self, r: Rect, color: u32) {
+                self.0.fill(r, color);
+            }
+            fn round(&mut self, r: Rect, radius: f32, paint: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.round(r, radius, paint);
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                self.1.push(s.to_string());
+                s.chars().count() as f32 * 7.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+            fn clip(&mut self, r: Option<Rect>) {
+                self.0.set_clip(r);
+            }
+            fn fill_path(&mut self, path: &path::Path, color: u32) {
+                self.0.fill_path(path, path::Ink::Fill, color);
+            }
+            fn stroke_path(&mut self, path: &path::Path, width: f32, round: bool, color: u32) {
+                self.0.fill_path(path, path::Ink::Stroke { width, round }, color);
+            }
+        }
+        let mut p = Px(Pixels::new(300, 200, 1.0), vec![]);
+        draw(&mut p, &form, area, &live, None);
+        let words = p.1;
+        let p = p.0;
+        let inside = |x: i32, y: i32| (20..220).contains(&x) && (30..130).contains(&y);
+        let mut drawn = 0;
+        for y in 0..200 {
+            for x in 0..300 {
+                if p.at(x, y) != 0 {
+                    assert!(inside(x, y), "drawn outside its place at {x},{y}");
+                    drawn += 1;
+                }
+            }
+        }
+        assert!(drawn > 0, "the chart drawn");
+        // under the line at the right (the second half), blue; the left half's room nothing but lines across
+        // (premultiplied: a faint fill is dark, but blue over green over red)
+        let blue = |c: u32| {
+            let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
+            c >> 24 > 0 && b > g && g > r
+        };
+        assert!((140..215).any(|x| (85..125).any(|y| blue(p.at(x, y)))), "the area in the accent colour");
+        assert!(!(25..100).any(|x| (40..75).any(|y| blue(p.at(x, y)))), "no area before the seconds came");
+        assert!(!words.iter().any(|w| w == "กำลังวัด…"));
+        live.hidden.insert("cpu".into());
+        let mut p = Paper::new(300, 200);
+        draw(&mut p, &form, area, &live, None);
+        assert!(p.px.iter().all(|c| *c == 0));
     }
 
     /// A label is bold by its sheet's font-weight in a state (phai-os's installer: the label of the

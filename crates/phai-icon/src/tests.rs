@@ -148,4 +148,35 @@ fn a_logo_blurs_a_soft_shadow() {
     assert!(bad(r##"<rect width="1" height="1" fill="#000000" filter="url(#nothing)"/>"##).iter().any(|p| p.message.contains("no filter")));
     assert!(bad(r##"<filter id="f"><feGaussianBlur stdDeviation="1"/></filter><g filter="url(#f)"><rect width="1" height="1" fill="#000000" filter="url(#f)"/></g>"##).iter().any(|p| p.message.contains("inside a filter")));
     assert!(read(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><defs><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs><rect width="1" height="1" filter="url(#f)"/></svg>"##, Kind::Icon).is_err(), "an icon has no blur");
+
+}
+
+/// The coverage counted at the spans' ends is the coverage walked pixel by pixel: shapes wide
+/// and thin, edges on whole pixels and between them, crossing, outside the window on every
+/// side, a hole by each rule, a window not at 0,0.
+#[test]
+fn coverage_counted_is_coverage_walked() {
+    use crate::draw::{cover, fill_at_by_pixel};
+    use crate::FillRule;
+    let wave: Vec<(f64, f64)> = (0..=120).map(|i| (3.0 + i as f64 * 2.17, 60.0 + 40.0 * (i as f64 / 7.0).sin())).chain([(263.4, 150.0), (3.0, 150.0)]).collect();
+    let shapes: Vec<Vec<Vec<(f64, f64)>>> = vec![
+        vec![wave],
+        vec![vec![(10.0, 10.0), (200.0, 10.0), (200.0, 100.0), (10.0, 100.0)]],
+        vec![vec![(10.3, 10.7), (200.6, 12.2), (180.1, 99.9), (12.25, 101.5)]],
+        vec![vec![(-50.0, -20.0), (400.0, 30.0), (120.0, 300.0)]],
+        vec![vec![(5.0, 5.0), (150.0, 140.0), (150.0, 5.0), (5.0, 140.0)]],
+        vec![vec![(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)], vec![(30.5, 30.5), (30.5, 70.5), (70.5, 70.5), (70.5, 30.5)]],
+        vec![vec![(40.2, 40.2), (40.8, 40.2), (40.8, 90.0), (40.2, 90.0)], vec![(60.0, 3.1), (61.4, 3.1), (61.4, 3.9)]],
+    ];
+    for (n, polys) in shapes.iter().enumerate() {
+        for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+            for (x, y, w, h) in [(0, 0, 270usize, 160usize), (7, 3, 90, 64), (-20, -10, 300, 200)] {
+                let fast = cover(polys, rule, x, y, w, h);
+                let mut slow = vec![0f32; w * h];
+                fill_at_by_pixel(polys, rule, (x as f64, y as f64), w, h, &mut slow);
+                let worst = fast.iter().zip(&slow).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+                assert!(worst < 1e-4, "shape {n} {rule:?} at {x},{y}: {worst}");
+            }
+        }
+    }
 }
