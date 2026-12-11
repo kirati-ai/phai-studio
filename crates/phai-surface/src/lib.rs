@@ -879,8 +879,15 @@ impl<'a> Form<'a> {
             if c.kind == Kind::Panel && c.is("taskpane") {
                 continue;
             }
-            let (mut lw, mut rw) = (0i32, 0i32);
-            for (pr, left) in &panes {
+            let (mut lw, mut rw, mut bh) = (0i32, 0i32, 0i32);
+            for (pr, left, bottom) in &panes {
+                if *bottom {
+                    // a pane at the bottom: the control whose rows and columns it shares ends above it
+                    if pr.x < r.right() && r.x < pr.right() && pr.y < r.bottom() && r.y < pr.bottom() {
+                        bh = bh.saturating_add(pr.h);
+                    }
+                    continue;
+                }
                 if pr.y < r.bottom() && r.y < pr.bottom() {
                     if *left {
                         lw = lw.saturating_add(pr.w);
@@ -889,9 +896,10 @@ impl<'a> Form<'a> {
                     }
                 }
             }
-            if lw != 0 || rw != 0 {
+            if lw != 0 || rw != 0 || bh != 0 {
                 let w = (area.w.saturating_sub(lw).saturating_sub(rw)).max(0);
-                *r = self.place(c, Rect::new(area.x.saturating_add(lw), area.y, w, area.h));
+                let h = area.h.saturating_sub(bh).max(0);
+                *r = self.place(c, Rect::new(area.x.saturating_add(lw), area.y, w, h));
             }
         }
         self.fold(&mut rects, live);
@@ -949,18 +957,45 @@ impl<'a> Form<'a> {
         }
     }
 
-    /// The open task panes' places (as [`taskpane::pane_rect`]) and whether each sits at the left, from
-    /// the plain layout `rects`.
-    fn open_panes(&self, rects: &[Rect], area: Rect, live: &Live) -> Vec<(Rect, bool)> {
-        self.controls
-            .iter()
-            .zip(rects)
-            .filter(|(c, _)| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id))
-            .map(|(c, r)| {
+    /// The open task panes' places and whether each sits at the left / at the bottom, from the plain
+    /// layout `rects` ([`Form::pane_places`]).
+    fn open_panes(&self, rects: &[Rect], area: Rect, live: &Live) -> Vec<(Rect, bool, bool)> {
+        self.pane_places(rects, area, live).into_iter().map(|(_, r, left, bottom)| (r, left, bottom)).collect()
+    }
+
+    /// The open task panes, from the plain layout `rects`: each by its control's place in the form,
+    /// where it lies, whether it sits at the left and whether at the bottom. The panes at the sides
+    /// first ([`taskpane::pane_rect`]); then those at the bottom ([`taskpane::bottom_rect`]), made
+    /// narrower by a side pane beside their rows, as Word's horizontal reviewing pane lies under the
+    /// document only, beside the navigation pane.
+    fn pane_places(&self, rects: &[Rect], area: Rect, live: &Live) -> Vec<(usize, Rect, bool, bool)> {
+        let open = |c: &Control| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id);
+        let size = |c: &Control| live.taskpanes.get(c.id).and_then(|s| s.width);
+        let mut out: Vec<(usize, Rect, bool, bool)> = Vec::new();
+        for (i, (c, r)) in self.controls.iter().zip(rects).enumerate() {
+            if open(c) && !taskpane::sits_bottom(c.anchor) {
                 let left = taskpane::sits_left(c.anchor);
-                (taskpane::pane_rect(*r, live.taskpanes.get(c.id).and_then(|s| s.width), area.w, left), left)
-            })
-            .collect()
+                out.push((i, taskpane::pane_rect(*r, size(c), area.w, left), left, false));
+            }
+        }
+        let sides = out.len();
+        for (i, (c, r)) in self.controls.iter().zip(rects).enumerate() {
+            if open(c) && taskpane::sits_bottom(c.anchor) {
+                let b = taskpane::bottom_rect(*r, size(c), area.h, area.y);
+                let (mut x0, mut x1) = (b.x, b.right());
+                for (_, s, left, _) in &out[..sides] {
+                    if s.y < b.bottom() && b.y < s.bottom() && s.x < x1 && x0 < s.right() {
+                        if *left {
+                            x0 = x0.max(s.right());
+                        } else {
+                            x1 = x1.min(s.x);
+                        }
+                    }
+                }
+                out.push((i, Rect::new(x0, b.y, (x1 - x0).max(0), b.h), false, true));
+            }
+        }
+        out
     }
 
     /// Where control `id` is when the form fills `area` with the panes of `live` open.
@@ -1254,12 +1289,7 @@ impl<'a> Form<'a> {
             return Vec::new();
         }
         let rects = self.layout(area);
-        self.controls
-            .iter()
-            .zip(rects)
-            .filter(|(c, _)| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id))
-            .map(|(c, r)| (c, taskpane::pane_rect(r, live.taskpanes.get(c.id).and_then(|s| s.width), area.w, taskpane::sits_left(c.anchor))))
-            .collect()
+        self.pane_places(&rects, area, live).into_iter().map(|(i, r, _, _)| (&self.controls[i], r)).collect()
     }
 
     /// The open task pane that holds (x, y).
@@ -1346,11 +1376,27 @@ impl<'a> Form<'a> {
     }
 
     /// The pointer moved to `x` while the pane's edge is dragged: its width follows, within
-    /// [`taskpane::limits`]. True when a pane was being dragged (draw again).
+    /// [`taskpane::limits`]. True when a pane was being dragged (draw again). A pane at the bottom
+    /// follows the pointer's height: [`Form::drag_taskpane_to`].
     pub fn drag_taskpane(&self, area: Rect, live: &mut Live, x: i32) -> bool {
+        self.drag_pane(area, live, x, None)
+    }
+
+    /// The pointer moved to (x, y) while a pane's edge is dragged: a pane at a side follows `x`
+    /// (its width, within [`taskpane::limits`]), one at the bottom follows `y` (its height, within
+    /// [`taskpane::heights`]). True when a pane was being dragged (draw again).
+    pub fn drag_taskpane_to(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
+        self.drag_pane(area, live, x, Some(y))
+    }
+
+    fn drag_pane(&self, area: Rect, live: &mut Live, x: i32, y: Option<i32>) -> bool {
         let rects = self.layout(area);
         let Some((c, r)) = self.controls.iter().zip(rects).find(|(c, _)| c.kind == Kind::Panel && c.is("taskpane") && live.taskpane_open(c.id) && live.taskpanes.get(c.id).is_some_and(|s| s.dragging)) else { return false };
-        live.taskpanes.get_mut(c.id).is_some_and(|st| taskpane::drag(st, r, x, area.w, taskpane::sits_left(c.anchor)))
+        let Some(st) = live.taskpanes.get_mut(c.id) else { return false };
+        if taskpane::sits_bottom(c.anchor) {
+            return y.is_some_and(|y| taskpane::drag_bottom(st, r, y, area.h));
+        }
+        taskpane::drag(st, r, x, area.w, taskpane::sits_left(c.anchor))
     }
 
     /// The button let go: the edge is not dragged any more. True when one was.
@@ -1962,7 +2008,13 @@ impl<'a> Form<'a> {
         if self.pane_over(area, live, x, y) {
             return match self.taskpane_hit(area, live, x, y) {
                 Some((_, _, taskpane::Part::Search)) => Cursor::Text,
-                Some((_, _, taskpane::Part::Edge)) => Cursor::EwResize,
+                Some((c, _, taskpane::Part::Edge)) => {
+                    if taskpane::sits_bottom(c.anchor) {
+                        Cursor::NsResize
+                    } else {
+                        Cursor::EwResize
+                    }
+                }
                 Some((_, _, taskpane::Part::Row(_) | taskpane::Part::Close | taskpane::Part::Back)) => Cursor::Pointer,
                 _ => Cursor::Default,
             };
@@ -2467,11 +2519,16 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             // a task pane at the right of the window: a title, a search box, rows or a page ([`taskpane`])
             Kind::Panel if c.is("taskpane") => {
                 let key = form.key(c);
-                let left = taskpane::sits_left(c.anchor);
-                let spec = taskpane::Spec { left, ..taskpane::parse(words) };
+                let (left, bottom) = (taskpane::sits_left(c.anchor), taskpane::sits_bottom(c.anchor));
+                let spec = taskpane::Spec { left, bottom, ..taskpane::parse(words) };
                 let lit = |part: &str| springs.map(|s| s.get(&format!("{key}#tp.{part}"))).unwrap_or(0.0);
                 let st = live.taskpanes.get(c.id);
-                let r = taskpane::pane_rect(r, st.and_then(|s| s.width), area.w, left);
+                // where the pane lies, beside the others (one at the bottom is narrower by the panes at its sides)
+                let r = if bottom {
+                    form.taskpane_boxes(area, live).into_iter().find(|(o, _)| o.id == c.id).map(|(_, b)| b).unwrap_or_else(|| taskpane::bottom_rect(r, st.and_then(|s| s.width), area.h, area.y))
+                } else {
+                    taskpane::pane_rect(r, st.and_then(|s| s.width), area.w, left)
+                };
                 taskpane::draw(p, r, &spec, st, t, &key, &lit);
             }
             Kind::Panel if c.is("group") => modern::group(p, r, t),
@@ -4219,6 +4276,82 @@ label.dim:checked { color: #d2ffe8; }",
         let mut other = Live::default();
         other.hidden.insert("left_pane".into());
         assert_eq!(FORM.layout_live(area, &other), plain);
+    }
+
+    /// A task pane at the bottom (anchored left, right and bottom, as Word's horizontal reviewing
+    /// pane): the document above it ends where it starts, the status row under it stays, a pane at
+    /// the left makes it narrower, its top edge is dragged up and down within its heights, the
+    /// pointer on the edge is ns-resize, a click on a row asks the program.
+    #[test]
+    fn a_task_pane_at_the_bottom_takes_its_rows_from_the_document() {
+        static FORM: Form = Form {
+            name: "BP",
+            title: "",
+            size: [1000, 600],
+            controls: &[
+                ctl(Kind::Panel, "pages", "", [0, 40, 1000, 520], LEFT | TOP | RIGHT | BOTTOM, "document typing", "", ""),
+                ctl(Kind::Label, "status", "หน้า 1", [10, 570, 980, 24], LEFT | RIGHT | BOTTOM, "", "", ""),
+                ctl(Kind::Panel, "left_pane", "นำทาง | ค้นหา", [0, 40, 260, 520], LEFT | TOP | BOTTOM, "taskpane", "", ""),
+                ctl(Kind::Panel, "low_pane", "การตรวจทาน | ค้นหา", [0, 360, 1000, 200], LEFT | RIGHT | BOTTOM, "taskpane", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 1000, 600);
+        let mut live = Live::default();
+        live.hidden.insert("left_pane".into());
+        live.hidden.insert("low_pane".into());
+        let plain = FORM.layout_live(area, &live);
+        let at = |l: &[Rect], id: &str| l[FORM.controls.iter().position(|c| c.id == id).unwrap()];
+        assert!(taskpane::sits_bottom(LEFT | RIGHT | BOTTOM) && !taskpane::sits_left(LEFT | BOTTOM) && !taskpane::sits_bottom(LEFT | TOP | BOTTOM));
+        let st = TaskPaneState { rows: (0..5).map(|i| PaneRow::new(&format!("r{i}"), &format!("การแก้ {i}"), "")).collect(), ..TaskPaneState::default() };
+        live.taskpanes.insert("low_pane".into(), st);
+        FORM.open_taskpane(&mut live, "low_pane");
+        assert_eq!(FORM.pane_rect(area, &live), Some(Rect::new(0, 360, 1000, 200)));
+        let l = FORM.layout_live(area, &live);
+        assert_eq!(at(&l, "pages"), Rect::new(0, 40, 1000, 320), "the document ends where the pane starts");
+        assert_eq!(at(&l, "status"), at(&plain, "status"), "the status row under it stays");
+        // drawn: its title and rows, its edge at the top
+        let mut p = Paper::new(1000, 600);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "การตรวจทาน") && p.words.iter().any(|w| w.0 == "การแก้ 0"));
+        let pl = taskpane::placed("BP.low_pane", Rect::new(0, 360, 1000, 200)).expect("drawn");
+        assert!(pl.bottom && !pl.left);
+        let (e, _) = pl.parts.iter().find(|(_, q)| *q == taskpane::Part::Edge).cloned().unwrap();
+        assert_eq!((e.x, e.y, e.w), (0, 360, 1000), "the edge is the top one");
+        assert_eq!(FORM.cursor_at(area, &live, 500, 361), Cursor::NsResize);
+        let (row, _) = pl.parts.iter().find(|(_, q)| *q == taskpane::Part::Row(1)).cloned().unwrap();
+        assert_eq!(FORM.press_taskpane(area, &mut live, row.x + 5, row.y + 5), Some(TaskPanePress::Row("r1".into())));
+        // the top edge dragged up to 260: 300 high, the document shorter still
+        assert!(FORM.press_taskpane(area, &mut live, 500, 361).is_some());
+        assert!(!FORM.drag_taskpane(area, &mut live, 500), "a width's drag leaves a pane at the bottom alone");
+        assert!(FORM.drag_taskpane_to(area, &mut live, 500, 260));
+        assert_eq!(live.taskpanes["low_pane"].width, Some(300));
+        assert_eq!(at(&FORM.layout_live(area, &live), "pages"), Rect::new(0, 40, 1000, 220));
+        // dragged far up or down: within its heights
+        FORM.drag_taskpane_to(area, &mut live, 500, -5000);
+        assert_eq!(live.taskpanes["low_pane"].width, Some(taskpane::heights(600).1));
+        FORM.drag_taskpane_to(area, &mut live, 500, 5000);
+        assert_eq!(live.taskpanes["low_pane"].width, Some(taskpane::heights(600).0));
+        assert!(FORM.release_taskpane(&mut live));
+        live.taskpanes.get_mut("low_pane").unwrap().width = None;
+        // a pane at the left open too: the pane at the bottom lies beside it, under the document only
+        FORM.open_taskpane(&mut live, "left_pane");
+        let l = FORM.layout_live(area, &live);
+        let low = FORM.taskpane_boxes(area, &live).into_iter().find(|(c, _)| c.id == "low_pane").map(|x| x.1);
+        assert_eq!(low, Some(Rect::new(260, 360, 740, 200)));
+        assert_eq!(at(&l, "pages"), Rect::new(260, 40, 740, 320));
+        assert!(FORM.pane_over(area, &live, 100, 450), "the left pane, full height");
+        let mut p = Paper::new(1000, 600);
+        draw(&mut p, &FORM, area, &live, None);
+        assert!(taskpane::placed("BP.low_pane", Rect::new(260, 360, 740, 200)).is_some(), "drawn where it lies");
+        // what if: a window lower than the pane's least: the pane is what there is, nothing negative
+        let tiny = Rect::new(0, 0, 400, 100);
+        let l = FORM.layout_live(tiny, &live);
+        assert!(l.iter().all(|r| r.w >= 0 && r.h >= 0));
+        assert!(FORM.taskpane_boxes(tiny, &live).iter().all(|(_, r)| r.y >= tiny.y && r.h >= 0 && r.w >= 0));
+        // closed: the plain layout again
+        FORM.close_taskpane(&mut live, "low_pane");
+        FORM.close_taskpane(&mut live, "left_pane");
+        assert_eq!(FORM.layout_live(area, &live), plain);
     }
 
     /// A task pane lies over the right of the window: opening shows it, a click or the wheel on it

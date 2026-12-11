@@ -57,13 +57,16 @@ pub struct Spec {
     pub empty: String,
     /// The pane sits at the left of the window ([`sits_left`]; set by the form, not by the words).
     pub left: bool,
+    /// The pane sits at the bottom of the window ([`sits_bottom`]; set by the form): its edge to
+    /// drag is its top one, and [`State::width`] is its height.
+    pub bottom: bool,
 }
 
 /// Reads the panel's words: the first line `title | hint | empty`, anything after it is left out.
 pub fn parse(text: &str) -> Spec {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("");
     let mut parts = line.split('|').map(str::trim);
-    Spec { title: parts.next().unwrap_or("").into(), hint: parts.next().unwrap_or("").into(), empty: parts.next().unwrap_or("").into(), left: false }
+    Spec { title: parts.next().unwrap_or("").into(), hint: parts.next().unwrap_or("").into(), empty: parts.next().unwrap_or("").into(), left: false, bottom: false }
 }
 
 /// One row of the list.
@@ -140,7 +143,7 @@ pub struct State {
     /// The first row in view, and the first line of the page in view.
     pub top: usize,
     pub page_top: usize,
-    /// The width the person dragged it to (None: the form's).
+    /// The width the person dragged it to (None: the form's); a pane at the bottom's height.
     pub width: Option<i32>,
     /// Its left edge is being dragged.
     pub dragging: bool,
@@ -266,6 +269,8 @@ pub struct Placed {
     pub r: Rect,
     /// The pane sits at the left of the window (its edge to drag is its right one).
     pub left: bool,
+    /// The pane sits at the bottom of the window (its edge to drag is its top one).
+    pub bottom: bool,
     pub parts: Vec<(Rect, Part)>,
     /// Where the title is written (x, baseline), shifted right of the back arrow on a page.
     pub title: (i32, i32),
@@ -351,7 +356,31 @@ pub fn limits(area_w: i32) -> (i32, i32) {
 /// to the right (`anchor = "top left bottom"`). Anchored to the right, to both, or to neither (as
 /// every pane was before there was a left): at the right.
 pub fn sits_left(anchor: u8) -> bool {
-    anchor & crate::LEFT != 0 && anchor & crate::RIGHT == 0
+    anchor & crate::LEFT != 0 && anchor & crate::RIGHT == 0 && !sits_bottom(anchor)
+}
+
+/// Whether a panel anchored `anchor` sits at the bottom of the window, as Word's horizontal
+/// reviewing pane: anchored to the bottom and not to the top (`anchor = "left right bottom"`). It
+/// is as wide as the panel (less the panes at its sides) and as high as the person dragged its top
+/// edge ([`State::width`], within [`heights`]).
+pub fn sits_bottom(anchor: u8) -> bool {
+    anchor & crate::BOTTOM != 0 && anchor & crate::TOP == 0
+}
+
+/// The lowest and the highest a pane at the bottom may be in a window `area_h` high: never under
+/// 120 (at Windows' size), never over three fifths of the window (and never under the least).
+pub fn heights(area_h: i32) -> (i32, i32) {
+    let least = u(120);
+    (least, (area_h.saturating_mul(3) / 5).max(least))
+}
+
+/// A pane at the bottom's place: the bottom of the panel `panel`, as high as the person made it
+/// within [`heights`], else as the panel is; never above the window's top `area_top` (a window
+/// smaller than the least: the pane is what there is).
+pub fn bottom_rect(panel: Rect, height: Option<i32>, area_h: i32, area_top: i32) -> Rect {
+    let (lo, hi) = heights(area_h);
+    let h = height.unwrap_or(panel.h).clamp(lo, hi).min(panel.bottom().saturating_sub(area_top)).max(0);
+    Rect::new(panel.x, panel.bottom() - h, panel.w, h)
 }
 
 /// The pane's place: at the right end of the panel `panel` (where the form put it; at its left end
@@ -368,10 +397,14 @@ pub fn pane_rect(panel: Rect, width: Option<i32>, area_w: i32, left: bool) -> Re
 }
 
 /// Lays the pane out in `r`: every part's place, only the rows or lines in view.
-pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str, left: bool) -> Placed {
-    let mut pl = Placed { r, left, ..Placed::default() };
-    let ew = u(5).min(r.w);
-    pl.parts.push((Rect::new(if left { r.right() - ew } else { r.x }, r.y, ew, r.h), Part::Edge));
+pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str, left: bool, bottom: bool) -> Placed {
+    let mut pl = Placed { r, left, bottom, ..Placed::default() };
+    if bottom {
+        pl.parts.push((Rect::new(r.x, r.y, r.w, u(5).min(r.h)), Part::Edge));
+    } else {
+        let ew = u(5).min(r.w);
+        pl.parts.push((Rect::new(if left { r.right() - ew } else { r.x }, r.y, ew, r.h), Part::Edge));
+    }
     let head = Rect::new(r.x, r.y, r.w, u(40));
     let close = Rect::new(r.right() - u(34), r.y + u(6), u(28), u(28));
     if close.x >= r.x && close.bottom() <= r.bottom() {
@@ -564,6 +597,17 @@ pub fn drag(st: &mut State, panel: Rect, x: i32, area_w: i32, left: bool) -> boo
     true
 }
 
+/// A pane at the bottom's top edge dragged to `y`: the height the panel `panel` gives, within
+/// [`heights`]. False when it is not being dragged.
+pub fn drag_bottom(st: &mut State, panel: Rect, y: i32, area_h: i32) -> bool {
+    if !st.dragging {
+        return false;
+    }
+    let (lo, hi) = heights(area_h);
+    st.width = Some(panel.bottom().saturating_sub(y).clamp(lo, hi));
+    true
+}
+
 /// The wheel over the pane: `lines` notches (down when positive), three rows or lines a notch.
 /// True when it was over the pane.
 pub fn wheel(placed: &Placed, st: &mut State, x: i32, y: i32, lines: i32) -> bool {
@@ -646,8 +690,8 @@ pub fn key(placed: Option<&Placed>, st: &mut State, k: crate::EditKey) -> bool {
 pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &Theme, key: &str, lit: &dyn Fn(&str) -> f32) {
     let empty = State::default();
     let st = st.unwrap_or(&empty);
-    let left = spec.left;
-    let pl = lay_out(p, r, st, key, left);
+    let (left, bottom) = (spec.left, spec.bottom);
+    let pl = lay_out(p, r, st, key, left, bottom);
     p.clip(Some(r));
     let line = if t.glass { rgba(150, 255, 200, 46) } else { t.lit(90) };
     if t.glass {
@@ -655,12 +699,21 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     } else {
         p.fill(r, Theme::solid(t.window));
     }
-    let rim_x = if left { r.right() - 1 } else { r.x };
-    p.fill(Rect::new(rim_x, r.y, 1, r.h), if t.glass { rgba(150, 255, 200, 70) } else { t.lit(110) });
+    let rim = if t.glass { rgba(150, 255, 200, 70) } else { t.lit(110) };
     // the edge lights when the pointer is on it or it is dragged
     let e = lit("edge");
-    if e > 0.01 || st.dragging {
-        p.fill(Rect::new(if left { r.right() - u(3) } else { r.x }, r.y, u(3), r.h), rgba(t.accent.0, t.accent.1, t.accent.2, if st.dragging { 200 } else { (150.0 * e.min(1.0)) as u8 }));
+    let glow = (e > 0.01 || st.dragging).then(|| rgba(t.accent.0, t.accent.1, t.accent.2, if st.dragging { 200 } else { (150.0 * e.min(1.0)) as u8 }));
+    if bottom {
+        p.fill(Rect::new(r.x, r.y, r.w, 1), rim);
+        if let Some(g) = glow {
+            p.fill(Rect::new(r.x, r.y, r.w, u(3).min(r.h)), g);
+        }
+    } else {
+        let rim_x = if left { r.right() - 1 } else { r.x };
+        p.fill(Rect::new(rim_x, r.y, 1, r.h), rim);
+        if let Some(g) = glow {
+            p.fill(Rect::new(if left { r.right() - u(3) } else { r.x }, r.y, u(3), r.h), g);
+        }
     }
     // the title: the spec's, or the page's when one is shown
     let (tx, ty) = pl.title;
@@ -865,8 +918,8 @@ mod tests {
 
     #[test]
     fn the_words_say_the_title_and_the_hint() {
-        assert_eq!(spec(), Spec { title: "ช่วยเหลือ".into(), hint: "ค้นหาความช่วยเหลือ".into(), empty: String::new(), left: false });
-        assert_eq!(parse("# note\n\n  สไตล์  \nอีกบรรทัด"), Spec { title: "สไตล์".into(), hint: String::new(), empty: String::new(), left: false });
+        assert_eq!(spec(), Spec { title: "ช่วยเหลือ".into(), hint: "ค้นหาความช่วยเหลือ".into(), empty: String::new(), left: false, bottom: false });
+        assert_eq!(parse("# note\n\n  สไตล์  \nอีกบรรทัด"), Spec { title: "สไตล์".into(), hint: String::new(), empty: String::new(), left: false, bottom: false });
         assert_eq!(parse("การเลือก | ค้นหา | ไม่มีรูปบนหน้า ").empty, "ไม่มีรูปบนหน้า");
         // a list with no rows says the panel's own words, else the pane's
         for (words, says) in [("การเลือก | ค้นหา | ไม่มีรูปบนหน้า", "ไม่มีรูปบนหน้า"), ("การเลือก | ค้นหา", NO_ROWS)] {
