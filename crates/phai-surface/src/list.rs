@@ -96,6 +96,11 @@ pub struct Row {
     /// line); the words make room, the pills taking at most half of it, the rest counted in a `+N` pill
     /// (สารไผ่, 2026-12-10). Empty: none.
     pub tags: Vec<(String, String)>,
+    /// The font face its words are drawn in, as Windows' Fonts lists each family in its own face
+    /// (ฟอนต์ of Phai Desktop, 2026-12-11): a family installed (or given to the painter as a
+    /// private face). Empty: the painter's own. A painter that cannot load faces, or a family it
+    /// does not have, draws them in its own ([`Painter::text_face`]).
+    pub font: String,
 }
 
 /// A [`Row::tags`] pill: its height, the room at either end of its words, the gap between pills, its widest
@@ -238,6 +243,11 @@ impl Row {
     /// With `name`'s face where its icon goes ([`Row::face`]).
     pub fn face(mut self, name: impl Into<String>) -> Row {
         self.face = name.into();
+        self
+    }
+    /// With its words drawn in the font face `family` ([`Row::font`]).
+    pub fn font(mut self, family: impl Into<String>) -> Row {
+        self.font = family.into();
         self
     }
     /// With Phai's icon `name`.
@@ -1575,13 +1585,19 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             let a = t.accent;
             p.round(Rect::new(r.x + 1, y + 6, 3, (h - 12).max(4)), 1.5, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, 255));
         }
-        let words = fit(p, &row.words, size, bold, room);
+        // a row in its own face (a font list): its words measured and drawn in that face
+        let face = if bold { "" } else { row.font.as_str() };
+        let words = crate::fit_face(p, face, &row.words, size, bold, room);
         // a meter under the words lifts them a little
         let lift = if row.meter.is_some() && !two { 4 } else { 0 };
         if two {
             let (wb, mb) = if compact { (y + 19, y + 35) } else { (y + pad + 26, y + pad + 45) };
-            draw_hits(p, (&words, &row.words), &row.hits, (x, wb), (size, bold), t);
-            p.text(&words, size, x, wb, t.text, bold);
+            if face.is_empty() {
+                draw_hits(p, (&words, &row.words), &row.hits, (x, wb), (size, bold), t);
+                p.text(&words, size, x, wb, t.text, bold);
+            } else {
+                p.text_face(face, &words, size, x, wb, t.text, false);
+            }
             let ink = if bold { t.accent } else { t.dim };
             let lines = more_lines(l) as usize;
             if lines <= 1 {
@@ -1609,8 +1625,12 @@ fn draw_rows(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) {
             }
         } else {
             let base = y + (h as f32 / 2.0 + 14.0 * 0.42).round() as i32 - lift;
-            draw_hits(p, (&words, &row.words), &row.hits, (x, base), (14.0, bold), t);
-            p.text(&words, 14.0, x, base, t.text, bold);
+            if face.is_empty() {
+                draw_hits(p, (&words, &row.words), &row.hits, (x, base), (14.0, bold), t);
+                p.text(&words, 14.0, x, base, t.text, bold);
+            } else {
+                p.text_face(face, &words, 14.0, x, base, t.text, false);
+            }
         }
         if let Some(v) = row.meter {
             let track = Rect::new(x, y + h - 8, (words_end - x - 4).max(10), 3);
@@ -2608,5 +2628,50 @@ mod tests {
         // a colour not known is the tiles' default, never a panic
         let odd = draw_one(Row::new("a", "x").tags([("?", "no-such")]));
         assert!(odd.1.iter().any(|(s, _, _)| s == "?"));
+    }
+
+    /// A font list (ฟอนต์ of Phai Desktop): a row with [`Row::font`] has its words measured and
+    /// drawn in that face, one without in the painter's own; a strong row stays the painter's bold.
+    #[test]
+    fn a_row_is_drawn_in_its_own_face() {
+        #[derive(Default)]
+        struct Seen {
+            plain: Vec<String>,
+            faced: Vec<(String, String)>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.plain.push(s.to_string());
+                self.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn text_face(&mut self, face: &str, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.faced.push((face.to_string(), s.to_string()));
+                self.width_face(face, s, size, b)
+            }
+            fn width_face(&mut self, _: &str, s: &str, size: f32, _: bool) -> f32 {
+                // a wide face: twice the painter's own
+                s.chars().count() as f32 * size
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let long = "Sarabun ".repeat(12);
+        let l = List::new(vec![Row::new("1", "Sarabun").font("Sarabun"), Row::new("2", "ไม่มีหน้าตัวอักษร"), Row::new("3", long.trim()).font("Sarabun"), Row::new("4", "หนา").font("Sarabun").strong(true)]);
+        let mut p = Seen::default();
+        draw(&mut p, Rect::new(0, 0, 300, 400), &l, false, "", &Theme::LIGHT);
+        assert!(p.faced.iter().any(|(f, s)| f == "Sarabun" && s == "Sarabun"), "{:?}", p.faced);
+        assert!(p.plain.iter().any(|s| s == "ไม่มีหน้าตัวอักษร"), "a row without a face in the painter's own");
+        // the long one cut by its own face's widths (wider than the painter's): shorter than the painter's cut would be
+        let cut = p.faced.iter().find(|(_, s)| s.starts_with("Sarabun Sarabun")).map(|(_, s)| s.clone()).unwrap();
+        assert!(cut.ends_with('…'), "{cut}");
+        let mut q = Seen::default();
+        let plain_cut = crate::fit(&mut q, long.trim(), 14.0, false, 200.0);
+        assert!(cut.chars().count() < plain_cut.chars().count() || plain_cut.chars().count() < 10, "{cut} / {plain_cut}");
+        assert!(p.plain.iter().any(|s| s == "หนา") && !p.faced.iter().any(|(_, s)| s == "หนา"), "a strong row in the painter's bold");
     }
 }
