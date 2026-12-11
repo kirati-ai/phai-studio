@@ -47,6 +47,7 @@ pub mod tabs;
 pub mod taskpane;
 pub mod theme;
 pub mod treemap;
+pub mod undo;
 pub mod when;
 pub mod window;
 pub mod words;
@@ -622,6 +623,8 @@ pub struct Live {
     pub phase: f32,
     /// What is typed in each text box, by id.
     pub edits: HashMap<String, Edit>,
+    /// Each text box's steps back and forward (Ctrl+Z, Ctrl+Y), by id ([`undo::History`]).
+    pub edit_history: HashMap<String, undo::History>,
     /// The text box with the keyboard.
     pub focus: Option<String>,
     /// Each row of tabs' tabs, by id.

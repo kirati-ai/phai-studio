@@ -633,13 +633,43 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
     if let Some(id) = focus.as_deref().filter(|f| form.get(f).is_some_and(|c| c.kind == phai_surface::Kind::List)) {
         return list_key(prog, area, id, k);
     }
+    // a text box with the keyboard: Ctrl+Z a step back, Ctrl+Y or Ctrl+Shift+Z forward again
+    if let Some(id) = focus.as_deref().filter(|f| undoable(&form, f)) {
+        let back = match k {
+            Key::Ctrl('z', false) => Some(true),
+            Key::Ctrl('y', false) | Key::Ctrl('z', true) => Some(false),
+            _ => None,
+        };
+        if let Some(back) = back {
+            if undo_redo(prog.live_mut(), id, back) {
+                prog.typed(id);
+            }
+            return true;
+        }
+    }
     let text_before = focus.as_ref().and_then(|f| prog.live().edits.get(f).map(|e| e.text.clone()));
+    // a box not typed in yet is empty (the key makes it)
+    let edit_before = focus.as_deref().filter(|f| undoable(&form, f)).map(|f| prog.live().edits.get(f).cloned().unwrap_or_default());
     let chosen_before = focus.as_ref().and_then(|f| prog.live().lists.get(f).map(|l| l.chosen));
     let took = clip.is_some_and(|(get, set)| clipboard_key(&form, s, area, prog.live_mut(), k, get, set)) || edit_key(k).is_some_and(|ek| form.type_key(s, area, prog.live_mut(), ek));
     if !took {
         return false;
     }
     let id = prog.live().focus.clone().unwrap_or_default();
+    // kept for undo: what the key did to the box (letters typed one after another are one step)
+    if let (Some(before), true) = (edit_before.as_ref(), focus.as_deref() == Some(id.as_str())) {
+        if let Some(after) = prog.live().edits.get(&id).cloned() {
+            use phai_surface::undo::Change;
+            let chosen = before.selection().is_some();
+            let change = match k {
+                Key::Char(c) if !chosen => Change::Typing(c.is_whitespace()),
+                Key::Backspace | Key::Delete if !chosen => Change::Deleting,
+                _ if before.text == after.text => Change::Moved,
+                _ => Change::Other,
+            };
+            prog.live_mut().edit_history.entry(id.clone()).or_default().record(before, &after, change, std::time::Instant::now());
+        }
+    }
     if prog.live().edits.get(&id).map(|e| &e.text) != text_before.as_ref() {
         prog.typed(&id);
     }
@@ -649,6 +679,18 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
         }
     }
     true
+}
+
+/// Whether box `id` keeps steps to undo: a text box or area that can be changed (not `readonly`).
+fn undoable(form: &Form, id: &str) -> bool {
+    form.get(id).is_some_and(|c| matches!(c.kind, phai_surface::Kind::Edit | phai_surface::Kind::Text) && !c.is("readonly"))
+}
+
+/// Text box `id` a step back (`back`) or forward again: true when its words changed.
+pub fn undo_redo(live: &mut Live, id: &str, back: bool) -> bool {
+    let Some(e) = live.edits.get_mut(id) else { return false };
+    let h = live.edit_history.entry(id.to_string()).or_default();
+    if back { h.undo(e) } else { h.redo(e) }
 }
 
 /// The ids of the rows phai-app puts in a text box's right-click menu.
@@ -678,14 +720,24 @@ pub fn text_menu_items(form: &Form, live: &Live, id: &str, clipboard: bool) -> V
     focused.focus = Some(id.to_string());
     let copyable = form.copy_words(&focused).is_some();
     let row = |what: &str, th: &str, en: &str, icon: &str, keys: &str, off: bool| MenuItem::new(&format!("{TEXT_MENU}{what}"), &w(th, en)).icon(icon).keys(keys).off(off);
-    vec![
+    let h = live.edit_history.get(id);
+    let can = |back: bool| e.zip(h).is_some_and(|(e, h)| if back { h.can_undo(e) } else { h.can_redo(e) });
+    let mut rows = Vec::new();
+    // a box that keeps no steps (readonly) has no undo rows, as Windows' own read-only box
+    if undoable(form, id) {
+        rows.push(row("undo", "เลิกทำ", "Undo", "", "Ctrl+Z", !can(true)));
+        rows.push(row("redo", "ทำซ้ำ", "Redo", "", "Ctrl+Y", !can(false)));
+        rows.push(MenuItem::line());
+    }
+    rows.extend([
         row("cut", "ตัด", "Cut", "cut", "Ctrl+X", !copyable),
         row("copy", "คัดลอก", "Copy", "copy", "Ctrl+C", !copyable),
         row("paste", "วาง", "Paste", "paste", "Ctrl+V", !clipboard),
         row("delete", "ลบ", "Delete", "delete", "Del", !chosen),
         MenuItem::line(),
         row("select_all", "เลือกทั้งหมด", "Select all", "", "Ctrl+A", !any),
-    ]
+    ]);
+    rows
 }
 
 /// Opens text box `id`'s right-click menu with its top left at (x, y).
@@ -701,6 +753,8 @@ fn open_text_menu(prog: &mut dyn Program, id: &str, x: i32, y: i32) {
 /// The key a row of [`TEXT_MENU`] is (the text box does it as that key, the clipboard with it).
 pub fn text_menu_key(id: &str) -> Option<Key> {
     Some(match id.strip_prefix(TEXT_MENU)? {
+        "undo" => Key::Ctrl('z', false),
+        "redo" => Key::Ctrl('y', false),
         "cut" => Key::Ctrl('x', false),
         "copy" => Key::Ctrl('c', false),
         "paste" => Key::Ctrl('v', false),
@@ -2468,17 +2522,88 @@ mod tests {
         live.edits.insert("a".into(), Edit::new("th.wikipedia.org"));
         let off = |items: &[phai_surface::MenuItem]| items.iter().filter(|i| !i.id.is_empty()).map(|i| (i.id.trim_start_matches(TEXT_MENU).to_string(), i.off)).collect::<Vec<_>>();
         let rows = off(&text_menu_items(&F, &live, "a", false));
-        assert_eq!(rows, [("cut".into(), true), ("copy".into(), true), ("paste".into(), true), ("delete".into(), true), ("select_all".into(), false)], "nothing chosen, an empty clipboard");
+        assert_eq!(rows, [("undo".into(), true), ("redo".into(), true), ("cut".into(), true), ("copy".into(), true), ("paste".into(), true), ("delete".into(), true), ("select_all".into(), false)], "nothing chosen, an empty clipboard, nothing to undo");
         live.edits.get_mut("a").unwrap().select_all();
         let rows = off(&text_menu_items(&F, &live, "a", true));
-        assert!(rows.iter().all(|(_, off)| !off), "words chosen and words to paste: every row");
+        assert!(rows.iter().filter(|(id, _)| id != "undo" && id != "redo").all(|(_, off)| !off), "words chosen and words to paste: every row");
         let mut pw = Edit::new("secret");
         pw.select_all();
         live.edits.insert("pw".into(), pw);
         let rows = off(&text_menu_items(&F, &live, "pw", true));
-        assert_eq!((rows[0].1, rows[1].1, rows[3].1), (true, true, false), "a password's letters are never cut or copied; they may be deleted");
+        assert_eq!((rows[2].1, rows[3].1, rows[5].1), (true, true, false), "a password's letters are never cut or copied; they may be deleted");
         assert_eq!(text_menu_key("phai-text:paste"), Some(Key::Ctrl('v', false)));
         assert_eq!(text_menu_key("paste"), None, "a program's own row stays the program's");
+    }
+
+    /// Ctrl+Z takes a text box a step back (letters typed one after another, then a paste, each a
+    /// step), Ctrl+Y and Ctrl+Shift+Z forward again, the program told each time the words change;
+    /// the right-click menu's เลิกทำ / ทำซ้ำ are on only when there is a step; words the program
+    /// puts in the box let the steps go; a readonly box keeps none.
+    #[test]
+    fn a_text_box_undoes_and_redoes() {
+        use phai_surface::{Edit, Kind, LEFT, TOP};
+        static F: Form<'static> = Form { name: "F", title: "", size: [300, 90], controls: &[
+            Control { kind: Kind::Edit, id: "a", text: "", bounds: [0, 0, 300, 40], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Text, id: "ro", text: "", bounds: [0, 45, 300, 40], anchor: LEFT | TOP, class: "readonly", image: "", font_size: 0, bold: false, on_click: "" },
+        ] };
+        struct P {
+            live: Live,
+            typed: u32,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                &F
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn typed(&mut self, _id: &str) {
+                self.typed += 1;
+            }
+        }
+        let area = Rect::new(0, 0, 300, 90);
+        let mut c = Canvas::new(300, 90);
+        let mut look = phai_display::look(300, 90);
+        let mut s = Surface { c: &mut c, look: &mut look };
+        let mut p = P { live: Live::default(), typed: 0 };
+        p.live.focus = Some("a".into());
+        let get = || Some("ไผ่".to_string());
+        let set = |_: &str| {};
+        let mut key = |p: &mut P, k: Key| form_key(p, &mut s, area, k, Some((&get, &set)));
+        for ch in "phai".chars() {
+            key(&mut p, Key::Char(ch));
+        }
+        key(&mut p, Key::Ctrl('v', false));
+        assert_eq!(p.live.edits["a"].text, "phaiไผ่");
+        let rows = |live: &Live| text_menu_items(&F, live, "a", false).iter().filter(|i| i.id.ends_with("undo") || i.id.ends_with("redo")).map(|i| i.off).collect::<Vec<_>>();
+        assert_eq!(rows(&p.live), [false, true], "a step back, none forward");
+        let told = p.typed;
+        assert!(key(&mut p, Key::Ctrl('z', false)));
+        assert_eq!(p.live.edits["a"].text, "phai", "the paste is a step");
+        assert!(key(&mut p, Key::Ctrl('z', false)));
+        assert_eq!(p.live.edits["a"].text, "", "the letters typed are one");
+        assert_eq!(p.typed, told + 2, "the program told");
+        assert!(key(&mut p, Key::Ctrl('z', false)), "nothing left: still the box's key");
+        assert_eq!(rows(&p.live), [true, false]);
+        key(&mut p, Key::Ctrl('y', false));
+        key(&mut p, Key::Ctrl('z', true));
+        assert_eq!(p.live.edits["a"].text, "phaiไผ่", "forward again, by either key");
+        assert_eq!(text_menu_key("phai-text:undo"), Some(Key::Ctrl('z', false)));
+        // the program's words: no way back over them
+        p.live.edits.insert("a".into(), Edit::new("https://example.com/"));
+        key(&mut p, Key::Ctrl('z', false));
+        assert_eq!(p.live.edits["a"].text, "https://example.com/");
+        assert_eq!(rows(&p.live), [true, true]);
+        // a readonly box: no rows, no steps
+        p.live.edits.insert("ro".into(), Edit::new("mail"));
+        assert!(text_menu_items(&F, &p.live, "ro", false).iter().all(|i| !i.id.ends_with("undo")));
+        p.live.focus = Some("ro".into());
+        key(&mut p, Key::Char('x'));
+        assert!(!p.live.edit_history.contains_key("ro"));
     }
 
     /// Studio 0.2.22's forms through phai-app: Tab and Shift+Tab from box to box, a list chosen by
