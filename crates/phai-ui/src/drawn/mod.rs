@@ -17,6 +17,7 @@ pub mod buffer;
 pub mod touch;
 #[cfg(unix)]
 pub mod wl;
+pub mod wlclip;
 
 pub use buffer::{Buffer, Damage};
 
@@ -704,8 +705,17 @@ fn clipboard_words() -> Option<String> {
     }
     #[cfg(not(windows))]
     {
-        None
+        // Phai Desktop's (wlclip): whether there are words, read only when pasted
+        CLIP_WORDS.with(|c| c.get()).then(String::new)
     }
+}
+
+#[cfg(not(windows))]
+thread_local! {
+    /// Whether the system's clipboard holds words now (the Wayland loop keeps it).
+    static CLIP_WORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A text box's menu rows waiting to be done as their keys, with the clipboard, by the loop.
+    static KEYS_LATER: std::cell::RefCell<Vec<Key>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The rows of text box `id`'s right-click menu, as Windows' Edit menu: each off when it can do
@@ -771,7 +781,12 @@ fn menu_chosen(prog: &mut dyn Program, id: &str) {
         #[cfg(windows)]
         Some(k) => win::key_later(k),
         #[cfg(not(windows))]
-        Some(_) => {}
+        Some(k) => KEYS_LATER.with(|q| {
+            let mut q = q.borrow_mut();
+            if q.len() < 16 {
+                q.push(k);
+            }
+        }),
         None => prog.menu(id),
     }
 }
@@ -1781,6 +1796,11 @@ mod run_unix {
         let shm = bind(&mut wl, "wl_shm", 1)?;
         let wm = bind(&mut wl, "xdg_wm_base", 2)?;
         let seat = bind(&mut wl, "wl_seat", 5).ok();
+        // the system's clipboard (wlclip), where the compositor has one
+        let mut clip = match (seat, bind(&mut wl, "wl_data_device_manager", 3).ok()) {
+            (Some(seat), Some(m)) => crate::drawn::wlclip::WlClip::new(&mut wl, m, seat).ok(),
+            _ => None,
+        };
         let surface = wl.new_id("wl_surface");
         wl.call(compositor, "create_surface", vec![Arg::NewId(surface)], &[])?;
         // the screen's scale (desktop/docs/scaling.md; CLAUDE.md: text drawn at the screen's own
@@ -1848,6 +1868,10 @@ mod run_unix {
         loop {
             let Some(evs) = wl.read()? else { return Ok(()) };
             for e in &evs {
+                // the clipboard's own events (a source's descriptor is taken by it)
+                if clip.as_mut().is_some_and(|c| c.event(&mut wl, e)) {
+                    continue;
+                }
                 match (e.interface, e.name) {
                     ("xdg_wm_base", "ping") => wl.call(wm, "pong", vec![Arg::Uint(e.uint(0))], &[])?,
                     ("xdg_toplevel", "close") => {
@@ -1923,6 +1947,9 @@ mod run_unix {
                     }
                     ("wl_pointer", "button") => {
                         let (button, down) = (e.uint(2), e.uint(3) == 1);
+                        if let Some(c) = clip.as_mut() {
+                            c.input(e.uint(0));
+                        }
                         alt_alone = false;
                         let mut s = Surface { c: &mut canvas, look: &mut look };
                         dirty |= press(prog, &mut s, units(w, h, fit), ptr.0, ptr.1, button, down);
@@ -1959,6 +1986,9 @@ mod run_unix {
                     }
                     ("wl_keyboard", "key") if e.uint(3) == 1 => {
                         let code = e.uint(2) as u16;
+                        if let Some(c) = clip.as_mut() {
+                            c.input(e.uint(0));
+                        }
                         alt_alone = matches!(code, phai_input::KEY_LEFTALT | phai_input::KEY_RIGHTALT);
                         set_key_place(phai_input::US.char(code, false));
                         // Alt with a key: KeyTips, a menu row's shortcut, or the program's
@@ -1992,10 +2022,10 @@ mod run_unix {
                         dirty |= dk.is_some();
                         if let Some(k) = key_with_ctrl(e.uint(2) as u16, shift, ctrl, group).map(plain).filter(|k| dk.is_none() && !menu_key_in(prog, units(w, h, fit), *k)) {
                             // the form first (Tab, the text box, list or document with the
-                            // keyboard), then the program; no system clipboard here yet
+                            // keyboard, Ctrl+C / X / V with the system's clipboard), then the program
                             let area = units(w, h, fit);
                             let mut s = Surface { c: &mut canvas, look: &mut look };
-                            if !form_key(prog, &mut s, area, k, None) && !menu_shortcut(prog, k) {
+                            if !clip_key(prog, &mut s, area, k, &mut clip, &mut wl) && !menu_shortcut(prog, k) {
                                 prog.key_with(&mut s, area, k);
                             }
                             dirty = true;
@@ -2007,6 +2037,14 @@ mod run_unix {
                     phai_wayland::socket::close_fd(*fd);
                 }
             }
+            // a text box's menu rows (คัดลอก, วาง...) done as their keys, with the clipboard
+            for k in KEYS_LATER.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+                let area = units(w, h, fit);
+                let mut s = Surface { c: &mut canvas, look: &mut look };
+                clip_key(prog, &mut s, area, k, &mut clip, &mut wl);
+                dirty = true;
+            }
+            CLIP_WORDS.with(|c| c.set(clip.as_ref().is_some_and(|c| c.has_words())));
             // what the program asks of its window (ปิดหน้าต่าง from its menu)
             while let Some(o) = prog.order() {
                 match o {
@@ -2117,6 +2155,21 @@ mod run_unix {
             wl.call(surface, "commit", vec![], &[])?;
             dirty = false;
         }
+    }
+
+    /// A key for the form with the system's clipboard: Ctrl+V reads it first (only then: a paste
+    /// may wait on another program), Ctrl+C and Ctrl+X give it the words the form copied.
+    fn clip_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key, clip: &mut Option<crate::drawn::wlclip::WlClip>, wl: &mut Wl) -> bool {
+        let Some(c) = clip.as_mut() else { return form_key(prog, s, area, k, None) };
+        let pasted = if k == Key::Ctrl('v', false) && prog.live().focus.as_ref().is_some_and(|f| prog.live().edits.contains_key(f)) { c.paste(wl) } else { None };
+        let copied = std::cell::RefCell::new(None::<String>);
+        let get = || pasted.clone();
+        let set = |w: &str| *copied.borrow_mut() = Some(w.to_string());
+        let took = form_key(prog, s, area, k, Some((&get, &set)));
+        if let Some(w) = copied.into_inner() {
+            let _ = c.copy(wl, &w);
+        }
+        took
     }
 
     #[allow(dead_code)]

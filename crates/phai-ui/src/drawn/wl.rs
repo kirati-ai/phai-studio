@@ -130,6 +130,15 @@ impl Wl {
             self.buf.drain(..used);
             let n_fds = sig.iter().filter(|t| matches!(t, phai_wayland::ArgType::Fd)).count();
             let fds: Vec<RawFd> = self.fds.drain(..n_fds.min(self.fds.len())).collect();
+            // an object the compositor made (wl_data_device.data_offer's wl_data_offer): known from
+            // here on, so its own events that follow in the same read are not dropped
+            for (arg, d) in m.args.iter().zip(desc.args) {
+                if let (Arg::NewId(id), Some(name)) = (arg, d.interface) {
+                    if let Some(i) = interface(name) {
+                        self.objects.insert(*id, i);
+                    }
+                }
+            }
             out.push(Event { object: obj, interface: iface.name, name: desc.name, args: m.args, fds });
         }
         Ok(Some(out))
