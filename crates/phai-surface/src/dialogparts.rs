@@ -44,6 +44,11 @@ pub struct Part {
     pub weight: u8,
     /// Greyed: shown, but it cannot be changed (Word's boxes that do not apply).
     pub off: bool,
+    /// A tick of three states, for things that differ (Excel's จัดรูปแบบเซลล์ over cells some wrapped, some not):
+    /// None a tick of two; `Some(true)` mixed, drawn with a dash, neither on nor off (the program leaves
+    /// each thing as it is); `Some(false)` on or off as the tick says. A click goes mixed, on, off, mixed
+    /// (Windows' three-state box). Given by [`Part::mixed`].
+    pub mixed: Option<bool>,
 }
 
 /// What a part is.
@@ -73,7 +78,7 @@ pub enum PartKind {
 
 impl Part {
     fn new(id: &str, label: &str, kind: PartKind) -> Part {
-        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false }
+        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false, mixed: None }
     }
     pub fn heading(label: &str) -> Part {
         Part::new("", label, PartKind::Heading)
@@ -150,6 +155,32 @@ impl Part {
     pub fn off(mut self, off: bool) -> Part {
         self.off = off;
         self
+    }
+
+    /// A tick box of three states ([`Part::mixed`]'s field), shown mixed when `mixed`; a round choice
+    /// or another part stays as it is.
+    pub fn mixed(mut self, mixed: bool) -> Part {
+        if matches!(self.kind, PartKind::Tick(_)) && crate::dialog::radio_group(&self.id).is_none() {
+            self.mixed = Some(mixed);
+            if mixed {
+                self.kind = PartKind::Tick(false);
+            }
+        }
+        self
+    }
+
+    /// The next state of a tick clicked or given Space (`on` its tick, `mixed` its [`Part::mixed`]): a round
+    /// choice on; a tick of two the other; a tick of three mixed, on, off, mixed.
+    pub(crate) fn turn_tick(on: &mut bool, mixed: &mut Option<bool>, round: bool) {
+        match *mixed {
+            _ if round => *on = true,
+            Some(true) => {
+                *mixed = Some(false);
+                *on = true;
+            }
+            Some(false) if !*on => *mixed = Some(true),
+            _ => *on = !*on,
+        }
     }
 
     /// Whether Tab stops on it.
@@ -594,6 +625,12 @@ pub fn draw_tick(p: &mut dyn Painter, r: Rect, words: &str, on: bool, round: boo
     p.text(&words, 13.0, r.x + 28, r.y + (r.h as f32 / 2.0 + 13.0 * 0.42).round() as i32, ink, false);
 }
 
+/// A tick box's mark for mixed (over the empty box [`draw_tick`] drew in `r`): a short bar in the accent.
+pub fn draw_mixed(p: &mut dyn Painter, r: Rect, t: &Theme) {
+    let b = Rect::new(r.x, r.y + (r.h - 18) / 2, 18, 18);
+    p.round(Rect::new(b.x + 4, b.y + 8, 10, 2), 1.0, &mut |_, _, _| rgba(t.accent.0, t.accent.1, t.accent.2, 255));
+}
+
 /// A thin accent ring round a part with the keyboard.
 fn focus_ring(p: &mut dyn Painter, r: Rect, t: &Theme) {
     let a = rgba(t.accent.0, t.accent.1, t.accent.2, 200);
@@ -678,6 +715,9 @@ pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], foc
                 }
                 PartKind::Tick(on) => {
                     draw_tick(p, r.body, &part.label, *on, crate::dialog::radio_group(&part.id).is_some(), part.off, t);
+                    if part.mixed == Some(true) {
+                        draw_mixed(p, r.body, t);
+                    }
                     if focused {
                         focus_ring(p, Rect::new(r.body.x, r.body.y + (r.body.h - 18) / 2, 18, 18), t);
                     }

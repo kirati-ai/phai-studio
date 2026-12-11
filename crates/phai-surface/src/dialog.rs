@@ -379,12 +379,17 @@ impl Dialog {
         }
     }
 
-    /// Whether tick `id` is ticked.
+    /// Whether tick `id` is ticked (false while it is mixed: [`Dialog::mixed`]).
     pub fn ticked(&self, id: &str) -> Option<bool> {
         match self.part(id)?.kind {
             PartKind::Tick(on) => Some(on),
             _ => None,
         }
+    }
+
+    /// Whether tick `id` is mixed still ([`Part::mixed`]): what it stands for is left as it is.
+    pub fn mixed(&self, id: &str) -> bool {
+        self.part(id).is_some_and(|p| p.mixed == Some(true))
     }
 
     /// The value chosen among the round choices of `group` (parts whose id is `group=value`).
@@ -581,11 +586,7 @@ impl Dialog {
                         }
                     },
                     PartKind::Tick(on) => {
-                        if group.is_some() {
-                            *on = true;
-                        } else {
-                            *on = !*on;
-                        }
+                        parts::Part::turn_tick(on, &mut part.mixed, group.is_some());
                         DialogPress::Changed(id.clone())
                     }
                     PartKind::Button => DialogPress::Pressed(id),
@@ -770,7 +771,7 @@ impl Dialog {
                 DialogPress::Nothing
             }
             (PartKind::Tick(on), E::Char(' ')) => {
-                *on = round.is_some() || !*on;
+                parts::Part::turn_tick(on, &mut part.mixed, round.is_some());
                 DialogPress::Changed(id)
             }
             _ => DialogPress::Nothing,
@@ -1235,5 +1236,62 @@ mod tests {
         // a choice takes colour squares too (one of Outlook's 25 colours, จดหมายไผ่); a tick box does not
         assert!(matches!(Part::choice("c", "สี", &["แดง", "พีช"], Some(0)).swatches(vec![(220, 38, 38)]).kind, PartKind::Choice(c) if c.swatches == [(220, 38, 38)]));
         assert!(matches!(Part::tick("t", "t", false).swatches(vec![(1, 2, 3)]).kind, PartKind::Tick(false)));
+    }
+
+    #[test]
+    fn a_tick_of_three_states_goes_mixed_on_off_mixed() {
+        use crate::dialogparts::Part;
+        use crate::EditKey as E;
+        let mut p = Mono;
+        let area = Rect::new(0, 0, 1200, 800);
+        let page = Page::new("การจัดแนว").row(vec![Part::tick("wrap", "ตัดข้อความ", true).mixed(true)]).row(vec![Part::tick("shrink", "ย่อให้พอดี", true).mixed(false)]).row(vec![Part::tick("a=1", "หนึ่ง", false).mixed(true)]);
+        let mut d = Dialog::with_pages("จัดรูปแบบเซลล์", vec![page], 400, "ยกเลิก", "ตกลง");
+        // mixed: neither on nor off, the program told so
+        assert!(d.mixed("wrap") && d.ticked("wrap") == Some(false));
+        assert!(!d.mixed("shrink") && d.ticked("shrink") == Some(true), "three states, shown on");
+        assert_eq!(d.part("a=1").unwrap().mixed, None, "a round choice is never mixed");
+        // a click: on, off, mixed again, on (Windows' three-state box)
+        let l = d.layout(&mut p, area);
+        let r = l.parts[0][0].body;
+        let (x, y) = (r.x + 9, r.y + r.h / 2);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            d.press(&mut p, area, x, y);
+            seen.push((d.mixed("wrap"), d.ticked("wrap").unwrap()));
+        }
+        assert_eq!(seen, [(false, true), (false, false), (true, false), (false, true)]);
+        // Space does the same; a tick of two stays two
+        d.part_focus = Some((1, 0));
+        d.key(&mut p, DialogKey::Edit(E::Char(' ')));
+        d.key(&mut p, DialogKey::Edit(E::Char(' ')));
+        assert!(d.mixed("shrink"), "off, then mixed");
+        let mut two = Part::tick("t", "t", false);
+        let (mut on, mut m) = (false, two.mixed);
+        Part::turn_tick(&mut on, &mut m, false);
+        Part::turn_tick(&mut on, &mut m, false);
+        assert_eq!((on, m), (false, None));
+        two = two.mixed(true);
+        assert!(matches!(two.kind, PartKind::Tick(false)) && two.mixed == Some(true), "mixed shows unticked");
+        // drawn: the accent's bar inside the box
+        struct Seen(Vec<(Rect, u32)>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, f: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.0.push((r, f(r.x, r.y, -5.0)));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                s.chars().count() as f32 * 8.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 8.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+        }
+        let d2 = Dialog::with_pages("x", vec![Page::new("x").row(vec![Part::tick("wrap", "ตัดข้อความ", false).mixed(true)])], 400, "ยกเลิก", "ตกลง");
+        let mut seen = Seen(Vec::new());
+        draw(&mut seen, &d2, area, &Theme::LIGHT, 0.0, &|_| 0.0);
+        let t = Theme::LIGHT;
+        assert!(seen.0.iter().any(|(r, c)| *c == crate::rgba(t.accent.0, t.accent.1, t.accent.2, 255) && r.w == 10 && r.h == 2), "the mixed bar");
     }
 }
