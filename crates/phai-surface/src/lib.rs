@@ -695,6 +695,10 @@ pub struct Live {
     /// pane, the status row's slider): its lines, caret and clicks follow. None or 100: as designed;
     /// kept between [`ZOOM_LEAST`] and [`ZOOM_MOST`].
     pub zoom: HashMap<String, u16>,
+    /// A tip: words in a small box under `near` (PowerPoint's ScreenTip of a link pointed at in a show), over it where
+    /// the window ends ([`menu::draw_tip`]); drawn over the form, under an open menu or dialog. The program sets it as
+    /// the pointer comes to the place and takes it away as it leaves. None: no tip.
+    pub tip: Option<(Rect, String)>,
 }
 
 /// The least and most a text box's words are zoomed ([`Live::zoom`]), as Outlook's reading pane.
@@ -2665,6 +2669,9 @@ pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live,
                 p.clip(None);
             }
         }
+    }
+    if let Some((near, words)) = &live.tip {
+        menu::draw_tip(p, words, *near, area, t);
     }
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);

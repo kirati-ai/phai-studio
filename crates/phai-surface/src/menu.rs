@@ -1363,9 +1363,20 @@ fn draw_card_tip(p: &mut dyn Painter, m: &Menu, f: &MenuFrame, area: Rect, t: &T
         }
     }
     let Some((_, c, cr)) = best else { return };
+    draw_tip(p, &c.words, cr, area, t);
+}
+
+/// Words in a small tip under the place `near` (a card pointed at, a link in a show: PowerPoint's ScreenTip), or over
+/// it where the window (`area`) ends; kept inside the window, cut short past 480 px. Nothing for no words.
+pub fn draw_tip(p: &mut dyn Painter, words: &str, near: Rect, area: Rect, t: &Theme) {
+    let words = words.trim();
+    if words.is_empty() {
+        return;
+    }
+    let cr = near;
     let size = crate::desktop::or_own(11.0);
     let room = (area.w - 8).clamp(0, 480);
-    let words = fit(p, c.words.trim(), size, false, (room - 14).max(0) as f32);
+    let words = fit(p, words, size, false, (room - 14).max(0) as f32);
     let w = ((p.width(&words, size, false).ceil() as i32) + 14).min(room);
     let h = (size * 2.0).round() as i32;
     let x = (cr.x + cr.w / 2 - w / 2).clamp(area.x + 4, (area.right() - 4 - w).max(area.x + 4));
@@ -2455,5 +2466,63 @@ clock | อา. 6 ธ.ค.  14:05";
         draw_look(&mut p, &m, bar, &Theme::default(), &|_| 0.0, &look);
         assert_eq!(p.frost, vec![paper, Rect::new(6, 0, 58, 29)], "the paper, then the title's place down over the paper's top line");
         assert!(p.fills.iter().any(|(r, c)| *r == Rect::new(6, 0, 1, 29) && *c == 0xFF2E_5C46) && p.fills.iter().any(|(r, _)| *r == Rect::new(63, 0, 1, 29)), "its edges on both sides");
+    }
+
+    #[test]
+    fn a_tip_is_drawn_under_its_place_over_it_at_the_window_s_foot_and_over_the_form_from_live() {
+        #[derive(Default)]
+        struct Seen {
+            words: Vec<(String, i32, i32)>,
+            boxes: Vec<Rect>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                self.boxes.push(r);
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, y: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.words.push((s.into(), x, y));
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 6.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn image(&mut self, _: &[u8], _: usize, _: usize, _: Rect) {}
+        }
+        let area = Rect::new(0, 0, 800, 600);
+        let near = Rect::new(100, 100, 60, 20);
+        let mut p = Seen::default();
+        draw_tip(&mut p, "  รายงานประจำปี  ", near, area, &Theme::LIGHT);
+        let w = p.words.iter().find(|w| w.0 == "รายงานประจำปี").expect("its words, trimmed");
+        assert!(w.2 > near.bottom(), "under its place: {w:?}");
+        let b = *p.boxes.last().unwrap();
+        assert!(b.x >= area.x && b.right() <= area.right() && b.y >= near.bottom(), "{b:?}");
+        // at the window's foot: over it; at its right edge: kept inside
+        let mut p = Seen::default();
+        draw_tip(&mut p, "ท้าย", Rect::new(790, 585, 10, 10), area, &Theme::LIGHT);
+        let b = *p.boxes.last().unwrap();
+        assert!(b.bottom() <= 585 && b.right() <= area.right() - 4, "{b:?}");
+        // no words, or only spaces: nothing
+        for none in ["", "   "] {
+            let mut p = Seen::default();
+            draw_tip(&mut p, none, near, area, &Theme::LIGHT);
+            assert!(p.words.is_empty() && p.boxes.is_empty());
+        }
+        // very long words: cut inside 480 px
+        let mut p = Seen::default();
+        draw_tip(&mut p, &"ก".repeat(400), near, area, &Theme::LIGHT);
+        assert!(p.boxes.last().unwrap().w <= 480);
+        // Live's tip: drawn over the form by draw_over, none when taken away
+        let form = crate::Form { name: "f", title: "", size: [800, 600], controls: &[] };
+        let mut live = crate::Live { tip: Some((near, "ไปที่ไฟล์ สรุป.pdf".into())), ..crate::Live::default() };
+        let mut p = Seen::default();
+        crate::draw_over(&mut p, &form, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "ไปที่ไฟล์ สรุป.pdf"));
+        live.tip = None;
+        let mut p = Seen::default();
+        crate::draw_over(&mut p, &form, area, &live, None);
+        assert!(p.words.is_empty());
     }
 }
