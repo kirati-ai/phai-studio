@@ -2143,22 +2143,121 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> std::io::Result
 /// Asks Phai Desktop (or Server) to run something as root after the owner's password, through the
 /// session's `$XDG_RUNTIME_DIR/phai-ask` (phai-display's; only the person logged in may use it):
 /// `["files", "/etc"]` (ไฟล์ as the machine's keeper), `["notes", PATH, DRAFT]` (สมุดจด, with what was
-/// typed), `["share", DIR]`, `["unshare", DIR]`. The window asks the password; this returns at once.
+/// typed), `["share", DIR]`, `["unshare", DIR]`, `["font", FILE]`, `["unfont", DIR, FAMILY]`. The window
+/// asks the password; this returns at once and hears no answer ([`ask_owner_answered`] does).
 pub fn ask_owner(request: &[&str]) -> std::io::Result<()> {
+    ask_owner_answered(request).map(|_| ())
+}
+
+/// [`ask_owner`], and the connection kept: the program reads what became of its request with
+/// [`OwnerAsked::answers`] (in its tick; never waiting), so it can say "not done" when the owner
+/// cancels, and "done" or "failed" when the job run as root ends.
+pub fn ask_owner_answered(request: &[&str]) -> std::io::Result<OwnerAsked> {
+    if request.iter().any(|p| p.chars().any(|c| c.is_control())) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a request with a control character"));
+    }
     #[cfg(unix)]
     {
         use std::io::Write;
-        if request.iter().any(|p| p.chars().any(|c| c.is_control())) {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a request with a control character"));
-        }
         let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no XDG_RUNTIME_DIR"))?;
         let mut s = std::os::unix::net::UnixStream::connect(std::path::Path::new(&dir).join("phai-ask"))?;
-        s.write_all(format!("{}\n", request.join("\t")).as_bytes())
+        s.write_all(format!("{}\n", request.join("\t")).as_bytes())?;
+        s.set_nonblocking(true)?;
+        Ok(OwnerAsked { stream: s, got: Vec::new(), ended: false })
     }
     #[cfg(not(unix))]
     {
-        let _ = request;
         Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "only on Phai OS"))
+    }
+}
+
+/// What Phai Desktop answered a request (a line each on its connection; phai-display's
+/// `shell::ASK_NO`, `ASK_YES`, `ASK_DONE`, `ASK_FAILED`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerAnswer {
+    /// Not done: the password window cancelled or closed, another request in its place, or a
+    /// request it does not know.
+    No,
+    /// The password was right: it runs as root now.
+    Yes,
+    /// What ran as root has ended: true when it did what was asked.
+    Done(bool),
+}
+
+/// A request made with [`ask_owner_answered`], its answers read as they come.
+pub struct OwnerAsked {
+    #[cfg(unix)]
+    stream: std::os::unix::net::UnixStream,
+    got: Vec<u8>,
+    ended: bool,
+}
+
+impl OwnerAsked {
+    /// The answers that came since last looked; nothing while the owner is still typing. Nothing
+    /// more once the other end is gone ([`OwnerAsked::ended`]: a Phai Desktop that does not answer,
+    /// the session ended): the program then looks for itself whether it was done.
+    pub fn answers(&mut self) -> Vec<OwnerAnswer> {
+        #[cfg(unix)]
+        while !self.ended {
+            use std::io::Read;
+            let mut buf = [0u8; 256];
+            match self.stream.read(&mut buf) {
+                Ok(0) => self.ended = true,
+                Ok(n) => {
+                    self.got.extend_from_slice(&buf[..n]);
+                    // answers are a few short lines: more than this is no answer of Phai's
+                    if self.got.len() > 4096 {
+                        self.got.clear();
+                        self.ended = true;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => self.ended = true,
+            }
+        }
+        answers_in(&mut self.got)
+    }
+
+    /// No answer can come any more (the other end closed its connection).
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+}
+
+/// The whole lines in `got` read as answers and taken out (a line not yet whole stays; a word not
+/// known is passed over).
+fn answers_in(got: &mut Vec<u8>) -> Vec<OwnerAnswer> {
+    let Some(end) = got.iter().rposition(|&b| b == b'\n') else { return Vec::new() };
+    let lines: Vec<u8> = got.drain(..=end).collect();
+    String::from_utf8_lossy(&lines)
+        .lines()
+        .filter_map(|l| match l.trim() {
+            "no" => Some(OwnerAnswer::No),
+            "yes" => Some(OwnerAnswer::Yes),
+            "done" => Some(OwnerAnswer::Done(true)),
+            "failed" => Some(OwnerAnswer::Done(false)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+
+    /// Answers a line each, read as they come: a line cut in two waits for its end; a word not
+    /// known is passed over.
+    #[test]
+    fn the_owner_s_answers_are_read_by_line() {
+        let mut got = b"yes\ndo".to_vec();
+        assert_eq!(answers_in(&mut got), [OwnerAnswer::Yes]);
+        assert_eq!(got, b"do");
+        assert!(answers_in(&mut got).is_empty(), "no whole line yet");
+        got.extend_from_slice(b"ne\nfailed\r\nwhat\nno\n");
+        assert_eq!(answers_in(&mut got), [OwnerAnswer::Done(true), OwnerAnswer::Done(false), OwnerAnswer::No]);
+        assert!(got.is_empty());
+        assert!(ask_owner_answered(&["font", "/a\nb"]).is_err(), "a control character is never sent");
     }
 }
 
