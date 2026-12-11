@@ -50,7 +50,7 @@ pub mod treemap;
 pub mod when;
 pub mod window;
 pub mod words;
-pub use chips::Chip;
+pub use chips::{Chip, ChipDrag, ChipDrop};
 pub use cursor::Cursor;
 pub use dialog::{Dialog, DialogHit, DialogLayout};
 pub use dialogparts::{DialogKey, DialogPress, Page as DialogPage, Part as DialogPart, PartKind as DialogPartKind};
@@ -628,6 +628,8 @@ pub struct Live {
     pub tabs: HashMap<String, Tabs>,
     /// Each panel of class `chips`'s chips, by id (a bookmarks bar).
     pub chips: HashMap<String, Vec<Chip>>,
+    /// A chip held down, while the button is (dragged along its row once moved: [`ChipDrag`]).
+    pub chip_drag: Option<ChipDrag>,
     /// Each panel of class `dock`'s tiles, by id ([`dock`]).
     pub docks: HashMap<String, Dock>,
     /// What the program tells each panel of class `ribbon`, by id ([`ribbon`]): the tab shown,
@@ -2039,6 +2041,15 @@ impl<'a> Form<'a> {
         })
     }
 
+    /// A chip pressed at (x, y): held, with its row's places as they are now, to be dragged or let
+    /// go ([`ChipDrag`]); none when no chip is there.
+    pub fn chip_press(&self, p: &mut dyn Painter, area: Rect, live: &Live, x: i32, y: i32) -> Option<ChipDrag> {
+        let (c, from) = self.chip_hit(p, area, live, x, y)?;
+        let row = self.rect_live(area, live, c.id)?;
+        let places = chips::places(p, row, live.chips.get(c.id)?);
+        Some(ChipDrag { id: c.id.to_string(), from, pressed: (x, y), at: (x, y), row, places, moving: false, drop: None })
+    }
+
     /// The spring to light for the pointer over a chip (its widths are measured: a painter).
     pub fn chip_hover_keys(&self, p: &mut dyn Painter, area: Rect, live: &Live, x: i32, y: i32) -> Vec<String> {
         if live.dialog.is_some() || live.menu.is_some() {
@@ -2464,7 +2475,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 if let Some(list) = live.chips.get(c.id) {
                     let key = form.key(c);
                     let lit = |i: usize| springs.map(|s| s.get(&format!("{key}#chip{i}"))).unwrap_or(0.0);
-                    chips::draw(p, r, list, t, &lit);
+                    chips::draw(p, r, list, t, &lit, live.chip_drag.as_ref().filter(|d| d.id == c.id));
                 }
             }
             // a spreadsheet's grid: paper, gridlines, headings, scroll bars ([`grid`]); its cells' words

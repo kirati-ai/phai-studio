@@ -739,6 +739,13 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
     แท็บอื่นมีเส้นบางคั่น ชี้แล้วสว่าง มี + ต่อท้ายแท็บสุดท้าย ชื่อแท็บและแท็บที่เลือกมาจากโปรแกรม (`Live::tabs`)
     คลิก: `FORM.tab_hit(area, &live, x, y, middle)` ได้ `TabHit::Show(i)`, `Close(i)` (× หรือปุ่มกลาง), `New`;
     phai-app ส่งให้ `Program::tab(id, hit)` (ตัวอย่าง: `phai-browser/crates/phai-browser/src/browser.phf`)
+  - `panel` class `chips` = แถวปุ่มเล็กที่โปรแกรมใส่เอง (แถบที่คั่นหน้า ไฟล์ล่าสุด) ชิปจาก `Live::chips`
+    (`phai_surface::Chip { id, words, picture, icon, holds }`) ไม่พอที่ก็ตัดทางขวาเหมือน Chrome
+    คลิก (ปล่อยที่เดิม) → `Program::chip(id, i, false)`; ปุ่มกลาง → `chip(id, i, true)` ทันที
+    **ลากได้ (2026-12-11, จาก phai-browser):** กดค้างแล้วลากเกิน 4 px ตามแถว เส้นสีเน้นบอกที่จะไปวาง ชิปที่ `holds = true`
+    (โฟลเดอร์) ลากไปกลางชิปจะสว่างพร้อมขีดใต้ = ใส่เข้าไป ตัวที่ลากตามตัวชี้แบบโปร่งนิดๆ; ปล่อยแล้วได้
+    `Program::chip_moved(id, from, ChipDrop::Before(i) | ChipDrop::Into(i))` เฉพาะที่เปลี่ยนจริง (วางที่เดิม นอกแถว
+    หรือแถวถูกซ่อนระหว่างลาก ไม่บอก) สถานะอยู่ใน `Live::chip_drag`; ทดสอบด้วย `phai_ui::drawn::drag(prog, from, to, steps, hold)`
   - เพิ่ม 2026-12-04 สำหรับ Phai Browser (เจ้านาย: "compact ... clean", "ดูตัวอย่าง chrome เป็นหลัก"):
     `edit` class `address` = ช่องที่อยู่แบบเบราว์เซอร์ คลิกครั้งแรกเลือกข้อความทั้งหมด (พิมพ์ทับได้ทันที Ctrl+A ก็เลือกทั้งหมด)
     ไม่มีกรอบของตัวเอง; `panel` class `field` = ยาเม็ดสีเทาข้างหลังช่องนั้นและปุ่มข้างๆ (☆) ขึ้นขอบสีเน้นเมื่อช่องมีเคอร์เซอร์;

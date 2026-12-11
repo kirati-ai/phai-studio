@@ -295,6 +295,10 @@ pub trait Program {
     /// A click on chip `index` of the row of chips `id` (a bookmark); `middle`: the middle button
     /// (open it in a new tab).
     fn chip(&mut self, _id: &str, _index: usize, _middle: bool) {}
+    /// Chip `from` of the row of chips `id` dragged and let go where `to` says (before a chip, or
+    /// into one that holds others), as a bookmarks bar is reordered. Only a drop that changes
+    /// something is told; a chip pressed and let go without moving is a click ([`Program::chip`]).
+    fn chip_moved(&mut self, _id: &str, _from: usize, _to: phai_surface::ChipDrop) {}
     /// Whether the window goes without the system's title bar, its own top row in its place (as a
     /// web browser's tabs are): on Windows phai-app then draws the window's buttons (minimize,
     /// maximize, close) in the top-right corner, [`WINDOW_BUTTONS`] wide.
@@ -885,6 +889,16 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
             }
         }
     }
+    // a chip held: dragged along its row once it has moved a little (the pointer still told to the
+    // program, which may keep the row shown while the pointer is on it)
+    if let Some(mut d) = prog.live_mut().chip_drag.take() {
+        let changed = match prog.live().chips.get(&d.id) {
+            Some(list) => d.moved(list, x, y),
+            None => false,
+        };
+        prog.live_mut().chip_drag = Some(d);
+        return prog.pointer(Pointer::Move(x, y)) | changed;
+    }
     if let Some(drag) = LIST_DRAG.with(|d| d.borrow().clone()) {
         let form = *prog.form();
         match drag {
@@ -1193,6 +1207,23 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     }
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
+    // a chip held: let go, a click if it never moved, else the drop where it is (if it changes
+    // anything and the row is still there as it was); any other press first lets an old hold go
+    // (a let go the window never heard)
+    if let Some(d) = prog.live_mut().chip_drag.take() {
+        if !down && left {
+            let there = !prog.live().hidden.contains(&d.id) && prog.live().chips.get(&d.id).is_some_and(|l| d.from < l.len());
+            if !there {
+                return true;
+            }
+            if !d.moving {
+                prog.chip(&d.id, d.from, false);
+            } else if let Some(to) = d.drop.filter(|t| !t.stays(d.from)) {
+                prog.chip_moved(&d.id, d.from, to);
+            }
+            return true;
+        }
+    }
     // an open dialog takes every click: a button answers it, the rest wait (it is modal)
     if prog.live().dialog.is_some() {
         if down && left {
@@ -1301,8 +1332,15 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             prog.tab(c.id, hit);
             return true;
         }
-        if let Some((c, i)) = form.chip_hit(s, area, prog.live(), x, y) {
-            prog.chip(c.id, i, middle);
+        // the middle button opens it at once; the main one holds it: a click when let go where it
+        // was, a drag along the row when moved
+        if middle {
+            if let Some((c, i)) = form.chip_hit(s, area, prog.live(), x, y) {
+                prog.chip(c.id, i, true);
+                return true;
+            }
+        } else if let Some(d) = form.chip_press(s, area, prog.live(), x, y) {
+            prog.live_mut().chip_drag = Some(d);
             return true;
         }
     }
@@ -1374,6 +1412,26 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
 /// with no window: for tests and pictures (a menu's row, a dialog's button, a control, the page).
 pub fn click(prog: &mut dyn Program, x: i32, y: i32) {
     click_with(prog, x, y, phai_input::BTN_LEFT as u32)
+}
+
+/// The main button pressed at `from`, the pointer moved to `to` in `steps` steps, and let go
+/// there unless `hold` (a picture then shows the drag under way), as a person's, with no window:
+/// for tests and pictures (a chip dragged along its row, a list's band, a column's edge).
+pub fn drag(prog: &mut dyn Program, from: (i32, i32), to: (i32, i32), steps: i32, hold: bool) {
+    let [w, h] = prog.form().size;
+    let area = Rect::new(0, 0, w, h);
+    let left = phai_input::BTN_LEFT as u32;
+    offscreen(w, h, &mut |s| {
+        prog.pointer(Pointer::Move(from.0, from.1));
+        press(prog, s, area, from.0, from.1, left, true);
+        let n = steps.max(1);
+        for i in 1..=n {
+            moved(prog, area, from.0 + (to.0 - from.0) * i / n, from.1 + (to.1 - from.1) * i / n);
+        }
+        if !hold {
+            press(prog, s, area, to.0, to.1, left, false);
+        }
+    });
 }
 
 /// The same with another button (evdev's: BTN_RIGHT 0x111, BTN_MIDDLE 0x112).
@@ -2704,6 +2762,99 @@ mod tests {
         fn clicked(&mut self, _c: &Control<'static>) {
             self.clicks += 1;
         }
+    }
+
+    /// A chip pressed and let go where it was is a click; pressed and dragged along its row it is
+    /// moved (before a chip, after the last, into a folder), and a drop where it was, or off the
+    /// row, or onto a row hidden meanwhile, tells nothing.
+    #[test]
+    fn a_chip_dragged_along_its_row_moves() {
+        use phai_surface::{Chip, ChipDrop};
+        static BAR: Form<'static> = Form {
+            name: "B",
+            title: "",
+            size: [800, 200],
+            controls: &[Control { kind: Kind::Panel, id: "bar", text: "", bounds: [0, 0, 800, 32], anchor: LEFT | TOP, class: "chips", image: "", font_size: 0, bold: false, on_click: "" }],
+        };
+        struct B {
+            live: Live,
+            clicks: Vec<usize>,
+            moves: Vec<(usize, ChipDrop)>,
+        }
+        impl Program for B {
+            fn form(&self) -> &Form<'static> {
+                &BAR
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn chip(&mut self, _id: &str, i: usize, _middle: bool) {
+                self.clicks.push(i);
+            }
+            fn chip_moved(&mut self, _id: &str, from: usize, to: ChipDrop) {
+                self.moves.push((from, to));
+            }
+        }
+        let mut b = B { live: Live::default(), clicks: Vec::new(), moves: Vec::new() };
+        let mut chips: Vec<Chip> = (0..4).map(|i| Chip { id: format!("b{i}"), words: format!("bookmark {i}"), icon: "web".into(), ..Chip::default() }).collect();
+        chips[2].holds = true;
+        b.live.chips.insert("bar".into(), chips.clone());
+        let area = Rect::new(0, 0, 800, 200);
+        let left = phai_input::BTN_LEFT as u32;
+        offscreen(800, 200, &mut |s| {
+            let at = phai_surface::chips::places(s, Rect::new(0, 0, 800, 32), &chips);
+            let mid = |r: Rect| (r.x + r.w / 2, r.y + r.h / 2);
+            let (x0, y0) = mid(at[0]);
+            // a press that shakes a little is a click, told when let go
+            press(&mut b, s, area, x0, y0, left, true);
+            assert!(b.clicks.is_empty(), "not yet: it may become a drag");
+            moved(&mut b, area, x0 + 2, y0 + 1);
+            press(&mut b, s, area, x0 + 2, y0 + 1, left, false);
+            assert_eq!(b.clicks, vec![0]);
+            assert!(b.live.chip_drag.is_none());
+            // dragged past the last chip: to the end
+            press(&mut b, s, area, x0, y0, left, true);
+            assert!(moved(&mut b, area, x0 + 30, y0));
+            moved(&mut b, area, 790, y0);
+            assert_eq!(b.live.chip_drag.as_ref().and_then(|d| d.drop), Some(ChipDrop::Before(4)));
+            press(&mut b, s, area, 790, y0, left, false);
+            assert_eq!(b.moves, vec![(0, ChipDrop::Before(4))]);
+            assert_eq!(b.clicks, vec![0], "a drag is not a click");
+            // onto the folder's middle: into it
+            let (x3, _) = mid(at[3]);
+            press(&mut b, s, area, x3, y0, left, true);
+            let (x2, _) = mid(at[2]);
+            moved(&mut b, area, x2, y0);
+            press(&mut b, s, area, x2, y0, left, false);
+            assert_eq!(b.moves[1], (3, ChipDrop::Into(2)));
+            // back where it was, off the row, or the row hidden meanwhile: nothing
+            press(&mut b, s, area, x0, y0, left, true);
+            moved(&mut b, area, x0 + 20, y0);
+            moved(&mut b, area, at[0].x + 2, y0);
+            press(&mut b, s, area, at[0].x + 2, y0, left, false);
+            press(&mut b, s, area, x0, y0, left, true);
+            moved(&mut b, area, x0 + 60, 150);
+            press(&mut b, s, area, x0 + 60, 150, left, false);
+            press(&mut b, s, area, x0, y0, left, true);
+            moved(&mut b, area, 790, y0);
+            b.live.hidden.insert("bar".into());
+            press(&mut b, s, area, 790, y0, left, false);
+            assert_eq!(b.moves.len(), 2, "{:?}", b.moves);
+            assert_eq!(b.clicks, vec![0]);
+            b.live.hidden.clear();
+            // a let go the window never heard: the next press starts afresh
+            press(&mut b, s, area, x0, y0, left, true);
+            press(&mut b, s, area, x0, y0, left, true);
+            press(&mut b, s, area, x0, y0, left, false);
+            assert_eq!(b.clicks, vec![0, 0]);
+            // the middle button opens at once
+            press(&mut b, s, area, x0, y0, phai_input::BTN_MIDDLE as u32, true);
+            assert_eq!(b.clicks, vec![0, 0, 0]);
+        });
     }
 
     /// Ctrl and the wheel over a sheet zoom it, ten per cent a notch, and the program is told of
