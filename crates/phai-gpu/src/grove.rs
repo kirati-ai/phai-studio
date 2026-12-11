@@ -103,8 +103,23 @@ pub struct Grove {
     out: wgpu::Texture,
     read: wgpu::Buffer,
     lights: Option<(wgpu::Buffer, usize)>,
+    /// The frost's passes, made the first time a frost is asked for ([`Grove::frame_frosted`]).
+    frost: Option<Frost>,
     /// The card's name and its kind.
     pub adapter: String,
+}
+
+/// The frost under a glass card, made on the card from the grove's picture (`grove_frost.wgsl`).
+struct Frost {
+    /// Into the quarter size; along and across (three times); up into `out`.
+    down: (wgpu::RenderPipeline, wgpu::BindGroup),
+    along: (wgpu::RenderPipeline, wgpu::BindGroup),
+    across: (wgpu::RenderPipeline, wgpu::BindGroup),
+    up: (wgpu::RenderPipeline, wgpu::BindGroup),
+    /// The two quarter-size pictures the passes go between, and the frost at full size.
+    small: [wgpu::Texture; 2],
+    out: wgpu::Texture,
+    read: wgpu::Buffer,
 }
 
 fn texture(device: &wgpu::Device, queue: &wgpu::Queue, label: &str, w: u32, h: u32, format: wgpu::TextureFormat, bytes: &[u8], per_px: u32) -> wgpu::Texture {
@@ -187,7 +202,8 @@ impl Grove {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Bgra8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            // read by the frost's passes too
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let scene = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -254,7 +270,7 @@ impl Grove {
         let finish = pipe("grove last", &scene_only, &last_module, "vs_full", "fs_final", None, wgpu::TextureFormat::Bgra8Unorm, &[]);
         let row = (w * 4).div_ceil(256) * 256;
         let read = device.create_buffer(&wgpu::BufferDescriptor { label: Some("grove read"), size: (row * h) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-        Some(Grove { device, queue, w, h, beam_max: p.beam_max, beams_after: p.beams_after, strips, uniforms, scene, last, sky: sky_pipe, beams: beams_pipe, light, culm, finish, accum, out, read, lights: None, adapter })
+        Some(Grove { device, queue, w, h, beam_max: p.beam_max, beams_after: p.beams_after, strips, uniforms, scene, last, sky: sky_pipe, beams: beams_pipe, light, culm, finish, accum, out, read, lights: None, frost: None, adapter })
     }
 
     /// Its size, as made.
@@ -265,6 +281,69 @@ impl Grove {
     /// The grove at moment `m`: 0x00RRGGBB, row by row, or None if the card failed (not to be
     /// asked again) or `m` does not fit the parts (as many pushes and glints as culms).
     pub fn frame(&mut self, m: &Moment) -> Option<Vec<u32>> {
+        self.draw(m, false).map(|(px, _)| px)
+    }
+
+    /// The grove at moment `m` and the frost of it for the glass over it (phai-os bamboo.rs
+    /// `frost`: a quarter of the size, a box of 9 three times each way, enlarged smoothly with
+    /// 40 of 256 of the sharp grove; 0xFFRRGGBB), the frost made on the card from the picture
+    /// still there and both read back together: the processor's frost cost more than the whole
+    /// grove on the card (2560 x 1600: 29 ms a frame against 14; phai-os, 2026-12-11).
+    pub fn frame_frosted(&mut self, m: &Moment) -> Option<(Vec<u32>, Vec<u32>)> {
+        self.draw(m, true).and_then(|(px, f)| Some((px, f?)))
+    }
+
+    /// The frost's passes on the card, made once.
+    fn frost_parts(&mut self) -> &Frost {
+        let (w, h) = (self.w, self.h);
+        let device = &self.device;
+        self.frost.get_or_insert_with(|| {
+            let (qw, qh) = ((w / 4).max(2), (h / 4).max(2));
+            let made = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+                device.create_texture(&wgpu::TextureDescriptor { label: Some(label), size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] })
+            };
+            let quarter = wgpu::TextureFormat::Rgba16Float;
+            let both = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+            let small = [made("frost quarter", qw, qh, quarter, both), made("frost quarter 2", qw, qh, quarter, both)];
+            let out = made("frost", w, h, wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("frost"), entries: &[tex_entry(0), tex_entry(1)] });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("frost"), source: wgpu::ShaderSource::Wgsl(include_str!("grove_frost.wgsl").into()) });
+            let pipe = |fs: &str, format: wgpu::TextureFormat| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(fs),
+                    layout: Some(&pl),
+                    vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_full"), compilation_options: Default::default(), buffers: &[] },
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+            let bind = |x: &wgpu::Texture, y: &wgpu::Texture| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("frost"),
+                    layout: &layout,
+                    entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view(x)) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view(y)) }],
+                })
+            };
+            let row = (w * 4).div_ceil(256) * 256;
+            let read = device.create_buffer(&wgpu::BufferDescriptor { label: Some("frost read"), size: (row * h) as u64, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            Frost {
+                down: (pipe("fs_down", quarter), bind(&self.out, &self.out)),
+                along: (pipe("fs_along", quarter), bind(&small[0], &small[0])),
+                across: (pipe("fs_across", quarter), bind(&small[1], &small[1])),
+                up: (pipe("fs_up", wgpu::TextureFormat::Bgra8Unorm), bind(&self.out, &small[0])),
+                small,
+                out,
+                read,
+            }
+        })
+    }
+
+    fn draw(&mut self, m: &Moment, frosted: bool) -> Option<(Vec<u32>, Option<Vec<u32>>)> {
         let n = self.strips.len();
         if m.blows.len() != n || m.glints.len() != n {
             return None;
@@ -347,37 +426,143 @@ impl Grove {
             pass.draw(0..3, 0..1);
         }
         let row = (w * 4).div_ceil(256) * 256;
+        let frost = if frosted {
+            self.frost_parts();
+            let f = self.frost.as_ref()?;
+            // down into the first quarter; along into the second, across back, three times; up
+            let pass_into = |enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, (pipe, bind): &(wgpu::RenderPipeline, wgpu::BindGroup)| {
+                let v = view(target);
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("frost"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &v, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(pipe);
+                pass.set_bind_group(0, bind, &[]);
+                pass.draw(0..3, 0..1);
+            };
+            pass_into(&mut enc, &f.small[0], &f.down);
+            for _ in 0..3 {
+                pass_into(&mut enc, &f.small[1], &f.along);
+                pass_into(&mut enc, &f.small[0], &f.across);
+            }
+            pass_into(&mut enc, &f.out, &f.up);
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo { texture: &f.out, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyBufferInfo { buffer: &f.read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            Some(&f.read)
+        } else {
+            None
+        };
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &self.out, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo { buffer: &self.read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         self.queue.submit([enc.finish()]);
-        let slice = self.read.slice(..);
-        let done = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let d = done.clone();
-        slice.map_async(wgpu::MapMode::Read, move |r| *d.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.is_ok()));
-        self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(5)) }).ok()?;
-        if *done.lock().unwrap_or_else(|e| e.into_inner()) != Some(true) {
-            return None;
+        // both pictures read back after one wait
+        let bufs: Vec<&wgpu::Buffer> = std::iter::once(&self.read).chain(frost).collect();
+        let done = std::sync::Arc::new(std::sync::Mutex::new(vec![false; bufs.len()]));
+        for (i, b) in bufs.iter().enumerate() {
+            let d = done.clone();
+            b.slice(..).map_async(wgpu::MapMode::Read, move |r| d.lock().unwrap_or_else(|e| e.into_inner())[i] = r.is_ok());
         }
-        let mut px = Vec::with_capacity((w * h) as usize);
-        {
-            let data = slice.get_mapped_range().ok()?;
-            for y in 0..h as usize {
-                let r = &data[y * row as usize..y * row as usize + w as usize * 4];
-                // B, G, R, 0 in memory: 0x00RRGGBB
-                px.extend(r.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0])));
+        let waited = self.device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(5)) }).is_ok();
+        let mapped = done.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let all = waited && mapped.iter().all(|&m| m);
+        let read = |b: &wgpu::Buffer, alpha: u8| -> Option<Vec<u32>> {
+            let mut px = Vec::with_capacity((w * h) as usize);
+            {
+                let data = b.slice(..).get_mapped_range().ok()?;
+                for y in 0..h as usize {
+                    let r = &data[y * row as usize..y * row as usize + w as usize * 4];
+                    // B, G, R, A in memory: 0xAARRGGBB
+                    px.extend(r.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], alpha])));
+                }
+            }
+            Some(px)
+        };
+        // the grove 0x00RRGGBB as before; the frost opaque, as the processor's
+        let got = if all { read(bufs[0], 0).map(|g| (g, bufs.get(1).and_then(|f| read(f, 0xFF)))) } else { None };
+        // only what was mapped is let go (a buffer never mapped cannot be)
+        for (b, m) in bufs.iter().zip(mapped) {
+            if m {
+                b.unmap();
             }
         }
-        self.read.unmap();
-        Some(px)
+        got.filter(|(_, f)| f.is_some() == frosted)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// phai-os bamboo.rs `frost` (with canvas.rs `blur`), the processor's, as the card's reference.
+    fn frost_by_cpu(wall: &[u32], w: usize, h: usize) -> Vec<u32> {
+        let (qw, qh) = ((w / 4).max(2), (h / 4).max(2));
+        let ch = |p: u32, k: u32| (p >> (8 * k)) & 0xFF;
+        let mut small = vec![0u32; qw * qh];
+        for y in 0..qh {
+            for x in 0..qw {
+                let mut acc = [0u32; 3];
+                for dy in 0..4 {
+                    for dx in 0..4 {
+                        let p = wall[((y * 4 + dy).min(h - 1)) * w + (x * 4 + dx).min(w - 1)];
+                        for (k, a) in acc.iter_mut().enumerate() {
+                            *a += ch(p, 2 - k as u32);
+                        }
+                    }
+                }
+                small[y * qw + x] = (acc[0] / 16) << 16 | (acc[1] / 16) << 8 | acc[2] / 16;
+            }
+        }
+        for _ in 0..3 {
+            for horizontal in [true, false] {
+                let src = small.clone();
+                let (n, lines) = if horizontal { (qw, qh) } else { (qh, qw) };
+                for line in 0..lines {
+                    for k in 0..n {
+                        let mut acc = [0u32; 3];
+                        for d in -4i32..=4 {
+                            let j = (k as i32 + d).clamp(0, n as i32 - 1) as usize;
+                            let p = if horizontal { src[line * qw + j] } else { src[j * qw + line] };
+                            for (c, a) in acc.iter_mut().enumerate() {
+                                *a += ch(p, 2 - c as u32);
+                            }
+                        }
+                        let at = if horizontal { line * qw + k } else { k * qw + line };
+                        small[at] = (acc[0] / 9) << 16 | (acc[1] / 9) << 8 | acc[2] / 9;
+                    }
+                }
+            }
+        }
+        let mut out = vec![0u32; w * h];
+        for y in 0..h {
+            let fy = ((y as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, (qh - 1) as f32);
+            let (y0, ty) = (fy as usize, fy.fract());
+            let y1 = (y0 + 1).min(qh - 1);
+            for x in 0..w {
+                let fx = ((x as f32 + 0.5) / 4.0 - 0.5).clamp(0.0, (qw - 1) as f32);
+                let (x0, tx) = (fx as usize, fx.fract());
+                let x1 = (x0 + 1).min(qw - 1);
+                let p = wall[y * w + x];
+                let one = |k: u32| {
+                    let g = |q: u32| ch(q, k) as f32;
+                    let top = g(small[y0 * qw + x0]) * (1.0 - tx) + g(small[y0 * qw + x1]) * tx;
+                    let bot = g(small[y1 * qw + x0]) * (1.0 - tx) + g(small[y1 * qw + x1]) * tx;
+                    ((ch(p, k) as f32 * 40.0 + (top * (1.0 - ty) + bot * ty) * 216.0) / 256.0) as u32
+                };
+                out[y * w + x] = 0xFF00_0000 | one(2) << 16 | one(1) << 8 | one(0);
+            }
+        }
+        out
+    }
 
     /// A small grove by hand: the sky comes through, a culm covers it and bends with the wind at its
     /// top, its foot staying; a light adds; the beams come after; the edges darken. Without a card:
@@ -412,6 +597,29 @@ mod tests {
         let p = g.frame(&lit).unwrap();
         assert_eq!(at(&p, 5, 5) >> 16, 0x10 + 127, "{:06x}", at(&p, 5, 5));
         assert_eq!(g.frame(&lit).unwrap(), p);
+        // the frost of it, made on the card, the processor's to the step (its reference below)
+        let (g2, f) = g.frame_frosted(&lit).expect("frosted");
+        assert_eq!(g2, p, "the same grove with its frost");
+        let want = frost_by_cpu(&p, w as usize, h as usize);
+        let off = f.iter().zip(&want).map(|(a, b)| (0..3).map(|k| ((a >> (8 * k)) & 0xFF).abs_diff((b >> (8 * k)) & 0xFF)).max().unwrap()).max().unwrap();
+        assert!(off <= 1, "the card's frost {off} steps from the processor's");
+        assert!(f.iter().all(|p| p >> 24 == 0xFF), "opaque");
+        // a still grove: no frost asked, the frost's parts not even made yet in a new one
+        assert_eq!(g.frame(&lit).unwrap(), p);
+        // what if the size is no multiple of 4 and the grove changes everywhere: the edges held,
+        // every step of the enlarging, the same as the processor's
+        let (w2, h2) = (61u32, 37u32);
+        let sky2: Vec<u32> = (0..w2 * h2).map(|i| ((i % w2) * 4) << 16 | ((i / w2) * 6) << 8 | (i * 7 % 256)).collect();
+        let n2 = (w2 * h2) as usize;
+        let (b2, v2) = (vec![0u8; n2], vec![255u8; n2]);
+        let strip2 = Strip { x: 30, width: 3, px: vec![[250, 240, 10, 255]; 3 * h2 as usize] };
+        let mut odd = Grove::new(&Parts { width: w2, height: h2, sky: &sky2, strips: vec![strip2], beams: &b2, beam_max: 0.45, vignette: &v2, beams_after: None }).expect("the same card");
+        let (p2, f2) = odd.frame_frosted(&Moment { blows: &[3.0], back: &[], glints: &[vec![]], front: &[], shift: 0 }).expect("frosted");
+        let want2 = frost_by_cpu(&p2, w2 as usize, h2 as usize);
+        let off2 = f2.iter().zip(&want2).map(|(a, b)| (0..3).map(|k| ((a >> (8 * k)) & 0xFF).abs_diff((b >> (8 * k)) & 0xFF)).max().unwrap()).max().unwrap();
+        let exact = f2.iter().zip(&want2).filter(|(a, b)| a == b).count();
+        eprintln!("frost on {}: {exact} of {n2} pixels the same, at most {off2} step apart", g.adapter);
+        assert!(off2 <= 1, "61 x 37: {off2} steps");
         // not as many pushes as culms: refused
         assert!(g.frame(&Moment { blows: &[], back: &[], glints: &[], front: &[], shift: 0 }).is_none());
     }
