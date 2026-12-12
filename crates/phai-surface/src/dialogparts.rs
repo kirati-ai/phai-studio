@@ -117,7 +117,14 @@ impl Part {
     }
     /// A colour button; `auto` the words for no colour of its own (`อัตโนมัติ`, `ไม่มีสี`).
     pub fn colour(id: &str, label: &str, value: Option<Rgb>, auto: &str) -> Part {
-        Part::new(id, label, PartKind::Colour(Colour { value, auto: auto.into(), open: false }))
+        Part::new(id, label, PartKind::Colour(Colour { value, auto: auto.into(), open: false, none_is_empty: false }))
+    }
+    /// A colour box whose no-colour is no fill at all ([`Colour::none_is_empty`]): shading, a page's colour.
+    pub fn no_fill(mut self) -> Part {
+        if let PartKind::Colour(c) = &mut self.kind {
+            c.none_is_empty = true;
+        }
+        self
     }
     pub fn tick(id: &str, label: &str, on: bool) -> Part {
         Part::new(id, label, PartKind::Tick(on))
@@ -397,6 +404,9 @@ pub struct Colour {
     /// The words of the palette's first row (`อัตโนมัติ`); empty: no such row.
     pub auto: String,
     pub open: bool,
+    /// None means no colour at all (a fill, `ไม่มีสี`): drawn white with a red stroke across, as Word draws
+    /// No Color, never black (which reads as a black fill); else None is automatic, drawn black as text is.
+    pub none_is_empty: bool,
 }
 
 /// What a press or a key did in a dialog.
@@ -693,6 +703,21 @@ pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], foc
                     let sw = Rect::new(r.body.x + 12, r.body.y + 7, 34, r.body.h - 14);
                     match c.value {
                         Some(v) => p.round(sw, 3.0, &mut |_, _, d| if d > -1.2 { rgba(t.rim.0, t.rim.1, t.rim.2, 160) } else { rgba(v.0, v.1, v.2, 255) }),
+                        None if c.none_is_empty => {
+                            // white, a red stroke from corner to corner
+                            let (w, h) = (sw.w as f32, sw.h as f32);
+                            let len = (w * w + h * h).sqrt().max(1.0);
+                            p.round(sw, 3.0, &mut |x, y, d| {
+                                let across = (((x - sw.x) as f32 + 0.5) * h + ((y - sw.y) as f32 + 0.5) * w - w * h).abs() / len;
+                                if d > -1.2 {
+                                    rgba(t.rim.0, t.rim.1, t.rim.2, 160)
+                                } else if across < 1.0 {
+                                    rgba(220, 40, 40, 255)
+                                } else {
+                                    rgba(255, 255, 255, 255)
+                                }
+                            })
+                        }
                         None => p.round(sw, 3.0, &mut |_, _, d| if d > -1.2 { rgba(t.rim.0, t.rim.1, t.rim.2, 160) } else { rgba(0, 0, 0, 255) }),
                     }
                     let words = match c.value {
@@ -1042,5 +1067,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// เอกสารไผ่'s เส้นขอบและการแรเงา (the look survey, 2026-12-12): its fill "ไม่มีสี" was a black swatch, read
+    /// as a black fill. A no-fill box with no colour is white with a red stroke across; automatic stays black.
+    #[test]
+    fn no_colour_is_white_with_a_red_stroke_and_automatic_stays_black() {
+        let t = Theme::ALL.into_iter().find(|t| t.name == "light").unwrap();
+        let page = Page::new("").row(vec![Part::colour("fill", "สีเติม", None, "ไม่มีสี").no_fill(), Part::colour("ink", "สี", None, "อัตโนมัติ")]);
+        let d = crate::Dialog::with_pages("แรเงา", vec![page], 520, "ยกเลิก", "ตกลง");
+        let area = Rect::new(0, 0, 900, 700);
+        let mut g = Ground { px: crate::Pixels::new(900, 700, 1.0), frosted: false, glassed: Vec::new(), words: Vec::new() };
+        g.px.fill(area, Theme::solid(t.window));
+        crate::dialog::draw(&mut g, &d, area, &t, 0.0, &|_| 0.0);
+        let l = d.layout(&mut g, area);
+        let swatch = |b: Rect| Rect::new(b.x + 12, b.y + 7, 34, b.h - 14);
+        let (fill, ink) = (swatch(l.parts[0][0].body), swatch(l.parts[0][1].body));
+        assert_eq!(g.rgb(fill.x + 5, fill.y + 3), (255, 255, 255), "white");
+        let (cx, cy) = (fill.x + fill.w / 2, fill.y + fill.h / 2);
+        let red = (-2..=2).any(|dy| g.rgb(cx, cy + dy) == (220, 40, 40));
+        assert!(red, "the stroke across its middle");
+        assert_eq!(g.middle(ink), (0, 0, 0), "automatic: black, as text is");
     }
 }
