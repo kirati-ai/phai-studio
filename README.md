@@ -209,7 +209,7 @@ To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## สัญญาอนุญาต / License
 
-สองส่วน สองสัญญา / Two parts, two licenses - see [LICENSE](LICENSE). © 2026 Monrak Net (Kirati Kittikhun).
+สองส่วน สองสัญญา / Two parts, two licenses - see [LICENSE](LICENSE). © 2026 Phai Family by Monrak Net (Kirati Kittikhun).
 
 - **ไลบรารีที่ติดไปกับโปรแกรมของเรา** (phai-ui, phai-data, phai-web, phai-chart, phai-pack, ตัวติดตั้ง): **MIT** -
   ใช้ในโปรแกรมใดก็ได้ ฟรีหรือขาย / **The libraries your programs carry**: MIT - any program, free or sold.

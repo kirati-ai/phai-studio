@@ -169,6 +169,11 @@ Windows are checked by their picture: set `PHAI_SHOT=out.png`.
 ## Standing rules (every Phai repository)
 
 - **Commit locally. Pushing and releasing are decided by the maintainers.**
+- **Every Phai repository carries the owner's signature: `Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)`**
+  (the owner, 2026-12-12: whoever uses a Phai program or builds on it must carry this signature). It goes in every
+  LICENSE and NOTICE, Cargo.toml's `authors`, each program's About page and its file properties (LegalCopyright);
+  in Thai text the name in brackets may be กีรติ กิตติคุณ. A new repository or program starts with it; older lines
+  (`Monrak Net`, `Monrak Net Co., Ltd.`) are changed when met. Websites' short footers may stay `© Monrak Net`.
 - **Nothing is downloaded from outside without the maintainers agreeing first** (crates, toolchains, packages,
   models, data).
 - **Claims need evidence.** "Works" means run where it will run, with the numbers written down.
