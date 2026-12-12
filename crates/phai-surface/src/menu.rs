@@ -45,6 +45,22 @@ pub struct Card {
     pub chosen: bool,
 }
 
+impl Card {
+    /// A colour's square in a row of class `swatches` (a colour menu: Word's font colour, its
+    /// theme colours and their tints): `rgb` is its colour (the picture holds only that), `words`
+    /// its name (`น้ำเงิน, สีเน้น 1, อ่อนลง 40%`), said in a tip.
+    pub fn swatch(id: &str, words: &str, rgb: Rgb, chosen: bool) -> Card {
+        Card { id: id.into(), words: words.into(), picture: Picture::new(1, 1, vec![rgb.0, rgb.1, rgb.2, 255]), chosen }
+    }
+    /// A swatch's colour: its picture's first pixel.
+    fn colour(&self) -> Rgb {
+        match self.picture.rgba.get(..3) {
+            Some(&[r, g, b]) => (r, g, b),
+            _ => (255, 255, 255),
+        }
+    }
+}
+
 /// One row of a menu.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MenuItem {
@@ -95,6 +111,9 @@ pub struct MenuItem {
 /// The room round a card's picture, and between cards.
 const CARD_PAD: i32 = 4;
 const CARD_GAP: i32 = 4;
+/// A colour square of a `swatches` row, and the room round it for its ring.
+const SWATCH: i32 = 18;
+const SWATCH_PAD: i32 = 3;
 
 impl MenuItem {
     /// A row of picture cards (Format as Table's styles): a click on one sends its id.
@@ -104,6 +123,9 @@ impl MenuItem {
     /// A card's size in this row: the largest picture as shown (half its pixels with the class
     /// `x2`) and its room.
     fn card_size(&self) -> (i32, i32) {
+        if self.is("swatches") {
+            return (SWATCH + 2 * SWATCH_PAD, SWATCH + 2 * SWATCH_PAD);
+        }
         let (w, h) = self.shown_size();
         (w + 2 * CARD_PAD, h + 2 * CARD_PAD)
     }
@@ -207,7 +229,8 @@ impl MenuItem {
         if self.grid.0 > 0 {
             rows.0 + self.grid.1 as i32 * GRID + 10
         } else if !self.cards.is_empty() {
-            self.card_size().1 + CARD_GAP
+            // a colour's tints and shades lie close under it, a column of one colour (Word's palette)
+            self.card_size().1 + if self.is("tints") { 0 } else { CARD_GAP }
         } else if self.is_line() {
             LINE
         } else if self.heading {
@@ -1311,6 +1334,10 @@ fn draw_grid(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, at: Optio
 /// colour on the menu's own paper, the one under the pointer lit as a row is.
 fn draw_cards(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32) {
     let a = t.accent;
+    if item.is("swatches") {
+        draw_swatches(p, item, r, t, lit);
+        return;
+    }
     if item.is("icons") {
         for (c, cr) in item.cards.iter().zip(item.card_rects(r)) {
             let k = lit(&c.id);
@@ -1344,6 +1371,27 @@ fn draw_cards(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dy
         let pic = &c.picture;
         let (pw, ph) = (pic.w as i32, pic.h as i32);
         p.image(&pic.rgba, pic.w, pic.h, Rect::new(cr.x + (cr.w - pw) / 2, cr.y + (cr.h - ph) / 2, pw, ph));
+    }
+}
+
+/// A row of colour squares (class `swatches`): each a square of its colour with soft corners, a
+/// pale one (white, light grey) edged so it is seen on the paper; the one under the pointer ringed
+/// in the words' colour, the one in force in the accent, a ring of paper between.
+fn draw_swatches(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dyn Fn(&str) -> f32) {
+    let a = t.accent;
+    for (c, cr) in item.cards.iter().zip(item.card_rects(r)) {
+        let k = lit(&c.id).min(1.0);
+        if c.chosen {
+            p.round(cr, 5.0, &mut |_, _, d| if d > -2.0 { rgba(a.0, a.1, a.2, 255) } else { 0 });
+        } else if k > 0.01 {
+            p.round(cr, 5.0, &mut |_, _, d| if d > -1.6 { rgba(t.text.0, t.text.1, t.text.2, (200.0 * k) as u8) } else { 0 });
+        }
+        let (cr_r, cg, cb) = c.colour();
+        let sq = Rect::new(cr.x + SWATCH_PAD, cr.y + SWATCH_PAD, cr.w - 2 * SWATCH_PAD, cr.h - 2 * SWATCH_PAD);
+        let pale = (cr_r as u32 * 3 + cg as u32 * 6 + cb as u32) / 10 > 225;
+        let fill = rgba(cr_r, cg, cb, 255);
+        let rim = rgba(t.dim.0, t.dim.1, t.dim.2, 110);
+        p.round(sq, 3.0, &mut |_, _, d| if pale && d > -1.0 { rim } else { fill });
     }
 }
 
@@ -1608,6 +1656,55 @@ mod tests {
         let mut p = Pics(0);
         draw(&mut p, &m, area, &Theme::LIGHT, &|_| 0.0);
         assert_eq!(p.0, 10);
+    }
+
+    /// Word's colour menu (phai-office's เอกสารไผ่, 2026-12-12: "ทำหน้าตาให้มันทันสมัยกว่านี้ เช่น pallet สี"):
+    /// rows of `swatches` are squares of their colours, as wide as ten of them; the `tints` rows lie
+    /// closer (a column of one colour); a click on a square sends its id; its name is its tip.
+    #[test]
+    fn rows_of_colour_swatches_lie_as_word_s_palette() {
+        let row = |from: u8, class: &str| MenuItem::cards((0..10).map(|k| Card::swatch(&format!("c:{}", from + k), &format!("สี {}", from + k), (k * 20, 0, 0), from + k == 13)).collect()).class(class);
+        let items = vec![MenuItem::new("auto", "อัตโนมัติ"), MenuItem::heading("สีของธีม"), row(0, "swatches"), row(10, "swatches tints"), row(20, "swatches tints"), MenuItem::heading("สีมาตรฐาน"), row(30, "swatches")];
+        let m = Menu::from_bar(items, "", Rect::new(100, 20, 80, 30));
+        let area = Rect::new(0, 0, 1200, 800);
+        assert!(m.width >= 10 * (SWATCH + 2 * SWATCH_PAD + CARD_GAP), "as wide as ten squares: {}", m.width);
+        let (_, rows) = m.places(area);
+        let (theme, tint1, tint2) = (m.items[2].card_rects(rows[2]), m.items[3].card_rects(rows[3]), m.items[4].card_rects(rows[4]));
+        assert_eq!((theme[0].w, theme[0].h), (SWATCH + 2 * SWATCH_PAD, SWATCH + 2 * SWATCH_PAD));
+        assert_eq!(tint2[0].y - tint1[0].y, SWATCH + 2 * SWATCH_PAD, "the tints touch, ring to ring");
+        assert!(tint1[0].y - theme[0].y > tint2[0].y - tint1[0].y, "the theme's row stands apart");
+        assert_eq!(m.hit(area, tint1[3].x + 10, tint1[3].y + 10), MenuHit::Item("c:13".into()));
+        assert_eq!(m.items[3].cards[3].colour(), (60, 0, 0));
+        assert!(m.items[3].cards[3].chosen);
+        // drawn: the square in its colour, the one in force ringed in the accent
+        struct Rounds(Vec<(Rect, u32, u32)>);
+        impl Painter for Rounds {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, r: Rect, _: f32, f: &mut dyn FnMut(i32, i32, f32) -> u32) {
+                let (inside, edge) = (f(r.x + r.w / 2, r.y + r.h / 2, -6.0), f(r.x, r.y + r.h / 2, -0.5));
+                self.0.push((r, inside, edge));
+            }
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: Rgb, _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: Rgb) {}
+        }
+        let t = Theme::LIGHT;
+        let mut p = Rounds(Vec::new());
+        draw(&mut p, &m, area, &t, &|_| 0.0);
+        let c = tint1[3];
+        let sq = Rect::new(c.x + SWATCH_PAD, c.y + SWATCH_PAD, SWATCH, SWATCH);
+        assert!(p.0.iter().any(|&(r, inside, _)| r == sq && inside == rgba(60, 0, 0, 255)), "its square in its colour");
+        assert!(p.0.iter().any(|&(r, _, edge)| r == c && edge == rgba(t.accent.0, t.accent.1, t.accent.2, 255)), "ringed in the accent");
+        // white is edged so it is seen on the paper
+        let white = Menu::from_bar(vec![MenuItem::cards(vec![Card::swatch("w", "ขาว", (255, 255, 255), false)]).class("swatches")], "", Rect::new(100, 20, 80, 30));
+        let mut p = Rounds(Vec::new());
+        draw(&mut p, &white, area, &t, &|_| 0.0);
+        assert!(p.0.iter().any(|&(r, inside, edge)| r.w == SWATCH && inside == rgba(255, 255, 255, 255) && edge != inside));
     }
 
     /// Word's shapes gallery (phai-office's ใบไผ่): rows of `icons x2` cards are their pictures at half
