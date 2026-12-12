@@ -1449,26 +1449,48 @@ fn draw_fold(p: &mut dyn Painter, r: Rect, open: bool, t: &Theme) {
     }
 }
 
-/// A person in its card `r` ([`View::People`], lifted from phai-display's login page): a round
-/// picture 52 across (theirs, or the row's icon on the accent's dark), the name under it (cut with
-/// "…" when long: not a first letter, as Phai's loopless Thai ร alone reads as a Latin s), the one
-/// chosen (`on`) on a faint card ringed in the accent, its name bold.
+/// A person in its card `r` ([`View::People`], lifted from phai-display's login page; made
+/// prettier at the owner's word, 2026-12-13: "ปุ่มเลือก user ปรับให้สวยๆ หน่อยสิ"): a round picture 60
+/// across standing on its soft shadow, a drop of the accent lit from above (theirs, or the row's
+/// icon in white), the name on a frosted pill so it reads over any wallpaper, light or dark (cut with
+/// "…" when long: not a first letter, as Phai's loopless Thai ร alone reads as a Latin s). The one
+/// chosen (`on`): a ring of the accent around the drop with a gap, the drop whole, its name bold;
+/// the others a little quieter. No box around it: the ring says it.
 fn draw_person(p: &mut dyn Painter, r: Rect, row: &Row, on: bool, t: &Theme) {
     let a = t.accent;
     let mix = |k: f32, to: u8| ((a.0 as f32 + (to as f32 - a.0 as f32) * k) as u8, (a.1 as f32 + (to as f32 - a.1 as f32) * k) as u8, (a.2 as f32 + (to as f32 - a.2 as f32) * k) as u8);
+    const D: i32 = 60;
+    let disc = Rect::new(r.x + (r.w - D) / 2, r.y + 6, D, D);
+    // its shadow, soft, a little under it
+    p.round(Rect::new(disc.x - 3, disc.y + 2, D + 6, D + 6), (D + 6) as f32 / 2.0, &mut |_, _, d| crate::rgba(0, 0, 0, ((-d / 7.0).clamp(0.0, 1.0) * if on { 70.0 } else { 45.0 }) as u8));
+    // the chosen one's ring, a gap of 3 from the drop
     if on {
-        p.round(r, 16.0, &mut |_, _, d| if d > -1.4 { crate::rgba(a.0, a.1, a.2, 200) } else { crate::rgba(a.0, a.1, a.2, 46) });
+        p.round(disc.grow(6), (D + 12) as f32 / 2.0, &mut |_, _, d| if d > -3.0 { crate::rgba(a.0, a.1, a.2, 255) } else { 0 });
     }
-    let disc = Rect::new(r.x + (r.w - 52) / 2, r.y + 10, 52, 52);
-    let (rim, deep) = (mix(0.5, 255), mix(if on { 0.45 } else { 0.78 }, 0));
-    p.round(disc, 26.0, &mut |_, _, d| if d > -1.4 { crate::rgba(rim.0, rim.1, rim.2, 120) } else { crate::rgba(deep.0, deep.1, deep.2, if on { 235 } else { 200 }) });
+    // the drop: lighter at the top, deeper at the bottom, a bright rim above fading round
+    let (top, bottom) = (mix(0.30, 255), mix(0.35, 0));
+    let alpha = if on { 250.0 } else { 205.0 };
+    p.round(disc, D as f32 / 2.0, &mut |_, y, d| {
+        let k = ((y - disc.y) as f32 / D as f32).clamp(0.0, 1.0);
+        let c = |u: u8, v: u8| (u as f32 + (v as f32 - u as f32) * k) as u8;
+        if d > -1.5 {
+            let lit = (1.0 - k) * 200.0 + 40.0;
+            crate::rgba(255, 255, 255, lit as u8)
+        } else {
+            crate::rgba(c(top.0, bottom.0), c(top.1, bottom.1), c(top.2, bottom.2), alpha as u8)
+        }
+    });
     match &row.picture {
-        Some(pic) if pic.w > 0 && pic.h > 0 && pic.rgba.len() >= pic.w * pic.h * 4 => p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, disc.grow(-8))),
-        _ => p.icon(if row.icon.is_empty() { "user" } else { &row.icon }, disc.x + 14, disc.y + 14, if on { t.text } else { t.dim }),
+        Some(pic) if pic.w > 0 && pic.h > 0 && pic.rgba.len() >= pic.w * pic.h * 4 => p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, disc.grow(-6))),
+        _ => p.icon_sized(if row.icon.is_empty() { "user" } else { &row.icon }, Rect::new(disc.x + 15, disc.y + 15, 30, 30), (255, 255, 255)),
     }
-    let s = fit(p, &row.words, 13.0, on, (r.w - 8) as f32);
+    // the name on its pill
+    let s = fit(p, &row.words, 13.0, on, (r.w - 20) as f32);
     let w = p.width(&s, 13.0, on) as i32;
-    p.text(&s, 13.0, r.x + (r.w - w) / 2, r.y + 88, if on { t.text } else { t.dim }, on);
+    let pill = Rect::new(r.x + (r.w - w - 20) / 2, r.y + 78, w + 20, 23);
+    let m = t.menu;
+    p.round(pill, 11.5, &mut |_, _, d| if d > -1.2 { crate::rgba(t.rim.0, t.rim.1, t.rim.2, if on { 120 } else { 70 }) } else { crate::rgba(m.0, m.1, m.2, if on { 200 } else { 150 }) });
+    p.text(&s, 13.0, pill.x + 10, pill.y + 16, if on { t.text } else { t.dim }, on);
 }
 
 /// The rows view, one under another (a list as it always was, with headings, meters and buttons).
@@ -2327,8 +2349,10 @@ mod tests {
         assert_eq!(hit(r, &l, 20, 450), None, "beside them, no one");
         let mut p = Seen::default();
         draw(&mut p, r, &l, false, "", &crate::Theme::PHAI);
-        assert_eq!(p.rounds.len(), 4, "three pictures and the chosen one's card: {:?}", p.rounds);
-        assert_eq!(p.rounds[1], Rect::new(x0 + 124, 400, PERSON_W, PERSON_H), "the chosen one's card");
+        assert_eq!(p.rounds.len(), 10, "three pictures, each its shadow, drop and name's pill, and the chosen one's ring: {:?}", p.rounds);
+        let drop = Rect::new(x0 + 124 + (PERSON_W - 60) / 2, 406, 60, 60);
+        assert_eq!(p.rounds[4], drop.grow(6), "the chosen one's ring around its drop, no box");
+        assert!(p.rounds.iter().all(|q| q.x >= x0 - 4 && q.bottom() <= 400 + PERSON_H), "within their cards: {:?}", p.rounds);
         assert_eq!(p.icons.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["user", "user", "users"], "the row's icon, else a person");
         assert!(p.words.iter().any(|w| w.0 == "มาลี" && w.2) && p.words.iter().any(|w| w.0 == "สมชาย" && !w.2), "the chosen name bold: {:?}", p.words);
         // the arrows go along the line
