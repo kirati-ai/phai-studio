@@ -157,13 +157,17 @@ pub struct State {
     /// A row's title being typed in place (its place in [`State::rows`], the words so far): keys go
     /// to it ([`key`]); Enter keeps it ([`finish_rename`]), Escape lets it go.
     pub renaming: Option<(usize, String)>,
+    /// The program answers the search itself (Word's Navigation pane: what is typed is looked for in the
+    /// document, its rows the places found, in reading order): every row is shown as given, none sorted
+    /// or left out by the search box's words.
+    pub own_search: bool,
 }
 
 impl State {
     /// The rows the search finds, by their place in [`State::rows`], best first (nothing typed:
     /// all, in order). Grows with the number of rows, never as its square.
     pub fn shown(&self) -> Vec<usize> {
-        if self.search.is_empty() {
+        if self.search.is_empty() || self.own_search {
             return (0..self.rows.len()).collect();
         }
         find::find(&self.search, self.rows.iter().map(|r| [r.title.as_str(), r.words.as_str()]))
@@ -1326,5 +1330,14 @@ mod tests {
             key(None, &mut st, EditKey::Char('ก'));
         }
         assert_eq!(st.renaming.as_ref().unwrap().1.chars().count(), NAME_MAX);
+    }
+
+    /// A pane that answers its own search shows its rows as given, in order, whatever is typed.
+    #[test]
+    fn a_pane_that_answers_its_own_search_shows_its_rows_in_order() {
+        let mut st = State { rows: vec![Row::new("b", "ข้อความ ข", ""), Row::new("a", "อื่น", ""), Row::new("c", "ข", "")], search: "ข".into(), ..State::default() };
+        assert_ne!(st.shown(), [0, 1, 2], "the search box's own filter");
+        st.own_search = true;
+        assert_eq!(st.shown(), [0, 1, 2]);
     }
 }
