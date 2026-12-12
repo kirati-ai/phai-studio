@@ -135,6 +135,52 @@ unsafe extern "system" fn cursor_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _
     unsafe { DefSubclassProc(h, msg, w, l) }
 }
 
+/// How many [`busy`] guards are alive (nested work: the cursor comes back after the outer one).
+static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// While it lives, the program is busy: the wait cursor shows at once - WinForms'
+/// `Cursor.Current = Cursors.WaitCursor` - and when the last one goes, the cursor is what the
+/// window under the mouse says again.
+#[must_use = "the wait cursor lasts only while the guard lives: let _busy = phai_ui::props::busy();"]
+pub struct Busy(());
+
+/// The wait cursor until the guard is dropped, for work done on the UI thread (reading a server,
+/// opening a table): nothing is pumped meanwhile, so Windows asks no window for its cursor and
+/// the wait cursor stays. Nested guards keep it until the outermost ends. Work done on another
+/// thread shows it with the form's own Cursor instead (`ui.form.set_cursor("wait")`, then `""`).
+/// ไทย: เมาส์เป็นรูปรอทันที จนกว่าตัวนี้จะหมดไป ใช้ตอนทำงานบน UI thread เช่น อ่านเซิร์ฟเวอร์ เปิดตาราง
+/// Example: `let _busy = phai_ui::props::busy(); me.load_table(ui);`
+pub fn busy() -> Busy {
+    if BUSY.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+        unsafe {
+            if let Ok(c) = wm::LoadCursorW(None, wm::IDC_WAIT) {
+                wm::SetCursor(Some(c));
+            }
+        }
+    }
+    Busy(())
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if BUSY.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            // The mouse "moved" where it is: Windows asks the window under it for its cursor again
+            // (an arrow, an I-beam over text, a hand over a link), as after a real move.
+            unsafe {
+                let mut p = windows::Win32::Foundation::POINT::default();
+                if wm::GetCursorPos(&mut p).is_ok() {
+                    let _ = wm::SetCursorPos(p.x, p.y);
+                }
+            }
+        }
+    }
+}
+
+/// Whether a [`busy`] guard is alive.
+pub fn is_busy() -> bool {
+    BUSY.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 // --- words ------------------------------------------------------------------------------------
 
 /// TextAlign: `left`, `center` or `right`.
@@ -794,5 +840,22 @@ pub fn apply(h: HWND, name: &str, value: &str) {
             crate::chart::set(h, name, value);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    /// Nested guards: busy until the outermost one goes, then not, whatever the order of work.
+    #[test]
+    fn nested_busy() {
+        assert!(!super::is_busy());
+        let a = super::busy();
+        {
+            let _b = super::busy();
+            assert!(super::is_busy());
+        }
+        assert!(super::is_busy());
+        drop(a);
+        assert!(!super::is_busy());
     }
 }

@@ -130,6 +130,64 @@ pub struct Connection {
     /// The SSH server's key as remembered the first time (`SHA256:...`); a different one is
     /// refused. [`Connection::ssh_check`] gives it.
     pub ssh_host_key: String,
+    /// The server as the person chose it, one of [`PRODUCTS`]' names (`Phai SQL`, `MariaDB`):
+    /// `kind` is only the protocol it speaks. Empty (a connection kept before 2026-12-12): the
+    /// kind's own server ([`Kind::name`]). [`Connection::is_what_was_chosen`] holds the server to it.
+    pub product: String,
+}
+
+/// The servers a connection may be made to, as people know them: the name, the protocol it
+/// speaks, and the port it listens on unless set otherwise. MariaDB, Phai SQL, Percona Server and
+/// TiDB speak MySQL's protocol; CockroachDB, YugabyteDB and TimescaleDB PostgreSQL's; Valkey and
+/// Garnet Redis's. Phai SQL's port is where its server says it listens (phai_sql::server::running)
+/// when one runs on this computer.
+pub const PRODUCTS: [(&str, Kind, u16); 13] = [
+    ("MySQL", Kind::MySql, 3306),
+    ("MariaDB", Kind::MySql, 3306),
+    ("Phai SQL", Kind::MySql, 3306),
+    ("Percona Server", Kind::MySql, 3306),
+    ("TiDB", Kind::MySql, 4000),
+    ("PostgreSQL", Kind::Postgres, 5432),
+    ("CockroachDB", Kind::Postgres, 26257),
+    ("YugabyteDB", Kind::Postgres, 5433),
+    ("TimescaleDB", Kind::Postgres, 5432),
+    ("SQL Server", Kind::SqlServer, 1433),
+    ("Firebird", Kind::Firebird, 3050),
+    ("Redis / Valkey / Garnet", Kind::Redis, 6379),
+    ("MongoDB", Kind::MongoDb, 27017),
+];
+
+/// Which of [`PRODUCTS`] a MySQL-protocol server is, from its version (`8.0.27-PhaiSQL-0.1.0`,
+/// `5.5.5-10.11.6-MariaDB`, `8.0.11-TiDB-v7.5.0`) and its `@@version_comment` (Percona Server's
+/// says so).
+pub fn mysql_product(version: &str, comment: &str) -> &'static str {
+    let v = version.to_ascii_lowercase();
+    if v.contains("phaisql") {
+        "Phai SQL"
+    } else if v.contains("mariadb") {
+        "MariaDB"
+    } else if v.contains("tidb") {
+        "TiDB"
+    } else if comment.to_ascii_lowercase().contains("percona") {
+        "Percona Server"
+    } else {
+        "MySQL"
+    }
+}
+
+/// Which of [`PRODUCTS`] a PostgreSQL-protocol server is, from `SELECT version()`
+/// (`CockroachDB CCL v23.1...`, `PostgreSQL 11.2-YB-2.20...`). TimescaleDB is PostgreSQL with
+/// an extension: this says PostgreSQL for it ([`Connection::is_what_was_chosen`] looks for the
+/// extension).
+pub fn postgres_product(version: &str) -> &'static str {
+    let v = version.to_ascii_lowercase();
+    if v.contains("cockroachdb") {
+        "CockroachDB"
+    } else if v.contains("-yb-") || v.contains("yugabytedb") {
+        "YugabyteDB"
+    } else {
+        "PostgreSQL"
+    }
 }
 
 /// A column of a table, as the server describes it.
@@ -264,8 +322,53 @@ impl Connection {
         let db = if self.database.is_empty() { String::new() } else { format!("/{}", self.database) };
         match self.kind {
             Kind::Sqlite => format!("SQLite · {}", std::path::Path::new(&self.host).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| self.host.clone())),
-            k => format!("{} · {}@{}:{}{}{}", k.name(), self.user, self.host, self.port, db, self.via()),
+            _ => format!("{} · {}@{}:{}{}{}", self.product_name(), self.user, self.host, self.port, db, self.via()),
         }
+    }
+
+    /// The server as chosen: [`Connection::product`], or the kind's own when none was kept.
+    pub fn product_name(&self) -> &str {
+        if self.product.trim().is_empty() {
+            self.kind.name()
+        } else {
+            &self.product
+        }
+    }
+
+    /// Which of [`PRODUCTS`] the server answering is (connecting to ask): for MySQL's and
+    /// PostgreSQL's protocols, read from what it says of itself; for the others, the one there is.
+    pub fn identify(&self) -> Result<String, String> {
+        match self.kind {
+            Kind::MySql => {
+                let version = self.test()?;
+                let comment = self.strings(None, "SELECT @@version_comment", &[]).ok().and_then(|r| r.into_iter().next()).and_then(|r| r.into_iter().next()).unwrap_or_default();
+                Ok(mysql_product(&version, &comment).to_string())
+            }
+            Kind::Postgres => {
+                let v = self.strings(None, "SELECT version()", &[])?.into_iter().next().and_then(|r| r.into_iter().next()).unwrap_or_default();
+                Ok(postgres_product(&v).to_string())
+            }
+            _ => {
+                self.test()?;
+                Ok(self.product_name().to_string())
+            }
+        }
+    }
+
+    /// The server is the one chosen ([`Connection::product_name`]): Ok, or what it is instead.
+    /// Nothing near is taken for it: MySQL is not MariaDB, Percona Server or Phai SQL, though they
+    /// speak one protocol. TimescaleDB is a PostgreSQL server that has the extension.
+    pub fn is_what_was_chosen(&self) -> Result<Result<(), String>, String> {
+        let is = self.identify()?;
+        let want = self.product_name();
+        if is == want {
+            return Ok(Ok(()));
+        }
+        if want == "TimescaleDB" && is == "PostgreSQL" {
+            let has = !self.strings(None, "SELECT 1 FROM pg_available_extensions WHERE name = 'timescaledb'", &[])?.is_empty();
+            return Ok(if has { Ok(()) } else { Err(is) });
+        }
+        Ok(Err(is))
     }
 
     /// ` via <the tunnel's host>` or ` via SSH <host>`, or nothing when the connection is direct.
@@ -817,7 +920,7 @@ pub fn code_for(c: &Connection, table: Option<(&str, &[Column])>) -> String {
     s.push_str(&format!("        host: {:?}.into(),\n        port: {},\n        user: {:?}.into(),\n", c.host, c.port, c.user));
     s.push_str("        // The password from the environment (PHAI_DB_PASSWORD), not from the code.\n");
     s.push_str("        password: std::env::var(\"PHAI_DB_PASSWORD\").unwrap_or_default(),\n");
-    s.push_str(&format!("        database: {:?}.into(),\n        ssl: {},\n        trust_cert: {},\n        kind: phai_data::Kind::{:?},\n    }}\n}}\n", c.database, c.ssl, c.trust_cert, c.kind));
+    s.push_str(&format!("        database: {:?}.into(),\n        ssl: {},\n        trust_cert: {},\n        kind: phai_data::Kind::{:?},\n        product: {:?}.into(),\n        ..Default::default()\n    }}\n}}\n", c.database, c.ssl, c.trust_cert, c.kind, c.product_name()));
     if let Some((t, cols)) = table {
         let names: Vec<String> = cols.iter().map(|col| c.q(&col.name)).collect();
         let fields: Vec<String> = cols.iter().map(|c| format!("    pub {}: {},", rust_field(&c.name), rust_type(&c.ty, c.nullable))).collect();
@@ -941,9 +1044,9 @@ pub fn to_lines(list: &[Connection]) -> String {
             // a tab or a line break in a field would split the line: kept out
             let f = |t: &str| t.replace(['\t', '\n', '\r'], " ");
             format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 c.host, c.port, c.user, c.database, c.ssl as u8, pw, c.trust_cert as u8, c.kind.word(), c.tunnel, key,
-                f(&c.ssh), ssh_pw, f(&c.ssh_key_file), f(&c.ssh_host_key)
+                f(&c.ssh), ssh_pw, f(&c.ssh_key_file), f(&c.ssh_host_key), f(&c.product)
             )
         })
         .collect::<Vec<_>>()
@@ -979,6 +1082,7 @@ pub fn from_lines(text: &str) -> Vec<Connection> {
                 ssh_password: secret(11).unwrap_or_default(),
                 ssh_key_file: f.get(12).map(|t| t.to_string()).unwrap_or_default(),
                 ssh_host_key: f.get(13).map(|t| t.to_string()).unwrap_or_default(),
+                product: f.get(14).map(|t| t.to_string()).unwrap_or_default(),
             })
         })
         .collect()
@@ -987,6 +1091,28 @@ pub fn from_lines(text: &str) -> Vec<Connection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What servers say of themselves (MySQL 8.0.27, Phai SQL, MariaDB, TiDB, Percona Server,
+    /// PostgreSQL, CockroachDB, YugabyteDB), each named as chosen; and the product kept in the
+    /// settings' lines, an older line (no product) read as the kind's own.
+    #[test]
+    fn products_named_and_kept() {
+        assert_eq!(mysql_product("8.0.27", "MySQL Community Server - GPL"), "MySQL");
+        assert_eq!(mysql_product("8.0.27-PhaiSQL-0.1.0", "Phai SQL"), "Phai SQL");
+        assert_eq!(mysql_product("5.5.5-10.11.6-MariaDB-0+deb12u1", "Debian 12"), "MariaDB");
+        assert_eq!(mysql_product("8.0.11-TiDB-v7.5.0", "TiDB Server"), "TiDB");
+        assert_eq!(mysql_product("8.0.35-27", "Percona Server (GPL), Release 27"), "Percona Server");
+        assert_eq!(postgres_product("PostgreSQL 16.2 on x86_64-pc-linux-gnu"), "PostgreSQL");
+        assert_eq!(postgres_product("CockroachDB CCL v23.1.11 (x86_64-pc-linux-gnu)"), "CockroachDB");
+        assert_eq!(postgres_product("PostgreSQL 11.2-YB-2.20.1.0-b0 on x86_64-pc-linux-gnu"), "YugabyteDB");
+        let c = Connection { host: "127.0.0.1".into(), port: 3307, user: "admin".into(), kind: Kind::MySql, product: "Phai SQL".into(), ..Default::default() };
+        assert_eq!(c.label(), "Phai SQL · admin@127.0.0.1:3307");
+        let back = from_lines(&to_lines(std::slice::from_ref(&c)));
+        assert_eq!(back[0].product, "Phai SQL");
+        let old = from_lines("127.0.0.1\t3306\troot\t\t0\t\t0\tmysql");
+        assert_eq!(old[0].product_name(), "MySQL");
+        assert_eq!(old[0].label(), "MySQL · root@127.0.0.1:3306");
+    }
 
     #[test]
     fn names_values_and_code() {
