@@ -100,6 +100,12 @@ same in Output.) It ends with 1 when it sees something. **If it says:**
    someone else has changed and not committed (wait, or say so); `git add` by name; the commit message saying it
    is Studio's work; the change written in that project's handoff; its tests run. Pushing stays with the
    maintainers, as always.
+8. **Changed, then committed.** Whoever changes the other side (a child changing Studio, Studio changing a
+   child) commits that change there in the same session, its tests passing; nothing is left uncommitted in
+   another's repository. Work that must stop partway is written in that repository's handoff too (whose work,
+   what is done, what is left), not only in its own. A release of Studio takes into its `Cargo.lock` only what
+   CI can build: a project Studio reads by path (phai-os, phai-sql) must have pushed what the lock names, or
+   the lock keeps Studio's own changes alone.
 
 ## This repository
 
