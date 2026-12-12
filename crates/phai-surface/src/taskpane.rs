@@ -837,7 +837,9 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
             }
         }
         (None, _) if b.w > 0 && pl.count == 0 && b.h >= u(30) => {
-            let say = if st.rows.is_empty() { if spec.empty.is_empty() { NO_ROWS.to_string() } else { spec.empty.clone() } } else { format!("{NO_RESULT} «{}»", st.search) };
+            // a pane that answers its own search found nothing: that is said, not that it has no rows
+            let none_found = st.own_search && !st.search.is_empty();
+            let say = if st.rows.is_empty() && !none_found { if spec.empty.is_empty() { NO_ROWS.to_string() } else { spec.empty.clone() } } else { format!("{NO_RESULT} «{}»", st.search) };
             let s = fit(p, &say, small(), false, (b.w - u(16)) as f32);
             p.text(&s, small(), b.x + u(8), b.y + u(20), t.dim, false);
         }
@@ -1339,5 +1341,11 @@ mod tests {
         assert_ne!(st.shown(), [0, 1, 2], "the search box's own filter");
         st.own_search = true;
         assert_eq!(st.shown(), [0, 1, 2]);
+        // nothing found: said so, not "no rows yet"
+        st.rows.clear();
+        st.open = true;
+        let mut p = Mono::default();
+        draw(&mut p, R, &parse("การนำทาง | ค้นหาในเอกสาร"), Some(&st), &Theme::default(), "t.empty", &|_| 0.0);
+        assert!(p.words.iter().any(|w| w.contains("«ข»")) && !p.words.iter().any(|w| w == NO_ROWS), "{:?}", p.words);
     }
 }
