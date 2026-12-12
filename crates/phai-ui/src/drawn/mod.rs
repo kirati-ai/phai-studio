@@ -1826,6 +1826,8 @@ mod run_unix {
         wl.call(xdg, "get_toplevel", vec![Arg::NewId(top)], &[])?;
         wl.call(top, "set_title", vec![Arg::String(Some(title.into()))], &[])?;
         wl.call(top, "set_app_id", vec![Arg::String(Some(app_id.into()))], &[])?;
+        // whether the program asked for full screen (Order::Fullscreen turns it on and off)
+        let mut full_screen = false;
         if prog.maximized() {
             wl.call(top, "set_maximized", vec![], &[])?;
         }
@@ -2053,6 +2055,16 @@ mod run_unix {
                         return Ok(());
                     }
                     Order::Minimize => wl.call(top, "set_minimized", vec![], &[])?,
+                    // full screen and back, as on Windows (a video player's, a slideshow's); the
+                    // desktop answers with a configure at the screen's size (no output: its choice)
+                    Order::Fullscreen => {
+                        full_screen = !full_screen;
+                        if full_screen {
+                            wl.call(top, "set_fullscreen", vec![Arg::Object(0)], &[])?
+                        } else {
+                            wl.call(top, "unset_fullscreen", vec![], &[])?
+                        }
+                    }
                     _ => {}
                 }
                 dirty = true;
