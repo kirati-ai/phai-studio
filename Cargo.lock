@@ -1445,6 +1445,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-bluetooth"
+version = "0.1.0"
+
+[[package]]
 name = "phai-chart"
 version = "0.2.26"
 
@@ -1503,9 +1507,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-discover"
+version = "0.1.0"
+
+[[package]]
 name = "phai-display"
 version = "0.1.0"
 dependencies = [
+ "phai-bluetooth",
  "phai-crypto",
  "phai-directory",
  "phai-drm",
@@ -1517,10 +1526,12 @@ dependencies = [
  "phai-install",
  "phai-ipc",
  "phai-json",
+ "phai-print",
  "phai-surface",
  "phai-sys",
  "phai-wayland",
  "phai-wifi",
+ "phai-x11",
 ]
 
 [[package]]
@@ -1577,6 +1588,10 @@ name = "phai-gzip"
 version = "0.1.0"
 
 [[package]]
+name = "phai-http"
+version = "0.1.0"
+
+[[package]]
 name = "phai-icon"
 version = "0.2.26"
 
@@ -1590,6 +1605,16 @@ dependencies = [
 [[package]]
 name = "phai-init"
 version = "0.1.0"
+dependencies = [
+ "phai-initramfs",
+]
+
+[[package]]
+name = "phai-initramfs"
+version = "0.1.0"
+dependencies = [
+ "phai-gzip",
+]
 
 [[package]]
 name = "phai-input"
@@ -1600,6 +1625,7 @@ name = "phai-install"
 version = "0.1.0"
 dependencies = [
  "phai-fs",
+ "phai-initramfs",
  "phai-sys",
 ]
 
@@ -1620,6 +1646,16 @@ name = "phai-pack"
 version = "0.2.26"
 dependencies = [
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "phai-print"
+version = "0.1.0"
+dependencies = [
+ "phai-discover",
+ "phai-font",
+ "phai-gzip",
+ "phai-http",
 ]
 
 [[package]]
@@ -1781,6 +1817,10 @@ dependencies = [
  "phai-dbus",
  "phai-sys",
 ]
+
+[[package]]
+name = "phai-x11"
+version = "0.1.0"
 
 [[package]]
 name = "phai-xml"
