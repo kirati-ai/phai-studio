@@ -28,6 +28,7 @@ pub mod dock;
 pub mod document;
 pub mod edit;
 pub mod find;
+pub mod folders;
 pub mod genie;
 pub mod grid;
 pub mod keytips;
