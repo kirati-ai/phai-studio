@@ -39,6 +39,9 @@ pub struct Doc {
     pub caret: Option<(usize, Rect)>,
     /// The words chosen: rectangles on pages, lit in the accent.
     pub chosen: Vec<(usize, Rect)>,
+    /// The places a search found (Word's Navigation pane: every one lit in yellow under the words chosen),
+    /// rectangles on pages; empty: none.
+    pub found: Vec<(usize, Rect)>,
     /// Each page's picture as the program drew it (any size: drawn to fill the page), by page.
     pub pictures: std::collections::HashMap<usize, Picture>,
     /// The width of a column beside each page's right edge, in the page's own pixels at 100 %
@@ -67,7 +70,7 @@ impl Default for Doc {
 impl Doc {
     /// `pages` pages of A4 (210 x 297 mm) at 100 %.
     pub fn a4(pages: usize) -> Doc {
-        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new(), web: false }
+        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), found: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new(), web: false }
     }
 
     /// The grey above, between and below the pages: none in web layout.
@@ -384,6 +387,12 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Doc, t: &Theme) {
 /// and the caret, blinking with `phase` (seconds) while the control has the keyboard.
 pub fn draw_over(p: &mut dyn Painter, r: Rect, d: &Doc, focused: bool, phase: f32, t: &Theme) {
     let a = t.accent;
+    // the places found, under the words chosen: Word's yellow, as a highlighter (the same on every theme)
+    for &(page, c) in &d.found {
+        if let Some(s) = overlap(d.to_screen(r, page, c), r) {
+            p.fill(s, crate::rgba(255, 214, 0, 110));
+        }
+    }
     for &(page, c) in &d.chosen {
         if let Some(s) = overlap(d.to_screen(r, page, c), r) {
             p.fill(s, crate::rgba(a.0, a.1, a.2, if focused { 90 } else { 50 }));
@@ -433,6 +442,40 @@ mod tests {
         }
         assert_eq!(around(Rect::new(0, 0, 10, 10), Rect::new(50, 50, 5, 5)), vec![Rect::new(0, 0, 10, 10)], "apart: all of it");
         assert!(around(Rect::new(0, 0, 10, 10), Rect::new(-5, -5, 30, 30)).is_empty(), "covered: none");
+    }
+
+    /// The places found are lit yellow, under the words chosen (which stay the accent's); none: nothing.
+    #[test]
+    fn places_found_are_lit_yellow_under_the_words_chosen() {
+        struct Fills(Vec<(Rect, u32)>);
+        impl Painter for Fills {
+            fn fill(&mut self, r: Rect, c: u32) {
+                self.0.push((r, c));
+            }
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, _: &str, _: f32, _: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                0.0
+            }
+            fn width(&mut self, _: &str, _: f32, _: bool) -> f32 {
+                0.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let r = Rect::new(0, 0, 900, 600);
+        let mut d = Doc::a4(1);
+        let mut none = Fills(Vec::new());
+        draw_over(&mut none, r, &d, false, 0.9, &Theme::default());
+        assert!(none.0.is_empty(), "nothing found, nothing chosen: nothing drawn");
+        d.found = vec![(0, Rect::new(100, 100, 60, 20)), (0, Rect::new(100, 200, 60, 20))];
+        d.chosen = vec![(0, Rect::new(100, 200, 60, 20))];
+        let mut f = Fills(Vec::new());
+        draw_over(&mut f, r, &d, false, 0.9, &Theme::default());
+        let yellow = crate::rgba(255, 214, 0, 110);
+        assert_eq!(f.0.iter().filter(|(_, c)| *c == yellow).count(), 2, "{:?}", f.0);
+        assert_eq!(f.0.len(), 3);
+        assert_ne!(f.0[2].1, yellow, "the words chosen drawn last, over the yellow, in the accent");
+        assert_eq!(f.0[2].0, d.to_screen(r, 0, Rect::new(100, 200, 60, 20)));
     }
 
     #[test]
