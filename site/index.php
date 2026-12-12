@@ -246,6 +246,16 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.26', '12 ธ.ค. 2569', [
+            'phai-ui ทำงานได้ทั้งบน Windows และ Linux: รวมหน้าต่างและ event ของทุกโปรแกรมไผ่เป็นชั้นเดียว ฟอร์มที่ออกแบบสำหรับ Windows build ไปรันบน Linux ได้โดยไม่ต้องแก้ และ Build > Platform เลือกได้ว่าจะ build ให้ Windows, Linux (x86-64) หรือ Linux (ARM64) ฟอร์ม Windows ปรับตามจอที่ scale ต่างกันเมื่อลากหน้าต่างข้ามจอ',
+            'ชื่อไทยขึ้นก่อนทุกที่: สตูดิโอไผ่ · Phai Studio ทั้งชื่อหน้าต่าง หน้า About และตัวติดตั้ง และ Publish ใส่ชื่อที่คนเห็นของโปรแกรมเราได้แบบเดียวกัน',
+            'control แบบโปรแกรมสำนักงาน: ตารางแบบสเปรดชีต (A ถึง XFD กว่าล้านแถว รูปแบบเซลล์ ผสานเซลล์ ปุ่มตัวกรอง จุดลากเติม แถบข้อมูลและชุดไอคอน) ริบบอนที่มีแท็บตามบริบท แกลเลอรีสไตล์ และ KeyTips (กด Alt) หน้า File แบบ Backstage บานงานด้านซ้าย ขวา หรือล่างที่ค้นหาได้ และหน้าต่างโต้ตอบหลายหน้าที่ออกแบบในฟอร์มเอง ([[dialog]]) พร้อมปุ่มตัวเลือกกลมและช่องติ๊กสามสถานะ',
+            'รายการทำได้มากขึ้น: ต้นไม้พับได้ ช่องติ๊ก รูปหน้าคน แท็กสี เครื่องหมาย (แนบไฟล์ ธง ความสำคัญ) ปุ่มที่ขึ้นเมื่อชี้ แถวตัวหนา ข้อความหลายบรรทัด คำที่ค้นเจอเป็นสีเด่น และ treemap กราฟวางบนฟอร์มของ Phai OS ได้ ป้ายค่าไม่ชนกัน มี error bar เส้นแนวโน้ม ตารางข้อมูล',
+            'ทุกกล่องข้อความเลิกทำ/ทำซ้ำได้ (Ctrl+Z, Ctrl+Y) ซูมข้อความด้วย Ctrl+ล้อเมาส์ มีคำแนะนำ (tip) และ Project > Icons วาดและแก้ไอคอนของโปรเจกต์ phai-icon ทำไฟล์ .ico จาก SVG ได้',
+            'ฟอร์มของ Phai OS: หลายภาษาด้วยตารางข้อความ หน้าตาที่ผู้ใช้ตั้งเอง (6 ธีม สว่าง มืด ตามเวลา สีเน้น ภาพพื้นหลัง) ป่าไผ่และกระจกฝ้าวาดด้วยการ์ดจอ คลิปบอร์ดร่วมกับโปรแกรมอื่น และหน้าจอของ Phai Desktop (เมนูไผ่ Alt+Tab Snap การตั้งค่าด่วน หน้าเข้าสู่ระบบ ตัวติดตั้ง กรอบหน้าต่าง) ออกแบบด้วย Studio ทั้งหมด',
+            'phai-data เลือก server ตามชื่อที่คนรู้จัก (MySQL, MariaDB, Phai SQL, Percona, TiDB, PostgreSQL, CockroachDB, YugabyteDB, TimescaleDB...) และไม่ยอมต่อถ้า server ที่เจอไม่ตรงกับที่เลือก phai_ui::props::busy() ให้เมาส์เป็นรูปรอระหว่างทำงาน phai-update ตรวจลายเซ็นของผู้ทำก่อนติดตั้ง และตัวแก้โค้ดใส่สีให้หน้า .phs',
+            'แก้: label กระพริบเมื่อข้อความเปลี่ยน ฟอร์มที่อยู่ในหน้าต่างอื่นแสดงพื้นหลังผิด และชื่อบน chip ถูกตัด',
+        ]],
         ['0.2.25', '7 ธ.ค. 2569', [
             'คลังธีม (Tools > Theme > Theme Gallery): ธีมสำเร็จรูป 10 ชุด (ไผ่, แก้วไผ่, ป่าไผ่, มหาสมุทร, ราชา, อาทิตย์ตก, กุหลาบ, เขียวน้ำทะเล, แกรไฟต์, กระดาษ) แต่ละชุดมีโหมดมืด เลือกแล้วเปลี่ยนทั้งโปรเจกต์ด้วยบรรทัด @import บรรทัดเดียว ได้หน้าตาเดียวกันทั้งบน Windows เว็บ และ Phai OS นำเข้าชุดธีมของคนอื่นหรือเก็บธีมของเราไว้ใช้ครั้งหน้าได้ ธีมเปลี่ยนตามโหมดสว่าง มืด หรือคอนทราสต์สูงของเครื่องเอง และช่อง Properties มี Intent, Look, Size ใต้ Class',
             'Theme Editor ดูตัวอย่างได้ทั้งบน Windows, Phai OS และเว็บพร้อมกัน แก้ได้ทุก control และแก้แยกโหมดสว่าง มืด คอนทราสต์สูง',
@@ -552,6 +562,16 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.26', '12 Dec 2026', [
+            'phai-ui on Windows and on Linux: one layer of windows and events for every Phai program; a form designed for Windows builds for Linux unchanged, and Build > Platform builds for Windows, Linux (x86-64) or Linux (ARM64); Windows forms follow a screen of another scale when dragged across',
+            'The Thai name first wherever it is shown: สตูดิโอไผ่ · Phai Studio in the window\'s title, About and the setup; Publish gives your program the same',
+            'Office-style controls: a spreadsheet grid (A to XFD, over a million rows, cell looks, merged cells, filter buttons, the fill handle, data bars and icon sets), a ribbon with contextual tabs, style galleries and KeyTips (press Alt), a Backstage File page, task panes on the left, right or bottom with their own search, and dialogs of pages designed in the form itself ([[dialog]]) with radio buttons and three-state tick boxes',
+            'Richer lists: folding trees, tick boxes, people\'s faces, colour tags, marks (attachment, flag, importance), tools that show on hover, strong rows, words over several lines, found words lit; a treemap; charts on Phai OS forms, labels that never collide, error bars, trends and a data table',
+            'Undo and redo in every text box (Ctrl+Z, Ctrl+Y), text zoom with Ctrl and the wheel, tips, and Project > Icons to draw and change a project\'s icons; phai-icon makes an .ico from an SVG',
+            'Phai OS forms: several languages through string tables, a look of the person\'s own (6 themes, light, dark or by the time, an accent, a wallpaper), the bamboo grove and frosted glass on the graphics card, the clipboard shared with other programs, and Phai Desktop\'s screens (the Phai menu, Alt+Tab, Snap, quick settings, the login page, the installer, window frames) all designed in Studio',
+            'phai-data chooses a server by the name people know (MySQL, MariaDB, Phai SQL, Percona, TiDB, PostgreSQL, CockroachDB, YugabyteDB, TimescaleDB...) and refuses one that is not what was chosen; phai_ui::props::busy() shows the wait cursor while work runs; phai-update checks its maker\'s signature before installing; the editor colours .phs pages',
+            'Fixed: a label flickering when its words change, a form inside another window showing the wrong background, names cut on chips',
+        ]],
         ['0.2.25', '7 Dec 2026', [
             'Theme Gallery (Tools > Theme > Theme Gallery): 10 ready themes (Bamboo, Phai Glass, Bamboo Grove, Ocean, Royal, Sunset, Rose, Teal, Graphite, Paper), each with its dark mode; choosing one changes the whole project through one @import line, the same on Windows, the web and Phai OS; import someone\'s theme pack or keep your own for next time; a theme follows the computer\'s light, dark or high-contrast mode; Properties has Intent, Look and Size under Class',
             'The Theme Editor previews on Windows, Phai OS and the web at once, edits every control, and each mode (light, dark, high contrast) on its own',

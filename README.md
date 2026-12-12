@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.25</b> (7 ธ.ค. 2569 · 2026-12-07)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.26</b> (12 ธ.ค. 2569 · 2026-12-12)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -47,7 +47,7 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 ### เริ่มใช้
 
 1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
-2. ดาวน์โหลด `PhaiStudio-0.2.25-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. ดาวน์โหลด `PhaiStudio-0.2.26-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
 3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
 
@@ -91,7 +91,7 @@ your own machine, running on old hardware, depending on no one's service that co
 ### Getting started
 
 1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
-2. Download `PhaiStudio-0.2.25-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. Download `PhaiStudio-0.2.26-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    and run it. It installs for you alone and needs no administrator.
 3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
 
@@ -121,6 +121,16 @@ button { border-radius: 10px; }
 <a id="whats-new"></a>
 
 ## มีอะไรใหม่ / What's new
+
+**v0.2.26** (2026-12-12)
+- phai-ui ทำงานทั้งบน Windows และ Linux: หน้าต่างและ event ชั้นเดียวสำหรับทุกโปรแกรม Build > Platform เลือก Windows, Linux (x86-64), Linux (ARM64) ได้ / phai-ui on Windows and Linux: one layer of windows and events for every program; Build > Platform offers Windows, Linux (x86-64) and Linux (ARM64)
+- ชื่อไทยขึ้นก่อน: สตูดิโอไผ่ · Phai Studio / the Thai name first: สตูดิโอไผ่ · Phai Studio
+- ตารางแบบสเปรดชีต ริบบอนที่มีแท็บตามบริบทและ KeyTips หน้า File แบบ Backstage บานงาน (task pane) หน้าต่างโต้ตอบหลายหน้าที่ออกแบบในฟอร์ม / a spreadsheet grid, a ribbon with contextual tabs and KeyTips, a Backstage File page, task panes, dialogs of pages designed in the form
+- รายการทำได้มากขึ้น (ต้นไม้ ช่องติ๊ก รูปคน แท็ก เครื่องหมาย ปุ่มที่ขึ้นเมื่อชี้) treemap และกราฟบนฟอร์มของ Phai OS / richer lists (trees, tick boxes, faces, tags, marks, tools on hover), a treemap, and charts on Phai OS forms
+- เลิกทำ/ทำซ้ำในทุกกล่องข้อความ ซูมข้อความ คำแนะนำ (tip) และ Project > Icons วาดไอคอนของโปรเจกต์ / undo and redo in every text box, text zoom, tips, and Project > Icons to draw a project's icons
+- ฟอร์มของ Phai OS หลายภาษา หน้าตาที่ผู้ใช้ตั้งเอง และหน้าจอของ Phai Desktop ออกแบบใน Studio ทั้งหมด / Phai OS forms in several languages, a look of the person's own, and Phai Desktop's screens all designed in Studio
+- phai-data เลือก server ตามชื่อ (MariaDB, Phai SQL, TiDB, CockroachDB...) และไม่ยอมต่อถ้าไม่ตรง เมาส์รูปรอด้วย busy() / phai-data chooses a server by name (MariaDB, Phai SQL, TiDB, CockroachDB...) and refuses one that is not it; a wait cursor with busy()
+- แก้: label กระพริบเมื่อคำเปลี่ยน ชื่อบน chip ถูกตัด / fixed: a label flickering when its words change, names cut on chips
 
 **v0.2.25** (2026-12-07)
 - คลังธีม 10 ชุด แต่ละชุดมีโหมดมืด เปลี่ยนทั้งโปรเจกต์ด้วย @import บรรทัดเดียว ธีมตามโหมดสว่าง/มืด/คอนทราสต์สูงของเครื่อง / a Theme Gallery of 10 themes, each with its dark mode, one @import line for the whole project; themes follow the computer's light, dark or high-contrast mode
