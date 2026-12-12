@@ -822,7 +822,9 @@ impl Menu {
         let rows = (row(), head());
         let h = item.sub.iter().map(|s| s.tall(rows)).sum::<i32>() + PAD * 2;
         let widest = item.sub.iter().map(|s| letters(&s.words) * 8).max().unwrap_or(0);
-        let w = (widest + 48).clamp(200, 360).min(room.w.max(0));
+        // a row of pictures (a palette's squares) as wide as they need, as the menu itself is
+        let cards = item.sub.iter().filter(|s| !s.cards.is_empty()).map(|s| s.cards.len() as i32 * (s.card_size().0 + CARD_GAP) + 24).max().unwrap_or(0);
+        let w = (widest + 48).clamp(200, 360).max(cards).min(room.w.max(0));
         let x = if f.paper.right() - 1 + w <= room.right() { f.paper.right() - 1 } else { (f.paper.x + 1 - w).max(room.x) };
         let y = (r.y - PAD).min(room.bottom() - h).max(room.y);
         let mut at = y + PAD;
@@ -948,6 +950,11 @@ impl Menu {
         if let (Some(i), Some((paper, places))) = (self.sub_open, self.sub_frame(area)) {
             if paper.contains(x, y) {
                 return match self.items[i].sub.iter().zip(places).find(|(_, r)| r.contains(x, y)) {
+                    // a row of pictures in it: the one under the pointer
+                    Some((s, r)) if !s.cards.is_empty() => match s.cards.iter().zip(s.card_rects(r)).find(|(_, cr)| cr.contains(x, y)) {
+                        Some((c, _)) => MenuHit::Item(c.id.clone()),
+                        None => MenuHit::Inside,
+                    },
                     Some((s, _)) if s.choosable() => MenuHit::Item(s.id.clone()),
                     _ => MenuHit::Inside,
                 };
@@ -2562,6 +2569,27 @@ clock | อา. 6 ธ.ค.  14:05";
         let (side, _) = m.sub_frame(area).unwrap();
         assert_eq!(side.right(), paper.x + 1);
         assert!(side.x >= 0);
+    }
+
+    /// A side menu holding a row of pictures (เอกสารไผ่'s สีขีดเส้นใต้: a palette's squares): wide enough for
+    /// all of them, and a press on one chooses that one (not the row).
+    #[test]
+    fn a_side_menu_s_squares_are_chosen_one_by_one() {
+        let pic = || crate::Picture::new(18, 18, vec![200; 18 * 18 * 4]);
+        let squares: Vec<Card> = (0..10).map(|i| Card { id: format!("ul:{i}"), words: format!("สี {i}"), picture: pic(), chosen: false }).collect();
+        let sub = vec![MenuItem::new("ul:auto", "อัตโนมัติ"), MenuItem::cards(squares).class("swatches")];
+        let items = vec![MenuItem::new("single", "เส้นเดียว"), MenuItem::new("ul_colour", "สีขีดเส้นใต้").sub(sub)];
+        let area = Rect::new(0, 0, 1000, 700);
+        let mut m = Menu::new(items, 200, 40);
+        let (_, rows) = m.places(area);
+        m.point(area, rows[1].x + 10, rows[1].y + 5);
+        let (side, places) = m.sub_frame(area).unwrap();
+        let cards = m.items[1].sub[1].card_rects(places[1]);
+        assert_eq!(cards.len(), 10);
+        assert!(cards.iter().all(|c| c.right() <= side.right()), "every square on the sheet: {side:?} {cards:?}");
+        assert_eq!(m.hit(area, cards[3].x + 2, cards[3].y + 2), MenuHit::Item("ul:3".into()));
+        assert_eq!(m.hit(area, cards[9].x + 2, cards[9].y + 2), MenuHit::Item("ul:9".into()));
+        assert_eq!(m.hit(area, places[0].x + 10, places[0].y + 5), MenuHit::Item("ul:auto".into()));
     }
 
     /// A menu hanging from a top bar's title (Phai Desktop's ไผ่): its top at the title's bottom,
