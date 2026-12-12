@@ -115,8 +115,23 @@ pub struct Places {
     pub person: Rect,
 }
 
-/// A cell of the grid.
-pub const CELL: (i32, i32) = (88, 76);
+/// A cell of the grid: room for the icon and its name on two lines (a long name, จัดการเซิร์ฟเวอร์ไผ่,
+/// is broken between words rather than cut; phai-os, 2026-12-12).
+pub const CELL: (i32, i32) = (88, 90);
+
+/// A program's name in its cell, `room` pixels wide at 12 px: one line when it fits, else two broken
+/// between words (the painter's breaks, so Thai between its words), the second cut with … when it is
+/// still too long.
+pub fn name_lines(p: &mut dyn Painter, s: &str, room: f32) -> Vec<String> {
+    if p.width(s, 12.0, false) <= room {
+        return vec![s.to_string()];
+    }
+    let lines = crate::edit::wrap(p, s, 12.0, room);
+    match lines.as_slice() {
+        [(a, b), _, ..] => vec![s[*a..*b].trim_end().to_string(), fit(p, s[*b..].trim_start(), 12.0, false, room)],
+        _ => vec![fit(p, s, 12.0, false, room)],
+    }
+}
 
 /// The words of the panel, in Thai or in English.
 fn words(english: bool) -> [&'static str; 6] {
@@ -165,7 +180,7 @@ pub fn width_for(cols: usize, l: &Launcher) -> i32 {
 pub fn places(r: Rect, l: &Launcher, english: bool) -> Places {
     // a cell: the icon (32) and its name under it, the name's room grown with the words
     let cw = tx(l, CELL.0);
-    let ch = CELL.1 - 18 + tx(l, 18);
+    let ch = CELL.1 - 32 + tx(l, 32);
     let cols = cols(r, l) as i32;
     let panel = r;
     let pw = panel.w;
@@ -379,12 +394,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &Launcher, t: &Theme, english: bool
                 } else if over > 0.01 {
                     p.round(*ir, 10.0, &mut |_, _, _| t.lit((over * 30.0) as u8));
                 }
-                // its icon at 32; its name under it, regular weight, cut with … when too long
+                // its icon at 32; its name under it, regular weight, on two lines when it is long
                 let place = Rect::new(ir.x + (ir.w - 32) / 2, ir.y + 8, 32, 32);
                 app_icon(p, a, place, if on { t.accent } else { t.text });
-                let name = fit(p, &a.words, 12.0, false, (ir.w - 6) as f32);
-                let nw = p.width(&name, 12.0, false) as i32;
-                p.text(&name, 12.0, ir.x + (ir.w - nw) / 2, ir.y + 44 + tx(l, 14), t.text, false);
+                for (k, name) in name_lines(p, &a.words, (ir.w - 6) as f32).iter().enumerate() {
+                    let nw = p.width(name, 12.0, false) as i32;
+                    p.text(name, 12.0, ir.x + (ir.w - nw) / 2, ir.y + 44 + tx(l, 14) + k as i32 * tx(l, 16), t.text, false);
+                }
             }
             Item::Group(g) => {
                 // a card of the group's first four programs, its name inside it at the foot
@@ -472,6 +488,33 @@ mod tests {
 
     /// Larger words (the desktop's text size, phai-display's 11 to 24 px): the cells, the field and
     /// the rows grow with them, as phai-display's own panel did; everything still in the panel.
+    #[test]
+    fn a_long_name_takes_two_lines_broken_between_words() {
+        struct Mono;
+        impl Painter for Mono {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        // 7 px a letter: "Phai Server " (a line keeps the space it breaks after, as edit::wrap does) is 84
+        let room = 90.0;
+        assert_eq!(name_lines(&mut Mono, "Phai Files", room), vec!["Phai Files"], "one line when it fits");
+        assert_eq!(name_lines(&mut Mono, "Phai Server Manager", room), vec!["Phai Server", "Manager"]);
+        let three = name_lines(&mut Mono, "Phai Server Manager Of The Whole Office", room);
+        assert_eq!(three.len(), 2, "never more than two lines");
+        assert!(three[1].ends_with('…') && Mono.width(&three[1], 12.0, false) <= room, "{three:?}");
+        // the grid has room for both lines under the icon
+        let l = Launcher::default();
+        assert!(44 + tx(&l, 14) + tx(&l, 16) + 4 <= CELL.1 - 4, "the second line inside its cell");
+    }
+
     #[test]
     fn the_panel_grows_with_the_desktop_s_words() {
         let own = desktop();
