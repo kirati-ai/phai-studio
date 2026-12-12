@@ -356,14 +356,19 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &Launcher, t: &Theme, english: bool
     let m = places(r, l, english);
     let w = words(english);
     let list = shown(&m);
-    let edge = if t.glass { 0xFF2E_5C46 } else { t.lit(60) };
+    // on glass the person's look when one is set (its window colour, rim and field, as every other
+    // glass of Phai's takes them through look::theme), Look 2's own deep green when none: until
+    // 2026-12-12 the panel kept the deep green under a light look (ป่าไผ่ยามเช้า), its words the
+    // look's dark ink on it (the owner: "ทำไมสีต่างกัน")
+    let look = t.glass && crate::look::palette().is_some();
+    let edge = if look { crate::look::rim(120) } else if t.glass { 0xFF2E_5C46 } else { t.lit(60) };
     // Look 2: rounded frosted glass, its rim the menu bar's line; a shadow under it
     p.shadow(m.panel, 16.0);
     p.glass(m.panel, 16.0, 0.5, 0.0);
-    let inside = if t.glass { rgba(6, 20, 13, 160) } else { rgba(t.menu.0, t.menu.1, t.menu.2, 235) };
+    let inside = if look { rgba(t.menu.0, t.menu.1, t.menu.2, 190) } else if t.glass { rgba(6, 20, 13, 160) } else { rgba(t.menu.0, t.menu.1, t.menu.2, 235) };
     p.round(m.panel, 16.0, &mut |_, _, d| if d > -1.0 { edge } else { inside });
     // the search field: dark and rounded, its rim the line's colour, a caret after the words
-    let field = if t.glass { rgba(0, 0, 0, 70) } else { rgba(t.field.0, t.field.1, t.field.2, t.field_a) };
+    let field = if look { rgba(t.field.0, t.field.1, t.field.2, 150) } else if t.glass { rgba(0, 0, 0, 70) } else { rgba(t.field.0, t.field.1, t.field.2, t.field_a) };
     p.round(m.search, 10.0, &mut |_, _, d| if d > -1.0 { edge } else { field });
     p.icon("search-16", m.search.x + 10, m.search.y + (m.search.h - 16) / 2, t.dim);
     let qx = m.search.x + 32;
