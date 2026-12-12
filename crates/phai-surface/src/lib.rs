@@ -914,7 +914,32 @@ impl<'a> Form<'a> {
             }
         }
         self.fold(&mut rects, live);
+        self.close_navs(&mut rects, live);
         rects
+    }
+
+    /// **A hidden `nav` row leaves no hole** (2026-12-12, ตั้งค่าไผ่: Phai Server has no บลูทูธและอุปกรณ์):
+    /// the rows of the same list (`nav` buttons at the same x) below it move up by its step (to the
+    /// next row's top, or its own height and 6 when it is the last), as Windows Settings' list does
+    /// for a page a machine lacks. Nothing else in the form moves.
+    fn close_navs(&self, rects: &mut [Rect], live: &Live) {
+        let nav = |c: &Control| c.kind == Kind::Button && c.is("nav");
+        if !self.controls.iter().any(|c| nav(c) && live.hidden.contains(c.id)) {
+            return;
+        }
+        let mut column: Vec<(usize, [i32; 4])> = self.controls.iter().enumerate().filter(|(_, c)| nav(c)).map(|(i, c)| (i, c.bounds)).collect();
+        column.sort_by_key(|(_, b)| (b[0], b[1]));
+        for (k, (i, b)) in column.iter().enumerate() {
+            let up: i32 = column[..k]
+                .iter()
+                .enumerate()
+                .filter(|(j, (h, hb))| hb[0] == b[0] && live.hidden.contains(self.controls[*h].id) && *j < k)
+                .map(|(j, (_, hb))| column.get(j + 1).filter(|(_, nb)| nb[0] == hb[0]).map_or(hb[3] + 6, |(_, nb)| nb[1] - hb[1]))
+                .sum();
+            if up != 0 {
+                rects[*i].y -= up;
+            }
+        }
     }
 
     /// **A hidden control of class `fold` gives its rows back** (2026-12-09, สารไผ่'s mail window: the
@@ -2447,6 +2472,46 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let s = fit(p, words, 14.0, c.bold, (r.w - 46) as f32);
                 p.text(&s, 14.0, r.x + 38, baseline(r, 14.0), if on { t.text } else { t.dim }, c.bold);
             }
+            Kind::Button if c.is("link") => {
+                // a row that leads to a page (Windows Settings' rows, WinUI's SettingsCard that clicks
+                // through; ตั้งค่าไผ่'s groups, 2026-12-12): its icon (`tile tile-<colour>`: white on a tile
+                // of that colour), its words' first line as the title and the second, quieter, under it,
+                // a › at the right; the whole row lit under the pointer
+                let off = live.off.contains(c.id);
+                let k = if off { 0.0 } else { swell(c) };
+                if k > 0.01 {
+                    p.round(r, 9.0, &mut |_, _, _| t.lit((22.0 * k.min(1.2)) as u8));
+                }
+                let half = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
+                let quiet = (half(t.dim.0, t.window.0), half(t.dim.1, t.window.1), half(t.dim.2, t.window.2));
+                let (ink, dim) = if off { (quiet, quiet) } else { (t.text, t.dim) };
+                let mut x = r.x + 14;
+                if !c.image.is_empty() && c.is("tile") {
+                    modern::tile(p, Rect::new(x, r.y + (r.h - 24) / 2, 24, 24), &format!("{}-16", c.image), modern::tile_colour(c.class));
+                    x += 38;
+                } else if !c.image.is_empty() {
+                    p.icon(&format!("{}-16", c.image), x + 4, r.y + (r.h - 16) / 2, dim);
+                    x += 38;
+                }
+                let room = (r.right() - 36 - x).max(0) as f32;
+                let mut lines = words.lines().map(str::trim).filter(|s| !s.is_empty());
+                let (title, more) = (lines.next().unwrap_or(""), lines.next());
+                let size = desktop::or_own(14.0);
+                match more {
+                    Some(m) if r.h >= 40 => {
+                        let small = (size * 0.86).round();
+                        let top = r.y + (r.h - (size + small + 6.0) as i32) / 2;
+                        let (a, b) = (fit(p, title, size, c.bold, room), fit(p, m, small, false, room));
+                        p.text(&a, size, x, top + size as i32, ink, c.bold);
+                        p.text(&b, small, x, top + (size + small + 4.0) as i32, dim, false);
+                    }
+                    _ => {
+                        let a = fit(p, title, size, c.bold, room);
+                        p.text(&a, size, x, baseline(r, size), ink, c.bold);
+                    }
+                }
+                p.text("›", 18.0, r.right() - 26, baseline(r, 18.0), dim, false);
+            }
             Kind::Button if live.images.contains_key(c.id) => {
                 // a button the program gave a picture (WinForms' Button.Image, filling it: a theme's
                 // tile in แผงควบคุม › ปรับแต่ง): the picture, a ring of the accent round the one
@@ -3045,6 +3110,50 @@ mod tests {
         assert!(e.words.iter().any(|w| w.0 == "Ocean") && !e.words.iter().any(|w| w.0 == "ป่าไผ่"));
         // a hit on it is a button's
         assert_eq!(form.hit(area, &live, 30, 30).map(|c| c.id), Some("tile"));
+    }
+
+    /// A hidden nav row leaves no hole: the rows below it in its list move up, nothing else moves.
+    #[test]
+    fn a_hidden_nav_row_leaves_no_hole() {
+        let nav = |id: &'static str, y: i32| Control { kind: Kind::Button, id, text: id, bounds: [10, y, 200, 36], anchor: LEFT | TOP, class: "nav", image: "", font_size: 0, bold: false, on_click: "go" };
+        let other = Control { kind: Kind::Label, id: "words", text: "", bounds: [260, 126, 300, 24], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" };
+        let controls = [nav("a", 84), nav("b", 126), nav("c", 168), nav("d", 210), other];
+        let form = Form { name: "f", title: "", size: [600, 300], controls: &controls };
+        let area = Rect::new(0, 0, 600, 300);
+        let mut live = Live::default();
+        let before = form.layout_live(area, &live);
+        live.hidden.insert("b".into());
+        let after = form.layout_live(area, &live);
+        assert_eq!((after[0].y, after[2].y, after[3].y), (before[0].y, before[1].y, before[2].y), "c and d take b's and c's places");
+        assert_eq!(after[4], before[4], "the page beside does not move");
+        assert_eq!(form.hit(area, &live, 20, 130).map(|c| c.id), Some("c"));
+        live.hidden.insert("d".into());
+        assert_eq!(form.layout_live(area, &live)[2].y, before[1].y, "the last hidden moves nothing more");
+    }
+
+    /// A `link` button is a row that leads to a page: its tile, its title, the line under it
+    /// quieter and lower, a › at the right; one line alone sits in the middle; a hit is a button's.
+    #[test]
+    fn a_link_button_is_a_row_with_its_title_its_line_and_a_chevron() {
+        let form = Form { name: "f", title: "", size: [400, 80], controls: &[Control { kind: Kind::Button, id: "sound", text: "เสียง\nความดัง 40 %", bounds: [10, 10, 380, 56], anchor: LEFT | TOP, class: "link tile tile-pink", image: "sound", font_size: 0, bold: false, on_click: "go" }] };
+        let area = Rect::new(0, 0, 400, 80);
+        let mut live = Live::default();
+        let mut p = Paper::new(400, 80);
+        draw(&mut p, &form, area, &live, None);
+        let title = p.words.iter().find(|w| w.0 == "เสียง").expect("the title");
+        let line = p.words.iter().find(|w| w.0 == "ความดัง 40 %").expect("the line under it");
+        assert!(line.2 > title.2 && line.1 == title.1, "under the title, from the same place");
+        assert_eq!(line.3, live.theme.dim, "quieter");
+        assert!(title.1 >= 10 + 14 + 24, "after the tile");
+        assert!(p.words.iter().any(|w| w.0 == "›" && w.1 > 340), "a chevron at the right");
+        assert_ne!(p.at(10 + 14 + 12, 10 + 28), 0, "the tile's colour");
+        // one line: in the middle of the row
+        live.set_text("sound", "เสียง");
+        let mut q = Paper::new(400, 80);
+        draw(&mut q, &form, area, &live, None);
+        let one = q.words.iter().find(|w| w.0 == "เสียง").unwrap();
+        assert!(one.2 > title.2, "lower than the title of two lines");
+        assert_eq!(form.hit(area, &live, 200, 30).map(|c| c.id), Some("sound"));
     }
 
     /// A painter that writes down what it was asked to draw, and draws fills and rounds into
