@@ -318,6 +318,7 @@ impl Model {
                 continue;
             }
             let at = self.buf.line_start(first + k);
+            let close = comment_close(mark);
             if commented {
                 let i = l.len() - l.trim_start().len();
                 if !l[i..].starts_with(mark) {
@@ -325,8 +326,19 @@ impl Model {
                 }
                 let gone = if l[i + mark.len()..].starts_with(' ') { mark.len() + 1 } else { mark.len() };
                 spans.push((at + i, at + i + gone, String::new()));
+                // a comment with an end (`<?# ... ?>`): the end goes too
+                let body = l.trim_end();
+                if !close.is_empty() && body.ends_with(close) && body.len() >= i + gone + close.len() {
+                    let end = body.len() - close.len();
+                    let from = if body[..end].ends_with(' ') && end > i + gone { end - 1 } else { end };
+                    spans.push((at + from, at + body.len(), String::new()));
+                }
             } else {
                 spans.push((at + indent, at + indent, format!("{mark} ")));
+                if !close.is_empty() {
+                    let body_end = l.trim_end().len();
+                    spans.push((at + body_end, at + body_end, format!(" {close}")));
+                }
             }
         }
         if spans.is_empty() {
@@ -1499,6 +1511,16 @@ impl Model {
     }
 }
 
+/// The end of a comment that has one: a PHS page's `<?# ... ?>`, HTML's `<!-- ... -->`.
+fn comment_close(mark: &str) -> &'static str {
+    match mark {
+        "<?#" => "?>",
+        "<!--" => "-->",
+        "/*" => "*/",
+        _ => "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2064,5 +2086,13 @@ fn main() {", "broken at the start, the brace was not before the caret");
         assert_eq!(m.buf.text(), "// x();\n");
         m.undo();
         assert_eq!(m.buf.text(), "x();\n");
+        // A PHS page: each line wrapped as <?# ... ?>, and back.
+        let mut m = Model::new("<ul>\n  <li><?= a ?></li>\n</ul>\n");
+        m.anchor = 0;
+        m.caret = m.buf.line_start(2);
+        m.toggle_comment("<?#");
+        assert_eq!(m.buf.text(), "<?# <ul> ?>\n<?#   <li><?= a ?></li> ?>\n</ul>\n");
+        m.toggle_comment("<?#");
+        assert_eq!(m.buf.text(), "<ul>\n  <li><?= a ?></li>\n</ul>\n");
     }
 }

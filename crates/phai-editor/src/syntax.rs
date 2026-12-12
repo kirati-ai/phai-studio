@@ -1,6 +1,6 @@
-//! Colours for code: Rust, TOML, CSS and SQL split into tokens a line at a time, as Monaco's Monarch
-//! tokenizer does, with the one state that crosses lines - inside a `/* */` comment - carried from
-//! line to line.
+//! Colours for code: Rust, TOML, CSS, SQL and PHS pages split into tokens a line at a time, as
+//! Monaco's Monarch tokenizer does, with the one state that crosses lines - inside a `/* */` comment,
+//! or inside a PHS tag - carried from line to line.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Token {
@@ -21,6 +21,9 @@ pub enum Language {
     Css,
     /// SQL: keywords in any case, `--` and `/* */` comments, 'strings', "names", `names`, [names].
     Sql,
+    /// A page of ภาษาไผ่ · PHS (phai-phs docs/phs.md): HTML with `<?= ?>`, `<?phs ?>`... the tags as
+    /// keywords, the Rust inside them as Rust, HTML's tag names as types.
+    Phs,
     Text,
 }
 
@@ -35,6 +38,8 @@ impl Language {
             Language::Css
         } else if lower.ends_with(".sql") {
             Language::Sql
+        } else if lower.ends_with(".phs") && !is_translation(&lower) {
+            Language::Phs
         } else {
             Language::Text
         }
@@ -49,6 +54,7 @@ impl Language {
             "toml" => Language::Toml,
             "css" => Language::Css,
             "sql" => Language::Sql,
+            "phs" => Language::Phs,
             _ => Language::Text,
         }
     }
@@ -57,10 +63,96 @@ impl Language {
     pub fn comment_mark(self) -> &'static str {
         match self {
             Language::Toml => "#",
+            Language::Phs => "<?#",
             Language::Sql => "--",
             _ => "//",
         }
     }
+}
+
+/// A form's words in another language, `main.en.phs` (to move to `.pht`: phai-phs blueprint ร-ข):
+/// text, not a page.
+fn is_translation(lower: &str) -> bool {
+    let name = lower.rsplit(['/', '\\']).next().unwrap_or(lower);
+    let stem = &name[..name.len() - 4];
+    stem.rsplit_once('.').is_some_and(|(_, lang)| (2..=3).contains(&lang.len()) && lang.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// A PHS page's line: HTML outside the tags, Rust inside. `open` says the line starts inside a tag
+/// that began on an earlier line (a long `<?phs ... ?>`); it says the same of the next line.
+fn phs_line_tokens(line: &str, mut open: bool) -> (Vec<(usize, usize, Token)>, bool) {
+    let mut out: Vec<(usize, usize, Token)> = Vec::new();
+    let plain = |out: &mut Vec<(usize, usize, Token)>, a: usize, b: usize| {
+        if a < b {
+            match out.last_mut() {
+                Some(last) if last.2 == Token::Plain && last.1 == a => last.1 = b,
+                _ => out.push((a, b, Token::Plain)),
+            }
+        }
+    };
+    let mut i = 0;
+    let b = line.as_bytes();
+    while i < b.len() {
+        if open {
+            // Rust up to `?>`
+            let end = line[i..].find("?>").map(|k| i + k).unwrap_or(b.len());
+            let (toks, _) = line_tokens(Language::Rust, &line[i..end], false);
+            out.extend(toks.into_iter().map(|(a, z, t)| (a + i, z + i, t)));
+            if end < b.len() {
+                out.push((end, end + 2, Token::Keyword));
+                open = false;
+                i = end + 2;
+            } else {
+                i = end;
+            }
+            continue;
+        }
+        if line[i..].starts_with("<?#") {
+            let end = line[i..].find("?>").map(|k| i + k + 2).unwrap_or(b.len());
+            out.push((i, end, Token::Comment));
+            i = end;
+            continue;
+        }
+        if line[i..].starts_with("<?") {
+            let name_len = ["<?=", "<?raw", "<?phs", "<?part", "<?debug", "<?slot"].iter().find(|t| line[i..].starts_with(**t)).map(|t| t.len()).unwrap_or(2);
+            out.push((i, i + name_len, Token::Keyword));
+            i += name_len;
+            open = true;
+            continue;
+        }
+        if line[i..].starts_with("<!--") {
+            let end = line[i..].find("-->").map(|k| i + k + 3).unwrap_or(b.len());
+            out.push((i, end, Token::Comment));
+            i = end;
+            continue;
+        }
+        if b[i] == b'<' && b.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'/' || *c == b'!') {
+            let start = i;
+            i += 1;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'/' || b[i] == b'!' || b[i] == b'-') {
+                i += 1;
+            }
+            out.push((start, i, Token::Type));
+            continue;
+        }
+        if b[i] == b'"' {
+            // an attribute's value, up to its quote or a tag inside it
+            let start = i;
+            i += 1;
+            while i < b.len() && b[i] != b'"' && !line[i..].starts_with("<?") {
+                i += 1;
+            }
+            if i < b.len() && b[i] == b'"' {
+                i += 1;
+            }
+            out.push((start, i, Token::String));
+            continue;
+        }
+        let start = i;
+        i += line[i..].chars().next().map(char::len_utf8).unwrap_or(1);
+        plain(&mut out, start, i);
+    }
+    (out, open)
 }
 
 /// SQL's keywords, written in capitals here; matched in any case.
@@ -82,6 +174,9 @@ pub fn line_tokens(lang: Language, line: &str, in_comment: bool) -> (Vec<(usize,
     if lang == Language::Text {
         out.push((0, line.len(), Token::Plain));
         return (out, false);
+    }
+    if lang == Language::Phs {
+        return phs_line_tokens(line, in_comment);
     }
     let b = line.as_bytes();
     let mut i = 0;
@@ -244,6 +339,29 @@ mod tests {
         assert_eq!(Language::of("query.sql"), Language::Sql);
         assert_eq!(Language::named("SQL"), Language::Sql);
         assert_eq!(Language::Sql.comment_mark(), "--");
+    }
+
+    #[test]
+    fn phs_pages() {
+        let k = kinds(Language::Phs, r#"<a href="/p/<?= p.id ?>"><?phs if let Some(x) = cart { ?> ไผ่ <?# note ?></a>"#);
+        assert!(k.contains(&("<a".into(), Token::Type)), "{k:?}");
+        assert!(k.contains(&("<?=".into(), Token::Keyword)));
+        assert!(k.contains(&("?>".into(), Token::Keyword)));
+        assert!(k.contains(&("<?phs".into(), Token::Keyword)));
+        assert!(k.contains(&("if".into(), Token::Keyword)));
+        assert!(k.contains(&("Some".into(), Token::Type)));
+        assert!(k.contains(&("<?# note ?>".into(), Token::Comment)));
+        assert!(k.contains(&("</a".into(), Token::Type)));
+        // a tag that goes on to the next line
+        let (_, open) = line_tokens(Language::Phs, "<?phs for p in", false);
+        assert!(open);
+        let (t, open) = line_tokens(Language::Phs, "  products { ?><li>", true);
+        assert!(!open);
+        assert!(t.iter().any(|x| x.2 == Token::Keyword));
+        assert_eq!(Language::of("pages/shop.phs"), Language::Phs);
+        assert_eq!(Language::of("pages/product/[id].phs"), Language::Phs);
+        assert_eq!(Language::of("forms/main.en.phs"), Language::Text, "a form's translation stays text");
+        assert_eq!(Language::Phs.comment_mark(), "<?#");
     }
 
     #[test]
