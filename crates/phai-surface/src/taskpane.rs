@@ -697,13 +697,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     let (left, bottom) = (spec.left, spec.bottom);
     let pl = lay_out(p, r, st, key, left, bottom);
     p.clip(Some(r));
-    let line = if t.glass { rgba(150, 255, 200, 46) } else { t.lit(90) };
+    let line = if t.glass { crate::look::rim(46) } else { t.lit(90) };
     if t.glass {
         p.fill(r, rgba(5, 20, 14, 250));
     } else {
         p.fill(r, Theme::solid(t.window));
     }
-    let rim = if t.glass { rgba(150, 255, 200, 70) } else { t.lit(110) };
+    let rim = if t.glass { crate::look::rim(70) } else { t.lit(110) };
     // the edge lights when the pointer is on it or it is dragged
     let e = lit("edge");
     let glow = (e > 0.01 || st.dragging).then(|| rgba(t.accent.0, t.accent.1, t.accent.2, if st.dragging { 200 } else { (150.0 * e.min(1.0)) as u8 }));

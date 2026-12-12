@@ -34,6 +34,7 @@ pub mod grid;
 pub mod keytips;
 pub mod launcher;
 pub mod list;
+pub mod look;
 pub mod menu;
 pub mod modern;
 pub mod page;
@@ -2217,12 +2218,12 @@ pub fn css_kind(k: Kind) -> &'static str {
 fn themed(live: &Live, c: &Control, hover: bool) -> (Theme, sheet::Style) {
     let state = sheet::State { hover, focus: live.focus.as_deref() == Some(c.id), checked: live.checked.contains(c.id), disabled: live.off.contains(c.id), ..Default::default() };
     let st = sheet::style(live.css.as_deref(), css_kind(c.kind), c, state);
-    let mut t = live.theme;
+    let mut t = look::theme(live.theme);
     let rgb = |c: sheet::Color| (c.r, c.g, c.b);
     if let Some(col) = st.color {
         t.text = rgb(col);
         // what matters less (a hint, a second line): the words' colour, faded toward what is behind
-        let behind = st.background.filter(|b| b.a > 128).map(rgb).unwrap_or(live.theme.window);
+        let behind = st.background.filter(|b| b.a > 128).map(rgb).unwrap_or(t.window);
         let fade = |a: u8, b: u8| ((a as u16 * 55 + b as u16 * 45) / 100) as u8;
         t.dim = (fade(col.r, behind.0), fade(col.g, behind.1), fade(col.b, behind.2));
     }
@@ -2242,14 +2243,14 @@ fn themed(live: &Live, c: &Control, hover: bool) -> (Theme, sheet::Style) {
 /// What the form's sheet (the project's, not Phai OS's own) gives the window behind its controls:
 /// `window { background }`; none, the program's own backdrop stays.
 pub fn window_background(live: &Live) -> Option<u32> {
-    let sheet = live.css.as_deref()?;
+    let sheet = sheet::followed(live.css.as_deref())?;
     let bg = sheet.style(&sheet::Query { kind: "window", classes: &[], id: None, state: sheet::State::default() }).background?;
     Some(rgba(bg.r, bg.g, bg.b, bg.a))
 }
 
 /// The grove the form's sheet draws behind the window (`window { background-image: grove() }`).
 pub fn window_grove(live: &Live) -> Option<sheet::Grove> {
-    let sheet = live.css.as_deref()?;
+    let sheet = sheet::followed(live.css.as_deref())?;
     sheet.style(&sheet::Query { kind: "window", classes: &[], id: None, state: sheet::State::default() }).backdrop
 }
 
@@ -2333,7 +2334,9 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
 /// class `float`, which lie over it (a find bar over a web page, a status chip).
 fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>, over: bool) {
     let rects = form.layout_live(area, live);
-    let t = &live.theme;
+    // the form's colours as the person's look has them (แผงควบคุม › ปรับแต่ง)
+    let followed = look::theme(live.theme);
+    let t = &followed;
     // the window's own background when the form's sheet gives one (`window { background }`, as on a
     // Windows form), over what the program laid behind the form (Phai OS's dark glass)
     // or its grove (`window { background-image: grove(...) }`), drawn here as on Windows
@@ -2444,6 +2447,28 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let s = fit(p, words, 14.0, c.bold, (r.w - 46) as f32);
                 p.text(&s, 14.0, r.x + 38, baseline(r, 14.0), if on { t.text } else { t.dim }, c.bold);
             }
+            Kind::Button if live.images.contains_key(c.id) => {
+                // a button the program gave a picture (WinForms' Button.Image, filling it: a theme's
+                // tile in แผงควบคุม › ปรับแต่ง): the picture, a ring of the accent round the one
+                // chosen (checked) and a thinner one under the pointer, its words at the top left
+                let pic = &live.images[c.id];
+                let (on, k) = (live.checked.contains(c.id), if live.off.contains(c.id) { 0.0 } else { swell(c) });
+                let a = t.accent;
+                if on || k > 0.05 {
+                    let w = if on { 2.5 } else { 1.5 };
+                    let col = rgba(a.0, a.1, a.2, if on { 255 } else { (120.0 + 135.0 * k.min(1.0)) as u8 });
+                    p.round(r.grow(4), 12.0, &mut |_, _, d| if d > -w { col } else { 0 });
+                }
+                p.image(&pic.rgba, pic.w, pic.h, r);
+                // the program's words for it (a theme's name), else the form's
+                let words = live.text.get(c.id).map(String::as_str).unwrap_or_else(|| live.designed(c));
+                if !words.is_empty() {
+                    let s = fit(p, words, 12.0, false, (r.w - 14) as f32);
+                    // over a picture: dark under the words, so any picture keeps them readable
+                    p.text(&s, 12.0, r.x + 8, r.y + 17, (0, 0, 0), true);
+                    p.text(&s, 12.0, r.x + 7, r.y + 16, (255, 255, 255), false);
+                }
+            }
             Kind::Button => {
                 // not to be used now: no swell, its icon and words quiet
                 let off = live.off.contains(c.id);
@@ -2548,7 +2573,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             }
             Kind::Panel if c.is("group") => modern::group(p, r, t),
             Kind::Panel if c.is("card") => {
-                let (rim, inside) = if t.glass { (rgba(150, 255, 200, 70), rgba(6, 18, 13, 200)) } else { (t.lit(70), Theme::solid(t.bar)) };
+                let (rim, inside) = if t.glass { (crate::look::rim(70), crate::look::deep(200)) } else { (t.lit(70), Theme::solid(t.bar)) };
                 p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rim } else { inside });
             }
             // a thin divider; on a light or dark theme as visible as Chrome's under its toolbar
@@ -2669,9 +2694,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 }
             }
             // their on colour from the sheet (Phai OS's own: phai:os)
-            Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
-            Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
-            Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t, st.accent_color.map_or(EMERALD, |a| (a.r, a.g, a.b))),
+            Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
+            Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
+            Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
             Kind::Progress => {
                 let k = live.value.get(c.id).copied().unwrap_or(0.0);
                 liquid_bar(p, r, k, live.phase);
@@ -2732,7 +2757,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
 /// so the window stands apart from what is behind it (the owner, 2026-12-04: "form ต้องมีกรอบเล็กๆ").
 /// Every form's window has it when it is not maximized or full screen.
 pub fn edge(p: &mut dyn Painter, area: Rect, t: &Theme) {
-    let line = if t.glass { rgba(150, 255, 200, 90) } else { t.lit(200) };
+    let line = if t.glass { crate::look::rim(90) } else { t.lit(200) };
     p.fill(Rect::new(area.x, area.y, area.w, 1), line);
     p.fill(Rect::new(area.x, area.bottom() - 1, area.w, 1), line);
     p.fill(Rect::new(area.x, area.y + 1, 1, area.h - 2), line);
@@ -2748,7 +2773,8 @@ pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, spri
 /// [`draw_over`], an open dialog's boxes of the program's own ([`DialogPartKind::Own`]: a preview)
 /// drawn by `own(painter, id, rect)` (phai-app gives `Program::paint_part`).
 pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>, own: &mut dyn FnMut(&mut dyn Painter, &str, Rect)) {
-    let t = &live.theme;
+    let followed = look::theme(live.theme);
+    let t = &followed;
     // a grid's cells chosen and the box typed in, over the cells' words the program drew
     for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
         if c.kind == Kind::Panel && c.is("sheet") && !live.hidden.contains(c.id) {
@@ -2790,7 +2816,7 @@ pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live,
     }
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
-        menu::draw_look(p, m, area, t, &lit, &menu::MenuLook::from_sheet(live.css.as_deref()));
+        menu::draw_look(p, m, area, t, &lit, &menu::MenuLook::from_sheet(sheet::followed(live.css.as_deref()).as_deref()));
         // a menu hanging from its title ([`Menu::hanging`]): the title's words again, on its sheet
         if m.tab.is_some() && !m.from.is_empty() {
             for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
@@ -2884,13 +2910,15 @@ pub fn capsule(p: &mut dyn Painter, r: Rect, lit: f32, swell: f32) {
     let r = Rect::new(r.x - g, r.y - g / 2, r.w + 2 * g, r.h + g);
     let lit = (lit + 0.35 * swell).min(1.3);
     p.glass(r, r.h as f32 / 2.0, 0.45, 0.35 + lit * 0.6);
+    // its light the person's accent (แผงควบคุม › ปรับแต่ง), Look 2's emerald when none
+    let glow = crate::look::palette().map_or(EMERALD, |p| (p.accent.r, p.accent.g, p.accent.b));
     if lit > 0.0 {
         let cy = r.bottom() as f32;
         let cx = r.x as f32 + r.w as f32 / 2.0;
         p.round(r, r.h as f32 / 2.0, &mut |x, y, _| {
             let d = (((x as f32 - cx) / (r.w as f32 * 0.6)).powi(2) + ((y as f32 - cy) / (r.h as f32 * 0.9)).powi(2)).sqrt();
             let a = ((1.0 - d).max(0.0) * 70.0 * lit) as u8;
-            rgba(52, 211, 153, a)
+            rgba(glow.0, glow.1, glow.2, a)
         });
     }
 }
@@ -2900,9 +2928,10 @@ pub fn capsule(p: &mut dyn Painter, r: Rect, lit: f32, swell: f32) {
 pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
     let rad = bar.h as f32 / 2.0;
     p.glass(bar, rad, 0.62, 0.0);
+    let rim = crate::look::rim(90);
     p.round(bar, rad, &mut |_, y, d| {
         if d > -1.3 {
-            rgba(150, 255, 200, 90)
+            rim
         } else {
             let t = (y as f32 - bar.y as f32) / bar.h as f32;
             rgba(0, 8, 4, (110.0 * (1.0 - t)) as u8)
@@ -2989,6 +3018,33 @@ mod tests {
         assert!(!chosen.4 && chosen.3 != other.3, "the chosen segment's words brighter, not bold");
         assert!(p.icons.iter().any(|i| i.0 == "sound"), "the slider's icon");
         assert_ne!(p.at(300 + 14, 10 + 2), 0, "the tile's colour");
+    }
+
+    /// A button the program gives a picture (a theme's tile) shows the picture, its words over it,
+    /// and a ring of the accent when chosen.
+    #[test]
+    fn a_button_with_a_picture_shows_it_and_rings_when_chosen() {
+        let form = Form { name: "f", title: "", size: [200, 120], controls: &[Control { kind: Kind::Button, id: "tile", text: "ป่าไผ่", bounds: [20, 20, 138, 70], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "pick" }] };
+        let area = Rect::new(0, 0, 200, 120);
+        let mut live = Live::default();
+        live.set_image("tile", 138, 70, vec![10u8; 138 * 70 * 4]);
+        let a = live.theme.accent;
+        let ring = rgba(a.0, a.1, a.2, 255);
+        let mut p = Paper::new(200, 120);
+        draw(&mut p, &form, area, &live, None);
+        assert!(p.words.iter().any(|w| w.0 == "ป่าไผ่"));
+        assert_ne!(p.at(17, 50), ring, "no ring when not chosen");
+        live.checked.insert("tile".into());
+        let mut q = Paper::new(200, 120);
+        draw(&mut q, &form, area, &live, None);
+        assert_eq!(q.at(16, 50), ring, "a ring round the one chosen");
+        // the program's words for it (a theme's name in the person's language) over the form's
+        live.set_text("tile", "Ocean");
+        let mut e = Paper::new(200, 120);
+        draw(&mut e, &form, area, &live, None);
+        assert!(e.words.iter().any(|w| w.0 == "Ocean") && !e.words.iter().any(|w| w.0 == "ป่าไผ่"));
+        // a hit on it is a button's
+        assert_eq!(form.hit(area, &live, 30, 30).map(|c| c.id), Some("tile"));
     }
 
     /// A painter that writes down what it was asked to draw, and draws fills and rounds into

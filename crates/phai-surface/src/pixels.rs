@@ -134,9 +134,10 @@ impl Pixels {
     pub fn glass(&mut self, r: Rect, radius: f32, dark: f32, glow: f32) {
         let top = r.y as f32;
         let h = r.h.max(1) as f32;
+        let rim = crate::look::rim((50.0 + 90.0 * glow.min(1.5)) as u8);
         self.round(r, radius, &mut |_, y, d| {
             if d > -1.2 {
-                crate::rgba(150, 255, 200, (50.0 + 90.0 * glow.min(1.5)) as u8)
+                rim
             } else {
                 let v = ((y as f32 - top) / h).clamp(0.0, 1.0);
                 let light = (1.0 - v / 0.5).max(0.0) * 0.08;

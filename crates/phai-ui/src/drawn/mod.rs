@@ -1864,6 +1864,10 @@ mod run_unix {
         let (mut ptr, mut pointer, mut keyboard) = ((-1i32, -1i32), 0u32, 0u32);
         let (mut shift, mut ctrl, mut alt, mut alt_alone, mut group) = (false, false, false, false, 0u32);
         let mut dirty = true;
+        // the person's look (แผงควบคุม › ปรับแต่ง): read now, then followed at most once a second, so
+        // a theme chosen recolours this window too
+        let mut follow = phai_surface::look::Follow::person();
+        follow.poll_with(Instant::now(), || crate::os::app::now().hour as u8);
         // the title shown, set again whenever the program's own changes (a folder opened in ไฟล์,
         // "(ผู้ดูแลเครื่อง)" in a window run as the keeper)
         let mut shown_title = title.to_string();
@@ -2089,6 +2093,11 @@ mod run_unix {
             let phase = started.elapsed().as_secs_f32();
             let blink = prog.live().focus.is_some() && ((phase * 2.0).fract() < 0.6) != ((prog.live().phase * 2.0).fract() < 0.6);
             prog.live_mut().phase = phase;
+            // the person's look changed: everything drawn again in it
+            if follow.poll_with(Instant::now(), || crate::os::app::now().hour as u8) {
+                buffer.invalidate();
+                dirty = true;
+            }
             // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
             let (stepped_springs, busy, ticked) = (springs.step(dt), prog.busy(), prog.tick());
             if stepped_springs || busy || ticked || blink {

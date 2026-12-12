@@ -39,6 +39,9 @@ pub const VARIABLES: &[&str] = &[
     "--brand", "--secondary", "--danger", "--success", "--warning", "--info",
     "--accent", "--accent-hover", "--accent-pressed", "--accent-tint", "--accent-tint-pressed", "--border", "--border-strong", "--disabled-bg", "--disabled-border", "--disabled-text", "--icon", "--muted", "--raised", "--rule", "--surface", "--text", "--hover", "--canvas", "--bar", "--track",
     "--radius-s", "--radius-m", "--radius-l", "--radius-pill", "--text-s", "--text-m", "--text-l", "--text-xl", "--elevation-0", "--elevation-1", "--elevation-2", "--elevation-3", "--motion-fast", "--motion-normal",
+    // Phai OS's glass (a person's look, look.rs): the frost of bars and menus, of cards, of the login card; its edge;
+    // under every window; a group of rows; faint tiles of the words' colour; the plain wallpaper
+    "--glass", "--glass-strong", "--glass-clear", "--rim", "--window", "--group", "--faint", "--faint-hover", "--faint-strong", "--wallpaper",
 ];
 
 /// The variants table (docs/theme-plan.md 3): classes any control takes, one from each axis,

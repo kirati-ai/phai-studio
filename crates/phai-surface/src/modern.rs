@@ -146,13 +146,15 @@ pub fn segments(r: Rect, n: usize) -> Vec<Rect> {
 
 /// A segmented choice: the items side by side in one pill, the chosen one lit.
 pub fn segmented(p: &mut dyn Painter, r: Rect, items: &[String], chosen: Option<usize>, t: &Theme) {
-    let back = if t.glass { rgba(0, 0, 0, 70) } else { t.lit(60) };
+    // on glass a shade under it: deep on a dark look, light on a light one (the person's look)
+    let light = (t.text.0 as u32 + t.text.1 as u32 + t.text.2 as u32) < 3 * 110;
+    let back = if t.glass { rgba(0, 0, 0, if light { 22 } else { 70 }) } else { t.lit(60) };
     p.round(r, r.h as f32 / 2.0, &mut |_, _, _| back);
     for (k, (s, words)) in segments(r, items.len()).into_iter().zip(items).enumerate() {
         let on = chosen == Some(k);
         // the one chosen: the primary button's water, not a solid pill ("ปุ่ม ก็โปร่งใสด้วย")
         if on {
-            p.water(s, s.h as f32 / 2.0, (16, 185, 129), PRIMARY_TINT + 0.1);
+            p.water(s, s.h as f32 / 2.0, t.accent, PRIMARY_TINT + 0.1);
         }
         let size = 13.0;
         let w = p.width(words, size, false) as i32;
@@ -223,13 +225,13 @@ pub fn css_button(p: &mut dyn Painter, r: Rect, rest: &crate::sheet::Style, over
 pub fn quiet_button(p: &mut dyn Painter, r: Rect, swell: f32, t: &Theme) {
     let r = drop_rect(r);
     let k = swell.clamp(0.0, 1.0);
-    let (rim, inside) = if t.glass { (rgba(150, 255, 200, (40.0 + 50.0 * k) as u8), rgba(255, 255, 255, (8.0 + 22.0 * k) as u8)) } else { (t.lit((60.0 + 40.0 * k) as u8), t.lit((10.0 + 30.0 * k) as u8)) };
+    let (rim, inside) = if t.glass { (crate::look::rim((40.0 + 50.0 * k) as u8), rgba(255, 255, 255, (8.0 + 22.0 * k) as u8)) } else { (t.lit((60.0 + 40.0 * k) as u8), t.lit((10.0 + 30.0 * k) as u8)) };
     p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -1.0 { rim } else { inside });
 }
 
 /// A group of rows: a rounded card, faint, with a rim.
 pub fn group(p: &mut dyn Painter, r: Rect, t: &Theme) {
-    let (inside, rim) = if t.glass { (rgba(255, 255, 255, 16), rgba(150, 255, 200, 34)) } else { (t.lit(30), t.lit(70)) };
+    let (inside, rim) = if t.glass { (rgba(255, 255, 255, 16), crate::look::rim(34)) } else { (t.lit(30), t.lit(70)) };
     p.round(r, 12.0, &mut |_, _, d| if d > -1.0 { rim } else { inside });
 }
 

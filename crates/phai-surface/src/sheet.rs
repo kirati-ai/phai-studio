@@ -14,10 +14,18 @@ use crate::Control;
 /// was this crate's `themes/phai-glass.css` until the theme gallery, 2026-12-07).
 pub const PHAI_GLASS_CSS: &str = phai_theme::PHAI_OS_CSS;
 
-/// Phai OS's own sheet, read once.
+/// Phai OS's own sheet, read once, as the person's look now has it ([`crate::look`]).
 pub fn glass() -> Arc<Sheet> {
     static GLASS: OnceLock<Arc<Sheet>> = OnceLock::new();
-    GLASS.get_or_init(|| Arc::new(Sheet::parse(PHAI_GLASS_CSS).expect("phai:os reads"))).clone()
+    let own = GLASS.get_or_init(|| Arc::new(Sheet::parse(PHAI_GLASS_CSS).expect("phai:os reads")));
+    crate::look::follow(own).unwrap_or_else(|| own.clone())
+}
+
+/// A project's sheet as the person's look now has it (its variables over the sheet's own): the
+/// sheet itself when no look is set. Every reading of a project's sheet goes through here.
+pub fn followed(project: Option<&Sheet>) -> Option<Arc<Sheet>> {
+    let p = project?;
+    Some(crate::look::follow(p).unwrap_or_else(|| Arc::new(p.clone())))
 }
 
 /// A form's sheet from its theme's words and its controls' own (`THEME_CSS`, `OWN_CSS` of its
@@ -36,7 +44,10 @@ pub fn style(project: Option<&Sheet>, kind: &str, c: &Control, state: State) -> 
     let q = Query { kind, classes: &classes, id: Some(c.id), state };
     let own = glass().style(&q);
     match project {
-        Some(p) => own.under(&p.style(&q)),
+        Some(p) => match crate::look::follow(p) {
+            Some(f) => own.under(&f.style(&q)),
+            None => own.under(&p.style(&q)),
+        },
         None => own,
     }
 }
@@ -46,7 +57,7 @@ pub fn style(project: Option<&Sheet>, kind: &str, c: &Control, state: State) -> 
 pub fn project_style(project: Option<&Sheet>, kind: &str, c: &Control, state: State) -> Style {
     let classes: Vec<&str> = c.class.split_whitespace().collect();
     let q = Query { kind, classes: &classes, id: Some(c.id), state };
-    project.map(|p| p.style(&q)).unwrap_or_default()
+    project.map(|p| crate::look::follow(p).map_or_else(|| p.style(&q), |f| f.style(&q))).unwrap_or_default()
 }
 
 /// `a` part of the way (`k`, 0 to 1) to `b`, alpha too: a drop swelling under the pointer.

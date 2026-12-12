@@ -1587,7 +1587,7 @@ fn solid(c: Rgb) -> u32 {
 /// The headings' colours in theme `t`: their fill, their words, their lines.
 fn heads(t: &Theme) -> (u32, Rgb, u32) {
     if t.glass {
-        (rgba(10, 26, 19, 255), t.dim, rgba(150, 255, 200, 40))
+        (crate::look::deep(255), t.dim, crate::look::rim(40))
     } else {
         (solid(t.frame), t.dim, t.lit(60))
     }
@@ -1689,7 +1689,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, g: &Grid, t: &Theme) {
     p.fill(Rect::new(c.x - 1, r.y, 1, r.h - BAR), head_line);
     p.fill(Rect::new(r.x, c.y - 1, r.w - BAR, 1), head_line);
     // the scroll bars: a quiet track, a rounded thumb
-    let (thumb, track) = if t.glass { (rgba(150, 255, 200, 70), rgba(0, 0, 0, 60)) } else { (t.lit(110), solid(t.frame)) };
+    let (thumb, track) = if t.glass { (crate::look::rim(70), rgba(0, 0, 0, 60)) } else { (t.lit(110), solid(t.frame)) };
     for (bar, th) in [(g.vbar(r), g.vthumb(r)), (g.hbar(r), g.hthumb(r))] {
         p.fill(bar, track);
         if th.w > 0 && th.h > 0 {
@@ -2238,7 +2238,7 @@ impl<'a> Form<'a> {
     pub fn draw_grid_cells(&self, p: &mut dyn Painter, area: Rect, live: &Live, id: &str, cells: &dyn Cells) {
         let Some(r) = self.get(id).filter(|c| is_grid(c) && !live.hidden.contains(c.id)).and_then(|_| self.rect_live(area, live, id)) else { return };
         let none = Grid::default();
-        draw_cells(p, r, live.grids.get(id).unwrap_or(&none), cells, &live.theme);
+        draw_cells(p, r, live.grids.get(id).unwrap_or(&none), cells, &crate::look::theme(live.theme));
     }
 }
 

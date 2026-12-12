@@ -635,7 +635,7 @@ pub fn draw_bar_with(p: &mut dyn Painter, r: Rect, titles: &[BarTitle], open: &s
         p.glass(Rect::new(r.x - 20, r.y - 20, r.w + 40, r.h + 20), 0.0, 0.5, 0.0);
         p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { 0xFF2E_5C46 } else { t.lit(60) });
     } else {
-        p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { rgba(150, 255, 200, 34) } else { t.lit(60) });
+        p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { crate::look::rim(34) } else { t.lit(60) });
     }
     let places = bar_layout(r, titles, bar);
     let accent = t.accent;

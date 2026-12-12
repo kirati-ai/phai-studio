@@ -765,13 +765,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
             let k = ((y - y0) as f32 / h).clamp(0.0, 1.0);
             rgba((7.0 - 3.0 * k) as u8, (66.0 - 30.0 * k) as u8, (46.0 - 20.0 * k) as u8, 245)
         });
-        p.fill(Rect::new(pl.side.right() - 1, r.y, 1, r.h), rgba(150, 255, 200, 50));
+        p.fill(Rect::new(pl.side.right() - 1, r.y, 1, r.h), crate::look::rim(50));
     } else {
         p.fill(page, Theme::solid(t.window));
         p.fill(pl.side, Theme::solid(ribbon::mix(t.frame, t.accent, 0.12)));
         p.fill(Rect::new(pl.side.right() - 1, r.y, 1, r.h), t.lit(70));
     }
-    let line = if t.glass { rgba(150, 255, 200, 46) } else { t.lit(90) };
+    let line = if t.glass { crate::look::rim(46) } else { t.lit(90) };
     for y in &pl.lines {
         p.fill(Rect::new(pl.side.x + u(14), *y, (pl.side.w - u(28)).max(0), 1), line);
     }

@@ -850,7 +850,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
         for (y, color) in glass_rows(body) {
             p.fill(Rect::new(body.x, y, body.w, 1), color);
         }
-        p.fill(Rect::new(body.x, body.y, body.w, 1), rgba(150, 255, 200, 70));
+        p.fill(Rect::new(body.x, body.y, body.w, 1), crate::look::rim(70));
     } else {
         p.fill(body, Theme::solid(t.bar));
         p.fill(Rect::new(body.x, body.y, body.w, 1), t.lit(60));
@@ -933,7 +933,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 let lx = x + (room - nw) / 2 + 4;
                 p.text(&name, label_words(), lx, inside.bottom() + LABEL_H - 4, t.dim, false);
             }
-            let line = if t.glass { rgba(150, 255, 200, 34) } else { t.lit(90) };
+            let line = if t.glass { crate::look::rim(34) } else { t.lit(90) };
             p.fill(Rect::new(x + w, inside.y + 4, 1, inside.h + LABEL_H - 8), line);
             x += w + 1;
         }

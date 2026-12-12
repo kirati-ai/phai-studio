@@ -188,7 +188,8 @@ pub fn draw_open(p: &mut dyn Painter, l: Rect, c: &Combo, t: &Theme) {
     p.round(l, 12.0, &mut |_, _, _| crate::rgba(m.0, m.1, m.2, 255));
     if t.glass {
         p.glass(l, 12.0, 0.7, 0.12);
-        p.round(l, 12.0, &mut |_, _, d| if d > -1.2 { crate::rgba(150, 255, 200, 70) } else { 0 });
+        let rim = crate::look::rim(70);
+        p.round(l, 12.0, &mut |_, _, d| if d > -1.2 { rim } else { 0 });
     } else {
         // a light or dark theme: its paper, as its menus, a thin rim round it
         p.round(l, 12.0, &mut |_, _, d| if d > -1.2 { crate::rgba(t.rim.0, t.rim.1, t.rim.2, 70) } else { 0 });

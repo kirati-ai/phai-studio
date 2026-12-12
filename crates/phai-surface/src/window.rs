@@ -42,7 +42,7 @@ fn style(css: Option<&Sheet>, active: bool) -> sheet::Style {
     let q = Query { kind: "window", classes: &[], id: None, state: State { focus: active, ..Default::default() } };
     let own = sheet::glass().style(&q);
     match css {
-        Some(p) => own.under(&p.style(&q)),
+        Some(p) => own.under(&crate::look::follow(p).map_or_else(|| p.style(&q), |f| f.style(&q))),
         None => own,
     }
 }
@@ -105,7 +105,7 @@ pub fn draw_over(p: &mut dyn Painter, f: Rect, w: &Frame, css: Option<&Sheet>) {
     }
     let st = style(css, true);
     let radius = st.border_radius.map_or(RADIUS, |v| v as f32);
-    let ring = st.accent_color.map_or(rgba(52, 211, 153, 60), |c| rgba(c.r, c.g, c.b, c.a));
+    let ring = st.accent_color.map_or_else(|| crate::look::palette().map_or(rgba(52, 211, 153, 60), |p| rgba(p.accent.r, p.accent.g, p.accent.b, 60)), |c| rgba(c.r, c.g, c.b, c.a));
     p.round(f, radius, &mut |_, _, d| if d > -1.2 { ring } else { 0 });
 }
 

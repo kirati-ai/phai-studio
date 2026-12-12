@@ -26,6 +26,7 @@
 //! silently ignored rule: a theme that half-applies looks like a bug in the control.
 
 pub mod backdrop;
+pub mod look;
 pub mod pack;
 pub mod standard;
 mod tokens;
@@ -689,6 +690,11 @@ pub struct Theme {
     mode: Option<String>,
     /// Its mode chosen by a person ([`Theme::choose_mode`]): kept whatever the computer asks.
     chosen: bool,
+    /// The system's variables over the sheet's own and its mode's (a person's look on Phai OS,
+    /// [`look`]): [`Theme::with_system`].
+    system: Arc<Vec<(String, String)>>,
+    /// This sheet read again with the system's variables of a generation ([`Theme::following`]).
+    followed: Arc<std::sync::Mutex<Option<(u64, Arc<Theme>)>>>,
 }
 
 impl Theme {
@@ -819,7 +825,35 @@ impl Theme {
         if mode == self.mode {
             return self.clone();
         }
-        Theme::build(self.given.clone(), self.modes.clone(), self.raw.clone(), mode).unwrap_or_else(|_| self.clone())
+        Theme::build(self.given.clone(), self.modes.clone(), self.raw.clone(), mode, self.system.clone()).unwrap_or_else(|_| self.clone())
+    }
+
+    /// The sheet read again with the system's variables over its own (a person's look on Phai OS:
+    /// `--accent`, `--glass`, `--window`... of [`look::Look::vars`]), its mode kept; the variables
+    /// of an earlier call are let go, not added to. Values the system's variables cannot be read in
+    /// leave the sheet as it was.
+    pub fn with_system(&self, vars: &[(String, String)]) -> Theme {
+        let system: Arc<Vec<(String, String)>> = Arc::new(vars.to_vec());
+        Theme::build(self.given.clone(), self.modes.clone(), self.raw.clone(), self.mode.clone(), system).map(|t| Theme { chosen: self.chosen, ..t }).unwrap_or_else(|_| self.clone())
+    }
+
+    /// [`Theme::with_system`] kept with the sheet for `generation` (the system's look changes it):
+    /// read again only when the generation is new, so asking at every drawing costs a lock.
+    pub fn following(&self, generation: u64, vars: &[(String, String)]) -> Arc<Theme> {
+        let mut f = self.followed.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((g, t)) = f.as_ref() {
+            if *g == generation {
+                return t.clone();
+            }
+        }
+        let t = Arc::new(self.with_system(vars));
+        *f = Some((generation, t.clone()));
+        t
+    }
+
+    /// The system's variables it was read with ([`Theme::with_system`]).
+    pub fn system(&self) -> &[(String, String)] {
+        &self.system
     }
 
     /// The variables the reader worked out, as CSS a browser reads: `:root { }`, then each mode's
@@ -944,9 +978,9 @@ impl Theme {
         let raw = Arc::new((raw, raw_frames));
         // every mode read now, so choosing one later cannot fail
         for m in modes.keys() {
-            Theme::build(vars.clone(), modes.clone(), raw.clone(), Some(m.clone())).map_err(|e| ThemeError { line: e.line, message: format!("in :root.{m}: {}", e.message) })?;
+            Theme::build(vars.clone(), modes.clone(), raw.clone(), Some(m.clone()), Arc::default()).map_err(|e| ThemeError { line: e.line, message: format!("in :root.{m}: {}", e.message) })?;
         }
-        let t = Theme::build(vars, modes, raw, None)?;
+        let t = Theme::build(vars, modes, raw, None, Arc::default())?;
         // `color-scheme: dark` alone: always in that mode
         Ok(match t.fixed_mode().map(str::to_string) {
             Some(m) => t.in_mode(&m),
@@ -955,11 +989,12 @@ impl Theme {
     }
 
     /// The rules and frames read with the variables of `mode` (None: `:root`'s own).
-    fn build(given: HashMap<String, String>, modes: BTreeMap<String, HashMap<String, String>>, raw: Arc<(Vec<RawRule>, Vec<RawFrames>)>, mode: Option<String>) -> Result<Theme, ThemeError> {
+    fn build(given: HashMap<String, String>, modes: BTreeMap<String, HashMap<String, String>>, raw: Arc<(Vec<RawRule>, Vec<RawFrames>)>, mode: Option<String>, system: Arc<Vec<(String, String)>>) -> Result<Theme, ThemeError> {
         let mut vars = given.clone();
         if let Some(over) = mode.as_ref().and_then(|m| modes.get(m)) {
             vars.extend(over.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
+        vars.extend(system.iter().map(|(k, v)| (k.clone(), v.clone())));
         tokens::derive(&mut vars);
         // Every value is read now, with every sheet's variables: a `--accent` set after an
         // `@import` recolours what the imported sheet said, as in a browser.
@@ -1000,7 +1035,7 @@ impl Theme {
             out.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             keyframes.insert(name.clone(), out);
         }
-        Ok(Theme { rules, vars, keyframes, given, modes, raw, mode, chosen: false })
+        Ok(Theme { rules, vars, keyframes, given, modes, raw, mode, chosen: false, system, followed: Arc::default() })
     }
 
     /// A `:root` variable's value, its own `var()`s read - what the theme says `--accent` is.

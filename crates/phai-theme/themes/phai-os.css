@@ -42,5 +42,5 @@ button.ghost:hover   { background: var(--intent-glass); }
 
 /* a switch's track and a tick box when on; a slider's part filled */
 checkbox { accent-color: var(--accent); }
-slider { accent-color: #34d399; }
+slider { accent-color: var(--accent); }
 checkbox.intent, slider.intent { accent-color: var(--intent); }
