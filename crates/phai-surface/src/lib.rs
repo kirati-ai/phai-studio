@@ -2529,7 +2529,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let words = live.text.get(c.id).map(String::as_str).unwrap_or_else(|| live.designed(c));
                 if !words.is_empty() {
                     let s = fit(p, words, 12.0, false, (r.w - 14) as f32);
-                    // over a picture: dark under the words, so any picture keeps them readable
+                    // over a picture: a shade fading down from its top under the words, then a shadow,
+                    // so a light picture (ป่าไผ่ยามเช้า) keeps them as readable as a dark one
+                    // (full under the line of words, 22 px, then fading over 8)
+                    let (y0, band) = (r.y as f32, 30.0_f32.min(r.h as f32));
+                    p.round(Rect::new(r.x, r.y, r.w, band as i32), 0.0, &mut |_, y, _| {
+                        let k = 1.0 - ((y as f32 - y0 - 22.0) / 8.0).clamp(0.0, 1.0);
+                        rgba(0, 0, 0, (165.0 * k) as u8)
+                    });
                     p.text(&s, 12.0, r.x + 8, r.y + 17, (0, 0, 0), true);
                     p.text(&s, 12.0, r.x + 7, r.y + 16, (255, 255, 255), false);
                 }
@@ -3087,6 +3094,22 @@ mod tests {
 
     /// A button the program gives a picture (a theme's tile) shows the picture, its words over it,
     /// and a ring of the accent when chosen.
+    #[test]
+    fn a_button_s_words_stay_readable_on_a_light_picture() {
+        // a picture's words are laid on a shade fading down from its top (a light picture, ป่าไผ่ยามเช้า,
+        // kept as readable as a dark one); the rest of the picture is left as it is
+        let form = Form { name: "f", title: "", size: [200, 120], controls: &[Control { kind: Kind::Button, id: "tile", text: "ป่าไผ่ยามเช้า", bounds: [20, 20, 138, 70], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "pick" }] };
+        let mut live = Live::default();
+        live.set_image("tile", 138, 70, vec![255u8; 138 * 70 * 4]);
+        let mut p = Paper::new(200, 120);
+        draw(&mut p, &form, Rect::new(0, 0, 200, 120), &live, None);
+        let alpha = |c: u32| c >> 24;
+        assert!(alpha(p.at(150, 21)) > 120, "dark under the words: {:08x}", p.at(150, 21));
+        assert!(alpha(p.at(150, 47)) < alpha(p.at(150, 30)), "fading down under them");
+        assert_eq!(p.at(150, 60), 0, "nothing laid on the picture's foot");
+        assert!(p.words.iter().any(|w| w.0 == "ป่าไผ่ยามเช้า"));
+    }
+
     #[test]
     fn a_button_with_a_picture_shows_it_and_rings_when_chosen() {
         let form = Form { name: "f", title: "", size: [200, 120], controls: &[Control { kind: Kind::Button, id: "tile", text: "ป่าไผ่", bounds: [20, 20, 138, 70], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "pick" }] };
