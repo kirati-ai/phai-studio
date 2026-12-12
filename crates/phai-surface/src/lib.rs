@@ -3016,18 +3016,24 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
     let ir = inner.h as f32 / 2.0;
     p.round(inner, ir, &mut |x, y, d| {
         let (xf, yf) = (x as f32 + 0.5, y as f32 + 0.5);
-        let wave = (yf / 2.6 + phase * 7.0).sin() * 2.2 + (yf / 1.3 - phase * 4.0).sin() * 0.8;
-        if xf > edge + wave || d > 0.0 {
+        let v = ((yf - top) / h).clamp(0.0, 1.0);
+        // the liquid's front: rounded forward like a drop's (its middle ahead, by a third of the
+        // height), with a gentle wave along it; both by the tube's height, so the front is the same
+        // shape at 100 % and 200 %. Until 2026-12-12 the wave was in pixels (3 px deep, 16 px long)
+        // and cut hard: a bite out of the front with steps (the owner saw it while installing).
+        let front = edge - (v - 0.5).powi(2) * h * 0.6 + ((v * 0.8 + phase * 0.9) * std::f32::consts::TAU).sin() * h * 0.05;
+        // the front's edge smoothed over one pixel
+        let cover = (front - xf + 0.5).clamp(0.0, 1.0);
+        if cover <= 0.0 || d > 0.0 {
             return 0;
         }
         let t = ((xf - inner.x as f32) / (edge - inner.x as f32).max(1.0)).clamp(0.0, 1.0);
-        let v = (yf - top) / h;
         let gloss = (1.0 - (v / 0.45).min(1.0)).powi(2) * 0.55;
         let band = (1.0 - ((xf - sweep) / 46.0).abs()).max(0.0).powi(2) * 0.45;
         let lit = gloss + band;
         let base = (16.0 + 40.0 * t, 140.0 + 75.0 * t, 98.0 + 55.0 * t);
         let ch = |b: f32| (b + (255.0 - b) * lit).min(255.0) as u8;
-        rgba(ch(base.0), ch(base.1), ch(base.2), 255)
+        rgba(ch(base.0), ch(base.1), ch(base.2), (255.0 * cover).round() as u8)
     });
     for i in 0..5 {
         let fx = ((i as f32 * 0.37 + 0.11).fract() * 0.9 + 0.05) * (edge - inner.x as f32 - 8.0);
