@@ -503,8 +503,13 @@ fn typing_rect(c: &Control, r: Rect, live: &Live, focused: bool) -> Option<Rect>
 
 /// Where the words of box `c` go in its ring `r`: short of the language typed when it is shown.
 fn words_rect(c: &Control, r: Rect, live: &Live, focused: bool) -> Rect {
-    match typing_rect(c, r, live, focused) {
+    let r = match typing_rect(c, r, live, focused) {
         Some(m) => Rect::new(r.x, r.y, (m.x - 4 - r.x + 12).max(0), r.h),
+        None => r,
+    };
+    // room the program keeps at the end ([`Live::end_room`]): never more than the box leaves
+    match live.end_room.get(c.id).copied().filter(|&n| n > 0 && c.kind == Kind::Edit) {
+        Some(n) => Rect::new(r.x, r.y, (r.w - n).max(0), r.h),
         None => r,
     }
 }
@@ -702,6 +707,10 @@ pub struct Live {
     /// nothing else says it (phai-display's login page has no menu bar; a password is dots).
     /// None: not shown.
     pub typing: Option<String>,
+    /// Room kept free at the right end of a one-line text box, in pixels, by its id: its words, caret
+    /// and clicks stop short of it, for what the program shows there over the box (a web browser's
+    /// "install this app" chip at the end of its address). None or 0: the whole box.
+    pub end_room: HashMap<String, i32>,
     /// A text box's words larger or smaller, in per cent, by its id (Outlook's zoom of the reading
     /// pane, the status row's slider): its lines, caret and clicks follow. None or 100: as designed;
     /// kept between [`ZOOM_LEAST`] and [`ZOOM_MOST`].
@@ -1484,7 +1493,12 @@ impl<'a> Form<'a> {
             return None;
         }
         let rects = self.layout_live(area, live);
-        self.controls.iter().zip(rects).rev().find(|(c, r)| matches!(c.kind, Kind::Edit | Kind::Text) && !live.hidden.contains(c.id) && r.contains(x, y))
+        // the room kept at a box's end ([`Live::end_room`]) is the program's: a click there is not the box's
+        let own = |c: &Control, r: &Rect| match live.end_room.get(c.id).copied().filter(|&n| n > 0 && c.kind == Kind::Edit) {
+            Some(n) => Rect::new(r.x, r.y, (r.w - n).max(0), r.h),
+            None => *r,
+        };
+        self.controls.iter().zip(rects).rev().find(|(c, r)| matches!(c.kind, Kind::Edit | Kind::Text) && !live.hidden.contains(c.id) && own(c, r).contains(x, y))
     }
 
     /// The wheel with Ctrl over a text box the program zooms (one with an entry in [`Live::zoom`],
@@ -4458,6 +4472,19 @@ label.dim:checked { color: #d2ffe8; }",
         // the words stop short of it: a click right of the last dot lands at the end
         let ring = text_rect(FORM.get("pw").unwrap(), Rect::new(10, 10, 340, 36));
         assert!(words_rect(FORM.get("pw").unwrap(), ring, &live, true).right() < ring.right());
+        // room kept at the end: the words stop that much shorter, never below nothing
+        let before = words_rect(FORM.get("pw").unwrap(), ring, &live, true);
+        live.end_room.insert("pw".into(), 40);
+        let after = words_rect(FORM.get("pw").unwrap(), ring, &live, true);
+        assert_eq!((after.x, after.right()), (before.x, before.right() - 40));
+        live.end_room.insert("pw".into(), 10_000);
+        assert_eq!(words_rect(FORM.get("pw").unwrap(), ring, &live, true).w, 0);
+        // a click in the room is not the box's (the program's chip there takes it)
+        live.end_room.insert("name".into(), 40);
+        assert!(FORM.text_box(area, &live, 10 + 340 - 20, 70).is_none());
+        assert_eq!(FORM.text_box(area, &live, 10 + 340 - 60, 70).map(|(c, _)| c.id), Some("name"));
+        live.end_room.clear();
+        assert_eq!(FORM.text_box(area, &live, 10 + 340 - 20, 70).map(|(c, _)| c.id), Some("name"));
         // the keyboard in the other box: the mark goes with it
         live.focus = Some("name".into());
         let mut p = Paper::new(400, 120);

@@ -114,6 +114,9 @@ pub use text::{t, tf};
 pub mod taskbar;
 /// What the system gives every program, whatever its forms: keeping the screen awake (docs/events.md).
 pub mod sys;
+/// A program's place in the system's list of programs (the Start menu, a desktop entry), made and
+/// taken away by the program: a web app installed from Phai Browser (docs/webapps.md there).
+pub mod programs;
 
 #[cfg(feature = "drawn")]
 pub mod drawn;

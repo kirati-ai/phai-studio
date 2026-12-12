@@ -45,7 +45,14 @@ pub struct Dialog {
     /// The last press on a box the program draws ([`PartKind::Own`]: a grid of symbols), from the
     /// box's top-left; the press answers `Pressed(id)` and the program reads it here.
     pub own_at: Option<(i32, i32)>,
+    /// A picture at the top left, the title and words beside it (an app's icon when it is
+    /// installed, as a message box's icon): the program gives it at the size to draw, at most
+    /// [`PICTURE`] pixels a side (a larger one is not drawn).
+    pub picture: Option<crate::Picture>,
 }
+
+/// The largest picture a dialog draws beside its title ([`Dialog::picture`]).
+pub const PICTURE: usize = 48;
 
 /// The group of a round choice's id (`format=red` is in `format`); None for a tick box.
 pub fn radio_group(id: &str) -> Option<&str> {
@@ -121,6 +128,11 @@ impl Dialog {
     }
 
     /// The card's width in `area`: 440 (or the width asked), less in a window narrower than that.
+    /// How far the title and words stand right of the picture (0: none).
+    fn beside(&self) -> i32 {
+        self.picture.as_ref().filter(|pic| pic.w <= PICTURE && pic.h <= PICTURE && pic.w > 0).map_or(0, |pic| pic.w as i32 + 12)
+    }
+
     fn card_width(&self, area: Rect) -> i32 {
         let want = if self.width > 0 { self.width } else { W };
         want.min((area.w - 16).max(area.w.min(160)))
@@ -137,7 +149,7 @@ impl Dialog {
 
     /// The message's lines in the box (wrapped between words).
     fn lines(&self, p: &mut dyn Painter, w: i32) -> Vec<String> {
-        let inner = (w - 2 * PAD).max(40) as f32;
+        let inner = (w - 2 * PAD - self.beside()).max(40) as f32;
         let mut out = Vec::new();
         for (s, e) in edit::wrap(p, &self.message, 13.0, inner) {
             out.push(self.message[s..e].to_string());
@@ -206,7 +218,9 @@ impl Dialog {
     pub fn layout(&self, p: &mut dyn Painter, area: Rect) -> DialogLayout {
         let w = self.card_width(area);
         let lines = self.lines(p, w).len() as i32;
-        let head = PAD + 30 + lines * 22;
+        // never shorter than the picture beside the words
+        let tall = self.picture.as_ref().filter(|_| self.beside() > 0).map_or(0, |pic| pic.h as i32 + 6);
+        let head = (PAD + 30 + lines * 22).max(PAD + tall);
         let pages_h = self.pages_height(w - 2 * PAD);
         let line_h = 34;
         // many ticks in a low window: two to a row
@@ -829,11 +843,15 @@ pub fn draw_with(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: 
     }
     let (bg, rim) = (Theme::solid(t.menu), rgba(t.rim.0, t.rim.1, t.rim.2, 70));
     p.round(card, 12.0, &mut |_, _, d| if d > -1.2 { rim } else { bg });
-    let inner = (card.w - 2 * PAD) as f32;
+    let beside = d.beside();
+    if let Some(pic) = d.picture.as_ref().filter(|_| beside > 0) {
+        p.image(&pic.rgba, pic.w, pic.h, Rect::new(card.x + PAD, card.y + PAD + 2, pic.w as i32, pic.h as i32));
+    }
+    let inner = (card.w - 2 * PAD - beside) as f32;
     let title = fit(p, &d.title, 14.0, true, inner);
-    p.text(&title, 15.0, card.x + PAD, card.y + PAD + 16, t.text, false);
+    p.text(&title, 15.0, card.x + PAD + beside, card.y + PAD + 16, t.text, false);
     for (i, line) in d.lines(p, card.w).iter().enumerate() {
-        p.text(line, 13.0, card.x + PAD, card.y + PAD + 30 + 16 + i as i32 * 22, t.text, false);
+        p.text(line, 13.0, card.x + PAD + beside, card.y + PAD + 30 + 16 + i as i32 * 22, t.text, false);
     }
     if let (Some(e), Some(r)) = (&d.input, input) {
         edit::draw_in(p, e, r, 10, true, d.fields.is_empty(), phase, "", t);
@@ -1168,6 +1186,46 @@ mod tests {
         let l = d.layout(&mut p, area);
         assert_eq!(d.press(&mut p, area, l.ticks[0].x + 2, l.ticks[0].y + 2), DialogPress::Changed("case".into()));
         assert!(d.tick_states()[0].1);
+    }
+
+    /// A picture beside the title (an app's icon as it is installed): the words stand right of it, the
+    /// card is never shorter than it, the picture drawn where it was given; one too large is left out.
+    #[test]
+    fn a_picture_stands_beside_the_title() {
+        struct Seen(Mono, Vec<Rect>, Vec<i32>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, x: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.2.push(x);
+                self.0.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, size: f32, b: bool) -> f32 {
+                self.0.width(s, size, b)
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn image(&mut self, _: &[u8], _: usize, _: usize, dest: Rect) {
+                self.1.push(dest);
+            }
+        }
+        let area = Rect::new(0, 0, 1100, 720);
+        let plain = Dialog::confirm("ติดตั้งแอป?", "ร้านไผ่", "ยกเลิก", "ติดตั้ง");
+        let mut d = plain.clone();
+        d.picture = Some(crate::Picture::new(40, 40, vec![0u8; 40 * 40 * 4]));
+        let mut p = Seen(Mono, Vec::new(), Vec::new());
+        let (l0, l1) = (plain.layout(&mut p, area), d.layout(&mut p, area));
+        assert!(l1.card.h >= l0.card.h && l1.card.h >= PAD + 40, "never shorter than the picture");
+        draw(&mut p, &d, area, &Theme::default(), 0.0, &|_| 0.0);
+        assert_eq!(p.1, vec![Rect::new(l1.card.x + PAD, l1.card.y + PAD + 2, 40, 40)]);
+        assert_eq!(p.2[0], l1.card.x + PAD + 52, "the title right of it");
+        // too large: not drawn, the words where they always were
+        d.picture = Some(crate::Picture::new(200, 200, vec![0u8; 200 * 200 * 4]));
+        let mut p = Seen(Mono, Vec::new(), Vec::new());
+        draw(&mut p, &d, area, &Theme::default(), 0.0, &|_| 0.0);
+        assert!(p.1.is_empty());
+        let x = d.layout(&mut p, area).card.x;
+        assert_eq!(p.2[0], x + PAD);
     }
 
     /// A list with a tick box and a colour square a row (Outlook's Color Categories): a click on the tick turns

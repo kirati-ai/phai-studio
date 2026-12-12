@@ -20,6 +20,7 @@ extern "system" {
 #[link(name = "shell32")]
 extern "system" {
     fn Shell_NotifyIconW(message: u32, data: *mut NotifyIconData) -> i32;
+    fn SetCurrentProcessExplicitAppUserModelID(id: *const u16) -> i32;
 }
 
 #[link(name = "user32")]
@@ -41,6 +42,9 @@ const IID_IOBJECT_ARRAY: Guid = Guid(0x92CA9DCD, 0x5622, 0x4BBA, [0xA8, 0x05, 0x
 const CLSID_SHELL_LINK: Guid = Guid(0x00021401, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 const IID_ISHELL_LINK_W: Guid = Guid(0x000214F9, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
 const IID_IPROPERTY_STORE: Guid = Guid(0x886D8EEB, 0x8CF2, 0x4446, [0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99]);
+const IID_IPERSIST_FILE: Guid = Guid(0x0000010B, 0, 0, [0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+/// PKEY_AppUserModel_ID: which program a shortcut's windows are, on the taskbar.
+const PKEY_APP_ID: (Guid, u32) = (Guid(0x9F4C2855, 0x9F79, 0x4B39, [0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3]), 5);
 /// PKEY_Title: a jump list task's words.
 const PKEY_TITLE: (Guid, u32) = (Guid(0xF29F85E0, 0x4FF9, 0x1068, [0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9]), 2);
 
@@ -345,9 +349,96 @@ unsafe fn write_jump_list(list: *mut c_void, exe: &[u16], tasks: &[Task]) -> boo
     }
 }
 
+/// This process's windows are the program `id` on the taskbar (its own button, pinned apart, its
+/// own jump list), not the program its file is: a web app's window run by the browser's file
+/// (Windows' AppUserModelID; at most 128 characters, no spaces). Called before the first window.
+pub fn set_app_id(id: &str) -> bool {
+    if id.is_empty() || id.chars().count() > 128 || id.contains(' ') {
+        return false;
+    }
+    unsafe { SetCurrentProcessExplicitAppUserModelID(wide(id).as_ptr()) >= 0 }
+}
+
+/// A shortcut file at `at` (a `.lnk`) starting `exe` with `args`, its icon `icon` (a file and
+/// the index in it), its words `about`, and its windows the program `app_id` on the taskbar (as
+/// [`set_app_id`] says). The jump list's links, made as a file. Why not, when Windows refused.
+pub fn make_shortcut(at: &std::path::Path, exe: &std::path::Path, args: &str, icon: Option<(&std::path::Path, i32)>, about: &str, app_id: Option<&str>) -> Result<(), String> {
+    let link = create(&CLSID_SHELL_LINK, &IID_ISHELL_LINK_W);
+    if link.is_null() {
+        return Err("Windows made no shortcut (ShellLink)".into());
+    }
+    unsafe {
+        let set_path: extern "system" fn(*mut c_void, *const u16) -> i32 = std::mem::transmute(method(link, 20));
+        let set_args: extern "system" fn(*mut c_void, *const u16) -> i32 = std::mem::transmute(method(link, 11));
+        let set_icon: extern "system" fn(*mut c_void, *const u16, i32) -> i32 = std::mem::transmute(method(link, 17));
+        let set_description: extern "system" fn(*mut c_void, *const u16) -> i32 = std::mem::transmute(method(link, 7));
+        let set_dir: extern "system" fn(*mut c_void, *const u16) -> i32 = std::mem::transmute(method(link, 9));
+        let exe_w = wide(&exe.to_string_lossy());
+        set_path(link, exe_w.as_ptr());
+        set_args(link, wide(args).as_ptr());
+        // the words shown under the pointer: Windows takes up to 259 characters
+        set_description(link, wide(&about.chars().take(259).collect::<String>()).as_ptr());
+        if let Some(dir) = exe.parent() {
+            set_dir(link, wide(&dir.to_string_lossy()).as_ptr());
+        }
+        match icon {
+            Some((file, i)) => set_icon(link, wide(&file.to_string_lossy()).as_ptr(), i),
+            None => set_icon(link, exe_w.as_ptr(), 0),
+        };
+        if let Some(id) = app_id {
+            let store = query(link, &IID_IPROPERTY_STORE);
+            if !store.is_null() {
+                let words = wide(id);
+                // PROPVARIANT: VT_LPWSTR (31), the string's pointer at 8
+                let mut pv = [0u64; 3];
+                pv[0] = 31;
+                pv[1] = words.as_ptr() as u64;
+                let set_value: extern "system" fn(*mut c_void, *const (Guid, u32), *const [u64; 3]) -> i32 = std::mem::transmute(method(store, 6));
+                let commit: extern "system" fn(*mut c_void) -> i32 = std::mem::transmute(method(store, 7));
+                set_value(store, &PKEY_APP_ID, &pv);
+                commit(store);
+                release(store);
+            }
+        }
+        let file = query(link, &IID_IPERSIST_FILE);
+        let saved = if file.is_null() {
+            -1
+        } else {
+            let save: extern "system" fn(*mut c_void, *const u16, i32) -> i32 = std::mem::transmute(method(file, 6));
+            let r = save(file, wide(&at.to_string_lossy()).as_ptr(), 1);
+            release(file);
+            r
+        };
+        release(link);
+        if saved < 0 {
+            return Err(format!("Windows did not save the shortcut ({saved:#x})"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_is_made_and_reads_as_one() {
+        let dir = std::env::temp_dir().join(format!("phai-shortcut-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let at = dir.join("ร้านไผ่.lnk");
+        let exe = std::env::current_exe().unwrap();
+        make_shortcut(&at, &exe, "--app 0123456789abcdef", None, "ร้านไผ่ (shop.example)", Some("Phai.WebApp.0123456789abcdef")).unwrap();
+        let bytes = std::fs::read(&at).unwrap();
+        // a shell link: its header's size and class
+        assert_eq!(&bytes[..4], &[0x4c, 0, 0, 0]);
+        assert_eq!(&bytes[4..8], &[0x01, 0x14, 0x02, 0x00]);
+        // UTF-16 at either alignment
+        let text: String = [0, 1].iter().map(|&o| bytes[o..].chunks_exact(2).map(|c| char::from_u32(u16::from_le_bytes([c[0], c[1]]) as u32).unwrap_or(' ')).collect::<String>()).collect::<Vec<_>>().join("|");
+        assert!(text.contains("--app 0123456789abcdef"), "the arguments kept");
+        assert!(text.contains("Phai.WebApp.0123456789abcdef"), "the app id kept");
+        assert!(!set_app_id("has space") && !set_app_id(""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn progress_is_called_only_as_it_changes() {
