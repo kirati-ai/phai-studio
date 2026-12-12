@@ -633,7 +633,9 @@ pub fn draw_bar_with(p: &mut dyn Painter, r: Rect, titles: &[BarTitle], open: &s
     if top {
         // past the screen's edges, so the frost's blur has no seam at them
         p.glass(Rect::new(r.x - 20, r.y - 20, r.w + 40, r.h + 20), 0.0, 0.5, 0.0);
-        p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { 0xFF2E_5C46 } else { t.lit(60) });
+        // its line the person's look's rim when one is set (deep green stayed under a light look)
+        let line = if t.glass && crate::look::palette().is_some() { crate::look::rim(110) } else if t.glass { 0xFF2E_5C46 } else { t.lit(60) };
+        p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), line);
     } else {
         p.fill(Rect::new(r.x, r.bottom() - 1, r.w, 1), if t.glass { crate::look::rim(34) } else { t.lit(60) });
     }

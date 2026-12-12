@@ -351,7 +351,8 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Doc, t: &Theme) {
         }
         return;
     }
-    p.fill(r, if t.glass { crate::rgba(4, 14, 10, 255) } else { Theme::solid(t.frame) });
+    // behind the pages: the look's own frame colour when a look is set (a light look's is light), Look 2's deep green when none
+    p.fill(r, if t.glass && crate::look::palette().is_none() { crate::rgba(4, 14, 10, 255) } else { Theme::solid(t.frame) });
     for i in d.shown(r) {
         let pr = d.page_rect(r, i);
         // the shadow round the page and its markup column together, as one sheet
