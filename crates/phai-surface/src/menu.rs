@@ -100,6 +100,9 @@ pub struct MenuItem {
     /// `ทั้งเอกสาร`): the row is two lines tall and its icon is Studio's colour icon, larger
     /// ([`MenuItem::detail`]).
     pub detail: String,
+    /// A small picture where the icon goes (Word's ระยะขอบ: a page with its margins; คอลัมน์: a page in
+    /// columns), the words beside it and [`MenuItem::detail`] under them; the row as tall as it needs.
+    pub picture: Option<Picture>,
     /// Its look's classes, as a control's: `tile tile-red` draws its icon white on a tile of that
     /// colour (Look 2's menus: Phai Desktop's Phai menu; [`crate::modern::TILES`]).
     pub class: String,
@@ -179,6 +182,11 @@ impl MenuItem {
         self
     }
     /// With a second line `words` under its words: a row two lines tall, its icon in colour.
+    /// With a small picture where the icon goes ([`MenuItem::picture`]).
+    pub fn picture(mut self, pic: Picture) -> MenuItem {
+        self.picture = Some(pic);
+        self
+    }
     pub fn detail(mut self, words: &str) -> MenuItem {
         self.detail = words.into();
         self
@@ -235,6 +243,8 @@ impl MenuItem {
             LINE
         } else if self.heading {
             rows.1
+        } else if let Some(pic) = &self.picture {
+            (pic.h as i32 + 10).max(if self.detail.is_empty() { rows.0 } else { two() })
         } else if !self.detail.is_empty() {
             two()
         } else {
@@ -779,7 +789,7 @@ impl Menu {
     pub fn from_bar(items: Vec<MenuItem>, name: &str, title: Rect) -> Menu {
         let widest = items
             .iter()
-            .map(|i| (letters(&i.words) * 8).max(letters(&i.detail) * 7 + 20) + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 } + if i.sample.is_empty() { 0 } else { letters(&i.sample) * 8 + 24 })
+            .map(|i| (letters(&i.words) * 8).max(letters(&i.detail) * 7 + 20) + if i.keys.is_empty() { 0 } else { caps_w(&i.keys) + 24 } + if i.sample.is_empty() { 0 } else { letters(&i.sample) * 8 + 24 } + i.picture.as_ref().map_or(0, |p| p.w as i32))
             .max()
             .unwrap_or(0);
         // a grid is as wide as its squares and room round them
@@ -1457,7 +1467,7 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     if item.parts.is_empty() && !item.off && k > 0.01 {
         p.round(r, 8.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
     }
-    if !item.detail.is_empty() {
+    if !item.detail.is_empty() || item.picture.is_some() {
         return draw_two_lines(p, item, r, t, size);
     }
     if item.is("swatch") {
@@ -1533,10 +1543,15 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
 /// A row of two lines ([`MenuItem::detail`]): Studio's colour icon, its words, the second line dim
 /// and smaller under them, the choice in force a dot at the end.
 fn draw_two_lines(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, size: f32) {
-    let icon = crate::desktop::room(32).min(r.h - 8).max(8);
+    let mut icon = crate::desktop::room(32).min(r.h - 8).max(8);
     let mut x = r.x + 10;
-    if !item.icon.is_empty() {
-        crate::ribbon::draw_icon(p, &item.icon, x, r.y + (r.h - icon) / 2, icon, t.text, item.off);
+    match &item.picture {
+        Some(pic) if pic.w > 0 && pic.h > 0 && pic.rgba.len() >= pic.w * pic.h * 4 => {
+            p.image(&pic.rgba, pic.w, pic.h, Rect::new(x, r.y + (r.h - pic.h as i32) / 2, pic.w as i32, pic.h as i32));
+            icon = pic.w as i32;
+        }
+        _ if !item.icon.is_empty() => crate::ribbon::draw_icon(p, &item.icon, x, r.y + (r.h - icon) / 2, icon, t.text, item.off),
+        _ => {}
     }
     x += icon + 12;
     let dot_w = if item.checked { 18 } else { 0 };
@@ -1547,6 +1562,11 @@ fn draw_two_lines(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, size
     let room = (r.right() - 10 - dot_w - x) as f32;
     let small = crate::desktop::or_own(11.5);
     let words = fit(p, &item.words, size, false, room);
+    if item.detail.is_empty() {
+        // a picture and words only: the words in the middle
+        p.text(&words, size, x, r.y + (r.h as f32 / 2.0 + size * 0.42).round() as i32, if item.off { t.dim } else { t.text }, false);
+        return;
+    }
     p.text(&words, size, x, r.y + r.h / 2 - 3, if item.off { t.dim } else { t.text }, false);
     let detail = fit(p, &item.detail, small, false, room);
     p.text(&detail, small, x, r.y + r.h / 2 + (small * 1.15).round() as i32, t.dim, false);
@@ -2621,5 +2641,51 @@ clock | อา. 6 ธ.ค.  14:05";
         let mut p = Seen::default();
         crate::draw_over(&mut p, &form, area, &live, None);
         assert!(p.words.is_empty());
+    }
+
+    /// Word's ระยะขอบ and คอลัมน์ (phai-office's look survey, 2026-12-12): a small picture where the icon goes,
+    /// the words beside it and a second line under them; the row as tall as its picture, the menu wide enough.
+    #[test]
+    fn a_row_with_a_picture_is_as_tall_as_it_and_draws_it_beside_the_words() {
+        let pic = Picture::new(40, 52, vec![120u8; 40 * 52 * 4]);
+        let items = vec![
+            MenuItem::new("m:normal", "ปกติ").picture(pic.clone()).detail("บน 2.54 ซม.  ล่าง 2.54 ซม."),
+            MenuItem::new("m:one", "หนึ่ง").picture(Picture::new(30, 20, vec![9u8; 30 * 20 * 4])),
+            MenuItem::new("plain", "ระยะขอบแบบกำหนดเอง…"),
+        ];
+        let m = Menu::from_bar(items, "", Rect::new(100, 20, 80, 30));
+        let area = Rect::new(0, 0, 1360, 800);
+        let (_, rows) = m.places(area);
+        assert!(rows[0].h >= 52 + 10, "as tall as its picture: {}", rows[0].h);
+        assert!(rows[1].h >= row(), "never under a row");
+        assert_eq!(rows[2].h, row());
+        assert_eq!(m.hit(area, rows[0].x + 20, rows[0].y + 20), MenuHit::Item("m:normal".into()));
+        #[derive(Default)]
+        struct Drawn(Vec<Rect>, Vec<(String, i32)>);
+        impl Painter for Drawn {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.1.push((s.to_string(), x));
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn image(&mut self, _: &[u8], _: usize, _: usize, dest: Rect) {
+                self.0.push(dest);
+            }
+        }
+        let mut d = Drawn::default();
+        draw(&mut d, &m, area, &Theme::default(), &|_| 0.0);
+        assert_eq!(d.0.len(), 2, "both pictures");
+        let first = d.0[0];
+        assert_eq!((first.w, first.h), (40, 52));
+        assert!(first.y >= rows[0].y && first.bottom() <= rows[0].bottom(), "inside its row");
+        let x_of = |w: &str| d.1.iter().find(|t| t.0 == w).map(|t| t.1).unwrap();
+        assert!(x_of("ปกติ") > first.right() && x_of("บน 2.54 ซม.  ล่าง 2.54 ซม.") == x_of("ปกติ"), "words beside it, the second line under them");
+        assert!(x_of("หนึ่ง") >= rows[1].x + 10 + 30, "beside a smaller picture too");
     }
 }
