@@ -57,6 +57,9 @@ fn menu_words(out: &mut Vec<Word>, menu: &str, items: &[MenuItem], place: &str) 
         if let Some(l) = it.label.as_deref().filter(|l| !l.is_empty()) {
             out.push(Word { key: menu_key(menu, it, &here), first: l.to_string(), en: it.label_en.clone().filter(|e| !e.is_empty()) });
         }
+        if let Some(d) = it.detail.as_deref().filter(|d| !d.is_empty()) {
+            out.push(Word { key: format!("{}.detail", menu_key(menu, it, &here)), first: d.to_string(), en: None });
+        }
         menu_words(out, menu, &it.items, &here);
     }
 }

@@ -208,6 +208,10 @@ fn menu_items(w: &mut String, items: &[crate::model::MenuItem], label: &str, par
             let _ = writeln!(w, "            let _ = wm::AppendMenuW({me}, wm::MF_SEPARATOR, 0, None);");
         } else if !it.items.is_empty() {
             menu_items(w, &it.items, it.label.as_deref().unwrap_or(""), &me, n);
+        } else if let (None, Some(label)) = (&it.id, &it.label) {
+            // words alone: a heading, greyed (Win32's menus have no heading of their own)
+            let _ = writeln!(w, "            let s = wide(t({}));", lit(label));
+            let _ = writeln!(w, "            let _ = wm::AppendMenuW({me}, wm::MF_STRING | wm::MF_GRAYED, 0, PCWSTR(s.as_ptr()));");
         } else if let (Some(id), Some(label)) = (&it.id, &it.label) {
             let key = it.key.as_deref().map(|k| format!(", {}", lit(&format!("\t{k}")))).unwrap_or_default();
             let text = if key.is_empty() { format!("t({})", lit(label)) } else { format!("&format!(\"{{}}{{}}\", t({}){key})", lit(label)) };

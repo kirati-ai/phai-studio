@@ -510,6 +510,9 @@ fn menus(w: &mut String, f: &FormFile) {
             let label = &words(it, &here);
             if it.separator {
                 let _ = writeln!(w, "        MenuItem::line(),");
+            } else if it.id.is_none() && it.items.is_empty() {
+                // words alone: a heading over the rows that follow
+                let _ = writeln!(w, "        MenuItem::heading({label}),");
             } else if !it.items.is_empty() {
                 let parts: Vec<String> = it.items.iter().enumerate().map(|(j, p)| format!("({}, {})", lit(if p.disabled { "" } else { p.id.as_deref().unwrap_or("") }), words(p, &format!("{i}.{j}")))).collect();
                 let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).parts(&[{}]),", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), parts.join(", "));
@@ -517,7 +520,8 @@ fn menus(w: &mut String, f: &FormFile) {
                 // its classes, and off (`disabled`), only when said, so no other form's code changes
                 let class = it.class.as_deref().filter(|c| !c.trim().is_empty()).map(|c| format!(".class({})", lit(c.trim()))).unwrap_or_default();
                 let off = if it.disabled { ".off(true)" } else { "" };
-                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}){class}{off},", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
+                let detail = it.detail.as_deref().filter(|d| !d.is_empty()).map(|d| format!(".detail({})", format_args!("word(table, {}, {})", lit(&format!("{}.detail", crate::strings::menu_key(&name, it, &here))), lit(d)))).unwrap_or_default();
+                let _ = writeln!(w, "        MenuItem::new({}, {}).icon({}).keys({}){class}{off}{detail},", lit(id), label, lit(it.glyph.as_deref().unwrap_or("")), lit(it.key.as_deref().unwrap_or("")));
             }
         }
         let _ = writeln!(w, "    ]");
@@ -800,6 +804,13 @@ maximized = false
         // a row not to be chosen (`disabled`: รายการล่าสุด's "nothing yet") is off
         let off = FormFile::parse(&src.replace("glyph = \"add\" }", "glyph = \"add\", disabled = true }")).unwrap();
         assert!(generate(&off, "browser.phf").contains(r#".icon("add").keys("Ctrl+T").off(true),"#));
+        // words alone: a heading (Word's ตัวแบ่ง: ตัวแบ่งหน้า over its rows), and the form is still sound
+        let headed = FormFile::parse(&src.replacen("items = [", "items = [\n  { label = \"หัวข้อ\" },", 1)).unwrap();
+        assert!(generate(&headed, "browser.phf").contains(r#"MenuItem::heading(word(table, "menu.main."#), "{}", generate(&headed, "browser.phf"));
+        assert!(headed.check().iter().all(|(m, _)| !m.contains("needs an id")), "{:?}", headed.check());
+        // a second line under the words (Word's ตัวแบ่ง's rows)
+        let said = FormFile::parse(&src.replace("glyph = \"add\" }", "glyph = \"add\", detail = \"เปิดแท็บเปล่า\" }")).unwrap();
+        assert!(generate(&said, "browser.phf").contains(r#".keys("Ctrl+T").detail(word(table, "menu.main.new_tab.detail", "เปิดแท็บเปล่า")),"#), "{}", generate(&said, "browser.phf"));
         let text = crate::bars::menus_to_text(&tiled.menu);
         assert!(text.contains("| class: tile tile-red"), "{text}");
         let mut c = crate::Control::new(crate::Kind::ContextMenu, "menu", [0, 0, 0, 0]);

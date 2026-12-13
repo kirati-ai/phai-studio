@@ -13,6 +13,7 @@
 //!   icon bold | ตัวหนา | bold ; icon italic | ตัวเอียง | italic     a row of several
 //!   box font_name | TH Sarabun | 140                                a box that opens a menu
 //!   check ruler | ไม้บรรทัด                                          a tick
+//!   number indent_left | ซ้าย | indent-left | 150                    a number with − and + (Word's เยื้อง)
 //!   gallery style | ปกติ/หัวเรื่อง 1/ชื่อเรื่อง | 380                 a row of cards to choose from
 //!   -                               a new column
 //! ```
@@ -52,6 +53,10 @@ pub enum Size {
     Box,
     /// A tick and its words.
     Check,
+    /// A number with its icon and words, then the number in a field and − + beside it (Word's เค้าโครง >
+    /// ย่อหน้า: เยื้องซ้าย, ระยะห่างก่อน). What it shows is [`State::boxes`] by its id (`0 ซม.`); − sends
+    /// `<id>:down`, + `<id>:up`, a press on the rest its id (the program opens its window there, or a box to type).
+    Number,
 }
 
 /// Whether a command opens a menu.
@@ -267,6 +272,8 @@ pub enum Part {
     /// A folded group (its place in the tab).
     Folded(usize),
     Card(String, usize),
+    /// A number's − (`up` false) or + ([`Size::Number`]).
+    Step(String, bool),
 }
 
 impl Part {
@@ -278,6 +285,7 @@ impl Part {
             Part::More(id) => format!("m{id}"),
             Part::Folded(g) => format!("f{g}"),
             Part::Card(id, n) => format!("c{id}:{n}"),
+            Part::Step(id, up) => format!("s{id}:{up}"),
         }
     }
 }
@@ -382,6 +390,7 @@ fn item(s: &str) -> Option<Item> {
         "icon" => Size::Icon,
         "box" => Size::Box,
         "check" => Size::Check,
+        "number" => Size::Number,
         _ => return None,
     };
     let id = id.trim().to_string();
@@ -506,6 +515,17 @@ fn big_line() -> i32 {
     (words() * 1.15).round() as i32
 }
 const ARROW_W: i32 = 11;
+/// A number's field ([`Size::Number`]) and each of its − + buttons.
+const NUMBER_FIELD: i32 = 64;
+const STEP_W: i32 = 16;
+
+/// A number's field and its − + in its button `b`: the field at the right before them.
+fn number_parts(b: Rect) -> (Rect, Rect, Rect) {
+    let plus = Rect::new(b.right() - STEP_W, b.y, STEP_W, b.h);
+    let minus = Rect::new(plus.x - STEP_W, b.y, STEP_W, b.h);
+    let field = Rect::new(minus.x - 2 - NUMBER_FIELD, b.y + 1, NUMBER_FIELD, b.h - 2);
+    (field, minus, plus)
+}
 
 /// A big button's words in one or two lines: broken at the space nearest the middle (the
 /// form's author says where a name breaks: `แทรก เชิงอรรถ`, as Word's big buttons take two
@@ -542,6 +562,11 @@ fn small_width(p: &mut dyn Painter, i: &Item) -> i32 {
         Size::Icon => SMALL_ICON + 12 + arrow,
         Size::Box => if i.width > 0 { i.width } else { 120 },
         Size::Check => 22 + p.width(&i.words, words(), false) as i32 + 8,
+        Size::Number => {
+            let icon = if i.icon.is_empty() { 0 } else { SMALL_ICON + 6 };
+            let own = 6 + icon + p.width(&i.words, words(), false) as i32 + 6 + NUMBER_FIELD + 2 * STEP_W + 2;
+            own.max(i.width)
+        }
         _ => {
             let icon = if i.icon.is_empty() { 0 } else { SMALL_ICON + 6 };
             10 + icon + p.width(&i.words, words(), false) as i32 + 8 + arrow
@@ -714,6 +739,12 @@ fn cards(r: Rect, n: usize) -> Vec<Rect> {
 fn push_item(parts: &mut Vec<(Rect, Part)>, b: Rect, i: &Item, big: bool) {
     let whole = Part::Item { id: i.id.clone(), arrow: i.drop == Drop::Whole, drop: i.drop, size: i.size };
     parts.push((b, whole));
+    if i.size == Size::Number {
+        // − and +, smaller than the whole: a click there is theirs
+        let (_, minus, plus) = number_parts(b);
+        parts.push((minus, Part::Step(i.id.clone(), false)));
+        parts.push((plus, Part::Step(i.id.clone(), true)));
+    }
     if i.drop == Drop::Split {
         // the arrow part: a big button's lower part (its words), a small one's right end
         let a = if big { Rect::new(b.x, b.y + BIG_ICON + 5, b.w, b.h - BIG_ICON - 5) } else { Rect::new(b.right() - ARROW_W, b.y, ARROW_W, b.h) };
@@ -758,6 +789,12 @@ pub fn press_part(spec: &Spec, st: &mut State, r: Rect, part: Part) -> Option<Pr
             Some((Press::Command(id), None))
         }
         Part::More(id) => Some((Press::More(id), None)),
+        Part::Step(id, up) => {
+            if st.off.contains(&id) {
+                return Some((Press::Shown, None));
+            }
+            Some((Press::Command(format!("{id}:{}", if up { "up" } else { "down" })), None))
+        }
         Part::Card(id, n) => {
             st.chosen.insert(id.clone(), n);
             Some((Press::Command(format!("{id}:{n}")), None))
@@ -910,6 +947,19 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                     p.round(*pr, 3.0, &mut |_, _, _| t.lit((40.0 * k) as u8));
                 }
                 corner(p, *pr, Theme::solid(t.dim));
+            }
+            Part::Step(id, up) => {
+                let off = st.off.contains(id);
+                if k > 0.01 && !off {
+                    p.round(*pr, 3.0, &mut |_, _, _| t.lit((40.0 * k) as u8));
+                }
+                // − a bar, + a bar and its upright, in the middle
+                let c = if off { Theme::solid(mix(t.dim, (128, 128, 128), 0.4)) } else { Theme::solid(t.text) };
+                let (cx, cy) = (pr.x + pr.w / 2, pr.y + pr.h / 2);
+                p.fill(Rect::new(cx - 4, cy - 1, 8, 2), c);
+                if *up {
+                    p.fill(Rect::new(cx - 1, cy - 4, 2, 8), c);
+                }
             }
             Part::Card(id, n) => {
                 let names = spec.tabs[tab].groups.iter().flat_map(|g| &g.columns).find_map(|c| match c {
@@ -1082,6 +1132,25 @@ fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k
             p.text(&s, words(), r.x + 7, r.y + r.h / 2 + 4, words_c, false);
             arrow_down(p, r.right() - ARROW_W / 2 - 3, r.y + r.h / 2, Theme::solid(t.dim));
         }
+        Size::Number => {
+            let mut x = r.x + 6;
+            if !i.icon.is_empty() {
+                draw_icon(p, &i.icon, x, r.y + (r.h - SMALL_ICON) / 2, SMALL_ICON, t.text, off);
+                x += SMALL_ICON + 6;
+            }
+            let (field, _, _) = number_parts(r);
+            let s = fit(p, &i.words, words(), false, (field.x - x - 4).max(0) as f32);
+            p.text(&s, words(), x, r.y + r.h / 2 + 4, words_c, false);
+            let (fr, fg, fb) = t.field;
+            let rim = if k > 0.01 && !off { Theme::solid(t.accent) } else { rgba(t.rim.0, t.rim.1, t.rim.2, 110) };
+            let fill = rgba(fr, fg, fb, t.field_a.max(120));
+            p.round(field, 4.0, &mut |_, _, d| if d > -1.1 { rim } else { fill });
+            let shows = st.boxes.get(&i.id).cloned().unwrap_or_default();
+            let v = fit(p, &shows, words(), false, (field.w - 10) as f32);
+            let vw = p.width(&v, words(), false) as i32;
+            // the number at the field's right, as a number box has it
+            p.text(&v, words(), field.right() - 6 - vw, r.y + r.h / 2 + 4, words_c, false);
+        }
         Size::Check => {
             if k > 0.01 {
                 p.round(r, 5.0, &mut |_, _, _| t.lit((26.0 * k.min(1.2)) as u8));
@@ -1098,8 +1167,10 @@ fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k
                     p.fill(Rect::new(b.x + 6 + s, b.y + 8 - s, 2, 2), rgba(255, 255, 255, 255));
                 }
             } else {
-                let rim = rgba(t.dim.0, t.dim.1, t.dim.2, 200);
-                p.round(b, 3.0, &mut |_, _, d| if d > -1.3 { rim } else { 0 });
+                // as a settings window's tick (dialogparts::draw_tick): the field's fill in the theme's rim
+                let rim = rgba(t.rim.0, t.rim.1, t.rim.2, 140);
+                let fill = rgba(t.field.0, t.field.1, t.field.2, t.field_a.max(60));
+                p.round(b, 3.0, &mut |_, _, d| if d > -1.3 { rim } else { fill });
             }
             p.text(&i.words, words(), r.x + 24, r.y + r.h / 2 + 4, words_c, false);
         }
@@ -1446,6 +1517,34 @@ mod tests {
         // a window too narrow for even the folded ones: nothing drawn outside, nothing panics
         let tiny = lay_out(&mut p, Rect::new(0, 0, 60, 156), &spec, Some(&st));
         assert!(tiny.1.iter().all(|f| *f));
+    }
+
+    /// A number (Word's เยื้องซ้าย): − and + are its own parts and send `<id>:down` and `<id>:up`; the rest sends its
+    /// id; quiet while it is off; it is drawn with what the program says it shows, never outside its place.
+    #[test]
+    fn a_number_steps_down_and_up_and_its_field_opens() {
+        let mut p = Mono::default();
+        let spec = parse("[เค้าโครง]\nย่อหน้า\n  number indent_left | ซ้าย | indent-left\n  number spacing_before | ก่อน | spacing-before | 180\n");
+        let item = &spec.tabs[0].groups[0].columns;
+        assert!(matches!(&item[0], Column::Rows(r) if r[0][0].size == Size::Number && r[1][0].width == 180), "{item:?}");
+        let mut st = State::default();
+        st.boxes.insert("indent_left".into(), "1.27 ซม.".into());
+        let (placed, _, _) = lay_out(&mut p, Rect::new(0, 0, 800, 156), &spec, Some(&st));
+        let at = |part: &Part| placed.parts.iter().find(|(_, p)| p == part).map(|(r, _)| *r).expect("placed");
+        let minus = at(&Part::Step("indent_left".into(), false));
+        let plus = at(&Part::Step("indent_left".into(), true));
+        let whole = at(&Part::Item { id: "indent_left".into(), arrow: false, drop: Drop::No, size: Size::Number });
+        assert!(whole.x <= minus.x && plus.right() <= whole.right() && minus.right() <= plus.x);
+        assert!(at(&Part::Item { id: "spacing_before".into(), arrow: false, drop: Drop::No, size: Size::Number }).w >= 180);
+        let go = |st: &mut State, r: Rect| press(&placed, &spec, st, r.x + r.w / 2, r.y + r.h / 2).map(|x| x.0);
+        assert_eq!(go(&mut st, plus), Some(Press::Command("indent_left:up".into())));
+        assert_eq!(go(&mut st, minus), Some(Press::Command("indent_left:down".into())));
+        assert_eq!(go(&mut st, Rect::new(whole.x, whole.y, 10, whole.h)), Some(Press::Command("indent_left".into())));
+        st.off.insert("indent_left".into());
+        assert_eq!(go(&mut st, plus), Some(Press::Shown), "off: quiet");
+        // drawn: nothing panics, the words and the number fit
+        draw(&mut p, Rect::new(0, 0, 800, 156), &spec, Some(&st), &Theme::default(), "num", &|_| 0.0);
+        draw(&mut p, Rect::new(0, 0, 90, 156), &spec, Some(&st), &Theme::default(), "num", &|_| 1.0);
     }
 
     const CONTEXT: &str = "

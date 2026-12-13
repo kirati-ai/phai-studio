@@ -243,6 +243,11 @@ pub struct MenuItem {
     /// A picture beside it: a glyph's name, as a toolbar button's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glyph: Option<String>,
+    /// A second line under its words, dim and smaller (Word's ตัวแบ่ง: หน้าถัดไป over "เริ่มส่วนใหม่ที่หน้าถัดไป");
+    /// a form for Phai OS only (`phai_surface::MenuItem::detail`). Its words in English, key
+    /// `menu.<label>.<id>.detail`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
     /// Its look's classes, as a control's (a form for Phai OS: `tile tile-red`, its icon white on a
     /// red tile, as Phai Desktop's Phai menu has them).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1463,7 +1468,9 @@ impl FormFile {
                         }
                         menu_ids.insert(id.clone());
                     }
-                    _ => out.push((format!("a menu item in {:?} needs an id and a label", m.label), Some(m.label.clone()))),
+                    // words alone: a heading over the items that follow (Word's ตัวแบ่ง: ตัวแบ่งหน้า, ตัวแบ่งส่วน)
+                    (None, Some(l)) if !l.trim().is_empty() => {}
+                    _ => out.push((format!("a menu item in {:?} needs an id and a label (or a label alone: a heading)", m.label), Some(m.label.clone()))),
                 }
             }
         }
