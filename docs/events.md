@@ -23,7 +23,7 @@ speak the same protocols.
 | Left, right, middle button | ทำแล้ว WM_*BUTTON* (`MOUSE_DOWN`, `MOUSE_UP`, `CLICK`), WM_CONTEXTMENU | ทำแล้ว WM_*BUTTON* | ทำแล้ว wl_pointer button | `press`, `Program::context` |
 | Side buttons (back, forward) | ทำแล้ว WM_APPCOMMAND from any control (the form's event `app_command`, `AppCommandEventArgs`; the web: mouseup 3/4) | ทำแล้ว WM_APPCOMMAND (and WM_XBUTTON* through it) | ยัง wl_pointer button 0x113/0x114 to `AppCommand` | `Program::app_command`; a Win32 form's `app_command` (`sys::AppCommand`, one enum for both) |
 | Wheel down and across | ทำแล้ว WM_MOUSEWHEEL, WM_MOUSEHWHEEL (`MOUSE_WHEEL`) | ทำแล้ว WM_MOUSEWHEEL, WM_MOUSEHWHEEL | ทำแล้ว wl_pointer axis; ยัง axis_value120 (high-resolution wheels), axis_source/frame (a touchpad's own scroll) | `Pointer::Wheel` |
-| Double and triple click | ทำแล้ว WM_LBUTTONDBLCLK, GetDoubleClickTime (`DOUBLE_CLICK`) | ทำแล้ว counted by phai-app's own times (Windows' double-click time ยัง: GetDoubleClickTime) | ทำแล้ว counted | `press` |
+| Double and triple click | ทำแล้ว WM_LBUTTONDBLCLK, GetDoubleClickTime (`DOUBLE_CLICK`) | ทำแล้ว counted by phai-app with Windows' double-click time (`sys::double_click_time`, GetDoubleClickTime) | ทำแล้ว counted | `press` |
 | Pointer shape | ทำแล้ว WM_SETCURSOR (Cursor) | ทำแล้ว WM_SETCURSOR | ยัง wp_cursor_shape_v1 | the form's kinds |
 | The frameless window's edges and buttons, Snap layouts | ทำแล้ว WM_NCHITTEST, WM_NCCALCSIZE (หน้าต่างมีกรอบของระบบ; Snap ของระบบ) | ทำแล้ว WM_NCHITTEST (HTMAXBUTTON), WM_NC* | ยัง xdg_toplevel move/resize from the program's own bar | `frameless`, `drag` |
 
@@ -56,7 +56,7 @@ speak the same protocols.
 | Close | ทำแล้ว WM_CLOSE (FormClosing) | ทำแล้ว WM_CLOSE | ทำแล้ว xdg_toplevel close | `closing` |
 | Screen scale (DPI) | ทำแล้ว WM_DPICHANGED: ขนาดที่ Windows ให้ ตัวอักษรทุก control ตามสเกลใหม่ (ฟอนต์คู่ไปกลับ ไม่สร้างเพิ่มเมื่อลากไปมา) ที่ของ control ตาม layout | ทำแล้ว WM_DPICHANGED | ทำแล้ว wl_output scale, wp_fractional_scale_v1 | drawn sharp |
 | Dark or light, text size | ทำแล้ว WM_SETTINGCHANGE, WM_SYSCOLORCHANGE (ธีมตาม Windows) | ทำแล้ว WM_SETTINGCHANGE | ยัง xdg-desktop-portal Settings (color-scheme) | `system_dark` |
-| Minimized, shown again (stop drawing while unseen) | ทำแล้ว ระบบไม่วาด control ที่ไม่เห็น | ยัง WM_SIZE SIZE_MINIMIZED, WM_SHOWWINDOW | ยัง xdg_toplevel suspended state | (less work) |
+| Minimized, shown again (stop drawing while unseen) | ทำแล้ว ระบบไม่วาด control ที่ไม่เห็น | ทำแล้ว minimized (IsIconic): nothing drawn, the program's tick goes on; drawn whole when shown again | ยัง xdg_toplevel suspended state | (less work) |
 | A screen added or removed, resolution | ทำแล้ว WM_DISPLAYCHANGE: หน้าต่างที่ไม่อยู่บนจอใดกลับมาบนจอ | ทำแล้ว WM_DISPLAYCHANGE: a window left on no screen comes back onto one | ยัง wl_output global_remove | — |
 | Bring to front by another program (single instance) | ยัง | ยัง AllowSetForegroundWindow / WM_COPYDATA | ยัง xdg_activation_v1 | — |
 | Keep the screen awake (video, slides) | ทำแล้ว `phai_ui::sys::keep_awake` | ทำแล้ว `phai_ui::sys::keep_awake` | ยัง zwp_idle_inhibit_manager_v1 | `phai_ui::sys::keep_awake` |
@@ -79,10 +79,10 @@ speak the same protocols.
 | Progress on the taskbar button | ทำแล้ว `phai_ui::taskbar::set_progress` (ตัวเดียวกับฟอร์มวาดเอง) | ทำแล้ว ITaskbarList3 | ยัง (Phai Desktop's dock: com.canonical Unity LauncherEntry is not ours; a phai-display event) | `set_progress` |
 | Notifications | ทำแล้ว NotifyIcon (ถาด, Shell_NotifyIcon) | ทำแล้ว Shell_NotifyIcon | ยัง xdg-desktop-portal Notification | `notify`, `notification_clicked` |
 | Jump list | ทำแล้ว `phai_ui::taskbar::set_jump_list` | ทำแล้ว ICustomDestinationList | ยัง (.desktop Actions, written by the installer) | `taskbar::set_jump_list` |
-| Signed out, shut down, sleep, wake | ทำแล้ว WM_POWERBROADCAST (device.rs), WM_QUERYENDSESSION/WM_ENDSESSION: FormClosing ก่อน Windows จบ (`ClosingEventArgs::windows_ending`) | ทำแล้ว WM_QUERYENDSESSION/WM_ENDSESSION: `closing` in a turn of its own before Windows ends it (Phai Browser: its tabs saved, 102 ms); ยัง WM_POWERBROADCAST (wake: check the time, the network) | ยัง logind PrepareForSleep through phai-display | `closing` |
+| Signed out, shut down, sleep, wake | ทำแล้ว WM_POWERBROADCAST (device.rs), WM_QUERYENDSESSION/WM_ENDSESSION: FormClosing ก่อน Windows จบ (`ClosingEventArgs::windows_ending`) | ทำแล้ว WM_QUERYENDSESSION/WM_ENDSESSION: `closing` in a turn of its own before Windows ends it (Phai Browser: its tabs saved, 102 ms); ทำแล้ว WM_POWERBROADCAST PBT_APMRESUMEAUTOMATIC to `Program::woke` (check the clock, the network) | ยัง logind PrepareForSleep through phai-display | `closing` |
 | Screen readers (Narrator, Orca) | ทำแล้ว control ของระบบ (MSAA ของ Windows); ยัง control ที่วาดเอง (grid, chart) | ยัง UI Automation (WM_GETOBJECT): needs the accesskit crates, a download the owner decides | ยัง AT-SPI | — |
 | High contrast | ทำแล้ว SPI_GETHIGHCONTRAST (theme.rs) | ยัง SPI_GETHIGHCONTRAST: a theme of its own | ยัง portal contrast | — |
-| Reduce motion | ยัง SPI_GETCLIENTAREAANIMATION | ยัง SPI_GETCLIENTAREAANIMATION | ยัง portal | (springs off) |
+| Reduce motion | ทำแล้ว chart's grow-in follows SPI_GETCLIENTAREAANIMATION (`sys::motion_on`) | ทำแล้ว SPI_GETCLIENTAREAANIMATION, read again on WM_SETTINGCHANGE: the springs jump (`Springs::jump`), nothing swings | ยัง portal | (springs off) |
 
 ## Order of the rows still to do (Windows first, then the same on Linux)
 

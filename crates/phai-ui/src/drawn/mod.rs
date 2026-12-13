@@ -424,6 +424,12 @@ pub trait Program {
     fn clipboard_changed(&mut self) -> bool {
         false
     }
+    /// The computer woke from sleep (Windows' WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC): the
+    /// time has jumped and the network may be another - check the clock, fetch again, reconnect.
+    /// True when something changed to draw.
+    fn woke(&mut self) -> bool {
+        false
+    }
     /// A notification of [`notify`] was clicked (the window is brought to the front first).
     fn notification_clicked(&mut self) -> bool {
         false
@@ -494,7 +500,8 @@ enum ListDrag {
     Column { id: String, k: usize, x: i32, w: i32 },
 }
 
-/// How long after a click a second one on the same row opens it.
+/// How long after a click a second one on the same row opens it, where the system cannot say
+/// ([`crate::sys::double_click_time`] is the person's own, used by the rows).
 pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(450);
 /// How long letters typed into a list stay one name to find.
 pub const TYPED_FOR: std::time::Duration = std::time::Duration::from_millis(900);
@@ -1404,7 +1411,7 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             use phai_surface::ListHit as H;
             match at {
                 Some(H::Row(i) | H::More(i)) => {
-                    let again = LAST_ROW.with(|l| l.borrow().as_ref().is_some_and(|(id, j, at)| id == c.id && *j == i && at.elapsed() <= DOUBLE_CLICK));
+                    let again = LAST_ROW.with(|l| l.borrow().as_ref().is_some_and(|(id, j, at)| id == c.id && *j == i && at.elapsed() <= crate::sys::double_click_time()));
                     if again && !ctrl && !shift {
                         LAST_ROW.with(|l| l.borrow_mut().take());
                         prog.open_row(c.id, i);

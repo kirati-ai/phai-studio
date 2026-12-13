@@ -73,6 +73,20 @@ impl Springs {
         moving
     }
 
+    /// Every spring at its target at once, for people who turned animations off
+    /// (`phai_ui::sys::motion_on`): what would swell is simply bigger, nothing swings. True while
+    /// one moved (drawn once more), as [`Springs::step`].
+    pub fn jump(&mut self) -> bool {
+        let mut moved = false;
+        self.all.retain(|k, s| {
+            moved |= s.pos != s.target || s.vel != 0.0;
+            s.pos = s.target;
+            s.vel = 0.0;
+            s.target != 0.0 || k.starts_with('@')
+        });
+        moved
+    }
+
     /// Puts `key` at `pos` at once (a toast that just appeared starts above the screen).
     pub fn set(&mut self, key: &str, pos: f32) {
         let s = self.all.entry(key.to_string()).or_default();
@@ -112,5 +126,21 @@ mod tests {
             all.step(0.016);
         }
         assert!(all.all.is_empty(), "back at rest and dropped");
+    }
+
+    /// Animations turned off: there at once, no swing; once there, nothing more to draw.
+    #[test]
+    fn with_animations_off_it_jumps() {
+        let mut all = Springs::default();
+        all.aim("dock1", 1.0);
+        all.aim("@toast", 0.0);
+        all.set("@toast", -1.0);
+        assert!(all.jump());
+        assert_eq!((all.get("dock1"), all.get("@toast")), (1.0, 0.0));
+        assert!(!all.jump(), "still: nothing to draw again");
+        all.rest_all_but(&[]);
+        assert!(all.jump());
+        assert_eq!(all.get("dock1"), 0.0);
+        assert!(!all.all.contains_key("dock1") && all.all.contains_key("@toast"), "at rest: dropped; '@' kept");
     }
 }

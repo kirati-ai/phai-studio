@@ -50,6 +50,54 @@ pub fn listen_to_clipboard(hwnd: isize, on: bool) -> bool {
 /// Windows' message to a window that [`listen_to_clipboard`]s: something was copied.
 pub const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 
+/// Whether the system shows animations: false when the person turned them off (Windows: Settings >
+/// Accessibility > Visual effects > Animation effects, SPI_GETCLIENTAREAANIMATION) - then what
+/// springs or slides goes straight to where it ends. Asked again when the settings change. Linux
+/// (the desktop portal's reduce-motion): not yet, `true`.
+pub fn motion_on() -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn SystemParametersInfoW(action: u32, param: u32, pv: *mut std::ffi::c_void, ini: u32) -> i32;
+        }
+        const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+        let mut on: i32 = 1;
+        // a system that cannot say: animations on, as Windows' own default
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as *mut _, 0) };
+        on != 0
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
+/// How soon a second click must follow the first to be a double click, as the person set it
+/// (Windows: GetDoubleClickTime, 200 to 900 ms in its settings). Linux: 450 ms (GNOME's and KDE's
+/// own 400-500).
+pub fn double_click_time() -> std::time::Duration {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetDoubleClickTime() -> u32;
+        }
+        // kept to what a person can do: never 0 (no double clicks), never seconds
+        let ms = unsafe { GetDoubleClickTime() }.clamp(100, 5000);
+        std::time::Duration::from_millis(ms as u64)
+    }
+    #[cfg(not(windows))]
+    {
+        std::time::Duration::from_millis(450)
+    }
+}
+
+/// Windows' message when the power changes, and its word that the computer woke from sleep by itself
+/// or by a person (PBT_APMRESUMEAUTOMATIC: sent on every wake).
+pub const WM_POWERBROADCAST: u32 = 0x0218;
+pub const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
+
 /// A command the system gives a program, whatever pressed it: the mouse's side buttons (back and
 /// forward, Windows sends them as these), a keyboard's browser keys. Phai Browser's batch 1 of
 /// Windows' functions (the owner, 2026-12-10: "function ต่างๆ บน windows ... ตอบรับหมดไหม").

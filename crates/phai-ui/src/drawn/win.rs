@@ -106,6 +106,7 @@ extern "system" {
     fn SetWindowTextW(h: HWND, s: *const u16) -> BOOL;
     fn SetWindowPos(h: HWND, after: HWND, x: i32, y: i32, w: i32, cy: i32, flags: u32) -> BOOL;
     fn IsZoomed(h: HWND) -> BOOL;
+    fn IsIconic(h: HWND) -> BOOL;
     fn GetSystemMetrics(i: i32) -> i32;
     fn TrackMouseEvent(t: *mut TRACKMOUSEEVENT) -> BOOL;
     fn SetCursor(c: isize) -> isize;
@@ -907,6 +908,8 @@ pub enum Ev {
     NoteClicked,
     /// Something was copied (WM_CLIPBOARDUPDATE).
     Copied,
+    /// The computer woke from sleep.
+    Woke,
     Key(Key),
     /// Alt alone or with a key ([`crate::drawn::alt_key`]).
     Alt(Alt),
@@ -1307,6 +1310,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             crate::sys::listen_to_clipboard(h, false);
         }
         crate::sys::WM_CLIPBOARDUPDATE => note(Ev::Copied),
+        crate::sys::WM_POWERBROADCAST if w == crate::sys::PBT_APMRESUMEAUTOMATIC => note(Ev::Woke),
         // a notification clicked: the window to the front, the program told
         m if m == crate::drawn::taskbar::TRAY_MESSAGE => {
             if (l as u32 & 0xFFFF) == crate::drawn::taskbar::BALLOON_CLICKED {
@@ -1712,6 +1716,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     // the pointer in device pixels too (the window's own buttons are measured so)
     let mut ptr_dev = (-1i32, -1i32);
     let mut springs = Springs::default();
+    // animations as the person set them (off: the springs jump, nothing swings)
+    let mut motion = crate::sys::motion_on();
     let mut stepped = Instant::now();
     let started = Instant::now();
     let mut ptr = (-1i32, -1i32);
@@ -1778,6 +1784,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Ev::Command(c) => dirty |= prog.app_command(c),
                 Ev::NoteClicked => dirty |= prog.notification_clicked(),
                 Ev::Copied => dirty |= prog.clipboard_changed(),
+                Ev::Woke => dirty |= prog.woke(),
                 Ev::Dropped(x, y) => {
                     let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
                     dirty |= prog.files_dropped((x as f32 / sc) as i32, (y as f32 / sc) as i32, files);
@@ -1788,6 +1795,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                         let now = phai_surface::desktop::follow();
                         dirty |= text_size_changed(true, before, now);
                     }
+                    motion = crate::sys::motion_on();
                     // the settings come in bursts, mostly not this: the program hears only a change
                     let now = windows_dark();
                     if now != dark {
@@ -1880,7 +1888,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         let blink = prog.live().focus.is_some() && ((phase * 2.0).fract() < 0.6) != ((prog.live().phase * 2.0).fract() < 0.6);
         prog.live_mut().phase = phase;
         // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
-        let (stepped_springs, busy, ticked) = (springs.step(dt), prog.busy(), prog.tick());
+        let (stepped_springs, busy, ticked) = (if motion { springs.step(dt) } else { springs.jump() }, prog.busy(), prog.tick());
         if stepped_springs || busy || ticked || blink {
             dirty = true;
         }
@@ -1943,6 +1951,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 },
             }
             dirty = true;
+        }
+        // minimized: nothing is seen, so nothing is drawn (the program's tick goes on: a page still
+        // loads); kept dirty, it is drawn whole when shown again (Windows sends WM_PAINT then)
+        if dirty && unsafe { IsIconic(hwnd) } != 0 {
+            return None;
         }
         if dirty {
             // the window's own buttons and edge over the form, walked and drawn with it
@@ -2080,6 +2093,92 @@ mod tests {
         }
         eprintln!("put on the window: whole {whole:?}, two parts (ribbon buttons) {:?}", t.elapsed() / n);
         unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// A real window: minimized, nothing is drawn though the program is busy (its tick goes on);
+    /// shown again, drawn at once; the computer waking from sleep reaches the program.
+    #[test]
+    fn minimized_draws_nothing_and_a_wake_reaches_the_program() {
+        use crate::drawn::{Order, Program};
+        use phai_surface::{Control, Form, Live};
+        static FORM: Form<'static> = Form { name: "M", title: "minimized test", size: [300, 200], controls: &[] };
+        #[derive(Default)]
+        struct P {
+            live: Live,
+            hwnd: isize,
+            turn: u32,
+            frames: u32,
+            frames_hidden: u32,
+            frames_after: u32,
+            woke: u32,
+            stage: u8,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                &FORM
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn opened(&mut self, w: isize) {
+                self.hwnd = w;
+            }
+            fn busy(&self) -> bool {
+                true
+            }
+            fn tick(&mut self) -> bool {
+                self.turn += 1;
+                let h = self.hwnd;
+                match self.turn {
+                    10 => {
+                        unsafe { ShowWindow(h, 6) }; // SW_MINIMIZE
+                        self.stage = 1;
+                    }
+                    40 => unsafe {
+                        SendMessageW(h, crate::sys::WM_POWERBROADCAST, crate::sys::PBT_APMRESUMEAUTOMATIC, 0);
+                    },
+                    50 => {
+                        unsafe { ShowWindow(h, 9) }; // SW_RESTORE
+                        self.stage = 2;
+                    }
+                    _ => {}
+                }
+                true
+            }
+            fn present_part(&mut self, _f: &[u32], _w: usize, _h: usize, _d: &crate::drawn::Damage) -> bool {
+                match self.stage {
+                    0 => self.frames += 1,
+                    1 => self.frames_hidden += 1,
+                    _ => self.frames_after += 1,
+                }
+                false
+            }
+            fn woke(&mut self) -> bool {
+                self.woke += 1;
+                true
+            }
+            fn order(&mut self) -> Option<Order> {
+                (self.turn >= 60 && self.stage == 2).then(|| {
+                    self.stage = 3;
+                    Order::Close
+                })
+            }
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn SendMessageW(h: HWND, m: u32, w: usize, l: isize) -> isize;
+        }
+        let mut p = P::default();
+        run("minimized test", "phai.test.minimized", &mut p).unwrap();
+        assert!(p.frames > 0, "drawn while shown");
+        assert_eq!(p.frames_hidden, 0, "minimized: nothing drawn ({} turns)", 50 - 10);
+        assert!(p.frames_after > 0, "shown again: drawn");
+        assert_eq!(p.woke, 1, "the wake reached the program");
+        assert!(crate::sys::double_click_time().as_millis() >= 100);
     }
 
     /// A turn of the loop is taken from the window procedure only while Windows holds the window,
