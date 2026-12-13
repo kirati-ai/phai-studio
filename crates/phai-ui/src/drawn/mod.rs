@@ -430,6 +430,12 @@ pub trait Program {
     fn woke(&mut self) -> bool {
         false
     }
+    /// The program was started again while this copy runs, and it asked for one copy
+    /// (`phai_ui::sys::single_instance` before `run`): that copy's arguments (a file to open, a
+    /// link); the window is brought to the front already. True when something changed to draw.
+    fn another_instance(&mut self, _args: Vec<String>) -> bool {
+        false
+    }
     /// A notification of [`notify`] was clicked (the window is brought to the front first).
     fn notification_clicked(&mut self) -> bool {
         false

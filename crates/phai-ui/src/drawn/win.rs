@@ -910,6 +910,8 @@ pub enum Ev {
     Copied,
     /// The computer woke from sleep.
     Woke,
+    /// Another copy of the program handed over (`sys::single_instance`).
+    Another,
     Key(Key),
     /// Alt alone or with a key ([`crate::drawn::alt_key`]).
     Alt(Alt),
@@ -1311,6 +1313,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         crate::sys::WM_CLIPBOARDUPDATE => note(Ev::Copied),
         crate::sys::WM_POWERBROADCAST if w == crate::sys::PBT_APMRESUMEAUTOMATIC => note(Ev::Woke),
+        crate::sys::WM_ANOTHER => note(Ev::Another),
         // a notification clicked: the window to the front, the program told
         m if m == crate::drawn::taskbar::TRAY_MESSAGE => {
             if (l as u32 & 0xFFFF) == crate::drawn::taskbar::BALLOON_CLICKED {
@@ -1709,6 +1712,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     let mut dark = windows_dark();
     WOKEN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
     prog.opened(hwnd);
+    // one copy at a time when the program asked (sys::single_instance): the others heard here
+    crate::sys::listen_for_others(hwnd);
     let mut canvas = Canvas::new(pw as usize, ph as usize);
     let mut look = crate::drawn::new_look();
     // only what changed is drawn again and put on the window (buffer.rs)
@@ -1785,6 +1790,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Ev::NoteClicked => dirty |= prog.notification_clicked(),
                 Ev::Copied => dirty |= prog.clipboard_changed(),
                 Ev::Woke => dirty |= prog.woke(),
+                Ev::Another => {
+                    for args in crate::sys::others() {
+                        dirty |= prog.another_instance(args);
+                    }
+                }
                 Ev::Dropped(x, y) => {
                     let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
                     dirty |= prog.files_dropped((x as f32 / sc) as i32, (y as f32 / sc) as i32, files);
@@ -2112,6 +2122,8 @@ mod tests {
             frames_after: u32,
             woke: u32,
             stage: u8,
+            id: String,
+            again: Vec<Vec<String>>,
         }
         impl Program for P {
             fn form(&self) -> &Form<'static> {
@@ -2145,6 +2157,8 @@ mod tests {
                         unsafe { ShowWindow(h, 9) }; // SW_RESTORE
                         self.stage = 2;
                     }
+                    // the program started again: this copy hears it
+                    55 => assert!(!crate::sys::single_instance(&self.id, &["อีกครั้ง".to_string()])),
                     _ => {}
                 }
                 true
@@ -2161,6 +2175,10 @@ mod tests {
                 self.woke += 1;
                 true
             }
+            fn another_instance(&mut self, args: Vec<String>) -> bool {
+                self.again.push(args);
+                true
+            }
             fn order(&mut self) -> Option<Order> {
                 (self.turn >= 60 && self.stage == 2).then(|| {
                     self.stage = 3;
@@ -2172,12 +2190,15 @@ mod tests {
         extern "system" {
             fn SendMessageW(h: HWND, m: u32, w: usize, l: isize) -> isize;
         }
-        let mut p = P::default();
+        let _turn = crate::sys::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = P { id: format!("phai.test.minimized.{}", std::process::id()), ..P::default() };
+        assert!(crate::sys::single_instance(&p.id, &[]));
         run("minimized test", "phai.test.minimized", &mut p).unwrap();
         assert!(p.frames > 0, "drawn while shown");
         assert_eq!(p.frames_hidden, 0, "minimized: nothing drawn ({} turns)", 50 - 10);
         assert!(p.frames_after > 0, "shown again: drawn");
         assert_eq!(p.woke, 1, "the wake reached the program");
+        assert_eq!(p.again, vec![vec!["อีกครั้ง".to_string()]], "a second copy's arguments reached the first");
         assert!(crate::sys::double_click_time().as_millis() >= 100);
     }
 

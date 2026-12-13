@@ -58,7 +58,7 @@ speak the same protocols.
 | Dark or light, text size | ทำแล้ว WM_SETTINGCHANGE, WM_SYSCOLORCHANGE (ธีมตาม Windows) | ทำแล้ว WM_SETTINGCHANGE | ยัง xdg-desktop-portal Settings (color-scheme) | `system_dark` |
 | Minimized, shown again (stop drawing while unseen) | ทำแล้ว ระบบไม่วาด control ที่ไม่เห็น | ทำแล้ว minimized (IsIconic): nothing drawn, the program's tick goes on; drawn whole when shown again | ยัง xdg_toplevel suspended state | (less work) |
 | A screen added or removed, resolution | ทำแล้ว WM_DISPLAYCHANGE: หน้าต่างที่ไม่อยู่บนจอใดกลับมาบนจอ | ทำแล้ว WM_DISPLAYCHANGE: a window left on no screen comes back onto one | ยัง wl_output global_remove | — |
-| Bring to front by another program (single instance) | ยัง | ยัง AllowSetForegroundWindow / WM_COPYDATA | ยัง xdg_activation_v1 | — |
+| Bring to front by another program (single instance) | ทำแล้ว `sys::single_instance` in `main` and `sys::listen_for_others(hwnd)`: brought forward, the arguments in `sys::others()` on `sys::WM_ANOTHER`; ยัง a form event for it | ทำแล้ว `sys::single_instance(app_id, args)` before `run` (a named mutex, WM_COPYDATA to the first's listening window, AllowSetForegroundWindow): the first restored and brought forward, `Program::another_instance(args)`; the first not answering in 2 s: both run | ยัง xdg_activation_v1 | — |
 | Keep the screen awake (video, slides) | ทำแล้ว `phai_ui::sys::keep_awake` | ทำแล้ว `phai_ui::sys::keep_awake` | ยัง zwp_idle_inhibit_manager_v1 | `phai_ui::sys::keep_awake` |
 
 ## The system and the shell

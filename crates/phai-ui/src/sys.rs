@@ -50,6 +50,220 @@ pub fn listen_to_clipboard(hwnd: isize, on: bool) -> bool {
 /// Windows' message to a window that [`listen_to_clipboard`]s: something was copied.
 pub const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 
+/// One copy of the program at a time (a browser, a mail program): call before the window opens.
+/// True: this is the first - go on; a drawn form's window then hears the others itself
+/// (`Program::another_instance`), a Win32 form calls [`listen_for_others`] with its window. False:
+/// the first is running and has been given `args` and brought to the front - this copy ends.
+/// `app_id` names the program (as `drawn::run`'s). If the first does not answer within 2 s (hung,
+/// or still starting), true: better two than none. Linux (xdg-activation): not yet, always true.
+pub fn single_instance(app_id: &str, args: &[String]) -> bool {
+    #[cfg(windows)]
+    {
+        one::first_or_hand(app_id, args)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app_id, args);
+        true
+    }
+}
+
+/// The first copy's window (Windows' HWND as a number) told of the others: brought to the front
+/// (restored when minimized), their arguments kept for [`others`], and the message
+/// [`WM_ANOTHER`] posted to it. Only after [`single_instance`] said true; false otherwise.
+pub fn listen_for_others(hwnd: isize) -> bool {
+    #[cfg(windows)]
+    {
+        one::listen(hwnd)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+        false
+    }
+}
+
+/// The arguments each later copy gave, oldest first, taken (at most the last 64 are kept).
+pub fn others() -> Vec<Vec<String>> {
+    std::mem::take(&mut *OTHERS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Posted to the window of [`listen_for_others`] when another copy has handed over.
+pub const WM_ANOTHER: u32 = 0x8000 + 0x50;
+
+static OTHERS: std::sync::Mutex<Vec<Vec<String>>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests of one copy at a time take turns: the first copy's name is one for the whole process.
+#[cfg(test)]
+pub(crate) static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Arguments as WM_COPYDATA carries them: UTF-8, each ended by a NUL.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn pack_args(args: &[String]) -> Vec<u8> {
+    let mut b = Vec::new();
+    for a in args {
+        b.extend(a.replace('\0', "").as_bytes());
+        b.push(0);
+    }
+    b
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn unpack_args(b: &[u8]) -> Vec<String> {
+    if b.is_empty() {
+        return Vec::new();
+    }
+    let b = b.strip_suffix(&[0]).unwrap_or(b);
+    b.split(|&c| c == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect()
+}
+
+#[cfg(windows)]
+mod one {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::Mutex;
+
+    /// The first copy's name (its mutex's and its listening window's), once it is the first.
+    static NAME: Mutex<Option<Vec<u16>>> = Mutex::new(None);
+    static MAIN: AtomicIsize = AtomicIsize::new(0);
+    /// WM_COPYDATA's mark of ours ("PHAI").
+    const MARK: usize = 0x5048_4149;
+    /// More than this is not arguments.
+    const MOST: usize = 1 << 20;
+
+    #[repr(C)]
+    struct CopyData {
+        mark: usize,
+        n: u32,
+        data: *const u8,
+    }
+    #[repr(C)]
+    struct WndClass {
+        size: u32,
+        style: u32,
+        proc_: unsafe extern "system" fn(isize, u32, usize, isize) -> isize,
+        cls: i32,
+        wnd: i32,
+        inst: isize,
+        icon: isize,
+        cursor: isize,
+        bg: isize,
+        menu: *const u16,
+        name: *const u16,
+        small: isize,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attr: *const std::ffi::c_void, own: i32, name: *const u16) -> isize;
+        fn GetLastError() -> u32;
+        fn GetModuleHandleW(name: *const u16) -> isize;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowExW(parent: isize, after: isize, class: *const u16, title: *const u16) -> isize;
+        fn SendMessageTimeoutW(h: isize, m: u32, w: usize, l: isize, flags: u32, ms: u32, out: *mut usize) -> isize;
+        fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;
+        fn AllowSetForegroundWindow(pid: u32) -> i32;
+        fn RegisterClassExW(c: *const WndClass) -> u16;
+        fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: isize, menu: isize, inst: isize, p: *mut std::ffi::c_void) -> isize;
+        fn DefWindowProcW(h: isize, m: u32, w: usize, l: isize) -> isize;
+        fn IsIconic(h: isize) -> i32;
+        fn ShowWindow(h: isize, cmd: i32) -> i32;
+        fn SetForegroundWindow(h: isize) -> i32;
+        fn PostMessageW(h: isize, m: u32, w: usize, l: isize) -> i32;
+    }
+    const HWND_MESSAGE: isize = -3;
+    const WM_COPYDATA: u32 = 0x004A;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+    fn class() -> Vec<u16> {
+        wide("PhaiOneInstance")
+    }
+
+    pub fn first_or_hand(app_id: &str, args: &[String]) -> bool {
+        // a mutex name has no backslash; the same for every user's own session (Local\)
+        let id: String = app_id.chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+        let name = wide(&format!("Local\\phai-one-{id}"));
+        let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let another = h != 0 && unsafe { GetLastError() } == 183; // ERROR_ALREADY_EXISTS
+        if h == 0 {
+            return true;
+        }
+        if !another {
+            // kept open while the program runs: Windows closes it when the process ends
+            *NAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(name);
+            return true;
+        }
+        let data = super::pack_args(args);
+        if data.len() > MOST {
+            return true;
+        }
+        let (cls, title) = (class(), name);
+        for _ in 0..40 {
+            let w = unsafe { FindWindowExW(HWND_MESSAGE, 0, cls.as_ptr(), title.as_ptr()) };
+            if w != 0 {
+                let mut pid = 0;
+                unsafe {
+                    GetWindowThreadProcessId(w, &mut pid);
+                    // this copy was started by the person: it may let the first come forward
+                    AllowSetForegroundWindow(pid);
+                }
+                let cd = CopyData { mark: MARK, n: data.len() as u32, data: data.as_ptr() };
+                let mut answer = 0usize;
+                // SMTO_ABORTIFHUNG
+                let sent = unsafe { SendMessageTimeoutW(w, WM_COPYDATA, 0, &cd as *const CopyData as isize, 0x0002, 2000, &mut answer) };
+                return !(sent != 0 && answer == 1);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        true
+    }
+
+    pub fn listen(main: isize) -> bool {
+        let Some(name) = NAME.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return false };
+        MAIN.store(main, Ordering::SeqCst);
+        let cls = class();
+        unsafe {
+            let inst = GetModuleHandleW(std::ptr::null());
+            let wc = WndClass { size: std::mem::size_of::<WndClass>() as u32, style: 0, proc_: proc_, cls: 0, wnd: 0, inst, icon: 0, cursor: 0, bg: 0, menu: std::ptr::null(), name: cls.as_ptr(), small: 0 };
+            // a second call finds it registered: fine
+            RegisterClassExW(&wc);
+            CreateWindowExW(0, cls.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, inst, std::ptr::null_mut()) != 0
+        }
+    }
+
+    unsafe extern "system" fn proc_(h: isize, m: u32, w: usize, l: isize) -> isize {
+        if m == WM_COPYDATA && l != 0 {
+            let cd = unsafe { &*(l as *const CopyData) };
+            if cd.mark != MARK || cd.n as usize > MOST || (cd.n > 0 && cd.data.is_null()) {
+                return 0;
+            }
+            let bytes = if cd.n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(cd.data, cd.n as usize) } };
+            {
+                let mut o = super::OTHERS.lock().unwrap_or_else(|e| e.into_inner());
+                // a burst of launches keeps only the last 64: nothing grows without end
+                if o.len() >= 64 {
+                    o.remove(0);
+                }
+                o.push(super::unpack_args(bytes));
+            }
+            let main = MAIN.load(Ordering::SeqCst);
+            if main != 0 {
+                unsafe {
+                    if IsIconic(main) != 0 {
+                        ShowWindow(main, 9); // SW_RESTORE
+                    }
+                    SetForegroundWindow(main);
+                    PostMessageW(main, super::WM_ANOTHER, 0, 0);
+                }
+            }
+            return 1;
+        }
+        unsafe { DefWindowProcW(h, m, w, l) }
+    }
+}
+
 /// Files on the clipboard (copied or cut in File Explorer, or by [`set_clipboard_files`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardFiles {
@@ -295,6 +509,24 @@ mod tests {
         }
         #[cfg(not(windows))]
         assert!(!super::keep_awake(true), "says it cannot yet");
+    }
+
+    /// The first copy hears a second: its arguments (Thai, spaces, empty) kept, in order; the
+    /// second is told to end. Arguments packed and read back whole.
+    #[cfg(windows)]
+    #[test]
+    fn a_second_copy_hands_over_to_the_first() {
+        let _turn = super::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let id = format!("phai.test.one.{}", std::process::id());
+        assert!(super::single_instance(&id, &[]), "the first");
+        assert!(super::listen_for_others(0), "listening (no window to bring forward in a test)");
+        let args = vec!["--open".to_string(), r"C:\งาน\ไฟล์ ใหม่.txt".to_string(), String::new()];
+        assert!(!super::single_instance(&id, &args), "the second: handed over, ends");
+        assert!(!super::single_instance(&id, &[]), "a third");
+        assert_eq!(super::others(), vec![args.clone(), vec![]]);
+        assert!(super::others().is_empty(), "taken");
+        assert_eq!(super::unpack_args(&super::pack_args(&args)), args);
+        assert_eq!(super::unpack_args(&super::pack_args(&[String::new()])), [String::new()], "one empty argument stays one");
     }
 
     /// Files put on the clipboard read back, copied or cut, Thai names and spaces whole; nothing
