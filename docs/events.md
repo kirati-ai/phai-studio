@@ -70,7 +70,7 @@ speak the same protocols.
 | Clipboard changed | ทำแล้ว WM_CLIPBOARDUPDATE (the form event `clipboard_changed`, `sys::listen_to_clipboard`) | ทำแล้ว AddClipboardFormatListener for every window, WM_CLIPBOARDUPDATE to `Program::clipboard_changed` | ยัง wl_data_device selection | ("Paste" on or off at once) |
 | Middle-click paste (primary selection) | ไม่ทำ: not Windows' way | ไม่ทำ: not Windows' way | ยัง zwp_primary_selection_v1 | — |
 | Files dropped in | ทำแล้ว WM_DROPFILES (`DRAG_DROP`) | ทำแล้ว WM_DROPFILES | ยัง wl_data_device drop | `files_dropped` |
-| Dragging things out (a link, a picture, a file) | ทำแล้ว ระหว่าง control ในโปรแกรม (drag.rs); ยัง ออกนอกโปรแกรม (OLE) | ยัง IDropSource / DoDragDrop | ยัง wl_data_source | — |
+| Dragging things out (a link, a picture, a file) | ทำแล้ว ระหว่าง control ในโปรแกรม (drag.rs); ออกนอกโปรแกรม `drag::drag_out` (the shell's data object, SHDoDragDrop; words and files; `do_drag_drop` hands over when the pointer leaves); a picture: ยัง | ทำแล้ว `drag::drag_out` (the same, the window as `HWND`); a picture: ยัง | ยัง wl_data_source | — |
 | Dropped words and links (not files) | ยัง IDropTarget | ยัง IDropTarget | ยัง | — |
 | The text box's right-click menu | ทำแล้ว เมนูของ EDIT ของระบบ | ทำแล้ว | ทำแล้ว (phai-app draws it) | `text_menu` |
 | Media keys | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 (`app_command`; the web: Media* keys) | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 | ยัง KEY_PLAYPAUSE... to `AppCommand` | `app_command` |
@@ -87,8 +87,9 @@ speak the same protocols.
 ## Order of the rows still to do (Windows first, then the same on Linux)
 
 0. Win32 forms (phai-ui): touch on
-   panels and charts drawn by the program, drag out of the program. Done 2026-12-13: side and media buttons (the form event
-   `app_command`), clipboard changed (`clipboard_changed`; both tested on a real window: apps/sample/tests/side_button.rs). Done 2026-12-10: scale change, session end, screen removed,
+   panels and charts drawn by the program. Done 2026-12-13: side and media buttons (the form event
+   `app_command`), clipboard changed (`clipboard_changed`; both tested on a real window: apps/sample/tests/side_button.rs), drag out
+   (`drag::drag_out`: what it carries tested; the drag itself not yet tried with a mouse into another program). Done 2026-12-10: scale change, session end, screen removed,
    taskbar progress and jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
 1. Windows: sleep and wake, minimized, IME words drawn inline. Done 2026-12-13: clipboard changed.
 2. Windows: drag out and words dropped in (OLE), clipboard pictures and files, keep awake, high contrast, reduce motion.

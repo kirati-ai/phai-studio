@@ -3,6 +3,11 @@
 //! words follow the pointer in a small label; a control that hears its DragDrop event takes them
 //! (`e.text`, `e.source`), anything else shows the "no" pointer and lets them fall. Files from
 //! Explorer come to the same event as `e.files`.
+//!
+//! Out of the program (docs/events.md "Dragging things out"): [`drag_out`] gives words or files to
+//! any program that takes a drop (Explorer, a mail, an editor) through the shell's own data object
+//! and drag loop, with Windows' picture of what is dragged; [`do_drag_drop`] hands over to it when
+//! the pointer leaves the program's windows with the button still held.
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -100,6 +105,16 @@ pub fn do_drag_drop(source: impl Into<HWND>, text: &str) -> bool {
                 let mut p = POINT::default();
                 unsafe {
                     let _ = wm::GetCursorPos(&mut p);
+                }
+                // over another program's window: the words go on as Windows drags them
+                if !ours(p, ghost) {
+                    unsafe {
+                        let _ = km::ReleaseCapture();
+                        let _ = wm::DestroyWindow(ghost);
+                    }
+                    return drag_out(source, DragOut::Text(text));
+                }
+                unsafe {
                     let _ = wm::SetWindowPos(ghost, Some(wm::HWND_TOPMOST), p.x + win::px(ghost, 14), p.y + win::px(ghost, 10), width, height, wm::SWP_NOACTIVATE | wm::SWP_SHOWWINDOW);
                 }
                 over = target_at(p, ghost).filter(|(h, _)| *h != source);
@@ -133,6 +148,103 @@ pub fn do_drag_drop(source: impl Into<HWND>, text: &str) -> bool {
     dropped
 }
 
+/// Whether screen point `p` is over a window of this program (the ghost aside): a drag that leaves
+/// them goes on through Windows ([`drag_out`]).
+fn ours(p: POINT, ghost: HWND) -> bool {
+    let h = unsafe { wm::WindowFromPoint(p) };
+    if h.is_invalid() || h == ghost {
+        return true;
+    }
+    let mut pid = 0;
+    unsafe { wm::GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid == std::process::id()
+}
+
+/// What [`drag_out`] gives: words (a link is words), or files by their full paths.
+#[derive(Clone, Copy, Debug)]
+pub enum DragOut<'a> {
+    Text(&'a str),
+    Files(&'a [std::path::PathBuf]),
+}
+
+/// Drags `what` out of the program from `source` until the button is let go, as Windows drags
+/// (the picture under the pointer, the "+" of a copy, Esc gives it up): Explorer, a mail or an
+/// editor takes it. True when something took it. Files are offered to copy or to link, never to
+/// move (a drop never takes the program's file away). Call it while the button is held (MouseDown,
+/// or MouseMove once it has moved a little).
+pub fn drag_out(source: impl Into<HWND>, what: DragOut) -> bool {
+    use windows::Win32::System::Ole::{OleInitialize, DROPEFFECT_COPY, DROPEFFECT_LINK};
+    let source: HWND = source.into();
+    // OLE on the window's thread (S_FALSE: already); a drag needs it, not COM alone
+    unsafe {
+        let _ = OleInitialize(None);
+    }
+    let Some(data) = data_object(what) else { return false };
+    let effects = match what {
+        DragOut::Text(_) => DROPEFFECT_COPY,
+        DragOut::Files(_) => DROPEFFECT_COPY | DROPEFFECT_LINK,
+    };
+    match unsafe { windows::Win32::UI::Shell::SHDoDragDrop(Some(source), &data, None, effects) } {
+        Ok(effect) => effect.0 != 0,
+        Err(_) => false,
+    }
+}
+
+/// The shell's data object holding `what`: CF_UNICODETEXT for words; for files the shell's own
+/// (CF_HDROP and the shell's list of items, what Explorer reads). None when a file is not there.
+pub fn data_object(what: DragOut) -> Option<windows::Win32::System::Com::IDataObject> {
+    use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::UI::Shell as shell;
+    match what {
+        DragOut::Text(text) => unsafe {
+            let data: IDataObject = shell::SHCreateDataObject(None, None, None).ok()?;
+            let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
+            let mem = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2).ok()?;
+            let p = GlobalLock(mem) as *mut u16;
+            if p.is_null() {
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+            let _ = GlobalUnlock(mem);
+            let format = FORMATETC { cfFormat: 13, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }; // CF_UNICODETEXT
+            let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: mem }, pUnkForRelease: std::mem::ManuallyDrop::new(None) };
+            // the data object owns the memory from here
+            data.SetData(&format, &medium, true).ok()?;
+            Some(data)
+        },
+        DragOut::Files(files) if files.is_empty() => None,
+        DragOut::Files(files) => unsafe {
+            let mut lists = Vec::with_capacity(files.len());
+            for f in files {
+                let path: Vec<u16> = f.as_os_str().encode_wide_lossy();
+                let mut pidl = std::ptr::null_mut();
+                if shell::SHParseDisplayName(windows::core::PCWSTR(path.as_ptr()), None, &mut pidl, 0, None).is_err() || pidl.is_null() {
+                    lists.iter().for_each(|p| shell::ILFree(Some(*p)));
+                    return None;
+                }
+                lists.push(pidl as *const shell::Common::ITEMIDLIST);
+            }
+            let items = shell::SHCreateShellItemArrayFromIDLists(&lists);
+            lists.iter().for_each(|p| shell::ILFree(Some(*p)));
+            let data: IDataObject = items.ok()?.BindToHandler(None, &shell::BHID_DataObject).ok()?;
+            Some(data)
+        },
+    }
+}
+
+/// A path as Windows' wide string, ended by a zero.
+trait WideLossy {
+    fn encode_wide_lossy(&self) -> Vec<u16>;
+}
+
+impl WideLossy for std::ffi::OsStr {
+    fn encode_wide_lossy(&self) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        self.encode_wide().chain([0]).collect()
+    }
+}
+
 /// For checking: what dropping `text` from `source` on the control at screen point `p` does - the
 /// drop as the mouse would make it, without the mouse.
 pub fn drop_at(source: HWND, text: &str, p: POINT) -> bool {
@@ -143,5 +255,51 @@ pub fn drop_at(source: HWND, text: &str, p: POINT) -> bool {
             true
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// What a drag out of the program carries, read back as the program that takes it reads it:
+    /// the words as CF_UNICODETEXT (Thai whole), files as CF_HDROP in their order; a file not
+    /// there gives nothing to drag.
+    #[test]
+    fn words_and_files_dragged_out_are_what_another_program_reads() {
+        use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+        use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+        let format = |cf: u16| FORMATETC { cfFormat: cf, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+            let data = super::data_object(super::DragOut::Text("ไผ่ Phai https://phai.example/")).unwrap();
+            let m = data.GetData(&format(13)).unwrap();
+            let p = GlobalLock(m.u.hGlobal) as *const u16;
+            let n = (0..).take_while(|&i| *p.add(i) != 0).count();
+            assert_eq!(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)), "ไผ่ Phai https://phai.example/");
+            let _ = GlobalUnlock(m.u.hGlobal);
+
+            let dir = std::env::temp_dir().join(format!("phai-drag-out-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("sub")).unwrap();
+            let files = [dir.join("รายงาน.txt"), dir.join("sub").join("b.csv")];
+            for f in &files {
+                std::fs::write(f, "x").unwrap();
+            }
+            let data = super::data_object(super::DragOut::Files(&files)).unwrap();
+            let m = data.GetData(&format(15)).unwrap(); // CF_HDROP
+            let drop = HDROP(GlobalLock(m.u.hGlobal));
+            let count = DragQueryFileW(drop, u32::MAX, None);
+            let got: Vec<std::path::PathBuf> = (0..count)
+                .map(|i| {
+                    let mut buf = vec![0u16; DragQueryFileW(drop, i, None) as usize + 1];
+                    let n = DragQueryFileW(drop, i, Some(&mut buf)) as usize;
+                    std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+                })
+                .collect();
+            let _ = GlobalUnlock(m.u.hGlobal);
+            assert_eq!(got, files);
+            assert!(super::data_object(super::DragOut::Files(&[dir.join("not-there.txt")])).is_none());
+            assert!(super::data_object(super::DragOut::Files(&[])).is_none());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

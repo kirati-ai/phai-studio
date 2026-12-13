@@ -190,6 +190,11 @@ control ที่โปรแกรมวาดเอง (event `Paint` ขอ�
 (บันทึกเป็น PNG ด้วย `phai_ui::shot::save_png`); ลากใน MouseDown แล้วเมาส์ออกนอก control ก็ยังได้ MouseMove/MouseUp:
 `ui.screen.set_capture(true)` ใน MouseDown, `set_capture(false)` ใน MouseUp (Capture ของ WinForms)
 
+ลากของออกนอกโปรแกรม (2026-12-13, docs/events.md): `phai_ui::drag::drag_out(ui.files.hwnd(), DragOut::Files(&paths))` หรือ
+`DragOut::Text("...")` ใน MouseDown/MouseMove ขณะกดปุ่มค้าง ไปวางใน Explorer เมล ตัวแก้ข้อความ ฯลฯ ได้ (ภาพของที่ลากของ Windows, Esc ยกเลิก)
+คืน true เมื่อมีโปรแกรมรับ ไฟล์ให้คัดลอกหรือทำทางลัดเท่านั้น ไม่ให้ย้าย (วางแล้วไฟล์ของโปรแกรมไม่หาย) `drag::do_drag_drop`
+(ลากคำระหว่าง control) ส่งต่อให้เองเมื่อเมาส์ออกนอกหน้าต่างของโปรแกรม ฟอร์มวาดเองบน Windows ใช้ตัวเดียวกัน (`HWND(h as _)`)
+
 คอลัมน์ของ list ชิดซ้าย/กลาง/ขวา: `column_align = "left, right, left"` (ColumnHeader.TextAlign — ขนาดไฟล์ชิดขวา)
 กล่องถาม/แจ้งแบบ `MessageBox.Show`: `phai_ui::form::message_box(ui.hwnd, "ลบไหม?", "Files", MessageBoxButtons::YesNo, MessageBoxIcon::Question) == DialogResult::Yes`
 ตำแหน่ง (`bounds`) นับจากบนสุดของพื้นที่ในหน้าต่าง รวม toolbar ด้วย (แบบ WinForms) — control ที่ไม่ dock วางใต้ toolbar (y ≥ 34)
