@@ -52,6 +52,109 @@ struct Chart {
     /// Pixels it has grown down by under the mouse (`hover_grow`), and the height that made it.
     grown: i32,
     grown_to: i32,
+    /// The fingers' distance at the last step of a pinch; 0 when none goes on.
+    pinch: f32,
+    /// A finger's pan of a zoomed chart goes on (pressed as a middle-button drag).
+    panning: bool,
+}
+
+/// A step of a gesture of fingers on a chart, at (x, y) in its own pixels (Windows' WM_GESTURE).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Touch {
+    /// Two fingers: the first step, the next ones, with the distance between them.
+    PinchBegin(f32, f32, f32),
+    Pinch(f32, f32, f32),
+    /// One finger dragged: begins, moves, ends.
+    PanBegin(f32, f32),
+    Pan(f32, f32),
+    PanEnd(f32, f32),
+}
+
+/// A gesture's step on chart `h`; true when the chart took it (else Windows does its own: the
+/// form scrolls under a finger when the chart is not zoomed in). What if: a pinch's distance is
+/// 0 (one finger lifted) - the step is skipped; a pan begins on a chart shown whole - left to
+/// Windows, so the page under it still scrolls; fingers move fast - the steps add as the wheel's.
+fn touch(h: HWND, t: Touch) -> bool {
+    let Some(c) = state(h) else { return false };
+    match t {
+        Touch::PinchBegin(_, _, d) => {
+            c.pinch = d;
+            c.chart.zoom != phai_chart::Zoom::None
+        }
+        Touch::Pinch(x, y, d) => {
+            if c.pinch <= 0.0 || d <= 0.0 {
+                c.pinch = d;
+                return c.chart.zoom != phai_chart::Zoom::None;
+            }
+            // as the wheel: a step is 0.8 of the view, so the steps are how far the fingers spread in 1/0.8s
+            let steps = (d / c.pinch).ln() / (1.0f32 / 0.8).ln();
+            c.pinch = d;
+            let mut used = false;
+            with(h, |c| {
+                used = c.wheel(x, y, steps);
+                used
+            });
+            used
+        }
+        Touch::PanBegin(x, y) => {
+            if !c.chart.zoomed() {
+                return false;
+            }
+            c.panning = true;
+            with(h, |c| c.press(x, y, true));
+            true
+        }
+        Touch::Pan(x, y) => {
+            if !c.panning {
+                return false;
+            }
+            with(h, |c| c.hover(x, y));
+            true
+        }
+        Touch::PanEnd(x, y) => {
+            if !std::mem::take(&mut c.panning) {
+                return false;
+            }
+            with(h, |c| c.release(x, y));
+            true
+        }
+    }
+}
+
+/// WM_GESTURE on a chart: a pinch zooms about the fingers, a finger drags a zoomed chart along.
+fn gesture(h: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
+    use windows::Win32::UI::Input::Touch::{CloseGestureInfoHandle, GetGestureInfo, GESTUREINFO, HGESTUREINFO};
+    const GID_ZOOM: u32 = 3;
+    const GID_PAN: u32 = 4;
+    const GF_BEGIN: u32 = 1;
+    const GF_END: u32 = 4;
+    let handle = HGESTUREINFO(l.0 as *mut _);
+    let mut g = GESTUREINFO { cbSize: std::mem::size_of::<GESTUREINFO>() as u32, ..Default::default() };
+    if unsafe { GetGestureInfo(handle, &mut g) }.is_err() {
+        return win::def(h, wm::WM_GESTURE, w, l);
+    }
+    let mut pt = windows::Win32::Foundation::POINT { x: g.ptsLocation.x as i32, y: g.ptsLocation.y as i32 };
+    unsafe {
+        let _ = Gdi::ScreenToClient(h, &mut pt);
+    }
+    let (x, y) = (pt.x as f32, pt.y as f32);
+    let step = match (g.dwID, g.dwFlags) {
+        (GID_ZOOM, f) if f & GF_BEGIN != 0 => Some(Touch::PinchBegin(x, y, g.ullArguments as f32)),
+        (GID_ZOOM, _) => Some(Touch::Pinch(x, y, g.ullArguments as f32)),
+        (GID_PAN, f) if f & GF_BEGIN != 0 => Some(Touch::PanBegin(x, y)),
+        (GID_PAN, f) if f & GF_END != 0 => Some(Touch::PanEnd(x, y)),
+        (GID_PAN, _) => Some(Touch::Pan(x, y)),
+        _ => None,
+    };
+    if step.is_some_and(|s| touch(h, s)) {
+        unsafe {
+            let _ = CloseGestureInfoHandle(handle);
+        }
+        LRESULT(0)
+    } else {
+        // Windows' own: it closes the handle
+        win::def(h, wm::WM_GESTURE, w, l)
+    }
 }
 
 /// Grown down by `hover_grow` while the mouse is over it, over its neighbours (raised to the top),
@@ -109,7 +212,7 @@ pub fn chart(parent: HWND, id: i32, font: HFONT) -> HWND {
         wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_CLIPSIBLINGS, 0, 0, 10, 10, Some(parent), Some(wm::HMENU(id as isize as *mut _)), Some(win::instance()), None).unwrap_or_default()
     };
     let bold = win::font(h, 0, true);
-    win::set_state(h, Box::new(Chart { chart: phai_chart::Chart::new(), font, bold, tracking: false, painted: false, growing: None, still: false, grown: 0, grown_to: 0 }));
+    win::set_state(h, Box::new(Chart { chart: phai_chart::Chart::new(), font, bold, tracking: false, painted: false, growing: None, still: false, grown: 0, grown_to: 0, pinch: 0.0, panning: false }));
     // the sheet knows it as `chart` (its .class and #id from the form): `chart { background; color;
     // border-color; accent-color }`
     win::register_kind(h, win::Kind::Chart);
@@ -1073,6 +1176,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             with(h, |c| c.reset_by_user());
             LRESULT(0)
         }
+        wm::WM_GESTURE => gesture(h, w, l),
         wm::WM_MOUSEWHEEL => {
             // the wheel's place comes on the screen; turns of 120 a notch, finer on a touchpad
             let mut pt = windows::Win32::Foundation::POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 };
@@ -1283,6 +1387,40 @@ Mon, 1
 ");
         assert!(state(h).unwrap().growing.is_none() && state(h).unwrap().chart.grow == 1.0);
         theme::set_for_window(host.0 as isize, None);
+        unsafe {
+            let _ = wm::DestroyWindow(host);
+        }
+    }
+
+    /// Fingers on a chart (docs/events.md "Fingers"): two spread apart zoom in about them, drawn
+    /// together zoom out; one drags a zoomed chart along; a finger on a chart shown whole is left
+    /// to Windows (the form scrolls).
+    #[test]
+    fn fingers_pinch_and_drag_the_chart() {
+        let (host, h) = a_chart(100);
+        let _ = pixels(h, 600, 300);
+        let y = 150.0;
+        assert!(!touch(h, Touch::PanBegin(300.0, y)), "shown whole: Windows' pan");
+        assert!(touch(h, Touch::PinchBegin(300.0, y, 100.0)));
+        assert!(touch(h, Touch::Pinch(300.0, y, 150.0)));
+        assert!(touch(h, Touch::Pinch(300.0, y, 200.0)));
+        assert!(zoomed(h), "spread apart: in");
+        let (a, b) = state(h).unwrap().chart.view.unwrap();
+        assert!(b - a < 60.0, "two fingers spread to twice the distance show about 0.8^3.1 of it: {a} {b}");
+        assert!(touch(h, Touch::PanBegin(300.0, y)));
+        assert!(touch(h, Touch::Pan(200.0, y)));
+        assert!(touch(h, Touch::PanEnd(200.0, y)));
+        let (a2, b2) = state(h).unwrap().chart.view.unwrap();
+        assert!(a2 > a && ((b2 - a2) - (b - a)).abs() < 1e-6, "dragged left: later values, the same width: {a} {b} -> {a2} {b2}");
+        assert!(!touch(h, Touch::Pan(100.0, y)), "after the end, nothing");
+        assert!(touch(h, Touch::PinchBegin(300.0, y, 200.0)));
+        assert!(touch(h, Touch::Pinch(300.0, y, 0.0)), "a finger lifted: skipped");
+        for d in [150.0, 100.0, 50.0, 25.0] {
+            touch(h, Touch::Pinch(300.0, y, d));
+        }
+        assert!(!zoomed(h), "drawn together: all again");
+        assert!(set(h, "zoom", "none"));
+        assert!(!touch(h, Touch::PinchBegin(300.0, y, 100.0)), "zoom off: Windows' own");
         unsafe {
             let _ = wm::DestroyWindow(host);
         }

@@ -1106,7 +1106,8 @@ impl Chart {
         if self.zoom == Zoom::None || !self.on_axes() || !self.in_plot(x, y) {
             return false;
         }
-        let view0 = self.along.as_ref().map_or((0.0, 1.0), |a| (a.v0, a.v1));
+        // the view itself when zoomed: a zoom not drawn yet (fingers, a wheel turned fast) is where a pan starts
+        let view0 = self.view.or_else(|| self.along.as_ref().map(|a| (a.v0, a.v1))).unwrap_or((0.0, 1.0));
         let pan = pan && self.view.is_some();
         self.drag = Some(Drag { start: (x, y), now: (x, y), pan, view0 });
         pan

@@ -344,6 +344,11 @@ pub fn hook(h: HWND, form: HWND, id: i32, mask: u32, preview: bool) {
             wm::SetWindowLongW(h, wm::GWL_STYLE, (s | wm::WS_TABSTOP.0) as i32);
         }
     }
+    // A panel or picture the program draws on with the mouse: a finger dragged on it is a mouse
+    // drag (MouseDown, MouseMove, MouseUp), not Windows' pan; a long press is still a right-click.
+    if mask & (bit(MOUSE_DOWN) | bit(MOUSE_MOVE)) != 0 && drawn_by_program(h) {
+        fingers_as_mouse(h);
+    }
     // A grid that tells its program a page was chosen leaves its pages to the program.
     if mask & bit(PAGE_CHANGED) != 0 {
         crate::grid::set_paged_by_program(h, true);
@@ -355,6 +360,27 @@ pub fn hook(h: HWND, form: HWND, id: i32, mask: u32, preview: bool) {
     unsafe {
         let _ = SetWindowSubclass(h, Some(proc_), 0x4556, 0);
     }
+}
+
+/// Windows' pan gesture off on `h` (SetGestureConfig): fingers dragged come as the mouse.
+fn fingers_as_mouse(h: HWND) {
+    use windows::Win32::UI::Input::Touch::{SetGestureConfig, GESTURECONFIG, GESTURECONFIG_ID};
+    const GID_PAN: u32 = 4;
+    const GC_PAN: u32 = 1;
+    let config = [GESTURECONFIG { dwID: GESTURECONFIG_ID(GID_PAN), dwWant: 0, dwBlock: GC_PAN }];
+    unsafe {
+        let _ = SetGestureConfig(h, 0, &config, std::mem::size_of::<GESTURECONFIG>() as u32);
+    }
+}
+
+/// Whether Windows' pan gesture is off on `h`: fingers come as the mouse.
+pub fn fingers_come_as_mouse(h: HWND) -> bool {
+    use windows::Win32::UI::Input::Touch::{GetGestureConfig, GESTURECONFIG, GESTURECONFIG_ID};
+    const GID_PAN: u32 = 4;
+    const GC_PAN: u32 = 1;
+    let mut config = [GESTURECONFIG { dwID: GESTURECONFIG_ID(GID_PAN), dwWant: 0, dwBlock: 0 }];
+    let mut n = 1u32;
+    unsafe { GetGestureConfig(h, 0, 0, &mut n, config.as_mut_ptr(), std::mem::size_of::<GESTURECONFIG>() as u32) }.is_ok() && config[0].dwBlock & GC_PAN != 0
 }
 
 fn mods() -> (bool, bool, bool) {
@@ -575,6 +601,29 @@ fn letter(high: u16, unit: u16) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
+    /// A panel the program draws on with the mouse takes fingers as the mouse (no pan); one
+    /// that hears only a click keeps Windows' pan (the form under it scrolls).
+    #[test]
+    fn a_drawing_panel_takes_fingers_as_the_mouse() {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging as wm;
+        crate::win::init();
+        extern "system" fn host_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            crate::win::def(h, msg, w, l)
+        }
+        let class = crate::win::register("PhaiFingersTestHost", Some(host_proc), None);
+        let top = unsafe { wm::CreateWindowExW(Default::default(), windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 300, 200, None, None, Some(crate::win::instance()), None).unwrap_or_default() };
+        let draw = crate::win::panel(top, 1, false);
+        let click = crate::win::panel(top, 2, false);
+        super::hook(draw, top, 1, super::bit(super::MOUSE_DOWN) | super::bit(super::MOUSE_MOVE), false);
+        super::hook(click, top, 2, super::bit(super::CLICK), false);
+        assert!(super::fingers_come_as_mouse(draw));
+        assert!(!super::fingers_come_as_mouse(click));
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(top);
+        }
+    }
+
     /// WM_APPCOMMAND's word: the command without the device bits (a mouse's side button sends
     /// FAPPCOMMAND_MOUSE with it); a command Phai has no name for is left to Windows.
     #[test]

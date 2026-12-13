@@ -31,7 +31,7 @@ speak the same protocols.
 
 | What | ฟอร์ม Win32 (phai-ui) | ฟอร์มวาดเอง บน Windows | ฟอร์มวาดเอง บน Linux (Wayland) | A program sees |
 |---|---|---|---|---|
-| Fingers: tap, pan and fling, long press, pinch | ระบบให้กับ control ของมันเอง (เลื่อน แตะ); ยัง WM_POINTER บน panel/picture/chart ที่วาดเอง | ทำแล้ว WM_POINTER* (touch.rs) | ยัง wl_touch down/motion/up/cancel into the same touch.rs | clicks, wheel, Ctrl+wheel |
+| Fingers: tap, pan and fling, long press, pinch | ระบบให้กับ control ของมันเอง (เลื่อน แตะ); ทำแล้ว chart: WM_GESTURE หนีบซูมรอบนิ้ว ลากเลื่อนเมื่อซูมอยู่ (ไม่ซูม: Windows เลื่อนฟอร์ม); panel/picture ที่ฟัง MouseDown/MouseMove: นิ้วลากเป็นเมาส์ (SetGestureConfig ปิด pan) | ทำแล้ว WM_POINTER* (touch.rs) | ยัง wl_touch down/motion/up/cancel into the same touch.rs | clicks, wheel, Ctrl+wheel |
 | Pen | ทำแล้ว as the mouse (Windows makes it so) | ทำแล้ว as the mouse (Windows makes it so) | ยัง zwp_tablet_v2 | the mouse |
 | Pen pressure, tilt, eraser | ยัง WM_POINTER pen info | ยัง WM_POINTER pen info | ยัง zwp_tablet_tool_v2 | (a drawing program) |
 | Touchpad pinch and swipe | ทำแล้ว Windows sends Ctrl+wheel | ทำแล้ว Windows sends Ctrl+wheel for a pinch | ยัง zwp_pointer_gestures_v1 pinch/swipe | Ctrl+wheel |
@@ -86,13 +86,13 @@ speak the same protocols.
 
 ## Order of the rows still to do (Windows first, then the same on Linux)
 
-0. Win32 forms (phai-ui): touch on
-   panels and charts drawn by the program. Done 2026-12-13: side and media buttons (the form event
-   `app_command`), clipboard changed (`clipboard_changed`; both tested on a real window: apps/sample/tests/side_button.rs), drag out
-   (`drag::drag_out`: what it carries tested; the drag itself not yet tried with a mouse into another program). Done 2026-12-10: scale change, session end, screen removed,
-   taskbar progress and jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
+0. Win32 forms (phai-ui): the four left are done (2026-12-13): side and media buttons (the form event `app_command`),
+   clipboard changed (`clipboard_changed`; both tested on a real window: apps/sample/tests/side_button.rs), fingers on charts
+   (pinch, pan) and on panels the program draws on, drag out (`drag::drag_out`: what it carries tested; the drag itself not yet
+   tried with a mouse into another program). Done 2026-12-10: scale change, session end, screen removed, taskbar progress and
+   jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
 1. Windows: sleep and wake, minimized, IME words drawn inline. Done 2026-12-13: clipboard changed.
-2. Windows: drag out and words dropped in (OLE), clipboard pictures and files, keep awake, high contrast, reduce motion.
+2. Windows: words dropped in (OLE), clipboard pictures and files, high contrast, reduce motion. Done 2026-12-13: drag out.
 3. Linux: wl_touch into touch.rs, side and media buttons, axis_value120 and touchpad frames, repeat_info,
    keyboard enter/leave, clipboard and drops (wl_data_device), cursor shape, portal: settings, files, notifications.
 4. Screen readers on both (after the owner's word on accesskit).
