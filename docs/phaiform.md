@@ -1391,7 +1391,18 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   session หนึ่งครั้ง แล้ว 303 กลับหน้าเดิมพร้อม query เดิม (รีเฟรชไม่ส่งซ้ำ ปุ่ม Back ใช้ได้); รหัสผ่านไม่ถูกเก็บ
 - `Ui`: `text` `set_text` `checked` `set_checked` `chosen` `chosen_text` `choose` `set_items` `show` `visible` `enable`
   `enabled` `value` `set_value` `keep` `kept` (ค่าที่ซ่อนในหน้า คนเห็นและแก้ได้: ห้ามเป็นความลับหรือสิทธิ์) `go` (หลังปุ่มไปหน้าอื่น)
-  `table` `bind_table` `set_headings` `is_post_back`
+  `table` `bind_table` `set_headings` `allow` `allowed` `is_post_back`
+- grid ที่ผูกและมี `keys` แก้ เพิ่ม ลบแถวบนหน้าได้ตาม `read_only` (ReadOnly), `allow_add_rows`, `allow_delete_rows` เหมือนบน
+  Windows: Studio เขียน `ui.allow(id, phs_form::Edits { change, add, delete })` ก่อน `load` และ `load` ลดได้ (เช่นคนที่ยังไม่เข้าระบบ:
+  `ui.allow("grid", phs_form::Edits::NONE)`) **หน้าเว็บทุกคนเปิดได้: grid ที่คนทั่วไปไม่ควรแก้ ตั้ง ReadOnly และปิด AllowAdd/
+  AllowDelete หรือลดใน `load`** แต่ละแถวมี แก้ไข และ ลบ (ถามก่อน) ใต้ตารางมี เพิ่มแถว (ช่องที่ว่างให้ฐานข้อมูลใส่เอง เช่นรหัส)
+  บันทึกหรือลบได้เฉพาะเมื่อแถวยังเป็นอย่างที่เปิด (รุ่นของแถว): ใครแก้ก่อน หน้าบอก "มีคนแก้แถวนี้ก่อน" และเปิดค่าใหม่ให้ ไม่เขียนทับ;
+  ฐานข้อมูลไม่รับ (รหัสซ้ำ ชนิดผิด) หน้าบอกคำของมัน ช่องที่พิมพ์ยังอยู่; ช่องว่างที่เดิมเป็น NULL ยังเป็น NULL
+- กดครั้งเดียวได้ผลครั้งเดียว: ทุกหน้าที่แสดงมี `_press` ที่ session ของคนนั้นรับได้ครั้งเดียว (เปิดค้างได้ `phs_form::PRESSES` = 16
+  หน้า) หน้าเดิมส่งซ้ำ (กดรัว Back แล้วส่ง) ได้แค่หน้าเดิม ไม่มีอะไรทำซ้ำ
+- หน้าตา: Studio เขียน `public/phai-form.css` ทุกครั้งที่บันทึกฟอร์ม จาก `theme.css` ของเว็บ (ไม่มีก็ phai:light) แบบเดียวกับ
+  Web App แล้ว `web.css` ทับ (**ห้ามแก้ phai-form.css ด้วยมือ**) ใต้ธีมคือที่วางของแต่ละ control ที่ใช้แค่ตัวแปรมาตรฐาน
+  (`--surface` `--text` `--accent` `--border` `--radius-m`...) ธีมไหนก็ใส่ได้ หน้าของฟอร์มลิงก์ `/phai-form.css` เอง
 - New Project > เว็บฟอร์มไผ่ (`phs new --form`): เว็บที่มี phs-db กับ phs-form หน้าแรกเป็นฟอร์มชื่อ ปุ่มทักทาย และตารางผู้มาเยือน
 
 ## ยังไม่อยู่ในรุ่น 1

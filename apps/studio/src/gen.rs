@@ -232,6 +232,23 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
                     out.written.push(page_path);
                 }
             }
+            // its look: the site's theme.css (Phai's light one when it has none) as the web's CSS over
+            // the plain form's, in public/ where the page links it
+            if let Some(site) = site {
+                let css_path = site.join("public").join(phai_form::phs::STYLESHEET.trim_start_matches('/'));
+                let theme = std::fs::read_to_string(site.join("theme.css")).unwrap_or_else(|_| "@import \"phai:light\";".into());
+                let theme = phai_ui::theme::flatten(&theme, &|n| std::fs::read_to_string(site.join(n)).map_err(|e| format!("{n}: {e}"))).unwrap_or(theme);
+                let css = phai_form::phs::stylesheet(&crate::web::page_css(site, &theme));
+                if !std::fs::read_to_string(&css_path).ok().is_some_and(|c| same_text(&c, &css)) {
+                    if check {
+                        out.stale.push(css_path);
+                    } else if let Err(e) = std::fs::create_dir_all(site.join("public")).and_then(|_| std::fs::write(&css_path, &css)) {
+                        out.failed.push((css_path, e.to_string()));
+                    } else {
+                        out.written.push(css_path);
+                    }
+                }
+            }
         }
         // A project made ready for Linux (src/os/): its forms' code there kept in step too.
         if let Some(os) = form.parent().map(|d| d.join("os")).filter(|d| d.is_dir() && !phai_form::surface::is_phai(&f)) {

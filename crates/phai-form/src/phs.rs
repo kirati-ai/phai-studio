@@ -87,6 +87,15 @@ pub fn generate(f: &FormFile, from: &str) -> String {
     let _ = writeln!(w, "/// The page made: the program's `load`, then the grids bound to tables read (so `load` may");
     let _ = writeln!(w, "/// make a table first, as WebForms binds after Page_Load).");
     let _ = writeln!(w, "fn {file}_made(me: &mut {name}, ui: &mut phs_form::Ui, db: &{db}) -> phs::Result<()> {{");
+    // what people may do to a bound grid's rows (ReadOnly, AllowAddRows, AllowDeleteRows, as on
+    // Windows), before load, which may allow less
+    for c in bound.iter().filter(|c| c.bind.as_ref().is_some_and(|b| !b.keys.is_empty())) {
+        let change = !c.flag("read_only", false);
+        let (add, delete) = (c.flag("allow_add_rows", true), c.flag("allow_delete_rows", true));
+        if change || add || delete {
+            let _ = writeln!(w, "    ui.allow({}, phs_form::Edits {{ change: {change}, add: {add}, delete: {delete} }});", lit(&c.id));
+        }
+    }
     let _ = writeln!(w, "    {events}::load(me, ui, db)?;");
     for c in &bound {
         let b = c.bind.as_ref().unwrap();
@@ -145,6 +154,7 @@ pub fn page(f: &FormFile, from: &str, layout: Option<&str>) -> String {
             let _ = writeln!(o, "<?phs layout {} ?>", lit(l));
             let _ = writeln!(o, "<?# Made by Phai Studio from {from} - do not change this file; change the form. ?>");
             let _ = writeln!(o, "<?phs let title = {}; ?>", lit(title));
+            let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"{STYLESHEET}\">");
             let _ = writeln!(o, "<?raw form ?>");
         }
         None => {
@@ -156,6 +166,7 @@ pub fn page(f: &FormFile, from: &str, layout: Option<&str>) -> String {
             let _ = writeln!(o, "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
             let _ = writeln!(o, "<title>{}</title>", title.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"));
             let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"/site.css\">");
+            let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"{STYLESHEET}\">");
             let _ = writeln!(o, "</head>");
             let _ = writeln!(o, "<body>");
             let _ = writeln!(o, "<?raw form ?>");
@@ -164,6 +175,108 @@ pub fn page(f: &FormFile, from: &str, layout: Option<&str>) -> String {
         }
     }
     o
+}
+
+/// The address of a web form's stylesheet, which Studio writes into the site's `public/` on a save.
+pub const STYLESHEET: &str = "/phai-form.css";
+
+/// How a web form sits on the page (phai_surface::html's plain HTML: one control under another, in
+/// the order a person reads them), before the theme colours it. Only the standard's variables
+/// (`--surface`, `--text`, `--accent`...), each with Phai's light value if the theme has none; one
+/// class a selector where the theme names the same control, so the theme's rule, written after,
+/// wins. Plain CSS an old phone's browser reads.
+pub const PLAIN_CSS: &str = r#"/* phai-form.css: written by Phai Studio from the site's theme.css on every save of a web form - do not change it; change theme.css (or web.css for the web alone). */
+.phai-form { box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; max-width: 48rem; margin: 0 auto; padding: 16px; font: 15px/1.55 "Segoe UI", "Leelawadee UI", "Noto Sans Thai", system-ui, sans-serif; color: var(--text, #1b1b1b); }
+.phai-form * { box-sizing: border-box; }
+.phai-label { margin: 0; overflow-wrap: anywhere; }
+.phai-label.heading { font-size: 1.6em; font-weight: 650; line-height: 1.25; }
+.phai-label.section { font-size: 1.2em; font-weight: 600; margin-top: 8px; }
+.phai-label.dim { color: var(--muted, #5f5f5f); }
+.phai-label.danger { color: var(--danger, #c42b1c); }
+.phai-label.success { color: var(--success, #0f7b0f); }
+.phai-label:empty { display: none; }
+.phai-edit { display: flex; align-items: center; min-height: 40px; padding: 0 10px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--raised, #fff); }
+.phai-edit input { flex: 1; min-width: 0; padding: 8px 0; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; }
+.phai-edit:focus-within, .phai-text:focus { border-color: var(--accent, #12855f); box-shadow: 0 0 0 1px var(--accent, #12855f); outline: 0; }
+.phai-text { min-height: 120px; padding: 8px 10px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--raised, #fff); font: inherit; color: inherit; resize: vertical; }
+.phai-button { align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 18px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--surface, #fff); color: var(--text, #1b1b1b); font: inherit; white-space: nowrap; cursor: pointer; }
+.phai-button:hover { background: var(--hover, #f3f3f3); }
+.phai-button.primary { background: var(--accent, #12855f); border-color: var(--accent, #12855f); color: var(--on-accent, #fff); }
+.phai-button.primary:hover { background: var(--accent-hover, #0f7352); }
+.phai-button.danger { color: var(--danger, #c42b1c); }
+.phai-button:disabled { opacity: .5; cursor: default; }
+.phai-combo { min-height: 40px; padding: 0 8px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-m, 6px); background: var(--raised, #fff); font: inherit; color: inherit; }
+.phai-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.phai-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--phai-check, var(--accent, #12855f)); }
+.phai-slider { display: flex; align-items: center; gap: 10px; }
+.phai-slider input { flex: 1; accent-color: var(--accent, #12855f); }
+.phai-progress progress { width: 100%; accent-color: var(--accent, #12855f); }
+.phai-list { margin: 0; padding: 0; list-style: none; }
+ul.phai-list li { padding: 6px 0; border-bottom: 1px solid var(--border, #e5e5e5); }
+table.phai-list { width: 100%; border-collapse: collapse; background: var(--surface, #fff); border: 1px solid var(--border, #e5e5e5); border-radius: var(--radius-m, 6px); overflow: hidden; }
+table.phai-list th, table.phai-list td { padding: 8px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border, #e5e5e5); }
+table.phai-list th[scope=col] { color: var(--muted, #5f5f5f); font-weight: 500; background: var(--canvas, #fafafa); }
+table.phai-list th[scope=row] { font-weight: 400; }
+table.phai-list tr:last-child th, table.phai-list tr:last-child td { border-bottom: 0; }
+table.phai-list.empty td { color: var(--muted, #5f5f5f); text-align: center; }
+table.phai-list td.empty { color: var(--muted, #5f5f5f); text-align: center; }
+table.phai-list td input { width: 100%; min-width: 6em; min-height: 34px; padding: 4px 8px; border: 1px solid var(--border, #d1d1d1); border-radius: var(--radius-s, 4px); background: var(--raised, #fff); font: inherit; color: inherit; }
+table.phai-list td input:focus { border-color: var(--accent, #12855f); outline: 0; box-shadow: 0 0 0 1px var(--accent, #12855f); }
+table.phai-list tr.editing td, table.phai-list tr.adding td { background: var(--accent-tint, #e7f3ef); }
+table.phai-list tr.deleting td { background: var(--danger-tint, #fde7e9); }
+.phai-row-do { width: 1%; white-space: nowrap; text-align: right; }
+.phai-row-do .phai-button, .phai-grid-do .phai-button { display: inline-flex; min-height: 32px; padding: 0 10px; }
+.phai-button.flat { background: transparent; border-color: transparent; }
+.phai-button.flat:hover { background: var(--hover, #f3f3f3); }
+.phai-grid-do { margin: -4px 0 0; }
+.phai-default { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); border: 0; padding: 0; }
+.phai-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.phai-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: -4px; }
+.phai-pager .phai-button { align-self: center; min-height: 34px; padding: 0 12px; }
+.phai-pager span { color: var(--muted, #5f5f5f); white-space: nowrap; }
+.phai-panel { border: 0; border-top: 1px solid var(--border, #e5e5e5); margin: 4px 0; }
+@media (max-width: 480px) { .phai-form { padding: 12px; } .phai-button { align-self: stretch; } .phai-pager .phai-button, .phai-row-do .phai-button, .phai-grid-do .phai-button { align-self: center; } table.phai-list { display: block; overflow-x: auto; } table.phai-list th, table.phai-list td { padding: 6px 8px; } }
+"#;
+
+/// A web form's stylesheet: [`PLAIN_CSS`], then `theme` (the site's theme.css as the web's CSS:
+/// `web::theme_css`, with its web.css after) laid over it, each of the theme's controls named as
+/// the plain page names it (a check box's label `phai-check`, a box of many lines `phai-text`, the
+/// window the page itself).
+pub fn stylesheet(theme: &str) -> String {
+    let mut out = String::from(PLAIN_CSS);
+    out.push_str("/* the site's theme */\n");
+    for line in theme.lines() {
+        let Some((sel, body)) = line.split_once('{') else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        let mut sels: Vec<String> = sel.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let more: Vec<String> = sels
+            .iter()
+            .flat_map(|s| {
+                let mut m = Vec::new();
+                if s.contains(".phai-checkbox") {
+                    m.push(s.replace(".phai-checkbox", ".phai-check"));
+                }
+                if s.contains(".phai-edit") {
+                    m.push(s.replace(".phai-edit", ".phai-text"));
+                }
+                if s.starts_with(".phai-window") {
+                    m.push(s.replacen(".phai-window", "body", 1));
+                }
+                m
+            })
+            .collect();
+        sels.extend(more);
+        if sels.is_empty() {
+            out.push_str(line);
+        } else {
+            out.push_str(&format!("{} {{{body}", sels.join(", ")));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// `<name>.rs`, made once: the program's own code for what the buttons do.
@@ -256,13 +369,21 @@ bind = { table = "customers", columns = ["id", "name"], keys = ["id"] }
         assert!(code.contains("    fn save_click(&mut self, ui: &mut phs_form::Ui, db: &crate::phs_site::Db, sender: &phs_form::Control) -> phs::Result<()> {"), "{code}");
         assert!(code.contains("    ui.bind_table(\"grid\", db, \"customers\", &[\"id\", \"name\"], &[\"id\"], phs_form::PER_PAGE)?;"), "{code}");
         assert!(code.contains("    ui.set_headings(\"grid\", &[\"รหัส\", \"ชื่อลูกค้า\"]);"), "{code}");
+        assert!(code.contains("    ui.allow(\"grid\", phs_form::Edits { change: true, add: true, delete: true });\n    CustomerEvents::load(me, ui, db)?;"), "the grid's defaults, before load: {code}");
         assert!(code.contains("        \"save_click\" => me.save_click(ui, db, c),"));
         assert!(code.contains("pub fn load(req: &phs::Request, db: &crate::phs_site::Db) -> phs::Result<Page> {"));
         assert!(code.contains("pub fn post_form(req: &phs::Request, db: &crate::phs_site::Db) -> phs::Result<phs::Reply> {"));
         // put in the program's module by include!: no inner attributes, no `use`
         assert!(!code.contains("#!") && !code.lines().any(|l| l.starts_with("use ")), "{code}");
         let page = page(&f, "customer.phf", Some("main"));
-        assert_eq!(page, "<?phs layout \"main\" ?>\n<?# Made by Phai Studio from customer.phf - do not change this file; change the form. ?>\n<?phs let title = \"ลูกค้า \\\"ประจำ\\\"\"; ?>\n<?raw form ?>\n");
+        assert_eq!(page, "<?phs layout \"main\" ?>\n<?# Made by Phai Studio from customer.phf - do not change this file; change the form. ?>\n<?phs let title = \"ลูกค้า \\\"ประจำ\\\"\"; ?>\n<link rel=\"stylesheet\" href=\"/phai-form.css\">\n<?raw form ?>\n");
+        // the theme over the plain page: each control as the page names it, the window the page
+        let css = stylesheet(".phai-button.primary { background: #123456 }\n.phai-checkbox, .phai-edit:focus-within { color: red }\n.phai-window { background: #000 }\n@media (prefers-color-scheme: dark) {\n:root { --text: #fff }\n}");
+        assert!(css.starts_with(PLAIN_CSS));
+        let theme = &css[PLAIN_CSS.len()..];
+        assert!(theme.contains(".phai-button.primary {"));
+        assert!(theme.contains(".phai-checkbox, .phai-edit:focus-within, .phai-check, .phai-text:focus-within { color: red }"), "{theme}");
+        assert!(theme.contains(".phai-window, body { background: #000 }") && theme.contains(":root { --text: #fff }"), "{theme}");
         let alone = super::page(&f, "customer.phf", None);
         assert!(alone.contains("<title>ลูกค้า \"ประจำ\"</title>") && alone.contains("<?raw form ?>"), "{alone}");
         let stub = user_stub(&f);
