@@ -653,9 +653,15 @@ pub fn label_edit(h: HWND, on: bool) {
     style_bits(h, 0x0008 /* TVS_EDITLABELS */, on);
 }
 
-/// AllowDrop: files dragged from Explorer can be dropped on it - its DragDrop event.
+/// AllowDrop: files from Explorer, words and links from other programs can be dropped on it - its
+/// DragDrop event.
 pub fn allow_drop(h: HWND, on: bool) {
-    unsafe { windows::Win32::UI::Shell::DragAcceptFiles(h, on) };
+    if on {
+        crate::events::take_drops(h);
+    } else {
+        crate::drag::stop_taking_drops(h);
+        unsafe { windows::Win32::UI::Shell::DragAcceptFiles(h, false) };
+    }
 }
 
 /// ChartType of a chart: `column`, `bar`, `line`, `area`, `pie`, `doughnut`, `candlestick`, `compass`,

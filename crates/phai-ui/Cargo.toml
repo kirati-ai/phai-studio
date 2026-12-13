@@ -62,6 +62,9 @@ png = { workspace = true, optional = true }
 # Microsoft's WebView2 COM bindings, on windows 0.62. Only its interfaces and callback helpers are
 # used: WebView2Loader.dll is loaded at run time from beside the program (browser.rs).
 webview2-com = { version = "0.39", optional = true }
+# windows' own core, named so `#[implement]` can make a COM object of ours (drag.rs's drop target);
+# already under `windows`, nothing more to fetch
+windows-core = "0.62"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

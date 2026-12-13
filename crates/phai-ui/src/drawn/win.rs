@@ -905,6 +905,8 @@ pub enum Ev {
     Zoom(i32, i32, i32),
     /// Files dropped at (x, y): their names wait in DROPPED (an event is copied, a list is not).
     Dropped(i32, i32),
+    /// Words or a link dropped from another program at (x, y), device pixels.
+    DroppedWords(i32, i32),
     /// A notification of the program's was clicked.
     NoteClicked,
     /// Something was copied (WM_CLIPBOARDUPDATE).
@@ -985,6 +987,8 @@ thread_local! {
     static DRAG: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
     /// The files of the last drop, for Ev::Dropped.
     static DROPPED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
+    /// The words of the last drop, for Ev::DroppedWords.
+    static DROPPED_WORDS: RefCell<String> = const { RefCell::new(String::new()) };
     static EVENTS: RefCell<Vec<Ev>> = const { RefCell::new(Vec::new()) };
     /// Fingers on a touch screen, made into clicks, scrolls and zooms (touch.rs).
     static TOUCH: RefCell<Option<crate::drawn::touch::Touch>> = const { RefCell::new(None) };
@@ -1311,6 +1315,7 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         // the tray icon of a notification goes with the window, and the clipboard's word of it
         WM_DESTROY => {
+            crate::drag::stop_taking_drops(windows::Win32::Foundation::HWND(h as *mut _));
             crate::drawn::taskbar::remove_tray(h);
             crate::sys::listen_to_clipboard(h, false);
         }
@@ -1714,8 +1719,25 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     }
     // SW_SHOWMAXIMIZED when the form says so (the size set above is the one it is restored to), else SW_SHOWNORMAL
     unsafe { ShowWindow(hwnd, show_command(prog.maximized())) };
-    if prog.takes_files() {
-        unsafe { DragAcceptFiles(hwnd, 1) };
+    // what other programs drop: files (as WM_DROPFILES did) and words, by Windows' OLE drop; files
+    // by WM_DROPFILES when Windows will not
+    let takes = crate::drag::Takes { files: prog.takes_files(), words: prog.takes_words() };
+    if takes.files || takes.words {
+        let h = windows::Win32::Foundation::HWND(hwnd as *mut _);
+        let ole = crate::drag::take_drops(h, takes, |d, x, y| match d {
+            crate::drag::Dropped::Files(files) if !files.is_empty() => {
+                DROPPED.with(|d| *d.borrow_mut() = files);
+                note(Ev::Dropped(x, y));
+            }
+            crate::drag::Dropped::Words(w) => {
+                DROPPED_WORDS.with(|d| *d.borrow_mut() = w);
+                note(Ev::DroppedWords(x, y));
+            }
+            _ => {}
+        });
+        if !ole && takes.files {
+            unsafe { DragAcceptFiles(hwnd, 1) };
+        }
     }
     // told when anything is copied anywhere (Program::clipboard_changed)
     crate::sys::listen_to_clipboard(hwnd, true);
@@ -1806,6 +1828,10 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     for args in crate::sys::others() {
                         dirty |= prog.another_instance(args);
                     }
+                }
+                Ev::DroppedWords(x, y) => {
+                    let words = DROPPED_WORDS.with(|d| std::mem::take(&mut *d.borrow_mut()));
+                    dirty |= prog.words_dropped((x as f32 / sc) as i32, (y as f32 / sc) as i32, words);
                 }
                 Ev::Dropped(x, y) => {
                     let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));

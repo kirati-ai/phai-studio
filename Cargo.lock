@@ -1760,6 +1760,7 @@ dependencies = [
  "png",
  "webview2-com",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -71,7 +71,7 @@ speak the same protocols.
 | Middle-click paste (primary selection) | ไม่ทำ: not Windows' way | ไม่ทำ: not Windows' way | ยัง zwp_primary_selection_v1 | — |
 | Files dropped in | ทำแล้ว WM_DROPFILES (`DRAG_DROP`) | ทำแล้ว WM_DROPFILES | ยัง wl_data_device drop | `files_dropped` |
 | Dragging things out (a link, a picture, a file) | ทำแล้ว ระหว่าง control ในโปรแกรม (drag.rs); ออกนอกโปรแกรม `drag::drag_out` (the shell's data object, SHDoDragDrop; words and files; `do_drag_drop` hands over when the pointer leaves); a picture: ยัง | ทำแล้ว `drag::drag_out` (the same, the window as `HWND`); a picture: ยัง | ยัง wl_data_source | — |
-| Dropped words and links (not files) | ยัง IDropTarget | ยัง IDropTarget | ยัง | — |
+| Dropped words and links (not files) | ทำแล้ว IDropTarget (`drag::take_drops`): a control that hears DragDrop (or AllowDrop) gets words and a link's address as `text`, files as before (copied, never moved) | ทำแล้ว the same: `Program::takes_words`, `words_dropped(x, y, words)`; files still `files_dropped` | ยัง | — |
 | The text box's right-click menu | ทำแล้ว เมนูของ EDIT ของระบบ | ทำแล้ว | ทำแล้ว (phai-app draws it) | `text_menu` |
 | Media keys | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 (`app_command`; the web: Media* keys) | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 | ยัง KEY_PLAYPAUSE... to `AppCommand` | `app_command` |
 | Pick files, save as | ทำแล้ว (OpenFileDialog, SaveFileDialog; `FILE_OK`) | ทำแล้ว IFileDialog | ยัง xdg-desktop-portal FileChooser | `Order::PickFiles` |

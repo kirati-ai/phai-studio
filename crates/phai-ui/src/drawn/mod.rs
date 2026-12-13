@@ -410,6 +410,17 @@ pub trait Program {
     fn files_dropped(&mut self, _x: i32, _y: i32, _files: Vec<std::path::PathBuf>) -> bool {
         false
     }
+    /// Whether words and links may be dropped on the window from other programs (chosen text from
+    /// an editor, a link from a browser): when true, [`Program::words_dropped`] gets them. False by
+    /// default, as [`Program::takes_files`].
+    fn takes_words(&self) -> bool {
+        false
+    }
+    /// Words dropped at (x, y) (the form's units): chosen text, or a link's address. True when
+    /// something changed to draw.
+    fn words_dropped(&mut self, _x: i32, _y: i32, _words: String) -> bool {
+        false
+    }
     /// The system's light or dark for programs changed (Windows' Settings > Personalisation >
     /// Colours); [`system_dark`] says it at any time. True when something changed to draw.
     fn system_dark(&mut self, _dark: bool) -> bool {

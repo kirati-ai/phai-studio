@@ -356,12 +356,29 @@ pub fn hook(h: HWND, form: HWND, id: i32, mask: u32, preview: bool) {
     if mask & bit(PAGE_CHANGED) != 0 {
         crate::grid::set_paged_by_program(h, true);
     }
-    // Files can be dropped on a control that hears its DragDrop.
+    // Files, words and links from other programs can be dropped on a control that hears its
+    // DragDrop (Windows' OLE drop); files alone by WM_DROPFILES when Windows will not
     if mask & bit(DRAG_DROP) != 0 {
-        unsafe { windows::Win32::UI::Shell::DragAcceptFiles(h, true) };
+        take_drops(h);
     }
     unsafe {
         let _ = SetWindowSubclass(h, Some(proc_), 0x4556, 0);
+    }
+}
+
+/// Control `h` takes files, words and links dropped from other programs, as its DragDrop event
+/// (`files`, or `text` for words and a link's address; `source` None: another program).
+pub fn take_drops(h: HWND) {
+    let takes = crate::drag::Takes { files: true, words: true };
+    let ok = crate::drag::take_drops(h, takes, move |d, _x, _y| {
+        let a = match d {
+            crate::drag::Dropped::Files(files) => FileDropEventArgs { files, ..Default::default() },
+            crate::drag::Dropped::Words(w) => FileDropEventArgs { text: Some(w), ..Default::default() },
+        };
+        fire_with(h, DRAG_DROP, &a);
+    });
+    if !ok {
+        unsafe { windows::Win32::UI::Shell::DragAcceptFiles(h, true) };
     }
 }
 
@@ -599,6 +616,7 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
             return LRESULT(0);
         }
         wm::WM_NCDESTROY => {
+            crate::drag::stop_taking_drops(h);
             if let Some(m) = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.remove(&(h.0 as isize));
             }

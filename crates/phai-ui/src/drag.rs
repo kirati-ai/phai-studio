@@ -160,6 +160,189 @@ fn ours(p: POINT, ghost: HWND) -> bool {
     pid == std::process::id()
 }
 
+/// What another program dropped on a window ([`take_drops`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dropped {
+    /// Files and folders by their full paths (from Explorer, a mail's attachments saved...).
+    Files(Vec<std::path::PathBuf>),
+    /// Words: chosen text from an editor, or a link from a browser (its address).
+    Words(String),
+}
+
+/// What a window takes when something is dragged over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Takes {
+    pub files: bool,
+    pub words: bool,
+}
+
+/// Window `h` takes what other programs drop on it (OLE's IDropTarget, the way Windows drags
+/// between programs): `on` is told what came and where (`h`'s client pixels). What it does not
+/// take shows Windows' "no" under the pointer. Files are taken as a copy, never moved away from
+/// where they were. False when Windows would not (then files still come by WM_DROPFILES when the
+/// window asked for them). Removed when the window goes (RevokeDragDrop at WM_NCDESTROY is the
+/// caller's, [`stop_taking_drops`]).
+pub fn take_drops(h: HWND, takes: Takes, on: impl Fn(Dropped, i32, i32) + 'static) -> bool {
+    use windows::Win32::System::Ole::{IDropTarget, OleInitialize, RegisterDragDrop};
+    unsafe {
+        let _ = OleInitialize(None);
+    }
+    let target: IDropTarget = DropTarget { h, takes, on: Box::new(on), what: std::cell::Cell::new(None) }.into();
+    unsafe { RegisterDragDrop(h, &target) }.is_ok()
+}
+
+/// Window `h` no longer takes drops from other programs.
+pub fn stop_taking_drops(h: HWND) {
+    unsafe {
+        let _ = windows::Win32::System::Ole::RevokeDragDrop(h);
+    }
+}
+
+/// What kind the dragged thing is, as far as the window takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Files,
+    Words,
+}
+
+#[windows_core::implement(windows::Win32::System::Ole::IDropTarget)]
+struct DropTarget {
+    h: HWND,
+    takes: Takes,
+    on: Box<dyn Fn(Dropped, i32, i32)>,
+    /// What came in (DragEnter), for DragOver's answer.
+    what: std::cell::Cell<Option<Kind>>,
+}
+
+const CF_UNICODETEXT: u16 = 13;
+const CF_HDROP: u16 = 15;
+
+fn format(cf: u16) -> windows::Win32::System::Com::FORMATETC {
+    use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+    FORMATETC { cfFormat: cf, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }
+}
+
+/// A browser's link: "UniformResourceLocatorW".
+fn link_format() -> u16 {
+    let name = wide("UniformResourceLocatorW");
+    unsafe { windows::Win32::System::DataExchange::RegisterClipboardFormatW(PCWSTR(name.as_ptr())) as u16 }
+}
+
+fn kind_of(data: &windows::Win32::System::Com::IDataObject, takes: Takes) -> Option<Kind> {
+    let has = |cf: u16| unsafe { data.QueryGetData(&format(cf)) }.is_ok();
+    // the shell's data objects say they have CF_HDROP even with no files in them: files only when
+    // there are some
+    if takes.files && has(CF_HDROP) && !files_in(data).is_empty() {
+        Some(Kind::Files)
+    } else if takes.words && (has(link_format()) || has(CF_UNICODETEXT)) {
+        Some(Kind::Words)
+    } else {
+        None
+    }
+}
+
+/// The words of format `cf` (UTF-16, NUL-ended), at most 16 MB read.
+fn words_of(data: &windows::Win32::System::Com::IDataObject, cf: u16) -> Option<String> {
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    let mut m = unsafe { data.GetData(&format(cf)) }.ok()?;
+    let h = unsafe { m.u.hGlobal };
+    let words = unsafe {
+        let p = GlobalLock(h) as *const u16;
+        let words = (!p.is_null()).then(|| {
+            let most = (GlobalSize(h) / 2).min(8 << 20);
+            let n = (0..most).find(|&i| *p.add(i) == 0).unwrap_or(most);
+            String::from_utf16_lossy(std::slice::from_raw_parts(p, n))
+        });
+        let _ = GlobalUnlock(h);
+        words
+    };
+    unsafe { windows::Win32::System::Ole::ReleaseStgMedium(&mut m) };
+    words
+}
+
+fn files_in(data: &windows::Win32::System::Com::IDataObject) -> Vec<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    let Ok(mut m) = (unsafe { data.GetData(&format(CF_HDROP)) }) else { return Vec::new() };
+    let drop = HDROP(unsafe { m.u.hGlobal.0 });
+    let n = unsafe { DragQueryFileW(drop, u32::MAX, None) };
+    let files = (0..n)
+        .map(|i| {
+            let len = unsafe { DragQueryFileW(drop, i, None) } as usize;
+            let mut buf = vec![0u16; len + 1];
+            unsafe { DragQueryFileW(drop, i, Some(&mut buf)) };
+            std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len]))
+        })
+        .collect();
+    unsafe { windows::Win32::System::Ole::ReleaseStgMedium(&mut m) };
+    files
+}
+
+/// A copy when the source allows one, else what it allows; nothing when the window takes none.
+fn effect(allowed: windows::Win32::System::Ole::DROPEFFECT, what: Option<Kind>) -> windows::Win32::System::Ole::DROPEFFECT {
+    use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE};
+    if what.is_none() {
+        DROPEFFECT_NONE
+    } else if allowed.0 & DROPEFFECT_COPY.0 != 0 {
+        DROPEFFECT_COPY
+    } else if allowed.0 & DROPEFFECT_LINK.0 != 0 {
+        DROPEFFECT_LINK
+    } else if allowed.0 & DROPEFFECT_MOVE.0 != 0 && what == Some(Kind::Words) {
+        // words only: files are never moved away by a drop on Phai
+        DROPEFFECT_MOVE
+    } else {
+        DROPEFFECT_NONE
+    }
+}
+
+impl windows::Win32::System::Ole::IDropTarget_Impl for DropTarget_Impl {
+    fn DragEnter(&self, data: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>, _keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect_: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        let what = data.as_ref().and_then(|d| kind_of(d, self.takes));
+        self.what.set(what);
+        if !effect_.is_null() {
+            unsafe { *effect_ = effect(*effect_, what) };
+        }
+        Ok(())
+    }
+    fn DragOver(&self, _keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect_: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        if !effect_.is_null() {
+            unsafe { *effect_ = effect(*effect_, self.what.get()) };
+        }
+        Ok(())
+    }
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        self.what.set(None);
+        Ok(())
+    }
+    fn Drop(&self, data: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>, _keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, pt: &windows::Win32::Foundation::POINTL, effect_: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        let what = data.as_ref().and_then(|d| kind_of(d, self.takes));
+        self.what.set(None);
+        let allowed = if effect_.is_null() { Default::default() } else { unsafe { *effect_ } };
+        let done = effect(allowed, what);
+        if !effect_.is_null() {
+            unsafe { *effect_ = done };
+        }
+        let (Some(d), Some(kind)) = (data.as_ref(), what) else { return Ok(()) };
+        // refused (files offered only to move): the window is told nothing
+        if done == windows::Win32::System::Ole::DROPEFFECT_NONE {
+            return Ok(());
+        }
+        let dropped = match kind {
+            Kind::Files => Dropped::Files(files_in(d)),
+            // a browser's link by its address first (its words may be the link's title)
+            Kind::Words => match words_of(d, link_format()).filter(|w| !w.is_empty()).or_else(|| words_of(d, CF_UNICODETEXT)) {
+                Some(w) => Dropped::Words(w),
+                None => return Ok(()),
+            },
+        };
+        let mut p = POINT { x: pt.x, y: pt.y };
+        unsafe {
+            let _ = Gdi::ScreenToClient(self.h, &mut p);
+        }
+        (self.on)(dropped, p.x, p.y);
+        Ok(())
+    }
+}
+
 /// What [`drag_out`] gives: words (a link is words), or files by their full paths.
 #[derive(Clone, Copy, Debug)]
 pub enum DragOut<'a> {
@@ -190,27 +373,33 @@ pub fn drag_out(source: impl Into<HWND>, what: DragOut) -> bool {
     }
 }
 
+/// Words put in `data` as format `cf` (UTF-16, NUL-ended); the data object owns them after.
+fn put_words(data: &windows::Win32::System::Com::IDataObject, cf: u16, text: &str) -> Option<()> {
+    use windows::Win32::System::Com::{STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        let mem = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2).ok()?;
+        let p = GlobalLock(mem) as *mut u16;
+        if p.is_null() {
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+        let _ = GlobalUnlock(mem);
+        let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: mem }, pUnkForRelease: std::mem::ManuallyDrop::new(None) };
+        data.SetData(&format(cf), &medium, true).ok()
+    }
+}
+
 /// The shell's data object holding `what`: CF_UNICODETEXT for words; for files the shell's own
 /// (CF_HDROP and the shell's list of items, what Explorer reads). None when a file is not there.
 pub fn data_object(what: DragOut) -> Option<windows::Win32::System::Com::IDataObject> {
-    use windows::Win32::System::Com::{IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Com::IDataObject;
     use windows::Win32::UI::Shell as shell;
     match what {
         DragOut::Text(text) => unsafe {
             let data: IDataObject = shell::SHCreateDataObject(None, None, None).ok()?;
-            let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
-            let mem = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2).ok()?;
-            let p = GlobalLock(mem) as *mut u16;
-            if p.is_null() {
-                return None;
-            }
-            std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
-            let _ = GlobalUnlock(mem);
-            let format = FORMATETC { cfFormat: 13, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }; // CF_UNICODETEXT
-            let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: mem }, pUnkForRelease: std::mem::ManuallyDrop::new(None) };
-            // the data object owns the memory from here
-            data.SetData(&format, &medium, true).ok()?;
+            put_words(&data, CF_UNICODETEXT, text)?;
             Some(data)
         },
         DragOut::Files(files) if files.is_empty() => None,
@@ -265,6 +454,52 @@ mod tests {
     /// there gives nothing to drag.
     #[test]
     fn words_and_files_dragged_out_are_what_another_program_reads() {
+        words_and_files_dragged_out_are_what_another_program_reads_();
+    }
+
+    /// What other programs drop, given to the drop target as Windows would: words (Thai whole),
+    /// a browser's link by its address (not its title), files in their order; a window that takes
+    /// no words says "no" to them and is told nothing; files are copied, never moved.
+    #[test]
+    fn words_links_and_files_dropped_from_other_programs() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use windows::Win32::Foundation::POINTL;
+        use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE};
+        use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+        }
+        let got: Rc<RefCell<Vec<super::Dropped>>> = Rc::default();
+        let target = |takes: super::Takes| -> IDropTarget {
+            let g = got.clone();
+            super::DropTarget { h: super::HWND::default(), takes, on: Box::new(move |d, _, _| g.borrow_mut().push(d)), what: std::cell::Cell::new(None) }.into()
+        };
+        let all = target(super::Takes { files: true, words: true });
+        let drop = |t: &IDropTarget, data: &windows::Win32::System::Com::IDataObject, allowed| unsafe {
+            let mut e = allowed;
+            t.DragEnter(data, MODIFIERKEYS_FLAGS(0), POINTL { x: 5, y: 5 }, &mut e).unwrap();
+            let entered = e;
+            let mut e = allowed;
+            t.Drop(data, MODIFIERKEYS_FLAGS(0), POINTL { x: 5, y: 5 }, &mut e).unwrap();
+            (entered, e)
+        };
+        let words = super::data_object(super::DragOut::Text("คำไทย และ English")).unwrap();
+        assert_eq!(drop(&all, &words, DROPEFFECT_COPY | DROPEFFECT_MOVE), (DROPEFFECT_COPY, DROPEFFECT_COPY));
+        let link = super::data_object(super::DragOut::Text("ป่าไผ่ - หน้าแรก")).unwrap();
+        super::put_words(&link, super::link_format(), "https://phai.example/ไผ่").unwrap();
+        drop(&all, &link, DROPEFFECT_COPY);
+        let file = std::env::current_exe().unwrap();
+        let files = super::data_object(super::DragOut::Files(std::slice::from_ref(&file))).unwrap();
+        assert_eq!(drop(&all, &files, DROPEFFECT_MOVE), (DROPEFFECT_NONE, DROPEFFECT_NONE), "files offered to move only: not taken");
+        drop(&all, &files, DROPEFFECT_COPY | DROPEFFECT_MOVE);
+        assert_eq!(*got.borrow(), vec![super::Dropped::Words("คำไทย และ English".into()), super::Dropped::Words("https://phai.example/ไผ่".into()), super::Dropped::Files(vec![file.clone()])]);
+        let files_only = target(super::Takes { files: true, words: false });
+        assert_eq!(drop(&files_only, &words, DROPEFFECT_COPY), (DROPEFFECT_NONE, DROPEFFECT_NONE), "takes no words: no");
+        assert_eq!(got.borrow().len(), 3, "told nothing");
+    }
+
+    fn words_and_files_dragged_out_are_what_another_program_reads_() {
         use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
         use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
         use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
