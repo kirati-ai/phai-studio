@@ -171,7 +171,7 @@ impl Session {
             .map_err(|e| e.to_string())?;
         let mut kinds: Vec<ColumnKind> = kinds.into_iter().map(|k| k.unwrap_or_default()).collect();
         kinds.resize(columns.len(), ColumnKind::Text);
-        Ok((Result1 { columns, rows, affected: 0, kinds }, cut))
+        Ok((Result1 { columns, rows, affected: 0, kinds, tables: Vec::new() }, cut))
     }
 }
 

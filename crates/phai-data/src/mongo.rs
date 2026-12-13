@@ -148,7 +148,7 @@ fn grid(docs: &[Doc]) -> Result1 {
             columns.iter().map(|c| by.get(c.as_str()).and_then(|v| bson::cell(v))).collect()
         })
         .collect();
-    Result1 { columns, rows, affected: 0, kinds: Vec::new() }
+    Result1 { columns, rows, affected: 0, kinds: Vec::new(), tables: Vec::new() }
 }
 
 /// A command's reply as one row of its fields, the cluster's bookkeeping left out.
@@ -160,7 +160,7 @@ fn reply_row(mut r: Doc) -> Result1 {
 
 /// One column of values (`distinct`, collection names).
 fn column(name: &str, values: impl IntoIterator<Item = Option<String>>) -> Result1 {
-    Result1 { columns: vec![name.to_string()], rows: values.into_iter().map(|v| vec![v]).collect(), affected: 0, kinds: Vec::new() }
+    Result1 { columns: vec![name.to_string()], rows: values.into_iter().map(|v| vec![v]).collect(), affected: 0, kinds: Vec::new(), tables: Vec::new() }
 }
 
 /// The first batch to ask for: `max` and one more, to know whether rows were cut.

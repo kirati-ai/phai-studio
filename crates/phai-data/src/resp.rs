@@ -264,7 +264,7 @@ pub fn to_result(command: &str, v: Value, max: usize) -> Result<(Result1, bool),
     };
     let pairs = |p: Vec<Pair>, a: &str, b: &str| {
         let (rows, cut) = cut_rows(p.into_iter().map(|(k, v)| vec![k, v]).collect());
-        (Result1 { columns: vec![a.into(), b.into()], rows, affected: 0, kinds: Vec::new() }, cut)
+        (Result1 { columns: vec![a.into(), b.into()], rows, affected: 0, kinds: Vec::new(), tables: Vec::new() }, cut)
     };
     Ok(match v {
         Value::Error(e) => return Err(e),
@@ -279,10 +279,10 @@ pub fn to_result(command: &str, v: Value, max: usize) -> Result<(Result1, bool),
                 pairs(l.chunks(2).map(|p| (text(&p[0]), text(&p[1]))).collect(), a, b)
             } else {
                 let (rows, cut) = cut_rows(l.iter().enumerate().map(|(i, x)| vec![Some(i.to_string()), text(x)]).collect());
-                (Result1 { columns: vec!["#".into(), "value".into()], rows, affected: 0, kinds: Vec::new() }, cut)
+                (Result1 { columns: vec!["#".into(), "value".into()], rows, affected: 0, kinds: Vec::new(), tables: Vec::new() }, cut)
             }
         }
-        other => (Result1 { columns: vec!["value".into()], rows: vec![vec![text(&other)]], affected: 0, kinds: Vec::new() }, false),
+        other => (Result1 { columns: vec!["value".into()], rows: vec![vec![text(&other)]], affected: 0, kinds: Vec::new(), tables: Vec::new() }, false),
     })
 }
 
@@ -485,7 +485,7 @@ impl Conn {
         };
         let cut = rows.len() > n;
         rows.truncate(n);
-        Ok((Result1 { columns, rows, affected: 0, kinds: Vec::new() }, cut))
+        Ok((Result1 { columns, rows, affected: 0, kinds: Vec::new(), tables: Vec::new() }, cut))
     }
 
     /// HSCAN / SSCAN through a key until at least `want` items (a hash's field and value count

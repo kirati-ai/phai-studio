@@ -82,6 +82,9 @@ pub struct Result1 {
     /// as PHP's PDO gives them, reads this): MySQL's prepared statements and Phai SQL files so
     /// far; empty: not said, every value is its text.
     pub kinds: Vec<ColumnKind>,
+    /// The table each column came from, as the query names it (`u` of `FROM uom u`), empty for
+    /// an expression: MySQL's prepared statements; empty elsewhere.
+    pub tables: Vec<String>,
 }
 
 /// What a column's values are, beyond their text.
@@ -117,8 +120,10 @@ pub struct Conn {
     /// write rather than alone: a piece sent alone before the next one makes a relay with
     /// Nagle on (sshd to a forwarded port) wait for the server's delayed ACK, 40 ms on Linux.
     later: Vec<u8>,
-    /// The kinds of the columns of the last prepared statement's result ([`Conn::execute`]).
+    /// The kinds of the columns of the last prepared statement's result ([`Conn::execute`]),
+    /// and the tables they came from.
     last_kinds: Vec<ColumnKind>,
+    last_tables: Vec<String>,
 }
 
 fn err(s: impl Into<String>) -> String {
@@ -268,7 +273,7 @@ impl Conn {
         tcp.set_read_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         tcp.set_write_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         let _ = tcp.set_nodelay(true);
-        let mut c = Conn { s: Stream::Plain(tcp), seq: 0, server_version: String::new(), tls: false, later: Vec::new(), last_kinds: Vec::new() };
+        let mut c = Conn { s: Stream::Plain(tcp), seq: 0, server_version: String::new(), tls: false, later: Vec::new(), last_kinds: Vec::new(), last_tables: Vec::new() };
         // The server speaks first.
         let hello = c.read_packet()?;
         if hello.first() == Some(&0xFF) {
@@ -516,7 +521,7 @@ impl Conn {
                         }
                         rows.push(row);
                     }
-                    out.push((Result1 { columns, rows, affected: 0, kinds: Vec::new() }, cut));
+                    out.push((Result1 { columns, rows, affected: 0, kinds: Vec::new(), tables: Vec::new() }, cut));
                     status & SERVER_MORE_RESULTS != 0
                 }
             };
@@ -536,11 +541,15 @@ struct ColType {
     unsigned: bool,
 }
 
-fn column_def(d: &[u8]) -> (String, ColType) {
+/// A column definition: its name, its type, and the table it came from as the query names it
+/// (empty for an expression).
+fn column_def(d: &[u8]) -> (String, ColType, String) {
     let mut c = Cur::new(d);
-    for _ in 0..4 {
-        c.lenenc_str();
-    }
+    // catalog, schema, table, org_table
+    c.lenenc_str();
+    c.lenenc_str();
+    let table = String::from_utf8_lossy(c.lenenc_str().unwrap_or_default()).to_string();
+    c.lenenc_str();
     let name = String::from_utf8_lossy(c.lenenc_str().unwrap_or_default()).to_string();
     c.lenenc_str();
     c.lenenc();
@@ -548,7 +557,7 @@ fn column_def(d: &[u8]) -> (String, ColType) {
     c.u32();
     let ty = c.u8();
     let flags = c.u16();
-    (name, ColType { ty, unsigned: flags & 0x20 != 0 })
+    (name, ColType { ty, unsigned: flags & 0x20 != 0 }, table)
 }
 
 /// The packet that runs statement `id` with `params`, each sent as text (the server converts it)
@@ -655,6 +664,7 @@ impl Conn {
     /// the SQL, so nothing in them can change what the SQL does.
     pub fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
         self.last_kinds.clear();
+        self.last_tables.clear();
         let mut rows = Vec::new();
         let mut cut = false;
         let (affected, columns) = self.execute_each(sql, params, &mut |_, row| {
@@ -666,7 +676,8 @@ impl Conn {
             true
         })?;
         let kinds = if columns.is_empty() { Vec::new() } else { std::mem::take(&mut self.last_kinds) };
-        Ok((Result1 { columns, rows, affected, kinds }, cut))
+        let tables = if columns.is_empty() { Vec::new() } else { std::mem::take(&mut self.last_tables) };
+        Ok((Result1 { columns, rows, affected, kinds, tables }, cut))
     }
 
     /// As [`Conn::execute`], each row handed to `sink` as it is read (none kept here); `false`
@@ -717,12 +728,15 @@ impl Conn {
                 let n = Cur::new(&first).lenenc().unwrap_or(0) as usize;
                 let mut names = Vec::with_capacity(n);
                 let mut types = Vec::with_capacity(n);
+                let mut tables = Vec::with_capacity(n);
                 for _ in 0..n {
-                    let (name, ty) = column_def(&self.read_packet()?);
+                    let (name, ty, table) = column_def(&self.read_packet()?);
                     names.push(name);
                     types.push(ty);
+                    tables.push(table);
                 }
                 self.last_kinds = types.iter().map(|t| mysql_kind(t.ty)).collect();
+                self.last_tables = tables;
                 self.read_packet()?;
                 let mut going = true;
                 loop {

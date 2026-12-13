@@ -1767,6 +1767,9 @@ mod binding_tests {
         phai_sql::server::set_password(&dir, "admin", "ไผ่-pass-1").unwrap();
         let mut cfg = phai_sql::server::Config::new(&dir);
         cfg.addr = "127.0.0.1:0".parse().unwrap();
+        // the first login waits for the server's RSA key, made as it starts: past 10 s in a debug build
+        // under load (this test failed so, 2026-12-13)
+        cfg.login_timeout = std::time::Duration::from_secs(120);
         let server = phai_sql::server::Server::bind(cfg).unwrap();
         let port = server.local_addr().unwrap().port();
         std::thread::spawn(move || server.run());
