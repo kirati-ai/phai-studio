@@ -185,6 +185,33 @@ extern "system" {
 /// Whether Windows is set to dark for apps (Settings > Personalisation > Colours: AppsUseLightTheme
 /// 0), lifted from Studio's phai-ui `theme::windows_dark` without the windows crate. Not set (older
 /// Windows): light.
+/// Windows' high contrast colours while it is on (SPI_GETHIGHCONTRAST): the window's ground, its
+/// words, and what is chosen (COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_HIGHLIGHT).
+pub fn contrast_colours() -> Option<(phai_surface::Rgb, phai_surface::Rgb, phai_surface::Rgb)> {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SystemParametersInfoW(action: u32, param: u32, pv: *mut c_void, ini: u32) -> BOOL;
+        fn GetSysColor(i: i32) -> u32;
+    }
+    #[repr(C)]
+    struct HighContrast {
+        size: u32,
+        flags: u32,
+        scheme: *mut u16,
+    }
+    let mut hc = HighContrast { size: std::mem::size_of::<HighContrast>() as u32, flags: 0, scheme: std::ptr::null_mut() };
+    // SPI_GETHIGHCONTRAST; HCF_HIGHCONTRASTON
+    let ok = unsafe { SystemParametersInfoW(0x0042, hc.size, &mut hc as *mut HighContrast as *mut c_void, 0) } != 0;
+    if !ok || hc.flags & 1 == 0 {
+        return None;
+    }
+    let rgb = |i: i32| {
+        let c = unsafe { GetSysColor(i) };
+        ((c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8)
+    };
+    Some((rgb(5), rgb(8), rgb(13)))
+}
+
 pub fn windows_dark() -> bool {
     const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
     const RRF_RT_REG_DWORD: u32 = 0x10;
@@ -1743,6 +1770,10 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     crate::sys::listen_to_clipboard(hwnd, true);
     // Windows' light or dark, to tell the program when it changes
     let mut dark = windows_dark();
+    // Windows' high contrast: the form in its colours while it is on
+    let mut contrast = crate::drawn::system_contrast();
+    let mut before_contrast: crate::drawn::BeforeContrast = None;
+    crate::drawn::follow_contrast(prog.live_mut(), contrast, &mut before_contrast);
     WOKEN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
     prog.opened(hwnd);
     // one copy at a time when the program asked (sys::single_instance): the others heard here
@@ -1844,6 +1875,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                         dirty |= text_size_changed(true, before, now);
                     }
                     motion = crate::sys::motion_on();
+                    contrast = crate::drawn::system_contrast();
                     // the settings come in bursts, mostly not this: the program hears only a change
                     let now = windows_dark();
                     if now != dark {
@@ -1916,6 +1948,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     dirty = true;
                 }
             }
+        }
+        // the system's contrast kept on (the program may have set its own theme this turn)
+        if crate::drawn::follow_contrast(prog.live_mut(), contrast, &mut before_contrast) {
+            buffer.invalidate();
+            dirty = true;
         }
         // the springs: what is under the pointer swells, what is not springs back
         let form = *prog.form();

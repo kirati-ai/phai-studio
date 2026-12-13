@@ -91,6 +91,30 @@ impl Theme {
         menu: (45, 46, 50),
         glass: false,
     };
+    /// The system's contrast colours as a theme (Windows' high contrast: Settings > Accessibility >
+    /// Contrast themes), for people who need them: the window's ground and words, what is chosen
+    /// (its ground and words), nothing see-through, no glass, every word as clear as the main ones.
+    /// It is not offered among [`Theme::ALL`]: the system puts it on and takes it off.
+    pub fn high_contrast(window: Rgb, text: Rgb, chosen: Rgb) -> Theme {
+        Theme {
+            name: "contrast",
+            thai: "ความคมชัดสูง",
+            text,
+            dim: text,
+            accent: chosen,
+            frame: window,
+            bar: window,
+            window,
+            hover: chosen,
+            hover_k: 100,
+            field: window,
+            field_a: 255,
+            rim: text,
+            menu: window,
+            glass: false,
+        }
+    }
+
     /// Every theme, in the order a person is offered them.
     pub const ALL: [Theme; 3] = [Theme::LIGHT, Theme::DARK, Theme::PHAI];
 
@@ -208,6 +232,18 @@ impl Default for Theme {
 
 #[cfg(test)]
 mod tests {
+
+    /// Windows' "Night sky" and "Desert" contrast themes as a form's: every word as clear as the
+    /// main ones (WCAG AAA, 7:1 and more), nothing see-through, no glass.
+    #[test]
+    fn the_system_s_contrast_colours_are_a_theme() {
+        for (window, text, chosen) in [((0, 0, 0), (255, 255, 255), (26, 235, 255)), ((255, 250, 239), (61, 61, 61), (144, 60, 0))] {
+            let t = Theme::high_contrast(window, text, chosen);
+            assert!(contrast(t.text, t.window) >= 7.0 && contrast(t.dim, t.window) >= 7.0 && contrast(t.text, t.menu) >= 7.0);
+            assert!(!t.glass && t.field_a == 255);
+            assert!(Theme::named("contrast").is_none(), "not offered: the system's");
+        }
+    }
     use super::*;
 
     #[test]

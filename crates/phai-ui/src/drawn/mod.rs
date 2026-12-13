@@ -501,6 +501,55 @@ pub fn system_dark() -> bool {
 
 pub use crate::sys::AppCommand;
 
+/// The system's contrast colours as a theme while the person has them on (Windows' high contrast:
+/// its window, words and chosen colours, GetSysColor); None when off, and elsewhere for now.
+pub fn system_contrast() -> Option<Theme> {
+    #[cfg(windows)]
+    {
+        win::contrast_colours().map(|(window, text, chosen)| Theme::high_contrast(window, text, chosen))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// What the program had before the system's contrast was put on: its theme and its sheet.
+pub type BeforeContrast = Option<(Theme, Option<std::sync::Arc<phai_surface::sheet::Sheet>>)>;
+
+/// Keeps `live` in the system's contrast colours while `contrast` is Some: the program's theme and
+/// CSS set aside (a sheet would put its own colours back), and again if the program sets another
+/// theme meanwhile (the system's wins, as in Windows); both given back when it goes off. True when
+/// anything changed (drawn whole again).
+pub fn follow_contrast(live: &mut Live, contrast: Option<Theme>, before: &mut BeforeContrast) -> bool {
+    match contrast {
+        Some(t) => {
+            if live.theme == t && live.css.is_none() {
+                return false;
+            }
+            // what the program has now is its own choice: kept for when contrast goes off (a theme
+            // or a sheet it set while contrast was on replaces the one kept before)
+            let theme = if live.theme == t { before.as_ref().map_or(live.theme, |b| b.0) } else { live.theme };
+            let new_css = live.css.take();
+            let css = match before.take() {
+                None => new_css,
+                Some((_, old)) => new_css.or(old),
+            };
+            *before = Some((theme, css));
+            live.theme = t;
+            true
+        }
+        None => match before.take() {
+            Some((theme, css)) => {
+                live.theme = theme;
+                live.css = css;
+                true
+            }
+            None => false,
+        },
+    }
+}
+
 thread_local! {
     /// The document a press began in, while the button is held (a drag chooses words).
     static DRAGGING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -2382,6 +2431,31 @@ pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
 mod tests {
     use super::*;
     use phai_surface::{Kind, LEFT, TOP};
+
+    /// Windows' high contrast put on: the form in its colours, the program's theme and sheet set
+    /// aside; a theme or sheet the program sets meanwhile does not show but is kept; put off: the
+    /// program's own back, its latest choice.
+    #[test]
+    fn the_system_s_contrast_comes_and_goes() {
+        let hc = Theme::high_contrast((0, 0, 0), (255, 255, 255), (26, 235, 255));
+        let own = phai_surface::sheet::layered("button { color: #ff0000 }", "");
+        assert!(own.is_some());
+        let mut live = Live { theme: Theme::PHAI, css: own.clone(), ..Live::default() };
+        let mut before = None;
+        assert!(!follow_contrast(&mut live, None, &mut before), "off: nothing");
+        assert!(follow_contrast(&mut live, Some(hc), &mut before));
+        assert_eq!(live.theme, hc);
+        assert!(live.css.is_none(), "the program's colours set aside");
+        assert!(!follow_contrast(&mut live, Some(hc), &mut before), "each turn after: nothing more");
+        live.theme = Theme::LIGHT;
+        assert!(follow_contrast(&mut live, Some(hc), &mut before));
+        assert_eq!(live.theme, hc, "the system's wins while on");
+        assert!(follow_contrast(&mut live, None, &mut before));
+        assert_eq!(live.theme, Theme::LIGHT, "the program's latest choice back");
+        assert!(live.css.as_ref().zip(own.as_ref()).is_some_and(|(a, b)| std::sync::Arc::ptr_eq(a, b)), "its sheet back");
+        assert!(!follow_contrast(&mut live, None, &mut before));
+        assert!(before.is_none(), "nothing kept");
+    }
 
     /// Maximizing a window (the owner, 2026-12-09: it froze on its old frame): the look is kept
     /// through a new size, with its fonts and every line already shaped, and the frosted bamboo is

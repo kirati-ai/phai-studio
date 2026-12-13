@@ -81,7 +81,7 @@ speak the same protocols.
 | Jump list | ทำแล้ว `phai_ui::taskbar::set_jump_list` | ทำแล้ว ICustomDestinationList | ยัง (.desktop Actions, written by the installer) | `taskbar::set_jump_list` |
 | Signed out, shut down, sleep, wake | ทำแล้ว WM_POWERBROADCAST (device.rs), WM_QUERYENDSESSION/WM_ENDSESSION: FormClosing ก่อน Windows จบ (`ClosingEventArgs::windows_ending`) | ทำแล้ว WM_QUERYENDSESSION/WM_ENDSESSION: `closing` in a turn of its own before Windows ends it (Phai Browser: its tabs saved, 102 ms); ทำแล้ว WM_POWERBROADCAST PBT_APMRESUMEAUTOMATIC to `Program::woke` (check the clock, the network) | ยัง logind PrepareForSleep through phai-display | `closing` |
 | Screen readers (Narrator, Orca) | ทำแล้ว control ของระบบ (MSAA ของ Windows); ยัง control ที่วาดเอง (grid, chart) | ยัง UI Automation (WM_GETOBJECT): needs the accesskit crates, a download the owner decides | ยัง AT-SPI | — |
-| High contrast | ทำแล้ว SPI_GETHIGHCONTRAST (theme.rs) | ยัง SPI_GETHIGHCONTRAST: a theme of its own | ยัง portal contrast | — |
+| High contrast | ทำแล้ว SPI_GETHIGHCONTRAST (theme.rs) | ทำแล้ว SPI_GETHIGHCONTRAST, read again on WM_SETTINGCHANGE: `Theme::high_contrast` from Windows' colours (GetSysColor), the program's theme and CSS set aside and given back (`drawn::follow_contrast`); not tried with contrast on (it would change the owner's screen) | ยัง portal contrast | — |
 | Reduce motion | ทำแล้ว chart's grow-in follows SPI_GETCLIENTAREAANIMATION (`sys::motion_on`) | ทำแล้ว SPI_GETCLIENTAREAANIMATION, read again on WM_SETTINGCHANGE: the springs jump (`Springs::jump`), nothing swings | ยัง portal | (springs off) |
 
 ## Order of the rows still to do (Windows first, then the same on Linux)
