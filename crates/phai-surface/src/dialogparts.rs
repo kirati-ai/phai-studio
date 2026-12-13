@@ -445,6 +445,8 @@ pub const GAP: i32 = 12;
 pub const TABS: i32 = 34;
 /// A number box's arrows' width.
 const ARROWS: i32 = 18;
+/// The room between a number box's arrows and its right edge.
+const ARROWS_IN: i32 = 4;
 
 /// Where one part is: its label, its body (box, tick row, list...), and for a number box its two
 /// arrows, for a list its rows' box.
@@ -480,10 +482,12 @@ pub fn page_layout(page: &Page, x: i32, y: i32, w: i32) -> (Vec<Vec<PartRects>>,
             let mut r = PartRects { label, ..PartRects::default() };
             match &p.kind {
                 PartKind::Number(_) => {
-                    r.body = Rect::new(cx, by, (pw - ARROWS - 2).max(8), BOX);
-                    let ax = cx + pw - ARROWS;
-                    r.up = Some(Rect::new(ax, by, ARROWS, BOX / 2));
-                    r.down = Some(Rect::new(ax, by + BOX / 2, ARROWS, BOX - BOX / 2));
+                    // one box, its two small arrows inside at its right end (the look survey of phai-office,
+                    // 2026-12-12: not two framed buttons beside it, as old Windows'); a click on them is theirs
+                    r.body = Rect::new(cx, by, pw.max(8), BOX);
+                    let ax = cx + pw.max(8) - ARROWS - ARROWS_IN;
+                    r.up = Some(Rect::new(ax, by + 3, ARROWS, BOX / 2 - 3));
+                    r.down = Some(Rect::new(ax, by + BOX / 2, ARROWS, BOX - BOX / 2 - 3));
                 }
                 PartKind::List(l) => {
                     r.body = Rect::new(cx, by, pw, BOX);
@@ -684,7 +688,7 @@ pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], foc
                     edit::draw_in(p, &n.edit, r.body, 10, true, focused && !part.off, phase, "", t);
                     for (k, a) in [r.up, r.down].into_iter().enumerate() {
                         let Some(a) = a else { continue };
-                        p.round(a, 4.0, &mut |_, _, d| if d > -1.2 { rgba(t.rim.0, t.rim.1, t.rim.2, 90) } else { t.lit(25) });
+                        // a small chevron in the box, no frame of its own
                         let (cx, cy) = (a.x + a.w / 2, a.y + a.h / 2);
                         for i in 0..3 {
                             let w = 7 - 2 * i;
@@ -905,8 +909,12 @@ mod tests {
             .row(vec![Part::own("preview", "ตัวอย่าง", 70)]);
         let (r, h) = page_layout(&page, 10, 20, 600);
         assert_eq!(r.len(), 4);
-        assert!(r[0][0].body.w > r[0][1].body.w + r[0][1].up.unwrap().w, "twice the share");
-        assert_eq!(r[0][1].up.unwrap().right(), 610, "the arrows at the right edge");
+        assert!(r[0][0].body.w > r[0][1].body.w, "twice the share");
+        // the number's arrows inside its one box, at its right end
+        let (body, up, down) = (r[0][1].body, r[0][1].up.unwrap(), r[0][1].down.unwrap());
+        assert_eq!(body.right(), 610, "the box to the right edge");
+        assert_eq!(up.right(), 610 - ARROWS_IN, "the arrows inside it");
+        assert!(up.y >= body.y && down.bottom() <= body.bottom() && up.bottom() <= down.y, "one over the other, in the box");
         assert_eq!(r[0][0].rows.unwrap().h, 6 * LIST_ROW + 4);
         assert!(r[1][0].body.y >= r[0][0].rows.unwrap().bottom(), "the next row under the list");
         assert_eq!(r[2].iter().map(|x| x.body.y).collect::<Vec<_>>(), vec![r[2][0].body.y; 3], "ticks side by side");

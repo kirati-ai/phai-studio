@@ -95,12 +95,17 @@ pub struct DialogLayout {
     pub tabs: Vec<Rect>,
     /// The parts of the page shown, row by row.
     pub parts: Vec<Vec<PartRects>>,
+    /// The × at the top right, when the window can be cancelled: it answers as the cancel button.
+    pub close: Option<Rect>,
 }
 
 const W: i32 = 440;
 const PAD: i32 = 22;
 const BUTTON_H: i32 = 34;
 const TICK_H: i32 = 28;
+/// The × at a window's top right: its side, and its room from the card's edges.
+const CLOSE: i32 = 30;
+const CLOSE_IN: i32 = 12;
 
 impl Dialog {
     /// A message with one OK (alert).
@@ -151,6 +156,11 @@ impl Dialog {
     fn lines(&self, p: &mut dyn Painter, w: i32) -> Vec<String> {
         let inner = (w - 2 * PAD - self.beside()).max(40) as f32;
         let mut out = Vec::new();
+        // no message, no line: a window of fields starts under its title (the look survey of phai-office,
+        // 2026-12-12: 45 px between the title and the first part, an empty line's)
+        if self.message.trim().is_empty() {
+            return out;
+        }
         for (s, e) in edit::wrap(p, &self.message, 13.0, inner) {
             out.push(self.message[s..e].to_string());
         }
@@ -306,7 +316,8 @@ impl Dialog {
             bx -= 8;
         }
         buttons.reverse();
-        DialogLayout { card, input, fields, ticks, buttons, tabs, parts: part_rects }
+        let close = self.cancel_id().map(|_| Rect::new(card.right() - CLOSE_IN - CLOSE, card.y + CLOSE_IN, CLOSE, CLOSE));
+        DialogLayout { card, input, fields, ticks, buttons, tabs, parts: part_rects, close }
     }
 
     /// Where the box, its line to type and its buttons are in `area`.
@@ -326,6 +337,11 @@ impl Dialog {
     /// What is at (x, y): a button, the line of `input`, a field, a tick box.
     pub fn hit_part(&self, p: &mut dyn Painter, area: Rect, x: i32, y: i32) -> Option<DialogHit> {
         let l = self.layout(p, area);
+        if let (Some(r), Some(id)) = (l.close, self.cancel_id()) {
+            if r.contains(x, y) {
+                return Some(DialogHit::Button(id.to_string()));
+            }
+        }
         if let Some((id, _)) = self.buttons.iter().zip(&l.buttons).find(|(_, r)| r.contains(x, y)) {
             return Some(DialogHit::Button(id.0.clone()));
         }
@@ -847,8 +863,22 @@ pub fn draw_with(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: 
     if let Some(pic) = d.picture.as_ref().filter(|_| beside > 0) {
         p.image(&pic.rgba, pic.w, pic.h, Rect::new(card.x + PAD, card.y + PAD + 2, pic.w as i32, pic.h as i32));
     }
-    let inner = (card.w - 2 * PAD - beside) as f32;
+    let close_room = if l.close.is_some() { CLOSE + CLOSE_IN - PAD + 8 } else { 0 };
+    let inner = (card.w - 2 * PAD - beside - close_room.max(0)) as f32;
     let title = fit(p, &d.title, 14.0, true, inner);
+    // the × at the top right, as every window's (the look survey, 2026-12-12): lit as the cancel button is
+    if let (Some(r), Some(id)) = (l.close, d.cancel_id()) {
+        let k = lit(id).min(1.2);
+        if k > 0.01 {
+            p.round(r, 8.0, &mut |_, _, _| t.lit((30.0 * k) as u8));
+        }
+        let (cx, cy, h) = (r.x + r.w / 2, r.y + r.h / 2, 5);
+        let ink = rgba(t.text.0, t.text.1, t.text.2, 220);
+        for i in -h..=h {
+            p.fill(Rect::new(cx + i, cy + i, 2, 2), ink);
+            p.fill(Rect::new(cx + i, cy - i - 1, 2, 2), ink);
+        }
+    }
     p.text(&title, 15.0, card.x + PAD + beside, card.y + PAD + 16, t.text, false);
     for (i, line) in d.lines(p, card.w).iter().enumerate() {
         p.text(line, 13.0, card.x + PAD + beside, card.y + PAD + 30 + 16 + i as i32 * 22, t.text, false);
@@ -919,6 +949,29 @@ mod tests {
             s.chars().count() as f32 * 8.0
         }
         fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+    }
+
+    /// The × at the top right answers as the cancel button (no window without one has it); a window with no
+    /// message starts its parts under its title, not a line lower (the look survey of phai-office, 2026-12-12).
+    #[test]
+    fn the_close_cross_cancels_and_no_message_leaves_no_gap() {
+        let mut p = Mono;
+        let area = Rect::new(0, 0, 1100, 720);
+        let mut d = Dialog::with_pages("ย่อหน้า", vec![Page::default()], 0, "ยกเลิก", "ตกลง");
+        let l = d.layout(&mut p, area);
+        let x = l.close.expect("a window that can be cancelled has its ×");
+        assert!(x.right() <= l.card.right() - 8 && x.y >= l.card.y + 8 && x.y + x.h < l.card.y + 50, "{x:?} in {:?}", l.card);
+        assert_eq!(d.hit(&mut p, area, x.x + x.w / 2, x.y + x.h / 2).as_deref(), Some("cancel"));
+        assert!(matches!(d.press(&mut p, area, x.x + 3, x.y + 3), DialogPress::Answer(id) if id == "cancel"));
+        // a window without a cancel has none
+        let alert = Dialog { buttons: vec![("ok".into(), "ตกลง".into())], cancel: None, ..Dialog::alert("ก", "ข", "ตกลง") };
+        assert!(alert.layout(&mut p, area).close.is_none());
+        // no message: the card is a line shorter than with one
+        let empty = d.layout(&mut p, area).card.h;
+        d.message = "สักบรรทัด".into();
+        assert_eq!(d.layout(&mut p, area).card.h, empty + 22);
+        d.message = "   ".into();
+        assert_eq!(d.layout(&mut p, area).card.h, empty, "spaces only are no message");
     }
 
     #[test]
