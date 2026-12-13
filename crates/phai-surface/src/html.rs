@@ -27,7 +27,7 @@ fn reading_order<'a>(form: &'a Form<'a>, live: &Live) -> Vec<&'a Control<'a>> {
 /// drawing on a panel have none).
 fn has_html(c: &Control) -> bool {
     match c.kind {
-        Kind::Label | Kind::Button | Kind::Edit | Kind::Text | Kind::Check | Kind::Combo | Kind::List | Kind::Slider | Kind::Progress => true,
+        Kind::Label | Kind::Button | Kind::Edit | Kind::Text | Kind::Check | Kind::Combo | Kind::List | Kind::Slider | Kind::Progress | Kind::Picture => true,
         Kind::Panel => c.is("line"),
         _ => false,
     }
@@ -71,6 +71,7 @@ fn classes(c: &Control) -> String {
         Kind::List => "list",
         Kind::Slider => "slider",
         Kind::Progress => "progress",
+        Kind::Picture => "picture",
         _ => "panel",
     };
     let own: Vec<&str> = c.class.split_whitespace().filter(|k| !k.starts_with("cursor-") && *k != "start-hidden").collect();
@@ -172,20 +173,43 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
                     continue;
                 }
                 let chosen = list.and_then(|l| l.chosen);
+                // a row's icon (Phai's, by name) before its words, as the screen draws it
+                let pic = |r: &crate::list::Row| if r.icon.is_empty() { String::new() } else { icon(&r.icon) };
+                let more = |r: &crate::list::Row| if r.more.is_empty() { String::new() } else { format!("<br><small>{}</small>", escape(&r.more)) };
+                if live.off.contains(c.id) && rows.iter().any(|r| !r.cells.is_empty()) {
+                    // shown, not chosen, with cells: a table, the row's words its heading and each
+                    // cell a column (a machine's facts, a list of licences); the columns' words its head
+                    let columns = list.map(|l| l.columns.as_slice()).unwrap_or(&[]);
+                    o.push_str(&format!("<table id=\"{id}\" class=\"{class}\">\n"));
+                    if !columns.is_empty() {
+                        o.push_str("<tr>");
+                        for col in columns {
+                            o.push_str(&format!("<th scope=\"col\" dir=\"auto\">{}</th>", escape(&col.words)));
+                        }
+                        o.push_str("</tr>\n");
+                    }
+                    for r in rows {
+                        o.push_str(&format!("<tr><th scope=\"row\" dir=\"auto\">{}{}{}</th>", pic(r), escape(&r.words), more(r)));
+                        for cell in &r.cells {
+                            o.push_str(&format!("<td dir=\"auto\">{}</td>", escape(cell)));
+                        }
+                        o.push_str("</tr>\n");
+                    }
+                    o.push_str("</table>\n");
+                    continue;
+                }
                 o.push_str(&format!("<ul id=\"{id}\" class=\"{class}\">\n"));
                 if live.off.contains(c.id) {
                     // a list turned off is shown, not chosen: its rows without a choice to make
                     for r in rows {
-                        let more = if r.more.is_empty() { String::new() } else { format!("<br><small>{}</small>", escape(&r.more)) };
-                        o.push_str(&format!("<li dir=\"auto\">{}{more}</li>\n", escape(&r.words)));
+                        o.push_str(&format!("<li dir=\"auto\">{}{}{}</li>\n", pic(r), escape(&r.words), more(r)));
                     }
                     o.push_str("</ul>\n");
                     continue;
                 }
                 for (i, r) in rows.iter().enumerate() {
                     let mark = if chosen == Some(i) { " checked" } else { "" };
-                    let more = if r.more.is_empty() { String::new() } else { format!("<br><small>{}</small>", escape(&r.more)) };
-                    o.push_str(&format!("<li dir=\"auto\"><label><input type=\"radio\" name=\"{id}\" value=\"{}\"{mark}{off}> {}{more}</label></li>\n", escape(&r.id), escape(&r.words)));
+                    o.push_str(&format!("<li dir=\"auto\"><label><input type=\"radio\" name=\"{id}\" value=\"{}\"{mark}{off}> {}{}{}</label></li>\n", escape(&r.id), pic(r), escape(&r.words), more(r)));
                 }
                 o.push_str("</ul>\n");
             }
@@ -196,6 +220,17 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
             Kind::Progress => {
                 let v = (live.value.get(c.id).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 100.0).round() as i32;
                 o.push_str(&format!("<p id=\"{id}\" class=\"{class}\" dir=\"auto\">{w} <progress max=\"100\" value=\"{v}\">{v}%</progress></p>\n"));
+            }
+            Kind::Picture => {
+                // the program's picture by its address (`live.text`: a QR the server makes), its
+                // size the form's, its words (the form's text) for who cannot see it; with no
+                // address, Phai's icon named by `image`; with neither, nothing
+                let [_, _, w, h] = c.bounds;
+                match live.text.get(c.id).filter(|a| !a.is_empty()) {
+                    Some(src) => o.push_str(&format!("<img id=\"{id}\" class=\"{class}\" src=\"{}\" alt=\"{}\" width=\"{w}\" height=\"{h}\">\n", escape(src), escape(c.text))),
+                    None if !c.image.is_empty() => o.push_str(&format!("<span id=\"{id}\" class=\"{class}\" role=\"img\" aria-label=\"{}\">{}</span>\n", escape(c.text), icon(c.image))),
+                    None => {}
+                }
             }
             _ => o.push_str(&format!("<hr id=\"{id}\" class=\"{class}\">\n")),
         }
@@ -381,6 +416,37 @@ mod tests {
         // and nothing of it can be chosen by a POST
         assert!(post(&form, &mut live, "files=a").is_none());
         assert_eq!(live.lists["files"].chosen, None);
+    }
+
+    /// The status page of Phai Server: a machine's facts as a table with icons, a QR by its
+    /// address, an icon picture; every word escaped, the address too.
+    #[test]
+    fn a_table_of_facts_and_pictures() {
+        static C: [Control; 3] = [
+            Control { kind: Kind::List, id: "facts", text: "", bounds: [0, 0, 300, 200], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Picture, id: "qr", text: "QR ของหน้านี้", bounds: [0, 210, 160, 160], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Picture, id: "mark", text: "ไผ่", bounds: [0, 380, 32, 32], anchor: 0, class: "", image: "bamboo", font_size: 0, bold: false, on_click: "" },
+        ];
+        let form = Form { name: "F", title: "t", size: [300, 420], controls: &C };
+        let mut live = Live::default();
+        let row = |w: &str, i: &str, v: &str| crate::Row { id: w.into(), words: w.into(), icon: i.into(), cells: vec![v.into()], ..Default::default() };
+        live.lists.insert("facts".into(), crate::List::new(vec![row("ชื่อเครื่อง", "office", "<ไผ่>"), row("เปิดมาแล้ว", "clock", "2 นาที")]));
+        live.off.insert("facts".into());
+        live.text.insert("qr".into(), "/phai/qr.svg?a=1&b=\"".into());
+        let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
+        assert!(h.contains("<table id=\"facts\" class=\"phai-list\">"), "{h}");
+        assert!(h.contains("<tr><th scope=\"row\" dir=\"auto\"><i>office</i>ชื่อเครื่อง</th><td dir=\"auto\">&lt;ไผ่&gt;</td></tr>"), "{h}");
+        assert!(!h.contains("scope=\"col\""), "no columns given: no head row");
+        assert!(h.contains("<img id=\"qr\" class=\"phai-picture\" src=\"/phai/qr.svg?a=1&amp;b=&quot;\" alt=\"QR ของหน้านี้\" width=\"160\" height=\"160\">"), "{h}");
+        assert!(h.contains("<span id=\"mark\" class=\"phai-picture\" role=\"img\" aria-label=\"ไผ่\"><i>bamboo</i></span>"), "{h}");
+        // with the columns' words a head row; a list with no cells stays a list; no address and no icon: nothing
+        live.lists.get_mut("facts").unwrap().columns = vec![crate::list::Column { words: "อะไร".into(), ..Default::default() }, crate::list::Column { words: "ค่า".into(), ..Default::default() }];
+        live.text.remove("qr");
+        let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
+        assert!(h.contains("<tr><th scope=\"col\" dir=\"auto\">อะไร</th><th scope=\"col\" dir=\"auto\">ค่า</th></tr>") && !h.contains("id=\"qr\""), "{h}");
+        live.lists.insert("facts".into(), crate::List::new(vec![crate::Row { id: "a".into(), words: "ก".into(), icon: "ok".into(), ..Default::default() }]));
+        let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
+        assert!(h.contains("<ul id=\"facts\"") && h.contains("<li dir=\"auto\"><i>ok</i>ก</li>"), "{h}");
     }
 
     #[test]

@@ -1352,6 +1352,10 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   `numeric` (แป้นตัวเลข เช่น PIN), `username` และ `latin` (ไม่ขึ้นตัวใหญ่เอง ไม่ตรวจคำ) ทั้งหมดอยู่ในรายชื่อ class มาตรฐาน
 - `list` เป็นปุ่มเลือก (radio `name=<id> value=<row id>`); list ที่อยู่ใน `live.off` เป็นแค่แถวให้อ่าน ไม่มีปุ่มเลือก
 - `combo` ส่งลำดับของตัวเลือก, `checkbox` ส่ง `on`
+- `list` ที่อยู่ใน `live.off` และแถวมี `cells` เป็นตาราง `<table>`: คำของแถวเป็นหัวแถว (`<th>` กับไอคอน `icon` ของแถว)
+  แต่ละ cell เป็นคอลัมน์ `List::columns` เป็นแถวหัว (ข้อมูลเครื่องในหน้าสถานะ) ไอคอนของแถวขึ้นใน list ทุกแบบ
+- `picture` เป็น `<img>` จากที่อยู่ที่โปรแกรมให้ (`live.set_text(id, "/phai/qr.svg")`) ขนาดตามฟอร์ม คำของฟอร์มเป็น `alt`;
+  ไม่มีที่อยู่ก็เป็นไอคอนของไผ่ชื่อ `image`; ไม่มีทั้งสองก็ไม่เขียนอะไร
 - หน้าที่ใช้อยู่: phai-os `crates/phai-admin` ทุกหน้า (`login`, `recover`, `people`, `confirm`, `shares`, `backup`, `power`,
   `install`, `progress` เป็น `.phf`) หน้าตาเป็น CSS ของโปรเจกต์ (`.phai-form`, `.phai-label.success` ...)
 
