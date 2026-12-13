@@ -113,6 +113,11 @@ impl Piece {
     pub fn link(id: &str, words: &str) -> Piece {
         Piece::new(id, PieceKind::Link(words.into()))
     }
+    /// An id for a heading or a words line, so the program changes its words ([`Sheet::set_text`]).
+    pub fn named(mut self, id: &str) -> Piece {
+        self.id = id.into();
+        self
+    }
     /// In the same row as the piece before it, to its right.
     pub fn beside(mut self) -> Piece {
         self.beside = true;
@@ -221,11 +226,13 @@ impl Sheet {
             _ => None,
         }
     }
-    /// Sets what a line or a number box shows.
+    /// Sets what a line or a number box shows, or the words of a heading, a words line, a big button or a link.
     pub fn set_text(&mut self, id: &str, words: &str) {
         match self.get_mut(id).map(|p| &mut p.kind) {
             Some(PieceKind::Text { edit, .. }) => *edit = Edit::new(words),
             Some(PieceKind::Number { n, .. }) => n.edit = Edit::new(words),
+            Some(PieceKind::Heading(w) | PieceKind::Words(w) | PieceKind::Link(w)) => *w = words.into(),
+            Some(PieceKind::Big { words: w, .. }) => *w = words.into(),
             _ => {}
         }
     }
@@ -234,6 +241,12 @@ impl Sheet {
         match &self.get(id)?.kind {
             PieceKind::Pick { chosen, .. } => Some(*chosen),
             _ => None,
+        }
+    }
+    /// A piece dimmed (nothing happens when it is clicked) or not.
+    pub fn set_off(&mut self, id: &str, off: bool) {
+        if let Some(p) = self.get_mut(id) {
+            p.off = off;
         }
     }
     pub fn set_chosen(&mut self, id: &str, i: usize) {

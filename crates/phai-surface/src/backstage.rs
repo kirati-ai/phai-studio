@@ -34,7 +34,7 @@
 //! pointer's light: [`crate::Form::hover_keys`]. Only the rows in view are drawn and placed: a list of
 //! thousands costs what a page of them does.
 
-use crate::{find, fit, rgba, ribbon, Painter, Rect, Theme};
+use crate::{find, fit, rgba, ribbon, Painter, Picture, Rect, Theme};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -55,7 +55,8 @@ const MORE: &str = "แม่แบบเพิ่มเติม  →";
 const SEARCH: &str = "ค้นหาไฟล์";
 const NAME: &str = "ชื่อ";
 const CHANGED: &str = "วันที่แก้ไข";
-const BROWSE: &str = "เรียกดู…";
+/// เปิด's places (Word's): its icon and words; ล่าสุด shows the list, เครื่องนี้ and เรียกดู ask the program.
+const OPEN_PLACES: [(&str, &str); 3] = [("recent", "ล่าสุด"), ("this-pc", "เครื่องนี้"), ("file-open", "เรียกดู")];
 const GONE: &str = "ไม่พบไฟล์แล้ว";
 /// The longest search kept (letters).
 const SEARCH_MAX: usize = 100;
@@ -205,6 +206,9 @@ pub struct State {
     pub files: Vec<RecentFile>,
     /// The templates' names, the first a blank document (เอกสารเปล่า).
     pub templates: Vec<String>,
+    /// Each template's first page as the program draws it, in the templates' order (any size: drawn to the
+    /// card's, its shape kept); a template past the list, or a picture of no size, is drawn as a page of lines.
+    pub template_pictures: Vec<Picture>,
     /// ข้อมูล's lines: what, and its words (ชื่อ, โฟลเดอร์, ขนาด, แก้ไขล่าสุด).
     pub info: Vec<(String, String)>,
     /// A line the program says at the page's foot (what was done, what is not there yet).
@@ -288,6 +292,8 @@ pub enum Press {
     Template(usize),
     /// เปิด's เรียกดู…: the program's own way to choose a file.
     Browse,
+    /// เปิด's เครื่องนี้: the program's way to choose a file, from the machine's own folders (เอกสาร).
+    ThisPc,
     /// A file pinned (true) or let go (false): the program keeps its list.
     Pinned(PathBuf, bool),
     /// A gone file taken off the list: the program keeps its list.
@@ -323,6 +329,8 @@ pub enum Part {
     Pin(usize),
     Forget(usize),
     Browse,
+    /// เปิด's places: 0 ล่าสุด (the list), 1 เครื่องนี้ (2 เรียกดู is [`Part::Browse`]).
+    Place(usize),
     /// A piece of the program's page ([`Sheet::pieces`]): a heading, words, a button, a pick, a link.
     Piece(usize),
     /// A number box or a line of the program's page, and a number box's arrows (true: up).
@@ -353,6 +361,7 @@ impl Part {
             Part::Pin(i) => format!("p{i}"),
             Part::Forget(i) => format!("x{i}"),
             Part::Browse => "browse".into(),
+            Part::Place(i) => format!("pl{i}"),
             Part::Piece(i) => format!("pc{i}"),
             Part::Field(i) => format!("fd{i}"),
             Part::Step(i, up) => format!("st{i}{}", if *up { "u" } else { "d" }),
@@ -469,8 +478,9 @@ fn small() -> f32 {
 pub fn row_h() -> i32 {
     u(40)
 }
-const CARD_W: i32 = 80;
-const CARD_H: i32 = 104;
+// a page's shape (A4's 1 : 1.41), large enough to see what a template is (the look survey, 2026-12-13)
+const CARD_W: i32 = 104;
+const CARD_H: i32 = 146;
 const CARD_GAP: i32 = 16;
 const CARD_NAME: i32 = 22;
 
@@ -559,10 +569,27 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: &State) -> Placed 
             }
         }
         "open" => {
-            if y + u(32) <= foot {
-                pl.parts.push((Rect::new(px, y, pw.min(u(240)), u(32)), Part::Browse));
+            // the places (Word's): a column at the left, the list beside it; a narrow page has them in a row above
+            let (ph, gap) = (u(46), u(6));
+            let parts = [Part::Place(0), Part::Place(1), Part::Browse];
+            if pw >= u(560) {
+                let cw = u(190);
+                for (i, part) in parts.into_iter().enumerate() {
+                    let ry = y + i as i32 * (ph + gap);
+                    if ry + ph <= foot {
+                        pl.parts.push((Rect::new(px, ry, cw, ph), part));
+                    }
+                }
+                list(p, &mut pl, st, px + cw + u(24), pw - cw - u(24), y, foot);
+            } else {
+                let cw = ((pw - 2 * gap) / 3).max(0);
+                if y + ph <= foot {
+                    for (i, part) in parts.into_iter().enumerate() {
+                        pl.parts.push((Rect::new(px + i as i32 * (cw + gap), y, cw, ph), part));
+                    }
+                }
+                list(p, &mut pl, st, px, pw, y + ph + u(12), foot);
             }
-            list(p, &mut pl, st, px, pw, y + u(44), foot);
         }
         _ => match st.sheet(&page) {
             Some(sh) => sheet::lay_out(p, &mut pl, sh, px, pw, y, foot, (r.y, r.right(), r.bottom())),
@@ -665,6 +692,8 @@ pub fn press(placed: &Placed, spec: &Spec, st: &mut State, x: i32, y: i32) -> Op
             Press::Forgot(f.path)
         }
         Part::Browse => Press::Browse,
+        Part::Place(1) => Press::ThisPc,
+        Part::Place(_) => Press::Shown,
         part => match st.shown_sheet_mut() {
             Some(sh) => sheet::press(placed, sh, &part, x),
             None => Press::Shown,
@@ -808,7 +837,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 let s = fit(p, &it.words, side_words(), false, (pr.right() - x - u(4)) as f32);
                 p.text(&s, side_words(), x, base(*pr, side_words()), t.text, false);
             }
-            Part::Card(i) => draw_card(p, *pr, st.templates.get(*i).map(String::as_str).unwrap_or(""), *i, k, t),
+            Part::Card(i) => draw_card(p, *pr, st.templates.get(*i).map(String::as_str).unwrap_or(""), *i, st.template_pictures.get(*i), k, t),
             Part::More => {
                 let c = ribbon::mix(t.accent, t.text, 0.2 * k.min(1.0));
                 let w = p.text(MORE, small(), pr.x + u(6), base(*pr, small()), c, false) as i32;
@@ -886,12 +915,25 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 }
                 cross(p, *pr, Theme::solid(if k > 0.01 { t.text } else { t.dim }));
             }
-            Part::Browse => {
-                if k > 0.01 {
-                    p.round(*pr, 6.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
+            Part::Browse | Part::Place(_) => {
+                let i = match part {
+                    Part::Place(i) => (*i).min(1),
+                    _ => 2,
+                };
+                // ล่าสุด is the place shown: lit, the accent's bar at its left, as a side bar item chosen
+                let chosen = i == 0;
+                if chosen || k > 0.01 {
+                    let a = if chosen { 34.0 + 20.0 * k.min(1.0) } else { 30.0 * k.min(1.2) };
+                    p.round(*pr, 6.0, &mut |_, _, _| t.lit(a as u8));
                 }
-                ribbon::draw_icon(p, "file-open", pr.x + u(8), pr.y + (pr.h - u(20)) / 2, u(20), t.text, false);
-                p.text(BROWSE, words(), pr.x + u(36), base(*pr, words()), t.text, false);
+                if chosen {
+                    p.fill(Rect::new(pr.x, pr.y + u(8), u(3), pr.h - u(16)), rgba(t.accent.0, t.accent.1, t.accent.2, 255));
+                }
+                let (icon, w) = OPEN_PLACES[i];
+                let isz = u(26);
+                ribbon::draw_icon(p, icon, pr.x + u(12), pr.y + (pr.h - isz) / 2, isz, t.text, false);
+                let s = fit(p, w, words(), chosen, (pr.w - u(52)) as f32);
+                p.text(&s, words(), pr.x + u(48), base(*pr, words()), t.text, chosen);
             }
             // the program's page: drawn by [`sheet::draw`] below
             _ => {}
@@ -989,12 +1031,17 @@ pub(crate) fn cross(p: &mut dyn Painter, r: Rect, color: u32) {
 
 /// A template's card: a sheet of paper (the first blank, the others with lines of words), its name
 /// under it.
-fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, k: f32, t: &Theme) {
+fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, pic: Option<&Picture>, k: f32, t: &Theme) {
     let sheet = Rect::new(r.x, r.y, r.w, u(CARD_H));
     let rim = if k > 0.01 { rgba(t.accent.0, t.accent.1, t.accent.2, (120.0 + 120.0 * k.min(1.0)) as u8) } else { rgba(0, 0, 0, 50) };
     let width = if k > 0.01 { -2.2 } else { -1.2 };
     p.round(sheet, 3.0, &mut |_, _, d| if d > width { rim } else { rgba(252, 253, 252, 255) });
-    if n > 0 {
+    let inside = sheet.grow(-2);
+    if let Some((rgba_px, w, h)) = pic.filter(|q| q.w > 0 && q.h > 0 && q.rgba.len() >= q.w * q.h * 4).and_then(|q| fitted(q, inside.w, inside.h)) {
+        // the program's page, its shape kept, in the middle of the card
+        let dest = Rect::new(inside.x + (inside.w - w as i32) / 2, inside.y + (inside.h - h as i32) / 2, w as i32, h as i32);
+        p.image(&rgba_px, w, h, dest);
+    } else if n > 0 {
         // a page with words: a title, then lines
         let ink = rgba(150, 165, 158, 255);
         let (x, w) = (sheet.x + u(10), sheet.w - u(20));
@@ -1009,9 +1056,76 @@ fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, k: f32, t: &The
     p.text(&s, small(), r.x + (r.w - w) / 2, sheet.bottom() + u(15), t.text, false);
 }
 
+thread_local! {
+    /// The templates' pictures made the cards' size, by the picture and that size: made once, not at every
+    /// frame; at most 32 kept (the scale changed many times clears it).
+    static FITTED: RefCell<HashMap<(usize, usize, usize), Rc<Vec<u8>>>> = RefCell::new(HashMap::new());
+}
+
+/// `pic` made as large as fits `w` x `h`, its shape kept (each pixel the average of those it covers): its
+/// pixels and size. None for a room of no size.
+fn fitted(pic: &Picture, w: i32, h: i32) -> Option<(Rc<Vec<u8>>, usize, usize)> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let s = (w as f32 / pic.w as f32).min(h as f32 / pic.h as f32);
+    let (tw, th) = (((pic.w as f32 * s).round() as usize).max(1), ((pic.h as f32 * s).round() as usize).max(1));
+    let key = (pic.rgba.as_ptr() as usize, tw, th);
+    if let Some(px) = FITTED.with(|c| c.borrow().get(&key).cloned()) {
+        return Some((px, tw, th));
+    }
+    let mut out = vec![0u8; tw * th * 4];
+    for y in 0..th {
+        let (y0, y1) = (y * pic.h / th, ((y + 1) * pic.h / th).max(y * pic.h / th + 1).min(pic.h));
+        for x in 0..tw {
+            let (x0, x1) = (x * pic.w / tw, ((x + 1) * pic.w / tw).max(x * pic.w / tw + 1).min(pic.w));
+            let mut sum = [0u32; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = (sy * pic.w + sx) * 4;
+                    for c in 0..4 {
+                        sum[c] += u32::from(pic.rgba[i + c]);
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)).max(1) as u32;
+            let o = (y * tw + x) * 4;
+            for c in 0..4 {
+                out[o + c] = (sum[c] / n) as u8;
+            }
+        }
+    }
+    let px = Rc::new(out);
+    FITTED.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 32 {
+            c.clear();
+        }
+        c.insert(key, px.clone());
+    });
+    Some((px, tw, th))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A template's picture is made the card's size, its shape kept, once; a picture of no size or too few
+    /// pixels is drawn as the page of lines (nothing panics).
+    #[test]
+    fn a_template_s_picture_is_fitted_to_its_card_once() {
+        let pic = Picture::new(200, 400, vec![200u8; 200 * 400 * 4]);
+        let (px, w, h) = fitted(&pic, 100, 146).unwrap();
+        assert_eq!((w, h), (73, 146), "as tall as fits, its shape kept");
+        assert!(px.iter().all(|&v| v == 200), "the average of equal pixels is them");
+        let again = fitted(&pic, 100, 146).unwrap();
+        assert!(Rc::ptr_eq(&px, &again.0), "made once");
+        assert!(fitted(&pic, 0, 10).is_none());
+        let mut p = Mono::default();
+        let bad = Picture::new(10, 10, vec![0u8; 4]);
+        draw_card(&mut p, Rect::new(0, 0, 104, 180), "จดหมาย", 1, Some(&bad), 0.0, &Theme::default());
+        draw_card(&mut p, Rect::new(0, 0, 104, 180), "จดหมาย", 1, Some(&pic), 1.0, &Theme::default());
+    }
 
     /// Measures words as 7 pixels a letter and keeps what is written.
     #[derive(Default)]
@@ -1119,6 +1233,13 @@ options | ตัวเลือก
         assert_eq!(st.page(), "open");
         let (pl, _) = drawn(r, &st, "t.each");
         assert_eq!(click(&pl, &mut st, &Part::Browse), Some(Press::Browse));
+        // the places: ล่าสุด is what is shown, เครื่องนี้ asks the program
+        assert!(pl.parts.iter().any(|(_, p)| *p == Part::Place(0)) && pl.parts.iter().any(|(_, p)| *p == Part::Place(1)));
+        assert_eq!(click(&pl, &mut st, &Part::Place(1)), Some(Press::ThisPc));
+        assert_eq!(click(&pl, &mut st, &Part::Place(0)), Some(Press::Shown));
+        // the list beside the places: its rows start right of them
+        let place = pl.parts.iter().find(|(_, p)| *p == Part::Place(0)).map(|(r, _)| *r).unwrap();
+        assert!(pl.parts.iter().filter(|(_, p)| matches!(p, Part::Row(_))).all(|(r, _)| r.x >= place.right()));
         assert_eq!(click(&pl, &mut st, &Part::Side(4)), Some(Press::Shown));
         st.info = vec![("ชื่อ".into(), "รายงาน.docx".into()), ("ขนาด".into(), "12 KB".into())];
         let (pl, p) = drawn(r, &st, "t.each");

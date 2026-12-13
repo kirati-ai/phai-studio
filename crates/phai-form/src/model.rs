@@ -26,7 +26,74 @@ pub struct FormFile {
     /// `dialog_<name>()`, a `phai_surface::Dialog` the program opens and fills.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialog: Vec<DialogForm>,
+    /// Backstage pages of the program's own (Word's พิมพ์ and ส่งออก): each written as `sheet_<name>()`, a
+    /// `phai_surface::backstage::Sheet` whose id is its name (the side bar's item it is the page of).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sheet: Vec<SheetForm>,
 }
+
+/// A Backstage page designed in the form (`[[sheet]]`): its column of pieces, top to bottom
+/// (`phai_surface::backstage::Piece`). The program fills what only it knows (the printers, the margins as
+/// the document has them: `Sheet::set_options`) and adds the preview of its pages when it has one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SheetForm {
+    /// The side bar item's id it is the page of; `sheet_<name>()`.
+    pub name: String,
+    #[serde(default)]
+    pub pieces: Vec<SheetPieceForm>,
+}
+
+/// A piece of a Backstage page: `kind` one of [`SHEET_PIECES`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SheetPieceForm {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// A big button's icon (Studio's colour icons, the ribbon's).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    /// A line to type in: its words at first; `hint` what it shows while empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+    /// A number's value, least and most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// A pick's rows (the program may give them instead, as the printers).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<SheetChoiceForm>,
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub chosen: usize,
+    /// In the same row as the piece before it, to its right.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beside: bool,
+    /// Dim; a click does nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+}
+
+/// A row of a pick: Studio's colour icon, its words and a second line about it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SheetChoiceForm {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    pub words: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+/// The kinds a Backstage page's piece may be (`phai_surface::backstage::Piece`'s makers).
+pub const SHEET_PIECES: [&str; 7] = ["heading", "words", "big", "number", "text", "pick", "link"];
 
 /// A settings window designed in the form (`[[dialog]]`): its pages of rows of parts
 /// (`phai_surface::dialogparts`), ยกเลิก and ตกลง (ids `<name>:cancel`, `<name>:ok`). Studio writes
@@ -1150,7 +1217,7 @@ const LAST: &str = "\u{1}";
 impl FormFile {
     /// A new empty form.
     pub fn new(name: &str) -> FormFile {
-        FormFile { format: FORMAT, form: Form { name: name.to_string(), title: name.to_string(), size: [480, 320], theme: None, font_size: None, start: None, maximized: None, events: Default::default(), more: Props::new() }, menu: vec![], toolbar: vec![], control: vec![], dialog: vec![] }
+        FormFile { format: FORMAT, form: Form { name: name.to_string(), title: name.to_string(), size: [480, 320], theme: None, font_size: None, start: None, maximized: None, events: Default::default(), more: Props::new() }, menu: vec![], toolbar: vec![], control: vec![], dialog: vec![], sheet: vec![] }
     }
 
     pub fn parse(src: &str) -> Result<FormFile, FormError> {
@@ -1214,6 +1281,34 @@ impl FormFile {
             for p in d.page.iter().flat_map(|p| p.rows.iter().flatten()) {
                 if !DIALOG_PARTS.contains(&p.kind.as_str()) {
                     out.push((format!("dialog {:?}: a part of kind {:?}; the kinds are {}", d.name, p.kind, DIALOG_PARTS.join(", ")), Some(format!("kind = {:?}", p.kind))));
+                }
+            }
+        }
+        // Backstage pages: names that make a function, pieces of a kind there is, ids once each
+        let mut sheet_names: Vec<&str> = Vec::new();
+        for s in &self.sheet {
+            let ok = !s.name.is_empty() && s.name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') && !s.name.starts_with(|c: char| c.is_ascii_digit());
+            if !ok {
+                out.push((format!("sheet {:?}: its name makes a function, sheet_<name>: small letters, digits and _", s.name), Some(format!("name = {:?}", s.name))));
+            }
+            if sheet_names.contains(&s.name.as_str()) {
+                out.push((format!("two sheets are called {:?}", s.name), Some(format!("name = {:?}", s.name))));
+            }
+            sheet_names.push(&s.name);
+            let mut ids: Vec<&str> = Vec::new();
+            for p in &s.pieces {
+                if !SHEET_PIECES.contains(&p.kind.as_str()) {
+                    out.push((format!("sheet {:?}: a piece of kind {:?}; the kinds are {}", s.name, p.kind, SHEET_PIECES.join(", ")), Some(format!("kind = {:?}", p.kind))));
+                }
+                let needs_id = !matches!(p.kind.as_str(), "heading" | "words");
+                if needs_id && p.id.is_empty() {
+                    out.push((format!("sheet {:?}: a {} needs an id (what the program hears)", s.name, p.kind), Some(format!("kind = {:?}", p.kind))));
+                }
+                if !p.id.is_empty() {
+                    if ids.contains(&p.id.as_str()) {
+                        out.push((format!("sheet {:?}: two pieces are called {:?}", s.name, p.id), Some(format!("id = {:?}", p.id))));
+                    }
+                    ids.push(&p.id);
                 }
             }
         }

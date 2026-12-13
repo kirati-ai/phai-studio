@@ -425,6 +425,7 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)],
     let _ = writeln!(w);
     menus(w, f);
     dialogs(w, f);
+    sheets(w, f);
     let clicks = clicks(f);
     let _ = writeln!(w, "/// What its controls do: the method each click calls, given the control clicked (as WinForms'");
     let _ = writeln!(w, "/// sender: buttons may share a method). Each does nothing until the program says.");
@@ -603,6 +604,49 @@ fn dialogs(w: &mut String, f: &FormFile) {
     }
 }
 
+/// The form's Backstage pages (`[[sheet]]`), each a function giving the page as designed.
+fn sheets(w: &mut String, f: &FormFile) {
+    let num = |v: f64| {
+        let s = format!("{v:?}");
+        if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") { s } else { format!("{s}.0") }
+    };
+    for s in &f.sheet {
+        let _ = writeln!(w, "/// The Backstage page \"{}\" as designed: its column of pieces (the program adds what only it knows).", s.name);
+        let _ = writeln!(w, "pub fn sheet_{}() -> phai_surface::backstage::Sheet {{", s.name);
+        let _ = writeln!(w, "    #[allow(unused_imports)]");
+        let _ = writeln!(w, "    use phai_surface::backstage::{{Choice, Piece, Sheet}};");
+        let _ = writeln!(w, "    Sheet::new({})", lit(&s.name));
+        for p in &s.pieces {
+            let (id, label) = (lit(&p.id), lit(&p.label));
+            let mut piece = match p.kind.as_str() {
+                "heading" => format!("Piece::heading({label})"),
+                "words" => format!("Piece::words({label})"),
+                "big" => format!("Piece::big({id}, {label}, {})", lit(&p.icon)),
+                "number" => format!("Piece::number({id}, {label}, {}, {}, {})", num(p.value.unwrap_or(0.0)), num(p.min.unwrap_or(0.0)), num(p.max.unwrap_or(f64::from(i32::MAX)))),
+                "text" => format!("Piece::text({id}, {label}, {}, {})", lit(&p.text), lit(&p.hint)),
+                "pick" => {
+                    let rows: Vec<String> = p.choices.iter().map(|c| format!("Choice::new({}, {}, {})", lit(&c.icon), lit(&c.words), lit(&c.detail))).collect();
+                    format!("Piece::pick({id}, vec![{}], {})", rows.join(", "), p.chosen)
+                }
+                _ => format!("Piece::link({id}, {label})"),
+            };
+            // a heading or words line given an id: the program changes its words (`set_text`)
+            if matches!(p.kind.as_str(), "heading" | "words") && !p.id.is_empty() {
+                piece.push_str(&format!(".named({id})"));
+            }
+            if p.beside {
+                piece.push_str(".beside()");
+            }
+            if p.off {
+                piece.push_str(".off(true)");
+            }
+            let _ = writeln!(w, "        .piece({piece})");
+        }
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+    }
+}
+
 /// The methods the form's clicks call, each once, in the form's order.
 fn clicks(f: &FormFile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -646,6 +690,12 @@ pub fn user_stub(f: &FormFile) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A form with a Backstage page that is wrong three ways: a piece of no kind, a big button with no id, two
+    /// pieces of one id.
+    fn src_sheet_bad(src: &str) -> String {
+        format!("{src}\n[[sheet]]\nname = \"bad\"\npieces = [\n  {{ kind = \"button\", id = \"b\" }},\n  {{ kind = \"big\", label = \"x\" }},\n  {{ kind = \"link\", id = \"l\", label = \"a\" }},\n  {{ kind = \"link\", id = \"l\", label = \"b\" }},\n]\n")
+    }
 
     const SRC: &str = r#"
 format = 1
@@ -808,6 +858,28 @@ maximized = false
         let headed = FormFile::parse(&src.replacen("items = [", "items = [\n  { label = \"หัวข้อ\" },", 1)).unwrap();
         assert!(generate(&headed, "browser.phf").contains(r#"MenuItem::heading(word(table, "menu.main."#), "{}", generate(&headed, "browser.phf"));
         assert!(headed.check().iter().all(|(m, _)| !m.contains("needs an id")), "{:?}", headed.check());
+        // a Backstage page (Word's ส่งออก): its pieces in order, a pick's rows, a big button, a words line with an id
+        let sheet = FormFile::parse(&format!(
+            "{src}\n[[sheet]]\nname = \"export\"\npieces = [\n  {{ kind = \"heading\", label = \"สร้างเอกสาร PDF\" }},\n  {{ kind = \"words\", id = \"ex_note\", label = \"เก็บหน้าตาไว้ครบ\" }},\n  {{ kind = \"big\", id = \"ex_pdf\", label = \"สร้าง PDF\", icon = \"print\" }},\n  {{ kind = \"number\", id = \"ex_n\", label = \"สำเนา:\", value = 1, min = 1, max = 9, beside = true }},\n  {{ kind = \"pick\", id = \"ex_kind\", choices = [{{ icon = \"save\", words = \"เอกสาร Word (.docx)\", detail = \"เปิดได้ทุกที่\" }}], chosen = 0 }},\n]\n"
+        ))
+        .unwrap();
+        assert!(sheet.check().iter().all(|(m, _)| !m.contains("sheet")), "{:?}", sheet.check());
+        let code = generate(&sheet, "browser.phf");
+        assert!(code.contains("pub fn sheet_export() -> phai_surface::backstage::Sheet {"), "{code}");
+        assert!(code.contains(r#".piece(Piece::words("เก็บหน้าตาไว้ครบ").named("ex_note"))"#), "{code}");
+        assert!(code.contains(r#".piece(Piece::number("ex_n", "สำเนา:", 1.0, 1.0, 9.0).beside())"#), "{code}");
+        assert!(code.contains(r#".piece(Piece::pick("ex_kind", vec![Choice::new("save", "เอกสาร Word (.docx)", "เปิดได้ทุกที่")], 0))"#), "{code}");
+        assert_eq!(FormFile::parse(&sheet.to_toml()).unwrap().sheet, sheet.sheet, "written as read");
+        // what if: a piece of no kind, a big button with no id, two of one id
+        // (a form that half-loads is refused whole, with its line: each wrong way said on its own)
+        let bad = src_sheet_bad(&src);
+        let said = |from: &str, to: &str| FormFile::parse(&bad.replace(from, to)).err().map(|e| e.message).unwrap_or_default();
+        assert!(said("", "").contains("a piece of kind \"button\""), "{}", said("", ""));
+        let no_button = |s: &str| s.replace("{ kind = \"button\", id = \"b\" },", "");
+        let e = FormFile::parse(&no_button(&bad)).err().map(|e| e.message).unwrap_or_default();
+        assert!(e.contains("a big needs an id"), "{e}");
+        let e = FormFile::parse(&no_button(&bad).replace("{ kind = \"big\", label = \"x\" },", "")).err().map(|e| e.message).unwrap_or_default();
+        assert!(e.contains("two pieces are called \"l\""), "{e}");
         // a second line under the words (Word's ตัวแบ่ง's rows)
         let said = FormFile::parse(&src.replace("glyph = \"add\" }", "glyph = \"add\", detail = \"เปิดแท็บเปล่า\" }")).unwrap();
         assert!(generate(&said, "browser.phf").contains(r#".keys("Ctrl+T").detail(word(table, "menu.main.new_tab.detail", "เปิดแท็บเปล่า")),"#), "{}", generate(&said, "browser.phf"));

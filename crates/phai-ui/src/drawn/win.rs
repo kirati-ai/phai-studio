@@ -851,8 +851,10 @@ pub fn picked_paths(buf: &[u16]) -> Vec<std::path::PathBuf> {
 }
 
 /// The system's Open dialog (commdlg): the files chosen, none when cancelled.
-fn pick_files(owner: HWND, many: bool) -> Vec<std::path::PathBuf> {
+fn pick_files(owner: HWND, many: bool, dir: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
     let mut buf = vec![0u16; 32 * 1024];
+    // the folder to open in, as the picker wants it: UTF-16 ending in a nought (kept alive past the call)
+    let dir_w: Option<Vec<u16>> = dir.map(|d| d.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect());
     let filter: Vec<u16> = "ทุกไฟล์ (*.*)\0*.*\0\0".encode_utf16().collect();
     // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT
     let flags = 0x0008_0000 | 0x0000_1000 | 0x0000_0008 | if many { 0x0000_0200 } else { 0 };
@@ -868,7 +870,7 @@ fn pick_files(owner: HWND, many: bool) -> Vec<std::path::PathBuf> {
         max_file: buf.len() as u32,
         file_title: std::ptr::null_mut(),
         max_file_title: 0,
-        initial_dir: std::ptr::null(),
+        initial_dir: dir_w.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
         title: std::ptr::null(),
         flags,
         file_offset: 0,
@@ -2121,7 +2123,12 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     }
                 }
                 Order::PickFiles { many } => {
-                    let paths = pick_files(hwnd, many);
+                    let paths = pick_files(hwnd, many, None);
+                    prog.files_chosen(paths);
+                }
+                Order::PickFilesIn { many, at } => {
+                    let dir = at.path().filter(|d| d.is_dir());
+                    let paths = pick_files(hwnd, many, dir.as_deref());
                     prog.files_chosen(paths);
                 }
                 Order::Close => {

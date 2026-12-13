@@ -1132,6 +1132,23 @@ pub fn wheel_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i3
     prog.pointer(Pointer::Wheel(x, y, dx, dy))
 }
 
+/// A folder of the person's own, found on the machine the program runs on ([`Order::PickFilesIn`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Folder {
+    /// Their documents: `เอกสาร` or `Documents` in their home, else the home itself.
+    Documents,
+}
+
+impl Folder {
+    /// Where it is here (None: no home to find it in).
+    pub fn path(self) -> Option<std::path::PathBuf> {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from)?;
+        match self {
+            Folder::Documents => Some(["เอกสาร", "Documents"].iter().map(|n| home.join(n)).find(|d| d.is_dir()).unwrap_or(home)),
+        }
+    }
+}
+
 /// What a program asks of its window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
@@ -1142,6 +1159,9 @@ pub enum Order {
     Close,
     /// The system's file picker, one file or many: the answer comes to [`Program::files_chosen`].
     PickFiles { many: bool },
+    /// The same, opened in a folder of the person's own ([`Folder`]: Backstage > เปิด > เครื่องนี้ opens เอกสาร); a
+    /// folder that is not there: where the picker would open by itself.
+    PickFilesIn { many: bool, at: Folder },
     /// The pages given to [`print_later`] printed, through the system's Print dialog.
     Print,
 }
