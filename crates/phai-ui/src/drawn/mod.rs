@@ -1913,8 +1913,14 @@ mod run_unix {
         // the title shown, set again whenever the program's own changes (a folder opened in ไฟล์,
         // "(ผู้ดูแลเครื่อง)" in a window run as the keeper)
         let mut shown_title = title.to_string();
+        // a held key said again as the compositor says (repeat_info); Wayland leaves it to the program
+        let mut repeat = crate::sys::KeyRepeat::default();
         loop {
-            let Some(evs) = wl.read()? else { return Ok(()) };
+            let Some(mut evs) = wl.read()? else { return Ok(()) };
+            // a repeat is the key again with Wayland's own word for it (key_state "repeated", 2)
+            if let Some((code, serial)) = repeat.due(Instant::now()) {
+                evs.push(Event { object: keyboard, interface: "wl_keyboard", name: "key", args: vec![Arg::Uint(serial), Arg::Uint(0), Arg::Uint(code), Arg::Uint(2)], fds: vec![] });
+            }
             for e in &evs {
                 // the clipboard's own events (a source's descriptor is taken by it)
                 if clip.as_mut().is_some_and(|c| c.event(&mut wl, e)) {
@@ -1993,6 +1999,12 @@ mod run_unix {
                         ptr = (-1, -1);
                         dirty |= moved(prog, units(w, h, fit), -1, -1);
                     }
+                    // the mouse's side buttons: back and forward, as Windows' WM_APPCOMMAND
+                    ("wl_pointer", "button") if crate::sys::AppCommand::from_evdev(e.uint(2)).is_some() => {
+                        if e.uint(3) == 1 {
+                            dirty |= crate::sys::AppCommand::from_evdev(e.uint(2)).is_some_and(|c| prog.app_command(c));
+                        }
+                    }
                     ("wl_pointer", "button") => {
                         let (button, down) = (e.uint(2), e.uint(3) == 1);
                         if let Some(c) = clip.as_mut() {
@@ -2014,6 +2026,15 @@ mod run_unix {
                             phai_wayland::socket::close_fd(*fd);
                         }
                     }
+                    ("wl_keyboard", "repeat_info") => repeat.set(e.int(0), e.int(1)),
+                    // the keyboard gone to another window: nothing held, nothing repeating, no Alt alone
+                    ("wl_keyboard", "leave") => {
+                        repeat.stop();
+                        (shift, ctrl, alt, alt_alone) = (false, false, false, false);
+                        set_mods(false, false);
+                    }
+                    // and come back: drawn again (the caret, the focused row)
+                    ("wl_keyboard", "enter") => dirty = true,
                     ("wl_keyboard", "modifiers") => {
                         // the modifiers held: Shift 1, Control 4, Alt (Mod1) 8 (XKB's)
                         shift = e.uint(1) & 1 != 0;
@@ -2024,6 +2045,7 @@ mod run_unix {
                     }
                     // Alt let go with nothing pressed since it went down: Alt alone (KeyTips)
                     ("wl_keyboard", "key") if e.uint(3) == 0 => {
+                        repeat.up(e.uint(2));
                         let code = e.uint(2) as u16;
                         if matches!(code, phai_input::KEY_LEFTALT | phai_input::KEY_RIGHTALT) && std::mem::take(&mut alt_alone) {
                             let area = units(w, h, fit);
@@ -2032,8 +2054,17 @@ mod run_unix {
                             dirty = true;
                         }
                     }
-                    ("wl_keyboard", "key") if e.uint(3) == 1 => {
+                    // pressed (1) or said again while held (2)
+                    ("wl_keyboard", "key") if matches!(e.uint(3), 1 | 2) => {
                         let code = e.uint(2) as u16;
+                        if e.uint(3) == 1 {
+                            repeat.down(e.uint(2), e.uint(0), Instant::now());
+                        }
+                        // a keyboard's media and browser keys: the program's commands, as on Windows
+                        if let Some(c) = crate::sys::AppCommand::from_evdev(e.uint(2)) {
+                            dirty |= e.uint(3) == 1 && prog.app_command(c);
+                            continue;
+                        }
                         if let Some(c) = clip.as_mut() {
                             c.input(e.uint(0));
                         }

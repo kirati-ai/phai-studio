@@ -752,10 +752,148 @@ impl AppCommand {
             _ => return None,
         })
     }
+
+    /// Linux's evdev code (linux/input-event-codes.h) as a command, whether a mouse button
+    /// (BTN_SIDE, BTN_EXTRA, BTN_BACK, BTN_FORWARD) or a key (KEY_BACK, KEY_PLAYPAUSE...); None for
+    /// any other, so it goes on as a button or a key. The same names as Windows' (events.md).
+    pub fn from_evdev(code: u32) -> Option<AppCommand> {
+        use AppCommand::*;
+        Some(match code {
+            0x113 | 0x116 | 158 => Back, // BTN_SIDE, BTN_BACK, KEY_BACK
+            0x114 | 0x115 | 159 => Forward, // BTN_EXTRA, BTN_FORWARD, KEY_FORWARD
+            173 => Refresh,
+            128 => Stop,
+            217 => Search,
+            156 => Favorites, // KEY_BOOKMARKS
+            172 => Home,      // KEY_HOMEPAGE
+            164 => PlayPause,
+            200 => Play,  // KEY_PLAYCD
+            201 => Pause, // KEY_PAUSECD
+            166 => MediaStop, // KEY_STOPCD
+            163 => NextTrack,
+            165 => PreviousTrack,
+            _ => return None,
+        })
+    }
+}
+
+/// A key held down, said again as the system is set (Wayland's wl_keyboard.repeat_info: so many a
+/// second after a wait; Windows repeats by itself). The window's loop asks [`KeyRepeat::due`] each
+/// turn; a key let go, another pressed or the window's focus lost ends it. Shift, Ctrl, Alt, the
+/// logo keys and the locks never repeat, nor a key that is a command ([`AppCommand::from_evdev`]).
+/// A loop that was held up (a slow draw) hears one repeat, not the backlog.
+#[derive(Debug, Clone)]
+pub struct KeyRepeat {
+    every: Option<std::time::Duration>,
+    delay: std::time::Duration,
+    held: Option<(u32, u32, std::time::Instant)>,
+}
+
+impl Default for KeyRepeat {
+    /// Until the system says: 25 a second after 600 ms (Wayland's own example values).
+    fn default() -> Self {
+        KeyRepeat { every: Some(std::time::Duration::from_millis(40)), delay: std::time::Duration::from_millis(600), held: None }
+    }
+}
+
+impl KeyRepeat {
+    /// wl_keyboard.repeat_info: `rate` a second (0 or less: no repeating), after `delay` ms.
+    pub fn set(&mut self, rate: i32, delay: i32) {
+        self.every = (rate > 0).then(|| std::time::Duration::from_micros(1_000_000 / rate.min(1000) as u64));
+        self.delay = std::time::Duration::from_millis(delay.clamp(0, 10_000) as u64);
+        if self.every.is_none() {
+            self.held = None;
+        }
+    }
+    /// Key `code` went down (its event's `serial`, said again with each repeat).
+    pub fn down(&mut self, code: u32, serial: u32, now: std::time::Instant) {
+        let modifier = matches!(code, 29 | 42 | 54 | 56 | 58 | 69 | 70 | 97 | 100 | 125 | 126);
+        self.held = (self.every.is_some() && !modifier && AppCommand::from_evdev(code).is_none()).then(|| (code, serial, now + self.delay));
+    }
+    /// Key `code` let go: the repeat ends if it was that key's.
+    pub fn up(&mut self, code: u32) {
+        if self.held.is_some_and(|(c, ..)| c == code) {
+            self.held = None;
+        }
+    }
+    /// The window lost the keyboard: nothing goes on repeating.
+    pub fn stop(&mut self) {
+        self.held = None;
+    }
+    /// The key to say again now (its code and serial), if one is due.
+    pub fn due(&mut self, now: std::time::Instant) -> Option<(u32, u32)> {
+        let (code, serial, next) = self.held?;
+        let every = self.every?;
+        if now < next {
+            return None;
+        }
+        // behind by more than a step: start counting again from now
+        let after = if now.duration_since(next) > every { now + every } else { next + every };
+        self.held = Some((code, serial, after));
+        Some((code, serial))
+    }
+    /// How long until the next repeat (so a waiting loop wakes for it).
+    pub fn wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.held.map(|(_, _, next)| next.saturating_duration_since(now))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    /// Linux's side and media buttons are the same commands as Windows'; any other code is none.
+    #[test]
+    fn linux_side_and_media_buttons_are_commands() {
+        use super::AppCommand::*;
+        let f = super::AppCommand::from_evdev;
+        assert_eq!(f(0x113), Some(Back), "BTN_SIDE");
+        assert_eq!(f(0x114), Some(Forward), "BTN_EXTRA");
+        assert_eq!(f(164), Some(PlayPause));
+        assert_eq!(f(163), Some(NextTrack));
+        assert_eq!(f(165), Some(PreviousTrack));
+        assert_eq!(f(166), Some(MediaStop));
+        assert_eq!(f(0x110), None, "the left button stays a button");
+        assert_eq!(f(30), None, "A stays a key");
+        assert_eq!(f(115), None, "volume stays the system's");
+    }
+
+    /// A held key: nothing before the wait, then once each step; let go, another key, focus lost or
+    /// rate 0 end it; Shift and media keys never repeat; a held-up loop hears one, not the backlog.
+    #[test]
+    fn a_held_key_repeats_as_the_system_says() {
+        use std::time::{Duration, Instant};
+        let ms = Duration::from_millis;
+        let t = Instant::now();
+        let mut r = super::KeyRepeat::default();
+        r.set(30, 400);
+        r.down(14, 7, t); // Backspace
+        assert_eq!(r.due(t + ms(399)), None, "not before the wait");
+        assert_eq!(r.due(t + ms(400)), Some((14, 7)), "with its own serial");
+        assert_eq!(r.due(t + ms(410)), None, "one step is 33 ms");
+        assert_eq!(r.due(t + ms(434)), Some((14, 7)));
+        assert_eq!(r.due(t + ms(5000)), Some((14, 7)), "after a stall: one");
+        assert_eq!(r.due(t + ms(5001)), None, "not the backlog");
+        r.up(30);
+        assert!(r.due(t + ms(6000)).is_some(), "another key let go does not end it");
+        r.up(14);
+        assert_eq!(r.due(t + ms(7000)), None, "let go");
+        r.down(14, 8, t);
+        r.down(30, 9, t);
+        assert_eq!(r.due(t + ms(400)), Some((30, 9)), "the last key pressed is the one");
+        r.stop();
+        assert_eq!(r.due(t + ms(800)), None, "focus lost");
+        for code in [42, 29, 56, 125, 58, 164, 0x113] {
+            r.down(code, 1, t);
+            assert_eq!(r.due(t + ms(1000)), None, "{code} never repeats");
+        }
+        r.set(0, 400);
+        r.down(14, 1, t);
+        assert_eq!(r.due(t + ms(1000)), None, "rate 0: no repeating");
+        assert_eq!(r.wait(t), None);
+        r.set(1_000_000, -5);
+        r.down(14, 1, t);
+        assert_eq!(r.due(t), Some((14, 1)), "odd values held to sense");
+    }
+
     #[test]
     fn keep_awake_on_and_off() {
         #[cfg(windows)]

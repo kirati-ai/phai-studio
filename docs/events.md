@@ -21,7 +21,7 @@ speak the same protocols.
 |---|---|---|---|---|
 | Move, leave | ทำแล้ว WM_MOUSEMOVE, WM_MOUSELEAVE (`MOUSE_MOVE`, `MOUSE_ENTER`, `MOUSE_LEAVE`) | ทำแล้ว WM_MOUSEMOVE, WM_MOUSELEAVE | ทำแล้ว wl_pointer motion, enter, leave | `moved`, `Pointer` |
 | Left, right, middle button | ทำแล้ว WM_*BUTTON* (`MOUSE_DOWN`, `MOUSE_UP`, `CLICK`), WM_CONTEXTMENU | ทำแล้ว WM_*BUTTON* | ทำแล้ว wl_pointer button | `press`, `Program::context` |
-| Side buttons (back, forward) | ทำแล้ว WM_APPCOMMAND from any control (the form's event `app_command`, `AppCommandEventArgs`; the web: mouseup 3/4) | ทำแล้ว WM_APPCOMMAND (and WM_XBUTTON* through it) | ยัง wl_pointer button 0x113/0x114 to `AppCommand` | `Program::app_command`; a Win32 form's `app_command` (`sys::AppCommand`, one enum for both) |
+| Side buttons (back, forward) | ทำแล้ว WM_APPCOMMAND from any control (the form's event `app_command`, `AppCommandEventArgs`; the web: mouseup 3/4) | ทำแล้ว WM_APPCOMMAND (and WM_XBUTTON* through it) | ทำแล้ว 2026-12-13 wl_pointer button BTN_SIDE/EXTRA/BACK/FORWARD (`AppCommand::from_evdev`) | `Program::app_command`; a Win32 form's `app_command` (`sys::AppCommand`, one enum for both) |
 | Wheel down and across | ทำแล้ว WM_MOUSEWHEEL, WM_MOUSEHWHEEL (`MOUSE_WHEEL`) | ทำแล้ว WM_MOUSEWHEEL, WM_MOUSEHWHEEL | ทำแล้ว wl_pointer axis; ยัง axis_value120 (high-resolution wheels), axis_source/frame (a touchpad's own scroll) | `Pointer::Wheel` |
 | Double and triple click | ทำแล้ว WM_LBUTTONDBLCLK, GetDoubleClickTime (`DOUBLE_CLICK`) | ทำแล้ว counted by phai-app with Windows' double-click time (`sys::double_click_time`, GetDoubleClickTime) | ทำแล้ว counted | `press` |
 | Pointer shape | ทำแล้ว WM_SETCURSOR (Cursor) | ทำแล้ว WM_SETCURSOR | ยัง wp_cursor_shape_v1 | the form's kinds |
@@ -43,10 +43,10 @@ speak the same protocols.
 | Keys, letters, Thai | ทำแล้ว control ของระบบ, WM_KEYDOWN/UP, WM_CHAR (`KEY_DOWN`, `KEY_UP`, `KEY_PRESS`) | ทำแล้ว WM_KEYDOWN/UP, WM_CHAR (with surrogate pairs) | ทำแล้ว wl_keyboard key, keymap, modifiers | `Key`, `typed` |
 | Alt alone, Alt+key, F10 | ทำแล้ว WM_SYSKEY*, เมนูของระบบ | ทำแล้ว WM_SYSKEY*, WM_SYSCHAR | ทำแล้ว | `Alt`, menu bar |
 | Where a key is (any layout) | ทำแล้ว (KeyEventArgs scan code) | ทำแล้ว | ทำแล้ว | `key_place` |
-| Key repeat as the system is set | ทำแล้ว Windows repeats | ทำแล้ว Windows repeats | ยัง wl_keyboard repeat_info (phai-app repeats at its own rate) | `Key` |
+| Key repeat as the system is set | ทำแล้ว Windows repeats | ทำแล้ว Windows repeats | ทำแล้ว 2026-12-13 wl_keyboard repeat_info: a held key said again at the compositor's rate (`sys::KeyRepeat`; before, it was not repeated at all) | `Key` |
 | IME (Chinese, Japanese, Korean; Thai needs none) | ทำแล้ว control EDIT ของระบบ | ทำแล้ว the words being composed drawn in the box with the keyboard, underlined, the caret in them (`Live::composing`, `edit::composed`; a password shows dots), given words typed as letters; a click elsewhere types them first; the keyboard moved by the program drops them; the IME's choices under the box; no box of ours with the keyboard: Windows' own window. Tried with Microsoft IME (Japanese): `japanese_is_composed_in_the_box` | ยัง zwp_text_input_v3 | `typed` |
-| Focus lost | ทำแล้ว WM_KILLFOCUS (`LEAVE`) | ทำแล้ว WM_KILLFOCUS (keys held let go) | ยัง wl_keyboard leave | — |
-| Focus come back | ทำแล้ว WM_SETFOCUS (`ENTER`) | ทำแล้ว WM_SETFOCUS: drawn again | ยัง wl_keyboard enter | — |
+| Focus lost | ทำแล้ว WM_KILLFOCUS (`LEAVE`) | ทำแล้ว WM_KILLFOCUS (keys held let go) | ทำแล้ว 2026-12-13 wl_keyboard leave (keys held let go, the repeat stopped) | — |
+| Focus come back | ทำแล้ว WM_SETFOCUS (`ENTER`) | ทำแล้ว WM_SETFOCUS: drawn again | ทำแล้ว 2026-12-13 wl_keyboard enter: drawn again | — |
 
 ## The window
 
@@ -73,7 +73,7 @@ speak the same protocols.
 | Dragging things out (a link, a picture, a file) | ทำแล้ว ระหว่าง control ในโปรแกรม (drag.rs); ออกนอกโปรแกรม `drag::drag_out` (the shell's data object, SHDoDragDrop; words and files; `do_drag_drop` hands over when the pointer leaves); a picture `DragOut::Picture` (CF_DIB) | ทำแล้ว `drag::drag_out` (the same, the window as `HWND`), pictures too | ยัง wl_data_source | — |
 | Dropped words and links (not files) | ทำแล้ว IDropTarget (`drag::take_drops`): a control that hears DragDrop (or AllowDrop) gets words and a link's address as `text`, files as before (copied, never moved) | ทำแล้ว the same: `Program::takes_words`, `words_dropped(x, y, words)`; files still `files_dropped` | ยัง | — |
 | The text box's right-click menu | ทำแล้ว เมนูของ EDIT ของระบบ | ทำแล้ว | ทำแล้ว (phai-app draws it) | `text_menu` |
-| Media keys | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 (`app_command`; the web: Media* keys) | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 | ยัง KEY_PLAYPAUSE... to `AppCommand` | `app_command` |
+| Media keys | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 (`app_command`; the web: Media* keys) | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 | ทำแล้ว 2026-12-13 KEY_PLAYPAUSE, KEY_NEXTSONG, KEY_BACK... (`AppCommand::from_evdev`) | `app_command` |
 | Pick files, save as | ทำแล้ว (OpenFileDialog, SaveFileDialog; `FILE_OK`) | ทำแล้ว IFileDialog | ยัง xdg-desktop-portal FileChooser | `Order::PickFiles` |
 | Print | ทำแล้ว (PrintDocument; `PRINT_PAGE`) | ทำแล้ว | ยัง | `Order::Print` |
 | Progress on the taskbar button | ทำแล้ว `phai_ui::taskbar::set_progress` (ตัวเดียวกับฟอร์มวาดเอง) | ทำแล้ว ITaskbarList3 | ยัง (Phai Desktop's dock: com.canonical Unity LauncherEntry is not ours; a phai-display event) | `set_progress` |
@@ -94,6 +94,7 @@ speak the same protocols.
 1. Windows: done 2026-12-13: clipboard changed, sleep and wake, minimized, IME words drawn inline.
 2. Windows: done 2026-12-13: drag out, words dropped in (OLE), clipboard pictures and files, high contrast, reduce motion, pen,
    one copy at a time (`another_instance`). Windows' side of ม6 is whole.
-3. **Next (the owner, 2026-12-13: "ทำ ม6 ฝั่ง Linux ต่อเลย", noted for later: other work first).** Linux: wl_touch into touch.rs, side and media buttons, axis_value120 and touchpad frames, repeat_info,
-   keyboard enter/leave, clipboard and drops (wl_data_device), cursor shape, portal: settings, files, notifications.
+3. **Next (the owner, 2026-12-13: "ทำ ม6 ฝั่ง Linux ต่อเลย").** Linux: done 2026-12-13 (phai-os's session): side and media buttons,
+   repeat_info, keyboard enter/leave (unit tests; built for musl; not yet tried on Phai Desktop in QEMU). Left: wl_touch into touch.rs,
+   axis_value120 and touchpad frames, clipboard and drops (wl_data_device), cursor shape, portal: settings, files, notifications.
 4. Screen readers on both (after the owner's word on accesskit).
