@@ -567,6 +567,17 @@ impl Dialog {
         }
     }
 
+    /// A part shown or not (WinForms' Visible): hidden it takes no room, no keys, no clicks; a row of none
+    /// shown takes no height. A part focused that is hidden gives the keys to the first part shown that takes them.
+    pub fn set_shown(&mut self, id: &str, shown: bool) {
+        if let Some(p) = self.part_mut(id) {
+            p.hidden = !shown;
+        }
+        if !shown && self.part_focus.is_some_and(|f| !self.focusable().contains(&f)) {
+            self.part_focus = self.focusable().first().copied();
+        }
+    }
+
     /// A page's title (its tab) by its place.
     pub fn set_page_title(&mut self, i: usize, title: &str) {
         if let Some(pg) = self.pages.get_mut(i) {
@@ -1414,6 +1425,48 @@ mod tests {
     /// Round choices as cards with pictures (Word's แนวตั้ง / แนวนอน): the row as tall as the picture and
     /// its words, a click anywhere on a card chooses it and unchooses the others, each card's picture
     /// drawn at its size inside it; a picture on another part is not taken.
+    /// A part hidden (WinForms' Visible) takes no room, no keys and no clicks; a row of none shown takes no height;
+    /// shown again it is where it was designed; the setters fill a window designed in Studio, an id not there
+    /// changing nothing.
+    #[test]
+    fn parts_hidden_take_no_room_and_setters_fill_a_designed_window() {
+        use crate::dialogparts::{page_height, page_layout, Part};
+        let page = || {
+            Page::new("ข้อมูล")
+                .row(vec![Part::text("a", "", "1"), Part::text("b", "", "2").hidden(true), Part::text("c", "", "3")])
+                .row(vec![Part::text("d", "", "").hidden(true)])
+                .row(vec![Part::words("0 แหล่ง").named("count")])
+        };
+        let (rects, _) = page_layout(&page(), 0, 0, 400);
+        assert_eq!(rects[0][1].body.w, 0, "hidden: no room");
+        assert!(rects[0][0].body.w > 150 && rects[0][2].body.right() == 400, "the two shown share the row");
+        assert_eq!(rects[1].len(), 1, "a hidden row keeps its places");
+        let all = Page::new("x").row(vec![Part::text("a", "", "1")]).row(vec![Part::words("0 แหล่ง")]);
+        assert_eq!(page_height(&page(), 400), page_height(&all, 400), "a row of none shown takes no height");
+        let mut d = Dialog::with_pages("ข้อมูล", vec![page()], 440, "ยกเลิก", "ตกลง");
+        assert!(!d.focusable().contains(&(0, 1)) && !d.focusable().contains(&(1, 0)));
+        d.set_shown("b", true);
+        assert!(d.focusable().contains(&(0, 1)));
+        // the focus on a part hidden goes to one shown
+        d.part_focus = Some((0, 0));
+        d.set_shown("a", false);
+        assert_eq!(d.part_focus, Some((0, 1)));
+        // the setters
+        d.set_text("count", "3 แหล่ง");
+        assert_eq!(d.part("count").map(|p| p.label.as_str()), Some("3 แหล่ง"));
+        d.set_text("c", "เก้า");
+        assert_eq!(d.text_of("c").as_deref(), Some("เก้า"));
+        d.set_number("nothing", 1.0);
+        d.set_tick("nothing", true);
+        let mut r = Dialog::with_pages("ก", vec![Page::new("ก").row(vec![Part::tick("how=feet", "ก", true), Part::tick("how=ends", "ข", false), Part::tick("x", "ค", false).mixed(true)])], 440, "ยกเลิก", "ตกลง");
+        r.set_tick("how=ends", true);
+        assert_eq!(r.choice_of("how").as_deref(), Some("ends"), "one of a round choice on, the rest off");
+        r.set_choice_of("how", "feet");
+        assert_eq!((r.ticked("how=feet"), r.ticked("how=ends")), (Some(true), Some(false)));
+        r.set_tick("x", true);
+        assert!(!r.mixed("x") && r.ticked("x") == Some(true), "a tick of three states set: on, no longer mixed");
+    }
+
     #[test]
     fn round_choices_may_be_cards_with_pictures() {
         use crate::dialogparts::Part;

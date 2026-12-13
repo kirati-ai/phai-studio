@@ -576,6 +576,9 @@ fn dialogs(w: &mut String, f: &FormFile) {
                         if x.no_fill && x.kind == "colour" {
                             s.push_str(".no_fill()");
                         }
+                        if x.visible == Some(false) {
+                            s.push_str(".hidden(true)");
+                        }
                         s
                     })
                     .collect();

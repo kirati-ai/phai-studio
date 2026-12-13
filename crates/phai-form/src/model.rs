@@ -113,6 +113,9 @@ pub struct DialogPartForm {
     /// A colour button that also offers ไม่มีสี (no fill), beside its อัตโนมัติ.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_fill: bool,
+    /// `false`: not shown until the program shows it (`set_shown`), as a control's `visible`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
 }
 
 /// The kinds a settings window's part may be (`phai_surface::dialogparts::Part`'s makers).

@@ -52,6 +52,10 @@ pub struct Part {
     /// A round choice drawn as a card: this picture over its words, the chosen ringed in the accent
     /// (Word's แนวตั้ง / แนวนอน, the columns' presets, a chart's kinds). Given by [`Part::picture`].
     pub picture: Option<crate::Picture>,
+    /// Not shown (WinForms' Visible = false): it takes no room in its row, is not drawn, takes no keys or clicks;
+    /// a row of none shown takes no height. A window designed whole in Studio shows only what the document
+    /// has (the notes there are, a chart's rows and series). Given by [`Part::hidden`].
+    pub hidden: bool,
 }
 
 /// What a part is.
@@ -81,7 +85,7 @@ pub enum PartKind {
 
 impl Part {
     fn new(id: &str, label: &str, kind: PartKind) -> Part {
-        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false, mixed: None, picture: None }
+        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false, mixed: None, picture: None, hidden: false }
     }
     pub fn heading(label: &str) -> Part {
         Part::new("", label, PartKind::Heading)
@@ -178,6 +182,11 @@ impl Part {
         }
         self
     }
+    /// Not shown ([`Part::hidden`]'s field).
+    pub fn hidden(mut self, hidden: bool) -> Part {
+        self.hidden = hidden;
+        self
+    }
     pub fn off(mut self, off: bool) -> Part {
         self.off = off;
         self
@@ -211,7 +220,7 @@ impl Part {
 
     /// Whether Tab stops on it.
     pub(crate) fn takes_keys(&self) -> bool {
-        !self.off && !matches!(self.kind, PartKind::Heading | PartKind::Words | PartKind::Own(_))
+        !self.off && !self.hidden && !matches!(self.kind, PartKind::Heading | PartKind::Words | PartKind::Own(_))
     }
     /// Its height on the page.
     fn height(&self) -> i32 {
@@ -488,13 +497,24 @@ pub fn page_layout(page: &Page, x: i32, y: i32, w: i32) -> (Vec<Vec<PartRects>>,
             cy += GAP;
             continue;
         }
-        let total: i32 = row.iter().map(|p| p.weight.max(1) as i32).sum();
-        let room = (w - GAP * (row.len() as i32 - 1)).max(row.len() as i32 * 8);
+        let shown = row.iter().filter(|p| !p.hidden).count();
+        if shown == 0 {
+            // a row of parts none shown: no room, rects of nothing (indexes stay those of the row)
+            out.push(row.iter().map(|_| PartRects { label: Rect::new(x, cy, 0, 0), body: Rect::new(x, cy, 0, 0), ..PartRects::default() }).collect());
+            continue;
+        }
+        let total: i32 = row.iter().filter(|p| !p.hidden).map(|p| p.weight.max(1) as i32).sum();
+        let room = (w - GAP * (shown as i32 - 1)).max(shown as i32 * 8);
+        let last = row.iter().rposition(|p| !p.hidden).unwrap_or(0);
         let mut cx = x;
         let mut rects = Vec::with_capacity(row.len());
-        let h = row.iter().map(Part::height).max().unwrap_or(0);
+        let h = row.iter().filter(|p| !p.hidden).map(Part::height).max().unwrap_or(0);
         for (i, p) in row.iter().enumerate() {
-            let pw = if i + 1 == row.len() { (x + w - cx).max(8) } else { room * p.weight.max(1) as i32 / total };
+            if p.hidden {
+                rects.push(PartRects { label: Rect::new(cx, cy, 0, 0), body: Rect::new(cx, cy, 0, 0), ..PartRects::default() });
+                continue;
+            }
+            let pw = if i == last { (x + w - cx).max(8) } else { room * p.weight.max(1) as i32 / total };
             let label_h = if p.label.is_empty() || matches!(p.kind, PartKind::Tick(_) | PartKind::Button | PartKind::Heading | PartKind::Words) { 0 } else { LABEL };
             let label = Rect::new(cx, cy, pw, label_h);
             let by = cy + label_h;
@@ -707,6 +727,9 @@ fn baseline(r: Rect, size: f32) -> i32 {
 pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], focus: Option<(usize, usize)>, phase: f32, t: &Theme, own: &mut dyn FnMut(&mut dyn Painter, &str, Rect)) {
     for (ri, (row, rr)) in page.rows.iter().zip(rects).enumerate() {
         for (ci, (part, r)) in row.iter().zip(rr).enumerate() {
+            if part.hidden {
+                continue;
+            }
             let focused = focus == Some((ri, ci));
             let ink = if part.off { t.dim } else { t.text };
             if r.label.h > 0 {
