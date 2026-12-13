@@ -842,6 +842,15 @@ impl Live {
 }
 
 impl<'a> Form<'a> {
+    /// A fresh [`Live`] for this form: its controls made `visible = false` in Studio (class
+    /// `start-hidden`) already in [`Live::hidden`], shown when the program takes them out. A program
+    /// sets the rest as before: `Live { css: sheet(), ..FORM.live() }`.
+    pub fn live(&self) -> Live {
+        let mut live = Live::default();
+        live.hidden.extend(self.controls.iter().filter(|c| c.is("start-hidden")).map(|c| c.id.to_string()));
+        live
+    }
+
     /// Control `id`.
     pub fn get(&self, id: &str) -> Option<&'a Control<'a>> {
         self.controls.iter().find(|c| c.id == id)
@@ -3048,6 +3057,27 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
 
 #[cfg(test)]
 mod tests {
+    /// `visible = false` in Studio: hidden from the start, shown when the program takes it out of `hidden`.
+    #[test]
+    fn controls_made_invisible_in_studio_start_hidden() {
+        let form = Form {
+            name: "f",
+            title: "",
+            size: [300, 100],
+            controls: &[
+                Control { kind: Kind::Button, id: "shown", text: "a", bounds: [10, 10, 80, 30], anchor: 0, class: "flat", image: "", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Button, id: "later", text: "b", bounds: [100, 10, 80, 30], anchor: 0, class: "flat start-hidden", image: "", font_size: 0, bold: false, on_click: "" },
+            ],
+        };
+        let area = Rect::new(0, 0, 300, 100);
+        let mut live = form.live();
+        assert_eq!(live.hidden.iter().collect::<Vec<_>>(), ["later"]);
+        assert!(form.hit(area, &live, 120, 20).is_none(), "a hidden button takes no click");
+        assert_eq!(form.hit(area, &live, 20, 20).map(|c| c.id), Some("shown"));
+        live.hidden.remove("later");
+        assert_eq!(form.hit(area, &live, 120, 20).map(|c| c.id), Some("later"));
+    }
+
     use super::*;
 
     /// Look 2's controls in a form: a switch turns, a slider follows the pointer (and keeps

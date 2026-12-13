@@ -51,7 +51,8 @@ pub fn classes_for(k: Kind) -> &'static [&'static str] {
     }
 }
 
-/// A control's classes as its `_ui.rs` has them: its own, and `cursor-<css>` for its `cursor`;
+/// A control's classes as its `_ui.rs` has them: its own, `start-hidden` for `visible = false`
+/// (phai-surface's [`Form::live`] hides it until the program shows it), and `cursor-<css>` for its `cursor`;
 /// on Phai OS what its Windows properties mean there too: a text box with `password` is class
 /// `password`, a group box with no class of its own is a settings group (`group`).
 pub fn classes(c: &crate::Control) -> String {
@@ -62,6 +63,9 @@ pub fn classes(c: &crate::Control) -> String {
     }
     if c.kind == Kind::Group && own.is_empty() {
         own = "group".into();
+    }
+    if c.visible == Some(false) && !has(&own, "start-hidden") {
+        own = format!("{own} start-hidden").trim().to_string();
     }
     match c.word("cursor").and_then(css_cursor) {
         Some(css) if own.is_empty() => format!("cursor-{css}"),
@@ -848,6 +852,8 @@ bounds = [10, 300, 100, 36]
 ");
         let f = FormFile::parse(&src).unwrap();
         assert!(generate(&f, "x.phf").contains(r#"class: "primary cursor-pointer""#));
+        let hidden = FormFile::parse(&src.replace("cursor = \"hand\"", "visible = false")).unwrap();
+        assert!(generate(&hidden, "x.phf").contains(r#"class: "primary start-hidden""#));
         assert_eq!(css_cursor("not-allowed"), Some("not-allowed"));
         assert_eq!(css_cursor("default"), None);
         assert_eq!(css_cursor("hand"), Some("pointer"));

@@ -119,19 +119,6 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
 - **เสร็จเมื่อ:** ฟอร์มที่มี control `browser` เปิดหน้าที่มีรายการเลขไทยและ `@counter-style` ได้ถูก บน Windows ที่ไม่มี
   WebView2 และบน Phai Desktop; โปรแกรมเดิมที่ใช้ `browser` ทำงานเหมือนเดิม
 
-### จาก phai-office ขลุ่ยไผ่: `visible = false` ของ control บนฟอร์มที่วาดเอง (phai-surface), 2026-12-10
-
-- **ตอนนี้:** `visible = false` ใน .phf มีผลเฉพาะฟอร์ม Win32 (phai-form `live.rs`); ฟอร์มที่วาดด้วย phai-surface
-  (ทุกโปรแกรมของกอไผ่) ไม่รู้จัก เพราะ `phai_surface::Control` ไม่มีช่องนี้ control ที่ควรซ่อนตั้งแต่ต้นจึงต้องให้โค้ดของ
-  โปรแกรมใส่ลง `live.hidden` เอง
-- **ของทำมือ:** phai-office `apps/phai-khlui/src/khlui.rs` `READING_ONLY` (ปุ่มก่อนหน้า เมนู ถัดไป ของมุมมองการอ่าน
-  ใส่ `live.hidden` ตอนเปิด แล้วเอาออกตอนเข้ามุมมองการอ่าน)
-- **ขอ:** `Control::visible` (หรือ `start_hidden`) ใน phai-surface, codegen ของ surface เขียนจาก .phf, `Live` ที่สร้างจากฟอร์ม
-  ใส่ id พวกนั้นลง `hidden` เอง
-- **เสร็จเมื่อ:** ปุ่มที่ `visible = false` ไม่ขึ้นบนฟอร์มที่วาดเอง จนโปรแกรมเอาออกจาก `live.hidden`; ขลุ่ยไผ่เลิกใส่เอง
-- **ทำไมไม่ทำเอง:** เพิ่มช่องใน `Control` ทำให้ `_ui.rs` ของทุกโปรเจกต์ต้องเขียนใหม่ (การตรวจของ Studio จะเตือนทุกฟอร์ม)
-  ควรให้ session ของ Studio ทำพร้อม --gen ทุกโปรเจกต์ในคราวเดียว
-
 ### จาก phai-saphan: PWA บนเครื่องจริง และส่วนที่เหลือของ "มือถือไปทาง PWA", 2026-12-10
 
 ส่วนที่ทำแล้วอยู่ใน "ทำแล้ว" ข้อ 2026-12-10 (commit 97c5ceb) รายงานเต็มและตัวเลข: HANDOFF ของ Studio "มือถือไปทาง PWA - รายงาน" และ
@@ -192,6 +179,33 @@ IME เปิดที่ช่องพิมพ์, จอสัมผัส; 
 phai-app ทั้งก้อน เจ้านายสั่งให้แจ้ง Studio; ฝั่ง Windows session ของ phai-browser ทำต่อไปทีละชุด (ตอนนี้: สัมผัส แล้ว Narrator)
 
 ## ทำแล้ว
+
+### 2026-12-13: จาก phai-office ขลุ่ยไผ่ `visible = false` บนฟอร์มที่วาดเอง (session ของ Studio, เจ้านาย: "เริ่มทำทั้งหมดเลย")
+
+ทำแบบที่ `cursor` ทำ ไม่เพิ่มช่องใน `Control` (`_ui.rs` ของโปรเจกต์อื่นจึงไม่ต้องเขียนใหม่ เปลี่ยนเฉพาะฟอร์มที่ใช้ `visible = false`):
+Studio เขียน class `start-hidden` (phai-form `surface::classes`), `Form::live()` ของ phai-surface ใส่ control พวกนั้นลง `hidden`
+มาตรฐานของธีมรับ `start-hidden` (และ class `app` ของรูปที่ phai-os เพิ่มไว้แต่ยังไม่อยู่ในมาตรฐาน: เทสต์ที่ล้มอยู่ผ่านแล้ว)
+ขลุ่ยไผ่ใช้แล้ว: ปุ่มสามตัวของมุมมองการอ่าน `visible = false` ใน khlui.phf, `..FORM.live()`, เลิกใส่เอง (เทสต์ 71 ผ่าน)
+พ่วงมา: ฟอร์มที่มีบรรทัดแบบ Windows (CRLF จาก git autocrlf) อ่านเป็นฟอร์มเดิม ไม่มี `\r` ใน `_ui.rs` (`FormFile::parse`)
+เทสต์: phai-surface `controls_made_invisible_in_studio_start_hidden`, phai-form `a_form_with_windows_line_ends_is_the_same_form`, surface 11
+
+<details><summary>คำขอเดิม</summary>
+
+#### จาก phai-office ขลุ่ยไผ่: `visible = false` ของ control บนฟอร์มที่วาดเอง (phai-surface), 2026-12-10
+
+- **ตอนนี้:** `visible = false` ใน .phf มีผลเฉพาะฟอร์ม Win32 (phai-form `live.rs`); ฟอร์มที่วาดด้วย phai-surface
+  (ทุกโปรแกรมของกอไผ่) ไม่รู้จัก เพราะ `phai_surface::Control` ไม่มีช่องนี้ control ที่ควรซ่อนตั้งแต่ต้นจึงต้องให้โค้ดของ
+  โปรแกรมใส่ลง `live.hidden` เอง
+- **ของทำมือ:** phai-office `apps/phai-khlui/src/khlui.rs` `READING_ONLY` (ปุ่มก่อนหน้า เมนู ถัดไป ของมุมมองการอ่าน
+  ใส่ `live.hidden` ตอนเปิด แล้วเอาออกตอนเข้ามุมมองการอ่าน)
+- **ขอ:** `Control::visible` (หรือ `start_hidden`) ใน phai-surface, codegen ของ surface เขียนจาก .phf, `Live` ที่สร้างจากฟอร์ม
+  ใส่ id พวกนั้นลง `hidden` เอง
+- **เสร็จเมื่อ:** ปุ่มที่ `visible = false` ไม่ขึ้นบนฟอร์มที่วาดเอง จนโปรแกรมเอาออกจาก `live.hidden`; ขลุ่ยไผ่เลิกใส่เอง
+- **ทำไมไม่ทำเอง:** เพิ่มช่องใน `Control` ทำให้ `_ui.rs` ของทุกโปรเจกต์ต้องเขียนใหม่ (การตรวจของ Studio จะเตือนทุกฟอร์ม)
+  ควรให้ session ของ Studio ทำพร้อม --gen ทุกโปรเจกต์ในคราวเดียว
+
+
+</details>
 
 ### 2026-12-10: จาก phai-saphan มือถือไปทาง PWA ปุ่มติดตั้งตามเครื่อง และ "ข้อมูลเครื่อง" ชุดเดียวทุกที่ (session ที่ phai-saphan เปิด ลูกแก้แม่; เจ้านาย: "ไม่ต้องผ่าน App Store หรือ Google Play <<<< ทิ้งพวกมันไว้ข้างหลัง")
 

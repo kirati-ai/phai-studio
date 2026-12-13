@@ -24,7 +24,7 @@ pub const CLASSES: &[(&str, &[&str])] = &[
     ("combo", &["segmented"]),
     ("list", &["compact", "desktop"]),
     ("edit", &["password", "address"]),
-    ("picture", &["tile"]),
+    ("picture", &["tile", "app"]),
 ];
 
 /// A tile's colours: `tile-blue`.
@@ -75,7 +75,7 @@ pub fn is_standard_variable(name: &str) -> bool {
 
 /// Whether `class` is a standard class of `kind` (or of any kind).
 pub fn is_standard_class(kind: Option<&str>, class: &str) -> bool {
-    if class.starts_with("cursor-") || class.strip_prefix("tile-").is_some_and(|c| TILE_COLOURS.contains(&c)) {
+    if class.starts_with("cursor-") || class == "start-hidden" || class.strip_prefix("tile-").is_some_and(|c| TILE_COLOURS.contains(&c)) {
         return true;
     }
     CLASSES.iter().filter(|(k, _)| *k == "*" || kind.is_none_or(|kind| kind == *k)).any(|(_, cs)| cs.contains(&class))

@@ -1140,6 +1140,10 @@ impl FormFile {
     }
 
     pub fn parse(src: &str) -> Result<FormFile, FormError> {
+        // a form checked out with Windows line ends (git's autocrlf, an editor): the same form, so a
+        // ribbon's or a menu bar's lines carry no `\r` into its `_ui.rs` (a `\r` written as `"\r"` stays)
+        let crlf = src.contains("\r\n").then(|| src.replace("\r\n", "\n"));
+        let src = crlf.as_deref().unwrap_or(src);
         let mut f: FormFile = toml::from_str(src).map_err(|e| FormError { line: e.span().map(|s| src[..s.start.min(src.len())].matches('\n').count() + 1).unwrap_or(0), message: e.message().to_string() })?;
         // a chart's value axis before the axes had letters (ValueMin...): its Y axis' now
         for c in f.control.iter_mut().filter(|c| c.kind == Kind::Chart) {
@@ -1658,6 +1662,16 @@ pub fn snake(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A form with Windows line ends reads as the same form: no `\r` in a many-line text.
+    #[test]
+    fn a_form_with_windows_line_ends_is_the_same_form() {
+        let src = "format = 1\n[form]\nname = \"Main\"\ntitle = \"T\"\nsize = [480, 320]\n\n[[control]]\nkind = \"label\"\nid = \"l\"\nbounds = [1, 1, 100, 40]\ntext = \"\"\"a\nb\\r\"\"\"\n";
+        let lf = super::FormFile::parse(src).unwrap();
+        let crlf = super::FormFile::parse(&src.replace('\n', "\r\n")).unwrap();
+        assert_eq!(crlf.control[0].text.as_deref(), Some("a\nb\r"), "a written \\r stays");
+        assert_eq!(lf.control[0].text, crlf.control[0].text);
+    }
+
     #[test]
     fn trees_pictures_and_timers_are_read_and_written() {
         let src = "format = 1
