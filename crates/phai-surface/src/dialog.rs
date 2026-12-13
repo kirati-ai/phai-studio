@@ -378,6 +378,10 @@ impl Dialog {
         self.pages.iter().flat_map(|pg| pg.rows.iter().flatten())
     }
 
+    fn all_parts_mut(&mut self) -> impl Iterator<Item = &mut parts::Part> {
+        self.pages.iter_mut().flat_map(|pg| pg.rows.iter_mut().flatten())
+    }
+
     /// The part named `id` on any page.
     pub fn part(&self, id: &str) -> Option<&parts::Part> {
         self.all_parts().find(|p| p.id == id)
@@ -441,6 +445,132 @@ impl Dialog {
         match &self.part(id)?.kind {
             PartKind::Colour(c) => Some(c.value),
             _ => None,
+        }
+    }
+
+    // ---- what a window designed in Studio (`[[dialog]]` in a `.phf`, `dialog_<name>()`) is filled with as it
+    // opens: the document's values now. Lifted from ตารางไผ่'s จัดรูปแบบเซลล์ (phai-office plong/cellformat.rs,
+    // 2026-12-13, เอกสารไผ่'s session), so every program fills its windows the same way. A part not there, or of
+    // another kind, is left as it is (a window changed in Studio never makes the program panic).
+
+    /// A tick on or off; a round choice's tick (`group=value`) on turns the others of its group off.
+    pub fn set_tick(&mut self, id: &str, on: bool) {
+        if on {
+            if let Some(g) = radio_group(id).map(str::to_string) {
+                for p in self.all_parts_mut() {
+                    if radio_group(&p.id) == Some(g.as_str()) && matches!(p.kind, PartKind::Tick(_)) {
+                        p.kind = PartKind::Tick(false);
+                    }
+                }
+            }
+        }
+        if let Some(p) = self.part_mut(id).filter(|p| matches!(p.kind, PartKind::Tick(_))) {
+            p.kind = PartKind::Tick(on);
+            // a tick of three states stays one, now on or off
+            if p.mixed.is_some() {
+                p.mixed = Some(false);
+            }
+        }
+    }
+
+    /// A round choice of `group` (ticks `group=value`) set to `value`; a value not among them: none on.
+    pub fn set_choice_of(&mut self, group: &str, value: &str) {
+        for p in self.all_parts_mut() {
+            if radio_group(&p.id) == Some(group) && matches!(p.kind, PartKind::Tick(_)) {
+                let on = p.id.split_once('=').is_some_and(|(_, v)| v == value);
+                p.kind = PartKind::Tick(on);
+            }
+        }
+    }
+
+    /// A drop-down's or a list's row `i` chosen (past the end: the last).
+    pub fn set_choice(&mut self, id: &str, i: usize) {
+        if let Some(p) = self.part_mut(id) {
+            match &mut p.kind {
+                PartKind::Choice(c) => c.chosen = Some(i.min(c.items.len().saturating_sub(1))),
+                PartKind::List(l) => l.choose(i),
+                _ => {}
+            }
+        }
+    }
+
+    /// A drop-down's rows given (the program's own: styles, languages), `chosen` chosen.
+    pub fn set_items(&mut self, id: &str, items: Vec<String>, chosen: Option<usize>) {
+        if let Some(PartKind::Choice(c)) = self.part_mut(id).map(|p| &mut p.kind) {
+            c.chosen = chosen.filter(|i| *i < items.len());
+            c.items = items;
+        }
+    }
+
+    /// A number box's value (kept in its bounds, written in its digits).
+    pub fn set_number(&mut self, id: &str, v: f64) {
+        if let Some(PartKind::Number(n)) = self.part_mut(id).map(|p| &mut p.kind) {
+            n.set(v);
+        }
+    }
+
+    /// The words of a text box, of a number box (as typed: "อัตโนมัติ", ""), of a list's box, or of a heading or a
+    /// line of words given an id (`Part::named`).
+    pub fn set_text(&mut self, id: &str, t: &str) {
+        if let Some(p) = self.part_mut(id) {
+            match &mut p.kind {
+                PartKind::Text(e) => *e = Edit::new(t),
+                PartKind::Number(n) => n.edit = Edit::new(t),
+                PartKind::Heading | PartKind::Words => p.label = t.to_string(),
+                PartKind::List(l) => {
+                    l.typed = Edit::new(t);
+                    l.follow_typed();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A colour button's colour (None: automatic).
+    pub fn set_colour(&mut self, id: &str, c: Option<Rgb>) {
+        if let Some(PartKind::Colour(k)) = self.part_mut(id).map(|p| &mut p.kind) {
+            k.value = c;
+        }
+    }
+
+    /// A list's rows given (a font list: the machine's names), `pick` chosen; one not there is put in.
+    pub fn set_list(&mut self, id: &str, mut items: Vec<String>, pick: &str) {
+        if !pick.is_empty() && !items.iter().any(|i| i.eq_ignore_ascii_case(pick)) {
+            items.push(pick.to_string());
+        }
+        if let Some(PartKind::List(l)) = self.part_mut(id).map(|p| &mut p.kind) {
+            l.combo.items = items;
+            l.combo.chosen = None;
+            l.typed = Edit::new(pick);
+            l.follow_typed();
+        }
+    }
+
+    /// A part greyed (it says, but takes nothing) or not.
+    pub fn set_off(&mut self, id: &str, off: bool) {
+        if let Some(p) = self.part_mut(id) {
+            p.off = off;
+        }
+    }
+
+    /// A tick made one of three states, shown as neither when `mixed` (the selection has both).
+    pub fn set_mixed(&mut self, id: &str, mixed: bool) {
+        if let Some(p) = self.part_mut(id) {
+            *p = p.clone().mixed(mixed);
+        }
+    }
+
+    /// A round choice's card given its picture (the program draws it from the document: a chart, a page).
+    pub fn set_picture(&mut self, id: &str, pic: crate::Picture) {
+        if let Some(p) = self.part_mut(id).filter(|p| matches!(p.kind, PartKind::Tick(_))) {
+            *p = p.clone().picture(pic);
+        }
+    }
+
+    /// A page's title (its tab) by its place.
+    pub fn set_page_title(&mut self, i: usize, title: &str) {
+        if let Some(pg) = self.pages.get_mut(i) {
+            pg.title = title.to_string();
         }
     }
 

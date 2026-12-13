@@ -107,6 +107,12 @@ pub struct DialogPartForm {
     /// Greyed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
+    /// A tick of three states (on, off, neither: things that differ), which the program sets as it opens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mixed: bool,
+    /// A colour button that also offers ไม่มีสี (no fill), beside its อัตโนมัติ.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_fill: bool,
 }
 
 /// The kinds a settings window's part may be (`phai_surface::dialogparts::Part`'s makers).

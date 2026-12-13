@@ -548,6 +548,7 @@ fn dialogs(w: &mut String, f: &FormFile) {
                         let chosen = x.chosen.map(|c| format!("Some({c})")).unwrap_or_else(|| "None".into());
                         let (step, min, max) = (num(x.step.unwrap_or(1.0)), num(x.min.unwrap_or(0.0)), num(x.max.unwrap_or(f64::from(i32::MAX))));
                         let mut s = match x.kind.as_str() {
+                            "heading" | "words" if !x.id.is_empty() => format!("Part::{}({label}).named({id})", x.kind),
                             "heading" => format!("Part::heading({label})"),
                             "words" => format!("Part::words({label})"),
                             "text" => format!("Part::text({id}, {label}, {})", lit(&x.text)),
@@ -568,6 +569,12 @@ fn dialogs(w: &mut String, f: &FormFile) {
                         }
                         if x.off {
                             s.push_str(".off(true)");
+                        }
+                        if x.mixed && x.kind == "tick" {
+                            s.push_str(".mixed(false)");
+                        }
+                        if x.no_fill && x.kind == "colour" {
+                            s.push_str(".no_fill()");
                         }
                         s
                     })

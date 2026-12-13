@@ -89,6 +89,14 @@ impl Part {
     pub fn words(label: &str) -> Part {
         Part::new("", label, PartKind::Words)
     }
+    /// A heading or a line of words given a name, so the program can change its words as the window opens
+    /// ([`crate::Dialog::set_text`]: a count, a version); it still takes no keys or clicks.
+    pub fn named(mut self, id: &str) -> Part {
+        if matches!(self.kind, PartKind::Heading | PartKind::Words) {
+            self.id = id.to_string();
+        }
+        self
+    }
     pub fn text(id: &str, label: &str, value: &str) -> Part {
         Part::new(id, label, PartKind::Text(Edit::new(value)))
     }
