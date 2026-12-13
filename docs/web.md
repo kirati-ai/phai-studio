@@ -146,6 +146,19 @@ phai-studio web examples/devicepage
 6. **ขนาดแท็บเล็ต Android** ตรวจกับเอกสารผู้ผลิตหรือวัดด้วยหน้าทดสอบ
 7. Windows: ชื่อเขตเวลาแบบ IANA ถ้าโปรแกรมต้องเทียบกับเว็บ
 
+## เว็บไซต์ไผ่: เว็บของภาษาไผ่ · PHS (2026-12-13, phai-phs ร1.6)
+
+โปรแกรมบนเว็บข้างบนรันในเบราว์เซอร์ (WebAssembly) เว็บไซต์ไผ่รันบนเซิร์ฟเวอร์: หน้าละไฟล์ `.phs` (HTML กับ `<?= ?>` `<?phs ?>`)
+ที่ `phs` แปลงเป็น Rust (phai-phs docs/phs.md)
+- **File > New Project > เว็บ > เว็บไซต์ไผ่ (ภาษาไผ่)**: Studio ให้ `phs new` สร้าง (Cargo.toml ที่ชี้ crate ของ phs, `.phj`,
+  `pages/index.phs` `index.rs`, `layouts/main.phs`, `public/site.css`) แล้วเปิด `pages/index.phs` ในตัวแก้ (สีของแท็กภาษาไผ่)
+- **เริ่ม (F5 หรือ Ctrl+F5)** ของโปรเจกต์ที่ Cargo.toml มี `[package.metadata.phs]`: `phs dev` ที่ 127.0.0.1 พอร์ตที่ว่าง บรรทัดของ phs
+  ขึ้นใน Output เปิดเบราว์เซอร์เมื่อเว็บตอบ บันทึกไฟล์เมื่อไร phs build ใหม่เอง **หยุด** ปิดทั้ง phs และเว็บที่มันรัน
+- หา `phs` จาก: ตัวแปร `PHS` (ที่อยู่ของ phs.exe), PATH, ข้าง phai-studio.exe ไม่มีก็บอกวิธีติดตั้ง ไม่ทำอะไรต่อ
+- โค้ด: `apps/studio/src/phs.rs`; เทสต์จริง `PHS=...\phs.exe cargo test -p phai-studio phs::tests -- --ignored` (สร้างเว็บ, build, ขอหน้าแรก, หยุด;
+  38 วินาทีบนเครื่องของเจ้านาย 2026-12-13)
+- ยังไม่มี: ไฟล์คำแปลของฟอร์มเป็น `.pht` (phai-phs ร-ข), Publish เว็บไซต์ไผ่ (`phs build --release`/`phs pack`) จากเมนูของ Studio
+
 ## ทำงานอย่างไร
 
 - `phai-web` (crate ใหม่) มีชนิดและเมธอดชื่อเดียวกับ `phai_ui::ctl` (`TextBox::text()`, `ComboBox::selected_item()`,

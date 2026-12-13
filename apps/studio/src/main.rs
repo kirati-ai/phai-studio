@@ -75,6 +75,7 @@ mod extend;
 mod diskuse;
 mod gen;
 mod watch;
+mod phs;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -667,6 +668,8 @@ pub struct Studio {
     references: Vec<phai_editor::lsp::Location>,
     building: bool,
     running: Option<std::process::Child>,
+    /// What runs is `phs dev` of a website of ภาษาไผ่: Stop ends it with the site it started.
+    running_site: bool,
     /// rust-analyzer for the project of the code being edited.
     lsp: Option<phai_editor::lsp::Lsp>,
     /// The language servers one added (Tools > Options > Text Editor > Language Servers), each
@@ -7150,7 +7153,53 @@ impl Studio {
     }
 
     fn start_build(&mut self, then_run: bool) {
+        if then_run && self.run_site() {
+            return;
+        }
         self.start_job_run(cargo::Job::Build, false, then_run);
+    }
+
+    /// Start of a website of ภาษาไผ่ (its Cargo.toml has `[package.metadata.phs]`): `phs dev` at a
+    /// free address, its lines in Output, the browser opened there once it answers; phs builds it
+    /// again on every save. False when the project is not a site (Start goes on as for a program).
+    fn run_site(&mut self) -> bool {
+        let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else { return false };
+        if !phs::is_site(&dir) {
+            return false;
+        }
+        if self.doc.dirty && setting("save_before_build").as_deref() != Some("0") && !self.save(false) {
+            return true;
+        }
+        self.stop();
+        let listen = phs::free_address();
+        if let Some(b) = self.bottom.as_ref() {
+            b.clear_output();
+            b.show_tab(1);
+            b.add_line(&tf("phs dev {0} at http://{1}/ - every save builds it again", &[&dir.display(), &listen]));
+        }
+        self.show_errors(true);
+        let target = self.hwnd.0 as isize;
+        let line = move |l: String| cargo::post_output(target, l);
+        // on phs's reading thread: the shell wants COM there before it opens the browser
+        let open = |url: String| {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            }
+            open_with_windows(&url)
+        };
+        match phs::dev(&dir, &listen, line, open) {
+            Ok(child) => {
+                self.watch_process(child.id());
+                self.running = Some(child);
+                self.running_site = true;
+                self.say_bars();
+                controls::status_text(self.status, 0, &tf("Running {0}", &[&format!("http://{listen}/")]));
+            }
+            Err(e) => {
+                win::message(Some(self.hwnd), &e.to_string(), t("Phai Studio"), wm::MB_ICONWARNING);
+            }
+        }
+        true
     }
 
     pub fn say_status(&self, text: &str) {
@@ -7858,6 +7907,10 @@ impl Studio {
 
     /// F5: build the project as Debug, then run it under the debugger.
     fn start_debugging(&mut self) {
+        // a website of ภาษาไผ่: run as Ctrl+F5 does (its pages are debugged in the browser)
+        if self.run_site() {
+            return;
+        }
         let was = self.release;
         self.release = false;
         self.debug_after_build = true;
@@ -8617,8 +8670,12 @@ impl Studio {
 
     fn stop(&mut self) {
         if let Some(mut child) = self.running.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            if std::mem::take(&mut self.running_site) {
+                phs::stop(&mut child);
+            } else {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             self.say_bars();
         }
     }
@@ -12025,6 +12082,7 @@ fn main() {
             references: vec![],
             building: false,
             running: None,
+            running_site: false,
             lsp: None,
             more_lsp: Vec::new(),
             lsp_failed: Vec::new(),

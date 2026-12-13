@@ -17,6 +17,11 @@ pub const WM_BUILD_DONE: u32 = wm::WM_APP + 0x0B01;
 /// Posted for each line Cargo says while it works; `LPARAM` is a `Box<String>` to take back.
 pub const WM_BUILD_LINE: u32 = wm::WM_APP + 0x0B02;
 
+/// A line of a program Studio runs (not cargo's) to the window's Output, as it comes.
+pub fn post_output(target: isize, line: String) {
+    post_line(target, line);
+}
+
 /// A line to the window, as it comes.
 fn post_line(target: isize, line: String) {
     let boxed = Box::into_raw(Box::new(line));
