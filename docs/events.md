@@ -92,7 +92,8 @@ speak the same protocols.
    tried with a mouse into another program). Done 2026-12-10: scale change, session end, screen removed, taskbar progress and
    jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
 1. Windows: done 2026-12-13: clipboard changed, sleep and wake, minimized, IME words drawn inline.
-2. Windows: words dropped in (OLE), clipboard pictures and files, high contrast, reduce motion. Done 2026-12-13: drag out.
-3. Linux: wl_touch into touch.rs, side and media buttons, axis_value120 and touchpad frames, repeat_info,
+2. Windows: done 2026-12-13: drag out, words dropped in (OLE), clipboard pictures and files, high contrast, reduce motion, pen,
+   one copy at a time (`another_instance`). Windows' side of ม6 is whole.
+3. **Next (the owner, 2026-12-13: "ทำ ม6 ฝั่ง Linux ต่อเลย", noted for later: other work first).** Linux: wl_touch into touch.rs, side and media buttons, axis_value120 and touchpad frames, repeat_info,
    keyboard enter/leave, clipboard and drops (wl_data_device), cursor shape, portal: settings, files, notifications.
 4. Screen readers on both (after the owner's word on accesskit).
