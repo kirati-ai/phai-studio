@@ -67,7 +67,7 @@ speak the same protocols.
 |---|---|---|---|---|
 | Clipboard words | ทำแล้ว WM_CUT/COPY/PASTE/CLEAR ของ control | ทำแล้ว | ยัง wl_data_device selection | Ctrl+C/X/V, the text box menu |
 | Clipboard pictures and files | ทำแล้ว CF_DIB (กราฟ); ยัง CF_HDROP | ยัง CF_DIB, CF_HDROP | ยัง | — |
-| Clipboard changed | ยัง WM_CLIPBOARDUPDATE | ยัง AddClipboardFormatListener, WM_CLIPBOARDUPDATE | ยัง wl_data_device selection | ("Paste" on or off at once) |
+| Clipboard changed | ทำแล้ว WM_CLIPBOARDUPDATE (the form event `clipboard_changed`, `sys::listen_to_clipboard`) | ทำแล้ว AddClipboardFormatListener for every window, WM_CLIPBOARDUPDATE to `Program::clipboard_changed` | ยัง wl_data_device selection | ("Paste" on or off at once) |
 | Middle-click paste (primary selection) | ไม่ทำ: not Windows' way | ไม่ทำ: not Windows' way | ยัง zwp_primary_selection_v1 | — |
 | Files dropped in | ทำแล้ว WM_DROPFILES (`DRAG_DROP`) | ทำแล้ว WM_DROPFILES | ยัง wl_data_device drop | `files_dropped` |
 | Dragging things out (a link, a picture, a file) | ทำแล้ว ระหว่าง control ในโปรแกรม (drag.rs); ยัง ออกนอกโปรแกรม (OLE) | ยัง IDropSource / DoDragDrop | ยัง wl_data_source | — |
@@ -86,11 +86,11 @@ speak the same protocols.
 
 ## Order of the rows still to do (Windows first, then the same on Linux)
 
-0. Win32 forms (phai-ui): clipboard changed, touch on
+0. Win32 forms (phai-ui): touch on
    panels and charts drawn by the program, drag out of the program. Done 2026-12-13: side and media buttons (the form event
-   `app_command`, test apps/sample/tests/side_button.rs). Done 2026-12-10: scale change, session end, screen removed,
+   `app_command`), clipboard changed (`clipboard_changed`; both tested on a real window: apps/sample/tests/side_button.rs). Done 2026-12-10: scale change, session end, screen removed,
    taskbar progress and jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
-1. Windows: sleep and wake, minimized, clipboard changed, IME words drawn inline.
+1. Windows: sleep and wake, minimized, IME words drawn inline. Done 2026-12-13: clipboard changed.
 2. Windows: drag out and words dropped in (OLE), clipboard pictures and files, keep awake, high contrast, reduce motion.
 3. Linux: wl_touch into touch.rs, side and media buttons, axis_value120 and touchpad frames, repeat_info,
    keyboard enter/leave, clipboard and drops (wl_data_device), cursor shape, portal: settings, files, notifications.

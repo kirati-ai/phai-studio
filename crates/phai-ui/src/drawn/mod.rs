@@ -419,6 +419,11 @@ pub trait Program {
     /// program may add rows of its own (a browser's "Paste and go"); a chosen row of its own
     /// comes to [`Program::menu`] as any other.
     fn text_menu(&mut self, _id: &str, _items: &mut Vec<phai_surface::MenuItem>) {}
+    /// Something was copied, in this program or another (Windows' WM_CLIPBOARDUPDATE): a
+    /// "Paste" made usable or not at once. True when something changed to draw.
+    fn clipboard_changed(&mut self) -> bool {
+        false
+    }
     /// A notification of [`notify`] was clicked (the window is brought to the front first).
     fn notification_clicked(&mut self) -> bool {
         false

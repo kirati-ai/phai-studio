@@ -905,6 +905,8 @@ pub enum Ev {
     Dropped(i32, i32),
     /// A notification of the program's was clicked.
     NoteClicked,
+    /// Something was copied (WM_CLIPBOARDUPDATE).
+    Copied,
     Key(Key),
     /// Alt alone or with a key ([`crate::drawn::alt_key`]).
     Alt(Alt),
@@ -1299,8 +1301,12 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             place_ime(h);
             return unsafe { DefWindowProcW(h, m, w, l) };
         }
-        // the tray icon of a notification goes with the window
-        WM_DESTROY => crate::drawn::taskbar::remove_tray(h),
+        // the tray icon of a notification goes with the window, and the clipboard's word of it
+        WM_DESTROY => {
+            crate::drawn::taskbar::remove_tray(h);
+            crate::sys::listen_to_clipboard(h, false);
+        }
+        crate::sys::WM_CLIPBOARDUPDATE => note(Ev::Copied),
         // a notification clicked: the window to the front, the program told
         m if m == crate::drawn::taskbar::TRAY_MESSAGE => {
             if (l as u32 & 0xFFFF) == crate::drawn::taskbar::BALLOON_CLICKED {
@@ -1693,6 +1699,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     if prog.takes_files() {
         unsafe { DragAcceptFiles(hwnd, 1) };
     }
+    // told when anything is copied anywhere (Program::clipboard_changed)
+    crate::sys::listen_to_clipboard(hwnd, true);
     // Windows' light or dark, to tell the program when it changes
     let mut dark = windows_dark();
     WOKEN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
@@ -1769,6 +1777,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 }
                 Ev::Command(c) => dirty |= prog.app_command(c),
                 Ev::NoteClicked => dirty |= prog.notification_clicked(),
+                Ev::Copied => dirty |= prog.clipboard_changed(),
                 Ev::Dropped(x, y) => {
                     let files = DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()));
                     dirty |= prog.files_dropped((x as f32 / sc) as i32, (y as f32 / sc) as i32, files);

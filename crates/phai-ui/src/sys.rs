@@ -26,6 +26,30 @@ pub fn keep_awake(on: bool) -> bool {
     }
 }
 
+/// Window `hwnd` (Windows' HWND as a number) told whenever anything is copied anywhere
+/// (`on`), or no longer: Windows' AddClipboardFormatListener, then WM_CLIPBOARDUPDATE (0x031D) to
+/// the window - a "Paste" button made usable at once. True when the system did it; Linux (Wayland's
+/// data device): not yet, `false`.
+pub fn listen_to_clipboard(hwnd: isize, on: bool) -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn AddClipboardFormatListener(hwnd: isize) -> i32;
+            fn RemoveClipboardFormatListener(hwnd: isize) -> i32;
+        }
+        unsafe { (if on { AddClipboardFormatListener(hwnd) } else { RemoveClipboardFormatListener(hwnd) }) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, on);
+        false
+    }
+}
+
+/// Windows' message to a window that [`listen_to_clipboard`]s: something was copied.
+pub const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+
 /// A command the system gives a program, whatever pressed it: the mouse's side buttons (back and
 /// forward, Windows sends them as these), a keyboard's browser keys. Phai Browser's batch 1 of
 /// Windows' functions (the owner, 2026-12-10: "function ต่างๆ บน windows ... ตอบรับหมดไหม").

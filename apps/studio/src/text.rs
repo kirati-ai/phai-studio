@@ -802,6 +802,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Empty points", "จุดที่ไม่มีค่า"),
     ("Trend line", "เส้นแนวโน้ม"),
     ("Trend ahead", "แนวโน้มล่วงหน้า"),
+    ("Something was copied, in this program or another: make a Paste button usable or not at once (Windows; not on the web).", "มีการคัดลอก ในโปรแกรมนี้หรือโปรแกรมอื่น: ทำให้ปุ่มวางใช้ได้หรือไม่ได้ทันที (Windows; บนเว็บไม่มี)"),
     ("Error bars", "แถบค่าคลาดเคลื่อน"),
     ("Value position", "ที่วางค่า"),
     ("Value words", "คำของค่า"),

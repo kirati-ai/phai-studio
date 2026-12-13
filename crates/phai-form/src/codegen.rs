@@ -656,6 +656,9 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     if fm.flag("auto_scroll", false) {
         let _ = writeln!(w, "            phai_ui::form::set_auto_scroll(hwnd, true);");
     }
+    if fm.events.contains_key("clipboard_changed") {
+        let _ = writeln!(w, "            phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, true);");
+    }
     if fm.flag("allow_drop", false) || fm.events.contains_key("drag_drop") {
         let _ = writeln!(w, "            phai_ui::props::allow_drop(hwnd, true);");
     }
@@ -1806,6 +1809,12 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w, "            LRESULT(0)");
         let _ = writeln!(w, "        }}");
     }
+    if let Some(h) = form_ev("clipboard_changed") {
+        let _ = writeln!(w, "        phai_ui::sys::WM_CLIPBOARDUPDATE => {{");
+        let _ = writeln!(w, "            host.events.{h}(&host.ui);");
+        let _ = writeln!(w, "            LRESULT(0)");
+        let _ = writeln!(w, "        }}");
+    }
     if let Some(h) = form_ev("app_command") {
         let _ = writeln!(w, "        0x0319 => {{");
         let _ = writeln!(w, "            // WM_APPCOMMAND: side buttons, browser and media keys, from any control in the window.");
@@ -1872,6 +1881,9 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     }
     if f.form.flag("start_hidden", false) {
         let _ = writeln!(w, "            phai_ui::form::forget_shown(hwnd);");
+    }
+    if f.form.events.contains_key("clipboard_changed") {
+        let _ = writeln!(w, "            phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, false);");
     }
     if let Some(h) = form_ev("closed") {
         let _ = writeln!(w, "            host.events.{h}(&host.ui);");
@@ -2397,6 +2409,20 @@ legend_text = \"Gust\"
         let web = crate::web::generate(&f);
         assert!(web.contains("form::on_app_command(hwnd, call_with(&me, |e: &mut E, ui: &ViewerUi, a: &phai_ui::events::AppCommandEventArgs| e.pressed(ui, a)));"), "{web}");
         assert!(generate(&FormFile::new("Plain"), &Options::default()).find("0x0319").is_none(), "a form without it leaves it to Windows");
+    }
+
+    /// ClipboardChanged: the form listens from its making to its end, and its method hears each copy.
+    #[test]
+    fn a_form_hears_when_something_is_copied() {
+        let mut f = FormFile::new("Notes");
+        f.form.events.insert("clipboard_changed".into(), "copied".into());
+        let code = generate(&f, &Options::default());
+        assert!(code.contains("fn copied(&mut self, ui: &NotesUi)"), "{code}");
+        assert!(code.contains("phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, true);"));
+        let destroy = &code[code.find("wm::WM_DESTROY => {").unwrap()..];
+        assert!(destroy.contains("phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, false);"), "{destroy}");
+        assert!(code.contains("phai_ui::sys::WM_CLIPBOARDUPDATE => {\n            host.events.copied(&host.ui);"), "{code}");
+        assert!(!generate(&FormFile::new("Plain"), &Options::default()).contains("listen_to_clipboard"));
     }
 
     /// StartHidden: the window is made and its Loaded raised, but nothing shows it until

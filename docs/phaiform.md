@@ -206,6 +206,8 @@ control ที่โปรแกรมวาดเอง (event `Paint` ขอ�
 `match e.command { AppCommand::Back => { ...; e.set_handled(); } _ => {} }` ที่ไม่ `set_handled` Windows ทำต่อเอง (ปุ่มสื่อไปถึงโปรแกรมเล่นเพลง)
 ชื่อเดียวกับ `Program::app_command` ของฟอร์มวาดเอง (`phai_ui::sys::AppCommand`); บนเว็บได้จาก mouseup ปุ่ม 3/4 และปุ่ม `Browser*`/`Media*`
 ตัวอย่าง: apps/sample `main_window.rs`, เทสต์ `cargo test -p phai-sample --test side_button -- --ignored`
+มีการคัดลอก (ในโปรแกรมนี้หรือโปรแกรมอื่น) ให้ปุ่มวางใช้ได้ทันที: `[form] events = { clipboard_changed = "copied" }` (Windows: WM_CLIPBOARDUPDATE,
+ฟอร์มฟังตั้งแต่สร้างจนปิด; บนเว็บไม่มี) ฟอร์มวาดเอง: `Program::clipboard_changed`; ฟังเองได้ด้วย `phai_ui::sys::listen_to_clipboard(hwnd, true)`
 somchai"], 1)`, `set_item_icon(row, n)`, `set_icons("...")`
 
 ## หน้าตาตามสถานะ และ transition (แท็บ Style 🖌)

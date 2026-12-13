@@ -75,3 +75,26 @@ fn side_buttons_reach_the_form_from_a_control() {
         std::panic::resume_unwind(e);
     }
 }
+
+/// ClipboardChanged: words copied by another program reach the window's method.
+#[test]
+#[ignore = "runs the program and shows its window for a moment; puts words on the clipboard"]
+fn a_copy_in_another_program_reaches_the_form() {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_phai-sample")).spawn().unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let main = main_window(child.id()).expect("the window opens");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(title(main), "Customers");
+        phai_ui::app::set_clipboard_text("Phai sample: copied from the test");
+        let start = Instant::now();
+        while title(main) != "Customers - copied" && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(title(main), "Customers - copied");
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}

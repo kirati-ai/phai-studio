@@ -37,6 +37,11 @@ impl MainWindowEvents for MainWindow {
         }
     }
 
+    /// Something copied, here or in another program (the test `side_button` copies from outside).
+    fn something_copied(&mut self, ui: &MainWindowUi) {
+        ui.set_title("Customers - copied");
+    }
+
     fn new_customer(&mut self, ui: &MainWindowUi) {
         ui.name.clear();
         ui.name.focus();

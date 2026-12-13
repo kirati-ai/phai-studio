@@ -91,6 +91,7 @@ pub trait MainWindowEvents {
     fn name_changed(&mut self, ui: &MainWindowUi) {}
     fn customer_chosen(&mut self, ui: &MainWindowUi) {}
     fn side_button(&mut self, ui: &MainWindowUi, e: &phai_ui::events::AppCommandEventArgs) {}
+    fn something_copied(&mut self, ui: &MainWindowUi) {}
 }
 
 struct Host<E> {
@@ -161,6 +162,7 @@ impl MainWindowUi {
                 Some(frame) => phai_ui::mdi::create_child(frame, &class, &title, style),
                 None => wm::CreateWindowExW(ex, PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr()), style, wm::CW_USEDEFAULT, wm::CW_USEDEFAULT, 100, 100, owner, Some(Self::menu()), Some(win::instance()), None).unwrap_or_default(),
             };
+            phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, true);
             let ui = Self::build(hwnd);
             let mut host = Box::new(Host { ui, events, main });
             host.events.loaded(&host.ui);
@@ -499,6 +501,10 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
             }
             win::def(hwnd, msg, w, l)
         }
+        phai_ui::sys::WM_CLIPBOARDUPDATE => {
+            host.events.something_copied(&host.ui);
+            LRESULT(0)
+        }
         0x0319 => {
             // WM_APPCOMMAND: side buttons, browser and media keys, from any control in the window.
             match phai_ui::events::app_command_of(l) {
@@ -527,6 +533,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
             LRESULT(0)
         }
         wm::WM_DESTROY => {
+            phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, false);
             // The program ends with its main window; a window shown over another only closes.
             if host.main {
                 unsafe { wm::PostQuitMessage(0) };
