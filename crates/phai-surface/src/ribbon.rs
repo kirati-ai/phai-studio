@@ -490,8 +490,17 @@ fn words() -> f32 {
 fn tab_words() -> f32 {
     words()
 }
+/// A group's name under it: 11 px at the desktop's own size, readable Thai (phai-office's look survey,
+/// 2026-12-12: "ป้ายกลุ่มควรสูงอย่างน้อย 11 px สีเทาเข้มขึ้น").
 fn label_words() -> f32 {
-    crate::desktop::text(10.85)
+    crate::desktop::text(12.6)
+}
+
+/// The colour of a group's name and a card's: half way from the theme's dim to its words, darker than dim
+/// alone (a light grey on white was hard to read) and still quieter than the commands.
+fn label_colour(t: &Theme) -> Rgb {
+    let m = |a: u8, b: u8| ((a as u16 + b as u16) / 2) as u8;
+    (m(t.dim.0, t.text.0), m(t.dim.1, t.text.1), m(t.dim.2, t.text.2))
 }
 fn big_line() -> i32 {
     (words() * 1.15).round() as i32
@@ -931,7 +940,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 let name = fit(p, &g.name, label_words(), false, room as f32);
                 let nw = p.width(&name, label_words(), false) as i32;
                 let lx = x + (room - nw) / 2 + 4;
-                p.text(&name, label_words(), lx, inside.bottom() + LABEL_H - 4, t.dim, false);
+                p.text(&name, label_words(), lx, inside.bottom() + LABEL_H - 4, label_colour(t), false);
             }
             let line = if t.glass { crate::look::rim(34) } else { t.lit(90) };
             p.fill(Rect::new(x + w, inside.y + 4, 1, inside.h + LABEL_H - 8), line);
@@ -1118,13 +1127,14 @@ fn draw_picture_card(p: &mut dyn Painter, r: Rect, pic: &Picture, chosen: bool, 
 fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, look: Option<&CardLook>, chosen: bool, k: f32, t: &Theme) {
     let rim = if chosen {
         Theme::solid(t.accent)
-    } else if k > 0.01 {
-        rgba(t.accent.0, t.accent.1, t.accent.2, (150.0 * k.min(1.0)) as u8)
     } else {
-        rgba(0, 0, 0, 40)
+        rgba(t.accent.0, t.accent.1, t.accent.2, (150.0 * k.min(1.0)) as u8)
     };
     let width = if chosen { -2.2 } else { -1.2 };
-    p.round(r, 5.0, &mut |_, _, d| if d > width { rim } else { rgba(252, 253, 252, 255) });
+    // as Word: no rim round a card at rest, only the one pointed at or chosen (the look survey, 2026-12-12)
+    let at_rest = !chosen && k <= 0.01;
+    let paper = rgba(252, 253, 252, 255);
+    p.round(r, 5.0, &mut |_, _, d| if d > width && !at_rest { rim } else { paper });
     // the sample: how a style of this kind looks (its look is the document's; here its kind)
     let (size, bold, color): (f32, bool, Rgb) = match n {
         0 => (12.0, false, (30, 41, 36)),
@@ -1141,7 +1151,11 @@ fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, look: Option<&C
             // the style's own look, made smaller until the sample fits the card's width and its upper part
             let face = l.face.as_deref();
             let room = (r.w - 8) as f32;
-            let mut size = l.size.clamp(4.0, ((r.h - 18) as f32 * 0.72).max(6.0));
+            // the sizes drawn close together, their order kept (ปกติ was much smaller than หัวเรื่อง: the look
+            // survey, 2026-12-12): from 13 px up, half the difference
+            const FLOOR: f32 = 13.0;
+            let even = if l.size > FLOOR { FLOOR + (l.size - FLOOR) / 2.0 } else { FLOOR };
+            let mut size = even.clamp(4.0, ((r.h - 18) as f32 * 0.72).max(6.0));
             let mut sw = width_styled(p, face, sample, size, l.bold);
             if sw > room && sw > 0.0 {
                 size = (size * room / sw).max(4.0);
@@ -1159,9 +1173,11 @@ fn draw_card(p: &mut dyn Painter, r: Rect, name: &str, n: usize, look: Option<&C
             p.text(sample, size, r.x + (r.w - sw) / 2, r.y + r.h / 2 + 2, color, bold);
         }
     }
-    let s = fit(p, name, crate::desktop::text(9.75), false, (r.w - 8) as f32);
-    let nw = p.width(&s, crate::desktop::text(9.75), false) as i32;
-    p.text(&s, crate::desktop::text(9.75), r.x + (r.w - nw) / 2, r.bottom() - 4, (90, 104, 97), false);
+    // its name 10 px at least (8 px was hard to read in Thai), in the groups' colour
+    let name_px = crate::desktop::text(11.5);
+    let s = fit(p, name, name_px, false, (r.w - 8) as f32);
+    let nw = p.width(&s, name_px, false) as i32;
+    p.text(&s, name_px, r.x + (r.w - nw) / 2, r.bottom() - 4, label_colour(t), false);
 }
 
 /// A sample's width in a font by name (none: the theme's).
@@ -1299,13 +1315,32 @@ mod tests {
         draw(&mut p, area, &spec, Some(&st), &Theme::LIGHT, "", &|_| 0.0);
         let samples: Vec<_> = p.texts.iter().filter(|t| t.0 == "กขค Aa").collect();
         assert_eq!(samples.len(), 3, "three cards");
-        // the first in its own size, slant, colour and face
-        assert_eq!((samples[0].1, samples[0].2, samples[0].4, samples[0].5.as_deref()), (14.0, (15, 71, 97), true, Some("TH Sarabun New")));
+        // the first in its slant, colour and face; its size drawn close to the others' (13 px up, half the rest)
+        assert_eq!((samples[0].1, samples[0].2, samples[0].4, samples[0].5.as_deref()), (13.5, (15, 71, 97), true, Some("TH Sarabun New")));
         // the second made small enough to fit its card (66 wide), bold and red still
         assert!(samples[1].1 < 72.0 && samples[1].1 * 0.5 * 6.0 <= 58.5, "{}", samples[1].1);
         assert!(samples[1].3 && samples[1].2 == (200, 0, 0));
         // the third, past the list, shows the sample by its place
         assert!(samples[2].5.is_none() && !samples[2].4);
+    }
+
+    /// ปกติ (11 px) and หัวเรื่อง 1 (16 px) are drawn near one size, the larger still larger; a small style is
+    /// never drawn under 13 px; the names under the cards and the groups' names are 10 px and 11 px at least, darker
+    /// than the theme's dim (the look survey of phai-office, 2026-12-12).
+    #[test]
+    fn style_cards_draw_their_sizes_close_and_the_names_readable() {
+        let spec = parse(WORD);
+        let mut st = State::default();
+        let look = |size: f32| CardLook { size, bold: false, italic: false, underline: false, color: (0, 0, 0), face: None };
+        st.looks.insert("style".into(), vec![look(11.0), look(16.0), look(6.0)]);
+        let mut p = Seen::default();
+        draw(&mut p, Rect::new(0, 0, 1400, 106), &spec, Some(&st), &Theme::LIGHT, "", &|_| 0.0);
+        let sizes: Vec<f32> = p.texts.iter().filter(|t| t.0 == "กขค Aa").map(|t| t.1).collect();
+        assert_eq!(sizes, [13.0, 14.5, 13.0]);
+        let names: Vec<_> = p.texts.iter().filter(|t| t.0 == "ปกติ" || t.0 == "หัวเรื่อง 1").collect();
+        assert!(!names.is_empty() && names.iter().all(|t| t.1 >= 10.0), "{names:?}");
+        assert!(names.iter().all(|t| t.2 == label_colour(&Theme::LIGHT) && t.2 != Theme::LIGHT.dim));
+        assert!(label_words() >= 11.0, "{}", label_words());
     }
 
     #[test]
