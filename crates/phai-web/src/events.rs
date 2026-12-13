@@ -105,6 +105,75 @@ pub struct FileDropEventArgs {
     pub source: Option<HWND>,
 }
 
+/// A command the system gives, whatever pressed it: the mouse's side buttons, a keyboard's browser
+/// and media keys - phai-ui's `sys::AppCommand`, the same names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCommand {
+    Back,
+    Forward,
+    Refresh,
+    Stop,
+    Search,
+    Favorites,
+    Home,
+    PlayPause,
+    Play,
+    Pause,
+    MediaStop,
+    NextTrack,
+    PreviousTrack,
+}
+
+impl AppCommand {
+    /// A browser's `KeyboardEvent.key` for a browser or media key; None for any other.
+    pub fn from_key(key: &str) -> Option<AppCommand> {
+        use AppCommand::*;
+        Some(match key {
+            "BrowserBack" => Back,
+            "BrowserForward" => Forward,
+            "BrowserRefresh" => Refresh,
+            "BrowserStop" => Stop,
+            "BrowserSearch" => Search,
+            "BrowserFavorites" => Favorites,
+            "BrowserHome" => Home,
+            "MediaPlayPause" => PlayPause,
+            "MediaPlay" => Play,
+            "MediaPause" => Pause,
+            "MediaStop" => MediaStop,
+            "MediaTrackNext" => NextTrack,
+            "MediaTrackPrevious" => PreviousTrack,
+            _ => return None,
+        })
+    }
+    /// A `MouseEvent.button`: 3 the side button back, 4 forward.
+    pub fn from_button(button: i16) -> Option<AppCommand> {
+        match button {
+            3 => Some(AppCommand::Back),
+            4 => Some(AppCommand::Forward),
+            _ => None,
+        }
+    }
+}
+
+/// The form's AppCommand: `e.set_handled()` when the program did it, else the browser does its own.
+#[derive(Debug)]
+pub struct AppCommandEventArgs {
+    pub command: AppCommand,
+    handled: std::cell::Cell<bool>,
+}
+
+impl AppCommandEventArgs {
+    pub fn new(command: AppCommand) -> AppCommandEventArgs {
+        AppCommandEventArgs { command, handled: std::cell::Cell::new(false) }
+    }
+    pub fn set_handled(&self) {
+        self.handled.set(true);
+    }
+    pub fn handled(&self) -> bool {
+        self.handled.get()
+    }
+}
+
 /// An item of a list - a column clicked, a row chosen.
 #[derive(Debug, Default)]
 pub struct ItemEventArgs {

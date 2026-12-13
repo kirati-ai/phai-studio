@@ -809,6 +809,9 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     }
     let _ = writeln!(w, "            events.loaded(ui);");
     let _ = writeln!(w, "        }}");
+    if let Some(h) = f.form.events.get("app_command") {
+        let _ = writeln!(w, "        form::on_app_command(hwnd, call_with(&me, |e: &mut E, ui: &{ui}, a: &phai_ui::events::AppCommandEventArgs| e.{h}(ui, a)));");
+    }
     if let Some(h) = f.form.events.get("shown") {
         let _ = writeln!(w, "        let mut shown = call(&me, |e: &mut E, ui: &{ui}| e.{h}(ui));");
         let _ = writeln!(w, "        form::after_shown(move || shown());");

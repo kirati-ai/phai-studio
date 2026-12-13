@@ -21,7 +21,7 @@ speak the same protocols.
 |---|---|---|---|---|
 | Move, leave | ทำแล้ว WM_MOUSEMOVE, WM_MOUSELEAVE (`MOUSE_MOVE`, `MOUSE_ENTER`, `MOUSE_LEAVE`) | ทำแล้ว WM_MOUSEMOVE, WM_MOUSELEAVE | ทำแล้ว wl_pointer motion, enter, leave | `moved`, `Pointer` |
 | Left, right, middle button | ทำแล้ว WM_*BUTTON* (`MOUSE_DOWN`, `MOUSE_UP`, `CLICK`), WM_CONTEXTMENU | ทำแล้ว WM_*BUTTON* | ทำแล้ว wl_pointer button | `press`, `Program::context` |
-| Side buttons (back, forward) | ยัง WM_XBUTTON*, WM_APPCOMMAND | ทำแล้ว WM_APPCOMMAND (and WM_XBUTTON* through it) | ยัง wl_pointer button 0x113/0x114 to `AppCommand` | `Program::app_command` |
+| Side buttons (back, forward) | ทำแล้ว WM_APPCOMMAND from any control (the form's event `app_command`, `AppCommandEventArgs`; the web: mouseup 3/4) | ทำแล้ว WM_APPCOMMAND (and WM_XBUTTON* through it) | ยัง wl_pointer button 0x113/0x114 to `AppCommand` | `Program::app_command`; a Win32 form's `app_command` (`sys::AppCommand`, one enum for both) |
 | Wheel down and across | ทำแล้ว WM_MOUSEWHEEL, WM_MOUSEHWHEEL (`MOUSE_WHEEL`) | ทำแล้ว WM_MOUSEWHEEL, WM_MOUSEHWHEEL | ทำแล้ว wl_pointer axis; ยัง axis_value120 (high-resolution wheels), axis_source/frame (a touchpad's own scroll) | `Pointer::Wheel` |
 | Double and triple click | ทำแล้ว WM_LBUTTONDBLCLK, GetDoubleClickTime (`DOUBLE_CLICK`) | ทำแล้ว counted by phai-app's own times (Windows' double-click time ยัง: GetDoubleClickTime) | ทำแล้ว counted | `press` |
 | Pointer shape | ทำแล้ว WM_SETCURSOR (Cursor) | ทำแล้ว WM_SETCURSOR | ยัง wp_cursor_shape_v1 | the form's kinds |
@@ -73,7 +73,7 @@ speak the same protocols.
 | Dragging things out (a link, a picture, a file) | ทำแล้ว ระหว่าง control ในโปรแกรม (drag.rs); ยัง ออกนอกโปรแกรม (OLE) | ยัง IDropSource / DoDragDrop | ยัง wl_data_source | — |
 | Dropped words and links (not files) | ยัง IDropTarget | ยัง IDropTarget | ยัง | — |
 | The text box's right-click menu | ทำแล้ว เมนูของ EDIT ของระบบ | ทำแล้ว | ทำแล้ว (phai-app draws it) | `text_menu` |
-| Media keys | ยัง WM_APPCOMMAND | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 | ยัง KEY_PLAYPAUSE... to `AppCommand` | `app_command` |
+| Media keys | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 (`app_command`; the web: Media* keys) | ทำแล้ว WM_APPCOMMAND 11-14, 46-47 | ยัง KEY_PLAYPAUSE... to `AppCommand` | `app_command` |
 | Pick files, save as | ทำแล้ว (OpenFileDialog, SaveFileDialog; `FILE_OK`) | ทำแล้ว IFileDialog | ยัง xdg-desktop-portal FileChooser | `Order::PickFiles` |
 | Print | ทำแล้ว (PrintDocument; `PRINT_PAGE`) | ทำแล้ว | ยัง | `Order::Print` |
 | Progress on the taskbar button | ทำแล้ว `phai_ui::taskbar::set_progress` (ตัวเดียวกับฟอร์มวาดเอง) | ทำแล้ว ITaskbarList3 | ยัง (Phai Desktop's dock: com.canonical Unity LauncherEntry is not ours; a phai-display event) | `set_progress` |
@@ -86,8 +86,9 @@ speak the same protocols.
 
 ## Order of the rows still to do (Windows first, then the same on Linux)
 
-0. Win32 forms (phai-ui): side and media buttons (WM_APPCOMMAND: a form event in Studio's code), clipboard changed, touch on
-   panels and charts drawn by the program, drag out of the program. Done 2026-12-10: scale change, session end, screen removed,
+0. Win32 forms (phai-ui): clipboard changed, touch on
+   panels and charts drawn by the program, drag out of the program. Done 2026-12-13: side and media buttons (the form event
+   `app_command`, test apps/sample/tests/side_button.rs). Done 2026-12-10: scale change, session end, screen removed,
    taskbar progress and jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
 1. Windows: sleep and wake, minimized, clipboard changed, IME words drawn inline.
 2. Windows: drag out and words dropped in (OLE), clipboard pictures and files, keep awake, high contrast, reduce motion.

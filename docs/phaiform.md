@@ -200,6 +200,12 @@ control ที่โปรแกรมวาดเอง (event `Paint` ขอ�
 หน้าต่างถามแล้วอ่านค่ากลับหลังปิด (แบบอ่าน field ของฟอร์ม WinForms หลัง `ShowDialog()`):
 `if let (DialogResult::Ok, Some(f)) = AskFormUi::show_dialog_for(ui.hwnd, AskForm::new(..)) { f.answer }` —
 อ่านค่าจาก control เก็บไว้ใน event `closed` ของฟอร์ม (`[form] events = { closed = "closed" }`)
+
+ปุ่มข้างของเมาส์ (ย้อนกลับ ไปหน้า) และปุ่มเบราว์เซอร์/สื่อบนคีย์บอร์ด จาก control ไหนในหน้าต่างก็ได้ (2026-12-13, docs/events.md):
+`[form] events = { app_command = "side_button" }` แล้ว `fn side_button(&mut self, ui: &MainWindowUi, e: &AppCommandEventArgs)`
+`match e.command { AppCommand::Back => { ...; e.set_handled(); } _ => {} }` ที่ไม่ `set_handled` Windows ทำต่อเอง (ปุ่มสื่อไปถึงโปรแกรมเล่นเพลง)
+ชื่อเดียวกับ `Program::app_command` ของฟอร์มวาดเอง (`phai_ui::sys::AppCommand`); บนเว็บได้จาก mouseup ปุ่ม 3/4 และปุ่ม `Browser*`/`Media*`
+ตัวอย่าง: apps/sample `main_window.rs`, เทสต์ `cargo test -p phai-sample --test side_button -- --ignored`
 somchai"], 1)`, `set_item_icon(row, n)`, `set_icons("...")`
 
 ## หน้าตาตามสถานะ และ transition (แท็บ Style 🖌)

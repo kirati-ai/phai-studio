@@ -3,6 +3,7 @@
 //! Its controls are objects, as WinForms': `ui.name.text()`, `ui.customers.items_add(...)`.
 
 use crate::main_window_ui::{MainWindowEvents, MainWindowUi};
+use phai_ui::prelude::{AppCommand, AppCommandEventArgs};
 use phai_ui::text::tf;
 
 #[derive(Default)]
@@ -17,6 +18,23 @@ impl MainWindowEvents for MainWindow {
             ui.customers.items_add(&[name, phone]);
         }
         ui.status.set_part_text(1, &tf("{0} customers", &[&self.customers.len()]));
+    }
+
+    /// The mouse's side buttons and the keyboard's browser keys, from anywhere in the window: back
+    /// leaves the new customer's form (the test `side_button` sends them as Windows does).
+    fn side_button(&mut self, ui: &MainWindowUi, e: &AppCommandEventArgs) {
+        match e.command {
+            AppCommand::Back => {
+                ui.name.clear();
+                ui.set_title("Customers - back");
+                e.set_handled();
+            }
+            AppCommand::Forward => {
+                ui.set_title("Customers - forward");
+                e.set_handled();
+            }
+            _ => {}
+        }
     }
 
     fn new_customer(&mut self, ui: &MainWindowUi) {

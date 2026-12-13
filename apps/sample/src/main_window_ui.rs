@@ -90,6 +90,7 @@ pub trait MainWindowEvents {
     fn save(&mut self, ui: &MainWindowUi) {}
     fn name_changed(&mut self, ui: &MainWindowUi) {}
     fn customer_chosen(&mut self, ui: &MainWindowUi) {}
+    fn side_button(&mut self, ui: &MainWindowUi, e: &phai_ui::events::AppCommandEventArgs) {}
 }
 
 struct Host<E> {
@@ -497,6 +498,16 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 }
             }
             win::def(hwnd, msg, w, l)
+        }
+        0x0319 => {
+            // WM_APPCOMMAND: side buttons, browser and media keys, from any control in the window.
+            match phai_ui::events::app_command_of(l) {
+                Some(e) => {
+                    host.events.side_button(&host.ui, &e);
+                    if e.handled() { LRESULT(1) } else { win::def(hwnd, msg, w, l) }
+                }
+                None => win::def(hwnd, msg, w, l),
+            }
         }
         phai_ui::invoke::WM_INVOKE => {
             // Work handed over from another thread (begin_invoke, invoke).

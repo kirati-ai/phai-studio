@@ -465,49 +465,7 @@ pub fn system_dark() -> bool {
     }
 }
 
-/// A command the system gives a program, whatever pressed it: the mouse's side buttons (back and
-/// forward, Windows sends them as these), a keyboard's browser keys. Phai Browser's batch 1 of
-/// Windows' functions (the owner, 2026-12-10: "function ต่างๆ บน windows ... ตอบรับหมดไหม").
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppCommand {
-    Back,
-    Forward,
-    Refresh,
-    Stop,
-    Search,
-    Favorites,
-    Home,
-    /// A keyboard's media keys: for what plays in the program (a page's video or song).
-    PlayPause,
-    Play,
-    Pause,
-    MediaStop,
-    NextTrack,
-    PreviousTrack,
-}
-
-impl AppCommand {
-    /// Windows' APPCOMMAND_BROWSER_* number (1 to 7) as a command; None for any other.
-    pub fn from_windows(n: u32) -> Option<AppCommand> {
-        use AppCommand::*;
-        Some(match n {
-            1 => Back,
-            2 => Forward,
-            3 => Refresh,
-            4 => Stop,
-            5 => Search,
-            6 => Favorites,
-            7 => Home,
-            11 => NextTrack,
-            12 => PreviousTrack,
-            13 => MediaStop,
-            14 => PlayPause,
-            46 => Play,
-            47 => Pause,
-            _ => return None,
-        })
-    }
-}
+pub use crate::sys::AppCommand;
 
 thread_local! {
     /// The document a press began in, while the button is held (a drag chooses words).

@@ -463,14 +463,15 @@ mod tests {
     use super::*;
 
     /// On a form for Phai OS the Toolbox has what Phai OS draws: a check box (a switch by its
-    /// class), a panel (a dock by its class), the Menu bar; not a timer, a grid, a toolbar.
+    /// class), a panel (a dock by its class), a chart (phai-surface draws it since 2026-12-11), the
+    /// Menu bar; not a timer, a grid.
     #[test]
     fn a_phai_form_has_what_phai_os_draws() {
         let id = |k: Kind| crate::toolbox_items().iter().find(|(id, _, _)| crate::tool_kind(*id) == Some(k)).map(|(id, _, _)| *id).unwrap();
-        for k in [Kind::Checkbox, Kind::Panel, Kind::Button, Kind::Combo, Kind::Edit, Kind::Slider] {
+        for k in [Kind::Checkbox, Kind::Panel, Kind::Button, Kind::Combo, Kind::Edit, Kind::Slider, Kind::Chart] {
             assert!(on_phai(id(k)), "{k:?}");
         }
-        for k in [Kind::Timer, Kind::Grid, Kind::Chart] {
+        for k in [Kind::Timer, Kind::Grid] {
             assert!(!on_phai(id(k)), "{k:?}");
         }
         assert!(on_phai(crate::ID_TOOL_MENUBAR) && on_phai(crate::ID_TOOL_TOOLBAR) && on_phai(crate::ID_TOOL_PUB));

@@ -549,6 +549,36 @@ pub fn on_link(h: HWND, mut f: impl FnMut() + 'static) {
     }
 }
 
+/// `f` with the form's AppCommand: the mouse's side buttons (`mouseup` 3 and 4) and the browser and
+/// media keys, anywhere in window `h`; handled ones are kept from the browser (no going back a page).
+pub fn on_app_command(h: HWND, f: impl FnMut(&crate::events::AppCommandEventArgs) + 'static) {
+    let Some(e) = el(h) else { return };
+    let f = std::rc::Rc::new(std::cell::RefCell::new(f));
+    let g = f.clone();
+    let mouse = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(move |m: web_sys::MouseEvent| {
+        if let Some(c) = crate::events::AppCommand::from_button(m.button()) {
+            let a = crate::events::AppCommandEventArgs::new(c);
+            (g.borrow_mut())(&a);
+            if a.handled() {
+                m.prevent_default();
+            }
+        }
+    });
+    let _ = e.add_event_listener_with_callback("mouseup", mouse.as_ref().unchecked_ref());
+    mouse.forget();
+    let key = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |k: web_sys::KeyboardEvent| {
+        if let Some(c) = crate::events::AppCommand::from_key(&k.key()) {
+            let a = crate::events::AppCommandEventArgs::new(c);
+            (f.borrow_mut())(&a);
+            if a.handled() {
+                k.prevent_default();
+            }
+        }
+    });
+    let _ = e.add_event_listener_with_callback("keydown", key.as_ref().unchecked_ref());
+    key.forget();
+}
+
 /// `f` with each key on control `h` - `keydown` / `keyup` as KeyDown / KeyUp.
 pub fn on_key(h: HWND, event: &str, mut f: impl FnMut(&KeyEventArgs) + 'static) {
     let Some(e) = el(h) else { return };

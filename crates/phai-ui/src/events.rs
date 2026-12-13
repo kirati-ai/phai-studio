@@ -149,6 +149,34 @@ impl ClosingEventArgs {
     }
 }
 
+/// The mouse's side buttons (back, forward), a keyboard's browser and media keys - Windows'
+/// WM_APPCOMMAND, the same [`AppCommand`](crate::sys::AppCommand) a drawn form's program hears.
+/// `e.set_handled()` says the program did it; otherwise Windows goes on with it (to the parent
+/// window, then the shell: a media key reaches the player that plays).
+#[derive(Debug)]
+pub struct AppCommandEventArgs {
+    pub command: crate::sys::AppCommand,
+    handled: Cell<bool>,
+}
+
+impl AppCommandEventArgs {
+    pub fn new(command: crate::sys::AppCommand) -> AppCommandEventArgs {
+        AppCommandEventArgs { command, handled: Cell::new(false) }
+    }
+    pub fn set_handled(&self) {
+        self.handled.set(true);
+    }
+    pub fn handled(&self) -> bool {
+        self.handled.get()
+    }
+}
+
+/// WM_APPCOMMAND's command (in the high word of `l`, without the device bits); None for one Phai
+/// gives no name yet, left to Windows.
+pub fn app_command_of(l: LPARAM) -> Option<AppCommandEventArgs> {
+    crate::sys::AppCommand::from_windows(((l.0 as usize >> 16) as u32) & 0x0FFF).map(AppCommandEventArgs::new)
+}
+
 /// The files a file dialog's Open or Save was clicked on - WinForms' FileOk with its
 /// CancelEventArgs: `e.cancel()` keeps the dialog open for another choice.
 #[derive(Debug, Default)]
@@ -547,6 +575,23 @@ fn letter(high: u16, unit: u16) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
+    /// WM_APPCOMMAND's word: the command without the device bits (a mouse's side button sends
+    /// FAPPCOMMAND_MOUSE with it); a command Phai has no name for is left to Windows.
+    #[test]
+    fn side_buttons_and_media_keys_are_read_from_the_message() {
+        use crate::sys::AppCommand;
+        let msg = |cmd: isize, device: isize| windows::Win32::Foundation::LPARAM((cmd | device) << 16);
+        assert_eq!(super::app_command_of(msg(1, 0x8000)).map(|e| e.command), Some(AppCommand::Back));
+        assert_eq!(super::app_command_of(msg(2, 0x8000)).map(|e| e.command), Some(AppCommand::Forward));
+        assert_eq!(super::app_command_of(msg(14, 0)).map(|e| e.command), Some(AppCommand::PlayPause));
+        assert_eq!(super::app_command_of(msg(11, 0x1000)).map(|e| e.command), Some(AppCommand::NextTrack));
+        assert!(super::app_command_of(msg(8, 0)).is_none(), "volume mute: Windows' own");
+        let e = super::app_command_of(msg(1, 0)).unwrap();
+        assert!(!e.handled());
+        e.set_handled();
+        assert!(e.handled());
+    }
+
     use super::*;
 
     #[test]

@@ -1806,6 +1806,18 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w, "            LRESULT(0)");
         let _ = writeln!(w, "        }}");
     }
+    if let Some(h) = form_ev("app_command") {
+        let _ = writeln!(w, "        0x0319 => {{");
+        let _ = writeln!(w, "            // WM_APPCOMMAND: side buttons, browser and media keys, from any control in the window.");
+        let _ = writeln!(w, "            match phai_ui::events::app_command_of(l) {{");
+        let _ = writeln!(w, "                Some(e) => {{");
+        let _ = writeln!(w, "                    host.events.{h}(&host.ui, &e);");
+        let _ = writeln!(w, "                    if e.handled() {{ LRESULT(1) }} else {{ win::def(hwnd, msg, w, l) }}");
+        let _ = writeln!(w, "                }}");
+        let _ = writeln!(w, "                None => win::def(hwnd, msg, w, l),");
+        let _ = writeln!(w, "            }}");
+        let _ = writeln!(w, "        }}");
+    }
     if let Some(h) = form_ev("drag_drop") {
         let _ = writeln!(w, "        0x0233 => {{");
         let _ = writeln!(w, "            // WM_DROPFILES: files dropped on the window itself.");
@@ -2025,6 +2037,7 @@ pub fn args_hint(param: &str) -> Option<&'static str> {
         "FileDropEventArgs" => "// e.files: the files dropped; e.text: words dragged from another control",
         "FileOkEventArgs" => "// e.file(): the file chosen; e.cancel() - the dialog stays open",
         "PaintEventArgs" => "// e.clear(\"white\"); e.fill_rect(x, y, w, h, \"#12855f\"); e.draw_line(x1, y1, x2, y2, \"gray\"); e.draw_text(\"Hello\", x, y, \"black\"); e.width, e.height",
+        "AppCommandEventArgs" => "// e.command: AppCommand::Back, Forward, Refresh, PlayPause, NextTrack...; e.set_handled() - the program did it",
         "PrintPageEventArgs" => "// e.margin_bounds: where to print; e.set_font(\"Leelawadee UI\", 12, false, false); e.draw_text(\"...\", x, y); e.page; e.set_has_more_pages(true) - another page follows",
         _ => return None,
     })
@@ -2368,6 +2381,24 @@ legend_text = \"Gust\"
         assert!(bad.check().iter().any(|(m, _)| m.contains("page_of")), "{:?}", bad.check());
     }
 
+    /// AppCommand (docs/events.md): the side buttons and media keys reach the form's method from
+    /// any control, on Windows (WM_APPCOMMAND) and on the web (mouseup 3/4, Browser*/Media* keys);
+    /// one not handled goes on to Windows.
+    #[test]
+    fn side_buttons_and_media_keys_reach_the_form() {
+        let mut f = FormFile::new("Viewer");
+        f.form.events.insert("app_command".into(), "pressed".into());
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        assert_eq!(FormFile::parse(&f.to_toml()).unwrap(), f);
+        let code = generate(&f, &Options::default());
+        assert!(code.contains("fn pressed(&mut self, ui: &ViewerUi, e: &phai_ui::events::AppCommandEventArgs)"), "{code}");
+        let arm = &code[code.find("        0x0319 => {").expect("WM_APPCOMMAND heard")..];
+        assert!(arm.contains("phai_ui::events::app_command_of(l)") && arm.contains("if e.handled() { LRESULT(1) } else { win::def(hwnd, msg, w, l) }"), "{arm}");
+        let web = crate::web::generate(&f);
+        assert!(web.contains("form::on_app_command(hwnd, call_with(&me, |e: &mut E, ui: &ViewerUi, a: &phai_ui::events::AppCommandEventArgs| e.pressed(ui, a)));"), "{web}");
+        assert!(generate(&FormFile::new("Plain"), &Options::default()).find("0x0319").is_none(), "a form without it leaves it to Windows");
+    }
+
     /// StartHidden: the window is made and its Loaded raised, but nothing shows it until
     /// show_window (or show_dialog) - and then Shown, once. It survives saving.
     #[test]
@@ -2540,7 +2571,7 @@ legend_text = \"Gust\"
         assert!(keyed.find("#![allow").unwrap() < keyed.find("use ").unwrap());
         assert_eq!(with_allow_unused("//! A\r\n//! B\r\nuse x;\r\n"), format!("//! A\r\n//! B\r\n{ALLOW_UNUSED}\r\nuse x;\r\n"));
         assert_eq!(with_allow_unused(&keyed), keyed, "once");
-        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint, crate::events::Args::Node, crate::events::Args::Point] {
+        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint, crate::events::Args::Node, crate::events::Args::Point, crate::events::Args::AppCommand] {
             assert!(a.param().and_then(args_hint).is_some(), "{a:?} has its hint");
         }
     }

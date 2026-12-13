@@ -43,6 +43,10 @@ fn label(name: &str) -> &'static str {
         "legend_text" => t("Name in the legend"),
         "empty" => t("Empty points"),
         "trend" => t("Trend line"),
+        "trend_forward" => t("Trend ahead"),
+        "error_bars" => t("Error bars"),
+        "value_position" => t("Value position"),
+        "value_words" => t("Value words"),
         _ => "",
     }
 }
