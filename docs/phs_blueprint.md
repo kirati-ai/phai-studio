@@ -56,6 +56,14 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 
 ### พ2 `phs::db`: phai-sql เป็นฐานข้อมูลเริ่มต้น
 
+> **ทำแล้วส่วนใหญ่ 2026-12-13:** phai-data มี `Session` (การเชื่อมต่อที่ค้างไว้ ลองก่อนใช้เมื่อว่างเกิน 30 วินาที เปิดใหม่เองเมื่อหลุด
+> ไม่ส่งคำสั่งซ้ำ ทิ้งธุรกรรมที่ค้างเมื่อปิด) และ `Connection::from_url`; SSH เป็น feature `ssh` (เปิดไว้) เพราะ phai-ssh
+> พา phai-crypto ของ phai-os มาชนกับของ phs; ใน phai-phs ได้ crate `phs-db` (workspace ของตัวเอง ไม่ใช่ `phs::db`
+> เพื่อให้ phai-phs build ได้โดยไม่มี Studio) ค่าเริ่มต้น `site.phdb` ใต้ `$PHS_DATA` หรือ `PHS_DB=mysql://...`
+> ร้านไผ่ย้ายมาแล้ว รันจริงด้วย `phs dev`: หน้าแรก, API, 404, สั่งซื้อ (สต็อก 7 เป็น 5, สั่ง 999 ถูกปฏิเสธ)
+> **ยังเหลือ:** `db` ใน `/etc/phs/sites/*.toml` ส่งเป็น `PHS_DB` ให้ `phs serve`; `phs new` ให้เว็บใหม่มี phs-db;
+> ทดสอบกับ MySQL (phai-sql server) และ PostgreSQL; อ่านทีละแถว (ตอนนี้ได้ทั้งผล หรือจำกัดด้วย `rows_max`)
+
 - ทำตาม phai-phs blueprint ล1: `phs::db` บน phai-data (ตัวเดียวกับ Phai Database Studio) ไม่เขียนตัวต่อที่สอง
 - เว็บใหม่: `data/site.phdb` ใต้ `$PHS_DATA` เป็นค่าเริ่มต้น ไม่ต้องตั้งเซิร์ฟเวอร์ฐานข้อมูล เปลี่ยนเป็น MySQL หรือ
   PostgreSQL ได้ด้วยบรรทัดเดียวใน `phs.toml` (`db = "mysql://..."`) โค้ดของเว็บไม่เปลี่ยน

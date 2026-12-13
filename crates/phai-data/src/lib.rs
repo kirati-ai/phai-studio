@@ -20,6 +20,8 @@ pub mod sqltext;
 pub mod tds;
 pub mod tunnel;
 pub mod wire;
+pub mod kept;
+pub use kept::{Rows, Session};
 
 use wire::Result1;
 
@@ -782,18 +784,7 @@ impl Connection {
     /// returns `Ok`, none of it when it fails (or a statement does) - the database as it was.
     /// MySQL's tables must be InnoDB's (its default) for that; MyISAM's keep what was done.
     pub fn transaction<T>(&self, database: &str, work: impl FnOnce(&mut Transaction) -> Result<T, String>) -> Result<T, String> {
-        let open = match self.kind {
-            Kind::MySql => match self.mysql(Some(database))? {
-                My::Wire(c) => Open::MySql(c),
-                My::Tunnel(c) => Open::Tunnel(tunnel::Tx::new(c)),
-            },
-            Kind::Postgres => Open::Postgres(self.postgres(Some(database))?),
-            Kind::Sqlite => Open::Sqlite(sqlite::open(self.file()?, &self.password)?),
-            Kind::Firebird => Open::Firebird(self.firebird(Some(database))?),
-            Kind::SqlServer => Open::SqlServer(self.tds(Some(database))?),
-            Kind::Redis => Open::Redis(self.resp(Some(database))?),
-            Kind::MongoDb => Open::MongoDb(self.mongo(Some(database))?),
-        };
+        let open = self.open_in(database)?;
         let mut tx = Transaction { conn: self, database: database.to_string(), open };
         tx.begin()?;
         match work(&mut tx) {
@@ -806,6 +797,22 @@ impl Connection {
                 Err(e)
             }
         }
+    }
+
+    /// One connection to `database` (empty: the connection's own), open until it is dropped.
+    fn open_in(&self, database: &str) -> Result<Open, String> {
+        Ok(match self.kind {
+            Kind::MySql => match self.mysql(Some(database))? {
+                My::Wire(c) => Open::MySql(c),
+                My::Tunnel(c) => Open::Tunnel(tunnel::Tx::new(c)),
+            },
+            Kind::Postgres => Open::Postgres(self.postgres(Some(database))?),
+            Kind::Sqlite => Open::Sqlite(sqlite::open(self.file()?, &self.password)?),
+            Kind::Firebird => Open::Firebird(self.firebird(Some(database))?),
+            Kind::SqlServer => Open::SqlServer(self.tds(Some(database))?),
+            Kind::Redis => Open::Redis(self.resp(Some(database))?),
+            Kind::MongoDb => Open::MongoDb(self.mongo(Some(database))?),
+        })
     }
 
     /// Runs `sql` - one statement or several - in `database`; the last result with rows is
@@ -1409,17 +1416,7 @@ impl Transaction<'_> {
     /// One statement, its values in their places: how many rows it changed.
     pub fn execute(&mut self, sql: &str, params: &[Option<String>]) -> Result<u64, String> {
         let refs: Vec<Option<&str>> = params.iter().map(|p| p.as_deref()).collect();
-        let (r, _) = match &mut self.open {
-            Open::MySql(c) => c.execute(sql, &refs, MAX_ROWS)?,
-            Open::Tunnel(c) => c.execute(sql, &refs)?,
-            Open::Postgres(c) => c.execute(sql, &refs, MAX_ROWS)?,
-            Open::Sqlite(c) => c.execute(sql, &refs, MAX_ROWS)?,
-            Open::Firebird(c) => c.execute(sql, &refs, MAX_ROWS)?,
-            Open::SqlServer(c) => c.execute(sql, &refs, MAX_ROWS)?,
-            Open::Redis(c) => c.execute(sql, &refs, MAX_ROWS)?,
-            Open::MongoDb(c) => c.execute(sql, &refs, MAX_ROWS)?,
-        };
-        Ok(r.affected)
+        Ok(self.open.run(sql, &refs, MAX_ROWS)?.0.affected)
     }
 
     /// Every row of `sql`, as [`Connection::query`] gives them (`NULL` for NULL) - however many.
@@ -1437,8 +1434,33 @@ impl Transaction<'_> {
         Ok(to_grid(results).rows)
     }
 
+    fn begin(&mut self) -> Result<(), String> {
+        self.open.begin()
+    }
+
+    fn end(&mut self, commit: bool) -> Result<(), String> {
+        self.open.end(commit)
+    }
+}
+
+impl Open {
+    /// One statement on this open connection, its values in their places: its rows (at most
+    /// `max`, and whether more came) or how many it changed.
+    fn run(&mut self, sql: &str, refs: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+        match self {
+            Open::MySql(c) => c.execute(sql, refs, max),
+            Open::Tunnel(c) => c.execute(sql, refs),
+            Open::Postgres(c) => c.execute(sql, refs, max),
+            Open::Sqlite(c) => c.execute(sql, refs, max),
+            Open::Firebird(c) => c.execute(sql, refs, max),
+            Open::SqlServer(c) => c.execute(sql, refs, max),
+            Open::Redis(c) => c.execute(sql, refs, max),
+            Open::MongoDb(c) => c.execute(sql, refs, max),
+        }
+    }
+
     fn statement(&mut self, sql: &str) -> Result<(), String> {
-        match &mut self.open {
+        match self {
             Open::MySql(c) => c.query(sql, 0).map(|_| ()),
             Open::Tunnel(c) => c.execute(sql, &[]).map(|_| ()),
             Open::Postgres(c) => c.query(sql, 0).map(|_| ()),
@@ -1453,7 +1475,7 @@ impl Transaction<'_> {
     /// The transaction begun: in SQL where the database takes it so (SQLite's IMMEDIATE: the
     /// file's write lock taken now, not halfway through), else by the driver's own way.
     fn begin(&mut self) -> Result<(), String> {
-        let sql = match &self.open {
+        let sql = match self {
             Open::MySql(_) => "START TRANSACTION",
             Open::Postgres(_) => "BEGIN",
             Open::Sqlite(_) => "BEGIN IMMEDIATE",
@@ -1462,7 +1484,7 @@ impl Transaction<'_> {
         if !sql.is_empty() {
             return self.statement(sql);
         }
-        match &mut self.open {
+        match self {
             Open::Firebird(c) => c.begin(),
             Open::SqlServer(c) => c.begin(),
             Open::Redis(c) => c.begin(),
@@ -1473,7 +1495,7 @@ impl Transaction<'_> {
 
     /// The transaction kept (`commit`) or undone.
     fn end(&mut self, commit: bool) -> Result<(), String> {
-        match &mut self.open {
+        match self {
             Open::Firebird(c) => if commit { c.commit() } else { c.rollback() },
             Open::SqlServer(c) => if commit { c.commit() } else { c.rollback() },
             Open::Redis(c) => if commit { c.commit() } else { c.rollback() },
@@ -1489,6 +1511,9 @@ impl Transaction<'_> {
             _ => self.statement(if commit { "COMMIT" } else { "ROLLBACK" }),
         }
     }
+}
+
+impl Transaction<'_> {
 
     /// As [`Connection::update_cell`].
     pub fn update_cell(&mut self, table: &str, column: &str, value: Option<&str>, keys: &[(String, String)]) -> Result<u64, String> {

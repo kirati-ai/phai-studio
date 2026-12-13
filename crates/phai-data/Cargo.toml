@@ -29,7 +29,13 @@ md5 = { package = "md-5", version = "0.10" }
 phai-sql = { path = "../../../phai-sql" }
 # SSH, to reach a server whose port the host keeps closed: phai-ssh's client, Phai's own from the
 # RFCs on phai-crypto (D:\Project.Rust\phai-os, MIT), not a crate from outside.
-phai-ssh = { path = "../../../phai-os/crates/phai-ssh" }
+# A feature, on unless turned off: a web server (phs-db) reaches its database straight, and its
+# phai-crypto is its own copy, which two of in one build Cargo refuses.
+phai-ssh = { path = "../../../phai-os/crates/phai-ssh", optional = true }
+
+[features]
+default = ["ssh"]
+ssh = ["dep:phai-ssh"]
 
 [dev-dependencies]
 # The referee: SQLite itself reads what phai-sql wrote, and writes what it must read.
