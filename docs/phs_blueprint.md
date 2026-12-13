@@ -212,6 +212,42 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >   `phs convert-db` จากเซิร์ฟเวอร์บอกทุก 5 วินาทีว่าไปแล้วกี่แถวจากราวเท่าไร (TABLE_ROWS ของ MySQL) อีกราวเท่าไรและเสร็จราวกี่โมง
 >   (ลองตาราง 2,000,000 แถว: ที่ 5 วินาทีบอกอีกราว 68 วินาที เสร็จจริงที่ 74.8 วินาที ครบ 2,000,000 แถว); จาก dump บอกเมื่อจบเท่านั้น
 >   (phai-sql นำเข้าทั้งก้อนในธุรกรรมเดียว)
+> - **ก4 class และ logic (แผน 2026-12-13, เจ้านาย: "Go on to ก4"):** สำรวจ `src/` ของบัญชีไผ่ 213 ไฟล์ 30,449 บรรทัดด้วยตัวอ่านของ ก1:
+>   class 210 (method แบบ static 699 แบบ object 631, interface 1, ไม่มี trait ไม่มี generator ไม่มี `global` ไม่มี `eval`), `throw` 490
+>   (เกือบทั้งหมด `HttpException`) `try` 54, `new` 428, `App::db()` 596 ครั้ง, `Auth::can` 184, closure 532, พารามิเตอร์แบบ `&` 50,
+>   ฟังก์ชันของ PHP 211 ชื่อ (`t` 1,739, `round` 294, `date` 266, `preg_*` 160...) ที่ `phs::php::f` ยังไม่มีราว 120 ชื่อ; Router อ่าน
+>   attribute ของ method ด้วย Reflection (`#[Get('/x/{id}')]`), ฐานข้อมูลผ่าน PDO ที่เดียว (`src/Core/Db/Db.php`). ทางที่ทำ ทีละขั้น:
+>   1. **ก4.1 ตัวเขียน PHP เป็น Rust** (`phs-convert` `code.rs`): ทุก function และ method เป็นฟังก์ชัน Rust บน `phs::php::Value`
+>      ที่คืน `Result<Value, Throw>` (`throw` เป็น `Err`, `try/catch/finally` ตามลำดับชั้นของ class, เรียกต่อด้วย `?`); array เป็นค่า
+>      แบบ PHP (คัดลอกเมื่อเขียน: `Arc::make_mut`), object เป็นตัวชี้ (`Value::Obj`), พารามิเตอร์ `&` เขียนคืนหลังเรียก, ค่า static ของ
+>      class อยู่ได้หนึ่งคำขอ (เหมือน PHP เริ่มใหม่ทุกคำขอ); ตาราง class ที่ตัวแปลงเขียนเอง: แม่ ลูก ค่าคงที่ method ไหนอยู่ class ไหน
+>      และ Reflection ส่วนที่ ERP ใช้ (method, attribute, ชนิดของพารามิเตอร์) รู้ได้ตั้งแต่ตอนแปลง ไม่ต้องดูตอนรัน.
+>      **เสร็จเมื่อ:** `src/` ทั้ง 213 ไฟล์เป็น Rust และ `phs build` ผ่าน ที่แปลงไม่ได้เป็น `f::todo` พร้อม "จุดนี้ต้องดู"
+>      **ทำแล้ว (2026-12-13):** `phs::php::rt` (phai-phs f63fc58 และต่อจากนั้น) object เป็นตัวชี้ (`Value::Obj`), ตาราง class ที่เว็บที่แปลง
+>      ลงทะเบียน (แม่ interface method ชื่อไม่สนตัวพิมพ์ ค่าคงที่ ค่าเริ่มของ property), `new`/`call`/`scall` (`self::` `parent::`
+>      `static::` ตามที่ PHP ผูก), exception เป็น `Err(Throw)` กับ class ของ PHP 8 เอง (`Exception` `Error` และลูก), static ของ class
+>      และ `global`/`static $x` อยู่หนึ่งคำขอ, เขียนลง array แบบ PHP (`$a['x'][] = v` สร้างเมื่อเป็น null คัดลอกเมื่อใช้ร่วม), `echo` และ
+>      `ob_*`, ฟังก์ชันของ PHP ที่เขียนลงอาร์กิวเมนต์ (`sort` `usort` `array_push` `array_shift`...) และที่เกี่ยวกับ object/class;
+>      `unset` ของ array ไม่เป็นกำลังสองแล้ว (200,000 ตัวไม่ถึง 2 วินาที). ตัวเขียน `phs-convert/src/code.rs`: ตัวแปรทั้งหมดของฟังก์ชันเป็น
+>      `let mut` ข้างบน, อ่านเป็นสำเนา (ไม่มีค่าไหนถูกยืมขณะเขียนอีกค่า), ใน `try` แทน `?` ด้วย `match` ที่เก็บ exception แล้วออกจาก
+>      block ของ try (ไม่ใช้ closure: `return` `break 2` ข้าม try ได้), `switch` ตกต่อด้วยลำดับ, `for` ที่ `continue` ยังทำขั้นถัดไป,
+>      `foreach (... as &$v)` เขียนคืนทุกรอบ, พารามิเตอร์ `&` เขียนคืนที่ของผู้เรียกหลังเรียก (ฟังก์ชันและ method ของเว็บ และของ PHP),
+>      อาร์กิวเมนต์ที่มีชื่อเรียงตาม parameter เมื่อรู้ว่าเรียกอะไร. **บัญชีไผ่:** `src/` 211 ไฟล์ (ไม่รวม `tests/` ของมัน) เป็น Rust 36,976
+>      บรรทัด (class 210, method 1,325, ฟังก์ชัน 6) รวมกับหน้าจอ 243 หน้า `phs build` ผ่าน (156 วินาทีจากศูนย์); `src/app.rs` ที่หน้าเรียก
+>      ไปที่ code จริงแล้ว. จุดนี้ต้องดู 36 (`use (&$x)` ของ closure และ `=&` เขียนเป็นสำเนา 13, เขียนลงที่ที่เขียนไม่ได้ 8, `return` ใน try
+>      ที่มี finally 5, `require` 5 ของ ก4.3...), ฟังก์ชันของ PHP ที่ยังไม่มี 119 ชื่อ (`preg_match` 114 ครั้ง, `addcslashes` 46,
+>      `preg_replace` 38, `pack` 31...) เรียกแล้วเป็น exception บอกชื่อ: งานของ ก4.2. **ตรวจว่าทำเหมือน PHP:** test `run_php` แปลง
+>      โปรแกรม PHP 3 ตัว (`tests/php`: class แม่ลูก interface `static::` clone `__toString` nullsafe, exception ผ่าน `array_map`
+>      `finally` rethrow `Error` ของ PHP, static var `&` switch `break 2` `continue 2` `for` destructuring `??=` match closure `usort`...)
+>      build กับ phs แล้วรัน: ผลตรงกับ php 8.2 ทุกตัวอักษร
+>   2. **ก4.2 ฟังก์ชันของ PHP ที่ ERP ใช้** ทีละตัว เทียบกับ php 8.2: regex ของเราเอง (ส่วนของ PCRE ที่ `preg_*` ใช้), วันเวลาตามเขต
+>      (`date`, `strtotime`, `DateTimeImmutable`), `hash`/`hash_hmac`/`random_bytes`/`password_hash` ผ่าน phai-crypto, base64, `pack`,
+>      ไฟล์ในโฟลเดอร์ข้อมูลของเว็บ; ส่วนลายเซ็น PDF, XAdES, openssl, zip, DOM, curl (esign, PdfKit, AI) ทีหลัง บอกเป็นจุดนี้ต้องดู
+>   3. **ก4.3 ชั้น pure:** ทางเข้าเว็บเป็นของ phs: route ใน attribute อ่านตอนแปลง แต่ละที่อยู่เป็นไฟล์ใน `pages/` (`/x/{id}` เป็น
+>      `pages/x/[id].rs` ที่มี `get`/`post`/`put`/`delete` เรียก method ของ controller), `Request`/`Response`/`header()`/session/cookie/
+>      `$_GET` `$_POST` `$_SERVER` เป็นของ phs, PDO เป็น phs-db (phai-sql จาก ก2 หรือ MySQL), CSRF เป็นของ phs
+>   4. **ก4.4** view ที่ทำงานเอง 45 ไฟล์ (รวม layout): ส่วนที่ทำงานเป็นฟังก์ชันใน `.rs` ของ part ด้วยตัวเขียนของ ก4.1
+>   **ก4 เสร็จเมื่อ:** บัญชีไผ่ที่แปลงแล้ว รันด้วย `phs dev` บนไฟล์ phai-sql จาก ก2: เข้าระบบได้ เปิดหน้าในเมนูได้ (ก5 เทียบทีละหน้ากับ PHP)
 > - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
 
 - คำสั่งของ phs (ใช้ได้โดยไม่มี Studio) และ Studio เรียกจาก File > Import > เว็บ PHP...
