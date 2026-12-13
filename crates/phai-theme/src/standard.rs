@@ -23,7 +23,8 @@ pub const CLASSES: &[(&str, &[&str])] = &[
     ("checkbox", &["switch"]),
     ("combo", &["segmented"]),
     ("list", &["compact", "desktop"]),
-    ("edit", &["password", "address"]),
+    // numeric, username, latin, new-password: what a phone's keyboard is told on a page (phai_surface::html)
+    ("edit", &["password", "address", "numeric", "username", "latin", "new-password"]),
     ("picture", &["tile", "app"]),
 ];
 

@@ -81,6 +81,25 @@ fn classes(c: &Control) -> String {
     }
 }
 
+/// What a phone's keyboard is told of a text box, by its standard classes (phai-theme's `edit`
+/// classes): `numeric` the digits' keyboard, `username` a sign-in name (the browser may fill it),
+/// `latin` a name in a-z typed as it is (no capital first letter, no spelling marks), a `password`
+/// the one of this sign-in, or with `new-password` a new one (the browser may offer one).
+fn typing_hints(c: &Control) -> &'static str {
+    if c.is("password") {
+        return if c.is("new-password") { " autocomplete=\"new-password\"" } else { " autocomplete=\"current-password\"" };
+    }
+    if c.is("numeric") {
+        " inputmode=\"numeric\" pattern=\"[0-9]*\" autocomplete=\"off\""
+    } else if c.is("username") {
+        " autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\""
+    } else if c.is("latin") {
+        " autocapitalize=\"none\" spellcheck=\"false\""
+    } else {
+        ""
+    }
+}
+
 /// Form `form` as it is now in `live`: one `<form method="post" action="{action}">` holding each
 /// control shown, in reading order. The program puts it in its page (its header, its CSS).
 /// `fields` are hidden fields the program adds (a CSRF token, a step's name).
@@ -100,8 +119,18 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
         let (id, class, w) = (escape(c.id), classes(c), escape(words(c, live)));
         let off = if live.off.contains(c.id) { " disabled" } else { "" };
         match c.kind {
-            Kind::Label if c.is("heading") => o.push_str(&format!("<h1 id=\"{id}\" class=\"{class}\" dir=\"auto\">{w}</h1>\n")),
-            Kind::Label => o.push_str(&format!("<p id=\"{id}\" class=\"{class}\" dir=\"auto\">{}</p>\n", w.replace('\n', "<br>"))),
+            Kind::Label => {
+                // a label's icon before its words, as a button's (a message's warning, a heading's picture)
+                let pic = if c.image.is_empty() { String::new() } else { icon(c.image) };
+                let tag = if c.is("heading") {
+                    "h1"
+                } else if c.is("section") {
+                    "h2"
+                } else {
+                    "p"
+                };
+                o.push_str(&format!("<{tag} id=\"{id}\" class=\"{class}\" dir=\"auto\">{pic}{}</{tag}>\n", w.replace('\n', "<br>")));
+            }
             Kind::Button => {
                 let pic = if c.image.is_empty() { String::new() } else { icon(c.image) };
                 o.push_str(&format!("<button type=\"submit\" name=\"button\" value=\"{id}\" id=\"{id}\" class=\"{class}\"{off}>{pic}{w}</button>\n"));
@@ -110,7 +139,8 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
                 let typed = escape(live.edits.get(c.id).map(|e| e.text.as_str()).unwrap_or(""));
                 let kind = if c.is("password") { "password" } else { "text" };
                 let typed = if c.is("password") { String::new() } else { typed };
-                o.push_str(&format!("<label class=\"{class}\" dir=\"auto\"><input type=\"{kind}\" name=\"{id}\" id=\"{id}\" value=\"{typed}\" placeholder=\"{w}\"{off} dir=\"auto\"></label>\n"));
+                let hints = typing_hints(c);
+                o.push_str(&format!("<label class=\"{class}\" dir=\"auto\"><input type=\"{kind}\" name=\"{id}\" id=\"{id}\" value=\"{typed}\" placeholder=\"{w}\"{hints}{off} dir=\"auto\"></label>\n"));
             }
             Kind::Text => {
                 let typed = escape(live.edits.get(c.id).map(|e| e.text.as_str()).unwrap_or(""));
@@ -143,6 +173,15 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
                 }
                 let chosen = list.and_then(|l| l.chosen);
                 o.push_str(&format!("<ul id=\"{id}\" class=\"{class}\">\n"));
+                if live.off.contains(c.id) {
+                    // a list turned off is shown, not chosen: its rows without a choice to make
+                    for r in rows {
+                        let more = if r.more.is_empty() { String::new() } else { format!("<br><small>{}</small>", escape(&r.more)) };
+                        o.push_str(&format!("<li dir=\"auto\">{}{more}</li>\n", escape(&r.words)));
+                    }
+                    o.push_str("</ul>\n");
+                    continue;
+                }
                 for (i, r) in rows.iter().enumerate() {
                     let mark = if chosen == Some(i) { " checked" } else { "" };
                     let more = if r.more.is_empty() { String::new() } else { format!("<br><small>{}</small>", escape(&r.more)) };
@@ -318,6 +357,32 @@ mod tests {
 
     /// A POST read back: typed words, ticks (one not sent is off), the choice, the slider, the
     /// button pressed; a hidden or turned-off button cannot be pressed by a crafted request.
+    #[test]
+    fn what_the_admin_pages_need() {
+        static C: [Control; 6] = [
+            Control { kind: Kind::Label, id: "said", text: "ผิด", bounds: [0, 0, 300, 20], anchor: 0, class: "danger", image: "warning", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Label, id: "part", text: "คน", bounds: [0, 30, 300, 20], anchor: 0, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Edit, id: "pin", text: "", bounds: [0, 60, 300, 20], anchor: 0, class: "numeric", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Edit, id: "login", text: "", bounds: [0, 90, 300, 20], anchor: 0, class: "username", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Edit, id: "pw", text: "", bounds: [0, 120, 300, 20], anchor: 0, class: "password new-password", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::List, id: "files", text: "", bounds: [0, 150, 300, 80], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        ];
+        let form = Form { name: "F", title: "t", size: [300, 240], controls: &C };
+        let mut live = Live::default();
+        live.lists.insert("files".into(), crate::List::new(vec![crate::Row { id: "a".into(), words: "วันนี้".into(), more: "2 MB".into(), ..Default::default() }]));
+        live.off.insert("files".into());
+        let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
+        assert!(h.contains("<p id=\"said\" class=\"phai-label danger\" dir=\"auto\"><i>warning</i>ผิด</p>"), "{h}");
+        assert!(h.contains("<h2 id=\"part\""));
+        assert!(h.contains("inputmode=\"numeric\""));
+        assert!(h.contains("autocomplete=\"username\" autocapitalize=\"none\""));
+        assert!(h.contains("type=\"password\" name=\"pw\" id=\"pw\" value=\"\" placeholder=\"\" autocomplete=\"new-password\""));
+        assert!(h.contains("<li dir=\"auto\">วันนี้<br><small>2 MB</small></li>") && !h.contains("type=\"radio\""), "an off list is only shown: {h}");
+        // and nothing of it can be chosen by a POST
+        assert!(post(&form, &mut live, "files=a").is_none());
+        assert_eq!(live.lists["files"].chosen, None);
+    }
+
     #[test]
     fn a_post_comes_back_as_the_screen_s_click() {
         let f = form();
