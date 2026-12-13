@@ -83,14 +83,17 @@ fn classes(c: &Control) -> String {
 }
 
 /// What a phone's keyboard is told of a text box, by its standard classes (phai-theme's `edit`
-/// classes): `numeric` the digits' keyboard, `username` a sign-in name (the browser may fill it),
+/// classes): `numeric` the digits' keyboard (with `one-time-code`, a sign-in's code of a few digits
+/// that the phone may offer from its messages or its passwords), `username` a sign-in name (the browser may fill it),
 /// `latin` a name in a-z typed as it is (no capital first letter, no spelling marks), a `password`
 /// the one of this sign-in, or with `new-password` a new one (the browser may offer one).
 fn typing_hints(c: &Control) -> &'static str {
     if c.is("password") {
         return if c.is("new-password") { " autocomplete=\"new-password\"" } else { " autocomplete=\"current-password\"" };
     }
-    if c.is("numeric") {
+    if c.is("numeric") && c.is("one-time-code") {
+        " inputmode=\"numeric\" pattern=\"[0-9]*\" autocomplete=\"one-time-code\""
+    } else if c.is("numeric") {
         " inputmode=\"numeric\" pattern=\"[0-9]*\" autocomplete=\"off\""
     } else if c.is("username") {
         " autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\""
@@ -394,13 +397,14 @@ mod tests {
     /// button pressed; a hidden or turned-off button cannot be pressed by a crafted request.
     #[test]
     fn what_the_admin_pages_need() {
-        static C: [Control; 6] = [
+        static C: [Control; 7] = [
             Control { kind: Kind::Label, id: "said", text: "ผิด", bounds: [0, 0, 300, 20], anchor: 0, class: "danger", image: "warning", font_size: 0, bold: false, on_click: "" },
             Control { kind: Kind::Label, id: "part", text: "คน", bounds: [0, 30, 300, 20], anchor: 0, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
             Control { kind: Kind::Edit, id: "pin", text: "", bounds: [0, 60, 300, 20], anchor: 0, class: "numeric", image: "", font_size: 0, bold: false, on_click: "" },
             Control { kind: Kind::Edit, id: "login", text: "", bounds: [0, 90, 300, 20], anchor: 0, class: "username", image: "", font_size: 0, bold: false, on_click: "" },
             Control { kind: Kind::Edit, id: "pw", text: "", bounds: [0, 120, 300, 20], anchor: 0, class: "password new-password", image: "", font_size: 0, bold: false, on_click: "" },
             Control { kind: Kind::List, id: "files", text: "", bounds: [0, 150, 300, 80], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Edit, id: "code", text: "", bounds: [0, 240, 300, 20], anchor: 0, class: "numeric one-time-code", image: "", font_size: 0, bold: false, on_click: "" },
         ];
         let form = Form { name: "F", title: "t", size: [300, 240], controls: &C };
         let mut live = Live::default();
@@ -409,7 +413,8 @@ mod tests {
         let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
         assert!(h.contains("<p id=\"said\" class=\"phai-label danger\" dir=\"auto\"><i>warning</i>ผิด</p>"), "{h}");
         assert!(h.contains("<h2 id=\"part\""));
-        assert!(h.contains("inputmode=\"numeric\""));
+        assert!(h.contains("name=\"pin\" id=\"pin\" value=\"\" placeholder=\"\" inputmode=\"numeric\" pattern=\"[0-9]*\" autocomplete=\"off\""), "{h}");
+        assert!(h.contains("name=\"code\" id=\"code\" value=\"\" placeholder=\"\" inputmode=\"numeric\" pattern=\"[0-9]*\" autocomplete=\"one-time-code\""), "a sign-in's code: {h}");
         assert!(h.contains("autocomplete=\"username\" autocapitalize=\"none\""));
         assert!(h.contains("type=\"password\" name=\"pw\" id=\"pw\" value=\"\" placeholder=\"\" autocomplete=\"new-password\""));
         assert!(h.contains("<li dir=\"auto\">วันนี้<br><small>2 MB</small></li>") && !h.contains("type=\"radio\""), "an off list is only shown: {h}");
