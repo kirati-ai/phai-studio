@@ -215,6 +215,19 @@ impl Session {
         self.rows_max(sql, params, 0).map(|(r, _)| r.affected)
     }
 
+    /// One statement sent as it is written, with no value marks: what a server will not take as
+    /// a prepared statement (MySQL refuses `START TRANSACTION WITH CONSISTENT SNAPSHOT`, `LOCK
+    /// TABLES`, some `SHOW`s that way: error 1295). Its rows (the last result's, when it gives
+    /// several). Never with a value from outside in the SQL: those go in [`Session::rows`]' marks.
+    pub fn text(&mut self, sql: &str) -> Result<Rows, String> {
+        let r = self.live()?.text(sql);
+        if r.is_err() {
+            self.check_after();
+        }
+        self.used = Instant::now();
+        r
+    }
+
     /// A transaction begun: what follows is kept by [`Session::commit`] or undone by
     /// [`Session::rollback`]. One at a time.
     pub fn begin(&mut self) -> Result<(), String> {
@@ -490,6 +503,14 @@ mod tests {
         s.execute("UPDATE phai_one_piece SET name = ? WHERE id < ?", &[Some("x"), Some("100")]).unwrap();
         s.rollback().unwrap();
         assert_eq!(s.rows("SELECT count(*) FROM phai_one_piece WHERE name = ?", &[Some("ไผ่")]).unwrap().rows[0][0].as_deref(), Some("200"));
+        // what MySQL will not prepare goes as written (phs convert-db's snapshot)
+        assert!(s.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT", &[]).unwrap_err().contains("1295"), "MySQL refuses to prepare it");
+        s.text("START TRANSACTION WITH CONSISTENT SNAPSHOT").unwrap();
+        let made = s.text("SHOW CREATE TABLE phai_one_piece").unwrap();
+        assert!(made.rows[0][1].as_deref().unwrap().starts_with("CREATE TABLE `phai_one_piece`"), "{made:?}");
+        s.text("COMMIT").unwrap();
+        assert!(s.text("SELECT nothing FROM nowhere").is_err());
+        assert_eq!(s.rows("SELECT 1", &[]).unwrap().rows[0][0].as_deref(), Some("1"), "the session goes on after an error");
         s.execute("DROP TABLE phai_one_piece", &[]).unwrap();
         // rows one at a time, as they come off the wire
         s.execute("DROP TABLE IF EXISTS big", &[]).unwrap();

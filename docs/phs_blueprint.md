@@ -164,6 +164,21 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >   บัญชีไผ่ 599 ไฟล์ 57,182 บรรทัด อ่านได้หมด (pure, ต้องให้คนดู 24 จุด: include ไฟล์จากตัวแปร 16, `new $class` 3, global 3,
 >   extract 1, `->$name` 1); Yii 2 สองเว็บในเครื่อง (sangtawan 602 ไฟล์, lisg3 860 ไฟล์ 165,483 บรรทัด) อ่านได้หมด ดูออกว่าเป็น
 >   Yii จาก composer; sangtawan รวม vendor (Yii ทั้ง framework) 4,230 ไฟล์ 663,752 บรรทัด อ่านได้หมด 2.84 วินาที (release)
+> - **จุดที่แปลงเองไม่ได้: บอกว่า "จุดนี้ต้องดู" พร้อม code** (เจ้านาย 2026-12-13: "คนไม่ดูเลย ทำได้ไหม", แล้ว "เราก็แจ้งเขาไปว่า
+>   จุดนี้ต้องดูนะ เอา code มาแสดง เท่านั้นก็พอ"): ตัวแปลงทำเองทุกที่ที่ทำได้ ที่เหลือแต่ละจุดแสดงไฟล์ บรรทัด ว่าเป็นอะไร และ code
+>   PHP ของบรรทัดนั้น (`phs convert`) หรือ code ของ procedure / view ที่ phai-sql ไม่รับ (`phs convert-db`) ไม่มากกว่านั้น
+> - **ก2 ทำแล้ว 2026-12-13:** phai-phs `crates/phs-convert-db` และ `phs convert-db SOURCE FILE.phdb [--time-zone +07:00] [--replace]`:
+>   SOURCE เป็นเซิร์ฟเวอร์ (`mysql://user@host/db`, รหัสผ่านใน `PHS_DB_PASSWORD` เท่านั้น: ใส่ในที่อยู่ถูกปฏิเสธ) หรือ dump `.sql`
+>   (mysqldump, phpMyAdmin, TIS-620 ก็ได้). ไม่แปลภาษา SQL เอง: ให้ import ของ phai-sql ทำ (`phai_sql::server::import_mysql`
+>   แปลเหมือนเซิร์ฟเวอร์ MySQL ของ phai-sql) MySQL กับ phai-sql จึงตรงกันที่เดียว. จากเซิร์ฟเวอร์: อ่านใน snapshot เดียว
+>   (`START TRANSACTION WITH CONSISTENT SNAPSHOT`), ทีละแถว เขียนเป็นส่วนละ 8 MB ไม่เก็บทั้งตาราง, BLOB เป็น hex, BIT เป็นตัวเลข,
+>   TIMESTAMP อ่านและเขียนในเขตเวลาของไฟล์ ไม่ขยับ, คอลัมน์ generated ให้ phai-sql คำนวณเอง, view ซ้อน view ทำตามลำดับที่ได้,
+>   trigger หลังแถว, procedure / function / event (phai-sql ไม่มี) แสดงพร้อม code. เขียนข้าง ๆ เป็น `.part` ตั้งชื่อเมื่อครบ: พลาดกลางทาง
+>   ไม่เหลืออะไร; นับแถวทุกตารางในไฟล์เทียบที่อ่านมา ไม่ตรงจบด้วย 1. ตั้ง `PHS_DB_KEY` แล้วไฟล์เข้ารหัส (เหมือน db_key ของเว็บ).
+>   **ลองกับของจริง:** schema ของบัญชีไผ่ (`database/schema`, 125 ตาราง) และ seed ทั้ง 5 ไฟล์ ลง MySQL 8.0.27 แล้วแปลง: จาก
+>   เซิร์ฟเวอร์ 3.9 วินาที, จาก mysqldump ของมัน 3.6 วินาที; ทั้งสองทาง 125 ตาราง 8,957 แถว 68,840 ค่า เทียบกับ MySQL ทีละค่าด้วย
+>   sqlite3 ของ Python เป็นกรรมการ: ต่างกัน 0. ที่ต้องเพิ่มระหว่างทาง: phai-data `Session::text` (ส่งคำสั่งตามที่เขียน: MySQL ไม่ยอม
+>   prepare `START TRANSACTION WITH CONSISTENT SNAPSHOT`, error 1295), phai-sql รับ `b'0101'` และ `0b0101` (DEFAULT ของคอลัมน์ BIT)
 > - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
 
 - คำสั่งของ phs (ใช้ได้โดยไม่มี Studio) และ Studio เรียกจาก File > Import > เว็บ PHP...

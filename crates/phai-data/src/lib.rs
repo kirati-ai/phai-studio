@@ -1483,6 +1483,22 @@ impl Open {
         }
     }
 
+    /// One statement sent as written, no value marks (MySQL's text protocol, not prepared): its
+    /// last result's rows.
+    fn text(&mut self, sql: &str) -> Result<Result1, String> {
+        let all = match self {
+            Open::MySql(c) => c.query(sql, usize::MAX),
+            Open::Tunnel(c) => c.execute(sql, &[]).map(|r| vec![r]),
+            Open::Postgres(c) => c.query(sql, usize::MAX),
+            Open::Sqlite(c) => c.query(sql, usize::MAX),
+            Open::Firebird(c) => c.query(sql, usize::MAX),
+            Open::SqlServer(c) => c.query(sql, usize::MAX),
+            Open::Redis(c) => c.query(sql, usize::MAX),
+            Open::MongoDb(c) => c.query(sql, usize::MAX),
+        }?;
+        Ok(all.into_iter().last().map(|(r, _)| r).unwrap_or_default())
+    }
+
     fn statement(&mut self, sql: &str) -> Result<(), String> {
         match self {
             Open::MySql(c) => c.query(sql, 0).map(|_| ()),
