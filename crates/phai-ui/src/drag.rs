@@ -348,6 +348,8 @@ impl windows::Win32::System::Ole::IDropTarget_Impl for DropTarget_Impl {
 pub enum DragOut<'a> {
     Text(&'a str),
     Files(&'a [std::path::PathBuf]),
+    /// A picture (a chart, a photo shown): Paint, Word, a mail take it as a picture (CF_DIB).
+    Picture(&'a crate::sys::Picture),
 }
 
 /// Drags `what` out of the program from `source` until the button is let go, as Windows drags
@@ -366,6 +368,7 @@ pub fn drag_out(source: impl Into<HWND>, what: DragOut) -> bool {
     let effects = match what {
         DragOut::Text(_) => DROPEFFECT_COPY,
         DragOut::Files(_) => DROPEFFECT_COPY | DROPEFFECT_LINK,
+        DragOut::Picture(_) => DROPEFFECT_COPY,
     };
     match unsafe { windows::Win32::UI::Shell::SHDoDragDrop(Some(source), &data, None, effects) } {
         Ok(effect) => effect.0 != 0,
@@ -375,16 +378,21 @@ pub fn drag_out(source: impl Into<HWND>, what: DragOut) -> bool {
 
 /// Words put in `data` as format `cf` (UTF-16, NUL-ended); the data object owns them after.
 fn put_words(data: &windows::Win32::System::Com::IDataObject, cf: u16, text: &str) -> Option<()> {
+    let bytes: Vec<u8> = text.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect();
+    put_bytes(data, cf, &bytes)
+}
+
+/// Bytes put in `data` as format `cf`; the data object owns them after.
+fn put_bytes(data: &windows::Win32::System::Com::IDataObject, cf: u16, bytes: &[u8]) -> Option<()> {
     use windows::Win32::System::Com::{STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
-        let mem = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2).ok()?;
-        let p = GlobalLock(mem) as *mut u16;
+        let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)).ok()?;
+        let p = GlobalLock(mem) as *mut u8;
         if p.is_null() {
             return None;
         }
-        std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
         let _ = GlobalUnlock(mem);
         let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: mem }, pUnkForRelease: std::mem::ManuallyDrop::new(None) };
         data.SetData(&format(cf), &medium, true).ok()
@@ -400,6 +408,12 @@ pub fn data_object(what: DragOut) -> Option<windows::Win32::System::Com::IDataOb
         DragOut::Text(text) => unsafe {
             let data: IDataObject = shell::SHCreateDataObject(None, None, None).ok()?;
             put_words(&data, CF_UNICODETEXT, text)?;
+            Some(data)
+        },
+        DragOut::Picture(pic) => unsafe {
+            let dib = crate::sys::picture_to_dib(pic)?;
+            let data: IDataObject = shell::SHCreateDataObject(None, None, None).ok()?;
+            put_bytes(&data, 8, &dib)?; // CF_DIB
             Some(data)
         },
         DragOut::Files(files) if files.is_empty() => None,
@@ -455,6 +469,28 @@ mod tests {
     #[test]
     fn words_and_files_dragged_out_are_what_another_program_reads() {
         words_and_files_dragged_out_are_what_another_program_reads_();
+    }
+
+    /// A picture dragged out is what Paint or Word reads: CF_DIB, the same pixels; no pixels:
+    /// nothing to drag.
+    #[test]
+    fn a_picture_dragged_out_is_a_picture() {
+        use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+        unsafe {
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+        }
+        let pic = crate::sys::Picture { w: 3, h: 2, rgba: (0..24).map(|i| (i * 9) as u8 | 1).collect() };
+        let data = super::data_object(super::DragOut::Picture(&pic)).unwrap();
+        let m = unsafe { data.GetData(&super::format(8)) }.unwrap();
+        let back = unsafe {
+            let h = m.u.hGlobal;
+            let p = GlobalLock(h) as *const u8;
+            let b = crate::sys::dib_to_picture(std::slice::from_raw_parts(p, GlobalSize(h)));
+            let _ = GlobalUnlock(h);
+            b
+        };
+        assert_eq!(back, Some(pic));
+        assert!(super::data_object(super::DragOut::Picture(&crate::sys::Picture { w: 0, h: 0, rgba: vec![] })).is_none());
     }
 
     /// What other programs drop, given to the drop target as Windows would: words (Thai whole),
