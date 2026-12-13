@@ -217,6 +217,22 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
                 out.written.push(ui_path.clone());
             }
         }
+        // A web form of ภาษาไผ่: its page `<name>.phs` too, in the site's layout `main` when it has one
+        if phai_form::phs::is_phs(&f) {
+            let page_path = form.with_file_name(format!("{file}.phs"));
+            let site = form.ancestors().skip(1).find(|d| d.join("Cargo.toml").is_file());
+            let layout = site.filter(|s| s.join("layouts").join("main.phs").is_file()).map(|_| "main");
+            let page = phai_form::phs::page(&f, &format!("{file}.{}", phai_form::FORM_EXT), layout);
+            if !std::fs::read_to_string(&page_path).ok().is_some_and(|c| same_text(&c, &page)) {
+                if check {
+                    out.stale.push(page_path);
+                } else if let Err(e) = std::fs::write(&page_path, &page) {
+                    out.failed.push((page_path, e.to_string()));
+                } else {
+                    out.written.push(page_path);
+                }
+            }
+        }
         // A project made ready for Linux (src/os/): its forms' code there kept in step too.
         if let Some(os) = form.parent().map(|d| d.join("os")).filter(|d| d.is_dir() && !phai_form::surface::is_phai(&f)) {
             let os_path = os.join(format!("{file}_ui.rs"));

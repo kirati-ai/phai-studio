@@ -24,7 +24,7 @@ pub struct Template {
 
 const fn tpl(key: &'static str, group: &'static str, name: &'static str, about: &'static str, first: &'static str, libraries: &'static [&'static str]) -> Template {
     let language = match key.as_bytes() {
-        b"phs-site" => "phs",
+        b"phs-site" | b"phs-form" => "phs",
         b"phone" => "rust-web",
         _ => "rust",
     };
@@ -45,6 +45,7 @@ pub const TEMPLATES: &[Template] = &[
     tpl("explorer", "Familiar", "Explorer-style browser", "Folders in a tree on the left, the chosen folder's files with size and date on the right.", "main_window.phf", &[]),
     tpl("notepad", "Familiar", "Text editor (like Notepad)", "A Notepad-style editor: open, save, find, word wrap and font, asking to save changes.", "main_window.phf", &[]),
     tpl("wizard", "Familiar", "Step-by-step wizard", "Welcome, options, details and summary pages with Back, Next, Finish and Cancel.", "main_window.phf", &[]),
+    tpl("phs-form", "Web", "Phai web form (เว็บฟอร์มไผ่)", "A website whose pages are forms designed here, as a Windows program's: buttons answer on the server in Rust, a grid shows a table of the site's database a page at a time.", "pages/index.phf", &[]),
     tpl("phs-site", "Web", "Phai website (ภาษาไผ่)", "A website of ภาษาไผ่ · PHS made by phs: a page per .phs file, Rust inside; Start runs it with phs dev and opens it in the browser.", "pages/index.phs", &[]),
     tpl("game", "School", "Catch the ball (timer game)", "A simple timer game for schools: click the bouncing ball as often as you can in 30 seconds.", "main_window.phf", &[]),
 ];
@@ -54,7 +55,7 @@ pub const GROUPS: &[&str] = &["Basic", "General", "Business", "Familiar", "Web",
 
 /// The templates whose folder is built in (the two made in code always are).
 pub fn available() -> Vec<&'static Template> {
-    TEMPLATES.iter().filter(|t| matches!(t.key, "windows" | "phone" | "phs-site") || TEMPLATE_FILES.iter().any(|(k, _, _)| *k == t.key)).collect()
+    TEMPLATES.iter().filter(|t| matches!(t.key, "windows" | "phone" | "phs-site" | "phs-form") || TEMPLATE_FILES.iter().any(|(k, _, _)| *k == t.key)).collect()
 }
 
 /// A template's files: (path inside the template, bytes).
@@ -85,6 +86,8 @@ fn create_files(dir: &Path, key: &str) -> std::io::Result<PathBuf> {
         "phone" => return crate::project::create_with(dir, true),
         // made by phs itself (it knows where its crate is); its .phj too
         "phs-site" => return crate::phs::new_site(dir, &dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "site".into())),
+        // a site whose first page is a form: phs makes the site, Studio writes the form's code
+        "phs-form" => return crate::phs::new_form_site(dir, &dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "site".into())),
         _ => {}
     }
     let t = TEMPLATES.iter().find(|t| t.key == key).ok_or_else(|| std::io::Error::other(format!("no template {key}")))?;

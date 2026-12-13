@@ -171,6 +171,17 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
             Kind::List => {
                 let list = live.lists.get(c.id);
                 let rows = list.map(|l| l.rows.as_slice()).unwrap_or(&[]);
+                let columns = list.map(|l| l.columns.as_slice()).unwrap_or(&[]);
+                if rows.is_empty() && live.off.contains(c.id) && !columns.is_empty() {
+                    // a table with no rows yet: its head, and one row saying so (the list's words, else a dash)
+                    o.push_str(&format!("<table id=\"{id}\" class=\"{class} empty\">\n<tr>"));
+                    for col in columns {
+                        o.push_str(&format!("<th scope=\"col\" dir=\"auto\">{}</th>", escape(&col.words)));
+                    }
+                    let said = if w.is_empty() { "—".to_string() } else { w.clone() };
+                    o.push_str(&format!("</tr>\n<tr><td colspan=\"{}\" dir=\"auto\">{said}</td></tr>\n</table>\n", columns.len()));
+                    continue;
+                }
                 if rows.is_empty() {
                     o.push_str(&format!("<p id=\"{id}\" class=\"{class} empty\" dir=\"auto\">{w}</p>\n"));
                     continue;
@@ -182,7 +193,6 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
                 if live.off.contains(c.id) && rows.iter().any(|r| !r.cells.is_empty()) {
                     // shown, not chosen, with cells: a table, the row's words its heading and each
                     // cell a column (a machine's facts, a list of licences); the columns' words its head
-                    let columns = list.map(|l| l.columns.as_slice()).unwrap_or(&[]);
                     o.push_str(&format!("<table id=\"{id}\" class=\"{class}\">\n"));
                     if !columns.is_empty() {
                         o.push_str("<tr>");
@@ -449,6 +459,10 @@ mod tests {
         live.text.remove("qr");
         let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
         assert!(h.contains("<tr><th scope=\"col\" dir=\"auto\">อะไร</th><th scope=\"col\" dir=\"auto\">ค่า</th></tr>") && !h.contains("id=\"qr\""), "{h}");
+        // no rows yet: the head, and a row saying so
+        live.lists.get_mut("facts").unwrap().rows.clear();
+        let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
+        assert!(h.contains("<table id=\"facts\" class=\"phai-list empty\">\n<tr><th scope=\"col\" dir=\"auto\">อะไร</th><th scope=\"col\" dir=\"auto\">ค่า</th></tr>\n<tr><td colspan=\"2\" dir=\"auto\">—</td></tr>\n</table>"), "{h}");
         live.lists.insert("facts".into(), crate::List::new(vec![crate::Row { id: "a".into(), words: "ก".into(), icon: "ok".into(), ..Default::default() }]));
         let h = page_with_icons(&form, &live, "/", &[], |n| format!("<i>{n}</i>"));
         assert!(h.contains("<ul id=\"facts\"") && h.contains("<li dir=\"auto\"><i>ok</i>ก</li>"), "{h}");

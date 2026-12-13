@@ -11,6 +11,7 @@ pub mod report;
 pub mod sample;
 pub mod strings;
 pub mod os;
+pub mod phs;
 pub mod surface;
 pub mod web;
 pub mod winforms;

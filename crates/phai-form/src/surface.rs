@@ -188,7 +188,7 @@ pub fn toolbar_row(f: &FormFile) -> [i32; 4] {
 
 /// What a form for Phai OS shows: its controls phai-surface draws, then its toolbar's buttons.
 pub fn shown_controls(f: &FormFile) -> Vec<crate::Control> {
-    f.control.iter().filter(|c| kind_of(c.kind).is_some()).cloned().chain(toolbar_controls(f)).collect()
+    f.control.iter().filter(|c| kind_in(f, c.kind).is_some()).cloned().chain(toolbar_controls(f)).collect()
 }
 
 /// The controls' own looks as CSS, the last layer of a form for Phai OS's sheet (over Phai OS's own
@@ -208,7 +208,7 @@ pub fn own_sheet(f: &FormFile) -> String {
 
 /// Whether `f` is a form for Phai OS.
 pub fn is_phai(f: &FormFile) -> bool {
-    f.form.word("platform") == Some(PLATFORM)
+    f.form.word("platform") == Some(PLATFORM) || crate::phs::is_phs(f)
 }
 
 /// The kind phai-surface draws for a `.phf` kind, or none when it cannot yet.
@@ -233,8 +233,20 @@ pub fn kind_of(k: Kind) -> Option<&'static str> {
     })
 }
 
+/// The kind phai-surface has for `k` on form `f`: on a web form (`platform = "phs"`) a grid is a
+/// table, shown as an HTML table (phs_form::Ui::table, bind_table).
+pub fn kind_in(f: &FormFile, k: Kind) -> Option<&'static str> {
+    if crate::phs::is_phs(f) && k == Kind::Grid {
+        return Some("List");
+    }
+    kind_of(k)
+}
+
 /// What a form for Phai OS holds that Phai OS cannot draw yet.
 pub fn problems(f: &FormFile) -> Vec<(String, Option<String>)> {
+    if crate::phs::is_phs(f) {
+        return crate::phs::problems(f);
+    }
     if !is_phai(f) {
         return Vec::new();
     }
@@ -258,7 +270,7 @@ fn anchor_bits(s: Option<&str>) -> u8 {
 
 /// A Rust string literal that keeps Thai as it is (Rust's `{:?}` writes a vowel or tone mark as a
 /// `\u` escape): only backslashes, quotes and control characters are escaped.
-fn lit(s: &str) -> String {
+pub(crate) fn lit(s: &str) -> String {
     let mut o = String::from('"');
     for ch in s.chars() {
         match ch {
@@ -305,37 +317,7 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)],
         let _ = writeln!(w, "use phai_surface::{{Control, Form, Kind}};");
     }
     let _ = writeln!(w);
-    let _ = writeln!(w, "/// The form as designed.");
-    let _ = writeln!(w, "pub static FORM: Form = Form {{");
-    let _ = writeln!(w, "    name: {},", lit(name));
-    let _ = writeln!(w, "    title: {},", lit(&f.form.title));
-    let _ = writeln!(w, "    size: [{}, {}],", f.form.size[0], f.form.size[1]);
-    let _ = writeln!(w, "    controls: &[");
-    for c in shown_controls(f).iter() {
-        let [x, y, cw, ch] = c.bounds.unwrap_or([0, 0, 80, 24]);
-        // a combo's items go in its words, one a line (phai_surface::designed_items), and its
-        // `on_change` is the method its choice calls
-        let combo = c.kind == Kind::Combo;
-        let words = if combo && !c.items.is_empty() { c.items.join("\n") } else { c.text.clone().unwrap_or_default() };
-        // a slider's method is its `on_change` too (it moved)
-        let method = if combo || c.kind == Kind::Slider { c.on_change.as_deref().or(c.on_click.as_deref()).unwrap_or("") } else { c.on_click.as_deref().unwrap_or("") };
-        let _ = writeln!(
-            w,
-            "        Control {{ kind: Kind::{}, id: {}, text: {}, bounds: [{x}, {y}, {cw}, {ch}], anchor: {}, class: {}, image: {}, font_size: {}, bold: {}, on_click: {} }},",
-            kind_of(c.kind).unwrap_or("Panel"),
-            lit(&c.id),
-            lit(&words),
-            anchor_bits(c.anchor.as_deref()),
-            lit(&classes(c)),
-            lit(c.image.as_deref().unwrap_or("")),
-            c.font_size.unwrap_or(0),
-            c.bold.unwrap_or(false),
-            lit(method),
-        );
-    }
-    let _ = writeln!(w, "    ],");
-    let _ = writeln!(w, "}};");
-    let _ = writeln!(w);
+    write_form(w, f, "", "Form");
     // the window opens maximized (Properties > Window Style > WindowState): phai-app's Program
     // takes it as `fn maximized(&self) -> bool { MAXIMIZED }`; written only when set, so the forms
     // that do not set it are written as before
@@ -451,6 +433,44 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)],
     }
     let _ = writeln!(w, "}}");
     o
+}
+
+/// `pub static FORM` of the form: each control shown, as phai-surface has it. `p` is the path the
+/// types are named by (`phs_form::` in a web form's `_ui.rs`, which is put in the page's own
+/// module by `include!` and must not bring names of its own), `form_type` the static's type.
+pub(crate) fn write_form(w: &mut String, f: &FormFile, p: &str, form_type: &str) {
+    let name = &f.form.name;
+    let _ = writeln!(w, "/// The form as designed.");
+    let _ = writeln!(w, "pub static FORM: {form_type} = {p}Form {{");
+    let _ = writeln!(w, "    name: {},", lit(name));
+    let _ = writeln!(w, "    title: {},", lit(&f.form.title));
+    let _ = writeln!(w, "    size: [{}, {}],", f.form.size[0], f.form.size[1]);
+    let _ = writeln!(w, "    controls: &[");
+    for c in shown_controls(f).iter() {
+        let [x, y, cw, ch] = c.bounds.unwrap_or([0, 0, 80, 24]);
+        // a combo's items go in its words, one a line (phai_surface::designed_items), and its
+        // `on_change` is the method its choice calls
+        let combo = c.kind == Kind::Combo;
+        let words = if combo && !c.items.is_empty() { c.items.join("\n") } else { c.text.clone().unwrap_or_default() };
+        // a slider's method is its `on_change` too (it moved)
+        let method = if combo || c.kind == Kind::Slider { c.on_change.as_deref().or(c.on_click.as_deref()).unwrap_or("") } else { c.on_click.as_deref().unwrap_or("") };
+        let _ = writeln!(
+            w,
+            "        {p}Control {{ kind: {p}Kind::{}, id: {}, text: {}, bounds: [{x}, {y}, {cw}, {ch}], anchor: {}, class: {}, image: {}, font_size: {}, bold: {}, on_click: {} }},",
+            kind_in(f, c.kind).unwrap_or("Panel"),
+            lit(&c.id),
+            lit(&words),
+            anchor_bits(c.anchor.as_deref()),
+            lit(&classes(c)),
+            lit(c.image.as_deref().unwrap_or("")),
+            c.font_size.unwrap_or(0),
+            c.bold.unwrap_or(false),
+            lit(method),
+        );
+    }
+    let _ = writeln!(w, "    ],");
+    let _ = writeln!(w, "}};");
+    let _ = writeln!(w);
 }
 
 /// The form's menus (`[[menu]]`), each a function giving its rows, for the program to open under
@@ -648,7 +668,7 @@ fn sheets(w: &mut String, f: &FormFile) {
 }
 
 /// The methods the form's clicks call, each once, in the form's order.
-fn clicks(f: &FormFile) -> Vec<String> {
+pub(crate) fn clicks(f: &FormFile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for c in shown_controls(f).iter() {
         let m = if matches!(c.kind, Kind::Combo | Kind::Slider) { c.on_change.as_deref().or(c.on_click.as_deref()) } else { c.on_click.as_deref() };

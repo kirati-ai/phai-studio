@@ -401,6 +401,9 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     let w = &mut o;
 
     let from = opts.form_file.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).unwrap_or_else(|| format!("{file}.{}", crate::FORM_EXT));
+    if crate::phs::is_phs(f) {
+        return crate::phs::generate(f, &from);
+    }
     if crate::surface::is_phai(f) {
         return crate::surface::generate_with(f, &from, &opts.theme_files, &opts.words);
     }
@@ -2011,6 +2014,9 @@ pub fn with_allow_unused(src: &str) -> String {
 }
 
 pub fn user_stub(f: &FormFile) -> String {
+    if crate::phs::is_phs(f) {
+        return crate::phs::user_stub(f);
+    }
     if crate::surface::is_phai(f) {
         return crate::surface::user_stub(f);
     }

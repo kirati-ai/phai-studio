@@ -804,6 +804,8 @@ pub static THAI: &[(&str, &str)] = &[
     ("Trend ahead", "แนวโน้มล่วงหน้า"),
     ("Web", "เว็บ"),
     ("Phai website (ภาษาไผ่)", "เว็บไซต์ไผ่ (ภาษาไผ่)"),
+    ("Phai web form (เว็บฟอร์มไผ่)", "เว็บฟอร์มไผ่ (ภาษาไผ่)"),
+    ("A website whose pages are forms designed here, as a Windows program's: buttons answer on the server in Rust, a grid shows a table of the site's database a page at a time.", "เว็บไซต์ที่หน้าเป็นฟอร์มที่ออกแบบที่นี่ เหมือนโปรแกรม Windows: ปุ่มตอบที่เซิร์ฟเวอร์ด้วย Rust ตารางแสดงข้อมูลจากฐานข้อมูลของเว็บทีละหน้า"),
     ("A website of ภาษาไผ่ · PHS made by phs: a page per .phs file, Rust inside; Start runs it with phs dev and opens it in the browser.", "เว็บไซต์ภาษาไผ่ · PHS ที่ phs สร้าง: หน้าละไฟล์ .phs มี Rust อยู่ข้างใน; เริ่ม (F5) รันด้วย phs dev แล้วเปิดในเบราว์เซอร์"),
     ("ภาษาไผ่ (phs) is not installed: put phs.exe on PATH or beside Phai Studio, or set PHS to its path (phai-phs: cargo build --release -p phs)", "ยังไม่ได้ติดตั้งภาษาไผ่ (phs): วาง phs.exe ไว้ใน PATH หรือข้าง Phai Studio หรือตั้ง PHS เป็นที่อยู่ของมัน (phai-phs: cargo build --release -p phs)"),
     ("this folder already has a Cargo.toml", "โฟลเดอร์นี้มี Cargo.toml อยู่แล้ว"),

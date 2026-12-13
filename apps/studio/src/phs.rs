@@ -55,6 +55,30 @@ pub fn new_site(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     Ok(first)
 }
 
+/// A new web-form site in `dir` (เว็บฟอร์มไผ่): `phs new --form` makes the site and its first form
+/// `pages/index.phf`, then Studio writes the form's code and page (`index_ui.rs`, `index.phs`), as
+/// it does on every save. Returns the form, to open first.
+pub fn new_form_site(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let phs = find().ok_or_else(|| std::io::Error::other(not_found()))?;
+    if dir.join("Cargo.toml").exists() {
+        return Err(std::io::Error::other(phai_ui::text::t("this folder already has a Cargo.toml")));
+    }
+    let out = Command::new(&phs).arg("new").arg(dir).arg(name).arg("--form").creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).output()?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(std::io::Error::other(if said.is_empty() { format!("phs new --form: {}", out.status) } else { said }));
+    }
+    let form = dir.join("pages").join("index.phf");
+    if !form.is_file() {
+        return Err(std::io::Error::other(format!("phs new --form made no {}", form.display())));
+    }
+    let done = crate::gen::run(std::slice::from_ref(&form), false);
+    if let Some((f, e)) = done.failed.first() {
+        return Err(std::io::Error::other(format!("{}: {e}", f.display())));
+    }
+    Ok(form)
+}
+
 /// A free place on this machine to listen at: 127.0.0.1 and a port no one has now.
 pub fn free_address() -> String {
     let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(8080);

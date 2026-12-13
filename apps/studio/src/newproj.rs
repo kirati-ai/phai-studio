@@ -655,7 +655,7 @@ mod tests {
         // a language: its templates only, under their groups
         let sites = super::rows_for("", Some("phs"));
         let items: Vec<&str> = sites.iter().filter_map(|r| if let super::Row::Item(t) = r { Some(t.key) } else { None }).collect();
-        assert_eq!(items, ["phs-site"]);
+        assert_eq!(items, ["phs-form", "phs-site"]);
         let web: Vec<&str> = super::rows_for("", Some("rust-web")).iter().filter_map(|r| if let super::Row::Item(t) = r { Some(t.key) } else { None }).collect();
         assert_eq!(web, ["phone"]);
         assert!(super::rows_for("", Some("rust")).iter().all(|r| !matches!(r, super::Row::Item(t) if t.language != "rust")));

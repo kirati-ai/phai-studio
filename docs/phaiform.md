@@ -1368,6 +1368,32 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
 - หน้าที่ใช้อยู่: phai-os `crates/phai-admin` ทุกหน้า (`login`, `recover`, `people`, `confirm`, `shares`, `backup`, `power`,
   `install`, `progress` เป็น `.phf`) หน้าตาเป็น CSS ของโปรเจกต์ (`.phai-form`, `.phai-label.success` ...)
 
+- `list` ที่อยู่ใน `live.off` มี `List::columns` แต่ยังไม่มีแถว: เป็นตารางที่มีแถวหัว และแถวเดียวบอกว่ายังไม่มี (คำของ list หรือ `—`)
+
+## เว็บฟอร์มไผ่ — `platform = "phs"` (phs_blueprint พ3, 2026-12-13)
+
+ฟอร์มที่ `[form]` มี `platform = "phs"` เป็นหน้าหนึ่งของเว็บภาษาไผ่ (PHS) ทำบนเซิร์ฟเวอร์เป็น HTML ธรรมดา Studio ออกแบบ
+เหมือนฟอร์มของ Phai OS ทุกอย่าง (ชนิด class properties ชุดเดียวกัน) ฟอร์มอยู่ใน `pages/` ของเว็บ ข้างมันมี:
+
+- `x_ui.rs` Studio เขียนทุกครั้งที่บันทึก **ห้ามแก้ด้วยมือ**: `FORM` (`phs_form::Form`), `trait XEvents` (`load` และ method
+  ของแต่ละปุ่ม `fn save_click(&mut self, ui: &mut phs_form::Ui, db: &Db, sender: &Control) -> phs::Result<()>`), และ `Page`,
+  `load`, `post_form` ของหน้า ไม่มี `use` และ `#!` เพราะ `x.rs` เอาไปใส่ใน module ของมันด้วย `include!("x_ui.rs");`
+  (phs-compile นับ `Page` `load` `post_form` ในไฟล์ที่ include ด้วย และไม่ถือ `x_ui.rs` ที่มี `x.phf` ข้าง ๆ เป็นหน้า)
+- `x.phs` Studio เขียนทุกครั้ง **ห้ามแก้ด้วยมือ**: `<?raw form ?>` ใน layout `main` ของเว็บ (`title` เป็นของฟอร์ม) หรือเป็นหน้า HTML
+  ทั้งหน้าเมื่อเว็บไม่มี layout
+- `x.rs` Studio เขียนครั้งเดียว เป็นของคน: `struct X` (`Default`) และ `impl XEvents for X`
+- ชนิดที่ไปเว็บได้: label button edit textarea checkbox combo list listbox grid slider progress picture; panel และ group
+  ไม่ขึ้นเป็นกรอบ (ของข้างในขึ้น) ชนิดอื่น (timer, tabs, chart...) อ่านฟอร์มไม่ผ่าน และบอกว่าตัวไหน ไม่หายเงียบ
+- `grid` เป็นตาราง HTML; มี `bind` (`table`, `columns`, `keys`) อ่านจากฐานข้อมูลของเว็บหลัง `load` ทีละ `phs_form::PER_PAGE` (20)
+  แถว เรียงตาม `keys` มี ‹ ก่อนหน้า กับ ถัดไป › ใต้ตาราง หัวคอลัมน์เป็น `columns` ของ grid; ไม่ผูกก็ใส่เองด้วย `ui.table(...)`
+- ทำงานอย่างไร (phai-phs `crates/phs-form`): GET ทำฟอร์ม เรียก `load` อ่านตารางที่ผูก แล้วใส่สิ่งที่คนพิมพ์ไว้คืน; กดปุ่มส่ง POST
+  ไป `?form` พร้อม token CSRF ทำฟอร์มใหม่ อ่านค่าที่พิมพ์ เรียก method ของปุ่ม (กดได้เฉพาะปุ่มที่แสดงและใช้ได้) เก็บสภาพฟอร์มไว้ใน
+  session หนึ่งครั้ง แล้ว 303 กลับหน้าเดิมพร้อม query เดิม (รีเฟรชไม่ส่งซ้ำ ปุ่ม Back ใช้ได้); รหัสผ่านไม่ถูกเก็บ
+- `Ui`: `text` `set_text` `checked` `set_checked` `chosen` `chosen_text` `choose` `set_items` `show` `visible` `enable`
+  `enabled` `value` `set_value` `keep` `kept` (ค่าที่ซ่อนในหน้า คนเห็นและแก้ได้: ห้ามเป็นความลับหรือสิทธิ์) `go` (หลังปุ่มไปหน้าอื่น)
+  `table` `bind_table` `set_headings` `is_post_back`
+- New Project > เว็บฟอร์มไผ่ (`phs new --form`): เว็บที่มี phs-db กับ phs-form หน้าแรกเป็นฟอร์มชื่อ ปุ่มทักทาย และตารางผู้มาเยือน
+
 ## ยังไม่อยู่ในรุ่น 1
 
 control ที่ผู้ใช้ทำเอง, รูปภาพ, ฟอร์มซ้อนฟอร์ม, data binding — เพิ่มเป็น `format = 2` เมื่อจำเป็น
