@@ -49,6 +49,9 @@ pub struct Part {
     /// each thing as it is); `Some(false)` on or off as the tick says. A click goes mixed, on, off, mixed
     /// (Windows' three-state box). Given by [`Part::mixed`].
     pub mixed: Option<bool>,
+    /// A round choice drawn as a card: this picture over its words, the chosen ringed in the accent
+    /// (Word's แนวตั้ง / แนวนอน, the columns' presets, a chart's kinds). Given by [`Part::picture`].
+    pub picture: Option<crate::Picture>,
 }
 
 /// What a part is.
@@ -78,7 +81,7 @@ pub enum PartKind {
 
 impl Part {
     fn new(id: &str, label: &str, kind: PartKind) -> Part {
-        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false, mixed: None }
+        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false, mixed: None, picture: None }
     }
     pub fn heading(label: &str) -> Part {
         Part::new("", label, PartKind::Heading)
@@ -159,6 +162,14 @@ impl Part {
         }
         self
     }
+    /// A tick or round choice drawn as a card with `pic` over its words ([`Part::picture`]'s field); a
+    /// picture of no pixels, or another part, stays as it is.
+    pub fn picture(mut self, pic: crate::Picture) -> Part {
+        if matches!(self.kind, PartKind::Tick(_)) && pic.w > 0 && pic.h > 0 {
+            self.picture = Some(pic);
+        }
+        self
+    }
     pub fn off(mut self, off: bool) -> Part {
         self.off = off;
         self
@@ -201,7 +212,7 @@ impl Part {
             PartKind::Heading => 26,
             PartKind::Words => 22,
             PartKind::Text(_) | PartKind::Number(_) | PartKind::Choice(_) | PartKind::Colour(_) => label + BOX,
-            PartKind::Tick(_) => 26,
+            PartKind::Tick(_) => self.picture.as_ref().map(|pic| CARD_PAD + pic.h as i32 + CARD_WORDS).unwrap_or(26),
             PartKind::Button => BOX,
             PartKind::List(l) => label + BOX + 4 + l.rows as i32 * LIST_ROW + 4,
             PartKind::Own(h) => label + (*h).max(8),
@@ -495,7 +506,7 @@ pub fn page_layout(page: &Page, x: i32, y: i32, w: i32) -> (Vec<Vec<PartRects>>,
                 }
                 PartKind::Own(hh) => r.body = Rect::new(cx, by, pw, (*hh).max(8)),
                 PartKind::Heading | PartKind::Words => r.body = Rect::new(cx, cy, pw, p.height()),
-                PartKind::Tick(_) => r.body = Rect::new(cx, cy, pw, 26),
+                PartKind::Tick(_) => r.body = Rect::new(cx, cy, pw, p.height()),
                 _ => r.body = Rect::new(cx, by, pw, BOX),
             }
             rects.push(r);
@@ -639,6 +650,32 @@ pub fn draw_tick(p: &mut dyn Painter, r: Rect, words: &str, on: bool, round: boo
     p.text(&words, 13.0, r.x + 28, r.y + (r.h as f32 / 2.0 + 13.0 * 0.42).round() as i32, ink, false);
 }
 
+/// The room over a card's picture and under it for its words ([`Part::picture`]).
+const CARD_PAD: i32 = 8;
+const CARD_WORDS: i32 = 26;
+
+/// A round choice as a card in `r`: a faint rim, `pic` at its own size centred at its top (cut at the
+/// card's sides when the card is narrower), `words` fitted under it; the chosen filled faintly, ringed
+/// in the accent, its words bold; greyed when `off`.
+pub fn draw_picture_tick(p: &mut dyn Painter, r: Rect, words: &str, pic: &crate::Picture, on: bool, off: bool, t: &Theme) {
+    let a = t.accent;
+    let (rim, fill) = if on { (rgba(a.0, a.1, a.2, 255), rgba(a.0, a.1, a.2, 40)) } else { (rgba(t.rim.0, t.rim.1, t.rim.2, 90), rgba(0, 0, 0, 0)) };
+    let edge = if on { -2.2 } else { -1.2 };
+    p.round(r, 6.0, &mut |_, _, d| if d > edge { rim } else { fill });
+    let (pw, ph) = (pic.w as i32, pic.h as i32);
+    let dest = Rect::new(r.x + (r.w - pw) / 2, r.y + CARD_PAD / 2, pw, ph);
+    p.clip(Some(r.grow(-2)));
+    p.image(&pic.rgba, pic.w, pic.h, dest);
+    if off {
+        p.fill(dest, rgba(t.field.0, t.field.1, t.field.2, 140));
+    }
+    p.clip(None);
+    let ink = if off { t.dim } else { t.text };
+    let words = fit(p, words, 12.5, false, (r.w - 8) as f32);
+    let tw = p.width(&words, 12.5, on) as i32;
+    p.text(&words, 12.5, r.x + (r.w - tw) / 2, r.y + CARD_PAD / 2 + ph + 18, ink, on);
+}
+
 /// A tick box's mark for mixed (over the empty box [`draw_tick`] drew in `r`): a short bar in the accent.
 pub fn draw_mixed(p: &mut dyn Painter, r: Rect, t: &Theme) {
     let b = Rect::new(r.x, r.y + (r.h - 18) / 2, 18, 18);
@@ -740,6 +777,14 @@ pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], foc
                     edit::draw_in(p, &l.typed, r.body, 10, true, focused && !part.off, phase, "", t);
                     if let Some(box_) = r.rows {
                         draw_list_rows(p, box_, l, t);
+                    }
+                }
+                PartKind::Tick(on) if part.picture.is_some() => {
+                    if let Some(pic) = &part.picture {
+                        draw_picture_tick(p, r.body, &part.label, pic, *on, part.off, t);
+                    }
+                    if focused {
+                        focus_ring(p, r.body, t);
                     }
                 }
                 PartKind::Tick(on) => {

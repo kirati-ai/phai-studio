@@ -1281,6 +1281,54 @@ mod tests {
         assert_eq!(p.2[0], x + PAD);
     }
 
+    /// Round choices as cards with pictures (Word's แนวตั้ง / แนวนอน): the row as tall as the picture and
+    /// its words, a click anywhere on a card chooses it and unchooses the others, each card's picture
+    /// drawn at its size inside it; a picture on another part is not taken.
+    #[test]
+    fn round_choices_may_be_cards_with_pictures() {
+        use crate::dialogparts::Part;
+        struct Seen(Mono, Vec<Rect>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.0.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, size: f32, b: bool) -> f32 {
+                self.0.width(s, size, b)
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn image(&mut self, _: &[u8], _: usize, _: usize, dest: Rect) {
+                self.1.push(dest);
+            }
+        }
+        let pic = || crate::Picture::new(48, 60, vec![0u8; 48 * 60 * 4]);
+        assert!(Part::number("n", "", 1.0, "", 1.0, 0.0, 9.0, 0).picture(pic()).picture.is_none());
+        assert!(Part::tick("t", "", false).picture(crate::Picture::new(0, 0, Vec::new())).picture.is_none());
+        let mut d = Dialog::with_pages(
+            "ตั้งค่าหน้ากระดาษ",
+            vec![Page::new("ระยะขอบ").row(vec![Part::tick("orient=portrait", "แนวตั้ง", true).picture(pic()), Part::tick("orient=landscape", "แนวนอน", false).picture(pic())]).row(vec![Part::tick("mirror", "ขอบกระจก", false)])],
+            480,
+            "ยกเลิก",
+            "ตกลง",
+        );
+        let area = Rect::new(0, 0, 1100, 720);
+        let mut p = Seen(Mono, Vec::new());
+        let l = d.layout(&mut p, area);
+        let card = l.parts[0][1].body;
+        assert_eq!(card.h, 60 + 8 + 26, "the picture, its room and its words");
+        assert!(l.parts[1][0].body.y >= card.bottom(), "the next row under the cards");
+        // a click under the picture, on the card's words, chooses it
+        assert_eq!(d.press(&mut p, area, card.x + card.w / 2, card.bottom() - 6), DialogPress::Changed("orient=landscape".into()));
+        assert_eq!(d.choice_of("orient").as_deref(), Some("landscape"));
+        assert_eq!(d.ticked("orient=portrait"), Some(false));
+        draw(&mut p, &d, area, &Theme::PHAI, 0.0, &|_| 0.0);
+        assert_eq!(p.1.len(), 2, "both pictures drawn");
+        assert!(p.1.iter().all(|r| r.w == 48 && r.h == 60));
+        assert_eq!(p.1[1].x, card.x + (card.w - 48) / 2, "centred in its card");
+    }
+
     /// A list with a tick box and a colour square a row (Outlook's Color Categories): a click on the tick turns
     /// it and chooses the row, a click on the words only chooses it, Space turns the chosen row's tick; a list
     /// without ticks types its Space as before; drawn with the swatches in light and glass.

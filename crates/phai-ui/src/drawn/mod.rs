@@ -486,8 +486,8 @@ pub fn in_front() -> bool {
 }
 
 /// Whether the system is set to dark for programs: Windows' AppsUseLightTheme (0 is dark), as
-/// Studio's phai-ui `theme::windows_dark` reads it; false elsewhere for now (Phai Desktop's own
-/// setting is to come).
+/// Studio's phai-ui `theme::windows_dark` reads it; on Phai Desktop, a theme other than light in its
+/// settings ([`system_theme`]); false elsewhere.
 pub fn system_dark() -> bool {
     #[cfg(windows)]
     {
@@ -495,7 +495,45 @@ pub fn system_dark() -> bool {
     }
     #[cfg(not(windows))]
     {
-        false
+        system_theme().name != Theme::LIGHT.name
+    }
+}
+
+/// Where Phai Desktop's settings window writes (phai-os, phai-display's `Settings::to_text`): its
+/// `theme = light|dark|phai` line is the theme Phai's programs wear there when people let them follow
+/// the system (the owner, 2026-12-13: Phai Office on Phai Desktop follows the desktop's theme).
+pub const DESKTOP_SETTINGS: &str = "/etc/phai/desktop.conf";
+
+/// The theme a Phai Desktop's settings text asks programs to wear: its `theme =` line, a Studio theme's
+/// name ([`Theme::named`]; the last such line, as the settings window reads them). No line, or a name not
+/// known (a newer Desktop's theme): the Desktop's own emerald glass, which is how it looks.
+pub fn desktop_theme(settings: &str) -> Theme {
+    let named = settings.lines().filter_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "theme" && !l.trim_start().starts_with('#')).then(|| v.trim())
+    });
+    named.last().and_then(Theme::named).unwrap_or(Theme::PHAI)
+}
+
+/// The theme the system asks programs to wear, for people who chose to follow it (Phai Office's
+/// ตามระบบ): on Windows dark or light (AppsUseLightTheme); on Phai Desktop the theme in its settings
+/// ([`desktop_theme`]); on another system, or when the settings cannot be read, light. Cheap enough to
+/// ask once a second (one small file, or one registry value).
+pub fn system_theme() -> Theme {
+    #[cfg(windows)]
+    {
+        if win::windows_dark() {
+            Theme::DARK
+        } else {
+            Theme::LIGHT
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match std::fs::read_to_string(DESKTOP_SETTINGS) {
+            Ok(t) => desktop_theme(&t),
+            Err(_) => Theme::LIGHT,
+        }
     }
 }
 
@@ -2461,6 +2499,19 @@ pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Phai Desktop's settings text read for its theme: the line's name, spaces round it, the last line
+    /// winning, a comment not read; none or a name not known: the Desktop's own glass.
+    #[test]
+    fn the_desktop_s_settings_say_its_theme() {
+        assert_eq!(desktop_theme("thai_layout = kedmanee\ntheme = light\n"), Theme::LIGHT);
+        assert_eq!(desktop_theme("theme=dark"), Theme::DARK);
+        assert_eq!(desktop_theme("theme = light\ntheme = phai\n"), Theme::PHAI, "the last one");
+        assert_eq!(desktop_theme("# theme = light\n"), Theme::PHAI, "a comment");
+        assert_eq!(desktop_theme("theme = sunset\n"), Theme::PHAI, "not known");
+        assert_eq!(desktop_theme(""), Theme::PHAI);
+        assert_eq!(desktop_theme("themes = dark\nmy_theme = dark\n"), Theme::PHAI, "another key");
+    }
     use phai_surface::{Kind, LEFT, TOP};
 
     /// Windows' high contrast put on: the form in its colours, the program's theme and sheet set
