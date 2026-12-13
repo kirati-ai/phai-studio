@@ -78,6 +78,34 @@ pub struct Result1 {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Option<String>>>,
     pub affected: u64,
+    /// What each column's values are, where the database said (a program that wants them typed,
+    /// as PHP's PDO gives them, reads this): MySQL's prepared statements and Phai SQL files so
+    /// far; empty: not said, every value is its text.
+    pub kinds: Vec<ColumnKind>,
+}
+
+/// What a column's values are, beyond their text.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnKind {
+    /// Text, a decimal, a date... (its text is the value).
+    #[default]
+    Text,
+    /// A whole number (its text is one: `-12`).
+    Int,
+    /// A floating-point number.
+    Float,
+    /// Bytes (a blob): its text is `0x` and hex.
+    Bytes,
+}
+
+/// MySQL's column type (a column definition's), as a [`ColumnKind`].
+pub fn mysql_kind(ty: u8) -> ColumnKind {
+    match ty {
+        // TINY, SHORT, LONG, LONGLONG, INT24, YEAR
+        0x01 | 0x02 | 0x03 | 0x08 | 0x09 | 0x0D => ColumnKind::Int,
+        0x04 | 0x05 => ColumnKind::Float,
+        _ => ColumnKind::Text,
+    }
 }
 
 pub struct Conn {
@@ -89,6 +117,8 @@ pub struct Conn {
     /// write rather than alone: a piece sent alone before the next one makes a relay with
     /// Nagle on (sshd to a forwarded port) wait for the server's delayed ACK, 40 ms on Linux.
     later: Vec<u8>,
+    /// The kinds of the columns of the last prepared statement's result ([`Conn::execute`]).
+    last_kinds: Vec<ColumnKind>,
 }
 
 fn err(s: impl Into<String>) -> String {
@@ -238,7 +268,7 @@ impl Conn {
         tcp.set_read_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         tcp.set_write_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         let _ = tcp.set_nodelay(true);
-        let mut c = Conn { s: Stream::Plain(tcp), seq: 0, server_version: String::new(), tls: false, later: Vec::new() };
+        let mut c = Conn { s: Stream::Plain(tcp), seq: 0, server_version: String::new(), tls: false, later: Vec::new(), last_kinds: Vec::new() };
         // The server speaks first.
         let hello = c.read_packet()?;
         if hello.first() == Some(&0xFF) {
@@ -486,7 +516,7 @@ impl Conn {
                         }
                         rows.push(row);
                     }
-                    out.push((Result1 { columns, rows, affected: 0 }, cut));
+                    out.push((Result1 { columns, rows, affected: 0, kinds: Vec::new() }, cut));
                     status & SERVER_MORE_RESULTS != 0
                 }
             };
@@ -624,6 +654,7 @@ impl Conn {
     /// Runs one statement with `?` marks and `params` in their places - the values go apart from
     /// the SQL, so nothing in them can change what the SQL does.
     pub fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+        self.last_kinds.clear();
         let mut rows = Vec::new();
         let mut cut = false;
         let (affected, columns) = self.execute_each(sql, params, &mut |_, row| {
@@ -634,7 +665,8 @@ impl Conn {
             rows.push(row);
             true
         })?;
-        Ok((Result1 { columns, rows, affected }, cut))
+        let kinds = if columns.is_empty() { Vec::new() } else { std::mem::take(&mut self.last_kinds) };
+        Ok((Result1 { columns, rows, affected, kinds }, cut))
     }
 
     /// As [`Conn::execute`], each row handed to `sink` as it is read (none kept here); `false`
@@ -690,6 +722,7 @@ impl Conn {
                     names.push(name);
                     types.push(ty);
                 }
+                self.last_kinds = types.iter().map(|t| mysql_kind(t.ty)).collect();
                 self.read_packet()?;
                 let mut going = true;
                 loop {

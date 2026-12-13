@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use phai_sql::{Database, Key, KeySlots, Value};
 
-use crate::wire::Result1;
+use crate::wire::{ColumnKind, Result1};
 
 /// What opens a database file (`Kind::Sqlite`).
 pub trait FileEngine: Send + Sync {
@@ -141,6 +141,7 @@ impl Session {
         }
         let mut rows = Vec::new();
         let mut cut = false;
+        let mut kinds: Vec<Option<ColumnKind>> = Vec::new();
         let columns = self
             .0
             .query_each(sql, params, &mut |row| {
@@ -148,11 +149,29 @@ impl Session {
                     cut = true;
                     return false;
                 }
+                // each column's kind: its first value that is not NULL's (a file's values carry their
+                // own types: an INTEGER column's are whole numbers)
+                for (i, v) in row.iter().enumerate() {
+                    if kinds.len() <= i {
+                        kinds.resize(i + 1, None);
+                    }
+                    if kinds[i].is_none() {
+                        kinds[i] = match v {
+                            Value::Null => None,
+                            Value::Integer(_) => Some(ColumnKind::Int),
+                            Value::Real(_) => Some(ColumnKind::Float),
+                            Value::Text(_) => Some(ColumnKind::Text),
+                            Value::Blob(_) => Some(ColumnKind::Bytes),
+                        };
+                    }
+                }
                 rows.push(row.iter().map(text).collect());
                 true
             })
             .map_err(|e| e.to_string())?;
-        Ok((Result1 { columns, rows, affected: 0 }, cut))
+        let mut kinds: Vec<ColumnKind> = kinds.into_iter().map(|k| k.unwrap_or_default()).collect();
+        kinds.resize(columns.len(), ColumnKind::Text);
+        Ok((Result1 { columns, rows, affected: 0, kinds }, cut))
     }
 }
 
@@ -289,6 +308,14 @@ mod tests {
         drop(sqlite);
         let r = super::query(&theirs.to_string_lossy(), "", "SELECT a, b, c FROM t ORDER BY a", usize::MAX).unwrap().remove(0).0;
         assert_eq!(r.rows, vec![vec![Some("1".to_string()), Some("ไผ่".to_string()), Some("0x00FF".to_string())], vec![Some("2".to_string()), None, None]]);
+        // each column's kind, as the values carry it (PHP's PDO gives 1 as an int, "ไผ่" as a string)
+        use crate::wire::ColumnKind::*;
+        assert_eq!(r.kinds, vec![Int, Text, Bytes]);
+        let mut s = conn(&ours, "").session().unwrap();
+        let (r, _) = s.rows_max("SELECT id, name, kg, NULL AS nothing, kg * 2 AS twice, count(*) OVER () AS n FROM fruit ORDER BY id", &[], 10).unwrap();
+        assert_eq!(r.kinds, vec![Int, Text, Float, Text, Float, Int]);
+        let (r, _) = s.rows_max("SELECT id FROM fruit WHERE id < 0", &[], 10).unwrap();
+        assert_eq!((r.rows.len(), r.kinds), (0, vec![Text]), "no row: nothing to say, text");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -882,13 +882,13 @@ impl Conn {
                 }
             }
             let rows = self.cells(tr, rows)?;
-            return Ok((Result1 { columns, rows, affected: 0 }, false));
+            return Ok((Result1 { columns, rows, affected: 0, kinds: Vec::new() }, false));
         }
         self.send(&x)?;
         self.response()?;
         if d.outs.is_empty() {
             let affected = self.records(st).unwrap_or(0);
-            return Ok((Result1 { columns: Vec::new(), rows: Vec::new(), affected }, false));
+            return Ok((Result1 { columns: Vec::new(), rows: Vec::new(), affected, kinds: Vec::new() }, false));
         }
         let blr = message_blr(&d.outs);
         let mut rows = Vec::new();
@@ -928,7 +928,7 @@ impl Conn {
         }
         self.free(st, DSQL_CLOSE)?;
         let rows = self.cells(tr, rows)?;
-        Ok((Result1 { columns, rows, affected: 0 }, cut))
+        Ok((Result1 { columns, rows, affected: 0, kinds: Vec::new() }, cut))
     }
 
     /// Rows' cells as text, blobs read now: text when they are UTF-8, else 0x hex.
