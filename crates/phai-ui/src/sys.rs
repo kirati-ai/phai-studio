@@ -95,6 +95,10 @@ static OTHERS: std::sync::Mutex<Vec<Vec<String>>> = std::sync::Mutex::new(Vec::n
 
 /// Tests that press a pen on the screen take turns for all of their run (each one's window could lie
 /// over the other's spot).
+/// Tests that put things on the person's clipboard take turns.
+#[cfg(test)]
+pub(crate) static ONE_CLIPBOARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 pub(crate) static ONE_PEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -365,6 +369,158 @@ pub(crate) fn press_a_pen(x: i32, y: i32, pressure: u32, eraser: bool, between: 
     ok
 }
 
+/// A picture: `w` x `h`, four bytes a pixel (red, green, blue, how opaque), rows from the top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<u8>,
+}
+
+/// The picture on the clipboard, if it holds one (Windows' CF_DIB, which Windows also makes from
+/// any other picture a program put there - a screenshot, a browser's copied image). Linux: not
+/// yet, None.
+pub fn clipboard_picture() -> Option<Picture> {
+    #[cfg(windows)]
+    {
+        use win_clip::*;
+        unsafe {
+            if OpenClipboard(0) == 0 {
+                return None;
+            }
+            let h = GetClipboardData(8); // CF_DIB
+            let mut out = None;
+            if h != 0 {
+                let p = GlobalLock(h) as *const u8;
+                if !p.is_null() {
+                    out = dib_to_picture(std::slice::from_raw_parts(p, GlobalSize(h)));
+                    GlobalUnlock(h);
+                }
+            }
+            CloseClipboard();
+            out
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Puts `pic` on the clipboard, for Ctrl+V in any program that takes pictures (CF_DIB, 32 bits a
+/// pixel). False when it is not a picture (no pixels, or its bytes not w x h x 4) or the clipboard
+/// is held by another program. Linux: not yet, false.
+pub fn set_clipboard_picture(pic: &Picture) -> bool {
+    #[cfg(windows)]
+    {
+        use win_clip::*;
+        let Some(dib) = picture_to_dib(pic) else { return false };
+        unsafe {
+            if OpenClipboard(0) == 0 {
+                return false;
+            }
+            EmptyClipboard();
+            let h = GlobalAlloc(0x0002, dib.len());
+            let p = if h != 0 { GlobalLock(h) as *mut u8 } else { std::ptr::null_mut() };
+            let ok = !p.is_null() && {
+                std::ptr::copy_nonoverlapping(dib.as_ptr(), p, dib.len());
+                GlobalUnlock(h);
+                SetClipboardData(8, h) != 0
+            };
+            CloseClipboard();
+            ok
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pic;
+        false
+    }
+}
+
+/// A picture as a DIB (BITMAPINFOHEADER, 32 bits a pixel BGRA, rows from the bottom).
+pub fn picture_to_dib(pic: &Picture) -> Option<Vec<u8>> {
+    let n = pic.w.checked_mul(pic.h)?.checked_mul(4)?;
+    if pic.w == 0 || pic.h == 0 || pic.rgba.len() != n || pic.w > i32::MAX as usize || pic.h > i32::MAX as usize {
+        return None;
+    }
+    let mut d = Vec::with_capacity(40 + n);
+    d.extend(40u32.to_le_bytes());
+    d.extend((pic.w as i32).to_le_bytes());
+    d.extend((pic.h as i32).to_le_bytes());
+    d.extend(1u16.to_le_bytes());
+    d.extend(32u16.to_le_bytes());
+    d.extend([0u8; 4]); // BI_RGB
+    d.extend((n as u32).to_le_bytes());
+    d.extend([0u8; 16]);
+    for row in pic.rgba.chunks_exact(pic.w * 4).rev() {
+        for p in row.chunks_exact(4) {
+            d.extend([p[2], p[1], p[0], p[3]]);
+        }
+    }
+    Some(d)
+}
+
+/// A DIB read (BITMAPINFOHEADER or its V4/V5: 24 or 32 bits a pixel, BI_RGB or BI_BITFIELDS, rows
+/// from the bottom or the top). None for what it cannot be (palettes, compressed, short of its own
+/// pixels, sizes past 2^28 pixels). 32 bits with no pixel opaque at all is taken as opaque (most
+/// programs leave that byte 0).
+pub fn dib_to_picture(d: &[u8]) -> Option<Picture> {
+    let u32_at = |i: usize| d.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let head = u32_at(0)? as usize;
+    if head < 40 || head > d.len() {
+        return None;
+    }
+    let w = u32_at(4)? as i32;
+    let raw_h = u32_at(8)? as i32;
+    let bits = u16::from_le_bytes([d[14], d[15]]);
+    let compression = u32_at(16)?;
+    let (w, h, top_down) = (w.unsigned_abs() as usize, raw_h.unsigned_abs() as usize, raw_h < 0);
+    if w == 0 || h == 0 || w.checked_mul(h)? > 1 << 28 || !matches!(bits, 24 | 32) {
+        return None;
+    }
+    // where each colour lives in a pixel: BI_RGB's own, or BI_BITFIELDS' masks (after a plain
+    // header, or inside a V4/V5 one)
+    let (masks, after) = match compression {
+        0 => ([0x00FF_0000u32, 0x0000_FF00, 0x0000_00FF, if bits == 32 { 0xFF00_0000 } else { 0 }], head),
+        3 if bits == 32 => {
+            let at = 40;
+            let m = [u32_at(at)?, u32_at(at + 4)?, u32_at(at + 8)?, if head >= 56 { u32_at(at + 12)? } else { 0 }];
+            (m, if head == 40 { 52 } else { head })
+        }
+        _ => return None,
+    };
+    let row = (w * bits as usize / 8).div_ceil(4) * 4;
+    let pixels = d.get(after..after.checked_add(row.checked_mul(h)?)?)?;
+    let take = |v: u32, mask: u32| -> u8 {
+        if mask == 0 {
+            return 255;
+        }
+        let shift = mask.trailing_zeros();
+        let width = (mask >> shift).count_ones().min(8);
+        (((v & mask) >> shift) << (8 - width)) as u8
+    };
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let src = if top_down { y } else { h - 1 - y };
+        let line = &pixels[src * row..src * row + row];
+        for x in 0..w {
+            let v = if bits == 32 {
+                u32::from_le_bytes([line[x * 4], line[x * 4 + 1], line[x * 4 + 2], line[x * 4 + 3]])
+            } else {
+                u32::from_le_bytes([line[x * 3], line[x * 3 + 1], line[x * 3 + 2], 0])
+            };
+            rgba.extend([take(v, masks[0]), take(v, masks[1]), take(v, masks[2]), take(v, masks[3])]);
+        }
+    }
+    if masks[3] != 0 && rgba.chunks_exact(4).all(|p| p[3] == 0) {
+        for p in rgba.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+    }
+    Some(Picture { w, h, rgba })
+}
+
 /// Files on the clipboard (copied or cut in File Explorer, or by [`set_clipboard_files`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardFiles {
@@ -612,6 +768,66 @@ mod tests {
         assert!(!super::keep_awake(true), "says it cannot yet");
     }
 
+    /// Pictures through a DIB as Windows has them: 32 bits back and forth whole; 24 bits with its
+    /// rows padded; rows from the top; BI_BITFIELDS; no alpha at all taken as opaque; what is not
+    /// a picture (short, a palette, a size of no pixels or too many) is none.
+    #[test]
+    fn pictures_as_windows_keeps_them() {
+        use super::{dib_to_picture, picture_to_dib, Picture};
+        let pic = Picture { w: 3, h: 2, rgba: (0..24).map(|i| (i * 10) as u8).collect() };
+        assert_eq!(dib_to_picture(&picture_to_dib(&pic).unwrap()), Some(pic.clone()));
+        let head = |w: i32, h: i32, bits: u16, comp: u32| {
+            let mut d = Vec::new();
+            d.extend(40u32.to_le_bytes());
+            d.extend(w.to_le_bytes());
+            d.extend(h.to_le_bytes());
+            d.extend(1u16.to_le_bytes());
+            d.extend(bits.to_le_bytes());
+            d.extend(comp.to_le_bytes());
+            d.extend([0u8; 20]);
+            d
+        };
+        // 24 bits, 1 x 2, bottom row first, each row padded to 4 bytes: red at the top, blue below
+        let mut d = head(1, 2, 24, 0);
+        d.extend([255, 0, 0, 0, 0, 0, 255, 0]);
+        assert_eq!(dib_to_picture(&d).unwrap().rgba, vec![255, 0, 0, 255, 0, 0, 255, 255]);
+        // the same from the top
+        let mut d = head(1, -2, 24, 0);
+        d.extend([255, 0, 0, 0, 0, 0, 255, 0]);
+        assert_eq!(dib_to_picture(&d).unwrap().rgba, vec![0, 0, 255, 255, 255, 0, 0, 255]);
+        // 32 bits, the alpha byte left 0 by the program: opaque
+        let mut d = head(1, 1, 32, 0);
+        d.extend([10, 20, 30, 0]);
+        assert_eq!(dib_to_picture(&d).unwrap().rgba, vec![30, 20, 10, 255]);
+        // BI_BITFIELDS, its masks after the header (RGB 5-6-5 would need 16 bits: 32 bits, R and B swapped)
+        let mut d = head(1, 1, 32, 3);
+        d.extend(0x0000_00FFu32.to_le_bytes());
+        d.extend(0x0000_FF00u32.to_le_bytes());
+        d.extend(0x00FF_0000u32.to_le_bytes());
+        d.extend([10, 20, 30, 0]);
+        assert_eq!(dib_to_picture(&d).unwrap().rgba, vec![10, 20, 30, 255]);
+        let mut d = head(2, 2, 32, 0);
+        d.extend([0u8; 12]);
+        assert!(dib_to_picture(&d).is_none(), "short of its pixels");
+        assert!(dib_to_picture(&head(1, 1, 8, 0)).is_none(), "a palette");
+        assert!(dib_to_picture(&head(0, 1, 32, 0)).is_none());
+        assert!(dib_to_picture(&head(1 << 20, 1 << 20, 32, 0)).is_none(), "too many pixels");
+        assert!(dib_to_picture(&[1, 2, 3]).is_none());
+        assert!(picture_to_dib(&Picture { w: 2, h: 2, rgba: vec![0; 15] }).is_none());
+    }
+
+    /// A picture put on Windows' clipboard reads back the same (the person's words put back after).
+    #[cfg(windows)]
+    #[test]
+    fn a_picture_on_the_clipboard() {
+        let _turn = super::ONE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
+        let before = crate::grid::clipboard_words();
+        let pic = super::Picture { w: 4, h: 3, rgba: (0..48).map(|i| (i * 5) as u8).map(|v| v | 1).collect() };
+        assert!((0..20).any(|_| super::set_clipboard_picture(&pic) || { std::thread::sleep(std::time::Duration::from_millis(50)); false }));
+        assert_eq!(super::clipboard_picture(), Some(pic));
+        crate::grid::put_on_clipboard(&before.unwrap_or_default());
+    }
+
     /// A pen's bytes as Windows gives them: pressed half, leaning, eraser, side button; a pen
     /// that cannot tell pressure or tilt says so; wild numbers kept in range.
     #[test]
@@ -662,6 +878,7 @@ mod tests {
     #[test]
     fn files_on_the_clipboard() {
         use std::path::PathBuf;
+        let _turn = super::ONE_CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
         let before = crate::grid::clipboard_words();
         let files = vec![PathBuf::from(r"C:\งาน\รายงาน ปี 2569.docx"), PathBuf::from(r"D:\a b\c.txt")];
         // another program may hold the clipboard a moment: tried again

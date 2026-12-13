@@ -66,7 +66,7 @@ speak the same protocols.
 | What | ฟอร์ม Win32 (phai-ui) | ฟอร์มวาดเอง บน Windows | ฟอร์มวาดเอง บน Linux (Wayland) | A program sees |
 |---|---|---|---|---|
 | Clipboard words | ทำแล้ว WM_CUT/COPY/PASTE/CLEAR ของ control | ทำแล้ว | ยัง wl_data_device selection | Ctrl+C/X/V, the text box menu |
-| Clipboard pictures and files | ทำแล้ว CF_DIB (กราฟ); CF_HDROP: `app::clipboard_files`, `set_clipboard_files` (C#'s FileDropList) | ทำแล้ว CF_HDROP with cut or copy (`sys::clipboard_files`, `sys::set_clipboard_files`; Explorer's Preferred DropEffect); ยัง CF_DIB | ยัง | — |
+| Clipboard pictures and files | ทำแล้ว CF_DIB (กราฟ); CF_HDROP: `app::clipboard_files`, `set_clipboard_files` (C#'s FileDropList) | ทำแล้ว CF_HDROP with cut or copy (`sys::clipboard_files`, `sys::set_clipboard_files`; Explorer's Preferred DropEffect); CF_DIB `sys::clipboard_picture`, `set_clipboard_picture` (24/32 bits, bitfields, top-down; Win32 forms `app::clipboard_image`, C#'s GetImage) | ยัง | — |
 | Clipboard changed | ทำแล้ว WM_CLIPBOARDUPDATE (the form event `clipboard_changed`, `sys::listen_to_clipboard`) | ทำแล้ว AddClipboardFormatListener for every window, WM_CLIPBOARDUPDATE to `Program::clipboard_changed` | ยัง wl_data_device selection | ("Paste" on or off at once) |
 | Middle-click paste (primary selection) | ไม่ทำ: not Windows' way | ไม่ทำ: not Windows' way | ยัง zwp_primary_selection_v1 | — |
 | Files dropped in | ทำแล้ว WM_DROPFILES (`DRAG_DROP`) | ทำแล้ว WM_DROPFILES | ยัง wl_data_device drop | `files_dropped` |

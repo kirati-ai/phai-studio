@@ -46,6 +46,24 @@ pub fn set_clipboard_files(files: &[std::path::PathBuf]) -> bool {
     crate::sys::set_clipboard_files(files, false)
 }
 
+/// The picture on the clipboard (a screenshot, an image copied in a browser); None when it holds
+/// none - as C#'s `Clipboard.GetImage()`. Its pixels: `w` x `h`, RGBA from the top.
+///
+/// ไทย: รูปในคลิปบอร์ด (ภาพหน้าจอ รูปที่คัดลอกจากเบราว์เซอร์) ไม่มีก็ None - เหมือน Clipboard.GetImage() ของ C#
+/// Example: `if let Some(pic) = clipboard_image() { ui.status.set_text(&format!("{} x {}", pic.w, pic.h)); }`
+pub fn clipboard_image() -> Option<crate::sys::Picture> {
+    crate::sys::clipboard_picture()
+}
+
+/// Puts a picture on the clipboard, for Ctrl+V in any program that takes pictures - as C#'s
+/// `Clipboard.SetImage(image)`. False when it is not a picture or the clipboard was busy.
+///
+/// ไทย: ใส่รูปลงคลิปบอร์ด ให้วางในโปรแกรมอื่นได้ - เหมือน Clipboard.SetImage() ของ C#
+/// Example: `set_clipboard_image(&Picture { w: 2, h: 1, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255] });`
+pub fn set_clipboard_image(pic: &crate::sys::Picture) -> bool {
+    crate::sys::set_clipboard_picture(pic)
+}
+
 /// Opens a web address, a file or a folder as a double-click in Windows would - the browser,
 /// the PDF reader, Explorer - as C#'s `Process.Start(target)`.
 ///
