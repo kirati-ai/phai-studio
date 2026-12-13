@@ -624,6 +624,23 @@ impl Conn {
     /// Runs one statement with `?` marks and `params` in their places - the values go apart from
     /// the SQL, so nothing in them can change what the SQL does.
     pub fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+        let mut rows = Vec::new();
+        let mut cut = false;
+        let (affected, columns) = self.execute_each(sql, params, &mut |_, row| {
+            if rows.len() >= max {
+                cut = true;
+                return false;
+            }
+            rows.push(row);
+            true
+        })?;
+        Ok((Result1 { columns, rows, affected }, cut))
+    }
+
+    /// As [`Conn::execute`], each row handed to `sink` as it is read (none kept here); `false`
+    /// stops: the rest are read off the wire and let go. How many rows it changed (for a
+    /// statement without rows) and the columns' names (for one with rows, none found or many).
+    pub fn execute_each(&mut self, sql: &str, params: &[Option<&str>], sink: &mut crate::Sink) -> Result<(u64, Vec<String>), String> {
         self.seq = 0;
         let mut p = vec![0x16];
         p.extend_from_slice(sql.as_bytes());
@@ -662,7 +679,7 @@ impl Conn {
             Some(0x00) => {
                 let mut c = Cur::new(&first);
                 c.u8();
-                Ok((Result1 { affected: c.lenenc().unwrap_or(0), ..Default::default() }, false))
+                Ok((c.lenenc().unwrap_or(0), Vec::new()))
             }
             _ => {
                 let n = Cur::new(&first).lenenc().unwrap_or(0) as usize;
@@ -674,23 +691,21 @@ impl Conn {
                     types.push(ty);
                 }
                 self.read_packet()?;
-                let mut rows = Vec::new();
-                let mut cut = false;
+                let mut going = true;
                 loop {
                     let r = self.read_packet()?;
                     if r.first() == Some(&0xFE) && r.len() < 9 {
                         break;
                     }
                     if r.first() == Some(&0xFF) {
+                        self.close_statement(id);
                         return Err(server_error(&r));
                     }
-                    if rows.len() >= max {
-                        cut = true;
-                        continue;
+                    if going {
+                        going = sink(&names, binary_row(&r, &types));
                     }
-                    rows.push(binary_row(&r, &types));
                 }
-                Ok((Result1 { columns: names, rows, affected: 0 }, cut))
+                Ok((0, names))
             }
         };
         self.close_statement(id);

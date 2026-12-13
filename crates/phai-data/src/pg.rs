@@ -251,6 +251,13 @@ impl Conn {
     }
 
     fn results(&mut self, max: usize) -> Result<Vec<(Result1, bool)>, String> {
+        self.results_to(max, None)
+    }
+
+    /// The results, or with `sink` each row handed over as it comes and none kept (the last
+    /// result then carries no rows).
+    fn results_to(&mut self, max: usize, mut sink: Option<&mut crate::Sink>) -> Result<Vec<(Result1, bool)>, String> {
+        let mut going = true;
         let mut out = Vec::new();
         let mut cur: Option<(Result1, bool)> = None;
         let mut failed: Option<String> = None;
@@ -270,7 +277,7 @@ impl Conn {
                 }
                 b'D' => {
                     if let Some((r, cut)) = cur.as_mut() {
-                        if r.rows.len() >= max {
+                        if sink.is_none() && r.rows.len() >= max {
                             *cut = true;
                             continue;
                         }
@@ -288,7 +295,14 @@ impl Conn {
                                 at = end;
                             }
                         }
-                        r.rows.push(row);
+                        match sink.as_mut() {
+                            Some(s) => {
+                                if going {
+                                    going = s(&r.columns, row);
+                                }
+                            }
+                            None => r.rows.push(row),
+                        }
                     }
                 }
                 b'C' => {
@@ -319,8 +333,8 @@ impl Conn {
         self.results(max)
     }
 
-    /// One statement with `$1`, `$2`... and `params` in their places, sent apart from the SQL.
-    pub fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+    /// Parse, Bind, Describe, Execute and Sync for one statement, in one write.
+    fn send_execute(&mut self, sql: &str, params: &[Option<&str>]) -> Result<(), String> {
         // Parse, Bind (all text), Describe the portal, Execute, Sync.
         let mut p = vec![0];
         p.extend_from_slice(sql.as_bytes());
@@ -348,9 +362,21 @@ impl Conn {
         message(&mut out, Some(b'E'), &[0, 0, 0, 0, 0]);
         message(&mut out, Some(b'S'), &[]);
         self.s.write_all(&out).map_err(io)?;
-        self.s.flush().map_err(io)?;
+        self.s.flush().map_err(io)
+    }
+
+    /// One statement with `$1`, `$2`... and `params` in their places, sent apart from the SQL.
+    pub fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
+        self.send_execute(sql, params)?;
         let mut all = self.results(max)?;
         Ok(all.pop().unwrap_or_default())
+    }
+
+    /// As [`Conn::execute`], each row handed to `sink` as it comes, none kept.
+    pub fn execute_each(&mut self, sql: &str, params: &[Option<&str>], sink: &mut crate::Sink) -> Result<(u64, Vec<String>), String> {
+        self.send_execute(sql, params)?;
+        let all = self.results_to(usize::MAX, Some(sink))?;
+        Ok(all.into_iter().last().map(|(r, _)| (r.affected, r.columns)).unwrap_or_default())
     }
 }
 

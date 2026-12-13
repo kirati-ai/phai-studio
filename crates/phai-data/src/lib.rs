@@ -23,6 +23,10 @@ pub mod wire;
 pub mod kept;
 pub use kept::{Rows, Session};
 
+/// Rows handed over one at a time as they come ([`Session::each`]): the columns, then the row
+/// (`None` for NULL); `false` stops (the rest are read and let go, none kept).
+pub type Sink<'a> = dyn FnMut(&[String], Vec<Option<String>>) -> bool + 'a;
+
 use wire::Result1;
 
 /// What kind of database a connection is to.
@@ -1444,6 +1448,26 @@ impl Transaction<'_> {
 }
 
 impl Open {
+    /// One statement, its rows handed to `sink` one at a time: MySQL's, PostgreSQL's and a
+    /// file's as they are read, never all held; the other kinds' after they came whole. How
+    /// many rows it changed (for a statement without rows) and the columns' names.
+    fn each(&mut self, sql: &str, refs: &[Option<&str>], sink: &mut Sink) -> Result<(u64, Vec<String>), String> {
+        match self {
+            Open::MySql(c) => c.execute_each(sql, refs, sink),
+            Open::Postgres(c) => c.execute_each(sql, refs, sink),
+            Open::Sqlite(c) => c.execute_each(sql, refs, sink),
+            other => {
+                let (r, _) = other.run(sql, refs, usize::MAX)?;
+                for row in r.rows {
+                    if !sink(&r.columns, row) {
+                        break;
+                    }
+                }
+                Ok((r.affected, r.columns))
+            }
+        }
+    }
+
     /// One statement on this open connection, its values in their places: its rows (at most
     /// `max`, and whether more came) or how many it changed.
     fn run(&mut self, sql: &str, refs: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {

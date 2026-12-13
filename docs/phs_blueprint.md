@@ -75,8 +75,18 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 > ตัวเลข 32-43 ms ครั้งแรกเป็นช่วงที่ VM เพิ่งเปิด บน Windows ทำซ้ำไม่ได้ (delayed ACK เป็นของ Linux ฝั่งเซิร์ฟเวอร์)
 > **จาก session คู่มือของ phai-phs (ลองกับฐานจริง):** SQL Server ใช้ `@P1` แทน `?` (แก้แล้ว: phs-db แปลงตาม `Connection::mark`),
 > `last_insert_id` ของ SQL Server ใช้ `@@IDENTITY` (SCOPE_IDENTITY ว่างหลัง sp_executesql); MySQL ใช้ได้ทั้งหมดรวมถึงต่อใหม่หลัง KILL
-> **ยังเหลือ:** `db` ใน `/etc/phs/sites/*.toml` ส่งเป็น `PHS_DB` ให้ `phs serve`; `phs new` ให้เว็บใหม่มี phs-db;
-> ทดสอบกับ MySQL (phai-sql server) และ PostgreSQL; อ่านทีละแถว (ตอนนี้ได้ทั้งผล หรือจำกัดด้วย `rows_max`)
+> **ที่เหลือทำแล้ว 2026-12-13 (เจ้านาย: "ทำ พ2 ที่เหลือต่อเลย"):**
+> - `phs serve`: `db` และ `db_key` ใน `/etc/phs/sites/*.toml` ส่งเป็น `PHS_DB` / `PHS_DB_KEY` ให้เว็บ; ไฟล์ตั้งค่าที่มีรหัสผ่าน
+>   แต่คนอื่นอ่านได้ ไม่เริ่มเว็บ (บอก `chmod 600`); ไฟล์ `.phdb` หรือกุญแจ SSH ที่อยู่นอกโฟลเดอร์ข้อมูลของเว็บ ไม่เริ่มเว็บ (กำแพง
+>   Landlock ไม่ให้เปิด) เว้นแต่ `wall = "0"`; เทสต์ `a_site_s_database_settings`, `what_a_database_address_holds`
+> - `phs new`: เว็บใหม่มี phs-db (`data/site.phdb` ไม่ต้องตั้งอะไร) และ `.phj` บอก `language = "phs"`; `--no-db` ไม่เอา; ไม่มี
+>   phai-studio ข้าง phai-phs: สร้างแบบไม่มีฐานข้อมูลและบอก ลองจริง: `phs new` แล้ว `phs dev` หน้าแรกตอบ และ `data/site.phdb`
+>   เกิดเอง (build ครั้งแรก 128 วินาที เพราะ phai-data); เทสต์ `a_new_site_with_its_database_and_without`
+> - อ่านทีละแถว: `Session::each` ใน phai-data, `Db::each` ใน phs-db: MySQL และ PostgreSQL ส่งต่อทีละแถวตามที่อ่านจากสาย
+>   ไฟล์ phai-sql ผ่าน `query_each`; SQL Server และ Firebird ยังได้ทั้งผลก่อน ใช้ `db` ซ้ำใน `each` เป็นข้อผิดพลาด ไม่ panic
+>   เทสต์: ไฟล์ 20,000 แถว, MySQL 8 จริง 5,000 แถว
+> - **ยังไม่ได้:** PostgreSQL จริง (ต้องให้เจ้านายสร้างผู้ใช้ทดสอบ: รหัสผ่าน postgres เป็นของเจ้านาย); phai-sql บอกชื่อคอลัมน์ตอนจบ query
+>   ไฟล์จึงดูแถวแรกก่อนหนึ่งรอบเพื่อเอาชื่อ (query ที่ต้องเรียงทั้งตารางก่อนแถวแรกทำสองรอบ) ขอ phai-sql: `query_each` ที่บอกชื่อก่อนแถวแรก
 
 - ทำตาม phai-phs blueprint ล1: `phs::db` บน phai-data (ตัวเดียวกับ Phai Database Studio) ไม่เขียนตัวต่อที่สอง
 - เว็บใหม่: `data/site.phdb` ใต้ `$PHS_DATA` เป็นค่าเริ่มต้น ไม่ต้องตั้งเซิร์ฟเวอร์ฐานข้อมูล เปลี่ยนเป็น MySQL หรือ

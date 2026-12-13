@@ -33,6 +33,17 @@ pub trait FileSession {
     fn query(&mut self, sql: &str, max: usize) -> Result<Vec<(Result1, bool)>, String>;
     /// One statement with `?` marks and `params` in their places.
     fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String>;
+    /// As [`FileSession::execute`], each row handed to `sink` as it is read; by default after
+    /// they came whole. How many rows it changed (for a statement without rows) and the columns.
+    fn execute_each(&mut self, sql: &str, params: &[Option<&str>], sink: &mut crate::Sink) -> Result<(u64, Vec<String>), String> {
+        let (r, _) = self.execute(sql, params, usize::MAX)?;
+        for row in r.rows {
+            if !sink(&r.columns, row) {
+                break;
+            }
+        }
+        Ok((r.affected, r.columns))
+    }
     /// As [`FileSession::query`], but what ran before a statement that failed is kept: the
     /// results so far, and the error. By default all or nothing.
     fn query_each(&mut self, sql: &str, max: usize) -> (Vec<(Result1, bool)>, Option<String>) {
@@ -175,6 +186,21 @@ impl FileSession for Session {
     fn execute(&mut self, sql: &str, params: &[Option<&str>], max: usize) -> Result<(Result1, bool), String> {
         let values: Vec<Value> = params.iter().map(|p| p.map(|s| Value::Text(s.to_string())).unwrap_or(Value::Null)).collect();
         self.run(sql, &values, max)
+    }
+
+    /// phai-sql's query_each: a row at a time from the file, never the whole result in memory.
+    fn execute_each(&mut self, sql: &str, params: &[Option<&str>], sink: &mut crate::Sink) -> Result<(u64, Vec<String>), String> {
+        let values: Vec<Value> = params.iter().map(|p| p.map(|s| Value::Text(s.to_string())).unwrap_or(Value::Null)).collect();
+        if !phai_sql::gives_rows(sql).unwrap_or(false) {
+            return Ok((self.0.execute(sql, &values).map_err(|e| e.to_string())? as u64, Vec::new()));
+        }
+        // phai-sql names the columns only when the query ends, and a row needs them as it
+        // comes: a first look that stops at the first row gives them (cheap, unless the query
+        // must sort everything before its first row: then it is done twice). Asked of phai-sql:
+        // query_each naming the columns first, and this look goes.
+        let names = self.0.query_each(sql, &values, &mut |_| false).map_err(|e| e.to_string())?;
+        self.0.query_each(sql, &values, &mut |row| sink(&names, row.iter().map(text).collect())).map_err(|e| e.to_string())?;
+        Ok((0, names))
     }
 }
 

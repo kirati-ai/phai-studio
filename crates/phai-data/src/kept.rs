@@ -195,6 +195,21 @@ impl Session {
         r
     }
 
+    /// One statement, its rows handed to `f` one at a time as they are read, none held here
+    /// (MySQL, PostgreSQL and files; the other kinds after they came whole); `f` gives `false`
+    /// to stop. Gives the columns' names (none found or many) and, for a statement without
+    /// rows, how many it changed. For a page or an export that must not hold a whole table.
+    pub fn each(&mut self, sql: &str, params: &[Option<&str>], f: &mut crate::Sink) -> Result<(Vec<String>, u64), String> {
+        let r = self.live()?.each(sql, params, f);
+        match r {
+            Ok((affected, columns)) => Ok((columns, affected)),
+            Err(e) => {
+                self.check_after();
+                Err(e)
+            }
+        }
+    }
+
     /// One statement that changes rows: how many it changed.
     pub fn execute(&mut self, sql: &str, params: &[Option<&str>]) -> Result<u64, String> {
         self.rows_max(sql, params, 0).map(|(r, _)| r.affected)
@@ -329,6 +344,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Rows a statement gives handed over one at a time: all of them, or until told to stop;
+    /// the columns' names even when no row is found; a statement without rows says how many.
+    fn each_on(s: &mut Session, n: usize) {
+        let mut seen = 0usize;
+        let mut last = None;
+        let (cols, _) = s
+            .each("SELECT id, name FROM big WHERE id > ? ORDER BY id", &[Some("0")], &mut |c, row| {
+                assert_eq!(c, ["id", "name"]);
+                seen += 1;
+                last = row[1].clone();
+                true
+            })
+            .unwrap();
+        assert_eq!((cols.as_slice(), seen), (["id".to_string(), "name".to_string()].as_slice(), n));
+        assert_eq!(last.as_deref(), Some(format!("ไผ่ {n}").as_str()));
+        let mut seen = 0;
+        s.each("SELECT id FROM big", &[], &mut |_, _| {
+            seen += 1;
+            seen < 10
+        })
+        .unwrap();
+        assert_eq!(seen, 10, "stopped at ten");
+        // the connection is ready for the next statement after a stop
+        assert_eq!(s.rows("SELECT count(*) FROM big", &[]).unwrap().rows[0][0].as_deref(), Some(n.to_string().as_str()));
+        let (cols, _) = s.each("SELECT id, name FROM big WHERE id < 0", &[], &mut |_, _| panic!("no row")).unwrap();
+        assert_eq!(cols, ["id", "name"]);
+        let (_, changed) = s.each("UPDATE big SET name = name WHERE id <= ?", &[Some("5")], &mut |_, _| true).unwrap();
+        assert!(changed == 5 || changed == 0, "{changed}: MySQL counts only rows it changed");
+    }
+
+    #[test]
+    fn rows_one_at_a_time_from_a_file() {
+        let (dir, c) = file("each");
+        let mut s = c.session().unwrap();
+        s.execute("CREATE TABLE big (id INTEGER PRIMARY KEY, name TEXT)", &[]).unwrap();
+        s.begin().unwrap();
+        for i in 1..=20_000 {
+            s.execute("INSERT INTO big VALUES (?, ?)", &[Some(&i.to_string()), Some(&format!("ไผ่ {i}"))]).unwrap();
+        }
+        s.commit().unwrap();
+        each_on(&mut s, 20_000);
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_transaction_is_kept_or_undone_whole() {
         let (dir, c) = file("tx");
@@ -431,6 +491,16 @@ mod tests {
         s.rollback().unwrap();
         assert_eq!(s.rows("SELECT count(*) FROM phai_one_piece WHERE name = ?", &[Some("ไผ่")]).unwrap().rows[0][0].as_deref(), Some("200"));
         s.execute("DROP TABLE phai_one_piece", &[]).unwrap();
+        // rows one at a time, as they come off the wire
+        s.execute("DROP TABLE IF EXISTS big", &[]).unwrap();
+        s.execute("CREATE TABLE big (id INT PRIMARY KEY, name VARCHAR(50))", &[]).unwrap();
+        s.begin().unwrap();
+        for i in 1..=5_000 {
+            s.execute("INSERT INTO big VALUES (?, ?)", &[Some(&i.to_string()), Some(&format!("ไผ่ {i}"))]).unwrap();
+        }
+        s.commit().unwrap();
+        each_on(&mut s, 5_000);
+        s.execute("DROP TABLE big", &[]).unwrap();
         drop(s);
         assert!(plain < Duration::from_millis(10) && marks < Duration::from_millis(10), "{plain:?} / {marks:?}: a statement waited for a delayed ACK");
     }
