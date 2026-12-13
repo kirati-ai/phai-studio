@@ -11,9 +11,10 @@ include!(concat!(env!("OUT_DIR"), "/templates.rs"));
 
 /// One template: its folder's name (`key`), the group it is listed under, its name and what it
 /// makes (English keys, Thai in `text.rs`), its first form, and the Phai libraries it needs beyond
-/// phai-ui.
+/// phai-ui; its language ([`crate::projfile::LANGUAGES`]), written at the head of the new `.phj`.
 pub struct Template {
     pub key: &'static str,
+    pub language: &'static str,
     pub group: &'static str,
     pub name: &'static str,
     pub about: &'static str,
@@ -22,13 +23,18 @@ pub struct Template {
 }
 
 const fn tpl(key: &'static str, group: &'static str, name: &'static str, about: &'static str, first: &'static str, libraries: &'static [&'static str]) -> Template {
-    Template { key, group, name, about, first, libraries }
+    let language = match key.as_bytes() {
+        b"phs-site" => "phs",
+        b"phone" => "rust-web",
+        _ => "rust",
+    };
+    Template { key, language, group, name, about, first, libraries }
 }
 
 /// Every template, in the order New Project lists them.
 pub const TEMPLATES: &[Template] = &[
     tpl("windows", "Basic", "Windows program", "A window with a menu, a toolbar and a status bar - the form opens filling the screen.", "main_window.phf", &[]),
-    tpl("phone", "Basic", "Phone app (PWA)", "A phone-sized form, its controls one under another; Build > Run on Phone shows it on a phone at once.", "main_window.phf", &[]),
+    tpl("phone", "Web", "Phone app (PWA)", "A phone-sized form, its controls one under another; Build > Run on Phone shows it on a phone at once.", "main_window.phf", &[]),
     tpl("mdi", "General", "Child forms program (MDI)", "A main window whose documents open inside it, with File, Window and Help menus.", "main_window.phf", &[]),
     tpl("dialog", "General", "Small dialog program", "One fixed-size window that converts lengths, a good first program.", "main_window.phf", &[]),
     tpl("tray", "General", "Tray program", "Starts hidden as an icon by the clock; its menu opens a small window or exits.", "main_window.phf", &[]),
@@ -65,8 +71,11 @@ pub fn preview(key: &str) -> Option<&'static [u8]> {
 /// must have no Cargo.toml.
 pub fn create(dir: &Path, key: &str) -> std::io::Result<PathBuf> {
     let first = create_files(dir, key)?;
-    // Its project file (.phj), so the folder opens in Phai Studio with a double-click.
+    // Its project file (.phj), so the folder opens in Phai Studio with a double-click; its language
+    // at its head (phs new writes the .phj of a site: the language is put in it)
     crate::projfile::write_new(dir)?;
+    let language = TEMPLATES.iter().find(|t| t.key == key).map_or("rust", |t| t.language);
+    crate::projfile::set_language(dir, language)?;
     Ok(first)
 }
 

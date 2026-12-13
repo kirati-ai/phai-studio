@@ -30,6 +30,10 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 
 ### พ1 F5 เปิดเว็บในหน้าต่างของ Phai Web Runtime
 
+> **ทำแล้ว 2026-12-13** โดยเปลี่ยนตามเจ้านาย: ภาษาอยู่บนหัว `.phj` (`language`) New Project ให้เลือกภาษาก่อน แทนตัวเลือก
+> "เว็บ (PWA)" ใน Build > Platform; reload ไม่ต้องแก้ phai-browser (หน้าของ phs dev โหลดตัวเองอยู่แล้ว ข้อ 4 ในส่วน 5 จึงตกไป);
+> ความผิดของ `.phs` ขึ้นใน Error List เพิ่มจากที่เขียนไว้ เทสต์จริง `a_site_opens_in_phai_web_runtime_and_reloads_itself`
+
 - **เว็บไซต์ไผ่ (`[package.metadata.phs]`):** `run_site` เปิด `phai-webapp.exe URL --title ชื่อเว็บ --icon` แทน
   `open_with_windows` เมื่อ `phai-webapp.exe` อยู่ข้าง Studio และ Runtime อยู่ในเครื่อง (`phai_webview_runtime()`)
 - **เว็บฟอร์ม (WebAssembly):** Build > Platform มีตัวเลือกที่สี่ **เว็บ (PWA)** ข้าง Windows, Linux, Linux ARM64

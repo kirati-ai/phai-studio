@@ -17,6 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging as wm;
 use crate::templates::{self, Template, GROUPS};
 
 const ID_SEARCH: i32 = 9;
+/// The language box: all, or one of `projfile::LANGUAGES` (as Visual Studio's "All languages").
+const ID_LANGUAGE: i32 = 11;
+/// Its width, in design pixels.
+const LANGUAGE_W: i32 = 200;
 const ID_LIST: i32 = 10;
 const ID_OK: i32 = 1;
 const ID_CANCEL: i32 = 2;
@@ -90,6 +94,9 @@ fn shadow(dc: Gdi::HDC, h: HWND, r: RECT, back: Color, radius: i32) {
 
 struct Dialog {
     rows: Vec<Row>,
+    /// The language chosen in its box; None: all.
+    language: Option<&'static str>,
+    search: HWND,
     chosen: Option<&'static Template>,
     answer: Option<&'static str>,
     done: bool,
@@ -145,8 +152,9 @@ pub fn choose(owner: HWND) -> Option<&'static str> {
     }
 }
 
-/// The list's lines for `filter` (words in the name or what it makes, either language).
-fn rows_for(filter: &str) -> Vec<Row> {
+/// The list's lines for `filter` (words in the name or what it makes, either language) in
+/// `language` (None: every language).
+fn rows_for(filter: &str, language: Option<&str>) -> Vec<Row> {
     let f = filter.trim().to_lowercase();
     let all = templates::available();
     let mut rows = Vec::new();
@@ -154,6 +162,7 @@ fn rows_for(filter: &str) -> Vec<Row> {
         let items: Vec<&&Template> = all
             .iter()
             .filter(|tp| tp.group == *g)
+            .filter(|tp| language.is_none_or(|l| tp.language == l))
             .filter(|tp| f.is_empty() || [tp.name, tp.about, t(tp.name), t(tp.about)].iter().any(|s| s.to_lowercase().contains(&f)))
             .collect();
         if items.is_empty() {
@@ -184,7 +193,12 @@ pub fn make(owner: HWND) -> HWND {
         win::move_to(head, px(LIST_X), px(14), px(LIST_W), px(24));
         let search = win::edit(hwnd, "", ID_SEARCH, font, false);
         phai_ui::props::placeholder(search, t("Search templates"));
-        win::move_to(search, px(LIST_X), px(44), px(LIST_W - 16), px(30));
+        win::move_to(search, px(LIST_X), px(44), px(LIST_W - 16 - LANGUAGE_W - 8), px(30));
+        // the language first: what the project is written in, at the head of its .phj
+        let names: Vec<&str> = std::iter::once(t("All languages")).chain(crate::projfile::LANGUAGES.iter().map(|l| t(l.1))).collect();
+        let language = win::combo(hwnd, ID_LANGUAGE, font, &names);
+        win::move_to(language, px(LIST_X + LIST_W - 16 - LANGUAGE_W), px(44), px(LANGUAGE_W), px(300));
+        win::combo_box_height(language, px(30));
         let list = wm::CreateWindowExW(Default::default(), PCWSTR(list_class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_TABSTOP | wm::WS_VSCROLL, 0, 0, 10, 10, Some(hwnd), Some(wm::HMENU(ID_LIST as isize as *mut _)), Some(win::instance()), None).unwrap_or_default();
         win::move_to(list, px(LIST_X - 8), px(82), px(LIST_W + 8), px(h - 82 - 68));
         // Its scroll bar dark in a dark theme, as the other lists'.
@@ -210,11 +224,11 @@ pub fn make(owner: HWND) -> HWND {
         let cancel = win::button(hwnd, t("Cancel"), ID_CANCEL, font, false);
         win::move_to(ok, px(w - 20 - 2 * 104 - 8), px(h - 46), px(104), px(30));
         win::move_to(cancel, px(w - 20 - 104), px(h - 46), px(104), px(30));
-        let rows = rows_for("");
+        let rows = rows_for("", None);
         // The cards' pictures, made the size a card shows them.
         let (tw, th) = thumb_size(list);
         let thumbs = templates::available().iter().filter_map(|tp| Some((tp.key, phai_ui::picture::Bitmap::from_bytes(templates::preview(tp.key)?, tw, th)?))).collect();
-        win::set_state(hwnd, Box::new(Dialog { rows, chosen: None, answer: None, done: false, top: 0, hot: None, list, thumbs, big_picture: None, name, about, group, font, bold, big }));
+        win::set_state(hwnd, Box::new(Dialog { rows, language: None, search, chosen: None, answer: None, done: false, top: 0, hot: None, list, thumbs, big_picture: None, name, about, group, font, bold, big }));
         // `PHAI_SHOT_TEMPLATE=<key>`: that one chosen, for a picture of it (`--templates`).
         let wanted = std::env::var("PHAI_SHOT_TEMPLATE").ok().and_then(|k| state(hwnd)?.rows.iter().position(|r| matches!(r, Row::Item(tp) if tp.key == k)));
         choose_row(hwnd, wanted.or_else(|| first_item(hwnd)));
@@ -557,10 +571,14 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         wm::WM_COMMAND => {
             match (win::loword(w.0) as i32, win::hiword(w.0)) {
-                (ID_SEARCH, 0x0300 /* EN_CHANGE */) => {
-                    let words = win::text_of(HWND(l.0 as *mut _));
+                (ID_SEARCH, 0x0300 /* EN_CHANGE */) | (ID_LANGUAGE, 1 /* CBN_SELCHANGE */) => {
+                    if win::loword(w.0) as i32 == ID_LANGUAGE {
+                        let i = win::combo_selected(HWND(l.0 as *mut _));
+                        d.language = (i > 0).then(|| crate::projfile::LANGUAGES.get(i as usize - 1).map(|l| l.0)).flatten();
+                    }
+                    let words = win::text_of(d.search);
                     let keep = d.chosen.map(|t| t.key);
-                    d.rows = rows_for(&words);
+                    d.rows = rows_for(&words, d.language);
                     d.top = 0;
                     let again = keep.and_then(|k| d.rows.iter().position(|r| matches!(r, Row::Item(x) if x.key == k)));
                     let k = again.or_else(|| first_item(h));
@@ -630,9 +648,19 @@ mod tests {
 
     #[test]
     fn search_keeps_groups_with_a_match() {
-        let rows = super::rows_for("");
+        let rows = super::rows_for("", None);
         assert!(rows.len() >= 2, "the two made in code at least");
-        let none = super::rows_for("no such template here");
+        let none = super::rows_for("no such template here", None);
         assert!(none.is_empty());
+        // a language: its templates only, under their groups
+        let sites = super::rows_for("", Some("phs"));
+        let items: Vec<&str> = sites.iter().filter_map(|r| if let super::Row::Item(t) = r { Some(t.key) } else { None }).collect();
+        assert_eq!(items, ["phs-site"]);
+        let web: Vec<&str> = super::rows_for("", Some("rust-web")).iter().filter_map(|r| if let super::Row::Item(t) = r { Some(t.key) } else { None }).collect();
+        assert_eq!(web, ["phone"]);
+        assert!(super::rows_for("", Some("rust")).iter().all(|r| !matches!(r, super::Row::Item(t) if t.language != "rust")));
+        for l in crate::projfile::LANGUAGES {
+            assert!(crate::text::THAI.iter().any(|(en, _)| *en == l.1), "no Thai for {:?}", l.1);
+        }
     }
 }

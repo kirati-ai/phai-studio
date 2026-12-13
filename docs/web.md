@@ -154,6 +154,12 @@ phai-studio web examples/devicepage
   `pages/index.phs` `index.rs`, `layouts/main.phs`, `public/site.css`) แล้วเปิด `pages/index.phs` ในตัวแก้ (สีของแท็กภาษาไผ่)
 - **เริ่ม (F5 หรือ Ctrl+F5)** ของโปรเจกต์ที่ Cargo.toml มี `[package.metadata.phs]`: `phs dev` ที่ 127.0.0.1 พอร์ตที่ว่าง บรรทัดของ phs
   ขึ้นใน Output เปิดเบราว์เซอร์เมื่อเว็บตอบ บันทึกไฟล์เมื่อไร phs build ใหม่เอง **หยุด** ปิดทั้ง phs และเว็บที่มันรัน
+- **เปิดในหน้าต่างของ Studio เอง** (2026-12-13, phs_blueprint พ1): เว็บขึ้นในหน้าต่างที่ Phai Web Runtime วาด (`phai-webapp.exe` ข้าง Studio)
+  ไม่ใช่เบราว์เซอร์ของเครื่อง หน้าเว็บของ `phs dev` โหลดตัวเองใหม่เมื่อ build ใหม่ **หยุด** ปิดหน้าต่างนั้นด้วย; ไม่มี Runtime หรือ phai-webapp
+  หรือ Options `web_in_browser = 1`: เปิดเบราว์เซอร์ของเครื่องแทน
+- **ผิดตรงไหน ขึ้นใน Error List:** ทั้งความผิดของหน้า (`pages/x.phs:3:9: ...`) และของ Rust ที่ phs ชี้กลับมาที่บรรทัดใน `.phs`
+  ดับเบิลคลิกแล้วไปบรรทัดนั้น build ผ่านแล้วรายการว่าง
+- **โปรเจกต์ Rust บนเว็บ** (`language = "rust-web"` ใน `.phj`, เช่น แอปมือถือ PWA): F5 สร้างสำหรับเว็บแล้วเปิดในหน้าต่างเดียวกันนี้ (Run as App)
 - หา `phs` จาก: ตัวแปร `PHS` (ที่อยู่ของ phs.exe), PATH, ข้าง phai-studio.exe ไม่มีก็บอกวิธีติดตั้ง ไม่ทำอะไรต่อ
 - โค้ด: `apps/studio/src/phs.rs`; เทสต์จริง `PHS=...\phs.exe cargo test -p phai-studio phs::tests -- --ignored` (สร้างเว็บ, build, ขอหน้าแรก, หยุด;
   38 วินาทีบนเครื่องของเจ้านาย 2026-12-13)

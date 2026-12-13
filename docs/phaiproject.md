@@ -14,6 +14,7 @@
 
 ```toml
 # Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md in phai-studio).
+language = "rust"
 name = "Phai OS"
 about = "ระบบปฏิบัติการของ Phai (Alpine + Rust) สองรุ่น: Phai Server และ Phai Desktop"
 cargo = "Cargo.toml"
@@ -23,6 +24,7 @@ repository = "https://github.com/kirati-ai/phai-os"
 
 | key | ความหมาย | ถ้าไม่ใส่ |
 |---|---|---|
+| `language` | ภาษาของ project อยู่บนหัวไฟล์ (เจ้านาย 2026-12-13): `rust` โปรแกรม Windows และ Linux, `rust-web` Rust บนเว็บ (WebAssembly, PWA), `phs` เว็บไซต์ภาษาไผ่ New Project ให้เลือกภาษาก่อน (ช่องข้างช่องค้นหา) แล้วเขียนให้ Start (F5) ทำตามนี้: `phs` รัน `phs dev`, `rust-web` สร้างสำหรับเว็บ ทั้งสองเปิดในหน้าต่างของ Phai Web Runtime | `phs` ถ้า Cargo.toml มี `[package.metadata.phs]` ไม่อย่างนั้น `rust` |
 | `name` | ชื่อที่คนอ่าน ไทยหรืออังกฤษก็ได้ แสดงในหน้าต่าง Project | ชื่อ folder |
 | `about` | บรรทัดเดียวบอกว่า project นี้คืออะไร | ว่าง |
 | `cargo` | `Cargo.toml` ของ project (crate หรือ workspace) นับจาก folder ของ `.phj` | `Cargo.toml` ใน folder นั้น หรือ folder ที่อยู่สูงขึ้นไป |

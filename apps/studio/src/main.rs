@@ -670,6 +670,11 @@ pub struct Studio {
     running: Option<std::process::Child>,
     /// What runs is `phs dev` of a website of ภาษาไผ่: Stop ends it with the site it started.
     running_site: bool,
+    /// The window a web runs in (phai-webapp, drawn by Phai Web Runtime): Stop closes it, a new
+    /// Start closes the one before. Shared with phs's reading thread, which opens it.
+    web_window: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
+    /// phs dev's lines read into the Error List while a site runs.
+    phs_errors: phs::Errors,
     /// rust-analyzer for the project of the code being edited.
     lsp: Option<phai_editor::lsp::Lsp>,
     /// The language servers one added (Tools > Options > Text Editor > Language Servers), each
@@ -989,6 +994,22 @@ extern "system" fn code_window_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 /// Whether Phai Web Runtime is not on this computer (docs/webview.md: where it is looked for).
 fn phai_webview_runtime_missing() -> bool {
     phai_webview_runtime().is_none()
+}
+
+/// A web at `url` in a window of its own drawn by Phai Web Runtime (phai-webapp beside Phai Studio),
+/// titled `title`; None when either is not on this computer, or Options says to use the person's
+/// browser (`web_in_browser`): the caller opens the browser then.
+fn open_web_window(url: &str, title: &str, icon: Option<&Path>) -> Option<std::process::Child> {
+    if setting("web_in_browser").as_deref() == Some("1") || phai_webview_runtime().is_none() {
+        return None;
+    }
+    let app = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("phai-webapp.exe"))).filter(|p| p.is_file())?;
+    let mut c = std::process::Command::new(app);
+    c.arg(url).arg("--title").arg(title);
+    if let Some(i) = icon {
+        c.arg("--icon").arg(i);
+    }
+    c.spawn().ok()
 }
 
 /// Where Phai Web Runtime is on this computer (`PHAI_WEB_RUNTIME`, else where it installs).
@@ -7112,7 +7133,15 @@ impl Studio {
                                         c.arg("--icon").arg(i);
                                     }
                                     match c.spawn() {
-                                        Ok(_) => self.say_status(&tf("Running {0} as an app", &[&title])),
+                                        Ok(child) => {
+                                            // one window at a time: the one before closed, Stop closes this one
+                                            if let Some(mut old) = self.web_window.lock().unwrap_or_else(|e| e.into_inner()).replace(child) {
+                                                let _ = old.kill();
+                                                let _ = old.wait();
+                                            }
+                                            self.say_bars();
+                                            self.say_status(&tf("Running {0} as an app", &[&title]))
+                                        }
                                         Err(e) => {
                                             win::message(Some(self.hwnd), &e.to_string(), t("Run as App"), wm::MB_ICONWARNING);
                                         }
@@ -7153,10 +7182,22 @@ impl Studio {
     }
 
     fn start_build(&mut self, then_run: bool) {
-        if then_run && self.run_site() {
+        if then_run && (self.run_site() || self.run_on_web()) {
             return;
         }
         self.start_job_run(cargo::Job::Build, false, then_run);
+    }
+
+    /// Start of a project written for the web (`language = "rust-web"` in its .phj): its forms built
+    /// for the web and run in Phai Web Runtime's window (Run as App). False for any other project.
+    fn run_on_web(&mut self) -> bool {
+        let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else { return false };
+        if projfile::language_of(&dir) != "rust-web" {
+            return false;
+        }
+        self.stop();
+        self.build_web(WebRun::App);
+        true
     }
 
     /// Start of a website of ภาษาไผ่ (its Cargo.toml has `[package.metadata.phs]`): `phs dev` at a
@@ -7164,13 +7205,14 @@ impl Studio {
     /// again on every save. False when the project is not a site (Start goes on as for a program).
     fn run_site(&mut self) -> bool {
         let Some(dir) = self.doc.path.as_deref().and_then(cargo::project_of) else { return false };
-        if !phs::is_site(&dir) {
+        if projfile::language_of(&dir) != "phs" {
             return false;
         }
         if self.doc.dirty && setting("save_before_build").as_deref() != Some("0") && !self.save(false) {
             return true;
         }
         self.stop();
+        self.phs_errors = phs::Errors::default();
         let listen = phs::free_address();
         if let Some(b) = self.bottom.as_ref() {
             b.clear_output();
@@ -7180,12 +7222,18 @@ impl Studio {
         self.show_errors(true);
         let target = self.hwnd.0 as isize;
         let line = move |l: String| cargo::post_output(target, l);
-        // on phs's reading thread: the shell wants COM there before it opens the browser
-        let open = |url: String| {
-            unsafe {
-                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        // on phs's reading thread, once the site answers: Phai Web Runtime's window (its title the
+        // site's), else the person's browser (the shell wants COM on this thread before it opens it)
+        let window = self.web_window.clone();
+        let title = cargo::table_field(&std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default(), "[package.metadata.phs]", "title").or_else(|| cargo::package_name(&dir)).unwrap_or_default();
+        let open = move |url: String| match open_web_window(&url, &title, None) {
+            Some(c) => *window.lock().unwrap_or_else(|e| e.into_inner()) = Some(c),
+            None => {
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+                }
+                open_with_windows(&url)
             }
-            open_with_windows(&url)
         };
         match phs::dev(&dir, &listen, line, open) {
             Ok(child) => {
@@ -7908,7 +7956,7 @@ impl Studio {
     /// F5: build the project as Debug, then run it under the debugger.
     fn start_debugging(&mut self) {
         // a website of ภาษาไผ่: run as Ctrl+F5 does (its pages are debugged in the browser)
-        if self.run_site() {
+        if self.run_site() || self.run_on_web() {
             return;
         }
         let was = self.release;
@@ -8669,6 +8717,11 @@ impl Studio {
     }
 
     fn stop(&mut self) {
+        // the web's window goes with what it showed
+        if let Some(mut w) = self.web_window.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = w.kill();
+            let _ = w.wait();
+        }
         if let Some(mut child) = self.running.take() {
             if std::mem::take(&mut self.running_site) {
                 phs::stop(&mut child);
@@ -11474,6 +11527,20 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             if let Some(b) = s.bottom.as_ref() {
                 b.add_line(&line);
             }
+            // a site's build ended: what phs found, in the Error List at the `.phs` lines
+            if s.running_site {
+                let dir = s.doc.path.as_deref().and_then(cargo::project_of);
+                if let Some(found) = dir.and_then(|d| s.phs_errors.take(&d, &line)) {
+                    let errors = found.iter().filter(|d| d.error).count();
+                    s.diagnostics = found;
+                    s.fill_errors();
+                    if errors > 0 && setting("errors_forward").as_deref() != Some("0") {
+                        if let Some(b) = s.bottom.as_ref() {
+                            b.show_tab(0);
+                        }
+                    }
+                }
+            }
             LRESULT(0)
         }
         WM_EVENT_METHOD => {
@@ -12083,6 +12150,8 @@ fn main() {
             building: false,
             running: None,
             running_site: false,
+            web_window: Default::default(),
+            phs_errors: phs::Errors::default(),
             lsp: None,
             more_lsp: Vec::new(),
             lsp_failed: Vec::new(),

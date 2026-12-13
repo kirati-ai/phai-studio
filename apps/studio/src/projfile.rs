@@ -11,9 +11,20 @@ pub const PROJECT_EXT: &str = "phj";
 /// A workspace file's extension: Phai Workspace.
 pub const WORKSPACE_EXT: &str = "phw";
 
+/// The languages a project is written in (`language` in its `.phj`): its key, its name (English,
+/// Thai in text.rs), and how Start runs it.
+pub const LANGUAGES: [(&str, &str); 3] = [
+    ("rust", "Rust (Windows and Linux programs)"),
+    ("rust-web", "Rust on the web (WebAssembly, PWA)"),
+    ("phs", "ภาษาไผ่ · PHS (websites)"),
+];
+
 /// A `.phj`: one project.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Project {
+    /// What the project is written in ([`LANGUAGES`]): `rust`, `rust-web`, `phs`; empty = `rust`
+    /// (or `phs` for a site made before the key, known by its Cargo.toml: [`language_of`]).
+    pub language: String,
     /// The name people read (Thai or English); the folder's name when empty.
     pub name: String,
     /// One line on what the project is.
@@ -124,6 +135,7 @@ impl Project {
             match l {
                 Line::Table(name) => return Err(format!("a project file has no [[{name}]]")),
                 Line::Pair(k, v) => match k.as_str() {
+                    "language" => p.language = v,
                     "name" => p.name = v,
                     "about" => p.about = v,
                     "cargo" => p.cargo = v,
@@ -142,7 +154,7 @@ impl Project {
     /// The text of a `.phj`: what is set, in a fixed order, under a line saying what the file is.
     pub fn write(&self) -> String {
         let mut out = String::from("# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md).\n");
-        for (k, v) in [("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository), ("icons", &self.icons), ("cursors", &self.cursors)] {
+        for (k, v) in [("language", &self.language), ("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository), ("icons", &self.icons), ("cursors", &self.cursors)] {
             if !v.is_empty() {
                 out += &format!("{k} = {}\n", quote(v));
             }
@@ -284,6 +296,30 @@ pub fn write_new(dir: &Path) -> std::io::Result<()> {
     std::fs::write(dir.join(format!("{name}.{PROJECT_EXT}")), p.write())
 }
 
+/// Puts `language = "..."` at the head of the `.phj` in `dir` (after its comment lines), or changes
+/// the one there; every other line stays as it is, keys a newer Studio wrote among them.
+pub fn set_language(dir: &Path, language: &str) -> std::io::Result<()> {
+    let Some(file) = project_file_in(dir) else { return Ok(()) };
+    let text = std::fs::read_to_string(&file)?;
+    let line = format!("language = {}", quote(language));
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if let Some(l) = lines.iter_mut().find(|l| l.trim_start().starts_with("language") && l.trim_start()["language".len()..].trim_start().starts_with('=')) {
+        *l = line;
+    } else {
+        let at = lines.iter().take_while(|l| l.trim_start().starts_with('#')).count();
+        lines.insert(at, line);
+    }
+    let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    std::fs::write(&file, lines.join(nl) + nl)
+}
+
+/// The language of the project in `dir`: its `.phj`'s; without one, `phs` for a site of ภาษาไผ่
+/// (`[package.metadata.phs]`), else `rust`.
+pub fn language_of(dir: &Path) -> String {
+    let said = project_in(dir).map(|p| p.language.trim().to_string()).filter(|l| !l.is_empty());
+    said.unwrap_or_else(|| if crate::phs::is_site(dir) { "phs".into() } else { "rust".into() })
+}
+
 /// The project in `dir`, if it has a project file that reads.
 pub fn project_in(dir: &Path) -> Option<Project> {
     project_file_in(dir).and_then(|p| Project::read(&p).ok())
@@ -314,7 +350,7 @@ later = "a key a newer Studio writes"
 
     #[test]
     fn a_project_written_reads_back_the_same() {
-        let p = Project { name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into(), icons: "assets/icons".into(), cursors: "assets/cursors".into() };
+        let p = Project { language: String::new(), name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into(), icons: "assets/icons".into(), cursors: "assets/cursors".into() };
         let text = p.write();
         assert!(text.starts_with("# Phai Studio project"), "{text}");
         assert!(!text.contains("open ="), "what is not set is not written: {text}");
@@ -387,6 +423,31 @@ path = "phai-sql"
         write_new(&fresh).unwrap();
         let p = Project::read(&fresh.join("fresh.phj")).unwrap();
         assert_eq!((p.name.as_str(), p.cargo.as_str()), ("fresh", "Cargo.toml"), "a new project's file names the folder and its Cargo.toml");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A project's language at the head of its `.phj`: put under its comment lines, changed in
+    /// place, the other lines (a newer Studio's keys too) kept; read back; without one, a site by its
+    /// Cargo.toml, else Rust.
+    #[test]
+    fn a_project_says_its_language_first() {
+        let dir = std::env::temp_dir().join(format!("phai-projfile-lang-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(language_of(&dir), "rust", "nothing there: Rust");
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\n\n[package.metadata.phs]\n").unwrap();
+        assert_eq!(language_of(&dir), "phs", "a site made before the key");
+        let phj = dir.join(format!("{}.phj", dir.file_name().unwrap().to_string_lossy()));
+        std::fs::write(&phj, "# Phai Studio project\r\n# second comment\r\nname = \"ร้าน\"\r\nlater = \"a newer key\"\r\n").unwrap();
+        set_language(&dir, "rust-web").unwrap();
+        assert_eq!(std::fs::read_to_string(&phj).unwrap(), "# Phai Studio project\r\n# second comment\r\nlanguage = \"rust-web\"\r\nname = \"ร้าน\"\r\nlater = \"a newer key\"\r\n");
+        assert_eq!(language_of(&dir), "rust-web", "the .phj says it, over Cargo.toml");
+        set_language(&dir, "phs").unwrap();
+        let text = std::fs::read_to_string(&phj).unwrap();
+        assert_eq!(text.matches("language").count(), 1, "changed in place: {text}");
+        assert_eq!(project_in(&dir).unwrap().language, "phs");
+        assert!(Project { language: "phs".into(), name: "x".into(), ..Project::default() }.write().lines().nth(1) == Some("language = \"phs\""), "written first");
+        assert!(LANGUAGES.iter().any(|l| l.0 == "rust") && LANGUAGES.len() == 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
