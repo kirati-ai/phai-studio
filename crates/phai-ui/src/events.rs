@@ -126,6 +126,13 @@ pub struct MouseEventArgs {
     pub pen: Option<crate::sys::Pen>,
 }
 
+/// The program started again while this form runs (its `another_instance` event): what that copy was
+/// started with. The copy has ended; this window is in front.
+#[derive(Debug, Default, Clone)]
+pub struct AnotherInstanceEventArgs {
+    pub args: Vec<String>,
+}
+
 /// The form about to close - WinForms' FormClosingEventArgs.
 #[derive(Debug, Default)]
 pub struct ClosingEventArgs {

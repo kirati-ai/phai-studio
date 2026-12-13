@@ -3,7 +3,7 @@
 //! Its controls are objects, as WinForms': `ui.name.text()`, `ui.customers.items_add(...)`.
 
 use crate::main_window_ui::{MainWindowEvents, MainWindowUi};
-use phai_ui::prelude::{AppCommand, AppCommandEventArgs};
+use phai_ui::prelude::{AnotherInstanceEventArgs, AppCommand, AppCommandEventArgs};
 use phai_ui::text::tf;
 
 #[derive(Default)]
@@ -40,6 +40,11 @@ impl MainWindowEvents for MainWindow {
     /// Something copied, here or in another program (the test `side_button` copies from outside).
     fn something_copied(&mut self, ui: &MainWindowUi) {
         ui.set_title("Customers - copied");
+    }
+
+    /// The program started again: one window at a time, this one told what the other was given.
+    fn started_again(&mut self, ui: &MainWindowUi, e: &AnotherInstanceEventArgs) {
+        ui.set_title(&format!("Customers - again: {}", e.args.join(" ")));
     }
 
     fn new_customer(&mut self, ui: &MainWindowUi) {

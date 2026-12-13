@@ -808,6 +808,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("ภาษาไผ่ (phs) is not installed: put phs.exe on PATH or beside Phai Studio, or set PHS to its path (phai-phs: cargo build --release -p phs)", "ยังไม่ได้ติดตั้งภาษาไผ่ (phs): วาง phs.exe ไว้ใน PATH หรือข้าง Phai Studio หรือตั้ง PHS เป็นที่อยู่ของมัน (phai-phs: cargo build --release -p phs)"),
     ("this folder already has a Cargo.toml", "โฟลเดอร์นี้มี Cargo.toml อยู่แล้ว"),
     ("phs dev {0} at http://{1}/ - every save builds it again", "phs dev {0} ที่ http://{1}/ - บันทึกเมื่อไรก็ build ใหม่"),
+    ("The program was started again while this window runs: one copy at a time, the second ends and this window comes to the front with its e.args (a file to open). The form's run() asks for one copy when this event is used (Windows; not on the web).", "เปิดโปรแกรมซ้ำขณะหน้าต่างนี้เปิดอยู่: เปิดได้ทีละตัว ตัวที่สองจบไป หน้าต่างนี้ขึ้นมาข้างหน้าพร้อม e.args ของมัน (ไฟล์ที่จะเปิด) เมื่อใช้ event นี้ run() ของฟอร์มจะขอให้มีตัวเดียว (Windows; บนเว็บไม่มี)"),
     ("Something was copied, in this program or another: make a Paste button usable or not at once (Windows; not on the web).", "มีการคัดลอก ในโปรแกรมนี้หรือโปรแกรมอื่น: ทำให้ปุ่มวางใช้ได้หรือไม่ได้ทันที (Windows; บนเว็บไม่มี)"),
     ("Error bars", "แถบค่าคลาดเคลื่อน"),
     ("Value position", "ที่วางค่า"),

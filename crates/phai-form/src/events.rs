@@ -21,6 +21,7 @@ pub enum Args {
     Node,
     Point,
     AppCommand,
+    Another,
 }
 
 impl Args {
@@ -40,6 +41,7 @@ impl Args {
             Args::Node => Some("phai_ui::events::NodeEventArgs"),
             Args::Point => Some("phai_ui::events::PointEventArgs"),
             Args::AppCommand => Some("phai_ui::events::AppCommandEventArgs"),
+            Args::Another => Some("phai_ui::events::AnotherInstanceEventArgs"),
         }
     }
 }
@@ -151,6 +153,7 @@ pub const FORM: &[EventSpec] = &[
     ev("menu_start", "MenuStart", Args::None, &[], Source::Form, "The menu bar is being used: a menu opened from it, or Alt pressed."),
     ev("menu_complete", "MenuComplete", Args::None, &[], Source::Form, "The menu bar is no longer being used."),
     ev("app_command", "AppCommand", Args::AppCommand, &[], Source::Form, "The mouse's side buttons (back, forward) or a keyboard's browser and media keys, wherever the focus is in the window - e.command (Back, Forward, PlayPause...); e.set_handled() when the program did it, else Windows goes on with it."),
+    ev("another_instance", "AnotherInstance", Args::Another, &[], Source::Form, "The program was started again while this window runs: one copy at a time, the second ends and this window comes to the front with its e.args (a file to open). The form's run() asks for one copy when this event is used (Windows; not on the web)."),
     ev("clipboard_changed", "ClipboardChanged", Args::None, &[], Source::Form, "Something was copied, in this program or another: make a Paste button usable or not at once (Windows; not on the web)."),
     ev("toolbar_item_clicked", "ItemClicked", Args::Item, &[], Source::Form, "A toolbar button clicked - e.index, its place on the toolbar from 0 (separators count)."),
 ];

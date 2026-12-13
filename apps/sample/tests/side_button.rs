@@ -12,6 +12,9 @@ use windows::Win32::UI::WindowsAndMessaging as wm;
 const WM_APPCOMMAND: u32 = 0x0319;
 const FAPPCOMMAND_MOUSE: isize = 0x8000;
 
+/// The sample opens one window at a time (its `another_instance`): its tests take turns.
+static ONE_SAMPLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The program's main window, once it is there.
 fn main_window(pid: u32) -> Option<HWND> {
     struct Look {
@@ -55,6 +58,7 @@ fn press(control: HWND, command: isize) -> isize {
 #[test]
 #[ignore = "runs the program and shows its window for a moment"]
 fn side_buttons_reach_the_form_from_a_control() {
+    let _turn = ONE_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_phai-sample")).spawn().unwrap();
     let result = std::panic::catch_unwind(|| {
         let main = main_window(child.id()).expect("the window opens");
@@ -80,6 +84,7 @@ fn side_buttons_reach_the_form_from_a_control() {
 #[test]
 #[ignore = "runs the program and shows its window for a moment; puts words on the clipboard"]
 fn a_copy_in_another_program_reaches_the_form() {
+    let _turn = ONE_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_phai-sample")).spawn().unwrap();
     let result = std::panic::catch_unwind(|| {
         let main = main_window(child.id()).expect("the window opens");
@@ -94,6 +99,33 @@ fn a_copy_in_another_program_reaches_the_form() {
     });
     let _ = child.kill();
     let _ = child.wait();
+    if let Err(e) = result {
+        std::panic::resume_unwind(e);
+    }
+}
+
+/// AnotherInstance: the sample started again gives its arguments to the window already open and
+/// ends; that window says what it was given.
+#[test]
+#[ignore = "runs the program twice and shows its window for a moment"]
+fn a_second_copy_hands_over_to_the_window_open() {
+    let _turn = ONE_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut first = std::process::Command::new(env!("CARGO_BIN_EXE_phai-sample")).spawn().unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let main = main_window(first.id()).expect("the window opens");
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        let second = std::process::Command::new(env!("CARGO_BIN_EXE_phai-sample")).args(["ไฟล์ ใหม่.txt", "--x"]).status().unwrap();
+        assert!(second.success(), "the second copy ended by itself");
+        assert!(started.elapsed() < Duration::from_secs(5), "and at once: {:?}", started.elapsed());
+        let start = Instant::now();
+        while !title(main).starts_with("Customers - again") && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(title(main), "Customers - again: ไฟล์ ใหม่.txt --x");
+    });
+    let _ = first.kill();
+    let _ = first.wait();
     if let Err(e) = result {
         std::panic::resume_unwind(e);
     }

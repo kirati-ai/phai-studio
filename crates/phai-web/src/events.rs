@@ -74,6 +74,13 @@ pub struct Pen {
     pub touching: bool,
 }
 
+/// The program started again (Windows' `another_instance`): never on the web, a page is opened as
+/// many times as the person likes.
+#[derive(Debug, Default, Clone)]
+pub struct AnotherInstanceEventArgs {
+    pub args: Vec<String>,
+}
+
 /// The form about to close - WinForms' FormClosingEventArgs.
 #[derive(Debug, Default)]
 pub struct ClosingEventArgs {

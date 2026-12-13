@@ -90,6 +90,7 @@ pub trait MainWindowEvents {
     fn save(&mut self, ui: &MainWindowUi) {}
     fn name_changed(&mut self, ui: &MainWindowUi) {}
     fn customer_chosen(&mut self, ui: &MainWindowUi) {}
+    fn started_again(&mut self, ui: &MainWindowUi, e: &phai_ui::events::AnotherInstanceEventArgs) {}
     fn side_button(&mut self, ui: &MainWindowUi, e: &phai_ui::events::AppCommandEventArgs) {}
     fn something_copied(&mut self, ui: &MainWindowUi) {}
 }
@@ -104,6 +105,11 @@ struct Host<E> {
 impl MainWindowUi {
     /// Makes the window and runs it until it is closed.
     pub fn run<E: MainWindowEvents + 'static>(events: E) {
+        // AnotherInstance: one copy at a time; a second gives this one its arguments and ends
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if !phai_ui::sys::single_instance(concat!(env!("CARGO_PKG_NAME"), ".MainWindow"), &args) {
+            return;
+        }
         let hwnd = Self::create(events);
         win::run_loop(Some(hwnd));
     }
@@ -163,6 +169,7 @@ impl MainWindowUi {
                 None => wm::CreateWindowExW(ex, PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr()), style, wm::CW_USEDEFAULT, wm::CW_USEDEFAULT, 100, 100, owner, Some(Self::menu()), Some(win::instance()), None).unwrap_or_default(),
             };
             phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, true);
+            phai_ui::sys::listen_for_others(hwnd.0 as isize);
             let ui = Self::build(hwnd);
             let mut host = Box::new(Host { ui, events, main });
             host.events.loaded(&host.ui);
@@ -503,6 +510,13 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
         }
         phai_ui::sys::WM_CLIPBOARDUPDATE => {
             host.events.something_copied(&host.ui);
+            LRESULT(0)
+        }
+        phai_ui::sys::WM_ANOTHER => {
+            // the program started again: each later copy's arguments, oldest first
+            for args in phai_ui::sys::others() {
+                host.events.started_again(&host.ui, &phai_ui::events::AnotherInstanceEventArgs { args });
+            }
             LRESULT(0)
         }
         0x0319 => {

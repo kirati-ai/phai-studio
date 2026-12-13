@@ -492,6 +492,13 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     let _ = writeln!(w, "impl {ui} {{");
     let _ = writeln!(w, "    /// Makes the window and runs it until it is closed.");
     let _ = writeln!(w, "    pub fn run<E: {events} + 'static>(events: E) {{");
+    if f.form.events.contains_key("another_instance") {
+        let _ = writeln!(w, "        // AnotherInstance: one copy at a time; a second gives this one its arguments and ends");
+        let _ = writeln!(w, "        let args: Vec<String> = std::env::args().skip(1).collect();");
+        let _ = writeln!(w, "        if !phai_ui::sys::single_instance(concat!(env!(\"CARGO_PKG_NAME\"), \".{}\"), &args) {{", f.form.name);
+        let _ = writeln!(w, "            return;");
+        let _ = writeln!(w, "        }}");
+    }
     let _ = writeln!(w, "        let hwnd = Self::create(events);");
     let _ = writeln!(w, "        win::run_loop(Some(hwnd));");
     let _ = writeln!(w, "    }}");
@@ -658,6 +665,9 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
     }
     if fm.events.contains_key("clipboard_changed") {
         let _ = writeln!(w, "            phai_ui::sys::listen_to_clipboard(hwnd.0 as isize, true);");
+    }
+    if fm.events.contains_key("another_instance") {
+        let _ = writeln!(w, "            phai_ui::sys::listen_for_others(hwnd.0 as isize);");
     }
     if fm.flag("allow_drop", false) || fm.events.contains_key("drag_drop") {
         let _ = writeln!(w, "            phai_ui::props::allow_drop(hwnd, true);");
@@ -1815,6 +1825,15 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
         let _ = writeln!(w, "            LRESULT(0)");
         let _ = writeln!(w, "        }}");
     }
+    if let Some(h) = form_ev("another_instance") {
+        let _ = writeln!(w, "        phai_ui::sys::WM_ANOTHER => {{");
+        let _ = writeln!(w, "            // the program started again: each later copy's arguments, oldest first");
+        let _ = writeln!(w, "            for args in phai_ui::sys::others() {{");
+        let _ = writeln!(w, "                host.events.{h}(&host.ui, &phai_ui::events::AnotherInstanceEventArgs {{ args }});");
+        let _ = writeln!(w, "            }}");
+        let _ = writeln!(w, "            LRESULT(0)");
+        let _ = writeln!(w, "        }}");
+    }
     if let Some(h) = form_ev("app_command") {
         let _ = writeln!(w, "        0x0319 => {{");
         let _ = writeln!(w, "            // WM_APPCOMMAND: side buttons, browser and media keys, from any control in the window.");
@@ -2050,6 +2069,7 @@ pub fn args_hint(param: &str) -> Option<&'static str> {
         "FileOkEventArgs" => "// e.file(): the file chosen; e.cancel() - the dialog stays open",
         "PaintEventArgs" => "// e.clear(\"white\"); e.fill_rect(x, y, w, h, \"#12855f\"); e.draw_line(x1, y1, x2, y2, \"gray\"); e.draw_text(\"Hello\", x, y, \"black\"); e.width, e.height",
         "AppCommandEventArgs" => "// e.command: AppCommand::Back, Forward, Refresh, PlayPause, NextTrack...; e.set_handled() - the program did it",
+        "AnotherInstanceEventArgs" => "// e.args: what the second copy was started with (a file to open); this window is in front already",
         "PrintPageEventArgs" => "// e.margin_bounds: where to print; e.set_font(\"Leelawadee UI\", 12, false, false); e.draw_text(\"...\", x, y); e.page; e.set_has_more_pages(true) - another page follows",
         _ => return None,
     })
@@ -2411,6 +2431,28 @@ legend_text = \"Gust\"
         assert!(generate(&FormFile::new("Plain"), &Options::default()).find("0x0319").is_none(), "a form without it leaves it to Windows");
     }
 
+    /// AnotherInstance: run() asks for one copy (the crate's and the form's name), the window listens
+    /// for the others, and each one's arguments reach the method; a form without it runs as many
+    /// copies as are started.
+    #[test]
+    fn a_second_copy_reaches_the_form() {
+        let mut f = FormFile::new("Mail");
+        f.form.events.insert("another_instance".into(), "started_again".into());
+        assert!(f.check().is_empty(), "{:?}", f.check());
+        let code = generate(&f, &Options::default());
+        assert!(code.contains("fn started_again(&mut self, ui: &MailUi, e: &phai_ui::events::AnotherInstanceEventArgs)"), "{code}");
+        let run = &code[code.find("pub fn run<").unwrap()..];
+        let run = &run[..run.find("win::run_loop").unwrap()];
+        assert!(run.contains("if !phai_ui::sys::single_instance(concat!(env!(\"CARGO_PKG_NAME\"), \".Mail\"), &args) {"), "{run}");
+        assert!(code.contains("phai_ui::sys::listen_for_others(hwnd.0 as isize);"));
+        let arm = &code[code.find("        phai_ui::sys::WM_ANOTHER => {").expect("heard")..];
+        assert!(arm.contains("host.events.started_again(&host.ui, &phai_ui::events::AnotherInstanceEventArgs { args });"), "{arm}");
+        let plain = generate(&FormFile::new("Plain"), &Options::default());
+        assert!(!plain.contains("single_instance") && !plain.contains("WM_ANOTHER"));
+        let web = crate::web::generate(&f);
+        assert!(!web.contains("single_instance"), "the web opens as many as the person likes");
+    }
+
     /// ClipboardChanged: the form listens from its making to its end, and its method hears each copy.
     #[test]
     fn a_form_hears_when_something_is_copied() {
@@ -2597,7 +2639,7 @@ legend_text = \"Gust\"
         assert!(keyed.find("#![allow").unwrap() < keyed.find("use ").unwrap());
         assert_eq!(with_allow_unused("//! A\r\n//! B\r\nuse x;\r\n"), format!("//! A\r\n//! B\r\n{ALLOW_UNUSED}\r\nuse x;\r\n"));
         assert_eq!(with_allow_unused(&keyed), keyed, "once");
-        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint, crate::events::Args::Node, crate::events::Args::Point, crate::events::Args::AppCommand] {
+        for a in [crate::events::Args::Key, crate::events::Args::KeyPress, crate::events::Args::Mouse, crate::events::Args::Closing, crate::events::Args::Item, crate::events::Args::Files, crate::events::Args::Print, crate::events::Args::FileOk, crate::events::Args::Paint, crate::events::Args::Node, crate::events::Args::Point, crate::events::Args::AppCommand, crate::events::Args::Another] {
             assert!(a.param().and_then(args_hint).is_some(), "{a:?} has its hint");
         }
     }
