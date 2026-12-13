@@ -85,6 +85,10 @@ pub struct Conn {
     seq: u8,
     pub server_version: String,
     tls: bool,
+    /// Packets that get no answer (COM_STMT_CLOSE), sent in front of the next command in one
+    /// write rather than alone: a piece sent alone before the next one makes a relay with
+    /// Nagle on (sshd to a forwarded port) wait for the server's delayed ACK, 40 ms on Linux.
+    later: Vec<u8>,
 }
 
 fn err(s: impl Into<String>) -> String {
@@ -234,7 +238,7 @@ impl Conn {
         tcp.set_read_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         tcp.set_write_timeout(Some(Duration::from_secs(60))).map_err(io)?;
         let _ = tcp.set_nodelay(true);
-        let mut c = Conn { s: Stream::Plain(tcp), seq: 0, server_version: String::new(), tls: false };
+        let mut c = Conn { s: Stream::Plain(tcp), seq: 0, server_version: String::new(), tls: false, later: Vec::new() };
         // The server speaks first.
         let hello = c.read_packet()?;
         if hello.first() == Some(&0xFF) {
@@ -385,26 +389,34 @@ impl Conn {
         }
     }
 
+    /// One packet (split as the protocol says when it is 16 MB or more) and what waits in
+    /// `later`, sent in one write: through SSH every write is a piece of its own, and a request
+    /// in pieces waits for a delayed ACK at the relay (32-43 ms a statement, seen 2026-12-13).
     fn write_packet(&mut self, payload: &[u8]) -> Result<(), String> {
+        let mut out = std::mem::take(&mut self.later);
+        self.frame(&mut out, payload);
+        self.s.write_all(&out).map_err(io)?;
+        self.s.flush().map_err(io)
+    }
+
+    /// The packet `payload` as it goes on the wire, after what is in `out`.
+    fn frame(&mut self, out: &mut Vec<u8>, payload: &[u8]) {
+        out.reserve(payload.len() + 8);
         let mut chunks = payload.chunks(0xFF_FFFF).peekable();
         if payload.is_empty() {
-            let head = [0, 0, 0, self.seq];
+            out.extend_from_slice(&[0, 0, 0, self.seq]);
             self.seq = self.seq.wrapping_add(1);
-            self.s.write_all(&head).map_err(io)?;
         }
         while let Some(c) = chunks.next() {
             let n = c.len();
-            let head = [n as u8, (n >> 8) as u8, (n >> 16) as u8, self.seq];
+            out.extend_from_slice(&[n as u8, (n >> 8) as u8, (n >> 16) as u8, self.seq]);
             self.seq = self.seq.wrapping_add(1);
-            self.s.write_all(&head).map_err(io)?;
-            self.s.write_all(c).map_err(io)?;
+            out.extend_from_slice(c);
             if n == 0xFF_FFFF && chunks.peek().is_none() {
-                let head = [0, 0, 0, self.seq];
+                out.extend_from_slice(&[0, 0, 0, self.seq]);
                 self.seq = self.seq.wrapping_add(1);
-                self.s.write_all(&head).map_err(io)?;
             }
         }
-        self.s.flush().map_err(io)
     }
 
     // --- queries -------------------------------------------------------------------------------
@@ -685,11 +697,14 @@ impl Conn {
         result
     }
 
+    /// COM_STMT_CLOSE has no answer: it goes in front of the next command (or COM_QUIT).
     fn close_statement(&mut self, id: u32) {
         self.seq = 0;
         let mut p = vec![0x19];
         p.extend_from_slice(&id.to_le_bytes());
-        let _ = self.write_packet(&p);
+        let mut later = std::mem::take(&mut self.later);
+        self.frame(&mut later, &p);
+        self.later = later;
     }
 }
 

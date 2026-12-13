@@ -353,4 +353,85 @@ mod tests {
         drop(s);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// A relay as sshd is to a forwarded port: every piece the client writes is written on to
+    /// the server as it came, with Nagle's algorithm on (sshd sets no TCP_NODELAY there). A
+    /// request sent in several writes then waits for the server's delayed ACK (40 ms on Linux)
+    /// before its last piece goes: what made phs-db 32-43 ms a statement through SSH.
+    fn nagle_relay(server: std::net::SocketAddr) -> std::net::SocketAddr {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                c.set_nodelay(true).unwrap();
+                let s = std::net::TcpStream::connect(server).unwrap();
+                s.set_nodelay(false).unwrap();
+                let (mut c2, mut s2) = (c.try_clone().unwrap(), s.try_clone().unwrap());
+                std::thread::spawn(move || {
+                    let mut b = [0u8; 65536];
+                    while let Ok(n) = c2.read(&mut b) {
+                        if n == 0 || s2.write_all(&b[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = s2.shutdown(std::net::Shutdown::Both);
+                });
+                let (mut s, mut c) = (s, c);
+                std::thread::spawn(move || {
+                    let mut b = [0u8; 65536];
+                    while let Ok(n) = s.read(&mut b) {
+                        if n == 0 || c.write_all(&b[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = c.shutdown(std::net::Shutdown::Both);
+                });
+            }
+        });
+        at
+    }
+
+    /// Statements through [`nagle_relay`] to a real MySQL: each one must go as one piece, so no
+    /// delayed ACK is waited for. `PHAI_DATA_MYSQL=mysql://user@127.0.0.1:3306/db`, its password
+    /// in `PHS_TEST_PASSWORD`.
+    #[test]
+    #[ignore = "needs a MySQL server: PHAI_DATA_MYSQL"]
+    fn a_statement_goes_in_one_piece() {
+        let mut c = Connection::from_url(&std::env::var("PHAI_DATA_MYSQL").expect("PHAI_DATA_MYSQL")).unwrap();
+        c.password = std::env::var("PHS_TEST_PASSWORD").unwrap_or_default();
+        let server = std::net::ToSocketAddrs::to_socket_addrs(&(c.host.as_str(), c.port)).unwrap().next().unwrap();
+        let relay = nagle_relay(server);
+        c.host = relay.ip().to_string();
+        c.port = relay.port();
+        let mut s = c.session().unwrap();
+        let time = |s: &mut Session, sql: &str, params: &[Option<&str>]| {
+            s.rows(sql, params).unwrap();
+            let t = Instant::now();
+            for _ in 0..50 {
+                s.rows(sql, params).unwrap();
+            }
+            t.elapsed() / 50
+        };
+        let plain = time(&mut s, "SELECT 1", &[]);
+        let marks = time(&mut s, "SELECT ? + 1", &[Some("1")]);
+        eprintln!("through a relay with Nagle on: {plain:?} a statement, {marks:?} with values");
+        // a statement's close goes in front of the next command: every kind of next one
+        s.execute("DROP TABLE IF EXISTS phai_one_piece", &[]).unwrap();
+        s.execute("CREATE TABLE phai_one_piece (id INT PRIMARY KEY, name VARCHAR(50))", &[]).unwrap();
+        for i in 0..200 {
+            s.execute("INSERT INTO phai_one_piece VALUES (?, ?)", &[Some(&i.to_string()), Some("ไผ่")]).unwrap();
+        }
+        assert!(s.rows("SELECT ? + ?", &[Some("1")]).unwrap_err().contains("marks"), "too few values");
+        assert!(s.execute("INSERT INTO phai_one_piece VALUES (?, ?)", &[Some("1"), Some("again")]).is_err(), "a key twice");
+        assert!(s.rows("SELECT nothing FROM nowhere WHERE x = ?", &[Some("1")]).is_err());
+        assert_eq!(s.rows("SELECT count(*) FROM phai_one_piece", &[]).unwrap().rows[0][0].as_deref(), Some("200"));
+        s.begin().unwrap();
+        s.execute("UPDATE phai_one_piece SET name = ? WHERE id < ?", &[Some("x"), Some("100")]).unwrap();
+        s.rollback().unwrap();
+        assert_eq!(s.rows("SELECT count(*) FROM phai_one_piece WHERE name = ?", &[Some("ไผ่")]).unwrap().rows[0][0].as_deref(), Some("200"));
+        s.execute("DROP TABLE phai_one_piece", &[]).unwrap();
+        drop(s);
+        assert!(plain < Duration::from_millis(10) && marks < Duration::from_millis(10), "{plain:?} / {marks:?}: a statement waited for a delayed ACK");
+    }
 }

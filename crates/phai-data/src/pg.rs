@@ -141,11 +141,7 @@ pub fn scram_proof(password: &str, client_first_bare: &str, server_first: &str, 
 impl Conn {
     fn send(&mut self, tag: Option<u8>, body: &[u8]) -> Result<(), String> {
         let mut m = Vec::with_capacity(body.len() + 5);
-        if let Some(t) = tag {
-            m.push(t);
-        }
-        m.extend_from_slice(&((body.len() + 4) as i32).to_be_bytes());
-        m.extend_from_slice(body);
+        message(&mut m, tag, body);
         self.s.write_all(&m).map_err(io)?;
         self.s.flush().map_err(io)
     }
@@ -330,7 +326,10 @@ impl Conn {
         p.extend_from_slice(sql.as_bytes());
         p.push(0);
         p.extend_from_slice(&0i16.to_be_bytes());
-        self.send(Some(b'P'), &p)?;
+        // all five in one write: through SSH each write is a piece of its own, and pieces wait
+        // for a delayed ACK at the relay (sshd's Nagle, 40 ms on Linux)
+        let mut out = Vec::with_capacity(p.len() + 64);
+        message(&mut out, Some(b'P'), &p);
         let mut b = vec![0, 0];
         b.extend_from_slice(&0i16.to_be_bytes());
         b.extend_from_slice(&(params.len() as i16).to_be_bytes());
@@ -344,13 +343,24 @@ impl Conn {
             }
         }
         b.extend_from_slice(&0i16.to_be_bytes());
-        self.send(Some(b'B'), &b)?;
-        self.send(Some(b'D'), b"P\0")?;
-        self.send(Some(b'E'), &[0, 0, 0, 0, 0])?;
-        self.send(Some(b'S'), &[])?;
+        message(&mut out, Some(b'B'), &b);
+        message(&mut out, Some(b'D'), b"P\0");
+        message(&mut out, Some(b'E'), &[0, 0, 0, 0, 0]);
+        message(&mut out, Some(b'S'), &[]);
+        self.s.write_all(&out).map_err(io)?;
+        self.s.flush().map_err(io)?;
         let mut all = self.results(max)?;
         Ok(all.pop().unwrap_or_default())
     }
+}
+
+/// One message as it goes on the wire (its tag, its length, its body), after what is in `out`.
+fn message(out: &mut Vec<u8>, tag: Option<u8>, body: &[u8]) {
+    if let Some(t) = tag {
+        out.push(t);
+    }
+    out.extend_from_slice(&((body.len() + 4) as i32).to_be_bytes());
+    out.extend_from_slice(body);
 }
 
 impl Drop for Conn {

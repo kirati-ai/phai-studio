@@ -66,8 +66,13 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 > **ลองจริงแล้ว 2026-12-13** (เทสต์ `through_a_real_ssh_server` ของ phs-db): OpenSSH ใน Alpine-Phai (sshd ตัวชั่วคราวที่พอร์ต 2299
 > `-o AllowTcpForwarding=yes`, กฎ NAT 2298 ชั่วคราว, ลบหมดแล้ว) ไป MariaDB 11.8.9 ใน VM: เปิดใน 0.28-0.43 วินาที, ไทยและ 300 KB
 > ไปกลับตรง, ธุรกรรมยกเลิกได้, กุญแจเซิร์ฟเวอร์ที่ต่างถูกปฏิเสธ **แต่ช้า:** คำสั่งละ 32 ms (SELECT 1) และ 43 ms (มีค่า) ขณะที่
-> client ของ MariaDB ใน VM เอง 100 คำสั่งใน 0.9 วินาที น่าจะเป็น Nagle ฝั่ง sshd (OpenSSH ไม่เปิด nodelay ให้การเชื่อมต่อที่ไม่มี
-> terminal) กับ delayed ACK ของ Windows ยังไม่ได้พิสูจน์: ต้องเทียบกับ `ssh -L` ของ OpenSSH ก่อน
+> client ของ MariaDB ใน VM เอง 100 คำสั่งใน 0.9 วินาที
+> **หาสาเหตุแล้ว (เจ้านาย: "Find the cause"):** phai-data ส่งคำขอเป็นหลายท่อน: MySQL เขียนหัว 4 ไบต์แล้วค่อยเนื้อ และปิด statement
+> แยกอีกครั้ง, PostgreSQL ส่ง Parse/Bind/Describe/Execute/Sync ห้าครั้ง ผ่าน SSH แต่ละครั้งเป็น packet ของตัวเอง sshd เขียนต่อให้ฐานข้อมูล
+> ทีละท่อนโดยเปิด Nagle ท่อนหลังรอ ACK ที่ Linux หน่วงได้ถึง 40 ms แก้ใน phai-data: หนึ่งคำขอเขียนครั้งเดียว, COM_STMT_CLOSE (ไม่มีคำตอบ)
+> ไปพร้อมคำสั่งถัดไป เทียบในเส้นทางเดียวกัน (VM เดียวกัน, สลับรันกัน 4 รอบ): `ssh -L` ของ OpenSSH 12-15 ms ต่อคำสั่ง, phai-ssh ก่อนแก้
+> 13-19 ms, หลังแก้ 9-11 ms ที่เหลือคือเส้นทาง NAT ของ VirtualBox และตัว VM เอง (client ของ MariaDB ใน VM 0.6-1.7 ms) ไม่ใช่ phs-db
+> ตัวเลข 32-43 ms ครั้งแรกเป็นช่วงที่ VM เพิ่งเปิด บน Windows ทำซ้ำไม่ได้ (delayed ACK เป็นของ Linux ฝั่งเซิร์ฟเวอร์)
 > **จาก session คู่มือของ phai-phs (ลองกับฐานจริง):** SQL Server ใช้ `@P1` แทน `?` (แก้แล้ว: phs-db แปลงตาม `Connection::mark`),
 > `last_insert_id` ของ SQL Server ใช้ `@@IDENTITY` (SCOPE_IDENTITY ว่างหลัง sp_executesql); MySQL ใช้ได้ทั้งหมดรวมถึงต่อใหม่หลัง KILL
 > **ยังเหลือ:** `db` ใน `/etc/phs/sites/*.toml` ส่งเป็น `PHS_DB` ให้ `phs serve`; `phs new` ให้เว็บใหม่มี phs-db;
