@@ -60,6 +60,18 @@ pub struct MouseEventArgs {
     pub shift: bool,
     /// The wheel's turn in MouseWheel - as on Windows.
     pub delta: i32,
+    /// When a pen moved it: as on Windows (the web: not yet, None).
+    pub pen: Option<Pen>,
+}
+
+/// A pen: as phai-ui's `sys::Pen`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pen {
+    pub pressure: Option<f32>,
+    pub tilt: Option<(i32, i32)>,
+    pub eraser: bool,
+    pub barrel: bool,
+    pub touching: bool,
 }
 
 /// The form about to close - WinForms' FormClosingEventArgs.

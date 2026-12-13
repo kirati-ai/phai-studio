@@ -845,6 +845,7 @@ const WM_POINTERDOWN: u32 = 0x0246;
 const WM_POINTERUP: u32 = 0x0247;
 const WM_POINTERCAPTURECHANGED: u32 = 0x024C;
 const PT_TOUCH: u32 = 2;
+const PT_PEN: u32 = 3;
 const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_APPCOMMAND: u32 = 0x0319;
 const WM_DROPFILES: u32 = 0x0233;
@@ -912,6 +913,8 @@ pub enum Ev {
     Woke,
     /// Another copy of the program handed over (`sys::single_instance`).
     Another,
+    /// A pen at (x, y), device pixels.
+    Pen(i32, i32, crate::sys::Pen),
     Key(Key),
     /// Alt alone or with a key ([`crate::drawn::alt_key`]).
     Alt(Alt),
@@ -1368,6 +1371,14 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
             let id = (w & 0xFFFF) as u32;
             let mut kind = 0u32;
             if unsafe { GetPointerType(id, &mut kind) } == 0 || kind != PT_TOUCH {
+                // a pen: its pressure, tilt and end told first, then Windows makes the mouse of it
+                if kind == PT_PEN && m != WM_POINTERCAPTURECHANGED {
+                    if let Some(pen) = crate::sys::pen_of_pointer(id) {
+                        let mut p = [lo(l), hi(l)];
+                        unsafe { ScreenToClient(h, &mut p) };
+                        note(Ev::Pen(p[0], p[1], pen));
+                    }
+                }
                 return unsafe { DefWindowProcW(h, m, w, l) };
             }
             let mut p = [lo(l), hi(l)];
@@ -1790,6 +1801,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Ev::NoteClicked => dirty |= prog.notification_clicked(),
                 Ev::Copied => dirty |= prog.clipboard_changed(),
                 Ev::Woke => dirty |= prog.woke(),
+                Ev::Pen(x, y, pen) => dirty |= prog.pen((x as f32 / sc) as i32, (y as f32 / sc) as i32, pen),
                 Ev::Another => {
                     for args in crate::sys::others() {
                         dirty |= prog.another_instance(args);
@@ -2200,6 +2212,77 @@ mod tests {
         assert_eq!(p.woke, 1, "the wake reached the program");
         assert_eq!(p.again, vec![vec!["อีกครั้ง".to_string()]], "a second copy's arguments reached the first");
         assert!(crate::sys::double_click_time().as_millis() >= 100);
+    }
+
+    /// A pen pressed on a drawn form: the program hears how hard, how it leans, where (a pen
+    /// Windows makes for the test; the real pointer moves).
+    #[test]
+    #[ignore = "a pen on the screen: moves the pointer, needs the window in front"]
+    fn a_pen_on_a_drawn_form_says_how_hard() {
+        use crate::drawn::{Order, Program};
+        use phai_surface::{Control, Form, Live};
+        static FORM: Form<'static> = Form { name: "P", title: "pen test", size: [400, 300], controls: &[] };
+        #[derive(Default)]
+        struct P {
+            live: Live,
+            hwnd: isize,
+            turn: u32,
+            pens: Vec<(i32, i32, crate::sys::Pen)>,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                &FORM
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn opened(&mut self, w: isize) {
+                self.hwnd = w;
+            }
+            fn tick(&mut self) -> bool {
+                self.turn += 1;
+                if self.turn == 10 {
+                    let mut p = [100, 80];
+                    #[link(name = "user32")]
+                    extern "system" {
+                        fn ClientToScreen(h: HWND, p: *mut [i32; 2]) -> BOOL;
+                        fn SetForegroundWindow(h: HWND) -> BOOL;
+                    }
+                    unsafe {
+                        SetForegroundWindow(self.hwnd);
+                        ClientToScreen(self.hwnd, &mut p);
+                    }
+                    assert!(crate::sys::press_a_pen(p[0], p[1], 256, false, &mut || std::thread::sleep(std::time::Duration::from_millis(20))));
+                }
+                false
+            }
+            fn pen(&mut self, x: i32, y: i32, pen: crate::sys::Pen) -> bool {
+                self.pens.push((x, y, pen));
+                false
+            }
+            fn order(&mut self) -> Option<Order> {
+                (self.turn == 40).then_some(Order::Close)
+            }
+        }
+        let _turn = crate::sys::ONE_PEN.lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = P::default();
+        run("pen test", "phai.test.pen", &mut p).unwrap();
+        let sc = scale();
+        let touching: Vec<_> = p.pens.iter().filter(|(_, _, pen)| pen.touching).collect();
+        assert!(!touching.is_empty(), "heard the pen: {:?}", p.pens);
+        let (x, y, pen) = touching[0];
+        assert_eq!(pen.pressure, Some(0.25), "{:?}", p.pens);
+        assert_eq!(pen.tilt, Some((-30, 20)));
+        // Windows' synthetic pen does not carry the eraser end (it comes back without it and
+        // without pressure): the eraser is read in sys::tests::a_pen_is_read from Windows' bytes
+        assert!(!pen.eraser);
+        // pressed at 100, 80 device pixels: the form's units are those over the screen's scale
+        let (fx, fy) = ((100.0 / sc) as i32, (80.0 / sc) as i32);
+        assert!((x - fx).abs() <= 1 && (y - fy).abs() <= 1, "where: {x},{y}, not {fx},{fy}");
     }
 
     /// A turn of the loop is taken from the window procedure only while Windows holds the window,

@@ -121,6 +121,9 @@ pub struct MouseEventArgs {
     /// The wheel's turn in MouseWheel: 120 a notch, more than 0 away from the person - WinForms'
     /// `Delta`; 0 for the other mouse events.
     pub delta: i32,
+    /// When a pen moved it (not the mouse, not a finger): how hard, how it leans, which end -
+    /// a control's MouseDown, MouseMove and MouseUp. None for the mouse.
+    pub pen: Option<crate::sys::Pen>,
 }
 
 /// The form about to close - WinForms' FormClosingEventArgs.
@@ -389,8 +392,60 @@ fn mods() -> (bool, bool, bool) {
 }
 
 fn mouse(l: LPARAM, button: MouseButton) -> MouseEventArgs {
+    mouse_touching(l, button, None)
+}
+
+/// The mouse's arguments; a press (`Some(true)`) takes the pen touching, a release the pen lifted.
+fn mouse_touching(l: LPARAM, button: MouseButton, touching: Option<bool>) -> MouseEventArgs {
     let (ctrl, shift, _) = mods();
-    MouseEventArgs { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32, button, ctrl, shift, delta: 0 }
+    MouseEventArgs { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32, button, ctrl, shift, delta: 0, pen: pen_now(touching) }
+}
+
+thread_local! {
+    /// The pen as its last pointer messages said (time, place on the screen, pen), for the mouse
+    /// messages Windows makes of them - which come after all of a quick stroke's pointer
+    /// messages, so each is matched by its own time and place. The last 64: nothing grows.
+    static PENS: std::cell::RefCell<std::collections::VecDeque<(u32, i32, i32, crate::sys::Pen)>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// A pointer message's pen kept, with its time and its place on the screen (its lParam).
+fn keep_pen(pen: crate::sys::Pen, l: LPARAM) {
+    let (t, x, y) = (unsafe { wm::GetMessageTime() } as u32, (l.0 & 0xFFFF) as i16 as i32, ((l.0 >> 16) & 0xFFFF) as i16 as i32);
+    PENS.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.len() >= 64 {
+            p.pop_front();
+        }
+        p.push_back((t, x, y, pen));
+    });
+}
+
+/// Where on the screen the message being handled happened.
+fn message_pos() -> (i32, i32) {
+    let p = unsafe { wm::GetMessagePos() };
+    ((p & 0xFFFF) as i16 as i32, ((p >> 16) & 0xFFFF) as i16 as i32)
+}
+
+/// The pen, when the mouse message being handled was made by Windows from a pen (its extra
+/// information is MI_WP_SIGNATURE 0xFF515700, not touch 0x80). Windows sends a quick stroke's
+/// pointer messages before the mouse messages it makes of them, each with a later time: so the
+/// latest pen no later than this message, touching (a press) or lifted (a release) as `touching`
+/// says, at this place when one was; else touching or lifted anywhere; else the latest.
+fn pen_now(touching: Option<bool>) -> Option<crate::sys::Pen> {
+    let extra = unsafe { wm::GetMessageExtraInfo() }.0 as u32;
+    if extra & 0xFFFF_FF00 != 0xFF51_5700 || extra & 0x80 != 0 {
+        return None;
+    }
+    let (t, (x, y)) = (unsafe { wm::GetMessageTime() } as u32, message_pos());
+    PENS.with(|p| {
+        let p = p.borrow();
+        // Windows' message clock wraps after 49 days: "no later" read across the wrap
+        let same = |e: &&(u32, i32, i32, crate::sys::Pen)| t.wrapping_sub(e.0) < 0x8000_0000;
+        let fits = |e: &&(u32, i32, i32, crate::sys::Pen)| touching.is_none_or(|on| e.3.touching == on);
+        let here = |e: &&(u32, i32, i32, crate::sys::Pen)| (e.1, e.2) == (x, y);
+        let find = |f: &dyn Fn(&&(u32, i32, i32, crate::sys::Pen)) -> bool| p.iter().rev().find(|e| f(e)).map(|e| e.3);
+        find(&|e| same(e) && here(e) && fits(e)).or_else(|| find(&|e| same(e) && fits(e))).or_else(|| p.back().map(|e| e.3))
+    })
 }
 
 unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -439,7 +494,7 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                 let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut p);
             }
             let (ctrl, shift, _) = mods();
-            send(MOUSE_WHEEL, &MouseEventArgs { x: p.x, y: p.y, button: MouseButton::None, ctrl, shift, delta: ((w.0 >> 16) & 0xFFFF) as i16 as i32 });
+            send(MOUSE_WHEEL, &MouseEventArgs { x: p.x, y: p.y, button: MouseButton::None, ctrl, shift, delta: ((w.0 >> 16) & 0xFFFF) as i16 as i32, pen: None });
             return LRESULT(0);
         }
         // Arrows and letters for it, not for moving between controls; Tab still moves on.
@@ -477,6 +532,12 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                 unsafe { DefSubclassProc(h, msg, WPARAM(high as usize), l) };
             }
         }
+        // a pen over a control: kept for the mouse messages Windows makes of it next
+        0x0245 | 0x0246 | 0x0247 /* WM_POINTERUPDATE, DOWN, UP */ => {
+            if let Some(pen) = crate::sys::pen_of_pointer((w.0 & 0xFFFF) as u32) {
+                keep_pen(pen, l);
+            }
+        }
         wm::WM_MOUSEMOVE => {
             if !k.inside {
                 update(h, |k| k.inside = true);
@@ -484,7 +545,7 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                 let _ = unsafe { km::TrackMouseEvent(&mut t) };
                 send(MOUSE_ENTER, &());
             }
-            send(MOUSE_MOVE, &mouse(l, MouseButton::None));
+            send(MOUSE_MOVE, &mouse_touching(l, MouseButton::None, None));
         }
         0x02A3 /* WM_MOUSELEAVE */ => {
             update(h, |k| k.inside = false);
@@ -496,7 +557,7 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                 wm::WM_RBUTTONDOWN => MouseButton::Right,
                 _ => MouseButton::Middle,
             };
-            send(MOUSE_DOWN, &mouse(l, button));
+            send(MOUSE_DOWN, &mouse_touching(l, button, Some(true)));
             if msg == wm::WM_LBUTTONDOWN {
                 // A class without double-clicks of its own: two downs close in time and place are one.
                 let now = unsafe { wm::GetMessageTime() } as u32;
@@ -513,7 +574,7 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
         }
         wm::WM_LBUTTONDBLCLK => {
             update(h, |k| k.last_down = (0, 0, 0));
-            send(MOUSE_DOWN, &mouse(l, MouseButton::Left));
+            send(MOUSE_DOWN, &mouse_touching(l, MouseButton::Left, Some(true)));
             send(DOUBLE_CLICK, &());
         }
         wm::WM_LBUTTONUP | wm::WM_RBUTTONUP | wm::WM_MBUTTONUP => {
@@ -522,7 +583,7 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
                 wm::WM_RBUTTONUP => MouseButton::Right,
                 _ => MouseButton::Middle,
             };
-            send(MOUSE_UP, &mouse(l, button));
+            send(MOUSE_UP, &mouse_touching(l, button, Some(false)));
             if msg == wm::WM_LBUTTONUP {
                 let mut r = RECT::default();
                 let _ = unsafe { wm::GetClientRect(h, &mut r) };
@@ -622,6 +683,64 @@ mod tests {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(top);
         }
+    }
+
+    /// A pen pressed on a drawing panel of a Win32 form: its MouseDown carries how hard and how it
+    /// leans (a pen Windows makes for the test; the real pointer moves).
+    #[test]
+    #[ignore = "a pen on the screen: moves the pointer, needs the window in front"]
+    fn a_pen_on_a_panel_says_how_hard() {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging as wm;
+        static GOT: std::sync::Mutex<Vec<(u16, Option<crate::sys::Pen>)>> = std::sync::Mutex::new(Vec::new());
+        let _turn = crate::sys::ONE_PEN.lock().unwrap_or_else(|e| e.into_inner());
+        crate::win::init();
+        extern "system" fn host_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if msg == super::WM_EVENT {
+                let event = (w.0 & 0xFFFF) as u16;
+                if event == super::MOUSE_DOWN || event == super::MOUSE_MOVE {
+                    let a = unsafe { &*(l.0 as *const super::MouseEventArgs) };
+                    GOT.lock().unwrap().push((event, a.pen));
+                }
+                return LRESULT(0);
+            }
+            crate::win::def(h, msg, w, l)
+        }
+        let class = crate::win::register("PhaiPenTestHost", Some(host_proc), None);
+        let top = unsafe { wm::CreateWindowExW(Default::default(), windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW | wm::WS_VISIBLE, 100, 100, 400, 300, None, None, Some(crate::win::instance()), None).unwrap_or_default() };
+        let draw = crate::win::panel(top, 1, false);
+        unsafe {
+            let _ = wm::MoveWindow(draw, 0, 0, 380, 260, true);
+            let _ = wm::ShowWindow(draw, wm::SW_SHOW);
+            let _ = wm::SetForegroundWindow(top);
+        }
+        super::hook(draw, top, 1, super::bit(super::MOUSE_DOWN) | super::bit(super::MOUSE_MOVE), false);
+        let mut p = windows::Win32::Foundation::POINT { x: 150, y: 120 };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(draw, &mut p);
+        }
+        let mut pump = || {
+            for _ in 0..10 {
+                let mut m = wm::MSG::default();
+                while unsafe { wm::PeekMessageW(&mut m, None, 0, 0, wm::PM_REMOVE) }.as_bool() {
+                    unsafe {
+                        let _ = wm::TranslateMessage(&m);
+                        wm::DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        };
+        assert!(crate::sys::press_a_pen(p.x, p.y, 768, false, &mut pump), "Windows made the pen");
+        unsafe {
+            let _ = wm::DestroyWindow(top);
+        }
+        let got = GOT.lock().unwrap().clone();
+        let down = got.iter().find(|(e, _)| *e == super::MOUSE_DOWN).expect("a MouseDown from the pen");
+        let pen = down.1.expect("the pen came with it");
+        assert_eq!(pen.pressure, Some(0.75));
+        assert_eq!(pen.tilt, Some((-30, 20)));
+        assert!(!pen.eraser);
     }
 
     /// WM_APPCOMMAND's word: the command without the device bits (a mouse's side button sends

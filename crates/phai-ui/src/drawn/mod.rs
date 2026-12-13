@@ -436,6 +436,12 @@ pub trait Program {
     fn another_instance(&mut self, _args: Vec<String>) -> bool {
         false
     }
+    /// A pen over or on the window at (`x`, `y`) (the form's units): how hard, how it leans, which
+    /// end. Comes before the mouse messages Windows makes of the same pen, so a drawing program
+    /// keeps it for the stroke the mouse draws. True when something changed to draw.
+    fn pen(&mut self, _x: i32, _y: i32, _pen: crate::sys::Pen) -> bool {
+        false
+    }
     /// A notification of [`notify`] was clicked (the window is brought to the front first).
     fn notification_clicked(&mut self) -> bool {
         false

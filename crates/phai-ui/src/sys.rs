@@ -93,6 +93,11 @@ pub const WM_ANOTHER: u32 = 0x8000 + 0x50;
 
 static OTHERS: std::sync::Mutex<Vec<Vec<String>>> = std::sync::Mutex::new(Vec::new());
 
+/// Tests that press a pen on the screen take turns for all of their run (each one's window could lie
+/// over the other's spot).
+#[cfg(test)]
+pub(crate) static ONE_PEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Tests of one copy at a time take turns: the first copy's name is one for the whole process.
 #[cfg(test)]
 pub(crate) static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -262,6 +267,102 @@ mod one {
         }
         unsafe { DefWindowProcW(h, m, w, l) }
     }
+}
+
+/// A pen on a tablet or a pen screen, as it is now: how hard it presses, how it leans, which
+/// end touches. Windows also makes mouse messages of a pen, so a program that knows nothing of
+/// pens still works; one that draws reads this beside the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pen {
+    /// 0 (not touching) to 1 (as hard as it goes); None when the pen cannot tell.
+    pub pressure: Option<f32>,
+    /// Leaning left (-) or right (+), and away (-) or towards the person (+), -90 to 90 degrees;
+    /// None when the pen cannot tell.
+    pub tilt: Option<(i32, i32)>,
+    /// The eraser end touches (or the pen is turned over).
+    pub eraser: bool,
+    /// The button on its side is held.
+    pub barrel: bool,
+    /// Touching the screen, not only over it.
+    pub touching: bool,
+}
+
+/// Windows' pointer `id` read as a pen (GetPointerPenInfo); None when it is not a pen.
+#[cfg(windows)]
+pub fn pen_of_pointer(id: u32) -> Option<Pen> {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetPointerPenInfo(id: u32, info: *mut u8) -> i32;
+    }
+    // POINTER_PEN_INFO: 120 bytes, 8-aligned
+    let mut buf = [0u64; 15];
+    let got = unsafe { GetPointerPenInfo(id, buf.as_mut_ptr() as *mut u8) };
+    if got == 0 {
+        return None;
+    }
+    let bytes: Vec<u8> = buf.iter().flat_map(|v| v.to_le_bytes()).collect();
+    pen_from_info(&bytes)
+}
+
+/// POINTER_PEN_INFO's bytes read: the pointer's flags at 12 (INCONTACT 0x4), the pen's flags at 96
+/// (BARREL 1, INVERTED 2, ERASER 4), its mask at 100 (PRESSURE 1, TILT_X 4, TILT_Y 8), pressure
+/// (0-1024) at 104, tilt x and y at 112 and 116. Short or odd values are taken as unknown.
+pub fn pen_from_info(b: &[u8]) -> Option<Pen> {
+    if b.len() < 120 {
+        return None;
+    }
+    let u = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let (pointer_flags, pen_flags, mask) = (u(12), u(96), u(100));
+    let pressure = (mask & 1 != 0).then(|| (u(104).min(1024) as f32) / 1024.0);
+    let tilt = (mask & 0xC != 0).then(|| ((u(112) as i32).clamp(-90, 90), (u(116) as i32).clamp(-90, 90)));
+    Some(Pen { pressure, tilt, eraser: pen_flags & 0x6 != 0, barrel: pen_flags & 1 != 0, touching: pointer_flags & 0x4 != 0 })
+}
+
+/// A pen Windows makes for a test (CreateSyntheticPointerDevice, Windows 10 1809 and later):
+/// pressed at (`x`, `y`) on the screen with `pressure` (0-1024), leaning (-30, 20), then lifted.
+/// The real pointer moves there. False when Windows cannot make one. `eraser`: Windows takes it
+/// but gives the window neither the eraser nor the pressure back (tried 2026-12-13, Windows 11).
+#[cfg(all(windows, test))]
+pub(crate) fn press_a_pen(x: i32, y: i32, pressure: u32, eraser: bool, between: &mut dyn FnMut()) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateSyntheticPointerDevice(kind: u32, most: u32, feedback: u32) -> isize;
+        fn InjectSyntheticPointerInput(dev: isize, info: *const u8, n: u32) -> i32;
+        fn DestroySyntheticPointerDevice(dev: isize);
+    }
+    let dev = unsafe { CreateSyntheticPointerDevice(3, 1, 1) }; // PT_PEN, one, POINTER_FEEDBACK_DEFAULT
+    if dev == 0 {
+        return false;
+    }
+    // POINTER_TYPE_INFO: its type, then POINTER_PEN_INFO at 8 (152 bytes in all)
+    let send = |flags: u32, pressure: u32| {
+        let mut b = [0u64; 19];
+        let p = b.as_mut_ptr() as *mut u8;
+        let put = |i: usize, v: u32| unsafe { std::ptr::copy_nonoverlapping(v.to_le_bytes().as_ptr(), p.add(8 + i), 4) };
+        unsafe { std::ptr::copy_nonoverlapping(3u32.to_le_bytes().as_ptr(), p, 4) };
+        put(0, 3); // pointerType PT_PEN
+        put(12, flags);
+        put(32, x as u32);
+        put(36, y as u32);
+        // the eraser end: the pen turned over (INVERTED) and its eraser touching (ERASER)
+        put(96, if eraser { 0x2 | 0x4 } else { 0 });
+        put(100, 0x1 | 0x4 | 0x8);
+        put(104, pressure);
+        put(112, (-30i32) as u32);
+        put(116, 20);
+        unsafe { InjectSyntheticPointerInput(dev, p, 1) != 0 }
+    };
+    // INRANGE 0x2, INCONTACT 0x4, FIRSTBUTTON 0x10, DOWN 0x10000, UPDATE 0x20000, UP 0x40000
+    let mut ok = send(0x2 | 0x20000, 0);
+    between();
+    ok &= send(0x2 | 0x4 | 0x10 | 0x10000, pressure);
+    between();
+    ok &= send(0x2 | 0x4 | 0x10 | 0x20000, pressure);
+    between();
+    ok &= send(0x2 | 0x40000, 0);
+    between();
+    unsafe { DestroySyntheticPointerDevice(dev) };
+    ok
 }
 
 /// Files on the clipboard (copied or cut in File Explorer, or by [`set_clipboard_files`]).
@@ -509,6 +610,32 @@ mod tests {
         }
         #[cfg(not(windows))]
         assert!(!super::keep_awake(true), "says it cannot yet");
+    }
+
+    /// A pen's bytes as Windows gives them: pressed half, leaning, eraser, side button; a pen
+    /// that cannot tell pressure or tilt says so; wild numbers kept in range.
+    #[test]
+    fn a_pen_is_read() {
+        let mut b = vec![0u8; 120];
+        let put = |b: &mut Vec<u8>, i: usize, v: u32| b[i..i + 4].copy_from_slice(&v.to_le_bytes());
+        put(&mut b, 12, 0x4);
+        put(&mut b, 96, 0x4 | 0x1);
+        put(&mut b, 100, 0x1 | 0x4 | 0x8);
+        put(&mut b, 104, 512);
+        put(&mut b, 112, (-30i32) as u32);
+        put(&mut b, 116, 45);
+        let p = super::pen_from_info(&b).unwrap();
+        assert_eq!(p, super::Pen { pressure: Some(0.5), tilt: Some((-30, 45)), eraser: true, barrel: true, touching: true });
+        put(&mut b, 100, 0);
+        put(&mut b, 96, 0);
+        put(&mut b, 12, 0);
+        assert_eq!(super::pen_from_info(&b).unwrap(), super::Pen::default(), "hovering, cannot tell");
+        put(&mut b, 100, 0xD);
+        put(&mut b, 104, 99999);
+        put(&mut b, 112, 500);
+        let p = super::pen_from_info(&b).unwrap();
+        assert_eq!((p.pressure, p.tilt), (Some(1.0), Some((90, 45))));
+        assert!(super::pen_from_info(&b[..100]).is_none());
     }
 
     /// The first copy hears a second: its arguments (Thai, spaces, empty) kept, in order; the

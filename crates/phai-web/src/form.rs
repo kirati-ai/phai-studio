@@ -626,7 +626,7 @@ pub fn on_mouse(h: HWND, event: &str, mut f: impl FnMut(&MouseEventArgs) + 'stat
             2 => MouseButton::Right,
             _ => MouseButton::None,
         };
-        f(&MouseEventArgs { x: m.offset_x(), y: m.offset_y(), button, ctrl: m.ctrl_key(), shift: m.shift_key(), delta: 0 });
+        f(&MouseEventArgs { x: m.offset_x(), y: m.offset_y(), button, ctrl: m.ctrl_key(), shift: m.shift_key(), delta: 0, pen: None });
     });
     let _ = e.add_event_listener_with_callback(event, c.as_ref().unchecked_ref());
     c.forget();
@@ -647,7 +647,7 @@ pub fn on_wheel(h: HWND, mut f: impl FnMut(&MouseEventArgs) + 'static) {
     let Some(e) = el(h) else { return };
     let c = Closure::<dyn FnMut(web_sys::WheelEvent)>::new(move |m: web_sys::WheelEvent| {
         m.prevent_default();
-        f(&MouseEventArgs { x: m.offset_x(), y: m.offset_y(), button: MouseButton::None, ctrl: m.ctrl_key(), shift: m.shift_key(), delta: wheel_delta(m.delta_y(), m.delta_mode()) });
+        f(&MouseEventArgs { x: m.offset_x(), y: m.offset_y(), button: MouseButton::None, ctrl: m.ctrl_key(), shift: m.shift_key(), delta: wheel_delta(m.delta_y(), m.delta_mode()), pen: None });
     });
     let _ = e.add_event_listener_with_callback("wheel", c.as_ref().unchecked_ref());
     c.forget();

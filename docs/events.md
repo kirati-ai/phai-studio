@@ -33,7 +33,7 @@ speak the same protocols.
 |---|---|---|---|---|
 | Fingers: tap, pan and fling, long press, pinch | ระบบให้กับ control ของมันเอง (เลื่อน แตะ); ทำแล้ว chart: WM_GESTURE หนีบซูมรอบนิ้ว ลากเลื่อนเมื่อซูมอยู่ (ไม่ซูม: Windows เลื่อนฟอร์ม); panel/picture ที่ฟัง MouseDown/MouseMove: นิ้วลากเป็นเมาส์ (SetGestureConfig ปิด pan) | ทำแล้ว WM_POINTER* (touch.rs) | ยัง wl_touch down/motion/up/cancel into the same touch.rs | clicks, wheel, Ctrl+wheel |
 | Pen | ทำแล้ว as the mouse (Windows makes it so) | ทำแล้ว as the mouse (Windows makes it so) | ยัง zwp_tablet_v2 | the mouse |
-| Pen pressure, tilt, eraser | ยัง WM_POINTER pen info | ยัง WM_POINTER pen info | ยัง zwp_tablet_tool_v2 | (a drawing program) |
+| Pen pressure, tilt, eraser | ทำแล้ว a control's MouseDown/Move/Up carry `pen` (`sys::Pen`: pressure, tilt, eraser, side button; WM_POINTER pen info matched to the mouse messages Windows makes of it) | ทำแล้ว `Program::pen(x, y, Pen)` before the mouse of the same pen; the eraser read from Windows' bytes, not yet tried with a real pen's eraser | ยัง zwp_tablet_tool_v2 | (a drawing program) |
 | Touchpad pinch and swipe | ทำแล้ว Windows sends Ctrl+wheel | ทำแล้ว Windows sends Ctrl+wheel for a pinch | ยัง zwp_pointer_gestures_v1 pinch/swipe | Ctrl+wheel |
 
 ## The keyboard
