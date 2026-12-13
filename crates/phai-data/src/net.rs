@@ -61,8 +61,32 @@ pub fn parse_server(spec: &str) -> Result<(String, String, u16), String> {
 /// A socket to a server, straight or through SSH: read and written as a TcpStream is.
 pub struct Socket(Inner);
 
+/// A way to the server that is not this crate's own: an SSH tunnel made by the program's own
+/// phai-ssh ([`set_ssh`]), read and written as a TcpStream is.
+pub trait Way: Read + Write + Send {
+    fn set_read_timeout(&self, d: Option<Duration>) -> io::Result<()>;
+    fn set_write_timeout(&self, d: Option<Duration>) -> io::Result<()>;
+    /// The SSH server's key (`SHA256:...`).
+    fn host_key(&self) -> &str;
+}
+
+/// Opens a way to `host:port` through the SSH server `ssh` names, within `timeout`.
+pub type SshDial = fn(&Ssh, &str, u16, Duration) -> io::Result<Box<dyn Way>>;
+/// Logs in to the SSH server and back: its key and the key's kind ([`ssh_check`]).
+pub type SshCheck = fn(&Ssh, Duration) -> Result<(String, String), String>;
+
+static SSH_BY: std::sync::OnceLock<(SshDial, SshCheck)> = std::sync::OnceLock::new();
+
+/// SSH by the program's own client from now on, in place of this crate's (or where it is built
+/// without the `ssh` feature): phs-db gives phai-phs's copy of phai-ssh, whose phai-crypto is
+/// not phai-os's. Set once; a second call changes nothing and says so.
+pub fn set_ssh(dial: SshDial, check: SshCheck) -> bool {
+    SSH_BY.set((dial, check)).is_ok()
+}
+
 enum Inner {
     Tcp(TcpStream),
+    Other(Box<dyn Way>),
     #[cfg(feature = "ssh")]
     Ssh(Box<Tunnel>),
 }
@@ -71,6 +95,7 @@ impl fmt::Debug for Socket {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             Inner::Tcp(t) => write!(f, "Socket({t:?})"),
+            Inner::Other(t) => write!(f, "Socket(through SSH, {})", t.host_key()),
             #[cfg(feature = "ssh")]
             Inner::Ssh(t) => write!(f, "Socket(through SSH, {})", t.host_key()),
         }
@@ -87,6 +112,7 @@ impl Socket {
     pub fn set_read_timeout(&self, d: Option<Duration>) -> io::Result<()> {
         match &self.0 {
             Inner::Tcp(t) => t.set_read_timeout(d),
+            Inner::Other(t) => t.set_read_timeout(d),
             #[cfg(feature = "ssh")]
             Inner::Ssh(t) => t.set_read_timeout(d),
         }
@@ -94,6 +120,7 @@ impl Socket {
     pub fn set_write_timeout(&self, d: Option<Duration>) -> io::Result<()> {
         match &self.0 {
             Inner::Tcp(t) => t.set_write_timeout(d),
+            Inner::Other(t) => t.set_write_timeout(d),
             #[cfg(feature = "ssh")]
             Inner::Ssh(t) => t.set_write_timeout(d),
         }
@@ -102,6 +129,7 @@ impl Socket {
     pub fn set_nodelay(&self, on: bool) -> io::Result<()> {
         match &self.0 {
             Inner::Tcp(t) => t.set_nodelay(on),
+            Inner::Other(_) => Ok(()),
             #[cfg(feature = "ssh")]
             Inner::Ssh(_) => Ok(()),
         }
@@ -110,6 +138,7 @@ impl Socket {
     pub fn ssh_host_key(&self) -> Option<&str> {
         match &self.0 {
             Inner::Tcp(_) => None,
+            Inner::Other(t) => Some(t.host_key()),
             #[cfg(feature = "ssh")]
             Inner::Ssh(t) => Some(t.host_key()),
         }
@@ -120,6 +149,7 @@ impl Read for Socket {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         match &mut self.0 {
             Inner::Tcp(t) => t.read(b),
+            Inner::Other(t) => t.read(b),
             #[cfg(feature = "ssh")]
             Inner::Ssh(t) => t.read(b),
         }
@@ -130,6 +160,7 @@ impl Write for Socket {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         match &mut self.0 {
             Inner::Tcp(t) => t.write(b),
+            Inner::Other(t) => t.write(b),
             #[cfg(feature = "ssh")]
             Inner::Ssh(t) => t.write(b),
         }
@@ -137,6 +168,7 @@ impl Write for Socket {
     fn flush(&mut self) -> io::Result<()> {
         match &mut self.0 {
             Inner::Tcp(t) => t.flush(),
+            Inner::Other(t) => t.flush(),
             #[cfg(feature = "ssh")]
             Inner::Ssh(t) => t.flush(),
         }
@@ -174,6 +206,7 @@ pub fn dial(host: &str, port: u16, timeout: Duration, ssh: Option<&Ssh>) -> io::
             let addr = (host, port).to_socket_addrs()?.next().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{host} not found")))?;
             Ok(Socket(Inner::Tcp(TcpStream::connect_timeout(&addr, timeout)?)))
         }
+        Some(s) if SSH_BY.get().is_some() => Ok(Socket(Inner::Other((SSH_BY.get().expect("set").0)(s, host, port, timeout)?))),
         #[cfg(feature = "ssh")]
         Some(s) => {
             let c = ssh_login(s, timeout)?;
@@ -188,6 +221,9 @@ pub fn dial(host: &str, port: u16, timeout: Duration, ssh: Option<&Ssh>) -> io::
 /// Logs in to the SSH server and back: its key (`SHA256:...`) and the key's kind, to remember,
 /// or why it could not.
 pub fn ssh_check(s: &Ssh, timeout: Duration) -> Result<(String, String), String> {
+    if let Some((_, check)) = SSH_BY.get() {
+        return check(s, timeout);
+    }
     #[cfg(feature = "ssh")]
     {
         let c = ssh_login(s, timeout).map_err(|e| e.to_string())?;
@@ -202,7 +238,7 @@ pub fn ssh_check(s: &Ssh, timeout: Duration) -> Result<(String, String), String>
 
 /// What a program built without the `ssh` feature says when a connection goes through SSH.
 #[cfg(not(feature = "ssh"))]
-const NO_SSH: &str = "SSH {}: this program is built without SSH (phai-data's feature ssh); reach the database straight";
+const NO_SSH: &str = "SSH {}: this program is built without SSH (phai-data's feature ssh) and gave none of its own (net::set_ssh); reach the database straight";
 
 #[cfg(all(test, feature = "ssh"))]
 mod tests {

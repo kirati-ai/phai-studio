@@ -61,6 +61,11 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 > พา phai-crypto ของ phai-os มาชนกับของ phs; ใน phai-phs ได้ crate `phs-db` (workspace ของตัวเอง ไม่ใช่ `phs::db`
 > เพื่อให้ phai-phs build ได้โดยไม่มี Studio) ค่าเริ่มต้น `site.phdb` ใต้ `$PHS_DATA` หรือ `PHS_DB=mysql://...`
 > ร้านไผ่ย้ายมาแล้ว รันจริงด้วย `phs dev`: หน้าแรก, API, 404, สั่งซื้อ (สต็อก 7 เป็น 5, สั่ง 999 ถูกปฏิเสธ)
+> **SSH (เจ้านาย: "Copy phai-ssh into phai-phs"):** phai-ssh คัดลอกเข้า phai-phs แบบเดียวกับ phai-crypto, phai-data มี
+> `net::set_ssh` ให้โปรแกรมให้ SSH ของตัวเอง phs-db ให้ phai-ssh ฉบับของ phai-phs; ที่อยู่รับ `?ssh=user@host&ssh_key_file=...`
+> ยังไม่ได้ลองกับเซิร์ฟเวอร์ SSH จริง (sshd ของ Alpine-Phai ปิดการส่งต่อพอร์ตไว้)
+> **จาก session คู่มือของ phai-phs (ลองกับฐานจริง):** SQL Server ใช้ `@P1` แทน `?` (แก้แล้ว: phs-db แปลงตาม `Connection::mark`),
+> `last_insert_id` ของ SQL Server ใช้ `@@IDENTITY` (SCOPE_IDENTITY ว่างหลัง sp_executesql); MySQL ใช้ได้ทั้งหมดรวมถึงต่อใหม่หลัง KILL
 > **ยังเหลือ:** `db` ใน `/etc/phs/sites/*.toml` ส่งเป็น `PHS_DB` ให้ `phs serve`; `phs new` ให้เว็บใหม่มี phs-db;
 > ทดสอบกับ MySQL (phai-sql server) และ PostgreSQL; อ่านทีละแถว (ตอนนี้ได้ทั้งผล หรือจำกัดด้วย `rows_max`)
 

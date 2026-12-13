@@ -45,8 +45,9 @@ impl Connection {
     /// `mysql://user:password@host:3306/database`, `postgres://...` (`postgresql://`),
     /// `sqlserver://`, `firebird://`, and for a file `phai-sql:path/to/site.phdb` (also
     /// `sqlite:`, `file:`, or a path ending in `.phdb`, `.db`, `.sqlite`). The user and the password
-    /// may be %-escaped (`p%40ss` for `p@ss`); after `?`: `ssl=1`, `trust_cert=1`, and for a file
-    /// `key=...` (its encryption key).
+    /// may be %-escaped (`p%40ss` for `p@ss`); after `?`: `ssl=1`, `trust_cert=1`, for a file
+    /// `key=...` (its encryption key), and through SSH `ssh=user@host:22` with `ssh_key_file=...`
+    /// (or `ssh_password=...`) and `ssh_host_key=SHA256:...` (the server's key, else any is taken).
     pub fn from_url(url: &str) -> Result<Connection, String> {
         let url = url.trim();
         let (body, query) = match url.split_once('?') {
@@ -61,7 +62,12 @@ impl Connection {
                 "ssl" => c.ssl = v == "1" || v == "true",
                 "trust_cert" => c.trust_cert = v == "1" || v == "true",
                 "key" => c.password = v,
-                _ => return Err(format!("{k}: not a setting of a database's address (ssl, trust_cert, key)")),
+                // through an SSH server: host and port are then where it finds the database
+                "ssh" => c.ssh = v,
+                "ssh_password" => c.ssh_password = v,
+                "ssh_key_file" => c.ssh_key_file = v,
+                "ssh_host_key" => c.ssh_host_key = v,
+                _ => return Err(format!("{k}: not a setting of a database's address (ssl, trust_cert, key, ssh, ssh_password, ssh_key_file, ssh_host_key)")),
             }
         }
         let lower = body.to_ascii_lowercase();
@@ -173,8 +179,9 @@ impl Session {
         }
     }
 
-    /// One statement, `?` marks (`$1`... for PostgreSQL) and `params` in their places (`None`:
-    /// NULL), kept apart from the SQL: its rows, every one.
+    /// One statement, its value marks as this database takes them ([`Connection::mark`]: `?`,
+    /// `$1` for PostgreSQL, `@P1` for SQL Server) and `params` in their places (`None`: NULL),
+    /// kept apart from the SQL: its rows, every one.
     pub fn rows(&mut self, sql: &str, params: &[Option<&str>]) -> Result<Rows, String> {
         self.rows_max(sql, params, usize::MAX).map(|(r, _)| r)
     }
@@ -244,7 +251,10 @@ impl Session {
         let sql = match self.conn.kind {
             Kind::Sqlite => "SELECT last_insert_rowid()",
             Kind::MySql => "SELECT LAST_INSERT_ID()",
-            Kind::SqlServer => "SELECT CAST(SCOPE_IDENTITY() AS BIGINT)",
+            // not SCOPE_IDENTITY(): each statement runs in sp_executesql, a scope of its own, so it
+            // is NULL afterwards (phai-phs's session, on SQL Server Express 2025); a trigger that
+            // inserts elsewhere changes @@IDENTITY: then INSERT ... OUTPUT INSERTED.id
+            Kind::SqlServer => "SELECT CAST(@@IDENTITY AS BIGINT)",
             _ => return Err(format!("{} gives the new row's id with INSERT ... RETURNING id", self.conn.kind.name())),
         };
         let r = self.rows(sql, &[])?;
@@ -272,6 +282,8 @@ mod tests {
         assert_eq!((c.kind, c.user.as_str(), c.password.as_str(), c.host.as_str(), c.port, c.database.as_str()), (Kind::MySql, "shop", "p@ss:w", "127.0.0.1", 3307, "raan"));
         let c = Connection::from_url("postgresql://u@db.local/erp?ssl=1&trust_cert=1").unwrap();
         assert_eq!((c.kind, c.port, c.ssl, c.trust_cert, c.password.as_str()), (Kind::Postgres, 5432, true, true, ""));
+        let c = Connection::from_url("mysql://shop@127.0.0.1/raan?ssh=deploy%40db.local:2222&ssh_key_file=/etc/phs/keys/db&ssh_host_key=SHA256:abc").unwrap();
+        assert_eq!((c.ssh.as_str(), c.ssh_key_file.as_str(), c.ssh_host_key.as_str()), ("deploy@db.local:2222", "/etc/phs/keys/db", "SHA256:abc"));
         let c = Connection::from_url("mysql://root@[::1]/x").unwrap();
         assert_eq!((c.host.as_str(), c.port), ("::1", 3306));
         let c = Connection::from_url("phai-sql:data/site.phdb?key=k%20ey").unwrap();
