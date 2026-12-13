@@ -243,6 +243,13 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >   2. **ก4.2 ฟังก์ชันของ PHP ที่ ERP ใช้** ทีละตัว เทียบกับ php 8.2: regex ของเราเอง (ส่วนของ PCRE ที่ `preg_*` ใช้), วันเวลาตามเขต
 >      (`date`, `strtotime`, `DateTimeImmutable`), `hash`/`hash_hmac`/`random_bytes`/`password_hash` ผ่าน phai-crypto, base64, `pack`,
 >      ไฟล์ในโฟลเดอร์ข้อมูลของเว็บ; ส่วนลายเซ็น PDF, XAdES, openssl, zip, DOM, curl (esign, PdfKit, AI) ทีหลัง บอกเป็นจุดนี้ต้องดู
+>      **เสร็จ 2026-12-13** (เจ้านาย: "Go on to ก4.2"): phai-phs `crates/phs/src/php/` `re.rs` (regex ของเราเอง: backtracking
+>      ที่มีเพดานก้าวตามความยาวข้อความ ไม่ค้าง, `\p{Thai}`, lookbehind, group ชื่อ...), `preg.rs`, `hash.rs` (bcrypt ของเรา ตาราง
+>      Blowfish คำนวณจาก π), `text.rs` (`pack`/`unpack`, base64, iconv TIS-620...), `file.rs`, `datetime.rs`; `Value::Bytes` ให้ string
+>      ที่ไม่ใช่ UTF-8 อยู่ครบทุก byte. เทียบกับ php 8.2: preg 123 กรณี, ฟังก์ชันอื่น 275 กรณี + bcrypt ทั้งสองทาง, และผ่านตัวแปลง
+>      (`run_php`: วันเวลา, preg ที่เขียนลง `$m`, `array_walk` by-ref, bytes, ไฟล์) ตรงทุกตัวอักษร. ตัวแปลงถาม phs ว่ามีฟังก์ชันอะไร
+>      อยู่ที่ไหน (`f::rust_path`) ไม่มีรายชื่อของตัวเอง. บัญชีไผ่: ฟังก์ชันที่ยังไม่มี 119 → 39 ชื่อ (session/header ของ ก4.3, curl,
+>      openssl, proc, stream, gz ที่บอกเป็นจุดนี้ต้องดู), แปลง 10 วินาที `phs build` ผ่าน 127 วินาที
 >   3. **ก4.3 ชั้น pure:** ทางเข้าเว็บเป็นของ phs: route ใน attribute อ่านตอนแปลง แต่ละที่อยู่เป็นไฟล์ใน `pages/` (`/x/{id}` เป็น
 >      `pages/x/[id].rs` ที่มี `get`/`post`/`put`/`delete` เรียก method ของ controller), `Request`/`Response`/`header()`/session/cookie/
 >      `$_GET` `$_POST` `$_SERVER` เป็นของ phs, PDO เป็น phs-db (phai-sql จาก ก2 หรือ MySQL), CSRF เป็นของ phs
