@@ -83,5 +83,6 @@ phai-app ไม่มีงานค้างแล้ว (lib.rs/win.rs ที�
 - **ม4 ส่วนแรกทำแล้ว** (2676771): DPI, ปิดเครื่อง, จอหาย, taskbar, keep awake ที่เหลืออยู่ในลำดับของ docs/events.md
 - **ม5:** phai-os 9 โปรแกรม (ebc8c54), รากไผ่ (phai-rak c47bfaa) ทำแล้ว; สำนักงานไผ่ (bai, khlui, plong, san) และเบราว์เซอร์ไผ่ ให้ session
   ของมันเปลี่ยนเอง (มีงานค้างอยู่) แล้วจึงลบ phai-app และ phai-ui-os
-- **ม2 รอ** phai-os commit ม่านหน้าเข้าสู่ระบบ
+- **ม2 ไม่ต้องรอแล้ว** (session ของ phai-os, 2026-12-13): ม่านหน้าเข้าสู่ระบบ commit แล้วใน phai-os (05f3dc6, 3dffe93) และ phai-display
+  ไม่มีงานค้างที่ยังไม่ commit; ข้อ "ก. ฉากไผ่" ด้านล่างยังถือ (ยก wallpaper/bamboo.rs มาทั้งไฟล์ ไม่เขียนใหม่) session ของ Studio เริ่ม ม2 ได้
 - **ม6** ต่อเนื่อง
