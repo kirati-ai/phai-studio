@@ -1,0 +1,208 @@
+# Phai Studio form - docs/phaiform.md
+# Tools > Convert a PHP Site...: phs convert and phs convert-db (phai-phs) from a window
+# (the owner, 2026-12-13: "เขียนเป็น form ไว้เป็น tools ด้วยนะ"); its code is php_convert.rs.
+format = 1
+
+[form]
+name = "PhpConvert"
+title = "Convert a PHP Site to ภาษาไผ่"
+size = [660, 560]
+start = "center"
+min_size = [560, 480]
+cancel_button = "close"
+minimize_box = false
+
+[form.events]
+closed = "closed"
+
+[[control]]
+kind = "label"
+id = "src_label"
+text = "PHP site folder:"
+bounds = [16, 19, 140, 20]
+
+[[control]]
+kind = "edit"
+id = "src"
+bounds = [160, 16, 384, 24]
+anchor = "left top right"
+placeholder = "The folder of the site, as it is on the web server"
+on_change = "src_changed"
+
+[[control]]
+kind = "button"
+id = "browse_src"
+text = "Browse..."
+bounds = [552, 15, 92, 26]
+anchor = "top right"
+on_click = "browse_src_clicked"
+
+[[control]]
+kind = "label"
+id = "platform_label"
+text = "Platform:"
+bounds = [16, 51, 140, 20]
+
+[[control]]
+kind = "combo"
+id = "platform"
+bounds = [160, 48, 220, 24]
+items = ["Find it from the site", "Pure PHP", "Yii 2 framework"]
+
+[[control]]
+kind = "checkbox"
+id = "vendor"
+text = "Read vendor/ too"
+bounds = [396, 48, 248, 24]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "out_label"
+text = "Write the new site to:"
+bounds = [16, 83, 140, 20]
+
+[[control]]
+kind = "edit"
+id = "out"
+bounds = [160, 80, 384, 24]
+anchor = "left top right"
+placeholder = "Empty: only read the site and tell what it has"
+
+[[control]]
+kind = "button"
+id = "browse_out"
+text = "Browse..."
+bounds = [552, 79, 92, 26]
+anchor = "top right"
+on_click = "browse_out_clicked"
+
+[[control]]
+kind = "checkbox"
+id = "with_db"
+text = "Move its database into phai-sql too"
+bounds = [16, 116, 528, 24]
+anchor = "left top right"
+on_click = "with_db_clicked"
+
+[[control]]
+kind = "label"
+id = "db_src_label"
+text = "Database:"
+bounds = [16, 151, 140, 20]
+
+[[control]]
+kind = "edit"
+id = "db_src"
+bounds = [160, 148, 384, 24]
+anchor = "left top right"
+placeholder = "mysql://user@host:3306/database, or a .sql dump"
+
+[[control]]
+kind = "button"
+id = "browse_dump"
+text = "A dump..."
+bounds = [552, 147, 92, 26]
+anchor = "top right"
+on_click = "browse_dump_clicked"
+
+[[control]]
+kind = "label"
+id = "db_pass_label"
+text = "Password:"
+bounds = [16, 183, 140, 20]
+
+[[control]]
+kind = "edit"
+id = "db_pass"
+bounds = [160, 180, 220, 24]
+password = true
+tooltip = "Given to the converter only while it runs; never written down"
+
+[[control]]
+kind = "label"
+id = "db_file_label"
+text = "phai-sql file:"
+bounds = [16, 215, 140, 20]
+
+[[control]]
+kind = "edit"
+id = "db_file"
+bounds = [160, 212, 384, 24]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "browse_db"
+text = "Save as..."
+bounds = [552, 211, 92, 26]
+anchor = "top right"
+on_click = "browse_db_clicked"
+
+[[control]]
+kind = "textarea"
+id = "log"
+bounds = [16, 250, 628, 250]
+anchor = "all"
+class = "readonly"
+read_only = true
+
+[[control]]
+kind = "button"
+id = "convert"
+text = "Convert"
+bounds = [16, 514, 110, 30]
+anchor = "left bottom"
+class = "primary"
+on_click = "convert_clicked"
+
+[[control]]
+kind = "button"
+id = "report"
+text = "Open the report"
+bounds = [134, 514, 150, 30]
+anchor = "left bottom"
+enabled = false
+tooltip = "CONVERT.md: every place to look at, with its code"
+on_click = "report_clicked"
+
+[[control]]
+kind = "button"
+id = "stop"
+text = "Stop"
+bounds = [292, 514, 90, 30]
+anchor = "left bottom"
+enabled = false
+on_click = "stop_clicked"
+
+[[control]]
+kind = "button"
+id = "close"
+text = "Close"
+bounds = [534, 514, 110, 30]
+anchor = "right bottom"
+dialog_result = "cancel"
+
+[[control]]
+kind = "timer"
+id = "pump"
+value = 150
+on_tick = "pump_ticked"
+
+[[control]]
+kind = "folderbrowserdialog"
+id = "folder_dialog"
+title = "Which folder?"
+
+[[control]]
+kind = "openfiledialog"
+id = "dump_dialog"
+filter = "SQL dumps|*.sql|All files|*.*"
+title = "A dump of the database"
+
+[[control]]
+kind = "savefiledialog"
+id = "db_dialog"
+default_ext = "phdb"
+filter = "phai-sql files|*.phdb"
+title = "The phai-sql file to write"

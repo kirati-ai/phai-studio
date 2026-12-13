@@ -250,6 +250,12 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >      (`run_php`: วันเวลา, preg ที่เขียนลง `$m`, `array_walk` by-ref, bytes, ไฟล์) ตรงทุกตัวอักษร. ตัวแปลงถาม phs ว่ามีฟังก์ชันอะไร
 >      อยู่ที่ไหน (`f::rust_path`) ไม่มีรายชื่อของตัวเอง. บัญชีไผ่: ฟังก์ชันที่ยังไม่มี 119 → 39 ชื่อ (session/header ของ ก4.3, curl,
 >      openssl, proc, stream, gz ที่บอกเป็นจุดนี้ต้องดู), แปลง 10 วินาที `phs build` ผ่าน 127 วินาที
+>      **ตัวแปลงเป็นฟอร์มใน Studio** (เจ้านาย: "เขียนเป็น form ไว้เป็น tools ด้วยนะ"): Tools > Convert a PHP Site... (แปลงเว็บ PHP...)
+>      คือ `apps/studio/src/php_convert.phf` ฟอร์มของ Studio เอง (`_ui.rs` Studio เขียน) เลือกเว็บ PHP แพลตฟอร์ม ที่เขียนเว็บใหม่ และ
+>      ฐานข้อมูล (MySQL หรือ dump, รหัสผ่านให้ `phs convert-db` ทาง environment เท่านั้น) แล้วรัน `phs convert`/`convert-db` เบื้องหลัง
+>      แสดงทีละบรรทัด หยุดได้ ปิดหน้าต่างแล้วไม่ทิ้งงานค้าง "เปิดรายงาน" เปิด CONVERT.md ใน Studio; `phai-studio --php-convert FOLDER`
+>      เปิดตรงนั้นเลย. ลองแปลงเว็บ PHP ในโฟลเดอร์ชื่อไทยผ่านฟอร์ม: เสร็จ ภาพอยู่กับ commit นี้ไม่ได้ (ภาพใน scratchpad); ส่วนฐานข้อมูล
+>      ยังไม่ได้ลองผ่านฟอร์ม
 >   3. **ก4.3 ชั้น pure:** ทางเข้าเว็บเป็นของ phs: route ใน attribute อ่านตอนแปลง แต่ละที่อยู่เป็นไฟล์ใน `pages/` (`/x/{id}` เป็น
 >      `pages/x/[id].rs` ที่มี `get`/`post`/`put`/`delete` เรียก method ของ controller), `Request`/`Response`/`header()`/session/cookie/
 >      `$_GET` `$_POST` `$_SERVER` เป็นของ phs, PDO เป็น phs-db (phai-sql จาก ก2 หรือ MySQL), CSRF เป็นของ phs

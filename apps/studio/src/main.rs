@@ -76,6 +76,9 @@ mod diskuse;
 mod gen;
 mod watch;
 mod phs;
+// Tools > Convert a PHP Site...: a form of Studio's own (php_convert.phf), its code in php_convert.rs
+mod php_convert;
+mod php_convert_ui;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -348,6 +351,8 @@ const ID_SCROLL_MAP: i32 = 1997;
 const ID_COMPARE: i32 = 2101;
 /// Tools > Disk Space of Builds...
 const ID_DISK_SPACE: i32 = 2990;
+/// Tools > Convert a PHP Site...: php_convert.phf, phs convert from a window.
+const ID_PHP_CONVERT: i32 = 2908;
 const ID_CLASS_VIEW: i32 = 2102;
 const ID_BRANCHES: i32 = 2103;
 const ID_NEW_BRANCH: i32 = 2104;
@@ -1832,6 +1837,7 @@ fn build_menu() -> HMENU {
         sep(tools);
         add(tools, ID_COMPARE, t("Compare Files..."), "");
         add(tools, ID_DISK_SPACE, t("Disk Space of Builds..."), "");
+        add(tools, ID_PHP_CONVERT, t("Convert a PHP Site..."), "");
         add(tools, ID_USER_SNIPPETS, t("Code Snippets..."), "");
         add(tools, ID_KEYMAP, t("Keyboard Shortcuts..."), "");
         add(tools, ID_OPTIONS, t("Options..."), "");
@@ -9924,6 +9930,13 @@ impl Studio {
             ID_PIN_TAB => self.pin_tab(),
             ID_INFER_ANCHORS => self.infer_anchors(),
             ID_DISK_SPACE => self.disk_space(),
+            ID_PHP_CONVERT => {
+                // a form of Studio's own; the report it made opens here when one asks for it
+                let (_, form) = php_convert_ui::PhpConvertUi::show_dialog_for(self.hwnd, php_convert::PhpConvert::at(None));
+                if let Some(report) = form.and_then(|f| f.open) {
+                    self.open_path(&report);
+                }
+            }
             ID_COMPARE => {
                 // `PHAI_COMPARE=a|b`: those two, without the file dialogs.
                 if let Some((a, b)) = std::env::var("PHAI_COMPARE").ok().and_then(|v| v.split_once('|').map(|(a, b)| (PathBuf::from(a), PathBuf::from(b)))) {
@@ -13102,6 +13115,19 @@ fn main() {
             std::env::set_var("PHAI_PUBLISH_TEST", "1");
             s.command(ID_PUBLISH);
         }
+        // `--php-convert [FOLDER]`: Tools > Convert a PHP Site... open at once, at that PHP site.
+        // With PHAI_PHP_CONVERT_TEST=FILE.png it converts at once, photographs the window when
+        // it has finished into FILE.png, and closes (the form's own test, php_convert.rs).
+        if let Some(i) = args.iter().position(|a| a == "--php-convert") {
+            let src = args.get(i + 1).filter(|a| !a.starts_with("--")).map(PathBuf::from);
+            let (_, form) = php_convert_ui::PhpConvertUi::show_dialog_for(s.hwnd, php_convert::PhpConvert::at(src.as_deref()));
+            if std::env::var_os("PHAI_PHP_CONVERT_TEST").is_some() {
+                std::process::exit(0);
+            }
+            if let Some(report) = form.and_then(|f| f.open) {
+                s.open_path(&report);
+            }
+        }
         // `--disktest`: Tools > Disk Space of Builds without the questions; prints the list.
         if args.iter().any(|a| a == "--disktest") {
             std::env::set_var("PHAI_DISK_TEST", "1");
@@ -13456,7 +13482,10 @@ mod {file};
 mod {file}_ui;
 ");
     let lines: Vec<&str> = main_rs.lines().collect();
-    let at = lines.iter().rposition(|l| l.trim_start().starts_with("mod ") && l.trim_end().ends_with(';')).map(|i| i + 1).unwrap_or(0);
+    // only the file's own `mod` lines: those before its first function (a `mod x;` further down may
+    // be inside a string, as in a test that writes a main.rs)
+    let head = lines.iter().position(|l| l.starts_with("fn ") || l.starts_with("pub fn ") || l.starts_with("#[cfg(test)]")).unwrap_or(lines.len());
+    let at = lines[..head].iter().rposition(|l| l.trim_start().starts_with("mod ") && l.trim_end().ends_with(';')).map(|i| i + 1).unwrap_or(0);
     let mut out = String::new();
     for (i, l) in lines.iter().enumerate() {
         if i == at {
@@ -13592,6 +13621,10 @@ mod form2_ui;
 
 fn main()"), "{out}");
         assert_eq!(declare_form(&out, "Form2"), out, "declared once");
+        // a `mod` line inside a string further down (a test's main.rs) is not the file's own
+        let tricky = "mod a;\n\nfn main() {}\n\nconst T: &str = \"\nmod b;\n\";\n";
+        let out = declare_form(tricky, "Form3");
+        assert!(out.starts_with("mod a;\n// Form3:"), "{out}");
     }
 
     /// A real project with a second form shown from the first, both ways, built by Cargo.
