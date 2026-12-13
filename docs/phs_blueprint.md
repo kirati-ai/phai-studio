@@ -259,6 +259,29 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >   3. **ก4.3 ชั้น pure:** ทางเข้าเว็บเป็นของ phs: route ใน attribute อ่านตอนแปลง แต่ละที่อยู่เป็นไฟล์ใน `pages/` (`/x/{id}` เป็น
 >      `pages/x/[id].rs` ที่มี `get`/`post`/`put`/`delete` เรียก method ของ controller), `Request`/`Response`/`header()`/session/cookie/
 >      `$_GET` `$_POST` `$_SERVER` เป็นของ phs, PDO เป็น phs-db (phai-sql จาก ก2 หรือ MySQL), CSRF เป็นของ phs
+>      **แผนที่ทำจริง (2026-12-13, หลังสำรวจ; เจ้านายแก้ได้):** ไม่เขียน route ของ ERP เป็นหน้า แต่ให้ **ทางเข้าของเว็บเองทำงาน**
+>      (`public/index.php` → `App::run()` → Router ของมันที่อ่าน attribute ด้วย Reflection → controller → `View::render`) แล้ว
+>      **phs เป็น PHP ให้มัน** เหตุ: สิ่งที่ Router ของ ERP ทำ (ตรวจสิทธิ์จาก `#[Program]` `#[Action]` `#[Guest]`, `Validator` เติม object
+>      จาก body, route ของ `Resource` แบบ CRUD, `/print` เป็น PDF, หน้า error ตามว่าเรียกจาก API หรือหน้าเว็บ, CSRF, ภาษาจาก cookie)
+>      เป็น code ของเว็บที่แปลงแล้วอยู่แล้ว: เขียนเป็นหน้าคือเขียนของ ERP ใหม่ด้วยมือ (ผิดได้ ไม่ใช่ "pure"). PHP ล้วนทุกเว็บมีแบบนี้
+>      สองแบบ: ทางเข้าเดียว (`.htaccess` ส่งทุกที่อยู่ไป `index.php`) หรือไฟล์ละหน้า (`/cart.php`): ทั้งสองคือ "ไฟล์ PHP ใน public
+>      เป็นหน้าที่รัน code ของมัน" ต่างกันแค่ที่อยู่ที่ส่งมา. ที่ phs ต้องมี:
+>      - **SAPI:** `$_SERVER` `$_GET` `$_POST` `$_COOKIE` `$_FILES` `$_REQUEST` จากคำขอของ phs ทุกครั้ง, `php://input`, `header()`
+>        `http_response_code` `headers_sent` `setcookie`, output (`echo`/`ob_*`) เป็น byte ส่งเป็นคำตอบของ phs (รูป, PDF ครบทุก byte)
+>      - **session:** `session_start/name/status/regenerate_id/destroy/set_cookie_params`, `$_SESSION` เก็บเป็นไฟล์ `sess_<id>` แบบที่ PHP
+>        เก็บ (`serialize` ของ PHP, เขียนเอง) ในโฟลเดอร์ข้อมูลของเว็บ, หมดอายุตาม `gc_maxlifetime`; id สุ่มจาก kernel
+>      - **`require`/`include` ที่ชื่อมาจากค่า:** ตัวแปลงเขียนตารางไฟล์ PHP ของเว็บ (ที่อยู่เดิม → ฟังก์ชันของมัน) ไฟล์ที่ `return [...]`
+>        (ภาษา) เป็น code ด้วย; view เป็น part ของ ก3 ที่ได้ตัวแปรของที่เรียก (`extract($data)` + ตัวแปรของฟังก์ชัน) เป็นข้อมูลของมัน;
+>        `config.php` ไม่แปลง (มีรหัสผ่าน): อ่านตอนรันด้วยตัวอ่านค่าของ PHP (`return` + array แบบ `var_export` ที่ `saveConfig` เขียน)
+>      - **Reflection:** ตัวแปลงเขียน attribute ของ class/method และพารามิเตอร์ (ชื่อ ชนิด ค่าเริ่มต้น) ลง `ClassInfo`/`MethodInfo`;
+>        `ReflectionClass` `ReflectionMethod` `ReflectionParameter` `ReflectionNamedType` `ReflectionAttribute` เท่าที่ ERP ใช้ (13 ที่);
+>        `RecursiveDirectoryIterator` เห็นไฟล์ PHP ที่แปลงแล้วตามที่อยู่เดิม
+>      - **PDO บน phs-db:** `PDO` `PDOStatement` `PDOException` (prepare/execute/fetch/fetchAll/fetchColumn/rowCount/lastInsertId/
+>        ธุรกรรม/`getColumnMeta`) ไปที่ phai-sql จาก ก2 (หรือ MySQL ตาม dsn); SQL ของ MySQL ที่ phai-sql ยังไม่รับ เพิ่มใน phai-sql
+>      - **ทางเข้า:** ตัวแปลงเขียนหน้า `pages/` ที่รับทุกที่อยู่ (phs ต้องมี route `[...rest]`) แล้วรัน `public/index.php` ที่แปลงแล้ว;
+>        ไฟล์ใน `public/` ที่ไม่ใช่ PHP เป็นไฟล์ของ phs ตามเดิม
+>      ก4.3 เสร็จเมื่อ: `phs dev` ของบัญชีไผ่ที่แปลงแล้วบนไฟล์ phai-sql ของ ก2: `/api/login` เข้าระบบได้ (session, CSRF, bcrypt ของ ก4.2),
+>      API ที่อ่านข้อมูล (`/api/uoms` ...) ตอบ JSON เหมือน PHP, หน้าที่ใช้ layout บอกจุดนี้ต้องดู (layout เป็นของ ก4.4)
 >   4. **ก4.4** view ที่ทำงานเอง 45 ไฟล์ (รวม layout): ส่วนที่ทำงานเป็นฟังก์ชันใน `.rs` ของ part ด้วยตัวเขียนของ ก4.1
 >   **ก4 เสร็จเมื่อ:** บัญชีไผ่ที่แปลงแล้ว รันด้วย `phs dev` บนไฟล์ phai-sql จาก ก2: เข้าระบบได้ เปิดหน้าในเมนูได้ (ก5 เทียบทีละหน้ากับ PHP)
 > - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
