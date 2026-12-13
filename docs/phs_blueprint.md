@@ -140,6 +140,32 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 
 ### พ4 `phs convert`: แปลงเว็บ PHP เป็นภาษาไผ่
 
+> **เริ่ม 2026-12-13 (เจ้านาย: "ทำ พ4 ต่อเลย", "ฉันอยากทำ tools สำหรับ convert php เป็น phs และ database เป็น phai sql ด้วย",
+> "php มันมีหลาย platform มาก ต้องมีให้เลือก platform ด้วยนะ ซึ่ง phai erp ไม่มี platform เป็น pure php")**
+> - **เลือกแพลตฟอร์มได้:** `phs convert SRC DEST --platform NAME`; ไม่บอกก็ดูเอง (composer.json/composer.lock: `laravel/framework`,
+>   `codeigniter4/framework`, `symfony/framework-bundle`, `yiisoft/yii2`, `cakephp/cakephp`, `slim/slim`, `laminas/*`;
+>   ไฟล์ที่บอกตัว: `wp-config.php` + `wp-includes/` = WordPress, `system/core/CodeIgniter.php` = CodeIgniter 3, `artisan` =
+>   Laravel) แล้วบอกว่าเห็นเป็นอะไร ไม่แน่ใจก็ใช้ `pure` และบอก; Studio: File > Import > เว็บ PHP มีช่องเลือกแพลตฟอร์ม
+> - ส่วนที่ใช้ร่วม: ตัวอ่าน PHP 8 (ก1), ตัวแปลงภาษา PHP เป็น Rust และฐานข้อมูล MySQL เป็น phai-sql เหมือนกันทุกแพลตฟอร์ม;
+>   **แต่ละแพลตฟอร์มเป็นชั้นของตัวเอง** (`platform/pure.rs`, `platform/laravel.rs`...): ทางเข้าเว็บ (router, `.htaccess`),
+>   แม่แบบ (PHP ล้วน, Blade, Twig), การคุยกับฐานข้อมูล (PDO/mysqli, Eloquent, Query Builder, `$wpdb`), request/session ของมัน
+>   เป็นของ phs; แพลตฟอร์มที่ยังไม่มีชั้นของมัน แปลงแบบ `pure` แล้วรายงานส่วนของ framework เป็น `todo!` ไม่เงียบ
+> - **ลำดับ (เจ้านาย 2026-12-13: "ลองเอา pure php และ yii ก่อน ส่วนตัวอื่น ค่อยเพิ่มเติมทีหลัง ถ้ามีเสียงเรียกร้อง"):**
+>   `pure` (บัญชีไผ่ คือตัวพิสูจน์) และ `yii` (Yii 2: controller/action, view, ActiveRecord, `Yii::$app->request`) ก่อน;
+>   Laravel, CodeIgniter, Symfony, WordPress และตัวอื่น ทำเมื่อมีคนขอ (ตัวดูเองยังบอกชื่อได้ทุกตัว แล้วบอกว่ายังไม่มีชั้นของมัน)
+> - **ขั้นของ พ4:** ก1 ตัวอ่าน PHP (`crates/phs-convert` ใน phai-phs: อ่านไฟล์ PHP ทั้ง 599 ไฟล์ของบัญชีไผ่ผ่านหมด);
+>   ก2 `phs convert-db` MySQL → phai-sql (คำของ MySQL ที่ phai-sql ยังไม่รับ ให้ phai-sql รับเอง); ก3 หน้าจอ (`views/*.php`) เป็น
+>   `.phs`; ก4 class และ logic เป็น Rust บนค่าแบบ PHP (`phs::php::Value`) แล้วค่อยเป็นชนิดของ Rust ทีละส่วน, เงินเป็น
+>   `phs::Decimal`; ก5 เทียบหน้าต่อหน้า ของเดิมกับของใหม่ และ tests/e2e ของ ERP
+> - **ก1 ทำแล้ว 2026-12-13:** phai-phs `crates/phs-convert` (ตัวอ่าน PHP 8 ของเราเอง: `lex.rs` คำ, `parse.rs` ไวยากรณ์ตามลำดับ
+>   operator ของ PHP, `ast.rs`, `platform.rs` ดูแพลตฟอร์ม) และคำสั่ง `phs convert SRC [--platform NAME] [--vendor]` (ขั้นนี้อ่าน
+>   อย่างเดียว ไม่เขียนอะไร: บอกแพลตฟอร์ม, ไฟล์ที่อ่านไม่ได้พร้อมบรรทัด, จุดที่ต้องให้คนแปลงพร้อมบรรทัด). อ่าน TIS-620 ได้,
+>   `$s{0}` ของ PHP 7, เพดานซ้อน 400 ชั้น (ลึกกว่านั้นบอก ไม่ล้ม) บน thread ของตัวเอง stack 64 MB. **ลองกับของจริง:**
+>   บัญชีไผ่ 599 ไฟล์ 57,182 บรรทัด อ่านได้หมด (pure, ต้องให้คนดู 24 จุด: include ไฟล์จากตัวแปร 16, `new $class` 3, global 3,
+>   extract 1, `->$name` 1); Yii 2 สองเว็บในเครื่อง (sangtawan 602 ไฟล์, lisg3 860 ไฟล์ 165,483 บรรทัด) อ่านได้หมด ดูออกว่าเป็น
+>   Yii จาก composer; sangtawan รวม vendor (Yii ทั้ง framework) 4,230 ไฟล์ 663,752 บรรทัด อ่านได้หมด 2.84 วินาที (release)
+> - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
+
 - คำสั่งของ phs (ใช้ได้โดยไม่มี Studio) และ Studio เรียกจาก File > Import > เว็บ PHP...
 - **แปลงสิ่งที่ PHP ใช้มากที่สุดก่อน:** HTML ที่มี `<?php echo ?>`/`<?= ?>` เป็น `.phs` (`<?= ?>` ของภาษาไผ่ escape ให้เอง)
   if/foreach/while, ตัวแปร, `include`/`require` (เป็น layout หรือ partial), `$_GET` `$_POST` `$_SESSION` `$_COOKIE`,
