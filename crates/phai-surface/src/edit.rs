@@ -22,13 +22,16 @@ pub struct Edit {
     /// A text area's view moved by the wheel or a page ([`scroll`]): drawn from `top` (kept on the
     /// words), not brought back to the caret, until a key or a click moves the caret.
     pub scrolled: bool,
+    /// Words an IME is composing (byte range of the text, from [`composed`]): drawn underlined,
+    /// not yet the box's own. None in the program's own `Edit`.
+    pub composing: Option<(usize, usize)>,
 }
 
 impl Edit {
     pub fn new(text: impl Into<String>) -> Edit {
         let text = text.into();
         let caret = text.len();
-        Edit { text, caret, top: 0, anchor: None, marks: Vec::new(), scrolled: false }
+        Edit { text, caret, top: 0, anchor: None, marks: Vec::new(), scrolled: false, composing: None }
     }
 
     /// Chooses all the words (the caret at their end): what is typed next replaces them.
@@ -276,6 +279,24 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
 /// The dot a box of class `password` shows for each letter.
 pub const DOT: char = '•';
 
+/// What a box shows while an IME composes `words` in it (Japanese, Chinese, Korean): the words put
+/// at the caret, over the words chosen (they will replace them), the caret at `cursor` (a byte
+/// inside `words`, kept on a letter's edge), the composed part underlined. The program's `Edit` is
+/// not changed: the words become its own only when the IME gives them (typed, as any letter).
+pub fn composed(e: &Edit, words: &str, cursor: usize) -> Edit {
+    let (a, b) = e.selection().unwrap_or((e.caret.min(e.text.len()), e.caret.min(e.text.len())));
+    let (a, b) = if e.text.is_char_boundary(a) && e.text.is_char_boundary(b) { (a, b) } else { (e.text.len(), e.text.len()) };
+    let mut cursor = cursor.min(words.len());
+    while !words.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    let text = format!("{}{}{}", &e.text[..a], words, &e.text[b..]);
+    // the program's marks after the place moved along with their words; those it covered dropped
+    let shift = |x: usize| if x >= b { x - (b - a) + words.len() } else { x };
+    let marks = e.marks.iter().filter(|(s, t)| *t <= a || *s >= b).map(|&(s, t)| (shift(s), shift(t))).collect();
+    Edit { text, caret: a + cursor, top: e.top, anchor: None, marks, scrolled: e.scrolled, composing: Some((a, a + words.len())) }
+}
+
 /// What a box of class `password` shows: a dot for each letter (a Thai letter with its marks is
 /// one), the caret, the choice and the first letter shown at the same letters. Two passwords as
 /// long are drawn alike; the words themselves stay in the program's [`Edit`].
@@ -283,7 +304,7 @@ pub fn masked(p: &mut dyn Painter, e: &Edit) -> Edit {
     let stops = p.stops(&e.text);
     let at = |b: usize| stops.iter().filter(|&&s| s > 0 && s <= b).count() * DOT.len_utf8();
     // a password marks nothing (where its words are would show)
-    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new(), scrolled: false }
+    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new(), scrolled: false, composing: e.composing.map(|(a, b)| (at(a), at(b))) }
 }
 
 /// The place in the words of a password box for a place among its dots.
@@ -407,6 +428,7 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
         } else {
             p.text(&e.text[from..to], size, inner.x, y, t.text, false);
         }
+        underline(p, e, (from, to), inner.x, y, size, t);
         if focused && chosen.is_none() && (phase * 2.0).fract() < 0.6 {
             let cx = inner.x + p.width(&e.text[from..e.caret.clamp(from, to)], size, false).round() as i32;
             p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), caret);
@@ -431,12 +453,27 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
             p.fill(Rect::new(x0, y - (size * 0.95) as i32, (x1 - x0).max(0), (size * 1.25) as i32), sel);
         }
         p.text(&e.text[s..en], size, inner.x, y, t.text, false);
+        underline(p, e, (s, en), inner.x, y, size, t);
         if focused && chosen.is_none() && i == cl && (phase * 2.0).fract() < 0.6 {
             let cx = inner.x + p.width(&e.text[s..e.caret.clamp(s, en)], size, false).round() as i32;
             p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), caret);
         }
     }
     top
+}
+
+/// The words an IME is composing, where they fall in the line `s..en`: a line under them in the
+/// words' colour (as every IME's own window shows them).
+fn underline(p: &mut dyn Painter, e: &Edit, (s, en): (usize, usize), x: i32, y: i32, size: f32, t: &crate::Theme) {
+    let Some((a, b)) = e.composing.filter(|(a, b)| a < b && *a < en.max(s + 1) && *b > s) else { return };
+    let (a, b) = (a.clamp(s, en), b.clamp(s, en));
+    if !e.text.is_char_boundary(a) || !e.text.is_char_boundary(b) || !e.text.is_char_boundary(s) {
+        return;
+    }
+    let x0 = x + p.width(&e.text[s..a], size, false).round() as i32;
+    let x1 = x + p.width(&e.text[s..b], size, false).round() as i32;
+    let thick = (size / 10.0).round().max(1.0) as i32;
+    p.fill(Rect::new(x0, y + (size * 0.18).round() as i32, (x1 - x0).max(1), thick), crate::Theme::solid(t.text));
 }
 
 /// The program's marks that fall in the line `s..en` of `e`'s words (drawn from `x`, baseline `y`), lit
@@ -574,6 +611,58 @@ mod tests {
         let r = Rect::new(0, 0, 300, 200);
         click(&mut p, &mut e, r, 0, false, 12 + 31, 8 + 26 + 5);
         assert_eq!(&e.text[..e.caret], "abcdef\nxy", "second line, after its third column: its end");
+    }
+
+    /// IME words being composed: put at the caret (over the words chosen), the caret inside them, a
+    /// line under them only, on one line and in a text area; a cursor past them or off a letter's
+    /// edge kept inside; the program's words untouched; a password shows dots for them too.
+    #[test]
+    fn words_being_composed_are_drawn_in_the_box_underlined() {
+        #[derive(Default)]
+        struct Lines(Vec<Rect>, Vec<String>);
+        impl Painter for Lines {
+            fn fill(&mut self, r: Rect, _: u32) {
+                self.0.push(r);
+            }
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.1.push(s.to_string());
+                s.chars().count() as f32 * 10.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let mut e = Edit::new("ab");
+        e.caret = 1;
+        let c = composed(&e, "かな", "か".len());
+        assert_eq!((c.text.as_str(), c.caret, c.composing), ("aかなb", 1 + "か".len(), Some((1, 1 + "かな".len()))));
+        assert_eq!(e.text, "ab", "the program's words wait for the IME's");
+        // over the words chosen
+        let mut s = Edit::new("abcd");
+        s.anchor = Some(1);
+        s.caret = 3;
+        assert_eq!(composed(&s, "漢", 99).text, "a漢d");
+        assert_eq!(composed(&s, "漢", 99).caret, 1 + "漢".len());
+        assert_eq!(composed(&s, "漢", 1).caret, 1, "off a letter's edge: back to its start");
+        // the line under them: drawn, as wide as they are, and below the words
+        let t = crate::Theme::LIGHT;
+        for single in [true, false] {
+            let mut p = Lines::default();
+            draw_in(&mut p, &c, Rect::new(0, 0, 400, if single { 30 } else { 200 }), 14, single, false, 0.0, "", &t);
+            let under: Vec<&Rect> = p.0.iter().filter(|r| r.w == 20 && r.h <= 3).collect();
+            assert_eq!(under.len(), 1, "single {single}: {:?}", p.0);
+            assert!(p.1.concat().contains("aかなb"));
+            let mut p = Lines::default();
+            draw_in(&mut p, &e, Rect::new(0, 0, 400, if single { 30 } else { 200 }), 14, single, false, 0.0, "", &t);
+            assert!(p.0.iter().all(|r| !(r.w == 20 && r.h <= 3)), "nothing composed: no line");
+        }
+        // a password: dots for them too, underlined as dots
+        let m = masked(&mut Lines::default(), &c);
+        assert_eq!(m.text.chars().count(), 4);
+        assert_eq!(m.composing, Some((DOT.len_utf8(), 3 * DOT.len_utf8())));
     }
 
     /// A program's marks lit behind the words where they stand, on each line they fall on (one across

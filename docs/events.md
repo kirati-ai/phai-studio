@@ -44,7 +44,7 @@ speak the same protocols.
 | Alt alone, Alt+key, F10 | ทำแล้ว WM_SYSKEY*, เมนูของระบบ | ทำแล้ว WM_SYSKEY*, WM_SYSCHAR | ทำแล้ว | `Alt`, menu bar |
 | Where a key is (any layout) | ทำแล้ว (KeyEventArgs scan code) | ทำแล้ว | ทำแล้ว | `key_place` |
 | Key repeat as the system is set | ทำแล้ว Windows repeats | ทำแล้ว Windows repeats | ยัง wl_keyboard repeat_info (phai-app repeats at its own rate) | `Key` |
-| IME (Chinese, Japanese, Korean; Thai needs none) | ทำแล้ว control EDIT ของระบบ | ทำแล้ว WM_IME_STARTCOMPOSITION: its words over the text box with the keyboard, its choices under it (not tried with an IME: none installed here); ยัง the words being composed drawn by phai-app inline | ยัง zwp_text_input_v3 | `typed` |
+| IME (Chinese, Japanese, Korean; Thai needs none) | ทำแล้ว control EDIT ของระบบ | ทำแล้ว the words being composed drawn in the box with the keyboard, underlined, the caret in them (`Live::composing`, `edit::composed`; a password shows dots), given words typed as letters; a click elsewhere types them first; the keyboard moved by the program drops them; the IME's choices under the box; no box of ours with the keyboard: Windows' own window. Tried with Microsoft IME (Japanese): `japanese_is_composed_in_the_box` | ยัง zwp_text_input_v3 | `typed` |
 | Focus lost | ทำแล้ว WM_KILLFOCUS (`LEAVE`) | ทำแล้ว WM_KILLFOCUS (keys held let go) | ยัง wl_keyboard leave | — |
 | Focus come back | ทำแล้ว WM_SETFOCUS (`ENTER`) | ทำแล้ว WM_SETFOCUS: drawn again | ยัง wl_keyboard enter | — |
 
@@ -91,7 +91,7 @@ speak the same protocols.
    (pinch, pan) and on panels the program draws on, drag out (`drag::drag_out`: what it carries tested; the drag itself not yet
    tried with a mouse into another program). Done 2026-12-10: scale change, session end, screen removed, taskbar progress and
    jump list (`phai_ui::taskbar`), keep awake (`phai_ui::sys`).
-1. Windows: sleep and wake, minimized, IME words drawn inline. Done 2026-12-13: clipboard changed.
+1. Windows: done 2026-12-13: clipboard changed, sleep and wake, minimized, IME words drawn inline.
 2. Windows: words dropped in (OLE), clipboard pictures and files, high contrast, reduce motion. Done 2026-12-13: drag out.
 3. Linux: wl_touch into touch.rs, side and media buttons, axis_value120 and touchpad frames, repeat_info,
    keyboard enter/leave, clipboard and drops (wl_data_device), cursor shape, portal: settings, files, notifications.

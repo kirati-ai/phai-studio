@@ -711,6 +711,10 @@ pub struct Live {
     /// nothing else says it (phai-display's login page has no menu bar; a password is dots).
     /// None: not shown.
     pub typing: Option<String>,
+    /// Words an IME is composing in the text box with the keyboard, and the place of its caret in
+    /// them (a byte): drawn in the box, underlined, until the IME gives them (typed as letters) or
+    /// drops them. Set by phai-ui's window from the IME; None when nothing is being composed.
+    pub composing: Option<(String, usize)>,
     /// Room kept free at the right end of a one-line text box, in pixels, by its id: its words, caret
     /// and clicks stop short of it, for what the program shows there over the box (a web browser's
     /// "install this app" chip at the end of its address). None or 0: the whole box.
@@ -2452,6 +2456,13 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 // bold by the form, a heading, or its sheet's font-weight (600 and over: a row's label
                 // while its field is typed in, `label:checked`)
                 let bold = c.bold || c.is("heading") || st.font_weight.is_some_and(|w| w >= 600);
+                // its icon (`image`) before the words, as a page writes it (a message's warning)
+                let r = if c.image.is_empty() {
+                    r
+                } else {
+                    p.icon(&format!("{}-16", c.image), r.x, r.y + (r.h - 16) / 2, color);
+                    Rect::new(r.x + 22, r.y, (r.w - 22).max(0), r.h)
+                };
                 let t = fit(p, words, size, bold, r.w as f32);
                 // class `right` or `center`: where the words sit in the label
                 let x = if c.is("right") || c.is("center") {
@@ -2800,6 +2811,15 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Edit | Kind::Text => {
                 let empty = Edit::default();
                 let e = live.edits.get(c.id).unwrap_or(&empty);
+                // words an IME is composing, in the box with the keyboard
+                let composing;
+                let e = match live.composing.as_ref().filter(|(w, _)| !w.is_empty() && live.focus.as_deref() == Some(c.id)) {
+                    Some((w, at)) => {
+                        composing = edit::composed(e, w, *at);
+                        &composing
+                    }
+                    None => e,
+                };
                 // a password: a dot for each letter, unless its eye is pressed
                 let shown = live.shown.contains(c.id);
                 let dots;

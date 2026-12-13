@@ -125,6 +125,55 @@ extern "system" {
     fn ImmReleaseContext(h: HWND, c: isize) -> BOOL;
     fn ImmSetCompositionWindow(c: isize, f: *const CompositionForm) -> BOOL;
     fn ImmSetCandidateWindow(c: isize, f: *const CandidateForm) -> BOOL;
+    fn ImmGetCompositionStringW(c: isize, index: u32, buf: *mut u16, len: u32) -> i32;
+    fn ImmNotifyIME(c: isize, action: u32, index: u32, value: u32) -> BOOL;
+}
+
+const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
+const WM_IME_COMPOSITION: u32 = 0x010F;
+const GCS_COMPSTR: isize = 0x0008;
+const GCS_CURSORPOS: isize = 0x0080;
+const GCS_RESULTSTR: isize = 0x0800;
+const NI_COMPOSITIONSTR: u32 = 0x0015;
+const CPS_COMPLETE: u32 = 0x0001;
+const CPS_CANCEL: u32 = 0x0004;
+
+/// One of an IME's strings (GCS_COMPSTR, GCS_RESULTSTR), read whole: none past what it says it has.
+fn ime_string(c: isize, which: u32) -> String {
+    unsafe {
+        let n = ImmGetCompositionStringW(c, which, std::ptr::null_mut(), 0);
+        if n <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; (n as usize).div_ceil(2)];
+        let got = ImmGetCompositionStringW(c, which, buf.as_mut_ptr(), (buf.len() * 2) as u32);
+        buf.truncate((got.max(0) as usize / 2).min(buf.len()));
+        String::from_utf16_lossy(&buf)
+    }
+}
+
+/// A place counted in UTF-16 units (an IME's cursor) as a byte of `s`.
+pub fn utf16_to_byte(s: &str, units: usize) -> usize {
+    let mut n = 0;
+    for (i, ch) in s.char_indices() {
+        if n >= units {
+            return i;
+        }
+        n += ch.len_utf16();
+    }
+    s.len()
+}
+
+/// The IME's words of this composition taken as they stand (a click elsewhere: what was composed is
+/// typed where it was, before the click moves the keyboard), or dropped (`keep` false).
+fn end_composing(h: HWND, keep: bool) {
+    unsafe {
+        let c = ImmGetContext(h);
+        if c != 0 {
+            ImmNotifyIME(c, NI_COMPOSITIONSTR, if keep { CPS_COMPLETE } else { CPS_CANCEL }, 0);
+            ImmReleaseContext(h, c);
+        }
+    }
 }
 
 /// IMM's COMPOSITIONFORM: where the words being composed are shown.
@@ -938,6 +987,8 @@ pub enum Ev {
     NoteClicked,
     /// Something was copied (WM_CLIPBOARDUPDATE).
     Copied,
+    /// The words an IME is composing changed ([`COMPOSED`]).
+    Composing,
     /// The computer woke from sleep.
     Woke,
     /// Another copy of the program handed over (`sys::single_instance`).
@@ -1036,6 +1087,10 @@ thread_local! {
     /// The text box with the keyboard, in the window's pixels (x, y, width, height): an IME's
     /// words and choices open at it (Chinese, Japanese, Korean; Thai is typed without one).
     static IME_AT: std::cell::Cell<Option<[i32; 4]>> = const { std::cell::Cell::new(None) };
+    /// The IME composes in our own box (its words drawn there, underlined), not in its window.
+    static INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The words an IME is composing now and its caret in them (a byte); empty: none.
+    static COMPOSED: RefCell<(String, usize)> = const { RefCell::new((String::new(), 0)) };
     static IN_STEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What a step taken while Windows held the window ended the program with, for `run` to give.
     static ENDED: RefCell<Option<io::Result<()>>> = const { RefCell::new(None) };
@@ -1336,9 +1391,44 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 SetWindowPos(h, 0, 40, 40, 0, 0, 0x0001 | 0x0004); // SWP_NOSIZE | SWP_NOZORDER
             }
         },
+        // an IME composes: in the text box with the keyboard, drawn there as the words will stand
+        // (Windows' own window over it only when no box of ours has the keyboard: a program's own
+        // drawing that takes letters)
         WM_IME_STARTCOMPOSITION => {
             place_ime(h);
-            return unsafe { DefWindowProcW(h, m, w, l) };
+            let inline = IME_AT.with(|a| a.get()).is_some();
+            INLINE.with(|i| i.set(inline));
+            if !inline {
+                return unsafe { DefWindowProcW(h, m, w, l) };
+            }
+        }
+        WM_IME_COMPOSITION if INLINE.with(|i| i.get()) => unsafe {
+            let c = ImmGetContext(h);
+            if c != 0 {
+                // the words given first (typed, as any letter), then what is being composed after them
+                if l & GCS_RESULTSTR != 0 {
+                    for ch in ime_string(c, GCS_RESULTSTR as u32).chars().filter(|ch| !ch.is_control()) {
+                        note(Ev::Key(Key::Char(ch)));
+                    }
+                }
+                if l & GCS_COMPSTR != 0 {
+                    let words = ime_string(c, GCS_COMPSTR as u32);
+                    let at = if l & GCS_CURSORPOS != 0 { ImmGetCompositionStringW(c, GCS_CURSORPOS as u32, std::ptr::null_mut(), 0).max(0) as usize } else { words.encode_utf16().count() };
+                    let at = utf16_to_byte(&words, at);
+                    COMPOSED.with(|c| *c.borrow_mut() = (words, at));
+                    note(Ev::Composing);
+                } else if l & GCS_RESULTSTR != 0 || l == 0 {
+                    COMPOSED.with(|c| *c.borrow_mut() = (String::new(), 0));
+                    note(Ev::Composing);
+                }
+                ImmReleaseContext(h, c);
+            }
+            place_ime(h);
+        },
+        WM_IME_ENDCOMPOSITION if INLINE.with(|i| i.get()) => {
+            INLINE.with(|i| i.set(false));
+            COMPOSED.with(|c| *c.borrow_mut() = (String::new(), 0));
+            note(Ev::Composing);
         }
         // the tray icon of a notification goes with the window, and the clipboard's word of it
         WM_DESTROY => {
@@ -1388,6 +1478,10 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
             ALT_ALONE.with(|a| a.set(false));
+            // words being composed are typed where they are before the click moves the keyboard
+            if INLINE.with(|i| i.get()) {
+                end_composing(h, true);
+            }
             unsafe { SetCapture(h) };
             note(Ev::Move(lo(l), hi(l)));
             note(Ev::Button(button(m), true));
@@ -1794,6 +1888,8 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     let mut shown_title = String::new();
     // full screen: where the window was before, to go back to
     let mut before_full: Option<RECT> = None;
+    // the text box the IME's words are being composed in
+    let mut composing_in: Option<String> = None;
     // one turn of the loop: the events taken, the springs stepped, drawn when anything changed;
     // Some when the program has ended. The window procedure takes it too while Windows holds the
     // window (moved, resized: [`step_held`]), when this loop waits inside DispatchMessageW
@@ -1802,6 +1898,13 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         // where an IME opens: the text box with the keyboard (in the window's pixels)
         let at = prog.live().focus.as_deref().filter(|id| prog.live().edits.contains_key(*id)).and_then(|id| prog.form().rect(Rect::new(0, 0, w, h), id));
         IME_AT.with(|a| a.set(at.map(|r| [(r.x as f32 * sc) as i32, (r.y as f32 * sc) as i32, (r.w as f32 * sc) as i32, (r.h as f32 * sc) as i32])));
+        // the keyboard moved by the program (not a click) while words were composed: dropped, never
+        // typed into another box
+        if prog.live().composing.is_some() && prog.live().focus != composing_in {
+            prog.live_mut().composing = None;
+            end_composing(hwnd, false);
+            dirty = true;
+        }
         let evs: Vec<Ev> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for e in evs {
             let area = Rect::new(0, 0, w, h);
@@ -1853,6 +1956,15 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 Ev::Command(c) => dirty |= prog.app_command(c),
                 Ev::NoteClicked => dirty |= prog.notification_clicked(),
                 Ev::Copied => dirty |= prog.clipboard_changed(),
+                Ev::Composing => {
+                    let now = COMPOSED.with(|c| c.borrow().clone());
+                    let now = (!now.0.is_empty()).then_some(now);
+                    if prog.live().composing != now {
+                        prog.live_mut().composing = now;
+                        composing_in = prog.live().focus.clone();
+                        dirty = true;
+                    }
+                }
                 Ev::Woke => dirty |= prog.woke(),
                 Ev::Pen(x, y, pen) => dirty |= prog.pen((x as f32 / sc) as i32, (y as f32 / sc) as i32, pen),
                 Ev::Another => {
@@ -2346,6 +2458,123 @@ mod tests {
         // pressed at 100, 80 device pixels: the form's units are those over the screen's scale
         let (fx, fy) = ((100.0 / sc) as i32, (80.0 / sc) as i32);
         assert!((x - fx).abs() <= 1 && (y - fy).abs() <= 1, "where: {x},{y}, not {fx},{fy}");
+    }
+
+    /// Japanese through Windows' own IME (Microsoft IME, which must be added in Windows' languages):
+    /// the words being composed stand in the box with the keyboard, not yet the program's; given,
+    /// they are typed there; a click in another box types them where they were first. The IME is
+    /// told its words directly (no keys pressed, the window not brought forward: what the person
+    /// types meanwhile is theirs); the input language is put back after.
+    #[test]
+    #[ignore = "needs Windows' Japanese IME; switches the input language for a moment"]
+    fn japanese_is_composed_in_the_box() {
+        use crate::drawn::{Order, Program};
+        use phai_surface::{Control, Form, Kind, Live, LEFT, TOP};
+        static FORM: Form<'static> = Form {
+            name: "J",
+            title: "IME test",
+            size: [400, 200],
+            controls: &[
+                Control { kind: Kind::Edit, id: "a", text: "", bounds: [10, 10, 380, 40], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Edit, id: "b", text: "", bounds: [10, 100, 380, 40], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            ],
+        };
+        #[link(name = "imm32")]
+        extern "system" {
+            fn ImmSetOpenStatus(c: isize, open: BOOL) -> BOOL;
+            fn ImmSetCompositionStringW(c: isize, index: u32, comp: *const u16, comp_len: u32, read: *const u16, read_len: u32) -> BOOL;
+        }
+        #[link(name = "user32")]
+        extern "system" {
+            fn LoadKeyboardLayoutW(id: *const u16, flags: u32) -> isize;
+            fn ActivateKeyboardLayout(hkl: isize, flags: u32) -> isize;
+            fn GetKeyboardLayout(thread: u32) -> isize;
+            fn SendMessageW(h: HWND, m: u32, w: usize, l: isize) -> isize;
+        }
+        fn compose(h: HWND, words: &str) {
+            let w: Vec<u16> = words.encode_utf16().collect();
+            unsafe {
+                let c = ImmGetContext(h);
+                ImmSetOpenStatus(c, 1);
+                ImmSetCompositionStringW(c, 0x0009, w.as_ptr(), (w.len() * 2) as u32, std::ptr::null(), 0); // SCS_SETSTR
+                ImmReleaseContext(h, c);
+            }
+        }
+        #[derive(Default)]
+        struct P {
+            live: Live,
+            hwnd: isize,
+            turn: u32,
+            before: isize,
+            /// (turn, what was composing, box a, box b)
+            seen: Vec<(u32, Option<(String, usize)>, String, String)>,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                &FORM
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn opened(&mut self, w: isize) {
+                self.hwnd = w;
+                self.live.focus = Some("a".into());
+            }
+            fn tick(&mut self) -> bool {
+                self.turn += 1;
+                let h = self.hwnd;
+                let text = |id: &str| self.live.edits.get(id).map(|e| e.text.clone()).unwrap_or_default();
+                self.seen.push((self.turn, self.live.composing.clone(), text("a"), text("b")));
+                match self.turn {
+                    5 => unsafe {
+                        self.before = GetKeyboardLayout(0);
+                        let id: Vec<u16> = "00000411\0".encode_utf16().collect();
+                        ActivateKeyboardLayout(LoadKeyboardLayoutW(id.as_ptr(), 0), 0);
+                    },
+                    10 => compose(h, "にほん"),
+                    20 => end_composing(h, true),
+                    30 => compose(h, "かな"),
+                    // a click in the other box: what was composed is typed in the first
+                    31 => unsafe {
+                        let at = (((10 + 120) as f32 * scale()) as isize) << 16 | (50.0 * scale()) as isize;
+                        SendMessageW(h, WM_LBUTTONDOWN, 1, at);
+                        SendMessageW(h, WM_LBUTTONUP, 0, at);
+                    },
+                    50 => compose(h, "すし"),
+                    60 => end_composing(h, true),
+                    70 => unsafe {
+                        ActivateKeyboardLayout(self.before, 0);
+                    },
+                    _ => {}
+                }
+                true
+            }
+            fn order(&mut self) -> Option<Order> {
+                (self.turn == 80).then_some(Order::Close)
+            }
+        }
+        let mut p = P::default();
+        let r = run("IME test", "phai.test.ime", &mut p);
+        unsafe { ActivateKeyboardLayout(p.before, 0) };
+        r.unwrap();
+        let at = |t: u32| p.seen.iter().find(|s| s.0 == t).cloned().unwrap();
+        // composing: in the box, the program's words without them yet (the IME may give them at once:
+        // seen at least once across the three)
+        let composing: Vec<_> = p.seen.iter().filter_map(|s| s.1.clone().map(|c| (c, s.2.clone(), s.3.clone()))).collect();
+        assert!(!composing.is_empty(), "never composing in the box: {:?}", p.seen);
+        for ((words, caret), a, b) in &composing {
+            assert!(["にほん", "かな", "すし"].contains(&words.as_str()) && *caret == words.len(), "{words} {caret}");
+            assert!(!a.ends_with(words.as_str()) && !b.ends_with(words.as_str()), "not the program's yet: {a} {b}");
+        }
+        assert_eq!((at(25).2.as_str(), at(25).3.as_str()), ("にほん", ""), "given: typed");
+        assert_eq!((at(45).2.as_str(), at(45).3.as_str()), ("にほんかな", ""), "a click elsewhere: typed where they were");
+        assert_eq!((at(65).2.as_str(), at(65).3.as_str()), ("にほんかな", "すし"), "then composed in the box clicked");
+        assert_eq!(at(75).1, None);
+        assert_eq!(unsafe { GetKeyboardLayout(0) }, p.before, "the input language put back");
     }
 
     /// A turn of the loop is taken from the window procedure only while Windows holds the window,
