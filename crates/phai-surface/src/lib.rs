@@ -18,6 +18,8 @@ pub mod backdrop;
 pub mod backstage;
 pub mod brush;
 pub mod chart;
+/// A form as a plain HTML page for a server, and its POST read back (no JavaScript).
+pub mod html;
 pub mod chips;
 pub mod combo;
 pub mod cursor;

@@ -1,0 +1,363 @@
+//! A form for Phai OS as a plain HTML page (phai-os's request 4, 2026-12-02): the same `.phf` and
+//! the same [`Live`] a screen draws, answered by a server (phaid's admin pages) to any browser -
+//! an old phone's too: no JavaScript, no pictures it must load, nothing but HTML 4 forms and a
+//! few HTML5 input types that fall back to a text box. The program draws nothing itself: Studio's
+//! form says what is there, [`page`] writes it, [`post`] reads back what was typed and which button
+//! was pressed, and the program calls the same method as a click on the screen (`on_click`).
+//!
+//! What if: a control is hidden ([`Live::hidden`], `visible = false`) - it is not on the page and
+//! a POST that names it changes nothing (a crafted request cannot press a hidden or turned-off
+//! button, nor tick a box it cannot see); words with `<`, `&`, quotes, Thai - escaped, whole; a
+//! POST with a field twice, a broken `%`, no `=`, a body of megabytes - the first field counts,
+//! the rest is read as written and nothing grows with it beyond the body itself; a control kind
+//! with no plain HTML (a dock, a chart, a ribbon) - left out, and [`left_out`] says which, so a
+//! test can see the form is whole; right-to-left words - the page says `dir="auto"` on each.
+
+use crate::{Control, Form, Kind, Live};
+
+/// Each control on the page, in the order a person reads the form: top to bottom, then left to
+/// right on one row (rows within half a line of each other are one row).
+fn reading_order<'a>(form: &'a Form<'a>, live: &Live) -> Vec<&'a Control<'a>> {
+    let mut shown: Vec<&Control> = form.controls.iter().filter(|c| !live.hidden.contains(c.id) && has_html(c)).collect();
+    shown.sort_by_key(|c| (c.bounds[1] / 12, c.bounds[0]));
+    shown
+}
+
+/// Whether control `c` has a plain HTML form (a dock, a ribbon, a chart, the program's own
+/// drawing on a panel have none).
+fn has_html(c: &Control) -> bool {
+    match c.kind {
+        Kind::Label | Kind::Button | Kind::Edit | Kind::Text | Kind::Check | Kind::Combo | Kind::List | Kind::Slider | Kind::Progress => true,
+        Kind::Panel => c.is("line"),
+        _ => false,
+    }
+}
+
+/// The controls of `form` that the page leaves out (no plain HTML for them), for a check.
+pub fn left_out<'a>(form: &'a Form<'a>) -> Vec<&'a str> {
+    form.controls.iter().filter(|c| !has_html(c)).map(|c| c.id).collect()
+}
+
+/// Words made safe in HTML text and in a quoted attribute.
+pub fn escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '&' => o.push_str("&amp;"),
+            '"' => o.push_str("&quot;"),
+            '\'' => o.push_str("&#39;"),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+/// The words control `c` shows now: the program's, else the form's.
+fn words<'a>(c: &'a Control, live: &'a Live) -> &'a str {
+    live.text.get(c.id).map(String::as_str).unwrap_or(c.text)
+}
+
+/// The HTML classes of `c`: `phai-<kind>` and its own (a theme's CSS styles both).
+fn classes(c: &Control) -> String {
+    let kind = match c.kind {
+        Kind::Label => "label",
+        Kind::Button => "button",
+        Kind::Edit => "edit",
+        Kind::Text => "text",
+        Kind::Check => "check",
+        Kind::Combo => "combo",
+        Kind::List => "list",
+        Kind::Slider => "slider",
+        Kind::Progress => "progress",
+        _ => "panel",
+    };
+    let own: Vec<&str> = c.class.split_whitespace().filter(|k| !k.starts_with("cursor-") && *k != "start-hidden").collect();
+    if own.is_empty() {
+        format!("phai-{kind}")
+    } else {
+        format!("phai-{kind} {}", own.join(" "))
+    }
+}
+
+/// Form `form` as it is now in `live`: one `<form method="post" action="{action}">` holding each
+/// control shown, in reading order. The program puts it in its page (its header, its CSS).
+/// `fields` are hidden fields the program adds (a CSRF token, a step's name).
+pub fn page(form: &Form, live: &Live, action: &str, fields: &[(&str, &str)]) -> String {
+    page_with_icons(form, live, action, fields, |_| String::new())
+}
+
+/// [`page`] with a button's icon (`image` in the form) before its words, as `icon(name)` writes it:
+/// the program's own (phaid's inline SVG), so the page loads nothing more. Its HTML is the
+/// program's and is put in as it is.
+pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, &str)], icon: impl Fn(&str) -> String) -> String {
+    let mut o = format!("<form method=\"post\" action=\"{}\" class=\"phai-form\" accept-charset=\"utf-8\">\n", escape(action));
+    for (name, value) in fields {
+        o.push_str(&format!("<input type=\"hidden\" name=\"{}\" value=\"{}\">\n", escape(name), escape(value)));
+    }
+    for c in reading_order(form, live) {
+        let (id, class, w) = (escape(c.id), classes(c), escape(words(c, live)));
+        let off = if live.off.contains(c.id) { " disabled" } else { "" };
+        match c.kind {
+            Kind::Label if c.is("heading") => o.push_str(&format!("<h1 id=\"{id}\" class=\"{class}\" dir=\"auto\">{w}</h1>\n")),
+            Kind::Label => o.push_str(&format!("<p id=\"{id}\" class=\"{class}\" dir=\"auto\">{}</p>\n", w.replace('\n', "<br>"))),
+            Kind::Button => {
+                let pic = if c.image.is_empty() { String::new() } else { icon(c.image) };
+                o.push_str(&format!("<button type=\"submit\" name=\"button\" value=\"{id}\" id=\"{id}\" class=\"{class}\"{off}>{pic}{w}</button>\n"));
+            }
+            Kind::Edit => {
+                let typed = escape(live.edits.get(c.id).map(|e| e.text.as_str()).unwrap_or(""));
+                let kind = if c.is("password") { "password" } else { "text" };
+                let typed = if c.is("password") { String::new() } else { typed };
+                o.push_str(&format!("<label class=\"{class}\" dir=\"auto\"><input type=\"{kind}\" name=\"{id}\" id=\"{id}\" value=\"{typed}\" placeholder=\"{w}\"{off} dir=\"auto\"></label>\n"));
+            }
+            Kind::Text => {
+                let typed = escape(live.edits.get(c.id).map(|e| e.text.as_str()).unwrap_or(""));
+                o.push_str(&format!("<textarea name=\"{id}\" id=\"{id}\" class=\"{class}\" placeholder=\"{w}\"{off} dir=\"auto\">{typed}</textarea>\n"));
+            }
+            Kind::Check => {
+                let on = if live.checked.contains(c.id) { " checked" } else { "" };
+                o.push_str(&format!("<label class=\"{class}\" dir=\"auto\"><input type=\"checkbox\" name=\"{id}\" id=\"{id}\" value=\"on\"{on}{off}> {w}</label>\n"));
+            }
+            Kind::Combo => {
+                let combo = live.combos.get(c.id);
+                let items: Vec<&str> = match combo {
+                    Some(k) if !k.items.is_empty() => k.items.iter().map(String::as_str).collect(),
+                    _ => c.text.lines().map(str::trim).filter(|l| !l.is_empty()).collect(),
+                };
+                let chosen = combo.and_then(|k| k.chosen);
+                o.push_str(&format!("<select name=\"{id}\" id=\"{id}\" class=\"{class}\"{off}>\n"));
+                for (i, it) in items.iter().enumerate() {
+                    let sel = if chosen == Some(i) { " selected" } else { "" };
+                    o.push_str(&format!("<option value=\"{i}\"{sel}>{}</option>\n", escape(it)));
+                }
+                o.push_str("</select>\n");
+            }
+            Kind::List => {
+                let list = live.lists.get(c.id);
+                let rows = list.map(|l| l.rows.as_slice()).unwrap_or(&[]);
+                if rows.is_empty() {
+                    o.push_str(&format!("<p id=\"{id}\" class=\"{class} empty\" dir=\"auto\">{w}</p>\n"));
+                    continue;
+                }
+                let chosen = list.and_then(|l| l.chosen);
+                o.push_str(&format!("<ul id=\"{id}\" class=\"{class}\">\n"));
+                for (i, r) in rows.iter().enumerate() {
+                    let mark = if chosen == Some(i) { " checked" } else { "" };
+                    let more = if r.more.is_empty() { String::new() } else { format!("<br><small>{}</small>", escape(&r.more)) };
+                    o.push_str(&format!("<li dir=\"auto\"><label><input type=\"radio\" name=\"{id}\" value=\"{}\"{mark}{off}> {}{more}</label></li>\n", escape(&r.id), escape(&r.words)));
+                }
+                o.push_str("</ul>\n");
+            }
+            Kind::Slider => {
+                let v = (live.value.get(c.id).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 100.0).round() as i32;
+                o.push_str(&format!("<label class=\"{class}\" dir=\"auto\">{w} <input type=\"range\" name=\"{id}\" id=\"{id}\" min=\"0\" max=\"100\" value=\"{v}\"{off}></label>\n"));
+            }
+            Kind::Progress => {
+                let v = (live.value.get(c.id).copied().unwrap_or(0.0).clamp(0.0, 1.0) * 100.0).round() as i32;
+                o.push_str(&format!("<p id=\"{id}\" class=\"{class}\" dir=\"auto\">{w} <progress max=\"100\" value=\"{v}\">{v}%</progress></p>\n"));
+            }
+            _ => o.push_str(&format!("<hr id=\"{id}\" class=\"{class}\">\n")),
+        }
+    }
+    o.push_str("</form>\n");
+    o
+}
+
+/// `application/x-www-form-urlencoded`'s `name=value&...`, each decoded (`+` a space, `%XX` a
+/// byte; a broken `%` kept as written), words as UTF-8 (a broken byte a replacement mark).
+pub fn fields(body: &str) -> Vec<(String, String)> {
+    fn decode(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            match b[i] {
+                b'+' => out.push(b' '),
+                b'%' if i + 2 < b.len() => {
+                    let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                    match hex {
+                        Some(v) => {
+                            out.push(v);
+                            i += 2;
+                        }
+                        None => out.push(b'%'),
+                    }
+                }
+                c => out.push(c),
+            }
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+    body.split('&').filter(|p| !p.is_empty()).map(|p| match p.split_once('=') {
+        Some((n, v)) => (decode(n), decode(v)),
+        None => (decode(p), String::new()),
+    }).collect()
+}
+
+/// A POST of [`page`] read back into `live`: what was typed in each text box shown, each tick box
+/// shown ticked or not, each choice and list row, each slider; the button pressed, when it is shown
+/// and usable, is returned for the program to call its method (`on_click`), as a click on the
+/// screen would. Controls hidden or turned off are left as they were.
+pub fn post<'a>(form: &'a Form<'a>, live: &mut Live, body: &str) -> Option<&'a Control<'a>> {
+    let got = fields(body);
+    let first = |name: &str| got.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str());
+    let usable = |c: &Control, live: &Live| !live.hidden.contains(c.id) && !live.off.contains(c.id) && has_html(c);
+    for c in form.controls {
+        if !usable(c, live) {
+            continue;
+        }
+        match c.kind {
+            Kind::Edit | Kind::Text => {
+                if let Some(v) = first(c.id) {
+                    // a one-line box keeps one line, as typing in it does
+                    let v = if c.kind == Kind::Edit { v.replace(['\r', '\n'], " ") } else { v.replace("\r\n", "\n") };
+                    live.edits.insert(c.id.to_string(), crate::edit::Edit::new(v));
+                }
+            }
+            Kind::Check => {
+                if first(c.id).is_some() {
+                    live.checked.insert(c.id.to_string());
+                } else {
+                    live.checked.remove(c.id);
+                }
+            }
+            Kind::Combo => {
+                if let Some(i) = first(c.id).and_then(|v| v.parse::<usize>().ok()) {
+                    let items: Vec<String> = c.text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+                    let k = live.combos.entry(c.id.to_string()).or_default();
+                    if k.items.is_empty() {
+                        k.items = items;
+                    }
+                    if i < k.items.len() {
+                        k.chosen = Some(i);
+                    }
+                }
+            }
+            Kind::List => {
+                if let (Some(v), Some(l)) = (first(c.id), live.lists.get_mut(c.id)) {
+                    if let Some(i) = l.rows.iter().position(|r| r.id == v) {
+                        l.chosen = Some(i);
+                    }
+                }
+            }
+            Kind::Slider => {
+                if let Some(v) = first(c.id).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()) {
+                    live.value.insert(c.id.to_string(), (v / 100.0).clamp(0.0, 1.0));
+                }
+            }
+            _ => {}
+        }
+    }
+    let pressed = first("button")?;
+    form.controls.iter().find(|c| c.kind == Kind::Button && c.id == pressed && usable(c, live))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const B: fn(&'static str, &'static str, &'static str, [i32; 4]) -> Control<'static> = |id, text, class, bounds| Control { kind: Kind::Button, id, text, bounds, anchor: 0, class, image: "", font_size: 0, bold: false, on_click: id };
+
+    fn form() -> Form<'static> {
+        static CONTROLS: std::sync::OnceLock<Vec<Control<'static>>> = std::sync::OnceLock::new();
+        let controls = CONTROLS.get_or_init(|| {
+            let c = |kind, id, text, class, bounds| Control { kind, id, text, bounds, anchor: 0, class, image: "", font_size: 0, bold: false, on_click: "" };
+            vec![
+                c(Kind::Label, "title", "เปิดปิดเครื่อง <ไผ่>", "heading", [16, 10, 300, 30]),
+                B("shutdown", "ปิดเครื่อง", "danger", [140, 60, 100, 36]),
+                B("restart", "เริ่มเครื่องใหม่", "primary cursor-pointer", [16, 62, 110, 36]),
+                c(Kind::Edit, "name", "ชื่อเครื่อง", "", [16, 110, 200, 30]),
+                c(Kind::Edit, "pin", "PIN", "password", [16, 150, 200, 30]),
+                c(Kind::Check, "wake", "เปิดเองตอนเช้า", "switch", [16, 190, 200, 30]),
+                c(Kind::Combo, "when", "ทันที\nอีก 5 นาที\nตอนเที่ยงคืน", "", [16, 230, 200, 30]),
+                c(Kind::Slider, "volume", "เสียง", "", [16, 270, 200, 30]),
+                B("sure", "ปิดเลย", "danger start-hidden", [16, 310, 100, 36]),
+                c(Kind::Panel, "dock", "", "dock", [0, 400, 300, 60]),
+                c(Kind::Chart, "load", "", "", [0, 470, 300, 100]),
+            ]
+        });
+        Form { name: "Power", title: "เปิดปิดเครื่อง", size: [320, 600], controls }
+    }
+
+    /// The page reads as the form does, hidden left out, words escaped, Thai whole, a password
+    /// never written back, the program's hidden fields in.
+    #[test]
+    fn a_form_is_a_plain_page() {
+        let f = form();
+        let mut live = f.live();
+        live.edits.insert("name".into(), crate::edit::Edit::new("ไผ่-01 \"office\""));
+        live.edits.insert("pin".into(), crate::edit::Edit::new("123456"));
+        live.checked.insert("wake".into());
+        live.set_items("when", vec!["ทันที".into(), "อีก 5 นาที".into(), "ตอนเที่ยงคืน".into()]);
+        live.choose("when", Some(1));
+        live.value.insert("volume".into(), 0.3);
+        live.off.insert("shutdown".into());
+        let html = page(&f, &live, "/phai/power", &[("csrf", "a\"b")]);
+        assert!(html.starts_with("<form method=\"post\" action=\"/phai/power\""), "{html}");
+        assert!(html.contains("<input type=\"hidden\" name=\"csrf\" value=\"a&quot;b\">"));
+        assert!(html.contains("<h1 id=\"title\" class=\"phai-label heading\" dir=\"auto\">เปิดปิดเครื่อง &lt;ไผ่&gt;</h1>"), "{html}");
+        let (restart, shutdown) = (html.find("value=\"restart\"").unwrap(), html.find("value=\"shutdown\"").unwrap());
+        assert!(restart < shutdown, "one row, left to right");
+        assert!(html.contains("class=\"phai-button primary\""), "cursor- is the screen's, not the page's");
+        assert!(html.contains("value=\"shutdown\" id=\"shutdown\" class=\"phai-button danger\" disabled>"), "{html}");
+        assert!(html.contains("value=\"ไผ่-01 &quot;office&quot;\""));
+        assert!(html.contains("type=\"password\" name=\"pin\" id=\"pin\" value=\"\""), "a password is not written into the page");
+        assert!(html.contains("name=\"wake\" id=\"wake\" value=\"on\" checked>"));
+        assert!(html.contains("<option value=\"1\" selected>อีก 5 นาที</option>"));
+        assert!(html.contains("type=\"range\" name=\"volume\" id=\"volume\" min=\"0\" max=\"100\" value=\"30\""));
+        assert!(!html.contains("sure"), "hidden: not on the page");
+        assert!(!html.contains("<script"), "no JavaScript");
+        assert_eq!(left_out(&f), ["dock", "load"]);
+        static WITH_ICON: [Control; 1] = [Control { kind: Kind::Button, id: "go", text: "ไป", bounds: [0, 0, 80, 30], anchor: 0, class: "", image: "power", font_size: 0, bold: false, on_click: "go" }];
+        let iconed = Form { name: "I", title: "", size: [100, 40], controls: &WITH_ICON };
+        assert!(page_with_icons(&iconed, &Live::default(), "/", &[], |n| format!("<svg data-i=\"{n}\"></svg>")).contains("class=\"phai-button\"><svg data-i=\"power\"></svg>ไป</button>"));
+    }
+
+    /// A POST read back: typed words, ticks (one not sent is off), the choice, the slider, the
+    /// button pressed; a hidden or turned-off button cannot be pressed by a crafted request.
+    #[test]
+    fn a_post_comes_back_as_the_screen_s_click() {
+        let f = form();
+        let mut live = f.live();
+        live.checked.insert("wake".into());
+        let pressed = post(&f, &mut live, "csrf=x&name=%E0%B9%84%E0%B8%9C%E0%B9%88+02&pin=99%0A&when=2&volume=75&button=restart");
+        assert_eq!(pressed.map(|c| c.id), Some("restart"));
+        assert_eq!(live.edits["name"].text, "ไผ่ 02");
+        assert_eq!(live.edits["pin"].text, "99 ", "one line stays one line");
+        assert!(!live.checked.contains("wake"), "a tick box not sent is off");
+        assert_eq!(live.chosen_index("when"), Some(2));
+        assert_eq!(live.value["volume"], 0.75);
+        assert!(post(&f, &mut live, "button=sure").is_none(), "hidden: cannot be pressed");
+        live.off.insert("restart".into());
+        assert!(post(&f, &mut live, "button=restart").is_none(), "turned off: cannot be pressed");
+        live.hidden.remove("sure");
+        assert_eq!(post(&f, &mut live, "button=sure").map(|c| c.id), Some("sure"));
+        assert!(post(&f, &mut live, "button=nothing").is_none());
+        assert!(post(&f, &mut live, "button=dock").is_none(), "only a button is pressed");
+        // odd input: no '=', a broken %, a field twice (the first counts), a choice past the end
+        post(&f, &mut live, "name=a%ZZ%&name=second&when=99&volume=NaN&&=x&loose");
+        assert_eq!(live.edits["name"].text, "a%ZZ%");
+        assert_eq!(live.chosen_index("when"), Some(2), "past the end: kept");
+        assert_eq!(live.value["volume"], 0.75, "not a number: kept");
+        assert_eq!(fields("a=1&b&=c"), [("a".into(), "1".into()), ("b".into(), String::new()), (String::new(), "c".into())]);
+    }
+
+    /// The page written and read back many times stays as it was: nothing grows request to request.
+    #[test]
+    fn a_page_posted_back_is_the_same_page() {
+        let f = form();
+        let mut live = f.live();
+        live.edits.insert("name".into(), crate::edit::Edit::new("ก & ข"));
+        let first = page(&f, &live, "/", &[]);
+        for _ in 0..50 {
+            post(&f, &mut live, "name=%E0%B8%81+%26+%E0%B8%82&when=0&volume=0");
+        }
+        live.combos.get_mut("when").unwrap().chosen = None;
+        live.value.remove("volume");
+        assert_eq!(page(&f, &live, "/", &[]), first);
+        let _ = B;
+    }
+}

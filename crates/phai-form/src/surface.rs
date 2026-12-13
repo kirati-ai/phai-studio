@@ -39,7 +39,7 @@ pub fn css_cursor(v: &str) -> Option<&'static str> {
 pub fn classes_for(k: Kind) -> &'static [&'static str] {
     match k {
         Kind::Label => &["heading", "dim", "section", "right", "center", "float"],
-        Kind::Button => &["primary", "choice", "flat", "quiet", "nav"],
+        Kind::Button => &["primary", "choice", "flat", "quiet", "nav", "danger"],
         Kind::Panel => &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame", "ribbon", "backstage"],
         Kind::Group => &["group", "card"],
         Kind::Picture => &["app", "tile tile-green", "tile tile-blue", "tile tile-violet", "tile tile-orange", "tile tile-pink", "tile tile-teal", "tile tile-red", "tile tile-indigo", "tile tile-gray", "tile tile-slate"],
