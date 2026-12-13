@@ -27,6 +27,25 @@ pub fn set_clipboard_text(text: &str) {
     crate::grid::put_on_clipboard(text);
 }
 
+/// The files on the clipboard (copied or cut in File Explorer); empty when it holds none - as C#'s
+/// `Clipboard.GetFileDropList()`. Whether they were cut: [`crate::sys::clipboard_files`].
+///
+/// ไทย: ไฟล์ในคลิปบอร์ด (คัดลอกหรือตัดจาก File Explorer) ว่างเมื่อไม่มี - เหมือน Clipboard.GetFileDropList() ของ C#
+/// Example: `for f in clipboard_files() { ui.files.add(&f.display().to_string()); }`
+pub fn clipboard_files() -> Vec<std::path::PathBuf> {
+    crate::sys::clipboard_files().map(|c| c.files).unwrap_or_default()
+}
+
+/// Puts files on the clipboard for Ctrl+V in File Explorer (copied; `cut` in
+/// [`crate::sys::set_clipboard_files`]) - as C#'s `Clipboard.SetFileDropList(files)`. False when
+/// there were none or the clipboard was busy.
+///
+/// ไทย: ใส่ไฟล์ลงคลิปบอร์ด ให้ Ctrl+V ใน File Explorer ได้ - เหมือน Clipboard.SetFileDropList() ของ C#
+/// Example: `set_clipboard_files(&[report_path]);`
+pub fn set_clipboard_files(files: &[std::path::PathBuf]) -> bool {
+    crate::sys::set_clipboard_files(files, false)
+}
+
 /// Opens a web address, a file or a folder as a double-click in Windows would - the browser,
 /// the PDF reader, Explorer - as C#'s `Process.Start(target)`.
 ///
