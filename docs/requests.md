@@ -47,6 +47,11 @@ desktop/docs/plan.md หัวข้อ "ทุกหน้าจอผ่าน
    - ของจริง: หน้าแอดมินของ Phai Server `phai-os/crates/phai-admin` (Rust เขียน HTML เอง สเปก `phai-os/docs/admin.md`)
      ต้องเปิดได้บนมือถือเก่า ไม่ต้องมี JavaScript ไม่ต้อง HTTPS
    - เสร็จเมื่อ: ออกแบบหน้าเหล่านี้เป็น `.phf` ใน Studio แล้ว Studio เขียนเป็น HTML ฝั่งเซิร์ฟเวอร์ที่ `phaid` ตอบได้
+   - **ความคืบหน้า 2026-12-13** (session ของ Studio, เจ้านาย: "เริ่มทำทั้งหมดเลย"): ฝั่ง Studio ครบ: `phai_surface::html` เขียนฟอร์ม Phai
+     (`platform = "phai"`) กับ Live ของมันเป็น HTML ธรรมดา (เรียงตามที่คนอ่าน ซ่อนแล้วไม่อยู่ในหน้า escape ทุกคำ ไม่มี JavaScript ไอคอนจากตัววาดของโปรแกรม)
+     และ `html::post` อ่าน POST กลับเข้า Live บอกปุ่มที่กด (ปุ่มที่ซ่อนหรือปิดอยู่กดด้วย request ปลอมไม่ได้) phai-studio 55201e3
+     หน้าแรกของ phaid ที่เป็นฟอร์มแล้ว: **เปิดปิดเครื่อง** (`phai-admin/src/power.phf`, phai-os 3db8245) ที่เหลือ: หน้าอื่นของ phai-admin
+     (เข้าสู่ระบบ ผู้ใช้ แชร์ สำรอง ติดตั้ง) ทีละหน้า โดย session ของ phai-os หรือของ Studio; ยังไม่ได้ลองบนมือถือจริง
 5. **backend ของ phai-ui สำหรับ Phai Desktop**
    - ชั้นล่างที่ phai-os ทำ: `phai-wayland` (Wayland ของไผ่, ด1 เริ่ม 2026-12-02), ต่อด้วยการวาดลงจอ แป้นพิมพ์ ฟอนต์ไทย
    - เสร็จเมื่อ: โปรแกรมที่สร้างด้วย Studio รันบน Phai Desktop โดยไม่ต้องแก้โค้ด (phai-os desktop/docs/plan.md ขั้น 8 เดิม)
