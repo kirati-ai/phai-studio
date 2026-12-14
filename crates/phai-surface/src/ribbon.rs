@@ -1117,16 +1117,22 @@ fn draw_item(p: &mut dyn Painter, r: Rect, i: &Item, st: &State, k: f32, arrow_k
                 draw_icon(p, &i.icon, x, r.y + (r.h - SMALL_ICON) / 2, SMALL_ICON, t.text, off);
                 x += SMALL_ICON + 6;
             }
+            // where a menu's arrow goes: right after the words (Word's: each button's arrow by its own words, not
+            // lined up at the column's edge); a split button's at its end, over its own part
+            let mut arrow_x = r.right() - ARROW_W / 2 - 1;
             if i.size == Size::Small {
                 let room = r.right() - x - if i.drop == Drop::No { 4 } else { ARROW_W };
                 let s = fit(p, &i.words, words(), false, room as f32);
-                p.text(&s, words(), x, r.y + r.h / 2 + 4, words_c, false);
+                let tw = p.text(&s, words(), x, r.y + r.h / 2 + 4, words_c, false) as i32;
+                if i.drop == Drop::Whole {
+                    arrow_x = arrow_x.min(x + tw + ARROW_W / 2 + 2);
+                }
             }
             if i.drop != Drop::No {
                 if i.drop == Drop::Split && k > 0.01 {
                     p.fill(Rect::new(r.right() - ARROW_W, r.y + 3, 1, r.h - 6), t.lit(70));
                 }
-                arrow_down(p, r.right() - ARROW_W / 2 - 1, r.y + r.h / 2, Theme::solid(t.dim));
+                arrow_down(p, arrow_x, r.y + r.h / 2, Theme::solid(t.dim));
             }
         }
         Size::Box => {
