@@ -299,7 +299,8 @@ fn collect_defs<'a>(e: &'a xml::Element, defs: &mut Defs<'a>, problems: &mut Vec
     }
 }
 
-/// `translate(...)`, `scale(...)`, `rotate(a [cx cy])`, `matrix(...)`, one after another.
+/// `translate(...)`, `scale(...)`, `rotate(a [cx cy])`, `skewX(a)`, `skewY(a)`, `matrix(...)`, one after
+/// another, as SVG Tiny 1.2 has them (a logo's leaning letters, as PHS's, are a skewX).
 fn transform(v: &str) -> Result<Matrix, String> {
     let mut m = IDENTITY;
     let mut rest = v.trim();
@@ -322,6 +323,8 @@ fn transform(v: &str) -> Result<Matrix, String> {
                     r
                 }
             }
+            ("skewX", [a]) if a.abs() < 90.0 => [1.0, 0.0, a.to_radians().tan(), 1.0, 0.0, 0.0],
+            ("skewY", [a]) if a.abs() < 90.0 => [1.0, a.to_radians().tan(), 0.0, 1.0, 0.0, 0.0],
             ("matrix", [a, b, c, d, e, f]) => [*a, *b, *c, *d, *e, *f],
             _ => return Err(format!("the transform {name:?} with {} numbers is not in the subset", args.len())),
         };

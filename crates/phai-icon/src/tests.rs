@@ -25,7 +25,8 @@ fn everything_else_is_refused_with_its_line() {
         ("<image href=\"x.png\"/>", "<image>"),
         ("<use href=\"#a\"/>", "<use>"),
         ("<path d=\"M0 0 Q\"/>", "d:"),
-        ("<path d=\"M0 0\" transform=\"skewX(10)\"/>", "skewX"),
+        ("<path d=\"M0 0\" transform=\"skewX(90)\"/>", "skewX"),
+        ("<path d=\"M0 0\" transform=\"rotate(1 2)\"/>", "rotate"),
         ("<circle cx=\"a\" r=\"1\"/>", "cx="),
     ];
     for (body, says) in bad {
@@ -46,6 +47,13 @@ fn transforms_compose() {
     let r = transform("rotate(90 12 12)").unwrap();
     let p = (r[0] * 12.0 + r[2] * 2.0 + r[4], r[1] * 12.0 + r[3] * 2.0 + r[5]);
     assert!((p.0 - 22.0).abs() < 1e-9 && (p.1 - 12.0).abs() < 1e-9, "{p:?}");
+    // skewX(45): x moves by y; skewY(45): y moves by x; skewX(-13) leans PHS's letters
+    let k = transform("skewX(45)").unwrap();
+    assert!(((k[0] * 1.0 + k[2] * 2.0 + k[4]) - 3.0).abs() < 1e-9 && ((k[1] + k[3] * 2.0) - 2.0).abs() < 1e-9, "{k:?}");
+    let k = transform("skewY(45)").unwrap();
+    assert!(((k[1] * 2.0 + k[3] * 1.0) - 3.0).abs() < 1e-9, "{k:?}");
+    let k = transform("skewX(-13)").unwrap();
+    assert!((k[2] + 0.2309).abs() < 1e-4, "{k:?}");
 }
 
 #[test]
