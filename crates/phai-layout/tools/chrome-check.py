@@ -60,7 +60,11 @@ function measure() {
       d.querySelectorAll("[data-n]").forEach(function (e) {
         var r = e.getBoundingClientRect();
         var cs = d.defaultView.getComputedStyle(e);
-        res[e.getAttribute("data-n")] = [r.x, r.y, r.width, r.height, cs.display];
+        // an inline box (a text run's span too) has a rect per line it is on
+        var parts = cs.display === "inline"
+          ? Array.prototype.map.call(e.getClientRects(), function (q) { return [q.x, q.y, q.width, q.height]; })
+          : [[r.x, r.y, r.width, r.height]];
+        res[e.getAttribute("data-n")] = [r.x, r.y, r.width, r.height, cs.display, parts, cs.writingMode];
       });
       // properties Chrome did not take (a value it does not know is dropped from the inline style)
       var dropped = [];
@@ -94,7 +98,7 @@ def run_page(exe, cases, folder, k):
         frames.append(f'<iframe id="c{i}" width="{w}" height="{h}" style="width:{w}px;height:{h}px" '
                       f'srcdoc="{html.escape(c["html"].replace("<style>", "<style>" + FONT_FACE, 1), quote=True)}"></iframe>')
     page = os.path.join(folder, f"page{k}.html")
-    with open(page, "w", encoding="utf-8") as f:
+    with open(page, "w", encoding="utf-8", newline="") as f:
         f.write(PAGE.replace("__FRAMES__", "\n".join(frames)))
     profile = os.path.join(folder, "chrome-profile")
     out = subprocess.run([exe, "--headless=new", "--disable-gpu", "--user-data-dir=" + profile,
@@ -118,21 +122,65 @@ def rect(r):
     return "(" + ", ".join(fmt(v) for v in r) + ")"
 
 
+def merge_lines(rects, horizontal):
+    """Chrome gives an inline element a rect per text box: a tab, a forced break or hanging
+    spaces start a new one, and a line break leaves a zero-width one. The engine gives one
+    fragment per line: rects on the same line are joined, empty ones dropped."""
+    lines = []
+    for r in rects:
+        if r[2] <= TOLERANCE or r[3] <= TOLERANCE:
+            continue
+        for ln in lines:
+            if horizontal and abs(ln[1] - r[1]) <= TOLERANCE and abs(ln[3] - r[3]) <= TOLERANCE:
+                x0, x1 = min(ln[0], r[0]), max(ln[0] + ln[2], r[0] + r[2])
+                ln[0], ln[2] = x0, x1 - x0
+                break
+            if not horizontal and abs(ln[0] - r[0]) <= TOLERANCE and abs(ln[2] - r[2]) <= TOLERANCE:
+                y0, y1 = min(ln[1], r[1]), max(ln[1] + ln[3], r[1] + r[3])
+                ln[1], ln[3] = y0, y1 - y0
+                break
+        else:
+            lines.append(list(r))
+    return lines
+
+
 def compare(case, measured):
     diffs = []
     if "error" in measured:
         return [{"n": None, "kind": "error", "note": measured["error"]}]
+    # a box may have several fragments (an inline box or a text run broken over lines): they are
+    # compared in order with Chrome's rects of the element
+    frags = defaultdict(list)
     for b in case["boxes"]:
-        ours = [b["x"], b["y"], b["w"], b["h"]]
-        m = measured.get(str(b["n"]))
+        frags[b["n"]].append(b)
+    for n, bs in frags.items():
+        m = measured.get(str(n))
+        kind = bs[0]["kind"]
         if m is None:
-            diffs.append({"n": b["n"], "kind": b["kind"], "ours": ours, "chrome": None, "note": "no element"})
+            for b in bs:
+                diffs.append({"n": n, "kind": kind, "ours": [b["x"], b["y"], b["w"], b["h"]], "chrome": None, "note": "no element"})
             continue
-        theirs = m[:4]
         if m[4] in ("none", "contents"):
             continue
-        if any(abs(a - c) > TOLERANCE for a, c in zip(ours, theirs)):
-            diffs.append({"n": b["n"], "kind": b["kind"], "ours": ours, "chrome": theirs})
+        parts = merge_lines(m[5], m[6].startswith("horizontal")) if len(m) > 6 else [m[:4]]
+        if len(bs) == 1 and len(parts) <= 1:
+            parts = [m[:4]]
+        # the engine labels an anonymous box made for a run (a flex item of bare text) with the
+        # run's node: the same rect twice is one fragment
+        dedup = []
+        for b in bs:
+            if not any(all(abs(b[k] - d[k]) <= TOLERANCE for k in "xywh") for d in dedup):
+                dedup.append(b)
+        bs = dedup
+        for i in range(max(len(bs), len(parts))):
+            ours = [bs[i]["x"], bs[i]["y"], bs[i]["w"], bs[i]["h"]] if i < len(bs) else None
+            theirs = parts[i] if i < len(parts) else None
+            if ours is None or theirs is None:
+                note = f"fragment {i + 1}: Phai has {len(bs)}, Chrome {len(parts)}"
+                diffs.append({"n": n, "kind": kind, "ours": ours, "chrome": theirs, "note": note})
+            elif any(abs(a - c) > TOLERANCE for a, c in zip(ours, theirs)):
+                diffs.append({"n": n, "kind": kind, "ours": ours, "chrome": theirs,
+                              "note": f"fragment {i + 1}" if len(bs) > 1 else ""})
     ours_ids = {str(b["n"]) for b in case["boxes"]}
     for n, m in measured.items():
         if n == "dropped":

@@ -92,8 +92,10 @@ pub struct Node<S> {
     /// The last layout of this box put no float into a float context it shares with its
     /// parent (float.rs).
     pub(crate) float_free: Cell<bool>,
-    /// The cached result may be taken: it came from the last layout of this box (so
-    /// `out_of_flow` belongs to it) and that layout was `float_free`.
+    /// The cached results may be taken: the last layout of this box was `float_free`, and no
+    /// layout since the results were kept wrote side data they do not hold. Each kept result
+    /// carries the out-of-flow boxes of its own layout, which a hit puts back into
+    /// `out_of_flow` (cache.rs).
     pub(crate) reusable: Cell<bool>,
     /// A `NodeKind::Run`'s text.
     pub(crate) text: Option<Arc<str>>,
@@ -204,6 +206,35 @@ impl<S: PhaiStyle> BoxTree<S> {
         assert!(self.node(child).parent.is_none(), "the box already has a parent");
         self.node_mut(child).parent = Some(parent);
         self.node_mut(parent).children.insert(index, child);
+        self.mark_dirty(parent);
+    }
+
+    /// Put runs of `parent`'s children into wrappers: each `(start, end, wrapper)` moves
+    /// `children[start..end]` into `wrapper` (a box with no parent and no children), which
+    /// takes their place. The runs are in order and do not overlap. One pass over the
+    /// children, so wrapping many runs of a long list is linear (anonymous table boxes,
+    /// table.rs).
+    pub fn regroup_children(&mut self, parent: NodeId, runs: &[(usize, usize, NodeId)]) {
+        if runs.is_empty() {
+            return;
+        }
+        let old = std::mem::take(&mut self.node_mut(parent).children);
+        let mut new = Vec::with_capacity(old.len());
+        let mut next = 0;
+        for &(start, end, wrapper) in runs {
+            assert!(start >= next && start < end && end <= old.len(), "runs out of order");
+            assert!(self.node(wrapper).parent.is_none() && self.node(wrapper).children.is_empty());
+            new.extend_from_slice(&old[next..start]);
+            for &c in &old[start..end] {
+                self.node_mut(c).parent = Some(wrapper);
+            }
+            self.node_mut(wrapper).children.extend_from_slice(&old[start..end]);
+            self.node_mut(wrapper).parent = Some(parent);
+            new.push(wrapper);
+            next = end;
+        }
+        new.extend_from_slice(&old[next..]);
+        self.node_mut(parent).children = new;
         self.mark_dirty(parent);
     }
 

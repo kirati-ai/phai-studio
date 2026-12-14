@@ -9,6 +9,10 @@
 
 use phai_layout::*;
 
+/// The page-and-boxes dump for tools/chrome-check.py (`PHAI_LAYOUT_DUMP`).
+#[path = "../common/html.rs"]
+mod html;
+
 /// The Thai words the test shaper knows (its "dictionary").
 pub const WORDS: &[&str] = &[
     "สวัสดี", "ครับ", "ภาษา", "ไทย", "ไผ่", "เบราว์เซอร์", "ของ", "เรา", "คน", "รัก", "บ้าน", "เมือง", "สวย", "มาก", "กิน",
@@ -189,6 +193,7 @@ impl P {
 
     pub fn layout(&self) -> L {
         let doc = layout_document(&self.tree, self.root, PhysicalSize::from_px(self.width, 600));
+        html::dump(module_path!(), &self.tree, self.root, self.width, 600, &doc);
         let mut items = Vec::new();
         walk(&self.tree, &doc.root, doc.writing_mode, PhysicalRect::new(Au::ZERO, Au::ZERO, px(self.width), px(600)), &mut items);
         L { items, doc }

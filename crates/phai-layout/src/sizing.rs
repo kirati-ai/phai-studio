@@ -391,6 +391,12 @@ pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> I
         NodeKind::Container if style.display_inner() == crate::style::DisplayInner::Grid => {
             crate::grid::intrinsic_grid_sizes(tree, id)
         }
+        NodeKind::Container
+            if style.display_inner() == crate::style::DisplayInner::Table
+                && crate::table::part_of(style) == crate::style::TablePart::None =>
+        {
+            crate::table::intrinsic_table_sizes(tree, id)
+        }
         NodeKind::Run => crate::inline::intrinsic_sizes(tree, id, &[id]),
         NodeKind::Container => {
             let mut acc = IntrinsicSizes::ZERO;

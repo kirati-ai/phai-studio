@@ -12,10 +12,11 @@
 //! context (`float.rs`); positioned boxes are handed to their containing block
 //! (`positioned.rs`) and relative offsets applied as children are placed (§9.4.3).
 //!
+//! Runs of inline-level children are anonymous blocks laid out in lines (`inline.rs`, ล5);
+//! a pre-measured `NodeKind::Text` is still one block-level line box of its measured size.
+//!
 //! Not written yet (each a later step of docs/layout-plan.md), with the hook where it goes:
-//! - inline layout (ล5): a text box is one line box of its measured size; an inline-level
-//!   box is laid out as a block-level one;
-//! - flex, grid and table (ล2, ล3, ล6): laid out as flow roots.
+//! - table (ล6): laid out as a flow root.
 //!
 //! Recursion: laying out a box lays out its children by calling back here, so the stack
 //! used grows with the nesting depth: 1,000 levels need more than 2 MB and less than 4 MB in
@@ -107,6 +108,8 @@ pub fn layout_block_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &C
                 crate::flex::layout_flex(tree, id, space, &SizeOverride::NONE)
             } else if node.style.display_inner() == DisplayInner::Grid {
                 crate::grid::layout_grid(tree, id, space, &SizeOverride::NONE)
+            } else if node.style.display_inner() == DisplayInner::Table && crate::table::part_of(&node.style) == crate::style::TablePart::None {
+                crate::table::layout_table(tree, id, space, &SizeOverride::NONE)
             } else if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
                 layout_orthogonal_container(tree, id, space)
             } else {
@@ -203,6 +206,8 @@ pub(crate) fn layout_overridden<S: PhaiStyle>(
                 crate::flex::layout_flex(tree, id, space, ov)
             } else if node.style.display_inner() == DisplayInner::Grid {
                 crate::grid::layout_grid(tree, id, space, ov)
+            } else if node.style.display_inner() == DisplayInner::Table && crate::table::part_of(&node.style) == crate::style::TablePart::None {
+                crate::table::layout_table(tree, id, space, ov)
             } else if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
                 layout_orthogonal_container_with(tree, id, space, ov)
             } else {
@@ -618,6 +623,9 @@ fn place_inline_run<S: PhaiStyle>(
         }
         return;
     }
+    // "the first line of an anonymous block box is only affected if it is the first child of
+    // its parent element" (css-text-3 §8.1): nothing with content before it.
+    let first_formatted = f.at_start && f.first_baseline.is_none();
     // The first line box's margins: the anonymous block has none, so the margins before it
     // are resolved here (or, at the start of a box whose own margin they collapse with, go
     // outside it).
@@ -626,9 +634,6 @@ fn place_inline_run<S: PhaiStyle>(
     } else {
         (fc.content_top.expect("a box with content placed knows its position"), f.cursor + f.pending.resolve())
     };
-    // "the first line of an anonymous block box is only affected if it is the first child of
-    // its parent element" (css-text-3 §8.1).
-    let first_formatted = !f.children.iter().any(|c| c.in_flow);
     let mut env = crate::inline::InlineEnv { ctx: &mut *fc.ctx, content_ll: fc.content_ll, content_top: ct };
     let r = crate::inline::layout_lines(tree, id, items, child_space, start, first_formatted, &mut env);
     for (node, cf) in r.children {

@@ -186,8 +186,8 @@ pub fn css(s: &Style) -> String {
         content_alignment(s.align_content),
         self_alignment(s.align_items),
         self_alignment(s.align_self),
-        lp(s.row_gap),
-        lp(s.column_gap)
+        if s.row_gap_normal { "normal".to_string() } else { lp(s.row_gap) },
+        if s.column_gap_normal { "normal".to_string() } else { lp(s.column_gap) }
     );
     let vis = kw(s.visibility);
     let _ = write!(
@@ -216,6 +216,56 @@ fn font_css(i: &InlineStyle, o: &mut String) {
         other => kw(other),
     };
     let _ = write!(o, "font-family:Ahem;font-size:{};line-height:{lh};vertical-align:{va};", au(i.font.size));
+    // Ahem's glyphs and space are 1 em wide; the test shapers' letters are 0.5 em and their
+    // space 0.25 em: letter-spacing and word-spacing take the difference.
+    let _ = write!(
+        o,
+        "letter-spacing:calc(-0.5em + {});word-spacing:calc(-0.25em + {});",
+        au(i.letter_spacing),
+        au(i.word_spacing)
+    );
+    let wrap = match i.text_wrap_mode {
+        TextWrapMode::Wrap => "wrap",
+        TextWrapMode::NoWrap => "nowrap",
+    };
+    let tab = match i.tab_size {
+        TabSize::Spaces(k) => n(k as f64),
+        TabSize::Length(l) => au(l),
+    };
+    let ti = &i.text_indent;
+    let _ = write!(
+        o,
+        "white-space-collapse:{};text-wrap-mode:{wrap};text-align:{};text-align-last:{};text-indent:{}{}{};word-break:{};line-break:{};overflow-wrap:{};tab-size:{tab};",
+        kw(i.white_space_collapse),
+        kw(i.text_align),
+        kw(i.text_align_last),
+        lp(ti.length),
+        if ti.hanging { " hanging" } else { "" },
+        if ti.each_line { " each-line" } else { "" },
+        kw(i.word_break),
+        kw(i.line_break),
+        kw(i.overflow_wrap)
+    );
+}
+
+/// Whether Chrome with Ahem can lay the tree out as the engine's test shapers do: font 0 only
+/// (font 1 has other metrics), and no Thai, combining marks or ideographs (Ahem has no such
+/// glyphs, and the shapers' Thai dictionary is their own).
+pub fn checkable(tree: &BoxTree, root: NodeId) -> bool {
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if tree.style(id).inline.font.id != 0 {
+            return false;
+        }
+        if let NodeKind::Run = tree.kind(id) {
+            let drawable = |c: char| c.is_ascii_graphic() || matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{a0}' | '\u{200b}');
+            if !tree.text(id).chars().all(drawable) {
+                return false;
+            }
+        }
+        stack.extend_from_slice(tree.children(id));
+    }
+    true
 }
 
 /// A container whose children include measured text (`NodeKind::Text`): the engine gives each
@@ -275,6 +325,7 @@ fn track_list(list: &[TrackComponent]) -> String {
 fn template(t: &GridTemplate) -> String {
     match t {
         GridTemplate::None => "none".into(),
+        GridTemplate::Tracks(list) if list.is_empty() => "none".into(),
         GridTemplate::Tracks(list) => track_list(list),
         GridTemplate::Subgrid(names) => format!("subgrid {}", track_list(names)).trim_end().to_string(),
     }
@@ -408,16 +459,32 @@ fn box_html(tree: &BoxTree, id: NodeId, out: &mut String) {
     match tree.kind(id) {
         NodeKind::Text(m) => text_html(id, &m, out),
         NodeKind::Replaced(ns) => replaced_html(id, tree.style(id), &ns, out),
-        // A run of text (inline.rs): its text, escaped.
+        // A run of text (inline.rs): its text, escaped, in a span with the run's text style (an
+        // inline box with no border, padding or margin and the run's own font adds nothing to
+        // the line that the text does not), so Chrome's rects of it are the run's fragments.
         NodeKind::Run => {
+            let mut st = String::new();
+            font_css(&tree.style(id).inline, &mut st);
+            // Text has no vertical-align of its own: it sits on its parent's baseline.
+            if let Some(a) = st.find("vertical-align:") {
+                let b = a + st[a..].find(';').map_or(st.len() - a, |e| e + 1);
+                st.replace_range(a..b, "");
+            }
+            let _ = write!(out, "<span data-n=\"{}\" style=\"{}\">", id.0, st);
             for c in tree.text(id).chars() {
                 match c {
                     '<' => out.push_str("&lt;"),
                     '>' => out.push_str("&gt;"),
                     '&' => out.push_str("&amp;"),
+                    // A word separator to Chrome (word-spacing applies), a letter (0.5 em) to the
+                    // test shapers: its span takes back the -0.25 em.
+                    '\u{a0}' => {
+                        let _ = write!(out, "<span style=\"word-spacing:{}\">\u{a0}</span>", au(tree.style(id).inline.word_spacing));
+                    }
                     c => out.push(c),
                 }
             }
+            out.push_str("</span>");
         }
         NodeKind::Container => {
             let _ = write!(out, "<div data-n=\"{}\" style=\"{}{}\">", id.0, css(tree.style(id)), no_strut_for_measured_text(tree, id));
@@ -484,7 +551,7 @@ pub fn dump(module: &str, tree: &BoxTree, root: NodeId, w: i32, h: i32, doc: &Do
     let boxes = doc.boxes();
     // The HTML parser stops nesting at 512 elements (HTML "the stack of open elements"): a
     // deeper tree would not be the same tree in the browser.
-    if boxes.len() > MAX_BOXES || boxes.iter().any(|b| b.depth > MAX_DEPTH) {
+    if boxes.len() > MAX_BOXES || boxes.iter().any(|b| b.depth > MAX_DEPTH) || !checkable(tree, root) {
         return;
     }
     let file = module.split("::").next().unwrap_or("tests");

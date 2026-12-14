@@ -21,8 +21,19 @@ and the start of ล4 (block flow and margin collapsing).
   freeze loop in O(n log n), lines, alignment with css-align-3, baselines, intrinsic sizes,
   `visibility: collapse`, the static position of positioned children). Not yet:
   fragmentation (§10), `align-content: baseline`.
+- `grid`: grid layout (css-grid-2 with subgrid: explicit and implicit tracks, line names,
+  `grid-template-areas`, auto-placement sparse and dense with an occupancy structure, track
+  sizing §11 as written, `minmax()`, `fit-content()`, `repeat(auto-fill | auto-fit)`, gaps,
+  alignment and baselines, grid areas as containing blocks, intrinsic sizes). Not yet:
+  fragmentation, baseline alignment in the inline axis, masonry.
+- `table`: table layout (CSS 2.2 §17 and css-tables-3: `fix_up_tables` makes the anonymous
+  table, row and cell boxes; the HTML slot model with rowspans kept in their group, track
+  merging, captions, column measures and the width distribution in auto and fixed mode,
+  rowspans, the height distribution, vertical-align and baselines, `border-spacing`,
+  collapsed borders with conflict resolution, `empty-cells` for painters, `visibility:
+  collapse`, column boxes, positioned cells, intrinsic sizes). Not yet: fragmentation.
 
-Not yet: floats and clearance, positioned layout, inline and text (ล5), grid, tables.
+Not yet: floats and clearance, positioned layout, inline and text (ล5).
 Each has a hook and a TODO in `block.rs`.
 
 It is its own Cargo workspace with no dependencies:

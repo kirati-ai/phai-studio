@@ -9,6 +9,7 @@
 
 use crate::geom::{Au, PhysicalSides, WritingMode};
 pub use crate::style_grid::*;
+pub use crate::style_table::*;
 use std::sync::Arc;
 
 /// `<display-outside>` (css-display-3 §2.1).
@@ -508,6 +509,43 @@ pub trait PhaiStyle {
     fn row_gap_normal(&self) -> bool {
         false
     }
+
+    // Tables (CSS 2.2 §17, css-tables-3). Initial values by default.
+    /// The table-internal display type, or `table-caption` (style_table.rs).
+    fn table_part(&self) -> TablePart {
+        TablePart::None
+    }
+    fn table_layout(&self) -> TableLayout {
+        TableLayout::Auto
+    }
+    fn border_collapse(&self) -> BorderCollapse {
+        BorderCollapse::Separate
+    }
+    fn border_spacing(&self) -> BorderSpacing {
+        BorderSpacing::default()
+    }
+    fn caption_side(&self) -> CaptionSide {
+        CaptionSide::Top
+    }
+    fn empty_cells(&self) -> EmptyCells {
+        EmptyCells::Show
+    }
+    /// `border-*-style`: by default `solid` where the used width is not zero, `none` where it
+    /// is.
+    fn border_style(&self) -> PhysicalSides<BorderStyle> {
+        let w = self.border_width();
+        let s = |w: Au| if w > Au::ZERO { BorderStyle::Solid } else { BorderStyle::None };
+        PhysicalSides::new(s(w.top), s(w.right), s(w.bottom), s(w.left))
+    }
+    /// HTML's `colspan` on a cell, `span` on a column or column group (HTML §4.9.11, the
+    /// table processing model); 1 when the box does not come from such an element.
+    fn col_span(&self) -> u32 {
+        1
+    }
+    /// HTML's `rowspan` on a cell; 0 is "to the end of the row group".
+    fn row_span(&self) -> u32 {
+        1
+    }
 }
 
 /// A plain style with every property a field, for tests and for the bridge. `Default` gives
@@ -564,6 +602,16 @@ pub struct Style {
     pub grid_column_end: GridLine,
     pub column_gap_normal: bool,
     pub row_gap_normal: bool,
+    pub table_part: TablePart,
+    pub table_layout: TableLayout,
+    pub border_collapse: BorderCollapse,
+    pub border_spacing: BorderSpacing,
+    pub caption_side: CaptionSide,
+    pub empty_cells: EmptyCells,
+    /// `None`: from the widths (`PhaiStyle::border_style`'s default).
+    pub border_style: Option<PhysicalSides<BorderStyle>>,
+    pub col_span: u32,
+    pub row_span: u32,
 }
 
 impl Default for Style {
@@ -618,6 +666,15 @@ impl Default for Style {
             grid_column_end: GridLine::Auto,
             column_gap_normal: false,
             row_gap_normal: false,
+            table_part: TablePart::None,
+            table_layout: TableLayout::Auto,
+            border_collapse: BorderCollapse::Separate,
+            border_spacing: BorderSpacing::default(),
+            caption_side: CaptionSide::Top,
+            empty_cells: EmptyCells::Show,
+            border_style: None,
+            col_span: 1,
+            row_span: 1,
         }
     }
 }
@@ -769,5 +826,39 @@ impl PhaiStyle for Style {
     }
     fn row_gap_normal(&self) -> bool {
         self.row_gap_normal
+    }
+    fn table_part(&self) -> TablePart {
+        self.table_part
+    }
+    fn table_layout(&self) -> TableLayout {
+        self.table_layout
+    }
+    fn border_collapse(&self) -> BorderCollapse {
+        self.border_collapse
+    }
+    fn border_spacing(&self) -> BorderSpacing {
+        self.border_spacing
+    }
+    fn caption_side(&self) -> CaptionSide {
+        self.caption_side
+    }
+    fn empty_cells(&self) -> EmptyCells {
+        self.empty_cells
+    }
+    fn border_style(&self) -> PhysicalSides<BorderStyle> {
+        match self.border_style {
+            Some(s) => s,
+            None => {
+                let w = self.border_width;
+                let s = |w: Au| if w > Au::ZERO { BorderStyle::Solid } else { BorderStyle::None };
+                PhysicalSides::new(s(w.top), s(w.right), s(w.bottom), s(w.left))
+            }
+        }
+    }
+    fn col_span(&self) -> u32 {
+        self.col_span
+    }
+    fn row_span(&self) -> u32 {
+        self.row_span
     }
 }

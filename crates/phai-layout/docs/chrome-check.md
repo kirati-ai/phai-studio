@@ -21,7 +21,8 @@ same box trees in Chrome and compares every box.
   - Until inline layout exists, the engine gives each text run its own line. So two text runs
     side by side in a block container get a `<br>` between them.
   - A replaced box becomes an `<img>` of an SVG with the natural size and ratio.
-- `T::layout` (`tests/common/mod.rs`, one line) calls `html::dump`. When `PHAI_LAYOUT_DUMP=<dir>`
+- `T::layout` (`tests/common/mod.rs`) and the inline tests' `P::layout` (`tests/inline_util/mod.rs`,
+  which includes html.rs by `#[path]`) each call `html::dump` in one line. When `PHAI_LAYOUT_DUMP=<dir>`
   is set, each layout is written as `<file>__<test>__<n>.json` holding the page, the viewport and
   every box's border box. Tests keep their assertions. Some layouts are not dumped:
   - those after the first 20 of a test
@@ -47,16 +48,14 @@ python tools\chrome-check.py %TEMP%\phai-layout-dump
 
 The run takes about 20 s for Chrome and about 1 minute for the tests, because the speed tests run with dumping on.
 
-## Run of 2026-12-14
+## Run of 2026-12-14 (third run, with inline layout)
 
 - Chrome 158.0.8127.109, headless, device scale factor 1.
-- The engine is the working tree of phai-studio after `40d5597`: inline layout, grid, flex, and the
-  fixes for causes 1 and 4 below. The first run, on HEAD before those fixes, matched 402 of 413
-  layouts.
-- 561 layouts from 498 tests: 553 match Chrome in every box.
-- 8 layouts in 7 tests differ: cause 2 (2 layouts), cause 3 (3 layouts), cause 5 (1 layout), and
-  cause 6 (3 layouts, one of which is also cause 3).
+- The engine was the working tree of phai-studio after `dfabfa6`.
+- 744 layouts from 651 tests: 725 match Chrome in every box.
+- 19 layouts in 18 tests differ.
 - `cargo test`: every test passes.
+- Earlier runs: HEAD `40d5597` matched 402 of 413 layouts; the second run matched 553 of 561.
 
 | Test file | Layouts | Same | Differ |
 |---|---:|---:|---:|
@@ -75,14 +74,39 @@ The run takes about 20 s for Chrome and about 1 minute for the tests, because th
 | grid_align | 35 | 35 | 0 |
 | grid_placement | 36 | 36 | 0 |
 | grid_positioned | 15 | 15 | 0 |
+| grid_speed | 4 | 3 | 1 |
+| grid_subgrid | 15 | 14 | 1 |
 | grid_tracks | 47 | 47 | 0 |
+| inline_boxes | 70 | 64 | 6 |
+| inline_lines | 38 | 37 | 1 |
+| inline_text | 56 | 54 | 2 |
 | margin_collapse | 28 | 28 | 0 |
 | positioned | 40 | 40 | 0 |
 | replaced | 15 | 15 | 0 |
 | writing_modes | 16 | 16 | 0 |
 
-(`cache_and_speed` counts its first 20 layouts per test only. Inline tests lay out through their
-own `P` helper, not `T`, so they are not dumped yet.)
+- `cache_and_speed` counts only its first 20 layouts per test.
+- Of the inline tests' 156, 136 were checked; the rest are skipped. A case is skipped when it uses:
+  - Thai, combining marks or ideographs
+  - other characters Ahem cannot draw as the test shaper measures them: format characters,
+    U+2028 and the like
+  - font 1 (other metrics)
+
+The differences, by cause:
+
+| Cause | Layouts | Who is right |
+|---|---:|---|
+| 2. `fit-content()` in `width` | 2 | not comparable (Chrome lacks it) |
+| 3. `visibility: collapse` on flex items | 3 | Phai (spec) |
+| 5. a line beside a float (measured-text stand-in) | 1 | Phai (harness limit) |
+| 6. font ascent rounded to whole px | 3 (1 also cause 3) | Phai follows the text; see the proposal |
+| 7. trailing preserved spaces hang (`pre-wrap`) | 2 | Phai (spec) |
+| 8. letter-spacing at the end of a line | 1 | Phai (spec) |
+| 9. vertical writing: the dominant baseline | 2 | Chrome (spec) |
+| 10. `sub`, `super`, `middle` offsets | 3 | font data, not comparable |
+| 11. `white-space-collapse: discard` | 1 | not comparable (Chrome lacks it) |
+| 12. subgrid span from its line names | 1 | unclear; Phai's reading is the likelier |
+| 13. 1/60 vs 1/64 px across 1900 grid items | 1 | units, not a bug |
 
 ### 1. `height: stretch` with margins that collapse through the parent: the spec agrees with Chrome; the test is wrong
 
@@ -169,12 +193,101 @@ uses the font's A and D and says nothing about rounding them, so Phai's 2.8 foll
 sizes the tests assert are the same in both. Choosing a font size where 0.8 em is a whole number
 would remove this noise from the check.
 
+### 7. Trailing preserved spaces in `pre-wrap`: the spec agrees with Phai
+
+- `inline_boxes::hanging_spaces_do_not_move_centred_text`: Phai x = 35, Chrome 27.5.
+- `inline_text::hanging_spaces_do_not_count_in_intrinsic_sizes`: Phai 30 wide, Chrome 45.
+
+css-text-3 Phase II, step 4: with `pre-wrap`, "the UA must (unconditionally) hang this sequence,
+unless the sequence is followed by a forced line break". §"Hanging Glyphs" says a hanging glyph "is
+not considered when measuring the line's contents for fit, alignment, or justification" and "is
+also not taken into account when computing intrinsic sizes".
+
+Chrome counts these spaces both when centring and in max-content, as if they only conditionally
+hung. Phai follows the spec, and the tests stand.
+
+### 8. Letter-spacing at the end of a line: the spec agrees with Phai
+
+`inline_text::letter_spacing_goes_between_letters_not_at_the_line_end`: Phai 34, Chrome 36.
+
+css-text-3 §"Tracking: the letter-spacing property" says letter-spacing "is not applied at the
+beginning or end of a line". Chrome adds it after every letter, including the last.
+
+### 9. Vertical text: Chrome agrees with the spec; Phai uses the alphabetic baseline
+
+- `inline_boxes::vertical_lr_puts_the_line_over_side_on_the_right`: Phai x = 4, Chrome 10.
+- `inline_boxes::vertical_rl_puts_the_line_over_side_on_the_right_too`: Phai x = 764, Chrome 770.
+
+css-inline-3 `dominant-baseline: auto` is "Equivalent to 'central' in vertical writing modes when
+'text-orientation' is 'mixed' or 'upright'", and `mixed` is the initial value. Chrome centres the
+glyphs on the central baseline. The engine aligns on the alphabetic baseline: A over, D under. The
+engine and these two tests should change to the central baseline, where the baseline sits halfway
+between the over and under edges of the em box. This needs a decision from inline layout's owner.
+
+### 10. `vertical-align: sub | super | middle`: the font data differs, so these cannot be compared
+
+- `vertical_align_sub_lowers`
+- `vertical_align_super_raises_by_the_parents_offset`
+- `vertical_align_middle_centres_on_half_the_x_height`
+
+css-inline-3 lets the UA take the sub and super offsets from "the parent's font metrics", and
+`middle` uses the x-height. The test shaper says x-height 0.5 em, sub 0.2 em and super 0.25 em.
+Ahem has x-height 0.8 em, and Chrome uses its own sub and super rules. Neither side is wrong.
+Checking these would need a shaper whose numbers match Ahem's OS/2 table.
+
+### 11. `white-space-collapse: discard`: Chrome does not support it
+
+`inline_lines::discard_drops_all_white_space`: Chrome 158 drops the value, so the case cannot be
+compared. Phai follows css-text-4.
+
+### 12. A subgrid's span from its line names: the spec text is unclear
+
+`grid_subgrid::subgrid_span_comes_from_its_line_names` uses `subgrid [a] [b] [c]` with an
+automatic span. Phai spans 2 tracks, Chrome 1. css-grid-2 §9 says the span "is taken from the
+number of explicit tracks specified for that axis by its 'grid-template-*' properties". The names
+are "assigned to the lines of the subgrid's explicit grid, one per line": three lines make two
+tracks, which is Phai's reading. Chrome takes no tracks from names. This is worth a question to
+the CSSWG before either side changes.
+
+### 13. 1/60 px against 1/64 px
+
+`grid_speed::a_relayout_takes_the_items_from_the_cache` #1: 1900 items in fr tracks about 7.98 px
+wide. Each column is off by at most 0.002 px, but the error adds up along the row to 0.14 px. These
+are app units (1/60) against Chrome's LayoutUnit (1/64), not a bug.
+
+## Proposal: round font ascent and descent as Chrome does? (cause 6)
+
+- CSS 2.2 §10.8.1 uses "A" and "D" from the font. css-inline-3 §"Ascent and Descent Metrics" takes
+  them from `sTypoAscender`/`sTypoDescender` (or HHEA). Neither text says anything about rounding.
+- Chrome rounds each font's ascent and descent to whole pixels, so `line-height: normal` and
+  baselines fall on whole pixels. Ahem at 16px has a 12.8 ascent, and Chrome uses 13.
+
+**Proposal:** the engine stays exact. Rounding belongs to the host's `TextShaper::metrics`, which
+already owns font data:
+- Phai Browser's shaper rounds ascent and descent to whole px. Pages are built and tested
+  against browsers that do this; line heights of 18.4 px instead of 18 px would drift
+  paragraphs by a pixel every few lines against what authors see.
+- Studio's forms can keep exact metrics or round, as their designers prefer.
+- The test shapers stay exact, so the tests keep checking the spec's arithmetic.
+
+This keeps the engine faithful to the text and lets each host match its world. No engine code
+changes.
+
 ## What it does not cover yet
 
-- Pages use Ahem (`PHAI_AHEM`, by default Servo's WPT copy), which has the same ascent and
-  descent as the engine's `SimpleShaper`. Its glyphs are 1 em wide, not SimpleShaper's 0.5 em, so
-  real text runs (`NodeKind::Run`) would not match in width. The inline tests' own `P` helper is not
-  dumped yet.
-- Tests that call `layout_document` without `T` (`units.rs`, the inline tests' `P`) are not dumped.
+- Pages use Ahem (`PHAI_AHEM`, by default Servo's WPT copy). Its ascent and descent are those of
+  the test shapers (0.8 em and 0.2 em).
+  - Ahem's glyphs and space are 1 em wide, and the shapers' are 0.5 em and 0.25 em. Every box
+    therefore gets `letter-spacing: calc(-0.5em + its own)` and
+    `word-spacing: calc(-0.25em + its own)`.
+  - A no-break space gets a span that takes back the -0.25 em, because Chrome applies
+    word-spacing to it and the shapers make it a letter.
+- Text runs (`NodeKind::Run`) become spans carrying the run's text style. Chrome's
+  `getClientRects` for such a span gives one rect per text box. Rects on the same line are joined
+  and empty ones dropped (tabs, forced breaks and hanging spaces start new ones), so they compare
+  with the engine's one fragment per run per line.
+- The engine labels an anonymous flex item made for bare text with the run's node. Identical
+  fragments of one node are counted once.
+- Tests that call `layout_document` with neither `T` nor `P` (`units.rs`) are not dumped.
 - The check compares every box of a layout, not only the boxes a test asserts. A difference in a
   box no test looks at still shows up, which is the point.

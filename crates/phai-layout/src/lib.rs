@@ -6,8 +6,11 @@
 //! layout reads (`style`), the box tree (`tree`), constraint spaces (`constraint`), the
 //! fragment result (`fragment`), intrinsic sizes (`sizing`), the layout cache (`cache`), and
 //! block flow with margin collapsing (`block`), floats and clearance (`float`), relative,
-//! absolute and fixed positioning (`positioned`); and ล2, flex layout (`flex`, css-flexbox-1 with
-//! css-align-3).
+//! absolute and fixed positioning (`positioned`); ล5, inline layout (`inline`, lines, white space,
+//! line breaking with Thai words, `vertical-align`, `text-align`, with the host's shaper from
+//! `text`); and ล2, flex layout (`flex`, css-flexbox-1 with
+//! css-align-3) and grid layout (`grid`, css-grid-2 with subgrid); ล6, table layout (`table`, CSS 2.2
+//! §17 and css-tables-3, with `fix_up_tables` for the anonymous table boxes).
 //!
 //! ```
 //! use phai_layout::*;
@@ -34,6 +37,8 @@ pub mod sizing;
 pub mod style;
 pub mod text;
 mod style_grid;
+mod style_table;
+mod table;
 pub mod tree;
 
 pub use block::{layout_block_level, layout_document, solve_inline_margins, CollapsedMargin, DocumentLayout, LayoutResult};
@@ -43,5 +48,6 @@ pub use fragment::{physical_boxes, ChildFragment, Fragment, PhysicalBox};
 pub use geom::*;
 pub use sizing::{intrinsic_content_sizes, intrinsic_contribution, IntrinsicSizes};
 pub use style::*;
+pub use table::{fix_up_tables, hides_empty_cell, AnonymousTableBox, TableFixupStyle};
 pub use text::*;
 pub use tree::{BoxTree, NaturalSize, NodeId, NodeKind, TextMetrics};
