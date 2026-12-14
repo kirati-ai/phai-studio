@@ -574,6 +574,7 @@ fn dialogs(w: &mut String, f: &FormFile) {
                         let (step, min, max) = (num(x.step.unwrap_or(1.0)), num(x.min.unwrap_or(0.0)), num(x.max.unwrap_or(f64::from(i32::MAX))));
                         let mut s = match x.kind.as_str() {
                             "heading" | "words" if !x.id.is_empty() => format!("Part::{}({label}).named({id})", x.kind),
+                            "value" => format!("Part::words({label}).named({id}).value()"),
                             "heading" => format!("Part::heading({label})"),
                             "words" => format!("Part::words({label})"),
                             "text" => format!("Part::text({id}, {label}, {})", lit(&x.text)),
@@ -833,7 +834,7 @@ maximized = false
     #[test]
     fn a_settings_window_of_pages_is_written_as_a_function() {
         let src = format!(
-            "{SRC}\n[[dialog]]\nname = \"format_cells\"\ntitle = \"จัดรูปแบบเซลล์\"\nwidth = 600\ntop = 60\n\n[[dialog.page]]\nlabel = \"ตัวเลข\"\nrows = [\n  [{{ kind = \"list\", id = \"fc_cat\", label = \"ประเภท\", items = [\"ทั่วไป\", \"ตัวเลข\"], chosen = 0, rows = 8 }}, {{ kind = \"own\", id = \"fc_sample\", label = \"ตัวอย่าง\", rows = 40, weight = 2 }}],\n  [{{ kind = \"number\", id = \"fc_dec\", label = \"ตำแหน่งทศนิยม\", value = 2.0, min = 0.0, max = 30.0 }}, {{ kind = \"tick\", id = \"fc_sep\", label = \"ใช้ตัวคั่นหลักพัน (,)\" }}],\n]\n\n[[dialog.page]]\nlabel = \"การเติม\"\nrows = [[{{ kind = \"colour\", id = \"fc_fill\", label = \"สีพื้นหลัง\", auto = \"ไม่มีสี\" }}, {{ kind = \"choice\", id = \"fc_pattern\", label = \"ลวดลาย\", items = [\"ไม่มี\", \"ทึบ\"], off = true }}]]\n"
+            "{SRC}\n[[dialog]]\nname = \"format_cells\"\ntitle = \"จัดรูปแบบเซลล์\"\nwidth = 600\ntop = 60\n\n[[dialog.page]]\nlabel = \"ตัวเลข\"\nrows = [\n  [{{ kind = \"list\", id = \"fc_cat\", label = \"ประเภท\", items = [\"ทั่วไป\", \"ตัวเลข\"], chosen = 0, rows = 8 }}, {{ kind = \"own\", id = \"fc_sample\", label = \"ตัวอย่าง\", rows = 40, weight = 2 }}],\n  [{{ kind = \"number\", id = \"fc_dec\", label = \"ตำแหน่งทศนิยม\", value = 2.0, min = 0.0, max = 30.0 }}, {{ kind = \"tick\", id = \"fc_sep\", label = \"ใช้ตัวคั่นหลักพัน (,)\" }}],\n  [{{ kind = \"value\", id = \"fc_n\", label = \"0\" }}],\n]\n\n[[dialog.page]]\nlabel = \"การเติม\"\nrows = [[{{ kind = \"colour\", id = \"fc_fill\", label = \"สีพื้นหลัง\", auto = \"ไม่มีสี\" }}, {{ kind = \"choice\", id = \"fc_pattern\", label = \"ลวดลาย\", items = [\"ไม่มี\", \"ทึบ\"], off = true }}]]\n"
         );
         let f = FormFile::parse(&src).expect("a settings window");
         let code = generate(&f, "plong.phf");
@@ -843,6 +844,7 @@ maximized = false
         assert!(code.contains("/// The window \"จัดรูปแบบเซลล์\" as designed"), "{code}");
         assert!(code.contains(r#"Part::number("fc_dec", "ตำแหน่งทศนิยม", 2.0, "", 1.0, 0.0, 30.0, 0)"#), "{code}");
         assert!(code.contains(r#"Part::tick("fc_sep", "ใช้ตัวคั่นหลักพัน (,)", false)"#), "{code}");
+        assert!(code.contains(r#"Part::words("0").named("fc_n").value()"#), "a figure read out: {code}");
         assert!(code.contains(r#"Part::colour("fc_fill", "สีพื้นหลัง", None, "ไม่มีสี")"#), "{code}");
         assert!(code.contains(r#"Part::choice("fc_pattern", "ลวดลาย", &["ไม่มี", "ทึบ"], None).off(true)"#), "{code}");
         assert!(code.contains(r#"d.buttons = vec![("format_cells:cancel".to_string(), "ยกเลิก".to_string()), ("format_cells:ok".to_string(), "ตกลง".to_string())];"#), "{code}");

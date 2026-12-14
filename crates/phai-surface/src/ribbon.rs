@@ -810,7 +810,7 @@ pub fn press_part(spec: &Spec, st: &mut State, r: Rect, part: Part) -> Option<Pr
 
 thread_local! {
     /// The colour icons drawn, by name, size in pixels and ink: each drawn from its SVG once.
-    static ICONS: RefCell<HashMap<(String, u32, Rgb), Option<Rc<Vec<u8>>>>> = RefCell::new(HashMap::new());
+    static ICONS: RefCell<HashMap<(String, u32, Rgb, IconStyle), Option<Rc<Vec<u8>>>>> = RefCell::new(HashMap::new());
 }
 
 /// The SVG of each icon in `ribbon-icons/` (Phai Studio's colour set), built in.
@@ -829,12 +829,112 @@ pub fn icon_names() -> Vec<&'static str> {
     files::ICONS.iter().map(|(n, _)| *n).collect()
 }
 
+/// How the icons are drawn, as the theme says (`--icon-style` in its `:root`): in their colours, or as
+/// lines of one colour (the words'), colour left only where it means something (`data-keep` in the SVG:
+/// the bar of a font's colour, a highlighter's ink).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum IconStyle {
+    #[default]
+    Colour,
+    Line,
+}
+
+impl IconStyle {
+    /// From the theme's `--icon-style` (`line`, `colour`/`color`); anything else is the colour set.
+    pub fn from_var(v: Option<&str>) -> IconStyle {
+        match v.map(str::trim) {
+            Some("line") => IconStyle::Line,
+            _ => IconStyle::Colour,
+        }
+    }
+}
+
+thread_local! {
+    static STYLE: std::cell::Cell<IconStyle> = const { std::cell::Cell::new(IconStyle::Colour) };
+}
+
+/// Sets how icons are drawn from here on (the form's drawing sets it from its sheet each time).
+pub fn set_icon_style(s: IconStyle) {
+    STYLE.with(|c| c.set(s));
+}
+
+/// How icons are drawn now.
+pub fn icon_style() -> IconStyle {
+    STYLE.with(|c| c.get())
+}
+
+/// An icon's SVG as one colour of lines: every colour (a gradient, a hex colour) becomes `currentColor`,
+/// white stays white (the details cut out of a filled shape), and an element marked `data-keep`, with all
+/// inside it, keeps its own. Text in, text out: the icon files stay one set.
+pub fn line_svg(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    // the open elements that keep their colours (a `<g data-keep>`'s children too)
+    let mut keep_depth: Option<usize> = None;
+    let mut depth = 0usize;
+    let mut rest = svg;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let Some(j) = rest[i..].find('>') else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        let tag = &rest[i..i + j + 1];
+        rest = &rest[i + j + 1..];
+        let closing = tag.starts_with("</");
+        let lone = tag.ends_with("/>") || tag.starts_with("<?") || tag.starts_with("<!");
+        if closing {
+            depth = depth.saturating_sub(1);
+            if keep_depth.is_some_and(|k| depth < k) {
+                keep_depth = None;
+            }
+            out.push_str(tag);
+            continue;
+        }
+        let keep = keep_depth.is_some() || tag.contains("data-keep");
+        if keep_depth.is_none() && keep && !lone {
+            keep_depth = Some(depth + 1);
+        }
+        if !lone {
+            depth += 1;
+        }
+        out.push_str(&if keep { tag.to_string() } else { one_colour(tag) });
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One tag's `fill`/`stroke` colours as `currentColor`, white and `none` left as they are.
+fn one_colour(tag: &str) -> String {
+    let mut s = tag.to_string();
+    for attr in ["fill=\"", "stroke=\""] {
+        let mut from = 0;
+        while let Some(k) = s[from..].find(attr) {
+            let at = from + k;
+            // `stroke=` inside `stroke-width=` is not it: the attribute starts after a space
+            if at > 0 && !s[..at].ends_with(char::is_whitespace) {
+                from = at + attr.len();
+                continue;
+            }
+            let v0 = at + attr.len();
+            let Some(len) = s[v0..].find('"') else { break };
+            let v = s[v0..v0 + len].trim().to_ascii_lowercase();
+            let white = matches!(v.as_str(), "#fff" | "#ffffff" | "white" | "none" | "currentcolor" | "transparent");
+            if !white && (v.starts_with("url(") || v.starts_with('#') || v.starts_with("rgb")) {
+                s.replace_range(v0..v0 + len, "currentColor");
+            }
+            from = v0;
+        }
+    }
+    s
+}
+
 /// Colour icon `name` at `px` pixels, `ink` for its `currentColor` (the theme's words): R G B A,
-/// drawn once. None: no such icon (or one phai-icon refuses).
+/// drawn once, in the style set now ([`set_icon_style`]). None: no such icon (or one phai-icon refuses).
 pub fn icon(name: &str, px: u32, ink: Rgb) -> Option<Rc<Vec<u8>>> {
+    let style = icon_style();
     ICONS.with(|m| {
         let mut m = m.borrow_mut();
-        let key = (name.to_string(), px, ink);
+        let key = (name.to_string(), px, ink, style);
         if let Some(i) = m.get(&key) {
             return i.clone();
         }
@@ -842,7 +942,10 @@ pub fn icon(name: &str, px: u32, ink: Rgb) -> Option<Rc<Vec<u8>>> {
         if m.len() > 1024 {
             m.clear();
         }
-        let drawn = files::ICONS.iter().find(|(n, _)| *n == name).and_then(|(_, svg)| phai_icon::read(svg, phai_icon::Kind::Logo).ok()).map(|i| Rc::new(phai_icon::draw::draw(&i, px as usize, px as usize, ink).rgba));
+        let drawn = files::ICONS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .and_then(|(_, svg)| if style == IconStyle::Line { phai_icon::read(&line_svg(svg), phai_icon::Kind::Logo).ok() } else { phai_icon::read(svg, phai_icon::Kind::Logo).ok() }).map(|i| Rc::new(phai_icon::draw::draw(&i, px as usize, px as usize, ink).rgba));
         m.insert(key, drawn.clone());
         drawn
     })
@@ -1285,6 +1388,28 @@ fn draw_folded(p: &mut dyn Painter, r: Rect, g: &Group, k: f32, t: &Theme) {
 
 #[cfg(test)]
 mod tests {
+    /// `--icon-style: line`: every colour one colour of lines (white kept for what is cut out), an element marked
+    /// `data-keep` (and a group's children) in its own; every icon still reads and draws that way.
+    #[test]
+    fn icons_as_one_colour_of_lines() {
+        let svg = r##"<svg viewBox="0 0 32 32"><rect fill="url(#a)" stroke="#e11d48" stroke-width="2"/><path stroke="#ffffff" fill="none"/><g data-keep="1"><rect fill="url(#b)"/></g><rect fill="#123456"/><rect data-keep="1" fill="#fbbf24"/></svg>"##;
+        let l = line_svg(svg);
+        assert_eq!(l, r##"<svg viewBox="0 0 32 32"><rect fill="currentColor" stroke="currentColor" stroke-width="2"/><path stroke="#ffffff" fill="none"/><g data-keep="1"><rect fill="url(#b)"/></g><rect fill="currentColor"/><rect data-keep="1" fill="#fbbf24"/></svg>"##);
+        assert_eq!(IconStyle::from_var(Some(" line ")), IconStyle::Line);
+        assert_eq!(IconStyle::from_var(Some("colour")), IconStyle::Colour);
+        assert_eq!(IconStyle::from_var(None), IconStyle::Colour);
+        set_icon_style(IconStyle::Line);
+        for n in icon_names() {
+            assert!(icon(n, 32, (0, 0, 0)).is_some(), "{n} draws as lines");
+        }
+        // a line icon is grey only, but where it keeps its colour
+        let grey = |n: &str| icon(n, 32, (40, 40, 40)).unwrap().chunks_exact(4).all(|c| c[3] < 8 || (c[0].abs_diff(c[1]) < 12 && c[1].abs_diff(c[2]) < 12));
+        assert!(grey("cut") && grey("word-count"), "no colour left");
+        assert!(!grey("font-color") && !grey("highlight"), "a colour's bar kept");
+        set_icon_style(IconStyle::Colour);
+        assert!(!grey("cut"), "the colour set again");
+    }
+
     use super::*;
 
     /// The glass body is a row of one colour each, every row of it once, top to bottom, darker as it goes

@@ -192,7 +192,7 @@ pub struct DialogPartForm {
 }
 
 /// The kinds a settings window's part may be (`phai_surface::dialogparts::Part`'s makers).
-pub const DIALOG_PARTS: [&str; 10] = ["heading", "words", "text", "number", "choice", "list", "colour", "tick", "button", "own"];
+pub const DIALOG_PARTS: [&str; 11] = ["heading", "words", "value", "text", "number", "choice", "list", "colour", "tick", "button", "own"];
 
 fn is_zero(v: &i32) -> bool {
     *v == 0
@@ -1538,6 +1538,9 @@ impl FormFile {
                         out.push((format!("a {} has {e}, not {name}", c.kind.name()), at.clone()));
                     }
                 }
+            } else if c.kind == Kind::Label && crate::surface::is_phai(self) && c.on_change.is_none() && c.on_select.is_none() {
+                // a label of a form for Phai may have a Click (Word's status bar's word count opens จำนวนคำ); a Windows
+                // label has none yet (its STATIC would need SS_NOTIFY)
             } else if c.on_click.is_some() || c.on_change.is_some() || c.on_select.is_some() {
                 out.push((format!("a {} has no events", c.kind.name()), at.clone()));
             }

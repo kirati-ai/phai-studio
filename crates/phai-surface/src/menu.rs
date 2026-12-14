@@ -116,6 +116,8 @@ const CARD_PAD: i32 = 4;
 const CARD_GAP: i32 = 4;
 /// A colour square of a `swatches` row, and the room round it for its ring.
 const SWATCH: i32 = 18;
+/// Room under a card of a row of class `named` for its name (Word's themes: the name under each).
+const NAME_H: i32 = 18;
 const SWATCH_PAD: i32 = 3;
 
 impl MenuItem {
@@ -130,7 +132,7 @@ impl MenuItem {
             return (SWATCH + 2 * SWATCH_PAD, SWATCH + 2 * SWATCH_PAD);
         }
         let (w, h) = self.shown_size();
-        (w + 2 * CARD_PAD, h + 2 * CARD_PAD)
+        (w + 2 * CARD_PAD, h + 2 * CARD_PAD + if self.is("named") { NAME_H } else { 0 })
     }
     /// The largest picture of this row as it is shown.
     fn shown_size(&self) -> (i32, i32) {
@@ -1398,10 +1400,19 @@ fn draw_cards(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, lit: &dy
             rgba(t.dim.0, t.dim.1, t.dim.2, 50)
         };
         let width = if c.chosen || k > 0.5 { -2.2 } else { -1.2 };
-        p.round(cr, 3.0, &mut |_, _, d| if d > width { rim } else { rgba(255, 255, 255, 255) });
+        // a row of class `named`: the card above, its name under it (one line, cut to fit)
+        let named = item.is("named");
+        let frame = if named { Rect::new(cr.x, cr.y, cr.w, cr.h - NAME_H) } else { cr };
+        p.round(frame, 3.0, &mut |_, _, d| if d > width { rim } else { rgba(255, 255, 255, 255) });
         let pic = &c.picture;
         let (pw, ph) = (pic.w as i32, pic.h as i32);
-        p.image(&pic.rgba, pic.w, pic.h, Rect::new(cr.x + (cr.w - pw) / 2, cr.y + (cr.h - ph) / 2, pw, ph));
+        p.image(&pic.rgba, pic.w, pic.h, Rect::new(frame.x + (frame.w - pw) / 2, frame.y + (frame.h - ph) / 2, pw, ph));
+        if named {
+            let size = 11.0;
+            let s = crate::fit(p, &c.words, size, false, (cr.w - 2) as f32);
+            let w = p.width(&s, size, false) as i32;
+            p.text(&s, size, cr.x + (cr.w - w) / 2, cr.bottom() - 4, if c.chosen { t.text } else { t.dim }, false);
+        }
     }
 }
 
@@ -2264,6 +2275,18 @@ clock | อา. 6 ธ.ค.  14:05";
 
     /// A menu with no icons has no empty icons' column: its words start near the edge; one icon in it, and every
     /// row's words start past the column (Word's เปลี่ยนตัวพิมพ์ against its ค้นหา).
+    /// A row of cards of class `named` (Word's themes): each card taller by its name's line, the name drawn
+    /// under its picture's frame.
+    #[test]
+    fn named_cards_say_their_names_under_them() {
+        let pic = Picture::new(40, 30, vec![255u8; 40 * 30 * 4]);
+        let card = |id: &str| Card { id: id.into(), words: id.into(), picture: pic.clone(), chosen: false };
+        let plain = MenuItem::cards(vec![card("a"), card("b")]);
+        let named = MenuItem::cards(vec![card("Office"), card("b")]).class("named");
+        assert_eq!(named.card_size().1, plain.card_size().1 + NAME_H);
+        assert_eq!(named.card_size().0, plain.card_size().0);
+    }
+
     #[test]
     fn no_icons_no_empty_column() {
         let area = Rect::new(0, 0, 400, 600);

@@ -138,8 +138,9 @@ pub enum Kind {
     Logo,
 }
 
-/// The attributes a logo may use besides an icon's.
-const LOGO_ATTRS: [&str; 4] = ["fill-opacity", "stroke-opacity", "id", "filter"];
+/// The attributes a logo may use besides an icon's. `data-keep` draws nothing: it marks a part whose colour
+/// means something, kept when a theme draws icons as one colour of lines (phai-surface's `line_svg`).
+const LOGO_ATTRS: [&str; 5] = ["fill-opacity", "stroke-opacity", "id", "filter", "data-keep"];
 
 /// What a logo's `defs` give: gradients by id (their place in the icon's list) and the elements
 /// `use` may draw again, by id.

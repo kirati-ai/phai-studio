@@ -1067,7 +1067,8 @@ impl<'a> Form<'a> {
             return None;
         }
         let rects = self.layout_live(area, live);
-        self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Button && !live.hidden.contains(c.id) && !live.off.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
+        // a button, or a label given a Click (on_click: Word's status bar's word count, which opens จำนวนคำ)
+        self.controls.iter().zip(rects).rev().find(|(c, r)| (c.kind == Kind::Button || (c.kind == Kind::Label && !c.on_click.is_empty())) && !live.hidden.contains(c.id) && !live.off.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
 
     /// The control of any kind at (x, y), if any (the last one drawn, on top; a right-click's).
@@ -2374,6 +2375,8 @@ pub fn draw(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: 
 /// class `float`, which lie over it (a find bar over a web page, a status chip).
 fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>, over: bool) {
     let rects = form.layout_live(area, live);
+    // the icons as the form's sheet says (`--icon-style: line`: one colour of lines), for all drawn below
+    ribbon::set_icon_style(ribbon::IconStyle::from_var(live.css.as_deref().and_then(|s| s.var("--icon-style")).as_deref()));
     // the form's colours as the person's look has them (แผงควบคุม › ปรับแต่ง)
     let followed = look::theme(live.theme);
     let t = &followed;
@@ -3302,6 +3305,20 @@ mod tests {
         fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
             self.icons.push((name.to_string(), x, y, color));
         }
+    }
+
+    /// A label is clicked only when it has a Click (`on_click`), as WinForms' Label; one without stays words.
+    #[test]
+    fn a_label_with_a_click_is_hit() {
+        let controls = [
+            Control { kind: Kind::Label, id: "status", text: "9 คำ", bounds: [0, 0, 100, 22], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "word_count" },
+            Control { kind: Kind::Label, id: "plain", text: "x", bounds: [0, 30, 100, 22], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        ];
+        let form = Form { name: "f", title: "", size: [100, 60], controls: &controls };
+        let live = Live::default();
+        let area = Rect::new(0, 0, 100, 60);
+        assert_eq!(form.hit(area, &live, 10, 10).map(|c| c.id), Some("status"));
+        assert_eq!(form.hit(area, &live, 10, 40).map(|c| c.id), None);
     }
 
     /// A slider of class `slim` (Word's zoom): a thin line and a knob in the words' colour where its value is, no

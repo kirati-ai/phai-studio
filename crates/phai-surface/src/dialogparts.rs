@@ -56,6 +56,9 @@ pub struct Part {
     /// a row of none shown takes no height. A window designed whole in Studio shows only what the document
     /// has (the notes there are, a chart's rows and series). Given by [`Part::hidden`].
     pub hidden: bool,
+    /// Words that are a figure read out (Word's จำนวนคำ: 1,234): in the words' colour, bold, at the right of
+    /// its place, beside its quieter label. Given by [`Part::value`] (kind `value` in a form).
+    pub value: bool,
 }
 
 /// What a part is.
@@ -85,13 +88,20 @@ pub enum PartKind {
 
 impl Part {
     fn new(id: &str, label: &str, kind: PartKind) -> Part {
-        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false, mixed: None, picture: None, hidden: false }
+        Part { id: id.into(), label: label.into(), kind, weight: 1, off: false, mixed: None, picture: None, hidden: false, value: false }
     }
     pub fn heading(label: &str) -> Part {
         Part::new("", label, PartKind::Heading)
     }
     pub fn words(label: &str) -> Part {
         Part::new("", label, PartKind::Words)
+    }
+    /// A line of words that is a figure (a count): drawn dark, bold, at the right; named to be set as the window opens.
+    pub fn value(mut self) -> Part {
+        if self.kind == PartKind::Words {
+            self.value = true;
+        }
+        self
     }
     /// A heading or a line of words given a name, so the program can change its words as the window opens
     /// ([`crate::Dialog::set_text`]: a count, a version); it still takes no keys or clicks.
@@ -762,6 +772,11 @@ pub fn draw_page(p: &mut dyn Painter, page: &Page, rects: &[Vec<PartRects>], foc
                     if lx < r.body.right() {
                         p.fill(Rect::new(lx, r.body.y + r.body.h / 2, r.body.right() - lx, 1), rgba(t.rim.0, t.rim.1, t.rim.2, 90));
                     }
+                }
+                PartKind::Words if part.value => {
+                    let words = fit(p, &part.label, 13.0, true, r.body.w as f32);
+                    let w = p.width(&words, 13.0, true) as i32;
+                    p.text(&words, 13.0, r.body.right() - w, baseline(r.body, 13.0), t.text, true);
                 }
                 PartKind::Words => {
                     let words = fit(p, &part.label, 13.0, false, r.body.w as f32);

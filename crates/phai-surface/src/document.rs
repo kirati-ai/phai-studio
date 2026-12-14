@@ -59,6 +59,12 @@ pub struct Doc {
     /// grey desk round it, no shadow, no gap above; the program lays its lines to the control's width
     /// ([`Doc::web_width`]).
     pub web: bool,
+    /// How many pages side by side in a row (Word's หลายหน้า, its โหมดการอ่าน's two): 1 is a column of
+    /// pages. Set by [`Doc::set_across`].
+    across: usize,
+    /// With pages of different sizes and more than one across: each row's tallest page added up before
+    /// each row (and after the last), in the pages' own pixels.
+    row_heights: Vec<i64>,
 }
 
 impl Default for Doc {
@@ -70,7 +76,46 @@ impl Default for Doc {
 impl Doc {
     /// `pages` pages of A4 (210 x 297 mm) at 100 %.
     pub fn a4(pages: usize) -> Doc {
-        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), found: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new(), web: false }
+        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), found: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new(), web: false, across: 1, row_heights: Vec::new() }
+    }
+
+    /// Pages side by side, `n` in a row (at least 1): Word's หลายหน้า, its โหมดการอ่าน.
+    pub fn set_across(&mut self, n: usize) {
+        self.across = n.max(1);
+        self.rebuild_rows();
+    }
+
+    /// How many pages lie side by side in a row.
+    pub fn across(&self) -> usize {
+        self.across
+    }
+
+    fn rebuild_rows(&mut self) {
+        self.row_heights.clear();
+        if self.across <= 1 || self.sizes.is_empty() {
+            return;
+        }
+        let mut h = 0i64;
+        self.row_heights.push(0);
+        for row in self.sizes.chunks(self.across) {
+            h += row.iter().map(|s| s.1.max(0) as i64).max().unwrap_or(0);
+            self.row_heights.push(h);
+        }
+    }
+
+    /// The rows' tallest pages added up before row `r` (pages of different sizes, more than one across).
+    fn row_above(&self, r: usize) -> i64 {
+        let n = self.row_heights.len().saturating_sub(1);
+        if r <= n {
+            self.row_heights.get(r).copied().unwrap_or(0)
+        } else {
+            self.row_heights.get(n).copied().unwrap_or(0) + (r - n) as i64 * self.page.1.max(0) as i64
+        }
+    }
+
+    /// How many rows the pages take.
+    fn rows(&self) -> usize {
+        self.pages.div_ceil(self.across.max(1))
     }
 
     /// The grey above, between and below the pages: none in web layout.
@@ -110,6 +155,7 @@ impl Doc {
         heights.push(h);
         self.heights = if sizes.is_empty() { Vec::new() } else { heights };
         self.sizes = sizes;
+        self.rebuild_rows();
     }
 
     /// Page `i`'s own size at 100 %.
@@ -134,9 +180,12 @@ impl Doc {
 
     /// Page `i`'s top on the desk (from the desk's top, the first grey included).
     fn top_of(&self, i: usize) -> i32 {
+        let row = i / self.across.max(1);
         if self.uniform() {
             let (_, ph) = self.scaled();
-            self.gap() + i as i32 * (ph + self.gap())
+            self.gap() + row as i32 * (ph + self.gap())
+        } else if self.across > 1 {
+            self.gap() + row as i32 * self.gap() + (self.row_above(row) as f64 * self.zoom as f64).round() as i32
         } else {
             self.gap() + i as i32 * self.gap() + (self.above(i) as f64 * self.zoom as f64).round() as i32
         }
@@ -149,17 +198,35 @@ impl Doc {
             return self.scaled();
         }
         let z = self.zoom as f64;
+        if self.across > 1 {
+            let (w, h) = self.size_of(i);
+            return ((w as f64 * z).round() as i32, (h as f64 * z).round() as i32);
+        }
         let w = (self.size_of(i).0 as f64 * z).round() as i32;
         let h = (self.above(i + 1) as f64 * z).round() as i32 - (self.above(i) as f64 * z).round() as i32;
         (w, h)
     }
 
     /// The page whose band (it and the grey under it) holds `y`, measured from the first page's
-    /// top (may be past the last page): arithmetic, or a binary search (thousands of pages).
+    /// top (may be past the last page): arithmetic, or a binary search (thousands of pages). With
+    /// pages side by side, the first page of the row there.
     fn page_at(&self, y: i32) -> usize {
+        let across = self.across.max(1);
         if self.uniform() {
             let (_, ph) = self.scaled();
-            return (y.max(0) / (ph + self.gap()).max(1)) as usize;
+            return (y.max(0) / (ph + self.gap()).max(1)) as usize * across;
+        }
+        if across > 1 {
+            let (mut lo, mut hi) = (0usize, self.rows() + 1);
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if self.top_of(mid * across) - self.gap() <= y {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            return lo * across;
         }
         let (mut lo, mut hi) = (0usize, self.pages + 1);
         // the last i (up to pages) whose top is at or above y
@@ -178,9 +245,9 @@ impl Doc {
     pub fn height(&self) -> i32 {
         if self.uniform() {
             let (_, ph) = self.scaled();
-            self.gap() + self.pages as i32 * (ph + self.gap())
+            self.gap() + self.rows() as i32 * (ph + self.gap())
         } else {
-            self.top_of(self.pages)
+            self.top_of(self.rows() * self.across.max(1))
         }
     }
 
@@ -192,10 +259,23 @@ impl Doc {
     /// Where page `i` is on the screen when the control is at `r` (it may be out of `r`).
     pub fn page_rect(&self, r: Rect, i: usize) -> Rect {
         let (pw, ph) = self.scaled_of(i);
+        let y = r.y + self.top_of(i) - self.scroll;
+        let across = self.across.max(1);
+        if across > 1 {
+            // the row's pages side by side, the row centred; when wider than the control, from its left edge
+            let first = i / across * across;
+            // a full row's room, so a last row of fewer pages keeps the columns (Word's)
+            let last = first + across;
+            let slot = |k: usize| self.scaled_of(k).0 + self.markup_w();
+            let all: i32 = (first..last).map(slot).sum::<i32>() + (last - first).saturating_sub(1) as i32 * self.gap();
+            let x0 = if all + 2 * self.gap() <= r.w { r.x + (r.w - all) / 2 } else { r.x + self.gap() };
+            let x = x0 + (first..i).map(|k| slot(k) + self.gap()).sum::<i32>();
+            return Rect::new(x, y, pw, ph);
+        }
         // the page and its markup column centred across; when wider than the control, from its left edge
         let all = pw + self.markup_w();
         let x = if all + 2 * self.gap() <= r.w { r.x + (r.w - all) / 2 } else { r.x + self.gap() };
-        Rect::new(x, r.y + self.top_of(i) - self.scroll, pw, ph)
+        Rect::new(x, y, pw, ph)
     }
 
     /// Where page `i`'s markup column is on the screen (beside its right edge, as tall), when the
@@ -235,19 +315,26 @@ impl Doc {
         if rel < 0 {
             return None;
         }
-        let i = self.page_at(rel);
-        if i >= self.pages {
-            return None;
-        }
-        let sr = self.sheet_rect(r, i);
-        sr.contains(x, y).then(|| DocPoint { page: i, x: (x - sr.x) as f32 / self.zoom, y: (y - sr.y) as f32 / self.zoom })
+        let first = self.page_at(rel);
+        // the row's pages (one, in a column of pages)
+        (first..(first + self.across.max(1)).min(self.pages)).find_map(|i| {
+            let sr = self.sheet_rect(r, i);
+            sr.contains(x, y).then(|| DocPoint { page: i, x: (x - sr.x) as f32 / self.zoom, y: (y - sr.y) as f32 / self.zoom })
+        })
     }
 
     /// The nearest place on a page to (x, y), even in the grey (a drag that runs past a page's
     /// edge still chooses up to it): the page whose band (it and half the grey round it) holds y.
     pub fn nearest(&self, r: Rect, x: i32, y: i32) -> DocPoint {
         let rel = y - (r.y + self.gap() - self.scroll) + self.gap() / 2;
-        let i = self.page_at(rel.max(0)).min(self.pages.saturating_sub(1));
+        let first = self.page_at(rel.max(0)).min(self.pages.saturating_sub(1));
+        // in a row of pages, the one nearest across
+        let i = (first..(first + self.across.max(1)).min(self.pages.max(1)))
+            .min_by_key(|&k| {
+                let s = self.sheet_rect(r, k);
+                if x < s.x { s.x - x } else if x >= s.right() { x - s.right() + 1 } else { 0 }
+            })
+            .unwrap_or(first);
         let (pw, ph) = self.scaled_of(i);
         let pr = self.page_rect(r, i);
         // in the markup column: a place there (past the page's width); else up to the page's edge
@@ -288,7 +375,7 @@ impl Doc {
     pub fn shown(&self, r: Rect) -> Vec<usize> {
         // only the pages near the view are looked at (a document of thousands of pages)
         let first = self.page_at(self.scroll - self.gap()).min(self.pages);
-        let last = (self.page_at(self.scroll + r.h) + 1).min(self.pages);
+        let last = (self.page_at(self.scroll + r.h) + self.across.max(1)).min(self.pages);
         (first.min(last)..last).filter(|&i| overlap(self.sheet_rect(r, i), r).is_some()).collect()
     }
 }
@@ -412,6 +499,38 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, d: &Doc, focused: bool, phase: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pages side by side (Word's หลายหน้า, its โหมดการอ่าน): two to a row, the row centred, the next row under
+    /// it; a click finds the page across; the desk as tall as its rows; pages of different sizes too.
+    #[test]
+    fn pages_side_by_side() {
+        let r = Rect::new(0, 0, 2000, 4000);
+        let mut d = Doc::a4(5);
+        let one = d.height();
+        d.set_across(2);
+        assert_eq!(d.across(), 2);
+        let (p0, p1, p2) = (d.page_rect(r, 0), d.page_rect(r, 1), d.page_rect(r, 2));
+        assert_eq!(p0.y, p1.y, "a row");
+        assert_eq!(p1.x, p0.right() + GAP, "beside it");
+        assert_eq!((p2.x, p2.y), (p0.x, p0.bottom() + GAP), "the next row");
+        assert_eq!(r.w - p1.right(), p0.x - r.x, "centred");
+        assert_eq!(d.height(), GAP + 3 * (1123 + GAP), "three rows of five pages, not {one}");
+        assert_eq!(d.at(r, p1.x + 5, p1.y + 5).map(|p| p.page), Some(1));
+        assert_eq!(d.at(r, p0.x + 5, p2.y + 5).map(|p| p.page), Some(2));
+        assert_eq!(d.at(r, p1.x + 5, p2.y + 5).map(|p| p.page), Some(3));
+        let p4 = d.page_rect(r, 4);
+        assert_eq!(d.at(r, p1.x + 5, p4.y + 5).map(|p| p.page), None, "no sixth page");
+        assert_eq!(d.nearest(r, p1.right() + 40, p1.y + 10).page, 1);
+        assert_eq!(d.shown(Rect::new(0, 0, 2000, 900)), vec![0, 1]);
+        // pages of different sizes: a row as tall as its tallest
+        d.set_sizes(vec![(794, 1123), (1123, 794), (794, 1123), (794, 1123), (794, 1123)]);
+        assert_eq!(d.page_rect(r, 1).h, 794);
+        assert_eq!(d.page_rect(r, 2).y, d.page_rect(r, 0).bottom() + GAP);
+        assert_eq!(d.at(r, d.page_rect(r, 1).x + 3, d.page_rect(r, 1).y + 3).map(|p| p.page), Some(1));
+        // back to one across: as it was
+        d.set_across(1);
+        assert_eq!(d.page_rect(r, 1).y, d.page_rect(r, 0).bottom() + GAP);
+    }
 
     /// The shadow drawn as strips outside the sheet is, pixel for pixel, the shadow drawn whole under it
     /// (the sheet is opaque), cut by the desk at any edge: above, below, at a side, a page wider than the desk.
