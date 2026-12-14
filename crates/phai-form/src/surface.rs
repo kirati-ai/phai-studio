@@ -38,7 +38,7 @@ pub fn css_cursor(v: &str) -> Option<&'static str> {
 /// class (the owner, 2026-12-06: "ทำไมไม่แก้ของเดิมให้ใช้ได้?").
 pub fn classes_for(k: Kind) -> &'static [&'static str] {
     match k {
-        Kind::Label => &["heading", "dim", "section", "right", "center", "float"],
+        Kind::Label => &["heading", "dim", "section", "right", "center", "float", "wrap"],
         Kind::Button => &["primary", "choice", "flat", "quiet", "nav", "danger"],
         Kind::Panel => &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame", "ribbon", "backstage"],
         Kind::Group => &["group", "card"],

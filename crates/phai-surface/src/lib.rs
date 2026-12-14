@@ -2466,6 +2466,21 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     p.icon(&format!("{}-16", c.image), r.x, r.y + (r.h - 16) / 2, color);
                     Rect::new(r.x + 22, r.y, (r.w - 22).max(0), r.h)
                 };
+                // class `wrap`: the words over as many lines as the label's height holds, broken between
+                // words (Thai's too, by the painter's breaks); the last line that fits ends in … when
+                // more is left. A label one line high draws as one line.
+                let line_h = (size * 1.5).round() as i32;
+                if c.is("wrap") && r.h >= 2 * line_h {
+                    let lines = edit::wrap(p, words, size, r.w as f32);
+                    let room = ((r.h / line_h).max(1) as usize).min(lines.len());
+                    let top = r.y;
+                    for (i, &(a, b)) in lines.iter().take(room).enumerate() {
+                        let rest = if i + 1 == room { &words[a..] } else { &words[a..b] };
+                        let t = fit(p, rest.trim_end(), size, bold, r.w as f32);
+                        p.text(&t, size, r.x, baseline(Rect::new(r.x, top + i as i32 * line_h, r.w, line_h), size), color, bold);
+                    }
+                    continue;
+                }
                 let t = fit(p, words, size, bold, r.w as f32);
                 // class `right` or `center`: where the words sit in the label
                 let x = if c.is("right") || c.is("center") {
@@ -3305,6 +3320,33 @@ mod tests {
         fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
             self.icons.push((name.to_string(), x, y, color));
         }
+    }
+
+/// A label of class `wrap` (phai-os's ใบรับรองไผ่, 2026-12-14): its words over the lines its height holds,
+    /// broken between words, the last line ending in … when more is left; one line high, it is one line.
+    #[test]
+    fn a_label_that_wraps() {
+        // Paper's letters are 7 px at 14 px; a line is 21 px
+        let words = "aaaa bbbb cccc dddd eeee ffff";
+        let controls = [
+            Control { kind: Kind::Label, id: "two", text: words, bounds: [0, 0, 70, 42], anchor: LEFT | TOP, class: "dim wrap", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Label, id: "all", text: words, bounds: [0, 50, 70, 130], anchor: LEFT | TOP, class: "wrap", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Label, id: "one", text: words, bounds: [0, 190, 70, 22], anchor: LEFT | TOP, class: "wrap", image: "", font_size: 0, bold: false, on_click: "" },
+        ];
+        let form = Form { name: "f", title: "", size: [100, 220], controls: &controls };
+        let mut p = Paper::new(100, 220);
+        draw(&mut p, &form, Rect::new(0, 0, 100, 220), &Live::default(), None);
+        let at = |lo: i32, hi: i32| p.words.iter().filter(|w| w.2 > lo && w.2 <= hi).map(|w| w.0.clone()).collect::<Vec<_>>();
+        let two = at(0, 42);
+        assert_eq!(two.len(), 2, "{two:?}");
+        assert_eq!(two[0].trim_end(), "aaaa bbbb");
+        assert!(two[1].ends_with('…') && two[1].starts_with("cccc"), "{two:?}");
+        assert_eq!(at(50, 180).iter().map(|w| w.trim_end()).collect::<Vec<_>>(), ["aaaa bbbb", "cccc dddd", "eeee ffff"]);
+        let one = at(190, 212);
+        assert!(one.len() == 1 && one[0].ends_with('…'), "{one:?}");
+        // every line inside the label
+        let ws: Vec<String> = p.words.iter().map(|w| w.0.clone()).collect();
+        assert!(ws.iter().all(|w| p.width(w, 14.0, false) <= 70.0));
     }
 
     /// A label is clicked only when it has a Click (`on_click`), as WinForms' Label; one without stays words.
