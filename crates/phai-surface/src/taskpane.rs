@@ -142,6 +142,10 @@ pub struct State {
     /// Buttons along the pane's foot, under the list (Word's styles pane: สไตล์ใหม่, ล้างทั้งหมด...): each its id, its
     /// icon ([`ribbon::draw_icon`]) and its words, shown as its tip; a press gives [`Press::Row`] with its id.
     pub foot: Vec<(String, String, String)>,
+    /// Tabs under the search box (Word's Navigation pane: หัวเรื่อง หน้า ผลลัพธ์), the one shown `tab`; the program
+    /// gives the rows of the tab shown ([`Press::Tab`]). Empty: none.
+    pub tabs: Vec<String>,
+    pub tab: usize,
     /// The page shown (None: the list).
     pub page: Option<Page>,
     /// What is typed in the search box ([`find`]: Thai without its marks, the wrong keyboard too).
@@ -237,6 +241,8 @@ pub enum Press {
     Moved(String, usize),
     /// A row's title typed in place (its id, the new words).
     Renamed(String, String),
+    /// A tab chosen ([`State::tabs`], its place): it is shown; the program gives its rows.
+    Tab(usize),
 }
 
 /// A part of the pane a click or the pointer can be on.
@@ -253,6 +259,8 @@ pub enum Part {
     Eye(usize),
     /// A button of the foot, by its place in [`State::foot`].
     Foot(usize),
+    /// A tab, by its place in [`State::tabs`].
+    Tab(usize),
 }
 
 impl Part {
@@ -266,6 +274,7 @@ impl Part {
             Part::Row(i) => format!("r{i}"),
             Part::Eye(i) => format!("e{i}"),
             Part::Foot(i) => format!("f{i}"),
+            Part::Tab(i) => format!("tab{i}"),
         }
     }
 }
@@ -440,6 +449,19 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str, left: bool, 
         pl.parts.push((search, Part::Search));
         y = search.bottom() + u(10);
     }
+    // the tabs: a row under the search box, each as wide as its words
+    if !st.tabs.is_empty() && st.page.is_none() && y + u(30) <= r.bottom() {
+        let mut tx = r.x + u(12);
+        for (i, w) in st.tabs.iter().enumerate() {
+            let tw = p.width(w, words(), i == st.tab) as i32 + u(20);
+            if tx + tw > r.right() - u(8) {
+                break;
+            }
+            pl.parts.push((Rect::new(tx, y, tw, u(30)), Part::Tab(i)));
+            tx += tw + u(2);
+        }
+        y += u(36);
+    }
     // the foot's buttons: a row of squares at the bottom, the list above them (none when the pane is too low)
     let foot_h = if !st.foot.is_empty() && st.page.is_none() && r.bottom() - u(44) > y + row_h() { u(40) } else { 0 };
     if foot_h > 0 {
@@ -578,6 +600,14 @@ pub fn press(placed: &Placed, st: &mut State, x: i32, y: i32) -> Option<Press> {
         }
         Part::Eye(i) => Press::Eye(st.rows.get(i)?.id.clone()),
         Part::Foot(i) => Press::Row(st.foot.get(i)?.0.clone()),
+        Part::Tab(i) => {
+            if i >= st.tabs.len() {
+                return None;
+            }
+            st.tab = i;
+            st.top = 0;
+            Press::Tab(i)
+        }
     })
 }
 
@@ -766,6 +796,18 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                     p.round(*pr, 5.0, &mut |_, _, _| t.lit((44.0 * k.min(1.2)) as u8));
                 }
                 crate::backstage::cross(p, *pr, Theme::solid(if k > 0.01 { t.text } else { t.dim }));
+            }
+            Part::Tab(i) => {
+                let Some(w) = st.tabs.get(*i) else { continue };
+                let on = *i == st.tab;
+                if k > 0.01 && !on {
+                    p.round(*pr, 5.0, &mut |_, _, _| t.lit((30.0 * k.min(1.2)) as u8));
+                }
+                p.text(w, words(), pr.x + u(10), base(*pr, words()), if on { t.text } else { t.dim }, on);
+                if on {
+                    // the tab shown: the accent's line under its words (Word's)
+                    p.fill(Rect::new(pr.x + u(8), pr.bottom() - u(3), pr.w - u(16), u(2)), Theme::solid(t.accent));
+                }
             }
             Part::Foot(i) => {
                 let Some((_, icon, _)) = st.foot.get(*i) else { continue };
@@ -986,6 +1028,21 @@ mod tests {
         }
         assert!(pl.parts.iter().all(|(r, _)| r.x >= R.x && r.right() <= R.right() && r.bottom() <= R.bottom()), "every part inside the pane");
         assert!(!pl.parts.iter().any(|(_, p)| *p == Part::Back), "no back arrow on the list");
+    }
+
+    /// Tabs under the search box: the list starts under them, a press shows the tab and gives it to the program.
+    #[test]
+    fn tabs_under_the_search_box() {
+        let mut st = state(40);
+        st.tabs = vec!["หัวเรื่อง".into(), "หน้า".into(), "ผลลัพธ์".into()];
+        st.top = 5;
+        let (pl, p) = drawn(R, &st, "t.pane");
+        let tabs: Vec<Rect> = pl.parts.iter().filter(|(_, pt)| matches!(pt, Part::Tab(_))).map(|(r, _)| *r).collect();
+        assert_eq!(tabs.len(), 3);
+        assert!(pl.parts.iter().filter(|(_, pt)| matches!(pt, Part::Row(_))).all(|(r, _)| r.y >= tabs[0].bottom()), "the rows under the tabs");
+        assert!(p.words.contains(&"ผลลัพธ์".to_string()));
+        assert_eq!(click(&pl, &mut st, &Part::Tab(2)), Some(Press::Tab(2)));
+        assert_eq!((st.tab, st.top), (2, 0), "shown from its first row");
     }
 
     /// The foot's buttons sit under the list, which stops above them, and a press gives their id; a row's mark is drawn.
