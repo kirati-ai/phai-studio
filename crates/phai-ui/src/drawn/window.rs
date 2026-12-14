@@ -40,6 +40,9 @@ pub enum Happen {
     Key(u32, bool),
     /// The window has the keyboard (true) or lost it.
     Focus(bool),
+    /// The keyboard's layout group, as the compositor says it (wl_keyboard.modifiers): on Phai
+    /// Desktop 0 English, 1 Thai (Grave switches).
+    Group(u32),
     /// The compositor is gone.
     Gone,
 }
@@ -66,6 +69,7 @@ pub struct Window {
     gone: bool,
     pointer: u32,
     keyboard: u32,
+    group: Option<u32>,
     pub w: i32,
     pub h: i32,
     pub canvas: Canvas,
@@ -122,7 +126,7 @@ impl Window {
         }
         wl.call(surface, "commit", vec![], &[])?;
         let (w, h) = (w.max(1), h.max(1));
-        Ok(Window { wl, shm, wm, surface, xdg, top, bufs: None, configured: false, owed: false, gone: false, pointer: 0, keyboard: 0, w, h, canvas: Canvas::new(w as usize, h as usize) })
+        Ok(Window { wl, shm, wm, surface, xdg, top, bufs: None, configured: false, owed: false, gone: false, pointer: 0, keyboard: 0, group: None, w, h, canvas: Canvas::new(w as usize, h as usize) })
     }
 
     pub fn set_title(&mut self, title: &str) -> io::Result<()> {
@@ -192,6 +196,13 @@ impl Window {
             ("wl_keyboard", "key") => out.push(Happen::Key(e.uint(2), e.uint(3) != 0)),
             ("wl_keyboard", "enter") => out.push(Happen::Focus(true)),
             ("wl_keyboard", "leave") => out.push(Happen::Focus(false)),
+            ("wl_keyboard", "modifiers") => {
+                let g = e.uint(4);
+                if Some(g) != self.group {
+                    self.group = Some(g);
+                    out.push(Happen::Group(g));
+                }
+            }
             ("wl_keyboard", "keymap") => {
                 // the keymap's descriptor is not kept: keys are given as evdev codes
             }
