@@ -85,6 +85,8 @@ pub struct Row {
     /// An eye button at the row's end (Word's selection pane: what it stands for shown or hidden):
     /// `Some(true)` shown, `Some(false)` hidden (the eye crossed, the title dim); None: no button.
     pub eye: Option<bool>,
+    /// A short mark at the row's right end, dim (Word's styles pane: ¶ a paragraph style, a a character's); empty: none.
+    pub mark: String,
 }
 
 impl Row {
@@ -101,6 +103,12 @@ impl Row {
     /// The row with an eye button, `shown` or not.
     pub fn with_eye(mut self, shown: bool) -> Row {
         self.eye = Some(shown);
+        self
+    }
+
+    /// The row with `mark` at its right end.
+    pub fn marked(mut self, mark: &str) -> Row {
+        self.mark = mark.into();
         self
     }
 }
@@ -131,6 +139,9 @@ pub struct Page {
 #[derive(Debug, Clone, Default)]
 pub struct State {
     pub rows: Vec<Row>,
+    /// Buttons along the pane's foot, under the list (Word's styles pane: สไตล์ใหม่, ล้างทั้งหมด...): each its id, its
+    /// icon ([`ribbon::draw_icon`]) and its words, shown as its tip; a press gives [`Press::Row`] with its id.
+    pub foot: Vec<(String, String, String)>,
     /// The page shown (None: the list).
     pub page: Option<Page>,
     /// What is typed in the search box ([`find`]: Thai without its marks, the wrong keyboard too).
@@ -240,6 +251,8 @@ pub enum Part {
     Row(usize),
     /// A row's eye button, by the row's place in [`State::rows`].
     Eye(usize),
+    /// A button of the foot, by its place in [`State::foot`].
+    Foot(usize),
 }
 
 impl Part {
@@ -252,6 +265,7 @@ impl Part {
             Part::Search => "search".into(),
             Part::Row(i) => format!("r{i}"),
             Part::Eye(i) => format!("e{i}"),
+            Part::Foot(i) => format!("f{i}"),
         }
     }
 }
@@ -426,7 +440,18 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, st: &State, key: &str, left: bool, 
         pl.parts.push((search, Part::Search));
         y = search.bottom() + u(10);
     }
-    let body = Rect::new(r.x + u(8), y, (r.w - u(16)).max(0), (r.bottom() - u(8) - y).max(0));
+    // the foot's buttons: a row of squares at the bottom, the list above them (none when the pane is too low)
+    let foot_h = if !st.foot.is_empty() && st.page.is_none() && r.bottom() - u(44) > y + row_h() { u(40) } else { 0 };
+    if foot_h > 0 {
+        let s = u(32);
+        for i in 0..st.foot.len() {
+            let b = Rect::new(r.x + u(10) + i as i32 * (s + u(6)), r.bottom() - u(6) - s, s, s);
+            if b.right() <= r.right() - u(6) {
+                pl.parts.push((b, Part::Foot(i)));
+            }
+        }
+    }
+    let body = Rect::new(r.x + u(8), y, (r.w - u(16)).max(0), (r.bottom() - u(8) - y - foot_h).max(0));
     pl.body = body;
     if body.w < u(60) {
         return pl;
@@ -552,6 +577,7 @@ pub fn press(placed: &Placed, st: &mut State, x: i32, y: i32) -> Option<Press> {
             Press::Row(id)
         }
         Part::Eye(i) => Press::Eye(st.rows.get(i)?.id.clone()),
+        Part::Foot(i) => Press::Row(st.foot.get(i)?.0.clone()),
     })
 }
 
@@ -741,6 +767,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                 }
                 crate::backstage::cross(p, *pr, Theme::solid(if k > 0.01 { t.text } else { t.dim }));
             }
+            Part::Foot(i) => {
+                let Some((_, icon, _)) = st.foot.get(*i) else { continue };
+                if k > 0.01 {
+                    p.round(*pr, 5.0, &mut |_, _, _| t.lit((40.0 * k.min(1.2)) as u8));
+                }
+                ribbon::draw_icon(p, icon, pr.x + (pr.w - u(20)) / 2, pr.y + (pr.h - u(20)) / 2, u(20), t.text, false);
+            }
             Part::Back => {
                 if k > 0.01 {
                     p.round(*pr, pr.h as f32 / 2.0, &mut |_, _, _| t.lit((40.0 * k.min(1.2)) as u8));
@@ -784,7 +817,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                     p.round(*pr, 6.0, &mut |_, _, _| t.lit(26));
                 }
                 let step = (row.indent as i32 * u(14)).min((pr.w - u(26)).max(0) / 3);
-                let eye = if row.eye.is_some() { u(30) } else { 0 };
+                let mark_w = if row.mark.is_empty() { 0 } else { p.width(&row.mark, small(), false) as i32 + u(10) };
+                let eye = if row.eye.is_some() { u(30) } else { 0 } + mark_w;
+                if mark_w > 0 {
+                    // the mark at the right end, before the chevron, dim
+                    let mx = pr.right() - u(22) - mark_w + u(4);
+                    p.text(&row.mark, small(), mx, base(*pr, small()), t.dim, false);
+                }
                 let tx = pr.x + u(10) + step;
                 match st.renaming.as_ref().filter(|(k, _)| k == i) {
                     Some((_, name)) => {
@@ -947,6 +986,20 @@ mod tests {
         }
         assert!(pl.parts.iter().all(|(r, _)| r.x >= R.x && r.right() <= R.right() && r.bottom() <= R.bottom()), "every part inside the pane");
         assert!(!pl.parts.iter().any(|(_, p)| *p == Part::Back), "no back arrow on the list");
+    }
+
+    /// The foot's buttons sit under the list, which stops above them, and a press gives their id; a row's mark is drawn.
+    #[test]
+    fn the_foot_s_buttons_and_a_row_s_mark() {
+        let mut st = state(60);
+        st.foot = vec![("do:new".into(), "style-new".into(), "สไตล์ใหม่".into()), ("do:clear".into(), "clear-format".into(), "ล้างทั้งหมด".into())];
+        st.rows[0] = Row::new("t0", "ปกติ", "").marked("¶");
+        let (pl, p) = drawn(R, &st, "t.pane");
+        let foot: Vec<Rect> = pl.parts.iter().filter(|(_, pt)| matches!(pt, Part::Foot(_))).map(|(r, _)| *r).collect();
+        assert_eq!(foot.len(), 2);
+        assert!(pl.parts.iter().filter(|(_, pt)| matches!(pt, Part::Row(_))).all(|(r, _)| r.bottom() <= foot[0].y), "the rows stop above the foot");
+        assert_eq!(click(&pl, &mut st, &Part::Foot(1)), Some(Press::Row("do:clear".into())));
+        assert!(p.words.contains(&"¶".to_string()), "{:?}", p.words);
     }
 
     #[test]
