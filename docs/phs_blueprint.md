@@ -295,6 +295,12 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >      บัญชีไผ่เอง (`php bin/phai demo`) 139 หน้า: เหมือนทุกไบต์ 107 หน้า; MRP สั่งรันทั้งสองฝั่งได้แผนเดียวกัน. ที่ต่างคือ PDF/zip:
 >      หน้าพิมพ์ PHP ส่ง PDF ที่ browser ทำ (`proc_open`) phs ส่ง HTML, `/etax/xml` ต้องการ `ZipArchive` (ยังไม่มีใน phs::php: ก5)
 >   **ก4 เสร็จเมื่อ:** บัญชีไผ่ที่แปลงแล้ว รันด้วย `phs dev` บนไฟล์ phai-sql จาก ก2: เข้าระบบได้ เปิดหน้าในเมนูได้ (ก5 เทียบทีละหน้ากับ PHP)
+>   5. **ก5 เทียบหน้าต่อหน้า: ส่วนแรกทำแล้ว 2026-12-14** (phai-phs dcf2e48): phs::php มี `proc_open` และ stream, `ZipArchive` (ตาม
+>      APPNOTE, deflate ด้วย phai-gzip ของ phai-os; php82 เปิด zip ที่ phs เขียนได้ และกลับกัน), `gzcompress`/`gzinflate`/`gzencode`;
+>      `(string)` เก็บ bytes, `"\xff"` เป็น byte. หน้าพิมพ์ของบัญชีไผ่ได้ PDF จาก Edge อย่าง PHP: 139 หน้า เหมือนทุกไบต์ 127 หน้า,
+>      12 หน้า PDF ต่างแค่วันที่ที่ Edge ใส่และเลข node ภายในของ Edge ที่เปลี่ยนเองทุกรอบ (ขอซ้ำ 3 ครั้งต่อฝั่ง: ตรงกันทุกไบต์เมื่อไม่นับวันที่).
+>      ฟังก์ชันที่ยังไม่มี 21 ชื่อ (curl_*, openssl_* ของลายเซ็น, stream_socket_*). **ที่เหลือของ ก5:** tests/e2e ของบัญชีไผ่บน phs,
+>      หน้าที่เขียนข้อมูล (POST) ทีละหน้า, 9 แบบที่ข้อมูลตัวอย่างไม่มี (envelopes, files, signatures, stock-counts)
 > - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
 
 - คำสั่งของ phs (ใช้ได้โดยไม่มี Studio) และ Studio เรียกจาก File > Import > เว็บ PHP...
