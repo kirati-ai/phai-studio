@@ -595,6 +595,9 @@ fn dialogs(w: &mut String, f: &FormFile) {
                         if x.off {
                             s.push_str(".off(true)");
                         }
+                        if x.kind == "list" && !x.hint.is_empty() {
+                            s.push_str(&format!(".hint({})", lit(&x.hint)));
+                        }
                         if x.mixed && x.kind == "tick" {
                             s.push_str(".mixed(false)");
                         }

@@ -186,6 +186,9 @@ pub struct DialogPartForm {
     /// `false`: not shown until the program shows it (`set_shown`), as a control's `visible`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
+    /// A list's words while it has no rows (ยังไม่มีบุ๊กมาร์ก: what to do to have one).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
 }
 
 /// The kinds a settings window's part may be (`phai_surface::dialogparts::Part`'s makers).

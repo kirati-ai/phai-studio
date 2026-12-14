@@ -126,7 +126,7 @@ impl Part {
         let typed = Edit::new(chosen.and_then(|i| items.get(i)).cloned().unwrap_or_default());
         let mut combo = Combo::new(items);
         combo.chosen = chosen.filter(|&i| i < combo.items.len());
-        let mut l = ListBox { combo, rows: rows.max(1), faces, typed, ticks: Vec::new(), swatches: Vec::new() };
+        let mut l = ListBox { combo, rows: rows.max(1), faces, typed, ticks: Vec::new(), swatches: Vec::new(), hint: String::new() };
         l.keep_in_view();
         Part::new(id, label, PartKind::List(l))
     }
@@ -155,6 +155,14 @@ impl Part {
         self.weight = w;
         self
     }
+    /// A list's words while it has no rows (what to do to have one); any other part keeps none.
+    pub fn hint(mut self, words: &str) -> Part {
+        if let PartKind::List(l) = &mut self.kind {
+            l.hint = words.into();
+        }
+        self
+    }
+
     /// A list's tick boxes, one a row, as given (a row past them is unticked); none when `on` is empty; nothing
     /// for another part.
     pub fn ticks(mut self, on: Vec<bool>) -> Part {
@@ -370,6 +378,8 @@ pub struct ListBox {
     pub ticks: Vec<bool>,
     /// A colour square before each row's words (a category's colour); empty: none ([`Part::swatches`]).
     pub swatches: Vec<Rgb>,
+    /// Its words while it has no rows, quiet in its middle (ยังไม่มีบุ๊กมาร์ก); empty: none ([`Part::hint`]).
+    pub hint: String,
 }
 
 /// How far a row's words start when the list has ticks: past the box.
@@ -866,6 +876,17 @@ fn draw_list_rows(p: &mut dyn Painter, b: Rect, l: &ListBox, t: &Theme) {
     let bar = all > n;
     let w = if bar { b.w - 12 } else { b.w - 4 };
     p.clip(Some(b.grow(-1)));
+    if all == 0 && !l.hint.is_empty() {
+        // nothing in it yet: what to do, quiet in its middle, each line its own
+        let size = 13.0;
+        let lines: Vec<&str> = l.hint.lines().collect();
+        let top = b.y + (b.h - lines.len() as i32 * 20) / 2;
+        for (i, line) in lines.iter().enumerate() {
+            let s = crate::fit(p, line, size, false, (b.w - 16) as f32);
+            let lw = p.width(&s, size, false) as i32;
+            p.text(&s, size, b.x + (b.w - lw) / 2, top + i as i32 * 20 + 14, t.dim, false);
+        }
+    }
     for (i, item) in l.combo.items.iter().enumerate().skip(l.combo.top).take(n) {
         let row = Rect::new(b.x + 2, b.y + 2 + (i - l.combo.top) as i32 * LIST_ROW, w, LIST_ROW);
         if l.combo.chosen == Some(i) {

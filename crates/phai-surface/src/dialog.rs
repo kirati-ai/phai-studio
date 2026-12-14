@@ -1478,6 +1478,34 @@ mod tests {
 
     /// A picture beside the title (an app's icon as it is installed): the words stand right of it, the
     /// card is never shorter than it, the picture drawn where it was given; one too large is left out.
+    /// An empty list says what to do (its hint, each line); with rows, or without a hint, nothing of it.
+    #[test]
+    fn an_empty_list_says_its_hint() {
+        struct Seen(Mono, Vec<String>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.1.push(s.to_string());
+                self.0.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, size: f32, b: bool) -> f32 {
+                self.0.width(s, size, b)
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let area = Rect::new(0, 0, 1100, 720);
+        let with = |items: Vec<String>| Dialog { pages: vec![parts::Page::new("p").row(vec![parts::Part::list("b", "บุ๊กมาร์ก", items, None, 6, false).hint("ยังไม่มีบุ๊กมาร์ก\nพิมพ์ชื่อแล้วกด เพิ่ม")])], ..Dialog::default() };
+        let mut p = Seen(Mono, Vec::new());
+        draw(&mut p, &with(vec![]), area, &Theme::default(), 0.0, &|_| 0.0);
+        assert!(p.1.iter().any(|w| w == "ยังไม่มีบุ๊กมาร์ก") && p.1.iter().any(|w| w == "พิมพ์ชื่อแล้วกด เพิ่ม"), "{:?}", p.1);
+        let mut p = Seen(Mono, Vec::new());
+        draw(&mut p, &with(vec!["บทนำ".into()]), area, &Theme::default(), 0.0, &|_| 0.0);
+        assert!(!p.1.iter().any(|w| w.contains("ยังไม่มี")) && p.1.iter().any(|w| w == "บทนำ"));
+        assert!(matches!(parts::Part::tick("t", "t", false).hint("x").kind, PartKind::Tick(false)), "only a list takes one");
+    }
+
     #[test]
     fn a_picture_stands_beside_the_title() {
         struct Seen(Mono, Vec<Rect>, Vec<i32>);
