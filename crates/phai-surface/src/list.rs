@@ -96,6 +96,11 @@ pub struct Row {
     /// line); the words make room, the pills taking at most half of it, the rest counted in a `+N` pill
     /// (สารไผ่, 2026-12-10). Empty: none.
     pub tags: Vec<(String, String)>,
+    /// Small marks on the corner of its picture or icon saying who may do what (phai-os's ไฟล์ไผ่, the owner,
+    /// 2026-12-14: "folder + ฟันเฟือง หรือ folder + user หรือ folder + user หลายๆ คน"): icon names (`gear` the
+    /// system's, `user` one person's, `people` shared with many, `lock` only to look at), each on a dark disc
+    /// at the bottom right, the later to the left of the earlier. At most two are drawn. Empty: none.
+    pub badges: Vec<String>,
     /// The font face its words are drawn in, as Windows' Fonts lists each family in its own face
     /// (ฟอนต์ of Phai Desktop, 2026-12-11): a family installed (or given to the painter as a
     /// private face). Empty: the painter's own. A painter that cannot load faces, or a family it
@@ -278,6 +283,11 @@ impl Row {
         self
     }
     /// With a meter under its words (0 to 1).
+    /// A mark on the corner of its picture (see [`Row::badges`]).
+    pub fn badge(mut self, icon: impl Into<String>) -> Row {
+        self.badges.push(icon.into());
+        self
+    }
     pub fn meter(mut self, v: f32) -> Row {
         self.meter = Some(v.clamp(0.0, 1.0));
         self
@@ -1016,8 +1026,30 @@ pub fn fit_in(w: usize, h: usize, r: Rect) -> Rect {
     Rect::new(r.x + (r.w - dw) / 2, r.y + (r.h - dh) / 2, dw, dh)
 }
 
-/// A row's picture, or its icon, in the square `sq`; false when it has neither.
+/// A row's picture, or its icon, in the square `sq`, with its badges; false when it has neither.
 fn draw_picture(p: &mut dyn Painter, row: &Row, sq: Rect, on: bool, t: &Theme) -> bool {
+    let drawn = draw_picture_only(p, row, sq, on, t);
+    if drawn {
+        draw_badges(p, &row.badges, sq);
+    }
+    drawn
+}
+
+/// The marks on a picture's corner: each a dark disc ringed light with its icon in white, at the
+/// square's bottom right, about nine twentieths of its side (never under 14 pixels), its icon a little
+/// over half of it so the rim and the icon stay apart.
+pub fn draw_badges(p: &mut dyn Painter, badges: &[String], sq: Rect) {
+    let d = (sq.w.min(sq.h) * 9 / 20).max(14);
+    for (k, name) in badges.iter().take(2).enumerate() {
+        let x = sq.right() - d - k as i32 * (d * 4 / 5);
+        let disc = Rect::new(x, sq.bottom() - d, d, d);
+        p.round(disc, d as f32 / 2.0, &mut |_, _, e| if e > -1.0 { crate::rgba(236, 246, 240, 255) } else { crate::rgba(20, 44, 34, 245) });
+        let i = (d * 11 / 20).max(8);
+        p.icon_sized(name, Rect::new(disc.x + (d - i) / 2, disc.y + (d - i) / 2, i, i), (255, 255, 255));
+    }
+}
+
+fn draw_picture_only(p: &mut dyn Painter, row: &Row, sq: Rect, on: bool, t: &Theme) -> bool {
     if let Some(pic) = &row.picture {
         p.image(&pic.rgba, pic.w, pic.h, fit_in(pic.w, pic.h, sq));
         true

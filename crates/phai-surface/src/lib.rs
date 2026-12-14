@@ -129,9 +129,47 @@ pub struct Picture {
     pub rgba: std::sync::Arc<[u8]>,
 }
 
+/// Whose a folder is, said by its colour (phai-os's ไฟล์ไผ่, the owner, 2026-12-14: "รวมกับสีของ แต่ละ folder ด้วย",
+/// "ไปออกแบบใน studio ได้นะ"): the person's own in Phai's green as drawn, another person's turned blue, the
+/// system's grey. With [`list::Row::badges`] (settings, user, people, lock) the folder says who may do what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tone {
+    Mine,
+    Others,
+    System,
+}
+
 impl Picture {
     pub fn new(w: usize, h: usize, rgba: impl Into<std::sync::Arc<[u8]>>) -> Picture {
         Picture { w, h, rgba: rgba.into() }
+    }
+
+    /// The picture in `tone`'s colour (made once by the program and kept: it costs a pass over the
+    /// pixels): [`Tone::Mine`] as it is, [`Tone::Others`] its hues turned 75 degrees (Phai's green to
+    /// blue, as CSS's hue-rotate), [`Tone::System`] grey by its lightness, a touch cool. Alpha kept.
+    pub fn toned(&self, tone: Tone) -> Picture {
+        if tone == Tone::Mine {
+            return self.clone();
+        }
+        let m: [[f32; 3]; 3] = match tone {
+            Tone::Others => {
+                let (c, s) = (75f32.to_radians().cos(), 75f32.to_radians().sin());
+                [
+                    [0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928],
+                    [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283],
+                    [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072],
+                ]
+            }
+            _ => [[0.25, 0.62, 0.13], [0.25, 0.62, 0.13], [0.27, 0.66, 0.15]],
+        };
+        let mut out = self.rgba.to_vec();
+        for px in out.chunks_exact_mut(4) {
+            let (r, g, b) = (px[0] as f32, px[1] as f32, px[2] as f32);
+            for (k, row) in m.iter().enumerate() {
+                px[k] = (row[0] * r + row[1] * g + row[2] * b).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Picture::new(self.w, self.h, out)
     }
 
     /// A picture from pixels as phai-display keeps them (`0xAARRGGBB`, alpha premultiplied: a
@@ -4319,6 +4357,26 @@ mod tests {
 
     /// A tile held (phai-os, 2026-12-14: "เหมือน freeze ตอนหยิบ"): its icon at the pointer, raised and
     /// larger, its place a hollow, nothing else swelling or named though the pointer is on it.
+    #[test]
+    fn a_folder_toned_by_whose_it_is_and_its_badges() {
+        // Phai's green, half see-through
+        let green = Picture::new(1, 1, vec![34u8, 197, 94, 128]);
+        assert_eq!(&green.toned(Tone::Mine).rgba[..], &[34, 197, 94, 128]);
+        let blue = green.toned(Tone::Others);
+        assert!(blue.rgba[2] > blue.rgba[0] && blue.rgba[2] > 150, "blue: {:?}", blue.rgba);
+        assert_eq!(blue.rgba[3], 128, "alpha kept");
+        let grey = green.toned(Tone::System);
+        let (r, g, b) = (grey.rgba[0] as i32, grey.rgba[1] as i32, grey.rgba[2] as i32);
+        assert!((r - g).abs() <= 2 && b >= g && b - g < 12, "grey: {:?}", grey.rgba);
+        // badges on the corner of a row's picture, at most two
+        let mut p = Paper::new(200, 200);
+        list::draw_badges(&mut p, &["settings".into(), "lock".into(), "people".into()], Rect::new(100, 100, 50, 50));
+        let names: Vec<&str> = p.icons.iter().map(|ic| ic.0.as_str()).collect();
+        assert_eq!(names, vec!["settings", "lock"]);
+        assert!(p.icons[0].1 > p.icons[1].1, "the later to the left");
+        assert!(p.icons.iter().all(|ic| ic.1 >= 100 && ic.2 >= 100 && ic.2 < 150), "on the square's corner: {:?}", p.icons);
+    }
+
     #[test]
     fn a_lifted_tile_follows_the_pointer_and_the_dock_stands_still() {
         let r = Rect::new(0, 100, 800, 100);
