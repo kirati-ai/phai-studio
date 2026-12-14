@@ -240,6 +240,148 @@ impl AspectRatio {
     }
 }
 
+/// An inset property, `top`, `right`, `bottom` or `left` (css-position-3 §3.1): `auto` or a
+/// `<length-percentage>`. Computed values are physical; layout maps them to the containing
+/// block's logical sides (`inset-inline-start` and the rest are mapped by the cascade,
+/// css-logical-1 §4).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Inset {
+    #[default]
+    Auto,
+    LengthPercentage(LengthPercentage),
+}
+
+impl Inset {
+    pub const fn px(px: i32) -> Inset {
+        Inset::LengthPercentage(LengthPercentage::px(px))
+    }
+    pub const fn percent(percent: f32) -> Inset {
+        Inset::LengthPercentage(LengthPercentage::percent(percent))
+    }
+    /// The used value against `base`; `None` for `auto`, and for a percentage with no base.
+    pub fn resolve(&self, base: Option<Au>) -> Option<Au> {
+        match self {
+            Inset::Auto => None,
+            Inset::LengthPercentage(lp) => lp.resolve(base),
+        }
+    }
+}
+
+/// `flex-direction` (css-flexbox-1 §5.1).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum FlexDirection {
+    #[default]
+    Row,
+    RowReverse,
+    Column,
+    ColumnReverse,
+}
+
+/// `flex-wrap` (css-flexbox-1 §5.2).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum FlexWrap {
+    #[default]
+    Nowrap,
+    Wrap,
+    WrapReverse,
+}
+
+/// `flex-basis` (css-flexbox-1 §7.3.3): `content`, or a `width` value (`Size::Auto` is
+/// `auto`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FlexBasis {
+    Content,
+    Size(Size),
+}
+
+impl Default for FlexBasis {
+    fn default() -> Self {
+        FlexBasis::Size(Size::Auto)
+    }
+}
+
+/// `<overflow-position>` (css-align-3 §4.4); `Default` is no keyword given.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum AlignSafety {
+    #[default]
+    Default,
+    Safe,
+    Unsafe,
+}
+
+/// A `justify-content` / `align-content` keyword (css-align-3 §5.1).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum ContentPosition {
+    #[default]
+    Normal,
+    Start,
+    End,
+    FlexStart,
+    FlexEnd,
+    Center,
+    Left,
+    Right,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+    Stretch,
+}
+
+/// `justify-content` / `align-content` (css-align-3 §5.1).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct ContentAlignment {
+    pub position: ContentPosition,
+    pub safety: AlignSafety,
+}
+
+impl ContentAlignment {
+    pub const fn new(position: ContentPosition) -> Self {
+        ContentAlignment { position, safety: AlignSafety::Default }
+    }
+}
+
+/// An `align-items` / `align-self` keyword (css-align-3 §6.2-6.3).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum SelfPosition {
+    /// `align-self: auto` (takes the parent's `align-items`).
+    #[default]
+    Auto,
+    Normal,
+    Stretch,
+    Start,
+    End,
+    SelfStart,
+    SelfEnd,
+    FlexStart,
+    FlexEnd,
+    Center,
+    /// `baseline` / `first baseline`.
+    Baseline,
+    LastBaseline,
+}
+
+/// `align-items` / `align-self` (css-align-3 §6).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct SelfAlignment {
+    pub position: SelfPosition,
+    pub safety: AlignSafety,
+}
+
+impl SelfAlignment {
+    pub const fn new(position: SelfPosition) -> Self {
+        SelfAlignment { position, safety: AlignSafety::Default }
+    }
+}
+
+/// `visibility` (CSS 2.2 §11.2; `collapse` on flex items is css-flexbox-1 §4.4).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Visibility {
+    #[default]
+    Visible,
+    Hidden,
+    Collapse,
+}
+
 /// What layout reads from a box's style. The bridge implements it over Stylo's
 /// `ComputedValues`; a later Phai cascade implements it over its own; tests use `Style`.
 pub trait PhaiStyle {
@@ -265,6 +407,53 @@ pub trait PhaiStyle {
     fn overflow_x(&self) -> Overflow;
     fn overflow_y(&self) -> Overflow;
     fn aspect_ratio(&self) -> AspectRatio;
+    /// `top`, `right`, `bottom`, `left` (css-position-3 §3.1); all `auto` by default.
+    fn inset(&self) -> PhysicalSides<Inset> {
+        PhysicalSides::all(Inset::Auto)
+    }
+
+    // Flex and alignment (css-flexbox-1, css-align-3). Each has its initial value as the
+    // default, so a style that has no flex boxes need not name them.
+    fn flex_direction(&self) -> FlexDirection {
+        FlexDirection::Row
+    }
+    fn flex_wrap(&self) -> FlexWrap {
+        FlexWrap::Nowrap
+    }
+    fn flex_grow(&self) -> f32 {
+        0.0
+    }
+    fn flex_shrink(&self) -> f32 {
+        1.0
+    }
+    fn flex_basis(&self) -> FlexBasis {
+        FlexBasis::Size(Size::Auto)
+    }
+    fn order(&self) -> i32 {
+        0
+    }
+    fn justify_content(&self) -> ContentAlignment {
+        ContentAlignment::default()
+    }
+    fn align_content(&self) -> ContentAlignment {
+        ContentAlignment::default()
+    }
+    fn align_items(&self) -> SelfAlignment {
+        SelfAlignment::new(SelfPosition::Normal)
+    }
+    fn align_self(&self) -> SelfAlignment {
+        SelfAlignment::new(SelfPosition::Auto)
+    }
+    /// `row-gap`; `normal` is zero in a flex container (css-align-3 §8.1).
+    fn row_gap(&self) -> LengthPercentage {
+        LengthPercentage::ZERO
+    }
+    fn column_gap(&self) -> LengthPercentage {
+        LengthPercentage::ZERO
+    }
+    fn visibility(&self) -> Visibility {
+        Visibility::Visible
+    }
 }
 
 /// A plain style with every property a field, for tests and for the bridge. `Default` gives
@@ -292,6 +481,20 @@ pub struct Style {
     pub overflow_x: Overflow,
     pub overflow_y: Overflow,
     pub aspect_ratio: AspectRatio,
+    pub inset: PhysicalSides<Inset>,
+    pub flex_direction: FlexDirection,
+    pub flex_wrap: FlexWrap,
+    pub flex_grow: f32,
+    pub flex_shrink: f32,
+    pub flex_basis: FlexBasis,
+    pub order: i32,
+    pub justify_content: ContentAlignment,
+    pub align_content: ContentAlignment,
+    pub align_items: SelfAlignment,
+    pub align_self: SelfAlignment,
+    pub row_gap: LengthPercentage,
+    pub column_gap: LengthPercentage,
+    pub visibility: Visibility,
 }
 
 impl Default for Style {
@@ -317,6 +520,20 @@ impl Default for Style {
             overflow_x: Overflow::Visible,
             overflow_y: Overflow::Visible,
             aspect_ratio: AspectRatio::default(),
+            inset: PhysicalSides::all(Inset::Auto),
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Nowrap,
+            flex_grow: 0.0,
+            flex_shrink: 1.0,
+            flex_basis: FlexBasis::default(),
+            order: 0,
+            justify_content: ContentAlignment::default(),
+            align_content: ContentAlignment::default(),
+            align_items: SelfAlignment::new(SelfPosition::Normal),
+            align_self: SelfAlignment::new(SelfPosition::Auto),
+            row_gap: LengthPercentage::ZERO,
+            column_gap: LengthPercentage::ZERO,
+            visibility: Visibility::Visible,
         }
     }
 }
@@ -381,5 +598,47 @@ impl PhaiStyle for Style {
     }
     fn aspect_ratio(&self) -> AspectRatio {
         self.aspect_ratio
+    }
+    fn inset(&self) -> PhysicalSides<Inset> {
+        self.inset
+    }
+    fn flex_direction(&self) -> FlexDirection {
+        self.flex_direction
+    }
+    fn flex_wrap(&self) -> FlexWrap {
+        self.flex_wrap
+    }
+    fn flex_grow(&self) -> f32 {
+        self.flex_grow
+    }
+    fn flex_shrink(&self) -> f32 {
+        self.flex_shrink
+    }
+    fn flex_basis(&self) -> FlexBasis {
+        self.flex_basis
+    }
+    fn order(&self) -> i32 {
+        self.order
+    }
+    fn justify_content(&self) -> ContentAlignment {
+        self.justify_content
+    }
+    fn align_content(&self) -> ContentAlignment {
+        self.align_content
+    }
+    fn align_items(&self) -> SelfAlignment {
+        self.align_items
+    }
+    fn align_self(&self) -> SelfAlignment {
+        self.align_self
+    }
+    fn row_gap(&self) -> LengthPercentage {
+        self.row_gap
+    }
+    fn column_gap(&self) -> LengthPercentage {
+        self.column_gap
+    }
+    fn visibility(&self) -> Visibility {
+        self.visibility
     }
 }

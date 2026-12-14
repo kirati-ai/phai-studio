@@ -4,10 +4,11 @@
 //! box's data sits in one `Vec`. A removed subtree gives its slots back to a free list that
 //! the next `add` takes from, so a long session that adds and removes boxes does not grow.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::cache::LayoutCache;
 use crate::geom::Au;
+use crate::positioned::OutOfFlow;
 use crate::style::{DisplayBox, PhaiStyle, Style};
 
 /// A box's index in its `BoxTree`.
@@ -79,6 +80,16 @@ pub struct Node<S> {
     pub(crate) parent: Option<NodeId>,
     pub(crate) children: Vec<NodeId>,
     pub(crate) cache: LayoutCache,
+    /// The absolutely positioned and fixed boxes under this one whose containing block is
+    /// above it, as its last layout found them (positioned.rs): kept beside the cached
+    /// result, so a box taken from the cache still hands them up.
+    pub(crate) out_of_flow: RefCell<Vec<OutOfFlow>>,
+    /// The last layout of this box put no float into a float context it shares with its
+    /// parent (float.rs).
+    pub(crate) float_free: Cell<bool>,
+    /// The cached result may be taken: it came from the last layout of this box (so
+    /// `out_of_flow` belongs to it) and that layout was `float_free`.
+    pub(crate) reusable: Cell<bool>,
 }
 
 /// The box tree.
@@ -104,7 +115,16 @@ impl<S: PhaiStyle> BoxTree<S> {
 
     /// Add a box with no parent; returns its id. Takes a freed slot when there is one.
     pub fn add(&mut self, style: S, kind: NodeKind) -> NodeId {
-        let node = Node { style, kind, parent: None, children: Vec::new(), cache: LayoutCache::default() };
+        let node = Node {
+            style,
+            kind,
+            parent: None,
+            children: Vec::new(),
+            cache: LayoutCache::default(),
+            out_of_flow: RefCell::new(Vec::new()),
+            float_free: Cell::new(true),
+            reusable: Cell::new(true),
+        };
         if let Some(i) = self.free.pop() {
             self.nodes[i as usize] = Some(node);
             NodeId(i)

@@ -5,7 +5,9 @@
 //! This is step ล0 and the start of ล4: geometry with writing modes (`geom`), the style trait
 //! layout reads (`style`), the box tree (`tree`), constraint spaces (`constraint`), the
 //! fragment result (`fragment`), intrinsic sizes (`sizing`), the layout cache (`cache`), and
-//! block flow with margin collapsing (`block`).
+//! block flow with margin collapsing (`block`), floats and clearance (`float`), relative,
+//! absolute and fixed positioning (`positioned`); and ล2, flex layout (`flex`, css-flexbox-1 with
+//! css-align-3).
 //!
 //! ```
 //! use phai_layout::*;
@@ -21,14 +23,18 @@
 pub mod block;
 mod cache;
 pub mod constraint;
+pub mod flex;
+pub mod float;
 pub mod fragment;
 pub mod geom;
+pub mod positioned;
 pub mod sizing;
 pub mod style;
 pub mod tree;
 
 pub use block::{layout_block_level, layout_document, solve_inline_margins, CollapsedMargin, DocumentLayout, LayoutResult};
 pub use constraint::{ConstraintSpace, InlineSizing};
+pub use float::{clear_sides, float_side, FloatContext, FloatRequest, FloatSide, PlacedFloat};
 pub use fragment::{physical_boxes, ChildFragment, Fragment, PhysicalBox};
 pub use geom::*;
 pub use sizing::{intrinsic_content_sizes, intrinsic_contribution, IntrinsicSizes};

@@ -385,6 +385,9 @@ pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> I
             let inline = if own_wm.is_vertical() { h } else { w };
             IntrinsicSizes::new(inline, inline)
         }
+        NodeKind::Container if style.display_inner() == crate::style::DisplayInner::Flex => {
+            crate::flex::intrinsic_flex_sizes(tree, id)
+        }
         NodeKind::Container => {
             let mut acc = IntrinsicSizes::ZERO;
             for child in tree.box_children(id) {

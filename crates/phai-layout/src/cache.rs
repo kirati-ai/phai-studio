@@ -1,35 +1,64 @@
-//! The layout cache: each box keeps its last result and the constraint space it was laid out
-//! under, and its intrinsic sizes.
+//! The layout cache: each box keeps its last few results, each with the constraint space and
+//! the imposed size (`SizeOverride`, from a flex or grid container) it was laid out under,
+//! and its intrinsic sizes.
 //!
 //! A change to a box (its style, its content, its children) clears the cache of that box and
 //! of each ancestor, since an ancestor's size may depend on it: O(depth) per change
-//! (`BoxTree::mark_dirty`). A box whose cache is kept and whose constraint space is equal is
-//! not laid out again. One entry per box: the memory is bounded by the number of boxes, and a
-//! box removed from the tree gives its slot (and its entry) back.
+//! (`BoxTree::mark_dirty`). A box whose cache holds an equal key is not laid out again.
+//!
+//! Why more than one entry: a flex container lays an item out more than once (to measure it,
+//! then at its final size), and its own parent may do the same to it; with one entry per box
+//! each pass would push out the other and a box nested d flex containers deep would be laid
+//! out 2^d times. With a few entries both passes hit. The number is bounded (`ENTRIES`, least
+//! recently used goes first), so memory stays bounded by the number of boxes, and a box removed
+//! from the tree gives its slot (and its entries) back.
 
 use std::cell::{Cell, RefCell};
 
-use crate::block::LayoutResult;
+use crate::block::{LayoutResult, SizeOverride};
 use crate::constraint::ConstraintSpace;
 use crate::sizing::IntrinsicSizes;
 
+/// Entries kept per box.
+pub(crate) const ENTRIES: usize = 4;
+
+type Key = (ConstraintSpace, SizeOverride);
+
 #[derive(Debug, Default)]
 pub(crate) struct LayoutCache {
-    layout: RefCell<Option<(ConstraintSpace, LayoutResult)>>,
+    /// Most recently used first; at most `ENTRIES`.
+    layout: RefCell<Vec<(Key, LayoutResult)>>,
     intrinsic: Cell<Option<IntrinsicSizes>>,
 }
 
 impl LayoutCache {
-    /// The kept result, when it was laid out under an equal space.
+    /// The kept result laid out under an equal space with no imposed size.
     pub(crate) fn get(&self, space: &ConstraintSpace) -> Option<LayoutResult> {
-        match &*self.layout.borrow() {
-            Some((kept, result)) if kept == space => Some(result.clone()),
-            _ => None,
-        }
+        self.get_with(space, &SizeOverride::NONE)
     }
 
     pub(crate) fn store(&self, space: ConstraintSpace, result: LayoutResult) {
-        *self.layout.borrow_mut() = Some((space, result));
+        self.store_with(space, SizeOverride::NONE, result)
+    }
+
+    /// The kept result laid out under an equal space and imposed size; a hit becomes the most
+    /// recently used.
+    pub(crate) fn get_with(&self, space: &ConstraintSpace, ov: &SizeOverride) -> Option<LayoutResult> {
+        let mut v = self.layout.borrow_mut();
+        let pos = v.iter().position(|((s, o), _)| s == space && o == ov)?;
+        let entry = v.remove(pos);
+        let result = entry.1.clone();
+        v.insert(0, entry);
+        Some(result)
+    }
+
+    pub(crate) fn store_with(&self, space: ConstraintSpace, ov: SizeOverride, result: LayoutResult) {
+        let mut v = self.layout.borrow_mut();
+        if let Some(pos) = v.iter().position(|((s, o), _)| *s == space && *o == ov) {
+            v.remove(pos);
+        }
+        v.insert(0, ((space, ov), result));
+        v.truncate(ENTRIES);
     }
 
     pub(crate) fn intrinsic(&self) -> Option<IntrinsicSizes> {
@@ -42,12 +71,12 @@ impl LayoutCache {
 
     /// Forget everything kept (the box changed).
     pub(crate) fn clear(&self) {
-        *self.layout.borrow_mut() = None;
+        self.layout.borrow_mut().clear();
         self.intrinsic.set(None);
     }
 
     /// True when no layout result is kept.
     pub(crate) fn is_empty(&self) -> bool {
-        self.layout.borrow().is_none()
+        self.layout.borrow().is_empty()
     }
 }

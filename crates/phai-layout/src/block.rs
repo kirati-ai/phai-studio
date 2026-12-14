@@ -8,11 +8,11 @@
 //! block axis, already collapsed with whatever of its children's margins pass through it,
 //! so the parent never looks inside it.
 //!
+//! Floats, clearance and boxes beside floats (§9.5) are placed here with the BFC's float
+//! context (`float.rs`); positioned boxes are handed to their containing block
+//! (`positioned.rs`) and relative offsets applied as children are placed (§9.4.3).
+//!
 //! Not written yet (each a later step of docs/layout-plan.md), with the hook where it goes:
-//! - floats and clearance (ล4): floats are laid out shrink-to-fit and placed at their static
-//!   position without taking space; `clear` is ignored (`place_out_of_flow`);
-//! - positioned boxes (ล4): absolute and fixed boxes likewise, at their static position;
-//!   relative offsets are not applied;
 //! - inline layout (ล5): a text box is one line box of its measured size; an inline-level
 //!   box is laid out as a block-level one;
 //! - flex, grid and table (ล2, ล3, ล6): laid out as flow roots.
@@ -27,8 +27,13 @@
 use std::sync::Arc;
 
 use crate::constraint::{ConstraintSpace, InlineSizing};
+use crate::float::{
+    clear_sides, float_offset, float_side, line_left_is_start, BlockPos, FloatContext, FloatRequest, FloatSide, FlowEnv,
+    PendingFloat,
+};
 use crate::fragment::{ChildFragment, Fragment};
-use crate::geom::{Au, LogicalSides, LogicalSize, LogicalVec, PhysicalRect, PhysicalSize};
+use crate::geom::{Au, LogicalRect, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalRect, PhysicalSize, WritingMode};
+use crate::positioned::{finish_box, place_in_containing_block, relative_offset, ContainingBlock, FoundOutOfFlow};
 use crate::sizing::{
     clamp, intrinsic_content_sizes, ratio_block_from_inline, replaced_constraints, replaced_used_size,
     used_aspect_ratio, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing,
@@ -86,15 +91,20 @@ pub struct LayoutResult {
 /// Lay out the block-level box `id` under `space`, or take its kept result.
 pub fn layout_block_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
     let node = tree.node(id);
-    if let Some(kept) = node.cache.get(space) {
-        return kept;
+    if node.reusable.get() {
+        if let Some(kept) = node.cache.get(space) {
+            return kept;
+        }
     }
     tree.layouts_done.set(tree.layouts_done.get() + 1);
+    node.float_free.set(true);
     let result = match node.kind {
         NodeKind::Text(_) => layout_text(tree, id, space),
         NodeKind::Replaced(_) => layout_replaced(tree, id, space),
         NodeKind::Container => {
-            if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
+            if node.style.display_inner() == DisplayInner::Flex {
+                crate::flex::layout_flex(tree, id, space, &SizeOverride::NONE)
+            } else if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
                 layout_orthogonal_container(tree, id, space)
             } else {
                 layout_container(tree, id, space)
@@ -102,6 +112,99 @@ pub fn layout_block_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &C
         }
     };
     node.cache.store(*space, result.clone());
+    // A box that put floats into a context of its own making (it was laid out alone, though
+    // it is no formatting context root) must not be taken from the cache into a parent's flow.
+    node.reusable.set(node.float_free.get());
+    result
+}
+
+/// Lay out an in-flow child of block flow with its parent's float context (float.rs). A box
+/// that establishes a formatting context, a replaced box and text do not share it and go
+/// through `layout_block_level`. A box that shares it is taken from the cache only when the
+/// context is empty and the kept layout put no float into it: otherwise the floats around
+/// it, and those it adds, make its layout depend on more than its constraint space.
+pub(crate) fn layout_in_flow<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    env: &mut FlowEnv,
+) -> LayoutResult {
+    let node = tree.node(id);
+    if !matches!(node.kind, NodeKind::Container) || establishes_bfc(&node.style, space) {
+        return layout_block_level(tree, id, space);
+    }
+    let empty = env.ctx.is_empty();
+    if empty && node.reusable.get() {
+        if let Some(kept) = node.cache.get(space) {
+            return kept;
+        }
+    }
+    tree.layouts_done.set(tree.layouts_done.get() + 1);
+    node.float_free.set(true);
+    let result = layout_container_env(tree, id, space, &SizeOverride::NONE, Some(env));
+    if empty && node.float_free.get() {
+        node.cache.store(*space, result.clone());
+        node.reusable.set(true);
+    } else {
+        node.reusable.set(false);
+    }
+    result
+}
+
+/// Sizes a parent (a flex container, ล2) imposes on a child, border box, in the containing
+/// block's writing mode, replacing what the child's own style would give.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub(crate) struct SizeOverride {
+    pub inline: Option<Au>,
+    pub block: Option<Au>,
+    /// The child's own block size comes from its content: its block-size, min-block-size and
+    /// max-block-size are ignored (a flex base size from `content`, css-flexbox-1 §9.2.3.E).
+    pub own_block_from_content: bool,
+}
+
+impl SizeOverride {
+    pub const NONE: SizeOverride = SizeOverride { inline: None, block: None, own_block_from_content: false };
+
+    /// (preferred, min, max) in the block axis of a parallel box, with the override applied.
+    pub(crate) fn block_constraints(&self, c: (Option<Au>, Au, Au), bp: Au) -> (Option<Au>, Au, Au) {
+        match self.block {
+            Some(b) => (Some(b.max(bp)), bp, Au::MAX),
+            None if self.own_block_from_content => (None, bp, Au::MAX),
+            None => c,
+        }
+    }
+}
+
+/// Lay out `id` under `space` with sizes imposed by its parent (`SizeOverride`), or take the
+/// result kept for that space and imposed size (`cache.rs`).
+pub(crate) fn layout_overridden<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+) -> LayoutResult {
+    if *ov == SizeOverride::NONE {
+        return layout_block_level(tree, id, space);
+    }
+    let node = tree.node(id);
+    if let Some(kept) = node.cache.get_with(space, ov) {
+        return kept;
+    }
+    tree.layouts_done.set(tree.layouts_done.get() + 1);
+    let result = match node.kind {
+        NodeKind::Text(_) => layout_text(tree, id, space),
+        NodeKind::Replaced(_) => layout_replaced_with(tree, id, space, ov),
+        NodeKind::Container => {
+            if node.style.display_inner() == DisplayInner::Flex {
+                crate::flex::layout_flex(tree, id, space, ov)
+            } else if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
+                layout_orthogonal_container_with(tree, id, space, ov)
+            } else {
+                layout_container_with(tree, id, space, ov)
+            }
+        }
+    };
+    node.cache.store_with(*space, *ov, result.clone());
     result
 }
 
@@ -133,16 +236,32 @@ pub fn layout_document<S: PhaiStyle>(tree: &BoxTree<S>, root: NodeId, viewport: 
     let mut space = ConstraintSpace::new(wm, size.inline, Some(size.block), viewport);
     space.establishes_bfc = true;
     let r = layout_block_level(tree, root, &space);
-    DocumentLayout {
-        viewport,
-        writing_mode: wm,
-        root: ChildFragment {
-            offset: LogicalVec::new(r.margin.inline_start, r.margin.block_start),
-            fragment: r.fragment,
-            margin: r.margin,
-            in_flow: true,
-        },
+    let rel = relative_offset(tree.style(root), wm, size.inline, Some(size.block));
+    let offset = LogicalVec::new(r.margin.inline_start + rel.inline, r.margin.block_start + rel.block);
+    let mut fragment = r.fragment;
+    // Absolutely positioned boxes with no positioned ancestor, and fixed boxes: their
+    // containing block is the initial containing block (§10.1 rules 2-4; for fixed boxes the
+    // viewport, which is the initial containing block's size here).
+    let entries = tree.node(root).out_of_flow.borrow().clone();
+    if !entries.is_empty() {
+        let root_size = fragment.size_in(wm);
+        let at = LogicalRect::new(offset, root_size).to_physical(wm, viewport).origin;
+        let bp = fragment.border.convert(fragment.writing_mode, wm);
+        let pd = fragment.padding.convert(fragment.writing_mode, wm);
+        let cb = ContainingBlock {
+            wm,
+            padding_size: size,
+            origin: PhysicalPoint::new(-at.x, -at.y),
+            content_start: LogicalVec::new(
+                offset.inline + bp.inline_start + pd.inline_start,
+                offset.block + bp.block_start + pd.block_start,
+            ),
+            icb: viewport,
+        };
+        let (placed, _) = place_in_containing_block(tree, entries, &cb, true);
+        Arc::make_mut(&mut fragment).children.extend(placed);
     }
+    DocumentLayout { viewport, writing_mode: wm, root: ChildFragment { offset, fragment, margin: r.margin, in_flow: true } }
 }
 
 /// Whether the box establishes a new block formatting context (CSS 2.2 §9.4.1; css-display-3
@@ -182,7 +301,7 @@ pub fn solve_inline_margins(available: Au, used: Au, start: Option<Au>, end: Opt
 }
 
 /// The inline size and margins of a non-replaced, non-orthogonal block-level box.
-fn resolve_inline_size<S: PhaiStyle>(
+pub(crate) fn resolve_inline_size<S: PhaiStyle>(
     tree: &BoxTree<S>,
     id: NodeId,
     sizing: &LogicalSizing,
@@ -223,7 +342,7 @@ fn resolve_inline_size<S: PhaiStyle>(
 
 /// The block size a box would have from its style alone (border box), and its min and max:
 /// (preferred, min, max). Preferred is `None` for auto.
-fn resolve_block_constraints<S: PhaiStyle>(
+pub(crate) fn resolve_block_constraints<S: PhaiStyle>(
     style: &S,
     sizing: &LogicalSizing,
     bm: &BoxModel,
@@ -255,19 +374,139 @@ struct Flow {
     cursor: Au,
     /// Margins adjoining at the cursor, not yet resolved.
     pending: CollapsedMargin,
-    /// Nothing with content placed yet.
+    /// Nothing with content placed yet (and the box's block-start margin still open to
+    /// collapse with a child's).
     at_start: bool,
     /// When the box's block-start margin collapses with its first child's: the collapsed
     /// margin, once a child with content is placed.
     start_escape: Option<CollapsedMargin>,
     first_baseline: Option<Au>,
     last_baseline: Option<Au>,
+    /// The last margins at the cursor belong to a box with clearance whose margins collapse
+    /// through it: "that resulting margin does not collapse with the bottom margin of the
+    /// parent block" (§8.3.1).
+    clearance_through: bool,
+    /// Absolutely positioned and fixed boxes met (positioned.rs).
+    found: FoundOutOfFlow,
+}
+
+/// Where the box whose children block flow places sits in its block formatting context.
+struct FlowCtx<'a> {
+    ctx: &'a mut FloatContext,
+    /// The line-left edge of the box's content box in the BFC.
+    content_ll: Au,
+    /// The block-start edge of the box's content box in the BFC, once known: it is not while
+    /// the box's block-start margin may still collapse with a later child's (§8.3.1).
+    content_top: Option<Au>,
+    /// Where the box's border box sits, as its parent told it.
+    outer: BlockPos,
+}
+
+impl FlowCtx<'_> {
+    /// Where a child's border box starts: after the cursor and the margins pending there, or,
+    /// while this box's position is open, wherever this box's own margins end up.
+    fn child_pos(&self, f: &Flow) -> BlockPos {
+        match self.content_top {
+            Some(ct) if !f.at_start || !f.collapsing() => BlockPos::Pending { cursor: ct + f.cursor, strut: f.pending },
+            // At the start of a box whose position was fixed outside it (clearance): its
+            // first child's margins are outside it too, the child sits at its content edge.
+            Some(ct) => BlockPos::Fixed(ct),
+            None => match self.outer {
+                BlockPos::Pending { cursor, strut } => BlockPos::Pending { cursor, strut: strut.adjoin(f.pending) },
+                BlockPos::Fixed(t) => BlockPos::Fixed(t),
+            },
+        }
+    }
+
+    /// The box's position is now known: its content box starts at `ct`; the floats waiting for
+    /// it are placed there.
+    fn resolve(&mut self, ct: Au) {
+        self.content_top = Some(ct);
+        self.ctx.resolve(ct);
+    }
+}
+
+impl Flow {
+    /// Children's margins still collapse with this box's block-start margin.
+    fn collapsing(&self) -> bool {
+        self.start_escape.is_none()
+    }
+
+    /// The block offset (from the content box) a box would start at whose collapsed start
+    /// margin is `start`, before anything moves it: the content edge when its margins
+    /// collapse with this box's, otherwise after the cursor and the margins there.
+    fn hypothetical(&self, collapse_start: bool, start: CollapsedMargin) -> Au {
+        if self.at_start && collapse_start {
+            Au::ZERO
+        } else {
+            self.cursor + self.pending.adjoin(start).resolve()
+        }
+    }
+
+    fn baselines(&mut self, r: &LayoutResult, wm: WritingMode, block_offset: Au) {
+        if !r.fragment.writing_mode.is_orthogonal_to(wm) {
+            if self.first_baseline.is_none() {
+                self.first_baseline = r.fragment.first_baseline.map(|b| block_offset + b);
+            }
+            if let Some(b) = r.fragment.last_baseline {
+                self.last_baseline = Some(block_offset + b);
+            }
+        }
+    }
+
+    /// Push a child's fragment; returns its index.
+    fn push<S: PhaiStyle>(&mut self, tree: &BoxTree<S>, child: NodeId, cf: ChildFragment) -> usize {
+        let i = self.children.len();
+        self.children.push(cf);
+        if !tree.node(child).out_of_flow.borrow().is_empty() {
+            self.found.from_children.push((i, child));
+        }
+        i
+    }
+}
+
+/// The floats waiting in `fc` that belong to `id` (its own float children, or ones its
+/// children handed up) and have been placed: write their offsets into the fragments.
+fn patch_floats(fc: &mut FlowCtx, id: NodeId, children: &mut [ChildFragment]) {
+    if fc.ctx.pending.is_empty() {
+        return;
+    }
+    let mut i = 0;
+    while i < fc.ctx.pending.len() {
+        let p = &fc.ctx.pending[i];
+        if p.owner == id && p.placed.is_some() {
+            let p = fc.ctx.pending.remove(i);
+            let (inline, block) = p.offset().unwrap();
+            set_offset(children, &p.path, LogicalVec::new(inline + p.relative.inline, block + p.relative.block));
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn set_offset(children: &mut [ChildFragment], path: &[u32], offset: LogicalVec) {
+    let c = &mut children[path[0] as usize];
+    if path.len() == 1 {
+        c.offset = offset;
+    } else {
+        set_offset(&mut Arc::make_mut(&mut c.fragment).children, &path[1..], offset);
+    }
+}
+
+/// Floats a child left waiting (it collapses through, §8.3.1): they are now `id`'s, one
+/// level further down.
+fn adopt_floats(fc: &mut FlowCtx, id: NodeId, child: NodeId, index: usize) {
+    for p in fc.ctx.pending.iter_mut().filter(|p| p.owner == child) {
+        p.owner = id;
+        p.path.insert(0, index as u32);
+    }
 }
 
 /// Lay out the children of `id` in block flow, in their containing block's (this box's)
 /// writing mode, given this box's content inline size and (when definite) content block
 /// size. `collapse_start`: this box's block-start margin collapses with its first child's,
 /// and `own_start` is that margin.
+#[allow(clippy::too_many_arguments)]
 fn layout_flow<S: PhaiStyle>(
     tree: &BoxTree<S>,
     id: NodeId,
@@ -276,6 +515,7 @@ fn layout_flow<S: PhaiStyle>(
     collapse_start: bool,
     own_start: CollapsedMargin,
     parent_space: &ConstraintSpace,
+    fc: &mut FlowCtx,
 ) -> Flow {
     let wm = tree.style(id).writing_mode();
     let child_space = ConstraintSpace::new(wm, content_inline, content_block, parent_space.initial_containing_block);
@@ -284,36 +524,333 @@ fn layout_flow<S: PhaiStyle>(
         cursor: Au::ZERO,
         pending: if collapse_start { own_start } else { CollapsedMargin::ZERO },
         at_start: true,
-        start_escape: None,
+        start_escape: if collapse_start { None } else { Some(own_start) },
         first_baseline: None,
         last_baseline: None,
+        clearance_through: false,
+        found: FoundOutOfFlow::default(),
     };
     for child in tree.box_children(id) {
         let cstyle = tree.style(child);
-        if cstyle.float() != Float::None || cstyle.position().is_out_of_flow() {
-            place_out_of_flow(tree, child, &child_space, collapse_start, &mut f);
+        if cstyle.position().is_out_of_flow() && !matches!(tree.kind(child), NodeKind::Text(_)) {
+            // Its static position (§10.6.4): "the top margin edge of a hypothetical box that
+            // would have been the first box of the element" (§10.3.7: its left margin edge at
+            // the containing block's start edge); it takes no space in the flow.
+            let block = if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
+            f.found.own.push((child, LogicalVec::new(Au::ZERO, block)));
             continue;
         }
-        // TODO(clearance, ล4): `clear` needs floats; until then it does nothing.
-        let r = layout_block_level(tree, child, &child_space);
+        let rel = relative_offset(cstyle, wm, content_inline, content_block);
+        if let Some(side) = float_side(cstyle.float(), wm) {
+            place_float(tree, id, child, side, &child_space, collapse_start, rel, &mut f, fc);
+        } else if avoids_floats(tree, child, &child_space) {
+            place_float_avoider(tree, child, &child_space, collapse_start, rel, &mut f, fc);
+        } else {
+            place_in_flow(tree, id, child, &child_space, collapse_start, rel, &mut f, fc);
+        }
+        patch_floats(fc, id, &mut f.children);
+    }
+    f
+}
+
+/// Boxes that "must not overlap the margin box of any floats in the same block formatting
+/// context" (§9.5): block-level replaced elements and boxes that establish a new block
+/// formatting context. A text box stands for a line box until ล5, and line boxes are
+/// "shortened" beside floats, so it is placed the same way when it has content.
+fn avoids_floats<S: PhaiStyle>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> bool {
+    match tree.kind(child) {
+        NodeKind::Text(m) => !(m.max_inline.is_zero() && m.block.is_zero()),
+        NodeKind::Replaced(_) => true,
+        NodeKind::Container => establishes_bfc(tree.style(child), space),
+    }
+}
+
+/// A float (§9.5.1): laid out shrink-to-fit (§10.3.5, auto margins 0) and placed in the BFC's
+/// float context; it takes no space in the flow.
+#[allow(clippy::too_many_arguments)]
+fn place_float<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    child: NodeId,
+    side: FloatSide,
+    child_space: &ConstraintSpace,
+    collapse_start: bool,
+    rel: LogicalVec,
+    f: &mut Flow,
+    fc: &mut FlowCtx,
+) {
+    let wm = child_space.writing_mode;
+    let space = ConstraintSpace { inline_sizing: InlineSizing::ShrinkToFit, establishes_bfc: true, ..*child_space };
+    let r = layout_block_level(tree, child, &space);
+    let size = r.fragment.size_in(wm);
+    let req = FloatRequest {
+        side,
+        inline_size: size.inline + r.margin.inline_start + r.margin.inline_end,
+        block_size: size.block + r.margin.block_start + r.margin.block_end,
+        cb_line_left: fc.content_ll,
+        cb_inline: child_space.available_inline,
+        clear: clear_sides(tree.style(child).clear(), wm),
+    };
+    let ltr = line_left_is_start(wm);
+    let mut cf = ChildFragment { offset: LogicalVec::new(Au::ZERO, Au::ZERO), fragment: r.fragment, margin: r.margin, in_flow: false };
+    match fc.content_top {
+        Some(ct) => {
+            // "When the float occurs between two collapsing margins, the float is positioned as
+            // if it had an otherwise empty anonymous block parent taking part in the flow"
+            // (§9.5.1 rule 4): below the margins before it (§9.5.2 example 1: "the top of F
+            // is at y = M1"); rule 6, "may not be higher than the outer top of any block ...
+            // earlier", is the cursor.
+            let floor = ct + if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
+            let p = fc.ctx.place(&req, floor);
+            let (i, b) = float_offset(p, ct, &req, ltr, r.margin.inline_start, r.margin.block_start);
+            cf.offset = LogicalVec::new(i + rel.inline, b + rel.block);
+            f.push(tree, child, cf);
+        }
+        None => {
+            // Rule 4's anonymous block collapses with this box's top margin, whose place is not
+            // known yet: the float waits.
+            let index = f.push(tree, child, cf);
+            fc.ctx.queue(PendingFloat {
+                owner: id,
+                path: vec![index as u32],
+                request: req,
+                cb_ltr: ltr,
+                margin_inline_start: r.margin.inline_start,
+                margin_block_start: r.margin.block_start,
+                relative: rel,
+                placed: None,
+            });
+        }
+    }
+}
+
+/// The margins of an in-flow child that collapse at its block-start side, known before it is
+/// laid out: its own (a box that avoids floats establishes a formatting context, so none of
+/// its children's margins collapse with its own, §8.3.1).
+fn own_block_start_margin<S: PhaiStyle>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> CollapsedMargin {
+    match tree.kind(child) {
+        NodeKind::Text(_) => CollapsedMargin::ZERO,
+        _ => {
+            let bm = BoxModel::resolve(tree.style(child), space.writing_mode, space.percentage_inline);
+            CollapsedMargin::new(bm.margin.block_start.unwrap_or_default())
+        }
+    }
+}
+
+/// Close this box's block-start margin before `child` (clearance, §8.3.1: "the child has no
+/// clearance"; or a box beside floats): its margins so far go outside it and its content box
+/// position becomes known.
+fn close_start(f: &mut Flow, fc: &mut FlowCtx, with: CollapsedMargin) -> Au {
+    let chain = f.pending.adjoin(with);
+    if fc.content_top.is_none() {
+        let ct = fc.outer.border_top(chain);
+        fc.resolve(ct);
+    }
+    f.start_escape = Some(chain);
+    f.pending = CollapsedMargin::ZERO;
+    f.at_start = false;
+    fc.content_top.unwrap()
+}
+
+/// A box that avoids floats (§9.5): placed at its hypothetical position or below, in the
+/// first place beside the floats where it fits; with an auto inline size it is made narrower
+/// to fit ("They may even make the border box of said element narrower than defined by
+/// section 10.3.3").
+#[allow(clippy::too_many_arguments)]
+fn place_float_avoider<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    child: NodeId,
+    child_space: &ConstraintSpace,
+    collapse_start: bool,
+    rel: LogicalVec,
+    f: &mut Flow,
+    fc: &mut FlowCtx,
+) {
+    let wm = child_space.writing_mode;
+    let ltr = line_left_is_start(wm);
+    let cw = child_space.available_inline;
+    let ll = fc.content_ll;
+    let m = own_block_start_margin(tree, child, child_space);
+    let clear = clear_sides(tree.style(child).clear(), wm);
+    let clearing = clear != (false, false);
+    // Its margins collapse with the ones before it (it is in the flow); when they also
+    // collapse with this box's own, this box's position is settled by them.
+    let hyp_offset;
+    let ct;
+    if f.at_start && collapse_start {
+        ct = close_start(f, fc, m);
+        hyp_offset = Au::ZERO;
+    } else {
+        ct = fc.content_top.expect("a box with content placed knows its position");
+        hyp_offset = f.cursor + f.pending.adjoin(m).resolve();
+    }
+    let mut y = ct + hyp_offset;
+    if clearing {
+        // "Requires that the top border edge of the box be below the bottom outer edge of
+        // any left-floating boxes ... earlier" (§9.5.2).
+        if let Some(fb) = fc.ctx.clearance_floor(clear) {
+            y = y.max(fb);
+        }
+    }
+    let (ms0, me0) = match tree.kind(child) {
+        NodeKind::Text(_) => (Au::ZERO, Au::ZERO),
+        _ => {
+            let bm = BoxModel::resolve(tree.style(child), wm, child_space.percentage_inline);
+            (bm.margin.inline_start.unwrap_or_default(), bm.margin.inline_end.unwrap_or_default())
+        }
+    };
+    // The narrowest it can be (css-sizing-3 §2 min-content), in the same axis as its width.
+    let min_content = match tree.kind(child) {
+        NodeKind::Text(m) => m.min_inline,
+        // A box with an auto inline size: given one, its own size is what has to fit.
+        NodeKind::Container
+            if !tree.style(child).writing_mode().is_orthogonal_to(wm)
+                && LogicalSizing::from_style(tree.style(child), wm).inline.is_auto_or_none() =>
+        {
+            let bm = BoxModel::resolve(tree.style(child), wm, child_space.percentage_inline);
+            intrinsic_content_sizes(tree, child).min_content + bm.border_padding_inline()
+        }
+        _ => Au::ZERO,
+    };
+    let (r, base) = loop {
+        let (lo, hi, _) = fc.ctx.opportunity(y, y, ll, cw);
+        // How far the floats reach in from this box's inline-start and inline-end edges.
+        let (si, ei) = if ltr { (lo - ll, ll + cw - hi) } else { (ll + cw - hi, lo - ll) };
+        // A margin is measured from the containing block's edge; where a float already
+        // covers it the border box only has to clear the float.
+        let start = if si > Au::ZERO { ms0.max(si) } else { ms0 };
+        let end = if ei > Au::ZERO { me0.max(ei) } else { me0 };
+        let base = start - ms0;
+        let avail_bb = cw - start - end;
+        let space = ConstraintSpace { available_inline: avail_bb + ms0 + me0, ..*child_space };
+        let r = layout_block_level(tree, child, &space);
         let size = r.fragment.size_in(wm);
-        let parallel = !r.fragment.writing_mode.is_orthogonal_to(wm);
-        let block_offset;
+        let inline_start = base + r.margin.inline_start;
+        let bl = if ltr { ll + inline_start } else { ll + cw - inline_start - size.inline };
+        let (l2, r2) = fc.ctx.edges(y, y + size.block.max(Au(1)));
+        // Where no float reaches into the containing block over the box's whole block size,
+        // it fits whatever its size. Beside floats it needs a place at least as wide as its
+        // border box and its min-content size (a line box: "too small to contain any
+        // content", §9.5), and floats that do not reach into it lower down.
+        let intrudes = l2 > ll || r2 < ll + cw;
+        let fits = !intrudes
+            || (avail_bb > Au::ZERO
+                && size.inline.max(min_content) <= avail_bb
+                && l2 <= bl.max(ll)
+                && r2 >= (bl + size.inline).min(ll + cw));
+        if fits {
+            break (r, base);
+        }
+        match fc.ctx.next_boundary(y) {
+            Some(next) => y = next,
+            None => break (r, base),
+        }
+    };
+    let size = r.fragment.size_in(wm);
+    let block_offset = y - ct;
+    f.cursor = block_offset + size.block;
+    f.pending = r.end_margin;
+    f.at_start = false;
+    f.clearance_through = false;
+    f.baselines(&r, wm, block_offset);
+    f.push(
+        tree,
+        child,
+        ChildFragment {
+            offset: LogicalVec::new(base + r.margin.inline_start + rel.inline, block_offset + rel.block),
+            fragment: r.fragment,
+            margin: r.margin,
+            in_flow: true,
+        },
+    );
+}
+
+/// An in-flow block-level box that does not avoid floats: margins collapse (§8.3.1), and
+/// `clear` may give it clearance (§9.5.2).
+#[allow(clippy::too_many_arguments)]
+fn place_in_flow<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    child: NodeId,
+    child_space: &ConstraintSpace,
+    collapse_start: bool,
+    rel: LogicalVec,
+    f: &mut Flow,
+    fc: &mut FlowCtx,
+) {
+    let wm = child_space.writing_mode;
+    let clear = clear_sides(tree.style(child).clear(), wm);
+    let clearing = clear != (false, false);
+    if clearing && fc.content_top.is_none() && fc.ctx.has_unplaced() {
+        // Floats wait for this box's position, and the clearance depends on them: the
+        // position is settled before the child, without its margins.
+        close_start(f, fc, CollapsedMargin::ZERO);
+    }
+    let floor = if clearing { fc.ctx.clearance_floor(clear) } else { None };
+    let snap = floor.map(|_| fc.ctx.snapshot());
+    let pos = fc.child_pos(f);
+    let mut env = FlowEnv { ctx: &mut *fc.ctx, cb_line_left: fc.content_ll, cb_inline: child_space.available_inline, pos };
+    let mut r = layout_in_flow(tree, child, child_space, &mut env);
+    // "first determining the hypothetical position of the element's top border edge. This
+    // position is where the actual top border edge would have been if the element's 'clear'
+    // property had been 'none'. If this hypothetical position ... is not past the relevant
+    // floats, then clearance is introduced" (§9.5.2).
+    let hypothetical = pos.border_top(r.start_margin);
+    let clearance = match floor {
+        Some(fb) if hypothetical < fb => Some(fb),
+        _ => None,
+    };
+    let size;
+    let block_offset;
+    if let Some(fb) = clearance {
+        // "the amount of clearance is set to the greater of: the amount necessary to place the
+        // border edge of the block even with the bottom outer edge of the lowest float that is
+        // to be cleared; the amount necessary to place the top border edge of the block at its
+        // hypothetical position": with the hypothetical position above the float, the first.
+        // "Clearance inhibits margin collapsing": the margins before it are closed.
+        fc.ctx.rollback(snap.unwrap());
+        let ct = if fc.content_top.is_none() || (f.at_start && collapse_start) {
+            close_start(f, fc, CollapsedMargin::ZERO)
+        } else {
+            fc.content_top.unwrap()
+        };
+        let mut env = FlowEnv { ctx: &mut *fc.ctx, cb_line_left: fc.content_ll, cb_inline: child_space.available_inline, pos: BlockPos::Fixed(fb) };
+        r = layout_in_flow(tree, child, child_space, &mut env);
+        size = r.fragment.size_in(wm);
+        block_offset = fb - ct;
+        if r.collapses_through {
+            // "If the top and bottom margins of an element with clearance are adjoining, its
+            // margins collapse with the adjoining margins of following siblings but that
+            // resulting margin does not collapse with the bottom margin of the parent block."
+            // Its top margin is spent in the clearance; its bottom margin is what follows it.
+            let own_end = BoxModel::resolve(tree.style(child), wm, child_space.percentage_inline).margin.block_end;
+            f.cursor = block_offset;
+            f.pending = CollapsedMargin::new(own_end.unwrap_or_default());
+            f.clearance_through = true;
+        } else {
+            f.cursor = block_offset + size.block;
+            f.pending = r.end_margin;
+            f.clearance_through = false;
+            f.baselines(&r, wm, block_offset);
+        }
+        f.at_start = false;
+    } else {
+        size = r.fragment.size_in(wm);
         if r.collapses_through {
             // The top border edge of a box whose margins collapse through it: the parent's,
             // when they collapse with the parent's top margin; otherwise where it would be if
             // it had a bottom border (§8.3.1).
-            block_offset = if f.at_start && collapse_start {
-                Au::ZERO
-            } else {
-                f.cursor + f.pending.adjoin(r.start_margin).resolve()
-            };
+            block_offset = f.hypothetical(collapse_start, r.start_margin);
             f.pending = f.pending.adjoin(r.start_margin).adjoin(r.end_margin);
         } else {
             let chain = f.pending.adjoin(r.start_margin);
             if f.at_start && collapse_start {
                 // The first child's top margin collapses with this box's own: it all goes
                 // outside this box, and the child sits at the content edge.
+                if fc.content_top.is_none() {
+                    let ct = fc.outer.border_top(chain);
+                    fc.resolve(ct);
+                }
                 f.start_escape = Some(chain);
                 block_offset = f.cursor;
             } else {
@@ -322,62 +859,54 @@ fn layout_flow<S: PhaiStyle>(
             f.cursor = block_offset + size.block;
             f.pending = r.end_margin;
             f.at_start = false;
-            if parallel {
-                if f.first_baseline.is_none() {
-                    f.first_baseline = r.fragment.first_baseline.map(|b| block_offset + b);
-                }
-                if let Some(b) = r.fragment.last_baseline {
-                    f.last_baseline = Some(block_offset + b);
-                }
-            }
+            f.clearance_through = false;
+            f.baselines(&r, wm, block_offset);
         }
-        f.children.push(ChildFragment {
-            offset: LogicalVec::new(r.margin.inline_start, block_offset),
+    }
+    let index = f.push(
+        tree,
+        child,
+        ChildFragment {
+            offset: LogicalVec::new(r.margin.inline_start + rel.inline, block_offset + rel.block),
             fragment: r.fragment,
             margin: r.margin,
             in_flow: true,
-        });
+        },
+    );
+    if r.collapses_through && !fc.ctx.pending.is_empty() {
+        adopt_floats(fc, id, child, index);
+        // When this box's position is known, the child's position is too: the floats it left
+        // waiting go at its top border edge (§9.5.1 rule 4's anonymous block).
+        if let Some(ct) = fc.content_top {
+            fc.ctx.resolve(ct + block_offset);
+        }
     }
-    f
-}
-
-/// The hook for floats and absolutely positioned boxes (ล4): laid out shrink-to-fit as
-/// formatting context roots (§10.3.5, §10.3.7), placed at their static position (where the
-/// next in-flow box would start), taking no space in the flow.
-fn place_out_of_flow<S: PhaiStyle>(
-    tree: &BoxTree<S>,
-    child: NodeId,
-    child_space: &ConstraintSpace,
-    collapse_start: bool,
-    f: &mut Flow,
-) {
-    let space = ConstraintSpace { inline_sizing: InlineSizing::ShrinkToFit, establishes_bfc: true, ..*child_space };
-    let r = layout_block_level(tree, child, &space);
-    let wm = child_space.writing_mode;
-    let size = r.fragment.size_in(wm);
-    let block = if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
-    let end_side = match tree.style(child).float() {
-        Float::InlineEnd => true,
-        Float::Right => !wm.is_vertical() && !wm.is_inline_reversed(),
-        Float::Left => !wm.is_vertical() && wm.is_inline_reversed(),
-        _ => false,
-    };
-    let inline = if end_side {
-        child_space.available_inline - size.inline - r.margin.inline_end
-    } else {
-        r.margin.inline_start
-    };
-    f.children.push(ChildFragment {
-        offset: LogicalVec::new(inline, block + r.margin.block_start),
-        fragment: r.fragment,
-        margin: r.margin,
-        in_flow: false,
-    });
 }
 
 /// A block container (or a box laid out as one) whose writing mode is parallel to its
 /// containing block's.
 fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+    layout_container_with(tree, id, space, &SizeOverride::NONE)
+}
+
+fn layout_container_with<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+) -> LayoutResult {
+    layout_container_env(tree, id, space, ov, None)
+}
+
+/// `layout_container_with` for a box in its parent's block flow (`env`: where it sits in the
+/// parent's BFC), or for a box laid out on its own (`None`).
+fn layout_container_env<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+    env: Option<&mut FlowEnv>,
+) -> LayoutResult {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
     let own_wm = style.writing_mode();
@@ -388,10 +917,12 @@ fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constra
 
     // Inline axis (§10.3.3, §10.4).
     let (inline_bb, ms, me) = resolve_inline_size(tree, id, &sizing, &bm, space);
+    let inline_bb = ov.inline.map_or(inline_bb, |v| v.max(bm.border_padding_inline()));
     let content_inline = inline_bb - bm.border_padding_inline();
 
     // Block axis (§10.6.3, §10.7), before the content is known.
     let (preferred, min_b, max_b) = resolve_block_constraints(style, &sizing, &bm, space);
+    let (preferred, min_b, max_b) = ov.block_constraints((preferred, min_b, max_b), bp_block);
     // aspect-ratio (css-sizing-4 §5.1): with an auto block size, the ratio gives it from the
     // inline size, in the box that `box-sizing` names.
     let ratio = used_aspect_ratio(style.aspect_ratio(), None);
@@ -410,7 +941,32 @@ fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constra
     let own_end = CollapsedMargin::new(margin_be);
     let collapse_start = !bfc && bm.border.block_start.is_zero() && bm.padding.block_start.is_zero();
 
-    let f = layout_flow(
+    // Where the box sits in its block formatting context (float.rs). A formatting context
+    // root starts its own float context, with its content box at the origin; so does a box
+    // laid out on its own.
+    let bp_start = bm.border_padding();
+    let mut own_ctx = FloatContext::new();
+    let mut fc = match env {
+        Some(env) if !bfc => {
+            let ltr = line_left_is_start(cb_wm);
+            let border_ll = env.cb_line_left + if ltr { ms } else { env.cb_inline - ms - inline_bb };
+            let content_ll = border_ll + if ltr { bp_start.inline_start } else { bp_start.inline_end };
+            let content_top = match env.pos {
+                BlockPos::Fixed(t) => Some(t + bp_start.block_start),
+                BlockPos::Pending { .. } if !collapse_start => Some(env.pos.border_top(own_start) + bp_start.block_start),
+                BlockPos::Pending { .. } => None,
+            };
+            if let Some(ct) = content_top {
+                // Floats waiting for an ancestor's position go at this box's top border edge.
+                env.ctx.resolve(ct - bp_start.block_start);
+            }
+            FlowCtx { ctx: &mut *env.ctx, content_ll, content_top, outer: env.pos }
+        }
+        _ => FlowCtx { ctx: &mut own_ctx, content_ll: Au::ZERO, content_top: Some(Au::ZERO), outer: BlockPos::Fixed(Au::ZERO) },
+    };
+    let added_before = fc.ctx.added();
+
+    let mut f = layout_flow(
         tree,
         id,
         content_inline,
@@ -418,6 +974,7 @@ fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constra
         collapse_start,
         own_start,
         space,
+        &mut fc,
     );
 
     // The block size, now that the content is known (§10.6.3): the content's extent, which
@@ -431,7 +988,17 @@ fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constra
     // The bottom margins collapse only when the height is the content's: a min-height or
     // max-height that changes it keeps them apart (as browsers do).
     let collapse_end = end_may_collapse && clamp(auto_collapsed, min_b, max_b).max(bp_block) == auto_collapsed;
-    let content_block = if collapse_end || (f.at_start && collapse_start) { f.cursor } else { f.cursor + f.pending.resolve() };
+    let collapse_end = collapse_end && !f.clearance_through;
+    let mut content_block = if collapse_end || (f.at_start && collapse_start) { f.cursor } else { f.cursor + f.pending.resolve() };
+    if bfc {
+        // §10.6.7: "if the element has any floating descendants whose bottom margin edge is
+        // below the element's bottom content edge, then the height is increased to include
+        // those edges. Only floats that participate in this block formatting context are
+        // taken into account".
+        if let Some(b) = fc.ctx.max_bottom() {
+            content_block = content_block.max(b);
+        }
+    }
     let mut block_bb = match definite_block {
         Some(b) => b,
         None => clamp(content_block + bp_block, min_b, max_b).max(bp_block),
@@ -473,12 +1040,28 @@ fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constra
         (start, end)
     };
 
+    // Floats still waiting for this box's position: when its margins do not collapse
+    // through it, its parent will put its border box at the outer position with its start
+    // margin, so it is known now; a box they collapse through leaves them to its parent.
+    if fc.content_top.is_none() && !collapses_through {
+        let ct = fc.outer.border_top(start_margin);
+        fc.resolve(ct);
+    }
+    patch_floats(&mut fc, id, &mut f.children);
+    if !bfc {
+        node_float_free(tree, id, fc.ctx.added() == added_before);
+    }
+
+    let border_own = bm.border.convert(cb_wm, own_wm);
+    let padding_own = bm.padding.convert(cb_wm, own_wm);
+    let size_own = LogicalSize::new(inline_bb, block_bb);
+    finish_box(tree, id, own_wm, size_own, border_own, padding_own, &mut f.children, f.found, space.initial_containing_block);
     let fragment = Fragment {
         node: id,
         writing_mode: own_wm,
-        size: LogicalSize::new(inline_bb, block_bb),
-        border: bm.border.convert(cb_wm, own_wm),
-        padding: bm.padding.convert(cb_wm, own_wm),
+        size: size_own,
+        border: border_own,
+        padding: padding_own,
         children: f.children,
         first_baseline: f.first_baseline.map(|b| b + bm.border_padding().convert(cb_wm, own_wm).block_start),
         last_baseline: f.last_baseline.map(|b| b + bm.border_padding().convert(cb_wm, own_wm).block_start),
@@ -490,6 +1073,12 @@ fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constra
         end_margin,
         collapses_through,
     }
+}
+
+/// Record whether the box's last layout put floats into the float context it shares with its
+/// parent (`layout_in_flow` and `layout_block_level` read it).
+fn node_float_free<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, free: bool) {
+    tree.node(id).float_free.set(free);
 }
 
 impl Flow {
@@ -509,6 +1098,15 @@ impl Flow {
 /// TODO(orthogonal flows): §7.3's full rules for the available space (the nearest
 /// scrollport), percentages in both axes, and its intrinsic contribution (`sizing.rs`).
 fn layout_orthogonal_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+    layout_orthogonal_container_with(tree, id, space, &SizeOverride::NONE)
+}
+
+fn layout_orthogonal_container_with<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+) -> LayoutResult {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
     let own_wm = style.writing_mode();
@@ -534,6 +1132,7 @@ fn layout_orthogonal_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, spac
     };
     let tentative = ctx.preferred(sizing.block).unwrap_or_else(|| (ctx.intrinsic)().shrink_to_fit(stretch_own));
     let own_inline_bb = clamp(tentative, ctx.minimum(sizing.min_block), ctx.maximum(sizing.max_block)).max(bp_b);
+    let own_inline_bb = ov.block.map_or(own_inline_bb, |v| v.max(bp_b));
 
     // Its own block size runs along the containing block's inline axis.
     let mut none = || IntrinsicSizes::ZERO;
@@ -551,22 +1150,32 @@ fn layout_orthogonal_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, spac
     let keyword = matches!(sizing.inline, Size::MinContent | Size::MaxContent | Size::FitContent(_));
     let preferred = if keyword { None } else { ctx_i.preferred(sizing.inline) };
     let (min_i, max_i) = (ctx_i.minimum(sizing.min_inline), ctx_i.maximum(sizing.max_inline));
+    // Its own block size is the containing block's inline size here.
+    let (preferred, min_i, max_i) = SizeOverride { block: ov.inline, ..*ov }.block_constraints((preferred, min_i, max_i), bp_i);
     let definite = preferred.map(|v| clamp(v, min_i, max_i).max(bp_i));
 
-    let f = layout_flow(tree, id, own_inline_bb - bp_b, definite.map(|v| v - bp_i), false, CollapsedMargin::ZERO, space);
-    let content_block = f.cursor + f.pending.resolve();
+    // It establishes a formatting context: its own float context.
+    let mut own_ctx = FloatContext::new();
+    let mut fc = FlowCtx { ctx: &mut own_ctx, content_ll: Au::ZERO, content_top: Some(Au::ZERO), outer: BlockPos::Fixed(Au::ZERO) };
+    let mut f = layout_flow(tree, id, own_inline_bb - bp_b, definite.map(|v| v - bp_i), false, CollapsedMargin::ZERO, space, &mut fc);
+    patch_floats(&mut fc, id, &mut f.children);
+    // §10.6.7: its auto block size includes its floats.
+    let content_block = (f.cursor + f.pending.resolve()).max(fc.ctx.max_bottom().unwrap_or(Au::ZERO));
     let cb_inline_bb = definite.unwrap_or_else(|| clamp(content_block + bp_i, min_i, max_i).max(bp_i));
     let (ms, me) = match space.inline_sizing {
         InlineSizing::Stretch => solve_inline_margins(space.available_inline, cb_inline_bb, bm.margin.inline_start, bm.margin.inline_end),
         InlineSizing::ShrinkToFit => (bm.margin.inline_start.unwrap_or_default(), bm.margin.inline_end.unwrap_or_default()),
     };
     let bp_own = bm.border_padding().convert(cb_wm, own_wm);
+    let size_own = LogicalSize::new(own_inline_bb, cb_inline_bb);
+    let (border_own, padding_own) = (bm.border.convert(cb_wm, own_wm), bm.padding.convert(cb_wm, own_wm));
+    finish_box(tree, id, own_wm, size_own, border_own, padding_own, &mut f.children, f.found, space.initial_containing_block);
     let fragment = Fragment {
         node: id,
         writing_mode: own_wm,
-        size: LogicalSize::new(own_inline_bb, cb_inline_bb),
-        border: bm.border.convert(cb_wm, own_wm),
-        padding: bm.padding.convert(cb_wm, own_wm),
+        size: size_own,
+        border: border_own,
+        padding: padding_own,
         children: f.children,
         first_baseline: f.first_baseline.map(|b| b + bp_own.block_start),
         last_baseline: f.last_baseline.map(|b| b + bp_own.block_start),
@@ -584,6 +1193,15 @@ fn layout_orthogonal_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, spac
 /// ratio and style; margins as for a non-replaced box of that width. It never collapses
 /// through.
 fn layout_replaced<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+    layout_replaced_with(tree, id, space, &SizeOverride::NONE)
+}
+
+fn layout_replaced_with<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+) -> LayoutResult {
     let node = tree.node(id);
     let style = &node.style;
     let NodeKind::Replaced(natural) = node.kind else { unreachable!() };
@@ -591,7 +1209,25 @@ fn layout_replaced<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constrai
     let own_wm = style.writing_mode();
     let bm = BoxModel::resolve(style, cb_wm, space.percentage_inline);
     let fallback = space.available_inline - bm.margin.inline_start.unwrap_or_default() - bm.margin.inline_end.unwrap_or_default();
-    let c = replaced_constraints(style, cb_wm, space.percentage_inline, space.percentage_block, &bm, Some(fallback));
+    let mut c = replaced_constraints(style, cb_wm, space.percentage_inline, space.percentage_block, &bm, Some(fallback));
+    // Imposed sizes (border box, logical) become content-box physical ones.
+    let bp_phys = bm.border_padding().to_physical(cb_wm);
+    let (bp_w, bp_h) = (bp_phys.left + bp_phys.right, bp_phys.top + bp_phys.bottom);
+    let (ov_w, ov_h) = if cb_wm.is_vertical() { (ov.block, ov.inline) } else { (ov.inline, ov.block) };
+    let own_block_is_width = style.writing_mode().is_vertical();
+    if ov.own_block_from_content {
+        if own_block_is_width {
+            (c.width, c.min_width, c.max_width) = (None, Au::ZERO, Au::MAX);
+        } else {
+            (c.height, c.min_height, c.max_height) = (None, Au::ZERO, Au::MAX);
+        }
+    }
+    if let Some(w) = ov_w {
+        (c.width, c.min_width, c.max_width) = (Some((w - bp_w).non_negative()), Au::ZERO, Au::MAX);
+    }
+    if let Some(h) = ov_h {
+        (c.height, c.min_height, c.max_height) = (Some((h - bp_h).non_negative()), Au::ZERO, Au::MAX);
+    }
     let ratio = used_aspect_ratio(style.aspect_ratio(), natural.effective_ratio());
     let (w, h) = replaced_used_size(&natural, ratio, &c);
     let content = LogicalSize::from_physical(PhysicalSize::new(w, h), cb_wm);
