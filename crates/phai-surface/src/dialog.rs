@@ -585,6 +585,30 @@ impl Dialog {
         }
     }
 
+    /// The keyboard given to part `id` (its page shown), its words chosen so typing replaces them, as a window
+    /// that asks one thing opens (แทรกลิงก์ with words chosen asks the address). False: no such part, or one that
+    /// takes no keys (the focus stays where it was).
+    pub fn focus_on(&mut self, id: &str) -> bool {
+        for (pi, pg) in self.pages.iter().enumerate() {
+            for (ri, row) in pg.rows.iter().enumerate() {
+                for (ci, part) in row.iter().enumerate() {
+                    if part.id == id && part.takes_keys() {
+                        self.page = pi;
+                        self.part_focus = Some((ri, ci));
+                        match &mut self.pages[pi].rows[ri][ci].kind {
+                            PartKind::Text(e) => e.select_all(),
+                            PartKind::Number(n) => n.edit.select_all(),
+                            PartKind::List(l) => l.typed.select_all(),
+                            _ => {}
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// The parts Tab stops on, on the page shown, in reading order.
     fn focusable(&self) -> Vec<(usize, usize)> {
         let Some(pg) = self.pages.get(self.page) else { return Vec::new() };
@@ -1159,6 +1183,17 @@ mod tests {
         // no fields and no ticks: as it always was
         let plain = Dialog::confirm("a", "b", "ยกเลิก", "ตกลง").layout(&mut p, area);
         assert!(plain.fields.is_empty() && plain.ticks.is_empty() && plain.input.is_none());
+    }
+
+    #[test]
+    fn focus_on_gives_a_part_the_keys_with_its_words_chosen() {
+        let mut d = Dialog { pages: vec![parts::Page::new("p").row(vec![parts::Part::text("a", "ก", "หนึ่ง")]).row(vec![parts::Part::text("b", "ข", "สอง")])], ..Dialog::default() };
+        assert!(d.focus_on("b"));
+        assert_eq!(d.part_focus, Some((1, 0)));
+        assert!(!d.focus_on("none") && d.part_focus == Some((1, 0)), "no such part: the focus stays");
+        d.key(&mut Mono, DialogKey::Edit(crate::EditKey::Char('x')));
+        assert_eq!(d.text_of("b").as_deref(), Some("x"), "its words were chosen: typing replaced them");
+        assert_eq!(d.text_of("a").as_deref(), Some("หนึ่ง"));
     }
 
     #[test]
