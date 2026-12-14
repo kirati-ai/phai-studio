@@ -39,8 +39,8 @@ back_color = "#e5e5e5"
 [[control]]
 kind = "tabs"
 id = "pages"
-bounds = [24, 96, 512, 30]
-visible = false
+bounds = [24, 90, 512, 2]
+tab_strip = false
 tabs = ["Welcome", "Options", "Details", "Summary"]
 on_change = "page_changed"
 
