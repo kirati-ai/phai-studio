@@ -1241,6 +1241,7 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
         // a row half in view is cut at the arrows
         p.clip(Some(f.view));
     }
+    let wx = words_x(&m.items);
     for (i, item, r) in m.shown(&f) {
         if item.grid.0 > 0 {
             draw_grid(p, item, r, t, m.grid_at.get());
@@ -1255,7 +1256,7 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
         if let (Some(band), false) = (look.lit, item.is_line() || item.heading || item.off || !item.parts.is_empty() || k <= 0.5) {
             p.fill(Rect::new(paper.x + 1, r.y, paper.w - 2, r.h), band);
         }
-        draw_row(p, item, r, t, if look.lit.is_some() { 0.0 } else { k }, lit, look);
+        draw_row(p, item, r, t, if look.lit.is_some() { 0.0 } else { k }, lit, look, wx);
     }
     if let (Some(up), Some(down)) = (f.up, f.down) {
         p.clip(None);
@@ -1266,13 +1267,24 @@ pub fn draw_look(p: &mut dyn Painter, m: &Menu, area: Rect, t: &Theme, lit: &dyn
     // the side menu open, beside its row, on a sheet of its own
     if let (Some(i), Some((side, places))) = (m.sub_open, m.sub_frame(area)) {
         sheet(p, side, t, look);
+        let wx = words_x(&m.items[i].sub);
         for (s, r) in m.items[i].sub.iter().zip(places) {
             let k = lit(&s.id);
             if let (Some(band), false) = (look.lit, s.is_line() || s.heading || s.off || k <= 0.5) {
                 p.fill(Rect::new(side.x + 1, r.y, side.w - 2, r.h), band);
             }
-            draw_row(p, s, r, t, if look.lit.is_some() { 0.0 } else { k }, lit, look);
+            draw_row(p, s, r, t, if look.lit.is_some() { 0.0 } else { k }, lit, look, wx);
         }
+    }
+}
+
+/// Where a menu's words start: past the icons' column when a row of it has an icon (or a colour square), else
+/// near the edge (Word's เปลี่ยนตัวพิมพ์: no empty column, the words not floating).
+fn words_x(items: &[MenuItem]) -> i32 {
+    if items.iter().any(|i| !i.icon.is_empty() || i.is("swatch")) {
+        42
+    } else {
+        14
     }
 }
 
@@ -1457,7 +1469,8 @@ pub fn draw_tip(p: &mut dyn Painter, words: &str, near: Rect, area: Rect, t: &Th
 }
 
 /// One row of a menu at `r`, lit by `k` (0 to 1).
-fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, lit: &dyn Fn(&str) -> f32, look: &MenuLook) {
+#[allow(clippy::too_many_arguments)]
+fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, lit: &dyn Fn(&str) -> f32, look: &MenuLook, wx: i32) {
     if item.is_line() {
         p.fill(Rect::new(r.x + 8, r.y + r.h / 2, r.w - 16, 1), rgba(t.dim.0, t.dim.1, t.dim.2, 60));
         return;
@@ -1515,8 +1528,8 @@ fn draw_row(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, k: f32, li
     let face = item.face.as_str();
     let sample = if item.sample.is_empty() { String::new() } else { fit_face(p, face, &item.sample, size, false, (r.w / 3) as f32) };
     let sample_w = if sample.is_empty() { 0 } else { measure(p, face, &sample, size) as i32 };
-    let words = fit_face(p, face, &item.words, size, false, (r.w - 44 - keys_w - parts_w - dot_w - if sample_w > 0 { sample_w + 12 } else { 0 }) as f32);
-    say(p, face, &words, size, r.x + 42, base, if item.off { t.dim } else { t.text }, false);
+    let words = fit_face(p, face, &item.words, size, false, (r.w - wx - 2 - keys_w - parts_w - dot_w - if sample_w > 0 { sample_w + 12 } else { 0 }) as f32);
+    say(p, face, &words, size, r.x + wx, base, if item.off { t.dim } else { t.text }, false);
     if sample_w > 0 {
         say(p, face, &sample, size, r.right() - 10 - dot_w - keys_w - sample_w, base, t.dim, false);
     }
@@ -2249,6 +2262,25 @@ clock | อา. 6 ธ.ค.  14:05";
         assert_eq!((one.lit, one.key(area, MenuKey::Enter)), (Some(0), MenuHit::Item("x".into())));
     }
 
+    /// A menu with no icons has no empty icons' column: its words start near the edge; one icon in it, and every
+    /// row's words start past the column (Word's เปลี่ยนตัวพิมพ์ against its ค้นหา).
+    #[test]
+    fn no_icons_no_empty_column() {
+        let area = Rect::new(0, 0, 400, 600);
+        for (with_icon, want) in [(false, 14), (true, 42)] {
+            let mut first = MenuItem::new("a", "ประโยคปกติ");
+            if with_icon {
+                first = first.icon("find");
+            }
+            let m = Menu::new(vec![first, MenuItem::new("b", "ตัวพิมพ์เล็ก")], 400, 0);
+            let (_, rows) = m.places(area);
+            let mut p = Rec::default();
+            draw(&mut p, &m, area, &Theme::PHAI, &|_| 0.0);
+            let x = p.words.iter().find(|w| w.1 == "ตัวพิมพ์เล็ก").expect("drawn").2;
+            assert_eq!(x, rows[1].x + want, "icon {with_icon}");
+        }
+    }
+
     /// Each font's name in its own face, its sample dim at the row's end in the same face; a
     /// heading in the menu's own words, bold; a very long name cut to fit, measured a few times only.
     #[test]
@@ -2270,7 +2302,7 @@ clock | อา. 6 ธ.ค.  14:05";
         // the long name: cut with … to fit before its sample, and not measured 5,000 times
         let long = p.words.iter().find(|w| w.0 == "Long" && w.1.ends_with('…')).expect("the long name, cut");
         let size = crate::desktop::or_own(13.0);
-        let room = rows[6].w - 44 - (letters("สวัสดี") as f32 * size * 0.6) as i32 - 12;
+        let room = rows[6].w - (words_x(&m.items) + 2) - (letters("สวัสดี") as f32 * size * 0.6) as i32 - 12;
         assert!(letters(&long.1) as f32 * size * 0.6 <= room as f32, "it fits");
         assert!(p.measures < 200, "measured {} times", p.measures);
         // a menu without faces is drawn as before: no face asked

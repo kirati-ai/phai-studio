@@ -1083,11 +1083,10 @@ pub fn draw_with(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: 
     for ((id, words, on), r) in d.ticks.iter().zip(&l.ticks) {
         parts::draw_tick(p, *r, words, *on, radio_group(id).is_some(), false, t);
     }
-    // the pages' tabs, the page shown lit with a line under it; then its parts
+    // the pages' tabs, the page shown by the accent's line under it alone (a grey behind it too said it twice); then its parts
     let shown = d.page.min(d.pages.len().saturating_sub(1));
     for (i, (pg, r)) in d.pages.iter().zip(&l.tabs).enumerate() {
         if i == shown {
-            p.round(*r, 8.0, &mut |_, _, _| t.lit(45));
             p.fill(Rect::new(r.x + 8, r.bottom() - 3, r.w - 16, 3), rgba(t.accent.0, t.accent.1, t.accent.2, 255));
         }
         let words = fit(p, &pg.title, 13.0, false, (r.w - 12) as f32);

@@ -137,6 +137,18 @@ pub fn slider(p: &mut dyn Painter, r: Rect, v: f32, icon: &str, t: &Theme, accen
     p.round(k, 9.0, &mut |_, _, d| if d > -1.0 { rgba(0, 40, 24, 90) } else { rgba(250, 255, 252, 255) });
 }
 
+/// A slim slider (class `slim`, Word's zoom on its status bar) at `v`: a thin line, a short mark at its middle (100%),
+/// a small upright knob in the words' colour; the same place along as [`slider`]'s, so a click means the same.
+pub fn slim_slider(p: &mut dyn Painter, r: Rect, v: f32, t: &Theme) {
+    let b = slider_bar(r, false);
+    let mid = b.y + b.h / 2;
+    let line = rgba(t.dim.0, t.dim.1, t.dim.2, 150);
+    p.fill(Rect::new(b.x, mid, b.w, 1), line);
+    p.fill(Rect::new(b.x + b.w / 2, mid - 4, 1, 9), line);
+    let x = b.x + (b.w as f32 * v.clamp(0.0, 1.0)) as i32;
+    p.round(Rect::new(x - 3, mid - 7, 6, 15), 2.0, &mut |_, _, _| rgba(t.text.0, t.text.1, t.text.2, 255));
+}
+
 /// Each choice's place in a segmented choice of `n` in `r`.
 pub fn segments(r: Rect, n: usize) -> Vec<Rect> {
     let n = n.max(1) as i32;

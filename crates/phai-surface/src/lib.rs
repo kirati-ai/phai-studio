@@ -2799,6 +2799,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             // their on colour from the sheet (Phai OS's own: phai:os)
             Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
             Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
+            Kind::Slider if c.is("slim") && c.image.is_empty() => modern::slim_slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), t),
             Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
             Kind::Progress => {
                 let k = live.value.get(c.id).copied().unwrap_or(0.0);
@@ -3301,6 +3302,25 @@ mod tests {
         fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
             self.icons.push((name.to_string(), x, y, color));
         }
+    }
+
+    /// A slider of class `slim` (Word's zoom): a thin line and a knob in the words' colour where its value is, no
+    /// accent; the place a click means is the plain slider's.
+    #[test]
+    fn a_slim_slider() {
+        let controls = [Control { kind: Kind::Slider, id: "z", text: "", bounds: [0, 0, 160, 22], anchor: LEFT | TOP, class: "slim", image: "", font_size: 0, bold: false, on_click: "" }];
+        let form = Form { name: "f", title: "", size: [160, 22], controls: &controls };
+        let mut live = Live::default();
+        live.value.insert("z".into(), 0.25);
+        let t = Theme::default();
+        let mut p = Paper::new(160, 22);
+        draw(&mut p, &form, Rect::new(0, 0, 160, 22), &live, None);
+        let b = modern::slider_bar(Rect::new(0, 0, 160, 22), false);
+        let kx = b.x + (b.w as f32 * 0.25) as i32;
+        assert_eq!(p.at(kx, 11), rgba(t.text.0, t.text.1, t.text.2, 255), "the knob at a quarter");
+        let accent = rgba(t.accent.0, t.accent.1, t.accent.2, 255);
+        assert!(p.px.iter().all(|&c| c != accent), "no accent");
+        assert_eq!(modern::slider_value(Rect::new(0, 0, 160, 22), false, kx), (kx - b.x) as f32 / b.w as f32);
     }
 
     /// A button's image: a 16-pixel line icon of that name; with class `colour` Studio's colour icon instead (the
