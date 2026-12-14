@@ -43,6 +43,7 @@ pub mod page;
 pub mod path;
 pub mod pixels;
 pub mod ribbon;
+pub mod ruler;
 pub mod scaled;
 pub mod sheet;
 pub mod spring;
@@ -683,6 +684,9 @@ pub struct Live {
     pub shown: HashSet<String>,
     /// Each document's pages (a panel of class `document`), by id.
     pub docs: HashMap<String, Doc>,
+    /// Each ruler's page, margins, indents and tabs (a panel of class `ruler`, or `ruler vertical`), by id
+    /// ([`ruler`]); none: an empty ruler.
+    pub rulers: HashMap<String, ruler::Ruler>,
     /// A menu open over the form (phai-app draws it, lights its rows, and closes it).
     pub menu: Option<Menu>,
     /// A dialog open over everything, waiting for an answer (phai-app draws it and sends its button).
@@ -929,6 +933,7 @@ impl<'a> Form<'a> {
             }
         }
         self.fold(&mut rects, live);
+        self.fold_left(&mut rects, live);
         self.close_navs(&mut rects, live);
         rects
     }
@@ -1004,6 +1009,36 @@ impl<'a> Form<'a> {
             r.y -= up;
             if a & BOTTOM != 0 {
                 r.h += up;
+            }
+        }
+    }
+
+    /// **A hidden control of class `fold-left` gives its columns back** (2026-12-14, เอกสารไผ่'s ruler down the
+    /// side of the pages, shown with ไม้บรรทัด): as `fold` gives rows, across: every control anchored to the left
+    /// that starts at its right edge or past it, on rows it stands beside, moves left by its width (to the next
+    /// such control's left); one anchored to the left and the right grows by it instead. Controls above or below
+    /// it, and those anchored to the right alone, stay; nothing moves while no `fold-left` control is hidden.
+    fn fold_left(&self, rects: &mut [Rect], live: &Live) {
+        if live.hidden.is_empty() {
+            return;
+        }
+        let folded: Vec<&Control> = self.controls.iter().filter(|c| c.is("fold-left") && live.hidden.contains(c.id)).collect();
+        if folded.is_empty() {
+            return;
+        }
+        for f in folded {
+            let [fx, fy, fw, fh] = f.bounds;
+            let beside = |o: &Control| o.bounds[1] < fy + fh && o.bounds[1] + o.bounds[3] > fy;
+            let gap = self.controls.iter().filter(|o| o.id != f.id && beside(o) && o.bounds[0] >= fx + fw).map(|o| o.bounds[0]).min().map_or(fw, |x| x - fx).max(0);
+            for (c, r) in self.controls.iter().zip(rects.iter_mut()) {
+                let a = if c.anchor == 0 { LEFT | TOP } else { c.anchor };
+                if c.id == f.id || a & LEFT == 0 || !beside(c) || c.bounds[0] < fx + fw {
+                    continue;
+                }
+                r.x -= gap;
+                if a & RIGHT != 0 {
+                    r.w += gap;
+                }
             }
         }
     }
@@ -2741,6 +2776,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 Some(g) => grid::draw(p, r, g, t),
                 None => grid::draw(p, r, &grid::Grid::default(), t),
             },
+            // a word processor's ruler ([`ruler`]): the program tells it the page, margins, indents and tabs
+            Kind::Panel if c.is("ruler") => {
+                let ru = live.rulers.get(c.id).cloned().unwrap_or_else(|| ruler::Ruler { vertical: c.is("vertical"), ..Default::default() });
+                ruler::draw(p, r, &ru, t);
+            }
             // a document's pages on their desk ([`document`]); its caret and choice are drawn over
             Kind::Panel if c.is("document") => {
                 let d = live.docs.get(c.id).cloned().unwrap_or_default();
@@ -3595,6 +3635,33 @@ mod tests {
         live.hidden.insert("bcc".into());
         live.hidden.insert("bcc_label".into());
         assert_eq!(ROWS.rect_live(area, &live, "subject"), Some(Rect::new(10, 40, 380, 24)));
+    }
+
+    /// A hidden `fold-left` control (a ruler down the pages' side) gives its columns back: the pages beside it move
+    /// left and grow; what is above it (a ruler across) or anchored right stays.
+    #[test]
+    fn a_hidden_fold_left_gives_its_columns_back() {
+        static COLS: Form = Form {
+            name: "Cols",
+            title: "",
+            size: [400, 300],
+            controls: &[
+                ctl(Kind::Panel, "across", "", [20, 0, 380, 20], LEFT | TOP | RIGHT, "ruler fold", "", ""),
+                ctl(Kind::Panel, "down", "", [0, 20, 20, 260], LEFT | TOP | BOTTOM, "ruler vertical fold-left", "", ""),
+                ctl(Kind::Panel, "pages", "", [20, 20, 380, 260], LEFT | TOP | RIGHT | BOTTOM, "document", "", ""),
+                ctl(Kind::Button, "zoom", "", [350, 280, 50, 20], RIGHT | BOTTOM, "", "", ""),
+            ],
+        };
+        let area = Rect::new(0, 0, 400, 300);
+        let mut live = Live::default();
+        let shown = COLS.layout_live(area, &live);
+        live.hidden.insert("down".into());
+        let r = COLS.layout_live(area, &live);
+        assert_eq!(r[2], Rect::new(0, 20, 400, 260), "the pages take its column");
+        assert_eq!((r[0], r[3]), (shown[0], shown[3]), "above it and anchored right: stay");
+        // both hidden: the rows and the column given back
+        live.hidden.insert("across".into());
+        assert_eq!(COLS.layout_live(area, &live)[2], Rect::new(0, 0, 400, 280));
     }
 
     const fn ctl(kind: Kind, id: &'static str, text: &'static str, bounds: [i32; 4], anchor: u8, class: &'static str, image: &'static str, on_click: &'static str) -> Control<'static> {

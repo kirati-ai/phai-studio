@@ -18,7 +18,7 @@ pub const CLASSES: &[(&str, &[&str])] = &[
     ("*", &["muted", "float", "primary", "secondary", "danger", "success", "warning", "info", "solid", "soft", "outline", "ghost", "glass", "sm", "md", "lg"]),
     ("button", &["primary", "choice", "flat", "quiet", "nav", "danger", "link", "pager", "pager-page", "pager-current", "pager-gap"]),
     ("label", &["heading", "dim", "section", "right", "center", "emerald", "wrap"]),
-    ("panel", &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame", "mirror", "ribbon", "backstage"]),
+    ("panel", &["dock", "launcher", "menubar", "document", "card", "group", "chips", "line", "field", "bar", "frame", "mirror", "ribbon", "backstage", "ruler"]),
     ("group", &["group", "card"]),
     ("checkbox", &["switch"]),
     ("combo", &["segmented"]),
