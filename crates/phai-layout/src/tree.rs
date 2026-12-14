@@ -1,0 +1,275 @@
+//! The box tree: an arena of boxes, each with its style, its kind and its children.
+//!
+//! Boxes are addressed by `NodeId` (an index), so the tree has no reference cycles and a
+//! box's data sits in one `Vec`. A removed subtree gives its slots back to a free list that
+//! the next `add` takes from, so a long session that adds and removes boxes does not grow.
+
+use std::cell::Cell;
+
+use crate::cache::LayoutCache;
+use crate::geom::Au;
+use crate::style::{DisplayBox, PhaiStyle, Style};
+
+/// A box's index in its `BoxTree`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct NodeId(pub u32);
+
+impl NodeId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A run of text measured by someone else (text shaping is ล5's): until inline layout is
+/// written, a text box is laid out as one line box of these sizes, in its parent's writing
+/// mode.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct TextMetrics {
+    /// The widest unbreakable piece (min-content, css-sizing-3 §2).
+    pub min_inline: Au,
+    /// The whole run on one line (max-content).
+    pub max_inline: Au,
+    /// The line's block size.
+    pub block: Au,
+    /// The baseline, from the line's block-start edge.
+    pub baseline: Au,
+}
+
+/// A replaced element's natural size and ratio (css-images-3 §4.1: "natural dimensions"),
+/// physical. Any of them may be missing.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct NaturalSize {
+    pub width: Option<Au>,
+    pub height: Option<Au>,
+    /// Width divided by height.
+    pub ratio: Option<f32>,
+}
+
+impl NaturalSize {
+    pub fn px(width: i32, height: i32) -> Self {
+        NaturalSize { width: Some(Au::from_px(width)), height: Some(Au::from_px(height)), ratio: None }
+    }
+
+    /// The natural ratio: given, or from the natural width and height (css-images-3 §4.1).
+    pub fn effective_ratio(&self) -> Option<f32> {
+        self.ratio.or(match (self.width, self.height) {
+            (Some(w), Some(h)) if w.0 > 0 && h.0 > 0 => Some(w.0 as f32 / h.0 as f32),
+            _ => None,
+        })
+    }
+}
+
+/// What kind of box a node is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum NodeKind {
+    /// A box with children (a block container, or a box whose inner display layout lays out as
+    /// a block container until its formatting context is written).
+    Container,
+    /// Text, measured already.
+    Text(TextMetrics),
+    /// A replaced element (an image, a video...).
+    Replaced(NaturalSize),
+}
+
+/// One box.
+#[derive(Debug)]
+pub struct Node<S> {
+    pub(crate) style: S,
+    pub(crate) kind: NodeKind,
+    pub(crate) parent: Option<NodeId>,
+    pub(crate) children: Vec<NodeId>,
+    pub(crate) cache: LayoutCache,
+}
+
+/// The box tree.
+#[derive(Debug)]
+pub struct BoxTree<S: PhaiStyle = Style> {
+    nodes: Vec<Option<Node<S>>>,
+    free: Vec<u32>,
+    /// How many boxes have been laid out (not taken from the cache) so far: for tests and
+    /// for measuring.
+    pub(crate) layouts_done: Cell<u64>,
+}
+
+impl<S: PhaiStyle> Default for BoxTree<S> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<S: PhaiStyle> BoxTree<S> {
+    pub fn new() -> Self {
+        BoxTree { nodes: Vec::new(), free: Vec::new(), layouts_done: Cell::new(0) }
+    }
+
+    /// Add a box with no parent; returns its id. Takes a freed slot when there is one.
+    pub fn add(&mut self, style: S, kind: NodeKind) -> NodeId {
+        let node = Node { style, kind, parent: None, children: Vec::new(), cache: LayoutCache::default() };
+        if let Some(i) = self.free.pop() {
+            self.nodes[i as usize] = Some(node);
+            NodeId(i)
+        } else {
+            let i = u32::try_from(self.nodes.len()).expect("more than 4 billion boxes");
+            self.nodes.push(Some(node));
+            NodeId(i)
+        }
+    }
+
+    pub fn add_container(&mut self, style: S) -> NodeId {
+        self.add(style, NodeKind::Container)
+    }
+
+    pub fn add_text(&mut self, style: S, metrics: TextMetrics) -> NodeId {
+        self.add(style, NodeKind::Text(metrics))
+    }
+
+    pub fn add_replaced(&mut self, style: S, natural: NaturalSize) -> NodeId {
+        self.add(style, NodeKind::Replaced(natural))
+    }
+
+    /// Make `child` (which has no parent) the last child of `parent`.
+    pub fn append_child(&mut self, parent: NodeId, child: NodeId) {
+        let len = self.node(parent).children.len();
+        self.insert_child(parent, len, child);
+    }
+
+    /// Make `child` (which has no parent) the child of `parent` at `index`.
+    pub fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) {
+        assert!(parent != child, "a box cannot be its own child");
+        assert!(self.node(child).parent.is_none(), "the box already has a parent");
+        self.node_mut(child).parent = Some(parent);
+        self.node_mut(parent).children.insert(index, child);
+        self.mark_dirty(parent);
+    }
+
+    /// Take `child` out of its parent; it stays in the arena, with no parent, to be added
+    /// again or freed with `remove_subtree`.
+    pub fn detach(&mut self, child: NodeId) {
+        if let Some(parent) = self.node(child).parent {
+            let siblings = &mut self.node_mut(parent).children;
+            if let Some(pos) = siblings.iter().position(|&c| c == child) {
+                siblings.remove(pos);
+            }
+            self.node_mut(child).parent = None;
+            self.mark_dirty(parent);
+        }
+    }
+
+    /// Detach `id` and free it and every box under it; their ids may be given out again.
+    pub fn remove_subtree(&mut self, id: NodeId) {
+        self.detach(id);
+        let mut stack = vec![id];
+        while let Some(n) = stack.pop() {
+            if let Some(node) = self.nodes[n.index()].take() {
+                stack.extend(node.children);
+                self.free.push(n.0);
+            }
+        }
+    }
+
+    pub fn style(&self, id: NodeId) -> &S {
+        &self.node(id).style
+    }
+
+    /// Change a box's style; the box and its ancestors will be laid out again.
+    pub fn set_style(&mut self, id: NodeId, style: S) {
+        self.node_mut(id).style = style;
+        self.mark_dirty(id);
+    }
+
+    pub fn kind(&self, id: NodeId) -> NodeKind {
+        self.node(id).kind
+    }
+
+    /// Change a box's kind or content (new text metrics, an image's natural size known).
+    pub fn set_kind(&mut self, id: NodeId, kind: NodeKind) {
+        self.node_mut(id).kind = kind;
+        self.mark_dirty(id);
+    }
+
+    pub fn children(&self, id: NodeId) -> &[NodeId] {
+        &self.node(id).children
+    }
+
+    pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+        self.node(id).parent
+    }
+
+    /// Forget the kept layout of `id` and of every ancestor: O(depth). It always walks to the
+    /// root rather than stopping at a box already cleared, because a box layout never
+    /// reached (inside `display: none`) may stay cleared under a parent that is kept.
+    pub fn mark_dirty(&self, id: NodeId) {
+        let mut cur = Some(id);
+        while let Some(n) = cur {
+            let node = self.node(n);
+            node.cache.clear();
+            cur = node.parent;
+        }
+    }
+
+    /// True when the box has no kept layout result.
+    pub fn is_dirty(&self, id: NodeId) -> bool {
+        self.node(id).cache.is_empty()
+    }
+
+    /// Boxes laid out (not taken from the cache) since the tree was made.
+    pub fn layouts_done(&self) -> u64 {
+        self.layouts_done.get()
+    }
+
+    /// Slots in the arena (live and free).
+    pub fn capacity(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Live boxes.
+    pub fn len(&self) -> usize {
+        self.nodes.len() - self.free.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(crate) fn node(&self, id: NodeId) -> &Node<S> {
+        self.nodes[id.index()].as_ref().expect("a box that was removed")
+    }
+
+    fn node_mut(&mut self, id: NodeId) -> &mut Node<S> {
+        self.nodes[id.index()].as_mut().expect("a box that was removed")
+    }
+
+    /// The boxes that are `id`'s children for layout: its children, with `display: none`
+    /// ones left out and `display: contents` ones replaced by their own children
+    /// (css-display-3 §2.5), at any depth.
+    pub fn box_children(&self, id: NodeId) -> BoxChildren<'_, S> {
+        BoxChildren { tree: self, stack: vec![(id, 0)] }
+    }
+}
+
+/// Iterator of `BoxTree::box_children`. Uses its own stack for nested `display: contents`.
+pub struct BoxChildren<'a, S: PhaiStyle> {
+    tree: &'a BoxTree<S>,
+    stack: Vec<(NodeId, usize)>,
+}
+
+impl<S: PhaiStyle> Iterator for BoxChildren<'_, S> {
+    type Item = NodeId;
+    fn next(&mut self) -> Option<NodeId> {
+        loop {
+            let (parent, index) = self.stack.last_mut()?;
+            let children = &self.tree.node(*parent).children;
+            if *index >= children.len() {
+                self.stack.pop();
+                continue;
+            }
+            let child = children[*index];
+            *index += 1;
+            match self.tree.node(child).style.display_box() {
+                DisplayBox::None => continue,
+                DisplayBox::Contents => self.stack.push((child, 0)),
+                DisplayBox::Normal => return Some(child),
+            }
+        }
+    }
+}

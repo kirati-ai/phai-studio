@@ -1,0 +1,36 @@
+//! Phai's own CSS layout engine (docs/layout-plan.md in phai-browser), written from the CSS
+//! specifications: CSS 2.2 (visual formatting model, chapters 8-10), css-sizing-3/4,
+//! css-writing-modes-4, css-box-4, css-display-3.
+//!
+//! This is step ล0 and the start of ล4: geometry with writing modes (`geom`), the style trait
+//! layout reads (`style`), the box tree (`tree`), constraint spaces (`constraint`), the
+//! fragment result (`fragment`), intrinsic sizes (`sizing`), the layout cache (`cache`), and
+//! block flow with margin collapsing (`block`).
+//!
+//! ```
+//! use phai_layout::*;
+//! let mut tree: BoxTree = BoxTree::new();
+//! let root = tree.add_container(Style::default());
+//! let child = tree.add_container(Style { height: Size::px(50), ..Style::default() });
+//! tree.append_child(root, child);
+//! let doc = layout_document(&tree, root, PhysicalSize::from_px(800, 600));
+//! let boxes = doc.boxes();
+//! assert_eq!(boxes[1].border_box, PhysicalRect::new(Au(0), Au(0), Au::from_px(800), Au::from_px(50)));
+//! ```
+
+pub mod block;
+mod cache;
+pub mod constraint;
+pub mod fragment;
+pub mod geom;
+pub mod sizing;
+pub mod style;
+pub mod tree;
+
+pub use block::{layout_block_level, layout_document, solve_inline_margins, CollapsedMargin, DocumentLayout, LayoutResult};
+pub use constraint::{ConstraintSpace, InlineSizing};
+pub use fragment::{physical_boxes, ChildFragment, Fragment, PhysicalBox};
+pub use geom::*;
+pub use sizing::{intrinsic_content_sizes, intrinsic_contribution, IntrinsicSizes};
+pub use style::*;
+pub use tree::{BoxTree, NaturalSize, NodeId, NodeKind, TextMetrics};
