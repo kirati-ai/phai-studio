@@ -82,11 +82,13 @@ pub struct Piece {
     pub beside: bool,
     /// Shown dim; nothing happens when it is clicked.
     pub off: bool,
+    /// A words piece's bold line over its words ([`Piece::titled`]); empty: none.
+    pub title: String,
 }
 
 impl Piece {
     fn new(id: &str, kind: PieceKind) -> Piece {
-        Piece { id: id.into(), kind, beside: false, off: false }
+        Piece { id: id.into(), kind, beside: false, off: false, title: String::new() }
     }
     pub fn heading(words: &str) -> Piece {
         Piece::new("", PieceKind::Heading(words.into()))
@@ -116,6 +118,11 @@ impl Piece {
     /// An id for a heading or a words line, so the program changes its words ([`Sheet::set_text`]).
     pub fn named(mut self, id: &str) -> Piece {
         self.id = id.into();
+        self
+    }
+    /// A bold line over a words piece's lines (Word's ข้อมูล: ป้องกันเอกสาร over what it does, beside its big button).
+    pub fn titled(mut self, title: &str) -> Piece {
+        self.title = title.into();
         self
     }
     /// In the same row as the piece before it, to its right.
@@ -341,7 +348,8 @@ pub fn place_of(z: f32) -> f32 {
 fn size_of(p: &mut dyn Painter, piece: &Piece, room: i32) -> (i32, i32) {
     match &piece.kind {
         PieceKind::Heading(_) => (room, u(30)),
-        PieceKind::Words(_) => (room, u(22)),
+        // its lines (split at a line's end), the title's over them
+        PieceKind::Words(w) => (room, u(20) * (w.split('\n').count() as i32 + i32::from(!piece.title.is_empty())) + u(2)),
         PieceKind::Big { .. } => (u(84).min(room), u(84)),
         PieceKind::Number { label, .. } => ((label_w(p, label) + u(80)).min(room), u(30)),
         PieceKind::Text { .. } => (room, u(30)),
@@ -804,8 +812,18 @@ fn draw_piece(p: &mut dyn Painter, r: Rect, piece: &Piece, k: f32, t: &Theme, li
             }
         }
         PieceKind::Words(w) => {
-            let s = fit(p, w, small(), false, r.w as f32);
-            p.text(&s, small(), r.x, base(r, small()), t.dim, false);
+            let mut y = r.y;
+            if !piece.title.is_empty() {
+                let s = fit(p, &piece.title, words(), true, r.w as f32);
+                p.text(&s, words(), r.x, base(Rect::new(r.x, y, r.w, u(20)), words()), t.text, true);
+                y += u(20);
+            }
+            for line in w.split('\n') {
+                let row = Rect::new(r.x, y, r.w, if w.contains('\n') || !piece.title.is_empty() { u(20) } else { r.h });
+                let s = fit(p, line, small(), false, r.w as f32);
+                p.text(&s, small(), r.x, base(row, small()), t.dim, false);
+                y += u(20);
+            }
         }
         PieceKind::Big { words: w, icon } => {
             let rim = rgba(t.rim.0, t.rim.1, t.rim.2, if k > 0.01 { 160 } else { 90 });
@@ -948,6 +966,29 @@ mod tests {
 
     fn sheet(st: &State) -> &Sheet {
         st.sheet("print").unwrap()
+    }
+
+    /// Word's ข้อมูล: a big button with a card of words beside it, its bold title over lines; the row as tall as the
+    /// taller, the words all drawn, the title first.
+    #[test]
+    fn words_under_a_title_beside_a_big_button() {
+        let r = Rect::new(0, 0, 1360, 800);
+        let mut st = State { page: "info".into(), ..State::default() };
+        st.set_sheet(
+            Sheet::new("info")
+                .piece(Piece::big("protect", "ป้องกันเอกสาร", "lock"))
+                .piece(Piece::words("ใส่รหัสผ่าน\nหรือจำกัดการแก้ไข\nให้แก้ได้บางส่วน").titled("ป้องกันเอกสาร").beside())
+                .piece(Piece::words("บรรทัดเดียว")),
+        );
+        let (pl, p) = drawn(r, &st, "t.info");
+        let big = rect_of(&pl, &Part::Piece(0));
+        let card = rect_of(&pl, &Part::Piece(1));
+        assert_eq!(card.h, u(20) * 4 + u(2), "a title and three lines");
+        assert!(card.x > big.right() && card.y >= big.y && card.bottom() <= big.bottom(), "beside it, in its row");
+        assert!(rect_of(&pl, &Part::Piece(2)).y >= big.bottom(), "the next row under the taller");
+        let at = |w: &str| p.words.iter().position(|x| x == w).unwrap_or_else(|| panic!("{w}: {:?}", p.words));
+        assert!(at("ป้องกันเอกสาร") < at("ใส่รหัสผ่าน") && at("ใส่รหัสผ่าน") < at("ให้แก้ได้บางส่วน"));
+        assert_eq!(rect_of(&pl, &Part::Piece(2)).h, u(22), "one line without a title: as before");
     }
 
     #[test]

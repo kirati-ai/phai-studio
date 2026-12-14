@@ -1256,6 +1256,9 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   · `pick` (`choices` แต่ละอันมี `icon` `words` `detail`; `chosen`) · `link`; ทุกชนิดมี `beside` (อยู่ข้างชิ้นก่อนหน้า) และ
   `off` (จาง) pick ที่ไม่มี choices โปรแกรมเติมเองตอนรัน (เครื่องพิมพ์) ชนิดที่ไม่รู้จัก ชนิดที่ต้องมี id แต่ไม่มี และ id ซ้ำ
   Studio ไม่รับพร้อมบอกชื่อหน้า กดแล้ว Backstage ส่ง `Press::Pressed(id)` `Changed(id)` `Pick(id)` ให้โปรแกรม
+  `words` มีหลายบรรทัดได้ (`\n`) และมี `title` (บรรทัดตัวหนาบนสุด) วางข้าง `big` ด้วย `beside` ได้การ์ดแบบหน้า ข้อมูล ของ Word
+  (2026-12-14, เอกสารไผ่) · task pane มีแท็บใต้ช่องค้นหา (`State::tabs`, `Press::Tab`) · drop-down มีภาพหน้าคำ
+  (`Dialog::set_pictures`) · `set_choice` ของรายการเลื่อนให้แถวที่เลือกอยู่กลาง · ปุ่มใหญ่ของ ribbon ไอคอน 32 px
 - **ปุ่มที่ใช้ไอคอนสีของ Studio (class `colour`, 2026-12-14, แถบสถานะของเอกสารไผ่)**: `image` ของปุ่มปกติเป็นไอคอนเส้น 16 px;
   ใส่ class `colour` แล้ว `image` เป็นชื่อไอคอนสีใน `ribbon-icons` (เช่น `web-layout`) วาดขนาด 16 px
   งานหน้าต่าง: `Dialog::clear` (ไม่หรี่หน้าต่างข้างหลัง), `dodge` (การ์ดหลบที่ที่ให้), `focus_on(id)`; task pane: `Row::marked`, `State::foot`

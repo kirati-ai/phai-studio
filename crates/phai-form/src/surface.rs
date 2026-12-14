@@ -654,6 +654,9 @@ fn sheets(w: &mut String, f: &FormFile) {
             if matches!(p.kind.as_str(), "heading" | "words") && !p.id.is_empty() {
                 piece.push_str(&format!(".named({id})"));
             }
+            if p.kind == "words" && !p.title.is_empty() {
+                piece.push_str(&format!(".titled({})", lit(&p.title)));
+            }
             if p.beside {
                 piece.push_str(".beside()");
             }
@@ -887,6 +890,12 @@ maximized = false
         let code = generate(&sheet, "browser.phf");
         assert!(code.contains("pub fn sheet_export() -> phai_surface::backstage::Sheet {"), "{code}");
         assert!(code.contains(r#".piece(Piece::words("เก็บหน้าตาไว้ครบ").named("ex_note"))"#), "{code}");
+        // words of several lines under a bold title (Word's ข้อมูล: a card beside its big button)
+        let mut card = sheet.clone();
+        card.sheet[0].pieces[1].label = "บรรทัดหนึ่ง\nบรรทัดสอง".into();
+        card.sheet[0].pieces[1].title = "ป้องกันเอกสาร".into();
+        assert!(generate(&card, "browser.phf").contains(r#".piece(Piece::words("บรรทัดหนึ่ง\nบรรทัดสอง").named("ex_note").titled("ป้องกันเอกสาร"))"#));
+        assert_eq!(FormFile::parse(&card.to_toml()).unwrap().sheet, card.sheet, "a title and lines written as read");
         assert!(code.contains(r#".piece(Piece::number("ex_n", "สำเนา:", 1.0, 1.0, 9.0).beside())"#), "{code}");
         assert!(code.contains(r#".piece(Piece::pick("ex_kind", vec![Choice::new("save", "เอกสาร Word (.docx)", "เปิดได้ทุกที่")], 0))"#), "{code}");
         assert_eq!(FormFile::parse(&sheet.to_toml()).unwrap().sheet, sheet.sheet, "written as read");

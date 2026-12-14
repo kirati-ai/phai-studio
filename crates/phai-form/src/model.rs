@@ -73,6 +73,9 @@ pub struct SheetPieceForm {
     pub choices: Vec<SheetChoiceForm>,
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub chosen: usize,
+    /// A words piece's bold first line over its words (Word's ข้อมูล: ป้องกันเอกสาร over what it does).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     /// In the same row as the piece before it, to its right.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beside: bool,
