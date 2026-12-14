@@ -38,6 +38,10 @@ pub struct ConstraintSpace {
     /// The parent requires the box to establish an independent formatting context (the root
     /// element, flex and grid items, floats...), whatever its own style says.
     pub establishes_bfc: bool,
+    /// (block-start, block-end): the box is in flow in a parent that has no border or padding on
+    /// that side and is not an independent formatting context, so a `stretch` block size treats
+    /// that margin as zero (css-sizing-3 "Stretch-fit Sizing").
+    pub stretch_margins_adjoin: (bool, bool),
     /// The initial containing block (the viewport), for orthogonal flows whose available
     /// inline size is not otherwise definite (css-writing-modes-4 §7.3).
     pub initial_containing_block: PhysicalSize,
@@ -55,6 +59,7 @@ impl ConstraintSpace {
             percentage_block: block,
             inline_sizing: InlineSizing::Stretch,
             establishes_bfc: false,
+            stretch_margins_adjoin: (false, false),
             initial_containing_block: icb,
         }
     }

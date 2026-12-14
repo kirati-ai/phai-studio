@@ -1,0 +1,293 @@
+//! Alignment (css-grid-2 §10, css-align-3): justify/align-self and -items, auto margins,
+//! justify/align-content on the tracks, baselines, and writing modes.
+
+mod common;
+mod grid_util;
+use common::*;
+use grid_util::*;
+
+fn cell() -> Style {
+    g(&[tp(200)], &[tp(100)])
+}
+
+#[test]
+fn items_stretch_by_default() {
+    let (t, _, k) = build(cell(), vec![Style::default()]);
+    assert_eq!(t.layout800().r(k[0]), (0.0, 0.0, 200.0, 100.0));
+}
+
+#[test]
+fn justify_items_center() {
+    let c = Style { justify_items: SelfAlignment::new(SelfPosition::Center), ..cell() };
+    let (t, _, k) = build(c, vec![sized(50, 10)]);
+    assert_eq!(t.layout800().r(k[0]).0, 75.0);
+}
+
+#[test]
+fn justify_self_overrides_justify_items() {
+    let c = Style { justify_items: SelfAlignment::new(SelfPosition::Center), ..cell() };
+    let (t, _, k) = build(c, vec![js(sized(50, 10), SelfPosition::End)]);
+    assert_eq!(t.layout800().r(k[0]).0, 150.0);
+}
+
+#[test]
+fn align_self_center() {
+    let (t, _, k) = build(cell(), vec![als(sized(50, 20), SelfPosition::Center)]);
+    assert_eq!(t.layout800().r(k[0]).1, 40.0);
+}
+
+#[test]
+fn align_items_end() {
+    let c = Style { align_items: SelfAlignment::new(SelfPosition::End), ..cell() };
+    let (t, _, k) = build(c, vec![sized(50, 20)]);
+    assert_eq!(t.layout800().r(k[0]).1, 80.0);
+}
+
+#[test]
+fn non_stretch_alignment_sizes_to_content() {
+    let mut t = T::root();
+    let c = t.add(t.root, cell());
+    let a = text_item(&mut t, c, js(als(Style::default(), SelfPosition::Start), SelfPosition::Start), 30, 80, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(a), (0.0, 0.0, 80.0, 10.0));
+}
+
+#[test]
+fn stretch_respects_max_size() {
+    let (t, _, k) = build(cell(), vec![Style { max_width: Size::px(50), max_height: Size::px(30), ..Style::default() }]);
+    assert_eq!(t.layout800().r(k[0]), (0.0, 0.0, 50.0, 30.0));
+}
+
+#[test]
+fn fixed_size_does_not_stretch() {
+    let (t, _, k) = build(cell(), vec![als(sized(-1, 20), SelfPosition::Stretch)]);
+    assert_eq!(t.layout800().r(k[0]), (0.0, 0.0, 200.0, 20.0));
+}
+
+#[test]
+fn auto_margins_center_in_the_area() {
+    let (t, _, k) = build(cell(), vec![Style { margin: auto_inline(), ..sized(50, 10) }]);
+    assert_eq!(t.layout800().r(k[0]).0, 75.0);
+}
+
+#[test]
+fn an_auto_start_margin_pushes_to_the_end() {
+    let m = PhysicalSides::new(Margin::px(0), Margin::px(0), Margin::px(0), Margin::Auto);
+    let (t, _, k) = build(cell(), vec![Style { margin: m, ..sized(50, 10) }]);
+    assert_eq!(t.layout800().r(k[0]).0, 150.0);
+}
+
+#[test]
+fn block_auto_margins_center_vertically() {
+    let m = PhysicalSides::new(Margin::Auto, Margin::px(0), Margin::Auto, Margin::px(0));
+    let (t, _, k) = build(cell(), vec![Style { margin: m, ..sized(50, 20) }]);
+    assert_eq!(t.layout800().r(k[0]).1, 40.0);
+}
+
+#[test]
+fn auto_margins_of_an_overflowing_item_are_zero() {
+    let (t, _, k) = build(cell(), vec![Style { margin: auto_inline(), ..sized(300, 10) }]);
+    assert_eq!(t.layout800().r(k[0]).0, 0.0);
+}
+
+#[test]
+fn auto_margins_stop_stretching() {
+    let mut t = T::root();
+    let c = t.add(t.root, cell());
+    let a = text_item(&mut t, c, Style { margin: auto_inline(), ..Style::default() }, 30, 80, 10);
+    let l = t.layout800();
+    assert_eq!((l.r(a).0, l.r(a).2), (60.0, 80.0));
+}
+
+#[test]
+fn unsafe_center_overflows_both_sides() {
+    let c = Style { justify_items: SelfAlignment::new(SelfPosition::Center), ..cell() };
+    let (t, _, k) = build(c, vec![sized(300, 10)]);
+    assert_eq!(t.layout800().r(k[0]).0, -50.0);
+}
+
+#[test]
+fn safe_center_keeps_the_start_in_view() {
+    let s = Style { justify_self: SelfAlignment { position: SelfPosition::Center, safety: AlignSafety::Safe }, ..sized(300, 10) };
+    let (t, _, k) = build(cell(), vec![s]);
+    assert_eq!(t.layout800().r(k[0]).0, 0.0);
+}
+
+#[test]
+fn replaced_items_align_to_start_by_default() {
+    // `normal` "behaves as start" for boxes with a preferred aspect ratio.
+    let mut t = T::root();
+    let c = t.add(t.root, cell());
+    let img = t.add_replaced(c, Style::default(), NaturalSize::px(50, 40));
+    assert_eq!(t.layout800().r(img), (0.0, 0.0, 50.0, 40.0));
+}
+
+#[test]
+fn self_start_follows_the_items_direction() {
+    let s = Style { writing_mode: RTL, ..js(sized(50, 10), SelfPosition::SelfStart) };
+    let (t, _, k) = build(cell(), vec![s]);
+    assert_eq!(t.layout800().r(k[0]).0, 150.0);
+}
+
+#[test]
+fn left_and_right_in_an_rtl_grid() {
+    let c = Style { writing_mode: RTL, ..g(&[tp(200), tp(200)], &[]) };
+    let (t, _, k) = build(c, vec![js(sized(50, 10), SelfPosition::Left), js(sized(50, 10), SelfPosition::Right)]);
+    let l = t.layout800();
+    // Column 1 is 600..800, column 2 is 400..600.
+    assert_eq!(l.r(k[0]).0, 600.0);
+    assert_eq!(l.r(k[1]).0, 550.0);
+}
+
+#[test]
+fn rtl_grid_runs_right_to_left() {
+    let c = Style { writing_mode: RTL, ..g(&[tp(100), tp(200)], &[]) };
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[0]).2), (700.0, 100.0));
+    assert_eq!((l.r(k[1]).0, l.r(k[1]).2), (500.0, 200.0));
+}
+
+#[test]
+fn vertical_rl_grid_columns_run_down() {
+    let c = Style { writing_mode: VRL, ..g(&[tp(100), tp(200)], &[]) };
+    let item = Style { writing_mode: VRL, ..sized(30, -1) };
+    let (t, c, k) = build(c, vec![item.clone(), item]);
+    let l = t.layout800();
+    assert_eq!(l.r(c), (0.0, 0.0, 30.0, 300.0));
+    assert_eq!(l.r(k[0]), (0.0, 0.0, 30.0, 100.0));
+    assert_eq!(l.r(k[1]), (0.0, 100.0, 30.0, 200.0));
+}
+
+#[test]
+fn justify_content_center_moves_the_tracks() {
+    let (t, _, k) = build_n(jc(g(&[tp(100), tp(100)], &[]), ContentPosition::Center), 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[1]).0), (300.0, 400.0));
+}
+
+#[test]
+fn justify_content_end() {
+    let (t, _, k) = build_n(jc(g(&[tp(100), tp(100)], &[]), ContentPosition::End), 2);
+    assert_eq!(t.layout800().r(k[0]).0, 600.0);
+}
+
+#[test]
+fn justify_content_space_between() {
+    let (t, _, k) = build_n(jc(g(&[tp(100), tp(100), tp(100)], &[]), ContentPosition::SpaceBetween), 3);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[1]).0, l.r(k[2]).0), (0.0, 350.0, 700.0));
+}
+
+#[test]
+fn justify_content_space_around() {
+    let (t, _, k) = build_n(jc(g(&[tp(100), tp(100)], &[]), ContentPosition::SpaceAround), 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[1]).0), (150.0, 550.0));
+}
+
+#[test]
+fn justify_content_space_evenly() {
+    let (t, _, k) = build_n(jc(g(&[tp(100), tp(100)], &[]), ContentPosition::SpaceEvenly), 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[1]).0), (200.0, 500.0));
+}
+
+#[test]
+fn space_between_with_one_track_falls_back_to_start() {
+    let (t, _, k) = build_n(jc(g(&[tp(100)], &[]), ContentPosition::SpaceBetween), 1);
+    assert_eq!(t.layout800().r(k[0]).0, 0.0);
+}
+
+#[test]
+fn align_content_end() {
+    let c = ac(Style { height: Size::px(300), ..g(&[tp(100)], &[tp(50)]) }, ContentPosition::End);
+    let (t, _, k) = build_n(c, 1);
+    assert_eq!(t.layout800().r(k[0]).1, 250.0);
+}
+
+#[test]
+fn align_content_center_with_a_gap() {
+    let c = ac(Style { height: Size::px(300), row_gap: LengthPercentage::px(20), ..g(&[tp(100)], &[tp(50), tp(50)]) }, ContentPosition::Center);
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).1, l.r(k[1]).1), (90.0, 160.0));
+}
+
+#[test]
+fn distributed_space_widens_a_spanning_area() {
+    // "the spanning item's grid area is increased to accommodate the extra space assigned to
+    // the gutters due to alignment".
+    let (t, _, k) = build(jc(g(&[tp(100), tp(100)], &[]), ContentPosition::SpaceBetween), vec![col_span(Style::default(), 2)]);
+    assert_eq!(t.layout800().r(k[0]).2, 800.0);
+}
+
+#[test]
+fn baseline_alignment_shifts_the_item_with_the_higher_baseline() {
+    // A: baseline 16; B: padding-top 10, baseline 26. A moves down 10; the row is 30.
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[tp(100), tp(100)], &[]));
+    let a = text_item(&mut t, c, als(Style::default(), SelfPosition::Baseline), 10, 50, 20);
+    let b = text_item(&mut t, c, als(Style { padding: PhysicalSides::new(LengthPercentage::px(10), LengthPercentage::ZERO, LengthPercentage::ZERO, LengthPercentage::ZERO), ..Style::default() }, SelfPosition::Baseline), 10, 50, 20);
+    let l = t.layout800();
+    assert_eq!(l.r(a).1, 10.0);
+    assert_eq!(l.r(b).1, 0.0);
+    assert_eq!(l.r(c).3, 30.0);
+}
+
+#[test]
+fn last_baseline_alignment_from_the_bottom() {
+    let p = |top: i32, bottom: i32| PhysicalSides::new(LengthPercentage::px(top), LengthPercentage::ZERO, LengthPercentage::px(bottom), LengthPercentage::ZERO);
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[tp(100), tp(100)], &[]));
+    let a = text_item(&mut t, c, als(Style { padding: p(10, 0), ..Style::default() }, SelfPosition::LastBaseline), 10, 50, 20);
+    let b = text_item(&mut t, c, als(Style { padding: p(0, 10), ..Style::default() }, SelfPosition::LastBaseline), 10, 50, 20);
+    let l = t.layout800();
+    // Baselines 4 and 14 above the bottoms: the row is 40, B moves down 10.
+    assert_eq!(l.r(c).3, 40.0);
+    assert_eq!(l.r(a).1, 0.0);
+    assert_eq!(l.r(b).1, 10.0);
+}
+
+#[test]
+fn baseline_items_in_different_rows_do_not_share() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[tp(100)], &[]));
+    let a = text_item(&mut t, c, als(Style::default(), SelfPosition::Baseline), 10, 50, 20);
+    let b = text_item(&mut t, c, als(Style { padding: pad(10), ..Style::default() }, SelfPosition::Baseline), 10, 50, 20);
+    let l = t.layout800();
+    assert_eq!((l.r(a).1, l.r(b).1), (0.0, 20.0));
+}
+
+#[test]
+fn container_first_baseline_from_the_first_row() {
+    let mut t = T::root();
+    let c = t.add(t.root, Style { padding: pad(5), ..g(&[tp(100)], &[]) });
+    text_item(&mut t, c, Style::default(), 10, 50, 20);
+    text_item(&mut t, c, Style::default(), 10, 50, 30);
+    let l = t.layout800();
+    let f = l.child_of(t.root, c).fragment;
+    assert_eq!(f.first_baseline, Some(px(21)));
+    // The last row starts at 20: its item's baseline is 24 into it.
+    assert_eq!(f.last_baseline, Some(px(5 + 20 + 24)));
+}
+
+#[test]
+fn container_baseline_prefers_baseline_aligned_items() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[tp(100), tp(100)], &[]));
+    text_item(&mut t, c, Style::default(), 10, 50, 40);
+    text_item(&mut t, c, als(Style::default(), SelfPosition::Baseline), 10, 50, 20);
+    let l = t.layout800();
+    let f = l.child_of(t.root, c).fragment;
+    assert_eq!(f.first_baseline, Some(px(16)));
+}
+
+#[test]
+fn an_empty_grid_has_no_baseline() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[tp(100)], &[]));
+    let l = t.layout800();
+    assert_eq!(l.child_of(t.root, c).fragment.first_baseline, None);
+    assert_eq!(l.r(c).3, 0.0);
+}

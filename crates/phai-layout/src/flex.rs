@@ -16,14 +16,18 @@
 //! runs the spec's rounds as written for short lines and in O(n log n) for long ones
 //! (`freeze_loop_fast`, checked against the loop as written).
 //!
-//! TODO(ล2): fragmentation (§10); `align-content: baseline`. The static position of absolutely
-//! positioned children is given here (§4.1); positioned layout (ล4) places them.
+//! Absolutely positioned children get their static position here (§4.1) and, with what the
+//! items hand up, go to `positioned::finish_box`, which lays them out in their containing
+//! block (this container when it is positioned).
+//!
+//! TODO(ล2): fragmentation (§10); `align-content: baseline`.
 
 use std::sync::Arc;
 
 use crate::block::{layout_block_level, layout_overridden, resolve_block_constraints, resolve_inline_size, solve_inline_margins, CollapsedMargin, LayoutResult, SizeOverride};
 use crate::constraint::{ConstraintSpace, InlineSizing};
 use crate::fragment::{ChildFragment, Fragment};
+use crate::positioned::{finish_box, FoundOutOfFlow};
 use crate::geom::{Au, Direction, LogicalSide, LogicalSides, LogicalSize, LogicalVec, PhysicalSize, WritingMode};
 use crate::sizing::{
     clamp, intrinsic_content_sizes, intrinsic_contribution, to_border_box, used_aspect_ratio, AxisContext, BoxModel,
@@ -175,6 +179,9 @@ struct FlexOutput {
     content_block: Au,
     first_baseline: Option<Au>,
     last_baseline: Option<Au>,
+    /// Absolutely positioned children (with their static positions) and items that hand up
+    /// positioned boxes, for `positioned::finish_box`.
+    found: FoundOutOfFlow,
 }
 
 /// The container while its items are laid out.
@@ -194,12 +201,32 @@ struct Flex<'a, S: PhaiStyle> {
 
 /// Lay out the flex container `id` (css-flexbox-1 §9) under `space`, with sizes imposed by
 /// its own parent when it is itself a flex item (`ov`).
-pub(crate) fn layout_flex<S: PhaiStyle>(
-    tree: &BoxTree<S>,
-    id: NodeId,
-    space: &ConstraintSpace,
-    ov: &SizeOverride,
-) -> LayoutResult {
+/// A flex or grid container's own box in its containing block: its inline size (border box),
+/// its block size when definite, its block min/max, all in its own writing mode, and the
+/// inner (content-box) sizes its children are laid out in. An orthogonal container's inline
+/// axis runs along the containing block's block axis.
+pub(crate) struct OwnBox {
+    pub cb_wm: WritingMode,
+    pub wm: WritingMode,
+    pub bm: BoxModel,
+    pub sp: ConstraintSpace,
+    pub orthogonal: bool,
+    pub inline_bb: Au,
+    pub block_def: Option<Au>,
+    pub min_b: Au,
+    pub max_b: Au,
+    pub bp_b: Au,
+    pub ms: Au,
+    pub me: Au,
+    pub margin_bs: Au,
+    pub margin_be: Au,
+    pub inner_inline: Au,
+    pub inner_block: Option<Au>,
+    pub min_block: Au,
+    pub max_block: Au,
+}
+
+pub(crate) fn own_box<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> OwnBox {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
     let wm = style.writing_mode();
@@ -271,6 +298,58 @@ pub(crate) fn layout_flex<S: PhaiStyle>(
     let min_block = (own_min_b - own_bp_b).non_negative();
     let max_block = if own_max_b == Au::MAX { Au::MAX } else { (own_max_b - own_bp_b).non_negative() };
 
+    OwnBox {
+        cb_wm,
+        wm,
+        bm,
+        sp,
+        orthogonal,
+        inline_bb: own_inline_bb,
+        block_def: own_block_def,
+        min_b: own_min_b,
+        max_b: own_max_b,
+        bp_b: own_bp_b,
+        ms,
+        me,
+        margin_bs,
+        margin_be,
+        inner_inline,
+        inner_block,
+        min_block,
+        max_block,
+    }
+}
+
+impl OwnBox {
+    /// The used border-box block size, given the content's block size when it is not definite.
+    pub fn block_bb(&self, content_block: Au) -> Au {
+        match self.block_def {
+            Some(b) => b,
+            None => clamp(content_block + self.bp_b, self.min_b, self.max_b).max(self.bp_b),
+        }
+    }
+
+    /// The inline margins: an orthogonal box stretched in its containing block solves them
+    /// once its block size (which runs along that inline axis) is known.
+    pub fn inline_margins(&self, space: &ConstraintSpace, ov: &SizeOverride, block_bb: Au) -> (Au, Au) {
+        if self.orthogonal && self.sp.inline_sizing == InlineSizing::Stretch && ov.inline.is_none() {
+            solve_inline_margins(space.available_inline, block_bb, self.bm.margin.inline_start, self.bm.margin.inline_end)
+        } else {
+            (self.ms, self.me)
+        }
+    }
+}
+
+pub(crate) fn layout_flex<S: PhaiStyle>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+) -> LayoutResult {
+    let style = tree.style(id);
+    let ob = own_box(tree, id, space, ov);
+    let (cb_wm, wm, bm) = (ob.cb_wm, ob.wm, ob.bm);
+    let (inner_inline, inner_block, min_block, max_block) = (ob.inner_inline, ob.inner_block, ob.min_block, ob.max_block);
     let axes = Axes::new(style);
     let main_gap_lp = if axes.row { style.column_gap() } else { style.row_gap() };
     let cross_gap_lp = if axes.row { style.row_gap() } else { style.column_gap() };
@@ -293,23 +372,23 @@ pub(crate) fn layout_flex<S: PhaiStyle>(
     };
     let out = flex.run(id);
 
-    let block_bb = match own_block_def {
-        Some(b) => b,
-        None => clamp(out.content_block + own_bp_b, own_min_b, own_max_b).max(own_bp_b),
-    };
-    let (ms, me) = if orthogonal && sp.inline_sizing == InlineSizing::Stretch && ov.inline.is_none() {
-        solve_inline_margins(space.available_inline, block_bb, bm.margin.inline_start, bm.margin.inline_end)
-    } else {
-        (ms, me)
-    };
+    let block_bb = ob.block_bb(out.content_block);
+    let (ms, me) = ob.inline_margins(space, ov, block_bb);
+    let (own_inline_bb, margin_bs, margin_be) = (ob.inline_bb, ob.margin_bs, ob.margin_be);
     let bp_own = bm.border_padding().convert(cb_wm, wm);
+    let (border, padding) = (bm.border.convert(cb_wm, wm), bm.padding.convert(cb_wm, wm));
+    let size = LogicalSize::new(own_inline_bb, block_bb);
+    let mut children = out.children;
+    // Positioned boxes found here go to their containing block: this container when it is
+    // positioned, else up to the parent (positioned.rs).
+    finish_box(tree, id, wm, size, border, padding, &mut children, out.found, space.initial_containing_block);
     let fragment = Fragment {
         node: id,
         writing_mode: wm,
-        size: LogicalSize::new(own_inline_bb, block_bb),
-        border: bm.border.convert(cb_wm, wm),
-        padding: bm.padding.convert(cb_wm, wm),
-        children: out.children,
+        size,
+        border,
+        padding,
+        children,
         first_baseline: out.first_baseline.map(|b| b + bp_own.block_start),
         last_baseline: out.last_baseline.map(|b| b + bp_own.block_start),
     };
@@ -881,7 +960,8 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
         // Place the fragments.
         let (c_main, c_cross) = (main_size, cross_size);
         let (ms, mc) = (self.axes.main_sides(), self.axes.cross_sides());
-        let mut children = Vec::with_capacity(items.len() + abspos.len());
+        let mut children = Vec::with_capacity(items.len());
+        let mut found = FoundOutOfFlow::default();
         let mut placed: Vec<Option<usize>> = vec![None; items.len()];
         for line in &lines {
             for &i in &line.items {
@@ -902,15 +982,21 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
                 set_side(&mut margin, mc.0, it.used_margin[2]);
                 set_side(&mut margin, mc.1, it.used_margin[3]);
                 placed[i] = Some(children.len());
+                if it.text.is_none() {
+                    self.restore_out_of_flow(it);
+                    if !tree.node(it.id).out_of_flow.borrow().is_empty() {
+                        found.from_children.push((children.len(), it.id));
+                    }
+                }
                 children.push(ChildFragment { offset, fragment: r.fragment.clone(), margin, in_flow: true });
             }
         }
         let content_block = if self.axes.row { c_cross } else { c_main };
         let (first_baseline, last_baseline) = self.container_baselines(&items, &lines, &placed, &children);
         for child in abspos {
-            children.push(self.place_abspos(child, c_main, c_cross));
+            found.own.push((child, self.static_position(child, c_main, c_cross)));
         }
-        FlexOutput { children, content_block, first_baseline, last_baseline }
+        FlexOutput { children, content_block, first_baseline, last_baseline, found }
     }
 
     /// Steps 2-10: lines, flexible lengths, hypothetical cross sizes, line cross sizes and
@@ -1222,7 +1308,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
         let self_end = if own_start_is_cross_start { free } else { Au::ZERO };
         let mut safe_forced = false;
         let pos = match it.align.position {
-            Auto | Normal | Stretch | FlexStart => Au::ZERO,
+            Auto | Normal | Stretch | FlexStart | Left | Right => Au::ZERO,
             FlexEnd => free,
             Center => free / 2,
             Start => start,
@@ -1360,8 +1446,10 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
     /// of the child would be positioned if it were the sole flex item in the flex container,
     /// assuming both the child and the flex container were fixed-size boxes of their used
     /// size. (For this purpose, the child's auto margins are treated as zero.)" In the cross
-    /// axis it is aligned by align-self within the content box (css-align-3 §6.2).
-    fn place_abspos(&self, child: NodeId, c_main: Au, c_cross: Au) -> ChildFragment {
+    /// axis it is aligned by align-self within the content box (css-align-3 §6.2). Returns the
+    /// corner of its margin box at the inline-start and block-start sides, from the content
+    /// box, which positioned layout takes as its static position.
+    fn static_position(&self, child: NodeId, c_main: Au, c_cross: Au) -> LogicalVec {
         let wm = self.wm();
         let (inline, block) = if self.axes.row { (c_main, c_cross) } else { (c_cross, c_main) };
         let mut space = ConstraintSpace::new(wm, inline, Some(block), self.item_space.initial_containing_block);
@@ -1391,7 +1479,18 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
         let main_off = if self.axes.main_reversed { c_main - main_pos - self.axes.main(size) } else { main_pos };
         let cross_off = if self.axes.cross_reversed { c_cross - cross_pos - self.axes.cross(size) } else { cross_pos };
         let offset = if self.axes.row { LogicalVec::new(main_off, cross_off) } else { LogicalVec::new(cross_off, main_off) };
-        ChildFragment { offset, fragment: r.fragment, margin: r.margin, in_flow: false }
+        LogicalVec::new(offset.inline - r.margin.inline_start, offset.block - r.margin.block_start)
+    }
+
+    /// Put back in the tree the positioned boxes the item's kept layout handed up: the item
+    /// may have been laid out at other sizes since (measuring), and the box's `out_of_flow`
+    /// belongs to its last layout. The cache keeps them per result, so this is a lookup.
+    fn restore_out_of_flow(&self, it: &Item) {
+        if let Some(((main, cross, content_main), _)) = it.kept {
+            let (inline, block) = if self.axes.row { (main, cross) } else { (cross, main) };
+            let ov = SizeOverride { inline, block, own_block_from_content: content_main && !it.inline_is_main };
+            layout_overridden(self.tree, it.id, &self.item_space, &ov);
+        }
     }
 }
 

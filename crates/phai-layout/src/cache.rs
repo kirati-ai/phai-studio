@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 
 use crate::block::{LayoutResult, SizeOverride};
 use crate::constraint::ConstraintSpace;
+use crate::positioned::OutOfFlow;
 use crate::sizing::IntrinsicSizes;
 
 /// Entries kept per box.
@@ -26,38 +27,57 @@ type Key = (ConstraintSpace, SizeOverride);
 
 #[derive(Debug, Default)]
 pub(crate) struct LayoutCache {
-    /// Most recently used first; at most `ENTRIES`.
-    layout: RefCell<Vec<(Key, LayoutResult)>>,
+    /// Most recently used first; at most `ENTRIES`. Each result keeps the out-of-flow boxes its
+    /// layout handed up (the box's `out_of_flow` in the tree): a hit puts them back, so a box
+    /// taken from the cache hands up the static positions of the layout it gives, not those
+    /// of whichever layout ran last.
+    layout: RefCell<Vec<(Key, LayoutResult, Vec<OutOfFlow>)>>,
     intrinsic: Cell<Option<IntrinsicSizes>>,
 }
 
 impl LayoutCache {
-    /// The kept result laid out under an equal space with no imposed size.
-    pub(crate) fn get(&self, space: &ConstraintSpace) -> Option<LayoutResult> {
-        self.get_with(space, &SizeOverride::NONE)
+    /// The kept result laid out under an equal space with no imposed size; `out_of_flow` (the
+    /// box's own, in the tree) is set to what that layout handed up.
+    pub(crate) fn get(&self, space: &ConstraintSpace, out_of_flow: &RefCell<Vec<OutOfFlow>>) -> Option<LayoutResult> {
+        self.get_with(space, &SizeOverride::NONE, out_of_flow)
     }
 
-    pub(crate) fn store(&self, space: ConstraintSpace, result: LayoutResult) {
-        self.store_with(space, SizeOverride::NONE, result)
+    /// Keep a result with what its layout left in `out_of_flow`.
+    pub(crate) fn store(&self, space: ConstraintSpace, result: LayoutResult, out_of_flow: &RefCell<Vec<OutOfFlow>>) {
+        self.store_with(space, SizeOverride::NONE, result, out_of_flow)
     }
 
     /// The kept result laid out under an equal space and imposed size; a hit becomes the most
     /// recently used.
-    pub(crate) fn get_with(&self, space: &ConstraintSpace, ov: &SizeOverride) -> Option<LayoutResult> {
+    pub(crate) fn get_with(
+        &self,
+        space: &ConstraintSpace,
+        ov: &SizeOverride,
+        out_of_flow: &RefCell<Vec<OutOfFlow>>,
+    ) -> Option<LayoutResult> {
         let mut v = self.layout.borrow_mut();
-        let pos = v.iter().position(|((s, o), _)| s == space && o == ov)?;
+        let pos = v.iter().position(|((s, o), _, _)| s == space && o == ov)?;
         let entry = v.remove(pos);
         let result = entry.1.clone();
+        if *out_of_flow.borrow() != entry.2 {
+            *out_of_flow.borrow_mut() = entry.2.clone();
+        }
         v.insert(0, entry);
         Some(result)
     }
 
-    pub(crate) fn store_with(&self, space: ConstraintSpace, ov: SizeOverride, result: LayoutResult) {
+    pub(crate) fn store_with(
+        &self,
+        space: ConstraintSpace,
+        ov: SizeOverride,
+        result: LayoutResult,
+        out_of_flow: &RefCell<Vec<OutOfFlow>>,
+    ) {
         let mut v = self.layout.borrow_mut();
-        if let Some(pos) = v.iter().position(|((s, o), _)| *s == space && *o == ov) {
+        if let Some(pos) = v.iter().position(|((s, o), _, _)| *s == space && *o == ov) {
             v.remove(pos);
         }
-        v.insert(0, ((space, ov), result));
+        v.insert(0, ((space, ov), result, out_of_flow.borrow().clone()));
         v.truncate(ENTRIES);
     }
 

@@ -194,6 +194,7 @@ fn layout_absolute<S: PhaiStyle>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Containi
         percentage_block: Some(cbk),
         inline_sizing: if both_i && !orthogonal { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit },
         establishes_bfc: true,
+        stretch_margins_adjoin: (false, false),
         initial_containing_block: cb.icb,
     };
     let mut r = layout_block_level(tree, id, &space);
@@ -282,16 +283,18 @@ fn layout_absolute<S: PhaiStyle>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Containi
 
 /// What block flow found of out-of-flow boxes in one box: those among its own children (their
 /// static positions, from its content box, in its writing mode) and those its children
-/// handed up (by the child's index in its fragment).
+/// handed up (by the child's index in its fragment, or, for an atomic inline nested in inline
+/// boxes, by its border box in the box's content box: `deep`).
 #[derive(Default)]
 pub(crate) struct FoundOutOfFlow {
     pub own: Vec<(NodeId, LogicalVec)>,
     pub from_children: Vec<(usize, NodeId)>,
+    pub deep: Vec<(LogicalRect, NodeId)>,
 }
 
 impl FoundOutOfFlow {
     pub fn is_empty(&self) -> bool {
-        self.own.is_empty() && self.from_children.is_empty()
+        self.own.is_empty() && self.from_children.is_empty() && self.deep.is_empty()
     }
 }
 
@@ -334,12 +337,12 @@ pub(crate) fn finish_box<S: PhaiStyle>(
         let fixed = tree.style(n).position() == Position::Fixed;
         entries.push(OutOfFlow { node: n, fixed, point: add(content_origin, logical_point(v, wm, content_size)), static_wm: wm });
     }
-    for (i, child) in found.from_children {
+    let rects = found.from_children.iter().map(|&(i, child)| {
         let c = &children[i];
-        let at = add(
-            content_origin,
-            LogicalRect::new(c.offset, c.fragment.size_in(wm)).to_physical(wm, content_size).origin,
-        );
+        (LogicalRect::new(c.offset, c.fragment.size_in(wm)), child)
+    });
+    for (rect, child) in rects.chain(found.deep.iter().copied()) {
+        let at = add(content_origin, rect.to_physical(wm, content_size).origin);
         for o in tree.node(child).out_of_flow.borrow().iter() {
             entries.push(OutOfFlow { point: add(o.point, at), ..*o });
         }

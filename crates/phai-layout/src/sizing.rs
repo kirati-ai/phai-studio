@@ -388,9 +388,26 @@ pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> I
         NodeKind::Container if style.display_inner() == crate::style::DisplayInner::Flex => {
             crate::flex::intrinsic_flex_sizes(tree, id)
         }
+        NodeKind::Container if style.display_inner() == crate::style::DisplayInner::Grid => {
+            crate::grid::intrinsic_grid_sizes(tree, id)
+        }
+        NodeKind::Run => crate::inline::intrinsic_sizes(tree, id, &[id]),
         NodeKind::Container => {
             let mut acc = IntrinsicSizes::ZERO;
+            // Runs of inline-level content (an anonymous block each, CSS 2.2 §9.2.1.1) are
+            // measured as lines (inline.rs).
+            let mut inline_run: Vec<NodeId> = Vec::new();
             for child in tree.box_children(id) {
+                if crate::inline::is_inline_level(tree, child)
+                    || (!inline_run.is_empty() && crate::inline::joins_inline_run(tree, child))
+                {
+                    inline_run.push(child);
+                    continue;
+                }
+                if !inline_run.is_empty() {
+                    acc = acc.max(crate::inline::intrinsic_sizes(tree, id, &inline_run));
+                    inline_run.clear();
+                }
                 // Absolutely positioned boxes do not contribute (css-sizing-3 §5.1, CSS 2.2
                 // §10.3.7). TODO(floats): floats side by side add up in max-content; here
                 // each counts as a block of its own.
@@ -398,6 +415,9 @@ pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> I
                     continue;
                 }
                 acc = acc.max(intrinsic_contribution(tree, child, own_wm));
+            }
+            if !inline_run.is_empty() {
+                acc = acc.max(crate::inline::intrinsic_sizes(tree, id, &inline_run));
             }
             acc
         }
@@ -414,6 +434,10 @@ pub fn intrinsic_contribution<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, cb_wm
     if let NodeKind::Text(m) = node.kind {
         // Text has no box of its own here: no margins, border or padding.
         return IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline));
+    }
+    if let NodeKind::Run = node.kind {
+        // Nor has a run of text (its anonymous block has none).
+        return intrinsic_content_sizes(tree, id);
     }
     let own_wm = style.writing_mode();
     if own_wm.is_orthogonal_to(cb_wm) {

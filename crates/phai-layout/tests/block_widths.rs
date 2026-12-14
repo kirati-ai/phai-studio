@@ -226,3 +226,15 @@ fn nested_widths_subtract_padding_and_border() {
     // a's content box: 800 - 50 = 750, starting at x 25; b: 750 - 40 = 710 at 25 + 30.
     assert_eq!(t.layout800().r(b), (55.0, 25.0, 710.0, 5.0));
 }
+
+#[test]
+fn a_text_run_is_never_narrower_than_its_min_content() {
+    // An unbreakable piece 150 wide in a 50 wide box overflows it (css-sizing-3 §2,
+    // css-overflow-3): the run is 150 wide, as Chrome 158 draws it (docs/chrome-check.md cause 4).
+    let mut t = T::root();
+    let a = t.add(t.root, Style { width: Size::px(50), ..Style::default() });
+    let x = t.add_text(a, text(150, 300, 20));
+    let l = t.layout800();
+    assert_eq!(l.r(a), (0.0, 0.0, 50.0, 20.0));
+    assert_eq!(l.r(x), (0.0, 0.0, 150.0, 20.0));
+}

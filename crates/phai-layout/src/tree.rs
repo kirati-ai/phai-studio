@@ -5,6 +5,7 @@
 //! the next `add` takes from, so a long session that adds and removes boxes does not grow.
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use crate::cache::LayoutCache;
 use crate::geom::Au;
@@ -70,6 +71,10 @@ pub enum NodeKind {
     Text(TextMetrics),
     /// A replaced element (an image, a video...).
     Replaced(NaturalSize),
+    /// A run of text to be shaped and broken into lines (inline layout, inline.rs): its
+    /// string is the node's `text` (`BoxTree::add_text_run`), its style the text's computed
+    /// style (the parent's inherited properties).
+    Run,
 }
 
 /// One box.
@@ -90,6 +95,8 @@ pub struct Node<S> {
     /// The cached result may be taken: it came from the last layout of this box (so
     /// `out_of_flow` belongs to it) and that layout was `float_free`.
     pub(crate) reusable: Cell<bool>,
+    /// A `NodeKind::Run`'s text.
+    pub(crate) text: Option<Arc<str>>,
 }
 
 /// The box tree.
@@ -100,6 +107,11 @@ pub struct BoxTree<S: PhaiStyle = Style> {
     /// How many boxes have been laid out (not taken from the cache) so far: for tests and
     /// for measuring.
     pub(crate) layouts_done: Cell<u64>,
+    /// Shapes text and finds where lines may break (text.rs); `SimpleShaper` until the host
+    /// gives its own.
+    pub(crate) shaper: crate::inline::ShaperBox,
+    /// What each text fragment shows (inline.rs, `text_piece`).
+    pub(crate) pieces: RefCell<crate::inline::PieceTable>,
 }
 
 impl<S: PhaiStyle> Default for BoxTree<S> {
@@ -110,7 +122,13 @@ impl<S: PhaiStyle> Default for BoxTree<S> {
 
 impl<S: PhaiStyle> BoxTree<S> {
     pub fn new() -> Self {
-        BoxTree { nodes: Vec::new(), free: Vec::new(), layouts_done: Cell::new(0) }
+        BoxTree {
+            nodes: Vec::new(),
+            free: Vec::new(),
+            layouts_done: Cell::new(0),
+            shaper: crate::inline::ShaperBox::default(),
+            pieces: RefCell::new(crate::inline::PieceTable::default()),
+        }
     }
 
     /// Add a box with no parent; returns its id. Takes a freed slot when there is one.
@@ -124,6 +142,7 @@ impl<S: PhaiStyle> BoxTree<S> {
             out_of_flow: RefCell::new(Vec::new()),
             float_free: Cell::new(true),
             reusable: Cell::new(true),
+            text: None,
         };
         if let Some(i) = self.free.pop() {
             self.nodes[i as usize] = Some(node);
@@ -145,6 +164,32 @@ impl<S: PhaiStyle> BoxTree<S> {
 
     pub fn add_replaced(&mut self, style: S, natural: NaturalSize) -> NodeId {
         self.add(style, NodeKind::Replaced(natural))
+    }
+
+    /// Add a run of text (inline layout): `style` is the text's computed style.
+    pub fn add_text_run(&mut self, style: S, text: &str) -> NodeId {
+        let id = self.add(style, NodeKind::Run);
+        self.node_mut(id).text = Some(Arc::from(text));
+        id
+    }
+
+    /// A text run's text ("" for any other box).
+    pub fn text(&self, id: NodeId) -> &str {
+        self.node(id).text.as_deref().unwrap_or("")
+    }
+
+    /// Change a text run's text; it and its ancestors will be laid out again.
+    pub fn set_text(&mut self, id: NodeId, text: &str) {
+        self.node_mut(id).text = Some(Arc::from(text));
+        self.mark_dirty(id);
+    }
+
+    /// Give layout the host's shaper (text.rs). Every box is laid out again.
+    pub fn set_text_shaper(&mut self, shaper: Box<dyn crate::text::TextShaper + Send>) {
+        self.shaper = crate::inline::ShaperBox(shaper);
+        for node in self.nodes.iter().flatten() {
+            node.cache.clear();
+        }
     }
 
     /// Make `child` (which has no parent) the last child of `parent`.

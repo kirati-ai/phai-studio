@@ -320,7 +320,9 @@ fn abspos_child_static_position_follows_justify_and_align() {
     let (t, c, k) = build(c, vec![a, sized(10, 10)]);
     let l = t.layout800();
     assert_eq!(l.r(k[0]), (350.0, 75.0, 100.0, 50.0));
-    assert!(!l.child_of(c, k[0]).in_flow);
+    // The container is not positioned: the box goes up to the document's containing block.
+    assert!(!l.child_of(t.root, k[0]).in_flow);
+    assert!(l.child_of(c, k[1]).in_flow);
     // The positioned child is not an item: the other one is alone and centered.
     assert_eq!(l.r(k[1]).0, 395.0);
 }

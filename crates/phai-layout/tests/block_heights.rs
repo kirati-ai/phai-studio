@@ -95,6 +95,35 @@ fn stretch_height_in_definite_parent() {
     let mut t = T::root();
     let a = t.add(t.root, Style { height: Size::px(300), ..Style::default() });
     let b = t.add(a, Style { height: Size::Stretch, margin: mv(10, 10), ..Style::default() });
+    // css-sizing-3 "Stretch-fit Sizing": the parent has no border or padding and is not an
+    // independent formatting context, so both margins count as zero: 300 (Chrome 158: 300;
+    // docs/chrome-check.md cause 1).
+    assert_eq!(t.layout800().r(b), (0.0, 10.0, 800.0, 300.0));
+}
+
+#[test]
+fn stretch_height_keeps_a_margin_the_parents_padding_separates() {
+    // Padding on the block-start side only: that margin counts, the block-end one does not:
+    // 300 - 10 = 290.
+    let mut t = T::root();
+    let a = t.add(
+        t.root,
+        Style {
+            height: Size::px(300),
+            padding: PhysicalSides::new(LengthPercentage::px(5), LengthPercentage::ZERO, LengthPercentage::ZERO, LengthPercentage::ZERO),
+            ..Style::default()
+        },
+    );
+    let b = t.add(a, Style { height: Size::Stretch, margin: mv(10, 10), ..Style::default() });
+    assert_eq!(t.layout800().r(b), (0.0, 15.0, 800.0, 290.0));
+}
+
+#[test]
+fn stretch_height_in_an_independent_formatting_context_keeps_both_margins() {
+    // A flow-root parent: its children's margins never collapse with it: 300 - 10 - 10.
+    let mut t = T::root();
+    let a = t.add(t.root, Style { height: Size::px(300), display_inner: DisplayInner::FlowRoot, ..Style::default() });
+    let b = t.add(a, Style { height: Size::Stretch, margin: mv(10, 10), ..Style::default() });
     assert_eq!(t.layout800().r(b), (0.0, 10.0, 800.0, 280.0));
 }
 

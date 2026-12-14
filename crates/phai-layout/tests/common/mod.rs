@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 
+pub mod html;
+
 pub use phai_layout::*;
 
 pub fn px(v: i32) -> Au {
@@ -83,6 +85,7 @@ impl T {
     /// Lay out in a viewport of `w` x `h` px and return every box's border box in px.
     pub fn layout(&self, w: i32, h: i32) -> Laid {
         let doc = layout_document(&self.tree, self.root, PhysicalSize::from_px(w, h));
+        html::dump(module_path!(), &self.tree, self.root, w, h, &doc);
         let boxes = doc.boxes();
         let mut map = HashMap::new();
         for b in &boxes {

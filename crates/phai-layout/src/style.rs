@@ -8,6 +8,8 @@
 //! works in.
 
 use crate::geom::{Au, PhysicalSides, WritingMode};
+pub use crate::style_grid::*;
+use std::sync::Arc;
 
 /// `<display-outside>` (css-display-3 §2.1).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -358,6 +360,9 @@ pub enum SelfPosition {
     /// `baseline` / `first baseline`.
     Baseline,
     LastBaseline,
+    /// `left` / `right`: `justify-self` and `justify-items` only (css-align-3 §6.1).
+    Left,
+    Right,
 }
 
 /// `align-items` / `align-self` (css-align-3 §6).
@@ -411,6 +416,10 @@ pub trait PhaiStyle {
     fn inset(&self) -> PhysicalSides<Inset> {
         PhysicalSides::all(Inset::Auto)
     }
+    /// The text properties inline layout reads (text.rs); all initial by default.
+    fn inline_style(&self) -> &crate::text::InlineStyle {
+        &crate::text::InlineStyle::INITIAL
+    }
 
     // Flex and alignment (css-flexbox-1, css-align-3). Each has its initial value as the
     // default, so a style that has no flex boxes need not name them.
@@ -454,6 +463,51 @@ pub trait PhaiStyle {
     fn visibility(&self) -> Visibility {
         Visibility::Visible
     }
+    fn justify_items(&self) -> SelfAlignment {
+        SelfAlignment::new(SelfPosition::Normal)
+    }
+    /// `auto` takes the parent's `justify-items`.
+    fn justify_self(&self) -> SelfAlignment {
+        SelfAlignment::new(SelfPosition::Auto)
+    }
+    fn grid_template_columns(&self) -> GridTemplate {
+        GridTemplate::None
+    }
+    fn grid_template_rows(&self) -> GridTemplate {
+        GridTemplate::None
+    }
+    fn grid_template_areas(&self) -> Option<Arc<GridAreas>> {
+        None
+    }
+    fn grid_auto_columns(&self) -> AutoTracks {
+        AutoTracks::default()
+    }
+    fn grid_auto_rows(&self) -> AutoTracks {
+        AutoTracks::default()
+    }
+    fn grid_auto_flow(&self) -> GridAutoFlow {
+        GridAutoFlow::default()
+    }
+    fn grid_row_start(&self) -> GridLine {
+        GridLine::Auto
+    }
+    fn grid_row_end(&self) -> GridLine {
+        GridLine::Auto
+    }
+    fn grid_column_start(&self) -> GridLine {
+        GridLine::Auto
+    }
+    fn grid_column_end(&self) -> GridLine {
+        GridLine::Auto
+    }
+    /// `column-gap: normal` (css-align-3 §8.1): zero, except in a subgrid, where it is the
+    /// parent grid's gap (css-grid-2 §9). `column_gap` holds the value when this is false.
+    fn column_gap_normal(&self) -> bool {
+        false
+    }
+    fn row_gap_normal(&self) -> bool {
+        false
+    }
 }
 
 /// A plain style with every property a field, for tests and for the bridge. `Default` gives
@@ -482,6 +536,7 @@ pub struct Style {
     pub overflow_y: Overflow,
     pub aspect_ratio: AspectRatio,
     pub inset: PhysicalSides<Inset>,
+    pub inline: crate::text::InlineStyle,
     pub flex_direction: FlexDirection,
     pub flex_wrap: FlexWrap,
     pub flex_grow: f32,
@@ -495,6 +550,20 @@ pub struct Style {
     pub row_gap: LengthPercentage,
     pub column_gap: LengthPercentage,
     pub visibility: Visibility,
+    pub justify_items: SelfAlignment,
+    pub justify_self: SelfAlignment,
+    pub grid_template_columns: GridTemplate,
+    pub grid_template_rows: GridTemplate,
+    pub grid_template_areas: Option<Arc<GridAreas>>,
+    pub grid_auto_columns: AutoTracks,
+    pub grid_auto_rows: AutoTracks,
+    pub grid_auto_flow: GridAutoFlow,
+    pub grid_row_start: GridLine,
+    pub grid_row_end: GridLine,
+    pub grid_column_start: GridLine,
+    pub grid_column_end: GridLine,
+    pub column_gap_normal: bool,
+    pub row_gap_normal: bool,
 }
 
 impl Default for Style {
@@ -521,6 +590,7 @@ impl Default for Style {
             overflow_y: Overflow::Visible,
             aspect_ratio: AspectRatio::default(),
             inset: PhysicalSides::all(Inset::Auto),
+            inline: crate::text::InlineStyle::INITIAL,
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Nowrap,
             flex_grow: 0.0,
@@ -534,6 +604,20 @@ impl Default for Style {
             row_gap: LengthPercentage::ZERO,
             column_gap: LengthPercentage::ZERO,
             visibility: Visibility::Visible,
+            justify_items: SelfAlignment::new(SelfPosition::Normal),
+            justify_self: SelfAlignment::new(SelfPosition::Auto),
+            grid_template_columns: GridTemplate::None,
+            grid_template_rows: GridTemplate::None,
+            grid_template_areas: None,
+            grid_auto_columns: AutoTracks::default(),
+            grid_auto_rows: AutoTracks::default(),
+            grid_auto_flow: GridAutoFlow::default(),
+            grid_row_start: GridLine::Auto,
+            grid_row_end: GridLine::Auto,
+            grid_column_start: GridLine::Auto,
+            grid_column_end: GridLine::Auto,
+            column_gap_normal: false,
+            row_gap_normal: false,
         }
     }
 }
@@ -602,6 +686,9 @@ impl PhaiStyle for Style {
     fn inset(&self) -> PhysicalSides<Inset> {
         self.inset
     }
+    fn inline_style(&self) -> &crate::text::InlineStyle {
+        &self.inline
+    }
     fn flex_direction(&self) -> FlexDirection {
         self.flex_direction
     }
@@ -640,5 +727,47 @@ impl PhaiStyle for Style {
     }
     fn visibility(&self) -> Visibility {
         self.visibility
+    }
+    fn justify_items(&self) -> SelfAlignment {
+        self.justify_items
+    }
+    fn justify_self(&self) -> SelfAlignment {
+        self.justify_self
+    }
+    fn grid_template_columns(&self) -> GridTemplate {
+        self.grid_template_columns.clone()
+    }
+    fn grid_template_rows(&self) -> GridTemplate {
+        self.grid_template_rows.clone()
+    }
+    fn grid_template_areas(&self) -> Option<Arc<GridAreas>> {
+        self.grid_template_areas.clone()
+    }
+    fn grid_auto_columns(&self) -> AutoTracks {
+        self.grid_auto_columns.clone()
+    }
+    fn grid_auto_rows(&self) -> AutoTracks {
+        self.grid_auto_rows.clone()
+    }
+    fn grid_auto_flow(&self) -> GridAutoFlow {
+        self.grid_auto_flow
+    }
+    fn grid_row_start(&self) -> GridLine {
+        self.grid_row_start.clone()
+    }
+    fn grid_row_end(&self) -> GridLine {
+        self.grid_row_end.clone()
+    }
+    fn grid_column_start(&self) -> GridLine {
+        self.grid_column_start.clone()
+    }
+    fn grid_column_end(&self) -> GridLine {
+        self.grid_column_end.clone()
+    }
+    fn column_gap_normal(&self) -> bool {
+        self.column_gap_normal
+    }
+    fn row_gap_normal(&self) -> bool {
+        self.row_gap_normal
     }
 }

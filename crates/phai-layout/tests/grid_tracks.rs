@@ -1,0 +1,461 @@
+//! Track sizing (css-grid-2 §7.2, §11): fixed, percentage, flexible, intrinsic, minmax(),
+//! fit-content(), repeat() with auto-fill and auto-fit, gaps, and the grid container's own
+//! size. Numbers from §11.4-§11.8 step by step.
+
+mod common;
+mod grid_util;
+use common::*;
+use grid_util::*;
+
+#[test]
+fn fixed_columns_place_auto_items_side_by_side() {
+    let (t, c, k) = build(g(&[tp(100), tp(200)], &[]), vec![sized(-1, 50), sized(-1, 50)]);
+    let l = t.layout800();
+    assert_eq!(l.r(k[0]), (0.0, 0.0, 100.0, 50.0));
+    assert_eq!(l.r(k[1]), (100.0, 0.0, 200.0, 50.0));
+    // §5.2: "the grid container's auto block size is its max-content size".
+    assert_eq!(l.r(c), (0.0, 0.0, 800.0, 50.0));
+}
+
+#[test]
+fn fr_columns_share_the_space() {
+    let (t, _, k) = build_n(g(&[fr(1.0), fr(3.0)], &[]), 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).2, l.r(k[1]).0, l.r(k[1]).2), (200.0, 200.0, 600.0));
+}
+
+#[test]
+fn fr_columns_after_a_fixed_one() {
+    let (t, _, k) = build_n(g(&[tp(100), fr(1.0), fr(1.0)], &[]), 3);
+    let l = t.layout800();
+    assert_eq!((l.r(k[1]).0, l.r(k[1]).2, l.r(k[2]).0), (100.0, 350.0, 450.0));
+}
+
+#[test]
+fn percentage_columns_resolve_against_the_content_box() {
+    let c = Style { padding: pad(10), ..g(&[TrackSize::percent(25.0), TrackSize::percent(75.0)], &[]) };
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    // Content box 780: 195 and 585.
+    assert_eq!((l.r(k[0]).0, l.r(k[0]).2, l.r(k[1]).2), (10.0, 195.0, 585.0));
+}
+
+#[test]
+fn percentage_rows_in_an_auto_height_grid_resolve_against_the_resulting_height() {
+    // §7.2.1: "treated as auto, for the purpose of calculating the intrinsic sizes of the grid
+    // container and then resolve against that resulting grid container size". First pass:
+    // rows 40 and 40, height 80; then 25% of 80 = 20, and the auto row takes the rest.
+    let c = g(&[tp(100)], &[TrackSize::percent(25.0), AUTO]);
+    let (t, c, k) = build(c, vec![sized(-1, 40), sized(-1, 40)]);
+    let l = t.layout800();
+    assert_eq!(l.r(c).3, 80.0);
+    assert_eq!(l.r(k[1]).1, 20.0);
+}
+
+#[test]
+fn auto_columns_take_max_content_then_share_the_rest() {
+    // §11.5 growth limits to max-content (100, 200); §11.6 maximize; §11.8 "dividing any
+    // remaining positive, definite free space equally" among auto tracks: 250 each.
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[AUTO, AUTO], &[]));
+    let a = text_item(&mut t, c, Style::default(), 20, 100, 10);
+    let b = text_item(&mut t, c, Style::default(), 20, 200, 10);
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).0, l.r(b).2), (350.0, 350.0, 450.0));
+}
+
+#[test]
+fn justify_content_start_keeps_auto_columns_at_their_content() {
+    let mut t = T::root();
+    let c = t.add(t.root, jc(g(&[AUTO, AUTO], &[]), ContentPosition::Start));
+    let a = text_item(&mut t, c, Style::default(), 20, 100, 10);
+    let b = text_item(&mut t, c, Style::default(), 20, 200, 10);
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).0, l.r(b).2), (100.0, 100.0, 200.0));
+}
+
+#[test]
+fn min_content_column() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[TrackSize::MIN_CONTENT, fr(1.0)], &[]));
+    let a = text_item(&mut t, c, Style::default(), 50, 300, 10);
+    let b = t.add(c, sized(-1, 10));
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).0, l.r(b).2), (50.0, 50.0, 750.0));
+}
+
+#[test]
+fn max_content_column() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[TrackSize::MAX_CONTENT, fr(1.0)], &[]));
+    let a = text_item(&mut t, c, Style::default(), 50, 300, 10);
+    let b = t.add(c, sized(-1, 10));
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).0), (300.0, 300.0));
+}
+
+#[test]
+fn fit_content_clamps_the_growth_limit() {
+    // "For fit-content() maximums, furthermore clamp this growth limit by the fit-content()
+    // argument": 300 clamped to 150; maximize grows the base to 150; the fr takes 650.
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[TrackSize::fit_content_px(150), fr(1.0)], &[]));
+    let a = text_item(&mut t, c, Style::default(), 50, 300, 10);
+    let b = t.add(c, sized(-1, 10));
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).0, l.r(b).2), (150.0, 150.0, 650.0));
+}
+
+#[test]
+fn fit_content_smaller_content_keeps_its_size() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[TrackSize::fit_content_px(150), fr(1.0)], &[]));
+    let a = text_item(&mut t, c, Style::default(), 50, 100, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(a).2, 100.0);
+}
+
+#[test]
+fn minmax_fixed_grows_to_its_max_before_fr() {
+    let c = g(&[TrackSize::minmax(TrackBreadth::Length(LengthPercentage::px(100)), TrackBreadth::Length(LengthPercentage::px(200))), fr(1.0)], &[]);
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).2, l.r(k[1]).2), (200.0, 600.0));
+}
+
+#[test]
+fn minmax_zero_fr_ignores_content() {
+    let zero_fr = TrackSize::minmax(TrackBreadth::Length(LengthPercentage::ZERO), TrackBreadth::Fr(1.0));
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[zero_fr, zero_fr], &[]));
+    let a = text_item(&mut t, c, Style::default(), 600, 700, 10);
+    let b = t.add(c, sized(-1, 10));
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).0), (400.0, 400.0));
+}
+
+#[test]
+fn fr_track_keeps_its_content_minimum() {
+    // 1fr is minmax(auto, 1fr): the base is the minimum contribution 500; §11.7.1 "restart
+    // this algorithm treating all such tracks as inflexible": the other gets 300.
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[fr(1.0), fr(1.0)], &[]));
+    let a = text_item(&mut t, c, Style::default(), 500, 600, 10);
+    let b = t.add(c, sized(-1, 10));
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).0, l.r(b).2), (500.0, 500.0, 300.0));
+}
+
+#[test]
+fn column_and_row_gaps() {
+    let c = gaps(g(&[tp(100), tp(100)], &[tp(30), tp(30)]), 10, 20);
+    let (t, c, k) = build_n(c, 4);
+    let l = t.layout800();
+    assert_eq!(l.r(k[1]).0, 110.0);
+    assert_eq!(l.r(k[2]).1, 50.0);
+    assert_eq!(l.r(c).3, 80.0);
+}
+
+#[test]
+fn percentage_gap() {
+    let c = Style { column_gap: LengthPercentage::percent(10.0), ..g(&[tp(100), tp(100)], &[]) };
+    let (t, _, k) = build_n(c, 2);
+    assert_eq!(t.layout800().r(k[1]).0, 180.0);
+}
+
+#[test]
+fn fr_sum_below_one_leaves_space() {
+    // "If this value is less than 1, set it to 1 instead": fr = 800, each 0.25 * 800.
+    let (t, _, k) = build_n(g(&[fr(0.25), fr(0.25)], &[]), 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).2, l.r(k[1]).0), (200.0, 200.0));
+}
+
+#[test]
+fn repeat_with_a_count() {
+    let c = Style { grid_template_columns: list(vec![repeat(RepeatCount::Count(4), vec![tr(tp(100))])]), ..grid() };
+    let (t, _, k) = build_n(c, 5);
+    let l = t.layout800();
+    assert_eq!(l.r(k[3]).0, 300.0);
+    assert_eq!((l.r(k[4]).0, l.r(k[4]).1), (0.0, 10.0));
+}
+
+#[test]
+fn auto_fill_makes_as_many_as_fit() {
+    let c = Style { grid_template_columns: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(150))])]), ..grid() };
+    let (t, _, k) = build_n(c, 6);
+    let l = t.layout800();
+    // floor(800 / 150) = 5.
+    assert_eq!(l.r(k[4]).0, 600.0);
+    assert_eq!((l.r(k[5]).0, l.r(k[5]).1), (0.0, 10.0));
+}
+
+#[test]
+fn auto_fill_counts_gaps() {
+    // 6 x 100 + 5 x 20 = 700 <= 800; 7 would be 820.
+    let c = Style { column_gap: LengthPercentage::px(20), grid_template_columns: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(100))])]), ..grid() };
+    let (t, _, k) = build_n(c, 7);
+    let l = t.layout800();
+    assert_eq!(l.r(k[5]).0, 600.0);
+    assert_eq!(l.r(k[6]).0, 0.0);
+}
+
+#[test]
+fn auto_fill_with_other_tracks() {
+    // 200 + n x 100 <= 800: n = 6.
+    let c = Style { grid_template_columns: list(vec![tr(tp(200)), repeat(RepeatCount::AutoFill, vec![tr(tp(100))])]), ..grid() };
+    let (t, _, k) = build_n(c, 8);
+    let l = t.layout800();
+    assert_eq!(l.r(k[6]).0, 700.0);
+    assert_eq!(l.r(k[7]).0, 0.0);
+}
+
+#[test]
+fn auto_fill_overflowing_makes_one() {
+    let c = Style { grid_template_columns: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(1000))])]), ..grid() };
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[1]).0, l.r(k[1]).1), (0.0, 10.0));
+}
+
+#[test]
+fn auto_fit_collapses_empty_tracks() {
+    // 8 tracks, 6 empty and collapsed: the grid is 200 wide and centered.
+    let c = jc(Style { grid_template_columns: list(vec![repeat(RepeatCount::AutoFit, vec![tr(tp(100))])]), ..grid() }, ContentPosition::Center);
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[1]).0), (300.0, 400.0));
+}
+
+#[test]
+fn auto_fit_with_minmax_fr_shares_the_row() {
+    let t1 = TrackSize::minmax(TrackBreadth::Length(LengthPercentage::px(100)), TrackBreadth::Fr(1.0));
+    let c = Style { grid_template_columns: list(vec![repeat(RepeatCount::AutoFit, vec![tr(t1)])]), ..grid() };
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).2, l.r(k[1]).0, l.r(k[1]).2), (400.0, 400.0, 400.0));
+}
+
+#[test]
+fn auto_fill_with_minmax_fr_keeps_empty_tracks() {
+    let t1 = TrackSize::minmax(TrackBreadth::Length(LengthPercentage::px(100)), TrackBreadth::Fr(1.0));
+    let c = Style { grid_template_columns: list(vec![repeat(RepeatCount::AutoFill, vec![tr(t1)])]), ..grid() };
+    let (t, _, k) = build_n(c, 2);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).2, l.r(k[1]).0), (100.0, 100.0));
+}
+
+#[test]
+fn auto_fit_gutters_of_collapsed_tracks_collapse() {
+    let c = jc(
+        Style { column_gap: LengthPercentage::px(10), grid_template_columns: list(vec![repeat(RepeatCount::AutoFit, vec![tr(tp(100))])]), ..grid() },
+        ContentPosition::End,
+    );
+    let (t, _, k) = build_n(c, 1);
+    assert_eq!(t.layout800().r(k[0]).0, 700.0);
+}
+
+#[test]
+fn auto_fill_follows_max_width() {
+    let c = Style { max_width: Size::px(450), grid_template_columns: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(100))])]), ..grid() };
+    let (t, _, k) = build_n(c, 5);
+    let l = t.layout800();
+    assert_eq!(l.r(k[4]).0, 0.0);
+}
+
+#[test]
+fn auto_fill_rows_fulfill_the_min_height() {
+    // "the smallest possible positive integer that fulfills that minimum requirement": 3.
+    let c = Style {
+        min_height: Size::px(120),
+        grid_template_columns: GridTemplate::sizes(&[tp(100)]),
+        grid_template_rows: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(50))])]),
+        ..grid()
+    };
+    let (t, c, _) = build_n(c, 1);
+    assert_eq!(t.layout800().r(c).3, 150.0);
+}
+
+#[test]
+fn shrink_to_fit_grid_takes_its_tracks() {
+    let mut t = T::root();
+    let c = t.add(t.root, Style { position: Position::Absolute, ..g(&[tp(100), AUTO], &[]) });
+    t.add(c, sized(-1, 10));
+    text_item(&mut t, c, Style::default(), 20, 150, 10);
+    assert_eq!(t.layout800().r(c).2, 250.0);
+}
+
+#[test]
+fn shrink_to_fit_grid_with_fr_columns_takes_the_largest_fraction() {
+    // §11.7, indefinite free space: "the result of finding the size of an fr ... of the item's
+    // max-content contribution": 200 per fr; the container is 400 wide.
+    let mut t = T::root();
+    let c = t.add(t.root, Style { position: Position::Absolute, ..g(&[fr(1.0), fr(1.0)], &[]) });
+    text_item(&mut t, c, Style::default(), 50, 200, 10);
+    let b = text_item(&mut t, c, Style::default(), 50, 100, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(c).2, 400.0);
+    assert_eq!(l.r(b).0, 200.0);
+}
+
+#[test]
+fn fr_rows_in_a_definite_height() {
+    let c = Style { height: Size::px(300), ..g(&[tp(100)], &[fr(1.0), fr(2.0)]) };
+    let (t, _, k) = build(c, vec![Style::default(), Style::default()]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).3, l.r(k[1]).1, l.r(k[1]).3), (100.0, 100.0, 200.0));
+}
+
+#[test]
+fn fr_rows_in_an_auto_height_follow_the_largest_fraction() {
+    // fr = max(30 / 1, 30 / 2) = 30: rows 30 and 60.
+    let (t, c, k) = build(g(&[tp(100)], &[fr(1.0), fr(2.0)]), vec![sized(-1, 30), sized(-1, 30)]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[1]).1, l.r(c).3), (30.0, 90.0));
+}
+
+#[test]
+fn max_height_limits_fr_rows() {
+    let c = Style { max_height: Size::px(40), ..g(&[tp(100)], &[fr(1.0), fr(1.0)]) };
+    let (t, c, k) = build(c, vec![sized(-1, 30), sized(-1, 30)]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[1]).1, l.r(c).3), (30.0, 40.0));
+}
+
+#[test]
+fn min_height_grows_fr_rows() {
+    let c = Style { min_height: Size::px(200), ..g(&[tp(100)], &[fr(1.0), fr(1.0)]) };
+    let (t, c, k) = build(c, vec![sized(-1, 10), sized(-1, 10)]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[1]).1, l.r(c).3), (100.0, 200.0));
+}
+
+#[test]
+fn auto_rows_stretch_in_a_definite_height() {
+    let c = Style { height: Size::px(300), ..g(&[tp(100)], &[AUTO, AUTO]) };
+    let (t, _, k) = build(c, vec![sized(-1, 50), sized(-1, 50)]);
+    assert_eq!(t.layout800().r(k[1]).1, 150.0);
+}
+
+#[test]
+fn align_content_start_keeps_auto_rows_at_their_content() {
+    let c = ac(Style { height: Size::px(300), ..g(&[tp(100)], &[AUTO, AUTO]) }, ContentPosition::Start);
+    let (t, _, k) = build(c, vec![sized(-1, 50), sized(-1, 50)]);
+    assert_eq!(t.layout800().r(k[1]).1, 50.0);
+}
+
+#[test]
+fn spanning_item_goes_to_the_track_with_room() {
+    // Span 1 first: column 1 is 100 (limit 100); then the span-2 item's 200 extra goes to
+    // column 2, whose limit is infinite (no item in it).
+    let mut t = T::root();
+    let c = t.add(t.root, jc(g(&[AUTO, AUTO], &[]), ContentPosition::Start));
+    let b = text_item(&mut t, c, Style::default(), 100, 100, 10);
+    let a = text_item(&mut t, c, at(Style::default(), 1, 3, 2, 3), 300, 300, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(b).2, 100.0);
+    assert_eq!(l.r(a).2, 300.0);
+    assert_eq!(l.r(c).2, 800.0);
+}
+
+#[test]
+fn spanning_item_counts_the_gap() {
+    let mut t = T::root();
+    let c = t.add(t.root, jc(gaps(g(&[AUTO, AUTO], &[]), 20, 0), ContentPosition::Start));
+    let a = text_item(&mut t, c, col_span(Style::default(), 2), 300, 300, 10);
+    // Column 2 is 140 from this item; the spanning one needs 300 - 140 - 20 more: column 1.
+    let probe = text_item(&mut t, c, at(Style::default(), 2, 3, 2, 3), 140, 140, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(a).2, 300.0);
+    assert_eq!((l.r(probe).0, l.r(probe).2), (160.0, 140.0));
+}
+
+#[test]
+fn infinitely_growable_tracks_take_the_max_content_extra() {
+    // The example in §11.5 ("Why does the infinitely growable flag exist?"): limits [10, 90].
+    let mut t = T::root();
+    let c = t.add(t.root, jc(g(&[AUTO, AUTO], &[]), ContentPosition::Start));
+    let first = text_item(&mut t, c, Style::default(), 10, 10, 10);
+    let a = text_item(&mut t, c, at(Style::default(), 1, 3, 2, 3), 30, 100, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(a).2, 100.0);
+    // [45, 55] would be the other way; the first track "remains sized exactly to the first
+    // item".
+    assert_eq!(l.r(first).2, 10.0);
+}
+
+#[test]
+fn item_spanning_fr_columns_in_a_shrink_to_fit_grid() {
+    let mut t = T::root();
+    let c = t.add(t.root, Style { position: Position::Absolute, ..g(&[fr(1.0), fr(2.0)], &[]) });
+    text_item(&mut t, c, col_span(Style::default(), 2), 100, 300, 10);
+    let probe = t.add(c, at(sized(-1, 10), 2, 3, 2, 3));
+    let l = t.layout800();
+    assert_eq!(l.r(c).2, 300.0);
+    assert_eq!((l.r(probe).0, l.r(probe).2), (100.0, 200.0));
+}
+
+#[test]
+fn content_minimum_is_clamped_by_a_fixed_max() {
+    // §6.6: "if ... the grid item spans only grid tracks that have a fixed max track sizing
+    // function, then its ... content size suggestion ... [is] further clamped".
+    let t1 = TrackSize::minmax(TrackBreadth::Auto, TrackBreadth::Length(LengthPercentage::px(100)));
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[t1, fr(1.0)], &[]));
+    text_item(&mut t, c, Style::default(), 200, 200, 10);
+    let b = t.add(c, sized(-1, 10));
+    let l = t.layout800();
+    assert_eq!((l.r(b).0, l.r(b).2), (100.0, 700.0));
+}
+
+#[test]
+fn scroll_container_item_has_no_content_minimum() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[fr(1.0), fr(1.0)], &[]));
+    text_item(&mut t, c, Style { overflow_x: Overflow::Auto, overflow_y: Overflow::Auto, ..Style::default() }, 500, 600, 10);
+    let b = t.add(c, sized(-1, 10));
+    assert_eq!(t.layout800().r(b).0, 400.0);
+}
+
+#[test]
+fn explicit_min_width_zero_drops_the_content_minimum() {
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[fr(1.0), fr(1.0)], &[]));
+    text_item(&mut t, c, Style { min_width: Size::px(0), ..Style::default() }, 500, 600, 10);
+    let b = t.add(c, sized(-1, 10));
+    assert_eq!(t.layout800().r(b).0, 400.0);
+}
+
+#[test]
+fn implicit_rows_take_grid_auto_rows() {
+    let c = Style { grid_auto_rows: AutoTracks::new(&[tp(30)]), ..g(&[tp(100)], &[]) };
+    let (t, c, k) = build(c, vec![Style::default(), Style::default(), Style::default()]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[2]).1, l.r(c).3), (60.0, 90.0));
+}
+
+#[test]
+fn grid_auto_rows_pattern_repeats() {
+    let c = Style { grid_auto_rows: AutoTracks::new(&[tp(10), tp(20)]), ..g(&[tp(100)], &[]) };
+    let (t, c, _) = build(c, vec![Style::default(); 3]);
+    assert_eq!(t.layout800().r(c).3, 40.0);
+}
+
+#[test]
+fn border_and_padding_of_the_grid() {
+    let c = Style { padding: pad(10), border_width: border(5), ..g(&[tp(100)], &[tp(50)]) };
+    let (t, c, k) = build_n(c, 1);
+    let l = t.layout800();
+    assert_eq!(l.r(k[0]), (15.0, 15.0, 100.0, 10.0));
+    assert_eq!(l.r(c).3, 80.0);
+}
+
+#[test]
+fn item_margins_count_in_contributions() {
+    let mut t = T::root();
+    let c = t.add(t.root, jc(g(&[AUTO], &[]), ContentPosition::Start));
+    let a = text_item(&mut t, c, Style { margin: m4(5, 7, 5, 3), ..Style::default() }, 100, 100, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(a), (3.0, 5.0, 100.0, 10.0));
+    assert_eq!(l.r(c).3, 20.0);
+}
