@@ -17,6 +17,9 @@ pub mod buffer;
 pub mod touch;
 #[cfg(unix)]
 pub mod wl;
+/// A window a program drives from its own loop (สะพานไผ่'s user32).
+#[cfg(unix)]
+pub mod window;
 pub mod wlclip;
 
 pub use buffer::{Buffer, Damage};
