@@ -49,6 +49,11 @@ pub struct Dialog {
     /// installed, as a message box's icon): the program gives it at the size to draw, at most
     /// [`PICTURE`] pixels a side (a larger one is not drawn).
     pub picture: Option<crate::Picture>,
+    /// The window behind is not dimmed (Word's ค้นหาและแทนที่: the words found are seen as the window stays).
+    pub clear: bool,
+    /// A place in the area the card must not cover (the words found, in the area's units): the card moves below it,
+    /// else above it, else stays where it was. None: where `top` puts it.
+    pub dodge: Option<Rect>,
 }
 
 /// The largest picture a dialog draws beside its title ([`Dialog::picture`]).
@@ -248,7 +253,15 @@ impl Dialog {
         let h = full(compact);
         let two = tick_rows(compact) < self.ticks.len() as i32;
         let x = area.x + (area.w - w) / 2;
-        let y = (area.y + self.top.max(8)).min(area.bottom() - h).max(area.y);
+        let mut y = (area.y + self.top.max(8)).min(area.bottom() - h).max(area.y);
+        if let Some(z) = self.dodge.filter(|z| z.w > 0 && z.h > 0 && y < z.bottom() && z.y < y + h) {
+            let (below, above) = (z.bottom() + 16, z.y - 16 - h);
+            if below + h <= area.bottom() {
+                y = below;
+            } else if above >= area.y {
+                y = above;
+            }
+        }
         let card = Rect::new(x, y, w, h);
         let inner = w - 2 * PAD;
         let mut cy = y + head + 4;
@@ -509,14 +522,15 @@ impl Dialog {
         }
     }
 
-    /// The words of a text box, of a number box (as typed: "อัตโนมัติ", ""), of a list's box, or of a heading or a
-    /// line of words given an id (`Part::named`).
+    /// The words of a text box, of a number box (as typed: "อัตโนมัติ", ""), of a list's box, or of a heading, a
+    /// line of words given an id (`Part::named`) or a button.
     pub fn set_text(&mut self, id: &str, t: &str) {
         if let Some(p) = self.part_mut(id) {
             match &mut p.kind {
                 PartKind::Text(e) => *e = Edit::new(t),
                 PartKind::Number(n) => n.edit = Edit::new(t),
-                PartKind::Heading | PartKind::Words => p.label = t.to_string(),
+                // a heading's, a line's, a button's words (เพิ่มเติม >> becoming << น้อยลง)
+                PartKind::Heading | PartKind::Words | PartKind::Button => p.label = t.to_string(),
                 PartKind::List(l) => {
                     l.typed = Edit::new(t);
                     l.follow_typed();
@@ -1015,7 +1029,9 @@ pub fn draw(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, 
 /// [`draw`], the program drawing its own boxes ([`PartKind::Own`]: a preview) through `own(painter,
 /// id, rect)`.
 pub fn draw_with(p: &mut dyn Painter, d: &Dialog, area: Rect, t: &Theme, phase: f32, lit: &dyn Fn(&str) -> f32, own: &mut dyn FnMut(&mut dyn Painter, &str, Rect)) {
-    p.fill(area, rgba(0, 0, 0, 70));
+    if !d.clear {
+        p.fill(area, rgba(0, 0, 0, 70));
+    }
     let l = d.layout(p, area);
     let (card, input, buttons) = (l.card, l.input, l.buttons.clone());
     for (g, a) in [(8, 10u8), (5, 18), (2, 28)] {
@@ -1183,6 +1199,27 @@ mod tests {
         // no fields and no ticks: as it always was
         let plain = Dialog::confirm("a", "b", "ยกเลิก", "ตกลง").layout(&mut p, area);
         assert!(plain.fields.is_empty() && plain.ticks.is_empty() && plain.input.is_none());
+    }
+
+    #[test]
+    fn a_card_moves_off_the_place_it_must_not_cover() {
+        let mut p = Mono;
+        let area = Rect::new(0, 0, 800, 600);
+        let mut d = Dialog { title: "ค้นหา".into(), top: 60, pages: vec![parts::Page::new("p").row(vec![parts::Part::text("a", "ก", "")])], ..Dialog::default() };
+        let at = d.layout(&mut p, area).card;
+        // the words found under the card: it goes below them
+        d.dodge = Some(Rect::new(300, at.y + 10, 80, 20));
+        let below = d.layout(&mut p, area).card;
+        assert!(below.y >= at.y + 30, "{at:?} {below:?}");
+        // low in the window: above them
+        d.dodge = Some(Rect::new(300, 560, 80, 20));
+        d.top = 400;
+        let c = d.layout(&mut p, area).card;
+        assert!(c.bottom() <= 560, "{c:?}");
+        // not under the card, or of no size: where it was
+        d.top = 60;
+        d.dodge = Some(Rect::new(0, 0, 0, 0));
+        assert_eq!(d.layout(&mut p, area).card, at);
     }
 
     #[test]
