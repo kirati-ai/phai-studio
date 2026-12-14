@@ -1154,6 +1154,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("The download is not the file GitHub describes - it was deleted. Try again later.", "ไฟล์ที่ดาวน์โหลดไม่ตรงกับที่ GitHub บอก - ลบทิ้งแล้ว ลองใหม่ภายหลัง"),
     ("GitHub could not be reached - is the computer online?", "ติดต่อ GitHub ไม่ได้ - เครื่องต่ออินเทอร์เน็ตอยู่ไหม?"),
     ("The guide is not installed with this copy of Phai Studio.", "สตูดิโอไผ่ ชุดนี้ไม่ได้ติดตั้งคู่มือมาด้วย"),
+    ("The CSS specifications are not on this computer (specs\\csswg-drafts beside Phai Studio, or PHAI_CSS_SPECS).", "ไม่มีสเปก CSS ในเครื่องนี้ (โฟลเดอร์ specs\\csswg-drafts ข้างสตูดิโอไผ่ หรือ PHAI_CSS_SPECS)"),
     ("Misc", "อื่น ๆ"),
     ("Window Style", "รูปแบบหน้าต่าง"),
     ("Its place in the order Tab moves through; unset, the form's order.", "ลำดับที่ปุ่ม Tab เลื่อนผ่าน ถ้าไม่ตั้งใช้ลำดับในฟอร์ม"),

@@ -10,6 +10,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bottom;
+mod cssspec;
 mod gallery;
 mod look;
 mod helpdata;
@@ -2571,6 +2572,42 @@ impl Studio {
             }
         };
         page.map(|k| format!("ctl-{k}.html")).filter(|p| help_page(p).is_some()).unwrap_or_else(|| "studio.html".to_string())
+    }
+
+    /// F1: in a CSS file, the name at the caret's definition in the W3C specification on this
+    /// computer (cssspec.rs), opened at its line; anywhere else, the guide's page.
+    fn help(&mut self) {
+        if let Some(h) = self.code_shown() {
+            let css = self.doc.path.as_deref().and_then(|p| p.extension()).is_some_and(|e| e.eq_ignore_ascii_case("css"));
+            if css {
+                let (line, col16) = phai_editor::view::caret_lsp(h);
+                let text = phai_editor::view::text(h);
+                let word = text.lines().nth(line as usize).and_then(|l| {
+                    // the language server's column counts UTF-16 units
+                    let mut units = 0u32;
+                    let col = l.chars().take_while(|c| {
+                        units += c.len_utf16() as u32;
+                        units <= col16
+                    }).count();
+                    cssspec::word_at(l, col)
+                });
+                if let Some(word) = word {
+                    if let Some(found) = cssspec::lookup(&word) {
+                        if std::env::var_os("PHAI_HELP_TEST").is_some() {
+                            println!("css spec: {word} {}:{}", found.file.display(), found.line + 1);
+                            return;
+                        }
+                        let file = found.file.clone();
+                        return self.open_code_at(&file, Some(found.line));
+                    }
+                    if cssspec::specs_root().is_none() {
+                        win::message(Some(self.hwnd), t("The CSS specifications are not on this computer (specs\\csswg-drafts beside Phai Studio, or PHAI_CSS_SPECS)."), t("Phai Studio Guide"), wm::MB_ICONINFORMATION);
+                        return;
+                    }
+                }
+            }
+        }
+        self.open_help(&self.help_topic());
     }
 
     /// The Thai guide's page `page` opened in the browser: from beside Phai Studio when it is
@@ -10248,7 +10285,7 @@ impl Studio {
             }
             ID_RUN_ALL_TESTS => self.start_job(cargo::Job::Test, true),
             ID_COVERAGE => self.analyze_coverage(),
-            ID_HELP_STUDIO => self.open_help(&self.help_topic()),
+            ID_HELP_STUDIO => self.help(),
             ID_HELP_RUST => self.open_help("rust-01.html"),
             ID_HELP_ERRORS => self.open_help("rust-10.html"),
             ID_ABOUT => {
