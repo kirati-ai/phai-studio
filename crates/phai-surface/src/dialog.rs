@@ -575,6 +575,13 @@ impl Dialog {
     }
 
     /// A round choice's card given its picture (the program draws it from the document: a chart, a page).
+    /// A drop-down's rows' pictures (each before its words, in the list and on the box: a border's line styles).
+    pub fn set_pictures(&mut self, id: &str, pics: Vec<crate::Picture>) {
+        if let Some(PartKind::Choice(c)) = self.part_mut(id).map(|p| &mut p.kind) {
+            c.pictures = pics;
+        }
+    }
+
     pub fn set_picture(&mut self, id: &str, pic: crate::Picture) {
         if let Some(p) = self.part_mut(id).filter(|p| matches!(p.kind, PartKind::Tick(_))) {
             *p = p.clone().picture(pic);

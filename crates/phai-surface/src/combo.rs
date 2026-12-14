@@ -25,6 +25,20 @@ pub struct Combo {
     /// A colour square before each item's words, in the list and on the box (a category's colour, Outlook's
     /// 25; จดหมายไผ่, 2026-12-11); an item past them has none; empty: none at all.
     pub swatches: Vec<crate::Rgb>,
+    /// A picture before each item's words, in the list and on the box, drawn at its own size (at most the row's
+    /// height: a taller one is not drawn): a border's line style as Word draws it (เอกสารไผ่, 2026-12-14); empty: none.
+    pub pictures: Vec<crate::Picture>,
+}
+
+/// A row's picture drawn at `x` in the middle of `row` (none, or one too tall for it: nothing); how far it takes.
+fn row_picture(p: &mut dyn Painter, c: &Combo, i: usize, x: i32, row: Rect) -> i32 {
+    match c.pictures.get(i).filter(|q| q.h as i32 <= row.h && q.w > 0 && q.rgba.len() >= q.w * q.h * 4) {
+        Some(q) => {
+            p.image(&q.rgba, q.w, q.h, Rect::new(x, row.y + (row.h - q.h as i32) / 2, q.w as i32, q.h as i32));
+            q.w as i32 + 10
+        }
+        None => 0,
+    }
 }
 
 /// An item's height in the open list.
@@ -166,6 +180,8 @@ pub fn draw_box(p: &mut dyn Painter, r: Rect, c: &Combo, focused: bool, hint: &s
     } else {
         (r.x + 16, room)
     };
+    let took = c.chosen.map(|i| row_picture(p, c, i, x, r)).unwrap_or(0);
+    let (x, room) = (x + took, room - took as f32);
     let (words, ink) = match c.chosen_item() {
         Some(s) => (fit(p, s, size, false, room), text),
         None => (fit(p, hint, size, false, room), dim),
@@ -213,6 +229,7 @@ pub fn draw_open(p: &mut dyn Painter, l: Rect, c: &Combo, t: &Theme) {
             swatch(p, Rect::new(x, row.y + (row.h - 14) / 2, 14, 14), col);
             x += 22;
         }
+        x += row_picture(p, c, i, x, row);
         let s = fit(p, item, 14.0, false, (row.right() - x - 12) as f32);
         p.text(&s, 14.0, x, crate::baseline(row, 14.0), ink, false);
     }
@@ -389,5 +406,47 @@ mod tests {
         let mut p = Seen::default();
         draw_open(&mut p, l, &plain, &Theme::LIGHT);
         assert_eq!(word_x(&p, "แดง"), l.x + 4 + 12);
+    }
+
+    /// Items may have pictures (a border's line styles): each drawn before its words in the list and on the box; one
+    /// taller than a row, or of too few pixels, is not drawn and its words stay where they were.
+    #[test]
+    fn items_may_have_pictures() {
+        #[derive(Default)]
+        struct Seen(Vec<Rect>, Vec<(String, i32)>);
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.1.push((s.to_string(), x));
+                s.chars().count() as f32 * 7.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn image(&mut self, _: &[u8], _: usize, _: usize, dest: Rect) {
+                self.0.push(dest);
+            }
+        }
+        let line = crate::Picture::new(60, 12, vec![0u8; 60 * 12 * 4]);
+        let tall = crate::Picture::new(10, 90, vec![0u8; 10 * 90 * 4]);
+        let mut c = Combo::new(vec!["เส้นเดี่ยว".into(), "สูงเกิน".into(), "ไม่มีภาพ".into()]);
+        c.pictures = vec![line.clone(), tall];
+        c.chosen = Some(0);
+        let r = Rect::new(10, 10, 220, 32);
+        let mut p = Seen::default();
+        draw_box(&mut p, r, &c, false, "", 0.0, 8.0, &Theme::LIGHT);
+        assert_eq!(p.0.len(), 1, "the chosen one's picture on the box");
+        assert!(p.0[0].right() < p.1.iter().find(|w| w.0 == "เส้นเดี่ยว").unwrap().1, "before its words");
+        c.open();
+        let l = list_rect(r, &c, Rect::new(0, 0, 400, 400));
+        let mut p = Seen::default();
+        draw_open(&mut p, l, &c, &Theme::LIGHT);
+        assert_eq!(p.0.len(), 1, "the tall one not drawn");
+        let x = |w: &str| p.1.iter().find(|s| s.0 == w).unwrap().1;
+        assert_eq!((x("สูงเกิน"), x("ไม่มีภาพ")), (l.x + 16, l.x + 16));
+        assert!(x("เส้นเดี่ยว") >= l.x + 16 + 60);
     }
 }
