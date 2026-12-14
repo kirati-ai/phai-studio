@@ -487,7 +487,8 @@ pub fn shown(spec: &Spec, st: Option<&State>) -> usize {
 pub const TABS_H: i32 = 22;
 /// The groups' names' row at the bottom.
 const LABEL_H: i32 = 14;
-const BIG_ICON: i32 = 22;
+/// A big button's icon: 32 pixels, as Word's (look-bai, เอกสารไผ่ 2026-12-14); its words in two lines under it fit the band.
+const BIG_ICON: i32 = 32;
 const SMALL_ICON: i32 = 16;
 /// The desktop's text ([`crate::desktop`]): the tabs and commands in it, the groups' names a
 /// little smaller (the owner, 2026-12-07: "ทั้ง menubar และ toolbar size ใหญ่เกินไป", "menubar ลด
