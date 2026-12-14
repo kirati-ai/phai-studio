@@ -4317,6 +4317,26 @@ mod tests {
         assert!(q.glass.iter().any(|g| g.h == dock::H), "the glass of a dock that is not ghost");
     }
 
+    /// A tile held (phai-os, 2026-12-14: "เหมือน freeze ตอนหยิบ"): its icon at the pointer, raised and
+    /// larger, its place a hollow, nothing else swelling or named though the pointer is on it.
+    #[test]
+    fn a_lifted_tile_follows_the_pointer_and_the_dock_stands_still() {
+        let r = Rect::new(0, 0, 800, 100);
+        let d = Dock { items: vec![dock::Item::new("p0", "ไฟล์").icon("files"), dock::Item::new("p1", "ตั้งค่า").icon("settings").lifted(600, 20)], programs: 2 };
+        let t = Theme::default();
+        let mut p = Paper::new(800, 100);
+        dock::draw(&mut p, r, &d, &t, &|_| 1.0, true);
+        let carried: Vec<_> = p.icons.iter().filter(|ic| ic.0 == "settings").collect();
+        assert_eq!(carried.len(), 1, "drawn once, at the pointer: {:?}", p.icons);
+        let px = dock::icon_size(0.4);
+        assert!(px > dock::ICON, "larger than at rest");
+        // the paper draws a 24-pixel icon in the middle of the box it is given: its corner 12 from the pointer
+        assert_eq!((carried[0].1 + 12, carried[0].2 + 12), (600, 20), "its middle at the pointer");
+        let files = p.icons.iter().find(|ic| ic.0 == "files").unwrap();
+        assert_eq!(files.3, t.text, "the pointer lights nothing while a tile is carried");
+        assert!(p.words.is_empty(), "no name over a tile: {:?}", p.words);
+    }
+
     /// A menu's look is the project's CSS (`menu`, `menu:hover`): Phai Desktop's square frosted
     /// menu with its line and a band under the pointer; nothing said, Studio's own paper.
     #[test]

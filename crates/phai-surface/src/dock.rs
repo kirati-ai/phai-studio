@@ -28,6 +28,10 @@ pub struct Item {
     pub open: bool,
     /// One of them is in front: the dot bright.
     pub front: bool,
+    /// Held and lifted out of the dock (phai-os's dock, the owner, 2026-12-14: "dock มันจะต้อง ลักษณะ
+    /// เหมือน freeze ตอนหยิบ ให้เห็น ว่าหยิบออกมา แล้ววาง"): its icon follows the pointer at this point
+    /// (the icon's middle), its place left as a faint hollow, the rest of the dock standing still.
+    pub lifted: Option<(i32, i32)>,
 }
 
 impl Item {
@@ -45,6 +49,11 @@ impl Item {
     pub fn open(mut self, front: bool) -> Item {
         self.open = true;
         self.front = front;
+        self
+    }
+    /// Lifted out of the dock, its icon's middle at (x, y).
+    pub fn lifted(mut self, x: i32, y: i32) -> Item {
+        self.lifted = Some((x, y));
         self
     }
 }
@@ -120,7 +129,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usiz
     if n == 0 {
         return;
     }
-    let ks = balanced(n, lit);
+    // a tile lifted out: the dock stands still (nothing swells) while it is carried
+    let held = d.items.iter().take(n).position(|it| it.lifted.is_some());
+    let still = |_: usize| 0.0;
+    let ks = balanced(n, if held.is_some() { &still } else { lit });
     let extra: Vec<i32> = ks.iter().map(|k| icon_size(*k) - ICON).collect();
     let grow: i32 = extra.iter().sum();
     if !ghost {
@@ -138,7 +150,12 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usiz
         let shift = (extra[..i].iter().sum::<i32>() - extra[i + 1..].iter().sum::<i32>()) / 2;
         let lift = (k.min(1.2) * 6.0) as i32;
         let place = Rect::new(tr.x + (tr.w - px) / 2 + shift, tr.y + 4 - (px - ICON) - lift, px, px);
-        let over = lit(i) > 0.5;
+        if it.lifted.is_some() {
+            // its place, empty: a faint hollow where it was taken from
+            p.round(place, 9.0, &mut |_, _, _| rgba(255, 255, 255, 34));
+            continue;
+        }
+        let over = held.is_none() && lit(i) > 0.5;
         if let Some(pic) = &it.picture {
             p.image(&pic.rgba, pic.w, pic.h, crate::list::fit_in(pic.w, pic.h, place));
         } else if !it.icon.is_empty() {
@@ -158,9 +175,25 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usiz
             }
             p.round(Rect::new(x - 2, bar.bottom() - 6, 4, 4), 2.0, &mut |_, _, _| c);
         }
-        let own = lit(i);
+        let own = if held.is_some() { 0.0 } else { lit(i) };
         if own > 0.5 && label.is_none_or(|(_, l)| own > l) {
             label = Some((i, own));
+        }
+    }
+    // the tile carried: over everything, a little larger and raised, with its shadow under it
+    if let Some(it) = held.map(|i| &d.items[i]) {
+        let (cx, cy) = it.lifted.unwrap_or_default();
+        let px = icon_size(0.4);
+        let place = Rect::new(cx - px / 2, cy - px / 2, px, px);
+        p.round(Rect::new(place.x + 3, place.y + 6, px, px), 12.0, &mut |_, _, _| rgba(0, 0, 0, 70));
+        if let Some(pic) = &it.picture {
+            p.image(&pic.rgba, pic.w, pic.h, crate::list::fit_in(pic.w, pic.h, place));
+        } else if !it.icon.is_empty() {
+            p.app_icon_lit(&it.icon, place, t.accent, true);
+        } else {
+            let first = first_letter(p, &it.words);
+            let fw = p.width(&first, 24.0, true) as i32;
+            p.text(&first, 24.0, cx - fw / 2, cy + 8, t.accent, true);
         }
     }
     // the name of the tile the pointer is on, over it
