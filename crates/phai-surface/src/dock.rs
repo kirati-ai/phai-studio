@@ -151,8 +151,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usiz
         let lift = (k.min(1.2) * 6.0) as i32;
         let place = Rect::new(tr.x + (tr.w - px) / 2 + shift, tr.y + 4 - (px - ICON) - lift, px, px);
         if it.lifted.is_some() {
-            // its place, empty: a faint hollow where it was taken from
-            p.round(place, 9.0, &mut |_, _, _| rgba(255, 255, 255, 34));
+            // where it will land when let go (the owner, 2026-12-14: "และมี rect ใน dock ด้วยว่าจะลงตรงไหน"): a frame
+            // in the accent, faintly filled; the program places the item there as the pointer moves
+            let rim = rgba(t.accent.0, t.accent.1, t.accent.2, 230);
+            p.round(place, 10.0, &mut |_, _, d| if d > -2.2 { rim } else { rgba(255, 255, 255, 30) });
             continue;
         }
         let over = held.is_none() && lit(i) > 0.5;
@@ -180,10 +182,14 @@ pub fn draw(p: &mut dyn Painter, r: Rect, d: &Dock, t: &Theme, lit: &dyn Fn(usiz
             label = Some((i, own));
         }
     }
-    // the tile carried: over everything, a little larger and raised, with its shadow under it
+    // the tile carried: over everything, raised, with its shadow under it, at its size at rest (the
+    // owner, 2026-12-14: "icon ไม่ต้องขยายใหญ่ ให้เหมือน freeze ไว้")
     if let Some(it) = held.map(|i| &d.items[i]) {
-        let (cx, cy) = it.lifted.unwrap_or_default();
-        let px = icon_size(0.4);
+        let (cx, py) = it.lifted.unwrap_or_default();
+        let px = ICON;
+        // lifted out of the dock: never lower than just above the bar, so it looks taken out and the
+        // frame where it will land is never under it
+        let cy = py.min(bar.y - px / 2 - 6);
         let place = Rect::new(cx - px / 2, cy - px / 2, px, px);
         p.round(Rect::new(place.x + 3, place.y + 6, px, px), 12.0, &mut |_, _, _| rgba(0, 0, 0, 70));
         if let Some(pic) = &it.picture {
