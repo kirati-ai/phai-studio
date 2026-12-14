@@ -288,6 +288,12 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >      (`/api/users` ต่างแค่เวลา login). หน้าที่ใช้ view ตอบ 500 "View not found" (ก4.4). เจอบั๊กของ phai-sql: WAL + `DEFAULT
 >      CURRENT_TIMESTAMP` แล้ว INSERT panic (รายละเอียดและวิธีทำซ้ำ: HANDOFF ของ phai-phs) แก้แล้วใน phai-sql 5dff03d
 >   4. **ก4.4** view ที่ทำงานเอง 45 ไฟล์ (รวม layout): ส่วนที่ทำงานเป็นฟังก์ชันใน `.rs` ของ part ด้วยตัวเขียนของ ก4.1
+>      **ทำแล้ว 2026-12-14** (phai-phs f285245, 21a91bb, b9b9efb): เว็บที่มี front controller (`public/index.php`) เขียน `views/` เป็นโค้ด
+>      ด้วย (ส่วน `.phs` ของ ก3 ยังเขียนอยู่) ให้ `View::render` ของเว็บเอง (is_file, extract, require, ob_*) รันได้อย่าง PHP. ระหว่างทาง
+>      ตัวเขียนโค้ดได้: ช่องที่ข้ามใน `[, $a] =`, `strtotime` วันในสัปดาห์ (`monday this week`...), `return` ผ่าน finally,
+>      `use (&$x)` (กล่องที่ใช้ร่วมกัน), `$h = &$a[$k]`: จุดที่ CONVERT.md ของบัญชีไผ่ชี้ 23 → 0. เทียบกับ PHP 8.2 บนข้อมูลตัวอย่างของ
+>      บัญชีไผ่เอง (`php bin/phai demo`) 139 หน้า: เหมือนทุกไบต์ 107 หน้า; MRP สั่งรันทั้งสองฝั่งได้แผนเดียวกัน. ที่ต่างคือ PDF/zip:
+>      หน้าพิมพ์ PHP ส่ง PDF ที่ browser ทำ (`proc_open`) phs ส่ง HTML, `/etax/xml` ต้องการ `ZipArchive` (ยังไม่มีใน phs::php: ก5)
 >   **ก4 เสร็จเมื่อ:** บัญชีไผ่ที่แปลงแล้ว รันด้วย `phs dev` บนไฟล์ phai-sql จาก ก2: เข้าระบบได้ เปิดหน้าในเมนูได้ (ก5 เทียบทีละหน้ากับ PHP)
 > - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
 
