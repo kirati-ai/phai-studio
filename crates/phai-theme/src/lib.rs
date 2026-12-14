@@ -494,6 +494,9 @@ enum Value {
     Shadow(Option<Shadow>),
     Animation(Option<Animation>),
     Text(String),
+    /// `background-image: none`: no gradient and no backdrop over what a rule above gave
+    /// (a primary button's gradient off when it is disabled).
+    NoImage,
 }
 
 #[derive(Clone, Debug)]
@@ -1217,6 +1220,10 @@ fn apply(s: &mut Style, p: Prop, v: &Value) {
             s.gradient = Some(g.clone());
             s.backdrop = None;
         }
+        (Prop::BackgroundImage, Value::NoImage) => {
+            s.gradient = None;
+            s.backdrop = None;
+        }
         (Prop::BackgroundImage, Value::Grove(g)) => {
             s.background = Some(g.base());
             s.gradient = None;
@@ -1792,7 +1799,7 @@ fn parse_value(prop: Prop, text: &str) -> Option<Value> {
     let t = text.trim();
     if prop == Prop::BackgroundImage {
         return if t == "none" {
-            None
+            Some(Value::NoImage)
         } else if t.starts_with("grove(") {
             Grove::parse(t).map(Value::Grove)
         } else {
@@ -1939,6 +1946,12 @@ mod tests {
         assert_eq!(st.background, Some(Color::rgb(255, 255, 255)), "the first colour, for what Windows draws");
         let own = Style { background: Some(Color::rgb(1, 2, 3)), ..Default::default() };
         assert!(st.under(&own).gradient.is_none(), "a colour of its own is plain");
+        // `background-image: none` takes a gradient off, as CSS does: a disabled primary button
+        let t = Theme::parse("button.primary { background-image: linear-gradient(#179b70, #12855f); }\nbutton.primary:disabled { background-image: none; background: #e3e9e6; }").unwrap();
+        let on = t.style(&Query { kind: "button", classes: &["primary"], id: None, state: State::default() });
+        let off = t.style(&Query { kind: "button", classes: &["primary"], id: None, state: State { disabled: true, ..State::default() } });
+        assert!(on.gradient.is_some() && off.gradient.is_none(), "{on:?} {off:?}");
+        assert_eq!(off.background, Some(Color { r: 0xe3, g: 0xe9, b: 0xe6, a: 255 }));
         assert_eq!(parse_color("#fff"), Some(Color::rgb(255, 255, 255)));
         assert_eq!(parse_color("rgb(1, 2, 3)"), Some(Color::rgb(1, 2, 3)));
         assert_eq!(parse_color("#00000080").map(|c| c.a), Some(0x80));
