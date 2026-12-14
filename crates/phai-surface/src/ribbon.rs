@@ -817,6 +817,12 @@ mod files {
     include!(concat!(env!("OUT_DIR"), "/ribbon_icons.rs"));
 }
 
+/// There is a colour icon `name` (a button's `image` that is not one of the 16-pixel line icons: เค้าโครงเว็บ on a
+/// status bar).
+pub fn has_icon(name: &str) -> bool {
+    files::ICONS.iter().any(|(n, _)| *n == name)
+}
+
 /// The names of the colour icons there are.
 pub fn icon_names() -> Vec<&'static str> {
     files::ICONS.iter().map(|(n, _)| *n).collect()

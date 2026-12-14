@@ -2604,16 +2604,25 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 if off {
                     ink = Some(quiet);
                 }
+                // its icon: the 16-pixel line icon of that name; class `colour`: Studio's colour icon (ribbon-icons) at
+                // 16 pixels (a status bar's เค้าโครงเว็บ)
+                let button_icon = |p: &mut dyn Painter, x: i32, y: i32, ink: Rgb| {
+                    if c.is("colour") && ribbon::has_icon(c.image) {
+                        ribbon::draw_icon(p, c.image, x, y, 16, ink, off);
+                    } else {
+                        p.icon(&format!("{}-16", c.image), x, y, ink);
+                    }
+                };
                 if !c.image.is_empty() && words.is_empty() {
                     // an icon alone, in the middle; a flat one checked (a page bookmarked: ☆) in the accent
                     let ink = if off { quiet } else if flat && live.checked.contains(c.id) { t.accent } else { t.text };
-                    p.icon(&format!("{}-16", c.image), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, ink);
+                    button_icon(p, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, ink);
                 } else if c.image.is_empty() {
                     let w = p.width(words, size, bold) as i32;
                     p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), ink.unwrap_or(t.text), bold);
                 } else {
                     // its icon on the left, the words after it
-                    p.icon(&format!("{}-16", c.image), r.x + 18, r.y + (r.h - 16) / 2, ink.unwrap_or(t.text));
+                    button_icon(p, r.x + 18, r.y + (r.h - 16) / 2, ink.unwrap_or(t.text));
                     let s = fit(p, words, size, bold, (r.w - 58) as f32);
                     p.text(&s, size, r.x + 44, baseline(r, size), ink.unwrap_or(t.text), bold);
                 }
@@ -3292,6 +3301,20 @@ mod tests {
         fn icon(&mut self, name: &str, x: i32, y: i32, color: Rgb) {
             self.icons.push((name.to_string(), x, y, color));
         }
+    }
+
+    /// A button's image: a 16-pixel line icon of that name; with class `colour` Studio's colour icon instead (the
+    /// line icon not asked for).
+    #[test]
+    fn a_colour_button_draws_studio_s_colour_icon() {
+        for (class, line) in [("flat", true), ("flat colour", false)] {
+            let controls = [Control { kind: Kind::Button, id: "web", text: "", bounds: [10, 10, 24, 22], anchor: LEFT | TOP, class, image: "web-layout", font_size: 0, bold: false, on_click: "web_layout" }];
+            let form = Form { name: "f", title: "", size: [100, 60], controls: &controls };
+            let mut p = Paper::new(100, 60);
+            draw(&mut p, &form, Rect::new(0, 0, 100, 60), &Live::default(), None);
+            assert_eq!(p.icons.iter().any(|i| i.0 == "web-layout-16"), line, "{class}");
+        }
+        assert!(ribbon::has_icon("web-layout") && !ribbon::has_icon("no-such-icon"));
     }
 
     /// A chart on a form (phai-os's ประสิทธิภาพ): the program's drawn inside its place only, its area
