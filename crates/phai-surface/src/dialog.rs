@@ -496,12 +496,12 @@ impl Dialog {
         }
     }
 
-    /// A drop-down's or a list's row `i` chosen (past the end: the last).
+    /// A drop-down's or a list's row `i` chosen (past the end: the last); a list shows it in the middle of its rows.
     pub fn set_choice(&mut self, id: &str, i: usize) {
         if let Some(p) = self.part_mut(id) {
             match &mut p.kind {
                 PartKind::Choice(c) => c.chosen = Some(i.min(c.items.len().saturating_sub(1))),
-                PartKind::List(l) => l.choose(i),
+                PartKind::List(l) => l.choose_centred(i),
                 _ => {}
             }
         }
@@ -1199,6 +1199,21 @@ mod tests {
         // no fields and no ticks: as it always was
         let plain = Dialog::confirm("a", "b", "ยกเลิก", "ตกลง").layout(&mut p, area);
         assert!(plain.fields.is_empty() && plain.ticks.is_empty() && plain.input.is_none());
+    }
+
+    #[test]
+    fn a_list_s_row_chosen_by_the_program_is_in_the_middle() {
+        let items: Vec<String> = (0..100).map(|i| format!("ฟอนต์ {i}")).collect();
+        let mut d = Dialog { pages: vec![parts::Page::new("p").row(vec![parts::Part::list("f", "แบบอักษร", items, None, 8, false)])], ..Dialog::default() };
+        d.set_choice("f", 50);
+        let PartKind::List(l) = &d.part("f").unwrap().kind else { panic!() };
+        assert_eq!((l.combo.chosen, l.combo.top), (Some(50), 46), "four rows above it");
+        d.set_choice("f", 99);
+        let PartKind::List(l) = &d.part("f").unwrap().kind else { panic!() };
+        assert_eq!(l.combo.top, 92, "near the end: the last rows filled");
+        d.set_choice("f", 1);
+        let PartKind::List(l) = &d.part("f").unwrap().kind else { panic!() };
+        assert_eq!(l.combo.top, 0);
     }
 
     #[test]

@@ -402,6 +402,14 @@ impl ListBox {
             self.keep_in_view();
         }
     }
+    /// Chooses item `i` and shows it in the middle of the rows (a window opening with the font in use: Word's).
+    pub fn choose_centred(&mut self, i: usize) {
+        if i < self.combo.items.len() {
+            self.choose(i);
+            let n = self.rows.max(1);
+            self.combo.top = i.saturating_sub(n / 2).min(self.combo.items.len().saturating_sub(n));
+        }
+    }
     /// What was typed found in the list: the item equal to it (any case), else the first that
     /// starts with it; chosen and shown. Nothing is chosen when none does (a size typed that is
     /// not in the list stays as typed).
