@@ -305,8 +305,10 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
      purchase 99, sales 97, production 80 เท่า PHP. ที่แก้ใน phs ระหว่างทาง: PDO เลือกฐานจาก DSN และปิด connection เมื่อจบ request
      อย่าง PHP, `set_time_limit` จริง, `.=` ต่อในที่ (เดิมกำลังสอง: INSERT 692 KB ค้างเกิน 300 วินาที), `$s[$i]` และ preg_* เป็นไบต์,
      ไฟล์ที่ไม่ใช่ PHP ของเว็บ (SQL ของตัวติดตั้ง) ไปกับเว็บ, finfo/getimagesize, inflate_*, ขนาด body 8 MB อย่าง PHP,
-     phai-crypto ลงลายมือชื่อ RSA ได้ตรงทุกไบต์กับ OpenSSL. **ที่เหลือ:** e-Tax ต้องการ openssl_* (PKCS#12) และ DOMDocument + C14N
-     (phs ยังไม่มี) ตามแผนใน HANDOFF ของ phai-phs
+     phai-crypto ลงลายมือชื่อ RSA ได้ตรงทุกไบต์กับ OpenSSL. ต่อมา (phai-phs 4e13ba7..4bf75e7): openssl_* (PKCS#12 แบบใหม่ AES
+     และแบบเก่า 3DES/RC2 ของ Windows, sign/verify SHA-2, x509_parse) และ DOMDocument + DOMXPath + C14N 1.0 เท่า PHP 8.2 ทุกไบต์,
+     var_dump, สคริปต์ command line ของเว็บ (`<site> cli bin/phai`), แก้ race ของ rt::register. e2e รอบใหม่: install 39, master 78,
+     inventory 98, purchase 99 เท่า PHP (ที่เหลือดู HANDOFF ของ phai-phs)
 > - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
 
 - คำสั่งของ phs (ใช้ได้โดยไม่มี Studio) และ Studio เรียกจาก File > Import > เว็บ PHP...
