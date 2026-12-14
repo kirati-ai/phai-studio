@@ -1343,7 +1343,7 @@ fn draw_grid(p: &mut dyn Painter, item: &MenuItem, r: Rect, t: &Theme, at: Optio
             let on = at.is_some_and(|(hc, hr)| c <= hc as i32 && rw <= hr as i32);
             let sq = Rect::new(gx + c * GRID + 1, gy + rw * GRID + 1, GRID - 2, GRID - 2);
             let (fill, rim) = if on { (rgba(a.0, a.1, a.2, 70), rgba(a.0, a.1, a.2, 255)) } else { (rgba(t.dim.0, t.dim.1, t.dim.2, 14), rgba(t.dim.0, t.dim.1, t.dim.2, 90)) };
-            p.round(sq, 2.0, &mut |_, _, d| if d > -1.2 { rim } else { fill });
+            p.round(sq, 3.5, &mut |_, _, d| if d > -1.2 { rim } else { fill });
         }
     }
 }

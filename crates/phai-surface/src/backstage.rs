@@ -805,7 +805,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
         p.fill(Rect::new(pl.side.x + u(14), *y, (pl.side.w - u(28)).max(0), 1), line);
     }
     let now = st.now();
-    let date_x = |list: Rect| (list.w >= u(420)).then(|| list.right() - u(200));
+    let date_x = |list: Rect| (list.w >= u(420)).then(|| list.right() - u(160));
     for (pr, part) in &pl.parts {
         let k = lit(&part.key());
         match part {
@@ -945,9 +945,10 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     }
     if let Some(h) = pl.header {
         let ink = t.dim;
-        p.text(NAME, small(), h.x + u(42), base(h, small()), ink, false);
+        // the columns' names as large as the rows' words (a small grey was hard to read)
+        p.text(NAME, words(), h.x + u(42), base(h, words()), ink, false);
         if let Some(dx) = date_x(pl.list) {
-            p.text(CHANGED, small(), dx, base(h, small()), ink, false);
+            p.text(CHANGED, words(), dx, base(h, words()), ink, false);
         }
         p.fill(Rect::new(h.x, h.bottom(), h.w, 1), line);
         if pl.count == 0 && pl.list.h >= u(30) {
