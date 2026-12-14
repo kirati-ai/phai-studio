@@ -450,4 +450,21 @@ path = "phai-sql"
         assert!(LANGUAGES.iter().any(|l| l.0 == "rust") && LANGUAGES.len() == 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A site `phs convert` made from PHP: its `.phj`, as phs writes it, is a PHS project that
+    /// opens its report (CONVERT.md) first.
+    #[test]
+    fn a_converted_site_opens_its_report() {
+        let dir = std::env::temp_dir().join(format!("phai-projfile-conv-{}", std::process::id())).join("erp3");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("erp3.phj"), "# Phai Studio project: a website of ภาษาไผ่ · PHS converted from PHP (phs convert).\nlanguage = \"phs\"\nname = \"phaierp\"\nabout = \"แปลงจาก PHP ด้วย phs convert\"\ncargo = \"Cargo.toml\"\nopen = \"CONVERT.md\"\n").unwrap();
+        let p = project_in(&dir).expect("read");
+        assert_eq!((p.language.as_str(), p.name.as_str()), ("phs", "phaierp"));
+        assert_eq!(language_of(&dir), "phs");
+        assert_eq!(p.open_file(&dir), None, "the report not there yet: nothing named opens");
+        std::fs::write(dir.join("CONVERT.md"), "# รายงาน\n").unwrap();
+        assert_eq!(p.open_file(&dir), Some(dir.join("CONVERT.md")));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
 }
