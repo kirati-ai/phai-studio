@@ -301,6 +301,12 @@ phai-sql ในหน้าต่าง Properties เขียนโค้ด�
 >      12 หน้า PDF ต่างแค่วันที่ที่ Edge ใส่และเลข node ภายในของ Edge ที่เปลี่ยนเองทุกรอบ (ขอซ้ำ 3 ครั้งต่อฝั่ง: ตรงกันทุกไบต์เมื่อไม่นับวันที่).
 >      ฟังก์ชันที่ยังไม่มี 21 ชื่อ (curl_*, openssl_* ของลายเซ็น, stream_socket_*). **ที่เหลือของ ก5:** tests/e2e ของบัญชีไผ่บน phs,
 >      หน้าที่เขียนข้อมูล (POST) ทีละหน้า, 9 แบบที่ข้อมูลตัวอย่างไม่มี (envelopes, files, signatures, stock-counts)
+     **tests/e2e ของบัญชีไผ่บน phs (2026-12-14, phai-phs 13f3bad..b8c1a24):** install ผ่านบน phs แล้ว; master 77/78, inventory 98,
+     purchase 99, sales 97, production 80 เท่า PHP. ที่แก้ใน phs ระหว่างทาง: PDO เลือกฐานจาก DSN และปิด connection เมื่อจบ request
+     อย่าง PHP, `set_time_limit` จริง, `.=` ต่อในที่ (เดิมกำลังสอง: INSERT 692 KB ค้างเกิน 300 วินาที), `$s[$i]` และ preg_* เป็นไบต์,
+     ไฟล์ที่ไม่ใช่ PHP ของเว็บ (SQL ของตัวติดตั้ง) ไปกับเว็บ, finfo/getimagesize, inflate_*, ขนาด body 8 MB อย่าง PHP,
+     phai-crypto ลงลายมือชื่อ RSA ได้ตรงทุกไบต์กับ OpenSSL. **ที่เหลือ:** e-Tax ต้องการ openssl_* (PKCS#12) และ DOMDocument + C14N
+     (phs ยังไม่มี) ตามแผนใน HANDOFF ของ phai-phs
 > - ผลของบัญชีไผ่ที่แปลงแล้ว: ข้อเสนอ `D:\Project.Rust\phai-erp` (โปรเจกต์ Rust ใหม่; เจ้านายแก้ได้) ไม่เขียนลงที่เก็บ phai-erp เดิม
 
 - คำสั่งของ phs (ใช้ได้โดยไม่มี Studio) และ Studio เรียกจาก File > Import > เว็บ PHP...
