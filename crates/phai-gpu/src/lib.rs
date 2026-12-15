@@ -7,6 +7,7 @@
 //! [`Glass::new`] is None where there is no card to draw with (a VM without one, a driver that
 //! will not): the CPU's grove (phai-theme's `Grove::paint`) is drawn then, as before.
 
+pub mod card;
 pub mod grove;
 
 use std::future::Future;
@@ -109,6 +110,10 @@ fn block_on<F: Future>(f: F) -> F::Output {
 pub(crate) fn open_card(full: bool) -> Option<(wgpu::Device, wgpu::Queue, String, wgpu::Limits, bool)> {
     let want = std::env::var("PHAI_GPU").unwrap_or_default();
     if want.eq_ignore_ascii_case("off") {
+        return None;
+    }
+    // only the card's own Vulkan driver loaded; none at all where no card has one (card.rs)
+    if !card::prepare() {
         return None;
     }
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
