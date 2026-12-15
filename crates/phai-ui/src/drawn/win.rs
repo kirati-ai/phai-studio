@@ -855,7 +855,8 @@ fn pick_files(owner: HWND, many: bool, dir: Option<&std::path::Path>) -> Vec<std
     let mut buf = vec![0u16; 32 * 1024];
     // the folder to open in, as the picker wants it: UTF-16 ending in a nought (kept alive past the call)
     let dir_w: Option<Vec<u16>> = dir.map(|d| d.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect());
-    let filter: Vec<u16> = "ทุกไฟล์ (*.*)\0*.*\0\0".encode_utf16().collect();
+    // the program's types first (pick_kinds_later), ทุกไฟล์ last
+    let filter: Vec<u16> = pick_filter(&take_pick_kinds()).encode_utf16().collect();
     // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT
     let flags = 0x0008_0000 | 0x0000_1000 | 0x0000_0008 | if many { 0x0000_0200 } else { 0 };
     let mut ofn = OPENFILENAMEW {

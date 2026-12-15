@@ -507,11 +507,20 @@ impl Dialog {
         }
     }
 
-    /// A drop-down's rows given (the program's own: styles, languages), `chosen` chosen.
+    /// A drop-down's or a list's rows given (the program's own: styles, languages, files), `chosen` chosen.
     pub fn set_items(&mut self, id: &str, items: Vec<String>, chosen: Option<usize>) {
-        if let Some(PartKind::Choice(c)) = self.part_mut(id).map(|p| &mut p.kind) {
-            c.chosen = chosen.filter(|i| *i < items.len());
-            c.items = items;
+        match self.part_mut(id).map(|p| &mut p.kind) {
+            Some(PartKind::Choice(c)) => {
+                c.chosen = chosen.filter(|i| *i < items.len());
+                c.items = items;
+            }
+            // a list: its rows, the one chosen (nothing typed: its box shows the row)
+            Some(PartKind::List(l)) => {
+                l.combo.chosen = chosen.filter(|i| *i < items.len());
+                l.typed = Edit::new(l.combo.chosen.map(|i| items[i].as_str()).unwrap_or(""));
+                l.combo.items = items;
+            }
+            _ => {}
         }
     }
 
@@ -1136,6 +1145,19 @@ mod tests {
             s.chars().count() as f32 * 8.0
         }
         fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+    }
+
+    /// A list's rows given by the program, as a drop-down's: the one chosen is what `chosen` reads; a place past the
+    /// rows chooses nothing (phai-office's การกู้คืนเอกสาร, 2026-12-15).
+    #[test]
+    fn a_list_s_rows_given_by_the_program() {
+        let mut page = Page::default();
+        page.rows.push(vec![parts::Part::list("files", "ไฟล์", Vec::new(), None, 4, false)]);
+        let mut d = Dialog::with_pages("กู้คืน", vec![page], 0, "ยกเลิก", "ตกลง");
+        d.set_items("files", vec!["ก.docx".into(), "ข.docx".into()], Some(1));
+        assert_eq!((d.chosen("files"), d.text_of("files").as_deref()), (Some(1), Some("ข.docx")));
+        d.set_items("files", vec!["ค.docx".into()], Some(5));
+        assert_eq!(d.chosen("files"), None);
     }
 
     /// The × at the top right answers as the cancel button (no window without one has it); a window with no

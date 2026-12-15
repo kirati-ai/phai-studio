@@ -58,6 +58,12 @@ const CHANGED: &str = "วันที่แก้ไข";
 /// เปิด's places (Word's): its icon and words; ล่าสุด shows the list, เครื่องนี้ and เรียกดู ask the program.
 const OPEN_PLACES: [(&str, &str); 3] = [("recent", "ล่าสุด"), ("this-pc", "เครื่องนี้"), ("file-open", "เรียกดู")];
 const GONE: &str = "ไม่พบไฟล์แล้ว";
+/// เปิด's list: the link that lets go of every file not pinned (Word's ล้างเอกสารที่ไม่ได้ปักหมุด).
+const CLEAR: &str = "ล้างรายการที่ไม่ได้ปักหมุด";
+/// สร้าง's first chip: every template.
+const ALL_KINDS: &str = "ทั้งหมด";
+/// The list's groups (Word's): pinned, then by the day each was opened.
+const GROUPS: [&str; 5] = ["ปักหมุด", "วันนี้", "เมื่อวาน", "สัปดาห์นี้", "เก่ากว่านั้น"];
 /// The longest search kept (letters).
 const SEARCH_MAX: usize = 100;
 
@@ -129,6 +135,9 @@ pub struct RecentFile {
     pub pinned: bool,
     /// Not there any more: drawn dim, with an × to take it off the list.
     pub gone: bool,
+    /// When the program last opened or saved it, in seconds since 1970 (None: not known; its change time is
+    /// used): the list's groups by day (วันนี้, เมื่อวาน...).
+    pub opened: Option<i64>,
 }
 
 impl RecentFile {
@@ -232,6 +241,18 @@ pub struct State {
     pub focus_was: Option<String>,
     /// The program's own pages, by the side bar item each is the page of ([`Sheet`]).
     pub sheets: Vec<Sheet>,
+    /// Each template's kind (หนังสือราชการ, จดหมาย...), in the templates' order: สร้าง shows a chip for each kind
+    /// and the cards of the one chosen. Empty: no chips, every card.
+    pub template_kinds: Vec<String>,
+    /// สร้าง's chip chosen: 0 every template, else the kind of [`State::kinds`] before it.
+    pub kind: usize,
+}
+
+/// A line of เปิด's list: a group's name, or a file by its place in [`State::files`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Line {
+    Group(String),
+    File(usize),
 }
 
 impl State {
@@ -274,6 +295,70 @@ impl State {
         self.files.iter().enumerate().filter(|(_, f)| self.tab == 0 || f.pinned).filter(|(_, f)| q.is_empty() || q.score(&f.name()).is_some()).map(|(i, _)| i).collect()
     }
 
+    /// The templates' kinds, each once, in the order they come.
+    pub fn kinds(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for k in self.template_kinds.iter().filter(|k| !k.is_empty()) {
+            if !out.contains(k) {
+                out.push(k.clone());
+            }
+        }
+        out
+    }
+
+    /// The templates สร้าง shows now: those of the chip chosen (every one for ทั้งหมด or a kind not there).
+    pub fn templates_shown(&self) -> Vec<usize> {
+        let kinds = self.kinds();
+        match kinds.get(self.kind.wrapping_sub(1)).filter(|_| self.kind > 0) {
+            Some(k) => (0..self.templates.len()).filter(|&i| self.template_kinds.get(i) == Some(k)).collect(),
+            None => (0..self.templates.len()).collect(),
+        }
+    }
+
+    /// เปิด's list as lines (Word's): the files shown ([`State::shown`]), on ล่าสุด with no search in groups:
+    /// ปักหมุด first, then วันนี้, เมื่อวาน, สัปดาห์นี้, เก่ากว่านั้น by when each was opened (else changed), each
+    /// group's name a line before its files; an empty group is not named. Grows with the files, never as their
+    /// square.
+    pub fn lines(&self) -> Vec<Line> {
+        let shown = self.shown();
+        if self.tab != 0 || !self.search.is_empty() {
+            return shown.into_iter().map(Line::File).collect();
+        }
+        let now = self.now();
+        let today = crate::when::When::from_unix(now);
+        let yesterday = crate::when::When::from_unix(now - 86_400);
+        let same = |a: &crate::when::When, b: &crate::when::When| (a.year, a.month, a.day) == (b.year, b.month, b.day);
+        let rank = |f: &RecentFile| -> usize {
+            if f.pinned {
+                return 0;
+            }
+            let Some(t) = f.opened.or(f.modified) else { return 4 };
+            let w = crate::when::When::from_unix(t);
+            if same(&w, &today) || t > now {
+                1
+            } else if same(&w, &yesterday) {
+                2
+            } else if now - t < 7 * 86_400 {
+                3
+            } else {
+                4
+            }
+        };
+        let mut ranked: Vec<(usize, usize)> = shown.into_iter().map(|i| (rank(&self.files[i]), i)).collect();
+        // stable: within a group the list's own order (newest first)
+        ranked.sort_by_key(|&(r, _)| r);
+        let mut out = Vec::with_capacity(ranked.len() + GROUPS.len());
+        let mut last = None;
+        for (r, i) in ranked {
+            if last != Some(r) {
+                out.push(Line::Group(GROUPS[r].to_string()));
+                last = Some(r);
+            }
+            out.push(Line::File(i));
+        }
+        out
+    }
+
     fn now(&self) -> i64 {
         self.now.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0))
     }
@@ -298,6 +383,8 @@ pub enum Press {
     Pinned(PathBuf, bool),
     /// A gone file taken off the list: the program keeps its list.
     Forgot(PathBuf),
+    /// ล้างรายการที่ไม่ได้ปักหมุด: every file not pinned let go of (the program keeps its list).
+    ClearUnpinned,
     /// Nothing for the program: a page or a tab shown, the search box given the keyboard. Draw again.
     Shown,
     /// The program's page `id` ([`Sheet`]) shown from the side bar: the program may fill it again.
@@ -329,6 +416,9 @@ pub enum Part {
     Pin(usize),
     Forget(usize),
     Browse,
+    /// สร้าง's chip of a kind of templates (0 ทั้งหมด); เปิด's ล้างรายการที่ไม่ได้ปักหมุด.
+    Kind(usize),
+    Clear,
     /// เปิด's places: 0 ล่าสุด (the list), 1 เครื่องนี้ (2 เรียกดู is [`Part::Browse`]).
     Place(usize),
     /// A piece of the program's page ([`Sheet::pieces`]): a heading, words, a button, a pick, a link.
@@ -361,6 +451,8 @@ impl Part {
             Part::Pin(i) => format!("p{i}"),
             Part::Forget(i) => format!("x{i}"),
             Part::Browse => "browse".into(),
+            Part::Kind(i) => format!("k{i}"),
+            Part::Clear => "clear".into(),
             Part::Place(i) => format!("pl{i}"),
             Part::Piece(i) => format!("pc{i}"),
             Part::Field(i) => format!("fd{i}"),
@@ -391,6 +483,8 @@ pub struct Placed {
     /// The list's column names' row, and the list itself (rows of [`row_h`]).
     pub header: Option<Rect>,
     pub list: Rect,
+    /// The list's groups' names, each where it is drawn.
+    pub groups: Vec<(Rect, String)>,
     /// Rows that fit, how many the list has, the first shown.
     pub fit: usize,
     pub count: usize,
@@ -468,6 +562,11 @@ fn side_words() -> f32 {
 fn head_words() -> f32 {
     crate::desktop::text(16.5)
 }
+/// [`words`], where a name of words shadows it.
+fn words_size() -> f32 {
+    words()
+}
+
 fn words() -> f32 {
     crate::desktop::text(12.5)
 }
@@ -559,13 +658,31 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: &State) -> Placed 
             list(p, &mut pl, st, px, pw, y, foot);
         }
         "new" => {
+            // the kinds as chips (Word's suggested searches): ทั้งหมด, then each kind; a row that wraps
+            let kinds = st.kinds();
+            if !kinds.is_empty() && y + u(28) <= foot {
+                let (mut x, mut cy) = (px, y);
+                for (k, words) in std::iter::once(ALL_KINDS.to_string()).chain(kinds).enumerate() {
+                    let w = p.width(&words, words_size(), false) as i32 + u(20);
+                    if x > px && x + w > px + pw {
+                        x = px;
+                        cy += u(32);
+                    }
+                    if cy + u(28) > foot {
+                        break;
+                    }
+                    pl.parts.push((Rect::new(x, cy, w.min(pw), u(28)), Part::Kind(k)));
+                    x += w + u(6);
+                }
+                y = cy + u(40);
+            }
             let per = ((pw + gap) / (cw + gap)).max(1) as usize;
-            for i in 0..st.templates.len() {
-                let cy = y + (i / per) as i32 * (ch + name + gap);
+            for (n, i) in st.templates_shown().into_iter().enumerate() {
+                let cy = y + (n / per) as i32 * (ch + name + gap);
                 if cy + ch + name > foot {
                     break;
                 }
-                pl.parts.push((Rect::new(px + (i % per) as i32 * (cw + gap), cy, cw, ch + name), Part::Card(i)));
+                pl.parts.push((Rect::new(px + (n % per) as i32 * (cw + gap), cy, cw, ch + name), Part::Card(i)));
             }
         }
         "open" => {
@@ -615,6 +732,13 @@ fn list(p: &mut dyn Painter, pl: &mut Placed, st: &State, px: i32, pw: i32, mut 
         pl.parts.push((Rect::new(tx, y, tw, u(26)), Part::Tab(i)));
         tx += tw + u(4);
     }
+    // ล้างรายการที่ไม่ได้ปักหมุด at the tabs' right, while there is one to let go of
+    if st.files.iter().any(|f| !f.pinned) {
+        let cw = p.width(CLEAR, small(), false) as i32 + u(12);
+        if tx + u(12) + cw <= px + pw {
+            pl.parts.push((Rect::new(px + pw - cw, y, cw, u(26)), Part::Clear));
+        }
+    }
     y += u(32);
     if y + u(22) > foot {
         return;
@@ -622,19 +746,32 @@ fn list(p: &mut dyn Painter, pl: &mut Placed, st: &State, px: i32, pw: i32, mut 
     pl.header = Some(Rect::new(px, y, pw, u(22)));
     y += u(23);
     let list = Rect::new(px, y, pw, (foot - y).max(0));
-    let shown = st.shown();
+    let lines = st.lines();
     let fit = (list.h / row_h()).max(0) as usize;
-    let top = st.top.min(shown.len().saturating_sub(fit));
-    let rw = pw - if shown.len() > fit { u(10) } else { 0 };
-    for (k, &i) in shown.iter().skip(top).take(fit).enumerate() {
+    let top = st.top.min(lines.len().saturating_sub(fit));
+    let rw = pw - if lines.len() > fit { u(10) } else { 0 };
+    for (k, line) in lines.iter().skip(top).take(fit).enumerate() {
         let row = Rect::new(px, list.y + k as i32 * row_h(), rw, row_h());
+        let i = match line {
+            Line::Group(words) => {
+                pl.groups.push((row, words.clone()));
+                continue;
+            }
+            Line::File(i) => *i,
+        };
         pl.parts.push((row, Part::Row(i)));
         let mark = Rect::new(row.right() - u(30), row.y + (row.h - u(24)) / 2, u(24), u(24));
-        pl.parts.push((mark, if st.files[i].gone { Part::Forget(i) } else { Part::Pin(i) }));
+        if st.files[i].gone {
+            pl.parts.push((mark, Part::Forget(i)));
+        } else {
+            // its pin, and an × beside it to take it off the list (Word's ลบออกจากรายการ)
+            pl.parts.push((Rect::new(mark.x - u(28), mark.y, mark.w, mark.h), Part::Forget(i)));
+            pl.parts.push((mark, Part::Pin(i)));
+        }
     }
     pl.list = list;
     pl.fit = fit;
-    pl.count = shown.len();
+    pl.count = lines.len();
     pl.top = top;
 }
 
@@ -692,6 +829,15 @@ pub fn press(placed: &Placed, spec: &Spec, st: &mut State, x: i32, y: i32) -> Op
             Press::Forgot(f.path)
         }
         Part::Browse => Press::Browse,
+        Part::Kind(k) => {
+            st.kind = k;
+            Press::Shown
+        }
+        Part::Clear => {
+            st.files.retain(|f| f.pinned);
+            st.top = 0;
+            Press::ClearUnpinned
+        }
         Part::Place(1) => Press::ThisPc,
         Part::Place(_) => Press::Shown,
         part => match st.shown_sheet_mut() {
@@ -909,11 +1055,33 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                     ribbon::draw_icon(p, "pin", pr.x + (pr.w - u(16)) / 2, pr.y + (pr.h - u(16)) / 2, u(16), t.text, !pinned);
                 }
             }
-            Part::Forget(_) => {
+            Part::Forget(i) => {
+                // a file still there: its × only while its row is pointed at (a gone one's always)
+                let gone = st.files.get(*i).is_some_and(|f| f.gone);
+                let row = lit(&Part::Row(*i).key());
                 if k > 0.01 {
                     p.round(*pr, 5.0, &mut |_, _, _| t.lit((44.0 * k.min(1.2)) as u8));
                 }
-                cross(p, *pr, Theme::solid(if k > 0.01 { t.text } else { t.dim }));
+                if gone || row > 0.01 || k > 0.01 {
+                    cross(p, *pr, Theme::solid(if k > 0.01 { t.text } else { t.dim }));
+                }
+            }
+            Part::Kind(i) => {
+                let on = st.kind == *i || (*i == 0 && st.kind > st.kinds().len());
+                let words = if *i == 0 { ALL_KINDS.to_string() } else { st.kinds().get(i - 1).cloned().unwrap_or_default() };
+                let fill = if on { rgba(t.accent.0, t.accent.1, t.accent.2, 60) } else { t.lit((18.0 + 30.0 * k.min(1.2)) as u8) };
+                let rim = if on { Theme::solid(t.accent) } else { rgba(t.rim.0, t.rim.1, t.rim.2, 90) };
+                p.round(*pr, (pr.h / 2) as f32, &mut |_, _, d| if d > -1.1 { rim } else { fill });
+                let s = fit(p, &words, words_size(), on, (pr.w - u(12)) as f32);
+                let w = p.width(&s, words_size(), on) as i32;
+                p.text(&s, words_size(), pr.x + (pr.w - w) / 2, base(*pr, words_size()), t.text, on);
+            }
+            Part::Clear => {
+                let c = ribbon::mix(t.accent, t.text, 0.2 * k.min(1.0));
+                let w = p.text(CLEAR, small(), pr.x + u(6), base(*pr, small()), c, false) as i32;
+                if k > 0.01 {
+                    p.fill(Rect::new(pr.x + u(6), base(*pr, small()) + 2, w, 1), Theme::solid(c));
+                }
             }
             Part::Browse | Part::Place(_) => {
                 let i = match part {
@@ -938,6 +1106,12 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
             // the program's page: drawn by [`sheet::draw`] below
             _ => {}
         }
+    }
+    // the list's groups' names: small, bold, dim, a faint line under each (Word's วันนี้, เมื่อวาน)
+    for (gr, words) in &pl.groups {
+        let s = fit(p, words, small(), true, (gr.w - u(16)) as f32);
+        p.text(&s, small(), gr.x + u(8), gr.bottom() - u(12), t.dim, true);
+        p.fill(Rect::new(gr.x + u(8), gr.bottom() - u(6), gr.w - u(16), 1), t.lit(40));
     }
     if let Some((x, y, w)) = &pl.heading {
         let s = fit(p, w, head_words(), true, (r.right() - x - u(12)) as f32);
@@ -1165,7 +1339,7 @@ options | ตัวเลือก
 ";
 
     fn files(n: usize) -> Vec<RecentFile> {
-        (0..n).map(|i| RecentFile { path: PathBuf::from(format!("D:/งาน/ปี {}/เอกสาร {i}.docx", i % 7)), modified: Some(1_765_000_000 - i as i64 * 3600), pinned: i % 10 == 0, gone: i == 3 }).collect()
+        (0..n).map(|i| RecentFile { path: PathBuf::from(format!("D:/งาน/ปี {}/เอกสาร {i}.docx", i % 7)), modified: Some(1_765_000_000 - i as i64 * 3600), pinned: i % 10 == 0, gone: i == 3, opened: None }).collect()
     }
 
     fn state(n: usize) -> State {
@@ -1257,17 +1431,18 @@ options | ตัวเลือก
         let mut st = state(5000);
         let (pl, p) = drawn(r, &st, "t.many");
         let rows = pl.parts.iter().filter(|(_, p)| matches!(p, Part::Row(_))).count();
-        assert_eq!(rows, pl.fit);
+        assert_eq!(rows + pl.groups.len(), pl.fit, "a line is a file or a group's name");
         assert!(rows > 5 && rows < 30, "{rows}");
         assert!(p.words.len() < 200, "only what is in view is written: {}", p.words.len());
-        assert_eq!(pl.count, 5000);
+        let lines = st.lines().len();
+        assert_eq!(pl.count, lines, "the files and their groups' names");
         // the wheel: two rows a notch, never past the end
         let (x, y) = (pl.list.x + 10, pl.list.y + 10);
         assert!(wheel(&pl, &mut st, x, y, 3));
         assert_eq!(st.top, 6);
         assert!(!wheel(&pl, &mut st, 5, 5, 3), "not over the list");
         assert!(wheel(&pl, &mut st, x, y, 100_000));
-        assert_eq!(st.top, 5000 - pl.fit);
+        assert_eq!(st.top, lines - pl.fit);
         let (pl, _) = drawn(r, &st, "t.many");
         assert!(pl.parts.iter().any(|(_, p)| *p == Part::Row(4999)), "the last row in view");
         assert!(key(Some(&pl), &mut st, crate::EditKey::Home));
@@ -1403,5 +1578,82 @@ options | ตัวเลือก
         let mut gone = RecentFile::new("/no/such/file/ที่ไม่มี.docx");
         gone.look();
         assert!(gone.gone);
+    }
+
+    /// เปิด's list in groups as Word's: ปักหมุด, วันนี้, เมื่อวาน, สัปดาห์นี้, เก่ากว่านั้น by when each was opened
+    /// (else changed); a search or รายการโปรด shows no groups; every file still there has an × beside its pin, and
+    /// ล้างรายการที่ไม่ได้ปักหมุด lets go of all but the pinned.
+    #[test]
+    fn the_recent_list_in_groups_by_day_and_cleared() {
+        let now = 1_765_000_000; // 2025-12-06 12:46 in Thailand
+        let day = 86_400;
+        let at = |name: &str, opened: Option<i64>, pinned: bool| RecentFile { path: PathBuf::from(format!("D:/งาน/{name}.docx")), opened, pinned, modified: Some(now - 400 * day), ..RecentFile::default() };
+        let mut st = State {
+            files: vec![at("เช้านี้", Some(now - 3600), false), at("หมุด", Some(now - 30 * day), true), at("เมื่อวาน", Some(now - day), false), at("สามวัน", Some(now - 3 * day), false), at("ปีก่อน", None, false), at("ห้าโมง", Some(now - 2 * 3600), false)],
+            now: Some(now),
+            page: "open".into(),
+            ..State::default()
+        };
+        let lines = st.lines();
+        let words: Vec<String> = lines.iter().map(|l| match l {
+            Line::Group(g) => format!("[{g}]"),
+            Line::File(i) => st.files[*i].name().trim_end_matches(".docx").to_string(),
+        }).collect();
+        assert_eq!(words, ["[ปักหมุด]", "หมุด", "[วันนี้]", "เช้านี้", "ห้าโมง", "[เมื่อวาน]", "เมื่อวาน", "[สัปดาห์นี้]", "สามวัน", "[เก่ากว่านั้น]", "ปีก่อน"]);
+        st.search = "วัน".into();
+        assert!(st.lines().iter().all(|l| matches!(l, Line::File(_))), "a search: no groups");
+        st.search.clear();
+        st.tab = 1;
+        assert_eq!(st.lines(), [Line::File(1)]);
+        st.tab = 0;
+        let r = Rect::new(0, 0, 1200, 800);
+        let (pl, _) = drawn(r, &st, "groups");
+        assert_eq!(pl.groups.iter().map(|g| g.1.as_str()).collect::<Vec<_>>(), ["ปักหมุด", "วันนี้", "เมื่อวาน", "สัปดาห์นี้", "เก่ากว่านั้น"]);
+        assert_eq!(pl.count, 11);
+        // every row a file of its own: the × beside the pin takes it off the list
+        let x = find_part(&pl, &Part::Forget(0));
+        assert!(x.right() <= find_part(&pl, &Part::Pin(0)).x);
+        assert_eq!(click(&pl, &mut st, &Part::Forget(0)), Some(Press::Forgot(PathBuf::from("D:/งาน/เช้านี้.docx"))));
+        assert_eq!(st.files.len(), 5);
+        let (pl, _) = drawn(r, &st, "groups");
+        assert_eq!(click(&pl, &mut st, &Part::Clear), Some(Press::ClearUnpinned));
+        assert_eq!(st.files.iter().map(|f| f.name()).collect::<Vec<_>>(), ["หมุด.docx"]);
+        let (pl, _) = drawn(r, &st, "groups");
+        assert!(!pl.parts.iter().any(|(_, p)| *p == Part::Clear), "nothing left to clear: no link");
+        // what if: thousands of files, a clock before every file, files from tomorrow
+        let mut many = State { files: (0..5000).map(|i| at(&format!("ไฟล์ {i}"), Some(now - i * 600), i % 97 == 0)).collect(), now: Some(now), page: "open".into(), ..State::default() };
+        let t = std::time::Instant::now();
+        assert_eq!(many.lines().len(), 5000 + 5);
+        assert!(t.elapsed().as_millis() < 2000);
+        many.now = Some(0);
+        assert!(many.lines().iter().any(|l| *l == Line::Group("วันนี้".into())), "a file from the future is today's");
+        let _ = drawn(Rect::new(0, 0, 300, 200), &many, "many");
+    }
+
+    /// สร้าง's chips (Word's): ทั้งหมด and each kind of template, each once in the order they come; one chosen shows
+    /// its cards only, a card still the template's own place.
+    #[test]
+    fn the_new_page_has_a_chip_for_each_kind_of_template() {
+        let mut st = State {
+            templates: ["เอกสารเปล่า", "หนังสือภายนอก", "จดหมาย", "หนังสือภายใน", "ปฏิทิน"].map(String::from).to_vec(),
+            template_kinds: ["", "หนังสือราชการ", "จดหมาย", "หนังสือราชการ", "ปฏิทิน"].map(String::from).to_vec(),
+            page: "new".into(),
+            ..State::default()
+        };
+        assert_eq!(st.kinds(), ["หนังสือราชการ", "จดหมาย", "ปฏิทิน"]);
+        let r = Rect::new(0, 0, 1200, 800);
+        let (pl, _) = drawn(r, &st, "kinds");
+        let cards = |pl: &Placed| pl.parts.iter().filter_map(|(_, p)| if let Part::Card(i) = p { Some(*i) } else { None }).collect::<Vec<_>>();
+        assert_eq!(cards(&pl), [0, 1, 2, 3, 4]);
+        assert_eq!(click(&pl, &mut st, &Part::Kind(1)), Some(Press::Shown));
+        let (pl, _) = drawn(r, &st, "kinds");
+        assert_eq!(cards(&pl), [1, 3], "หนังสือราชการ only");
+        assert_eq!(click(&pl, &mut st, &Part::Card(3)), Some(Press::Template(3)));
+        // a narrow window: the chips wrap and stay inside it; a kind past the list shows every card
+        let (pl, _) = drawn(Rect::new(0, 0, 420, 800), &st, "kinds");
+        assert!(pl.parts.iter().filter(|(_, p)| matches!(p, Part::Kind(_))).all(|(r, _)| r.right() <= 420));
+        st.kind = 99;
+        assert_eq!(st.templates_shown().len(), 5);
+        let _ = drawn(Rect::new(0, 0, 90, 60), &st, "kinds");
     }
 }

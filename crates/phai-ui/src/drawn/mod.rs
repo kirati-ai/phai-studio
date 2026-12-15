@@ -1257,6 +1257,44 @@ pub enum Order {
     Print,
 }
 
+/// The types the next file picker offers, each (words, patterns: `*.docx;*.docp`), the first chosen; ทุกไฟล์ is
+/// always offered last. Set before [`Order::PickFiles`] (Order is Copy: it cannot carry them); taken by it.
+static PICK_KINDS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The next file picker's types ([`PICK_KINDS`]): give them, then return [`Order::PickFiles`].
+pub fn pick_kinds_later(kinds: &[(&str, &str)]) {
+    *PICK_KINDS.lock().unwrap_or_else(|e| e.into_inner()) = kinds.iter().map(|(w, p)| (w.to_string(), p.to_string())).collect();
+}
+
+/// The types waiting for the file picker, taken (none: every file).
+pub fn take_pick_kinds() -> Vec<(String, String)> {
+    std::mem::take(&mut *PICK_KINDS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// The file picker's filter as Windows reads it: each type's words and patterns, then ทุกไฟล์, each ended by a
+/// nought and the whole by two. A pattern with a nought or nothing in it is left out.
+pub fn pick_filter(kinds: &[(String, String)]) -> String {
+    let mut s = String::new();
+    for (w, p) in kinds.iter().filter(|(w, p)| !p.trim().is_empty() && !w.contains('\0') && !p.contains('\0')) {
+        s.push_str(&format!("{w}\0{}\0", p.trim()));
+    }
+    s.push_str("ทุกไฟล์ (*.*)\0*.*\0\0");
+    s
+}
+
+#[cfg(test)]
+mod pick_tests {
+    /// The file picker's types as Windows reads them: each type, then ทุกไฟล์; a bad one left out; taken once.
+    #[test]
+    fn the_file_picker_s_types() {
+        super::pick_kinds_later(&[("เอกสาร (*.docx;*.docp)", "*.docx;*.docp"), ("bad", "a\0b"), ("ว่าง", "  ")]);
+        let k = super::take_pick_kinds();
+        assert_eq!(super::pick_filter(&k), "เอกสาร (*.docx;*.docp)\0*.docx;*.docp\0ทุกไฟล์ (*.*)\0*.*\0\0");
+        assert!(super::take_pick_kinds().is_empty(), "taken");
+        assert_eq!(super::pick_filter(&[]), "ทุกไฟล์ (*.*)\0*.*\0\0");
+    }
+}
+
 /// Pages to print: each a picture (width, height, R G B A), with the document's name.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Printout {
