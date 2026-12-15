@@ -1908,7 +1908,15 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             return Contrib { minimum: c.minimum + ex, min_content: c.min_content + ex, max_content: c.max_content + ex };
         }
         let st = tree.style(it.id);
-        let bm = BoxModel::resolve(st, wm, None);
+        // Percentage margins and padding are of the area's inline size (§6.2): known when the
+        // rows are sized, as the columns are sized first (§11.1); while the columns are sized
+        // they resolve against zero ("cyclic percentage", css-sizing-3 §5.2.1 c).
+        let basis = if k == ROW && !it.orth {
+            self.ensure_lines(g, COL).and_then(|_| self.area_of(g, fl.i, COL)).map(|a| au(a.1))
+        } else {
+            None
+        };
+        let bm = BoxModel::resolve(st, wm, basis);
         let sizing = LogicalSizing::from_style(st, wm);
         let (pref, min_s, max_s) = if k == COL { (sizing.inline, sizing.min_inline, sizing.max_inline) } else { (sizing.block, sizing.min_block, sizing.max_block) };
         let (ms, me) = if k == COL { (LogicalSide::InlineStart, LogicalSide::InlineEnd) } else { (LogicalSide::BlockStart, LogicalSide::BlockEnd) };
@@ -2024,7 +2032,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             // are ("assume the available space that it would have if any row with a definite
             // max track sizing function had that size and all other rows were infinite").
             space.available_block = None;
-            let ov = SizeOverride { inline: if stretch { Some(self.stretch_target(st, wm, au(w), COL)) } else { None }, ..SizeOverride::NONE };
+            let ov = SizeOverride { inline: if stretch { Some(self.stretch_target(st, wm, au(w), au(w), COL)) } else { None }, ..SizeOverride::NONE };
             return layout_overridden(self.tree, it.id, &space, &ov);
         }
         space.inline_sizing = if stretch { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit };
@@ -2041,9 +2049,12 @@ impl<'t, S: StyleSource> Grids<'t, S> {
 
     /// The border-box size an item stretched in axis `k` takes in an area of size `area`:
     /// "stretch: ... the alignment subject's size is set so that its margin box fills the
-    /// alignment container", clamped by its min and max.
-    fn stretch_target(&self, st: &S, wm: WritingMode, area: Au, k: usize) -> Au {
-        let bm = BoxModel::resolve(st, wm, Some(area));
+    /// alignment container", clamped by its min and max. Its percentage margins and padding
+    /// are of `inline`, the area's inline size: "Percentage margins and paddings on grid items,
+    /// like those on block boxes, are resolved against the inline size of their containing
+    /// block" (css-grid-2 §6.2), the grid area (§6.1), whichever axis is stretched.
+    fn stretch_target(&self, st: &S, wm: WritingMode, area: Au, inline: Au, k: usize) -> Au {
+        let bm = BoxModel::resolve(st, wm, Some(inline));
         let sizing = LogicalSizing::from_style(st, wm);
         let (ms, me, bp, min_s, max_s) = if k == COL {
             (LogicalSide::InlineStart, LogicalSide::InlineEnd, bm.border_padding_inline(), sizing.min_inline, sizing.max_inline)
@@ -2619,13 +2630,13 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             let mut ov = SizeOverride::NONE;
             if it.orth {
                 if stretch_i {
-                    ov.inline = Some(self.stretch_target(st, wm, area_i, COL));
+                    ov.inline = Some(self.stretch_target(st, wm, area_i, area_i, COL));
                 }
             } else {
                 space.inline_sizing = if stretch_i { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit };
             }
             if stretch_b {
-                ov.block = Some(self.stretch_target(st, wm, area_b, ROW));
+                ov.block = Some(self.stretch_target(st, wm, area_b, area_i, ROW));
             }
             layout_overridden(tree, it.id, &space, &ov)
         };
@@ -2722,8 +2733,8 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                 continue;
             }
             match (a, area_b) {
-                (COL, _) => ov.inline = Some(self.stretch_target(st, wm, area_i, COL)),
-                (_, Some(b)) => ov.block = Some(self.stretch_target(st, wm, b, ROW)),
+                (COL, _) => ov.inline = Some(self.stretch_target(st, wm, area_i, area_i, COL)),
+                (_, Some(b)) => ov.block = Some(self.stretch_target(st, wm, b, area_i, ROW)),
                 _ => {}
             }
         }

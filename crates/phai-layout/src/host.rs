@@ -137,6 +137,43 @@ pub(crate) fn layout_foreign<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, spac
     let (cb_inline, ms, me, cb_block) = if !orthogonal {
         let (inline_bb, ms, me) = resolve_inline_size(tree, id, &sizing, &bm, space);
         let inline_bb = ov.inline.map_or(inline_bb, |v| v.max(bp_inline));
+        // A block size the parent imposes (a stretched grid item) on a box with an auto inline
+        // size and a ratio gives the inline size through it: "the used value for width is
+        // ... (used height) * (intrinsic ratio)" (CSS 2 §10.3.2), the stretched size being
+        // definite (css-align-3 §6.2 "stretch", css-sizing-4 §5.1 transferred sizes), within
+        // its min and max inline sizes.
+        let inline_bb = match (ov.inline, ov.block, sizing.inline) {
+            (None, Some(block), crate::style::Size::Auto) => {
+                let natural = match tree.kind(id) {
+                    crate::tree::NodeKind::Replaced(n) => n.effective_ratio(),
+                    _ => None,
+                };
+                match crate::sizing::used_aspect_ratio(style.aspect_ratio(), natural) {
+                    Some(r) => {
+                        let border_box = matches!(
+                            crate::sizing::ratio_box_sizing(style.aspect_ratio(), natural, style.box_sizing()),
+                            crate::style::BoxSizing::BorderBox
+                        );
+                        let block = block.max(bp_block);
+                        let v = if border_box {
+                            crate::sizing::ratio_inline_from_block(block, r, cb_wm)
+                        } else {
+                            crate::sizing::ratio_inline_from_block(block - bp_block, r, cb_wm) + bp_inline
+                        };
+                        let edge = |sz: crate::style::Size| {
+                            sz.length_percentage()
+                                .and_then(|lp| lp.resolve(space.percentage_inline))
+                                .map(|v| crate::sizing::to_border_box(v, bp_inline, style.box_sizing()))
+                        };
+                        let lo = edge(sizing.min_inline).unwrap_or(bp_inline);
+                        let hi = edge(sizing.max_inline).unwrap_or(Au::MAX);
+                        clamp(v, lo, hi).max(bp_inline)
+                    },
+                    None => inline_bb,
+                }
+            },
+            _ => inline_bb,
+        };
         let c = resolve_block_constraints(style, &sizing, &bm, space);
         (Some(inline_bb), ms, me, ov.block_constraints(c, bp_block))
     } else {
@@ -188,7 +225,17 @@ pub(crate) fn layout_foreign<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, spac
         });
         (inline_bb, (pref.map(|p| clamp(p, min, max).max(bp_block)), min, max))
     } else {
-        (cb_block.0.unwrap_or(bp_block), (cb_inline, bp_inline, Au::MAX))
+        // Its own block axis is the containing block's inline axis: `min-width`/`max-width`
+        // there bound it too (css-writing-modes-4 §7.3: an orthogonal box's sizes are its
+        // style's in the physical axes, its min and max with them).
+        let edge = |sz: crate::style::Size| {
+            sz.length_percentage()
+                .and_then(|lp| lp.resolve(space.percentage_inline))
+                .map(|v| crate::sizing::to_border_box(v, bp_inline, style.box_sizing()))
+        };
+        let lo = edge(sizing.min_inline).unwrap_or(bp_inline).max(bp_inline);
+        let hi = edge(sizing.max_inline).unwrap_or(Au::MAX).max(lo);
+        (cb_block.0.unwrap_or(bp_block), (cb_inline.map(|v| clamp(v, lo, hi)), lo, hi))
     };
     let (block_fixed, block_min, block_max) = own_block;
     let content = |v: Au| (v - own_bp_block).non_negative();
@@ -297,6 +344,66 @@ pub(crate) fn give_grid_tracks<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, tr
     GRID_TRACKS.with(|g| {
         if let Some(e) = g.borrow_mut().iter_mut().rev().find(|e| e.0 == key && e.1 == id) {
             e.2 = Some(tracks);
+        }
+    });
+}
+
+/// One flex line as laid out, for a host that draws gap decorations (css-gaps-1): flow-relative
+/// positions from the container's content box, the cross axis after `wrap-reverse`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlexLineGaps {
+    /// Where the line starts along the cross axis, and its size.
+    pub cross_start: Au,
+    pub cross_size: Au,
+    /// The gutters between its items in placement order, (start, end) along the main axis
+    /// from the content box's own start side along it (`-reverse` applied).
+    pub gutters: Vec<(Au, Au)>,
+}
+
+/// A flex container's lines and the gutters between their items.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlexGaps {
+    /// The main axis is the inline axis.
+    pub main_is_inline: bool,
+    /// The content box's size along the main axis.
+    pub main_size: Au,
+    pub lines: Vec<FlexLineGaps>,
+}
+
+thread_local! {
+    static FLEX_GAPS: RefCell<Vec<(usize, NodeId, Option<FlexGaps>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Run `f` and give back, with what it returns, the lines of the flex container `id` of
+/// `tree` as last laid out in it (`None` if it was not laid out as a flex container).
+pub fn with_flex_gaps<S: StyleSource, R>(tree: &BoxTree<S>, id: NodeId, f: impl FnOnce() -> R) -> (R, Option<FlexGaps>) {
+    let key = tree_key(tree);
+    FLEX_GAPS.with(|g| g.borrow_mut().push((key, id, None)));
+    struct Pop;
+    impl Drop for Pop {
+        fn drop(&mut self) {
+            FLEX_GAPS.with(|g| {
+                g.borrow_mut().pop();
+            });
+        }
+    }
+    let pop = Pop;
+    let r = f();
+    let found = FLEX_GAPS.with(|g| g.borrow_mut().last_mut().and_then(|e| e.2.take()));
+    drop(pop);
+    (r, found)
+}
+
+pub(crate) fn wants_flex_gaps<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
+    let key = tree_key(tree);
+    FLEX_GAPS.with(|g| g.borrow().iter().any(|e| e.0 == key && e.1 == id))
+}
+
+pub(crate) fn give_flex_gaps<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, gaps: FlexGaps) {
+    let key = tree_key(tree);
+    FLEX_GAPS.with(|g| {
+        if let Some(e) = g.borrow_mut().iter_mut().rev().find(|e| e.0 == key && e.1 == id) {
+            e.2 = Some(gaps);
         }
     });
 }

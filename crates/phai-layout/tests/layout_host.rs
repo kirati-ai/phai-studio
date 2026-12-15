@@ -311,3 +311,45 @@ fn a_grid_gives_its_tracks_to_the_host_that_asks() {
     assert_eq!(t.rows.tracks, vec![(Au::ZERO, Au::from_px(20))]);
     assert_eq!(t.items, vec![(a, [(1, 2), (0, 1)])]);
 }
+
+#[test]
+fn a_flex_container_gives_its_gutters_to_the_host_that_asks() {
+    // Three 50 px items with a 10 px gap in a 200 px row: one line, gutters 50..60 and 110..120.
+    let mut s = Scene::new(Style { column_gap: LengthPercentage::px(10), ..flex(FlexDirection::Row) });
+    for _ in 0..3 {
+        s.item(Style { width: Size::px(50), height: Size::px(20), ..Style::default() }, 1, 10, 10);
+    }
+    let space = ConstraintSpace::new(WritingMode::HORIZONTAL_TB, Au::from_px(200), None, PhysicalSize::new(Au::from_px(800), Au::from_px(600)));
+    let (_, gaps) = with_layout_host(&s.tree, &s.host, || {
+        with_flex_gaps(&s.tree, s.root, || layout_with_sizes(&s.tree, s.root, &space, Some(Au::from_px(200)), None))
+    });
+    let g = gaps.expect("gaps");
+    assert!(g.main_is_inline);
+    assert_eq!(g.main_size, Au::from_px(200));
+    assert_eq!(g.lines.len(), 1);
+    assert_eq!((g.lines[0].cross_start, g.lines[0].cross_size), (Au::ZERO, Au::from_px(20)));
+    assert_eq!(g.lines[0].gutters, vec![(Au::from_px(50), Au::from_px(60)), (Au::from_px(110), Au::from_px(120))]);
+}
+
+#[test]
+#[ignore = "a timing, run by hand: cargo test --release --test layout_host -- --ignored --nocapture"]
+fn time_ten_thousand_wrapping_items() {
+    // As Phai Browser's layout-speed flex-wrap page: flex: 1 0 auto items with padding and a
+    // border in a wrapping row with a 4 px gap, laid out at 800 and 801 px.
+    let mut s = Scene::new(Style { flex_wrap: FlexWrap::Wrap, column_gap: LengthPercentage::px(4), row_gap: LengthPercentage::px(4), ..flex(FlexDirection::Row) });
+    for i in 0..10_000 {
+        s.item(
+            Style { flex_grow: 1.0, flex_shrink: 0.0, padding: pad(2), border_width: border(1), ..Style::default() },
+            if i % 3 == 0 { 3 } else { 1 },
+            40,
+            20,
+        );
+    }
+    for w in [800, 801, 800, 801, 800] {
+        let space = ConstraintSpace::new(WritingMode::HORIZONTAL_TB, Au::from_px(w), None, PhysicalSize::new(Au::from_px(w), Au::from_px(600)));
+        let started = std::time::Instant::now();
+        with_layout_host(&s.tree, &s.host, || layout_with_sizes(&s.tree, s.root, &space, Some(Au::from_px(w)), None));
+        println!("width {w}: {:?}, host layouts {}, content sizes {}", started.elapsed(), s.host.calls.borrow().len(), s.host.intrinsic_calls.borrow());
+        s.host.calls.borrow_mut().clear();
+    }
+}

@@ -892,6 +892,16 @@ impl<'a, S: StyleSource> Flex<'a, S> {
         let has = own_bs == cs || own_bs == opposite(cs);
         if has {
             if let Some(b) = if last { fr.last_baseline } else { fr.first_baseline } {
+                // css-align-3 §9.1, baseline export: a scroll container's baselines are found
+                // "as if it were scrolled to its initial scroll position", and past its border
+                // box "the baseline is clamped to the border edge" (as browsers do: WPT
+                // flex-align-baseline-overflow-001..003).
+                let st = self.tree.style(fr.node);
+                let b = if st.overflow_x().is_scroll_container() || st.overflow_y().is_scroll_container() {
+                    b.max(Au::ZERO).min(cross_bb)
+                } else {
+                    b
+                };
                 return if own_bs == cs { b } else { cross_bb - b };
             }
         }
@@ -1047,12 +1057,37 @@ impl<'a, S: StyleSource> Flex<'a, S> {
                 children.push(ChildFragment { offset, fragment: r.fragment.clone(), margin, in_flow: true });
             }
         }
+        if crate::host::wants_flex_gaps(tree, id) {
+            crate::host::give_flex_gaps(tree, id, self.gaps(&items, &lines, c_main, c_cross));
+        }
         let content_block = if self.axes.row { c_cross } else { c_main };
         let (first_baseline, last_baseline) = self.container_baselines(&items, &lines, &placed, &children);
         for child in abspos {
             found.own.push((child, self.static_position(child, c_main, c_cross)));
         }
         FlexOutput { children, content_block, first_baseline, last_baseline, found }
+    }
+
+    /// The lines and the gutters between their items, for the host's gap decorations
+    /// (css-gaps-1 §2: "gap decorations are placed in the gutters between ... flex items").
+    fn gaps(&self, items: &[Item], lines: &[Line], c_main: Au, c_cross: Au) -> crate::host::FlexGaps {
+        let lines = lines
+            .iter()
+            .map(|line| {
+                let live: Vec<&Item> = line.items.iter().map(|&i| &items[i]).filter(|it| !it.collapsed).collect();
+                let gutters = live
+                    .windows(2)
+                    .map(|w| {
+                        let start = w[0].pos_main + w[0].main + w[0].used_margin[1];
+                        let end = w[1].pos_main - w[1].used_margin[0];
+                        if self.axes.main_reversed { (c_main - end, c_main - start) } else { (start, end) }
+                    })
+                    .collect();
+                let cross_start = if self.axes.cross_reversed { c_cross - line.pos - line.cross } else { line.pos };
+                crate::host::FlexLineGaps { cross_start, cross_size: line.cross, gutters }
+            })
+            .collect();
+        crate::host::FlexGaps { main_is_inline: self.axes.row, main_size: c_main, lines }
     }
 
     /// Steps 2-10: lines, flexible lengths, hypothetical cross sizes, line cross sizes and
@@ -1210,9 +1245,11 @@ impl<'a, S: StyleSource> Flex<'a, S> {
             // "Otherwise, set all auto margins to zero." Then justify-content (§8.2).
             (start, between) = self.distribute(jc, free, n, true);
         }
+        let mut left = if autos > 0 && free > Au::ZERO { 0 } else { leftover(jc, free, n) };
         let mut cursor = start;
         for &i in &live {
             let it = &mut items[i];
+            let between = between + Au(if left > 0 { left -= 1; 1 } else { 0 });
             let m0 = it.margin[0].unwrap_or(auto_each);
             let m1 = it.margin[1].unwrap_or(auto_each);
             it.used_margin[0] = m0;
@@ -1247,11 +1284,12 @@ impl<'a, S: StyleSource> Flex<'a, S> {
             // this value behaves as start." Line-left is inline-start in ltr.
             Left => (if !inline_axis || ltr { start_pos(free) } else { end_pos(free) }, Au::ZERO),
             Right => (if !inline_axis { start_pos(free) } else if ltr { end_pos(free) } else { start_pos(free) }, Au::ZERO),
-            // "If the leftover free-space is negative or there is only a single flex item on
-            // the line, this value falls back to safe flex-start."
+            // css-align-3 §5.1 (csswg-drafts #11937): "The default fallback alignment for this
+            // value is flex-start", not safe: an overflowing item stays at main-start
+            // (WPT justify-content_space-between-003.tentative).
             SpaceBetween => {
                 if free < Au::ZERO || n <= 1 {
-                    return (safe(Au::ZERO), Au::ZERO);
+                    return (Au::ZERO, Au::ZERO);
                 }
                 (Au::ZERO, free / (n as i32 - 1))
             }
@@ -1403,8 +1441,10 @@ impl<'a, S: StyleSource> Flex<'a, S> {
         let sum: Au = lines.iter().map(|l| l.cross).sum::<Au>() + gaps;
         let free = cross_size - sum;
         let (start, between) = self.distribute(self.style.align_content(), free, n, false);
+        let mut left = leftover(self.style.align_content(), free, n);
         let mut cursor = start;
         for line in lines.iter_mut() {
+            let between = between + Au(if left > 0 { left -= 1; 1 } else { 0 });
             line.pos = cursor;
             cursor = cursor + line.cross + self.cross_gap + between;
         }
@@ -2155,4 +2195,15 @@ fn line_under(wm: WritingMode) -> PhysicalSide {
         BlockFlow::SidewaysLr => PhysicalSide::Right,
         _ => PhysicalSide::Left,
     }
+}
+
+/// What `space-between` leaves over when the free space does not divide into whole units: one
+/// unit more for each of the first gaps, so the last subject still ends at the end edge (as
+/// browsers place them; WPT align-content-rounding).
+fn leftover(a: ContentAlignment, free: Au, n: usize) -> i32 {
+    if a.position != ContentPosition::SpaceBetween || free <= Au::ZERO || n <= 1 {
+        return 0;
+    }
+    let gaps = n as i32 - 1;
+    free.0 - (free.0 / gaps) * gaps
 }
