@@ -229,3 +229,58 @@ fn an_aspect_ratio_gives_the_block_size_before_the_host() {
     assert_eq!(r[&a], (0.0, 0.0, 100.0, 50.0));
     assert!(s.host.calls.borrow().iter().all(|(_, i)| i.block_size == Some(px(50))));
 }
+
+#[test]
+fn an_orthogonal_item_takes_part_in_baseline_alignment_with_a_synthesized_baseline() {
+    // css-align-3 §9.3: every item with align-self: baseline takes part; a vertical-rl item in a
+    // horizontal row has no baseline across the cross axis, so one is synthesized from its
+    // line-under edge (§9.1), its border box's bottom: 40 px down. The other item's baseline
+    // (8 px down) lines up with it: 32 px down.
+    let mut s = Scene::new(Style { align_items: SelfAlignment::new(SelfPosition::Baseline), ..flex(FlexDirection::Row) });
+    let a = s.item(Style::default(), 1, 10, 10);
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let b = s.item(Style { writing_mode: vrl, width: Size::px(40), height: Size::px(40), ..Style::default() }, 1, 10, 10);
+    let r = s.layout(800, 600);
+    assert_eq!(r[&b].1, 0.0);
+    assert_eq!(r[&a].1, 32.0);
+}
+
+#[test]
+fn a_box_whose_block_flow_runs_against_the_cross_axis_aligns_at_the_cross_end() {
+    // §9.2: in a horizontal column (cross axis left to right), a vertical-rl item's block-start
+    // is the right side, against the axis: its first baseline puts it in the group at the
+    // cross-end. Alone in its group, it sits at the right edge (800 - 30).
+    let mut s = Scene::new(Style { align_items: SelfAlignment::new(SelfPosition::Baseline), ..flex(FlexDirection::Column) });
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let a = s.item(Style { writing_mode: vrl, width: Size::px(30), height: Size::px(30), ..Style::default() }, 1, 10, 10);
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a].0, 770.0);
+}
+
+#[test]
+fn a_vertical_container_synthesizes_central_baselines() {
+    // §9.1 with css-inline-3 §3.1: a vertical-rl row's dominant baseline is central, so two
+    // boxes without baselines line up their middles: the 20 px box 10 px in from the 40 px one's
+    // cross-start (the right edge).
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let mut s = Scene::new(Style { writing_mode: vrl, align_items: SelfAlignment::new(SelfPosition::Baseline), ..flex(FlexDirection::Row) });
+    let hz = Style { writing_mode: WritingMode::HORIZONTAL_TB, ..Style::default() };
+    let a = s.item(Style { width: Size::px(40), height: Size::px(10), ..hz.clone() }, 1, 10, 10);
+    let b = s.item(Style { width: Size::px(20), height: Size::px(10), ..hz }, 1, 10, 10);
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a].0 + 40.0 - (r[&b].0 + 20.0), 10.0);
+}
+
+#[test]
+fn a_foreign_replaced_box_keeps_its_natural_ratio() {
+    // A picture the host draws (natural 50 x 25) given width 100 in a row aligned at the start:
+    // its height comes from its natural ratio (css-sizing-4 §5.1), 50.
+    let mut s = Scene::new(Style { align_items: SelfAlignment::new(SelfPosition::Start), ..flex(FlexDirection::Row) });
+    let a = s.tree.add_replaced(Style { width: Size::px(100), ..Style::default() }, NaturalSize::px(50, 25));
+    s.tree.set_foreign(a, true);
+    s.tree.append_child(s.root, a);
+    s.host.boxes.insert(a, Words { words: 1, word: 50, line: 25 });
+    assert!(s.tree.is_foreign(a));
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a], (0.0, 0.0, 100.0, 50.0));
+}

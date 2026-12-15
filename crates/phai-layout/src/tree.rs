@@ -179,6 +179,13 @@ impl<S: PhaiStyle> BoxTree<S> {
         id
     }
 
+    /// Make `id` a box whose inside the host lays out (host.rs), or not; a replaced box keeps
+    /// its natural size for layout's rules about replaced elements.
+    pub fn set_foreign(&mut self, id: NodeId, foreign: bool) {
+        self.node_mut(id).foreign = foreign;
+        self.mark_dirty(id);
+    }
+
     /// Whether the host lays out the inside of `id` (host.rs).
     pub fn is_foreign(&self, id: NodeId) -> bool {
         self.node(id).foreign

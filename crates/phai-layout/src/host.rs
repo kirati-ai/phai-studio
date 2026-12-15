@@ -176,8 +176,12 @@ pub(crate) fn layout_foreign<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space:
         // aspect-ratio (css-sizing-4 §5.1): an auto block size comes from the inline size
         // through the ratio, in the box `box-sizing` names.
         let pref = pref.or_else(|| {
-            let r = crate::sizing::used_aspect_ratio(style.aspect_ratio(), None)?;
-            Some(match style.box_sizing() {
+            let natural = match tree.kind(id) {
+                crate::tree::NodeKind::Replaced(n) => n.effective_ratio(),
+                _ => None,
+            };
+            let r = crate::sizing::used_aspect_ratio(style.aspect_ratio(), natural)?;
+            Some(match crate::sizing::ratio_box_sizing(style.aspect_ratio(), natural, style.box_sizing()) {
                 crate::style::BoxSizing::ContentBox => crate::sizing::ratio_block_from_inline(inline_bb - bp_inline, r, cb_wm) + bp_block,
                 crate::style::BoxSizing::BorderBox => crate::sizing::ratio_block_from_inline(inline_bb, r, cb_wm).max(bp_block),
             })

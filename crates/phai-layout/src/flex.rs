@@ -28,7 +28,7 @@ use crate::block::{layout_block_level, layout_overridden, resolve_block_constrai
 use crate::constraint::{ConstraintSpace, InlineSizing};
 use crate::fragment::{ChildFragment, Fragment};
 use crate::positioned::{finish_box, FoundOutOfFlow};
-use crate::geom::{Au, Direction, LogicalSide, LogicalSides, LogicalSize, LogicalVec, PhysicalSize, WritingMode};
+use crate::geom::{Au, BlockFlow, Direction, LogicalSide, LogicalSides, LogicalSize, LogicalVec, PhysicalSide, PhysicalSize, WritingMode};
 use crate::sizing::{
     clamp, intrinsic_content_sizes, intrinsic_contribution, to_border_box, used_aspect_ratio, AxisContext, BoxModel,
     IntrinsicSizes, LogicalSizing,
@@ -118,6 +118,8 @@ struct Item {
     min_cross_prop: Size,
     max_cross_prop: Size,
     box_sizing: BoxSizing,
+    /// The box the aspect ratio relates (`ratio_box_sizing`).
+    ratio_box_sizing: BoxSizing,
     ratio: Option<f32>,
     scroll: bool,
     align: SelfAlignment,
@@ -450,6 +452,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
             min_cross_prop: Size::Auto,
             max_cross_prop: Size::None,
             box_sizing: BoxSizing::ContentBox,
+            ratio_box_sizing: BoxSizing::ContentBox,
             ratio: None,
             scroll: false,
             // "For anonymous flex items, 'align-self' always matches the value of
@@ -493,6 +496,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
         it.box_sizing = st.box_sizing();
         let natural = if let NodeKind::Replaced(n) = kind { n.effective_ratio() } else { None };
         it.ratio = used_aspect_ratio(st.aspect_ratio(), natural);
+        it.ratio_box_sizing = crate::sizing::ratio_box_sizing(st.aspect_ratio(), natural, it.box_sizing);
         it.scroll = st.overflow_x().is_scroll_container() || st.overflow_y().is_scroll_container();
         let a = st.align_self();
         if a.position != SelfPosition::Auto {
@@ -572,8 +576,11 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
             None
         };
         if !inline_is_main && matches!(s, Size::MinContent | Size::MaxContent | Size::FitContent(_)) {
-            // In the block axis these keywords are the content size: they behave as auto.
-            return None;
+            // In the block axis these keywords are the content size (css-sizing-3 §3.1): the
+            // item's block size laid out at its cross size with an auto block size. As a
+            // preferred size that is what auto gives; as a min or max size it limits the
+            // flexed size (`min-height: min-content`).
+            return Some(self.content_block_main(it));
         }
         let mut intr = || intr_val.unwrap_or_default();
         let mut ctx = AxisContext {
@@ -584,6 +591,20 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
             intrinsic: &mut intr,
         };
         ctx.preferred(s)
+    }
+
+    /// The border-box size along the main axis of an item whose main axis is its block axis,
+    /// from its content: laid out at its cross size (fit-content when not definite, §9.2 step
+    /// 3.E) with its own block size from content.
+    fn content_block_main(&self, it: &Item) -> Au {
+        if let Some(m) = it.text {
+            return if self.axes.row { m.max_inline } else { m.block };
+        }
+        let cross = self.inline_cross(it, None);
+        let (inline, block) = if self.axes.row { (None, Some(cross)) } else { (Some(cross), None) };
+        let ov = SizeOverride { inline, block, own_block_from_content: true };
+        let r = layout_overridden(self.tree, it.id, &self.item_space, &ov);
+        self.axes.main(self.size_of(&r))
     }
 
     /// A size property in the cross axis (border box), when it resolves.
@@ -652,7 +673,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
         let min = self.min_cross(it);
         let max = self.max_cross(it);
         if let (Some(r), Some(m)) = (it.ratio, main) {
-            let c = ratio_size(m, it.bp_main, it.bp_cross, it.box_sizing, r, self.axes.main_is_width());
+            let c = ratio_size(m, it.bp_main, it.bp_cross, it.ratio_box_sizing, r, self.axes.main_is_width());
             return clamp(c, min, max).max(it.bp_cross);
         }
         let avail = self
@@ -710,7 +731,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
         // cross size and the flex item's aspect ratio."
         if let Some(r) = it.ratio {
             if let Some(c) = self.definite_cross(it) {
-                return ratio_size(c, it.bp_cross, it.bp_main, it.box_sizing, r, !self.axes.main_is_width());
+                return ratio_size(c, it.bp_cross, it.bp_main, it.ratio_box_sizing, r, !self.axes.main_is_width());
             }
         }
         // "D./E. ... treating a value of content as max-content."
@@ -730,11 +751,10 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
         // (clamped by its minimum and maximum cross sizes if they are definite), converted
         // through the aspect ratio."
         let main_w = self.axes.main_is_width();
-        let transferred = match (it.ratio, self.resolve_cross(it, it.cross_prop)) {
-            (Some(r), Some(c)) => {
-                let c = clamp(c, self.min_cross(it), self.max_cross(it));
-                Some(ratio_size(c, it.bp_cross, it.bp_main, it.box_sizing, r, !main_w))
-            }
+        // A stretched item's cross size counts when it is definite (§9.8, 3), as browsers
+        // take it (WPT flex-aspect-ratio-img-row-013); `definite_cross` clamps it already.
+        let transferred = match (it.ratio, self.definite_cross(it)) {
+            (Some(r), Some(c)) => Some(ratio_size(c, it.bp_cross, it.bp_main, it.ratio_box_sizing, r, !main_w)),
             _ => None,
         };
         // "content size suggestion: the min-content size in the main axis, clamped, if it has
@@ -746,7 +766,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
             self.measure_content_main(it)
         };
         if let Some(r) = it.ratio {
-            let conv = |c: Au| ratio_size(c, it.bp_cross, it.bp_main, it.box_sizing, r, !main_w);
+            let conv = |c: Au| ratio_size(c, it.bp_cross, it.bp_main, it.ratio_box_sizing, r, !main_w);
             let max_c = self.max_cross(it);
             if max_c != Au::MAX {
                 content = content.min(conv(max_c));
@@ -865,12 +885,48 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
     /// the flex item's border box"), measured from its border-box cross-start edge.
     fn item_baseline(&self, r: &LayoutResult, cross_bb: Au, last: bool) -> Au {
         let fr = &r.fragment;
-        let b = if last { fr.last_baseline } else { fr.first_baseline };
-        // Synthesized from the line-under edge: the block-end of the border box.
-        let b = b.unwrap_or(cross_bb);
-        let own_bs = fr.writing_mode.physical_side(LogicalSide::BlockStart);
+        let own_wm = fr.writing_mode;
+        let own_bs = own_wm.physical_side(LogicalSide::BlockStart);
         let cs = self.wm().physical_side(self.axes.cross_sides().0);
-        if own_bs == cs { b } else { cross_bb - b }
+        // The item has baselines across the cross axis when its block axis is the cross axis.
+        let has = own_bs == cs || own_bs == opposite(cs);
+        if has {
+            if let Some(b) = if last { fr.last_baseline } else { fr.first_baseline } {
+                return if own_bs == cs { b } else { cross_bb - b };
+            }
+        }
+        // css-align-3 §9.1, "synthesize baselines": a container whose dominant baseline is
+        // central (vertical, not sideways: css-inline-3 §3.1) aligns by the middle of the box.
+        let wm = self.wm();
+        if wm.is_vertical() && !matches!(wm.block_flow, BlockFlow::SidewaysRl | BlockFlow::SidewaysLr) {
+            return cross_bb / 2;
+        }
+        // Otherwise the alphabetic baseline from the line-under edge, in the item's writing
+        // mode, or, when its block axis is along the main axis, "an axis-compatible writing
+        // mode": the container's when its block axis is the cross axis, else horizontal-tb for
+        // a vertical item and vertical-lr (ltr) or vertical-rl (rtl) for a horizontal one.
+        let synth_wm = if has {
+            own_wm
+        } else if self.axes.row {
+            wm
+        } else if own_wm.is_vertical() {
+            WritingMode::HORIZONTAL_TB
+        } else if own_wm.direction == Direction::Rtl {
+            WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr)
+        } else {
+            WritingMode::new(BlockFlow::VerticalLr, Direction::Ltr)
+        };
+        if line_under(synth_wm) == cs { Au::ZERO } else { cross_bb }
+    }
+
+    /// Whether an item aligned by its baseline is in the baseline-sharing group at the line's
+    /// cross-end (css-align-3 §9.2): `last baseline` items, but a box whose block flow runs
+    /// against the container's own axis along the cross axis (its block-start, or inline-start
+    /// in a column, before `wrap-reverse`) has its preference flipped.
+    fn baseline_group_is_cross_end(&self, own_wm: WritingMode, last: bool) -> bool {
+        let axis_start = self.wm().physical_side(if self.axes.row { LogicalSide::BlockStart } else { LogicalSide::InlineStart });
+        let against = own_wm.physical_side(LogicalSide::BlockStart) == opposite(axis_start);
+        against != last
     }
 
     /// Lay out all the items. Returns the children, the content block size, baselines.
@@ -1057,11 +1113,13 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
                     continue;
                 }
                 let outer = it.hypo_cross + it.margins_cross();
-                // "Collect all the flex items whose inline-axis is parallel to the main-axis,
-                // whose align-self is baseline, and whose cross-axis margins are both non-auto."
+                // "Collect all the flex items ... whose align-self is baseline, and whose
+                // cross-axis margins are both non-auto." css-align-3 §9.3 lets an item of any
+                // writing mode take part (one with no baseline in the cross axis has one
+                // synthesized, §9.1), as browsers do; flexbox-1's "whose inline-axis is
+                // parallel to the main-axis" is the older text.
                 let pos = it.align.position;
                 let baseline = matches!(pos, SelfPosition::Baseline | SelfPosition::LastBaseline)
-                    && it.inline_is_main
                     && it.margin[2].is_some()
                     && it.margin[3].is_some();
                 it.baseline_group = 0;
@@ -1069,7 +1127,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
                     let last = pos == SelfPosition::LastBaseline;
                     let r = it.kept.as_ref().unwrap().1.clone();
                     let b = self.item_baseline(&r, it.hypo_cross, last);
-                    if last {
+                    if self.baseline_group_is_cross_end(it.own_wm, last) {
                         it.baseline_group = 2;
                         let d = it.hypo_cross - b + it.m(3);
                         it.baseline_dist = d;
@@ -1233,7 +1291,7 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
                 continue;
             }
             let r = it.kept.as_ref().unwrap().1.clone();
-            let b = self.item_baseline(&r, it.cross, it.baseline_group == 2);
+            let b = self.item_baseline(&r, it.cross, it.align.position == SelfPosition::LastBaseline);
             if it.baseline_group == 1 {
                 it.baseline_dist = it.m(2) + b;
                 max_a = max_a.max(it.baseline_dist);
@@ -1395,10 +1453,13 @@ impl<'a, S: PhaiStyle> Flex<'a, S> {
                 if items_in.is_empty() {
                     return None;
                 }
-                let (g1, g2) = if last { (2u8, 1u8) } else { (1u8, 2u8) };
-                for g in [g1, g2] {
-                    if let Some(&i) = items_in.iter().find(|&&i| items[i].baseline_group == g) {
-                        return baseline_of(i, g == 2, true);
+                // Items in first (last) baseline alignment: aligned by that baseline preference.
+                for want_last in [last, !last] {
+                    let found = items_in.iter().find(|&&i| {
+                        items[i].baseline_group != 0 && (items[i].align.position == SelfPosition::LastBaseline) == want_last
+                    });
+                    if let Some(&i) = found {
+                        return baseline_of(i, want_last, true);
                     }
                 }
                 let ordered: Vec<usize> = if last { items_in.iter().rev().copied().collect() } else { items_in.clone() };
@@ -1804,7 +1865,7 @@ pub(crate) fn intrinsic_flex_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) 
             if !matches!(tree.kind(c), NodeKind::Text(_)) && tree.style(c).visibility() == Visibility::Collapse {
                 continue;
             }
-            let k = row_item_contributions(tree, c, wm);
+            let k = row_item_contributions(tree, c, wm, if single_line { definite_inner_block(style, wm) } else { None });
             sum = IntrinsicSizes::new(sum.min_content + k.min_content, sum.max_content + k.max_content);
             largest_min = largest_min.max(k.min_content);
             n += 1;
@@ -1884,7 +1945,25 @@ pub(crate) fn intrinsic_flex_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) 
 /// automatic size ... capped by the item's flex base size if the item is not growable,
 /// floored by the item's flex base size if the item is not shrinkable, and then further
 /// clamped by the item's min/max main size." Percentages behave as auto (css-sizing-3 §5.2.1).
-fn row_item_contributions<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode) -> IntrinsicSizes {
+/// A container's inner block size when its style fixes it (a length; percentages behave as
+/// auto while intrinsic sizes are found), clamped by its min and max block sizes.
+fn definite_inner_block<S: PhaiStyle>(style: &S, wm: WritingMode) -> Option<Au> {
+    let bm = BoxModel::resolve(style, wm, None);
+    let sizing = LogicalSizing::from_style(style, wm);
+    let bp = bm.border_padding_block();
+    let len = |s: Size| match s {
+        Size::Length(l) => Some(to_border_box(l, bp, style.box_sizing())),
+        _ => None,
+    };
+    let b = len(sizing.block)?;
+    let b = clamp(b, len(sizing.min_block).unwrap_or(bp), len(sizing.max_block).unwrap_or(Au::MAX));
+    Some((b - bp).non_negative())
+}
+
+/// `container_cross`: the inner cross size of a single-line container when definite, which a
+/// stretched item takes as its definite cross size (§9.8, 3), for its aspect ratio to carry
+/// into the main axis.
+fn row_item_contributions<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, container_cross: Option<Au>) -> IntrinsicSizes {
     if let NodeKind::Text(m) = tree.kind(id) {
         return IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline));
     }
@@ -1911,12 +1990,20 @@ fn row_item_contributions<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, wm: Writi
     let natural = if let NodeKind::Replaced(n) = tree.kind(id) { n.effective_ratio() } else { None };
     let ratio = used_aspect_ratio(st.aspect_ratio(), natural);
     let bp_b = bm.border_padding_block();
+    let stretched = matches!(st.align_self().position, SelfPosition::Stretch | SelfPosition::Normal)
+        || (st.align_self().position == SelfPosition::Auto
+            && matches!(tree.style(tree.parent(id).unwrap_or(id)).align_items().position, SelfPosition::Stretch | SelfPosition::Normal | SelfPosition::Auto));
+    let cross_margins_auto = bm.margin.block_start.is_none() || bm.margin.block_end.is_none();
     let cross_fixed = match sz.block {
         Size::Length(l) => Some(to_border_box(l, bp_b, bs)),
+        Size::Auto if stretched && !cross_margins_auto => container_cross.map(|c| {
+            let m = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
+            (c - m).max(bp_b)
+        }),
         _ => None,
     };
     let transferred = match (ratio, cross_fixed) {
-        (Some(r), Some(c)) => Some(ratio_size(c, bp_b, bp, bs, r, wm.is_vertical())),
+        (Some(r), Some(c)) => Some(ratio_size(c, bp_b, bp, crate::sizing::ratio_box_sizing(st.aspect_ratio(), natural, bs), r, wm.is_vertical())),
         _ => None,
     };
     // Flex base size under a min-content / max-content constraint (§9.2 step 3.C).
@@ -2046,5 +2133,26 @@ mod tests {
     fn ratio_size_converts_both_ways() {
         assert_eq!(ratio_size(Au::from_px(200), Au::ZERO, Au::ZERO, BoxSizing::ContentBox, 2.0, true), Au::from_px(100));
         assert_eq!(ratio_size(Au::from_px(100), Au::ZERO, Au::ZERO, BoxSizing::ContentBox, 2.0, false), Au::from_px(200));
+    }
+}
+
+/// The side across from `side`.
+fn opposite(side: PhysicalSide) -> PhysicalSide {
+    match side {
+        PhysicalSide::Top => PhysicalSide::Bottom,
+        PhysicalSide::Bottom => PhysicalSide::Top,
+        PhysicalSide::Left => PhysicalSide::Right,
+        PhysicalSide::Right => PhysicalSide::Left,
+    }
+}
+
+/// The line-under side of a writing mode (css-writing-modes-4 §6.4): the bottom in horizontal
+/// writing, the left in vertical writing (line-over is on the right), the right in
+/// `sideways-lr`.
+fn line_under(wm: WritingMode) -> PhysicalSide {
+    match wm.block_flow {
+        BlockFlow::HorizontalTb => PhysicalSide::Bottom,
+        BlockFlow::SidewaysLr => PhysicalSide::Right,
+        _ => PhysicalSide::Left,
     }
 }

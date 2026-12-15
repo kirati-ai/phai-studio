@@ -204,6 +204,17 @@ pub fn used_aspect_ratio(ratio: AspectRatio, natural: Option<f32>) -> Option<f32
     }
 }
 
+/// The box a used aspect ratio relates: css-sizing-4 §5.1, `box-sizing` names it, "unless
+/// [the ratio] is the natural aspect ratio" (`aspect-ratio: auto` or `auto && <ratio>` on a box
+/// with one), which relates the content box.
+pub fn ratio_box_sizing(ratio: AspectRatio, natural: Option<f32>, box_sizing: crate::style::BoxSizing) -> crate::style::BoxSizing {
+    if ratio.auto && natural.is_some() {
+        crate::style::BoxSizing::ContentBox
+    } else {
+        box_sizing
+    }
+}
+
 /// The block size a ratio gives an inline size (and the reverse), in `wm`.
 pub fn ratio_block_from_inline(inline: Au, ratio: f32, wm: WritingMode) -> Au {
     // ratio = width / height. In a horizontal mode inline is the width.
