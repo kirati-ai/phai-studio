@@ -1,0 +1,231 @@
+//! Foreign boxes: the host lays out what is inside them (host.rs), phai-layout everything
+//! around them. The fake host here behaves as a block of words would: a box of `words` words,
+//! each `word` px wide, lines `line` px tall; its min-content is one word, its max-content all
+//! of them on one line, and at an inline size it takes as many lines as the words need.
+
+mod common;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use common::*;
+
+#[derive(Clone, Copy)]
+struct Words {
+    words: i32,
+    word: i32,
+    line: i32,
+}
+
+#[derive(Default)]
+struct FakeHost {
+    boxes: HashMap<NodeId, Words>,
+    /// Every layout asked for: (node, input).
+    calls: RefCell<Vec<(NodeId, HostLayoutInput)>>,
+    /// Asked for content sizes this many times.
+    intrinsic_calls: RefCell<u32>,
+}
+
+impl LayoutHost for FakeHost {
+    fn intrinsic_sizes(&self, node: NodeId) -> IntrinsicSizes {
+        *self.intrinsic_calls.borrow_mut() += 1;
+        let w = self.boxes[&node];
+        IntrinsicSizes::new(px(w.word), px(w.word * w.words))
+    }
+    fn layout(&self, node: NodeId, input: &HostLayoutInput) -> HostLayoutOutput {
+        self.calls.borrow_mut().push((node, *input));
+        let w = self.boxes[&node];
+        let per_line = (input.inline_size.0 / px(w.word).0).max(1);
+        let lines = (w.words + per_line - 1) / per_line;
+        HostLayoutOutput {
+            content_block_size: px(lines * w.line),
+            first_baseline: Some(px(w.line) * 4 / 5),
+            last_baseline: Some(px(lines * w.line - w.line / 5)),
+        }
+    }
+}
+
+fn flex(dir: FlexDirection) -> Style {
+    Style { display_inner: DisplayInner::Flex, flex_direction: dir, ..Style::default() }
+}
+
+struct Scene {
+    tree: BoxTree,
+    root: NodeId,
+    host: FakeHost,
+}
+
+impl Scene {
+    fn new(container: Style) -> Scene {
+        let mut tree = BoxTree::new();
+        let root = tree.add_container(container);
+        Scene { tree, root, host: FakeHost::default() }
+    }
+    fn item(&mut self, style: Style, words: i32, word: i32, line: i32) -> NodeId {
+        let id = self.tree.add_foreign(style);
+        self.tree.append_child(self.root, id);
+        self.host.boxes.insert(id, Words { words, word, line });
+        id
+    }
+    fn layout(&self, w: i32, h: i32) -> HashMap<NodeId, Rect> {
+        let doc = with_layout_host(&self.tree, &self.host, || layout_document(&self.tree, self.root, PhysicalSize::from_px(w, h)));
+        doc.boxes().into_iter().map(|b| (b.node, to_px(b.border_box))).collect()
+    }
+}
+
+#[test]
+fn row_items_take_the_hosts_max_content_and_are_stretched() {
+    // css-flexbox-1 §9.2.3.E: an auto basis with auto width is the max-content size; §9.4.11:
+    // the items stretch to the line's cross size, the tallest item's.
+    let mut s = Scene::new(Style { height: Size::Auto, ..flex(FlexDirection::Row) });
+    let a = s.item(Style::default(), 3, 20, 10); // 60 wide, one line
+    let b = s.item(Style::default(), 5, 10, 16); // 50 wide, one line
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a], (0.0, 0.0, 60.0, 16.0));
+    assert_eq!(r[&b], (60.0, 0.0, 50.0, 16.0));
+    assert_eq!(r[&s.root], (0.0, 0.0, 800.0, 16.0));
+    // The stretched item was laid out again with its block size fixed.
+    let calls = s.host.calls.borrow();
+    assert!(calls.iter().any(|(n, i)| *n == a && i.block_size == Some(px(16)) && i.inline_size == px(60)));
+}
+
+#[test]
+fn a_shrunk_item_wraps_and_grows_in_the_host() {
+    // Two items of 300 px max-content in 400 px: each shrinks to 200 (equal shrink factors and
+    // bases), so the host wraps 15 words of 20 px into 2 lines of 10 words.
+    let mut s = Scene::new(flex(FlexDirection::Row));
+    let a = s.item(Style::default(), 15, 20, 10);
+    let b = s.item(Style::default(), 15, 20, 10);
+    let r = s.layout(400, 600);
+    assert_eq!(r[&a], (0.0, 0.0, 200.0, 20.0));
+    assert_eq!(r[&b], (200.0, 0.0, 200.0, 20.0));
+}
+
+#[test]
+fn the_automatic_minimum_is_the_hosts_min_content() {
+    // §4.5: an item does not shrink below its min-content size (one 80 px word here).
+    let mut s = Scene::new(flex(FlexDirection::Row));
+    let a = s.item(Style::default(), 4, 80, 10);
+    let b = s.item(Style { flex_basis: FlexBasis::Size(Size::px(2000)), ..Style::default() }, 1, 10, 10);
+    let r = s.layout(400, 600);
+    assert_eq!(r[&a].2, 80.0);
+    assert_eq!(r[&b].2, 320.0);
+}
+
+#[test]
+fn the_items_border_and_padding_are_phai_layouts() {
+    // The host sees the content box; phai-layout adds the item's padding and border.
+    let mut s = Scene::new(Style { align_items: SelfAlignment::new(SelfPosition::Start), ..flex(FlexDirection::Row) });
+    let a = s.item(Style { padding: pad(5), border_width: border(2), margin: m4(0, 0, 0, 10), ..Style::default() }, 2, 30, 12);
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a], (10.0, 0.0, 74.0, 26.0));
+    let calls = s.host.calls.borrow();
+    assert!(calls.iter().all(|(_, i)| i.inline_size == px(60)));
+}
+
+#[test]
+fn baselines_come_from_the_host() {
+    // §8.3: baseline-aligned items line up their first baselines (the host's, from the
+    // content box, plus the item's padding and border).
+    let mut s = Scene::new(Style { align_items: SelfAlignment::new(SelfPosition::Baseline), ..flex(FlexDirection::Row) });
+    let a = s.item(Style::default(), 1, 10, 50); // baseline 40
+    let b = s.item(Style { padding: pad(4), ..Style::default() }, 1, 10, 10); // baseline 8 + 4
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a].1, 0.0);
+    assert_eq!(r[&b].1, 28.0);
+}
+
+#[test]
+fn a_column_items_flexed_main_size_is_given_to_the_host() {
+    // A column container 300 px tall: the item grows from its content height (one 10 px line)
+    // to fill it, and the host lays it out with that block size fixed.
+    let mut s = Scene::new(Style { height: Size::px(300), ..flex(FlexDirection::Column) });
+    let a = s.item(Style { flex_grow: 1.0, ..Style::default() }, 3, 20, 10);
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a], (0.0, 0.0, 800.0, 300.0));
+    let calls = s.host.calls.borrow();
+    assert!(calls.iter().any(|(n, i)| *n == a && i.block_size == Some(px(300)) && i.inline_size == px(800)));
+}
+
+#[test]
+fn content_sizes_are_asked_once_per_box() {
+    // The cache keeps a box's content sizes: a wrapping container of 1,000 items asks each
+    // once, however often the flex algorithm reads them.
+    let mut s = Scene::new(Style { flex_wrap: FlexWrap::Wrap, ..flex(FlexDirection::Row) });
+    for i in 0..1000 {
+        s.item(Style::default(), 1 + i % 7, 10, 10);
+    }
+    let r = s.layout(800, 600);
+    assert_eq!(*s.host.intrinsic_calls.borrow(), 1000);
+    assert!(r.len() == 1001);
+}
+
+#[test]
+fn without_a_host_a_foreign_box_is_empty() {
+    let mut s = Scene::new(Style { align_items: SelfAlignment::new(SelfPosition::Start), ..flex(FlexDirection::Row) });
+    let a = s.item(Style { padding: pad(3), ..Style::default() }, 2, 30, 12);
+    let doc = layout_document(&s.tree, s.root, PhysicalSize::from_px(800, 600));
+    let b = doc.boxes().into_iter().find(|b| b.node == a).unwrap();
+    assert_eq!(to_px(b.border_box), (0.0, 0.0, 6.0, 6.0));
+}
+
+#[test]
+fn an_orthogonal_item_is_sized_in_its_own_axes() {
+    // A vertical-rl item in a horizontal row container: its own inline axis is vertical. With
+    // the container 100 px tall, its content (8 words of 20 px) fits 5 to a column, so the host
+    // gives 2 columns of 15 px: 30 px wide, 100 px tall.
+    let mut s = Scene::new(Style { height: Size::px(100), align_items: SelfAlignment::new(SelfPosition::Start), ..flex(FlexDirection::Row) });
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let a = s.item(Style { writing_mode: vrl, ..Style::default() }, 8, 20, 15);
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a], (0.0, 0.0, 30.0, 100.0));
+    let calls = s.host.calls.borrow();
+    assert!(calls.iter().all(|(_, i)| i.writing_mode == vrl && i.inline_size == px(100)));
+}
+
+#[test]
+fn a_host_may_lay_out_another_tree_with_its_own_host() {
+    // The outer host lays out its box by laying out an inner tree with an inner host (as Servo
+    // does when a flex item is itself a flex container): each tree finds its own host.
+    struct Outer {
+        inner_tree: BoxTree,
+        inner_root: NodeId,
+        inner_host: FakeHost,
+    }
+    impl LayoutHost for Outer {
+        fn intrinsic_sizes(&self, _: NodeId) -> IntrinsicSizes {
+            IntrinsicSizes::new(px(100), px(100))
+        }
+        fn layout(&self, _: NodeId, input: &HostLayoutInput) -> HostLayoutOutput {
+            let space = ConstraintSpace::new(input.writing_mode, input.inline_size, None, PhysicalSize::from_px(800, 600));
+            let r = with_layout_host(&self.inner_tree, &self.inner_host, || layout_with_sizes(&self.inner_tree, self.inner_root, &space, Some(input.inline_size), None));
+            HostLayoutOutput { content_block_size: r.fragment.size.block, ..Default::default() }
+        }
+    }
+    let mut inner_tree = BoxTree::new();
+    let inner_root = inner_tree.add_container(flex(FlexDirection::Column));
+    let mut inner_host = FakeHost::default();
+    for _ in 0..3 {
+        let id = inner_tree.add_foreign(Style::default());
+        inner_tree.append_child(inner_root, id);
+        inner_host.boxes.insert(id, Words { words: 1, word: 10, line: 7 });
+    }
+    let outer = Outer { inner_tree, inner_root, inner_host };
+    let mut tree: BoxTree = BoxTree::new();
+    let root = tree.add_container(Style { align_items: SelfAlignment::new(SelfPosition::Start), ..flex(FlexDirection::Row) });
+    let a = tree.add_foreign(Style::default());
+    tree.append_child(root, a);
+    let doc = with_layout_host(&tree, &outer, || layout_document(&tree, root, PhysicalSize::from_px(800, 600)));
+    let b = doc.boxes().into_iter().find(|b| b.node == a).unwrap();
+    assert_eq!(to_px(b.border_box), (0.0, 0.0, 100.0, 21.0));
+}
+
+#[test]
+fn an_aspect_ratio_gives_the_block_size_before_the_host() {
+    // css-sizing-4 §5.1: width 100 and aspect-ratio 2 make the block size 50, whatever the
+    // content's (one 10 px line); the host lays it out with that block size.
+    let mut s = Scene::new(Style { align_items: SelfAlignment::new(SelfPosition::Start), ..flex(FlexDirection::Row) });
+    let a = s.item(Style { width: Size::px(100), aspect_ratio: AspectRatio::ratio(2.0), ..Style::default() }, 1, 10, 10);
+    let r = s.layout(800, 600);
+    assert_eq!(r[&a], (0.0, 0.0, 100.0, 50.0));
+    assert!(s.host.calls.borrow().iter().all(|(_, i)| i.block_size == Some(px(50))));
+}

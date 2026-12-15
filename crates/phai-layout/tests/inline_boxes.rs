@@ -451,8 +451,14 @@ fn hanging_spaces_do_not_move_centred_text() {
 }
 
 #[test]
-fn thai_without_spaces_is_not_stretched() {
+fn thai_without_spaces_is_stretched_between_clusters() {
+    // text-justify: auto "falls back to inter-cluster behavior for lines that don't" have word
+    // separators or CJK (css-text-3 §7.4); inter-word leaves it alone.
     let (p, t) = aligned(75, "สวัสดีครับภาษาไทย", align(TextAlign::Justify));
+    let l = p.layout();
+    assert_eq!((l.all(t)[0].x, l.all(t)[0].w), (0.0, 75.0));
+    let st = InlineStyle { text_justify: TextJustify::InterWord, ..align(TextAlign::Justify) };
+    let (p, t) = aligned(75, "สวัสดีครับภาษาไทย", st);
     let l = p.layout();
     assert_eq!((l.all(t)[0].x, l.all(t)[0].w), (0.0, 70.0));
 }
@@ -728,9 +734,11 @@ fn vertical_rl_lines_go_right_to_left() {
 
 #[test]
 fn vertical_lr_puts_the_line_over_side_on_the_right() {
-    // The baseline is 32 from the line's over side, which is its right side in vertical-lr
-    // (css-writing-modes-4: "line-over is on right"): x = 40 - 32 = 8; the small text's A 16
-    // reaches right of it, its D 4 left.
+    // Vertical text is aligned on the central baseline (css-writing-modes-4 §4.2: "In
+    // vertical typographic mode, the central baseline is used as the dominant baseline when
+    // 'text-orientation' is mixed or upright"): halfway through each content area, so the big
+    // text's 40 put it 20 from the line's over side, which is its right side in vertical-lr
+    // ("line-over is on right"): x = 40 - 20 = 20; the small text's 20 is centred on it.
     let st = block(base());
     let mut p = P::with(800, Style { writing_mode: wm(BlockFlow::VerticalLr), ..st });
     let r = p.root;
@@ -738,8 +746,8 @@ fn vertical_lr_puts_the_line_over_side_on_the_right() {
     let b = p.text_with(r, "b", big());
     let l = p.layout();
     assert_eq!(l.r(b).0, 0.0);
-    assert_eq!(l.r(a), (4.0, 0.0, 20.0, 10.0));
-    assert_eq!(l.of(a).baseline, Some(8.0));
+    assert_eq!(l.r(a), (10.0, 0.0, 20.0, 10.0));
+    assert_eq!(l.of(a).baseline, Some(20.0));
 }
 
 #[test]
@@ -751,8 +759,8 @@ fn vertical_rl_puts_the_line_over_side_on_the_right_too() {
     let b = p.text_with(r, "b", big());
     let l = p.layout();
     assert_eq!(l.r(b).0, 760.0);
-    assert_eq!(l.r(a).0, 764.0);
-    assert_eq!(l.of(a).baseline, Some(768.0));
+    assert_eq!(l.r(a).0, 770.0);
+    assert_eq!(l.of(a).baseline, Some(780.0));
 }
 
 #[test]

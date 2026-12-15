@@ -143,6 +143,8 @@ impl TableFixupStyle for Style {
             border_spacing: parent.border_spacing,
             caption_side: parent.caption_side,
             empty_cells: parent.empty_cells,
+            orphans: parent.orphans,
+            widows: parent.widows,
             ..Style::default()
         };
         match kind {

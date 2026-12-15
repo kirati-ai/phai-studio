@@ -42,13 +42,13 @@ pub struct OutOfFlow {
     pub static_wm: WritingMode,
 }
 
-fn add(a: PhysicalPoint, b: PhysicalPoint) -> PhysicalPoint {
+pub(crate) fn add(a: PhysicalPoint, b: PhysicalPoint) -> PhysicalPoint {
     PhysicalPoint::new(a.x + b.x, a.y + b.y)
 }
 
 /// The physical point of a logical position `v` in a box of writing mode `wm` and physical
 /// size `size`.
-fn logical_point(v: LogicalVec, wm: WritingMode, size: PhysicalSize) -> PhysicalPoint {
+pub(crate) fn logical_point(v: LogicalVec, wm: WritingMode, size: PhysicalSize) -> PhysicalPoint {
     LogicalRect::new(v, LogicalSize::new(Au::ZERO, Au::ZERO)).to_physical(wm, size).origin
 }
 
@@ -289,7 +289,9 @@ fn layout_absolute<S: PhaiStyle>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Containi
 pub(crate) struct FoundOutOfFlow {
     pub own: Vec<(NodeId, LogicalVec)>,
     pub from_children: Vec<(usize, NodeId)>,
-    pub deep: Vec<(LogicalRect, NodeId)>,
+    /// (the atomic's border box, the atomic, only its fixed boxes: the absolute ones were
+    /// placed in a positioned inline box around it).
+    pub deep: Vec<(LogicalRect, NodeId, bool)>,
 }
 
 impl FoundOutOfFlow {
@@ -339,11 +341,14 @@ pub(crate) fn finish_box<S: PhaiStyle>(
     }
     let rects = found.from_children.iter().map(|&(i, child)| {
         let c = &children[i];
-        (LogicalRect::new(c.offset, c.fragment.size_in(wm)), child)
+        (LogicalRect::new(c.offset, c.fragment.size_in(wm)), child, false)
     });
-    for (rect, child) in rects.chain(found.deep.iter().copied()) {
+    for (rect, child, only_fixed) in rects.chain(found.deep.iter().copied()) {
         let at = add(content_origin, rect.to_physical(wm, content_size).origin);
         for o in tree.node(child).out_of_flow.borrow().iter() {
+            if only_fixed && !o.fixed {
+                continue;
+            }
             entries.push(OutOfFlow { point: add(o.point, at), ..*o });
         }
     }

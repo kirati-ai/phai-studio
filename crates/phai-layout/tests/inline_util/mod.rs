@@ -215,6 +215,8 @@ pub struct It {
     /// The text of a text fragment.
     pub text: Option<String>,
     pub source: Option<std::ops::Range<usize>>,
+    /// The bidi level of a text fragment.
+    pub level: Option<u8>,
     /// The baseline, from the top of the viewport (horizontal) or its left (vertical).
     pub baseline: Option<f32>,
     pub depth: u32,
@@ -243,6 +245,7 @@ fn walk(tree: &BoxTree, root: &ChildFragment, parent_wm: WritingMode, container:
             w: rect.width().to_f32_px(),
             h: rect.height().to_f32_px(),
             text: piece.as_ref().map(|p| p.text.clone()),
+            level: piece.as_ref().map(|p| p.level),
             source: piece.map(|p| p.source),
             baseline,
             depth,
@@ -291,6 +294,24 @@ impl L {
             match out.last_mut() {
                 Some((lb, s)) if (*lb - b).abs() < 0.01 => s.push_str(i.text.as_ref().unwrap()),
                 _ => out.push((b, i.text.clone().unwrap())),
+            }
+        }
+        out.into_iter().map(|(_, s)| s).collect()
+    }
+
+    /// The lines as seen, left to right: text fragments by line, by x, a right-to-left
+    /// piece's text read backwards (its characters are kept in logical order).
+    pub fn visual(&self) -> Vec<String> {
+        let mut t: Vec<&It> = self.texts();
+        t.sort_by(|a, b| a.baseline.partial_cmp(&b.baseline).unwrap().then(a.x.partial_cmp(&b.x).unwrap()));
+        let mut out: Vec<(f32, String)> = Vec::new();
+        for i in t {
+            let b = i.baseline.unwrap();
+            let text = i.text.clone().unwrap();
+            let text: String = if i.level.unwrap_or(0) % 2 == 1 { text.chars().rev().collect() } else { text };
+            match out.last_mut() {
+                Some((lb, s)) if (*lb - b).abs() < 0.01 => s.push_str(&text),
+                _ => out.push((b, text)),
             }
         }
         out.into_iter().map(|(_, s)| s).collect()

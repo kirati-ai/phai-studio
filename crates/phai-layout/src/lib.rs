@@ -10,7 +10,8 @@
 //! line breaking with Thai words, `vertical-align`, `text-align`, with the host's shaper from
 //! `text`); and ล2, flex layout (`flex`, css-flexbox-1 with
 //! css-align-3) and grid layout (`grid`, css-grid-2 with subgrid); ล6, table layout (`table`, CSS 2.2
-//! §17 and css-tables-3, with `fix_up_tables` for the anonymous table boxes).
+//! §17 and css-tables-3, with `fix_up_tables` for the anonymous table boxes); ล1, fragmentation
+//! (`fragment_break`, css-break-3: pages and columns, multi-column layout with css-multicol-1).
 //!
 //! ```
 //! use phai_layout::*;
@@ -23,14 +24,17 @@
 //! assert_eq!(boxes[1].border_box, PhysicalRect::new(Au(0), Au(0), Au::from_px(800), Au::from_px(50)));
 //! ```
 
+pub mod bidi;
 pub mod block;
 mod cache;
 pub mod constraint;
 pub mod flex;
 pub mod float;
 pub mod fragment;
+pub mod fragment_break;
 mod grid;
 pub mod geom;
+pub mod host;
 pub mod inline;
 pub mod positioned;
 pub mod sizing;
@@ -38,14 +42,18 @@ pub mod style;
 pub mod text;
 mod style_grid;
 mod style_table;
+mod style_break;
 mod table;
 pub mod tree;
 
+pub use bidi::{BidiClass, Bracket};
 pub use block::{layout_block_level, layout_document, solve_inline_margins, CollapsedMargin, DocumentLayout, LayoutResult};
 pub use constraint::{ConstraintSpace, InlineSizing};
 pub use float::{clear_sides, float_side, FloatContext, FloatRequest, FloatSide, PlacedFloat};
+pub use fragment_break::{fragment_flow, layout_pages, FragmentedFlow};
 pub use fragment::{physical_boxes, ChildFragment, Fragment, PhysicalBox};
 pub use geom::*;
+pub use host::{layout_with_sizes, with_layout_host, HostLayoutInput, HostLayoutOutput, LayoutHost};
 pub use sizing::{intrinsic_content_sizes, intrinsic_contribution, IntrinsicSizes};
 pub use style::*;
 pub use table::{fix_up_tables, hides_empty_cell, AnonymousTableBox, TableFixupStyle};

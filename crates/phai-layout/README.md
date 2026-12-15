@@ -19,19 +19,29 @@ and the start of ล4 (block flow and margin collapsing).
 - `block`: block formatting contexts, widths and heights, margin collapsing.
 - `flex`: flex layout (css-flexbox-1 §9 as written: base sizes, the automatic minimum, the
   freeze loop in O(n log n), lines, alignment with css-align-3, baselines, intrinsic sizes,
-  `visibility: collapse`, the static position of positioned children). Not yet:
-  fragmentation (§10), `align-content: baseline`.
+  `visibility: collapse`, the static position of positioned children; fragmentation §10 in
+  `fragment_break`). Not yet: `align-content: baseline`.
 - `grid`: grid layout (css-grid-2 with subgrid: explicit and implicit tracks, line names,
   `grid-template-areas`, auto-placement sparse and dense with an occupancy structure, track
   sizing §11 as written, `minmax()`, `fit-content()`, `repeat(auto-fill | auto-fit)`, gaps,
-  alignment and baselines, grid areas as containing blocks, intrinsic sizes). Not yet:
-  fragmentation, baseline alignment in the inline axis, masonry.
+  alignment and baselines, grid areas as containing blocks, intrinsic sizes; fragmentation in
+  `fragment_break`). Not yet: baseline alignment in the inline axis, masonry.
 - `table`: table layout (CSS 2.2 §17 and css-tables-3: `fix_up_tables` makes the anonymous
   table, row and cell boxes; the HTML slot model with rowspans kept in their group, track
   merging, captions, column measures and the width distribution in auto and fixed mode,
   rowspans, the height distribution, vertical-align and baselines, `border-spacing`,
   collapsed borders with conflict resolution, `empty-cells` for painters, `visibility:
-  collapse`, column boxes, positioned cells, intrinsic sizes). Not yet: fragmentation.
+  collapse`, column boxes, positioned cells, intrinsic sizes; rows across breaks in
+  `fragment_break`). Not yet: repeated headers and footers on each page.
+- `fragment_break`: fragmentation (ล1, css-break-3/4 and css-multicol-1): a laid-out tree cut
+  into pages or columns of any block sizes (`fragment_flow`, `layout_pages`); breaks between
+  boxes, lines and rows (classes A, B, C), `break-before/after/inside` with avoid and forced
+  values and their propagation, the rules relaxed in the spec's order, `orphans`/`widows`,
+  monolithic boxes, `box-decoration-break`, margins truncated at breaks, flex, grid and table
+  rows as parallel flows (rows pushed whole, gaps left out at breaks); multicol containers
+  (`column-count`/`column-width`, gaps, balancing with `column-fill`, `column-span: all`,
+  nested multicol and multicol across pages as rows of columns). Each column looks only at what
+  lies in it: 12,000 items in 4 balanced columns in 0.4 s (debug).
 
 Not yet: floats and clearance, positioned layout, inline and text (ล5).
 Each has a hook and a TODO in `block.rs`.

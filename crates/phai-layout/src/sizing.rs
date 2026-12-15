@@ -373,6 +373,7 @@ pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> I
     let style = &node.style;
     let own_wm = style.writing_mode();
     let sizes = match node.kind {
+        _ if node.foreign => crate::host::foreign_intrinsic_sizes(tree, id),
         NodeKind::Text(m) => IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline)),
         NodeKind::Replaced(natural) => {
             // The natural size along the inline axis, with the box's own fixed block size
@@ -425,7 +426,7 @@ pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> I
             if !inline_run.is_empty() {
                 acc = acc.max(crate::inline::intrinsic_sizes(tree, id, &inline_run));
             }
-            acc
+            crate::fragment_break::multicol_intrinsic(style, acc)
         }
     };
     node.cache.store_intrinsic(sizes);

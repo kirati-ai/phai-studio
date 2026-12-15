@@ -17,13 +17,21 @@
 //! it: `BoxTree::text_piece`), a fragment per inline box per line (its pieces nested in it),
 //! and the atomic inlines' own fragments. There is no fragment for the line box itself.
 //!
-//! TODO(bidi, css-writing-modes-4 §2 and UAX #9): lines are laid out in logical order; the
-//! hook is `reorder_line`, which returns the visual order of a line's units (identity today).
-//! TODO: an inline box as the containing block of positioned boxes (css-position-3 §2.1),
-//! block-level boxes inside inline boxes (CSS 2.2 §9.2.1.1: the inline box is split around
-//! them; laid out here as an atomic inline), `text-justify` other than inter-word (Thai and
-//! CJK text without spaces is not stretched), hyphenation, `hanging-punctuation`,
-//! `text-box-trim`, `initial-letter`, the central baseline of vertical text.
+//! Bidi (css-writing-modes-4 §2, UAX #9 in `bidi.rs`): levels are resolved once per context
+//! (`compute_bidi`, `unicode-bidi` as control classes at box edges), lines are broken in
+//! logical order and each is reordered (`line_order`, `emit_bidi`), inline boxes cut where
+//! content outside them comes between their pieces. Vertical text aligns on the central
+//! baseline unless sideways (`Dominant`), shapes by `text-orientation`
+//! (`TextShaper::shape_vertical`) and combines `text-combine-upright` runs into one em. A
+//! positioned inline box is the containing block of the absolutely positioned boxes inside
+//! it (`CbAcc`); a block-level box inside an inline box splits the lines around it
+//! (`InlineRun`, placed by block flow). Justification follows `text-justify`, stretching Thai
+//! and CJK without spaces.
+//!
+//! TODO: hyphenation, `hanging-punctuation`, `text-box-trim`, `initial-letter`; the dominant
+//! baseline is the container's for the whole context (a box with another
+//! `text-orientation` inside keeps it); `text-orientation: upright` does not yet make the
+//! container's used direction ltr (the host gives the used `direction`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,14 +40,15 @@ use crate::block::{layout_block_level, CollapsedMargin, LayoutResult};
 use crate::constraint::{ConstraintSpace, InlineSizing};
 use crate::float::{clear_sides, float_offset, float_side, line_left_is_start, FloatContext, FloatRequest};
 use crate::fragment::{ChildFragment, Fragment};
-use crate::geom::{Au, BlockFlow, LogicalRect, LogicalSides, LogicalSize, LogicalVec, WritingMode};
-use crate::positioned::relative_offset;
+use crate::bidi::{self, BidiClass};
+use crate::geom::{Au, BlockFlow, Direction, LogicalRect, PhysicalPoint, LogicalSides, LogicalSize, LogicalVec, WritingMode};
+use crate::positioned::{add as add_point, logical_point, place_in_containing_block, relative_offset, ContainingBlock, OutOfFlow};
 use crate::sizing::{intrinsic_contribution, BoxModel, IntrinsicSizes};
-use crate::style::{DisplayInner, DisplayOuter, Float, PhaiStyle};
+use crate::style::{DisplayInner, DisplayOuter, Float, PhaiStyle, Position};
 use crate::text::{
     is_ideographic, is_south_east_asian, BreakOptions, FontMetrics, InlineStyle, LineBreak, OverflowWrap,
     ShapedChar, SimpleShaper, TabSize, TextAlign, TextAlignLast, TextPiece, TextShaper, VerticalAlign, WhiteSpaceCollapse,
-    WordBreak,
+    TextCombineUpright, TextJustify, TextOrientation, UnicodeBidi, WordBreak,
 };
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
@@ -199,6 +208,9 @@ enum Kind {
     Atomic,
     Float,
     OutOfFlow,
+    /// An in-flow block-level box inside an inline box (CSS 2.2 §9.2.1.1: "the inline box ...
+    /// [is] broken around the block-level box"); `src` keeps the inline box it is in.
+    Block,
 }
 
 /// A collapsible space (css-text-3 §4.1.1): removed at the start and end of a line.
@@ -222,6 +234,8 @@ const EMERGENCY: u16 = 128;
 const EMERGENCY_MIN: u16 = 256;
 /// A float already placed.
 const PLACED: u16 = 512;
+/// Part of a `text-combine-upright` composition (its first unit starts it).
+const COMBINED: u16 = 1024;
 
 #[derive(Clone, Copy, Debug)]
 struct Unit {
@@ -259,19 +273,45 @@ struct VMetrics {
     sup: Au,
 }
 
-fn vmetrics(st: &InlineStyle, m: &FontMetrics) -> VMetrics {
+/// The baseline boxes are aligned by in a context (css-writing-modes-4 §4.2: "In vertical
+/// typographic mode, the central baseline is used as the dominant baseline when
+/// 'text-orientation' is mixed or upright. Otherwise the alphabetic baseline is used").
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Dominant {
+    Alphabetic,
+    Central,
+    /// Central, under `text-orientation: upright`, where `middle` is central too (css-inline-3
+    /// `dominant-baseline: middle`: "except under text-orientation: upright ... use the
+    /// central baseline").
+    CentralUpright,
+}
+
+fn vmetrics(st: &InlineStyle, m: &FontMetrics, dom: Dominant) -> VMetrics {
     let lh = st.line_height.resolve(st.font, m);
     // "L = 'line-height' - AD. Half the leading is added above A and the other half below D"
     // (CSS 2.2 §10.8.1); for `normal` the line gap is that leading (css-inline-3 §5.3).
     let l = lh - (m.ascent + m.descent);
     let half = l / 2;
+    // The central baseline: "If the font is missing this baseline, it is assumed to be halfway
+    // between the ascender (over) and descender (under) edges" (css-writing-modes-4 §4.2): A
+    // and D measured from it are equal, and `c` is how far it is above the alphabetic one.
+    let (a, d, x_height) = match dom {
+        Dominant::Alphabetic => (m.ascent, m.descent, m.x_height),
+        Dominant::Central | Dominant::CentralUpright => {
+            let ad = m.ascent + m.descent;
+            let c = m.ascent - ad / 2;
+            // `middle` aligns at "the baseline of the parent box plus half the x-height of
+            // the parent", the alphabetic baseline being `c` below this one.
+            (ad / 2, ad - ad / 2, if dom == Dominant::Central { m.x_height - c * 2 } else { Au::ZERO })
+        }
+    };
     VMetrics {
-        a: m.ascent,
-        d: m.descent,
-        a2: m.ascent + half,
-        d2: m.descent + (l - half),
+        a,
+        d,
+        a2: a + half,
+        d2: d + (l - half),
         line_height: lh,
-        x_height: m.x_height,
+        x_height,
         sub: m.subscript_offset,
         sup: m.superscript_offset,
     }
@@ -291,6 +331,19 @@ struct BoxItem {
     border: LogicalSides<Au>,
     padding: LogicalSides<Au>,
     rel: LogicalVec,
+    /// The inline box it is in (`ROOT`: the root inline box) and how deep it is (1 in the root).
+    parent: u32,
+    depth: u32,
+    /// Its own 'direction' is rtl.
+    rtl: bool,
+    /// It is the containing block of absolutely positioned boxes inside it (css-position-3
+    /// §2.1: 'position' other than static).
+    cb: bool,
+    /// Its parent's direction is not the container's: "The start-most fragment on the first
+    /// line box in which the box appears has the start edge's margin, border, and padding ...
+    /// When the parent's 'direction' property is ltr, the left-most box fragment"
+    /// (css-writing-modes-4 §2.4.5.2), so its start edges are on the container's end side.
+    flip: bool,
 }
 
 struct AtomicItem {
@@ -321,6 +374,12 @@ struct Ifc {
     /// The advance of a space in the container's font, with its spacing (tab stops).
     space_adv: Au,
     zero_adv: Au,
+    /// Bidi levels and fragments, when the context needs them (`compute_bidi`).
+    bidi: Option<Box<BidiInfo>>,
+    /// Vertical typographic mode (vertical-rl, vertical-lr; the sideways modes are
+    /// horizontal, css-writing-modes-4 §1).
+    vertical: bool,
+    dom: Dominant,
 }
 
 /// White space waiting for the next character (css-text-3 §4.1.1).
@@ -356,6 +415,10 @@ fn is_word_separator(c: char) -> bool {
     matches!(c as u32, 0x20 | 0xA0 | 0x1361 | 0x10100 | 0x10101 | 0x1039F | 0x1091F)
 }
 
+fn is_forced_char_or_nl(c: char) -> bool {
+    c == '\n' || is_forced_char(c)
+}
+
 fn is_forced_char(c: char) -> bool {
     // "any Unicode character with the BK and NL line breaking class, must be treated as forced
     // line breaks" (css-text-3 §5.6).
@@ -381,6 +444,12 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
         let mut sp = Vec::new();
         shaper.shape(" ", root.font, &mut sp);
         let space_adv = sp.first().map_or(Au::ZERO, |s| s.advance) + root.letter_spacing + root.word_spacing;
+        let vertical = matches!(wm.block_flow, BlockFlow::VerticalRl | BlockFlow::VerticalLr);
+        let dom = match (vertical, root.text_orientation) {
+            (false, _) | (true, TextOrientation::Sideways) => Dominant::Alphabetic,
+            (true, TextOrientation::Mixed) => Dominant::Central,
+            (true, TextOrientation::Upright) => Dominant::CentralUpright,
+        };
         Builder {
             tree,
             ifc: Ifc {
@@ -390,9 +459,12 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
                 boxes: Vec::new(),
                 atomics: Vec::new(),
                 root,
-                root_vm: vmetrics(&root, &m),
+                root_vm: vmetrics(&root, &m, dom),
                 space_adv,
                 zero_adv: m.zero_advance,
+                bidi: None,
+                vertical,
+                dom,
             },
             ws: WsState::default(),
             space,
@@ -441,7 +513,7 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
         let st = *self.tree.style(n).inline_style();
         let item = self.ifc.texts.len() as u32;
         let m = self.tree.shaper.0.metrics(st.font);
-        self.ifc.texts.push(TextItem { node: n, style: st, vm: vmetrics(&st, &m) });
+        self.ifc.texts.push(TextItem { node: n, style: st, vm: vmetrics(&st, &m, self.ifc.dom) });
         let text = self.tree.text(n);
         let mode = st.white_space_collapse;
         let mut it = text.char_indices().peekable();
@@ -546,6 +618,11 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
                 };
                 a.baseline = match own {
                     Some(b) if !orth && !scroll && !matches!(self.tree.kind(n), NodeKind::Replaced(_)) => m.block_start + b,
+                    // "If an atomic inline ... does not have a baseline, then the UA synthesizes
+                    // a baseline table thus: alphabetic ... at the under margin edge. central:
+                    // halfway between the under and over margin edges of the box"
+                    // (css-writing-modes-4 §4.3).
+                    _ if self.ifc.dom != Dominant::Alphabetic => a.outer_block / 2,
                     _ => a.outer_block,
                 };
                 a.rel = relative_offset(style, wm, cs.available_inline, cs.percentage_block);
@@ -581,9 +658,17 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
                     }
                     let style = self.tree.style(n);
                     if !matches!(self.tree.kind(n), NodeKind::Text(_)) && style.position().is_out_of_flow() {
-                        self.push(Kind::OutOfFlow, n.0, '\0', 0, 0);
+                        // `src` keeps the inline box it is in.
+                        self.push(Kind::OutOfFlow, n.0, '\0', parent, 0);
                     } else if !matches!(self.tree.kind(n), NodeKind::Text(_)) && style.float() != Float::None {
                         self.push(Kind::Float, n.0, '\0', 0, 0);
+                    } else if parent != ROOT && style.display_outer() == DisplayOuter::Block && !matches!(self.tree.kind(n), NodeKind::Text(_)) {
+                        // The lines around it end; white space next to it is at a line's end
+                        // or start.
+                        self.flush(None);
+                        self.push(Kind::Block, n.0, '\0', parent, 0);
+                        self.ws.last_collapsible = true;
+                        self.ws.last_char = None;
                     } else if is_inline_box(self.tree, n) {
                         self.flush(None);
                         let wm = self.ifc.wm;
@@ -596,14 +681,26 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
                             None => LogicalVec::default(),
                         };
                         let b = self.ifc.boxes.len() as u32;
+                        let container_rtl = wm.direction == Direction::Rtl;
+                        let (parent_rtl, depth) = if parent == ROOT {
+                            (container_rtl, 1)
+                        } else {
+                            let p = &self.ifc.boxes[parent as usize];
+                            (p.rtl, p.depth + 1)
+                        };
                         self.ifc.boxes.push(BoxItem {
                             node: n,
                             style: st,
-                            vm: vmetrics(&st, &m),
+                            vm: vmetrics(&st, &m, self.ifc.dom),
                             margin: bm.margin.map(|m| m.unwrap_or_default()),
                             border: bm.border,
                             padding: bm.padding,
                             rel,
+                            parent,
+                            depth,
+                            rtl: style.writing_mode().direction == Direction::Rtl,
+                            cb: style.position() != Position::Static,
+                            flip: parent_rtl != container_rtl,
                         });
                         self.push(Kind::Open, b, '\0', 0, 0);
                         stack.push(Walk::Exit(b));
@@ -640,7 +737,11 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
                     }
                     shaped.clear();
                     let st = ifc.texts[item as usize].style;
-                    shaper.shape(&buf, st.font, &mut shaped);
+                    if ifc.vertical {
+                        shaper.shape_vertical(&buf, st.font, st.text_orientation, &mut shaped);
+                    } else {
+                        shaper.shape(&buf, st.font, &mut shaped);
+                    }
                     for k in i..j {
                         let sc = shaped.get(k - i).copied().unwrap_or_default();
                         let unit = &mut ifc.units[k];
@@ -665,16 +766,18 @@ impl<'t, S: PhaiStyle> Builder<'t, S> {
                         }
                         unit.adv = adv;
                     }
+                    if ifc.vertical && st.text_combine_upright != TextCombineUpright::None {
+                        combine_upright(ifc, i, j);
+                    }
                     i = j;
                 }
-                Kind::Open => {
+                // A box's start edges are on the container's start side, or its end side when it
+                // is `flip`ped (css-writing-modes-4 §2.4.5.2).
+                Kind::Open | Kind::Close => {
                     let b = &ifc.boxes[u.item as usize];
-                    ifc.units[i].adv = b.margin.inline_start + b.border.inline_start + b.padding.inline_start;
-                    i += 1;
-                }
-                Kind::Close => {
-                    let b = &ifc.boxes[u.item as usize];
-                    ifc.units[i].adv = b.margin.inline_end + b.border.inline_end + b.padding.inline_end;
+                    let start = b.margin.inline_start + b.border.inline_start + b.padding.inline_start;
+                    let end = b.margin.inline_end + b.border.inline_end + b.padding.inline_end;
+                    ifc.units[i].adv = if (u.kind == Kind::Open) != b.flip { start } else { end };
                     i += 1;
                 }
                 Kind::Atomic => {
@@ -700,6 +803,116 @@ fn unit_style<'a>(ifc: &'a Ifc, u: &Unit) -> &'a InlineStyle {
         }
         Kind::Open | Kind::Close => &ifc.boxes[u.item as usize].style,
         _ => &ifc.root,
+    }
+}
+
+/// Whether `c` may be combined under `tcu`.
+fn combinable(c: char, tcu: TextCombineUpright) -> bool {
+    match tcu {
+        TextCombineUpright::None => false,
+        TextCombineUpright::All => !matches!(c, ' ' | '\t' | '\n'),
+        TextCombineUpright::Digits(_) => c.is_ascii_digit(),
+    }
+}
+
+/// `text-combine-upright` over the run's units [i, j) (css-writing-modes-4 §9.1): each
+/// sequence to combine becomes one unit of the line 1em long ("The effective size of the
+/// composition is assumed to be 1em square"), its first unit carrying the advance and the
+/// others joined to it (no break inside: "consecutive typographic character units that are not
+/// interrupted by a box boundary"), all marked `COMBINED`.
+fn combine_upright(ifc: &mut Ifc, i: usize, j: usize) {
+    let st = ifc.texts[ifc.units[i].item as usize].style;
+    let tcu = st.text_combine_upright;
+    // The neighbour across box boundaries only (§9.1.1: "if the boundary of a
+    // potentially-combinable run is due only to one or more inline box boundaries, the UA must
+    // inspect any characters that appear immediately before and immediately after the run, and
+    // if these characters would, without the intervening box, form a sequence that would (if
+    // it were not too long) combine, then the candidate run does not combine").
+    let neighbour = |ifc: &Ifc, from: usize, back: bool| -> bool {
+        let mut k = from;
+        loop {
+            if back {
+                if k == 0 {
+                    return false;
+                }
+                k -= 1;
+            } else {
+                k += 1;
+                if k >= ifc.units.len() {
+                    return false;
+                }
+            }
+            let u = &ifc.units[k];
+            match u.kind {
+                Kind::Open | Kind::Close => continue,
+                Kind::Char => {
+                    let t = ifc.texts[u.item as usize].style.text_combine_upright;
+                    return t != TextCombineUpright::None && combinable(u.ch, t) && combinable(u.ch, tcu);
+                }
+                _ => return false,
+            }
+        }
+    };
+    let mut k = i;
+    while k < j {
+        if !combinable(ifc.units[k].ch, tcu) && tcu != TextCombineUpright::All {
+            k += 1;
+            continue;
+        }
+        let (a, b) = match tcu {
+            // "all consecutive typographic character units within the box and text run";
+            // "Any document white space included at the start/end of the combined text is
+            // processed as at the start/end of such an inline block": collapsible spaces at
+            // the ends are left out.
+            TextCombineUpright::All => {
+                let mut a = i;
+                while a < j && ifc.units[a].has(COLLAPSIBLE) {
+                    a += 1;
+                }
+                let mut b = j;
+                while b > a && ifc.units[b - 1].has(COLLAPSIBLE) {
+                    b -= 1;
+                }
+                (a, b)
+            }
+            // "each maximal sequence of consecutive ASCII digits (U+0030–U+0039) that has as many
+            // or fewer digits than the specified integer".
+            _ => {
+                let mut b = k;
+                while b < j && ifc.units[b].ch.is_ascii_digit() {
+                    b += 1;
+                }
+                (k, b)
+            }
+        };
+        k = b.max(k + 1);
+        if a >= b {
+            continue;
+        }
+        if let TextCombineUpright::Digits(n) = tcu {
+            if b - a > n as usize {
+                continue;
+            }
+        }
+        if (a == i && neighbour(ifc, i, true)) || (b == j && neighbour(ifc, j - 1, false)) {
+            continue;
+        }
+        let em = st.font.size;
+        for (n, u) in ifc.units[a..b].iter_mut().enumerate() {
+            // "ignoring 'letter-spacing' and any forced line breaks": the composition is one
+            // glyph, spaced as one.
+            u.flags = (u.flags & !(FORCED | TAB | HANGS | WORD_SEP)) | COMBINED;
+            if n == 0 {
+                u.flags &= !CLUSTER_CONT;
+                u.adv = em + st.letter_spacing;
+            } else {
+                u.flags |= CLUSTER_CONT;
+                u.adv = Au::ZERO;
+            }
+        }
+        if tcu == TextCombineUpright::All {
+            break;
+        }
     }
 }
 
@@ -828,6 +1041,295 @@ fn build<S: PhaiStyle>(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Bidi (css-writing-modes-4 §2.4, UAX #9)
+
+const NO_FRAG: u32 = u32::MAX;
+
+/// The bidi levels of a context's units and the box fragments bidi reordering makes.
+struct BidiInfo {
+    /// Each unit's resolved level (UAX #9 I1-I2; units removed by X9 placed beside their
+    /// neighbours: an inline box's start with what follows it, everything else with what
+    /// precedes it, so a box's own edges never split a run).
+    levels: Vec<u8>,
+    /// Each unit's original class, for L1 at a line's end.
+    classes: Vec<BidiClass>,
+    /// Each unit's paragraph level.
+    base: Vec<u8>,
+    /// Each unit's innermost box fragment (`NO_FRAG`: the root inline box). "When bidi
+    /// reordering would split apart an inline box due to intervening content, the inline box
+    /// is considered to be broken into multiple box fragments ... if it would be divided by
+    /// intervening content on an infinitely long line" (§2.4.5.1): the fragments are found
+    /// once, on the paragraph laid out as one line, and a line's pieces of a box never join
+    /// two of them.
+    frag: Vec<u32>,
+    frag_parent: Vec<u32>,
+    frag_box: Vec<u32>,
+}
+
+/// The bidi control classes `unicode-bidi` puts at the start and the end of an inline box
+/// (css-writing-modes-4 §2.2's table: "Bidi control codes injected by 'unicode-bidi' at the
+/// start/end of display: inline boxes"); `normal` puts none (BN stands for the box's edge).
+fn bidi_codes(ub: UnicodeBidi, rtl: bool, start: bool, out: &mut Vec<BidiClass>) {
+    use BidiClass::*;
+    let (embed, over, iso) = if rtl { (RLE, RLO, RLI) } else { (LRE, LRO, LRI) };
+    match (ub, start) {
+        (UnicodeBidi::Normal, _) => out.push(BN),
+        (UnicodeBidi::Embed, true) => out.push(embed),
+        (UnicodeBidi::Isolate, true) => out.push(iso),
+        (UnicodeBidi::BidiOverride, true) => out.push(over),
+        (UnicodeBidi::IsolateOverride, true) => out.extend([FSI, over]),
+        (UnicodeBidi::Plaintext, true) => out.push(FSI),
+        (UnicodeBidi::Embed | UnicodeBidi::BidiOverride, false) => out.push(PDF),
+        (UnicodeBidi::Isolate | UnicodeBidi::Plaintext, false) => out.push(PDI),
+        (UnicodeBidi::IsolateOverride, false) => out.extend([PDF, PDI]),
+    }
+}
+
+/// Levels for the context, or `None` when every unit is at the paragraph level of a
+/// left-to-right container and no box changes direction (no right-to-left character, no
+/// `unicode-bidi`): then nothing is reordered.
+fn compute_bidi<S: PhaiStyle>(tree: &BoxTree<S>, ifc: &Ifc) -> Option<Box<BidiInfo>> {
+    use BidiClass::*;
+    let shaper = &tree.shaper.0;
+    let container_rtl = ifc.wm.direction == Direction::Rtl;
+    let cub = ifc.root.unicode_bidi;
+    let n = ifc.units.len();
+    // The classes of the characters, once.
+    let mut char_class: Vec<BidiClass> = Vec::with_capacity(n);
+    let mut needed = container_rtl
+        || matches!(cub, UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride | UnicodeBidi::Plaintext)
+        || ifc.boxes.iter().any(|b| b.style.unicode_bidi != UnicodeBidi::Normal || b.flip);
+    for u in &ifc.units {
+        let c = match u.kind {
+            // "For bidi reordering, the composition is treated the same as a typographic
+            // character unit with text-orientation: upright" (css-writing-modes-4 §9.1.2), and
+            // upright "for the purposes of bidi reordering, causes all characters to be treated
+            // as strong LTR" (§5.1).
+            Kind::Char if u.has(COMBINED) || (ifc.vertical && ifc.texts[u.item as usize].style.text_orientation == TextOrientation::Upright) => L,
+            Kind::Char => shaper.bidi_class(u.ch),
+            Kind::Atomic => {
+                // "replaced elements with display: inline are treated as neutral characters,
+                // unless their 'unicode-bidi' property is either embed or bidi-override, in
+                // which case they are treated as strong characters in the 'direction'
+                // specified for the element. ... All other atomic inline-level boxes are
+                // treated as neutral characters always" (§2.4.3).
+                let node = ifc.atomics[u.item as usize].node;
+                let st = tree.style(node);
+                let strong = matches!(st.inline_style().unicode_bidi, UnicodeBidi::Embed | UnicodeBidi::BidiOverride);
+                if strong && matches!(tree.kind(node), NodeKind::Replaced(_)) {
+                    if st.writing_mode().direction == Direction::Rtl { R } else { L }
+                } else {
+                    ON
+                }
+            }
+            _ => BN,
+        };
+        needed |= matches!(c, R | AL | AN | RLE | RLO | RLI | FSI | LRE | LRO | LRI);
+        char_class.push(c);
+    }
+    if !needed {
+        return None;
+    }
+    let mut info = BidiInfo {
+        levels: vec![0; n],
+        classes: vec![BN; n],
+        base: vec![0; n],
+        frag: vec![NO_FRAG; n],
+        frag_parent: Vec::new(),
+        frag_box: Vec::new(),
+    };
+    // Each unit's innermost box, and which units are a box's start.
+    let mut inner: Vec<u32> = Vec::with_capacity(n);
+    let mut open: Vec<u32> = Vec::new();
+    for u in &ifc.units {
+        match u.kind {
+            Kind::Open => {
+                open.push(u.item);
+                inner.push(u.item);
+            }
+            Kind::Close => {
+                open.pop();
+                inner.push(u.item);
+            }
+            _ => inner.push(open.last().copied().unwrap_or(ROOT)),
+        }
+    }
+    let mut entries: Vec<BidiClass> = Vec::new();
+    let mut brackets: Vec<Option<bidi::Bracket>> = Vec::new();
+    let mut owner: Vec<u32> = Vec::new();
+    let mut levels: Vec<u8> = Vec::new();
+    let mut codes: Vec<BidiClass> = Vec::new();
+    let mut stack: Vec<u32> = Vec::new();
+    let mut order: Vec<usize> = Vec::new();
+    let mut ps = 0;
+    while ps < n {
+        // "every sequence of inline-level boxes uninterrupted by any block boundary or bidi
+        // type B forced paragraph break ... forms the paragraph unit" (§2.4).
+        let mut pe = ps;
+        while pe < n {
+            pe += 1;
+            if char_class[pe - 1] == B {
+                break;
+            }
+        }
+        entries.clear();
+        brackets.clear();
+        owner.clear();
+        // "The LRO/RLO+PDF pairs are also applied to the root inline box of a block container
+        // if these values of 'unicode-bidi' were specified on the block container."
+        if matches!(cub, UnicodeBidi::BidiOverride | UnicodeBidi::IsolateOverride) {
+            entries.push(if container_rtl { RLO } else { LRO });
+            brackets.push(None);
+            owner.push(u32::MAX);
+        }
+        // "any embedding levels, isolates, or overrides started by the box are closed at the
+        // paragraph break and reopened on the other side of it" (§2.4.4).
+        stack.clear();
+        {
+            let mut b = inner.get(ps).copied().unwrap_or(ROOT);
+            if ps < n && ifc.units[ps].kind == Kind::Open {
+                b = ifc.boxes[b as usize].parent;
+            }
+            while b != ROOT {
+                stack.push(b);
+                b = ifc.boxes[b as usize].parent;
+            }
+        }
+        for &b in stack.iter().rev() {
+            let bi = &ifc.boxes[b as usize];
+            codes.clear();
+            bidi_codes(bi.style.unicode_bidi, bi.rtl, true, &mut codes);
+            for &c in &codes {
+                entries.push(c);
+                brackets.push(None);
+                owner.push(u32::MAX);
+            }
+        }
+        for k in ps..pe {
+            let u = &ifc.units[k];
+            match u.kind {
+                Kind::Open | Kind::Close => {
+                    let bi = &ifc.boxes[u.item as usize];
+                    codes.clear();
+                    bidi_codes(bi.style.unicode_bidi, bi.rtl, u.kind == Kind::Open, &mut codes);
+                    for &c in &codes {
+                        entries.push(c);
+                        brackets.push(None);
+                        owner.push(k as u32);
+                    }
+                }
+                _ => {
+                    entries.push(char_class[k]);
+                    brackets.push(if u.kind == Kind::Char { shaper.bidi_bracket(u.ch) } else { None });
+                    owner.push(k as u32);
+                }
+            }
+        }
+        // "the paragraph embedding level must be set ... according to the 'direction' property
+        // of the paragraph's containing block"; "when the computed 'unicode-bidi' of the
+        // paragraph's containing block is plaintext, the Unicode heuristics in P2 and P3 are
+        // used" (§2.4.1).
+        let para = if cub == UnicodeBidi::Plaintext { bidi::paragraph_level(&entries) } else { container_rtl as u8 };
+        bidi::resolve_levels(&entries, &brackets, para, &mut levels);
+        // Back to units: a unit's level is that of its entry the algorithm keeps (an
+        // isolate's initiator or PDI), and its class that entry's.
+        const UNSET: u8 = u8::MAX;
+        for k in ps..pe {
+            info.levels[k] = UNSET;
+            info.base[k] = para;
+        }
+        for (j, &o) in owner.iter().enumerate() {
+            if o == u32::MAX {
+                continue;
+            }
+            let k = o as usize;
+            if !bidi::removed_by_x9(entries[j]) {
+                info.levels[k] = levels[j];
+                info.classes[k] = entries[j];
+            }
+        }
+        // Removed units: a box's start goes with what follows it, the rest with what precedes
+        // them, so they stay beside their own box's content after reordering.
+        let mut next = para;
+        for k in (ps..pe).rev() {
+            if info.levels[k] != UNSET {
+                next = info.levels[k];
+            } else if ifc.units[k].kind == Kind::Open {
+                info.levels[k] = next;
+            }
+        }
+        let mut prev = para;
+        for k in ps..pe {
+            if info.levels[k] == UNSET {
+                info.levels[k] = prev;
+            }
+            prev = info.levels[k];
+        }
+        // The fragments on an infinitely long line (L1 and L2 over the paragraph).
+        levels.clear();
+        levels.extend_from_slice(&info.levels[ps..pe]);
+        bidi::reset_line_end(&info.classes[ps..pe], &mut levels, para);
+        bidi::reorder(&levels, &mut order);
+        let mut fstack: Vec<(u32, u32)> = Vec::new();
+        let mut path: Vec<u32> = Vec::new();
+        let (frag_box, frag_parent) = (&mut info.frag_box, &mut info.frag_parent);
+        for &v in &order {
+            let k = ps + v;
+            sync_chain(
+                inner[k],
+                |b| ifc.boxes[b as usize].depth as usize,
+                |b| ifc.boxes[b as usize].parent,
+                &mut fstack,
+                &mut path,
+                |_| {},
+                |b, parent| {
+                    frag_box.push(b);
+                    frag_parent.push(parent.unwrap_or(NO_FRAG));
+                    (frag_box.len() - 1) as u32
+                },
+            );
+            info.frag[k] = fstack.last().map_or(NO_FRAG, |e| e.1);
+        }
+        ps = pe;
+    }
+    Some(Box::new(info))
+}
+
+/// Make `stack` hold the chain of `node` and its ancestors, outermost first (`ROOT`: none),
+/// as (node, id): pop what is not on the chain (`pop`), push what is missing (`push(node,
+/// parent's id)` gives its id). `depth` of a node is its chain's length. Linear in what
+/// changes.
+fn sync_chain(
+    node: u32,
+    depth: impl Fn(u32) -> usize,
+    parent: impl Fn(u32) -> u32,
+    stack: &mut Vec<(u32, u32)>,
+    path: &mut Vec<u32>,
+    mut pop: impl FnMut((u32, u32)),
+    mut push: impl FnMut(u32, Option<u32>) -> u32,
+) {
+    path.clear();
+    let d = |x: u32| if x == ROOT { 0 } else { depth(x) };
+    let mut x = node;
+    while d(x) > stack.len() {
+        path.push(x);
+        x = parent(x);
+    }
+    while stack.len() > d(x) {
+        pop(stack.pop().unwrap());
+    }
+    while x != ROOT && stack.last().is_some_and(|e| e.0 != x) {
+        pop(stack.pop().unwrap());
+        path.push(x);
+        x = parent(x);
+    }
+    for &y in path.iter().rev() {
+        let id = push(y, stack.last().map(|e| e.1));
+        stack.push((y, id));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Intrinsic sizes
 
 /// "Percentages must be treated as 0 for the purpose of calculating intrinsic size
@@ -919,6 +1421,19 @@ pub(crate) fn intrinsic_sizes<S: PhaiStyle>(tree: &BoxTree<S>, container: NodeId
             }
             Kind::Open | Kind::Close => (u.adv, u.adv, false),
             Kind::OutOfFlow => (Au::ZERO, Au::ZERO, true),
+            Kind::Block => {
+                // A line of its own between the lines before and after it.
+                if seen {
+                    max = max.max(x_content);
+                    min = min.max(seg_content);
+                }
+                let c = intrinsic_contribution(tree, NodeId(u.item), wm);
+                max = max.max(c.max_content);
+                min = min.max(c.min_content);
+                first = false;
+                line_start = true;
+                continue;
+            }
         };
         x += adv;
         seg += min_adv;
@@ -967,7 +1482,7 @@ pub(crate) struct LinesResult {
     /// Static positions of positioned boxes in the content (§10.3.7, §10.6.4).
     pub out_of_flow: Vec<(NodeId, LogicalVec)>,
     /// Atomic inlines nested in inline boxes whose layout handed positioned boxes up.
-    pub deep: Vec<(LogicalRect, NodeId)>,
+    pub deep: Vec<(LogicalRect, NodeId, bool)>,
     /// Line boxes made (phantom ones not counted).
     pub lines: u32,
 }
@@ -998,10 +1513,40 @@ enum SubKind {
     Bottom,
 }
 
-/// UAX #9 reordering of a line (css-writing-modes-4 §2.4): the units in visual order.
-/// TODO(bidi): identity until the bidi algorithm is written.
-fn reorder_line(start: usize, end: usize) -> std::ops::Range<usize> {
-    start..end
+/// A line's units from its start edge in visual order (UAX #9 L1 and L2, css-writing-modes-4
+/// §2.4.2: "The final order of characters within each bidi paragraph is the same as if the
+/// bidi control codes had been added ..., markup had been stripped, and the resulting
+/// character sequence had been passed to an implementation of the Unicode bidirectional
+/// algorithm for plain text that produced the same line-breaks"), without what draws nothing
+/// (spaces trimmed at its ends, forced breaks, floats). `None`: the logical order, and no box
+/// on it has its edges swapped.
+fn line_order(ifc: &Ifc, s: usize, e: usize, adv: &[Au]) -> Option<Vec<usize>> {
+    let b = ifc.bidi.as_ref()?;
+    let mut levels: Vec<u8> = b.levels[s..e].to_vec();
+    bidi::reset_line_end(&b.classes[s..e], &mut levels, b.base[e - 1]);
+    let mut order = Vec::with_capacity(e - s);
+    bidi::reorder(&levels, &mut order);
+    // The visual order is left to right; lines are laid out from their start edge.
+    if ifc.wm.direction == Direction::Rtl {
+        order.reverse();
+    }
+    let mut out: Vec<usize> = Vec::with_capacity(order.len());
+    for v in order {
+        let u = &ifc.units[s + v];
+        let drawn = match u.kind {
+            Kind::Char => !u.has(FORCED) && !(u.has(COLLAPSIBLE) && adv[v] == Au::ZERO),
+            Kind::Float | Kind::Block => false,
+            _ => true,
+        };
+        if drawn {
+            out.push(s + v);
+        }
+    }
+    let flips = ifc.units[s..e].iter().any(|u| matches!(u.kind, Kind::Open | Kind::Close) && ifc.boxes[u.item as usize].flip);
+    if !flips && out.windows(2).all(|w| w[0] < w[1]) {
+        return None;
+    }
+    Some(out)
 }
 
 /// The line's over edge is its block-start edge, except in vertical-lr (css-writing-modes-4
@@ -1022,6 +1567,20 @@ struct LineCtx<'a, S: PhaiStyle> {
     out: LinesResult,
     /// Floats placed so far in this line attempt (undone when the line is laid out again).
     placed_now: Vec<usize>,
+    /// Positioned inline boxes met so far and what they hold.
+    cbs: HashMap<u32, CbAcc>,
+}
+
+/// A positioned inline box as a containing block, gathered over its lines.
+#[derive(Default)]
+struct CbAcc {
+    /// The start corner of its first fragment's content box, and the end-most end edges.
+    first: Option<LogicalVec>,
+    end: LogicalVec,
+    /// Absolutely positioned boxes inside it and their static positions (the container's
+    /// content box), and atomic inlines inside it whose own layout handed some up.
+    pending: Vec<(NodeId, LogicalVec)>,
+    deep: Vec<(LogicalRect, NodeId)>,
 }
 
 impl<S: PhaiStyle> LineCtx<'_, S> {
@@ -1080,7 +1639,7 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         let mut content = Au::ZERO;
         let mut seen = false;
         for (k, u) in self.ifc.units[pos..].iter().enumerate() {
-            if k > 0 && seen && (u.has(SOFT) || u.has(EMERGENCY)) {
+            if (k > 0 && seen && (u.has(SOFT) || u.has(EMERGENCY))) || u.kind == Kind::Block {
                 break;
             }
             let collapsible = u.kind == Kind::Char && u.has(COLLAPSIBLE);
@@ -1116,6 +1675,10 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         let mut i = pos;
         while i < n {
             let u = self.ifc.units[i];
+            // The anonymous block box of these lines ends before a block-level box.
+            if u.kind == Kind::Block {
+                return (i, true, seen);
+            }
             if i > pos && seen && u.has(SOFT) {
                 if overflowing {
                     return (i, false, true);
@@ -1290,12 +1853,10 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
                 TextAlign::Right => offset = if self.ltr { free } else { Au::ZERO },
                 TextAlign::Justify => {
                     // "Text is justified ... in order to exactly fill the line box" (§7.1), at
-                    // the word separators between the line's first and last content (inter-word
-                    // justification, §7.4); with none, start-aligned.
+                    // the justification opportunities between the line's first and last
+                    // content (`justification_opportunities`); with none, start-aligned.
                     if let Some(lv) = last_vis {
-                        let ops: Vec<usize> = (first_content..lv)
-                            .filter(|&k| units[k].kind == Kind::Char && units[k].has(WORD_SEP) && adv[k] > Au::ZERO)
-                            .collect();
+                        let ops = self.justification_opportunities(s, first_content, lv, &adv);
                         if !ops.is_empty() {
                             let n = ops.len() as i32;
                             let each = free.0 / n;
@@ -1442,7 +2003,73 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         }
     }
 
-    /// Make the line's fragments. `top` is the line's block offset in the content box,
+    /// Where a justified line [s + first, s + last] stretches (css-text-3 §7.4): each index is
+    /// a unit after which space goes. "whether a typographic character unit provides a
+    /// justification opportunity is controlled by the 'text-justify' value of its parent;
+    /// similarly, whether a justification opportunity exists between two consecutive
+    /// typographic character units is determined by the 'text-justify' value of their nearest
+    /// common ancestor" (here: the run's, or the container's between runs).
+    /// - inter-word: "adjusts spacing at word separators only";
+    /// - inter-character: "between each pair of adjacent typographic character units";
+    /// - auto: "a simple universal compromise for all writing systems-- such as primarily
+    ///   expanding word separators and between CJK typographic letter units along with
+    ///   secondarily expanding between Southeast Asian typographic letter units", which "falls
+    ///   back to inter-cluster behavior for lines that don't" have word separators or CJK: so
+    ///   a Thai line without spaces stretches between its clusters;
+    /// - none: "there are no justification opportunities within the text".
+    fn justification_opportunities(&self, s: usize, first: usize, last: usize, adv: &[Au]) -> Vec<usize> {
+        let units = &self.ifc.units[s..];
+        let mut primary = Vec::new();
+        let mut secondary = Vec::new();
+        // The next unit that starts a typographic character unit with content, after k.
+        let next_content = |k: usize| -> Option<usize> {
+            let mut j = k + 1;
+            while j <= last {
+                let u = &units[j];
+                match u.kind {
+                    Kind::Char if u.has(CLUSTER_CONT) => return None,
+                    Kind::Char if u.has(COLLAPSIBLE) && adv[j] == Au::ZERO => {}
+                    Kind::Char | Kind::Atomic => return Some(j),
+                    _ => {}
+                }
+                j += 1;
+            }
+            None
+        };
+        for k in first..last {
+            let u = &units[k];
+            if !matches!(u.kind, Kind::Char | Kind::Atomic) || (u.kind == Kind::Char && u.has(COLLAPSIBLE) && adv[k] == Au::ZERO) {
+                continue;
+            }
+            // Only at the end of a typographic character unit.
+            let Some(j) = next_content(k) else { continue };
+            let v = &units[j];
+            let own = unit_style(&self.ifc, u).text_justify;
+            let between = if u.kind == Kind::Char && v.kind == Kind::Char && u.item == v.item { own } else { self.ifc.root.text_justify };
+            let word_sep = u.kind == Kind::Char && u.has(WORD_SEP) && adv[k] > Au::ZERO;
+            match (between, word_sep) {
+                (TextJustify::None, _) => {}
+                (TextJustify::InterCharacter, _) => primary.push(k),
+                (_, true) if own != TextJustify::None => primary.push(k),
+                (TextJustify::InterWord, _) | (_, true) => {}
+                (TextJustify::Auto, false) => {
+                    let (a, b) = (u.ch, v.ch);
+                    if (is_ideographic(a) && !is_word_separator(b)) || (is_ideographic(b) && !is_word_separator(a)) {
+                        primary.push(k);
+                    } else if is_south_east_asian(a) && is_south_east_asian(b) {
+                        secondary.push(k);
+                    }
+                }
+            }
+        }
+        if primary.is_empty() {
+            secondary
+        } else {
+            primary
+        }
+    }
+
+    /// Make the line's fragments.    /// Make the line's fragments. `top` is the line's block offset in the content box,
     /// `start` its inline start (floats and indent).
     fn emit(&mut self, s: usize, e: usize, m: &LineMeasure, top: Au, start: Au) {
         let x0 = start + m.align;
@@ -1453,25 +2080,39 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
             for k in s..e {
                 let u = self.ifc.units[k];
                 match u.kind {
-                    Kind::OutOfFlow => self.out.out_of_flow.push((NodeId(u.item), LogicalVec::new(x0 + m.x[k - s], top))),
-                    Kind::Open => self.open.push(u.item),
+                    Kind::OutOfFlow => self.hand_out_of_flow(u, LogicalVec::new(x0 + m.x[k - s], top)),
+                    Kind::Open => {
+                        self.open.push(u.item);
+                        // A positioned box with nothing on any line: a containing block of no
+                        // size where it would be.
+                        if self.ifc.boxes[u.item as usize].cb {
+                            let at = LogicalVec::new(x0 + m.x[k - s], top);
+                            let acc = self.cbs.entry(u.item).or_default();
+                            if acc.first.is_none() {
+                                acc.first = Some(at);
+                                acc.end = at;
+                            }
+                        }
+                    }
                     Kind::Close => {
                         self.open.pop();
                     }
                     _ => {}
                 }
             }
+            self.finish_cbs(s, e);
             return;
         }
-        let wm = self.ifc.wm;
-        let flip = !over_is_block_start(wm);
-        let lh = m.height;
-        let mut stack: Vec<OpenPiece> = self.open.iter().map(|&b| OpenPiece { b, x_border: x0, first: false, children: Vec::new() }).collect();
+        if let Some(order) = line_order(&self.ifc, s, e, &m.adv) {
+            self.emit_bidi(s, e, m, top, x0, &order);
+            return;
+        }
+        let mut stack: Vec<OpenPiece> = self.open.iter().map(|&b| OpenPiece { b, x_border: x0, start_edge: false, children: Vec::new() }).collect();
         let mut open_now = self.open.clone();
         let mut root: Vec<(Option<NodeId>, ChildFragment)> = Vec::new();
         let mut piece: Option<PieceAcc> = None;
         let mut x_end_line = x0;
-        for k in reorder_line(s, e) {
+        for k in s..e {
             let u = self.ifc.units[k];
             let i = k - s;
             let ux = x0 + m.x[i];
@@ -1480,7 +2121,7 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
             // at the line's ends and without a forced break.
             let in_piece = u.kind == Kind::Char && !u.has(FORCED) && !(u.has(COLLAPSIBLE) && m.adv[i] == Au::ZERO);
             if let Some(p) = piece.as_mut() {
-                if u.kind == Kind::Char && p.item == u.item {
+                if u.kind == Kind::Char && p.item == u.item && !piece_break(&self.ifc.units[p.last], &u) {
                     if in_piece {
                         p.last = k;
                         p.x1 = ux + m.adv[i];
@@ -1494,12 +2135,13 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
             match u.kind {
                 Kind::Char => {
                     if in_piece {
-                        piece = Some(PieceAcc { item: u.item, first: k, last: k, x0: ux, x1: ux + m.adv[i] });
+                        let level = self.ifc.bidi.as_ref().map_or(0, |b| b.levels[k]);
+                        piece = Some(PieceAcc { item: u.item, first: k, last: k, x0: ux, x1: ux + m.adv[i], level });
                     }
                 }
                 Kind::Open => {
                     let bi = &self.ifc.boxes[u.item as usize];
-                    stack.push(OpenPiece { b: u.item, x_border: ux + bi.margin.inline_start, first: true, children: Vec::new() });
+                    stack.push(OpenPiece { b: u.item, x_border: ux + bi.margin.inline_start, start_edge: true, children: Vec::new() });
                     open_now.push(u.item);
                 }
                 Kind::Close => {
@@ -1507,48 +2149,17 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
                     open_now.pop();
                     let bi = &self.ifc.boxes[o.b as usize];
                     let x_end = ux + bi.border.inline_end + bi.padding.inline_end;
+                    let b = o.b;
                     let cf = self.box_fragment(o, x_end, true, m, top);
+                    self.note_cb_fragment(b, &cf.1);
                     match stack.last_mut() {
                         Some(p) => p.children.push(cf),
                         None => root.push(cf),
                     }
                 }
-                Kind::Atomic => {
-                    let a = &self.ifc.atomics[u.item as usize];
-                    let r = a.result.as_ref().expect("laid out");
-                    let (sub, base) = m.vert[i];
-                    let y = m.subtree_baseline[sub as usize] - base - a.baseline;
-                    let size = r.fragment.size_in(wm);
-                    let mbox = if flip { top + lh - y - a.outer_block } else { top + y };
-                    let block = mbox + if flip { r.margin.block_end } else { r.margin.block_start };
-                    let offset = LogicalVec::new(ux + r.margin.inline_start + a.rel.inline, block + a.rel.block);
-                    let nested = !stack.is_empty();
-                    let hands_up = !self.tree.node(a.node).out_of_flow.borrow().is_empty();
-                    if nested && hands_up {
-                        // Its place in the content box (offsets are the content box's until
-                        // `box_fragment` moves them), for the boxes it hands up.
-                        self.out.deep.push((LogicalRect::new(offset, size), a.node));
-                    }
-                    let cf = ChildFragment { offset, fragment: r.fragment.clone(), margin: r.margin, in_flow: true };
-                    match stack.last_mut() {
-                        Some(p) => p.children.push((None, cf)),
-                        None => root.push((Some(a.node), cf)),
-                    }
-                }
-                Kind::OutOfFlow => {
-                    // The static position (§10.3.7, §10.6.4): where the box would be on this
-                    // line ("the top margin edge of a hypothetical box that would have been the
-                    // first box of the element"); a block-level one would start a new line.
-                    let n = NodeId(u.item);
-                    let block_level = self.tree.style(n).display_outer() == DisplayOuter::Block;
-                    let v = match (block_level, m.x[i] > Au::ZERO) {
-                        (true, true) => LogicalVec::new(Au::ZERO, top + lh),
-                        (true, false) => LogicalVec::new(Au::ZERO, top),
-                        (false, _) => LogicalVec::new(ux, top),
-                    };
-                    self.out.out_of_flow.push((n, v));
-                }
-                Kind::Float => {}
+                Kind::Atomic => self.place_atomic(u.item, i, ux, m, top, &mut stack, &mut root),
+                Kind::OutOfFlow => self.place_out_of_flow(u, ux, m.x[i] > Au::ZERO, m, top),
+                Kind::Float | Kind::Block => {}
             }
         }
         if let Some(p) = piece {
@@ -1557,7 +2168,9 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         // Boxes still open go on on the next line: "When an inline box is split, margins,
         // borders, and padding have no visual effect where the split occurs" (CSS 2.2 §9.4.2).
         while let Some(o) = stack.pop() {
+            let b = o.b;
             let cf = self.box_fragment(o, x_end_line, false, m, top);
+            self.note_cb_fragment(b, &cf.1);
             match stack.last_mut() {
                 Some(p) => p.children.push(cf),
                 None => root.push(cf),
@@ -1565,6 +2178,351 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         }
         self.open = open_now;
         self.out.children.extend(root);
+        self.finish_cbs(s, e);
+    }
+
+    /// Finish the positioned inline boxes that end on the line [s, e).
+    fn finish_cbs(&mut self, s: usize, e: usize) {
+        if self.cbs.is_empty() {
+            return;
+        }
+        for k in s..e {
+            let u = self.ifc.units[k];
+            if u.kind == Kind::Close && self.ifc.boxes[u.item as usize].cb {
+                self.finish_cb(u.item);
+            }
+        }
+    }
+
+    /// An atomic inline at `ux` on the line (unit `i` of it).
+    #[allow(clippy::too_many_arguments)]
+    fn place_atomic(
+        &mut self,
+        item: u32,
+        i: usize,
+        ux: Au,
+        m: &LineMeasure,
+        top: Au,
+        stack: &mut [OpenPiece],
+        root: &mut Vec<(Option<NodeId>, ChildFragment)>,
+    ) {
+        let wm = self.ifc.wm;
+        let flip = !over_is_block_start(wm);
+        let a = &self.ifc.atomics[item as usize];
+        let r = a.result.as_ref().expect("laid out");
+        let (sub, base) = m.vert[i];
+        let y = m.subtree_baseline[sub as usize] - base - a.baseline;
+        let size = r.fragment.size_in(wm);
+        let mbox = if flip { top + m.height - y - a.outer_block } else { top + y };
+        let block = mbox + if flip { r.margin.block_end } else { r.margin.block_start };
+        let offset = LogicalVec::new(ux + r.margin.inline_start + a.rel.inline, block + a.rel.block);
+        let nested = !stack.is_empty();
+        let hands_up = !self.tree.node(a.node).out_of_flow.borrow().is_empty();
+        if nested && hands_up {
+            // Its place in the content box (offsets are the content box's until
+            // `box_fragment` moves them), for the boxes it hands up.
+            let rect = LogicalRect::new(offset, size);
+            match self.cb_box(a.parent) {
+                Some(b) => self.cbs.entry(b).or_default().deep.push((rect, a.node)),
+                None => self.out.deep.push((rect, a.node, false)),
+            }
+        }
+        let cf = ChildFragment { offset, fragment: r.fragment.clone(), margin: r.margin, in_flow: true };
+        match stack.last_mut() {
+            Some(p) => p.children.push((None, cf)),
+            None => root.push((Some(a.node), cf)),
+        }
+    }
+
+    /// The static position (§10.3.7, §10.6.4) of a positioned box at `ux` on the line: where
+    /// it would be ("the top margin edge of a hypothetical box that would have been the first
+    /// box of the element"); a block-level one would start a new line if anything is before it.
+    fn place_out_of_flow(&mut self, u: Unit, ux: Au, after_content: bool, m: &LineMeasure, top: Au) {
+        let n = NodeId(u.item);
+        let block_level = self.tree.style(n).display_outer() == DisplayOuter::Block;
+        let v = match (block_level, after_content) {
+            (true, true) => LogicalVec::new(Au::ZERO, top + m.height),
+            (true, false) => LogicalVec::new(Au::ZERO, top),
+            (false, _) => LogicalVec::new(ux, top),
+        };
+        self.hand_out_of_flow(u, v);
+    }
+
+    /// A positioned box's static position goes to the positioned inline box around it, if
+    /// any, or up to block flow.
+    fn hand_out_of_flow(&mut self, u: Unit, v: LogicalVec) {
+        let n = NodeId(u.item);
+        let fixed = self.tree.style(n).position() == Position::Fixed;
+        match self.cb_box(u.src).filter(|_| !fixed) {
+            Some(b) => self.cbs.entry(b).or_default().pending.push((n, v)),
+            None => self.out.out_of_flow.push((n, v)),
+        }
+    }
+
+    /// The nearest inline box from `b` out (itself included) that is a containing block.
+    fn cb_box(&self, mut b: u32) -> Option<u32> {
+        while b != ROOT {
+            let bi = &self.ifc.boxes[b as usize];
+            if bi.cb {
+                return Some(b);
+            }
+            b = bi.parent;
+        }
+        None
+    }
+
+    /// Note a fragment of a positioned inline box: "the containing block is formed by forming a
+    /// rectangle from the start-most content edges (in both axes) of the first box fragment of
+    /// the ancestor, and the end-most content edges of the end-most box fragment(s) of the
+    /// ancestor in each axis. If there are multiple fragments on the same line ... take the
+    /// start-most fragment as the first fragment" (css-position-3 §2.1).
+    fn note_cb_fragment(&mut self, b: u32, cf: &ChildFragment) {
+        if !self.ifc.boxes[b as usize].cb {
+            return;
+        }
+        // Where it is in the flow, before its relative offset (added back in `finish_cb`, so
+        // static positions, which are in the flow, stay where they belong in it).
+        let rel = self.ifc.boxes[b as usize].rel;
+        let f = &cf.fragment;
+        let start = LogicalVec::new(
+            cf.offset.inline - rel.inline + f.border.inline_start + f.padding.inline_start,
+            cf.offset.block - rel.block + f.border.block_start + f.padding.block_start,
+        );
+        let end = LogicalVec::new(
+            cf.offset.inline - rel.inline + f.size.inline - f.border.inline_end - f.padding.inline_end,
+            cf.offset.block - rel.block + f.size.block - f.border.block_end - f.padding.block_end,
+        );
+        let acc = self.cbs.entry(b).or_default();
+        if acc.first.is_none() {
+            acc.first = Some(start);
+            acc.end = end;
+        }
+        acc.end = LogicalVec::new(acc.end.inline.max(end.inline), acc.end.block.max(end.block));
+    }
+
+    /// A positioned inline box has ended: lay out the positioned boxes it is the containing
+    /// block of, as children of the container (offsets in its content box).
+    fn finish_cb(&mut self, b: u32) {
+        let Some(acc) = self.cbs.remove(&b) else { return };
+        if acc.pending.is_empty() && acc.deep.is_empty() {
+            return;
+        }
+        let Some(first) = acc.first else {
+            // No fragment (nothing of it on any line): its boxes go on up.
+            self.out.out_of_flow.extend(acc.pending);
+            self.out.deep.extend(acc.deep.into_iter().map(|(r, n)| (r, n, false)));
+            return;
+        };
+        let wm = self.ifc.wm;
+        let size = LogicalSize::new((acc.end.inline - first.inline).non_negative(), (acc.end.block - first.block).non_negative());
+        let phys = size.to_physical(wm);
+        let rel = |v: LogicalVec| LogicalVec::new(v.inline - first.inline, v.block - first.block);
+        let mut entries = Vec::new();
+        for (n, v) in acc.pending {
+            entries.push(OutOfFlow { node: n, fixed: false, point: logical_point(rel(v), wm, phys), static_wm: wm });
+        }
+        for (r, child) in acc.deep {
+            let at = LogicalRect::new(rel(r.start), r.size).to_physical(wm, phys).origin;
+            let mut fixed = false;
+            for o in self.tree.node(child).out_of_flow.borrow().iter() {
+                if o.fixed {
+                    fixed = true;
+                } else {
+                    entries.push(OutOfFlow { point: add_point(o.point, at), ..*o });
+                }
+            }
+            if fixed {
+                self.out.deep.push((r, child, true));
+            }
+        }
+        // The frame here is the containing block itself: its content box at (0, 0).
+        let cb = ContainingBlock {
+            wm,
+            padding_size: size,
+            origin: PhysicalPoint::new(Au::ZERO, Au::ZERO),
+            content_start: LogicalVec::new(Au::ZERO, Au::ZERO),
+            icb: self.space.initial_containing_block,
+        };
+        let (placed, up) = place_in_containing_block(self.tree, entries, &cb, false);
+        debug_assert!(up.is_empty(), "fixed boxes go up before");
+        // The relative offsets of the box and the inline boxes around it move its containing
+        // block and all in it.
+        let mut shift = first;
+        let mut x = b;
+        while x != ROOT {
+            let bi = &self.ifc.boxes[x as usize];
+            shift = LogicalVec::new(shift.inline + bi.rel.inline, shift.block + bi.rel.block);
+            x = bi.parent;
+        }
+        for mut c in placed {
+            c.offset = LogicalVec::new(c.offset.inline + shift.inline, c.offset.block + shift.block);
+            self.out.children.push((None, c));
+        }
+    }
+
+    /// Make a reordered line's fragments (`order`: its units from the start edge). Each box
+    /// is cut where content outside it comes between its pieces ("When bidi reordering would
+    /// split apart an inline box due to intervening content, the inline box is considered to
+    /// be broken into multiple box fragments", css-writing-modes-4 §2.4.5.1), and "The
+    /// start-most fragment on the first line box in which the box appears has the start
+    /// edge's margin, border, and padding; and the end-most fragment on the last line box in
+    /// which the box appears has the end edge's" (§2.4.5.2), in its parent's direction.
+    fn emit_bidi(&mut self, s: usize, e: usize, m: &LineMeasure, top: Au, x0: Au, order: &[usize]) {
+        let bidi = self.ifc.bidi.take().expect("bidi levels");
+        enum Ev {
+            Push(u32),
+            Pop,
+            Leaf(usize),
+        }
+        struct LinePiece {
+            b: u32,
+            start_edge: bool,
+            end_edge: bool,
+        }
+        // The pieces, from the line's start.
+        let mut evs: Vec<Ev> = Vec::with_capacity(order.len() + 8);
+        let mut pieces: Vec<LinePiece> = Vec::new();
+        let mut stack: Vec<(u32, u32)> = Vec::new();
+        let mut path: Vec<u32> = Vec::new();
+        for &k in order {
+            sync_chain(
+                bidi.frag[k],
+                |f| self.ifc.boxes[bidi.frag_box[f as usize] as usize].depth as usize,
+                |f| bidi.frag_parent[f as usize],
+                &mut stack,
+                &mut path,
+                |_| evs.push(Ev::Pop),
+                |f, _| {
+                    pieces.push(LinePiece { b: bidi.frag_box[f as usize], start_edge: false, end_edge: false });
+                    (pieces.len() - 1) as u32
+                },
+            );
+            for &(_, p) in &stack[stack.len() - path.len()..] {
+                evs.push(Ev::Push(p));
+            }
+            evs.push(Ev::Leaf(k));
+        }
+        for _ in stack.drain(..) {
+            evs.push(Ev::Pop);
+        }
+        // The edges: a box that starts on this line has its start edges on its start-most
+        // piece (the line's first piece of it, or its last when flipped), one that ends here
+        // its end edges on its end-most.
+        let mut ends: HashMap<u32, (u32, u32)> = HashMap::new();
+        for (p, lp) in pieces.iter().enumerate() {
+            let p = p as u32;
+            ends.entry(lp.b).and_modify(|e| e.1 = p).or_insert((p, p));
+        }
+        let mut open_now = self.open.clone();
+        for k in s..e {
+            let u = self.ifc.units[k];
+            if !matches!(u.kind, Kind::Open | Kind::Close) {
+                continue;
+            }
+            if u.kind == Kind::Open {
+                open_now.push(u.item);
+            } else {
+                open_now.pop();
+            }
+            let Some(&(first, last)) = ends.get(&u.item) else { continue };
+            let flip = self.ifc.boxes[u.item as usize].flip;
+            // Open is the box's start; Close its end. On the line's start side unless flipped.
+            if (u.kind == Kind::Open) != flip {
+                pieces[first as usize].start_edge = true;
+            } else {
+                pieces[last as usize].end_edge = true;
+            }
+        }
+        // Positions and fragments.
+        let mut x = x0;
+        let mut ostack: Vec<OpenPiece> = Vec::new();
+        let mut piece_end: Vec<bool> = Vec::new();
+        let mut root: Vec<(Option<NodeId>, ChildFragment)> = Vec::new();
+        let mut piece: Option<(PieceAcc, usize)> = None;
+        for ev in evs {
+            if !matches!(ev, Ev::Leaf(k) if self.ifc.units[k].kind == Kind::Char) {
+                if let Some((p, _)) = piece.take() {
+                    self.text_fragment(p, m, s, top, &mut ostack, &mut root);
+                }
+            }
+            match ev {
+                Ev::Push(p) => {
+                    let lp = &pieces[p as usize];
+                    let bi = &self.ifc.boxes[lp.b as usize];
+                    if lp.start_edge {
+                        x += bi.margin.inline_start;
+                    }
+                    ostack.push(OpenPiece { b: lp.b, x_border: x, start_edge: lp.start_edge, children: Vec::new() });
+                    piece_end.push(lp.end_edge);
+                    if lp.start_edge {
+                        x += bi.border.inline_start + bi.padding.inline_start;
+                    }
+                }
+                Ev::Pop => {
+                    let o = ostack.pop().expect("a piece closes that opened");
+                    let end_edge = piece_end.pop().unwrap_or(false);
+                    let bi = &self.ifc.boxes[o.b as usize];
+                    let margin_end = bi.margin.inline_end;
+                    if end_edge {
+                        x += bi.border.inline_end + bi.padding.inline_end;
+                    }
+                    let b = o.b;
+                    let cf = self.box_fragment(o, x, end_edge, m, top);
+                    self.note_cb_fragment(b, &cf.1);
+                    if end_edge {
+                        x += margin_end;
+                    }
+                    match ostack.last_mut() {
+                        Some(p) => p.children.push(cf),
+                        None => root.push(cf),
+                    }
+                }
+                Ev::Leaf(k) => {
+                    let u = self.ifc.units[k];
+                    let i = k - s;
+                    match u.kind {
+                        Kind::Char => {
+                            let adv = m.adv[i];
+                            // A piece of text: characters of one run next to each other in
+                            // both orders (a run of one level, either way round).
+                            let joins = piece.as_ref().is_some_and(|(p, prev)| {
+                                p.item == u.item
+                                    && (k == prev + 1 || k + 1 == *prev)
+                                    && p.level == bidi.levels[k]
+                                    && !piece_break(&self.ifc.units[*prev], &u)
+                            });
+                            if joins {
+                                let (p, prev) = piece.as_mut().unwrap();
+                                p.first = p.first.min(k);
+                                p.last = p.last.max(k);
+                                p.x1 = x + adv;
+                                *prev = k;
+                            } else {
+                                if let Some((p, _)) = piece.take() {
+                                    self.text_fragment(p, m, s, top, &mut ostack, &mut root);
+                                }
+                                piece = Some((PieceAcc { item: u.item, first: k, last: k, x0: x, x1: x + adv, level: bidi.levels[k] }, k));
+                            }
+                            x += adv;
+                        }
+                        Kind::Atomic => {
+                            self.place_atomic(u.item, i, x, m, top, &mut ostack, &mut root);
+                            x += m.adv[i];
+                        }
+                        Kind::OutOfFlow => self.place_out_of_flow(u, x, x > x0, m, top),
+                        // A box's edges are its pieces'.
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if let Some((p, _)) = piece.take() {
+            self.text_fragment(p, m, s, top, &mut ostack, &mut root);
+        }
+        self.open = open_now;
+        self.out.children.extend(root);
+        self.ifc.bidi = Some(bidi);
+        self.finish_cbs(s, e);
     }
 
     fn text_fragment(
@@ -1583,10 +2541,21 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         let baseline_y = m.subtree_baseline[sub as usize] - base;
         // The content area: "CSS assumes that every font has font metrics that specify a
         // characteristic height above the baseline and a depth below it" (CSS 2.2 §10.8.1).
-        let h = ti.vm.a + ti.vm.d;
-        let y = baseline_y - ti.vm.a;
+        let mut h = ti.vm.a + ti.vm.d;
+        let mut y = baseline_y - ti.vm.a;
+        let mut over = ti.vm.a;
+        let combined = self.ifc.units[p.first].has(COMBINED);
+        if combined {
+            // "The effective size of the composition is assumed to be 1em square"; "the square is
+            // centered between the text-over and text-under baselines of its parent inline box"
+            // (css-writing-modes-4 §9.1.2).
+            let em = ti.style.font.size;
+            y += (h - em) / 2;
+            over -= (h - em) / 2;
+            h = em;
+        }
         let block = if flip { top + m.height - y - h } else { top + y };
-        let baseline = if flip { ti.vm.d } else { ti.vm.a };
+        let baseline = if flip { h - over } else { over };
         let fragment = Arc::new(Fragment {
             node: ti.node,
             writing_mode: wm,
@@ -1598,11 +2567,12 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
             last_baseline: Some(baseline),
         });
         let units = &self.ifc.units[p.first..=p.last];
-        let text: String = units.iter().filter(|u| u.kind == Kind::Char && !u.has(FORCED)).map(|u| u.ch).collect();
+        let text: String =
+            units.iter().filter(|u| u.kind == Kind::Char && !u.has(FORCED) && !(combined && is_forced_char_or_nl(u.ch))).map(|u| u.ch).collect();
         let last = units.last().unwrap();
         let source_end = (last.src as usize + self.tree.text(ti.node)[last.src as usize..].chars().next().map_or(0, char::len_utf8))
             .max(units[0].src as usize);
-        self.tree.pieces.borrow_mut().insert(&fragment, TextPiece { source: units[0].src as usize..source_end, text });
+        self.tree.pieces.borrow_mut().insert(&fragment, TextPiece { source: units[0].src as usize..source_end, text, level: p.level, combined });
         let cf = ChildFragment {
             offset: LogicalVec::new(p.x0, block),
             fragment,
@@ -1615,9 +2585,11 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         }
     }
 
-    /// The fragment of an inline box on this line, from its border-box start to `x1`. Its
-    /// children are in content-box coordinates and are moved into the box's.
-    fn box_fragment(&self, o: OpenPiece, x1: Au, last: bool, m: &LineMeasure, top: Au) -> (Option<NodeId>, ChildFragment) {
+    /// The fragment of an inline box on this line, from its border-box start to `x1`, with
+    /// its start edges if `o.start_edge` and its end edges if `end_edge` (the line's start
+    /// and end sides). Its children are in content-box coordinates and are moved into the
+    /// box's.
+    fn box_fragment(&self, o: OpenPiece, x1: Au, end_edge: bool, m: &LineMeasure, top: Au) -> (Option<NodeId>, ChildFragment) {
         let wm = self.ifc.wm;
         let flip = !over_is_block_start(wm);
         let bi = &self.ifc.boxes[o.b as usize];
@@ -1626,12 +2598,12 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
         let mut border = bi.border;
         let mut padding = bi.padding;
         let mut margin = bi.margin;
-        if !o.first {
+        if !o.start_edge {
             border.inline_start = Au::ZERO;
             padding.inline_start = Au::ZERO;
             margin.inline_start = Au::ZERO;
         }
-        if !last {
+        if !end_edge {
             border.inline_end = Au::ZERO;
             padding.inline_end = Au::ZERO;
             margin.inline_end = Au::ZERO;
@@ -1677,11 +2649,18 @@ impl<S: PhaiStyle> LineCtx<'_, S> {
     }
 }
 
+/// A text piece ends between these units: at the edges of a `text-combine-upright`
+/// composition (drawn as one glyph).
+fn piece_break(prev: &Unit, u: &Unit) -> bool {
+    prev.has(COMBINED) != u.has(COMBINED) || (u.has(COMBINED) && !u.has(CLUSTER_CONT))
+}
+
 /// An inline box being gathered on the current line.
 struct OpenPiece {
     b: u32,
     x_border: Au,
-    first: bool,
+    /// It has the box's edges on the line's start side.
+    start_edge: bool,
     children: Vec<(Option<NodeId>, ChildFragment)>,
 }
 
@@ -1693,12 +2672,15 @@ struct PieceAcc {
     last: usize,
     x0: Au,
     x1: Au,
+    /// Its bidi level.
+    level: u8,
 }
 
 /// Lay out the inline content `items` of `container` in lines (CSS 2.2 §9.4.2), starting at
 /// block offset `start` of its content box. `space` is the space for the container's
 /// children (its content inline size, its writing mode). `first_formatted`: these lines hold
-/// the container's first formatted line (css-text-3 §8.1's `text-indent`).
+/// the container's first formatted line (css-text-3 §8.1's `text-indent`). For content with
+/// no block-level box inside an inline box (`InlineRun` splits around those).
 pub(crate) fn layout_lines<S: PhaiStyle>(
     tree: &BoxTree<S>,
     container: NodeId,
@@ -1708,18 +2690,264 @@ pub(crate) fn layout_lines<S: PhaiStyle>(
     first_formatted: bool,
     env: &mut InlineEnv,
 ) -> LinesResult {
-    let wm = space.writing_mode;
-    let ifc = build(tree, container, items, wm, Some(*space));
-    let has_floats = ifc.units.iter().any(|u| u.kind == Kind::Float);
-    let cw = space.available_inline;
-    let mut lc = LineCtx {
-        tree,
-        ifc,
-        space: *space,
-        cw,
-        ltr: line_left_is_start(wm),
-        open: Vec::new(),
-        out: LinesResult {
+    let mut run = InlineRun::new(tree, container, items, space);
+    let mut r = run.lines(start, first_formatted, env);
+    run.finish_into(&mut r);
+    r
+}
+
+/// An inline formatting context laid out piece by piece: lines up to each in-flow
+/// block-level box inside an inline box, which block flow places between them. "When an
+/// inline box contains an in-flow block-level box, the inline box (and its inline ancestors
+/// within the same line box) are broken around the block-level box (and any block-level
+/// siblings that are consecutive or separated only by collapsible whitespace and/or
+/// out-of-flow elements), splitting the inline box into two boxes (even if either side is
+/// empty), one on each side of the block-level box(es). The line boxes before the break and
+/// after the break are enclosed in anonymous block boxes, and the block-level box becomes a
+/// sibling of those anonymous boxes" (CSS 2.2 §9.2.1.1). The context is built, shaped and
+/// broken once; the pieces share it.
+pub(crate) struct InlineRun<'a, S: PhaiStyle> {
+    lc: LineCtx<'a, S>,
+    pos: usize,
+    after_forced: bool,
+    has_floats: bool,
+}
+
+impl<'a, S: PhaiStyle> InlineRun<'a, S> {
+    pub(crate) fn new(tree: &'a BoxTree<S>, container: NodeId, items: &[NodeId], space: &ConstraintSpace) -> Self {
+        let wm = space.writing_mode;
+        let mut ifc = build(tree, container, items, wm, Some(*space));
+        ifc.bidi = compute_bidi(tree, &ifc);
+        let has_floats = ifc.units.iter().any(|u| u.kind == Kind::Float);
+        let lc = LineCtx {
+            tree,
+            ifc,
+            space: *space,
+            cw: space.available_inline,
+            ltr: line_left_is_start(wm),
+            open: Vec::new(),
+            out: LinesResult::empty(Au::ZERO),
+            placed_now: Vec::new(),
+            cbs: HashMap::new(),
+        };
+        InlineRun { lc, pos: 0, after_forced: true, has_floats }
+    }
+
+    /// Everything is laid out.
+    pub(crate) fn done(&self) -> bool {
+        self.pos >= self.lc.ifc.units.len()
+    }
+
+    /// The next piece is block-level boxes.
+    pub(crate) fn at_blocks(&self) -> bool {
+        self.lc.ifc.units.get(self.pos).is_some_and(|u| u.kind == Kind::Block)
+    }
+
+    /// The block-level boxes here, consecutive or separated only by collapsible white space,
+    /// each with the relative offsets of the inline boxes around it ("When such an inline box
+    /// is affected by relative positioning, any resulting translation also affects the
+    /// block-level box contained in the inline box", §9.2.1.1).
+    pub(crate) fn take_blocks(&mut self) -> Vec<(NodeId, LogicalVec, u32)> {
+        let units = &self.lc.ifc.units;
+        let mut out = Vec::new();
+        while let Some(u) = units.get(self.pos) {
+            match u.kind {
+                Kind::Block => {
+                    let mut rel = LogicalVec::default();
+                    let mut b = u.src;
+                    while b != ROOT {
+                        let bi = &self.lc.ifc.boxes[b as usize];
+                        rel = LogicalVec::new(rel.inline + bi.rel.inline, rel.block + bi.rel.block);
+                        b = bi.parent;
+                    }
+                    out.push((NodeId(u.item), rel, u.src));
+                }
+                Kind::Char if u.has(COLLAPSIBLE) => {}
+                _ => break,
+            }
+            self.pos += 1;
+        }
+        self.after_forced = false;
+        out
+    }
+
+    /// Whether the lines up to the next block-level box (or the end) hold anything that is
+    /// not a phantom line box (css-inline-3 §2.3).
+    pub(crate) fn lines_have_content(&self) -> bool {
+        for u in &self.lc.ifc.units[self.pos..] {
+            match u.kind {
+                Kind::Block => return false,
+                Kind::Char if u.has(COLLAPSIBLE) => {}
+                Kind::Char | Kind::Atomic => return true,
+                Kind::Open | Kind::Close if u.adv != Au::ZERO => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// A block-level box from `take_blocks` (`parent`: its inline box), placed at `rect` (the
+    /// container's content box, without `around`): if a positioned inline box is around it,
+    /// the absolutely positioned boxes it handed up are that box's to place, and true.
+    pub(crate) fn hand_block_out_of_flow(&mut self, parent: u32, node: NodeId, rect: LogicalRect) -> bool {
+        if self.lc.tree.node(node).out_of_flow.borrow().is_empty() {
+            return false;
+        }
+        match self.lc.cb_box(parent) {
+            Some(b) => {
+                self.lc.cbs.entry(b).or_default().deep.push((rect, node));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Pass lines that are all phantoms up to the next block-level box (or the end) without
+    /// laying them out (`lines_have_content` is false): their floats are returned for block
+    /// flow to place, and their positioned boxes with the static position `block` (from the
+    /// container's content box) are given to a positioned inline box around them or returned.
+    pub(crate) fn skip_lines(&mut self, block: Au) -> (Vec<NodeId>, Vec<(NodeId, LogicalVec)>) {
+        let mut floats = Vec::new();
+        let before = self.lc.out.out_of_flow.len();
+        while let Some(&u) = self.lc.ifc.units.get(self.pos) {
+            match u.kind {
+                Kind::Block => break,
+                Kind::Float => floats.push(NodeId(u.item)),
+                Kind::OutOfFlow => self.lc.hand_out_of_flow(u, LogicalVec::new(Au::ZERO, block)),
+                Kind::Open => self.lc.open.push(u.item),
+                Kind::Close => {
+                    self.lc.open.pop();
+                    if self.lc.ifc.boxes[u.item as usize].cb {
+                        self.lc.finish_cb(u.item);
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        let oofs = self.lc.out.out_of_flow.split_off(before);
+        (floats, oofs)
+    }
+
+    /// The fragments and positioned boxes made outside `lines` (by `skip_lines`), to hand on.
+    pub(crate) fn take_made(&mut self) -> LinesResult {
+        std::mem::replace(&mut self.lc.out, LinesResult::empty(Au::ZERO))
+    }
+
+    /// Lay out the lines up to the next block-level box (or the end) from block offset
+    /// `start`: what they make (the positioned boxes of positioned inline boxes that end in
+    /// them too).
+    pub(crate) fn lines(&mut self, start: Au, first_formatted: bool, env: &mut InlineEnv) -> LinesResult {
+        let lc = &mut self.lc;
+        // What `skip_lines` made stays, ahead of these lines.
+        lc.out.end = start;
+        let wm = lc.space.writing_mode;
+        let root = lc.ifc.root;
+        // "Percentages: refers to block container's own inline-axis inner size" (§8.1).
+        let indent_len = root.text_indent.length.resolve_or_zero(Some(lc.cw));
+        let strut = lc.ifc.root_vm.a2 + lc.ifc.root_vm.d2;
+        let n = lc.ifc.units.len();
+        let mut pos = self.pos;
+        let mut y = start;
+        let mut first = first_formatted;
+        let mut after_forced = self.after_forced;
+        let mut deferred: Vec<usize> = Vec::new();
+        while pos < n && lc.ifc.units[pos].kind != Kind::Block {
+            let indent = if indent_applies(&root, first, after_forced) { indent_len } else { Au::ZERO };
+            let mut h_est = strut.max(Au::ZERO);
+            let mut tries = 0;
+            let (yb, end, forced, m, line_off) = loop {
+                // "If a shortened line box is too small to contain any content, then the line
+                // box is shifted downward (and its width recomputed) until either some content
+                // fits or there are no more floats present" (CSS 2.2 §9.5).
+                let mut yb = env.content_top + y;
+                loop {
+                    let (_, w, intrudes) = lc.opportunity(env, yb, h_est);
+                    if !intrudes || lc.first_piece(pos) <= w - indent {
+                        break;
+                    }
+                    match env.ctx.next_boundary(yb) {
+                        Some(next) => yb = next,
+                        None => break,
+                    }
+                }
+                let snap = self.has_floats.then(|| env.ctx.snapshot());
+                let children_len = lc.out.children.len();
+                let deferred_len = deferred.len();
+                let (end, forced, content) = lc.scan(pos, yb, h_est, indent, env, &mut deferred);
+                let (line_off, width, _) = lc.opportunity(env, yb, h_est);
+                let last = forced || end >= n;
+                let m = lc.measure(pos, end, line_off, width, indent, last, content);
+                if !m.phantom && m.height > h_est && tries < 4 && !env.ctx.is_empty() {
+                    // The line is taller than it was fitted for: "A line box is next to a
+                    // float when there exists a vertical position ... at or below the top of
+                    // the line box, ... at or above the bottom of the line box" (§9.5): fit it
+                    // again over its real height when the floats there differ.
+                    let (o2, w2, _) = lc.opportunity(env, yb, m.height);
+                    if (o2, w2) != (line_off, width) {
+                        if let Some(s) = snap {
+                            env.ctx.rollback(s);
+                        }
+                        lc.out.children.truncate(children_len);
+                        for &i in &lc.placed_now {
+                            lc.ifc.units[i].flags &= !PLACED;
+                        }
+                        lc.placed_now.clear();
+                        deferred.truncate(deferred_len);
+                        h_est = m.height;
+                        tries += 1;
+                        continue;
+                    }
+                }
+                break (yb, end, forced, m, line_off);
+            };
+            lc.placed_now.clear();
+            let top = yb - env.content_top;
+            lc.emit(pos, end, &m, top, line_off + indent);
+            if !m.phantom {
+                lc.out.lines += 1;
+                let bl = top + if over_is_block_start(wm) { m.baseline } else { m.height - m.baseline };
+                if lc.out.first_baseline.is_none() {
+                    lc.out.first_baseline = Some(bl);
+                }
+                lc.out.last_baseline = Some(bl);
+                y = top + m.height;
+                first = false;
+            }
+            after_forced = forced;
+            // Floats that did not fit beside the line go below it.
+            for i in std::mem::take(&mut deferred) {
+                if !lc.ifc.units[i].has(PLACED) {
+                    lc.place_float(i, env.content_top + y, env);
+                }
+            }
+            lc.placed_now.clear();
+            pos = end;
+        }
+        self.pos = pos;
+        self.after_forced = after_forced;
+        lc.out.end = y;
+        std::mem::replace(&mut lc.out, LinesResult::empty(y))
+    }
+
+    /// At the end: positioned inline boxes not finished yet (none, when every box closes in
+    /// the content) give their positioned boxes, into `r`.
+    pub(crate) fn finish_into(&mut self, r: &mut LinesResult) {
+        let mut rest: Vec<u32> = self.lc.cbs.keys().copied().collect();
+        rest.sort_unstable();
+        for b in rest {
+            self.lc.finish_cb(b);
+        }
+        let out = std::mem::replace(&mut self.lc.out, LinesResult::empty(Au::ZERO));
+        r.children.extend(out.children);
+        r.out_of_flow.extend(out.out_of_flow);
+        r.deep.extend(out.deep);
+    }
+}
+
+impl LinesResult {
+    fn empty(start: Au) -> Self {
+        LinesResult {
             children: Vec::new(),
             end: start,
             first_baseline: None,
@@ -1727,93 +2955,8 @@ pub(crate) fn layout_lines<S: PhaiStyle>(
             out_of_flow: Vec::new(),
             deep: Vec::new(),
             lines: 0,
-        },
-        placed_now: Vec::new(),
-    };
-    let root = lc.ifc.root;
-    // "Percentages: refers to block container's own inline-axis inner size" (§8.1).
-    let indent_len = root.text_indent.length.resolve_or_zero(Some(cw));
-    let strut = lc.ifc.root_vm.a2 + lc.ifc.root_vm.d2;
-    let n = lc.ifc.units.len();
-    let mut pos = 0;
-    let mut y = start;
-    let mut first = first_formatted;
-    let mut after_forced = true;
-    let mut deferred: Vec<usize> = Vec::new();
-    while pos < n {
-        let indent = if indent_applies(&root, first, after_forced) { indent_len } else { Au::ZERO };
-        let mut h_est = strut.max(Au::ZERO);
-        let mut tries = 0;
-        let (yb, end, forced, m, line_off) = loop {
-            // "If a shortened line box is too small to contain any content, then the line box
-            // is shifted downward (and its width recomputed) until either some content fits or
-            // there are no more floats present" (CSS 2.2 §9.5).
-            let mut yb = env.content_top + y;
-            loop {
-                let (_, w, intrudes) = lc.opportunity(env, yb, h_est);
-                if !intrudes || lc.first_piece(pos) <= w - indent {
-                    break;
-                }
-                match env.ctx.next_boundary(yb) {
-                    Some(next) => yb = next,
-                    None => break,
-                }
-            }
-            let snap = has_floats.then(|| env.ctx.snapshot());
-            let children_len = lc.out.children.len();
-            let deferred_len = deferred.len();
-            let (end, forced, content) = lc.scan(pos, yb, h_est, indent, env, &mut deferred);
-            let (line_off, width, _) = lc.opportunity(env, yb, h_est);
-            let last = forced || end >= n;
-            let m = lc.measure(pos, end, line_off, width, indent, last, content);
-            if !m.phantom && m.height > h_est && tries < 4 && !env.ctx.is_empty() {
-                // The line is taller than it was fitted for: "A line box is next to a float
-                // when there exists a vertical position ... at or below the top of the line
-                // box, ... at or above the bottom of the line box" (§9.5): fit it again over
-                // its real height when the floats there differ.
-                let (o2, w2, _) = lc.opportunity(env, yb, m.height);
-                if (o2, w2) != (line_off, width) {
-                    if let Some(s) = snap {
-                        env.ctx.rollback(s);
-                    }
-                    lc.out.children.truncate(children_len);
-                    for &i in &lc.placed_now {
-                        lc.ifc.units[i].flags &= !PLACED;
-                    }
-                    lc.placed_now.clear();
-                    deferred.truncate(deferred_len);
-                    h_est = m.height;
-                    tries += 1;
-                    continue;
-                }
-            }
-            break (yb, end, forced, m, line_off);
-        };
-        lc.placed_now.clear();
-        let top = yb - env.content_top;
-        lc.emit(pos, end, &m, top, line_off + indent);
-        if !m.phantom {
-            lc.out.lines += 1;
-            let bl = top + if over_is_block_start(wm) { m.baseline } else { m.height - m.baseline };
-            if lc.out.first_baseline.is_none() {
-                lc.out.first_baseline = Some(bl);
-            }
-            lc.out.last_baseline = Some(bl);
-            y = top + m.height;
-            first = false;
         }
-        after_forced = forced;
-        // Floats that did not fit beside the line go below it.
-        for i in std::mem::take(&mut deferred) {
-            if !lc.ifc.units[i].has(PLACED) {
-                lc.place_float(i, env.content_top + y, env);
-            }
-        }
-        lc.placed_now.clear();
-        pos = end;
     }
-    lc.out.end = y;
-    lc.out
 }
 
 /// A run of text laid out on its own as a block (an anonymous block box around it: a flex

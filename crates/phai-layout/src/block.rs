@@ -100,6 +100,7 @@ pub fn layout_block_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &C
     tree.layouts_done.set(tree.layouts_done.get() + 1);
     node.float_free.set(true);
     let result = match node.kind {
+        _ if node.foreign => crate::host::layout_foreign(tree, id, space, &SizeOverride::NONE),
         NodeKind::Text(_) => layout_text(tree, id, space),
         NodeKind::Run => crate::inline::layout_run_block(tree, id, space, None, None),
         NodeKind::Replaced(_) => layout_replaced(tree, id, space),
@@ -110,6 +111,8 @@ pub fn layout_block_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &C
                 crate::grid::layout_grid(tree, id, space, &SizeOverride::NONE)
             } else if node.style.display_inner() == DisplayInner::Table && crate::table::part_of(&node.style) == crate::style::TablePart::None {
                 crate::table::layout_table(tree, id, space, &SizeOverride::NONE)
+            } else if crate::fragment_break::is_multicol(&node.style, space) {
+                crate::fragment_break::layout_multicol(tree, id, space, &SizeOverride::NONE)
             } else if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
                 layout_orthogonal_container(tree, id, space)
             } else {
@@ -136,7 +139,7 @@ pub(crate) fn layout_in_flow<S: PhaiStyle>(
     env: &mut FlowEnv,
 ) -> LayoutResult {
     let node = tree.node(id);
-    if !matches!(node.kind, NodeKind::Container) || establishes_bfc(&node.style, space) {
+    if !matches!(node.kind, NodeKind::Container) || node.foreign || establishes_bfc(&node.style, space) {
         return layout_block_level(tree, id, space);
     }
     let empty = env.ctx.is_empty();
@@ -198,6 +201,7 @@ pub(crate) fn layout_overridden<S: PhaiStyle>(
     }
     tree.layouts_done.set(tree.layouts_done.get() + 1);
     let result = match node.kind {
+        _ if node.foreign => crate::host::layout_foreign(tree, id, space, ov),
         NodeKind::Text(_) => layout_text(tree, id, space),
         NodeKind::Run => crate::inline::layout_run_block(tree, id, space, ov.inline, ov.block),
         NodeKind::Replaced(_) => layout_replaced_with(tree, id, space, ov),
@@ -208,6 +212,8 @@ pub(crate) fn layout_overridden<S: PhaiStyle>(
                 crate::grid::layout_grid(tree, id, space, ov)
             } else if node.style.display_inner() == DisplayInner::Table && crate::table::part_of(&node.style) == crate::style::TablePart::None {
                 crate::table::layout_table(tree, id, space, ov)
+            } else if crate::fragment_break::is_multicol(&node.style, space) {
+                crate::fragment_break::layout_multicol(tree, id, space, ov)
             } else if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
                 layout_orthogonal_container_with(tree, id, space, ov)
             } else {
@@ -286,6 +292,7 @@ pub fn establishes_bfc<S: PhaiStyle>(style: &S, space: &ConstraintSpace) -> bool
         || style.float() != Float::None
         || style.position().is_out_of_flow()
         || style.writing_mode().block_flow != space.writing_mode.block_flow
+        || crate::fragment_break::is_multicol(style, space)
 }
 
 /// Margins in the inline axis for a box of border-box inline size `used` in normal flow
@@ -623,39 +630,96 @@ fn place_inline_run<S: PhaiStyle>(
         }
         return;
     }
-    // "the first line of an anonymous block box is only affected if it is the first child of
-    // its parent element" (css-text-3 §8.1): nothing with content before it.
-    let first_formatted = f.at_start && f.first_baseline.is_none();
-    // The first line box's margins: the anonymous block has none, so the margins before it
-    // are resolved here (or, at the start of a box whose own margin they collapse with, go
-    // outside it).
-    let (ct, start) = if f.at_start && collapse_start {
-        (close_start(f, fc, CollapsedMargin::ZERO), Au::ZERO)
-    } else {
-        (fc.content_top.expect("a box with content placed knows its position"), f.cursor + f.pending.resolve())
-    };
-    let mut env = crate::inline::InlineEnv { ctx: &mut *fc.ctx, content_ll: fc.content_ll, content_top: ct };
-    let r = crate::inline::layout_lines(tree, id, items, child_space, start, first_formatted, &mut env);
-    for (node, cf) in r.children {
-        match node {
-            Some(n) => {
-                f.push(tree, n, cf);
+    // The lines, split around block-level boxes inside inline boxes (CSS 2.2 §9.2.1.1: "The
+    // line boxes before the break and after the break are enclosed in anonymous block boxes,
+    // and the block-level box becomes a sibling of those anonymous boxes"): each piece of
+    // lines is an anonymous block, each block-level box placed as a child here.
+    let mut run = crate::inline::InlineRun::new(tree, id, items, child_space);
+    let hand_on = |r: crate::inline::LinesResult, f: &mut Flow| {
+        for (node, cf) in r.children {
+            match node {
+                Some(n) => {
+                    f.push(tree, n, cf);
+                }
+                None => f.children.push(cf),
             }
-            None => f.children.push(cf),
         }
+        f.found.own.extend(r.out_of_flow);
+        f.found.deep.extend(r.deep);
+    };
+    while !run.done() {
+        if run.at_blocks() {
+            for (n, around, parent) in run.take_blocks() {
+                let r0 = relative_offset(tree.style(n), wm, child_space.available_inline, child_space.percentage_block);
+                let rel = LogicalVec::new(r0.inline + around.inline, r0.block + around.block);
+                if avoids_floats(tree, n, child_space) {
+                    place_float_avoider(tree, n, child_space, collapse_start, rel, f, fc);
+                } else {
+                    place_in_flow(tree, id, n, child_space, collapse_start, rel, f, fc);
+                }
+                patch_floats(fc, id, &mut f.children);
+                // Inside a positioned inline box, the boxes it hands up are that box's.
+                if let Some(i) = f.children.iter().rposition(|c| c.fragment.node == n) {
+                    let c = &f.children[i];
+                    let at = LogicalVec::new(c.offset.inline - around.inline, c.offset.block - around.block);
+                    let rect = crate::geom::LogicalRect::new(at, c.fragment.size_in(wm));
+                    if run.hand_block_out_of_flow(parent, n, rect) {
+                        f.found.from_children.retain(|&(_, c)| c != n);
+                    }
+                }
+            }
+            continue;
+        }
+        if !run.lines_have_content() {
+            // Phantom lines only (an empty side of a split inline box): as a run with no
+            // content, its floats and positioned boxes stand in the flow here.
+            let block = if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
+            let (floats, oofs) = run.skip_lines(block);
+            f.found.own.extend(oofs);
+            for n in floats {
+                let cstyle = tree.style(n);
+                if let Some(side) = float_side(cstyle.float(), wm) {
+                    let rel = relative_offset(cstyle, wm, child_space.available_inline, child_space.percentage_block);
+                    place_float(tree, id, n, side, child_space, collapse_start, rel, f, fc);
+                    patch_floats(fc, id, &mut f.children);
+                }
+            }
+            let made = run.take_made();
+            hand_on(made, f);
+            continue;
+        }
+        // "the first line of an anonymous block box is only affected if it is the first child
+        // of its parent element" (css-text-3 §8.1): nothing with content before it.
+        let first_formatted = f.at_start && f.first_baseline.is_none();
+        // The first line box's margins: the anonymous block has none, so the margins before it
+        // are resolved here (or, at the start of a box whose own margin they collapse with, go
+        // outside it).
+        let (ct, start) = if f.at_start && collapse_start {
+            (close_start(f, fc, CollapsedMargin::ZERO), Au::ZERO)
+        } else {
+            (fc.content_top.expect("a box with content placed knows its position"), f.cursor + f.pending.resolve())
+        };
+        let mut env = crate::inline::InlineEnv { ctx: &mut *fc.ctx, content_ll: fc.content_ll, content_top: ct };
+        let mut r = run.lines(start, first_formatted, &mut env);
+        if run.done() {
+            run.finish_into(&mut r);
+        }
+        let (end, first_baseline, last_baseline) = (r.end, r.first_baseline, r.last_baseline);
+        hand_on(r, f);
+        if f.first_baseline.is_none() {
+            f.first_baseline = first_baseline;
+        }
+        if last_baseline.is_some() {
+            f.last_baseline = last_baseline;
+        }
+        f.cursor = end;
+        f.pending = CollapsedMargin::ZERO;
+        f.at_start = false;
+        f.clearance_through = false;
     }
-    f.found.own.extend(r.out_of_flow);
-    f.found.deep.extend(r.deep);
-    if f.first_baseline.is_none() {
-        f.first_baseline = r.first_baseline;
-    }
-    if r.last_baseline.is_some() {
-        f.last_baseline = r.last_baseline;
-    }
-    f.cursor = r.end;
-    f.pending = CollapsedMargin::ZERO;
-    f.at_start = false;
-    f.clearance_through = false;
+    let mut rest = run.take_made();
+    run.finish_into(&mut rest);
+    hand_on(rest, f);
 }
 
 /// Boxes that "must not overlap the margin box of any floats in the same block formatting
@@ -1001,7 +1065,7 @@ fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constra
     layout_container_with(tree, id, space, &SizeOverride::NONE)
 }
 
-fn layout_container_with<S: PhaiStyle>(
+pub(crate) fn layout_container_with<S: PhaiStyle>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,

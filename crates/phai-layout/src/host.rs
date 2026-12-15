@@ -1,0 +1,229 @@
+//! Boxes the host lays out itself.
+//!
+//! A host that brings its own layout engine (Phai Browser's Servo, while phai-layout takes over
+//! one formatting context at a time: docs/layout-bridge.md in phai-browser) builds a tree whose
+//! container is laid out here and whose children are *foreign*: boxes with a style but no
+//! content of their own in this tree. For a foreign box, layout asks the host, as Taffy's
+//! `compute_child_layout` does for its hosts:
+//!
+//! - its min-content and max-content inline sizes (`LayoutHost::intrinsic_sizes`), wherever
+//!   phai-layout needs content sizes (an `auto` flex basis, the automatic minimum size, a
+//!   fit-content width);
+//! - its content block size and baselines once its inline size and, when known, its block
+//!   size are fixed (`LayoutHost::layout`).
+//!
+//! Everything else about the box (its margins, border, padding, sizing properties, where it
+//! goes) is phai-layout's, read from its style as for any other box. The host lays out what is
+//! inside it and keeps that result: the fragment phai-layout gives back has the box's size and
+//! no children.
+//!
+//! The host is lent to layout for the length of a call (`with_layout_host`), so it may borrow
+//! anything it needs (the host engine's layout context): nothing of it is kept.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use crate::block::{resolve_block_constraints, resolve_inline_size, CollapsedMargin, LayoutResult, SizeOverride};
+use crate::constraint::ConstraintSpace;
+use crate::fragment::Fragment;
+use crate::geom::{Au, LogicalSides, LogicalSize, WritingMode};
+use crate::sizing::{clamp, BoxModel, IntrinsicSizes, LogicalSizing};
+use crate::style::PhaiStyle;
+use crate::tree::{BoxTree, NodeId};
+
+/// What a foreign box is laid out under, in its own writing mode's axes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HostLayoutInput {
+    /// The box's own writing mode.
+    pub writing_mode: WritingMode,
+    /// The used inline size of its content box.
+    pub inline_size: Au,
+    /// The used block size of its content box, when it is already fixed (a stretched flex
+    /// item, a column flex item's main size, a definite `height`).
+    pub block_size: Option<Au>,
+    /// When `block_size` is `None`: the bounds the content block size will be clamped to
+    /// (content box; `Au::MAX` for none).
+    pub min_block_size: Au,
+    pub max_block_size: Au,
+    /// The space phai-layout laid the box out in (its containing block's axes): what its
+    /// percentages resolve against.
+    pub space: ConstraintSpace,
+}
+
+/// What the host found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HostLayoutOutput {
+    /// The block size of the content (before `min_block_size`/`max_block_size`; ignored when
+    /// `block_size` was given).
+    pub content_block_size: Au,
+    /// Baselines from the content box's block-start edge, in the box's own block axis.
+    pub first_baseline: Option<Au>,
+    pub last_baseline: Option<Au>,
+}
+
+/// The host's side of foreign boxes.
+pub trait LayoutHost {
+    /// The box's min-content and max-content content-box sizes in its own inline axis.
+    fn intrinsic_sizes(&self, node: NodeId) -> IntrinsicSizes;
+    /// Lay out what is inside the box under `input`. The host keeps the result: phai-layout
+    /// may call this more than once for a box (measuring, then the final layout) and gives
+    /// back only sizes, so the host matches its kept results to the final fragment's size.
+    fn layout(&self, node: NodeId, input: &HostLayoutInput) -> HostLayoutOutput;
+}
+
+type HostPtr = *const (dyn LayoutHost + 'static);
+
+thread_local! {
+    /// The hosts lent to layout, innermost last, with the tree each is for: a host's layout
+    /// of a foreign box may itself lay out another tree with another host.
+    static HOSTS: RefCell<Vec<(usize, HostPtr)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Run `f` (a layout of `tree`) with `host` answering for the tree's foreign boxes. Without a
+/// host, a foreign box is laid out as an empty box.
+pub fn with_layout_host<S: PhaiStyle, R>(tree: &BoxTree<S>, host: &dyn LayoutHost, f: impl FnOnce() -> R) -> R {
+    struct Pop;
+    impl Drop for Pop {
+        fn drop(&mut self) {
+            HOSTS.with(|h| {
+                h.borrow_mut().pop();
+            });
+        }
+    }
+    let ptr: *const (dyn LayoutHost + '_) = host;
+    // SAFETY: only the lifetime is erased. The pointer is in `HOSTS` only while this call
+    // runs (`Pop` takes it out on return and on unwinding), and `host` outlives the call.
+    let ptr: HostPtr = unsafe { std::mem::transmute::<*const (dyn LayoutHost + '_), HostPtr>(ptr) };
+    HOSTS.with(|h| h.borrow_mut().push((tree_key(tree), ptr)));
+    let _pop = Pop;
+    f()
+}
+
+fn tree_key<S: PhaiStyle>(tree: &BoxTree<S>) -> usize {
+    tree as *const BoxTree<S> as usize
+}
+
+/// Call `f` with the host lent for `tree`, if there is one. The registry is not borrowed while
+/// `f` runs, so the host may lay out other trees.
+fn with_host<S: PhaiStyle, R>(tree: &BoxTree<S>, f: impl FnOnce(&dyn LayoutHost) -> R) -> Option<R> {
+    let key = tree_key(tree);
+    let ptr = HOSTS.with(|h| h.borrow().iter().rev().find(|(k, _)| *k == key).map(|(_, p)| *p))?;
+    // SAFETY: the pointer is in `HOSTS` only while `with_layout_host` for it runs, which is
+    // still on the stack here (this is called from inside its `f`).
+    Some(f(unsafe { &*ptr }))
+}
+
+/// A foreign box's content sizes (sizing.rs, `intrinsic_content_sizes`): the host's, or zero.
+pub(crate) fn foreign_intrinsic_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+    with_host(tree, |h| h.intrinsic_sizes(id)).unwrap_or(IntrinsicSizes::ZERO)
+}
+
+/// Lay out a foreign box: its sizes from its style and `ov` as for a block container (CSS 2.2
+/// §10.3.3, §10.6.3; `stretch` and `fit-content` from the containing block), its content's
+/// block size and baselines from the host.
+pub(crate) fn layout_foreign<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+    let style = tree.style(id);
+    let cb_wm = space.writing_mode;
+    let own_wm = style.writing_mode();
+    let orthogonal = own_wm.is_orthogonal_to(cb_wm);
+    let bm = BoxModel::resolve(style, cb_wm, space.percentage_inline);
+    let sizing = LogicalSizing::from_style(style, cb_wm);
+    let (bp_inline, bp_block) = (bm.border_padding_inline(), bm.border_padding_block());
+    let margin_bs = bm.margin.block_start.unwrap_or_default();
+    let margin_be = bm.margin.block_end.unwrap_or_default();
+
+    // Sizes in the containing block's axes: (inline border box, inline margins), and the
+    // block axis's (preferred, min, max) border-box constraints.
+    let (cb_inline, ms, me, cb_block) = if !orthogonal {
+        let (inline_bb, ms, me) = resolve_inline_size(tree, id, &sizing, &bm, space);
+        let inline_bb = ov.inline.map_or(inline_bb, |v| v.max(bp_inline));
+        let c = resolve_block_constraints(style, &sizing, &bm, space);
+        (Some(inline_bb), ms, me, ov.block_constraints(c, bp_block))
+    } else {
+        // An orthogonal box (css-writing-modes-4 §7.3): its own inline axis is the containing
+        // block's block axis, sized from its style there or fit to its content within the
+        // space there is (the containing block's block size, else the initial containing
+        // block's). Its own block axis is the containing block's inline axis: imposed, fixed
+        // by its style, or its content's.
+        let ms = bm.margin.inline_start.unwrap_or_default();
+        let me = bm.margin.inline_end.unwrap_or_default();
+        let (pref, min, max) = ov.block_constraints(resolve_block_constraints(style, &sizing, &bm, space), bp_block);
+        let own_inline = match pref {
+            Some(v) => clamp(v, min, max).max(bp_block),
+            None => {
+                let avail = space.available_block.unwrap_or_else(|| space.icb_block_extent());
+                let stretch = (avail - margin_bs - margin_be).max(bp_block);
+                let fit = foreign_intrinsic_sizes(tree, id).plus(bp_block).shrink_to_fit(stretch);
+                clamp(fit, min, max).max(bp_block)
+            }
+        };
+        let fixed = ov.inline.or_else(|| {
+            sizing.inline.length_percentage().and_then(|lp| lp.resolve(space.percentage_inline)).map(|v| crate::sizing::to_border_box(v, bp_inline, style.box_sizing()))
+        });
+        let cb_block = (Some(own_inline), own_inline, own_inline);
+        let cb_inline = fixed.map(|v| v.max(bp_inline));
+        (cb_inline, ms, me, cb_block)
+    };
+
+    // The same in the box's own axes, content box.
+    let border_own = bm.border.convert(cb_wm, own_wm);
+    let padding_own = bm.padding.convert(cb_wm, own_wm);
+    let bp_own = bm.border_padding().convert(cb_wm, own_wm);
+    let (own_bp_inline, own_bp_block) = (bp_own.inline_sum(), bp_own.block_sum());
+    let (own_inline_bb, own_block) = if !orthogonal {
+        let (pref, min, max) = cb_block;
+        let inline_bb = cb_inline.unwrap_or(bp_inline);
+        // aspect-ratio (css-sizing-4 §5.1): an auto block size comes from the inline size
+        // through the ratio, in the box `box-sizing` names.
+        let pref = pref.or_else(|| {
+            let r = crate::sizing::used_aspect_ratio(style.aspect_ratio(), None)?;
+            Some(match style.box_sizing() {
+                crate::style::BoxSizing::ContentBox => crate::sizing::ratio_block_from_inline(inline_bb - bp_inline, r, cb_wm) + bp_block,
+                crate::style::BoxSizing::BorderBox => crate::sizing::ratio_block_from_inline(inline_bb, r, cb_wm).max(bp_block),
+            })
+        });
+        (inline_bb, (pref.map(|p| clamp(p, min, max).max(bp_block)), min, max))
+    } else {
+        (cb_block.0.unwrap_or(bp_block), (cb_inline, bp_inline, Au::MAX))
+    };
+    let (block_fixed, block_min, block_max) = own_block;
+    let content = |v: Au| (v - own_bp_block).non_negative();
+    let input = HostLayoutInput {
+        writing_mode: own_wm,
+        inline_size: (own_inline_bb - own_bp_inline).non_negative(),
+        block_size: block_fixed.map(content),
+        min_block_size: content(block_min),
+        max_block_size: if block_max == Au::MAX { Au::MAX } else { content(block_max) },
+        space: *space,
+    };
+    let out = with_host(tree, |h| h.layout(id, &input)).unwrap_or_default();
+    let own_block_bb = match block_fixed {
+        Some(b) => b,
+        None => clamp(out.content_block_size + own_bp_block, block_min, block_max).max(own_bp_block),
+    };
+    let fragment = Fragment {
+        node: id,
+        writing_mode: own_wm,
+        size: LogicalSize::new(own_inline_bb, own_block_bb),
+        border: border_own,
+        padding: padding_own,
+        children: Vec::new(),
+        first_baseline: out.first_baseline.map(|b| b + bp_own.block_start),
+        last_baseline: out.last_baseline.map(|b| b + bp_own.block_start),
+    };
+    LayoutResult {
+        fragment: Arc::new(fragment),
+        margin: LogicalSides::new(ms, me, margin_bs, margin_be),
+        start_margin: CollapsedMargin::new(margin_bs),
+        end_margin: CollapsedMargin::new(margin_be),
+        collapses_through: false,
+    }
+}
+
+/// Lay out `id` (the root of a host's tree, usually a flex container) with its border-box
+/// sizes imposed by the host, as the host's own layout has already sized it: `inline` its
+/// inline size, `block` its block size when the host knows it. Sizes are in `space`'s axes.
+pub fn layout_with_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, inline: Option<Au>, block: Option<Au>) -> LayoutResult {
+    let ov = SizeOverride { inline, block, own_block_from_content: false };
+    crate::block::layout_overridden(tree, id, space, &ov)
+}

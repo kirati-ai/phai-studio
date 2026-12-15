@@ -99,6 +99,8 @@ pub struct Node<S> {
     pub(crate) reusable: Cell<bool>,
     /// A `NodeKind::Run`'s text.
     pub(crate) text: Option<Arc<str>>,
+    /// The host lays out what is inside this box (host.rs).
+    pub(crate) foreign: bool,
 }
 
 /// The box tree.
@@ -145,6 +147,7 @@ impl<S: PhaiStyle> BoxTree<S> {
             float_free: Cell::new(true),
             reusable: Cell::new(true),
             text: None,
+            foreign: false,
         };
         if let Some(i) = self.free.pop() {
             self.nodes[i as usize] = Some(node);
@@ -166,6 +169,19 @@ impl<S: PhaiStyle> BoxTree<S> {
 
     pub fn add_replaced(&mut self, style: S, natural: NaturalSize) -> NodeId {
         self.add(style, NodeKind::Replaced(natural))
+    }
+
+    /// Add a box whose inside the host lays out (host.rs): layout sizes it from its style and
+    /// asks the host for its content.
+    pub fn add_foreign(&mut self, style: S) -> NodeId {
+        let id = self.add(style, NodeKind::Container);
+        self.node_mut(id).foreign = true;
+        id
+    }
+
+    /// Whether the host lays out the inside of `id` (host.rs).
+    pub fn is_foreign(&self, id: NodeId) -> bool {
+        self.node(id).foreign
     }
 
     /// Add a run of text (inline layout): `style` is the text's computed style.

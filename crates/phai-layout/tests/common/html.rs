@@ -25,7 +25,11 @@ const MAX_PER_TEST: u32 = 20;
 fn n(v: f64) -> String {
     let s = format!("{:.4}", v);
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.into() }
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.into()
+    }
 }
 
 fn au(a: Au) -> String {
@@ -158,14 +162,7 @@ pub fn css(s: &Style) -> String {
         (false, Some(r)) => n(r as f64),
     };
     let _ = write!(o, "aspect-ratio:{ar};");
-    let _ = write!(
-        o,
-        "top:{};right:{};bottom:{};left:{};",
-        inset(s.inset.top),
-        inset(s.inset.right),
-        inset(s.inset.bottom),
-        inset(s.inset.left)
-    );
+    let _ = write!(o, "top:{};right:{};bottom:{};left:{};", inset(s.inset.top), inset(s.inset.right), inset(s.inset.bottom), inset(s.inset.left));
     let fd = kw(s.flex_direction);
     let fw = kw(s.flex_wrap);
     let basis = match s.flex_basis {
@@ -190,12 +187,7 @@ pub fn css(s: &Style) -> String {
         if s.column_gap_normal { "normal".to_string() } else { lp(s.column_gap) }
     );
     let vis = kw(s.visibility);
-    let _ = write!(
-        o,
-        "justify-items:{};justify-self:{};visibility:{vis};",
-        self_alignment(s.justify_items),
-        self_alignment(s.justify_self)
-    );
+    let _ = write!(o, "justify-items:{};justify-self:{};visibility:{vis};", self_alignment(s.justify_items), self_alignment(s.justify_self));
     grid_css(s, &mut o);
     font_css(&s.inline, &mut o);
     o
@@ -218,12 +210,7 @@ fn font_css(i: &InlineStyle, o: &mut String) {
     let _ = write!(o, "font-family:Ahem;font-size:{};line-height:{lh};vertical-align:{va};", au(i.font.size));
     // Ahem's glyphs and space are 1 em wide; the test shapers' letters are 0.5 em and their
     // space 0.25 em: letter-spacing and word-spacing take the difference.
-    let _ = write!(
-        o,
-        "letter-spacing:calc(-0.5em + {});word-spacing:calc(-0.25em + {});",
-        au(i.letter_spacing),
-        au(i.word_spacing)
-    );
+    let _ = write!(o, "letter-spacing:calc(-0.5em + {});word-spacing:calc(-0.25em + {});", au(i.letter_spacing), au(i.word_spacing));
     let wrap = match i.text_wrap_mode {
         TextWrapMode::Wrap => "wrap",
         TextWrapMode::NoWrap => "nowrap",
@@ -298,9 +285,7 @@ fn track_size(t: &TrackSize) -> String {
 
 fn ident(name: &str) -> String {
     // Names in the tests are plain identifiers; anything else is escaped as CSS asks.
-    name.chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_string() } else { format!("\\{:x} ", c as u32) })
-        .collect()
+    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_string() } else { format!("\\{:x} ", c as u32) }).collect()
 }
 
 fn track_list(list: &[TrackComponent]) -> String {
@@ -359,11 +344,7 @@ fn grid_css(s: &Style, o: &mut String) {
         }
     };
     let auto = |a: &AutoTracks| a.list().iter().map(track_size).collect::<Vec<_>>().join(" ");
-    let flow = format!(
-        "{}{}",
-        if s.grid_auto_flow.column { "column" } else { "row" },
-        if s.grid_auto_flow.dense { " dense" } else { "" }
-    );
+    let flow = format!("{}{}", if s.grid_auto_flow.column { "column" } else { "row" }, if s.grid_auto_flow.dense { " dense" } else { "" });
     let _ = write!(
         o,
         "grid-template-columns:{};grid-template-rows:{};grid-template-areas:{areas};grid-auto-columns:{};grid-auto-rows:{};grid-auto-flow:{flow};grid-row-start:{};grid-row-end:{};grid-column-start:{};grid-column-end:{};",
@@ -409,11 +390,7 @@ fn text_html(id: NodeId, m: &TextMetrics, out: &mut String) {
             left = left - w;
         }
     }
-    let _ = write!(
-        out,
-        "</span><span style=\"display:inline-block;inline-size:0;block-size:{}\"></span></span>",
-        au(m.baseline)
-    );
+    let _ = write!(out, "</span><span style=\"display:inline-block;inline-size:0;block-size:{}\"></span></span>", au(m.baseline));
 }
 
 /// A replaced box: an SVG image with the natural width, height and ratio given (none of them:
@@ -496,9 +473,7 @@ fn box_html(tree: &BoxTree, id: NodeId, out: &mut String) {
 
 /// The whole tree as a page: `root` is `<html>`.
 pub fn page(tree: &BoxTree, root: NodeId) -> String {
-    let mut out = String::from(
-        "<!DOCTYPE html><html data-n=\"",
-    );
+    let mut out = String::from("<!DOCTYPE html><html data-n=\"");
     let st = tree.style(root);
     let mut root_css = css(st);
     root_css.push_str(no_strut_for_measured_text(tree, root));
@@ -507,11 +482,7 @@ pub fn page(tree: &BoxTree, root: NodeId) -> String {
     if st.overflow_x == Overflow::Visible && st.overflow_y == Overflow::Visible {
         root_css.push_str("overflow:hidden;");
     }
-    let _ = write!(
-        out,
-        "{}\" style=\"{}\"><head><meta charset=\"utf-8\"><style>body{{display:contents}}</style></head><body>",
-        root.0, root_css
-    );
+    let _ = write!(out, "{}\" style=\"{}\"><head><meta charset=\"utf-8\"><style>body{{display:contents}}</style></head><body>", root.0, root_css);
     if let NodeKind::Container = tree.kind(root) {
         children_html(tree, root, &mut out);
     }

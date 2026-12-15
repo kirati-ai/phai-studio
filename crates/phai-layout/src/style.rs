@@ -10,6 +10,7 @@
 use crate::geom::{Au, PhysicalSides, WritingMode};
 pub use crate::style_grid::*;
 pub use crate::style_table::*;
+pub use crate::style_break::*;
 use std::sync::Arc;
 
 /// `<display-outside>` (css-display-3 §2.1).
@@ -546,6 +547,41 @@ pub trait PhaiStyle {
     fn row_span(&self) -> u32 {
         1
     }
+    // Fragmentation (css-break-3) and multi-column layout (css-multicol-1). Initial values by
+    // default.
+    fn break_before(&self) -> BreakBetween {
+        BreakBetween::Auto
+    }
+    fn break_after(&self) -> BreakBetween {
+        BreakBetween::Auto
+    }
+    fn break_inside(&self) -> BreakInside {
+        BreakInside::Auto
+    }
+    /// `orphans` and `widows`: "<integer [1,∞]>", initial 2.
+    fn orphans(&self) -> u32 {
+        2
+    }
+    fn widows(&self) -> u32 {
+        2
+    }
+    fn box_decoration_break(&self) -> BoxDecorationBreak {
+        BoxDecorationBreak::Slice
+    }
+    /// `column-count`; `None` is auto.
+    fn column_count(&self) -> Option<u32> {
+        None
+    }
+    /// `column-width`; `None` is auto.
+    fn column_width(&self) -> ColumnWidth {
+        None
+    }
+    fn column_fill(&self) -> ColumnFill {
+        ColumnFill::Balance
+    }
+    fn column_span(&self) -> ColumnSpan {
+        ColumnSpan::None
+    }
 }
 
 /// A plain style with every property a field, for tests and for the bridge. `Default` gives
@@ -612,6 +648,16 @@ pub struct Style {
     pub border_style: Option<PhysicalSides<BorderStyle>>,
     pub col_span: u32,
     pub row_span: u32,
+    pub break_before: BreakBetween,
+    pub break_after: BreakBetween,
+    pub break_inside: BreakInside,
+    pub orphans: u32,
+    pub widows: u32,
+    pub box_decoration_break: BoxDecorationBreak,
+    pub column_count: Option<u32>,
+    pub column_width: ColumnWidth,
+    pub column_fill: ColumnFill,
+    pub column_span: ColumnSpan,
 }
 
 impl Default for Style {
@@ -675,6 +721,16 @@ impl Default for Style {
             border_style: None,
             col_span: 1,
             row_span: 1,
+            break_before: BreakBetween::Auto,
+            break_after: BreakBetween::Auto,
+            break_inside: BreakInside::Auto,
+            orphans: 2,
+            widows: 2,
+            box_decoration_break: BoxDecorationBreak::Slice,
+            column_count: None,
+            column_width: None,
+            column_fill: ColumnFill::Balance,
+            column_span: ColumnSpan::None,
         }
     }
 }
@@ -860,5 +916,35 @@ impl PhaiStyle for Style {
     }
     fn row_span(&self) -> u32 {
         self.row_span
+    }
+    fn break_before(&self) -> BreakBetween {
+        self.break_before
+    }
+    fn break_after(&self) -> BreakBetween {
+        self.break_after
+    }
+    fn break_inside(&self) -> BreakInside {
+        self.break_inside
+    }
+    fn orphans(&self) -> u32 {
+        self.orphans
+    }
+    fn widows(&self) -> u32 {
+        self.widows
+    }
+    fn box_decoration_break(&self) -> BoxDecorationBreak {
+        self.box_decoration_break
+    }
+    fn column_count(&self) -> Option<u32> {
+        self.column_count
+    }
+    fn column_width(&self) -> ColumnWidth {
+        self.column_width
+    }
+    fn column_fill(&self) -> ColumnFill {
+        self.column_fill
+    }
+    fn column_span(&self) -> ColumnSpan {
+        self.column_span
     }
 }

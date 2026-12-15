@@ -7,6 +7,7 @@
 //! the host's fonts on Windows, on Phai OS and in tests (`SimpleShaper` here; the tests have
 //! one with a small Thai word list).
 
+use crate::bidi::{BidiClass, Bracket};
 use crate::geom::Au;
 use crate::style::LengthPercentage;
 
@@ -85,6 +86,108 @@ pub trait TextShaper {
     /// order. White space is ordinary text here: a break after a space is before the next
     /// character. U+FFFC stands for an atomic inline.
     fn break_opportunities(&self, text: &[char], options: BreakOptions, out: &mut Vec<u32>);
+
+    /// Shape `text` for a vertical line (css-writing-modes-4 §5.1, vertical typographic mode)
+    /// with this `text-orientation`: each advance is along the line. "upright typesetting:
+    /// Typographic character units are individually typeset upright in vertical lines with
+    /// vertical font metrics. The UA must synthesize vertical font metrics for fonts that lack
+    /// them"; sideways ones are "typeset sideways, i.e. 90° clockwise from their standard
+    /// orientation in horizontal text", with their horizontal advances. The default typesets
+    /// ideographs, kana and Hangul upright in `mixed` (Vertical_Orientation U, roughly: UTR
+    /// #50) and everything in `upright`, each 1em long, and the rest as `shape` does.
+    fn shape_vertical(&self, text: &str, font: FontKey, orientation: TextOrientation, out: &mut Vec<ShapedChar>) {
+        let start = out.len();
+        self.shape(text, font, out);
+        if orientation == TextOrientation::Sideways {
+            return;
+        }
+        for (sc, c) in out[start..].iter_mut().zip(text.chars()) {
+            let upright = orientation == TextOrientation::Upright || is_ideographic(c);
+            if upright && sc.cluster_start && !c.is_whitespace() {
+                sc.advance = font.size;
+            }
+        }
+    }
+
+    /// The character's Bidi_Class (UAX #9 Table 4, from the Unicode Character Database), for
+    /// the bidirectional algorithm (`bidi.rs`). The default knows the common scripts
+    /// (`default_bidi_class`); a host with the UCD gives every character's.
+    fn bidi_class(&self, c: char) -> BidiClass {
+        default_bidi_class(c)
+    }
+
+    /// The character's Bidi_Paired_Bracket_Type and pair (UAX #9 BD14), canonical equivalents
+    /// sharing one identity, for rule N0. The default knows the common brackets.
+    fn bidi_bracket(&self, c: char) -> Option<Bracket> {
+        default_bidi_bracket(c)
+    }
+}
+
+/// Bidi_Class for the common scripts (UAX #9 Table 4, after DerivedBidiClass.txt): Hebrew
+/// and the other right-to-left scripts R, Arabic, Syriac and Thaana AL, Arabic-Indic digits
+/// AN, ASCII digits EN, the separators and terminators, white space, controls, the explicit
+/// formatting characters, marks NSM; other letters L and other symbols ON.
+pub fn default_bidi_class(c: char) -> BidiClass {
+    use BidiClass::*;
+    let u = c as u32;
+    match u {
+        0x0A | 0x0D | 0x1C..=0x1E | 0x85 | 0x2029 => B,
+        0x09 | 0x0B | 0x1F => S,
+        0x0C | 0x20 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x205F | 0x3000 => WS,
+        0x00..=0x08 | 0x0E..=0x1B | 0x7F..=0x84 | 0x86..=0x9F | 0xAD | 0x180E | 0x200B..=0x200D | 0x2060..=0x2064 | 0x206A..=0x206F | 0xFEFF => BN,
+        0x200E => L,
+        0x200F => R,
+        0x061C => AL,
+        0x202A => LRE,
+        0x202B => RLE,
+        0x202C => PDF,
+        0x202D => LRO,
+        0x202E => RLO,
+        0x2066 => LRI,
+        0x2067 => RLI,
+        0x2068 => FSI,
+        0x2069 => PDI,
+        0x30..=0x39 | 0xB2 | 0xB3 | 0xB9 | 0x06F0..=0x06F9 | 0x2070 | 0x2074..=0x2079 | 0x2080..=0x2089 | 0xFF10..=0xFF19 => EN,
+        0x2B | 0x2D | 0x207A | 0x207B | 0x208A | 0x208B | 0x2212 | 0xFB29 | 0xFE62 | 0xFE63 | 0xFF0B | 0xFF0D => ES,
+        0x23..=0x25 | 0xA2..=0xA5 | 0xB0 | 0xB1 | 0x058F | 0x0609 | 0x060A | 0x066A | 0x09F2 | 0x09F3 | 0x0E3F | 0x17DB | 0x2030..=0x2034
+        | 0x20A0..=0x20CF | 0x212E | 0x2213 | 0xFE5F | 0xFE69 | 0xFE6A | 0xFF03..=0xFF05 | 0xFFE0 | 0xFFE1 | 0xFFE5 | 0xFFE6 => ET,
+        0x0600..=0x0605 | 0x0660..=0x0669 | 0x066B | 0x066C | 0x06DD | 0x0890 | 0x0891 | 0x08E2 | 0x10D30..=0x10D39 | 0x10E60..=0x10E7E => AN,
+        0x2C | 0x2E | 0x2F | 0x3A | 0xA0 | 0x060C | 0x202F | 0x2044 | 0xFE50 | 0xFE52 | 0xFE55 | 0xFF0C | 0xFF0E | 0xFF0F | 0xFF1A => CS,
+        _ if is_combining(c) && !matches!(u, 0x200C | 0x200D) => NSM,
+        0x0591..=0x05C7 if !matches!(u, 0x05BE | 0x05C0 | 0x05C3 | 0x05C6) => NSM,
+        0x0590..=0x05FF | 0x07C0..=0x085F | 0xFB1D..=0xFB4F | 0x10800..=0x10CFF | 0x10D40..=0x10EBF | 0x10F00..=0x10F2F | 0x1E800..=0x1EC6F => R,
+        0x0600..=0x07BF | 0x0860..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFE | 0x10D00..=0x10D2F | 0x10F30..=0x10F6F | 0x1EC70..=0x1EFFF => AL,
+        _ if c.is_alphanumeric() || is_south_east_asian(c) || is_ideographic(c) => L,
+        _ => ON,
+    }
+}
+
+/// The paired brackets of BidiBrackets.txt that are in common use: ASCII, the CJK corner and
+/// angle brackets (U+2329 and U+232A canonically equivalent to U+3008 and U+3009), the
+/// full-width forms, the Tibetan and Ogham ones and the mathematical white brackets.
+pub fn default_bidi_bracket(c: char) -> Option<Bracket> {
+    let u = c as u32;
+    let (open, opening) = match u {
+        0x28 | 0x5B | 0x7B | 0x0F3A | 0x0F3C | 0x169B | 0x2045 | 0x207D | 0x208D | 0x2308 | 0x230A | 0x2768 | 0x276A | 0x276C
+        | 0x276E | 0x2770 | 0x2772 | 0x2774 | 0x27C5 | 0x27E6 | 0x27E8 | 0x27EA | 0x27EC | 0x27EE | 0x2983 | 0x2985 | 0x2987
+        | 0x2989 | 0x298B | 0x2991 | 0x2993 | 0x2995 | 0x2997 | 0x29D8 | 0x29DA | 0x29FC | 0x2E22 | 0x2E24
+        | 0x2E26 | 0x2E28 | 0x3008 | 0x300A | 0x300C | 0x300E | 0x3010 | 0x3014 | 0x3016 | 0x3018 | 0x301A | 0xFE59 | 0xFE5B
+        | 0xFE5D | 0xFF08 | 0xFF3B | 0xFF5B | 0xFF5F | 0xFF62 => (u, true),
+        0x2329 => (0x3008, true),
+        0x232A => (0x3008, false),
+        0x29 => (0x28, false),
+        0x5D => (0x5B, false),
+        0x7D => (0x7B, false),
+        0x0F3B | 0x0F3D | 0x169C | 0x2046 | 0x207E | 0x208E | 0x2309 | 0x230B | 0x2769 | 0x276B | 0x276D | 0x276F | 0x2771
+        | 0x2773 | 0x2775 | 0x27C6 | 0x27E7 | 0x27E9 | 0x27EB | 0x27ED | 0x27EF | 0x2984 | 0x2986 | 0x2988 | 0x298A | 0x298C
+        | 0x2992 | 0x2994 | 0x2996 | 0x2998 | 0x29D9 | 0x29DB | 0x29FD | 0x2E23 | 0x2E25 | 0x2E27 | 0x2E29
+        | 0x3009 | 0x300B | 0x300D | 0x300F | 0x3011 | 0x3015 | 0x3017 | 0x3019 | 0x301B | 0xFE5A | 0xFE5C | 0xFE5E | 0xFF09
+        | 0xFF60 | 0xFF63 => (u - 1, false),
+        0xFF3D => (0xFF3B, false),
+        0xFF5D => (0xFF5B, false),
+        _ => return None,
+    };
+    Some(Bracket { id: open, opening })
 }
 
 /// A shaper with no fonts: every character half an em wide, spaces a quarter, marks zero;
@@ -310,6 +413,67 @@ impl Default for TabSize {
     }
 }
 
+/// `unicode-bidi` (css-writing-modes-4 §2.2). Not inherited: a box's own.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum UnicodeBidi {
+    /// "The box does not open an additional level of embedding".
+    #[default]
+    Normal,
+    /// "creates a directional embedding by opening an additional level of embedding".
+    Embed,
+    /// "bidi-isolates its contents".
+    Isolate,
+    /// "puts the box's immediate inline content in a directional override".
+    BidiOverride,
+    /// "combines the isolation behavior of isolate with the directional override behavior".
+    IsolateOverride,
+    /// As isolate, with the direction found "by following the heuristic in rules P2 and P3".
+    Plaintext,
+}
+
+/// `text-orientation` (css-writing-modes-4 §5.1): glyphs in vertical typographic mode.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum TextOrientation {
+    /// "Typographic character units from horizontal-only scripts are typeset sideways ...
+    /// Typographic character units from vertical scripts are typeset with their intrinsic
+    /// orientation."
+    #[default]
+    Mixed,
+    /// "Typographic character units from horizontal-only scripts are typeset upright".
+    Upright,
+    /// "Causes text to be typeset as if in a horizontal layout, but rotated 90° clockwise."
+    Sideways,
+}
+
+/// `text-combine-upright` (css-writing-modes-4 §9.1).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum TextCombineUpright {
+    #[default]
+    None,
+    /// "Attempt to typeset horizontally all consecutive typographic character units within
+    /// the box such that they take up the space of a single typographic character unit".
+    All,
+    /// `digits <integer>`: "sequences of consecutive ASCII digits (U+0030–U+0039) that have as
+    /// many or fewer characters than the specified integer" (2 to 4).
+    Digits(u8),
+}
+
+/// `text-justify` (css-text-3 §7.4).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum TextJustify {
+    /// "The UA determines the justification algorithm to follow": here word separators, and
+    /// between the letters of scripts written without spaces (CJK, Thai and the other South
+    /// East Asian scripts) where a line has no word separator.
+    #[default]
+    Auto,
+    /// "there are no justification opportunities within the text".
+    None,
+    /// "adjusts spacing at word separators only".
+    InterWord,
+    /// "adjusts spacing between each pair of adjacent typographic character units".
+    InterCharacter,
+}
+
 /// The text properties inline layout reads from a box. Most are inherited: the host gives
 /// each box its computed values.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -331,6 +495,12 @@ pub struct InlineStyle {
     pub line_break: LineBreak,
     pub overflow_wrap: OverflowWrap,
     pub tab_size: TabSize,
+    /// Not inherited (the direction is the box's `WritingMode`).
+    pub unicode_bidi: UnicodeBidi,
+    pub text_orientation: TextOrientation,
+    /// Not inherited.
+    pub text_combine_upright: TextCombineUpright,
+    pub text_justify: TextJustify,
 }
 
 impl InlineStyle {
@@ -350,6 +520,10 @@ impl InlineStyle {
         line_break: LineBreak::Auto,
         overflow_wrap: OverflowWrap::Normal,
         tab_size: TabSize::Spaces(8.0),
+        unicode_bidi: UnicodeBidi::Normal,
+        text_orientation: TextOrientation::Mixed,
+        text_combine_upright: TextCombineUpright::None,
+        text_justify: TextJustify::Auto,
     };
 
     /// `white-space: normal | pre | nowrap | pre-wrap | pre-line | break-spaces` (css-text-4
@@ -388,4 +562,10 @@ pub struct TextPiece {
     /// The text to draw, after white space processing (collapsed spaces gone, a collapsed
     /// segment break made a space, spaces trimmed at the line's ends left out).
     pub text: String,
+    /// Its bidi embedding level (UAX #9): odd is right to left, for the renderer's shaping
+    /// and mirroring (L4).
+    pub level: u8,
+    /// A `text-combine-upright` composition: its text is set horizontally in a 1em square
+    /// (the fragment), compressed to fit (css-writing-modes-4 §9.1.3).
+    pub combined: bool,
 }
