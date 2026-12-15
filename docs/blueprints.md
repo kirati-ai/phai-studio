@@ -57,7 +57,7 @@
 - **ทำอะไร:** Rust บนเว็บแบบ PHP: หน้า `.phs` คอมไพล์เป็น Rust รันด้วย `phs` (FastCGI หรือ HTTP ของตัวเอง) บน Linux ใดก็ได้ แปลงโปรแกรม PHP เดิมมาได้ (แปลงโค้ดไผ่) ส่วนที่ PHP เดิมต้องมีอยู่ในชั้นเข้ากันได้ที่เปิดเองรายเว็บ
 - **ได้อะไร:** หลังบ้านของทุกโปรแกรมไผ่บนเว็บ เร็วและปลอดภัยแบบ Rust ย้ายเว็บ PHP เดิมมาได้
 - **ใช้จาก:** phai-http, phai-tls, phai-ssh ของ phai-os (ไม่มีชุดของตัวเอง)
-- **แบบ:** `phai-phs/docs/blueprint.md`, `phai-phs/docs/convert-blueprint.md` (`docs/phs_blueprint.md` ของ Studio รวมเข้าไปที่นั่น)
+- **แบบ:** `phai-phs/docs/blueprint.md`, `phai-phs/docs/convert-blueprint.md` · ส่วนที่เป็นของ Studio (เว็บฟอร์มเขียนเป็น `.phs`): `phai-studio/docs/phs_blueprint.md`
 
 ### บัญชีไผ่ · Phai ERP
 - **ทำอะไร:** ระบบบัญชีและงานของออฟฟิศไทยบนเว็บ (MIT) กำลังย้ายจาก PHP มา PHS
