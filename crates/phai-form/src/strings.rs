@@ -73,6 +73,13 @@ pub fn words_of(f: &FormFile) -> Vec<Word> {
     }
     for c in crate::surface::shown_controls(f) {
         let w = control_words(&c);
+        // a ribbon: a word a command, not its whole text (phai_surface::ribbon::words_keys)
+        if c.kind == Kind::Panel && c.class.as_deref().is_some_and(|k| k.split_whitespace().any(|k| k == "ribbon")) {
+            for (key, first) in phai_surface::ribbon::words_keys(&phai_surface::ribbon::parse(&w), &c.id) {
+                out.push(Word { key, first, en: None });
+            }
+            continue;
+        }
         if !w.is_empty() {
             out.push(Word { key: format!("{}.Text", c.id), first: w, en: c.word("text_en").filter(|s| !s.is_empty()).map(str::to_string) });
         }
@@ -80,9 +87,80 @@ pub fn words_of(f: &FormFile) -> Vec<Word> {
     for m in &f.menu {
         menu_words(&mut out, &menu_name(&m.label), &m.items, "");
     }
+    dialog_words(&mut out, f);
+    sheet_words(&mut out, f);
     let mut seen = std::collections::HashSet::new();
     out.retain(|w| seen.insert(w.key.clone()));
     out
+}
+
+/// A dialog's part's key (`dialog.<dialog>.<id>`; a part with no id by its place, `dialog.<dialog>.p1.r2.c1`).
+pub fn dialog_part_key(dialog: &str, page: usize, row: usize, col: usize, id: &str) -> String {
+    if id.is_empty() || !phai_surface::words::is_key(id) {
+        format!("dialog.{dialog}.p{}.r{}.c{}", page + 1, row + 1, col + 1)
+    } else {
+        format!("dialog.{dialog}.{id}")
+    }
+}
+
+/// A Backstage piece's key (`sheet.<sheet>.<id>`; a piece with no id by its place, `sheet.<sheet>.n3`).
+pub fn sheet_piece_key(sheet: &str, n: usize, id: &str) -> String {
+    if id.is_empty() || !phai_surface::words::is_key(id) {
+        format!("sheet.{sheet}.n{}", n + 1)
+    } else {
+        format!("sheet.{sheet}.{id}")
+    }
+}
+
+/// The form's windows' words (2026-12-15, เอกสารไผ่'s session, for its English): each dialog's title, its two
+/// buttons, its pages' names, and each part's label, hint and rows (`.items`, a row a line).
+fn dialog_words(out: &mut Vec<Word>, f: &FormFile) {
+    let mut put = |key: String, first: &str| {
+        if !first.is_empty() {
+            out.push(Word { key, first: first.to_string(), en: None });
+        }
+    };
+    for d in &f.dialog {
+        let n = &d.name;
+        put(format!("dialog.{n}.Title"), &d.title);
+        put(format!("dialog.{n}.ok"), d.ok.as_deref().unwrap_or("ตกลง"));
+        put(format!("dialog.{n}.cancel"), d.cancel.as_deref().unwrap_or("ยกเลิก"));
+        for (pi, p) in d.page.iter().enumerate() {
+            put(format!("dialog.{n}.page{}", pi + 1), &p.label);
+            for (ri, row) in p.rows.iter().enumerate() {
+                for (ci, x) in row.iter().enumerate() {
+                    let k = dialog_part_key(n, pi, ri, ci, &x.id);
+                    put(k.clone(), &x.label);
+                    put(format!("{k}.hint"), &x.hint);
+                    put(format!("{k}.auto"), &x.auto);
+                    if !x.items.is_empty() && x.items.iter().any(|i| needs_words(i)) {
+                        put(format!("{k}.items"), &x.items.join("\n"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The form's Backstage pages' words: each piece's label, hint, title and choices.
+fn sheet_words(out: &mut Vec<Word>, f: &FormFile) {
+    let mut put = |key: String, first: &str| {
+        if !first.is_empty() {
+            out.push(Word { key, first: first.to_string(), en: None });
+        }
+    };
+    for s in &f.sheet {
+        for (i, p) in s.pieces.iter().enumerate() {
+            let k = sheet_piece_key(&s.name, i, &p.id);
+            put(k.clone(), &p.label);
+            put(format!("{k}.hint"), &p.hint);
+            put(format!("{k}.title"), &p.title);
+            for (j, c) in p.choices.iter().enumerate() {
+                put(format!("{k}.c{}", j + 1), &c.words);
+                put(format!("{k}.c{}.detail", j + 1), &c.detail);
+            }
+        }
+    }
 }
 
 /// The form's words in `lang` as Studio builds them into its `_ui.rs`: the table's (`src`, the

@@ -497,6 +497,89 @@ pub fn spec(text: &str) -> Rc<Spec> {
     })
 }
 
+/// The keys of a ribbon's words in a form's string table (docs/phaiform.md "ตารางคำ"), for the ribbon control
+/// `id`: each tab's name `<id>.tab1`, each group's `<id>.tab1.g2`, each command's words `<id>.<command>` and its
+/// tip's short words `<id>.<command>.about` (a box's words are what it shows, a font's name: not translated).
+/// Each with the first language's words, in order (2026-12-15, เอกสารไผ่'s session, for its English).
+pub fn words_keys(spec: &Spec, id: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (i, t) in spec.tabs.iter().enumerate() {
+        out.push((format!("{id}.tab{}", i + 1), t.name.clone()));
+        for (j, g) in t.groups.iter().enumerate() {
+            out.push((format!("{id}.tab{}.g{}", i + 1, j + 1), g.name.clone()));
+            let mut item = |it: &Item| {
+                if !it.id.is_empty() && it.size != Size::Box {
+                    out.push((format!("{id}.{}", it.id), it.words.clone()));
+                }
+                if !it.id.is_empty() {
+                    out.push((format!("{id}.{}.about", it.id), it.about.clone()));
+                }
+            };
+            for c in &g.columns {
+                match c {
+                    Column::Big(it) => item(it),
+                    Column::Rows(rows) => rows.iter().flatten().for_each(&mut item),
+                    Column::Gallery(_) => {}
+                }
+            }
+        }
+    }
+    out.retain(|(k, w)| !w.is_empty() && crate::words::is_key(k));
+    out
+}
+
+/// The ribbon of these words in the language of `table` (a form's, `live.words`; none: as written), read once.
+/// Every place that reads a ribbon reads it here, so what is drawn and what is clicked are the same words.
+pub fn spec_in(text: &str, table: Option<crate::words::Table>, id: &str) -> Rc<Spec> {
+    let Some(t) = table else { return spec(text) };
+    let key = format!("{:p}\u{1}{id}\u{1}{text}", t.as_ptr());
+    READ.with(|m| {
+        if let Some(s) = m.borrow().get(&key) {
+            return Some(s.clone());
+        }
+        None
+    })
+    .unwrap_or_else(|| {
+        let mut s = (*spec(text)).clone();
+        let w = |k: String, first: &mut String| {
+            if let Some(v) = crate::words::find(t, &k) {
+                *first = v.to_string();
+            }
+        };
+        for (i, tab) in s.tabs.iter_mut().enumerate() {
+            w(format!("{id}.tab{}", i + 1), &mut tab.name);
+            for (j, g) in tab.groups.iter_mut().enumerate() {
+                w(format!("{id}.tab{}.g{}", i + 1, j + 1), &mut g.name);
+                let mut item = |it: &mut Item| {
+                    if it.id.is_empty() {
+                        return;
+                    }
+                    if it.size != Size::Box {
+                        w(format!("{id}.{}", it.id), &mut it.words);
+                    }
+                    w(format!("{id}.{}.about", it.id), &mut it.about);
+                };
+                for c in &mut g.columns {
+                    match c {
+                        Column::Big(it) => item(it),
+                        Column::Rows(rows) => rows.iter_mut().flatten().for_each(&mut item),
+                        Column::Gallery(_) => {}
+                    }
+                }
+            }
+        }
+        let s = Rc::new(s);
+        READ.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() >= 16 {
+                m.clear();
+            }
+            m.insert(key, s.clone());
+        });
+        s
+    })
+}
+
 /// A drawn ribbon: where it was, and each part's place.
 #[derive(Debug, Clone, Default)]
 pub struct Placed {
@@ -1548,6 +1631,25 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_ribbon_in_another_language_is_its_commands_words_from_the_table() {
+        // 2026-12-15, เอกสารไผ่'s session: a word a command, so the ribbon may change and its English follow
+        let text = "[หน้าแรก | ^H]\nคลิปบอร์ด\n  big paste | วาง | paste | ^V | ? วางสิ่งที่คัดลอก\n  small cut | ตัด | cut\nแบบอักษร\n  box font_name | TH Sarabun New | 150\n";
+        let keys = words_keys(&parse(text), "ribbon");
+        let names: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
+        assert_eq!(names, ["ribbon.tab1", "ribbon.tab1.g1", "ribbon.paste", "ribbon.paste.about", "ribbon.cut", "ribbon.tab1.g2"], "a box's words are what it shows: none");
+        let t: crate::words::Table = &[("ribbon.paste", "Paste"), ("ribbon.paste.about", "Paste what was copied"), ("ribbon.tab1", "Home"), ("ribbon.tab1.g1", "Clipboard")];
+        let en = spec_in(text, Some(t), "ribbon");
+        assert_eq!(en.tabs[0].name, "Home");
+        assert_eq!(en.tabs[0].groups[0].name, "Clipboard");
+        assert_eq!(en.words_of("paste").as_deref(), Some("Paste"));
+        assert_eq!(en.words_of("cut").as_deref(), Some("ตัด"), "not translated yet: its own words");
+        assert_eq!(en.tabs[0].groups[1].name, "แบบอักษร");
+        assert_eq!(spec_in(text, None, "ribbon").words_of("paste").as_deref(), Some("วาง"));
+        assert_eq!(spec(text).words_of("paste").as_deref(), Some("วาง"), "the Thai one is not changed by the English");
+        assert!(Rc::ptr_eq(&en, &spec_in(text, Some(t), "ribbon")), "read once");
+    }
 
     /// The glass body is a row of one colour each, every row of it once, top to bottom, darker as it goes
     /// down (a ribbon of any height, none at all, one row): no pixel of it asked for one by one.

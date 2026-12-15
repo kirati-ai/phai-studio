@@ -406,8 +406,9 @@ pub fn generate_with(f: &FormFile, from: &str, theme_files: &[(String, String)],
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
     menus(w, f);
-    dialogs(w, f);
-    sheets(w, f);
+    // a form with words in other languages: its windows take the program's language (words::language())
+    dialogs(w, f, !langs.is_empty());
+    sheets(w, f, !langs.is_empty());
     let clicks = clicks(f);
     let _ = writeln!(w, "/// What its controls do: the method each click calls, given the control clicked (as WinForms'");
     let _ = writeln!(w, "/// sender: buttons may share a method). Each does nothing until the program says.");
@@ -552,7 +553,16 @@ fn menus(w: &mut String, f: &FormFile) {
 }
 
 /// The form's settings windows (`[[dialog]]`), each a function giving the window as designed.
-fn dialogs(w: &mut String, f: &FormFile) {
+/// A form's words as code: the literal, or with tables (`tables`) its look-up in the program's language (`t`).
+fn worded(tables: bool, key: &str, first: &str) -> String {
+    if tables && !first.is_empty() {
+        format!("phai_surface::words::word(t, {}, {})", lit(key), lit(first))
+    } else {
+        lit(first)
+    }
+}
+
+fn dialogs(w: &mut String, f: &FormFile, tables: bool) {
     let num = |v: f64| {
         let s = format!("{v:?}");
         if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") { s } else { format!("{s}.0") }
@@ -561,15 +571,23 @@ fn dialogs(w: &mut String, f: &FormFile) {
         let _ = writeln!(w, "/// The window \"{}\" as designed: its pages, then its two buttons (ids `{}:cancel`, `{}:ok`).", d.title.replace(['\n', '\r'], " "), d.name, d.name);
         let _ = writeln!(w, "pub fn dialog_{}() -> phai_surface::Dialog {{", d.name);
         let _ = writeln!(w, "    use phai_surface::dialogparts::{{Page, Part}};");
+        if tables {
+            let _ = writeln!(w, "    let t = words(&phai_surface::words::language());");
+        }
+        let n = &d.name;
         let _ = writeln!(w, "    let pages = vec![");
-        for p in &d.page {
-            let _ = writeln!(w, "        Page::new({})", lit(&p.label));
-            for row in &p.rows {
+        for (pi, p) in d.page.iter().enumerate() {
+            let _ = writeln!(w, "        Page::new({})", worded(tables, &format!("dialog.{n}.page{}", pi + 1), &p.label));
+            for (ri, row) in p.rows.iter().enumerate() {
                 let parts: Vec<String> = row
                     .iter()
-                    .map(|x| {
-                        let (id, label) = (lit(&x.id), lit(&x.label));
-                        let items = format!("[{}]", x.items.iter().map(|i| lit(i)).collect::<Vec<_>>().join(", "));
+                    .enumerate()
+                    .map(|(ci, x)| {
+                        let key = crate::strings::dialog_part_key(n, pi, ri, ci, &x.id);
+                        let (id, label) = (lit(&x.id), worded(tables, &key, &x.label));
+                        let listed = x.items.iter().map(|i| lit(i)).collect::<Vec<_>>().join(", ");
+                        let translated = tables && x.items.iter().any(|i| crate::strings::needs_words(i));
+                        let items = if translated { format!("phai_surface::words::items(t, {}, &[{listed}])", lit(&format!("{key}.items"))) } else { format!("[{listed}]") };
                         let chosen = x.chosen.map(|c| format!("Some({c})")).unwrap_or_else(|| "None".into());
                         let (step, min, max) = (num(x.step.unwrap_or(1.0)), num(x.min.unwrap_or(0.0)), num(x.max.unwrap_or(f64::from(i32::MAX))));
                         let mut s = match x.kind.as_str() {
@@ -584,8 +602,9 @@ fn dialogs(w: &mut String, f: &FormFile) {
                             },
                             "choice" => format!("Part::choice({id}, {label}, &{items}, {chosen})"),
                             // a list the program fills (the fonts on the machine) may be designed empty
+                            "list" if translated => format!("Part::list({id}, {label}, {items}.into_iter().map(str::to_string).collect(), {chosen}, {}, {})", x.rows.max(1), x.faces),
                             "list" => format!("Part::list({id}, {label}, vec![{}], {chosen}, {}, {})", x.items.iter().map(|i| format!("{}.to_string()", lit(i))).collect::<Vec<_>>().join(", "), x.rows.max(1), x.faces),
-                            "colour" => format!("Part::colour({id}, {label}, None, {})", lit(&x.auto)),
+                            "colour" => format!("Part::colour({id}, {label}, None, {})", worded(tables, &format!("{key}.auto"), &x.auto)),
                             "tick" => format!("Part::tick({id}, {label}, {})", x.on),
                             "button" => format!("Part::button({id}, {label})"),
                             _ => format!("Part::own({id}, {label}, {})", x.rows.max(1)),
@@ -597,7 +616,7 @@ fn dialogs(w: &mut String, f: &FormFile) {
                             s.push_str(".off(true)");
                         }
                         if x.kind == "list" && !x.hint.is_empty() {
-                            s.push_str(&format!(".hint({})", lit(&x.hint)));
+                            s.push_str(&format!(".hint({})", worded(tables, &format!("{key}.hint"), &x.hint)));
                         }
                         if x.mixed && x.kind == "tick" {
                             s.push_str(".mixed(false)");
@@ -617,8 +636,9 @@ fn dialogs(w: &mut String, f: &FormFile) {
         }
         let _ = writeln!(w, "    ];");
         let (cancel, ok) = (d.cancel.as_deref().unwrap_or("ยกเลิก"), d.ok.as_deref().unwrap_or("ตกลง"));
-        let _ = writeln!(w, "    let mut d = phai_surface::Dialog::with_pages({}, pages, {}, {}, {});", lit(&d.title), d.width, lit(cancel), lit(ok));
-        let _ = writeln!(w, "    d.buttons = vec![({}.to_string(), {}.to_string()), ({}.to_string(), {}.to_string())];", lit(&format!("{}:cancel", d.name)), lit(cancel), lit(&format!("{}:ok", d.name)), lit(ok));
+        let (title, cancel, ok) = (worded(tables, &format!("dialog.{n}.Title"), &d.title), worded(tables, &format!("dialog.{n}.cancel"), cancel), worded(tables, &format!("dialog.{n}.ok"), ok));
+        let _ = writeln!(w, "    let mut d = phai_surface::Dialog::with_pages({title}, pages, {}, {cancel}, {ok});", d.width);
+        let _ = writeln!(w, "    d.buttons = vec![({}.to_string(), {cancel}.to_string()), ({}.to_string(), {ok}.to_string())];", lit(&format!("{}:cancel", d.name)), lit(&format!("{}:ok", d.name)));
         if d.top != 0 {
             let _ = writeln!(w, "    d.top = {};", d.top);
         }
@@ -629,7 +649,7 @@ fn dialogs(w: &mut String, f: &FormFile) {
 }
 
 /// The form's Backstage pages (`[[sheet]]`), each a function giving the page as designed.
-fn sheets(w: &mut String, f: &FormFile) {
+fn sheets(w: &mut String, f: &FormFile, tables: bool) {
     let num = |v: f64| {
         let s = format!("{v:?}");
         if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") { s } else { format!("{s}.0") }
@@ -639,17 +659,27 @@ fn sheets(w: &mut String, f: &FormFile) {
         let _ = writeln!(w, "pub fn sheet_{}() -> phai_surface::backstage::Sheet {{", s.name);
         let _ = writeln!(w, "    #[allow(unused_imports)]");
         let _ = writeln!(w, "    use phai_surface::backstage::{{Choice, Piece, Sheet}};");
+        if tables {
+            let _ = writeln!(w, "    let t = words(&phai_surface::words::language());");
+            let _ = writeln!(w, "    let _ = t;");
+        }
         let _ = writeln!(w, "    Sheet::new({})", lit(&s.name));
-        for p in &s.pieces {
-            let (id, label) = (lit(&p.id), lit(&p.label));
+        for (i, p) in s.pieces.iter().enumerate() {
+            let key = crate::strings::sheet_piece_key(&s.name, i, &p.id);
+            let (id, label) = (lit(&p.id), worded(tables, &key, &p.label));
             let mut piece = match p.kind.as_str() {
                 "heading" => format!("Piece::heading({label})"),
                 "words" => format!("Piece::words({label})"),
                 "big" => format!("Piece::big({id}, {label}, {})", lit(&p.icon)),
                 "number" => format!("Piece::number({id}, {label}, {}, {}, {})", num(p.value.unwrap_or(0.0)), num(p.min.unwrap_or(0.0)), num(p.max.unwrap_or(f64::from(i32::MAX)))),
-                "text" => format!("Piece::text({id}, {label}, {}, {})", lit(&p.text), lit(&p.hint)),
+                "text" => format!("Piece::text({id}, {label}, {}, {})", lit(&p.text), worded(tables, &format!("{key}.hint"), &p.hint)),
                 "pick" => {
-                    let rows: Vec<String> = p.choices.iter().map(|c| format!("Choice::new({}, {}, {})", lit(&c.icon), lit(&c.words), lit(&c.detail))).collect();
+                    let rows: Vec<String> = p
+                        .choices
+                        .iter()
+                        .enumerate()
+                        .map(|(j, c)| format!("Choice::new({}, {}, {})", lit(&c.icon), worded(tables, &format!("{key}.c{}", j + 1), &c.words), worded(tables, &format!("{key}.c{}.detail", j + 1), &c.detail)))
+                        .collect();
                     format!("Piece::pick({id}, vec![{}], {})", rows.join(", "), p.chosen)
                 }
                 _ => format!("Piece::link({id}, {label})"),
@@ -659,7 +689,7 @@ fn sheets(w: &mut String, f: &FormFile) {
                 piece.push_str(&format!(".named({id})"));
             }
             if p.kind == "words" && !p.title.is_empty() {
-                piece.push_str(&format!(".titled({})", lit(&p.title)));
+                piece.push_str(&format!(".titled({})", worded(tables, &format!("{key}.title"), &p.title)));
             }
             if p.beside {
                 piece.push_str(".beside()");
@@ -866,6 +896,36 @@ maximized = false
     /// A menu designed in the form (a web browser's ⋮): rows with icons and keys, lines, and a row
     /// of small buttons with words only among them, written as a function the program opens.
     #[test]
+    fn tables_reach_windows_and_backstage_pages() {
+        // 2026-12-15, เอกสารไผ่'s session (spec-bai 1187): a form with words in other languages gets its windows' and
+        // its Backstage pages' words in them too, in the language the program shows
+        let src = format!(
+            "{SRC}\n[[menu]]\nlabel = \"main\"\nitems = [{{ id = \"new_tab\", label = \"แท็บใหม่\", label_en = \"New tab\" }}]\n\n[[dialog]]\nname = \"zoom\"\ntitle = \"ย่อ/ขยาย\"\nwidth = 300\n[[dialog.page]]\nlabel = \"ทั่วไป\"\nrows = [[{{ kind = \"heading\", label = \"ขนาด\" }}], [{{ kind = \"choice\", id = \"z_fit\", label = \"พอดี\", items = [\"ทั้งหน้า\", \"ความกว้าง\"], chosen = 0 }}], [{{ kind = \"list\", id = \"z_list\", label = \"รายการ\", items = [\"หนึ่ง\"], hint = \"ว่าง\" }}]]\n\n[[sheet]]\nname = \"export\"\npieces = [{{ kind = \"big\", id = \"ex_pdf\", label = \"สร้าง PDF\", icon = \"print\" }}, {{ kind = \"words\", label = \"เก็บหน้าตา\" }}]\n"
+        );
+        let f = FormFile::parse(&src).unwrap_or_else(|e| panic!("{e}"));
+        let keys: Vec<String> = crate::strings::words_of(&f).into_iter().map(|w| w.key).collect();
+        for k in ["dialog.zoom.Title", "dialog.zoom.ok", "dialog.zoom.cancel", "dialog.zoom.page1", "dialog.zoom.p1.r1.c1", "dialog.zoom.z_fit", "dialog.zoom.z_fit.items", "dialog.zoom.z_list.hint", "sheet.export.ex_pdf", "sheet.export.n2"] {
+            assert!(keys.iter().any(|x| x == k), "{k} in {keys:?}");
+        }
+        let code = generate(&f, "w.phf");
+        assert!(code.contains("let t = words(&phai_surface::words::language());"), "{code}");
+        assert!(code.contains(r#"Page::new(phai_surface::words::word(t, "dialog.zoom.page1", "ทั่วไป"))"#), "{code}");
+        assert!(code.contains(r#"Part::choice("z_fit", phai_surface::words::word(t, "dialog.zoom.z_fit", "พอดี"), &phai_surface::words::items(t, "dialog.zoom.z_fit.items", &["ทั้งหน้า", "ความกว้าง"]), Some(0))"#), "{code}");
+        assert!(code.contains(r#".hint(phai_surface::words::word(t, "dialog.zoom.z_list.hint", "ว่าง"))"#), "{code}");
+        assert!(code.contains(r#"Piece::big("ex_pdf", phai_surface::words::word(t, "sheet.export.ex_pdf", "สร้าง PDF"), "print")"#), "{code}");
+        // without: as written, so no other form's code changes
+        let plain = FormFile::parse(&src.replace(", label_en = \"New tab\"", "")).unwrap();
+        let code = generate(&plain, "w.phf");
+        assert!(!code.contains("phai_surface::words::language()"), "{code}");
+        assert!(code.contains(r#"Page::new("ทั่วไป")"#), "{code}");
+        // a table's rows: as many as the form's, else the form's own
+        let t: phai_surface::words::Table = &[("a.items", "Whole page\nWidth"), ("b.items", "One")];
+        assert_eq!(phai_surface::words::items(Some(t), "a.items", &["ทั้งหน้า", "ความกว้าง"]), ["Whole page", "Width"]);
+        assert_eq!(phai_surface::words::items(Some(t), "b.items", &["หนึ่ง", "สอง"]), ["หนึ่ง", "สอง"]);
+        assert_eq!(phai_surface::words::items(None, "a.items", &["ทั้งหน้า"]), ["ทั้งหน้า"]);
+    }
+
+    #[test]
     fn a_phai_form_s_menu_is_written_as_rows() {
         let src = format!(
             "{SRC}\n[[menu]]\nlabel = \"main\"\nitems = [\n  {{ id = \"new_tab\", label = \"แท็บใหม่\", label_en = \"New tab\", key = \"Ctrl+T\", glyph = \"add\" }},\n  {{ separator = true }},\n  {{ label = \"ซูม\", items = [{{ id = \"zoom_out\", label = \"−\" }}, {{ id = \"zoom_level\", label = \"100%\", disabled = true }}, {{ id = \"zoom_in\", label = \"+\" }}] }},\n]\n"
@@ -887,8 +947,10 @@ maximized = false
         assert!(generate(&headed, "browser.phf").contains(r#"MenuItem::heading(word(table, "menu.main."#), "{}", generate(&headed, "browser.phf"));
         assert!(headed.check().iter().all(|(m, _)| !m.contains("needs an id")), "{:?}", headed.check());
         // a Backstage page (Word's ส่งออก): its pieces in order, a pick's rows, a big button, a words line with an id
+        // (a form with no words in another language: its pages' words as written; with some: tables_reach_windows)
+        let plain = src.replace(", label_en = \"New tab\"", "");
         let sheet = FormFile::parse(&format!(
-            "{src}\n[[sheet]]\nname = \"export\"\npieces = [\n  {{ kind = \"heading\", label = \"สร้างเอกสาร PDF\" }},\n  {{ kind = \"words\", id = \"ex_note\", label = \"เก็บหน้าตาไว้ครบ\" }},\n  {{ kind = \"big\", id = \"ex_pdf\", label = \"สร้าง PDF\", icon = \"print\" }},\n  {{ kind = \"number\", id = \"ex_n\", label = \"สำเนา:\", value = 1, min = 1, max = 9, beside = true }},\n  {{ kind = \"pick\", id = \"ex_kind\", choices = [{{ icon = \"save\", words = \"เอกสาร Word (.docx)\", detail = \"เปิดได้ทุกที่\" }}], chosen = 0 }},\n]\n"
+            "{plain}\n[[sheet]]\nname = \"export\"\npieces = [\n  {{ kind = \"heading\", label = \"สร้างเอกสาร PDF\" }},\n  {{ kind = \"words\", id = \"ex_note\", label = \"เก็บหน้าตาไว้ครบ\" }},\n  {{ kind = \"big\", id = \"ex_pdf\", label = \"สร้าง PDF\", icon = \"print\" }},\n  {{ kind = \"number\", id = \"ex_n\", label = \"สำเนา:\", value = 1, min = 1, max = 9, beside = true }},\n  {{ kind = \"pick\", id = \"ex_kind\", choices = [{{ icon = \"save\", words = \"เอกสาร Word (.docx)\", detail = \"เปิดได้ทุกที่\" }}], chosen = 0 }},\n]\n"
         ))
         .unwrap();
         assert!(sheet.check().iter().all(|(m, _)| !m.contains("sheet")), "{:?}", sheet.check());
@@ -922,6 +984,8 @@ maximized = false
         let mut c = crate::Control::new(crate::Kind::ContextMenu, "menu", [0, 0, 0, 0]);
         c.set_context_items(&tiled.menu[0].items);
         assert_eq!(c.context_items()[0].class.as_deref(), Some("tile tile-red"), "{:?}", c.items);
+        // the menus' code from the form with English (the pages above were from one without)
+        let code = generate(&f, "browser.phf");
         assert!(code.contains("pub fn menu_main() -> Vec<phai_surface::MenuItem> {\n    menu_main_in(None)\n}"), "{code}");
         assert!(code.contains("pub fn menu_main_for(english: bool) -> Vec<phai_surface::MenuItem> {\n    menu_main_in(if english { words(\"en\") } else { None })\n}"), "{code}");
         assert!(code.contains("MenuItem::line(),"));

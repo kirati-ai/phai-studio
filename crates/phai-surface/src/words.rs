@@ -176,6 +176,16 @@ pub fn word(table: Option<Table>, key: &str, first: &'static str) -> &'static st
     table.and_then(|t| find(t, key)).unwrap_or(first)
 }
 
+/// A list's rows (a choice's, a list's) in a table: its words under `key`, a row a line, when the table has as many
+/// rows as the form; else the form's own (a row added in the form and not translated yet keeps every row Thai,
+/// never half of one language and half of the other).
+pub fn items(table: Option<Table>, key: &str, first: &[&'static str]) -> Vec<&'static str> {
+    match table.and_then(|t| find(t, key)) {
+        Some(w) if w.split('\n').count() == first.len() => w.split('\n').collect(),
+        _ => first.to_vec(),
+    }
+}
+
 // ---- the language the program shows ----
 
 use std::sync::RwLock;

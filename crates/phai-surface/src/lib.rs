@@ -883,6 +883,11 @@ impl Live {
     fn words<'a>(&'a self, c: &'a Control) -> &'a str {
         self.text.get(c.id).map(|s| s.as_str()).unwrap_or_else(|| self.designed(c))
     }
+    /// A ribbon control's commands, in the language shown (its words, `live.text` over the form's, then each
+    /// command's from the table): drawn, clicked and searched as one.
+    pub fn ribbon(&self, c: &Control) -> std::rc::Rc<ribbon::Spec> {
+        ribbon::spec_in(self.text.get(c.id).map(String::as_str).unwrap_or(c.text), self.words, c.id)
+    }
     /// A control's words as designed, in the form's language (a text box's hint, a button's words).
     pub fn designed<'a>(&'a self, c: &'a Control) -> &'a str {
         self.words.and_then(|t| words::find2(t, c.id, ".Text")).unwrap_or(c.text)
@@ -1113,7 +1118,7 @@ impl<'a> Form<'a> {
         let placed = ribbon::placed(&self.key(c), r)?;
         let (pr, part) = placed.at(x, y)?;
         let ribbon::Part::Item { id, .. } = part else { return None };
-        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let spec = live.ribbon(c);
         Some((pr, spec.item(&id)?))
     }
 
@@ -1262,7 +1267,7 @@ impl<'a> Form<'a> {
         let rects = self.layout_live(area, live);
         let (c, r) = self.controls.iter().zip(rects).find(|(c, r)| c.kind == Kind::Panel && c.is("ribbon") && !live.hidden.contains(c.id) && r.contains(x, y))?;
         let placed = ribbon::placed(&self.key(c), r)?;
-        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let spec = live.ribbon(c);
         let st = live.ribbons.entry(c.id.to_string()).or_default();
         let (press, menu) = ribbon::press(&placed, &spec, st, x, y)?;
         if let Some((items, at)) = menu {
@@ -1327,7 +1332,7 @@ impl<'a> Form<'a> {
             self.hide_ribbon_tips(live);
             return None;
         };
-        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let spec = live.ribbon(c);
         let st = live.ribbons.entry(c.id.to_string()).or_default();
         if st.tips.is_none() {
             // shown on another ribbon than the one seen now: put away
@@ -1653,14 +1658,14 @@ impl<'a> Form<'a> {
 
     /// A ribbon command's words (`bold`: ตัวหนา), from the form's ribbons.
     pub fn ribbon_words(&self, live: &Live, id: &str) -> Option<String> {
-        self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("ribbon")).find_map(|c| ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text)).words_of(id))
+        self.controls.iter().filter(|c| c.kind == Kind::Panel && c.is("ribbon")).find_map(|c| live.ribbon(c).words_of(id))
     }
 
     /// The contextual tabs of ribbon `id` to show now, `(tab id, choose it as it appears)` (see
     /// [`RibbonState::set_contexts`]); call it each time the ribbon is lit.
     pub fn ribbon_contexts(&self, live: &mut Live, id: &str, now: &[(&str, bool)]) {
         let Some(c) = self.controls.iter().find(|c| c.kind == Kind::Panel && c.is("ribbon") && c.id == id) else { return };
-        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        let spec = live.ribbon(c);
         live.ribbons.entry(id.to_string()).or_default().set_contexts(&spec, now);
     }
 
@@ -2895,7 +2900,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             // a ribbon: tabs, and the tab shown's groups of commands ([`ribbon`])
             Kind::Panel if c.is("ribbon") => {
                 let key = form.key(c);
-                let spec = ribbon::spec(words);
+                let spec = live.ribbon(c);
                 let lit = |part: &str| springs.map(|s| s.get(&format!("{key}#rb.{part}"))).unwrap_or(0.0);
                 ribbon::draw(p, r, &spec, live.ribbons.get(c.id), t, &key, &lit);
             }

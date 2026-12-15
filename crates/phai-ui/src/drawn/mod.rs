@@ -1772,7 +1772,7 @@ pub fn ribbon_tip_step(prog: &mut dyn Program, area: Rect) -> bool {
 /// menus give them (the command's own row, or its `key_` row); its short words. True when it shows.
 pub fn show_ribbon_tip(prog: &mut dyn Program, area: Rect, id: &str, r: Rect) -> bool {
     let form = *prog.form();
-    let words = form.controls.iter().filter(|c| c.kind == phai_surface::Kind::Panel && c.is("ribbon")).find_map(|c| phai_surface::ribbon::spec(prog.live().text.get(c.id).map(String::as_str).unwrap_or(c.text)).item(id));
+    let words = form.controls.iter().filter(|c| c.kind == phai_surface::Kind::Panel && c.is("ribbon")).find_map(|c| prog.live().ribbon(c).item(id));
     let Some(item) = words else { return false };
     let keys = form.bar_menus(prog.live()).into_iter().find_map(|name| prog.menu_named(&name).and_then(|rows| rows.into_iter().find(|i| (i.id == id || i.id == format!("key_{id}")) && !i.keys.is_empty()).map(|i| i.keys)));
     let mut tip = item.words.clone();

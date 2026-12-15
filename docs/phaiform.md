@@ -914,6 +914,14 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   - ภาษาของทั้งโปรแกรม: `phai_surface::words::set_language("en")` ครั้งเดียว (phai-display อ่าน `language = en` ใน
     /etc/phai/desktop.conf) แล้วแต่ละฟอร์มตอนสร้าง `Live` ทำ `<ฟอร์ม>_ui::set_language(&mut live, &words::language())`;
     `live.english()` บอกว่าแสดงเป็นอังกฤษไหม, `live.language` ภาษาที่แสดงอยู่
+  - หน้าต่าง (`[[dialog]]`) หน้า Backstage (`[[sheet]]`) และริบบอน ก็อยู่ในตารางด้วย (2026-12-15, session ของ phai-office
+    สำหรับใบไผ่ภาษาอังกฤษ): `dialog.<หน้าต่าง>.Title` `.ok` `.cancel` `.page1` แต่ละส่วน `dialog.<หน้าต่าง>.<id>` กับ `.hint`
+    `.auto` `.items` (บรรทัดละแถว จำนวนแถวต้องเท่าของฟอร์ม ไม่เท่า = ใช้ของฟอร์มทั้งรายการ `words::items`) ส่วนที่ไม่มี id
+    ตามตำแหน่ง `dialog.<หน้าต่าง>.p1.r2.c1` (แทรกแถวแล้วกุญแจเลื่อน: check บอกเป็นกุญแจที่ฟอร์มไม่มีแล้ว); Backstage
+    `sheet.<หน้า>.<id>` กับ `.hint` `.title` `.c1` `.c1.detail`; ริบบอนเป็นคำละคำสั่ง ไม่ใช่ทั้งข้อความ: `ribbon.tab1`
+    `ribbon.tab1.g2` `ribbon.<คำสั่ง>` `ribbon.<คำสั่ง>.about` (`ribbon::words_keys`) ช่องของกล่อง (ชื่อฟอนต์) ไม่แปล
+    ฟอร์มที่มีตาราง: `dialog_x()` และ `sheet_x()` อ่านคำตามภาษาของโปรแกรม (`words::language()`) ตอนเปิด; ฟอร์มที่ไม่มี
+    โค้ดเหมือนเดิมทุกตัวอักษร ริบบอนอ่านผ่าน `Live::ribbon(c)` ที่เดียว (วาด คลิก ค้นคำสั่ง ใช้คำชุดเดียวกัน)
   - คำที่โปรแกรมเขียนเอง (ข้อความแจ้ง ข้อผิดพลาด): ตารางของโปรเจกต์ `<โปรเจกต์>.en.phs` ด้วย
     `phai_surface::words::set_program_words(Some(words::table_from(include_str!("../x.en.phs"))))` แล้ว `words::tr("กุญแจ", "คำไทย")`
   - `text_en` / `label_en` ในฟอร์ม (2026-12-04, เจ้านาย: "มีเปลี่ยนภาษาไหม?") ยังอ่านได้ เป็นคำอังกฤษของกุญแจนั้นเมื่อ `.en.phs`
