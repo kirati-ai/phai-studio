@@ -221,6 +221,13 @@ Windows are checked by their picture: set `PHAI_SHOT=out.png`.
   to it instead of restating it. When two blueprints disagree, follow neither: ask the owner, then rewrite the side
   that lost.
 - **Write down what you did** in the handoff, so the next person or AI can carry on.
+- **Found it, fix it** (2026-12-15). What is wrong and met while
+  working (a test behind the code, a broken link, words that disagree, a bug, a hole) is fixed in the same work, with its
+  test, and told after: what was found and how it was fixed. Not asked first. Ask first only for: (1) direction the
+  blueprint or docs/decisions.md does not answer, or two blueprints that disagree; (2) what cannot be undone or goes
+  outside (push, delete, download, send); (3) another session's uncommitted files; (4) choices that truly differ in
+  result. Even then, write the proposal for the owner to correct, not a bare question, and go on with what does not
+  wait on the answer.
 
 ## Working beside others
 
