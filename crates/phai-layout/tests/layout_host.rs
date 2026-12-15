@@ -284,3 +284,30 @@ fn a_foreign_replaced_box_keeps_its_natural_ratio() {
     let r = s.layout(800, 600);
     assert_eq!(r[&a], (0.0, 0.0, 100.0, 50.0));
 }
+
+#[test]
+fn a_grid_gives_its_tracks_to_the_host_that_asks() {
+    // Two 50 px columns with a 10 px gap, one auto row 20 px tall (the item's one line), the
+    // item in the second column.
+    let mut s = Scene::new(Style {
+        display_inner: DisplayInner::Grid,
+        grid_template_columns: GridTemplate::tracks(vec![
+            TrackComponent::names(&["a"]),
+            TrackComponent::Track(TrackSize::px(50)),
+            TrackComponent::Track(TrackSize::px(50)),
+        ]),
+        column_gap: LengthPercentage::px(10),
+        ..Style::default()
+    });
+    let a = s.item(Style { grid_column_start: GridLine::line(2), ..Style::default() }, 1, 10, 20);
+    let space = ConstraintSpace::new(WritingMode::HORIZONTAL_TB, Au::from_px(800), None, PhysicalSize::new(Au::from_px(800), Au::from_px(600)));
+    let (_, tracks) = with_layout_host(&s.tree, &s.host, || {
+        with_grid_tracks(&s.tree, s.root, || layout_with_sizes(&s.tree, s.root, &space, Some(Au::from_px(800)), None))
+    });
+    let t = tracks.expect("tracks");
+    assert_eq!(t.columns.tracks, vec![(Au::ZERO, Au::from_px(50)), (Au::from_px(60), Au::from_px(50))]);
+    assert_eq!((t.columns.negative_implicit, t.columns.explicit, t.columns.positive_implicit), (0, 2, 0));
+    assert_eq!(t.columns.names[0].len(), 1);
+    assert_eq!(t.rows.tracks, vec![(Au::ZERO, Au::from_px(20))]);
+    assert_eq!(t.items, vec![(a, [(1, 2), (0, 1)])]);
+}

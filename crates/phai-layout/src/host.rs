@@ -231,3 +231,72 @@ pub fn layout_with_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Co
     let ov = SizeOverride { inline, block, own_block_from_content: false };
     crate::block::layout_overridden(tree, id, space, &ov)
 }
+
+/// One axis of a grid as laid out, for a host that shows it (Phai Browser's resolved
+/// `grid-template-columns`, gap decorations, a grid's scrollable overflow).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridAxisTracks {
+    /// Implicit tracks before the explicit grid, explicit tracks, implicit tracks after it.
+    pub negative_implicit: usize,
+    pub explicit: usize,
+    pub positive_implicit: usize,
+    /// Where each track starts and its size, from the container's content box's start along
+    /// the axis (the container's own writing mode).
+    pub tracks: Vec<(Au, Au)>,
+    /// Which tracks collapsed (`auto-fit`).
+    pub collapsed: Vec<bool>,
+    /// The names of each explicit grid line (one more than the explicit tracks).
+    pub names: Vec<Vec<std::sync::Arc<str>>>,
+}
+
+/// A grid container's tracks and its items' areas, as laid out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GridTracks {
+    pub columns: GridAxisTracks,
+    pub rows: GridAxisTracks,
+    /// Each in-flow item and its area: per axis (columns, rows), the tracks [start, end),
+    /// 0-based, the implicit tracks before the explicit grid included.
+    pub items: Vec<(NodeId, [(usize, usize); 2])>,
+}
+
+thread_local! {
+    /// Grids whose tracks a host asked for (`with_grid_tracks`): tree, container, what was
+    /// found.
+    static GRID_TRACKS: RefCell<Vec<(usize, NodeId, Option<GridTracks>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Run `f` and give back, with what it returns, the tracks of the grid container `id` of `tree`
+/// as last laid out in it (`None` if it was not laid out as a grid).
+pub fn with_grid_tracks<S: PhaiStyle, R>(tree: &BoxTree<S>, id: NodeId, f: impl FnOnce() -> R) -> (R, Option<GridTracks>) {
+    let key = tree_key(tree);
+    GRID_TRACKS.with(|g| g.borrow_mut().push((key, id, None)));
+    // Taken off again even when `f` unwinds.
+    struct Pop;
+    impl Drop for Pop {
+        fn drop(&mut self) {
+            GRID_TRACKS.with(|g| {
+                g.borrow_mut().pop();
+            });
+        }
+    }
+    let pop = Pop;
+    let r = f();
+    let found = GRID_TRACKS.with(|g| g.borrow_mut().last_mut().and_then(|e| e.2.take()));
+    drop(pop);
+    (r, found)
+}
+
+/// Whether a host asked for the tracks of `id` (grid.rs, so it builds them only then).
+pub(crate) fn wants_grid_tracks<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
+    let key = tree_key(tree);
+    GRID_TRACKS.with(|g| g.borrow().iter().any(|e| e.0 == key && e.1 == id))
+}
+
+pub(crate) fn give_grid_tracks<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, tracks: GridTracks) {
+    let key = tree_key(tree);
+    GRID_TRACKS.with(|g| {
+        if let Some(e) = g.borrow_mut().iter_mut().rev().find(|e| e.0 == key && e.1 == id) {
+            e.2 = Some(tracks);
+        }
+    });
+}

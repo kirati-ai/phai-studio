@@ -2475,6 +2475,9 @@ fn layout_grid_in<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constrain
         None => grids.positions(0, ROW, &row_sizes, inner_block_final, ac),
     };
     grids.g[0].lines[ROW] = Some(row_lines.clone());
+    if sub.is_none() && crate::host::wants_grid_tracks(tree, id) {
+        crate::host::give_grid_tracks(tree, id, grids.tracks_of(0));
+    }
 
     // "4. Lay out the grid items into their respective containing blocks. Each grid area's
     // width and height are considered definite for this purpose."
@@ -2526,6 +2529,29 @@ fn layout_grid_in<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constrain
         start_margin: CollapsedMargin::new(ob.margin_bs),
         end_margin: CollapsedMargin::new(ob.margin_be),
         collapses_through: false,
+    }
+}
+
+impl<S: PhaiStyle> Grids<'_, S> {
+    /// Grid `gi`'s tracks and its items' areas, once both axes are laid out (host.rs).
+    fn tracks_of(&self, gi: usize) -> crate::host::GridTracks {
+        let g = &self.g[gi];
+        let axis = |a: usize| {
+            let explicit = g.axes[a].explicit.len();
+            crate::host::GridAxisTracks {
+                negative_implicit: g.off[a],
+                explicit,
+                positive_implicit: g.count[a].saturating_sub(g.off[a] + explicit),
+                tracks: g.lines[a].as_deref().unwrap_or_default().iter().map(|&(s, z)| (au(s), au(z))).collect(),
+                collapsed: g.collapsed[a].clone(),
+                names: g.axes[a].names.clone(),
+            }
+        };
+        crate::host::GridTracks {
+            columns: axis(COL),
+            rows: axis(ROW),
+            items: g.items.iter().filter(|it| it.text.is_none()).map(|it| (it.id, it.area)).collect(),
+        }
     }
 }
 
