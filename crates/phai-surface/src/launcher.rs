@@ -23,6 +23,9 @@ pub struct App {
     pub picture: Option<Picture>,
     /// Its group among [`Launcher::groups`] (none, or one past them: อื่น ๆ).
     pub group: Option<usize>,
+    /// Marks on its icon's corner, as a list row's ([`crate::list::Row::badges`]): `shield` for a program
+    /// that asks for the owner's password first (Windows' shield; the owner, 2026-12-15).
+    pub badges: Vec<String>,
 }
 
 impl App {
@@ -39,6 +42,10 @@ impl App {
     }
     pub fn group(mut self, g: usize) -> App {
         self.group = Some(g);
+        self
+    }
+    pub fn badge(mut self, icon: impl Into<String>) -> App {
+        self.badges.push(icon.into());
         self
     }
 }
@@ -402,6 +409,7 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &Launcher, t: &Theme, english: bool
                 // its icon at 32; its name under it, regular weight, on two lines when it is long
                 let place = Rect::new(ir.x + (ir.w - 32) / 2, ir.y + 8, 32, 32);
                 app_icon(p, a, place, if on { t.accent } else { t.text });
+                crate::list::draw_badges(p, &a.badges, place.grow(3));
                 for (k, name) in name_lines(p, &a.words, (ir.w - 6) as f32).iter().enumerate() {
                     let nw = p.width(name, 12.0, false) as i32;
                     p.text(name, 12.0, ir.x + (ir.w - nw) / 2, ir.y + 44 + tx(l, 14) + k as i32 * tx(l, 16), t.text, false);
@@ -518,6 +526,31 @@ mod tests {
         // the grid has room for both lines under the icon
         let l = Launcher::default();
         assert!(44 + tx(&l, 14) + tx(&l, 16) + 4 <= CELL.1 - 4, "the second line inside its cell");
+    }
+
+    #[test]
+    fn a_program_that_asks_the_owner_has_a_shield_on_its_icon() {
+        #[derive(Default)]
+        struct Icons(Vec<String>);
+        impl Painter for Icons {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: (u8, u8, u8), b: bool) -> f32 {
+                self.width(s, size, b)
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, name: &str, _: i32, _: i32, _: (u8, u8, u8)) {
+                self.0.push(name.to_string());
+            }
+        }
+        let mut l = desktop();
+        l.apps[3] = l.apps[3].clone().badge("shield");
+        let mut p = Icons::default();
+        draw(&mut p, panel(1280, 800), &l, &Theme::default(), false, &|_| 0.0);
+        assert_eq!(p.0.iter().filter(|n| *n == "shield").count(), 1, "one shield, on เทอร์มินัล: {:?}", p.0);
     }
 
     #[test]
