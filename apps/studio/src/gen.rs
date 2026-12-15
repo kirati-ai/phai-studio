@@ -371,6 +371,60 @@ pub fn main(args: &[String]) -> ! {
 /// note, the words a table had kept, the rest empty for a person to fill in (strings::write_table).
 /// Then the forms' code is written again, with the tables built in. Ends with 0 when every word
 /// is translated, 1 when some are not yet (it says how many), 2 for a mistake.
+/// `phai-studio --program-words LANG <crate folder>`: a program's own words (the Thai in its code, outside its
+/// tests and Studio's `_ui.rs`) in a table beside its Cargo.toml, `<name>.<LANG>.phs`, words given before kept
+/// (phai_form::programwords; docs/phaiform.md "ตารางคำ"). Ends with 1 when words are not translated yet.
+pub fn program_words_main(args: &[String]) -> ! {
+    attach_console();
+    let (Some(lang), Some(dir)) = (args.first().filter(|l| phai_surface::words::is_language(l) && l.as_str() != phai_form::strings::FIRST), args.get(1)) else {
+        println!("phai-studio --program-words LANG CRATE_FOLDER   (LANG: en, lo... not th)");
+        std::process::exit(2);
+    };
+    let dir = PathBuf::from(dir);
+    let name = std::fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("name").map(|r| r.trim().trim_start_matches('=').trim().trim_matches('"').to_string())))
+        .unwrap_or_else(|| "program".into());
+    let mut files = Vec::new();
+    let mut stack = vec![dir.join("src")];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                stack.push(p);
+            // a test module in its own file (`#[cfg(test)] mod tests;`): tests.rs, or under tests/
+            } else if p.extension().is_some_and(|e| e == "rs") && !p.to_string_lossy().ends_with("_ui.rs") && p.file_name().is_some_and(|n| n != "tests.rs") && p.parent().and_then(|d| d.file_name()).is_none_or(|d| d != "tests") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut texts: Vec<phai_form::programwords::Text> = Vec::new();
+    for f in &files {
+        let Ok(src) = std::fs::read_to_string(f) else { continue };
+        for t in phai_form::programwords::texts_of(&src) {
+            if !texts.iter().any(|x| x.words == t.words) {
+                texts.push(t);
+            }
+        }
+    }
+    let table = dir.join(format!("{name}.{lang}.phs"));
+    let old = std::fs::read_to_string(&table).ok();
+    let text = phai_form::programwords::write_table(&name, lang, &texts, old.as_deref());
+    if old.as_deref() != Some(text.as_str()) {
+        if let Err(e) = std::fs::write(&table, &text) {
+            println!("error: {}: {e}", table.display());
+            std::process::exit(1);
+        }
+        println!("wrote {}", table.display());
+    }
+    let missing = phai_form::programwords::missing(&texts, &text);
+    println!("{}: {} text(s) from {} file(s), {} not translated yet", table.display(), texts.len(), files.len(), missing);
+    std::process::exit(i32::from(missing > 0));
+}
+
 pub fn words_main(args: &[String]) -> ! {
     attach_console();
     let Some(lang) = args.first().filter(|l| phai_surface::words::is_language(l) && l.as_str() != phai_form::strings::FIRST) else {

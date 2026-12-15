@@ -12045,6 +12045,10 @@ fn main() {
     }
     // `--words LANG <form.phf | folder>...`: a form for Phai OS's string table in LANG written
     // whole beside it, for a person to fill in (gen.rs, docs/phaiform.md "ตารางคำ")
+    // `--program-words LANG <crate>`: a program's own words (the Thai in its code) in a table (gen.rs)
+    if let Some(i) = args.iter().position(|a| a == "--program-words") {
+        gen::program_words_main(&args[i + 1..]);
+    }
     if let Some(i) = args.iter().position(|a| a == "--words") {
         gen::words_main(&args[i + 1..]);
     }

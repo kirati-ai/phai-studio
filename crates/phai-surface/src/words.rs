@@ -245,9 +245,262 @@ pub fn tr(key: &str, first: &'static str) -> &'static str {
     t.and_then(|t| find(t, key)).unwrap_or(first)
 }
 
+// ---- a program's own words by their first language's text (2026-12-15, เอกสารไผ่'s session) ----
+//
+// A program writes its messages in its code, in Thai, many with values put in (`format!("พบ {n} รายการ")`). Rather
+// than a key written at each of hundreds of places, a program's table (`phai-studio --program-words en <crate>`)
+// holds each Thai text by a key made from the text itself, `t.<hash>`, and each format string as a pattern,
+// `f.<hash>.th` (the Thai, with its holes) and `f.<hash>` (its words, with the same holes). [`say_in`] gives a
+// message in the table's language where the program's words leave for the screen.
+
+/// FNV-1a, 64 bits: the same hash wherever a table is written or read.
+fn fnv(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// The key of a program's words written `first` (`t.` and 16 hex digits).
+pub fn text_key(first: &str) -> String {
+    format!("t.{:016x}", fnv(first))
+}
+
+/// The key of a program's format string `first` (`f.` and 16 hex digits); its Thai under the key and `.th`.
+pub fn pattern_key(first: &str) -> String {
+    format!("f.{:016x}", fnv(first))
+}
+
+/// Whether `s` has a Thai letter (a message that may need words; others are left as they are at once).
+pub fn has_thai(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0E01}'..='\u{0E5B}').contains(&c))
+}
+
+/// A format string read: its words between the holes, and each hole as written (`{n}`, `{}`, `{:.1}`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pattern {
+    pub parts: Vec<String>,
+    pub holes: Vec<String>,
+    /// Its words in the other language: words and holes, in its own order.
+    pub words: Vec<Piece>,
+}
+
+/// A piece of a pattern's words: words, or a hole (as written).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Piece {
+    Words(String),
+    Hole(String),
+}
+
+/// A format string's pieces: words (`{{` and `}}` as one brace) and holes; None when a hole is not closed.
+pub fn pieces(s: &str) -> Option<Vec<Piece>> {
+    let mut out = Vec::new();
+    let mut words = String::new();
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '{' if it.peek() == Some(&'{') => {
+                it.next();
+                words.push('{');
+            }
+            '}' if it.peek() == Some(&'}') => {
+                it.next();
+                words.push('}');
+            }
+            '{' => {
+                let mut hole = String::from("{");
+                loop {
+                    let c = it.next()?;
+                    hole.push(c);
+                    if c == '}' {
+                        break;
+                    }
+                }
+                out.push(Piece::Words(std::mem::take(&mut words)));
+                out.push(Piece::Hole(hole));
+            }
+            _ => words.push(c),
+        }
+    }
+    out.push(Piece::Words(words));
+    Some(out)
+}
+
+impl Pattern {
+    /// A pattern from its Thai and its words; None when the Thai has no hole, three holes side by side, or no Thai
+    /// letter between its holes. Two side by side (`{}{words}แล้ว`) are told apart by the first being one of the
+    /// table's words ([`Pattern::values_in`]).
+    pub fn new(first: &str, words: &str) -> Option<Pattern> {
+        let mut parts = vec![String::new()];
+        let mut holes = Vec::new();
+        for p in pieces(first)? {
+            match p {
+                Piece::Words(w) => parts.last_mut().unwrap().push_str(&w),
+                Piece::Hole(h) => {
+                    holes.push(h);
+                    parts.push(String::new());
+                }
+            }
+        }
+        if holes.is_empty() {
+            return None;
+        }
+        let inner = &parts[1..parts.len() - 1];
+        if inner.windows(2).any(|w| w[0].is_empty() && w[1].is_empty()) || !parts.iter().any(|p| has_thai(p)) {
+            return None;
+        }
+        Some(Pattern { parts, holes, words: pieces(words)? })
+    }
+
+    /// The values in `s`'s holes, if `s` is this pattern's message (two holes side by side: not told apart).
+    pub fn values<'s>(&self, s: &'s str) -> Option<Vec<&'s str>> {
+        self.values_in(s, None)
+    }
+
+    /// The values in `s`'s holes, two side by side told apart where the first is one of `table`'s words (the
+    /// shortest such; none: not this pattern).
+    pub fn values_in<'s>(&self, s: &'s str, table: Option<Table>) -> Option<Vec<&'s str>> {
+        let first = &self.parts[0];
+        let last = self.parts.last().unwrap();
+        let body = s.strip_prefix(first.as_str())?;
+        let body = body.strip_suffix(last.as_str())?;
+        let mut out = Vec::with_capacity(self.holes.len());
+        let mut rest = body;
+        for part in &self.parts[1..self.parts.len() - 1] {
+            if part.is_empty() {
+                // two holes side by side: the first ends where a word of the table does
+                let t = table?;
+                let at = rest.char_indices().skip(1).map(|(i, _)| i).find(|&i| find(t, &text_key(&rest[..i])).is_some())?;
+                out.push(&rest[..at]);
+                rest = &rest[at..];
+                continue;
+            }
+            let at = rest.find(part.as_str())?;
+            out.push(&rest[..at]);
+            rest = &rest[at + part.len()..];
+        }
+        out.push(rest);
+        Some(out)
+    }
+
+    /// The words with `values` put in their holes: a named hole by its name, the holes with no name in their order.
+    pub fn fill(&self, values: &[&str], table: Table) -> String {
+        let mut o = String::new();
+        let mut unnamed = self.holes.iter().enumerate().filter(|(_, h)| is_unnamed(h)).map(|(i, _)| i);
+        for p in &self.words {
+            match p {
+                Piece::Words(w) => o.push_str(w),
+                Piece::Hole(h) => {
+                    let i = if is_unnamed(h) { unnamed.next() } else { self.holes.iter().position(|x| x == h) };
+                    match i.and_then(|i| values.get(i)) {
+                        // a value that is itself one of the program's words (ไม่พบ {what}, what: หัวเรื่อง)
+                        Some(v) => o.push_str(find(table, &text_key(v)).filter(|w| !w.is_empty()).unwrap_or(v)),
+                        None => o.push_str(h),
+                    }
+                }
+            }
+        }
+        o
+    }
+
+    /// How much of the message is its own words (a longer pattern is the better one).
+    fn weight(&self) -> usize {
+        self.parts.iter().map(String::len).sum()
+    }
+}
+
+fn is_unnamed(h: &str) -> bool {
+    h == "{}" || h.starts_with("{:")
+}
+
+thread_local! {
+    /// Each table's patterns, read once (the most-words first).
+    static PATTERNS: std::cell::RefCell<Vec<(usize, std::rc::Rc<Vec<Pattern>>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The patterns of `table` (its `f.<hash>.th` and `f.<hash>` pairs), read once.
+pub fn patterns(table: Table) -> std::rc::Rc<Vec<Pattern>> {
+    let id = table.as_ptr() as usize;
+    PATTERNS.with(|m| {
+        if let Some(p) = m.borrow().iter().find(|x| x.0 == id) {
+            return p.1.clone();
+        }
+        let mut out: Vec<Pattern> = table
+            .iter()
+            .filter_map(|(k, th)| {
+                let key = k.strip_suffix(".th").filter(|k| k.starts_with("f."))?;
+                let words = find(table, key).filter(|w| !w.is_empty())?;
+                Pattern::new(th, words)
+            })
+            .collect();
+        out.sort_by_key(|p| std::cmp::Reverse(p.weight()));
+        let out = std::rc::Rc::new(out);
+        let mut m = m.borrow_mut();
+        if m.len() >= 8 {
+            m.clear();
+        }
+        m.push((id, out.clone()));
+        out
+    })
+}
+
+/// A program's message `s` in the language of its table (none: as it is): the words of the whole message, else of
+/// the pattern it is (its values put in), else as it is. A message with no Thai is left at once.
+pub fn say_in(table: Option<Table>, s: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let Some(t) = table else { return Cow::Borrowed(s) };
+    if !has_thai(s) {
+        return Cow::Borrowed(s);
+    }
+    if let Some(w) = find(t, &text_key(s)).filter(|w| !w.is_empty()) {
+        return Cow::Borrowed(w);
+    }
+    for p in patterns(t).iter() {
+        if let Some(v) = p.values_in(s, Some(t)) {
+            return Cow::Owned(p.fill(&v, t));
+        }
+    }
+    Cow::Borrowed(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_s_words_are_found_by_their_thai_and_its_patterns_take_their_values() {
+        // 2026-12-15, เอกสารไผ่'s session: a message in English by its Thai, a pattern with its values in order or by name
+        let th = "ไม่พบ {what} ในเอกสาร";
+        let (k1, k2, k3) = (text_key("เอกสารใหม่"), pattern_key(th), text_key("หัวเรื่อง"));
+        let mut rows: Vec<(String, String)> = vec![
+            (k1, "New Document".into()),
+            (k3, "Heading".into()),
+            (format!("{k2}.th"), th.into()),
+            (k2, "{what} not found in the document".into()),
+            (format!("{}.th", pattern_key("หน้า {} จาก {}")), "หน้า {} จาก {}".into()),
+            (pattern_key("หน้า {} จาก {}"), "Page {} of {}".into()),
+            (format!("{}.th", pattern_key("{n} คำ")), "{n} คำ".into()),
+            (pattern_key("{n} คำ"), "{n} words".into()),
+            (format!("{}.th", pattern_key("{}{words}แล้ว")), "{}{words}แล้ว".into()),
+            (pattern_key("{}{words}แล้ว"), "{} {words}: done".into()),
+            (text_key("ซ่อน"), "Hidden".into()),
+            (format!("{}.th", pattern_key("{}{}")), "{}{}".into()),
+            (pattern_key("{}{}"), "x".into()),
+        ];
+        rows.sort();
+        let leaked: Vec<(&'static str, &'static str)> = rows.into_iter().map(|(k, v)| (&*Box::leak(k.into_boxed_str()), &*Box::leak(v.into_boxed_str()))).collect();
+        let t: Table = Box::leak(leaked.into_boxed_slice());
+        assert_eq!(say_in(Some(t), "เอกสารใหม่"), "New Document");
+        assert_eq!(say_in(Some(t), "ไม่พบ คำนี้ ในเอกสาร"), "คำนี้ not found in the document", "a value of the user's: as it is");
+        assert_eq!(say_in(Some(t), "ไม่พบ หัวเรื่อง ในเอกสาร"), "Heading not found in the document", "a value that is the program's words: in English");
+        assert_eq!(say_in(Some(t), "หน้า 3 จาก 12"), "Page 3 of 12");
+        assert_eq!(say_in(Some(t), "1,234 คำ"), "1,234 words");
+        assert_eq!(say_in(Some(t), "Page 3 of 12"), "Page 3 of 12", "no Thai: at once");
+        assert_eq!(say_in(Some(t), "ซ่อนเส้นตาราง แล้ว"), "Hidden เส้นตาราง : done", "two holes side by side, told apart by the table's word");
+        assert_eq!(say_in(Some(t), "ข้อความที่ไม่รู้จัก"), "ข้อความที่ไม่รู้จัก", "not in the table: as it is");
+        assert_eq!(say_in(None, "เอกสารใหม่"), "เอกสารใหม่", "no table: Thai");
+        assert!(Pattern::new("{}{}", "x").is_none(), "no Thai");
+        assert!(Pattern::new("ก{}{}{}ข", "x").is_none(), "three side by side cannot be told apart");
+        assert!(Pattern::new("ไม่มีช่อง", "x").is_none());
+        assert_eq!(Pattern::new("{{ไม่}} {n}", "{n}").unwrap().parts[0], "{ไม่} ", "braces written twice are one brace");
+    }
 
     #[test]
     fn a_table_is_read() {

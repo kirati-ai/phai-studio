@@ -6,6 +6,7 @@ pub mod codegen;
 pub mod events;
 pub mod live;
 pub mod model;
+pub mod programwords;
 pub mod props;
 pub mod report;
 pub mod sample;
