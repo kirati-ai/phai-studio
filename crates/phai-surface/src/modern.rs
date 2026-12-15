@@ -66,7 +66,10 @@ pub fn tile(p: &mut dyn Painter, r: Rect, icon: &str, col: Rgb) {
         if r.w >= 28 {
             p.icon_sized(icon, r, (255, 255, 255));
         } else {
-            p.icon(icon, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, (255, 255, 255));
+            // a small tile (a row's 24): the icon's 16 px drawing in its middle; the plain name is its
+            // 24 px one, which ran 4 px out at the right and the bottom (phai-os's Ctrl+Alt+Delete page;
+            // the owner, 2026-12-15: "จัด icon อยู่ตรงๆ กลาง ปุ่มหน่อยสิ")
+            p.icon(&format!("{icon}-16"), r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, (255, 255, 255));
         }
     }
 }
