@@ -1446,7 +1446,7 @@ dependencies = [
 
 [[package]]
 name = "phai-bluetooth"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-chart"
@@ -1458,7 +1458,7 @@ version = "0.2.26"
 
 [[package]]
 name = "phai-crypto"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-data"
@@ -1481,7 +1481,7 @@ dependencies = [
 
 [[package]]
 name = "phai-dbus"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-debug"
@@ -1500,19 +1500,20 @@ dependencies = [
 
 [[package]]
 name = "phai-directory"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-crypto",
  "phai-json",
+ "phai-sys",
 ]
 
 [[package]]
 name = "phai-discover"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-display"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-bluetooth",
  "phai-crypto",
@@ -1536,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "phai-drm"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-editor"
@@ -1550,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "phai-font"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-form"
@@ -1565,7 +1566,7 @@ dependencies = [
 
 [[package]]
 name = "phai-fs"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-gallery"
@@ -1585,11 +1586,11 @@ dependencies = [
 
 [[package]]
 name = "phai-gzip"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-http"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-icon"
@@ -1597,32 +1598,32 @@ version = "0.2.26"
 
 [[package]]
 name = "phai-image"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-gzip",
 ]
 
 [[package]]
 name = "phai-init"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-initramfs",
 ]
 
 [[package]]
 name = "phai-initramfs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-gzip",
 ]
 
 [[package]]
 name = "phai-input"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-install"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-fs",
  "phai-initramfs",
@@ -1631,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ipc"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-json",
  "phai-sys",
@@ -1639,7 +1640,7 @@ dependencies = [
 
 [[package]]
 name = "phai-json"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-pack"
@@ -1650,12 +1651,16 @@ dependencies = [
 
 [[package]]
 name = "phai-print"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
+ "phai-crypto",
  "phai-discover",
  "phai-font",
  "phai-gzip",
  "phai-http",
+ "phai-ssh",
+ "phai-sys",
+ "phai-tls",
 ]
 
 [[package]]
@@ -1699,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "phai-ssh"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-crypto",
 ]
@@ -1737,11 +1742,18 @@ dependencies = [
 
 [[package]]
 name = "phai-sys"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-theme"
 version = "0.2.26"
+
+[[package]]
+name = "phai-tls"
+version = "1.0.0"
+dependencies = [
+ "phai-crypto",
+]
 
 [[package]]
 name = "phai-ui"
@@ -1784,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "phai-wayland"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-xml",
 ]
@@ -1813,7 +1825,7 @@ version = "0.2.26"
 
 [[package]]
 name = "phai-wifi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "phai-dbus",
  "phai-sys",
@@ -1821,11 +1833,11 @@ dependencies = [
 
 [[package]]
 name = "phai-x11"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "phai-xml"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "pin-project-lite"
