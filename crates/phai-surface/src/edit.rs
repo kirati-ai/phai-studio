@@ -63,6 +63,37 @@ pub enum EditKey {
     End,
     /// Ctrl+A: all the words chosen.
     SelectAll,
+    /// A move with Ctrl, as Windows' boxes take it (Ctrl+← →: a word; Ctrl+Home End: the first and
+    /// the last letter); the plain moves are the keys above.
+    Go(Move),
+    /// A move with Shift held: the words from where the choice began to where the caret goes are
+    /// chosen (Shift+← → ↑ ↓ Home End, and with Ctrl too: Ctrl+Shift+← a word).
+    Select(Move),
+    /// Ctrl+Backspace: the word before the caret taken (Thai words too: where a line may break).
+    WordBackspace,
+    /// Ctrl+Delete: the word after the caret taken.
+    WordDelete,
+}
+
+/// Where a caret goes (the owner, 2026-12-15: "อยากได้ shortcut หรือกดปุ่มต่างๆ เหมือน windows เลย").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Left,
+    Right,
+    Up,
+    Down,
+    /// The start of the line.
+    Home,
+    /// The end of the line.
+    End,
+    /// The start of the word (the one before when at a start already).
+    WordLeft,
+    /// The start of the next word.
+    WordRight,
+    /// The first letter of all.
+    Top,
+    /// After the last letter.
+    Bottom,
 }
 
 /// Where a caret may stand without a painter of its own: not before a Thai vowel or tone mark
@@ -181,16 +212,24 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
         e.select_all();
         return false;
     }
+    // Shift with a move: the choice grows or shrinks from where it began
+    if let EditKey::Select(m) = k {
+        let to = target(p, e, m, single, size, width);
+        let from = e.anchor.unwrap_or(e.caret);
+        e.caret = to;
+        e.anchor = (from != to).then_some(from);
+        return false;
+    }
     // words chosen: typing replaces them, Backspace and Delete take them, an arrow goes to their end
     if let Some((a, b)) = e.selection() {
         e.anchor = None;
         match k {
             EditKey::Char(c) if single && c == '\n' => return false,
-            EditKey::Char(_) | EditKey::Backspace | EditKey::Delete => {
+            EditKey::Char(_) | EditKey::Backspace | EditKey::Delete | EditKey::WordBackspace | EditKey::WordDelete => {
                 e.marks.clear();
                 e.text.replace_range(a..b, "");
                 e.caret = a;
-                if matches!(k, EditKey::Backspace | EditKey::Delete) {
+                if !matches!(k, EditKey::Char(_)) {
                     return true;
                 }
             }
@@ -254,25 +293,77 @@ fn key_only(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f
             false
         }
         EditKey::Home | EditKey::End | EditKey::Up | EditKey::Down => {
+            let m = match k {
+                EditKey::Home => Move::Home,
+                EditKey::End => Move::End,
+                EditKey::Up => Move::Up,
+                _ => Move::Down,
+            };
+            e.caret = target(p, e, m, single, size, width);
+            false
+        }
+        EditKey::Go(m) => {
+            e.caret = target(p, e, m, single, size, width);
+            false
+        }
+        EditKey::WordBackspace if e.caret > 0 => {
+            let from = target(p, e, Move::WordLeft, single, size, width);
+            e.marks.clear();
+            e.text.replace_range(from..e.caret, "");
+            e.caret = from;
+            true
+        }
+        EditKey::WordDelete if e.caret < e.text.len() => {
+            let to = target(p, e, Move::WordRight, single, size, width);
+            e.marks.clear();
+            e.text.replace_range(e.caret..to, "");
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Where the caret of `e` goes by `m`: a letter by the painter's stops (never between a letter and
+/// its marks), a word by where a line may break (Thai words too, which have no spaces between
+/// them), a line by the lines as the box wraps them.
+fn target(p: &mut dyn Painter, e: &Edit, m: Move, single: bool, size: f32, width: f32) -> usize {
+    let caret = e.caret.min(e.text.len());
+    match m {
+        Move::Left => p.stops(&e.text).iter().rev().find(|s| **s < caret).copied().unwrap_or(0),
+        Move::Right => p.stops(&e.text).iter().find(|s| **s > caret).copied().unwrap_or(e.text.len()),
+        Move::Top => 0,
+        Move::Bottom => e.text.len(),
+        Move::WordLeft | Move::WordRight => {
+            let mut b = p.breaks(&e.text);
+            // a new line starts a word too
+            b.extend(e.text.match_indices('\n').map(|(i, _)| i + 1));
+            b.retain(|x| e.text.is_char_boundary(*x));
+            b.sort_unstable();
+            b.dedup();
+            if m == Move::WordLeft {
+                b.iter().rev().find(|x| **x < caret).copied().unwrap_or(0)
+            } else {
+                b.iter().find(|x| **x > caret).copied().unwrap_or(e.text.len())
+            }
+        }
+        Move::Home | Move::End | Move::Up | Move::Down => {
             let lines = if single { vec![(0, e.text.len())] } else { wrap(p, &e.text, size, width) };
-            let l = caret_line(&lines, e.caret);
+            let l = caret_line(&lines, caret);
             let (s, en) = lines[l];
-            e.caret = match k {
-                EditKey::Home => s,
-                EditKey::End => en,
+            match m {
+                Move::Home => s,
+                Move::End => en,
                 _ => {
-                    let x = p.width(&e.text[s..e.caret], size, false);
-                    let to = if k == EditKey::Up { l.checked_sub(1) } else { (l + 1 < lines.len()).then_some(l + 1) };
+                    let x = p.width(&e.text[s..caret], size, false);
+                    let to = if m == Move::Up { l.checked_sub(1) } else { (l + 1 < lines.len()).then_some(l + 1) };
                     match to {
                         Some(t) => stop_at(p, &e.text, lines[t], size, x),
-                        None if k == EditKey::Up => 0,
+                        None if m == Move::Up => 0,
                         None => e.text.len(),
                     }
                 }
-            };
-            false
+            }
         }
-        _ => false,
     }
 }
 
@@ -561,6 +652,67 @@ mod tests {
         assert_eq!(e.text, "นี", "Backspace takes the last mark typed");
         key(&mut p, &mut e, EditKey::Char('้'), false, 15.0, 500.0);
         assert_eq!(e.text, "นี้");
+    }
+
+    #[test]
+    fn windows_keys_choose_and_go_by_words() {
+        // a painter that breaks Thai words where the dictionary would: here, given by hand
+        struct Words;
+        impl Painter for Words {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, size: f32, _: i32, _: i32, _: crate::Rgb, _: bool) -> f32 {
+                s.chars().count() as f32 * size
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn breaks(&mut self, s: &str) -> Vec<usize> {
+                // "ไผ่ไทย ดี": after ไผ่ (9 bytes) and after the space
+                let mut b = plain_breaks(s);
+                if s.starts_with("ไผ่ไทย") {
+                    b.push("ไผ่".len());
+                }
+                b
+            }
+        }
+        let mut p = Words;
+        let mut e = Edit::new("ไผ่ไทย ดี");
+        e.caret = e.text.len();
+        // Ctrl+←: the start of ดี, then of ไทย (a Thai word, no space before it), then of ไผ่
+        key(&mut p, &mut e, EditKey::Go(Move::WordLeft), true, 15.0, 500.0);
+        assert_eq!(&e.text[e.caret..], "ดี");
+        key(&mut p, &mut e, EditKey::Go(Move::WordLeft), true, 15.0, 500.0);
+        assert_eq!(&e.text[e.caret..], "ไทย ดี");
+        // Ctrl+Shift+→: ไทย and its space chosen
+        key(&mut p, &mut e, EditKey::Select(Move::WordRight), true, 15.0, 500.0);
+        assert_eq!(e.selection().map(|(a, b)| &e.text[a..b]), Some("ไทย "));
+        // Shift+← back one letter: the choice shrinks, then typing replaces it
+        key(&mut p, &mut e, EditKey::Select(Move::Left), true, 15.0, 500.0);
+        assert_eq!(e.selection().map(|(a, b)| &e.text[a..b]), Some("ไทย"));
+        key(&mut p, &mut e, EditKey::Char('X'), true, 15.0, 500.0);
+        assert_eq!(e.text, "ไผ่X ดี");
+        // Ctrl+Backspace: the word before (ไผ่X has no break inside: all of it)
+        key(&mut p, &mut e, EditKey::WordBackspace, true, 15.0, 500.0);
+        assert_eq!(e.text, " ดี");
+        // Ctrl+Home, Ctrl+Delete: the word after, with its space
+        key(&mut p, &mut e, EditKey::Go(Move::Bottom), true, 15.0, 500.0);
+        assert_eq!(e.caret, e.text.len());
+        key(&mut p, &mut e, EditKey::Go(Move::Top), true, 15.0, 500.0);
+        key(&mut p, &mut e, EditKey::WordDelete, true, 15.0, 500.0);
+        assert_eq!(e.text, "ดี");
+        // Shift+End from the start, Shift+Home back: nothing chosen any more
+        key(&mut p, &mut e, EditKey::Select(Move::End), true, 15.0, 500.0);
+        assert_eq!(e.selection(), Some((0, e.text.len())));
+        key(&mut p, &mut e, EditKey::Select(Move::Home), true, 15.0, 500.0);
+        assert_eq!(e.selection(), None);
+        // on a second line: Ctrl+← stops at the line's start
+        let mut e = Edit::new("ab\ncd");
+        e.caret = 4;
+        key(&mut p, &mut e, EditKey::Go(Move::WordLeft), false, 15.0, 500.0);
+        assert_eq!(e.caret, 3);
     }
 
     #[test]

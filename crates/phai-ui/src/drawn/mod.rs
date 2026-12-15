@@ -119,18 +119,48 @@ pub fn place_of(c: char) -> Option<char> {
 
 /// The text-box key a key is, if it is one.
 pub fn edit_key(k: Key) -> Option<phai_surface::EditKey> {
+    let (shift, ctrl) = mods();
+    edit_key_with(k, shift, ctrl)
+}
+
+/// [`edit_key`] with Shift and Ctrl as given: Windows' keys in a text box (the owner, 2026-12-15:
+/// "อยากได้ shortcut หรือกดปุ่มต่างๆ เหมือน windows เลย"): Shift with a move chooses, Ctrl+← → a word
+/// (a Thai word too), Ctrl+Home End the first and the last letter, Ctrl+Backspace and Ctrl+Delete a word.
+pub fn edit_key_with(k: Key, shift: bool, ctrl: bool) -> Option<phai_surface::EditKey> {
+    use phai_surface::edit::Move as M;
     use phai_surface::EditKey as E;
+    let moved = |plain: M, with_ctrl: M| {
+        let m = if ctrl { with_ctrl } else { plain };
+        Some(if shift {
+            E::Select(m)
+        } else if ctrl {
+            E::Go(m)
+        } else {
+            match m {
+                M::Left => E::Left,
+                M::Right => E::Right,
+                M::Up => E::Up,
+                M::Down => E::Down,
+                M::Home => E::Home,
+                M::End => E::End,
+                m => E::Go(m),
+            }
+        })
+    };
     Some(match k {
         Key::Char(c) => E::Char(c),
         Key::Enter => E::Enter,
+        Key::Backspace if ctrl => E::WordBackspace,
+        Key::Delete if ctrl => E::WordDelete,
         Key::Backspace => E::Backspace,
         Key::Delete => E::Delete,
-        Key::Left => E::Left,
-        Key::Right => E::Right,
-        Key::Up => E::Up,
-        Key::Down => E::Down,
-        Key::Home => E::Home,
-        Key::End => E::End,
+        Key::Left => return moved(M::Left, M::WordLeft),
+        Key::Right => return moved(M::Right, M::WordRight),
+        // Ctrl+↑ ↓ move as ↑ ↓ (Word moves a paragraph; a box has its lines)
+        Key::Up => return moved(M::Up, M::Up),
+        Key::Down => return moved(M::Down, M::Down),
+        Key::Home => return moved(M::Home, M::Top),
+        Key::End => return moved(M::End, M::Bottom),
         Key::Ctrl('a', false) => E::SelectAll,
         Key::Escape | Key::Tab | Key::BackTab | Key::Ctrl(..) | Key::F(_) | Key::CtrlF(..) | Key::PageUp | Key::PageDown => return None,
     })
@@ -3698,6 +3728,16 @@ mod tests {
         assert_eq!(cursor_at(&m, area, 10, 290), Cursor::Pointer, "the program's own area: its shape");
         assert_eq!(edit_key(Key::Ctrl('a', false)), Some(phai_surface::EditKey::SelectAll));
         assert_eq!(edit_key(Key::Ctrl('t', false)), None);
+        use phai_surface::edit::Move as M;
+        use phai_surface::EditKey as E;
+        assert_eq!(edit_key_with(Key::Left, true, false), Some(E::Select(M::Left)), "Shift+←");
+        assert_eq!(edit_key_with(Key::Left, false, true), Some(E::Go(M::WordLeft)), "Ctrl+←");
+        assert_eq!(edit_key_with(Key::Right, true, true), Some(E::Select(M::WordRight)), "Ctrl+Shift+→");
+        assert_eq!(edit_key_with(Key::Home, false, true), Some(E::Go(M::Top)), "Ctrl+Home");
+        assert_eq!(edit_key_with(Key::End, true, true), Some(E::Select(M::Bottom)), "Ctrl+Shift+End");
+        assert_eq!(edit_key_with(Key::Backspace, false, true), Some(E::WordBackspace));
+        assert_eq!(edit_key_with(Key::Delete, false, true), Some(E::WordDelete));
+        assert_eq!(edit_key_with(Key::Left, false, false), Some(E::Left), "a plain ← as it always was");
     }
 
     /// A light theme: the window's inside is the theme's own colour.

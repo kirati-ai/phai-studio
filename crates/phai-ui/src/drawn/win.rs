@@ -1910,6 +1910,11 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         let evs: Vec<Ev> = EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut()));
         for e in evs {
             let area = Rect::new(0, 0, w, h);
+            // Shift and Ctrl as held with the key (Shift+← chooses, Ctrl+← goes a word: edit_key)
+            if matches!(e, Ev::Key(_)) {
+                // SAFETY: GetKeyState reads this thread's keyboard state; it takes a key code only
+                set_mods(unsafe { GetKeyState(0x10) } < 0, unsafe { GetKeyState(0x11) } < 0);
+            }
             // Ctrl with a function key: the program's own first, else the plain key as before
             let e = match e {
                 Ev::Key(k @ Key::CtrlF(..)) => match ctrl_f_or_plain(prog, k) {
