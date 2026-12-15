@@ -18,14 +18,14 @@
 ## ทีละ project
 
 ### สตูดิโอไผ่ · Phai Studio (`phai-studio`)
-- **ทำอะไร:** ออกแบบและสร้างโปรแกรมด้วย Rust: ฟอร์ม `.phf` ตัวควบคุม ธีม CSS ไอคอน เว็บแอป ตัวแก้โค้ด และ crate ที่ทุกโปรแกรมใช้ (phai-ui, phai-form, phai-data, phai-layout ...) ตรวจทั้งสวนด้วย `phai-studio check`
+- **ทำอะไร:** ออกแบบและสร้างโปรแกรมด้วย Rust: ฟอร์ม `.phf` ตัวควบคุม ธีม CSS ไอคอนทั้งตระกูลรวมชุดของระบบ (`phai-icon`) เว็บแอป หน้าต่างตัวแปลง PHP ตัวแก้โค้ด และ crate ที่ทุกโปรแกรมใช้ (phai-ui, phai-form, phai-data, phai-layout ...) ตรวจทั้งสวนด้วย `phai-studio check`
 - **ได้อะไร:** ทุกโปรแกรมของไผ่ออกแบบครั้งเดียวแล้วรันได้ทั้ง Windows, Phai OS และเว็บ (PWA) คนไทยสร้างโปรแกรมของตัวเองได้
-- **แบบ:** `docs/` ของ repo นี้ (phaiform.md, web.md, phaiproject.md)
+- **แบบ:** `docs/` ของ repo นี้ (phaiform.md, web.md, phaiproject.md, icons.md, phs_blueprint.md)
 
 ### ระบบปฏิบัติการไผ่ · Phai OS (`phai-os`)
 - **ทำอะไร:** ระบบเดียว แผ่นเดียว kernel ของ Linux บน Alpine ส่วนอื่นเป็น Rust ของไผ่ ตอนติดตั้งเลือกบทบาท Server หรือ Desktop บริการของ Server เป็นของไผ่ทั้งหมด (phai-sql, phai-http, phai-smb, phai-ssh ...)
 - **ได้อะไร:** ออฟฟิศและโรงเรียนมีคอมและเซิร์ฟเวอร์ที่ไม่ต้องมี Windows ไม่ต้องต่อเน็ต ข้อมูลอยู่ในเครื่อง ใช้เครื่องเก่าได้
-- **เจ้าของ:** phai-crypto, phai-tls, phai-http, phai-ssh, phai-update, phai-display, phai-surface
+- **เจ้าของ:** phai-crypto, phai-tls (TLS 1.3 ทั้งสองฝั่ง, TLS 1.2 เฉพาะฝั่งขอ), phai-http, phai-ssh, phai-update, phai-display (วาดเฉพาะกรอบหน้าต่างและการจัดหน้าต่าง หน้าจออื่นออกจาก Studio), phai-surface
 - **แบบ:** `phai-os/docs/blueprint.md`
 
 ### ฐานข้อมูลไผ่ · Phai SQL (`phai-sql`)
@@ -49,18 +49,19 @@
 - **แบบ:** `phai-office/docs/blueprint.md`
 
 ### เบราว์เซอร์ไผ่ · Phai Browser (`phai-browser`)
-- **ทำอะไร:** เบราว์เซอร์ หน้าตาออกแบบใน Studio เครื่องยนต์ Phai Web Runtime (phai-layout ของ Studio) ที่ตัวควบคุมเบราว์เซอร์ของ Studio ใช้ด้วย
+- **ทำอะไร:** เบราว์เซอร์ หน้าตาออกแบบใน Studio ตัวควบคุมเบราว์เซอร์ของ Studio ใช้เครื่องยนต์เดียวกัน เครื่องยนต์คืออะไรและหมุดของมัน บอกใน blueprint ของ phai-browser ที่เดียว
 - **ได้อะไร:** เบราว์เซอร์ที่รับใช้คนใช้ ไม่ใช่โฆษณา ภาษาไทยถูก เป็นเบราว์เซอร์ของ Phai OS
 - **แบบ:** `phai-browser/docs/blueprint-rust.md`
 
 ### ภาษาไผ่ · PHS (`phai-phs`)
-- **ทำอะไร:** Rust บนเว็บแบบ PHP: หน้า `.phs` คอมไพล์เป็น Rust รันด้วย `phs` (FastCGI หรือ HTTP ของตัวเอง) บน Linux ใดก็ได้ แปลงโปรแกรม PHP เดิมมาได้ (แปลงโค้ดไผ่) ส่วนที่ PHP เดิมต้องมีอยู่ในชั้นเข้ากันได้ที่เปิดเองรายเว็บ
+- **ทำอะไร:** Rust บนเว็บแบบ PHP: หน้า `.phs` คอมไพล์เป็น Rust รันด้วย `phs` (FastCGI หรือ HTTP ของตัวเอง) บน Linux ใดก็ได้ แปลงโปรแกรม PHP เดิมมาได้ (แปลงโค้ดไผ่ หน้าต่างของมันคือฟอร์มของ Studio) ส่วนที่ PHP เดิมต้องมีอยู่ในชั้นเข้ากันได้ที่เปิดเองรายเว็บ
 - **ได้อะไร:** หลังบ้านของทุกโปรแกรมไผ่บนเว็บ เร็วและปลอดภัยแบบ Rust ย้ายเว็บ PHP เดิมมาได้
 - **ใช้จาก:** phai-http, phai-tls, phai-ssh ของ phai-os (ไม่มีชุดของตัวเอง)
 - **แบบ:** `phai-phs/docs/blueprint.md`, `phai-phs/docs/convert-blueprint.md` · ส่วนที่เป็นของ Studio (เว็บฟอร์มเขียนเป็น `.phs`): `phai-studio/docs/phs_blueprint.md`
 
-### บัญชีไผ่ · Phai ERP
-- **ทำอะไร:** ระบบบัญชีและงานของออฟฟิศไทยบนเว็บ (MIT) กำลังย้ายจาก PHP มา PHS
+### บัญชีไผ่ · Phai ERP (`phai-erp`)
+- **ทำอะไร:** ระบบบัญชีและงานของออฟฟิศไทยบนเว็บ (MIT) บน PHS + phai-sql แปลงจากบัญชีไผ่ที่เป็น PHP ด้วยตัวแปลงของ phai-phs
+- **ที่อยู่:** repository `phai-erp` เป็นบ้านของบัญชีไผ่ที่แปลงแล้ว ตัว PHP เดิมเป็นต้นฉบับที่อ่านอย่างเดียว
 - **ได้อะไร:** ออฟฟิศเล็กมีระบบบัญชีฟรีที่ตั้งบน Server ของตัวเองได้ (บทบาทเสริมของ Phai OS)
 
 ### ชุดรวมไผ่ · Phai Suite (`phai-suite`)
@@ -76,11 +77,14 @@
 
 | เรื่อง | เจ้าของ |
 |---|---|
-| ฟอร์ม ตัวควบคุม ธีม ไอคอน การวางหน้า (layout) | phai-studio |
-| วาดลงจอบน Phai OS | phai-os (phai-surface ใต้ phai-ui) |
+| ฟอร์ม ตัวควบคุม ธีม การวางหน้า (layout) | phai-studio |
+| ไอคอนทั้งตระกูล รวมชุดของระบบ (`phai-icon`, `assets/`) | phai-studio (`docs/icons.md`) |
+| หน้าต่างตัวแปลง PHP | phai-studio (`apps/studio/src/php_convert.phf`) |
+| วาดลงจอบน Phai OS | phai-os (phai-surface ใต้ phai-ui; phai-display วาดเฉพาะกรอบหน้าต่างและการจัดหน้าต่าง) |
 | การเข้ารหัส TLS HTTP SSH อัปเดตที่ลงลายเซ็น | phai-os |
 | ไฟล์ฐานข้อมูลและเซิร์ฟเวอร์ฐานข้อมูล | phai-sql |
 | รูปแบบเอกสาร (DOCX XLSX PPTX ODF PDF) | phai-office |
 | ภาษา `.phs` และการแปลง PHP | phai-phs |
-| เครื่องยนต์เว็บ | phai-studio (phai-layout) ใช้ร่วมกับ phai-browser |
+| เครื่องยนต์เว็บ | phai-browser (แบบอยู่ที่ `phai-browser/docs/blueprint-rust.md` ที่เดียว) |
+| บัญชีไผ่ที่แปลงเป็น PHS | phai-erp |
 | ชื่อโปรแกรม | `D:\Project.Rust\phai-names.md` |

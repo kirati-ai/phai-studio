@@ -127,3 +127,16 @@ phs_blueprint เหลือแค่ส่วนของ Studio (blueprint-co
      PHS เป็น API (ทำได้ทีหลังด้วยฟอร์มชุดเดิม)
   3. แนวทางของเจ้านายในการย้าย Phai ERP เป็น PHS + phai-sql, และ ERP ใหม่อยู่ที่ไหน (repository เดิมหรือใหม่)
   4. พ1 อาจต้องเพิ่ม reload ใน Phai Web Runtime (phai-browser): ให้ Studio's session แก้ใน phai-browser ได้ไหม
+
+## 2026-12-15: ข้อที่ blueprint ของหลายโปรเจคขัดกัน (Studio's session ตามคำเจ้านาย)
+
+เจ้านายตอบ "ตามเสนอ" (รายการเต็ม: `D:\Project.Rust\blueprint-conflicts.md` ข้อ 21-25)
+
+| วันที่ | ข้อตัดสิน (คำของเจ้านาย: "ตามเสนอ") | ส่วนที่เปลี่ยน |
+|---|---|---|
+| 2026-12-15 | **TLS 1.2 ฝั่งขอ:** phai-tls ของ phai-os ได้ TLS 1.2 ฝั่งขอ (rd.go.th ต้องใช้) ยกจากสำเนาของ phai-phs แล้วแก้ เข้าใบรองรับ (RFC 5246) ฝั่งเซิร์ฟเวอร์คง 1.3 เท่านั้น phai-phs ใช้ของ phai-os ชุดเดียว | blueprints.md (Phai OS: เจ้าของ) |
+| 2026-12-15 | **ไอคอน:** Phai Studio เป็นเจ้าของไอคอนทั้งตระกูล รวมชุดของระบบ `phai-icon` และไฟล์ไอคอนของ phai-os ย้ายมา Studio | ใหม่: docs/icons.md (ยกมาจาก phai-os blueprint 2.7 และ phai-os docs/icons.md; ข้อตัดสินเดิมของชุดนี้คือ phai-os decisions.md 7.1 ข้อ 12-15 และ 2026-12-05 เครื่องหมายต้นไผ่); blueprints.md (Studio, ตารางเจ้าของ) |
+| 2026-12-15 | **เครื่องยนต์ของเบราว์เซอร์:** blueprint ของ phai-browser (`docs/blueprint-rust.md`) เป็นที่เดียวที่บอก blueprint อื่นลิงก์ไปเท่านั้น | blueprints.md (Phai Browser, ตารางเจ้าของ: เครื่องยนต์เว็บ) |
+| 2026-12-15 | **หน้าต่างตัวแปลง PHP:** หน้าต่างเดียวของ Studio (`apps/studio/src/php_convert.phf`) apps/phai-converter ของ phai-phs ใช้ฟอร์มนั้นแทนหน้าต่างของตัวเอง | phs_blueprint.md Studio-พ4; blueprints.md (Studio, PHS, ตารางเจ้าของ) |
+| 2026-12-15 | **ERP ที่แปลงแล้ว:** อยู่ใน repository ใหม่ชื่อ phai-erp (สร้างทีหลัง เมื่อเจ้านายสั่งเริ่ม) ปิดข้อที่ค้าง "ERP ใหม่อยู่ที่ไหน" ของ phs_blueprint ข้อ 5 ข้อ 3 เดิม | blueprints.md (บัญชีไผ่, ตารางเจ้าของ); phs_blueprint.md Studio-พ5 |
+| 2026-12-15 | (แก้ข้อความค้าง ตาม blueprint-conflicts.md ข้อ 7) phai-display วาดเฉพาะกรอบหน้าต่างและการจัดหน้าต่าง | blueprints.md (Phai OS: เจ้าของ, ตารางเจ้าของ) |
