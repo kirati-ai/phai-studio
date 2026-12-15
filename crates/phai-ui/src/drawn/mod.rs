@@ -1099,6 +1099,14 @@ pub fn menu_shortcut_words(prog: &mut dyn Program, words: &str) -> bool {
 /// program hears of the move. True when the window should be drawn again.
 pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
     let mut dirty = false;
+    // a document's scroll bar held: its view follows the pointer; scrolling by itself: its speed follows it
+    {
+        let form = *prog.form();
+        if form.drag_doc_bar(area, prog.live_mut(), y) {
+            return true;
+        }
+        dirty |= form.doc_auto_pointer(prog.live_mut(), y);
+    }
     // the light on the form's glass follows the pointer (glass.js's tilt): a frosted card's rim
     // turns with it - eased, and drawn again only when it moved enough, only over a grove
     if phai_surface::window_grove(prog.live()).is_some() && area.w > 0 && area.h > 0 {
@@ -1459,6 +1467,13 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     }
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
+    // a document's scroll bar: let go; a document scrolling by itself: any press stops it (Word's)
+    if !down && left && form.release_doc_bar(prog.live_mut()) {
+        return true;
+    }
+    if down && form.stop_doc_auto(prog.live_mut()) {
+        return true;
+    }
     // a chip held: let go, a click if it never moved, else the drop where it is (if it changes
     // anything and the row is still there as it was); any other press first lets an old hold go
     // (a let go the window never heard)
@@ -1596,6 +1611,10 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             return true;
         }
     }
+    // the wheel pressed over a document (not a tab or chip): it scrolls by itself, the pointer's distance its speed
+    if down && middle && form.start_doc_auto(area, prog.live_mut(), x, y) {
+        return true;
+    }
     if let (true, true, Some(c)) = (down, left, form.hit(area, prog.live(), x, y)) {
         prog.clicked(c);
         return true;
@@ -1648,6 +1667,10 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
                     prog.selection(c.id);
                 }
             }
+            return true;
+        }
+        // a document's scroll bar (Word's): its thumb held, or a screen up or down
+        if left && form.press_doc_bar(area, prog.live_mut(), x, y) {
             return true;
         }
         // a document's pages: the place pressed, a drag from there
@@ -2325,7 +2348,8 @@ mod run_unix {
             }
             // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
             let (stepped_springs, busy, ticked) = (springs.step(dt), prog.busy(), prog.tick());
-            if stepped_springs || busy || ticked || blink {
+            let docs = form.doc_auto_step(area, prog.live_mut(), dt);
+            if stepped_springs || busy || ticked || blink || docs {
                 dirty = true;
             }
             if !(configured && dirty) {

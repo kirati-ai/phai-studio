@@ -17,6 +17,9 @@ use crate::{Painter, Picture, Rect, Theme};
 /// The grey between pages, and above and below them.
 pub const GAP: i32 = 16;
 
+/// The scroll bar's width at the control's right edge (over the grey, which is wider: [`GAP`]).
+pub const BAR: i32 = 12;
+
 /// A place on a page, in its own pixels at 100 %.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DocPoint {
@@ -65,6 +68,12 @@ pub struct Doc {
     /// With pages of different sizes and more than one across: each row's tallest page added up before
     /// each row (and after the last), in the pages' own pixels.
     row_heights: Vec<i64>,
+    /// The scroll bar's thumb held: how far down the thumb it was taken (the screen's pixels); while it is,
+    /// a tip beside it names the page at the view's top (Word's "หน้า 3").
+    pub held: Option<i32>,
+    /// Scrolling by itself (the wheel pressed, as Word's): where it was pressed and where the pointer is now
+    /// (screen y); the further apart, the faster ([`Doc::auto_step`]). Any press ends it.
+    pub auto: Option<(i32, i32)>,
 }
 
 impl Default for Doc {
@@ -76,7 +85,7 @@ impl Default for Doc {
 impl Doc {
     /// `pages` pages of A4 (210 x 297 mm) at 100 %.
     pub fn a4(pages: usize) -> Doc {
-        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), found: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new(), web: false, across: 1, row_heights: Vec::new() }
+        Doc { page: (794, 1123), pages, zoom: 1.0, scroll: 0, caret: None, chosen: Vec::new(), found: Vec::new(), pictures: Default::default(), markup: 0, sizes: Vec::new(), heights: Vec::new(), web: false, across: 1, row_heights: Vec::new(), held: None, auto: None }
     }
 
     /// Pages side by side, `n` in a row (at least 1): Word's หลายหน้า, its โหมดการอ่าน.
@@ -371,6 +380,66 @@ impl Doc {
         self.scroll = self.scroll.clamp(0, self.max_scroll(r));
     }
 
+    /// The scroll bar at the control's right edge: only when the pages are taller than the view.
+    pub fn vbar(&self, r: Rect) -> Option<Rect> {
+        (self.max_scroll(r) > 0 && r.w > 3 * BAR).then(|| Rect::new(r.right() - BAR, r.y, BAR, r.h))
+    }
+
+    /// The bar's thumb: as long as the view is of the desk (never shorter than 24), where the view is.
+    pub fn vthumb(&self, r: Rect) -> Option<Rect> {
+        let bar = self.vbar(r)?;
+        let total = i64::from(self.height().max(1));
+        let len = ((i64::from(bar.h) * i64::from(r.h)) / total).clamp(24.min(i64::from(bar.h)), i64::from(bar.h)) as i32;
+        let room = (bar.h - len).max(0);
+        let at = (i64::from(room) * i64::from(self.scroll) / i64::from(self.max_scroll(r).max(1))) as i32;
+        Some(Rect::new(bar.x + 2, bar.y + at, bar.w - 4, len))
+    }
+
+    /// A press on the bar at (x, y): the thumb held, or a screen up or down (above or below it). True when it
+    /// was on the bar.
+    pub fn bar_press(&mut self, r: Rect, x: i32, y: i32) -> bool {
+        let (Some(bar), Some(t)) = (self.vbar(r), self.vthumb(r)) else { return false };
+        if !bar.contains(x, y) {
+            return false;
+        }
+        if y >= t.y && y < t.bottom() {
+            self.held = Some(y - t.y);
+        } else {
+            self.scroll_by(r, if y < t.y { -r.h } else { r.h });
+        }
+        true
+    }
+
+    /// The pointer at `y` while the thumb is held: the view follows it. True when it is held.
+    pub fn bar_drag(&mut self, r: Rect, y: i32) -> bool {
+        let (Some(grab), Some(bar), Some(t)) = (self.held, self.vbar(r), self.vthumb(r)) else { return false };
+        let room = (bar.h - t.h).max(1);
+        let top = (y - grab - bar.y).clamp(0, room);
+        self.scroll = (i64::from(top) * i64::from(self.max_scroll(r)) / i64::from(room)) as i32;
+        true
+    }
+
+    /// The page at the view's top (the one a scroll bar's tip names).
+    pub fn top_page(&self, r: Rect) -> usize {
+        let _ = r;
+        self.page_at(self.scroll).min(self.pages.saturating_sub(1))
+    }
+
+    /// Scrolling by itself, `dt` seconds on: as many pixels as the pointer is from where the wheel was pressed
+    /// (none within 8 of it), ten times that a second, up or down. True when the view moved.
+    pub fn auto_step(&mut self, r: Rect, dt: f32) -> bool {
+        let Some((from, now)) = self.auto else { return false };
+        let off = now - from;
+        if off.abs() <= 8 {
+            return false;
+        }
+        let speed = (off - 8 * off.signum()) as f32 * 10.0;
+        let by = (speed * dt.clamp(0.0, 0.1)).round() as i32;
+        let before = self.scroll;
+        self.scroll_by(r, if by == 0 { off.signum() } else { by });
+        self.scroll != before
+    }
+
     /// The pages any of which shows in `r`.
     pub fn shown(&self, r: Rect) -> Vec<usize> {
         // only the pages near the view are looked at (a document of thousands of pages)
@@ -494,6 +563,36 @@ pub fn draw_over(p: &mut dyn Painter, r: Rect, d: &Doc, focused: bool, phase: f3
             }
         }
     }
+    draw_bar(p, r, d, t);
+}
+
+/// The scroll bar over the grey at the right (a thumb darker while held), and, while it is held, a tip beside
+/// the thumb: "หน้า 3 จาก 12" (Word's); where the wheel was pressed to scroll by itself, a mark.
+fn draw_bar(p: &mut dyn Painter, r: Rect, d: &Doc, t: &Theme) {
+    if let (Some(bar), Some(th)) = (d.vbar(r), d.vthumb(r)) {
+        p.fill(bar, crate::rgba(0, 0, 0, 40));
+        p.fill(th, if d.held.is_some() { crate::rgba(110, 110, 110, 255) } else { crate::rgba(170, 170, 170, 255) });
+        if d.held.is_some() {
+            let words = format!("หน้า {} จาก {}", d.top_page(r) + 1, d.pages.max(1));
+            let w = p.width(&words, 12.0, false).ceil() as i32 + 16;
+            let tip = Rect::new((th.x - w - 6).max(r.x), th.y.clamp(r.y, (r.bottom() - 26).max(r.y)), w, 26);
+            p.fill(tip, crate::rgba(255, 255, 255, 255));
+            for edge in around(Rect::new(tip.x - 1, tip.y - 1, tip.w + 2, tip.h + 2), tip) {
+                p.fill(edge, crate::rgba(150, 150, 150, 255));
+            }
+            p.text(&words, 12.0, tip.x + 8, tip.y + 18, (30, 30, 30), false);
+        }
+    }
+    if let Some((from, _)) = d.auto {
+        let _ = t;
+        let mx = r.x + r.w / 2;
+        let m = Rect::new(mx - 9, from - 9, 18, 18);
+        p.fill(m, crate::rgba(255, 255, 255, 230));
+        for edge in around(Rect::new(m.x - 1, m.y - 1, m.w + 2, m.h + 2), m) {
+            p.fill(edge, crate::rgba(90, 90, 90, 255));
+        }
+        p.fill(Rect::new(mx - 1, from - 6, 2, 12), crate::rgba(60, 60, 60, 255));
+    }
 }
 
 #[cfg(test)]
@@ -582,7 +681,8 @@ mod tests {
             }
             fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
         }
-        let r = Rect::new(0, 0, 900, 600);
+        // the page wholly in view: no scroll bar drawn over it
+        let r = Rect::new(0, 0, 900, 1200);
         let mut d = Doc::a4(1);
         let mut none = Fills(Vec::new());
         draw_over(&mut none, r, &d, false, 0.9, &Theme::default());
@@ -779,5 +879,74 @@ mod tests {
         // and back to pages: the grey is there again
         d.web = false;
         assert_eq!(d.page_rect(r, 0).y, 50 + GAP);
+    }
+
+    /// The scroll bar (Word's): only when the pages are taller than the view; its thumb as long as the view is
+    /// of the desk; held and dragged the view follows to either end, and a tip names the page at the top; a
+    /// press above or below it a screen; the wheel pressed scrolls by itself, faster the further the pointer
+    /// goes, not within 8 pixels of where it was pressed.
+    #[test]
+    fn the_scroll_bar_the_page_tip_and_scrolling_by_itself() {
+        let r = Rect::new(0, 0, 900, 600);
+        let mut d = Doc::a4(1);
+        d.zoom = 0.4;
+        assert!(d.vbar(r).is_none(), "a page smaller than the view: no bar");
+        let mut d = Doc::a4(20);
+        let bar = d.vbar(r).expect("twenty pages: a bar");
+        assert_eq!((bar.x, bar.w, bar.h), (900 - BAR, BAR, 600));
+        let t = d.vthumb(r).unwrap();
+        assert_eq!(t.y, 0);
+        assert!(t.h >= 24 && t.h < 60, "{t:?}");
+        // a press under the thumb: a screen down
+        assert!(d.bar_press(r, bar.x + 5, 500));
+        assert_eq!(d.scroll, 600);
+        assert!(!d.bar_press(r, 400, 300), "off the bar: not its");
+        // held and dragged to the bottom: the last page at the top, the tip says so
+        let t = d.vthumb(r).unwrap();
+        assert!(d.bar_press(r, bar.x + 5, t.y + 2));
+        assert_eq!(d.held, Some(2));
+        assert!(d.bar_drag(r, 5000));
+        assert_eq!(d.scroll, d.max_scroll(r));
+        assert_eq!(d.top_page(r), 19);
+        struct Words(Vec<String>);
+        impl Painter for Words {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.0.push(s.to_string());
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * 7.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let mut w = Words(Vec::new());
+        draw_over(&mut w, r, &d, false, 0.0, &Theme::default());
+        assert_eq!(w.0, ["หน้า 20 จาก 20"]);
+        assert!(d.bar_drag(r, -100));
+        assert_eq!((d.scroll, d.top_page(r)), (0, 0));
+        d.held = None;
+        assert!(!d.bar_drag(r, 300), "let go: no more");
+        let mut w = Words(Vec::new());
+        draw_over(&mut w, r, &d, false, 0.0, &Theme::default());
+        assert!(w.0.is_empty(), "no tip once let go");
+        // scrolling by itself
+        d.auto = Some((300, 305));
+        assert!(!d.auto_step(r, 0.05), "within 8: still");
+        d.auto = Some((300, 400));
+        assert!(d.auto_step(r, 0.05));
+        let slow = d.scroll;
+        assert_eq!(slow, 46);
+        d.auto = Some((300, 600));
+        d.auto_step(r, 0.05);
+        assert!(d.scroll - slow > 46, "further: faster");
+        d.auto = Some((300, 0));
+        for _ in 0..100 {
+            d.auto_step(r, 0.1);
+        }
+        assert_eq!(d.scroll, 0, "up, never past the top");
+        assert!(!d.auto_step(r, 0.1), "at the top: nothing moves");
     }
 }

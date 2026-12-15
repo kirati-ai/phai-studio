@@ -1975,6 +1975,84 @@ impl<'a> Form<'a> {
         self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Panel && c.is("document") && !live.hidden.contains(c.id) && r.contains(x, y))
     }
 
+    /// A press on a document's scroll bar at (x, y): its thumb held, or a screen up or down ([`Doc::bar_press`]).
+    /// True when it was on one.
+    pub fn press_doc_bar(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
+        let Some((c, r)) = self.doc_box(area, live, x, y) else { return false };
+        live.docs.get_mut(c.id).is_some_and(|d| d.bar_press(r, x, y))
+    }
+
+    /// The pointer at `y` with a document's thumb held: its view follows. True when one is held.
+    pub fn drag_doc_bar(&self, area: Rect, live: &mut Live, y: i32) -> bool {
+        let held: Vec<String> = live.docs.iter().filter(|(_, d)| d.held.is_some()).map(|(id, _)| id.clone()).collect();
+        let mut any = false;
+        for id in held {
+            match self.rect_live(area, live, &id) {
+                Some(r) => any |= live.docs.get_mut(&id).is_some_and(|d| d.bar_drag(r, y)),
+                // the document gone from the form (hidden, removed): let go
+                None => {
+                    if let Some(d) = live.docs.get_mut(&id) {
+                        d.held = None;
+                    }
+                }
+            }
+        }
+        any
+    }
+
+    /// The button let go: any thumb held let go. True when one was.
+    pub fn release_doc_bar(&self, live: &mut Live) -> bool {
+        let mut any = false;
+        for d in live.docs.values_mut() {
+            any |= d.held.take().is_some();
+        }
+        any
+    }
+
+    /// The wheel pressed over a document at (x, y): it scrolls by itself from there (Word's); pressed again, or
+    /// any press, it stops ([`Form::stop_doc_auto`]). True when it was over one.
+    pub fn start_doc_auto(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
+        let Some((c, r)) = self.doc_box(area, live, x, y) else { return false };
+        let d = live.docs.entry(c.id.to_string()).or_default();
+        if d.max_scroll(r) == 0 {
+            return false;
+        }
+        d.auto = Some((y, y));
+        true
+    }
+
+    /// Any document scrolling by itself stops. True when one was.
+    pub fn stop_doc_auto(&self, live: &mut Live) -> bool {
+        let mut any = false;
+        for d in live.docs.values_mut() {
+            any |= d.auto.take().is_some();
+        }
+        any
+    }
+
+    /// The pointer at `y`: a document scrolling by itself goes at the speed its distance gives.
+    pub fn doc_auto_pointer(&self, live: &mut Live, y: i32) -> bool {
+        let mut any = false;
+        for d in live.docs.values_mut() {
+            if let Some((from, _)) = d.auto {
+                d.auto = Some((from, y));
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// `dt` seconds on: each document scrolling by itself moves ([`Doc::auto_step`]). True when one moved.
+    pub fn doc_auto_step(&self, area: Rect, live: &mut Live, dt: f32) -> bool {
+        let on: Vec<String> = live.docs.iter().filter(|(_, d)| d.auto.is_some()).map(|(id, _)| id.clone()).collect();
+        let mut any = false;
+        for id in on {
+            let Some(r) = self.rect_live(area, live, &id) else { continue };
+            any |= live.docs.get_mut(&id).is_some_and(|d| d.auto_step(r, dt));
+        }
+        any
+    }
+
     /// A press in a document: it takes the keyboard. The document and the place on its pages
     /// nearest the press (in the grey beside a page, that page's edge), for the program to put its
     /// caret there; a drag asks again with each move ([`Doc::nearest`]) to choose words.
