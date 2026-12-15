@@ -2282,18 +2282,6 @@ impl<'a> Form<'a> {
     }
 }
 
-/// The shield of a button that asks for the owner's password (class `owner`): a disc on the corner
-/// of its icon (at 18, 16 wide), or, with no icon, where the icon would be; quiet when it is off.
-fn owner_shield(p: &mut dyn Painter, r: Rect, icon: bool, off: bool, t: &Theme) {
-    let d = 14;
-    let (x, y) = if icon { (r.x + 18 + 16 - d / 2 - 1, r.y + (r.h - 16) / 2 + 16 - d / 2 - 1) } else { (r.x + 8, r.y + (r.h - d) / 2) };
-    let disc = Rect::new(x, y, d, d);
-    let a = if off { 150 } else { 255 };
-    let (ring, fill) = (rgba(236, 246, 240, a), rgba(t.accent.0 / 2, t.accent.1 / 2, t.accent.2 / 2, a));
-    p.round(disc, d as f32 / 2.0, &mut |_, _, e| if e > -1.0 { ring } else { fill });
-    p.icon_sized("shield", Rect::new(x + 3, y + 3, d - 6, d - 6), (255, 255, 255));
-}
-
 /// Chart `c` in `r`: the program's ([`Live::charts`]) in the theme's words and lines on what is
 /// behind it, its series from the sheet's `accent-color` on; its words in the middle while it has
 /// none. The chart is drawn from a copy (drawing keeps its layout, and the form is only read).
@@ -2716,23 +2704,30 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                         p.icon(&format!("{}-16", c.image), x, y, ink);
                     }
                 };
+                // class `owner`: it asks for the owner's password first, as Windows' shield on a button (the
+                // owner, 2026-12-15): a small shield after its words, in the accent (quiet when off)
+                let owner = c.is("owner") && !words.is_empty();
+                let shield_ink = if off { quiet } else { t.accent };
                 if !c.image.is_empty() && words.is_empty() {
                     // an icon alone, in the middle; a flat one checked (a page bookmarked: ☆) in the accent
                     let ink = if off { quiet } else if flat && live.checked.contains(c.id) { t.accent } else { t.text };
                     button_icon(p, r.x + (r.w - 16) / 2, r.y + (r.h - 16) / 2, ink);
                 } else if c.image.is_empty() {
+                    // an owner's button: its words a little left of the middle, the shield after them
                     let w = p.width(words, size, bold) as i32;
-                    p.text(words, size, r.x + (r.w - w) / 2, baseline(r, size), ink.unwrap_or(t.text), bold);
+                    let x = if owner { r.x + (r.w - w - 22) / 2 } else { r.x + (r.w - w) / 2 };
+                    p.text(words, size, x, baseline(r, size), ink.unwrap_or(t.text), bold);
+                    if owner {
+                        p.icon("shield-16", x + w + 6, r.y + (r.h - 16) / 2, shield_ink);
+                    }
                 } else {
-                    // its icon on the left, the words after it
+                    // its icon on the left, the words after it (an owner's: the shield at the right end)
                     button_icon(p, r.x + 18, r.y + (r.h - 16) / 2, ink.unwrap_or(t.text));
-                    let s = fit(p, words, size, bold, (r.w - 58) as f32);
+                    let s = fit(p, words, size, bold, (r.w - if owner { 80 } else { 58 }) as f32);
                     p.text(&s, size, r.x + 44, baseline(r, size), ink.unwrap_or(t.text), bold);
-                }
-                // class `owner`: it asks for the owner's password first, as Windows' shield on a button (the
-                // owner, 2026-12-15): a small shield on its icon's corner, or before its words when it has none
-                if c.is("owner") && !words.is_empty() {
-                    owner_shield(p, r, !c.image.is_empty(), off, t);
+                    if owner {
+                        p.icon("shield-16", r.right() - 32, r.y + (r.h - 16) / 2, shield_ink);
+                    }
                 }
             }
             // a box that lies over the program's drawing (a find bar): the menu's paper and a shadow
@@ -3299,7 +3294,7 @@ mod tests {
             let form = Form { name: "f", title: "", size: [200, 60], controls: &controls };
             let mut p = Paper::new(200, 60);
             draw(&mut p, &form, Rect::new(0, 0, 200, 60), &Live::default(), None);
-            assert_eq!(p.icons.iter().any(|i| i.0 == "shield"), shield, "{class} {image}: {:?}", p.icons);
+            assert_eq!(p.icons.iter().any(|i| i.0 == "shield-16"), shield, "{class} {image}: {:?}", p.icons);
         }
     }
 
