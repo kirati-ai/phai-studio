@@ -545,12 +545,31 @@ impl<'a, S: StyleSource> Flex<'a, S> {
                 collapses_through: false,
             }
         } else {
-            let (inline, block) = if self.axes.row { (main, cross) } else { (cross, main) };
-            let ov = SizeOverride { inline, block, own_block_from_content: content_main && !it.inline_is_main };
-            layout_overridden(self.tree, it.id, &self.item_space, &ov)
+            layout_overridden(self.tree, it.id, &self.item_space, &self.measure_override(it, main, cross, content_main))
         };
         it.kept = Some((key, r.clone()));
         r
+    }
+
+    /// The sizes `measure` imposes on a box item.
+    fn measure_override(&self, it: &Item, main: Option<Au>, cross: Option<Au>, content_main: bool) -> SizeOverride {
+        let (inline, block) = if self.axes.row { (main, cross) } else { (cross, main) };
+        SizeOverride { inline, block, own_block_from_content: content_main && !it.inline_is_main }
+    }
+
+    /// Tell the host which of these `measure` calls are about to lay out foreign items, so it
+    /// may lay them out together (`LayoutHost::prepare`): those not already measured so.
+    fn prepare<'i>(&self, wanted: impl Iterator<Item = (&'i Item, Option<Au>, Option<Au>)>) {
+        let requests: Vec<(NodeId, SizeOverride)> = wanted
+            .filter(|(it, main, cross)| {
+                it.text.is_none()
+                    && !it.collapsed
+                    && self.tree.is_foreign(it.id)
+                    && !matches!(&it.kept, Some((k, _)) if *k == (*main, *cross, false))
+            })
+            .map(|(it, main, cross)| (it.id, self.measure_override(it, main, cross, false)))
+            .collect();
+        crate::host::prepare_foreign(self.tree, &self.item_space, &requests);
     }
 
     fn size_of(&self, r: &LayoutResult) -> LogicalSize {
@@ -986,6 +1005,7 @@ impl<'a, S: StyleSource> Flex<'a, S> {
         let (mut lines, main_size, cross_size) = self.lines_and_cross(&mut items, &order, &struts);
 
         // §9.4 step 11: "Determine the used cross size of each flex item."
+        let mut given: Vec<Option<Au>> = vec![None; items.len()];
         for line in &lines {
             for &i in &line.items {
                 let it = &mut items[i];
@@ -1004,9 +1024,19 @@ impl<'a, S: StyleSource> Flex<'a, S> {
                 }
                 // "redo layout for its contents, treating this used size as its definite cross
                 // size so that percentage-sized children can be resolved."
-                let cross_given = if it.stretched || !it.inline_is_main || self.definite_cross(it).is_some() { Some(it.cross) } else { None };
+                given[i] = if it.stretched || !it.inline_is_main || self.definite_cross(it).is_some() { Some(it.cross) } else { None };
+            }
+        }
+        // Each item's layout at its used size depends on no other's: the host may do them at once.
+        self.prepare(lines.iter().flat_map(|l| l.items.iter()).map(|&i| (&items[i], Some(items[i].main), given[i])));
+        for line in &lines {
+            for &i in &line.items {
+                let it = &mut items[i];
+                if it.collapsed {
+                    continue;
+                }
                 let main = it.main;
-                let r = self.measure(it, Some(main), cross_given, false);
+                let r = self.measure(it, Some(main), given[i], false);
                 it.cross = self.axes.cross(self.size_of(&r));
             }
         }
@@ -1120,6 +1150,18 @@ impl<'a, S: StyleSource> Flex<'a, S> {
         // §9.4 step 7: "Determine the hypothetical cross size of each item by performing
         // layout as if it were an in-flow block-level box with the used main size and the
         // given available space, treating auto as fit-content."
+        // These layouts depend on no other's: the host may do them at once. (An item whose
+        // inline axis is the cross axis needs its content sizes first: asked here, in order.)
+        let wanted: Vec<(usize, Option<Au>)> = order
+            .iter()
+            .filter(|&&i| !items[i].collapsed && items[i].text.is_none())
+            .map(|&i| {
+                let it = &items[i];
+                let cross = if it.inline_is_main { self.definite_cross(it) } else { Some(self.inline_cross(it, Some(it.main))) };
+                (i, cross)
+            })
+            .collect();
+        self.prepare(wanted.iter().map(|&(i, cross)| (&items[i], Some(items[i].main), cross)));
         for &i in order {
             let it = &mut items[i];
             if it.collapsed {

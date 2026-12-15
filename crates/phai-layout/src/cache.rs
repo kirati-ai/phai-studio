@@ -81,6 +81,11 @@ impl LayoutCache {
         v.truncate(ENTRIES);
     }
 
+    /// Whether a result laid out under an equal space and imposed size is kept (nothing moves).
+    pub(crate) fn has(&self, space: &ConstraintSpace, ov: &SizeOverride) -> bool {
+        self.layout.borrow().iter().any(|((s, o), _, _)| s == space && o == ov)
+    }
+
     pub(crate) fn intrinsic(&self) -> Option<IntrinsicSizes> {
         self.intrinsic.get()
     }

@@ -69,6 +69,17 @@ pub trait LayoutHost {
     /// may call this more than once for a box (measuring, then the final layout) and gives
     /// back only sizes, so the host matches its kept results to the final fragment's size.
     fn layout(&self, node: NodeId, input: &HostLayoutInput) -> HostLayoutOutput;
+    /// Whether the host takes [`LayoutHost::prepare`]: without it phai-layout does not work out
+    /// what it would ask.
+    fn wants_prepare(&self) -> bool {
+        false
+    }
+    /// The layouts phai-layout is about to ask for, none depending on another's result (a flex
+    /// container's items at their used main sizes, css-flexbox-1 §9.4 step 7): the host may lay
+    /// them out at once, on several threads, and keep the results, so the `layout` calls that
+    /// follow (with these very inputs, in any order, some perhaps not at all) find them done.
+    /// A box comes at most once. Nothing is done by default.
+    fn prepare(&self, _requests: &[(NodeId, HostLayoutInput)]) {}
 }
 
 type HostPtr = *const (dyn LayoutHost + 'static);
@@ -122,6 +133,50 @@ pub(crate) fn foreign_intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, id: Nod
 /// §10.3.3, §10.6.3; `stretch` and `fit-content` from the containing block), its content's
 /// block size and baselines from the host.
 pub(crate) fn layout_foreign<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+    layout_foreign_with(tree, id, space, ov, |input| with_host(tree, |h| h.layout(id, input)).unwrap_or_default())
+}
+
+/// Tell the host the layouts of foreign boxes about to be asked for, each under `space` and its
+/// imposed sizes (`LayoutHost::prepare`): only those not kept already, and only when the host
+/// takes them and there are two or more.
+pub(crate) fn prepare_foreign<S: StyleSource>(tree: &BoxTree<S>, space: &ConstraintSpace, requests: &[(NodeId, SizeOverride)]) {
+    if requests.len() < 2 {
+        return;
+    }
+    with_host(tree, |h| {
+        if !h.wants_prepare() {
+            return;
+        }
+        let mut inputs = Vec::with_capacity(requests.len());
+        for (id, ov) in requests {
+            let node = tree.node(*id);
+            if !node.foreign || node.cache.has(space, ov) {
+                continue;
+            }
+            // The input `layout_foreign` would give the host, found without asking it.
+            let mut input = None;
+            layout_foreign_with(tree, *id, space, ov, |i| {
+                input = Some(*i);
+                HostLayoutOutput::default()
+            });
+            if let Some(i) = input {
+                inputs.push((*id, i));
+            }
+        }
+        if inputs.len() >= 2 {
+            h.prepare(&inputs);
+        }
+    });
+}
+
+/// `layout_foreign` with `ask` standing for the host's layout of what is inside the box.
+fn layout_foreign_with<S: StyleSource>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+    ask: impl FnOnce(&HostLayoutInput) -> HostLayoutOutput,
+) -> LayoutResult {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
     let own_wm = style.writing_mode();
@@ -247,7 +302,7 @@ pub(crate) fn layout_foreign<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, spac
         max_block_size: if block_max == Au::MAX { Au::MAX } else { content(block_max) },
         space: *space,
     };
-    let out = with_host(tree, |h| h.layout(id, &input)).unwrap_or_default();
+    let out = ask(&input);
     let own_block_bb = match block_fixed {
         Some(b) => b,
         None => clamp(out.content_block_size + own_bp_block, block_min, block_max).max(own_bp_block),
