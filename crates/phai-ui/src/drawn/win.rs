@@ -2109,7 +2109,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
         let (stepped_springs, busy, ticked) = (if motion { springs.step(dt) } else { springs.jump() }, prog.busy(), prog.tick());
         // a document scrolling by itself (the wheel pressed over it): it goes on
-        let docs = form.doc_auto_step(area, prog.live_mut(), dt);
+        let docs = form.doc_auto_step(area, prog.live_mut(), dt) | ribbon_tip_step(prog, area);
         if stepped_springs || busy || ticked || blink || docs {
             dirty = true;
         }

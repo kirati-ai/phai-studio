@@ -972,6 +972,7 @@ impl<'a> Form<'a> {
         }
         self.fold(&mut rects, live);
         self.fold_left(&mut rects, live);
+        self.fold_ribbons(&mut rects, live);
         self.close_navs(&mut rects, live);
         rects
     }
@@ -1049,6 +1050,71 @@ impl<'a> Form<'a> {
                 r.h += up;
             }
         }
+    }
+
+    /// **A ribbon folded to its tab row gives the rows under it back** (Word's ย่อ ribbon, [`ribbon::State::collapsed`]):
+    /// it is as tall as its tabs, and every control anchored to the top that starts below it moves up by the rest
+    /// (one anchored to the bottom too grows by it). Shown for a moment ([`ribbon::State::popped`]) it is whole and
+    /// nothing moves.
+    fn fold_ribbons(&self, rects: &mut [Rect], live: &Live) {
+        for (i, c) in self.controls.iter().enumerate() {
+            if !(c.kind == Kind::Panel && c.is("ribbon")) || live.hidden.contains(c.id) || !live.ribbons.get(c.id).is_some_and(ribbon::State::tabs_only) {
+                continue;
+            }
+            let [_, y, _, h] = c.bounds;
+            let give = (h - ribbon::TABS_H).max(0);
+            if give == 0 {
+                continue;
+            }
+            rects[i].h = ribbon::TABS_H.min(rects[i].h);
+            for (o, r) in self.controls.iter().zip(rects.iter_mut()) {
+                let a = if o.anchor == 0 { LEFT | TOP } else { o.anchor };
+                if o.id == c.id || a & TOP == 0 || o.bounds[1] < y + h {
+                    continue;
+                }
+                r.y -= give;
+                if a & BOTTOM != 0 {
+                    r.h += give;
+                }
+            }
+        }
+    }
+
+    /// Ctrl+F1 (Word's): the form's ribbon folded to its tab row, or opened again.
+    pub fn toggle_ribbon(&self, live: &mut Live) {
+        if let Some(c) = self.controls.iter().find(|c| c.kind == Kind::Panel && c.is("ribbon") && !live.hidden.contains(c.id)) {
+            let st = live.ribbons.entry(c.id.to_string()).or_default();
+            st.collapsed = !st.collapsed;
+            st.popped = false;
+        }
+    }
+
+    /// A press at (x, y) off a ribbon shown for a moment: it folds again. True when one did.
+    pub fn unpop_ribbons(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
+        let rects = self.layout_live(area, live);
+        let mut any = false;
+        for (c, r) in self.controls.iter().zip(rects) {
+            if c.kind == Kind::Panel && c.is("ribbon") && !r.contains(x, y) {
+                if let Some(st) = live.ribbons.get_mut(c.id).filter(|s| s.popped) {
+                    st.popped = false;
+                    any = true;
+                }
+            }
+        }
+        any
+    }
+
+    /// The ribbon's command under (x, y), where it is drawn, and the command (for its tip: its words, its `? about`).
+    pub fn ribbon_item_at(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(Rect, ribbon::Item)> {
+        if live.dialog.is_some() || live.menu.is_some() || self.pane_over(area, live, x, y) {
+            return None;
+        }
+        let (c, r) = self.ribbon_box(area, live).filter(|(_, r)| r.contains(x, y))?;
+        let placed = ribbon::placed(&self.key(c), r)?;
+        let (pr, part) = placed.at(x, y)?;
+        let ribbon::Part::Item { id, .. } = part else { return None };
+        let spec = ribbon::spec(live.text.get(c.id).map(String::as_str).unwrap_or(c.text));
+        Some((pr, spec.item(&id)?))
     }
 
     /// **A hidden control of class `fold-left` gives its columns back** (2026-12-14, เอกสารไผ่'s ruler down the

@@ -1098,7 +1098,7 @@ pub fn menu_shortcut_words(prog: &mut dyn Program, words: &str) -> bool {
 /// The pointer moved to (x, y): a drag in a document goes on (the program told where), then the
 /// program hears of the move. True when the window should be drawn again.
 pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
-    let mut dirty = false;
+    let mut dirty = ribbon_tip_wait(prog, area, x, y);
     // a document's scroll bar held: its view follows the pointer; scrolling by itself: its speed follows it
     {
         let form = *prog.form();
@@ -1467,6 +1467,11 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     }
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
+    // a press puts a ribbon's tip away; off a ribbon shown for a moment (folded), it folds again
+    if down {
+        ribbon_tip_off(prog);
+        form.unpop_ribbons(area, prog.live_mut(), x, y);
+    }
     // a document's scroll bar: let go; a document scrolling by itself: any press stops it (Word's)
     if !down && left && form.release_doc_bar(prog.live_mut()) {
         return true;
@@ -1681,6 +1686,68 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         }
     }
     prog.pointer(if down { Pointer::Down(x, y, button) } else { Pointer::Up(x, y, button) })
+}
+
+thread_local! {
+    /// The ribbon's command the pointer rests on (its id, when it came, where), until its tip shows; and
+    /// whether the tip shown is the ribbon's (the program's own tips are left alone).
+    static RIBBON_TIP: std::cell::RefCell<(Option<(String, std::time::Instant, Rect)>, bool)> = const { std::cell::RefCell::new((None, false)) };
+}
+
+/// How long the pointer rests on a ribbon's command before its tip shows (Word's ScreenTip).
+pub const RIBBON_TIP_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The pointer at (x, y): a ribbon's command under it starts the wait for its tip; off it, the ribbon's tip goes.
+fn ribbon_tip_wait(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
+    let form = *prog.form();
+    let at = form.ribbon_item_at(area, prog.live(), x, y);
+    let same = RIBBON_TIP.with(|t| t.borrow().0.as_ref().map(|(id, _, _)| id.clone())) == at.as_ref().map(|(_, i)| i.id.clone());
+    if same && at.is_some() {
+        return false;
+    }
+    let was = ribbon_tip_off(prog);
+    RIBBON_TIP.with(|t| t.borrow_mut().0 = at.map(|(r, i)| (i.id, std::time::Instant::now(), r)));
+    was
+}
+
+/// The ribbon's tip put away (and its wait). True when one was shown.
+fn ribbon_tip_off(prog: &mut dyn Program) -> bool {
+    let shown = RIBBON_TIP.with(|t| {
+        let mut t = t.borrow_mut();
+        t.0 = None;
+        std::mem::take(&mut t.1)
+    });
+    if shown {
+        prog.live_mut().tip = None;
+    }
+    shown
+}
+
+/// Each frame: the pointer rested long enough on a ribbon's command: its tip shows. True when it did.
+pub fn ribbon_tip_step(prog: &mut dyn Program, area: Rect) -> bool {
+    let due = RIBBON_TIP.with(|t| t.borrow().0.as_ref().filter(|(_, at, _)| at.elapsed() >= RIBBON_TIP_WAIT && !t.borrow().1).map(|(id, _, r)| (id.clone(), *r)));
+    let Some((id, r)) = due else { return false };
+    show_ribbon_tip(prog, area, &id, r)
+}
+
+/// The tip of the ribbon's command `id` drawn at `r`, at once (Word's ScreenTip): its name; its keys, as the form's
+/// menus give them (the command's own row, or its `key_` row); its short words. True when it shows.
+pub fn show_ribbon_tip(prog: &mut dyn Program, area: Rect, id: &str, r: Rect) -> bool {
+    let form = *prog.form();
+    let words = form.controls.iter().filter(|c| c.kind == phai_surface::Kind::Panel && c.is("ribbon")).find_map(|c| phai_surface::ribbon::spec(prog.live().text.get(c.id).map(String::as_str).unwrap_or(c.text)).item(id));
+    let Some(item) = words else { return false };
+    let keys = form.bar_menus(prog.live()).into_iter().find_map(|name| prog.menu_named(&name).and_then(|rows| rows.into_iter().find(|i| (i.id == id || i.id == format!("key_{id}")) && !i.keys.is_empty()).map(|i| i.keys)));
+    let mut tip = item.words.clone();
+    if let Some(k) = keys {
+        tip = format!("{tip} ({k})");
+    }
+    if !item.about.is_empty() {
+        tip = format!("{tip}\n{}", item.about);
+    }
+    let _ = area;
+    prog.live_mut().tip = Some((r, tip));
+    RIBBON_TIP.with(|t| t.borrow_mut().1 = true);
+    true
 }
 
 /// A click at (x, y) in a window of the form's size, as a person's (the main button down and up),
@@ -2348,7 +2415,7 @@ mod run_unix {
             }
             // every part asked each time (a busy program still needs its tick: Phai Browser loads in it)
             let (stepped_springs, busy, ticked) = (springs.step(dt), prog.busy(), prog.tick());
-            let docs = form.doc_auto_step(area, prog.live_mut(), dt);
+            let docs = form.doc_auto_step(area, prog.live_mut(), dt) | ribbon_tip_step(prog, area);
             if stepped_springs || busy || ticked || blink || docs {
                 dirty = true;
             }

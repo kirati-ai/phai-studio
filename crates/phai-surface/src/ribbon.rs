@@ -16,7 +16,15 @@
 //!   number indent_left | ซ้าย | indent-left | 150                    a number with − and + (Word's เยื้อง)
 //!   gallery style | ปกติ/หัวเรื่อง 1/ชื่อเรื่อง | 380                 a row of cards to choose from
 //!   -                               a new column
+//!   small save | บันทึก | disk | ? เก็บเอกสารนี้     `? words`: its tip's short words (Word's ScreenTip)
+//! [แถบด่วน | quick]                 the quick access commands: not a tab, small icons at the tab row's right
+//!   icon save | บันทึก | disk ; icon+ undo | เลิกทำ | undo
 //! ```
+//!
+//! The ribbon folds to its tab row (Word's ย่อ ribbon: [`State::collapsed`], a double click on a tab or the
+//! program's Ctrl+F1 through [`crate::Form::toggle_ribbon`]); a tab clicked then shows the ribbon until a command
+//! is chosen or the window is clicked elsewhere ([`State::popped`]). Too narrow a window first takes the words off
+//! the small buttons of the groups from the right (icons alone, their words their tips), then folds groups.
 //!
 //! After a kind, `+` splits the button (the main part does the command, the arrow opens its
 //! menu) and `*` makes the whole button open the menu. Icons are the colour ones of
@@ -81,6 +89,8 @@ pub struct Item {
     pub width: i32,
     /// Its KeyTip (`^V` in the panel's words; [`crate::keytips`]): empty, one is given it.
     pub tip: String,
+    /// Its tip's short words (`? words`): what it does, under its name (Word's ScreenTip).
+    pub about: String,
 }
 
 /// A row of cards to choose one of (a document's styles).
@@ -152,6 +162,8 @@ pub struct Tab {
     pub groups: Vec<Group>,
     /// Its KeyTip (`[หน้าแรก | ^H]`, Word's letters); empty: one is given it.
     pub tip: String,
+    /// `[แถบด่วน | quick]`: not a tab but the quick access commands, small icons at the tab row's right.
+    pub quick: bool,
 }
 
 /// The ribbon the panel's words describe.
@@ -163,12 +175,27 @@ pub struct Spec {
 impl Spec {
     /// The first tab that shows groups (the one shown at first).
     pub fn first_shown(&self) -> usize {
-        self.tabs.iter().position(|t| t.menu.is_empty() && t.context.is_empty()).or_else(|| self.tabs.iter().position(|t| t.menu.is_empty())).unwrap_or(0)
+        self.tabs.iter().position(|t| t.menu.is_empty() && t.context.is_empty() && !t.quick).or_else(|| self.tabs.iter().position(|t| t.menu.is_empty() && !t.quick)).unwrap_or(0)
     }
 
-    /// Whether tab `i` is in the row now: an ordinary tab always, a contextual one while the program shows it.
+    /// Whether tab `i` is in the row now: an ordinary tab always, a contextual one while the program shows it;
+    /// the quick access commands never (they are not a tab).
     pub fn visible(&self, i: usize, st: Option<&State>) -> bool {
-        self.tabs.get(i).is_some_and(|t| t.context.is_empty() || st.is_some_and(|s| s.contexts.contains(&t.context)))
+        self.tabs.get(i).is_some_and(|t| !t.quick && (t.context.is_empty() || st.is_some_and(|s| s.contexts.contains(&t.context))))
+    }
+
+    /// The quick access commands, in order.
+    pub fn quick_items(&self) -> Vec<Item> {
+        self.tabs.iter().filter(|t| t.quick).flat_map(|t| &t.groups).flat_map(|g| &g.columns).flat_map(|c| match c {
+            Column::Big(i) => vec![i.clone()],
+            Column::Rows(rows) => rows.iter().flatten().cloned().collect(),
+            Column::Gallery(_) => Vec::new(),
+        }).collect()
+    }
+
+    /// A command by its id, on any tab or the quick access commands (for its tip).
+    pub fn item(&self, id: &str) -> Option<Item> {
+        (0..self.tabs.len()).find_map(|t| find_item(self, t, id))
     }
 
     /// A command's words, wherever it is (for the program's status line: "ตัวหนา").
@@ -204,9 +231,23 @@ pub struct State {
     pub back: Option<usize>,
     /// KeyTips shown (Alt): which level, and the letters typed so far ([`crate::keytips`]).
     pub tips: Option<crate::keytips::Tips>,
+    /// Folded to its tab row (Word's ย่อ ribbon): the form gives the room under it back.
+    pub collapsed: bool,
+    /// Folded, but a tab was clicked: shown whole until a command is chosen or the window clicked elsewhere.
+    pub popped: bool,
+    /// The last click on a tab, for a double click (which folds or unfolds it).
+    pub last_tab: Option<(usize, std::time::Instant)>,
 }
 
+/// Two clicks on a tab this close are a double click.
+pub const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(450);
+
 impl State {
+    /// Only the tab row shows (folded and not popped).
+    pub fn tabs_only(&self) -> bool {
+        self.collapsed && !self.popped
+    }
+
     /// The contextual tabs to show now, `(id, choose)`: `choose` makes one the tab shown when it first
     /// appears (not at every call: the user may go to another tab). Ids the spec does not have are
     /// left out; the tabs not named go, and if one of them was shown the tab before comes back. Call it
@@ -304,18 +345,26 @@ pub fn parse(text: &str) -> Spec {
             let (inner, tip) = tip_of(&trimmed[1..trimmed.len() - 1]);
             let mut parts = inner.split('|').map(str::trim);
             let name = parts.next().unwrap_or("");
-            let (mut menu, mut context) = ("", String::new());
+            let (mut menu, mut context, mut quick) = ("", String::new(), false);
             for part in parts {
+                if part == "quick" {
+                    quick = true;
+                    continue;
+                }
                 match part.strip_prefix("context") {
                     Some("") => context = name.to_string(),
                     Some(id) if id.starts_with(':') => context = id[1..].trim().to_string(),
                     _ => menu = part,
                 }
             }
-            tabs.push(Tab { name: name.into(), menu: menu.into(), context, groups: Vec::new(), tip });
+            tabs.push(Tab { name: name.into(), menu: menu.into(), context, groups: Vec::new(), tip, quick });
             continue;
         }
         let Some(tab) = tabs.last_mut() else { continue };
+        // the quick access commands' rows need no group's line: one is made for them
+        if tab.quick && tab.groups.is_empty() {
+            tab.groups.push(Group { name: String::new(), more: String::new(), columns: Vec::new(), tip: String::new() });
+        }
         if !indented {
             let (line, tip) = tip_of(trimmed);
             let (name, more) = match line.split_once('|') {
@@ -374,7 +423,9 @@ fn tip_of(s: &str) -> (String, String) {
 
 fn item(s: &str) -> Option<Item> {
     let (s, tip) = tip_of(s);
-    let mut parts = s.split('|').map(str::trim);
+    // `? words`: its tip's short words, wherever it stands
+    let about = s.split('|').map(str::trim).find_map(|p| p.strip_prefix('?')).map(|a| a.trim().to_string()).unwrap_or_default();
+    let mut parts = s.split('|').map(str::trim).filter(|p| !p.starts_with('?'));
     let head = parts.next()?;
     let (kind, id) = head.split_once(char::is_whitespace)?;
     let (kind, drop) = match kind.strip_suffix('+') {
@@ -405,7 +456,7 @@ fn item(s: &str) -> Option<Item> {
         _ => (third.to_string(), parts.next().and_then(|w| w.parse().ok()).unwrap_or(0)),
     };
     let drop = if size == Size::Box { Drop::Whole } else { drop };
-    Some(Item { size, drop, id, words, icon, width: width.clamp(0, 2000), tip })
+    Some(Item { size, drop, id, words, icon, width: width.clamp(0, 2000), tip, about })
 }
 
 fn gallery(s: &str) -> Option<Gallery> {
@@ -648,9 +699,24 @@ fn tab_places(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) -> 
 /// Lays the ribbon out in `r`: every part's place, which groups are folded to fit, and each
 /// group's width. A window too narrow first shows fewer cards of its galleries, then folds groups.
 pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) -> (Placed, Vec<bool>, Vec<i32>) {
-    let mut parts: Vec<(Rect, Part)> = tab_places(p, r, spec, st).into_iter().map(|(i, t)| (t, Part::Tab(i))).collect();
+    // the quick access commands at the tab row's right, the tabs in what is left
+    let quick: Vec<Item> = spec.quick_items().into_iter().map(|mut i| {
+        i.size = Size::Icon;
+        i
+    }).collect();
+    let qw: i32 = quick.iter().map(|i| small_width(p, i) + 2).sum::<i32>();
+    let qw = if quick.is_empty() || qw + 80 > r.w { 0 } else { qw + 6 };
+    let mut parts: Vec<(Rect, Part)> = tab_places(p, Rect::new(r.x, r.y, r.w - qw, r.h), spec, st).into_iter().map(|(i, t)| (t, Part::Tab(i))).collect();
+    if qw > 0 {
+        let mut x = r.right() - qw + 2;
+        for i in &quick {
+            let w = small_width(p, i);
+            push_item(&mut parts, Rect::new(x, r.y + 1, w, TABS_H - 2), i, false);
+            x += w + 2;
+        }
+    }
     let tab = shown(spec, st);
-    let Some(t) = spec.tabs.get(tab) else { return (Placed { r, parts }, Vec::new(), Vec::new()) };
+    let Some(t) = spec.tabs.get(tab).filter(|_| !st.is_some_and(State::tabs_only)) else { return (Placed { r, parts }, Vec::new(), Vec::new()) };
     let body = Rect::new(r.x, r.y + TABS_H, r.w, r.h - TABS_H);
     let inside = Rect::new(body.x, body.y + 4, body.w, body.h - LABEL_H - 6);
     // fold from the right until every group fits (Word folds by its own order; the right first
@@ -665,18 +731,30 @@ pub fn lay_out(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>) ->
         (over, Some(&most)) if over > 0 => ((over + galleries.len() as i32 - 1) / galleries.len() as i32).min(most),
         _ => 0,
     };
-    let widths: Vec<i32> = t.groups.iter().map(|g| group_width(p, g, squeeze)).collect();
+    let full_w: Vec<i32> = t.groups.iter().map(|g| group_width(p, g, squeeze)).collect();
+    let tight: Vec<Group> = t.groups.iter().map(compacted).collect();
+    let tight_w: Vec<i32> = tight.iter().map(|g| group_width(p, g, squeeze)).collect();
     let folds: Vec<i32> = t.groups.iter().map(|g| folded_width(p, g)).collect();
+    let mut compact = vec![false; t.groups.len()];
     let mut folded = vec![false; t.groups.len()];
-    let total = |folded: &[bool]| -> i32 { (0..t.groups.len()).map(|i| if folded[i] { folds[i] } else { widths[i] } + 1).sum::<i32>() + 8 };
+    let total = |compact: &[bool], folded: &[bool]| -> i32 { (0..t.groups.len()).map(|i| if folded[i] { folds[i] } else if compact[i] { tight_w[i] } else { full_w[i] } + 1).sum::<i32>() + 8 };
+    // first the small buttons' words go, group by group from the right (icons alone), then groups fold
     for i in (0..t.groups.len()).rev() {
-        if total(&folded) <= body.w {
+        if total(&compact, &folded) <= body.w {
+            break;
+        }
+        compact[i] = true;
+    }
+    for i in (0..t.groups.len()).rev() {
+        if total(&compact, &folded) <= body.w {
             break;
         }
         folded[i] = true;
     }
+    let widths: Vec<i32> = (0..t.groups.len()).map(|i| if compact[i] { tight_w[i] } else { full_w[i] }).collect();
     let mut x = body.x + 6;
     for (gi, g) in t.groups.iter().enumerate() {
+        let g = if compact[gi] { &tight[gi] } else { g };
         if folded[gi] {
             let w = folds[gi];
             parts.push((Rect::new(x, inside.y, w, inside.h + LABEL_H), Part::Folded(gi)));
@@ -774,12 +852,30 @@ pub fn press_part(spec: &Spec, st: &mut State, r: Rect, part: Part) -> Option<Pr
             if !t.menu.is_empty() {
                 return Some((Press::Menu(t.menu.clone(), r), None));
             }
+            // a double click on a tab folds the ribbon to its tabs, or opens it again (Word's)
+            let now = std::time::Instant::now();
+            if st.last_tab.is_some_and(|(j, at)| j == i && now.duration_since(at) <= DOUBLE_CLICK) {
+                st.collapsed = !st.collapsed;
+                st.popped = false;
+                st.last_tab = None;
+                st.tab = Some(i);
+                return Some((Press::Shown, None));
+            }
+            st.last_tab = Some((i, now));
+            // folded: the tab clicked shows the whole ribbon for a moment
+            if st.collapsed {
+                st.popped = true;
+            }
             st.tab = Some(i);
             Some((Press::Shown, None))
         }
         Part::Item { id, arrow, size, .. } => {
             if st.off.contains(&id) {
                 return Some((Press::Shown, None));
+            }
+            // a command chosen from a ribbon shown for a moment: it folds again
+            if !arrow {
+                st.popped = false;
             }
             if arrow {
                 return Some((Press::Menu(id, r), None));
@@ -998,6 +1094,25 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
     let empty = State::default();
     let st = st.unwrap_or(&empty);
     let accent = t.accent;
+    // folded to its tab row: the tabs and the quick access commands alone
+    if st.tabs_only() {
+        for (pr, part) in &placed.parts {
+            let k = lit(&part.key());
+            match part {
+                Part::Tab(i) => draw_tab(p, *pr, &spec.tabs[*i], false, k, t),
+                Part::Item { id, size, .. } => {
+                    if let Some(mut item) = spec.quick_items().into_iter().find(|i| i.id == *id) {
+                        item.size = *size;
+                        draw_item(p, *pr, &item, st, k, 0.0, t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        crate::keytips::draw(p, spec, st, &placed, &folded, t);
+        remember(key, placed);
+        return;
+    }
     // the body: a band of glass, lit along its top edge, a quiet line under it
     let body = Rect::new(r.x, r.y + TABS_H, r.w, r.h - TABS_H);
     if t.glass {
@@ -1040,7 +1155,13 @@ pub fn draw(p: &mut dyn Painter, r: Rect, spec: &Spec, st: Option<&State>, t: &T
                     // drawn with its button
                     continue;
                 }
-                let item = find_item(spec, tab, id);
+                // a quick access command, or one whose words went for a narrow window: drawn as the part says
+                let item = find_item(spec, tab, id).or_else(|| spec.quick_items().into_iter().find(|i| i.id == *id)).map(|mut i| {
+                    if *size == Size::Icon {
+                        i.size = Size::Icon;
+                    }
+                    i
+                });
                 let Some(item) = item else {
                     // a gallery's arrow
                     if k > 0.01 {
@@ -1128,6 +1249,22 @@ fn find_item(spec: &Spec, tab: usize, id: &str) -> Option<Item> {
         Column::Rows(rows) => rows.iter().flatten().find(|i| i.id == id).cloned(),
         _ => None,
     })
+}
+
+/// A group with its small buttons' words taken off (icons alone; one with no icon keeps its words), for a window
+/// too narrow for its words.
+fn compacted(g: &Group) -> Group {
+    let mut g = g.clone();
+    for c in &mut g.columns {
+        if let Column::Rows(rows) = c {
+            for i in rows.iter_mut().flatten() {
+                if i.size == Size::Small && !i.icon.is_empty() {
+                    i.size = Size::Icon;
+                }
+            }
+        }
+    }
+    g
 }
 
 fn draw_tab(p: &mut dyn Painter, r: Rect, tab: &Tab, shown: bool, k: f32, t: &Theme) {
@@ -1908,5 +2045,117 @@ mod tests {
                 assert!(rgba.chunks(4).any(|c| c[3] > 200 && (c[0], c[1], c[2]) != (10, 20, 30) && (c[0], c[1], c[2]) != (255, 255, 255)), "{n}: a colour of its own");
             }
         }
+    }
+
+    const QUICK: &str = "
+[ไฟล์ | file]
+[แถบด่วน | quick]
+  icon save | บันทึก | disk | ? เก็บเอกสารนี้ลงไฟล์ ; icon+ undo | เลิกทำ | undo ; icon redo | ทำซ้ำ | redo
+[หน้าแรก]
+แบบอักษร | font_more
+  small bold | ตัวหนา | bold | ? ทำให้ข้อความเป็นตัวหนา ; small italic | ตัวเอียง | italic ; small underline | ขีดเส้นใต้ | underline
+  small strike | ขีดทับ | strike ; small sub | ตัวห้อย | subscript
+ย่อหน้า | para_more
+  small left | ชิดซ้าย | align-left ; small center | กึ่งกลาง | align-center ; small right | ชิดขวา | align-right
+  small bullets | หัวข้อย่อย | bullets ; small numbers | ลำดับเลข | numbering
+[แทรก]
+หน้า
+  big page | หน้าว่าง | blank-page
+";
+
+    /// The quick access commands (Word's บันทึก, เลิกทำ with its list): not a tab, small icons at the tab row's right,
+    /// the undo's arrow its menu; a command's `? words` are its tip's.
+    #[test]
+    fn the_quick_access_commands_stand_at_the_tab_row_s_right() {
+        let mut p = Mono::default();
+        let spec = parse(QUICK);
+        assert_eq!(spec.tabs.iter().filter(|t| t.quick).count(), 1);
+        assert_eq!(spec.quick_items().iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["save", "undo", "redo"]);
+        assert_eq!(spec.first_shown(), 2, "the quick commands are never the tab shown");
+        assert!(!spec.visible(1, None));
+        assert_eq!(spec.item("save").map(|i| i.about), Some("เก็บเอกสารนี้ลงไฟล์".into()));
+        assert_eq!(spec.item("bold").map(|i| (i.words, i.icon, i.about)), Some(("ตัวหนา".into(), "bold".into(), "ทำให้ข้อความเป็นตัวหนา".into())));
+        let r = Rect::new(0, 0, 1000, 120);
+        let st = State::default();
+        let (placed, _, _) = lay_out(&mut p, r, &spec, Some(&st));
+        let tabs: Vec<Rect> = placed.parts.iter().filter(|(_, pt)| matches!(pt, Part::Tab(_))).map(|(r, _)| *r).collect();
+        assert_eq!(tabs.len(), 3, "ไฟล์ หน้าแรก แทรก: no tab for the quick commands");
+        let save = placed.parts.iter().find(|(_, pt)| matches!(pt, Part::Item { id, .. } if id == "save")).map(|(r, _)| *r).expect("save");
+        assert!(save.y < TABS_H && save.right() <= r.right() && save.x > tabs.last().unwrap().right(), "{save:?}");
+        let mut st = st;
+        let undo_arrow = placed.parts.iter().find(|(_, pt)| matches!(pt, Part::Item { id, arrow: true, .. } if id == "undo")).map(|(r, _)| *r).expect("its arrow");
+        assert!(matches!(press(&placed, &spec, &mut st, undo_arrow.x + 2, undo_arrow.y + 5), Some((Press::Menu(id, _), _)) if id == "undo"));
+        assert_eq!(press(&placed, &spec, &mut st, save.x + 4, save.y + 5).map(|x| x.0), Some(Press::Command("save".into())));
+        draw(&mut p, r, &spec, Some(&st), &Theme::default(), "quick", &|_| 0.0);
+        // a window too narrow for them: the tabs keep the row
+        let (placed, _, _) = lay_out(&mut p, Rect::new(0, 0, 100, 120), &spec, Some(&st));
+        assert!(!placed.parts.iter().any(|(_, pt)| matches!(pt, Part::Item { id, .. } if id == "save")));
+    }
+
+    /// Folded to the tab row (Word's ย่อ ribbon): a double click on a tab folds it and opens it again; folded, a tab
+    /// clicked shows it whole for a moment, a command chosen folds it again; only the tabs and the quick commands are
+    /// placed while folded.
+    #[test]
+    fn the_ribbon_folds_to_its_tabs_and_a_click_shows_it_for_a_moment() {
+        let mut p = Mono::default();
+        let spec = parse(QUICK);
+        let r = Rect::new(0, 0, 1000, 120);
+        let mut st = State::default();
+        let (placed, _, _) = lay_out(&mut p, r, &spec, Some(&st));
+        let home = placed.parts.iter().find(|(_, pt)| *pt == Part::Tab(2)).map(|(r, _)| *r).unwrap();
+        press(&placed, &spec, &mut st, home.x + 3, home.y + 3);
+        press(&placed, &spec, &mut st, home.x + 3, home.y + 3);
+        assert!(st.collapsed && st.tabs_only(), "a double click folds it");
+        let (folded, _, _) = lay_out(&mut p, Rect::new(0, 0, 1000, TABS_H), &spec, Some(&st));
+        assert!(folded.parts.iter().all(|(r, pt)| r.bottom() <= TABS_H && matches!(pt, Part::Tab(_) | Part::Item { .. })), "{:?}", folded.parts);
+        draw(&mut p, Rect::new(0, 0, 1000, TABS_H), &spec, Some(&st), &Theme::default(), "fold", &|_| 0.0);
+        // a slow click: shown for a moment
+        st.last_tab = None;
+        press(&folded, &spec, &mut st, home.x + 3, home.y + 3);
+        assert!(st.collapsed && st.popped && !st.tabs_only());
+        let (whole, _, _) = lay_out(&mut p, r, &spec, Some(&st));
+        let bold = whole.parts.iter().find(|(_, pt)| matches!(pt, Part::Item { id, .. } if id == "bold")).map(|(r, _)| *r).expect("bold shown");
+        assert_eq!(press(&whole, &spec, &mut st, bold.x + 3, bold.y + 3).map(|x| x.0), Some(Press::Command("bold".into())));
+        assert!(st.tabs_only(), "the command chosen: folded again");
+        // a double click again: open
+        st.last_tab = None;
+        press(&folded, &spec, &mut st, home.x + 3, home.y + 3);
+        press(&folded, &spec, &mut st, home.x + 3, home.y + 3);
+        assert!(!st.collapsed && !st.popped);
+    }
+
+    /// Too narrow: first the small buttons' words go (icons alone), from the right group, then groups fold; a button
+    /// with no icon keeps its words.
+    #[test]
+    fn a_narrow_window_takes_the_words_off_before_it_folds() {
+        let mut p = Mono::default();
+        let spec = parse(QUICK);
+        let st = State { tab: Some(2), ..Default::default() };
+        let size_of = |placed: &Placed, id: &str| placed.parts.iter().find_map(|(_, pt)| match pt {
+            Part::Item { id: i, size, arrow: false, .. } if i == id => Some(*size),
+            _ => None,
+        });
+        let (wide, folded, _) = lay_out(&mut p, Rect::new(0, 0, 2000, 120), &spec, Some(&st));
+        assert_eq!(folded, [false, false]);
+        assert_eq!(size_of(&wide, "bold"), Some(Size::Small));
+        let need = |w: i32| lay_out(&mut Mono::default(), Rect::new(0, 0, w, 120), &spec, Some(&st));
+        // narrower step by step: the right group goes to icons first, while the left keeps its words
+        let mut seen_right_icons_left_words = false;
+        let mut seen_fold = false;
+        for w in (60..2000).rev().step_by(10) {
+            let (pl, folded, _) = need(w);
+            if size_of(&pl, "left") == Some(Size::Icon) && size_of(&pl, "bold") == Some(Size::Small) {
+                seen_right_icons_left_words = true;
+            }
+            if folded.iter().any(|f| *f) {
+                seen_fold = true;
+                assert!(seen_right_icons_left_words, "the words go before a group folds");
+                break;
+            }
+        }
+        assert!(seen_fold);
+        let (pl, _, _) = need(1200);
+        draw(&mut p, Rect::new(0, 0, 1200, 120), &spec, Some(&st), &Theme::default(), "tight", &|_| 0.0);
+        let _ = pl;
     }
 }

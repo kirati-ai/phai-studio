@@ -1463,6 +1463,10 @@ pub fn draw_tip(p: &mut dyn Painter, words: &str, near: Rect, area: Rect, t: &Th
     if words.is_empty() {
         return;
     }
+    // lines (a ribbon command's ScreenTip: its name, bold, then its keys and what it does)
+    if words.contains('\n') {
+        return draw_tip_lines(p, words, near, area, t);
+    }
     let cr = near;
     let size = crate::desktop::or_own(11.0);
     let room = (area.w - 8).clamp(0, 480);
@@ -1477,6 +1481,27 @@ pub fn draw_tip(p: &mut dyn Painter, words: &str, near: Rect, area: Rect, t: &Th
     p.round(tip, 4.0, &mut |_, _, d| if d > -1.0 { rim } else { bg });
     let base = y + (h as f32 / 2.0 + size * 0.42).round() as i32;
     p.text(&words, size, x + 7, base, t.text, false);
+}
+
+/// A tip of several lines under `near`: the first bold (a command's name), the rest as they are, each cut to the
+/// room (at most 360 px wide), kept inside the window.
+fn draw_tip_lines(p: &mut dyn Painter, words: &str, near: Rect, area: Rect, t: &Theme) {
+    let size = crate::desktop::or_own(11.0);
+    let room = (area.w - 8).clamp(0, 360);
+    let lines: Vec<(String, bool)> = words.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate().map(|(i, l)| (fit(p, l, size, i == 0, (room - 16).max(0) as f32), i == 0)).collect();
+    let w = (lines.iter().map(|(l, b)| p.width(l, size, *b).ceil() as i32).max().unwrap_or(0) + 16).min(room);
+    let lh = (size * 1.5).round() as i32;
+    let h = lh * lines.len() as i32 + 10;
+    let x = near.x.clamp(area.x + 4, (area.right() - 4 - w).max(area.x + 4));
+    let y = if near.bottom() + 4 + h <= area.bottom() - 2 { near.bottom() + 4 } else { (near.y - 4 - h).max(area.y) };
+    let tip = Rect::new(x, y, w, h);
+    p.round(tip.grow(1), 5.0, &mut |_, _, _| rgba(0, 0, 0, 40));
+    let (bg, rim) = (Theme::solid(t.menu), rgba(t.dim.0, t.dim.1, t.dim.2, 90));
+    p.round(tip, 4.0, &mut |_, _, d| if d > -1.0 { rim } else { bg });
+    for (i, (l, bold)) in lines.iter().enumerate() {
+        let base = y + 5 + lh * i as i32 + (lh as f32 / 2.0 + size * 0.42).round() as i32;
+        p.text(l, size, x + 8, base, if *bold || i == 0 { t.text } else { t.dim }, *bold);
+    }
 }
 
 /// One row of a menu at `r`, lit by `k` (0 to 1).
