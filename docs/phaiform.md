@@ -55,6 +55,11 @@ font_size = 10                 # pt ของทุก control; ไม่ใส�
 label = "&File"
 items = [
   { id = "open", label = "Open...", key = "Ctrl+O" },   # กดได้จริงทั้งหน้าต่าง ก่อนกล่องที่มีเคอร์เซอร์ (phai_ui::keys); สองจังหวะได้: "Ctrl+K, Ctrl+C"
+  # มาตรฐานเดียวทุกโปรแกรม (เจ้าของ 2026-12-15): คีย์ลัดทุกตัวเขียนเป็นแถวเมนูในฟอร์ม ไม่เขียนในโค้ดของโปรแกรม
+  # คีย์ที่เขียนได้: Ctrl+อักษร, Ctrl+Shift+อักษร, F1-F12, Shift+F1-F12, Ctrl+F1-F12, Ctrl+Alt+..., Alt+Shift+...,
+  # Ctrl+Enter, Shift+Enter, Ctrl+Shift+Enter (Enter เปล่าไม่ใช่คีย์ลัด); คีย์ที่ไม่มีที่ในเมนูที่เห็น ให้เป็นแถวของเมนูบน
+  # menubar ที่ไม่ได้แสดง (เช่น "key_ชื่อคำสั่ง" ในเมนู view ของเอกสารไผ่); Shift+F10 กับปุ่มเมนูเป็นของ Studio:
+  # Program::context_at_caret (โปรแกรมที่มีเคอร์เซอร์ของตัวเอง) แล้วจึง context ที่กล่องที่มีแป้นพิมพ์
   { separator = true },
   { id = "exit", label = "Exit" },
 ]

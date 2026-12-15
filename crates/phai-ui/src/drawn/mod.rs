@@ -413,6 +413,12 @@ pub trait Program {
     fn context(&mut self, _on: Option<&str>, _x: i32, _y: i32) -> bool {
         false
     }
+    /// Shift+F10 or the menu key while the program's own caret has the keyboard (a document's words): its
+    /// right button's menu at that caret, as Word's. True when it showed one; false: [`context_key`] opens
+    /// it on the control with the keyboard, as before.
+    fn context_at_caret(&mut self) -> bool {
+        false
+    }
     /// A press in document `id` (a panel of class `document`), or a move while the button is held
     /// (`drag`): the place on its pages nearest the pointer, for the caret and the words chosen.
     fn doc(&mut self, _id: &str, _at: phai_surface::DocPoint, _drag: bool) {}
@@ -724,6 +730,10 @@ fn list_key(prog: &mut dyn Program, area: Rect, id: &str, k: Key) -> bool {
 /// is: on the chosen row of a list that has the keyboard (its lower left corner), else on the control
 /// that has it, else the window's top left. True when the program showed one.
 pub fn context_key(prog: &mut dyn Program, area: Rect) -> bool {
+    // a program with its own caret (a document) says where its keyboard is
+    if prog.context_at_caret() {
+        return true;
+    }
     let form = *prog.form();
     let focus = prog.live().focus.clone();
     let at = focus.as_deref().and_then(|id| {
@@ -935,12 +945,22 @@ fn open_bar_menu(prog: &mut dyn Program, name: &str, title: Rect) {
     }
 }
 
-/// How a key is written in a menu's row (`Ctrl+Shift+N`, `F5`), if it is one a row may have.
+/// How a key is written in a menu's row (`Ctrl+Shift+N`, `F5`, `Shift+F4`, `Ctrl+Enter`), if it is one a row
+/// may have: so every shortcut of a program is a row of its form, none in its code (the owner, 2026-12-15:
+/// one standard for every program). Enter alone is never one (it types).
 pub fn key_words(k: Key) -> Option<String> {
+    let (shift_held, ctrl_held) = mods();
     match k {
         Key::Ctrl(' ', shift) => Some(format!("Ctrl+{}Space", if shift { "Shift+" } else { "" })),
         Key::Ctrl(c, shift) => Some(format!("Ctrl+{}{}", if shift { "Shift+" } else { "" }, c.to_ascii_uppercase())),
+        Key::F(n) if shift_held => Some(format!("Shift+F{n}")),
         Key::F(n) => Some(format!("F{n}")),
+        Key::Enter => match (shift_held, ctrl_held) {
+            (true, true) => Some("Ctrl+Shift+Enter".into()),
+            (false, true) => Some("Ctrl+Enter".into()),
+            (true, false) => Some("Shift+Enter".into()),
+            (false, false) => None,
+        },
         Key::CtrlF(n, shift) => Some(format!("Ctrl+{}F{n}", if shift { "Shift+" } else { "" })),
         _ => None,
     }
@@ -3020,6 +3040,17 @@ mod tests {
         assert_eq!(key_with_ctrl(60, false, false, 0), Some(Key::F(2)));
         assert_eq!(key_words(Key::CtrlF(2, false)).as_deref(), Some("Ctrl+F2"));
         assert_eq!(key_words(Key::CtrlF(12, true)).as_deref(), Some("Ctrl+Shift+F12"));
+        // Shift with F keys and Ctrl / Shift with Enter are named too; Enter alone is not a shortcut
+        set_mods(true, false);
+        assert_eq!(key_words(Key::F(4)).as_deref(), Some("Shift+F4"));
+        assert_eq!(key_words(Key::Enter).as_deref(), Some("Shift+Enter"));
+        set_mods(true, true);
+        assert_eq!(key_words(Key::Enter).as_deref(), Some("Ctrl+Shift+Enter"));
+        set_mods(false, true);
+        assert_eq!(key_words(Key::Enter).as_deref(), Some("Ctrl+Enter"));
+        set_mods(false, false);
+        assert_eq!(key_words(Key::Enter), None);
+        assert_eq!(key_words(Key::F(4)).as_deref(), Some("F4"));
         assert_eq!(Alt::with(Key::CtrlF(2, false), true, false), None);
         assert_eq!(edit_key(Key::CtrlF(2, false)), None, "not typed into a box");
         // a program that takes Ctrl+F2 (สารไผ่'s category) hears nothing more; one that does not hears the plain
@@ -3146,6 +3177,7 @@ mod tests {
         struct P {
             live: Live,
             said: Vec<String>,
+            caret: bool,
         }
         impl Program for P {
             fn form(&self) -> &Form<'static> {
@@ -3177,6 +3209,12 @@ mod tests {
             fn context(&mut self, on: Option<&str>, _: i32, _: i32) -> bool {
                 self.said.push(format!("context {on:?}"));
                 true
+            }
+            fn context_at_caret(&mut self) -> bool {
+                if self.caret {
+                    self.said.push("context at the caret".into());
+                }
+                self.caret
             }
         }
         let _ = form;
@@ -3226,6 +3264,11 @@ mod tests {
         p.live.focus = Some("files".into());
         assert!(context_key(&mut p, area));
         assert_eq!(p.said.last().unwrap(), "context Some(\"files\")");
+        // a program with its own caret (a document) is asked first, and says where its keyboard is
+        p.caret = true;
+        assert!(context_key(&mut p, area));
+        assert_eq!(p.said.last().unwrap(), "context at the caret");
+        p.caret = false;
         key(&mut p, Key::PageDown, None);
         assert!(p.live.lists["files"].chosen.unwrap() > 10, "Page Down goes a page");
         // a band from the empty part under the rows (a short list): what it touches

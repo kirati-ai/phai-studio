@@ -1576,6 +1576,11 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 return 0;
             }
             ALT_ALONE.with(|a| a.set(false));
+            // Shift+F10: the right button's menu where the keyboard is, as the menu key ([`crate::drawn::context_key`])
+            if !alt && w == 0x79 && shift {
+                note(Ev::ContextKey);
+                return 0;
+            }
             if !alt && w == 0x79 {
                 note(Ev::Key(Key::F(10)));
                 return 0;
