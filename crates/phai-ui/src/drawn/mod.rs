@@ -719,6 +719,29 @@ fn list_key(prog: &mut dyn Program, area: Rect, id: &str, k: Key) -> bool {
     true
 }
 
+/// Shift+F10 or the keyboard's menu key (≣), as on Windows (the owner, 2026-12-15: "อยากได้ shortcut หรือ
+/// กดปุ่มต่างๆ เหมือน windows เลย"): the right button's menu where the keyboard is, not where the mouse
+/// is: on the chosen row of a list that has the keyboard (its lower left corner), else on the control
+/// that has it, else the window's top left. True when the program showed one.
+pub fn context_key(prog: &mut dyn Program, area: Rect) -> bool {
+    let form = *prog.form();
+    let focus = prog.live().focus.clone();
+    let at = focus.as_deref().and_then(|id| {
+        let r = form.rect(area, id)?;
+        let row = prog.live().lists.get(id).and_then(|l| {
+            let i = l.chosen?;
+            let g = phai_surface::list::geo(r, l);
+            Some(g.cell(l.top, i))
+        });
+        Some(match row {
+            Some(c) if c.w > 0 && r.contains(c.x, c.y) => (c.x + 12, c.bottom()),
+            _ => (r.x + 12, r.y + 12.min(r.h)),
+        })
+    });
+    let (x, y) = at.unwrap_or((area.x + 12, area.y + 12));
+    prog.context(focus.as_deref(), x, y)
+}
+
 /// A key for the form first (phai-app's own keys after a dialog's and a menu's): Tab and
 /// Shift+Tab from box to box, Ctrl+C / X / V with the clipboard (`clip`: read and write it; none:
 /// those keys are the program's), the text box, list or document with the keyboard. True when the
@@ -2151,6 +2174,11 @@ mod run_unix {
                         if e.uint(3) == 1 {
                             repeat.down(e.uint(2), e.uint(0), Instant::now());
                         }
+                        // Shift+F10 and the menu key (KEY_COMPOSE): the right button's menu from the keyboard
+                        if e.uint(3) == 1 && !alt && !ctrl && (code == 127 || (code == 68 && shift)) {
+                            dirty |= context_key(prog, units(w, h, fit));
+                            continue;
+                        }
                         // a keyboard's media and browser keys: the program's commands, as on Windows
                         if let Some(c) = crate::sys::AppCommand::from_evdev(e.uint(2)) {
                             dirty |= e.uint(3) == 1 && prog.app_command(c);
@@ -3194,6 +3222,10 @@ mod tests {
         key(&mut p, Key::Char('ไ'), None);
         key(&mut p, Key::Char('ฟ'), None);
         assert!(p.said.last().unwrap().starts_with("chose"), "{:?}", p.said);
+        // Shift+F10 or the menu key: the right button's menu on the list with the keyboard
+        p.live.focus = Some("files".into());
+        assert!(context_key(&mut p, area));
+        assert_eq!(p.said.last().unwrap(), "context Some(\"files\")");
         key(&mut p, Key::PageDown, None);
         assert!(p.live.lists["files"].chosen.unwrap() > 10, "Page Down goes a page");
         // a band from the empty part under the rows (a short list): what it touches

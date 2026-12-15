@@ -926,6 +926,9 @@ const PT_TOUCH: u32 = 2;
 const PT_PEN: u32 = 3;
 const WM_MOUSEHWHEEL: u32 = 0x020E;
 const WM_APPCOMMAND: u32 = 0x0319;
+/// Shift+F10 or the keyboard's menu key (Windows makes both this, with -1 for where): the right
+/// button's menu from the keyboard ([`crate::drawn::context_key`]).
+const WM_CONTEXTMENU: u32 = 0x007B;
 const WM_DROPFILES: u32 = 0x0233;
 const WM_NCMOUSEMOVE: u32 = 0x00A0;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
@@ -1006,6 +1009,8 @@ pub enum Ev {
     Dpi(u32),
     /// Windows' settings changed (text size, theme... they come in bursts, mostly unrelated).
     Settings,
+    /// Shift+F10 or the menu key: the right button's menu where the keyboard is.
+    ContextKey,
 }
 
 /// A settings message asks for a redraw only when the program follows the desktop's text size and
@@ -1545,6 +1550,10 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         // the mouse's side buttons (Windows' own WM_XBUTTONUP makes them this) and a keyboard's
         // browser keys: taken as done; any other command goes on to Windows (volume, media...)
+        WM_CONTEXTMENU if l == -1 => {
+            note(Ev::ContextKey);
+            return 0;
+        }
         WM_APPCOMMAND => match crate::drawn::AppCommand::from_windows(((l >> 16) as u32) & 0x0FFF) {
             Some(c) => {
                 note(Ev::Command(c));
@@ -1962,6 +1971,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 }
                 Ev::Command(c) => dirty |= prog.app_command(c),
                 Ev::NoteClicked => dirty |= prog.notification_clicked(),
+                Ev::ContextKey => dirty |= crate::drawn::context_key(prog, area),
                 Ev::Copied => dirty |= prog.clipboard_changed(),
                 Ev::Composing => {
                     let now = COMPOSED.with(|c| c.borrow().clone());
