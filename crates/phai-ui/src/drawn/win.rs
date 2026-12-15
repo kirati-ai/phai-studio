@@ -2131,6 +2131,10 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 show_shape(shape);
             }
         }
+        // words the program copies itself (a คัดลอก button)
+        if let Some(words) = prog.clipboard_out() {
+            set_clipboard_text(&words);
+        }
         // what the program asks of its window
         while let Some(o) = prog.order() {
             match o {

@@ -368,6 +368,11 @@ pub trait Program {
     fn order(&mut self) -> Option<Order> {
         None
     }
+    /// Words the program puts on the clipboard itself (a คัดลอก button: a key's public half, a link),
+    /// asked after each round with [`Program::order`]; taken once.
+    fn clipboard_out(&mut self) -> Option<String> {
+        None
+    }
     /// The open dialog ([`Live::dialog`]) was answered: its button's id, and what was typed in its
     /// line when it has one. The dialog is closed already.
     fn dialog(&mut self, _id: &str, _typed: Option<String>) {}
@@ -2263,6 +2268,12 @@ mod run_unix {
                 dirty = true;
             }
             CLIP_WORDS.with(|c| c.set(clip.as_ref().is_some_and(|c| c.has_words())));
+            // words the program copies itself (a คัดลอก button)
+            if let Some(words) = prog.clipboard_out() {
+                if let Some(c) = clip.as_mut() {
+                    let _ = c.copy(&mut wl, &words);
+                }
+            }
             // what the program asks of its window (ปิดหน้าต่าง from its menu)
             while let Some(o) = prog.order() {
                 match o {
