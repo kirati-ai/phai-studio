@@ -1905,7 +1905,7 @@ pub fn frost_for(c: &Canvas, look: &mut Look, t: &Theme) {
     let frost = t.glass && GROUND.with(|g| g.get()) == Ground::Frost;
     if frost && look.frosted.len() != c.px.len() && !c.px.is_empty() {
         let (wallpaper, frosted) = phai_display::wallpaper(c.w, c.h);
-        look.wallpaper = std::sync::Arc::new(wallpaper);
+        look.wallpaper = wallpaper;
         look.frosted = std::sync::Arc::new(frosted);
     }
 }
