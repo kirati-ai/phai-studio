@@ -28,7 +28,7 @@ use crate::constraint::ConstraintSpace;
 use crate::fragment::Fragment;
 use crate::geom::{Au, LogicalSides, LogicalSize, WritingMode};
 use crate::sizing::{clamp, BoxModel, IntrinsicSizes, LogicalSizing};
-use crate::style::PhaiStyle;
+use crate::style::StyleSource;
 use crate::tree::{BoxTree, NodeId};
 
 /// What a foreign box is laid out under, in its own writing mode's axes.
@@ -81,7 +81,7 @@ thread_local! {
 
 /// Run `f` (a layout of `tree`) with `host` answering for the tree's foreign boxes. Without a
 /// host, a foreign box is laid out as an empty box.
-pub fn with_layout_host<S: PhaiStyle, R>(tree: &BoxTree<S>, host: &dyn LayoutHost, f: impl FnOnce() -> R) -> R {
+pub fn with_layout_host<S: StyleSource, R>(tree: &BoxTree<S>, host: &dyn LayoutHost, f: impl FnOnce() -> R) -> R {
     struct Pop;
     impl Drop for Pop {
         fn drop(&mut self) {
@@ -99,13 +99,13 @@ pub fn with_layout_host<S: PhaiStyle, R>(tree: &BoxTree<S>, host: &dyn LayoutHos
     f()
 }
 
-fn tree_key<S: PhaiStyle>(tree: &BoxTree<S>) -> usize {
+fn tree_key<S: StyleSource>(tree: &BoxTree<S>) -> usize {
     tree as *const BoxTree<S> as usize
 }
 
 /// Call `f` with the host lent for `tree`, if there is one. The registry is not borrowed while
 /// `f` runs, so the host may lay out other trees.
-fn with_host<S: PhaiStyle, R>(tree: &BoxTree<S>, f: impl FnOnce(&dyn LayoutHost) -> R) -> Option<R> {
+fn with_host<S: StyleSource, R>(tree: &BoxTree<S>, f: impl FnOnce(&dyn LayoutHost) -> R) -> Option<R> {
     let key = tree_key(tree);
     let ptr = HOSTS.with(|h| h.borrow().iter().rev().find(|(k, _)| *k == key).map(|(_, p)| *p))?;
     // SAFETY: the pointer is in `HOSTS` only while `with_layout_host` for it runs, which is
@@ -114,14 +114,14 @@ fn with_host<S: PhaiStyle, R>(tree: &BoxTree<S>, f: impl FnOnce(&dyn LayoutHost)
 }
 
 /// A foreign box's content sizes (sizing.rs, `intrinsic_content_sizes`): the host's, or zero.
-pub(crate) fn foreign_intrinsic_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+pub(crate) fn foreign_intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
     with_host(tree, |h| h.intrinsic_sizes(id)).unwrap_or(IntrinsicSizes::ZERO)
 }
 
 /// Lay out a foreign box: its sizes from its style and `ov` as for a block container (CSS 2.2
 /// §10.3.3, §10.6.3; `stretch` and `fit-content` from the containing block), its content's
 /// block size and baselines from the host.
-pub(crate) fn layout_foreign<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+pub(crate) fn layout_foreign<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
     let own_wm = style.writing_mode();
@@ -227,7 +227,7 @@ pub(crate) fn layout_foreign<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space:
 /// Lay out `id` (the root of a host's tree, usually a flex container) with its border-box
 /// sizes imposed by the host, as the host's own layout has already sized it: `inline` its
 /// inline size, `block` its block size when the host knows it. Sizes are in `space`'s axes.
-pub fn layout_with_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, inline: Option<Au>, block: Option<Au>) -> LayoutResult {
+pub fn layout_with_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, inline: Option<Au>, block: Option<Au>) -> LayoutResult {
     let ov = SizeOverride { inline, block, own_block_from_content: false };
     crate::block::layout_overridden(tree, id, space, &ov)
 }
@@ -267,7 +267,7 @@ thread_local! {
 
 /// Run `f` and give back, with what it returns, the tracks of the grid container `id` of `tree`
 /// as last laid out in it (`None` if it was not laid out as a grid).
-pub fn with_grid_tracks<S: PhaiStyle, R>(tree: &BoxTree<S>, id: NodeId, f: impl FnOnce() -> R) -> (R, Option<GridTracks>) {
+pub fn with_grid_tracks<S: StyleSource, R>(tree: &BoxTree<S>, id: NodeId, f: impl FnOnce() -> R) -> (R, Option<GridTracks>) {
     let key = tree_key(tree);
     GRID_TRACKS.with(|g| g.borrow_mut().push((key, id, None)));
     // Taken off again even when `f` unwinds.
@@ -287,12 +287,12 @@ pub fn with_grid_tracks<S: PhaiStyle, R>(tree: &BoxTree<S>, id: NodeId, f: impl 
 }
 
 /// Whether a host asked for the tracks of `id` (grid.rs, so it builds them only then).
-pub(crate) fn wants_grid_tracks<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
+pub(crate) fn wants_grid_tracks<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     let key = tree_key(tree);
     GRID_TRACKS.with(|g| g.borrow().iter().any(|e| e.0 == key && e.1 == id))
 }
 
-pub(crate) fn give_grid_tracks<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, tracks: GridTracks) {
+pub(crate) fn give_grid_tracks<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, tracks: GridTracks) {
     let key = tree_key(tree);
     GRID_TRACKS.with(|g| {
         if let Some(e) = g.borrow_mut().iter_mut().rev().find(|e| e.0 == key && e.1 == id) {

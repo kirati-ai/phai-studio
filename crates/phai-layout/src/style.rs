@@ -1,4 +1,4 @@
-//! The styles layout reads, through one narrow trait (`PhaiStyle`).
+//! The styles layout reads, through one narrow trait (`StyleSource`).
 //!
 //! Values are computed values (CSS cascade level 5 §4.4) already turned into Phai's types:
 //! lengths in app units, percentages kept as percentages (to be resolved by layout against
@@ -391,7 +391,7 @@ pub enum Visibility {
 
 /// What layout reads from a box's style. The bridge implements it over Stylo's
 /// `ComputedValues`; a later Phai cascade implements it over its own; tests use `Style`.
-pub trait PhaiStyle {
+pub trait StyleSource {
     fn display_outer(&self) -> DisplayOuter;
     fn display_inner(&self) -> DisplayInner;
     fn display_box(&self) -> DisplayBox;
@@ -644,7 +644,7 @@ pub struct Style {
     pub border_spacing: BorderSpacing,
     pub caption_side: CaptionSide,
     pub empty_cells: EmptyCells,
-    /// `None`: from the widths (`PhaiStyle::border_style`'s default).
+    /// `None`: from the widths (`StyleSource::border_style`'s default).
     pub border_style: Option<PhysicalSides<BorderStyle>>,
     pub col_span: u32,
     pub row_span: u32,
@@ -735,7 +735,7 @@ impl Default for Style {
     }
 }
 
-impl PhaiStyle for Style {
+impl StyleSource for Style {
     fn display_outer(&self) -> DisplayOuter {
         self.display_outer
     }

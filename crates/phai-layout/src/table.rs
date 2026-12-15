@@ -40,7 +40,7 @@ use crate::geom::{Au, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, Phys
 use crate::positioned::{finish_box, relative_offset, FoundOutOfFlow};
 use crate::sizing::{clamp, intrinsic_content_sizes, intrinsic_contribution, to_border_box, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing};
 use crate::style::{
-    BorderCollapse, BorderStyle, DisplayInner, DisplayOuter, EmptyCells, Float, PhaiStyle, Position, Size, Style, TableLayout,
+    BorderCollapse, BorderStyle, DisplayInner, DisplayOuter, EmptyCells, Float, StyleSource, Position, Size, Style, TableLayout,
     TablePart, Visibility,
 };
 use crate::text::VerticalAlign;
@@ -85,7 +85,7 @@ fn to_au(v: &[f64]) -> Vec<Au> {
 /// The table part a box is. "Please note that the 'float' and 'position' properties sometimes
 /// affect the computed value of 'display'. When those properties are used on what should have
 /// been table internal boxes, they switch to block instead." (css-tables-3 §2.2.1)
-pub(crate) fn part_of<S: PhaiStyle>(style: &S) -> TablePart {
+pub(crate) fn part_of<S: StyleSource>(style: &S) -> TablePart {
     let p = style.table_part();
     if p != TablePart::None && (style.position().is_out_of_flow() || style.float() != Float::None) {
         TablePart::None
@@ -94,18 +94,18 @@ pub(crate) fn part_of<S: PhaiStyle>(style: &S) -> TablePart {
     }
 }
 
-fn is_table_root<S: PhaiStyle>(style: &S) -> bool {
+fn is_table_root<S: StyleSource>(style: &S) -> bool {
     part_of(style) == TablePart::None && style.display_inner() == DisplayInner::Table
 }
 
 /// A run of text that holds only white space (css-text-3 §4.1's space, tab, segment breaks
 /// and form feed).
-fn is_white_space<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
+fn is_white_space<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     matches!(tree.kind(id), NodeKind::Run) && tree.text(id).chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
 }
 
 /// "table-non-root box or element: A proper table child, or a table-cell box."
-fn is_table_non_root<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
+fn is_table_non_root<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     part_of(tree.style(id)) != TablePart::None
 }
 
@@ -126,7 +126,7 @@ pub enum AnonymousTableBox {
 /// fixup purposes do not receive any specific or default styling, except where otherwise
 /// mentioned" (css-tables-3 §2.2.2): they inherit what is inherited from their parent and take
 /// the initial value of everything else.
-pub trait TableFixupStyle: PhaiStyle + Sized {
+pub trait TableFixupStyle: StyleSource + Sized {
     fn anonymous_table_box(parent: &Self, kind: AnonymousTableBox) -> Self;
 }
 
@@ -171,7 +171,7 @@ enum Holder {
     Other,
 }
 
-fn holder<S: PhaiStyle>(style: &S) -> Holder {
+fn holder<S: StyleSource>(style: &S) -> Holder {
     if is_table_root(style) {
         return Holder::TableRoot;
     }
@@ -227,7 +227,7 @@ pub fn fix_up_tables<S: TableFixupStyle>(tree: &mut BoxTree<S>, root: NodeId) ->
 }
 
 /// The runs of `kids` to wrap, with the kind of their wrapper.
-fn wrap_runs<S: PhaiStyle>(tree: &BoxTree<S>, h: Holder, ps: &S, kids: &[NodeId]) -> Vec<(usize, usize, AnonymousTableBox)> {
+fn wrap_runs<S: StyleSource>(tree: &BoxTree<S>, h: Holder, ps: &S, kids: &[NodeId]) -> Vec<(usize, usize, AnonymousTableBox)> {
     use crate::style::DisplayBox;
     let live = |i: usize| tree.style(kids[i]).display_box() != DisplayBox::None;
     let mut runs = Vec::new();
@@ -339,7 +339,7 @@ fn wrap_runs<S: PhaiStyle>(tree: &BoxTree<S>, h: Holder, ps: &S, kids: &[NodeId]
 /// cells. An empty cell is a table-cell containing neither: floating content, nor in-flow
 /// content (other than white space that has been collapsed away ...)" (css-tables-3 §6.2).
 /// For painters; layout is the same either way.
-pub fn hides_empty_cell<S: PhaiStyle>(tree: &BoxTree<S>, cell: NodeId) -> bool {
+pub fn hides_empty_cell<S: StyleSource>(tree: &BoxTree<S>, cell: NodeId) -> bool {
     let s = tree.style(cell);
     if s.empty_cells() != EmptyCells::Hide || s.border_collapse() == BorderCollapse::Collapse {
         return false;
@@ -412,13 +412,13 @@ fn span_of(v: u32) -> usize {
     v.clamp(1, MAX_COLSPAN) as usize
 }
 
-fn has_width<S: PhaiStyle>(style: &S, wm: WritingMode) -> bool {
+fn has_width<S: StyleSource>(style: &S, wm: WritingMode) -> bool {
     !matches!(LogicalSizing::from_style(style, wm).inline, Size::Auto)
 }
 
 /// The grid of a table: its captions, columns, row groups (in the order they are shown), rows
 /// and cells with their slots.
-fn build<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, fixed: bool) -> Model {
+fn build<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, fixed: bool) -> Model {
     let mut m = Model {
         captions: Vec::new(),
         cols: Vec::new(),
@@ -702,7 +702,7 @@ fn better(a: Edge, cur: Edge) -> bool {
     a.origin > cur.origin
 }
 
-fn edges_of<S: PhaiStyle>(style: &S, wm: WritingMode, origin: u8) -> LogicalSides<Edge> {
+fn edges_of<S: StyleSource>(style: &S, wm: WritingMode, origin: u8) -> LogicalSides<Edge> {
     let w = LogicalSides::from_physical(&style.border_width().map(Au::non_negative), wm);
     let s = LogicalSides::from_physical(&style.border_style(), wm);
     LogicalSides::new(
@@ -719,7 +719,7 @@ fn edges_of<S: PhaiStyle>(style: &S, wm: WritingMode, origin: u8) -> LogicalSide
 /// the table is half of the last cell's collapsed right border" (of the first row); "The top
 /// border width of the table is equal to half of the maximum collapsed top border", the same
 /// at the bottom. Of a border's width, the box before the line takes the larger half.
-fn collapse_borders<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, m: &Model, wm: WritingMode) -> (Vec<LogicalSides<Au>>, LogicalSides<Au>) {
+fn collapse_borders<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, m: &Model, wm: WritingMode) -> (Vec<LogicalSides<Au>>, LogicalSides<Au>) {
     let (nr, nc) = (m.rows.len(), m.ncols);
     let table_e = edges_of(tree.style(id), wm, 0);
     if nr == 0 || nc == 0 {
@@ -882,7 +882,7 @@ struct Measures {
 /// 'width')." "The outer max-content width of a table-column or table-column-group is
 /// max('min-width', min('max-width', 'width'))." With their percentage contribution, and
 /// whether a length 'width' makes the column constrained.
-fn track_measure<S: PhaiStyle>(style: &S, wm: WritingMode) -> (f64, f64, f64, bool) {
+fn track_measure<S: StyleSource>(style: &S, wm: WritingMode) -> (f64, f64, f64, bool) {
     let s = LogicalSizing::from_style(style, wm);
     let len = |z: Size| match z {
         Size::Length(l) => Some(l.non_negative()),
@@ -919,7 +919,7 @@ struct CellOuter {
     len: bool,
 }
 
-fn cell_outer<S: PhaiStyle>(tree: &BoxTree<S>, c: NodeId, wm: WritingMode, border: LogicalSides<Au>, fixed: bool, icb: PhysicalSize) -> CellOuter {
+fn cell_outer<S: StyleSource>(tree: &BoxTree<S>, c: NodeId, wm: WritingMode, border: LogicalSides<Au>, fixed: bool, icb: PhysicalSize) -> CellOuter {
     let cs = tree.style(c);
     let pad = BoxModel::resolve(cs, wm, None).padding;
     // "cell intrinsic offsets": the cell's padding and its border (half the winning one in
@@ -976,7 +976,7 @@ fn cell_outer<S: PhaiStyle>(tree: &BoxTree<S>, c: NodeId, wm: WritingMode, borde
 /// ignoring any cell spanning more than one column. Then, these values are updated by taking
 /// into account cells spanning incrementally more columns."
 #[allow(clippy::too_many_arguments)]
-fn measure<S: PhaiStyle>(
+fn measure<S: StyleSource>(
     tree: &BoxTree<S>,
     m: &Model,
     wm: WritingMode,
@@ -1319,14 +1319,14 @@ struct Prepared {
     cap_min: Au,
 }
 
-fn sizing_is_fixed<S: PhaiStyle>(style: &S, wm: WritingMode) -> bool {
+fn sizing_is_fixed<S: StyleSource>(style: &S, wm: WritingMode) -> bool {
     // "A table-root is said to be laid out in fixed mode whenever the computed value of the
     // 'table-layout' property is equal to fixed, and the specified width of the table root is
     // not auto or max-content."
     style.table_layout() == TableLayout::Fixed && !matches!(LogicalSizing::from_style(style, wm).inline, Size::Auto | Size::MaxContent)
 }
 
-fn prepare<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, pct_inline: Option<Au>, icb: PhysicalSize) -> Prepared {
+fn prepare<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, pct_inline: Option<Au>, icb: PhysicalSize) -> Prepared {
     let style = tree.style(id);
     let fixed = sizing_is_fixed(style, wm);
     let m = build(tree, id, wm, fixed);
@@ -1388,7 +1388,7 @@ fn prepare<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, pct_inl
 /// and padding of its style): "The min-content width of a table is the width required to fit
 /// all of its columns min-content widths and its undistributable spaces", the same for
 /// max-content (§4.1); captions' min-content contributions too.
-pub(crate) fn intrinsic_table_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+pub(crate) fn intrinsic_table_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
     let style = tree.style(id);
     let wm = style.writing_mode();
     let p = prepare(tree, id, wm, None, PhysicalSize::new(Au::ZERO, Au::ZERO));
@@ -1433,7 +1433,7 @@ struct CellRun {
     pct_h: f64,
 }
 
-fn valign_of<S: PhaiStyle>(style: &S) -> VAlign {
+fn valign_of<S: StyleSource>(style: &S) -> VAlign {
     // "Other values do not apply to cells; the cell is aligned at the baseline instead."
     match style.inline_style().vertical_align {
         VerticalAlign::Top => VAlign::Top,
@@ -1443,13 +1443,13 @@ fn valign_of<S: PhaiStyle>(style: &S) -> VAlign {
     }
 }
 
-fn collapsed<S: PhaiStyle>(tree: &BoxTree<S>, n: Option<NodeId>) -> bool {
+fn collapsed<S: StyleSource>(tree: &BoxTree<S>, n: Option<NodeId>) -> bool {
     n.is_some_and(|n| tree.style(n).visibility() == Visibility::Collapse)
 }
 
 /// Lay out the table `id` (css-tables-3 §4.2) under `space`, with sizes its parent imposes
 /// (`ov`, as a flex or grid item).
-pub(crate) fn layout_table<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
     let wm = style.writing_mode();
@@ -2109,7 +2109,7 @@ fn empty_fragment(node: NodeId, wm: WritingMode, size: LogicalSize) -> Fragment 
     }
 }
 
-fn push_caption<S: PhaiStyle>(
+fn push_caption<S: StyleSource>(
     tree: &BoxTree<S>,
     cap: &(NodeId, LayoutResult, bool),
     at: LogicalVec,

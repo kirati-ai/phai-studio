@@ -42,7 +42,7 @@ use crate::geom::{Au, Direction, LogicalRect, LogicalSide, LogicalSides, Logical
 use crate::positioned::{finish_box, place_in_containing_block, ContainingBlock, FoundOutOfFlow, OutOfFlow};
 use crate::sizing::{clamp, intrinsic_content_sizes, intrinsic_contribution, used_aspect_ratio, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing};
 use crate::style::{
-    AlignSafety, AutoTracks, ContentAlignment, ContentPosition, DisplayInner, GridAreas, GridLine, GridTemplate, PhaiStyle,
+    AlignSafety, AutoTracks, ContentAlignment, ContentPosition, DisplayInner, GridAreas, GridLine, GridTemplate, StyleSource,
     Position, RepeatCount, SelfAlignment, SelfPosition, Size, TrackBreadth, TrackComponent, TrackSize,
 };
 use crate::tree::{BoxTree, NodeId, NodeKind, TextMetrics};
@@ -627,7 +627,7 @@ impl Grid {
 }
 
 /// The containers of one grid and its subgrids.
-struct Grids<'t, S: PhaiStyle> {
+struct Grids<'t, S: StyleSource> {
     tree: &'t BoxTree<S>,
     icb: PhysicalSize,
     g: Vec<Grid>,
@@ -645,7 +645,7 @@ struct OwnSizes {
 
 /// A style's definite content sizes from its own properties only (for a container whose size
 /// is not known yet: in intrinsic sizing, or a subgrid's other axis).
-fn style_sizes<S: PhaiStyle>(style: &S, wm: WritingMode) -> OwnSizes {
+fn style_sizes<S: StyleSource>(style: &S, wm: WritingMode) -> OwnSizes {
     let bm = BoxModel::resolve(style, wm, None);
     let sz = LogicalSizing::from_style(style, wm);
     let bp = [f(bm.border_padding_inline()), f(bm.border_padding_block())];
@@ -665,7 +665,7 @@ fn style_sizes<S: PhaiStyle>(style: &S, wm: WritingMode) -> OwnSizes {
 }
 
 /// Whether `style` makes a subgrid in its own axis.
-fn subgrid_axes<S: PhaiStyle>(style: &S) -> [bool; 2] {
+fn subgrid_axes<S: StyleSource>(style: &S) -> [bool; 2] {
     if style.display_inner() != DisplayInner::Grid {
         return [false, false];
     }
@@ -695,11 +695,11 @@ fn subgrid_default_span(t: &GridTemplate) -> u32 {
     }
 }
 
-fn is_out_of_flow<S: PhaiStyle>(tree: &BoxTree<S>, c: NodeId) -> bool {
+fn is_out_of_flow<S: StyleSource>(tree: &BoxTree<S>, c: NodeId) -> bool {
     !matches!(tree.kind(c), NodeKind::Text(_)) && tree.style(c).position().is_out_of_flow()
 }
 
-impl<'t, S: PhaiStyle> Grids<'t, S> {
+impl<'t, S: StyleSource> Grids<'t, S> {
     /// Build grid `id` and its subgrids: the explicit grid and placement (§7, §8).
     fn build(&mut self, id: NodeId, sizes: OwnSizes, sub: [Option<ParentAxis>; 2], parent: Option<(usize, usize)>, map: [usize; 2], rev: [bool; 2]) -> usize {
         let tree = self.tree;
@@ -1771,7 +1771,7 @@ struct Flat {
     ex: (f64, f64),
 }
 
-impl<'t, S: PhaiStyle> Grids<'t, S> {
+impl<'t, S: StyleSource> Grids<'t, S> {
     /// The items that size axis `a` of grid `gi`: its own, and those of its subgrids in that
     /// axis (recursively), "treated as direct children of the grid container".
     fn gather(&self, gi: usize, a: usize) -> Vec<Flat> {
@@ -1884,11 +1884,11 @@ impl<'t, S: PhaiStyle> Grids<'t, S> {
 // ---------------------------------------------------------------------------------------
 
 /// Whether a scroll container (its automatic minimum size is zero, §6.6).
-fn scrolls<S: PhaiStyle>(st: &S) -> bool {
+fn scrolls<S: StyleSource>(st: &S) -> bool {
     st.overflow_x().is_scroll_container() || st.overflow_y().is_scroll_container()
 }
 
-impl<'t, S: PhaiStyle> Grids<'t, S> {
+impl<'t, S: StyleSource> Grids<'t, S> {
     /// The item's contributions along grid `fl.g`'s own axis `fl.k` (§11.5 and §6.6),
     /// given the tracks it spans in the grid being sized.
     fn contrib(&mut self, fl: &Flat, tracks: &[Track], gap: f64) -> Contrib {
@@ -2095,7 +2095,7 @@ impl<'t, S: PhaiStyle> Grids<'t, S> {
 
 /// The self-alignment of an item in its grid's axis `k` (`justify-self` for columns,
 /// `align-self` for rows), `auto` taking the container's `*-items`.
-fn self_alignment<S: PhaiStyle>(st: &S, parent: &S, k: usize) -> SelfAlignment {
+fn self_alignment<S: StyleSource>(st: &S, parent: &S, k: usize) -> SelfAlignment {
     let (own, items) = if k == COL { (st.justify_self(), parent.justify_items()) } else { (st.align_self(), parent.align_items()) };
     if own.position == SelfPosition::Auto {
         items
@@ -2108,7 +2108,7 @@ fn self_alignment<S: PhaiStyle>(st: &S, parent: &S, k: usize) -> SelfAlignment {
 // Sizing an axis, positions, alignment.
 // ---------------------------------------------------------------------------------------
 
-impl<'t, S: PhaiStyle> Grids<'t, S> {
+impl<'t, S: StyleSource> Grids<'t, S> {
     /// Run the track sizing algorithm for grid `gi`'s axis `a`; returns the track sizes.
     fn size_axis(&mut self, gi: usize, a: usize, avail: Avail, min_inner: f64, max_inner: f64) -> Vec<f64> {
         let n = self.g[gi].count[a];
@@ -2384,7 +2384,7 @@ fn self_offset(a: SelfAlignment, free: f64, k: usize, wm: WritingMode, own: Writ
 // ---------------------------------------------------------------------------------------
 
 /// Lay out a grid container (§11.1 Grid Layout Algorithm).
-pub(crate) fn layout_grid<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+pub(crate) fn layout_grid<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
     layout_grid_in(tree, id, space, ov, None)
 }
 
@@ -2397,7 +2397,7 @@ struct SubgridIn {
     lines: [Option<Vec<(f64, f64)>>; 2],
 }
 
-fn layout_grid_in<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride, sub: Option<&SubgridIn>) -> LayoutResult {
+fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride, sub: Option<&SubgridIn>) -> LayoutResult {
     let style = tree.style(id);
     let ob = own_box(tree, id, space, ov);
     let wm = ob.wm;
@@ -2532,7 +2532,7 @@ fn layout_grid_in<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &Constrain
     }
 }
 
-impl<S: PhaiStyle> Grids<'_, S> {
+impl<S: StyleSource> Grids<'_, S> {
     /// Grid `gi`'s tracks and its items' areas, once both axes are laid out (host.rs).
     fn tracks_of(&self, gi: usize) -> crate::host::GridTracks {
         let g = &self.g[gi];
@@ -2572,7 +2572,7 @@ struct Shared {
     item: HashMap<usize, BaselineInfo>,
 }
 
-impl<'t, S: PhaiStyle> Grids<'t, S> {
+impl<'t, S: StyleSource> Grids<'t, S> {
     fn shared_baselines(&mut self) -> Shared {
         let mut sh = Shared::default();
         for i in 0..self.g[0].items.len() {
@@ -2962,7 +2962,7 @@ impl<'t, S: PhaiStyle> Grids<'t, S> {
 /// The min-content and max-content inline sizes of a grid container's content box: "the sum
 /// of the grid container's track sizes (including gutters) in the appropriate axis, when the
 /// grid is sized under a max-content constraint (min-content constraint)" (§5.2).
-pub(crate) fn intrinsic_grid_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+pub(crate) fn intrinsic_grid_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
     let style = tree.style(id);
     let wm = style.writing_mode();
     let sizes = style_sizes(style, wm);

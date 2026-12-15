@@ -39,7 +39,7 @@ use crate::sizing::{
     clamp, intrinsic_content_sizes, ratio_block_from_inline, replaced_constraints, replaced_used_size,
     used_aspect_ratio, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing,
 };
-use crate::style::{DisplayInner, Float, PhaiStyle, Size};
+use crate::style::{DisplayInner, Float, StyleSource, Size};
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
 /// Adjoining margins collapsed together (CSS 2.2 §8.3.1): the largest positive margin and the
@@ -90,7 +90,7 @@ pub struct LayoutResult {
 }
 
 /// Lay out the block-level box `id` under `space`, or take its kept result.
-pub fn layout_block_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+pub fn layout_block_level<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
     let node = tree.node(id);
     if node.reusable.get() {
         if let Some(kept) = node.cache.get(space, &node.out_of_flow) {
@@ -132,7 +132,7 @@ pub fn layout_block_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &C
 /// through `layout_block_level`. A box that shares it is taken from the cache only when the
 /// context is empty and the kept layout put no float into it: otherwise the floats around
 /// it, and those it adds, make its layout depend on more than its constraint space.
-pub(crate) fn layout_in_flow<S: PhaiStyle>(
+pub(crate) fn layout_in_flow<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -186,7 +186,7 @@ impl SizeOverride {
 
 /// Lay out `id` under `space` with sizes imposed by its parent (`SizeOverride`), or take the
 /// result kept for that space and imposed size (`cache.rs`).
-pub(crate) fn layout_overridden<S: PhaiStyle>(
+pub(crate) fn layout_overridden<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -247,7 +247,7 @@ impl DocumentLayout {
     }
 }
 
-pub fn layout_document<S: PhaiStyle>(tree: &BoxTree<S>, root: NodeId, viewport: PhysicalSize) -> DocumentLayout {
+pub fn layout_document<S: StyleSource>(tree: &BoxTree<S>, root: NodeId, viewport: PhysicalSize) -> DocumentLayout {
     let wm = tree.style(root).writing_mode();
     let size = LogicalSize::from_physical(viewport, wm);
     let mut space = ConstraintSpace::new(wm, size.inline, Some(size.block), viewport);
@@ -284,7 +284,7 @@ pub fn layout_document<S: PhaiStyle>(tree: &BoxTree<S>, root: NodeId, viewport: 
 /// Whether the box establishes a new block formatting context (CSS 2.2 §9.4.1; css-display-3
 /// §2.2 for flow-root; css-overflow-3 §3 for scroll containers; css-writing-modes-4 §3.2 for
 /// a writing mode other than the parent's).
-pub fn establishes_bfc<S: PhaiStyle>(style: &S, space: &ConstraintSpace) -> bool {
+pub fn establishes_bfc<S: StyleSource>(style: &S, space: &ConstraintSpace) -> bool {
     space.establishes_bfc
         || style.overflow_x().is_scroll_container()
         || style.overflow_y().is_scroll_container()
@@ -319,7 +319,7 @@ pub fn solve_inline_margins(available: Au, used: Au, start: Option<Au>, end: Opt
 }
 
 /// The inline size and margins of a non-replaced, non-orthogonal block-level box.
-pub(crate) fn resolve_inline_size<S: PhaiStyle>(
+pub(crate) fn resolve_inline_size<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     sizing: &LogicalSizing,
@@ -360,7 +360,7 @@ pub(crate) fn resolve_inline_size<S: PhaiStyle>(
 
 /// The block size a box would have from its style alone (border box), and its min and max:
 /// (preferred, min, max). Preferred is `None` for auto.
-pub(crate) fn resolve_block_constraints<S: PhaiStyle>(
+pub(crate) fn resolve_block_constraints<S: StyleSource>(
     style: &S,
     sizing: &LogicalSizing,
     bm: &BoxModel,
@@ -476,7 +476,7 @@ impl Flow {
     }
 
     /// Push a child's fragment; returns its index.
-    fn push<S: PhaiStyle>(&mut self, tree: &BoxTree<S>, child: NodeId, cf: ChildFragment) -> usize {
+    fn push<S: StyleSource>(&mut self, tree: &BoxTree<S>, child: NodeId, cf: ChildFragment) -> usize {
         let i = self.children.len();
         self.children.push(cf);
         if !tree.node(child).out_of_flow.borrow().is_empty() {
@@ -528,7 +528,7 @@ fn adopt_floats(fc: &mut FlowCtx, id: NodeId, child: NodeId, index: usize) {
 /// size. `collapse_start`: this box's block-start margin collapses with its first child's,
 /// and `own_start` is that margin.
 #[allow(clippy::too_many_arguments)]
-fn layout_flow<S: PhaiStyle>(
+fn layout_flow<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     content_inline: Au,
@@ -606,7 +606,7 @@ fn layout_flow<S: PhaiStyle>(
 /// laid out in line boxes (inline.rs) beside the floats of the BFC. With no line that is not
 /// a phantom (css-inline-3 §2.3: "treated as not existing for any other purpose"), only its
 /// floats and positioned boxes are placed, as if they stood in the flow here.
-fn place_inline_run<S: PhaiStyle>(
+fn place_inline_run<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     items: &[NodeId],
@@ -726,7 +726,7 @@ fn place_inline_run<S: PhaiStyle>(
 /// context" (§9.5): block-level replaced elements and boxes that establish a new block
 /// formatting context. A text box stands for a line box until ล5, and line boxes are
 /// "shortened" beside floats, so it is placed the same way when it has content.
-fn avoids_floats<S: PhaiStyle>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> bool {
+fn avoids_floats<S: StyleSource>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> bool {
     match tree.kind(child) {
         NodeKind::Text(m) => !(m.max_inline.is_zero() && m.block.is_zero()),
         NodeKind::Run => false,
@@ -738,7 +738,7 @@ fn avoids_floats<S: PhaiStyle>(tree: &BoxTree<S>, child: NodeId, space: &Constra
 /// A float (§9.5.1): laid out shrink-to-fit (§10.3.5, auto margins 0) and placed in the BFC's
 /// float context; it takes no space in the flow.
 #[allow(clippy::too_many_arguments)]
-fn place_float<S: PhaiStyle>(
+fn place_float<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     child: NodeId,
@@ -803,7 +803,7 @@ fn place_float<S: PhaiStyle>(
 /// The margins of an in-flow child that collapse at its block-start side, known before it is
 /// laid out: its own (a box that avoids floats establishes a formatting context, so none of
 /// its children's margins collapse with its own, §8.3.1).
-fn own_block_start_margin<S: PhaiStyle>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> CollapsedMargin {
+fn own_block_start_margin<S: StyleSource>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> CollapsedMargin {
     match tree.kind(child) {
         NodeKind::Text(_) => CollapsedMargin::ZERO,
         _ => {
@@ -833,7 +833,7 @@ fn close_start(f: &mut Flow, fc: &mut FlowCtx, with: CollapsedMargin) -> Au {
 /// to fit ("They may even make the border box of said element narrower than defined by
 /// section 10.3.3").
 #[allow(clippy::too_many_arguments)]
-fn place_float_avoider<S: PhaiStyle>(
+fn place_float_avoider<S: StyleSource>(
     tree: &BoxTree<S>,
     child: NodeId,
     child_space: &ConstraintSpace,
@@ -944,7 +944,7 @@ fn place_float_avoider<S: PhaiStyle>(
 /// An in-flow block-level box that does not avoid floats: margins collapse (§8.3.1), and
 /// `clear` may give it clearance (§9.5.2).
 #[allow(clippy::too_many_arguments)]
-fn place_in_flow<S: PhaiStyle>(
+fn place_in_flow<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     child: NodeId,
@@ -1061,11 +1061,11 @@ fn place_in_flow<S: PhaiStyle>(
 
 /// A block container (or a box laid out as one) whose writing mode is parallel to its
 /// containing block's.
-fn layout_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+fn layout_container<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
     layout_container_with(tree, id, space, &SizeOverride::NONE)
 }
 
-pub(crate) fn layout_container_with<S: PhaiStyle>(
+pub(crate) fn layout_container_with<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -1076,7 +1076,7 @@ pub(crate) fn layout_container_with<S: PhaiStyle>(
 
 /// `layout_container_with` for a box in its parent's block flow (`env`: where it sits in the
 /// parent's BFC), or for a box laid out on its own (`None`).
-fn layout_container_env<S: PhaiStyle>(
+fn layout_container_env<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -1253,7 +1253,7 @@ fn layout_container_env<S: PhaiStyle>(
 
 /// Record whether the box's last layout put floats into the float context it shares with its
 /// parent (`layout_in_flow` and `layout_block_level` read it).
-fn node_float_free<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, free: bool) {
+fn node_float_free<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, free: bool) {
     tree.node(id).float_free.set(free);
 }
 
@@ -1273,11 +1273,11 @@ impl Flow {
 ///
 /// TODO(orthogonal flows): §7.3's full rules for the available space (the nearest
 /// scrollport), percentages in both axes, and its intrinsic contribution (`sizing.rs`).
-fn layout_orthogonal_container<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+fn layout_orthogonal_container<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
     layout_orthogonal_container_with(tree, id, space, &SizeOverride::NONE)
 }
 
-fn layout_orthogonal_container_with<S: PhaiStyle>(
+fn layout_orthogonal_container_with<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -1368,11 +1368,11 @@ fn layout_orthogonal_container_with<S: PhaiStyle>(
 /// A block-level replaced element (CSS 2.2 §10.3.4, §10.6.2): its size from its natural size,
 /// ratio and style; margins as for a non-replaced box of that width. It never collapses
 /// through.
-fn layout_replaced<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+fn layout_replaced<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
     layout_replaced_with(tree, id, space, &SizeOverride::NONE)
 }
 
-fn layout_replaced_with<S: PhaiStyle>(
+fn layout_replaced_with<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -1438,7 +1438,7 @@ fn layout_replaced_with<S: PhaiStyle>(
 /// the available inline size, as tall as its measured line, in its containing block's
 /// writing mode. A line box with no text is zero-height and margins collapse through it
 /// (§8.3.1 with §9.4.2).
-fn layout_text<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
+fn layout_text<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
     let NodeKind::Text(m) = tree.kind(id) else { unreachable!() };
     // Never narrower than its widest unbreakable piece: what does not fit overflows
     // (css-sizing-3 §2 min-content; css-overflow-3), as browsers draw it.

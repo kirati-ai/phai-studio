@@ -44,7 +44,7 @@ use crate::constraint::ConstraintSpace;
 use crate::fragment::{ChildFragment, Fragment};
 use crate::geom::{Au, BlockFlow, LogicalSides, LogicalSize, LogicalVec, PhysicalSize, WritingMode};
 use crate::sizing::{clamp, BoxModel, IntrinsicSizes, LogicalSizing};
-use crate::style::{BoxDecorationBreak, BreakBetween, BreakKind, ColumnFill, ColumnSpan, DisplayInner, PhaiStyle, Size, TablePart};
+use crate::style::{BoxDecorationBreak, BreakBetween, BreakKind, ColumnFill, ColumnSpan, DisplayInner, StyleSource, Size, TablePart};
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
 /// The fragments of a cut flow: for each fragmentainer, the pieces of the fragmented root in it
@@ -306,7 +306,7 @@ struct FlowOut {
     content_end: Pos,
 }
 
-struct Ctx<'t, S: PhaiStyle> {
+struct Ctx<'t, S: StyleSource> {
     tree: &'t BoxTree<S>,
     kind: BreakKind,
     block_flow: BlockFlow,
@@ -350,7 +350,7 @@ fn one_px() -> Au {
     Au::from_px(1)
 }
 
-impl<'t, S: PhaiStyle> Ctx<'t, S> {
+impl<'t, S: StyleSource> Ctx<'t, S> {
     /// "To guarantee progress, fragmentainers are assumed to have a minimum block size of 1px
     /// regardless of their used size" (§4).
     fn limit(&self, k: usize, lv: &Level) -> Au {
@@ -1625,7 +1625,7 @@ fn rtl_progression(wm: WritingMode) -> bool {
 
 /// Flex, grid and table containers, and table row groups and rows: their children are parallel
 /// flows (module docs).
-fn is_parallel<S: PhaiStyle>(style: &S) -> bool {
+fn is_parallel<S: StyleSource>(style: &S) -> bool {
     match style.display_inner() {
         DisplayInner::Flex | DisplayInner::Grid | DisplayInner::Table => true,
         _ => matches!(crate::table::part_of(style), TablePart::RowGroup | TablePart::HeaderGroup | TablePart::FooterGroup | TablePart::Row),
@@ -1634,7 +1634,7 @@ fn is_parallel<S: PhaiStyle>(style: &S) -> bool {
 
 /// css-multicol-1 §2: "An element whose 'column-width' or 'column-count' property is not auto
 /// establishes a multi-column container", for a block container.
-fn is_multicol_style<S: PhaiStyle>(style: &S) -> bool {
+fn is_multicol_style<S: StyleSource>(style: &S) -> bool {
     (style.column_count().is_some() || style.column_width().is_some())
         && matches!(style.display_inner(), DisplayInner::Flow | DisplayInner::FlowRoot)
         && matches!(crate::table::part_of(style), TablePart::None | TablePart::Cell | TablePart::Caption)
@@ -1642,12 +1642,12 @@ fn is_multicol_style<S: PhaiStyle>(style: &S) -> bool {
 
 /// Whether a box is laid out as a multicol container in this space (not when its writing mode
 /// is orthogonal to its containing block's: TODO).
-pub(crate) fn is_multicol<S: PhaiStyle>(style: &S, space: &ConstraintSpace) -> bool {
+pub(crate) fn is_multicol<S: StyleSource>(style: &S, space: &ConstraintSpace) -> bool {
     is_multicol_style(style) && !style.writing_mode().is_orthogonal_to(space.writing_mode)
 }
 
 /// `column-gap` of a multicol container: "normal" is 1em (css-multicol-1 §4.1).
-fn column_gap<S: PhaiStyle>(style: &S, base: Option<Au>) -> Au {
+fn column_gap<S: StyleSource>(style: &S, base: Option<Au>) -> Au {
     if style.column_gap_normal() {
         style.inline_style().font.size
     } else {
@@ -1661,7 +1661,7 @@ fn column_gap<S: PhaiStyle>(style: &S, base: Option<Au>) -> Au {
 /// max(1, floor((U + column-gap)/(column-width + column-gap))))" and "W := max(0, (U +
 /// column-gap)/N - column-gap)", with "the column size [floored] to a UA-specified value to
 /// avoid division by zero" (1px).
-fn used_columns<S: PhaiStyle>(style: &S, u: Au, gap: Au) -> (usize, Au) {
+fn used_columns<S: StyleSource>(style: &S, u: Au, gap: Au) -> (usize, Au) {
     let count = style.column_count().map(|c| c.clamp(1, 1000) as i64);
     let fit = |w: Au| -> i64 {
         let w = w.max(one_px());
@@ -1681,7 +1681,7 @@ fn used_columns<S: PhaiStyle>(style: &S, u: Au, gap: Au) -> (usize, Au) {
 /// The intrinsic sizes of a multicol container's content box from its content's (sizing.rs):
 /// the content's for one column, then N columns and their gaps when `column-count` gives N;
 /// `column-width` is a floor of the column's max-content size.
-pub(crate) fn multicol_intrinsic<S: PhaiStyle>(style: &S, content: IntrinsicSizes) -> IntrinsicSizes {
+pub(crate) fn multicol_intrinsic<S: StyleSource>(style: &S, content: IntrinsicSizes) -> IntrinsicSizes {
     if !is_multicol_style(style) {
         return content;
     }
@@ -1699,7 +1699,7 @@ pub(crate) fn multicol_intrinsic<S: PhaiStyle>(style: &S, content: IntrinsicSize
 /// The columns of one stretch of a multicol container's flow (`seg`): the column height and,
 /// per column, the fragments in it (block offsets from the column's top).
 #[allow(clippy::too_many_arguments)]
-fn columnize<S: PhaiStyle>(
+fn columnize<S: StyleSource>(
     tree: &BoxTree<S>,
     seg: &Arc<Fragment>,
     n: usize,
@@ -1770,7 +1770,7 @@ fn columnize<S: PhaiStyle>(
 /// (`columnize`); a `column-span: all` child "forces a column break and is taken out of flow
 /// to span across all columns", the content before it "balanced across all columns in the
 /// immediately preceding multi-column line", what follows in a new line.
-pub(crate) fn layout_multicol<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+pub(crate) fn layout_multicol<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
     let style = tree.style(id);
     let wm = style.writing_mode();
     let bm = BoxModel::resolve(style, wm, space.percentage_inline);
@@ -1915,7 +1915,7 @@ pub(crate) fn layout_multicol<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space
 /// the first fragmentainer) into fragmentainers of these block sizes (the last size repeats),
 /// in a context of this kind whose block flow is `wm`'s. Gives, for each fragmentainer, the
 /// root's piece in it.
-pub fn fragment_flow<S: PhaiStyle>(tree: &BoxTree<S>, root: &ChildFragment, wm: WritingMode, kind: BreakKind, sizes: &[Au]) -> FragmentedFlow {
+pub fn fragment_flow<S: StyleSource>(tree: &BoxTree<S>, root: &ChildFragment, wm: WritingMode, kind: BreakKind, sizes: &[Au]) -> FragmentedFlow {
     let sizes: Vec<Au> = if sizes.is_empty() { vec![one_px()] } else { sizes.to_vec() };
     let memo = Memo::default();
     let ctx = Ctx {
@@ -1951,7 +1951,7 @@ pub fn fragment_flow<S: PhaiStyle>(tree: &BoxTree<S>, root: &ChildFragment, wm: 
 /// Lay the document out in pages of this size (css-break-3 with page breaks; css-page-3's
 /// margins and page boxes are not here: each page is the size given). Each page is a document
 /// layout of its own, holding the root's piece on that page.
-pub fn layout_pages<S: PhaiStyle>(tree: &BoxTree<S>, root: NodeId, page: PhysicalSize) -> Vec<DocumentLayout> {
+pub fn layout_pages<S: StyleSource>(tree: &BoxTree<S>, root: NodeId, page: PhysicalSize) -> Vec<DocumentLayout> {
     let doc = crate::block::layout_document(tree, root, page);
     let wm = doc.writing_mode;
     let block = LogicalSize::from_physical(page, wm).block;

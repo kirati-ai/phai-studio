@@ -2,7 +2,7 @@
 //! intrinsic sizes (css-sizing-3), replaced elements' sizes (CSS 2.2 §10.3.2, §10.4, §10.6.2).
 
 use crate::geom::{Au, LogicalSides, PhysicalSides, WritingMode};
-use crate::style::{AspectRatio, BoxSizing, Margin, PhaiStyle, Size};
+use crate::style::{AspectRatio, BoxSizing, Margin, StyleSource, Size};
 use crate::tree::{BoxTree, NaturalSize, NodeId, NodeKind};
 
 /// A box's min-content and max-content sizes (css-sizing-3 §2), in some inline axis.
@@ -48,7 +48,7 @@ pub struct LogicalSizing {
 }
 
 impl LogicalSizing {
-    pub fn from_style<S: PhaiStyle>(style: &S, wm: WritingMode) -> Self {
+    pub fn from_style<S: StyleSource>(style: &S, wm: WritingMode) -> Self {
         if wm.is_vertical() {
             LogicalSizing {
                 inline: style.height(),
@@ -84,7 +84,7 @@ impl BoxModel {
     /// Percentages of padding and margins resolve against the containing block's inline size
     /// on every side (CSS 2.2 §8.3, §8.4; css-writing-modes-4 §7.2 for vertical modes);
     /// with no base they are zero (css-sizing-3 §5.2.1, for intrinsic contributions).
-    pub fn resolve<S: PhaiStyle>(style: &S, wm: WritingMode, percentage_inline: Option<Au>) -> Self {
+    pub fn resolve<S: StyleSource>(style: &S, wm: WritingMode, percentage_inline: Option<Au>) -> Self {
         let padding = style.padding().map(|p| p.resolve_or_zero(percentage_inline).non_negative());
         let margin: PhysicalSides<Option<Au>> = style.margin().map(|m| match m {
             Margin::Auto => None,
@@ -337,7 +337,7 @@ fn constraint_violation_table(w: Au, h: Au, min_w: Au, max_w: Au, min_h: Au, max
 
 /// A replaced element's constraints from its style, for a containing block in `cb_wm` with
 /// percentage bases `pct_inline` / `pct_block` and border+padding `bm`. Physical results.
-pub(crate) fn replaced_constraints<S: PhaiStyle>(
+pub(crate) fn replaced_constraints<S: StyleSource>(
     style: &S,
     cb_wm: WritingMode,
     pct_inline: Option<Au>,
@@ -376,7 +376,7 @@ pub(crate) fn replaced_constraints<S: PhaiStyle>(
 /// A box's min-content and max-content content-box sizes in its own inline axis
 /// (css-sizing-3 §5.1), kept in the cache until the box or something under it changes.
 /// Linear in the size of the subtree the first time, O(1) after.
-pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+pub fn intrinsic_content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
     let node = tree.node(id);
     if let Some(kept) = node.cache.intrinsic() {
         return kept;
@@ -446,7 +446,7 @@ pub fn intrinsic_content_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> I
 
 /// A box's min-content and max-content contributions to a containing block in `cb_wm`
 /// (css-sizing-3 §5.2): its outer (margin-box) size in that block's inline axis.
-pub fn intrinsic_contribution<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode) -> IntrinsicSizes {
+pub fn intrinsic_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode) -> IntrinsicSizes {
     let node = tree.node(id);
     let style = &node.style;
     if let NodeKind::Text(m) = node.kind {

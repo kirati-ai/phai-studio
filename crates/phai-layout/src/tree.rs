@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::cache::LayoutCache;
 use crate::geom::Au;
 use crate::positioned::OutOfFlow;
-use crate::style::{DisplayBox, PhaiStyle, Style};
+use crate::style::{DisplayBox, StyleSource, Style};
 
 /// A box's index in its `BoxTree`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -105,7 +105,7 @@ pub struct Node<S> {
 
 /// The box tree.
 #[derive(Debug)]
-pub struct BoxTree<S: PhaiStyle = Style> {
+pub struct BoxTree<S: StyleSource = Style> {
     nodes: Vec<Option<Node<S>>>,
     free: Vec<u32>,
     /// How many boxes have been laid out (not taken from the cache) so far: for tests and
@@ -118,13 +118,13 @@ pub struct BoxTree<S: PhaiStyle = Style> {
     pub(crate) pieces: RefCell<crate::inline::PieceTable>,
 }
 
-impl<S: PhaiStyle> Default for BoxTree<S> {
+impl<S: StyleSource> Default for BoxTree<S> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<S: PhaiStyle> BoxTree<S> {
+impl<S: StyleSource> BoxTree<S> {
     pub fn new() -> Self {
         BoxTree {
             nodes: Vec::new(),
@@ -367,12 +367,12 @@ impl<S: PhaiStyle> BoxTree<S> {
 }
 
 /// Iterator of `BoxTree::box_children`. Uses its own stack for nested `display: contents`.
-pub struct BoxChildren<'a, S: PhaiStyle> {
+pub struct BoxChildren<'a, S: StyleSource> {
     tree: &'a BoxTree<S>,
     stack: Vec<(NodeId, usize)>,
 }
 
-impl<S: PhaiStyle> Iterator for BoxChildren<'_, S> {
+impl<S: StyleSource> Iterator for BoxChildren<'_, S> {
     type Item = NodeId;
     fn next(&mut self) -> Option<NodeId> {
         loop {

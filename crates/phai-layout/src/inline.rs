@@ -44,7 +44,7 @@ use crate::bidi::{self, BidiClass};
 use crate::geom::{Au, BlockFlow, Direction, LogicalRect, PhysicalPoint, LogicalSides, LogicalSize, LogicalVec, WritingMode};
 use crate::positioned::{add as add_point, logical_point, place_in_containing_block, relative_offset, ContainingBlock, OutOfFlow};
 use crate::sizing::{intrinsic_contribution, BoxModel, IntrinsicSizes};
-use crate::style::{DisplayInner, DisplayOuter, Float, PhaiStyle, Position};
+use crate::style::{DisplayInner, DisplayOuter, Float, StyleSource, Position};
 use crate::text::{
     is_ideographic, is_south_east_asian, BreakOptions, FontMetrics, InlineStyle, LineBreak, OverflowWrap,
     ShapedChar, SimpleShaper, TabSize, TextAlign, TextAlignLast, TextPiece, TextShaper, VerticalAlign, WhiteSpaceCollapse,
@@ -87,7 +87,7 @@ impl PieceTable {
     }
 }
 
-impl<S: PhaiStyle> BoxTree<S> {
+impl<S: StyleSource> BoxTree<S> {
     /// The text a text fragment (one whose node is a `NodeKind::Run`) shows, while the
     /// fragment is alive.
     pub fn text_piece(&self, fragment: &Fragment) -> Option<TextPiece> {
@@ -105,7 +105,7 @@ impl<S: PhaiStyle> BoxTree<S> {
 /// A box that takes part in an inline formatting context (css-display-3 §2.1: inline-level):
 /// text, inline boxes and atomic inlines. Floats and positioned boxes are block-level
 /// (CSS 2.2 §9.7) but belong to the anonymous block they sit in (`joins_inline_run`).
-pub(crate) fn is_inline_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
+pub(crate) fn is_inline_level<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     match tree.kind(id) {
         NodeKind::Run => true,
         NodeKind::Text(_) => false,
@@ -118,7 +118,7 @@ pub(crate) fn is_inline_level<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bo
 
 /// A child that goes into the run of inline-level content before it: inline-level, a float
 /// or a positioned box.
-pub(crate) fn joins_inline_run<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
+pub(crate) fn joins_inline_run<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     if is_inline_level(tree, id) {
         return true;
     }
@@ -129,7 +129,7 @@ pub(crate) fn joins_inline_run<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> b
     s.float() != Float::None || s.position().is_out_of_flow()
 }
 
-fn is_inline_box<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
+fn is_inline_box<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     matches!(tree.kind(id), NodeKind::Container)
         && tree.style(id).display_outer() == DisplayOuter::Inline
         && tree.style(id).display_inner() == DisplayInner::Flow
@@ -139,7 +139,7 @@ fn is_inline_box<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> bool {
 /// §2.3: "Line boxes that contain no text, no preserved white space, no inline boxes with
 /// non-zero inline-axis margins, padding, or borders, and no other in-flow content ... and do
 /// not end with a forced line break are phantom line boxes"). Linear, no shaping.
-pub(crate) fn has_line_content<S: PhaiStyle>(tree: &BoxTree<S>, items: &[NodeId], wm: WritingMode) -> bool {
+pub(crate) fn has_line_content<S: StyleSource>(tree: &BoxTree<S>, items: &[NodeId], wm: WritingMode) -> bool {
     let mut stack: Vec<NodeId> = items.iter().rev().copied().collect();
     while let Some(n) = stack.pop() {
         match tree.kind(n) {
@@ -179,7 +179,7 @@ pub(crate) fn has_line_content<S: PhaiStyle>(tree: &BoxTree<S>, items: &[NodeId]
 }
 
 /// The floats and positioned boxes in `items` and inside their inline boxes, in order.
-pub(crate) fn out_of_flow_in<S: PhaiStyle>(tree: &BoxTree<S>, items: &[NodeId]) -> Vec<NodeId> {
+pub(crate) fn out_of_flow_in<S: StyleSource>(tree: &BoxTree<S>, items: &[NodeId]) -> Vec<NodeId> {
     let mut out = Vec::new();
     let mut stack: Vec<NodeId> = items.iter().rev().copied().collect();
     while let Some(n) = stack.pop() {
@@ -394,7 +394,7 @@ struct WsState {
     last_char: Option<char>,
 }
 
-struct Builder<'t, S: PhaiStyle> {
+struct Builder<'t, S: StyleSource> {
     tree: &'t BoxTree<S>,
     ifc: Ifc,
     ws: WsState,
@@ -436,7 +436,7 @@ fn is_letter(c: char) -> bool {
     c.is_alphanumeric() || is_south_east_asian(c) || is_ideographic(c)
 }
 
-impl<'t, S: PhaiStyle> Builder<'t, S> {
+impl<'t, S: StyleSource> Builder<'t, S> {
     fn new(tree: &'t BoxTree<S>, container: NodeId, wm: WritingMode, space: Option<ConstraintSpace>) -> Self {
         let root = *tree.style(container).inline_style();
         let shaper = &tree.shaper.0;
@@ -1028,7 +1028,7 @@ fn find_breaks(ifc: &mut Ifc, shaper: &dyn TextShaper) {
     }
 }
 
-fn build<S: PhaiStyle>(
+fn build<S: StyleSource>(
     tree: &BoxTree<S>,
     container: NodeId,
     items: &[NodeId],
@@ -1088,7 +1088,7 @@ fn bidi_codes(ub: UnicodeBidi, rtl: bool, start: bool, out: &mut Vec<BidiClass>)
 /// Levels for the context, or `None` when every unit is at the paragraph level of a
 /// left-to-right container and no box changes direction (no right-to-left character, no
 /// `unicode-bidi`): then nothing is reordered.
-fn compute_bidi<S: PhaiStyle>(tree: &BoxTree<S>, ifc: &Ifc) -> Option<Box<BidiInfo>> {
+fn compute_bidi<S: StyleSource>(tree: &BoxTree<S>, ifc: &Ifc) -> Option<Box<BidiInfo>> {
     use BidiClass::*;
     let shaper = &tree.shaper.0;
     let container_rtl = ifc.wm.direction == Direction::Rtl;
@@ -1371,7 +1371,7 @@ fn tab_advance(ifc: &Ifc, st: &InlineStyle, x: Au) -> Au {
 /// breaks at every soft wrap opportunity (and `overflow-wrap: anywhere`'s), so Thai is as wide
 /// as its widest dictionary word, never a single letter. Floats among them count as on a line
 /// of their own (min) and beside the text (max). Linear.
-pub(crate) fn intrinsic_sizes<S: PhaiStyle>(tree: &BoxTree<S>, container: NodeId, items: &[NodeId]) -> IntrinsicSizes {
+pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: NodeId, items: &[NodeId]) -> IntrinsicSizes {
     let wm = tree.style(container).writing_mode();
     let ifc = build(tree, container, items, wm, None);
     let root = ifc.root;
@@ -1555,7 +1555,7 @@ fn over_is_block_start(wm: WritingMode) -> bool {
     wm.block_flow != BlockFlow::VerticalLr
 }
 
-struct LineCtx<'a, S: PhaiStyle> {
+struct LineCtx<'a, S: StyleSource> {
     tree: &'a BoxTree<S>,
     ifc: Ifc,
     space: ConstraintSpace,
@@ -1583,7 +1583,7 @@ struct CbAcc {
     deep: Vec<(LogicalRect, NodeId)>,
 }
 
-impl<S: PhaiStyle> LineCtx<'_, S> {
+impl<S: StyleSource> LineCtx<'_, S> {
     fn float_request(&self, n: NodeId, env: &InlineEnv) -> (FloatRequest, LayoutResult) {
         let wm = self.space.writing_mode;
         let space = ConstraintSpace { inline_sizing: InlineSizing::ShrinkToFit, establishes_bfc: true, ..self.space };
@@ -2681,7 +2681,7 @@ struct PieceAcc {
 /// children (its content inline size, its writing mode). `first_formatted`: these lines hold
 /// the container's first formatted line (css-text-3 §8.1's `text-indent`). For content with
 /// no block-level box inside an inline box (`InlineRun` splits around those).
-pub(crate) fn layout_lines<S: PhaiStyle>(
+pub(crate) fn layout_lines<S: StyleSource>(
     tree: &BoxTree<S>,
     container: NodeId,
     items: &[NodeId],
@@ -2706,14 +2706,14 @@ pub(crate) fn layout_lines<S: PhaiStyle>(
 /// after the break are enclosed in anonymous block boxes, and the block-level box becomes a
 /// sibling of those anonymous boxes" (CSS 2.2 §9.2.1.1). The context is built, shaped and
 /// broken once; the pieces share it.
-pub(crate) struct InlineRun<'a, S: PhaiStyle> {
+pub(crate) struct InlineRun<'a, S: StyleSource> {
     lc: LineCtx<'a, S>,
     pos: usize,
     after_forced: bool,
     has_floats: bool,
 }
 
-impl<'a, S: PhaiStyle> InlineRun<'a, S> {
+impl<'a, S: StyleSource> InlineRun<'a, S> {
     pub(crate) fn new(tree: &'a BoxTree<S>, container: NodeId, items: &[NodeId], space: &ConstraintSpace) -> Self {
         let wm = space.writing_mode;
         let mut ifc = build(tree, container, items, wm, Some(*space));
@@ -2962,7 +2962,7 @@ impl LinesResult {
 /// A run of text laid out on its own as a block (an anonymous block box around it: a flex
 /// item, or a run handed to `layout_block_level`), with the border-box sizes a flex or grid
 /// container imposes when it does.
-pub(crate) fn layout_run_block<S: PhaiStyle>(
+pub(crate) fn layout_run_block<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,

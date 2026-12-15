@@ -24,7 +24,7 @@ use crate::constraint::{ConstraintSpace, InlineSizing};
 use crate::fragment::ChildFragment;
 use crate::geom::{Au, LogicalRect, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalRect, PhysicalSize, WritingMode};
 use crate::sizing::{clamp, used_aspect_ratio, BoxModel, LogicalSizing};
-use crate::style::{PhaiStyle, Position};
+use crate::style::{StyleSource, Position};
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
 /// An absolutely positioned or fixed box on its way to its containing block.
@@ -68,7 +68,7 @@ fn start_at_min(wm: WritingMode, x_axis: bool) -> bool {
 /// values are zero", "If only one is auto, its used value becomes the negation of the other",
 /// "If neither is auto ... the computed end side value is ignored". A block-axis percentage
 /// against an indefinite block size behaves as `auto`.
-pub(crate) fn relative_offset<S: PhaiStyle>(style: &S, cb_wm: WritingMode, cb_inline: Au, cb_block: Option<Au>) -> LogicalVec {
+pub(crate) fn relative_offset<S: StyleSource>(style: &S, cb_wm: WritingMode, cb_inline: Au, cb_block: Option<Au>) -> LogicalVec {
     if style.position() != Position::Relative {
         return LogicalVec::new(Au::ZERO, Au::ZERO);
     }
@@ -101,7 +101,7 @@ pub(crate) struct ContainingBlock {
 /// Lay out the entries whose containing block is `cb` (all of them when `take_fixed`, the
 /// absolute ones otherwise); returns their fragments (offsets from `cb`'s content box) and the
 /// entries that go on up (points in the same frame as the ones given).
-pub(crate) fn place_in_containing_block<S: PhaiStyle>(
+pub(crate) fn place_in_containing_block<S: StyleSource>(
     tree: &BoxTree<S>,
     entries: Vec<OutOfFlow>,
     cb: &ContainingBlock,
@@ -132,7 +132,7 @@ pub(crate) fn place_in_containing_block<S: PhaiStyle>(
 
 /// One absolutely positioned box in its containing block (§10.3.7, §10.3.8, §10.6.4, §10.6.5,
 /// css-position-3 §4-§5).
-fn layout_absolute<S: PhaiStyle>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &ContainingBlock) -> (ChildFragment, Vec<OutOfFlow>) {
+fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &ContainingBlock) -> (ChildFragment, Vec<OutOfFlow>) {
     let id = e.node;
     let style = tree.style(id);
     let wm = cb.wm;
@@ -304,7 +304,7 @@ impl FoundOutOfFlow {
 /// the containing block of (appended to `children`), and keep the rest in the tree for its
 /// parent. `size`, `border` and `padding` are the box's own, in its writing mode `wm`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn finish_box<S: PhaiStyle>(
+pub(crate) fn finish_box<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     wm: WritingMode,

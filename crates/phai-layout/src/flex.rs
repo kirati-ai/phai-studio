@@ -35,7 +35,7 @@ use crate::sizing::{
 };
 use crate::style::{
     AlignSafety, BoxSizing, ContentAlignment, ContentPosition, DisplayOuter, FlexBasis, FlexDirection, FlexWrap,
-    PhaiStyle, SelfAlignment, SelfPosition, Size, Visibility,
+    StyleSource, SelfAlignment, SelfPosition, Size, Visibility,
 };
 use crate::tree::{BoxTree, NodeId, NodeKind, TextMetrics};
 
@@ -56,7 +56,7 @@ struct Axes {
 }
 
 impl Axes {
-    fn new<S: PhaiStyle>(style: &S) -> Axes {
+    fn new<S: StyleSource>(style: &S) -> Axes {
         let dir = style.flex_direction();
         Axes {
             wm: style.writing_mode(),
@@ -187,7 +187,7 @@ struct FlexOutput {
 }
 
 /// The container while its items are laid out.
-struct Flex<'a, S: PhaiStyle> {
+struct Flex<'a, S: StyleSource> {
     tree: &'a BoxTree<S>,
     style: &'a S,
     axes: Axes,
@@ -228,7 +228,7 @@ pub(crate) struct OwnBox {
     pub max_block: Au,
 }
 
-pub(crate) fn own_box<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> OwnBox {
+pub(crate) fn own_box<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> OwnBox {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
     let wm = style.writing_mode();
@@ -342,7 +342,7 @@ impl OwnBox {
     }
 }
 
-pub(crate) fn layout_flex<S: PhaiStyle>(
+pub(crate) fn layout_flex<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -415,7 +415,7 @@ fn ratio_size(from: Au, bp_from: Au, bp_to: Au, bs: BoxSizing, r: f32, from_widt
     }
 }
 
-impl<'a, S: PhaiStyle> Flex<'a, S> {
+impl<'a, S: StyleSource> Flex<'a, S> {
     fn wm(&self) -> WritingMode {
         self.axes.wm
     }
@@ -1842,7 +1842,7 @@ fn freeze_loop_fast(items: &[FlexInput], avail: f64, grow: bool) -> Vec<f64> {
 
 /// The min-content and max-content sizes of a flex container's content box in its own
 /// inline axis (§9.9).
-pub(crate) fn intrinsic_flex_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+pub(crate) fn intrinsic_flex_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
     let style = tree.style(id);
     let wm = style.writing_mode();
     let axes = Axes::new(style);
@@ -1947,7 +1947,7 @@ pub(crate) fn intrinsic_flex_sizes<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId) 
 /// clamped by the item's min/max main size." Percentages behave as auto (css-sizing-3 §5.2.1).
 /// A container's inner block size when its style fixes it (a length; percentages behave as
 /// auto while intrinsic sizes are found), clamped by its min and max block sizes.
-fn definite_inner_block<S: PhaiStyle>(style: &S, wm: WritingMode) -> Option<Au> {
+fn definite_inner_block<S: StyleSource>(style: &S, wm: WritingMode) -> Option<Au> {
     let bm = BoxModel::resolve(style, wm, None);
     let sizing = LogicalSizing::from_style(style, wm);
     let bp = bm.border_padding_block();
@@ -1963,7 +1963,7 @@ fn definite_inner_block<S: PhaiStyle>(style: &S, wm: WritingMode) -> Option<Au> 
 /// `container_cross`: the inner cross size of a single-line container when definite, which a
 /// stretched item takes as its definite cross size (§9.8, 3), for its aspect ratio to carry
 /// into the main axis.
-fn row_item_contributions<S: PhaiStyle>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, container_cross: Option<Au>) -> IntrinsicSizes {
+fn row_item_contributions<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, container_cross: Option<Au>) -> IntrinsicSizes {
     if let NodeKind::Text(m) = tree.kind(id) {
         return IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline));
     }
