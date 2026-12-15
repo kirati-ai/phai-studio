@@ -957,6 +957,8 @@ pub fn key_words(k: Key) -> Option<String> {
     let (shift_held, ctrl_held) = mods();
     match k {
         Key::Ctrl(' ', shift) => Some(format!("Ctrl+{}Space", if shift { "Shift+" } else { "" })),
+        // Ctrl+Tab and Ctrl+Shift+Tab: a browser's next and last tab (phai-browser's keys menu)
+        Key::Ctrl('\t', shift) => Some(format!("Ctrl+{}Tab", if shift { "Shift+" } else { "" })),
         Key::Ctrl(c, shift) => Some(format!("Ctrl+{}{}", if shift { "Shift+" } else { "" }, c.to_ascii_uppercase())),
         Key::F(n) if shift_held => Some(format!("Shift+F{n}")),
         Key::F(n) => Some(format!("F{n}")),
@@ -3050,6 +3052,10 @@ mod tests {
         assert_eq!(key_with_ctrl(88, true, true, 0), Some(Key::CtrlF(12, true)));
         assert_eq!(key_with_ctrl(60, false, false, 0), Some(Key::F(2)));
         assert_eq!(key_words(Key::CtrlF(2, false)).as_deref(), Some("Ctrl+F2"));
+        assert_eq!(key_words(Key::Ctrl('\t', false)).as_deref(), Some("Ctrl+Tab"));
+        assert_eq!(key_words(Key::Ctrl('\t', true)).as_deref(), Some("Ctrl+Shift+Tab"));
+        assert_eq!(key_words(Key::Ctrl('9', false)).as_deref(), Some("Ctrl+9"));
+        assert_eq!(key_words(Key::Ctrl('=', true)).as_deref(), Some("Ctrl+Shift+="));
         assert_eq!(key_words(Key::CtrlF(12, true)).as_deref(), Some("Ctrl+Shift+F12"));
         // Shift with F keys and Ctrl / Shift with Enter are named too; Enter alone is not a shortcut
         set_mods(true, false);
@@ -3814,13 +3820,13 @@ mod tests {
         assert_eq!(cursor_at(&m, area, 10, 290), Cursor::Pointer, "the program's own area: its shape");
         assert_eq!(edit_key(Key::Ctrl('a', false)), Some(phai_surface::EditKey::SelectAll));
         assert_eq!(edit_key(Key::Ctrl('t', false)), None);
-        use phai_surface::edit::Move as M;
+        use phai_surface::edit::Move as Mv;
         use phai_surface::EditKey as E;
-        assert_eq!(edit_key_with(Key::Left, true, false), Some(E::Select(M::Left)), "Shift+←");
-        assert_eq!(edit_key_with(Key::Left, false, true), Some(E::Go(M::WordLeft)), "Ctrl+←");
-        assert_eq!(edit_key_with(Key::Right, true, true), Some(E::Select(M::WordRight)), "Ctrl+Shift+→");
-        assert_eq!(edit_key_with(Key::Home, false, true), Some(E::Go(M::Top)), "Ctrl+Home");
-        assert_eq!(edit_key_with(Key::End, true, true), Some(E::Select(M::Bottom)), "Ctrl+Shift+End");
+        assert_eq!(edit_key_with(Key::Left, true, false), Some(E::Select(Mv::Left)), "Shift+←");
+        assert_eq!(edit_key_with(Key::Left, false, true), Some(E::Go(Mv::WordLeft)), "Ctrl+←");
+        assert_eq!(edit_key_with(Key::Right, true, true), Some(E::Select(Mv::WordRight)), "Ctrl+Shift+→");
+        assert_eq!(edit_key_with(Key::Home, false, true), Some(E::Go(Mv::Top)), "Ctrl+Home");
+        assert_eq!(edit_key_with(Key::End, true, true), Some(E::Select(Mv::Bottom)), "Ctrl+Shift+End");
         assert_eq!(edit_key_with(Key::Backspace, false, true), Some(E::WordBackspace));
         assert_eq!(edit_key_with(Key::Delete, false, true), Some(E::WordDelete));
         assert_eq!(edit_key_with(Key::Left, false, false), Some(E::Left), "a plain ← as it always was");
