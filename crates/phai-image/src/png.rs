@@ -183,6 +183,60 @@ pub(crate) struct Png<'a> {
     pub exif: Option<&'a [u8]>,
 }
 
+/// What a PNG says of its colours (11.3.2), before its pictures: cICP, iCCP, sRGB, gAMA, cHRM.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Colours {
+    /// H.273's colour primaries, transfer function, matrix coefficients, full range
+    pub cicp: Option<[u8; 4]>,
+    pub icc: Option<Vec<u8>>,
+    pub srgb: bool,
+    /// the image gamma times 100000
+    pub gamma: Option<u32>,
+    /// white x, y, red x, y, green x, y, blue x, y, each times 100000
+    pub chrm: Option<[u32; 8]>,
+}
+
+/// The colour chunks of a PNG (they come before IDAT), read without its pictures.
+pub fn colours(bytes: &[u8]) -> Colours {
+    let mut c = Colours::default();
+    if !is_png(bytes) {
+        return c;
+    }
+    let mut at = 8;
+    while at + 12 <= bytes.len() {
+        let len = be32(&bytes[at..]) as usize;
+        let kind = &bytes[at + 4..at + 8];
+        let Some(body) = bytes.get(at + 8..(at + 8).saturating_add(len)) else { break };
+        match kind {
+            b"IDAT" | b"IEND" => break,
+            b"cICP" if body.len() == 4 => c.cicp = Some([body[0], body[1], body[2], body[3]]),
+            b"iCCP" => c.icc = iccp(body),
+            b"sRGB" => c.srgb = true,
+            b"gAMA" if body.len() == 4 => c.gamma = Some(be32(body)),
+            b"cHRM" if body.len() == 32 => {
+                let mut v = [0u32; 8];
+                for (i, x) in v.iter_mut().enumerate() {
+                    *x = be32(&body[4 * i..]);
+                }
+                c.chrm = Some(v);
+            }
+            _ => {}
+        }
+        at += 12 + len;
+    }
+    c
+}
+
+/// An iCCP chunk's profile: a name, a zero, the method (0: zlib), the profile (at most 16 MiB).
+fn iccp(body: &[u8]) -> Option<Vec<u8>> {
+    let z = body.iter().position(|&c| c == 0)?;
+    if body.get(z + 1) != Some(&0) {
+        return None;
+    }
+    // past the zlib header's two bytes: the DEFLATE stream
+    body.get(z + 4..).and_then(|d| phai_gzip::inflate(d, 1 << 24).ok()).map(|r| r.0)
+}
+
 impl<'a> Png<'a> {
     pub fn new(bytes: &'a [u8], limits: &Limits) -> Result<Png<'a>, Error> {
         if !is_png(bytes) {
@@ -265,14 +319,7 @@ impl<'a> Png<'a> {
                         }
                     }
                 }
-                b"iCCP" => {
-                    // a name, a zero, the method (0: zlib), the profile (at most 16 MiB here)
-                    if let Some(z) = body.iter().position(|&c| c == 0) {
-                        if body.get(z + 1) == Some(&0) {
-                            icc = body.get(z + 4..).and_then(|d| phai_gzip::inflate(d, 1 << 24).ok()).map(|r| r.0);
-                        }
-                    }
-                }
+                b"iCCP" => icc = iccp(body),
                 b"eXIf" => exif = Some(body),
                 b"IEND" => break,
                 _ => {}

@@ -3,7 +3,8 @@
 //! (ITU-T T.81 with JFIF's colours), GIF (GIF89a) and WebP (RFC 9649: lossless VP8L, lossy VP8
 //! key frames from RFC 6386, alpha, animation), BMP, ICO and CUR, TIFF (with fax and JPEG inside)
 //! DDS (BC1-BC3) and JPEG XR (ITU-T T.832; docs/jpeg-xr.md in Phai Studio), with the EXIF
-//! orientation and ICC profile read (meta.rs); and PNG written
+//! orientation read (meta.rs) and the colours turned to sRGB by the picture's ICC profile
+//! (icc.rs, ICC.1:2022); and PNG written
 //! (png::encode). Each is checked against what the reference programs (libpng, libjpeg, libwebp,
 //! libtiff and Pillow's readers, and Windows' own WIC for the kinds PictureBox opened) decode the
 //! same files to (tests/data/README.md).
@@ -21,6 +22,7 @@ pub mod bmp;
 pub mod dds;
 mod fax;
 pub mod gif;
+pub mod icc;
 pub mod ico;
 pub mod jpeg;
 pub mod jxr;
@@ -99,20 +101,71 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
     decode_with(bytes, &Limits::default())
 }
 
-/// [`decode`] within `limits`.
+/// The transform of a picture's ICC profile to sRGB, when it has one that changes its colours.
+pub fn colours(bytes: &[u8]) -> Option<icc::Transform> {
+    let p = if png::is_png(bytes) { png_profile(&png::colours(bytes))? } else { icc::Profile::read(&info(bytes).icc?)? };
+    Some(icc::Transform::new(&p)).filter(|t| !t.is_same())
+}
+
+/// A PNG's colours by the first of its colour chunks this reader understands, in the order of
+/// PNG's Table 1: cICP, iCCP, sRGB, then gAMA with cHRM. A gAMA of 1/2.2 (45455, give or take
+/// 1 %) with sRGB's primaries (or none) is taken as sRGB, as browsers take it.
+fn png_profile(c: &png::Colours) -> Option<icc::Profile> {
+    if let Some([p, t, m, full]) = c.cicp {
+        if let Some(p) = icc::Profile::from_code_points(p, t, m, full == 1) {
+            return Some(p);
+        }
+    }
+    if let Some(p) = c.icc.as_deref().and_then(icc::Profile::read) {
+        return Some(p);
+    }
+    if c.srgb {
+        return None;
+    }
+    let srgb_primaries = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
+    let chrm = c.chrm.unwrap_or(srgb_primaries);
+    let near_srgb = chrm.iter().zip(srgb_primaries).all(|(a, b)| a.abs_diff(b) <= 1000);
+    let transfer = match c.gamma {
+        Some(g) if near_srgb && (45000..=46000).contains(&g) => return None,
+        Some(g) if g > 0 => icc::Transfer::Gamma(100_000.0 / g as f32),
+        _ if c.chrm.is_none() || near_srgb => return None,
+        // cHRM without gAMA: the primaries, with sRGB's curve
+        _ => icc::Transfer::Srgb,
+    };
+    let f = |i: usize| chrm[i] as f32 / 100_000.0;
+    icc::Profile::from_primaries([f(0), f(1)], [[f(2), f(3)], [f(4), f(5)], [f(6), f(7)]], transfer, false)
+}
+
+/// [`decode`] within `limits`: its colours in sRGB, by its ICC profile when it carries one
+/// (icc.rs), as browsers and picture viewers show it.
 pub fn decode_with(bytes: &[u8], limits: &Limits) -> Result<Image, Error> {
+    let t = colours(bytes);
+    let mut img = decode_as(bytes, limits, t.as_ref())?;
+    if let Some(t) = &t {
+        t.apply(&mut img.rgba);
+    }
+    Ok(img)
+}
+
+/// [`decode_with`] with the colours as the file stores them: its ICC profile not used (CMYK made
+/// RGB plainly).
+pub fn decode_stored(bytes: &[u8], limits: &Limits) -> Result<Image, Error> {
+    decode_as(bytes, limits, None)
+}
+
+fn decode_as(bytes: &[u8], limits: &Limits, t: Option<&icc::Transform>) -> Result<Image, Error> {
     if png::is_png(bytes) {
         png::decode_with(bytes, limits)
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        jpeg::decode_with(bytes, limits.pixels)
+        jpeg::decode_cmyk(bytes, limits.pixels, t)
     } else if gif::is_gif(bytes) {
-        frames(bytes, limits)?.next().ok_or(Error::Short)?.map(|f| f.image)
+        frames_as(bytes, limits, None)?.next().ok_or(Error::Short)?.map(|f| f.image)
     } else if webp::is_webp(bytes) {
         webp::decode_with(bytes, limits)
     } else if bmp::is_bmp(bytes) {
         bmp::decode_with(bytes, limits.pixels)
     } else if tiff::is_tiff(bytes) {
-        tiff::decode_with(bytes, limits.pixels)
+        tiff::decode_cmyk(bytes, limits.pixels, t)
     } else if dds::is_dds(bytes) {
         dds::decode_with(bytes, limits.pixels)
     } else if ico::is_ico(bytes) {
@@ -142,6 +195,7 @@ pub struct Frames<'a> {
     /// How many frames the file says it has.
     pub count: usize,
     failed: bool,
+    colours: Option<icc::Transform>,
 }
 
 impl Frames<'_> {
@@ -154,8 +208,13 @@ impl Frames<'_> {
     }
 }
 
-/// The frames of a moving picture (GIF, APNG, animated WebP), or a still one's one frame.
+/// The frames of a moving picture (GIF, APNG, animated WebP), or a still one's one frame, their
+/// colours in sRGB by the picture's ICC profile (as [`decode_with`]).
 pub fn frames<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Frames<'a>, Error> {
+    frames_as(bytes, limits, colours(bytes))
+}
+
+fn frames_as<'a>(bytes: &'a [u8], limits: &Limits, colours: Option<icc::Transform>) -> Result<Frames<'a>, Error> {
     let (source, w, h, loops, count) = if png::is_png(bytes) {
         let p = png::Png::new(bytes, limits)?;
         let (w, h, l, n) = (p.width, p.height, p.loops, p.frame_count());
@@ -169,11 +228,13 @@ pub fn frames<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Frames<'a>, Error>
         let (w, h, l, n) = (a.width, a.height, a.loops, a.frame_count());
         (Source::Webp(a), w, h, l, n)
     } else {
+        // a still picture: managed as it is decoded
         let img = decode_with(bytes, limits)?;
         let (w, h) = (img.width, img.height);
-        (Source::Still(Some(img)), w, h, 1, 1)
+        let canvas = anim::Canvas::new(w, h, limits)?;
+        return Ok(Frames { source: Source::Still(Some(img)), canvas, limits: *limits, loops: 1, count: 1, failed: false, colours: None });
     };
-    Ok(Frames { source, canvas: anim::Canvas::new(w, h, limits)?, limits: *limits, loops, count, failed: false })
+    Ok(Frames { source, canvas: anim::Canvas::new(w, h, limits)?, limits: *limits, loops, count, failed: false, colours })
 }
 
 impl Iterator for Frames<'_> {
@@ -192,7 +253,13 @@ impl Iterator for Frames<'_> {
             Source::Webp(a) => a.next_patch(&self.limits)?,
         };
         Some(match patch {
-            Ok(p) => Ok(self.canvas.draw(&p)),
+            Ok(p) => {
+                let mut f = self.canvas.draw(&p);
+                if let Some(t) = &self.colours {
+                    t.apply(&mut f.image.rgba);
+                }
+                Ok(f)
+            }
             Err(e) => {
                 self.failed = true;
                 Err(e)

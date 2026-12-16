@@ -793,6 +793,25 @@ fn container(bytes: &[u8]) -> Result<Container, Error> {
     Ok(Container { image, alpha: span(alpha, alpha_len), premultiplied, xfrm, ptm })
 }
 
+/// The ICC profile of the file's first IFD (tag 0x8773, A.7.22), whole.
+pub fn icc(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !is_jxr(bytes) {
+        return None;
+    }
+    let u16le = |at: usize| bytes.get(at..at + 2).map(|s| u16::from_le_bytes([s[0], s[1]]) as usize);
+    let u32le = |at: usize| bytes.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as usize);
+    let ifd = u32le(4)?;
+    (0..u16le(ifd)?).find_map(|i| {
+        let e = ifd + 2 + 12 * i;
+        if u16le(e)? != 0x8773 || !matches!(u16le(e + 2)?, 1 | 7) {
+            return None;
+        }
+        let n = u32le(e + 4)?;
+        let at = if n <= 4 { e + 8 } else { u32le(e + 8)? };
+        bytes.get(at..at.checked_add(n)?).map(|p| p.to_vec())
+    })
+}
+
 /// How light past white (high dynamic range) is made 8 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hdr {

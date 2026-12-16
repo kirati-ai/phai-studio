@@ -5,7 +5,7 @@
 
 use phai_image::{decode, decode_animation, decode_with, frames, info, Limits};
 
-const SAMPLES: [&str; 55] = [
+const SAMPLES: [&str; 58] = [
     "still.gif", "interlaced.gif", "transparent.gif", "anim.gif", "anim_patch.gif", "lossless.webp", "lossless_rgb_m0.webp", "lossless_pal.webp", "lossy.webp", "lossy_q10.webp",
     "lossy_alpha.webp", "lossy_alpha_q.webp", "anim_lossless.webp", "anim_mixed.webp", "anim.png", "anim_patch.png", "orient6.jpg", "orient8.png", "orient3.webp", "rgba8.png",
     // the kinds PictureBox opened through Windows (tests/wic.rs)
@@ -16,6 +16,10 @@ const SAMPLES: [&str; 55] = [
     "w_spatial_tiles.jxr", "w_spatial_alpha_il.jxr",
     // the small (lossy) ones: every length of each is tried
     "w_hdr_half_q.jxr", "w_hdr_float_q.jxr", "w_hdr_float_prgba_q.jxr", "w_hdr_fixed32_q.jxr", "w_hdr_fixed16_q.jxr", "w_hdr_rgbe_q.jxr", "w_nc4a_q.jxr", "w_ycc420.jxr", "w_ycc444_alpha.jxr",
+    // a profile of each kind: tables, a matrix in WebP, PNG's cICP in narrow range
+    "icc_mab_matrix.png",
+    "icc_p3_para.webp",
+    "png_cicp_narrow.png",
 ];
 
 fn data(name: &str) -> Vec<u8> {

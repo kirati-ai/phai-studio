@@ -82,6 +82,22 @@ fn tags(f: &File, ifd: usize) -> Result<std::collections::BTreeMap<u16, Tag>, Er
 
 /// The first page of a TIFF file.
 pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
+    decode_cmyk(bytes, most_pixels, None)
+}
+
+/// The ICC profile of the first page (tag 34675, ICC.1 B.3), whole.
+pub fn icc(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !is_tiff(bytes) {
+        return None;
+    }
+    let f = File { b: bytes, big: bytes[0] == b'M' };
+    let t = tags(&f, f.u32(4)? as usize).ok()?;
+    let tag = t.get(&34675)?;
+    bytes.get(tag.at..tag.at + tag.len).map(|p| p.to_vec())
+}
+
+/// [`decode_with`], a CMYK page's colours by `profile` (a CMYK profile's transform) when given.
+pub fn decode_cmyk(bytes: &[u8], most_pixels: usize, profile: Option<&crate::icc::Transform>) -> Result<Image, Error> {
     if !is_tiff(bytes) {
         return Err(Error::Bad("not a TIFF"));
     }
@@ -261,6 +277,11 @@ pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
             }
             3 => {
                 let c = palette.get(s[0] as usize).copied().unwrap_or([0, 0, 0]);
+                [c[0], c[1], c[2], 255]
+            }
+            5 if profile.is_some_and(|t| t.cmyk([0; 4]).is_some()) => {
+                let ink = [scale(s[0]), scale(s[1]), scale(s[2]), scale(s[3])];
+                let c = profile.and_then(|t| t.cmyk(ink)).unwrap_or([0; 3]);
                 [c[0], c[1], c[2], 255]
             }
             5 => {
@@ -464,5 +485,5 @@ fn jpeg_piece(tables: Option<&[u8]>, data: &[u8], photometric: u32, most_pixels:
         _ => whole.extend_from_slice(data),
     }
     // an RGB photometric means the JPEG's three components are R, G, B, not YCbCr
-    crate::jpeg::decode_as(&whole, most_pixels, photometric == 2)
+    crate::jpeg::decode_as(&whole, most_pixels, photometric == 2, None)
 }

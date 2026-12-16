@@ -33,3 +33,12 @@ RGBE) and n channels (`w_nc*.jxr`: 3 to 8, with alpha and without), each with `N
 OUTPUT_CLR_FMT (IMAGE_HEADER's eleventh byte, high half) from RGB to YUV 4:2:0 and 4:4:4, so the
 planes come out as YCC; no encoder writes YCC output, Windows' neither (tests/jxr.rs makes the same
 change to check it against Windows' RGB).
+
+Colour management (`icc_*`, `png_*`) is made by `make_icc.py` (`python -I make_icc.py`): ICC profiles of
+every kind phai-image reads, written there byte by byte from ICC.1:2022 (matrix and tone curves of
+gamma, parametric and table curves; grey; lut16 to CIELAB; lutAToB with and without a CLUT; CMYK by
+lut8 and by lutAToB), pictures carrying them (PNG, JPEG, WebP, TIFF; CMYK JPEG and TIFF), PNGs with
+cICP, gAMA and cHRM, and `NAME_EXT.icc.rgba`: what littleCMS 2.19 (Pillow's ImageCms) turns each
+picture's colours to in sRGB, relative colorimetric, through a profile of the same numbers.
+`icc_wide_gamma.jpg.stored.rgba` is Pillow's decoding of that JPEG as stored, so the test compares
+only where the two JPEG decoders agree (tests/icc.rs; Phai Studio's docs/colour.md).

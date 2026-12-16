@@ -1,7 +1,7 @@
 //! What a picture says about itself beyond its pixels, as a browser needs it: the EXIF
 //! orientation (a camera held sideways; CIPA DC-008 "Exif", tag 0x0112 in TIFF 6.0's first IFD)
 //! and the ICC profile (ICC.1) of its colours, from JPEG (APP1 "Exif", APP2 "ICC_PROFILE"), PNG
-//! (eXIf, iCCP) and WebP (EXIF, ICCP). The profile is handed out as bytes; turning colours by
+//! (eXIf, iCCP), WebP (EXIF, ICCP), TIFF (tag 34675) and JPEG XR (tag 0x8773). The profile is handed out as bytes; turning colours by
 //! it is the caller's (a colour engine of its own, later).
 
 use crate::Image;
@@ -87,6 +87,10 @@ pub fn info(bytes: &[u8]) -> Info {
     } else if crate::webp::is_webp(bytes) {
         let (icc, exif) = crate::webp::metadata(bytes);
         (exif, icc.map(|i| i.to_vec()))
+    } else if crate::tiff::is_tiff(bytes) {
+        (None, crate::tiff::icc(bytes))
+    } else if crate::jxr::is_jxr(bytes) {
+        (None, crate::jxr::icc(bytes))
     } else {
         (None, None)
     };

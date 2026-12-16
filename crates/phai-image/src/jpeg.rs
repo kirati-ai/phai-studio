@@ -138,12 +138,17 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
 
 /// Decodes a JPEG to RGBA, refusing a frame of more than `most_pixels` before taking memory for it.
 pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
-    decode_as(bytes, most_pixels, false)
+    decode_cmyk(bytes, most_pixels, None)
+}
+
+/// [`decode_with`], CMYK's colours by `profile` (a CMYK profile's transform) when given.
+pub fn decode_cmyk(bytes: &[u8], most_pixels: usize, profile: Option<&crate::icc::Transform>) -> Result<Image, Error> {
+    decode_as(bytes, most_pixels, false, profile)
 }
 
 /// [`decode_with`], its three components taken as R, G, B when `rgb` (a TIFF's JPEG strips whose
 /// photometric interpretation is RGB), else as the file says.
-pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool) -> Result<Image, Error> {
+pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Option<&crate::icc::Transform>) -> Result<Image, Error> {
     // Adobe's APP14 transform: 0 none (RGB or CMYK), 1 YCbCr, 2 YCCK
     let mut adobe: Option<u8> = None;
     if !bytes.starts_with(&[0xFF, 0xD8]) {
@@ -511,6 +516,11 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool) -> Result<I
                 let c = v.map(|s| s.round().clamp(0.0, 255.0) as u32);
                 // inverted (Adobe): the stored value is how much of the colour is not there
                 let inv = adobe.is_some();
+                let ink = c.map(|s| if inv { 255 - s as u8 } else { s as u8 });
+                if let Some(rgb) = profile.and_then(|t| t.cmyk(ink)) {
+                    rgba[o..o + 3].copy_from_slice(&rgb);
+                    continue;
+                }
                 let k = if inv { c[3] } else { 255 - c[3] };
                 let f: fn(u32) -> u32 = if inv { |s| s } else { |s| 255 - s };
                 for i in 0..3 {
