@@ -5,6 +5,7 @@
 
 mod math;
 mod primitive;
+pub mod promise;
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;
@@ -947,6 +948,7 @@ pub fn install(agent: &mut Agent) {
     agent.define_builtin(i_fp, "bind", function_proto_bind, 1);
     math::install(agent, g);
     primitive::install(agent, g);
+    promise::install(agent, g);
 
     // %GeneratorFunction.prototype% and %GeneratorPrototype% (27.3.3, 27.5.1)
     let gfp = agent.new_object_of(Some(i_fp), ObjectKind::Ordinary);

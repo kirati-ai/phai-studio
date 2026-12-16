@@ -246,7 +246,12 @@ impl<'h> Builder<'h> {
                 self.resume_return_path(step)?;
             }
             ExprKind::Yield { arg: None, delegate: true } => return unsupported("yield* without an operand"),
-            ExprKind::Await(_) => return unsupported("await (จ4)"),
+            ExprKind::Await(a) => {
+                self.expr(a)?;
+                self.emit(Op::Await);
+                let resume = self.emit_jump(Op::Resume(0));
+                self.patch(resume);
+            }
             ExprKind::Paren(inner) => self.expr(inner)?,
         }
         Ok(())

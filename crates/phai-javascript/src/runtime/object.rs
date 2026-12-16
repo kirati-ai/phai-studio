@@ -126,6 +126,10 @@ pub enum ObjectKind {
     Primitive(Value),
     /// A generator object (27.5).
     Generator(crate::vm::interp::Generator),
+    /// A Promise (27.2.6).
+    Promise(crate::builtins::promise::PromiseData),
+    /// A built-in function holding values (resolving functions, capability executors).
+    Closure(crate::builtins::promise::Closure),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -200,6 +204,12 @@ impl ObjectData {
             }
             ObjectKind::Primitive(v) => v.trace(out),
             ObjectKind::Generator(g) => g.trace(epoch, out),
+            ObjectKind::Promise(p) => p.trace(out),
+            ObjectKind::Closure(c) => {
+                for v in &c.slots {
+                    v.trace(out);
+                }
+            }
             ObjectKind::BoundFunction(b) => {
                 out.push(b.target.0);
                 b.this.trace(out);

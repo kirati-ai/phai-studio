@@ -75,6 +75,9 @@ pub struct Intrinsics {
     /// %GeneratorFunction.prototype% and %GeneratorPrototype% (27.3.3, 27.5.1).
     pub generator_function_prototype: ObjRef,
     pub generator_prototype: ObjRef,
+    /// %Promise% and %Promise.prototype% (27.2).
+    pub promise: ObjRef,
+    pub promise_prototype: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -189,6 +192,8 @@ impl Agent {
             eval: object_prototype,
             generator_function_prototype: object_prototype,
             generator_prototype: object_prototype,
+            promise: object_prototype,
+            promise_prototype: object_prototype,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -204,6 +209,7 @@ impl Agent {
             step_budget: None,
             aborting: false,
             unsupported: None,
+            jobs: Default::default(),
             stack_base: 0,
             max_stack_bytes: 512 * 1024,
         };
@@ -288,7 +294,7 @@ impl Agent {
         match v {
             Value::Object(o) => matches!(
                 self.heap.obj(o).kind,
-                ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_)
+                ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_) | ObjectKind::Closure(_)
             ),
             _ => false,
         }
@@ -334,6 +340,19 @@ impl Agent {
                 // 10.4.1.1, a chain of bound functions unwrapped in a loop.
                 let (target, this, args, _) = self.unwrap_bound(o, args, None);
                 return self.call(Value::Object(target), this, &args);
+            }
+        }
+        if let Value::Object(o) = f {
+            if let ObjectKind::Closure(c) = &self.heap.obj(o).kind {
+                let call = c.call;
+                self.check_native_stack()?;
+                if self.native_depth >= MAX_NATIVE_DEPTH {
+                    return Err(self.range_error("too much recursion"));
+                }
+                self.native_depth += 1;
+                let r = call(self, o, this, args);
+                self.native_depth -= 1;
+                return r;
             }
         }
         let native = match f {
@@ -473,6 +492,8 @@ impl Agent {
             i.eval.0,
             i.generator_function_prototype.0,
             i.generator_prototype.0,
+            i.promise.0,
+            i.promise_prototype.0,
             n.empty.0,
             self.root_shape.0,
         ];

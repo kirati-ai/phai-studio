@@ -293,6 +293,11 @@ pub enum Op {
     GeneratorStart,
     /// value -> (suspended) -> received kind
     Yield,
+    /// After the prologue of an async function: its promise, and the frame runs on as the
+    /// body of an async function (27.7.5.1).
+    AsyncStart,
+    /// value -> (suspended until it settles) -> received kind (27.7.5.3 Await)
+    Await,
     /// received kind -> received: a throw throws it here, a return jumps to the return path.
     Resume(u32),
     /// record received kind -> value (or suspended, giving out the inner result; or the

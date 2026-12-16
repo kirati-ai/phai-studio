@@ -234,7 +234,7 @@ fn eval_direct_and_indirect() {
     assert_eq!(run("class A { x = eval('arguments') }; new A()").starts_with("throw: SyntaxError"), true);
     assert_eq!(run("function f(a) { return eval('arguments[0]') } f(9)"), "9");
     assert_eq!(run("eval('function q() { return 3 }'); q()"), "3");
-    let r = run("eval('(class { m() { return async function () {} } })')");
+    let r = run("eval('(class { m() { return async function* () {} } })')");
     assert!(r.starts_with("Unsupported"), "{r}");
 }
 
@@ -289,4 +289,29 @@ fn generators() {
     assert_eq!(run("function* g() { var o = { n: 0 }; while (true) { o.n++; yield o.n } } var it = g(); var s = 0; for (var i = 0; i < 20000; i++) { s = it.next().value; [1, 2, 3] } s"), "20000");
     // yield* forwards return and throw to the inner iterator.
     assert_eq!(run("var log = []; var inner = { [Symbol.iterator]() { return this }, next() { return { value: 1, done: false } }, return(v) { log.push('r' + v); return { value: v, done: true } } }; function* g() { yield* inner } var it = g(); it.next(); it.return(5).value + ':' + log.join()"), "5:r5");
+}
+
+#[test]
+fn promises_and_async() {
+    assert_eq!(run("var log = []; Promise.resolve(1).then(v => log.push('a' + v)); log.push('sync'); var r; Promise.resolve().then(() => { r = log.join() }); 0; "), "0");
+    assert_eq!(run("var out = ''; Promise.resolve(1).then(v => { out += v; return v + 1 }).then(v => { out += v }); out"), "");
+    // Jobs run after the script: a second script sees their effects.
+    let mut agent = phai_javascript::runtime::Agent::new();
+    agent.eval_script("var out = []; async function f(x) { out.push('in'); var y = await x; out.push('got ' + y); return y * 2 } var p = f(Promise.resolve(21)); out.push('after call'); p.then(v => out.push('done ' + v));").unwrap();
+    let v = agent.eval_script("out.join()").unwrap();
+    assert_eq!(show(&mut agent, v), "in,after call,got 21,done 42");
+    agent.eval_script("var e2; (async () => { throw new Error('boom') })().catch(e => { e2 = e.message });").unwrap();
+    let v = agent.eval_script("e2").unwrap();
+    assert_eq!(show(&mut agent, v), "boom");
+    agent.eval_script("var t = []; async function g() { try { await Promise.reject('r') } catch (e) { t.push('c ' + e) } finally { t.push('f') } return 'end' } g().then(v => t.push(v));").unwrap();
+    let v = agent.eval_script("t.join()").unwrap();
+    assert_eq!(show(&mut agent, v), "c r,f,end");
+    agent.eval_script("var order = []; Promise.resolve().then(() => order.push(1)); (async () => { order.push(0); await null; order.push(2) })(); Promise.resolve().then(() => order.push(3));").unwrap();
+    let v = agent.eval_script("order.join()").unwrap();
+    assert_eq!(show(&mut agent, v), "0,1,2,3");
+    agent.eval_script("var th; new Promise((res, rej) => { res({ then(r) { r('thenable') } }) }).then(v => th = v);").unwrap();
+    let v = agent.eval_script("th").unwrap();
+    assert_eq!(show(&mut agent, v), "thenable");
+    assert_eq!(run("try { Promise() } catch (e) { e instanceof TypeError }"), "true");
+    assert_eq!(run("var p = Promise.resolve(); [Promise.resolve(p) === p, Object.prototype.toString.call(p), typeof (async function () {})().then].join()"), "true,[object Promise],function");
 }

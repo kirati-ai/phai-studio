@@ -48,6 +48,8 @@ pub struct Generator {
     pub stack: Vec<Value>,
     /// The last value given out is an inner iterator's result (yield*): not wrapped again.
     pub raw: bool,
+    /// An async function's body runs here: the promise its call returned.
+    pub promise: Option<ObjRef>,
 }
 
 impl Generator {
@@ -57,6 +59,9 @@ impl Generator {
         }
         for v in &self.stack {
             v.trace(out);
+        }
+        if let Some(p) = self.promise {
+            out.push(p.0);
         }
     }
 }
@@ -121,6 +126,8 @@ pub struct VmState {
     /// Set (with `aborting`) when code met inside the run asks for what the engine cannot do
     /// yet (a direct eval's code, `$262.evalScript`): the host gets `ScriptError::Unsupported`.
     pub unsupported: Option<String>,
+    /// The promise jobs waiting to run (9.5), run when the running script is done.
+    pub jobs: std::collections::VecDeque<crate::builtins::promise::Job>,
     /// Where the stack was when the host entered the engine, and how much of it calls from
     /// Rust into JS (getters, callbacks: each a nested loop) may use before a RangeError.
     pub stack_base: usize,
@@ -134,6 +141,9 @@ impl VmState {
         }
         for f in &self.frames {
             f.trace(epoch, out);
+        }
+        for j in &self.jobs {
+            j.trace(out);
         }
         out.push(self.realm.global_object.0);
         out.push(self.realm.global_env.0);
@@ -245,6 +255,10 @@ impl Agent {
             return Err(ScriptError::Thrown(e));
         }
         let r = self.run(base);
+        if base == 0 {
+            // The script is done: its promise jobs run (9.5, 16.1.6).
+            self.run_jobs();
+        }
         if self.vm.frames.len() == base {
             self.vm.aborting = false;
         }
@@ -997,13 +1011,17 @@ impl Agent {
         loop {
             match self.exec(base) {
                 Ok(v) => return Ok(v),
-                Err(e) => self.unwind(e, base)?,
+                Err(e) => {
+                    if let Some(v) = self.unwind(e, base)? {
+                        return Ok(v);
+                    }
+                }
             }
         }
     }
 
     /// Finds the handler for a throw: in the top frame, or by popping frames down to `base`.
-    fn unwind(&mut self, e: Value, base: usize) -> JsResult<()> {
+    fn unwind(&mut self, e: Value, base: usize) -> JsResult<Option<Value>> {
         while self.vm.frames.len() > base {
             let fr = self.vm.frames.last().unwrap();
             let pc = fr.pc.saturating_sub(1) as u32;
@@ -1028,12 +1046,25 @@ impl Agent {
                     self.push(Value::Number(K_THROW));
                 }
                 self.push(e);
-                return Ok(());
+                return Ok(None);
             }
             let fb = self.frame().base;
             let _ = self.close_records_above(fb, false);
             let fr = self.vm.frames.pop().unwrap();
             self.vm.stack.truncate(fr.base);
+            // An async function's body throws: its promise is rejected and is what the call
+            // gives (27.7.5.2 step 4.f), unless the run is being stopped.
+            if let Some(p) = self.async_promise_of(&fr) {
+                if !self.vm.aborting {
+                    self.async_done(fr.generator.unwrap());
+                    self.reject_promise(p, e);
+                    if self.vm.frames.len() == base {
+                        return Ok(Some(Value::Object(p)));
+                    }
+                    self.push(Value::Object(p));
+                    return Ok(None);
+                }
+            }
         }
         Err(e)
     }
@@ -1048,6 +1079,16 @@ impl Agent {
         };
         let fr = self.vm.frames.pop().unwrap();
         self.vm.stack.truncate(fr.base);
+        if let Some(p) = self.async_promise_of(&fr) {
+            // The body of an async function returns: its promise is resolved (27.7.5.2 4.e).
+            self.async_done(fr.generator.unwrap());
+            self.resolve_promise(p, v);
+            if self.vm.frames.len() == base {
+                return Ok(Some(Value::Object(p)));
+            }
+            self.push(Value::Object(p));
+            return Ok(None);
+        }
         let result = match (fr.construct_this, derived_env) {
             (Some(t), _) if !matches!(v, Value::Object(_)) => Value::Object(t),
             // [[Construct]] of a derived constructor (10.2.2 steps 9-12): out of the frame.
@@ -1084,6 +1125,45 @@ impl Agent {
         }
         self.push(v);
         None
+    }
+
+    /// The promise of the async function whose body `fr` ran.
+    fn async_promise_of(&self, fr: &Frame) -> Option<ObjRef> {
+        let g = fr.generator?;
+        match &self.heap.obj(g).kind {
+            ObjectKind::Generator(gen) => gen.promise,
+            _ => None,
+        }
+    }
+
+    fn async_done(&mut self, g: ObjRef) {
+        if let ObjectKind::Generator(gen) = &mut self.heap.obj_mut(g).kind {
+            gen.state = GenState::Completed;
+            gen.frame = None;
+            gen.stack = Vec::new();
+        }
+    }
+
+    /// The await's promise settled (a job): the async function's body runs on from there, with
+    /// the value, or the reason thrown at the await.
+    pub(crate) fn async_resume(&mut self, g: ObjRef, v: Value, kind: u8) {
+        let taken = match &mut self.heap.obj_mut(g).kind {
+            ObjectKind::Generator(gen) if gen.state == GenState::SuspendedYield => {
+                gen.state = GenState::Executing;
+                gen.frame.take().map(|f| (f, std::mem::take(&mut gen.stack)))
+            }
+            _ => None,
+        };
+        let Some((mut fr, saved)) = taken else { return };
+        let base = self.vm.frames.len();
+        fr.base = self.vm.stack.len();
+        fr.generator = Some(g);
+        self.vm.stack.extend(saved);
+        self.vm.frames.push(*fr);
+        self.push(v);
+        self.push(Value::Number(kind as f64));
+        // The promise holds the outcome; an abort leaves it pending.
+        let _ = self.run(base);
     }
 
     /// GeneratorResume and GeneratorResumeAbrupt (27.5.3.3-4): `kind` is next, throw or return.
@@ -1811,6 +1891,31 @@ impl Agent {
                     };
                     let g = self.new_object_of(Some(proto), ObjectKind::Generator(Generator::default()));
                     if let Some(r) = self.suspend(g, GenState::SuspendedStart, Value::Object(g), false, base) {
+                        return Ok(r);
+                    }
+                }
+                Op::AsyncStart => {
+                    // The async function's promise, and an internal generator object to hold
+                    // the frame across awaits; the body runs on now.
+                    let p = self.new_promise(None);
+                    let g = self.new_object_of(None, ObjectKind::Generator(Generator { promise: Some(p), state: GenState::Executing, ..Generator::default() }));
+                    self.frame_mut().generator = Some(g);
+                }
+                Op::Await => {
+                    // Await (27.7.5.3): PromiseResolve, then the frame waits for it to settle.
+                    let v = self.pop();
+                    let g = self.frame().generator.expect("await runs in an async function");
+                    let promise = match self.promise_resolve_intrinsic(v) {
+                        Ok(p) => p,
+                        Err(e) => return Err(e),
+                    };
+                    use crate::builtins::promise::ReactionHandler;
+                    self.perform_promise_then(promise, ReactionHandler::Await(g), ReactionHandler::Await(g), None);
+                    let p = match &self.heap.obj(g).kind {
+                        ObjectKind::Generator(gen) => gen.promise.unwrap(),
+                        _ => unreachable!(),
+                    };
+                    if let Some(r) = self.suspend(g, GenState::SuspendedYield, Value::Object(p), false, base) {
                         return Ok(r);
                     }
                 }

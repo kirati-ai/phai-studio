@@ -1072,8 +1072,8 @@ pub fn compile_function(heap: &mut Heap, f: &Function, kind: CodeKind, given_nam
 }
 
 fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name: Option<&str>, base: usize) -> CResult<Code> {
-    if f.is_async {
-        return unsupported("async functions (จ4)");
+    if f.is_async && f.is_generator {
+        return unsupported("async generators (จ4)");
     }
     let mut decls = function_decls(heap, &f.params, &f.body, false);
     let mut b = Builder::new(heap, kind, f.strict);
@@ -1083,6 +1083,9 @@ fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name
     b.emit(Op::BodyStart);
     if f.is_generator {
         b.emit(Op::GeneratorStart);
+    }
+    if f.is_async {
+        b.emit(Op::AsyncStart);
     }
     // Top-level functions of the body are made by BodyStart (FDI step 36).
     let mut vn = Vec::new();
@@ -1105,9 +1108,7 @@ fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name
 
 /// Compiles an arrow function.
 pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>, base: usize) -> CResult<Code> {
-    if a.is_async {
-        return unsupported("async arrow functions (จ4)");
-    }
+
     let body_stmts: &[Stmt] = match &a.body {
         ArrowBody::Block(b) => b,
         ArrowBody::Expr(_) => &[],
@@ -1118,6 +1119,9 @@ pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>, base:
     b.guard()?;
     b.parameters(&a.params)?;
     b.emit(Op::BodyStart);
+    if a.is_async {
+        b.emit(Op::AsyncStart);
+    }
     let mut decls = decls;
     let mut vn = Vec::new();
     let mut fns = Vec::new();
