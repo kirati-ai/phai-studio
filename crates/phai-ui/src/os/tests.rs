@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::os::ctl::{CheckedListBox, Control, Grid, ListView, NumericUpDown, TextBox, WebBrowser};
+use crate::os::ctl::{CheckedListBox, Grid, ListView, NumericUpDown, TextBox, WebBrowser};
 use crate::os::form::{self, Place};
 use crate::os::win::HWND;
 
@@ -245,4 +245,189 @@ fn a_split_under_the_toolbar_takes_its_panes_controls_with_it() {
     assert_eq!(r("panes")[3], 300 - 34 - 26, "and over the status bar");
     assert_eq!((r("head")[0], r("head")[1]), (10, 41), "its first pane's words went down with it");
     assert_eq!((r("right")[0], r("right")[1]), (210, 41), "and its second's");
+}
+
+/// Two windows of one program: each its own controls and what it shows, the same ids kept apart; a closed
+/// window's slots are the next window's, and nothing of it is left.
+#[test]
+fn two_windows_with_the_same_ids_are_kept_apart() {
+    use crate::os::ctl::Label;
+    let (main, area) = window();
+    let name = TextBox(form::control(area, "edit", "name", "", "", place()));
+    let note = Label(form::control(area, "label", "note", "", "หน้าต่างหลัก", place()));
+    let (dlg, d_area) = form::window("Dialog", "เพิ่มการเชื่อมต่อ", (300, 200), false);
+    let d_name = TextBox(form::control(d_area, "edit", "name", "", "", place()));
+    let d_note = Label(form::control(d_area, "label", "note", "", "หน้าต่างที่สอง", place()));
+    name.set_text("phai.phdb");
+    d_name.set_text("db.example.com");
+    assert_eq!((name.text().as_str(), d_name.text().as_str()), ("phai.phdb", "db.example.com"));
+    assert_eq!((note.text().as_str(), d_note.text().as_str()), ("หน้าต่างหลัก", "หน้าต่างที่สอง"));
+    d_name.set_enabled(false);
+    assert!(name.enabled() && !d_name.enabled(), "one window's state is not the other's");
+    // a control looked up by its id in the window whose event runs
+    form::set_at(main.0);
+    assert_eq!(crate::os::host::serve(main.0, crate::os::host::Ev::Tick).quit, false);
+    assert_eq!(form::window_of(name.hwnd()), main.0);
+    assert_eq!(form::window_of(d_name.hwnd()), dlg.0);
+    // each window's own picture of itself
+    let mut os = crate::os::Os::new();
+    assert_eq!(crate::drawn::Program::form(&os).name, "Test");
+    assert_eq!(crate::drawn::Program::live(&os).text.get("note").map(String::as_str), Some("หน้าต่างหลัก"));
+    // the dialog closed: its slots are the next window's, the main window's untouched
+    let slots = crate::os::form::WORLD.with(|w| w.borrow().ctls.len());
+    form::close_with(dlg, form::DialogResult::Ok);
+    form::forget_window(dlg.0);
+    assert_eq!(form::take_result(dlg), form::DialogResult::Ok, "its answer kept until taken");
+    for _ in 0..50 {
+        let (again, a) = form::window("Dialog", "เพิ่มการเชื่อมต่อ", (300, 200), false);
+        let t = TextBox(form::control(a, "edit", "name", "", "", place()));
+        form::control(a, "label", "note", "", "", place());
+        t.set_text("x");
+        assert_eq!(form::take_result(again), form::DialogResult::Cancel, "nothing of the window that had the slot");
+        form::forget_window(again.0);
+    }
+    assert_eq!(crate::os::form::WORLD.with(|w| w.borrow().ctls.len()), slots, "fifty dialogs opened and closed take no more slots");
+    assert_eq!(os.as_program(|| name.text()), "phai.phdb", "the main window's untouched");
+    assert!(crate::os::form::WORLD.with(|w| w.borrow().lives.len()) <= 1, "what the closed windows showed let go");
+}
+
+/// What a test's dialog does: its OK button answers Ok, Cancel answers Cancel; its method writes on its owner.
+fn a_dialog(status: crate::os::ctl::Label) -> (HWND, TextBox) {
+    let (dlg, area) = form::window("Ask", "ถาม", (300, 160), false);
+    let p = |x| Place { x, y: 100, w: 80, h: 30, anchor: "", dock: "none", within: (300, 160), phone: "read" };
+    let words = TextBox(form::control(area, "edit", "words", "", "", place()));
+    let ok = form::control(area, "button", "ok", "", "OK", p(100));
+    let cancel = form::control(area, "button", "cancel", "", "Cancel", p(200));
+    form::set_dialog_result(ok, form::DialogResult::Ok);
+    form::set_dialog_result(cancel, form::DialogResult::Cancel);
+    form::set_default_buttons(dlg, Some(ok), Some(cancel));
+    // its OK's method: the owner's status changed from the dialog's method (the owner lends what it shows)
+    form::on(ok, "click", move || status.set_text(&format!("พิมพ์ {}", words.text())));
+    (dlg, words)
+}
+
+/// A dialog over the main window (`show_dialog`), each on a thread of its own: the main window takes no clicks
+/// while it is open, the program's code waits for its answer, Enter and Escape are its OK and Cancel.
+#[test]
+fn a_dialog_answers_and_its_owner_waits() {
+    use crate::drawn::{Key, Program};
+    use crate::os::ctl::Label;
+    let (main, area) = window();
+    let status = Label(form::control(area, "label", "status", "", "", place()));
+    let p = Place { x: 0, y: 150, w: 100, h: 30, anchor: "", dock: "none", within: (400, 300), phone: "read" };
+    let ask = form::control(area, "button", "ask", "", "ถาม", p);
+    form::on(ask, "click", move || {
+        let (dlg, _) = a_dialog(status);
+        let r = form::show_dialog(main, dlg);
+        let was = status.text();
+        status.set_text(&format!("{was} / {r:?}"));
+    });
+    let times = Arc::new(AtomicUsize::new(0));
+    let others = move |os: &mut crate::os::Os| {
+        assert_eq!((os.form().name, os.form().title), ("Ask", "ถาม"));
+        assert!(os.live().edits["words"].text.is_empty(), "a new dialog each time");
+        if times.fetch_add(1, Ordering::SeqCst) == 0 {
+            // words typed, then Enter: its AcceptButton
+            os.live_mut().edits.get_mut("words").expect("its box").text = "สวัสดี".into();
+            os.typed("words");
+            os.key(Key::Enter);
+        } else {
+            os.key(Key::Escape);
+        }
+        assert!(os.closing(), "its answer closes it");
+    };
+    let ended = crate::os::run_with_windows(
+        move |os| {
+            let wait = |os: &mut crate::os::Os| {
+                let t = std::time::Instant::now();
+                while os.waiting() {
+                    assert!(t.elapsed().as_secs() < 5, "the dialog's answer came");
+                    os.tick();
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            };
+            let c = *os.form().get("ask").unwrap();
+            os.clicked(&c);
+            assert!(os.waiting() && os.inert(), "the main window waits under its dialog, taking no clicks");
+            os.clicked(&c);
+            wait(os);
+            assert_eq!(os.live().text["status"], "พิมพ์ สวัสดี / Ok", "OK's method wrote on its owner, then the answer");
+            // again: Escape is Cancel
+            os.clicked(&c);
+            wait(os);
+            assert!(os.live().text["status"].ends_with("/ Cancel"), "{}", os.live().text["status"]);
+            assert!(!os.inert());
+            "closed"
+        },
+        others,
+    );
+    assert_eq!(ended, "closed");
+    // both dialogs let go: only the main window's slots in use
+    let used = crate::os::form::WORLD.with(|w| w.borrow().ctls.iter().filter(|c| !c.kind.is_empty()).count());
+    assert_eq!(used, 4, "the main window, its inside, its label and its button");
+}
+
+/// A window beside the main one (`show`): the program's code goes on at once, both take clicks, and a method of
+/// one changes the other's controls.
+#[test]
+fn a_second_window_beside_the_main_one() {
+    use crate::drawn::Program;
+    use crate::os::ctl::Label;
+    let (main, area) = window();
+    let status = Label(form::control(area, "label", "status", "", "", place()));
+    let p = Place { x: 0, y: 150, w: 100, h: 30, anchor: "", dock: "none", within: (400, 300), phone: "read" };
+    let open = form::control(area, "button", "open", "", "เปิด", p);
+    form::on(open, "click", move || {
+        let (w, a) = form::window("Beside", "ข้าง", (200, 100), false);
+        let hello = form::control(a, "button", "status", "", "ทักทาย", p);
+        // the same id as the main window's label: its own
+        form::on(hello, "click", move || {
+            status.set_text("ทักจากหน้าต่างข้าง");
+            form::close(w);
+        });
+        form::show(main, w, Box::new(()));
+        status.set_text("เปิดแล้ว");
+    });
+    let ended = crate::os::run_with_windows(
+        move |os| {
+            let c = *os.form().get("open").unwrap();
+            os.clicked(&c);
+            assert!(!os.waiting(), "show does not wait");
+            assert_eq!(os.live().text["status"], "เปิดแล้ว");
+            let t = std::time::Instant::now();
+            while os.live().text["status"] != "ทักจากหน้าต่างข้าง" {
+                assert!(t.elapsed().as_secs() < 5, "the other window's click came");
+                os.tick();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            "closed"
+        },
+        |os: &mut crate::os::Os| {
+            assert_eq!(os.form().name, "Beside");
+            assert_eq!(os.live().text["status"], "ทักทาย", "its own control of the same id");
+            let c = *os.form().get("status").unwrap();
+            os.clicked(&c);
+            assert!(os.closing());
+        },
+    );
+    assert_eq!(ended, "closed");
+}
+
+/// A tab control with TabStrip off (an Options window's pages, chosen in a tree): its tabs are not drawn, its
+/// pages are, the program choosing which.
+#[test]
+fn a_tab_control_without_its_strip_shows_its_pages() {
+    use crate::drawn::Program;
+    let (_, area) = window();
+    let tabs = form::control(area, "tabs", "page_tabs", "", "", place());
+    form::set_tabs(tabs, area, &["General", "Fonts"]);
+    crate::os::props::tab_strip(tabs, false);
+    let a = form::control(area, "label", "a", "", "หน้าแรก", place());
+    form::set_page(a, "page_tabs", 0);
+    let b = form::control(area, "label", "b", "", "หน้าสอง", place());
+    form::set_page(b, "page_tabs", 1);
+    crate::os::ctl::TabControl(tabs).select_tab(1);
+    let os = crate::os::Os::new();
+    assert!(os.form().get("page_tabs").is_none(), "no strip drawn");
+    assert!(os.form().get("a").is_some() && os.live().hidden.contains("a") && !os.live().hidden.contains("b"), "the page chosen shown");
 }

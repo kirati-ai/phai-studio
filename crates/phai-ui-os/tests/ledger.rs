@@ -3,10 +3,17 @@
 //! writes for Linux from it (`ledger/os/main_window_ui.rs`, kept in step by phai-form's test) and the
 //! program's own code (`ledger/main_window.rs`, the same on Windows), used through phai-app's `Program`.
 //!
+//! A second window (`ledger/entry_dialog.phf`) opens over it with `show_dialog_for`, each window on a thread of
+//! its own.
+//!
 //! `PHAI_PICTURE=out.png cargo test -p phai-ui-os --test ledger`: the window drawn, at each step.
 
 extern crate phai_ui_os as phai_ui;
 
+#[path = "ledger/entry_dialog.rs"]
+mod entry_dialog;
+#[path = "ledger/os/entry_dialog_ui.rs"]
+mod entry_dialog_ui;
 #[path = "ledger/main_window.rs"]
 mod main_window;
 #[path = "ledger/os/main_window_ui.rs"]
@@ -104,8 +111,8 @@ fn the_menu_bar_and_a_context_menu() {
     assert_eq!(form.get("pages").map(|c| c.bounds[1]), Some(42 + phai_ui::menu::BAR_H));
     let file = os.menu_named("m0").expect("the first menu");
     let ids: Vec<&str> = file.iter().map(|i| i.id.as_str()).collect();
-    assert_eq!(ids, ["import_clicked", "export_clicked", "folder_clicked", "", "exit_clicked"], "a line between");
-    assert_eq!(file[1].keys, "Ctrl+E");
+    assert_eq!(ids, ["add_entry", "import_clicked", "export_clicked", "folder_clicked", "", "exit_clicked"], "a line between");
+    assert_eq!(file[2].keys, "Ctrl+E");
     let view = os.menu_named("m1").expect("the second");
     assert!(view[0].checked);
     assert_eq!(view[1].words, "ภาษา");
@@ -738,4 +745,69 @@ fn a_toolbar_under_the_menu_bar() {
     let (x, y) = menu_row(&os, "status_toggled");
     phai_ui::drawn::click(&mut os, x, y);
     assert!(os.live().checked.contains(&tool("status_toggled")));
+}
+
+/// The ledger's second window: เพิ่มรายการ... opens a window of its own over the main one (`show_dialog_for`); the
+/// main window takes no clicks while it is open; a box over the dialog waits for its answer there; Enter is its
+/// OK (AcceptButton), Escape its Cancel (CancelButton); OK's answer adds the row to the main window's grid.
+#[test]
+fn a_second_window_over_the_ledger() {
+    use phai_ui::drawn::Key;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let times = std::sync::Arc::new(AtomicUsize::new(0));
+    let dialog = move |os: &mut phai_ui_os::Os| {
+        assert_eq!((os.form().name, os.form().title), ("EntryDialog", "เพิ่มรายการ"));
+        assert!(!os.waiting(), "the dialog itself takes clicks");
+        let set = |os: &mut phai_ui_os::Os, id: &str, words: &str| {
+            os.live_mut().edits.get_mut(id).expect("a box").text = words.into();
+            os.typed(id);
+        };
+        if times.fetch_add(1, Ordering::SeqCst) == 0 {
+            set(os, "what", "กาแฟ");
+            set(os, "amount", "สี่สิบห้า");
+            picture(os, "9-dialog");
+            // Enter: OK, whose method finds no number and asks over the dialog, the dialog staying open
+            os.key(Key::Enter);
+            assert!(os.waiting(), "a box over the dialog waits for its answer");
+            assert_eq!(os.live().dialog.as_ref().map(|d| d.message.as_str()), Some("จำนวนต้องเป็นตัวเลข"));
+            picture(os, "10-dialog-box");
+            phai_ui::drawn::key(os, Key::Enter, None);
+            assert!(!os.waiting() && os.live().dialog.is_none() && !os.closing(), "answered, the dialog still open");
+            set(os, "amount", "-45.5");
+            let ok = *os.form().get("ok").expect("OK");
+            os.clicked(&ok);
+        } else {
+            // Escape: Cancel
+            os.key(Key::Escape);
+        }
+        assert!(os.closing(), "its answer closes it");
+    };
+    let ended = phai_ui_os::run_with_windows(
+        |os| {
+            let wait = |os: &mut phai_ui_os::Os| {
+                let t = std::time::Instant::now();
+                while os.waiting() {
+                    assert!(t.elapsed().as_secs() < 5, "the dialog closed");
+                    os.tick();
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            };
+            let rows = first_words(os, "entries").len();
+            os.menu("add_entry");
+            assert!(os.waiting() && os.inert(), "the main window waits under its dialog, taking no clicks");
+            picture(os, "11-under-dialog");
+            wait(os);
+            assert_eq!(os.live().text["status"], "เพิ่ม กาแฟ");
+            let words = first_words(os, "entries");
+            assert_eq!((words.len(), words.last().map(String::as_str)), (rows + 1, Some("กาแฟ")), "OK's answer, a row more");
+            os.menu("add_entry");
+            wait(os);
+            assert_eq!(os.live().text["status"], "ไม่ได้เพิ่ม");
+            assert_eq!(first_words(os, "entries").len(), rows + 1, "Cancel adds nothing");
+            "closed"
+        },
+        dialog,
+    );
+    assert_eq!(ended, "closed");
 }

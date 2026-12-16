@@ -17,6 +17,12 @@ pub fn copy_headers(h: HWND, on: bool) {
     crate::os::grid::set_copy_headers(h, on);
 }
 
+/// TabStrip: off, a tab control's tabs are not shown when the program runs - it chooses the page itself (an
+/// Options window's tree), its pages shown as ever.
+pub fn tab_strip(h: HWND, on: bool) {
+    crate::os::form::with_ctl(h, |c| c.no_strip = !on);
+}
+
 /// The hint a text box shows while it is empty (PlaceholderText).
 pub fn placeholder(h: HWND, hint: &str) {
     crate::os::form::set_placeholder(h, hint);

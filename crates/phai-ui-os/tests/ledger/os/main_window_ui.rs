@@ -13,6 +13,7 @@ use phai_ui::win::HWND;
 pub const TEXTS: &[&str] = &[
     "สม\u{e38}ดบ\u{e31}ญช\u{e35}",
     "&แฟ\u{e49}ม",
+    "เพ\u{e34}\u{e48}มรายการ...",
     "เป\u{e34}ด...",
     "ส\u{e48}งออก...",
     "เล\u{e37}อกโฟลเดอร\u{e4c}...",
@@ -70,6 +71,7 @@ pub struct MainWindowUi {
 pub trait MainWindowEvents {
     /// The window is made and about to show.
     fn loaded(&mut self, ui: &MainWindowUi) {}
+    fn add_entry(&mut self, ui: &MainWindowUi) {}
     fn import_clicked(&mut self, ui: &MainWindowUi) {}
     fn export_clicked(&mut self, ui: &MainWindowUi) {}
     fn folder_clicked(&mut self, ui: &MainWindowUi) {}
@@ -129,6 +131,7 @@ fn call_with<E: MainWindowEvents + 'static, A>(me: &Me<E>, f: impl Fn(&mut E, &M
 /// A menu item or toolbar button chosen: its method.
 fn chosen<E: MainWindowEvents + 'static>(me: &Me<E>) -> impl FnMut(&String) + 'static {
     call_with(me, |e: &mut E, ui: &MainWindowUi, id: &String| match id.as_str() {
+        "add_entry" => e.add_entry(ui),
         "import_clicked" => e.import_clicked(ui),
         "export_clicked" => e.export_clicked(ui),
         "folder_clicked" => e.folder_clicked(ui),
@@ -201,23 +204,27 @@ impl MainWindowUi {
         Self::make(true, events)
     }
 
-    /// Shows this window beside the main one - as `Show()`. Not on Linux yet: the person is told so.
-    pub fn show<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> HWND {
-        form::second_window(t("สม\u{e38}ดบ\u{e31}ญช\u{e35}"));
-        HWND::default()
+    /// Shows this window beside `owner` (another window of the program) and returns at once, as `Show()`
+    /// in WinForms. Closing it leaves the program running.
+    pub fn show<E: MainWindowEvents + 'static>(owner: HWND, events: E) -> HWND {
+        let (hwnd, host) = Self::make_host(false, events);
+        form::show(owner, hwnd, Box::new(host));
+        hwnd
     }
 
-    /// Shows this window over its owner and waits - as `ShowDialog()`. Not on Linux yet: the person is
-    /// told so, and the answer is `Cancel`, as a window closed without an answer.
-    pub fn show_dialog<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> form::DialogResult {
-        form::second_window(t("สม\u{e38}ดบ\u{e31}ญช\u{e35}"));
-        form::DialogResult::Cancel
+    /// Shows this window over `owner` and waits until it is closed, `owner` taking no input meanwhile -
+    /// as `ShowDialog()` in WinForms. What it answers: the DialogResult of the button that closed it, or
+    /// `Cancel`.
+    pub fn show_dialog<E: MainWindowEvents + 'static>(owner: HWND, events: E) -> form::DialogResult {
+        Self::show_dialog_for(owner, events).0
     }
 
-    /// As [`Self::show_dialog`], `events` given back when the window has closed. Not on Linux yet.
-    pub fn show_dialog_for<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> (form::DialogResult, Option<E>) {
-        form::second_window(t("สม\u{e38}ดบ\u{e31}ญช\u{e35}"));
-        (form::DialogResult::Cancel, None)
+    /// As [`Self::show_dialog`], `events` given back when the window has closed - to read what was typed
+    /// in it, as a WinForms form's fields after `ShowDialog()`.
+    pub fn show_dialog_for<E: MainWindowEvents + 'static>(owner: HWND, events: E) -> (form::DialogResult, Option<E>) {
+        let (hwnd, host) = Self::make_host(false, events);
+        let answer = form::show_dialog(owner, hwnd);
+        (answer, Rc::try_unwrap(host).ok().map(|h| h.into_inner().events))
     }
 
     /// Closes the window.
@@ -311,6 +318,13 @@ impl MainWindowUi {
     }
 
     fn make<E: MainWindowEvents + 'static>(main: bool, events: E) -> HWND {
+        let (hwnd, host) = Self::make_host(main, events);
+        // The window's program lives as long as the program does.
+        std::mem::forget(host);
+        hwnd
+    }
+
+    fn make_host<E: MainWindowEvents + 'static>(main: bool, events: E) -> (HWND, Rc<RefCell<Host<E>>>) {
         form::start();
         let (hwnd, area) = form::window("MainWindow", t("สม\u{e38}ดบ\u{e31}ญช\u{e35}"), (640, 594), main);
         form::stack_when_narrow(area);
@@ -339,7 +353,7 @@ impl MainWindowUi {
         phai_ui::grid::set_column(entries, 2, phai_ui::grid::Column { align: phai_ui::grid::Align::Right, format: "n2".to_string(), ..phai_ui::grid::Column::new() });
         let status = form::control(area, "statusbar", "status", "", t("พร\u{e49}อม"), Place { x: 0, y: 0, w: 0, h: 26, anchor: "", dock: "bottom", within: (640, 594), phone: "read" });
         let me: Me<E> = Rc::new(OnceCell::new());
-        let menus = vec![phai_ui::menu::Menu { label: t("&แฟ\u{e49}ม"), items: vec![phai_ui::menu::Item { id: "import_clicked", label: t("เป\u{e34}ด..."), key: "Ctrl+O", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "export_clicked", label: t("ส\u{e48}งออก..."), key: "Ctrl+E", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "folder_clicked", label: t("เล\u{e37}อกโฟลเดอร\u{e4c}..."), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "exit_clicked", label: t("ออก"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Menu { label: t("ม\u{e38}มมอง"), items: vec![phai_ui::menu::Item { id: "status_toggled", label: t("แถบสถานะ"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "", label: t("ภาษา"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![phai_ui::menu::Item { id: "thai_clicked", label: t("ไทย"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "english_clicked", label: t("English"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Item { id: "accounts_toggled", label: t("บ\u{e31}ญช\u{e35}ด\u{e49}านซ\u{e49}าย"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }] }];
+        let menus = vec![phai_ui::menu::Menu { label: t("&แฟ\u{e49}ม"), items: vec![phai_ui::menu::Item { id: "add_entry", label: t("เพ\u{e34}\u{e48}มรายการ..."), key: "Ctrl+N", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "import_clicked", label: t("เป\u{e34}ด..."), key: "Ctrl+O", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "export_clicked", label: t("ส\u{e48}งออก..."), key: "Ctrl+E", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "folder_clicked", label: t("เล\u{e37}อกโฟลเดอร\u{e4c}..."), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "exit_clicked", label: t("ออก"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Menu { label: t("ม\u{e38}มมอง"), items: vec![phai_ui::menu::Item { id: "status_toggled", label: t("แถบสถานะ"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "", label: t("ภาษา"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![phai_ui::menu::Item { id: "thai_clicked", label: t("ไทย"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "english_clicked", label: t("English"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Item { id: "accounts_toggled", label: t("บ\u{e31}ญช\u{e35}ด\u{e49}านซ\u{e49}าย"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }] }];
         phai_ui::menu::shortcuts(hwnd, &menus, chosen(&me));
         phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));
         let toolbar = phai_ui::menu::toolbar(hwnd, area, vec![phai_ui::menu::Tool { id: "import_clicked", label: t("เป\u{e34}ด"), glyph: 59621, toggle: false }, phai_ui::menu::Tool { id: "export_clicked", label: t("ส\u{e48}งออก"), glyph: 59214, toggle: false }, phai_ui::menu::Tool { id: "print_clicked", label: t("พ\u{e34}มพ\u{e4c}"), glyph: 59209, toggle: false }, phai_ui::menu::Tool { id: "status_toggled", label: t("แถบสถานะ"), glyph: 59553, toggle: true }], 34, chosen(&me));
@@ -388,8 +402,6 @@ impl MainWindowUi {
             let Host { ui, events } = &mut *h;
             events.loaded(ui);
         }
-        // The page keeps the window's program as long as it is open.
-        std::mem::forget(host);
-        hwnd
+        (hwnd, host)
     }
 }

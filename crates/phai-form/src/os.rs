@@ -150,15 +150,16 @@ bounds = [320, 70, 70, 60]
     /// (the writer is Studio's: the same as `phai-studio gen`, without building Studio).
     #[test]
     fn phai_ui_os_test_forms_are_in_step() {
-        for name in ["coffee", "ledger"] {
+        // every form of each (the ledger's second window too)
+        for (name, form) in [("coffee", "main_window"), ("ledger", "main_window"), ("ledger", "entry_dialog")] {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-ui-os/tests").join(name);
-            let f = FormFile::parse(&std::fs::read_to_string(dir.join("main_window.phf")).unwrap()).unwrap();
-            let path = dir.join("os/main_window_ui.rs");
+            let f = FormFile::parse(&std::fs::read_to_string(dir.join(format!("{form}.phf"))).unwrap()).unwrap();
+            let path = dir.join(format!("os/{form}_ui.rs"));
             if std::env::var_os("PHAI_BLESS").is_some() {
                 std::fs::write(&path, generate(&f)).unwrap();
             }
             let kept = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
-            assert!(kept == generate(&f), "phai-ui-os/tests/{name}/os/main_window_ui.rs is not what os::generate writes: PHAI_BLESS=1 cargo test -p phai-form --lib in_step");
+            assert!(kept == generate(&f), "phai-ui-os/tests/{name}/os/{form}_ui.rs is not what os::generate writes: PHAI_BLESS=1 cargo test -p phai-form --lib in_step");
         }
     }
 
@@ -207,14 +208,27 @@ bounds = [320, 70, 70, 60]
             "form::set_tab_names(self.pages.hwnd(), &[t(\"Browse\"), t(\"SQL\")]);",
             "phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.ok.hwnd()), t(\"OK\"));",
             "pub fn show_tabs_pages(&self, on: bool) {",
-            "pub fn show_dialog_for<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> (form::DialogResult, Option<E>) {",
+            "pub fn show_dialog_for<E: MainWindowEvents + 'static>(owner: HWND, events: E) -> (form::DialogResult, Option<E>) {",
             "pub slots: phai_ui::ctl::ListView,",
             "pub page: phai_ui::ctl::WebBrowser,",
         ] {
             assert!(code.contains(has), "{has}\n{code}");
         }
-        // a second window is told, not made over the main one
-        assert_eq!(code.matches("form::second_window(t(\"My app\"));").count(), 3, "show, show_dialog, show_dialog_for");
+        // a second window: a window of its own, its program kept while it is open, given back after a dialog
+        assert!(!code.contains("second_window"), "{code}");
+        assert!(code.contains("let (hwnd, host) = Self::make_host(false, events);\n        form::show(owner, hwnd, Box::new(host));"), "{code}");
+        assert!(code.contains("let answer = form::show_dialog(owner, hwnd);\n        (answer, Rc::try_unwrap(host).ok().map(|h| h.into_inner().events))"), "{code}");
+        assert!(code.contains("fn make_host<E: MainWindowEvents + 'static>(main: bool, events: E) -> (HWND, Rc<RefCell<Host<E>>>) {"), "{code}");
+        // a button's DialogResult and the form's AcceptButton/CancelButton, as on Windows
+        use crate::HasProps;
+        let mut d = FormFile::parse(FORM).expect("the form");
+        d.form.set_prop("accept_button", Some(toml::Value::String("ok".into())));
+        d.control.iter_mut().find(|c| c.id == "ok").unwrap().set_prop("dialog_result", Some(toml::Value::String("ok".into())));
+        d.control.iter_mut().find(|c| c.id == "pages").unwrap().set_prop("tab_strip", Some(toml::Value::Boolean(false)));
+        let dc = generate(&d);
+        assert!(dc.contains("phai_ui::props::tab_strip(pages, false);"), "TabStrip off: {dc}");
+        assert!(dc.contains("form::set_dialog_result(host.borrow().ui.ok.hwnd(), form::DialogResult::Ok);"), "{dc}");
+        assert!(dc.contains("form::set_default_buttons(hwnd, Some(host.borrow().ui.ok.hwnd()), None);"), "{dc}");
         // the web's own code is as it was
         let web = crate::web::generate(&f);
         assert!(web.contains("on a web page") && !web.contains("form::run();") && web.contains("phai_ui::menu::menu_bar"));

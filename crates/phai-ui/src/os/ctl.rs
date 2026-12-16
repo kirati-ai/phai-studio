@@ -693,18 +693,18 @@ impl StatusBar {
     /// The words in part `part` (from 0): one line here, its parts side by side.
     pub fn set_part_text(self, part: usize, text: &str) {
         let id = id_of(self.0);
-        WORLD.with(|w| {
-            let mut w = w.borrow_mut();
+        if id.is_empty() {
+            return;
+        }
+        with_live(|l| {
             let key = format!("{id}#parts");
-            let mut parts: Vec<String> = w.live.as_ref().and_then(|l| l.text.get(&key)).map(|s| s.split('\u{1f}').map(str::to_string).collect()).unwrap_or_default();
+            let mut parts: Vec<String> = l.text.get(&key).map(|s| s.split('\u{1f}').map(str::to_string).collect()).unwrap_or_default();
             if parts.len() <= part {
                 parts.resize(part + 1, String::new());
             }
             parts[part] = text.to_string();
-            if let Some(l) = w.live.as_mut() {
-                l.set_text(&key, parts.join("\u{1f}"));
-                l.set_text(&id, parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join("   "));
-            }
+            l.set_text(&key, parts.join("\u{1f}"));
+            l.set_text(&id, parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join("   "));
         });
     }
     pub fn set_parts(self, _widths: &[i32]) {}

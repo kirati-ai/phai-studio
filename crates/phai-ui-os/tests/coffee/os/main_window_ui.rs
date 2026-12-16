@@ -101,23 +101,27 @@ impl MainWindowUi {
         Self::make(true, events)
     }
 
-    /// Shows this window beside the main one - as `Show()`. Not on Linux yet: the person is told so.
-    pub fn show<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> HWND {
-        form::second_window(t("ส\u{e31}\u{e48}งกาแฟ"));
-        HWND::default()
+    /// Shows this window beside `owner` (another window of the program) and returns at once, as `Show()`
+    /// in WinForms. Closing it leaves the program running.
+    pub fn show<E: MainWindowEvents + 'static>(owner: HWND, events: E) -> HWND {
+        let (hwnd, host) = Self::make_host(false, events);
+        form::show(owner, hwnd, Box::new(host));
+        hwnd
     }
 
-    /// Shows this window over its owner and waits - as `ShowDialog()`. Not on Linux yet: the person is
-    /// told so, and the answer is `Cancel`, as a window closed without an answer.
-    pub fn show_dialog<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> form::DialogResult {
-        form::second_window(t("ส\u{e31}\u{e48}งกาแฟ"));
-        form::DialogResult::Cancel
+    /// Shows this window over `owner` and waits until it is closed, `owner` taking no input meanwhile -
+    /// as `ShowDialog()` in WinForms. What it answers: the DialogResult of the button that closed it, or
+    /// `Cancel`.
+    pub fn show_dialog<E: MainWindowEvents + 'static>(owner: HWND, events: E) -> form::DialogResult {
+        Self::show_dialog_for(owner, events).0
     }
 
-    /// As [`Self::show_dialog`], `events` given back when the window has closed. Not on Linux yet.
-    pub fn show_dialog_for<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> (form::DialogResult, Option<E>) {
-        form::second_window(t("ส\u{e31}\u{e48}งกาแฟ"));
-        (form::DialogResult::Cancel, None)
+    /// As [`Self::show_dialog`], `events` given back when the window has closed - to read what was typed
+    /// in it, as a WinForms form's fields after `ShowDialog()`.
+    pub fn show_dialog_for<E: MainWindowEvents + 'static>(owner: HWND, events: E) -> (form::DialogResult, Option<E>) {
+        let (hwnd, host) = Self::make_host(false, events);
+        let answer = form::show_dialog(owner, hwnd);
+        (answer, Rc::try_unwrap(host).ok().map(|h| h.into_inner().events))
     }
 
     /// Closes the window.
@@ -201,6 +205,13 @@ impl MainWindowUi {
     }
 
     fn make<E: MainWindowEvents + 'static>(main: bool, events: E) -> HWND {
+        let (hwnd, host) = Self::make_host(main, events);
+        // The window's program lives as long as the program does.
+        std::mem::forget(host);
+        hwnd
+    }
+
+    fn make_host<E: MainWindowEvents + 'static>(main: bool, events: E) -> (HWND, Rc<RefCell<Host<E>>>) {
         form::start();
         let (hwnd, area) = form::window("MainWindow", t("ส\u{e31}\u{e48}งกาแฟ"), (420, 420), main);
         form::stack_when_narrow(area);
@@ -263,8 +274,6 @@ impl MainWindowUi {
             let Host { ui, events } = &mut *h;
             events.loaded(ui);
         }
-        // The page keeps the window's program as long as it is open.
-        std::mem::forget(host);
-        hwnd
+        (hwnd, host)
     }
 }

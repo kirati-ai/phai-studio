@@ -109,12 +109,23 @@ mod main_window_ui;
      NumericUpDown ค่า/ขอบเขต, TextBox `select`/`selection_*`/`selected_text`/`paste_text` (ตำแหน่ง UTF-16 เท่า Windows),
      `invoke` (`Invoker` ส่งงานจาก thread อื่นให้รันบน thread ของโปรแกรมทีละ tick สูงสุด 256 งาน, หน้าต่างปิดแล้วไม่รับ),
      `title`/`set_title`/`set_item_text`/`relabel` ที่ Studio เขียนใน Ui, `props::copy_headers`, `win::show(ui.toolbar)` ซ่อนปุ่มของ
-     toolbar, toolbar กินที่บนก่อน control ที่ dock และ split ที่ dock ใต้มันพา control ในช่องไปด้วย; `show`/`show_dialog` ของหน้าต่าง
-     ที่สองบอกว่ายังไม่มีบน Linux แล้วตอบ Cancel (`form::second_window`)
-- **ยังไม่ได้** (ล2 ที่เหลือ): หน้าต่างที่สอง (dialog ที่มี control ของมันเอง: id ชนกันใน Live ของหน้าต่างเดียว); `paint`/`print`; ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
+     toolbar, toolbar กินที่บนก่อน control ที่ dock และ split ที่ dock ใต้มันพา control ในช่องไปด้วย
+  10. **หน้าต่างที่สอง** (2026-12-17): แต่ละหน้าต่างมี control และ `Live` ของมันเอง (`World::lives` ตาม handle ของหน้าต่าง;
+     `with_live` ทำกับหน้าต่างของ control ที่เรียกล่าสุด) id เดียวกันในสองหน้าต่างเป็นคนละตัว; `form::show` เปิดหน้าต่างของมันเอง
+     (thread ของมันเอง, phai-app: Wayland หรือหน้าต่างของ Windows ที่ owner คือหน้าต่างเจ้าของ อยู่กลางเจ้าของ) แล้วไปต่อทันที,
+     `form::show_dialog` รอคำตอบแบบ message_box (thread ของโปรแกรมรับคำจากทุกหน้าต่างทาง channel เดียว, ไม่มีวงซ้อนในวงของ
+     หน้าต่าง) หน้าต่างอื่นไม่รับคลิก/ปุ่ม (`Program::inert`) แต่ยังวาด; method ของ dialog แก้ control ของหน้าต่างเจ้าของได้
+     (หน้าต่างที่รออยู่ให้ยืม `Live` แล้วได้คืนเมื่อ method จบ); ปุ่มที่มี DialogResult ปิดหน้าต่างด้วยคำตอบนั้น, Enter/Escape
+     คือ AcceptButton/CancelButton; หน้าต่างปิดแล้วคืนทุกอย่าง (ช่องของ control ใช้ซ้ำ, handler, timer, เมนู, grid, tree; ฟอร์มที่
+     วาดเหมือนเดิมใช้ตัวเดิม) เปิดปิดกี่ครั้งก็ไม่โต; Studio เขียน `show`/`show_dialog`/`show_dialog_for` ด้วย `make_host`;
+     `PHAI_PICTURE_MENU=id` เลือกเมนูก่อนวาดภาพ หน้าต่างที่มันเปิดได้ภาพ `<out>-<Form>.png`. ledger มีหน้าต่างที่สอง
+     `entry_dialog.phf` (เพิ่มรายการ...)
+- **ยังไม่ได้** (ล2 ที่เหลือ): หน้าต่างที่สองบน Phai Desktop ยังไม่ผูกกับเจ้าของ (xdg_toplevel.set_parent ข้าม connection
+  ไม่ได้: แต่ละหน้าต่างเป็น connection ของมันเอง) และไม่ได้อยู่กลางเจ้าของ; ปิดหน้าต่างหลักด้วย × ระหว่าง dialog เปิดอยู่ปิดโปรแกรม
+  (Windows ไม่ยอมให้ปิด); FormClosing ของหน้าต่างที่สอง; `paint`/`print`; ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
   ยังไม่มีแถบให้กด), แถวท้าย/ผลรวม (footer), ช่องติ๊กและ combo ในเซลล์, กล่อง find ของมันเอง, เลื่อนซ้ายขวาเมื่อคอลัมน์กว้างเกิน,
   export_pdf/print_preview (รอรายงานบน Linux); ของ TreeView - BeforeExpand (ต้องมี event ที่มีอาร์กิวเมนต์บน Linux), ปุ่ม ← → เปิด
-  ปิดกิ่ง, ช่องติ๊ก, ลากวาง; ของ SplitContainer - เปลี่ยน Orientation ตอนรัน, FixedPanel; ของ toolbar - คำใบ้เมื่อชี้, เส้นคั่น, คำใต้ไอคอน (ToolbarText below), CheckedChanged; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
+  ปิดกิ่ง, ช่องติ๊ก, ลากวาง; ของ SplitContainer - เปลี่ยน Orientation ตอนรัน, FixedPanel; ของ toolbar - คำใบ้เมื่อชี้, เส้นคั่น, คำใต้ไอคอน (ToolbarText below), CheckedChanged; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ; ยังไม่ได้รันบนเครื่อง Linux จริง
   (Phai Desktop ใน VM); ตัวติดตั้ง Studio ยังไม่มี phai-ui-os และ phai-app (ใช้ได้จาก repository นี้)
 - phai-app ยังอยู่ใน phai-os (ใช้ phai-wayland, phai-display, phai-input ของ phai-os และ session อื่นกำลังแก้ win.rs อยู่):
   phai-ui-os ใช้ด้วย path แบบที่ phai-data ใช้ phai-ssh; ย้ายเข้า Studio เมื่อเจ้านายสั่ง

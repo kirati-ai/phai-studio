@@ -3,7 +3,7 @@
 //! Here they are kept in this thread's [`World`] and drawn by phai-surface when the window runs.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use phai_surface::Live;
 
@@ -84,17 +84,21 @@ pub(crate) struct Ctl {
     pub page: Option<(String, usize)>,
     /// Hidden by the program (Visible = false), whatever page is shown.
     pub code_hidden: bool,
+    /// A tab control whose tabs are not shown (TabStrip off): its pages are, the program choosing which.
+    pub no_strip: bool,
 }
 
 impl Ctl {
     pub(crate) fn new(window: u32, kind: &str, id: &str, class: &str, text: &str, place: Place) -> Ctl {
-        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false }
+        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false }
     }
 }
 
 type Handler = Box<dyn FnMut()>;
 
 pub(crate) struct TimerState {
+    /// The window it ticks in: its method runs when that window's time comes.
+    pub window: u32,
     pub ms: u32,
     pub running: bool,
     pub next: std::time::Instant,
@@ -104,70 +108,198 @@ pub(crate) struct TimerState {
 /// Every window and control of this thread, what they hold and what they do.
 #[derive(Default)]
 pub(crate) struct World {
-    /// Handle `n` is `ctls[n - 1]`.
+    /// Handle `n` is `ctls[n - 1]`; a closed window's slots are made again for the next ([`forget_window`]).
     pub ctls: Vec<Ctl>,
-    /// What changes while the form is shown. `None` while the window has it (phai-app's
-    /// `Program`); it is lent back here whenever the program's code runs.
-    pub live: Option<Live>,
+    /// The handles of slots a closed window left, to be used again.
+    pub free: Vec<u32>,
+    /// What each window shows (by the window's handle), here while it is not shown or while the program's
+    /// code runs; while its window has it (phai-app's `Program`), it is lent back here whenever the program's
+    /// code needs it (`host`). Each window its own: two windows' controls with the same id are two.
+    pub lives: HashMap<u32, Live>,
+    /// The window [`with_live`] works on: that of the control named last ([`ctl_of`], [`with_ctl`]), or of the
+    /// window whose event runs.
+    pub at: u32,
     /// (control, event) - "click", "change", "input" - and what runs.
     pub handlers: HashMap<(u32, String), Option<Handler>>,
     pub timers: Vec<TimerState>,
-    /// Run once the window is on the screen.
-    pub after_shown: Vec<Box<dyn FnOnce()>>,
-    /// The main window is to close.
-    pub quit: bool,
+    /// Run once the window (the first of each pair) is on the screen.
+    pub after_shown: Vec<(u32, Box<dyn FnOnce()>)>,
+    /// The windows to close.
+    pub quitting: HashSet<u32>,
     /// One of the program's methods is running ([`fire`]).
     pub firing: bool,
     /// Events the program's own code raised while its method ran, to run after it.
     pub later: Vec<(u32, String)>,
     /// Each window's answer, set by [`close_with`].
     pub results: HashMap<u32, DialogResult>,
+    /// Each button's DialogResult (by its handle): clicked, after its method, its window closes with it.
+    pub button_results: HashMap<u32, DialogResult>,
+    /// Each window's AcceptButton and CancelButton (Enter and Escape), by their handles.
+    pub defaults: HashMap<u32, (Option<u32>, Option<u32>)>,
     /// What runs work handed to a window from another thread ([`crate::os::invoke`]), by the window.
     pub invokers: HashMap<u32, (u64, Box<dyn FnMut(crate::os::invoke::Work) -> Option<crate::os::invoke::Work>>)>,
 }
 
 thread_local! {
-    pub(crate) static WORLD: RefCell<World> = RefCell::new(World { live: Some(Live::default()), ..Default::default() });
+    pub(crate) static WORLD: RefCell<World> = RefCell::new(World::default());
 }
 
-/// The control `h` names: (kind, id), if there is one.
+/// The window slot `i` (a handle less one) is of: a window's own handle, its inside's window, a control's.
+fn window_at(ctls: &[Ctl], i: usize) -> u32 {
+    match ctls.get(i) {
+        Some(c) if c.kind == "form" => i as u32 + 1,
+        Some(c) => c.window,
+        None => 0,
+    }
+}
+
+/// The window control `h` is in (a window: itself; its inside: the window); 0 when there is no such control.
+pub(crate) fn window_of(h: HWND) -> u32 {
+    WORLD.with(|w| window_at(&w.borrow().ctls, (h.0 as usize).wrapping_sub(1)))
+}
+
+/// The control `h` names: (kind, id), if there is one. What [`with_live`] works on is its window's from now.
 pub(crate) fn ctl_of(h: HWND) -> Option<(String, String)> {
-    WORLD.with(|w| w.borrow().ctls.get((h.0 as usize).wrapping_sub(1)).map(|c| (c.kind.clone(), c.id.clone())))
-}
-
-/// Something of control `h`'s own.
-pub(crate) fn with_ctl<R>(h: HWND, f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
-    WORLD.with(|w| w.borrow_mut().ctls.get_mut((h.0 as usize).wrapping_sub(1)).map(f))
-}
-
-/// The handle of the control of window `window` (or any) with `id`.
-pub(crate) fn handle_of(id: &str) -> Option<HWND> {
-    WORLD.with(|w| w.borrow().ctls.iter().position(|c| c.id == id && c.window != 0).map(|i| HWND(i as u32 + 1)))
-}
-
-/// What is shown now, to read or change. The program's code runs only while the window has lent
-/// it back (see `host`), so it is here; if not (a thread with no window), a fresh one is made.
-pub(crate) fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> R {
     WORLD.with(|w| {
         let mut w = w.borrow_mut();
-        f(w.live.get_or_insert_with(Live::default))
+        let i = (h.0 as usize).wrapping_sub(1);
+        let c = w.ctls.get(i).filter(|c| !c.kind.is_empty()).map(|c| (c.kind.clone(), c.id.clone()))?;
+        w.at = window_at(&w.ctls, i);
+        Some(c)
     })
+}
+
+/// Something of control `h`'s own. What [`with_live`] works on is its window's from now.
+pub(crate) fn with_ctl<R>(h: HWND, f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let i = (h.0 as usize).wrapping_sub(1);
+        if w.ctls.get(i).is_none_or(|c| c.kind.is_empty()) {
+            return None;
+        }
+        w.at = window_at(&w.ctls, i);
+        w.ctls.get_mut(i).map(f)
+    })
+}
+
+/// The handle of the control with `id` in the window [`with_live`] works on (the window whose event runs).
+pub(crate) fn handle_of(id: &str) -> Option<HWND> {
+    WORLD.with(|w| {
+        let w = w.borrow();
+        w.ctls.iter().position(|c| c.id == id && c.window == w.at && c.kind != "area" && !c.kind.is_empty()).map(|i| HWND(i as u32 + 1))
+    })
+}
+
+/// The window [`with_live`] works on from now: the window whose event runs.
+pub(crate) fn set_at(window: u32) {
+    WORLD.with(|w| w.borrow_mut().at = window);
+}
+
+/// The window [`with_live`] works on now.
+pub(crate) fn at() -> u32 {
+    WORLD.with(|w| w.borrow().at)
+}
+
+/// What the window of the control named last shows, to read or change ([`ctl_of`]). The program's code runs
+/// while its window has lent what it shows back here (`host`); another window's is asked for when its window
+/// has it ([`crate::os::host::fetch`]). A window not shown yet keeps its own here from the start.
+pub(crate) fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> R {
+    crate::os::host::fetch(at());
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let at = w.at;
+        f(w.lives.entry(at).or_default())
+    })
+}
+
+/// A slot for `c`: one a closed window left, or a new one at the end. Its handle.
+fn alloc(w: &mut World, c: Ctl) -> HWND {
+    match w.free.pop() {
+        Some(h) => {
+            w.ctls[h as usize - 1] = c;
+            HWND(h)
+        }
+        None => {
+            w.ctls.push(c);
+            HWND(w.ctls.len() as u32)
+        }
+    }
+}
+
+/// Window `window` has closed: what it had here is let go - its controls' slots (used again by the next window),
+/// their methods, its timers, what was to run when it was shown, what it shows, its menus, grids and trees -
+/// so windows opened and closed again and again take no more each time.
+pub(crate) fn forget_window(window: u32) {
+    if window == 0 {
+        return;
+    }
+    let gone: Vec<u32> = WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let mine: Vec<u32> = (0..w.ctls.len()).filter(|i| window_at(&w.ctls, *i) == window && !w.ctls[*i].kind.is_empty()).map(|i| i as u32 + 1).collect();
+        for h in &mine {
+            w.ctls[*h as usize - 1] = Ctl::new(0, "", "", "", "", Place { x: 0, y: 0, w: 0, h: 0, anchor: "", dock: "none", within: (0, 0), phone: "read" });
+        }
+        w.free.extend(mine.iter().rev());
+        let set: HashSet<u32> = mine.iter().copied().collect();
+        w.handlers.retain(|(h, _), _| !set.contains(h));
+        w.later.retain(|(h, _)| !set.contains(h));
+        for t in w.timers.iter_mut().filter(|t| t.window == window) {
+            t.running = false;
+            t.tick = None;
+        }
+        w.after_shown.retain(|(win, _)| *win != window);
+        w.lives.remove(&window);
+        w.results.retain(|h, _| *h == window || !set.contains(h));
+        w.button_results.retain(|h, _| !set.contains(h));
+        w.defaults.remove(&window);
+        w.quitting.remove(&window);
+        mine
+    });
+    crate::os::invoke::gone(HWND(window));
+    crate::os::menu::forget(HWND(window), &gone);
+    crate::os::popup::forget(HWND(window));
+    for h in gone {
+        crate::os::grid::forget(HWND(h));
+        crate::os::tree::forget(HWND(h));
+    }
 }
 
 /// Before the first window: nothing to do here (the page's style sheet on the web).
 pub fn start() {}
 
 /// A window: its handle and the handle of its inside, where its controls go.
+/// Each window has its own controls and what it shows: the same ids in two windows are two controls.
 pub fn window(name: &str, title: &str, size: (i32, i32), _main: bool) -> (HWND, HWND) {
     let place = Place { x: 0, y: 0, w: size.0, h: size.1, anchor: "", dock: "none", within: size, phone: "read" };
     let make = |kind: &str, window: u32| Ctl::new(window, kind, name, "", title, place);
     WORLD.with(|w| {
         let mut w = w.borrow_mut();
-        w.ctls.push(make("form", 0));
-        let hwnd = HWND(w.ctls.len() as u32);
-        w.ctls.push(make("area", 0));
-        (hwnd, HWND(w.ctls.len() as u32))
+        let hwnd = alloc(&mut w, make("form", 0));
+        // a slot used before: nothing of the window that had it
+        w.results.remove(&hwnd.0);
+        let area = alloc(&mut w, make("area", hwnd.0));
+        w.lives.insert(hwnd.0, Live::default());
+        w.at = hwnd.0;
+        (hwnd, area)
     })
+}
+
+/// Button `h`'s DialogResult: clicked, after its method, its window closes with this answer (WinForms'
+/// Button.DialogResult).
+pub fn set_dialog_result(h: HWND, r: DialogResult) {
+    WORLD.with(|w| {
+        w.borrow_mut().button_results.insert(h.0, r);
+    });
+}
+
+/// The window's AcceptButton (Enter) and CancelButton (Escape): pressed where nothing else takes the key,
+/// clicked as by the mouse (as Phai's Windows forms do).
+pub fn set_default_buttons(hwnd: HWND, accept: Option<HWND>, cancel: Option<HWND>) {
+    let window = window_of(hwnd);
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        w.defaults.insert(window, (accept.map(|h| h.0), cancel.map(|h| h.0)));
+    });
 }
 
 /// A narrow screen stacks a web page's controls; a window here keeps the form's places.
@@ -175,11 +307,11 @@ pub fn stack_when_narrow(_area: HWND) {}
 
 /// A control of `kind` in the window whose inside is `area`, at `p`.
 pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Place) -> HWND {
-    let window = HWND(area.0.saturating_sub(1));
+    let window = window_of(area);
     let h = WORLD.with(|w| {
         let mut w = w.borrow_mut();
-        w.ctls.push(Ctl::new(window.0, kind, id, class, text, p));
-        HWND(w.ctls.len() as u32)
+        w.at = window;
+        alloc(&mut w, Ctl::new(window, kind, id, class, text, p))
     });
     with_live(|l| match kind {
         "edit" | "textarea" | "richtext" | "masked" | "number" => {
@@ -279,8 +411,10 @@ pub fn set_checked(h: HWND, on: bool) {
 pub(crate) fn group_of(h: HWND) -> Vec<String> {
     WORLD.with(|w| {
         let w = w.borrow();
-        let Some(g) = w.ctls.get((h.0 as usize).wrapping_sub(1)).and_then(|c| c.group.clone()) else { return Vec::new() };
-        w.ctls.iter().filter(|c| c.group.as_ref() == Some(&g)).map(|c| c.id.clone()).collect()
+        let Some(c) = w.ctls.get((h.0 as usize).wrapping_sub(1)) else { return Vec::new() };
+        let Some(g) = c.group.clone() else { return Vec::new() };
+        let window = c.window;
+        w.ctls.iter().filter(|c| c.window == window && c.group.as_ref() == Some(&g)).map(|c| c.id.clone()).collect()
     })
 }
 
@@ -330,14 +464,16 @@ pub(crate) fn select_page(tabs: &str, page: usize) -> bool {
 /// Each control hidden or shown as the program and the pages shown say: hidden by the program, or on a
 /// page not shown (or on a tab control that is itself hidden or on a page not shown).
 pub(crate) fn show_pages() {
+    crate::os::host::fetch(at());
     WORLD.with(|w| {
         let mut w = w.borrow_mut();
-        let World { ctls, live, .. } = &mut *w;
-        let Some(live) = live.as_mut() else { return };
-        if ctls.iter().all(|c| c.page.is_none()) {
+        let window = w.at;
+        let World { ctls, lives, .. } = &mut *w;
+        if ctls.iter().all(|c| c.window != window || c.page.is_none()) {
             return;
         }
-        let at: HashMap<&str, usize> = ctls.iter().enumerate().filter(|(_, c)| c.window != 0).map(|(i, c)| (c.id.as_str(), i)).collect();
+        let live = lives.entry(window).or_default();
+        let at: HashMap<&str, usize> = ctls.iter().enumerate().filter(|(_, c)| c.window == window && c.kind != "area").map(|(i, c)| (c.id.as_str(), i)).collect();
         // a page within a page within... a few deep; a tab control on its own page (a form gone wrong) stops
         let off = |c: &Ctl| {
             let mut c = c;
@@ -356,7 +492,7 @@ pub(crate) fn show_pages() {
             }
             false
         };
-        let hide: Vec<(String, bool)> = ctls.iter().filter(|c| c.window != 0).map(|c| (c.id.clone(), off(c))).collect();
+        let hide: Vec<(String, bool)> = ctls.iter().filter(|c| c.window == window && c.kind != "area").map(|c| (c.id.clone(), off(c))).collect();
         for (id, off) in hide {
             if off {
                 live.hidden.insert(id);
@@ -477,14 +613,19 @@ fn run_one(key: &(u32, String)) {
 
 /// Runs `f` once the window is on the screen (Shown).
 pub fn after_shown(f: impl FnOnce() + 'static) {
-    WORLD.with(|w| w.borrow_mut().after_shown.push(Box::new(f)));
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let at = w.at;
+        w.after_shown.push((at, Box::new(f)));
+    });
 }
 
 /// A timer that calls `f` every `ms` milliseconds while it runs.
 pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::os::ctl::Timer {
     let t = WORLD.with(|w| {
         let mut w = w.borrow_mut();
-        w.timers.push(TimerState { ms: ms.max(1), running: false, next: std::time::Instant::now(), tick: Some(Box::new(f)) });
+        let window = w.at;
+        w.timers.push(TimerState { window, ms: ms.max(1), running: false, next: std::time::Instant::now(), tick: Some(Box::new(f)) });
         crate::os::ctl::Timer(w.timers.len() - 1)
     });
     if on {
@@ -493,11 +634,12 @@ pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::os::ctl::Ti
     t
 }
 
-/// Closes window `root`: the main window closes and the program ends.
+/// Closes window `root` (or the window a control `root` is in): the main window closing ends the program.
 pub fn close(root: HWND) {
     // work other threads hand it from now on is refused
     crate::os::invoke::gone(root);
-    quit();
+    let window = window_of(root);
+    WORLD.with(|w| w.borrow_mut().quitting.insert(window));
 }
 
 /// The key in `live.text` of the window's title when the program has changed it ([`set_title`]).
@@ -506,8 +648,9 @@ pub(crate) const TITLE: &str = "__title";
 /// Sets the window's answer and closes it - a button with a DialogResult, clicked (as on Windows). The main
 /// window closing ends the program.
 pub fn close_with(hwnd: HWND, r: DialogResult) {
+    let window = window_of(hwnd);
     WORLD.with(|w| {
-        w.borrow_mut().results.insert(hwnd.0, r);
+        w.borrow_mut().results.insert(window, r);
     });
     close(hwnd);
 }
@@ -519,28 +662,43 @@ pub fn take_result(hwnd: HWND) -> DialogResult {
 
 /// The words in the window's title bar: what the program set last, else the form's.
 pub fn title(hwnd: HWND) -> String {
-    with_live(|l| l.text.get(TITLE).cloned()).filter(|_| crate::os::host::main_window() == Some(hwnd)).or_else(|| with_ctl(hwnd, |c| c.text.clone())).unwrap_or_default()
+    let Some(form) = with_ctl(hwnd, |c| c.text.clone()) else { return String::new() };
+    with_live(|l| l.text.get(TITLE).cloned()).unwrap_or(form)
 }
 
 /// Changes the words in the window's title bar.
 pub fn set_title(hwnd: HWND, s: &str) {
-    if crate::os::host::main_window() == Some(hwnd) {
+    if with_ctl(hwnd, |_| ()).is_some() {
         with_live(|l| l.set_text(TITLE, s));
-    } else {
-        with_ctl(hwnd, |c| c.text = s.to_string());
     }
 }
 
-/// A second window (a dialog) asked for: on Linux a form has one window yet (docs/linux-plan.md, ล2's
-/// "a second window"), so the person is told so in words, and the program's code goes on as after Cancel.
-/// Its controls are not made: they would take the place of the main window's with the same ids.
-pub fn second_window(title: &str) {
-    message_box(HWND(0), &crate::text::tf("\"{0}\" is not on Linux yet: Phai's windows on Linux show one window at a time for now.", &[&title]), title, MessageBoxButtons::Ok, MessageBoxIcon::Information);
+/// Shows window `hwnd` (made by its form's `make`) beside `owner` and returns at once - WinForms' `Show()`:
+/// a window of its own, its controls its own (the same ids as another window's are other controls). `keep` (its
+/// form's program and controls) is kept while it is open and let go when it closes.
+pub fn show(owner: HWND, hwnd: HWND, keep: Box<dyn std::any::Any>) {
+    crate::os::host::open(owner, hwnd, false, Some(keep));
 }
 
-/// The main window is to close.
+/// Shows window `hwnd` over `owner` and waits until it closes, `owner` (and the program's other windows) taking
+/// no clicks or keys meanwhile - WinForms' `ShowDialog()`: the program's code here waits as it does for a
+/// message box, the windows going on. The answer of the button that closed it ([`close_with`]), or `Cancel`.
+pub fn show_dialog(owner: HWND, hwnd: HWND) -> DialogResult {
+    crate::os::host::open(owner, hwnd, true, None);
+    take_result(hwnd)
+}
+
+/// A window that cannot be shown on Linux yet (Phai DB Studio's diagram, drawn with Windows' painter): the person
+/// is told so in words, and the program's code goes on as after Cancel.
+pub fn second_window(title: &str) {
+    message_box(HWND(0), &crate::text::tf("\"{0}\" is not on Linux yet.", &[&title]), title, MessageBoxButtons::Ok, MessageBoxIcon::Information);
+}
+
+/// The main window is to close, and with it the program ([`crate::os::app::exit_app`]).
 pub(crate) fn quit() {
-    WORLD.with(|w| w.borrow_mut().quit = true);
+    if let Some(main) = crate::os::host::main_window() {
+        WORLD.with(|w| w.borrow_mut().quitting.insert(main.0));
+    }
 }
 
 /// The words of a message box's buttons, and what each answers: the last is the main one.

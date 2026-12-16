@@ -1,0 +1,52 @@
+# Phai Studio form - docs/phaiform.md
+# The ledger's second window (docs/linux-plan.md ล2): an entry asked for over the main window, its OK
+# and Cancel the form's AcceptButton and CancelButton, the same program on Windows and on Linux.
+format = 1
+
+[form]
+name = "EntryDialog"
+title = "เพิ่มรายการ"
+size = [340, 176]
+accept_button = "ok"
+cancel_button = "cancel"
+
+[[control]]
+kind = "label"
+id = "what_label"
+text = "รายการ"
+bounds = [16, 18, 80, 24]
+
+[[control]]
+kind = "edit"
+id = "what"
+bounds = [100, 14, 220, 30]
+anchor = "left top right"
+
+[[control]]
+kind = "label"
+id = "amount_label"
+text = "จำนวน"
+bounds = [16, 60, 80, 24]
+
+[[control]]
+kind = "edit"
+id = "amount"
+bounds = [100, 56, 120, 30]
+placeholder = "0.00"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "ตกลง"
+bounds = [124, 124, 96, 34]
+anchor = "right bottom"
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "ยกเลิก"
+bounds = [228, 124, 96, 34]
+anchor = "right bottom"
+dialog_result = "cancel"

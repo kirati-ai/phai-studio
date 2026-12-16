@@ -47,7 +47,7 @@ fn start(initial: &str) -> PathBuf {
 /// How many rows of folders and files fit the main window (the dialog lies in it): what its other parts
 /// leave, `fixed` pixels of the form's, a row 26; from 3 to 10.
 fn list_rows(fixed: i32) -> usize {
-    let h = crate::os::host::main_window().and_then(|w| crate::os::form::with_ctl(w, |c| c.place.h)).unwrap_or(600);
+    let h = crate::os::host::serving().or_else(crate::os::host::main_window).and_then(|w| crate::os::form::with_ctl(w, |c| c.place.h)).unwrap_or(600);
     ((h - fixed) / 26).clamp(3, 10) as usize
 }
 

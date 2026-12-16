@@ -292,6 +292,16 @@ pub trait Program {
     fn busy(&self) -> bool {
         false
     }
+    /// Whether the window takes no clicks or keys now (it is still drawn, moved and closed): a window under one
+    /// of its program's dialogs (`show_dialog`), as Windows disables a modal dialog's owner.
+    fn inert(&self) -> bool {
+        false
+    }
+    /// The system's handle of the window that owns this one (a dialog's owner: it stays over it, and goes with
+    /// it), 0 for none. Windows only for now (on Phai Desktop each window is a toplevel of its own).
+    fn owner(&self) -> isize {
+        0
+    }
     /// Called many times a second: work that waits (saving after the typing stops). True when
     /// the window should be drawn again.
     fn tick(&mut self) -> bool {
@@ -2325,6 +2335,10 @@ mod run_unix {
                         dirty |= moved(prog, units(w, h, fit), -1, -1);
                     }
                     // the mouse's side buttons: back and forward, as Windows' WM_APPCOMMAND
+                    // a window under one of its program's dialogs: no presses, wheels or keys (let go still: nothing stays held)
+                    ("wl_pointer", "button") if prog.inert() && e.uint(3) == 1 => {}
+                    ("wl_pointer", "axis") if prog.inert() => {}
+                    ("wl_keyboard", "key") if prog.inert() && e.uint(3) != 0 => {}
                     ("wl_pointer", "button") if crate::sys::AppCommand::from_evdev(e.uint(2)).is_some() => {
                         if e.uint(3) == 1 {
                             dirty |= crate::sys::AppCommand::from_evdev(e.uint(2)).is_some_and(|c| prog.app_command(c));

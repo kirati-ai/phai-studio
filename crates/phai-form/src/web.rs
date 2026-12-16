@@ -511,26 +511,29 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w);
     if os {
-        // One window at a time on Linux yet (docs/linux-plan.md): a second one is told so, not made (its
-        // controls would take the main window's place where their ids are the same).
-        let title = format!("t({})", lit(&f.form.title));
-        let _ = writeln!(w, "    /// Shows this window beside the main one - as `Show()`. Not on Linux yet: the person is told so.");
-        let _ = writeln!(w, "    pub fn show<E: {events} + 'static>(_owner: HWND, _events: E) -> HWND {{");
-        let _ = writeln!(w, "        form::second_window({title});");
-        let _ = writeln!(w, "        HWND::default()");
+        // A window of its own on Linux too, its controls its own (the same ids as another window's are other
+        // controls): phai_ui::form::show and show_dialog.
+        let _ = writeln!(w, "    /// Shows this window beside `owner` (another window of the program) and returns at once, as `Show()`");
+        let _ = writeln!(w, "    /// in WinForms. Closing it leaves the program running.");
+        let _ = writeln!(w, "    pub fn show<E: {events} + 'static>(owner: HWND, events: E) -> HWND {{");
+        let _ = writeln!(w, "        let (hwnd, host) = Self::make_host(false, events);");
+        let _ = writeln!(w, "        form::show(owner, hwnd, Box::new(host));");
+        let _ = writeln!(w, "        hwnd");
         let _ = writeln!(w, "    }}");
         let _ = writeln!(w);
-        let _ = writeln!(w, "    /// Shows this window over its owner and waits - as `ShowDialog()`. Not on Linux yet: the person is");
-        let _ = writeln!(w, "    /// told so, and the answer is `Cancel`, as a window closed without an answer.");
-        let _ = writeln!(w, "    pub fn show_dialog<E: {events} + 'static>(_owner: HWND, _events: E) -> form::DialogResult {{");
-        let _ = writeln!(w, "        form::second_window({title});");
-        let _ = writeln!(w, "        form::DialogResult::Cancel");
+        let _ = writeln!(w, "    /// Shows this window over `owner` and waits until it is closed, `owner` taking no input meanwhile -");
+        let _ = writeln!(w, "    /// as `ShowDialog()` in WinForms. What it answers: the DialogResult of the button that closed it, or");
+        let _ = writeln!(w, "    /// `Cancel`.");
+        let _ = writeln!(w, "    pub fn show_dialog<E: {events} + 'static>(owner: HWND, events: E) -> form::DialogResult {{");
+        let _ = writeln!(w, "        Self::show_dialog_for(owner, events).0");
         let _ = writeln!(w, "    }}");
         let _ = writeln!(w);
-        let _ = writeln!(w, "    /// As [`Self::show_dialog`], `events` given back when the window has closed. Not on Linux yet.");
-        let _ = writeln!(w, "    pub fn show_dialog_for<E: {events} + 'static>(_owner: HWND, _events: E) -> (form::DialogResult, Option<E>) {{");
-        let _ = writeln!(w, "        form::second_window({title});");
-        let _ = writeln!(w, "        (form::DialogResult::Cancel, None)");
+        let _ = writeln!(w, "    /// As [`Self::show_dialog`], `events` given back when the window has closed - to read what was typed");
+        let _ = writeln!(w, "    /// in it, as a WinForms form's fields after `ShowDialog()`.");
+        let _ = writeln!(w, "    pub fn show_dialog_for<E: {events} + 'static>(owner: HWND, events: E) -> (form::DialogResult, Option<E>) {{");
+        let _ = writeln!(w, "        let (hwnd, host) = Self::make_host(false, events);");
+        let _ = writeln!(w, "        let answer = form::show_dialog(owner, hwnd);");
+        let _ = writeln!(w, "        (answer, Rc::try_unwrap(host).ok().map(|h| h.into_inner().events))");
         let _ = writeln!(w, "    }}");
         let _ = writeln!(w);
     } else {
@@ -611,7 +614,19 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     if os {
         os_methods(w, f, &ui, &events, &shown, !ids.is_empty());
     }
-    let _ = writeln!(w, "    fn make<E: {events} + 'static>(main: bool, events: E) -> HWND {{");
+    if os {
+        // the window's program kept by whoever shows it (a dialog's given back when it closes)
+        let _ = writeln!(w, "    fn make<E: {events} + 'static>(main: bool, events: E) -> HWND {{");
+        let _ = writeln!(w, "        let (hwnd, host) = Self::make_host(main, events);");
+        let _ = writeln!(w, "        // The window's program lives as long as the program does.");
+        let _ = writeln!(w, "        std::mem::forget(host);");
+        let _ = writeln!(w, "        hwnd");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+        let _ = writeln!(w, "    fn make_host<E: {events} + 'static>(main: bool, events: E) -> (HWND, Rc<RefCell<Host<E>>>) {{");
+    } else {
+        let _ = writeln!(w, "    fn make<E: {events} + 'static>(main: bool, events: E) -> HWND {{");
+    }
     let _ = writeln!(w, "        form::start();");
     let _ = writeln!(w, "        let (hwnd, area) = form::window({}, t({}), ({}, {}), main);", lit(name), lit(&f.form.title), f.form.size[0], f.form.size[1]);
     // PhoneLayout: stacked on a narrow screen unless the form says zoom.
@@ -683,6 +698,10 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
             Kind::Tabs => {
                 let pages = c.tabs.iter().map(|s| format!("t({})", lit(s))).collect::<Vec<_>>().join(", ");
                 let _ = writeln!(w, "        form::set_tabs({}, area, &[{pages}]);", c.id);
+                // TabStrip off: its pages chosen by the program (on Linux as on Windows; a page still has its tabs)
+                if os && !c.flag("tab_strip", true) {
+                    let _ = writeln!(w, "        phai_ui::props::tab_strip({}, false);", c.id);
+                }
             }
             Kind::Edit if c.password == Some(true) => {
                 let _ = writeln!(w, "        form::set_password({});", c.id);
@@ -880,6 +899,23 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "        let host = Rc::new(RefCell::new(Host {{ ui, events }}));");
     let _ = writeln!(w, "        let _ = me.set(Rc::downgrade(&host));");
     if os {
+        // a button's DialogResult closes its window with it; Enter and Escape click the form's AcceptButton and
+        // CancelButton, as on Windows
+        for c in shown.iter().filter(|c| c.kind == Kind::Button) {
+            if let Some(r) = c.word("dialog_result").filter(|r| *r != "none" && !r.is_empty()) {
+                let answer = r[..1].to_uppercase() + &r[1..];
+                let _ = writeln!(w, "        form::set_dialog_result(host.borrow().ui.{}.hwnd(), form::DialogResult::{answer});", c.id);
+            }
+        }
+        let button = |which: &str| {
+            f.form.word(which).filter(|b| shown.iter().any(|c| c.kind == Kind::Button && c.id == *b)).map(|b| format!("Some(host.borrow().ui.{b}.hwnd())")).unwrap_or_else(|| "None".to_string())
+        };
+        let (accept, cancel) = (button("accept_button"), button("cancel_button"));
+        if accept != "None" || cancel != "None" {
+            let _ = writeln!(w, "        form::set_default_buttons(hwnd, {accept}, {cancel});");
+        }
+    }
+    if os {
         // work other threads hand the window (begin_invoke): run with the program and its controls, or given
         // back while one of the program's methods has them
         let _ = writeln!(w, "        {{");
@@ -908,9 +944,13 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         let _ = writeln!(w, "        let mut shown = call(&me, |e: &mut E, ui: &{ui}| e.{h}(ui));");
         let _ = writeln!(w, "        form::after_shown(move || shown());");
     }
-    let _ = writeln!(w, "        // The page keeps the window's program as long as it is open.");
-    let _ = writeln!(w, "        std::mem::forget(host);");
-    let _ = writeln!(w, "        hwnd");
+    if os {
+        let _ = writeln!(w, "        (hwnd, host)");
+    } else {
+        let _ = writeln!(w, "        // The page keeps the window's program as long as it is open.");
+        let _ = writeln!(w, "        std::mem::forget(host);");
+        let _ = writeln!(w, "        hwnd");
+    }
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w, "}}");
     o

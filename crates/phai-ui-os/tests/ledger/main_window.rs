@@ -1,6 +1,9 @@
 //! MainWindow: what its controls do. The same code on Windows and on Linux.
 
+use crate::entry_dialog::EntryDialog;
+use crate::entry_dialog_ui::EntryDialogUi;
 use crate::main_window_ui::{MainWindowEvents, MainWindowUi};
+use phai_ui::form::DialogResult;
 use phai_ui::prelude::*;
 
 #[derive(Default)]
@@ -119,6 +122,17 @@ impl MainWindowEvents for MainWindow {
         self.balance = 0;
         ui.balance.set_text(&tf("ยอดคงเหลือ {0} บาท", &[&self.balance]));
         ui.status.set_part_text(0, "ถอนแล้ว");
+    }
+
+    fn add_entry(&mut self, ui: &MainWindowUi) {
+        // a window of its own over this one: this one takes no clicks until it closes, then its answer
+        match EntryDialogUi::show_dialog_for(ui.hwnd, EntryDialog::default()) {
+            (DialogResult::Ok, Some(e)) => {
+                ui.entries.rows_add(&[&e.what, "2026-12-17", &e.amount.to_string()]);
+                ui.status.set_part_text(0, &tf("เพิ่ม {0}", &[&e.what]));
+            }
+            _ => ui.status.set_part_text(0, "ไม่ได้เพิ่ม"),
+        }
     }
 
     fn rename_clicked(&mut self, ui: &MainWindowUi) {

@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging as wm;
 pub const TEXTS: &[&str] = &[
     "สม\u{e38}ดบ\u{e31}ญช\u{e35}",
     "&แฟ\u{e49}ม",
+    "เพ\u{e34}\u{e48}มรายการ...",
     "เป\u{e34}ด...",
     "ส\u{e48}งออก...",
     "เล\u{e37}อกโฟลเดอร\u{e4c}...",
@@ -51,25 +52,26 @@ pub const TEXTS: &[&str] = &[
     "พร\u{e49}อม",
 ];
 
-const ID_IMPORT_CLICKED: i32 = 1000;
-const ID_EXPORT_CLICKED: i32 = 1001;
-const ID_FOLDER_CLICKED: i32 = 1002;
-const ID_EXIT_CLICKED: i32 = 1003;
-const ID_STATUS_TOGGLED: i32 = 1004;
-const ID_THAI_CLICKED: i32 = 1005;
-const ID_ENGLISH_CLICKED: i32 = 1006;
-const ID_ACCOUNTS_TOGGLED: i32 = 1007;
-const ID_PRINT_CLICKED: i32 = 1008;
-const ID_PAGE_CHANGED: i32 = 1009;
-const ID_DEPOSIT_CLICKED: i32 = 1010;
-const ID_DEPOSIT_500: i32 = 1011;
-const ID_UNDO_DEPOSIT: i32 = 1012;
-const ID_SECRET: i32 = 1013;
-const ID_RENAME_CLICKED: i32 = 1014;
-const ID_SETTINGS_CLICKED: i32 = 1015;
-const ID_HALVES_MOVED: i32 = 1016;
-const ID_ACCOUNT_CHOSEN: i32 = 1017;
-const ID_ENTRY_EDITED: i32 = 1018;
+const ID_ADD_ENTRY: i32 = 1000;
+const ID_IMPORT_CLICKED: i32 = 1001;
+const ID_EXPORT_CLICKED: i32 = 1002;
+const ID_FOLDER_CLICKED: i32 = 1003;
+const ID_EXIT_CLICKED: i32 = 1004;
+const ID_STATUS_TOGGLED: i32 = 1005;
+const ID_THAI_CLICKED: i32 = 1006;
+const ID_ENGLISH_CLICKED: i32 = 1007;
+const ID_ACCOUNTS_TOGGLED: i32 = 1008;
+const ID_PRINT_CLICKED: i32 = 1009;
+const ID_PAGE_CHANGED: i32 = 1010;
+const ID_DEPOSIT_CLICKED: i32 = 1011;
+const ID_DEPOSIT_500: i32 = 1012;
+const ID_UNDO_DEPOSIT: i32 = 1013;
+const ID_SECRET: i32 = 1014;
+const ID_RENAME_CLICKED: i32 = 1015;
+const ID_SETTINGS_CLICKED: i32 = 1016;
+const ID_HALVES_MOVED: i32 = 1017;
+const ID_ACCOUNT_CHOSEN: i32 = 1018;
+const ID_ENTRY_EDITED: i32 = 1019;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_PAGES: i32 = 2000;
 const CONTROL_BALANCE: i32 = 2001;
@@ -132,6 +134,7 @@ pub struct MainWindowUi {
 pub trait MainWindowEvents {
     /// The window is made and about to show.
     fn loaded(&mut self, ui: &MainWindowUi) {}
+    fn add_entry(&mut self, ui: &MainWindowUi) {}
     fn import_clicked(&mut self, ui: &MainWindowUi) {}
     fn export_clicked(&mut self, ui: &MainWindowUi) {}
     fn folder_clicked(&mut self, ui: &MainWindowUi) {}
@@ -255,6 +258,8 @@ impl MainWindowUi {
         unsafe {
             let bar = wm::CreateMenu().unwrap_or_default();
             let m1 = wm::CreatePopupMenu().unwrap_or_default();
+            let s = wide(&format!("{}{}", t("เพ\u{e34}\u{e48}มรายการ..."), "\tCtrl+N"));
+            let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_ADD_ENTRY as usize, PCWSTR(s.as_ptr()));
             let s = wide(&format!("{}{}", t("เป\u{e34}ด..."), "\tCtrl+O"));
             let _ = wm::AppendMenuW(m1, wm::MF_STRING, ID_IMPORT_CLICKED as usize, PCWSTR(s.as_ptr()));
             let s = wide(&format!("{}{}", t("ส\u{e48}งออก..."), "\tCtrl+E"));
@@ -376,7 +381,7 @@ impl MainWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "import_clicked" => ID_IMPORT_CLICKED, "export_clicked" => ID_EXPORT_CLICKED, "folder_clicked" => ID_FOLDER_CLICKED, "exit_clicked" => ID_EXIT_CLICKED, "status_toggled" => ID_STATUS_TOGGLED, "thai_clicked" => ID_THAI_CLICKED, "english_clicked" => ID_ENGLISH_CLICKED, "accounts_toggled" => ID_ACCOUNTS_TOGGLED, "print_clicked" => ID_PRINT_CLICKED, _ => 0 }
+        match item { "add_entry" => ID_ADD_ENTRY, "import_clicked" => ID_IMPORT_CLICKED, "export_clicked" => ID_EXPORT_CLICKED, "folder_clicked" => ID_FOLDER_CLICKED, "exit_clicked" => ID_EXIT_CLICKED, "status_toggled" => ID_STATUS_TOGGLED, "thai_clicked" => ID_THAI_CLICKED, "english_clicked" => ID_ENGLISH_CLICKED, "accounts_toggled" => ID_ACCOUNTS_TOGGLED, "print_clicked" => ID_PRINT_CLICKED, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -615,6 +620,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
             let (id, code) = (win::loword(w.0) as i32, win::hiword(w.0));
             let Host { ui, events, .. } = host;
             match id {
+                ID_ADD_ENTRY => events.add_entry(ui),
                 ID_IMPORT_CLICKED => events.import_clicked(ui),
                 ID_EXPORT_CLICKED => events.export_clicked(ui),
                 ID_FOLDER_CLICKED => events.folder_clicked(ui),

@@ -85,8 +85,9 @@ struct Menus {
     contexts: HashMap<u32, Context>,
     /// The control whose context menu is open now.
     open: Option<u32>,
-    /// The bars changed since the window was last told.
-    dirty: bool,
+    /// How many times the bars changed; and by window, how many it was told of.
+    changes: u64,
+    told: HashMap<u32, u64>,
 }
 
 thread_local! {
@@ -116,7 +117,7 @@ pub fn menu_bar(window: HWND, menus: Vec<Menu>, chosen: impl FnMut(&String) + 's
         }
         m.bars.retain(|(w, _, _)| *w != window);
         m.bars.push((window, menus, Rc::new(RefCell::new(chosen))));
-        m.dirty = true;
+        m.changes += 1;
     });
 }
 
@@ -134,7 +135,7 @@ pub fn set_item_checked(window: HWND, id: &str, on: bool) {
     MENUS.with(|m| {
         let mut m = m.borrow_mut();
         m.items.entry((window.0, id.to_string())).or_insert((false, true)).0 = on;
-        m.dirty = true;
+        m.changes += 1;
     });
 }
 
@@ -175,7 +176,7 @@ pub fn set_item_text(window: HWND, id: &str, text: &str) {
                 t.label = words;
             }
         }
-        m.dirty = true;
+        m.changes += 1;
     });
 }
 
@@ -184,7 +185,7 @@ pub fn set_item_enabled(window: HWND, id: &str, on: bool) {
     MENUS.with(|m| {
         let mut m = m.borrow_mut();
         m.items.entry((window.0, id.to_string())).or_insert((false, true)).1 = on;
-        m.dirty = true;
+        m.changes += 1;
     });
 }
 
@@ -198,7 +199,7 @@ pub fn toolbar(window: HWND, area: HWND, tools: Vec<Tool>, height: i32, chosen: 
         }
         m.tools.retain(|(w, _, _)| *w != window);
         m.tools.push((window, tools, Rc::new(RefCell::new(chosen))));
-        m.dirty = true;
+        m.changes += 1;
     });
     // the toolbar a control of its own, not drawn as one (its buttons are): `win::show(ui.toolbar, false)`
     // hides its buttons, as Windows hides its toolbar, and never the window
@@ -306,6 +307,24 @@ pub fn context_menu(window: HWND, target: HWND, items: Vec<Item>, opening: impl 
     });
 }
 
+/// Window `window` has closed: its menu bar, toolbar and items' ticks let go, and the context menus of its
+/// controls (`controls`, their handles) - their handles are other windows' next.
+pub(crate) fn forget(window: HWND, controls: &[u32]) {
+    MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        m.bars.retain(|(w, _, _)| *w != window);
+        m.tools.retain(|(w, _, _)| *w != window);
+        m.items.retain(|(w, _), _| *w != window.0);
+        m.told.remove(&window.0);
+        for c in controls {
+            m.contexts.remove(c);
+        }
+        if m.open.is_some_and(|o| controls.contains(&o)) {
+            m.open = None;
+        }
+    });
+}
+
 /// The rows of `items` to show: none hidden, no separator at either end or two together, no menu within
 /// left empty; `state` gives an item's (shown, ticked, usable) from its id and the form's.
 fn rows(items: &[Item], state: &dyn Fn(&Item) -> (bool, bool, bool)) -> Vec<MenuItem> {
@@ -353,7 +372,11 @@ pub(crate) fn bar(window: HWND) -> Option<Vec<(String, String, Vec<MenuItem>)>> 
 
 /// The bars changed since this was last asked: the window's bar's rows anew.
 pub(crate) fn bar_if_changed(window: HWND) -> Option<Vec<(String, String, Vec<MenuItem>)>> {
-    let dirty = MENUS.with(|m| std::mem::take(&mut m.borrow_mut().dirty));
+    let dirty = MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        let now = m.changes;
+        m.told.insert(window.0, now) != Some(now)
+    });
     if dirty {
         bar(window)
     } else {

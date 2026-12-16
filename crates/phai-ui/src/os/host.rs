@@ -4,8 +4,11 @@
 //! takes it again to draw.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 
 use phai_surface::{Control, Form, Kind, Live};
 
@@ -108,25 +111,58 @@ fn words_width(words: &str) -> i32 {
     words.chars().filter(|c| !mark(c)).count() as i32 * 8
 }
 
-fn leak(s: &str) -> &'static str {
-    Box::leak(s.to_string().into_boxed_str())
+thread_local! {
+    /// Every form's words, kept once each for as long as the program runs ([`leak`]).
+    static WORDS: RefCell<std::collections::HashSet<&'static str>> = RefCell::new(std::collections::HashSet::new());
+    /// Every form made ([`build`]): a window opened again as it was takes the one made before.
+    static FORMS: RefCell<Vec<&'static Form<'static>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The first window's form, made once from its controls (it lives as long as the program): its menu bar
-/// across its top when it has one ([`crate::os::menu::BAR_H`] tall, the controls under it).
-pub(crate) fn build() -> (&'static Form<'static>, String) {
-    let bar = main_window().and_then(crate::os::menu::bar);
+/// `s` kept for as long as the program runs, once: the same words again are the same.
+fn leak(s: &str) -> &'static str {
+    WORDS.with(|w| {
+        let mut w = w.borrow_mut();
+        if let Some(k) = w.get(s) {
+            return *k;
+        }
+        let k: &'static str = Box::leak(s.to_string().into_boxed_str());
+        w.insert(k);
+        k
+    })
+}
+
+/// `form` kept for as long as the program runs, once: a window shown again as it was before (a dialog opened
+/// a thousand times) takes the one made the first time, so nothing grows with each time.
+fn keep_form(name: &'static str, title: &'static str, size: [i32; 2], controls: Vec<Control<'static>>) -> &'static Form<'static> {
+    FORMS.with(|f| {
+        let mut f = f.borrow_mut();
+        if let Some(k) = f.iter().find(|k| k.name == name && k.title == title && k.size == size && k.controls == controls.as_slice()) {
+            return *k;
+        }
+        let k: &'static Form<'static> = Box::leak(Box::new(Form { name, title, size, controls: Box::leak(controls.into_boxed_slice()) }));
+        f.push(k);
+        k
+    })
+}
+
+/// Window `win`'s form, made from its controls when it is shown: its menu bar across its top when it has one
+/// ([`crate::os::menu::BAR_H`] tall, the controls under it). Each window's form is made once a time it is shown
+/// (its words are kept for as long as the program runs: a window opened again and again makes them again, a few
+/// hundred bytes each time).
+pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
+    let bar = crate::os::menu::bar(HWND(win));
     WORLD.with(|w| {
         let w = w.borrow();
-        let Some(win) = w.ctls.iter().position(|c| c.kind == "form") else {
+        let Some(window) = w.ctls.get((win as usize).wrapping_sub(1)).filter(|c| c.kind == "form") else {
             return (&*Box::leak(Box::new(Form { name: "", title: "", size: [400, 300], controls: &[] })), String::new());
         };
-        let window = &w.ctls[win];
+        let win = win as usize - 1;
         let size = (window.place.w, window.place.h);
         let top = if bar.is_some() { crate::os::menu::BAR_H } else { 0 };
-        let tools = main_window().map(crate::os::menu::tools).unwrap_or_default();
+        let tools = crate::os::menu::tools(HWND(win as u32 + 1));
         // the toolbar is in the layout (it takes its room) and drawn as its buttons below
-        let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && (surface_kind(&c.kind).is_some() || c.kind == "toolbar")).collect();
+        // a tab control without its strip (TabStrip off) is not drawn: its pages' controls are
+        let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && !c.no_strip && (surface_kind(&c.kind).is_some() || c.kind == "toolbar")).collect();
         let at = places(&mine, size);
         let (mine, at): (Vec<&Ctl>, Vec<([i32; 4], u8)>) = mine.into_iter().zip(at).filter(|(c, _)| c.kind != "toolbar").unzip();
         let mut controls: Vec<Control<'static>> = Vec::new();
@@ -163,9 +199,9 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
         }));
         // a split docked elsewhere than it was designed (under the toolbar, beside a docked panel): the
         // controls in its panes, placed as designed, go with it, as they do on Windows inside its panes
-        if let Some(live) = &w.live {
-            let design: std::collections::HashMap<&str, (i32, i32)> = mine.iter().map(|c| (c.id.as_str(), (c.place.x, c.place.y + top))).collect();
-            let mut shift: std::collections::HashMap<String, (i32, i32)> = std::collections::HashMap::new();
+        if let Some(live) = w.lives.get(&(win as u32 + 1)) {
+            let design: HashMap<&str, (i32, i32)> = mine.iter().map(|c| (c.id.as_str(), (c.place.x, c.place.y + top))).collect();
+            let mut shift: HashMap<String, (i32, i32)> = HashMap::new();
             for c in &controls {
                 let (Some(s), Some(&(x, y))) = (live.splits.get(c.id), design.get(c.id)) else { continue };
                 let d = (c.bounds[0] - x, c.bounds[1] - y);
@@ -185,8 +221,7 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
         }
         // the toolbar over the controls: drawn last, it is what a click there reaches
         controls.extend(row);
-        let form = Form { name: leak(&window.id), title: leak(&window.text), size: [size.0, size.1 + top], controls: Box::leak(controls.into_boxed_slice()) };
-        (&*Box::leak(Box::new(form)), window.text.clone())
+        (keep_form(leak(&window.id), leak(&window.text), [size.0, size.1 + top], controls), window.text.clone())
     })
 }
 
@@ -195,7 +230,16 @@ pub const MENU_BAR: &str = "__menubar";
 
 /// The main window's handle (the first made).
 pub(crate) fn main_window() -> Option<HWND> {
+    if let Some(Some(m)) = with_prog(|p| p.main) {
+        return Some(HWND(m));
+    }
     WORLD.with(|w| w.borrow().ctls.iter().position(|c| c.kind == "form").map(|i| HWND(i as u32 + 1)))
+}
+
+/// The window whose event the program's code is running for now (the innermost, when a dialog's method runs
+/// while the window that opened it waits); none outside the windows' events.
+pub(crate) fn serving() -> Option<HWND> {
+    with_prog(|p| p.serving.last().copied()).flatten().map(HWND)
 }
 
 /// A menu bar's titles: each its name, its words and its rows.
@@ -227,6 +271,8 @@ pub(crate) enum Ev {
     /// A box the window opened for the program answered, not waited on (a grid's cell editor): its
     /// button's id and the words typed.
     Answered(String, String),
+    /// Enter (true) or Escape pressed where nothing else took it: the form's AcceptButton or CancelButton.
+    Default(bool),
 }
 
 /// What the program's code did with an [`Ev`].
@@ -238,15 +284,17 @@ pub(crate) struct Did {
     pub bar: Option<Bar>,
     /// Something ran: draw again.
     pub ran: bool,
-    /// A timer runs: come back soon.
+    /// A timer runs, or another window is open: come back soon.
     pub busy: bool,
-    /// The main window is to close.
+    /// The window is to close.
     pub quit: bool,
 }
 
-/// Runs what the program does when `ev` happens, with what the window shows lent to the world
-/// (`WORLD.live`): the controls' methods read and change it.
-pub(crate) fn serve(ev: Ev) -> Did {
+/// Runs what the program does when `ev` happens in window `win`, with what that window shows lent to the world
+/// (`WORLD.lives`): the controls' methods read and change it.
+pub(crate) fn serve(win: u32, ev: Ev) -> Did {
+    crate::os::form::set_at(win);
+    let me = HWND(win);
     let mut ran = true;
     let mut opened = false;
     match ev {
@@ -255,9 +303,9 @@ pub(crate) fn serve(ev: Ev) -> Did {
                 fire(h, "input");
             }
         }
-        Ev::Clicked(id) => match (id.strip_prefix(crate::os::menu::TOOL), main_window()) {
-            (Some(tool), Some(main)) => crate::os::menu::tool_clicked(main, tool),
-            _ => clicked(&id),
+        Ev::Clicked(id) => match id.strip_prefix(crate::os::menu::TOOL) {
+            Some(tool) => crate::os::menu::tool_clicked(me, tool),
+            None => clicked(&id),
         },
         Ev::Chose(id) => {
             if let Some(h) = handle_of(&id) {
@@ -314,12 +362,8 @@ pub(crate) fn serve(ev: Ev) -> Did {
                 }
             }
         }
-        Ev::Tick => ran = tick(),
-        Ev::Menu(id) => {
-            if let Some(main) = main_window() {
-                crate::os::menu::chosen(main, &id);
-            }
-        }
+        Ev::Tick => ran = tick(win),
+        Ev::Menu(id) => crate::os::menu::chosen(me, &id),
         Ev::Context(on, x, y) => {
             let target = on.as_deref().and_then(handle_of);
             let menu = target.and_then(|t| crate::os::menu::open_context(t, x, y));
@@ -328,14 +372,22 @@ pub(crate) fn serve(ev: Ev) -> Did {
                 crate::os::form::with_live(|l| l.menu = menu);
             }
         }
+        Ev::Default(accept) => {
+            // the form's AcceptButton or CancelButton, clicked as by the mouse (its DialogResult closes the window)
+            let button = WORLD.with(|w| w.borrow().defaults.get(&win).copied()).and_then(|(ok, cancel)| if accept { ok } else { cancel });
+            match button.and_then(|b| crate::os::form::ctl_of(HWND(b)).map(|c| c.1)) {
+                Some(id) => clicked(&id),
+                None => ran = false,
+            }
+        }
     }
-    let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running)) || crate::os::invoke::waiting();
-    let quit = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit));
-    let bar = main_window().and_then(crate::os::menu::bar_if_changed);
+    let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.window == win && t.running)) || crate::os::invoke::waiting() || others_open(win);
+    let quit = WORLD.with(|w| w.borrow_mut().quitting.remove(&win));
+    let bar = crate::os::menu::bar_if_changed(me);
     Did { ran, busy, quit, opened, bar }
 }
 
-/// A click on control `id`, as phai-app gives it.
+/// A click on control `id` of the window whose event runs, as phai-app gives it.
 fn clicked(id: &str) {
     let Some(h) = handle_of(id) else { return };
     let Some(kind) = crate::os::form::ctl_of(h).map(|c| c.0) else { return };
@@ -364,15 +416,24 @@ fn clicked(id: &str) {
         }
         _ => {
             fire(h, "click");
+            // a button with a DialogResult: after its method, the window closes with its answer (as Windows)
+            if let Some(r) = WORLD.with(|w| w.borrow().button_results.get(&h.0).copied()) {
+                crate::os::form::close_with(h, r);
+            }
         }
     }
 }
 
-/// What was to run once the window is shown, then the timers due; true when anything ran.
-fn tick() -> bool {
-    // work other threads handed the window (begin_invoke), in its order
+/// What was to run once window `win` is shown, then its timers due; true when anything ran.
+fn tick(win: u32) -> bool {
+    // work other threads handed the windows (begin_invoke), in its order
     let mut ran = crate::os::invoke::run_waiting();
-    let after: Vec<Box<dyn FnOnce()>> = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().after_shown));
+    let after: Vec<Box<dyn FnOnce()>> = WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut w.after_shown).into_iter().partition(|(at, _)| *at == win);
+        w.after_shown = rest;
+        mine.into_iter().map(|(_, f)| f).collect()
+    });
     if !after.is_empty() {
         after.into_iter().for_each(|f| f());
         ran = true;
@@ -382,7 +443,7 @@ fn tick() -> bool {
         let mut w = w.borrow_mut();
         let mut due = Vec::new();
         for (i, t) in w.timers.iter_mut().enumerate() {
-            if t.running && t.next <= now {
+            if t.window == win && t.running && t.next <= now {
                 // the next tick from now: a slow tick does not make many at once after it
                 t.next = now + std::time::Duration::from_millis(t.ms as u64);
                 due.push(i);
@@ -404,13 +465,14 @@ fn tick() -> bool {
 }
 
 /// A form shown by phai-app: the window's program (made by `form::run`; a test makes its own
-/// with [`Os::new`] after the form's `create`, and clicks and types into it as phai-app does).
+/// with [`Os::new`] after the form's `create`, and clicks and types into it as phai-app does). Each
+/// window of the program is one: the main window, and each window `show` or `show_dialog` opens.
 pub struct Os {
     form: &'static Form<'static>,
     live: Live,
-    /// A timer runs (the program's side said so last).
+    /// A timer runs, or another window is open (the program's side said so last).
     busy: bool,
-    /// The main window is to close.
+    /// The window is to close.
     quit: bool,
     /// The menu bar's titles and rows, as the program's side last said.
     bar: Bar,
@@ -418,101 +480,547 @@ pub struct Os {
     link: Option<Link>,
     /// The folders of the window open to find a file or folder in, looked through here.
     folders: Option<Box<phai_surface::folders::Folders>>,
+    /// The window's handle among the program's (its form's `hwnd`).
+    win: u32,
+    /// The window's handle on this system once it is open (an HWND on Windows), for the windows it owns.
+    native: Arc<AtomicIsize>,
+    /// The system's handle of the window that owns this one (a dialog's owner), 0 for none.
+    owner: isize,
 }
 
 /// The window's end of the program's thread ([`run_with`]): what happened goes there with what the
 /// window shows, and comes back with what the program did to it.
 struct Link {
-    to: Sender<Req>,
+    to: Sender<(u32, Req)>,
     from: Receiver<Resp>,
-    /// The program waits for the open dialog's answer (`message_box` with Yes and No): nothing else
-    /// of its code runs until the answer is given.
+    /// The program's code waits (on the open dialog's answer, `message_box` with Yes and No; or on a window
+    /// over this one, `show_dialog`): nothing of this window's goes to it until it is told it is done.
     waiting: bool,
 }
 
-/// What the window sends the program's thread.
+/// What a window sends the program's thread, with its handle.
 enum Req {
     /// Something happened.
     Ev(Ev, Live),
     /// The dialog the program waits on answered: its button's id and the dialog as it was closed.
     Answer(String, Box<phai_surface::Dialog>, Live),
+    /// What the window shows, lent as the program asked ([`Resp::Lend`]) while it waits.
+    Lent(Live),
+    /// The window has closed (its last word).
+    Gone,
 }
 
-/// What the program's thread answers.
+/// What the program's thread answers a window.
 enum Resp {
-    /// It ran what happened.
-    Done(Did, Live),
-    /// Its code waits on the dialog it opened (`live.dialog`) for the answer; a window to find a file or
-    /// folder in is looked through by the window itself, with this.
-    Wait(Live, Option<Box<phai_surface::folders::Folders>>),
+    /// It ran what happened; what the window shows back, unless the window has it.
+    Done(Did, Option<Live>),
+    /// Its code waits: on the dialog it opened over this window (`live.dialog`; a window to find a file or folder
+    /// in is looked through by the window itself, with this), or on another window. Nothing of this window's
+    /// goes to it until it says [`Resp::Done`].
+    Wait(Option<Live>, Option<Box<phai_surface::folders::Folders>>),
+    /// The program's code needs what this waiting window shows (a dialog's method changing its owner's
+    /// controls): lend it ([`Req::Lent`]) until [`Resp::Back`].
+    Lend,
+    /// What the window lent, back.
+    Back(Live),
+    /// Close the window (the program's code closed it, or the main window has gone).
+    Close,
 }
 
-/// The program's thread's end of the link to its window, while the window runs on its own thread.
-struct Back {
-    to: Sender<Resp>,
-    from: Rc<Receiver<Req>>,
+/// What came from a window, its `Live` put in the world already.
+enum Pending {
+    Ev(Ev),
+    Answer(String, Box<phai_surface::Dialog>),
+    Lent,
+    Gone,
+}
+
+/// Why a window waits: its method waits (on a box over it, or a window over it), told [`Resp::Done`] when the
+/// method ends; or what it asked was dropped while the program's code waited at depth `n`, told when that ends.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Park {
+    Serving,
+    Dropped(usize),
+}
+
+/// What runs a window `show` or `show_dialog` opens, on its own thread: phai-app's window (`drawn::run`), or a
+/// test's hand.
+type Runner = Arc<dyn Fn(&mut Os) + Send + Sync>;
+
+/// The program's thread's side of its windows ([`run_with`]).
+struct Prog {
+    rx: Rc<Receiver<(u32, Req)>>,
+    tx: Sender<(u32, Req)>,
+    /// Each open window's channel.
+    to: HashMap<u32, Sender<Resp>>,
+    /// Each second window's thread.
+    threads: HashMap<u32, std::thread::JoinHandle<()>>,
+    natives: HashMap<u32, Arc<AtomicIsize>>,
+    /// The order windows opened in: a window opened after the innermost dialog is usable while it is open.
+    seq: HashMap<u32, u64>,
+    next_seq: u64,
+    /// The dialogs open (their order), innermost last.
+    modal: Vec<u64>,
+    /// How many waits the program's code is in (dialogs and boxes).
+    waits: usize,
+    parked: HashMap<u32, Park>,
+    /// What came while the program's code ran, to serve after it.
+    deferred: VecDeque<(u32, Pending)>,
+    /// Windows that lent what they show ([`Resp::Lend`]), to give back.
+    lent: Vec<u32>,
+    /// The windows whose events run now, innermost last.
+    serving: Vec<u32>,
+    runner: Runner,
+    main: Option<u32>,
+    /// The main window has gone: the others are closing.
+    ended: bool,
+    /// What a window `show` opened keeps (its form's program and controls) while it is open.
+    kept: HashMap<u32, Box<dyn std::any::Any>>,
 }
 
 thread_local! {
-    static BACK: RefCell<Option<Back>> = const { RefCell::new(None) };
+    static PROG: RefCell<Option<Prog>> = const { RefCell::new(None) };
 }
 
-/// Runs `f` with the window the form made last, on a thread of its own, while this thread (the
+fn with_prog<R>(f: impl FnOnce(&mut Prog) -> R) -> Option<R> {
+    PROG.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.as_mut().map(f)))
+}
+
+/// Tells window `win` `r`; a window gone hears nothing.
+fn tell(win: u32, r: Resp) {
+    if let Some(to) = with_prog(|p| p.to.get(&win).cloned()).flatten() {
+        let _ = to.send(r);
+    }
+}
+
+/// Whether a window other than `win` is open: then every window comes back often (the program's code may ask
+/// for what one shows).
+fn others_open(win: u32) -> bool {
+    with_prog(|p| p.to.keys().any(|w| *w != win)).unwrap_or(false)
+}
+
+/// The next word from a window, what it shows put in the world.
+fn receive() -> Option<(u32, Pending)> {
+    let rx = with_prog(|p| p.rx.clone())?;
+    let (win, req) = rx.recv().ok()?;
+    let put = |live: Live| WORLD.with(|w| w.borrow_mut().lives.insert(win, live));
+    Some((
+        win,
+        match req {
+            Req::Ev(ev, live) => {
+                put(live);
+                Pending::Ev(ev)
+            }
+            Req::Answer(id, d, live) => {
+                put(live);
+                Pending::Answer(id, d)
+            }
+            Req::Lent(live) => {
+                put(live);
+                Pending::Lent
+            }
+            Req::Gone => Pending::Gone,
+        },
+    ))
+}
+
+/// What waited first, else the next word from a window.
+fn next() -> Option<(u32, Pending)> {
+    if let Some(d) = with_prog(|p| p.deferred.pop_front()).flatten() {
+        return Some(d);
+    }
+    receive()
+}
+
+/// Brings what window `x` shows here when its window has it, for the program's code to read or change: a
+/// window waiting is asked to lend it; another comes back within a frame (every window comes back often while
+/// two are open), what it says kept to serve after. Nothing when it is here, not open, or there is no program's
+/// thread (a test's window, a picture).
+pub(crate) fn fetch(x: u32) {
+    if x == 0 || WORLD.with(|w| w.borrow().lives.contains_key(&x)) {
+        return;
+    }
+    let Some((true, parked)) = with_prog(|p| (p.to.contains_key(&x), p.parked.contains_key(&x))) else { return };
+    if parked {
+        tell(x, Resp::Lend);
+    }
+    loop {
+        let Some((y, p)) = receive() else { return };
+        match p {
+            Pending::Lent if y == x => {
+                with_prog(|p| p.lent.push(x));
+                return;
+            }
+            Pending::Lent => {
+                if let Some(l) = take_live(y) {
+                    tell(y, Resp::Back(l));
+                }
+            }
+            Pending::Gone => {
+                gone(y);
+                if y == x {
+                    return;
+                }
+            }
+            other => {
+                with_prog(|p| p.deferred.push_back((y, other)));
+                if y == x {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// What windows lent ([`fetch`]), back to them.
+fn give_back() {
+    for x in with_prog(|p| std::mem::take(&mut p.lent)).unwrap_or_default() {
+        if let Some(l) = take_live(x) {
+            tell(x, Resp::Back(l));
+        }
+    }
+}
+
+/// Window `win` has closed: its thread ended, what it kept let go; the main window gone, the others close.
+fn gone(win: u32) {
+    let Some((thread, kept, main, others)) = with_prog(|p| {
+        p.to.remove(&win);
+        p.parked.remove(&win);
+        p.lent.retain(|x| *x != win);
+        p.deferred.retain(|(x, _)| *x != win);
+        p.natives.remove(&win);
+        p.seq.remove(&win);
+        if p.main == Some(win) {
+            p.ended = true;
+        }
+        (p.threads.remove(&win), p.kept.remove(&win), p.main == Some(win), if p.ended { p.to.keys().copied().collect::<Vec<_>>() } else { Vec::new() })
+    }) else {
+        return;
+    };
+    if let Some(t) = thread {
+        // its last word was this: its thread is ending
+        let _ = t.join();
+    }
+    if !main {
+        drop(kept);
+        crate::os::form::forget_window(win);
+    }
+    for x in others {
+        tell(x, Resp::Close);
+    }
+}
+
+/// Window `win`'s event has run: it is told what was done, with what it shows; what others lent goes back; the
+/// windows the code closed are told.
+fn finish(win: u32, did: Did) {
+    let live = take_live(win);
+    with_prog(|p| p.parked.remove(&win));
+    tell(win, Resp::Done(did, live));
+    give_back();
+    let closing: Vec<u32> = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quitting).into_iter().collect());
+    let mut later = Vec::new();
+    for x in closing {
+        if with_prog(|p| p.to.contains_key(&x)) == Some(true) {
+            tell(x, Resp::Close);
+        } else {
+            // a window not shown yet: it closes when it is
+            later.push(x);
+        }
+    }
+    WORLD.with(|w| w.borrow_mut().quitting.extend(later));
+}
+
+/// Runs window `win`'s event `ev`: inside another window's method (a dialog's over the window that opened it,
+/// as Windows' modal loop runs them), its own methods run as theirs do.
+fn serve_window(win: u32, ev: Ev) {
+    let nested = with_prog(|p| {
+        let n = !p.serving.is_empty();
+        p.serving.push(win);
+        n
+    })
+    .unwrap_or(false);
+    let saved = nested.then(|| {
+        WORLD.with(|w| {
+            let mut w = w.borrow_mut();
+            (std::mem::replace(&mut w.firing, false), std::mem::take(&mut w.later))
+        })
+    });
+    let did = serve(win, ev);
+    if let Some((firing, later)) = saved {
+        WORLD.with(|w| {
+            let mut w = w.borrow_mut();
+            w.firing = firing;
+            w.later = later;
+        });
+    }
+    with_prog(|p| p.serving.pop());
+    finish(win, did);
+}
+
+/// Whether window `win` takes clicks and keys now: not waiting, and opened after the innermost dialog open.
+fn allowed(win: u32) -> bool {
+    with_prog(|p| !p.parked.contains_key(&win) && p.modal.last().is_none_or(|top| p.seq.get(&win).is_some_and(|s| s >= top))).unwrap_or(false)
+}
+
+/// What a window said, at the top or while the program's code waits.
+fn handle(x: u32, p: Pending) {
+    match p {
+        Pending::Ev(ev) if allowed(x) => serve_window(x, ev),
+        Pending::Ev(_) => {
+            // a click on a window under a dialog or a box: nothing, and it waits until that is done
+            let depth = with_prog(|p| p.waits).unwrap_or(0);
+            with_prog(|p| p.parked.insert(x, Park::Dropped(depth)));
+            tell(x, Resp::Wait(take_live(x), None));
+        }
+        // a box no one waits for any more (the code gave up on it): closed as it was
+        Pending::Answer(..) => {
+            with_prog(|p| p.parked.remove(&x));
+            tell(x, Resp::Done(Did::default(), take_live(x)));
+        }
+        Pending::Lent => {
+            if let Some(l) = take_live(x) {
+                tell(x, Resp::Back(l));
+            }
+        }
+        Pending::Gone => gone(x),
+    }
+}
+
+/// The program's code is to wait (a box on window `on`, or a window over the others): the window whose method
+/// runs, and those whose words waited, wait too, each with what it shows (`on` with its box and `folders`).
+fn begin_wait(on: Option<u32>, folders: Option<Box<phai_surface::folders::Folders>>) {
+    give_back();
+    let Some((serving, deferred, depth)) = with_prog(|p| {
+        p.waits += 1;
+        (p.serving.last().copied(), std::mem::take(&mut p.deferred), p.waits)
+    }) else {
+        return;
+    };
+    for (x, p) in deferred {
+        match p {
+            Pending::Gone => gone(x),
+            Pending::Lent => {
+                if let Some(l) = take_live(x) {
+                    tell(x, Resp::Back(l));
+                }
+            }
+            _ => {
+                with_prog(|p| p.parked.insert(x, Park::Dropped(depth)));
+                tell(x, Resp::Wait(take_live(x), None));
+            }
+        }
+    }
+    if let Some(s) = serving.filter(|s| Some(*s) != on) {
+        with_prog(|p| p.parked.insert(s, Park::Serving));
+        tell(s, Resp::Wait(take_live(s), None));
+    }
+    if let Some(b) = on {
+        with_prog(|p| p.parked.insert(b, Park::Serving));
+        tell(b, Resp::Wait(take_live(b), folders));
+    }
+}
+
+/// A wait has ended: the windows whose words were dropped in it take clicks again.
+fn end_wait() {
+    let Some(free) = with_prog(|p| {
+        p.waits = p.waits.saturating_sub(1);
+        let n = p.waits;
+        let free: Vec<u32> = p.parked.iter().filter(|(_, k)| matches!(k, Park::Dropped(d) if *d > n)).map(|(x, _)| *x).collect();
+        for x in &free {
+            p.parked.remove(x);
+        }
+        free
+    }) else {
+        return;
+    };
+    for x in free {
+        tell(x, Resp::Done(Did { busy: true, ..Did::default() }, take_live(x)));
+    }
+}
+
+/// Window `hwnd` (its form's `make` has made it) shown beside `owner`; `modal`: over it, the program's code
+/// waiting here until it closes, the other windows taking no clicks meanwhile. On a thread with no windows'
+/// link (a test's window on its own thread, a picture), it cannot be opened: with `PHAI_PICTURE` it is drawn to
+/// `<out>-<Form>.png`, and it is as closed at once (no answer: Cancel).
+pub(crate) fn open(owner: HWND, hwnd: HWND, modal: bool, keep: Option<Box<dyn std::any::Any>>) {
+    let win = crate::os::form::window_of(hwnd);
+    if win == 0 {
+        return;
+    }
+    if PROG.with(|p| p.borrow().is_none()) {
+        if let Ok(out) = std::env::var("PHAI_PICTURE") {
+            use crate::drawn::Program;
+            let mut os = Os::of(win);
+            os.tick();
+            let c = crate::drawn::picture_scaled(&mut os, None);
+            let path = match out.strip_suffix(".png") {
+                Some(s) => format!("{s}-{}.png", os.form.name),
+                None => format!("{out}-{}.png", os.form.name),
+            };
+            if let Err(e) = crate::drawn::save_png(&c, std::path::Path::new(&path)) {
+                eprintln!("{path}: {e}");
+            }
+        }
+        drop(keep);
+        crate::os::form::forget_window(win);
+        return;
+    }
+    let mut os = Os::of(win);
+    // a second window comes back often: the program's code may ask for what it shows
+    os.busy = true;
+    let owner_win = crate::os::form::window_of(owner);
+    let Some((tx, runner, owner_native)) = with_prog(|p| {
+        let native = p.natives.get(&owner_win).or_else(|| p.main.and_then(|m| p.natives.get(&m))).map_or(0, |n| n.load(Ordering::Relaxed));
+        (p.tx.clone(), p.runner.clone(), native)
+    }) else {
+        return;
+    };
+    os.owner = owner_native;
+    let (to_ui, from_prog) = mpsc::channel::<Resp>();
+    os.link = Some(Link { to: tx.clone(), from: from_prog, waiting: false });
+    let native = os.native.clone();
+    let seq = with_prog(|p| {
+        p.next_seq += 1;
+        let s = p.next_seq;
+        p.seq.insert(win, s);
+        p.to.insert(win, to_ui);
+        p.natives.insert(win, native);
+        s
+    })
+    .unwrap_or(0);
+    if modal {
+        // the window whose method opened it, and the others, wait (no clicks) while it is open
+        begin_wait(None, None);
+        with_prog(|p| p.modal.push(seq));
+    }
+    let thread = std::thread::Builder::new().name("phai-window".into()).spawn(move || {
+        let _leaving = Leaving { to: tx, win };
+        runner(&mut os);
+    });
+    match thread {
+        Ok(t) => {
+            with_prog(|p| p.threads.insert(win, t));
+        }
+        Err(e) => {
+            eprintln!("phai-ui: no thread for a window: {e}");
+            gone(win);
+        }
+    }
+    if !modal {
+        if let Some(k) = keep {
+            with_prog(|p| p.kept.insert(win, k));
+        }
+        return;
+    }
+    // the program's code waits here until it has closed, its windows going on
+    loop {
+        if with_prog(|p| p.to.contains_key(&win)) != Some(true) {
+            break;
+        }
+        let Some((x, p)) = next() else { break };
+        handle(x, p);
+    }
+    with_prog(|p| p.modal.retain(|s| *s != seq));
+    end_wait();
+    crate::os::form::set_at(serving().map_or(win, |s| s.0));
+}
+
+/// A window's thread's last word, said however it ends (a panic too).
+struct Leaving {
+    to: Sender<(u32, Req)>,
+    win: u32,
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        let _ = self.to.send((self.win, Req::Gone));
+    }
+}
+
+/// Runs `f` with the window the form made first, on a thread of its own, while this thread (the
 /// program's, where its form was made) runs the program's code each time something happens: so the
 /// program's code may wait for an answer ([`wait_for_answer`]: `message_box` with Yes and No,
-/// `input_box`), the window going on meanwhile, as on Windows. Returns what `f` returns once it has
+/// `input_box`), the window going on meanwhile, as on Windows. Windows the code opens (`show`,
+/// `show_dialog`) are phai-app's, each on a thread of its own. Returns what `f` returns once it has
 /// ended and the program's side has done the last of its work; a panic in `f` goes on here.
 pub fn run_with<R: Send + 'static>(f: impl FnOnce(&mut Os) -> R + Send + 'static) -> R {
+    run_with_windows(f, |os| {
+        if let Err(e) = run_window(os) {
+            eprintln!("{e}");
+        }
+    })
+}
+
+/// [`run_with`], each other window the program's code opens (`show`, `show_dialog`) run by `others` on a thread
+/// of its own: a test clicks and types into it as into the main window, and returns when it is done (or the
+/// window is closing: [`Os::closing`]).
+pub fn run_with_windows<R: Send + 'static>(f: impl FnOnce(&mut Os) -> R + Send + 'static, others: impl Fn(&mut Os) + Send + Sync + 'static) -> R {
     let mut os = Os::new();
-    let (to_prog, from_ui) = mpsc::channel::<Req>();
+    let main = os.win;
+    let (tx, rx) = mpsc::channel::<(u32, Req)>();
     let (to_ui, from_prog) = mpsc::channel::<Resp>();
-    os.link = Some(Link { to: to_prog, from: from_prog, waiting: false });
-    BACK.with(|b| *b.borrow_mut() = Some(Back { to: to_ui, from: Rc::new(from_ui) }));
-    let window = std::thread::Builder::new().name("phai-window".into()).spawn(move || f(&mut os));
+    os.link = Some(Link { to: tx.clone(), from: from_prog, waiting: false });
+    let prog = Prog {
+        rx: Rc::new(rx),
+        tx: tx.clone(),
+        to: HashMap::from([(main, to_ui)]),
+        threads: HashMap::new(),
+        natives: HashMap::from([(main, os.native.clone())]),
+        seq: HashMap::from([(main, 0)]),
+        next_seq: 0,
+        modal: Vec::new(),
+        waits: 0,
+        parked: HashMap::new(),
+        deferred: VecDeque::new(),
+        lent: Vec::new(),
+        serving: Vec::new(),
+        runner: Arc::new(others),
+        main: Some(main),
+        ended: false,
+        kept: HashMap::new(),
+    };
+    PROG.with(|p| *p.borrow_mut() = Some(prog));
+    let window = std::thread::Builder::new().name("phai-window".into()).spawn(move || {
+        let _leaving = Leaving { to: tx, win: main };
+        f(&mut os)
+    });
     let window = match window {
         Ok(w) => w,
         Err(e) => {
-            BACK.with(|b| b.borrow_mut().take());
+            PROG.with(|p| p.borrow_mut().take());
             panic!("phai-ui: no thread for the window: {e}");
         }
     };
-    // the program's side: what happens, until the window has gone (its end of the link dropped)
-    while let Some(req) = BACK.with(|b| b.borrow().as_ref().map(|b| b.from.clone())).and_then(|r| r.recv().ok()) {
-        let resp = match req {
-            Req::Ev(ev, live) => {
-                WORLD.with(|w| w.borrow_mut().live = Some(live));
-                let did = serve(ev);
-                Resp::Done(did, take_live())
-            }
-            // an answer nothing waits for (the program's code already gave up on it): kept as shown
-            Req::Answer(_, _, live) => Resp::Done(Did::default(), live),
-        };
-        if BACK.with(|b| b.borrow().as_ref().map(|b| b.to.send(resp).is_ok())) != Some(true) {
+    // the program's side: what happens, until the main window has gone and the others with it
+    loop {
+        if with_prog(|p| p.ended && p.to.is_empty()) != Some(false) {
             break;
         }
+        let Some((x, p)) = next() else { break };
+        handle(x, p);
     }
-    BACK.with(|b| b.borrow_mut().take());
+    // what the windows kept, let go here, on the thread it was made on
+    let kept = PROG.with(|p| p.borrow_mut().take()).map(|p| p.kept);
+    drop(kept);
     match window.join() {
         Ok(r) => r,
         Err(e) => std::panic::resume_unwind(e),
     }
 }
 
-/// What the window shows, taken back from the program's side: the trees changed made into rows first.
-fn take_live() -> Live {
-    crate::os::tree::flush();
-    let mut live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
-    // the toolbar's buttons down and greyed as their items are now
-    if let Some(main) = main_window() {
-        crate::os::menu::tool_states(main, &mut live);
-    }
-    live
+/// What window `win` shows, taken back from the program's side (none when its window has it): the trees changed
+/// made into rows first, its toolbar's buttons down and greyed as their items are now.
+fn take_live(win: u32) -> Option<Live> {
+    crate::os::tree::flush_in(win);
+    let mut live = WORLD.with(|w| w.borrow_mut().lives.remove(&win))?;
+    crate::os::menu::tool_states(HWND(win), &mut live);
+    Some(live)
 }
 
-/// Shows `dialog` over the window and waits for its answer, the window going on meanwhile: its button's
-/// id and the dialog as it was answered. None when the window cannot be waited on (its program runs on
-/// the window's own thread: a test's [`Os::new`], a picture), or it closed before an answer. While it
-/// waits, nothing else of the program runs (its timers too wait).
+/// Shows `dialog` over the window whose event runs and waits for its answer, the window going on meanwhile: its
+/// button's id and the dialog as it was answered. None when the window cannot be waited on (its program runs on
+/// the window's own thread: a test's [`Os::new`], a picture), or it closed before an answer. While it waits,
+/// nothing else of the program runs (its timers too wait), and its other windows take no clicks.
 pub(crate) fn wait_for_answer(dialog: phai_surface::Dialog) -> Option<(String, phai_surface::Dialog)> {
     wait_for_answer_in(dialog, None)
 }
@@ -520,38 +1028,55 @@ pub(crate) fn wait_for_answer(dialog: phai_surface::Dialog) -> Option<(String, p
 /// [`wait_for_answer`] for a window to find a file or folder in (its parts are [`phai_surface::folders`]'s):
 /// the window looks through the folders itself as they are clicked, the program's code waiting.
 pub(crate) fn wait_for_answer_in(dialog: phai_surface::Dialog, folders: Option<phai_surface::folders::Folders>) -> Option<(String, phai_surface::Dialog)> {
-    let (to, from) = BACK.with(|b| b.borrow().as_ref().map(|b| (b.to.clone(), b.from.clone())))?;
+    let b = serving()?.0;
+    crate::os::form::set_at(b);
     crate::os::form::with_live(|l| l.dialog = Some(dialog));
-    let folders = folders.map(Box::new);
-    if to.send(Resp::Wait(take_live(), folders.clone())).is_err() {
-        return None;
-    }
-    loop {
-        match from.recv() {
-            Ok(Req::Answer(id, d, live)) => {
-                WORLD.with(|w| w.borrow_mut().live = Some(live));
-                return Some((id, *d));
+    begin_wait(Some(b), folders.map(Box::new));
+    let answer = loop {
+        let Some((x, p)) = next() else { break None };
+        match p {
+            Pending::Answer(id, d) if x == b => break Some((id, *d)),
+            Pending::Gone if x == b => {
+                gone(x);
+                break None;
             }
-            // the window asks nothing else while it waits; were it to, it is told the program still waits
-            Ok(Req::Ev(_, live)) => {
-                if to.send(Resp::Wait(live, folders.clone())).is_err() {
-                    return None;
-                }
-            }
-            Err(_) => return None,
+            other => handle(x, other),
         }
-    }
+    };
+    // the window waits for the end of its method again, what it shows here
+    with_prog(|p| p.parked.remove(&b));
+    end_wait();
+    crate::os::form::set_at(b);
+    answer
 }
 
 impl Os {
-    /// The program of the window the form made last.
+    /// The program of the window the form made first (the main window).
     pub fn new() -> Os {
-        let (form, _) = build();
-        let live = take_live();
-        let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
-        let main = main_window();
-        let bar = main.and_then(crate::os::menu::bar_if_changed).or_else(|| main.and_then(crate::os::menu::bar)).unwrap_or_default();
-        Os { form, live, busy, quit: false, bar, link: None, folders: None }
+        Os::of(main_window().map_or(0, |h| h.0))
+    }
+
+    /// The program of window `win`, what it shows taken from the world.
+    fn of(win: u32) -> Os {
+        let (form, _) = build(win);
+        let live = take_live(win).unwrap_or_default();
+        let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.window == win && t.running));
+        let bar = crate::os::menu::bar_if_changed(HWND(win)).or_else(|| crate::os::menu::bar(HWND(win))).unwrap_or_default();
+        Os { form, live, busy, quit: false, bar, link: None, folders: None, win, native: Arc::new(AtomicIsize::new(0)), owner: 0 }
+    }
+
+    /// The window's handle among the program's (its form's `hwnd`).
+    pub fn window(&self) -> HWND {
+        HWND(self.win)
+    }
+
+    /// Whether the window is to close (the program's code closed it, or the main window has gone): a test's hand
+    /// running a window returns then, as phai-app's window does.
+    pub fn closing(&mut self) -> bool {
+        if self.waiting() {
+            self.poll();
+        }
+        self.quit
     }
 
     /// Runs `f` as the program's own code runs (a test calling a control's methods, as a click's method
@@ -562,26 +1087,28 @@ impl Os {
             return f();
         }
         let live = std::mem::take(&mut self.live);
-        WORLD.with(|w| w.borrow_mut().live = Some(live));
+        WORLD.with(|w| w.borrow_mut().lives.insert(self.win, live));
+        crate::os::form::set_at(self.win);
         let r = f();
-        self.live = take_live();
+        self.live = take_live(self.win).unwrap_or_default();
         r
     }
 
-    /// Whether the program's code waits on the open dialog's answer (nothing else of it runs now).
+    /// Whether the program's code waits (on the open dialog's answer, or on a window over this one): nothing of
+    /// this window's runs now.
     pub fn waiting(&self) -> bool {
         self.link.as_ref().is_some_and(|l| l.waiting)
     }
 
     /// Runs `ev` on the program's side with what the window shows lent to it: here, or on the program's
-    /// thread. While the program waits on a dialog, nothing is sent.
+    /// thread. While the program waits, nothing is sent.
     fn send(&mut self, ev: Ev) -> Did {
         let live = std::mem::take(&mut self.live);
         let did = match self.link.as_mut() {
             None => {
-                WORLD.with(|w| w.borrow_mut().live = Some(live));
-                let did = serve(ev);
-                self.live = take_live();
+                WORLD.with(|w| w.borrow_mut().lives.insert(self.win, live));
+                let did = serve(self.win, ev);
+                self.live = take_live(self.win).unwrap_or_default();
                 did
             }
             Some(link) if link.waiting => {
@@ -589,7 +1116,7 @@ impl Os {
                 return Did::default();
             }
             Some(link) => {
-                if link.to.send(Req::Ev(ev, live)).is_err() {
+                if link.to.send((self.win, Req::Ev(ev, live))).is_err() {
                     // the program's thread has ended (its code panicked): the window closes
                     self.quit = true;
                     return Did::default();
@@ -597,34 +1124,130 @@ impl Os {
                 self.take_answer()
             }
         };
+        self.apply(&did);
+        did
+    }
+
+    /// What the program's side did, kept: whether it comes back soon, closes, its menu bar.
+    fn apply(&mut self, did: &Did) {
         self.busy = did.busy;
         self.quit |= did.quit;
         if let Some(bar) = &did.bar {
             self.bar = bar.clone();
         }
-        did
     }
-}
 
-impl Os {
-    /// What the program's thread answered: what it did, or that it now waits on a dialog.
+    /// What the program's thread answered: what it did, or that it now waits.
     fn take_answer(&mut self) -> Did {
-        let Some(link) = self.link.as_mut() else { return Did::default() };
-        match link.from.recv() {
-            Ok(Resp::Done(did, live)) => {
-                link.waiting = false;
-                self.live = live;
-                did
+        loop {
+            let Some(link) = self.link.as_mut() else { return Did::default() };
+            match link.from.recv() {
+                Ok(Resp::Done(did, live)) => {
+                    link.waiting = false;
+                    if let Some(l) = live {
+                        self.live = l;
+                    }
+                    return did;
+                }
+                Ok(Resp::Wait(live, folders)) => {
+                    link.waiting = true;
+                    if let Some(l) = live {
+                        self.live = l;
+                    }
+                    self.folders = folders;
+                    return Did { ran: true, busy: true, ..Did::default() };
+                }
+                // what it shows is with the program already (sent with what happened)
+                Ok(Resp::Lend) => {}
+                Ok(Resp::Back(l)) => self.live = l,
+                Ok(Resp::Close) => self.quit = true,
+                Err(_) => {
+                    self.quit = true;
+                    return Did::default();
+                }
             }
-            Ok(Resp::Wait(live, folders)) => {
-                link.waiting = true;
-                self.live = live;
-                self.folders = folders;
-                Did { ran: true, ..Did::default() }
+        }
+    }
+
+    /// While the program's code waits: what it says meanwhile (it is done; it needs what this window shows; close).
+    /// True when something changed to draw.
+    fn poll(&mut self) -> bool {
+        let mut changed = false;
+        loop {
+            let Some(link) = self.link.as_mut() else { return changed };
+            let r = match link.from.try_recv() {
+                Ok(r) => r,
+                Err(mpsc::TryRecvError::Empty) => return changed,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.quit = true;
+                    return true;
+                }
+            };
+            changed = true;
+            match r {
+                Resp::Done(did, live) => {
+                    link.waiting = false;
+                    if let Some(l) = live {
+                        self.live = l;
+                    }
+                    self.apply(&did);
+                    return true;
+                }
+                Resp::Wait(live, folders) => {
+                    if let Some(l) = live {
+                        self.live = l;
+                    }
+                    self.folders = folders;
+                }
+                Resp::Lend => {
+                    if self.lend() {
+                        return true;
+                    }
+                }
+                Resp::Back(l) => self.live = l,
+                Resp::Close => self.quit = true,
             }
-            Err(_) => {
-                self.quit = true;
-                Did::default()
+        }
+    }
+
+    /// What the window shows lent to the program's code that asked for it, waited for until it is back (a moment:
+    /// the program's method that needed it ends). True when the program's code is done waiting meanwhile.
+    fn lend(&mut self) -> bool {
+        let live = std::mem::take(&mut self.live);
+        let win = self.win;
+        let Some(link) = self.link.as_mut() else { return true };
+        if link.to.send((win, Req::Lent(live))).is_err() {
+            self.quit = true;
+            return true;
+        }
+        loop {
+            let Some(link) = self.link.as_mut() else { return true };
+            match link.from.recv() {
+                Ok(Resp::Back(l)) => {
+                    self.live = l;
+                    return false;
+                }
+                Ok(Resp::Done(did, live)) => {
+                    link.waiting = false;
+                    if let Some(l) = live {
+                        self.live = l;
+                    }
+                    self.apply(&did);
+                    return true;
+                }
+                Ok(Resp::Wait(live, folders)) => {
+                    if let Some(l) = live {
+                        self.live = l;
+                    }
+                    self.folders = folders;
+                    return false;
+                }
+                Ok(Resp::Lend) => {}
+                Ok(Resp::Close) => self.quit = true,
+                Err(_) => {
+                    self.quit = true;
+                    return true;
+                }
             }
         }
     }
@@ -652,6 +1275,18 @@ impl crate::drawn::Program for Os {
     fn clicked(&mut self, c: &Control<'static>) {
         self.send(Ev::Clicked(c.id.to_string()));
     }
+    fn key(&mut self, k: crate::drawn::Key) {
+        // Enter and Escape that nothing else took: the form's AcceptButton and CancelButton
+        match k {
+            crate::drawn::Key::Enter => {
+                self.send(Ev::Default(true));
+            }
+            crate::drawn::Key::Escape => {
+                self.send(Ev::Default(false));
+            }
+            _ => {}
+        }
+    }
     fn chose(&mut self, id: &str, _index: usize) {
         self.send(Ev::Chose(id.to_string()));
     }
@@ -674,11 +1309,24 @@ impl crate::drawn::Program for Os {
         }
     }
     fn tick(&mut self) -> bool {
+        if self.waiting() {
+            return self.poll();
+        }
         self.send(Ev::Tick).ran
     }
     fn busy(&self) -> bool {
-        // a timer running wants the window to come back soon
-        self.busy
+        // a timer running, another window open, or the program's code waiting: come back soon
+        self.busy || self.waiting()
+    }
+    fn inert(&self) -> bool {
+        // a window under one of its program's dialogs takes no clicks or keys (its own box open over it does)
+        self.waiting() && self.live.dialog.is_none()
+    }
+    fn owner(&self) -> isize {
+        self.owner
+    }
+    fn opened(&mut self, window: isize) {
+        self.native.store(window, Ordering::Relaxed);
     }
     fn title(&self) -> Option<String> {
         // the title the program set (`set_title`), when it set one
@@ -699,18 +1347,15 @@ impl crate::drawn::Program for Os {
             }
             return;
         }
+        let win = self.win;
         let Some(link) = self.link.as_mut().filter(|l| l.waiting) else { return };
         let live = std::mem::take(&mut self.live);
-        if link.to.send(Req::Answer(id.to_string(), Box::new(d), live)).is_err() {
+        if link.to.send((win, Req::Answer(id.to_string(), Box::new(d), live))).is_err() {
             self.quit = true;
             return;
         }
         let did = self.take_answer();
-        self.busy = did.busy;
-        self.quit |= did.quit;
-        if let Some(bar) = &did.bar {
-            self.bar = bar.clone();
-        }
+        self.apply(&did);
     }
     fn dialog_changed(&mut self, id: &str) {
         // a window to find a file in: into a folder clicked, up, a place, a kind of file, a new folder
@@ -729,8 +1374,17 @@ impl crate::drawn::Program for Os {
     }
 }
 
+/// Runs `os` as phai-app's window until it closes: the main window's or another's, its title the form's.
+fn run_window(os: &mut Os) -> Result<(), String> {
+    let title = os.form.title.to_string();
+    let app_id: String = os.form.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    crate::drawn::run(&title, &app_id, os).map_err(|e| format!("{title}: {e}"))
+}
+
 /// Runs the first window until it closes. `PHAI_PICTURE=out.png` draws it to a picture instead
-/// (and `PHAI_SCALE=2` at 200 %): to see a program's window where it cannot be opened.
+/// (and `PHAI_SCALE=2` at 200 %): to see a program's window where it cannot be opened. `PHAI_PICTURE_MENU=id`
+/// (ids with commas between) chooses those items of its menus first: a window one opens is drawn to
+/// `out-<Form>.png`.
 pub(crate) fn run() {
     if let Ok(out) = std::env::var("PHAI_PICTURE") {
         use crate::drawn::Program;
@@ -739,6 +1393,10 @@ pub(crate) fn run() {
             crate::drawn::set_scale(s);
         }
         os.tick();
+        for id in std::env::var("PHAI_PICTURE_MENU").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            os.menu(id);
+            os.tick();
+        }
         let c = crate::drawn::picture_scaled(&mut os, None);
         if let Err(e) = crate::drawn::save_png(&c, std::path::Path::new(&out)) {
             eprintln!("{out}: {e}");
@@ -746,13 +1404,8 @@ pub(crate) fn run() {
         }
         return;
     }
-    // the program's code on this thread, the window on its own: the code may wait for an answer
-    let ended = run_with(|os| {
-        let title = os.form.title.to_string();
-        let app_id: String = os.form.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-        crate::drawn::run(&title, &app_id, os).map_err(|e| format!("{title}: {e}"))
-    });
-    if let Err(e) = ended {
+    // the program's code on this thread, the windows on their own: the code may wait for an answer
+    if let Err(e) = run_with(run_window) {
         eprintln!("{e}");
         std::process::exit(1);
     }

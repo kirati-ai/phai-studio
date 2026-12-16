@@ -20,7 +20,7 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("OK", "ตกลง"),
     ("Colour (#rrggbb, or its name)", "สี (#rrggbb หรือชื่อสี)"),
     ("This page cannot be shown here yet: Phai's windows on Linux have no web page engine.", "ยังแสดงหน้านี้ที่นี่ไม่ได้: หน้าต่างของไผ่บน Linux ยังไม่มีเครื่องแสดงหน้าเว็บ"),
-    ("\"{0}\" is not on Linux yet: Phai's windows on Linux show one window at a time for now.", "\"{0}\" ยังไม่มีบน Linux: หน้าต่างของไผ่บน Linux ตอนนี้แสดงได้ทีละหน้าต่าง"),
+    ("\"{0}\" is not on Linux yet.", "\"{0}\" ยังไม่มีบน Linux"),
     ("Count", "จำนวน"),
     ("Sum", "รวม"),
     ("Average", "เฉลี่ย"),

@@ -68,6 +68,11 @@ thread_local! {
     static GRIDS: RefCell<HashMap<u32, State>> = RefCell::new(HashMap::new());
 }
 
+/// Grid `h`'s window has closed: its rows let go (its handle is another control's next).
+pub(crate) fn forget(h: HWND) {
+    GRIDS.with(|g| g.borrow_mut().remove(&h.0));
+}
+
 fn with<R>(h: HWND, f: impl FnOnce(&mut State) -> R) -> R {
     GRIDS.with(|g| f(g.borrow_mut().entry(h.0).or_default()))
 }

@@ -1838,7 +1838,14 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
         }
         let t = wide(title);
         const CW_USEDEFAULT: i32 = i32::MIN;
-        CreateWindowExW(0, class.as_ptr(), t.as_ptr(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, inst, std::ptr::null_mut())
+        // a dialog over its owner: owned by it (above it, minimized with it), in the middle of it
+        let owner = prog.owner();
+        let mut at = (CW_USEDEFAULT, CW_USEDEFAULT);
+        let mut o = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if owner != 0 && GetWindowRect(owner, &mut o) != 0 {
+            at = (o.left + ((o.right - o.left) - (r.right - r.left)) / 2, o.top + ((o.bottom - o.top) - (r.bottom - r.top)) / 3);
+        }
+        CreateWindowExW(0, class.as_ptr(), t.as_ptr(), WS_OVERLAPPEDWINDOW, at.0, at.1, r.right - r.left, r.bottom - r.top, owner, 0, inst, std::ptr::null_mut())
     };
     if hwnd == 0 {
         return Err(io::Error::last_os_error());
@@ -1885,7 +1892,14 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     let mut contrast = crate::drawn::system_contrast();
     let mut before_contrast: crate::drawn::BeforeContrast = None;
     crate::drawn::follow_contrast(prog.live_mut(), contrast, &mut before_contrast);
-    WOKEN.store(hwnd, std::sync::atomic::Ordering::Relaxed);
+    // the window woken from other threads: this one while it is open, the one before when it closes (a dialog's)
+    struct Woken(isize, isize);
+    impl Drop for Woken {
+        fn drop(&mut self) {
+            let _ = WOKEN.compare_exchange(self.1, self.0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let _woken = Woken(WOKEN.swap(hwnd, std::sync::atomic::Ordering::Relaxed), hwnd);
     prog.opened(hwnd);
     // one copy at a time when the program asked (sys::single_instance): the others heard here
     crate::sys::listen_for_others(hwnd);
@@ -1941,6 +1955,10 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                 },
                 e => e,
             };
+            // a window under one of its program's dialogs: no clicks, wheels or keys (moved, sized, closed still)
+            if prog.inert() && matches!(e, Ev::Button(_, true) | Ev::Wheel(..) | Ev::WheelAcross(..) | Ev::Zoom(..) | Ev::Key(_) | Ev::Alt(_) | Ev::Pen(..) | Ev::Dropped(..) | Ev::DroppedWords(..) | Ev::ContextKey | Ev::Command(_)) {
+                continue;
+            }
             match e {
                 Ev::Close => {
                     prog.closing();

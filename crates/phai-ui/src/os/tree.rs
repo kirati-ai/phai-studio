@@ -136,6 +136,27 @@ pub(crate) fn flush() {
     }
 }
 
+/// [`flush`] for the trees of window `window` alone (what it shows is here; another's may be with its window).
+pub(crate) fn flush_in(window: u32) {
+    let dirty: Vec<u32> = DIRTY.with(|d| {
+        let mut d = d.borrow_mut();
+        let mine: Vec<u32> = d.iter().copied().filter(|h| crate::os::form::window_of(HWND(*h)) == window).collect();
+        for h in &mine {
+            d.remove(h);
+        }
+        mine
+    });
+    for h in dirty {
+        show(HWND(h));
+    }
+}
+
+/// Tree `h`'s window has closed: its nodes let go (its handle is another control's next).
+pub(crate) fn forget(h: HWND) {
+    TREES.with(|t| t.borrow_mut().remove(&h.0));
+    DIRTY.with(|d| d.borrow_mut().remove(&h.0));
+}
+
 /// The tree emptied and filled from the form's lines: two spaces before an item per level down.
 pub fn set_lines(tree: HWND, lines: &[&str]) {
     TreeView(tree).nodes_clear();

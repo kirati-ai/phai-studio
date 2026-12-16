@@ -11,6 +11,7 @@ size = [640, 594]
 [[menu]]
 label = "&แฟ้ม"
 items = [
+    { label = "เพิ่มรายการ...", id = "add_entry", key = "Ctrl+N" },
     { label = "เปิด...", id = "import_clicked", key = "Ctrl+O" },
     { label = "ส่งออก...", id = "export_clicked", key = "Ctrl+E" },
     { label = "เลือกโฟลเดอร์...", id = "folder_clicked" },
