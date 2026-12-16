@@ -210,7 +210,12 @@ fn layout_foreign_with<S: StyleSource>(
         // its min and max inline sizes.
         // The block size the ratio carries: imposed by the parent, else the box's own when its
         // style makes it definite (`height: 100%` of a grid area: WPT grid aspect-ratio-001).
-        let own_block = ov.block.or_else(|| resolve_block_constraints(style, &sizing, &bm, space).0);
+        // Within its min and max block sizes (WPT grid-automatic-minimum-intrinsic-aspect-ratio-001:
+        // `height: 25px; min-height: 30px` is 30 px tall).
+        let own_block = ov.block.or_else(|| {
+            let (pref, lo, hi) = resolve_block_constraints(style, &sizing, &bm, space);
+            pref.map(|v| clamp(v, lo, hi.max(lo)))
+        });
         let inline_bb = match (ov.inline, own_block, sizing.inline) {
             (None, Some(block), crate::style::Size::Auto) => {
                 let natural = match tree.kind(id) {

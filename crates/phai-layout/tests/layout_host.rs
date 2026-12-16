@@ -368,3 +368,18 @@ fn a_foreign_grid_item_takes_its_width_from_its_percentage_height_and_ratio() {
     let r = s.layout(800, 600);
     assert_eq!(r[&it], (0.0, 0.0, 100.0, 100.0));
 }
+
+#[test]
+fn a_foreign_items_own_height_is_clamped_before_its_ratio_gives_its_width() {
+    // grid-automatic-minimum-intrinsic-aspect-ratio-001: `height: 25px; min-height: 30px` with
+    // a 2:1 ratio is 60 x 30.
+    let grid = Style { display_inner: DisplayInner::Grid, ..Style::default() };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid);
+    s.tree.append_child(s.root, g);
+    let it = s.tree.add_foreign(Style { height: Size::px(25), min_height: Size::px(30), aspect_ratio: AspectRatio::ratio(2.0), justify_self: SelfAlignment::new(SelfPosition::Start), ..Style::default() });
+    s.tree.append_child(g, it);
+    s.host.boxes.insert(it, Words { words: 0, word: 10, line: 10 });
+    let r = s.layout(800, 600);
+    assert_eq!(r[&it], (0.0, 0.0, 60.0, 30.0));
+}
