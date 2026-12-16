@@ -64,7 +64,7 @@ mod main_window_ui;
   `events.rs` ของ phai-web และ `text.rs` / `convert.rs` ของ phai-ui ใช้ไฟล์เดียวกัน (ไม่คัดลอก); `host` ทำ
   `phai_surface::Form` จาก control แล้วให้ phai-app รัน (dock: status bar ล่าง, fill ตรงกลาง)
 - **phai-form `os`**: เขียน `src/os/<form>_ui.rs` ด้วยตัวเขียนของเว็บ (`web::generate_for(f, true)`) - เว้นสิ่งที่ยังไม่มี
-  (`os::left_out`: grid, tree, tabs, chart, เมนู, toolbar)
+  (`os::left_out`: grid, tree, split, chart, toolbar)
 - **Studio**: Build > Platform: Linux กับโปรเจกต์ฟอร์ม Windows → เขียน `src/os/` ใหม่ทุกครั้ง, Cargo.toml (phai-ui ไป
   `cfg(windows)`, phai-ui-os ที่ `cfg(target_os = "linux")`) และ main.rs (`extern crate phai_ui_os as phai_ui;`, path ของ
   `_ui`) ครั้งเดียว, บอกใน Output ว่าอะไรยังไม่มีบน Linux; คำสั่ง `phai-studio linux <โฟลเดอร์>` ทำแบบเดียวกัน;
@@ -73,8 +73,21 @@ mod main_window_ui;
   build เป็น Linux x86-64 ได้ ELF static 2,257,776 ไบต์ ใน 43 วินาที ไม่มี warning และ build เป็น Windows (phai-ui) จาก
   โค้ดเดียวกันได้ 538,624 ไบต์; เทสต์ `phai-ui-os/tests/coffee.rs` กดและพิมพ์ผ่าน `Program` ของ phai-app ครบทุกขั้น
   (ไม่มีชื่อ → กล่องข้อความ, radio กลุ่มเดียว, ปุ่มปิดระหว่างชง, timer 10 ครั้งไม่เร็วกว่า 900 ms, ล้าง) และวาดภาพแต่ละขั้น
-- **ยังไม่ได้** (ล2): กล่องข้อความที่ "รอคำตอบ" (YesNo ตอบ `None` ทันที เพราะ phai-app ยังไม่มีวงรอซ้อน), `input_box`,
-  clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
+- **ล2 ที่ทำแล้ว** (2026-12-16, commit 37d7151, a60ede9, 69ea8e5, e80d6a4; โปรแกรมทดสอบ `phai-ui-os/tests/ledger`):
+  1. **TabControl**: แท็บ class `pages` ของ phai-surface (แท็บกว้างตามคำ กรอบหน้าข้างใต้), control บนแต่ละหน้าซ่อน/แสดงตาม
+     หน้า (Visible ของโปรแกรมแยกจากของหน้า), `ctl::TabControl::selected_index`/`select_tab`; event ที่โค้ดของโปรแกรมยกขึ้น
+     ระหว่าง method ของมันเองรันต่อหลัง method นั้น (เดิมไม่รันเลย)
+  2. **เมนู**: แถบเมนูของฟอร์ม (panel class `menubar` บนสุด, `menu::BAR_H`; เมนูซ้อน ติ๊ก สีเทา ปุ่มลัด) และ context menu
+     (ปุ่มขวา, Opening ก่อนเปิด; `phai_ui::menu`/`popup` ชุดเดียวกับเว็บ)
+  3. **กล่องที่รอคำตอบ**: `form::run` ให้หน้าต่างอยู่ thread ของมันเอง โค้ดโปรแกรมอยู่ thread เดิม (`os::run_with`; ส่ง
+     `Live` ไปมาทาง channel ไม่มีวงซ้อนในวงของหน้าต่าง) - `message_box` YesNo/OkCancel... และ `input_box` รอคำตอบได้จริง;
+     ปิดหน้าต่างระหว่างรอ: โค้ดได้ "ไม่มีคำตอบ" แล้วไปต่อ
+  4. **เปิด/บันทึกไฟล์ เลือกโฟลเดอร์**: `components::OpenFileDialog`/`SaveFileDialog`/`FolderBrowserDialog` (ชนิดและ
+     method เดียวกับ Windows) ในหน้าต่างของไผ่เอง (`folders::Folders::for_files` ของ phai-surface อ่านดิสก์ด้วย std);
+     ไฟล์ไม่มีบอกแล้วถามใหม่, บันทึกทับถามก่อน, ไม่มีนามสกุลใส่ DefaultExt หรือของชนิดที่เลือก; ยังไม่มี FileOk และเลือก
+     หลายไฟล์ (ได้ทีละไฟล์)
+- **ยังไม่ได้** (ล2 ที่เหลือ): Grid (DataGridView: ctl::Grid มี 38 method; phai-surface มี `grid.rs` และ List แบบ Details
+  ให้ต่อยอด), TreeView (List ของ phai-surface มี depth/fold อยู่แล้ว), SplitContainer, toolbar; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
   (Phai Desktop ใน VM); ตัวติดตั้ง Studio ยังไม่มี phai-ui-os และ phai-app (ใช้ได้จาก repository นี้)
 - phai-app ยังอยู่ใน phai-os (ใช้ phai-wayland, phai-display, phai-input ของ phai-os และ session อื่นกำลังแก้ win.rs อยู่):
   phai-ui-os ใช้ด้วย path แบบที่ phai-data ใช้ phai-ssh; ย้ายเข้า Studio เมื่อเจ้านายสั่ง
