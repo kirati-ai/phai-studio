@@ -196,5 +196,23 @@ fn classes() {
     assert_eq!(run("class A extends null {} typeof A"), "function");
     assert_eq!(run("class A { f = function () {} ; ['g'] = () => 1 } var a = new A(); a.f.name + a.g.name"), "fg");
     assert_eq!(run("var o = { m() { return super.toString === Object.prototype.toString } }; o.m()"), "true");
-    assert_eq!(run("class A { static #p = 1 }"), "Unsupported(\"private names (จ2 step 4)\")");
+}
+
+#[test]
+fn private_names() {
+    assert_eq!(run("class A { #x = 1; get x() { return this.#x } inc() { this.#x++; this.#x += 10; return this.#x } } var a = new A(); a.inc() + ':' + a.x"), "12:12");
+    assert_eq!(run("class A { #m() { return 'm' } call() { return this.#m() + this.#m.name } } new A().call()"), "m#m");
+    assert_eq!(run("class A { get #g() { return 7 } set #g(v) { this.s = v } t() { this.#g = 3; return this.#g + this.s } } new A().t()"), "10");
+    assert_eq!(run("class A { static #s = 5; static #sm() { return A.#s } static t() { return A.#sm() } } A.t()"), "5");
+    assert_eq!(run("class A { #x; static has(o) { return #x in o } } A.has(new A()) + ':' + A.has({})"), "true:false");
+    assert_eq!(run("class A { #x = 1; static get(o) { return o.#x } } A.get({})"), "throw: TypeError: Cannot read private member #x from an object whose class did not declare it");
+    assert_eq!(run("class A { #m() {} t() { this.#m = 1 } } new A().t()"), "throw: TypeError: Private method #m is not writable");
+    // Each evaluation of a class makes new names.
+    assert_eq!(run("function mk() { return class { #x = 1; static get(o) { return o.#x } } } var C1 = mk(), C2 = mk(); try { C1.get(new C2()) } catch (e) { e instanceof TypeError }"), "true");
+    // A constructor returning an object already stamped: the second add throws.
+    assert_eq!(run("class B { constructor(o) { return o } } class S extends B { #x = 1 } var o = {}; new S(o); try { new S(o); 'no' } catch (e) { e instanceof TypeError }"), "true");
+    // Not properties: no key, no `with` capture.
+    assert_eq!(run("var r; with ({ '#x': 9 }) { class A { #x = 1; t() { return this.#x } } r = Object.getOwnPropertyNames(new A()).length + ':' + new A().t() } r"), "0:1");
+    assert_eq!(run("class A { m() { return 1 } } class B extends A { m() { var s = super.m; return s.call(this) } } new B().m()"), "1");
+    assert_eq!(run("var o = { x: 1, m() { super.x += 1; return this.x } }; Object.setPrototypeOf(o, { x: 10 }); o.m()"), "11");
 }

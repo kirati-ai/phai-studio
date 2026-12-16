@@ -26,7 +26,11 @@ pub struct JsFunction {
     /// [[ConstructorKind]] base or derived, and whether it may be called with `new` at all.
     pub constructible: bool,
     /// [[Fields]] of a class constructor (15.7.10): (key, initializer function or none).
-    pub fields: Vec<(PropertyKey, Option<ObjRef>)>,
+    /// The class's instance fields, in order: key, initializer, whether the key is a private
+    /// name (then `PropertyKey::Symbol` holds it).
+    pub fields: Vec<(PropertyKey, Option<ObjRef>, bool)>,
+    /// The class's instance private methods and accessors, added before the fields.
+    pub private_methods: Vec<(crate::runtime::gc::SymRef, crate::runtime::object::PrivateElement)>,
     /// A class's static fields and blocks while its definition is evaluated (15.7.14 step 31),
     /// emptied when they have run.
     pub statics: Vec<StaticElement>,
@@ -34,7 +38,7 @@ pub struct JsFunction {
 
 /// A static element of a class, run in order once the class is defined.
 pub enum StaticElement {
-    Field(PropertyKey, Option<ObjRef>),
+    Field(PropertyKey, Option<ObjRef>, bool),
     Block(ObjRef),
 }
 
@@ -45,15 +49,19 @@ impl JsFunction {
         if let Some(h) = self.home_object {
             out.push(h.0);
         }
-        for (k, f) in &self.fields {
+        for (k, f, _) in &self.fields {
             k.trace(out);
             if let Some(f) = f {
                 out.push(f.0);
             }
         }
+        for (s, e) in &self.private_methods {
+            out.push(s.0);
+            e.trace(out);
+        }
         for s in &self.statics {
             match s {
-                StaticElement::Field(k, f) => {
+                StaticElement::Field(k, f, _) => {
                     k.trace(out);
                     if let Some(f) = f {
                         out.push(f.0);

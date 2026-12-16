@@ -10,14 +10,14 @@
 use std::sync::Arc;
 
 use super::bytecode::*;
-use super::env::{EnvKind, ThisState};
+use super::env::{Binding, EnvKind, ThisState};
 use super::function::{ForInState, JsFunction, ThisMode};
 use crate::bigint::{BigInt, BigIntError};
 use crate::runtime::agent::{Agent, JsResult};
 use crate::runtime::convert::{Hint, Numeric};
-use crate::runtime::gc::{EnvRef, Handle, ObjRef, StrRef};
+use crate::runtime::gc::{EnvRef, Handle, ObjRef, StrRef, SymRef};
 use crate::runtime::number;
-use crate::runtime::object::{ObjectKind, PropValue};
+use crate::runtime::object::{ObjectKind, PrivateElement, PropValue};
 use crate::runtime::ops::PropertyDescriptor;
 use crate::runtime::shape::Attrs;
 use crate::runtime::value::{PropertyKey, Value};
@@ -342,6 +342,7 @@ impl Agent {
                 home_object: None,
                 constructible,
                 fields: Vec::new(),
+                private_methods: Vec::new(),
                 statics: Vec::new(),
             }),
         );
@@ -558,14 +559,17 @@ impl Agent {
         Ok(Some(this))
     }
 
-    /// InitializeInstanceElements (7.3.34) for public fields.
+    /// InitializeInstanceElements (7.3.34): the private methods, then the fields in order.
     fn initialize_instance_elements(&mut self, o: ObjRef, f: ObjRef) -> JsResult<()> {
-        let n = match &self.heap.obj(f).kind {
-            ObjectKind::Function(j) => j.fields.len(),
-            _ => 0,
+        let (n, methods) = match &self.heap.obj(f).kind {
+            ObjectKind::Function(j) => (j.fields.len(), j.private_methods.clone()),
+            _ => (0, Vec::new()),
         };
+        for (s, e) in methods {
+            self.private_add(o, s, e)?;
+        }
         for i in 0..n {
-            let (k, init) = match &self.heap.obj(f).kind {
+            let (k, init, private) = match &self.heap.obj(f).kind {
                 ObjectKind::Function(j) => j.fields[i],
                 _ => unreachable!(),
             };
@@ -576,9 +580,115 @@ impl Agent {
                 }
                 None => Value::Undefined,
             };
-            self.create_data_property_or_throw(o, k, v)?;
+            match (private, k) {
+                (true, PropertyKey::Symbol(s)) => self.private_add(o, s, PrivateElement::Field(v))?,
+                _ => self.create_data_property_or_throw(o, k, v)?,
+            }
         }
         Ok(())
+    }
+
+    fn private_find(&self, o: ObjRef, s: SymRef) -> Option<PrivateElement> {
+        self.heap.obj(o).private.as_ref()?.iter().find(|(n, _)| *n == s).map(|(_, e)| *e)
+    }
+
+    /// PrivateFieldAdd / PrivateMethodOrAccessorAdd (7.3.31-32): a TypeError when O has it already.
+    fn private_add(&mut self, o: ObjRef, s: SymRef, e: PrivateElement) -> JsResult<()> {
+        if self.private_find(o, s).is_some() {
+            let name = self.private_desc(s);
+            return Err(self.type_error(&format!("Cannot initialize {name} twice on the same object")));
+        }
+        self.heap.obj_mut(o).private.get_or_insert_with(Default::default).push((s, e));
+        Ok(())
+    }
+
+    fn private_desc(&mut self, s: SymRef) -> String {
+        match self.heap.symbol(s).description {
+            Some(d) => self.heap.to_rust_string(d),
+            None => String::new(),
+        }
+    }
+
+    /// PrivateGet (7.3.33).
+    fn private_get(&mut self, o: Value, s: SymRef) -> JsResult<Value> {
+        let found = match o {
+            Value::Object(ob) => self.private_find(ob, s),
+            _ => None,
+        };
+        match found {
+            None => {
+                let name = self.private_desc(s);
+                Err(self.type_error(&format!("Cannot read private member {name} from an object whose class did not declare it")))
+            }
+            Some(PrivateElement::Field(v)) => Ok(v),
+            Some(PrivateElement::Method(m)) => Ok(Value::Object(m)),
+            Some(PrivateElement::Accessor { get: Some(g), .. }) => self.call(Value::Object(g), o, &[]),
+            Some(PrivateElement::Accessor { get: None, .. }) => {
+                let name = self.private_desc(s);
+                Err(self.type_error(&format!("'{name}' was defined without a getter")))
+            }
+        }
+    }
+
+    /// PrivateSet (7.3.34).
+    fn private_set(&mut self, o: Value, s: SymRef, v: Value) -> JsResult<()> {
+        let ob = match o {
+            Value::Object(ob) => Some(ob),
+            _ => None,
+        };
+        let found = ob.and_then(|ob| self.private_find(ob, s));
+        let name = self.private_desc(s);
+        match found {
+            None => Err(self.type_error(&format!("Cannot write private member {name} to an object whose class did not declare it"))),
+            Some(PrivateElement::Field(_)) => {
+                let ob = ob.unwrap();
+                if let Some(list) = self.heap.obj_mut(ob).private.as_mut() {
+                    if let Some(e) = list.iter_mut().find(|(n, _)| *n == s) {
+                        e.1 = PrivateElement::Field(v);
+                    }
+                }
+                Ok(())
+            }
+            Some(PrivateElement::Method(_)) => Err(self.type_error(&format!("Private method {name} is not writable"))),
+            Some(PrivateElement::Accessor { set: Some(st), .. }) => {
+                self.call(Value::Object(st), o, &[v])?;
+                Ok(())
+            }
+            Some(PrivateElement::Accessor { set: None, .. }) => Err(self.type_error(&format!("'{name}' was defined without a setter"))),
+        }
+    }
+
+    /// The Private Name `#x` names here: the nearest declarative scope that has it (object
+    /// scopes, `with` and the global object, never hold one).
+    fn resolve_private(&mut self, i: u32) -> JsResult<SymRef> {
+        let n = self.kname(i);
+        let mut e = Some(self.frame().env);
+        while let Some(env) = e {
+            let d = self.heap.env(env);
+            if !matches!(d.kind, EnvKind::Object { .. }) {
+                if let Some(Binding { value: Some(Value::Symbol(s)), .. }) = d.bindings.get(&n) {
+                    return Ok(*s);
+                }
+            }
+            e = d.outer;
+        }
+        Err(self.syntax_error("a private name is not declared in an enclosing class"))
+    }
+
+    /// Adds a private method or accessor to a list, a getter and a setter of one name together.
+    fn merge_private(list: &mut Vec<(SymRef, PrivateElement)>, s: SymRef, e: PrivateElement) {
+        if let PrivateElement::Accessor { get, set } = e {
+            if let Some((_, PrivateElement::Accessor { get: g, set: st })) = list.iter_mut().find(|(n, _)| *n == s) {
+                if get.is_some() {
+                    *g = get;
+                }
+                if set.is_some() {
+                    *st = set;
+                }
+                return;
+            }
+        }
+        list.push((s, e));
     }
 
     /// OrdinaryCreateFromConstructor (10.1.13) with %Object.prototype% as the fallback.
@@ -1134,7 +1244,49 @@ impl Agent {
                     let s = self.to_string(a)?;
                     self.push(Value::String(s));
                 }
-                Op::PrivateIn(_) => return Err(self.type_error("private names are not there yet")),
+                Op::PrivateIn(i) => {
+                    let o = self.pop();
+                    let Value::Object(o) = o else {
+                        return Err(self.type_error("Cannot use 'in' operator to search for a private field in a non-object"));
+                    };
+                    let s = self.resolve_private(i)?;
+                    let has = self.private_find(o, s).is_some();
+                    self.push(Value::Bool(has));
+                }
+                Op::NewPrivateName(i) => {
+                    let d = self.kname(i);
+                    let s = self.heap.alloc_symbol(Some(d));
+                    self.push(Value::Symbol(s));
+                }
+                Op::PrivateName(i) => {
+                    let s = self.resolve_private(i)?;
+                    self.push(Value::Symbol(s));
+                }
+                Op::GetPrivate(i) => {
+                    let o = self.pop();
+                    let s = self.resolve_private(i)?;
+                    let v = self.private_get(o, s)?;
+                    self.push(v);
+                }
+                Op::SetPrivate(i) => {
+                    let v = self.pop();
+                    let o = self.pop();
+                    let s = self.resolve_private(i)?;
+                    self.private_set(o, s, v)?;
+                    self.push(v);
+                }
+                Op::SuperGetKeep => {
+                    let key = self.pop();
+                    let base = self.peek(0);
+                    let this = self.peek(1);
+                    self.require_object_coercible(base, key)?;
+                    let k = self.to_property_key(key)?;
+                    let kv = self.heap.key_to_value(k);
+                    self.push(kv);
+                    let Value::Object(b) = base else { unreachable!() };
+                    let v = self.get(b, k, this)?;
+                    self.push(v);
+                }
 
                 // ---- control
                 Op::Jump(t) => self.frame_mut().pc = t as usize,
@@ -1317,13 +1469,31 @@ impl Agent {
                     self.push(Value::Object(f));
                     self.push(Value::Object(proto));
                 }
-                Op::ClassMethod { kind, is_static } => {
+                Op::ClassMethod { kind, is_static, private } => {
                     let Value::Object(m) = self.pop() else { unreachable!() };
                     let key = self.pop();
                     let target = if is_static { self.peek(1) } else { self.peek(0) };
                     let Value::Object(target) = target else { unreachable!() };
                     if let ObjectKind::Function(j) = &mut self.heap.obj_mut(m).kind {
                         j.home_object = Some(target);
+                    }
+                    if private {
+                        let Value::Symbol(s) = key else { unreachable!() };
+                        let desc = self.heap.symbol(s).description.expect("a private name has its #name");
+                        self.set_function_name(m, Value::String(desc), kind)?;
+                        let e = match kind {
+                            0 => PrivateElement::Method(m),
+                            1 => PrivateElement::Accessor { get: Some(m), set: None },
+                            _ => PrivateElement::Accessor { get: None, set: Some(m) },
+                        };
+                        let Value::Object(f) = self.peek(1) else { unreachable!() };
+                        if is_static {
+                            let list = self.heap.obj_mut(f).private.get_or_insert_with(Default::default);
+                            Self::merge_private(list, s, e);
+                        } else if let ObjectKind::Function(j) = &mut self.heap.obj_mut(f).kind {
+                            Self::merge_private(&mut j.private_methods, s, e);
+                        }
+                        continue;
                     }
                     self.set_function_name(m, key, kind)?;
                     let k = self.to_property_key(key)?;
@@ -1334,12 +1504,15 @@ impl Agent {
                     };
                     self.define_property_or_throw(target, k, d)?;
                 }
-                Op::ClassField { is_static } => {
+                Op::ClassField { is_static, private } => {
                     let init = self.pop();
                     let key = self.pop();
                     let Value::Object(f) = self.peek(1) else { unreachable!() };
                     let home = if is_static { self.peek(1) } else { self.peek(0) };
-                    let k = self.to_property_key(key)?;
+                    let k = match (private, key) {
+                        (true, Value::Symbol(s)) => PropertyKey::Symbol(s),
+                        _ => self.to_property_key(key)?,
+                    };
                     let init = match init {
                         Value::Object(i) => {
                             if let (ObjectKind::Function(j), Value::Object(h)) = (&mut self.heap.obj_mut(i).kind, home) {
@@ -1351,9 +1524,9 @@ impl Agent {
                     };
                     if let ObjectKind::Function(j) = &mut self.heap.obj_mut(f).kind {
                         if is_static {
-                            j.statics.push(super::function::StaticElement::Field(k, init));
+                            j.statics.push(super::function::StaticElement::Field(k, init, private));
                         } else {
-                            j.fields.push((k, init));
+                            j.fields.push((k, init, private));
                         }
                     }
                 }
@@ -1382,13 +1555,13 @@ impl Agent {
                     for i in 0..n {
                         let el = match &self.heap.obj(f).kind {
                             ObjectKind::Function(j) => match &j.statics[i] {
-                                super::function::StaticElement::Field(k, init) => (Some(*k), *init),
+                                super::function::StaticElement::Field(k, init, p) => (Some((*k, *p)), *init),
                                 super::function::StaticElement::Block(b) => (None, Some(*b)),
                             },
                             _ => unreachable!(),
                         };
                         match el {
-                            (Some(k), init) => {
+                            (Some((k, private)), init) => {
                                 let v = match init {
                                     Some(i) => {
                                         let kv = self.heap.key_to_value(k);
@@ -1396,7 +1569,10 @@ impl Agent {
                                     }
                                     None => Value::Undefined,
                                 };
-                                self.create_data_property_or_throw(f, k, v)?;
+                                match (private, k) {
+                                    (true, PropertyKey::Symbol(s)) => self.private_add(f, s, PrivateElement::Field(v))?,
+                                    _ => self.create_data_property_or_throw(f, k, v)?,
+                                }
                             }
                             (None, Some(b)) => {
                                 self.call(Value::Object(b), Value::Object(f), &[])?;

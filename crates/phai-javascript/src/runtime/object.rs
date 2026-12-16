@@ -134,6 +134,33 @@ pub struct ObjectData {
     pub(crate) props: Props,
     pub(crate) elements: Elements,
     pub kind: ObjectKind,
+    /// [[PrivateElements]] (6.2.10), apart from the properties: no internal method sees them.
+    pub(crate) private: Option<Box<Vec<(super::gc::SymRef, PrivateElement)>>>,
+}
+
+/// A PrivateElement (6.2.10): a field, a method, or an accessor.
+#[derive(Clone, Copy, Debug)]
+pub enum PrivateElement {
+    Field(Value),
+    Method(ObjRef),
+    Accessor { get: Option<ObjRef>, set: Option<ObjRef> },
+}
+
+impl PrivateElement {
+    pub(crate) fn trace(&self, out: &mut Vec<Handle>) {
+        match self {
+            PrivateElement::Field(v) => v.trace(out),
+            PrivateElement::Method(m) => out.push(m.0),
+            PrivateElement::Accessor { get, set } => {
+                if let Some(g) = get {
+                    out.push(g.0);
+                }
+                if let Some(s) = set {
+                    out.push(s.0);
+                }
+            }
+        }
+    }
 }
 
 impl ObjectData {
@@ -159,6 +186,12 @@ impl ObjectData {
         }
         if let Some(p) = self.proto {
             out.push(p.0);
+        }
+        if let Some(list) = &self.private {
+            for (s, e) in list.iter() {
+                out.push(s.0);
+                e.trace(out);
+            }
         }
         match &self.props {
             Props::Shaped { shape, values } => {
@@ -209,6 +242,7 @@ impl Heap {
             props: Props::Shaped { shape, values: Vec::new() },
             elements: Elements::Dense(Vec::new()),
             kind,
+            private: None,
         })))
     }
 

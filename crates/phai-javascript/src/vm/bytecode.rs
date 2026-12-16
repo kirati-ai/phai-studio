@@ -252,9 +252,19 @@ pub enum Op {
     /// [superclass?] -> [F proto]: the prototype and the constructor from `functions[ctor]`.
     ClassStart { ctor: u32, derived: bool },
     /// [F proto key closure] -> [F proto]: a method (0), getter (1) or setter (2).
-    ClassMethod { kind: u8, is_static: bool },
+    ClassMethod { kind: u8, is_static: bool, private: bool },
     /// [F proto key init-or-undefined] -> [F proto]
-    ClassField { is_static: bool },
+    ClassField { is_static: bool, private: bool },
+    /// -> a new Private Name whose description is the constant (`#x`)
+    NewPrivateName(u32),
+    /// -> the Private Name the constant (`#x`) resolves to in the scopes
+    PrivateName(u32),
+    /// [obj] -> value (PrivateGet)
+    GetPrivate(u32),
+    /// [obj value] -> value (PrivateSet)
+    SetPrivate(u32),
+    /// [this base key] -> [this base key' value]: a super property read for a compound assignment.
+    SuperGetKeep,
     /// [F proto closure] -> [F proto]
     ClassStaticBlock,
     /// [F proto] -> [F]: runs the static fields and blocks.

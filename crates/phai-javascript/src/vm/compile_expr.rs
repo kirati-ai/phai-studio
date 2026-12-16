@@ -84,6 +84,8 @@ enum Target<'a> {
     Pattern(&'a Pattern),
     /// this base key on the stack
     Super,
+    /// the object on the stack; the private name's constant
+    Private(u32),
 }
 
 impl<'h> Builder<'h> {
@@ -148,7 +150,11 @@ impl<'h> Builder<'h> {
                 self.expr(right)?;
                 self.emit(Op::Binary(binop(*op)));
             }
-            ExprKind::PrivateIn { .. } => return unsupported("private names (จ2 step 4)"),
+            ExprKind::PrivateIn { name, right } => {
+                self.expr(right)?;
+                let c = self.private_const(&name.name);
+                self.emit(Op::PrivateIn(c));
+            }
             ExprKind::Logical { op, left, right } => {
                 self.expr(left)?;
                 let j = self.emit_jump(match op {
@@ -294,7 +300,12 @@ impl<'h> Builder<'h> {
                 self.emit(Op::ToPropertyKey);
                 Ok(None)
             }
-            PropKey::Private(_) => unsupported("private names (จ2 step 4)"),
+            PropKey::Private(id) => {
+                let name = format!("#{}", id.name);
+                let c = self.name_const(&name);
+                self.emit(Op::PrivateName(c));
+                Ok(Some(name))
+            }
             PropKey::Str(s, _) => {
                 let c = self.str_const(s);
                 self.emit(Op::Const(c));
@@ -381,9 +392,16 @@ impl<'h> Builder<'h> {
                 self.expr(k)?;
                 self.emit(Op::GetProp);
             }
-            MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
+            MemberProp::Private(id) => {
+                let c = self.private_const(&id.name);
+                self.emit(Op::GetPrivate(c));
+            }
         }
         Ok(())
+    }
+
+    fn private_const(&mut self, name: &str) -> u32 {
+        self.name_const(&format!("#{name}"))
     }
 
     /// At a `?.` link: the value on the stack top is checked; null or undefined ends the chain
@@ -442,7 +460,12 @@ impl<'h> Builder<'h> {
                         self.expr(k)?;
                         self.emit(Op::GetMethod);
                     }
-                    MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
+                    MemberProp::Private(id) => {
+                        let c = self.private_const(&id.name);
+                        self.emit(Op::Dup);
+                        self.emit(Op::GetPrivate(c));
+                        self.emit(Op::Swap);
+                    }
                 }
             }
             ExprKind::Ident(id) => {
@@ -584,7 +607,7 @@ impl<'h> Builder<'h> {
                         self.expr(k)?;
                         Target::Keyed
                     }
-                    MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
+                    MemberProp::Private(id) => Target::Private(self.private_const(&id.name)),
                 }
             }
             ExprKind::SuperMember(prop) => {
@@ -626,6 +649,9 @@ impl<'h> Builder<'h> {
             Target::Super => {
                 self.emit(Op::SuperSet);
             }
+            Target::Private(c) => {
+                self.emit(Op::SetPrivate(*c));
+            }
             Target::Pattern(p) => {
                 self.emit(Op::Dup);
                 self.assign_to_pattern(p)?;
@@ -649,7 +675,13 @@ impl<'h> Builder<'h> {
                 self.emit(Op::Dup2);
                 self.emit(Op::GetProp);
             }
-            Target::Super => return unsupported("compound assignment to super properties"),
+            Target::Super => {
+                self.emit(Op::SuperGetKeep);
+            }
+            Target::Private(c) => {
+                self.emit(Op::Dup);
+                self.emit(Op::GetPrivate(*c));
+            }
             Target::Pattern(_) => return unsupported("a pattern in a compound assignment"),
         }
         Ok(())
@@ -658,7 +690,7 @@ impl<'h> Builder<'h> {
     fn parts(t: &Target) -> u32 {
         match t {
             Target::Name(_) | Target::Pattern(_) => 0,
-            Target::Named(_) => 1,
+            Target::Named(_) | Target::Private(_) => 1,
             Target::Keyed => 2,
             Target::Super => 3,
         }
@@ -805,6 +837,32 @@ impl<'h> Builder<'h> {
         if let Some(sc) = &c.super_class {
             self.expr(sc)?;
         }
+        // The class's PrivateEnvironment (15.7.14 steps 6-7), after the heritage, which sees
+        // the outer one: a scope of `#x` bindings, each a new Private Name.
+        let mut privates: Vec<String> = Vec::new();
+        for el in &c.body {
+            let key = match el {
+                ClassElement::Method { key, .. } | ClassElement::Field { key, .. } => key,
+                _ => continue,
+            };
+            if let PropKey::Private(id) = key {
+                let n = format!("#{}", id.name);
+                if !privates.contains(&n) {
+                    privates.push(n);
+                }
+            }
+        }
+        let private_scope = !privates.is_empty();
+        if private_scope {
+            self.emit(Op::PushScope);
+            self.scopes += 1;
+            for n in &privates {
+                let k = self.name_const(n);
+                self.emit(Op::DeclareConst(k));
+                self.emit(Op::NewPrivateName(k));
+                self.emit(Op::InitName(k));
+            }
+        }
         let ctor = c.body.iter().find_map(|e| match e {
             ClassElement::Method { kind: MethodKind::Constructor, is_static: false, func, .. } => Some(func),
             _ => None,
@@ -831,7 +889,8 @@ impl<'h> Builder<'h> {
                         MethodKind::Set => 2,
                         _ => 0,
                     };
-                    self.emit(Op::ClassMethod { kind: k, is_static: *is_static });
+                    let private = matches!(key, PropKey::Private(_));
+                    self.emit(Op::ClassMethod { kind: k, is_static: *is_static, private });
                 }
                 ClassElement::Field { key, value, is_static, span } => {
                     let name = self.prop_key(key)?;
@@ -847,7 +906,8 @@ impl<'h> Builder<'h> {
                             self.emit(Op::Undefined);
                         }
                     }
-                    self.emit(Op::ClassField { is_static: *is_static });
+                    let private = matches!(key, PropKey::Private(_));
+                    self.emit(Op::ClassField { is_static: *is_static, private });
                 }
                 ClassElement::StaticBlock { body, span } => {
                     let f = Function {
@@ -866,6 +926,10 @@ impl<'h> Builder<'h> {
             }
         }
         self.emit(Op::ClassEnd);
+        if private_scope {
+            self.emit(Op::PopScope);
+            self.scopes -= 1;
+        }
         if let Some(id) = &c.id {
             // The inner binding, then the scope ends.
             let k = self.name_const(&id.name);
