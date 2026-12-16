@@ -42,16 +42,25 @@ fn phj_name(dir: &Path) -> Option<String> {
     Some(if p.name.trim().is_empty() { name_of(dir) } else { p.name })
 }
 
-/// Same folder, however it is written (`a/../b`, slashes, case on Windows).
+/// Same folder, however it is written (`a/../b`, slashes, case on Windows; on Linux `App` and `app` are two).
 fn same_dir(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_lowercase();
+    let norm = |p: &Path| {
+        let s = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_string();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
     norm(a) == norm(b)
+}
+
+/// The folder workspace `file` is in: `.` for a bare `Phai.phw` (its parent is empty, which no folder is
+/// read as: `check Phai.phw` run beside it once saw no project beside the workspace).
+fn folder_of(file: &Path) -> PathBuf {
+    file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf()
 }
 
 /// Everything Studio sees in workspace `file`.
 pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
     let ws = Workspace::read(file)?;
-    let base = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let base = folder_of(file);
     let dirs = ws.project_dirs(file);
     let mut seen = Vec::new();
     // the workspace's own projects: there, with a .phj, their forms as Studio writes them
@@ -212,6 +221,13 @@ pub fn main(args: &[String]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bare_workspace_name_is_in_this_folder() {
+        assert_eq!(folder_of(Path::new("Phai.phw")), PathBuf::from("."));
+        assert_eq!(folder_of(Path::new("a/Phai.phw")), PathBuf::from("a"));
+        assert_eq!(folder_of(Path::new("/w/Phai.phw")), PathBuf::from("/w"));
+    }
 
     /// A project whose `.phj` was renamed while the workspace still names the old one: said, with
     /// the name the folder has now; named right, nothing said.
