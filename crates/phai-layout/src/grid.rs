@@ -1417,17 +1417,11 @@ impl Sizer<'_> {
             }
             // "Distribute space up to limits".
             space = water_fill(&room, &w, space, &mut inc);
-            // "Distribute space to non-affected tracks: If extra space remains at this point,
-            // and the item spans both affected tracks and non-affected tracks, distribute
-            // space as for the previous step, but into the non-affected tracks instead." Those
-            // increases are not applied (only affected tracks take planned increases): the
-            // space they take is not put beyond the affected tracks' limits.
-            if space > 0.0 && aff.len() < it.end - it.start {
-                let others: Vec<usize> = span.clone().filter(|i| !aff.contains(i)).collect();
-                let oroom: Vec<f64> = others.iter().map(|&i| (limit(&self.tracks[i]) - size(&self.tracks[i])).max(0.0)).collect();
-                let mut oinc = vec![0.0; others.len()];
-                space = water_fill(&oroom, &vec![1.0; others.len()], space, &mut oinc);
-            }
+            // The editor's draft's "Distribute space to non-affected tracks" (space left after
+            // the limits goes to the spanned tracks that are not affected, and is lost there) is
+            // not done: browsers put it beyond the affected tracks' limits, as css-grid-2 had it
+            // (WPT grid-minmax-spanning-items-columns-001: minmax(min-content, 50px)
+            // minmax(max-content, 140px) under an item of max-content 170 are 50 + 145).
             // "Distribute space beyond limits: If extra space remains at this point, unfreeze
             // and continue to distribute space to the item-incurred increase of ... when
             // accommodating minimum contributions or accommodating min-content contributions
@@ -1520,7 +1514,13 @@ impl Sizer<'_> {
         // max-content constraint, continue to distribute extra space to the base sizes of
         // tracks with a min track sizing function of auto or max-content, to accommodate these
         // items' limited max-content contributions."
-        if self.avail == Avail::MaxContent {
+        // Only for spanning items: a single-span item in an `auto` minimum gives the track its
+        // limited min-content contribution even under a max-content constraint ("For auto
+        // minimums", §11.5 step 2), so its max-content does not fill the track's base first
+        // (WPT grid-intrinsic-width-minmax-tracks-001: columns auto auto under max-content, an
+        // item over both and one in the second: 30 + 80, not 0 + 80).
+        let spanning = flex_mode || items.iter().any(|it| it.end - it.start > 1);
+        if self.avail == Avail::MaxContent && spanning {
             self.distribute(items, &|t: &Track| fl(t) && matches!(t.min, MinFn::Auto | MinFn::MaxContent), Which::Base, Kind::LimitedMax, flex_mode);
         }
         // "In all cases, continue to distribute extra space to the base sizes of tracks with a

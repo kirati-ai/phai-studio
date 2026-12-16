@@ -585,3 +585,34 @@ fn an_orthogonal_items_min_height_holds_its_row_open() {
     let l = t.layout800();
     assert_eq!((l.r(k[0]).3, l.r(k[1]).3), (60.0, 60.0));
 }
+
+#[test]
+fn a_spanning_items_max_content_spreads_over_both_auto_columns() {
+    // WPT grid-intrinsic-width-minmax-tracks-001: `width: max-content`, columns auto auto; an
+    // item over both (min 20, max 80) and one in column 2 (min 20, max 80): column 2 is 20..80
+    // after the single spans, the spanning item's max-content raises both bases by 30 (column 1
+    // 30, column 2 50), column 2 then grows to 80: 110.
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::MaxContent, ..g(&[AUTO, AUTO], &[tp(10)]) });
+    text_item(&mut t, gid, at(Style::default(), 1, 3, 1, 2), 20, 80, 10);
+    text_item(&mut t, gid, at(Style::default(), 2, 3, 1, 2), 20, 80, 10);
+    let l = t.layout800();
+    assert_eq!(l.r(gid).2, 110.0);
+}
+
+#[test]
+fn a_spanning_items_max_content_goes_past_a_fixed_maximum() {
+    // WPT grid-minmax-spanning-items-columns-001: columns minmax(min-content, 50px)
+    // minmax(max-content, 140px), an item over both (min 50, max 170): the max-content minimums
+    // step takes column 2 past its 140 ("if there are no such tracks, then all affected
+    // tracks"): 50 + 145.
+    let mut t = T::root();
+    let c1 = TrackSize::minmax(TrackBreadth::MinContent, TrackBreadth::Length(LengthPercentage::px(50)));
+    let c2 = TrackSize::minmax(TrackBreadth::MaxContent, TrackBreadth::Length(LengthPercentage::px(140)));
+    let gid = t.add(t.root, jc(g(&[c1, c2], &[tp(50)]), ContentPosition::Start));
+    text_item(&mut t, gid, at(Style::default(), 1, 3, 1, 2), 50, 170, 10);
+    let a = t.add(gid, at(Style::default(), 1, 2, 1, 2));
+    let b = t.add(gid, at(Style::default(), 2, 3, 1, 2));
+    let l = t.layout800();
+    assert_eq!((l.r(a).2, l.r(b).2), (50.0, 145.0));
+}
