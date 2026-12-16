@@ -1926,7 +1926,13 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let along_inline = (k == COL) != it.orth;
         let (min_c, max_c);
         if along_inline && k == COL {
-            let ic = intrinsic_contribution(tree, it.id, wm);
+            // "If calculating the layout of a grid item in this step depends on the available
+            // space in the block axis, assume the available space that it would have if any row
+            // with a definite max track sizing function had that size and all other rows were
+            // infinite" (§12.1): its rows' sum when all are definite, for its percentage block
+            // sizes (WPT grid-item-inline-contribution-001).
+            let rows = self.row_estimate(g, fl.i);
+            let ic = crate::sizing::intrinsic_contribution_in(tree, it.id, wm, rows.map(au));
             min_c = f(ic.min_content);
             max_c = f(ic.max_content);
         } else if along_inline {
@@ -2032,11 +2038,33 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             // are ("assume the available space that it would have if any row with a definite
             // max track sizing function had that size and all other rows were infinite").
             space.available_block = None;
-            let ov = SizeOverride { inline: if stretch { Some(self.stretch_target(st, wm, au(w), au(w), COL)) } else { None }, ..SizeOverride::NONE };
+            // Stretched only into columns already sized: while they are being sized there is no
+            // area yet, and the initial containing block's width would make the column as wide
+            // (WPT grid-self-alignment-stretch-013..016).
+            let ov = SizeOverride { inline: match (stretch, width) { (true, Some(w)) => Some(self.stretch_target(st, wm, au(w), au(w), COL)), _ => None }, ..SizeOverride::NONE };
             return layout_overridden(self.tree, it.id, &space, &ov);
         }
         space.inline_sizing = if stretch { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit };
         layout_block_level(self.tree, it.id, &space)
+    }
+
+    /// The size of item `i`'s rows when every one has a definite max track sizing function
+    /// (its fixed size; a percentage counts only as indefinite here), with the gaps between
+    /// them; `None` when any is not definite (§12.1, "all other rows were infinite").
+    fn row_estimate(&self, g: usize, i: usize) -> Option<f64> {
+        let gr = &self.g[g];
+        let (s, e) = gr.items[i].area[ROW];
+        let mut sum = 0.0;
+        for t in s..e {
+            if gr.collapsed[ROW][t] {
+                continue;
+            }
+            match Track::new(gr.track_size(ROW, t), None).max {
+                MaxFn::Fixed(v) => sum += v,
+                _ => return None,
+            }
+        }
+        Some(sum + gr.gap[ROW] * (e - s).saturating_sub(1) as f64)
     }
 
     fn icb_inline(&self, wm: WritingMode) -> Au {

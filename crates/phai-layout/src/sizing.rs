@@ -487,6 +487,13 @@ pub(crate) fn orthogonal_contribution<S: StyleSource>(tree: &BoxTree<S>, id: Nod
 }
 
 pub fn intrinsic_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode) -> IntrinsicSizes {
+    intrinsic_contribution_in(tree, id, cb_wm, None)
+}
+
+/// The same with `cb_block` as the containing block's definite block size, when known (a grid
+/// item in rows of fixed sizes, css-grid-2 §12.1): a foreign box's percentage block sizes
+/// resolve against it, as do a replaced box's, carried through its ratio.
+pub(crate) fn intrinsic_contribution_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode, cb_block: Option<Au>) -> IntrinsicSizes {
     let node = tree.node(id);
     let style = &node.style;
     if let NodeKind::Text(m) = node.kind {
@@ -510,7 +517,20 @@ pub fn intrinsic_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_
     let bs = style.box_sizing();
     let is_replaced = matches!(node.kind, NodeKind::Replaced(_));
     let mut content: Option<IntrinsicSizes> = None;
-    let mut intr = || *content.get_or_insert_with(|| intrinsic_content_sizes(tree, id).plus(bp));
+    let own = |tree: &BoxTree<S>| match (cb_block, &node.kind) {
+        (Some(b), _) if node.foreign => crate::host::foreign_intrinsic_sizes_in(tree, id, b),
+        (Some(b), NodeKind::Replaced(natural)) if !style.writing_mode().is_orthogonal_to(cb_wm) => {
+            let own_wm = style.writing_mode();
+            let bm = BoxModel::resolve(style, own_wm, None);
+            let ratio = used_aspect_ratio(style.aspect_ratio(), natural.effective_ratio());
+            let c = replaced_constraints(style, own_wm, None, Some(b), &bm, None);
+            let (w, h) = replaced_used_size(natural, ratio, &c);
+            let inline = if own_wm.is_vertical() { h } else { w };
+            IntrinsicSizes::new(inline, inline)
+        }
+        _ => intrinsic_content_sizes(tree, id),
+    };
+    let mut intr = || *content.get_or_insert_with(|| own(tree).plus(bp));
     let mut ctx = AxisContext { percentage_base: None, border_padding: bp, box_sizing: bs, stretch: None, intrinsic: &mut intr };
     let size = match sizing.inline {
         // `fit-content` gives min-content to the min-content contribution and max-content to

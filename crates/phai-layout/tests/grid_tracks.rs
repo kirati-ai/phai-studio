@@ -459,3 +459,14 @@ fn item_margins_count_in_contributions() {
     assert_eq!(l.r(a), (3.0, 5.0, 100.0, 10.0));
     assert_eq!(l.r(c).3, 20.0);
 }
+
+#[test]
+fn a_percentage_height_resolves_against_fixed_rows_while_columns_are_sized() {
+    // grid-item-inline-contribution-001: in a 100 px tall inline-grid with a 50 px row, an image
+    // 20 x 10 `height: 100%` is 50 px tall while the auto column is sized: 100 px wide.
+    let c = Style { height: Size::px(100), grid_template_rows: GridTemplate::sizes(&[tp(50)]), ..grid() };
+    let (mut t, root, _) = build(c, vec![]);
+    let img = t.add_replaced(root, Style { height: Size::percent(100.0), ..Style::default() }, NaturalSize::px(20, 10));
+    assert_eq!(intrinsic_content_sizes(&t.tree, root).max_content, px(100));
+    let _ = img;
+}

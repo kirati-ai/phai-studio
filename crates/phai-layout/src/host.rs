@@ -65,6 +65,13 @@ pub struct HostLayoutOutput {
 pub trait LayoutHost {
     /// The box's min-content and max-content content-box sizes in its own inline axis.
     fn intrinsic_sizes(&self, node: NodeId) -> IntrinsicSizes;
+    /// The same with `cb_block` as the containing block's definite block size, the base of the
+    /// box's own percentage block sizes (a grid item in rows of fixed sizes, css-grid-2 §12.1).
+    /// Not kept by phai-layout. By default as `intrinsic_sizes`.
+    fn intrinsic_sizes_in(&self, node: NodeId, cb_block: Au) -> IntrinsicSizes {
+        let _ = cb_block;
+        self.intrinsic_sizes(node)
+    }
     /// Lay out what is inside the box under `input`. The host keeps the result: phai-layout
     /// may call this more than once for a box (measuring, then the final layout) and gives
     /// back only sizes, so the host matches its kept results to the final fragment's size.
@@ -128,6 +135,11 @@ fn with_host<S: StyleSource, R>(tree: &BoxTree<S>, f: impl FnOnce(&dyn LayoutHos
 /// A foreign box's content sizes (sizing.rs, `intrinsic_content_sizes`): the host's, or zero.
 pub(crate) fn foreign_intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
     with_host(tree, |h| h.intrinsic_sizes(id)).unwrap_or(IntrinsicSizes::ZERO)
+}
+
+/// A foreign box's content sizes with `cb_block` as its containing block's block size.
+pub(crate) fn foreign_intrinsic_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_block: Au) -> IntrinsicSizes {
+    with_host(tree, |h| h.intrinsic_sizes_in(id, cb_block)).unwrap_or(IntrinsicSizes::ZERO)
 }
 
 /// Lay out a foreign box: its sizes from its style and `ov` as for a block container (CSS 2.2

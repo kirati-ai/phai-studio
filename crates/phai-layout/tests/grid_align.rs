@@ -291,3 +291,21 @@ fn an_empty_grid_has_no_baseline() {
     assert_eq!(l.child_of(t.root, c).fragment.first_baseline, None);
     assert_eq!(l.r(c).3, 0.0);
 }
+
+#[test]
+fn an_item_written_across_stretched_in_an_auto_column_does_not_widen_it() {
+    // grid-self-alignment-stretch-013: a vertical-lr item `justify-self: stretch` in auto
+    // columns of a 250 px grid: the columns share the 250 px, not the initial containing
+    // block's width the stretch would take before the columns are sized.
+    let vlr = WritingMode::new(BlockFlow::VerticalLr, Direction::Ltr);
+    let c = Style { width: Size::px(250), height: Size::px(250), ..g(&[TrackSize::AUTO, TrackSize::AUTO], &[TrackSize::AUTO, TrackSize::AUTO]) };
+    let (mut t, root, _) = build(c, vec![]);
+    let a = t.add(root, Style { writing_mode: vlr, justify_self: SelfAlignment::new(SelfPosition::Stretch), align_self: SelfAlignment::new(SelfPosition::Start), ..at(Style::default(), 1, 2, 1, 2) });
+    let ta = t.add_text(a, text(20, 80, 20));
+    let b = t.add(root, Style { writing_mode: vlr, justify_self: SelfAlignment::new(SelfPosition::Start), ..at(Style::default(), 2, 3, 1, 2) });
+    let _tb = t.add_text(b, text(20, 80, 20));
+    let _ = ta;
+    let l = t.layout800();
+    assert!(l.r(a).2 <= 250.0, "{:?}", l.r(a));
+    assert_eq!(l.r(b).0, l.r(a).2);
+}
