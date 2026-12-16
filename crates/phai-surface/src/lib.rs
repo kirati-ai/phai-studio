@@ -1979,7 +1979,8 @@ impl<'a> Form<'a> {
         if live.focus.as_deref().and_then(|f| self.get(f)).is_some_and(|c| c.kind == Kind::Panel && ((c.is("document") && c.is("typing")) || c.is("sheet"))) {
             return false;
         }
-        let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List | Kind::Combo) || (c.kind == Kind::Panel && c.is("document"))) && !live.hidden.contains(c.id)).collect();
+        // a card (a panel the program hears a Click of) too: Space clicks it, the arrows choose the card beside it
+        let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List | Kind::Combo) || (c.kind == Kind::Panel && (c.is("document") || !c.on_click.is_empty()))) && !live.hidden.contains(c.id)).collect();
         let n = order.len();
         if n == 0 {
             return false;
@@ -2794,7 +2795,14 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
         let (themed_t, st) = themed(live, c, swell(c) > 0.5);
         let t = &themed_t;
         // a card's, a group's, a plain panel's box as its sheet says
-        if c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group") || c.is("mirror")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }, grove.as_ref().map(|g| (g, area, live.phase, glass.as_slice(), live.tilt))) && (c.is("card") || c.is("group") || c.is("mirror")) {
+        let boxed = c.kind == Kind::Panel && (c.class.split_whitespace().all(|k| k.starts_with("cursor-")) || c.is("card") || c.is("group") || c.is("mirror")) && css_box(p, r, &st, if c.is("group") { 12.0 } else { 14.0 }, grove.as_ref().map(|g| (g, area, live.phase, glass.as_slice(), live.tilt)));
+        // a card with the keyboard (a panel the program hears a Click of): a thin ring inside its edge
+        if c.kind == Kind::Panel && !c.on_click.is_empty() && live.focus.as_deref() == Some(c.id) && r.w > 12 && r.h > 12 {
+            let a = rgba(t.accent.0, t.accent.1, t.accent.2, 170);
+            let rad = st.border_radius.map_or(14.0, |v| v as f32);
+            p.round(Rect::new(r.x + 3, r.y + 3, r.w - 6, r.h - 6), (rad - 3.0).max(2.0), &mut |_, _, d| if d > -1.5 { a } else { 0 });
+        }
+        if boxed && (c.is("card") || c.is("group") || c.is("mirror")) {
             continue;
         }
         match c.kind {

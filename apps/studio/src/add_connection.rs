@@ -172,6 +172,32 @@ impl AddConnectionEvents for AddConnection {
         for c in std::env::var("PHAI_CONNECT_CLICK").unwrap_or_default().split(',').filter_map(|v| v.trim().parse::<usize>().ok()) {
             self.click_card(ui, c);
         }
+        // `PHAI_CONNECT_KEYS=right,space` (Windows): those keys pressed in turn on the card with the keyboard, as the
+        // keyboard sends them, its focus mark shown (Linux: PHAI_PICTURE_KEYS)
+        #[cfg(windows)]
+        if std::env::var_os("PHAI_CONNECT_KEYS").is_some() {
+            // the keyboard on the card chosen, as Tab brings it there
+            Self::card(ui, self.kind.unwrap_or(0)).focus();
+        }
+        #[cfg(windows)]
+        for k in std::env::var("PHAI_CONNECT_KEYS").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            use windows::Win32::Foundation::{LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging as wm;
+            let vk: usize = match k {
+                "left" => 0x25,
+                "up" => 0x26,
+                "right" => 0x27,
+                "down" => 0x28,
+                "space" => 0x20,
+                _ => continue,
+            };
+            unsafe {
+                let to = windows::Win32::UI::Input::KeyboardAndMouse::GetFocus();
+                // the focus marks shown, as after a key (UIS_CLEAR, UISF_HIDEFOCUS)
+                wm::SendMessageW(ui.hwnd, 0x0127 /* WM_CHANGEUISTATE */, Some(WPARAM(2 | (1 << 16))), Some(LPARAM(0)));
+                wm::SendMessageW(to, wm::WM_KEYDOWN, Some(WPARAM(vk)), Some(LPARAM(0)));
+            }
+        }
         // `PHAI_CONNECT_TEST`: Test connection pressed too.
         if std::env::var_os("PHAI_CONNECT_TEST").is_some() {
             self.test_clicked(ui);

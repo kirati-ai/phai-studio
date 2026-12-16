@@ -788,6 +788,25 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
         return true;
     }
     let focus = prog.live().focus.clone();
+    // a card with the keyboard (a panel the program hears a Click of): Space clicks it, an arrow chooses the card
+    // beside it (clicked, the keyboard with it; past the last the first, as round choices go), as on Windows
+    if let Some(at) = focus.as_deref().and_then(|f| form.get(f)).filter(|c| c.kind == phai_surface::Kind::Panel && !c.on_click.is_empty()) {
+        let step: i32 = match k {
+            Key::Char(' ') => 0,
+            Key::Left | Key::Up => -1,
+            Key::Right | Key::Down => 1,
+            _ => return false,
+        };
+        let live = prog.live();
+        let mut cards: Vec<&'static phai_surface::Control<'static>> = form.controls.iter().filter(|c| c.kind == phai_surface::Kind::Panel && !c.on_click.is_empty() && !live.hidden.contains(c.id) && !live.off.contains(c.id)).collect();
+        // read by rows (tops within a few pixels are one row), then left to right
+        cards.sort_by_key(|c| (c.bounds[1] / 8, c.bounds[0]));
+        let Some(i) = cards.iter().position(|c| c.id == at.id) else { return false };
+        let to = cards[(i as i32 + step).rem_euclid(cards.len() as i32) as usize];
+        prog.live_mut().focus = Some(to.id.to_string());
+        prog.clicked(to);
+        return true;
+    }
     // a combo with the keyboard: a new choice calls its method (`on_change` in the form)
     if let Some(id) = focus.as_deref().filter(|f| form.get(f).is_some_and(|c| c.kind == phai_surface::Kind::Combo)) {
         let Some(ek) = edit_key(k) else { return false };

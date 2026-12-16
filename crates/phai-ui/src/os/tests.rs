@@ -375,6 +375,43 @@ fn a_label_s_own_colours_and_place() {
     assert_eq!(hex(style(&os, "other").color), Some((255, 255, 255)), "its ForeColor kept");
 }
 
+/// Cards chosen by the keyboard (Add Connection's kinds of database), as on Windows: Tab reaches a card (a panel
+/// the program hears a Click of), Right and Left choose the card beside it (clicked, the keyboard with it; past
+/// the last the first), Space clicks the one with the keyboard; a hidden card is passed over; and the card with
+/// the keyboard is marked.
+#[test]
+fn cards_are_chosen_by_the_keyboard() {
+    use crate::drawn::{Key, Program};
+    use crate::os::ctl::Panel;
+    let (_win, area) = window();
+    let p = |x| Place { x, y: 10, w: 90, h: 60, anchor: "", dock: "none", within: (400, 300), phone: "read" };
+    let clicked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    // made in another order than they are read: the second made is the last on the row
+    let cards: Vec<Panel> = [("a", 10), ("c", 210), ("b", 110), ("d", 300)].iter().map(|&(id, x)| Panel(form::control(area, "panel", id, "card", "", p(x)))).collect();
+    for c in &cards {
+        let k = clicked.clone();
+        let id = form::ctl_of(c.hwnd()).unwrap().1;
+        form::on(c.hwnd(), "click", move || k.borrow_mut().push(id.clone()));
+    }
+    cards[3].set_visible(false);
+    let mut os = crate::os::Os::new();
+    os.tick();
+    crate::drawn::key(&mut os, Key::Tab, None);
+    assert_eq!(os.live().focus.as_deref(), Some("a"));
+    for k in [Key::Right, Key::Right, Key::Right, Key::Left, Key::Char(' ')] {
+        crate::drawn::key(&mut os, k, None);
+    }
+    assert_eq!(*clicked.borrow(), ["b", "c", "a", "c", "c"], "right, right, round to the first, left round to the last, Space");
+    assert_eq!(os.live().focus.as_deref(), Some("c"), "the keyboard with the card chosen");
+    // its mark: drawn where the card with the keyboard is, not on the others
+    let with = crate::drawn::picture_scaled(&mut os, None);
+    os.live_mut().focus = None;
+    let without = crate::drawn::picture_scaled(&mut os, None);
+    let xs: Vec<usize> = with.px.iter().zip(&without.px).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i % with.w).collect();
+    let (lo, hi) = (xs.iter().min().copied().unwrap_or(0), xs.iter().max().copied().unwrap_or(0));
+    assert!(!xs.is_empty() && hi - lo < 100 && lo >= 200, "the mark on c alone (x {lo} to {hi} of {})", with.w);
+}
+
 /// A ListView's row double-clicked (New Project's template): its DoubleClick (`dblclick`) is heard, as on
 /// Windows; a group's heading double-clicked opens nothing.
 #[test]

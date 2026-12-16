@@ -256,6 +256,9 @@ struct Hook {
     last_down: (u32, i32, i32),
     /// A panel or picture made to take the focus, as it hears keys.
     focusable: bool,
+    /// A panel the program hears a Click of and not its keys: a card among cards (Add Connection's kinds of
+    /// database). It takes the focus too; Space clicks it, the arrows choose the card beside it.
+    card: bool,
 }
 
 /// A panel or picture: windows of Phai's own that Windows never gives the focus by itself.
@@ -303,7 +306,7 @@ pub fn hook(h: HWND, form: HWND, id: i32, mask: u32, preview: bool) {
     {
         let mut m = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
         let map = m.get_or_insert_with(HashMap::new);
-        let k = map.entry(h.0 as isize).or_insert(Hook { form: form.0 as isize, id, mask: 0, preview: false, inside: false, last_down: (0, 0, 0), focusable: false });
+        let k = map.entry(h.0 as isize).or_insert(Hook { form: form.0 as isize, id, mask: 0, preview: false, inside: false, last_down: (0, 0, 0), focusable: false, card: false });
         k.mask |= mask;
         k.preview |= preview;
     }
@@ -321,6 +324,20 @@ pub fn hook(h: HWND, form: HWND, id: i32, mask: u32, preview: bool) {
             let s = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32;
             wm::SetWindowLongW(h, wm::GWL_STYLE, (s | wm::WS_TABSTOP.0) as i32);
         }
+    }
+    // A panel the program hears a Click of (a card among cards) takes the focus too, by Tab or clicked: Space
+    // clicks it and the arrows choose the card beside it, unless the program hears its keys itself.
+    if mask & bit(CLICK) != 0 && crate::win::kind_of(h) == Some(crate::win::Kind::Panel) && drawn_by_program(h) {
+        update(h, |k| {
+            k.focusable = true;
+            k.card = k.mask & KEYS == 0;
+        });
+        unsafe {
+            let s = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32;
+            wm::SetWindowLongW(h, wm::GWL_STYLE, (s | wm::WS_TABSTOP.0) as i32);
+        }
+    } else if mask & KEYS != 0 {
+        update(h, |k| k.card = false);
     }
     // A panel or picture the program draws on with the mouse: a finger dragged on it is a mouse
     // drag (MouseDown, MouseMove, MouseUp), not Windows' pan; a long press is still a right-click.
@@ -495,8 +512,22 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
             let _ = unsafe { km::SetFocus(Some(h)) };
             return unsafe { proc_(h, msg, w, l, 0, 0) };
         }
+        wm::WM_SETFOCUS | wm::WM_KILLFOCUS | 0x0128 /* WM_UPDATEUISTATE */ if k.card => {
+            // its focus mark drawn or taken away
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(h), None, false);
+            }
+            match msg {
+                wm::WM_SETFOCUS => send(ENTER, &()),
+                wm::WM_KILLFOCUS => send(LEAVE, &()),
+                _ => {}
+            }
+        }
         wm::WM_SETFOCUS => send(ENTER, &()),
         wm::WM_KILLFOCUS => send(LEAVE, &()),
+        // a card with the keyboard: Space clicks it, an arrow chooses the card beside it
+        wm::WM_KEYDOWN if k.card && card_key(h, w.0 as u16) => return LRESULT(0),
+        wm::WM_CHAR if k.card && w.0 == 0x20 => return LRESULT(0),
         wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN | wm::WM_KEYUP | wm::WM_SYSKEYUP => {
             let (ctrl, shift, alt) = mods();
             let a = KeyEventArgs { key: w.0 as u16, ctrl, shift, alt, ..Default::default() };
@@ -601,6 +632,55 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usiz
     unsafe { DefSubclassProc(h, msg, w, l) }
 }
 
+/// Whether panel `h` is a card ([`hook`]): a panel the program hears a Click of and not its keys.
+pub fn is_card(h: HWND) -> bool {
+    hook_of(h).is_some_and(|k| k.card)
+}
+
+/// Key `vk` on card `h`: Space clicks it; Left or Up the card before it, Right or Down the one after (among the
+/// cards beside it, shown and usable, in the order they are read: by rows, then left to right; past the last,
+/// the first, as round choices go) takes the focus and is clicked. False: not a key of a card's.
+fn card_key(h: HWND, vk: u16) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse as km;
+    let step: i32 = match vk {
+        0x20 => 0,
+        0x25 | 0x26 => -1,
+        0x27 | 0x28 => 1,
+        _ => return false,
+    };
+    let to = if step == 0 {
+        h
+    } else {
+        let mut cards: Vec<(i32, i32, HWND)> = Vec::new();
+        unsafe {
+            let parent = wm::GetParent(h).unwrap_or_default();
+            let mut c = wm::GetWindow(parent, wm::GW_CHILD).unwrap_or_default();
+            // the parent's children once: no more than it has
+            while !c.is_invalid() {
+                // shown by the program (its own style: the window it is on may not be shown yet)
+                let shown = wm::GetWindowLongW(c, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE.0 != 0;
+                if is_card(c) && shown && km::IsWindowEnabled(c).as_bool() {
+                    let mut r = RECT::default();
+                    let _ = wm::GetWindowRect(c, &mut r);
+                    cards.push((r.top, r.left, c));
+                }
+                c = wm::GetWindow(c, wm::GW_HWNDNEXT).unwrap_or_default();
+            }
+        }
+        // cards on one row when their tops are within a few pixels of each other
+        cards.sort_by_key(|&(top, left, _)| (top / 8, left));
+        let Some(at) = cards.iter().position(|c| c.2 == h) else { return false };
+        let n = cards.len() as i32;
+        cards[((at as i32 + step).rem_euclid(n)) as usize].2
+    };
+    let Some(k) = hook_of(to) else { return false };
+    unsafe {
+        let _ = km::SetFocus(Some(to));
+    }
+    raise(HWND(k.form as *mut _), k.id, CLICK, &());
+    true
+}
+
 /// The mouse arguments of a form's own mouse message.
 pub fn mouse_of(msg: u32, l: LPARAM) -> MouseEventArgs {
     let button = match msg {
@@ -675,6 +755,62 @@ mod tests {
         assert!(!super::fingers_come_as_mouse(click));
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(top);
+        }
+    }
+
+    /// Cards among cards (Add Connection's kinds of database): panels the program hears a Click of take the
+    /// focus by Tab; Space clicks the one with it, Right and Left choose the card beside it (clicked, the focus
+    /// with it; past the last the first), a card hidden is passed over; a panel that hears its keys is no card.
+    #[test]
+    fn cards_are_chosen_by_the_arrows() {
+        use std::cell::RefCell;
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::Input::KeyboardAndMouse as km;
+        use windows::Win32::UI::WindowsAndMessaging as wm;
+        thread_local! {
+            static CLICKED: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
+        }
+        crate::win::init();
+        extern "system" fn host_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            if msg == super::WM_EVENT && (w.0 & 0xFFFF) as u16 == super::CLICK {
+                CLICKED.with(|c| c.borrow_mut().push((w.0 >> 16) as i32));
+                return LRESULT(0);
+            }
+            crate::win::def(h, msg, w, l)
+        }
+        let class = crate::win::register("PhaiCardsTestHost", Some(host_proc), None);
+        let top = unsafe { wm::CreateWindowExW(Default::default(), windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR::null(), wm::WS_OVERLAPPEDWINDOW, 0, 0, 700, 200, None, None, Some(crate::win::instance()), None).unwrap_or_default() };
+        let place = |p: HWND, x: i32| unsafe {
+            let _ = wm::MoveWindow(p, x, 10, 190, 70, false);
+        };
+        let cards: Vec<HWND> = (0..4).map(|i| crate::win::panel(top, 10 + i, false)).collect();
+        for (i, c) in cards.iter().enumerate() {
+            // made in another order than they are read: the second made is the last on the row
+            place(*c, [10, 610, 210, 410][i]);
+            super::hook(*c, top, 10 + i as i32, super::bit(super::CLICK), false);
+        }
+        let drawing = crate::win::panel(top, 20, false);
+        super::hook(drawing, top, 20, super::bit(super::CLICK) | super::bit(super::KEY_DOWN), false);
+        assert!(cards.iter().all(|c| super::is_card(*c)) && !super::is_card(drawing), "a panel that hears its keys keeps them");
+        let style = unsafe { wm::GetWindowLongW(cards[0], wm::GWL_STYLE) } as u32;
+        assert!(style & wm::WS_TABSTOP.0 != 0, "Tab reaches it");
+        unsafe {
+            let _ = wm::ShowWindow(cards[3], wm::SW_HIDE);
+        }
+        let key = |h: HWND, vk: usize| unsafe {
+            wm::SendMessageW(h, wm::WM_KEYDOWN, Some(WPARAM(vk)), Some(LPARAM(0)));
+        };
+        let focus = || unsafe { km::GetFocus() };
+        key(cards[0], 0x27);
+        key(cards[2], 0x27);
+        key(cards[1], 0x27);
+        key(cards[0], 0x25);
+        key(cards[1], 0x20);
+        // read: 0 (x 10), 2 (x 210), 1 (x 610); 3 hidden
+        assert_eq!(CLICKED.with(|c| c.borrow().clone()), [12, 11, 10, 11, 11], "right, right, round to the first, left round to the last, Space");
+        assert_eq!(focus(), cards[1], "the focus with the card chosen");
+        unsafe {
+            let _ = wm::DestroyWindow(top);
         }
     }
 

@@ -2927,6 +2927,17 @@ fn panel_paint(h: HWND, outline: bool) {
             }
             None => {}
         }
+        // a card with the keyboard (a panel the program hears a Click of): its focus mark inside its edge, when
+        // the window shows them (after a key, as Windows does)
+        if crate::events::is_card(h) && windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() == h {
+            let hidden = wm::SendMessageW(h, 0x0129 /* WM_QUERYUISTATE */, None, None).0 & 1 /* UISF_HIDEFOCUS */ != 0;
+            // inside a chosen card's 2-pixel edge, clear of the words on it
+            let inset = px(h, 3);
+            let mark = RECT { left: r.left + inset, top: r.top + inset, right: r.right - inset, bottom: r.bottom - inset };
+            if !hidden && mark.right > mark.left && mark.bottom > mark.top {
+                let _ = Gdi::DrawFocusRect(dc, &mark);
+            }
+        }
         if outline {
             let line = theme_of(h).var_color("--border").unwrap_or(Color::rgb(0xb0, 0xb0, 0xb0));
             let mut x = r.left;

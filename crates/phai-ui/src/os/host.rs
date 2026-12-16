@@ -1427,6 +1427,29 @@ fn run_window(os: &mut Os) -> Result<(), String> {
     crate::drawn::run(&title, &app_id, os).map_err(|e| format!("{title}: {e}"))
 }
 
+/// A key of `PHAI_PICTURE_KEYS` by its name.
+fn picture_key(name: &str) -> Option<crate::drawn::Key> {
+    use crate::drawn::Key;
+    Some(match name.to_ascii_lowercase().as_str() {
+        "tab" => Key::Tab,
+        "backtab" => Key::BackTab,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "space" => Key::Char(' '),
+        "enter" => Key::Enter,
+        "escape" => Key::Escape,
+        _ => {
+            let mut c = name.chars();
+            match (c.next(), c.next()) {
+                (Some(one), None) => Key::Char(one),
+                _ => return None,
+            }
+        }
+    })
+}
+
 /// Runs the first window until it closes. `PHAI_PICTURE=out.png` draws it to a picture instead
 /// (and `PHAI_SCALE=2` at 200 %): to see a program's window where it cannot be opened. `PHAI_PICTURE_MENU=id`
 /// (ids with commas between) chooses those items of its menus first: a window one opens is drawn to
@@ -1448,6 +1471,14 @@ pub(crate) fn run() {
         for id in picture_clicks().into_iter().filter(|c| !c.contains('.')) {
             os.send(Ev::Clicked(id));
             os.tick();
+        }
+        // `PHAI_PICTURE_KEYS=tab,right,space`: those keys pressed in turn, as the keyboard would (a card chosen by
+        // an arrow); tab, backtab, left, right, up, down, space, enter, escape, or one letter
+        for k in std::env::var("PHAI_PICTURE_KEYS").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(k) = picture_key(k) {
+                crate::drawn::key(&mut os, k, None);
+                os.tick();
+            }
         }
         let c = crate::drawn::picture_scaled(&mut os, None);
         if let Err(e) = crate::drawn::save_png(&c, std::path::Path::new(&out)) {
