@@ -483,6 +483,45 @@ pub const ID_TOOL_PUB: i32 = ID_TOOL;
 /// The toolbox's Menu bar and Toolbar: not controls - the form has one of each, edited in place.
 pub const ID_TOOL_MENUBAR: i32 = 380;
 pub const ID_TOOL_TOOLBAR: i32 = 381;
+/// The Toolbox's Surface and 3D group (docs/toolbox-surface-3d.md), on forms for Phai OS: each
+/// ready-made tool of `phai_form::surface::READY` in turn, then a Backstage page, a settings window
+/// and the 3D viewer to come.
+pub const ID_TOOL_READY: i32 = 382;
+pub const ID_TOOL_SHEET: i32 = ID_TOOL_READY + phai_form::surface::READY.len() as i32;
+pub const ID_TOOL_DIALOG: i32 = ID_TOOL_SHEET + 1;
+pub const ID_TOOL_VIEWER3D: i32 = ID_TOOL_DIALOG + 1;
+const _: () = assert!(ID_TOOL_VIEWER3D < ID_FORMAT, "the Surface tools run into the Format menu's ids");
+
+/// The ready-made tool a toolbox command puts on the form: a kind with its class.
+pub fn ready_tool(id: i32) -> Option<phai_form::surface::Ready> {
+    (id >= ID_TOOL_READY).then(|| phai_form::surface::READY.get((id - ID_TOOL_READY) as usize).copied()).flatten()
+}
+
+/// The Surface and 3D group's tools: its command, name and icon.
+pub fn surface_items() -> Vec<(i32, &'static str, u16)> {
+    let mut v: Vec<(i32, &'static str, u16)> = phai_form::surface::READY
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let g = match r.class {
+                "ribbon" => glyph::TOOLBAR,
+                "backstage" | "document" => glyph::DOCUMENT,
+                "dock" | "launcher" => glyph::APPS,
+                "card" => glyph::PANEL,
+                "chips" => glyph::LIST,
+                "ruler" => glyph::LAY_SPACE_ACROSS,
+                "switch" => glyph::CHECKBOX,
+                "segmented" => glyph::TABS,
+                _ => glyph::PICTURE,
+            };
+            (ID_TOOL_READY + i as i32, t(r.name), g)
+        })
+        .collect();
+    v.push((ID_TOOL_SHEET, t("Backstage page"), glyph::FORM));
+    v.push((ID_TOOL_DIALOG, t("Settings window"), glyph::SETTINGS));
+    v.push((ID_TOOL_VIEWER3D, t("3D viewer (coming)"), glyph::MONITOR));
+    v
+}
 
 /// The kind a toolbox command puts on the form; `None` for the Pointer.
 pub fn tool_kind(id: i32) -> Option<Kind> {
@@ -840,6 +879,8 @@ pub struct Studio {
     /// Chosen besides `selected`, in the order chosen.
     pub also: Vec<usize>,
     pub tool: Option<Kind>,
+    /// The ready-made tool chosen (its kind is `tool`): the class and size it puts on the form.
+    pub tool_ready: Option<phai_form::surface::Ready>,
 }
 
 static BUILD_TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3244,7 +3285,9 @@ impl Studio {
     /// margin or a little below and right of what is already there.
     pub fn add_at_margin(&mut self, kind: Kind) {
         let m = phai_design::metrics::MARGIN;
-        let (w, h) = kind.default_size();
+        // A ready-made tool of Surface and 3D: its own size, its class.
+        let ready = self.tool_ready.filter(|r| r.kind == kind);
+        let (w, h) = ready.map_or_else(|| kind.default_size(), |r| r.size);
         let taken: Vec<(i32, i32)> = self.doc.form.control.iter().filter_map(|c| c.bounds).map(|b| (b[0], b[1])).collect();
         let mut at = (m, m + if self.doc.form.toolbar.is_empty() { 0 } else { phai_ui::win::TOOLBAR_HEIGHT });
         while taken.contains(&at) {
@@ -3260,9 +3303,13 @@ impl Studio {
             if kind == Kind::Statusbar {
                 c.bounds = Some([0, 0, 0, 26]);
             }
+            if let Some(r) = ready {
+                c.class = Some(r.class.to_string());
+            }
             f.control.push(c);
         });
         self.tool = None;
+        self.tool_ready = None;
         self.toolbox_reset();
         self.rebuild();
         let last = self.doc.form.control.len() - 1;
@@ -3285,6 +3332,24 @@ impl Studio {
         self.rebuild();
         self.refresh_props();
         self.say_selection();
+    }
+
+    /// Surface and 3D's Backstage page or settings window: a `[[sheet]]` or `[[dialog]]` to begin
+    /// from, under the next free name; Studio writes it as `sheet_<name>()` / `dialog_<name>()`.
+    pub fn add_page(&mut self, sheet: bool) {
+        let taken: Vec<String> = if sheet { self.doc.form.sheet.iter().map(|x| x.name.clone()).collect() } else { self.doc.form.dialog.iter().map(|x| x.name.clone()).collect() };
+        let taken: Vec<&str> = taken.iter().map(String::as_str).collect();
+        let name = phai_form::surface::next_name(if sheet { "sheet" } else { "dialog" }, &taken);
+        self.edit(|f| {
+            if sheet {
+                f.sheet.push(phai_form::surface::new_sheet(&name));
+            } else {
+                f.dialog.push(phai_form::surface::new_dialog(&name));
+            }
+        });
+        self.rebuild();
+        let call = format!("{}_{name}()", if sheet { "sheet" } else { "dialog" });
+        controls::status_text(self.status, 0, &tf("{0} is in the form: the program opens it with {1}; its pieces are written in the .phf", &[&name, &call]));
     }
 
     // --- menus and toolbar -----------------------------------------------------------------------
@@ -10344,6 +10409,7 @@ impl Studio {
             // pointer chosen again.
             ID_TOOL_MENUBAR | ID_TOOL_TOOLBAR => {
                 self.tool = None;
+                self.tool_ready = None;
                 toolbox::choose(self.toolbox, ID_TOOL);
                 if self.doc.code.is_none() {
                     if id == ID_TOOL_MENUBAR {
@@ -10355,6 +10421,26 @@ impl Studio {
             }
             t if (ID_TOOL..=ID_TOOL + Kind::ALL.len() as i32).contains(&t) => {
                 self.tool = if t == ID_TOOL { None } else { Kind::ALL.get((t - ID_TOOL - 1) as usize).copied() };
+                self.tool_ready = None;
+            }
+            // A ready-made tool of Surface and 3D: its kind, put on the form with its class.
+            r if ready_tool(r).is_some() => {
+                self.tool_ready = ready_tool(r);
+                self.tool = self.tool_ready.map(|x| x.kind);
+            }
+            ID_TOOL_SHEET | ID_TOOL_DIALOG => {
+                self.tool = None;
+                self.tool_ready = None;
+                toolbox::choose(self.toolbox, ID_TOOL);
+                if self.doc.code.is_none() && !self.nothing {
+                    self.add_page(id == ID_TOOL_SHEET);
+                }
+            }
+            ID_TOOL_VIEWER3D => {
+                self.tool = None;
+                self.tool_ready = None;
+                toolbox::choose(self.toolbox, ID_TOOL);
+                controls::status_text(self.status, 0, t("The 3D viewer is not made yet: its plan is docs/viewer3d-plan.md."));
             }
             ID_SAVE => {
                 self.save(false);
@@ -10792,7 +10878,11 @@ impl Studio {
         win::rebar_fit(self.rebar);
         self.say_bars();
         toolbox::relabel(self.toolbox);
-        toolbox::choose(self.toolbox, self.tool.and_then(|k| Kind::ALL.iter().position(|x| *x == k)).map(|i| ID_TOOL + 1 + i as i32).unwrap_or(ID_TOOL));
+        let chosen = match self.tool_ready {
+            Some(r) => phai_form::surface::READY.iter().position(|x| *x == r).map(|i| ID_TOOL_READY + i as i32),
+            None => self.tool.and_then(|k| Kind::ALL.iter().position(|x| *x == k)).map(|i| ID_TOOL + 1 + i as i32),
+        };
+        toolbox::choose(self.toolbox, chosen.unwrap_or(ID_TOOL));
         unsafe {
             let old = wm::GetMenu(self.hwnd);
             let _ = wm::SetMenu(self.hwnd, Some(build_menu()));
@@ -12298,6 +12388,7 @@ fn main() {
             selected: None,
             also: vec![],
             tool: None,
+            tool_ready: None,
             nothing: false,
             full_screen: None,
             closing_project: false,

@@ -1,6 +1,7 @@
 //! The toolbox, as Visual Studio's: a caption with a close button, a search box, and the controls
 //! by group as Visual Studio has them - All controls, Common controls, Containers, Menus and
-//! toolbars, Data, Components, Printing, Dialogs; only Common controls open at first, the folding
+//! toolbars, Data, Components, Printing, Dialogs, and on a form for Phai OS Surface and 3D (its
+//! ready-made tools: a control with its class); only Common controls open at first, the folding
 //! remembered - each an icon and its name, the
 //! Pointer first in every group. A click chooses the tool, a double-click puts it on the form at
 //! once; a group's heading folds it. What is typed in the search box keeps only the controls whose
@@ -38,8 +39,16 @@ enum Line {
 
 /// The groups, in Visual Studio's order: every tool, then by kind. A kind's own group is where
 /// [`group_of`] puts it; every tool is in the first one too.
-pub(crate) fn groups() -> [&'static str; 8] {
-    [t("All controls"), t("Common controls"), t("Containers"), t("Menus and toolbars"), t("Data"), t("Components"), t("Printing"), t("Dialogs")]
+pub(crate) fn groups() -> [&'static str; 9] {
+    [t("All controls"), t("Common controls"), t("Containers"), t("Menus and toolbars"), t("Data"), t("Components"), t("Printing"), t("Dialogs"), t("Surface and 3D")]
+}
+
+/// The group of Surface and 3D's tools (`crate::surface_items`), on forms for Phai OS only.
+pub(crate) const SURFACE: usize = 8;
+
+/// Whether `id` is one of Surface and 3D's tools.
+pub(crate) fn is_surface(id: i32) -> bool {
+    (crate::ID_TOOL_READY..=crate::ID_TOOL_VIEWER3D).contains(&id)
 }
 
 /// Open to begin with, as in Visual Studio: Common controls only.
@@ -98,6 +107,7 @@ pub(crate) fn on_phai(id: i32) -> bool {
     match id {
         // the Menu bar and the Toolbar: on Phai OS a panel of class menubar, a row of flat buttons
         crate::ID_TOOL_MENUBAR | crate::ID_TOOL_TOOLBAR => true,
+        id if is_surface(id) => true,
         _ => crate::tool_kind(id).is_none_or(|k| phai_form::surface::kind_of(k).is_some()),
     }
 }
@@ -147,6 +157,8 @@ fn fill(h: HWND) {
     let mut tools = crate::toolbox_items();
     if s.phai {
         tools.retain(|(id, _, _)| on_phai(*id));
+        // Surface and 3D: what only a form for Phai OS has (phai-ui cannot draw it on Windows yet).
+        tools.extend(crate::surface_items());
     }
     s.lines.clear();
     for (g, _) in groups().iter().enumerate() {
@@ -154,6 +166,7 @@ fn fill(h: HWND) {
         // Menu bar and Toolbar are no kind of control: they belong with the menus.
         let group = |id: i32| match id {
             crate::ID_TOOL_MENUBAR | crate::ID_TOOL_TOOLBAR => Some(3),
+            id if is_surface(id) => Some(SURFACE),
             _ => crate::tool_kind(id).map(group_of),
         };
         // The first group has every tool; the others their own.
@@ -184,7 +197,7 @@ fn fill(h: HWND) {
 }
 
 fn name_of(id: i32) -> String {
-    crate::toolbox_items().into_iter().find(|(c, _, _)| *c == id).map(|(_, n, _)| n.to_string()).unwrap_or_default()
+    crate::toolbox_items().into_iter().chain(crate::surface_items()).find(|(c, _, _)| *c == id).map(|(_, n, _)| n.to_string()).unwrap_or_default()
 }
 
 /// Where the list starts, device pixels.
@@ -333,6 +346,14 @@ fn click(h: HWND, _x: i32, y: i32, double: bool) {
         Line::Tool(id, _) => {
             let Some(s) = studio() else { return };
             if double {
+                // A ready-made tool: chosen (its kind and class), then put on at once.
+                if let Some(r) = crate::ready_tool(id) {
+                    s.command(id);
+                    if s.doc.code.is_none() && !s.nothing {
+                        s.add_at_margin(r.kind);
+                    }
+                    return;
+                }
                 if let Some(kind) = crate::tool_kind(id) {
                     if s.doc.code.is_none() && !s.nothing {
                         s.add_at_margin(kind);
@@ -475,5 +496,27 @@ mod tests {
             assert!(!on_phai(id(k)), "{k:?}");
         }
         assert!(on_phai(crate::ID_TOOL_MENUBAR) && on_phai(crate::ID_TOOL_TOOLBAR) && on_phai(crate::ID_TOOL_PUB));
+    }
+
+    /// Surface and 3D: every ready-made tool, a Backstage page, a settings window and the 3D viewer,
+    /// each its own command in its own group, on a form for Phai OS; each ready-made command puts
+    /// its kind; none of them is a command of another tool, nor of the Format menu.
+    #[test]
+    fn surface_and_3d_has_its_tools() {
+        let items = crate::surface_items();
+        assert_eq!(items.len(), phai_form::surface::READY.len() + 3);
+        assert_eq!(groups()[SURFACE], t("Surface and 3D"));
+        for (id, name, _) in &items {
+            assert!(is_surface(*id) && on_phai(*id), "{name}");
+            assert!(crate::tool_kind(*id).is_none() || crate::ready_tool(*id).is_some(), "{name}");
+            assert!(!crate::toolbox_items().iter().any(|(c, _, _)| c == id), "{name} shares its command");
+        }
+        for (i, r) in phai_form::surface::READY.iter().enumerate() {
+            assert_eq!(crate::ready_tool(crate::ID_TOOL_READY + i as i32), Some(*r));
+        }
+        assert_eq!(crate::ready_tool(crate::ID_TOOL_SHEET), None);
+        let mut ids: Vec<i32> = items.iter().map(|(id, _, _)| *id).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), items.len());
     }
 }

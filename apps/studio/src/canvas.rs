@@ -981,8 +981,10 @@ impl Canvas {
         match drag {
             Drag::Create { kind, from, to } => {
                 let mut r = norm(from, to);
+                // A ready-made tool of Surface and 3D: its own size, its class.
+                let ready = s.tool_ready.filter(|x| x.kind == kind);
                 if r[2] < 8 && r[3] < 8 {
-                    let (w, h) = kind.default_size();
+                    let (w, h) = ready.map_or_else(|| kind.default_size(), |x| x.size);
                     r[2] = w;
                     r[3] = h;
                 }
@@ -997,9 +999,13 @@ impl Canvas {
                     if kind == Kind::Statusbar {
                         c.bounds = Some([0, 0, 0, 26]);
                     }
+                    if let Some(x) = ready {
+                        c.class = Some(x.class.to_string());
+                    }
                     f.control.push(c);
                 });
                 s.tool = None;
+                s.tool_ready = None;
                 s.toolbox_reset();
                 let last = s.doc.form.control.len() - 1;
                 s.select(Some(last));

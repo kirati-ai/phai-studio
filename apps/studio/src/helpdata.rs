@@ -35,7 +35,8 @@ pub fn export(dir: &Path) -> Result<(), String> {
     let groups_en = crate::toolbox::groups();
     phai_ui::text::set_thai(true);
     let groups_th = crate::toolbox::groups();
-    let groups: Vec<Value> = (1..groups_en.len()).map(|i| json!({ "index": i, "en": groups_en[i], "th": groups_th[i] })).collect();
+    // Surface and 3D has no pages of its own yet: its tools are their kinds' (each page says its classes).
+    let groups: Vec<Value> = (1..groups_en.len()).filter(|i| *i != crate::toolbox::SURFACE).map(|i| json!({ "index": i, "en": groups_en[i], "th": groups_th[i] })).collect();
 
     let ink = Color::rgb(0x1f, 0x29, 0x37);
     let mut list = Vec::new();

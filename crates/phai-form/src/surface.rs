@@ -33,6 +33,60 @@ pub fn css_cursor(v: &str) -> Option<&'static str> {
     })
 }
 
+/// A ready-made tool of the Toolbox's Surface and 3D group (docs/toolbox-surface-3d.md): a control
+/// of a kind there is, its class set, at a size that suits it. Not a kind of its own: what it is
+/// and what code calls are its kind's, its looks its class's (CLAUDE.md, "Phai Studio is the
+/// eldest" 5 and 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ready {
+    /// Its name on the Toolbox (English; Studio's words give the Thai).
+    pub name: &'static str,
+    pub kind: Kind,
+    /// One of [`classes_for`] its kind.
+    pub class: &'static str,
+    /// Its size when put on the form with a click.
+    pub size: (i32, i32),
+}
+
+/// The ready-made tools, in the Toolbox's order (it sorts them by name).
+pub const READY: [Ready; 11] = [
+    Ready { name: "Ribbon", kind: Kind::Panel, class: "ribbon", size: (640, 116) },
+    Ready { name: "Backstage", kind: Kind::Panel, class: "backstage", size: (640, 400) },
+    Ready { name: "App dock", kind: Kind::Panel, class: "dock", size: (480, 64) },
+    Ready { name: "Launcher", kind: Kind::Panel, class: "launcher", size: (480, 320) },
+    Ready { name: "Document", kind: Kind::Panel, class: "document", size: (480, 360) },
+    Ready { name: "Card", kind: Kind::Panel, class: "card", size: (240, 140) },
+    Ready { name: "Chips", kind: Kind::Panel, class: "chips", size: (320, 32) },
+    Ready { name: "Ruler", kind: Kind::Panel, class: "ruler", size: (480, 24) },
+    Ready { name: "Switch", kind: Kind::Checkbox, class: "switch", size: (110, 24) },
+    Ready { name: "Segmented", kind: Kind::Combo, class: "segmented", size: (240, 28) },
+    Ready { name: "App tile", kind: Kind::Picture, class: "app", size: (64, 64) },
+];
+
+/// A Backstage page (`[[sheet]]`) to begin from: a heading and a big button, named `name`.
+pub fn new_sheet(name: &str) -> crate::SheetForm {
+    let piece = |kind: &str, label: &str| crate::SheetPieceForm { kind: kind.into(), label: label.into(), ..Default::default() };
+    let mut big = piece("big", "ทำ");
+    big.id = format!("{name}_do");
+    crate::SheetForm { name: name.into(), pieces: vec![piece("heading", "หน้าใหม่"), big] }
+}
+
+/// A settings window (`[[dialog]]`) to begin from: one page with a heading and a tick, named `name`.
+pub fn new_dialog(name: &str) -> crate::DialogForm {
+    let part = |kind: &str, id: &str, label: &str| crate::DialogPartForm { kind: kind.into(), id: id.into(), label: label.into(), ..Default::default() };
+    crate::DialogForm {
+        name: name.into(),
+        title: "ตั้งค่า".into(),
+        page: vec![crate::DialogPageForm { label: "ทั่วไป".into(), rows: vec![vec![part("heading", "", "ทั่วไป")], vec![part("tick", &format!("{name}_on"), "เปิดใช้")]] }],
+        ..Default::default()
+    }
+}
+
+/// A name for a new `[[sheet]]` or `[[dialog]]` that `taken` has not: `stem1`, `stem2`...
+pub fn next_name(stem: &str, taken: &[&str]) -> String {
+    (1..).map(|n| format!("{stem}{n}")).find(|n| !taken.contains(&n.as_str())).unwrap_or_default()
+}
+
 /// The classes phai-surface draws for each kind on a form for Phai OS: what Studio's Class offers
 /// there, so a control of the Toolbox's own becomes a switch, a segmented choice, a dock... by its
 /// class (the owner, 2026-12-06: "ทำไมไม่แก้ของเดิมให้ใช้ได้?").
@@ -747,6 +801,47 @@ pub fn user_stub(f: &FormFile) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each ready-made tool is a kind phai-surface draws, with a class of that kind's own; names
+    /// differ; the starting Backstage page and settings window use only the pieces and parts there
+    /// are, and a new name skips the names taken.
+    #[test]
+    fn ready_tools_are_kinds_with_their_classes() {
+        let mut names = std::collections::HashSet::new();
+        for r in READY {
+            assert!(kind_of(r.kind).is_some(), "{r:?}");
+            assert!(classes_for(r.kind).contains(&r.class), "{r:?}");
+            assert!(names.insert(r.name), "{} twice", r.name);
+            assert!(r.size.0 > 0 && r.size.1 > 0);
+        }
+        assert!(new_sheet("s").pieces.iter().all(|p| crate::SHEET_PIECES.contains(&p.kind.as_str())));
+        assert!(new_dialog("d").page.iter().flat_map(|p| p.rows.iter().flatten()).all(|p| crate::DIALOG_PARTS.contains(&p.kind.as_str())));
+        assert_eq!(next_name("sheet", &["sheet1", "sheet3"]), "sheet2");
+        assert_eq!(next_name("dialog", &[]), "dialog1");
+    }
+
+    /// What Surface and 3D puts on a form for Phai OS: every ready-made tool with its class, a
+    /// Backstage page and a settings window. The form has no problems, keeps all of it through its
+    /// text, and its code has the page and the window as functions.
+    #[test]
+    fn what_surface_and_3d_puts_on_a_form_is_whole() {
+        let mut f = FormFile::parse(SRC).unwrap();
+        for (i, r) in READY.iter().enumerate() {
+            let mut c = crate::Control::new(r.kind, &format!("ready{i}"), [10, 10 + i as i32 * 30, r.size.0, r.size.1]);
+            c.class = Some(r.class.to_string());
+            f.control.push(c);
+        }
+        f.sheet.push(new_sheet("sheet1"));
+        f.dialog.push(new_dialog("dialog1"));
+        assert!(problems(&f).is_empty(), "{:?}", problems(&f));
+        let again = FormFile::parse(&f.to_toml()).unwrap();
+        assert_eq!(again, f);
+        let code = generate(&f, "t.phf");
+        assert!(code.contains("pub fn sheet_sheet1()") && code.contains("dialog_dialog1()"), "{code}");
+        for r in READY {
+            assert!(code.contains(&format!("\"{}\"", r.class)) || code.contains(r.class), "{}", r.class);
+        }
+    }
 
     /// A form with a Backstage page that is wrong three ways: a piece of no kind, a big button with no id, two
     /// pieces of one id.
