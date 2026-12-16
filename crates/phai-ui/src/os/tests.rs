@@ -337,6 +337,29 @@ fn a_card_takes_a_click_and_another_class() {
     assert_eq!(os.live().classed(*form.get("card").unwrap()).class, "card primary", "what is drawn");
 }
 
+/// A ListView's row double-clicked (New Project's template): its DoubleClick (`dblclick`) is heard, as on
+/// Windows; a group's heading double-clicked opens nothing.
+#[test]
+fn a_list_row_double_clicked_is_heard() {
+    use crate::drawn::Program;
+    let (_win, area) = window();
+    let v = ListView(form::control(area, "list", "templates", "", "", Place { w: 400, h: 300, ..place() }));
+    form::set_columns(v.hwnd(), &[("Name", 200)]);
+    v.groups_add("Basic");
+    v.items_add(&["Windows program"]);
+    v.items_add(&["Dialog"]);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let o = opened.clone();
+    form::on(v.hwnd(), "dblclick", move || o.borrow_mut().push(v.selected_index()));
+    let mut os = crate::os::Os::new();
+    os.tick();
+    // the list's own rows: the heading, then the two
+    os.as_program(|| v.select(1));
+    os.open_row("templates", 2);
+    os.open_row("templates", 0);
+    assert_eq!(*opened.borrow(), [Some(1)], "the row chosen opened once, the heading not");
+}
+
 /// Two windows of one program: each its own controls and what it shows, the same ids kept apart; a closed
 /// window's slots are the next window's, and nothing of it is left.
 #[test]

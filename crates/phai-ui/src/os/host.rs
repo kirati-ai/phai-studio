@@ -271,7 +271,8 @@ pub(crate) enum Ev {
     Context(Option<String>, i32, i32),
     /// A part of a list clicked that is not a row (a heading, a tree's ▸).
     Part(String, phai_surface::ListHit),
-    /// Row `1` of list `0` double-clicked, in column `2` (a details view's, among those shown).
+    /// Row `1` of list `0` double-clicked, in column `2` (a details view's, among those shown): a tree's node
+    /// opened or closed, a grid's cell box opened, then the control's `dblclick` (its DoubleClick).
     Open(String, usize, Option<usize>),
     /// A split container's bar dragged somewhere else (SplitterMoved).
     SplitMoved(String),
@@ -348,6 +349,14 @@ pub(crate) fn serve(win: u32, ev: Ev) -> Did {
                 if let Some(d) = col.and_then(|k| crate::os::grid::cell_editor(h, row, k)) {
                     opened = true;
                     crate::os::form::with_live(|l| l.dialog = Some(d));
+                }
+            }
+            // its DoubleClick, as on Windows (a ListView's row opened: New Project's template); a group's
+            // heading double-clicked is no row, so nothing is opened
+            if let Some(h) = handle_of(&id) {
+                let heading = crate::os::form::with_live(|l| l.lists.get(&id).and_then(|x| x.rows.get(row)).is_some_and(|r| r.heading));
+                if !heading {
+                    fire(h, "dblclick");
                 }
             }
         }

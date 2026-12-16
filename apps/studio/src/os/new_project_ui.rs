@@ -241,6 +241,7 @@ impl NewProjectUi {
         form::on(ui.search.hwnd(), "input", call(&me, |e: &mut E, ui: &NewProjectUi| e.search_changed(ui)));
         form::on(ui.language.hwnd(), "change", call(&me, |e: &mut E, ui: &NewProjectUi| e.language_changed(ui)));
         form::on(ui.templates.hwnd(), "click", call(&me, |e: &mut E, ui: &NewProjectUi| e.template_chosen(ui)));
+        form::on(ui.templates.hwnd(), "dblclick", call(&me, |e: &mut E, ui: &NewProjectUi| e.next_clicked(ui)));
         form::on(ui.next.hwnd(), "click", call(&me, |e: &mut E, ui: &NewProjectUi| e.next_clicked(ui)));
         form::on(ui.cancel.hwnd(), "click", call(&me, |e: &mut E, ui: &NewProjectUi| e.cancel_clicked(ui)));
         let host = Rc::new(RefCell::new(Host { ui, events }));

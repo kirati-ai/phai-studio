@@ -173,6 +173,16 @@ bounds = [320, 70, 70, 60]
         assert!(!code.contains("form::set_font(plain"), "a label of the form's font says nothing: {code}");
     }
 
+    /// A row of a list double-clicked is heard on Linux (New Project's template opened); a button's DoubleClick
+    /// is not yet (phai-ui-os has no double-click on a button).
+    #[test]
+    fn a_list_s_double_click_on_linux() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"Pick\"\ntitle = \"Pick\"\nsize = [300, 200]\n\n[[control]]\nkind = \"list\"\nid = \"rows\"\nbounds = [0, 0, 300, 150]\n[control.events]\ndouble_click = \"row_opened\"\n\n[[control]]\nkind = \"button\"\nid = \"ok\"\ntext = \"OK\"\nbounds = [0, 160, 80, 30]\n[control.events]\ndouble_click = \"ok_twice\"\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("form::on(ui.rows.hwnd(), \"dblclick\", call(&me, |e: &mut E, ui: &PickUi| e.row_opened(ui)));"), "{code}");
+        assert!(!code.contains("e.ok_twice(ui)"), "{code}");
+    }
+
     #[test]
     fn a_windows_form_for_linux() {
         let f = FormFile::parse(FORM).expect("the form");

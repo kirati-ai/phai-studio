@@ -342,6 +342,7 @@ impl StartWindowUi {
             show: phai_ui::ctl::CheckBox(show),
         };
         form::on(ui.find.hwnd(), "input", call(&me, |e: &mut E, ui: &StartWindowUi| e.find_changed(ui)));
+        form::on(ui.recent.hwnd(), "dblclick", call(&me, |e: &mut E, ui: &StartWindowUi| e.open_clicked(ui)));
         form::on(ui.clone.hwnd(), "click", call(&me, |e: &mut E, ui: &StartWindowUi| e.clone_clicked(ui)));
         form::on(ui.open_file.hwnd(), "click", call(&me, |e: &mut E, ui: &StartWindowUi| e.open_file_clicked(ui)));
         form::on(ui.new_project.hwnd(), "click", call(&me, |e: &mut E, ui: &StartWindowUi| e.new_project_clicked(ui)));
