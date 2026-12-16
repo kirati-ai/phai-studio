@@ -353,3 +353,78 @@ fn an_orthogonal_items_percentage_block_size_does_not_empty_its_auto_column() {
     let l = t.layout800();
     assert_eq!((l.r(gr).2, l.r(a).2, l.r(a).3), (100.0, 50.0, 100.0));
 }
+
+#[test]
+fn a_relative_items_percentage_offsets_resolve_against_its_grid_area() {
+    // WPT grid-items-relative-offsets-002: a 600×300 grid of 200/150/100 columns and 90/60/30
+    // rows; `left: 5%; top: 10%` on the first item move it by 5 % of 200 and 10 % of 90, and
+    // `right: 30%; bottom: 70%` on the third by -30 % of 100 and -70 % of 30.
+    let rel = |s: Style, l: Inset, t: Inset, r: Inset, b: Inset| Style { position: Position::Relative, inset: PhysicalSides::new(t, r, b, l), ..s };
+    let (t, _, k) = build(
+        Style { width: Size::px(600), height: Size::px(300), ..g(&[tp(200), tp(150), tp(100)], &[tp(90), tp(60), tp(30)]) },
+        vec![
+            rel(at(Style::default(), 1, 2, 1, 2), Inset::percent(5.0), Inset::percent(10.0), Inset::Auto, Inset::Auto),
+            rel(at(Style::default(), 3, 4, 3, 4), Inset::Auto, Inset::Auto, Inset::percent(30.0), Inset::percent(70.0)),
+        ],
+    );
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[0]).1), (10.0, 9.0));
+    assert_eq!((l.r(k[1]).0, l.r(k[1]).1), (320.0, 129.0));
+}
+
+#[test]
+fn a_replaced_item_with_a_percentage_max_width_does_not_widen_its_column_past_the_grid() {
+    // WPT grid-align-baseline-single-item-001: a 400×200 canvas with `max-width: 50%` in a
+    // 300px grid: its min-content contribution is zero (compressible), so its auto column is
+    // the grid's 300px, and the canvas 150×75.
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::px(300), align_items: SelfAlignment::new(SelfPosition::Baseline), ..grid() });
+    let c = t.add_replaced(gid, Style { max_width: Size::percent(50.0), ..Style::default() }, NaturalSize::px(400, 200));
+    let l = t.layout800();
+    assert_eq!((l.r(c).2, l.r(c).3), (150.0, 75.0));
+    assert_eq!(l.r(gid).3, 75.0);
+}
+
+#[test]
+fn an_item_sized_by_a_percentage_of_intrinsic_rows_does_not_share_a_baseline() {
+    // WPT grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001: columns 100px 100px,
+    // `align-items: baseline`; in row 1 a 50px-high item and one `height: 200%` (of an auto
+    // row: a cycle), under them an item over both columns. The percentage one does not take
+    // part, so both sit at the row's top and the row is 50px.
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::MaxContent, align_items: SelfAlignment::new(SelfPosition::Baseline), ..g(&[tp(100), tp(100)], &[]) });
+    let a = t.add(gid, at(Style { height: Size::px(50), ..Style::default() }, 1, 2, 1, 2));
+    let b = t.add(gid, at(Style { height: Size::percent(200.0), ..Style::default() }, 2, 3, 1, 2));
+    let c = t.add(gid, Style { grid_column_end: GridLine::span(2), height: Size::px(25), ..Style::default() });
+    let l = t.layout800();
+    assert_eq!((l.r(a).1, l.r(b).1), (0.0, 0.0));
+    assert_eq!((l.r(b).3, l.r(c).1), (100.0, 50.0));
+}
+
+#[test]
+fn an_orthogonal_items_percentage_width_does_not_widen_its_column() {
+    // WPT grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001 (columns): rows
+    // 100px 100px, vertical-rl items; in column 1 one 50px wide and one `width: 200%` (of that
+    // auto column: a cycle, auto in its contribution), an item `width: 25px` over both rows in
+    // column 2. Column 1 is 50px, the percentage item 100px in it.
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::MaxContent, justify_items: SelfAlignment::new(SelfPosition::Baseline), ..g(&[], &[tp(100), tp(100)]) });
+    let a = t.add(gid, at(Style { writing_mode: vrl, width: Size::px(50), ..Style::default() }, 1, 2, 1, 2));
+    let b = t.add(gid, at(Style { writing_mode: vrl, width: Size::percent(200.0), ..Style::default() }, 1, 2, 2, 3));
+    let c = t.add(gid, Style { writing_mode: vrl, width: Size::px(25), grid_row_start: GridLine::line(1), grid_row_end: GridLine::span(2), ..Style::default() });
+    let l = t.layout800();
+    assert_eq!((l.r(a).0, l.r(b).2, l.r(c).0), (0.0, 100.0, 50.0));
+}
+
+#[test]
+fn a_percentage_item_in_a_flexible_row_with_a_fixed_minimum_still_shares_the_baseline() {
+    // WPT grid-self-baseline-not-applied-if-sizing-cyclic-dependency-003: a `minmax(0px, 1fr)`
+    // row is not intrinsic: an item `height: 50%` there takes part in baseline alignment.
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::MaxContent, align_items: SelfAlignment::new(SelfPosition::Baseline), ..g(&[tp(50), tp(50)], &[TrackSize::minmax(TrackBreadth::Length(LengthPercentage::px(0)), TrackBreadth::Fr(1.0))]) });
+    let a = text_item(&mut t, gid, Style { height: Size::percent(50.0), ..Style::default() }, 30, 30, 30);
+    let b = text_item(&mut t, gid, Style::default(), 80, 80, 80);
+    let l = t.layout800();
+    assert!(l.r(a).1 > 0.0, "the percentage item moved to the shared baseline: {:?}", (l.r(a), l.r(b)));
+}

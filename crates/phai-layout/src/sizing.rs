@@ -573,7 +573,12 @@ pub(crate) fn intrinsic_contribution_in<S: StyleSource>(tree: &BoxTree<S>, id: N
         let v = v.max(floor);
         Some(IntrinsicSizes::new(v, v))
     });
-    let base = size.unwrap_or_else(|| (ctx.intrinsic)());
+    let mut base = size.unwrap_or_else(|| (ctx.intrinsic)());
+    // So does one whose max-width is a percentage (css-sizing-3 §5.2.2: "a percentage ...
+    // max-width ... compressible replaced elements": WPT grid-align-baseline-single-item-001).
+    if is_replaced && matches!(sizing.max_inline, Size::Percent(_) | Size::Calc(..)) {
+        base.min_content = bp;
+    }
     let min = ctx.minimum(sizing.min_inline);
     let max = ctx.maximum(sizing.max_inline);
     let clamped = IntrinsicSizes::new(clamp(base.min_content, min, max), clamp(base.max_content, min, max));

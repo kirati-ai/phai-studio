@@ -107,6 +107,10 @@ struct AxisDef {
     auto_repeat: Option<(usize, usize, bool)>,
     /// `grid-auto-rows` / `grid-auto-columns`.
     auto: Vec<TrackSize>,
+    /// The explicit tracks sized by `grid-template-*` (the rest of the explicit ones, added by
+    /// `grid-template-areas`, take `auto`'s sizes): the tracks after them take `auto`'s pattern
+    /// on from where those left it (WPT grid-auto-explicit-rows-001).
+    from_template: usize,
     /// Every line name (explicit and implicitly assigned by areas) to its lines, 1-based,
     /// ascending.
     index: HashMap<Arc<str>, Vec<i32>>,
@@ -190,6 +194,7 @@ impl AxisDef {
         if let Some(p) = parent {
             def.subgrid = true;
             def.explicit = vec![TrackSize::AUTO; p.span];
+            def.from_template = p.span;
             def.names = p.names.clone();
             def.names.resize(p.span + 1, Vec::new());
             // "These names are in addition to any line names specified locally on the
@@ -229,6 +234,15 @@ impl AxisDef {
                 }
             }
             def.areas = p.areas.clone();
+            // Its own `grid-template-areas` name lines in a subgridded axis too ("implicitly-
+            // assigned line names ... from the subgrid's own grid-template-areas", §9), those
+            // past its span clamped to it (WPT subgrid/line-names-014).
+            if let Some((a, axis)) = areas {
+                for x in a.areas.iter() {
+                    let (s, e) = if axis == ROW { (x.row_start as usize, x.row_end as usize) } else { (x.column_start as usize, x.column_end as usize) };
+                    def.areas.push((x.name.clone(), s.min(p.span), e.min(p.span)));
+                }
+            }
         } else {
             let mut tracks = Vec::new();
             let mut names = vec![Vec::new()];
@@ -248,6 +262,7 @@ impl AxisDef {
             def.explicit = tracks;
             def.names = names;
             def.auto_repeat = auto_pos;
+            def.from_template = def.explicit.len();
             if let Some((a, axis)) = areas {
                 // "Any rows/columns defined by grid-template-areas but not sized by
                 // grid-template-rows/columns take their size from the grid-auto-rows/columns
@@ -623,7 +638,7 @@ impl Grid {
             let k = off - i;
             pat[(n - (k % n)) % n]
         } else {
-            pat[(i - off - a.explicit.len()) % n]
+            pat[(i - off - a.explicit.len().min(a.from_template)) % n]
         }
     }
 
@@ -663,8 +678,8 @@ fn style_sizes<S: StyleSource>(style: &S, wm: WritingMode) -> OwnSizes {
     };
     let mut o = OwnSizes::default();
     for (axis, (pref, min, max)) in [(sz.inline, sz.min_inline, sz.max_inline), (sz.block, sz.min_block, sz.max_block)].into_iter().enumerate() {
-        o.size[axis] = content(pref, axis).or(content(max, axis));
         o.min[axis] = content(min, axis);
+        o.size[axis] = content(pref, axis).or(content(max, axis)).map(|v| v.max(o.min[axis].unwrap_or(0.0)));
         o.base[axis] = content(pref, axis);
     }
     o
@@ -732,8 +747,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let mut axes: [AxisDef; 2] = Default::default();
         for axis in 0..2 {
             let fill = Fill { size: sizes.size[axis], min: sizes.min[axis], gap: gap[axis], base: sizes.base[axis] };
-            // Areas apply only in an axis that is not subgridded.
-            let a = if sub[axis].is_none() { areas.as_deref().map(|x| (x, axis)) } else { None };
+            let a = areas.as_deref().map(|x| (x, axis));
             axes[axis] = AxisDef::build(&templates[axis], &autos[axis], a, fill, sub[axis].as_ref());
         }
         let gi = self.g.len();
@@ -925,7 +939,9 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             }
             if let (Pl::Def(a, b), Pl::Auto(span)) = (p[maj], p[min]) {
                 let (ma, mb) = (idx(a, maj), idx(b, maj));
-                let first = off[min] as u32;
+                // Line indices count from the implicit grid's start, the implicit tracks before
+                // the explicit grid with them (WPT grid-placement-negative-integer-explicit-grid-001).
+                let first = 0u32;
                 let from = if dense { first } else { row_cursor.get(&ma).copied().unwrap_or(first).max(first) };
                 let c = occ.first_fit((ma, mb), from, span, None).expect("no limit");
                 items[i].area[maj] = (ma, mb);
@@ -1754,10 +1770,10 @@ impl Sizer<'_> {
     }
 
     /// The whole track sizing algorithm (§11.4-§11.8); returns the base sizes.
-    fn run(&mut self, items: &[SItem], min_inner: f64, max_inner: f64, stretch: bool) -> Vec<f64> {
+    fn run(&mut self, items: &[SItem], min_inner: f64, max_inner: f64, redo_max: f64, stretch: bool) -> Vec<f64> {
         self.init();
         self.resolve_intrinsic(items);
-        self.maximize(max_inner);
+        self.maximize(redo_max);
         self.expand_flexible(items, min_inner, max_inner);
         if stretch {
             self.stretch_auto(min_inner);
@@ -1973,7 +1989,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             max_c = fixed.unwrap_or(f(ics.max_content) + bp) + margins;
         } else {
             // Its block size, laid out in the width it will have.
-            let r = self.measure_block(g, fl.i);
+            let r = self.measure_block(g, fl.i, true);
             let size = r.fragment.size_in(wm);
             let v = f(if k == COL { size.inline } else { size.block }) + margins;
             min_c = v;
@@ -2047,7 +2063,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
 
     /// Lay item `i` of grid `g` out in the width of its area, its block size from its content
     /// (to find its contribution to the rows).
-    fn measure_block(&mut self, g: usize, i: usize) -> LayoutResult {
+    fn measure_block(&mut self, g: usize, i: usize, contribution: bool) -> LayoutResult {
         let it = self.g[g].items[i].clone();
         let wm = self.g[g].wm;
         let width = self.ensure_lines(g, COL).map(|_| self.area_of(g, i, COL).unwrap().1);
@@ -2066,6 +2082,13 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             return self.layout_subgrid(g, i, au(w), None);
         }
         let stretch = self.stretches(g, i, COL);
+        if it.orth && contribution {
+            // Its block size (a percentage of its own column, the size being found) behaves
+            // as auto in its contribution to the columns, on every pass ("cyclic percentage",
+            // css-sizing-3 §5.2.1; WPT grid-self-baseline-not-applied-if-sizing-cyclic-
+            // dependency-001: a vertical item `width: 200%`).
+            space.percentage_inline = None;
+        }
         if it.orth {
             // Its inline runs along the rows: let it size itself in the definite rows there
             // are ("assume the available space that it would have if any row with a definite
@@ -2103,7 +2126,42 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                 _ => return None,
             }
         }
-        Some(sum + gr.gap[ROW] * (e - s).saturating_sub(1) as f64)
+        Some(sum + (gr.gap[ROW] + self.distributed_row_gap(g)) * (e - s).saturating_sub(1) as f64)
+    }
+
+    /// The space `align-content`'s distribution adds to each row gutter of grid `g`, when all
+    /// its rows are fixed and its block size definite: the estimate of an orthogonal item's
+    /// area takes it in (css-grid-2 §11.1 note, csswg-drafts#2697: WPT
+    /// grid-content-distribution-must-account-for-track-sizing-002).
+    fn distributed_row_gap(&self, g: usize) -> f64 {
+        let gr = &self.g[g];
+        let Some(size) = gr.definite[ROW] else { return 0.0 };
+        if gr.is_subgridded(ROW) {
+            return 0.0;
+        }
+        let pos = self.tree.style(gr.id).align_content().position;
+        let open: Vec<usize> = (0..gr.count[ROW]).filter(|&t| !gr.collapsed[ROW][t]).collect();
+        let n = open.len();
+        if n == 0 || !matches!(pos, ContentPosition::SpaceBetween | ContentPosition::SpaceAround | ContentPosition::SpaceEvenly) {
+            return 0.0;
+        }
+        let mut used = gr.gap[ROW] * (n - 1) as f64;
+        for &t in &open {
+            match Track::new(gr.track_size(ROW, t), None).max {
+                MaxFn::Fixed(v) => used += v,
+                _ => return 0.0,
+            }
+        }
+        let free = size - used;
+        if free <= 0.0 {
+            return 0.0;
+        }
+        match pos {
+            ContentPosition::SpaceBetween if n > 1 => free / (n - 1) as f64,
+            ContentPosition::SpaceAround => free / n as f64,
+            ContentPosition::SpaceEvenly => free / (n + 1) as f64,
+            _ => 0.0,
+        }
     }
 
     /// The block space an orthogonal item `i` sizes itself in while the rows are not sized:
@@ -2291,7 +2349,12 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let content = if a == COL { st.justify_content() } else { st.align_content() };
         let stretch = matches!(content.position, ContentPosition::Normal | ContentPosition::Stretch);
         let mut s = Sizer { tracks: &mut tracks, gap, avail };
-        s.run(&items, min_inner, max_inner, stretch)
+        // Rows of a grid whose height is not definite grow to their limits whatever its
+        // `max-height` (the grid then overflows it): browsers redo "Maximize Tracks" against
+        // the maximum only for the columns (WPT grid-track-ignores-max-size-001, 002,
+        // -explicit-columns).
+        let redo = if a == COL { max_inner } else { INF };
+        s.run(&items, min_inner, max_inner, redo, stretch)
     }
 
     /// "Shim baseline-aligned items so their intrinsic size contributions reflect their
@@ -2337,7 +2400,25 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             _ => return None,
         };
         let wm = self.g[gi].wm;
-        let r = self.measure_block(gi, i);
+        // An item whose block size is a percentage of rows that are intrinsic (its size
+        // hangs on theirs, which hang on its baseline) does not take part (css-align-3 §9.3
+        // "cyclic dependency"; WPT grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001).
+        let block = LogicalSizing::from_style(st, wm).block;
+        if matches!(block, Size::Percent(_) | Size::Calc(..)) {
+            let (s, e) = it.area[ROW];
+            let gr = &self.g[gi];
+            let fixed = (s..e).all(|t| {
+                let tr = Track::new(gr.track_size(ROW, t), None);
+                // Intrinsic tracks make the cycle; a flexible one with a fixed minimum does not
+                // (WPT ...-cyclic-dependency-003: `minmax(0px, 1fr)` rows keep `height: 50%` items
+                // in the baseline).
+                matches!(tr.max, MaxFn::Fixed(_) | MaxFn::Fr(_)) && matches!(tr.min, MinFn::Fixed(_))
+            });
+            if !fixed {
+                return None;
+            }
+        }
+        let r = self.measure_block(gi, i, false);
         let bm = BoxModel::resolve(st, wm, None);
         let mbs = f(bm.margin.block_start.unwrap_or_default());
         let mbe = f(bm.margin.block_end.unwrap_or_default());
@@ -2564,7 +2645,10 @@ fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constra
     let mut sizes = style_sizes(style, wm);
     sizes.size[COL] = Some(inner_i);
     sizes.base[COL] = Some(inner_i);
-    sizes.size[ROW] = inner_b.or(if ob.max_block != Au::MAX { Some(f(ob.max_block)) } else { None });
+    // A maximum below the minimum is raised to it (CSS 2 §10.7): `max-height: 50px;
+    // min-height: 125px` fills 125px with `repeat(auto-fill, ...)` (WPT
+    // grid-auto-repeat-min-max-size-001).
+    sizes.size[ROW] = inner_b.or(if ob.max_block != Au::MAX { Some(f(ob.max_block.max(ob.min_block))) } else { None });
     sizes.min[ROW] = if ob.min_block > Au::ZERO { Some(f(ob.min_block)) } else { None };
     sizes.base[ROW] = inner_b;
     let mut grids = Grids { tree, icb: space.initial_containing_block, g: Vec::new() };
@@ -2860,7 +2944,12 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                 offset.block = au(start + pos);
             }
         }
-        // Relative positioning "takes place after alignment" (§9).
+        // Relative positioning "takes place after alignment" (§9), its percentages against the
+        // grid area, the item's containing block (§9: "the grid area ... acts as the containing
+        // block").
+        let rel = crate::positioned::relative_offset(st, wm, area_i, Some(area_b));
+        offset.inline += rel.inline;
+        offset.block += rel.block;
         ChildFragment { offset, fragment: r.fragment, margin, in_flow: true }
     }
 

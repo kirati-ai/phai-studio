@@ -6,6 +6,7 @@ mod common;
 mod grid_util;
 use common::*;
 use grid_util::*;
+use std::sync::Arc;
 
 #[test]
 fn fixed_columns_place_auto_items_side_by_side() {
@@ -501,4 +502,71 @@ fn a_percentage_row_gap_resolves_against_the_final_height() {
     let (t, _, k) = build(c, vec![at(sized(-1, 10), 1, 2, 1, 2), at(sized(-1, 10), 1, 2, 2, 3)]);
     let l = t.layout800();
     assert_eq!(l.r(k[1]).1, 14.0);
+}
+
+#[test]
+fn tracks_after_those_added_by_areas_continue_the_auto_pattern() {
+    // WPT grid-auto-explicit-rows-001: areas make three rows, two sized by
+    // `grid-template-rows: 11px 13px`; the third takes `grid-auto-rows: 17px 19px`'s first, and
+    // the implicit fourth its second.
+    let areas = GridAreas::parse(&["a b c", "d e f", "g e h"]).unwrap();
+    let c = Style {
+        grid_template_areas: Some(Arc::new(areas)),
+        grid_auto_rows: AutoTracks::new(&[tp(17), tp(19)]),
+        grid_auto_columns: AutoTracks::new(&[tp(31), tp(37)]),
+        ..g(&[tp(23), tp(29)], &[tp(11), tp(13)])
+    };
+    let (t, _, k) = build(c, vec![at(Style::default(), 1, 5, 1, 5)]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).2, l.r(k[0]).3), (120.0, 60.0));
+}
+
+#[test]
+fn auto_fill_rows_fill_a_minimum_height_above_the_maximum() {
+    // WPT grid-auto-repeat-min-max-size-001: `repeat(auto-fill, 50px)` rows with
+    // `max-height: 50px; min-height: 125px`: the maximum is raised to 125px, so two rows fit,
+    // and an item on row -2 sits on the second.
+    let c = Style {
+        max_height: Size::px(50),
+        min_height: Size::px(125),
+        max_width: Size::px(100),
+        min_width: Size::px(250),
+        grid_template_rows: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(50))])]),
+        grid_template_columns: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(100))])]),
+        ..grid()
+    };
+    let (t, _, k) = build(c, vec![Style { grid_row_start: GridLine::line(-2), grid_column_start: GridLine::line(-2), ..Style::default() }]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[0]).1), (100.0, 50.0));
+}
+
+#[test]
+fn auto_fill_fills_a_border_box_minimum_width_in_a_shrink_to_fit_grid() {
+    // WPT grid-auto-repeat-min-size-001: `repeat(auto-fill, 100px)` columns, `min-width:
+    // 300px`, border-box with a 10px border, the grid as wide as its content (a float):
+    // the content box's minimum is 280px, so three columns (300px; 320px with the border).
+    let c = Style {
+        width: Size::MaxContent,
+        min_width: Size::px(300),
+        box_sizing: BoxSizing::BorderBox,
+        border_width: PhysicalSides::all(Au::from_px(10)),
+        grid_template_columns: list(vec![repeat(RepeatCount::AutoFill, vec![tr(tp(100))])]),
+        ..grid()
+    };
+    let (t, gid, k) = build(c, vec![Style { grid_column_start: GridLine::line(-2), ..Style::default() }]);
+    let l = t.layout800();
+    assert_eq!(l.r(gid).2, 320.0);
+    assert_eq!(l.r(k[0]).0, 210.0);
+}
+
+#[test]
+fn an_auto_row_grows_to_its_content_past_the_grids_max_height() {
+    // WPT grid-track-ignores-max-size-001: a 100px-wide grid of auto height and `max-height:
+    // 10px`; its item (`min-height: 0`) is 100px of content: its row is 100px, the grid 10px.
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::px(100), max_height: Size::px(10), ..grid() });
+    let it = t.add(gid, Style { min_height: Size::px(0), ..Style::default() });
+    text_item(&mut t, it, Style::default(), 100, 100, 100);
+    let l = t.layout800();
+    assert_eq!((l.r(it).3, l.r(gid).3), (100.0, 10.0));
 }

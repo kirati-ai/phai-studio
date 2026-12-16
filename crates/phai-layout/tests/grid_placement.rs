@@ -355,3 +355,20 @@ fn rows_grow_as_items_are_placed() {
     let (t, c, _) = build_n(g(&[tp(100), tp(100)], &[]), 7);
     assert_eq!(t.layout800().r(c).3, 40.0);
 }
+
+#[test]
+fn an_item_locked_to_a_row_may_take_an_implicit_column_before_the_explicit_grid() {
+    // WPT grid-placement-negative-integer-explicit-grid-001: no explicit columns; an item at
+    // `grid-column: auto / -1` makes a column before line 1, and an item locked to row 3 with
+    // an auto column takes that column (the implicit grid's first), not one after it.
+    let (t, _, k) = build(
+        Style { width: Size::MaxContent, ..g(&[], &[tp(50), tp(100)]) },
+        vec![
+            Style { grid_row_start: GridLine::line(3), ..sized(60, 30) },
+            Style { grid_row_end: GridLine::line(-1), grid_column_end: GridLine::line(-1), ..sized(-1, -1) },
+        ],
+    );
+    let l = t.layout800();
+    assert_eq!(l.r(k[0]).0, l.r(k[1]).0);
+    assert_eq!(l.r(k[1]).2, 60.0);
+}

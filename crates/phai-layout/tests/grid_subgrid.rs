@@ -202,3 +202,28 @@ fn subgrid_without_a_parent_grid_is_a_plain_grid() {
     let l = t.layout800();
     assert_eq!(l.r(a), (0.0, 0.0, 800.0, 10.0));
 }
+
+#[test]
+fn a_subgrids_own_areas_name_lines_in_its_subgridded_axis() {
+    // WPT subgrid/line-names-014: a 2×2 grid of 50px; a subgrid of its columns spanning both,
+    // its own rows 50px 50px and areas "item item" / "item item", holding the same again; the
+    // item at `grid-area: item` fills the inner one: 100×100.
+    let areas = || Some(std::sync::Arc::new(GridAreas::parse(&["item item", "item item"]).unwrap()));
+    let mut t = T::root();
+    let root = t.add(t.root, Style { width: Size::px(100), height: Size::px(100), ..g(&[tp(50), tp(50)], &[tp(50), tp(50)]) });
+    let sub = |t: &mut T, p| {
+        t.add(p, Style {
+            grid_template_columns: GridTemplate::subgrid(vec![]),
+            grid_template_rows: GridTemplate::sizes(&[tp(50), tp(50)]),
+            grid_column_end: GridLine::span(2),
+            grid_row_end: GridLine::span(2),
+            grid_template_areas: areas(),
+            ..grid()
+        })
+    };
+    let s1 = sub(&mut t, root);
+    let s2 = sub(&mut t, s1);
+    let it = t.add(s2, Style { grid_row_start: GridLine::ident("item"), grid_column_start: GridLine::ident("item"), grid_row_end: GridLine::ident("item"), grid_column_end: GridLine::ident("item"), ..Style::default() });
+    let l = t.layout800();
+    assert_eq!((l.r(it).2, l.r(it).3), (100.0, 100.0));
+}

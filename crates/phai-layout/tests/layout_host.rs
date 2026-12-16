@@ -498,3 +498,28 @@ fn an_orthogonal_subgrid_with_foreign_items_lays_out() {
         assert!(r[&id].2.is_finite() && r[&id].3.is_finite());
     }
 }
+
+#[test]
+fn an_orthogonal_items_row_estimate_takes_in_align_contents_distribution() {
+    // WPT grid-content-distribution-must-account-for-track-sizing-002: rows 50px 50px in a
+    // 200px-high max-content grid with `align-content: space-between`; a vertical item over both
+    // rows has 200px (the rows spread apart), so four 40px words are one 20px line, not two.
+    let vrl = WritingMode::new(BlockFlow::VerticalLr, Direction::Ltr);
+    let grid = Style {
+        display_inner: DisplayInner::Grid,
+        width: Size::MaxContent,
+        height: Size::px(200),
+        align_content: ContentAlignment::new(ContentPosition::SpaceBetween),
+        justify_content: ContentAlignment::new(ContentPosition::Start),
+        grid_template_rows: GridTemplate::sizes(&[TrackSize::px(50), TrackSize::px(50)]),
+        ..Style::default()
+    };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid);
+    s.tree.append_child(s.root, g);
+    let it = s.tree.add_foreign(Style { writing_mode: vrl, grid_row_end: GridLine::span(2), ..Style::default() });
+    s.tree.append_child(g, it);
+    s.host.boxes.insert(it, Words { words: 4, word: 40, line: 20 });
+    let r = s.layout(800, 600);
+    assert_eq!((r[&g].2, r[&it].2, r[&it].3), (20.0, 20.0, 200.0));
+}
