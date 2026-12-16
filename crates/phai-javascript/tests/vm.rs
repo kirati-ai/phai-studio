@@ -1,0 +1,157 @@
+//! จ2: scripts run by the interpreter, checked by their completion values.
+
+use phai_javascript::runtime::Agent;
+use phai_javascript::runtime::Value;
+use phai_javascript::vm::interp::ScriptError;
+
+/// Runs `src` and gives its completion value as text (`String(v)`; thrown: "throw: ...").
+fn run(src: &str) -> String {
+    let mut a = Agent::new();
+    run_in(&mut a, src)
+}
+
+fn run_in(a: &mut Agent, src: &str) -> String {
+    match a.eval_script(src) {
+        Ok(v) => show(a, v),
+        Err(ScriptError::Thrown(v)) => {
+            let text = match v {
+                Value::Object(o) => {
+                    let km = a.names.message;
+                    let m = a.get_prop(o, km).unwrap_or(Value::Undefined);
+                    let kn = a.names.name;
+                    let n = a.get_prop(o, kn).unwrap_or(Value::Undefined);
+                    format!("{}: {}", show(a, n), show(a, m))
+                }
+                v => show(a, v),
+            };
+            format!("throw: {text}")
+        }
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+fn show(a: &mut Agent, v: Value) -> String {
+    match v {
+        Value::Object(_) => "[object]".to_string(),
+        Value::Symbol(_) => "[symbol]".to_string(),
+        v => {
+            let s = a.to_string(v).unwrap();
+            a.heap.to_rust_string(s)
+        }
+    }
+}
+
+#[test]
+fn arithmetic_and_strings() {
+    assert_eq!(run("1 + 2 * 3"), "7");
+    assert_eq!(run("'a' + 1 + 2"), "a12");
+    assert_eq!(run("1 + 2 + 'a'"), "3a");
+    assert_eq!(run("2 ** 10"), "1024");
+    assert_eq!(run("7 % -3"), "1");
+    assert_eq!(run("-1 >>> 28"), "15");
+    assert_eq!(run("10n ** 20n"), "100000000000000000000");
+    assert_eq!(run("1n + 1"), "throw: TypeError: Cannot mix BigInt and other types, use explicit conversions");
+    assert_eq!(run("typeof 1 + typeof 'x' + typeof undefined + typeof null + typeof {}"), "numberstringundefinedobjectobject");
+    assert_eq!(run("`a${1 + 1}b${'c'}`"), "a2bc");
+    assert_eq!(run("'ไผ่'.length"), "3");
+    assert_eq!(run("'ไผ่'[1]"), "ผ");
+}
+
+#[test]
+fn variables_and_scopes() {
+    assert_eq!(run("var x = 1; x = x + 1; x"), "2");
+    assert_eq!(run("let x = 1; { let x = 2; } x"), "1");
+    assert_eq!(run("const c = 1; c = 2"), "throw: TypeError: Assignment to constant variable 'c'");
+    assert_eq!(run("{ x; let x = 1; }"), "throw: ReferenceError: Cannot access 'x' before initialization");
+    assert_eq!(run("y"), "throw: ReferenceError: y is not defined");
+    assert_eq!(run("z = 5; z"), "5");
+    assert_eq!(run("'use strict'; w = 5"), "throw: ReferenceError: w is not defined");
+    assert_eq!(run("typeof nothing"), "undefined");
+    assert_eq!(run("var g = 3; globalThis.g"), "3");
+    assert_eq!(run("let l = 3; globalThis.l"), "undefined");
+    assert_eq!(run("undefined = 1; NaN = 2; typeof undefined + (NaN !== NaN)"), "undefinedtrue");
+    assert_eq!(run("'use strict'; undefined = 1"), "throw: TypeError: Cannot assign to read only property 'undefined'");
+    assert_eq!(run("let undefined = 1"), "throw: SyntaxError: Identifier 'undefined' has already been declared");
+}
+
+#[test]
+fn control_flow() {
+    assert_eq!(run("var s = 0; for (var i = 0; i < 10; i++) s += i; s"), "45");
+    assert_eq!(run("var s = 0, i = 0; while (true) { if (++i > 5) break; if (i == 2) continue; s += i; } s"), "13");
+    assert_eq!(run("var n = 0; do { n++ } while (n < 3); n"), "3");
+    assert_eq!(run("outer: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { if (j == 1) continue outer; if (i == 2) break outer; } } i + ':' + j"), "2:0");
+    assert_eq!(run("function f(x) { switch (x) { case 1: return 'one'; case 2: case 3: return 'few'; default: return 'many'; } } f(1) + f(3) + f(9)"), "onefewmany");
+    assert_eq!(run("var r = ''; switch (2) { case 1: r += 'a'; default: r += 'd'; case 2: r += 'b'; case 3: r += 'c'; break; case 4: r += 'e' } r"), "bc");
+    assert_eq!(run("var r = ''; switch (5) { case 1: r += 'a'; default: r += 'd'; case 2: r += 'b'; break; } r"), "db");
+    assert_eq!(run("1; if (false) 2;"), "undefined");
+    assert_eq!(run("var k = []; var o = {a: 1, b: 2}; for (var p in o) k[k.length] = p; k.length + k[0] + k[1]"), "2ab");
+    assert_eq!(run("var c = 0; for (var p in null) c++; c"), "0");
+}
+
+#[test]
+fn functions_and_closures() {
+    assert_eq!(run("function add(a, b) { return a + b } add(2, 3)"), "5");
+    assert_eq!(run("function counter() { var n = 0; return function () { return ++n } } var c = counter(); c(); c(); c()"), "3");
+    assert_eq!(run("var fs = []; for (let i = 0; i < 3; i++) fs[i] = () => i; fs[0]() + fs[1]() + fs[2]()"), "3");
+    assert_eq!(run("function fact(n) { return n <= 1 ? 1 : n * fact(n - 1) } fact(10)"), "3628800");
+    assert_eq!(run("hoisted(); function hoisted() { return 1 }"), "1");
+    assert_eq!(run("var f = function g() { return typeof g }; f()"), "function");
+    assert_eq!(run("var f = function () {}; f.name"), "f");
+    assert_eq!(run("var o = { m() { return this.v }, v: 7 }; o.m()"), "7");
+    assert_eq!(run("function f(a, b = a + 1, ...r) { return a + b + r.length } f(1) + ':' + f(1, 5, 0, 0)"), "3:8");
+    assert_eq!(run("function f() { return arguments.length } f(1, 2, 3)"), "3");
+    assert_eq!(run("function P(x) { this.x = x } var p = new P(4); p.x"), "4");
+    assert_eq!(run("function P() {} new P() instanceof P"), "true");
+    assert_eq!(run("function f() { return f() } f()"), "throw: RangeError: Maximum call stack size exceeded");
+    assert_eq!(run("var o = { get x() { return 9 } }; o.x"), "9");
+    assert_eq!(run("var a = 1; var o = { a, ['b' + 1]: 2 }; o.a + o.b1"), "3");
+    assert_eq!(run("var o = null; o?.x"), "undefined");
+    assert_eq!(run("var o = { f() { return 1 } }; o.f?.() + (o.g?.() === undefined)"), "2");
+}
+
+#[test]
+fn exceptions_and_finally() {
+    assert_eq!(run("try { throw 1 } catch (e) { e + 1 }"), "2");
+    assert_eq!(run("var r = ''; try { r += 'a'; } finally { r += 'b'; } r"), "ab");
+    assert_eq!(run("function f() { try { return 1 } finally { g = 2 } } f() + g"), "3");
+    assert_eq!(run("function f() { try { return 1 } finally { return 2 } } f()"), "2");
+    assert_eq!(run("var r = ''; for (var i = 0; i < 3; i++) { try { if (i == 1) break; r += i } finally { r += 'f' } } r"), "0ff");
+    assert_eq!(run("var r = ''; a: { try { try { break a; } finally { r += '1' } } finally { r += '2' } } r"), "12");
+    assert_eq!(run("function f() { try { try { return 'x' } finally { r = 1 } } finally { r += 1 } } var r; f() + r"), "x2");
+    assert_eq!(run("try { null.x } catch (e) { typeof e }"), "object");
+    assert_eq!(run("try { try { throw 1 } finally { t = 1 } } catch (e) { e + t }"), "2");
+    assert_eq!(run("function thrower() { throw 'deep' } function mid() { return thrower() } try { mid() } catch (e) { e }"), "deep");
+}
+
+#[test]
+fn objects_and_arrays() {
+    assert_eq!(run("var a = [1, , 3]; a.length + ':' + a[2]"), "3:3");
+    assert_eq!(run("var o = {}; o.x = 1; delete o.x; 'x' in o"), "false");
+    assert_eq!(run("var o = {__proto__: {p: 1}}; o.p"), "1");
+    assert_eq!(run("var o = {a: 1}; var c = {...o, b: 2}; c.a + c.b"), "3");
+    assert_eq!(run("var o = {n: 1}; o.n++; ++o.n; o['n'] += 10; o.n"), "13");
+    assert_eq!(run("var o = {n: 1}; var old = o.n++; old + ':' + o.n"), "1:2");
+    assert_eq!(run("var x; x ??= 4; x ||= 5; x &&= 6; x"), "6");
+}
+
+#[test]
+fn a_long_loop_collects() {
+    // Many objects made and dropped: the collector keeps the heap small.
+    let mut a = Agent::new();
+    let r = run_in(&mut a, "var keep; for (var i = 0; i < 200000; i++) { keep = {i: i, s: 'x' + i} } keep.i");
+    assert_eq!(r, "199999");
+    assert!(a.heap.stats.collections > 0, "no collection ran");
+    assert!(a.heap.cell_count() < 200_000, "the heap kept {} cells", a.heap.cell_count());
+}
+
+#[test]
+fn step_budget_stops_endless_loops() {
+    let mut a = Agent::new();
+    a.vm.step_budget = Some(10_000);
+    let r = run_in(&mut a, "while (true) { try { } catch (e) { } }");
+    assert!(r.contains("ran out of steps"), "{r}");
+    // And a catch does not keep it running.
+    a.vm.step_budget = Some(10_000);
+    let r = run_in(&mut a, "for (;;) { try { for (;;) {} } catch (e) { } }");
+    assert!(r.contains("ran out of steps"), "{r}");
+}

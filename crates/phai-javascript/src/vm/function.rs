@@ -1,6 +1,6 @@
 //! ECMAScript function objects (10.2): the internal slots a compiled function carries.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::bytecode::Code;
 use crate::runtime::gc::{EnvRef, Handle, ObjRef};
@@ -17,7 +17,7 @@ pub enum ThisMode {
 /// A function object's internal slots (table 30).
 pub struct JsFunction {
     /// [[ECMAScriptCode]] and [[FormalParameters]], compiled.
-    pub code: Rc<Code>,
+    pub code: Arc<Code>,
     /// [[Environment]]
     pub env: EnvRef,
     pub this_mode: ThisMode,
@@ -47,6 +47,7 @@ impl JsFunction {
 
 /// For-in's walk (14.7.5.10 CreateForInIterator, written as its informative definition): the
 /// object, the keys of the object now being walked, which were seen, and where the walk is.
+#[derive(Default)]
 pub struct ForInState {
     pub object: Option<ObjRef>,
     /// The string keys of `object`, from its [[OwnPropertyKeys]].
@@ -55,6 +56,8 @@ pub struct ForInState {
     /// Keys already given or shadowed (a set: a walk over many keys stays linear).
     pub visited: std::collections::HashSet<PropertyKey>,
     pub started: bool,
+    /// `keys` are a string's own indices, given before its prototype's chain is walked.
+    pub pending_own: bool,
 }
 
 impl ForInState {

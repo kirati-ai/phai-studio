@@ -240,7 +240,7 @@ impl<'h> Builder<'h> {
 
     fn arrow_expr(&mut self, a: &Arrow, name: Option<&str>) -> CResult<()> {
         let code = super::compile::compile_arrow(self.heap, a, name)?;
-        self.functions.push(std::rc::Rc::new(code));
+        self.functions.push(std::sync::Arc::new(code));
         let idx = self.functions.len() as u32 - 1;
         self.emit(Op::Closure(idx));
         Ok(())

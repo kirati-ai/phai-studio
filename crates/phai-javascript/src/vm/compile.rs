@@ -6,7 +6,7 @@
 //! `compile_expr.rs`.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::bytecode::*;
 use super::names::{lexical_decls, var_names, LexDecl};
@@ -58,7 +58,7 @@ pub struct Builder<'h> {
     pub(crate) ops: Vec<Op>,
     pub(crate) consts: Vec<Value>,
     const_index: HashMap<Vec<u16>, u32>,
-    pub(crate) functions: Vec<Rc<Code>>,
+    pub(crate) functions: Vec<Arc<Code>>,
     pub(crate) handlers: Vec<Handler>,
     pub(crate) routes: Vec<FinallyRoutes>,
     pub(crate) positions: Vec<(u32, u32)>,
@@ -192,7 +192,7 @@ impl<'h> Builder<'h> {
             length,
             span,
             positions: self.positions,
-            traced_in: std::cell::Cell::new(0),
+            traced_in: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -997,7 +997,7 @@ impl<'h> Builder<'h> {
     /// The same, with the name NamedEvaluation or a property key gives it (when it has none).
     pub(crate) fn compile_function_named(&mut self, f: &Function, kind: CodeKind, name: Option<&str>) -> CResult<u32> {
         let code = compile_function(self.heap, f, kind, name)?;
-        self.functions.push(Rc::new(code));
+        self.functions.push(Arc::new(code));
         Ok(self.functions.len() as u32 - 1)
     }
 }

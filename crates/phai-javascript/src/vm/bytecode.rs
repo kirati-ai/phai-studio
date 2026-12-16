@@ -3,8 +3,8 @@
 //!
 //! Stack effects are written `before -> after`, top on the right.
 
-use std::cell::Cell as StdCell;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::error::Span;
 use crate::runtime::gc::{Handle, StrRef};
@@ -317,7 +317,7 @@ pub struct Code {
     pub ops: Vec<Op>,
     /// Names, strings and BigInts, held as heap values (traced through whoever holds the code).
     pub consts: Vec<Value>,
-    pub functions: Vec<Rc<Code>>,
+    pub functions: Vec<Arc<Code>>,
     pub handlers: Vec<Handler>,
     pub routes: Vec<FinallyRoutes>,
     pub decls: Decls,
@@ -331,18 +331,17 @@ pub struct Code {
     pub positions: Vec<(u32, u32)>,
     /// The collection when this code's constants were last traced (so many closures of one
     /// code trace it once).
-    pub(crate) traced_in: StdCell<u64>,
+    pub(crate) traced_in: AtomicU64,
 }
 
 impl Code {
     /// Pushes the handles of this code's constants and of the code inside it, once per collection.
-    pub(crate) fn trace(self: &Rc<Code>, epoch: u64, out: &mut Vec<Handle>) {
+    pub(crate) fn trace(self: &Arc<Code>, epoch: u64, out: &mut Vec<Handle>) {
         let mut work: Vec<&Code> = vec![self];
         while let Some(c) = work.pop() {
-            if c.traced_in.get() == epoch {
+            if c.traced_in.swap(epoch, Ordering::Relaxed) == epoch {
                 continue;
             }
-            c.traced_in.set(epoch);
             for v in &c.consts {
                 v.trace(out);
             }

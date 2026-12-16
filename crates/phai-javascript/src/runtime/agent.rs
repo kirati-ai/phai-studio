@@ -52,6 +52,14 @@ pub struct Intrinsics {
     pub range_error_prototype: ObjRef,
     pub syntax_error_prototype: ObjRef,
     pub reference_error_prototype: ObjRef,
+    /// The prototypes primitives look properties up on (their built-ins are จ3's).
+    pub string_prototype: ObjRef,
+    pub number_prototype: ObjRef,
+    pub boolean_prototype: ObjRef,
+    pub symbol_prototype: ObjRef,
+    pub bigint_prototype: ObjRef,
+    /// %ThrowTypeError% (10.2.4.1).
+    pub throw_type_error: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -74,6 +82,8 @@ pub struct Agent {
     /// The shape every new object starts from.
     pub(crate) root_shape: ShapeRef,
     native_depth: u32,
+    /// The interpreter's frames, operand stack and realm (vm/interp.rs).
+    pub vm: crate::vm::interp::VmState,
 }
 
 impl Default for Agent {
@@ -119,6 +129,9 @@ impl Agent {
         fn noop(_: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
             Ok(Value::Undefined)
         }
+        fn throw_type_error(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+            Err(agent.type_error("'caller', 'callee', and 'arguments' may not be accessed in strict mode"))
+        }
         // %Function.prototype% is itself a built-in function that returns undefined (20.2.3).
         let function_prototype = heap.alloc_object(
             Some(object_prototype),
@@ -141,8 +154,46 @@ impl Agent {
             range_error_prototype: native_error(&mut heap),
             syntax_error_prototype: native_error(&mut heap),
             reference_error_prototype: native_error(&mut heap),
+            string_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+            number_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+            boolean_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+            symbol_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+            bigint_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+            throw_type_error: heap.alloc_object(
+                Some(function_prototype),
+                root_shape,
+                ObjectKind::Native(NativeFunction { call: throw_type_error, constructor: false }),
+            ),
         };
-        let mut agent = Agent { heap, symbols, intrinsics, names, root_shape, native_depth: 0 };
+        // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
+        let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
+        let object_record = heap.alloc_env(None, crate::vm::env::EnvKind::Object { object: global_object, with: false });
+        let global_env = heap.alloc_env(
+            None,
+            crate::vm::env::EnvKind::Global { object_record, global_this: global_object, var_names: Vec::new() },
+        );
+        let vm = crate::vm::interp::VmState {
+            stack: Vec::new(),
+            frames: Vec::new(),
+            realm: crate::vm::interp::Realm { global_object, global_env },
+            step_budget: None,
+            aborting: false,
+        };
+        let mut agent = Agent { heap, symbols, intrinsics, names, root_shape, native_depth: 0, vm };
+        // %ThrowTypeError%: "length" 0, "name" "", both frozen; not extensible (10.2.4.1).
+        let tte = agent.intrinsics.throw_type_error;
+        let (kl, kn, empty) = (agent.names.length, agent.names.name, agent.names.empty);
+        agent.heap.own_put(tte, kl, Attrs::data(false, false, false), PropValue::Data(Value::Number(0.0)));
+        agent.heap.own_put(tte, kn, Attrs::data(false, false, false), PropValue::Data(Value::String(empty)));
+        agent.heap.obj_mut(tte).extensible = false;
+        // globalThis (19.1.1).
+        let kg = agent.heap.key("globalThis");
+        agent.heap.own_put(global_object, kg, Attrs::data(true, false, true), PropValue::Data(Value::Object(global_object)));
+        // The value properties of the global object (19.1): frozen.
+        for (n, v) in [("undefined", Value::Undefined), ("NaN", Value::Number(f64::NAN)), ("Infinity", Value::Number(f64::INFINITY))] {
+            let k = agent.heap.key(n);
+            agent.heap.own_put(global_object, k, Attrs::data(false, false, false), PropValue::Data(v));
+        }
         // Each error prototype's "name" and "message" (20.5.3.2-3, 20.5.6.3.2-3).
         let protos = [
             (agent.intrinsics.error_prototype, "Error"),
@@ -203,7 +254,7 @@ impl Agent {
     /// IsCallable (7.2.3).
     pub fn is_callable(&self, v: Value) -> bool {
         match v {
-            Value::Object(o) => matches!(self.heap.obj(o).kind, ObjectKind::Native(_)),
+            Value::Object(o) => matches!(self.heap.obj(o).kind, ObjectKind::Native(_) | ObjectKind::Function(_)),
             _ => false,
         }
     }
@@ -211,9 +262,11 @@ impl Agent {
     /// IsConstructor (7.2.4).
     pub fn is_constructor(&self, v: Value) -> bool {
         match v {
-            Value::Object(o) => {
-                matches!(self.heap.obj(o).kind, ObjectKind::Native(NativeFunction { constructor: true, .. }))
-            }
+            Value::Object(o) => match &self.heap.obj(o).kind {
+                ObjectKind::Native(NativeFunction { constructor, .. }) => *constructor,
+                ObjectKind::Function(f) => f.constructible,
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -221,8 +274,17 @@ impl Agent {
     /// Call (7.3.14).
     pub fn call(&mut self, f: Value, this: Value, args: &[Value]) -> JsResult<Value> {
         let native = match f {
-            Value::Object(o) => match self.heap.obj(o).kind {
-                ObjectKind::Native(n) => Some(n),
+            Value::Object(o) => match &self.heap.obj(o).kind {
+                ObjectKind::Native(n) => Some(*n),
+                ObjectKind::Function(_) => {
+                    if self.native_depth >= MAX_NATIVE_DEPTH {
+                        return Err(self.range_error("too much recursion"));
+                    }
+                    self.native_depth += 1;
+                    let r = self.call_function(o, this, args);
+                    self.native_depth -= 1;
+                    return r;
+                }
                 _ => None,
             },
             _ => None,
@@ -243,6 +305,15 @@ impl Agent {
             return Err(self.type_error("not a constructor"));
         }
         let Value::Object(o) = f else { unreachable!() };
+        if let ObjectKind::Function(_) = self.heap.obj(o).kind {
+            if self.native_depth >= MAX_NATIVE_DEPTH {
+                return Err(self.range_error("too much recursion"));
+            }
+            self.native_depth += 1;
+            let r = self.construct_function(o, args, new_target.unwrap_or(o));
+            self.native_depth -= 1;
+            return r;
+        }
         let ObjectKind::Native(n) = self.heap.obj(o).kind else { unreachable!() };
         if self.native_depth >= MAX_NATIVE_DEPTH {
             return Err(self.range_error("too much recursion"));
@@ -317,12 +388,19 @@ impl Agent {
             i.range_error_prototype.0,
             i.syntax_error_prototype.0,
             i.reference_error_prototype.0,
+            i.string_prototype.0,
+            i.number_prototype.0,
+            i.boolean_prototype.0,
+            i.symbol_prototype.0,
+            i.bigint_prototype.0,
+            i.throw_type_error.0,
             n.empty.0,
             self.root_shape.0,
         ];
         for k in [n.length, n.name, n.message, n.prototype, n.constructor, n.to_string, n.value_of] {
             k.trace(&mut out);
         }
+        self.vm.trace(self.heap.stats.collections + 1, &mut out);
         out
     }
 }
