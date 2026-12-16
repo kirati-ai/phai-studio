@@ -30,7 +30,7 @@
 | ★ | Lock Controls: ทั้งฟอร์ม (Format > Lock) และราย control (Properties > Locked = True - เมาส์และลูกศรไม่ย้าย/ไม่ปรับขนาด, ไม่มีผลกับโปรแกรมจริง) | ✅ |
 | ★ | Dock / Anchor (ตัวแก้แบบภาพ) | ✅ |
 | ★ | Control: DateTimePicker, NumericUpDown, TrackBar, ProgressBar, TextBox หลายบรรทัด | ✅ |
-| | Control: Tree view (รายการเว้นหน้าบรรทัด, on_select), Picture (PNG/JPEG/BMP/GIF ผ่าน WIC), Timer (on_tick), Rich text box (RichEdit ของ Windows), Data grid (แก้ในช่องได้: ดับเบิลคลิก/F2/Enter/Esc, ดับเบิลคลิกใต้แถวสุดท้ายเพิ่มแถว, Delete ลบแถว) - ทั้งหน้าออกแบบ, โค้ดที่สร้าง และโปรแกรมที่ build | ✅ |
+| | Control: Tree view (รายการเว้นหน้าบรรทัด, on_select), Picture (PNG/APNG/JPEG/GIF/WebP/BMP/ICO/TIFF/DDS อ่านด้วย phai-image ทุกระบบเหมือนกัน; WIC เหลือแค่ JPEG XR และของจาก Store), Timer (on_tick), Rich text box (RichEdit ของ Windows), Data grid (แก้ในช่องได้: ดับเบิลคลิก/F2/Enter/Esc, ดับเบิลคลิกใต้แถวสุดท้ายเพิ่มแถว, Delete ลบแถว) - ทั้งหน้าออกแบบ, โค้ดที่สร้าง และโปรแกรมที่ build | ✅ |
 | ★ | Smart tags: ปุ่ม ▸ ที่มุมขวาบนของ control ที่เลือก เปิดเมนูงานที่ใช้บ่อย - แก้ข้อความ, แก้รายการ/คอลัมน์/แท็บ, เลือกรูป, เต็มพื้นที่ในตัวที่บรรจุ, เขียนเมธอด event, ล็อก | ✅ |
 | ★ | Component tray: แถบใต้ฟอร์มแสดง Timer เป็นชิปพร้อมไอคอน คลิกเพื่อเลือก, Properties แสดง Interval/Enabled | ✅ |
 | | Document Outline (View, Ctrl+Alt+T): ต้นไม้ของ control ในฟอร์ม ตัวที่อยู่ใน Group/Tabs อยู่ใต้มัน มีไอคอนตาม Toolbox เลือกในต้นไม้ = เลือกบนฟอร์ม และกลับกัน | ✅ |

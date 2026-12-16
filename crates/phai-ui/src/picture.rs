@@ -1,12 +1,17 @@
-//! A picture on a window, as WinForms' PictureBox: a PNG, JPEG, BMP or GIF read with Windows'
-//! own imaging (WIC), drawn whole inside the control - its shape kept - and drawn again at every
+//! A picture on a window, as WinForms' PictureBox: read by phai-image (PNG, APNG, JPEG, GIF, WebP,
+//! BMP, ICO, CUR, TIFF, DDS: the same pixels on every system Phai runs on), stood upright by its
+//! EXIF orientation, drawn whole inside the control - its shape kept - and drawn again at every
 //! size. A path that is not absolute is looked for beside the program, then where it runs.
+//!
+//! Windows' own imaging (WIC) is asked only for what phai-image cannot read yet (JPEG XR, and the
+//! kinds Windows takes from the Store: camera RAW, JPEG XL, HEIF), and only here, in phai-ui's
+//! Windows part; it goes once phai-image reads those.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::{GENERIC_READ, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
@@ -49,14 +54,80 @@ impl Drop for Image {
     }
 }
 
-pub(crate) fn load(path: &Path) -> Option<Image> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-        let name = HSTRING::from(path.as_os_str());
-        let decoder = factory.CreateDecoderFromFilename(&name, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
-        decode(&factory, &decoder, None)
+/// The largest picture read, as WIC's reader allowed: 16384 x 16384.
+const MOST_SIDE: usize = 16384;
+
+/// A picture's bytes as a bitmap ready to draw: phai-image's pixels, upright, at most `fit`
+/// (width, height) when given (its shape kept). WIC only for what phai-image does not read.
+fn from_bytes_fit(bytes: &[u8], fit: Option<(i32, i32)>) -> Option<Image> {
+    let limits = phai_image::Limits { pixels: MOST_SIDE * MOST_SIDE, ..Default::default() };
+    match phai_image::decode_with(bytes, &limits) {
+        Ok(img) => {
+            if img.width == 0 || img.height == 0 || img.width > MOST_SIDE || img.height > MOST_SIDE {
+                return None;
+            }
+            let img = match phai_image::info(bytes).orientation {
+                1 => img,
+                o => phai_image::oriented(&img, o),
+            };
+            let img = match fit {
+                Some((mw, mh)) if mw > 0 && mh > 0 && (img.width as i32 > mw || img.height as i32 > mh) => {
+                    let to = self::fit(RECT { left: 0, top: 0, right: mw, bottom: mh }, img.width as i32, img.height as i32);
+                    phai_image::resize(&img, (to.right - to.left).max(1) as usize, (to.bottom - to.top).max(1) as usize)
+                }
+                _ => img,
+            };
+            bitmap_of(&img)
+        }
+        Err(_) => unsafe { wic(bytes, fit) },
     }
+}
+
+/// Straight RGBA as the 32-bit top-down bitmap GDI's AlphaBlend draws: B, G, R, A, each colour
+/// premultiplied by its alpha.
+fn bitmap_of(img: &phai_image::Image) -> Option<Image> {
+    let (w, h) = (i32::try_from(img.width).ok()?, i32::try_from(img.height).ok()?);
+    if img.rgba.len() != img.width * img.height * 4 {
+        return None;
+    }
+    let info = Gdi::BITMAPINFO {
+        bmiHeader: Gdi::BITMAPINFOHEADER { biSize: std::mem::size_of::<Gdi::BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: Gdi::BI_RGB.0, ..Default::default() },
+        ..Default::default()
+    };
+    unsafe {
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let bmp = Gdi::CreateDIBSection(None, &info, Gdi::DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        if bits.is_null() {
+            let _ = Gdi::DeleteObject(bmp.into());
+            return None;
+        }
+        let buf = std::slice::from_raw_parts_mut(bits as *mut u8, img.rgba.len());
+        for (d, s) in buf.as_chunks_mut::<4>().0.iter_mut().zip(img.rgba.as_chunks::<4>().0) {
+            let a = s[3] as u32;
+            let pre = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+            *d = [pre(s[2]), pre(s[1]), pre(s[0]), s[3]];
+        }
+        Some(Image { bmp, w, h })
+    }
+}
+
+/// What phai-image cannot read yet, through Windows' WIC (see the top of this file).
+unsafe fn wic(bytes: &[u8], fit: Option<(i32, i32)>) -> Option<Image> {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+    let stream = factory.CreateStream().ok()?;
+    stream.InitializeFromMemory(bytes).ok()?;
+    let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+    decode(&factory, &decoder, fit)
+}
+
+pub(crate) fn load(path: &Path) -> Option<Image> {
+    // a file larger than any picture read here is not read whole (a 16384 x 16384 BMP is 1 GiB)
+    let len = std::fs::metadata(path).ok()?.len();
+    if len > (MOST_SIDE * MOST_SIDE * 4 + (1 << 20)) as u64 {
+        return None;
+    }
+    from_bytes_fit(&std::fs::read(path).ok()?, None)
 }
 
 /// The first frame of `decoder` as a premultiplied 32-bit bitmap - made at most `fit` (width,
@@ -102,17 +173,10 @@ unsafe fn decode(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder, fit:
 pub struct Bitmap(Image);
 
 impl Bitmap {
-    /// A PNG, JPEG, BMP or GIF held in memory, made at most `max_w` by `max_h` device pixels (its
-    /// shape kept; a smaller one stays as it is).
+    /// A picture held in memory (any kind phai-image reads), made at most `max_w` by `max_h` device
+    /// pixels (its shape kept; a smaller one stays as it is).
     pub fn from_bytes(bytes: &[u8], max_w: i32, max_h: i32) -> Option<Bitmap> {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-            let stream = factory.CreateStream().ok()?;
-            stream.InitializeFromMemory(bytes).ok()?;
-            let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
-            decode(&factory, &decoder, Some((max_w, max_h))).map(Bitmap)
-        }
+        from_bytes_fit(bytes, Some((max_w, max_h))).map(Bitmap)
     }
 
     /// Its width and height.
@@ -253,6 +317,72 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// phai-image's test pictures: every kind PictureBox opened through WIC (tests/wic.rs there
+    /// checks their pixels against WIC's), and the ones it reads beside.
+    fn pictures() -> Vec<PathBuf> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-image/tests/data");
+        let mut all: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| phai_image::is_picture(&p.to_string_lossy())).collect();
+        all.sort();
+        all
+    }
+
+    /// The bitmap's pixels as GDI holds them (B, G, R, A premultiplied, top row first).
+    fn bits(img: &Image) -> Vec<u8> {
+        unsafe {
+            let mut ds = Gdi::DIBSECTION::default();
+            let n = Gdi::GetObjectW(img.bmp.into(), std::mem::size_of::<Gdi::DIBSECTION>() as i32, Some(&mut ds as *mut _ as *mut _));
+            assert!(n > 0 && !ds.dsBm.bmBits.is_null());
+            std::slice::from_raw_parts(ds.dsBm.bmBits as *const u8, (img.w * img.h * 4) as usize).to_vec()
+        }
+    }
+
+    /// Every picture opens, upright, at its size, its pixels phai-image's premultiplied; each kind
+    /// WIC opened is opened at the size WIC gave (turned when its EXIF says so).
+    #[test]
+    fn picturebox_opens_every_kind_wic_opened() {
+        let files = pictures();
+        let kinds: std::collections::BTreeSet<String> = files.iter().filter_map(|p| p.extension()).map(|e| e.to_string_lossy().to_lowercase()).collect();
+        for k in ["png", "jpg", "gif", "webp", "bmp", "ico", "cur", "tif", "dds"] {
+            assert!(kinds.contains(k), "no {k} picture to try");
+        }
+        let mut wic_opened = 0;
+        for f in &files {
+            let bytes = std::fs::read(f).unwrap();
+            let img = load(f).unwrap_or_else(|| panic!("{}: not opened", f.display()));
+            let want = phai_image::decode(&bytes).unwrap();
+            let o = phai_image::info(&bytes).orientation;
+            let want = if o == 1 { want } else { phai_image::oriented(&want, o) };
+            assert_eq!((img.w as usize, img.h as usize), (want.width, want.height), "{}", f.display());
+            let got = bits(&img);
+            for (g, s) in got.as_chunks::<4>().0.iter().zip(want.rgba.as_chunks::<4>().0) {
+                let a = s[3] as u32;
+                let pre = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+                assert_eq!(*g, [pre(s[2]), pre(s[1]), pre(s[0]), s[3]], "{}", f.display());
+            }
+            // what WIC made of the same bytes, where it opens them
+            if let Some(w) = unsafe { wic(&bytes, None) } {
+                wic_opened += 1;
+                let (ww, wh) = if (5..=8).contains(&o) { (w.h, w.w) } else { (w.w, w.h) };
+                // an ICO's largest picture, where WIC took the file's first
+                if !matches!(f.extension().and_then(|e| e.to_str()), Some("ico" | "cur")) {
+                    assert_eq!((img.w, img.h), (ww, wh), "{}: WIC's size", f.display());
+                }
+            }
+        }
+        assert!(wic_opened >= 60, "WIC opened {wic_opened} of {}", files.len());
+    }
+
+    /// A picture held in memory is made to fit, its shape kept; a small one stays as it is; what
+    /// is no picture opens as nothing.
+    #[test]
+    fn a_bitmap_from_bytes_fits_its_box() {
+        let png = phai_image::png::encode(&phai_image::Image { width: 300, height: 100, rgba: [10, 200, 30, 255].repeat(300 * 100) });
+        assert_eq!(Bitmap::from_bytes(&png, 60, 60).unwrap().size(), (60, 20));
+        assert_eq!(Bitmap::from_bytes(&png, 600, 600).unwrap().size(), (300, 100));
+        assert!(Bitmap::from_bytes(b"not a picture", 60, 60).is_none());
+        assert!(Bitmap::from_bytes(&png[..40], 60, 60).is_none());
+    }
 
     #[test]
     fn a_picture_fits_whole_with_its_shape() {

@@ -1,7 +1,8 @@
 //! JPEG, read from its specification (ITU-T T.81 | ISO/IEC 10918-1) with JFIF's colours (ITU-T
 //! T.871): baseline and extended sequential Huffman (SOF0, SOF1) and progressive (SOF2) frames,
-//! 8-bit samples, one (grey) or three (YCbCr) components with any sampling factors, restart
-//! intervals. Not here: arithmetic coding, lossless, 12-bit, CMYK.
+//! 8-bit samples, one (grey), three (YCbCr, or RGB when Adobe's APP14 says so) or four (CMYK or
+//! YCCK, Adobe's) components with any sampling factors, restart intervals. Not here: arithmetic
+//! coding, lossless, 12-bit.
 
 use crate::{Error, Image};
 
@@ -137,6 +138,14 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
 
 /// Decodes a JPEG to RGBA, refusing a frame of more than `most_pixels` before taking memory for it.
 pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
+    decode_as(bytes, most_pixels, false)
+}
+
+/// [`decode_with`], its three components taken as R, G, B when `rgb` (a TIFF's JPEG strips whose
+/// photometric interpretation is RGB), else as the file says.
+pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool) -> Result<Image, Error> {
+    // Adobe's APP14 transform: 0 none (RGB or CMYK), 1 YCbCr, 2 YCCK
+    let mut adobe: Option<u8> = None;
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return Err(Error::Bad("not a JPEG"));
     }
@@ -178,6 +187,7 @@ pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
             return Err(Error::Short);
         }
         match m {
+            0xEE if seg.len() >= 12 && seg.starts_with(b"Adobe") => adobe = Some(seg[11]),
             0xDB => {
                 let mut i = 0;
                 while i < seg.len() {
@@ -220,7 +230,7 @@ pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
                 h = u16::from_be_bytes([seg[1], seg[2]]) as usize;
                 w = u16::from_be_bytes([seg[3], seg[4]]) as usize;
                 let n = seg[5] as usize;
-                if w == 0 || h == 0 || !(n == 1 || n == 3) {
+                if w == 0 || h == 0 || !(n == 1 || n == 3 || n == 4) {
                     return Err(Error::Bad("JPEG size or components"));
                 }
                 for c in 0..n {
@@ -488,6 +498,29 @@ pub fn decode_with(bytes: &[u8], most_pixels: usize) -> Result<Image, Error> {
             if comps.len() == 1 {
                 let g = at_xy(0, x, y).round().clamp(0.0, 255.0) as u8;
                 rgba[o..o + 3].copy_from_slice(&[g, g, g]);
+            } else if comps.len() == 4 {
+                // CMYK (Adobe: stored inverted, as Photoshop writes it) or YCCK (YCbCr made
+                // C, M, Y, then K); to RGB without a profile: each colour times what black leaves
+                let mut v = [at_xy(0, x, y), at_xy(1, x, y), at_xy(2, x, y), at_xy(3, x, y)];
+                if adobe == Some(2) {
+                    let (yy, cb, cr) = (v[0], v[1] - 128.0, v[2] - 128.0);
+                    v[0] = 255.0 - (yy + 1.402 * cr);
+                    v[1] = 255.0 - (yy - 0.344136 * cb - 0.714136 * cr);
+                    v[2] = 255.0 - (yy + 1.772 * cb);
+                }
+                let c = v.map(|s| s.round().clamp(0.0, 255.0) as u32);
+                // inverted (Adobe): the stored value is how much of the colour is not there
+                let inv = adobe.is_some();
+                let k = if inv { c[3] } else { 255 - c[3] };
+                let f: fn(u32) -> u32 = if inv { |s| s } else { |s| 255 - s };
+                for i in 0..3 {
+                    rgba[o + i] = ((f(c[i]) * k + 127) / 255) as u8;
+                }
+            } else if rgb || adobe == Some(0) || (adobe.is_none() && comps.iter().map(|c| c.id).eq(*b"RGB")) {
+                // RGB as it is (Adobe transform 0, components named R, G, B, or a TIFF says so)
+                for i in 0..3 {
+                    rgba[o + i] = at_xy(i, x, y).round().clamp(0.0, 255.0) as u8;
+                }
             } else {
                 let (yy, cb, cr) = (at_xy(0, x, y), at_xy(1, x, y) - 128.0, at_xy(2, x, y) - 128.0);
                 let r = yy + 1.402 * cr;

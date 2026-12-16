@@ -1,9 +1,11 @@
 //! phai-image: pictures read from their specifications, for ดูรูป (phai-view), Phai Browser and
 //! every Phai program that shows one: PNG with APNG (ISO/IEC 15948, W3C PNG Third Edition), JPEG
 //! (ITU-T T.81 with JFIF's colours), GIF (GIF89a) and WebP (RFC 9649: lossless VP8L, lossy VP8
-//! key frames from RFC 6386, alpha, animation), with the EXIF orientation and ICC profile read
-//! (meta.rs). Each is checked against what the reference programs (libpng, libjpeg, libwebp and
-//! Pillow's GIF reader) decode the same files to (tests/data/README.md).
+//! key frames from RFC 6386, alpha, animation), BMP, ICO and CUR, TIFF (with fax and JPEG inside)
+//! and DDS (BC1-BC3), with the EXIF orientation and ICC profile read (meta.rs); and PNG written
+//! (png::encode). Each is checked against what the reference programs (libpng, libjpeg, libwebp,
+//! libtiff and Pillow's readers, and Windows' own WIC for the kinds PictureBox opened) decode the
+//! same files to (tests/data/README.md).
 //!
 //! Nothing a file says is trusted: sizes are checked against the caller's [`Limits`] before
 //! memory is taken, a broken or cut file gives an [`Error`] (or, for GIF and APNG, what browsers
@@ -14,10 +16,15 @@
 #![forbid(unsafe_code)]
 
 mod anim;
+pub mod bmp;
+pub mod dds;
+mod fax;
 pub mod gif;
+pub mod ico;
 pub mod jpeg;
 pub mod meta;
 pub mod png;
+pub mod tiff;
 mod vp8;
 mod vp8_tables;
 mod vp8l;
@@ -85,7 +92,7 @@ impl Default for Limits {
 }
 
 /// Reads a picture, by what its bytes say it is: PNG (its still picture), JPEG, GIF or WebP (the
-/// first frame of a moving one).
+/// first frame of a moving one), BMP, ICO or CUR (the best picture), TIFF (the first page) or DDS.
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
     decode_with(bytes, &Limits::default())
 }
@@ -100,8 +107,16 @@ pub fn decode_with(bytes: &[u8], limits: &Limits) -> Result<Image, Error> {
         frames(bytes, limits)?.next().ok_or(Error::Short)?.map(|f| f.image)
     } else if webp::is_webp(bytes) {
         webp::decode_with(bytes, limits)
+    } else if bmp::is_bmp(bytes) {
+        bmp::decode_with(bytes, limits.pixels)
+    } else if tiff::is_tiff(bytes) {
+        tiff::decode_with(bytes, limits.pixels)
+    } else if dds::is_dds(bytes) {
+        dds::decode_with(bytes, limits.pixels)
+    } else if ico::is_ico(bytes) {
+        ico::decode_with(bytes, limits.pixels)
     } else {
-        Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP)"))
+        Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, DDS)"))
     }
 }
 
@@ -259,7 +274,7 @@ pub fn rotate(img: &Image) -> Image {
 /// Whether a file name is a picture this reads.
 pub fn is_picture(name: &str) -> bool {
     let n = name.to_lowercase();
-    [".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp"].iter().any(|e| n.ends_with(e))
+    [".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".bmp", ".dib", ".ico", ".cur", ".tif", ".tiff", ".dds"].iter().any(|e| n.ends_with(e))
 }
 
 #[cfg(test)]
@@ -318,8 +333,9 @@ mod tests {
 
     #[test]
     fn what_is_not_a_picture_is_refused() {
-        assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP)")));
+        assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, DDS)")));
         assert!(decode(&data("rgb8.png")[..60]).is_err(), "cut short");
         assert!(is_picture("รูป.JPG") && !is_picture("note.txt"));
+        assert!(["a.bmp", "b.ICO", "c.cur", "d.tif", "e.TIFF", "f.dds"].iter().all(|n| is_picture(n)));
     }
 }

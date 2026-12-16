@@ -18,6 +18,10 @@ windows = "0.62"
 [profile.dev.package.phai-gzip]
 opt-level = 3
 
+# Pictures decoded unoptimized are slow: a photo in a debug Studio's PictureBox, and phai-image's odd-input tests past 10 s.
+[profile.dev.package.phai-image]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -6,3 +6,8 @@ tests/data/*.webp binary
 tests/data/*.icc binary
 tests/data/*.rgba binary
 tests/data/*.frames binary
+tests/data/*.bmp binary
+tests/data/*.ico binary
+tests/data/*.cur binary
+tests/data/*.tif binary
+tests/data/*.dds binary

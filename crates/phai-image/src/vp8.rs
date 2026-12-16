@@ -247,14 +247,16 @@ fn iwht(input: &[i16; 16]) -> [i16; 16] {
     out
 }
 
-const C1: i32 = 20091; // cos(pi/8) * sqrt(2) - 1, in 16 bits
-const C2: i32 = 35468; // sin(pi/8) * sqrt(2), in 16 bits
+const C1: i64 = 20091; // cos(pi/8) * sqrt(2) - 1, in 16 bits
+const C2: i64 = 35468; // sin(pi/8) * sqrt(2), in 16 bits
 
-/// The inverse DCT (RFC 6386 14.4) of `c`, added to the prediction at `dst` (stride `s`).
+/// The inverse DCT (RFC 6386 14.4) of `c`, added to the prediction at `dst` (stride `s`). Worked in 64
+/// bits: a broken file's coefficients would overflow 32 (found by phai-image's odd-input test); a
+/// real one's give the same as the specification's 32-bit arithmetic.
 fn idct_add(c: &[i16; 16], dst: &mut [u8], at: usize, s: usize) {
-    let mut t = [0i32; 16];
+    let mut t = [0i64; 16];
     for i in 0..4 {
-        let (i0, i4, i8, i12) = (c[i] as i32, c[4 + i] as i32, c[8 + i] as i32, c[12 + i] as i32);
+        let (i0, i4, i8, i12) = (c[i] as i64, c[4 + i] as i64, c[8 + i] as i64, c[12 + i] as i64);
         let a1 = i0 + i8;
         let b1 = i0 - i8;
         let c1 = ((i4 * C2) >> 16) - (i12 + ((i12 * C1) >> 16));
@@ -272,7 +274,7 @@ fn idct_add(c: &[i16; 16], dst: &mut [u8], at: usize, s: usize) {
         let d1 = (i1 + ((i1 * C1) >> 16)) + ((i3 * C2) >> 16);
         let row = at + r * s;
         for (k, v) in [a1 + d1, b1 + c1, b1 - c1, a1 - d1].into_iter().enumerate() {
-            dst[row + k] = (dst[row + k] as i32 + ((v + 4) >> 3)).clamp(0, 255) as u8;
+            dst[row + k] = (dst[row + k] as i64 + ((v + 4) >> 3)).clamp(0, 255) as u8;
         }
     }
 }
@@ -1029,6 +1031,18 @@ mod tests {
         for (i, (p, bit)) in want.iter().enumerate() {
             assert_eq!(d.get(*p), *bit, "bit {i}");
         }
+    }
+
+    /// The largest coefficients a broken file can give pass through the inverse DCT without
+    /// overflow (32-bit arithmetic overflowed: phai-image's odd-input test, 1,500 rounds).
+    #[test]
+    fn the_largest_coefficients_do_not_overflow() {
+        let mut dst = [128u8; 4 * 4];
+        idct_add(&[i16::MAX; 16], &mut dst, 0, 4);
+        idct_add(&[i16::MIN; 16], &mut dst, 0, 4);
+        let mut mixed = [i16::MAX; 16];
+        mixed.iter_mut().step_by(2).for_each(|c| *c = i16::MIN);
+        idct_add(&mixed, &mut dst, 0, 4);
     }
 
     #[test]

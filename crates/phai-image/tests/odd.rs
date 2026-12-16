@@ -5,9 +5,12 @@
 
 use phai_image::{decode, decode_animation, decode_with, frames, info, Limits};
 
-const SAMPLES: [&str; 20] = [
+const SAMPLES: [&str; 34] = [
     "still.gif", "interlaced.gif", "transparent.gif", "anim.gif", "anim_patch.gif", "lossless.webp", "lossless_rgb_m0.webp", "lossless_pal.webp", "lossy.webp", "lossy_q10.webp",
     "lossy_alpha.webp", "lossy_alpha_q.webp", "anim_lossless.webp", "anim_mixed.webp", "anim.png", "anim_patch.png", "orient6.jpg", "orient8.png", "orient3.webp", "rgba8.png",
+    // the kinds PictureBox opened through Windows (tests/wic.rs)
+    "w_rle4.bmp", "w_565.bmp", "w_core.bmp", "w_and.ico", "w_bmp.ico", "w_lzw_pred.tif", "w_packbits.tif", "w_g3.tif", "w_g4.tif", "w_jpeg.tif", "w_planar.tif", "w_tiles.tif",
+    "w_dxt5.dds", "w_cmyk.jpg",
 ];
 
 fn data(name: &str) -> Vec<u8> {
@@ -93,6 +96,28 @@ fn sizes_past_the_limit_are_refused_before_memory() {
     let mut png = data("rgb8.png");
     png[16..24].copy_from_slice(&[0, 0, 0x80, 0, 0, 0, 0x80, 0]);
     assert!(decode(&png).is_err());
+    // BMP, TIFF, DDS and ICO headers asking for 2^31 x 2^31, refused before memory
+    let mut bmp = data("w_24bit.bmp");
+    bmp[18..26].copy_from_slice(&[0, 0, 0, 0x7F, 0, 0, 0, 0x7F]);
+    assert!(decode(&bmp).is_err());
+    let mut dds = data("w_dxt1.dds");
+    dds[12..20].copy_from_slice(&[0, 0, 0, 0x7F, 0, 0, 0, 0x7F]);
+    assert!(decode(&dds).is_err());
+    let tif = data("w_none.tif");
+    let ifd = u32::from_le_bytes(tif[4..8].try_into().unwrap()) as usize;
+    let mut big = tif.clone();
+    for e in 0..u16::from_le_bytes([tif[ifd], tif[ifd + 1]]) as usize {
+        let at = ifd + 2 + 12 * e;
+        if matches!(u16::from_le_bytes([tif[at], tif[at + 1]]), 256 | 257) {
+            big[at + 2..at + 12].copy_from_slice(&[4, 0, 1, 0, 0, 0, 0, 0, 0, 0x7F]);
+        }
+    }
+    assert!(decode(&big).is_err());
+    assert!(decode_with(&data("w_g4.tif"), &Limits { pixels: 100 * 100, ..Limits::default() }).is_err());
+    let mut ico = data("w_bmp.ico");
+    let dib = u32::from_le_bytes(ico[18..22].try_into().unwrap()) as usize;
+    ico[dib + 4..dib + 12].copy_from_slice(&[0, 0, 0, 0x7F, 0, 0, 0, 0x7F]);
+    let _ = decode(&ico); // the other picture of the file may still be read, never the huge one
     // an animation of more frames than allowed is refused whole; one frame at a time still works
     let few = Limits { frames: 2, ..Limits::default() };
     assert!(decode_animation(&data("anim.gif"), &few).is_err());
