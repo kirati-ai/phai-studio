@@ -464,3 +464,37 @@ fn an_orthogonal_item_in_a_nested_subgrid_sizes_itself_in_the_parents_rows() {
     let r = s.layout(800, 600);
     assert_eq!((r[&g].2, r[&it].2), (100.0, 100.0));
 }
+
+#[test]
+fn an_orthogonal_subgrid_with_foreign_items_lays_out() {
+    // WPT column-subgrid-grid-gap-007-ref: a grid (100px auto, gap 20) > a vertical-rl subgrid
+    // of its rows (gap 100) > a horizontal subgrid of its columns, with foreign items. Sizing
+    // the vertical one's own columns measured the horizontal one, which asked for those columns
+    // again: the stack overflowed.
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let grid = |s: Style| Style { display_inner: DisplayInner::Grid, column_gap: LengthPercentage::px(100), row_gap: LengthPercentage::px(100), ..s };
+    let mut s = Scene::new(Style::default());
+    // The reference: the outer box a grid (100px auto, gap 20) of which the vertical one is a
+    // subgrid of its rows (its rows run along the outer columns).
+    let outer = s.tree.add_container(Style { display_inner: DisplayInner::Grid, column_gap: LengthPercentage::px(20), row_gap: LengthPercentage::px(20), grid_template_columns: GridTemplate::sizes(&[TrackSize::px(100), TrackSize::AUTO]), ..Style::default() });
+    s.tree.append_child(s.root, outer);
+    let root = s.tree.add_container(grid(Style { writing_mode: vrl, grid_template_rows: GridTemplate::subgrid(vec![]), grid_column_end: GridLine::span(2), ..Style::default() }));
+    s.tree.append_child(outer, root);
+    let sub = s.tree.add_container(grid(Style { grid_template_columns: GridTemplate::subgrid(vec![]), grid_column_end: GridLine::span(2), ..Style::default() }));
+    s.tree.append_child(root, sub);
+    let mut ids = vec![root, sub];
+    for _ in 0..2 {
+        let it = s.tree.add_foreign(Style::default());
+        s.tree.append_child(sub, it);
+        s.host.boxes.insert(it, Words { words: 1, word: 24, line: 24 });
+        ids.push(it);
+    }
+    let c = s.tree.add_foreign(Style { writing_mode: vrl, grid_row_start: GridLine::line(1), grid_column_start: GridLine::line(2), ..Style::default() });
+    s.tree.append_child(root, c);
+    s.host.boxes.insert(c, Words { words: 3, word: 24, line: 24 });
+    ids.push(c);
+    let r = s.layout(800, 600);
+    for id in ids {
+        assert!(r[&id].2.is_finite() && r[&id].3.is_finite());
+    }
+}

@@ -602,6 +602,10 @@ struct Grid {
     lines: [Option<Vec<(f64, f64)>>; 2],
     /// The definite size of the content box in each own axis, if any.
     definite: [Option<f64>; 2],
+    /// An own axis whose tracks `ensure_lines` is sizing now: an item measured for them that
+    /// asks for them again finds them not known yet (they depend on it), not sized once more
+    /// without end (an orthogonal subgrid in a subgrid: WPT column-subgrid-grid-gap-007).
+    sizing: [bool; 2],
 }
 
 impl Grid {
@@ -748,6 +752,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             edge: [(0.0, 0.0); 2],
             lines: [None, None],
             definite: sizes.base,
+            sizing: [false, false],
         });
         self.place(gi, style.grid_auto_flow().column, style.grid_auto_flow().dense);
         // Subgrids among the items.
@@ -1878,8 +1883,13 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             Some(v)
         } else {
             // Its own tracks, sized in its content size along that axis.
+            if self.g[g].sizing[k] {
+                return None;
+            }
             let inner = (area_end - area_start - es - ee).max(0.0);
+            self.g[g].sizing[k] = true;
             let sizes = self.size_axis(g, k, Avail::Definite(inner), 0.0, INF);
+            self.g[g].sizing[k] = false;
             let v = self.positions(g, k, &sizes, inner, ContentAlignment::default());
             self.g[g].lines[k] = Some(v.clone());
             Some(v)
@@ -1942,7 +1952,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             let rows = self.row_estimate(g, fl.i).or_else(|| {
                 // A grid whose rows are subgridded: its area's estimate, for its orthogonal
                 // items (`orth_row_space`).
-                if rows_subgridded(st) {
+                if subgrid_axes(st)[ROW] {
                     let (s, e) = self.g[g].items[fl.i].area[ROW];
                     self.rows_space(g, s, e)
                 } else {
@@ -3144,7 +3154,7 @@ pub(crate) fn intrinsic_grid_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: Nod
     let style = tree.style(id);
     let wm = style.writing_mode();
     let mut sizes = style_sizes(style, wm);
-    if let Some(r) = rows.filter(|_| rows_subgridded(style)) {
+    if let Some(r) = rows.filter(|_| subgrid_axes(style)[ROW]) {
         sizes.base[ROW] = Some(r);
     }
     // The initial containing block the tree was last laid out in: an orthogonal item sizes
