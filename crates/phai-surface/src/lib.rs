@@ -2808,7 +2808,8 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let color = match st.color {
                     Some(col) => (col.r, col.g, col.b),
                     None if c.is("dim") => t.dim,
-                    None if c.is("emerald") => t.accent,
+                    // a link (a Windows form's LinkLabel on Linux) in the accent, as Windows draws it
+                    None if c.is("emerald") || c.is("link") => t.accent,
                     None => t.text,
                 };
                 // bold by the form, a heading, or its sheet's font-weight (600 and over: a row's label

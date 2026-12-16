@@ -974,6 +974,12 @@ impl PictureBox {
             let _ = e.set_attribute("src", &path.replace('\\', "/"));
         }
     }
+    /// A picture held in memory (a PNG or an icon built into the program), as a `data:` address.
+    pub fn set_image(self, bytes: &[u8]) {
+        if let Some(e) = el(self.0) {
+            let _ = e.set_attribute("src", &data_url(bytes));
+        }
+    }
     pub fn set_size_mode(self, mode: &str) {
         if let Some(e) = el(self.0) {
             let fit = match mode {
@@ -1095,5 +1101,48 @@ impl Timer {
         if was {
             self.start();
         }
+    }
+}
+
+/// `bytes` as a `data:` address, its kind read from its first bytes (PNG, JPEG, GIF, WebP, BMP, ICO; else
+/// a plain stream the browser sniffs).
+pub fn data_url(bytes: &[u8]) -> String {
+    let kind = if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"BM") {
+        "image/bmp"
+    } else if bytes.starts_with(&[0, 0, 1, 0]) {
+        "image/x-icon"
+    } else {
+        "application/octet-stream"
+    };
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4 + 32);
+    out.push_str("data:");
+    out.push_str(kind);
+    out.push_str(";base64,");
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        out.push(ABC[(n >> 18) as usize & 63] as char);
+        out.push(ABC[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { ABC[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ABC[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+#[cfg(test)]
+mod data_url_tests {
+    #[test]
+    fn a_picture_in_memory_is_a_data_address() {
+        assert_eq!(super::data_url(b"\x89PNG"), "data:image/png;base64,iVBORw==");
+        assert_eq!(super::data_url(b"Ma"), "data:application/octet-stream;base64,TWE=");
+        assert_eq!(super::data_url(b""), "data:application/octet-stream;base64,");
     }
 }

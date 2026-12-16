@@ -1811,9 +1811,45 @@ const LABEL_SUBCLASS: usize = 0x1AB;
 /// photo in about 25 a second showing "Coverage ... age" without its words (helix's session,
 /// 2026-12-08; the owner: "ทำยังไง ให้หน้าจอไม่กระพริบๆ", "แต่ละ control"). Kept that way, the
 /// label is only marked to be drawn again, and its WM_PAINT here draws it off screen.
+/// A label as tall as two of its lines or more wraps its words from the top, as WinForms' Label does
+/// (AutoSize off); a lower one keeps them on one line in its middle. Asked again as it is sized and
+/// its font changes, so a label made tall later (a layout, a DPI change) wraps then.
+fn label_lines(h: HWND) {
+    const SS_CENTERIMAGE: u32 = 0x200;
+    unsafe {
+        let mut r = RECT::default();
+        let _ = wm::GetClientRect(h, &mut r);
+        let dc = Gdi::GetDC(Some(h));
+        if dc.is_invalid() {
+            return;
+        }
+        let font = wm::SendMessageW(h, wm::WM_GETFONT, None, None);
+        let old = (font.0 != 0).then(|| Gdi::SelectObject(dc, Gdi::HGDIOBJ(font.0 as *mut _)));
+        let mut tm = Gdi::TEXTMETRICW::default();
+        let _ = Gdi::GetTextMetricsW(dc, &mut tm);
+        if let Some(o) = old {
+            Gdi::SelectObject(dc, o);
+        }
+        Gdi::ReleaseDC(Some(h), dc);
+        let line = tm.tmHeight.max(1);
+        let tall = r.bottom - r.top >= 2 * line;
+        let s = wm::GetWindowLongW(h, wm::GWL_STYLE) as u32;
+        let n = if tall { s & !SS_CENTERIMAGE } else { s | SS_CENTERIMAGE };
+        if n != s {
+            wm::SetWindowLongW(h, wm::GWL_STYLE, n as i32);
+            let _ = Gdi::InvalidateRect(Some(h), None, false);
+        }
+    }
+}
+
 unsafe extern "system" fn label_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
     match msg {
         wm::WM_ERASEBKGND => LRESULT(1),
+        wm::WM_SIZE | wm::WM_SETFONT => unsafe {
+            let r = windows::Win32::UI::Shell::DefSubclassProc(h, msg, w, l);
+            label_lines(h);
+            r
+        },
         wm::WM_SETTEXT => unsafe {
             let r = wm::DefWindowProcW(h, msg, w, l);
             let _ = Gdi::InvalidateRect(Some(h), None, false);

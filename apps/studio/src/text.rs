@@ -2052,6 +2052,9 @@ pub static THAI: &[(&str, &str)] = &[
     ("A node about to open - e.node: fill what lies under it now, read only when wanted (a placeholder child under it shows its arrow until then).", "โหนดที่กำลังจะเปิด - e.node: ใส่สิ่งที่อยู่ใต้มันตอนนี้ อ่านเฉพาะเมื่อต้องใช้ (ลูกตัวแทนใต้มันทำให้เห็นลูกศรจนกว่าจะเปิด)"),
     ("Where it goes when the form stacks on a narrow screen (PhoneLayout = stack): read keeps the order the page reads in; first puts it before the others, last after them, as a side panel goes under the page on a phone. A panel's, group's or frame's controls go with it.", "ที่ของมันเมื่อฟอร์มเรียงลงบนจอแคบ (PhoneLayout = stack): read ตามลำดับการอ่าน; first ขึ้นก่อนตัวอื่น; last ไปท้ายสุด เช่นแผงข้างลงไปอยู่ใต้หน้าบนมือถือ control ใน panel, group หรือกรอบไปด้วยกัน"),
     ("Where the form runs: Windows (its own controls), or Phai OS (drawn by Phai itself in water-drop glass, with phai-surface).", "ฟอร์มนี้รันที่ไหน: Windows (control ของ Windows เอง) หรือ Phai OS (ไผ่วาดเองเป็นแก้วหยดน้ำ ด้วย phai-surface)"),
+    ("สตูดิโอไผ่ · Phai Studio", "สตูดิโอไผ่ · Phai Studio"),
+    ("OK", "ตกลง"),
+    ("This comes with Phai Studio's main window, which is still being made for this system.", "ส่วนนี้มากับหน้าต่างหลักของสตูดิโอไผ่ ซึ่งยังสร้างอยู่สำหรับระบบนี้"),
 ];
 
 #[cfg(test)]

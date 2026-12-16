@@ -1,0 +1,135 @@
+# Phai Studio form - docs/phaiform.md
+# The start window, as Visual Studio's: the files opened lately on the left, searched, the pinned ones
+# first; on the right the ways to begin; a tip along the bottom. Its code is start_window.rs
+# (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "StartWindow"
+title = "สตูดิโอไผ่ · Phai Studio"
+size = [860, 520]
+start = "center"
+border = "fixed_single"
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "open"
+cancel_button = "go_on"
+
+[form.events]
+shown = "shown"
+closed = "closed"
+
+[[control]]
+kind = "label"
+id = "heading"
+text = "What would you like to do?"
+bounds = [24, 24, 812, 40]
+font_size = 18
+
+[[control]]
+kind = "label"
+id = "recent_label"
+text = "Open recent"
+bounds = [24, 80, 488, 24]
+bold = true
+
+[[control]]
+kind = "edit"
+id = "find"
+bounds = [24, 110, 488, 26]
+placeholder = "Search recent"
+on_change = "find_changed"
+
+[[control]]
+kind = "list"
+id = "recent"
+columns = [["Name", 190], ["Folder", 277]]
+bounds = [24, 142, 488, 292]
+context_menu = "recent_menu"
+[control.events]
+double_click = "open_clicked"
+
+[[control]]
+kind = "contextmenu"
+id = "recent_menu"
+items = ["pin | Pin to the top", "unpin | Unpin | hidden", "forget | Remove from the list"]
+[control.events]
+opening = "recent_menu_opening"
+
+[[control]]
+kind = "label"
+id = "begin_label"
+text = "Get started"
+bounds = [536, 80, 300, 24]
+bold = true
+
+[[control]]
+kind = "button"
+id = "clone"
+text = "Clone a repository..."
+bounds = [536, 110, 300, 48]
+on_click = "clone_clicked"
+
+[[control]]
+kind = "button"
+id = "open_file"
+text = "Open a form or code file..."
+bounds = [536, 168, 300, 48]
+on_click = "open_file_clicked"
+
+[[control]]
+kind = "button"
+id = "new_project"
+text = "Create a new project..."
+bounds = [536, 226, 300, 48]
+on_click = "new_project_clicked"
+
+[[control]]
+kind = "button"
+id = "go_on"
+text = "Continue without code →"
+bounds = [536, 284, 300, 48]
+on_click = "go_on_clicked"
+
+[[control]]
+kind = "link"
+id = "options"
+text = "Options..."
+bounds = [536, 350, 140, 22]
+on_click = "options_clicked"
+
+[[control]]
+kind = "link"
+id = "about"
+text = "About Phai Studio"
+bounds = [686, 350, 150, 22]
+on_click = "about_clicked"
+
+[[control]]
+kind = "button"
+id = "open"
+text = "Open"
+bounds = [536, 400, 100, 26]
+visible = false
+on_click = "open_clicked"
+
+[[control]]
+kind = "label"
+id = "tip"
+text = ""
+bounds = [24, 442, 702, 24]
+class = "muted"
+
+[[control]]
+kind = "button"
+id = "next_tip"
+text = "Next tip"
+bounds = [736, 442, 100, 24]
+on_click = "next_tip_clicked"
+
+[[control]]
+kind = "checkbox"
+id = "show"
+text = "Show this window when Phai Studio starts"
+bounds = [24, 480, 812, 24]

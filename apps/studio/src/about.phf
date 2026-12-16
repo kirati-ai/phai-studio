@@ -1,0 +1,126 @@
+# Phai Studio form - docs/phaiform.md
+# Help > About: Phai Studio's icon, name and version, its links, who makes it, the tools it works
+# with and their versions; its code is about.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "About"
+title = "About Phai Studio"
+size = [640, 562]
+start = "center"
+border = "fixed_dialog"
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "ok"
+cancel_button = "ok"
+
+[form.events]
+closed = "closed"
+
+[[control]]
+kind = "picture"
+id = "icon"
+bounds = [20, 20, 48, 48]
+
+[[control]]
+kind = "label"
+id = "name"
+text = "สตูดิโอไผ่ · Phai Studio"
+bounds = [84, 16, 320, 36]
+font_size = 16
+
+[[control]]
+kind = "label"
+id = "version"
+text = "Version"
+bounds = [84, 52, 300, 22]
+
+[[control]]
+kind = "link"
+id = "site"
+text = ""
+bounds = [430, 18, 190, 22]
+on_click = "site_clicked"
+
+[[control]]
+kind = "link"
+id = "license"
+text = "License terms"
+bounds = [430, 40, 190, 22]
+on_click = "license_clicked"
+
+[[control]]
+kind = "link"
+id = "source"
+text = "Source code"
+bounds = [430, 62, 190, 22]
+on_click = "source_clicked"
+
+[[control]]
+kind = "link"
+id = "issues"
+text = "Report a problem"
+bounds = [430, 84, 190, 22]
+on_click = "issues_clicked"
+
+[[control]]
+kind = "label"
+id = "what"
+text = "A free RAD studio for Windows programs in Rust: draw the forms, style them with CSS, write what happens in Rust."
+bounds = [20, 104, 600, 44]
+
+[[control]]
+kind = "label"
+id = "who"
+text = "Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)"
+bounds = [20, 156, 600, 22]
+
+[[control]]
+kind = "label"
+id = "works"
+text = "Works with:"
+bounds = [20, 186, 300, 22]
+bold = true
+
+[[control]]
+kind = "list"
+id = "tools"
+columns = [["Tool", 180], ["Version", 414]]
+bounds = [20, 210, 600, 172]
+
+[[control]]
+kind = "button"
+id = "copy"
+text = "Copy info"
+bounds = [20, 392, 160, 30]
+tooltip = "Every version here, for a problem report"
+on_click = "copy_clicked"
+
+[[control]]
+kind = "button"
+id = "updates"
+text = "Check for updates"
+bounds = [190, 392, 160, 30]
+on_click = "updates_clicked"
+
+[[control]]
+kind = "label"
+id = "license_words"
+text = "Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's."
+bounds = [20, 436, 600, 66]
+class = "muted"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [520, 512, 100, 30]
+class = "primary"
+dialog_result = "ok"
+
+[[control]]
+kind = "timer"
+id = "pump"
+value = 100
+on_tick = "pump_ticked"

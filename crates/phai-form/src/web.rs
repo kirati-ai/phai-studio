@@ -647,6 +647,10 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
             continue;
         }
         let _ = writeln!(w, "        let {} = form::control(area, {}, {}, {}, {words}, {});", c.id, lit(c.kind.name()), lit(&c.id), lit(c.class.as_deref().unwrap_or("")), place(c, f));
+        // its own font size and boldness, as on Windows (a page's are its CSS)
+        if os && (c.font_size.is_some_and(|n| n > 0) || c.bold == Some(true)) {
+            let _ = writeln!(w, "        form::set_font({}, {}, {});", c.id, c.font_size.unwrap_or(0).max(0), c.bold == Some(true));
+        }
         match c.kind {
             Kind::Tree => {
                 let lines = c.items.iter().map(|s| lit(s)).collect::<Vec<_>>().join(", ");

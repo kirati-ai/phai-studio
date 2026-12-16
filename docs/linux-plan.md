@@ -118,7 +118,7 @@ mod main_window_ui;
      (หน้าต่างที่รออยู่ให้ยืม `Live` แล้วได้คืนเมื่อ method จบ); ปุ่มที่มี DialogResult ปิดหน้าต่างด้วยคำตอบนั้น, Enter/Escape
      คือ AcceptButton/CancelButton; หน้าต่างปิดแล้วคืนทุกอย่าง (ช่องของ control ใช้ซ้ำ, handler, timer, เมนู, grid, tree; ฟอร์มที่
      วาดเหมือนเดิมใช้ตัวเดิม) เปิดปิดกี่ครั้งก็ไม่โต; Studio เขียน `show`/`show_dialog`/`show_dialog_for` ด้วย `make_host`;
-     `PHAI_PICTURE_MENU=id` เลือกเมนูก่อนวาดภาพ หน้าต่างที่มันเปิดได้ภาพ `<out>-<Form>.png`. ledger มีหน้าต่างที่สอง
+     `PHAI_PICTURE_MENU=id` เลือกเมนูก่อนวาดภาพ (`PHAI_PICTURE_CLICK=id` คลิก control เช่นปุ่มที่เปิดหน้าต่าง) หน้าต่างที่มันเปิดได้ภาพ `<out>-<Form>.png`. ledger มีหน้าต่างที่สอง
      `entry_dialog.phf` (เพิ่มรายการ...)
 - **ยังไม่ได้** (ล2 ที่เหลือ): หน้าต่างที่สองบน Phai Desktop ยังไม่ผูกกับเจ้าของ (xdg_toplevel.set_parent ข้าม connection
   ไม่ได้: แต่ละหน้าต่างเป็น connection ของมันเอง) และไม่ได้อยู่กลางเจ้าของ; ปิดหน้าต่างหลักด้วย × ระหว่าง dialog เปิดอยู่ปิดโปรแกรม

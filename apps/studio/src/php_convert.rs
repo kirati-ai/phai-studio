@@ -318,6 +318,8 @@ impl PhpConvertEvents for PhpConvert {
             self.say(ui, t("It did not finish: see above."));
         }
         ui.report.set_enabled(!out.trim().is_empty() && report.is_file());
+        // Windows' picture of the window, for its test (Linux's are PHAI_PICTURE's)
+        #[cfg(windows)]
         if let Some(shot) = std::env::var_os("PHAI_PHP_CONVERT_TEST") {
             let _ = phai_ui::shot::save(ui.hwnd, Path::new(&shot));
             ui.close();

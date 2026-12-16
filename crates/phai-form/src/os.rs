@@ -164,6 +164,16 @@ bounds = [320, 70, 70, 60]
     }
 
     #[test]
+    fn a_link_and_a_label_s_own_font_on_linux() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"About\"\ntitle = \"About\"\nsize = [300, 100]\n\n[[control]]\nkind = \"link\"\nid = \"site\"\ntext = \"Site\"\nbounds = [0, 0, 100, 22]\non_click = \"site_clicked\"\n\n[[control]]\nkind = \"label\"\nid = \"name\"\ntext = \"Name\"\nbounds = [0, 30, 200, 36]\nfont_size = 16\nbold = true\n\n[[control]]\nkind = \"label\"\nid = \"plain\"\ntext = \"Plain\"\nbounds = [0, 70, 200, 22]\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("pub site: phai_ui::ctl::LinkLabel,"), "{code}");
+        assert!(code.contains("form::on_link(ui.site.hwnd(), call(&me, |e: &mut E, ui: &AboutUi| e.site_clicked(ui)));"), "{code}");
+        assert!(code.contains("form::set_font(name, 16, true);"), "{code}");
+        assert!(!code.contains("form::set_font(plain"), "a label of the form's font says nothing: {code}");
+    }
+
+    #[test]
     fn a_windows_form_for_linux() {
         let f = FormFile::parse(FORM).expect("the form");
         let code = generate(&f);

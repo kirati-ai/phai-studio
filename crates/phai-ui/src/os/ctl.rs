@@ -228,6 +228,10 @@ control!(Panel);
 control!(StatusBar);
 control!(PictureBox);
 control!(
+    /// WinForms' LinkLabel: words that are a link, its click the form's method.
+    LinkLabel
+);
+control!(
     /// WinForms' ContextMenuStrip: it opens on a right-click on the controls that have it (the form's
     /// `context_menu`), its items' state changed through the window's `set_menu_item_*`.
     ContextMenu
@@ -710,9 +714,61 @@ impl StatusBar {
     pub fn set_parts(self, _widths: &[i32]) {}
 }
 
+impl LinkLabel {
+    /// Its words, without the link's marks (`<a>`).
+    pub fn link_text(self) -> String {
+        let mut out = String::new();
+        let mut tag = false;
+        for ch in self.text().chars() {
+            match ch {
+                '<' => tag = true,
+                '>' if tag => tag = false,
+                c if !tag => out.push(c),
+                _ => {}
+            }
+        }
+        out
+    }
+    /// New words, all a link (a part marked `<a>` shows as words here, all of them clicked).
+    pub fn set_link_text(self, s: &str) {
+        self.set_text(s)
+    }
+}
+
 impl PictureBox {
-    /// A picture from a file: PNG and the rest come with step ล3; until then its icon or nothing.
-    pub fn load(self, _path: &str) {}
+    /// The picture in a file (any kind phai-image reads), as on Windows: a path that is not absolute is
+    /// looked for beside the program, then where it runs; one that cannot be read shows none.
+    pub fn load(self, path: &str) {
+        let p = std::path::PathBuf::from(path.trim());
+        let found = if path.trim().is_empty() {
+            None
+        } else if p.is_absolute() {
+            Some(p).filter(|p| p.is_file())
+        } else {
+            let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf));
+            [exe_dir, std::env::current_dir().ok()].into_iter().flatten().map(|d| d.join(&p)).find(|c| c.is_file())
+        };
+        match found.and_then(|f| std::fs::read(f).ok()) {
+            Some(bytes) => self.set_image(&bytes),
+            None => {
+                let id = id_of(self.0);
+                with_live(|l| l.clear_image(&id));
+            }
+        }
+    }
+    /// A picture held in memory - a PNG or an icon built into the program; bytes that are not a picture
+    /// (or one larger than 16384 pixels a side, as on Windows) show none.
+    pub fn set_image(self, bytes: &[u8]) {
+        let id = id_of(self.0);
+        const MOST_SIDE: usize = 16384;
+        let limits = phai_image::Limits { pixels: MOST_SIDE * MOST_SIDE, ..Default::default() };
+        match phai_image::decode_with(bytes, &limits) {
+            Ok(img) if img.width > 0 && img.height > 0 && img.width <= MOST_SIDE && img.height <= MOST_SIDE => {
+                with_live(|l| l.set_image(&id, img.width, img.height, img.rgba));
+            }
+            _ => with_live(|l| l.clear_image(&id)),
+        }
+    }
 }
 
 /// A timer - WinForms' Timer: its tick every so many milliseconds while it runs (the window

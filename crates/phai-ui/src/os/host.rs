@@ -18,7 +18,9 @@ use crate::os::win::HWND;
 /// The kind phai-surface draws for a form's kind, and a class it adds; none: not drawn here yet.
 pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
     Some(match kind {
-        "label" | "link" => (Kind::Label, ""),
+        // words as tall as two lines or more wrap, as Windows' labels do; a link's words in the accent
+        "label" => (Kind::Label, "wrap"),
+        "link" => (Kind::Label, "wrap link"),
         "statusbar" => (Kind::Label, "dim"),
         "button" => (Kind::Button, ""),
         "edit" | "masked" | "number" => (Kind::Edit, ""),
@@ -195,7 +197,9 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
             let class = format!("{} {extra}", c.class);
             // a text box's words are what is typed (Live); the form's are its hint
             let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
-            Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: 0, bold: false, on_click: "" }
+            // a link takes clicks as a button does (phai-surface clicks a label that has a method)
+            let on_click = if c.kind == "link" { "click" } else { "" };
+            Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: c.font_size, bold: c.bold, on_click }
         }));
         // a split docked elsewhere than it was designed (under the toolbar, beside a docked panel): the
         // controls in its panes, placed as designed, go with it, as they do on Windows inside its panes
@@ -1395,6 +1399,11 @@ pub(crate) fn run() {
         os.tick();
         for id in std::env::var("PHAI_PICTURE_MENU").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
             os.menu(id);
+            os.tick();
+        }
+        // `PHAI_PICTURE_CLICK=id,..`: those controls clicked in turn, as the mouse would (a button that opens a window)
+        for id in std::env::var("PHAI_PICTURE_CLICK").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            os.send(Ev::Clicked(id.to_string()));
             os.tick();
         }
         let c = crate::drawn::picture_scaled(&mut os, None);

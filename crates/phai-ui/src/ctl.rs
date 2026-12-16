@@ -1595,6 +1595,13 @@ impl PictureBox {
     pub fn load(self, path: &str) {
         crate::picture::set_picture(self.0, path)
     }
+    /// Shows a picture held in memory - a PNG or an icon built into the program (`include_bytes!`); bytes
+    /// that are not a picture show none (WinForms' `Image = Image.FromStream(..)`).
+    /// ไทย: แสดงรูปจากไบต์ในหน่วยความจำ (PNG หรือไอคอนที่ฝังในโปรแกรม) ไบต์ที่ไม่ใช่รูปไม่แสดงอะไร
+    /// Example: `ui.logo.set_image(include_bytes!("../logo.png"));`
+    pub fn set_image(self, bytes: &[u8]) {
+        crate::picture::set_picture_bytes(self.0, bytes)
+    }
     /// How its picture fits: `"normal"` as it is, `"stretch"` to fill, `"center"`, `"zoom"` to fit and keep its shape.
     /// ไทย: รูปพอดีกล่องแบบไหน: "normal" ขนาดจริง, "stretch" ยืดเต็ม, "center" กลาง, "zoom" ย่อขยายพอดีไม่เสียทรง
     /// Example: `ui.picture1.set_size_mode("zoom");`

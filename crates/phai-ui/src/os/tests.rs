@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::os::ctl::{CheckedListBox, Grid, ListView, NumericUpDown, TextBox, WebBrowser};
+use crate::os::ctl::{CheckedListBox, Grid, ListView, NumericUpDown, PictureBox, TextBox, WebBrowser};
 use crate::os::form::{self, Place};
 use crate::os::win::HWND;
 
@@ -430,4 +430,24 @@ fn a_tab_control_without_its_strip_shows_its_pages() {
     let os = crate::os::Os::new();
     assert!(os.form().get("page_tabs").is_none(), "no strip drawn");
     assert!(os.form().get("a").is_some() && os.live().hidden.contains("a") && !os.live().hidden.contains("b"), "the page chosen shown");
+}
+
+#[test]
+fn a_picture_from_memory_or_a_file_and_none_from_what_is_no_picture() {
+    let (_, area) = window();
+    let p = PictureBox(form::control(area, "picture", "logo", "", "", place()));
+    // a 2 x 1 picture, written by phai-image as any PNG
+    let png = phai_image::png::encode(&phai_image::Image { width: 2, height: 1, rgba: vec![255, 0, 0, 255, 0, 0, 255, 128] });
+    p.set_image(&png);
+    let size = || form::with_live(|l| l.images.get("logo").map(|i| (i.w, i.h)));
+    assert_eq!(size(), Some((2, 1)));
+    p.set_image(b"not a picture");
+    assert_eq!(size(), None, "what is no picture takes the old one off");
+    let file = std::env::temp_dir().join(format!("phai-ui-picture-{}.png", std::process::id()));
+    std::fs::write(&file, &png).unwrap();
+    p.load(&file.to_string_lossy());
+    assert_eq!(size(), Some((2, 1)));
+    p.load(&file.with_extension("gone").to_string_lossy());
+    assert_eq!(size(), None, "a file not there shows none");
+    let _ = std::fs::remove_file(&file);
 }

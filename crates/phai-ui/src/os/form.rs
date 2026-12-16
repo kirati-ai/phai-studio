@@ -86,11 +86,14 @@ pub(crate) struct Ctl {
     pub code_hidden: bool,
     /// A tab control whose tabs are not shown (TabStrip off): its pages are, the program choosing which.
     pub no_strip: bool,
+    /// Its own font size in points (0: the form's) and boldness, as the form gives them ([`set_font`]).
+    pub font_size: i32,
+    pub bold: bool,
 }
 
 impl Ctl {
     pub(crate) fn new(window: u32, kind: &str, id: &str, class: &str, text: &str, place: Place) -> Ctl {
-        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false }
+        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false, font_size: 0, bold: false }
     }
 }
 
@@ -524,6 +527,19 @@ pub(crate) fn set_visible(h: HWND, on: bool) {
             }
         });
     }
+}
+
+/// Control `h`'s own font, as the form gives it: its size in points (0: the form's) and whether it is bold.
+pub fn set_font(h: HWND, size_pt: i32, bold: bool) {
+    with_ctl(h, |c| {
+        c.font_size = size_pt.clamp(0, 200);
+        c.bold = bold;
+    });
+}
+
+/// Runs `f` when a link (LinkLabel) is clicked - its `click`, as Windows' NM_CLICK.
+pub fn on_link(h: HWND, f: impl FnMut() + 'static) {
+    on(h, "click", f)
 }
 
 /// Runs `f` when control `h` has `event`: `click` (a button, a check box, a round choice), `change`

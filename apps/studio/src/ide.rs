@@ -336,7 +336,6 @@ const CRUMB_H: i32 = 24;
 const ID_RECENT: i32 = 160;
 /// File > New from template: `ID_TEMPLATE + n` in `Template::ALL` order.
 const ID_TEMPLATE: i32 = 170;
-const RECENT_MAX: usize = 9;
 /// File > Open > Project..., Close Project; File > Recent Projects: `ID_RECENT_PROJECT + n`.
 const ID_OPEN_PROJECT: i32 = 620;
 const ID_CLOSE_PROJECT: i32 = 621;
@@ -4868,20 +4867,23 @@ impl Studio {
     /// The start window: open a recent form or file, open another, make a new project, or go on.
     fn start_window(&mut self) {
         let again = setting("start_window").is_none_or(|v| v != "0");
-        let (choice, again) = startwin::run(self.hwnd, recent_files(), again);
+        let (_, w) = start_window_ui::StartWindowUi::show_dialog_for(self.hwnd, start_window::StartWindow::new(recent_files(), again));
+        let (choice, again) = w.map(|w| (w.choice.unwrap_or(start_window::Choice::Continue), w.show_again)).unwrap_or((start_window::Choice::Continue, again));
         remember_setting("start_window", if again { "1" } else { "0" });
         match choice {
-            startwin::Choice::Recent(p) => {
+            start_window::Choice::Recent(p) => {
                 if phai_form::is_form(&p) {
                     self.open_path(&p);
                 } else {
                     self.open_code(&p);
                 }
             }
-            startwin::Choice::Clone => self.clone_repository(),
-            startwin::Choice::OpenFile => self.command(ID_OPEN),
-            startwin::Choice::NewProject => self.new_project(),
-            startwin::Choice::Continue => {}
+            start_window::Choice::Clone => self.clone_repository(),
+            start_window::Choice::OpenFile => self.command(ID_OPEN),
+            start_window::Choice::NewProject => self.new_project(),
+            start_window::Choice::Options => self.command(ID_OPTIONS),
+            start_window::Choice::About => self.command(ID_ABOUT),
+            start_window::Choice::Continue => {}
         }
     }
 
@@ -4890,7 +4892,7 @@ impl Studio {
     fn clone_repository(&mut self) {
         let Some(url) = phai_ui::dialogs::ask(Some(self.hwnd), t("Clone a Repository"), t("The repository's address (https://... or git@...):"), "", false).map(|u| u.trim().to_string()).filter(|u| !u.is_empty()) else { return };
         let parent = recent_projects().first().and_then(|p| p.parent().map(Path::to_path_buf)).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("source").join("repos"))).unwrap_or_else(|| PathBuf::from("."));
-        let suggested = startwin::clone_folder(&parent, &url);
+        let suggested = start_window::clone_folder(&parent, &url);
         let Some(dir) = phai_ui::dialogs::ask(Some(self.hwnd), t("Clone a Repository"), t("Into the folder:"), &suggested.display().to_string(), false).map(|d| PathBuf::from(d.trim())) else { return };
         if dir.exists() && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) {
             win::message(Some(self.hwnd), &tf("{0} is there already.", &[&dir.display()]), t("Clone a Repository"), wm::MB_ICONWARNING);
@@ -10345,7 +10347,8 @@ impl Studio {
             ID_HELP_RUST => self.open_help("rust-01.html"),
             ID_HELP_ERRORS => self.open_help("rust-10.html"),
             ID_ABOUT => {
-                if about::show(self.hwnd) {
+                let (_, about) = about_ui::AboutUi::show_dialog_for(self.hwnd, about::About::default());
+                if about.is_some_and(|a| a.updates) {
                     self.check_for_updates();
                 }
             }
@@ -10989,20 +10992,6 @@ pub fn copilot_on_pub() -> bool {
     copilot_on()
 }
 
-/// A recent file taken off the list (the start window's Remove from the list).
-pub fn forget_recent_pub(path: &Path) {
-    let Some(dir) = settings_dir() else { return };
-    let file = dir.join("recent.txt");
-    let kept: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().filter(|l| Path::new(l) != path).map(str::to_string).collect();
-    let _ = std::fs::write(&file, kept.join("\n") + "\n");
-}
-
-/// The forms opened last, newest first, those still there.
-fn recent_files() -> Vec<PathBuf> {
-    let Some(dir) = settings_dir() else { return vec![] };
-    std::fs::read_to_string(dir.join("recent.txt")).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.is_file()).take(recent_max()).collect()
-}
-
 /// The projects opened last, newest first, those still there: the ones remembered, then the
 /// projects of the forms opened last.
 fn recent_projects() -> Vec<PathBuf> {
@@ -11017,11 +11006,6 @@ fn recent_projects() -> Vec<PathBuf> {
     }
     seen.truncate(recent_max());
     seen
-}
-
-/// How many files and projects File > Recent lists (Tools > Options), at most `RECENT_MAX`.
-fn recent_max() -> usize {
-    setting("recent_max").and_then(|v| v.parse().ok()).unwrap_or(RECENT_MAX).clamp(1, RECENT_MAX)
 }
 
 fn remember_project(root: &Path) {
@@ -11136,9 +11120,6 @@ fn help_page(page: &str) -> Option<PathBuf> {
         .map(|d| d.join(page))
         .find(|p| p.is_file())
 }
-
-/// Phai Studio's website: downloads, the guide, what is new.
-const SITE: &str = "https://phai-studio.monrak.net";
 
 /// A file or web address, opened by whatever the system opens it with (host.rs).
 pub fn open_with_windows(what: &str) {
@@ -13609,6 +13590,11 @@ fn main()"), "{out}");
         let tricky = "mod a;\n\nfn main() {}\n\nconst T: &str = \"\nmod b;\n\";\n";
         let out = declare_form(tricky, "Form3");
         assert!(out.starts_with("mod a;\n// Form3:"), "{out}");
+        // a program made ready for Linux: the new form's code from src/os/ there too
+        let linux = "mod a;\n#[cfg_attr(target_os = \"linux\", path = \"os/a_ui.rs\")]\nmod a_ui;\n\nfn main() {}\n";
+        let out = declare_form(linux, "Form4");
+        assert!(out.contains("#[allow(dead_code)]\n#[cfg_attr(target_os = \"linux\", path = \"os/form4_ui.rs\")]\nmod form4_ui;\n"), "{out}");
+        assert!(!declare_form(main, "Form5").contains("os/form5_ui.rs"), "one not on Linux stays as it was");
     }
 
     /// A real project with a second form shown from the first, both ways, built by Cargo.

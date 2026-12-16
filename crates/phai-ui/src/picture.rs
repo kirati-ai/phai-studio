@@ -241,6 +241,18 @@ pub fn set_picture(h: impl Into<HWND>, path: &str) {
     }
 }
 
+/// Shows a picture held in memory (any kind phai-image reads: an icon built into the program, say);
+/// bytes that are not a picture show none.
+pub fn set_picture_bytes(h: impl Into<HWND>, bytes: &[u8]) {
+    let h: HWND = h.into();
+    if let Some(p) = unsafe { win::state::<Picture>(h) } {
+        p.image = from_bytes_fit(bytes, None);
+        unsafe {
+            let _ = Gdi::InvalidateRect(Some(h), None, true);
+        }
+    }
+}
+
 /// Where a `w` by `h` picture goes in `r`: as large as fits, its shape kept, in the middle.
 pub fn fit(r: RECT, w: i32, h: i32) -> RECT {
     let (rw, rh) = (r.right - r.left, r.bottom - r.top);

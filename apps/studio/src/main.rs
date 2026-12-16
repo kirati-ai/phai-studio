@@ -65,8 +65,10 @@ mod servers;
 mod designer;
 #[cfg(windows)]
 mod gitpane;
-#[cfg(windows)]
-mod startwin;
+// The start window: a form of Studio's own (start_window.phf), on Windows and Linux
+mod start_window;
+#[cfg_attr(target_os = "linux", path = "os/start_window_ui.rs")]
+mod start_window_ui;
 #[cfg(windows)]
 mod icons;
 #[cfg(windows)]
@@ -131,8 +133,10 @@ mod dbgwin;
 mod vsextra;
 #[cfg(windows)]
 mod update;
-#[cfg(windows)]
+// Help > About: a form of Studio's own (about.phf), on Windows and Linux (docs/studio-on-linux.md, step 2)
 mod about;
+#[cfg_attr(target_os = "linux", path = "os/about_ui.rs")]
+mod about_ui;
 #[cfg(windows)]
 mod support;
 #[cfg(windows)]
@@ -149,9 +153,8 @@ mod gen;
 mod watch;
 mod phs;
 // Tools > Convert a PHP Site...: a form of Studio's own (php_convert.phf), its code in php_convert.rs
-#[cfg(windows)]
 mod php_convert;
-#[cfg(windows)]
+#[cfg_attr(target_os = "linux", path = "os/php_convert_ui.rs")]
 mod php_convert_ui;
 
 use std::path::{Path, PathBuf};
@@ -160,6 +163,9 @@ use host::{remember_setting, setting, settings_dir};
 use phai_form::codegen;
 use phai_form::snake;
 use phai_ui::theme;
+
+/// Phai Studio's website: downloads, the guide, what is new.
+pub const SITE: &str = "https://phai-studio.monrak.net";
 
 /// The windows' title, its version in it - so a screenshot says which Studio it was.
 /// The main window's name, Thai first (the owner, 2026-12-10: ชื่อไทยก่อน แล้วค่อยอังกฤษ).
@@ -237,12 +243,49 @@ fn main() {
     run_ide(args);
     #[cfg(not(windows))]
     {
-        let _ = args;
-        eprintln!("{STUDIO_TITLE}: the IDE's windows come to Linux as forms (docs/studio-on-linux.md, step 2 on).");
-        eprintln!("Here now: phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
-        eprintln!("          --words LANG FORM.phf|FOLDER, --program-words LANG CRATE");
-        std::process::exit(2);
+        // Studio's own windows that are forms already (docs/studio-on-linux.md, step 2), in Studio's words
+        phai_ui::text::add(text::THAI);
+        phai_ui::text::set_thai(args.iter().any(|a| a == "--thai") || setting("thai").as_deref() == Some("1"));
+        // `--about`: Help > About alone
+        if args.iter().any(|a| a == "--about") {
+            about_ui::AboutUi::run(about::About::default());
+            return;
+        }
+        // the start window, the program's own window until the IDE's main window is a form (step 5); the
+        // command-line modes above are said by `--help`
+        if args.iter().any(|a| a == "--help" || a == "-h") {
+            println!("{STUDIO_TITLE}");
+            println!("phai-studio [--thai]: the start window (New Project, Options, About)");
+            println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
+            println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about");
+            return;
+        }
+        let again = setting("start_window").is_none_or(|v| v != "0");
+        start_window_ui::StartWindowUi::run(start_window::StartWindow::alone(recent_files(), again));
+        host::end_tied();
     }
+}
+
+/// File > Recent and the start window list at most this many.
+const RECENT_MAX: usize = 9;
+
+/// A recent file taken off the list (the start window's Remove from the list).
+pub fn forget_recent_pub(path: &Path) {
+    let Some(dir) = settings_dir() else { return };
+    let file = dir.join("recent.txt");
+    let kept: Vec<String> = std::fs::read_to_string(&file).unwrap_or_default().lines().filter(|l| Path::new(l) != path).map(str::to_string).collect();
+    let _ = std::fs::write(&file, kept.join("\n") + "\n");
+}
+
+/// The forms opened last, newest first, those still there.
+fn recent_files() -> Vec<PathBuf> {
+    let Some(dir) = settings_dir() else { return vec![] };
+    std::fs::read_to_string(dir.join("recent.txt")).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.is_file()).take(recent_max()).collect()
+}
+
+/// How many files and projects File > Recent lists (Tools > Options), at most `RECENT_MAX`.
+fn recent_max() -> usize {
+    setting("recent_max").and_then(|v| v.parse().ok()).unwrap_or(RECENT_MAX).clamp(1, RECENT_MAX)
 }
 
 /// Where Studio's settings are (host.rs), for the other modules.
@@ -332,12 +375,14 @@ fn declare_form(main_rs: &str, name: &str) -> String {
     if main_rs.lines().any(|l| l.trim() == format!("mod {file};")) {
         return main_rs.to_string();
     }
+    // a program made ready for Linux (`phai-studio linux`) takes each form's code from src/os/ there: this one too
+    let os = if main_rs.contains("path = \"os/") { format!("#[cfg_attr(target_os = \"linux\", path = \"os/{file}_ui.rs\")]\n") } else { String::new() };
     let block = format!("// {name}: show it from another window with {name}Ui::show(ui.hwnd, {file}::{name}::default())
 // (or {name}Ui::show_dialog(...) to wait until it is closed).
 #[allow(dead_code)]
 mod {file};
 #[allow(dead_code)]
-mod {file}_ui;
+{os}mod {file}_ui;
 ");
     let lines: Vec<&str> = main_rs.lines().collect();
     // only the file's own `mod` lines: those before its first function (a `mod x;` further down may
