@@ -2047,8 +2047,10 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         if it.orth {
             // Its inline runs along the rows: let it size itself in the definite rows there
             // are ("assume the available space that it would have if any row with a definite
-            // max track sizing function had that size and all other rows were infinite").
-            space.available_block = None;
+            // max track sizing function had that size and all other rows were infinite"): their
+            // sum when all are definite (or the area once the rows are sized), else none, and it
+            // sizes itself in the initial containing block's.
+            space.available_block = self.row_estimate(g, i).map(au);
             // Stretched only into columns already sized: while they are being sized there is no
             // area yet, and the initial containing block's width would make the column as wide
             // (WPT grid-self-alignment-stretch-013..016).
@@ -2246,7 +2248,8 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let mbs = f(bm.margin.block_start.unwrap_or_default());
         let mbe = f(bm.margin.block_end.unwrap_or_default());
         let h = f(r.fragment.size_in(wm).block);
-        let b = f(item_baseline(&r, wm, last));
+        let scroll = st.overflow_x().is_scroll_container() || st.overflow_y().is_scroll_container();
+        let b = f(item_baseline(&r, wm, last, scroll));
         let v = if last { (h - b) + mbe } else { b + mbs };
         let row = if last { it.area[ROW].1 - 1 } else { it.area[ROW].0 };
         Some(BaselineInfo { row, last, b: v })
@@ -2300,13 +2303,20 @@ struct BaselineInfo {
 
 /// A box's first or last baseline from its border box's block-start, in `wm`; synthesized
 /// from the border box's block-end ("the line-under edge") when it has none.
-fn item_baseline(r: &LayoutResult, wm: WritingMode, last: bool) -> Au {
+fn item_baseline(r: &LayoutResult, wm: WritingMode, last: bool, scroll: bool) -> Au {
     let fr = &r.fragment;
     let size = fr.size_in(wm).block;
     if fr.writing_mode.is_orthogonal_to(wm) {
         return size;
     }
     let b = if last { fr.last_baseline } else { fr.first_baseline };
+    // css-align-3 §9.1, baseline export: a scroll container's baselines are found "as if it
+    // were scrolled to its initial scroll position", and past its border box the baseline is
+    // clamped to the border edge (as flex does: WPT grid-align-baseline-overflow-001..003).
+    let b = match b {
+        Some(b) if scroll => Some(b.max(Au::ZERO).min(fr.size.block)),
+        b => b,
+    };
     let b = b.unwrap_or(fr.size.block);
     if fr.writing_mode.physical_side(LogicalSide::BlockStart) == wm.physical_side(LogicalSide::BlockStart) {
         b
@@ -3038,7 +3048,10 @@ pub(crate) fn intrinsic_grid_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId
     let style = tree.style(id);
     let wm = style.writing_mode();
     let sizes = style_sizes(style, wm);
-    let mut grids = Grids { tree, icb: PhysicalSize::new(Au::ZERO, Au::ZERO), g: Vec::new() };
+    // The initial containing block the tree was last laid out in: an orthogonal item sizes
+    // itself in it when its rows are not definite (css-writing-modes-4 §7.3), never in 0 x 0
+    // (WPT grid-size-with-orthogonal-child-001: each word on a line of its own).
+    let mut grids = Grids { tree, icb: tree.initial_containing_block(), g: Vec::new() };
     grids.build(id, sizes, [None, None], None, [COL, ROW], [false, false]);
     let mut out = [0.0; 2];
     for (j, avail) in [Avail::MinContent, Avail::MaxContent].into_iter().enumerate() {

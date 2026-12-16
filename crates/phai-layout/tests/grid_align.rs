@@ -323,3 +323,33 @@ fn an_item_written_across_with_a_percentage_width_does_not_widen_its_auto_column
     let l = t.layout800();
     assert!(l.r(a).2 <= 30.0, "{:?}", l.r(a));
 }
+
+#[test]
+fn a_scroll_containers_baseline_is_clamped_to_its_border_box() {
+    // grid-align-baseline-overflow-001: an `overflow: hidden` item 20 px tall whose text is
+    // pushed 200 px down exports a baseline at its bottom edge (20), not 216: A (baseline 16)
+    // moves down 4, not 200.
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[tp(100), tp(100)], &[]));
+    let a = text_item(&mut t, c, als(Style::default(), SelfPosition::Baseline), 10, 50, 20);
+    let b = t.add(c, als(Style { height: Size::px(20), overflow_x: Overflow::Hidden, overflow_y: Overflow::Hidden, ..Style::default() }, SelfPosition::Baseline));
+    let _inner = text_item(&mut t, b, Style { margin: PhysicalSides::new(Margin::px(200), Margin::px(0), Margin::px(0), Margin::px(0)), ..Style::default() }, 10, 50, 20);
+    let l = t.layout800();
+    assert_eq!(l.r(a).1, 4.0);
+    assert_eq!(l.r(b).1, 0.0);
+}
+
+#[test]
+fn an_orthogonal_items_percentage_block_size_does_not_empty_its_auto_column() {
+    // grid-size-with-orthogonal-child-001: an inline-grid with one 100 px row; a vertical-rl item
+    // `inline-size: 100%; block-size: 50%` whose content is 100 px across: the column is 100,
+    // the item 50 x 100.
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let c = Style { width: Size::MaxContent, ..g(&[], &[tp(100)]) };
+    let mut t = T::root();
+    let gr = t.add(t.root, c);
+    let a = t.add(gr, Style { writing_mode: vrl, height: Size::percent(100.0), width: Size::percent(50.0), ..Style::default() });
+    let _b = t.add(a, sized(100, 80));
+    let l = t.layout800();
+    assert_eq!((l.r(gr).2, l.r(a).2, l.r(a).3), (100.0, 50.0, 100.0));
+}

@@ -383,3 +383,35 @@ fn a_foreign_items_own_height_is_clamped_before_its_ratio_gives_its_width() {
     let r = s.layout(800, 600);
     assert_eq!(r[&it], (0.0, 0.0, 60.0, 30.0));
 }
+
+#[test]
+fn an_orthogonal_foreign_grid_item_fits_its_fixed_row() {
+    // grid-size-with-orthogonal-child-001: in a max-content grid with one 100 px row, a
+    // vertical-rl foreign item (two 40 px words, lines 100 px across) is one line: its column
+    // is 100. With `inline-size: 100%; block-size: 50%`, it is 50 x 100 in that column.
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    for (pct, w) in [(false, 100.0), (true, 50.0)] {
+        let grid = Style { display_inner: DisplayInner::Grid, width: Size::MaxContent, grid_template_rows: GridTemplate::sizes(&[TrackSize::px(100)]), ..Style::default() };
+        let mut s = Scene::new(Style::default());
+        let g = s.tree.add_container(grid);
+        s.tree.append_child(s.root, g);
+        let st = if pct { Style { writing_mode: vrl, height: Size::percent(100.0), width: Size::percent(50.0), ..Style::default() } } else { Style { writing_mode: vrl, ..Style::default() } };
+        let it = s.tree.add_foreign(st);
+        s.tree.append_child(g, it);
+        s.host.boxes.insert(it, Words { words: 2, word: 40, line: 100 });
+        let r = s.layout(800, 600);
+        assert_eq!((r[&g].2, r[&it].2, r[&it].3), (100.0, w, 100.0), "pct {pct}");
+    }
+    // Four words (160 px) do not fit the 100 px row: two lines, the column 200 (§12.1: "assume
+    // the available space that it would have if any row with a definite max track sizing
+    // function had that size"), not one line in the initial containing block's 600.
+    let grid = Style { display_inner: DisplayInner::Grid, width: Size::MaxContent, grid_template_rows: GridTemplate::sizes(&[TrackSize::px(100)]), ..Style::default() };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid);
+    s.tree.append_child(s.root, g);
+    let it = s.tree.add_foreign(Style { writing_mode: vrl, ..Style::default() });
+    s.tree.append_child(g, it);
+    s.host.boxes.insert(it, Words { words: 4, word: 40, line: 100 });
+    let r = s.layout(800, 600);
+    assert_eq!((r[&g].2, r[&it].2, r[&it].3), (200.0, 200.0, 100.0));
+}
