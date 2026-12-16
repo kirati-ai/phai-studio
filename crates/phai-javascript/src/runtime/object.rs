@@ -111,6 +111,10 @@ pub enum ObjectKind {
     Native(NativeFunction),
     /// An Error instance ([[ErrorData]], 20.5.1.1).
     Error,
+    /// An ECMAScript function object (10.2): its code and the environment it closes over.
+    Function(crate::vm::function::JsFunction),
+    /// The state of a for-in enumeration (14.7.5.9, internal, never seen by code).
+    ForInIterator(crate::vm::function::ForInState),
 }
 
 /// A built-in function: its steps, and whether it is a constructor.
@@ -134,7 +138,12 @@ impl ObjectData {
         matches!(self.kind, ObjectKind::Array { .. })
     }
 
-    pub(crate) fn trace(&self, out: &mut Vec<Handle>) {
+    pub(crate) fn trace(&self, out: &mut Vec<Handle>, epoch: u64) {
+        match &self.kind {
+            ObjectKind::Function(f) => f.trace(out, epoch),
+            ObjectKind::ForInIterator(f) => f.trace(out),
+            _ => {}
+        }
         if let Some(p) = self.proto {
             out.push(p.0);
         }

@@ -1,0 +1,336 @@
+//! The instructions of the stack machine and the compiled form of one function, script or eval
+//! (docs/j2.md).
+//!
+//! Stack effects are written `before -> after`, top on the right.
+
+use std::cell::Cell as StdCell;
+use std::rc::Rc;
+
+use crate::error::Span;
+use crate::runtime::gc::{Handle, StrRef};
+use crate::runtime::value::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Exp,
+    Shl,
+    Shr,
+    UShr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Lt,
+    Gt,
+    LtEq,
+    GtEq,
+    Eq,
+    NotEq,
+    StrictEq,
+    StrictNotEq,
+    In,
+    InstanceOf,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UnOp {
+    /// unary `-`
+    Neg,
+    /// unary `+` (ToNumber)
+    Plus,
+    BitNot,
+    Not,
+    Typeof,
+}
+
+/// What a finally block was entered for (the completion record's kind, 6.2.4).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Completion {
+    Normal = 0,
+    Return = 1,
+    Throw = 2,
+    /// A break or continue: the value is the route's number in the finally's route table.
+    Jump = 3,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Op {
+    // ---- the stack
+    Pop,
+    /// a -> a a
+    Dup,
+    /// a b -> a b a b
+    Dup2,
+    /// a b -> b a
+    Swap,
+    /// a b c -> c a b
+    Rot3,
+    /// a b c d -> d a b c
+    Rot4,
+
+    // ---- values
+    Undefined,
+    Null,
+    True,
+    False,
+    Num(f64),
+    /// A string or BigInt constant: `consts[i]`.
+    Const(u32),
+    /// A function object made from `functions[i]` closing over the current environment.
+    Closure(u32),
+    /// -> this (ResolveThisBinding)
+    This,
+    /// -> new.target
+    NewTarget,
+    /// -> a RegExp object (pattern `consts[a]`, flags `consts[b]`): จ5; a SyntaxError-free stub until then.
+    RegExp(u32, u32),
+
+    // ---- names (`consts[i]` is the interned name)
+    /// -> value (ReferenceError when unresolvable)
+    GetName(u32),
+    /// -> value, undefined when unresolvable (`typeof x`)
+    GetNameOrUndefined(u32),
+    /// -> function thisValue (the `with` object or undefined), for a call `f()`
+    GetNameForCall(u32),
+    /// value -> value (PutValue)
+    SetName(u32),
+    /// value -> (InitializeBinding in the current lexical environment)
+    InitName(u32),
+    /// -> bool
+    DeleteName(u32),
+    /// Creates a mutable binding in the current lexical environment (let, class).
+    DeclareLet(u32),
+    /// Creates an immutable binding (const).
+    DeclareConst(u32),
+
+    // ---- scopes
+    /// A new declarative environment inside the current one.
+    PushScope,
+    PopScope,
+    /// object -> (a with environment around the current one)
+    PushWith,
+
+    // ---- properties
+    /// obj key -> value
+    GetProp,
+    /// obj -> value
+    GetPropNamed(u32),
+    /// obj -> function obj (a method call's callee and this)
+    GetMethodNamed(u32),
+    /// obj key -> function obj
+    GetMethod,
+    /// obj key value -> value (PutValue; throws in strict code)
+    SetProp,
+    /// obj value -> value
+    SetPropNamed(u32),
+    /// obj key -> bool
+    DeleteProp,
+    /// key -> property key (ToPropertyKey, before the right side is evaluated)
+    ToPropertyKey,
+    /// -> object (OrdinaryObjectCreate(%Object.prototype%))
+    NewObject,
+    /// obj key value -> obj (CreateDataPropertyOrThrow; for literals)
+    DefineField,
+    /// obj value -> obj
+    DefineFieldNamed(u32),
+    /// obj key function -> obj (a getter in a literal; enumerable)
+    DefineGetter,
+    /// obj key function -> obj
+    DefineSetter,
+    /// obj source -> obj (CopyDataProperties for `{...x}`)
+    CopyDataProperties,
+    /// obj key function -> obj key function (SetFunctionName from the key; prefix 0 none, 1 get, 2 set)
+    SetFunctionName(u8),
+    /// obj function -> obj function (the method's [[HomeObject]] is obj)
+    SetHomeObject,
+    /// obj proto -> obj (`__proto__: v` in a literal, B.3.1)
+    SetProtoLiteral,
+
+    // ---- arrays
+    /// -> array
+    NewArray,
+    /// array value -> array
+    ArrayPush,
+    /// array -> array (a hole: length + 1)
+    ArrayHole,
+    /// array iterable -> array (`...x`)
+    ArraySpread,
+
+    // ---- operators
+    Binary(BinOp),
+    Unary(UnOp),
+    /// value -> numeric (ToNumeric)
+    ToNumeric,
+    /// numeric -> numeric + 1
+    Inc,
+    Dec,
+    /// value -> string (ToString, for template literals)
+    ToStringOp,
+    /// `#x in obj`: obj -> bool (`consts[i]` the private name): with classes.
+    PrivateIn(u32),
+
+    // ---- control
+    Jump(u32),
+    /// value -> (jumps when ToBoolean is false)
+    JumpIfFalse(u32),
+    JumpIfTrue(u32),
+    /// value -> value (jumps keeping it when false; pops it otherwise)
+    JumpIfFalseKeep(u32),
+    JumpIfTrueKeep(u32),
+    /// value -> value (jumps keeping it when not null or undefined; pops it otherwise)
+    JumpIfNotNullishKeep(u32),
+    /// value -> value (jumps keeping it when null or undefined)
+    JumpIfNullishKeep(u32),
+    /// value -> (returns from the frame)
+    Return,
+    /// value -> (throws)
+    Throw,
+    /// A safe point at a loop's back edge (collects if needed; checks the step budget).
+    LoopHint,
+
+    // ---- calls
+    /// function this arg1..argN -> result
+    Call(u32),
+    /// function this array -> result
+    CallSpread,
+    /// constructor arg1..argN -> result
+    New(u32),
+    /// constructor array -> result
+    NewSpread,
+
+    // ---- try and finally
+    /// -> kind value: enters a finally normally (kind Normal, value undefined).
+    PushNormal,
+    /// value -> kind value (a return through a finally)
+    PushReturn,
+    /// -> kind value (a break or continue through a finally: route number)
+    PushJump(u32),
+    /// kind value -> : the end of a finally; `routes[i]` says where jumps go.
+    EndFinally(u32),
+
+    // ---- for-in
+    /// object -> iterator (an internal object of the enumerable keys, 14.7.5.9)
+    ForInStart,
+    /// iterator -> iterator key, or jumps to the exit popping the iterator when done
+    ForInNext(u32),
+
+    // ---- function prologue (FunctionDeclarationInstantiation's parts that are code)
+    /// -> argument i or undefined
+    Arg(u32),
+    /// -> array of the arguments from i on
+    RestArgs(u32),
+    /// -> the arguments object (10.4.4)
+    ArgumentsObject,
+    Debugger,
+}
+
+/// Where a jump that passes through a finally goes when the finally ends.
+#[derive(Clone, Copy, Debug)]
+pub enum Route {
+    /// To `pc`, leaving `scopes` scopes and `pops` stack values first.
+    Pc { pc: u32, scopes: u32, pops: u32 },
+    /// To the next finally out, with this route number there.
+    Outer { finally_pc: u32, route: u32, scopes: u32, pops: u32 },
+}
+
+/// An exception handler: a throw at a pc in `start..end` goes to `handler` with the stack cut
+/// to `stack` values and the scopes to `scopes`; `finally` handlers get the completion record
+/// (Throw, value), catch handlers the value.
+#[derive(Clone, Copy, Debug)]
+pub struct Handler {
+    pub start: u32,
+    pub end: u32,
+    pub handler: u32,
+    pub stack: u32,
+    pub scopes: u32,
+    pub finally: bool,
+}
+
+/// What kind of code: how `this`, `new` and `return` behave.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CodeKind {
+    Script,
+    Eval,
+    Module,
+    /// A function declaration or expression (constructible unless a generator or async).
+    Normal,
+    Arrow,
+    /// A method, getter or setter (not constructible).
+    Method,
+    /// A class constructor; `derived` when the class `extends`.
+    ClassConstructor { derived: bool },
+}
+
+/// The declarations FunctionDeclarationInstantiation (10.2.11), GlobalDeclarationInstantiation
+/// (16.1.7) and EvalDeclarationInstantiation (19.2.1.3) create before the body runs.
+#[derive(Default, Debug)]
+pub struct Decls {
+    /// Parameter names in order (duplicates possible in sloppy simple lists).
+    pub params: Vec<StrRef>,
+    /// VarDeclaredNames that are not parameters or functions, in order.
+    pub vars: Vec<StrRef>,
+    /// Functions to instantiate: (name, index into `functions`), last one of a name wins.
+    pub functions: Vec<(StrRef, u32)>,
+    /// Top-level lexical declarations: (name, is const).
+    pub lexicals: Vec<(StrRef, bool)>,
+    /// B.3.2.1 / B.3.2.2: block functions that also get a var binding.
+    pub annex_b_functions: Vec<StrRef>,
+    /// The body uses `arguments` (or a direct eval may): make the arguments object.
+    pub needs_arguments: bool,
+    /// Parameters have default values, destructuring or rest, or there are expressions in them.
+    pub has_parameter_expressions: bool,
+    pub simple_params: bool,
+}
+
+pub struct Code {
+    pub kind: CodeKind,
+    pub strict: bool,
+    pub is_async: bool,
+    pub is_generator: bool,
+    pub ops: Vec<Op>,
+    /// Names, strings and BigInts, held as heap values (traced through whoever holds the code).
+    pub consts: Vec<Value>,
+    pub functions: Vec<Rc<Code>>,
+    pub handlers: Vec<Handler>,
+    pub routes: Vec<Vec<Route>>,
+    pub decls: Decls,
+    /// The function's name for its "name" property (SetFunctionName may give another).
+    pub name: Option<StrRef>,
+    /// ExpectedArgumentCount (15.1.5): the "length".
+    pub length: u32,
+    /// The source text of the function (for Function.prototype.toString), as a span.
+    pub span: Span,
+    /// Positions: (pc, source offset) at statement starts, for error messages.
+    pub positions: Vec<(u32, u32)>,
+    /// The collection when this code's constants were last traced (so many closures of one
+    /// code trace it once).
+    pub(crate) traced_in: StdCell<u64>,
+}
+
+impl Code {
+    /// Pushes the handles of this code's constants and of the code inside it, once per collection.
+    pub(crate) fn trace(self: &Rc<Code>, epoch: u64, out: &mut Vec<Handle>) {
+        let mut work: Vec<&Code> = vec![self];
+        while let Some(c) = work.pop() {
+            if c.traced_in.get() == epoch {
+                continue;
+            }
+            c.traced_in.set(epoch);
+            for v in &c.consts {
+                v.trace(out);
+            }
+            if let Some(n) = c.name {
+                out.push(n.0);
+            }
+            let d = &c.decls;
+            out.extend(d.params.iter().chain(&d.vars).chain(&d.annex_b_functions).map(|s| s.0));
+            out.extend(d.functions.iter().map(|f| f.0 .0));
+            out.extend(d.lexicals.iter().map(|f| f.0 .0));
+            work.extend(c.functions.iter().map(|f| &**f));
+        }
+    }
+}

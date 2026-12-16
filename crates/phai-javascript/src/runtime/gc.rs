@@ -247,13 +247,14 @@ impl Heap {
     }
 
     fn mark(&mut self, mut work: Vec<Handle>) {
+        let epoch = self.stats.collections + 1;
         while let Some(h) = work.pop() {
             let Some(slot) = self.slots.get_mut(h.index as usize) else { continue };
             if slot.gen != h.gen || slot.mark || matches!(slot.cell, Cell::Free(_)) {
                 continue;
             }
             slot.mark = true;
-            slot.cell.trace(&mut work);
+            slot.cell.trace(&mut work, epoch);
         }
     }
 
@@ -330,8 +331,9 @@ fn cell_bytes(cell: &Cell) -> usize {
 }
 
 impl Cell {
-    /// Pushes the handles this cell holds strongly.
-    fn trace(&self, out: &mut Vec<Handle>) {
+    /// Pushes the handles this cell holds strongly. `epoch` names this collection (compiled code
+    /// shared by many functions is traced once in it).
+    fn trace(&self, out: &mut Vec<Handle>, epoch: u64) {
         match self {
             Cell::Free(_) | Cell::BigInt(_) => {}
             Cell::String(s) => s.trace(out),
@@ -340,7 +342,7 @@ impl Cell {
                     out.push(d.0);
                 }
             }
-            Cell::Object(o) => o.trace(out),
+            Cell::Object(o) => o.trace(out, epoch),
             Cell::Shape(s) => s.trace(out),
             Cell::Env(e) => e.trace(out),
         }
