@@ -1,0 +1,718 @@
+//! The compiler's expressions (13): each leaves exactly one value on the stack.
+
+use super::bytecode::*;
+use super::compile::{unsupported, Builder, CResult};
+use crate::ast::*;
+use crate::bigint::BigInt;
+use crate::runtime::value::Value;
+
+/// IsAnonymousFunctionDefinition (8.4.3), looking through parentheses as NamedEvaluation does.
+fn anonymous_function(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Function(f) => f.id.is_none(),
+        ExprKind::Arrow(_) => true,
+        ExprKind::Class(c) => c.id.is_none(),
+        ExprKind::Paren(inner) => anonymous_function(inner),
+        _ => false,
+    }
+}
+
+fn strip_parens(e: &Expr) -> &Expr {
+    let mut e = e;
+    while let ExprKind::Paren(inner) = &e.kind {
+        e = inner;
+    }
+    e
+}
+
+fn binop(op: BinaryOp) -> BinOp {
+    match op {
+        BinaryOp::Add => BinOp::Add,
+        BinaryOp::Sub => BinOp::Sub,
+        BinaryOp::Mul => BinOp::Mul,
+        BinaryOp::Div => BinOp::Div,
+        BinaryOp::Rem => BinOp::Rem,
+        BinaryOp::Exp => BinOp::Exp,
+        BinaryOp::Shl => BinOp::Shl,
+        BinaryOp::Shr => BinOp::Shr,
+        BinaryOp::UShr => BinOp::UShr,
+        BinaryOp::Lt => BinOp::Lt,
+        BinaryOp::Gt => BinOp::Gt,
+        BinaryOp::LtEq => BinOp::LtEq,
+        BinaryOp::GtEq => BinOp::GtEq,
+        BinaryOp::In => BinOp::In,
+        BinaryOp::InstanceOf => BinOp::InstanceOf,
+        BinaryOp::Eq => BinOp::Eq,
+        BinaryOp::NotEq => BinOp::NotEq,
+        BinaryOp::StrictEq => BinOp::StrictEq,
+        BinaryOp::StrictNotEq => BinOp::StrictNotEq,
+        BinaryOp::BitAnd => BinOp::BitAnd,
+        BinaryOp::BitOr => BinOp::BitOr,
+        BinaryOp::BitXor => BinOp::BitXor,
+    }
+}
+
+fn assign_binop(op: AssignOp) -> Option<BinOp> {
+    Some(match op {
+        AssignOp::Add => BinOp::Add,
+        AssignOp::Sub => BinOp::Sub,
+        AssignOp::Mul => BinOp::Mul,
+        AssignOp::Div => BinOp::Div,
+        AssignOp::Rem => BinOp::Rem,
+        AssignOp::Exp => BinOp::Exp,
+        AssignOp::Shl => BinOp::Shl,
+        AssignOp::Shr => BinOp::Shr,
+        AssignOp::UShr => BinOp::UShr,
+        AssignOp::BitAnd => BinOp::BitAnd,
+        AssignOp::BitOr => BinOp::BitOr,
+        AssignOp::BitXor => BinOp::BitXor,
+        _ => return None,
+    })
+}
+
+/// A target of an assignment or update, once its base parts are on the stack.
+enum Target<'a> {
+    Name(u32),
+    /// obj on the stack
+    Named(u32),
+    /// obj key on the stack
+    Keyed,
+    Pattern(&'a Pattern),
+}
+
+impl<'h> Builder<'h> {
+    pub(crate) fn expr(&mut self, e: &Expr) -> CResult<()> {
+        match &e.kind {
+            ExprKind::Ident(id) => {
+                let c = self.name_const(&id.name);
+                self.emit(Op::GetName(c));
+            }
+            ExprKind::This => {
+                self.emit(Op::This);
+            }
+            ExprKind::Null => {
+                self.emit(Op::Null);
+            }
+            ExprKind::Bool(b) => {
+                self.emit(if *b { Op::True } else { Op::False });
+            }
+            ExprKind::Num(n) => {
+                self.emit(Op::Num(*n));
+            }
+            ExprKind::BigInt(digits, radix) => {
+                let Some(b) = BigInt::from_digits(digits, *radix) else { return unsupported("a BigInt literal too big") };
+                let r = self.heap.alloc_bigint(b);
+                let c = self.value_const(Value::BigInt(r));
+                self.emit(Op::Const(c));
+            }
+            ExprKind::Str(s) => {
+                let c = self.str_const(s);
+                self.emit(Op::Const(c));
+            }
+            ExprKind::RegExp { .. } => return unsupported("regular expression literals (จ5)"),
+            ExprKind::Template(t) => self.template(t)?,
+            ExprKind::TaggedTemplate { .. } => return unsupported("tagged templates (จ2 step 3)"),
+            ExprKind::Array(elems) => {
+                self.emit(Op::NewArray);
+                for el in elems {
+                    match el {
+                        None => {
+                            self.emit(Op::ArrayHole);
+                        }
+                        Some(ArrayElement::Expr(x)) => {
+                            self.expr(x)?;
+                            self.emit(Op::ArrayPush);
+                        }
+                        Some(ArrayElement::Spread(x)) => {
+                            self.expr(x)?;
+                            self.emit(Op::ArraySpread);
+                        }
+                    }
+                }
+            }
+            ExprKind::Object(props) => self.object_literal(props)?,
+            ExprKind::Function(f) => self.function_expr(f, None)?,
+            ExprKind::Arrow(a) => self.arrow_expr(a, None)?,
+            ExprKind::Class(_) => return unsupported("classes (จ2 step 4)"),
+            ExprKind::Unary { op, arg } => self.unary(*op, arg)?,
+            ExprKind::Update { op, prefix, arg } => self.update(*op, *prefix, arg)?,
+            ExprKind::Binary { op, left, right } => {
+                self.expr(left)?;
+                self.expr(right)?;
+                self.emit(Op::Binary(binop(*op)));
+            }
+            ExprKind::PrivateIn { .. } => return unsupported("private names (จ2 step 4)"),
+            ExprKind::Logical { op, left, right } => {
+                self.expr(left)?;
+                let j = self.emit_jump(match op {
+                    LogicalOp::And => Op::JumpIfFalseKeep(0),
+                    LogicalOp::Or => Op::JumpIfTrueKeep(0),
+                    LogicalOp::Coalesce => Op::JumpIfNotNullishKeep(0),
+                });
+                self.expr(right)?;
+                self.patch(j);
+            }
+            ExprKind::Assign { op, target, value } => self.assign(*op, target, value)?,
+            ExprKind::Cond { test, cons, alt } => {
+                self.expr(test)?;
+                let else_j = self.emit_jump(Op::JumpIfFalse(0));
+                self.expr(cons)?;
+                let end = self.emit_jump(Op::Jump(0));
+                self.patch(else_j);
+                self.expr(alt)?;
+                self.patch(end);
+            }
+            ExprKind::Seq(list) => {
+                for (i, x) in list.iter().enumerate() {
+                    self.expr(x)?;
+                    if i + 1 < list.len() {
+                        self.emit(Op::Pop);
+                    }
+                }
+            }
+            ExprKind::Member { object, prop, optional } => {
+                self.expr(object)?;
+                if *optional {
+                    self.optional_check(0);
+                }
+                self.member_get(prop)?;
+            }
+            ExprKind::SuperMember(_) | ExprKind::SuperCall(_) => return unsupported("super (จ2 step 4)"),
+            ExprKind::Call { callee, args, optional } => self.call(callee, args, *optional)?,
+            ExprKind::New { callee, args } => {
+                self.expr(callee)?;
+                let n = self.arguments(args)?;
+                self.emit(Op::New(n));
+            }
+            ExprKind::OptionalChain(inner) => {
+                self.optional_shorts.push(Vec::new());
+                self.expr(inner)?;
+                let shorts = self.optional_shorts.pop().unwrap();
+                let end = self.emit_jump(Op::Jump(0));
+                for p in shorts {
+                    self.patch(p);
+                }
+                self.emit(Op::Undefined);
+                self.patch(end);
+            }
+            ExprKind::Import { .. } => return unsupported("import() (จ6)"),
+            ExprKind::Meta(MetaProp::NewTarget) => {
+                self.emit(Op::NewTarget);
+            }
+            ExprKind::Meta(MetaProp::ImportMeta) => return unsupported("import.meta (จ6)"),
+            ExprKind::Yield { .. } | ExprKind::Await(_) => return unsupported("yield and await (จ4)"),
+            ExprKind::Paren(inner) => self.expr(inner)?,
+        }
+        Ok(())
+    }
+
+    /// NamedEvaluation (8.4.5): an anonymous function gets `name`; anything else is evaluated.
+    pub(crate) fn named_expr(&mut self, e: &Expr, name: &str) -> CResult<()> {
+        if !anonymous_function(e) {
+            return self.expr(e);
+        }
+        match &strip_parens(e).kind {
+            ExprKind::Function(f) => self.function_expr(f, Some(name)),
+            ExprKind::Arrow(a) => self.arrow_expr(a, Some(name)),
+            _ => self.expr(e),
+        }
+    }
+
+    fn function_expr(&mut self, f: &Function, name: Option<&str>) -> CResult<()> {
+        let idx = self.compile_function_named(f, CodeKind::Normal, name)?;
+        match &f.id {
+            // A named function expression sees its own name in a scope of its own (15.2.5).
+            Some(id) => {
+                let c = self.name_const(&id.name);
+                self.emit(Op::PushScope);
+                self.emit(Op::DeclareFuncName(c));
+                self.emit(Op::Closure(idx));
+                self.emit(Op::Dup);
+                self.emit(Op::InitName(c));
+                self.emit(Op::PopScope);
+            }
+            None => {
+                self.emit(Op::Closure(idx));
+            }
+        }
+        Ok(())
+    }
+
+    fn arrow_expr(&mut self, a: &Arrow, name: Option<&str>) -> CResult<()> {
+        let code = super::compile::compile_arrow(self.heap, a, name)?;
+        self.functions.push(std::rc::Rc::new(code));
+        let idx = self.functions.len() as u32 - 1;
+        self.emit(Op::Closure(idx));
+        Ok(())
+    }
+
+    fn template(&mut self, t: &Template) -> CResult<()> {
+        let first = t.quasis[0].cooked.as_deref().unwrap_or(&[]);
+        let c = self.str_const(first);
+        self.emit(Op::Const(c));
+        for (i, x) in t.exprs.iter().enumerate() {
+            self.expr(x)?;
+            self.emit(Op::ToStringOp);
+            self.emit(Op::Binary(BinOp::Add));
+            let q = t.quasis[i + 1].cooked.as_deref().unwrap_or(&[]);
+            if !q.is_empty() {
+                let c = self.str_const(q);
+                self.emit(Op::Const(c));
+                self.emit(Op::Binary(BinOp::Add));
+            }
+        }
+        Ok(())
+    }
+
+    /// Pushes a property key: a constant for static names, else the evaluated, converted key.
+    fn prop_key(&mut self, key: &PropKey) -> CResult<Option<String>> {
+        match key {
+            PropKey::Computed(e) => {
+                self.expr(e)?;
+                self.emit(Op::ToPropertyKey);
+                Ok(None)
+            }
+            PropKey::Private(_) => unsupported("private names (จ2 step 4)"),
+            PropKey::Str(s, _) => {
+                let c = self.str_const(s);
+                self.emit(Op::Const(c));
+                Ok(Some(crate::ast::js_str_lossy(s)))
+            }
+            other => {
+                let name = other.static_name().unwrap();
+                let c = self.name_const(&name);
+                self.emit(Op::Const(c));
+                Ok(Some(name))
+            }
+        }
+    }
+
+    fn object_literal(&mut self, props: &[ObjProp]) -> CResult<()> {
+        self.emit(Op::NewObject);
+        for p in props {
+            match p {
+                ObjProp::KeyValue { key, value, shorthand, .. } => {
+                    // B.3.1 __proto__: value (not shorthand, not computed).
+                    let is_proto = !shorthand
+                        && match key {
+                            PropKey::Ident(i) => &*i.name == "__proto__",
+                            PropKey::Str(s, _) => crate::ast::js_str_lossy(s) == "__proto__",
+                            _ => false,
+                        };
+                    if is_proto {
+                        self.expr(value)?;
+                        self.emit(Op::SetProtoLiteral);
+                        continue;
+                    }
+                    let name = self.prop_key(key)?;
+                    match name {
+                        Some(n) => self.named_expr(value, &n)?,
+                        None => {
+                            self.expr(value)?;
+                            if anonymous_function(value) {
+                                self.emit(Op::SetFunctionName(0));
+                            }
+                        }
+                    }
+                    self.emit(Op::DefineField);
+                }
+                ObjProp::Method { key, kind, func, .. } => {
+                    let name = self.prop_key(key)?;
+                    let given = name.map(|n| match kind {
+                        MethodKind::Get => format!("get {n}"),
+                        MethodKind::Set => format!("set {n}"),
+                        _ => n,
+                    });
+                    let idx = self.compile_function_named(func, CodeKind::Method, given.as_deref())?;
+                    self.emit(Op::Closure(idx));
+                    self.emit(Op::SetHomeObject);
+                    if given.is_none() {
+                        self.emit(Op::SetFunctionName(match kind {
+                            MethodKind::Get => 1,
+                            MethodKind::Set => 2,
+                            _ => 0,
+                        }));
+                    }
+                    self.emit(match kind {
+                        MethodKind::Get => Op::DefineGetter,
+                        MethodKind::Set => Op::DefineSetter,
+                        _ => Op::DefineField,
+                    });
+                }
+                ObjProp::Spread(x) => {
+                    self.expr(x)?;
+                    self.emit(Op::CopyDataProperties);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// obj -> value
+    fn member_get(&mut self, prop: &MemberProp) -> CResult<()> {
+        match prop {
+            MemberProp::Ident(i) => {
+                let c = self.name_const(&i.name);
+                self.emit(Op::GetPropNamed(c));
+            }
+            MemberProp::Computed(k) => {
+                self.expr(k)?;
+                self.emit(Op::GetProp);
+            }
+            MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
+        }
+        Ok(())
+    }
+
+    /// At a `?.` link: the value on the stack top is checked; null or undefined ends the chain
+    /// with undefined after popping it and the `extra` values under it.
+    fn optional_check(&mut self, extra: u32) {
+        let cont = self.emit_jump(Op::JumpIfNotNullishKeep(0));
+        for _ in 0..extra {
+            self.emit(Op::Pop);
+        }
+        let short = self.emit_jump(Op::Jump(0));
+        if let Some(list) = self.optional_shorts.last_mut() {
+            list.push(short);
+        }
+        self.patch(cont);
+    }
+
+    /// Pushes the arguments; returns their count (spread: step 3).
+    fn arguments(&mut self, args: &[Arg]) -> CResult<u32> {
+        for a in args {
+            match a {
+                Arg::Expr(x) => self.expr(x)?,
+                Arg::Spread(_) => return unsupported("spread arguments (จ2 step 3)"),
+            }
+        }
+        Ok(args.len() as u32)
+    }
+
+    fn call(&mut self, callee: &Expr, args: &[Arg], optional: bool) -> CResult<()> {
+        match &callee.kind {
+            ExprKind::Member { object, prop, optional: link } => {
+                self.expr(object)?;
+                if *link {
+                    self.optional_check(0);
+                }
+                match prop {
+                    MemberProp::Ident(i) => {
+                        let c = self.name_const(&i.name);
+                        self.emit(Op::GetMethodNamed(c));
+                    }
+                    MemberProp::Computed(k) => {
+                        self.expr(k)?;
+                        self.emit(Op::GetMethod);
+                    }
+                    MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
+                }
+            }
+            ExprKind::Ident(id) => {
+                let c = self.name_const(&id.name);
+                self.emit(Op::GetNameForCall(c));
+            }
+            // `(a.b)()` keeps `a` as this; other parentheses do not change the call.
+            ExprKind::Paren(inner) if matches!(strip_parens(inner).kind, ExprKind::Member { optional: false, .. }) => {
+                return self.call(strip_parens(inner), args, optional);
+            }
+            _ => {
+                self.expr(callee)?;
+                self.emit(Op::Undefined);
+            }
+        }
+        if optional {
+            // function this: check the function.
+            self.emit(Op::Swap);
+            self.optional_check(1);
+            self.emit(Op::Swap);
+        }
+        let n = self.arguments(args)?;
+        self.emit(Op::Call(n));
+        Ok(())
+    }
+
+    fn unary(&mut self, op: UnaryOp, arg: &Expr) -> CResult<()> {
+        match op {
+            UnaryOp::Delete => {
+                let inner = strip_parens(arg);
+                match &inner.kind {
+                    ExprKind::Ident(id) => {
+                        let c = self.name_const(&id.name);
+                        self.emit(Op::DeleteName(c));
+                    }
+                    ExprKind::Member { object, prop, optional: false } => {
+                        self.expr(object)?;
+                        match prop {
+                            MemberProp::Ident(i) => {
+                                let c = self.name_const(&i.name);
+                                self.emit(Op::Const(c));
+                            }
+                            MemberProp::Computed(k) => self.expr(k)?,
+                            MemberProp::Private(_) => return unsupported("private names"),
+                        }
+                        self.emit(Op::DeleteProp);
+                    }
+                    ExprKind::OptionalChain(chain) => {
+                        // `delete a?.b`: undefined-safe, true when short-circuited.
+                        self.optional_shorts.push(Vec::new());
+                        match &chain.kind {
+                            ExprKind::Member { object, prop, optional } => {
+                                self.expr(object)?;
+                                if *optional {
+                                    self.optional_check(0);
+                                }
+                                match prop {
+                                    MemberProp::Ident(i) => {
+                                        let c = self.name_const(&i.name);
+                                        self.emit(Op::Const(c));
+                                    }
+                                    MemberProp::Computed(k) => self.expr(k)?,
+                                    MemberProp::Private(_) => return unsupported("private names"),
+                                }
+                                self.emit(Op::DeleteProp);
+                            }
+                            _ => {
+                                self.expr(chain)?;
+                                self.emit(Op::Pop);
+                                self.emit(Op::True);
+                            }
+                        }
+                        let shorts = self.optional_shorts.pop().unwrap();
+                        let end = self.emit_jump(Op::Jump(0));
+                        for p in shorts {
+                            self.patch(p);
+                        }
+                        self.emit(Op::True);
+                        self.patch(end);
+                    }
+                    ExprKind::SuperMember(_) => return unsupported("super (จ2 step 4)"),
+                    _ => {
+                        self.expr(arg)?;
+                        self.emit(Op::Pop);
+                        self.emit(Op::True);
+                    }
+                }
+            }
+            UnaryOp::Void => {
+                self.expr(arg)?;
+                self.emit(Op::Pop);
+                self.emit(Op::Undefined);
+            }
+            UnaryOp::Typeof => {
+                if let ExprKind::Ident(id) = &strip_parens(arg).kind {
+                    let c = self.name_const(&id.name);
+                    self.emit(Op::GetNameOrUndefined(c));
+                } else {
+                    self.expr(arg)?;
+                }
+                self.emit(Op::Unary(UnOp::Typeof));
+            }
+            UnaryOp::Plus => {
+                self.expr(arg)?;
+                self.emit(Op::Unary(UnOp::Plus));
+            }
+            UnaryOp::Minus => {
+                self.expr(arg)?;
+                self.emit(Op::Unary(UnOp::Neg));
+            }
+            UnaryOp::BitNot => {
+                self.expr(arg)?;
+                self.emit(Op::Unary(UnOp::BitNot));
+            }
+            UnaryOp::Not => {
+                self.expr(arg)?;
+                self.emit(Op::Unary(UnOp::Not));
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluates the base parts of a simple target (13.15.2 step 1: before the right side).
+    fn target_base<'a>(&mut self, e: &'a Expr) -> CResult<Target<'a>> {
+        let e = strip_parens(e);
+        Ok(match &e.kind {
+            ExprKind::Ident(id) => Target::Name(self.name_const(&id.name)),
+            ExprKind::Member { object, prop, optional: false } => {
+                self.expr(object)?;
+                match prop {
+                    MemberProp::Ident(i) => Target::Named(self.name_const(&i.name)),
+                    MemberProp::Computed(k) => {
+                        self.expr(k)?;
+                        Target::Keyed
+                    }
+                    MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
+                }
+            }
+            ExprKind::SuperMember(_) => return unsupported("super (จ2 step 4)"),
+            // A call as a target (web compatibility): evaluated, then a ReferenceError.
+            ExprKind::Call { .. } => {
+                self.expr(e)?;
+                self.emit(Op::Pop);
+                let c = self.name_const("Invalid assignment target");
+                self.emit(Op::ThrowReferenceError(c));
+                Target::Name(c)
+            }
+            _ => return unsupported("this assignment target"),
+        })
+    }
+
+    fn pattern_target<'a>(&mut self, p: &'a Pattern) -> CResult<Target<'a>> {
+        match &p.kind {
+            PatKind::Ident(id) => Ok(Target::Name(self.name_const(&id.name))),
+            PatKind::Expr(e) => self.target_base(e),
+            _ => Ok(Target::Pattern(p)),
+        }
+    }
+
+    /// The target's parts on the stack, value on top -> value.
+    fn store(&mut self, t: &Target) -> CResult<()> {
+        match t {
+            Target::Name(c) => {
+                self.emit(Op::SetName(*c));
+            }
+            Target::Named(c) => {
+                self.emit(Op::SetPropNamed(*c));
+            }
+            Target::Keyed => {
+                self.emit(Op::SetProp);
+            }
+            Target::Pattern(p) => {
+                self.emit(Op::Dup);
+                self.assign_to_pattern(p)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The target's parts on the stack -> parts value (the current value, for compound forms).
+    fn load_keep(&mut self, t: &Target) -> CResult<()> {
+        match t {
+            Target::Name(c) => {
+                self.emit(Op::GetName(*c));
+            }
+            Target::Named(c) => {
+                self.emit(Op::Dup);
+                self.emit(Op::GetPropNamed(*c));
+            }
+            Target::Keyed => {
+                self.emit(Op::ToPropertyKey);
+                self.emit(Op::Dup2);
+                self.emit(Op::GetProp);
+            }
+            Target::Pattern(_) => return unsupported("a pattern in a compound assignment"),
+        }
+        Ok(())
+    }
+
+    fn parts(t: &Target) -> u32 {
+        match t {
+            Target::Name(_) | Target::Pattern(_) => 0,
+            Target::Named(_) => 1,
+            Target::Keyed => 2,
+        }
+    }
+
+    fn assign(&mut self, op: AssignOp, target: &Pattern, value: &Expr) -> CResult<()> {
+        let t = self.pattern_target(target)?;
+        let name_of = |p: &Pattern| match &p.kind {
+            PatKind::Ident(id) => Some(id.name.to_string()),
+            _ => None,
+        };
+        match op {
+            AssignOp::Assign => {
+                match name_of(target) {
+                    Some(n) => self.named_expr(value, &n)?,
+                    None => self.expr(value)?,
+                }
+                self.store(&t)?;
+            }
+            AssignOp::And | AssignOp::Or | AssignOp::Coalesce => {
+                self.load_keep(&t)?;
+                let j = self.emit_jump(match op {
+                    AssignOp::And => Op::JumpIfFalseKeep(0),
+                    AssignOp::Or => Op::JumpIfTrueKeep(0),
+                    _ => Op::JumpIfNotNullishKeep(0),
+                });
+                match name_of(target) {
+                    Some(n) => self.named_expr(value, &n)?,
+                    None => self.expr(value)?,
+                }
+                self.store(&t)?;
+                let end = self.emit_jump(Op::Jump(0));
+                self.patch(j);
+                // parts old -> old
+                for _ in 0..Self::parts(&t) {
+                    self.emit(Op::Swap);
+                    self.emit(Op::Pop);
+                }
+                self.patch(end);
+            }
+            _ => {
+                self.load_keep(&t)?;
+                self.expr(value)?;
+                self.emit(Op::Binary(assign_binop(op).unwrap()));
+                self.store(&t)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, op: UpdateOp, prefix: bool, arg: &Expr) -> CResult<()> {
+        let t = self.target_base(arg)?;
+        self.load_keep(&t)?;
+        self.emit(Op::ToNumeric);
+        let step = if op == UpdateOp::Inc { Op::Inc } else { Op::Dec };
+        if prefix {
+            self.emit(step);
+            self.store(&t)?;
+        } else {
+            // parts old -> old parts old
+            self.emit(Op::Dup);
+            match Self::parts(&t) {
+                0 => {}
+                1 => {
+                    self.emit(Op::Rot3);
+                }
+                _ => {
+                    self.emit(Op::Rot4);
+                }
+            }
+            self.emit(step);
+            self.store(&t)?;
+            self.emit(Op::Pop);
+        }
+        Ok(())
+    }
+
+    /// Assigns the value on the stack (and pops it) to an assignment target or pattern.
+    pub(crate) fn assign_to_pattern(&mut self, p: &Pattern) -> CResult<()> {
+        match &p.kind {
+            PatKind::Ident(id) => {
+                let c = self.name_const(&id.name);
+                self.emit(Op::SetName(c));
+                self.emit(Op::Pop);
+                Ok(())
+            }
+            PatKind::Expr(e) => {
+                // value -> parts value: evaluate the target's base after the value (for-in heads).
+                let t = self.target_base(e)?;
+                match Self::parts(&t) {
+                    0 => {}
+                    1 => {
+                        self.emit(Op::Swap);
+                    }
+                    _ => {
+                        // v o k -> o k v
+                        self.emit(Op::Rot3);
+                        self.emit(Op::Rot3);
+                    }
+                }
+                self.store(&t)?;
+                self.emit(Op::Pop);
+                Ok(())
+            }
+            _ => unsupported("destructuring (จ2 step 3)"),
+        }
+    }
+}

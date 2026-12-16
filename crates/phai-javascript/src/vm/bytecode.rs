@@ -106,6 +106,8 @@ pub enum Op {
     DeclareLet(u32),
     /// Creates an immutable binding (const).
     DeclareConst(u32),
+    /// The immutable, non-strict binding of a named function expression's own name (15.2.5).
+    DeclareFuncName(u32),
 
     // ---- scopes
     /// A new declarative environment inside the current one.
@@ -113,6 +115,15 @@ pub enum Op {
     PopScope,
     /// object -> (a with environment around the current one)
     PushWith,
+    /// Replaces the current scope by a copy of it (CreatePerIterationEnvironment, 14.7.4.4).
+    CopyScope,
+    /// value -> (the script's or eval's completion value so far)
+    SetCompletion,
+    /// -> (returns the completion value: the end of a script or eval)
+    ReturnCompletion,
+    /// The rest of FunctionDeclarationInstantiation after the parameters (10.2.11 steps 27-36:
+    /// the var environment, functions, the lexical environment).
+    BodyStart,
 
     // ---- properties
     /// obj key -> value
@@ -145,7 +156,7 @@ pub enum Op {
     CopyDataProperties,
     /// obj key function -> obj key function (SetFunctionName from the key; prefix 0 none, 1 get, 2 set)
     SetFunctionName(u8),
-    /// obj function -> obj function (the method's [[HomeObject]] is obj)
+    /// obj key function -> obj key function (the method's [[HomeObject]] is obj)
     SetHomeObject,
     /// obj proto -> obj (`__proto__: v` in a literal, B.3.1)
     SetProtoLiteral,
@@ -185,10 +196,14 @@ pub enum Op {
     JumpIfNotNullishKeep(u32),
     /// value -> value (jumps keeping it when null or undefined)
     JumpIfNullishKeep(u32),
+    /// value -> value (jumps keeping it when not undefined; pops it otherwise): defaults.
+    JumpIfNotUndefinedKeep(u32),
     /// value -> (returns from the frame)
     Return,
     /// value -> (throws)
     Throw,
+    /// Throws a ReferenceError with the message `consts[i]`.
+    ThrowReferenceError(u32),
     /// A safe point at a loop's back edge (collects if needed; checks the step budget).
     LoopHint,
 
@@ -235,6 +250,14 @@ pub enum Route {
     Pc { pc: u32, scopes: u32, pops: u32 },
     /// To the next finally out, with this route number there.
     Outer { finally_pc: u32, route: u32, scopes: u32, pops: u32 },
+}
+
+/// One finally block's routes: where a return goes when the finally ends (to the next finally
+/// out, or out of the function when `None`), and where each break or continue goes.
+#[derive(Clone, Default, Debug)]
+pub struct FinallyRoutes {
+    pub ret: Option<Route>,
+    pub jumps: Vec<Route>,
 }
 
 /// An exception handler: a throw at a pc in `start..end` goes to `handler` with the stack cut
@@ -296,7 +319,7 @@ pub struct Code {
     pub consts: Vec<Value>,
     pub functions: Vec<Rc<Code>>,
     pub handlers: Vec<Handler>,
-    pub routes: Vec<Vec<Route>>,
+    pub routes: Vec<FinallyRoutes>,
     pub decls: Decls,
     /// The function's name for its "name" property (SetFunctionName may give another).
     pub name: Option<StrRef>,
