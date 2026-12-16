@@ -216,3 +216,24 @@ fn private_names() {
     assert_eq!(run("class A { m() { return 1 } } class B extends A { m() { var s = super.m; return s.call(this) } } new B().m()"), "1");
     assert_eq!(run("var o = { x: 1, m() { super.x += 1; return this.x } }; Object.setPrototypeOf(o, { x: 10 }); o.m()"), "11");
 }
+
+#[test]
+fn eval_direct_and_indirect() {
+    assert_eq!(run("eval('1 + 2')"), "3");
+    assert_eq!(run("eval(5)"), "5");
+    assert_eq!(run("function f() { var x = 1; eval('var y = x + 1'); return y } f()"), "2");
+    assert_eq!(run("function f() { 'use strict'; eval('var y = 1'); return typeof y } f()"), "undefined");
+    assert_eq!(run("var x = 'g'; function f() { var x = 'l'; return [eval('x'), (0, eval)('x')].join() } f()"), "l,g");
+    assert_eq!(run("eval('let z = 1'); typeof z"), "undefined");
+    assert_eq!(run("eval('var w = 1'); delete w"), "true");
+    assert_eq!(run("eval('if (1) { 7 } else { 8 }')"), "7");
+    assert_eq!(run("function f() { let a = 1; { eval('var a = 2') } } f()"), "throw: SyntaxError: Identifier 'a' has already been declared");
+    assert_eq!(run("eval('new.target')"), "throw: SyntaxError: 'new.target' is only allowed in functions");
+    assert_eq!(run("function f() { return eval('new.target') } new f() !== undefined"), "true");
+    assert_eq!(run("class A { #x = 4; g() { return eval('this.#x') } } new A().g()"), "4");
+    assert_eq!(run("class A { x = eval('arguments') }; new A()").starts_with("throw: SyntaxError"), true);
+    assert_eq!(run("function f(a) { return eval('arguments[0]') } f(9)"), "9");
+    assert_eq!(run("eval('function q() { return 3 }'); q()"), "3");
+    let r = run("eval('(class { m() { return function* () {} } })')");
+    assert!(r.starts_with("Unsupported"), "{r}");
+}

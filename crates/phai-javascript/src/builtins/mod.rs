@@ -800,11 +800,19 @@ fn json_stringify(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>
 // ---------------------------------------------------------------------------- install
 
 /// Puts the built-ins on the realm's global object.
+fn global_eval(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    agent.perform_eval(arg(args, 0), false, false)
+}
+
 pub fn install(agent: &mut Agent) {
     let g = agent.global_object();
     let wc = Attrs::data(true, false, true);
     let i_op = agent.intrinsics.object_prototype;
     let i_fp = agent.intrinsics.function_prototype;
+
+    // eval (19.2.1): called by another name, an indirect eval.
+    let eval = agent.define_builtin(g, "eval", global_eval, 1);
+    agent.intrinsics.eval = eval;
 
     // Object
     let object = agent.intrinsics.object_constructor;

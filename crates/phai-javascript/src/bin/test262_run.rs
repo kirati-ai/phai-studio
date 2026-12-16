@@ -48,7 +48,8 @@ fn eval_script(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -
         Ok(v) => Ok(v),
         Err(ScriptError::Thrown(v)) => Err(v),
         Err(ScriptError::Syntax(e)) => Err(agent.syntax_error(&e.message)),
-        Err(ScriptError::Unsupported(u)) => Err(agent.syntax_error(&format!("unsupported: {u}"))),
+        // Not a SyntaxError (a test expecting one would pass): the whole run is unsupported.
+        Err(ScriptError::Unsupported(u)) => Err(agent.abort_unsupported(u)),
         Err(ScriptError::Aborted(w)) => Err(agent.range_error(w)),
     }
 }

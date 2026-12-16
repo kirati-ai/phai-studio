@@ -210,6 +210,8 @@ pub enum Op {
     // ---- calls
     /// function this arg1..argN -> result
     Call(u32),
+    /// func this args -> result: a call that is a direct eval when func is %eval%.
+    CallEval(u32),
     /// function this array -> result
     CallSpread,
     /// constructor arg1..argN -> result
@@ -388,6 +390,9 @@ pub struct Code {
     pub span: Span,
     /// Positions: (pc, source offset) at statement starts, for error messages.
     pub positions: Vec<(u32, u32)>,
+    /// A class field's initializer ([[ClassFieldInitializerName]] is set): a direct eval in
+    /// it may not use `arguments`.
+    pub field_init: bool,
     /// The collection when this code's constants were last traced (so many closures of one
     /// code trace it once).
     pub(crate) traced_in: AtomicU64,

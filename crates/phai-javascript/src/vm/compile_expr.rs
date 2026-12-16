@@ -491,7 +491,10 @@ impl<'h> Builder<'h> {
             self.optional_check(1);
             self.emit(Op::Swap);
         }
+        // A direct eval (13.3.6.1 step 6): the callee is the name `eval` (parentheses kept).
+        let direct_eval = !optional && matches!(&strip_parens(callee).kind, ExprKind::Ident(id) if &*id.name == "eval");
         match self.arguments(args)? {
+            Some(n) if direct_eval => self.emit(Op::CallEval(n)),
             Some(n) => self.emit(Op::Call(n)),
             None => self.emit(Op::CallSpread),
         };

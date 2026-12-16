@@ -59,6 +59,9 @@ pub struct VmState {
     pub step_budget: Option<u64>,
     /// Set when the script is being stopped (out of steps or memory): no handler catches.
     pub aborting: bool,
+    /// Set (with `aborting`) when code met inside the run asks for what the engine cannot do
+    /// yet (a direct eval's code, `$262.evalScript`): the host gets `ScriptError::Unsupported`.
+    pub unsupported: Option<String>,
     /// Where the stack was when the host entered the engine, and how much of it calls from
     /// Rust into JS (getters, callbacks: each a nested loop) may use before a RangeError.
     pub stack_base: usize,
@@ -197,6 +200,16 @@ impl Agent {
         if self.vm.frames.len() == base {
             self.vm.aborting = false;
         }
+        if r.is_err() {
+            if let Some(u) = self.vm.unsupported.take() {
+                if base > 0 {
+                    // Nested: the outer run stops too.
+                    self.vm.unsupported = Some(u.clone());
+                    self.vm.aborting = true;
+                }
+                return Err(ScriptError::Unsupported(u));
+            }
+        }
         match r {
             Ok(v) => Ok(v),
             Err(e) => {
@@ -302,6 +315,223 @@ impl Agent {
                 self.define_property_or_throw(global, key, PropertyDescriptor::data(Value::Undefined, true, true, false))?;
             }
             self.add_global_var_name(env, n);
+        }
+        Ok(())
+    }
+
+    /// Stops the whole run: what the code asks for is not there yet.
+    pub fn abort_unsupported(&mut self, why: String) -> Value {
+        self.vm.unsupported = Some(why);
+        self.vm.aborting = true;
+        Value::Undefined
+    }
+
+    /// PerformEval (19.2.1.1). `direct`: called by the name `eval` from the running frame,
+    /// whose code's strictness is `strict_caller`.
+    pub(crate) fn perform_eval(&mut self, x: Value, direct: bool, strict_caller: bool) -> JsResult<Value> {
+        let Value::String(s) = x else { return Ok(x) };
+        self.check_native_stack()?;
+        let src = self.heap.to_rust_string(s);
+        let realm = self.vm.realm;
+        let (outer, var_env, ctx) = if direct {
+            let (env, venv) = (self.frame().env, self.frame().var_env);
+            let this_env = self.this_environment(env);
+            let mut c = crate::EvalContext::default();
+            if let EnvKind::Function { function, home_object, .. } = &self.heap.env(this_env).kind {
+                c.new_target = true;
+                c.super_property = home_object.is_some();
+                if let ObjectKind::Function(j) = &self.heap.obj(*function).kind {
+                    c.super_call = matches!(j.code.kind, CodeKind::ClassConstructor { derived: true });
+                    c.no_arguments = j.code.field_init;
+                }
+            }
+            c.private_names = self.private_names_around(env);
+            (env, venv, Some(c))
+        } else {
+            (realm.global_env, realm.global_env, None)
+        };
+        // What is left of the stack the host allows: the parser and compiler get no more.
+        let used = if self.vm.stack_base == 0 { 0 } else { super::compile::stack_addr().abs_diff(self.vm.stack_base) };
+        let left = self.vm.max_stack_bytes.saturating_sub(used).max(16 * 1024);
+        let opts = crate::ParseOptions {
+            strict: direct && strict_caller,
+            annex_b: true,
+            max_stack_bytes: left.min(384 * 1024),
+            eval: ctx,
+        };
+        let program = match crate::parse_script(&src, &opts) {
+            Ok(p) => p,
+            Err(e) => return Err(self.syntax_error(&e.message)),
+        };
+        let strict = program.strict;
+        let code = match super::compile::compile_eval_within(&mut self.heap, &program, left) {
+            Ok(c) => Arc::new(c),
+            Err(u) => return Err(self.abort_unsupported(u.0)),
+        };
+        let lex_env = self.heap.alloc_env(Some(outer), EnvKind::Declarative);
+        let var_env = if strict { lex_env } else { var_env };
+        let base = self.vm.frames.len();
+        self.vm.frames.push(Frame {
+            code: code.clone(),
+            pc: 0,
+            base: self.vm.stack.len(),
+            env: lex_env,
+            var_env,
+            scopes: 0,
+            function: None,
+            args: Vec::new(),
+            completion: Value::Undefined,
+            construct_this: None,
+        });
+        if let Err(e) = self.eval_declaration_instantiation(&code, var_env, lex_env, strict) {
+            let f = self.vm.frames.pop().unwrap();
+            self.vm.stack.truncate(f.base);
+            return Err(e);
+        }
+        self.run(base)
+    }
+
+    /// The private names the classes around `env` declare, without the `#`.
+    fn private_names_around(&mut self, env: EnvRef) -> Vec<String> {
+        let mut refs = Vec::new();
+        let mut e = Some(env);
+        while let Some(env) = e {
+            let d = self.heap.env(env);
+            if matches!(d.kind, EnvKind::Declarative) {
+                for (k, b) in &d.bindings {
+                    if matches!(b.value, Some(Value::Symbol(_))) {
+                        refs.push(*k);
+                    }
+                }
+            }
+            e = d.outer;
+        }
+        let mut out = Vec::new();
+        for r in refs {
+            let t = self.heap.to_rust_string(r);
+            if let Some(n) = t.strip_prefix('#') {
+                out.push(n.to_string());
+            }
+        }
+        out
+    }
+
+    /// EvalDeclarationInstantiation (19.2.1.3).
+    fn eval_declaration_instantiation(&mut self, code: &Arc<Code>, var_env: EnvRef, lex_env: EnvRef, strict: bool) -> JsResult<()> {
+        let d = &code.decls;
+        let var_like: Vec<StrRef> = d.vars.iter().copied().chain(d.functions.iter().map(|f| f.0)).collect();
+        let global = match &self.heap.env(var_env).kind {
+            EnvKind::Global { .. } => Some(self.vm.realm.global_object),
+            _ => None,
+        };
+        if !strict {
+            if global.is_some() {
+                for &n in &var_like {
+                    if self.heap.env(var_env).bindings.contains_key(&n) {
+                        let text = self.heap.to_rust_string(n);
+                        return Err(self.syntax_error(&format!("Identifier '{text}' has already been declared")));
+                    }
+                }
+            }
+            // A var may not hoist past a lexical binding of the same name (step 3.d).
+            let mut this_env = self.heap.env(lex_env).outer;
+            while let Some(e) = this_env {
+                if e == var_env {
+                    break;
+                }
+                let data = self.heap.env(e);
+                if !matches!(data.kind, EnvKind::Object { .. }) {
+                    for &n in &var_like {
+                        if data.bindings.contains_key(&n) {
+                            let text = self.heap.to_rust_string(n);
+                            return Err(self.syntax_error(&format!("Identifier '{text}' has already been declared")));
+                        }
+                    }
+                }
+                this_env = data.outer;
+            }
+        }
+        let mut declared_functions: Vec<(StrRef, u32)> = Vec::new();
+        for &(n, idx) in d.functions.iter().rev() {
+            if declared_functions.iter().any(|f| f.0 == n) {
+                continue;
+            }
+            if let Some(g) = global {
+                let key = PropertyKey::String(n);
+                let ok = match self.get_own_property(g, key)? {
+                    None => self.is_extensible(g)?,
+                    Some(p) => p.configurable == Some(true) || (p.is_data() && p.writable == Some(true) && p.enumerable == Some(true)),
+                };
+                if !ok {
+                    let text = self.heap.to_rust_string(n);
+                    return Err(self.type_error(&format!("Cannot declare global function '{text}'")));
+                }
+            }
+            declared_functions.push((n, idx));
+        }
+        let mut declared_vars = Vec::new();
+        for &n in &d.vars {
+            if declared_functions.iter().any(|f| f.0 == n) || declared_vars.contains(&n) {
+                continue;
+            }
+            if let Some(g) = global {
+                let key = PropertyKey::String(n);
+                let ok = self.get_own_property(g, key)?.is_some() || self.is_extensible(g)?;
+                if !ok {
+                    let text = self.heap.to_rust_string(n);
+                    return Err(self.type_error(&format!("Cannot declare global variable '{text}'")));
+                }
+            }
+            declared_vars.push(n);
+        }
+        for &(n, is_const) in &d.lexicals {
+            if is_const {
+                self.env_create_immutable(lex_env, n, true);
+            } else {
+                self.env_create_mutable(lex_env, n, false);
+            }
+        }
+        for &(n, idx) in declared_functions.iter().rev() {
+            let f = self.make_function(code.functions[idx as usize].clone(), lex_env);
+            match global {
+                Some(g) => {
+                    // CreateGlobalFunctionBinding (9.1.1.4.18), D = true.
+                    let key = PropertyKey::String(n);
+                    let desc = match self.get_own_property(g, key)? {
+                        Some(p) if p.configurable != Some(true) => PropertyDescriptor { value: Some(Value::Object(f)), ..Default::default() },
+                        _ => PropertyDescriptor::data(Value::Object(f), true, true, true),
+                    };
+                    self.define_property_or_throw(g, key, desc)?;
+                    self.set_prop(g, key, Value::Object(f), false)?;
+                    self.add_global_var_name(var_env, n);
+                }
+                None => {
+                    if self.heap.env(var_env).bindings.contains_key(&n) {
+                        self.env_set_mutable(var_env, n, Value::Object(f), false)?;
+                    } else {
+                        self.env_create_mutable(var_env, n, true);
+                        self.env_initialize(var_env, n, Value::Object(f))?;
+                    }
+                }
+            }
+        }
+        for n in declared_vars {
+            match global {
+                Some(g) => {
+                    // CreateGlobalVarBinding (9.1.1.4.17), D = true.
+                    let key = PropertyKey::String(n);
+                    if !self.has_own_property(g, key)? && self.is_extensible(g)? {
+                        self.define_property_or_throw(g, key, PropertyDescriptor::data(Value::Undefined, true, true, true))?;
+                    }
+                    self.add_global_var_name(var_env, n);
+                }
+                None => {
+                    if !self.heap.env(var_env).bindings.contains_key(&n) {
+                        self.env_create_mutable(var_env, n, true);
+                        self.env_initialize(var_env, n, Value::Undefined)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1373,6 +1603,32 @@ impl Agent {
                             }
                             let v = self.call(f, this, &args)?;
                             self.push(v);
+                        }
+                    }
+                }
+                Op::CallEval(n) => {
+                    let at = self.vm.stack.len() - n as usize;
+                    let args = self.vm.stack.split_off(at);
+                    let this = self.pop();
+                    let f = self.pop();
+                    self.safe_point()?;
+                    if matches!(f, Value::Object(o) if o == self.intrinsics.eval) {
+                        let x = args.first().copied().unwrap_or(Value::Undefined);
+                        let strict = self.frame().code.strict;
+                        let v = self.perform_eval(x, true, strict)?;
+                        self.push(v);
+                    } else {
+                        match f {
+                            Value::Object(o) if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) => {
+                                self.enter_function(o, this, args, Value::Undefined, None)?;
+                            }
+                            _ => {
+                                if !self.is_callable(f) {
+                                    return Err(self.type_error("not a function"));
+                                }
+                                let v = self.call(f, this, &args)?;
+                                self.push(v);
+                            }
                         }
                     }
                 }

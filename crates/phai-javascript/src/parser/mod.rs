@@ -40,11 +40,29 @@ pub struct ParseOptions {
     /// The most stack the parser may use, in bytes, before it stops with a SyntaxError
     /// ("nested too deeply"). The default is safe on a 1 MiB thread stack.
     pub max_stack_bytes: usize,
+    /// The code of a direct eval (19.2.1.1 PerformEval steps 4-5): what the code around it
+    /// allows. `None` for a script, a module, or an indirect eval.
+    pub eval: Option<EvalContext>,
+}
+
+/// Where a direct eval's code is read: the early errors depend on the function around it.
+#[derive(Clone, Debug, Default)]
+pub struct EvalContext {
+    /// Inside a function (not an arrow's own): `new.target` may be used.
+    pub new_target: bool,
+    /// Inside a method (a function with a [[HomeObject]]): `super.x` may be used.
+    pub super_property: bool,
+    /// Inside a derived class's constructor: `super()` may be used.
+    pub super_call: bool,
+    /// Inside a class field's initializer: `arguments` is an error.
+    pub no_arguments: bool,
+    /// The private names the classes around it declare (without the `#`).
+    pub private_names: Vec<String>,
 }
 
 impl Default for ParseOptions {
     fn default() -> Self {
-        ParseOptions { strict: false, annex_b: true, max_stack_bytes: 384 * 1024 }
+        ParseOptions { strict: false, annex_b: true, max_stack_bytes: 384 * 1024, eval: None }
     }
 }
 
@@ -108,6 +126,7 @@ pub struct Parser<'a> {
     /// Parenthesized expressions that were a single identifier or member (valid
     /// assignment targets in parentheses) are kept as `Paren` nodes; nothing to record.
     stack_base: usize,
+    eval: Option<EvalContext>,
     max_stack: usize,
 }
 
@@ -142,6 +161,7 @@ impl<'a> Parser<'a> {
             export_locals: Vec::new(),
             stack_base: stack_addr(),
             max_stack: opts.max_stack_bytes,
+            eval: opts.eval.clone(),
         }
     }
 
@@ -444,6 +464,19 @@ impl<'a> Parser<'a> {
         self.tok = self.lx.next_token()?;
         let kind = if self.module { ProgramKind::Module } else { ProgramKind::Script };
         self.ctx = FnCtx { await_kw: self.module, ..FnCtx::default() };
+        let eval = self.eval.take();
+        if let Some(e) = &eval {
+            self.ctx.allow_new_target = e.new_target;
+            self.ctx.allow_super_prop = e.super_property;
+            self.ctx.allow_super_call = e.super_call;
+            self.ctx.no_arguments = e.no_arguments;
+            // The enclosing classes' names, as one class around the eval code.
+            let mut cls = scope::ClassScope::default();
+            for n in &e.private_names {
+                cls.declared.insert(n.as_str().into(), (scope::PrivKind::Field, false));
+            }
+            self.classes.push(cls);
+        }
         self.scopes.push(Scope::new(if self.module { scope::ScopeKind::Module } else { scope::ScopeKind::Script }));
         let body = if self.module {
             self.parse_module_items()?
@@ -458,7 +491,10 @@ impl<'a> Parser<'a> {
             self.check_module_exports()?;
         }
         // 15.7.1 AllPrivateIdentifiersValid: no class is left to declare a private name used.
-        // (Each class checks its own on closing; nothing to do at the top.)
+        // (Each class checks its own on closing; a direct eval's code, against the names around it.)
+        if eval.is_some() {
+            self.close_class()?;
+        }
         Ok(Program { kind, body, strict: self.strict, span: Span::new(0, self.src.len() as u32) })
     }
 

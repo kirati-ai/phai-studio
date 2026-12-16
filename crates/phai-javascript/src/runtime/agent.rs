@@ -70,6 +70,8 @@ pub struct Intrinsics {
     pub array_iterator_prototype: ObjRef,
     pub string_iterator_prototype: ObjRef,
     pub array_values: ObjRef,
+    /// %eval%: a call of it by the name `eval` is a direct eval.
+    pub eval: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -181,6 +183,7 @@ impl Agent {
             array_iterator_prototype: object_prototype,
             string_iterator_prototype: object_prototype,
             array_values: object_prototype,
+            eval: object_prototype,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -195,6 +198,7 @@ impl Agent {
             realm: crate::vm::interp::Realm { global_object, global_env },
             step_budget: None,
             aborting: false,
+            unsupported: None,
             stack_base: 0,
             max_stack_bytes: 512 * 1024,
         };
@@ -425,6 +429,7 @@ impl Agent {
             i.array_iterator_prototype.0,
             i.string_iterator_prototype.0,
             i.array_values.0,
+            i.eval.0,
             n.empty.0,
             self.root_shape.0,
         ];

@@ -206,6 +206,7 @@ impl<'h> Builder<'h> {
             length,
             span,
             positions: self.positions,
+            field_init: false,
             traced_in: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -1180,15 +1181,20 @@ impl<'h> Builder<'h> {
 
 /// The top-level declarations of a script (for GlobalDeclarationInstantiation, 16.1.7).
 pub fn compile_script(heap: &mut Heap, program: &Program) -> CResult<Code> {
-    compile_top(heap, program, CodeKind::Script)
+    compile_top(heap, program, CodeKind::Script, MAX_COMPILE_STACK)
 }
 
 /// The code of an eval (19.2.1.1 PerformEval's body; EvalDeclarationInstantiation is native).
 pub fn compile_eval(heap: &mut Heap, program: &Program) -> CResult<Code> {
-    compile_top(heap, program, CodeKind::Eval)
+    compile_top(heap, program, CodeKind::Eval, MAX_COMPILE_STACK)
 }
 
-fn compile_top(heap: &mut Heap, program: &Program, kind: CodeKind) -> CResult<Code> {
+/// An eval's code, compiled with at most `left` bytes of stack (what the host has left).
+pub(crate) fn compile_eval_within(heap: &mut Heap, program: &Program, left: usize) -> CResult<Code> {
+    compile_top(heap, program, CodeKind::Eval, left)
+}
+
+fn compile_top(heap: &mut Heap, program: &Program, kind: CodeKind, left: usize) -> CResult<Code> {
     let mut decls = Decls::default();
     let mut vnames = Vec::new();
     let mut fns = Vec::new();
@@ -1213,6 +1219,8 @@ fn compile_top(heap: &mut Heap, program: &Program, kind: CodeKind) -> CResult<Co
         }
     }
     let mut b = Builder::new(heap, kind, program.strict);
+    // The stack grows down: a base above here leaves `left` bytes before the guard stops.
+    b.stack_base = stack_addr() + MAX_COMPILE_STACK.saturating_sub(left);
     for func in fns {
         let idx = b.compile_function_code(func, CodeKind::Normal)?;
         let n = b.name_ref(&func.id.as_ref().unwrap().name);
@@ -1266,5 +1274,7 @@ pub(crate) fn compile_field_init(heap: &mut Heap, value: &Expr, name: Option<&st
     }
     b.emit(Op::Return);
     let decls = Decls { simple_params: true, ..Decls::default() };
-    Ok(b.finish(decls, None, 0, span, false, false))
+    let mut code = b.finish(decls, None, 0, span, false, false);
+    code.field_init = true;
+    Ok(code)
 }

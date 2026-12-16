@@ -32,7 +32,7 @@ pub mod vm;
 mod unicode_tables;
 
 pub use error::{Span, SyntaxError};
-pub use parser::ParseOptions;
+pub use parser::{EvalContext, ParseOptions};
 
 /// Parses `source` as a Script (16.1). `options.strict` starts it in strict mode code.
 pub fn parse_script(source: &str, options: &ParseOptions) -> Result<ast::Program, SyntaxError> {
