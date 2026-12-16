@@ -40,7 +40,7 @@ use crate::flex::own_box;
 use crate::fragment::{ChildFragment, Fragment};
 use crate::geom::{Au, Direction, LogicalRect, LogicalSide, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalSize, WritingMode};
 use crate::positioned::{finish_box, place_in_containing_block, ContainingBlock, FoundOutOfFlow, OutOfFlow};
-use crate::sizing::{clamp, intrinsic_content_sizes, intrinsic_contribution, used_aspect_ratio, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing};
+use crate::sizing::{clamp, intrinsic_content_sizes, used_aspect_ratio, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing};
 use crate::style::{
     AlignSafety, AutoTracks, ContentAlignment, ContentPosition, DisplayInner, GridAreas, GridLine, GridTemplate, StyleSource,
     Position, RepeatCount, SelfAlignment, SelfPosition, Size, TrackBreadth, TrackComponent, TrackSize,
@@ -600,6 +600,8 @@ struct Grid {
     edge: [(f64, f64); 2],
     /// Where each track starts and its size, in this grid's content box, once known.
     lines: [Option<Vec<(f64, f64)>>; 2],
+    /// The definite size of the content box in each own axis, if any.
+    definite: [Option<f64>; 2],
 }
 
 impl Grid {
@@ -745,6 +747,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             rev,
             edge: [(0.0, 0.0); 2],
             lines: [None, None],
+            definite: sizes.base,
         });
         self.place(gi, style.grid_auto_flow().column, style.grid_auto_flow().dense);
         // Subgrids among the items.
@@ -2050,7 +2053,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             // max track sizing function had that size and all other rows were infinite"): their
             // sum when all are definite (or the area once the rows are sized), else none, and it
             // sizes itself in the initial containing block's.
-            space.available_block = self.row_estimate(g, i).map(au);
+            space.available_block = self.orth_row_space(g, i).map(au);
             // Stretched only into columns already sized: while they are being sized there is no
             // area yet, and the initial containing block's width would make the column as wide
             // (WPT grid-self-alignment-stretch-013..016).
@@ -2082,6 +2085,52 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             }
         }
         Some(sum + gr.gap[ROW] * (e - s).saturating_sub(1) as f64)
+    }
+
+    /// The block space an orthogonal item `i` sizes itself in while the rows are not sized:
+    /// its rows when all are fixed (`row_estimate`); else, when the grid's own block size is
+    /// definite, that size shared out as the rows would be (fixed rows their size, the `fr`
+    /// rows the rest by their factors, or all the rest to the item's rows when any is auto),
+    /// as browsers do (WPT standalone-axis-size-010..013, grid-with-orthogonal-child-within-
+    /// flexbox); else `None` (the initial containing block's, css-writing-modes-4 §7.3).
+    fn orth_row_space(&self, g: usize, i: usize) -> Option<f64> {
+        if let Some(v) = self.row_estimate(g, i) {
+            return Some(v);
+        }
+        let gr = &self.g[g];
+        let block = gr.definite[ROW]?;
+        let (s, e) = gr.items[i].area[ROW];
+        let n = gr.count[ROW];
+        let open = (0..n).filter(|&t| !gr.collapsed[ROW][t]).count();
+        let mut fixed = 0.0;
+        let mut fr = 0.0;
+        let mut auto = false;
+        for t in (0..n).filter(|&t| !gr.collapsed[ROW][t]) {
+            match Track::new(gr.track_size(ROW, t), None) {
+                tr if tr.flex().is_some() => fr += tr.flex().unwrap_or(0.0),
+                Track { max: MaxFn::Fixed(v), .. } => fixed += v,
+                _ => auto = true,
+            }
+        }
+        let rest = (block - fixed - gr.gap[ROW] * open.saturating_sub(1) as f64).max(0.0);
+        let mut sum = 0.0;
+        let mut own_auto = false;
+        for t in (s..e).filter(|&t| !gr.collapsed[ROW][t]) {
+            match Track::new(gr.track_size(ROW, t), None) {
+                tr if tr.flex().is_some() => {
+                    if !auto && fr > 0.0 {
+                        sum += rest * tr.flex().unwrap_or(0.0) / fr.max(1.0);
+                    }
+                }
+                Track { max: MaxFn::Fixed(v), .. } => sum += v,
+                _ => own_auto = true,
+            }
+        }
+        if own_auto {
+            sum = rest + sum;
+        }
+        let spanned = (s..e).filter(|&t| !gr.collapsed[ROW][t]).count();
+        Some(sum + gr.gap[ROW] * spanned.saturating_sub(1) as f64)
     }
 
     fn icb_inline(&self, wm: WritingMode) -> Au {

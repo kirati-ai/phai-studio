@@ -415,3 +415,31 @@ fn an_orthogonal_foreign_grid_item_fits_its_fixed_row() {
     let r = s.layout(800, 600);
     assert_eq!((r[&g].2, r[&it].2, r[&it].3), (200.0, 200.0, 100.0));
 }
+
+#[test]
+fn an_orthogonal_foreign_grid_item_sizes_itself_in_the_grids_definite_height() {
+    // grid-with-orthogonal-child-within-flexbox: a grid 100 px tall with an auto row; a
+    // vertical-rl item of two 100 px words (lines 50 px across) is two lines, 100 wide, not one
+    // line in the initial containing block's 600.
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let grid = Style { display_inner: DisplayInner::Grid, width: Size::MaxContent, height: Size::px(100), ..Style::default() };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid);
+    s.tree.append_child(s.root, g);
+    let it = s.tree.add_foreign(Style { writing_mode: vrl, ..Style::default() });
+    s.tree.append_child(g, it);
+    s.host.boxes.insert(it, Words { words: 2, word: 100, line: 50 });
+    let r = s.layout(800, 600);
+    assert_eq!((r[&g].2, r[&it].2), (100.0, 100.0));
+    // standalone-axis-size-010: four 1fr rows in 100 px: the item in the first, 25 px, holds one
+    // 25 px word a line: four lines 25 across, 100 wide.
+    let grid = Style { display_inner: DisplayInner::Grid, width: Size::MaxContent, height: Size::px(100), grid_template_rows: GridTemplate::sizes(&[TrackSize::fr(1.0); 4]), ..Style::default() };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid);
+    s.tree.append_child(s.root, g);
+    let it = s.tree.add_foreign(Style { writing_mode: vrl, ..Style::default() });
+    s.tree.append_child(g, it);
+    s.host.boxes.insert(it, Words { words: 4, word: 25, line: 25 });
+    let r = s.layout(800, 600);
+    assert_eq!((r[&g].2, r[&it].2), (100.0, 100.0));
+}
