@@ -2066,6 +2066,17 @@ pub static THAI: &[(&str, &str)] = &[
     ("{0} is not a file here", "{0} ไม่ใช่ไฟล์ที่มีอยู่ที่นี่"),
     ("{0}, line {1}, column {2}", "{0} บรรทัด {1} คอลัมน์ {2}"),
     ("{0} could not be read: {1}", "อ่าน {0} ไม่ได้: {1}"),
+    // Search (search.phf), Git Changes (git_changes.phf)
+    ("Go", "ไป"),
+    ("{0}\n\nOpening a file waits for the IDE's editor on this system.", "{0}\n\nการเปิดไฟล์รอตัวแก้โค้ดของ IDE บนระบบนี้"),
+    ("Git Changes", "การเปลี่ยนแปลงใน Git"),
+    ("Reading the repository...", "กำลังอ่าน repository..."),
+    ("{0} files changed: the first {1} are shown", "มี {0} ไฟล์ที่เปลี่ยน: แสดง {1} ไฟล์แรก"),
+    ("… {0} more lines", "… อีก {0} บรรทัด"),
+    ("… more lines", "… ยังมีบรรทัดต่อ"),
+    ("{0} cannot be read", "อ่าน {0} ไม่ได้"),
+    ("The files chosen go in the next commit", "ไฟล์ที่เลือกจะเข้าไปใน commit ถัดไป"),
+    ("The files chosen come out of the next commit", "ไฟล์ที่เลือกจะออกจาก commit ถัดไป"),
 ];
 
 /// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.

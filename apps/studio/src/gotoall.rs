@@ -29,23 +29,8 @@ pub struct Item {
     pub at: Option<(u32, u32)>,
 }
 
-/// How well `name` matches `query`: none when it does not; higher is better - its start, a word's
-/// start, then anywhere; every letter of the query in order counts as a weak match.
-pub fn score(name: &str, query: &str) -> Option<i32> {
-    let (n, q) = (name.to_lowercase(), query.trim().to_lowercase());
-    if q.is_empty() {
-        return Some(0);
-    }
-    if n.starts_with(&q) {
-        return Some(300 - n.len() as i32);
-    }
-    if let Some(i) = n.find(&q) {
-        let word_start = i == 0 || !n[..i].chars().last().is_some_and(char::is_alphanumeric);
-        return Some(if word_start { 200 } else { 100 } - n.len() as i32);
-    }
-    let mut it = n.chars();
-    q.chars().all(|c| it.any(|x| x == c)).then_some(10 - n.len() as i32)
-}
+/// How well a name matches what is typed (search.rs, built on every system).
+pub use crate::search::score;
 
 struct Dialog {
     query: HWND,

@@ -126,8 +126,12 @@ mod qr;
 mod phone;
 #[cfg(windows)]
 mod devices;
-#[cfg(windows)]
+// Search (Ctrl+Q): a form of Studio's own (search.phf), on Windows and Linux
+#[cfg_attr(not(windows), allow(dead_code))]
 mod search;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/search_ui.rs")]
+mod search_ui;
 #[cfg(windows)]
 mod winlayout;
 #[cfg(windows)]
@@ -292,6 +296,21 @@ fn main() {
             output_ui::OutputUi::run(out);
             return;
         }
+        // `--search [WORDS]`: Search alone (Ctrl+Q in the IDE), over the Options pages and the files of the folder it
+        // runs in (the IDE's menu commands wait for the IDE); an Options page chosen opens Options there, a file
+        // chosen is said (opening it waits for the IDE's editor)
+        if let Some(i) = args.iter().position(|a| a == "--search") {
+            let typed = args.get(i + 1).filter(|a| !a.starts_with("--")).cloned().unwrap_or_default();
+            let here = std::env::current_dir().unwrap_or_default();
+            let files = search::files_under(&here, search::FILES_MOST);
+            let all = search::pages_and_files(Some((&here, files)));
+            match search::test_pick(&all) {
+                Some(Some(t)) => println!("chosen: {t:?}"),
+                Some(None) => println!("chosen: nothing"),
+                None => search_ui::SearchUi::run(search::Search::alone(all, &typed)),
+            }
+            return;
+        }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the
         // command-line modes above are said by `--help`
         if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -299,7 +318,7 @@ fn main() {
             println!("phai-studio [--thai]: the start window (New Project, Options, About)");
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
             println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
-            println!("            --output [FILE], --output-test N");
+            println!("            --output [FILE], --output-test N, --search [WORDS]");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");

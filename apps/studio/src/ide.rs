@@ -836,6 +836,39 @@ const ID_EXT_TOOL: i32 = 3600;
 /// `--lsp-try LINE:COL`: hover, then completion, asked there of the open file's server.
 const ID_LSP_TRY: i32 = 2951;
 
+/// Every command of `menu`, with the way to it: `&` taken out, the shortcut apart - what Search and the key map
+/// offer. Greyed ones and separators left out; `usable` says which commands can be used now.
+fn menu_commands(menu: wm::HMENU, usable: &dyn Fn(i32) -> bool) -> Vec<search::Found> {
+    fn walk(menu: wm::HMENU, path: &str, usable: &dyn Fn(i32) -> bool, out: &mut Vec<search::Found>) {
+        unsafe {
+            for i in 0..wm::GetMenuItemCount(Some(menu)).max(0) {
+                let mut buf = [0u16; 256];
+                let n = wm::GetMenuStringW(menu, i as u32, Some(&mut buf), wm::MF_BYPOSITION);
+                let text = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+                if text.is_empty() {
+                    continue;
+                }
+                let (words, keys) = text.split_once('\t').unwrap_or((&text, ""));
+                let words = search::plain(words).trim_end_matches("...").trim().to_string();
+                let sub = wm::GetSubMenu(menu, i);
+                if !sub.is_invalid() {
+                    let deeper = if path.is_empty() { words } else { format!("{path} > {words}") };
+                    walk(sub, &deeper, usable, out);
+                    continue;
+                }
+                let id = wm::GetMenuItemID(menu, i);
+                if id == u32::MAX || id == 0 || !usable(id as i32) {
+                    continue;
+                }
+                out.push(search::Found { name: words, place: path.to_string(), keys: keys.to_string(), target: search::Target::Command(id as i32) });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(menu, "", usable, &mut out);
+    out
+}
+
 fn find_in_tree(root: &Path, what: &str, case: bool, max: usize) -> Vec<phai_editor::lsp::Location> {
     const KINDS: [&str; 10] = ["rs", "toml", "css", "phf", "phaiform", "md", "txt", "json", "sql", "html"];
     let mut found = Vec::new();
@@ -4647,21 +4680,22 @@ impl Studio {
     }
 
     /// Search (Ctrl+Q): every menu command usable now, every Options page and the project's files,
-    /// by name; the one chosen done - run, opened.
+    /// by name; the one chosen done - run, opened. The window is search.phf (search.rs).
     fn feature_search(&mut self, query: &str) {
         let now = avail::Now::of(self);
         let menu = unsafe { wm::GetMenu(self.hwnd) };
-        let mut all = search::commands(menu, &|id| now.enabled(id) && id != ID_SEARCH);
-        for (i, (group, page)) in options::pages().into_iter().enumerate() {
-            all.push(search::Found { name: page.to_string(), place: group.to_string(), keys: String::new(), target: search::Target::Options(i) });
-        }
-        if let Some((root, files)) = self.solution_files() {
-            for f in files {
-                let place = f.parent().and_then(|p| p.strip_prefix(&root).ok()).map(|p| p.display().to_string()).unwrap_or_default();
-                all.push(search::Found { name: f.file_name().unwrap_or_default().to_string_lossy().to_string(), place, keys: String::new(), target: search::Target::File(f) });
+        let mut all = menu_commands(menu, &|id| now.enabled(id) && id != ID_SEARCH);
+        let files = self.solution_files();
+        all.extend(search::pages_and_files(files.as_ref().map(|(root, f)| (root.as_path(), f.clone()))));
+        // `PHAI_SEARCH_TEST=words`: the best five printed, the best one taken, no window shown
+        let chosen = match search::test_pick(&all) {
+            Some(first) if std::env::var_os("PHAI_ASK_SHOT").is_none() => first,
+            _ => {
+                let typed = std::env::var("PHAI_SEARCH_TEST").unwrap_or_else(|_| query.to_string());
+                search_ui::SearchUi::show_dialog_for(self.hwnd, search::Search::new(all, &typed)).1.and_then(|s| s.chosen)
             }
-        }
-        match search::run(self.hwnd, all, query) {
+        };
+        match chosen {
             Some(search::Target::Command(id)) => unsafe {
                 let _ = wm::PostMessageW(Some(self.hwnd), wm::WM_COMMAND, WPARAM(id as usize), LPARAM(0));
             },
@@ -4678,25 +4712,11 @@ impl Studio {
         }
     }
 
-    /// The solution's folder and its files that Studio opens - for Go to All and Search.
+    /// The project's files Search and Go to All offer: under the solution's folder, at most search::FILES_MOST.
     fn solution_files(&self) -> Option<(PathBuf, Vec<PathBuf>)> {
         let root = self.doc.path.as_deref().and_then(cargo::workspace_of).or_else(|| std::env::current_dir().ok())?;
         let root = std::path::absolute(if root.as_os_str().is_empty() { Path::new(".") } else { &root }).unwrap_or(root);
-        let mut files = Vec::new();
-        let mut stack = vec![root.clone()];
-        while let Some(d) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&d) else { continue };
-            for p in rd.flatten().map(|e| e.path()) {
-                let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                if p.is_dir() {
-                    if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                        stack.push(p);
-                    }
-                } else if phai_form::is_form(&p) || p.extension().is_some_and(|e| ["rs", "toml", "css", "md"].contains(&e.to_string_lossy().as_ref())) {
-                    files.push(p);
-                }
-            }
-        }
+        let files = search::files_under(&root, search::FILES_MOST);
         Some((root, files))
     }
 
@@ -10132,7 +10152,7 @@ impl Studio {
             },
             ID_KEYMAP => {
                 let menu = unsafe { wm::GetMenu(self.hwnd) };
-                let mut all = search::commands(menu, &|id| id != ID_KEYMAP);
+                let mut all = menu_commands(menu, &|id| id != ID_KEYMAP);
                 // The recent files and projects change: not commands to give a key.
                 all.retain(|f| !f.place.contains(t("Recent Files")) && !f.place.contains(t("Recent Projects")));
                 keymap::run(self.hwnd, all);

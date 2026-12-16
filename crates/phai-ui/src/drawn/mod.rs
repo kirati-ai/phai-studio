@@ -273,6 +273,12 @@ pub trait Program {
     fn clicked(&mut self, c: &Control<'static>);
     /// A key was typed.
     fn key(&mut self, _k: Key) {}
+    /// A key pressed while control `id` has the keyboard, before the control has it: its KeyDown, the program's
+    /// (Alt held: `alt`). True when the program kept it from the control (`e.set_handled()`: an arrow in a
+    /// search box that moves the choice in the list under it).
+    fn key_down(&mut self, _id: &str, _k: Key, _alt: bool) -> bool {
+        false
+    }
     /// Ctrl with function key F`n` (Shift too when `shift`), before anything else hears it: true when the
     /// program took it (สารไผ่'s Ctrl+F2 for a category). Not taken, it is told as the plain [`Key::F`], as it
     /// was before phai-app knew Ctrl with a function key (a browser's Ctrl+F5 reloads as F5 does).
@@ -793,6 +799,13 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
         return true;
     }
     let focus = prog.live().focus.clone();
+    // the control with the keyboard hears the key first (its KeyDown), and may keep it (Tab moves on before it, as
+    // a dialog's controls are passed on Windows)
+    if let Some(id) = focus.as_deref() {
+        if prog.key_down(id, k, false) {
+            return true;
+        }
+    }
     // a card with the keyboard (a panel the program hears a Click of): Space clicks it, an arrow chooses the card
     // beside it (clicked, the keyboard with it; past the last the first, as round choices go), as on Windows
     if let Some(at) = focus.as_deref().and_then(|f| form.get(f)).filter(|c| c.kind == phai_surface::Kind::Panel && !c.on_click.is_empty()) {

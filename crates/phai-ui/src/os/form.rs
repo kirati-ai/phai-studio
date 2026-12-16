@@ -800,6 +800,46 @@ pub fn on(h: HWND, event: &str, f: impl FnMut() + 'static) {
     });
 }
 
+thread_local! {
+    /// The key being told to a control's KeyDown ([`key_down`]): its code, Ctrl, Shift, Alt; and whether the
+    /// program's method kept it from the control (`e.set_handled()`).
+    static KEY_NOW: std::cell::Cell<Option<(u16, bool, bool, bool)>> = const { std::cell::Cell::new(None) };
+    static KEY_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with each key pressed while control `h` has the keyboard - its KeyDown, as on Windows: `e.key` is
+/// Windows' code for it (0x26 Up, 0x0D Enter, 0x41 A), `e.set_handled()` keeps it from the control (an arrow in a
+/// search box that moves the choice in the list under it, not the caret). Only `keydown` is heard on Linux yet: a
+/// key's going up is not told by the window (`keyup` and the others are left alone).
+pub fn on_key(h: HWND, event: &str, mut f: impl FnMut(&crate::os::events::KeyEventArgs) + 'static) {
+    if event != "keydown" {
+        return;
+    }
+    on(h, "keydown", move || {
+        // told only by [`key_down`]: a key the program raised itself has no key
+        let Some((key, ctrl, shift, alt)) = KEY_NOW.with(|k| k.get()) else { return };
+        let a = crate::os::events::KeyEventArgs { key, ctrl, shift, alt, ..Default::default() };
+        f(&a);
+        if a.handled() {
+            KEY_KEPT.with(|k| k.set(true));
+        }
+    });
+}
+
+/// A key pressed while `h` has the keyboard: its KeyDown run, if it has one. (whether it has one, whether the
+/// program kept the key from the control).
+pub(crate) fn key_down(h: HWND, key: u16, ctrl: bool, shift: bool, alt: bool) -> (bool, bool) {
+    if key == 0 || !WORLD.with(|w| w.borrow().handlers.contains_key(&(h.0, "keydown".to_string()))) {
+        return (false, false);
+    }
+    KEY_NOW.with(|k| k.set(Some((key, ctrl, shift, alt))));
+    KEY_KEPT.with(|k| k.set(false));
+    // at once, not after another method: what it answers decides whether the control has the key
+    run_program(|| run_one(&(h.0, "keydown".to_string())));
+    KEY_NOW.with(|k| k.set(None));
+    (true, KEY_KEPT.with(|k| k.replace(false)))
+}
+
 /// Runs what `h` does on `event`, if anything. Raised by the program's own code while one of its methods
 /// runs (a tab chosen by `select_tab` in a button's method), it runs once that method is done: the
 /// program's methods never run inside one another, as each borrows the program.

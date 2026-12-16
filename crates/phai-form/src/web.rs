@@ -928,10 +928,12 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
                 continue;
             }
             let Some(browser) = hook_event(e) else { continue };
-            // phai-ui-os hears clicks, choices and typing (step ล1), and a row of a list, grid or tree, or a text
-            // box, double-clicked (a build's line in Output); keys and the mouse come later
+            // phai-ui-os hears clicks, choices and typing (step ล1), a row of a list, grid or tree, or a text box,
+            // double-clicked (a build's line in Output), and a key pressed on a control (KeyDown: Search's arrows in
+            // its box); a key's going up, a letter's KeyPress and the mouse come later
             let rows = matches!(c.kind, Kind::List | Kind::ListBox | Kind::CheckedList | Kind::Grid | Kind::Tree | Kind::Edit | Kind::Textarea);
-            if os && !(matches!(spec.args, Args::None) && (matches!(browser, "click" | "change" | "input") || (browser == "dblclick" && rows))) {
+            let keyed = browser == "keydown" && matches!(spec.args, Args::Key);
+            if os && !keyed && !(matches!(spec.args, Args::None) && (matches!(browser, "click" | "change" | "input") || (browser == "dblclick" && rows))) {
                 continue;
             }
             if !matches!(spec.source, Source::Hook(_) | Source::Command(_)) && e != "text_changed" {

@@ -205,6 +205,17 @@ bounds = [320, 70, 70, 60]
         assert!(code.contains("form::on(ui.text.hwnd(), \"dblclick\", call(&me, |e: &mut E, ui: &OutUi| e.line_opened(ui)));"), "{code}");
     }
 
+    /// A text box's KeyDown on Linux (Search's arrows in its box move the choice in the list), as on Windows; its
+    /// KeyUp and KeyPress are not heard there yet, so they are not wired.
+    #[test]
+    fn a_text_box_s_key_down_on_linux() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"Find\"\ntitle = \"Find\"\nsize = [300, 200]\n\n[[control]]\nkind = \"edit\"\nid = \"query\"\nbounds = [0, 0, 300, 26]\n[control.events]\nkey_down = \"query_key_down\"\nkey_up = \"query_key_up\"\nkey_press = \"query_key_press\"\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("form::on_key(ui.query.hwnd(), \"keydown\", call_with(&me, |e: &mut E, ui: &FindUi, a: &phai_ui::events::KeyEventArgs| e.query_key_down(ui, a)));"), "{code}");
+        assert!(!code.contains("\"keyup\"") && !code.contains("on_key_press"), "{code}");
+        assert!(code.contains("fn query_key_up(&mut self, ui: &FindUi, e: &phai_ui::events::KeyEventArgs) {}"), "the method is there, for the code to build on both: {code}");
+    }
+
     #[test]
     fn a_windows_form_for_linux() {
         let f = FormFile::parse(FORM).expect("the form");

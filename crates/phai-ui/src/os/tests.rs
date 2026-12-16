@@ -412,6 +412,42 @@ fn cards_are_chosen_by_the_keyboard() {
     assert!(!xs.is_empty() && hi - lo < 100 && lo >= 200, "the mark on c alone (x {lo} to {hi} of {})", with.w);
 }
 
+/// A text box's KeyDown, as on Windows (Studio's Search: Up and Down in its box move the choice in the list under
+/// it): the program hears each key with Windows' code for it, before the box; a key it keeps (`set_handled`) never
+/// reaches the box, one it lets go is typed; a box with no KeyDown types as before; Tab still moves on.
+#[test]
+fn a_text_box_hears_its_keys_first() {
+    use crate::drawn::{Key, Program};
+    let (_win, area) = window();
+    let query = TextBox(form::control(area, "edit", "query", "", "", place()));
+    let plain = TextBox(form::control(area, "edit", "plain", "", "", Place { y: 60, ..place() }));
+    let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let h = heard.clone();
+    form::on_key(query.hwnd(), "keydown", move |e| {
+        h.borrow_mut().push((e.key, e.ctrl, e.shift));
+        if matches!(e.key, 0x26 | 0x28) {
+            e.set_handled();
+        }
+    });
+    // only KeyDown is heard on Linux yet: a KeyUp asked for is not wired, and nothing breaks
+    form::on_key(query.hwnd(), "keyup", |_| panic!("no KeyUp on Linux yet"));
+    let mut os = crate::os::Os::new();
+    os.tick();
+    os.live_mut().focus = Some("query".into());
+    for k in [Key::Char('a'), Key::Up, Key::Down, Key::Char('B'), Key::Ctrl('c', false), Key::F(5)] {
+        crate::drawn::key(&mut os, k, None);
+    }
+    assert_eq!(*heard.borrow(), [(0x41, false, false), (0x26, false, false), (0x28, false, false), (0x42, false, true), (0x43, true, false), (0x74, false, false)]);
+    assert_eq!(os.as_program(|| query.text()), "aB", "the letters typed; the arrows kept from the box");
+    os.live_mut().focus = Some("plain".into());
+    crate::drawn::key(&mut os, Key::Char('x'), None);
+    assert_eq!(os.as_program(|| plain.text()), "x");
+    assert_eq!(heard.borrow().len(), 6, "another box's keys are its own");
+    os.live_mut().focus = Some("query".into());
+    crate::drawn::key(&mut os, Key::Tab, None);
+    assert_eq!(os.live().focus.as_deref(), Some("plain"), "Tab moves on before a KeyDown hears it");
+}
+
 /// A log's text area (Studio's Output): words added at the end cost what they are (100,000 lines a line at a time
 /// in well under a second), the caret after them; WordWrap off leaves its lines unwrapped; double-clicked, its
 /// DoubleClick is heard and the caret says which line.

@@ -1,0 +1,55 @@
+# Phai Studio form - docs/phaiform.md
+# Search (Ctrl+Q), as Visual Studio's feature search: one box, and under it every menu command, Options page
+# and file of the project whose name matches - best first, with where it is and its shortcut. Enter or a
+# double-click does it. Its code is search.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "Search"
+title = "Search"
+size = [704, 401]
+start = "center"
+min_size = [360, 200]
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "go"
+cancel_button = "cancel"
+
+[form.events]
+shown = "shown"
+
+[[control]]
+kind = "edit"
+id = "query"
+bounds = [8, 8, 688, 26]
+anchor = "left top right"
+on_change = "query_changed"
+[control.events]
+key_down = "query_key_down"
+
+[[control]]
+kind = "list"
+id = "found"
+columns = [["Name", 260], ["Where", 300], ["Shortcut", 110]]
+bounds = [8, 42, 688, 351]
+anchor = "all"
+multi_select = false
+[control.events]
+double_click = "go_clicked"
+
+[[control]]
+kind = "button"
+id = "go"
+text = "Go"
+bounds = [0, 0, 1, 1]
+visible = false
+on_click = "go_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Close"
+bounds = [0, 0, 1, 1]
+visible = false
+on_click = "cancel_clicked"

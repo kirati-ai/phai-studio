@@ -329,6 +329,9 @@ pub(crate) enum Ev {
     Answered(String, String),
     /// Enter (true) or Escape pressed where nothing else took it: the form's AcceptButton or CancelButton.
     Default(bool),
+    /// A key pressed while control `0` has the keyboard, before the control has it: its KeyDown - Windows' code
+    /// for the key, Ctrl, Shift, Alt.
+    KeyDown(String, u16, bool, bool, bool),
 }
 
 /// What the program's code did with an [`Ev`].
@@ -346,6 +349,8 @@ pub(crate) struct Did {
     pub quit: bool,
     /// The window's form made again: its controls changed (a form put in one of its panels, or taken out).
     pub form: Option<&'static Form<'static>>,
+    /// A key's KeyDown kept it from its control (`e.set_handled()`).
+    pub handled: bool,
 }
 
 /// Runs what the program does when `ev` happens in window `win`, with what that window shows lent to the world
@@ -355,6 +360,7 @@ pub(crate) fn serve(win: u32, ev: Ev) -> Did {
     let me = HWND(win);
     let mut ran = true;
     let mut opened = false;
+    let mut handled = false;
     match ev {
         Ev::Typed(id) => {
             if let Some(h) = handle_of(&id) {
@@ -420,6 +426,12 @@ pub(crate) fn serve(win: u32, ev: Ev) -> Did {
                 fire(h, "dblclick");
             }
         }
+        Ev::KeyDown(id, key, ctrl, shift, alt) => {
+            // a control with no KeyDown: nothing ran, nothing to draw again
+            let (heard, kept) = handle_of(&id).map(|h| crate::os::form::key_down(h, key, ctrl, shift, alt)).unwrap_or((false, false));
+            ran = heard;
+            handled = kept;
+        }
         Ev::Answered(button, words) => {
             if let Some((h, row, col)) = crate::os::grid::cell_answer(&button) {
                 crate::os::grid::cell_edited(h, row, col, &words);
@@ -457,7 +469,7 @@ pub(crate) fn serve(win: u32, ev: Ev) -> Did {
     let bar = crate::os::menu::bar_if_changed(me);
     // its controls changed (a form put in one of its panels, or taken out): its form made again, once
     let form = WORLD.with(|w| w.borrow().rebuild.contains(&win)).then(|| build(win).0);
-    Did { ran, busy, quit, opened, bar, form }
+    Did { ran, busy, quit, opened, bar, form, handled }
 }
 
 /// A click on control `id` of the window whose event runs, as phai-app gives it.
@@ -1359,6 +1371,33 @@ impl Os {
     }
 }
 
+/// Windows' code for key `k` (0x26 Up, 0x0D Enter, 0x41 A, 0x70 F1; 0: one Windows has no code for), with Ctrl
+/// and Shift as it says them: what a KeyDown is told, the same on both systems.
+pub(crate) fn key_code(k: crate::drawn::Key) -> (u16, bool, bool) {
+    use crate::drawn::Key;
+    let named = |s: &str| crate::os::events::virtual_key(s);
+    match k {
+        Key::Char(c) => (named(&c.to_string()), false, c.is_ascii_uppercase()),
+        Key::Enter => (0x0D, false, false),
+        Key::Backspace => (0x08, false, false),
+        Key::Delete => (0x2E, false, false),
+        Key::Escape => (0x1B, false, false),
+        Key::Tab => (0x09, false, false),
+        Key::BackTab => (0x09, false, true),
+        Key::Left => (0x25, false, false),
+        Key::Right => (0x27, false, false),
+        Key::Up => (0x26, false, false),
+        Key::Down => (0x28, false, false),
+        Key::Home => (0x24, false, false),
+        Key::End => (0x23, false, false),
+        Key::PageUp => (0x21, false, false),
+        Key::PageDown => (0x22, false, false),
+        Key::Ctrl(c, shift) => (if c == '\t' { 0x09 } else { named(&c.to_string()) }, true, shift),
+        Key::F(n) => (0x6F + n as u16, false, false),
+        Key::CtrlF(n, shift) => (0x6F + n as u16, true, shift),
+    }
+}
+
 impl Default for Os {
     fn default() -> Os {
         Os::new()
@@ -1377,6 +1416,10 @@ impl crate::drawn::Program for Os {
     }
     fn typed(&mut self, id: &str) {
         self.send(Ev::Typed(id.to_string()));
+    }
+    fn key_down(&mut self, id: &str, k: crate::drawn::Key, alt: bool) -> bool {
+        let (code, ctrl, shift) = key_code(k);
+        code != 0 && self.send(Ev::KeyDown(id.to_string(), code, ctrl, shift, alt)).handled
     }
     fn clicked(&mut self, c: &Control<'static>) {
         self.send(Ev::Clicked(c.id.to_string()));
