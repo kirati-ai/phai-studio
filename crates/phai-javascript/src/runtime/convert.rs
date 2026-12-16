@@ -195,11 +195,31 @@ impl Agent {
     }
 
     /// ToObject (7.1.18) for objects; primitives' wrapper objects come with their built-ins (จ3).
+    /// The wrapper object ToObject makes (7.1.18), or a constructor with `proto`: a String
+    /// object (StringCreate, 10.4.3.4) gets its "length".
+    pub fn wrap_primitive(&mut self, v: Value, proto: Option<ObjRef>) -> ObjRef {
+        let i = &self.intrinsics;
+        let default = match v {
+            Value::Bool(_) => i.boolean_prototype,
+            Value::Number(_) => i.number_prototype,
+            Value::String(_) => i.string_prototype,
+            Value::Symbol(_) => i.symbol_prototype,
+            _ => i.bigint_prototype,
+        };
+        let o = self.new_object_of(Some(proto.unwrap_or(default)), crate::runtime::object::ObjectKind::Primitive(v));
+        if let Value::String(s) = v {
+            let n = self.heap.str_len(s) as f64;
+            let kl = self.names.length;
+            self.heap.own_put(o, kl, crate::runtime::shape::Attrs::data(false, false, false), crate::runtime::object::PropValue::Data(Value::Number(n)));
+        }
+        o
+    }
+
     pub fn to_object(&mut self, v: Value) -> JsResult<ObjRef> {
         match v {
             Value::Object(o) => Ok(o),
             Value::Undefined | Value::Null => Err(self.type_error("Cannot convert undefined or null to object")),
-            _ => Err(self.type_error("wrapper objects are not there yet (จ3)")),
+            _ => Ok(self.wrap_primitive(v, None)),
         }
     }
 

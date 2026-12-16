@@ -121,6 +121,9 @@ pub enum ObjectKind {
     ArrayIterator(crate::vm::function::ArrayIter),
     /// A bound function exotic object (10.4.1).
     BoundFunction(BoundFunction),
+    /// A wrapper of a primitive ([[BooleanData]], [[NumberData]], [[SymbolData]],
+    /// [[BigIntData]]); of a string, a String exotic object (10.4.3).
+    Primitive(Value),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -193,6 +196,7 @@ impl ObjectData {
                     t.trace(out);
                 }
             }
+            ObjectKind::Primitive(v) => v.trace(out),
             ObjectKind::BoundFunction(b) => {
                 out.push(b.target.0);
                 b.this.trace(out);

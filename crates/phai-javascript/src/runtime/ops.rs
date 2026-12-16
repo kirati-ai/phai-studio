@@ -127,19 +127,42 @@ impl Agent {
     }
 
     /// The own property without running code (no kind so far runs code to answer).
-    pub(crate) fn own_property(&self, o: ObjRef, key: PropertyKey) -> Option<PropertyDescriptor> {
+    pub(crate) fn own_property(&mut self, o: ObjRef, key: PropertyKey) -> Option<PropertyDescriptor> {
         if let ObjectKind::Array { length, length_writable } = self.heap.obj(o).kind {
             if key == self.names.length {
                 return Some(PropertyDescriptor::data(Value::Number(length as f64), length_writable, false, false));
             }
         }
-        self.heap.own_raw(o, key).map(|(a, v)| PropertyDescriptor::from_stored(a, v))
+        match self.heap.own_raw(o, key).map(|(a, v)| PropertyDescriptor::from_stored(a, v)) {
+            Some(d) => Some(d),
+            None => self.string_own_property(o, key),
+        }
+    }
+
+    /// StringGetOwnProperty (10.4.3.5): a String object's index below its length is its code
+    /// unit there, read-only and enumerable.
+    fn string_own_property(&mut self, o: ObjRef, key: PropertyKey) -> Option<PropertyDescriptor> {
+        let (ObjectKind::Primitive(Value::String(s)), PropertyKey::Index(i)) = (&self.heap.obj(o).kind, key) else {
+            return None;
+        };
+        let s = *s;
+        if i as usize >= self.heap.str_len(s) {
+            return None;
+        }
+        let u = self.heap.units_of(s).at(i as usize);
+        let c = self.heap.alloc_units(&[u]);
+        Some(PropertyDescriptor::data(Value::String(c), false, true, false))
     }
 
     // ---- [[DefineOwnProperty]] ----
 
     /// [[DefineOwnProperty]]: OrdinaryDefineOwnProperty (10.1.6.1), or an Array's (10.4.2.1).
     pub fn define_own_property(&mut self, o: ObjRef, key: PropertyKey, desc: PropertyDescriptor) -> JsResult<bool> {
+        // 10.4.3.2: a String object's own code units take only compatible descriptors.
+        if let Some(cur) = self.string_own_property(o, key) {
+            let extensible = self.heap.obj(o).extensible;
+            return Ok(self.validate_and_apply(None, key, extensible, desc, Some(cur)));
+        }
         if let ObjectKind::Array { length, length_writable } = self.heap.obj(o).kind {
             if key == self.names.length {
                 return self.array_set_length(o, desc);
@@ -416,6 +439,13 @@ impl Agent {
         let (mut keys, strings, symbols) = self.heap.own_keys_raw(o);
         if let ObjectKind::Array { .. } = self.heap.obj(o).kind {
             keys.push(self.names.length);
+        }
+        // 10.4.3.3: a String object's code units come first.
+        if let ObjectKind::Primitive(Value::String(s)) = self.heap.obj(o).kind {
+            let n = self.heap.str_len(s) as u32;
+            let mut all: Vec<PropertyKey> = (0..n).map(PropertyKey::Index).collect();
+            all.extend(keys);
+            keys = all;
         }
         keys.extend(strings);
         keys.extend(symbols);

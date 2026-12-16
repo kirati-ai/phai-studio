@@ -4,6 +4,7 @@
 //! Each follows its section of ECMA-262 as far as it goes; the full built-ins are จ3.
 
 mod math;
+mod primitive;
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;
@@ -446,7 +447,10 @@ fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option
         Value::Object(o) => match agent.heap.obj(o).kind {
             ObjectKind::Array { .. } => "Array",
             ObjectKind::Error => "Error",
-            ObjectKind::Native(_) | ObjectKind::Function(_) => "Function",
+            ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_) => "Function",
+            ObjectKind::Primitive(Value::String(_)) => "String",
+            ObjectKind::Primitive(Value::Number(_)) => "Number",
+            ObjectKind::Primitive(Value::Bool(_)) => "Boolean",
             _ => "Object",
         },
         _ => "Object",
@@ -519,8 +523,18 @@ fn function_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Opti
 // ---------------------------------------------------------------------------- String (22.1)
 
 fn string_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
-    if nt.is_some() {
-        return Err(agent.type_error("String objects are not there yet (จ3)"));
+    if let Some(nt) = nt {
+        // new String(value) (22.1.1.1 steps 2-5): StringCreate with the new target's prototype.
+        let s = match args.first() {
+            None => agent.names.empty,
+            Some(&v) => agent.to_string(v)?,
+        };
+        let kp = agent.names.prototype;
+        let proto = match agent.get_prop(nt, kp)? {
+            Value::Object(p) => p,
+            _ => agent.intrinsics.string_prototype,
+        };
+        return Ok(Value::Object(agent.wrap_primitive(Value::String(s), Some(proto))));
     }
     if args.is_empty() {
         return Ok(Value::String(agent.names.empty));
@@ -726,6 +740,10 @@ fn symbol_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) 
 fn this_symbol(agent: &mut Agent, this: Value) -> JsResult<crate::runtime::gc::SymRef> {
     match this {
         Value::Symbol(s) => Ok(s),
+        Value::Object(o) => match agent.heap.obj(o).kind {
+            ObjectKind::Primitive(Value::Symbol(s)) => Ok(s),
+            _ => Err(agent.type_error("Symbol.prototype method called on a non-symbol")),
+        },
         _ => Err(agent.type_error("Symbol.prototype method called on a non-symbol")),
     }
 }
@@ -915,6 +933,7 @@ pub fn install(agent: &mut Agent) {
     agent.define_value(g, "Function", Value::Object(function), wc);
     agent.define_builtin(i_fp, "bind", function_proto_bind, 1);
     math::install(agent, g);
+    primitive::install(agent, g);
 
     // eval (19.2.1): called by another name, an indirect eval.
     let eval = agent.define_builtin(g, "eval", global_eval, 1);

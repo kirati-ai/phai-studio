@@ -254,3 +254,20 @@ fn function_bind_and_math() {
     assert_eq!(run("var r = Math.random(); r >= 0 && r < 1"), "true");
     assert_eq!(run("Math.pow(1, Infinity)"), "NaN");
 }
+
+#[test]
+fn numbers_booleans_and_wrappers() {
+    assert_eq!(run("[Number('  12  '), Number(''), Number('0x10'), Number(), new Number(5) + 1, typeof new Number(5)].join()"), "12,0,16,0,6,object");
+    assert_eq!(run("[(255).toString(16), (-255).toString(2), (0.5).toString(2), (3).toString()].join()"), "ff,-11111111,0.1,3");
+    assert_eq!(run("[parseInt('  0x1F'), parseInt('12px'), parseInt('-0'), Object.is(parseInt('-0'), -0), parseInt('z', 37), parseInt('11', 2)].join()"), "31,12,0,true,NaN,3");
+    assert_eq!(run("[parseFloat('3.14abc'), parseFloat('.5'), parseFloat('-Infinityx'), parseFloat('1e'), parseFloat('e1')].join()"), "3.14,0.5,-Infinity,1,NaN");
+    assert_eq!(run("[isNaN('x'), isFinite('5'), Number.isNaN('x'), Number.isInteger(5.0), Number.isSafeInteger(2 ** 53)].join()"), "true,true,false,true,false");
+    assert_eq!(run("Number.parseInt === parseInt"), "true");
+    assert_eq!(run("[Boolean(''), new Boolean(false) ? 'obj' : 'no', Boolean.prototype.valueOf.call(new Boolean(true))].join()"), "false,obj,true");
+    assert_eq!(run("var s = new String('ab'); [s.length, s[0], s[1], s[2], Object.keys(s).join(''), typeof s, s + 'c'].join()"), "2,a,b,,01,object,abc");
+    assert_eq!(run("var s = new String('ab'); s[0] = 'z'; s[5] = 'q'; Object.getOwnPropertyNames(s).join()"), "0,1,5,length");
+    assert_eq!(run("'use strict'; var s = new String('ab'); try { s[0] = 'z'; 'no' } catch (e) { e instanceof TypeError }"), "true");
+    assert_eq!(run("Object.prototype.toString.call(new Number(1)) + Object.prototype.toString.call(true)"), "[object Number][object Boolean]");
+    assert_eq!(run("var f = function () { return typeof this }; f.call(5)"), "object");
+    assert_eq!(run("Object(Symbol.iterator).valueOf() === Symbol.iterator"), "true");
+}
