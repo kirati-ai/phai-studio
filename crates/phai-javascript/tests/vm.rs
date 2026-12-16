@@ -315,3 +315,16 @@ fn promises_and_async() {
     assert_eq!(run("try { Promise() } catch (e) { e instanceof TypeError }"), "true");
     assert_eq!(run("var p = Promise.resolve(); [Promise.resolve(p) === p, Object.prototype.toString.call(p), typeof (async function () {})().then].join()"), "true,[object Promise],function");
 }
+
+#[test]
+fn promise_combinators() {
+    let mut a = Agent::new();
+    a.eval_script("var r = {}; Promise.all([1, Promise.resolve(2), { then(f) { f(3) } }]).then(v => r.all = v.join()); Promise.allSettled([1, Promise.reject('x')]).then(v => r.settled = v.map(o => o.status + ':' + (o.value || o.reason)).join()); Promise.any([Promise.reject(1), Promise.reject(2)]).catch(e => r.any = e.constructor.name + ':' + e.errors.join()); Promise.race([new Promise(() => {}), Promise.resolve('fast')]).then(v => r.race = v); Promise.resolve(5).finally(() => 'ignored').then(v => r.fin = v); Promise.reject('e').finally(() => {}).catch(e => r.fin2 = e); var w = Promise.withResolvers(); w.promise.then(v => r.w = v); w.resolve('wr'); Promise.all([]).then(v => r.empty = v.length);").unwrap();
+    let v = a.eval_script("[r.all, r.settled, r.any, r.race, r.fin, r.fin2, r.w, r.empty].join('|')").unwrap();
+    assert_eq!(show(&mut a, v), "1,2,3|fulfilled:1,rejected:x|AggregateError:1,2|fast|5|e|wr|0");
+}
+
+#[test]
+fn async_function_prototype() {
+    assert_eq!(run("var AF = Object.getPrototypeOf(async function () {}); [AF !== Function.prototype, Object.getPrototypeOf(AF) === Function.prototype, AF[Symbol.toStringTag], (async () => {}).hasOwnProperty('prototype')].join()"), "true,true,AsyncFunction,false");
+}

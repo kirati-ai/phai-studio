@@ -627,7 +627,13 @@ impl Agent {
         let length = code.length;
         let name = code.name.unwrap_or(self.names.empty);
         let generator = code.is_generator && !code.is_async;
-        let fproto = if generator { self.intrinsics.generator_function_prototype } else { self.intrinsics.function_prototype };
+        let fproto = if generator {
+            self.intrinsics.generator_function_prototype
+        } else if code.is_async && !code.is_generator {
+            self.intrinsics.async_function_prototype
+        } else {
+            self.intrinsics.function_prototype
+        };
         let f = self.new_object_of(
             Some(fproto),
             ObjectKind::Function(JsFunction {
@@ -2396,7 +2402,7 @@ impl Agent {
         Ok(())
     }
 
-    fn array_length(&self, a: ObjRef) -> u32 {
+    pub(crate) fn array_length(&self, a: ObjRef) -> u32 {
         match self.heap.obj(a).kind {
             ObjectKind::Array { length, .. } => length,
             _ => 0,

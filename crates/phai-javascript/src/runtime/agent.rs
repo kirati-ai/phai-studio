@@ -78,6 +78,9 @@ pub struct Intrinsics {
     /// %Promise% and %Promise.prototype% (27.2).
     pub promise: ObjRef,
     pub promise_prototype: ObjRef,
+    pub aggregate_error_prototype: ObjRef,
+    /// %AsyncFunction.prototype% (27.7.3).
+    pub async_function_prototype: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -194,6 +197,8 @@ impl Agent {
             generator_prototype: object_prototype,
             promise: object_prototype,
             promise_prototype: object_prototype,
+            aggregate_error_prototype: object_prototype,
+            async_function_prototype: object_prototype,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -494,6 +499,8 @@ impl Agent {
             i.generator_prototype.0,
             i.promise.0,
             i.promise_prototype.0,
+            i.aggregate_error_prototype.0,
+            i.async_function_prototype.0,
             n.empty.0,
             self.root_shape.0,
         ];

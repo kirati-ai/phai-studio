@@ -430,3 +430,325 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     let ks = PropertyKey::Symbol(agent.symbols.species);
     agent.heap.own_put(promise, ks, Attrs::accessor(false, true), PropValue::Accessor { get: Some(getter), set: None });
 }
+
+// ------------------------------------------------------------------- combinators (27.2.4)
+
+const ALL: u8 = 0;
+const ALL_SETTLED: u8 = 1;
+const ANY: u8 = 2;
+const RACE: u8 = 3;
+
+fn new_counter(agent: &mut Agent, n: f64) -> Value {
+    Value::Object(agent.new_object_of(None, ObjectKind::Primitive(Value::Number(n))))
+}
+
+/// Adds `d` to a counter object and gives the new count.
+fn bump(agent: &mut Agent, c: Value, d: f64) -> f64 {
+    let Value::Object(o) = c else { unreachable!() };
+    let n = match agent.heap.obj(o).kind {
+        ObjectKind::Primitive(Value::Number(n)) => n + d,
+        _ => unreachable!(),
+    };
+    agent.heap.obj_mut(o).kind = ObjectKind::Primitive(Value::Number(n));
+    n
+}
+
+/// A list kept in an internal array without a prototype (nothing a script can reach).
+fn list_set(agent: &mut Agent, list: Value, i: u32, v: Value) -> JsResult<()> {
+    let Value::Object(a) = list else { unreachable!() };
+    agent.create_data_property_or_throw(a, PropertyKey::Index(i), v)
+}
+
+fn list_to_array(agent: &mut Agent, list: Value) -> JsResult<Value> {
+    let Value::Object(a) = list else { unreachable!() };
+    let n = agent.array_length(a);
+    let mut items = Vec::with_capacity(n as usize);
+    for i in 0..n {
+        items.push(agent.get_prop(a, PropertyKey::Index(i))?);
+    }
+    Ok(Value::Object(agent.create_array_from_list(&items)))
+}
+
+/// Invoke(v, "then", args).
+fn invoke_then(agent: &mut Agent, v: Value, args: &[Value]) -> JsResult<Value> {
+    let o = agent.to_object(v)?;
+    let kt = agent.heap.key("then");
+    let then = agent.get(o, kt, v)?;
+    agent.call(then, v, args)
+}
+
+/// An element function's [[AlreadyCalled]] (slot 4): true the second time.
+fn called_before(agent: &mut Agent, flag: Value) -> bool {
+    let Value::Object(f) = flag else { unreachable!() };
+    if let ObjectKind::Primitive(Value::Bool(true)) = agent.heap.obj(f).kind {
+        return true;
+    }
+    agent.heap.obj_mut(f).kind = ObjectKind::Primitive(Value::Bool(true));
+    false
+}
+
+/// AggregateError(errors) for Promise.any (27.2.4.3.1 step 3.b).
+fn aggregate_error(agent: &mut Agent, errors: Value) -> Value {
+    let p = agent.intrinsics.aggregate_error_prototype;
+    let e = agent.new_object_of(Some(p), ObjectKind::Error);
+    let ke = agent.heap.key("errors");
+    agent.heap.own_put(e, ke, Attrs::data(true, false, true), PropValue::Data(errors));
+    Value::Object(e)
+}
+
+/// The resolve and reject element functions: slots [index, list, settle, remaining, called,
+/// which (0 all, 1 allSettled fulfilled, 2 allSettled rejected, 3 any rejected)].
+fn element_function(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> JsResult<Value> {
+    let s = slots(agent, f);
+    if called_before(agent, s[4]) {
+        return Ok(Value::Undefined);
+    }
+    let Value::Number(index) = s[0] else { unreachable!() };
+    let Value::Number(which) = s[5] else { unreachable!() };
+    let x = arg(args, 0);
+    let value = match which as u8 {
+        1 | 2 => {
+            let op = agent.intrinsics.object_prototype;
+            let o = agent.new_object_of(Some(op), ObjectKind::Ordinary);
+            let status = agent.string(if which == 1.0 { "fulfilled" } else { "rejected" });
+            let ks = agent.heap.key("status");
+            agent.create_data_property_or_throw(o, ks, status)?;
+            let kv = agent.heap.key(if which == 1.0 { "value" } else { "reason" });
+            agent.create_data_property_or_throw(o, kv, x)?;
+            Value::Object(o)
+        }
+        _ => x,
+    };
+    list_set(agent, s[1], index as u32, value)?;
+    if bump(agent, s[3], -1.0) == 0.0 {
+        let arr = list_to_array(agent, s[1])?;
+        let v = if which == 3.0 { aggregate_error(agent, arr) } else { arr };
+        agent.call(s[2], Value::Undefined, &[v])?;
+    }
+    Ok(Value::Undefined)
+}
+
+/// PerformPromiseAll / AllSettled / Any / Race (27.2.4.1.2, 2.1, 3.1, 5.1).
+fn perform_combinator(agent: &mut Agent, rec: ObjRef, c: Value, cap: (Value, Value, Value), promise_resolve: Value, kind: u8) -> JsResult<Value> {
+    let empty = agent.array_create(0.0, None)?;
+    let list = Value::Object(empty);
+    let remaining = new_counter(agent, 1.0);
+    let mut index = 0u32;
+    loop {
+        let Some(next) = agent.iterator_step_value(rec)? else {
+            if kind != RACE && bump(agent, remaining, -1.0) == 0.0 {
+                let arr = list_to_array(agent, list)?;
+                if kind == ANY {
+                    let e = aggregate_error(agent, arr);
+                    agent.call(cap.2, Value::Undefined, &[e])?;
+                } else {
+                    agent.call(cap.1, Value::Undefined, &[arr])?;
+                }
+            }
+            return Ok(cap.0);
+        };
+        let next_promise = agent.call(promise_resolve, c, &[next])?;
+        if kind == RACE {
+            invoke_then(agent, next_promise, &[cap.1, cap.2])?;
+            continue;
+        }
+        list_set(agent, list, index, Value::Undefined)?;
+        let element = |agent: &mut Agent, settle: Value, which: f64, flag: Value| {
+            let f = agent.new_closure(element_function, vec![Value::Number(index as f64), list, settle, remaining, flag, Value::Number(which)], 1);
+            Value::Object(f)
+        };
+        let flag = Value::Object(agent.new_object_of(None, ObjectKind::Primitive(Value::Bool(false))));
+        let (on_f, on_r) = match kind {
+            ALL => (element(agent, cap.1, 0.0, flag), cap.2),
+            ALL_SETTLED => (element(agent, cap.1, 1.0, flag), element(agent, cap.1, 2.0, flag)),
+            _ => (cap.1, element(agent, cap.2, 3.0, flag)),
+        };
+        bump(agent, remaining, 1.0);
+        invoke_then(agent, next_promise, &[on_f, on_r])?;
+        index += 1;
+    }
+}
+
+fn combinator(agent: &mut Agent, this: Value, args: &[Value], kind: u8) -> JsResult<Value> {
+    let cap = agent.new_promise_capability(this)?;
+    let Value::Object(c) = this else { unreachable!() };
+    let kr = agent.heap.key("resolve");
+    // GetPromiseResolve, then GetIterator: each IfAbruptRejectPromise.
+    let pr = match agent.get_prop(c, kr) {
+        Ok(v) if agent.is_callable(v) => v,
+        Ok(_) => {
+            let e = agent.type_error("Promise resolve is not a function");
+            agent.call(cap.2, Value::Undefined, &[e])?;
+            return Ok(cap.0);
+        }
+        Err(e) => {
+            agent.call(cap.2, Value::Undefined, &[e])?;
+            return Ok(cap.0);
+        }
+    };
+    let rec = match agent.get_iterator(arg(args, 0)) {
+        Ok(r) => r,
+        Err(e) => {
+            agent.call(cap.2, Value::Undefined, &[e])?;
+            return Ok(cap.0);
+        }
+    };
+    match perform_combinator(agent, rec, this, cap, pr, kind) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let _ = agent.iterator_close(rec, false);
+            agent.call(cap.2, Value::Undefined, &[e])?;
+            Ok(cap.0)
+        }
+    }
+}
+
+fn promise_all(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    combinator(agent, this, args, ALL)
+}
+
+fn promise_all_settled(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    combinator(agent, this, args, ALL_SETTLED)
+}
+
+fn promise_any(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    combinator(agent, this, args, ANY)
+}
+
+fn promise_race(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    combinator(agent, this, args, RACE)
+}
+
+/// Promise.withResolvers (27.2.4.9).
+fn promise_with_resolvers(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (p, res, rej) = agent.new_promise_capability(this)?;
+    let op = agent.intrinsics.object_prototype;
+    let o = agent.new_object_of(Some(op), ObjectKind::Ordinary);
+    for (k, v) in [("promise", p), ("resolve", res), ("reject", rej)] {
+        let key = agent.heap.key(k);
+        agent.create_data_property_or_throw(o, key, v)?;
+    }
+    Ok(Value::Object(o))
+}
+
+/// PromiseResolve(C, x) (27.2.4.7.1).
+fn promise_resolve_with(agent: &mut Agent, c: Value, x: Value) -> JsResult<Value> {
+    if let Value::Object(xo) = x {
+        if agent.is_promise(x) {
+            let kc = agent.names.constructor;
+            let xc = agent.get_prop(xo, kc)?;
+            if matches!((xc, c), (Value::Object(a), Value::Object(b)) if a == b) {
+                return Ok(x);
+            }
+        }
+    }
+    let (p, res, _) = agent.new_promise_capability(c)?;
+    agent.call(res, Value::Undefined, &[x])?;
+    Ok(p)
+}
+
+/// Then Finally / Catch Finally (27.2.5.3.1-2): slots [onFinally, C, is catch].
+fn finally_function(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> JsResult<Value> {
+    let s = slots(agent, f);
+    let result = agent.call(s[0], Value::Undefined, &[])?;
+    let p = promise_resolve_with(agent, s[1], result)?;
+    let thunk = agent.new_closure(finally_thunk, vec![arg(args, 0), s[2]], 0);
+    invoke_then(agent, p, &[Value::Object(thunk)])
+}
+
+/// Returns the value, or throws the reason (slots [value, is catch]).
+fn finally_thunk(agent: &mut Agent, f: ObjRef, _: Value, _: &[Value]) -> JsResult<Value> {
+    let s = slots(agent, f);
+    if matches!(s[1], Value::Bool(true)) {
+        return Err(s[0]);
+    }
+    Ok(s[0])
+}
+
+fn promise_finally(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let Value::Object(p) = this else { return Err(agent.type_error("Promise.prototype.finally called on a non-object")) };
+    let c = species_constructor(agent, p)?;
+    let on_finally = arg(args, 0);
+    let (then_f, catch_f) = if !agent.is_callable(on_finally) {
+        (on_finally, on_finally)
+    } else {
+        let t = agent.new_closure(finally_function, vec![on_finally, c, Value::Bool(false)], 1);
+        let k = agent.new_closure(finally_function, vec![on_finally, c, Value::Bool(true)], 1);
+        (Value::Object(t), Value::Object(k))
+    };
+    invoke_then(agent, this, &[then_f, catch_f])
+}
+
+/// AggregateError (20.5.7.1).
+fn aggregate_error_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    let fallback = agent.intrinsics.aggregate_error_prototype;
+    let proto = match nt {
+        Some(nt) => {
+            let kp = agent.names.prototype;
+            match agent.get_prop(nt, kp)? {
+                Value::Object(p) => p,
+                _ => fallback,
+            }
+        }
+        None => fallback,
+    };
+    let o = agent.new_object_of(Some(proto), ObjectKind::Error);
+    let message = arg(args, 1);
+    if !message.is_undefined() {
+        let m = agent.to_string(message)?;
+        let km = agent.names.message;
+        agent.heap.own_put(o, km, Attrs::data(true, false, true), PropValue::Data(Value::String(m)));
+    }
+    if let Value::Object(options) = arg(args, 2) {
+        let kc = agent.heap.key("cause");
+        if agent.has_property(options, kc)? {
+            let cause = agent.get_prop(options, kc)?;
+            agent.heap.own_put(o, kc, Attrs::data(true, false, true), PropValue::Data(cause));
+        }
+    }
+    let rec = agent.get_iterator(arg(args, 0))?;
+    let list = agent.iterator_to_array(rec)?;
+    let ke = agent.heap.key("errors");
+    agent.heap.own_put(o, ke, Attrs::data(true, false, true), PropValue::Data(Value::Object(list)));
+    Ok(Value::Object(o))
+}
+
+pub(crate) fn install_more(agent: &mut Agent, g: ObjRef) {
+    let promise = agent.intrinsics.promise;
+    let pp = agent.intrinsics.promise_prototype;
+    for (name, f, len) in [
+        ("all", promise_all as NativeFn, 1),
+        ("allSettled", promise_all_settled, 1),
+        ("any", promise_any, 1),
+        ("race", promise_race, 1),
+        ("withResolvers", promise_with_resolvers, 0),
+    ] {
+        agent.define_builtin(promise, name, f, len);
+    }
+    agent.define_builtin(pp, "finally", promise_finally, 1);
+    // %AsyncFunction.prototype% (27.7.3): async functions inherit it.
+    let fp = agent.intrinsics.function_prototype;
+    let afp = agent.new_object_of(Some(fp), ObjectKind::Ordinary);
+    agent.intrinsics.async_function_prototype = afp;
+    let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
+    let s = agent.string("AsyncFunction");
+    agent.heap.own_put(afp, tag, Attrs::data(false, false, true), PropValue::Data(s));
+    // AggregateError and its prototype (20.5.7).
+    let ep = agent.intrinsics.error_prototype;
+    let ap = agent.new_object_of(Some(ep), ObjectKind::Ordinary);
+    agent.intrinsics.aggregate_error_prototype = ap;
+    let wc = Attrs::data(true, false, true);
+    let name = agent.string("AggregateError");
+    let kn = agent.names.name;
+    agent.heap.own_put(ap, kn, wc, PropValue::Data(name));
+    let km = agent.names.message;
+    let empty = agent.names.empty;
+    agent.heap.own_put(ap, km, wc, PropValue::Data(Value::String(empty)));
+    let ctor = agent.new_native_function(aggregate_error_ctor, "AggregateError", 2, true);
+    let kerr = agent.heap.key("Error");
+    if let Ok(Value::Object(error)) = agent.get_prop(g, kerr) {
+        agent.heap.obj_mut(ctor).proto = Some(error);
+    }
+    agent.link_constructor(ctor, ap);
+    agent.define_value(g, "AggregateError", Value::Object(ctor), wc);
+}
