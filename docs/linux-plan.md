@@ -73,7 +73,7 @@ mod main_window_ui;
   build เป็น Linux x86-64 ได้ ELF static 2,257,776 ไบต์ ใน 43 วินาที ไม่มี warning และ build เป็น Windows (phai-ui) จาก
   โค้ดเดียวกันได้ 538,624 ไบต์; เทสต์ `phai-ui-os/tests/coffee.rs` กดและพิมพ์ผ่าน `Program` ของ phai-app ครบทุกขั้น
   (ไม่มีชื่อ → กล่องข้อความ, radio กลุ่มเดียว, ปุ่มปิดระหว่างชง, timer 10 ครั้งไม่เร็วกว่า 900 ms, ล้าง) และวาดภาพแต่ละขั้น
-- **ล2 ที่ทำแล้ว** (2026-12-16, commit 37d7151, a60ede9, 69ea8e5, e80d6a4; โปรแกรมทดสอบ `phai-ui-os/tests/ledger`):
+- **ล2 ที่ทำแล้ว** (2026-12-16/17, commit 37d7151, a60ede9, 69ea8e5, e80d6a4 และ Grid; โปรแกรมทดสอบ `phai-ui-os/tests/ledger`):
   1. **TabControl**: แท็บ class `pages` ของ phai-surface (แท็บกว้างตามคำ กรอบหน้าข้างใต้), control บนแต่ละหน้าซ่อน/แสดงตาม
      หน้า (Visible ของโปรแกรมแยกจากของหน้า), `ctl::TabControl::selected_index`/`select_tab`; event ที่โค้ดของโปรแกรมยกขึ้น
      ระหว่าง method ของมันเองรันต่อหลัง method นั้น (เดิมไม่รันเลย)
@@ -86,8 +86,14 @@ mod main_window_ui;
      method เดียวกับ Windows) ในหน้าต่างของไผ่เอง (`folders::Folders::for_files` ของ phai-surface อ่านดิสก์ด้วย std);
      ไฟล์ไม่มีบอกแล้วถามใหม่, บันทึกทับถามก่อน, ไม่มีนามสกุลใส่ DefaultExt หรือของชนิดที่เลือก; ยังไม่มี FileOk และเลือก
      หลายไฟล์ (ได้ทีละไฟล์)
-- **ยังไม่ได้** (ล2 ที่เหลือ): Grid (DataGridView: ctl::Grid มี 38 method; phai-surface มี `grid.rs` และ List แบบ Details
-  ให้ต่อยอด), TreeView (List ของ phai-surface มี depth/fold อยู่แล้ว), SplitContainer, toolbar; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
+  5. **Grid (DataGridView)**: `ctl::Grid` ครบ 38 method เท่า Windows (`os/grid.rs`; ชนิดคอลัมน์ `Column`, `Align`, `Editor`,
+     `format_value` ยกจาก `grid.rs` ไป `gridcol.rs` ใช้ร่วมกันสองระบบ) วาดด้วย List แบบ Details ของ phai-surface: หัวคอลัมน์
+     (คลิกเรียง ขึ้นแล้วลง, ลากขอบขยาย), วาดเฉพาะแถวที่เห็น (แสนแถววาดเท่าสามแถว), รูปแบบคอลัมน์ (n2, ชิดขวา, ซ่อน), find,
+     กรองตามคอลัมน์, master-detail, หน้าของตัวเอง (PageSize), copy_rows, CSV, xlsx; ดับเบิลคลิกเซลล์เปิดกล่องแก้คำ (OK เก็บและ
+     on_change รัน, Escape ไม่เปลี่ยน; grid หรือคอลัมน์ read only ไม่เปิด); เลือกแถว = SelectionChanged (`select`)
+- **ยังไม่ได้** (ล2 ที่เหลือ): ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
+  ยังไม่มีแถบให้กด), แถวท้าย/ผลรวม (footer), ช่องติ๊กและ combo ในเซลล์, กล่อง find ของมันเอง, เลื่อนซ้ายขวาเมื่อคอลัมน์กว้างเกิน,
+  export_pdf/print_preview (รอรายงานบน Linux); TreeView (List ของ phai-surface มี depth/fold อยู่แล้ว), SplitContainer, toolbar; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
   (Phai Desktop ใน VM); ตัวติดตั้ง Studio ยังไม่มี phai-ui-os และ phai-app (ใช้ได้จาก repository นี้)
 - phai-app ยังอยู่ใน phai-os (ใช้ phai-wayland, phai-display, phai-input ของ phai-os และ session อื่นกำลังแก้ win.rs อยู่):
   phai-ui-os ใช้ด้วย path แบบที่ phai-data ใช้ phai-ssh; ย้ายเข้า Studio เมื่อเจ้านายสั่ง

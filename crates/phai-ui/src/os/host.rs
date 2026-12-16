@@ -29,6 +29,8 @@ pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
         "slider" => (Kind::Slider, ""),
         "picture" => (Kind::Picture, ""),
         "tabs" => (Kind::Tabs, "pages"),
+        // DataGridView: the list's details view ([`crate::os::grid`])
+        "grid" => (Kind::List, ""),
         _ => return None,
     })
 }
@@ -157,6 +159,13 @@ pub(crate) enum Ev {
     Menu(String),
     /// The right button pressed at (x, y), on a control (its id) or none.
     Context(Option<String>, i32, i32),
+    /// A part of a list clicked that is not a row (a heading, a tree's ▸).
+    Part(String, phai_surface::ListHit),
+    /// Row `1` of list `0` double-clicked, in column `2` (a details view's, among those shown).
+    Open(String, usize, Option<usize>),
+    /// A box the window opened for the program answered, not waited on (a grid's cell editor): its
+    /// button's id and the words typed.
+    Answered(String, String),
 }
 
 /// What the program's code did with an [`Ev`].
@@ -188,7 +197,34 @@ pub(crate) fn serve(ev: Ev) -> Did {
         Ev::Clicked(id) => clicked(&id),
         Ev::Chose(id) => {
             if let Some(h) = handle_of(&id) {
-                fire(h, "change");
+                if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "grid") {
+                    // a grid's SelectionChanged; its detail grids follow the row chosen
+                    crate::os::grid::follow_master(h);
+                    fire(h, "select");
+                } else {
+                    fire(h, "change");
+                }
+            }
+        }
+        Ev::Part(id, hit) => {
+            if let (Some(h), phai_surface::ListHit::Head(k)) = (handle_of(&id), hit) {
+                if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "grid") {
+                    crate::os::grid::heading_clicked(h, k);
+                }
+            }
+        }
+        Ev::Open(id, row, col) => {
+            if let Some(h) = handle_of(&id).filter(|h| crate::os::form::ctl_of(*h).is_some_and(|c| c.0 == "grid")) {
+                // a grid's cell: its box opens over the window (unless it may not be changed)
+                if let Some(d) = col.and_then(|k| crate::os::grid::cell_editor(h, row, k)) {
+                    opened = true;
+                    crate::os::form::with_live(|l| l.dialog = Some(d));
+                }
+            }
+        }
+        Ev::Answered(button, words) => {
+            if let Some((h, row, col)) = crate::os::grid::cell_answer(&button) {
+                crate::os::grid::cell_edited(h, row, col, &words);
             }
         }
         Ev::Tab(id, i) => {
@@ -431,6 +467,20 @@ impl Os {
         Os { form, live, busy, quit: false, bar, link: None, folders: None }
     }
 
+    /// Runs `f` as the program's own code runs (a test calling a control's methods, as a click's method
+    /// would): with what the window shows lent to it, here on the window's thread. A window whose program
+    /// runs on a thread of its own ([`run_with`]): `f` runs with nothing lent, and changes nothing shown.
+    pub fn as_program<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        if self.link.is_some() {
+            return f();
+        }
+        let live = std::mem::take(&mut self.live);
+        WORLD.with(|w| w.borrow_mut().live = Some(live));
+        let r = f();
+        self.live = take_live();
+        r
+    }
+
     /// Whether the program's code waits on the open dialog's answer (nothing else of it runs now).
     pub fn waiting(&self) -> bool {
         self.link.as_ref().is_some_and(|l| l.waiting)
@@ -521,6 +571,13 @@ impl crate::drawn::Program for Os {
     fn selection(&mut self, id: &str) {
         self.chose(id, 0);
     }
+    fn list_part(&mut self, id: &str, hit: phai_surface::ListHit) {
+        self.send(Ev::Part(id.to_string(), hit));
+    }
+    fn open_row(&mut self, id: &str, index: usize) {
+        let col = self.live.lists.get(id).and_then(|l| l.col);
+        self.send(Ev::Open(id.to_string(), index, col));
+    }
     fn tab(&mut self, id: &str, hit: phai_surface::TabHit) {
         if let phai_surface::TabHit::Show(i) = hit {
             self.send(Ev::Tab(id.to_string(), i));
@@ -540,6 +597,14 @@ impl crate::drawn::Program for Os {
         // the answer the program's code waits on; a dialog it did not wait on (a message with OK on a
         // window that cannot wait) is closed and that is all
         self.folders = None;
+        // a box the program opened without waiting on it (a grid's cell): its answer told as what happened
+        if !self.waiting() {
+            if id.starts_with(crate::os::grid::CELL) {
+                let words = d.input.map(|e| e.text).unwrap_or_default();
+                self.send(Ev::Answered(id.to_string(), words));
+            }
+            return;
+        }
         let Some(link) = self.link.as_mut().filter(|l| l.waiting) else { return };
         let live = std::mem::take(&mut self.live);
         if link.to.send(Req::Answer(id.to_string(), Box::new(d), live)).is_err() {

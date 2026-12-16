@@ -1973,6 +1973,8 @@ impl<'a> Form<'a> {
         live.focus = Some(c.id.to_string());
         let l = live.lists.entry(c.id.to_string()).or_default();
         l.compact = c.is("compact");
+        // the column under the press, for a grid's cell (a details view's; else none)
+        l.col = if l.view == list::View::Details { list::column_rects(r, l).iter().position(|c| x >= c.x && x < c.right()) } else { None };
         let Some(at) = list::hit_part(r, l, x, y) else {
             if !ctrl && !shift {
                 l.marked.clear();

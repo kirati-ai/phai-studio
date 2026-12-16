@@ -91,6 +91,24 @@ anchor = "left bottom"
 on_click = "settings_clicked"
 
 [[control]]
+kind = "grid"
+id = "entries"
+bounds = [8, 358, 624, 168]
+anchor = "left right bottom"
+columns = [["รายการ", 220], ["วันที่", 110], ["จำนวน", 110]]
+on_change = "entry_edited"
+events = { selection_changed = "entry_chosen" }
+
+[[control.column_props]]
+
+[[control.column_props]]
+read_only = true
+
+[[control.column_props]]
+align = "right"
+format = "n2"
+
+[[control]]
 kind = "statusbar"
 id = "status"
 text = "พร้อม"

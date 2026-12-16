@@ -188,9 +188,20 @@ pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Pla
             l.combos.entry(id.to_string()).or_default();
             l.set_text(id, text);
         }
+        "grid" => {}
         _ => l.set_text(id, text),
     });
+    if kind == "grid" {
+        crate::os::grid::made(h);
+    }
     h
+}
+
+/// A grid's columns: a heading and a width each (its rows gone).
+pub fn set_columns(h: HWND, columns: &[(&str, i32)]) {
+    if ctl_of(h).is_some_and(|c| c.0 == "grid") {
+        crate::os::grid::set_columns(h, columns);
+    }
 }
 
 /// A list's or combo's lines.

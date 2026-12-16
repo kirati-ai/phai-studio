@@ -401,3 +401,160 @@ fn files_saved_and_opened_in_phai_s_window() {
     });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Where list `id` is laid out in the window as designed.
+fn rect_of(os: &phai_ui_os::Os, id: &str) -> phai_surface::Rect {
+    let f = os.form();
+    let area = phai_surface::Rect::new(0, 0, f.size[0], f.size[1]);
+    let at = f.controls.iter().position(|c| c.id == id).expect("on the form");
+    f.layout_live(area, os.live())[at]
+}
+
+/// The middle of column `k`'s heading in grid `id`, and of its cell in row `row` (as shown).
+fn grid_spot(os: &phai_ui_os::Os, id: &str, k: usize, row: Option<usize>) -> (i32, i32) {
+    let r = rect_of(os, id);
+    let l = &os.live().lists[id];
+    let c = phai_surface::list::column_rects(r, l)[k];
+    match row {
+        None => (c.x + c.w / 2, c.y + c.h / 2),
+        Some(i) => {
+            let cell = phai_surface::list::geo(r, l).cell(l.top, i);
+            (c.x + c.w / 2, cell.y + cell.h / 2)
+        }
+    }
+}
+
+fn first_words(os: &phai_ui_os::Os, id: &str) -> Vec<String> {
+    os.live().lists[id].rows.iter().map(|r| r.words.clone()).collect()
+}
+
+#[test]
+fn a_grid_of_entries() {
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let mut os = phai_ui_os::Os::new();
+    let g = *os.form().get("entries").expect("the grid");
+    assert_eq!(g.kind, phai_surface::Kind::List, "DataGridView: phai-surface's list in its details view");
+    os.tick();
+    let l = &os.live().lists["entries"];
+    assert_eq!(l.view, phai_surface::View::Details);
+    assert_eq!(l.columns.iter().map(|c| c.words.as_str()).collect::<Vec<_>>(), ["รายการ", "วันที่", "จำนวน"]);
+    assert!(l.columns[2].right, "a column aligned right");
+    assert_eq!(first_words(&os, "entries"), ["ยกมา", "ค่าไฟ", "เงินเดือน"], "filled in loaded");
+    assert_eq!(l.rows[1].cells, ["2026-12-05", "-820.50"], "the cells as their columns' format shows them");
+    picture(&mut os, "grid-1");
+
+    // a heading clicked: sorted by it up (numbers as numbers), again: down, its arrow in the header
+    let (x, y) = grid_spot(&os, "entries", 2, None);
+    phai_ui::drawn::click(&mut os, x, y);
+    assert_eq!(first_words(&os, "entries"), ["ค่าไฟ", "ยกมา", "เงินเดือน"]);
+    assert_eq!(os.live().lists["entries"].sort, Some((2, false)));
+    phai_ui::drawn::click(&mut os, x, y);
+    assert_eq!(first_words(&os, "entries"), ["เงินเดือน", "ยกมา", "ค่าไฟ"]);
+    assert_eq!(os.live().lists["entries"].sort, Some((2, true)), "from the largest");
+
+    // a row chosen: SelectionChanged, the program reads its cell
+    let (x, y) = grid_spot(&os, "entries", 0, Some(1));
+    phai_ui::drawn::click(&mut os, x, y);
+    assert_eq!(os.live().text["status"], "ยกมา");
+    // a double-click on its first cell: a box with its words; OK keeps what is typed, the grid's method runs
+    phai_ui::drawn::click(&mut os, x, y);
+    let d = os.live().dialog.as_ref().expect("the cell's box");
+    assert_eq!(d.title, "รายการ");
+    assert_eq!(d.input.as_ref().map(|e| e.text.as_str()), Some("ยกมา"));
+    let ok = d.buttons[1].0.clone();
+    let mut d = os.live_mut().dialog.take().unwrap();
+    d.input = Some(phai_surface::Edit::new("ยอดยกมา"));
+    os.dialog_closed(&ok, d);
+    assert_eq!(os.live().lists["entries"].rows[1].words, "ยอดยกมา");
+    assert_eq!(os.live().text["status"], "รวม 25679.5", "on_change ran");
+    // Escape leaves it as it was
+    phai_ui::drawn::click(&mut os, x + 1, y);
+    phai_ui::drawn::click(&mut os, x + 1, y);
+    answer(&mut os, "cancel");
+    assert_eq!(os.live().lists["entries"].rows[1].words, "ยอดยกมา");
+    // a read-only column: no box
+    let (x2, y2) = grid_spot(&os, "entries", 1, Some(0));
+    phai_ui::drawn::click(&mut os, x2, y2);
+    phai_ui::drawn::click(&mut os, x2, y2);
+    assert!(os.live().dialog.is_none(), "วันที่ is read only");
+
+    // the program's own code: a row added (sorted grids keep it at the end until sorted again)
+    click(&mut os, "deposit");
+    assert_eq!(os.live().lists["entries"].rows.len(), 4);
+    assert_eq!(os.live().lists["entries"].rows[3].cells, ["2026-12-16", "100.00"]);
+    picture(&mut os, "grid-2-sorted");
+}
+
+/// The same grid's methods, called as a program calls them, over many rows.
+#[test]
+fn a_grid_s_methods_over_many_rows() {
+    use phai_ui::ctl::Grid;
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let mut os = phai_ui_os::Os::new();
+    // the grid's handle, as the form made it (the one control 624 x 168)
+    let h = (1..200).map(phai_ui::win::HWND).find(|h| phai_ui::ctl::Control::client_size(Grid(*h)) == (624, 168)).expect("the grid's handle");
+    let g = Grid(h);
+    // a hundred thousand rows: filled at once, only those in view drawn
+    let t = std::time::Instant::now();
+    let _ = phai_ui::drawn::picture(&mut os, None);
+    let few = t.elapsed();
+    let rows: Vec<Vec<String>> = (0..100_000).map(|i| vec![format!("แถว {i}"), "2026-12-16".into(), (i % 997).to_string()]).collect();
+    let t = std::time::Instant::now();
+    os.as_program(|| g.fill(&rows));
+    os.live_mut().lists.get_mut("entries").unwrap().top = 0;
+    let filled = t.elapsed();
+    assert_eq!((g.rows_count(), os.live().lists["entries"].rows.len()), (100_000, 100_000));
+    let t = std::time::Instant::now();
+    let _ = phai_ui::drawn::picture(&mut os, None);
+    let drawn = t.elapsed();
+    eprintln!("100,000 rows: filled in {filled:?}, drawn in {drawn:?} (3 rows: {few:?})");
+    assert!(drawn < few * 2 + std::time::Duration::from_millis(500), "only the rows in view are drawn: {drawn:?}, 3 rows {few:?}");
+    os.as_program(|| g.select_row(99_999));
+    assert_eq!(os.as_program(|| g.selected_row()), Some(99_999));
+    assert!(os.live().lists["entries"].top > 99_000, "scrolled to it");
+    // find, filters, sort and their way back
+    os.as_program(|| g.find("แถว 4999"));
+    assert_eq!(g.rows_count(), 11, "แถว 4999 and แถว 49990..49999");
+    os.as_program(|| g.find(""));
+    assert_eq!(g.rows_count(), 100_000);
+    assert_eq!(g.cell(5, 0), "แถว 5", "back in their first order");
+    os.as_program(|| g.set_column_filter(2, Some(&["0"])));
+    assert_eq!(g.rows_count(), 101);
+    assert_eq!(g.column_filter(2), Some(vec!["0".to_string()]));
+    os.as_program(|| g.clear_filters());
+    os.as_program(|| g.sort_by(0, false));
+    assert_eq!(g.cell(0, 0), "แถว 99999", "words sorted as words");
+    // a small table: set_cell, swap, remove, copy, CSV
+    os.as_program(|| g.set_columns(&[("ชื่อ", 120), ("คะแนน", 80)]));
+    assert_eq!((g.rows_count(), os.as_program(|| g.selected_row())), (0, None));
+    os.as_program(|| g.rows_add(&["สมชาย", "90"]));
+    os.as_program(|| g.rows_add(&["สมหญิง"]));
+    os.as_program(|| g.set_cell(1, 1, "95"));
+    os.as_program(|| g.set_cell(9, 1, "x"));
+    assert_eq!(g.rows(), [vec!["สมชาย", "90"], vec!["สมหญิง", "95"]]);
+    os.as_program(|| g.rows_swap(0, 1));
+    assert_eq!(g.cell(0, 0), "สมหญิง");
+    os.as_program(|| g.select_row(1));
+    assert_eq!(os.as_program(|| g.copy_rows()), "ชื่อ\tคะแนน\r\nสมชาย\t90");
+    let mut c = g.column(1);
+    c.visible = false;
+    os.as_program(|| g.set_column(1, c));
+    assert_eq!(os.live().lists["entries"].columns.len(), 1, "a hidden column leaves the list");
+    assert_eq!(g.cell(0, 1), "95", "its cells kept");
+    let csv = std::env::temp_dir().join(format!("phai-grid-{}.csv", std::process::id()));
+    os.as_program(|| g.export_csv(&csv).unwrap());
+    assert_eq!(std::fs::read_to_string(&csv).unwrap(), "\u{feff}ชื่อ\r\nสมหญิง\r\nสมชาย\r\n");
+    let _ = std::fs::remove_file(&csv);
+    os.as_program(|| g.rows_remove_at(0));
+    assert_eq!(g.all_rows(), [vec!["สมชาย", "90"]]);
+    // its own pages
+    os.as_program(|| g.set_column(1, phai_ui::grid::Column::new()));
+    os.as_program(|| g.set_page_size(25));
+    os.as_program(|| g.fill(&(0..60).map(|i| vec![i.to_string(), String::new()]).collect::<Vec<_>>()));
+    assert_eq!((g.page_count(), g.rows_count(), g.total_rows()), (3, 25, 60));
+    os.as_program(|| g.set_page(2));
+    assert_eq!((g.page(), g.rows_count(), g.cell(0, 0)), (2, 10, "50".to_string()));
+    os.as_program(|| g.set_cell(0, 1, "แก้"));
+    os.as_program(|| g.set_page(0));
+    assert_eq!(g.all_rows()[50][1], "แก้", "a change on a page kept in every row");
+}

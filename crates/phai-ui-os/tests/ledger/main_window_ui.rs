@@ -36,6 +36,9 @@ pub const TEXTS: &[&str] = &[
     "ธ\u{e35}มม\u{e37}ด",
     "บ\u{e31}ญช\u{e35}หล\u{e31}ก",
     "เปล\u{e35}\u{e48}ยนช\u{e37}\u{e48}อ",
+    "รายการ",
+    "ว\u{e31}นท\u{e35}\u{e48}",
+    "จำนวน",
     "พร\u{e49}อม",
 ];
 
@@ -53,6 +56,7 @@ const ID_UNDO_DEPOSIT: i32 = 1010;
 const ID_SECRET: i32 = 1011;
 const ID_RENAME_CLICKED: i32 = 1012;
 const ID_SETTINGS_CLICKED: i32 = 1013;
+const ID_ENTRY_EDITED: i32 = 1014;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_PAGES: i32 = 2000;
 const CONTROL_BALANCE: i32 = 2001;
@@ -62,7 +66,8 @@ const CONTROL_DARK: i32 = 2004;
 const CONTROL_ACCOUNT: i32 = 2005;
 const CONTROL_RENAME: i32 = 2006;
 const CONTROL_SETTINGS: i32 = 2007;
-const CONTROL_STATUS: i32 = 2008;
+const CONTROL_ENTRIES: i32 = 2008;
+const CONTROL_STATUS: i32 = 2009;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct MainWindowUi {
@@ -92,6 +97,9 @@ pub struct MainWindowUi {
     /// The Button `settings` on this window: `ui.settings.` lists what it can do.
     /// ไทย: Button ชื่อ settings บนหน้าต่างนี้ - พิมพ์ ui.settings. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub settings: phai_ui::ctl::Button,
+    /// The Grid `entries` on this window: `ui.entries.` lists what it can do.
+    /// ไทย: Grid ชื่อ entries บนหน้าต่างนี้ - พิมพ์ ui.entries. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub entries: phai_ui::ctl::Grid,
     /// The StatusBar `status` on this window: `ui.status.` lists what it can do.
     /// ไทย: StatusBar ชื่อ status บนหน้าต่างนี้ - พิมพ์ ui.status. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub status: phai_ui::ctl::StatusBar,
@@ -116,7 +124,9 @@ pub trait MainWindowEvents {
     fn secret(&mut self, ui: &MainWindowUi) {}
     fn rename_clicked(&mut self, ui: &MainWindowUi) {}
     fn settings_clicked(&mut self, ui: &MainWindowUi) {}
+    fn entry_edited(&mut self, ui: &MainWindowUi) {}
     fn deposit_menu_opening(&mut self, ui: &MainWindowUi) {}
+    fn entry_chosen(&mut self, ui: &MainWindowUi) {}
 }
 
 struct Host<E> {
@@ -276,6 +286,11 @@ impl MainWindowUi {
         let settings = win::button(hwnd, t("ต\u{e31}\u{e49}งค\u{e48}า"), CONTROL_SETTINGS, font, false);
         win::set_css(settings, "", "settings");
         layout.add(settings, Item { bounds: Rect::new(8, 316, 140, 34), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        let entries = phai_ui::grid::grid(hwnd, CONTROL_ENTRIES, font, &[(t("รายการ"), 220), (t("ว\u{e31}นท\u{e35}\u{e48}"), 110), (t("จำนวน"), 110)]);
+        win::set_css(entries, "", "entries");
+        phai_ui::grid::set_column(entries, 1, phai_ui::grid::Column { read_only: true, ..phai_ui::grid::Column::new() });
+        phai_ui::grid::set_column(entries, 2, phai_ui::grid::Column { align: phai_ui::grid::Align::Right, format: "n2".to_string(), ..phai_ui::grid::Column::new() });
+        layout.add(entries, Item { bounds: Rect::new(8, 358, 624, 168), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let status = controls::status_bar(hwnd, CONTROL_STATUS, font);
         win::set_css(status, "", "status");
         controls::status_text(status, 0, t("พร\u{e49}อม"));
@@ -291,6 +306,7 @@ impl MainWindowUi {
             account: phai_ui::ctl::Label(account),
             rename: phai_ui::ctl::Button(rename),
             settings: phai_ui::ctl::Button(settings),
+            entries: phai_ui::ctl::Grid(entries),
             status: phai_ui::ctl::StatusBar(status),
             layout,
         }
@@ -559,6 +575,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 CONTROL_DEPOSIT if code == 0 => events.deposit_clicked(ui),
                 CONTROL_RENAME if code == 0 => events.rename_clicked(ui),
                 CONTROL_SETTINGS if code == 0 => events.settings_clicked(ui),
+                CONTROL_ENTRIES if code == 0x0300 => events.entry_edited(ui), // EN_CHANGE, win::VALUE_CHANGED
                 _ => {}
             }
             LRESULT(0)
@@ -570,6 +587,18 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 host.events.deposit_menu_opening(&host.ui);
                 phai_ui::popup::show(hwnd, x, y, &vec![phai_ui::popup::Item { name: "deposit_500", id: ID_DEPOSIT_500, label: t("ฝาก 500"), ..Default::default() }, phai_ui::popup::Item::separator(), phai_ui::popup::Item { name: "undo_deposit", id: ID_UNDO_DEPOSIT, label: t("ถอนค\u{e37}น"), ..Default::default() }, phai_ui::popup::Item { name: "secret", id: ID_SECRET, label: t("ล\u{e31}บ"), hidden: true, ..Default::default() }]);
                 return LRESULT(0);
+            }
+            win::def(hwnd, msg, w, l)
+        }
+        wm::WM_NOTIFY => {
+            use windows::Win32::UI::Controls as cc;
+            let hdr = unsafe { &*(l.0 as *const cc::NMHDR) };
+            let Host { ui, events, .. } = host;
+            if hdr.idFrom == CONTROL_ENTRIES as usize && hdr.code == cc::LVN_ITEMCHANGED {
+                let it = unsafe { &*(l.0 as *const cc::NMLISTVIEW) };
+                if it.uNewState & cc::LVIS_SELECTED.0 != 0 && it.uOldState & cc::LVIS_SELECTED.0 == 0 {
+                    events.entry_chosen(ui);
+                }
             }
             win::def(hwnd, msg, w, l)
         }

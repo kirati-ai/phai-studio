@@ -32,6 +32,9 @@ pub const TEXTS: &[&str] = &[
     "ธ\u{e35}มม\u{e37}ด",
     "บ\u{e31}ญช\u{e35}หล\u{e31}ก",
     "เปล\u{e35}\u{e48}ยนช\u{e37}\u{e48}อ",
+    "รายการ",
+    "ว\u{e31}นท\u{e35}\u{e48}",
+    "จำนวน",
     "พร\u{e49}อม",
 ];
 
@@ -47,6 +50,7 @@ pub struct MainWindowUi {
     pub account: phai_ui::ctl::Label,
     pub rename: phai_ui::ctl::Button,
     pub settings: phai_ui::ctl::Button,
+    pub entries: phai_ui::ctl::Grid,
     pub status: phai_ui::ctl::StatusBar,
 }
 
@@ -68,7 +72,9 @@ pub trait MainWindowEvents {
     fn secret(&mut self, ui: &MainWindowUi) {}
     fn rename_clicked(&mut self, ui: &MainWindowUi) {}
     fn settings_clicked(&mut self, ui: &MainWindowUi) {}
+    fn entry_edited(&mut self, ui: &MainWindowUi) {}
     fn deposit_menu_opening(&mut self, ui: &MainWindowUi) {}
+    fn entry_chosen(&mut self, ui: &MainWindowUi) {}
 }
 
 struct Host<E> {
@@ -240,6 +246,10 @@ impl MainWindowUi {
         let rename = form::control(area, "button", "rename", "", t("เปล\u{e35}\u{e48}ยนช\u{e37}\u{e48}อ"), Place { x: 24, y: 120, w: 140, h: 34, anchor: "", dock: "none", within: (640, 560), phone: "read" });
         form::set_page(rename, "pages", 1);
         let settings = form::control(area, "button", "settings", "", t("ต\u{e31}\u{e49}งค\u{e48}า"), Place { x: 8, y: 316, w: 140, h: 34, anchor: "left bottom", dock: "none", within: (640, 560), phone: "read" });
+        let entries = form::control(area, "grid", "entries", "", "", Place { x: 8, y: 358, w: 624, h: 168, anchor: "left right bottom", dock: "none", within: (640, 560), phone: "read" });
+        form::set_columns(entries, &[(t("รายการ"), 220), (t("ว\u{e31}นท\u{e35}\u{e48}"), 110), (t("จำนวน"), 110)]);
+        phai_ui::grid::set_column(entries, 1, phai_ui::grid::Column { read_only: true, ..phai_ui::grid::Column::new() });
+        phai_ui::grid::set_column(entries, 2, phai_ui::grid::Column { align: phai_ui::grid::Align::Right, format: "n2".to_string(), ..phai_ui::grid::Column::new() });
         let status = form::control(area, "statusbar", "status", "", t("พร\u{e49}อม"), Place { x: 0, y: 0, w: 0, h: 26, anchor: "", dock: "bottom", within: (640, 560), phone: "read" });
         let me: Me<E> = Rc::new(OnceCell::new());
         let menus = vec![phai_ui::menu::Menu { label: t("&แฟ\u{e49}ม"), items: vec![phai_ui::menu::Item { id: "import_clicked", label: t("เป\u{e34}ด..."), key: "Ctrl+O", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "export_clicked", label: t("ส\u{e48}งออก..."), key: "Ctrl+E", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "folder_clicked", label: t("เล\u{e37}อกโฟลเดอร\u{e4c}..."), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "exit_clicked", label: t("ออก"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Menu { label: t("ม\u{e38}มมอง"), items: vec![phai_ui::menu::Item { id: "status_toggled", label: t("แถบสถานะ"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "", label: t("ภาษา"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![phai_ui::menu::Item { id: "thai_clicked", label: t("ไทย"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "english_clicked", label: t("English"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }] }];
@@ -256,12 +266,15 @@ impl MainWindowUi {
             account: phai_ui::ctl::Label(account),
             rename: phai_ui::ctl::Button(rename),
             settings: phai_ui::ctl::Button(settings),
+            entries: phai_ui::ctl::Grid(entries),
             status: phai_ui::ctl::StatusBar(status),
         };
         form::on(ui.pages.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.page_changed(ui)));
         form::on(ui.deposit.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.deposit_clicked(ui)));
         form::on(ui.rename.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.rename_clicked(ui)));
         form::on(ui.settings.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.settings_clicked(ui)));
+        form::on(ui.entries.hwnd(), "input", call(&me, |e: &mut E, ui: &MainWindowUi| e.entry_edited(ui)));
+        form::on(ui.entries.hwnd(), "select", call(&me, |e: &mut E, ui: &MainWindowUi| e.entry_chosen(ui)));
         phai_ui::menu::context_menu(hwnd, ui.deposit.hwnd(), vec![phai_ui::menu::Item { id: "deposit_500", label: t("ฝาก 500"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "undo_deposit", label: t("ถอนค\u{e37}น"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "secret", label: t("ล\u{e31}บ"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: true, separator: false, items: vec![] }], call(&me, |e: &mut E, ui: &MainWindowUi| e.deposit_menu_opening(ui)), chosen(&me));
         let host = Rc::new(RefCell::new(Host { ui, events }));
         let _ = me.set(Rc::downgrade(&host));

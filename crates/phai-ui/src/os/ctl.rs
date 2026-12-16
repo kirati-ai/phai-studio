@@ -223,6 +223,10 @@ control!(
     /// WinForms' TabControl: tabs across its top, each a page of the form's controls.
     TabControl
 );
+control!(
+    /// WinForms' DataGridView: rows of cells under a header of columns (its methods: `crate::os::grid`).
+    Grid
+);
 
 impl TabControl {
     /// The place of the tab in front (0 is the first).

@@ -236,6 +236,16 @@ fn own_event(c: &Control) -> Option<&'static str> {
     }
 }
 
+/// The event phai-ui-os raises for a table event of a control that a web page has not (or names
+/// otherwise): a grid's row chosen is `select`, its page asked for `page`.
+fn os_event(kind: Kind, name: &str) -> Option<&'static str> {
+    match (kind, name) {
+        (Kind::Grid, "selection_changed") => Some("select"),
+        (Kind::Grid, "page_changed") => Some("page"),
+        _ => None,
+    }
+}
+
 /// The browser event for a table event of a control (`events = { key_down = ... }`).
 fn hook_event(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -626,6 +636,12 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
                     if let Some(n) = c.int("page_size").filter(|n| *n > 0) {
                         let _ = writeln!(w, "        phai_ui::ctl::Grid({}).set_page_size({n});", c.id);
                     }
+                    // its columns' own properties, as on Windows (a web page's grid has none yet)
+                    if os {
+                        for (i, p) in c.column_props.iter().enumerate().filter(|(i, p)| !p.is_default() && *i < c.columns.len()) {
+                            let _ = writeln!(w, "        phai_ui::grid::set_column({}, {i}, {});", c.id, p.rust());
+                        }
+                    }
                 }
             }
             Kind::Tabs => {
@@ -765,6 +781,11 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         }
         for (e, h) in &c.events {
             let Some(spec) = ev::find(c.kind, e) else { continue };
+            // phai-ui-os's own: a grid's row chosen (SelectionChanged) and its page asked for (PageChanged)
+            if let Some(own) = os_event(c.kind, e).filter(|_| os) {
+                let _ = writeln!(w, "        form::on(ui.{}.hwnd(), {}, call(&me, |e: &mut E, ui: &{ui}| e.{h}(ui)));", c.id, lit(own));
+                continue;
+            }
             let Some(browser) = hook_event(e) else { continue };
             // phai-ui-os hears clicks, choices and typing (step ล1); keys and the mouse come later
             if os && !(matches!(spec.args, Args::None) && matches!(browser, "click" | "change" | "input")) {

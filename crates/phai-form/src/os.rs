@@ -36,6 +36,7 @@ pub fn on_os(kind: Kind) -> bool {
             | Kind::OpenFile
             | Kind::SaveFile
             | Kind::FolderDialog
+            | Kind::Grid
     )
 }
 
@@ -88,6 +89,15 @@ on_click = "ok_clicked"
 kind = "grid"
 id = "orders"
 bounds = [0, 0, 100, 100]
+columns = [["Item", 160], ["Qty", 60]]
+page_size = 25
+on_change = "order_edited"
+events = { selection_changed = "order_chosen" }
+
+[[control]]
+kind = "tree"
+id = "folders"
+bounds = [0, 0, 100, 100]
 
 [[control]]
 kind = "statusbar"
@@ -121,11 +131,17 @@ dock = "bottom"
         assert!(code.contains("form::run();"), "run waits for the window");
         assert!(code.contains("form::on(ui.ok.hwnd(), \"click\""), "the button's method");
         assert!(code.contains("form::set_placeholder(name, t(\"Your name\"));"));
-        assert!(!code.contains("orders"), "a grid is not on Linux yet");
+        // a grid: its columns, its pages, a cell changed and a row chosen
+        assert!(code.contains("pub orders: phai_ui::ctl::Grid,"), "{code}");
+        assert!(code.contains("form::set_columns(orders, &[(t(\"Item\"), 160), (t(\"Qty\"), 60)]);"), "{code}");
+        assert!(code.contains("phai_ui::ctl::Grid(orders).set_page_size(25);"));
+        assert!(code.contains("form::on(ui.orders.hwnd(), \"input\", call(&me, |e: &mut E, ui: &MainWindowUi| e.order_edited(ui)));"), "{code}");
+        assert!(code.contains("form::on(ui.orders.hwnd(), \"select\", call(&me, |e: &mut E, ui: &MainWindowUi| e.order_chosen(ui)));"), "{code}");
+        assert!(!code.contains("folders"), "a tree is not on Linux yet");
         assert!(code.contains("phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));"), "the menu bar, drawn by Phai");
         assert!(code.contains("\"exit\" => e.exit(ui),"), "its item's method");
         assert!(!code.contains("phai_ui::win::el"), "nothing of a web page");
-        assert_eq!(left_out(&f), ["orders (grid)"]);
+        assert_eq!(left_out(&f), ["folders (tree)"]);
         // the web's own code is as it was
         let web = crate::web::generate(&f);
         assert!(web.contains("on a web page") && !web.contains("form::run();") && web.contains("phai_ui::menu::menu_bar"));

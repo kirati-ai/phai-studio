@@ -425,6 +425,9 @@ pub struct List {
     pub sort: Option<(usize, bool)>,
     /// A band being dragged over the list: where it began and where the pointer is.
     pub band: Option<((i32, i32), (i32, i32))>,
+    /// The column last pressed on a row in a details view, its place among [`List::columns`] (a grid's
+    /// cell to edit: phai_ui::os's DataGridView); None: none yet, or not a details view.
+    pub col: Option<usize>,
 }
 
 /// A row's height: 56 when some row has a second line, else 36; in a compact list 44 and 32; a

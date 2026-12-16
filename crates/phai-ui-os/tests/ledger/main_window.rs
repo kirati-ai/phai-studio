@@ -9,6 +9,22 @@ pub struct MainWindow {
 }
 
 impl MainWindowEvents for MainWindow {
+    fn loaded(&mut self, ui: &MainWindowUi) {
+        let rows: Vec<Vec<String>> = [["ยกมา", "2026-12-01", "1500"], ["ค่าไฟ", "2026-12-05", "-820.5"], ["เงินเดือน", "2026-12-10", "25000"]].iter().map(|r| r.iter().map(|c| c.to_string()).collect()).collect();
+        ui.entries.fill(&rows);
+    }
+
+    fn entry_chosen(&mut self, ui: &MainWindowUi) {
+        if let Some(r) = ui.entries.selected_row() {
+            ui.status.set_part_text(0, &ui.entries.cell(r, 0));
+        }
+    }
+
+    fn entry_edited(&mut self, ui: &MainWindowUi) {
+        let total: f64 = ui.entries.rows().iter().filter_map(|r| r.get(2).and_then(|v| v.trim().parse::<f64>().ok())).sum();
+        ui.status.set_part_text(0, &tf("รวม {0}", &[&total]));
+    }
+
     fn page_changed(&mut self, ui: &MainWindowUi) {
         ui.status.set_part_text(0, &tf("หน้า {0}", &[&(ui.pages.selected_index() + 1)]));
     }
@@ -16,6 +32,7 @@ impl MainWindowEvents for MainWindow {
     fn deposit_clicked(&mut self, ui: &MainWindowUi) {
         self.balance += 100;
         ui.balance.set_text(&tf("ยอดคงเหลือ {0} บาท", &[&self.balance]));
+        ui.entries.rows_add(&["ฝาก", "2026-12-16", "100"]);
     }
 
     fn settings_clicked(&mut self, ui: &MainWindowUi) {
