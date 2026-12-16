@@ -1438,8 +1438,9 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
 - `x.phs` Studio เขียนทุกครั้ง **ห้ามแก้ด้วยมือ**: `<?raw form ?>` ใน layout `main` ของเว็บ (`title` เป็นของฟอร์ม) หรือเป็นหน้า HTML
   ทั้งหน้าเมื่อเว็บไม่มี layout
 - `x.rs` Studio เขียนครั้งเดียว เป็นของคน: `struct X` (`Default`) และ `impl XEvents for X`
-- ชนิดที่ไปเว็บได้: label button edit textarea checkbox combo list listbox grid slider progress picture; panel และ group
-  ไม่ขึ้นเป็นกรอบ (ของข้างในขึ้น) ชนิดอื่น (timer, tabs, chart...) อ่านฟอร์มไม่ผ่าน และบอกว่าตัวไหน ไม่หายเงียบ
+- ชนิดที่ไปเว็บได้: label button edit textarea checkbox combo list listbox grid slider progress picture chart (รูป SVG ในหน้า
+  ข้อมูลเป็นของโปรแกรม: `ui.set_chart`); panel และ group ไม่ขึ้นเป็นกรอบ (ของข้างในขึ้น) ชนิดอื่น (timer, tabs...) อ่านฟอร์มไม่ผ่าน
+  และบอกว่าตัวไหน ไม่หายเงียบ
 - `grid` เป็นตาราง HTML; มี `bind` (`table`, `columns`, `keys`) อ่านจากฐานข้อมูลของเว็บหลัง `load` ทีละ `phs_form::PER_PAGE` (20)
   แถว เรียงตาม `keys` มี ‹ ก่อนหน้า กับ ถัดไป › ใต้ตาราง หัวคอลัมน์เป็น `columns` ของ grid; ไม่ผูกก็ใส่เองด้วย `ui.table(...)`
 - ทำงานอย่างไร (phai-phs `crates/phs-form`): GET ทำฟอร์ม เรียก `load` อ่านตารางที่ผูก แล้วใส่สิ่งที่คนพิมพ์ไว้คืน; กดปุ่มส่ง POST
@@ -1447,7 +1448,10 @@ studio ทำได้เหมือนๆ กับที่แกทำ"
   session หนึ่งครั้ง แล้ว 303 กลับหน้าเดิมพร้อม query เดิม (รีเฟรชไม่ส่งซ้ำ ปุ่ม Back ใช้ได้); รหัสผ่านไม่ถูกเก็บ
 - `Ui`: `text` `set_text` `checked` `set_checked` `chosen` `chosen_text` `choose` `set_items` `show` `visible` `enable`
   `enabled` `value` `set_value` `keep` `kept` (ค่าที่ซ่อนในหน้า คนเห็นและแก้ได้: ห้ามเป็นความลับหรือสิทธิ์) `go` (หลังปุ่มไปหน้าอื่น)
-  `table` `bind_table` `set_headings` `allow` `allowed` `is_post_back`
+  `table` `bind_table` `set_headings` `allow` `allowed` `is_post_back` `set_chart` `chart_mut` `set_tooltip` (คำว่าง: เอาออก;
+  เป็น `title=` ของตัวนั้น) `tooltip`; อ่าน request: `header(name)` (ชื่อตัวเล็กใหญ่ก็ได้; ไม่ให้ `Cookie`; ค่าเกิน 8 KB อ่านได้ None
+  ไม่ตัดครึ่ง) `query(name)` ทั้งสองอ่านได้ทั้งใน `load` และ method ของปุ่ม ไม่ถูกเก็บใน session และไม่เขียนลงหน้า กราฟและ ToolTip ที่
+  `load` ใส่ใส่ใหม่ทุกครั้ง ที่ method ของปุ่มใส่ ตามไปถึงหน้าหลัง 303 (phs-form 2026-12-17)
 - grid ที่ผูกและมี `keys` แก้ เพิ่ม ลบแถวบนหน้าได้ตาม `read_only` (ReadOnly), `allow_add_rows`, `allow_delete_rows` เหมือนบน
   Windows: Studio เขียน `ui.allow(id, phs_form::Edits { change, add, delete })` ก่อน `load` และ `load` ลดได้ (เช่นคนที่ยังไม่เข้าระบบ:
   `ui.allow("grid", phs_form::Edits::NONE)`) **หน้าเว็บทุกคนเปิดได้: grid ที่คนทั่วไปไม่ควรแก้ ตั้ง ReadOnly และปิด AllowAdd/

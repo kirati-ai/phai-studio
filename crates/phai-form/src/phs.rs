@@ -26,11 +26,12 @@ pub fn is_phs(f: &FormFile) -> bool {
 }
 
 /// The kinds a web form shows as HTML (phai_surface::html), with the panels and group boxes that
-/// only hold others (left out; what they hold is shown) and a grid (an HTML table).
+/// only hold others (left out; what they hold is shown), a grid (an HTML table) and a chart (an SVG
+/// in the page, its data the program's: `ui.set_chart`).
 fn on_the_web(k: Kind) -> bool {
     matches!(
         k,
-        Kind::Label | Kind::Button | Kind::Edit | Kind::Textarea | Kind::Checkbox | Kind::Combo | Kind::List | Kind::ListBox | Kind::Grid | Kind::Slider | Kind::Progress | Kind::Picture | Kind::Panel | Kind::Group
+        Kind::Label | Kind::Button | Kind::Edit | Kind::Textarea | Kind::Checkbox | Kind::Combo | Kind::List | Kind::ListBox | Kind::Grid | Kind::Slider | Kind::Progress | Kind::Picture | Kind::Panel | Kind::Group | Kind::Chart
     )
 }
 
@@ -42,7 +43,7 @@ pub fn problems(f: &FormFile) -> Vec<(String, Option<String>)> {
         .filter(|c| !on_the_web(c.kind))
         .map(|c| {
             (
-                format!("{}: a web form (platform = \"phs\") shows label, button, edit, textarea, checkbox, combo, list, grid, slider, progress, picture, panel and group; not this kind", c.id),
+                format!("{}: a web form (platform = \"phs\") shows label, button, edit, textarea, checkbox, combo, list, grid, slider, progress, picture, chart, panel and group; not this kind", c.id),
                 Some(c.id.clone()),
             )
         })
@@ -234,6 +235,7 @@ table.phai-list tr.deleting td { background: var(--danger-tint, #fde7e9); }
 .phai-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: -4px; }
 .phai-pager .phai-button { align-self: center; min-height: 34px; padding: 0 12px; }
 .phai-pager span { color: var(--muted, #5f5f5f); white-space: nowrap; }
+.phai-chart { display: block; max-width: 100%; height: auto; }
 .phai-panel { border: 0; border-top: 1px solid var(--border, #e5e5e5); margin: 4px 0; }
 @media (max-width: 480px) { .phai-form { padding: 12px; } .phai-button { align-self: stretch; } .phai-pager .phai-button, .phai-row-do .phai-button, .phai-grid-do .phai-button { align-self: center; } table.phai-list { display: block; overflow-x: auto; } table.phai-list th, table.phai-list td { padding: 6px 8px; } }
 "#;
@@ -391,5 +393,10 @@ bind = { table = "customers", columns = ["id", "name"], keys = ["id"] }
         // a kind a page cannot show is said, not left out quietly
         let timer = FormFile::parse(&format!("{SRC}\n[[control]]\nkind = \"timer\"\nid = \"tick\"\n")).unwrap_err();
         assert!(timer.message.starts_with("tick: a web form"), "{timer:?}");
+        // a chart is shown (an SVG in the page, the program's data: phs_form::Ui::set_chart), as small as a phone
+        let chart = FormFile::parse(&format!("{SRC}\n[[control]]\nkind = \"chart\"\nid = \"cpu\"\ntext = \"หน่วยประมวลผล\"\nbounds = [10, 300, 360, 120]\n")).expect("a chart on a web form");
+        assert_eq!(problems(&chart), vec![]);
+        assert!(generate(&chart, "customer.phf").contains("phs_form::Control { kind: phs_form::Kind::Chart, id: \"cpu\""));
+        assert!(PLAIN_CSS.contains(".phai-chart { display: block; max-width: 100%;"));
     }
 }
