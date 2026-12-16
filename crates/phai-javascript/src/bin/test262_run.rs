@@ -59,7 +59,16 @@ fn gc(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<V
     Ok(Value::Undefined)
 }
 
-fn print(_: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+thread_local! {
+    /// What `print` was given during the run on this thread (async tests report through it).
+    static PRINTED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn print(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let v = args.first().copied().unwrap_or(Value::Undefined);
+    let s = agent.to_string(v)?;
+    let t = agent.heap.to_rust_string(s);
+    PRINTED.with(|p| p.borrow_mut().push(t));
     Ok(Value::Undefined)
 }
 
@@ -113,8 +122,13 @@ fn run_mode(test262: &Path, src: &str, meta: &Meta, strict: bool, harness: &Hash
     let mut agent = Agent::new();
     install_host(&mut agent);
     agent.vm.step_budget = Some(STEP_BUDGET);
+    PRINTED.with(|p| p.borrow_mut().clear());
+    let is_async = meta.flags.iter().any(|f| f == "async");
     if !meta.flags.iter().any(|f| f == "raw") {
         let mut files = vec!["assert.js".to_string(), "sta.js".to_string()];
+        if is_async {
+            files.push("doneprintHandle.js".to_string());
+        }
         files.extend(meta.includes.iter().cloned());
         for f in files {
             let text = match harness.get(&f) {
@@ -150,6 +164,19 @@ fn run_mode(test262: &Path, src: &str, meta: &Meta, strict: bool, harness: &Hash
         (Err(ScriptError::Syntax(_)), Some("parse")) if ty == "SyntaxError" => Outcome::Pass,
         (Err(ScriptError::Syntax(e)), _) => Outcome::Fail(format!("SyntaxError: {}", e.message)),
         (Ok(_), Some(p)) => Outcome::Fail(format!("expected {ty} in phase {p}, completed")),
+        // An async test (INTERPRETING.md): $DONE prints how it ended, once its jobs have run.
+        (Ok(_), None) if is_async => {
+            let lines = PRINTED.with(|p| p.borrow().clone());
+            if lines.iter().any(|l| l == "Test262:AsyncTestComplete") {
+                Outcome::Pass
+            } else if let Some(l) = lines.iter().find(|l| l.starts_with("Test262:AsyncTestFailure")) {
+                let mut m = l.clone();
+                m.truncate(300);
+                Outcome::Fail(m)
+            } else {
+                Outcome::Fail("async test did not complete ($DONE never called)".into())
+            }
+        }
         (Ok(_), None) => Outcome::Pass,
         (Err(ScriptError::Thrown(v)), Some("runtime")) => {
             let name = thrown_name(&mut agent, v);
@@ -169,9 +196,6 @@ fn run_mode(test262: &Path, src: &str, meta: &Meta, strict: bool, harness: &Hash
 fn modes(meta: &Meta) -> Result<Vec<bool>, &'static str> {
     if meta.flags.iter().any(|f| f == "module") {
         return Err("module (จ6)");
-    }
-    if meta.flags.iter().any(|f| f == "async") {
-        return Err("async (จ4)");
     }
     let only_strict = meta.flags.iter().any(|f| f == "onlyStrict");
     let sloppy_only = meta.flags.iter().any(|f| f == "noStrict" || f == "raw");
