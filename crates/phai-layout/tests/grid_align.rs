@@ -463,3 +463,18 @@ fn a_percentage_item_with_text_in_an_auto_row_leaves_the_baseline() {
     let l = t.layout800();
     assert_eq!(l.r(a).1, 0.0);
 }
+
+#[test]
+fn a_ratio_item_with_a_percentage_height_in_an_auto_row_stretches_inline() {
+    // WPT grid-item-aspect-ratio-justify-self-001: a 24 x 32 grid, one auto row; an item
+    // `height: 100%; aspect-ratio: 1/2; justify-self: normal` is 24 x 48 (stretched, its height
+    // from the ratio, the row then 48).
+    let ratio = AspectRatio { auto: false, ratio: Some(0.5) };
+    for (js, want) in [(SelfPosition::Normal, (24.0, 48.0))] {
+        let mut t = T::root();
+        let gid = t.add(t.root, Style { width: Size::px(24), height: Size::px(32), ..g(&[AUTO], &[AUTO]) });
+        let c = t.add(gid, Style { height: Size::percent(100.0), aspect_ratio: ratio, justify_self: SelfAlignment::new(js), ..Style::default() });
+        let l = t.layout800();
+        assert_eq!((l.r(c).2, l.r(c).3), want, "{js:?}");
+    }
+}

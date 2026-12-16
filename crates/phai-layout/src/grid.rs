@@ -2361,7 +2361,22 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         };
         let stretchy = match a.position {
             SelfPosition::Stretch => true,
-            SelfPosition::Normal | SelfPosition::Auto => !has_ratio,
+            // An item with a ratio stretches inline all the same when its block size is a
+            // percentage of rows not all fixed: that percentage behaves as auto while the
+            // columns are sized (§6.2 "sized as for align-self: stretch" when nothing fixes the
+            // other axis; WPT grid-item-aspect-ratio-justify-self-001, `height: 100%` in an
+            // auto row: 24 x 48 in a 24px-wide area).
+            SelfPosition::Normal | SelfPosition::Auto => {
+                !has_ratio
+                    || (k == COL && matches!(sizing.block, Size::Percent(_) | Size::Calc(..)) && {
+                        let (s, e) = it.area[ROW];
+                        let gr = &self.g[g];
+                        (s..e).any(|t| {
+                            let tr = Track::new(gr.track_size(ROW, t), None);
+                            !(matches!(tr.min, MinFn::Fixed(_)) && matches!(tr.max, MaxFn::Fixed(_)))
+                        })
+                    })
+            }
             _ => false,
         };
         stretchy && matches!(pref, Size::Auto) && !auto_margin
