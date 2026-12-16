@@ -295,6 +295,9 @@ const ID_WEB_APP: i32 = 297;
 const ID_RUN_APP: i32 = 2971;
 /// Build > Platform: one an entry of `cargo::PLATFORMS` (2972 Windows, 2973 Linux, 2974 Linux ARM64).
 const ID_PLATFORM: i32 = 2972;
+/// Build > Build for All Platforms: Windows, then each Linux, one after another (every Phai app is
+/// built for Windows and Linux); the platform chosen comes back after.
+const ID_BUILD_PLATFORMS: i32 = ID_PLATFORM + cargo::PLATFORMS.len() as i32;
 /// View > Device Preview: the form on a phone's and a tablet's screen.
 const ID_DEVICES: i32 = 298;
 /// Build > Publish Web App: built for the web, then put on a folder, a server or GitHub Pages.
@@ -698,6 +701,11 @@ pub struct Studio {
     platform: usize,
     /// What making the project ready for the platform did, said in Output as its build starts.
     platform_notes: Vec<String>,
+    /// Build for All Platforms: the platforms still to build, the one to come back to, and what
+    /// was built so far (`Windows: path`).
+    all_left: Vec<usize>,
+    all_from: Option<usize>,
+    all_built: Vec<String>,
     diagnostics: Vec<cargo::Diagnostic>,
     /// Diagnostic Tools: the running program watched.
     pub sampler: Option<diag::Sampler>,
@@ -906,7 +914,8 @@ const WM_TOOLS_MENU_SHOT: u32 = wm::WM_APP + 0x0E32;
 const WM_LSP_MORE: u32 = wm::WM_APP + 0x0C03;
 /// Tools > External Tools..., and each tool on the menu: `ID_EXT_TOOL + n`.
 const ID_EXT_TOOLS: i32 = 2950;
-const ID_EXT_TOOL: i32 = 2960;
+/// Its own range, clear of every other command (2960 once ran into Build > Platform, Run as App and Import Icons).
+const ID_EXT_TOOL: i32 = 3600;
 /// `--lsp-try LINE:COL`: hover, then completion, asked there of the open file's server.
 const ID_LSP_TRY: i32 = 2951;
 
@@ -1725,6 +1734,7 @@ fn build_menu() -> HMENU {
         }
         let platform = studio().map_or(0, |s| s.platform);
         wm::CheckMenuItem(build, (ID_PLATFORM + platform as i32) as u32, wm::MF_CHECKED.0);
+        add(build, ID_BUILD_PLATFORMS, t("Build for All Platforms"), "");
         sub(t("&Build"), build);
         let debug = wm::CreatePopupMenu().unwrap_or_default();
         let paused = studio().is_some_and(|s| s.paused);
@@ -9709,8 +9719,71 @@ impl Studio {
         }
     }
 
+    /// Build for All Platforms: Windows first, then each Linux in turn (`build_done` starts the
+    /// next); the platform chosen before comes back at the end, or at the first that fails or is
+    /// not started (Linux's library not added, the person said no).
+    fn build_all(&mut self) {
+        if self.building {
+            return;
+        }
+        self.all_from = Some(self.platform);
+        self.all_left = (1..cargo::PLATFORMS.len()).collect();
+        self.all_built.clear();
+        self.platform = 0;
+        self.start_build(false);
+        if !self.building {
+            self.all_done();
+        }
+    }
+
+    /// The end of Build for All Platforms: the platform chosen before, again.
+    fn all_done(&mut self) {
+        if let Some(p) = self.all_from.take() {
+            self.platform = p;
+        }
+        self.all_left.clear();
+        controls::status_text(self.status, 2, &self.config_words());
+    }
+
+    /// One build of Build for All Platforms ended: what it made noted, the next started. True when
+    /// the next has started (nothing more to do with this one's outcome).
+    fn all_next(&mut self, out: &cargo::Outcome) -> bool {
+        if self.all_from.is_none() {
+            return false;
+        }
+        let name = cargo::PLATFORMS[self.platform].1;
+        if out.ok {
+            let exe = out.executable.as_ref().map_or_else(String::new, |e| e.display().to_string());
+            self.all_built.push(format!("{name}: {exe}"));
+        }
+        if out.ok && !self.all_left.is_empty() {
+            self.platform = self.all_left.remove(0);
+            self.platform_notes = std::iter::once(t("Build for All Platforms - built so far:").to_string()).chain(self.all_built.iter().map(|l| format!("  {l}"))).collect();
+            self.start_build(false);
+            if self.building {
+                return true;
+            }
+        }
+        let missed: Vec<&str> = std::iter::once(self.platform).filter(|_| !out.ok).chain(self.all_left.iter().copied()).map(|i| cargo::PLATFORMS[i].1).collect();
+        let built = std::mem::take(&mut self.all_built);
+        self.all_done();
+        if let Some(b) = self.bottom.as_ref() {
+            b.add_line(t("Build for All Platforms:"));
+            for l in &built {
+                b.add_line(&format!("  {l}"));
+            }
+            if !missed.is_empty() {
+                b.add_line(&tf("  not built: {0}", &[&missed.join(", ")]));
+            }
+        }
+        false
+    }
+
     fn build_done(&mut self, mut out: cargo::Outcome) {
         self.building = false;
+        if self.all_next(&out) {
+            return;
+        }
         if out.no_cargo {
             controls::status_text(self.status, 0, t("Rust is not installed"));
             let answer = win::message(Some(self.hwnd), t("Building needs Rust, and it is not on this computer. Open rustup.rs to install it?"), t("Phai Studio"), wm::MB_YESNO | wm::MB_ICONINFORMATION);
@@ -10780,6 +10853,7 @@ impl Studio {
                 controls::status_text(self.status, 2, &self.config_words());
                 self.rebuild_menu();
             }
+            ID_BUILD_PLATFORMS => self.build_all(),
             ID_DEBUG | ID_RELEASE => {
                 self.release = id == ID_RELEASE;
                 if setting("remember_config").as_deref() == Some("1") {
@@ -11719,6 +11793,16 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT 
                 for d in &out.diagnostics {
                     println!("{} {}:{}:{} {}", if d.error { "error" } else { "warning" }, d.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default(), d.line, d.column, d.message);
                 }
+                // Build for All Platforms: the next started, or all done.
+                if s.all_from.is_some() {
+                    let ok = out.ok;
+                    s.build_done(*out);
+                    if !s.building {
+                        println!("all platforms: platform back to {}", cargo::PLATFORMS[s.platform].1);
+                        std::process::exit(if ok { 0 } else { 2 });
+                    }
+                    return LRESULT(0);
+                }
                 // `PHAI_F8=1`: the errors shown, then F8 - where it took the caret.
                 if std::env::var_os("PHAI_F8").is_none() {
                     std::process::exit(if out.ok { 0 } else { 2 });
@@ -12284,6 +12368,9 @@ fn main() {
             release: chosen.remember_config && setting("config").as_deref() == Some("release"),
             platform: if chosen.remember_config { setting("platform").map_or(0, |k| cargo::platform_of(&k)) } else { 0 },
             platform_notes: Vec::new(),
+            all_left: Vec::new(),
+            all_from: None,
+            all_built: Vec::new(),
             diagnostics: vec![],
             diag_rows: vec![],
             error_sort: None,
@@ -13293,6 +13380,8 @@ fn main() {
                     std::env::set_var("PHAI_BATCH", "build");
                     s.command(ID_BATCH_BUILD);
                 }
+                // Build for All Platforms: a line for each build, the end once all are done.
+                "all" => s.command(ID_BUILD_PLATFORMS),
                 _ => s.start_job(cargo::Job::Build, true),
             }
         }
@@ -13630,6 +13719,57 @@ mod {file}_ui;
         out.push_str(&block);
     }
     out
+}
+
+#[cfg(test)]
+mod command_id_tests {
+    use super::*;
+
+    /// No command's id falls in another's range: a tool of Tools > External Tools once took the
+    /// ids of Build > Platform, Run as App and Import Icons (2960 + 24 ran over 2970..2975), so
+    /// choosing a platform ran a tool. Every `const ID_*: i32 = N;` of this file is read, and each
+    /// range below may hold only its own first id.
+    #[test]
+    fn no_command_id_is_inside_another_range() {
+        let src = include_str!("main.rs");
+        let mut ids: Vec<(String, i32)> = Vec::new();
+        for l in src.lines() {
+            let Some(rest) = l.strip_prefix("const ID_") else { continue };
+            let Some((name, value)) = rest.split_once(": i32 = ") else { continue };
+            if let Ok(n) = value.trim_end_matches(';').trim().parse::<i32>() {
+                ids.push((format!("ID_{name}"), n));
+            }
+        }
+        assert!(ids.len() > 100, "{} ids read", ids.len());
+        let ranges: [(&str, i32, i32); 12] = [
+            ("ID_EXT_TOOL", ID_EXT_TOOL, extend::MAX_TOOLS as i32),
+            ("ID_PLATFORM", ID_PLATFORM, cargo::PLATFORMS.len() as i32),
+            ("ID_TOOL", ID_TOOL, Kind::ALL.len() as i32 + 1),
+            ("ID_TOOL_READY", ID_TOOL_READY, ID_TOOL_VIEWER3D - ID_TOOL_READY + 1),
+            ("ID_FORMAT", ID_FORMAT, FORMATS.len() as i32),
+            ("ID_SWITCH_BRANCH", ID_SWITCH_BRANCH, 100),
+            ("ID_APPLY_LAYOUT", ID_APPLY_LAYOUT, winlayout::SLOTS as i32),
+            ("ID_THEME_FILE", ID_THEME_FILE, THEME_FILES_MAX as i32),
+            ("ID_GALLERY", ID_GALLERY, GALLERY_MAX as i32),
+            ("ID_RECENT_PROJECT", ID_RECENT_PROJECT, RECENT_MAX as i32),
+            ("ID_TEMPLATE", ID_TEMPLATE, phai_design::templates::Template::ALL.len() as i32),
+            ("ID_RECENT", ID_RECENT, RECENT_MAX as i32),
+        ];
+        let mut wrong = Vec::new();
+        for (name, start, len) in ranges {
+            for (other, n) in &ids {
+                if *n > start && *n < start + len && other != name {
+                    wrong.push(format!("{other} = {n} is inside {name} {start}..{}", start + len));
+                }
+            }
+            for (other, o, olen) in ranges {
+                if other != name && o < start + len && start < o + olen {
+                    wrong.push(format!("{name} {start}..{} and {other} {o}..{} overlap", start + len, o + olen));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }
 
 #[cfg(test)]
