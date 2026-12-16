@@ -29,13 +29,17 @@ pub struct Edit {
     /// lines only, nothing measured but the lines in view, so a box of 100,000 lines draws as quickly as one of
     /// ten; a line wider than the box is cut at its edge.
     pub nowrap: bool,
+    /// How far a text area that does not wrap was scrolled sideways by the person (its bar clicked, the wheel
+    /// sideways), in pixels; None: the view follows the caret ([`sideways`]). A key moving the caret, or words
+    /// added by the program, give the view back to the caret.
+    pub left: Option<i32>,
 }
 
 impl Edit {
     pub fn new(text: impl Into<String>) -> Edit {
         let text = text.into();
         let caret = text.len();
-        Edit { text, caret, top: 0, anchor: None, marks: Vec::new(), scrolled: false, composing: None, nowrap: false }
+        Edit { text, caret, top: 0, anchor: None, marks: Vec::new(), scrolled: false, composing: None, nowrap: false, left: None }
     }
 
     /// Chooses all the words (the caret at their end): what is typed next replaces them.
@@ -210,9 +214,68 @@ pub fn sideways(p: &mut dyn Painter, e: &Edit, lines: &[(usize, usize)], size: f
     if !e.nowrap || lines.is_empty() {
         return 0.0;
     }
+    // scrolled by the person: where they left it
+    if let Some(left) = e.left {
+        return left.max(0) as f32;
+    }
     let (s, _) = lines[caret_line(lines, e.caret)];
     let x = p.width(&e.text[s..e.caret.clamp(s, e.text.len())], size, false);
     (x - (width - 2.0)).max(0.0)
+}
+
+/// The widest of the lines a text area shows from line `top` (inside `inner`, `line_h` apart), in pixels: what
+/// its sideways bar measures - the lines in view only, so a log of 100,000 lines measures a page of them.
+fn widest(p: &mut dyn Painter, e: &Edit, lines: &[(usize, usize)], top: usize, inner: Rect, line_h: i32, size: f32) -> f32 {
+    let rows = (inner.h / line_h.max(1)).max(1) as usize;
+    lines.iter().skip(top).take(rows).map(|&(s, en)| p.width(&e.text[s..en], size, false)).fold(0.0, f32::max)
+}
+
+/// The height of a text area's sideways bar, in its padding under the last line.
+pub const BAR_H: i32 = 5;
+
+/// The sideways bar of a text area that does not wrap ([`Edit::nowrap`]) at `r`: its track and its thumb, when a
+/// line in view is wider than the box or the view is scrolled sideways; none else (a box that wraps has none).
+/// The thumb is as long as the box is of the widest line in view, where the view is along it.
+#[allow(clippy::too_many_arguments)]
+fn bar_of(p: &mut dyn Painter, e: &Edit, lines: &[(usize, usize)], top: usize, r: Rect, size: f32, inner: Rect, line_h: i32, shift: f32) -> Option<(Rect, Rect)> {
+    if !e.nowrap || lines.is_empty() || inner.w < 8 {
+        return None;
+    }
+    let room = (inner.w - 2).max(1) as f32;
+    let wide = widest(p, e, lines, top, inner, line_h, size);
+    if wide <= room && shift <= 0.0 {
+        return None;
+    }
+    let all = wide.max(shift + room);
+    let track = Rect::new(inner.x, r.y + r.h - BAR_H - 2, inner.w, BAR_H);
+    let tw = ((track.w as f32 * room / all).round() as i32).clamp(24.min(track.w), track.w);
+    let tx = track.x + ((track.w - tw) as f32 * (shift / (all - room).max(1.0)).clamp(0.0, 1.0)).round() as i32;
+    Some((track, Rect::new(tx, track.y, tw, BAR_H)))
+}
+
+/// [`bar_of`] for text area `e` at `r`, its words `font_size` points (0: the form's): its track and thumb.
+pub fn sideways_bar(p: &mut dyn Painter, e: &Edit, r: Rect, font_size: i32) -> Option<(Rect, Rect)> {
+    let (size, inner, line_h) = metrics(r, font_size);
+    let lines = lines_of(p, e, size, inner.w as f32);
+    let top = view_top(p, e, size, inner, line_h);
+    let shift = sideways(p, e, &lines, size, inner.w as f32);
+    bar_of(p, e, &lines, top, r, size, inner, line_h, shift)
+}
+
+/// A text area that does not wrap scrolled `dx` pixels sideways (right when positive: the wheel sideways), never
+/// past its start nor past the end of the widest line in view; the caret stays. True when the view moved.
+pub fn scroll_sideways(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, dx: f32) -> bool {
+    if !e.nowrap {
+        return false;
+    }
+    let (size, inner, line_h) = metrics(r, font_size);
+    let lines = lines_of(p, e, size, inner.w as f32);
+    let top = view_top(p, e, size, inner, line_h);
+    let now = sideways(p, e, &lines, size, inner.w as f32);
+    let most = (widest(p, e, &lines, top, inner, line_h, size) - (inner.w - 2) as f32).max(0.0).max(now);
+    let to = (now + dx).clamp(0.0, most).round();
+    e.left = Some(to as i32);
+    (to - now).abs() > 0.5
 }
 
 /// Where line `(s, e)` starts to be drawn when the view is `shift` pixels sideways: the first letter at or past
@@ -235,6 +298,7 @@ pub fn key(p: &mut dyn Painter, e: &mut Edit, k: EditKey, single: bool, size: f3
     let changed = key_only(p, e, k, single, size, width);
     // a key moves the caret: the view goes back to it
     e.scrolled = false;
+    e.left = None;
     if single {
         e.top = line_from(p, &e.text, e.caret, e.top, size, width as f32);
     }
@@ -447,7 +511,7 @@ pub fn composed(e: &Edit, words: &str, cursor: usize) -> Edit {
     // the program's marks after the place moved along with their words; those it covered dropped
     let shift = |x: usize| if x >= b { x - (b - a) + words.len() } else { x };
     let marks = e.marks.iter().filter(|(s, t)| *t <= a || *s >= b).map(|&(s, t)| (shift(s), shift(t))).collect();
-    Edit { text, caret: a + cursor, top: e.top, anchor: None, marks, scrolled: e.scrolled, composing: Some((a, a + words.len())), nowrap: e.nowrap }
+    Edit { text, caret: a + cursor, top: e.top, anchor: None, marks, scrolled: e.scrolled, composing: Some((a, a + words.len())), nowrap: e.nowrap, left: e.left }
 }
 
 /// What a box of class `password` shows: a dot for each letter (a Thai letter with its marks is
@@ -457,7 +521,7 @@ pub fn masked(p: &mut dyn Painter, e: &Edit) -> Edit {
     let stops = p.stops(&e.text);
     let at = |b: usize| stops.iter().filter(|&&s| s > 0 && s <= b).count() * DOT.len_utf8();
     // a password marks nothing (where its words are would show)
-    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new(), scrolled: false, composing: e.composing.map(|(a, b)| (at(a), at(b))), nowrap: e.nowrap }
+    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new(), scrolled: false, composing: e.composing.map(|(a, b)| (at(a), at(b))), nowrap: e.nowrap, left: None }
 }
 
 /// The place in the words of a password box for a place among its dots.
@@ -483,7 +547,25 @@ pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single:
     let row = if single { 0 } else { (((y - inner.y).max(0) / line_h) as usize + top).min(lines.len().saturating_sub(1)) };
     // a line that does not wrap, scrolled sideways: the click lands where its words are drawn
     let shift = if single { 0.0 } else { sideways(p, e, &lines, size, inner.w as f32) };
+    // the bar under a line that does not wrap: a click left of its thumb moves the view a page left, right of it a
+    // page right, as Windows' bar; the caret stays
+    if !single {
+        if let Some((track, thumb)) = bar_of(p, e, &lines, top, r, size, inner, line_h, shift) {
+            if track.grow(2).contains(x, y) {
+                if !thumb.contains(x, thumb.y) {
+                    let page = (inner.w - 2).max(1) as f32 * if x < thumb.x { -1.0 } else { 1.0 };
+                    let most = widest(p, e, &lines, top, inner, line_h, size) - (inner.w - 2) as f32;
+                    e.left = Some((shift + page).clamp(0.0, most.max(0.0).max(shift)).round() as i32);
+                }
+                return;
+            }
+        }
+    }
     e.caret = stop_at(p, &e.text, lines[row], size, (x - inner.x) as f32 + shift);
+    if e.nowrap && !single {
+        // the view stays where it was clicked, not brought to the caret
+        e.left = Some(shift.round() as i32);
+    }
     if !single {
         // the line clicked is in view where it is: the view stays, and follows the caret from here
         e.top = top;
@@ -620,6 +702,12 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
             p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), caret);
         }
     }
+    // the sideways bar of lines that do not wrap, in the padding under the last line: quiet, its thumb the rim's
+    if let Some((track, thumb)) = bar_of(p, e, &lines, top, r, size, inner, line_h, shift) {
+        let (a, b) = if t.glass { (36, 120) } else { (28, 110) };
+        p.round(track, BAR_H as f32 / 2.0, &mut |_, _, _| crate::rgba(t.rim.0, t.rim.1, t.rim.2, a));
+        p.round(thumb, BAR_H as f32 / 2.0, &mut |_, _, _| crate::rgba(t.rim.0, t.rim.1, t.rim.2, b));
+    }
     top
 }
 
@@ -724,10 +812,85 @@ mod tests {
         assert_eq!(p.1, ["rstuvwxyz", ""], "the end of the line with the caret, the short line scrolled away with it");
         click(&mut p, &mut e, r, 0, false, 22, 12);
         assert_eq!(e.caret, 17, "the click on the r drawn first");
+        assert_eq!(e.left, Some(162), "the view stays where it was clicked, not brought to the caret");
+        // the caret moved by the program: the view goes back to it
         e.caret = 0;
+        e.left = None;
         let mut p = Count(0, Vec::new());
         draw(&mut p, &e, r, 0, false, true, 0.0, "");
         assert_eq!(p.1, ["abcdefghij", "short"], "the caret at the start: no sideways scroll");
+    }
+
+    /// A text area that does not wrap has a sideways bar under its lines when one in view is wider than the box
+    /// (Windows' horizontal scroll bar): its thumb as long as the box is of the widest line, a click beside the
+    /// thumb moving the view a box's width, the wheel sideways moving it never past the start or the end, the
+    /// caret staying; a key moving the caret gives the view back to it; a box that wraps, or whose lines all fit,
+    /// has none.
+    #[test]
+    fn a_text_area_that_does_not_wrap_has_a_sideways_bar() {
+        struct Words(Vec<String>);
+        impl Painter for Words {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.0.push(s.to_string());
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                (plain_stops(s).len() - 1) as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let mut p = Words(Vec::new());
+        let r = Rect::new(0, 0, 124, 76);
+        let mut e = Edit::new("abcdefghijklmnopqrstuvwxyz\nshort");
+        e.nowrap = true;
+        e.caret = 0;
+        // the bar: in the padding under the lines, a thumb 100 * 98 / 260 long at the start
+        let (track, thumb) = sideways_bar(&mut p, &e, r, 0).expect("a line wider than the box: a bar");
+        assert_eq!(track, Rect::new(12, 69, 100, BAR_H));
+        assert_eq!((thumb.x, thumb.w), (12, 38));
+        // a click right of the thumb: a box's width along, the caret where it was
+        click(&mut p, &mut e, r, 0, false, 100, 71);
+        assert_eq!((e.caret, e.left), (0, Some(98)));
+        draw(&mut p, &e, r, 0, false, true, 0.0, "");
+        assert_eq!(p.0, ["klmnopqrs", ""], "drawn from where the view was moved, not the caret");
+        let (_, thumb) = sideways_bar(&mut p, &e, r, 0).unwrap();
+        assert!(thumb.x > 12, "the thumb moved along: {thumb:?}");
+        // again and again: never past the end of the widest line (260 - 98)
+        click(&mut p, &mut e, r, 0, false, 110, 71);
+        click(&mut p, &mut e, r, 0, false, 110, 71);
+        assert_eq!(e.left, Some(162));
+        let (_, thumb) = sideways_bar(&mut p, &e, r, 0).unwrap();
+        assert_eq!(thumb.x + thumb.w, track.x + track.w, "the thumb at the track's end");
+        // a click left of the thumb: back a box's width; the wheel sideways: never before the start
+        click(&mut p, &mut e, r, 0, false, 14, 71);
+        assert_eq!(e.left, Some(64));
+        assert!(scroll_sideways(&mut p, &mut e, r, 0, -1000.0));
+        assert_eq!(e.left, Some(0));
+        assert!(!scroll_sideways(&mut p, &mut e, r, 0, -10.0), "at the start already");
+        assert!(scroll_sideways(&mut p, &mut e, r, 0, 1000.0));
+        assert_eq!(e.left, Some(162));
+        assert_eq!(e.caret, 0, "the caret stayed through it all");
+        // a click on the words places the caret where they are drawn, the view staying
+        click(&mut p, &mut e, r, 0, false, 22, 12);
+        assert_eq!((e.caret, e.left), (17, Some(162)));
+        // a key moving the caret: the view follows it again
+        key(&mut p, &mut e, EditKey::Home, false, 15.0, 100.0);
+        assert_eq!((e.caret, e.left), (0, None));
+        p.0.clear();
+        draw(&mut p, &e, r, 0, false, true, 0.0, "");
+        assert_eq!(p.0, ["abcdefghij", "short"]);
+        // all lines fit, or a box that wraps: no bar
+        let mut fits = Edit::new("short\nlines");
+        fits.nowrap = true;
+        assert_eq!(sideways_bar(&mut p, &fits, r, 0), None);
+        e.nowrap = false;
+        assert_eq!(sideways_bar(&mut p, &e, r, 0), None);
+        // a box too small for words: no bar, nothing to click
+        e.nowrap = true;
+        assert_eq!(sideways_bar(&mut p, &e, Rect::new(0, 0, 20, 20), 0), None);
     }
 
     #[test]

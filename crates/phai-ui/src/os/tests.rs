@@ -440,6 +440,62 @@ fn a_log_appends_quickly_and_hears_a_double_click() {
     assert_eq!(*opened.borrow(), [3], "its DoubleClick, the caret where it was");
 }
 
+/// A log whose lines do not wrap (Output) with a line wider than it: a sideways bar under its lines, the wheel
+/// sideways moving the view along them (the caret staying), lines added by the program giving the view back to
+/// the caret; a log whose lines all fit has no bar.
+#[test]
+fn a_log_wider_than_its_box_scrolls_sideways() {
+    use crate::drawn::Program;
+    let (_win, area) = form::window("Output", "Output", (600, 200), true);
+    let log = TextBox(form::control(area, "textarea", "log", "", "", Place { x: 0, y: 0, w: 600, h: 200, anchor: "left top right bottom", ..place() }));
+    crate::os::props::word_wrap(log.hwnd(), false);
+    log.set_read_only(true);
+    log.append_text("short\n");
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let short = crate::drawn::picture_scaled(&mut os, None);
+    let long = format!("error[E0308]: {} the end\n", "mismatched types ".repeat(20));
+    os.as_program(|| {
+        log.append_text(&long);
+        log.select(0, 0);
+    });
+    os.tick();
+    let start = crate::drawn::picture_scaled(&mut os, None);
+    // the bar: drawn in the box's last rows (under its lines), not where the short log has none
+    let rows: Vec<usize> = start.px.iter().zip(&short.px).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i / start.w).collect();
+    let (h, s) = (start.h, crate::drawn::scale());
+    assert!(rows.iter().any(|y| *y as f32 > (200.0 - 12.0) * s && *y < h), "a bar under the lines: rows {:?}..{:?}", rows.first(), rows.last());
+    // the wheel sideways over it: the view along the line, the caret where it was
+    assert!(crate::drawn::wheel(&mut os, phai_surface::Rect::new(0, 0, 600, 200), 300, 100, 400.0, 0.0, false));
+    assert!(os.live().edits["log"].left.is_some_and(|x| x > 0), "{:?}", os.live().edits["log"].left);
+    assert_eq!(os.as_program(|| log.selection_start()), 0, "the caret stayed");
+    let along = crate::drawn::picture_scaled(&mut os, None);
+    assert_ne!(along.px, start.px, "drawn from further along the line");
+    if let Ok(dir) = std::env::var("PHAI_TEST_SHOTS") {
+        let _ = crate::drawn::save_png(&along, &std::path::Path::new(&dir).join("log-sideways.png"));
+    }
+    // back past the start: no further than it
+    crate::drawn::wheel(&mut os, phai_surface::Rect::new(0, 0, 600, 200), 300, 100, -100_000.0, 0.0, false);
+    assert_eq!(os.live().edits["log"].left, Some(0));
+    // two clicks on the bar right of its thumb (by its last rows): the view a box's width along each, the caret
+    // staying, and not the box's DoubleClick
+    let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+    let o = opened.clone();
+    form::on(log.hwnd(), "dblclick", move || o.set(o.get() + 1));
+    let bar_y = (0..200).rev().find(|y| (0..600).any(|x| start.px[((*y as f32 * s) as usize) * start.w + (x as f32 * s) as usize] != short.px[((*y as f32 * s) as usize) * start.w + (x as f32 * s) as usize])).expect("the bar's row");
+    crate::drawn::click(&mut os, 560, bar_y);
+    let once = os.live().edits["log"].left.expect("moved by the bar");
+    crate::drawn::click(&mut os, 560, bar_y);
+    let twice = os.live().edits["log"].left.expect("moved by the bar");
+    assert!(once > 300 && twice > once, "{once} then {twice}");
+    assert_eq!((opened.get(), os.as_program(|| log.selection_start())), (0, 0), "no DoubleClick, the caret where it was");
+    crate::drawn::wheel(&mut os, phai_surface::Rect::new(0, 0, 600, 200), 300, 100, -100_000.0, 0.0, false);
+    // a line added by the program: the view follows the caret again
+    crate::drawn::wheel(&mut os, phai_surface::Rect::new(0, 0, 600, 200), 300, 100, 400.0, 0.0, false);
+    os.as_program(|| log.append_text("next\n"));
+    assert_eq!(os.live().edits["log"].left, None);
+}
+
 /// A message shown from a text box's DoubleClick (Output's "This line names no file") where the program cannot
 /// wait (a picture): the window keeps its words, and the message is over it.
 #[test]

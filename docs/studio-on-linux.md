@@ -82,7 +82,13 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   text box double-clicked is its DoubleClick on Linux too (the Linux writer wires `double_click` of an edit or
   text area). `PHAI_PICTURE_WAIT=ms` lets a Linux program's timers run before its picture; `PHAI_OUTPUT_GO=K`
   opens Output's line K (Windows: a double-click sent as the mouse sends it).
-- Output's gaps on Linux: no Cascadia Mono (the theme's font); no sideways scroll bar (the view follows the caret).
+- A text area whose lines do not wrap (Output, word_wrap = false) has a sideways bar on Linux, under its lines,
+  when a line in view is wider than it: its thumb as long as the box is of the widest line in view, a click beside
+  the thumb moving the view a box's width (clicks there are not the box's DoubleClick), the wheel sideways moving it
+  along, the caret staying; a key, or words the program adds or sets, give the view back to the caret. Only the
+  lines in view are measured, so 100,000 lines cost what a page does (pictured: shots/log-sideways-linux.png).
+  The thumb is not dragged yet.
+- Output's gaps on Linux: no Cascadia Mono (the theme's font).
   It opens alone (`--output`) until the bottom panel is a form on Linux too.
 - A form can be held in a panel of another window on Linux, as on Windows: a user control's `create_in(parent,
   id, events)` (with `with` and `notify_parent`), written by Studio for Linux too. Its controls are its own - their

@@ -36,6 +36,7 @@ fn set_text_of(h: HWND, s: &str) {
             let e = l.edits.entry(id).or_default();
             e.caret = s.len();
             e.anchor = None;
+            e.left = None;
             e.text = s;
         }
         "combo" => {
@@ -411,6 +412,7 @@ macro_rules! text_edit {
                     e.caret = e.text.len();
                     e.anchor = None;
                     e.scrolled = false;
+                    e.left = None;
                     e.marks.clear();
                 });
             }
@@ -420,6 +422,7 @@ macro_rules! text_edit {
                 with_live(|l| {
                     if let Some(e) = l.edits.get_mut(&id) {
                         e.scrolled = false;
+                        e.left = None;
                     }
                 });
             }
@@ -429,6 +432,7 @@ macro_rules! text_edit {
                     if let Some(e) = l.edits.get_mut(&id) {
                         e.anchor = Some(0);
                         e.caret = e.text.len();
+                        e.left = None;
                     }
                 });
             }
@@ -457,6 +461,8 @@ macro_rules! text_edit {
                         let b = byte_at(&e.text, start.saturating_add(length));
                         e.anchor = (b != a).then_some(a);
                         e.caret = b;
+                        // the program moved the caret: a view scrolled sideways goes back to it
+                        e.left = None;
                     }
                 });
             }
@@ -484,6 +490,7 @@ macro_rules! text_edit {
                         e.text.replace_range(a..b, s);
                         e.caret = a + s.len();
                         e.anchor = None;
+                        e.left = None;
                     }
                 });
             }

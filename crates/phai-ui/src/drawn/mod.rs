@@ -1291,6 +1291,11 @@ pub fn wheel_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i3
             return true;
         }
     }
+    // sideways (a touchpad, a wheel tilted): a text area whose lines do not wrap moves along them
+    if dx != 0.0 && !ctrl && form.scroll_text_sideways(s, area, prog.live_mut(), x, y, dx) {
+        prog.pointer(Pointer::Wheel(x, y, dx, dy));
+        return true;
+    }
     prog.pointer(Pointer::Wheel(x, y, dx, dy))
 }
 
@@ -1663,8 +1668,9 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         }
     }
     if down && left && form.click_text(s, area, prog.live_mut(), x, y) {
-        // a second click on the same box, near the first and soon after: its DoubleClick (a build's line opened)
-        if let Some(id) = prog.live().focus.clone() {
+        // a second click on the same box, near the first and soon after: its DoubleClick (a build's line opened);
+        // clicks on its sideways bar move the view only
+        if let Some(id) = prog.live().focus.clone().filter(|_| !form.on_text_bar(s, area, prog.live(), x, y)) {
             let near = |a: i32, b: i32| (a - b).abs() <= 4;
             let again = LAST_TEXT.with(|l| l.borrow().as_ref().is_some_and(|(was, x0, y0, at)| *was == id && near(*x0, x) && near(*y0, y) && at.elapsed() <= crate::sys::double_click_time()));
             if again {

@@ -2055,6 +2055,27 @@ impl<'a> Form<'a> {
         true
     }
 
+    /// The wheel sideways over a text area whose lines do not wrap (a build's output), `dx` pixels right when
+    /// positive: its view moves along its lines, never past their start nor the end of the widest in view; the
+    /// caret stays. True when one is under (x, y).
+    pub fn scroll_text_sideways(&self, p: &mut dyn Painter, area: Rect, live: &mut Live, x: i32, y: i32, dx: f32) -> bool {
+        let Some((c, r)) = self.text_box(area, live, x, y).filter(|(c, _)| c.kind == Kind::Text) else { return false };
+        let r = words_rect(c, text_rect(c, r), live, live.focus.as_deref() == Some(c.id));
+        let font = zoomed_font(c, live);
+        let Some(e) = live.edits.get_mut(c.id).filter(|e| e.nowrap) else { return false };
+        edit::scroll_sideways(p, e, r, font, dx);
+        true
+    }
+
+    /// Whether (x, y) is on the sideways bar of a text area whose lines do not wrap ([`edit::sideways_bar`]): a
+    /// click there moves the view, not the caret, and two are not the box's DoubleClick.
+    pub fn on_text_bar(&self, p: &mut dyn Painter, area: Rect, live: &Live, x: i32, y: i32) -> bool {
+        let Some((c, r)) = self.text_box(area, live, x, y).filter(|(c, _)| c.kind == Kind::Text) else { return false };
+        let r = words_rect(c, text_rect(c, r), live, live.focus.as_deref() == Some(c.id));
+        let font = zoomed_font(c, live);
+        live.edits.get(c.id).and_then(|e| edit::sideways_bar(p, e, r, font)).is_some_and(|(track, _)| track.grow(2).contains(x, y))
+    }
+
     /// A page of the text area `id` (Space in a mail being read, Outlook's อ่านด้วยแป้นเดียว): down, or
     /// up, by the lines in view less one. False when it was already at that end (or `id` is not a
     /// text area shown), so the program may go on (to the next mail).
