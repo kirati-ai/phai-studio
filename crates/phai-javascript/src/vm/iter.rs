@@ -33,6 +33,34 @@ impl Agent {
         Ok(self.new_object_of(None, ObjectKind::IterRecord(IterRecord { iterator, next, done: false })))
     }
 
+    /// GetIterator(obj, async) (7.4.3): a sync iterator is wrapped by
+    /// CreateAsyncFromSyncIterator (27.1.6.1).
+    pub(crate) fn get_async_iterator(&mut self, v: Value) -> JsResult<ObjRef> {
+        if v.is_nullish() {
+            return Err(self.type_error("undefined or null is not async iterable"));
+        }
+        let key = PropertyKey::Symbol(self.symbols.async_iterator);
+        let method = self.get_v(v, key)?;
+        if method.is_nullish() {
+            let sync = self.get_iterator(v)?;
+            let p = self.intrinsics.async_from_sync_iterator_prototype;
+            let o = self.new_object_of(Some(p), ObjectKind::AsyncFromSync(sync));
+            let kn = self.heap.key("next");
+            let next = self.get_prop(p, kn)?;
+            return Ok(self.new_object_of(None, ObjectKind::IterRecord(IterRecord { iterator: Value::Object(o), next, done: false })));
+        }
+        if !self.is_callable(method) {
+            return Err(self.type_error("Symbol.asyncIterator is not a function"));
+        }
+        let iterator = self.call(method, v, &[])?;
+        if !matches!(iterator, Value::Object(_)) {
+            return Err(self.type_error("Result of the Symbol.asyncIterator method is not an object"));
+        }
+        let kn = self.heap.key("next");
+        let next = self.get_v(iterator, kn)?;
+        Ok(self.new_object_of(None, ObjectKind::IterRecord(IterRecord { iterator, next, done: false })))
+    }
+
     fn record(&self, r: ObjRef) -> (Value, Value, bool) {
         match &self.heap.obj(r).kind {
             ObjectKind::IterRecord(x) => (x.iterator, x.next, x.done),

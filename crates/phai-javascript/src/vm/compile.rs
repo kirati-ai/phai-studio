@@ -79,6 +79,8 @@ pub struct Builder<'h> {
     /// Where the stack was when compiling began (nested functions inherit it): the compiler
     /// recurses over the tree, so it stops before [`MAX_COMPILE_STACK`] bytes are used.
     pub(crate) stack_base: usize,
+    /// The body of an async generator: `yield` and `return` await their operands (15.5.5, 14.10.1).
+    pub(crate) async_generator: bool,
 }
 
 /// The most stack the compiler uses before it refuses the code as nested too deeply.
@@ -109,7 +111,15 @@ impl<'h> Builder<'h> {
             completion: matches!(kind, CodeKind::Script | CodeKind::Eval),
             optional_shorts: Vec::new(),
             stack_base: stack_addr(),
+            async_generator: false,
         }
+    }
+
+    /// `Await` and the resumption after it: the awaited value, or the reason thrown here.
+    pub(crate) fn emit_await(&mut self) {
+        self.emit(Op::Await);
+        let r = self.emit_jump(Op::Resume(0));
+        self.patch(r);
     }
 
     pub(crate) fn emit(&mut self, op: Op) -> usize {
@@ -142,6 +152,9 @@ impl<'h> Builder<'h> {
                     Op::ForOfNext(_) => Op::ForOfNext(target),
                     Op::Resume(_) => Op::Resume(target),
                     Op::YieldStar(_) => Op::YieldStar(target),
+                    Op::AsyncIterResult(_) => Op::AsyncIterResult(target),
+                    Op::AsyncCloseCall(_) => Op::AsyncCloseCall(target),
+                    Op::AsyncUnwrapReturn(_) => Op::AsyncUnwrapReturn(target),
                     other => panic!("not a jump: {:?}", other),
                 }
             }
@@ -360,14 +373,18 @@ impl<'h> Builder<'h> {
                 self.pop_ctl();
             }
             StmtKind::For { init, test, update, body } => self.for_statement(labels, init, test, update, body)?,
-            StmtKind::ForIn { left, right, body } => self.for_in(labels, left, right, body, false)?,
-            StmtKind::ForOf { is_await: true, .. } => return unsupported("for await (จ4)"),
-            StmtKind::ForOf { left, right, body, .. } => self.for_in(labels, left, right, body, true)?,
+            StmtKind::ForIn { left, right, body } => self.for_in(labels, left, right, body, false, false)?,
+            StmtKind::ForOf { left, right, body, is_await } => self.for_in(labels, left, right, body, true, *is_await)?,
             StmtKind::Continue(label) => self.jump_out(label.as_ref().map(|l| &*l.name), true)?,
             StmtKind::Break(label) => self.jump_out(label.as_ref().map(|l| &*l.name), false)?,
             StmtKind::Return(arg) => {
                 match arg {
-                    Some(e) => self.expr(e)?,
+                    Some(e) => {
+                        self.expr(e)?;
+                        if self.async_generator {
+                            self.emit_await();
+                        }
+                    }
                     None => {
                         self.emit(Op::Undefined);
                     }
@@ -726,7 +743,7 @@ impl<'h> Builder<'h> {
     }
 
     /// for-in and for-of (14.7.5): the head, then a loop over the keys or the iterator.
-    fn for_in(&mut self, labels: Vec<Box<str>>, left: &ForHead, right: &Expr, body: &Stmt, of: bool) -> CResult<()> {
+    fn for_in(&mut self, labels: Vec<Box<str>>, left: &ForHead, right: &Expr, body: &Stmt, of: bool, is_await: bool) -> CResult<()> {
         // ForIn/OfHeadEvaluation (14.7.5.6): the right side sees the left's names in their TDZ.
         let lexical_names: Vec<(Box<str>, bool)> = match left {
             ForHead::Var(d) if d.kind != VarKind::Var => {
@@ -758,11 +775,24 @@ impl<'h> Builder<'h> {
             self.expr(right)?;
         }
         self.loop_completion_start();
-        self.emit(if of { Op::GetIterator } else { Op::ForInStart });
+        self.emit(if is_await {
+            Op::GetAsyncIterator
+        } else if of {
+            Op::GetIterator
+        } else {
+            Op::ForInStart
+        });
         self.stack += 1;
         let top = self.pc();
         self.push_loop(labels);
-        let exit = self.emit_jump(if of { Op::ForOfNext(0) } else { Op::ForInNext(0) });
+        let exit = if is_await {
+            // ForIn/OfBodyEvaluation (14.7.5.7) with async: next(), awaited, then its result.
+            self.emit(Op::AsyncIterNext);
+            self.emit_await();
+            self.emit_jump(Op::AsyncIterResult(0))
+        } else {
+            self.emit_jump(if of { Op::ForOfNext(0) } else { Op::ForInNext(0) })
+        };
         // iterator key: bind the key in a fresh scope for let/const.
         if !lexical_names.is_empty() {
             self.emit(Op::PushScope);
@@ -794,7 +824,15 @@ impl<'h> Builder<'h> {
         }
         // A break leaves the iterator on the stack (its context's stack level is above it):
         // for-of closes it (14.7.5.7 step k).
-        self.emit(if of { Op::IterClose } else { Op::Pop });
+        if is_await {
+            // AsyncIteratorClose (7.4.13): return() called and its result awaited.
+            let skip = self.emit_jump(Op::AsyncCloseCall(0));
+            self.emit_await();
+            self.emit(Op::AsyncCloseCheck);
+            self.patch(skip);
+        } else {
+            self.emit(if of { Op::IterClose } else { Op::Pop });
+        }
         self.patch(after);
         self.stack -= 1;
         Ok(())
@@ -1072,19 +1110,17 @@ pub fn compile_function(heap: &mut Heap, f: &Function, kind: CodeKind, given_nam
 }
 
 fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name: Option<&str>, base: usize) -> CResult<Code> {
-    if f.is_async && f.is_generator {
-        return unsupported("async generators (จ4)");
-    }
     let mut decls = function_decls(heap, &f.params, &f.body, false);
     let mut b = Builder::new(heap, kind, f.strict);
     b.stack_base = base;
+    b.async_generator = f.is_async && f.is_generator;
     b.guard()?;
     b.parameters(&f.params)?;
     b.emit(Op::BodyStart);
     if f.is_generator {
         b.emit(Op::GeneratorStart);
     }
-    if f.is_async {
+    if f.is_async && !f.is_generator {
         b.emit(Op::AsyncStart);
     }
     // Top-level functions of the body are made by BodyStart (FDI step 36).

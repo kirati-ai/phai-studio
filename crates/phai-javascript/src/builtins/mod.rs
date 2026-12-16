@@ -825,6 +825,24 @@ fn json_stringify(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>
 
 /// The Function constructor (20.2.1.1, CreateDynamicFunction 20.2.1.1.1) for normal functions.
 fn function_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    create_dynamic_function(agent, args, nt, "function")
+}
+
+/// %GeneratorFunction%, %AsyncFunction%, %AsyncGeneratorFunction% (27.3.1, 27.7.1, 27.4.1).
+fn generator_function_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    create_dynamic_function(agent, args, nt, "function*")
+}
+
+fn async_function_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    create_dynamic_function(agent, args, nt, "async function")
+}
+
+fn async_generator_function_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    create_dynamic_function(agent, args, nt, "async function*")
+}
+
+/// CreateDynamicFunction (20.2.1.1.1): `kind` is the source's keywords before the name.
+fn create_dynamic_function(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>, kind: &str) -> JsResult<Value> {
     let mut params = Vec::new();
     let mut body = String::new();
     for (i, &a) in args.iter().enumerate() {
@@ -847,9 +865,9 @@ fn function_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>
                 crate::ast::ExprKind::Paren(inner) if matches!(inner.kind, crate::ast::ExprKind::Function(_)))));
         ok.then_some(prog)
     };
-    let whole = format!("(function anonymous({p}\n) {{{body}}})");
-    let checked = one_function(&format!("(function anonymous({p}\n) {{\n}})")).is_some()
-        && one_function(&format!("(function anonymous(\n) {{{body}}})")).is_some();
+    let whole = format!("({kind} anonymous({p}\n) {{{body}}})");
+    let checked = one_function(&format!("({kind} anonymous({p}\n) {{\n}})")).is_some()
+        && one_function(&format!("({kind} anonymous(\n) {{{body}}})")).is_some();
     let prog = if checked { one_function(&whole) } else { None };
     let Some(prog) = prog else {
         // The parser's own message when the whole does not parse.
@@ -931,6 +949,23 @@ fn generator_throw(agent: &mut Agent, this: Value, args: &[Value], _: Option<Obj
     agent.generator_resume(this, arg(args, 0), crate::vm::interp::RESUME_THROW)
 }
 
+fn return_this(_: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(this)
+}
+
+/// %AsyncGeneratorPrototype%.next / return / throw (27.6.1.2-4).
+fn async_generator_next(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(agent.async_generator_request(this, arg(args, 0), crate::vm::interp::RESUME_NEXT))
+}
+
+fn async_generator_return(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(agent.async_generator_request(this, arg(args, 0), crate::vm::interp::RESUME_RETURN))
+}
+
+fn async_generator_throw(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(agent.async_generator_request(this, arg(args, 0), crate::vm::interp::RESUME_THROW))
+}
+
 fn global_eval(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     agent.perform_eval(arg(args, 0), false, false)
 }
@@ -951,6 +986,32 @@ pub fn install(agent: &mut Agent) {
     promise::install(agent, g);
     promise::install_more(agent, g);
 
+    // %AsyncIteratorPrototype%, %AsyncGeneratorFunction.prototype%, %AsyncGeneratorPrototype%
+    // (27.1.3, 27.4.3, 27.6.1)
+    let aip = agent.new_object_of(Some(i_op), ObjectKind::Ordinary);
+    let agfp = agent.new_object_of(Some(i_fp), ObjectKind::Ordinary);
+    let agp = agent.new_object_of(Some(aip), ObjectKind::Ordinary);
+    agent.intrinsics.async_iterator_prototype = aip;
+    promise::install_async_from_sync(agent, aip);
+    agent.intrinsics.async_generator_function_prototype = agfp;
+    agent.intrinsics.async_generator_prototype = agp;
+    let f = agent.new_native_function(return_this, "[Symbol.asyncIterator]", 0, false);
+    let ka = PropertyKey::Symbol(agent.symbols.async_iterator);
+    agent.heap.own_put(aip, ka, wc, PropValue::Data(Value::Object(f)));
+    let ro = Attrs::data(false, false, true);
+    let kp = agent.names.prototype;
+    agent.heap.own_put(agfp, kp, ro, PropValue::Data(Value::Object(agp)));
+    let kc = agent.names.constructor;
+    agent.heap.own_put(agp, kc, ro, PropValue::Data(Value::Object(agfp)));
+    let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
+    let s = agent.string("AsyncGeneratorFunction");
+    agent.heap.own_put(agfp, tag, ro, PropValue::Data(s));
+    let s = agent.string("AsyncGenerator");
+    agent.heap.own_put(agp, tag, ro, PropValue::Data(s));
+    for (name, f) in [("next", async_generator_next as NativeFn), ("return", async_generator_return), ("throw", async_generator_throw)] {
+        agent.define_builtin(agp, name, f, 1);
+    }
+
     // %GeneratorFunction.prototype% and %GeneratorPrototype% (27.3.3, 27.5.1)
     let gfp = agent.new_object_of(Some(i_fp), ObjectKind::Ordinary);
     let gp = agent.new_object_of(Some(i_op), ObjectKind::Ordinary);
@@ -969,6 +1030,21 @@ pub fn install(agent: &mut Agent) {
     agent.define_builtin(gp, "next", generator_next, 1);
     agent.define_builtin(gp, "return", generator_return, 1);
     agent.define_builtin(gp, "throw", generator_throw, 1);
+
+    // %GeneratorFunction%, %AsyncFunction%, %AsyncGeneratorFunction%: not globals; each
+    // inherits %Function% and links to its prototype, neither writable (27.3.2, 27.7.2, 27.4.2).
+    for (name, ctor, proto) in [
+        ("GeneratorFunction", generator_function_ctor as NativeFn, agent.intrinsics.generator_function_prototype),
+        ("AsyncFunction", async_function_ctor, agent.intrinsics.async_function_prototype),
+        ("AsyncGeneratorFunction", async_generator_function_ctor, agent.intrinsics.async_generator_function_prototype),
+    ] {
+        let c = agent.new_native_function(ctor, name, 1, true);
+        agent.heap.obj_mut(c).proto = Some(function);
+        let kp = agent.names.prototype;
+        agent.heap.own_put(c, kp, Attrs::data(false, false, false), PropValue::Data(Value::Object(proto)));
+        let kc = agent.names.constructor;
+        agent.heap.own_put(proto, kc, Attrs::data(false, false, true), PropValue::Data(Value::Object(c)));
+    }
 
     // eval (19.2.1): called by another name, an indirect eval.
     let eval = agent.define_builtin(g, "eval", global_eval, 1);

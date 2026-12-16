@@ -126,6 +126,8 @@ pub enum ObjectKind {
     Primitive(Value),
     /// A generator object (27.5).
     Generator(crate::vm::interp::Generator),
+    /// An Async-from-Sync Iterator (27.1.6): its [[SyncIteratorRecord]], a record object.
+    AsyncFromSync(ObjRef),
     /// A Promise (27.2.6).
     Promise(crate::builtins::promise::PromiseData),
     /// A built-in function holding values (resolving functions, capability executors).
@@ -204,6 +206,7 @@ impl ObjectData {
             }
             ObjectKind::Primitive(v) => v.trace(out),
             ObjectKind::Generator(g) => g.trace(epoch, out),
+            ObjectKind::AsyncFromSync(r) => out.push(r.0),
             ObjectKind::Promise(p) => p.trace(out),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {

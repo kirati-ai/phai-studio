@@ -22,6 +22,8 @@ pub enum ReactionHandler {
     Empty,
     Js(Value),
     Await(ObjRef),
+    /// An async generator's awaited return value (27.6.3.9).
+    AsyncGenReturn(ObjRef),
 }
 
 /// A PromiseReaction Record (27.2.1.2): the capability is (promise, resolve, reject).
@@ -40,7 +42,7 @@ impl Reaction {
         }
         match self.handler {
             ReactionHandler::Js(v) => v.trace(out),
-            ReactionHandler::Await(g) => out.push(g.0),
+            ReactionHandler::Await(g) | ReactionHandler::AsyncGenReturn(g) => out.push(g.0),
             ReactionHandler::Empty => {}
         }
     }
@@ -262,6 +264,10 @@ impl Agent {
             }
             Job::Reaction { reaction, argument, rejected } => {
                 let result = match reaction.handler {
+                    ReactionHandler::AsyncGenReturn(g) => {
+                        self.async_gen_return_settled(g, argument, rejected);
+                        return Ok(());
+                    }
                     ReactionHandler::Await(g) => {
                         let kind = if rejected { crate::vm::interp::RESUME_THROW } else { crate::vm::interp::RESUME_NEXT };
                         self.async_resume(g, argument, kind);
@@ -751,4 +757,144 @@ pub(crate) fn install_more(agent: &mut Agent, g: ObjRef) {
     }
     agent.link_constructor(ctor, ap);
     agent.define_value(g, "AggregateError", Value::Object(ctor), wc);
+}
+
+// ------------------------------------------------------------------- %AsyncFromSyncIteratorPrototype% (27.1.6)
+
+/// The sync record of an Async-from-Sync Iterator, and its iterator.
+fn afs_record(agent: &Agent, this: Value) -> Option<(ObjRef, Value)> {
+    let Value::Object(o) = this else { return None };
+    let ObjectKind::AsyncFromSync(rec) = agent.heap.obj(o).kind else { return None };
+    match &agent.heap.obj(rec).kind {
+        ObjectKind::IterRecord(r) => Some((rec, r.iterator)),
+        _ => None,
+    }
+}
+
+fn rejected(agent: &mut Agent, p: ObjRef, e: Value) -> JsResult<Value> {
+    agent.reject_promise(p, e);
+    Ok(Value::Object(p))
+}
+
+/// AsyncFromSyncIteratorContinuation (27.1.6.4).
+fn afs_continuation(agent: &mut Agent, result: Value, p: ObjRef, rec: ObjRef, close_on_rejection: bool) -> JsResult<Value> {
+    let Value::Object(ro) = result else {
+        let e = agent.type_error("Iterator result is not an object");
+        return rejected(agent, p, e);
+    };
+    let kd = agent.heap.key("done");
+    let done = match agent.get_prop(ro, kd) {
+        Ok(d) => agent.to_boolean(d),
+        Err(e) => return rejected(agent, p, e),
+    };
+    let kv = agent.heap.key("value");
+    let value = match agent.get_prop(ro, kv) {
+        Ok(v) => v,
+        Err(e) => return rejected(agent, p, e),
+    };
+    let wrapper = match agent.promise_resolve_intrinsic(value) {
+        Ok(w) => w,
+        Err(e) => {
+            if !done && close_on_rejection {
+                let _ = agent.iterator_close(rec, false);
+            }
+            return rejected(agent, p, e);
+        }
+    };
+    let unwrap = agent.new_closure(afs_unwrap, vec![Value::Bool(done)], 1);
+    let on_rejected = if done || !close_on_rejection {
+        ReactionHandler::Empty
+    } else {
+        ReactionHandler::Js(Value::Object(agent.new_closure(afs_close, vec![Value::Object(rec)], 1)))
+    };
+    let (res, rej) = agent.create_resolving_functions(p);
+    agent.perform_promise_then(wrapper, ReactionHandler::Js(Value::Object(unwrap)), on_rejected, Some((Value::Object(p), Value::Object(res), Value::Object(rej))));
+    Ok(Value::Object(p))
+}
+
+fn afs_unwrap(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> JsResult<Value> {
+    let done = matches!(slots(agent, f)[0], Value::Bool(true));
+    Ok(agent.iter_result(arg(args, 0), done))
+}
+
+fn afs_close(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> JsResult<Value> {
+    if let Value::Object(rec) = slots(agent, f)[0] {
+        let _ = agent.iterator_close(rec, false);
+    }
+    Err(arg(args, 0))
+}
+
+fn afs_next(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let p = agent.new_promise(None);
+    let Some((rec, it)) = afs_record(agent, this) else {
+        let e = agent.type_error("not an Async-from-Sync Iterator");
+        return rejected(agent, p, e);
+    };
+    let next = match &agent.heap.obj(rec).kind {
+        ObjectKind::IterRecord(r) => r.next,
+        _ => unreachable!(),
+    };
+    let r = if args.is_empty() { agent.call(next, it, &[]) } else { agent.call(next, it, &args[..1]) };
+    match r {
+        Ok(v) => afs_continuation(agent, v, p, rec, true),
+        Err(e) => rejected(agent, p, e),
+    }
+}
+
+fn afs_return(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let p = agent.new_promise(None);
+    let Some((rec, it)) = afs_record(agent, this) else {
+        let e = agent.type_error("not an Async-from-Sync Iterator");
+        return rejected(agent, p, e);
+    };
+    let Value::Object(ito) = it else { unreachable!() };
+    let kr = agent.heap.key("return");
+    let m = match agent.get_method(ito, kr, it) {
+        Ok(m) => m,
+        Err(e) => return rejected(agent, p, e),
+    };
+    let Some(m) = m else {
+        let r = agent.iter_result(arg(args, 0), true);
+        agent.resolve_promise(p, r);
+        return Ok(Value::Object(p));
+    };
+    let r = if args.is_empty() { agent.call(m, it, &[]) } else { agent.call(m, it, &args[..1]) };
+    match r {
+        Ok(v) => afs_continuation(agent, v, p, rec, false),
+        Err(e) => rejected(agent, p, e),
+    }
+}
+
+fn afs_throw(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let p = agent.new_promise(None);
+    let Some((rec, it)) = afs_record(agent, this) else {
+        let e = agent.type_error("not an Async-from-Sync Iterator");
+        return rejected(agent, p, e);
+    };
+    let Value::Object(ito) = it else { unreachable!() };
+    let kt = agent.heap.key("throw");
+    let m = match agent.get_method(ito, kt, it) {
+        Ok(m) => m,
+        Err(e) => return rejected(agent, p, e),
+    };
+    let Some(m) = m else {
+        // No throw: the sync iterator is closed, then a TypeError (step 7).
+        let e = match agent.iterator_close(rec, true) {
+            Err(e) => e,
+            Ok(()) => agent.type_error("The iterator does not provide a 'throw' method"),
+        };
+        return rejected(agent, p, e);
+    };
+    match agent.call(m, it, &[arg(args, 0)]) {
+        Ok(v) => afs_continuation(agent, v, p, rec, true),
+        Err(e) => rejected(agent, p, e),
+    }
+}
+
+pub(crate) fn install_async_from_sync(agent: &mut Agent, async_iterator_prototype: ObjRef) {
+    let p = agent.new_object_of(Some(async_iterator_prototype), ObjectKind::Ordinary);
+    agent.intrinsics.async_from_sync_iterator_prototype = p;
+    for (name, f) in [("next", afs_next as NativeFn), ("return", afs_return), ("throw", afs_throw)] {
+        agent.define_builtin(p, name, f, 1);
+    }
 }

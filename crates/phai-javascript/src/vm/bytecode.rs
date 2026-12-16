@@ -298,6 +298,27 @@ pub enum Op {
     AsyncStart,
     /// value -> (suspended until it settles) -> received kind (27.7.5.3 Await)
     Await,
+    /// value -> record: GetIterator(value, async).
+    GetAsyncIterator,
+    /// record -> record promise: next() called (the record is done until a value comes).
+    AsyncIterNext,
+    /// record result -> record value, or (done) jump with the record popped.
+    AsyncIterResult(u32),
+    /// record -> (no return method: jump) | return()'s result: AsyncIteratorClose's call.
+    AsyncCloseCall(u32),
+    /// awaited result -> (): a TypeError unless it is an object.
+    AsyncCloseCheck,
+    /// yield* in an async generator: record value kind -> record kind promise. Followed by
+    /// `Jump(no return method)` (taken with record value) and `Jump(no throw method)` (record).
+    AsyncYieldStarCall,
+    /// record kind result -> record value; followed by `Jump(done by return)`, `Jump(done)`.
+    AsyncYieldStarResult,
+    /// record value kind: not a return -> jump; a return -> record value (its value awaited next).
+    AsyncUnwrapReturn(u32),
+    /// value kind (after Await) -> value kind: fulfilled is a return, rejected a throw.
+    AwaitReturnKind,
+    /// The inner iterator of yield* has no throw method (14.4.14 step 7.b.iii.6).
+    ThrowNoThrowMethod,
     /// received kind -> received: a throw throws it here, a return jumps to the return path.
     Resume(u32),
     /// record received kind -> value (or suspended, giving out the inner result; or the

@@ -234,7 +234,8 @@ fn eval_direct_and_indirect() {
     assert_eq!(run("class A { x = eval('arguments') }; new A()").starts_with("throw: SyntaxError"), true);
     assert_eq!(run("function f(a) { return eval('arguments[0]') } f(9)"), "9");
     assert_eq!(run("eval('function q() { return 3 }'); q()"), "3");
-    let r = run("eval('(class { m() { return async function* () {} } })')");
+    // Something the engine cannot do yet stops the run as Unsupported (import() until จ6).
+    let r = run("eval('(class { m() { return import(\"x\") } })')");
     assert!(r.starts_with("Unsupported"), "{r}");
 }
 
@@ -327,4 +328,37 @@ fn promise_combinators() {
 #[test]
 fn async_function_prototype() {
     assert_eq!(run("var AF = Object.getPrototypeOf(async function () {}); [AF !== Function.prototype, Object.getPrototypeOf(AF) === Function.prototype, AF[Symbol.toStringTag], (async () => {}).hasOwnProperty('prototype')].join()"), "true,true,AsyncFunction,false");
+}
+
+#[test]
+fn async_generators() {
+    let mut a = Agent::new();
+    a.eval_script("var log = []; async function* g(x) { log.push('start ' + x); var y = yield 1; log.push('got ' + y); yield await Promise.resolve(2); try { yield 3 } finally { log.push('fin') } return 'r'; } var it = g('a'); log.push(typeof it.next); it.next().then(r => log.push(r.value + ':' + r.done)); it.next('Y').then(r => log.push(r.value + ':' + r.done)); it.next().then(r => log.push(r.value + ':' + r.done)); it.return('early').then(r => log.push(r.value + ':' + r.done)); it.next().then(r => log.push(r.value + ':' + r.done));").unwrap();
+    let v = a.eval_script("log.join()").unwrap();
+    assert_eq!(show(&mut a, v), "function,start a,got Y,1:false,2:false,3:false,fin,early:true,undefined:true");
+    a.eval_script("var t = []; async function* h() { throw new Error('bad') } var i2 = h(); i2.next().catch(e => t.push(e.message)); i2.next().then(r => t.push(r.done)); var i3 = h(); i3.throw('x').catch(e => t.push('thrown ' + e)); var i4 = h(); i4.return(Promise.resolve('rv')).then(r => t.push(r.value + ':' + r.done));").unwrap();
+    let v = a.eval_script("t.join()").unwrap();
+    assert_eq!(show(&mut a, v), "bad,true,thrown x,rv:true");
+    assert_eq!(run("async function* f() {} var AGF = Object.getPrototypeOf(f); var AGP = Object.getPrototypeOf(f.prototype); [AGF[Symbol.toStringTag], AGP[Symbol.toStringTag], AGF.prototype === AGP, typeof Object.getPrototypeOf(AGP)[Symbol.asyncIterator], f().toString()].join()"), "AsyncGeneratorFunction,AsyncGenerator,true,function,[object AsyncGenerator]");
+}
+
+#[test]
+fn dynamic_function_kinds() {
+    assert_eq!(run("var GF = Object.getPrototypeOf(function* () {}).constructor; var g = new GF('a', 'yield a; yield a * 2'); var it = g(3); [GF.name, GF === Function, Object.getPrototypeOf(GF) === Function, it.next().value, it.next().value, Object.getPrototypeOf(g) === GF.prototype].join()"), "GeneratorFunction,false,true,3,6,true");
+    let mut a = Agent::new();
+    a.eval_script("var AF = (async () => {}).constructor; var out; AF('x', 'return await x + 1')(41).then(v => out = v); var AGF = Object.getPrototypeOf(async function* () {}).constructor; var g2 = AGF('yield 7'); g2().next().then(r => out += ',' + r.value + ',' + AF.name + ',' + AGF.name);").unwrap();
+    let v = a.eval_script("out").unwrap();
+    assert_eq!(show(&mut a, v), "42,7,AsyncFunction,AsyncGeneratorFunction");
+    assert_eq!(run("try { Object.getPrototypeOf(function* () {}).constructor('yield', '') } catch (e) { e instanceof SyntaxError }"), "true");
+}
+
+#[test]
+fn for_await_and_async_yield_star() {
+    let mut a = Agent::new();
+    a.eval_script("var log = []; async function* src() { try { yield 1; yield 2; yield 3 } finally { log.push('closed') } } (async () => { for await (const x of src()) { log.push(x); if (x == 2) break } for await (const y of [Promise.resolve('p'), 'q']) log.push(y); async function* outer() { var r = yield* src(); yield* ['s']; return r } for await (const z of outer()) log.push('z' + z); var it = outer(); await it.next(); var rr = await it.return('R'); log.push(rr.value + rr.done); })().then(() => log.push('end'), e => log.push('err ' + e));").unwrap();
+    let v = a.eval_script("log.join()").unwrap();
+    assert_eq!(show(&mut a, v), "1,2,closed,p,q,z1,z2,z3,closed,zs,closed,Rtrue,end");
+    a.eval_script("var t = []; (async () => { try { for await (const x of { [Symbol.asyncIterator]() { return { next() { return Promise.reject('no') } } } }) {} } catch (e) { t.push('caught ' + e) } })();").unwrap();
+    let v = a.eval_script("t.join()").unwrap();
+    assert_eq!(show(&mut a, v), "caught no");
 }

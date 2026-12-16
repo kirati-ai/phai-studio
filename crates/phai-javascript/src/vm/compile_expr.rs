@@ -233,9 +233,50 @@ impl<'h> Builder<'h> {
                         self.emit(Op::Undefined);
                     }
                 }
+                if self.async_generator {
+                    self.emit_await();
+                }
                 self.emit(Op::Yield);
                 let resume = self.emit_jump(Op::Resume(0));
                 self.resume_return_path(resume)?;
+            }
+            ExprKind::Yield { arg: Some(a), delegate: true } if self.async_generator => {
+                // yield* in an async generator (15.5.5 with async): each inner result awaited.
+                self.expr(a)?;
+                self.emit(Op::GetAsyncIterator);
+                self.emit(Op::Undefined);
+                self.emit(Op::Num(0.0));
+                let top = self.pc();
+                self.emit(Op::AsyncYieldStarCall);
+                let no_return = self.emit_jump(Op::Jump(0));
+                let no_throw = self.emit_jump(Op::Jump(0));
+                self.emit_await();
+                self.emit(Op::AsyncYieldStarResult);
+                let done_ret = self.emit_jump(Op::Jump(0));
+                let done = self.emit_jump(Op::Jump(0));
+                self.emit(Op::Yield);
+                let unwrap = self.emit_jump(Op::AsyncUnwrapReturn(0));
+                self.patch_to(unwrap, top);
+                self.emit(Op::Await);
+                self.emit(Op::AwaitReturnKind);
+                self.emit(Op::Jump(top));
+                // No throw method: the inner iterator is closed (awaited), then a TypeError.
+                self.patch(no_throw);
+                let skip = self.emit_jump(Op::AsyncCloseCall(0));
+                self.emit_await();
+                self.emit(Op::AsyncCloseCheck);
+                self.patch(skip);
+                self.emit(Op::ThrowNoThrowMethod);
+                // No return method: the value received is awaited and returned.
+                self.patch(no_return);
+                self.emit_await();
+                self.return_value();
+                self.patch(done_ret);
+                self.return_value();
+                // Done: the expression's value.
+                self.patch(done);
+                self.emit(Op::Swap);
+                self.emit(Op::Pop);
             }
             ExprKind::Yield { arg: Some(a), delegate: true } => {
                 self.expr(a)?;
@@ -833,6 +874,10 @@ impl<'h> Builder<'h> {
     fn resume_return_path(&mut self, jump: super::compile::Patch) -> CResult<()> {
         let over = self.emit_jump(Op::Jump(0));
         self.patch(jump);
+        if self.async_generator {
+            // AsyncGeneratorUnwrapYieldResumption (27.6.3.7): a return awaits its value.
+            self.emit_await();
+        }
         self.return_value();
         self.patch(over);
         Ok(())
