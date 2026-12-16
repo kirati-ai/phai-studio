@@ -6,7 +6,7 @@
 //! Windows' own imaging (WIC) is asked only for the kinds Windows takes from the Store and
 //! phai-image does not read (camera RAW, JPEG XL, HEIF), and only here, in phai-ui's Windows part;
 //! it goes once phai-image reads those. A JPEG XR file is phai-image's alone: what it does not read
-//! (YCC output, which Windows does not read either) opens as nothing, never through Windows.
+//! (YCC of BT.2020's constant luminance or ICtCp) opens as nothing, never through Windows.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

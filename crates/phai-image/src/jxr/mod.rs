@@ -8,9 +8,9 @@
 //! Checked against what Windows' own JPEG XR codec (WIC) decodes the same files to
 //! (tests/jxr.rs; docs/jpeg-xr.md in Phai Studio).
 //!
-//! Not read: YCC output (YUV 4:2:0, 4:2:2, 4:4:4 given as they are, which needs a matrix the file
-//! does not always name and Windows does not read either) and two components (no meaning given);
-//! each gives an [`Error`].
+//! YCC output (Y, Cb, Cr as they are) is made RGB by the file's PTM_COLOR_INFO (A.7.21), BT.601
+//! at full range when it says nothing. Not read: two components (no meaning given), YCC of
+//! constant luminance and ICtCp (BT.2020, BT.2100); each gives an [`Error`].
 
 mod bits;
 mod coder;
@@ -28,6 +28,9 @@ pub fn is_jxr(bytes: &[u8]) -> bool {
 
 /// OUTPUT_CLR_FMT (Table 22).
 const OUT_YONLY: u32 = 0;
+const OUT_YUV420: u32 = 1;
+const OUT_YUV422: u32 = 2;
+const OUT_YUV444: u32 = 3;
 const OUT_CMYK: u32 = 4;
 const OUT_CMYKDIRECT: u32 = 5;
 const OUT_NCOMPONENT: u32 = 6;
@@ -356,9 +359,9 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
     if !supported || (out_fmt == OUT_RGBE && out_bd != BD8) {
         return Err(Error::Bad("JPEG XR: an output bit depth not in the spec"));
     }
-    let rgb = out_fmt == OUT_RGB || out_fmt == OUT_RGBE;
-    // 9.10.3: chroma to the size of luma
-    if rgb && (q.fmt == YUV420 || q.fmt == YUV422) {
+    // 9.10.3: chroma to the size of luma, for RGB and for YCC too (shown as RGB in the end)
+    let whole = matches!(out_fmt, OUT_RGB | OUT_RGBE | OUT_YUV420 | OUT_YUV422 | OUT_YUV444);
+    if whole && (q.fmt == YUV420 || q.fmt == YUV422) {
         for c in [1, 2] {
             let (w, h) = (q.pw[c], q.ph[c]);
             if q.fmt == YUV420 {
@@ -373,7 +376,9 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
         }
     }
     let comps = match (out_fmt, q.fmt) {
-        (OUT_YONLY, YONLY) => 1,
+        (OUT_YONLY, YONLY | YUV420 | YUV422 | YUV444) => 1,
+        // YCC given as it is (Y, Cb, Cr; chroma 0 from grey), made RGB by PTM_COLOR_INFO
+        (OUT_YUV420 | OUT_YUV422 | OUT_YUV444, YONLY | YUV420 | YUV422 | YUV444) => 3,
         (OUT_RGB, YONLY | YUV420 | YUV422 | YUV444) => 3,
         (OUT_RGBE, YUV420 | YUV422 | YUV444) => 4,
         (OUT_CMYK | OUT_CMYKDIRECT, YUVK) => 4,
@@ -431,6 +436,8 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
             let s = |c: usize| q.px[c][i] as i64;
             let mut v: [i64; 4] = match (out_fmt, q.fmt) {
                 (OUT_YONLY, _) => [s(0), 0, 0, 0],
+                (OUT_YUV420 | OUT_YUV422 | OUT_YUV444, YONLY) => [s(0), 0, 0, 0],
+                (OUT_YUV420 | OUT_YUV422 | OUT_YUV444, _) => [s(0), s(1), s(2), 0],
                 (OUT_RGB, YONLY) => [s(0), s(0), s(0), 0],
                 (OUT_RGB | OUT_RGBE, _) => {
                     // InvColorFmtConvert2 (Table 185)
@@ -535,6 +542,72 @@ fn rgbe(x: [i64; 3]) -> [i64; 4] {
     out
 }
 
+/// How Y, Cb, Cr are made R', G', B' (A.7.21.3, A.7.21.5): MATRIX_COEFFICIENTS and
+/// FULL_RANGE_FLAG of PTM_COLOR_INFO. Without them, or "unspecified": Rec. ITU-R BT.601 at full
+/// range, as JPEG's JFIF. R', G', B' are shown as they are (no colour management).
+#[derive(Clone, Copy)]
+struct Matrix {
+    kr: f32,
+    kb: f32,
+    cgco: bool,
+    full: bool,
+}
+
+impl Matrix {
+    fn of(ptm: Option<[u8; 4]>) -> Result<Matrix, Error> {
+        let (m, full) = ptm.map_or((2, true), |p| (p[2], p[3] & 1 != 0));
+        let (kr, kb) = match m {
+            1 => (0.2126, 0.0722),
+            4 => (0.30, 0.11),
+            7 => (0.212, 0.087),
+            9 => (0.2627, 0.0593),
+            8 => (0.0, 0.0),
+            10 | 14 => return Err(Error::Bad("JPEG XR: YCC of constant luminance or ICtCp (BT.2020, BT.2100), not shown here")),
+            // 5 and 6 are BT.601; 2 unspecified, 0 not allowed, the rest reserved
+            _ => (0.299, 0.114),
+        };
+        Ok(Matrix { kr, kb, cgco: m == 8, full })
+    }
+
+    /// Three planes of Y, Cb, Cr at `bd` as 8-bit R, G, B.
+    fn rgb(self, s: &[Vec<u32>], bd: u32) -> Result<Vec<Vec<u8>>, Error> {
+        let (white, signed) = match bd {
+            BD8 => (256.0f32, false),
+            BD10 => (1024.0, false),
+            BD16 => (65536.0, false),
+            BD16S => (65536.0, true),
+            _ => return Err(Error::Bad("JPEG XR: YCC at a bit depth with no meaning given (A.7.21.5)")),
+        };
+        // as unsigned: BD16S's black is -white/2 and its chroma 0 (baseOffset, chromaOffset)
+        let at = |v: u32| if signed { v as u16 as i16 as f32 + white / 2.0 } else { v as f32 };
+        let full = self.full;
+        // a sample of R', G', B' or Y as 0 to 1; a chroma sample as -0.5 to 0.5
+        let light = |v: f32| if full { v / (white - 1.0) } else { (v * 256.0 / white - 16.0) / 219.0 };
+        let colour = |v: f32| if full { (v - white / 2.0) / (white - 1.0) } else { (v * 256.0 / white - 128.0) / 224.0 };
+        let to8 = |e: f32| (e.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        let n = s[0].len();
+        let mut out = vec![Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n)];
+        for i in 0..n {
+            let (y, cb, cr) = (at(s[0][i]), at(s[1][i]), at(s[2][i]));
+            let (r, g, b) = if self.cgco {
+                // the inverse A.7.21.5 gives for YCgCo, then each as R', G', B'
+                let (cg, co) = (cb - white / 2.0, cr - white / 2.0);
+                let t = y - cg;
+                (light(t + co), light(y + cg), light(t - co))
+            } else {
+                let (ey, pb, pr) = (light(y), colour(cb), colour(cr));
+                let r = ey + 2.0 * (1.0 - self.kr) * pr;
+                let b = ey + 2.0 * (1.0 - self.kb) * pb;
+                (r, (ey - self.kr * r - self.kb * b) / (1.0 - self.kr - self.kb), b)
+            };
+            out[0].push(to8(r));
+            out[1].push(to8(g));
+            out[2].push(to8(b));
+        }
+        Ok(out)
+    }
+}
+
 fn is_hdr(bd: u32) -> bool {
     matches!(bd, BD16S | BD16F | BD32S | BD32F)
 }
@@ -612,6 +685,8 @@ struct Container {
     alpha: Option<(usize, usize)>,
     premultiplied: bool,
     xfrm: Option<u32>,
+    /// PTM_COLOR_INFO (A.7.21): primaries, transfer, matrix, full range
+    ptm: Option<[u8; 4]>,
 }
 
 fn container(bytes: &[u8]) -> Result<Container, Error> {
@@ -620,7 +695,7 @@ fn container(bytes: &[u8]) -> Result<Container, Error> {
     let ifd = u32le(4)?;
     let count = u16le(ifd)?;
     let (mut image, mut image_len, mut alpha, mut alpha_len) = (None, None, None, None);
-    let (mut premultiplied, mut xfrm) = (false, None);
+    let (mut premultiplied, mut xfrm, mut ptm) = (false, None, None);
     for i in 0..count {
         let e = ifd + 2 + 12 * i;
         let (tag, kind, n) = (u16le(e)?, u16le(e + 2)?, u32le(e + 4)?);
@@ -637,6 +712,8 @@ fn container(bytes: &[u8]) -> Result<Container, Error> {
                 premultiplied = matches!(last, 0x10 | 0x17 | 0x1A);
             }
             0xBC02 => xfrm = Some(value as u32),
+            // four bytes, in the entry itself
+            0xBC05 if kind == 1 && n == 4 => ptm = bytes.get(e + 8..e + 12).map(|p| [p[0], p[1], p[2], p[3]]),
             0xBCC0 => image = Some(value),
             0xBCC1 => image_len = Some(value),
             0xBCC2 => alpha = Some(value),
@@ -650,26 +727,30 @@ fn container(bytes: &[u8]) -> Result<Container, Error> {
         (off < bytes.len()).then(|| (off, len.min(bytes.len() - off)))
     };
     let image = span(image, image_len).ok_or(Error::Bad("JPEG XR: no picture in the file"))?;
-    Ok(Container { image, alpha: span(alpha, alpha_len), premultiplied, xfrm })
+    Ok(Container { image, alpha: span(alpha, alpha_len), premultiplied, xfrm, ptm })
 }
 
 /// Reads a JPEG XR file (or a bare codestream) of at most `max_pixels` pixels.
 pub fn decode_with(bytes: &[u8], max_pixels: usize) -> Result<Image, Error> {
     let bare = bytes.starts_with(b"WMPHOTO\0");
     let file = if bare {
-        Container { image: (0, bytes.len()), alpha: None, premultiplied: false, xfrm: None }
+        Container { image: (0, bytes.len()), alpha: None, premultiplied: false, xfrm: None, ptm: None }
     } else {
         container(bytes)?
     };
     let (off, len) = file.image;
     let mut coded = decode_codestream(&bytes[off..off + len], max_pixels)?;
+    let ycc = matches!(coded.h.out_fmt, OUT_YUV420 | OUT_YUV422 | OUT_YUV444);
+    let matrix = if ycc { Some(Matrix::of(file.ptm)?) } else { None };
     let h = &coded.h;
     let (w, ht) = (h.width, h.height);
     let bd = h.out_bd;
     let samples = format(&mut coded.primary, h, h.out_fmt, bd)?;
     // high dynamic range: linear light, 1.0 the white (scRGB, Annex C), made 8 bits at the end
-    let hdr = is_hdr(bd) || h.out_fmt == OUT_RGBE;
-    let (ch, light): (Vec<Vec<u8>>, Vec<Vec<f32>>) = if h.out_fmt == OUT_RGBE {
+    let hdr = !ycc && (is_hdr(bd) || h.out_fmt == OUT_RGBE);
+    let (ch, light): (Vec<Vec<u8>>, Vec<Vec<f32>>) = if let Some(m) = matrix {
+        (m.rgb(&samples, bd)?, Vec::new())
+    } else if h.out_fmt == OUT_RGBE {
         let (r, g, b, e) = (&samples[0], &samples[1], &samples[2], &samples[3]);
         let unpack = |m: &Vec<u32>| m.iter().zip(e).map(|(&m, &e)| if e == 0 { 0.0 } else { m as f32 * f32::powi(2.0, e as i32 - 136) }).collect();
         (Vec::new(), vec![unpack(r), unpack(g), unpack(b)])
@@ -779,3 +860,39 @@ fn orient(img: Image, xfrm: u32) -> Image {
     Image { width: ow, height: oh, rgba }
 }
 
+
+#[cfg(test)]
+mod ycc_tests {
+    use super::*;
+
+    fn one(m: Matrix, bd: u32, y: u32, cb: u32, cr: u32) -> [u8; 3] {
+        let p = m.rgb(&[vec![y], vec![cb], vec![cr]], bd).unwrap();
+        [p[0][0], p[1][0], p[2][0]]
+    }
+
+    #[test]
+    fn ycc_as_rgb_by_its_matrix_and_range() {
+        // no PTM_COLOR_INFO: BT.601, full range
+        let jfif = Matrix::of(None).unwrap();
+        assert_eq!(one(jfif, BD8, 255, 128, 128), [255, 255, 255]);
+        assert_eq!(one(jfif, BD8, 0, 128, 128), [0, 0, 0]);
+        // JFIF's red (Y 76, Cb 85, Cr 255)
+        let red = one(jfif, BD8, 76, 85, 255);
+        assert!(red[0] >= 253 && red[1] <= 1 && red[2] <= 1, "{red:?}");
+        // BT.709 at limited range (matrix 1, flag 0): 16 is black, 235 white, 240 the most red
+        let bt709 = Matrix::of(Some([1, 1, 1, 0])).unwrap();
+        assert_eq!(one(bt709, BD8, 235, 128, 128), [255, 255, 255]);
+        assert_eq!(one(bt709, BD8, 16, 128, 128), [0, 0, 0]);
+        assert_eq!(one(bt709, BD10, 940, 512, 512), [255, 255, 255]);
+        let red = one(bt709, BD8, 63, 102, 240);
+        assert!(red[0] >= 253 && red[1] <= 2 && red[2] <= 2, "{red:?}");
+        // YCgCo (matrix 8) of R 200, G 100, B 50 at full range: Y 113, Cg 116, Co 203
+        assert_eq!(one(Matrix::of(Some([1, 1, 8, 1])).unwrap(), BD8, 113, 116, 203), [200, 101, 50]);
+        // BD16S: black is -32768, chroma 0
+        assert_eq!(one(jfif, BD16S, 32767u16 as u32, 0, 0), [255, 255, 255]);
+        assert_eq!(one(jfif, BD16S, (-32768i16) as u16 as u32, 0, 0), [0, 0, 0]);
+        // constant luminance and ICtCp are not shown; a depth with no meaning given is refused
+        assert!(Matrix::of(Some([9, 14, 10, 0])).is_err() && Matrix::of(Some([9, 16, 14, 0])).is_err());
+        assert!(jfif.rgb(&[vec![0], vec![0], vec![0]], BD5).is_err());
+    }
+}

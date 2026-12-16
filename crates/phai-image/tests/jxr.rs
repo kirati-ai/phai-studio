@@ -261,3 +261,58 @@ fn n_channels_as_windows_shows_them() {
         }
     }
 }
+
+/// A file with OUTPUT_CLR_FMT changed (IMAGE_HEADER's eleventh byte, high half).
+fn with_output(file: &str, fmt: u8) -> Vec<u8> {
+    let mut b = data(file);
+    let at = b.windows(8).position(|w| w == b"WMPHOTO\0").unwrap();
+    b[at + 11] = fmt << 4 | (b[at + 11] & 15);
+    b
+}
+
+/// YCC output gives the planes as they are, with only the bias added (Table 188). No encoder
+/// writes it (Windows' does not), so Windows' lossless RGB file is made to ask for YUV 4:4:4:
+/// its samples must be the forward colour transform (the inverse of Table 185) of the RGB
+/// Windows decodes it to, every one; asking for grey gives the Y of the same.
+#[test]
+fn ycc_output_is_the_planes_as_they_are() {
+    let rgb = data("w_lossless_jxr.rgba");
+    let ycc = phai_image::jxr::samples(&with_output("w_lossless.jxr", 3)).unwrap();
+    let grey = phai_image::jxr::samples(&with_output("w_lossless.jxr", 0)).unwrap();
+    assert_eq!((ycc.len(), grey.len()), (3, 1));
+    for (i, p) in rgb.chunks(4).enumerate() {
+        let (r, g, b) = (p[0] as i32 - 128, p[1] as i32 - 128, p[2] as i32 - 128);
+        let v = b - r;
+        let u = g - r - ((v + 1) >> 1);
+        let y = g + ((-u) >> 1);
+        let want = [y, u, v].map(|x| (x + 128).clamp(0, 255) as u32);
+        assert_eq!([ycc[0][i], ycc[1][i], ycc[2][i]], want, "pixel {i}");
+        assert_eq!(grey[0][i], want[0], "pixel {i}");
+    }
+    // and each subsampling shows, at the picture's size
+    for (file, fmt) in [("w_lossless.jxr", 3), ("w_ss1.jxr", 1), ("w_ss2.jxr", 2), ("w_spatial_ss1.jxr", 1), ("w_alpha_q.jxr", 3)] {
+        let img = decode(&with_output(file, fmt)).unwrap();
+        assert_eq!((img.width, img.height), (decode(&data(file)).unwrap().width, decode(&data(file)).unwrap().height), "{file}");
+    }
+}
+
+/// PTM_COLOR_INFO (tag 0xBC05, A.7.21) is read from the file: the same YCC planes as BT.709 at
+/// limited range are not what they are as BT.601 at full (the default), and BT.2020's constant
+/// luminance is refused rather than shown wrong.
+#[test]
+fn ycc_takes_the_files_matrix() {
+    let plain = with_output("w_lossless.jxr", 3);
+    let with_ptm = |ptm: [u8; 4]| {
+        let mut b = plain.clone();
+        let ifd = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+        let count = u16::from_le_bytes([b[ifd], b[ifd + 1]]) as usize;
+        // IMAGE_TYPE (0xBC04, of no use here) made PTM_COLOR_INFO: BYTE, 4, in the entry
+        let e = (0..count).map(|i| ifd + 2 + 12 * i).find(|&e| b[e..e + 2] == [0x04, 0xBC]).unwrap();
+        b[e..e + 12].copy_from_slice(&[0x05, 0xBC, 1, 0, 4, 0, 0, 0, ptm[0], ptm[1], ptm[2], ptm[3]]);
+        b
+    };
+    let default = decode(&plain).unwrap();
+    assert_eq!(decode(&with_ptm([2, 2, 2, 1])).unwrap().rgba, default.rgba, "unspecified is the default");
+    assert_ne!(decode(&with_ptm([1, 1, 1, 0])).unwrap().rgba, default.rgba);
+    assert!(decode(&with_ptm([9, 16, 10, 0])).is_err());
+}

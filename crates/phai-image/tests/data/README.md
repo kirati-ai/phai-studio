@@ -29,3 +29,7 @@ conversion: `NAME_jxr.raw16` (16-bit, little-endian) and `w_cmyk_jxr.raw` (C, M,
 (`wic_native.cs`): high dynamic range (`w_hdr_*.jxr`: half, float, 16- and 32-bit fixed point,
 RGBE) and n channels (`w_nc*.jxr`: 3 to 8, with alpha and without), each with `NAME_jxr.raw`
 (WIC's samples in its own format) and `NAME_jxr.rgba` (WIC's 8-bit RGBA).
+`w_ycc420.jxr` and `w_ycc444_alpha.jxr` are `w_ss1.jxr` and `w_alpha_q.jxr` with one byte changed:
+OUTPUT_CLR_FMT (IMAGE_HEADER's eleventh byte, high half) from RGB to YUV 4:2:0 and 4:4:4, so the
+planes come out as YCC; no encoder writes YCC output, Windows' neither (tests/jxr.rs makes the same
+change to check it against Windows' RGB).
