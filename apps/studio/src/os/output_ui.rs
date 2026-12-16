@@ -51,6 +51,11 @@ pub trait OutputEvents {
     fn line_opened(&mut self, ui: &OutputUi) {}
 }
 
+thread_local! {
+    /// Each Output put on a form ([`OutputUi::create_in`]): what gives its controls to the form's code ([`OutputUi::with`]).
+    static PLACED: RefCell<std::collections::HashMap<u32, Rc<dyn Fn(&mut dyn FnMut(&OutputUi)) -> bool>>> = RefCell::new(std::collections::HashMap::new());
+}
+
 struct Host<E> {
     ui: OutputUi,
     events: E,
@@ -116,6 +121,48 @@ impl OutputUi {
         let (hwnd, host) = Self::make_host(false, events);
         let answer = form::show_dialog(owner, hwnd);
         (answer, Rc::try_unwrap(host).ok().map(|h| h.into_inner().events))
+    }
+
+    /// Puts this user control on `parent` - a panel of another window, or a window's inside - which it
+    /// fills, laid out again as it is resized; its controls are its own (the same ids elsewhere are other
+    /// controls) and answer to `events`, its own code. `id` is Windows' control id (not used here).
+    pub fn create_in<E: OutputEvents + 'static>(parent: HWND, id: i32, events: E) -> HWND {
+        let _ = id;
+        form::set_next_parent(parent);
+        let (hwnd, host) = Self::make_host(false, events);
+        let weak = Rc::downgrade(&host);
+        // gives its controls while it is there (not while its own method runs); false once it is gone
+        let give: Rc<dyn Fn(&mut dyn FnMut(&OutputUi)) -> bool> = Rc::new(move |f: &mut dyn FnMut(&OutputUi)| {
+            let Some(h) = weak.upgrade() else { return false };
+            if let Ok(h) = h.try_borrow() {
+                f(&h.ui);
+            }
+            true
+        });
+        PLACED.with(|m| m.borrow_mut().insert(hwnd.0, give));
+        // kept while it is there: let go when it is closed or its window is
+        form::keep_in(hwnd, Box::new(host));
+        hwnd
+    }
+
+    /// The controls of the Output that is window `h`, for the form it is on: `f` given them.
+    /// None when `h` is not one, or it has closed.
+    pub fn with<R>(h: impl Into<HWND>, f: impl FnOnce(&OutputUi) -> R) -> Option<R> {
+        let h: HWND = h.into();
+        let give = PLACED.with(|m| m.borrow().get(&h.0).cloned())?;
+        let mut f = Some(f);
+        let mut out = None;
+        if !give(&mut |ui: &OutputUi| out = f.take().map(|f| f(ui))) {
+            // closed: nothing kept of it
+            PLACED.with(|m| m.borrow_mut().remove(&h.0));
+        }
+        out
+    }
+
+    /// Tells the form it is on that it changed: the form's `on_change` for it runs - as a
+    /// UserControl raising its own event.
+    pub fn notify_parent(&self) {
+        form::notify_parent(self.hwnd);
     }
 
     /// Closes the window.

@@ -94,11 +94,16 @@ pub(crate) struct Ctl {
     pub own: String,
     /// Where its words sit (TextAlign): `center` or `right` (a class the drawn label knows), else empty.
     pub align: &'static str,
+    /// The form held inside another's control it belongs to ([`create_in`]'s window, kind `inner`), 0: its window's
+    /// own. For a held form itself: the held form it lies in (nested), 0 for none.
+    pub inner: u32,
+    /// For a held form (kind `inner`): the control it fills (a panel), 0: its window's whole inside.
+    pub host: u32,
 }
 
 impl Ctl {
     pub(crate) fn new(window: u32, kind: &str, id: &str, class: &str, text: &str, place: Place) -> Ctl {
-        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false, font_size: 0, bold: false, own: String::new(), align: "" }
+        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false, font_size: 0, bold: false, own: String::new(), align: "", inner: 0, host: 0 }
     }
 }
 
@@ -111,6 +116,10 @@ pub(crate) struct TimerState {
     pub running: bool,
     pub next: std::time::Instant,
     pub tick: Option<Handler>,
+    /// The held form whose code made it ([`window_in`]), 0: its window's: stopped and let go with it.
+    pub inner: u32,
+    /// Let go (its window or held form gone): its slot is used again by the next timer made.
+    pub freed: bool,
 }
 
 /// Every window and control of this thread, what they hold and what they do.
@@ -149,6 +158,16 @@ pub(crate) struct World {
     /// The windows whose controls' own declarations changed ([`set_own`]): their sheet is made again once, when
     /// the window next takes what it shows ([`own_sheet`]), not at each control's.
     pub own_changed: HashSet<u32>,
+    /// The windows shown whose controls changed since their form was made (a form put in a panel, or taken
+    /// out): the form is made again once, after the program's method ([`crate::os::host::serve`]).
+    pub rebuild: HashSet<u32>,
+    /// What each held form's program keeps (its form's controls and code), by the held form's handle, with its
+    /// window's: let go when it closes or its window does ([`forget_inner`]).
+    pub held: HashMap<u32, (u32, Box<dyn std::any::Any>)>,
+    /// The next window made goes inside this control of another ([`set_next_parent`]), as `create_in` asks.
+    pub next_parent: Option<HWND>,
+    /// The held form being made ([`window_in`] until [`keep_in`]): the timers its code makes are its own.
+    pub making: u32,
 }
 
 thread_local! {
@@ -285,7 +304,7 @@ pub(crate) fn forget_window(window: u32) {
     if window == 0 {
         return;
     }
-    let gone: Vec<u32> = WORLD.with(|w| {
+    let gone = WORLD.with(|w| {
         let mut w = w.borrow_mut();
         let mine: Vec<u32> = (0..w.ctls.len()).filter(|i| window_at(&w.ctls, *i) == window && !w.ctls[*i].kind.is_empty()).map(|i| i as u32 + 1).collect();
         for h in &mine {
@@ -298,6 +317,7 @@ pub(crate) fn forget_window(window: u32) {
         for t in w.timers.iter_mut().filter(|t| t.window == window) {
             t.running = false;
             t.tick = None;
+            t.freed = true;
         }
         w.after_shown.retain(|(win, _)| *win != window);
         w.lives.remove(&window);
@@ -305,8 +325,14 @@ pub(crate) fn forget_window(window: u32) {
         w.button_results.retain(|h, _| !set.contains(h));
         w.defaults.remove(&window);
         w.quitting.remove(&window);
-        mine
+        w.rebuild.remove(&window);
+        // the held forms' programs: let go below, out of the world (their code may still call into it)
+        let held: Vec<u32> = w.held.iter().filter(|(_, (win, _))| *win == window).map(|(h, _)| *h).collect();
+        let kept: Vec<Box<dyn std::any::Any>> = held.iter().filter_map(|h| w.held.remove(h)).map(|(_, k)| k).collect();
+        (mine, kept)
     });
+    let (gone, kept) = gone;
+    drop(kept);
     crate::os::invoke::gone(HWND(window));
     crate::os::menu::forget(HWND(window), &gone);
     crate::os::popup::forget(HWND(window));
@@ -322,6 +348,11 @@ pub fn start() {}
 /// A window: its handle and the handle of its inside, where its controls go.
 /// Each window has its own controls and what it shows: the same ids in two windows are two controls.
 pub fn window(name: &str, title: &str, size: (i32, i32), _main: bool) -> (HWND, HWND) {
+    if let Some(parent) = WORLD.with(|w| w.borrow_mut().next_parent.take()) {
+        if let Some(made) = window_in(parent, name, title, size) {
+            return made;
+        }
+    }
     let place = Place { x: 0, y: 0, w: size.0, h: size.1, anchor: "", dock: "none", within: size, phone: "read" };
     let make = |kind: &str, window: u32| Ctl::new(window, kind, name, "", title, place);
     WORLD.with(|w| {
@@ -332,8 +363,166 @@ pub fn window(name: &str, title: &str, size: (i32, i32), _main: bool) -> (HWND, 
         let area = alloc(&mut w, make("area", hwnd.0));
         w.lives.insert(hwnd.0, Live::default());
         w.at = hwnd.0;
+        w.making = 0;
         (hwnd, area)
     })
+}
+
+/// The next window a form makes goes inside `parent` - a panel of another window, or a window's inside (its
+/// `area`) - as `create_in` asks: WinForms' UserControl put on a form ([`window_in`]).
+pub fn set_next_parent(parent: HWND) {
+    WORLD.with(|w| w.borrow_mut().next_parent = Some(parent));
+}
+
+/// A form held inside `parent` (a panel, a held form's panel, or a window's inside): its handle and its inside's,
+/// as [`window`] gives. Its controls are its own - their ids under a name of its own (`panel/text`), so the same
+/// ids in the window, or in another held form, are other controls - and they are drawn in the window that holds
+/// it: laid out in the panel, kept to its edges as designed (from `size`), cut at its edges, hidden with it, and
+/// laid out again as the panel is resized ([`phai_surface::Inside`]). Its timers tick, its events come and its
+/// boxes open in that window. None when `parent` is no control.
+pub(crate) fn window_in(parent: HWND, name: &str, title: &str, size: (i32, i32)) -> Option<(HWND, HWND)> {
+    let window = window_of(parent);
+    if window == 0 {
+        return None;
+    }
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        // the control it fills: a window's inside is the window (0); a held form's inside, or the held form, is
+        // what holds that one
+        let mut host = parent.0;
+        for _ in 0..64 {
+            match w.ctls.get((host as usize).wrapping_sub(1)) {
+                Some(c) if c.kind == "area" && c.inner != 0 => host = c.inner,
+                Some(c) if c.kind == "inner" => host = c.host,
+                Some(c) if c.kind == "area" || c.kind == "form" => host = 0,
+                _ => break,
+            }
+            if host == 0 {
+                break;
+            }
+        }
+        let host_ctl = w.ctls.get((host as usize).wrapping_sub(1)).filter(|_| host != 0);
+        let lies_in = host_ctl.map_or(0, |c| c.inner);
+        let base = host_ctl.map_or_else(|| name.to_string(), |c| c.id.clone());
+        // its own name, not another held form's of this window
+        let taken = |w: &World, id: &str| w.ctls.iter().any(|c| c.window == window && c.kind == "inner" && c.id == id);
+        let mut scope = format!("{base}/");
+        let mut k = 2;
+        while taken(&w, &scope) {
+            scope = format!("{base}#{k}/");
+            k += 1;
+        }
+        let place = Place { x: 0, y: 0, w: size.0, h: size.1, anchor: "", dock: "none", within: size, phone: "read" };
+        let mut me = Ctl::new(window, "inner", &scope, "", title, place);
+        me.inner = lies_in;
+        me.host = host;
+        let hwnd = alloc(&mut w, me);
+        let mut inside = Ctl::new(window, "area", &scope, "", "", place);
+        inside.inner = hwnd.0;
+        let area = alloc(&mut w, inside);
+        w.results.remove(&hwnd.0);
+        w.rebuild.insert(window);
+        w.at = window;
+        w.making = hwnd.0;
+        Some((hwnd, area))
+    })
+}
+
+/// Whether `h` is a form held in another's control ([`window_in`]).
+pub(crate) fn is_held(h: HWND) -> bool {
+    WORLD.with(|w| w.borrow().ctls.get((h.0 as usize).wrapping_sub(1)).is_some_and(|c| c.kind == "inner"))
+}
+
+/// `id` (a control's id as its form names it) as control `h`'s window knows it: under the name of the held form
+/// `h` lies in (`panel/text`), or as it is.
+pub(crate) fn scoped(h: HWND, id: &str) -> String {
+    WORLD.with(|w| {
+        let w = w.borrow();
+        match w.ctls.get((h.0 as usize).wrapping_sub(1)).map(|c| c.inner).filter(|i| *i != 0).and_then(|i| w.ctls.get(i as usize - 1)) {
+            Some(inner) if !id.starts_with(&inner.id) => format!("{}{id}", inner.id),
+            _ => id.to_string(),
+        }
+    })
+}
+
+/// What a held form's program keeps (its controls and code) while it is there: let go when it closes or its
+/// window does.
+pub fn keep_in(hwnd: HWND, keep: Box<dyn std::any::Any>) {
+    let window = window_of(hwnd);
+    let old = WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        w.making = 0;
+        w.held.insert(hwnd.0, (window, keep))
+    });
+    drop(old);
+}
+
+/// Tells the form holding `hwnd` (a held form) that it changed: the holding panel's `change` runs - a
+/// UserControl raising its own event, as on Windows.
+pub fn notify_parent(hwnd: HWND) {
+    let host = WORLD.with(|w| w.borrow().ctls.get((hwnd.0 as usize).wrapping_sub(1)).filter(|c| c.kind == "inner").map(|c| c.host));
+    if let Some(host) = host.filter(|h| *h != 0) {
+        fire(HWND(host), "change");
+    }
+}
+
+/// Held form `hwnd` taken out of the window holding it (closed): its controls, and the forms held in them, let
+/// go - their slots, methods, timers, what they show - and its program with them. The window draws without it.
+pub(crate) fn forget_inner(hwnd: HWND) {
+    let (ids, kept, window) = WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let Some(window) = w.ctls.get((hwnd.0 as usize).wrapping_sub(1)).filter(|c| c.kind == "inner").map(|c| c.window) else {
+            return (Vec::new(), Vec::new(), 0);
+        };
+        // it and the held forms inside it, nested
+        let mut forms = vec![hwnd.0];
+        let mut k = 0;
+        while k < forms.len() {
+            let f = forms[k];
+            forms.extend((0..w.ctls.len()).filter(|i| w.ctls[*i].kind == "inner" && w.ctls[*i].inner == f).map(|i| i as u32 + 1));
+            k += 1;
+        }
+        let set: HashSet<u32> = forms.iter().copied().collect();
+        let mine: Vec<u32> = (0..w.ctls.len()).filter(|i| set.contains(&(*i as u32 + 1)) || (set.contains(&w.ctls[*i].inner) && !w.ctls[*i].kind.is_empty())).map(|i| i as u32 + 1).collect();
+        let ids: Vec<(String, u32)> = mine.iter().map(|h| (w.ctls[*h as usize - 1].id.clone(), *h)).collect();
+        for h in &mine {
+            w.ctls[*h as usize - 1] = Ctl::new(0, "", "", "", "", Place { x: 0, y: 0, w: 0, h: 0, anchor: "", dock: "none", within: (0, 0), phone: "read" });
+        }
+        w.free.extend(mine.iter().rev());
+        let hs: HashSet<u32> = mine.iter().copied().collect();
+        w.handlers.retain(|(h, _), _| !hs.contains(h));
+        w.later.retain(|(h, _)| !hs.contains(h));
+        // the timers its code made
+        for t in w.timers.iter_mut().filter(|t| set.contains(&t.inner)) {
+            t.running = false;
+            t.tick = None;
+            t.freed = true;
+        }
+        w.results.retain(|h, _| !hs.contains(h));
+        w.button_results.retain(|h, _| !hs.contains(h));
+        let kept: Vec<Box<dyn std::any::Any>> = forms.iter().filter_map(|f| w.held.remove(f)).map(|(_, k)| k).collect();
+        w.rebuild.insert(window);
+        (ids, kept, window)
+    });
+    if window == 0 {
+        return;
+    }
+    for (_, h) in &ids {
+        crate::os::invoke::gone(HWND(*h));
+        crate::os::grid::forget(HWND(*h));
+        crate::os::tree::forget(HWND(*h));
+    }
+    // what they showed: nothing of them left in the window's state
+    set_at(window);
+    with_live(|l| {
+        for (id, _) in &ids {
+            l.forget(id);
+        }
+        if l.focus.as_deref().is_some_and(|f| ids.iter().any(|(id, _)| id == f)) {
+            l.focus = None;
+        }
+    });
+    drop(kept);
 }
 
 /// Button `h`'s DialogResult: clicked, after its method, its window closes with this answer (WinForms'
@@ -360,10 +549,19 @@ pub fn stack_when_narrow(_area: HWND) {}
 /// A control of `kind` in the window whose inside is `area`, at `p`.
 pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Place) -> HWND {
     let window = window_of(area);
+    // in a held form: its id under the held form's name, the control its own ([`window_in`])
+    let id = &scoped(area, id);
     let h = WORLD.with(|w| {
         let mut w = w.borrow_mut();
         w.at = window;
-        alloc(&mut w, Ctl::new(window, kind, id, class, text, p))
+        let inner = w.ctls.get((area.0 as usize).wrapping_sub(1)).map_or(0, |c| c.inner);
+        let mut c = Ctl::new(window, kind, id, class, text, p);
+        c.inner = inner;
+        if inner != 0 {
+            // a window shown already makes its form again ([`World::rebuild`])
+            w.rebuild.insert(window);
+        }
+        alloc(&mut w, c)
     });
     with_live(|l| match kind {
         "edit" | "textarea" | "richtext" | "masked" | "number" => {
@@ -395,8 +593,10 @@ pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Pla
 /// ids) in its first pane and its second.
 pub fn set_split(h: HWND, vertical: bool, distance: i32, first: &[&str], second: &[&str]) {
     let Some((_, id)) = ctl_of(h) else { return };
+    // the ids its form gives, as its window knows them (in a held form: under its name)
+    let (first, second): (Vec<String>, Vec<String>) = (first.iter().map(|s| scoped(h, s)).collect(), second.iter().map(|s| scoped(h, s)).collect());
     with_live(|l| {
-        let s = phai_surface::split::Split { vertical, distance, designed: distance, first: first.iter().map(|s| s.to_string()).collect(), second: second.iter().map(|s| s.to_string()).collect(), collapsed: 0 };
+        let s = phai_surface::split::Split { vertical, distance, designed: distance, first, second, collapsed: 0 };
         l.splits.insert(id, s);
     });
 }
@@ -465,8 +665,9 @@ pub(crate) fn group_of(h: HWND) -> Vec<String> {
         let w = w.borrow();
         let Some(c) = w.ctls.get((h.0 as usize).wrapping_sub(1)) else { return Vec::new() };
         let Some(g) = c.group.clone() else { return Vec::new() };
-        let window = c.window;
-        w.ctls.iter().filter(|c| c.window == window && c.group.as_ref() == Some(&g)).map(|c| c.id.clone()).collect()
+        let (window, inner) = (c.window, c.inner);
+        // two of one held form in a window (the same form's name): each its own group
+        w.ctls.iter().filter(|c| c.window == window && c.inner == inner && c.group.as_ref() == Some(&g)).map(|c| c.id.clone()).collect()
     })
 }
 
@@ -706,9 +907,20 @@ pub(crate) fn hold_clock(at: Option<std::time::Instant>) {
 pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::os::ctl::Timer {
     let t = WORLD.with(|w| {
         let mut w = w.borrow_mut();
-        let window = w.at;
-        w.timers.push(TimerState { window, ms: ms.max(1), running: false, next: now(), tick: Some(Box::new(f)) });
-        crate::os::ctl::Timer(w.timers.len() - 1)
+        let (window, inner) = (w.at, w.making);
+        let t = TimerState { window, ms: ms.max(1), running: false, next: now(), tick: Some(Box::new(f)), inner, freed: false };
+        // a slot a closed window or held form let go, else a new one: windows opened and closed again and
+        // again make no more
+        match w.timers.iter().position(|t| t.freed) {
+            Some(i) => {
+                w.timers[i] = t;
+                crate::os::ctl::Timer(i)
+            }
+            None => {
+                w.timers.push(t);
+                crate::os::ctl::Timer(w.timers.len() - 1)
+            }
+        }
     });
     if on {
         t.start();
@@ -718,6 +930,11 @@ pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::os::ctl::Ti
 
 /// Closes window `root` (or the window a control `root` is in): the main window closing ends the program.
 pub fn close(root: HWND) {
+    // a held form: taken out of the window holding it, the window going on
+    if is_held(root) {
+        forget_inner(root);
+        return;
+    }
     // work other threads hand it from now on is refused
     crate::os::invoke::gone(root);
     let window = window_of(root);
@@ -745,11 +962,19 @@ pub fn take_result(hwnd: HWND) -> DialogResult {
 /// The words in the window's title bar: what the program set last, else the form's.
 pub fn title(hwnd: HWND) -> String {
     let Some(form) = with_ctl(hwnd, |c| c.text.clone()) else { return String::new() };
+    // a held form has no title bar: its title is its own (the window's is not changed by it)
+    if is_held(hwnd) {
+        return form;
+    }
     with_live(|l| l.text.get(TITLE).cloned()).unwrap_or(form)
 }
 
 /// Changes the words in the window's title bar.
 pub fn set_title(hwnd: HWND, s: &str) {
+    if is_held(hwnd) {
+        with_ctl(hwnd, |c| c.text = s.to_string());
+        return;
+    }
     if with_ctl(hwnd, |_| ()).is_some() {
         with_live(|l| l.set_text(TITLE, s));
     }
@@ -841,6 +1066,7 @@ pub fn input_box(prompt: &str, default: &str) -> Option<String> {
 
 /// The form's pages: a control on page `page` of tab control `tabs` (its id), shown while that page is.
 pub fn set_page(h: HWND, tabs: &str, page: usize) {
+    let tabs = &scoped(h, tabs);
     let Some(id) = with_ctl(h, |c| {
         c.page = Some((tabs.to_string(), page));
         c.id.clone()

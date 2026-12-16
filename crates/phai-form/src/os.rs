@@ -271,6 +271,23 @@ bounds = [320, 70, 70, 60]
         assert!(dc.contains("phai_ui::props::tab_strip(pages, false);"), "TabStrip off: {dc}");
         assert!(dc.contains("form::set_dialog_result(host.borrow().ui.ok.hwnd(), form::DialogResult::Ok);"), "{dc}");
         assert!(dc.contains("form::set_default_buttons(hwnd, Some(host.borrow().ui.ok.hwnd()), None);"), "{dc}");
+        // a user control: put in a panel of another window on Linux too (create_in), its controls given to the
+        // form's code (with), its own event raised (notify_parent); a form that is none has none of it
+        assert!(!code.contains("create_in") && !code.contains("PLACED"), "{code}");
+        let mut u = FormFile::parse(FORM).expect("the form");
+        u.form.set_prop("user_control", Some(toml::Value::Boolean(true)));
+        let uc = generate(&u);
+        for has in [
+            "pub fn create_in<E: MainWindowEvents + 'static>(parent: HWND, id: i32, events: E) -> HWND {",
+            "form::set_next_parent(parent);\n        let (hwnd, host) = Self::make_host(false, events);",
+            "form::keep_in(hwnd, Box::new(host));",
+            "pub fn with<R>(h: impl Into<HWND>, f: impl FnOnce(&MainWindowUi) -> R) -> Option<R> {",
+            "pub fn notify_parent(&self) {\n        form::notify_parent(self.hwnd);",
+            "static PLACED: RefCell<std::collections::HashMap<u32, Rc<dyn Fn(&mut dyn FnMut(&MainWindowUi)) -> bool>>>",
+        ] {
+            assert!(uc.contains(has), "{has}\n{uc}");
+        }
+        assert!(!crate::web::generate(&u).contains("create_in"), "the web's has none yet");
         // the web's own code is as it was
         let web = crate::web::generate(&f);
         assert!(web.contains("on a web page") && !web.contains("form::run();") && web.contains("phai_ui::menu::menu_bar"));

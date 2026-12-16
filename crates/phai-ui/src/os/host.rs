@@ -153,10 +153,11 @@ fn keep_form(name: &'static str, title: &'static str, size: [i32; 2], controls: 
 /// hundred bytes each time).
 pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
     let bar = crate::os::menu::bar(HWND(win));
-    WORLD.with(|w| {
+    WORLD.with(|w| w.borrow_mut().rebuild.remove(&win));
+    let made = WORLD.with(|w| {
         let w = w.borrow();
         let Some(window) = w.ctls.get((win as usize).wrapping_sub(1)).filter(|c| c.kind == "form") else {
-            return (&*Box::leak(Box::new(Form { name: "", title: "", size: [400, 300], controls: &[] })), String::new());
+            return (&*Box::leak(Box::new(Form { name: "", title: "", size: [400, 300], controls: &[] })), String::new(), Vec::new());
         };
         let win = win as usize - 1;
         let size = (window.place.w, window.place.h);
@@ -164,9 +165,13 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
         let tools = crate::os::menu::tools(HWND(win as u32 + 1));
         // the toolbar is in the layout (it takes its room) and drawn as its buttons below
         // a tab control without its strip (TabStrip off) is not drawn: its pages' controls are
-        let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && !c.no_strip && (surface_kind(&c.kind).is_some() || c.kind == "toolbar")).collect();
-        let at = places(&mine, size);
-        let (mine, at): (Vec<&Ctl>, Vec<([i32; 4], u8)>) = mine.into_iter().zip(at).filter(|(c, _)| c.kind != "toolbar").unzip();
+        let drawn: Vec<(u32, &Ctl)> = w.ctls.iter().enumerate().filter(|(_, c)| c.window == win as u32 + 1 && !c.no_strip && (surface_kind(&c.kind).is_some() || c.kind == "toolbar")).map(|(i, c)| (i as u32 + 1, c)).collect();
+        // the window's own controls; those of forms held in its panels ([`crate::os::form::window_in`]) after them
+        let own: Vec<(u32, &Ctl)> = drawn.iter().filter(|(_, c)| c.inner == 0).copied().collect();
+        let at = places(&own.iter().map(|(_, c)| *c).collect::<Vec<_>>(), size);
+        let mut placed: HashMap<u32, [i32; 4]> = own.iter().zip(&at).map(|((h, _), (b, _))| (*h, *b)).collect();
+        let (mut mine, mut at): (Vec<&Ctl>, Vec<([i32; 4], u8)>) = own.iter().map(|(_, c)| *c).zip(at).filter(|(c, _)| c.kind != "toolbar").unzip();
+        let insides = held(&w.ctls, win as u32 + 1, &drawn, &mut placed, &mut mine, &mut at, top);
         // the controls the program's code hears a Click of (a label, a card): phai-surface clicks them as buttons
         let clicked: HashSet<&str> = w.handlers.keys().filter(|(_, e)| e == "click").filter_map(|(h, _)| w.ctls.get((*h as usize).wrapping_sub(1))).filter(|c| c.window == win as u32 + 1).map(|c| c.id.as_str()).collect();
         let mut controls: Vec<Control<'static>> = Vec::new();
@@ -208,7 +213,7 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
         // a split docked elsewhere than it was designed (under the toolbar, beside a docked panel): the
         // controls in its panes, placed as designed, go with it, as they do on Windows inside its panes
         if let Some(live) = w.lives.get(&(win as u32 + 1)) {
-            let design: HashMap<&str, (i32, i32)> = mine.iter().map(|c| (c.id.as_str(), (c.place.x, c.place.y + top))).collect();
+            let design: HashMap<&str, (i32, i32)> = mine.iter().filter(|c| c.inner == 0).map(|c| (c.id.as_str(), (c.place.x, c.place.y + top))).collect();
             let mut shift: HashMap<String, (i32, i32)> = HashMap::new();
             for c in &controls {
                 let (Some(s), Some(&(x, y))) = (live.splits.get(c.id), design.get(c.id)) else { continue };
@@ -229,8 +234,48 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
         }
         // the toolbar over the controls: drawn last, it is what a click there reaches
         controls.extend(row);
-        (keep_form(leak(&window.id), leak(&window.text), [size.0, size.1 + top], controls), window.text.clone())
-    })
+        (keep_form(leak(&window.id), leak(&window.text), [size.0, size.1 + top], controls), window.text.clone(), insides)
+    });
+    let (form, title, insides) = made;
+    // where the held forms are, with what the window shows (here while the program's code runs, or before it is shown)
+    WORLD.with(|w| {
+        if let Some(l) = w.borrow_mut().lives.get_mut(&win) {
+            l.insides = insides;
+        }
+    });
+    (form, title)
+}
+
+/// The controls of the forms held in window `win`'s panels ([`crate::os::form::window_in`]) placed, after the
+/// window's own (`mine`, `at`; `placed` by handle): each held form at its holder's corner, its controls laid out
+/// at its own size from there; a held form in a panel of a held form after that one. What phai-surface needs to
+/// lay them out in their holders as they are resized ([`phai_surface::Inside`]), the outer first. A held form
+/// whose holder is not drawn (a page's TabStrip off) is not either.
+fn held<'a>(ctls: &'a [Ctl], win: u32, drawn: &[(u32, &'a Ctl)], placed: &mut HashMap<u32, [i32; 4]>, mine: &mut Vec<&'a Ctl>, at: &mut Vec<([i32; 4], u8)>, top: i32) -> Vec<phai_surface::Inside> {
+    let mut todo: Vec<(u32, &Ctl)> = ctls.iter().enumerate().filter(|(_, c)| c.window == win && c.kind == "inner").map(|(i, c)| (i as u32 + 1, c)).collect();
+    let mut insides = Vec::new();
+    loop {
+        let before = todo.len();
+        todo.retain(|(h, f)| {
+            let origin = if f.host == 0 { Some([0, 0]) } else { placed.get(&f.host).map(|b| [b[0], b[1]]) };
+            let Some(o) = origin else { return true };
+            let members: Vec<(u32, &Ctl)> = drawn.iter().filter(|(_, c)| c.inner == *h && c.kind != "toolbar").copied().collect();
+            let laid = places(&members.iter().map(|(_, c)| *c).collect::<Vec<_>>(), (f.place.w, f.place.h));
+            for ((mh, c), (b, a)) in members.iter().zip(laid) {
+                let b = [b[0] + o[0], b[1] + o[1], b[2], b[3]];
+                placed.insert(*mh, b);
+                mine.push(c);
+                at.push((b, a));
+            }
+            let host = if f.host == 0 { String::new() } else { ctls.get(f.host as usize - 1).map_or_else(String::new, |c| c.id.clone()) };
+            insides.push(phai_surface::Inside { name: f.id.clone(), host, designed: phai_surface::Rect::new(o[0], o[1] + top, f.place.w, f.place.h), members: members.iter().map(|(_, c)| c.id.clone()).collect() });
+            false
+        });
+        if todo.is_empty() || todo.len() == before {
+            break;
+        }
+    }
+    insides
 }
 
 /// The id of the menu bar's panel on a window with menus.
@@ -299,6 +344,8 @@ pub(crate) struct Did {
     pub busy: bool,
     /// The window is to close.
     pub quit: bool,
+    /// The window's form made again: its controls changed (a form put in one of its panels, or taken out).
+    pub form: Option<&'static Form<'static>>,
 }
 
 /// Runs what the program does when `ev` happens in window `win`, with what that window shows lent to the world
@@ -408,7 +455,9 @@ pub(crate) fn serve(win: u32, ev: Ev) -> Did {
     let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.window == win && t.running)) || crate::os::invoke::waiting() || others_open(win);
     let quit = WORLD.with(|w| w.borrow_mut().quitting.remove(&win));
     let bar = crate::os::menu::bar_if_changed(me);
-    Did { ran, busy, quit, opened, bar }
+    // its controls changed (a form put in one of its panels, or taken out): its form made again, once
+    let form = WORLD.with(|w| w.borrow().rebuild.contains(&win)).then(|| build(win).0);
+    Did { ran, busy, quit, opened, bar, form }
 }
 
 /// A click on control `id` of the window whose event runs, as phai-app gives it.
@@ -479,7 +528,8 @@ fn tick(win: u32) -> bool {
         let Some(mut f) = WORLD.with(|w| w.borrow_mut().timers.get_mut(i).and_then(|t| t.tick.take())) else { continue };
         f();
         WORLD.with(|w| {
-            if let Some(t) = w.borrow_mut().timers.get_mut(i) {
+            // not into a timer let go meanwhile (its held form closed by its own tick)
+            if let Some(t) = w.borrow_mut().timers.get_mut(i).filter(|t| !t.freed) {
                 t.tick.get_or_insert(f);
             }
         });
@@ -1183,6 +1233,9 @@ impl Os {
 
     /// What the program's side did, kept: whether it comes back soon, closes, its menu bar.
     fn apply(&mut self, did: &Did) {
+        if let Some(form) = did.form {
+            self.form = form;
+        }
         self.busy = did.busy;
         self.quit |= did.quit;
         if let Some(bar) = &did.bar {

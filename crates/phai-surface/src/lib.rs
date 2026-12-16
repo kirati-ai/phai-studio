@@ -788,6 +788,10 @@ pub struct Live {
     /// where its bar is, the controls in each pane, a pane collapsed. The controls in its panes are laid
     /// out in them ([`Form::layout_live`]); its bar is dragged ([`Form::split_at`]).
     pub splits: HashMap<String, split::Split>,
+    /// Forms held inside a control of this one (a user control: Studio's Output in its bottom panel), the outer
+    /// before those inside them: each one's controls are laid out in the control that holds it, kept to its
+    /// edges as they are to their own form's, and cut at its edges; hidden with it ([`Inside`]).
+    pub insides: Vec<Inside>,
     /// A control the program wants seen in a form that scrolls (its message on top, after a button
     /// far below was pressed): the window brings it into view before it next draws, then clears it.
     pub scroll_to: Option<String>,
@@ -932,6 +936,78 @@ impl Live {
     }
 }
 
+/// A form held inside a control of another ([`Live::insides`]): on Linux a user control put on a form's panel
+/// (`create_in`, as WinForms' UserControl), its controls among the outer form's, by ids of their own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Inside {
+    /// Its own name: in [`Live::hidden`], it is hidden (and everything in it).
+    pub name: String,
+    /// The control it fills (a panel); empty: the form's area below `designed.y` (the window itself).
+    pub host: String,
+    /// The place it was designed for: the holding control's corner, at the size the held form was designed at.
+    /// Its controls' bounds are in the outer form's units, from there.
+    pub designed: Rect,
+    /// Its controls' ids.
+    pub members: Vec<String>,
+}
+
+impl Live {
+    /// Everything kept of control `id` let go (a held form taken out of its window): its words, choices, rows,
+    /// pictures, state of every kind, so a control made again with this id starts as new.
+    pub fn forget(&mut self, id: &str) {
+        self.text.remove(id);
+        self.value.remove(id);
+        self.checked.remove(id);
+        self.hidden.remove(id);
+        self.classes.remove(id);
+        self.edits.remove(id);
+        self.edit_history.remove(id);
+        self.tabs.remove(id);
+        self.chips.remove(id);
+        self.docks.remove(id);
+        self.ribbons.remove(id);
+        self.backstages.remove(id);
+        self.taskpanes.remove(id);
+        self.grids.remove(id);
+        self.launchers.remove(id);
+        self.bars.remove(id);
+        self.images.remove(id);
+        self.lists.remove(id);
+        self.charts.remove(id);
+        self.treemaps.remove(id);
+        self.combos.remove(id);
+        self.shown.remove(id);
+        self.docs.remove(id);
+        self.rulers.remove(id);
+        self.crumbs.remove(id);
+        self.off.remove(id);
+        self.tooltips.remove(id);
+        self.end_room.remove(id);
+        self.zoom.remove(id);
+        self.splits.remove(id);
+        self.insides.retain(|i| i.name != id);
+        if self.focus.as_deref() == Some(id) {
+            self.focus = None;
+        }
+        if self.scroll_to.as_deref() == Some(id) {
+            self.scroll_to = None;
+        }
+    }
+
+    /// The controls not seen because the form holding them is not: its name or its holding control hidden, or
+    /// that control itself inside one not seen (nested). Empty when no form is held.
+    pub fn out_of_sight(&self) -> HashSet<&str> {
+        let mut gone: HashSet<&str> = HashSet::new();
+        for ins in &self.insides {
+            let host_gone = !ins.host.is_empty() && (self.hidden.contains(&ins.host) || gone.contains(ins.host.as_str()));
+            if host_gone || self.hidden.contains(&ins.name) {
+                gone.extend(ins.members.iter().map(String::as_str));
+            }
+        }
+        gone
+    }
+}
+
 impl<'a> Form<'a> {
     /// A fresh [`Live`] for this form: its controls made `visible = false` in Studio (class
     /// `start-hidden`) already in [`Live::hidden`], shown when the program takes them out. A program
@@ -1019,6 +1095,7 @@ impl<'a> Form<'a> {
         self.fold_ribbons(&mut rects, live);
         self.close_navs(&mut rects, live);
         self.in_splits(&mut rects, live);
+        self.in_insides(&mut rects, live, area);
         rects
     }
 
@@ -1043,6 +1120,41 @@ impl<'a> Form<'a> {
                         rects[i] = split::in_pane(self.controls[i].bounds, self.controls[i].anchor, dp, ap);
                     }
                 }
+            }
+        }
+    }
+
+    /// The controls of each form held in a control ([`Live::insides`]) placed in it as it is now: kept at their
+    /// distance to the edges they are anchored to (from the size the held form was designed at), cut at its
+    /// edges; nothing of them where it is hidden or has no room. The outer before those inside them, so a form
+    /// in a panel of a held form follows that panel where it now is.
+    fn in_insides(&self, rects: &mut [Rect], live: &Live, area: Rect) {
+        if live.insides.is_empty() {
+            return;
+        }
+        let at: HashMap<&str, usize> = self.controls.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+        let gone = live.out_of_sight();
+        for ins in &live.insides {
+            let host = if ins.host.is_empty() {
+                let top = ins.designed.y.clamp(0, area.h.max(0));
+                Some(Rect::new(area.x, area.y + top, area.w, area.h - top))
+            } else {
+                at.get(ins.host.as_str()).map(|&i| rects[i])
+            };
+            let Some(host) = host else { continue };
+            let hidden = gone.contains(ins.host.as_str()) || live.hidden.contains(&ins.name) || (!ins.host.is_empty() && live.hidden.contains(&ins.host));
+            for id in &ins.members {
+                let Some(&i) = at.get(id.as_str()) else { continue };
+                rects[i] = if hidden || host.w <= 0 || host.h <= 0 {
+                    Rect::new(host.x, host.y, 0, 0)
+                } else {
+                    let c = &self.controls[i];
+                    let r = split::in_pane(c.bounds, c.anchor, ins.designed, host);
+                    // cut at the holder's edges, as a child window is
+                    let (x0, y0) = (r.x.max(host.x), r.y.max(host.y));
+                    let (x1, y1) = (r.right().min(host.right()), r.bottom().min(host.bottom()));
+                    Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+                };
             }
         }
     }
@@ -1979,8 +2091,10 @@ impl<'a> Form<'a> {
         if live.focus.as_deref().and_then(|f| self.get(f)).is_some_and(|c| c.kind == Kind::Panel && ((c.is("document") && c.is("typing")) || c.is("sheet"))) {
             return false;
         }
-        // a card (a panel the program hears a Click of) too: Space clicks it, the arrows choose the card beside it
-        let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List | Kind::Combo) || (c.kind == Kind::Panel && (c.is("document") || !c.on_click.is_empty()))) && !live.hidden.contains(c.id)).collect();
+        // a card (a panel the program hears a Click of) too: Space clicks it, the arrows choose the card beside it;
+        // nothing of a held form not seen ([`Live::out_of_sight`])
+        let gone = live.out_of_sight();
+        let order: Vec<&Control> = self.controls.iter().filter(|c| (matches!(c.kind, Kind::Edit | Kind::Text | Kind::List | Kind::Combo) || (c.kind == Kind::Panel && (c.is("document") || !c.on_click.is_empty()))) && !live.hidden.contains(c.id) && !gone.contains(c.id)).collect();
         let n = order.len();
         if n == 0 {
             return false;
@@ -2783,8 +2897,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
         let a = t.accent;
         p.round(pill, 9.0, &mut |_, _, d| if d > -1.2 { rgba(a.0, a.1, a.2, 110) } else { rgba(a.0, a.1, a.2, 58) });
     }
+    // a held form not seen, or with no room: nothing of it drawn
+    let gone = live.out_of_sight();
+    let held: HashSet<&str> = live.insides.iter().flat_map(|i| i.members.iter().map(String::as_str)).collect();
     for (c, r) in form.controls.iter().zip(rects.iter().copied()) {
-        if live.hidden.contains(c.id) || c.is("float") != over {
+        if live.hidden.contains(c.id) || c.is("float") != over || gone.contains(c.id) || ((r.w <= 0 || r.h <= 0) && held.contains(c.id)) {
             continue;
         }
         // its classes as the program has them now (a card chosen)
@@ -3528,6 +3645,73 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
 
 #[cfg(test)]
 mod tests {
+    /// A form held inside a panel of another (Linux's `create_in`, Studio's Output in its bottom panel): its
+    /// controls kept to the panel's edges as they are to their own form's, the panel resized with the window;
+    /// cut at its edges; nothing of them where it is hidden, has no room, or the held form is hidden; a form
+    /// held in a panel of a held form (nested) follows that panel.
+    #[test]
+    fn a_form_held_in_a_panel_is_laid_out_in_it() {
+        let c = |kind, id, bounds, anchor| Control { kind, id, text: "", bounds, anchor, class: "", image: "", font_size: 0, bold: false, on_click: "" };
+        // the outer form 400 x 300: a panel at the bottom; the held form designed 200 x 100, put at the panel's
+        // corner: a box filling it under a row 20 high, a button at its right; a second panel of it holding another
+        let controls = [
+            c(Kind::Panel, "bottom", [0, 200, 400, 100], LEFT | RIGHT | BOTTOM),
+            c(Kind::Text, "bottom/text", [0, 220, 200, 80], LEFT | TOP | RIGHT | BOTTOM),
+            c(Kind::Button, "bottom/go", [150, 200, 50, 20], TOP | RIGHT),
+            c(Kind::Panel, "bottom/inner", [0, 260, 100, 40], LEFT | BOTTOM),
+            c(Kind::Edit, "bottom/inner/text", [0, 260, 100, 40], LEFT | TOP | RIGHT | BOTTOM),
+        ];
+        let form = Form { name: "F", title: "", size: [400, 300], controls: &controls };
+        let mut live = Live::default();
+        live.insides = vec![
+            Inside { name: "bottom/".into(), host: "bottom".into(), designed: Rect::new(0, 200, 200, 100), members: vec!["bottom/text".into(), "bottom/go".into(), "bottom/inner".into()] },
+            Inside { name: "bottom/inner/".into(), host: "bottom/inner".into(), designed: Rect::new(0, 260, 100, 40), members: vec!["bottom/inner/text".into()] },
+        ];
+        let r = form.layout_live(Rect::new(0, 0, 400, 300), &live);
+        assert_eq!(r[0], Rect::new(0, 200, 400, 100));
+        assert_eq!(r[1], Rect::new(0, 220, 400, 80), "the box grows with the panel (400 wide, the form designed 200)");
+        assert_eq!(r[2], Rect::new(350, 200, 50, 20), "the button kept at the panel's right");
+        assert_eq!(r[3], Rect::new(0, 260, 100, 40));
+        assert_eq!(r[4], Rect::new(0, 260, 100, 40), "nested: in the held form's panel");
+        // the window larger: the panel with it, and what it holds
+        let r = form.layout_live(Rect::new(0, 0, 600, 500), &live);
+        assert_eq!(r[0], Rect::new(0, 400, 600, 100));
+        assert_eq!((r[1], r[2], r[4]), (Rect::new(0, 420, 600, 80), Rect::new(550, 400, 50, 20), Rect::new(0, 460, 100, 40)));
+        // smaller than designed: cut at the panel's edges, nothing past them
+        let r = form.layout_live(Rect::new(0, 0, 100, 300), &live);
+        assert_eq!(r[0], Rect::new(0, 200, 100, 100));
+        assert!(r.iter().skip(1).all(|x| x.x >= 0 && x.right() <= 100 && x.y >= 200 && x.bottom() <= 300), "{r:?}");
+        // the panel with no room: nothing of the held forms
+        let r = form.layout_live(Rect::new(0, 0, 0, 300), &live);
+        assert!(r.iter().skip(1).all(|x| x.w == 0 && x.h == 0), "{r:?}");
+        // hidden: the panel, then the held form itself, then the inner one alone
+        for (hide, gone) in [("bottom", vec!["bottom/text", "bottom/go", "bottom/inner", "bottom/inner/text"]), ("bottom/", vec!["bottom/text", "bottom/go", "bottom/inner", "bottom/inner/text"]), ("bottom/inner/", vec!["bottom/inner/text"])] {
+            let mut l = live.clone();
+            l.hidden.insert(hide.into());
+            let mut seen: Vec<&str> = l.out_of_sight().into_iter().collect();
+            seen.sort();
+            let mut want = gone.clone();
+            want.sort();
+            assert_eq!(seen, want, "{hide} hidden");
+            let r = form.layout_live(Rect::new(0, 0, 400, 300), &l);
+            for (k, c) in controls.iter().enumerate() {
+                assert_eq!(gone.contains(&c.id), r[k].w == 0 && r[k].h == 0 && c.id != "bottom", "{hide}: {}", c.id);
+            }
+            // nor reached by Tab
+            l.focus = None;
+            for _ in 0..4 {
+                form.tab(&mut l, false);
+                assert!(!l.focus.as_deref().is_some_and(|f| gone.contains(&f)), "{hide}: Tab reached {:?}", l.focus);
+            }
+        }
+        // the window's area itself holding a form (no panel): under the menu row it was designed below
+        let held = [c(Kind::Text, "out/text", [0, 24, 200, 76], LEFT | TOP | RIGHT | BOTTOM)];
+        let f2 = Form { name: "G", title: "", size: [200, 100], controls: &held };
+        let mut l2 = Live::default();
+        l2.insides = vec![Inside { name: "out/".into(), host: String::new(), designed: Rect::new(0, 24, 200, 76), members: vec!["out/text".into()] }];
+        assert_eq!(f2.layout_live(Rect::new(0, 0, 500, 300), &l2)[0], Rect::new(0, 24, 500, 276));
+    }
+
     /// A form taller than its window ([`Live::scroll_form`]): laid out at its height and moved, the
     /// wheel scrolling it where nothing else takes it, a list at its end passing the wheel on, Tab's
     /// place brought into view, clicks finding what is shown, and nothing changed without it.

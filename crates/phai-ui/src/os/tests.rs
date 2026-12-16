@@ -757,3 +757,138 @@ fn a_picture_s_wait_ticks_its_timers_however_slow_the_machine() {
     assert!(dialog.is_some() && differ(&both, &words) > 1000, "the message drawn ({} pixels)", differ(&both, &words));
     assert!(differ(&words, &none) > 100, "the box's words drawn ({} pixels)", differ(&words, &none));
 }
+
+/// A form held in a panel of another window ([`form::window_in`], what a user control's `create_in` does on
+/// Linux): its controls and the window's are kept apart though their ids are the same, are laid out in the panel
+/// and resized with it, hear their own events (a click, a timer, a message box over the window), are hidden with
+/// the panel and with no room; closed, nothing of it is left, and made again takes no more; a form held in a
+/// panel of a held form (nested twice) follows that panel; one put in after the window is shown is drawn.
+#[test]
+fn a_form_held_in_another_s_panel() {
+    use crate::drawn::Program;
+    use crate::os::ctl::{Button, Panel};
+    let (win, area) = form::window("Main", "Main", (400, 300), true);
+    let at = |x, y, w, h, anchor| Place { x, y, w, h, anchor, dock: "none", within: (400, 300), phone: "read" };
+    let outer_text = TextBox(form::control(area, "textarea", "text", "", "", at(0, 0, 400, 100, "left top right")));
+    let pane = Panel(form::control(area, "panel", "pane", "", "", at(0, 100, 400, 200, "all")));
+    let outer_clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+    let outer_go = Button(form::control(area, "button", "go", "", "Go", at(300, 0, 80, 24, "")));
+    let c = outer_clicks.clone();
+    form::on(outer_go.hwnd(), "click", move || c.set(c.get() + 1));
+    // the held form, designed 200 x 100: the same ids as the window's
+    let held = |parent: HWND| {
+        form::set_next_parent(parent);
+        let (me, inside) = form::window("Output", "Output", (200, 100), false);
+        let hp = |x, y, w, h, anchor| Place { x, y, w, h, anchor, dock: "none", within: (200, 100), phone: "read" };
+        let text = TextBox(form::control(inside, "textarea", "text", "", "", hp(0, 20, 200, 80, "all")));
+        let go = Button(form::control(inside, "button", "go", "", "Go", hp(150, 0, 50, 20, "top right")));
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let c = clicks.clone();
+        form::on(go.hwnd(), "click", move || c.set(c.get() + 1));
+        let ticks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let t = ticks.clone();
+        let _timer = form::timer(10, true, move || {
+            t.set(t.get() + 1);
+            if t.get() == 1 {
+                text.append_text("from its timer\n");
+            }
+        });
+        form::keep_in(me, Box::new(()));
+        (me, text, go, clicks, ticks)
+    };
+    let (inner, inner_text, _inner_go, inner_clicks, ticks) = held(pane.hwnd());
+    outer_text.set_text("the window's");
+    inner_text.set_text("the held form's");
+    assert_eq!((outer_text.text().as_str(), inner_text.text().as_str()), ("the window's", "the held form's"), "the same id, two controls");
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let ids: Vec<&str> = os.form().controls.iter().map(|c| c.id).collect();
+    assert!(ids.contains(&"text") && ids.contains(&"pane/text") && ids.contains(&"pane/go"), "{ids:?}");
+    // laid out in the panel, grown with it from the size it was designed at, and with the window
+    let rects = |os: &crate::os::Os, w: i32, h: i32| {
+        let r = os.form().layout_live(phai_surface::Rect::new(0, 0, w, h), os.live());
+        let of = |id: &str| r[os.form().controls.iter().position(|c| c.id == id).unwrap()];
+        (of("pane"), of("pane/text"), of("pane/go"))
+    };
+    let (p, t, g) = rects(&os, 400, 300);
+    assert_eq!((p, t, g), (phai_surface::Rect::new(0, 100, 400, 200), phai_surface::Rect::new(0, 120, 400, 180), phai_surface::Rect::new(350, 100, 50, 20)));
+    let (p, t, g) = rects(&os, 600, 500);
+    assert_eq!((p.h, t, g.x), (400, phai_surface::Rect::new(0, 120, 600, 380), 550), "resized with the panel");
+    // its own events: a click on its Go is its, not the window's; its timer ticks in the window
+    os.clicked(os.form().get("pane/go").unwrap());
+    assert_eq!((inner_clicks.get(), outer_clicks.get()), (1, 0));
+    os.clicked(os.form().get("go").unwrap());
+    assert_eq!((inner_clicks.get(), outer_clicks.get()), (1, 1));
+    std::thread::sleep(std::time::Duration::from_millis(15));
+    os.tick();
+    assert!(ticks.get() >= 1);
+    assert_eq!(os.live().edits["pane/text"].text, "the held form'sfrom its timer\n");
+    assert_eq!(os.live().edits["text"].text, "the window's");
+    // a message box from its code: over the window
+    os.as_program(|| crate::os::form::message_box(inner, "From the held form", "Output", form::MessageBoxButtons::Ok, form::MessageBoxIcon::Information));
+    assert_eq!(os.live().dialog.as_ref().map(|d| d.message.as_str()), Some("From the held form"));
+    os.live_mut().dialog = None;
+    // drawn inside the panel: a picture with its words differs from one without, only inside the panel
+    let with = crate::drawn::picture_scaled(&mut os, None);
+    let words = os.live().edits["pane/text"].text.clone();
+    os.live_mut().edits.get_mut("pane/text").unwrap().text.clear();
+    let without = crate::drawn::picture_scaled(&mut os, None);
+    os.live_mut().edits.get_mut("pane/text").unwrap().text = words;
+    // `PHAI_TEST_SHOTS=folder`: the picture kept there, to look at (on Windows and on Linux)
+    if let Ok(dir) = std::env::var("PHAI_TEST_SHOTS") {
+        let _ = crate::drawn::save_png(&with, &std::path::Path::new(&dir).join("held-form-in-panel.png"));
+    }
+    let ys: Vec<usize> = with.px.iter().zip(&without.px).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i / with.w).collect();
+    assert!(!ys.is_empty() && ys.iter().all(|y| *y >= 100), "its words drawn in the panel (rows {:?})", ys.first());
+    // hidden with the panel, with no room, and hidden itself; shown again
+    os.as_program(|| pane.set_visible(false));
+    assert!(os.live().out_of_sight().contains("pane/text"));
+    os.as_program(|| pane.set_visible(true));
+    os.as_program(|| Panel(inner).set_visible(false));
+    assert!(os.live().out_of_sight().contains("pane/go"), "the held form hidden");
+    os.as_program(|| Panel(inner).set_visible(true));
+    assert!(os.live().out_of_sight().is_empty());
+    let (p, t, _) = rects(&os, 400, 100);
+    assert_eq!((p.h, t.w, t.h), (0, 0, 0), "a panel with no room: nothing of it");
+    // nested twice: a form held in a panel of the held form, its ids under both names
+    let deep_panel = os.as_program(|| {
+        form::set_next_parent(pane.hwnd());
+        let (_, ins) = form::window("Holder", "Holder", (200, 100), false);
+        let p2 = form::control(ins, "panel", "box", "", "", Place { x: 0, y: 50, w: 200, h: 50, anchor: "left right bottom", dock: "none", within: (200, 100), phone: "read" });
+        form::set_next_parent(p2);
+        let (deep, ins2) = form::window("Deep", "Deep", (100, 50), false);
+        let t3 = TextBox(form::control(ins2, "textarea", "text", "", "", Place { x: 0, y: 0, w: 100, h: 50, anchor: "all", dock: "none", within: (100, 50), phone: "read" }));
+        t3.set_text("deep");
+        (deep, t3)
+    });
+    // put in after the window was shown: its form made again after the program's method
+    os.tick();
+    let ids: Vec<&str> = os.form().controls.iter().map(|c| c.id).collect();
+    assert!(ids.contains(&"pane#2/box/text"), "{ids:?}");
+    let r = os.form().layout_live(phai_surface::Rect::new(0, 0, 400, 300), os.live());
+    let of = |id: &str| r[os.form().controls.iter().position(|c| c.id == id).unwrap()];
+    assert_eq!(of("pane#2/box"), phai_surface::Rect::new(0, 250, 400, 50), "the inner panel at the held form's bottom, as wide as the window");
+    assert_eq!(of("pane#2/box/text"), of("pane#2/box"), "the deepest fills it");
+    assert_eq!(os.as_program(|| deep_panel.1.text()), "deep");
+    // closed: nothing of it left (controls, what they show, timers), the window goes on; made again: no more
+    let (slots, timers) = WORLD_COUNTS();
+    os.as_program(|| form::close(inner));
+    os.tick();
+    assert!(!os.closing(), "the window stays");
+    assert!(!os.form().controls.iter().any(|c| c.id.starts_with("pane/")), "its controls gone from the form");
+    assert!(!os.live().edits.contains_key("pane/text"), "what it showed let go");
+    assert!(form::ctl_of(inner_text.hwnd()).is_none_or(|c| c.1 != "pane/text"));
+    let (again, again_text, _, _, _) = os.as_program(|| held(pane.hwnd()));
+    os.tick();
+    assert_eq!(os.as_program(|| again_text.text()), "", "made again: as new");
+    assert!(os.form().get("pane/text").is_some());
+    let (slots2, timers2) = WORLD_COUNTS();
+    assert!(slots2 <= slots && timers2 <= timers, "slots {slots} -> {slots2}, timers {timers} -> {timers2}");
+    let _ = (again, win);
+}
+
+/// How many control slots and timers this thread's world holds.
+#[allow(non_snake_case)]
+fn WORLD_COUNTS() -> (usize, usize) {
+    crate::os::form::WORLD.with(|w| (w.borrow().ctls.len(), w.borrow().timers.len()))
+}

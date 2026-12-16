@@ -619,6 +619,10 @@ on_change = "address_changed"     # เมื่อ AddressBox เรียก u
 AddressBoxUi::with(ui.home, |a| a.street.set_text("12 Sukhumvit"));
 ```
 
+บน Linux (`os/address_box_ui.rs`) ก็มี `create_in(parent, id, events)` `with` `notify_parent` เหมือนกัน: ฟอร์มเต็มแผง `parent`
+ยืดตามแผง control ของมันมี id ใต้ชื่อของมันเอง (`home/street`) จึงไม่ปนกับ id เดียวกันในหน้าต่าง; `close()` เอาออก
+(การวาง `kind = "usercontrol"` ในฟอร์มแม่บน Linux ยังไม่ได้: Studio ยังไม่เขียน ใช้ `create_in` จากโค้ดไปก่อน)
+
 ## โค้ดที่สร้าง
 
 `main_window_ui.rs` — designer เขียนทั้งไฟล์ทุกครั้ง:

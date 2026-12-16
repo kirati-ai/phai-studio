@@ -82,8 +82,15 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   text box double-clicked is its DoubleClick on Linux too (the Linux writer wires `double_click` of an edit or
   text area). `PHAI_PICTURE_WAIT=ms` lets a Linux program's timers run before its picture; `PHAI_OUTPUT_GO=K`
   opens Output's line K (Windows: a double-click sent as the mouse sends it).
-- Output's gaps on Linux: no `create_in` there yet, so Output opens as a window of its own (`--output`), not in a
-  panel; no Cascadia Mono (the theme's font); no sideways scroll bar (the view follows the caret).
+- Output's gaps on Linux: no Cascadia Mono (the theme's font); no sideways scroll bar (the view follows the caret).
+  It opens alone (`--output`) until the bottom panel is a form on Linux too.
+- A form can be held in a panel of another window on Linux, as on Windows: a user control's `create_in(parent,
+  id, events)` (with `with` and `notify_parent`), written by Studio for Linux too. Its controls are its own - their
+  ids under its name (`pane/text`), so the same ids in the window are other controls - drawn in the panel, kept to
+  its edges as designed, resized with it, cut at its edges, hidden with it; its clicks, timers and message boxes
+  are the window's; `close()` takes it out and lets go of all it had; a form in a panel of a held form works too.
+  `OutputUi::create_in` is there for the bottom panel when it moves (pictured from phai-ui's test on Alpine-Phai:
+  shots/held-form-in-panel-linux.png).
 - A picture's wait (`PHAI_PICTURE_WAIT=ms`) is the program's time, not the machine's: its timers tick as often as
   they would in `ms` (a 50 ms timer in 100 ms: twice), however slowly the machine runs. Before, it was the machine's
   clock, and on Alpine-Phai one sleep of 10 ms could take 100 ms or more: the wait ended before Output's 50 ms timer

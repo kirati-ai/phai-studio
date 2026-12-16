@@ -408,6 +408,14 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     }
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
+    let user_control = os && f.form.flag("user_control", false);
+    if user_control {
+        let _ = writeln!(w, "thread_local! {{");
+        let _ = writeln!(w, "    /// Each {name} put on a form ([`{ui}::create_in`]): what gives its controls to the form's code ([`{ui}::with`]).");
+        let _ = writeln!(w, "    static PLACED: RefCell<std::collections::HashMap<u32, Rc<dyn Fn(&mut dyn FnMut(&{ui})) -> bool>>> = RefCell::new(std::collections::HashMap::new());");
+        let _ = writeln!(w, "}}");
+        let _ = writeln!(w);
+    }
     let _ = writeln!(w, "struct Host<E> {{");
     let _ = writeln!(w, "    ui: {ui},");
     let _ = writeln!(w, "    events: E,");
@@ -536,6 +544,52 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         let _ = writeln!(w, "        (answer, Rc::try_unwrap(host).ok().map(|h| h.into_inner().events))");
         let _ = writeln!(w, "    }}");
         let _ = writeln!(w);
+        if user_control {
+            // a UserControl on Linux: its controls inside a panel of another window, laid out in it and resized
+            // with it, its own ids, its own code (phai_ui::form::set_next_parent, keep_in)
+            let _ = writeln!(w, "    /// Puts this user control on `parent` - a panel of another window, or a window's inside - which it");
+            let _ = writeln!(w, "    /// fills, laid out again as it is resized; its controls are its own (the same ids elsewhere are other");
+            let _ = writeln!(w, "    /// controls) and answer to `events`, its own code. `id` is Windows' control id (not used here).");
+            let _ = writeln!(w, "    pub fn create_in<E: {events} + 'static>(parent: HWND, id: i32, events: E) -> HWND {{");
+            let _ = writeln!(w, "        let _ = id;");
+            let _ = writeln!(w, "        form::set_next_parent(parent);");
+            let _ = writeln!(w, "        let (hwnd, host) = Self::make_host(false, events);");
+            let _ = writeln!(w, "        let weak = Rc::downgrade(&host);");
+            let _ = writeln!(w, "        // gives its controls while it is there (not while its own method runs); false once it is gone");
+            let _ = writeln!(w, "        let give: Rc<dyn Fn(&mut dyn FnMut(&{ui})) -> bool> = Rc::new(move |f: &mut dyn FnMut(&{ui})| {{");
+            let _ = writeln!(w, "            let Some(h) = weak.upgrade() else {{ return false }};");
+            let _ = writeln!(w, "            if let Ok(h) = h.try_borrow() {{");
+            let _ = writeln!(w, "                f(&h.ui);");
+            let _ = writeln!(w, "            }}");
+            let _ = writeln!(w, "            true");
+            let _ = writeln!(w, "        }});");
+            let _ = writeln!(w, "        PLACED.with(|m| m.borrow_mut().insert(hwnd.0, give));");
+            let _ = writeln!(w, "        // kept while it is there: let go when it is closed or its window is");
+            let _ = writeln!(w, "        form::keep_in(hwnd, Box::new(host));");
+            let _ = writeln!(w, "        hwnd");
+            let _ = writeln!(w, "    }}");
+            let _ = writeln!(w);
+            let _ = writeln!(w, "    /// The controls of the {name} that is window `h`, for the form it is on: `f` given them.");
+            let _ = writeln!(w, "    /// None when `h` is not one, or it has closed.");
+            let _ = writeln!(w, "    pub fn with<R>(h: impl Into<HWND>, f: impl FnOnce(&{ui}) -> R) -> Option<R> {{");
+            let _ = writeln!(w, "        let h: HWND = h.into();");
+            let _ = writeln!(w, "        let give = PLACED.with(|m| m.borrow().get(&h.0).cloned())?;");
+            let _ = writeln!(w, "        let mut f = Some(f);");
+            let _ = writeln!(w, "        let mut out = None;");
+            let _ = writeln!(w, "        if !give(&mut |ui: &{ui}| out = f.take().map(|f| f(ui))) {{");
+            let _ = writeln!(w, "            // closed: nothing kept of it");
+            let _ = writeln!(w, "            PLACED.with(|m| m.borrow_mut().remove(&h.0));");
+            let _ = writeln!(w, "        }}");
+            let _ = writeln!(w, "        out");
+            let _ = writeln!(w, "    }}");
+            let _ = writeln!(w);
+            let _ = writeln!(w, "    /// Tells the form it is on that it changed: the form's `on_change` for it runs - as a");
+            let _ = writeln!(w, "    /// UserControl raising its own event.");
+            let _ = writeln!(w, "    pub fn notify_parent(&self) {{");
+            let _ = writeln!(w, "        form::notify_parent(self.hwnd);");
+            let _ = writeln!(w, "    }}");
+            let _ = writeln!(w);
+        }
     } else {
         let _ = writeln!(w, "    /// Shows this window over the page - as `Show()`.");
         let _ = writeln!(w, "    pub fn show<E: {events} + 'static>(_owner: HWND, events: E) -> HWND {{");
