@@ -218,7 +218,7 @@ pub fn pack(stub: &[u8], manifest: &Manifest, files: &[(String, Vec<u8>)]) -> Ve
     out.extend_from_slice(&(text.len() as u32).to_le_bytes());
     out.extend_from_slice(text.as_bytes());
     for (path, data) in files {
-        let packed = miniz_oxide::deflate::compress_to_vec(data, 8);
+        let packed = phai_gzip::deflate_level(data, 8);
         out.extend_from_slice(&(path.len() as u16).to_le_bytes());
         out.extend_from_slice(path.as_bytes());
         out.extend_from_slice(&(data.len() as u64).to_le_bytes());
@@ -314,7 +314,7 @@ pub fn unpack(exe: &[u8], with_files: bool) -> Result<(Manifest, Files), String>
             let path = String::from_utf8_lossy(take(&mut at, plen)?).to_string();
             let size = u64::from_le_bytes(take(&mut at, 8)?.try_into().unwrap_or_default()) as usize;
             let clen = u64::from_le_bytes(take(&mut at, 8)?.try_into().unwrap_or_default()) as usize;
-            let data = miniz_oxide::inflate::decompress_to_vec_with_limit(take(&mut at, clen)?, size).map_err(|e| format!("{path}: {e:?}"))?;
+            let data = phai_gzip::inflate(take(&mut at, clen)?, size).map_err(|e| format!("{path}: {e}"))?.0;
             // A path that climbs out of the install folder is not one a setup writes.
             if path.contains("..") || path.starts_with(['/', '\\']) || path.contains(':') {
                 return Err(format!("{path}: not a path inside the program's folder"));

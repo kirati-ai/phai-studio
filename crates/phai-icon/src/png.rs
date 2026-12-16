@@ -1,25 +1,8 @@
-//! PNG files (W3C PNG, third edition): RGBA, 8 bits, the image data in zlib (RFC 1950) with
-//! stored deflate blocks (RFC 1951 3.2.4, no compression: icons are small), CRC-32 on every chunk.
+//! PNG files (W3C PNG, third edition): RGBA, 8 bits, the image data in zlib (RFC 1950) deflated by
+//! phai-gzip (RFC 1951), CRC-32 on every chunk. The sums and the deflate are phai-gzip's: one copy
+//! for all of Phai.
 
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut c = 0xFFFF_FFFFu32;
-    for &b in bytes {
-        c ^= b as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
-        }
-    }
-    !c
-}
-
-fn adler32(bytes: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for &x in bytes {
-        a = (a + x as u32) % 65521;
-        b = (b + a) % 65521;
-    }
-    b << 16 | a
-}
+use phai_gzip::{adler32, crc32};
 
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
@@ -30,7 +13,8 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.to_be_bytes());
 }
 
-/// Deflate's stored blocks (RFC 1951 3.2.4): the bytes as they are.
+/// Deflate's stored blocks (RFC 1951 3.2.4): the bytes as they are (the tests read rows back by it).
+#[cfg(test)]
 fn stored(raw: &[u8]) -> Vec<u8> {
     let mut z = Vec::with_capacity(raw.len() + raw.len() / 65535 * 5 + 5);
     let blocks: Vec<&[u8]> = if raw.is_empty() { vec![&[][..]] } else { raw.chunks(65535).collect() };
@@ -60,20 +44,20 @@ fn file(width: usize, height: usize, colour: u8, raw: &[u8], deflate: &dyn Fn(&[
     out
 }
 
-/// A PNG file of `img` (stored, no filter: small icons, the same bytes every time).
+/// A PNG file of `img` (no filter, deflated: the same bytes every time).
 pub fn encode(img: &crate::draw::Image) -> Vec<u8> {
     let mut raw = Vec::with_capacity((img.width * 4 + 1) * img.height);
     for row in img.rgba.chunks((img.width * 4).max(1)) {
         raw.push(0); // filter: none
         raw.extend_from_slice(row);
     }
-    file(img.width, img.height, 6, &raw, &stored)
+    file(img.width, img.height, 6, &raw, &phai_gzip::deflate)
 }
 
 /// A PNG file of `img` made small, for pictures (a photograph, a screen) rather than icons: RGB when
 /// every pixel is opaque, each row given the filter (PNG 9.2: none, sub, up, average, Paeth) whose bytes
 /// sum least as signed (the specification's suggestion, 12.8), then `deflate` (RFC 1951; a program
-/// passes its own, as phai-gzip's). Linear in the pixels.
+/// passes its own, or phai-gzip's). Linear in the pixels.
 pub fn encode_with(img: &crate::draw::Image, deflate: &dyn Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let (w, h) = (img.width, img.height);
     let opaque = img.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
@@ -141,6 +125,21 @@ mod tests {
         let p = encode(&img);
         assert!(p.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x01\x08\x06"));
         assert!(p.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82"));
+    }
+
+    /// encode deflates for real: the IDAT is a zlib stream phai-gzip reads back to the rows, and a
+    /// flat picture comes out far smaller than its stored rows.
+    #[test]
+    fn encode_deflates_and_reads_back() {
+        let (w, h) = (256, 256);
+        let rgba: Vec<u8> = (0..w * h).flat_map(|i| [30, 120, (i % w) as u8, 255]).collect();
+        let png = encode(&crate::draw::Image { width: w, height: h, rgba: rgba.clone() });
+        let at = png.windows(4).position(|x| x == b"IDAT").unwrap();
+        let len = u32::from_be_bytes(png[at - 4..at].try_into().unwrap()) as usize;
+        let rows = phai_gzip::unzlib(&png[at + 4..at + 4 + len], (w * 4 + 1) * h).unwrap();
+        let want: Vec<u8> = rgba.chunks(w * 4).flat_map(|r| [&[0u8][..], r].concat()).collect();
+        assert_eq!(rows, want);
+        assert!(png.len() < want.len() / 20, "{} bytes for {} of rows", png.len(), want.len());
     }
 
     /// The rows back from a stored zlib stream, unfiltered (PNG 9.2), to check encode_with by.
@@ -216,7 +215,8 @@ mod tests {
         let (colour, raw) = rows_of(&png);
         assert_eq!(colour, 6);
         assert_eq!(unfilter(&raw, w, 4), see);
-        assert_eq!(encode(&img), file(w, h, 6, &rgba.chunks(w * 4).flat_map(|r| [&[0u8][..], r].concat()).collect::<Vec<_>>(), &stored), "encode as before");
+        let rows: Vec<u8> = rgba.chunks(w * 4).flat_map(|r| [&[0u8][..], r].concat()).collect();
+        assert_eq!(encode(&img), file(w, h, 6, &rows, &phai_gzip::deflate), "encode: unfiltered RGBA, deflated");
         let empty = encode_with(&crate::draw::Image { width: 0, height: 0, rgba: Vec::new() }, &stored);
         assert!(empty.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82"));
     }

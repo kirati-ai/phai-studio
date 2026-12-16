@@ -140,3 +140,9 @@ phs_blueprint เหลือแค่ส่วนของ Studio (blueprint-co
 | 2026-12-15 | **หน้าต่างตัวแปลง PHP:** หน้าต่างเดียวของ Studio (`apps/studio/src/php_convert.phf`) apps/phai-converter ของ phai-phs ใช้ฟอร์มนั้นแทนหน้าต่างของตัวเอง | phs_blueprint.md Studio-พ4; blueprints.md (Studio, PHS, ตารางเจ้าของ) |
 | 2026-12-15 | **ERP ที่แปลงแล้ว:** อยู่ใน repository ใหม่ชื่อ phai-erp (สร้างทีหลัง เมื่อเจ้านายสั่งเริ่ม) ปิดข้อที่ค้าง "ERP ใหม่อยู่ที่ไหน" ของ phs_blueprint ข้อ 5 ข้อ 3 เดิม | blueprints.md (บัญชีไผ่, ตารางเจ้าของ); phs_blueprint.md Studio-พ5 |
 | 2026-12-15 | (แก้ข้อความค้าง ตาม blueprint-conflicts.md ข้อ 7) phai-display วาดเฉพาะกรอบหน้าต่างและการจัดหน้าต่าง | blueprints.md (Phai OS: เจ้าของ, ตารางเจ้าของ) |
+
+## 2026-12-16: phai-gzip ย้ายมา Studio (phai-browser's session ตามคำเจ้านาย)
+
+| วันที่ | ข้อตัดสิน | ส่วนที่เปลี่ยน |
+|---|---|---|
+| 2026-12-16 | **การบีบอัด:** `phai-gzip` (DEFLATE, zlib, gzip ทั้งสองทาง; อ่าน Brotli และ Zstandard) ย้ายจาก phai-os มาเป็น crate ของ Studio แบบเดียวกับ phai-icon (2026-12-04) phai-os และ Phai Browser อ่านทาง path; phai-pack เลิกใช้ miniz_oxide, phai-icon และ phai-ui ใช้ crc32/adler32/deflate ชุดเดียวนี้ คำเจ้านาย: "ย้าย phai-gzip กับ phai-image ไป Studio เลย" (phai-image ตามมาโดย session ของมัน) | blueprints.md (ตารางเจ้าของ: การบีบอัด) |

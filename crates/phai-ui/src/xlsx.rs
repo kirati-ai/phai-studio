@@ -234,16 +234,8 @@ pub fn parts(sheet: &Sheet) -> Vec<(String, Vec<u8>)> {
     ]
 }
 
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for b in data {
-        crc ^= *b as u32;
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
-        }
-    }
-    !crc
-}
+// The zip's CRC-32 (ISO 3309, as gzip's): phai-gzip's, one copy for all of Phai.
+use phai_gzip::crc32;
 
 /// Files in a zip, kept as they are (method 0).
 pub fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {

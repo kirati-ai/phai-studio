@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "phai-gzip"
-version = "1.0.0"
+version = "0.2.26"
 
 [[package]]
 name = "phai-http"
@@ -1595,6 +1595,9 @@ version = "1.0.0"
 [[package]]
 name = "phai-icon"
 version = "0.2.26"
+dependencies = [
+ "phai-gzip",
+]
 
 [[package]]
 name = "phai-image"
@@ -1615,6 +1618,8 @@ name = "phai-initramfs"
 version = "1.0.0"
 dependencies = [
  "phai-gzip",
+ "phai-input",
+ "phai-luks",
 ]
 
 [[package]]
@@ -1643,10 +1648,19 @@ name = "phai-json"
 version = "1.0.0"
 
 [[package]]
+name = "phai-luks"
+version = "1.0.0"
+dependencies = [
+ "phai-crypto",
+ "phai-json",
+ "phai-sys",
+]
+
+[[package]]
 name = "phai-pack"
 version = "0.2.26"
 dependencies = [
- "miniz_oxide 0.8.9",
+ "phai-gzip",
 ]
 
 [[package]]
@@ -1763,6 +1777,7 @@ dependencies = [
  "phai-counter",
  "phai-display",
  "phai-gpu",
+ "phai-gzip",
  "phai-icon",
  "phai-input",
  "phai-surface",

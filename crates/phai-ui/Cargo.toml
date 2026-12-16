@@ -38,6 +38,8 @@ name = "grid_demo"
 required-features = ["shot"]
 
 [dependencies]
+# The zip's CRC-32 (xlsx.rs), and every deflate and sum of Phai's.
+phai-gzip = { path = "../phai-gzip" }
 phai-surface = { path = "../phai-surface", optional = true }
 phai-icon = { path = "../phai-icon", optional = true }
 # What the drawn forms still take from phai-os (Phai OS's painter and fonts, Wayland's wire, keyboard layouts):

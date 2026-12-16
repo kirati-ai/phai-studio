@@ -12,5 +12,5 @@ name = "phai_pack"
 path = "src/lib.rs"
 
 [dependencies]
-# Deflate, in Rust - no C library to build.
-miniz_oxide = "0.8"
+# Deflate, Phai's own from RFC 1951 (in miniz_oxide's place since 2026-12-16).
+phai-gzip = { path = "../phai-gzip" }

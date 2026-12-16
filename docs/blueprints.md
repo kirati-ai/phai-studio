@@ -80,6 +80,7 @@
 | ฟอร์ม ตัวควบคุม ธีม การวางหน้า (layout) | phai-studio |
 | ไอคอนทั้งตระกูล รวมชุดของระบบ (`phai-icon`, `assets/`) | phai-studio (`docs/icons.md`) |
 | หน้าต่างตัวแปลง PHP | phai-studio (`apps/studio/src/php_convert.phf`) |
+| การบีบอัด: DEFLATE, zlib, gzip, Brotli, Zstandard (`phai-gzip`) | phai-studio (`crates/phai-gzip`) |
 | วาดลงจอบน Phai OS | phai-os (phai-surface ใต้ phai-ui; phai-display วาดเฉพาะกรอบหน้าต่างและการจัดหน้าต่าง) |
 | การเข้ารหัส TLS HTTP SSH อัปเดตที่ลงลายเซ็น | phai-os |
 | ไฟล์ฐานข้อมูลและเซิร์ฟเวอร์ฐานข้อมูล | phai-sql |

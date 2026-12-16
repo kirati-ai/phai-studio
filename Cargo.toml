@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/phai-chart", "crates/phai-counter", "crates/phai-theme", "crates/phai-gpu", "crates/phai-webview", "crates/phai-surface", "crates/phai-icon", "crates/phai-ui", "crates/phai-form", "crates/phai-design", "crates/phai-editor", "crates/phai-debug", "crates/phai-data", "crates/phai-pack", "crates/phai-web", "crates/phai-ui-os", "crates/phai-update", "apps/setup", "apps/gallery", "apps/studio", "apps/sample", "apps/webapp"]
+members = ["crates/phai-chart", "crates/phai-counter", "crates/phai-theme", "crates/phai-gpu", "crates/phai-webview", "crates/phai-surface", "crates/phai-icon", "crates/phai-gzip", "crates/phai-ui", "crates/phai-form", "crates/phai-design", "crates/phai-editor", "crates/phai-debug", "crates/phai-data", "crates/phai-pack", "crates/phai-web", "crates/phai-ui-os", "crates/phai-update", "apps/setup", "apps/gallery", "apps/studio", "apps/sample", "apps/webapp"]
 
 [workspace.package]
 version = "0.2.26"
@@ -14,6 +14,10 @@ authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 [workspace.dependencies]
 windows = "0.62"
 png = "0.17"
+
+# Brotli and Zstandard decoded unoptimized put phai-gzip's tests over 10 s (as in phai-os).
+[profile.dev.package.phai-gzip]
+opt-level = 3
 
 [profile.release]
 opt-level = 3
