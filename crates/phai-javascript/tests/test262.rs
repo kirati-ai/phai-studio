@@ -25,10 +25,9 @@ fn test262() -> Option<PathBuf> {
     }
 }
 
-/// Unicode 17 identifier tests: the identifier tables are generated from Unicode 16 (the
-/// newest data on this machine; tools/gen_unicode.py).
-fn known_gap(path: &str) -> bool {
-    path.contains("unicode-17.0.0")
+/// Known gaps allowed to fail: none since the identifier tables are Unicode 17 (2026-12-16).
+fn known_gap(_path: &str) -> bool {
+    false
 }
 
 /// Every run SpiderMonkey passed must pass here too, but for the known gaps.

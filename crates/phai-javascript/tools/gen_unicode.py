@@ -1,101 +1,95 @@
 # Writes src/unicode_tables.rs: the code point ranges ECMA-262 12.7 (Names and Keywords) and
-# 12.2 (White Space) need, derived from the Unicode Character Database as Python's `unicodedata`
-# carries it, by the definitions of UAX #31 (Unicode Identifiers and Syntax) and UAX #44:
+# 12.2 (White Space) need, read from the Unicode Character Database files themselves:
 #
-#   ID_Start    = Lu + Ll + Lt + Lm + Lo + Nl + Other_ID_Start - Pattern_Syntax - Pattern_White_Space
-#   ID_Continue = ID_Start + Mn + Mc + Nd + Pc + Other_ID_Continue - Pattern_Syntax - Pattern_White_Space
-#   Zs          = General_Category Space_Separator (ECMA-262 12.2 USP)
+#   ID_Start, ID_Continue  DerivedCoreProperties.txt (UAX #31's properties, as ECMA-262 12.7 names them)
+#   Zs                     extracted/DerivedGeneralCategory.txt (ECMA-262 12.2 USP, General_Category Space_Separator)
 #
-# Other_ID_Start, Other_ID_Continue and Pattern_Syntax are short fixed lists in PropList.txt
-# (stable by the Unicode stability policy); they are written out below.
+# The files are not in git (tools/ucd/ is ignored); they come from unicode.org, the version ECMA-262
+# asks for ("the latest version of the Unicode Standard"):
 #
-# Run: python tools/gen_unicode.py   (from the crate folder). No download: the data is Python's own.
+#   https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt
+#   https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt
+#
+# into tools/ucd/17.0.0/ (Unicode 17 was taken 2026-12-16 at the owner's word). A newer Unicode: a new
+# folder beside it and its version below.
+#
+# Run: python tools/gen_unicode.py   (from anywhere), then cargo fmt.
+import os
+import re
 import sys
-import unicodedata
 
-OTHER_ID_START = [(0x1885, 0x1886), (0x2118, 0x2118), (0x212E, 0x212E), (0x309B, 0x309C)]
-OTHER_ID_CONTINUE = [(0x00B7, 0x00B7), (0x0387, 0x0387), (0x1369, 0x1371), (0x19DA, 0x19DA),
-                     (0x200C, 0x200D), (0x30FB, 0x30FB), (0xFF65, 0xFF65)]
-PATTERN_SYNTAX = [
-    (0x21, 0x2F), (0x3A, 0x40), (0x5B, 0x5E), (0x60, 0x60), (0x7B, 0x7E), (0xA1, 0xA7), (0xA9, 0xA9),
-    (0xAB, 0xAC), (0xAE, 0xAE), (0xB0, 0xB1), (0xB6, 0xB6), (0xBB, 0xBB), (0xBF, 0xBF), (0xD7, 0xD7),
-    (0xF7, 0xF7), (0x2010, 0x2027), (0x2030, 0x203E), (0x2041, 0x2053), (0x2055, 0x205E),
-    (0x2190, 0x245F), (0x2500, 0x2775), (0x2794, 0x2BFF), (0x2E00, 0x2E7F), (0x3001, 0x3003),
-    (0x3008, 0x3020), (0x3030, 0x3030), (0xFD3E, 0xFD3F), (0xFE45, 0xFE46)]
-PATTERN_WHITE_SPACE = [(0x09, 0x0D), (0x20, 0x20), (0x85, 0x85), (0x200E, 0x200F), (0x2028, 0x2029)]
+VERSION = "17.0.0"
+HERE = os.path.dirname(os.path.abspath(__file__))
+UCD = os.path.join(HERE, "ucd", VERSION)
 
 
-def in_ranges(c, ranges):
-    return any(a <= c <= b for a, b in ranges)
+def read_property(path, wanted):
+    """The ranges of each property in `wanted` from a UCD file of `code(..code) ; Property` lines."""
+    out = {w: [] for w in wanted}
+    version = None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if version is None:
+                m = re.match(r"# \S+-(\d+\.\d+\.\d+)\.txt", line)
+                if m:
+                    version = m.group(1)
+            body = line.split("#", 1)[0].strip()
+            if not body:
+                continue
+            code, prop = [p.strip() for p in body.split(";")[:2]]
+            if prop not in out:
+                continue
+            a, _, b = code.partition("..")
+            out[prop].append((int(a, 16), int(b or a, 16)))
+    if version != VERSION:
+        sys.exit(f"{path}: version {version}, expected {VERSION}")
+    return {k: merge(v) for k, v in out.items()}
 
 
-def ranges_of(pred):
+def merge(ranges):
+    ranges = sorted(ranges)
     out = []
-    start = None
-    for c in range(0x110000):
-        if pred(c):
-            if start is None:
-                start = c
-        elif start is not None:
-            out.append((start, c - 1))
-            start = None
-    if start is not None:
-        out.append((start, 0x10FFFF))
+    for a, b in ranges:
+        if out and a <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
     return out
-
-
-def cat(c):
-    return unicodedata.category(chr(c))
-
-
-def excluded(c):
-    return in_ranges(c, PATTERN_SYNTAX) or in_ranges(c, PATTERN_WHITE_SPACE)
-
-
-def id_start(c):
-    return (cat(c) in ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl") or in_ranges(c, OTHER_ID_START)) and not excluded(c)
-
-
-def id_continue(c):
-    return (id_start(c) or cat(c) in ("Mn", "Mc", "Nd", "Pc") or in_ranges(c, OTHER_ID_CONTINUE)) and not excluded(c)
-
-
-def zs(c):
-    return cat(c) == "Zs"
 
 
 def emit(name, ranges):
     lines = [f"pub(crate) static {name}: &[(u32, u32)] = &["]
-    row = []
     for a, b in ranges:
-        row.append(f"(0x{a:X}, 0x{b:X})")
-        if len(row) == 6:
-            lines.append("    " + ", ".join(row) + ",")
-            row = []
-    if row:
-        lines.append("    " + ", ".join(row) + ",")
+        lines.append(f"    (0x{a:X}, 0x{b:X}),")
     lines.append("];")
     return "\n".join(lines)
 
 
 def main():
+    core = os.path.join(UCD, "DerivedCoreProperties.txt")
+    gc = os.path.join(UCD, "DerivedGeneralCategory.txt")
+    for p in (core, gc):
+        if not os.path.exists(p):
+            sys.exit(f"missing {p}: see the top of this file for where it comes from")
+    ids = read_property(core, ["ID_Start", "ID_Continue"])
+    zs = read_property(gc, ["Zs"])["Zs"]
     out = [
-        "// Generated by tools/gen_unicode.py from the Unicode Character Database "
-        f"{unicodedata.unidata_version} (Python's unicodedata).",
+        f"// Generated by tools/gen_unicode.py from the Unicode Character Database {VERSION}",
+        "// (DerivedCoreProperties.txt, extracted/DerivedGeneralCategory.txt).",
         "// Do not edit by hand. ECMA-262 12.7 IdentifierStartChar / IdentifierPartChar use",
         "// ID_Start / ID_Continue; 12.2 WhiteSpace uses USP (General_Category Zs).",
-        f'pub const UNICODE_VERSION: &str = "{unicodedata.unidata_version}";',
+        f'pub const UNICODE_VERSION: &str = "{VERSION}";',
         "",
-        emit("ID_START", ranges_of(id_start)),
+        emit("ID_START", ids["ID_Start"]),
         "",
-        emit("ID_CONTINUE", ranges_of(id_continue)),
+        emit("ID_CONTINUE", ids["ID_Continue"]),
         "",
-        emit("SPACE_SEPARATOR", ranges_of(zs)),
+        emit("SPACE_SEPARATOR", zs),
         "",
     ]
-    with open("src/unicode_tables.rs", "w", newline="\n", encoding="utf-8") as f:
+    with open(os.path.join(HERE, "..", "src", "unicode_tables.rs"), "w", newline="\n", encoding="utf-8") as f:
         f.write("\n".join(out))
-    print("ok", unicodedata.unidata_version, file=sys.stderr)
+    print("ok", VERSION, {k: len(v) for k, v in ids.items()}, "Zs", len(zs), file=sys.stderr)
 
 
 if __name__ == "__main__":

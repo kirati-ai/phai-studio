@@ -52,21 +52,21 @@ Test262 (`servo-deps/test262` of phai-browser, commit b0f0d09 of 2026-12-04), `t
 
 | | passed | |
 |---|---|---|
-| ECMA-262 (no proposals) | 24137 / 24145 | 99.97 % |
+| ECMA-262 (no proposals) | 24145 / 24145 | 100 % |
 | of which must be a SyntaxError (`negative: phase: parse`) | 4236 / 4236 | 100 % |
 | stage-3 proposals (decorators, source phase, defer), apart | 510 / 532 | |
-| all of `test/` (built-ins too), no proposals | 51227 / 51236 | 99.98 % |
+| all of `test/` (built-ins too), no proposals | 51236 / 51236 | 100 % |
 | panics | 0 | |
 
 Test by test against SpiderMonkey (phai-browser's own Test262 run of 2026-12-10, its results in
-`servo-deps/test262-results`): of the 45,604 runs both made, SpiderMonkey passed 45,102 and we pass
-45,086 of those; the 16 we miss are the 8 Unicode 17 tests below (sloppy and strict), and no test
-that must be a SyntaxError is missed by either. The runner's frontmatter reader and file walk are
+`servo-deps/test262-results`): of the 103,400 runs both made over all of `test/`, SpiderMonkey
+passed 101,997 and we pass every one of those (in `language` + `annexB/language`: 45,102 of
+45,102), and no test that must be a SyntaxError is missed by either. The runner's frontmatter reader and file walk are
 lifted from phai-browser's (`crates/phai-browser/src/conformance.rs`).
 
-The 8 left are the Unicode 17 identifier tests: the identifier tables come from Unicode 16 (the
-newest data on this machine, Python's `unicodedata`; `tools/gen_unicode.py` makes them). Unicode
-17's DerivedCoreProperties.txt closes them.
+The identifier and white-space tables are Unicode 17, made by `tools/gen_unicode.py` from the
+Unicode Character Database's own files (DerivedCoreProperties.txt, DerivedGeneralCategory.txt,
+taken from unicode.org into `tools/ucd/17.0.0/`, not kept in git; the script says where from).
 
 Speed (release, a loaded machine): 28 MB/s over 4.4 MB of real scripts (WPT's testharness and
 idlharness, MathJax `tex-svg.js` minified, ReSpec, math.js), all parsed. It is allocation-bound

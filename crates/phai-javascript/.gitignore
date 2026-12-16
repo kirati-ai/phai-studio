@@ -1,1 +1,3 @@
 /target
+# Unicode Character Database files from unicode.org (tools/gen_unicode.py says which)
+/tools/ucd/
