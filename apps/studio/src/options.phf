@@ -1,0 +1,751 @@
+# Phai Studio form - docs/phaiform.md
+# Tools > Options, as Visual Studio has it: Phai Studio's own settings by kind in a tree on the left, each
+# page's settings on the right (a tab control whose strip is not shown when it runs). Its code is
+# options.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "Options"
+title = "Options"
+size = [784, 500]
+start = "center"
+min_size = [664, 401]
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "ok"
+cancel_button = "cancel"
+
+[form.events]
+shown = "shown"
+closed = "closed"
+
+[[control]]
+kind = "edit"
+id = "find"
+bounds = [12, 12, 230, 26]
+placeholder = "Search Options"
+on_change = "find_changed"
+
+[[control]]
+kind = "tree"
+id = "tree"
+bounds = [12, 46, 230, 408]
+anchor = "left top bottom"
+on_select = "page_chosen"
+
+[[control]]
+kind = "tabs"
+id = "pages"
+bounds = [228, 462, 328, 26]
+anchor = "left bottom right"
+tabs = ["General", "Startup", "Tabs and Windows", "Documents", "Error List", "Other Windows", "General", "Tabs", "Font", "Formatting", "Language Servers", "General", "Build and Run", "Phai libraries", "General", "Git", "General"]
+tab_strip = false
+
+[[control]]
+kind = "label"
+id = "heading"
+bounds = [258, 12, 514, 26]
+anchor = "left top right"
+bold = true
+
+# page 0
+[[control]]
+kind = "label"
+id = "theme_label"
+text = "Color theme:"
+bounds = [258, 46, 200, 26]
+page = 0
+
+[[control]]
+kind = "combo"
+id = "theme"
+bounds = [458, 46, 260, 26]
+page = 0
+items = ["Use Windows setting", "Light", "Dark"]
+
+[[control]]
+kind = "label"
+id = "language_label"
+text = "Language:"
+bounds = [258, 80, 200, 26]
+page = 0
+
+[[control]]
+kind = "combo"
+id = "language"
+bounds = [458, 80, 260, 26]
+page = 0
+
+[[control]]
+kind = "label"
+id = "recent_label"
+text = "Items in recently used lists:"
+bounds = [258, 114, 200, 26]
+page = 0
+
+[[control]]
+kind = "number"
+id = "recent"
+bounds = [458, 114, 90, 26]
+min = 1
+max = 9
+value = 9
+page = 0
+
+# page 1
+[[control]]
+kind = "label"
+id = "startup_label"
+text = "On startup, open:"
+bounds = [258, 46, 200, 26]
+page = 1
+
+[[control]]
+kind = "combo"
+id = "startup"
+bounds = [458, 46, 260, 26]
+page = 1
+items = ["Start Window", "Empty environment", "Most recent project"]
+
+[[control]]
+kind = "checkbox"
+id = "updates"
+text = "Check for a newer Phai Studio when it starts (once a day)"
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+page = 1
+
+# page 2
+[[control]]
+kind = "checkbox"
+id = "tabbed"
+text = "Project and Properties as tabs along the bottom"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 2
+
+# page 3
+[[control]]
+kind = "checkbox"
+id = "detect"
+text = "Detect when a form is changed outside Phai Studio"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 3
+
+[[control]]
+kind = "checkbox"
+id = "reload"
+text = "Reload it without asking when it has no unsaved changes"
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+page = 3
+
+# page 4
+[[control]]
+kind = "checkbox"
+id = "errors_forward"
+text = "Bring the Error List forward when a build has errors or warnings"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 4
+
+[[control]]
+kind = "checkbox"
+id = "show_errors"
+text = "Show errors in it"
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+page = 4
+
+[[control]]
+kind = "checkbox"
+id = "show_warnings"
+text = "Show warnings in it"
+bounds = [258, 114, 514, 26]
+anchor = "left top right"
+page = 4
+
+[[control]]
+kind = "label"
+id = "note_1"
+text = "The two ticks are the Error List's own Errors and Warnings - changed there, they are kept too."
+bounds = [258, 148, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 4
+
+[[control]]
+kind = "label"
+id = "note_2"
+text = "When a build ends (Behaviors):"
+bounds = [258, 182, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 4
+
+[[control]]
+kind = "checkbox"
+id = "first_error"
+text = "Open the first error when a build fails"
+bounds = [258, 216, 514, 26]
+anchor = "left top right"
+page = 4
+
+[[control]]
+kind = "checkbox"
+id = "build_sound"
+text = "Play a sound when a build ends"
+bounds = [258, 250, 514, 26]
+anchor = "left top right"
+page = 4
+
+[[control]]
+kind = "checkbox"
+id = "build_flash"
+text = "Flash Phai Studio on the taskbar when a build ends behind other windows"
+bounds = [258, 284, 514, 26]
+anchor = "left top right"
+page = 4
+
+# page 5
+[[control]]
+kind = "label"
+id = "note_3"
+text = "Open in the panel below when Phai Studio starts:"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_0"
+text = "Errors"
+bounds = [258, 80, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_1"
+text = "Output"
+bounds = [515, 80, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_2"
+text = "References"
+bounds = [258, 114, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_3"
+text = "Locals"
+bounds = [515, 114, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_4"
+text = "Call Stack"
+bounds = [258, 148, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_5"
+text = "Results"
+bounds = [515, 148, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_6"
+text = "Watch"
+bounds = [258, 182, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_7"
+text = "Tests"
+bounds = [515, 182, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_8"
+text = "Code Coverage"
+bounds = [258, 216, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "start_tab_9"
+text = "Terminal"
+bounds = [515, 216, 257, 26]
+page = 5
+
+[[control]]
+kind = "checkbox"
+id = "remember_tabs"
+text = "Open the tabs I left open, instead"
+bounds = [258, 250, 514, 26]
+anchor = "left top right"
+page = 5
+
+[[control]]
+kind = "label"
+id = "note_4"
+text = "The debugger's windows open when debugging. A closed tab: View > Other Windows."
+bounds = [258, 284, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 5
+
+# page 6
+[[control]]
+kind = "checkbox"
+id = "numbers"
+text = "Line numbers"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 6
+
+[[control]]
+kind = "checkbox"
+id = "lenses"
+text = "Reference counts after a function (CodeLens)"
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+page = 6
+
+[[control]]
+kind = "checkbox"
+id = "braces"
+text = "Highlight the matching bracket"
+bounds = [258, 114, 514, 26]
+anchor = "left top right"
+page = 6
+
+[[control]]
+kind = "checkbox"
+id = "analyzer"
+text = "rust-analyzer: completion, errors as you type, Go To Definition"
+bounds = [258, 148, 514, 26]
+anchor = "left top right"
+page = 6
+
+[[control]]
+kind = "label"
+id = "note_5"
+text = "Off: less memory and work in the background; the editor still colours and indents."
+bounds = [258, 182, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 6
+
+# page 7
+[[control]]
+kind = "label"
+id = "tab_size_label"
+text = "Tab size:"
+bounds = [258, 46, 200, 26]
+page = 7
+
+[[control]]
+kind = "number"
+id = "tab_size"
+bounds = [458, 46, 90, 26]
+min = 1
+max = 16
+value = 4
+page = 7
+
+[[control]]
+kind = "label"
+id = "indent_label"
+text = "Indent with:"
+bounds = [258, 80, 200, 26]
+page = 7
+
+[[control]]
+kind = "combo"
+id = "indent"
+bounds = [458, 80, 260, 26]
+page = 7
+items = ["Insert spaces", "Keep tabs"]
+
+# page 8
+[[control]]
+kind = "label"
+id = "font_name_label"
+text = "Font:"
+bounds = [258, 46, 200, 26]
+page = 8
+
+[[control]]
+kind = "combo"
+id = "font_name"
+bounds = [458, 46, 260, 26]
+page = 8
+editable = true
+
+[[control]]
+kind = "label"
+id = "font_pt_label"
+text = "Size (points):"
+bounds = [258, 80, 200, 26]
+page = 8
+
+[[control]]
+kind = "number"
+id = "font_pt"
+bounds = [458, 80, 90, 26]
+min = 6
+max = 40
+value = 10
+page = 8
+
+[[control]]
+kind = "label"
+id = "note_6"
+text = "A fixed-width font keeps code in columns."
+bounds = [258, 114, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 8
+
+# page 9
+[[control]]
+kind = "checkbox"
+id = "format"
+text = "Format a Rust file with rustfmt when it is saved"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 9
+
+[[control]]
+kind = "label"
+id = "note_7"
+text = "Format Document (Ctrl+K, Ctrl+D) does it by hand."
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 9
+
+# page 10
+[[control]]
+kind = "label"
+id = "note_8"
+text = "Servers for other kinds of file: their errors, completion, hover and Go To Definition."
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 10
+
+[[control]]
+kind = "list"
+id = "srv_list"
+bounds = [258, 80, 514, 150]
+anchor = "left top right"
+columns = [["File extensions", 150], ["Command line", 330]]
+page = 10
+on_select = "server_chosen"
+
+[[control]]
+kind = "label"
+id = "srv_ext_label"
+text = "File extensions:"
+bounds = [258, 238, 200, 26]
+page = 10
+
+[[control]]
+kind = "edit"
+id = "srv_ext"
+bounds = [458, 238, 314, 26]
+anchor = "left top right"
+page = 10
+on_change = "srv_ext_changed"
+
+[[control]]
+kind = "label"
+id = "srv_cmd_label"
+text = "Command line:"
+bounds = [258, 272, 200, 26]
+page = 10
+
+[[control]]
+kind = "edit"
+id = "srv_cmd"
+bounds = [458, 272, 314, 26]
+anchor = "left top right"
+page = 10
+on_change = "srv_cmd_changed"
+
+[[control]]
+kind = "button"
+id = "srv_add"
+text = "Add"
+bounds = [458, 306, 96, 26]
+page = 10
+on_click = "srv_add_clicked"
+
+[[control]]
+kind = "button"
+id = "srv_remove"
+text = "Remove"
+bounds = [562, 306, 96, 26]
+page = 10
+on_click = "srv_remove_clicked"
+
+[[control]]
+kind = "label"
+id = "note_9"
+text = "Like: .toml - taplo lsp stdio;  .sql - sqls;  .py - pyright-langserver --stdio"
+bounds = [258, 340, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 10
+
+[[control]]
+kind = "label"
+id = "note_10"
+text = "The program must be installed - on PATH, or give its whole path."
+bounds = [258, 374, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 10
+
+[[control]]
+kind = "label"
+id = "note_11"
+text = "Rust files are rust-analyzer's (Text Editor > General)."
+bounds = [258, 408, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 10
+
+# page 11
+[[control]]
+kind = "label"
+id = "grid_label"
+text = "Grid size (pixels):"
+bounds = [258, 46, 200, 26]
+page = 11
+
+[[control]]
+kind = "number"
+id = "grid"
+bounds = [458, 46, 90, 26]
+min = 1
+max = 64
+value = 4
+page = 11
+
+[[control]]
+kind = "checkbox"
+id = "snap"
+text = "Snap to grid"
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+page = 11
+
+[[control]]
+kind = "checkbox"
+id = "snaplines"
+text = "Snaplines: line controls up with each other"
+bounds = [258, 114, 514, 26]
+anchor = "left top right"
+page = 11
+
+# page 12
+[[control]]
+kind = "checkbox"
+id = "save_first"
+text = "Save changes before building"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 12
+
+[[control]]
+kind = "checkbox"
+id = "output"
+text = "Show Output when a build starts"
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+page = 12
+
+[[control]]
+kind = "checkbox"
+id = "remember"
+text = "Remember Debug or Release for next time"
+bounds = [258, 114, 514, 26]
+anchor = "left top right"
+page = 12
+
+[[control]]
+kind = "label"
+id = "cargo_label"
+text = "cargo.exe:"
+bounds = [258, 148, 200, 26]
+page = 12
+
+[[control]]
+kind = "edit"
+id = "cargo"
+bounds = [458, 148, 314, 26]
+anchor = "left top right"
+page = 12
+
+[[control]]
+kind = "label"
+id = "note_12"
+text = "Empty: found as usual - PATH, CARGO_HOME, then .cargo\\bin in your folder."
+bounds = [258, 182, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 12
+
+# page 13
+[[control]]
+kind = "checkbox"
+id = "git"
+text = "Take the Phai libraries from GitHub, at this Phai Studio's release"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 13
+
+[[control]]
+kind = "label"
+id = "note_13"
+text = "Off: from this machine, beside Phai Studio."
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 13
+
+[[control]]
+kind = "label"
+id = "note_14"
+text = "On: a project builds on any machine, the same next year."
+bounds = [258, 114, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 13
+
+# page 14
+[[control]]
+kind = "checkbox"
+id = "panic"
+text = "Break when a Rust program panics"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 14
+
+[[control]]
+kind = "label"
+id = "note_15"
+text = "Which Windows exceptions stop it: Debug > Exception Settings."
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 14
+
+# page 15
+[[control]]
+kind = "checkbox"
+id = "blame"
+text = "Show who last changed each line (blame)"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 15
+
+# page 16
+[[control]]
+kind = "checkbox"
+id = "copilot"
+text = "Turn on GitHub Copilot: suggestions as you type, and Copilot in the AI Assistant"
+bounds = [258, 46, 514, 26]
+anchor = "left top right"
+page = 16
+
+[[control]]
+kind = "checkbox"
+id = "copilot_suggest"
+text = "Show Copilot's suggestions as you type (Tab takes one, Esc puts it away)"
+bounds = [258, 80, 514, 26]
+anchor = "left top right"
+page = 16
+
+[[control]]
+kind = "label"
+id = "note_16"
+text = "Needs a GitHub account with Copilot - Copilot Free is enough (github.com/settings/copilot)."
+bounds = [258, 114, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 16
+
+[[control]]
+kind = "label"
+id = "note_17"
+text = "Phai Studio gets GitHub's Copilot Language Server once (about 110 MB) and checks it."
+bounds = [258, 148, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 16
+
+[[control]]
+kind = "label"
+id = "note_18"
+text = "Sign in from Copilot on the status bar; GitHub's server keeps the sign-in, not Phai Studio."
+bounds = [258, 182, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 16
+
+[[control]]
+kind = "label"
+id = "note_19"
+text = "What Copilot does counts against your Copilot plan, under GitHub's terms."
+bounds = [258, 216, 514, 26]
+anchor = "left top right"
+class = "muted"
+page = 16
+
+[[control]]
+kind = "button"
+id = "export"
+text = "Export..."
+bounds = [12, 462, 96, 26]
+anchor = "left bottom"
+on_click = "export_clicked"
+
+[[control]]
+kind = "button"
+id = "import"
+text = "Import..."
+bounds = [116, 462, 96, 26]
+anchor = "left bottom"
+on_click = "import_clicked"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [572, 462, 96, 26]
+anchor = "right bottom"
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [676, 462, 96, 26]
+anchor = "right bottom"
+dialog_result = "cancel"

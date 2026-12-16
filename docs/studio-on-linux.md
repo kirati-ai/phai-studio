@@ -31,6 +31,24 @@ not meet it yet. This page says how it gets there.
 - Still on Windows only: every window of the IDE, building and running from the IDE, the folder picker, the debugger
   (phai-debug) and the code editor (phai-editor). HANDOFF lists them.
 
+## Step 2 is under way (2026-12-17)
+
+These of Studio's own windows are forms now, the same on Windows and Linux, and their GDI code is gone:
+
+| Window | Form | Its code | On Linux |
+|---|---|---|---|
+| About | about.phf | about.rs | opens from the start window, or `phai-studio --about` |
+| Start window | start_window.phf | start_window.rs | what `phai-studio` opens first |
+| Tools > Options | options.phf | options.rs | opens from the start window's Options... link; OK saves the settings |
+
+- Windows: Help > About, File > Start Window and Tools > Options open the forms over the IDE, with the same words
+  and look (pictured before and after). The tabs' ticks on Options' Other Windows page are in two columns now, as
+  13 rows did not fit the window.
+- Linux: the start window is the program's window; About and Options open over it. Its other choices (a recent
+  project, Clone, Open, New Project) need the IDE and say so.
+- Still GDI, in this order: New Project (newproj.rs), the connection dialog (connectdlg.rs), Output (bottom.rs),
+  then Search, Git, Debug, Crates and the dialogs.
+
 ## The way: Studio is made with Studio
 
 The IDE is not given a second, Linux-only skin. Each of its windows becomes what every Phai program is: a form

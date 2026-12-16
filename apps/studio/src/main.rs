@@ -101,8 +101,10 @@ mod colortray;
 mod connectdlg;
 #[cfg(windows)]
 mod menuicons;
-#[cfg(windows)]
+// Tools > Options: a form of Studio's own (options.phf), on Windows and Linux
 mod options;
+#[cfg_attr(target_os = "linux", path = "os/options_ui.rs")]
+mod options_ui;
 #[cfg(windows)]
 mod terminal;
 mod web;

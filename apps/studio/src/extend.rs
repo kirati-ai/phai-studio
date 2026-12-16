@@ -13,52 +13,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Controls as cc;
 use windows::Win32::UI::WindowsAndMessaging as wm;
 
-/// A language server one added: the files it is for and the command line that starts it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Server {
-    /// `.toml` or `.sql, .psql` - the dots and spaces as one likes.
-    pub exts: String,
-    /// `taplo lsp stdio`: the program, then its arguments.
-    pub command: String,
-}
-
-impl Server {
-    /// The extensions it is for, small letters, no dots: `["sql", "psql"]`.
-    pub fn extensions(&self) -> Vec<String> {
-        self.exts.split([',', ';', ' ']).map(|e| e.trim().trim_start_matches("*.").trim_start_matches('.').to_ascii_lowercase()).filter(|e| !e.is_empty()).collect()
-    }
-
-    /// Whether the file at `path` is one of its kind.
-    pub fn takes(&self, path: &Path) -> bool {
-        let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()) else { return false };
-        self.extensions().contains(&ext)
-    }
-}
-
-/// The servers as a setting holds them (JSON); nothing, or anything else, is none.
-pub fn parse_servers(text: Option<&str>) -> Vec<Server> {
-    text.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default()
-}
-
-/// The servers as they are saved: one line.
-pub fn servers_text(list: &[Server]) -> String {
-    let kept: Vec<&Server> = list.iter().filter(|s| !s.command.trim().is_empty() && !s.extensions().is_empty()).collect();
-    serde_json::to_string(&kept).unwrap_or_else(|_| "[]".into())
-}
-
-/// The server for the file at `path`: the first in the list for its extension. Rust files are
-/// rust-analyzer's, always - its own setting turns it off.
-pub fn server_for<'a>(list: &'a [Server], path: &Path) -> Option<&'a Server> {
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rs")) {
-        return None;
-    }
-    list.iter().find(|s| !s.command.trim().is_empty() && s.takes(path))
-}
-
-/// The servers added in Options, as saved.
-pub fn servers() -> Vec<Server> {
-    parse_servers(crate::setting_pub("language_servers").as_deref())
-}
+// The language servers one adds are Options' settings (options.rs, on every system).
+pub use crate::options::{server_for, servers, Server};
+#[cfg(test)]
+use crate::options::{parse_servers, servers_text};
 
 /// An item of Tools > External Tools, as Visual Studio's: its name on the menu, the program,
 /// its arguments and folder (placeholders in both), and whether what it prints goes to Output.

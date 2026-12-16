@@ -140,6 +140,18 @@ impl StartWindow {
             Choice::About => {
                 crate::about_ui::AboutUi::show_dialog(ui.hwnd, crate::about::About::default());
             }
+            // Tools > Options, over the start window: what OK leaves is saved as the IDE saves it;
+            // Thai or English takes effect when Studio starts again, as there
+            Choice::Options => {
+                let mut now = crate::options::Values::load(crate::host::setting);
+                now.thai = phai_ui::text::is_thai(); // as it is now (`--thai` too)
+                let (_, o) = crate::options_ui::OptionsUi::show_dialog_for(ui.hwnd, crate::options::Options::new(now, 0));
+                if let Some(v) = o.and_then(|o| o.chosen) {
+                    for (name, value) in v.pairs(crate::host::setting("exceptions").as_deref()) {
+                        crate::host::remember_setting(name, &value);
+                    }
+                }
+            }
             Choice::Continue => ui.close(),
             _ => {
                 ui.alert(t("This comes with Phai Studio's main window, which is still being made for this system."));

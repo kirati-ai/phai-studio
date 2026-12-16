@@ -6806,7 +6806,14 @@ impl Studio {
                 }
                 Some(options::Values::load(|k| all.get(k).cloned()))
             }
-            Err(_) => options::choose(self.hwnd, &now, page),
+            Err(_) => {
+                let (_, o) = options_ui::OptionsUi::show_dialog_for(self.hwnd, options::Options::new(now, page));
+                // Import...: the settings file in place of these; its keys read again
+                if o.as_ref().is_some_and(|o| o.imported) {
+                    keymap::reload();
+                }
+                o.and_then(|o| o.chosen)
+            }
         };
         let Some(v) = chosen else { return };
         for (name, value) in v.pairs(setting("exceptions").as_deref()) {
@@ -12465,14 +12472,9 @@ fn run_ide(args: Vec<String>) {
         // `--options N`: Tools > Options open on page N, photographed with PHAI_SHOT - checked by picture.
         if let Some(page) = args.iter().position(|a| a == "--options").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
             if let Ok(out) = std::env::var("PHAI_SHOT") {
-                let dlg = options::make(hwnd, &options::Values::load(setting), page);
-                win::show_top(dlg);
-                let mut msg = wm::MSG::default();
-                while wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE).as_bool() {
-                    let _ = wm::TranslateMessage(&msg);
-                    wm::DispatchMessageW(&msg);
-                }
-                let _ = phai_ui::shot::save(dlg, std::path::Path::new(&out));
+                // the form photographs itself as it opens (options.rs `shown`)
+                std::env::set_var("PHAI_ASK_SHOT", out);
+                options_ui::OptionsUi::show_dialog(hwnd, options::Options::new(options::Values::load(setting), page));
                 std::process::exit(0);
             }
         }

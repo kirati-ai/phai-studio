@@ -109,7 +109,7 @@ parts = [120]
 | ช่อง | ใช้กับ | ความหมาย |
 |---|---|---|
 | `kind` | ทุกตัว | `label` `edit` `textarea` `button` `checkbox` `radio` `combo` `list` `date` `number` `slider` `progress` `group` `tabs` `statusbar` `tree` `picture` `browser` `chart` `timer` `flow` `table` `richtext` `grid` `contextmenu` |
-| `id` | ทุกตัว | ชื่อ field ใน struct ที่สร้าง และ `#id` ใน CSS — snake_case ห้ามซ้ำ |
+| `id` | ทุกตัว | ชื่อ field ใน struct ที่สร้าง และ `#id` ใน CSS — snake_case ห้ามซ้ำ ไม่ใช่คำสงวนของ Rust และไม่ใช่ชื่อที่หน้าต่างใช้เอง (`hwnd` `font` `layout` `area`) |
 | `text` | label, edit, textarea, button, checkbox, radio, group | คีย์อังกฤษ (edit = ข้อความเริ่มต้น ไม่แปล) |
 | `bounds` | ทุกตัวที่ไม่ dock | `[x, y, w, h]` design px |
 | `anchor` | | `left` `top` `right` `bottom` รวมกันได้, `all`, `none` |

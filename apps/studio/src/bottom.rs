@@ -64,7 +64,7 @@ const PANEL_POINTS: i32 = 7;
 /// results, 6 watch, 7 tests, 8 immediate, 9 diagnostic tools, 10 breakpoints, 11 threads,
 /// 12 memory, 13 disassembly, 14 code coverage, 15 terminal.
 pub fn labels() -> [&'static str; 16] {
-    [t("Errors"), t("Output"), t("References"), t("Locals"), t("Call Stack"), t("Results"), t("Watch"), t("Tests"), t("Immediate"), t("Diagnostic Tools"), t("Breakpoints"), t("Threads"), t("Memory"), t("Disassembly"), t("Code Coverage"), t("Terminal")]
+    crate::options::tab_names()
 }
 
 /// Code's font for the windows' words: Cascadia Mono at `points`.

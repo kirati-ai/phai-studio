@@ -1267,6 +1267,10 @@ impl FormFile {
         Some((mi, mc, dc))
     }
 
+    /// What the window's code made holds besides its controls, on Windows and on Linux: a control
+    /// may not be called so.
+    pub const UI_FIELDS: [&'static str; 4] = ["hwnd", "font", "layout", "area"];
+
     pub fn check(&self) -> Vec<(String, Option<String>)> {
         let mut out = Vec::new();
         out.extend(crate::surface::problems(self));
@@ -1393,6 +1397,10 @@ impl FormFile {
             }
             if !ids.insert(c.id.clone()) {
                 out.push((format!("two controls are called {:?}", c.id), Some(format!("{LAST}id = \"{}\"", c.id))));
+            }
+            // the window's own fields in the code made (Windows' and Linux'): a control by that name would be a second field
+            if Self::UI_FIELDS.contains(&c.id.as_str()) {
+                out.push((format!("id {:?} is the window's own ({}): give the control another name", c.id, Self::UI_FIELDS.join(", ")), at.clone()));
             }
             if let Err(e) = parse_anchor(c.anchor.as_deref()) {
                 out.push((e, at.clone()));
@@ -1927,6 +1935,18 @@ font_size = {pt}
         n.max = Some(5);
         f.control = vec![n];
         assert!(f.check()[0].0.contains("more than max"));
+    }
+
+    /// A control called as the window's own field (`font`: Windows' font, `area`: Linux' drawing
+    /// area) is refused before its code is made with two fields of one name.
+    #[test]
+    fn a_control_is_not_called_as_the_window_s_own() {
+        let src = |id: &str| format!("format = 1\n\n[form]\nname = \"Main\"\ntitle = \"Main\"\nsize = [400, 300]\n\n[[control]]\nkind = \"combo\"\nid = \"{id}\"\nbounds = [0, 0, 80, 24]\n");
+        assert!(FormFile::parse(&src("font_name")).unwrap().check().is_empty());
+        for id in FormFile::UI_FIELDS {
+            let e = FormFile::parse(&src(id)).err().map(|e| e.message).unwrap_or_default();
+            assert!(e.contains("window's own"), "{id}: {e:?}");
+        }
     }
 
     /// A form for Phai OS may be a bar, as thin as the desktop's top bar (28); a window may not,
