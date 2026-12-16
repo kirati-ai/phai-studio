@@ -253,9 +253,10 @@ statusbar     { background: var(--bar); color: var(--muted); border-color: var(-
 statusbar.intent { background: var(--intent-tint); color: var(--intent-text); }
 
 /* Panels: a card is a box on the window, framed; the one chosen among cards (class = "card primary", a
-   kind of database chosen) framed in its intent's colour; a line is a thin rule that divides. */
+   kind of database chosen) tinted and framed in its intent's colour, the words on it showing it through; a
+   line is a thin rule that divides. */
 panel.card         { background: var(--surface); border-color: var(--border); border-radius: var(--radius-l); }
-panel.card.intent  { background: var(--surface); border-color: var(--intent); border-width: 2px; }
+panel.card.intent  { background: var(--intent-tint); border-color: var(--intent); border-width: 2px; }
 panel.line         { background: var(--rule); }
 
 /* Trees (Phai Studio's project explorer): icon-color is the icons'. */

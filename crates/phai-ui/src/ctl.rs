@@ -2138,7 +2138,7 @@ mod tests {
     }
 
     /// A card chosen (Studio's Add Connection): other classes while shown, read back, its id kept, its look the
-    /// theme's for them - the light theme's chosen card framed in its intent's colour, 2 pixels, on the surface.
+    /// theme's for them - the light theme's chosen card framed in its intent's colour, 2 pixels, and tinted in it.
     #[test]
     fn a_panel_takes_another_class() {
         extern "system" fn plain(h: HWND, msg: u32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
@@ -2160,7 +2160,9 @@ mod tests {
         let chosen = style();
         assert!(chosen.border_color.is_some() && chosen.border_color != plain_card.border_color, "framed otherwise: {:?} {:?}", chosen.border_color, plain_card.border_color);
         assert_eq!(chosen.border_width, Some(2));
-        assert_eq!(chosen.background, plain_card.background, "on the same surface");
+        // tinted in its intent's colour (the theme's --intent-tint), not the plain card's surface
+        let tint = chosen.background.expect("a tint");
+        assert!(Some(tint) != plain_card.background && tint.g > tint.r, "tinted: {tint:?}");
         card.set_class("card");
         assert_eq!(style().border_color, plain_card.border_color, "given back its own");
         unsafe {

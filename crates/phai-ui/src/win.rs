@@ -2160,6 +2160,27 @@ pub fn ctl_color(msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     // A label stands on the window, unless it was given a background of its own - in the form
     // (back_color) or by the theme (`label.title { background: ... }`).
     let own_bg = with_css(h, |c| c.own.background).flatten().or(if kind == Kind::Label { s.background } else { None });
+    // A label lying on a panel that draws something there (a card's colour and edge, a pane's BackColor): the
+    // panel shows through it, drawn under its words where the label is (its edge and focus mark too).
+    if kind == Kind::Label && own_bg.is_none() {
+        if let Some(p) = panel_under(h) {
+            unsafe {
+                let mut at = [windows::Win32::Foundation::POINT::default()];
+                let _ = Gdi::MapWindowPoints(Some(p), Some(h), &mut at);
+                let mut old = windows::Win32::Foundation::POINT::default();
+                let _ = Gdi::OffsetViewportOrgEx(dc, at[0].x, at[0].y, Some(&mut old));
+                let mut pr = RECT::default();
+                let _ = wm::GetClientRect(p, &mut pr);
+                let mut name = [0u16; 32];
+                let n = wm::GetClassNameW(p, &mut name) as usize;
+                panel_draw(p, dc, pr, String::from_utf16_lossy(&name[..n]) == "PhaiPanelOutlined");
+                let _ = Gdi::SetViewportOrgEx(dc, old.x, old.y, None);
+                Gdi::SetTextColor(dc, cr(s.color_or(window_text_for(h))));
+                Gdi::SetBkMode(dc, Gdi::TRANSPARENT);
+                return Some(LRESULT(Gdi::GetStockObject(Gdi::NULL_BRUSH).0 as isize));
+            }
+        }
+    }
     // A label on a window with a gradient or a picture behind it: the window shows through.
     if kind == Kind::Label && own_bg.is_none() && window_patterned(h) {
         unsafe {
@@ -2905,6 +2926,7 @@ pub fn panel(parent: HWND, id: i32, outline: bool) -> HWND {
         // there by the layout, as it keeps a group frame.
         let _ = wm::SetWindowPos(h, Some(wm::HWND_BOTTOM), 0, 0, 0, 0, wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE);
         register_kind(h, Kind::Panel);
+        PANELS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(parent.0 as isize).or_default().push(h.0 as isize);
         h
     }
 }
@@ -2914,47 +2936,103 @@ fn panel_paint(h: HWND, outline: bool) {
         let mut ps = Gdi::PAINTSTRUCT::default();
         let screen = Gdi::BeginPaint(h, &mut ps);
         let buf = off_screen(h, screen);
-        let dc = buf.dc;
         let mut r = RECT::default();
         let _ = wm::GetClientRect(h, &mut r);
-        // A panel with a colour of its own (its BackColor) shows it; else what is behind it -
-        // frosted, with its theme's colour, edge and corners over the blur, when its theme says so.
-        match with_css(h, |c| c.own.background).flatten() {
-            Some(c) => fill(dc, &r, c),
-            None if !put_frost(h, dc, &r, (0, 0)) => {
-                paint_behind(h, dc, &r);
-                panel_box(h, dc, r);
-            }
-            None => {}
-        }
-        // a card with the keyboard (a panel the program hears a Click of): its focus mark inside its edge, when
-        // the window shows them (after a key, as Windows does)
-        if crate::events::is_card(h) && windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() == h {
-            let hidden = wm::SendMessageW(h, 0x0129 /* WM_QUERYUISTATE */, None, None).0 & 1 /* UISF_HIDEFOCUS */ != 0;
-            // inside a chosen card's 2-pixel edge, clear of the words on it
-            let inset = px(h, 3);
-            let mark = RECT { left: r.left + inset, top: r.top + inset, right: r.right - inset, bottom: r.bottom - inset };
-            if !hidden && mark.right > mark.left && mark.bottom > mark.top {
-                let _ = Gdi::DrawFocusRect(dc, &mark);
-            }
-        }
-        if outline {
-            let line = theme_of(h).var_color("--border").unwrap_or(Color::rgb(0xb0, 0xb0, 0xb0));
-            let mut x = r.left;
-            while x < r.right {
-                fill(dc, &RECT { left: x, top: r.top, right: (x + 4).min(r.right), bottom: r.top + 1 }, line);
-                fill(dc, &RECT { left: x, top: r.bottom - 1, right: (x + 4).min(r.right), bottom: r.bottom }, line);
-                x += 8;
-            }
-            let mut y = r.top;
-            while y < r.bottom {
-                fill(dc, &RECT { left: r.left, top: y, right: r.left + 1, bottom: (y + 4).min(r.bottom) }, line);
-                fill(dc, &RECT { left: r.right - 1, top: y, right: r.right, bottom: (y + 4).min(r.bottom) }, line);
-                y += 8;
-            }
-        }
+        panel_draw(h, buf.dc, r, outline);
         drop(buf);
         let _ = Gdi::EndPaint(h, &ps);
+    }
+}
+
+/// Panel `h` drawn on `dc` in its own place `r` (its client area): by its own paint, and by a label lying on it
+/// so the label shows the panel through it (a card's colour, its edge and its focus mark).
+unsafe fn panel_draw(h: HWND, dc: HDC, r: RECT, outline: bool) {
+    unsafe {
+    // A panel with a colour of its own (its BackColor) shows it; else what is behind it -
+    // frosted, with its theme's colour, edge and corners over the blur, when its theme says so.
+    match with_css(h, |c| c.own.background).flatten() {
+        Some(c) => fill(dc, &r, c),
+        None if !put_frost(h, dc, &r, (0, 0)) => {
+            paint_behind(h, dc, &r);
+            panel_box(h, dc, r);
+        }
+        None => {}
+    }
+    // a card with the keyboard (a panel the program hears a Click of): its focus mark inside its edge, when
+    // the window shows them (after a key, as Windows does)
+    if crate::events::is_card(h) && windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() == h {
+        let hidden = wm::SendMessageW(h, 0x0129 /* WM_QUERYUISTATE */, None, None).0 & 1 /* UISF_HIDEFOCUS */ != 0;
+        // inside a chosen card's 2-pixel edge, clear of the words on it
+        let inset = px(h, 3);
+        let mark = RECT { left: r.left + inset, top: r.top + inset, right: r.right - inset, bottom: r.bottom - inset };
+        if !hidden && mark.right > mark.left && mark.bottom > mark.top {
+            let _ = Gdi::DrawFocusRect(dc, &mark);
+        }
+    }
+    if outline {
+        let line = theme_of(h).var_color("--border").unwrap_or(Color::rgb(0xb0, 0xb0, 0xb0));
+        let mut x = r.left;
+        while x < r.right {
+            fill(dc, &RECT { left: x, top: r.top, right: (x + 4).min(r.right), bottom: r.top + 1 }, line);
+            fill(dc, &RECT { left: x, top: r.bottom - 1, right: (x + 4).min(r.right), bottom: r.bottom }, line);
+            x += 8;
+        }
+        let mut y = r.top;
+        while y < r.bottom {
+            fill(dc, &RECT { left: r.left, top: y, right: r.left + 1, bottom: (y + 4).min(r.bottom) }, line);
+            fill(dc, &RECT { left: r.right - 1, top: y, right: r.right, bottom: (y + 4).min(r.bottom) }, line);
+            y += 8;
+        }
+    }
+    }
+}
+
+/// The Phai panels on each window that may lie under a label (their handles by their parent's), so a label finds
+/// the one it lies on among a few panels, not among all its window's controls.
+static PANELS: Mutex<Option<HashMap<isize, Vec<isize>>>> = Mutex::new(None);
+
+fn panels_of(parent: HWND) -> Vec<HWND> {
+    PANELS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&(parent.0 as isize)).cloned()).unwrap_or_default().into_iter().map(|p| HWND(p as *mut _)).collect()
+}
+
+fn forget_panel(h: HWND) {
+    if let Some(m) = PANELS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        m.retain(|_, v| {
+            v.retain(|p| *p != h.0 as isize);
+            !v.is_empty()
+        });
+    }
+}
+
+/// The panel label `h` lies on that draws something of its own there (its BackColor, or a box its theme gives
+/// it: a card's colour and edge): the smallest of its parent's Phai panels, shown, that holds the whole label.
+/// None: the label stands on the window.
+fn panel_under(h: HWND) -> Option<HWND> {
+    unsafe {
+        let parent = wm::GetParent(h).ok()?;
+        let mut lr = RECT::default();
+        let _ = wm::GetWindowRect(h, &mut lr);
+        let mut best: Option<(i64, HWND)> = None;
+        for p in panels_of(parent) {
+            if wm::GetWindowLongW(p, wm::GWL_STYLE) as u32 & wm::WS_VISIBLE.0 == 0 {
+                continue;
+            }
+            let mut pr = RECT::default();
+            let _ = wm::GetWindowRect(p, &mut pr);
+            if pr.left > lr.left || pr.top > lr.top || pr.right < lr.right || pr.bottom < lr.bottom {
+                continue;
+            }
+            let s = style_of(p, Kind::Panel, State::default());
+            let own = with_css(p, |c| c.own.background).flatten().is_some();
+            if !own && s.background.is_none() && s.border_color.is_none() {
+                continue;
+            }
+            let area = (pr.right - pr.left) as i64 * (pr.bottom - pr.top) as i64;
+            if best.is_none_or(|(a, _)| area < a) {
+                best = Some((area, p));
+            }
+        }
+        best.map(|(_, p)| p)
     }
 }
 
@@ -2988,6 +3066,7 @@ extern "system" fn panel_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             if let Some(m) = FROSTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.remove(&(h.0 as isize));
             }
+            forget_panel(h);
             def(h, msg, w, l)
         }
         wm::WM_PAINT => {
@@ -3005,6 +3084,7 @@ extern "system" fn panel_outlined_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             if let Some(m) = FROSTS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 m.remove(&(h.0 as isize));
             }
+            forget_panel(h);
             def(h, msg, w, l)
         }
         wm::WM_PAINT => {
@@ -5429,6 +5509,64 @@ mod tests {
         unsafe {
             let _ = wm::DestroyWindow(h);
         }
+    }
+
+    /// A label lying on a panel that draws something there (a card chosen, tinted by its theme; a pane's
+    /// BackColor) shows the panel through it, under its words; a label on the window, or on a plain panel, has
+    /// the window's colour; a label of its own colour keeps it; a panel gone is forgotten.
+    #[test]
+    fn a_label_shows_the_panel_it_lies_on() {
+        extern "system" fn plain(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            def(h, msg, w, l)
+        }
+        let class = register("PhaiLabelOnPanelTest", Some(plain), None);
+        let top = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_POPUP, 0, 0, 400, 200, None, None, None, None).unwrap() };
+        let f = font(top, 10, false);
+        let card = panel(top, 1, false);
+        let bare = panel(top, 2, false);
+        let _ = set_own_style(card, "background: #ff0000");
+        let on_card = label(top, "on the card", 3, f);
+        let own = label(top, "own", 4, f);
+        let _ = set_own_style(own, "background: #0000ff");
+        let on_bare = label(top, "on a plain panel", 5, f);
+        let outside = label(top, "on the window", 6, f);
+        let put = |h: HWND, x: i32, y: i32, w: i32, ht: i32| unsafe {
+            let _ = wm::MoveWindow(h, x, y, w, ht, false);
+        };
+        put(card, 10, 10, 180, 80);
+        put(on_card, 20, 20, 100, 22);
+        put(own, 20, 50, 100, 22);
+        put(bare, 200, 10, 180, 80);
+        put(on_bare, 210, 20, 100, 22);
+        put(outside, 20, 120, 100, 22);
+        // each label's place painted as its WM_CTLCOLORSTATIC says, on a little picture of its own
+        let shown = |h: HWND| unsafe {
+            let screen = Gdi::GetDC(None);
+            let dc = Gdi::CreateCompatibleDC(Some(screen));
+            let bmp = Gdi::CreateCompatibleBitmap(screen, 100, 22);
+            let old = Gdi::SelectObject(dc, bmp.into());
+            fill(dc, &RECT { left: 0, top: 0, right: 100, bottom: 22 }, Color::rgb(1, 2, 3));
+            let brush = ctl_color(wm::WM_CTLCOLORSTATIC, WPARAM(dc.0 as usize), LPARAM(h.0 as isize)).map(|r| r.0).unwrap_or(0);
+            if brush != 0 {
+                Gdi::FillRect(dc, &RECT { left: 0, top: 0, right: 100, bottom: 22 }, Gdi::HBRUSH(brush as *mut _));
+            }
+            let c = Gdi::GetPixel(dc, 50, 11).0;
+            Gdi::SelectObject(dc, old);
+            let _ = Gdi::DeleteObject(bmp.into());
+            let _ = Gdi::DeleteDC(dc);
+            Gdi::ReleaseDC(None, screen);
+            (c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff)
+        };
+        assert_eq!(panel_under(on_card), Some(card));
+        assert_eq!(shown(on_card), (255, 0, 0), "the card's colour through it");
+        assert_eq!(shown(own), (0, 0, 255), "its own colour kept");
+        assert_eq!(panel_under(on_bare), None, "a plain panel draws nothing of its own");
+        let window = window_background_for(outside);
+        assert_eq!(shown(outside), (window.r as u32, window.g as u32, window.b as u32));
+        unsafe {
+            let _ = wm::DestroyWindow(top);
+        }
+        assert!(panels_of(top).is_empty(), "its panels forgotten with it");
     }
 
     /// Windows signs out or shuts down: the form is asked to close now (its FormClosing hears
