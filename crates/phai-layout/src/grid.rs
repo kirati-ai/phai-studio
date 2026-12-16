@@ -1417,11 +1417,22 @@ impl Sizer<'_> {
             }
             // "Distribute space up to limits".
             space = water_fill(&room, &w, space, &mut inc);
-            // The editor's draft's "Distribute space to non-affected tracks" (space left after
-            // the limits goes to the spanned tracks that are not affected, and is lost there) is
-            // not done: browsers put it beyond the affected tracks' limits, as css-grid-2 had it
-            // (WPT grid-minmax-spanning-items-columns-001: minmax(min-content, 50px)
-            // minmax(max-content, 140px) under an item of max-content 170 are 50 + 145).
+            // "Distribute space to non-affected tracks: If extra space remains at this point,
+            // and the item spans both affected tracks and non-affected tracks, distribute
+            // space as for the previous step, but into the non-affected tracks instead." Those
+            // increases are not applied (only affected tracks take planned increases): the
+            // space they take is not put beyond the affected tracks' limits (WPT
+            // grid-gutters-and-flex-content-001: a min-content column stays 0 beside a
+            // minmax(20px, min-content) one). Browsers skip it for max-content contributions,
+            // which go beyond the limits (grid-minmax-spanning-items-columns-001:
+            // minmax(min-content, 50px) minmax(max-content, 140px) under max-content 170 are
+            // 50 + 145).
+            if space > 0.0 && aff.len() < it.end - it.start && !matches!(kind, Kind::LimitedMax | Kind::MaxContent) {
+                let others: Vec<usize> = span.clone().filter(|i| !aff.contains(i)).collect();
+                let oroom: Vec<f64> = others.iter().map(|&i| (limit(&self.tracks[i]) - size(&self.tracks[i])).max(0.0)).collect();
+                let mut oinc = vec![0.0; others.len()];
+                space = water_fill(&oroom, &vec![1.0; others.len()], space, &mut oinc);
+            }
             // "Distribute space beyond limits: If extra space remains at this point, unfreeze
             // and continue to distribute space to the item-incurred increase of ... when
             // accommodating minimum contributions or accommodating min-content contributions

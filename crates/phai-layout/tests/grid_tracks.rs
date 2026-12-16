@@ -616,3 +616,19 @@ fn a_spanning_items_max_content_goes_past_a_fixed_maximum() {
     let l = t.layout800();
     assert_eq!((l.r(a).2, l.r(b).2), (50.0, 145.0));
 }
+
+#[test]
+fn space_past_a_min_content_columns_limit_goes_to_its_unaffected_neighbour() {
+    // WPT grid-gutters-and-flex-content-001 (grid 7): columns min-content minmax(20px,
+    // min-content) 2fr, gap 19, 100 wide; "XXXX XXXX" (min 40) over columns 1-2: the 1px left
+    // after the gap and column 2's 20 is taken by column 2, not put into column 1.
+    let mut t = T::root();
+    let c2 = TrackSize::minmax(TrackBreadth::Length(LengthPercentage::px(20)), TrackBreadth::MinContent);
+    let gid = t.add(t.root, Style { width: Size::px(100), column_gap: LengthPercentage::px(19), ..g(&[TrackSize::MIN_CONTENT, c2, fr(2.0)], &[]) });
+    text_item(&mut t, gid, at(Style::default(), 2, 4, 1, 2), 50, 50, 10);
+    text_item(&mut t, gid, at(Style::default(), 1, 4, 2, 3), 30, 110, 10);
+    let c = text_item(&mut t, gid, at(Style::default(), 1, 3, 3, 4), 40, 90, 10);
+    let d = t.add(gid, at(Style::default(), 1, 2, 4, 5));
+    let l = t.layout800();
+    assert_eq!((l.r(d).2, l.r(c).2), (0.0, 40.0));
+}
