@@ -2033,6 +2033,12 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let mut space = ConstraintSpace::new(wm, au(w), None, self.icb);
         space.establishes_bfc = true;
         space.percentage_block = None;
+        if width.is_none() {
+            // The columns are not sized yet: a percentage of the area's width has no base
+            // ("cyclic percentage", css-sizing-3 §5.2.1), not the initial containing block's
+            // (WPT grid-item-percentage-sizes-*: a vertical item `width: 100%`).
+            space.percentage_inline = None;
+        }
         let st = self.tree.style(it.id);
         if it.child.is_some() {
             return self.layout_subgrid(g, i, au(w), None);

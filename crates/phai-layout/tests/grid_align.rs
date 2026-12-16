@@ -309,3 +309,17 @@ fn an_item_written_across_stretched_in_an_auto_column_does_not_widen_it() {
     assert!(l.r(a).2 <= 250.0, "{:?}", l.r(a));
     assert_eq!(l.r(b).0, l.r(a).2);
 }
+
+#[test]
+fn an_item_written_across_with_a_percentage_width_does_not_widen_its_auto_column() {
+    // grid-item-percentage-sizes-001: a vertical-rl item `width: 100%; height: 100%` holding a
+    // 30 x 30 box in a 10 x 10 grid (3px auto 4px columns): its column is not the initial
+    // containing block's width.
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let c = Style { width: Size::px(10), height: Size::px(10), ..g(&[tp(3), TrackSize::AUTO, tp(4)], &[tp(1), TrackSize::AUTO, tp(2)]) };
+    let (mut t, root, _) = build(c, vec![]);
+    let a = t.add(root, Style { writing_mode: vrl, width: Size::percent(100.0), height: Size::percent(100.0), justify_self: SelfAlignment::new(SelfPosition::Start), align_self: SelfAlignment::new(SelfPosition::Start), ..at(Style::default(), 2, 3, 2, 3) });
+    let _b = t.add(a, sized(30, 30));
+    let l = t.layout800();
+    assert!(l.r(a).2 <= 30.0, "{:?}", l.r(a));
+}
