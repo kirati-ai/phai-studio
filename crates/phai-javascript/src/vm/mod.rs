@@ -3,3 +3,4 @@
 pub mod bytecode;
 pub mod env;
 pub mod function;
+pub mod names;
