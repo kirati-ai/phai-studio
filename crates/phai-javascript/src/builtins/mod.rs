@@ -1,0 +1,823 @@
+//! The built-ins จ2 needs to run Test262's harness and language tests: the Error constructors,
+//! Object with its basic static functions and Object.prototype, Function.prototype.call and
+//! apply, `String` as a function, a few Array functions, and JSON.stringify of primitives.
+//! Each follows its section of ECMA-262 as far as it goes; the full built-ins are จ3.
+
+use crate::runtime::agent::{Agent, JsResult, NativeFn};
+use crate::runtime::gc::ObjRef;
+use crate::runtime::object::{ObjectKind, PropValue};
+use crate::runtime::ops::PropertyDescriptor;
+use crate::runtime::shape::Attrs;
+use crate::runtime::value::{PropertyKey, Value};
+
+fn arg(args: &[Value], i: usize) -> Value {
+    args.get(i).copied().unwrap_or(Value::Undefined)
+}
+
+impl Agent {
+    /// Defines a built-in method on `o` (writable, not enumerable, configurable; 18).
+    pub fn define_builtin(&mut self, o: ObjRef, name: &str, f: NativeFn, length: u32) -> ObjRef {
+        let func = self.new_native_function(f, name, length, false);
+        let k = self.heap.key(name);
+        self.heap.own_put(o, k, Attrs::data(true, false, true), PropValue::Data(Value::Object(func)));
+        func
+    }
+
+    /// Defines a data property of a built-in object with the given attributes.
+    pub fn define_value(&mut self, o: ObjRef, name: &str, v: Value, attrs: Attrs) {
+        let k = self.heap.key(name);
+        self.heap.own_put(o, k, attrs, PropValue::Data(v));
+    }
+
+    /// A constructor `f` and its prototype object linked both ways (non-writable "prototype",
+    /// writable "constructor").
+    fn link_constructor(&mut self, ctor: ObjRef, proto: ObjRef) {
+        let kp = self.names.prototype;
+        self.heap.own_put(ctor, kp, Attrs::data(false, false, false), PropValue::Data(Value::Object(proto)));
+        let kc = self.names.constructor;
+        self.heap.own_put(proto, kc, Attrs::data(true, false, true), PropValue::Data(Value::Object(ctor)));
+    }
+
+    /// ToPropertyDescriptor (6.2.6.5).
+    pub fn to_property_descriptor(&mut self, v: Value) -> JsResult<PropertyDescriptor> {
+        let Value::Object(o) = v else { return Err(self.type_error("Property description must be an object")) };
+        let mut d = PropertyDescriptor::default();
+        for (name, slot) in [("enumerable", 0), ("configurable", 1), ("value", 2), ("writable", 3), ("get", 4), ("set", 5)] {
+            let k = self.heap.key(name);
+            if !self.has_property(o, k)? {
+                continue;
+            }
+            let x = self.get_prop(o, k)?;
+            match slot {
+                0 => d.enumerable = Some(self.to_boolean(x)),
+                1 => d.configurable = Some(self.to_boolean(x)),
+                2 => d.value = Some(x),
+                3 => d.writable = Some(self.to_boolean(x)),
+                _ => {
+                    if !x.is_undefined() && !self.is_callable(x) {
+                        return Err(self.type_error(&format!("Getter or setter must be a function: {name}")));
+                    }
+                    if slot == 4 {
+                        d.get = Some(x);
+                    } else {
+                        d.set = Some(x);
+                    }
+                }
+            }
+        }
+        if (d.get.is_some() || d.set.is_some()) && (d.value.is_some() || d.writable.is_some()) {
+            return Err(self.type_error("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute"));
+        }
+        Ok(d)
+    }
+
+    /// FromPropertyDescriptor (6.2.6.4).
+    pub fn from_property_descriptor(&mut self, d: Option<PropertyDescriptor>) -> Value {
+        let Some(d) = d else { return Value::Undefined };
+        let o = self.new_plain_object();
+        let fields: [(&str, Option<Value>); 6] = [
+            ("value", d.value),
+            ("writable", d.writable.map(Value::Bool)),
+            ("get", d.get),
+            ("set", d.set),
+            ("enumerable", d.enumerable.map(Value::Bool)),
+            ("configurable", d.configurable.map(Value::Bool)),
+        ];
+        for (name, v) in fields {
+            if let Some(v) = v {
+                let k = self.heap.key(name);
+                self.heap.own_put(o, k, Attrs::DEFAULT, PropValue::Data(v));
+            }
+        }
+        Value::Object(o)
+    }
+
+    /// ToObject for the built-ins that accept primitives where wrappers do not exist yet: the
+    /// primitive's prototype stands in for reading (จ3 makes real wrapper objects).
+    fn object_or_proto(&mut self, v: Value) -> JsResult<ObjRef> {
+        match v {
+            Value::Object(o) => Ok(o),
+            Value::Undefined | Value::Null => Err(self.type_error("Cannot convert undefined or null to object")),
+            other => Ok(self.primitive_proto(other)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- errors (20.5)
+
+/// The constructor steps of Error and the NativeErrors (20.5.1.1, 20.5.6.1.1).
+fn make_error(agent: &mut Agent, args: &[Value], new_target: Option<ObjRef>, fallback: ObjRef) -> JsResult<Value> {
+    let proto = match new_target {
+        Some(nt) => {
+            let kp = agent.names.prototype;
+            match agent.get_prop(nt, kp)? {
+                Value::Object(p) => p,
+                _ => fallback,
+            }
+        }
+        None => fallback,
+    };
+    let o = agent.new_object_of(Some(proto), ObjectKind::Error);
+    let message = arg(args, 0);
+    if !message.is_undefined() {
+        let m = agent.to_string(message)?;
+        let km = agent.names.message;
+        agent.heap.own_put(o, km, Attrs::data(true, false, true), PropValue::Data(Value::String(m)));
+    }
+    // InstallErrorCause (20.5.8.1)
+    if let Value::Object(options) = arg(args, 1) {
+        let kc = agent.heap.key("cause");
+        if agent.has_property(options, kc)? {
+            let cause = agent.get_prop(options, kc)?;
+            agent.heap.own_put(o, kc, Attrs::data(true, false, true), PropValue::Data(cause));
+        }
+    }
+    Ok(Value::Object(o))
+}
+
+macro_rules! error_ctor {
+    ($name:ident, $proto:ident) => {
+        fn $name(agent: &mut Agent, _this: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+            let fallback = agent.intrinsics.$proto;
+            make_error(agent, args, nt, fallback)
+        }
+    };
+}
+error_ctor!(error_ctor, error_prototype);
+error_ctor!(type_error_ctor, type_error_prototype);
+error_ctor!(range_error_ctor, range_error_prototype);
+error_ctor!(syntax_error_ctor, syntax_error_prototype);
+error_ctor!(reference_error_ctor, reference_error_prototype);
+error_ctor!(eval_error_ctor, eval_error_prototype);
+error_ctor!(uri_error_ctor, uri_error_prototype);
+
+/// Error.prototype.toString (20.5.3.4).
+fn error_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let Value::Object(o) = this else { return Err(agent.type_error("Error.prototype.toString called on a non-object")) };
+    let kn = agent.names.name;
+    let name = agent.get_prop(o, kn)?;
+    let name = if name.is_undefined() { agent.heap.intern_str("Error") } else { agent.to_string(name)? };
+    let km = agent.names.message;
+    let msg = agent.get_prop(o, km)?;
+    let msg = if msg.is_undefined() { agent.names.empty } else { agent.to_string(msg)? };
+    let (n, m) = (agent.heap.str_len(name), agent.heap.str_len(msg));
+    if n == 0 {
+        return Ok(Value::String(msg));
+    }
+    if m == 0 {
+        return Ok(Value::String(name));
+    }
+    let sep = agent.heap.intern_str(": ");
+    let a = agent.heap.concat(name, sep).map_err(|_| ()).unwrap_or(name);
+    match agent.heap.concat(a, msg) {
+        Ok(s) => Ok(Value::String(s)),
+        Err(_) => Err(agent.range_error("Invalid string length")),
+    }
+}
+
+// ---------------------------------------------------------------------------- Object (20.1)
+
+pub(crate) fn object_ctor(agent: &mut Agent, _this: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    if let Some(nt) = nt {
+        let object_fn = agent.intrinsics.object_constructor;
+        if nt != object_fn {
+            let kp = agent.names.prototype;
+            let proto = match agent.get_prop(nt, kp)? {
+                Value::Object(p) => p,
+                _ => agent.intrinsics.object_prototype,
+            };
+            return Ok(Value::Object(agent.new_object(Some(proto))));
+        }
+    }
+    match arg(args, 0) {
+        Value::Undefined | Value::Null => Ok(Value::Object(agent.new_plain_object())),
+        v => Ok(Value::Object(agent.to_object(v)?)),
+    }
+}
+
+fn object_get_prototype_of(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let v = arg(args, 0);
+    let o = match v {
+        Value::Object(o) => o,
+        Value::Undefined | Value::Null => return Err(agent.type_error("Cannot convert undefined or null to object")),
+        other => return Ok(Value::Object(agent.primitive_proto(other))),
+    };
+    Ok(agent.get_prototype_of(o)?.map(Value::Object).unwrap_or(Value::Null))
+}
+
+fn object_set_prototype_of(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, p) = (arg(args, 0), arg(args, 1));
+    if o.is_nullish() {
+        return Err(agent.type_error("Object.setPrototypeOf called on null or undefined"));
+    }
+    let proto = match p {
+        Value::Object(p) => Some(p),
+        Value::Null => None,
+        _ => return Err(agent.type_error("Object prototype may only be an Object or null")),
+    };
+    let Value::Object(obj) = o else { return Ok(o) };
+    if !agent.set_prototype_of(obj, proto)? {
+        return Err(agent.type_error("Cannot set the prototype"));
+    }
+    Ok(o)
+}
+
+fn object_define_property(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let Value::Object(o) = arg(args, 0) else { return Err(agent.type_error("Object.defineProperty called on non-object")) };
+    let k = agent.to_property_key(arg(args, 1))?;
+    let d = agent.to_property_descriptor(arg(args, 2))?;
+    agent.define_property_or_throw(o, k, d)?;
+    Ok(Value::Object(o))
+}
+
+/// ObjectDefineProperties (20.1.2.3.1).
+fn define_properties(agent: &mut Agent, o: ObjRef, props: Value) -> JsResult<()> {
+    let p = agent.to_object(props)?;
+    let keys = agent.own_property_keys(p)?;
+    let mut list = Vec::new();
+    for k in keys {
+        if let Some(pd) = agent.get_own_property(p, k)? {
+            if pd.enumerable == Some(true) {
+                let dv = agent.get_prop(p, k)?;
+                list.push((k, agent.to_property_descriptor(dv)?));
+            }
+        }
+    }
+    for (k, d) in list {
+        agent.define_property_or_throw(o, k, d)?;
+    }
+    Ok(())
+}
+
+fn object_define_properties(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let Value::Object(o) = arg(args, 0) else { return Err(agent.type_error("Object.defineProperties called on non-object")) };
+    define_properties(agent, o, arg(args, 1))?;
+    Ok(Value::Object(o))
+}
+
+fn object_create(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let proto = match arg(args, 0) {
+        Value::Object(p) => Some(p),
+        Value::Null => None,
+        _ => return Err(agent.type_error("Object prototype may only be an Object or null")),
+    };
+    let o = agent.new_object(proto);
+    let props = arg(args, 1);
+    if !props.is_undefined() {
+        define_properties(agent, o, props)?;
+    }
+    Ok(Value::Object(o))
+}
+
+fn object_get_own_property_descriptor(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let v = arg(args, 0);
+    let k = match v {
+        Value::Undefined | Value::Null => return Err(agent.type_error("Cannot convert undefined or null to object")),
+        _ => agent.to_property_key(arg(args, 1))?,
+    };
+    let d = match v {
+        Value::Object(o) => agent.get_own_property(o, k)?,
+        Value::String(s) => match k {
+            PropertyKey::Index(i) if (i as usize) < agent.heap.str_len(s) => {
+                let c = agent.get_v(v, k)?;
+                Some(PropertyDescriptor::data(c, false, true, false))
+            }
+            k if k == agent.names.length => {
+                Some(PropertyDescriptor::data(Value::Number(agent.heap.str_len(s) as f64), false, false, false))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    Ok(agent.from_property_descriptor(d))
+}
+
+/// GetOwnPropertyKeys (20.1.2.11.1): strings or symbols.
+fn own_keys_of(agent: &mut Agent, v: Value, symbols: bool) -> JsResult<Value> {
+    let o = match v {
+        Value::Object(o) => o,
+        Value::Undefined | Value::Null => return Err(agent.type_error("Cannot convert undefined or null to object")),
+        Value::String(s) => {
+            let mut list: Vec<Value> = Vec::new();
+            if !symbols {
+                for i in 0..agent.heap.str_len(s) as u32 {
+                    list.push(agent.heap.key_to_value(PropertyKey::Index(i)));
+                }
+                list.push(agent.string("length"));
+            }
+            return Ok(Value::Object(agent.create_array_from_list(&list)));
+        }
+        _ => return Ok(Value::Object(agent.create_array_from_list(&[]))),
+    };
+    let keys = agent.own_property_keys(o)?;
+    let list: Vec<Value> = keys
+        .into_iter()
+        .filter(|k| matches!(k, PropertyKey::Symbol(_)) == symbols)
+        .map(|k| agent.heap.key_to_value(k))
+        .collect();
+    Ok(Value::Object(agent.create_array_from_list(&list)))
+}
+
+fn object_get_own_property_names(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    own_keys_of(agent, arg(args, 0), false)
+}
+
+fn object_get_own_property_symbols(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    own_keys_of(agent, arg(args, 0), true)
+}
+
+fn object_keys(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let v = arg(args, 0);
+    let Value::Object(o) = v else { return own_keys_of(agent, v, false) };
+    let keys = agent.own_property_keys(o)?;
+    let mut list = Vec::new();
+    for k in keys {
+        if matches!(k, PropertyKey::Symbol(_)) {
+            continue;
+        }
+        if let Some(d) = agent.get_own_property(o, k)? {
+            if d.enumerable == Some(true) {
+                list.push(agent.heap.key_to_value(k));
+            }
+        }
+    }
+    Ok(Value::Object(agent.create_array_from_list(&list)))
+}
+
+fn integrity(agent: &mut Agent, args: &[Value], frozen: bool) -> JsResult<Value> {
+    let v = arg(args, 0);
+    if let Value::Object(o) = v {
+        if !agent.set_integrity_level(o, frozen)? {
+            return Err(agent.type_error("Cannot change the integrity level"));
+        }
+    }
+    Ok(v)
+}
+
+fn object_freeze(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    integrity(agent, args, true)
+}
+
+fn object_seal(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    integrity(agent, args, false)
+}
+
+fn object_is_frozen(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    match arg(args, 0) {
+        Value::Object(o) => Ok(Value::Bool(agent.test_integrity_level(o, true)?)),
+        _ => Ok(Value::Bool(true)),
+    }
+}
+
+fn object_is_sealed(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    match arg(args, 0) {
+        Value::Object(o) => Ok(Value::Bool(agent.test_integrity_level(o, false)?)),
+        _ => Ok(Value::Bool(true)),
+    }
+}
+
+fn object_prevent_extensions(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let v = arg(args, 0);
+    if let Value::Object(o) = v {
+        if !agent.prevent_extensions(o)? {
+            return Err(agent.type_error("Cannot prevent extensions"));
+        }
+    }
+    Ok(v)
+}
+
+fn object_is_extensible(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    match arg(args, 0) {
+        Value::Object(o) => Ok(Value::Bool(agent.is_extensible(o)?)),
+        _ => Ok(Value::Bool(false)),
+    }
+}
+
+fn object_is(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(Value::Bool(agent.same_value(arg(args, 0), arg(args, 1))))
+}
+
+fn object_proto_has_own_property(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let k = agent.to_property_key(arg(args, 0))?;
+    match this {
+        Value::Object(o) => Ok(Value::Bool(agent.has_own_property(o, k)?)),
+        Value::Undefined | Value::Null => Err(agent.type_error("Cannot convert undefined or null to object")),
+        Value::String(s) => Ok(Value::Bool(match k {
+            PropertyKey::Index(i) => (i as usize) < agent.heap.str_len(s),
+            k => k == agent.names.length,
+        })),
+        _ => Ok(Value::Bool(false)),
+    }
+}
+
+fn object_proto_is_prototype_of(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let Value::Object(mut v) = arg(args, 0) else { return Ok(Value::Bool(false)) };
+    let o = agent.object_or_proto(this)?;
+    loop {
+        match agent.get_prototype_of(v)? {
+            None => return Ok(Value::Bool(false)),
+            Some(p) if p == o => return Ok(Value::Bool(true)),
+            Some(p) => v = p,
+        }
+    }
+}
+
+fn object_proto_property_is_enumerable(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let k = agent.to_property_key(arg(args, 0))?;
+    let Value::Object(o) = this else {
+        if this.is_nullish() {
+            return Err(agent.type_error("Cannot convert undefined or null to object"));
+        }
+        return Ok(Value::Bool(matches!((this, k), (Value::String(s), PropertyKey::Index(i)) if (i as usize) < agent.heap.str_len(s))));
+    };
+    Ok(Value::Bool(agent.get_own_property(o, k)?.is_some_and(|d| d.enumerable == Some(true))))
+}
+
+/// Object.prototype.toString (20.1.3.6).
+fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let builtin = match this {
+        Value::Undefined => return Ok(agent.string("[object Undefined]")),
+        Value::Null => return Ok(agent.string("[object Null]")),
+        Value::String(_) => "String",
+        Value::Number(_) => "Number",
+        Value::Bool(_) => "Boolean",
+        Value::Object(o) => match agent.heap.obj(o).kind {
+            ObjectKind::Array { .. } => "Array",
+            ObjectKind::Error => "Error",
+            ObjectKind::Native(_) | ObjectKind::Function(_) => "Function",
+            _ => "Object",
+        },
+        _ => "Object",
+    };
+    let o = agent.object_or_proto(this)?;
+    let tt = PropertyKey::Symbol(agent.symbols.to_string_tag);
+    let tag = agent.get(o, tt, this)?;
+    let tag = match tag {
+        Value::String(s) => agent.heap.to_rust_string(s),
+        _ => builtin.to_string(),
+    };
+    Ok(agent.string(&format!("[object {tag}]")))
+}
+
+fn object_proto_value_of(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    match this {
+        Value::Object(_) => Ok(this),
+        _ => Ok(Value::Object(agent.to_object(this)?)),
+    }
+}
+
+// ---------------------------------------------------------------------------- Function (20.2)
+
+fn function_proto_call(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    if !agent.is_callable(this) {
+        return Err(agent.type_error("Function.prototype.call called on a non-function"));
+    }
+    let rest = if args.is_empty() { &[][..] } else { &args[1..] };
+    agent.call(this, arg(args, 0), rest)
+}
+
+/// CreateListFromArrayLike (7.3.18).
+pub fn list_from_array_like(agent: &mut Agent, v: Value) -> JsResult<Vec<Value>> {
+    let Value::Object(o) = v else { return Err(agent.type_error("CreateListFromArrayLike called on non-object")) };
+    let len = agent.length_of_array_like(o)?;
+    if len > 1_000_000.0 {
+        return Err(agent.range_error("Too many arguments"));
+    }
+    let mut out = Vec::with_capacity(len as usize);
+    for i in 0..len as u32 {
+        out.push(agent.get_prop(o, PropertyKey::Index(i))?);
+    }
+    Ok(out)
+}
+
+fn function_proto_apply(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    if !agent.is_callable(this) {
+        return Err(agent.type_error("Function.prototype.apply called on a non-function"));
+    }
+    let list = match arg(args, 1) {
+        Value::Undefined | Value::Null => Vec::new(),
+        v => list_from_array_like(agent, v)?,
+    };
+    agent.call(this, arg(args, 0), &list)
+}
+
+fn function_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    if !agent.is_callable(this) {
+        return Err(agent.type_error("Function.prototype.toString requires that 'this' be a Function"));
+    }
+    let Value::Object(o) = this else { unreachable!() };
+    let kn = agent.names.name;
+    let name = match agent.get_own_property(o, kn)?.and_then(|d| d.value) {
+        Some(Value::String(s)) => agent.heap.to_rust_string(s),
+        _ => String::new(),
+    };
+    Ok(agent.string(&format!("function {name}() {{ [native code] }}")))
+}
+
+// ---------------------------------------------------------------------------- String (22.1)
+
+fn string_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    if nt.is_some() {
+        return Err(agent.type_error("String objects are not there yet (จ3)"));
+    }
+    if args.is_empty() {
+        return Ok(Value::String(agent.names.empty));
+    }
+    match args[0] {
+        // SymbolDescriptiveString (20.4.3.3.1)
+        Value::Symbol(s) => {
+            let d = agent.heap.symbol(s).description;
+            let d = match d {
+                Some(d) => agent.heap.to_rust_string(d),
+                None => String::new(),
+            };
+            Ok(agent.string(&format!("Symbol({d})")))
+        }
+        v => Ok(Value::String(agent.to_string(v)?)),
+    }
+}
+
+// ---------------------------------------------------------------------------- Array (23.1)
+
+fn array_ctor(agent: &mut Agent, _: Value, args: &[Value], _nt: Option<ObjRef>) -> JsResult<Value> {
+    if args.len() == 1 {
+        if let Value::Number(n) = args[0] {
+            if n < 0.0 || n > u32::MAX as f64 || n.fract() != 0.0 {
+                return Err(agent.range_error("Invalid array length"));
+            }
+            return Ok(Value::Object(agent.array_create(n, None)?));
+        }
+    }
+    Ok(Value::Object(agent.create_array_from_list(args)))
+}
+
+fn array_is_array(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(Value::Bool(matches!(arg(args, 0), Value::Object(o) if agent.heap.obj(o).kind_is_array())))
+}
+
+fn array_proto_push(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    let mut len = agent.length_of_array_like(o)?;
+    if len + args.len() as f64 > 9007199254740991.0 {
+        return Err(agent.type_error("Pushing past the largest array-like length"));
+    }
+    for v in args {
+        let k = agent.to_property_key(Value::Number(len))?;
+        agent.set_prop(o, k, *v, true)?;
+        len += 1.0;
+    }
+    let kl = agent.names.length;
+    agent.set_prop(o, kl, Value::Number(len), true)?;
+    Ok(Value::Number(len))
+}
+
+fn array_proto_join(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    let len = agent.length_of_array_like(o)?;
+    let sep = match arg(args, 0) {
+        Value::Undefined => ",".to_string(),
+        v => {
+            let s = agent.to_string(v)?;
+            agent.heap.to_rust_string(s)
+        }
+    };
+    let mut out: Vec<u16> = Vec::new();
+    let sep16: Vec<u16> = sep.encode_utf16().collect();
+    let mut i = 0.0;
+    while i < len {
+        if i > 0.0 {
+            out.extend_from_slice(&sep16);
+        }
+        let k = agent.to_property_key(Value::Number(i))?;
+        let e = agent.get_prop(o, k)?;
+        if !e.is_nullish() {
+            let s = agent.to_string(e)?;
+            out.extend(agent.heap.units_of(s).iter());
+        }
+        if out.len() > (1 << 30) {
+            return Err(agent.range_error("Invalid string length"));
+        }
+        i += 1.0;
+    }
+    Ok(Value::String(agent.heap.alloc_units(&out)))
+}
+
+fn array_proto_map(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    let len = agent.length_of_array_like(o)?;
+    let f = arg(args, 0);
+    if !agent.is_callable(f) {
+        return Err(agent.type_error("Array.prototype.map: callback is not a function"));
+    }
+    let a = agent.array_create(len, None)?;
+    let mut i = 0.0;
+    while i < len {
+        let k = agent.to_property_key(Value::Number(i))?;
+        if agent.has_property(o, k)? {
+            let v = agent.get_prop(o, k)?;
+            let r = agent.call(f, arg(args, 1), &[v, Value::Number(i), Value::Object(o)])?;
+            agent.create_data_property_or_throw(a, k, r)?;
+        }
+        i += 1.0;
+    }
+    Ok(Value::Object(a))
+}
+
+fn array_proto_for_each(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    let len = agent.length_of_array_like(o)?;
+    let f = arg(args, 0);
+    if !agent.is_callable(f) {
+        return Err(agent.type_error("Array.prototype.forEach: callback is not a function"));
+    }
+    let mut i = 0.0;
+    while i < len {
+        let k = agent.to_property_key(Value::Number(i))?;
+        if agent.has_property(o, k)? {
+            let v = agent.get_prop(o, k)?;
+            agent.call(f, arg(args, 1), &[v, Value::Number(i), Value::Object(o)])?;
+        }
+        i += 1.0;
+    }
+    Ok(Value::Undefined)
+}
+
+fn array_proto_index_of(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    let len = agent.length_of_array_like(o)?;
+    if len == 0.0 {
+        return Ok(Value::Number(-1.0));
+    }
+    let mut n = agent.to_integer_or_infinity(arg(args, 1))?;
+    if n == f64::INFINITY {
+        return Ok(Value::Number(-1.0));
+    }
+    if n < 0.0 {
+        n = (len + n).max(0.0);
+    }
+    let target = arg(args, 0);
+    while n < len {
+        let k = agent.to_property_key(Value::Number(n))?;
+        if agent.has_property(o, k)? {
+            let v = agent.get_prop(o, k)?;
+            if agent.is_strictly_equal(v, target) {
+                return Ok(Value::Number(n));
+            }
+        }
+        n += 1.0;
+    }
+    Ok(Value::Number(-1.0))
+}
+
+// ---------------------------------------------------------------------------- JSON (25.5)
+
+/// QuoteJSONString (25.5.2.3).
+fn quote_json(units: &[u16]) -> Vec<u16> {
+    let mut out = vec![b'"' as u16];
+    let mut i = 0;
+    while i < units.len() {
+        let c = units[i];
+        let esc: Option<&str> = match c {
+            0x08 => Some("\\b"),
+            0x09 => Some("\\t"),
+            0x0A => Some("\\n"),
+            0x0C => Some("\\f"),
+            0x0D => Some("\\r"),
+            0x22 => Some("\\\""),
+            0x5C => Some("\\\\"),
+            _ => None,
+        };
+        if let Some(e) = esc {
+            out.extend(e.encode_utf16());
+        } else if c < 0x20 {
+            out.extend(format!("\\u{c:04x}").encode_utf16());
+        } else if (0xD800..0xDC00).contains(&c) && i + 1 < units.len() && (0xDC00..0xE000).contains(&units[i + 1]) {
+            out.push(c);
+            out.push(units[i + 1]);
+            i += 1;
+        } else if (0xD800..0xE000).contains(&c) {
+            out.extend(format!("\\u{c:04x}").encode_utf16());
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out.push(b'"' as u16);
+    out
+}
+
+/// JSON.stringify of primitives (objects are จ3's: they give undefined here, said by a TypeError).
+fn json_stringify(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    match arg(args, 0) {
+        Value::String(s) => {
+            let u: Vec<u16> = agent.heap.units_of(s).iter().collect();
+            let q = quote_json(&u);
+            Ok(Value::String(agent.heap.alloc_units(&q)))
+        }
+        Value::Null => Ok(agent.string("null")),
+        Value::Bool(b) => Ok(agent.string(if b { "true" } else { "false" })),
+        Value::Number(n) if n.is_finite() => Ok(Value::String(agent.to_string(Value::Number(n))?)),
+        Value::Number(_) => Ok(agent.string("null")),
+        Value::BigInt(_) => Err(agent.type_error("Do not know how to serialize a BigInt")),
+        Value::Object(_) => Err(agent.type_error("JSON.stringify of objects is not there yet (จ3)")),
+        _ => Ok(Value::Undefined),
+    }
+}
+
+// ---------------------------------------------------------------------------- install
+
+/// Puts the built-ins on the realm's global object.
+pub fn install(agent: &mut Agent) {
+    let g = agent.global_object();
+    let wc = Attrs::data(true, false, true);
+    let i_op = agent.intrinsics.object_prototype;
+    let i_fp = agent.intrinsics.function_prototype;
+
+    // Object
+    let object = agent.intrinsics.object_constructor;
+    agent.link_constructor(object, i_op);
+    agent.define_value(g, "Object", Value::Object(object), wc);
+    for (name, f, len) in [
+        ("getPrototypeOf", object_get_prototype_of as NativeFn, 1),
+        ("setPrototypeOf", object_set_prototype_of, 2),
+        ("defineProperty", object_define_property, 3),
+        ("defineProperties", object_define_properties, 2),
+        ("create", object_create, 2),
+        ("getOwnPropertyDescriptor", object_get_own_property_descriptor, 2),
+        ("getOwnPropertyNames", object_get_own_property_names, 1),
+        ("getOwnPropertySymbols", object_get_own_property_symbols, 1),
+        ("keys", object_keys, 1),
+        ("freeze", object_freeze, 1),
+        ("seal", object_seal, 1),
+        ("isFrozen", object_is_frozen, 1),
+        ("isSealed", object_is_sealed, 1),
+        ("preventExtensions", object_prevent_extensions, 1),
+        ("isExtensible", object_is_extensible, 1),
+        ("is", object_is, 2),
+    ] {
+        agent.define_builtin(object, name, f, len);
+    }
+    for (name, f, len) in [
+        ("hasOwnProperty", object_proto_has_own_property as NativeFn, 1),
+        ("isPrototypeOf", object_proto_is_prototype_of, 1),
+        ("propertyIsEnumerable", object_proto_property_is_enumerable, 1),
+        ("toString", object_proto_to_string, 0),
+        ("valueOf", object_proto_value_of, 0),
+    ] {
+        agent.define_builtin(i_op, name, f, len);
+    }
+
+    // Function.prototype
+    agent.define_builtin(i_fp, "call", function_proto_call, 1);
+    agent.define_builtin(i_fp, "apply", function_proto_apply, 2);
+    agent.define_builtin(i_fp, "toString", function_proto_to_string, 0);
+    // %Function.prototype% has "length" 0 and "name" "" (20.2.3).
+    let (kl, kn, empty) = (agent.names.length, agent.names.name, agent.names.empty);
+    agent.heap.own_put(i_fp, kl, Attrs::data(false, false, true), PropValue::Data(Value::Number(0.0)));
+    agent.heap.own_put(i_fp, kn, Attrs::data(false, false, true), PropValue::Data(Value::String(empty)));
+
+    // Errors
+    let error = agent.new_native_function(error_ctor, "Error", 1, true);
+    let ep = agent.intrinsics.error_prototype;
+    agent.link_constructor(error, ep);
+    agent.define_builtin(ep, "toString", error_to_string, 0);
+    agent.define_value(g, "Error", Value::Object(error), wc);
+    let natives: [(&str, NativeFn, ObjRef); 6] = [
+        ("TypeError", type_error_ctor, agent.intrinsics.type_error_prototype),
+        ("RangeError", range_error_ctor, agent.intrinsics.range_error_prototype),
+        ("SyntaxError", syntax_error_ctor, agent.intrinsics.syntax_error_prototype),
+        ("ReferenceError", reference_error_ctor, agent.intrinsics.reference_error_prototype),
+        ("EvalError", eval_error_ctor, agent.intrinsics.eval_error_prototype),
+        ("URIError", uri_error_ctor, agent.intrinsics.uri_error_prototype),
+    ];
+    for (name, f, proto) in natives {
+        let c = agent.new_native_function(f, name, 1, true);
+        // A NativeError constructor's [[Prototype]] is %Error% (20.5.6.2).
+        agent.heap.obj_mut(c).proto = Some(error);
+        agent.link_constructor(c, proto);
+        agent.define_value(g, name, Value::Object(c), wc);
+    }
+
+    // String, Array, JSON
+    let string = agent.new_native_function(string_ctor, "String", 1, true);
+    let sp = agent.intrinsics.string_prototype;
+    agent.link_constructor(string, sp);
+    agent.define_value(g, "String", Value::Object(string), wc);
+    let array = agent.new_native_function(array_ctor, "Array", 1, true);
+    let ap = agent.intrinsics.array_prototype;
+    agent.link_constructor(array, ap);
+    agent.define_builtin(array, "isArray", array_is_array, 1);
+    for (name, f, len) in [
+        ("push", array_proto_push as NativeFn, 1),
+        ("join", array_proto_join, 1),
+        ("map", array_proto_map, 1),
+        ("forEach", array_proto_for_each, 1),
+        ("indexOf", array_proto_index_of, 1),
+    ] {
+        agent.define_builtin(ap, name, f, len);
+    }
+    agent.define_value(g, "Array", Value::Object(array), wc);
+    let json = agent.new_plain_object();
+    agent.define_builtin(json, "stringify", json_stringify, 3);
+    agent.define_value(g, "JSON", Value::Object(json), wc);
+}

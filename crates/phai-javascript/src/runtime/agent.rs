@@ -60,6 +60,10 @@ pub struct Intrinsics {
     pub bigint_prototype: ObjRef,
     /// %ThrowTypeError% (10.2.4.1).
     pub throw_type_error: ObjRef,
+    pub eval_error_prototype: ObjRef,
+    pub uri_error_prototype: ObjRef,
+    /// %Object% (the built-ins set it up: builtins::install).
+    pub object_constructor: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -164,6 +168,9 @@ impl Agent {
                 root_shape,
                 ObjectKind::Native(NativeFunction { call: throw_type_error, constructor: false }),
             ),
+            eval_error_prototype: native_error(&mut heap),
+            uri_error_prototype: native_error(&mut heap),
+            object_constructor: object_prototype,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -201,13 +208,17 @@ impl Agent {
             (agent.intrinsics.range_error_prototype, "RangeError"),
             (agent.intrinsics.syntax_error_prototype, "SyntaxError"),
             (agent.intrinsics.reference_error_prototype, "ReferenceError"),
+            (agent.intrinsics.eval_error_prototype, "EvalError"),
+            (agent.intrinsics.uri_error_prototype, "URIError"),
         ];
+        agent.intrinsics.object_constructor = agent.new_native_function(crate::builtins::object_ctor, "Object", 1, true);
         for (p, n) in protos {
             let name = Value::String(agent.heap.intern_str(n));
             let (kn, km, empty) = (agent.names.name, agent.names.message, agent.names.empty);
             agent.heap.own_put(p, kn, Attrs::data(true, false, true), PropValue::Data(name));
             agent.heap.own_put(p, km, Attrs::data(true, false, true), PropValue::Data(Value::String(empty)));
         }
+        crate::builtins::install(&mut agent);
         agent
     }
 
@@ -394,6 +405,9 @@ impl Agent {
             i.symbol_prototype.0,
             i.bigint_prototype.0,
             i.throw_type_error.0,
+            i.eval_error_prototype.0,
+            i.uri_error_prototype.0,
+            i.object_constructor.0,
             n.empty.0,
             self.root_shape.0,
         ];

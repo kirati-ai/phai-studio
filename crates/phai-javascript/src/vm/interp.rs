@@ -1211,7 +1211,7 @@ impl Agent {
     }
 
     /// The prototype a primitive's properties are looked up on.
-    fn primitive_proto(&self, v: Value) -> ObjRef {
+    pub(crate) fn primitive_proto(&self, v: Value) -> ObjRef {
         let i = &self.intrinsics;
         match v {
             Value::String(_) => i.string_prototype,

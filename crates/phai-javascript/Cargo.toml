@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "test262-parse"
 path = "src/bin/test262_parse.rs"
 
+[[bin]]
+name = "test262-run"
+path = "src/bin/test262_run.rs"
+
 # Its own workspace: built and tested alone (`cargo test --offline` in this folder).
 [workspace]
 

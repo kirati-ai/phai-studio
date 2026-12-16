@@ -31,6 +31,8 @@ pub struct Meta {
     pub features: Vec<String>,
     pub negative_phase: Option<String>,
     pub negative_type: Option<String>,
+    /// Harness files the test needs besides sta.js and assert.js (test262-run).
+    pub includes: Vec<String>,
 }
 
 /// A YAML list written `[a, b]` or as `- a` lines under the key. Lifted from phai-browser's
@@ -68,7 +70,12 @@ pub fn parse_meta(source: &str) -> Meta {
     let Some(start) = source.find("/*---") else { return Meta::default() };
     let Some(len) = source[start..].find("---*/") else { return Meta::default() };
     let block = &source[start + 5..start + len];
-    let mut m = Meta { flags: list(block, "flags"), features: list(block, "features"), ..Meta::default() };
+    let mut m = Meta {
+        flags: list(block, "flags"),
+        features: list(block, "features"),
+        includes: list(block, "includes"),
+        ..Meta::default()
+    };
     if let Some(at) = block.find("negative:") {
         let after = &block[at..];
         let field =
