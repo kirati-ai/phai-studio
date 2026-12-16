@@ -25,6 +25,42 @@ use crate::runtime::value::{PropertyKey, Value};
 /// The most JS frames at once: past it, a RangeError.
 pub const MAX_FRAMES: usize = 10_000;
 
+/// How a generator is resumed: the number pushed under the received value.
+pub const RESUME_NEXT: u8 = 0;
+pub const RESUME_THROW: u8 = 1;
+pub const RESUME_RETURN: u8 = 2;
+
+/// [[GeneratorState]] (27.5.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum GenState {
+    #[default]
+    SuspendedStart,
+    SuspendedYield,
+    Executing,
+    Completed,
+}
+
+/// A generator object's [[GeneratorState]] and its suspended frame ([[GeneratorContext]]).
+#[derive(Default)]
+pub struct Generator {
+    pub state: GenState,
+    pub frame: Option<Box<Frame>>,
+    pub stack: Vec<Value>,
+    /// The last value given out is an inner iterator's result (yield*): not wrapped again.
+    pub raw: bool,
+}
+
+impl Generator {
+    pub(crate) fn trace(&self, epoch: u64, out: &mut Vec<Handle>) {
+        if let Some(f) = &self.frame {
+            f.trace(epoch, out);
+        }
+        for v in &self.stack {
+            v.trace(out);
+        }
+    }
+}
+
 pub struct Frame {
     pub code: Arc<Code>,
     pub pc: usize,
@@ -42,6 +78,29 @@ pub struct Frame {
     /// [[Construct]] of a base constructor: the object made, the result unless the body
     /// returns an object.
     pub construct_this: Option<ObjRef>,
+    /// The generator whose body this frame runs (27.5.3), while it runs.
+    pub generator: Option<ObjRef>,
+}
+
+impl Frame {
+    pub(crate) fn trace(&self, epoch: u64, out: &mut Vec<Handle>) {
+        self.code.trace(epoch, out);
+        out.push(self.env.0);
+        out.push(self.var_env.0);
+        if let Some(o) = self.function {
+            out.push(o.0);
+        }
+        if let Some(o) = self.construct_this {
+            out.push(o.0);
+        }
+        if let Some(o) = self.generator {
+            out.push(o.0);
+        }
+        for v in &self.args {
+            v.trace(out);
+        }
+        self.completion.trace(out);
+    }
 }
 
 /// The realm's global object and environment (9.3).
@@ -74,19 +133,7 @@ impl VmState {
             v.trace(out);
         }
         for f in &self.frames {
-            f.code.trace(epoch, out);
-            out.push(f.env.0);
-            out.push(f.var_env.0);
-            if let Some(o) = f.function {
-                out.push(o.0);
-            }
-            if let Some(o) = f.construct_this {
-                out.push(o.0);
-            }
-            for v in &f.args {
-                v.trace(out);
-            }
-            f.completion.trace(out);
+            f.trace(epoch, out);
         }
         out.push(self.realm.global_object.0);
         out.push(self.realm.global_env.0);
@@ -190,6 +237,7 @@ impl Agent {
             args: Vec::new(),
             completion: Value::Undefined,
             construct_this: None,
+            generator: None,
         });
         if let Err(e) = self.global_declaration_instantiation(&code, realm.global_env) {
             let f = self.vm.frames.pop().unwrap();
@@ -382,6 +430,7 @@ impl Agent {
             args: Vec::new(),
             completion: Value::Undefined,
             construct_this: None,
+            generator: None,
         });
         if let Err(e) = self.eval_declaration_instantiation(&code, var_env, lex_env, strict) {
             let f = self.vm.frames.pop().unwrap();
@@ -563,8 +612,10 @@ impl Agent {
             && !code.is_generator;
         let length = code.length;
         let name = code.name.unwrap_or(self.names.empty);
+        let generator = code.is_generator && !code.is_async;
+        let fproto = if generator { self.intrinsics.generator_function_prototype } else { self.intrinsics.function_prototype };
         let f = self.new_object_of(
-            Some(self.intrinsics.function_prototype),
+            Some(fproto),
             ObjectKind::Function(JsFunction {
                 code,
                 env,
@@ -580,6 +631,13 @@ impl Agent {
         let (kl, kn) = (self.names.length, self.names.name);
         self.heap.own_put(f, kl, attrs, PropValue::Data(Value::Number(length as f64)));
         self.heap.own_put(f, kn, attrs, PropValue::Data(Value::String(name)));
+        if generator {
+            // 15.5.3: a generator function's "prototype", inheriting %GeneratorPrototype%.
+            let gp = self.intrinsics.generator_prototype;
+            let proto = self.new_object(Some(gp));
+            let kp = self.names.prototype;
+            self.heap.own_put(f, kp, Attrs::data(true, false, false), PropValue::Data(Value::Object(proto)));
+        }
         if constructible {
             let proto = self.new_plain_object();
             let kc = self.names.constructor;
@@ -664,6 +722,7 @@ impl Agent {
             args,
             completion: Value::Undefined,
             construct_this,
+            generator: None,
         });
         Ok(())
     }
@@ -1005,6 +1064,172 @@ impl Agent {
         }
         self.push(result);
         Ok(None)
+    }
+
+    /// Saves the top frame (and its operand stack) into generator `g` and returns `v` to the
+    /// frame below, as a return would: `Some` when that leaves the run at `base`. `raw`: `v`
+    /// is an inner iterator's result, given out as it is (yield*).
+    fn suspend(&mut self, g: ObjRef, state: GenState, v: Value, raw: bool, base: usize) -> Option<Value> {
+        let mut fr = self.vm.frames.pop().unwrap();
+        let saved = self.vm.stack.split_off(fr.base);
+        fr.generator = None;
+        if let ObjectKind::Generator(gen) = &mut self.heap.obj_mut(g).kind {
+            gen.state = state;
+            gen.raw = raw;
+            gen.frame = Some(Box::new(fr));
+            gen.stack = saved;
+        }
+        if self.vm.frames.len() == base {
+            return Some(v);
+        }
+        self.push(v);
+        None
+    }
+
+    /// GeneratorResume and GeneratorResumeAbrupt (27.5.3.3-4): `kind` is next, throw or return.
+    pub(crate) fn generator_resume(&mut self, this: Value, v: Value, kind: u8) -> JsResult<Value> {
+        let g = match this {
+            Value::Object(g) if matches!(self.heap.obj(g).kind, ObjectKind::Generator(_)) => g,
+            _ => return Err(self.type_error("Generator method called on an object that is not a generator")),
+        };
+        let state = match &self.heap.obj(g).kind {
+            ObjectKind::Generator(gen) => gen.state,
+            _ => unreachable!(),
+        };
+        let set_state = |agent: &mut Agent, s: GenState| {
+            if let ObjectKind::Generator(gen) = &mut agent.heap.obj_mut(g).kind {
+                gen.state = s;
+                if s == GenState::Completed {
+                    gen.frame = None;
+                    gen.stack = Vec::new();
+                }
+            }
+        };
+        match state {
+            GenState::Executing => return Err(self.type_error("Generator is already running")),
+            GenState::SuspendedStart if kind != RESUME_NEXT => set_state(self, GenState::Completed),
+            _ => {}
+        }
+        let state = match &self.heap.obj(g).kind {
+            ObjectKind::Generator(gen) => gen.state,
+            _ => unreachable!(),
+        };
+        if state == GenState::Completed {
+            return match kind {
+                RESUME_NEXT => Ok(self.iter_result(Value::Undefined, true)),
+                RESUME_THROW => Err(v),
+                _ => Ok(self.iter_result(v, true)),
+            };
+        }
+        self.check_native_stack()?;
+        let (mut fr, saved) = match &mut self.heap.obj_mut(g).kind {
+            ObjectKind::Generator(gen) => (gen.frame.take().expect("a suspended generator has its frame"), std::mem::take(&mut gen.stack)),
+            _ => unreachable!(),
+        };
+        set_state(self, GenState::Executing);
+        if self.vm.frames.len() >= MAX_FRAMES {
+            set_state(self, GenState::Completed);
+            return Err(self.range_error("Maximum call stack size exceeded"));
+        }
+        let base = self.vm.frames.len();
+        fr.base = self.vm.stack.len();
+        fr.generator = Some(g);
+        self.vm.stack.extend(saved);
+        self.vm.frames.push(*fr);
+        if state == GenState::SuspendedYield {
+            self.push(v);
+            self.push(Value::Number(kind as f64));
+        }
+        let r = self.run(base);
+        let (now, raw) = match &self.heap.obj(g).kind {
+            ObjectKind::Generator(gen) => (gen.state, gen.raw),
+            _ => unreachable!(),
+        };
+        match r {
+            Ok(v) if now == GenState::SuspendedYield => {
+                if raw {
+                    Ok(v)
+                } else {
+                    Ok(self.iter_result(v, false))
+                }
+            }
+            Ok(v) => {
+                set_state(self, GenState::Completed);
+                Ok(self.iter_result(v, true))
+            }
+            Err(e) => {
+                set_state(self, GenState::Completed);
+                Err(e)
+            }
+        }
+    }
+
+    /// One step of `yield*` (14.4.14): the stack holds the inner iterator's record, the value
+    /// received and how; an inner result not done is given out as it is, and this op runs
+    /// again on the next resume.
+    fn yield_star(&mut self, target: u32, base: usize) -> JsResult<Option<Value>> {
+        let Value::Number(kind) = self.pop() else { unreachable!() };
+        let received = self.pop();
+        let Value::Object(rec) = self.peek(0) else { unreachable!() };
+        let (iterator, next) = match &mut self.heap.obj_mut(rec).kind {
+            ObjectKind::IterRecord(r) => {
+                // The inner iterator is never closed by an unwinding throw (only as written here).
+                r.done = true;
+                (r.iterator, r.next)
+            }
+            _ => unreachable!(),
+        };
+        let kind = kind as u8;
+        let inner = match kind {
+            RESUME_NEXT => self.call(next, iterator, &[received])?,
+            RESUME_THROW => {
+                let Value::Object(it) = iterator else { unreachable!() };
+                let kt = self.heap.key("throw");
+                match self.get_method(it, kt, iterator)? {
+                    Some(t) => self.call(t, iterator, &[received])?,
+                    None => {
+                        // No throw: close the inner iterator, then a TypeError (step 7.b.iii).
+                        if let ObjectKind::IterRecord(r) = &mut self.heap.obj_mut(rec).kind {
+                            r.done = false;
+                        }
+                        self.iterator_close(rec, true)?;
+                        return Err(self.type_error("The iterator does not provide a 'throw' method"));
+                    }
+                }
+            }
+            _ => {
+                let Value::Object(it) = iterator else { unreachable!() };
+                let kr = self.heap.key("return");
+                match self.get_method(it, kr, iterator)? {
+                    None => {
+                        self.pop();
+                        self.push(received);
+                        self.frame_mut().pc = target as usize;
+                        return Ok(None);
+                    }
+                    Some(r) => self.call(r, iterator, &[received])?,
+                }
+            }
+        };
+        let Value::Object(io) = inner else {
+            return Err(self.type_error("Iterator result is not an object"));
+        };
+        let kd = self.heap.key("done");
+        let done = self.get_prop(io, kd)?;
+        if self.to_boolean(done) {
+            let kv = self.heap.key("value");
+            let value = self.get_prop(io, kv)?;
+            self.pop();
+            self.push(value);
+            if kind == RESUME_RETURN {
+                self.frame_mut().pc = target as usize;
+            }
+            return Ok(None);
+        }
+        // Run this op again when resumed: the pc goes back to it.
+        self.frame_mut().pc -= 1;
+        let g = self.frame().generator.expect("yield* runs in a generator");
+        Ok(self.suspend(g, GenState::SuspendedYield, inner, true, base))
     }
 
     /// A step for the budget, and a safe point for the collector.
@@ -1572,6 +1797,43 @@ impl Agent {
                 Op::Return => {
                     let v = self.pop();
                     if let Some(r) = self.do_return(v, base)? {
+                        return Ok(r);
+                    }
+                }
+                Op::GeneratorStart => {
+                    // 27.5.3.1 GeneratorStart, after FunctionDeclarationInstantiation: the
+                    // generator object, holding this frame, is what the call returns.
+                    let f = self.frame().function.expect("a generator body runs in a function");
+                    let kp = self.names.prototype;
+                    let proto = match self.get_prop(f, kp)? {
+                        Value::Object(p) => p,
+                        _ => self.intrinsics.generator_prototype,
+                    };
+                    let g = self.new_object_of(Some(proto), ObjectKind::Generator(Generator::default()));
+                    if let Some(r) = self.suspend(g, GenState::SuspendedStart, Value::Object(g), false, base) {
+                        return Ok(r);
+                    }
+                }
+                Op::Yield => {
+                    let v = self.pop();
+                    let g = self.frame().generator.expect("yield runs in a generator");
+                    if let Some(r) = self.suspend(g, GenState::SuspendedYield, v, false, base) {
+                        return Ok(r);
+                    }
+                }
+                Op::Resume(target) => {
+                    let Value::Number(kind) = self.pop() else { unreachable!() };
+                    match kind as u8 {
+                        RESUME_NEXT => {}
+                        RESUME_THROW => {
+                            let e = self.pop();
+                            return Err(e);
+                        }
+                        _ => self.frame_mut().pc = target as usize,
+                    }
+                }
+                Op::YieldStar(target) => {
+                    if let Some(r) = self.yield_star(target, base)? {
                         return Ok(r);
                     }
                 }

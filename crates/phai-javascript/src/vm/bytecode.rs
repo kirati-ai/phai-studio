@@ -288,6 +288,17 @@ pub enum Op {
     /// [this base key] -> [function this]
     SuperGetMethod,
 
+    // ---- generators (27.5)
+    /// After the prologue: suspends the frame in a new generator object, which the call returns.
+    GeneratorStart,
+    /// value -> (suspended) -> received kind
+    Yield,
+    /// received kind -> received: a throw throws it here, a return jumps to the return path.
+    Resume(u32),
+    /// record received kind -> value (or suspended, giving out the inner result; or the
+    /// return path at the target)
+    YieldStar(u32),
+
     // ---- for-in
     /// object -> iterator (an internal object of the enumerable keys, 14.7.5.9)
     ForInStart,

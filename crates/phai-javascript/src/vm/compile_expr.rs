@@ -226,7 +226,27 @@ impl<'h> Builder<'h> {
                 self.emit(Op::NewTarget);
             }
             ExprKind::Meta(MetaProp::ImportMeta) => return unsupported("import.meta (จ6)"),
-            ExprKind::Yield { .. } | ExprKind::Await(_) => return unsupported("yield and await (จ4)"),
+            ExprKind::Yield { arg, delegate: false } => {
+                match arg {
+                    Some(a) => self.expr(a)?,
+                    None => {
+                        self.emit(Op::Undefined);
+                    }
+                }
+                self.emit(Op::Yield);
+                let resume = self.emit_jump(Op::Resume(0));
+                self.resume_return_path(resume)?;
+            }
+            ExprKind::Yield { arg: Some(a), delegate: true } => {
+                self.expr(a)?;
+                self.emit(Op::GetIterator);
+                self.emit(Op::Undefined);
+                self.emit(Op::Num(0.0));
+                let step = self.emit_jump(Op::YieldStar(0));
+                self.resume_return_path(step)?;
+            }
+            ExprKind::Yield { arg: None, delegate: true } => return unsupported("yield* without an operand"),
+            ExprKind::Await(_) => return unsupported("await (จ4)"),
             ExprKind::Paren(inner) => self.expr(inner)?,
         }
         Ok(())
@@ -801,6 +821,16 @@ impl<'h> Builder<'h> {
             }
             _ => self.destructure(p, BindMode::Put),
         }
+    }
+
+    /// After a Resume or YieldStar: on, past the return path its jump goes to (a `return`
+    /// of the value received, through the finally blocks around it).
+    fn resume_return_path(&mut self, jump: super::compile::Patch) -> CResult<()> {
+        let over = self.emit_jump(Op::Jump(0));
+        self.patch(jump);
+        self.return_value();
+        self.patch(over);
+        Ok(())
     }
 
     /// `super.x` / `super[e]`: -> [this base key].

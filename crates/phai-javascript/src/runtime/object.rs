@@ -124,6 +124,8 @@ pub enum ObjectKind {
     /// A wrapper of a primitive ([[BooleanData]], [[NumberData]], [[SymbolData]],
     /// [[BigIntData]]); of a string, a String exotic object (10.4.3).
     Primitive(Value),
+    /// A generator object (27.5).
+    Generator(crate::vm::interp::Generator),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -197,6 +199,7 @@ impl ObjectData {
                 }
             }
             ObjectKind::Primitive(v) => v.trace(out),
+            ObjectKind::Generator(g) => g.trace(epoch, out),
             ObjectKind::BoundFunction(b) => {
                 out.push(b.target.0);
                 b.this.trace(out);

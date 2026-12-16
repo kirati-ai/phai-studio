@@ -234,7 +234,7 @@ fn eval_direct_and_indirect() {
     assert_eq!(run("class A { x = eval('arguments') }; new A()").starts_with("throw: SyntaxError"), true);
     assert_eq!(run("function f(a) { return eval('arguments[0]') } f(9)"), "9");
     assert_eq!(run("eval('function q() { return 3 }'); q()"), "3");
-    let r = run("eval('(class { m() { return function* () {} } })')");
+    let r = run("eval('(class { m() { return async function () {} } })')");
     assert!(r.starts_with("Unsupported"), "{r}");
 }
 
@@ -270,4 +270,23 @@ fn numbers_booleans_and_wrappers() {
     assert_eq!(run("Object.prototype.toString.call(new Number(1)) + Object.prototype.toString.call(true)"), "[object Number][object Boolean]");
     assert_eq!(run("var f = function () { return typeof this }; f.call(5)"), "object");
     assert_eq!(run("Object(Symbol.iterator).valueOf() === Symbol.iterator"), "true");
+}
+
+#[test]
+fn generators() {
+    assert_eq!(run("function* g() { yield 1; yield 2; return 3 } var it = g(); [it.next().value, it.next().value, (function (r) { return r.value + '/' + r.done })(it.next()), it.next().done].join()"), "1,2,3/true,true");
+    assert_eq!(run("function* g() { var x = yield 1; yield x * 2 } var it = g(); it.next(); it.next(21).value"), "42");
+    assert_eq!(run("function* g() { yield* [1, 2]; yield* (function* () { var r = yield 3; return r })(); } var o = []; for (var v of g()) o.push(v); o.join()"), "1,2,3");
+    assert_eq!(run("var log = []; function* g() { try { yield 1; yield 2 } finally { log.push('f') } } var it = g(); it.next(); var r = it.return(9); log.join() + ':' + r.value + ':' + r.done + ':' + it.next().done"), "f:9:true:true");
+    assert_eq!(run("function* g() { try { yield 1 } catch (e) { yield 'caught ' + e } } var it = g(); it.next(); it.throw('x').value"), "caught x");
+    assert_eq!(run("function* g() { yield 1 } var it = g(); try { it.throw(new Error('early')) } catch (e) { e.message + ':' + it.next().done }"), "early:true");
+    assert_eq!(run("function* g() { it.next() } var it = g(); try { it.next() } catch (e) { e instanceof TypeError }"), "true");
+    assert_eq!(run("function* g(a, b = a + 1) { yield a + b } g(1).next().value"), "3");
+    assert_eq!(run("function* g() {} var it = g(); [Object.getPrototypeOf(it) === g.prototype, it[Symbol.iterator]() === it, typeof g.prototype.next, Object.prototype.toString.call(it)].join()"), "true,true,function,[object Generator]");
+    assert_eq!(run("function* g() {} try { new g() } catch (e) { e instanceof TypeError }"), "true");
+    assert_eq!(run("var [a, b, ...c] = (function* () { yield 1; yield 2; yield 3; yield 4 })(); a + b + c.join()"), "33,4");
+    // A long-running generator collected while suspended keeps its frame alive.
+    assert_eq!(run("function* g() { var o = { n: 0 }; while (true) { o.n++; yield o.n } } var it = g(); var s = 0; for (var i = 0; i < 20000; i++) { s = it.next().value; [1, 2, 3] } s"), "20000");
+    // yield* forwards return and throw to the inner iterator.
+    assert_eq!(run("var log = []; var inner = { [Symbol.iterator]() { return this }, next() { return { value: 1, done: false } }, return(v) { log.push('r' + v); return { value: v, done: true } } }; function* g() { yield* inner } var it = g(); it.next(); it.return(5).value + ':' + log.join()"), "5:r5");
 }

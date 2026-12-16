@@ -917,6 +917,19 @@ fn function_proto_bind(agent: &mut Agent, this: Value, args: &[Value], _: Option
     Ok(Value::Object(f))
 }
 
+/// %GeneratorPrototype%.next / return / throw (27.5.1.2-4).
+fn generator_next(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    agent.generator_resume(this, arg(args, 0), crate::vm::interp::RESUME_NEXT)
+}
+
+fn generator_return(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    agent.generator_resume(this, arg(args, 0), crate::vm::interp::RESUME_RETURN)
+}
+
+fn generator_throw(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    agent.generator_resume(this, arg(args, 0), crate::vm::interp::RESUME_THROW)
+}
+
 fn global_eval(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     agent.perform_eval(arg(args, 0), false, false)
 }
@@ -934,6 +947,25 @@ pub fn install(agent: &mut Agent) {
     agent.define_builtin(i_fp, "bind", function_proto_bind, 1);
     math::install(agent, g);
     primitive::install(agent, g);
+
+    // %GeneratorFunction.prototype% and %GeneratorPrototype% (27.3.3, 27.5.1)
+    let gfp = agent.new_object_of(Some(i_fp), ObjectKind::Ordinary);
+    let gp = agent.new_object_of(Some(i_op), ObjectKind::Ordinary);
+    agent.intrinsics.generator_function_prototype = gfp;
+    agent.intrinsics.generator_prototype = gp;
+    let ro = Attrs::data(false, false, true);
+    let kp = agent.names.prototype;
+    agent.heap.own_put(gfp, kp, ro, PropValue::Data(Value::Object(gp)));
+    let kc = agent.names.constructor;
+    agent.heap.own_put(gp, kc, ro, PropValue::Data(Value::Object(gfp)));
+    let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
+    let s = agent.string("GeneratorFunction");
+    agent.heap.own_put(gfp, tag, ro, PropValue::Data(s));
+    let s = agent.string("Generator");
+    agent.heap.own_put(gp, tag, ro, PropValue::Data(s));
+    agent.define_builtin(gp, "next", generator_next, 1);
+    agent.define_builtin(gp, "return", generator_return, 1);
+    agent.define_builtin(gp, "throw", generator_throw, 1);
 
     // eval (19.2.1): called by another name, an indirect eval.
     let eval = agent.define_builtin(g, "eval", global_eval, 1);
@@ -1042,6 +1074,9 @@ pub fn install(agent: &mut Agent) {
     agent.heap.own_put(sip, tag, Attrs::data(false, false, true), PropValue::Data(t));
     let values = agent.define_builtin(ap, "values", array_proto_values, 0);
     agent.intrinsics.array_values = values;
+    // %GeneratorPrototype% was made before %IteratorPrototype% was: it inherits it now.
+    let (gp, ip) = (agent.intrinsics.generator_prototype, agent.intrinsics.iterator_prototype);
+    agent.heap.obj_mut(gp).proto = Some(ip);
     agent.heap.own_put(ap, sym_it, wc, PropValue::Data(Value::Object(values)));
     agent.define_builtin(ap, "keys", array_proto_keys, 0);
     agent.define_builtin(ap, "entries", array_proto_entries, 0);

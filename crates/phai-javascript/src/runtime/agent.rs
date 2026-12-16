@@ -72,6 +72,9 @@ pub struct Intrinsics {
     pub array_values: ObjRef,
     /// %eval%: a call of it by the name `eval` is a direct eval.
     pub eval: ObjRef,
+    /// %GeneratorFunction.prototype% and %GeneratorPrototype% (27.3.3, 27.5.1).
+    pub generator_function_prototype: ObjRef,
+    pub generator_prototype: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -184,6 +187,8 @@ impl Agent {
             string_iterator_prototype: object_prototype,
             array_values: object_prototype,
             eval: object_prototype,
+            generator_function_prototype: object_prototype,
+            generator_prototype: object_prototype,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -466,6 +471,8 @@ impl Agent {
             i.string_iterator_prototype.0,
             i.array_values.0,
             i.eval.0,
+            i.generator_function_prototype.0,
+            i.generator_prototype.0,
             n.empty.0,
             self.root_shape.0,
         ];

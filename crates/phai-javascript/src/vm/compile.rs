@@ -140,6 +140,8 @@ impl<'h> Builder<'h> {
                     Op::JumpIfNotUndefinedKeep(_) => Op::JumpIfNotUndefinedKeep(target),
                     Op::ForInNext(_) => Op::ForInNext(target),
                     Op::ForOfNext(_) => Op::ForOfNext(target),
+                    Op::Resume(_) => Op::Resume(target),
+                    Op::YieldStar(_) => Op::YieldStar(target),
                     other => panic!("not a jump: {:?}", other),
                 }
             }
@@ -1070,8 +1072,8 @@ pub fn compile_function(heap: &mut Heap, f: &Function, kind: CodeKind, given_nam
 }
 
 fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name: Option<&str>, base: usize) -> CResult<Code> {
-    if f.is_async || f.is_generator {
-        return unsupported("generators and async functions (จ4)");
+    if f.is_async {
+        return unsupported("async functions (จ4)");
     }
     let mut decls = function_decls(heap, &f.params, &f.body, false);
     let mut b = Builder::new(heap, kind, f.strict);
@@ -1079,6 +1081,9 @@ fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name
     b.guard()?;
     b.parameters(&f.params)?;
     b.emit(Op::BodyStart);
+    if f.is_generator {
+        b.emit(Op::GeneratorStart);
+    }
     // Top-level functions of the body are made by BodyStart (FDI step 36).
     let mut vn = Vec::new();
     let mut fns = Vec::new();
