@@ -337,6 +337,44 @@ fn a_card_takes_a_click_and_another_class() {
     assert_eq!(os.live().classed(*form.get("card").unwrap()).class, "card primary", "what is drawn");
 }
 
+/// A label's own look (Add Connection's badges): the form's BackColor and ForeColor (`set_own_style`) and the
+/// program's (`set_back_color`) are the window's sheet as `#id { ... }`, made once when the window takes what it
+/// shows; its words centred (TextAlign) stay so when the program gives it another class.
+#[test]
+fn a_label_s_own_colours_and_place() {
+    use crate::drawn::Program;
+    use crate::os::ctl::Label;
+    let (_win, area) = window();
+    let p = |x| Place { x, y: 10, w: 40, h: 26, anchor: "", dock: "none", within: (400, 300), phone: "read" };
+    let badge = Label(form::control(area, "label", "badge", "", "My", p(10)));
+    let _ = crate::os::win::set_own_style(badge.hwnd(), "background: #00758f; color: #ffffff; font-weight: bold");
+    crate::os::props::text_align(badge.hwnd(), "center");
+    let other = Label(form::control(area, "label", "other", "", "Pg", p(60)));
+    other.set_back_color("#336791");
+    other.set_back_color("#112233");
+    other.set_fore_color("#ffffff");
+    // words that would end the rule are not taken
+    let bad = Label(form::control(area, "label", "bad", "", "x", p(110)));
+    let _ = crate::os::win::set_own_style(bad.hwnd(), "color: red } window { background: red");
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let form = *os.form();
+    let style = |os: &crate::os::Os, id: &str| phai_surface::sheet::style(os.live().css.as_deref(), "label", form.get(id).unwrap(), phai_surface::sheet::State::default());
+    let hex = |c: Option<phai_surface::sheet::Color>| c.map(|c| (c.r, c.g, c.b));
+    assert_eq!((hex(style(&os, "badge").background), hex(style(&os, "badge").color)), (Some((0, 0x75, 0x8f)), Some((255, 255, 255))));
+    assert_eq!(hex(style(&os, "other").background), Some((0x11, 0x22, 0x33)), "the colour set last, once");
+    assert_eq!(hex(style(&os, "bad").background), None);
+    assert!(phai_surface::window_background(os.live()).is_none(), "nothing for the window from a control's words");
+    assert!(form.get("badge").unwrap().is("center"), "{}", form.get("badge").unwrap().class);
+    os.as_program(|| badge.set_class("chosen"));
+    assert_eq!(os.as_program(|| badge.class()), "chosen", "what the program gave, read back");
+    let drawn = os.live().classed(*form.get("badge").unwrap());
+    assert!(drawn.is("chosen") && drawn.is("center") && drawn.is("wrap"), "drawn with its kind's and its place's: {}", drawn.class);
+    os.as_program(|| other.set_back_color(""));
+    assert_eq!(hex(style(&os, "other").background), None, "BackColor taken off: the theme's");
+    assert_eq!(hex(style(&os, "other").color), Some((255, 255, 255)), "its ForeColor kept");
+}
+
 /// A ListView's row double-clicked (New Project's template): its DoubleClick (`dblclick`) is heard, as on
 /// Windows; a group's heading double-clicked opens nothing.
 #[test]

@@ -196,7 +196,8 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
             // a status bar's words a little in from its edges, as Windows' are
             let bounds = if c.kind == "statusbar" { [bounds[0] + 8, bounds[1], (bounds[2] - 16).max(0), bounds[3]] } else { bounds };
             let bounds = [bounds[0], bounds[1] + top, bounds[2], bounds[3]];
-            let class = format!("{} {extra}", c.class);
+            // a label's words centred or to the right (TextAlign): a class the drawn label knows
+            let class = format!("{} {extra} {}", c.class, c.align);
             // a text box's words are what is typed (Live); the form's are its hint
             let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
             // a link takes clicks as a button does (phai-surface clicks a label that has a method), and so does a
@@ -1055,6 +1056,10 @@ fn take_live(win: u32) -> Option<Live> {
     crate::os::tree::flush_in(win);
     let mut live = WORLD.with(|w| w.borrow_mut().lives.remove(&win))?;
     crate::os::menu::tool_states(HWND(win), &mut live);
+    // its controls' own looks (a badge's BackColor), when they changed
+    if let Some(css) = crate::os::form::own_sheet(win) {
+        live.css = css;
+    }
     Some(live)
 }
 

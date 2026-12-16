@@ -48,14 +48,11 @@ pub fn retheme(_top: HWND) {}
 /// [`retheme`] for every window.
 pub fn retheme_all() {}
 
-/// A control's own look in CSS declarations (`font-family: ...; background: ...`), as Windows'
-/// `set_own_style`. A drawn control takes its look from the theme's classes (rule 6: the look is the
-/// theme's), and one control's own declarations are not drawn on Linux yet: the answer says so.
-pub fn set_own_style(_h: HWND, decls: &str) -> Result<(), String> {
-    if decls.trim().is_empty() {
-        return Ok(());
-    }
-    Err("a control's own style is not drawn on Linux yet: its theme's classes are".to_string())
+/// A control's own look in CSS declarations (`background: #00758f; color: #ffffff`), as Windows'
+/// `set_own_style`: drawn over the theme's as `#id { ... }` (the form's BackColor and ForeColor of a badge).
+pub fn set_own_style(h: HWND, decls: &str) -> Result<(), String> {
+    crate::os::form::set_own(h, decls);
+    Ok(())
 }
 
 /// The font families a person may choose from: the one Phai draws its words with on Linux (it travels with

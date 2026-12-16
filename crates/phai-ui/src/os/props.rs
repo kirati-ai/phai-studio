@@ -27,3 +27,13 @@ pub fn tab_strip(h: HWND, on: bool) {
 pub fn placeholder(h: HWND, hint: &str) {
     crate::os::form::set_placeholder(h, hint);
 }
+
+/// Where a label's words sit (TextAlign): `center`, `right`, else to the left - as on Windows.
+pub fn text_align(h: HWND, align: &str) {
+    let a = match align {
+        "center" => "center",
+        "right" => "right",
+        _ => "",
+    };
+    crate::os::form::with_ctl(h, |c| c.align = a);
+}

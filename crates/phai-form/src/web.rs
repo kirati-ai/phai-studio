@@ -651,6 +651,19 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         if os && (c.font_size.is_some_and(|n| n > 0) || c.bold == Some(true)) {
             let _ = writeln!(w, "        form::set_font({}, {}, {});", c.id, c.font_size.unwrap_or(0).max(0), c.bold == Some(true));
         }
+        // a label's own look over the theme's (BackColor, ForeColor...: `#id { ... }`; its boldness is set_font's)
+        // and its words centred or to the right, as on Windows (a page's are its CSS). Other kinds keep the
+        // theme's on Linux for now: a pane's light BackColor made for Windows' light theme, under Phai OS's dark
+        // look's light words, could not be read.
+        if os && c.kind == Kind::Label {
+            let own: Vec<String> = c.own_css().unwrap_or_default().split("; ").filter(|d| !d.is_empty() && *d != "font-weight: bold").map(String::from).collect();
+            if !own.is_empty() {
+                let _ = writeln!(w, "        let _ = phai_ui::win::set_own_style({}, {});", c.id, lit(&own.join("; ")));
+            }
+            if let Some(a) = c.word("text_align").filter(|a| matches!(*a, "center" | "right")) {
+                let _ = writeln!(w, "        phai_ui::props::text_align({}, {});", c.id, lit(a));
+            }
+        }
         match c.kind {
             Kind::Tree => {
                 let lines = c.items.iter().map(|s| lit(s)).collect::<Vec<_>>().join(", ");

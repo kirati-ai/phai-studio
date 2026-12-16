@@ -103,10 +103,15 @@ pub trait Control: Copy {
     }
     /// The words shown when the pointer rests on it (phai-surface's tips: step ล2).
     fn set_tooltip(self, _text: &str) {}
-    /// Colours are the theme's (its CSS), as on Phai OS's forms: a control's own colour is a class
-    /// the theme names, so these change nothing here.
-    fn set_back_color(self, _css: &str) {}
-    fn set_fore_color(self, _css: &str) {}
+    /// Its own colour behind its words (BackColor; empty: the theme's), drawn over the theme's look as Windows
+    /// draws it: its own declaration (`#id { background }`), the others it has kept.
+    fn set_back_color(self, css: &str) {
+        crate::os::form::set_own_decl(self.hwnd(), "background", css);
+    }
+    /// Its words' own colour (ForeColor; empty: the theme's).
+    fn set_fore_color(self, css: &str) {
+        crate::os::form::set_own_decl(self.hwnd(), "color", css);
+    }
     fn bring_to_front(self) {}
     fn send_to_back(self) {}
     fn refresh(self) {}
@@ -125,15 +130,24 @@ pub trait Control: Copy {
     }
     /// Its classes, as the form gave them or [`Control::set_class`] since (`card primary`).
     fn class(self) -> String {
-        let id = id_of(self.hwnd());
-        with_live(|l| l.classes.get(&id).cloned()).or_else(|| with_ctl(self.hwnd(), |c| c.class.trim().to_string())).unwrap_or_default()
+        with_ctl(self.hwnd(), |c| c.class.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default()
     }
     /// Other classes for it while it is shown: its look is then what the theme says of them (phai-surface's
     /// `Live::classes`), as on Windows.
     fn set_class(self, classes: &str) {
         let id = id_of(self.hwnd());
         let k = classes.split_whitespace().collect::<Vec<_>>().join(" ");
-        with_live(|l| l.classes.insert(id, k));
+        // what the program reads back, and what is drawn: with the classes its kind is drawn with besides (a
+        // label's `wrap`, a link's `link`) and where its words sit, as the form's own are
+        let Some((kind, align)) = with_ctl(self.hwnd(), |c| {
+            c.class = k.clone();
+            (c.kind.clone(), c.align)
+        }) else {
+            return;
+        };
+        let extra = crate::os::host::surface_kind(&kind).map(|(_, e)| e).unwrap_or("");
+        let drawn = format!("{k} {extra} {align}").split_whitespace().collect::<Vec<_>>().join(" ");
+        with_live(|l| l.classes.insert(id, drawn));
     }
 }
 

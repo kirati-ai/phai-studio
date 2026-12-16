@@ -2818,6 +2818,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 p.text(&t, 12.0, r.x + 4, r.y + r.h - 6, col, true);
             }
             Kind::Label => {
+                // its own background behind its words (a badge's BackColor, `#id { background }`, or its sheet's
+                // `label.x { background }`), its corners and edge as the sheet says, as Windows draws it
+                if st.background.is_some_and(|b| b.a > 0) {
+                    css_box(p, r, &st, 0.0, None);
+                }
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { desktop::or_own(if c.is("heading") { 22.0 } else { 14.0 }) };
                 let color = match st.color {
                     Some(col) => (col.r, col.g, col.b),
@@ -3916,6 +3921,27 @@ mod tests {
         let chosen = rim(&live);
         let green = |c: u32| ((c >> 8) & 255) as i32 - ((c >> 16) & 255) as i32;
         assert!(green(chosen) > 60 && green(chosen) > green(plain) + 40, "framed emerald: {chosen:08x} (was {plain:08x})");
+    }
+
+    /// A label's own background (a badge's BackColor on a Windows form, `#id { background }`) is drawn behind its
+    /// words, its words in its own colour; a label with none stays words on what is behind it.
+    #[test]
+    fn a_label_s_own_background() {
+        let controls = [
+            Control { kind: Kind::Label, id: "badge", text: "My", bounds: [0, 0, 40, 26], anchor: LEFT | TOP, class: "center", image: "", font_size: 0, bold: true, on_click: "" },
+            Control { kind: Kind::Label, id: "plain", text: "My", bounds: [50, 0, 40, 26], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: true, on_click: "" },
+        ];
+        let form = Form { name: "f", title: "", size: [100, 26], controls: &controls };
+        let mut live = Live::default();
+        live.css = sheet::layered("", "#badge { background: #00758f; color: #ffffff }");
+        let mut p = Paper::new(100, 26);
+        draw(&mut p, &form, Rect::new(0, 0, 100, 26), &live, None);
+        assert_eq!(p.at(1, 1) & 0xffffff, 0x00758f, "its corner in its own colour: {:08x}", p.at(1, 1));
+        assert_ne!(p.at(51, 1) & 0xffffff, 0x00758f, "the other label has none");
+        // its words in white, in its middle (class `center`), bold
+        let (_, x, _, color, bold) = p.words.iter().find(|w| w.1 < 45).cloned().expect("its words");
+        assert_eq!((color, bold), ((255, 255, 255), true));
+        assert!(x > 5, "centred: at {x}");
     }
 
     /// A slider of class `slim` (Word's zoom): a thin line and a knob in the words' colour where its value is, no

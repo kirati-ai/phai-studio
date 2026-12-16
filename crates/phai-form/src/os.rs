@@ -173,6 +173,18 @@ bounds = [320, 70, 70, 60]
         assert!(!code.contains("form::set_font(plain"), "a label of the form's font says nothing: {code}");
     }
 
+    /// A label's own colours (BackColor, ForeColor) and its TextAlign go to Linux as on Windows.
+    #[test]
+    fn a_label_s_own_colours_on_linux() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"Pick\"\ntitle = \"Pick\"\nsize = [300, 100]\n\n[[control]]\nkind = \"label\"\nid = \"badge\"\ntext = \"My\"\nbounds = [0, 0, 40, 26]\ntext_align = \"center\"\nback_color = \"#00758f\"\nfore_color = \"#ffffff\"\n\n[[control]]\nkind = \"label\"\nid = \"plain\"\ntext = \"Plain\"\nbounds = [0, 30, 200, 22]\nbold = true\n\n[[control]]\nkind = \"panel\"\nid = \"pane\"\nbounds = [0, 60, 200, 30]\nback_color = \"#fbeeee\"\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("let _ = phai_ui::win::set_own_style(badge, \"background: #00758f; color: #ffffff\");"), "{code}");
+        // boldness is set_font's; a pane's colour made for Windows' light theme stays the theme's on Linux
+        assert!(!code.contains("set_own_style(pane"), "{code}");
+        assert!(code.contains("phai_ui::props::text_align(badge, \"center\");"), "{code}");
+        assert!(!code.contains("set_own_style(plain") && !code.contains("text_align(plain"), "{code}");
+    }
+
     /// A row of a list double-clicked is heard on Linux (New Project's template opened); a button's DoubleClick
     /// is not yet (phai-ui-os has no double-click on a button).
     #[test]

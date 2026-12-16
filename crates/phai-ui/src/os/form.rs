@@ -89,11 +89,16 @@ pub(crate) struct Ctl {
     /// Its own font size in points (0: the form's) and boldness, as the form gives them ([`set_font`]).
     pub font_size: i32,
     pub bold: bool,
+    /// Its own CSS declarations (`background: #00758f; color: #ffffff`): its BackColor, ForeColor... as the
+    /// form gives them or the program sets them ([`set_own`]), drawn over the theme's as `#id { ... }`.
+    pub own: String,
+    /// Where its words sit (TextAlign): `center` or `right` (a class the drawn label knows), else empty.
+    pub align: &'static str,
 }
 
 impl Ctl {
     pub(crate) fn new(window: u32, kind: &str, id: &str, class: &str, text: &str, place: Place) -> Ctl {
-        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false, font_size: 0, bold: false }
+        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false, font_size: 0, bold: false, own: String::new(), align: "" }
     }
 }
 
@@ -141,6 +146,9 @@ pub(crate) struct World {
     pub defaults: HashMap<u32, (Option<u32>, Option<u32>)>,
     /// What runs work handed to a window from another thread ([`crate::os::invoke`]), by the window.
     pub invokers: HashMap<u32, (u64, Box<dyn FnMut(crate::os::invoke::Work) -> Option<crate::os::invoke::Work>>)>,
+    /// The windows whose controls' own declarations changed ([`set_own`]): their sheet is made again once, when
+    /// the window next takes what it shows ([`own_sheet`]), not at each control's.
+    pub own_changed: HashSet<u32>,
 }
 
 thread_local! {
@@ -212,6 +220,47 @@ pub(crate) fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> R {
         let mut w = w.borrow_mut();
         let at = w.at;
         f(w.lives.entry(at).or_default())
+    })
+}
+
+/// Control `h`'s own CSS declarations (`background: #00758f; color: #ffffff`), as Windows' `set_own_style`:
+/// drawn over the theme's as `#id { ... }` (a badge's colour, a pane's). Empty: the theme's look alone. Its
+/// window's sheet is made again when the window next takes what it shows, once for all that changed.
+pub(crate) fn set_own(h: HWND, decls: &str) {
+    let decls = decls.trim().trim_end_matches(';').trim();
+    // words that would end the rule or open another are not a control's own look
+    let decls = if decls.contains(['{', '}']) { "" } else { decls };
+    let Some(window) = with_ctl(h, |c| {
+        c.own = decls.to_string();
+        c.window
+    }) else {
+        return;
+    };
+    WORLD.with(|w| w.borrow_mut().own_changed.insert(window));
+}
+
+/// One of control `h`'s own declarations (`background`, `color`) set to `value` (empty: taken off), the others
+/// kept: its BackColor and ForeColor set by the program.
+pub(crate) fn set_own_decl(h: HWND, name: &str, value: &str) {
+    let Some(was) = with_ctl(h, |c| c.own.clone()) else { return };
+    let mut decls: Vec<String> = was.split(';').map(str::trim).filter(|d| !d.is_empty() && d.split(':').next().map(str::trim) != Some(name)).map(String::from).collect();
+    let value = value.trim();
+    if !value.is_empty() && !value.contains([';', '{', '}']) {
+        decls.push(format!("{name}: {value}"));
+    }
+    set_own(h, &decls.join("; "));
+}
+
+/// Window `win`'s sheet of its controls' own declarations, when they changed since it was made: None when
+/// nothing changed (the sheet it has stays). The sheet is None when no control has its own.
+pub(crate) fn own_sheet(win: u32) -> Option<Option<std::sync::Arc<phai_surface::sheet::Sheet>>> {
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        if !w.own_changed.remove(&win) {
+            return None;
+        }
+        let text: String = w.ctls.iter().filter(|c| c.window == win && !c.kind.is_empty() && !c.own.is_empty()).map(|c| format!("#{} {{ {} }}\n", c.id, c.own)).collect();
+        Some(phai_surface::sheet::layered("", &text))
     })
 }
 
