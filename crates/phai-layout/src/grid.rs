@@ -1939,7 +1939,16 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             // with a definite max track sizing function had that size and all other rows were
             // infinite" (§12.1): its rows' sum when all are definite, for its percentage block
             // sizes (WPT grid-item-inline-contribution-001).
-            let rows = self.row_estimate(g, fl.i);
+            let rows = self.row_estimate(g, fl.i).or_else(|| {
+                // A grid whose rows are subgridded: its area's estimate, for its orthogonal
+                // items (`orth_row_space`).
+                if rows_subgridded(st) {
+                    let (s, e) = self.g[g].items[fl.i].area[ROW];
+                    self.rows_space(g, s, e)
+                } else {
+                    None
+                }
+            });
             let ic = crate::sizing::intrinsic_contribution_in(tree, it.id, wm, rows.map(au));
             min_c = f(ic.min_content);
             max_c = f(ic.max_content);
@@ -2097,9 +2106,36 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         if let Some(v) = self.row_estimate(g, i) {
             return Some(v);
         }
+        let (s, e) = self.g[g].items[i].area[ROW];
+        self.rows_space(g, s, e)
+    }
+
+    /// `orth_row_space` for rows `s..e` of grid `g`; in a subgrid whose rows are its parent's,
+    /// those rows in the parent (WPT standalone-axis-size-012, 013: a nested subgrid's item).
+    fn rows_space(&self, g: usize, s: usize, e: usize) -> Option<f64> {
         let gr = &self.g[g];
+        if gr.is_subgridded(ROW) && gr.parent.is_some() {
+            let (pg, pi) = gr.parent?;
+            if gr.map[ROW] != ROW {
+                return None;
+            }
+            let n = gr.count[ROW];
+            let (s, e) = if gr.rev[ROW] { (n - e.min(n), n - s.min(n)) } else { (s, e) };
+            let ps = self.g[pg].items[pi].area[ROW].0;
+            return self.rows_space(pg, ps + s, ps + e);
+        }
+        let mut all_fixed = Some(0.0);
+        for t in (s..e).filter(|&t| !gr.collapsed[ROW][t]) {
+            all_fixed = match (all_fixed, Track::new(gr.track_size(ROW, t), None).max) {
+                (Some(sum), MaxFn::Fixed(v)) => Some(sum + v),
+                _ => None,
+            };
+        }
+        let spanned = (s..e).filter(|&t| !gr.collapsed[ROW][t]).count();
+        if let Some(sum) = all_fixed {
+            return Some(sum + gr.gap[ROW] * spanned.saturating_sub(1) as f64);
+        }
         let block = gr.definite[ROW]?;
-        let (s, e) = gr.items[i].area[ROW];
         let n = gr.count[ROW];
         let open = (0..n).filter(|&t| !gr.collapsed[ROW][t]).count();
         let mut fixed = 0.0;
@@ -2129,7 +2165,6 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         if own_auto {
             sum = rest + sum;
         }
-        let spanned = (s..e).filter(|&t| !gr.collapsed[ROW][t]).count();
         Some(sum + gr.gap[ROW] * spanned.saturating_sub(1) as f64)
     }
 
@@ -3094,9 +3129,24 @@ impl<'t, S: StyleSource> Grids<'t, S> {
 /// of the grid container's track sizes (including gutters) in the appropriate axis, when the
 /// grid is sized under a max-content constraint (min-content constraint)" (§5.2).
 pub(crate) fn intrinsic_grid_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+    intrinsic_grid_sizes_in(tree, id, None)
+}
+
+/// Whether a grid's rows are its parent's (`grid-template-rows: subgrid`).
+pub(crate) fn rows_subgridded<S: StyleSource>(style: &S) -> bool {
+    matches!(style.grid_template_rows(), GridTemplate::Subgrid(_))
+}
+
+/// The same for a grid whose rows are its parent's and whose area there is `rows` tall (an
+/// estimate, §12.1), when it is sized as an item of the parent's other axis: its rows' space
+/// is that area, which its orthogonal items size themselves in (WPT standalone-axis-size-012).
+pub(crate) fn intrinsic_grid_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, rows: Option<f64>) -> IntrinsicSizes {
     let style = tree.style(id);
     let wm = style.writing_mode();
-    let sizes = style_sizes(style, wm);
+    let mut sizes = style_sizes(style, wm);
+    if let Some(r) = rows.filter(|_| rows_subgridded(style)) {
+        sizes.base[ROW] = Some(r);
+    }
     // The initial containing block the tree was last laid out in: an orthogonal item sizes
     // itself in it when its rows are not definite (css-writing-modes-4 §7.3), never in 0 x 0
     // (WPT grid-size-with-orthogonal-child-001: each word on a line of its own).

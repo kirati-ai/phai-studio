@@ -519,6 +519,9 @@ pub(crate) fn intrinsic_contribution_in<S: StyleSource>(tree: &BoxTree<S>, id: N
     let mut content: Option<IntrinsicSizes> = None;
     let own = |tree: &BoxTree<S>| match (cb_block, &node.kind) {
         (Some(b), _) if node.foreign => crate::host::foreign_intrinsic_sizes_in(tree, id, b),
+        (Some(b), NodeKind::Container) if style.display_inner() == crate::style::DisplayInner::Grid && crate::grid::rows_subgridded(style) => {
+            crate::grid::intrinsic_grid_sizes_in(tree, id, Some(b.to_f64_px()))
+        }
         (Some(b), NodeKind::Replaced(natural)) if !style.writing_mode().is_orthogonal_to(cb_wm) => {
             let own_wm = style.writing_mode();
             let bm = BoxModel::resolve(style, own_wm, None);

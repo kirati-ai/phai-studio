@@ -443,3 +443,24 @@ fn an_orthogonal_foreign_grid_item_sizes_itself_in_the_grids_definite_height() {
     let r = s.layout(800, 600);
     assert_eq!((r[&g].2, r[&it].2), (100.0, 100.0));
 }
+
+#[test]
+fn an_orthogonal_item_in_a_nested_subgrid_sizes_itself_in_the_parents_rows() {
+    // standalone-axis-size-012: grid (min-content) > subgrid (columns subgridded, 100 px tall,
+    // four 1fr rows) > subgrid (rows subgridded) > a vertical item of four 25 px words: the
+    // first row is 25, four lines 25 across, the grid 100 wide.
+    let vrl = WritingMode::new(BlockFlow::VerticalLr, Direction::Ltr);
+    let grid = |s: Style| Style { display_inner: DisplayInner::Grid, ..s };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid(Style { width: Size::MinContent, ..Style::default() }));
+    s.tree.append_child(s.root, g);
+    let a = s.tree.add_container(grid(Style { height: Size::px(100), grid_template_columns: GridTemplate::subgrid(vec![]), grid_template_rows: GridTemplate::sizes(&[TrackSize::fr(1.0); 4]), ..Style::default() }));
+    s.tree.append_child(g, a);
+    let b = s.tree.add_container(grid(Style { grid_template_rows: GridTemplate::subgrid(vec![]), ..Style::default() }));
+    s.tree.append_child(a, b);
+    let it = s.tree.add_foreign(Style { writing_mode: vrl, ..Style::default() });
+    s.tree.append_child(b, it);
+    s.host.boxes.insert(it, Words { words: 4, word: 25, line: 25 });
+    let r = s.layout(800, 600);
+    assert_eq!((r[&g].2, r[&it].2), (100.0, 100.0));
+}
