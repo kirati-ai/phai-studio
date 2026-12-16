@@ -478,3 +478,31 @@ fn a_ratio_item_with_a_percentage_height_in_an_auto_row_stretches_inline() {
         assert_eq!((l.r(c).2, l.r(c).3), want, "{js:?}");
     }
 }
+
+#[test]
+fn a_replaced_item_without_a_ratio_is_not_stretched_by_normal() {
+    // WPT grid-item-no-aspect-ratio-stretch-1: an `<svg>` with no size and no ratio in a
+    // 350 x 250 area: 300 x 150 (the default object size) under `normal`, stretched only in the
+    // axes whose self-alignment says `stretch`.
+    let none = NaturalSize { width: None, height: None, ratio: None };
+    let st = SelfAlignment::new(SelfPosition::Stretch);
+    let cases = [(st, st, (350.0, 250.0)), (SelfAlignment::new(SelfPosition::Normal), st, (300.0, 250.0)), (st, SelfAlignment::new(SelfPosition::Normal), (350.0, 150.0)), (SelfAlignment::new(SelfPosition::Normal), SelfAlignment::new(SelfPosition::Normal), (300.0, 150.0))];
+    for (js, al, want) in cases {
+        let mut t = T::root();
+        let gid = t.add(t.root, Style { width: Size::px(350), height: Size::px(250), ..g(&[AUTO], &[AUTO]) });
+        let c = t.add_replaced(gid, Style { justify_self: js, align_self: al, ..Style::default() }, none);
+        let l = t.layout800();
+        assert_eq!((l.r(c).2, l.r(c).3), want, "{js:?} {al:?}");
+    }
+}
+
+#[test]
+fn a_replaced_item_with_a_percentage_height_in_an_intrinsic_row_keeps_its_width() {
+    // WPT replaced-element-016: rows min-content; a 100 x 100 canvas `block-size: 100%` is
+    // 100 x 100 (not stretched to the grid's width).
+    let mut t = T::root();
+    let gid = t.add(t.root, g(&[], &[TrackSize::MIN_CONTENT]));
+    let c = t.add_replaced(gid, Style { height: Size::percent(100.0), ..Style::default() }, NaturalSize::px(100, 100));
+    let l = t.layout800();
+    assert_eq!((l.r(c).2, l.r(c).3), (100.0, 100.0));
+}

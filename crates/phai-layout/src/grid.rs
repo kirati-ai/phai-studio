@@ -2365,10 +2365,18 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             // percentage of rows not all fixed: that percentage behaves as auto while the
             // columns are sized (§6.2 "sized as for align-self: stretch" when nothing fixes the
             // other axis; WPT grid-item-aspect-ratio-justify-self-001, `height: 100%` in an
-            // auto row: 24 x 48 in a 24px-wide area).
+            // auto row: 24 x 48 in a 24px-wide area). Not a replaced item: a canvas
+            // `height: 100%` in an auto row keeps its own width (replaced-element-016,
+            // grid-item-percentage-quirk-001).
+            // A replaced item is sized as `start` under `normal` even without a ratio (its
+            // natural or default object size: WPT grid-item-no-aspect-ratio-stretch-1, an
+            // `<svg>` stays 300 x 150 in a 350 x 250 area).
             SelfPosition::Normal | SelfPosition::Auto => {
-                !has_ratio
-                    || (k == COL && matches!(sizing.block, Size::Percent(_) | Size::Calc(..)) && {
+                (!has_ratio && !matches!(tree.kind(it.id), NodeKind::Replaced(_)))
+                    || (k == COL
+                        && !matches!(tree.kind(it.id), NodeKind::Replaced(_))
+                        && matches!(sizing.block, Size::Percent(_) | Size::Calc(..))
+                        && {
                         let (s, e) = it.area[ROW];
                         let gr = &self.g[g];
                         (s..e).any(|t| {
