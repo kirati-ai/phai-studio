@@ -59,6 +59,10 @@ pub struct VmState {
     pub step_budget: Option<u64>,
     /// Set when the script is being stopped (out of steps or memory): no handler catches.
     pub aborting: bool,
+    /// Where the stack was when the host entered the engine, and how much of it calls from
+    /// Rust into JS (getters, callbacks: each a nested loop) may use before a RangeError.
+    pub stack_base: usize,
+    pub max_stack_bytes: usize,
 }
 
 impl VmState {
@@ -167,6 +171,9 @@ impl Agent {
 
     pub fn run_script(&mut self, code: Arc<Code>) -> Result<Value, ScriptError> {
         let realm = self.vm.realm;
+        if self.vm.frames.is_empty() {
+            self.vm.stack_base = super::compile::stack_addr();
+        }
         // GlobalDeclarationInstantiation needs the code alive while it allocates: a frame holds it.
         let base = self.vm.frames.len();
         self.vm.frames.push(Frame {
@@ -501,8 +508,19 @@ impl Agent {
         Ok(())
     }
 
+    /// A RangeError when nested runs have used the stack the host allows (`max_stack_bytes`).
+    pub(crate) fn check_native_stack(&mut self) -> JsResult<()> {
+        if self.vm.stack_base != 0
+            && super::compile::stack_addr().abs_diff(self.vm.stack_base) > self.vm.max_stack_bytes
+        {
+            return Err(self.range_error("Maximum call stack size exceeded"));
+        }
+        Ok(())
+    }
+
     /// [[Call]] of an ECMAScript function from Rust: a nested run of the loop.
     pub(crate) fn call_function(&mut self, f: ObjRef, this: Value, args: &[Value]) -> JsResult<Value> {
+        self.check_native_stack()?;
         let base = self.vm.frames.len();
         self.enter_function(f, this, args.to_vec(), Value::Undefined, None)?;
         self.run(base)
@@ -510,6 +528,7 @@ impl Agent {
 
     /// [[Construct]] of an ECMAScript function from Rust.
     pub(crate) fn construct_function(&mut self, f: ObjRef, args: &[Value], new_target: ObjRef) -> JsResult<Value> {
+        self.check_native_stack()?;
         let base = self.vm.frames.len();
         let this = self.ordinary_create_from_constructor(new_target)?;
         self.enter_function(f, Value::Undefined, args.to_vec(), Value::Object(new_target), Some(this))?;

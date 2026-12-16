@@ -224,3 +224,38 @@ fn fuzz_never_panics() {
         let _ = run_both(&s);
     }
 }
+
+/// จ2: code nested as deep as the parser takes is compiled or refused, and calls from Rust into
+/// JS that nest without end stop with a RangeError: never a stack overflow, on a 1 MiB thread.
+#[test]
+fn deep_code_and_deep_native_calls_end_cleanly() {
+    let t = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(|| {
+            let mut out = Vec::new();
+            for (open, mid, close) in [("(", "1", ")"), ("[", "1", "]"), ("- ", "1", ""), ("a?", "1", ":0"), ("function f(){", "", "}"), ("{", "", "}"), ("x=>", "1", ""), ("[", "a", "]=[1]")] {
+                for depth in [50, 200, 500, 2_000, 20_000] {
+                    let src = format!("var a; {}{}{}", open.repeat(depth), mid, close.repeat(depth));
+                    let mut agent = phai_javascript::runtime::Agent::new();
+                    let r = agent.eval_script(&src);
+                    let why = match &r {
+                        Ok(_) => "ran".to_string(),
+                        Err(phai_javascript::vm::interp::ScriptError::Syntax(e)) => format!("parser: {}", e.message),
+                        Err(phai_javascript::vm::interp::ScriptError::Unsupported(u)) => format!("compiler: {u}"),
+                        Err(e) => format!("{e:?}").chars().take(60).collect(),
+                    };
+                    out.push(format!("{open} x{depth}: {why}"));
+                }
+            }
+            // A getter that reads itself: nested runs of the loop, each a Rust call.
+            let mut agent = phai_javascript::runtime::Agent::new();
+            let r = agent.eval_script("var o = { get x() { return this.x } }; try { o.x; 'no' } catch (e) { e instanceof RangeError }");
+            out.push(format!("getter: {:?}", r.map(|v| matches!(v, phai_javascript::runtime::Value::Bool(true)))));
+            out
+        })
+        .unwrap();
+    let out = t.join().expect("no stack overflow");
+    eprintln!("{out:#?}");
+    assert!(out.iter().any(|l| l.ends_with("ran")), "{out:?}");
+    assert_eq!(out.last().unwrap(), "getter: Ok(true)", "{out:?}");
+}

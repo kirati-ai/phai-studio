@@ -76,6 +76,17 @@ pub struct Builder<'h> {
     pub(crate) completion: bool,
     /// Short-circuit jumps of the optional chains being compiled, innermost last.
     pub(crate) optional_shorts: Vec<Vec<Patch>>,
+    /// Where the stack was when compiling began (nested functions inherit it): the compiler
+    /// recurses over the tree, so it stops before [`MAX_COMPILE_STACK`] bytes are used.
+    pub(crate) stack_base: usize,
+}
+
+/// The most stack the compiler uses before it refuses the code as nested too deeply.
+pub const MAX_COMPILE_STACK: usize = 512 * 1024;
+
+pub(crate) fn stack_addr() -> usize {
+    let x = 0u8;
+    std::hint::black_box(&x) as *const u8 as usize
 }
 
 impl<'h> Builder<'h> {
@@ -97,6 +108,7 @@ impl<'h> Builder<'h> {
             pending_labels: Vec::new(),
             completion: matches!(kind, CodeKind::Script | CodeKind::Eval),
             optional_shorts: Vec::new(),
+            stack_base: stack_addr(),
         }
     }
 
@@ -258,7 +270,16 @@ impl<'h> Builder<'h> {
         Ok(())
     }
 
+    /// Refuses code nested so deeply that compiling it would run out of stack.
+    pub(crate) fn guard(&self) -> CResult<()> {
+        if stack_addr().abs_diff(self.stack_base) > MAX_COMPILE_STACK {
+            return unsupported("the code is nested too deeply to compile");
+        }
+        Ok(())
+    }
+
     pub(crate) fn statement(&mut self, s: &Stmt) -> CResult<()> {
+        self.guard()?;
         self.mark_position(s.span);
         let labels = std::mem::take(&mut self.pending_labels);
         match &s.kind {
@@ -989,7 +1010,8 @@ impl<'h> Builder<'h> {
 
     /// The same, with the name NamedEvaluation or a property key gives it (when it has none).
     pub(crate) fn compile_function_named(&mut self, f: &Function, kind: CodeKind, name: Option<&str>) -> CResult<u32> {
-        let code = compile_function(self.heap, f, kind, name)?;
+        let base = self.stack_base;
+        let code = compile_function_at(self.heap, f, kind, name, base)?;
         self.functions.push(Arc::new(code));
         Ok(self.functions.len() as u32 - 1)
     }
@@ -1039,11 +1061,17 @@ fn function_decls(heap: &mut Heap, params: &Params, body: &[Stmt], arrow: bool) 
 
 /// Compiles one function (declaration, expression or method) to its Code.
 pub fn compile_function(heap: &mut Heap, f: &Function, kind: CodeKind, given_name: Option<&str>) -> CResult<Code> {
+    compile_function_at(heap, f, kind, given_name, stack_addr())
+}
+
+fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name: Option<&str>, base: usize) -> CResult<Code> {
     if f.is_async || f.is_generator {
         return unsupported("generators and async functions (จ4)");
     }
     let mut decls = function_decls(heap, &f.params, &f.body, false);
     let mut b = Builder::new(heap, kind, f.strict);
+    b.stack_base = base;
+    b.guard()?;
     b.parameters(&f.params)?;
     b.emit(Op::BodyStart);
     // Top-level functions of the body are made by BodyStart (FDI step 36).
@@ -1066,7 +1094,7 @@ pub fn compile_function(heap: &mut Heap, f: &Function, kind: CodeKind, given_nam
 }
 
 /// Compiles an arrow function.
-pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>) -> CResult<Code> {
+pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>, base: usize) -> CResult<Code> {
     if a.is_async {
         return unsupported("async arrow functions (จ4)");
     }
@@ -1076,6 +1104,8 @@ pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>) -> CR
     };
     let decls = function_decls(heap, &a.params, body_stmts, true);
     let mut b = Builder::new(heap, CodeKind::Arrow, a.strict);
+    b.stack_base = base;
+    b.guard()?;
     b.parameters(&a.params)?;
     b.emit(Op::BodyStart);
     let mut decls = decls;

@@ -195,6 +195,8 @@ impl Agent {
             realm: crate::vm::interp::Realm { global_object, global_env },
             step_budget: None,
             aborting: false,
+            stack_base: 0,
+            max_stack_bytes: 512 * 1024,
         };
         let mut agent = Agent { heap, symbols, intrinsics, names, root_shape, native_depth: 0, vm };
         // %ThrowTypeError%: "length" 0, "name" "", both frozen; not extensible (10.2.4.1).
@@ -311,6 +313,7 @@ impl Agent {
             _ => None,
         };
         let Some(n) = native else { return Err(self.type_error("not a function")) };
+        self.check_native_stack()?;
         if self.native_depth >= MAX_NATIVE_DEPTH {
             return Err(self.range_error("too much recursion"));
         }

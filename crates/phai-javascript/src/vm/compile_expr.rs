@@ -82,6 +82,7 @@ enum Target<'a> {
 
 impl<'h> Builder<'h> {
     pub(crate) fn expr(&mut self, e: &Expr) -> CResult<()> {
+        self.guard()?;
         match &e.kind {
             ExprKind::Ident(id) => {
                 let c = self.name_const(&id.name);
@@ -241,7 +242,8 @@ impl<'h> Builder<'h> {
     }
 
     fn arrow_expr(&mut self, a: &Arrow, name: Option<&str>) -> CResult<()> {
-        let code = super::compile::compile_arrow(self.heap, a, name)?;
+        let base = self.stack_base;
+        let code = super::compile::compile_arrow(self.heap, a, name, base)?;
         self.functions.push(std::sync::Arc::new(code));
         let idx = self.functions.len() as u32 - 1;
         self.emit(Op::Closure(idx));
@@ -738,6 +740,7 @@ impl<'h> Builder<'h> {
     /// Binds the value on the stack (and pops it) to a pattern (13.15.5, 14.3.3, 8.6.2-3):
     /// `Init` initializes declared bindings, `Put` assigns (var declarations, assignment patterns).
     pub(crate) fn destructure(&mut self, p: &Pattern, mode: BindMode) -> CResult<()> {
+        self.guard()?;
         match &p.kind {
             PatKind::Ident(id) => {
                 let c = self.name_const(&id.name);
