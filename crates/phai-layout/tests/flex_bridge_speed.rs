@@ -47,8 +47,8 @@ impl LayoutHost for Host {
         });
         HostLayoutOutput { content_block_size: block, first_baseline: Some(px(16)), last_baseline: Some(block - px(4)) }
     }
-    fn wants_prepare(&self) -> bool {
-        true
+    fn prepare_from(&self) -> usize {
+        64
     }
     fn prepare(&self, requests: &[(NodeId, HostLayoutInput)]) {
         for (node, input) in requests {
@@ -131,4 +131,39 @@ fn a_width_change_asks_the_host_once_per_item() {
     assert!(i1 as usize <= n && i2 as usize <= n);
     // All of them told to the host ahead, so it could lay them out at once.
     assert_eq!((p1, p2), (l1, l2));
+}
+
+/// The relayout page's row (tests/layout-speed/relayout.html): three items, the middle one's width
+/// changed again and again. What one such layout costs phai-layout itself (the host's work aside),
+/// to set beside Servo's own flex layout of the same row (16 us a change, 2026-12-16).
+#[test]
+fn a_small_row_laid_out_again() {
+    let (mut tree, host) = tree(3);
+    let rounds = std::env::var("PHAI_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000u32);
+    lay(&tree, &host, 800);
+    let start = std::time::Instant::now();
+    for i in 0..rounds {
+        let mut style = tree.style(NodeId(2)).clone();
+        style.width = Size::px(60 + (i % 40) as i32);
+        tree.set_style(NodeId(2), style);
+        let r = lay(&tree, &host, 800);
+        assert!(r.fragment.size.block > px(0));
+    }
+    let each = start.elapsed() / rounds;
+    // The container alone again (its items kept), and nothing changed at all.
+    let start = std::time::Instant::now();
+    for _ in 0..rounds {
+        tree.mark_dirty(NodeId(0));
+        lay(&tree, &host, 800);
+    }
+    let container = start.elapsed() / rounds;
+    let start = std::time::Instant::now();
+    for _ in 0..rounds {
+        lay(&tree, &host, 800);
+    }
+    let kept = start.elapsed() / rounds;
+    eprintln!(
+        "small row laid out again: {each:?} a layout, the container alone {container:?}, all kept {kept:?} ({} host layouts in all)",
+        host.layouts.get()
+    );
 }

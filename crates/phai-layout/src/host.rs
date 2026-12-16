@@ -69,10 +69,11 @@ pub trait LayoutHost {
     /// may call this more than once for a box (measuring, then the final layout) and gives
     /// back only sizes, so the host matches its kept results to the final fragment's size.
     fn layout(&self, node: NodeId, input: &HostLayoutInput) -> HostLayoutOutput;
-    /// Whether the host takes [`LayoutHost::prepare`]: without it phai-layout does not work out
-    /// what it would ask.
-    fn wants_prepare(&self) -> bool {
-        false
+    /// The fewest layouts worth telling [`LayoutHost::prepare`] about at once: below it phai-layout
+    /// does not work out what it would ask (a host that lays them out on several threads gains
+    /// nothing from a handful, and the asking costs). `usize::MAX`, the default: never.
+    fn prepare_from(&self) -> usize {
+        usize::MAX
     }
     /// The layouts phai-layout is about to ask for, none depending on another's result (a flex
     /// container's items at their used main sizes, css-flexbox-1 §9.4 step 7): the host may lay
@@ -137,14 +138,12 @@ pub(crate) fn layout_foreign<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, spac
 }
 
 /// Tell the host the layouts of foreign boxes about to be asked for, each under `space` and its
-/// imposed sizes (`LayoutHost::prepare`): only those not kept already, and only when the host
-/// takes them and there are two or more.
+/// imposed sizes (`LayoutHost::prepare`): only those not kept already, and only when there are
+/// as many as the host takes (`LayoutHost::prepare_from`, and two at least).
 pub(crate) fn prepare_foreign<S: StyleSource>(tree: &BoxTree<S>, space: &ConstraintSpace, requests: &[(NodeId, SizeOverride)]) {
-    if requests.len() < 2 {
-        return;
-    }
     with_host(tree, |h| {
-        if !h.wants_prepare() {
+        let from = h.prepare_from().max(2);
+        if requests.len() < from {
             return;
         }
         let mut inputs = Vec::with_capacity(requests.len());
@@ -163,7 +162,7 @@ pub(crate) fn prepare_foreign<S: StyleSource>(tree: &BoxTree<S>, space: &Constra
                 inputs.push((*id, i));
             }
         }
-        if inputs.len() >= 2 {
+        if inputs.len() >= from {
             h.prepare(&inputs);
         }
     });
