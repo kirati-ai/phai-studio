@@ -491,8 +491,8 @@ fn a_grid_s_methods_over_many_rows() {
     use phai_ui::ctl::Grid;
     main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
     let mut os = phai_ui_os::Os::new();
-    // the grid's handle, as the form made it (the one control 624 x 168)
-    let h = (1..200).map(phai_ui::win::HWND).find(|h| phai_ui::ctl::Control::client_size(Grid(*h)) == (624, 168)).expect("the grid's handle");
+    // the grid's handle, as the form made it (the one control 436 x 168)
+    let h = (1..200).map(phai_ui::win::HWND).find(|h| phai_ui::ctl::Control::client_size(Grid(*h)) == (436, 168)).expect("the grid's handle");
     let g = Grid(h);
     // a hundred thousand rows: filled at once, only those in view drawn
     let t = std::time::Instant::now();
@@ -557,4 +557,80 @@ fn a_grid_s_methods_over_many_rows() {
     os.as_program(|| g.set_cell(0, 1, "แก้"));
     os.as_program(|| g.set_page(0));
     assert_eq!(g.all_rows()[50][1], "แก้", "a change on a page kept in every row");
+}
+
+#[test]
+fn a_tree_of_accounts() {
+    use phai_ui::ctl::TreeView;
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let mut os = phai_ui_os::Os::new();
+    let t = *os.form().get("accounts").expect("the tree");
+    assert_eq!(t.kind, phai_surface::Kind::List, "TreeView: phai-surface's list, no header");
+    let words = |os: &phai_ui_os::Os| first_words(os, "accounts");
+    assert_eq!(words(&os), ["บัญชีธนาคาร", "ออมทรัพย์", "กระแสรายวัน", "บัตร", "บัตรเครดิต"], "the form's lines, opened (ExpandAll)");
+    let l = &os.live().lists["accounts"];
+    assert!(l.columns.is_empty() && phai_surface::list::head_h(l) == 0, "no header");
+    assert_eq!((l.rows[0].depth, l.rows[1].depth, l.rows[0].fold, l.rows[1].fold), (0, 1, Some(true), None));
+    let r = rect_of(&os, "accounts");
+    let row = |os: &phai_ui_os::Os, i: usize| {
+        let l = &os.live().lists["accounts"];
+        phai_surface::list::geo(r, l).cell(l.top, i)
+    };
+    // a node clicked: AfterSelect, the program reads its words
+    let c = row(&os, 2);
+    phai_ui::drawn::click(&mut os, c.x + 90, c.y + c.h / 2);
+    assert_eq!(os.live().text["status"], "กระแสรายวัน");
+    assert_eq!(os.live().text["account"], "กระแสรายวัน");
+    picture(&mut os, "tree-1");
+    // its ▾ clicked: closed, the rows under it gone, the choice comes up to it
+    let c = row(&os, 0);
+    let first = phai_surface::list::tree_parts(&os.live().lists["accounts"], &os.live().lists["accounts"].rows[0], c, c);
+    phai_ui::drawn::click(&mut os, first.fold.x + first.fold.w / 2, first.fold.y + first.fold.h / 2);
+    assert_eq!(words(&os), ["บัญชีธนาคาร", "บัตร", "บัตรเครดิต"]);
+    assert_eq!(os.live().lists["accounts"].rows[0].fold, Some(false));
+    assert_eq!(os.live().text["status"], "บัญชีธนาคาร", "the node closed over the chosen one is chosen");
+    // a double-click on บัตร closes it too
+    let c = row(&os, 1);
+    phai_ui::drawn::click(&mut os, c.x + 90, c.y + c.h / 2);
+    phai_ui::drawn::click(&mut os, c.x + 90, c.y + c.h / 2);
+    assert_eq!(words(&os), ["บัญชีธนาคาร", "บัตร"]);
+    picture(&mut os, "tree-2-closed");
+
+    // the program's own calls, as on Windows: nodes by the thousand, made into rows once
+    let h = (1..200).map(phai_ui::win::HWND).find(|h| phai_ui::ctl::Control::client_size(TreeView(*h)) == (180, 168)).expect("the tree's handle");
+    let tv = TreeView(h);
+    let t0 = std::time::Instant::now();
+    let (top, deep) = os.as_program(|| {
+        tv.nodes_clear();
+        let top = tv.nodes_add("ทั้งหมด");
+        for i in 0..20_000 {
+            tv.nodes_add_under(top, &format!("รายการ {i}"));
+        }
+        // a tree five hundred deep
+        let mut deep = top;
+        for i in 0..500 {
+            deep = tv.nodes_add_under(deep, &format!("ชั้น {i}"));
+        }
+        (top, deep)
+    });
+    eprintln!("20,500 nodes added in {:?}", t0.elapsed());
+    assert!(t0.elapsed() < std::time::Duration::from_secs(3), "never a walk of the tree a node");
+    assert_eq!(words(&os), ["ทั้งหมด"], "closed: only the top node");
+    os.as_program(|| tv.select(deep));
+    assert_eq!(os.live().lists["accounts"].rows.len(), 1 + 20_000 + 500, "every node over it opened, so it is seen");
+    assert_eq!(os.as_program(|| tv.selected_text()), Some("ชั้น 499".to_string()));
+    assert!(os.live().lists["accounts"].top > 20_000, "scrolled to it");
+    assert_eq!(os.live().text["status"], "ชั้น 499", "AfterSelect from the program's select, as on Windows");
+    let _ = phai_ui::drawn::picture(&mut os, None);
+    assert_eq!(os.as_program(|| tv.children(top)).len(), 20_001);
+    let second = os.as_program(|| tv.children(top))[20_000];
+    os.as_program(|| tv.remove(second));
+    assert_eq!(os.live().lists["accounts"].rows.len(), 1 + 20_000, "the node and every node under it");
+    assert_eq!(os.as_program(|| tv.selected_node()), None, "the chosen one went with it");
+    assert_eq!(os.as_program(|| tv.node_text(deep)), "", "a node taken away has no words");
+    os.as_program(|| tv.collapse_all());
+    assert_eq!(words(&os), ["ทั้งหมด"]);
+    os.as_program(|| tv.set_nodes(&["ก", "  ข", "    ค", "ง"]));
+    os.as_program(|| tv.expand_all());
+    assert_eq!(os.live().lists["accounts"].rows.iter().map(|r| (r.words.as_str(), r.depth)).collect::<Vec<_>>(), [("ก", 0), ("ข", 1), ("ค", 2), ("ง", 0)]);
 }

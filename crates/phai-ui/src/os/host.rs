@@ -31,6 +31,8 @@ pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
         "tabs" => (Kind::Tabs, "pages"),
         // DataGridView: the list's details view ([`crate::os::grid`])
         "grid" => (Kind::List, ""),
+        // TreeView: the same, with no header, its rows indented ([`crate::os::tree`])
+        "tree" => (Kind::List, ""),
         _ => return None,
     })
 }
@@ -201,19 +203,26 @@ pub(crate) fn serve(ev: Ev) -> Did {
                     // a grid's SelectionChanged; its detail grids follow the row chosen
                     crate::os::grid::follow_master(h);
                     fire(h, "select");
+                } else if crate::os::tree::is_tree(h) {
+                    crate::os::tree::chosen(h);
                 } else {
                     fire(h, "change");
                 }
             }
         }
-        Ev::Part(id, hit) => {
-            if let (Some(h), phai_surface::ListHit::Head(k)) = (handle_of(&id), hit) {
-                if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "grid") {
-                    crate::os::grid::heading_clicked(h, k);
-                }
+        Ev::Part(id, hit) => match (handle_of(&id), hit) {
+            (Some(h), phai_surface::ListHit::Head(k)) if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "grid") => {
+                crate::os::grid::heading_clicked(h, k);
             }
-        }
+            // a tree's ▸ or ▾
+            (Some(h), phai_surface::ListHit::Fold(i)) if crate::os::tree::is_tree(h) => crate::os::tree::toggle_row(h, i),
+            _ => {}
+        },
         Ev::Open(id, row, col) => {
+            // a tree's node double-clicked: opened or closed
+            if let Some(h) = handle_of(&id).filter(|h| crate::os::tree::is_tree(*h)) {
+                crate::os::tree::toggle_row(h, row);
+            }
             if let Some(h) = handle_of(&id).filter(|h| crate::os::form::ctl_of(*h).is_some_and(|c| c.0 == "grid")) {
                 // a grid's cell: its box opens over the window (unless it may not be changed)
                 if let Some(d) = col.and_then(|k| crate::os::grid::cell_editor(h, row, k)) {
@@ -418,7 +427,9 @@ pub fn run_with<R: Send + 'static>(f: impl FnOnce(&mut Os) -> R + Send + 'static
     }
 }
 
+/// What the window shows, taken back from the program's side: the trees changed made into rows first.
 fn take_live() -> Live {
+    crate::os::tree::flush();
     WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default()
 }
 
@@ -460,7 +471,7 @@ impl Os {
     /// The program of the window the form made last.
     pub fn new() -> Os {
         let (form, _) = build();
-        let live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
+        let live = take_live();
         let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
         let main = main_window();
         let bar = main.and_then(crate::os::menu::bar_if_changed).or_else(|| main.and_then(crate::os::menu::bar)).unwrap_or_default();

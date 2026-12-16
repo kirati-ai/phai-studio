@@ -194,6 +194,9 @@ pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Pla
     if kind == "grid" {
         crate::os::grid::made(h);
     }
+    if kind == "tree" {
+        crate::os::tree::made(h);
+    }
     h
 }
 

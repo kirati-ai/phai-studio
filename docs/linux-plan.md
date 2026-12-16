@@ -73,7 +73,7 @@ mod main_window_ui;
   build เป็น Linux x86-64 ได้ ELF static 2,257,776 ไบต์ ใน 43 วินาที ไม่มี warning และ build เป็น Windows (phai-ui) จาก
   โค้ดเดียวกันได้ 538,624 ไบต์; เทสต์ `phai-ui-os/tests/coffee.rs` กดและพิมพ์ผ่าน `Program` ของ phai-app ครบทุกขั้น
   (ไม่มีชื่อ → กล่องข้อความ, radio กลุ่มเดียว, ปุ่มปิดระหว่างชง, timer 10 ครั้งไม่เร็วกว่า 900 ms, ล้าง) และวาดภาพแต่ละขั้น
-- **ล2 ที่ทำแล้ว** (2026-12-16/17, commit 37d7151, a60ede9, 69ea8e5, e80d6a4 และ Grid; โปรแกรมทดสอบ `phai-ui-os/tests/ledger`):
+- **ล2 ที่ทำแล้ว** (2026-12-16/17, commit 37d7151, a60ede9, 69ea8e5, e80d6a4, 9d7fb10 และ TreeView; โปรแกรมทดสอบ `phai-ui-os/tests/ledger`):
   1. **TabControl**: แท็บ class `pages` ของ phai-surface (แท็บกว้างตามคำ กรอบหน้าข้างใต้), control บนแต่ละหน้าซ่อน/แสดงตาม
      หน้า (Visible ของโปรแกรมแยกจากของหน้า), `ctl::TabControl::selected_index`/`select_tab`; event ที่โค้ดของโปรแกรมยกขึ้น
      ระหว่าง method ของมันเองรันต่อหลัง method นั้น (เดิมไม่รันเลย)
@@ -91,9 +91,14 @@ mod main_window_ui;
      (คลิกเรียง ขึ้นแล้วลง, ลากขอบขยาย), วาดเฉพาะแถวที่เห็น (แสนแถววาดเท่าสามแถว), รูปแบบคอลัมน์ (n2, ชิดขวา, ซ่อน), find,
      กรองตามคอลัมน์, master-detail, หน้าของตัวเอง (PageSize), copy_rows, CSV, xlsx; ดับเบิลคลิกเซลล์เปิดกล่องแก้คำ (OK เก็บและ
      on_change รัน, Escape ไม่เปลี่ยน; grid หรือคอลัมน์ read only ไม่เปิด); เลือกแถว = SelectionChanged (`select`)
+  6. **TreeView**: `ctl::TreeView` และ `ctl::Node` method เท่า Windows (`os/tree.rs`) วาดด้วย List แบบ Details ไม่มีคอลัมน์ (ไม่มี
+     หัว: `list::head_h`) แถวเยื้องตามชั้น ▸/▾ คลิกหรือดับเบิลคลิกเปิดปิด, เลือก = AfterSelect (`on_select`) ทั้งจากคนและจาก
+     `select` ของโค้ด, select เปิดกิ่งเหนือมันและเลื่อนให้เห็น, ปิดกิ่งเหนืออันที่เลือกแล้วเลือกกิ่งนั้นแทน, remove เอากิ่งใต้มันไปด้วย;
+     เพิ่มทีละกิ่งเป็นหมื่นทำแถวครั้งเดียวตอนหน้าต่างรับไป (20,500 กิ่ง 36 ms), ลึก 500 ชั้นเดินไม่ใช้ recursion
 - **ยังไม่ได้** (ล2 ที่เหลือ): ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
   ยังไม่มีแถบให้กด), แถวท้าย/ผลรวม (footer), ช่องติ๊กและ combo ในเซลล์, กล่อง find ของมันเอง, เลื่อนซ้ายขวาเมื่อคอลัมน์กว้างเกิน,
-  export_pdf/print_preview (รอรายงานบน Linux); TreeView (List ของ phai-surface มี depth/fold อยู่แล้ว), SplitContainer, toolbar; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
+  export_pdf/print_preview (รอรายงานบน Linux); ของ TreeView - BeforeExpand (ต้องมี event ที่มีอาร์กิวเมนต์บน Linux), ปุ่ม ← → เปิด
+  ปิดกิ่ง, ช่องติ๊ก, ลากวาง; SplitContainer, toolbar; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
   (Phai Desktop ใน VM); ตัวติดตั้ง Studio ยังไม่มี phai-ui-os และ phai-app (ใช้ได้จาก repository นี้)
 - phai-app ยังอยู่ใน phai-os (ใช้ phai-wayland, phai-display, phai-input ของ phai-os และ session อื่นกำลังแก้ win.rs อยู่):
   phai-ui-os ใช้ด้วย path แบบที่ phai-data ใช้ phai-ssh; ย้ายเข้า Studio เมื่อเจ้านายสั่ง

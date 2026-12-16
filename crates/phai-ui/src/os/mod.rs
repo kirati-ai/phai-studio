@@ -8,7 +8,7 @@
 //! calls in the code Studio writes, its `events.rs`, and phai-ui's `text.rs` and `convert.rs` themselves.
 //! Step ล1: the window, labels, buttons, text boxes, check boxes, round choices, lists, combos, panels, progress,
 //! pictures, a status bar, message boxes and timers. Step ล2: pages (TabControl), the menu bar and context
-//! menus, dialogs that wait for their answer, files and folders asked for, grids (DataGridView).
+//! menus, dialogs that wait for their answer, files and folders asked for, grids (DataGridView), trees (TreeView).
 
 pub mod app;
 pub mod components;
@@ -24,5 +24,6 @@ pub mod menu;
 pub mod popup;
 pub use host::{run_with, Os};
 pub mod prelude;
+pub mod tree;
 pub use crate::text;
 pub mod win;

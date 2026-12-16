@@ -91,11 +91,20 @@ anchor = "left bottom"
 on_click = "settings_clicked"
 
 [[control]]
+kind = "tree"
+id = "accounts"
+bounds = [8, 358, 180, 168]
+anchor = "left bottom"
+items = ["บัญชีธนาคาร", "  ออมทรัพย์", "  กระแสรายวัน", "บัตร", "  บัตรเครดิต"]
+expand_all = true
+on_select = "account_chosen"
+
+[[control]]
 kind = "grid"
 id = "entries"
-bounds = [8, 358, 624, 168]
+bounds = [196, 358, 436, 168]
 anchor = "left right bottom"
-columns = [["รายการ", 220], ["วันที่", 110], ["จำนวน", 110]]
+columns = [["รายการ", 160], ["วันที่", 110], ["จำนวน", 110]]
 on_change = "entry_edited"
 events = { selection_changed = "entry_chosen" }
 

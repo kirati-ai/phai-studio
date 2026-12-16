@@ -37,6 +37,7 @@ pub fn on_os(kind: Kind) -> bool {
             | Kind::SaveFile
             | Kind::FolderDialog
             | Kind::Grid
+            | Kind::Tree
     )
 }
 
@@ -98,6 +99,14 @@ events = { selection_changed = "order_chosen" }
 kind = "tree"
 id = "folders"
 bounds = [0, 0, 100, 100]
+items = ["งาน", "  เอกสาร", "ตลาด"]
+expand_all = true
+on_select = "folder_chosen"
+
+[[control]]
+kind = "split"
+id = "halves"
+bounds = [0, 0, 300, 100]
 
 [[control]]
 kind = "statusbar"
@@ -137,11 +146,16 @@ dock = "bottom"
         assert!(code.contains("phai_ui::ctl::Grid(orders).set_page_size(25);"));
         assert!(code.contains("form::on(ui.orders.hwnd(), \"input\", call(&me, |e: &mut E, ui: &MainWindowUi| e.order_edited(ui)));"), "{code}");
         assert!(code.contains("form::on(ui.orders.hwnd(), \"select\", call(&me, |e: &mut E, ui: &MainWindowUi| e.order_chosen(ui)));"), "{code}");
-        assert!(!code.contains("folders"), "a tree is not on Linux yet");
+        // a tree: its nodes from the form's lines, opened, a node chosen
+        assert!(code.contains("pub folders: phai_ui::ctl::TreeView,"));
+        assert!(code.contains("phai_ui::tree::set_lines(folders, &[\"งาน\", \"  เอกสาร\", \"ตลาด\"]);"), "{code}");
+        assert!(code.contains("phai_ui::ctl::TreeView(folders).expand_all();"));
+        assert!(code.contains("form::on(ui.folders.hwnd(), \"change\", call(&me, |e: &mut E, ui: &MainWindowUi| e.folder_chosen(ui)));"), "{code}");
+        assert!(!code.contains("halves"), "a split container is not on Linux yet");
         assert!(code.contains("phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));"), "the menu bar, drawn by Phai");
         assert!(code.contains("\"exit\" => e.exit(ui),"), "its item's method");
         assert!(!code.contains("phai_ui::win::el"), "nothing of a web page");
-        assert_eq!(left_out(&f), ["folders (tree)"]);
+        assert_eq!(left_out(&f), ["halves (split)"]);
         // the web's own code is as it was
         let web = crate::web::generate(&f);
         assert!(web.contains("on a web page") && !web.contains("form::run();") && web.contains("phai_ui::menu::menu_bar"));

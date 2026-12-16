@@ -476,6 +476,16 @@ pub const PERSON_GAP: i32 = 12;
 pub const MORE_W: i32 = 32;
 /// A details view's header's height, and its rows'.
 pub const HEAD_H: i32 = 30;
+
+/// The height of `l`'s header: a details view's with columns; none without them (a tree, as Windows'
+/// TreeView: its rows from the top) or in another view.
+pub fn head_h(l: &List) -> i32 {
+    if l.view == View::Details && !l.columns.is_empty() {
+        HEAD_H
+    } else {
+        0
+    }
+}
 pub const DETAIL_H: i32 = 28;
 
 /// Where a click lands in a list.
@@ -518,7 +528,7 @@ pub struct Geo {
 pub fn geo(r: Rect, l: &List) -> Geo {
     let (cw, ch, head, down) = match l.view {
         View::Rows => (r.w, row_height(l), 0, false),
-        View::Details => (r.w, DETAIL_H, HEAD_H, false),
+        View::Details => (r.w, DETAIL_H, head_h(l), false),
         View::Icons(px) => {
             let px = px.clamp(16, 256);
             ((px + 28).max(96), px + 14 + 36, 0, false)
@@ -816,7 +826,7 @@ fn bar_shown(r: Rect, l: &List) -> bool {
 
 /// Where (x, y) lands in the list's place `r`: a header, a row, a row's "…" or its button.
 pub fn hit_part(r: Rect, l: &List, x: i32, y: i32) -> Option<ListHit> {
-    if l.view == View::Details && r.contains(x, y) && y < r.y + HEAD_H {
+    if l.view == View::Details && r.contains(x, y) && y < r.y + head_h(l) {
         let cols = column_rects(r, l);
         for (k, c) in cols.iter().enumerate() {
             if (x - c.right()).abs() <= 3 && k + 1 < cols.len() {
@@ -1153,13 +1163,13 @@ fn light(p: &mut dyn Painter, r: Rect, radius: f32, focused: bool, t: &Theme) {
 /// list has the keyboard), and a thin bar when there are more rows than fit. With no rows, `empty`
 /// (the control's words: what to say when there is nothing) quietly.
 pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, t: &Theme) {
-    if l.view == View::Details {
+    if head_h(l) > 0 {
         draw_head(p, r, l, t);
     }
     if l.rows.is_empty() {
         if !empty.is_empty() {
             let s = fit(p, empty, 14.0, false, r.w as f32);
-            let y = r.y + if l.view == View::Details { HEAD_H } else { 0 };
+            let y = r.y + head_h(l);
             p.text(&s, 14.0, r.x + 4, y + 24, t.dim, false);
         }
         return;
@@ -1238,6 +1248,7 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
     let end = (l.top + g.fit() + g.per).min(l.rows.len());
     let cols = if l.view == View::Details { column_rects(r, l) } else { Vec::new() };
     let bar = bar_shown(r, l);
+    let (tree, boxes) = if l.view == View::Details { tree_and_boxes(l) } else { (false, false) };
     for i in l.top..end {
         let row = &l.rows[i];
         let c = g.cell(l.top, i);
@@ -1327,7 +1338,7 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                 }
                 let first = cols.first().copied().unwrap_or(Rect::new(c.x, c.y, w, c.h));
                 // a tree's row: indented, its ▸ or ▾, its tick box, then the picture
-                let parts = tree_parts(l, row, c, first);
+                let parts = tree_parts_as(tree, boxes, row, c, first);
                 if let Some(open) = row.fold {
                     draw_fold(p, parts.fold, open, t);
                 }
@@ -1386,8 +1397,17 @@ pub struct TreeParts {
 /// 2026-12-09: "เอาปุ่มติ๊ก ไปไว้ถัดจาก folder"), the room for one kept in every row when any row
 /// has one so pictures line up; the indent stops where the words would have no room left.
 pub fn tree_parts(l: &List, row: &Row, c: Rect, first: Rect) -> TreeParts {
-    let tree = l.rows.iter().any(|r| r.fold.is_some() || r.depth > 0);
-    let boxes = !check_column(l) && l.rows.iter().any(|r| r.check.is_some());
+    let (tree, boxes) = tree_and_boxes(l);
+    tree_parts_as(tree, boxes, row, c, first)
+}
+
+/// Whether `l` is a tree (a row folds or is indented) and has tick boxes beside its pictures: looked at
+/// once for all the rows drawn, never once a row (a tree of a hundred thousand rows).
+fn tree_and_boxes(l: &List) -> (bool, bool) {
+    (l.rows.iter().any(|r| r.fold.is_some() || r.depth > 0), !check_column(l) && l.rows.iter().any(|r| r.check.is_some()))
+}
+
+fn tree_parts_as(tree: bool, boxes: bool, row: &Row, c: Rect, first: Rect) -> TreeParts {
     let fold = fold_rect(c, row.depth);
     let mut left = if tree { fold.right() + 2 } else { c.x };
     left = left.min(first.right() - 60 - if boxes { 22 } else { 0 }).max(c.x);
@@ -2070,6 +2090,23 @@ mod tests {
         assert_eq!((size("a"), size("73 KB"), size("ขนาด")), (12.0, 11.5, 11.0));
         l.font = 2.0;
         assert_eq!(words_size(&l), 8.0, "never too small to read");
+    }
+
+    #[test]
+    fn a_details_view_with_no_columns_has_no_header() {
+        // Windows' TreeView: its rows from the top, a click there is a row, not a heading
+        let mut l = List::new(vec![Row::new("1", "งาน").fold(true), Row::new("2", "เอกสาร").depth(1)]);
+        l.view = View::Details;
+        let r = Rect::new(0, 0, 200, 100);
+        assert_eq!(head_h(&l), 0);
+        assert_eq!(geo(r, &l).cell(0, 0).y, 0);
+        assert_eq!(hit_part(r, &l, 100, 5), Some(ListHit::Row(0)));
+        assert_eq!(hit_part(r, &l, 100, DETAIL_H + 5), Some(ListHit::Row(1)));
+        l.columns = vec![Column::new("ชื่อ", 0)];
+        assert_eq!(head_h(&l), HEAD_H, "with columns: the header, as before");
+        assert_eq!(hit_part(r, &l, 100, 5), Some(ListHit::Head(0)));
+        l.view = View::Rows;
+        assert_eq!(head_h(&l), 0);
     }
 
     #[test]

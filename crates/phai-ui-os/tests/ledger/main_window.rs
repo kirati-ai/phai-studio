@@ -14,6 +14,13 @@ impl MainWindowEvents for MainWindow {
         ui.entries.fill(&rows);
     }
 
+    fn account_chosen(&mut self, ui: &MainWindowUi) {
+        if let Some(name) = ui.accounts.selected_text() {
+            ui.account.set_text(&name);
+            ui.status.set_part_text(0, &name);
+        }
+    }
+
     fn entry_chosen(&mut self, ui: &MainWindowUi) {
         if let Some(r) = ui.entries.selected_row() {
             ui.status.set_part_text(0, &ui.entries.cell(r, 0));

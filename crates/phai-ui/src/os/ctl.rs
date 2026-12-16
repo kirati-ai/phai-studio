@@ -6,6 +6,7 @@ use crate::os::form::{ctl_of, rows, with_ctl, with_live, WORLD};
 use crate::os::win::HWND;
 
 pub use crate::os::components::{FolderBrowserDialog, OpenFileDialog, SaveFileDialog};
+pub use crate::os::tree::Node;
 
 /// Whether a kind is typed into (its words are what is typed).
 fn typed_in(kind: &str) -> bool {
@@ -226,6 +227,10 @@ control!(
 control!(
     /// WinForms' DataGridView: rows of cells under a header of columns (its methods: `crate::os::grid`).
     Grid
+);
+control!(
+    /// WinForms' TreeView: nodes under nodes, opened and closed (its methods: `crate::os::tree`).
+    TreeView
 );
 
 impl TabControl {
