@@ -221,7 +221,7 @@ To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 สองส่วน สองสัญญา / Two parts, two licenses - see [LICENSE](LICENSE). © 2026 Phai Family by Monrak Net (Kirati Kittikhun).
 
-- **ไลบรารีที่ติดไปกับโปรแกรมของเรา** (phai-ui, phai-data, phai-web, phai-chart, phai-pack, phai-gzip, ตัวติดตั้ง): **MIT** -
+- **ไลบรารีที่ติดไปกับโปรแกรมของเรา** (phai-ui, phai-data, phai-web, phai-chart, phai-pack, phai-gzip, phai-image, ตัวติดตั้ง): **MIT** -
   ใช้ในโปรแกรมใดก็ได้ ฟรีหรือขาย / **The libraries your programs carry**: MIT - any program, free or sold.
 - **ตัว Phai Studio**: [PolyForm Perimeter 1.0.1](LICENSES/PolyForm-Perimeter-1.0.1.md) - ใช้ แก้ แจกได้ทุกงาน
   รวมทำโปรแกรมขาย แต่ห้ามทำผลิตภัณฑ์ที่แข่งกับ Phai Studio โค้ดที่ Phai Studio เขียนในโปรเจกต์เป็นของเรา /

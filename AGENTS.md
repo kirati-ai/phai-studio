@@ -131,6 +131,7 @@ A Cargo workspace (version in `Cargo.toml`, edition 2021, Windows with the MSVC 
 | `crates/phai-gpu` | The water-drop glass look drawn by the graphics card (WGSL), with a CPU fallback |
 | `crates/phai-icon` | Phai's icons: a subset of SVG Tiny 1.2, drawn to pixels and PNG |
 | `crates/phai-gzip` | Compression from the RFCs: DEFLATE, zlib, gzip both ways; Brotli and Zstandard read; streams with a limit (from phai-os, 2026-12-16) |
+| `crates/phai-image` | Pictures read from their specs: PNG and APNG, JPEG, GIF89a, WebP (lossless, lossy, alpha, animation); EXIF orientation and ICC; straight RGBA as phai-surface holds it, with a pixel limit (from phai-os, 2026-12-16) |
 | `crates/phai-ui-os` | Phai forms on Linux (Phai Desktop), drawn with phai-surface, run by phai-app |
 | `crates/phai-web` | Phai forms in a browser (WebAssembly, installable as a PWA) |
 | `crates/phai-webview` | A web page in a Phai program, drawn by Phai Web Runtime |

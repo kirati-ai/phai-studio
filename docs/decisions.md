@@ -146,3 +146,4 @@ phs_blueprint เหลือแค่ส่วนของ Studio (blueprint-co
 | วันที่ | ข้อตัดสิน | ส่วนที่เปลี่ยน |
 |---|---|---|
 | 2026-12-16 | **การบีบอัด:** `phai-gzip` (DEFLATE, zlib, gzip ทั้งสองทาง; อ่าน Brotli และ Zstandard) ย้ายจาก phai-os มาเป็น crate ของ Studio แบบเดียวกับ phai-icon (2026-12-04) phai-os และ Phai Browser อ่านทาง path; phai-pack เลิกใช้ miniz_oxide, phai-icon และ phai-ui ใช้ crc32/adler32/deflate ชุดเดียวนี้ คำเจ้านาย: "ย้าย phai-gzip กับ phai-image ไป Studio เลย" (phai-image ตามมาโดย session ของมัน) | blueprints.md (ตารางเจ้าของ: การบีบอัด) |
+| 2026-12-16 | **การอ่านรูป:** `phai-image` (PNG และ APNG, JPEG, GIF, WebP ทั้ง lossless lossy alpha และภาพเคลื่อนไหว; อ่านทิศของ EXIF และ ICC) ย้ายจาก phai-os มาเป็น crate ของ Studio อ่าน phai-gzip ข้างกัน phai-os และ Phai Browser อ่านทาง path คำเจ้านายเดียวกัน: "ย้าย phai-gzip กับ phai-image ไป Studio เลย" | blueprints.md (ตารางเจ้าของ: การอ่านรูป) |
