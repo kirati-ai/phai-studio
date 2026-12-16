@@ -227,3 +227,18 @@ fn a_subgrids_own_areas_name_lines_in_its_subgridded_axis() {
     let l = t.layout800();
     assert_eq!((l.r(it).2, l.r(it).3), (100.0, 100.0));
 }
+
+#[test]
+fn an_empty_subgrids_padding_still_widens_its_edge_tracks() {
+    // WPT subgrid-no-items-on-edges-001: "This extra layer of margin accumulates through
+    // multiple levels of subgrids", and a subgrid with no item at an edge still carries it
+    // (as if a hypothetical empty item were there): an empty subgrid with padding 20 / 30 over
+    // columns auto auto, in a shrink-to-fit grid, is 50 wide; nested in another, 100.
+    let mut t = T::root();
+    let c = t.add(t.root, Style { width: Size::MaxContent, ..g(&[AUTO, AUTO], &[]) });
+    let p = PhysicalSides::new(LengthPercentage::ZERO, LengthPercentage::px(30), LengthPercentage::ZERO, LengthPercentage::px(20));
+    let s = t.add(c, at(Style { padding: p, ..sub_cols(vec![]) }, 1, 3, 0, 0));
+    let inner = t.add(s, at(Style { padding: p, ..sub_cols(vec![]) }, 1, 3, 0, 0));
+    let l = t.layout800();
+    assert_eq!((l.r(c).2, l.r(s).2, l.r(inner).2), (100.0, 100.0, 50.0));
+}

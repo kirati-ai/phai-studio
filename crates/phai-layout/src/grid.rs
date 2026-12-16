@@ -1798,6 +1798,9 @@ struct Flat {
     /// Extra margin at the start and end (§9: subgrid margin/border/padding at its edges,
     /// half the difference of gaps inside).
     ex: (f64, f64),
+    /// A hypothetical empty item at a subgrid's edge track where none of its items is: it
+    /// carries only the extra margin (`i` then names nothing).
+    empty: bool,
 }
 
 impl<'t, S: StyleSource> Grids<'t, S> {
@@ -1835,11 +1838,32 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                     let half = (cg.gap[ck] - grid.gap[k]) / 2.0;
                     let c_edge = (es + ex_s, ee + ex_e);
                     let c_inner = (half + if g == root { 0.0 } else { inner_ex.0 }, half + if g == root { 0.0 } else { inner_ex.1 });
+                    let from = out.len();
                     self.gather_into(root, a, c, offset + ms, crev, me - ms, c_edge, c_inner, out);
+                    // "If a subgrid has no items in its first or last track, it still carries
+                    // its margin, border and padding there" (as a hypothetical empty item in
+                    // that track; WPT subgrid-no-items-on-edges-001), through every level.
+                    let (lo, hi) = (offset + ms, offset + me);
+                    if hi > lo {
+                        let at_start = out[from..].iter().any(|f| f.start == lo);
+                        let at_end = out[from..].iter().any(|f| f.end == hi);
+                        let blank = |start: usize, end: usize, ex: (f64, f64)| Flat { g: c, i: usize::MAX, k: ck, start, end, ex, empty: true };
+                        match (at_start, at_end) {
+                            (false, false) if hi - lo == 1 => out.push(blank(lo, hi, c_edge)),
+                            _ => {
+                                if !at_start {
+                                    out.push(blank(lo, lo + 1, (c_edge.0, 0.0)));
+                                }
+                                if !at_end {
+                                    out.push(blank(hi - 1, hi, (0.0, c_edge.1)));
+                                }
+                            }
+                        }
+                    }
                     continue;
                 }
             }
-            out.push(Flat { g, i, k, start: offset + ms, end: offset + me, ex: (ex_s, ex_e) });
+            out.push(Flat { g, i, k, start: offset + ms, end: offset + me, ex: (ex_s, ex_e), empty: false });
         }
     }
 
@@ -2367,6 +2391,11 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let shims = if a == ROW { self.baseline_shims(gi, &flats) } else { HashMap::new() };
         for fl in &flats {
             if fl.end <= fl.start || !needs(&tracks[fl.start..fl.end]) {
+                continue;
+            }
+            if fl.empty {
+                let v = fl.ex.0 + fl.ex.1;
+                items.push(SItem { start: fl.start, end: fl.end, c: Contrib { minimum: v, min_content: v, max_content: v } });
                 continue;
             }
             let mut c = self.contrib(fl, &tracks, gap);
