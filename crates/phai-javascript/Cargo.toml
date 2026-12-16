@@ -1,0 +1,23 @@
+[package]
+name = "phai-javascript"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+description = "Phai's own JavaScript engine, written from ECMA-262 only. Step จ0: the reader of code (lexer, parser for Script and Module, sloppy and strict, every early error) producing an AST with source positions"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "test262-parse"
+path = "src/bin/test262_parse.rs"
+
+# Its own workspace: built and tested alone (`cargo test --offline` in this folder).
+[workspace]
+
+[dependencies]
+
+[profile.dev]
+opt-level = 1
