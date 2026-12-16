@@ -267,13 +267,20 @@ fn grow_step(h: HWND) {
         return;
     };
     let (ms, easing) = win::style_of(h, win::Kind::Chart, theme::State::default()).transition.unwrap_or((0, theme::Easing::Ease));
-    let t = if ms > 0 { start.elapsed().as_millis() as f32 / ms as f32 } else { 1.0 };
-    if t >= 1.0 {
-        stop_growing(h, c);
-    } else {
-        c.chart.grow = easing.at(t);
+    match grown_at(start.elapsed().as_millis(), ms, easing) {
+        Some(g) => c.chart.grow = g,
+        None => stop_growing(h, c),
     }
     repaint(h);
+}
+
+/// How far its marks have grown `elapsed` ms into a transition of `ms` ms, or none once it is over
+/// (no transition: over at once). Apart from the clock, so it is tested without waiting.
+fn grown_at(elapsed: u128, ms: i32, easing: theme::Easing) -> Option<f32> {
+    if ms <= 0 || elapsed >= ms as u128 {
+        return None;
+    }
+    Some(easing.at(elapsed as f32 / ms as f32))
 }
 
 const GROW_TIMER: usize = 0x6C52;
@@ -1328,6 +1335,23 @@ mod tests {
         }
     }
 
+    /// Growing in by the transition's time and easing, worked out apart from the clock: no test waits.
+    #[test]
+    fn growing_in_follows_the_transitions_time_and_easing() {
+        let e = theme::Easing::Ease;
+        assert_eq!(grown_at(0, 300, e), Some(0.0), "from nothing");
+        let mut last = 0.0;
+        for ms in [30, 75, 150, 225, 299] {
+            let g = grown_at(ms, 300, e).unwrap();
+            assert!(g > last && g < 1.0, "{ms} ms: {g}");
+            last = g;
+        }
+        assert_eq!(grown_at(300, 300, e), None, "over at its time");
+        assert_eq!(grown_at(u128::MAX, 300, e), None, "a stalled clock or a long sleep ends it");
+        assert_eq!(grown_at(0, 0, e), None, "no transition: over at once");
+        assert_eq!(grown_at(5, -1, e), None);
+    }
+
     /// The mouse on the window: a drag zooms in, the wheel out goes back to all of it, a
     /// double-click shows all, Escape too; a click on a legend's name hides its series.
     #[test]
@@ -1363,19 +1387,13 @@ Tue, 9
             // a picture is the whole chart, never a moment of its growing
             let _ = pixels(h, 300, 200);
             assert_eq!(state(h).unwrap().chart.grow, 0.0, "the picture left it where it was");
-            let start = std::time::Instant::now();
-            while state(h).unwrap().growing.is_some() && start.elapsed().as_millis() < 3000 {
-                let mut msg = wm::MSG::default();
-                while unsafe { wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE) }.as_bool() {
-                    unsafe {
-                        wm::DispatchMessageW(&msg);
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
+            // its timer's step once the transition's time is past (as if it were: no waiting on the clock)
             let c = state(h).unwrap();
-            assert!(c.growing.is_none() && c.chart.grow == 1.0, "grown in {:?}", start.elapsed());
-            assert!(start.elapsed().as_millis() >= 250, "over the transition's time");
+            c.growing = c.growing.and_then(|s| s.checked_sub(std::time::Duration::from_secs(10)));
+            assert!(c.growing.is_some());
+            grow_step(h);
+            let c = state(h).unwrap();
+            assert!(c.growing.is_none() && c.chart.grow == 1.0, "grown in");
         }
         // adding a point moves it along as it is
         add_point(h, "Wed", &[3.0]);
