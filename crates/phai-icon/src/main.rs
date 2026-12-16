@@ -59,7 +59,7 @@ fn draw_to(icon: &phai_icon::Icon, size: usize, out: &std::path::Path, c: (u8, u
     if let Some(d) = out.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    std::fs::write(out, phai_icon::png::encode(&img)).map_err(|e| format!("{}: {e}", out.display()))
+    std::fs::write(out, phai_image::png::encode(&img)).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -157,7 +157,7 @@ fn contact(dir: &std::path::Path, out: &std::path::Path, sizes: &[String]) -> Re
     if let Some(d) = out.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    std::fs::write(out, phai_icon::png::encode(&img)).map_err(|e| format!("{}: {e}", out.display()))?;
+    std::fs::write(out, phai_image::png::encode(&img)).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("{} icons at {} sizes, in order: {}", icons.len(), sizes.len(), names.join(" "));
     Ok(())
 }

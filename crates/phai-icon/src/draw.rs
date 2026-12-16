@@ -8,19 +8,9 @@
 use crate::path::{Seg, Sub, P};
 use crate::{Cap, FillRule, Icon, Matrix, Paint};
 
-/// An RGBA picture, 8 bits a channel, not premultiplied, rows top to bottom.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Image {
-    pub width: usize,
-    pub height: usize,
-    pub rgba: Vec<u8>,
-}
-
-impl Image {
-    pub fn alpha(&self, x: usize, y: usize) -> u8 {
-        self.rgba[(y * self.width + x) * 4 + 3]
-    }
-}
+/// An RGBA picture, 8 bits a channel, not premultiplied, rows top to bottom: phai-image's, so a
+/// picture read, drawn or written is one type everywhere in Phai.
+pub use phai_image::Image;
 
 const SUB: usize = 16;
 

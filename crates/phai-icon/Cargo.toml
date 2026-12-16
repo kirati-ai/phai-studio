@@ -8,5 +8,5 @@ authors.workspace = true
 license = "MIT"
 
 [dependencies]
-# PNG's deflate and sums (moved from phai-os beside it on 2026-12-16).
-phai-gzip = { path = "../phai-gzip" }
+# Pictures (one type, straight RGBA) and PNG's writer, beside its reader (2026-12-16).
+phai-image = { path = "../phai-image" }

@@ -23,3 +23,7 @@ phai-theme = { path = "../phai-theme" }
 phai-icon = { path = "../phai-icon" }
 # Charts drawn on a Painter (chart.rs): every chart of phai-chart on any Phai form, and Phai Office.
 phai-chart = { path = "../phai-chart" }
+
+[dev-dependencies]
+# The charts example writes its sheet as PNG.
+phai-image = { path = "../phai-image" }

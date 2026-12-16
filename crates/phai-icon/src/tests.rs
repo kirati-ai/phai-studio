@@ -144,8 +144,9 @@ fn a_logo_blurs_a_soft_shadow() {
     assert!((100..=160).contains(&a(16, 32)), "edge {}", a(16, 32));
     assert!(a(12, 32) > 10 && a(12, 32) < a(16, 32), "past the edge {}", a(12, 32));
     assert_eq!(a(2, 32), 0, "far away");
-    // the two squares of one layer are blurred together: their overlap is no darker than one
-    assert!(a(32, 32) <= 255);
+    // the two squares of one layer are blurred together: their overlap is no darker than one (each
+    // blurred apart and laid over the other, the edge would be 1 - (1 - 1/2)^2 = 3/4, about 191)
+    assert!(a(16, 32) < 170, "two squares blurred apart at the edge {}", a(16, 32));
     // scaled up, the blur scales with the picture: twice the size, the fade twice as wide
     let big = draw::draw(&i, 128, 128, (0, 0, 0));
     assert!((100..=160).contains(&big.alpha(32, 64)), "edge at 2x {}", big.alpha(32, 64));

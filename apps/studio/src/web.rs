@@ -201,16 +201,7 @@ pub fn icon_png(size: u32, color: (u8, u8, u8)) -> Vec<u8> {
             px[i..i + 4].copy_from_slice(&[r, g, b, 255]);
         }
     }
-    let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, size, size);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        if let Ok(mut w) = enc.write_header() {
-            let _ = w.write_image_data(&px);
-        }
-    }
-    out
+    phai_image::png::encode(&phai_image::Image { width: size as usize, height: size as usize, rgba: px })
 }
 
 fn hex(c: &str) -> (u8, u8, u8) {
@@ -412,33 +403,18 @@ pub fn is_colour(c: &str) -> bool {
     c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|d| d.is_ascii_hexdigit())
 }
 
-/// A PNG of any size made a square icon of `size`: fitted in the middle on `back`.
+/// A picture of any size (PNG, JPEG, GIF, WebP... as phai-image reads) made a square icon of `size`:
+/// fitted in the middle on `back`.
 pub fn scaled_icon(file: &Path, size: u32, back: (u8, u8, u8)) -> Option<Vec<u8>> {
-    let mut decoder = png::Decoder::new(std::fs::File::open(file).ok()?);
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().ok()?;
-    let mut buf = vec![0u8; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut buf).ok()?;
-    let (sw, sh) = (info.width as usize, info.height as usize);
-    let channels = match info.color_type {
-        png::ColorType::Rgba => 4,
-        png::ColorType::Rgb => 3,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Grayscale => 1,
-        _ => return None,
-    };
+    let img = phai_image::decode(&std::fs::read(file).ok()?).ok()?;
+    let (sw, sh) = (img.width, img.height);
     if sw == 0 || sh == 0 {
         return None;
     }
+    let buf = img.rgba;
     let src = |x: usize, y: usize| -> [f32; 4] {
-        let i = (y * sw + x) * channels;
-        let p = &buf[i..i + channels];
-        match channels {
-            4 => [p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32],
-            3 => [p[0] as f32, p[1] as f32, p[2] as f32, 255.0],
-            2 => [p[0] as f32, p[0] as f32, p[0] as f32, p[1] as f32],
-            _ => [p[0] as f32, p[0] as f32, p[0] as f32, 255.0],
-        }
+        let p = &buf[(y * sw + x) * 4..(y * sw + x) * 4 + 4];
+        [p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32]
     };
     let size_u = size as usize;
     // Fitted: the longer side fills the icon.
@@ -471,15 +447,7 @@ pub fn scaled_icon(file: &Path, size: u32, back: (u8, u8, u8)) -> Option<Vec<u8>
             px[i..i + 4].copy_from_slice(&[mix(c[0], back.0), mix(c[1], back.1), mix(c[2], back.2), 255]);
         }
     }
-    let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, size, size);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut w = enc.write_header().ok()?;
-        w.write_image_data(&px).ok()?;
-    }
-    Some(out)
+    Some(phai_image::png::encode(&phai_image::Image { width: size_u, height: size_u, rgba: px }))
 }
 
 /// Where cargo puts the project's builds: `CARGO_TARGET_DIR`, else `target`.
@@ -944,20 +912,15 @@ mod tests {
         assert_eq!(a.icon_file(&dir), None, "not there yet");
         std::fs::create_dir_all(dir.join("art")).unwrap();
         // A wide picture: fitted in the middle of a square on the colour.
-        let mut wide = Vec::new();
-        {
-            let mut enc = png::Encoder::new(&mut wide, 40, 20);
-            enc.set_color(png::ColorType::Rgb);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().unwrap().write_image_data(&[0u8; 40 * 20 * 3]).unwrap();
-        }
+        let black = phai_image::Image { width: 40, height: 20, rgba: [0, 0, 0, 255].repeat(40 * 20) };
+        let wide = phai_image::png::encode_with(&black, &phai_gzip::deflate);
+        assert_eq!(wide[25], 2, "opaque: written as RGB, as before");
         std::fs::write(dir.join("art/logo.png"), wide).unwrap();
         let file = a.icon_file(&dir).unwrap();
         let icon = scaled_icon(&file, 192, (255, 0, 0)).unwrap();
-        let mut r = png::Decoder::new(std::io::Cursor::new(icon)).read_info().unwrap();
-        let mut buf = vec![0u8; r.output_buffer_size()];
-        let info = r.next_frame(&mut buf).unwrap();
-        assert_eq!((info.width, info.height), (192, 192));
+        let read = phai_image::decode(&icon).unwrap();
+        let buf = read.rgba;
+        assert_eq!((read.width, read.height), (192, 192));
         let at = |x: usize, y: usize| &buf[(y * 192 + x) * 4..(y * 192 + x) * 4 + 3];
         assert_eq!(at(96, 5), &[255, 0, 0], "above the picture: the colour");
         assert_eq!(at(96, 96), &[0, 0, 0], "the picture");

@@ -76,10 +76,7 @@ pub fn export(dir: &Path) -> Result<(), String> {
 /// BGRA pixels with straight alpha, as `glyph_pixels` gives them, as a PNG.
 fn write_png(path: &Path, bgra: &[u8], size: i32) -> Result<(), String> {
     let rgba: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
-    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), size as u32, size as u32);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut w = enc.write_header().map_err(|e| e.to_string())?;
-    w.write_image_data(&rgba).map_err(|e| e.to_string())
+    let side = size.max(0) as usize;
+    let png = phai_image::png::encode(&phai_image::Image { width: side, height: side, rgba });
+    std::fs::write(path, png).map_err(|e| format!("{}: {e}", path.display()))
 }

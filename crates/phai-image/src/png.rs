@@ -7,6 +7,9 @@
 use crate::anim::{Blend, Dispose, Patch};
 use crate::{Error, Image, Limits};
 
+mod write;
+pub use write::{encode, encode_with};
+
 const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
 fn be32(b: &[u8]) -> u32 {

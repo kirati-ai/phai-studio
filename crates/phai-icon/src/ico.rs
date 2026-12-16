@@ -12,7 +12,7 @@ pub const SIZES: [usize; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
 
 /// An .ico of `pictures` (each square, 1 to 256), in the order given.
 pub fn encode(pictures: &[Image]) -> Vec<u8> {
-    let pngs: Vec<Vec<u8>> = pictures.iter().map(crate::png::encode).collect();
+    let pngs: Vec<Vec<u8>> = pictures.iter().map(phai_image::png::encode).collect();
     let mut out = Vec::new();
     out.extend_from_slice(&[0, 0, 1, 0]);
     out.extend_from_slice(&(pictures.len() as u16).to_le_bytes());

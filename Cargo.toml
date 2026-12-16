@@ -13,7 +13,6 @@ authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 # One `windows` for every crate, as in PhaiDesk: crates written apart do not each pin another.
 [workspace.dependencies]
 windows = "0.62"
-png = "0.17"
 
 # Brotli and Zstandard decoded unoptimized put phai-gzip's tests over 10 s (as in phai-os).
 [profile.dev.package.phai-gzip]

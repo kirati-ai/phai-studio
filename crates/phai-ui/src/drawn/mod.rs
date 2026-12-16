@@ -2707,13 +2707,13 @@ pub fn refresh_rate() -> u32 {
 
 /// Writes a picture (R G B A) to a PNG file.
 pub fn save_rgba_png(w: u32, h: u32, rgba: &[u8], path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::write(path, phai_icon::png::encode(&phai_icon::draw::Image { width: w as usize, height: h as usize, rgba: rgba.to_vec() }))
+    std::fs::write(path, phai_image::png::encode(&phai_icon::draw::Image { width: w as usize, height: h as usize, rgba: rgba.to_vec() }))
 }
 
 /// Writes a canvas (0x00RRGGBB) to a PNG file.
 pub fn save_png(c: &Canvas, path: &std::path::Path) -> std::io::Result<()> {
     let rgba: Vec<u8> = c.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-    std::fs::write(path, phai_icon::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba }))
+    std::fs::write(path, phai_image::png::encode(&phai_icon::draw::Image { width: c.w, height: c.h, rgba }))
 }
 
 /// A picture of the program's window at the window's scale ([`scale`]: 1.5 for a screen at

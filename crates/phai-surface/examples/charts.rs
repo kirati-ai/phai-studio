@@ -69,5 +69,5 @@ fn main() {
 
 /// PNG through phai-icon (phai-surface's own dependency).
 fn phai_icon_image(w: usize, h: usize, rgba: Vec<u8>) -> Vec<u8> {
-    phai_icon::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })
+    phai_image::png::encode(&phai_icon::draw::Image { width: w, height: h, rgba })
 }

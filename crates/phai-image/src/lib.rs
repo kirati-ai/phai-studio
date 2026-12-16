@@ -39,6 +39,13 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
+impl Image {
+    /// The alpha of the pixel at (`x`, `y`).
+    pub fn alpha(&self, x: usize, y: usize) -> u8 {
+        self.rgba[(y * self.width + x) * 4 + 3]
+    }
+}
+
 /// Why a picture could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

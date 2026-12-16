@@ -251,11 +251,7 @@ mod tests {
                 }
             }
         }
-        let file = std::fs::File::create(out).unwrap();
-        let mut e = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
-        e.set_color(png::ColorType::Rgba);
-        e.set_depth(png::BitDepth::Eight);
-        e.write_header().unwrap().write_image_data(&rgba).unwrap();
+        std::fs::write(out, phai_image::png::encode(&phai_image::Image { width: w, height: h, rgba })).unwrap();
         println!("{} pictures", icons.len());
     }
 }

@@ -13,8 +13,9 @@ path = "src/lib.rs"
 
 [features]
 default = ["shot"]
-# Photographs a window to PNG (PrintWindow): bugs in how a window looks do not show in code.
-shot = ["dep:png"]
+# Photographs a window to PNG (PrintWindow): bugs in how a window looks do not show in code. The PNG is
+# phai-image's (no outside crate since 2026-12-16).
+shot = []
 # The browser control (kind = "browser") shows its page with Microsoft Edge WebView2. Off unless a
 # program asks for it: without it the control compiles and says the page cannot be shown.
 browser = ["dep:webview2-com"]
@@ -40,6 +41,8 @@ required-features = ["shot"]
 [dependencies]
 # The zip's CRC-32 (xlsx.rs), and every deflate and sum of Phai's.
 phai-gzip = { path = "../phai-gzip" }
+# Pictures read (PictureBox, every format, the same pixels on every OS) and PNG written (shot.rs, drawn/).
+phai-image = { path = "../phai-image" }
 phai-surface = { path = "../phai-surface", optional = true }
 phai-icon = { path = "../phai-icon", optional = true }
 # What the drawn forms still take from phai-os (Phai OS's painter and fonts, Wayland's wire, keyboard layouts):
@@ -60,7 +63,6 @@ phai-counter = { path = "../phai-counter" }
 # dependencies, the engine is a process of its own (docs/webview.md).
 phai-webview = { path = "../phai-webview" }
 phai-gpu = { path = "../phai-gpu", optional = true }
-png = { workspace = true, optional = true }
 # Microsoft's WebView2 COM bindings, on windows 0.62. Only its interfaces and callback helpers are
 # used: WebView2Loader.dll is loaded at run time from beside the program (browser.rs).
 webview2-com = { version = "0.39", optional = true }

@@ -1,6 +1,6 @@
 //! Phai's icons (docs/icons.md, docs/blueprint.md 2.7): a subset of SVG Tiny 1.2 read and checked
 //! with the line of every problem ([`read`]), then drawn to pixels ([`draw`]) and written as PNG
-//! ([`png`]). The same file is what a browser shows on the admin pages.
+//! (by phai-image's `png::encode`). The same file is what a browser shows on the admin pages.
 
 pub mod cursor;
 pub mod draw;

@@ -167,12 +167,12 @@ pub fn save_png(path: &Path, rgba: &[u8], w: u32, h: u32) -> std::io::Result<()>
     write_png(path, rgba, w, h)
 }
 
+/// Phai's own PNG writer (phai-image, filtered row by row and deflated by phai-gzip: a screen comes out small).
 fn write_png(path: &Path, px: &[u8], w: u32, h: u32) -> std::io::Result<()> {
-    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-    let mut enc = png::Encoder::new(file, w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(std::io::Error::other)?;
-    writer.write_image_data(px).map_err(std::io::Error::other)?;
-    Ok(())
+    let (w, h) = (w as usize, h as usize);
+    if w.checked_mul(h).and_then(|n| n.checked_mul(4)) != Some(px.len()) {
+        return Err(std::io::Error::other(format!("{} bytes are not a {w} by {h} picture", px.len())));
+    }
+    let img = phai_image::Image { width: w, height: h, rgba: px.to_vec() };
+    std::fs::write(path, phai_image::png::encode_with(&img, &phai_gzip::deflate))
 }
