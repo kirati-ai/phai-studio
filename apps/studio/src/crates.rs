@@ -1,27 +1,30 @@
 //! Manage Crates, as Visual Studio's NuGet Package Manager: the project's crates, and a search of
 //! crates.io to add more - name, newest version, how many downloads, what it is. Add and Remove
-//! are Cargo's own `cargo add` and `cargo remove`. The search goes through Windows' own curl.exe.
+//! are Cargo's own `cargo add` and `cargo remove`. The search goes through the system's own curl.
+//!
+//! The window is crates.phf (crates_ui.rs on Windows, os/crates_ui.rs on Linux, both written by Studio), the same
+//! on both systems: the IDE opens it over itself (Project > Manage Crates), Linux alone with
+//! `phai-studio --crates [FOLDER]`.
+//!
+//! crates.io and Cargo are asked on a thread of their own ([`Crates::start`]): the window stays drawn while the
+//! network is slow (at most 20 s) or Cargo works. What if: a search typed again before the first answered (the
+//! newer one is shown, the older's answer let go); the window closed while it works (what comes back finds no
+//! window and is let go; a `cargo add` already started goes on to its end, as it would from a console); words in
+//! Thai or with marks (sent as UTF-8, each byte written %XX); crates.io not reached, curl not on the computer, or
+//! an answer that is not crates.io's (said, nothing shown); no Rust installed (said); a Cargo.toml that cannot be
+//! read (no crates listed); Add or Remove with nothing chosen (nothing done). `PHAI_CRATES_TEST=name`: searched,
+//! the first found added, then removed, each step printed, the window closed; `PHAI_ASK_SHOT=FILE.png` (Windows):
+//! photographed once what it asked has answered, then closed.
 
-use std::os::windows::process::CommandExt;
+#![allow(unused_variables, unused_imports)] // an event's method need not use all it is given (ui, e), nor the file all the prelude brings
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::crates_ui::{CratesEvents, CratesUi};
+use crate::host::Quiet;
+use phai_ui::prelude::*;
 use phai_ui::text::{t, tf};
-use phai_ui::win;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::UI::Controls as cc;
-use windows::Win32::UI::WindowsAndMessaging as wm;
-
-const ID_QUERY: i32 = 11;
-const ID_FOUND: i32 = 12;
-const ID_INSTALLED: i32 = 13;
-const ID_SEARCH: i32 = 1;
-const ID_CLOSE: i32 = 2;
-const ID_ADD: i32 = 20;
-const ID_REMOVE: i32 = 21;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A crate on crates.io.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,251 +94,253 @@ fn short(n: u64) -> String {
     }
 }
 
+/// Words for an address: letters, digits, `-` and `_` as they are, every other byte of their UTF-8 as `%XX`.
+pub fn query_of(words: &str) -> String {
+    words.bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 /// crates.io searched for `query`: the best matches.
 pub fn search(query: &str) -> Result<Vec<Found>, String> {
-    let q: String = query.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_string() } else { format!("%{:02X}", c as u32 & 0xFF) }).collect();
-    let url = format!("https://crates.io/api/v1/crates?q={q}&per_page=40");
-    let out = Command::new("curl.exe")
+    let url = format!("https://crates.io/api/v1/crates?q={}&per_page=40", query_of(query));
+    let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let out = Command::new(curl)
         .args(["-s", "-f", "--max-time", "20", "-A", "phai-studio (crate search)", &url])
-        .creation_flags(CREATE_NO_WINDOW)
+        .quiet()
         .output()
         .map_err(|e| format!("curl: {e}"))?;
     if !out.status.success() {
         return Err(t("crates.io could not be reached.").to_string());
     }
-    Ok(found_of(&String::from_utf8_lossy(&out.stdout)))
-}
-
-struct Dialog {
-    project: PathBuf,
-    cargo: Option<PathBuf>,
-    query: HWND,
-    found: HWND,
-    installed: HWND,
-    labels: Vec<HWND>,
-    buttons: Vec<(i32, HWND)>,
-    say: HWND,
-    results: Vec<Found>,
-    deps: Vec<(String, String)>,
-    changed: bool,
-    done: bool,
-}
-
-fn state<'a>(h: HWND) -> Option<&'a mut Dialog> {
-    unsafe { win::state::<Dialog>(h) }
-}
-
-/// Opens Manage Crates for the project in `project`; whether its crates changed.
-pub fn run(owner: HWND, project: &Path, cargo: Option<PathBuf>) -> bool {
-    win::init();
-    let class = win::register("PhaiCrates", Some(proc_), None);
-    let name = crate::cargo::package_name(project).unwrap_or_default();
-    let title = win::wide(&tf("Manage Crates - {0}", &[&name]));
-    unsafe {
-        let hwnd = wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr()), wm::WS_POPUP | wm::WS_CAPTION | wm::WS_SYSMENU | wm::WS_THICKFRAME | wm::WS_CLIPCHILDREN, 0, 0, 100, 100, Some(owner), None, Some(win::instance()), None).unwrap_or_default();
-        let font = win::font(hwnd, 0, false);
-        let bold = win::font(hwnd, 0, true);
-        let query = win::edit(hwnd, "", ID_QUERY, font, false);
-        let found = win::list(hwnd, ID_FOUND, font, &[(t("Crate"), 170), (t("Version"), 80), (t("Downloads"), 80), (t("Description"), 420)]);
-        let installed = win::list(hwnd, ID_INSTALLED, font, &[(t("Crate"), 170), (t("Version"), 140)]);
-        let labels = vec![win::label(hwnd, t("Browse crates.io"), 0, bold), win::label(hwnd, t("Installed"), 0, bold)];
-        let say = win::label(hwnd, "", 0, font);
-        win::set_css(say, "muted", "");
-        let mut buttons = Vec::new();
-        for (id, label) in [(ID_SEARCH, t("Search")), (ID_ADD, t("Add")), (ID_REMOVE, t("Remove")), (ID_CLOSE, t("Close"))] {
-            buttons.push((id, win::button(hwnd, label, id, font, id == ID_SEARCH)));
-        }
-        win::set_state(hwnd, Box::new(Dialog { project: project.to_path_buf(), cargo, query, found, installed, labels, buttons, say, results: vec![], deps: vec![], changed: false, done: false }));
-        refresh_installed(hwnd);
-        let (w, h) = (win::px(hwnd, 900), win::px(hwnd, 600));
-        let mut r = RECT::default();
-        let _ = wm::GetWindowRect(owner, &mut r);
-        let _ = wm::SetWindowPos(hwnd, None, r.left + (r.right - r.left - w) / 2, r.top + (r.bottom - r.top - h) / 2, w, h, wm::SWP_NOZORDER);
-        layout(hwnd);
-        win::theme_frame(hwnd);
-        // `PHAI_CRATES_TEST=name`: searched, the first found added, then removed - for testing.
-        if let Ok(q) = std::env::var("PHAI_CRATES_TEST") {
-            win::set_text(query, &q);
-            do_search(hwnd);
-            let first = state(hwnd).and_then(|d| d.results.first().cloned());
-            println!("found: {}", state(hwnd).map(|d| d.results.iter().take(3).map(|f| format!("{} {}", f.name, f.version)).collect::<Vec<_>>().join(", ")).unwrap_or_default());
-            if let Some(f) = first {
-                cargo_run(hwnd, &["add", &f.name]);
-                println!("after add: {:?}", state(hwnd).map(|d| d.deps.iter().map(|x| x.0.clone()).collect::<Vec<_>>()));
-                cargo_run(hwnd, &["remove", &f.name]);
-                println!("after remove: {:?}", state(hwnd).map(|d| d.deps.iter().map(|x| x.0.clone()).collect::<Vec<_>>()));
-            }
-            let _ = wm::DestroyWindow(hwnd);
-            return true;
-        }
-        win::enable(owner, false);
-        win::show_top(hwnd);
-        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(query));
-        let mut msg = wm::MSG::default();
-        while state(hwnd).is_some_and(|d| !d.done) {
-            if !wm::GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                wm::PostQuitMessage(msg.wParam.0 as i32);
-                break;
-            }
-            if !wm::IsDialogMessageW(hwnd, &msg).as_bool() {
-                let _ = wm::TranslateMessage(&msg);
-                wm::DispatchMessageW(&msg);
-            }
-        }
-        let changed = state(hwnd).is_some_and(|d| d.changed);
-        win::enable(owner, true);
-        let _ = wm::SetForegroundWindow(owner);
-        let _ = wm::DestroyWindow(hwnd);
-        changed
+    let text = String::from_utf8_lossy(&out.stdout);
+    // an answer that is not crates.io's (a proxy's page): nothing found, not a fault
+    if serde_json::from_str::<serde_json::Value>(&text).map(|v| v["crates"].is_array()).unwrap_or(false) {
+        Ok(found_of(&text))
+    } else {
+        Err(t("crates.io could not be reached.").to_string())
     }
 }
 
-fn refresh_installed(h: HWND) {
-    let Some(d) = state(h) else { return };
-    d.deps = installed_of(&std::fs::read_to_string(d.project.join("Cargo.toml")).unwrap_or_default());
-    unsafe {
-        wm::SendMessageW(d.installed, cc::LVM_DELETEALLITEMS, None, None);
-    }
-    for (n, v) in &d.deps {
-        win::list_add(d.installed, &[n, v]);
-    }
-}
-
-fn do_search(h: HWND) {
-    let Some(d) = state(h) else { return };
-    let q = win::text_of(d.query);
-    if q.trim().is_empty() {
-        return;
-    }
-    win::set_text(d.say, t("Searching crates.io..."));
-    unsafe {
-        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(d.say);
-    }
-    match search(q.trim()) {
-        Ok(found) => {
-            unsafe {
-                wm::SendMessageW(d.found, cc::LVM_DELETEALLITEMS, None, None);
-            }
-            for f in &found {
-                win::list_add(d.found, &[&f.name, &f.version, &short(f.downloads), &f.about]);
-            }
-            if !found.is_empty() {
-                win::list_select(d.found, 0);
-            }
-            win::set_text(d.say, &tf("{0} crates found", &[&found.len()]));
-            d.results = found;
-        }
-        Err(e) => win::set_text(d.say, &e),
-    }
-}
-
-fn chosen(list: HWND) -> Option<usize> {
-    let i = unsafe { wm::SendMessageW(list, cc::LVM_GETNEXTITEM, Some(WPARAM(usize::MAX)), Some(LPARAM(2))).0 };
-    (i >= 0).then_some(i as usize)
-}
-
-/// `cargo add` or `cargo remove` in the project; what Cargo said shown, the crates again.
-fn cargo_run(h: HWND, args: &[&str]) {
-    let Some(d) = state(h) else { return };
-    let Some(cargo) = d.cargo.clone() else {
-        win::set_text(d.say, t("Rust is not installed"));
-        return;
-    };
-    win::set_text(d.say, &format!("cargo {}...", args.join(" ")));
-    unsafe {
-        let _ = windows::Win32::Graphics::Gdi::UpdateWindow(d.say);
-    }
-    let out = Command::new(cargo).args(args).current_dir(&d.project).creation_flags(CREATE_NO_WINDOW).output();
-    let said = match out {
+/// `cargo add` or `cargo remove` in `project`: whether it worked, and Cargo's last line (its error's, when not).
+pub fn cargo_run(cargo: &Path, project: &Path, args: &[&str]) -> (bool, String) {
+    match Command::new(cargo).args(args).current_dir(project).quiet().output() {
         Ok(o) => {
             let words = String::from_utf8_lossy(&o.stderr);
             let line = words.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").to_string();
             if o.status.success() {
-                d.changed = true;
-                line
+                (true, line)
             } else {
-                words.lines().find(|l| l.contains("error")).unwrap_or(&line).trim().to_string()
+                (false, words.lines().find(|l| l.contains("error")).unwrap_or(&line).trim().to_string())
             }
         }
-        Err(e) => e.to_string(),
-    };
-    win::set_text(d.say, &said);
-    refresh_installed(h);
-}
-
-fn layout(h: HWND) {
-    let Some(d) = state(h) else { return };
-    let mut r = RECT::default();
-    unsafe {
-        let _ = wm::GetClientRect(h, &mut r);
+        Err(e) => (false, e.to_string()),
     }
-    let px = |v| win::px(h, v);
-    let (m, row, bw, gap) = (px(11), px(26), px(96), px(6));
-    let button = |id: i32| d.buttons.iter().find(|(i, _)| *i == id).map(|(_, b)| *b).unwrap_or_default();
-    let left_w = (r.right - 3 * m) * 64 / 100;
-    let x2 = 2 * m + left_w;
-    let right_w = r.right - x2 - m;
-    win::move_to(d.labels[0], m, m, left_w, row);
-    win::move_to(d.labels[1], x2, m, right_w, row);
-    let y = m + row;
-    win::move_to(d.query, m, y, left_w - bw - gap, row);
-    win::move_to(button(ID_SEARCH), m + left_w - bw, y, bw, row);
-    let list_top = y + row + gap;
-    let list_h = r.bottom - list_top - row * 2 - m - gap * 2;
-    win::move_to(d.found, m, list_top, left_w, list_h);
-    win::move_to(d.installed, x2, y, right_w, list_h + row + gap);
-    let by = list_top + list_h + gap;
-    win::move_to(button(ID_ADD), m, by, bw, row + px(2));
-    win::move_to(button(ID_REMOVE), x2, by, bw, row + px(2));
-    win::move_to(button(ID_CLOSE), r.right - m - bw, r.bottom - m - row, bw, row);
-    win::move_to(d.say, m, r.bottom - m - row, r.right - bw - 3 * m, row);
 }
 
-extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let Some(d) = state(h) else { return win::def(h, msg, w, l) };
-    match msg {
-        wm::WM_SIZE => {
-            layout(h);
-            LRESULT(0)
+/// What came back from crates.io or Cargo, for the window's thread.
+pub enum Done {
+    Found(Result<Vec<Found>, String>),
+    Cargo(bool, String),
+}
+
+#[derive(Default)]
+pub struct Crates {
+    project: PathBuf,
+    cargo: Option<PathBuf>,
+    results: Vec<Found>,
+    deps: Vec<(String, String)>,
+    /// A crate was added or removed: the IDE shows the project again.
+    pub changed: bool,
+    /// Work out: Add and Remove greyed.
+    busy: bool,
+    /// The last search asked: an older one's answer is let go.
+    asked: u64,
+    /// The window has closed.
+    gone: bool,
+}
+
+impl Crates {
+    pub fn new(project: &Path, cargo: Option<PathBuf>) -> Crates {
+        Crates { project: project.to_path_buf(), cargo, ..Crates::default() }
+    }
+
+    fn refresh_installed(&mut self, ui: &CratesUi) {
+        self.deps = installed_of(&std::fs::read_to_string(self.project.join("Cargo.toml")).unwrap_or_default());
+        ui.installed.begin_update();
+        ui.installed.items_clear();
+        for (n, v) in &self.deps {
+            ui.installed.items_add(&[n, v]);
         }
-        wm::WM_GETMINMAXINFO => {
-            let mm = unsafe { &mut *(l.0 as *mut wm::MINMAXINFO) };
-            mm.ptMinTrackSize = POINT { x: win::px(h, 640), y: win::px(h, 420) };
-            LRESULT(0)
+        ui.installed.end_update();
+    }
+
+    /// `work` on a thread of its own, `words` said meanwhile; what it answers comes back to the window's thread.
+    fn start(&mut self, ui: &CratesUi, words: &str, work: impl FnOnce() -> Done + Send + 'static) {
+        self.asked += 1;
+        let asked = self.asked;
+        self.busy = true;
+        self.buttons(ui);
+        ui.say.set_text(words);
+        let inv = ui.invoker();
+        std::thread::spawn(move || {
+            let done = work();
+            let _ = CratesUi::begin_invoke(inv, move |me: &mut Crates, ui| me.finished(ui, asked, done));
+        });
+    }
+
+    fn finished(&mut self, ui: &CratesUi, asked: u64, done: Done) {
+        if self.gone {
+            return;
         }
-        wm::WM_COMMAND => {
-            match win::loword(w.0) as i32 {
-                ID_SEARCH => do_search(h),
-                ID_ADD => {
-                    if let Some(f) = chosen(d.found).and_then(|i| d.results.get(i).cloned()) {
-                        cargo_run(h, &["add", &f.name]);
-                    }
+        let last = asked == self.asked;
+        if last {
+            self.busy = false;
+        }
+        match done {
+            // a search typed again since: this one's answer is not the one wanted
+            Done::Found(_) if !last => {}
+            Done::Found(Ok(found)) => {
+                ui.found.begin_update();
+                ui.found.items_clear();
+                for f in &found {
+                    ui.found.items_add(&[&f.name, &f.version, &short(f.downloads), &f.about]);
                 }
-                ID_REMOVE => {
-                    if let Some((n, _)) = chosen(d.installed).and_then(|i| d.deps.get(i).cloned()) {
-                        cargo_run(h, &["remove", &n]);
-                    }
+                ui.found.end_update();
+                if !found.is_empty() {
+                    ui.found.select(0);
                 }
-                ID_CLOSE => d.done = true,
-                _ => return win::def(h, msg, w, l),
+                ui.say.set_text(&tf("{0} crates found", &[&found.len()]));
+                self.results = found;
             }
-            LRESULT(0)
-        }
-        wm::WM_NOTIFY => {
-            let hdr = unsafe { &*(l.0 as *const cc::NMHDR) };
-            if hdr.hwndFrom == d.found && hdr.code == cc::NM_DBLCLK {
-                if let Some(f) = chosen(d.found).and_then(|i| d.results.get(i).cloned()) {
-                    cargo_run(h, &["add", &f.name]);
-                }
-                return LRESULT(0);
+            Done::Found(Err(e)) => ui.say.set_text(&e),
+            Done::Cargo(ok, said) => {
+                self.changed |= ok;
+                ui.say.set_text(&said);
+                self.refresh_installed(ui);
             }
-            win::def(h, msg, w, l)
         }
-        wm::WM_CLOSE => {
-            d.done = true;
-            LRESULT(0)
+        self.buttons(ui);
+        if !self.busy {
+            self.after(ui);
         }
-        _ => win::def(h, msg, w, l),
+    }
+
+    fn buttons(&self, ui: &CratesUi) {
+        ui.add.set_enabled(!self.busy);
+        ui.remove.set_enabled(!self.busy);
+    }
+
+    fn search(&mut self, ui: &CratesUi) {
+        let q = ui.query.text().trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        self.start(ui, t("Searching crates.io..."), move || Done::Found(search(&q)));
+    }
+
+    /// `cargo add NAME` or `cargo remove NAME` in the project.
+    fn cargo(&mut self, ui: &CratesUi, verb: &'static str, name: String) {
+        let Some(cargo) = self.cargo.clone() else {
+            ui.say.set_text(t("Rust is not installed"));
+            return;
+        };
+        let project = self.project.clone();
+        self.start(ui, &format!("cargo {verb} {name}..."), move || {
+            let (ok, said) = cargo_run(&cargo, &project, &[verb, &name]);
+            Done::Cargo(ok, said)
+        });
+    }
+
+    /// Once what was asked has answered: the steps `PHAI_CRATES_TEST` asks for, the picture.
+    fn after(&mut self, ui: &CratesUi) {
+        let step = std::env::var("PHAI_CRATES_STEP").unwrap_or_default();
+        match step.as_str() {
+            "searched" => {
+                println!("found: {}", self.results.iter().take(3).map(|f| format!("{} {}", f.name, f.version)).collect::<Vec<_>>().join(", "));
+                match self.results.first().map(|f| f.name.clone()) {
+                    Some(name) => {
+                        std::env::set_var("PHAI_CRATES_STEP", "added");
+                        self.cargo(ui, "add", name);
+                    }
+                    None => ui.close(),
+                }
+                return;
+            }
+            "added" => {
+                println!("after add: {:?}", self.deps.iter().map(|x| x.0.clone()).collect::<Vec<_>>());
+                std::env::set_var("PHAI_CRATES_STEP", "removed");
+                let name = self.results.first().map(|f| f.name.clone()).unwrap_or_default();
+                self.cargo(ui, "remove", name);
+                return;
+            }
+            "removed" => {
+                println!("after remove: {:?}", self.deps.iter().map(|x| x.0.clone()).collect::<Vec<_>>());
+                std::env::remove_var("PHAI_CRATES_STEP");
+                ui.close();
+                return;
+            }
+            _ => {}
+        }
+        // `PHAI_ASK_SHOT=<file.png>` (Windows): photographed once crates.io has answered, then closed
+        #[cfg(windows)]
+        if let Some(to) = std::env::var_os("PHAI_ASK_SHOT") {
+            std::env::remove_var("PHAI_ASK_SHOT");
+            let _ = phai_ui::shot::save(ui.hwnd, Path::new(&to));
+            ui.close();
+        }
+    }
+}
+
+impl CratesEvents for Crates {
+    fn loaded(&mut self, ui: &CratesUi) {
+        let name = crate::cargo::package_name(&self.project).unwrap_or_default();
+        ui.set_title(&tf("Manage Crates - {0}", &[&name]));
+        self.refresh_installed(ui);
+        ui.query.focus();
+        // `PHAI_CRATES_TEST=name`: searched, the first found added, then removed - for testing;
+        // `PHAI_CRATES_QUERY=words`: those words searched as it opens (a picture of what crates.io answers)
+        if let Ok(q) = std::env::var("PHAI_CRATES_TEST") {
+            std::env::remove_var("PHAI_CRATES_TEST");
+            std::env::set_var("PHAI_CRATES_STEP", "searched");
+            ui.query.set_text(&q);
+            self.search(ui);
+        } else if let Ok(q) = std::env::var("PHAI_CRATES_QUERY") {
+            ui.query.set_text(&q);
+            self.search(ui);
+        }
+    }
+
+    fn shown(&mut self, ui: &CratesUi) {
+        // nothing asked of crates.io: photographed as it opens
+        if !self.busy {
+            self.after(ui);
+        }
+    }
+
+    fn closed(&mut self, ui: &CratesUi) {
+        self.gone = true;
+    }
+
+    fn search_clicked(&mut self, ui: &CratesUi) {
+        self.search(ui);
+    }
+
+    fn add_clicked(&mut self, ui: &CratesUi) {
+        if self.busy {
+            return;
+        }
+        if let Some(f) = ui.found.selected_index().and_then(|i| self.results.get(i).cloned()) {
+            self.cargo(ui, "add", f.name);
+        }
+    }
+
+    fn remove_clicked(&mut self, ui: &CratesUi) {
+        if let Some((n, _)) = ui.installed.selected_index().and_then(|i| self.deps.get(i).cloned()) {
+            self.cargo(ui, "remove", n);
+        }
+    }
+
+    fn close_clicked(&mut self, ui: &CratesUi) {
+        ui.close();
     }
 }
 
@@ -353,5 +358,33 @@ mod tests {
         let deps = installed_of("[package]\nname = \"a\"\n\n[dependencies]\nregex = \"1\"\nserde = { version = \"1.0\", features = [\"derive\"] }\nphai-ui = { path = \"../ui\" }\n\n[dev-dependencies]\nx = \"1\"\n");
         assert_eq!(deps.len(), 3, "dev-dependencies are not the program's");
         assert_eq!(deps[1], ("serde".to_string(), "1.0".to_string()));
+        assert!(found_of("<html>a proxy's page</html>").is_empty(), "not crates.io's answer: nothing");
+    }
+
+    /// Cargo's answer read, offline: removing a crate the project does not have is Cargo's error, in its words, and
+    /// the project is left as it was.
+    #[test]
+    fn cargo_s_error_is_said_and_nothing_changes() {
+        let Some(cargo) = crate::cargo::find_cargo() else { return };
+        let dir = std::env::temp_dir().join(format!("phai-crates-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        let toml = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n";
+        std::fs::write(dir.join("Cargo.toml"), toml).unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}\n").unwrap();
+        let (ok, said) = cargo_run(&cargo, &dir, &["remove", "not-a-dependency-here"]);
+        assert!(!ok);
+        assert!(said.contains("not-a-dependency-here") || said.contains("error"), "{said}");
+        assert_eq!(std::fs::read_to_string(dir.join("Cargo.toml")).unwrap(), toml);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Words with Thai or marks go into the address as their UTF-8 bytes (before, each letter was cut to one byte:
+    /// ก became %01).
+    #[test]
+    fn a_search_s_words_go_into_the_address_whole() {
+        assert_eq!(query_of("serde_json-x"), "serde_json-x");
+        assert_eq!(query_of("a b&c"), "a%20b%26c");
+        assert_eq!(query_of("ไทย"), "%E0%B9%84%E0%B8%97%E0%B8%A2");
     }
 }

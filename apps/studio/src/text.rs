@@ -2078,6 +2078,11 @@ pub static THAI: &[(&str, &str)] = &[
     ("The files chosen go in the next commit", "ไฟล์ที่เลือกจะเข้าไปใน commit ถัดไป"),
     ("The files chosen come out of the next commit", "ไฟล์ที่เลือกจะออกจาก commit ถัดไป"),
     ("Git is not installed on this computer.", "เครื่องนี้ยังไม่ได้ติดตั้ง Git"),
+    // Manage Crates (crates.phf)
+    ("Manage Crates", "จัดการ Crate"),
+    ("cargo add: the crate chosen on the left joins the project", "cargo add: crate ที่เลือกทางซ้ายเข้ามาในโปรเจกต์"),
+    ("cargo remove: the crate chosen on the right leaves the project", "cargo remove: crate ที่เลือกทางขวาออกจากโปรเจกต์"),
+    ("{0} is not in a Rust project (no Cargo.toml).", "{0} ไม่ได้อยู่ในโปรเจกต์ Rust (ไม่มี Cargo.toml)"),
     ("{0} is not in a Git repository (or Git is not installed on this computer).", "{0} ไม่ได้อยู่ใน Git repository (หรือเครื่องนี้ยังไม่ได้ติดตั้ง Git)"),
 ];
 

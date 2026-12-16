@@ -10291,7 +10291,9 @@ impl Studio {
             ID_MANAGE_CRATES => match self.doc.path.as_deref().and_then(cargo::project_of) {
                 Some(dir) => {
                     let dir = std::path::absolute(&dir).unwrap_or(dir);
-                    if crates::run(self.hwnd, &dir, cargo::find_cargo()) {
+                    // the form (crates.phf): crates.io and Cargo asked on a thread of their own
+                    let (_, w) = crates_ui::CratesUi::show_dialog_for(self.hwnd, crates::Crates::new(&dir, cargo::find_cargo()));
+                    if w.is_some_and(|w| w.changed) {
                         if let Some(e) = self.explorer.as_mut() {
                             e.show_project_of(self.doc.path.as_deref());
                         }

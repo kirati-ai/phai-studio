@@ -82,8 +82,11 @@ mod outline;
 mod phaiview;
 #[cfg(windows)]
 mod gotoall;
-#[cfg(windows)]
+// Project > Manage Crates: a form of Studio's own (crates.phf), on Windows and Linux
 mod crates;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/crates_ui.rs")]
+mod crates_ui;
 #[cfg(windows)]
 mod diag;
 #[cfg(windows)]
@@ -326,6 +329,16 @@ fn main() {
             }
             return;
         }
+        // `--crates [FOLDER]`: Manage Crates alone (Project > Manage Crates in the IDE), for the project FOLDER (or the
+        // folder it runs in) is in
+        if let Some(i) = args.iter().position(|a| a == "--crates") {
+            let from = args.get(i + 1).filter(|a| !a.starts_with("--")).map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            match cargo::project_of(&from.join("Cargo.toml")).or_else(|| cargo::project_of(&from)) {
+                Some(dir) => crates_ui::CratesUi::run(crates::Crates::new(&std::path::absolute(&dir).unwrap_or(dir), cargo::find_cargo())),
+                None => println!("{}", phai_ui::text::tf("{0} is not in a Rust project (no Cargo.toml).", &[&from.display()])),
+            }
+            return;
+        }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the
         // command-line modes above are said by `--help`
         if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -333,7 +346,8 @@ fn main() {
             println!("phai-studio [--thai]: the start window (New Project, Options, About)");
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
             println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
-            println!("            --output [FILE], --output-test N, --search [WORDS], --git [FOLDER]");
+            println!("            --output [FILE], --output-test N, --search [WORDS], --git [FOLDER],");
+            println!("            --crates [FOLDER]");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");

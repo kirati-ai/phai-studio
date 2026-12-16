@@ -1,0 +1,104 @@
+# Phai Studio form - docs/phaiform.md
+# Manage Crates, as Visual Studio's NuGet Package Manager: a search of crates.io on the left (name, newest
+# version, downloads, what it is) and the project's crates on the right; Add and Remove are Cargo's own
+# `cargo add` and `cargo remove`. Its code is crates.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "Crates"
+title = "Manage Crates"
+size = [900, 600]
+start = "center"
+min_size = [640, 420]
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "search"
+cancel_button = "close"
+
+[form.events]
+shown = "shown"
+closed = "closed"
+
+[[control]]
+kind = "label"
+id = "browse_label"
+text = "Browse crates.io"
+bounds = [11, 11, 554, 24]
+anchor = "left top right"
+bold = true
+
+[[control]]
+kind = "label"
+id = "installed_label"
+text = "Installed"
+bounds = [576, 11, 313, 24]
+anchor = "top right"
+bold = true
+
+[[control]]
+kind = "edit"
+id = "query"
+bounds = [11, 37, 452, 28]
+anchor = "left top right"
+
+[[control]]
+kind = "button"
+id = "search"
+text = "Search"
+bounds = [469, 37, 96, 28]
+anchor = "top right"
+class = "primary"
+on_click = "search_clicked"
+
+[[control]]
+kind = "list"
+id = "found"
+columns = [["Crate", 170], ["Version", 80], ["Downloads", 90], ["Description", 420]]
+bounds = [11, 71, 554, 455]
+anchor = "all"
+multi_select = false
+[control.events]
+double_click = "add_clicked"
+
+[[control]]
+kind = "list"
+id = "installed"
+columns = [["Crate", 170], ["Version", 140]]
+bounds = [576, 37, 313, 489]
+anchor = "top right bottom"
+multi_select = false
+
+[[control]]
+kind = "button"
+id = "add"
+text = "Add"
+bounds = [11, 532, 96, 28]
+anchor = "left bottom"
+tooltip = "cargo add: the crate chosen on the left joins the project"
+on_click = "add_clicked"
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "Remove"
+bounds = [576, 532, 96, 28]
+anchor = "right bottom"
+tooltip = "cargo remove: the crate chosen on the right leaves the project"
+on_click = "remove_clicked"
+
+[[control]]
+kind = "label"
+id = "say"
+text = ""
+bounds = [11, 566, 770, 24]
+anchor = "left right bottom"
+class = "muted"
+
+[[control]]
+kind = "button"
+id = "close"
+text = "Close"
+bounds = [793, 564, 96, 28]
+anchor = "right bottom"
+on_click = "close_clicked"
