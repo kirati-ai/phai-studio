@@ -4,7 +4,7 @@ Every Phai app is built for Windows and Linux from the same source, and what is 
 phai-ui's backends. The programs Studio makes already meet this: forms and phai-ui run on both. Studio itself does
 not meet it yet. This page says how it gets there.
 
-## Where it stands (counted 2026-12-16)
+## Where it stood (counted 2026-12-16, before step 1)
 
 - `apps/studio/src`: 71 files, 53,108 lines.
   - 5,241 lines call Win32 directly (`Win32::`, `wm::`, `Gdi::`, `win::`).
@@ -17,6 +17,19 @@ not meet it yet. This page says how it gets there.
   `windows` crate itself (DB Studio hit the same wall: windows-future 0.3.2).
 - phai-data builds for musl without TLS: a connection that asks for TLS is refused with words. phai-tls takes its
   place when phai-tls's certificate is whole.
+
+## Step 1 is done (2026-12-17)
+
+- `cargo check --target x86_64-unknown-linux-musl -p phai-studio` passes, and the build links with `rust-lld` (ELF, static).
+  Windows builds as before, its tests pass, and the IDE opens.
+- `main.rs` holds the command-line modes and what they share; the IDE (its windows) is `ide.rs`, built on Windows only.
+- `host/` holds what is not a screen: settings, quiet processes, ending a process tree, a process ended with Studio,
+  the console, git, opening a link or folder, the clipboard's words. Each has a Windows side and a Linux side.
+- phai-form builds on Linux (its `live` and `report` stay on Windows until phai-ui's report is portable).
+- On Linux, `--gen`, `gen`, `--gen --check`, `check`, `linux`, `web`, `--words` and `--program-words` run. On Alpine,
+  `--gen` writes the same bytes as Windows: 11 Windows forms and 14 Phai OS forms.
+- Still on Windows only: every window of the IDE, building and running from the IDE, the folder picker, the debugger
+  (phai-debug) and the code editor (phai-editor). HANDOFF lists them.
 
 ## The way: Studio is made with Studio
 
