@@ -638,6 +638,8 @@ pub(crate) fn scene(p: &mut dyn Painter, (w, h): (i32, i32), prog: &mut dyn Prog
 
 fn body(p: &mut dyn Painter, prog: &mut dyn Program, springs: Option<&Springs>, area: Rect) {
     let form = *prog.form();
+    // a form that scrolls: what the program asked to be seen (its message), in view before drawing
+    form.scroll_to_asked(area, prog.live_mut());
     phai_surface::draw(p, &form, area, prog.live(), springs);
     prog.paint(p, area);
     // over the program's own drawing: floating labels, an open menu, a dialog (its preview the program's)

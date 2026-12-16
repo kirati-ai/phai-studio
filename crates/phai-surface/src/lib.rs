@@ -45,6 +45,7 @@ pub mod pixels;
 pub mod ribbon;
 pub mod ruler;
 pub mod scaled;
+pub mod scrollform;
 pub mod sheet;
 pub mod spring;
 pub mod stroke;
@@ -769,6 +770,13 @@ pub struct Live {
     /// the window ends ([`menu::draw_tip`]); drawn over the form, under an open menu or dialog. The program sets it as
     /// the pointer comes to the place and takes it away as it leaves. None: no tip.
     pub tip: Option<(Rect, String)>,
+    /// The whole form scrolls in its window, as a web page ([`scrollform`]): set it (to `Some` of the
+    /// default) for a form taller than the window it may be shown in; it is laid out at its designed
+    /// height and moved by the wheel, its bar and Tab. None: the form fills its window, as before.
+    pub scroll_form: Option<scrollform::ScrollForm>,
+    /// A control the program wants seen in a form that scrolls (its message on top, after a button
+    /// far below was pressed): the window brings it into view before it next draws, then clears it.
+    pub scroll_to: Option<String>,
 }
 
 /// The least and most a text box's words are zoomed ([`Live::zoom`]), as Outlook's reading pane.
@@ -946,6 +954,7 @@ impl<'a> Form<'a> {
     /// pane. With no pane open this is exactly [`Form::layout`]. Everything that hits, draws or
     /// wheels with a [`Live`] at hand uses this one, so what is seen is what is reached.
     pub fn layout_live(&self, area: Rect, live: &Live) -> Vec<Rect> {
+        let area = self.page(area, live);
         let mut rects = self.layout(area);
         let panes = if live.taskpanes.is_empty() { Vec::new() } else { self.open_panes(&rects, area, live) };
         for (c, r) in self.controls.iter().zip(rects.iter_mut()).filter(|_| !panes.is_empty()) {
@@ -1197,6 +1206,55 @@ impl<'a> Form<'a> {
     pub fn rect_live(&self, area: Rect, live: &Live, id: &str) -> Option<Rect> {
         let i = self.controls.iter().position(|c| c.id == id)?;
         self.layout_live(area, live).get(i).copied()
+    }
+
+    /// The area the form is laid out in, in the window's `area`: `area` itself, or for a form that
+    /// scrolls ([`Live::scroll_form`]) and does not fit, as tall as designed and moved up.
+    pub fn page(&self, area: Rect, live: &Live) -> Rect {
+        live.scroll_form.map_or(area, |s| s.page(self.size[1], area))
+    }
+
+    /// The wheel over a form that scrolls, where nothing under the pointer took it: `lines` notches.
+    /// True when it moved.
+    pub fn scroll_form(&self, area: Rect, live: &mut Live, lines: i32) -> bool {
+        let h = self.size[1];
+        live.scroll_form.as_mut().is_some_and(|s| s.by(h, area, lines.saturating_mul(scrollform::NOTCH)))
+    }
+
+    /// A press on the bar of a form that scrolls: its thumb held, or a window up or down. True when
+    /// it was on the bar.
+    pub fn press_form_bar(&self, area: Rect, live: &mut Live, x: i32, y: i32) -> bool {
+        let h = self.size[1];
+        live.scroll_form.as_mut().is_some_and(|s| s.press(h, area, x, y))
+    }
+
+    /// The pointer at `y` with the form's thumb held: the form follows. True when it is held.
+    pub fn drag_form_bar(&self, area: Rect, live: &mut Live, y: i32) -> bool {
+        let h = self.size[1];
+        live.scroll_form.as_mut().is_some_and(|s| s.held.is_some() && s.drag(h, area, y))
+    }
+
+    /// The button let go: the form's thumb let go. True when it was held.
+    pub fn release_form_bar(&self, live: &mut Live) -> bool {
+        live.scroll_form.as_mut().is_some_and(|s| s.held.take().is_some())
+    }
+
+    /// The control with the keyboard brought into the window of a form that scrolls. True when the
+    /// form moved.
+    pub fn show_focus(&self, area: Rect, live: &mut Live) -> bool {
+        let Some(id) = live.focus.clone() else { return false };
+        let Some(r) = self.rect_live(area, live, &id) else { return false };
+        let h = self.size[1];
+        live.scroll_form.as_mut().is_some_and(|s| s.show(h, area, r))
+    }
+
+    /// The control the program asked to be seen ([`Live::scroll_to`]) brought into the window of a
+    /// form that scrolls, and the ask cleared. True when the form moved.
+    pub fn scroll_to_asked(&self, area: Rect, live: &mut Live) -> bool {
+        let Some(id) = live.scroll_to.take() else { return false };
+        let Some(r) = self.rect_live(area, live, &id) else { return false };
+        let h = self.size[1];
+        live.scroll_form.as_mut().is_some_and(|s| s.show(h, area, r))
     }
 
     /// Where control `id` is when the form fills `area`.
@@ -1939,7 +1997,7 @@ impl<'a> Form<'a> {
     /// A band dragged over list `id` from `from` to `to`: the rows it touches chosen (`keep`:
     /// those chosen when it began stay, Ctrl held); `None` for `to` ends the band.
     pub fn band_list(&self, area: Rect, live: &mut Live, id: &str, from: (i32, i32), to: Option<(i32, i32)>, keep: &std::collections::BTreeSet<usize>) {
-        let Some(r) = self.rect(area, id) else { return };
+        let Some(r) = self.rect_live(area, live, id) else { return };
         let Some(l) = live.lists.get_mut(id) else { return };
         match to {
             Some(to) => list::band(r, l, from, to, keep),
@@ -1950,7 +2008,7 @@ impl<'a> Form<'a> {
     /// A key of list `id`'s own with Shift's state ([`list::move_key`]): Shift and the arrows
     /// choose a run. True when the key was the list's.
     pub fn list_key(&self, area: Rect, live: &mut Live, id: &str, k: list::ListKey, shift: bool) -> bool {
-        let Some(r) = self.rect(area, id) else { return false };
+        let Some(r) = self.rect_live(area, live, id) else { return false };
         let compact = self.get(id).is_some_and(|c| c.is("compact"));
         let l = live.lists.entry(id.to_string()).or_default();
         l.compact = compact;
@@ -1959,7 +2017,7 @@ impl<'a> Form<'a> {
 
     /// The row of list `id` at (x, y), if any (a double-click's, a right-click's).
     pub fn list_row_at(&self, area: Rect, live: &Live, id: &str, x: i32, y: i32) -> Option<usize> {
-        let r = self.rect(area, id)?;
+        let r = self.rect_live(area, live, id)?;
         list::hit(r, live.lists.get(id)?, x, y)
     }
 
@@ -2184,10 +2242,15 @@ impl<'a> Form<'a> {
             return true;
         }
         let rects = self.layout_live(area, live);
+        // a list under the pointer (at its end, the form scrolls on, when it does: a web page's way)
         let Some((c, r)) = self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::List && !live.hidden.contains(c.id) && r.contains(x, y)) else { return false };
         let l = live.lists.entry(c.id.to_string()).or_default();
         l.compact = c.is("compact");
+        let was = l.top;
         list::scroll_in(r, l, lines);
+        if live.scroll_form.is_some() && live.lists.get(c.id).is_some_and(|l| l.top == was) {
+            self.scroll_form(area, live, lines);
+        }
         true
     }
 
@@ -2668,7 +2731,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             // a group's small heading (Look 2)
             Kind::Label if c.is("section") => {
                 let col = st.color.map_or(t.dim, |c| (c.r, c.g, c.b));
-                p.text(live.designed(c), 12.0, r.x + 4, r.y + r.h - 6, col, true);
+                // the program's words when it set them ("คน (3)"), as every other label's
+                let t = fit(p, words, 12.0, true, (r.w - 4).max(0) as f32);
+                p.text(&t, 12.0, r.x + 4, r.y + r.h - 6, col, true);
             }
             Kind::Label => {
                 let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { desktop::or_own(if c.is("heading") { 22.0 } else { 14.0 }) };
@@ -2935,7 +3000,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Panel if c.is("line") => p.fill(r, if t.glass { t.lit(40) } else { t.lit(110) }),
             Kind::Panel if c.is("field") => {
                 // lit when the text box in it has the keyboard
-                let focused = live.focus.as_deref().and_then(|f| form.rect(area, f)).is_some_and(|fr| r.contains(fr.x + fr.w / 2, fr.y + fr.h / 2));
+                let focused = live.focus.as_deref().and_then(|f| form.rect_live(area, live, f)).is_some_and(|fr| r.contains(fr.x + fr.w / 2, fr.y + fr.h / 2));
                 let (fill, ring) = if focused { (Theme::solid(t.bar), Theme::solid(t.accent)) } else { (rgba(t.field.0, t.field.1, t.field.2, t.field_a), rgba(t.field.0, t.field.1, t.field.2, t.field_a)) };
                 // a thin ring, one pixel (the owner: "เส้นขอบ address bar มันหนาไป ขอบางๆ")
                 p.round(r, r.h as f32 / 2.0, &mut |_, _, d| if d > -1.1 { ring } else { fill });
@@ -3184,6 +3249,9 @@ pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live,
     if let Some((near, words)) = &live.tip {
         menu::draw_tip(p, words, *near, area, t);
     }
+    if let Some(sf) = &live.scroll_form {
+        scrollform::draw(p, sf, form.size[1], area);
+    }
     if let Some(m) = &live.menu {
         let lit = |id: &str| springs.map(|s| s.get(&format!("menu#{id}"))).unwrap_or(0.0);
         menu::draw_look(p, m, area, t, &lit, &menu::MenuLook::from_sheet(sheet::followed(live.css.as_deref()).as_deref()));
@@ -3346,6 +3414,88 @@ pub fn liquid_bar(p: &mut dyn Painter, bar: Rect, k: f32, phase: f32) {
 
 #[cfg(test)]
 mod tests {
+    /// A form taller than its window ([`Live::scroll_form`]): laid out at its height and moved, the
+    /// wheel scrolling it where nothing else takes it, a list at its end passing the wheel on, Tab's
+    /// place brought into view, clicks finding what is shown, and nothing changed without it.
+    #[test]
+    fn a_tall_form_scrolls_as_a_web_page() {
+        let c = |kind, id, bounds| Control { kind, id, text: "", bounds, anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" };
+        let form = Form {
+            name: "f",
+            title: "",
+            size: [300, 1000],
+            controls: Box::leak(Box::new([c(Kind::Button, "top", [10, 10, 80, 30]), c(Kind::List, "rows", [10, 60, 200, 100]), c(Kind::Edit, "low", [10, 900, 200, 30]), c(Kind::Button, "end", [10, 950, 80, 30])])),
+        };
+        let area = Rect::new(0, 0, 300, 400);
+        let mut live = form.live();
+        assert_eq!(form.layout_live(area, &live)[2], Rect::new(10, 900, 200, 30), "not asked: as before");
+        assert!(!form.scroll_form(area, &mut live, 1));
+        live.scroll_form = Some(scrollform::ScrollForm::default());
+        live.lists.insert("rows".into(), List::new((0..1).map(|i| Row { id: i.to_string(), words: "แถว".into(), ..Row::default() }).collect()));
+        // the wheel over an empty place: the form moves, a click finds what is there now
+        assert!(!form.scroll(area, &mut live, 250, 300, 2), "no list there: the window's to do (phai-ui)");
+        assert!(form.scroll_form(area, &mut live, 2));
+        assert_eq!(live.scroll_form.unwrap().y, 96);
+        assert_eq!(form.layout_live(area, &live)[0].y, 10 - 96);
+        assert_eq!(form.hit(area, &live, 20, 20).map(|c| c.id), None, "the top button has gone up out of its old place");
+        // over a list of one row (nothing to scroll): the form moves on
+        let at = form.rect_live(area, &live, "rows").unwrap();
+        assert!(form.scroll(area, &mut live, at.x + 5, at.y + 5, 1));
+        assert_eq!(live.scroll_form.unwrap().y, 144);
+        // Tab to the low box: brought into view
+        live.focus = Some("low".into());
+        form.show_focus(area, &mut live);
+        let low = form.rect_live(area, &live, "low").unwrap();
+        assert!(low.y >= 0 && low.bottom() <= 400, "{low:?}");
+        // the wheel to the end: the last button can be clicked, and the bar is at the edge
+        for _ in 0..50 {
+            form.scroll_form(area, &mut live, 3);
+        }
+        assert_eq!(live.scroll_form.unwrap().y, 600);
+        let end = form.rect_live(area, &live, "end").unwrap();
+        assert_eq!(form.hit(area, &live, end.x + 5, end.y + 5).map(|c| c.id), Some("end"));
+        assert!(form.press_form_bar(area, &mut live, 295, 10), "above the thumb: a window up");
+        assert_eq!(live.scroll_form.unwrap().y, 200);
+        assert!(!form.press_form_bar(area, &mut live, 100, 10), "off the bar");
+        // a window tall enough: as designed again, no bar
+        let big = Rect::new(0, 0, 300, 1200);
+        assert_eq!(form.layout_live(big, &live)[2], Rect::new(10, 900, 200, 30));
+        assert!(!form.press_form_bar(big, &mut live, 295, 10));
+        // the program asks for its top seen: the form goes up, and the ask is done
+        live.scroll_form = Some(scrollform::ScrollForm { y: 600, held: None });
+        live.scroll_to = Some("top".into());
+        assert!(form.scroll_to_asked(area, &mut live));
+        assert_eq!((live.scroll_form.unwrap().y, live.scroll_to.as_deref()), (2, None));
+        live.scroll_to = Some("gone".into());
+        assert!(!form.scroll_to_asked(area, &mut live), "a control not in the form: nothing");
+        assert_eq!(live.scroll_to, None);
+    }
+
+    /// A section's heading shows the words its program set (a count), as every label does.
+    #[test]
+    fn a_section_heading_shows_the_program_s_words() {
+        let form = Form { name: "f", title: "", size: [300, 40], controls: &[Control { kind: Kind::Label, id: "l", text: "คน", bounds: [0, 0, 300, 26], anchor: 0, class: "section", image: "", font_size: 0, bold: false, on_click: "" }] };
+        struct Said(Vec<String>);
+        impl Painter for Said {
+            fn fill(&mut self, _r: Rect, _c: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn text(&mut self, s: &str, size: f32, _x: i32, _y: i32, _c: (u8, u8, u8), _b: bool) -> f32 {
+                self.0.push(s.to_string());
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn width(&mut self, s: &str, size: f32, _b: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+        }
+        let mut live = form.live();
+        live.set_text("l", "คน (3)");
+        let mut p = Said(vec![]);
+        draw(&mut p, &form, Rect::new(0, 0, 300, 40), &live, None);
+        assert!(p.0.iter().any(|s| s == "คน (3)"), "{:?}", p.0);
+    }
+
     /// `visible = false` in Studio: hidden from the start, shown when the program takes it out of `hidden`.
     #[test]
     fn controls_made_invisible_in_studio_start_hidden() {

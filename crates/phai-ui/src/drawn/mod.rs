@@ -742,7 +742,7 @@ pub fn context_key(prog: &mut dyn Program, area: Rect) -> bool {
     let form = *prog.form();
     let focus = prog.live().focus.clone();
     let at = focus.as_deref().and_then(|id| {
-        let r = form.rect(area, id)?;
+        let r = form.rect_live(area, prog.live(), id)?;
         let row = prog.live().lists.get(id).and_then(|l| {
             let i = l.chosen?;
             let g = phai_surface::list::geo(r, l);
@@ -764,6 +764,8 @@ pub fn context_key(prog: &mut dyn Program, area: Rect) -> bool {
 pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key, clip: Option<(&dyn Fn() -> Option<String>, &dyn Fn(&str))>) -> bool {
     let form = *prog.form();
     if matches!(k, Key::Tab | Key::BackTab) && form.tab(prog.live_mut(), k == Key::BackTab) {
+        // a form that scrolls: the place with the keyboard brought into the window
+        form.show_focus(area, prog.live_mut());
         return true;
     }
     // an open combo's list: Escape closes it
@@ -1102,7 +1104,7 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
     // a document's scroll bar held: its view follows the pointer; scrolling by itself: its speed follows it
     {
         let form = *prog.form();
-        if form.drag_doc_bar(area, prog.live_mut(), y) {
+        if form.drag_doc_bar(area, prog.live_mut(), y) || form.drag_form_bar(area, prog.live_mut(), y) {
             return true;
         }
         dirty |= form.doc_auto_pointer(prog.live_mut(), y);
@@ -1217,6 +1219,10 @@ pub fn wheel_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i3
         // the program is told, as it reads where the words are when it paints
         if form.scroll_text(s, area, prog.live_mut(), x, y, notches) {
             prog.pointer(Pointer::Wheel(x, y, dx, dy));
+            return true;
+        }
+        // nothing under the pointer scrolled: the form, when it scrolls (as a web page)
+        if !ctrl && form.scroll_form(area, prog.live_mut(), notches) {
             return true;
         }
     }
@@ -1511,7 +1517,7 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         form.unpop_ribbons(area, prog.live_mut(), x, y);
     }
     // a document's scroll bar: let go; a document scrolling by itself: any press stops it (Word's)
-    if !down && left && form.release_doc_bar(prog.live_mut()) {
+    if !down && left && (form.release_doc_bar(prog.live_mut()) | form.release_form_bar(prog.live_mut())) {
         return true;
     }
     if down && form.stop_doc_auto(prog.live_mut()) {
@@ -1716,6 +1722,10 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         if left && form.press_doc_bar(area, prog.live_mut(), x, y) {
             return true;
         }
+        // a form that scrolls (as a web page): its bar at the window's edge
+        if left && form.press_form_bar(area, prog.live_mut(), x, y) {
+            return true;
+        }
         // a document's pages: the place pressed, a drag from there
         if let Some((c, at)) = form.click_doc(area, prog.live_mut(), x, y) {
             DRAGGING.with(|d| *d.borrow_mut() = Some(c.id.to_string()));
@@ -1798,7 +1808,7 @@ pub fn click(prog: &mut dyn Program, x: i32, y: i32) {
 /// there unless `hold` (a picture then shows the drag under way), as a person's, with no window:
 /// for tests and pictures (a chip dragged along its row, a list's band, a column's edge).
 pub fn drag(prog: &mut dyn Program, from: (i32, i32), to: (i32, i32), steps: i32, hold: bool) {
-    let [w, h] = prog.form().size;
+    let [w, h] = first_size(prog);
     let area = Rect::new(0, 0, w, h);
     let left = phai_input::BTN_LEFT as u32;
     offscreen(w, h, &mut |s| {
@@ -1816,7 +1826,7 @@ pub fn drag(prog: &mut dyn Program, from: (i32, i32), to: (i32, i32), steps: i32
 
 /// The same with another button (evdev's: BTN_RIGHT 0x111, BTN_MIDDLE 0x112).
 pub fn click_with(prog: &mut dyn Program, x: i32, y: i32, button: u32) {
-    let [w, h] = prog.form().size;
+    let [w, h] = first_size(prog);
     let area = Rect::new(0, 0, w, h);
     offscreen(w, h, &mut |s| {
         prog.pointer(Pointer::Move(x, y));
@@ -1848,7 +1858,7 @@ fn offscreen(w: i32, h: i32, f: &mut dyn FnMut(&mut dyn Painter)) {
 /// box with the keyboard (`clip` the clipboard's words for Ctrl+V), else the program's.
 pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
     let Some(k) = ctrl_f_or_plain(prog, k) else { return };
-    let [w, h] = prog.form().size;
+    let [w, h] = first_size(prog);
     let area = Rect::new(0, 0, w, h);
     // a letter's key, as the window would say it
     if let Key::Char(c) = k {
@@ -1869,7 +1879,7 @@ pub fn key(prog: &mut dyn Program, k: Key, clip: Option<String>) {
 
 /// Alt as a person's, with no window (tests and pictures): [`alt_key`].
 pub fn press_alt(prog: &mut dyn Program, a: Alt) {
-    let [w, h] = prog.form().size;
+    let [w, h] = first_size(prog);
     let area = Rect::new(0, 0, w, h);
     offscreen(w, h, &mut |s| {
         alt_key(prog, s, area, a);
@@ -2154,7 +2164,7 @@ mod run_unix {
         }
         wl.call(surface, "commit", vec![], &[])?;
 
-        let [fw, fh] = prog.form().size;
+        let [fw, fh] = first_size(prog);
         let (mut w, mut h) = (fw.max(1), fh.max(1));
         let mut configured = false;
         let mut bufs: Option<Buffers> = None;
@@ -2722,7 +2732,7 @@ pub fn picture_scaled(prog: &mut dyn Program, springs: Option<&Springs>) -> Canv
     // as Phai Desktop shows it: the frosted bamboo behind the window
     set_ground(Ground::Frost);
     let s = scale();
-    let [w, h] = prog.form().size;
+    let [w, h] = first_size(prog);
     let (pw, ph) = (((w.max(1) as f32) * s).round() as usize, ((h.max(1) as f32) * s).round() as usize);
     let mut c = Canvas::new(pw, ph);
     let mut look = phai_display::look(pw, ph);
@@ -2730,9 +2740,23 @@ pub fn picture_scaled(prog: &mut dyn Program, springs: Option<&Springs>) -> Canv
     c
 }
 
+/// The most a form that scrolls ([`Live::scroll_form`]) is tall when its window opens: a window
+/// that fits a screen 768 pixels high with its bars, the rest scrolled to.
+pub const SCROLL_FORM_OPENS: i32 = 640;
+
+/// The size a program's window opens at (and its pictures are), in the form's units: its form's;
+/// a form that scrolls no taller than [`SCROLL_FORM_OPENS`].
+pub fn first_size(prog: &dyn Program) -> [i32; 2] {
+    let [w, h] = prog.form().size;
+    if prog.live().scroll_form.is_some() {
+        return [w, h.min(SCROLL_FORM_OPENS)];
+    }
+    [w, h]
+}
+
 /// A picture of the program's window, for a preview on Windows or a test: its pixels.
 pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
-    let [w, h] = prog.form().size;
+    let [w, h] = first_size(prog);
     let mut c = Canvas::new(w.max(1) as usize, h.max(1) as usize);
     let mut look = phai_display::look(w.max(1) as usize, h.max(1) as usize);
     render(&mut c, &mut look, prog, springs);
@@ -3694,6 +3718,59 @@ mod tests {
         wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
         wheel(&mut s, area, 200, 100, 0.0, -48.0 * 20.0, false);
         assert_eq!(s.live.edits["body"].top, 0);
+    }
+
+    /// A form taller than its window (ไดเรกทอรีไผ่'s, the web page's form): the window opens at
+    /// [`SCROLL_FORM_OPENS`], the wheel over an empty place scrolls it, its bar pages and drags, Tab
+    /// brings a box below into view, and its picture is the window's, the bar at its edge.
+    #[test]
+    fn a_tall_form_scrolls_in_its_window() {
+        static TALL: Form<'static> = Form {
+            name: "Tall",
+            title: "",
+            size: [400, 1500],
+            controls: &[
+                Control { kind: Kind::Edit, id: "first", text: "", bounds: [10, 10, 200, 30], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Edit, id: "last", text: "", bounds: [10, 1400, 200, 30], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            ],
+        };
+        struct P(Live);
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                &TALL
+            }
+            fn live(&self) -> &Live {
+                &self.0
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.0
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+        }
+        let mut p = P(Live { scroll_form: Some(Default::default()), ..Live::default() });
+        assert_eq!(first_size(&p), [400, SCROLL_FORM_OPENS]);
+        let area = Rect::new(0, 0, 400, SCROLL_FORM_OPENS);
+        assert!(wheel(&mut p, area, 300, 300, 0.0, 96.0, false));
+        assert_eq!(p.0.scroll_form.unwrap().y, 96, "two notches");
+        assert!(!wheel(&mut p, area, 300, 300, 0.0, 96.0, true), "Ctrl and the wheel: not the form's");
+        // the bar: below the thumb a window down; the thumb dragged to the end and let go
+        let left = phai_input::BTN_LEFT as u32;
+        assert!(press(&mut p, &mut Measuring, area, 395, 630, left, true));
+        assert_eq!(p.0.scroll_form.unwrap().y, 96 + SCROLL_FORM_OPENS);
+        let t = p.0.scroll_form.unwrap().thumb(1500, area).unwrap();
+        assert!(press(&mut p, &mut Measuring, area, 395, t.y + 1, left, true));
+        assert!(moved(&mut p, area, 395, 5000));
+        assert_eq!(p.0.scroll_form.unwrap().y, 1500 - SCROLL_FORM_OPENS);
+        assert!(press(&mut p, &mut Measuring, area, 395, 5000, left, false));
+        assert_eq!(p.0.scroll_form.unwrap().held, None);
+        // Tab from the last box round to the first: the form goes back up to show it
+        p.0.focus = Some("last".into());
+        assert!(form_key(&mut p, &mut Measuring, area, Key::Tab, None));
+        assert_eq!(p.0.focus.as_deref(), Some("first"));
+        assert_eq!(p.0.scroll_form.unwrap().y, 2, "the first box and 8 pixels over it");
+        // the picture is the window's; the bar's thumb is drawn at its right edge
+        let c = picture(&mut p, None);
+        assert_eq!((c.w, c.h), (400, SCROLL_FORM_OPENS as usize));
     }
 
     /// A row's tools through phai-app: the pointer over a row keeps it (drawn again only when the row

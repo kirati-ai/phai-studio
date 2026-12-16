@@ -1809,7 +1809,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     // drawn at the screen's own resolution (sharp at 125 %, 150 %), not stretched by Windows:
     // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
     unsafe { SetProcessDpiAwarenessContext(-4) };
-    let [fw, fh] = prog.form().size;
+    let [fw, fh] = crate::drawn::first_size(prog);
     // w, h: the window in the form's units; pw, ph: in device pixels
     let (mut w, mut h) = (fw.max(1), fh.max(1));
     let class = wide(&format!("Phai.{app_id}"));
@@ -1913,7 +1913,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
     let mut step = || -> Option<io::Result<()>> {
         touch_frame();
         // where an IME opens: the text box with the keyboard (in the window's pixels)
-        let at = prog.live().focus.as_deref().filter(|id| prog.live().edits.contains_key(*id)).and_then(|id| prog.form().rect(Rect::new(0, 0, w, h), id));
+        let at = prog.live().focus.as_deref().filter(|id| prog.live().edits.contains_key(*id)).and_then(|id| prog.form().rect_live(Rect::new(0, 0, w, h), prog.live(), id));
         IME_AT.with(|a| a.set(at.map(|r| [(r.x as f32 * sc) as i32, (r.y as f32 * sc) as i32, (r.w as f32 * sc) as i32, (r.h as f32 * sc) as i32])));
         // the keyboard moved by the program (not a click) while words were composed: dropped, never
         // typed into another box
