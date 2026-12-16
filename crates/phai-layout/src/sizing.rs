@@ -446,6 +446,43 @@ pub fn intrinsic_content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) ->
 
 /// A box's min-content and max-content contributions to a containing block in `cb_wm`
 /// (css-sizing-3 §5.2): its outer (margin-box) size in that block's inline axis.
+/// The contribution of a box written across its parent (css-writing-modes-4 §7.3 "Orthogonal
+/// Flows"): its size in the parent's inline axis is its own block size, "the block size of the
+/// box after laying it out" in the available space: `avail_block`, the parent's block size when
+/// definite, else the initial containing block's (§7.3: "the initial containing block's size").
+/// Both its min-content and max-content contributions are that size; a fixed size in that axis
+/// (`width` in a horizontal parent) is taken as it is, within min and max.
+pub(crate) fn orthogonal_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode, avail_block: Option<Au>) -> IntrinsicSizes {
+    let style = tree.style(id);
+    let bm = BoxModel::resolve(style, cb_wm, None);
+    let bp = bm.border_padding_inline();
+    let margins = bm.margin.inline_start.unwrap_or_default() + bm.margin.inline_end.unwrap_or_default();
+    let sizing = LogicalSizing::from_style(style, cb_wm);
+    let bs = style.box_sizing();
+    let edge = |s: Size| match s {
+        Size::Length(l) => Some(to_border_box(l, bp, bs)),
+        _ => None,
+    };
+    let size = match edge(sizing.inline) {
+        Some(v) => v,
+        None => {
+            let icb = tree.initial_containing_block();
+            let inline = crate::geom::LogicalSize::from_physical(icb, cb_wm).inline;
+            let mut space = crate::constraint::ConstraintSpace::new(cb_wm, inline, avail_block, icb);
+            // Percentages behave as auto while content sizes are found (css-sizing-3 §5.2.1).
+            space.percentage_inline = None;
+            space.percentage_block = None;
+            space.establishes_bfc = true;
+            let r = crate::block::layout_overridden(tree, id, &space, &crate::block::SizeOverride::NONE);
+            r.fragment.size_in(cb_wm).inline
+        }
+    };
+    let lo = edge(sizing.min_inline).unwrap_or(bp);
+    let hi = edge(sizing.max_inline).unwrap_or(Au::MAX);
+    let v = clamp(size, lo, hi).max(bp);
+    IntrinsicSizes::new(v, v).plus(margins)
+}
+
 pub fn intrinsic_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode) -> IntrinsicSizes {
     let node = tree.node(id);
     let style = &node.style;
@@ -459,18 +496,7 @@ pub fn intrinsic_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_
     }
     let own_wm = style.writing_mode();
     if own_wm.is_orthogonal_to(cb_wm) {
-        // TODO(orthogonal flows, css-writing-modes-4 §7.3): the contribution is the box's
-        // block size after laying it out in the fallback available space. For now only a
-        // fixed size counts.
-        let bm = BoxModel::resolve(style, cb_wm, None);
-        let bp = bm.border_padding_inline();
-        let margins = bm.margin.inline_start.unwrap_or_default() + bm.margin.inline_end.unwrap_or_default();
-        let sizing = LogicalSizing::from_style(style, cb_wm);
-        let fixed = match sizing.inline {
-            Size::Length(l) => to_border_box(l, bp, style.box_sizing()),
-            _ => bp,
-        };
-        return IntrinsicSizes::new(fixed, fixed).plus(margins);
+        return orthogonal_contribution(tree, id, cb_wm, None);
     }
     // Percentages of padding and margins count as zero, and a percentage size behaves as
     // auto (css-sizing-3 §5.2.1, "cyclic percentages").

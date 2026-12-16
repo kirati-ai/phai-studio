@@ -70,3 +70,16 @@ fn a_stretched_replaced_items_minimum_comes_through_its_ratio() {
     let r = t.layout800().r(img);
     assert_eq!((r.2, r.3), (100.0, 100.0));
 }
+
+#[test]
+fn an_item_written_across_gives_its_block_size_to_the_containers_width() {
+    // intrinsic-width-orthogonal-writing-mode: an inline-flex with a vertical item whose content
+    // is 20 px wide (its own block axis): the container is 20 px wide (css-writing-modes-4 §7.3,
+    // the item laid out to find its block size), not the item's padding and border alone.
+    let mut t = T::new(flex(FlexDirection::Row));
+    let vertical = WritingMode::new(BlockFlow::VerticalLr, Direction::Ltr);
+    let item = t.add(t.root, Style { writing_mode: vertical, ..Style::default() });
+    t.add(item, Style { writing_mode: vertical, width: Size::px(20), height: Size::px(50), ..Style::default() });
+    t.tree.set_initial_containing_block(PhysicalSize::from_px(800, 600));
+    assert_eq!(intrinsic_content_sizes(&t.tree, t.root), IntrinsicSizes::new(px(20), px(20)));
+}

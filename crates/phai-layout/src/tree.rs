@@ -111,6 +111,10 @@ pub struct BoxTree<S: StyleSource = Style> {
     /// How many boxes have been laid out (not taken from the cache) so far: for tests and
     /// for measuring.
     pub(crate) layouts_done: Cell<u64>,
+    /// The initial containing block of the last layout (css-writing-modes-4 §7.3): a box
+    /// written across its parent is sized in it when nothing else gives the room, its content
+    /// sizes too, which have no constraint space of their own. A new one clears what was kept.
+    icb: Cell<crate::geom::PhysicalSize>,
     /// Shapes text and finds where lines may break (text.rs); `SimpleShaper` until the host
     /// gives its own.
     pub(crate) shaper: crate::inline::ShaperBox,
@@ -130,6 +134,7 @@ impl<S: StyleSource> BoxTree<S> {
             nodes: Vec::new(),
             free: Vec::new(),
             layouts_done: Cell::new(0),
+            icb: Cell::new(crate::geom::PhysicalSize::default()),
             shaper: crate::inline::ShaperBox::default(),
             pieces: RefCell::new(crate::inline::PieceTable::default()),
         }
@@ -317,6 +322,22 @@ impl<S: StyleSource> BoxTree<S> {
     /// Forget the kept layout of `id` and of every ancestor: O(depth). It always walks to the
     /// root rather than stopping at a box already cleared, because a box layout never
     /// reached (inside `display: none`) may stay cleared under a parent that is kept.
+    /// The initial containing block content sizes are found in (orthogonal flows); set by the
+    /// layout entry points from their space, and by a host before it asks for content sizes
+    /// alone. A change forgets everything kept: kept content sizes may depend on it.
+    pub fn set_initial_containing_block(&self, icb: crate::geom::PhysicalSize) {
+        if self.icb.get() != icb {
+            self.icb.set(icb);
+            for node in self.nodes.iter().flatten() {
+                node.cache.clear();
+            }
+        }
+    }
+
+    pub fn initial_containing_block(&self) -> crate::geom::PhysicalSize {
+        self.icb.get()
+    }
+
     pub fn mark_dirty(&self, id: NodeId) {
         let mut cur = Some(id);
         while let Some(n) = cur {

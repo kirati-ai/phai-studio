@@ -330,6 +330,7 @@ fn layout_foreign_with<S: StyleSource>(
 /// inline size, `block` its block size when the host knows it. Sizes are in `space`'s axes.
 pub fn layout_with_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, inline: Option<Au>, block: Option<Au>) -> LayoutResult {
     let ov = SizeOverride { inline, block, own_block_from_content: false };
+    tree.set_initial_containing_block(space.initial_containing_block);
     crate::block::layout_overridden(tree, id, space, &ov)
 }
 

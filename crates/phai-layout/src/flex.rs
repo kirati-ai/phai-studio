@@ -2051,8 +2051,9 @@ fn row_item_contributions<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: Wri
     }
     let st = tree.style(id);
     if st.writing_mode().is_orthogonal_to(wm) {
-        // TODO(orthogonal flows): as block layout's contribution, a fixed size only.
-        return intrinsic_contribution(tree, id, wm);
+        // Its main size is its own block size, laid out in the container's cross size when
+        // that is definite (css-writing-modes-4 §7.3).
+        return crate::sizing::orthogonal_contribution(tree, id, wm, container_cross);
     }
     let bm = BoxModel::resolve(st, wm, None);
     let bp = bm.border_padding_inline();

@@ -252,6 +252,7 @@ pub fn layout_document<S: StyleSource>(tree: &BoxTree<S>, root: NodeId, viewport
     let size = LogicalSize::from_physical(viewport, wm);
     let mut space = ConstraintSpace::new(wm, size.inline, Some(size.block), viewport);
     space.establishes_bfc = true;
+    tree.set_initial_containing_block(viewport);
     let r = layout_block_level(tree, root, &space);
     let rel = relative_offset(tree.style(root), wm, size.inline, Some(size.block));
     let offset = LogicalVec::new(r.margin.inline_start + rel.inline, r.margin.block_start + rel.block);
