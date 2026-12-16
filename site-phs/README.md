@@ -66,7 +66,7 @@ Differences left, and why:
 | `/release.json` | 403 (router.php; nginx 404) | 200 | a public file under PHS; the same version facts the page shows. nginx keeps its `location = /release.json { return 404; }` |
 | `/storage/counts.json` | 403 | 200, the home page | no such file under PHS (the counts are in `data/`); the address is just an unknown one |
 | `/board.php` | 404 | 200, the home page | PHP's built-in server runs `board.php` itself (it refuses); under PHS there is no `board.php` to run, the address is an unknown one |
-| `/board`, `/board/c/...`, `/board/t/...`, `/board/admin` (9) | 200 (with `pdo_sqlite`; 404 for a topic that is not there) | 503 after 30 s (`/board/`: 308 to `/board` first) | the board's database: PHS sends PDO to phai-sql (`data/site.phdb`) through its MySQL server in the same program, and the first `CREATE TABLE IF NOT EXISTS topics (...)` never answers (seen with `PHS_DB_LOG=1`, on a fresh file too, with and without `PRAGMA journal_mode = WAL`). For phs-db / phai-sql to fix; until then the board stays on PHP |
+| `/board/` | 200, the board | 308 to `/board`, then the board | phs drops a trailing `/` (as `/help/`) |
 
 Also known, not yet tried: the board's back office signs in through monrak.net's `src/Site.php`, which
 `board.php` requires from another folder at run time: under PHS only converted files can be required,
@@ -106,8 +106,11 @@ so the back office cannot sign in (it says monrak.net's users were not found).
    ```
 4. **The counts move once:** the live `storage/counts.json` copied to
    `/var/lib/phs/data/phai-studio/storage/counts.json` (owned by `phs`), so the download count goes on.
-5. **The board stays on PHP until phs-db answers it** (the table above): nginx can send `/board` to the
-   PHP site (`location ^~ /board { try_files $uri /index.php$is_args$args; }` with the PHP location kept),
-   or the whole switch waits for it. Going back is one rewrite file: the PHP site is left in place.
+5. **The board moves with the rest** (2026-12-16): `/board`, `/board?lang=en`, `/board/c/rust`, `/board/c/news`,
+   an unknown group, `/board/t/1` and `/board/t/99999` (404), `/board/admin` answer as PHP's, the same bytes but
+   for each page's own CSRF token, time and anti-spam question. It answered 503 after 30 s until phai-sql
+   363c314: `PRAGMA foreign_keys = ON`, which the board sends first, went back as a result of 0 columns
+   that the client took for an OK, and the board's `CREATE TABLE` then waited for an answer already read
+   (phs-db's tests/pdo_board.rs, phai-phs cbfa73b). Going back is one rewrite file: the PHP site is left in place.
 
 Putting it up (the server, its certificate, nginx) is the owner's word, as pushing is.
