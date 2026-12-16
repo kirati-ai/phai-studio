@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::bytecode::Code;
 use crate::runtime::gc::{EnvRef, Handle, ObjRef};
-use crate::runtime::value::PropertyKey;
+use crate::runtime::value::{PropertyKey, Value};
 
 /// [[ThisMode]] (10.2): lexical for arrows, strict or global otherwise.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,4 +69,19 @@ impl ForInState {
             k.trace(out);
         }
     }
+}
+
+/// An Iterator Record (7.4.1): [[Iterator]], [[NextMethod]], [[Done]].
+pub struct IterRecord {
+    pub iterator: Value,
+    pub next: Value,
+    pub done: bool,
+}
+
+/// What an Array or String Iterator walks: `None` once it is done.
+pub struct ArrayIter {
+    pub target: Option<Value>,
+    pub index: u32,
+    /// 0 values, 1 keys, 2 entries; 3 a string's code points.
+    pub kind: u8,
 }

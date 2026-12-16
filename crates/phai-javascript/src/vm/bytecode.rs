@@ -227,6 +227,27 @@ pub enum Op {
     /// kind value -> : the end of a finally; `routes[i]` says where jumps go.
     EndFinally(u32),
 
+    // ---- iterators and destructuring
+    /// value -> record (GetIterator, 7.4.3; sync)
+    GetIterator,
+    /// The record is `n` values below the top: -> value (IteratorStepValue; undefined once done)
+    IterStep(u32),
+    /// The record is `n` below: -> array of the rest
+    IterRest(u32),
+    /// record -> (IteratorClose with a normal completion, unless done)
+    IterClose,
+    /// record -> record value, or jumps to the exit popping the record when done (for-of)
+    ForOfNext(u32),
+    /// value -> (pops; an iterator record not done is closed as for a break or return)
+    PopClose,
+    /// value -> value (a TypeError for undefined and null: an object pattern's RequireObjectCoercible)
+    RequireCoercible,
+    /// Object patterns: [src (list) key parts..] -> [.. value]: GetV(src, key); `list` (when
+    /// there is a rest) gets the key appended.
+    PatGet { parts: u32, list: bool },
+    /// [src list parts..] -> [.. object]: the rest object, without the listed keys.
+    PatRest(u32),
+
     // ---- for-in
     /// object -> iterator (an internal object of the enumerable keys, 14.7.5.9)
     ForInStart,

@@ -155,3 +155,26 @@ fn step_budget_stops_endless_loops() {
     let r = run_in(&mut a, "for (;;) { try { for (;;) {} } catch (e) { } }");
     assert!(r.contains("ran out of steps"), "{r}");
 }
+
+#[test]
+fn destructuring_spread_and_for_of() {
+    assert_eq!(run("var [a, , b = 5, ...r] = [1, 2, undefined, 4, 5]; a + ':' + b + ':' + r.length + r[1]"), "1:5:25");
+    assert_eq!(run("let {x, y: {z = 3} = {}, ...rest} = {x: 1, q: 2, w: 3}; x + ':' + z + ':' + Object.keys(rest).join()"), "1:3:q,w");
+    assert_eq!(run("var a, b; [a, b] = [b = 1, 2]; a + b"), "3");
+    assert_eq!(run("var o = {}; ({a: o.p, b: o['q'] = 9} = {a: 1}); o.p + o.q"), "10");
+    assert_eq!(run("function f([a, b], {c}) { return a + b + c } f([1, 2], {c: 3})"), "6");
+    assert_eq!(run("var s = 0; for (const [k, v] of [[1, 2], [3, 4]]) s += k * v; s"), "14");
+    assert_eq!(run("var r = ''; for (var ch of 'ไผ่😀') r += ch + '|'; r"), "ไ|ผ|่|😀|");
+    assert_eq!(run("Math = 0; function f(...a) { return a.length } f(...[1, 2], 3, ...'ab')"), "5");
+    assert_eq!(run("[...'abc', ...[1]].join('')"), "abc1");
+    assert_eq!(run("var {a} = null"), "throw: TypeError: Cannot destructure undefined or null");
+    assert_eq!(run("var [a] = 1"), "throw: TypeError: object is not iterable");
+    assert_eq!(run("function f() { return [...arguments].length } f(1, 2)"), "2");
+    // Closing: a break, a return, and a throw out of the loop all call return() once.
+    let it = "var closed = 0; var it = { [Symbol.iterator]() { var n = 0; return { next() { return {value: n++, done: false} }, return() { closed++; return {} } } } };";
+    assert_eq!(run(&format!("{it} for (var x of it) {{ if (x == 2) break; }} closed")), "1");
+    assert_eq!(run(&format!("{it} function f() {{ for (var x of it) return x; }} f() + closed")), "1");
+    assert_eq!(run(&format!("{it} try {{ for (var x of it) throw 1; }} catch (e) {{}} closed")), "1");
+    assert_eq!(run(&format!("{it} var [a, b] = it; a + b + closed")), "2");
+    assert_eq!(run(&format!("{it} outer: for (var y of [1]) {{ for (var x of it) {{ try {{ continue outer; }} finally {{ }} }} }} closed")), "1");
+}

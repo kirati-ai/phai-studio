@@ -181,8 +181,10 @@ impl<'h> Builder<'h> {
             ExprKind::Call { callee, args, optional } => self.call(callee, args, *optional)?,
             ExprKind::New { callee, args } => {
                 self.expr(callee)?;
-                let n = self.arguments(args)?;
-                self.emit(Op::New(n));
+                match self.arguments(args)? {
+                    Some(n) => self.emit(Op::New(n)),
+                    None => self.emit(Op::NewSpread),
+                };
             }
             ExprKind::OptionalChain(inner) => {
                 self.optional_shorts.push(Vec::new());
@@ -378,15 +380,30 @@ impl<'h> Builder<'h> {
         self.patch(cont);
     }
 
-    /// Pushes the arguments; returns their count (spread: step 3).
-    fn arguments(&mut self, args: &[Arg]) -> CResult<u32> {
+    /// Pushes the arguments: their count, or `None` when a spread put them in one array.
+    fn arguments(&mut self, args: &[Arg]) -> CResult<Option<u32>> {
+        if args.iter().any(|a| matches!(a, Arg::Spread(_))) {
+            self.emit(Op::NewArray);
+            for a in args {
+                match a {
+                    Arg::Expr(x) => {
+                        self.expr(x)?;
+                        self.emit(Op::ArrayPush);
+                    }
+                    Arg::Spread(x) => {
+                        self.expr(x)?;
+                        self.emit(Op::ArraySpread);
+                    }
+                }
+            }
+            return Ok(None);
+        }
         for a in args {
-            match a {
-                Arg::Expr(x) => self.expr(x)?,
-                Arg::Spread(_) => return unsupported("spread arguments (จ2 step 3)"),
+            if let Arg::Expr(x) = a {
+                self.expr(x)?;
             }
         }
-        Ok(args.len() as u32)
+        Ok(Some(args.len() as u32))
     }
 
     fn call(&mut self, callee: &Expr, args: &[Arg], optional: bool) -> CResult<()> {
@@ -427,8 +444,10 @@ impl<'h> Builder<'h> {
             self.optional_check(1);
             self.emit(Op::Swap);
         }
-        let n = self.arguments(args)?;
-        self.emit(Op::Call(n));
+        match self.arguments(args)? {
+            Some(n) => self.emit(Op::Call(n)),
+            None => self.emit(Op::CallSpread),
+        };
         Ok(())
     }
 
@@ -712,7 +731,108 @@ impl<'h> Builder<'h> {
                 self.emit(Op::Pop);
                 Ok(())
             }
-            _ => unsupported("destructuring (จ2 step 3)"),
+            _ => self.destructure(p, BindMode::Put),
         }
     }
+
+    /// Binds the value on the stack (and pops it) to a pattern (13.15.5, 14.3.3, 8.6.2-3):
+    /// `Init` initializes declared bindings, `Put` assigns (var declarations, assignment patterns).
+    pub(crate) fn destructure(&mut self, p: &Pattern, mode: BindMode) -> CResult<()> {
+        match &p.kind {
+            PatKind::Ident(id) => {
+                let c = self.name_const(&id.name);
+                if mode == BindMode::Init {
+                    self.emit(Op::InitName(c));
+                } else {
+                    self.emit(Op::SetName(c));
+                    self.emit(Op::Pop);
+                }
+                Ok(())
+            }
+            PatKind::Expr(_) => self.assign_to_pattern(p),
+            PatKind::Assign { .. } => unsupported("a default outside a pattern"),
+            PatKind::Array { elems, rest } => {
+                self.emit(Op::GetIterator);
+                for el in elems {
+                    match el {
+                        None => {
+                            self.emit(Op::IterStep(0));
+                            self.emit(Op::Pop);
+                        }
+                        Some(el) => self.pattern_element(el, mode, |b, parts| {
+                            b.emit(Op::IterStep(parts));
+                        })?,
+                    }
+                }
+                if let Some(r) = rest {
+                    self.pattern_element(r, mode, |b, parts| {
+                        b.emit(Op::IterRest(parts));
+                    })?;
+                }
+                self.emit(Op::IterClose);
+                Ok(())
+            }
+            PatKind::Object { props, rest } => {
+                self.emit(Op::RequireCoercible);
+                let list = rest.is_some();
+                if list {
+                    self.emit(Op::NewArray);
+                }
+                for prop in props {
+                    self.prop_key(&prop.key)?;
+                    self.pattern_element(&prop.value, mode, |b, parts| {
+                        b.emit(Op::PatGet { parts, list });
+                    })?;
+                    self.emit(Op::Pop);
+                }
+                if let Some(r) = rest {
+                    self.pattern_element(r, mode, |b, parts| {
+                        b.emit(Op::PatRest(parts));
+                    })?;
+                    self.emit(Op::Pop);
+                }
+                self.emit(Op::Pop);
+                Ok(())
+            }
+        }
+    }
+
+    /// One element of a pattern: the target's base first (assignment patterns), then the value
+    /// (`fetch` with the number of base values above the iterator or source), the default, the
+    /// binding. Leaves the stack as it found it.
+    fn pattern_element(&mut self, el: &Pattern, mode: BindMode, fetch: impl FnOnce(&mut Self, u32)) -> CResult<()> {
+        let (target, default) = match &el.kind {
+            PatKind::Assign { target, default } => (&**target, Some(&**default)),
+            _ => (el, None),
+        };
+        let simple = match &target.kind {
+            PatKind::Expr(e) if mode == BindMode::Put => Some(self.target_base(e)?),
+            _ => None,
+        };
+        let parts = simple.as_ref().map(Self::parts).unwrap_or(0);
+        fetch(self, parts);
+        if let Some(d) = default {
+            let have = self.emit_jump(Op::JumpIfNotUndefinedKeep(0));
+            match &target.kind {
+                PatKind::Ident(id) => self.named_expr(d, &id.name)?,
+                _ => self.expr(d)?,
+            }
+            self.patch(have);
+        }
+        match simple {
+            Some(t) => {
+                self.store(&t)?;
+                self.emit(Op::Pop);
+                Ok(())
+            }
+            None => self.destructure(target, mode),
+        }
+    }
+}
+
+/// How a pattern binds: InitializeBinding or PutValue.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BindMode {
+    Init,
+    Put,
 }

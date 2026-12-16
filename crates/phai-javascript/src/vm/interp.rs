@@ -429,6 +429,9 @@ impl Agent {
         for (i, v) in args.iter().enumerate() {
             self.heap.own_put(o, PropertyKey::Index(i as u32), Attrs::DEFAULT, PropValue::Data(*v));
         }
+        let it = PropertyKey::Symbol(self.symbols.iterator);
+        let values = self.intrinsics.array_values;
+        self.heap.own_put(o, it, Attrs::data(true, false, true), PropValue::Data(Value::Object(values)));
         let callee = self.heap.key("callee");
         if strict {
             let thrower = self.vm_throw_type_error();
@@ -555,6 +558,7 @@ impl Agent {
                 let fr = self.frame_mut();
                 fr.scopes = h.scopes;
                 fr.pc = h.handler as usize;
+                let _ = self.close_records_above(base_sp + h.stack as usize, false);
                 self.vm.stack.truncate(base_sp + h.stack as usize);
                 if h.finally {
                     self.push(Value::Number(K_THROW));
@@ -562,6 +566,8 @@ impl Agent {
                 self.push(e);
                 return Ok(());
             }
+            let fb = self.frame().base;
+            let _ = self.close_records_above(fb, false);
             let fr = self.vm.frames.pop().unwrap();
             self.vm.stack.truncate(fr.base);
         }
@@ -569,7 +575,9 @@ impl Agent {
     }
 
     /// Returns from the top frame with `v`; `Some(result)` when that was the frame at `base`.
-    fn do_return(&mut self, v: Value, base: usize) -> Option<Value> {
+    fn do_return(&mut self, v: Value, base: usize) -> JsResult<Option<Value>> {
+        let fb = self.frame().base;
+        self.close_records_above(fb, true)?;
         let fr = self.vm.frames.pop().unwrap();
         self.vm.stack.truncate(fr.base);
         let result = match fr.construct_this {
@@ -577,10 +585,10 @@ impl Agent {
             _ => v,
         };
         if self.vm.frames.len() == base {
-            return Some(result);
+            return Ok(Some(result));
         }
         self.push(result);
-        None
+        Ok(None)
     }
 
     /// A step for the budget, and a safe point for the collector.
@@ -773,7 +781,7 @@ impl Agent {
                 }
                 Op::ReturnCompletion => {
                     let v = self.frame().completion;
-                    if let Some(r) = self.do_return(v, base) {
+                    if let Some(r) = self.do_return(v, base)? {
                         return Ok(r);
                     }
                 }
@@ -929,7 +937,86 @@ impl Agent {
                     let kl = self.names.length;
                     self.set_prop(a, kl, Value::Number(len as f64 + 1.0), true)?;
                 }
-                Op::ArraySpread => return Err(self.type_error("spread is not there yet (จ2 step 3)")),
+                Op::ArraySpread => {
+                    let v = self.pop();
+                    let Value::Object(a) = self.peek(0) else { unreachable!() };
+                    let r = self.get_iterator(v)?;
+                    self.push(Value::Object(r));
+                    while let Some(x) = self.iterator_step_value(r)? {
+                        let len = self.array_length(a);
+                        if len == u32::MAX {
+                            return Err(self.range_error("Invalid array length"));
+                        }
+                        self.create_data_property_or_throw(a, PropertyKey::Index(len), x)?;
+                    }
+                    self.pop();
+                }
+                Op::GetIterator => {
+                    let v = self.pop();
+                    let r = self.get_iterator(v)?;
+                    self.push(Value::Object(r));
+                }
+                Op::IterStep(n) => {
+                    let Value::Object(r) = self.peek(n as usize) else { unreachable!() };
+                    let v = self.iterator_step_value(r)?.unwrap_or(Value::Undefined);
+                    self.push(v);
+                }
+                Op::IterRest(n) => {
+                    let Value::Object(r) = self.peek(n as usize) else { unreachable!() };
+                    let a = self.iterator_to_array(r)?;
+                    self.push(Value::Object(a));
+                }
+                Op::IterClose => {
+                    let Value::Object(r) = self.pop() else { unreachable!() };
+                    self.iterator_close(r, true)?;
+                }
+                Op::ForOfNext(exit) => {
+                    let Value::Object(r) = self.peek(0) else { unreachable!() };
+                    match self.iterator_step_value(r)? {
+                        Some(v) => self.push(v),
+                        None => {
+                            self.pop();
+                            self.frame_mut().pc = exit as usize;
+                        }
+                    }
+                }
+                Op::PopClose => {
+                    let v = self.pop();
+                    if let Some(r) = self.is_open_record(v) {
+                        self.iterator_close(r, true)?;
+                    }
+                }
+                Op::RequireCoercible => {
+                    if self.peek(0).is_nullish() {
+                        return Err(self.type_error("Cannot destructure undefined or null"));
+                    }
+                }
+                Op::PatGet { parts, list } => {
+                    let key = self.peek(parts as usize);
+                    let src = self.peek(parts as usize + 1 + list as usize);
+                    let k = self.to_property_key(key)?;
+                    if list {
+                        let Value::Object(l) = self.peek(parts as usize + 1) else { unreachable!() };
+                        let len = self.array_length(l);
+                        let kv = self.heap.key_to_value(k);
+                        self.create_data_property_or_throw(l, PropertyKey::Index(len), kv)?;
+                    }
+                    let v = self.get_v(src, k)?;
+                    self.push(v);
+                }
+                Op::PatRest(parts) => {
+                    let Value::Object(l) = self.peek(parts as usize) else { unreachable!() };
+                    let src = self.peek(parts as usize + 1);
+                    let n = self.array_length(l);
+                    let mut excluded = Vec::with_capacity(n as usize);
+                    for i in 0..n {
+                        let kv = self.get_prop(l, PropertyKey::Index(i))?;
+                        excluded.push(self.to_property_key(kv)?);
+                    }
+                    let o = self.new_plain_object();
+                    self.copy_data_properties(o, src, &excluded)?;
+                    self.push(Value::Object(o));
+                }
 
                 // ---- operators
                 Op::Binary(b) => {
@@ -1026,7 +1113,7 @@ impl Agent {
                 }
                 Op::Return => {
                     let v = self.pop();
-                    if let Some(r) = self.do_return(v, base) {
+                    if let Some(r) = self.do_return(v, base)? {
                         return Ok(r);
                     }
                 }
@@ -1078,7 +1165,43 @@ impl Agent {
                         self.push(v);
                     }
                 }
-                Op::CallSpread | Op::NewSpread => return Err(self.type_error("spread is not there yet (จ2 step 3)")),
+                Op::CallSpread | Op::NewSpread => {
+                    let Value::Object(arr) = self.pop() else { unreachable!() };
+                    let n = self.array_length(arr);
+                    let mut args = Vec::with_capacity(n as usize);
+                    for i in 0..n {
+                        args.push(self.get_prop(arr, PropertyKey::Index(i))?);
+                    }
+                    let this = if op == Op::CallSpread { self.pop() } else { Value::Undefined };
+                    let f = self.pop();
+                    self.safe_point()?;
+                    if op == Op::CallSpread {
+                        match f {
+                            Value::Object(o) if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) => {
+                                self.enter_function(o, this, args, Value::Undefined, None)?;
+                            }
+                            _ => {
+                                if !self.is_callable(f) {
+                                    return Err(self.type_error("not a function"));
+                                }
+                                let v = self.call(f, this, &args)?;
+                                self.push(v);
+                            }
+                        }
+                    } else {
+                        if !self.is_constructor(f) {
+                            return Err(self.type_error("not a constructor"));
+                        }
+                        let Value::Object(o) = f else { unreachable!() };
+                        if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) {
+                            let this = self.ordinary_create_from_constructor(o)?;
+                            self.enter_function(o, Value::Undefined, args, f, Some(this))?;
+                        } else {
+                            let v = self.construct(f, &args, None)?;
+                            self.push(v);
+                        }
+                    }
+                }
 
                 // ---- finally
                 Op::PushNormal => {
@@ -1112,16 +1235,16 @@ impl Agent {
                     };
                     match route {
                         None => {
-                            if let Some(r) = self.do_return(v, base) {
+                            if let Some(r) = self.do_return(v, base)? {
                                 return Ok(r);
                             }
                         }
                         Some(Route::Pc { pc, scopes, pops }) => {
-                            self.leave(scopes, pops);
+                            self.leave(scopes, pops)?;
                             self.frame_mut().pc = pc as usize;
                         }
                         Some(Route::Outer { finally_pc, route, scopes, pops }) => {
-                            self.leave(scopes, pops);
+                            self.leave(scopes, pops)?;
                             if kind == K_RETURN {
                                 self.push(Value::Number(K_RETURN));
                                 self.push(v);
@@ -1166,7 +1289,7 @@ impl Agent {
         }
     }
 
-    fn leave(&mut self, scopes: u32, pops: u32) {
+    fn leave(&mut self, scopes: u32, pops: u32) -> JsResult<()> {
         for _ in 0..scopes {
             let env = self.frame().env;
             let outer = self.heap.env(env).outer.unwrap();
@@ -1174,9 +1297,10 @@ impl Agent {
             fr.env = outer;
             fr.scopes = fr.scopes.saturating_sub(1);
         }
-        for _ in 0..pops {
-            self.pop();
-        }
+        let to = self.vm.stack.len() - pops as usize;
+        self.close_records_above(to, true)?;
+        self.vm.stack.truncate(to);
+        Ok(())
     }
 
     fn array_length(&self, a: ObjRef) -> u32 {

@@ -64,6 +64,12 @@ pub struct Intrinsics {
     pub uri_error_prototype: ObjRef,
     /// %Object% (the built-ins set it up: builtins::install).
     pub object_constructor: ObjRef,
+    /// %IteratorPrototype%, %ArrayIteratorPrototype%, %StringIteratorPrototype%, and
+    /// %Array.prototype.values% (set up by builtins::install).
+    pub iterator_prototype: ObjRef,
+    pub array_iterator_prototype: ObjRef,
+    pub string_iterator_prototype: ObjRef,
+    pub array_values: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -171,6 +177,10 @@ impl Agent {
             eval_error_prototype: native_error(&mut heap),
             uri_error_prototype: native_error(&mut heap),
             object_constructor: object_prototype,
+            iterator_prototype: object_prototype,
+            array_iterator_prototype: object_prototype,
+            string_iterator_prototype: object_prototype,
+            array_values: object_prototype,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -408,6 +418,10 @@ impl Agent {
             i.eval_error_prototype.0,
             i.uri_error_prototype.0,
             i.object_constructor.0,
+            i.iterator_prototype.0,
+            i.array_iterator_prototype.0,
+            i.string_iterator_prototype.0,
+            i.array_values.0,
             n.empty.0,
             self.root_shape.0,
         ];

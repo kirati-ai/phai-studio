@@ -70,6 +70,9 @@ fn collects_what_is_unreachable_and_keeps_roots() {
 fn marks_a_long_chain_without_recursion() {
     let n: usize = std::env::var("PHAI_CHAIN").ok().and_then(|s| s.parse().ok()).unwrap_or(200_000);
     let mut a = Agent::new();
+    // What a fresh realm keeps alive (its built-ins).
+    a.collect(&[]);
+    let realm = a.heap.stats.live;
     let key = a.key("next");
     let head = a.new_plain_object();
     let mut at = head;
@@ -85,7 +88,7 @@ fn marks_a_long_chain_without_recursion() {
     a.heap.remove_root(root);
     a.collect(&[]);
     assert!(!a.heap.is_live(at.handle()));
-    assert!(a.heap.stats.live < 100, "only the realm is left: {}", a.heap.stats.live);
+    assert!(a.heap.stats.live <= realm + 2, "only the realm is left: {} (the realm alone: {realm})", a.heap.stats.live);
 }
 
 #[test]

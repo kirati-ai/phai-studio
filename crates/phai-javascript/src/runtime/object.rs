@@ -115,6 +115,10 @@ pub enum ObjectKind {
     Function(crate::vm::function::JsFunction),
     /// The state of a for-in enumeration (14.7.5.9, internal, never seen by code).
     ForInIterator(crate::vm::function::ForInState),
+    /// An Iterator Record (7.4.1) on the operand stack (internal, never seen by code).
+    IterRecord(crate::vm::function::IterRecord),
+    /// An Array Iterator (23.1.5) or a String Iterator (22.1.5): what it walks and where.
+    ArrayIterator(crate::vm::function::ArrayIter),
 }
 
 /// A built-in function: its steps, and whether it is a constructor.
@@ -142,6 +146,15 @@ impl ObjectData {
         match &self.kind {
             ObjectKind::Function(f) => f.trace(out, epoch),
             ObjectKind::ForInIterator(f) => f.trace(out),
+            ObjectKind::IterRecord(r) => {
+                r.iterator.trace(out);
+                r.next.trace(out);
+            }
+            ObjectKind::ArrayIterator(a) => {
+                if let Some(t) = a.target {
+                    t.trace(out);
+                }
+            }
             _ => {}
         }
         if let Some(p) = self.proto {

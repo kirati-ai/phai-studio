@@ -669,6 +669,79 @@ fn array_proto_index_of(agent: &mut Agent, this: Value, args: &[Value], _: Optio
     Ok(Value::Number(-1.0))
 }
 
+// ---------------------------------------------------------------------------- iterators
+
+fn array_proto_values(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    Ok(Value::Object(agent.new_array_iterator(Value::Object(o), 0)))
+}
+
+fn array_proto_keys(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    Ok(Value::Object(agent.new_array_iterator(Value::Object(o), 1)))
+}
+
+fn array_proto_entries(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = agent.to_object(this)?;
+    Ok(Value::Object(agent.new_array_iterator(Value::Object(o), 2)))
+}
+
+fn array_iterator_next(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    agent.array_iterator_next(this, false)
+}
+
+fn string_iterator_next(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    agent.array_iterator_next(this, true)
+}
+
+/// String.prototype [ %Symbol.iterator% ] (22.1.3.36).
+fn string_proto_iterator(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    if this.is_nullish() {
+        return Err(agent.type_error("String.prototype[Symbol.iterator] called on null or undefined"));
+    }
+    let s = agent.to_string(this)?;
+    Ok(Value::Object(agent.new_array_iterator(Value::String(s), 3)))
+}
+
+/// %IteratorPrototype% [ %Symbol.iterator% ] (27.1.4.13): returns this.
+fn iterator_proto_iterator(_: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(this)
+}
+
+// ---------------------------------------------------------------------------- Symbol (20.4)
+
+fn symbol_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    if nt.is_some() {
+        return Err(agent.type_error("Symbol is not a constructor"));
+    }
+    let d = match arg(args, 0) {
+        Value::Undefined => None,
+        v => Some(agent.to_string(v)?),
+    };
+    Ok(Value::Symbol(agent.heap.alloc_symbol(d)))
+}
+
+fn this_symbol(agent: &mut Agent, this: Value) -> JsResult<crate::runtime::gc::SymRef> {
+    match this {
+        Value::Symbol(s) => Ok(s),
+        _ => Err(agent.type_error("Symbol.prototype method called on a non-symbol")),
+    }
+}
+
+fn symbol_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let s = this_symbol(agent, this)?;
+    string_ctor(agent, Value::Undefined, &[Value::Symbol(s)], None)
+}
+
+fn symbol_proto_value_of(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(Value::Symbol(this_symbol(agent, this)?))
+}
+
+fn symbol_proto_description(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let s = this_symbol(agent, this)?;
+    Ok(agent.heap.symbol(s).description.map(Value::String).unwrap_or(Value::Undefined))
+}
+
 // ---------------------------------------------------------------------------- JSON (25.5)
 
 /// QuoteJSONString (25.5.2.3).
@@ -817,6 +890,63 @@ pub fn install(agent: &mut Agent) {
         agent.define_builtin(ap, name, f, len);
     }
     agent.define_value(g, "Array", Value::Object(array), wc);
+    // Iterators (27.1.4, 23.1.5, 22.1.5)
+    let ip = agent.new_plain_object();
+    agent.intrinsics.iterator_prototype = ip;
+    let sym_it = PropertyKey::Symbol(agent.symbols.iterator);
+    let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
+    let f = agent.new_native_function(iterator_proto_iterator, "[Symbol.iterator]", 0, false);
+    agent.heap.own_put(ip, sym_it, wc, PropValue::Data(Value::Object(f)));
+    let aip = agent.new_object(Some(ip));
+    agent.intrinsics.array_iterator_prototype = aip;
+    agent.define_builtin(aip, "next", array_iterator_next, 0);
+    let t = agent.string("Array Iterator");
+    agent.heap.own_put(aip, tag, Attrs::data(false, false, true), PropValue::Data(t));
+    let sip = agent.new_object(Some(ip));
+    agent.intrinsics.string_iterator_prototype = sip;
+    agent.define_builtin(sip, "next", string_iterator_next, 0);
+    let t = agent.string("String Iterator");
+    agent.heap.own_put(sip, tag, Attrs::data(false, false, true), PropValue::Data(t));
+    let values = agent.define_builtin(ap, "values", array_proto_values, 0);
+    agent.intrinsics.array_values = values;
+    agent.heap.own_put(ap, sym_it, wc, PropValue::Data(Value::Object(values)));
+    agent.define_builtin(ap, "keys", array_proto_keys, 0);
+    agent.define_builtin(ap, "entries", array_proto_entries, 0);
+    let f = agent.new_native_function(string_proto_iterator, "[Symbol.iterator]", 0, false);
+    agent.heap.own_put(sp, sym_it, wc, PropValue::Data(Value::Object(f)));
+
+    // Symbol
+    let symbol = agent.new_native_function(symbol_ctor, "Symbol", 0, true);
+    let syp = agent.intrinsics.symbol_prototype;
+    agent.link_constructor(symbol, syp);
+    let s = &agent.symbols;
+    let wk = [
+        ("asyncIterator", s.async_iterator),
+        ("hasInstance", s.has_instance),
+        ("isConcatSpreadable", s.is_concat_spreadable),
+        ("iterator", s.iterator),
+        ("match", s.match_),
+        ("matchAll", s.match_all),
+        ("replace", s.replace),
+        ("search", s.search),
+        ("species", s.species),
+        ("split", s.split),
+        ("toPrimitive", s.to_primitive),
+        ("toStringTag", s.to_string_tag),
+        ("unscopables", s.unscopables),
+    ];
+    for (name, sym) in wk {
+        agent.define_value(symbol, name, Value::Symbol(sym), Attrs::data(false, false, false));
+    }
+    agent.define_builtin(syp, "toString", symbol_proto_to_string, 0);
+    agent.define_builtin(syp, "valueOf", symbol_proto_value_of, 0);
+    let getter = agent.new_native_function(symbol_proto_description, "get description", 0, false);
+    let kd = agent.heap.key("description");
+    agent.heap.own_put(syp, kd, Attrs::accessor(false, true), PropValue::Accessor { get: Some(getter), set: None });
+    let t = agent.string("Symbol");
+    agent.heap.own_put(syp, tag, Attrs::data(false, false, true), PropValue::Data(t));
+    agent.define_value(g, "Symbol", Value::Object(symbol), wc);
+
     let json = agent.new_plain_object();
     agent.define_builtin(json, "stringify", json_stringify, 3);
     agent.define_value(g, "JSON", Value::Object(json), wc);

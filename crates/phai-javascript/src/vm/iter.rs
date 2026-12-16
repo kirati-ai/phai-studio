@@ -1,0 +1,227 @@
+//! Iterators (7.4) for the interpreter: GetIterator, IteratorStepValue, IteratorClose on the
+//! records the bytecode keeps on its stack, and the Array and String Iterators (23.1.5, 22.1.5)
+//! the built-ins hand out.
+//!
+//! A record left on the stack when a throw unwinds past it is closed then (IteratorClose with a
+//! throw completion: its errors are dropped); one popped by a break, continue or return is closed
+//! with a normal completion (its errors are thrown). A record whose `next` threw or finished is
+//! marked done and never closed.
+
+use super::function::{ArrayIter, IterRecord};
+use crate::runtime::agent::{Agent, JsResult};
+use crate::runtime::gc::ObjRef;
+use crate::runtime::object::ObjectKind;
+use crate::runtime::value::{PropertyKey, Value};
+
+impl Agent {
+    /// GetIterator(obj, sync) (7.4.3) as a record object.
+    pub(crate) fn get_iterator(&mut self, v: Value) -> JsResult<ObjRef> {
+        let key = PropertyKey::Symbol(self.symbols.iterator);
+        if v.is_nullish() {
+            return Err(self.type_error("undefined or null is not iterable"));
+        }
+        let method = self.get_v(v, key)?;
+        if !self.is_callable(method) {
+            return Err(self.type_error("object is not iterable"));
+        }
+        let iterator = self.call(method, v, &[])?;
+        if !matches!(iterator, Value::Object(_)) {
+            return Err(self.type_error("Result of the Symbol.iterator method is not an object"));
+        }
+        let kn = self.heap.key("next");
+        let next = self.get_v(iterator, kn)?;
+        Ok(self.new_object_of(None, ObjectKind::IterRecord(IterRecord { iterator, next, done: false })))
+    }
+
+    fn record(&self, r: ObjRef) -> (Value, Value, bool) {
+        match &self.heap.obj(r).kind {
+            ObjectKind::IterRecord(x) => (x.iterator, x.next, x.done),
+            _ => panic!("not an iterator record"),
+        }
+    }
+
+    fn set_done(&mut self, r: ObjRef) {
+        if let ObjectKind::IterRecord(x) = &mut self.heap.obj_mut(r).kind {
+            x.done = true;
+        }
+    }
+
+    pub(crate) fn is_open_record(&self, v: Value) -> Option<ObjRef> {
+        match v {
+            Value::Object(o) => match &self.heap.obj(o).kind {
+                ObjectKind::IterRecord(x) if !x.done => Some(o),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// IteratorStepValue (7.4.10): the next value, or `None` when done. Any error marks the
+    /// record done (so it is not closed after).
+    pub(crate) fn iterator_step_value(&mut self, r: ObjRef) -> JsResult<Option<Value>> {
+        let (iterator, next, done) = self.record(r);
+        if done {
+            return Ok(None);
+        }
+        let result = (|| {
+            let res = self.call(next, iterator, &[])?;
+            let Value::Object(res) = res else {
+                return Err(self.type_error("Iterator result is not an object"));
+            };
+            let kd = self.heap.key("done");
+            let d = self.get_prop(res, kd)?;
+            if self.to_boolean(d) {
+                return Ok(None);
+            }
+            let kv = self.heap.key("value");
+            Ok(Some(self.get_prop(res, kv)?))
+        })();
+        match &result {
+            Ok(Some(_)) => {}
+            _ => self.set_done(r),
+        }
+        result
+    }
+
+    /// IteratorClose (7.4.11). `normal`: the completion being carried is not a throw, so the
+    /// return method's errors and a non-object result are thrown; otherwise they are dropped.
+    pub(crate) fn iterator_close(&mut self, r: ObjRef, normal: bool) -> JsResult<()> {
+        let (iterator, _, done) = self.record(r);
+        if done {
+            return Ok(());
+        }
+        self.set_done(r);
+        let Value::Object(it) = iterator else { return Ok(()) };
+        let kr = self.heap.key("return");
+        let inner = (|| {
+            let Some(ret) = self.get_method(it, kr, iterator)? else { return Ok(None) };
+            Ok(Some(self.call(ret, iterator, &[])?))
+        })();
+        if !normal {
+            return Ok(());
+        }
+        match inner? {
+            Some(Value::Object(_)) | None => Ok(()),
+            Some(_) => Err(self.type_error("Iterator result is not an object")),
+        }
+    }
+
+    /// The rest of an iterator as an array (for `...rest` in patterns).
+    pub(crate) fn iterator_to_array(&mut self, r: ObjRef) -> JsResult<ObjRef> {
+        let mut items = Vec::new();
+        while let Some(v) = self.iterator_step_value(r)? {
+            items.push(v);
+            if items.len() > (1 << 26) {
+                return Err(self.range_error("Invalid array length"));
+            }
+        }
+        Ok(self.create_array_from_list(&items))
+    }
+
+    /// Closes the open records among the operand stack values above `len`, top first.
+    /// `normal`: the first error is returned (and the records under it are closed as for a
+    /// throw); otherwise errors are dropped.
+    pub(crate) fn close_records_above(&mut self, len: usize, normal: bool) -> JsResult<()> {
+        let mut first: Option<Value> = None;
+        let mut i = self.vm.stack.len();
+        while i > len {
+            i -= 1;
+            let Some(v) = self.vm.stack.get(i).copied() else { continue };
+            if let Some(r) = self.is_open_record(v) {
+                if let Err(e) = self.iterator_close(r, normal && first.is_none()) {
+                    first.get_or_insert(e);
+                }
+            }
+        }
+        match first {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// CreateIterResultObject (7.4.14).
+    pub fn iter_result(&mut self, value: Value, done: bool) -> Value {
+        let o = self.new_plain_object();
+        let (kv, kd) = (self.heap.key("value"), self.heap.key("done"));
+        let attrs = crate::runtime::shape::Attrs::DEFAULT;
+        use crate::runtime::object::PropValue;
+        self.heap.own_put(o, kv, attrs, PropValue::Data(value));
+        self.heap.own_put(o, kd, attrs, PropValue::Data(Value::Bool(done)));
+        Value::Object(o)
+    }
+
+    /// CreateArrayIterator (23.1.5.1) / CreateStringIterator (22.1.5.1, kind 3).
+    pub fn new_array_iterator(&mut self, target: Value, kind: u8) -> ObjRef {
+        let proto = if kind == 3 {
+            self.intrinsics.string_iterator_prototype
+        } else {
+            self.intrinsics.array_iterator_prototype
+        };
+        self.new_object_of(Some(proto), ObjectKind::ArrayIterator(ArrayIter { target: Some(target), index: 0, kind }))
+    }
+
+    /// %ArrayIteratorPrototype%.next and %StringIteratorPrototype%.next (23.1.5.2.1, 22.1.5.2.1).
+    pub fn array_iterator_next(&mut self, this: Value, string: bool) -> JsResult<Value> {
+        let state = match this {
+            Value::Object(o) => match &self.heap.obj(o).kind {
+                ObjectKind::ArrayIterator(a) if (a.kind == 3) == string => Some((o, a.target, a.index, a.kind)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((o, target, index, kind)) = state else {
+            return Err(self.type_error("next called on an incompatible receiver"));
+        };
+        let Some(target) = target else { return Ok(self.iter_result(Value::Undefined, true)) };
+        let finish = |agent: &mut Agent| {
+            if let ObjectKind::ArrayIterator(a) = &mut agent.heap.obj_mut(o).kind {
+                a.target = None;
+            }
+            agent.iter_result(Value::Undefined, true)
+        };
+        let advance = |agent: &mut Agent, by: u32| {
+            if let ObjectKind::ArrayIterator(a) = &mut agent.heap.obj_mut(o).kind {
+                a.index += by;
+            }
+        };
+        if kind == 3 {
+            let Value::String(s) = target else { unreachable!() };
+            let units = self.heap.units_of(s);
+            let len = units.len();
+            if index as usize >= len {
+                return Ok(finish(self));
+            }
+            let first = units.at(index as usize);
+            let mut n = 1;
+            if (0xD800..0xDC00).contains(&first) && (index as usize + 1) < len {
+                let second = units.at(index as usize + 1);
+                if (0xDC00..0xE000).contains(&second) {
+                    n = 2;
+                }
+            }
+            let piece: Vec<u16> = (0..n).map(|k| units.at(index as usize + k)).collect();
+            let v = Value::String(self.heap.alloc_units(&piece));
+            advance(self, n as u32);
+            return Ok(self.iter_result(v, false));
+        }
+        let Value::Object(t) = target else { unreachable!() };
+        let len = self.length_of_array_like(t)?;
+        if index as f64 >= len {
+            return Ok(finish(self));
+        }
+        advance(self, 1);
+        let i = Value::Number(index as f64);
+        let v = match kind {
+            1 => i,
+            _ => {
+                let e = self.get_prop(t, PropertyKey::Index(index))?;
+                if kind == 0 {
+                    e
+                } else {
+                    Value::Object(self.create_array_from_list(&[i, e]))
+                }
+            }
+        };
+        Ok(self.iter_result(v, false))
+    }
+}

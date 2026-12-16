@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::bytecode::*;
+use super::compile_expr::BindMode;
 use super::names::{lexical_decls, var_names, LexDecl};
 use crate::ast::*;
 use crate::runtime::gc::{Heap, StrRef};
@@ -126,6 +127,7 @@ impl<'h> Builder<'h> {
                     Op::JumpIfNullishKeep(_) => Op::JumpIfNullishKeep(target),
                     Op::JumpIfNotUndefinedKeep(_) => Op::JumpIfNotUndefinedKeep(target),
                     Op::ForInNext(_) => Op::ForInNext(target),
+                    Op::ForOfNext(_) => Op::ForOfNext(target),
                     other => panic!("not a jump: {:?}", other),
                 }
             }
@@ -330,8 +332,9 @@ impl<'h> Builder<'h> {
                 self.pop_ctl();
             }
             StmtKind::For { init, test, update, body } => self.for_statement(labels, init, test, update, body)?,
-            StmtKind::ForIn { left, right, body } => self.for_in(labels, left, right, body)?,
-            StmtKind::ForOf { .. } => return unsupported("for-of (needs iterators: จ2 step 3)"),
+            StmtKind::ForIn { left, right, body } => self.for_in(labels, left, right, body, false)?,
+            StmtKind::ForOf { is_await: true, .. } => return unsupported("for await (จ4)"),
+            StmtKind::ForOf { left, right, body, .. } => self.for_in(labels, left, right, body, true)?,
             StmtKind::Continue(label) => self.jump_out(label.as_ref().map(|l| &*l.name), true)?,
             StmtKind::Break(label) => self.jump_out(label.as_ref().map(|l| &*l.name), false)?,
             StmtKind::Return(arg) => {
@@ -536,7 +539,7 @@ impl<'h> Builder<'h> {
             self.emit(Op::PopScope);
         }
         for _ in stack..self.stack {
-            self.emit(Op::Pop);
+            self.emit(Op::PopClose);
         }
     }
 
@@ -553,7 +556,7 @@ impl<'h> Builder<'h> {
         // Drop the statement values under the return value.
         for _ in f_stack..self.stack {
             self.emit(Op::Swap);
-            self.emit(Op::Pop);
+            self.emit(Op::PopClose);
         }
         for _ in f_scopes..self.scopes {
             self.emit(Op::PopScope);
@@ -620,19 +623,7 @@ impl<'h> Builder<'h> {
     /// Binds the value on the stack (and pops it) to a pattern: InitializeBinding for lexical
     /// declarations, PutValue for var.
     pub(crate) fn bind_pattern(&mut self, target: &Pattern, lexical: bool) -> CResult<()> {
-        match &target.kind {
-            PatKind::Ident(id) => {
-                let c = self.name_const(&id.name);
-                if lexical {
-                    self.emit(Op::InitName(c));
-                } else {
-                    self.emit(Op::SetName(c));
-                    self.emit(Op::Pop);
-                }
-                Ok(())
-            }
-            _ => unsupported("destructuring (จ2 step 3)"),
-        }
+        self.destructure(target, if lexical { BindMode::Init } else { BindMode::Put })
     }
 
     fn for_statement(
@@ -706,7 +697,8 @@ impl<'h> Builder<'h> {
         Ok(())
     }
 
-    fn for_in(&mut self, labels: Vec<Box<str>>, left: &ForHead, right: &Expr, body: &Stmt) -> CResult<()> {
+    /// for-in and for-of (14.7.5): the head, then a loop over the keys or the iterator.
+    fn for_in(&mut self, labels: Vec<Box<str>>, left: &ForHead, right: &Expr, body: &Stmt, of: bool) -> CResult<()> {
         // ForIn/OfHeadEvaluation (14.7.5.6): the right side sees the left's names in their TDZ.
         let lexical_names: Vec<(Box<str>, bool)> = match left {
             ForHead::Var(d) if d.kind != VarKind::Var => {
@@ -738,11 +730,11 @@ impl<'h> Builder<'h> {
             self.expr(right)?;
         }
         self.loop_completion_start();
-        self.emit(Op::ForInStart);
+        self.emit(if of { Op::GetIterator } else { Op::ForInStart });
         self.stack += 1;
         let top = self.pc();
         self.push_loop(labels);
-        let exit = self.emit_jump(Op::ForInNext(0));
+        let exit = self.emit_jump(if of { Op::ForOfNext(0) } else { Op::ForInNext(0) });
         // iterator key: bind the key in a fresh scope for let/const.
         if !lexical_names.is_empty() {
             self.emit(Op::PushScope);
@@ -772,8 +764,9 @@ impl<'h> Builder<'h> {
         for p in c.break_patches {
             self.patch(p);
         }
-        // A break leaves the iterator on the stack (its context's stack level is above it).
-        self.emit(Op::Pop);
+        // A break leaves the iterator on the stack (its context's stack level is above it):
+        // for-of closes it (14.7.5.7 step k).
+        self.emit(if of { Op::IterClose } else { Op::Pop });
         self.patch(after);
         self.stack -= 1;
         Ok(())
