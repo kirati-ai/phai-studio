@@ -412,6 +412,13 @@ impl Conn {
             let mut head = [0u8; 4];
             self.s.read_exact(&mut head).map_err(io)?;
             let len = head[0] as usize | (head[1] as usize) << 8 | (head[2] as usize) << 16;
+            // Each packet carries the number after the last one sent or read; another number means
+            // client and server no longer agree on where they are (a server answering one packet
+            // too many or too few): said at once, as MySQL's own client does ("Packets out of
+            // order"), not waited on until the read times out.
+            if head[3] != self.seq {
+                return Err(format!("packets out of order: the server sent packet {} where {} was due", head[3], self.seq));
+            }
             self.seq = head[3].wrapping_add(1);
             let start = out.len();
             out.resize(start + len, 0);
@@ -780,6 +787,27 @@ impl Drop for Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server whose packet carries the wrong number is refused at once, in words, not waited on
+    /// until the read times out (a server sent a result set with no columns where an OK was due, and
+    /// PHS's board waited 30 s: phai-sql 363c314).
+    #[test]
+    fn a_packet_out_of_order_is_said_at_once() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            // a greeting's header numbered 5, where 0 is due
+            let _ = s.write_all(&[1, 0, 0, 5, 10]);
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        });
+        let at = std::time::Instant::now();
+        let login = Login { host: "127.0.0.1", port, user: "u", password: "p", database: None, ssl: false, trust_cert: false, ssh: None };
+        let e = Conn::connect(&login).err().expect("refused");
+        assert!(e.contains("out of order"), "{e}");
+        assert!(at.elapsed() < std::time::Duration::from_secs(2), "{:?}", at.elapsed());
+        server.join().unwrap();
+    }
 
     #[test]
     fn proofs_match_mysqls_own() {
