@@ -1,0 +1,308 @@
+//! A window's menu bar and its controls' context menus on a drawn form - the same items and calls as
+//! phai-ui's on Windows and phai-web's (the code Studio writes calls them alike): menus within menus,
+//! ticks a click turns over, greyed items, shortcut keys. The bar is phai-surface's panel of class
+//! `menubar` across the window's top ([`BAR_H`]); a menu is phai-surface's [`phai_surface::Menu`], drawn and
+//! used by the window (phai-app), its row chosen told back to the program here ([`chosen`]).
+//!
+//! A toolbar comes later (step ล2's list in docs/linux-plan.md).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use phai_surface::MenuItem;
+
+use crate::os::win::HWND;
+
+/// The height of the menu bar over a window's controls, in the form's pixels.
+pub const BAR_H: i32 = 30;
+
+/// One item of a menu, as the form has it.
+#[derive(Clone, Debug, Default)]
+pub struct Item {
+    /// The program's method for it; empty for a separator or a menu of its own.
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Its shortcut, as `Ctrl+S`.
+    pub key: &'static str,
+    /// A Segoe icon's code, 0 for none (not drawn here: Phai's menus have Phai's icons).
+    pub glyph: u16,
+    pub checked: bool,
+    pub check_on_click: bool,
+    pub disabled: bool,
+    /// Not shown: on the menu bar left out; in a context menu until the program shows it
+    /// (`crate::os::popup::set_visible`).
+    pub hidden: bool,
+    pub separator: bool,
+    /// A menu of its own that opens beside it.
+    pub items: Vec<Item>,
+}
+
+/// A menu of the bar: its words and its items.
+#[derive(Clone, Debug, Default)]
+pub struct Menu {
+    pub label: &'static str,
+    pub items: Vec<Item>,
+}
+
+/// A toolbar button (the toolbar comes in a later step).
+#[derive(Clone, Debug, Default)]
+pub struct Tool {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub glyph: u16,
+    /// It stays down until clicked again, ticked with the menu item of the same id.
+    pub toggle: bool,
+}
+
+type Chosen = Rc<RefCell<dyn FnMut(&String)>>;
+
+/// A control's context menu: its items, its Opening, what a chosen item runs.
+struct Context {
+    window: HWND,
+    items: Vec<Item>,
+    opening: Rc<RefCell<dyn FnMut()>>,
+    chosen: Chosen,
+}
+
+#[derive(Default)]
+struct Menus {
+    /// Each window's bar: its menus and what a chosen item runs.
+    bars: Vec<(HWND, Vec<Menu>, Chosen)>,
+    /// Each bar item's tick and whether it can be chosen, by (window, id), as the program changed them.
+    items: HashMap<(u32, String), (bool, bool)>,
+    /// Each control's context menu, by its handle.
+    contexts: HashMap<u32, Context>,
+    /// The control whose context menu is open now.
+    open: Option<u32>,
+    /// The bars changed since the window was last told.
+    dirty: bool,
+}
+
+thread_local! {
+    static MENUS: RefCell<Menus> = RefCell::new(Menus::default());
+}
+
+/// The words with Windows' `&` (the underlined letter) taken out; `&&` stays one `&`.
+pub fn plain(label: &str) -> String {
+    label.replace("&&", "\u{1}").replace('&', "").replace('\u{1}', "&")
+}
+
+/// The window's menu bar, across the top of its controls: `chosen` is given the id of the item chosen
+/// (with the mouse, the keys, or its shortcut).
+pub fn menu_bar(window: HWND, menus: Vec<Menu>, chosen: impl FnMut(&String) + 'static) {
+    MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        fn states(window: HWND, items: &[Item], out: &mut HashMap<(u32, String), (bool, bool)>) {
+            for it in items {
+                if !it.id.is_empty() {
+                    out.entry((window.0, it.id.to_string())).or_insert((it.checked, !it.disabled));
+                }
+                states(window, &it.items, out);
+            }
+        }
+        for menu in &menus {
+            states(window, &menu.items, &mut m.items);
+        }
+        m.bars.retain(|(w, _, _)| *w != window);
+        m.bars.push((window, menus, Rc::new(RefCell::new(chosen))));
+        m.dirty = true;
+    });
+}
+
+/// The menus' shortcut keys: on a drawn window each row's own keys choose it (the window reads them off
+/// the bar's rows), so nothing more is needed here.
+pub fn shortcuts(_window: HWND, _menus: &[Menu], _chosen: impl FnMut(&String) + 'static) {}
+
+/// Whether item `id` is ticked - its menu item (or toolbar button).
+pub fn item_checked(window: HWND, id: &str) -> bool {
+    MENUS.with(|m| m.borrow().items.get(&(window.0, id.to_string())).is_some_and(|s| s.0))
+}
+
+/// Item `id` ticked or not.
+pub fn set_item_checked(window: HWND, id: &str, on: bool) {
+    MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        m.items.entry((window.0, id.to_string())).or_insert((false, true)).0 = on;
+        m.dirty = true;
+    });
+}
+
+/// Item `id` usable or greyed.
+pub fn set_item_enabled(window: HWND, id: &str, on: bool) {
+    MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        m.items.entry((window.0, id.to_string())).or_insert((false, true)).1 = on;
+        m.dirty = true;
+    });
+}
+
+/// A control's context menu - WinForms' ContextMenuStrip: the right button on `target` opens `items`
+/// where it was pressed, `opening` first (its Opening), `chosen` given the item's id.
+pub fn context_menu(window: HWND, target: HWND, items: Vec<Item>, opening: impl FnMut() + 'static, chosen: impl FnMut(&String) + 'static) {
+    MENUS.with(|m| {
+        m.borrow_mut().contexts.insert(target.0, Context { window, items, opening: Rc::new(RefCell::new(opening)), chosen: Rc::new(RefCell::new(chosen)) });
+    });
+}
+
+/// The rows of `items` to show: none hidden, no separator at either end or two together, no menu within
+/// left empty; `state` gives an item's (shown, ticked, usable) from its id and the form's.
+fn rows(items: &[Item], state: &dyn Fn(&Item) -> (bool, bool, bool)) -> Vec<MenuItem> {
+    let mut out: Vec<MenuItem> = Vec::new();
+    for it in items {
+        if it.separator {
+            if out.last().is_some_and(|l| !(l.id.is_empty() && l.words.is_empty())) {
+                out.push(MenuItem::line());
+            }
+            continue;
+        }
+        let (shown, checked, usable) = state(it);
+        if !shown {
+            continue;
+        }
+        let row = if it.items.is_empty() {
+            MenuItem::new(it.id, &plain(it.label)).keys(it.key).checked(checked).off(!usable)
+        } else {
+            let sub = rows(&it.items, state);
+            if sub.is_empty() {
+                continue;
+            }
+            MenuItem::new("", &plain(it.label)).sub(sub)
+        };
+        out.push(row);
+    }
+    while out.last().is_some_and(|l| l.id.is_empty() && l.words.is_empty()) {
+        out.pop();
+    }
+    out
+}
+
+/// The menu bar of the window `window`: each title's name (`m0`, `m1`...) and words, and its rows now.
+pub(crate) fn bar(window: HWND) -> Option<Vec<(String, String, Vec<MenuItem>)>> {
+    MENUS.with(|m| {
+        let m = m.borrow();
+        let (_, menus, _) = m.bars.iter().find(|(w, _, _)| *w == window)?;
+        let state = |it: &Item| {
+            let (checked, usable) = m.items.get(&(window.0, it.id.to_string())).copied().unwrap_or((it.checked, !it.disabled));
+            (!it.hidden, checked, usable)
+        };
+        Some(menus.iter().enumerate().map(|(i, menu)| (format!("m{i}"), plain(menu.label), rows(&menu.items, &state))).collect())
+    })
+}
+
+/// The bars changed since this was last asked: the window's bar's rows anew.
+pub(crate) fn bar_if_changed(window: HWND) -> Option<Vec<(String, String, Vec<MenuItem>)>> {
+    let dirty = MENUS.with(|m| std::mem::take(&mut m.borrow_mut().dirty));
+    if dirty {
+        bar(window)
+    } else {
+        None
+    }
+}
+
+/// The right button on control `target` (none: the window) at (x, y): its context menu, after its
+/// Opening, as phai-surface's menu with its top-left there. None when it has none, or nothing in it is
+/// shown (everything hidden by its Opening: no menu, not an empty box).
+pub(crate) fn open_context(target: HWND, x: i32, y: i32) -> Option<phai_surface::Menu> {
+    let opening = MENUS.with(|m| m.borrow().contexts.get(&target.0).map(|c| c.opening.clone()))?;
+    crate::os::form::run_program(|| {
+        if let Ok(mut f) = opening.try_borrow_mut() {
+            f();
+        }
+    });
+    let items = MENUS.with(|m| {
+        let m = m.borrow();
+        let c = m.contexts.get(&target.0)?;
+        let w = c.window;
+        let state = |it: &Item| {
+            if it.id.is_empty() {
+                return (!it.hidden, it.checked, !it.disabled);
+            }
+            (crate::os::popup::visible(w, it.id, !it.hidden), crate::os::popup::checked(w, it.id, it.checked), crate::os::popup::enabled(w, it.id, !it.disabled))
+        };
+        Some(rows(&c.items, &state))
+    })?;
+    if items.is_empty() {
+        return None;
+    }
+    MENUS.with(|m| m.borrow_mut().open = Some(target.0));
+    Some(phai_surface::Menu::from_bar(items, "", phai_surface::Rect::new(x + 4, y - 4, 0, 0)))
+}
+
+/// Finds item `id` in `items` (and the menus within).
+fn find<'a>(items: &'a [Item], id: &str) -> Option<&'a Item> {
+    items.iter().find_map(|it| if it.id == id { Some(it) } else { find(&it.items, id) })
+}
+
+/// A row of an open menu chosen (its id): the context menu's that was opened last when it has the row,
+/// else the bar's of `window`; its tick turned when it ticks itself, then the program told. A row that
+/// cannot be chosen now does nothing.
+pub(crate) fn chosen(window: HWND, id: &str) {
+    let ctx = MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        let open = m.open.take()?;
+        let c = m.contexts.get(&open)?;
+        let it = find(&c.items, id)?;
+        Some((c.window, it.check_on_click, it.checked, it.disabled, c.chosen.clone()))
+    });
+    let (toggle, run) = match ctx {
+        Some((w, ticks, checked, disabled, run)) => {
+            if !crate::os::popup::enabled(w, id, !disabled) {
+                return;
+            }
+            if ticks {
+                crate::os::popup::toggle(w, id, checked);
+            }
+            (None, run)
+        }
+        None => {
+            let Some((ticks, run)) = MENUS.with(|m| {
+                let m = m.borrow();
+                let (w, menus, run) = m.bars.iter().find(|(w, _, _)| *w == window).or_else(|| m.bars.first())?;
+                let it = menus.iter().find_map(|menu| find(&menu.items, id))?;
+                let usable = m.items.get(&(w.0, id.to_string())).map_or(!it.disabled, |s| s.1);
+                usable.then(|| (it.check_on_click.then_some(*w), run.clone()))
+            }) else {
+                return;
+            };
+            (ticks, run)
+        }
+    };
+    if let Some(w) = toggle {
+        let on = !item_checked(w, id);
+        set_item_checked(w, id, on);
+    }
+    let id = id.to_string();
+    crate::os::form::run_program(|| {
+        if let Ok(mut f) = run.try_borrow_mut() {
+            f(&id);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &'static str) -> Item {
+        Item { id, label: id, ..Default::default() }
+    }
+
+    /// Rows as Windows shows them: no hidden item, no line at either end or two together, no menu within
+    /// left empty, `&` taken out; greyed and ticked as their state says.
+    #[test]
+    fn rows_leave_out_what_windows_leaves_out() {
+        let line = Item { separator: true, ..Default::default() };
+        let hidden = Item { hidden: true, ..item("h") };
+        let empty_sub = Item { label: "&Sub", items: vec![hidden.clone()], ..Default::default() };
+        let sub = Item { label: "&More", items: vec![item("x")], ..Default::default() };
+        let items = vec![line.clone(), item("a"), line.clone(), line.clone(), hidden, empty_sub, item("b"), sub, line];
+        let r = rows(&items, &|it| (!it.hidden, it.id == "a", it.id != "b"));
+        let ids: Vec<&str> = r.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["a", "", "b", ""], "a line between a and b only; the menu within last");
+        assert!(r[0].checked && !r[0].off);
+        assert!(r[2].off && !r[2].checked);
+        assert_eq!((r[3].words.as_str(), r[3].sub.len()), ("More", 1));
+        assert_eq!(plain("Save && &Exit"), "Save & Exit");
+    }
+}

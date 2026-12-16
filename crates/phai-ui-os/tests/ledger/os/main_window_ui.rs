@@ -12,10 +12,21 @@ use phai_ui::win::HWND;
 /// Every English sentence this window shows.
 pub const TEXTS: &[&str] = &[
     "สม\u{e38}ดบ\u{e31}ญช\u{e35}",
+    "&แฟ\u{e49}ม",
+    "ส\u{e48}งออก...",
+    "ออก",
+    "ม\u{e38}มมอง",
+    "แถบสถานะ",
+    "ภาษา",
+    "ไทย",
+    "English",
     "บ\u{e31}ญช\u{e35}",
     "ต\u{e31}\u{e49}งค\u{e48}า",
     "ยอดคงเหล\u{e37}อ 0 บาท",
     "ฝาก 100",
+    "ฝาก 500",
+    "ถอนค\u{e37}น",
+    "ล\u{e31}บ",
     "ธ\u{e35}มม\u{e37}ด",
     "พร\u{e49}อม",
 ];
@@ -27,6 +38,7 @@ pub struct MainWindowUi {
     pub pages: phai_ui::ctl::TabControl,
     pub balance: phai_ui::ctl::Label,
     pub deposit: phai_ui::ctl::Button,
+    pub deposit_menu: phai_ui::ctl::ContextMenu,
     pub dark: phai_ui::ctl::CheckBox,
     pub settings: phai_ui::ctl::Button,
     pub status: phai_ui::ctl::StatusBar,
@@ -36,9 +48,18 @@ pub struct MainWindowUi {
 pub trait MainWindowEvents {
     /// The window is made and about to show.
     fn loaded(&mut self, ui: &MainWindowUi) {}
+    fn export_clicked(&mut self, ui: &MainWindowUi) {}
+    fn exit_clicked(&mut self, ui: &MainWindowUi) {}
+    fn status_toggled(&mut self, ui: &MainWindowUi) {}
+    fn thai_clicked(&mut self, ui: &MainWindowUi) {}
+    fn english_clicked(&mut self, ui: &MainWindowUi) {}
     fn page_changed(&mut self, ui: &MainWindowUi) {}
     fn deposit_clicked(&mut self, ui: &MainWindowUi) {}
+    fn deposit_500(&mut self, ui: &MainWindowUi) {}
+    fn undo_deposit(&mut self, ui: &MainWindowUi) {}
+    fn secret(&mut self, ui: &MainWindowUi) {}
     fn settings_clicked(&mut self, ui: &MainWindowUi) {}
+    fn deposit_menu_opening(&mut self, ui: &MainWindowUi) {}
 }
 
 struct Host<E> {
@@ -74,7 +95,67 @@ fn call_with<E: MainWindowEvents + 'static, A>(me: &Me<E>, f: impl Fn(&mut E, &M
     }
 }
 
+/// A menu item or toolbar button chosen: its method.
+fn chosen<E: MainWindowEvents + 'static>(me: &Me<E>) -> impl FnMut(&String) + 'static {
+    call_with(me, |e: &mut E, ui: &MainWindowUi, id: &String| match id.as_str() {
+        "export_clicked" => e.export_clicked(ui),
+        "exit_clicked" => e.exit_clicked(ui),
+        "status_toggled" => e.status_toggled(ui),
+        "thai_clicked" => e.thai_clicked(ui),
+        "english_clicked" => e.english_clicked(ui),
+        "deposit_500" => e.deposit_500(ui),
+        "undo_deposit" => e.undo_deposit(ui),
+        "secret" => e.secret(ui),
+        _ => {}
+    })
+}
+
 impl MainWindowUi {
+    /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
+    pub fn item_checked(&self, item: &str) -> bool {
+        phai_ui::menu::item_checked(self.hwnd, item)
+    }
+
+    /// Ticks menu item (and toolbar button) `item`, or takes the tick away - Checked.
+    pub fn set_item_checked(&self, item: &str, on: bool) {
+        phai_ui::menu::set_item_checked(self.hwnd, item, on)
+    }
+
+    /// Menu item (and toolbar button) `item` usable or greyed - Enabled.
+    pub fn set_item_enabled(&self, item: &str, on: bool) {
+        phai_ui::menu::set_item_enabled(self.hwnd, item, on)
+    }
+
+    /// Context menu item `item` visible or not, the next time its menu opens.
+    pub fn set_menu_item_visible(&self, item: &str, on: bool) {
+        phai_ui::popup::set_visible(self.hwnd, item, on)
+    }
+
+    /// Whether context menu item `item` is visible.
+    pub fn menu_item_visible(&self, item: &str) -> bool {
+        phai_ui::popup::visible(self.hwnd, item, !matches!(item, "secret"))
+    }
+
+    /// Context menu item `item` checked or not, the next time its menu opens.
+    pub fn set_menu_item_checked(&self, item: &str, on: bool) {
+        phai_ui::popup::set_checked(self.hwnd, item, on)
+    }
+
+    /// Whether context menu item `item` is checked.
+    pub fn menu_item_checked(&self, item: &str) -> bool {
+        phai_ui::popup::checked(self.hwnd, item, false)
+    }
+
+    /// Context menu item `item` enabled or not, the next time its menu opens.
+    pub fn set_menu_item_enabled(&self, item: &str, on: bool) {
+        phai_ui::popup::set_enabled(self.hwnd, item, on)
+    }
+
+    /// Whether context menu item `item` is enabled.
+    pub fn menu_item_enabled(&self, item: &str) -> bool {
+        phai_ui::popup::enabled(self.hwnd, item, !false)
+    }
+
     /// Runs the window until it closes.
     pub fn run<E: MainWindowEvents + 'static>(events: E) {
         Self::make(true, events);
@@ -140,17 +221,22 @@ impl MainWindowUi {
         form::set_page(balance, "pages", 0);
         let deposit = form::control(area, "button", "deposit", "primary", t("ฝาก 100"), Place { x: 24, y: 84, w: 120, h: 34, anchor: "", dock: "none", within: (560, 400), phone: "read" });
         form::set_page(deposit, "pages", 0);
+        let deposit_menu = HWND::default();
         let dark = form::control(area, "checkbox", "dark", "", t("ธ\u{e35}มม\u{e37}ด"), Place { x: 24, y: 48, w: 200, h: 26, anchor: "", dock: "none", within: (560, 400), phone: "read" });
         form::set_page(dark, "pages", 1);
         let settings = form::control(area, "button", "settings", "", t("ต\u{e31}\u{e49}งค\u{e48}า"), Place { x: 8, y: 316, w: 140, h: 34, anchor: "left bottom", dock: "none", within: (560, 400), phone: "read" });
         let status = form::control(area, "statusbar", "status", "", t("พร\u{e49}อม"), Place { x: 0, y: 0, w: 0, h: 26, anchor: "", dock: "bottom", within: (560, 400), phone: "read" });
         let me: Me<E> = Rc::new(OnceCell::new());
+        let menus = vec![phai_ui::menu::Menu { label: t("&แฟ\u{e49}ม"), items: vec![phai_ui::menu::Item { id: "export_clicked", label: t("ส\u{e48}งออก..."), key: "Ctrl+E", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "exit_clicked", label: t("ออก"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Menu { label: t("ม\u{e38}มมอง"), items: vec![phai_ui::menu::Item { id: "status_toggled", label: t("แถบสถานะ"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "", label: t("ภาษา"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![phai_ui::menu::Item { id: "thai_clicked", label: t("ไทย"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "english_clicked", label: t("English"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }] }];
+        phai_ui::menu::shortcuts(hwnd, &menus, chosen(&me));
+        phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));
         let ui = MainWindowUi {
             hwnd,
             area,
             pages: phai_ui::ctl::TabControl(pages),
             balance: phai_ui::ctl::Label(balance),
             deposit: phai_ui::ctl::Button(deposit),
+            deposit_menu: phai_ui::ctl::ContextMenu(deposit_menu),
             dark: phai_ui::ctl::CheckBox(dark),
             settings: phai_ui::ctl::Button(settings),
             status: phai_ui::ctl::StatusBar(status),
@@ -158,6 +244,7 @@ impl MainWindowUi {
         form::on(ui.pages.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.page_changed(ui)));
         form::on(ui.deposit.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.deposit_clicked(ui)));
         form::on(ui.settings.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.settings_clicked(ui)));
+        phai_ui::menu::context_menu(hwnd, ui.deposit.hwnd(), vec![phai_ui::menu::Item { id: "deposit_500", label: t("ฝาก 500"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "undo_deposit", label: t("ถอนค\u{e37}น"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "secret", label: t("ล\u{e31}บ"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: true, separator: false, items: vec![] }], call(&me, |e: &mut E, ui: &MainWindowUi| e.deposit_menu_opening(ui)), chosen(&me));
         let host = Rc::new(RefCell::new(Host { ui, events }));
         let _ = me.set(Rc::downgrade(&host));
         {

@@ -32,15 +32,13 @@ pub fn on_os(kind: Kind) -> bool {
             | Kind::Statusbar
             | Kind::Timer
             | Kind::Tabs
+            | Kind::ContextMenu
     )
 }
 
-/// What of `f` is not on Linux yet: its controls (`id (kind)`), its menus and toolbar.
+/// What of `f` is not on Linux yet: its controls (`id (kind)`) and its toolbar.
 pub fn left_out(f: &FormFile) -> Vec<String> {
     let mut out: Vec<String> = f.control.iter().filter(|c| !on_os(c.kind)).map(|c| format!("{} ({})", c.id, c.kind.name())).collect();
-    if !f.menu.is_empty() {
-        out.push("menu".into());
-    }
     if !f.toolbar.is_empty() {
         out.push("toolbar".into());
     }
@@ -121,9 +119,10 @@ dock = "bottom"
         assert!(code.contains("form::on(ui.ok.hwnd(), \"click\""), "the button's method");
         assert!(code.contains("form::set_placeholder(name, t(\"Your name\"));"));
         assert!(!code.contains("orders"), "a grid is not on Linux yet");
-        assert!(!code.contains("phai_ui::menu"), "nor menus");
+        assert!(code.contains("phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));"), "the menu bar, drawn by Phai");
+        assert!(code.contains("\"exit\" => e.exit(ui),"), "its item's method");
         assert!(!code.contains("phai_ui::win::el"), "nothing of a web page");
-        assert_eq!(left_out(&f), ["orders (grid)", "menu"]);
+        assert_eq!(left_out(&f), ["orders (grid)"]);
         // the web's own code is as it was
         let web = crate::web::generate(&f);
         assert!(web.contains("on a web page") && !web.contains("form::run();") && web.contains("phai_ui::menu::menu_bar"));

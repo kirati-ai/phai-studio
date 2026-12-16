@@ -6,6 +6,7 @@
 use phai_surface::{Control, Form, Kind, Live};
 
 use crate::os::form::{fire, group_of, handle_of, Ctl, WORLD};
+use crate::os::win::HWND;
 
 /// The kind phai-surface draws for a form's kind, and a class it adds; none: not drawn here yet.
 pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
@@ -89,8 +90,10 @@ fn leak(s: &str) -> &'static str {
     Box::leak(s.to_string().into_boxed_str())
 }
 
-/// The first window's form, made once from its controls (it lives as long as the program).
+/// The first window's form, made once from its controls (it lives as long as the program): its menu bar
+/// across its top when it has one ([`crate::os::menu::BAR_H`] tall, the controls under it).
 pub(crate) fn build() -> (&'static Form<'static>, String) {
+    let bar = main_window().and_then(crate::os::menu::bar);
     WORLD.with(|w| {
         let w = w.borrow();
         let Some(win) = w.ctls.iter().position(|c| c.kind == "form") else {
@@ -98,25 +101,40 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
         };
         let window = &w.ctls[win];
         let size = (window.place.w, window.place.h);
+        let top = if bar.is_some() { crate::os::menu::BAR_H } else { 0 };
         let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && surface_kind(&c.kind).is_some()).collect();
         let at = places(&mine, size);
-        let controls: Vec<Control<'static>> = mine
-            .iter()
-            .zip(at)
-            .map(|(c, (bounds, anchor))| {
-                let (kind, extra) = surface_kind(&c.kind).unwrap_or((Kind::Label, ""));
-                // a status bar's words a little in from its edges, as Windows' are
-                let bounds = if c.kind == "statusbar" { [bounds[0] + 8, bounds[1], (bounds[2] - 16).max(0), bounds[3]] } else { bounds };
-                let class = format!("{} {extra}", c.class);
-                // a text box's words are what is typed (Live); the form's are its hint
-                let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
-                Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: 0, bold: false, on_click: "" }
-            })
-            .collect();
-        let form = Form { name: leak(&window.id), title: leak(&window.text), size: [size.0, size.1], controls: Box::leak(controls.into_boxed_slice()) };
+        let mut controls: Vec<Control<'static>> = Vec::new();
+        if let Some(bar) = &bar {
+            // `m0 | ไฟล์`: each title's name (what `menu_named` is asked) and its words
+            let titles: Vec<String> = bar.iter().map(|(name, words, _)| format!("{name} | {}", words.replace('\n', " "))).collect();
+            controls.push(Control { kind: Kind::Panel, id: MENU_BAR, text: leak(&titles.join("\n")), bounds: [0, 0, size.0, top], anchor: 1 | 2 | 4, class: "menubar", image: "", font_size: 0, bold: false, on_click: "" });
+        }
+        controls.extend(mine.iter().zip(at).map(|(c, (bounds, anchor))| {
+            let (kind, extra) = surface_kind(&c.kind).unwrap_or((Kind::Label, ""));
+            // a status bar's words a little in from its edges, as Windows' are
+            let bounds = if c.kind == "statusbar" { [bounds[0] + 8, bounds[1], (bounds[2] - 16).max(0), bounds[3]] } else { bounds };
+            let bounds = [bounds[0], bounds[1] + top, bounds[2], bounds[3]];
+            let class = format!("{} {extra}", c.class);
+            // a text box's words are what is typed (Live); the form's are its hint
+            let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
+            Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: 0, bold: false, on_click: "" }
+        }));
+        let form = Form { name: leak(&window.id), title: leak(&window.text), size: [size.0, size.1 + top], controls: Box::leak(controls.into_boxed_slice()) };
         (&*Box::leak(Box::new(form)), window.text.clone())
     })
 }
+
+/// The id of the menu bar's panel on a window with menus.
+pub const MENU_BAR: &str = "__menubar";
+
+/// The main window's handle (the first made).
+pub(crate) fn main_window() -> Option<HWND> {
+    WORLD.with(|w| w.borrow().ctls.iter().position(|c| c.kind == "form").map(|i| HWND(i as u32 + 1)))
+}
+
+/// A menu bar's titles: each its name, its words and its rows.
+type Bar = Vec<(String, String, Vec<phai_surface::MenuItem>)>;
 
 /// What happened in the window, for the program's code to hear ([`serve`]).
 #[derive(Debug, Clone, PartialEq)]
@@ -131,11 +149,19 @@ pub(crate) enum Ev {
     Tab(String, usize),
     /// Many times a second: what was to run once shown, the timers due.
     Tick,
+    /// A row of an open menu chosen: its id.
+    Menu(String),
+    /// The right button pressed at (x, y), on a control (its id) or none.
+    Context(Option<String>, i32, i32),
 }
 
 /// What the program's code did with an [`Ev`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Did {
+    /// A menu opened (a context menu: `live.menu`).
+    pub opened: bool,
+    /// The menu bar's rows, when they changed.
+    pub bar: Option<Bar>,
     /// Something ran: draw again.
     pub ran: bool,
     /// A timer runs: come back soon.
@@ -148,6 +174,7 @@ pub(crate) struct Did {
 /// (`WORLD.live`): the controls' methods read and change it.
 pub(crate) fn serve(ev: Ev) -> Did {
     let mut ran = true;
+    let mut opened = false;
     match ev {
         Ev::Typed(id) => {
             if let Some(h) = handle_of(&id) {
@@ -169,10 +196,24 @@ pub(crate) fn serve(ev: Ev) -> Did {
             }
         }
         Ev::Tick => ran = tick(),
+        Ev::Menu(id) => {
+            if let Some(main) = main_window() {
+                crate::os::menu::chosen(main, &id);
+            }
+        }
+        Ev::Context(on, x, y) => {
+            let target = on.as_deref().and_then(handle_of);
+            let menu = target.and_then(|t| crate::os::menu::open_context(t, x, y));
+            opened = menu.is_some();
+            if opened {
+                crate::os::form::with_live(|l| l.menu = menu);
+            }
+        }
     }
     let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
     let quit = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit));
-    Did { ran, busy, quit }
+    let bar = main_window().and_then(crate::os::menu::bar_if_changed);
+    Did { ran, busy, quit, opened, bar }
 }
 
 /// A click on control `id`, as phai-app gives it.
@@ -251,6 +292,8 @@ pub struct Os {
     busy: bool,
     /// The main window is to close.
     quit: bool,
+    /// The menu bar's titles and rows, as the program's side last said.
+    bar: Bar,
 }
 
 impl Os {
@@ -259,7 +302,9 @@ impl Os {
         let (form, _) = build();
         let live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
         let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
-        Os { form, live, busy, quit: false }
+        let main = main_window();
+        let bar = main.and_then(crate::os::menu::bar_if_changed).or_else(|| main.and_then(crate::os::menu::bar)).unwrap_or_default();
+        Os { form, live, busy, quit: false, bar }
     }
 
     /// Runs `ev` on the program's side with what the window shows lent to it.
@@ -270,6 +315,9 @@ impl Os {
         self.live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
         self.busy = did.busy;
         self.quit |= did.quit;
+        if let Some(bar) = &did.bar {
+            self.bar = bar.clone();
+        }
         did
     }
 }
@@ -313,6 +361,15 @@ impl crate::drawn::Program for Os {
     fn busy(&self) -> bool {
         // a timer running wants the window to come back soon
         self.busy
+    }
+    fn menu(&mut self, id: &str) {
+        self.send(Ev::Menu(id.to_string()));
+    }
+    fn menu_named(&self, name: &str) -> Option<Vec<phai_surface::MenuItem>> {
+        self.bar.iter().find(|(n, _, _)| n == name).map(|(_, _, rows)| rows.clone())
+    }
+    fn context(&mut self, on: Option<&str>, x: i32, y: i32) -> bool {
+        self.send(Ev::Context(on.map(str::to_string), x, y)).opened
     }
     fn order(&mut self) -> Option<crate::drawn::Order> {
         std::mem::take(&mut self.quit).then_some(crate::drawn::Order::Close)

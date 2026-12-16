@@ -78,3 +78,90 @@ fn pages_of_a_tab_control() {
     assert_eq!(os.live().text["status"], "หน้า 2", "its method ran, as on Windows");
     assert!(os.live().hidden.contains("deposit"));
 }
+
+/// The middle of row `id` of the menu open now.
+fn menu_row(os: &phai_ui_os::Os, id: &str) -> (i32, i32) {
+    let f = os.form();
+    let area = phai_surface::Rect::new(0, 0, f.size[0], f.size[1]);
+    let m = os.live().menu.as_ref().expect("a menu open");
+    let (_, rows) = m.places(area);
+    let at = m.items.iter().position(|i| i.id == id).unwrap_or_else(|| panic!("{id} in the menu"));
+    let r = rows[at];
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+#[test]
+fn the_menu_bar_and_a_context_menu() {
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let mut os = phai_ui_os::Os::new();
+    let form = *os.form();
+    // the bar across the top, the form's controls under it, the window taller by it
+    let bar = form.controls[0];
+    assert!(bar.is("menubar") && bar.bounds == [0, 0, 560, phai_ui::menu::BAR_H]);
+    assert_eq!(bar.text, "m0 | แฟ้ม\nm1 | มุมมอง", "Windows' & taken out");
+    assert_eq!(form.size, [560, 400 + phai_ui::menu::BAR_H]);
+    assert_eq!(form.get("pages").map(|c| c.bounds[1]), Some(8 + phai_ui::menu::BAR_H));
+    let file = os.menu_named("m0").expect("the first menu");
+    let ids: Vec<&str> = file.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["export_clicked", "", "exit_clicked"], "a line between");
+    assert_eq!(file[0].keys, "Ctrl+E");
+    let view = os.menu_named("m1").expect("the second");
+    assert!(view[0].checked);
+    assert_eq!(view[1].words, "ภาษา");
+    assert_eq!(view[1].sub.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["thai_clicked", "english_clicked"]);
+    assert!(os.menu_named("m9").is_none());
+
+    // a click on มุมมอง opens it; แถบสถานะ chosen: its tick turned, its method hides the status bar
+    let area = phai_surface::Rect::new(0, 0, form.size[0], form.size[1]);
+    let view_title = (0..area.w).step_by(4).find_map(|x| form.bar_hit(area, os.live(), x, 15).filter(|h| h.2 == "m1").map(|h| h.3)).expect("its title");
+    phai_ui::drawn::click(&mut os, view_title.x + view_title.w / 2, view_title.y + view_title.h / 2);
+    assert_eq!(os.live().menu.as_ref().map(|m| m.from.as_str()), Some("m1"));
+    picture(&mut os, "3-menu");
+    let (x, y) = menu_row(&os, "status_toggled");
+    phai_ui::drawn::click(&mut os, x, y);
+    assert!(os.live().menu.is_none(), "closed once chosen");
+    assert!(os.live().hidden.contains("status"), "its method ran");
+    assert!(!os.menu_named("m1").unwrap()[0].checked, "check_on_click: the tick turned, the window told");
+
+    // its shortcut, from anywhere in the window
+    os.status_toggled_back();
+    phai_ui::drawn::key(&mut os, phai_ui::drawn::Key::Ctrl('e', false), None);
+    assert_eq!(os.live().text["status"], "ส่งออก");
+
+    // the right button on ฝาก 100: its context menu where it was pressed, after its Opening (ถอนคืน
+    // greyed with nothing put in), the hidden row left out
+    let (x, y) = middle(&os, "deposit");
+    phai_ui::drawn::click_with(&mut os, x, y, 0x111);
+    let m = os.live().menu.clone().expect("the context menu");
+    assert_eq!(m.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["deposit_500", "", "undo_deposit"]);
+    assert!(m.items[2].off);
+    assert!(m.top >= y - 1 && m.top <= y + 1, "at the pointer");
+    picture(&mut os, "4-context-menu");
+    let (rx, ry) = menu_row(&os, "deposit_500");
+    phai_ui::drawn::click(&mut os, rx, ry);
+    assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 500 บาท");
+    phai_ui::drawn::click_with(&mut os, x, y, 0x111);
+    assert!(!os.live().menu.as_ref().unwrap().items[2].off, "usable now");
+    let (rx, ry) = menu_row(&os, "undo_deposit");
+    phai_ui::drawn::click(&mut os, rx, ry);
+    assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 0 บาท");
+    // the right button where there is no context menu: none
+    phai_ui::drawn::click_with(&mut os, area.w - 30, area.h - 60, 0x111);
+    assert!(os.live().menu.is_none());
+
+    // ออก closes the window
+    os.menu("exit_clicked");
+    assert_eq!(os.order(), Some(phai_ui::drawn::Order::Close));
+}
+
+trait Back {
+    fn status_toggled_back(&mut self);
+}
+
+impl Back for phai_ui_os::Os {
+    /// The status bar shown again through its menu row, as a person would.
+    fn status_toggled_back(&mut self) {
+        self.menu("status_toggled");
+        assert!(!self.live().hidden.contains("status"));
+    }
+}

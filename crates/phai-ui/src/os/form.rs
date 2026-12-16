@@ -360,7 +360,7 @@ pub fn on(h: HWND, event: &str, f: impl FnMut() + 'static) {
 /// program's methods never run inside one another, as each borrows the program.
 pub(crate) fn fire(h: HWND, event: &str) -> bool {
     let key = (h.0, event.to_string());
-    let nested = WORLD.with(|w| {
+    let queued = WORLD.with(|w| {
         let mut w = w.borrow_mut();
         if !w.handlers.contains_key(&key) {
             return None;
@@ -372,13 +372,24 @@ pub(crate) fn fire(h: HWND, event: &str) -> bool {
             }
             return Some(true);
         }
-        w.firing = true;
         Some(false)
     });
-    match nested {
-        None => return false,
-        Some(true) => return true,
-        Some(false) => {}
+    match queued {
+        None => false,
+        Some(true) => true,
+        Some(false) => {
+            run_program(|| run_one(&key));
+            true
+        }
+    }
+}
+
+/// Runs `f`, the program's code (a method, a menu's item chosen), then the events it raised itself, in
+/// order. Inside another, `f` runs at once (nothing waits on it).
+pub(crate) fn run_program(f: impl FnOnce()) {
+    if WORLD.with(|w| std::mem::replace(&mut w.borrow_mut().firing, true)) {
+        f();
+        return;
     }
     // a method that panics leaves nothing half-done here: the next event runs as usual
     struct Done;
@@ -393,7 +404,7 @@ pub(crate) fn fire(h: HWND, event: &str) -> bool {
         }
     }
     let _done = Done;
-    run_one(&key);
+    f();
     // what the method raised, in order; what those raise too, up to a bound
     for _ in 0..LATER_MOST {
         let Some(next) = WORLD.with(|w| {
@@ -404,7 +415,6 @@ pub(crate) fn fire(h: HWND, event: &str) -> bool {
         };
         run_one(&next);
     }
-    true
 }
 
 /// The most events raised by the program's own code that wait for its method to end ([`fire`]).

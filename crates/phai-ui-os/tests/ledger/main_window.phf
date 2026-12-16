@@ -8,6 +8,24 @@ name = "MainWindow"
 title = "สมุดบัญชี"
 size = [560, 400]
 
+[[menu]]
+label = "&แฟ้ม"
+items = [
+    { label = "ส่งออก...", id = "export_clicked", key = "Ctrl+E" },
+    { separator = true },
+    { label = "ออก", id = "exit_clicked" },
+]
+
+[[menu]]
+label = "มุมมอง"
+items = [
+    { label = "แถบสถานะ", id = "status_toggled", checked = true, check_on_click = true },
+    { label = "ภาษา", items = [
+        { label = "ไทย", id = "thai_clicked" },
+        { label = "English", id = "english_clicked" },
+    ] },
+]
+
 [[control]]
 kind = "tabs"
 id = "pages"
@@ -31,6 +49,14 @@ bounds = [24, 84, 120, 34]
 class = "primary"
 page = 0
 on_click = "deposit_clicked"
+context_menu = "deposit_menu"
+
+[[control]]
+kind = "contextmenu"
+id = "deposit_menu"
+items = ["deposit_500 | ฝาก 500", "-", "undo_deposit | ถอนคืน", "secret | ลับ | hidden"]
+bounds = [0, 0, 0, 0]
+events = { opening = "deposit_menu_opening" }
 
 [[control]]
 kind = "checkbox"

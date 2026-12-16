@@ -7,7 +7,8 @@
 //! The way phai-web takes the same program to a web page (docs/linux-plan.md): the same names, the same `form::`
 //! calls in the code Studio writes, its `events.rs`, and phai-ui's `text.rs` and `convert.rs` themselves.
 //! Step ล1: the window, labels, buttons, text boxes, check boxes, round choices, lists, combos, panels, progress,
-//! pictures, a status bar, message boxes and timers.
+//! pictures, a status bar, message boxes and timers. Step ล2: pages (TabControl), the menu bar and context
+//! menus.
 
 pub mod app;
 pub use crate::convert;
@@ -17,6 +18,8 @@ pub mod device;
 pub mod events;
 pub mod form;
 mod host;
+pub mod menu;
+pub mod popup;
 pub use host::Os;
 pub mod prelude;
 pub use crate::text;

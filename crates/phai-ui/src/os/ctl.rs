@@ -213,6 +213,11 @@ control!(Panel);
 control!(StatusBar);
 control!(PictureBox);
 control!(
+    /// WinForms' ContextMenuStrip: it opens on a right-click on the controls that have it (the form's
+    /// `context_menu`), its items' state changed through the window's `set_menu_item_*`.
+    ContextMenu
+);
+control!(
     /// WinForms' TabControl: tabs across its top, each a page of the form's controls.
     TabControl
 );

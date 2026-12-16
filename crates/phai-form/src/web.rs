@@ -339,7 +339,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let w = &mut o;
     let on_web = |k: Kind| if os { crate::os::on_os(k) } else { on_web(k) };
     let bound_list = if os { Vec::new() } else { bound(f) };
-    let ids_list = if os { Vec::new() } else { item_ids(f) };
+    let ids_list = item_ids(f);
     let bound = |_: &FormFile| bound_list.clone();
     let item_ids = |_: &FormFile| ids_list.clone();
     if os {
@@ -463,7 +463,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         let _ = writeln!(w);
     }
     let named: Vec<crate::model::MenuItem> = f.control.iter().filter(|c| c.kind == Kind::ContextMenu).flat_map(|c| c.context_items()).flat_map(|it| it.all().into_iter().cloned().collect::<Vec<_>>()).filter(|it| it.id.is_some()).collect();
-    if !os && !named.is_empty() {
+    if !named.is_empty() {
         let from_form = |pick: &dyn Fn(&crate::model::MenuItem) -> bool| {
             let mut names: Vec<String> = named.iter().filter(|it| pick(it)).filter_map(|it| it.id.as_deref().map(lit)).collect();
             names.dedup();
@@ -695,7 +695,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         }
     }
     let _ = writeln!(w, "        let me: Me<E> = Rc::new(OnceCell::new());");
-    if !os && !f.menu.is_empty() {
+    if !f.menu.is_empty() {
         let menus = f.menu.iter().map(|m| format!("phai_ui::menu::Menu {{ label: t({}), items: {} }}", lit(&m.label), items_code(&m.items))).collect::<Vec<_>>().join(", ");
         let _ = writeln!(w, "        let menus = vec![{menus}];");
         let _ = writeln!(w, "        phai_ui::menu::shortcuts(hwnd, &menus, chosen(&me));");
@@ -788,7 +788,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         }
     }
     // Context menus: a right-click (a long press on a phone) on the control that has one.
-    for c in shown.iter().filter(|c| c.kind != Kind::ContextMenu && !os) {
+    for c in shown.iter().filter(|c| c.kind != Kind::ContextMenu) {
         let Some(menu) = c.context_menu.as_ref().and_then(|m| f.control.iter().find(|x| x.kind == Kind::ContextMenu && &x.id == m)) else { continue };
         let items = items_code(&menu.context_items());
         let opening = menu.events.get("opening").map(|h| format!("call(&me, |e: &mut E, ui: &{ui}| e.{h}(ui))")).unwrap_or_else(|| "|| {}".to_string());

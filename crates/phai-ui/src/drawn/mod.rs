@@ -1083,14 +1083,29 @@ pub fn menu_shortcut(prog: &mut dyn Program, k: Key) -> bool {
     menu_shortcut_words(prog, &words)
 }
 
-/// The menu bar's row whose shortcut is written `words` (`Ctrl+Alt+1`): the program told its id. True
-/// when there was one.
+/// The menu bar's row whose shortcut is written `words` (`Ctrl+Alt+1`), in its menus within menus too:
+/// the program told its id. True when there was one; a greyed row takes the key and does nothing, as
+/// Windows' menus do.
 pub fn menu_shortcut_words(prog: &mut dyn Program, words: &str) -> bool {
+    fn find(items: Vec<phai_surface::MenuItem>, words: &str, depth: u8) -> Option<phai_surface::MenuItem> {
+        let mut subs = Vec::new();
+        for i in items {
+            if !i.id.is_empty() && i.keys.eq_ignore_ascii_case(words) {
+                return Some(i);
+            }
+            if !i.sub.is_empty() {
+                subs.push(i.sub);
+            }
+        }
+        // menus within menus a few deep (a menu that holds itself, made by a program, stops)
+        (depth < 8).then(|| subs.into_iter().find_map(|s| find(s, words, depth + 1))).flatten()
+    }
     let form = *prog.form();
     for name in form.bar_menus(prog.live()) {
-        let found = prog.menu_named(&name).and_then(|items| items.into_iter().find(|i| !i.id.is_empty() && i.keys.eq_ignore_ascii_case(words)));
-        if let Some(item) = found {
-            prog.menu(&item.id);
+        if let Some(item) = prog.menu_named(&name).and_then(|items| find(items, words, 0)) {
+            if !item.off {
+                prog.menu(&item.id);
+            }
             return true;
         }
     }

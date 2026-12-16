@@ -125,4 +125,4 @@ pub mod drawn;
 #[cfg(feature = "drawn")]
 pub mod os;
 #[cfg(all(not(windows), feature = "drawn"))]
-pub use os::{app, ctl, device, events, form, prelude, win, Os};
+pub use os::{app, ctl, device, events, form, menu, popup, prelude, win, Os};
