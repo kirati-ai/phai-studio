@@ -71,6 +71,31 @@ pub fn move_dependencies(text: &str, keys: &[&str], header: &str, then: &[String
         }
         i += 1;
     }
+    // The project has a table `header` already (its own Windows-only crates, 2026-12-17: phai-database-studio):
+    // the entries go to its top and the lines `then` after it, never a second table of the same name (TOML forbids it).
+    if let Some(h) = out.iter().position(|l| l.trim() == header) {
+        let mut result = out[..=h].to_vec();
+        result.extend(moved);
+        let rest = &out[h + 1..];
+        let end = rest.iter().position(|l| l.trim().starts_with('[')).unwrap_or(rest.len());
+        // the table's own lines, blank ones at its end left after `then`
+        let mut body_end = end;
+        while body_end > 0 && rest[body_end - 1].trim().is_empty() {
+            body_end -= 1;
+        }
+        result.extend(rest[..body_end].iter().cloned());
+        if !then.is_empty() {
+            result.push(String::new());
+            result.extend(then.iter().cloned());
+        }
+        if end < rest.len() || body_end < end {
+            result.push(String::new());
+        }
+        result.extend(rest[end..].iter().cloned());
+        let mut s = result.join("\n");
+        s.push('\n');
+        return s;
+    }
     // After [dependencies], before the next table.
     let at = out.iter().position(|l| l.trim() == "[dependencies]").map(|p| out.iter().skip(p + 1).position(|l| l.trim().starts_with('[')).map(|q| p + 1 + q).unwrap_or(out.len())).unwrap_or(out.len());
     let mut block = vec![header.to_string()];

@@ -10894,14 +10894,14 @@ impl Studio {
         if matches!(job, cargo::Job::Test | cargo::Job::Clean) {
             return true;
         }
-        // Windows forms (phai-ui): made ready for Linux with phai-ui-os, as a build for the web makes
+        // Windows forms (phai-ui): made ready for Linux with phai-ui's drawn forms, as a build for the web makes
         // them ready for the web - each form's src/os/ written again, Cargo.toml and main.rs once.
         if cargo::windows_only(dir) == Some("phai-ui") {
             match linux::prepare(dir) {
                 Ok((left_out, changed)) => {
-                    self.platform_notes.push(tf("Windows forms made ready for {0}: src/os/ written from the forms (phai-ui-os draws them)", &[&name]));
+                    self.platform_notes.push(tf("Windows forms made ready for {0}: src/os/ written from the forms (phai-ui draws them itself)", &[&name]));
                     if changed {
-                        self.platform_notes.push(t("Cargo.toml and main.rs: phai-ui on Windows, phai-ui-os on Linux (once; the program's code is the same)").to_string());
+                        self.platform_notes.push(t("Cargo.toml and main.rs: phai-ui's Win32 forms on Windows, its drawn forms on Linux (once; the program's code is the same)").to_string());
                     }
                     for x in left_out {
                         self.platform_notes.push(tf("Not on Linux yet: {0}", &[&x]));
@@ -12245,14 +12245,14 @@ fn main() {
             }
         }
     }
-    // `phai-studio linux FOLDER`: a Windows-forms project made ready for Linux (phai-ui-os), as
+    // `phai-studio linux FOLDER`: a Windows-forms project made ready for Linux (phai-ui's drawn forms), as
     // Build > Platform: Linux does before it builds
     if args.get(1).map(String::as_str) == Some("linux") {
         gen::attach_console_pub();
         let dir = std::path::PathBuf::from(args.get(2).map(String::as_str).unwrap_or("."));
         match linux::prepare(&dir) {
             Ok((left_out, changed)) => {
-                println!("{}: src/os/ written{}", dir.display(), if changed { ", Cargo.toml and main.rs take phai-ui-os on Linux" } else { "" });
+                println!("{}: src/os/ written{}", dir.display(), if changed { ", Cargo.toml and main.rs take phai-ui's drawn forms on Linux" } else { "" });
                 for x in left_out {
                     println!("not on Linux yet: {x}");
                 }

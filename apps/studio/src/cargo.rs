@@ -558,6 +558,8 @@ pub fn windows_only_in(text: &str) -> Option<&'static str> {
             continue;
         }
         match l.split(['=', ' ', '.']).next().unwrap_or("") {
+            // phai-ui's forms Phai draws itself (feature `drawn`, without Windows' own): Linux's (linux.rs)
+            "phai-ui" if l.contains("\"drawn\"") && l.contains("default-features = false") => {}
             "phai-ui" => return Some("phai-ui"),
             "windows" | "windows-sys" => return Some("windows"),
             _ => {}
