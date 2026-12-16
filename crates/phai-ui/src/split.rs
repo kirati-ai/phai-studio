@@ -26,6 +26,8 @@ struct Split {
     distance: i32,
     /// Where a drag began: the mouse, the distance then.
     drag: Option<(i32, i32)>,
+    /// Panel1Collapsed (1), Panel2Collapsed (2), or neither (0): the other pane takes it all.
+    collapsed: u8,
 }
 
 static SPLITS: Mutex<Option<HashMap<isize, Split>>> = Mutex::new(None);
@@ -41,7 +43,7 @@ pub fn split(parent: HWND, id: i32, vertical: bool, distance: i32) -> HWND {
     let h = unsafe { wm::CreateWindowExW(Default::default(), PCWSTR(class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_CLIPSIBLINGS, 0, 0, 10, 10, Some(parent), Some(wm::HMENU(id as isize as *mut _)), Some(win::instance()), None) }.unwrap_or_default();
     // Under the controls in its panes, as a group frame is.
     win::register_kind(h, Kind::Group);
-    SPLITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(h.0 as isize, Split { vertical, distance, drag: None });
+    SPLITS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(h.0 as isize, Split { vertical, distance, drag: None, collapsed: 0 });
     h
 }
 
@@ -59,6 +61,35 @@ pub fn distance(h: HWND) -> i32 {
 pub fn set_distance(h: HWND, d: i32) {
     with(h, |s| s.distance = d.max(0));
     relayout(h);
+}
+
+/// Which pane is collapsed - 1 (Panel1Collapsed), 2 (Panel2Collapsed) - or 0.
+pub fn collapsed(h: HWND) -> u8 {
+    with(h, |s| s.collapsed).unwrap_or(0)
+}
+
+/// Pane `which` (1 or 2) collapsed or not: the other takes all the room, the bar goes; the panes'
+/// controls are placed again. Collapsing one opens the other, as WinForms'.
+pub fn set_collapsed(h: HWND, which: u8, on: bool) {
+    with(h, |s| {
+        if on {
+            s.collapsed = which;
+        } else if s.collapsed == which {
+            s.collapsed = 0;
+        }
+    });
+    relayout(h);
+}
+
+/// The panes of split `h` now, `w` by `ht`: as [`panes`], or one taking it all while the other is
+/// collapsed (that one empty).
+pub fn panes_now(h: HWND, w: i32, ht: i32) -> (Pane, Pane) {
+    let (vertical, d, c) = with(h, |s| (s.vertical, s.distance, s.collapsed)).unwrap_or((true, 0, 0));
+    match c {
+        1 => ((0, 0, 0, 0), (0, 0, w, ht)),
+        2 => ((0, 0, w, ht), (0, 0, 0, 0)),
+        _ => panes(vertical, d, w, ht),
+    }
 }
 
 /// A pane: x, y, width, height - design pixels.
@@ -88,6 +119,9 @@ fn relayout(h: HWND) {
 }
 
 fn bar_rect(h: HWND) -> RECT {
+    if collapsed(h) != 0 {
+        return RECT::default();
+    }
     let mut c = RECT::default();
     unsafe {
         let _ = wm::GetClientRect(h, &mut c);

@@ -410,6 +410,9 @@ pub trait Program {
     /// A part of list `id` clicked that is not a row: a details view's header (sort by it) or a
     /// row's small button (a USB stick's ⏏).
     fn list_part(&mut self, _id: &str, _hit: phai_surface::ListHit) {}
+    /// Split container `id`'s bar was dragged and let go somewhere else (`live().splits[id].distance`):
+    /// WinForms' SplitterMoved.
+    fn split_moved(&mut self, _id: &str) {}
     /// Part `index` of the path in address box `id` clicked ([`Live::crumbs`]): go there.
     fn crumb(&mut self, _id: &str, _index: usize) {}
     /// The right button pressed at (x, y): on control `on` (a list: its row under the pointer is
@@ -639,6 +642,8 @@ thread_local! {
     static MODS: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
     /// A drag in a list while the button is held: a band, or a column's edge.
     static LIST_DRAG: std::cell::RefCell<Option<ListDrag>> = const { std::cell::RefCell::new(None) };
+    /// A split container's bar held: its id, where the press was (x or y) and where the bar was.
+    static SPLIT_DRAG: std::cell::RefCell<Option<(String, i32, i32)>> = const { std::cell::RefCell::new(None) };
     /// The last row clicked and when: a second click on it soon after opens it.
     static LAST_ROW: std::cell::RefCell<Option<(String, usize, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
     /// What was typed into a list lately (finding a row by its name) and when.
@@ -1155,6 +1160,17 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
         };
         prog.live_mut().chip_drag = Some(d);
         return prog.pointer(Pointer::Move(x, y)) | changed;
+    }
+    if let Some((id, from, d0)) = SPLIT_DRAG.with(|d| d.borrow().clone()) {
+        // the bar follows the pointer; the controls in its panes are laid out again as it goes
+        let form = *prog.form();
+        if let Some(r) = form.rect_live(area, prog.live(), &id) {
+            if let Some(s) = prog.live_mut().splits.get_mut(&id) {
+                let at = if s.vertical { x } else { y };
+                s.distance = phai_surface::split::dragged(r, s, from, d0, at);
+            }
+        }
+        return true;
     }
     if let Some(drag) = LIST_DRAG.with(|d| d.borrow().clone()) {
         let form = *prog.form();
@@ -1692,6 +1708,13 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     }
     if !down {
         DRAGGING.with(|d| d.borrow_mut().take());
+        if let Some((id, _, d0)) = SPLIT_DRAG.with(|d| d.borrow_mut().take()) {
+            // SplitterMoved, once the bar is let go where it moved
+            if prog.live().splits.get(&id).is_some_and(|s| s.distance != d0) {
+                prog.split_moved(&id);
+            }
+            return true;
+        }
         if let Some(drag) = LIST_DRAG.with(|d| d.borrow_mut().take()) {
             if let ListDrag::Band { id, from, keep } = drag {
                 form.band_list(area, prog.live_mut(), &id, from, None, &keep);
@@ -1700,6 +1723,14 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         }
     }
     if down && left {
+        // a split container's bar: held, to drag
+        if let Some(c) = form.split_at(area, prog.live(), x, y) {
+            if let Some(s) = prog.live().splits.get(c.id) {
+                let at = if s.vertical { x } else { y };
+                SPLIT_DRAG.with(|d| *d.borrow_mut() = Some((c.id.to_string(), at, s.distance)));
+                return true;
+            }
+        }
         // a list: a row chosen (Ctrl, Shift), opened on a second click, a header to sort by, an
         // edge to widen a column, a row's button, a band from the empty part
         let (shift, ctrl) = mods();

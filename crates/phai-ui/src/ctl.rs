@@ -482,6 +482,28 @@ impl SplitContainer {
     pub fn set_splitter_distance(self, d: i32) {
         crate::split::set_distance(self.0, d)
     }
+    /// Whether the panes are side by side (Orientation.Vertical) - as the form says.
+    pub fn is_vertical(self) -> bool {
+        crate::split::is_vertical(self.0)
+    }
+    /// Whether the first pane is folded away, the second taking all the room - Panel1Collapsed.
+    /// ไทย: ซ่อนช่องแรกอยู่ไหม (ช่องที่สองเต็มพื้นที่)
+    pub fn panel1_collapsed(self) -> bool {
+        crate::split::collapsed(self.0) == 1
+    }
+    /// The first pane folded away (the second takes all the room) or back.
+    /// Example: `ui.split1.set_panel1_collapsed(true);`
+    pub fn set_panel1_collapsed(self, on: bool) {
+        crate::split::set_collapsed(self.0, 1, on)
+    }
+    /// Whether the second pane is folded away - Panel2Collapsed.
+    pub fn panel2_collapsed(self) -> bool {
+        crate::split::collapsed(self.0) == 2
+    }
+    /// The second pane folded away (the first takes all the room) or back.
+    pub fn set_panel2_collapsed(self, on: bool) {
+        crate::split::set_collapsed(self.0, 2, on)
+    }
 }
 control!(
     /// WinForms' ListBox.

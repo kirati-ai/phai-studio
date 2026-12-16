@@ -178,11 +178,16 @@ impl Layout {
             let (b, r) = (self.items[si].1.bounds, rects[si]);
             let vertical = crate::split::is_vertical(*split);
             let (d1, d2) = crate::split::panes(vertical, *d0, b.w, b.h);
-            let (a1, a2) = crate::split::panes(vertical, crate::split::distance(*split), r.w, r.h);
+            let (a1, a2) = crate::split::panes_now(*split, r.w, r.h);
             for (members, dp, ap) in [(first, d1, a1), (second, d2, a2)] {
                 for h in members {
                     let Some(i) = index(*h) else { continue };
                     let it = self.items[i].1;
+                    // a collapsed pane: its controls laid out to nothing
+                    if ap.2 <= 0 && ap.3 <= 0 {
+                        rects[i] = Rect::new(r.x + ap.0, r.y + ap.1, 0, 0);
+                        continue;
+                    }
                     let rel = Item { bounds: Rect::new(it.bounds.x - b.x - dp.0, it.bounds.y - b.y - dp.1, it.bounds.w, it.bounds.h), dock: Dock::None, anchor: it.anchor };
                     let p = arrange((dp.2, dp.3), (ap.2, ap.3), 0, &[rel])[0];
                     rects[i] = Rect::new(p.x + r.x + ap.0, p.y + r.y + ap.1, p.w, p.h);

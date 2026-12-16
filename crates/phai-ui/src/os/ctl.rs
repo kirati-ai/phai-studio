@@ -232,6 +232,62 @@ control!(
     /// WinForms' TreeView: nodes under nodes, opened and closed (its methods: `crate::os::tree`).
     TreeView
 );
+control!(
+    /// WinForms' SplitContainer: two panes and the bar between them the pointer drags (phai-surface's
+    /// panel of class `split`, [`phai_surface::split`]).
+    SplitContainer
+);
+
+/// What split container `h` holds now, read or changed.
+fn with_split<R>(h: HWND, f: impl FnOnce(&mut phai_surface::split::Split) -> R) -> Option<R> {
+    let id = id_of(h);
+    with_live(|l| l.splits.get_mut(&id).map(f))
+}
+
+impl SplitContainer {
+    /// The first pane's width (or height), design pixels.
+    pub fn splitter_distance(self) -> i32 {
+        with_split(self.0, |s| s.distance).unwrap_or(0)
+    }
+    /// Moves the bar; the panes' controls follow (kept where both panes have their least room).
+    pub fn set_splitter_distance(self, d: i32) {
+        let size = with_ctl(self.0, |c| if c.place.dock == "fill" { None } else { Some((c.place.w, c.place.h)) }).flatten();
+        with_split(self.0, |s| {
+            let total = size.map_or(i32::MAX, |(w, h)| if s.vertical { w } else { h });
+            s.distance = d.clamp(0, (total - phai_surface::split::BAR).max(0));
+        });
+    }
+    /// Whether the panes are side by side (Orientation.Vertical) - as the form says.
+    pub fn is_vertical(self) -> bool {
+        with_split(self.0, |s| s.vertical).unwrap_or(true)
+    }
+    /// Whether the first pane is folded away, the second taking all the room - Panel1Collapsed.
+    pub fn panel1_collapsed(self) -> bool {
+        with_split(self.0, |s| s.collapsed == 1).unwrap_or(false)
+    }
+    /// The first pane folded away (the second takes all the room) or back.
+    pub fn set_panel1_collapsed(self, on: bool) {
+        collapse(self.0, 1, on)
+    }
+    /// Whether the second pane is folded away - Panel2Collapsed.
+    pub fn panel2_collapsed(self) -> bool {
+        with_split(self.0, |s| s.collapsed == 2).unwrap_or(false)
+    }
+    /// The second pane folded away (the first takes all the room) or back.
+    pub fn set_panel2_collapsed(self, on: bool) {
+        collapse(self.0, 2, on)
+    }
+}
+
+fn collapse(h: HWND, which: u8, on: bool) {
+    with_split(h, |s| {
+        if on {
+            s.collapsed = which;
+        } else if s.collapsed == which {
+            s.collapsed = 0;
+        }
+    });
+}
 
 impl TabControl {
     /// The place of the tab in front (0 is the first).

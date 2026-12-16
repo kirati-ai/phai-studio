@@ -26,6 +26,7 @@ items = [
         { label = "ไทย", id = "thai_clicked" },
         { label = "English", id = "english_clicked" },
     ] },
+    { label = "บัญชีด้านซ้าย", id = "accounts_toggled", checked = true, check_on_click = true },
 ]
 
 [[control]]
@@ -91,10 +92,18 @@ anchor = "left bottom"
 on_click = "settings_clicked"
 
 [[control]]
+kind = "split"
+id = "halves"
+bounds = [8, 358, 624, 168]
+anchor = "left right bottom"
+splitter_distance = 180
+on_change = "halves_moved"
+
+[[control]]
 kind = "tree"
 id = "accounts"
 bounds = [8, 358, 180, 168]
-anchor = "left bottom"
+anchor = "left top right bottom"
 items = ["บัญชีธนาคาร", "  ออมทรัพย์", "  กระแสรายวัน", "บัตร", "  บัตรเครดิต"]
 expand_all = true
 on_select = "account_chosen"
@@ -102,8 +111,8 @@ on_select = "account_chosen"
 [[control]]
 kind = "grid"
 id = "entries"
-bounds = [196, 358, 436, 168]
-anchor = "left right bottom"
+bounds = [192, 358, 440, 168]
+anchor = "left top right bottom"
 columns = [["รายการ", 160], ["วันที่", 110], ["จำนวน", 110]]
 on_change = "entry_edited"
 events = { selection_changed = "entry_chosen" }

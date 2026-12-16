@@ -200,6 +200,16 @@ pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Pla
     h
 }
 
+/// A split container's way (`vertical`: side by side), its bar's place as designed, and the controls (their
+/// ids) in its first pane and its second.
+pub fn set_split(h: HWND, vertical: bool, distance: i32, first: &[&str], second: &[&str]) {
+    let Some((_, id)) = ctl_of(h) else { return };
+    with_live(|l| {
+        let s = phai_surface::split::Split { vertical, distance, designed: distance, first: first.iter().map(|s| s.to_string()).collect(), second: second.iter().map(|s| s.to_string()).collect(), collapsed: 0 };
+        l.splits.insert(id, s);
+    });
+}
+
 /// A grid's columns: a heading and a width each (its rows gone).
 pub fn set_columns(h: HWND, columns: &[(&str, i32)]) {
     if ctl_of(h).is_some_and(|c| c.0 == "grid") {

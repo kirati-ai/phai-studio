@@ -491,8 +491,8 @@ fn a_grid_s_methods_over_many_rows() {
     use phai_ui::ctl::Grid;
     main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
     let mut os = phai_ui_os::Os::new();
-    // the grid's handle, as the form made it (the one control 436 x 168)
-    let h = (1..200).map(phai_ui::win::HWND).find(|h| phai_ui::ctl::Control::client_size(Grid(*h)) == (436, 168)).expect("the grid's handle");
+    // the grid's handle, as the form made it (the one control 440 x 168)
+    let h = (1..200).map(phai_ui::win::HWND).find(|h| phai_ui::ctl::Control::client_size(Grid(*h)) == (440, 168)).expect("the grid's handle");
     let g = Grid(h);
     // a hundred thousand rows: filled at once, only those in view drawn
     let t = std::time::Instant::now();
@@ -633,4 +633,64 @@ fn a_tree_of_accounts() {
     os.as_program(|| tv.set_nodes(&["ก", "  ข", "    ค", "ง"]));
     os.as_program(|| tv.expand_all());
     assert_eq!(os.live().lists["accounts"].rows.iter().map(|r| (r.words.as_str(), r.depth)).collect::<Vec<_>>(), [("ก", 0), ("ข", 1), ("ค", 2), ("ง", 0)]);
+}
+
+#[test]
+fn a_split_container_s_bar_and_panes() {
+    use phai_ui::ctl::SplitContainer;
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let mut os = phai_ui_os::Os::new();
+    let c = *os.form().get("halves").expect("the split container");
+    assert!(c.kind == phai_surface::Kind::Panel && c.is("split"));
+    let s = os.live().splits["halves"].clone();
+    assert_eq!((s.vertical, s.distance, s.first.as_slice(), s.second.as_slice()), (true, 180, &["accounts".to_string()][..], &["entries".to_string()][..]));
+    let (r, tree, grid) = (rect_of(&os, "halves"), rect_of(&os, "accounts"), rect_of(&os, "entries"));
+    assert_eq!((tree.x, tree.w, grid.x, grid.right()), (r.x, 180, r.x + 184, r.right()), "each pane's control fills it, as designed");
+
+    // the bar dragged 100 to the right: the tree grows, the grid shrinks and moves, SplitterMoved once let go
+    let bar = phai_surface::split::bar_rect(r, &os.live().splits["halves"]).expect("a bar");
+    let (x, y) = (bar.x + bar.w / 2, bar.y + bar.h / 2);
+    assert_eq!(phai_ui::drawn::cursor_at(&os, phai_surface::Rect::new(0, 0, os.form().size[0], os.form().size[1]), x, y), phai_surface::Cursor::EwResize);
+    phai_ui::drawn::drag(&mut os, (x, y), (x + 100, y), 4, false);
+    assert_eq!(os.live().splits["halves"].distance, 280);
+    let (tree, grid) = (rect_of(&os, "accounts"), rect_of(&os, "entries"));
+    assert_eq!((tree.w, grid.x, grid.right()), (280, r.x + 284, r.right()));
+    assert_eq!(os.live().text["status"], "บัญชีกว้าง 280", "SplitterMoved: the program reads SplitterDistance");
+    picture(&mut os, "split-1-dragged");
+    // past the edge: each pane keeps its least room
+    let bar = phai_surface::split::bar_rect(r, &os.live().splits["halves"]).expect("a bar");
+    phai_ui::drawn::drag(&mut os, (bar.x + 2, y), (5000, y), 2, false);
+    assert_eq!(os.live().splits["halves"].distance, r.w - phai_surface::split::BAR - phai_surface::split::MIN);
+    // the window wider: the grid's pane takes it, the bar stays
+    let wide = phai_surface::Rect::new(0, 0, os.form().size[0] + 200, os.form().size[1]);
+    let f = *os.form();
+    let rects = f.layout_live(wide, os.live());
+    let at = |id: &str| f.controls.iter().position(|c| c.id == id).unwrap();
+    assert_eq!(rects[at("accounts")].w, os.live().splits["halves"].distance);
+    assert_eq!(rects[at("entries")].right(), rects[at("halves")].right());
+
+    // the program's own: SplitterDistance, and the first pane folded away from the menu
+    let h = (1..200).map(phai_ui::win::HWND).find(|h| phai_ui::ctl::Control::client_size(SplitContainer(*h)) == (624, 168)).expect("its handle");
+    let sc = SplitContainer(h);
+    os.as_program(|| sc.set_splitter_distance(200));
+    assert_eq!((os.as_program(|| sc.splitter_distance()), os.as_program(|| sc.is_vertical())), (200, true));
+    os.as_program(|| sc.set_splitter_distance(-50));
+    assert_eq!(os.as_program(|| sc.splitter_distance()), 0, "never less than nothing");
+    os.as_program(|| sc.set_splitter_distance(180));
+    let area = phai_surface::Rect::new(0, 0, f.size[0], f.size[1]);
+    let view_title = (0..area.w).step_by(4).find_map(|x| f.bar_hit(area, os.live(), x, 15).filter(|h| h.2 == "m1").map(|h| h.3)).expect("its title");
+    phai_ui::drawn::click(&mut os, view_title.x + view_title.w / 2, view_title.y + view_title.h / 2);
+    let (mx, my) = menu_row(&os, "accounts_toggled");
+    phai_ui::drawn::click(&mut os, mx, my);
+    assert!(os.as_program(|| sc.panel1_collapsed()), "Panel1Collapsed");
+    let (tree, grid) = (rect_of(&os, "accounts"), rect_of(&os, "entries"));
+    assert_eq!((tree.w, tree.h), (0, 0), "the tree laid out to nothing");
+    assert_eq!((grid.x, grid.w), (r.x, r.w), "the grid takes the whole");
+    assert!(phai_surface::split::bar_rect(r, &os.live().splits["halves"]).is_none(), "no bar to drag");
+    picture(&mut os, "split-2-collapsed");
+    os.as_program(|| sc.set_panel2_collapsed(true));
+    assert!(!os.as_program(|| sc.panel1_collapsed()) && os.as_program(|| sc.panel2_collapsed()), "one collapsed at a time");
+    assert_eq!(rect_of(&os, "accounts").w, r.w);
+    os.as_program(|| sc.set_panel2_collapsed(false));
+    assert_eq!(rect_of(&os, "accounts").w, 180, "back as it was");
 }

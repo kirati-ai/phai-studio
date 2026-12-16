@@ -33,6 +33,8 @@ pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
         "grid" => (Kind::List, ""),
         // TreeView: the same, with no header, its rows indented ([`crate::os::tree`])
         "tree" => (Kind::List, ""),
+        // SplitContainer: a panel whose bar is dragged, its panes' controls laid out in them
+        "split" => (Kind::Panel, "split"),
         _ => return None,
     })
 }
@@ -165,6 +167,8 @@ pub(crate) enum Ev {
     Part(String, phai_surface::ListHit),
     /// Row `1` of list `0` double-clicked, in column `2` (a details view's, among those shown).
     Open(String, usize, Option<usize>),
+    /// A split container's bar dragged somewhere else (SplitterMoved).
+    SplitMoved(String),
     /// A box the window opened for the program answered, not waited on (a grid's cell editor): its
     /// button's id and the words typed.
     Answered(String, String),
@@ -229,6 +233,11 @@ pub(crate) fn serve(ev: Ev) -> Did {
                     opened = true;
                     crate::os::form::with_live(|l| l.dialog = Some(d));
                 }
+            }
+        }
+        Ev::SplitMoved(id) => {
+            if let Some(h) = handle_of(&id) {
+                fire(h, "change");
             }
         }
         Ev::Answered(button, words) => {
@@ -581,6 +590,9 @@ impl crate::drawn::Program for Os {
     }
     fn selection(&mut self, id: &str) {
         self.chose(id, 0);
+    }
+    fn split_moved(&mut self, id: &str) {
+        self.send(Ev::SplitMoved(id.to_string()));
     }
     fn list_part(&mut self, id: &str, hit: phai_surface::ListHit) {
         self.send(Ev::Part(id.to_string(), hit));

@@ -47,6 +47,7 @@ pub mod ruler;
 pub mod scaled;
 pub mod scrollform;
 pub mod sheet;
+pub mod split;
 pub mod spring;
 pub mod stroke;
 pub mod tabs;
@@ -780,6 +781,10 @@ pub struct Live {
     /// default) for a form taller than the window it may be shown in; it is laid out at its designed
     /// height and moved by the wheel, its bar and Tab. None: the form fills its window, as before.
     pub scroll_form: Option<scrollform::ScrollForm>,
+    /// Each split container's state, by id (a panel of class `split`, [`split`]): which way it splits,
+    /// where its bar is, the controls in each pane, a pane collapsed. The controls in its panes are laid
+    /// out in them ([`Form::layout_live`]); its bar is dragged ([`Form::split_at`]).
+    pub splits: HashMap<String, split::Split>,
     /// A control the program wants seen in a form that scrolls (its message on top, after a button
     /// far below was pressed): the window brings it into view before it next draws, then clears it.
     pub scroll_to: Option<String>,
@@ -1003,7 +1008,42 @@ impl<'a> Form<'a> {
         self.fold_left(&mut rects, live);
         self.fold_ribbons(&mut rects, live);
         self.close_navs(&mut rects, live);
+        self.in_splits(&mut rects, live);
         rects
+    }
+
+    /// The controls in split containers' panes placed in their panes as the bar now is ([`split`]), each
+    /// keeping its anchors to its pane; splits in the form's order (an outer one before one in its pane).
+    fn in_splits(&self, rects: &mut [Rect], live: &Live) {
+        if live.splits.is_empty() {
+            return;
+        }
+        let at: HashMap<&str, usize> = self.controls.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+        for (si, c) in self.controls.iter().enumerate() {
+            let Some(s) = live.splits.get(c.id).filter(|_| c.kind == Kind::Panel) else { continue };
+            let (b, r) = (c.bounds, rects[si]);
+            let (d1, d2) = split::panes(s.vertical, s.designed, b[2], b[3]);
+            let at_b = |p: Rect| Rect::new(b[0] + p.x, b[1] + p.y, p.w, p.h);
+            let (a1, a2) = split::panes_now(r, s);
+            let mut seen = HashSet::new();
+            for (members, dp, ap) in [(&s.first, at_b(d1), a1), (&s.second, at_b(d2), a2)] {
+                for id in members {
+                    let Some(&i) = at.get(id.as_str()).filter(|i| **i != si) else { continue };
+                    if seen.insert(i) {
+                        rects[i] = split::in_pane(self.controls[i].bounds, self.controls[i].anchor, dp, ap);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The split container whose bar is at (x, y), if one is (nothing over it: a menu, a dialog).
+    pub fn split_at(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<&'a Control<'a>> {
+        if live.splits.is_empty() || live.menu.is_some() || live.dialog.is_some() {
+            return None;
+        }
+        let rects = self.layout_live(area, live);
+        self.controls.iter().zip(rects).rev().find(|(c, r)| c.kind == Kind::Panel && !live.hidden.contains(c.id) && live.splits.get(c.id).and_then(|s| split::bar_rect(*r, s)).is_some_and(|b| b.grow(2).contains(x, y))).map(|(c, _)| c)
     }
 
     /// **A hidden `nav` row leaves no hole** (2026-12-12, ตั้งค่าไผ่: Phai Server has no บลูทูธและอุปกรณ์):
@@ -2378,6 +2418,10 @@ impl<'a> Form<'a> {
                 _ => Cursor::Default,
             };
         }
+        // a split container's bar: the arrows it is dragged with
+        if let Some(c) = self.split_at(area, live, x, y) {
+            return if live.splits.get(c.id).is_some_and(|s| s.vertical) { Cursor::EwResize } else { Cursor::NsResize };
+        }
         // the shape the form gives the control under the pointer (phai-os's request 8: no longer
         // guessed from its class by the program)
         let rects = self.layout_live(area, live);
@@ -3019,6 +3063,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Panel if c.is("card") => {
                 let (rim, inside) = if t.glass { (crate::look::rim(70), crate::look::deep(200)) } else { (t.lit(70), Theme::solid(t.bar)) };
                 p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rim } else { inside });
+            }
+            // a split container's bar ([`split`])
+            Kind::Panel if c.is("split") => {
+                if let Some(s) = live.splits.get(c.id) {
+                    split::draw(p, r, s, t);
+                }
             }
             // a thin divider; on a light or dark theme as visible as Chrome's under its toolbar
             Kind::Panel if c.is("line") => p.fill(r, if t.glass { t.lit(40) } else { t.lit(110) }),

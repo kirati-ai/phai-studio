@@ -84,6 +84,14 @@ impl MainWindowEvents for MainWindow {
         ui.status.set_visible(ui.item_checked("status_toggled"));
     }
 
+    fn accounts_toggled(&mut self, ui: &MainWindowUi) {
+        ui.halves.set_panel1_collapsed(!ui.item_checked("accounts_toggled"));
+    }
+
+    fn halves_moved(&mut self, ui: &MainWindowUi) {
+        ui.status.set_part_text(0, &tf("บัญชีกว้าง {0}", &[&ui.halves.splitter_distance()]));
+    }
+
     fn thai_clicked(&mut self, ui: &MainWindowUi) {
         ui.status.set_part_text(0, "ไทย");
     }

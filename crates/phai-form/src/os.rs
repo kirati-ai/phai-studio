@@ -38,6 +38,7 @@ pub fn on_os(kind: Kind) -> bool {
             | Kind::FolderDialog
             | Kind::Grid
             | Kind::Tree
+            | Kind::Split
     )
 }
 
@@ -106,7 +107,8 @@ on_select = "folder_chosen"
 [[control]]
 kind = "split"
 id = "halves"
-bounds = [0, 0, 300, 100]
+bounds = [0, 0, 300, 130]
+on_change = "halves_moved"
 
 [[control]]
 kind = "statusbar"
@@ -151,11 +153,14 @@ dock = "bottom"
         assert!(code.contains("phai_ui::tree::set_lines(folders, &[\"งาน\", \"  เอกสาร\", \"ตลาด\"]);"), "{code}");
         assert!(code.contains("phai_ui::ctl::TreeView(folders).expand_all();"));
         assert!(code.contains("form::on(ui.folders.hwnd(), \"change\", call(&me, |e: &mut E, ui: &MainWindowUi| e.folder_chosen(ui)));"), "{code}");
-        assert!(!code.contains("halves"), "a split container is not on Linux yet");
+        // a split container: its way, its bar and the controls in each pane
+        assert!(code.contains("pub halves: phai_ui::ctl::SplitContainer,"));
+        assert!(code.contains("form::set_split(halves, true, 148, &[\"orders\", \"folders\"], &[]);"), "{code}");
+        assert!(code.contains("form::on(ui.halves.hwnd(), \"change\", call(&me, |e: &mut E, ui: &MainWindowUi| e.halves_moved(ui)));"), "{code}");
         assert!(code.contains("phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));"), "the menu bar, drawn by Phai");
         assert!(code.contains("\"exit\" => e.exit(ui),"), "its item's method");
         assert!(!code.contains("phai_ui::win::el"), "nothing of a web page");
-        assert_eq!(left_out(&f), ["halves (split)"]);
+        assert!(left_out(&f).is_empty());
         // the web's own code is as it was
         let web = crate::web::generate(&f);
         assert!(web.contains("on a web page") && !web.contains("form::run();") && web.contains("phai_ui::menu::menu_bar"));

@@ -26,6 +26,7 @@ pub const TEXTS: &[&str] = &[
     "ภาษา",
     "ไทย",
     "English",
+    "บ\u{e31}ญช\u{e35}ด\u{e49}านซ\u{e49}าย",
     "บ\u{e31}ญช\u{e35}",
     "ต\u{e31}\u{e49}งค\u{e48}า",
     "ยอดคงเหล\u{e37}อ 0 บาท",
@@ -54,15 +55,17 @@ const ID_EXIT_CLICKED: i32 = 1003;
 const ID_STATUS_TOGGLED: i32 = 1004;
 const ID_THAI_CLICKED: i32 = 1005;
 const ID_ENGLISH_CLICKED: i32 = 1006;
-const ID_PAGE_CHANGED: i32 = 1007;
-const ID_DEPOSIT_CLICKED: i32 = 1008;
-const ID_DEPOSIT_500: i32 = 1009;
-const ID_UNDO_DEPOSIT: i32 = 1010;
-const ID_SECRET: i32 = 1011;
-const ID_RENAME_CLICKED: i32 = 1012;
-const ID_SETTINGS_CLICKED: i32 = 1013;
-const ID_ACCOUNT_CHOSEN: i32 = 1014;
-const ID_ENTRY_EDITED: i32 = 1015;
+const ID_ACCOUNTS_TOGGLED: i32 = 1007;
+const ID_PAGE_CHANGED: i32 = 1008;
+const ID_DEPOSIT_CLICKED: i32 = 1009;
+const ID_DEPOSIT_500: i32 = 1010;
+const ID_UNDO_DEPOSIT: i32 = 1011;
+const ID_SECRET: i32 = 1012;
+const ID_RENAME_CLICKED: i32 = 1013;
+const ID_SETTINGS_CLICKED: i32 = 1014;
+const ID_HALVES_MOVED: i32 = 1015;
+const ID_ACCOUNT_CHOSEN: i32 = 1016;
+const ID_ENTRY_EDITED: i32 = 1017;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_PAGES: i32 = 2000;
 const CONTROL_BALANCE: i32 = 2001;
@@ -72,9 +75,10 @@ const CONTROL_DARK: i32 = 2004;
 const CONTROL_ACCOUNT: i32 = 2005;
 const CONTROL_RENAME: i32 = 2006;
 const CONTROL_SETTINGS: i32 = 2007;
-const CONTROL_ACCOUNTS: i32 = 2008;
-const CONTROL_ENTRIES: i32 = 2009;
-const CONTROL_STATUS: i32 = 2010;
+const CONTROL_HALVES: i32 = 2008;
+const CONTROL_ACCOUNTS: i32 = 2009;
+const CONTROL_ENTRIES: i32 = 2010;
+const CONTROL_STATUS: i32 = 2011;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct MainWindowUi {
@@ -104,6 +108,9 @@ pub struct MainWindowUi {
     /// The Button `settings` on this window: `ui.settings.` lists what it can do.
     /// ไทย: Button ชื่อ settings บนหน้าต่างนี้ - พิมพ์ ui.settings. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub settings: phai_ui::ctl::Button,
+    /// The SplitContainer `halves` on this window: `ui.halves.` lists what it can do.
+    /// ไทย: SplitContainer ชื่อ halves บนหน้าต่างนี้ - พิมพ์ ui.halves. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub halves: phai_ui::ctl::SplitContainer,
     /// The TreeView `accounts` on this window: `ui.accounts.` lists what it can do.
     /// ไทย: TreeView ชื่อ accounts บนหน้าต่างนี้ - พิมพ์ ui.accounts. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub accounts: phai_ui::ctl::TreeView,
@@ -127,6 +134,7 @@ pub trait MainWindowEvents {
     fn status_toggled(&mut self, ui: &MainWindowUi) {}
     fn thai_clicked(&mut self, ui: &MainWindowUi) {}
     fn english_clicked(&mut self, ui: &MainWindowUi) {}
+    fn accounts_toggled(&mut self, ui: &MainWindowUi) {}
     fn page_changed(&mut self, ui: &MainWindowUi) {}
     fn deposit_clicked(&mut self, ui: &MainWindowUi) {}
     fn deposit_500(&mut self, ui: &MainWindowUi) {}
@@ -134,6 +142,7 @@ pub trait MainWindowEvents {
     fn secret(&mut self, ui: &MainWindowUi) {}
     fn rename_clicked(&mut self, ui: &MainWindowUi) {}
     fn settings_clicked(&mut self, ui: &MainWindowUi) {}
+    fn halves_moved(&mut self, ui: &MainWindowUi) {}
     fn account_chosen(&mut self, ui: &MainWindowUi) {}
     fn entry_edited(&mut self, ui: &MainWindowUi) {}
     fn deposit_menu_opening(&mut self, ui: &MainWindowUi) {}
@@ -261,6 +270,8 @@ impl MainWindowUi {
             let _ = wm::AppendMenuW(m3, wm::MF_STRING, ID_ENGLISH_CLICKED as usize, PCWSTR(s.as_ptr()));
             let s = wide(t("ภาษา"));
             let _ = wm::AppendMenuW(m2, wm::MF_POPUP, m3.0 as usize, PCWSTR(s.as_ptr()));
+            let s = wide(t("บ\u{e31}ญช\u{e35}ด\u{e49}านซ\u{e49}าย"));
+            let _ = wm::AppendMenuW(m2, wm::MF_STRING | wm::MF_CHECKED, ID_ACCOUNTS_TOGGLED as usize, PCWSTR(s.as_ptr()));
             let s = wide(t("ม\u{e38}มมอง"));
             let _ = wm::AppendMenuW(bar, wm::MF_POPUP, m2.0 as usize, PCWSTR(s.as_ptr()));
             bar
@@ -297,19 +308,23 @@ impl MainWindowUi {
         let settings = win::button(hwnd, t("ต\u{e31}\u{e49}งค\u{e48}า"), CONTROL_SETTINGS, font, false);
         win::set_css(settings, "", "settings");
         layout.add(settings, Item { bounds: Rect::new(8, 316, 140, 34), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        let halves = phai_ui::split::split(hwnd, CONTROL_HALVES, true, 180);
+        win::set_css(halves, "", "halves");
+        layout.add(halves, Item { bounds: Rect::new(8, 358, 624, 168), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let accounts = { let h = win::tree(hwnd, CONTROL_ACCOUNTS, font); win::tree_items(h, &["บ\u{e31}ญช\u{e35}ธนาคาร", "  ออมทร\u{e31}พย\u{e4c}", "  กระแสรายว\u{e31}น", "บ\u{e31}ตร", "  บ\u{e31}ตรเครด\u{e34}ต"]); h };
         win::set_css(accounts, "", "accounts");
         phai_ui::props::expand_all(accounts, true);
-        layout.add(accounts, Item { bounds: Rect::new(8, 358, 180, 168), dock: Dock::None, anchor: Anchor { left: true, top: false, right: false, bottom: true } });
+        layout.add(accounts, Item { bounds: Rect::new(8, 358, 180, 168), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let entries = phai_ui::grid::grid(hwnd, CONTROL_ENTRIES, font, &[(t("รายการ"), 160), (t("ว\u{e31}นท\u{e35}\u{e48}"), 110), (t("จำนวน"), 110)]);
         win::set_css(entries, "", "entries");
         phai_ui::grid::set_column(entries, 1, phai_ui::grid::Column { read_only: true, ..phai_ui::grid::Column::new() });
         phai_ui::grid::set_column(entries, 2, phai_ui::grid::Column { align: phai_ui::grid::Align::Right, format: "n2".to_string(), ..phai_ui::grid::Column::new() });
-        layout.add(entries, Item { bounds: Rect::new(196, 358, 436, 168), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
+        layout.add(entries, Item { bounds: Rect::new(192, 358, 440, 168), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let status = controls::status_bar(hwnd, CONTROL_STATUS, font);
         win::set_css(status, "", "status");
         controls::status_text(status, 0, t("พร\u{e49}อม"));
         layout.add(status, Item { bounds: Rect::new(0, 0, 0, unscale(controls::status_height(status), dpi)), dock: Dock::Bottom, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
+        layout.add_split(halves, &[accounts], &[entries]);
         MainWindowUi {
             hwnd,
             font,
@@ -321,6 +336,7 @@ impl MainWindowUi {
             account: phai_ui::ctl::Label(account),
             rename: phai_ui::ctl::Button(rename),
             settings: phai_ui::ctl::Button(settings),
+            halves: phai_ui::ctl::SplitContainer(halves),
             accounts: phai_ui::ctl::TreeView(accounts),
             entries: phai_ui::ctl::Grid(entries),
             status: phai_ui::ctl::StatusBar(status),
@@ -339,7 +355,7 @@ impl MainWindowUi {
     }
 
     fn item_id(item: &str) -> i32 {
-        match item { "import_clicked" => ID_IMPORT_CLICKED, "export_clicked" => ID_EXPORT_CLICKED, "folder_clicked" => ID_FOLDER_CLICKED, "exit_clicked" => ID_EXIT_CLICKED, "status_toggled" => ID_STATUS_TOGGLED, "thai_clicked" => ID_THAI_CLICKED, "english_clicked" => ID_ENGLISH_CLICKED, _ => 0 }
+        match item { "import_clicked" => ID_IMPORT_CLICKED, "export_clicked" => ID_EXPORT_CLICKED, "folder_clicked" => ID_FOLDER_CLICKED, "exit_clicked" => ID_EXIT_CLICKED, "status_toggled" => ID_STATUS_TOGGLED, "thai_clicked" => ID_THAI_CLICKED, "english_clicked" => ID_ENGLISH_CLICKED, "accounts_toggled" => ID_ACCOUNTS_TOGGLED, _ => 0 }
     }
 
     /// Whether menu item (or toolbar button) `item` is ticked - its id in the form.
@@ -584,6 +600,7 @@ extern "system" fn proc_<E: MainWindowEvents + 'static>(hwnd: HWND, msg: u32, w:
                 ID_STATUS_TOGGLED => { phai_ui::form::toggle_item(hwnd, None, ID_STATUS_TOGGLED, l.0 != 0 && l.0 == ui.toolbar_handle()); events.status_toggled(ui); }
                 ID_THAI_CLICKED => events.thai_clicked(ui),
                 ID_ENGLISH_CLICKED => events.english_clicked(ui),
+                ID_ACCOUNTS_TOGGLED => { phai_ui::form::toggle_item(hwnd, None, ID_ACCOUNTS_TOGGLED, l.0 != 0 && l.0 == ui.toolbar_handle()); events.accounts_toggled(ui); }
                 ID_DEPOSIT_500 => events.deposit_500(ui),
                 ID_UNDO_DEPOSIT => events.undo_deposit(ui),
                 ID_SECRET => events.secret(ui),

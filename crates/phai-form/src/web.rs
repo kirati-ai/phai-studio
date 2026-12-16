@@ -228,7 +228,8 @@ fn own_event(c: &Control) -> Option<&'static str> {
     match c.kind {
         Kind::Button | Kind::Checkbox | Kind::Radio | Kind::Link => Some("click"),
         Kind::Edit | Kind::Textarea | Kind::Rich | Kind::Masked | Kind::Number | Kind::Slider | Kind::Grid => Some("input"),
-        Kind::Date | Kind::Calendar | Kind::Combo | Kind::CheckedList | Kind::ListBox => Some("change"),
+        // a split container's SplitterMoved (on Linux; a web page has none)
+        Kind::Date | Kind::Calendar | Kind::Combo | Kind::CheckedList | Kind::ListBox | Kind::Split => Some("change"),
         Kind::List | Kind::Tabs => Some("click"),
         // A tree raises `change` when another item is chosen - its AfterSelect.
         Kind::Tree => Some("change"),
@@ -643,6 +644,13 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
                         }
                     }
                 }
+            }
+            Kind::Split => {
+                // its way, its bar, and the controls in each pane (those on Linux), as Windows' layout has them
+                let (vertical, d) = c.split_bar();
+                let (a, b) = crate::codegen::split_panes(f).into_iter().find(|(s, _)| std::ptr::eq(&f.control[*s], *c)).map(|(_, p)| p).unwrap_or_default();
+                let ids = |v: &[usize]| v.iter().map(|i| &f.control[*i]).filter(|x| on_web(x.kind)).map(|x| lit(&x.id)).collect::<Vec<_>>().join(", ");
+                let _ = writeln!(w, "        form::set_split({}, {vertical}, {d}, &[{}], &[{}]);", c.id, ids(&a), ids(&b));
             }
             Kind::Tabs => {
                 let pages = c.tabs.iter().map(|s| format!("t({})", lit(s))).collect::<Vec<_>>().join(", ");
