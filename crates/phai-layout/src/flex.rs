@@ -578,10 +578,35 @@ impl<'a, S: StyleSource> Flex<'a, S> {
 
     /// The item's border-box min-content and max-content sizes along its own inline axis.
     fn own_inline_intrinsic(&self, it: &Item, bp: Au) -> IntrinsicSizes {
-        match it.text {
-            Some(m) => IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline)),
-            None => intrinsic_content_sizes(self.tree, it.id).plus(bp),
+        if let Some(m) = it.text {
+            return IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline));
         }
+        // A replaced item with a ratio and no natural size (an `<svg viewBox>` with no width or
+        // height) takes the inline size there is, as a block does (CSS 2.2 §10.3.2, "the used
+        // width ... is the containing block's width"; css-sizing-3 §5.1): its default object
+        // size only where there is none, while the container's own content sizes are found.
+        if let NodeKind::Replaced(n) = self.tree.kind(it.id) {
+            if n.width.is_none() && n.height.is_none() && it.ratio.is_some() && !it.own_wm.is_orthogonal_to(self.wm()) {
+                let margins = if it.inline_is_main { it.margins_main() } else { it.margins_cross() };
+                let mut v = (self.inner_inline - margins).max(bp);
+                // Within the min and max cross sizes carried through the ratio (CSS 2.2 §10.4:
+                // `max-height` limits the width an auto-sized ratio gives).
+                if it.inline_is_main {
+                    let r = it.ratio.unwrap_or(1.0);
+                    let through = |cross: Au| {
+                        let content = (cross - it.bp_cross).non_negative();
+                        crate::sizing::ratio_inline_from_block(content, r, self.wm()) + bp
+                    };
+                    let hi = self.max_cross(it);
+                    if hi != Au::MAX {
+                        v = v.min(through(hi));
+                    }
+                    v = v.max(through(self.min_cross(it))).max(bp);
+                }
+                return IntrinsicSizes::new(v, v);
+            }
+        }
+        intrinsic_content_sizes(self.tree, it.id).plus(bp)
     }
 
     /// A size property in the main axis (border box), when it resolves.

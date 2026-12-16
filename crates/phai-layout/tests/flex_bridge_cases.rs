@@ -83,3 +83,32 @@ fn an_item_written_across_gives_its_block_size_to_the_containers_width() {
     t.tree.set_initial_containing_block(PhysicalSize::from_px(800, 600));
     assert_eq!(intrinsic_content_sizes(&t.tree, t.root), IntrinsicSizes::new(px(20), px(20)));
 }
+
+#[test]
+fn an_svg_with_only_a_ratio_takes_the_rows_width() {
+    // svg-root-as-flex-item-002/003: an <svg viewBox="0 0 200 200"> (a ratio, no natural size)
+    // in a 100 px row is 100 x 100, not its 300 px default object size; with a 50 px right
+    // margin and flex: 1 0 auto in a 150 px row, 100 x 100 too; in a 50 px tall row, 50 x 50
+    // (its stretched height through the ratio).
+    let ratio_only = NaturalSize { width: None, height: None, ratio: Some(1.0) };
+    let row = |width: i32| Style { width: Size::px(width), ..flex(FlexDirection::Row) };
+    let mut t = T::new(row(100));
+    let a = t.add_replaced(t.root, Style::default(), ratio_only);
+    assert_eq!(t.layout800().r(a), (0.0, 0.0, 100.0, 100.0));
+    let mut t = T::new(row(150));
+    let b = t.add_replaced(t.root, Style { margin: m4(0, 50, 0, 0), flex_grow: 1.0, flex_shrink: 0.0, ..Style::default() }, ratio_only);
+    assert_eq!(t.layout800().r(b), (0.0, 0.0, 100.0, 100.0));
+    let mut t = T::new(Style { height: Size::px(50), ..row(400) });
+    let c = t.add_replaced(t.root, Style::default(), ratio_only);
+    assert_eq!(t.layout800().r(c).2, 50.0);
+}
+
+#[test]
+fn an_svg_with_only_a_ratio_keeps_within_its_max_height() {
+    // flex-aspect-ratio-img-row-015: an <svg viewBox="0 0 1 1" style="max-height: 100px"> in a
+    // 200 px tall row aligned flex-start: 100 x 100 (CSS 2.2 §10.4), not the row's width.
+    let ratio_only = NaturalSize { width: None, height: None, ratio: Some(1.0) };
+    let mut t = T::new(Style { height: Size::px(200), align_items: SelfAlignment { position: SelfPosition::FlexStart, ..SelfAlignment::default() }, ..flex(FlexDirection::Row) });
+    let a = t.add_replaced(t.root, Style { max_height: Size::px(100), ..Style::default() }, ratio_only);
+    assert_eq!(t.layout800().r(a), (0.0, 0.0, 100.0, 100.0));
+}
