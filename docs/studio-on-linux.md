@@ -101,9 +101,20 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   they would in `ms` (a 50 ms timer in 100 ms: twice), however slowly the machine runs. Before, it was the machine's
   clock, and on Alpine-Phai one sleep of 10 ms could take 100 ms or more: the wait ended before Output's 50 ms timer
   had ticked once, and the picture showed an empty box and no message (2 of 8 runs at 100 ms; after: 12 of 12 the same).
+- Search (Ctrl+Q, search.phf), Git Changes (git_changes.phf) and Manage Crates (crates.phf) are forms, the same
+  on both systems, each a window over the IDE as before; their GDI code is gone (gitpane.rs, the old search and
+  crates windows). Each opens alone on Linux: `phai-studio --search [WORDS]`, `--git [FOLDER]`, `--crates [FOLDER]`.
+  Git and Cargo and crates.io are asked on a thread of their own, the answer back by `begin_invoke`, so a status of
+  10,000 files (shown 1.2 s after the window opened), a slow network or a long diff leave the window drawn; the
+  window closed meanwhile lets the answer go. Git reads `status -z` (a Thai path as written, not quoted), takes
+  paths for Stage and Unstage on its input (any number of them), the message on its input, and never asks for a
+  password (GIT_TERMINAL_PROMPT=0). A text box's KeyDown is heard on Linux (`form::on_key`, Windows' key codes,
+  `set_handled` keeps the key): Search's Up and Down move the list's choice from the box.
 - Still GDI, in this order: the bottom panel's other tabs (Errors, Find Symbol Results, Locals, Call Stack,
   Query Results, Watch, Tests, Immediate, Diagnostic Tools, Breakpoints, Threads, Memory, Disassembly, Code
-  Coverage, Terminal), then Search, Git, Debug, Crates and the dialogs. Each tab moves as Output did: a form the
+  Coverage, Terminal), Debug's two windows (dbgwin.rs: Modules, and the Exception Helper under the line a program
+  stopped at - they move with the debugger, which is Windows' alone today), Find in Files (phai-ui's ask_fields
+  already, with its References list in the bottom panel) and the dialogs. Each tab moves as Output did: a form the
   panel holds, its data in the form's code.
 
 ## The way: Studio is made with Studio
