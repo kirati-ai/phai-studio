@@ -56,7 +56,19 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
 - Add Connection's cards are panels of class `card` that take a Click (their badges and words too), and the one
   chosen is given the class `card primary` (`set_class`, the same on both systems): its frame is the theme's
   (`panel.card.intent` in the standard theme and in `phai:os`), not a property.
-- Still GDI, in this order: Output (bottom.rs), then Search, Git, Debug, Crates and the dialogs.
+- A row of a list, grid or tree double-clicked is heard on Linux (its DoubleClick): New Project's template goes on,
+  the start window's recent project opens.
+- A label's own BackColor, ForeColor and TextAlign are drawn on Linux (`win::set_own_style`, `set_back_color`,
+  `props::text_align`): Add Connection's badges in their colours. Other kinds keep the theme's colours on Linux for
+  now, as a pane's light colour made for Windows' light theme could not be read under Phai OS's dark look.
+- Cards take the keyboard on both systems: a panel the program hears a Click of (and not its keys) is reached by
+  Tab, Space clicks it, the arrows choose the card beside it, and it is marked while it has the keyboard. On
+  Windows the chosen card is tinted by the theme (`panel.card.intent`), and a label on a panel shows the panel
+  through it. `PHAI_PICTURE_KEYS=tab,right` presses keys before a picture on Linux.
+- Still GDI, in this order: Output (bottom.rs), then Search, Git, Debug, Crates and the dialogs. Output is one tab of
+  the bottom panel's 16, its controls used by the IDE as window handles (`bottom.errors`...): it moves as a form
+  the panel holds (a UserControl made with `create_in`) with Output's lines, its "Show output from" and its
+  clearing in the form's code, the panel's other tabs staying GDI until each moves.
 
 ## The way: Studio is made with Studio
 
