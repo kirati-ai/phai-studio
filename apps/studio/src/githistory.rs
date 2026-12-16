@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::Controls as cc;
 use windows::Win32::UI::WindowsAndMessaging as wm;
 
-use crate::gitpane::git;
+use crate::git_changes::git;
 
 const ID_LIST: i32 = 12;
 const ID_DIFF: i32 = 13;

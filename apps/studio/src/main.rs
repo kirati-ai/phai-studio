@@ -63,8 +63,11 @@ mod docking;
 mod servers;
 #[cfg(windows)]
 mod designer;
-#[cfg(windows)]
-mod gitpane;
+// Git > Git Changes: a form of Studio's own (git_changes.phf), on Windows and Linux
+mod git_changes;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/git_changes_ui.rs")]
+mod git_changes_ui;
 // The start window: a form of Studio's own (start_window.phf), on Windows and Linux
 mod start_window;
 #[cfg_attr(target_os = "linux", path = "os/start_window_ui.rs")]
@@ -311,6 +314,18 @@ fn main() {
             }
             return;
         }
+        // `--git [FOLDER]`: Git Changes alone (Git > Git Changes in the IDE), for the repository FOLDER (or the folder
+        // it runs in) is in
+        if let Some(i) = args.iter().position(|a| a == "--git") {
+            let from = args.get(i + 1).filter(|a| !a.starts_with("--")).map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+            // no Git on this computer: the window opens on the folder and says so
+            let no_git = !host::git(&from, &["--version"]).0;
+            match git_changes::repository_of(&from).or_else(|| no_git.then(|| from.clone())) {
+                Some(repo) => git_changes_ui::GitChangesUi::run(git_changes::GitChanges::new(repo)),
+                None => println!("{}", phai_ui::text::tf("{0} is not in a Git repository (or Git is not installed on this computer).", &[&from.display()])),
+            }
+            return;
+        }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the
         // command-line modes above are said by `--help`
         if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -318,7 +333,7 @@ fn main() {
             println!("phai-studio [--thai]: the start window (New Project, Options, About)");
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
             println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
-            println!("            --output [FILE], --output-test N, --search [WORDS]");
+            println!("            --output [FILE], --output-test N, --search [WORDS], --git [FOLDER]");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");

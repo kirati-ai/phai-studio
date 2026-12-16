@@ -1,0 +1,120 @@
+# Phai Studio form - docs/phaiform.md
+# Git Changes, as Visual Studio's: the branch, the files changed since the last commit, a box for the commit's
+# message, and Commit All, Stage, Unstage, Pull, Push, Refresh; under them what Git said, or how a file changed
+# (a double-click on it). Its code is git_changes.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "GitChanges"
+title = "Git Changes"
+size = [800, 620]
+start = "center"
+min_size = [640, 440]
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+cancel_button = "close"
+
+[form.events]
+closed = "closed"
+
+[[control]]
+kind = "label"
+id = "branch"
+text = ""
+bounds = [12, 12, 776, 22]
+anchor = "left top right"
+bold = true
+
+[[control]]
+kind = "list"
+id = "files"
+columns = [["Status", 96], ["Staged", 100], ["File", 540]]
+bounds = [12, 40, 776, 262]
+anchor = "all"
+[control.events]
+double_click = "file_opened"
+
+[[control]]
+kind = "label"
+id = "message_label"
+text = "Message:"
+bounds = [12, 308, 776, 20]
+anchor = "left right bottom"
+
+[[control]]
+kind = "textarea"
+id = "message"
+bounds = [12, 330, 776, 64]
+anchor = "left right bottom"
+
+[[control]]
+kind = "button"
+id = "commit"
+text = "Commit All"
+bounds = [12, 402, 168, 30]
+anchor = "left bottom"
+class = "primary"
+on_click = "commit_clicked"
+
+[[control]]
+kind = "button"
+id = "stage"
+text = "Stage"
+bounds = [186, 402, 96, 30]
+anchor = "left bottom"
+tooltip = "The files chosen go in the next commit"
+on_click = "stage_clicked"
+
+[[control]]
+kind = "button"
+id = "unstage"
+text = "Unstage"
+bounds = [288, 402, 96, 30]
+anchor = "left bottom"
+tooltip = "The files chosen come out of the next commit"
+on_click = "unstage_clicked"
+
+[[control]]
+kind = "button"
+id = "pull"
+text = "Pull"
+bounds = [390, 402, 96, 30]
+anchor = "left bottom"
+on_click = "pull_clicked"
+
+[[control]]
+kind = "button"
+id = "push"
+text = "Push"
+bounds = [492, 402, 96, 30]
+anchor = "left bottom"
+on_click = "push_clicked"
+
+[[control]]
+kind = "button"
+id = "refresh"
+text = "Refresh"
+bounds = [594, 402, 96, 30]
+anchor = "left bottom"
+on_click = "refresh_clicked"
+
+[[control]]
+kind = "button"
+id = "close"
+text = "Close"
+bounds = [700, 402, 88, 30]
+anchor = "right bottom"
+on_click = "close_clicked"
+
+[[control]]
+kind = "textarea"
+id = "output"
+bounds = [12, 440, 776, 168]
+anchor = "left right bottom"
+class = "readonly"
+read_only = true
+word_wrap = false
+scroll_bars = "both"
+font_family = "Cascadia Mono"
+font_size = 8

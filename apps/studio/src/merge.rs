@@ -10,7 +10,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging as wm;
 
-use crate::gitpane::git;
+use crate::git_changes::git;
 
 const ID_CURRENT: i32 = 11;
 const ID_INCOMING: i32 = 12;

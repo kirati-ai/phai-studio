@@ -196,6 +196,32 @@ pub fn git(dir: &Path, args: &[&str]) -> (bool, String) {
     }
 }
 
+/// Git's own command line run in `dir`, `input` given on its standard input (paths, a commit's message): whether it
+/// worked, its output as it wrote it (`-z`'s NULs, Thai), and its errors apart. Git is told there is no terminal
+/// (`GIT_TERMINAL_PROMPT=0`): a pull or a push that would ask for a password says so and stops, never waits. No Git
+/// on this computer: said in words.
+pub fn git_with(dir: &Path, args: &[&str], input: Option<&[u8]>) -> (bool, Vec<u8>, String) {
+    use std::io::Write;
+    let mut c = Command::new("git");
+    c.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").quiet().stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    let mut child = match c.spawn() {
+        Ok(ch) => ch,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (false, vec![], phai_ui::text::t("Git is not installed on this computer.").to_string()),
+        Err(e) => return (false, vec![], format!("git: {e}")),
+    };
+    // what goes in is written on a thread of its own: Git may answer before it has read it all
+    let feed = input.map(|b| b.to_vec()).zip(child.stdin.take()).map(|(b, mut w)| std::thread::spawn(move || drop(w.write_all(&b))));
+    let out = child.wait_with_output();
+    if let Some(f) = feed {
+        let _ = f.join();
+    }
+    match out {
+        Ok(o) => (o.status.success(), o.stdout, String::from_utf8_lossy(&o.stderr).to_string()),
+        Err(e) => (false, vec![], format!("git: {e}")),
+    }
+}
+
 /// A file, a folder or a web address, opened by what the system opens it with (Windows' shell; `xdg-open`
 /// on Linux). Whether it could be handed over.
 pub fn open(what: &str) -> bool {

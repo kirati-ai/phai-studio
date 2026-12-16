@@ -2077,6 +2077,8 @@ pub static THAI: &[(&str, &str)] = &[
     ("{0} cannot be read", "อ่าน {0} ไม่ได้"),
     ("The files chosen go in the next commit", "ไฟล์ที่เลือกจะเข้าไปใน commit ถัดไป"),
     ("The files chosen come out of the next commit", "ไฟล์ที่เลือกจะออกจาก commit ถัดไป"),
+    ("Git is not installed on this computer.", "เครื่องนี้ยังไม่ได้ติดตั้ง Git"),
+    ("{0} is not in a Git repository (or Git is not installed on this computer).", "{0} ไม่ได้อยู่ใน Git repository (หรือเครื่องนี้ยังไม่ได้ติดตั้ง Git)"),
 ];
 
 /// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.

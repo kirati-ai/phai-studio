@@ -2714,7 +2714,7 @@ impl Studio {
     /// else on the first file of its repository that does; the editor shows the result after.
     fn resolve_conflicts(&mut self) {
         let from = self.doc.path.clone().or_else(|| std::env::current_dir().ok());
-        let Some(repo) = from.as_deref().and_then(gitpane::repository_of) else {
+        let Some(repo) = from.as_deref().and_then(git_changes::repository_of) else {
             win::message(Some(self.hwnd), t("This file is not in a Git repository."), t("Merge Editor"), wm::MB_ICONINFORMATION);
             return;
         };
@@ -2737,7 +2737,7 @@ impl Studio {
     /// Git blame of the code file in front read again (from what is saved), when it is shown.
     fn refresh_blame(&mut self) {
         self.blame = match (self.blame_on, self.doc.code, self.doc.path.clone()) {
-            (true, Some(_), Some(p)) => match (gitpane::repository_of(&p), std::path::absolute(&p)) {
+            (true, Some(_), Some(p)) => match (git_changes::repository_of(&p), std::path::absolute(&p)) {
                 (Some(repo), Ok(file)) => githistory::blame(&repo, &file),
                 _ => vec![],
             },
@@ -5732,12 +5732,12 @@ impl Studio {
 
     /// The repository of the file open now.
     fn repo(&self) -> Option<PathBuf> {
-        self.doc.path.as_deref().and_then(gitpane::repository_of)
+        self.doc.path.as_deref().and_then(git_changes::repository_of)
     }
 
     /// The git branch on the status bar, as Visual Studio shows it.
     fn show_branch(&mut self) {
-        let said = self.repo().map(|r| gitpane::git(&r, &["rev-parse", "--abbrev-ref", "HEAD"])).filter(|(ok, _)| *ok).map(|(_, b)| format!("\u{2387} {}", b.trim())).unwrap_or_default();
+        let said = self.repo().map(|r| git_changes::git(&r, &["rev-parse", "--abbrev-ref", "HEAD"])).filter(|(ok, _)| *ok).map(|(_, b)| format!("\u{2387} {}", b.trim())).unwrap_or_default();
         controls::status_text(self.status, 4, &said);
     }
 
@@ -5748,7 +5748,7 @@ impl Studio {
             self.say_status(t("The file open now is not in a git repository"));
             return;
         };
-        let (_, list) = gitpane::git(&repo, &["branch", "--format=%(HEAD)%(refname:short)"]);
+        let (_, list) = git_changes::git(&repo, &["branch", "--format=%(HEAD)%(refname:short)"]);
         self.branches.clear();
         let mut labels = Vec::new();
         for l in list.lines().filter(|l| !l.trim().is_empty()) {
@@ -5783,7 +5783,7 @@ impl Studio {
     fn git_and_reload(&mut self, args: &[&str]) {
         let Some(repo) = self.repo() else { return };
         self.save_all();
-        let (ok, said) = gitpane::git(&repo, args);
+        let (ok, said) = git_changes::git(&repo, args);
         if !ok {
             win::message(Some(self.hwnd), said.trim(), &format!("git {}", args.join(" ")), wm::MB_ICONWARNING);
         } else {
@@ -10353,7 +10353,7 @@ impl Studio {
                 }
             }
             ID_RUN_TESTS => self.start_job(cargo::Job::Test, false),
-            ID_GIT_HISTORY => match self.doc.path.clone().and_then(|p| Some((gitpane::repository_of(&p)?, std::path::absolute(&p).ok()?))) {
+            ID_GIT_HISTORY => match self.doc.path.clone().and_then(|p| Some((git_changes::repository_of(&p)?, std::path::absolute(&p).ok()?))) {
                 Some((repo, file)) => githistory::open(self.hwnd, &repo, &file),
                 None => {
                     win::message(Some(self.hwnd), t("This file is not in a Git repository."), t("View History of This File..."), wm::MB_ICONINFORMATION);
@@ -10368,8 +10368,15 @@ impl Studio {
             }
             ID_GIT_CHANGES => {
                 let from = self.doc.path.clone().or_else(|| std::env::current_dir().ok());
-                match from.as_deref().and_then(gitpane::repository_of) {
-                    Some(repo) => gitpane::open(self.hwnd, repo),
+                match from.as_deref().and_then(git_changes::repository_of) {
+                    Some(repo) => {
+                        // the form (git_changes.phf): Git runs on its own thread, the window answers meanwhile
+                        git_changes_ui::GitChangesUi::show_dialog(self.hwnd, git_changes::GitChanges::new(repo));
+                        // `PHAI_GIT_TEST=message`: committed, what Git said printed - and the end, unless photographed
+                        if std::env::var_os("PHAI_GIT_TEST_DONE").is_some() && std::env::var_os("PHAI_SHOT").is_none() {
+                            std::process::exit(0);
+                        }
+                    }
                     None => {
                         win::message(Some(self.hwnd), t("This project is not in a Git repository. Run git init in its folder to start one."), t("Git Changes..."), wm::MB_ICONINFORMATION);
                     }
