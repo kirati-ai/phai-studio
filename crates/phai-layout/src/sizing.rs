@@ -452,7 +452,9 @@ pub fn intrinsic_content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) ->
 /// definite, else the initial containing block's (§7.3: "the initial containing block's size").
 /// Both its min-content and max-content contributions are that size; a fixed size in that axis
 /// (`width` in a horizontal parent) is taken as it is, within min and max.
-pub(crate) fn orthogonal_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode, avail_block: Option<Au>) -> IntrinsicSizes {
+/// `cross`: its border-box size in the parent's block axis when the parent fixes it (a flex
+/// item stretched to a definite cross size).
+pub(crate) fn orthogonal_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_wm: WritingMode, avail_block: Option<Au>, cross: Option<Au>) -> IntrinsicSizes {
     let style = tree.style(id);
     let bm = BoxModel::resolve(style, cb_wm, None);
     let bp = bm.border_padding_inline();
@@ -473,7 +475,8 @@ pub(crate) fn orthogonal_contribution<S: StyleSource>(tree: &BoxTree<S>, id: Nod
             space.percentage_inline = None;
             space.percentage_block = None;
             space.establishes_bfc = true;
-            let r = crate::block::layout_overridden(tree, id, &space, &crate::block::SizeOverride::NONE);
+            let ov = crate::block::SizeOverride { block: cross, ..crate::block::SizeOverride::NONE };
+            let r = crate::block::layout_overridden(tree, id, &space, &ov);
             r.fragment.size_in(cb_wm).inline
         }
     };
@@ -496,7 +499,7 @@ pub fn intrinsic_contribution<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_
     }
     let own_wm = style.writing_mode();
     if own_wm.is_orthogonal_to(cb_wm) {
-        return orthogonal_contribution(tree, id, cb_wm, None);
+        return orthogonal_contribution(tree, id, cb_wm, None, None);
     }
     // Percentages of padding and margins count as zero, and a percentage size behaves as
     // auto (css-sizing-3 §5.2.1, "cyclic percentages").

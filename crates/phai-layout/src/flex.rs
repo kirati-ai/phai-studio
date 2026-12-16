@@ -739,6 +739,33 @@ impl<'a, S: StyleSource> Flex<'a, S> {
         if it.inline_is_main {
             return self.own_inline_intrinsic(it, it.bp_main).max_content;
         }
+        // A replaced item with a ratio and no definite cross size: its natural size in the main
+        // axis (from the other one through the ratio, else the default object size), clamped by
+        // its min and max cross sizes carried through the ratio (css-sizing-4 §5.1; its own
+        // min/max main sizes limit it later, as the hypothetical main size). Not its fit-content
+        // cross size, which `min-height` would have widened through the ratio (WPT
+        // flex-aspect-ratio-img-column-012).
+        if let (true, Some(r), NodeKind::Replaced(n)) = (it.replaced, it.ratio, self.tree.kind(it.id)) {
+            // With no natural size at all (an <svg viewBox> alone), it takes the cross size there
+            // is, below (WPT svg-root-as-flex-item-004/005).
+            if self.definite_cross(it).is_none() && (n.width.is_some() || n.height.is_some()) {
+                let main_w = self.axes.main_is_width();
+                let (main_n, cross_n) = if main_w { (n.width, n.height) } else { (n.height, n.width) };
+                let content = main_n
+                    .or_else(|| cross_n.map(|c| if main_w { c.scale_by(r) } else { Au::from_raw_f64(c.0 as f64 / r as f64) }))
+                    .unwrap_or(if main_w { crate::sizing::DEFAULT_OBJECT_WIDTH } else { crate::sizing::DEFAULT_OBJECT_HEIGHT });
+                let mut v = content + it.bp_main;
+                let conv = |c: Au| ratio_size(c, it.bp_cross, it.bp_main, it.ratio_box_sizing, r, !main_w);
+                let max_c = self.max_cross(it);
+                if max_c != Au::MAX {
+                    v = v.min(conv(max_c));
+                }
+                if !matches!(it.min_cross_prop, Size::Auto | Size::None) {
+                    v = v.max(conv(self.min_cross(it)));
+                }
+                return v.max(it.bp_main);
+            }
+        }
         let cross = self.inline_cross(it, None);
         let r = self.measure(it, None, Some(cross), true);
         self.axes.main(self.size_of(&r))
@@ -2075,26 +2102,11 @@ fn row_item_contributions<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: Wri
         return IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline));
     }
     let st = tree.style(id);
-    if st.writing_mode().is_orthogonal_to(wm) {
-        // Its main size is its own block size, laid out in the container's cross size when
-        // that is definite (css-writing-modes-4 §7.3).
-        return crate::sizing::orthogonal_contribution(tree, id, wm, container_cross);
-    }
     let bm = BoxModel::resolve(st, wm, None);
     let bp = bm.border_padding_inline();
     let margins = bm.margin.inline_start.unwrap_or_default() + bm.margin.inline_end.unwrap_or_default();
     let sz = LogicalSizing::from_style(st, wm);
     let bs = st.box_sizing();
-    let intr = intrinsic_content_sizes(tree, id).plus(bp);
-    let fixed = |s: Size| -> Option<Au> {
-        match s {
-            Size::Length(l) => Some(to_border_box(l, bp, bs)),
-            Size::MinContent => Some(intr.min_content),
-            Size::MaxContent | Size::FitContent(_) => Some(intr.max_content),
-            _ => None,
-        }
-    };
-    let preferred = fixed(sz.inline);
     let natural = if let NodeKind::Replaced(n) = tree.kind(id) { n.effective_ratio() } else { None };
     let ratio = used_aspect_ratio(st.aspect_ratio(), natural);
     let bp_b = bm.border_padding_block();
@@ -2104,12 +2116,46 @@ fn row_item_contributions<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: Wri
     let cross_margins_auto = bm.margin.block_start.is_none() || bm.margin.block_end.is_none();
     let cross_fixed = match sz.block {
         Size::Length(l) => Some(to_border_box(l, bp_b, bs)),
+        // `stretch` fills the container's cross size whatever the alignment (css-sizing-4 §3.1).
+        Size::Stretch => container_cross.map(|c| {
+            let m = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
+            (c - m).max(bp_b)
+        }),
         Size::Auto if stretched && !cross_margins_auto => container_cross.map(|c| {
             let m = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
             (c - m).max(bp_b)
         }),
+        // A percentage of the container's cross size, when that is definite (css-sizing-3
+        // §5.2.1: a percentage only behaves as auto when its base is indefinite).
+        Size::Percent(_) | Size::Calc(..) if container_cross.is_some() => sz
+            .block
+            .length_percentage()
+            .and_then(|lp| lp.resolve(container_cross))
+            .map(|l| to_border_box(l, bp_b, bs)),
         _ => None,
     };
+    if st.writing_mode().is_orthogonal_to(wm) {
+        // Its main size is its own block size, laid out in the container's cross size when
+        // that is definite, and in its stretched cross size when it has one (css-writing-modes-4
+        // §7.3, css-flexbox-1 §9.8, 3).
+        return crate::sizing::orthogonal_contribution(tree, id, wm, container_cross, cross_fixed);
+    }
+    let mut intr = intrinsic_content_sizes(tree, id).plus(bp);
+    // A replaced item whose width or max-width is a percentage is compressible: its min-content
+    // contribution is zero (css-sizing-3 §5.2.2), as `intrinsic_contribution` takes it.
+    let percent = |s: Size| matches!(s, Size::Percent(_) | Size::Calc(..));
+    if matches!(tree.kind(id), NodeKind::Replaced(_)) && (percent(sz.inline) || percent(sz.max_inline)) {
+        intr.min_content = bp;
+    }
+    let fixed = |s: Size| -> Option<Au> {
+        match s {
+            Size::Length(l) => Some(to_border_box(l, bp, bs)),
+            Size::MinContent => Some(intr.min_content),
+            Size::MaxContent | Size::FitContent(_) => Some(intr.max_content),
+            _ => None,
+        }
+    };
+    let preferred = fixed(sz.inline);
     let transferred = match (ratio, cross_fixed) {
         (Some(r), Some(c)) => Some(ratio_size(c, bp_b, bp, crate::sizing::ratio_box_sizing(st.aspect_ratio(), natural, bs), r, wm.is_vertical())),
         _ => None,

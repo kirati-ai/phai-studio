@@ -1329,6 +1329,18 @@ fn layout_orthogonal_container_with<S: StyleSource>(
     let (min_i, max_i) = (ctx_i.minimum(sizing.min_inline), ctx_i.maximum(sizing.max_inline));
     // Its own block size is the containing block's inline size here.
     let (preferred, min_i, max_i) = SizeOverride { block: ov.inline, ..*ov }.block_constraints((preferred, min_i, max_i), bp_i);
+    // aspect-ratio (css-sizing-4 §5.1): an auto size here comes from its own inline size
+    // through the ratio, in the box `box-sizing` names.
+    let preferred = preferred.or_else(|| {
+        if keyword {
+            return None;
+        }
+        let r = used_aspect_ratio(style.aspect_ratio(), None)?;
+        Some(match style.box_sizing() {
+            crate::style::BoxSizing::ContentBox => crate::sizing::ratio_inline_from_block(own_inline_bb - bp_b, r, cb_wm) + bp_i,
+            crate::style::BoxSizing::BorderBox => crate::sizing::ratio_inline_from_block(own_inline_bb, r, cb_wm).max(bp_i),
+        })
+    });
     let definite = preferred.map(|v| clamp(v, min_i, max_i).max(bp_i));
 
     // It establishes a formatting context: its own float context.

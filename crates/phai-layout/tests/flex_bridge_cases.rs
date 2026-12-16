@@ -112,3 +112,68 @@ fn an_svg_with_only_a_ratio_keeps_within_its_max_height() {
     let a = t.add_replaced(t.root, Style { max_height: Size::px(100), ..Style::default() }, ratio_only);
     assert_eq!(t.layout800().r(a), (0.0, 0.0, 100.0, 100.0));
 }
+
+#[test]
+fn a_percentage_height_with_a_ratio_gives_a_rows_content_width() {
+    // flex-basis-014: in a row 50 px tall, an item `height: 100%; aspect-ratio: 2 / 1` makes the
+    // row's max-content width 100 px (its percentage resolves against the definite cross size).
+    let mut t = T::new(Style { height: Size::px(50), ..flex(FlexDirection::Row) });
+    let _ar = t.add(t.root, Style { height: Size::percent(100.0), aspect_ratio: AspectRatio::ratio(2.0), ..Style::default() });
+    let sizes = intrinsic_content_sizes(&t.tree, t.root);
+    assert_eq!(sizes.max_content, px(100));
+}
+
+#[test]
+fn a_stretch_height_with_a_ratio_gives_a_rows_content_width() {
+    // flex-basis-013's idea: `height: stretch` fills the 50 px row even when aligned flex-start,
+    // so a 2:1 ratio makes the row's max-content width 100 px.
+    let mut t = T::new(Style { height: Size::px(50), ..flex(FlexDirection::Row) });
+    let _ar = t.add(t.root, Style { height: Size::Stretch, align_self: SelfAlignment::new(SelfPosition::FlexStart), aspect_ratio: AspectRatio::ratio(2.0), ..Style::default() });
+    assert_eq!(intrinsic_content_sizes(&t.tree, t.root).max_content, px(100));
+}
+
+#[test]
+fn an_item_written_across_with_a_ratio_takes_its_width_from_its_stretched_height() {
+    // aspect-ratio-intrinsic-size-009: in an inline-flex 100 px tall, a vertical-rl item with
+    // padding 10 px (as 3 + 7 of border), margins 10 px and aspect-ratio 1/1 is 80 x 80, and the
+    // container 100 px wide.
+    let vrl = WritingMode::new(BlockFlow::VerticalRl, Direction::Ltr);
+    let mut t = T::new(Style { height: Size::px(100), ..flex(FlexDirection::Row) });
+    let item = t.add(t.root, Style { writing_mode: vrl, padding: pad(10), margin: m4(10, 10, 10, 10), aspect_ratio: AspectRatio::ratio(1.0), ..Style::default() });
+    assert_eq!(intrinsic_content_sizes(&t.tree, t.root).max_content, px(100));
+    let mut t2 = T::new(Style { width: Size::px(100), height: Size::px(100), ..flex(FlexDirection::Row) });
+    let item2 = t2.add(t2.root, Style { writing_mode: vrl, padding: pad(10), margin: m4(10, 10, 10, 10), aspect_ratio: AspectRatio::ratio(1.0), ..Style::default() });
+    let _ = item;
+    assert_eq!(t2.layout800().r(item2), (10.0, 10.0, 80.0, 80.0));
+}
+
+#[test]
+fn an_image_in_a_column_grows_from_its_natural_height_not_its_min_height() {
+    // flex-aspect-ratio-img-column-012: a 1x1 image `min-height: 100px; flex: 1 0 auto` and a
+    // `flex: 1 0 1px` box in a 100 x 200 column aligned flex-start: base sizes 1 and 1, 198 px
+    // shared, the image 100 x 100.
+    let mut t = T::new(Style { width: Size::px(100), height: Size::px(200), align_items: SelfAlignment::new(SelfPosition::FlexStart), ..flex(FlexDirection::Column) });
+    let img = t.add_replaced(t.root, Style { min_height: Size::px(100), flex_grow: 1.0, flex_shrink: 0.0, ..Style::default() }, NaturalSize::px(1, 1));
+    let _b = t.add(t.root, Style { flex_grow: 1.0, flex_shrink: 0.0, flex_basis: FlexBasis::Size(Size::px(1)), ..Style::default() });
+    assert_eq!(t.layout800().r(img), (0.0, 0.0, 100.0, 100.0));
+}
+
+#[test]
+fn an_image_with_a_percentage_width_adds_nothing_to_a_rows_min_content() {
+    // flex-item-aspect-ratio-svg-use-symbol-001: an <svg style="width: 100%"> (300 x 150 by
+    // default) in an inline-flex: min-content 0, max-content 300.
+    let mut t = T::new(flex(FlexDirection::Row));
+    let _svg = t.add_replaced(t.root, Style { width: Size::percent(100.0), height: Size::percent(100.0), ..Style::default() }, NaturalSize { width: None, height: None, ratio: None });
+    let sizes = intrinsic_content_sizes(&t.tree, t.root);
+    assert_eq!((sizes.min_content, sizes.max_content), (px(0), px(300)));
+}
+
+#[test]
+fn an_svg_with_only_a_ratio_in_a_column_takes_the_columns_width() {
+    // svg-root-as-flex-item-004: an <svg viewBox="0 0 200 200"> in a 100 px wide column aligned
+    // flex-start is 100 x 100.
+    let ratio_only = NaturalSize { width: None, height: None, ratio: Some(1.0) };
+    let mut t = T::new(Style { width: Size::px(100), align_items: SelfAlignment::new(SelfPosition::FlexStart), ..flex(FlexDirection::Column) });
+    let a = t.add_replaced(t.root, Style::default(), ratio_only);
+    assert_eq!(t.layout800().r(a), (0.0, 0.0, 100.0, 100.0));
+}

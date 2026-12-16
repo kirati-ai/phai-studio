@@ -252,7 +252,19 @@ fn layout_foreign_with<S: StyleSource>(
             sizing.inline.length_percentage().and_then(|lp| lp.resolve(space.percentage_inline)).map(|v| crate::sizing::to_border_box(v, bp_inline, style.box_sizing()))
         });
         let cb_block = (Some(own_inline), own_inline, own_inline);
-        let cb_inline = fixed.map(|v| v.max(bp_inline));
+        // An auto size in its own block axis comes from its own inline size through an aspect
+        // ratio (css-sizing-4 §5.1), in the box `box-sizing` names.
+        let cb_inline = fixed.map(|v| v.max(bp_inline)).or_else(|| {
+            let natural = match tree.kind(id) {
+                crate::tree::NodeKind::Replaced(n) => n.effective_ratio(),
+                _ => None,
+            };
+            let r = crate::sizing::used_aspect_ratio(style.aspect_ratio(), natural)?;
+            Some(match crate::sizing::ratio_box_sizing(style.aspect_ratio(), natural, style.box_sizing()) {
+                crate::style::BoxSizing::ContentBox => crate::sizing::ratio_inline_from_block(own_inline - bp_block, r, cb_wm) + bp_inline,
+                crate::style::BoxSizing::BorderBox => crate::sizing::ratio_inline_from_block(own_inline, r, cb_wm).max(bp_inline),
+            })
+        });
         (cb_inline, ms, me, cb_block)
     };
 
