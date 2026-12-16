@@ -2400,25 +2400,25 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             _ => return None,
         };
         let wm = self.g[gi].wm;
-        // An item whose block size is a percentage of rows that are intrinsic (its size
-        // hangs on theirs, which hang on its baseline) does not take part (css-align-3 §9.3
-        // "cyclic dependency"; WPT grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001).
+        let r = self.measure_block(gi, i, false);
+        // An item whose block size is a percentage of rows that are not all fixed, and whose
+        // baseline is its box's edge (synthesized: no line of its own, or a last baseline),
+        // hangs its baseline on the rows that hang on it: it does not take part (css-align-3
+        // §9.3 "cyclic dependency"; WPT grid-self-baseline-not-applied-if-sizing-cyclic-
+        // dependency-001). A first baseline from its own first line does not move with its size,
+        // so that item stays in (-003).
         let block = LogicalSizing::from_style(st, wm).block;
-        if matches!(block, Size::Percent(_) | Size::Calc(..)) {
+        if matches!(block, Size::Percent(_) | Size::Calc(..)) && (last || r.fragment.first_baseline.is_none()) {
             let (s, e) = it.area[ROW];
             let gr = &self.g[gi];
             let fixed = (s..e).all(|t| {
                 let tr = Track::new(gr.track_size(ROW, t), None);
-                // Intrinsic tracks make the cycle; a flexible one with a fixed minimum does not
-                // (WPT ...-cyclic-dependency-003: `minmax(0px, 1fr)` rows keep `height: 50%` items
-                // in the baseline).
-                matches!(tr.max, MaxFn::Fixed(_) | MaxFn::Fr(_)) && matches!(tr.min, MinFn::Fixed(_))
+                matches!(tr.max, MaxFn::Fixed(_)) && matches!(tr.min, MinFn::Fixed(_))
             });
             if !fixed {
                 return None;
             }
         }
-        let r = self.measure_block(gi, i, false);
         let bm = BoxModel::resolve(st, wm, None);
         let mbs = f(bm.margin.block_start.unwrap_or_default());
         let mbe = f(bm.margin.block_end.unwrap_or_default());
