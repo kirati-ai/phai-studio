@@ -2328,6 +2328,81 @@ pub fn list_set_image(h: HWND, row: usize, image: i32) {
     }
 }
 
+/// A list's large pictures `w` x `h` design pixels (WinForms' LargeImageList.ImageSize, View =
+/// LargeIcon): its icons view with a new, empty image list of that size, and room for the words under
+/// each picture. The pictures are added with [`list_add_picture`].
+pub fn list_picture_size(h: HWND, w: i32, ht: i32) {
+    use windows::Win32::UI::Controls as cc;
+    let (pw, ph) = (px(h, w.clamp(8, 1024)), px(h, ht.clamp(8, 1024)));
+    unsafe {
+        let list = cc::ImageList_Create(pw, ph, cc::ILC_COLOR32, 8, 8);
+        let old = wm::SendMessageW(h, 0x1003 /* LVM_SETIMAGELIST */, Some(WPARAM(0 /* LVSIL_NORMAL */)), Some(LPARAM(list.0 as isize))).0;
+        if old != 0 && old != list.0 as isize {
+            let _ = cc::ImageList_Destroy(Some(cc::HIMAGELIST(old as _)));
+        }
+        wm::SendMessageW(h, 0x108E /* LVM_SETVIEW */, Some(WPARAM(0 /* LV_VIEW_ICON */)), None);
+        // as phai-surface's icons view on Linux: the picture, 28 beside it, two lines of words under it
+        let (cx, cy) = (pw + px(h, 28), ph + px(h, 50));
+        wm::SendMessageW(h, 0x1035 /* LVM_SETICONSPACING */, None, Some(LPARAM(((cy as isize) << 16) | (cx as isize & 0xFFFF))));
+    }
+}
+
+/// The picture in `bytes` added to a list's large pictures (made by [`list_picture_size`]; 96 x 96
+/// when it has none): its place among them, or -2 (none) when the bytes are not a picture.
+pub fn list_add_picture(h: HWND, bytes: &[u8]) -> i32 {
+    use windows::Win32::UI::Controls as cc;
+    unsafe {
+        let mut list = wm::SendMessageW(h, 0x1002 /* LVM_GETIMAGELIST */, Some(WPARAM(0)), None).0;
+        if list == 0 {
+            list_picture_size(h, 96, 96);
+            list = wm::SendMessageW(h, 0x1002, Some(WPARAM(0)), None).0;
+        }
+        let list = cc::HIMAGELIST(list as _);
+        let (mut w, mut ht) = (0, 0);
+        if !cc::ImageList_GetIconSize(list, Some(&mut w), Some(&mut ht)).as_bool() {
+            return -2;
+        }
+        let Some(img) = crate::picture::framed(bytes, w, ht) else { return -2 };
+        cc::ImageList_Add(list, img.bmp, None)
+    }
+}
+
+/// Groups in a list (WinForms' ListView.Groups, shown as Windows shows them): group `n` (from 0) with its
+/// heading added at the end; the list shows its rows in groups from the first.
+pub fn list_add_group(h: HWND, heading: &str) -> usize {
+    use windows::Win32::UI::Controls as cc;
+    unsafe {
+        let n = wm::SendMessageW(h, 0x1098 /* LVM_GETGROUPCOUNT */, None, None).0.max(0) as usize;
+        wm::SendMessageW(h, 0x109D /* LVM_ENABLEGROUPVIEW */, Some(WPARAM(1)), None);
+        let mut text = wide(heading);
+        let g = cc::LVGROUP { cbSize: std::mem::size_of::<cc::LVGROUP>() as u32, mask: cc::LVGF_HEADER | cc::LVGF_GROUPID, pszHeader: windows::core::PWSTR(text.as_mut_ptr()), iGroupId: n as i32, ..Default::default() };
+        wm::SendMessageW(h, 0x1091 /* LVM_INSERTGROUP */, Some(WPARAM(usize::MAX)), Some(LPARAM(&g as *const _ as isize)));
+        n
+    }
+}
+
+/// How many groups a list has.
+pub fn list_group_count(h: HWND) -> usize {
+    unsafe { wm::SendMessageW(h, 0x1098 /* LVM_GETGROUPCOUNT */, None, None).0.max(0) as usize }
+}
+
+/// Row `row` put in group `group` (from 0, as [`list_add_group`] numbered it).
+pub fn list_set_group(h: HWND, row: usize, group: usize) {
+    use windows::Win32::UI::Controls as cc;
+    let item = cc::LVITEMW { mask: cc::LVIF_GROUPID, iItem: row as i32, iGroupId: group as i32, ..Default::default() };
+    unsafe {
+        wm::SendMessageW(h, cc::LVM_SETITEMW, None, Some(LPARAM(&item as *const _ as isize)));
+    }
+}
+
+/// Every group taken off: the rows shown as before groups.
+pub fn list_clear_groups(h: HWND) {
+    unsafe {
+        wm::SendMessageW(h, 0x10A0 /* LVM_REMOVEALLGROUPS */, None, None);
+        wm::SendMessageW(h, 0x109D /* LVM_ENABLEGROUPVIEW */, Some(WPARAM(0)), None);
+    }
+}
+
 /// Selects one row of a list view - the others not - and scrolls it into view.
 /// The words in a list's cell: row and column from 0.
 pub fn list_text(h: impl Into<HWND>, row: usize, col: i32) -> String {

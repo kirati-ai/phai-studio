@@ -428,6 +428,9 @@ pub struct List {
     /// The column last pressed on a row in a details view, its place among [`List::columns`] (a grid's
     /// cell to edit: phai_ui::os's DataGridView); None: none yet, or not a details view.
     pub col: Option<usize>,
+    /// In an icons view, how tall its pictures are (a program's template pictured wider than tall:
+    /// phai-ui's ListView `set_picture_size`); 0: as tall as they are wide.
+    pub picture_h: i32,
 }
 
 /// A row's height: 56 when some row has a second line, else 36; in a compact list 44 and 32; a
@@ -531,7 +534,7 @@ pub fn geo(r: Rect, l: &List) -> Geo {
         View::Details => (r.w, DETAIL_H, head_h(l), false),
         View::Icons(px) => {
             let px = px.clamp(16, 256);
-            ((px + 28).max(96), px + 14 + 36, 0, false)
+            ((px + 28).max(96), picture_h(l, px) + 14 + 36, 0, false)
         }
         View::Small => (220, 28, 0, false),
         View::Columns => (240, 28, 0, true),
@@ -626,7 +629,103 @@ pub fn tool_rects(r: Rect, l: &List, i: usize) -> Vec<Rect> {
 
 /// How many rows the place `r` shows whole (in a grid, its whole lines' cells).
 pub fn rows_fit(r: Rect, l: &List) -> usize {
-    geo(r, l).fit()
+    let g = geo(r, l);
+    if grouped(l) {
+        let (p, _) = places(&g, l);
+        let top = line_start(&p, l.top);
+        let off = p.get(top).map_or(0, |q| q.y);
+        return (top..p.len()).take_while(|&i| p[i].bottom() - off <= r.h).count();
+    }
+    g.fit()
+}
+
+/// An icons view's pictures' height for pictures `px` wide ([`List::picture_h`]).
+fn picture_h(l: &List, px: i32) -> i32 {
+    if l.picture_h > 0 {
+        l.picture_h.clamp(8, 256)
+    } else {
+        px
+    }
+}
+
+/// A heading's line in a grid with headings ([`grouped`]).
+pub const GROUP_H: i32 = 36;
+
+/// Whether `l` is a grid with headings among its rows (phai-ui's ListView with groups, as Windows' ListView
+/// shows them in its icons views): each heading then has a line of its own across the list, [`GROUP_H`]
+/// tall, and the cells after it begin a new line. The rows keep their numbers; a heading is never chosen.
+pub fn grouped(l: &List) -> bool {
+    matches!(l.view, View::Icons(_) | View::Small | View::Tiles) && l.rows.iter().any(|r| r.heading)
+}
+
+/// Where each row of a grouped grid in `g` goes, from the top of all its rows (not scrolled; x as on
+/// the screen), and how tall they are together. One pass over the rows: nothing grows as their square.
+fn places(g: &Geo, l: &List) -> (Vec<Rect>, i32) {
+    let mut out = Vec::with_capacity(l.rows.len());
+    let (mut y, mut col) = (0, 0usize);
+    for row in &l.rows {
+        if row.heading {
+            if col > 0 {
+                y += g.ch;
+                col = 0;
+            }
+            out.push(Rect::new(g.r.x, y, g.r.w, GROUP_H));
+            y += GROUP_H;
+        } else {
+            out.push(Rect::new(g.r.x + 4 + col as i32 * g.cw, y, g.cw, g.ch));
+            col += 1;
+            if col >= g.per {
+                col = 0;
+                y += g.ch;
+            }
+        }
+    }
+    if col > 0 {
+        y += g.ch;
+    }
+    (out, y)
+}
+
+/// The rows that begin a line of a grouped grid (each heading, and the first cell of each line), in order.
+fn line_starts(p: &[Rect]) -> Vec<usize> {
+    (0..p.len()).filter(|&i| i == 0 || p[i].y != p[i - 1].y).collect()
+}
+
+/// The row that begins the line row `i` is on (the first row shown is always one).
+fn line_start(p: &[Rect], i: usize) -> usize {
+    let mut k = i.min(p.len().saturating_sub(1));
+    while k > 0 && p[k - 1].y == p[k].y {
+        k -= 1;
+    }
+    k
+}
+
+/// The most a grouped grid may scroll: the first line from which the rest fits `inner` high.
+fn grouped_last_top(p: &[Rect], total: i32, inner: i32) -> usize {
+    let starts = line_starts(p);
+    starts.iter().copied().find(|&i| total - p[i].y <= inner).or(starts.last().copied()).unwrap_or(0)
+}
+
+/// Rows `l.top`.. of a grouped grid in `g` as they are on the screen, while they are in the place.
+fn grouped_in_view(g: &Geo, l: &List) -> (Vec<Rect>, Vec<(usize, Rect)>) {
+    let (p, _) = places(g, l);
+    let top = line_start(&p, l.top);
+    let off = p.get(top).map_or(0, |q| q.y);
+    let shown = (top..p.len()).take_while(|&i| p[i].y - off < g.r.h).map(|i| (i, Rect::new(p[i].x, g.r.y + p[i].y - off, p[i].w, p[i].h))).collect();
+    (p, shown)
+}
+
+/// The row of a grouped grid on the nearest line above (`down` false) or below row `from`: the one
+/// most over or under it; `from` itself at an end; the first row that is not a heading when none is
+/// chosen.
+fn line_item(p: &[Rect], l: &List, from: Option<usize>, down: bool) -> Option<usize> {
+    let items = || (0..p.len()).filter(|&i| !l.rows[i].heading);
+    let Some(f) = from.filter(|f| *f < p.len()) else { return items().next() };
+    let here = p[f];
+    let beyond = |i: &usize| if down { p[*i].y > here.y } else { p[*i].y < here.y };
+    let line = if down { items().filter(beyond).map(|i| p[i].y).min() } else { items().filter(beyond).map(|i| p[i].y).max() };
+    let Some(line) = line else { return Some(f) };
+    items().filter(|i| p[*i].y == line).min_by_key(|i| (p[*i].x - here.x).abs())
 }
 
 impl List {
@@ -769,6 +868,15 @@ fn last_top(g: &Geo, n: usize) -> usize {
 /// cells; read down, its columns), never past either end.
 pub fn scroll_in(r: Rect, l: &mut List, lines: i32) {
     let g = geo(r, l);
+    if grouped(l) {
+        let (p, total) = places(&g, l);
+        let starts = line_starts(&p);
+        let at = starts.iter().rposition(|&s| s <= l.top).unwrap_or(0) as i64;
+        let last_top = grouped_last_top(&p, total, r.h);
+        let last = starts.iter().position(|&s| s == last_top).unwrap_or(0) as i64;
+        l.top = starts.get((at + lines as i64).clamp(0, last.max(0)) as usize).copied().unwrap_or(0);
+        return;
+    }
     let top_line = (l.top / g.per) as i64 + lines as i64;
     let last = (last_top(&g, l.rows.len()) / g.per) as i64;
     l.top = top_line.clamp(0, last.max(0)) as usize * g.per;
@@ -777,6 +885,28 @@ pub fn scroll_in(r: Rect, l: &mut List, lines: i32) {
 /// Scrolls the list in `r` so the row chosen is in view, a whole line at a time.
 pub fn keep_chosen_in_view(r: Rect, l: &mut List) {
     let g = geo(r, l);
+    if grouped(l) {
+        let (p, total) = places(&g, l);
+        let starts = line_starts(&p);
+        let last = starts.iter().position(|&s| s == grouped_last_top(&p, total, r.h)).unwrap_or(0);
+        let mut k = starts.iter().rposition(|&s| s <= l.top).unwrap_or(0);
+        if let Some(c) = l.chosen.filter(|c| *c < p.len()) {
+            let line = starts.iter().rposition(|&s| s <= c).unwrap_or(0);
+            if line < k {
+                // up to its line, and the heading over it when it is its group's first line
+                k = line;
+                if k > 0 && l.rows[starts[k - 1]].heading {
+                    k -= 1;
+                }
+            } else {
+                while k < line && p[c].bottom() - p[starts[k]].y > r.h {
+                    k += 1;
+                }
+            }
+        }
+        l.top = starts.get(k.min(last)).copied().unwrap_or(0);
+        return;
+    }
     if let Some(c) = l.chosen {
         let (line, top) = (c / g.per, l.top / g.per);
         if line < top {
@@ -791,6 +921,12 @@ pub fn keep_chosen_in_view(r: Rect, l: &mut List) {
 /// The row at (x, y) in the list's place `r`, if any.
 pub fn hit(r: Rect, l: &List, x: i32, y: i32) -> Option<usize> {
     let g = geo(r, l);
+    if grouped(l) {
+        if !r.contains(x, y) {
+            return None;
+        }
+        return grouped_in_view(&g, l).1.into_iter().find(|(_, c)| c.contains(x, y)).map(|(i, _)| i);
+    }
     let i = g.index(l.top, x, y)?;
     (i < l.rows.len()).then_some(i)
 }
@@ -821,6 +957,9 @@ pub fn column_rects(r: Rect, l: &List) -> Vec<Rect> {
 
 fn bar_shown(r: Rect, l: &List) -> bool {
     let g = geo(r, l);
+    if grouped(l) {
+        return places(&g, l).1 > r.h;
+    }
     l.rows.len().div_ceil(g.per) > g.lines
 }
 
@@ -950,6 +1089,24 @@ pub fn move_key(r: Rect, l: &mut List, k: ListKey, shift: bool) -> bool {
         ListKey::Home | ListKey::End | ListKey::All => 0,
     };
     let from = l.chosen;
+    // a grid with headings: ↑ ↓ to the nearest line that way, the cell most over or under; a page is
+    // as many lines as fit
+    if grouped(l) && matches!(k, ListKey::Up | ListKey::Down | ListKey::PageUp | ListKey::PageDown) {
+        let (p, _) = places(&g, l);
+        let down = matches!(k, ListKey::Down | ListKey::PageDown);
+        let times = if matches!(k, ListKey::PageUp | ListKey::PageDown) { g.lines.max(1) } else { 1 };
+        let mut at = from.filter(|f| *f < n && !l.rows[*f].heading);
+        if at.is_none() {
+            at = line_item(&p, l, None, down);
+        } else {
+            for _ in 0..times {
+                at = line_item(&p, l, at, down);
+            }
+        }
+        let Some(to) = at else { return true };
+        choose_moved(r, l, from, to, shift);
+        return true;
+    }
     let mut to: i64 = match (k, from) {
         (ListKey::Home, _) => 0,
         (ListKey::End, _) => n as i64 - 1,
@@ -967,7 +1124,12 @@ pub fn move_key(r: Rect, l: &mut List, k: ListKey, shift: bool) -> bool {
             return true;
         }
     }
-    let to = to as usize;
+    choose_moved(r, l, from, to as usize, shift);
+    true
+}
+
+/// Row `to` chosen by a key from `from`: with `shift` the run from the anchor, else it alone; kept in view.
+fn choose_moved(r: Rect, l: &mut List, from: Option<usize>, to: usize, shift: bool) {
     l.marked.clear();
     if shift {
         let a = l.anchor.or(from).unwrap_or(to);
@@ -978,7 +1140,6 @@ pub fn move_key(r: Rect, l: &mut List, k: ListKey, shift: bool) -> bool {
     }
     l.chosen = Some(to);
     keep_chosen_in_view(r, l);
-    true
 }
 
 /// The next row (after the one chosen, round to the first) whose words begin with `typed`, letters
@@ -1005,12 +1166,11 @@ pub fn band(r: Rect, l: &mut List, a: (i32, i32), b: (i32, i32), keep: &BTreeSet
     let g = geo(r, l);
     let br = Rect::new(a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs().max(1), (a.1 - b.1).abs().max(1));
     let mut marked = keep.clone();
-    let end = (l.top + g.fit()).min(l.rows.len());
-    for i in l.top..end {
+    for (i, c) in in_view(&g, l) {
         if l.rows[i].heading {
             continue;
         }
-        let c = shape_of(&g, l, i);
+        let c = shape_of(l.view, c);
         if c.x < br.right() && br.x < c.right() && c.y < br.bottom() && br.y < c.bottom() {
             marked.insert(i);
         }
@@ -1019,10 +1179,19 @@ pub fn band(r: Rect, l: &mut List, a: (i32, i32), b: (i32, i32), keep: &BTreeSet
     l.marked = marked;
 }
 
+/// The rows in view in `g` from `l.top`, each with its cell on the screen (a grid with headings: its
+/// lines as [`grouped`] lays them out).
+fn in_view(g: &Geo, l: &List) -> Vec<(usize, Rect)> {
+    if grouped(l) {
+        return grouped_in_view(g, l).1;
+    }
+    let end = (l.top + g.fit()).min(l.rows.len());
+    (l.top..end).map(|i| (i, g.cell(l.top, i))).collect()
+}
+
 /// The part of a row's cell that a band must touch to choose it (a grid's cell is mostly air).
-fn shape_of(g: &Geo, l: &List, i: usize) -> Rect {
-    let c = g.cell(l.top, i);
-    match l.view {
+fn shape_of(view: View, c: Rect) -> Rect {
+    match view {
         View::Icons(_) => c.grow(-6),
         View::Details | View::Rows => Rect::new(c.x, c.y + 2, c.w.min(360), c.h - 4),
         _ => c.grow(-2),
@@ -1154,6 +1323,19 @@ fn draw_hits(p: &mut dyn Painter, (drawn, whole): (&str, &str), hits: &[(usize, 
     }
 }
 
+/// A group's heading in a grid with headings ([`grouped`]): its words bold in the accent, a faint line after
+/// them to the list's right, as Windows' ListView shows its groups.
+fn draw_group_heading(p: &mut dyn Painter, c: Rect, words: &str, t: &Theme) {
+    let size = 13.5;
+    let s = fit(p, words, size, true, (c.w - 24).max(0) as f32);
+    let w = p.width(&s, size, true).ceil() as i32;
+    p.text(&s, size, c.x + 8, c.y + 24, t.accent, true);
+    let (x0, x1) = (c.x + 8 + w + 10, c.right() - 12);
+    if x1 > x0 {
+        p.fill(Rect::new(x0, c.y + 19, x1 - x0, 1), crate::rgba(t.rim.0, t.rim.1, t.rim.2, 40));
+    }
+}
+
 fn light(p: &mut dyn Painter, r: Rect, radius: f32, focused: bool, t: &Theme) {
     let a = t.accent;
     p.round(r, radius, &mut |_, _, _| crate::rgba(a.0, a.1, a.2, if focused { 80 } else { 50 }));
@@ -1194,6 +1376,19 @@ pub fn draw(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, empty: &str, 
 /// read down and scrolls across).
 fn draw_bar(p: &mut dyn Painter, r: Rect, l: &List, t: &Theme) {
     let g = geo(r, l);
+    if grouped(l) {
+        // where the place's top is among all the lines' height
+        let (pl, total) = places(&g, l);
+        if total <= r.h {
+            return;
+        }
+        let off = pl.get(line_start(&pl, l.top)).map_or(0, |q| q.y) as f32;
+        let track = Rect::new(r.right() - 4, r.y + 2, 3, r.h - 4);
+        let th = ((track.h as f32 * r.h as f32 / total as f32) as i32).max(16).min(track.h);
+        let ty = track.y + ((track.h - th) as f32 * (off / (total - r.h) as f32).min(1.0)) as i32;
+        p.round(Rect::new(track.x, ty, track.w, th), 1.5, &mut |_, _, _| t.lit(90));
+        return;
+    }
     let lines = l.rows.len().div_ceil(g.per);
     if lines <= g.lines {
         return;
@@ -1245,28 +1440,45 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
     let g = geo(r, l);
     let body = Rect::new(r.x, r.y + g.head, r.w, r.h - g.head);
     p.clip(Some(body));
-    let end = (l.top + g.fit() + g.per).min(l.rows.len());
+    let grouped = grouped(l);
+    // the lines in view and the next, partly
+    let cells: Vec<(usize, Rect)> = if grouped {
+        grouped_in_view(&g, l).1
+    } else {
+        let end = (l.top + g.fit() + g.per).min(l.rows.len());
+        (l.top..end).map(|i| (i, g.cell(l.top, i))).collect()
+    };
     let cols = if l.view == View::Details { column_rects(r, l) } else { Vec::new() };
     let bar = bar_shown(r, l);
     let (tree, boxes) = if l.view == View::Details { tree_and_boxes(l) } else { (false, false) };
-    for i in l.top..end {
+    for (i, c) in cells {
         let row = &l.rows[i];
-        let c = g.cell(l.top, i);
         let on = l.is_chosen(i);
+        if grouped && row.heading {
+            draw_group_heading(p, c, &row.words, t);
+            continue;
+        }
         match l.view {
             View::Icons(px) => {
                 let px = px.clamp(16, 256);
+                let ph = picture_h(l, px);
                 if on {
                     light(p, c.grow(-2), 10.0, focused, t);
                 }
-                let sq = Rect::new(c.x + (c.w - px) / 2, c.y + 6, px, px);
+                // a picture as wide as the view's and as tall as its pictures are; an icon in a square
+                let sq = if row.picture.is_some() {
+                    Rect::new(c.x + (c.w - px) / 2, c.y + 6, px, ph)
+                } else {
+                    let side = px.min(ph);
+                    Rect::new(c.x + (c.w - side) / 2, c.y + 6 + (ph - side) / 2, side, side)
+                };
                 draw_picture(p, row, sq, on, t);
                 // the words under it, in up to two lines, each in the middle (the second ends in
                 // "…" when there is more)
                 let size = if px >= 64 { 13.0 } else { 12.5 };
                 let room = (c.w - 10) as f32;
                 let lines = crate::edit::wrap(p, &row.words, size, room);
-                let mut y = sq.bottom() + 6 + 13;
+                let mut y = c.y + 6 + ph + 6 + 13;
                 for (n, (a, b)) in lines.iter().copied().enumerate().take(2) {
                     let s = if n == 1 { &row.words[a..] } else { &row.words[a..b] };
                     let s = fit(p, s.trim_end(), size, false, room);
@@ -1990,6 +2202,94 @@ mod tests {
         assert_eq!(l.top, 35, "never past the last page");
         move_key(r, &mut l, ListKey::PageDown, false);
         assert_eq!(l.chosen, Some(15), "a page is the cells in view");
+    }
+
+    /// Cards in groups (phai-ui's ListView with pictures and groups: Studio's New Project): each heading
+    /// on a line of its own across the list, the cards after it from a new line, two to a line; the
+    /// pictures as tall as `picture_h`; ↑ ↓ go to the nearest line past a heading, a heading is never
+    /// chosen; the place scrolls by lines and keeps the chosen card (and its heading) in view.
+    #[test]
+    fn cards_in_groups() {
+        // Basic: 1 card; General: 3 cards; Web: 2 cards
+        let mut rows = vec![Row::heading("Basic"), Row::new("a", "Windows program").picture(4, 2, vec![0u8; 32])];
+        rows.push(Row::heading("General"));
+        rows.extend((0..3).map(|i| Row::new(format!("g{i}"), format!("General {i}")).picture(4, 2, vec![0u8; 32])));
+        rows.push(Row::heading("Web"));
+        rows.extend((0..2).map(|i| Row::new(format!("w{i}"), format!("Web {i}")).picture(4, 2, vec![0u8; 32])));
+        let mut l = List::new(rows);
+        l.view = View::Icons(200);
+        l.picture_h = 124;
+        assert!(grouped(&l));
+        let r = Rect::new(10, 20, 4 + 228 * 2 + 12, GROUP_H + 174 + GROUP_H + 174 + 40);
+        let g = geo(r, &l);
+        assert_eq!((g.cw, g.ch, g.per), (228, 124 + 50, 2), "two cards a line, as tall as the pictures and their words");
+        let (p, total) = places(&g, &l);
+        assert_eq!(p[0], Rect::new(10, 0, r.w, GROUP_H), "a heading across the list");
+        assert_eq!(p[1], Rect::new(14, GROUP_H, 228, 174));
+        assert_eq!(p[2].y, GROUP_H + 174, "the next heading on a line of its own, not beside the card");
+        assert_eq!((p[3].x, p[4].x, p[5].x), (14, 14 + 228, 14), "General's cards two to a line");
+        assert_eq!(p[5].y, p[3].y + 174);
+        assert_eq!(total, 3 * GROUP_H + 4 * 174);
+        // a click finds its card; on a heading, the heading (never chosen)
+        assert_eq!(hit(r, &l, 14 + 228 + 20, 20 + 2 * GROUP_H + 174 + 30), Some(4));
+        assert_eq!(hit(r, &l, 300, 20 + 5), Some(0));
+        assert_eq!(rows_fit(r, &l), 5, "a heading, a line, a heading, a line whole");
+        // ↓ from Basic's card: General's first line, the card most under it; ↓ again: its next line
+        l.chosen = Some(1);
+        assert!(move_key(r, &mut l, ListKey::Down, false));
+        assert_eq!(l.chosen, Some(3));
+        move_key(r, &mut l, ListKey::Right, false);
+        assert_eq!(l.chosen, Some(4));
+        move_key(r, &mut l, ListKey::Down, false);
+        assert_eq!(l.chosen, Some(5), "the card under, or the nearest on the line below");
+        assert_eq!(l.top, 2, "scrolled: General's heading at the top");
+        move_key(r, &mut l, ListKey::Down, false);
+        assert_eq!(l.chosen, Some(7), "past the Web heading");
+        assert_eq!(l.top, 5, "its line in view");
+        move_key(r, &mut l, ListKey::Down, false);
+        assert_eq!(l.chosen, Some(7), "the last line: it stays");
+        move_key(r, &mut l, ListKey::Up, false);
+        move_key(r, &mut l, ListKey::Up, false);
+        move_key(r, &mut l, ListKey::Up, false);
+        assert_eq!(l.chosen, Some(1), "back up to Basic's card");
+        assert_eq!(l.top, 0, "its heading in view over it");
+        move_key(r, &mut l, ListKey::Left, false);
+        assert_eq!(l.chosen, Some(1), "← at the first card: no heading to stand on");
+        scroll_in(r, &mut l, 3);
+        assert_eq!(l.top, 3, "three lines down (two headings and a line): General's first line of cards");
+        scroll_in(r, &mut l, 100);
+        assert_eq!(l.top, grouped_last_top(&p, total, r.h), "never past the last page");
+        scroll_in(r, &mut l, -100);
+        assert_eq!(l.top, 0);
+        // drawn: the headings' words bold, each card's words under its picture
+        #[derive(Default)]
+        struct Seen {
+            words: Vec<(String, i32, i32, bool)>,
+            images: Vec<Rect>,
+        }
+        impl Painter for Seen {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, x: i32, y: i32, _: crate::Rgb, bold: bool) -> f32 {
+                self.words.push((s.into(), x, y, bold));
+                10.0
+            }
+            fn width(&mut self, s: &str, size: f32, _: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: crate::Rgb) {}
+            fn image(&mut self, _: &[u8], _: usize, _: usize, r: Rect) {
+                self.images.push(r);
+            }
+        }
+        let mut seen = Seen::default();
+        draw(&mut seen, r, &l, true, "", &crate::Theme::PHAI);
+        let w = |s: &str| seen.words.iter().find(|x| x.0 == s).cloned();
+        assert!(w("Basic").is_some_and(|x| x.3) && w("General").is_some_and(|x| x.3), "{:?}", seen.words);
+        assert!(w("Web").is_none(), "the third heading is below the place");
+        assert_eq!(seen.images[0], Rect::new(14 + 14, 20 + GROUP_H + 6 + 12, 200, 100), "the picture fit in 200 x 124, its shape kept");
+        assert!(w("Windows program").is_some_and(|x| x.2 > 20 + GROUP_H + 6 + 124), "the words under the picture");
     }
 
     /// A list read down in columns (a file manager's List): ↓ goes along a column, → a column on.

@@ -1059,10 +1059,58 @@ impl ComboBox {
 }
 
 impl ListView {
-    /// Adds a row - its first cell and the rest; its place.
+    /// Adds a row - its first cell and the rest; its place. With groups, it goes in the group added
+    /// last ([`ListView::groups_add`], then its rows, as a list is filled).
     pub fn items_add(self, cells: &[&str]) -> usize {
         win::list_add(self.0, cells);
-        self.items_count().saturating_sub(1)
+        let at = self.items_count().saturating_sub(1);
+        if let Some(g) = win::list_group_count(self.0).checked_sub(1) {
+            win::list_set_group(self.0, at, g);
+        }
+        at
+    }
+    /// Shows its rows as pictures `w` x `h` (design pixels), each with its first cell's words under it,
+    /// read across, as WinForms' View = LargeIcon with a LargeImageList of that ImageSize. Call it before
+    /// the rows are added; each row's picture comes with [`ListView::items_add_with_picture`].
+    /// ไทย: แสดงแถวเป็นรูปขนาด w x h มีคำใต้รูป (มุมมองไอคอนใหญ่) - เรียกก่อนเพิ่มแถว
+    /// Example: `ui.templates.set_picture_size(200, 124);`
+    pub fn set_picture_size(self, w: i32, h: i32) {
+        win::list_picture_size(self.0, w, h);
+    }
+    /// Adds a row showing the picture in `bytes` (a PNG, or any kind phai-image reads; made to fit the
+    /// size [`ListView::set_picture_size`] gave, its shape kept; bytes that are not a picture: none) -
+    /// its place, as `items_add`'s.
+    /// ไทย: เพิ่มแถวพร้อมรูปจาก bytes (PNG ฯลฯ) ได้ตำแหน่งของแถว
+    /// Example: `ui.templates.items_add_with_picture(&["Windows program"], include_bytes!("win.png"));`
+    pub fn items_add_with_picture(self, cells: &[&str], bytes: &[u8]) -> usize {
+        let at = self.items_add(cells);
+        win::list_set_image(self.0, at, win::list_add_picture(self.0, bytes));
+        at
+    }
+    /// Adds a group with its heading (WinForms' ListView.Groups): its number, from 0. The rows added
+    /// after it go in it; the rows are shown in their groups, each under its heading, the headings
+    /// never chosen and never counted: a row keeps its number. While a list has groups, a row in none
+    /// (added before the first) is not shown, as on Windows.
+    /// ไทย: เพิ่มกลุ่ม (หัวกลุ่ม) แถวที่เพิ่มต่อจากนี้อยู่ในกลุ่มนี้ หัวกลุ่มไม่นับเป็นแถว
+    /// Example: `ui.templates.groups_add("Basic"); ui.templates.items_add(&["Windows program"]);`
+    pub fn groups_add(self, heading: &str) -> usize {
+        win::list_add_group(self.0, heading)
+    }
+    /// How many groups it has.
+    pub fn groups_count(self) -> usize {
+        win::list_group_count(self.0)
+    }
+    /// Row `at` moved into group `group` (from 0).
+    /// ไทย: ย้ายแถว at ไปอยู่กลุ่ม group
+    /// Example: `ui.list1.set_item_group(3, 0);`
+    pub fn set_item_group(self, at: usize, group: usize) {
+        if group < self.groups_count() {
+            win::list_set_group(self.0, at, group);
+        }
+    }
+    /// Every group taken off: the rows shown as a list without groups.
+    pub fn groups_clear(self) {
+        win::list_clear_groups(self.0);
     }
     /// Adds a row showing picture `icon` of its `icons` (ImageIndex); its place.
     pub fn items_add_with_icon(self, cells: &[&str], icon: usize) -> usize {
@@ -1979,6 +2027,87 @@ mod tests {
         t.remove(a);
         assert_eq!(t.children(db), vec![b]);
         assert!(t.children(b).is_empty());
+        unsafe {
+            let _ = wm::DestroyWindow(parent);
+        }
+    }
+    /// Common Controls 6 for this thread's windows, as a program's manifest names them (an activation
+    /// context from a manifest written for it, kept active while the thread lives).
+    fn common_controls_6() {
+        #[repr(C)]
+        struct ActCtxW {
+            cb_size: u32,
+            flags: u32,
+            source: *const u16,
+            arch: u16,
+            lang: u16,
+            dir: *const u16,
+            resource: *const u16,
+            app: *const u16,
+            module: isize,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CreateActCtxW(a: *const ActCtxW) -> isize;
+            fn ActivateActCtx(h: isize, cookie: *mut usize) -> i32;
+        }
+        let file = std::env::temp_dir().join(format!("phai-ui-cc6-{}.manifest", std::process::id()));
+        let _ = std::fs::write(&file, r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>"#);
+        let path = crate::win::wide(&file.to_string_lossy());
+        let a = ActCtxW { cb_size: std::mem::size_of::<ActCtxW>() as u32, flags: 0, source: path.as_ptr(), arch: 0, lang: 0, dir: std::ptr::null(), resource: std::ptr::null(), app: std::ptr::null(), module: 0 };
+        unsafe {
+            let h = CreateActCtxW(&a);
+            let _ = std::fs::remove_file(&file);
+            let mut cookie = 0usize;
+            assert!(h != -1 && ActivateActCtx(h, &mut cookie) != 0, "Common Controls 6");
+        }
+    }
+
+    /// A ListView of pictures in groups, as on Linux (os/tests.rs): the rows keep their numbers, a row goes
+    /// in the group added last, each picture made the size given (an image list of real pictures).
+    #[test]
+    fn list_view_pictures_in_groups() {
+        extern "system" fn plain(h: HWND, msg: u32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+            unsafe { windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, msg, w, l) }
+        }
+        use windows::Win32::UI::WindowsAndMessaging as wm;
+        // groups are Common Controls 6's, which a program names in its manifest (Studio's build.rs); a
+        // test has none, so this thread asks for them as a program's manifest would
+        common_controls_6();
+        crate::win::init();
+        let class = crate::win::register("PhaiListPictureTest", Some(plain), None);
+        let parent = unsafe { wm::CreateWindowExW(Default::default(), windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR::null(), wm::WS_POPUP, 0, 0, 500, 400, None, None, None, None) }.unwrap();
+        let v = ListView(crate::win::list(parent, 1, crate::win::font(parent, 0, false), &[("Name", 200)]));
+        v.set_picture_size(200, 124);
+        let png = phai_image::png::encode(&phai_image::Image { width: 1000, height: 620, rgba: vec![90; 1000 * 620 * 4] });
+        assert_eq!(v.groups_add("Basic"), 0);
+        assert_eq!(v.items_add_with_picture(&["Windows program"], &png), 0);
+        assert_eq!(v.groups_add("General"), 1);
+        assert_eq!(v.items_add_with_picture(&["MDI"], &png), 1);
+        assert_eq!(v.items_add_with_picture(&["Dialog"], b"not a picture"), 2);
+        assert_eq!(v.items_add(&["Tray"]), 3);
+        assert_eq!((v.items_count(), v.groups_count()), (4, 2), "the headings are not rows");
+        let group_of = |i: usize| {
+            let mut it = cc::LVITEMW { mask: cc::LVIF_GROUPID | cc::LVIF_IMAGE, iItem: i as i32, ..Default::default() };
+            send(v.0, cc::LVM_GETITEMW, 0, &mut it as *mut _ as isize);
+            (it.iGroupId, it.iImage)
+        };
+        assert_eq!(group_of(0), (0, 0));
+        assert_eq!(group_of(1), (1, 1), "the second picture");
+        assert_eq!(group_of(2).1, -2, "what is no picture shows none");
+        assert_eq!(group_of(3).0, 1, "a row goes in the group added last");
+        let list = cc::HIMAGELIST(send(v.0, 0x1002 /* LVM_GETIMAGELIST */, 0, 0) as _);
+        let (mut w, mut h) = (0, 0);
+        unsafe {
+            let _ = cc::ImageList_GetIconSize(list, Some(&mut w), Some(&mut h));
+            assert_eq!((cc::ImageList_GetImageCount(list), w, h), (2, crate::win::px(parent, 200), crate::win::px(parent, 124)));
+        }
+        v.select(2);
+        assert_eq!(v.selected_index(), Some(2), "chosen by its number, headings not counted");
+        v.set_item_group(3, 0);
+        assert_eq!(group_of(3).0, 0);
+        v.groups_clear();
+        assert_eq!(v.groups_count(), 0);
         unsafe {
             let _ = wm::DestroyWindow(parent);
         }

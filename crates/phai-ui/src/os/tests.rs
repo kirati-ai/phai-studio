@@ -85,6 +85,51 @@ fn a_list_view_is_a_grid_that_cannot_be_changed() {
     assert_eq!(v.items_count(), 0);
 }
 
+/// A ListView of pictures in groups (Studio's New Project), as on Windows: the rows keep their numbers
+/// (a heading is never one), a row goes in the group added last, a picture from bytes is drawn in an
+/// icons view as tall as the size given.
+#[test]
+fn a_list_view_of_pictures_in_groups() {
+    let (_, area) = window();
+    let v = ListView(form::control(area, "list", "templates", "", "", Place { w: 480, h: 400, ..place() }));
+    form::set_columns(v.hwnd(), &[("Name", 200)]);
+    v.set_picture_size(200, 124);
+    let png = phai_image::png::encode(&phai_image::Image { width: 1000, height: 620, rgba: vec![90; 1000 * 620 * 4] });
+    assert_eq!(v.groups_add("Basic"), 0);
+    assert_eq!(v.items_add_with_picture(&["Windows program"], &png), 0);
+    assert_eq!(v.groups_add("General"), 1);
+    assert_eq!(v.items_add_with_picture(&["MDI"], &png), 1);
+    assert_eq!(v.items_add_with_picture(&["Dialog"], b"not a picture"), 2);
+    assert_eq!(v.items_add(&["Tray"]), 3);
+    assert_eq!((v.items_count(), v.groups_count()), (4, 2), "the headings are not rows");
+    let shown = || form::with_live(|l| l.lists.get("templates").map(|x| (x.view, x.picture_h, x.rows.iter().map(|r| (r.words.clone(), r.heading, r.picture.as_ref().map(|p| (p.w, p.h)))).collect::<Vec<_>>())).unwrap());
+    let (view, ph, rows) = shown();
+    assert_eq!((view, ph), (phai_surface::View::Icons(200), 124));
+    assert_eq!(rows.iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("Basic", true), ("Windows program", false), ("General", true), ("MDI", false), ("Dialog", false), ("Tray", false)]);
+    assert_eq!(rows[1].2, Some((400, 248)), "made at most twice the size, its shape kept");
+    assert_eq!(rows[4].2, None, "what is no picture shows none");
+    // chosen by the program's numbers on both sides of the headings
+    v.select(2);
+    assert_eq!(v.selected_index(), Some(2));
+    assert_eq!(form::with_live(|l| l.lists.get("templates").and_then(|x| x.chosen)), Some(4), "the list's own row, past two headings");
+    v.select(0);
+    assert_eq!(v.selected_index(), Some(0));
+    // moved into another group: the list made again in the groups' order
+    v.set_item_group(3, 0);
+    let (_, _, rows) = shown();
+    assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Basic", "Windows program", "Tray", "General", "MDI", "Dialog"]);
+    v.select(3);
+    assert_eq!((v.selected_index(), v.cell(3, 0).as_str()), (Some(3), "Tray"));
+    v.items_remove_at(0);
+    let (_, _, rows) = shown();
+    assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Basic", "Tray", "General", "MDI", "Dialog"]);
+    v.items_clear();
+    assert_eq!((v.items_count(), v.groups_count()), (0, 2), "the groups stay, as WinForms' Items.Clear");
+    v.groups_clear();
+    assert_eq!(v.items_add(&["one"]), 0);
+    assert_eq!(shown().2.len(), 1, "no groups: no headings");
+}
+
 #[test]
 fn a_web_page_says_it_cannot_be_shown() {
     let (_, area) = window();

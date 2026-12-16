@@ -85,6 +85,42 @@ fn from_bytes_fit(bytes: &[u8], fit: Option<(i32, i32)>) -> Option<Image> {
     }
 }
 
+/// A picture's bytes made exactly `w` x `h` pixels for an image list (a ListView's large pictures): as
+/// large as fits, its shape kept, in the middle, clear round it; a smaller one is not made larger. None
+/// when the bytes are not a picture phai-image reads.
+pub(crate) fn framed(bytes: &[u8], w: i32, h: i32) -> Option<Image> {
+    let (w, h) = (usize::try_from(w).ok().filter(|v| *v > 0)?, usize::try_from(h).ok().filter(|v| *v > 0)?);
+    let img = framed_rgba(bytes, w, h)?;
+    bitmap_of(&img)
+}
+
+/// [`framed`]'s pixels, straight RGBA, `w` x `h`.
+pub(crate) fn framed_rgba(bytes: &[u8], w: usize, h: usize) -> Option<phai_image::Image> {
+    let limits = phai_image::Limits { pixels: MOST_SIDE * MOST_SIDE, ..Default::default() };
+    let img = phai_image::decode_with(bytes, &limits).ok()?;
+    if img.width == 0 || img.height == 0 || img.width > MOST_SIDE || img.height > MOST_SIDE {
+        return None;
+    }
+    let img = match phai_image::info(bytes).orientation {
+        1 => img,
+        o => phai_image::oriented(&img, o),
+    };
+    let img = if img.width > w || img.height > h {
+        let to = fit(RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 }, img.width as i32, img.height as i32);
+        phai_image::resize(&img, (to.right - to.left).max(1) as usize, (to.bottom - to.top).max(1) as usize)
+    } else {
+        img
+    };
+    let (x0, y0) = ((w - img.width.min(w)) / 2, (h - img.height.min(h)) / 2);
+    let mut rgba = vec![0u8; w * h * 4];
+    for y in 0..img.height.min(h) {
+        let from = &img.rgba[y * img.width * 4..(y * img.width + img.width.min(w)) * 4];
+        let at = ((y0 + y) * w + x0) * 4;
+        rgba[at..at + from.len()].copy_from_slice(from);
+    }
+    Some(phai_image::Image { width: w, height: h, rgba })
+}
+
 /// Straight RGBA as the 32-bit top-down bitmap GDI's AlphaBlend draws: B, G, R, A, each colour
 /// premultiplied by its alpha.
 fn bitmap_of(img: &phai_image::Image) -> Option<Image> {

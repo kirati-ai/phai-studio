@@ -55,9 +55,40 @@ pub(crate) struct State {
     total: usize,
     /// A detail grid's master: its handle, its column, and this grid's column holding the key.
     master: Option<(u32, usize, usize)>,
+    /// A ListView's large pictures' size ([`ListView::set_picture_size`]): its rows shown as pictures with
+    /// their words under them (phai-surface's icons view). None: rows under columns.
+    pictures: Option<(i32, i32)>,
+    /// A ListView's rows' pictures and groups, beside its rows (a row past their end has neither).
+    row_pics: Vec<Option<phai_surface::Picture>>,
+    row_groups: Vec<Option<usize>>,
+    /// A ListView's groups' headings ([`ListView::groups_add`]).
+    groups: Vec<String>,
+    /// With groups: what the list shows, in order - a program's row, or None for a heading. Without
+    /// groups the list shows the rows as they are.
+    shown: Vec<Option<usize>>,
 }
 
 impl State {
+    /// A ListView whose rows the list shows otherwise than one a line: as pictures, or in groups.
+    fn arranged(&self) -> bool {
+        self.pictures.is_some() || !self.groups.is_empty()
+    }
+    /// The program's row of the list's row `i` (None: a heading).
+    fn row_of(&self, i: usize) -> Option<usize> {
+        if self.groups.is_empty() {
+            Some(i)
+        } else {
+            self.shown.get(i).copied().flatten()
+        }
+    }
+    /// The list's row showing the program's row `r` (None: not shown - in no group while there are groups).
+    fn shown_of(&self, r: usize) -> Option<usize> {
+        if self.groups.is_empty() {
+            Some(r)
+        } else {
+            self.shown.iter().position(|x| *x == Some(r))
+        }
+    }
     /// The grid pages its own rows.
     fn paged(&self) -> bool {
         self.page_size > 0 && !self.by_program
@@ -118,13 +149,21 @@ fn show(h: HWND) {
                 k
             })
             .collect();
-        let rows: Vec<phai_surface::Row> = s.rows.iter().enumerate().map(|(i, r)| list_row(s, &shown, i, r)).collect();
+        let mut rows: Vec<phai_surface::Row> = s.rows.iter().enumerate().map(|(i, r)| list_row(s, &shown, i, r)).collect();
+        if s.arranged() {
+            rows = arrange(s, rows);
+        }
         let sort = s.sorted.and_then(|(c, up)| shown.iter().position(|x| *x == c).map(|k| (k, !up)));
         (columns, rows, sort)
     });
+    let pictures = with(h, |s| s.pictures);
     with_live(|l| {
         let list = l.lists.entry(id).or_default();
-        list.view = phai_surface::View::Details;
+        list.view = match pictures {
+            Some((w, _)) => phai_surface::View::Icons(w),
+            None => phai_surface::View::Details,
+        };
+        list.picture_h = pictures.map_or(0, |p| p.1);
         // the widths dragged by the person stay while the columns are the same
         if list.columns.len() != columns.len() || list.columns.iter().zip(&columns).any(|(a, b)| a.words != b.words) {
             list.columns = columns;
@@ -143,10 +182,62 @@ fn show(h: HWND) {
     });
 }
 
+/// A ListView's rows as its list shows them: each with its picture; with groups, each group's heading and
+/// then its rows, the groups in their order (an empty group not shown, nor a row in none), what is shown
+/// kept in `s.shown`. One pass over the rows.
+fn arrange(s: &mut State, rows: Vec<phai_surface::Row>) -> Vec<phai_surface::Row> {
+    let mut rows: Vec<Option<phai_surface::Row>> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut r)| {
+            r.picture = s.row_pics.get(i).cloned().flatten();
+            Some(r)
+        })
+        .collect();
+    s.shown.clear();
+    if s.groups.is_empty() {
+        return rows.into_iter().flatten().collect();
+    }
+    let mut by_group: Vec<Vec<usize>> = vec![Vec::new(); s.groups.len()];
+    for i in 0..rows.len() {
+        if let Some(g) = s.row_groups.get(i).copied().flatten().filter(|g| *g < by_group.len()) {
+            by_group[g].push(i);
+        }
+    }
+    let mut out = Vec::with_capacity(rows.len() + s.groups.len());
+    for (g, members) in by_group.iter().enumerate() {
+        if members.is_empty() {
+            continue;
+        }
+        out.push(phai_surface::Row::heading(s.groups[g].clone()));
+        s.shown.push(None);
+        for &i in members {
+            if let Some(r) = rows[i].take() {
+                out.push(r);
+                s.shown.push(Some(i));
+            }
+        }
+    }
+    out
+}
+
 /// Row `i` of the list made again from the grid's (one cell changed: nothing else is).
 fn show_row(h: HWND, i: usize) {
     let id = id_of(h);
-    let Some(row) = with(h, |s| s.rows.get(i).map(|r| list_row(s, &shown_cols(s), i, r))) else { return };
+    // a ListView in groups: its rows are not where the grid's are
+    if with(h, |s| !s.groups.is_empty()) {
+        show(h);
+        return;
+    }
+    let Some(row) = with(h, |s| {
+        s.rows.get(i).map(|r| {
+            let mut row = list_row(s, &shown_cols(s), i, r);
+            row.picture = s.row_pics.get(i).cloned().flatten();
+            row
+        })
+    }) else {
+        return;
+    };
     with_live(|l| {
         if let Some(slot) = l.lists.get_mut(&id).and_then(|list| list.rows.get_mut(i)) {
             *slot = row;
@@ -188,6 +279,8 @@ pub fn set_columns(h: impl Into<HWND>, columns: &[(&str, i32)]) {
         s.widths = columns.iter().map(|(_, n)| *n).collect();
         s.cols.clear();
         s.rows.clear();
+        s.row_pics.clear();
+        s.row_groups.clear();
         s.tags.clear();
         s.out.clear();
         s.all.clear();
@@ -469,7 +562,8 @@ impl Grid {
     /// The place of the chosen row - `None` when none is chosen.
     pub fn selected_row(self) -> Option<usize> {
         let id = id_of(self.0);
-        with_live(|l| l.lists.get(&id).and_then(|x| x.selected().first().copied()))
+        let at = with_live(|l| l.lists.get(&id).and_then(|x| x.selected().first().copied()))?;
+        with(self.0, |s| s.row_of(at))
     }
     /// No row chosen.
     pub fn clear_selection(self) {
@@ -525,14 +619,21 @@ impl Grid {
     /// Chooses row `at` alone, scrolled into sight; SelectionChanged as on Windows.
     pub fn select_row(self, at: usize) {
         let id = id_of(self.0);
-        let fit = crate::os::form::with_ctl(self.0, |c| ((c.place.h - phai_surface::list::HEAD_H) / phai_surface::list::DETAIL_H).max(1) as usize).unwrap_or(1);
+        // the list's row showing it (a ListView in groups: not the same); none shown: nothing
+        let Some(at) = with(self.0, |s| s.shown_of(at)) else { return };
+        let place = crate::os::form::with_ctl(self.0, |c| phai_surface::Rect::new(0, 0, c.place.w, c.place.h)).unwrap_or(phai_surface::Rect::new(0, 0, 1, 1));
+        let fit = ((place.h - phai_surface::list::HEAD_H) / phai_surface::list::DETAIL_H).max(1) as usize;
         let changed = with_live(|l| {
             let Some(x) = l.lists.get_mut(&id).filter(|x| at < x.rows.len()) else { return false };
             let was = x.selected();
             x.marked.clear();
             x.chosen = Some(at);
             x.anchor = Some(at);
-            x.keep_in_view(fit);
+            if x.view == phai_surface::View::Details {
+                x.keep_in_view(fit);
+            } else {
+                phai_surface::list::keep_chosen_in_view(place, x);
+            }
             was != [at]
         });
         if changed {
@@ -550,7 +651,8 @@ impl Grid {
     /// The rows chosen, by place.
     pub fn selected_rows(self) -> Vec<usize> {
         let id = id_of(self.0);
-        with_live(|l| l.lists.get(&id).map(|x| x.selected()).unwrap_or_default())
+        let at = with_live(|l| l.lists.get(&id).map(|x| x.selected()).unwrap_or_default());
+        with(self.0, |s| at.into_iter().filter_map(|i| s.row_of(i)).collect())
     }
     /// The rows sorted by a column, up or down - as a click on its heading. When the grid pages itself,
     /// every page together.
@@ -761,20 +863,137 @@ fn page_count(s: &State) -> usize {
     n.div_ceil(s.page_size.max(1)).max(1)
 }
 
+/// The picture in `bytes` for a ListView's row, at most twice `size` (enough for 200 %), its shape kept;
+/// None when it is not a picture phai-image reads (or one larger than 16384 pixels a side, as on Windows).
+fn picture_of(bytes: &[u8], size: (i32, i32)) -> Option<phai_surface::Picture> {
+    const MOST_SIDE: usize = 16384;
+    let limits = phai_image::Limits { pixels: MOST_SIDE * MOST_SIDE, ..Default::default() };
+    let img = phai_image::decode_with(bytes, &limits).ok().filter(|i| i.width > 0 && i.height > 0 && i.width <= MOST_SIDE && i.height <= MOST_SIDE)?;
+    let img = match phai_image::info(bytes).orientation {
+        1 => img,
+        o => phai_image::oriented(&img, o),
+    };
+    let (mw, mh) = ((size.0.max(1) * 2) as usize, (size.1.max(1) * 2) as usize);
+    let img = if img.width > mw || img.height > mh {
+        let k = (mw as f64 / img.width as f64).min(mh as f64 / img.height as f64);
+        phai_image::resize(&img, ((img.width as f64 * k).round() as usize).max(1), ((img.height as f64 * k).round() as usize).max(1))
+    } else {
+        img
+    };
+    Some(phai_surface::Picture::new(img.width, img.height, img.rgba))
+}
+
 /// A ListView is a grid that cannot be changed: its rows, columns and choice are the grid's.
 impl ListView {
     fn grid(self) -> Grid {
         Grid(self.0)
     }
-    /// A row at the end, its cells left to right: its place.
+    /// A row at the end, its cells left to right: its place. With groups, it goes in the group added last.
     pub fn items_add(self, cells: &[&str]) -> usize {
-        self.grid().rows_add(cells);
-        self.grid().rows_count().saturating_sub(1)
+        self.add(cells, None)
+    }
+    /// A row at the end showing the picture in `bytes` (any kind phai-image reads; not a picture: none), as
+    /// on Windows: its place.
+    pub fn items_add_with_picture(self, cells: &[&str], bytes: &[u8]) -> usize {
+        let size = with(self.0, |s| s.pictures).unwrap_or((96, 96));
+        self.add(cells, picture_of(bytes, size))
+    }
+    /// Its rows shown as pictures `w` x `h` with their words under them, read across (phai-surface's icons
+    /// view), as Windows' LargeIcon view: call it before the rows are added.
+    pub fn set_picture_size(self, w: i32, h: i32) {
+        with(self.0, |s| s.pictures = Some((w.clamp(8, 1024), h.clamp(8, 1024))));
+        show(self.0);
+    }
+    /// A group with its heading, at the end: its number, from 0. The rows added after it go in it; a row in
+    /// none (added before the first) is not shown while the list has groups, as on Windows.
+    pub fn groups_add(self, heading: &str) -> usize {
+        with(self.0, |s| {
+            s.groups.push(heading.to_string());
+            s.groups.len() - 1
+        })
+    }
+    pub fn groups_count(self) -> usize {
+        with(self.0, |s| s.groups.len())
+    }
+    /// Row `at` moved into group `group`.
+    pub fn set_item_group(self, at: usize, group: usize) {
+        let ok = with(self.0, |s| {
+            if group >= s.groups.len() || at >= s.rows.len() {
+                return false;
+            }
+            if s.row_groups.len() < s.rows.len() {
+                s.row_groups.resize(s.rows.len(), None);
+            }
+            s.row_groups[at] = Some(group);
+            true
+        });
+        if ok {
+            show(self.0);
+        }
+    }
+    /// Every group taken off: the rows shown as a list without groups.
+    pub fn groups_clear(self) {
+        with(self.0, |s| {
+            s.groups.clear();
+            s.shown.clear();
+        });
+        show(self.0);
+    }
+    /// A row added with its picture: the list's row is added at its end when it goes there (no groups,
+    /// or in the last group: as a list is filled), else the list is made again.
+    fn add(self, cells: &[&str], picture: Option<phai_surface::Picture>) -> usize {
+        if !with(self.0, |s| s.arranged()) && picture.is_none() {
+            self.grid().rows_add(cells);
+            return self.grid().rows_count().saturating_sub(1);
+        }
+        let id = id_of(self.0);
+        let (at, row, heading) = with(self.0, |s| {
+            s.rows.push(cells.iter().map(|c| c.to_string()).collect());
+            s.tags.push(0);
+            let at = s.rows.len() - 1;
+            s.row_pics.resize(at, None);
+            s.row_pics.push(picture);
+            s.row_groups.resize(at, None);
+            let group = s.groups.len().checked_sub(1);
+            s.row_groups.push(group);
+            let mut row = list_row(s, &shown_cols(s), at, &s.rows[at]);
+            row.picture = s.row_pics[at].clone();
+            let Some(g) = group else { return (at, Some(row), None) };
+            // the last group's: at the list's end, under its heading when it is the group's first
+            let first = s.shown.last().copied().flatten().and_then(|r| s.row_groups.get(r).copied().flatten()) != Some(g);
+            let heading = first.then(|| s.groups[g].clone());
+            if first {
+                s.shown.push(None);
+            }
+            s.shown.push(Some(at));
+            (at, Some(row), heading)
+        });
+        with_live(|l| {
+            let list = l.lists.entry(id).or_default();
+            if let Some(h) = heading {
+                list.rows.push(phai_surface::Row::heading(h));
+            }
+            list.rows.extend(row);
+        });
+        at
     }
     pub fn items_remove_at(self, at: usize) {
+        with(self.0, |s| {
+            if at < s.row_pics.len() {
+                s.row_pics.remove(at);
+            }
+            if at < s.row_groups.len() {
+                s.row_groups.remove(at);
+            }
+        });
         self.grid().rows_remove_at(at)
     }
     pub fn items_clear(self) {
+        with(self.0, |s| {
+            s.row_pics.clear();
+            s.row_groups.clear();
+            s.shown.clear();
+        });
         self.grid().rows_clear()
     }
     pub fn items_count(self) -> usize {
@@ -811,7 +1030,12 @@ impl ListView {
     pub fn rows_count(self) -> usize {
         self.grid().rows_count()
     }
+    /// Every row at once, in place of those it had: no pictures; with groups, each in the last group.
     pub fn fill(self, rows: &[Vec<String>]) {
+        with(self.0, |s| {
+            s.row_pics.clear();
+            s.row_groups = vec![s.groups.len().checked_sub(1); rows.len()];
+        });
         self.grid().fill(rows)
     }
     pub fn set_columns(self, columns: &[(&str, i32)]) {
