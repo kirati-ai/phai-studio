@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.26</b> (12 ธ.ค. 2569 · 2026-12-12)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.27</b> (16 ธ.ค. 2569 · 2026-12-16)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -47,7 +47,7 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 ### เริ่มใช้
 
 1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
-2. ดาวน์โหลด `PhaiStudio-0.2.26-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. ดาวน์โหลด `PhaiStudio-0.2.27-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
 3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
 
@@ -91,7 +91,7 @@ your own machine, running on old hardware, depending on no one's service that co
 ### Getting started
 
 1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
-2. Download `PhaiStudio-0.2.26-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+2. Download `PhaiStudio-0.2.27-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    and run it. It installs for you alone and needs no administrator.
 3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
 
@@ -121,6 +121,14 @@ button { border-radius: 10px; }
 <a id="whats-new"></a>
 
 ## มีอะไรใหม่ / What's new
+
+**v0.2.27** (2026-12-16)
+- กล่องเครื่องมือมีแท็บ Surface และ 3D บนฟอร์มของ Phai OS: ริบบอน Backstage แถบโปรแกรม การ์ด สวิตช์ ไม้บรรทัด และอื่น ๆ ลากลงฟอร์มแล้วได้หน้าตาพร้อมใช้ เพิ่มหน้าใน Backstage และหน้าต่างตั้งค่าได้ด้วยคลิกเดียว / the Toolbox's Surface and 3D tab on Phai OS forms: ribbon, Backstage, app dock, card, switch, ruler and more, each dropped with its look; a Backstage page or a settings window in one click
+- phai-layout เครื่องจัดหน้าแบบ CSS ของไผ่ (flex, grid, subgrid, float, การจัดบรรทัด การแบ่งหน้า) และ phai-javascript เครื่องรัน JavaScript ที่เขียนจากสเปก / phai-layout, Phai's CSS layout engine (flex, grid, subgrid, floats, inline layout, pages and columns), and phai-javascript, a JavaScript engine written from the specification
+- phai-image อ่านและเขียนรูปเอง (PNG, JPEG XR) PictureBox ไม่ต้องพึ่ง Windows แล้ว / phai-image reads and writes pictures itself (PNG, JPEG XR): PictureBox no longer leans on Windows
+- เว็บไซต์ภาษาไผ่ (PHS): โปรเจกต์ใหม่แบบเว็บไซต์ไผ่ เว็บฟอร์มไผ่ และ Tools > Convert a PHP Site / websites in ภาษาไผ่ (PHS): a new Phai website project, Phai web forms, and Tools > Convert a PHP Site
+- phai-ui บน Windows: วางรูปและไฟล์จากคลิปบอร์ด ลากออกนอกโปรแกรม ปากกา จอคอนทราสต์สูง เปิดทีละหน้าต่าง และปุ่มสื่อ / phai-ui on Windows: pictures and files on the clipboard, drag out, pen, high contrast, one copy at a time, media keys
+- ฟอร์มที่สูงกว่าหน้าต่างเลื่อนได้เหมือนหน้าเว็บ ทุกช่องข้อความใช้ปุ่มลัดแบบ Windows / a form taller than its window scrolls as a web page; Windows' keys in every text box
 
 **v0.2.26** (2026-12-12)
 - phai-ui ทำงานทั้งบน Windows และ Linux: หน้าต่างและ event ชั้นเดียวสำหรับทุกโปรแกรม Build > Platform เลือก Windows, Linux (x86-64), Linux (ARM64) ได้ / phai-ui on Windows and Linux: one layer of windows and events for every program; Build > Platform offers Windows, Linux (x86-64) and Linux (ARM64)

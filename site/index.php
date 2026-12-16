@@ -246,6 +246,14 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.27', '16 ธ.ค. 2569', [
+            'กล่องเครื่องมือมีแท็บใหม่ Surface และ 3D (เฉพาะฟอร์มของ Phai OS) มีริบบอน หน้า Backstage แถบโปรแกรม ตัวเปิดโปรแกรม หน้าเอกสาร การ์ด ชิป ไม้บรรทัด สวิตช์ ปุ่มแบ่งช่อง และไอคอนโปรแกรม ลากลงฟอร์มแล้วได้ทั้ง control และหน้าตาพร้อมใช้ คลิกเดียวเพิ่มหน้าใน Backstage หรือหน้าต่างตั้งค่าที่ออกแบบต่อได้ ส่วนมุมมอง 3D กำลังจะตามมา',
+            'phai-layout เครื่องจัดหน้าแบบ CSS ที่ไผ่เขียนเอง (flex, grid, subgrid, float, การจัดบรรทัด การแบ่งหน้าและคอลัมน์) และ phai-javascript เครื่องรัน JavaScript ที่เขียนจากสเปก ECMA-262 ทั้งคู่อยู่ใน Studio ให้ทุกโปรแกรมใช้ร่วมกัน',
+            'phai-image อ่านและเขียนรูปเอง (PNG, JPEG XR) และ PictureBox ใช้ phai-image แทนของ Windows',
+            'เว็บไซต์ภาษาไผ่ (PHS): โปรเจกต์ใหม่แบบเว็บไซต์ไผ่ เว็บฟอร์มไผ่ที่ออกแบบในฟอร์มแล้วได้หน้า .phs และ Tools > Convert a PHP Site แปลงเว็บ PHP มาเป็นภาษาไผ่ phai-data ต่อฐานข้อมูลค้างไว้ให้เว็บเซิร์ฟเวอร์และอ่านทีละแถวได้',
+            'phai-ui บน Windows ครบขึ้น: รูปและไฟล์บนคลิปบอร์ด ลากคำ รูป และไฟล์ออกไปโปรแกรมอื่น รับของที่ลากเข้ามา แรงกดและปุ่มของปากกา จอคอนทราสต์สูง เปิดโปรแกรมได้ทีละหน้าต่าง ปุ่มข้างเมาส์และปุ่มสื่อ และพิมพ์ไทยด้วย IME บนฟอร์มที่วาดเอง',
+            'ฟอร์มที่สูงกว่าหน้าต่างเลื่อนดูได้เหมือนหน้าเว็บ ทุกช่องข้อความใช้ปุ่มลัดแบบ Windows และ Shift+F10 เปิดเมนูคลิกขวา',
+        ]],
         ['0.2.26', '12 ธ.ค. 2569', [
             'phai-ui ทำงานได้ทั้งบน Windows และ Linux: รวมหน้าต่างและ event ของทุกโปรแกรมไผ่เป็นชั้นเดียว ฟอร์มที่ออกแบบสำหรับ Windows build ไปรันบน Linux ได้โดยไม่ต้องแก้ และ Build > Platform เลือกได้ว่าจะ build ให้ Windows, Linux (x86-64) หรือ Linux (ARM64) ฟอร์ม Windows ปรับตามจอที่ scale ต่างกันเมื่อลากหน้าต่างข้ามจอ',
             'ชื่อไทยขึ้นก่อนทุกที่: สตูดิโอไผ่ · Phai Studio ทั้งชื่อหน้าต่าง หน้า About และตัวติดตั้ง และ Publish ใส่ชื่อที่คนเห็นของโปรแกรมเราได้แบบเดียวกัน',
@@ -562,6 +570,14 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.27', '16 Dec 2026', [
+            'The Toolbox has a new tab, Surface and 3D (on Phai OS forms): ribbon, Backstage, app dock, launcher, document, card, chips, ruler, switch, segmented buttons and app tile, each dropped on the form with its look ready; one click adds a Backstage page or a settings window to design further; the 3D viewer is coming.',
+            'phai-layout, Phai\'s own CSS layout engine (flex, grid, subgrid, floats, inline layout, pages and columns), and phai-javascript, a JavaScript engine written from ECMA-262: both in Studio, shared by every program.',
+            'phai-image reads and writes pictures itself (PNG, JPEG XR), and PictureBox uses it in place of Windows\'.',
+            'Websites in ภาษาไผ่ (PHS): a new Phai website project, Phai web forms designed as forms and written as .phs pages, and Tools > Convert a PHP Site; phai-data keeps a connection open for a web server and reads rows one at a time.',
+            'phai-ui on Windows grows: pictures and files on the clipboard, words, pictures and files dragged out to other programs, drops taken in, a pen\'s pressure and buttons, high contrast, one copy at a time, the mouse\'s side buttons and media keys, and Thai typed through the IME on drawn forms.',
+            'A form taller than its window scrolls as a web page, every text box takes Windows\' keys, and Shift+F10 opens the right-click menu.',
+        ]],
         ['0.2.26', '12 Dec 2026', [
             'phai-ui on Windows and on Linux: one layer of windows and events for every Phai program; a form designed for Windows builds for Linux unchanged, and Build > Platform builds for Windows, Linux (x86-64) or Linux (ARM64); Windows forms follow a screen of another scale when dragged across',
             'The Thai name first wherever it is shown: สตูดิโอไผ่ · Phai Studio in the window\'s title, About and the setup; Publish gives your program the same',
