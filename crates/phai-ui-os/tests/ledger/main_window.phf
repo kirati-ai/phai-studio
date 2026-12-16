@@ -1,0 +1,55 @@
+# Phai Studio form - docs/phaiform.md
+# phai-ui-os's second test form (docs/linux-plan.md ล2): pages, menus, dialogs that wait, files, a grid,
+# a tree and a split container, the same program on Windows and on Linux.
+format = 1
+
+[form]
+name = "MainWindow"
+title = "สมุดบัญชี"
+size = [560, 400]
+
+[[control]]
+kind = "tabs"
+id = "pages"
+tabs = ["บัญชี", "ตั้งค่า"]
+bounds = [8, 8, 544, 300]
+anchor = "left top right bottom"
+on_change = "page_changed"
+
+[[control]]
+kind = "label"
+id = "balance"
+text = "ยอดคงเหลือ 0 บาท"
+bounds = [24, 48, 300, 28]
+page = 0
+
+[[control]]
+kind = "button"
+id = "deposit"
+text = "ฝาก 100"
+bounds = [24, 84, 120, 34]
+class = "primary"
+page = 0
+on_click = "deposit_clicked"
+
+[[control]]
+kind = "checkbox"
+id = "dark"
+text = "ธีมมืด"
+bounds = [24, 48, 200, 26]
+page = 1
+
+[[control]]
+kind = "button"
+id = "settings"
+text = "ตั้งค่า"
+bounds = [8, 316, 140, 34]
+anchor = "left bottom"
+on_click = "settings_clicked"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+text = "พร้อม"
+bounds = [0, 0, 0, 26]
+dock = "bottom"

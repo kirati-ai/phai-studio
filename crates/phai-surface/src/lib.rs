@@ -479,7 +479,9 @@ pub enum Kind {
     Text,
     /// A row of tabs as a web browser has them ([`tabs`]): the words and the tab shown are the
     /// program's ([`Live::tabs`]); its `image` is each tab's icon. Under it, a panel of class
-    /// `bar` takes the colour of the tab shown.
+    /// `bar` takes the colour of the tab shown. Class `sheets`: a spreadsheet's sheet tabs; class
+    /// `pages`: Windows' TabControl, the tabs across the top of its place and the page under them
+    /// ([`tabs::draw_pages`]).
     Tabs,
     /// Rows to choose one of ([`list`]): each its picture or icon, words and a second line; chosen
     /// with a click or ↑ ↓ Home End ([`Live::lists`]); its words are said when it has no rows.
@@ -2490,7 +2492,14 @@ impl<'a> Form<'a> {
         self.controls.iter().zip(rects).rev().filter(|(c, r)| c.kind == Kind::Tabs && !live.hidden.contains(c.id) && r.contains(x, y)).find_map(|(c, r)| {
             let one = Tabs { names: vec![String::new()], ..Tabs::default() };
             let t = live.tabs.get(c.id).filter(|t| !t.names.is_empty()).unwrap_or(&one);
-            if c.is("sheets") { tabs::hit_sheets(r, t, x, y, middle) } else { tabs::hit_in(r, t, x, y, middle) }.map(|h| (c, h))
+            if c.is("sheets") {
+                tabs::hit_sheets(r, t, x, y, middle)
+            } else if c.is("pages") {
+                tabs::hit_pages(r, t, x, y, middle)
+            } else {
+                tabs::hit_in(r, t, x, y, middle)
+            }
+            .map(|h| (c, h))
         })
     }
 
@@ -3149,6 +3158,8 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 let lit = |part: TabHit| springs.map(|s| s.get(&tabs::part_key(&key, part))).unwrap_or(0.0);
                 if c.is("sheets") {
                     tabs::draw_sheets(p, r, tb, &lit, t);
+                } else if c.is("pages") {
+                    tabs::draw_pages(p, r, tb, &lit, t);
                 } else {
                     tabs::draw_in(p, r, tb, c.image, &lit, t);
                 }

@@ -5,7 +5,7 @@
 
 use crate::{FormFile, Kind};
 
-/// Whether a control of `kind` is on the window on Linux yet (step ล1 of docs/linux-plan.md).
+/// Whether a control of `kind` is on the window on Linux yet (steps ล1 and ล2 of docs/linux-plan.md).
 pub fn on_os(kind: Kind) -> bool {
     matches!(
         kind,
@@ -31,6 +31,7 @@ pub fn on_os(kind: Kind) -> bool {
             | Kind::Picture
             | Kind::Statusbar
             | Kind::Timer
+            | Kind::Tabs
     )
 }
 
@@ -95,13 +96,20 @@ bounds = [0, 0, 0, 26]
 dock = "bottom"
 "#;
 
-    /// phai-ui-os's test form: its Linux code is what this writer writes now.
+    /// phai-ui-os's test forms: their Linux code is what this writer writes now. `PHAI_BLESS=1` writes it
+    /// (the writer is Studio's: the same as `phai-studio gen`, without building Studio).
     #[test]
-    fn phai_ui_os_test_form_is_in_step() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-ui-os/tests/coffee");
-        let f = FormFile::parse(&std::fs::read_to_string(dir.join("main_window.phf")).unwrap()).unwrap();
-        let kept = std::fs::read_to_string(dir.join("os/main_window_ui.rs")).unwrap().replace("\r\n", "\n");
-        assert!(kept == generate(&f), "phai-ui-os/tests/coffee/os/main_window_ui.rs is not what os::generate writes: phai-studio gen crates/phai-ui-os/tests/coffee");
+    fn phai_ui_os_test_forms_are_in_step() {
+        for name in ["coffee", "ledger"] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-ui-os/tests").join(name);
+            let f = FormFile::parse(&std::fs::read_to_string(dir.join("main_window.phf")).unwrap()).unwrap();
+            let path = dir.join("os/main_window_ui.rs");
+            if std::env::var_os("PHAI_BLESS").is_some() {
+                std::fs::write(&path, generate(&f)).unwrap();
+            }
+            let kept = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+            assert!(kept == generate(&f), "phai-ui-os/tests/{name}/os/main_window_ui.rs is not what os::generate writes: PHAI_BLESS=1 cargo test -p phai-form --lib in_step");
+        }
     }
 
     #[test]

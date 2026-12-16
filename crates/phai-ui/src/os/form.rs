@@ -80,6 +80,16 @@ pub(crate) struct Ctl {
     pub max_length: Option<usize>,
     /// A text box's hint, shown while it is empty.
     pub hint: String,
+    /// The tab control (its id) and its page this control lies on, if it lies on one.
+    pub page: Option<(String, usize)>,
+    /// Hidden by the program (Visible = false), whatever page is shown.
+    pub code_hidden: bool,
+}
+
+impl Ctl {
+    pub(crate) fn new(window: u32, kind: &str, id: &str, class: &str, text: &str, place: Place) -> Ctl {
+        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false }
+    }
 }
 
 type Handler = Box<dyn FnMut()>;
@@ -106,6 +116,10 @@ pub(crate) struct World {
     pub after_shown: Vec<Box<dyn FnOnce()>>,
     /// The main window is to close.
     pub quit: bool,
+    /// One of the program's methods is running ([`fire`]).
+    pub firing: bool,
+    /// Events the program's own code raised while its method ran, to run after it.
+    pub later: Vec<(u32, String)>,
 }
 
 thread_local! {
@@ -142,7 +156,7 @@ pub fn start() {}
 /// A window: its handle and the handle of its inside, where its controls go.
 pub fn window(name: &str, title: &str, size: (i32, i32), _main: bool) -> (HWND, HWND) {
     let place = Place { x: 0, y: 0, w: size.0, h: size.1, anchor: "", dock: "none", within: size, phone: "read" };
-    let make = |kind: &str, window: u32| Ctl { window, kind: kind.into(), id: name.into(), class: String::new(), text: title.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new() };
+    let make = |kind: &str, window: u32| Ctl::new(window, kind, name, "", title, place);
     WORLD.with(|w| {
         let mut w = w.borrow_mut();
         w.ctls.push(make("form", 0));
@@ -160,7 +174,7 @@ pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Pla
     let window = HWND(area.0.saturating_sub(1));
     let h = WORLD.with(|w| {
         let mut w = w.borrow_mut();
-        w.ctls.push(Ctl { window: window.0, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place: p, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new() });
+        w.ctls.push(Ctl::new(window.0, kind, id, class, text, p));
         HWND(w.ctls.len() as u32)
     });
     with_live(|l| match kind {
@@ -244,8 +258,94 @@ pub fn set_range(h: HWND, min: i32, max: i32) {
     with_ctl(h, |c| c.range = (min, max.max(min)));
 }
 
-/// Tabs come in step ล2 (phai-surface's tabs).
-pub fn set_tabs(_h: HWND, _area: HWND, _tabs: &[&str]) {}
+/// A tab control's tabs (phai-surface's tabs of class `pages`): the first shown; the controls on each
+/// page ([`set_page`]) show while its tab is shown.
+pub fn set_tabs(h: HWND, _area: HWND, tabs: &[&str]) {
+    let Some((_, id)) = ctl_of(h) else { return };
+    with_live(|l| {
+        l.tabs.insert(id, phai_surface::Tabs { names: tabs.iter().map(|s| s.to_string()).collect(), shown: 0, ..Default::default() });
+    });
+    show_pages();
+}
+
+/// Page `page` of tab control `tabs` shown, as a click on its tab: the controls of the other pages hidden.
+/// False when there is no such tab control or page.
+pub(crate) fn select_page(tabs: &str, page: usize) -> bool {
+    let ok = with_live(|l| match l.tabs.get_mut(tabs) {
+        Some(t) if page < t.names.len() => {
+            t.shown = page;
+            true
+        }
+        _ => false,
+    });
+    if ok {
+        show_pages();
+    }
+    ok
+}
+
+/// Each control hidden or shown as the program and the pages shown say: hidden by the program, or on a
+/// page not shown (or on a tab control that is itself hidden or on a page not shown).
+pub(crate) fn show_pages() {
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let World { ctls, live, .. } = &mut *w;
+        let Some(live) = live.as_mut() else { return };
+        if ctls.iter().all(|c| c.page.is_none()) {
+            return;
+        }
+        let at: HashMap<&str, usize> = ctls.iter().enumerate().filter(|(_, c)| c.window != 0).map(|(i, c)| (c.id.as_str(), i)).collect();
+        // a page within a page within... a few deep; a tab control on its own page (a form gone wrong) stops
+        let off = |c: &Ctl| {
+            let mut c = c;
+            for _ in 0..8 {
+                if c.code_hidden {
+                    return true;
+                }
+                let Some((tabs, page)) = &c.page else { return false };
+                if live.tabs.get(tabs).map_or(0, |t| t.shown) != *page {
+                    return true;
+                }
+                match at.get(tabs.as_str()) {
+                    Some(i) => c = &ctls[*i],
+                    None => return false,
+                }
+            }
+            false
+        };
+        let hide: Vec<(String, bool)> = ctls.iter().filter(|c| c.window != 0).map(|c| (c.id.clone(), off(c))).collect();
+        for (id, off) in hide {
+            if off {
+                live.hidden.insert(id);
+            } else {
+                live.hidden.remove(&id);
+            }
+        }
+    });
+}
+
+/// Control `h` shown or hidden by the program (Visible); on a page not shown it stays hidden until its
+/// page is.
+pub(crate) fn set_visible(h: HWND, on: bool) {
+    let Some(paged) = with_ctl(h, |c| {
+        c.code_hidden = !on;
+        c.page.is_some() || c.kind == "tabs"
+    }) else {
+        return;
+    };
+    if paged {
+        show_pages();
+    } else {
+        let Some((_, id)) = ctl_of(h) else { return };
+        with_live(|l| {
+            if on {
+                l.hidden.remove(&id);
+            } else {
+                l.hidden.insert(id);
+            }
+        });
+    }
+}
 
 /// Runs `f` when control `h` has `event`: `click` (a button, a check box, a round choice), `change`
 /// (a combo's or a list's choice, a check box turned), `input` (words typed in a text box).
@@ -255,19 +355,71 @@ pub fn on(h: HWND, event: &str, f: impl FnMut() + 'static) {
     });
 }
 
-/// Runs what `h` does on `event`, if anything (and nothing else of the program is running).
+/// Runs what `h` does on `event`, if anything. Raised by the program's own code while one of its methods
+/// runs (a tab chosen by `select_tab` in a button's method), it runs once that method is done: the
+/// program's methods never run inside one another, as each borrows the program.
 pub(crate) fn fire(h: HWND, event: &str) -> bool {
     let key = (h.0, event.to_string());
-    let Some(mut f) = WORLD.with(|w| w.borrow_mut().handlers.get_mut(&key).and_then(Option::take)) else { return false };
+    let nested = WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        if !w.handlers.contains_key(&key) {
+            return None;
+        }
+        if w.firing {
+            // a few hundred waiting is a program raising events from its own events without end: no more
+            if w.later.len() < LATER_MOST {
+                w.later.push(key.clone());
+            }
+            return Some(true);
+        }
+        w.firing = true;
+        Some(false)
+    });
+    match nested {
+        None => return false,
+        Some(true) => return true,
+        Some(false) => {}
+    }
+    // a method that panics leaves nothing half-done here: the next event runs as usual
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            WORLD.with(|w| {
+                if let Ok(mut w) = w.try_borrow_mut() {
+                    w.firing = false;
+                    w.later.clear();
+                }
+            });
+        }
+    }
+    let _done = Done;
+    run_one(&key);
+    // what the method raised, in order; what those raise too, up to a bound
+    for _ in 0..LATER_MOST {
+        let Some(next) = WORLD.with(|w| {
+            let mut w = w.borrow_mut();
+            (!w.later.is_empty()).then(|| w.later.remove(0))
+        }) else {
+            break;
+        };
+        run_one(&next);
+    }
+    true
+}
+
+/// The most events raised by the program's own code that wait for its method to end ([`fire`]).
+const LATER_MOST: usize = 256;
+
+fn run_one(key: &(u32, String)) {
+    let Some(mut f) = WORLD.with(|w| w.borrow_mut().handlers.get_mut(key).and_then(Option::take)) else { return };
     f();
     WORLD.with(|w| {
-        if let Some(slot) = w.borrow_mut().handlers.get_mut(&key) {
+        if let Some(slot) = w.borrow_mut().handlers.get_mut(key) {
             if slot.is_none() {
                 *slot = Some(f);
             }
         }
     });
-    true
 }
 
 /// Runs `f` once the window is on the screen (Shown).
@@ -337,8 +489,21 @@ pub fn input_box(_prompt: &str, _default: &str) -> Option<String> {
     None
 }
 
-/// The form's pages: a control on page `page` of tabs `tabs` (step ล2).
-pub fn set_page(_h: HWND, _tabs: &str, _page: usize) {}
+/// The form's pages: a control on page `page` of tab control `tabs` (its id), shown while that page is.
+pub fn set_page(h: HWND, tabs: &str, page: usize) {
+    let Some(id) = with_ctl(h, |c| {
+        c.page = Some((tabs.to_string(), page));
+        c.id.clone()
+    }) else {
+        return;
+    };
+    // as the form is made, each control is looked at once (the tab control may come later: page 0 first)
+    with_live(|l| {
+        if l.tabs.get(tabs).map_or(0, |t| t.shown) != page {
+            l.hidden.insert(id);
+        }
+    });
+}
 
 /// Runs the window made last until it closes - phai-app's window, on Phai Desktop a Wayland
 /// client; on Windows a window of its own.

@@ -107,11 +107,6 @@ phai-data = {phai_data}
     )
 }
 
-/// The tab control the pages belong to: the form's first.
-fn tabs_id(f: &FormFile) -> Option<&str> {
-    f.control.iter().find(|c| c.kind == Kind::Tabs).map(|c| c.id.as_str())
-}
-
 fn place(c: &Control, f: &FormFile) -> String {
     let [x, y, w, h] = c.rect();
     let dock = match c.dock.as_deref() {
@@ -574,7 +569,6 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     if f.form.word("phone") != Some("zoom") {
         let _ = writeln!(w, "        form::stack_when_narrow(area);");
     }
-    let tabs = tabs_id(f);
     for c in &shown {
         let text = c.text.as_deref().unwrap_or("");
         let words = if text.is_empty() || matches!(c.kind, Kind::Edit | Kind::Textarea | Kind::Rich | Kind::Masked | Kind::Number) { lit(text) } else { format!("t({})", lit(text)) };
@@ -676,7 +670,8 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         if matches!(c.kind, Kind::Checkbox | Kind::Radio) && c.checked == Some(true) {
             let _ = writeln!(w, "        form::set_checked({}, true);", c.id);
         }
-        if let (Some(p), Some(t)) = (c.page, tabs) {
+        // its own tab control when the form has more than one (`page_of`), else the first
+        if let (Some(p), Some(t)) = (c.page, crate::codegen::tabs_of(f, c).map(|t| t.id.as_str())) {
             if c.kind != Kind::Tabs {
                 let _ = writeln!(w, "        form::set_page({}, {}, {p});", c.id, lit(t));
             }

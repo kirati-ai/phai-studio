@@ -6,7 +6,6 @@
 use phai_surface::{Control, Form, Kind, Live};
 
 use crate::os::form::{fire, group_of, handle_of, Ctl, WORLD};
-use crate::os::win::HWND;
 
 /// The kind phai-surface draws for a form's kind, and a class it adds; none: not drawn here yet.
 pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
@@ -24,6 +23,7 @@ pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
         "progress" => (Kind::Progress, ""),
         "slider" => (Kind::Slider, ""),
         "picture" => (Kind::Picture, ""),
+        "tabs" => (Kind::Tabs, "pages"),
         _ => return None,
     })
 }
@@ -118,12 +118,139 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
     })
 }
 
+/// What happened in the window, for the program's code to hear ([`serve`]).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Ev {
+    /// Words typed in a text box.
+    Typed(String),
+    /// A control clicked (a button, a check box phai-app has turned already, a round choice, a combo).
+    Clicked(String),
+    /// A list's choice changed.
+    Chose(String),
+    /// Tab `1` of tab control `0` clicked.
+    Tab(String, usize),
+    /// Many times a second: what was to run once shown, the timers due.
+    Tick,
+}
+
+/// What the program's code did with an [`Ev`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Did {
+    /// Something ran: draw again.
+    pub ran: bool,
+    /// A timer runs: come back soon.
+    pub busy: bool,
+    /// The main window is to close.
+    pub quit: bool,
+}
+
+/// Runs what the program does when `ev` happens, with what the window shows lent to the world
+/// (`WORLD.live`): the controls' methods read and change it.
+pub(crate) fn serve(ev: Ev) -> Did {
+    let mut ran = true;
+    match ev {
+        Ev::Typed(id) => {
+            if let Some(h) = handle_of(&id) {
+                fire(h, "input");
+            }
+        }
+        Ev::Clicked(id) => clicked(&id),
+        Ev::Chose(id) => {
+            if let Some(h) = handle_of(&id) {
+                fire(h, "change");
+            }
+        }
+        Ev::Tab(id, i) => {
+            if let Some(h) = handle_of(&id) {
+                let was = crate::os::form::with_live(|l| l.tabs.get(&id).map(|t| t.shown));
+                if was != Some(i) && crate::os::form::select_page(&id, i) {
+                    fire(h, "click");
+                }
+            }
+        }
+        Ev::Tick => ran = tick(),
+    }
+    let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
+    let quit = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit));
+    Did { ran, busy, quit }
+}
+
+/// A click on control `id`, as phai-app gives it.
+fn clicked(id: &str) {
+    let Some(h) = handle_of(id) else { return };
+    let Some(kind) = crate::os::form::ctl_of(h).map(|c| c.0) else { return };
+    if crate::os::form::with_live(|l| l.off.contains(id)) {
+        return;
+    }
+    match kind.as_str() {
+        "radio" => {
+            // a round choice stays chosen when clicked again, and takes it from its group
+            let group = group_of(h);
+            crate::os::form::with_live(|l| {
+                for o in &group {
+                    l.checked.remove(o);
+                }
+                l.checked.insert(id.to_string());
+            });
+            fire(h, "click");
+            fire(h, "change");
+        }
+        "checkbox" => {
+            fire(h, "click");
+            fire(h, "change");
+        }
+        "combo" => {
+            fire(h, "change");
+        }
+        _ => {
+            fire(h, "click");
+        }
+    }
+}
+
+/// What was to run once the window is shown, then the timers due; true when anything ran.
+fn tick() -> bool {
+    let mut ran = false;
+    let after: Vec<Box<dyn FnOnce()>> = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().after_shown));
+    if !after.is_empty() {
+        after.into_iter().for_each(|f| f());
+        ran = true;
+    }
+    let now = std::time::Instant::now();
+    let due: Vec<usize> = WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let mut due = Vec::new();
+        for (i, t) in w.timers.iter_mut().enumerate() {
+            if t.running && t.next <= now {
+                // the next tick from now: a slow tick does not make many at once after it
+                t.next = now + std::time::Duration::from_millis(t.ms as u64);
+                due.push(i);
+            }
+        }
+        due
+    });
+    for i in due {
+        let Some(mut f) = WORLD.with(|w| w.borrow_mut().timers.get_mut(i).and_then(|t| t.tick.take())) else { continue };
+        f();
+        WORLD.with(|w| {
+            if let Some(t) = w.borrow_mut().timers.get_mut(i) {
+                t.tick.get_or_insert(f);
+            }
+        });
+        ran = true;
+    }
+    ran
+}
+
 /// A form shown by phai-app: the window's program (made by `form::run`; a test makes its own
 /// with [`Os::new`] after the form's `create`, and clicks and types into it as phai-app does).
 pub struct Os {
     form: &'static Form<'static>,
     live: Live,
-    shown: bool,
+    /// A timer runs (the program's side said so last).
+    busy: bool,
+    /// The main window is to close.
+    quit: bool,
 }
 
 impl Os {
@@ -131,22 +258,19 @@ impl Os {
     pub fn new() -> Os {
         let (form, _) = build();
         let live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
-        Os { form, live, shown: false }
+        let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
+        Os { form, live, busy, quit: false }
     }
 
-    /// Runs `f` with what the window shows lent to the controls' methods.
-    fn lend<R>(&mut self, f: impl FnOnce() -> R) -> R {
+    /// Runs `ev` on the program's side with what the window shows lent to it.
+    fn send(&mut self, ev: Ev) -> Did {
         let live = std::mem::take(&mut self.live);
         WORLD.with(|w| w.borrow_mut().live = Some(live));
-        let r = f();
+        let did = serve(ev);
         self.live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
-        r
-    }
-
-    fn kind_of(&self, id: &str) -> Option<(HWND, String)> {
-        let h = handle_of(id)?;
-        let kind = crate::os::form::ctl_of(h)?.0;
-        Some((h, kind))
+        self.busy = did.busy;
+        self.quit |= did.quit;
+        did
     }
 }
 
@@ -167,88 +291,31 @@ impl crate::drawn::Program for Os {
         &mut self.live
     }
     fn typed(&mut self, id: &str) {
-        if let Some((h, _)) = self.kind_of(id) {
-            self.lend(|| fire(h, "input"));
-        }
+        self.send(Ev::Typed(id.to_string()));
     }
     fn clicked(&mut self, c: &Control<'static>) {
-        let Some((h, kind)) = self.kind_of(c.id) else { return };
-        if self.live.off.contains(c.id) {
-            return;
-        }
-        match kind.as_str() {
-            "radio" => {
-                // a round choice stays chosen when clicked again, and takes it from its group
-                for o in group_of(h) {
-                    self.live.checked.remove(&o);
-                }
-                self.live.checked.insert(c.id.to_string());
-                self.lend(|| {
-                    fire(h, "click");
-                    fire(h, "change");
-                });
-            }
-            "checkbox" => self.lend(|| {
-                fire(h, "click");
-                fire(h, "change");
-            }),
-            "combo" => {
-                self.lend(|| fire(h, "change"));
-            }
-            _ => {
-                self.lend(|| fire(h, "click"));
-            }
-        }
+        self.send(Ev::Clicked(c.id.to_string()));
     }
     fn chose(&mut self, id: &str, _index: usize) {
-        if let Some((h, _)) = self.kind_of(id) {
-            self.lend(|| fire(h, "change"));
-        }
+        self.send(Ev::Chose(id.to_string()));
     }
     fn selection(&mut self, id: &str) {
         self.chose(id, 0);
     }
+    fn tab(&mut self, id: &str, hit: phai_surface::TabHit) {
+        if let phai_surface::TabHit::Show(i) = hit {
+            self.send(Ev::Tab(id.to_string(), i));
+        }
+    }
     fn tick(&mut self) -> bool {
-        let mut ran = false;
-        if !self.shown {
-            self.shown = true;
-            let after: Vec<Box<dyn FnOnce()>> = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().after_shown));
-            if !after.is_empty() {
-                self.lend(|| after.into_iter().for_each(|f| f()));
-                ran = true;
-            }
-        }
-        let now = std::time::Instant::now();
-        let due: Vec<usize> = WORLD.with(|w| {
-            let mut w = w.borrow_mut();
-            let mut due = Vec::new();
-            for (i, t) in w.timers.iter_mut().enumerate() {
-                if t.running && t.next <= now {
-                    // the next tick from now: a slow tick does not make many at once after it
-                    t.next = now + std::time::Duration::from_millis(t.ms as u64);
-                    due.push(i);
-                }
-            }
-            due
-        });
-        for i in due {
-            let Some(mut f) = WORLD.with(|w| w.borrow_mut().timers.get_mut(i).and_then(|t| t.tick.take())) else { continue };
-            self.lend(&mut f);
-            WORLD.with(|w| {
-                if let Some(t) = w.borrow_mut().timers.get_mut(i) {
-                    t.tick.get_or_insert(f);
-                }
-            });
-            ran = true;
-        }
-        ran
+        self.send(Ev::Tick).ran
     }
     fn busy(&self) -> bool {
         // a timer running wants the window to come back soon
-        WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running))
+        self.busy
     }
     fn order(&mut self) -> Option<crate::drawn::Order> {
-        WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit)).then_some(crate::drawn::Order::Close)
+        std::mem::take(&mut self.quit).then_some(crate::drawn::Order::Close)
     }
 }
 
@@ -283,7 +350,7 @@ mod tests {
     use crate::os::form::Place;
 
     fn ctl(dock: &'static str, anchor: &'static str, b: [i32; 4]) -> Ctl {
-        Ctl { window: 1, kind: "label".into(), id: "x".into(), class: String::new(), text: String::new(), hint: String::new(), place: Place { x: b[0], y: b[1], w: b[2], h: b[3], anchor, dock, within: (400, 300), phone: "read" }, range: (0, 100), group: None, read_only: false, max_length: None }
+        Ctl::new(1, "label", "x", "", "", Place { x: b[0], y: b[1], w: b[2], h: b[3], anchor, dock, within: (400, 300), phone: "read" })
     }
 
     #[test]

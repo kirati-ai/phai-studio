@@ -384,9 +384,100 @@ pub fn draw_sheets(p: &mut dyn Painter, r: Rect, tabs: &Tabs, swell: &dyn Fn(Tab
     p.icon("add-16", plus.x + 3, plus.y + 3, th.dim);
 }
 
+/// The height of a row of page tabs (class `pages`) at the top of its control.
+pub const PAGES_H: i32 = 30;
+
+/// Class `pages`: a form's pages, as Windows' TabControl (a Windows form on Linux, phai-ui's `os`): the
+/// control's whole place is the tabs across its top, [`PAGES_H`] tall, and a framed page under them on which
+/// the page's controls lie. The tabs are as wide as their words, with no close marks and no `+`; the one
+/// shown is joined to the page. Many tabs: the ones from the shown one's left go first until it fits, as
+/// sheet tabs do ([`sheet_places`]). Where each tab is (None: out of the row).
+pub fn page_places(r: Rect, tabs: &Tabs) -> Vec<Option<Rect>> {
+    // the sheet tabs' widths and scrolling, in a row as wide as the control (no room for a `+`)
+    let row = Rect::new(r.x - 4, r.y, r.w + SHEET_PLUS + 4, PAGES_H.min(r.h));
+    sheet_places(row, tabs).0
+}
+
+/// The page under the tabs of a control of class `pages` at `r`.
+pub fn page_rect(r: Rect) -> Rect {
+    let h = PAGES_H.min(r.h);
+    Rect::new(r.x, r.y + h - 1, r.w, (r.h - h + 1).max(0))
+}
+
+/// What is at (x, y) in a control of class `pages`: a tab to show; nothing on its page or with the middle
+/// button (a page is not closed by a click).
+pub fn hit_pages(r: Rect, tabs: &Tabs, x: i32, y: i32, middle: bool) -> Option<TabHit> {
+    if middle {
+        return None;
+    }
+    page_places(r, tabs).iter().position(|t| t.is_some_and(|t| t.contains(x, y))).map(TabHit::Show)
+}
+
+/// Draws a control of class `pages`: its page framed in the theme's field colour, its tabs over it, the one
+/// shown on the page's colour and joined to it, a line of the accent along its top.
+pub fn draw_pages(p: &mut dyn Painter, r: Rect, tabs: &Tabs, swell: &dyn Fn(TabHit) -> f32, th: &Theme) {
+    let page = page_rect(r);
+    let paper = color(th.field, th.field_a.max(40));
+    p.fill(page, paper);
+    // its frame: a thin line round the page
+    let line = th.lit(70);
+    p.fill(Rect::new(page.x, page.y, page.w, 1), line);
+    p.fill(Rect::new(page.x, page.bottom() - 1, page.w, 1), line);
+    p.fill(Rect::new(page.x, page.y, 1, page.h), line);
+    p.fill(Rect::new(page.right() - 1, page.y, 1, page.h), line);
+    let n = tabs.names.len().max(1);
+    let shown = tabs.shown.min(n - 1);
+    let size = crate::desktop::or_own(12.0);
+    for (i, t) in page_places(r, tabs).iter().enumerate() {
+        let Some(t) = *t else { continue };
+        let t = Rect::new(t.x, t.y + 2, t.w - 2, t.h - 2);
+        let on = i == shown;
+        if on {
+            // on the page's colour, its foot open into the page
+            p.fill(Rect::new(t.x, t.y, t.w, t.h + 1), paper);
+            p.fill(Rect::new(t.x, t.y, t.w, 2), color(th.accent, 255));
+            p.fill(Rect::new(t.x, t.y, 1, t.h), line);
+            p.fill(Rect::new(t.right() - 1, t.y, 1, t.h), line);
+        } else {
+            let k = swell(TabHit::Show(i));
+            p.fill(Rect::new(t.x, t.y + 2, t.w, t.h - 2), th.lit((14.0 + 26.0 * k.min(1.2)) as u8));
+        }
+        let words = tabs.names.get(i).map(String::as_str).unwrap_or("");
+        let s = fit(p, words, size, on, (t.w - 12) as f32);
+        let tw = p.width(&s, size, on);
+        let tx = t.x + ((t.w as f32 - tw) / 2.0).round() as i32;
+        p.text(&s, size, tx, t.y + (t.h as f32 / 2.0 + size * 0.38).round() as i32, if on { th.text } else { th.dim }, on);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Class `pages` (Windows' TabControl): tabs across the top as wide as their words, no close marks or `+`,
+    /// the page under them; a click on the page is nobody's tab; the shown one always in the row.
+    #[test]
+    fn pages_tabs_sit_on_top_of_their_page() {
+        let r = Rect::new(10, 20, 400, 300);
+        let t = Tabs { names: vec!["ทั่วไป".into(), "ขั้นสูง".into(), "About".into()], shown: 1, ..Tabs::default() };
+        let places = page_places(r, &t);
+        let p: Vec<Rect> = places.iter().map(|p| p.expect("all three fit")).collect();
+        assert_eq!(p[0].x, r.x, "from the control's left edge");
+        assert!(p.iter().all(|t| t.y == r.y && t.h == PAGES_H), "across the top, {PAGES_H} tall");
+        assert!(p[0].right() <= p[1].x && p[1].right() <= p[2].x);
+        assert_eq!(hit_pages(r, &t, p[2].x + 3, r.y + 10, false), Some(TabHit::Show(2)));
+        assert_eq!(hit_pages(r, &t, p[2].x + 3, r.y + 10, true), None, "no middle-click close");
+        assert_eq!(hit_pages(r, &t, r.x + 50, r.y + 100, false), None, "the page is not a tab");
+        assert_eq!(hit_pages(r, &t, p[2].right() + 20, r.y + 10, false), None, "no + after the last");
+        assert_eq!(page_rect(r), Rect::new(10, 20 + PAGES_H - 1, 400, 300 - PAGES_H + 1));
+        // a control shorter than its tabs: no page, nothing negative
+        assert_eq!(page_rect(Rect::new(0, 0, 100, 10)).h, 1);
+        // two hundred pages, the last shown: it is in the row
+        let many = Tabs { names: (0..200).map(|i| format!("หน้า {i}")).collect(), shown: 199, ..Tabs::default() };
+        let places = page_places(r, &many);
+        assert!(places[199].is_some_and(|t| t.right() <= r.right()), "the shown one fits");
+        assert!(places[0].is_none());
+    }
 
     #[test]
     fn groups_have_labels_and_fold() {

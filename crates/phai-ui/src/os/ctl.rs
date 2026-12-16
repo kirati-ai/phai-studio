@@ -81,14 +81,7 @@ pub trait Control: Copy {
         with_live(|l| !l.hidden.contains(&id))
     }
     fn set_visible(self, on: bool) {
-        let id = id_of(self.hwnd());
-        with_live(|l| {
-            if on {
-                l.hidden.remove(&id);
-            } else {
-                l.hidden.insert(id);
-            }
-        });
+        crate::os::form::set_visible(self.hwnd(), on)
     }
     fn show(self) {
         self.set_visible(true)
@@ -219,6 +212,27 @@ control!(GroupBox);
 control!(Panel);
 control!(StatusBar);
 control!(PictureBox);
+control!(
+    /// WinForms' TabControl: tabs across its top, each a page of the form's controls.
+    TabControl
+);
+
+impl TabControl {
+    /// The place of the tab in front (0 is the first).
+    /// ไทย: แท็บที่อยู่หน้าอยู่ลำดับที่เท่าไร (แท็บแรกคือ 0)
+    pub fn selected_index(self) -> usize {
+        let id = id_of(self.0);
+        with_live(|l| l.tabs.get(&id).map_or(0, |t| t.shown))
+    }
+    /// Goes to page `i`, its controls shown, as a click on its tab would (its method runs). A page that
+    /// is not there: nothing.
+    pub fn select_tab(self, i: usize) {
+        let id = id_of(self.0);
+        if crate::os::form::select_page(&id, i) {
+            crate::os::form::fire(self.0, "click");
+        }
+    }
+}
 
 impl Button {
     /// A click, as the pointer would make it: its method runs.
