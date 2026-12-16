@@ -100,6 +100,5 @@ pub fn exit_app() {
 /// ไทย: วันและเวลาตอนนี้ของเครื่องนี้ - .format(..) เขียนออกมาแบบที่ต้องการ bbbb คือปี พ.ศ.
 /// Example: `ui.clock.set_text(&now().format("dd/MM/bbbb HH:mm"));`
 pub fn now() -> DateTime {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    DateTime { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32, hour: t.wHour as u32, minute: t.wMinute as u32, second: t.wSecond as u32, millisecond: t.wMilliseconds as u32 }
+    crate::sys::local_now()
 }
