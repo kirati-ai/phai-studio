@@ -3,6 +3,8 @@
 //! apply, `String` as a function, a few Array functions, and JSON.stringify of primitives.
 //! Each follows its section of ECMA-262 as far as it goes; the full built-ins are จ3.
 
+mod math;
+
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;
 use crate::runtime::object::{ObjectKind, PropValue};
@@ -800,6 +802,103 @@ fn json_stringify(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>
 // ---------------------------------------------------------------------------- install
 
 /// Puts the built-ins on the realm's global object.
+// ---------------------------------------------------------------------------- Function (20.2)
+
+/// The Function constructor (20.2.1.1, CreateDynamicFunction 20.2.1.1.1) for normal functions.
+fn function_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
+    let mut params = Vec::new();
+    let mut body = String::new();
+    for (i, &a) in args.iter().enumerate() {
+        let s = agent.to_string(a)?;
+        let t = agent.heap.to_rust_string(s);
+        if i + 1 == args.len() {
+            body = t;
+        } else {
+            params.push(t);
+        }
+    }
+    let p = params.join(",");
+    let body = format!("\n{body}\n");
+    // Each part must parse alone as its own (step 17-19: FormalParameters, FunctionBody), so
+    // neither can close the other's brackets or open a comment over them.
+    let one_function = |src: &str| -> Option<crate::ast::Program> {
+        let prog = crate::parse_script(src, &crate::ParseOptions::default()).ok()?;
+        let ok = matches!(prog.body.as_slice(), [s] if matches!(&s.kind,
+            crate::ast::StmtKind::Expr { expr: e, .. } if matches!(&e.kind,
+                crate::ast::ExprKind::Paren(inner) if matches!(inner.kind, crate::ast::ExprKind::Function(_)))));
+        ok.then_some(prog)
+    };
+    let whole = format!("(function anonymous({p}\n) {{{body}}})");
+    let checked = one_function(&format!("(function anonymous({p}\n) {{\n}})")).is_some()
+        && one_function(&format!("(function anonymous(\n) {{{body}}})")).is_some();
+    let prog = if checked { one_function(&whole) } else { None };
+    let Some(prog) = prog else {
+        // The parser's own message when the whole does not parse.
+        let msg = match crate::parse_script(&whole, &crate::ParseOptions::default()) {
+            Err(e) => e.message,
+            Ok(_) => "the parameters or body of a Function do not stand alone".to_string(),
+        };
+        return Err(agent.syntax_error(&msg));
+    };
+    let crate::ast::StmtKind::Expr { expr: e, .. } = &prog.body[0].kind else { unreachable!() };
+    let crate::ast::ExprKind::Paren(inner) = &e.kind else { unreachable!() };
+    let crate::ast::ExprKind::Function(f) = &inner.kind else { unreachable!() };
+    let code = match crate::vm::compile::compile_function(&mut agent.heap, f, crate::vm::bytecode::CodeKind::Normal, Some("anonymous")) {
+        Ok(c) => c,
+        Err(u) => return Err(agent.abort_unsupported(u.0)),
+    };
+    let env = agent.vm.realm.global_env;
+    let func = agent.make_function(std::sync::Arc::new(code), env);
+    // GetPrototypeFromConstructor(newTarget, %Function.prototype%)
+    if let Some(nt) = nt {
+        let kp = agent.names.prototype;
+        if let Value::Object(p) = agent.get_prop(nt, kp)? {
+            agent.heap.obj_mut(func).proto = Some(p);
+        }
+    }
+    Ok(Value::Object(func))
+}
+
+/// Function.prototype.bind (20.2.3.2).
+fn function_proto_bind(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    if !agent.is_callable(this) {
+        return Err(agent.type_error("Bind must be called on a function"));
+    }
+    let Value::Object(target) = this else { unreachable!() };
+    let proto = agent.get_prototype_of(target)?;
+    let bound_this = arg(args, 0);
+    let bound_args: Vec<Value> = args.iter().skip(1).copied().collect();
+    let constructor = agent.is_constructor(this);
+    let n = bound_args.len() as f64;
+    let f = agent.new_object_of(
+        proto,
+        ObjectKind::BoundFunction(crate::runtime::object::BoundFunction { target, this: bound_this, args: bound_args, constructor }),
+    );
+    let kl = agent.names.length;
+    let mut len = 0.0;
+    if agent.has_own_property(target, kl)? {
+        if let Value::Number(t) = agent.get_prop(target, kl)? {
+            len = if t == f64::INFINITY {
+                t
+            } else if t == f64::NEG_INFINITY {
+                0.0
+            } else {
+                (crate::runtime::number::to_integer_or_infinity(t) - n).max(0.0)
+            };
+        }
+    }
+    let attrs = Attrs::data(false, false, true);
+    agent.heap.own_put(f, kl, attrs, PropValue::Data(Value::Number(len)));
+    let kn = agent.names.name;
+    let name = match agent.get_prop(target, kn)? {
+        Value::String(s) => agent.heap.to_rust_string(s),
+        _ => String::new(),
+    };
+    let name = agent.string(&format!("bound {name}"));
+    agent.heap.own_put(f, kn, attrs, PropValue::Data(name));
+    Ok(Value::Object(f))
+}
+
 fn global_eval(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     agent.perform_eval(arg(args, 0), false, false)
 }
@@ -809,6 +908,13 @@ pub fn install(agent: &mut Agent) {
     let wc = Attrs::data(true, false, true);
     let i_op = agent.intrinsics.object_prototype;
     let i_fp = agent.intrinsics.function_prototype;
+
+    // Function (20.2.1) and Math (21.3)
+    let function = agent.new_native_function(function_ctor, "Function", 1, true);
+    agent.link_constructor(function, i_fp);
+    agent.define_value(g, "Function", Value::Object(function), wc);
+    agent.define_builtin(i_fp, "bind", function_proto_bind, 1);
+    math::install(agent, g);
 
     // eval (19.2.1): called by another name, an indirect eval.
     let eval = agent.define_builtin(g, "eval", global_eval, 1);

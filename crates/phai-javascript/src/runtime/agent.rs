@@ -281,7 +281,10 @@ impl Agent {
     /// IsCallable (7.2.3).
     pub fn is_callable(&self, v: Value) -> bool {
         match v {
-            Value::Object(o) => matches!(self.heap.obj(o).kind, ObjectKind::Native(_) | ObjectKind::Function(_)),
+            Value::Object(o) => matches!(
+                self.heap.obj(o).kind,
+                ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_)
+            ),
             _ => false,
         }
     }
@@ -292,14 +295,42 @@ impl Agent {
             Value::Object(o) => match &self.heap.obj(o).kind {
                 ObjectKind::Native(NativeFunction { constructor, .. }) => *constructor,
                 ObjectKind::Function(f) => f.constructible,
+                ObjectKind::BoundFunction(b) => b.constructor,
                 _ => false,
             },
             _ => false,
         }
     }
 
+    /// The function a chain of bound functions ends at, with the this value, the arguments
+    /// (each one's bound arguments first) and the new target its [[Construct]] would pass.
+    fn unwrap_bound(&self, mut o: ObjRef, args: &[Value], mut nt: Option<ObjRef>) -> (ObjRef, Value, Vec<Value>, Option<ObjRef>) {
+        let mut this = Value::Undefined;
+        let mut all = args.to_vec();
+        while let ObjectKind::BoundFunction(b) = &self.heap.obj(o).kind {
+            this = b.this;
+            if !b.args.is_empty() {
+                let mut v = b.args.clone();
+                v.extend_from_slice(&all);
+                all = v;
+            }
+            if nt == Some(o) {
+                nt = Some(b.target);
+            }
+            o = b.target;
+        }
+        (o, this, all, nt)
+    }
+
     /// Call (7.3.14).
     pub fn call(&mut self, f: Value, this: Value, args: &[Value]) -> JsResult<Value> {
+        if let Value::Object(o) = f {
+            if let ObjectKind::BoundFunction(_) = self.heap.obj(o).kind {
+                // 10.4.1.1, a chain of bound functions unwrapped in a loop.
+                let (target, this, args, _) = self.unwrap_bound(o, args, None);
+                return self.call(Value::Object(target), this, &args);
+            }
+        }
         let native = match f {
             Value::Object(o) => match &self.heap.obj(o).kind {
                 ObjectKind::Native(n) => Some(*n),
@@ -333,6 +364,11 @@ impl Agent {
             return Err(self.type_error("not a constructor"));
         }
         let Value::Object(o) = f else { unreachable!() };
+        if let ObjectKind::BoundFunction(_) = self.heap.obj(o).kind {
+            // 10.4.1.2: the new target, if it is the bound function, becomes its target.
+            let (target, _, args, nt) = self.unwrap_bound(o, args, Some(new_target.unwrap_or(o)));
+            return self.construct(Value::Object(target), &args, nt);
+        }
         if let ObjectKind::Function(_) = self.heap.obj(o).kind {
             if self.native_depth >= MAX_NATIVE_DEPTH {
                 return Err(self.range_error("too much recursion"));

@@ -237,3 +237,20 @@ fn eval_direct_and_indirect() {
     let r = run("eval('(class { m() { return function* () {} } })')");
     assert!(r.starts_with("Unsupported"), "{r}");
 }
+
+#[test]
+fn function_bind_and_math() {
+    assert_eq!(run("Function('a', 'b', 'return a + b')(2, 3)"), "5");
+    assert_eq!(run("new Function('return this')() === globalThis"), "true");
+    assert_eq!(run("Function('/*', '*/){')").starts_with("throw: SyntaxError"), true);
+    assert_eq!(run("Function('}); (function(){')").starts_with("throw: SyntaxError"), true);
+    assert_eq!(run("Function('a){ return 1 }; (function(', '')").starts_with("throw: SyntaxError"), true);
+    assert_eq!(run("function f(a, b, c) { return [this.x, a, b, c].join() } var g = f.bind({x: 1}, 2); g(3, 4) + ':' + g.length + ':' + g.name"), "1,2,3,4:2:bound f");
+    assert_eq!(run("function P(a, b) { this.s = a + b } var B = P.bind(null, 1); var o = new B(2); o.s + ':' + (o instanceof P) + ':' + (o instanceof B)"), "3:true:true");
+    assert_eq!(run("var f = function () { 'use strict'; return this }; var g = f; for (var i = 0; i < 5000; i++) g = g.bind(i); g()"), "0");
+    assert_eq!(run("[Math.max(), Math.min(), Math.max(1, NaN, 3), Object.is(Math.max(-0, 0), 0), Object.is(Math.min(0, -0), -0)].join()"), "-Infinity,Infinity,NaN,true,true");
+    assert_eq!(run("[Math.round(2.5), Math.round(-2.5), Object.is(Math.round(-0.2), -0), Math.round(0.49999999999999994)].join()"), "3,-2,true,0");
+    assert_eq!(run("[Math.hypot(3, 4), Math.hypot(NaN, Infinity), Math.clz32(1), Math.imul(0xffffffff, 5), Math.sign(-3)].join()"), "5,Infinity,31,-5,-1");
+    assert_eq!(run("var r = Math.random(); r >= 0 && r < 1"), "true");
+    assert_eq!(run("Math.pow(1, Infinity)"), "NaN");
+}

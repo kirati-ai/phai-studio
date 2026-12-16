@@ -2311,6 +2311,12 @@ impl Agent {
         if !self.is_callable(c) {
             return Ok(false);
         }
+        if let Value::Object(co) = c {
+            if let ObjectKind::BoundFunction(b) = &self.heap.obj(co).kind {
+                let t = Value::Object(b.target);
+                return self.instance_of(o, t);
+            }
+        }
         let Value::Object(c) = c else { return Ok(false) };
         let Value::Object(mut o) = o else { return Ok(false) };
         let kp = self.names.prototype;

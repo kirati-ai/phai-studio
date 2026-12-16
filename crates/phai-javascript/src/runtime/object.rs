@@ -119,6 +119,17 @@ pub enum ObjectKind {
     IterRecord(crate::vm::function::IterRecord),
     /// An Array Iterator (23.1.5) or a String Iterator (22.1.5): what it walks and where.
     ArrayIterator(crate::vm::function::ArrayIter),
+    /// A bound function exotic object (10.4.1).
+    BoundFunction(BoundFunction),
+}
+
+/// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
+/// whether the target was one when it was bound (it cannot change).
+pub struct BoundFunction {
+    pub target: ObjRef,
+    pub this: Value,
+    pub args: Vec<Value>,
+    pub constructor: bool,
 }
 
 /// A built-in function: its steps, and whether it is a constructor.
@@ -180,6 +191,13 @@ impl ObjectData {
             ObjectKind::ArrayIterator(a) => {
                 if let Some(t) = a.target {
                     t.trace(out);
+                }
+            }
+            ObjectKind::BoundFunction(b) => {
+                out.push(b.target.0);
+                b.this.trace(out);
+                for a in &b.args {
+                    a.trace(out);
                 }
             }
             _ => {}
