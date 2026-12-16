@@ -833,7 +833,7 @@ impl Timer {
             if let Some(t) = w.borrow_mut().timers.get_mut(self.0) {
                 if !t.running {
                     t.running = true;
-                    t.next = std::time::Instant::now() + std::time::Duration::from_millis(t.ms as u64);
+                    t.next = crate::os::form::now() + std::time::Duration::from_millis(t.ms as u64);
                 }
             }
         });

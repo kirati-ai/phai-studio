@@ -83,10 +83,11 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   text area). `PHAI_PICTURE_WAIT=ms` lets a Linux program's timers run before its picture; `PHAI_OUTPUT_GO=K`
   opens Output's line K (Windows: a double-click sent as the mouse sends it).
 - Output's gaps on Linux: no `create_in` there yet, so Output opens as a window of its own (`--output`), not in a
-  panel; no Cascadia Mono (the theme's font); no sideways scroll bar (the view follows the caret); and in a
-  picture (`PHAI_PICTURE`) a message Output shows from its timer (Go to on a line that names no file) leaves the
-  window drawn without its box's words or the message, though the program's code still reads them (phai-ui's
-  own test of the same, a message from a tick, draws both: what Studio's run does differently is still to find).
+  panel; no Cascadia Mono (the theme's font); no sideways scroll bar (the view follows the caret).
+- A picture's wait (`PHAI_PICTURE_WAIT=ms`) is the program's time, not the machine's: its timers tick as often as
+  they would in `ms` (a 50 ms timer in 100 ms: twice), however slowly the machine runs. Before, it was the machine's
+  clock, and on Alpine-Phai one sleep of 10 ms could take 100 ms or more: the wait ended before Output's 50 ms timer
+  had ticked once, and the picture showed an empty box and no message (2 of 8 runs at 100 ms; after: 12 of 12 the same).
 - Still GDI, in this order: the bottom panel's other tabs (Errors, Find Symbol Results, Locals, Call Stack,
   Query Results, Watch, Tests, Immediate, Diagnostic Tools, Breakpoints, Threads, Memory, Disassembly, Code
   Coverage, Terminal), then Search, Git, Debug, Crates and the dialogs. Each tab moves as Output did: a form the

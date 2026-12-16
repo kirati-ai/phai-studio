@@ -462,7 +462,7 @@ fn tick(win: u32) -> bool {
         after.into_iter().for_each(|f| f());
         ran = true;
     }
-    let now = std::time::Instant::now();
+    let now = crate::os::form::now();
     let due: Vec<usize> = WORLD.with(|w| {
         let mut w = w.borrow_mut();
         let mut due = Vec::new();
@@ -1437,6 +1437,28 @@ fn run_window(os: &mut Os) -> Result<(), String> {
     crate::drawn::run(&title, &app_id, os).map_err(|e| format!("{title}: {e}"))
 }
 
+/// `PHAI_PICTURE_WAIT=ms`: the program runs `ms` milliseconds of its own time before its picture, each timer
+/// ticking as often as it would in that time (a 50 ms timer in 300 ms: 6 times), however slowly the machine runs
+/// it. The program's clock steps 10 ms at a time ([`crate::os::form::hold_clock`]) and the window ticks at each
+/// step, the machine's clock let catch up first (work handed from other threads gets its time too); a step the
+/// machine overslept, or a slow tick, is not a tick lost. Before, the wait was the machine's: on a busy machine
+/// (a VM) one sleep of 10 ms could take 100 ms or more, the wait ended before a 50 ms timer had ticked once, and
+/// the picture showed the window before any of it (Output with no lines and no message). At most 10 minutes.
+pub(crate) fn picture_wait(os: &mut Os, ms: u64) {
+    use crate::drawn::Program;
+    const STEP: u64 = 10;
+    let start = std::time::Instant::now();
+    for k in 1..=ms.min(600_000).div_ceil(STEP) {
+        let at = start + std::time::Duration::from_millis((k * STEP).min(ms));
+        if let Some(rest) = at.checked_duration_since(std::time::Instant::now()) {
+            std::thread::sleep(rest);
+        }
+        crate::os::form::hold_clock(Some(at));
+        os.tick();
+    }
+    crate::os::form::hold_clock(None);
+}
+
 /// A key of `PHAI_PICTURE_KEYS` by its name.
 fn picture_key(name: &str) -> Option<crate::drawn::Key> {
     use crate::drawn::Key;
@@ -1493,11 +1515,7 @@ pub(crate) fn run() {
         // `PHAI_PICTURE_WAIT=ms`: the program runs that long first, its timers firing as they fall due (lines coming
         // in a few thousand a tick, a clock), then the picture
         if let Some(ms) = std::env::var("PHAI_PICTURE_WAIT").ok().and_then(|v| v.parse::<u64>().ok()) {
-            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms.min(600_000));
-            while std::time::Instant::now() < until {
-                os.tick();
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            picture_wait(&mut os, ms);
         }
         let c = crate::drawn::picture_scaled(&mut os, None);
         if let Err(e) = crate::drawn::save_png(&c, std::path::Path::new(&out)) {

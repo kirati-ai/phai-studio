@@ -704,3 +704,56 @@ fn a_picture_from_memory_or_a_file_and_none_from_what_is_no_picture() {
     assert_eq!(size(), None, "a file not there shows none");
     let _ = std::fs::remove_file(&file);
 }
+
+/// A picture's wait (`PHAI_PICTURE_WAIT`, Studio's Output on Alpine-Phai): its timers tick as often as the program's
+/// time says, however slowly the machine runs them - here a tick that takes 150 ms of the machine's at the start
+/// (as one sleep of a busy VM did). A 50 ms timer in 100 ms: twice; what it did (lines in the box, a message) is
+/// drawn. Before, the wait was the machine's: it ended before the timer had ticked, and the picture showed an
+/// empty box and no message.
+#[test]
+fn a_picture_s_wait_ticks_its_timers_however_slow_the_machine() {
+    use crate::drawn::Program;
+    let (win, area) = form::window("Output", "Output", (800, 300), true);
+    let log = TextBox(form::control(area, "textarea", "text", "readonly", "", Place { x: 0, y: 28, w: 800, h: 272, anchor: "all", ..place() }));
+    crate::os::props::word_wrap(log.hwnd(), false);
+    log.set_read_only(true);
+    let slow = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _stall = form::timer(1, true, move || {
+        if !slow.replace(true) {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    });
+    let ticks = std::rc::Rc::new(std::cell::Cell::new(0));
+    let n = ticks.clone();
+    let _flush = form::timer(50, true, move || {
+        n.set(n.get() + 1);
+        if n.get() == 1 {
+            log.append_text("error: no file here\nline 2\n");
+            log.select(0, 0);
+            log.scroll_to_caret();
+            form::message_box(win, "This line names no file", "Output", form::MessageBoxButtons::Ok, form::MessageBoxIcon::Information);
+        }
+    });
+    let mut os = crate::os::Os::new();
+    os.tick();
+    // the clock the program's timers went by is wound back after: they go by the machine's again
+    crate::os::host::picture_wait(&mut os, 100);
+    assert_eq!(ticks.get(), 2, "a 50 ms timer in 100 ms of the program's time");
+    assert_eq!(os.as_program(|| log.text()), "error: no file here\nline 2\n");
+    assert_eq!(os.live().dialog.as_ref().map(|d| d.message.as_str()), Some("This line names no file"));
+    let held = crate::os::form::now();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert!(crate::os::form::now() > held, "the machine's clock again");
+    // drawn: the message over the window, and the box's words
+    let both = crate::drawn::picture_scaled(&mut os, None);
+    let dialog = os.live_mut().dialog.take();
+    let words = crate::drawn::picture_scaled(&mut os, None);
+    if let Some(e) = os.live_mut().edits.get_mut("text") {
+        e.text.clear();
+        e.caret = 0;
+    }
+    let none = crate::drawn::picture_scaled(&mut os, None);
+    let differ = |a: &phai_display::canvas::Canvas, b: &phai_display::canvas::Canvas| a.px.iter().zip(&b.px).filter(|(x, y)| x != y).count();
+    assert!(dialog.is_some() && differ(&both, &words) > 1000, "the message drawn ({} pixels)", differ(&both, &words));
+    assert!(differ(&words, &none) > 100, "the box's words drawn ({} pixels)", differ(&words, &none));
+}

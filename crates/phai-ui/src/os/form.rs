@@ -685,12 +685,29 @@ pub fn after_shown(f: impl FnOnce() + 'static) {
     });
 }
 
+thread_local! {
+    /// The program's clock held at a moment ([`hold_clock`]): a picture's wait, its timers ticking at the moments
+    /// the program's time reaches, not at those the machine's clock happens to give.
+    static HELD: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// The program's time: the machine's clock, or the moment a picture's wait holds it at ([`hold_clock`]). Timers
+/// fall due by it.
+pub(crate) fn now() -> std::time::Instant {
+    HELD.with(|h| h.get()).unwrap_or_else(std::time::Instant::now)
+}
+
+/// Holds the program's clock at `at` (None: the machine's again).
+pub(crate) fn hold_clock(at: Option<std::time::Instant>) {
+    HELD.with(|h| h.set(at));
+}
+
 /// A timer that calls `f` every `ms` milliseconds while it runs.
 pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::os::ctl::Timer {
     let t = WORLD.with(|w| {
         let mut w = w.borrow_mut();
         let window = w.at;
-        w.timers.push(TimerState { window, ms: ms.max(1), running: false, next: std::time::Instant::now(), tick: Some(Box::new(f)) });
+        w.timers.push(TimerState { window, ms: ms.max(1), running: false, next: now(), tick: Some(Box::new(f)) });
         crate::os::ctl::Timer(w.timers.len() - 1)
     });
     if on {
