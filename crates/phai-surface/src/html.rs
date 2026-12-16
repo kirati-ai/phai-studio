@@ -27,7 +27,7 @@ fn reading_order<'a>(form: &'a Form<'a>, live: &Live) -> Vec<&'a Control<'a>> {
 /// drawing on a panel have none).
 fn has_html(c: &Control) -> bool {
     match c.kind {
-        Kind::Label | Kind::Button | Kind::Edit | Kind::Text | Kind::Check | Kind::Combo | Kind::List | Kind::Slider | Kind::Progress | Kind::Picture => true,
+        Kind::Label | Kind::Button | Kind::Edit | Kind::Text | Kind::Check | Kind::Combo | Kind::List | Kind::Slider | Kind::Progress | Kind::Picture | Kind::Chart => true,
         Kind::Panel => c.is("line"),
         _ => false,
     }
@@ -72,6 +72,7 @@ fn classes(c: &Control) -> String {
         Kind::Slider => "slider",
         Kind::Progress => "progress",
         Kind::Picture => "picture",
+        Kind::Chart => "chart",
         _ => "panel",
     };
     let own: Vec<&str> = c.class.split_whitespace().filter(|k| !k.starts_with("cursor-") && *k != "start-hidden").collect();
@@ -245,11 +246,42 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
                     None => {}
                 }
             }
+            Kind::Chart => o.push_str(&chart_svg(c, live, &id, &class, &w)),
             _ => o.push_str(&format!("<hr id=\"{id}\" class=\"{class}\">\n")),
         }
     }
     o.push_str("</form>\n");
     o
+}
+
+/// A chart as a picture in the page itself (inline SVG: nothing more to load, no script), the form's
+/// size, in the colours the screen draws it with ([`crate::look::theme`] of [`Live::theme`], the
+/// sheet's `accent-color`); its words (the form's text) for who cannot see it. No chart given yet:
+/// the words alone, as the screen shows them. Words' widths are reckoned (no fonts here): a letter
+/// 0.56 of the size, Thai's marks above and below none.
+fn chart_svg(c: &Control, live: &Live, id: &str, class: &str, w: &str) -> String {
+    use crate::chart::phai_chart::{Look, Rgba};
+    let Some(ch) = live.charts.get(c.id) else {
+        return format!("<p id=\"{id}\" class=\"{class}\" dir=\"auto\">{w}</p>\n");
+    };
+    let size = if c.font_size > 0 { c.font_size as f32 * 4.0 / 3.0 } else { 12.0 };
+    let t = crate::look::theme(live.theme);
+    let st = crate::themed(live, c, false).1;
+    let col = |k: (u8, u8, u8)| Rgba::rgb(k.0, k.1, k.2);
+    let accent = st.accent_color.map(|a| Rgba::rgb(a.r, a.g, a.b)).unwrap_or(col(t.accent));
+    let mut look = Look::from_theme(col(t.window).alpha(0), col(t.text), Some(col(t.dim)), Some(col(t.rim).alpha(70)), Some(accent), true);
+    look.pad = Some(0.0);
+    let [_, _, cw, chh] = c.bounds;
+    let measure = |s: &str, bold: bool| {
+        let n = s.chars().filter(|ch| !matches!(*ch as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E)).count() as f32;
+        n * size * if bold { 0.6 } else { 0.56 }
+    };
+    let svg = ch.clone().svg(cw.max(1) as f32, chh.max(1) as f32, 1.0, &look, &|s| s.to_string(), size * 1.4, "inherit", measure);
+    // in a page beside other charts, its clip paths' ids (c1, c2...) named for it, so two never clash
+    let svg = svg.replace("<clipPath id=\"c", &format!("<clipPath id=\"{id}-c")).replace("url(#c", &format!("url(#{id}-c"));
+    // the picture's own <svg> given an id, a class and its words for a screen reader
+    let svg = svg.replacen("<svg", &format!("<svg id=\"{id}\" class=\"{class}\" role=\"img\" aria-label=\"{w}\""), 1);
+    format!("{svg}\n")
 }
 
 /// `application/x-www-form-urlencoded`'s `name=value&...`, each decoded (`+` a space, `%XX` a
@@ -397,10 +429,36 @@ mod tests {
         assert!(html.contains("type=\"range\" name=\"volume\" id=\"volume\" min=\"0\" max=\"100\" value=\"30\""));
         assert!(!html.contains("sure"), "hidden: not on the page");
         assert!(!html.contains("<script"), "no JavaScript");
-        assert_eq!(left_out(&f), ["dock", "load"]);
+        assert_eq!(left_out(&f), ["dock"], "a chart has a picture of its own now");
+        assert!(html.contains("<p id=\"load\" class=\"phai-chart\""), "no chart given: its words: {html}");
         static WITH_ICON: [Control; 1] = [Control { kind: Kind::Button, id: "go", text: "ไป", bounds: [0, 0, 80, 30], anchor: 0, class: "", image: "power", font_size: 0, bold: false, on_click: "go" }];
         let iconed = Form { name: "I", title: "", size: [100, 40], controls: &WITH_ICON };
         assert!(page_with_icons(&iconed, &Live::default(), "/", &[], |n| format!("<svg data-i=\"{n}\"></svg>")).contains("class=\"phai-button\"><svg data-i=\"power\"></svg>ไป</button>"));
+    }
+
+    /// A chart is written into the page as a picture of its own (inline SVG, no script, nothing to
+    /// load), the form's size, named for a screen reader; words that would break out are escaped.
+    #[test]
+    fn a_chart_is_a_picture_in_the_page() {
+        use crate::chart::phai_chart::{Chart, Type};
+        static C: [Control; 1] = [Control { kind: Kind::Chart, id: "cpu", text: "หน่วยประมวลผล \"1 ชม.\"", bounds: [0, 0, 240, 80], anchor: 0, class: "spark", image: "", font_size: 0, bold: false, on_click: "" }];
+        let f = Form { name: "D", title: "", size: [240, 80], controls: &C };
+        let mut live = Live::default();
+        let mut ch = Chart::new();
+        ch.kind = Type::Area;
+        ch.legend = false;
+        ch.data.headers = vec!["นาที".into(), "<cpu>".into()];
+        for i in 0..60 {
+            ch.data.labels.push(i.to_string());
+            ch.data.values.push(vec![(i % 7) as f64]);
+        }
+        live.charts.insert("cpu".into(), ch);
+        let html = page(&f, &live, "/", &[]);
+        let at = html.find("<svg id=\"cpu\" class=\"phai-chart spark\" role=\"img\" aria-label=\"หน่วยประมวลผล &quot;1 ชม.&quot;\"").unwrap_or_else(|| panic!("{html}"));
+        assert!(html[at..].contains("</svg>") && html.contains("<polygon"), "its shapes: {html}");
+        // two charts on one page: their clip paths never share an id
+        assert!(!html.contains("id=\"c1\"") && !html.contains("url(#c1)"), "{html}");
+        assert!(!html.contains("<cpu>") && !html.contains("<script"), "escaped, no script");
     }
 
     /// A POST read back: typed words, ticks (one not sent is off), the choice, the slider, the
