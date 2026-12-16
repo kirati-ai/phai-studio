@@ -41,6 +41,7 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
 | Start window | start_window.phf | start_window.rs | what `phai-studio` opens first |
 | Tools > Options | options.phf | options.rs | opens from the start window's Options... link; OK saves the settings |
 | File > New Project | new_project.phf | new_project.rs | opens from the start window's New Project; Next asks for a folder and makes the project there |
+| Add Connection | add_connection.phf | add_connection.rs | `phai-studio --connect N` opens it alone (Server Explorer, which keeps what it answers, waits for the IDE) |
 
 - Windows: Help > About, File > Start Window and Tools > Options open the forms over the IDE, with the same words
   and look (pictured before and after). The tabs' ticks on Options' Other Windows page are in two columns now, as
@@ -52,8 +53,10 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   `items_add_with_picture`, `groups_add`), the same API and the same row numbers on both systems.
 - Pictures on Linux: `PHAI_PICTURE=out.png PHAI_PICTURE_CLICK=new_project,NewProject.next phai-studio` clicks New
   Project in the start window, then Next in the window it opens (`Form.id`), and draws each window.
-- Still GDI, in this order: the connection dialog (connectdlg.rs), Output (bottom.rs), then Search, Git, Debug,
-  Crates and the dialogs.
+- Add Connection's cards are panels of class `card` that take a Click (their badges and words too), and the one
+  chosen is given the class `card primary` (`set_class`, the same on both systems): its frame is the theme's
+  (`panel.card.intent` in the standard theme and in `phai:os`), not a property.
+- Still GDI, in this order: Output (bottom.rs), then Search, Git, Debug, Crates and the dialogs.
 
 ## The way: Studio is made with Studio
 

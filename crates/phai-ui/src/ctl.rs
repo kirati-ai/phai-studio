@@ -164,6 +164,18 @@ pub trait Control: Copy {
     fn capture(self) -> bool {
         unsafe { km::GetCapture() == self.hwnd() }
     }
+    /// Its classes, as the form gave them or [`Control::set_class`] since (`card primary`).
+    fn class(self) -> String {
+        win::css_names(self.hwnd()).map(|(_, c, _)| c.join(" ")).unwrap_or_default()
+    }
+    /// Other classes for it while it is shown: its look is then what the theme says of them (a card chosen,
+    /// `card primary`), the same on every system; its id stays. Drawn again at once, with what lies over it.
+    fn set_class(self, classes: &str) {
+        let h = self.hwnd();
+        let id = win::css_names(h).and_then(|n| n.2).unwrap_or_default();
+        win::set_css(h, classes, &id);
+        win::redraw_with_over(h);
+    }
 }
 
 /// A control type: the handle, `Copy`, `*x` or `x.hwnd()` the handle, and every [`Control`]
@@ -338,6 +350,18 @@ macro_rules! control {
             /// Example: `ui.ok.set_tooltip("Saves the score");`
             pub fn set_tooltip(self, text: &str) {
                 Control::set_tooltip(self, text)
+            }
+            /// Its classes, as the form gave them or `set_class` since: the names its look has in the theme.
+            /// ไทย: class ของมัน ตามที่ฟอร์มให้ หรือที่ set_class ให้ภายหลัง - ชื่อที่ธีมใช้เรียกหน้าตาของมัน
+            /// Example: `if ui.card1.class().contains("primary") { ... }`
+            pub fn class(self) -> String {
+                Control::class(self)
+            }
+            /// Gives it other classes while it is shown: it looks as the theme says of them (a card chosen).
+            /// ไทย: ให้ class อื่นตอนแสดงอยู่ หน้าตามันเป็นตามที่ธีมบอกของ class นั้น (การ์ดที่เลือก)
+            /// Example: `ui.card1.set_class("card primary");`
+            pub fn set_class(self, classes: &str) {
+                Control::set_class(self, classes)
             }
             /// Starts dragging these words out of it, to drop somewhere else; `true` when they were dropped.
             /// ไทย: เริ่มลากข้อความนี้ออกไปวางที่อื่น ได้ true เมื่อวางสำเร็จ
@@ -2108,6 +2132,37 @@ mod tests {
         assert_eq!(group_of(3).0, 0);
         v.groups_clear();
         assert_eq!(v.groups_count(), 0);
+        unsafe {
+            let _ = wm::DestroyWindow(parent);
+        }
+    }
+
+    /// A card chosen (Studio's Add Connection): other classes while shown, read back, its id kept, its look the
+    /// theme's for them - the light theme's chosen card framed in its intent's colour, 2 pixels, on the surface.
+    #[test]
+    fn a_panel_takes_another_class() {
+        extern "system" fn plain(h: HWND, msg: u32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+            unsafe { windows::Win32::UI::WindowsAndMessaging::DefWindowProcW(h, msg, w, l) }
+        }
+        use crate::{theme::State, win::Kind};
+        use windows::Win32::UI::WindowsAndMessaging as wm;
+        crate::win::init();
+        let class = crate::win::register("PhaiPanelClassTest", Some(plain), None);
+        let parent = unsafe { wm::CreateWindowExW(Default::default(), windows::core::PCWSTR(class.as_ptr()), windows::core::PCWSTR::null(), wm::WS_POPUP, 0, 0, 300, 200, None, None, None, None) }.unwrap();
+        let card = Panel(crate::win::panel(parent, 1, false));
+        crate::win::set_css(card.0, "card", "mysql");
+        let style = || crate::win::style_of(card.0, Kind::Panel, State::default());
+        let plain_card = style();
+        assert_eq!(card.class(), "card");
+        card.set_class("card primary");
+        assert_eq!(card.class(), "card primary");
+        assert_eq!(crate::win::css_names(card.0).and_then(|n| n.2).as_deref(), Some("mysql"), "its id kept");
+        let chosen = style();
+        assert!(chosen.border_color.is_some() && chosen.border_color != plain_card.border_color, "framed otherwise: {:?} {:?}", chosen.border_color, plain_card.border_color);
+        assert_eq!(chosen.border_width, Some(2));
+        assert_eq!(chosen.background, plain_card.background, "on the same surface");
+        card.set_class("card");
+        assert_eq!(style().border_color, plain_card.border_color, "given back its own");
         unsafe {
             let _ = wm::DestroyWindow(parent);
         }

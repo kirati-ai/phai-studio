@@ -2058,11 +2058,15 @@ pub static THAI: &[(&str, &str)] = &[
     ("Template", "แม่แบบ"),
 ];
 
+/// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.
+pub static SAME: &[&str] = &["My", "MySQL / MariaDB", "Pg", "PostgreSQL", "Lite", "SQLite"];
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn every_sentence_has_thai() {
         phai_ui::text::add(super::THAI);
+        phai_ui::text::keep(super::SAME);
         let used = phai_ui::text::scan(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &["text.rs", "project.rs"]); // project.rs holds a new program's source, not ours
         assert!(used.len() > 40, "the scanner found only {}", used.len());
         assert_eq!(phai_ui::text::problems(&used), Vec::<String>::new());

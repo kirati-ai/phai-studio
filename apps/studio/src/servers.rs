@@ -210,7 +210,7 @@ impl Servers {
     /// one window; tested before it is kept.
     pub fn add_connection(&mut self, owner: HWND, start: Option<Connection>) -> bool {
         // One window: the kinds as cards, the chosen one's fields below.
-        let Some(new) = crate::connectdlg::choose(owner, start.as_ref()) else { return false };
+        let Some(new) = crate::add_connection::choose(owner, start.as_ref()) else { return false };
         let kind = new.kind;
         let probe = new.clone();
         match dialogs::wait_for(Some(owner), &tf("Add Connection - {0}", &[&kind.name()]), t("Connecting..."), move |_| probe.test()) {
@@ -230,7 +230,7 @@ impl Servers {
                 true
             }
             Some(Err(e)) => {
-                win::message(Some(owner), &crate::connectdlg::said_of(&new, &e), t("Could not connect"), wm::MB_ICONWARNING);
+                win::message(Some(owner), &crate::add_connection::said_of(&new, &e), t("Could not connect"), wm::MB_ICONWARNING);
                 false
             }
             None => false,

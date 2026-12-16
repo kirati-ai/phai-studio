@@ -4,7 +4,7 @@
 //! takes it again to draw.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -167,6 +167,8 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
         let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && !c.no_strip && (surface_kind(&c.kind).is_some() || c.kind == "toolbar")).collect();
         let at = places(&mine, size);
         let (mine, at): (Vec<&Ctl>, Vec<([i32; 4], u8)>) = mine.into_iter().zip(at).filter(|(c, _)| c.kind != "toolbar").unzip();
+        // the controls the program's code hears a Click of (a label, a card): phai-surface clicks them as buttons
+        let clicked: HashSet<&str> = w.handlers.keys().filter(|(_, e)| e == "click").filter_map(|(h, _)| w.ctls.get((*h as usize).wrapping_sub(1))).filter(|c| c.window == win as u32 + 1).map(|c| c.id.as_str()).collect();
         let mut controls: Vec<Control<'static>> = Vec::new();
         if let Some(bar) = &bar {
             // `m0 | ไฟล์`: each title's name (what `menu_named` is asked) and its words
@@ -197,8 +199,9 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
             let class = format!("{} {extra}", c.class);
             // a text box's words are what is typed (Live); the form's are its hint
             let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
-            // a link takes clicks as a button does (phai-surface clicks a label that has a method)
-            let on_click = if c.kind == "link" { "click" } else { "" };
+            // a link takes clicks as a button does (phai-surface clicks a label that has a method), and so does a
+            // label or a panel the program hears a Click of (WinForms' Label.Click, a card chosen by a click)
+            let on_click = if c.kind == "link" || (matches!(c.kind.as_str(), "label" | "panel") && clicked.contains(c.id.as_str())) { "click" } else { "" };
             Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: c.font_size, bold: c.bold, on_click }
         }));
         // a split docked elsewhere than it was designed (under the toolbar, beside a docked panel): the

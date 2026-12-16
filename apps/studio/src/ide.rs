@@ -12009,6 +12009,7 @@ fn selftest(out: &Path) {
 /// The IDE itself: its windows, still drawn with Windows' GDI (docs/studio-on-linux.md: step 2 on moves them).
 fn run_ide(args: Vec<String>) {
     words::add(text::THAI);
+    words::keep(text::SAME);
     phai_form::live::set_translate(false);
     if let Some(pt) = setting("editor_font_pt").and_then(|v| v.parse().ok()) {
         phai_editor::view::set_font_size(pt);
@@ -12404,23 +12405,11 @@ fn run_ide(args: Vec<String>) {
         // with PHAI_SHOT - checked by picture.
         if let Some(k) = args.iter().position(|a| a == "--connect").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
             if let Ok(out) = std::env::var("PHAI_SHOT") {
-                let dlg = connectdlg::make(hwnd, None);
-                connectdlg::show_kind(dlg, k);
-                // `PHAI_CONNECT_CLICK=N,M,..`: then those cards clicked in turn, as the mouse would.
-                for c in std::env::var("PHAI_CONNECT_CLICK").unwrap_or_default().split(',').filter_map(|v| v.trim().parse::<usize>().ok()) {
-                    connectdlg::click_card(dlg, c);
-                }
-                // `PHAI_CONNECT_TEST`: Test connection pressed too.
-                if std::env::var_os("PHAI_CONNECT_TEST").is_some() {
-                    connectdlg::press_test(dlg);
-                }
-                win::show_top(dlg);
-                let mut msg = wm::MSG::default();
-                while wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE).as_bool() {
-                    let _ = wm::TranslateMessage(&msg);
-                    wm::DispatchMessageW(&msg);
-                }
-                let _ = phai_ui::shot::save(dlg, std::path::Path::new(&out));
+                // the form chooses the card, clicks and tests as PHAI_CONNECT_* say, then photographs itself
+                // (add_connection.rs `loaded`, `shown`)
+                std::env::set_var("PHAI_CONNECT_KIND", k.to_string());
+                std::env::set_var("PHAI_ASK_SHOT", out);
+                add_connection_ui::AddConnectionUi::show_dialog(hwnd, add_connection::AddConnection::default());
                 std::process::exit(0);
             }
         }

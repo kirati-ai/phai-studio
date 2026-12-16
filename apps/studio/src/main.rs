@@ -97,8 +97,12 @@ mod coverage;
 mod themeedit;
 #[cfg(windows)]
 mod colortray;
-#[cfg(windows)]
-mod connectdlg;
+// Add Connection (Server Explorer, Data Sources): a form of Studio's own (add_connection.phf), on Windows and Linux
+#[cfg_attr(not(windows), allow(dead_code))]
+mod add_connection;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/add_connection_ui.rs")]
+mod add_connection_ui;
 #[cfg(windows)]
 mod menuicons;
 // Tools > Options: a form of Studio's own (options.phf), on Windows and Linux
@@ -249,10 +253,18 @@ fn main() {
     {
         // Studio's own windows that are forms already (docs/studio-on-linux.md, step 2), in Studio's words
         phai_ui::text::add(text::THAI);
+        phai_ui::text::keep(text::SAME);
         phai_ui::text::set_thai(args.iter().any(|a| a == "--thai") || setting("thai").as_deref() == Some("1"));
         // `--about`: Help > About alone
         if args.iter().any(|a| a == "--about") {
             about_ui::AboutUi::run(about::About::default());
+            return;
+        }
+        // `--connect N`: Add Connection alone, on card N (0 MySQL, 1 PostgreSQL, 2 SQLite), as Windows' IDE opens
+        // it for a picture; what it answers waits for Server Explorer (the IDE)
+        if let Some(k) = args.iter().position(|a| a == "--connect").and_then(|i| args.get(i + 1)) {
+            std::env::set_var("PHAI_CONNECT_KIND", k);
+            add_connection_ui::AddConnectionUi::run(add_connection::AddConnection::default());
             return;
         }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the
@@ -261,7 +273,7 @@ fn main() {
             println!("{STUDIO_TITLE}");
             println!("phai-studio [--thai]: the start window (New Project, Options, About)");
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
-            println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about");
+            println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");

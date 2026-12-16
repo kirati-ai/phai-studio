@@ -292,6 +292,51 @@ fn a_split_under_the_toolbar_takes_its_panes_controls_with_it() {
     assert_eq!((r("right")[0], r("right")[1]), (210, 41), "and its second's");
 }
 
+/// Cards chosen by a click (Studio's Add Connection): a panel and a label the program hears a Click of are
+/// clicked as buttons (a label it does not hear stays words, and a click on it is the card's under it), and the
+/// card chosen takes other classes while shown (`set_class`), read back by `class()`, its look the theme's.
+#[test]
+fn a_card_takes_a_click_and_another_class() {
+    use crate::drawn::Program;
+    use crate::os::ctl::{Label, Panel};
+    let (_win, area) = window();
+    let p = |x, y, w, h| Place { x, y, w, h, anchor: "", dock: "none", within: (400, 300), phone: "read" };
+    let card = Panel(form::control(area, "panel", "card", "card", "", p(10, 10, 180, 70)));
+    let words = Label(form::control(area, "label", "words", "", "MySQL", p(20, 20, 120, 22)));
+    let badge = Label(form::control(area, "label", "badge", "", "My", p(150, 20, 30, 22)));
+    let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+    for h in [card.hwnd(), badge.hwnd()] {
+        let c = clicks.clone();
+        // the card chosen: its look the theme's for `card primary`
+        form::on(h, "click", move || {
+            c.set(c.get() + 1);
+            card.set_class("card  primary");
+        });
+    }
+    // what the program's code reads back
+    assert_eq!(card.class(), "card");
+    card.set_class("card  primary");
+    assert_eq!(card.class(), "card primary");
+    assert_eq!(words.class(), "", "the others as they were");
+    card.set_class("card");
+    assert_eq!(card.class(), "card");
+    // the window shown: what is clicked, and drawn
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let form = *os.form();
+    let on_click = |id: &str| form.get(id).unwrap().on_click;
+    assert_eq!((on_click("card"), on_click("badge"), on_click("words")), ("click", "click", ""));
+    let area_r = phai_surface::Rect::new(0, 0, 400, 300);
+    let live = os.live().clone();
+    assert_eq!(form.hit(area_r, &live, 30, 30).map(|c| c.id), Some("card"), "words with no Click: the card's");
+    assert_eq!(form.hit(area_r, &live, 160, 30).map(|c| c.id), Some("badge"));
+    assert_eq!(os.live().classed(*form.get("card").unwrap()).class, "card");
+    os.clicked(form.get("card").unwrap());
+    os.clicked(form.get("badge").unwrap());
+    assert_eq!(clicks.get(), 2);
+    assert_eq!(os.live().classed(*form.get("card").unwrap()).class, "card primary", "what is drawn");
+}
+
 /// Two windows of one program: each its own controls and what it shows, the same ids kept apart; a closed
 /// window's slots are the next window's, and nothing of it is left.
 #[test]

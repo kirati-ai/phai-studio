@@ -485,6 +485,23 @@ pub fn set_css(h: HWND, classes: &str, id: &str) {
     }
 }
 
+/// Control `h` drawn again, and what lies over it in its window (the words on a card: its siblings are not
+/// clipped from it, so a card drawn alone would cover them).
+pub fn redraw_with_over(h: HWND) {
+    unsafe {
+        let Ok(parent) = wm::GetParent(h) else {
+            let _ = Gdi::InvalidateRect(Some(h), None, true);
+            return;
+        };
+        let mut r = RECT::default();
+        let _ = wm::GetWindowRect(h, &mut r);
+        let mut pts = [windows::Win32::Foundation::POINT { x: r.left, y: r.top }, windows::Win32::Foundation::POINT { x: r.right, y: r.bottom }];
+        Gdi::MapWindowPoints(None, Some(parent), &mut pts);
+        let area = RECT { left: pts[0].x, top: pts[0].y, right: pts[1].x, bottom: pts[1].y };
+        let _ = Gdi::RedrawWindow(Some(parent), Some(&area), None, Gdi::RDW_INVALIDATE | Gdi::RDW_ERASE | Gdi::RDW_ALLCHILDREN);
+    }
+}
+
 /// What the theme says about control `h` in `state`.
 pub fn style_of(h: HWND, kind: Kind, state: State) -> Style {
     let (classes, id, own, preview) = with_css(h, |c| (c.classes.clone(), c.id.clone(), c.own.clone(), c.preview)).unwrap_or_default();

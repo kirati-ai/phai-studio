@@ -1,0 +1,273 @@
+# Phai Studio form - docs/phaiform.md
+# Add Connection (Server Explorer, Data Sources): the kinds of database as cards along the top - MySQL / MariaDB,
+# PostgreSQL, a SQLite file - each chosen by a click anywhere on it, the chosen one framed by the theme
+# (class "card primary"); below, what the chosen one needs, a server's boxes or a file's, on the same rows.
+# Test connection says whether it answers before OK keeps it. Its code is add_connection.rs.
+format = 1
+
+[form]
+name = "AddConnection"
+title = "Add Connection"
+size = [640, 468]
+start = "center"
+border = "fixed_dialog"
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "ok"
+cancel_button = "cancel"
+
+[form.events]
+shown = "shown"
+
+[[control]]
+kind = "label"
+id = "pick"
+text = "Which database?"
+bounds = [16, 16, 608, 22]
+bold = true
+
+# MySQL / MariaDB
+[[control]]
+kind = "panel"
+id = "card_mysql"
+bounds = [16, 42, 194, 76]
+class = "card"
+[control.events]
+click = "mysql_clicked"
+
+[[control]]
+kind = "label"
+id = "badge_mysql"
+text = "My"
+bounds = [26, 54, 40, 26]
+bold = true
+text_align = "center"
+back_color = "#00758f"
+fore_color = "#ffffff"
+[control.events]
+click = "mysql_clicked"
+
+[[control]]
+kind = "label"
+id = "title_mysql"
+text = "MySQL / MariaDB"
+bounds = [76, 50, 128, 22]
+bold = true
+[control.events]
+click = "mysql_clicked"
+
+[[control]]
+kind = "label"
+id = "words_mysql"
+text = "A database server - port 3306"
+bounds = [76, 72, 128, 44]
+class = "muted wrap"
+[control.events]
+click = "mysql_clicked"
+
+# PostgreSQL
+[[control]]
+kind = "panel"
+id = "card_postgres"
+bounds = [223, 42, 194, 76]
+class = "card"
+[control.events]
+click = "postgres_clicked"
+
+[[control]]
+kind = "label"
+id = "badge_postgres"
+text = "Pg"
+bounds = [233, 54, 40, 26]
+bold = true
+text_align = "center"
+back_color = "#336791"
+fore_color = "#ffffff"
+[control.events]
+click = "postgres_clicked"
+
+[[control]]
+kind = "label"
+id = "title_postgres"
+text = "PostgreSQL"
+bounds = [283, 50, 128, 22]
+bold = true
+[control.events]
+click = "postgres_clicked"
+
+[[control]]
+kind = "label"
+id = "words_postgres"
+text = "A database server - port 5432"
+bounds = [283, 72, 128, 44]
+class = "muted wrap"
+[control.events]
+click = "postgres_clicked"
+
+# SQLite
+[[control]]
+kind = "panel"
+id = "card_sqlite"
+bounds = [430, 42, 194, 76]
+class = "card"
+[control.events]
+click = "sqlite_clicked"
+
+[[control]]
+kind = "label"
+id = "badge_sqlite"
+text = "Lite"
+bounds = [440, 54, 40, 26]
+bold = true
+text_align = "center"
+back_color = "#0f80cc"
+fore_color = "#ffffff"
+[control.events]
+click = "sqlite_clicked"
+
+[[control]]
+kind = "label"
+id = "title_sqlite"
+text = "SQLite"
+bounds = [490, 50, 128, 22]
+bold = true
+[control.events]
+click = "sqlite_clicked"
+
+[[control]]
+kind = "label"
+id = "words_sqlite"
+text = "A file on this computer, no server"
+bounds = [490, 72, 128, 44]
+class = "muted wrap"
+[control.events]
+click = "sqlite_clicked"
+
+[[control]]
+kind = "label"
+id = "server_label"
+text = "Server"
+bounds = [16, 136, 150, 26]
+
+[[control]]
+kind = "label"
+id = "port_label"
+text = "Port"
+bounds = [16, 172, 150, 26]
+
+[[control]]
+kind = "label"
+id = "user_label"
+text = "User"
+bounds = [16, 208, 150, 26]
+
+[[control]]
+kind = "label"
+id = "password_label"
+text = "Password"
+bounds = [16, 244, 150, 26]
+
+[[control]]
+kind = "label"
+id = "database_label"
+text = "Database"
+bounds = [16, 280, 150, 26]
+
+[[control]]
+kind = "edit"
+id = "host"
+bounds = [176, 136, 448, 26]
+
+[[control]]
+kind = "edit"
+id = "port"
+bounds = [176, 172, 120, 26]
+
+[[control]]
+kind = "edit"
+id = "user"
+bounds = [176, 208, 448, 26]
+
+[[control]]
+kind = "edit"
+id = "password"
+bounds = [176, 244, 448, 26]
+password = true
+
+[[control]]
+kind = "edit"
+id = "database"
+bounds = [176, 280, 448, 26]
+placeholder = "Empty: none to start in"
+
+[[control]]
+kind = "checkbox"
+id = "ssl"
+text = "Encrypt the connection (TLS)"
+bounds = [176, 316, 448, 26]
+
+[[control]]
+kind = "checkbox"
+id = "trust"
+text = "Trust the server's own certificate"
+bounds = [176, 352, 448, 26]
+
+[[control]]
+kind = "label"
+id = "file_label"
+text = "File"
+bounds = [16, 136, 150, 26]
+visible = false
+
+[[control]]
+kind = "edit"
+id = "file"
+bounds = [176, 136, 338, 26]
+placeholder = "A .db file - a new name makes a new database"
+visible = false
+
+[[control]]
+kind = "button"
+id = "browse"
+text = "Browse..."
+bounds = [524, 136, 100, 26]
+visible = false
+on_click = "browse_clicked"
+
+[[control]]
+kind = "label"
+id = "file_note"
+text = "SQLite keeps the whole database in this one file. Nothing to install, no password."
+bounds = [176, 172, 448, 52]
+class = "muted wrap"
+visible = false
+
+[[control]]
+kind = "label"
+id = "say"
+text = ""
+bounds = [16, 390, 608, 24]
+
+[[control]]
+kind = "button"
+id = "test"
+text = "Test connection"
+bounds = [16, 422, 150, 30]
+tooltip = "Connect once, to see that it answers"
+on_click = "test_clicked"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [424, 422, 96, 30]
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [528, 422, 96, 30]
+on_click = "cancel_clicked"

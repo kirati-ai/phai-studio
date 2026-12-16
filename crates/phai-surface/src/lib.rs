@@ -677,6 +677,9 @@ pub struct Live {
     pub value: HashMap<String, f32>,
     pub checked: HashSet<String>,
     pub hidden: HashSet<String>,
+    /// The classes the program gave a control while it is shown, by id, in place of the form's (a card
+    /// chosen: `card primary`): its look is then what the sheet says of them ([`Live::classed`]).
+    pub classes: HashMap<String, String>,
     /// Seconds, for what flows (and the caret's blink).
     pub phase: f32,
     /// What is typed in each text box, by id.
@@ -806,6 +809,13 @@ pub fn zoomed_font(c: &Control, live: &Live) -> i32 {
 }
 
 impl Live {
+    /// Control `c` with the classes the program gave it now ([`Live::classes`]), else as the form has it.
+    pub fn classed<'c>(&'c self, c: Control<'c>) -> Control<'c> {
+        match self.classes.get(c.id) {
+            Some(k) => Control { class: k.as_str(), ..c },
+            None => c,
+        }
+    }
     /// Whether the form is shown in English (Studio's own words beside it - a launcher's - have
     /// Thai and English only).
     pub fn english(&self) -> bool {
@@ -1324,8 +1334,9 @@ impl<'a> Form<'a> {
             return None;
         }
         let rects = self.layout_live(area, live);
-        // a button, or a label given a Click (on_click: Word's status bar's word count, which opens จำนวนคำ)
-        self.controls.iter().zip(rects).rev().find(|(c, r)| (c.kind == Kind::Button || (c.kind == Kind::Label && !c.on_click.is_empty())) && !live.hidden.contains(c.id) && !live.off.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
+        // a button, or a label or a panel given a Click (on_click: Word's status bar's word count, which opens
+        // จำนวนคำ; a card that is chosen by a click): words with no Click over a panel that has one are its own
+        self.controls.iter().zip(rects).rev().find(|(c, r)| (c.kind == Kind::Button || (matches!(c.kind, Kind::Label | Kind::Panel) && !c.on_click.is_empty())) && !live.hidden.contains(c.id) && !live.off.contains(c.id) && r.contains(x, y)).map(|(c, _)| c)
     }
 
     /// The control of any kind at (x, y), if any (the last one drawn, on top; a right-click's).
@@ -2744,7 +2755,7 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             .zip(rects.iter().copied())
             .filter(|(c, _)| c.kind == Kind::Panel && !live.hidden.contains(c.id))
             .filter_map(|(c, r)| {
-                let st = themed(live, c, false).1;
+                let st = themed(live, &live.classed(*c), false).1;
                 st.blur.filter(|b| *b > 0).map(|_| (r, st.border_radius.unwrap_or(14) as f32))
             })
             .collect()
@@ -2775,6 +2786,9 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
         if live.hidden.contains(c.id) || c.is("float") != over {
             continue;
         }
+        // its classes as the program has them now (a card chosen)
+        let classed = live.classed(*c);
+        let c = &classed;
         let words = live.words(c);
         // its look from the sheets over the form's theme (what they do not say: the theme's)
         let (themed_t, st) = themed(live, c, swell(c) > 0.5);
@@ -3068,7 +3082,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             Kind::Panel if c.is("group") => modern::group(p, r, t),
             Kind::Panel if c.is("card") => {
                 let (rim, inside) = if t.glass { (crate::look::rim(70), crate::look::deep(200)) } else { (t.lit(70), Theme::solid(t.bar)) };
-                p.round(r, 14.0, &mut |_, _, d| if d > -1.4 { rim } else { inside });
+                // the sheet's edge when it gives one (a card chosen: `panel.card.intent`), as wide as it says
+                let (rim, edge) = match st.border_color {
+                    Some(b) => (rgba(b.r, b.g, b.b, b.a), st.border_width.unwrap_or(1).max(1) as f32 + 0.4),
+                    None => (rim, 1.4),
+                };
+                p.round(r, 14.0, &mut |_, _, d| if d > -edge { rim } else { inside });
             }
             // a split container's bar ([`split`])
             Kind::Panel if c.is("split") => {
@@ -3844,6 +3863,59 @@ mod tests {
         let area = Rect::new(0, 0, 100, 60);
         assert_eq!(form.hit(area, &live, 10, 10).map(|c| c.id), Some("status"));
         assert_eq!(form.hit(area, &live, 10, 40).map(|c| c.id), None);
+    }
+
+    /// Cards chosen by a click (Add Connection's kinds of database): a panel with a Click is hit, and the words on
+    /// it that have none are the card's; the card chosen takes the classes the program gives it now
+    /// (`card primary`), drawn as the sheet says of them, and given back the form's, drawn as before.
+    #[test]
+    fn a_card_chosen_by_a_click_changes_its_class() {
+        let controls = [
+            Control { kind: Kind::Panel, id: "a", text: "", bounds: [0, 0, 100, 60], anchor: LEFT | TOP, class: "card", image: "", font_size: 0, bold: false, on_click: "click" },
+            Control { kind: Kind::Label, id: "a_words", text: "MySQL", bounds: [10, 10, 80, 22], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Panel, id: "b", text: "", bounds: [110, 0, 100, 60], anchor: LEFT | TOP, class: "card", image: "", font_size: 0, bold: false, on_click: "" },
+        ];
+        let form = Form { name: "f", title: "", size: [210, 60], controls: &controls };
+        let mut live = Live::default();
+        live.css = sheet::layered("panel.card { background: #ffffff; border-color: #d4d4d4; } panel.card.primary { background: #ffffff; border-color: #ff0000; }", "");
+        let area = Rect::new(0, 0, 210, 60);
+        assert_eq!(form.hit(area, &live, 50, 50).map(|c| c.id), Some("a"), "the card");
+        assert_eq!(form.hit(area, &live, 20, 20).map(|c| c.id), Some("a"), "its words, which have no Click");
+        assert_eq!(form.hit(area, &live, 150, 30), None, "a card with no Click is not clicked");
+        let rim = |live: &Live| {
+            let mut p = Paper::new(210, 60);
+            draw(&mut p, &form, area, live, None);
+            (p.at(50, 0), p.at(160, 0))
+        };
+        let (before, other) = rim(&live);
+        live.classes.insert("a".into(), "card primary".into());
+        assert_eq!(live.classed(controls[0]).class, "card primary");
+        assert_eq!(live.classed(controls[2]).class, "card", "the others as the form has them");
+        let (chosen, other_now) = rim(&live);
+        let red = |c: u32| ((c >> 16) & 255) as i32 - (c & 255) as i32;
+        assert!(red(chosen) > 100 && red(before) < 30, "the chosen card's rim in the sheet's colour: {chosen:08x} (was {before:08x})");
+        assert_eq!(other, other_now, "the other card as it was");
+        live.classes.remove("a");
+        assert_eq!(rim(&live).0, before, "given back its own: as before");
+    }
+
+    /// With no sheet of the project's (Studio's own windows on Linux, a Phai OS form that says nothing), a card
+    /// is Phai OS's own, and the one chosen (`card primary`) is framed in its intent's colour by `phai:os`.
+    #[test]
+    fn a_card_chosen_on_phai_os_s_own_look() {
+        let controls = [Control { kind: Kind::Panel, id: "a", text: "", bounds: [0, 0, 100, 60], anchor: LEFT | TOP, class: "card", image: "", font_size: 0, bold: false, on_click: "" }];
+        let form = Form { name: "f", title: "", size: [100, 60], controls: &controls };
+        let mut live = Live::default();
+        let rim = |live: &Live| {
+            let mut p = Paper::new(100, 60);
+            draw(&mut p, &form, Rect::new(0, 0, 100, 60), live, None);
+            p.at(50, 0)
+        };
+        let plain = rim(&live);
+        live.classes.insert("a".into(), "card primary".into());
+        let chosen = rim(&live);
+        let green = |c: u32| ((c >> 8) & 255) as i32 - ((c >> 16) & 255) as i32;
+        assert!(green(chosen) > 60 && green(chosen) > green(plain) + 40, "framed emerald: {chosen:08x} (was {plain:08x})");
     }
 
     /// A slider of class `slim` (Word's zoom): a thin line and a knob in the words' colour where its value is, no

@@ -123,6 +123,18 @@ pub trait Control: Copy {
     fn capture(self) -> bool {
         false
     }
+    /// Its classes, as the form gave them or [`Control::set_class`] since (`card primary`).
+    fn class(self) -> String {
+        let id = id_of(self.hwnd());
+        with_live(|l| l.classes.get(&id).cloned()).or_else(|| with_ctl(self.hwnd(), |c| c.class.trim().to_string())).unwrap_or_default()
+    }
+    /// Other classes for it while it is shown: its look is then what the theme says of them (phai-surface's
+    /// `Live::classes`), as on Windows.
+    fn set_class(self, classes: &str) {
+        let id = id_of(self.hwnd());
+        let k = classes.split_whitespace().collect::<Vec<_>>().join(" ");
+        with_live(|l| l.classes.insert(id, k));
+    }
 }
 
 macro_rules! control {
@@ -205,6 +217,12 @@ macro_rules! control {
             }
             pub fn capture(self) -> bool {
                 Control::capture(self)
+            }
+            pub fn class(self) -> String {
+                Control::class(self)
+            }
+            pub fn set_class(self, classes: &str) {
+                Control::set_class(self, classes)
             }
         }
     };
