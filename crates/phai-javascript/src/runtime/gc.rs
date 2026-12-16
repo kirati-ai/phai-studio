@@ -63,6 +63,10 @@ typed_ref!(
     /// A shape: the layout of an object's named properties (see shape.rs).
     ShapeRef
 );
+typed_ref!(
+    /// An environment record (9.1, vm/env.rs).
+    EnvRef
+);
 
 /// A Symbol's one field, [[Description]] (6.1.5).
 #[derive(Debug)]
@@ -79,6 +83,7 @@ pub(crate) enum Cell {
     BigInt(BigInt),
     Object(ObjectData),
     Shape(ShapeData),
+    Env(crate::vm::env::EnvData),
 }
 
 const NONE: u32 = u32::MAX;
@@ -319,6 +324,7 @@ fn cell_bytes(cell: &Cell) -> usize {
             Cell::BigInt(b) => b.bit_length() as usize / 8,
             Cell::Object(o) => o.owned_bytes(),
             Cell::Shape(s) => s.transitions.len() * 32,
+            Cell::Env(e) => e.owned_bytes(),
             Cell::Free(_) | Cell::Symbol(_) => 0,
         }
 }
@@ -336,6 +342,7 @@ impl Cell {
             }
             Cell::Object(o) => o.trace(out),
             Cell::Shape(s) => s.trace(out),
+            Cell::Env(e) => e.trace(out),
         }
     }
 }

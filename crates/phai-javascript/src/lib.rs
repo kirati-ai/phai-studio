@@ -27,6 +27,7 @@ pub mod regexp;
 pub mod runtime;
 pub mod token;
 pub mod unicode;
+pub mod vm;
 mod unicode_tables;
 
 pub use error::{Span, SyntaxError};

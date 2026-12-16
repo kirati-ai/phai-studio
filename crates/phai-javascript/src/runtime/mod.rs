@@ -21,6 +21,6 @@ pub mod string;
 pub mod value;
 
 pub use agent::{Agent, JsResult, NativeFn, OutOfMemory};
-pub use gc::{BigRef, Handle, Heap, ObjRef, RootId, ShapeRef, StrRef, SymRef};
+pub use gc::{BigRef, EnvRef, Handle, Heap, ObjRef, RootId, ShapeRef, StrRef, SymRef};
 pub use ops::PropertyDescriptor;
 pub use value::{PropertyKey, Value};
