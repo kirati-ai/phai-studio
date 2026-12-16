@@ -6,12 +6,14 @@ format = 1
 [form]
 name = "MainWindow"
 title = "สมุดบัญชี"
-size = [560, 400]
+size = [640, 560]
 
 [[menu]]
 label = "&แฟ้ม"
 items = [
+    { label = "เปิด...", id = "import_clicked", key = "Ctrl+O" },
     { label = "ส่งออก...", id = "export_clicked", key = "Ctrl+E" },
+    { label = "เลือกโฟลเดอร์...", id = "folder_clicked" },
     { separator = true },
     { label = "ออก", id = "exit_clicked" },
 ]

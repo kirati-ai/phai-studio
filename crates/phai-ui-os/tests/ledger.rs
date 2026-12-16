@@ -98,14 +98,14 @@ fn the_menu_bar_and_a_context_menu() {
     let form = *os.form();
     // the bar across the top, the form's controls under it, the window taller by it
     let bar = form.controls[0];
-    assert!(bar.is("menubar") && bar.bounds == [0, 0, 560, phai_ui::menu::BAR_H]);
+    assert!(bar.is("menubar") && bar.bounds == [0, 0, 640, phai_ui::menu::BAR_H]);
     assert_eq!(bar.text, "m0 | แฟ้ม\nm1 | มุมมอง", "Windows' & taken out");
-    assert_eq!(form.size, [560, 400 + phai_ui::menu::BAR_H]);
+    assert_eq!(form.size, [640, 560 + phai_ui::menu::BAR_H]);
     assert_eq!(form.get("pages").map(|c| c.bounds[1]), Some(8 + phai_ui::menu::BAR_H));
     let file = os.menu_named("m0").expect("the first menu");
     let ids: Vec<&str> = file.iter().map(|i| i.id.as_str()).collect();
-    assert_eq!(ids, ["export_clicked", "", "exit_clicked"], "a line between");
-    assert_eq!(file[0].keys, "Ctrl+E");
+    assert_eq!(ids, ["import_clicked", "export_clicked", "folder_clicked", "", "exit_clicked"], "a line between");
+    assert_eq!(file[1].keys, "Ctrl+E");
     let view = os.menu_named("m1").expect("the second");
     assert!(view[0].checked);
     assert_eq!(view[1].words, "ภาษา");
@@ -124,10 +124,10 @@ fn the_menu_bar_and_a_context_menu() {
     assert!(os.live().hidden.contains("status"), "its method ran");
     assert!(!os.menu_named("m1").unwrap()[0].checked, "check_on_click: the tick turned, the window told");
 
-    // its shortcut, from anywhere in the window
+    // its shortcut, from anywhere in the window (its save window cannot wait here: as cancelled)
     os.status_toggled_back();
     phai_ui::drawn::key(&mut os, phai_ui::drawn::Key::Ctrl('e', false), None);
-    assert_eq!(os.live().text["status"], "ส่งออก");
+    assert_eq!(os.live().text["status"], "ไม่ได้ส่งออก");
 
     // the right button on ฝาก 100: its context menu where it was pressed, after its Opening (ถอนคืน
     // greyed with nothing put in), the hidden row left out
@@ -307,4 +307,97 @@ fn a_real_window_on_its_own_thread() {
     });
     assert_eq!(ended, Ok(()));
     eprintln!("opened, used and closed in {:?}", started.elapsed());
+}
+
+/// Part `id` of the open dialog given words `words`, then told to the window as a change, as typing does.
+fn set_part(os: &mut phai_ui_os::Os, id: &str, words: &str) {
+    if let Some(phai_surface::DialogPartKind::Text(e)) = os.live_mut().dialog.as_mut().and_then(|d| d.part_mut(id)).map(|p| &mut p.kind) {
+        *e = phai_surface::Edit::new(words);
+    }
+    os.dialog_changed(id);
+}
+
+/// The open dialog answered with its button `id`, as a click on it.
+fn answer(os: &mut phai_ui_os::Os, id: &str) {
+    let d = os.live_mut().dialog.take().expect("a dialog open");
+    os.dialog_closed(id, d);
+}
+
+/// The lines of the open dialog's list of folders and files.
+fn listed(os: &phai_ui_os::Os) -> Vec<String> {
+    match os.live().dialog.as_ref().and_then(|d| d.part(phai_surface::folders::LIST)).map(|p| &p.kind) {
+        Some(phai_surface::DialogPartKind::List(l)) => l.combo.items.clone(),
+        _ => panic!("a window of files open"),
+    }
+}
+
+#[test]
+fn files_saved_and_opened_in_phai_s_window() {
+    use phai_surface::folders::{LIST, NAME, PATH};
+    let dir = std::env::temp_dir().join(format!("phai-ledger-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("เก่า")).unwrap();
+    std::fs::write(dir.join("โน้ต.txt"), "x").unwrap();
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let d2 = dir.clone();
+    phai_ui_os::run_with(move |os| {
+        let dir = d2;
+        click(os, "deposit");
+        // ส่งออก: the save window, its name offered; to the folder typed
+        phai_ui::drawn::key(os, phai_ui::drawn::Key::Ctrl('e', false), None);
+        assert!(os.waiting());
+        assert_eq!(os.live().dialog.as_ref().and_then(|d| d.text_of(NAME)).as_deref(), Some("บัญชี.csv"));
+        set_part(os, PATH, &dir.display().to_string());
+        assert_eq!(listed(os), ["เก่า/"], "the folder's folders; no .txt among the CSV files");
+        picture(os, "7-save");
+        answer(os, "ok");
+        assert!(!os.waiting());
+        assert_eq!(std::fs::read_to_string(dir.join("บัญชี.csv")).unwrap(), "ยอดคงเหลือ,100\n");
+        assert_eq!(os.live().text["status"], "ส่งออก บัญชี.csv");
+
+        // again: the file is there, asked before it is written over; No asks for the file again
+        phai_ui::drawn::key(os, phai_ui::drawn::Key::Ctrl('e', false), None);
+        assert_eq!(listed(os), ["เก่า/", "บัญชี.csv"], "it starts where the last file went");
+        set_part(os, NAME, "บัญชี");
+        answer(os, "ok");
+        assert_eq!(os.live().dialog.as_ref().map(|d| d.message.as_str()), Some("มีไฟล์ «บัญชี.csv» อยู่แล้ว เขียนทับไหม?"), "the kind's extension given");
+        phai_ui::drawn::key(os, phai_ui::drawn::Key::Escape, None);
+        assert!(os.waiting() && os.live().dialog.as_ref().is_some_and(|d| d.text_of(NAME).as_deref() == Some("บัญชี")), "asked again, its name kept");
+        answer(os, "cancel");
+        assert_eq!(os.live().text["status"], "ไม่ได้ส่งออก");
+
+        // เปิด: a click on the file names it; into a folder by its name
+        click(os, "deposit");
+        assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 200 บาท");
+        phai_ui::drawn::key(os, phai_ui::drawn::Key::Ctrl('o', false), None);
+        assert_eq!(listed(os), ["เก่า/", "บัญชี.csv"]);
+        if let Some(phai_surface::DialogPartKind::List(l)) = os.live_mut().dialog.as_mut().and_then(|d| d.part_mut(LIST)).map(|p| &mut p.kind) {
+            l.combo.chosen = Some(1);
+        }
+        os.dialog_changed(LIST);
+        assert_eq!(os.live().dialog.as_ref().and_then(|d| d.text_of(NAME)).as_deref(), Some("บัญชี.csv"));
+        picture(os, "8-open");
+        answer(os, "ok");
+        assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 100 บาท", "read back");
+        // a file that is not there: said, then asked again
+        phai_ui::drawn::key(os, phai_ui::drawn::Key::Ctrl('o', false), None);
+        set_part(os, NAME, "ไม่มี.csv");
+        answer(os, "ok");
+        assert_eq!(os.live().dialog.as_ref().map(|d| d.message.as_str()), Some("ไม่พบไฟล์ «ไม่มี.csv»"));
+        phai_ui::drawn::key(os, phai_ui::drawn::Key::Enter, None);
+        assert!(listed(os).contains(&"บัญชี.csv".to_string()), "the window of files again");
+        // a folder's name: gone into
+        set_part(os, NAME, "เก่า");
+        answer(os, "ok");
+        assert!(listed(os).is_empty(), "inside เก่า");
+        answer(os, "cancel");
+        assert!(!os.waiting());
+
+        // เลือกโฟลเดอร์
+        os.menu("folder_clicked");
+        set_part(os, PATH, &dir.join("เก่า").display().to_string());
+        answer(os, "ok");
+        assert_eq!(os.live().text["status"], dir.join("เก่า").display().to_string());
+    });
+    let _ = std::fs::remove_dir_all(&dir);
 }

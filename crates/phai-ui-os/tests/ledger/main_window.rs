@@ -23,7 +23,33 @@ impl MainWindowEvents for MainWindow {
     }
 
     fn export_clicked(&mut self, ui: &MainWindowUi) {
-        ui.status.set_part_text(0, "ส่งออก");
+        let Some(path) = ui.save_file("ตาราง CSV (*.csv)|*.csv|ทุกไฟล์|*.*", "บัญชี.csv") else {
+            ui.status.set_part_text(0, "ไม่ได้ส่งออก");
+            return;
+        };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match std::fs::write(&path, format!("ยอดคงเหลือ,{}\n", self.balance)) {
+            Ok(()) => ui.status.set_part_text(0, &tf("ส่งออก {0}", &[&name])),
+            Err(e) => ui.alert(&tf("บันทึกไม่ได้: {0}", &[&e])),
+        }
+    }
+
+    fn import_clicked(&mut self, ui: &MainWindowUi) {
+        let Some(path) = ui.open_file("ตาราง CSV (*.csv)|*.csv") else { return };
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        match text.trim().split_once(',').and_then(|(_, v)| v.trim().parse::<i64>().ok()) {
+            Some(v) => {
+                self.balance = v;
+                ui.balance.set_text(&tf("ยอดคงเหลือ {0} บาท", &[&self.balance]));
+            }
+            None => ui.alert("ไฟล์นี้ไม่ใช่สมุดบัญชี"),
+        }
+    }
+
+    fn folder_clicked(&mut self, ui: &MainWindowUi) {
+        if let Some(dir) = ui.choose_folder() {
+            ui.status.set_part_text(0, &dir.display().to_string());
+        }
     }
 
     fn exit_clicked(&mut self, ui: &MainWindowUi) {

@@ -300,6 +300,8 @@ pub struct Os {
     bar: Bar,
     /// Where the program's code runs: here, or on the program's own thread ([`run_with`]).
     link: Option<Link>,
+    /// The folders of the window open to find a file or folder in, looked through here.
+    folders: Option<Box<phai_surface::folders::Folders>>,
 }
 
 /// The window's end of the program's thread ([`run_with`]): what happened goes there with what the
@@ -324,8 +326,9 @@ enum Req {
 enum Resp {
     /// It ran what happened.
     Done(Did, Live),
-    /// Its code waits on the dialog it opened (`live.dialog`) for the answer.
-    Wait(Live),
+    /// Its code waits on the dialog it opened (`live.dialog`) for the answer; a window to find a file or
+    /// folder in is looked through by the window itself, with this.
+    Wait(Live, Option<Box<phai_surface::folders::Folders>>),
 }
 
 /// The program's thread's end of the link to its window, while the window runs on its own thread.
@@ -388,9 +391,16 @@ fn take_live() -> Live {
 /// the window's own thread: a test's [`Os::new`], a picture), or it closed before an answer. While it
 /// waits, nothing else of the program runs (its timers too wait).
 pub(crate) fn wait_for_answer(dialog: phai_surface::Dialog) -> Option<(String, phai_surface::Dialog)> {
+    wait_for_answer_in(dialog, None)
+}
+
+/// [`wait_for_answer`] for a window to find a file or folder in (its parts are [`phai_surface::folders`]'s):
+/// the window looks through the folders itself as they are clicked, the program's code waiting.
+pub(crate) fn wait_for_answer_in(dialog: phai_surface::Dialog, folders: Option<phai_surface::folders::Folders>) -> Option<(String, phai_surface::Dialog)> {
     let (to, from) = BACK.with(|b| b.borrow().as_ref().map(|b| (b.to.clone(), b.from.clone())))?;
     crate::os::form::with_live(|l| l.dialog = Some(dialog));
-    if to.send(Resp::Wait(take_live())).is_err() {
+    let folders = folders.map(Box::new);
+    if to.send(Resp::Wait(take_live(), folders.clone())).is_err() {
         return None;
     }
     loop {
@@ -401,7 +411,7 @@ pub(crate) fn wait_for_answer(dialog: phai_surface::Dialog) -> Option<(String, p
             }
             // the window asks nothing else while it waits; were it to, it is told the program still waits
             Ok(Req::Ev(_, live)) => {
-                if to.send(Resp::Wait(live)).is_err() {
+                if to.send(Resp::Wait(live, folders.clone())).is_err() {
                     return None;
                 }
             }
@@ -418,7 +428,7 @@ impl Os {
         let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
         let main = main_window();
         let bar = main.and_then(crate::os::menu::bar_if_changed).or_else(|| main.and_then(crate::os::menu::bar)).unwrap_or_default();
-        Os { form, live, busy, quit: false, bar, link: None }
+        Os { form, live, busy, quit: false, bar, link: None, folders: None }
     }
 
     /// Whether the program's code waits on the open dialog's answer (nothing else of it runs now).
@@ -469,9 +479,10 @@ impl Os {
                 self.live = live;
                 did
             }
-            Ok(Resp::Wait(live)) => {
+            Ok(Resp::Wait(live, folders)) => {
                 link.waiting = true;
                 self.live = live;
+                self.folders = folders;
                 Did { ran: true, ..Did::default() }
             }
             Err(_) => {
@@ -528,6 +539,7 @@ impl crate::drawn::Program for Os {
     fn dialog_closed(&mut self, id: &str, d: phai_surface::Dialog) {
         // the answer the program's code waits on; a dialog it did not wait on (a message with OK on a
         // window that cannot wait) is closed and that is all
+        self.folders = None;
         let Some(link) = self.link.as_mut().filter(|l| l.waiting) else { return };
         let live = std::mem::take(&mut self.live);
         if link.to.send(Req::Answer(id.to_string(), Box::new(d), live)).is_err() {
@@ -539,6 +551,12 @@ impl crate::drawn::Program for Os {
         self.quit |= did.quit;
         if let Some(bar) = &did.bar {
             self.bar = bar.clone();
+        }
+    }
+    fn dialog_changed(&mut self, id: &str) {
+        // a window to find a file in: into a folder clicked, up, a place, a kind of file, a new folder
+        if let (Some(f), Some(d)) = (self.folders.as_mut(), self.live.dialog.as_mut()) {
+            f.changed(d, id);
         }
     }
     fn menu_named(&self, name: &str) -> Option<Vec<phai_surface::MenuItem>> {

@@ -542,16 +542,26 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "        form::input_box(prompt, default)");
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w);
+    // On Linux Phai's own windows (phai-surface's), the same calls as on Windows; a page has no files.
+    let (open, save, folder) = if os {
+        (
+            "phai_ui::components::OpenFileDialog::new(self.hwnd, \"\", filter, \"\", \"\", false).show_dialog()",
+            "phai_ui::components::SaveFileDialog::new(self.hwnd, \"\", filter, \"\", \"\").show_dialog_named(name)",
+            "phai_ui::components::FolderBrowserDialog::new(self.hwnd, \"\", \"\").show_dialog()",
+        )
+    } else {
+        ("None", "None", "None")
+    };
     let _ = writeln!(w, "    pub fn open_file(&self, filter: &str) -> Option<std::path::PathBuf> {{");
-    let _ = writeln!(w, "        None");
+    let _ = writeln!(w, "        {open}");
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w);
     let _ = writeln!(w, "    pub fn save_file(&self, filter: &str, name: &str) -> Option<std::path::PathBuf> {{");
-    let _ = writeln!(w, "        None");
+    let _ = writeln!(w, "        {save}");
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w);
     let _ = writeln!(w, "    pub fn choose_folder(&self) -> Option<std::path::PathBuf> {{");
-    let _ = writeln!(w, "        None");
+    let _ = writeln!(w, "        {folder}");
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w);
     let _ = writeln!(w, "    pub fn alert(&self, text: &str) {{");
@@ -572,6 +582,11 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     for c in &shown {
         let text = c.text.as_deref().unwrap_or("");
         let words = if text.is_empty() || matches!(c.kind, Kind::Edit | Kind::Textarea | Kind::Rich | Kind::Masked | Kind::Number) { lit(text) } else { format!("t({})", lit(text)) };
+        // A file dialog on Linux is made as on Windows (no element: it opens over the window when asked).
+        if let Some(make) = crate::codegen::file_dialog(c, None).filter(|_| os) {
+            let _ = writeln!(w, "        let {} = {make};", c.id);
+            continue;
+        }
         // A context menu has no element: it opens over the control that has it.
         if c.kind == Kind::ContextMenu {
             let _ = writeln!(w, "        let {} = HWND::default();", c.id);
@@ -717,7 +732,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         let _ = writeln!(w, "            toolbar,");
     }
     for c in &shown {
-        if c.kind == Kind::Timer {
+        if c.kind == Kind::Timer || (os && matches!(c.kind, Kind::OpenFile | Kind::SaveFile | Kind::FolderDialog)) {
             let _ = writeln!(w, "            {},", c.id);
         } else {
             let _ = writeln!(w, "            {}: phai_ui::ctl::{}({}),", c.id, crate::codegen::ctl_type(c.kind), c.id);
@@ -729,7 +744,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "        }};");
     // The controls' methods.
     for c in &shown {
-        if c.kind == Kind::Timer {
+        if c.kind == Kind::Timer || (os && matches!(c.kind, Kind::OpenFile | Kind::SaveFile | Kind::FolderDialog)) {
             continue;
         }
         // Save or Reload for a bound grid, then the button's own method.

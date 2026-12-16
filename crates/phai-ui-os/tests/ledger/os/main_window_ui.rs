@@ -13,7 +13,9 @@ use phai_ui::win::HWND;
 pub const TEXTS: &[&str] = &[
     "สม\u{e38}ดบ\u{e31}ญช\u{e35}",
     "&แฟ\u{e49}ม",
+    "เป\u{e34}ด...",
     "ส\u{e48}งออก...",
+    "เล\u{e37}อกโฟลเดอร\u{e4c}...",
     "ออก",
     "ม\u{e38}มมอง",
     "แถบสถานะ",
@@ -52,7 +54,9 @@ pub struct MainWindowUi {
 pub trait MainWindowEvents {
     /// The window is made and about to show.
     fn loaded(&mut self, ui: &MainWindowUi) {}
+    fn import_clicked(&mut self, ui: &MainWindowUi) {}
     fn export_clicked(&mut self, ui: &MainWindowUi) {}
+    fn folder_clicked(&mut self, ui: &MainWindowUi) {}
     fn exit_clicked(&mut self, ui: &MainWindowUi) {}
     fn status_toggled(&mut self, ui: &MainWindowUi) {}
     fn thai_clicked(&mut self, ui: &MainWindowUi) {}
@@ -103,7 +107,9 @@ fn call_with<E: MainWindowEvents + 'static, A>(me: &Me<E>, f: impl Fn(&mut E, &M
 /// A menu item or toolbar button chosen: its method.
 fn chosen<E: MainWindowEvents + 'static>(me: &Me<E>) -> impl FnMut(&String) + 'static {
     call_with(me, |e: &mut E, ui: &MainWindowUi, id: &String| match id.as_str() {
+        "import_clicked" => e.import_clicked(ui),
         "export_clicked" => e.export_clicked(ui),
+        "folder_clicked" => e.folder_clicked(ui),
         "exit_clicked" => e.exit_clicked(ui),
         "status_toggled" => e.status_toggled(ui),
         "thai_clicked" => e.thai_clicked(ui),
@@ -197,15 +203,15 @@ impl MainWindowUi {
     }
 
     pub fn open_file(&self, filter: &str) -> Option<std::path::PathBuf> {
-        None
+        phai_ui::components::OpenFileDialog::new(self.hwnd, "", filter, "", "", false).show_dialog()
     }
 
     pub fn save_file(&self, filter: &str, name: &str) -> Option<std::path::PathBuf> {
-        None
+        phai_ui::components::SaveFileDialog::new(self.hwnd, "", filter, "", "").show_dialog_named(name)
     }
 
     pub fn choose_folder(&self) -> Option<std::path::PathBuf> {
-        None
+        phai_ui::components::FolderBrowserDialog::new(self.hwnd, "", "").show_dialog()
     }
 
     pub fn alert(&self, text: &str) {
@@ -218,25 +224,25 @@ impl MainWindowUi {
 
     fn make<E: MainWindowEvents + 'static>(main: bool, events: E) -> HWND {
         form::start();
-        let (hwnd, area) = form::window("MainWindow", t("สม\u{e38}ดบ\u{e31}ญช\u{e35}"), (560, 400), main);
+        let (hwnd, area) = form::window("MainWindow", t("สม\u{e38}ดบ\u{e31}ญช\u{e35}"), (640, 560), main);
         form::stack_when_narrow(area);
-        let pages = form::control(area, "tabs", "pages", "", "", Place { x: 8, y: 8, w: 544, h: 300, anchor: "left top right bottom", dock: "none", within: (560, 400), phone: "read" });
+        let pages = form::control(area, "tabs", "pages", "", "", Place { x: 8, y: 8, w: 544, h: 300, anchor: "left top right bottom", dock: "none", within: (640, 560), phone: "read" });
         form::set_tabs(pages, area, &[t("บ\u{e31}ญช\u{e35}"), t("ต\u{e31}\u{e49}งค\u{e48}า")]);
-        let balance = form::control(area, "label", "balance", "", t("ยอดคงเหล\u{e37}อ 0 บาท"), Place { x: 24, y: 48, w: 300, h: 28, anchor: "", dock: "none", within: (560, 400), phone: "read" });
+        let balance = form::control(area, "label", "balance", "", t("ยอดคงเหล\u{e37}อ 0 บาท"), Place { x: 24, y: 48, w: 300, h: 28, anchor: "", dock: "none", within: (640, 560), phone: "read" });
         form::set_page(balance, "pages", 0);
-        let deposit = form::control(area, "button", "deposit", "primary", t("ฝาก 100"), Place { x: 24, y: 84, w: 120, h: 34, anchor: "", dock: "none", within: (560, 400), phone: "read" });
+        let deposit = form::control(area, "button", "deposit", "primary", t("ฝาก 100"), Place { x: 24, y: 84, w: 120, h: 34, anchor: "", dock: "none", within: (640, 560), phone: "read" });
         form::set_page(deposit, "pages", 0);
         let deposit_menu = HWND::default();
-        let dark = form::control(area, "checkbox", "dark", "", t("ธ\u{e35}มม\u{e37}ด"), Place { x: 24, y: 48, w: 200, h: 26, anchor: "", dock: "none", within: (560, 400), phone: "read" });
+        let dark = form::control(area, "checkbox", "dark", "", t("ธ\u{e35}มม\u{e37}ด"), Place { x: 24, y: 48, w: 200, h: 26, anchor: "", dock: "none", within: (640, 560), phone: "read" });
         form::set_page(dark, "pages", 1);
-        let account = form::control(area, "label", "account", "", t("บ\u{e31}ญช\u{e35}หล\u{e31}ก"), Place { x: 24, y: 84, w: 300, h: 28, anchor: "", dock: "none", within: (560, 400), phone: "read" });
+        let account = form::control(area, "label", "account", "", t("บ\u{e31}ญช\u{e35}หล\u{e31}ก"), Place { x: 24, y: 84, w: 300, h: 28, anchor: "", dock: "none", within: (640, 560), phone: "read" });
         form::set_page(account, "pages", 1);
-        let rename = form::control(area, "button", "rename", "", t("เปล\u{e35}\u{e48}ยนช\u{e37}\u{e48}อ"), Place { x: 24, y: 120, w: 140, h: 34, anchor: "", dock: "none", within: (560, 400), phone: "read" });
+        let rename = form::control(area, "button", "rename", "", t("เปล\u{e35}\u{e48}ยนช\u{e37}\u{e48}อ"), Place { x: 24, y: 120, w: 140, h: 34, anchor: "", dock: "none", within: (640, 560), phone: "read" });
         form::set_page(rename, "pages", 1);
-        let settings = form::control(area, "button", "settings", "", t("ต\u{e31}\u{e49}งค\u{e48}า"), Place { x: 8, y: 316, w: 140, h: 34, anchor: "left bottom", dock: "none", within: (560, 400), phone: "read" });
-        let status = form::control(area, "statusbar", "status", "", t("พร\u{e49}อม"), Place { x: 0, y: 0, w: 0, h: 26, anchor: "", dock: "bottom", within: (560, 400), phone: "read" });
+        let settings = form::control(area, "button", "settings", "", t("ต\u{e31}\u{e49}งค\u{e48}า"), Place { x: 8, y: 316, w: 140, h: 34, anchor: "left bottom", dock: "none", within: (640, 560), phone: "read" });
+        let status = form::control(area, "statusbar", "status", "", t("พร\u{e49}อม"), Place { x: 0, y: 0, w: 0, h: 26, anchor: "", dock: "bottom", within: (640, 560), phone: "read" });
         let me: Me<E> = Rc::new(OnceCell::new());
-        let menus = vec![phai_ui::menu::Menu { label: t("&แฟ\u{e49}ม"), items: vec![phai_ui::menu::Item { id: "export_clicked", label: t("ส\u{e48}งออก..."), key: "Ctrl+E", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "exit_clicked", label: t("ออก"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Menu { label: t("ม\u{e38}มมอง"), items: vec![phai_ui::menu::Item { id: "status_toggled", label: t("แถบสถานะ"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "", label: t("ภาษา"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![phai_ui::menu::Item { id: "thai_clicked", label: t("ไทย"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "english_clicked", label: t("English"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }] }];
+        let menus = vec![phai_ui::menu::Menu { label: t("&แฟ\u{e49}ม"), items: vec![phai_ui::menu::Item { id: "import_clicked", label: t("เป\u{e34}ด..."), key: "Ctrl+O", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "export_clicked", label: t("ส\u{e48}งออก..."), key: "Ctrl+E", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "folder_clicked", label: t("เล\u{e37}อกโฟลเดอร\u{e4c}..."), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "exit_clicked", label: t("ออก"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }, phai_ui::menu::Menu { label: t("ม\u{e38}มมอง"), items: vec![phai_ui::menu::Item { id: "status_toggled", label: t("แถบสถานะ"), key: "", glyph: 0, checked: true, check_on_click: true, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "", label: t("ภาษา"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![phai_ui::menu::Item { id: "thai_clicked", label: t("ไทย"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "english_clicked", label: t("English"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }] }] }];
         phai_ui::menu::shortcuts(hwnd, &menus, chosen(&me));
         phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));
         let ui = MainWindowUi {

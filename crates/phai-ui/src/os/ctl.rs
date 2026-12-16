@@ -5,6 +5,8 @@
 use crate::os::form::{ctl_of, rows, with_ctl, with_live, WORLD};
 use crate::os::win::HWND;
 
+pub use crate::os::components::{FolderBrowserDialog, OpenFileDialog, SaveFileDialog};
+
 /// Whether a kind is typed into (its words are what is typed).
 fn typed_in(kind: &str) -> bool {
     matches!(kind, "edit" | "textarea" | "richtext" | "masked" | "number")

@@ -127,15 +127,15 @@ impl MainWindowUi {
     }
 
     pub fn open_file(&self, filter: &str) -> Option<std::path::PathBuf> {
-        None
+        phai_ui::components::OpenFileDialog::new(self.hwnd, "", filter, "", "", false).show_dialog()
     }
 
     pub fn save_file(&self, filter: &str, name: &str) -> Option<std::path::PathBuf> {
-        None
+        phai_ui::components::SaveFileDialog::new(self.hwnd, "", filter, "", "").show_dialog_named(name)
     }
 
     pub fn choose_folder(&self) -> Option<std::path::PathBuf> {
-        None
+        phai_ui::components::FolderBrowserDialog::new(self.hwnd, "", "").show_dialog()
     }
 
     pub fn alert(&self, text: &str) {

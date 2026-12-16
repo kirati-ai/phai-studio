@@ -73,6 +73,21 @@ fn dock_code(c: &Control) -> &'static str {
 }
 
 /// A property of words as the generated code has it: `t("...")`, or `""` for none.
+/// A file dialog component's making (`phai_ui::ctl::OpenFileDialog::new(hwnd, ...)`), the same for Windows and
+/// Linux; `id`: its number on the form, for its FileOk (None: no FileOk). None for any other kind.
+pub(crate) fn file_dialog(c: &Control, id: Option<&str>) -> Option<String> {
+    let with_id = match id {
+        Some(id) if c.events.contains_key("file_ok") => format!(".with_id({id})"),
+        _ => String::new(),
+    };
+    Some(match c.kind {
+        Kind::OpenFile => format!("phai_ui::ctl::OpenFileDialog::new(hwnd, {}, {}, {}, {}, {}){with_id}", words(c, "title"), words(c, "filter"), lit(c.word("initial_directory").unwrap_or("")), lit(c.word("default_ext").unwrap_or("")), c.flag("multiselect", false)),
+        Kind::SaveFile => format!("phai_ui::ctl::SaveFileDialog::new(hwnd, {}, {}, {}, {}){with_id}", words(c, "title"), words(c, "filter"), lit(c.word("initial_directory").unwrap_or("")), lit(c.word("default_ext").unwrap_or(""))),
+        Kind::FolderDialog => format!("phai_ui::ctl::FolderBrowserDialog::new(hwnd, {}, {})", words(c, "title"), lit(c.word("initial_directory").unwrap_or(""))),
+        _ => return None,
+    })
+}
+
 fn words(c: &Control, name: &str) -> String {
     match c.word(name).filter(|s| !s.is_empty()) {
         Some(s) => format!("t({})", lit(s)),
@@ -855,9 +870,7 @@ pub fn generate(f: &FormFile, opts: &Options) -> String {
             Kind::Link => format!("phai_ui::extra::link_label(hwnd, {text}, {id}, {font})"),
             Kind::Masked => format!("phai_ui::extra::masked(hwnd, {}, {}, {id}, {font})", lit(c.word("mask").unwrap_or("")), lit(&text_of(c))),
             Kind::Calendar => format!("phai_ui::extra::calendar(hwnd, {id}, {font})"),
-            Kind::OpenFile => format!("phai_ui::ctl::OpenFileDialog::new(hwnd, {}, {}, {}, {}, {}){}", words(c, "title"), words(c, "filter"), lit(c.word("initial_directory").unwrap_or("")), lit(c.word("default_ext").unwrap_or("")), c.flag("multiselect", false), if c.events.contains_key("file_ok") { format!(".with_id({id})") } else { String::new() }),
-            Kind::SaveFile => format!("phai_ui::ctl::SaveFileDialog::new(hwnd, {}, {}, {}, {}){}", words(c, "title"), words(c, "filter"), lit(c.word("initial_directory").unwrap_or("")), lit(c.word("default_ext").unwrap_or("")), if c.events.contains_key("file_ok") { format!(".with_id({id})") } else { String::new() }),
-            Kind::FolderDialog => format!("phai_ui::ctl::FolderBrowserDialog::new(hwnd, {}, {})", words(c, "title"), lit(c.word("initial_directory").unwrap_or(""))),
+            Kind::OpenFile | Kind::SaveFile | Kind::FolderDialog => file_dialog(c, Some(&id.to_string())).unwrap_or_default(),
             Kind::Split => {
                 let (vertical, d) = c.split_bar();
                 format!("phai_ui::split::split(hwnd, {id}, {vertical}, {d})")

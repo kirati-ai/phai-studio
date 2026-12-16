@@ -30,6 +30,10 @@ pub const PATH: &str = "fold_path";
 pub const LIST: &str = "fold_list";
 pub const NEW_NAME: &str = "fold_new_name";
 pub const NEW: &str = "fold_new";
+/// A file's name (a window to open or save a file: [`Folders::for_files`]).
+pub const NAME: &str = "fold_name";
+/// The kinds of file shown (`ข้อความ (*.txt)`, `ทุกไฟล์`).
+pub const KIND: &str = "fold_kind";
 
 /// The most folders shown at once.
 pub const MOST: usize = 2000;
@@ -48,15 +52,35 @@ pub struct Folders {
     pub places: Vec<(String, PathBuf)>,
     /// A word on what happened (cannot be read, cut to MOST, a name refused); empty: nothing.
     pub note: String,
+    /// A window to open or save a file ([`Folders::for_files`]): its files are shown after its folders.
+    pub with_files: bool,
+    /// The files of the folder shown of the kind chosen (sorted, at most [`MOST`]); none without `with_files`.
+    pub files: Vec<PathBuf>,
+    /// The kinds of file to choose among: (words, patterns such as `*.txt`, `*.*`); none: every file.
+    pub kinds: Vec<(String, Vec<String>)>,
+    /// The kind chosen (of `kinds`).
+    pub kind: usize,
 }
 
 impl Folders {
     /// Looking in `dir` (the nearest folder above it that is there; the home folder when none is).
     pub fn new(dir: &Path) -> Folders {
         let places = places();
-        let mut f = Folders { dir: PathBuf::new(), subs: Vec::new(), places, note: String::new() };
+        let mut f = Folders { dir: PathBuf::new(), subs: Vec::new(), places, note: String::new(), with_files: false, files: Vec::new(), kinds: Vec::new(), kind: 0 };
         let start = dir.ancestors().find(|a| !a.as_os_str().is_empty() && a.is_dir()).map(Path::to_path_buf).or_else(home).unwrap_or_else(std::env::temp_dir);
         f.go(&start);
+        f
+    }
+
+    /// A window to open or save a file, looking in `dir` (as [`Folders::new`]): its folders, then its files
+    /// of the first of `kinds` ((words, patterns `*.txt;*.md`); none: every file); a click on a folder goes
+    /// into it, on a file puts its name in the name's line ([`NAME`]), where one is typed too.
+    pub fn for_files(dir: &Path, kinds: &[(String, String)]) -> Folders {
+        let mut f = Folders::new(dir);
+        f.with_files = true;
+        f.kinds = kinds.iter().map(|(w, p)| (w.clone(), p.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())).filter(|(_, p): &(String, Vec<String>)| !p.is_empty()).collect();
+        let d = f.dir.clone();
+        f.go(&d);
         f
     }
 
@@ -70,6 +94,14 @@ impl Folders {
         let (subs, note) = list(dir);
         self.subs = subs;
         self.note = note;
+        if self.with_files {
+            let patterns = self.kinds.get(self.kind).map(|k| k.1.clone()).unwrap_or_default();
+            let (files, note) = list_files(dir, &patterns);
+            self.files = files;
+            if self.note.is_empty() {
+                self.note = note;
+            }
+        }
         true
     }
 
@@ -98,29 +130,71 @@ impl Folders {
         self.go(&p)
     }
 
-    /// The window's rows: places and ขึ้นไป; the folder; its folders; a new folder.
+    /// The window's rows: places and ขึ้นไป; the folder; its folders; a new folder. A window for files
+    /// ([`Folders::for_files`]): its folders and files, then the file's name (`name` to begin with) and kind.
     pub fn rows(&self) -> Vec<Vec<Part>> {
+        self.rows_named("")
+    }
+
+    /// [`Folders::rows`] with `name` in the file's name line to begin with.
+    pub fn rows_named(&self, name: &str) -> Vec<Vec<Part>> {
+        self.rows_fit(name, if self.with_files { 8 } else { 6 }, true)
+    }
+
+    /// [`Folders::rows_named`] with `list_rows` rows of the list shown (at least 2: a window that must fit a
+    /// small form), and the new folder's row or not (a window to open a file makes none).
+    pub fn rows_fit(&self, name: &str, list_rows: usize, new_folder: bool) -> Vec<Vec<Part>> {
         let names: Vec<&str> = self.places.iter().map(|p| p.0.as_str()).collect();
         let at = self.places.iter().position(|p| p.1 == self.dir);
         let items = self.items();
-        vec![
+        let mut rows = vec![
             vec![Part::choice(PLACES, "ไปที่", &names, at).weight(3), Part::button(UP, "ขึ้นไปหนึ่งระดับ")],
             vec![Part::text(PATH, "โฟลเดอร์", &self.dir.display().to_string())],
-            vec![Part::list(LIST, &self.list_label(), items, None, 6, false)],
-            vec![Part::text(NEW_NAME, "โฟลเดอร์ใหม่", "").weight(3), Part::button(NEW, "สร้างโฟลเดอร์")],
-        ]
+            vec![Part::list(LIST, &self.list_label(), items, None, list_rows.max(2), false)],
+        ];
+        if self.with_files {
+            let kinds: Vec<&str> = self.kinds.iter().map(|k| k.0.as_str()).collect();
+            let mut row = vec![Part::text(NAME, "ชื่อไฟล์", name).weight(3)];
+            if !kinds.is_empty() {
+                row.push(Part::choice(KIND, "ชนิด", &kinds, Some(self.kind.min(kinds.len() - 1))).weight(2));
+            }
+            rows.push(row);
+        }
+        if new_folder {
+            rows.push(vec![Part::text(NEW_NAME, "โฟลเดอร์ใหม่", "").weight(3), Part::button(NEW, "สร้างโฟลเดอร์")]);
+        }
+        rows
     }
 
+    /// The list's lines: each folder (with `/` after it in a window for files, so it reads as one), then the
+    /// files.
     fn items(&self) -> Vec<String> {
-        self.subs.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())).collect()
+        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+        let mark = if self.with_files { "/" } else { "" };
+        self.subs.iter().map(|p| format!("{}{mark}", name(p))).chain(self.files.iter().map(name)).collect()
     }
 
     fn list_label(&self) -> String {
+        let what = if self.with_files { "โฟลเดอร์และไฟล์ในนี้ (คลิกโฟลเดอร์เพื่อเข้าไป)" } else { "โฟลเดอร์ในนี้ (คลิกเพื่อเข้าไป)" };
         if self.note.is_empty() {
-            "โฟลเดอร์ในนี้ (คลิกเพื่อเข้าไป)".into()
+            what.into()
+        } else if self.with_files {
+            format!("ในนี้: {}", self.note)
         } else {
             format!("โฟลเดอร์ในนี้: {}", self.note)
         }
+    }
+
+    /// The file chosen in a window for files: the name typed (or clicked) in the folder shown, or the
+    /// whole path typed; None while no name is given.
+    pub fn file(&self, d: &Dialog) -> Option<PathBuf> {
+        let name = d.text_of(NAME).unwrap_or_default();
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let p = Path::new(name);
+        Some(if p.is_absolute() { p.to_path_buf() } else { self.chosen(d).join(p) })
     }
 
     /// A part of `d` changed (or was pressed): true when it was one of these, the window shown again.
@@ -135,9 +209,22 @@ impl Folders {
                 self.up();
             }
             LIST => {
-                if let Some(p) = d.chosen(LIST).and_then(|i| self.subs.get(i)).cloned() {
+                let i = d.chosen(LIST);
+                if let Some(p) = i.and_then(|i| self.subs.get(i)).cloned() {
                     self.go(&p);
+                } else if let Some(f) = i.and_then(|i| i.checked_sub(self.subs.len())).and_then(|i| self.files.get(i)) {
+                    // a file: its name in the name's line, the list as it is
+                    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    if let Some(PartKind::Text(e)) = d.part_mut(NAME).map(|p| &mut p.kind) {
+                        *e = crate::Edit::new(name);
+                    }
+                    return true;
                 }
+            }
+            KIND => {
+                self.kind = d.chosen(KIND).unwrap_or(0);
+                let dir = self.dir.clone();
+                self.go(&dir);
             }
             PATH => {
                 // only a folder typed whole is gone to; anything else waits (it may be a file's name)
@@ -333,6 +420,53 @@ pub fn compare_names(a: &str, b: &str) -> Ordering {
 
 /// A folder's folders, in the Thai dictionary's order ([`compare_names`]), hidden ones left out, at most [`MOST`]; and a word
 /// when it could not be read or was cut.
+/// The files of `dir` whose names fit one of `patterns` (`*.txt`, `*.*`, `report-??.csv`; letters of
+/// either case alike; none: every file), not hidden, sorted as [`compare_names`], at most [`MOST`] (saying
+/// so). A folder that cannot be read: none, saying so.
+pub fn list_files(dir: &Path, patterns: &[String]) -> (Vec<PathBuf>, String) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return (Vec::new(), "อ่านโฟลเดอร์นี้ไม่ได้".into()) };
+    let mut files: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .filter(|e| !hidden(e))
+        .filter(|e| e.path().is_file())
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(n, _)| patterns.is_empty() || patterns.iter().any(|p| fits(n, p)))
+        .collect();
+    files.sort_by(|a, b| compare_names(&a.0, &b.0));
+    let note = if files.len() > MOST { format!("แสดง {MOST} ไฟล์แรกจาก {}", files.len()) } else { String::new() };
+    files.truncate(MOST);
+    (files.into_iter().map(|s| s.1).collect(), note)
+}
+
+/// Whether file name `name` fits `pattern`: `*` any letters, `?` one, the rest as it is, either case;
+/// `*.*` every name (with a dot or not, as Windows reads it). Worked through without going back more than
+/// once per `*`, so a long name and many stars stay quick.
+pub fn fits(name: &str, pattern: &str) -> bool {
+    if pattern == "*" || pattern == "*.*" {
+        return true;
+    }
+    let n: Vec<char> = name.to_lowercase().chars().collect();
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let (mut i, mut j) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while i < n.len() {
+        if j < p.len() && (p[j] == '?' || p[j] == n[i]) {
+            i += 1;
+            j += 1;
+        } else if j < p.len() && p[j] == '*' {
+            star = Some((j, i));
+            j += 1;
+        } else if let Some((sj, si)) = star {
+            j = sj + 1;
+            i = si + 1;
+            star = Some((sj, si + 1));
+        } else {
+            return false;
+        }
+    }
+    p[j..].iter().all(|c| *c == '*')
+}
+
 pub fn list(dir: &Path) -> (Vec<PathBuf>, String) {
     let Ok(rd) = std::fs::read_dir(dir) else { return (Vec::new(), "อ่านโฟลเดอร์นี้ไม่ได้".into()) };
     let mut subs: Vec<(String, PathBuf)> = rd
@@ -373,6 +507,74 @@ mod tests {
             page = page.row(r);
         }
         Dialog::with_pages("บันทึก", vec![page], 560, "ยกเลิก", "บันทึก")
+    }
+
+    /// A window to open or save a file: the folders (each with `/`), then the files of the kind chosen; a
+    /// click on a file names it, on a folder goes in; another kind lists its files; the file is the folder
+    /// shown and the name, or a whole path typed.
+    #[test]
+    fn a_file_is_found_by_looking() {
+        let root = std::env::temp_dir().join(format!("phai-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("งาน")).unwrap();
+        for f in ["ข.txt", "a.TXT", "c.md", ".ซ่อน.txt"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        std::fs::write(root.join("งาน").join("in.txt"), "x").unwrap();
+        let kinds = [("ข้อความ (*.txt)".to_string(), "*.txt".to_string()), ("ทุกไฟล์".to_string(), "*.*".to_string()), ("bad".to_string(), " ; ".to_string())];
+        let mut f = Folders::for_files(&root, &kinds);
+        assert_eq!(f.kinds.len(), 2, "a kind with no pattern left out");
+        let page = f.rows_named("ใหม่.txt").into_iter().fold(Page::new("เปิด"), |p, r| p.row(r));
+        let mut d = Dialog::with_pages("เปิด", vec![page], 560, "ยกเลิก", "เปิด");
+        let names = |d: &Dialog| match &d.part(LIST).map(|p| &p.kind) {
+            Some(PartKind::List(l)) => l.combo.items.clone(),
+            _ => vec![],
+        };
+        assert_eq!(names(&d), ["งาน/", "a.TXT", "ข.txt"], "folders first, either case, no hidden file, no .md");
+        assert_eq!(f.file(&d), Some(root.join("ใหม่.txt")), "the name to begin with");
+        let choose = |d: &mut Dialog, id: &str, i: usize| match d.part_mut(id).map(|p| &mut p.kind) {
+            Some(PartKind::List(l)) => l.combo.chosen = Some(i),
+            Some(PartKind::Choice(c)) => c.chosen = Some(i),
+            _ => panic!("{id}"),
+        };
+        // a click on a file: its name
+        choose(&mut d, LIST, 2);
+        assert!(f.changed(&mut d, LIST));
+        assert_eq!(d.text_of(NAME).as_deref(), Some("ข.txt"));
+        assert_eq!(f.file(&d), Some(root.join("ข.txt")));
+        // every file
+        choose(&mut d, KIND, 1);
+        assert!(f.changed(&mut d, KIND));
+        assert_eq!(names(&d), ["งาน/", "a.TXT", "c.md", "ข.txt"]);
+        // into the folder
+        choose(&mut d, LIST, 0);
+        assert!(f.changed(&mut d, LIST));
+        assert_eq!((f.dir.clone(), names(&d)), (root.join("งาน"), vec!["in.txt".to_string()]));
+        assert_eq!(f.file(&d), Some(root.join("งาน").join("ข.txt")), "the name kept, in the folder shown");
+        // a whole path typed
+        if let Some(PartKind::Text(e)) = d.part_mut(NAME).map(|p| &mut p.kind) {
+            *e = crate::Edit::new(root.join("c.md").display().to_string());
+        }
+        assert_eq!(f.file(&d), Some(root.join("c.md")));
+        if let Some(PartKind::Text(e)) = d.part_mut(NAME).map(|p| &mut p.kind) {
+            *e = crate::Edit::new("   ");
+        }
+        assert_eq!(f.file(&d), None, "no name: no file");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Names fit patterns as Windows' file windows read them.
+    #[test]
+    fn names_fit_patterns() {
+        assert!(fits("Report.TXT", "*.txt") && fits("a.b.txt", "*.txt") && fits("noext", "*.*") && fits("x", "*"));
+        assert!(fits("report-07.csv", "report-??.csv") && !fits("report-7.csv", "report-??.csv"));
+        assert!(!fits("a.txt.bak", "*.txt") && !fits("txt", "*.txt"));
+        assert!(fits("ภาพ.PNG", "*.png") && fits("abc", "a*b*c") && !fits("abd", "a*b*c"));
+        // many stars over a long name: quick
+        let long = "a".repeat(5000);
+        let t = std::time::Instant::now();
+        assert!(!fits(&long, "*a*a*a*a*a*a*a*b"));
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
     }
 
     /// Looking: into a folder by a click, up, to a place, to a folder typed; a new folder made and gone into;

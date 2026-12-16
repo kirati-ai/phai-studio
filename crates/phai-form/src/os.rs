@@ -33,6 +33,9 @@ pub fn on_os(kind: Kind) -> bool {
             | Kind::Timer
             | Kind::Tabs
             | Kind::ContextMenu
+            | Kind::OpenFile
+            | Kind::SaveFile
+            | Kind::FolderDialog
     )
 }
 
