@@ -328,6 +328,7 @@ fn main() {
     }
 
     // SpiderMonkey, run by run.
+    let mut ahead_list: Vec<String> = Vec::new();
     if let Some(sm) = read_spidermonkey(Path::new(&sm_file)) {
         let (mut both, mut behind, mut ahead, mut sm_pass) = (0, 0, 0, 0);
         for r in &records {
@@ -342,7 +343,10 @@ fn main() {
             match (smp, ours) {
                 (true, true) => both += 1,
                 (true, false) => behind += 1,
-                (false, true) => ahead += 1,
+                (false, true) => {
+                    ahead += 1;
+                    ahead_list.push(format!("AHEAD\t{}\t{}", r.path, if r.strict { "strict" } else { "sloppy" }));
+                }
                 _ => {}
             }
         }
@@ -352,7 +356,8 @@ fn main() {
         );
     }
     if let Some(f) = fails {
-        let mut text = String::new();
+        let mut text = ahead_list.join("\n");
+        text.push('\n');
         for r in &records {
             let (kind, m) = match &r.outcome {
                 Outcome::Fail(m) => ("FAIL", m.as_str()),
