@@ -451,3 +451,15 @@ fn a_replaced_item_stretched_in_both_axes_fills_its_area() {
     let l = t.layout800();
     assert_eq!((l.r(c).2, l.r(c).3), (100.0, 100.0));
 }
+
+#[test]
+fn a_percentage_item_with_text_in_an_auto_row_leaves_the_baseline() {
+    // WPT grid-baseline-align-cycles-001: `height: 20%` with a line of text, in an auto row:
+    // excluded all the same (only flexible rows with fixed minimums keep such an item).
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::MaxContent, height: Size::px(100), align_items: SelfAlignment::new(SelfPosition::Baseline), ..g(&[tp(50), tp(50)], &[TrackSize::AUTO]) });
+    let a = text_item(&mut t, gid, Style { height: Size::percent(20.0), ..Style::default() }, 20, 20, 20);
+    text_item(&mut t, gid, Style::default(), 80, 80, 80);
+    let l = t.layout800();
+    assert_eq!(l.r(a).1, 0.0);
+}

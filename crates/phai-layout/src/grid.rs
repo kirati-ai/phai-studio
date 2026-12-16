@@ -2433,21 +2433,27 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         };
         let wm = self.g[gi].wm;
         let r = self.measure_block(gi, i, false);
-        // An item whose block size is a percentage of rows that are not all fixed, and whose
-        // baseline is its box's edge (synthesized: no line of its own, or a last baseline),
-        // hangs its baseline on the rows that hang on it: it does not take part (css-align-3
-        // §9.3 "cyclic dependency"; WPT grid-self-baseline-not-applied-if-sizing-cyclic-
-        // dependency-001). A first baseline from its own first line does not move with its size,
-        // so that item stays in (-003).
+        // An item whose block size is a percentage of its rows hangs its size on rows that may
+        // hang on its baseline (css-align-3 §9.3 "cyclic dependency"): with an intrinsic row
+        // (an intrinsic minimum or maximum) it does not take part (WPT
+        // grid-baseline-align-cycles-001, ...-sizing-cyclic-dependency-001); with flexible rows
+        // of fixed minimums only when its baseline is its box's edge (synthesized, or a last
+        // baseline), a first line's baseline not moving with its size (-003 keeps it).
         let block = LogicalSizing::from_style(st, wm).block;
-        if matches!(block, Size::Percent(_) | Size::Calc(..)) && (last || r.fragment.first_baseline.is_none()) {
+        if matches!(block, Size::Percent(_) | Size::Calc(..)) {
             let (s, e) = it.area[ROW];
             let gr = &self.g[gi];
-            let fixed = (s..e).all(|t| {
+            let mut intrinsic = false;
+            let mut flexible = false;
+            for t in s..e {
                 let tr = Track::new(gr.track_size(ROW, t), None);
-                matches!(tr.max, MaxFn::Fixed(_)) && matches!(tr.min, MinFn::Fixed(_))
-            });
-            if !fixed {
+                match (tr.min, tr.max) {
+                    (MinFn::Fixed(_), MaxFn::Fixed(_)) => {}
+                    (MinFn::Fixed(_), MaxFn::Fr(_)) => flexible = true,
+                    _ => intrinsic = true,
+                }
+            }
+            if intrinsic || (flexible && (last || r.fragment.first_baseline.is_none())) {
                 return None;
             }
         }
