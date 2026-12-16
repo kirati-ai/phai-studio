@@ -26,6 +26,15 @@ fn differ(got: &[u8], want: &[u8]) -> (usize, usize, u8) {
 }
 
 fn check(files: &[(&str, (usize, usize, u8))]) {
+    check_with(files, decode)
+}
+
+/// High dynamic range clipped at white, as Windows shows most of it.
+fn clipped(b: &[u8]) -> Result<phai_image::Image, phai_image::Error> {
+    phai_image::jxr::decode_hdr(b, usize::MAX, phai_image::jxr::Hdr::Clip)
+}
+
+fn check_with(files: &[(&str, (usize, usize, u8))], decode: fn(&[u8]) -> Result<phai_image::Image, phai_image::Error>) {
     let mut wrong = Vec::new();
     for &(file, most) in files {
         let want = data(&format!("{}.rgba", file.replace('.', "_")));
@@ -216,7 +225,7 @@ fn hdr_as_windows_shows_it() {
         .map(|n| format!("w_hdr_{n}.jxr"))
         .collect();
     let list: Vec<(&str, (usize, usize, u8))> = files.iter().map(|f| (f.as_str(), (0, usize::MAX, 1))).collect();
-    check(&list);
+    check_with(&list, clipped);
 }
 
 /// Windows tone maps 4-channel float and half (64bppRGBAHalf, 128bppRGBFloat...) by the picture
@@ -315,4 +324,41 @@ fn ycc_takes_the_files_matrix() {
     assert_eq!(decode(&with_ptm([2, 2, 2, 1])).unwrap().rgba, default.rgba, "unspecified is the default");
     assert_ne!(decode(&with_ptm([1, 1, 1, 0])).unwrap().rgba, default.rgba);
     assert!(decode(&with_ptm([9, 16, 10, 0])).is_err());
+}
+
+/// Tone mapping (the default): a picture no brighter than white is as clipped; one brighter keeps
+/// everything below the knee as it was, keeps its hues, and keeps its highlights apart where
+/// clipping makes them one white.
+#[test]
+fn hdr_tone_mapped_keeps_the_highlights() {
+    // w_float.jxr is the photo in 0..1: nothing changes
+    let f = data("w_float.jxr");
+    assert_eq!(decode(&f).unwrap().rgba, clipped(&f).unwrap().rgba);
+    for name in ["w_hdr_half_rgb.jxr", "w_hdr_float_rgba.jxr", "w_hdr_fixed32_rgb.jxr", "w_hdr_rgbe.jxr", "w_hdr_float_prgba.jxr", "w_hdr_half_gray.jxr"] {
+        let b = data(name);
+        let (tone, clip) = (decode(&b).unwrap().rgba, clipped(&b).unwrap().rgba);
+        let (mut white_t, mut white_c) = (0, 0);
+        let (mut colours_t, mut colours_c) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        for (t, c) in tone.chunks(4).zip(clip.chunks(4)) {
+            assert_eq!(t[3], c[3], "{name}: alpha");
+            // below the knee (sRGB 225) in every channel: as it was
+            if c[..3].iter().all(|&v| v < 224) {
+                assert_eq!(&t[..3], &c[..3], "{name}");
+            }
+            // never brighter than clipped, and the brightest channel stays the brightest
+            assert!(t[..3].iter().zip(&c[..3]).all(|(a, b)| a <= b), "{name}: {t:?} {c:?}");
+            let top = |p: &[u8]| (0..3).max_by_key(|&k| p[k]).unwrap();
+            // (where clipping kept every channel, so which is brightest is still known)
+            if c[..3].iter().all(|&v| v < 255) {
+                assert_eq!(t[top(c)], *t[..3].iter().max().unwrap(), "{name}: hue {t:?} {c:?}");
+            }
+            white_t += t[..3].iter().filter(|&&v| v == 255).count();
+            white_c += c[..3].iter().filter(|&&v| v == 255).count();
+            colours_t.insert([t[0], t[1], t[2]]);
+            colours_c.insert([c[0], c[1], c[2]]);
+        }
+        eprintln!("{name}: channels at 255 {white_t} (clipped {white_c}), colours {} (clipped {})", colours_t.len(), colours_c.len());
+        assert!(white_t * 10 < white_c, "{name}: highlights still burnt out");
+        assert!(colours_t.len() > colours_c.len(), "{name}: fewer colours than clipped");
+    }
 }

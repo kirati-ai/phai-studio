@@ -634,6 +634,69 @@ fn half(h: u16) -> f32 {
     }
 }
 
+/// Tone mapping of light past white: below the knee (0.75, sRGB 225) nothing changes; from it
+/// to the picture's brightest (the 99.9th percentile of each pixel's largest channel, so a few
+/// hot pixels do not dim the rest) an extended Reinhard shoulder, of slope 1 at the knee, rolls
+/// it into white. On the largest channel, R, G and B scaled alike: the hue is kept.
+#[derive(Debug, Clone, Copy)]
+struct ToneMap {
+    /// the brightest, over the knee and past white: (peak - knee) / (1 - knee)
+    w: f32,
+}
+
+const KNEE: f32 = 0.75;
+
+impl ToneMap {
+    /// None when the picture is no brighter than white, to within coding's overshoot (it is
+    /// shown as it is).
+    fn of(light: &[Vec<f32>]) -> Option<ToneMap> {
+        // a histogram of log2 of each pixel's largest channel past white, 1/32 of a stop a bin
+        // up to 2^20; past it (and infinity) in the last; NaN counted nowhere
+        const BINS: usize = 20 * 32 + 1;
+        let mut hist = vec![0usize; BINS];
+        let n = light[0].len();
+        for i in 0..n {
+            let m = light[0][i].max(light[1][i]).max(light[2][i]);
+            if m > 1.0 {
+                hist[((m.log2() * 32.0) as usize).min(BINS - 1)] += 1;
+            }
+        }
+        // the smallest edge with at most a thousandth of the pixels past it
+        let most = n / 1000;
+        let (mut past, mut bin) = (0usize, BINS);
+        while bin > 0 && past + hist[bin - 1] <= most {
+            past += hist[bin - 1];
+            bin -= 1;
+        }
+        // up to 3/32 of a stop past white (6.7 %) is lossy coding's overshoot, not light: as it is
+        if bin <= 3 {
+            return None;
+        }
+        let peak = f32::powf(2.0, bin as f32 / 32.0);
+        Some(ToneMap { w: (peak - KNEE) / (1.0 - KNEE) })
+    }
+
+    fn apply(self, c: &mut [f32; 3]) {
+        let m = c[0].max(c[1]).max(c[2]);
+        if m.is_nan() || m <= KNEE {
+            return;
+        }
+        let to = KNEE + (1.0 - KNEE) * self.shoulder((m - KNEE) / (1.0 - KNEE));
+        let k = if m.is_finite() { to / m } else { 0.0 };
+        for v in c.iter_mut() {
+            *v = if m.is_finite() { *v * k } else if v.is_infinite() && *v > 0.0 { 1.0 } else { 0.0 };
+        }
+    }
+
+    /// y over the knee in its units to 0..1: y (1 + y / w^2) / (1 + y), 1 at w and past it.
+    fn shoulder(self, y: f32) -> f32 {
+        if y >= self.w {
+            return 1.0;
+        }
+        (y * (1.0 + y / (self.w * self.w)) / (1.0 + y)).min(1.0)
+    }
+}
+
 /// Linear light (0 to 1, past it clipped) to 8-bit sRGB (IEC 61966-2-1), rounded to the
 /// nearest: by the 255 linear values where each step begins, so no power per sample.
 struct SrgbCurve([f32; 255]);
@@ -730,8 +793,24 @@ fn container(bytes: &[u8]) -> Result<Container, Error> {
     Ok(Container { image, alpha: span(alpha, alpha_len), premultiplied, xfrm, ptm })
 }
 
-/// Reads a JPEG XR file (or a bare codestream) of at most `max_pixels` pixels.
+/// How light past white (high dynamic range) is made 8 bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hdr {
+    /// The highlights rolled off into white by the picture's own brightest ([`ToneMap`]); a
+    /// picture no brighter than white is as [`Hdr::Clip`] gives it.
+    ToneMap,
+    /// Past white is white (as Windows shows grey, 3-channel half, fixed point and RGBE).
+    Clip,
+}
+
+/// Reads a JPEG XR file (or a bare codestream) of at most `max_pixels` pixels, its high dynamic
+/// range tone mapped.
 pub fn decode_with(bytes: &[u8], max_pixels: usize) -> Result<Image, Error> {
+    decode_hdr(bytes, max_pixels, Hdr::ToneMap)
+}
+
+/// [`decode_with`], high dynamic range made 8 bits as `hdr` says.
+pub fn decode_hdr(bytes: &[u8], max_pixels: usize, hdr_as: Hdr) -> Result<Image, Error> {
     let bare = bytes.starts_with(b"WMPHOTO\0");
     let file = if bare {
         Container { image: (0, bytes.len()), alpha: None, premultiplied: false, xfrm: None, ptm: None }
@@ -784,22 +863,34 @@ pub fn decode_with(bytes: &[u8], max_pixels: usize) -> Result<Image, Error> {
     let premultiplied = file.premultiplied || coded.h.premultiplied;
     let mut rgba = vec![0u8; w * ht * 4];
     if hdr {
+        let mut light = light;
+        if light.len() == 1 {
+            light = vec![light[0].clone(), light[0].clone(), light.remove(0)];
+        }
+        // premultiplied light taken apart first: what is tone mapped is the colour itself
+        if premultiplied {
+            for i in 0..w * ht {
+                let a = alpha.as_ref().map_or(255, |a| a[i]);
+                let al = alpha_light.as_ref().map_or(a as f32 / 255.0, |l| l[i]);
+                if a != 255 {
+                    for p in light.iter_mut() {
+                        p[i] = if al <= 0.0 { 0.0 } else { p[i] / al };
+                    }
+                }
+            }
+        }
+        let map = match hdr_as {
+            Hdr::ToneMap => ToneMap::of(&light),
+            Hdr::Clip => None,
+        };
         let curve = SrgbCurve::new();
         for i in 0..w * ht {
             let a = alpha.as_ref().map_or(255, |a| a[i]);
-            let al = alpha_light.as_ref().map_or(a as f32 / 255.0, |l| l[i]);
-            let c = |p: &Vec<f32>| -> u8 {
-                let v = p[i];
-                if !premultiplied || a == 255 {
-                    curve.encode(v)
-                } else if al <= 0.0 {
-                    0
-                } else {
-                    curve.encode(v / al)
-                }
-            };
-            let (r, g, b) = if light.len() == 1 { (c(&light[0]), c(&light[0]), c(&light[0])) } else { (c(&light[0]), c(&light[1]), c(&light[2])) };
-            rgba[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, a]);
+            let mut c = [light[0][i], light[1][i], light[2][i]];
+            if let Some(m) = map {
+                m.apply(&mut c);
+            }
+            rgba[i * 4..i * 4 + 4].copy_from_slice(&[curve.encode(c[0]), curve.encode(c[1]), curve.encode(c[2]), a]);
         }
         let img = Image { width: w, height: ht, rgba };
         let xfrm = if bare { coded.h.xfrm } else { file.xfrm.unwrap_or(0) };
@@ -894,5 +985,63 @@ mod ycc_tests {
         // constant luminance and ICtCp are not shown; a depth with no meaning given is refused
         assert!(Matrix::of(Some([9, 14, 10, 0])).is_err() && Matrix::of(Some([9, 16, 14, 0])).is_err());
         assert!(jfif.rgb(&[vec![0], vec![0], vec![0]], BD5).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::*;
+
+    #[test]
+    fn the_shoulder_is_smooth_rising_and_white_at_the_peak() {
+        for peak in [1.2f32, 2.0, 4.0, 100.0, 65536.0] {
+            let t = ToneMap { w: (peak - KNEE) / (1.0 - KNEE) };
+            let at = |m: f32| {
+                let mut c = [m, m * 0.5, 0.0];
+                t.apply(&mut c);
+                c
+            };
+            // below the knee nothing; just past it, slope 1 (no corner)
+            assert_eq!(at(0.5), [0.5, 0.25, 0.0]);
+            let d = (at(KNEE + 1e-3)[0] - KNEE) / 1e-3;
+            assert!((d - 1.0).abs() < 0.01, "{peak}: slope {d}");
+            // rising all the way, white at the peak and past it, hue kept
+            let mut last = 0.0;
+            for k in 0..2000 {
+                let m = KNEE + (peak * 1.5 - KNEE) * k as f32 / 1999.0;
+                let c = at(m);
+                assert!(c[0] >= last - 1e-6 && c[0] <= 1.0, "{peak}: {m} -> {}", c[0]);
+                assert!((c[1] - c[0] * 0.5).abs() < 1e-5);
+                last = c[0];
+            }
+            assert!((at(peak)[0] - 1.0).abs() < 1e-4);
+        }
+        // infinity is white, NaN stays as it is (the curve then shows it as 0)
+        let t = ToneMap { w: 10.0 };
+        let mut c = [f32::INFINITY, 0.5, -1.0];
+        t.apply(&mut c);
+        assert_eq!(c, [1.0, 0.0, 0.0]);
+        let mut c = [f32::NAN, 0.5, 0.2];
+        t.apply(&mut c);
+        assert!(c[0].is_nan() && c[1] == 0.5);
+    }
+
+    #[test]
+    fn a_few_hot_pixels_do_not_set_the_peak() {
+        // 10,000 pixels at 0.5 and 3.0 at half each, five at 1000: the peak is 3, not 1000
+        let n = 10_000;
+        let mut p: Vec<f32> = (0..n).map(|i| if i % 2 == 0 { 0.5 } else { 3.0 }).collect();
+        for v in p.iter_mut().take(5) {
+            *v = 1000.0;
+        }
+        let t = ToneMap::of(&[p.clone(), p.clone(), p]).unwrap();
+        let peak = t.w * (1.0 - KNEE) + KNEE;
+        assert!((3.0..3.1).contains(&peak), "{peak}");
+        // a picture within white (and coding's overshoot) is not tone mapped
+        let p: Vec<f32> = (0..n).map(|i| if i % 3 == 0 { 1.04 } else { 0.3 }).collect();
+        assert!(ToneMap::of(&[p.clone(), p.clone(), p]).is_none());
+        // nothing but NaN and below 0: nothing to do
+        let p = vec![f32::NAN, -2.0, 0.0];
+        assert!(ToneMap::of(&[p.clone(), p.clone(), p]).is_none());
     }
 }
