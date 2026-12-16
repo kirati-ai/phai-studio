@@ -58,6 +58,12 @@ Test262 (`servo-deps/test262` of phai-browser, commit b0f0d09 of 2026-12-04), `t
 | all of `test/` (built-ins too), no proposals | 51227 / 51236 | 99.98 % |
 | panics | 0 | |
 
+Test by test against SpiderMonkey (phai-browser's own Test262 run of 2026-12-10, its results in
+`servo-deps/test262-results`): of the 45,604 runs both made, SpiderMonkey passed 45,102 and we pass
+45,086 of those; the 16 we miss are the 8 Unicode 17 tests below (sloppy and strict), and no test
+that must be a SyntaxError is missed by either. The runner's frontmatter reader and file walk are
+lifted from phai-browser's (`crates/phai-browser/src/conformance.rs`).
+
 The 8 left are the Unicode 17 identifier tests: the identifier tables come from Unicode 16 (the
 newest data on this machine, Python's `unicodedata`; `tools/gen_unicode.py` makes them). Unicode
 17's DerivedCoreProperties.txt closes them.
@@ -71,7 +77,7 @@ idlharness, MathJax `tex-svg.js` minified, ReSpec, math.js), all parsed. It is a
 ```
 cargo test --offline                                # everything short: ~5 s
 cargo test --offline --test test262 -- --ignored    # the whole Test262 syntax sweep: ~5 s
-cargo run --offline --bin test262-parse -- --fails fails.txt [--all] [PATH under test/]
+cargo run --offline --bin test262-parse -- --fails fails.txt [--all] [--compare] [PATH under test/]
 cargo run --offline --release --example parse_files -- FILE.js ...
 PHAI_FUZZ_ROUNDS=500000 cargo test --offline --release --test robust fuzz
 ```

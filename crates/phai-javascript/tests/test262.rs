@@ -5,7 +5,9 @@
 //!   (`cargo test --offline --test test262 -- --ignored`, about 10 s with 4 threads).
 //!
 //! Test262 is read from `PHAI_TEST262` or phai-browser's copy; without it these tests say so
-//! and pass.
+//! and pass. Both also compare, test by test, with SpiderMonkey's results from phai-browser's own
+//! Test262 run (`PHAI_TEST262_SM` or servo-deps/test262-results): what SpiderMonkey passes, we must
+//! pass too.
 
 #[path = "../src/bin/test262_parse.rs"]
 #[allow(dead_code)]
@@ -27,6 +29,21 @@ fn test262() -> Option<PathBuf> {
 /// newest data on this machine; tools/gen_unicode.py).
 fn known_gap(path: &str) -> bool {
     path.contains("unicode-17.0.0")
+}
+
+/// Every run SpiderMonkey passed must pass here too, but for the known gaps.
+fn same_as_spidermonkey(t: &std::path::Path, rep: &runner::Report) {
+    let file =
+        PathBuf::from(std::env::var("PHAI_TEST262_SM").unwrap_or_else(|_| runner::DEFAULT_SPIDERMONKEY.to_string()));
+    let Some(sm) = runner::read_spidermonkey(&file) else {
+        eprintln!("SpiderMonkey's results not found at {}: not compared", file.display());
+        return;
+    };
+    let c = runner::compare(rep, &sm, &runner::parse_negative_paths(t, rep));
+    eprint!("{}", runner::comparison_summary(&c));
+    let behind: Vec<_> = c.behind.iter().filter(|b| !known_gap(&b.0) && !b.3).collect();
+    assert!(behind.is_empty(), "SpiderMonkey passes these and we do not: {:#?}", behind);
+    assert!(c.matched > 0, "no run matched SpiderMonkey's file");
 }
 
 #[test]
@@ -52,6 +69,7 @@ fn sample() {
     eprint!("{}", runner::summary(&rep));
     assert!(bad.is_empty(), "failures: {:#?}", bad);
     assert!(rep.standard.total > 1500);
+    same_as_spidermonkey(&t, &rep);
 }
 
 #[test]
@@ -64,4 +82,5 @@ fn full_sweep() {
     let bad: Vec<_> = rep.failures.iter().filter(|(p, _)| !known_gap(p) && !p.contains("[proposal]")).collect();
     assert!(bad.is_empty(), "failures: {:#?}", bad);
     assert_eq!(rep.standard.panics + rep.proposals.panics, 0);
+    same_as_spidermonkey(&t, &rep);
 }
