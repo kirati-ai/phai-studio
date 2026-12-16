@@ -3,6 +3,10 @@
 //! lends what it shows (`Live`) back to the world the controls' methods read and change, then
 //! takes it again to draw.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
+
 use phai_surface::{Control, Form, Kind, Live};
 
 use crate::os::form::{fire, group_of, handle_of, Ctl, WORLD};
@@ -294,6 +298,116 @@ pub struct Os {
     quit: bool,
     /// The menu bar's titles and rows, as the program's side last said.
     bar: Bar,
+    /// Where the program's code runs: here, or on the program's own thread ([`run_with`]).
+    link: Option<Link>,
+}
+
+/// The window's end of the program's thread ([`run_with`]): what happened goes there with what the
+/// window shows, and comes back with what the program did to it.
+struct Link {
+    to: Sender<Req>,
+    from: Receiver<Resp>,
+    /// The program waits for the open dialog's answer (`message_box` with Yes and No): nothing else
+    /// of its code runs until the answer is given.
+    waiting: bool,
+}
+
+/// What the window sends the program's thread.
+enum Req {
+    /// Something happened.
+    Ev(Ev, Live),
+    /// The dialog the program waits on answered: its button's id and the dialog as it was closed.
+    Answer(String, Box<phai_surface::Dialog>, Live),
+}
+
+/// What the program's thread answers.
+enum Resp {
+    /// It ran what happened.
+    Done(Did, Live),
+    /// Its code waits on the dialog it opened (`live.dialog`) for the answer.
+    Wait(Live),
+}
+
+/// The program's thread's end of the link to its window, while the window runs on its own thread.
+struct Back {
+    to: Sender<Resp>,
+    from: Rc<Receiver<Req>>,
+}
+
+thread_local! {
+    static BACK: RefCell<Option<Back>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the window the form made last, on a thread of its own, while this thread (the
+/// program's, where its form was made) runs the program's code each time something happens: so the
+/// program's code may wait for an answer ([`wait_for_answer`]: `message_box` with Yes and No,
+/// `input_box`), the window going on meanwhile, as on Windows. Returns what `f` returns once it has
+/// ended and the program's side has done the last of its work; a panic in `f` goes on here.
+pub fn run_with<R: Send + 'static>(f: impl FnOnce(&mut Os) -> R + Send + 'static) -> R {
+    let mut os = Os::new();
+    let (to_prog, from_ui) = mpsc::channel::<Req>();
+    let (to_ui, from_prog) = mpsc::channel::<Resp>();
+    os.link = Some(Link { to: to_prog, from: from_prog, waiting: false });
+    BACK.with(|b| *b.borrow_mut() = Some(Back { to: to_ui, from: Rc::new(from_ui) }));
+    let window = std::thread::Builder::new().name("phai-window".into()).spawn(move || f(&mut os));
+    let window = match window {
+        Ok(w) => w,
+        Err(e) => {
+            BACK.with(|b| b.borrow_mut().take());
+            panic!("phai-ui: no thread for the window: {e}");
+        }
+    };
+    // the program's side: what happens, until the window has gone (its end of the link dropped)
+    while let Some(req) = BACK.with(|b| b.borrow().as_ref().map(|b| b.from.clone())).and_then(|r| r.recv().ok()) {
+        let resp = match req {
+            Req::Ev(ev, live) => {
+                WORLD.with(|w| w.borrow_mut().live = Some(live));
+                let did = serve(ev);
+                Resp::Done(did, take_live())
+            }
+            // an answer nothing waits for (the program's code already gave up on it): kept as shown
+            Req::Answer(_, _, live) => Resp::Done(Did::default(), live),
+        };
+        if BACK.with(|b| b.borrow().as_ref().map(|b| b.to.send(resp).is_ok())) != Some(true) {
+            break;
+        }
+    }
+    BACK.with(|b| b.borrow_mut().take());
+    match window.join() {
+        Ok(r) => r,
+        Err(e) => std::panic::resume_unwind(e),
+    }
+}
+
+fn take_live() -> Live {
+    WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default()
+}
+
+/// Shows `dialog` over the window and waits for its answer, the window going on meanwhile: its button's
+/// id and the dialog as it was answered. None when the window cannot be waited on (its program runs on
+/// the window's own thread: a test's [`Os::new`], a picture), or it closed before an answer. While it
+/// waits, nothing else of the program runs (its timers too wait).
+pub(crate) fn wait_for_answer(dialog: phai_surface::Dialog) -> Option<(String, phai_surface::Dialog)> {
+    let (to, from) = BACK.with(|b| b.borrow().as_ref().map(|b| (b.to.clone(), b.from.clone())))?;
+    crate::os::form::with_live(|l| l.dialog = Some(dialog));
+    if to.send(Resp::Wait(take_live())).is_err() {
+        return None;
+    }
+    loop {
+        match from.recv() {
+            Ok(Req::Answer(id, d, live)) => {
+                WORLD.with(|w| w.borrow_mut().live = Some(live));
+                return Some((id, *d));
+            }
+            // the window asks nothing else while it waits; were it to, it is told the program still waits
+            Ok(Req::Ev(_, live)) => {
+                if to.send(Resp::Wait(live)).is_err() {
+                    return None;
+                }
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 impl Os {
@@ -304,21 +418,67 @@ impl Os {
         let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
         let main = main_window();
         let bar = main.and_then(crate::os::menu::bar_if_changed).or_else(|| main.and_then(crate::os::menu::bar)).unwrap_or_default();
-        Os { form, live, busy, quit: false, bar }
+        Os { form, live, busy, quit: false, bar, link: None }
     }
 
-    /// Runs `ev` on the program's side with what the window shows lent to it.
+    /// Whether the program's code waits on the open dialog's answer (nothing else of it runs now).
+    pub fn waiting(&self) -> bool {
+        self.link.as_ref().is_some_and(|l| l.waiting)
+    }
+
+    /// Runs `ev` on the program's side with what the window shows lent to it: here, or on the program's
+    /// thread. While the program waits on a dialog, nothing is sent.
     fn send(&mut self, ev: Ev) -> Did {
         let live = std::mem::take(&mut self.live);
-        WORLD.with(|w| w.borrow_mut().live = Some(live));
-        let did = serve(ev);
-        self.live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
+        let did = match self.link.as_mut() {
+            None => {
+                WORLD.with(|w| w.borrow_mut().live = Some(live));
+                let did = serve(ev);
+                self.live = take_live();
+                did
+            }
+            Some(link) if link.waiting => {
+                self.live = live;
+                return Did::default();
+            }
+            Some(link) => {
+                if link.to.send(Req::Ev(ev, live)).is_err() {
+                    // the program's thread has ended (its code panicked): the window closes
+                    self.quit = true;
+                    return Did::default();
+                }
+                self.take_answer()
+            }
+        };
         self.busy = did.busy;
         self.quit |= did.quit;
         if let Some(bar) = &did.bar {
             self.bar = bar.clone();
         }
         did
+    }
+}
+
+impl Os {
+    /// What the program's thread answered: what it did, or that it now waits on a dialog.
+    fn take_answer(&mut self) -> Did {
+        let Some(link) = self.link.as_mut() else { return Did::default() };
+        match link.from.recv() {
+            Ok(Resp::Done(did, live)) => {
+                link.waiting = false;
+                self.live = live;
+                did
+            }
+            Ok(Resp::Wait(live)) => {
+                link.waiting = true;
+                self.live = live;
+                Did { ran: true, ..Did::default() }
+            }
+            Err(_) => {
+                self.quit = true;
+                Did::default()
+            }
+        }
     }
 }
 
@@ -365,6 +525,22 @@ impl crate::drawn::Program for Os {
     fn menu(&mut self, id: &str) {
         self.send(Ev::Menu(id.to_string()));
     }
+    fn dialog_closed(&mut self, id: &str, d: phai_surface::Dialog) {
+        // the answer the program's code waits on; a dialog it did not wait on (a message with OK on a
+        // window that cannot wait) is closed and that is all
+        let Some(link) = self.link.as_mut().filter(|l| l.waiting) else { return };
+        let live = std::mem::take(&mut self.live);
+        if link.to.send(Req::Answer(id.to_string(), Box::new(d), live)).is_err() {
+            self.quit = true;
+            return;
+        }
+        let did = self.take_answer();
+        self.busy = did.busy;
+        self.quit |= did.quit;
+        if let Some(bar) = &did.bar {
+            self.bar = bar.clone();
+        }
+    }
     fn menu_named(&self, name: &str) -> Option<Vec<phai_surface::MenuItem>> {
         self.bar.iter().find(|(n, _, _)| n == name).map(|(_, _, rows)| rows.clone())
     }
@@ -379,10 +555,9 @@ impl crate::drawn::Program for Os {
 /// Runs the first window until it closes. `PHAI_PICTURE=out.png` draws it to a picture instead
 /// (and `PHAI_SCALE=2` at 200 %): to see a program's window where it cannot be opened.
 pub(crate) fn run() {
-    let mut os = Os::new();
-    let title = os.form.title.to_string();
     if let Ok(out) = std::env::var("PHAI_PICTURE") {
         use crate::drawn::Program;
+        let mut os = Os::new();
         if let Some(s) = std::env::var("PHAI_SCALE").ok().and_then(|s| s.parse::<f32>().ok()) {
             crate::drawn::set_scale(s);
         }
@@ -394,9 +569,14 @@ pub(crate) fn run() {
         }
         return;
     }
-    let app_id: String = os.form.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    if let Err(e) = crate::drawn::run(&title, &app_id, &mut os) {
-        eprintln!("{title}: {e}");
+    // the program's code on this thread, the window on its own: the code may wait for an answer
+    let ended = run_with(|os| {
+        let title = os.form.title.to_string();
+        let app_id: String = os.form.name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+        crate::drawn::run(&title, &app_id, os).map_err(|e| format!("{title}: {e}"))
+    });
+    if let Err(e) = ended {
+        eprintln!("{e}");
         std::process::exit(1);
     }
 }

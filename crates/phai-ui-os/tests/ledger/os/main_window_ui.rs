@@ -28,6 +28,8 @@ pub const TEXTS: &[&str] = &[
     "ถอนค\u{e37}น",
     "ล\u{e31}บ",
     "ธ\u{e35}มม\u{e37}ด",
+    "บ\u{e31}ญช\u{e35}หล\u{e31}ก",
+    "เปล\u{e35}\u{e48}ยนช\u{e37}\u{e48}อ",
     "พร\u{e49}อม",
 ];
 
@@ -40,6 +42,8 @@ pub struct MainWindowUi {
     pub deposit: phai_ui::ctl::Button,
     pub deposit_menu: phai_ui::ctl::ContextMenu,
     pub dark: phai_ui::ctl::CheckBox,
+    pub account: phai_ui::ctl::Label,
+    pub rename: phai_ui::ctl::Button,
     pub settings: phai_ui::ctl::Button,
     pub status: phai_ui::ctl::StatusBar,
 }
@@ -58,6 +62,7 @@ pub trait MainWindowEvents {
     fn deposit_500(&mut self, ui: &MainWindowUi) {}
     fn undo_deposit(&mut self, ui: &MainWindowUi) {}
     fn secret(&mut self, ui: &MainWindowUi) {}
+    fn rename_clicked(&mut self, ui: &MainWindowUi) {}
     fn settings_clicked(&mut self, ui: &MainWindowUi) {}
     fn deposit_menu_opening(&mut self, ui: &MainWindowUi) {}
 }
@@ -224,6 +229,10 @@ impl MainWindowUi {
         let deposit_menu = HWND::default();
         let dark = form::control(area, "checkbox", "dark", "", t("ธ\u{e35}มม\u{e37}ด"), Place { x: 24, y: 48, w: 200, h: 26, anchor: "", dock: "none", within: (560, 400), phone: "read" });
         form::set_page(dark, "pages", 1);
+        let account = form::control(area, "label", "account", "", t("บ\u{e31}ญช\u{e35}หล\u{e31}ก"), Place { x: 24, y: 84, w: 300, h: 28, anchor: "", dock: "none", within: (560, 400), phone: "read" });
+        form::set_page(account, "pages", 1);
+        let rename = form::control(area, "button", "rename", "", t("เปล\u{e35}\u{e48}ยนช\u{e37}\u{e48}อ"), Place { x: 24, y: 120, w: 140, h: 34, anchor: "", dock: "none", within: (560, 400), phone: "read" });
+        form::set_page(rename, "pages", 1);
         let settings = form::control(area, "button", "settings", "", t("ต\u{e31}\u{e49}งค\u{e48}า"), Place { x: 8, y: 316, w: 140, h: 34, anchor: "left bottom", dock: "none", within: (560, 400), phone: "read" });
         let status = form::control(area, "statusbar", "status", "", t("พร\u{e49}อม"), Place { x: 0, y: 0, w: 0, h: 26, anchor: "", dock: "bottom", within: (560, 400), phone: "read" });
         let me: Me<E> = Rc::new(OnceCell::new());
@@ -238,11 +247,14 @@ impl MainWindowUi {
             deposit: phai_ui::ctl::Button(deposit),
             deposit_menu: phai_ui::ctl::ContextMenu(deposit_menu),
             dark: phai_ui::ctl::CheckBox(dark),
+            account: phai_ui::ctl::Label(account),
+            rename: phai_ui::ctl::Button(rename),
             settings: phai_ui::ctl::Button(settings),
             status: phai_ui::ctl::StatusBar(status),
         };
         form::on(ui.pages.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.page_changed(ui)));
         form::on(ui.deposit.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.deposit_clicked(ui)));
+        form::on(ui.rename.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.rename_clicked(ui)));
         form::on(ui.settings.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.settings_clicked(ui)));
         phai_ui::menu::context_menu(hwnd, ui.deposit.hwnd(), vec![phai_ui::menu::Item { id: "deposit_500", label: t("ฝาก 500"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { separator: true, ..Default::default() }, phai_ui::menu::Item { id: "undo_deposit", label: t("ถอนค\u{e37}น"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: false, separator: false, items: vec![] }, phai_ui::menu::Item { id: "secret", label: t("ล\u{e31}บ"), key: "", glyph: 0, checked: false, check_on_click: false, disabled: false, hidden: true, separator: false, items: vec![] }], call(&me, |e: &mut E, ui: &MainWindowUi| e.deposit_menu_opening(ui)), chosen(&me));
         let host = Rc::new(RefCell::new(Host { ui, events }));

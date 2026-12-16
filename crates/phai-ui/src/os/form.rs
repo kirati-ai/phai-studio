@@ -473,9 +473,10 @@ pub(crate) fn answers(buttons: MessageBoxButtons) -> Vec<(DialogResult, &'static
     }
 }
 
-/// A notice or a question over the window (phai-surface's dialog). It does not wait: OK alone
-/// answers `Ok` at once; a question answers `None` now, and waiting for the person's answer
-/// comes in step ล2 (phai-app's window running while it waits).
+/// A notice or a question over the window (phai-surface's dialog), answered as on Windows: the program's
+/// code waits for the button pressed (Escape and the dialog's × are its Cancel, No or Ignore), the window
+/// going on meanwhile. Where it cannot wait (a test's window run on the program's own thread, before the
+/// window is shown) it is shown and answers at once: `Ok` for OK alone, else `None`.
 pub fn message_box<O>(_owner: O, text: &str, caption: &str, buttons: MessageBoxButtons, _icon: MessageBoxIcon) -> DialogResult {
     let list = answers(buttons);
     let cancel = list.iter().position(|(r, _)| matches!(r, DialogResult::Cancel | DialogResult::No | DialogResult::Ignore)).or(Some(0));
@@ -486,6 +487,9 @@ pub fn message_box<O>(_owner: O, text: &str, caption: &str, buttons: MessageBoxB
         cancel,
         ..Default::default()
     };
+    if let Some((id, _)) = crate::os::host::wait_for_answer(d.clone()) {
+        return list.iter().find(|(r, _)| format!("{r:?}") == id).map_or(DialogResult::Cancel, |(r, _)| *r);
+    }
     with_live(|l| l.dialog = Some(d));
     if buttons == MessageBoxButtons::Ok {
         DialogResult::Ok
@@ -494,9 +498,22 @@ pub fn message_box<O>(_owner: O, text: &str, caption: &str, buttons: MessageBoxB
     }
 }
 
-/// Words asked for - VB's InputBox. Comes with the dialog that waits (step ล2): `None` now.
-pub fn input_box(_prompt: &str, _default: &str) -> Option<String> {
-    None
+/// Words asked for - VB's InputBox: a line to type in under `prompt`, `default` in it, OK and Cancel. The
+/// words typed, or `None` when cancelled (Escape, ×) or where the program cannot wait (as [`message_box`]).
+pub fn input_box(prompt: &str, default: &str) -> Option<String> {
+    // what it holds chosen, so typing replaces it, as Windows' InputBox
+    let mut line = phai_surface::Edit::new(default);
+    line.anchor = Some(0);
+    line.caret = line.text.len();
+    let d = phai_surface::Dialog {
+        message: prompt.to_string(),
+        input: Some(line),
+        buttons: vec![("cancel".into(), crate::text::t("Cancel").to_string()), ("ok".into(), crate::text::t("OK").to_string())],
+        cancel: Some(0),
+        ..Default::default()
+    };
+    let (id, d) = crate::os::host::wait_for_answer(d)?;
+    (id == "ok").then(|| d.input.map(|e| e.text).unwrap_or_default())
 }
 
 /// The form's pages: a control on page `page` of tab control `tabs` (its id), shown while that page is.

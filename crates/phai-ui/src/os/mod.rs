@@ -20,7 +20,7 @@ pub mod form;
 mod host;
 pub mod menu;
 pub mod popup;
-pub use host::Os;
+pub use host::{run_with, Os};
 pub mod prelude;
 pub use crate::text;
 pub mod win;

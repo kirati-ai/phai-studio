@@ -66,6 +66,21 @@ bounds = [24, 48, 200, 26]
 page = 1
 
 [[control]]
+kind = "label"
+id = "account"
+text = "บัญชีหลัก"
+bounds = [24, 84, 300, 28]
+page = 1
+
+[[control]]
+kind = "button"
+id = "rename"
+text = "เปลี่ยนชื่อ"
+bounds = [24, 120, 140, 34]
+page = 1
+on_click = "rename_clicked"
+
+[[control]]
 kind = "button"
 id = "settings"
 text = "ตั้งค่า"

@@ -23,6 +23,7 @@ fn picture(os: &mut phai_ui_os::Os, step: &str) {
 }
 
 fn click(os: &mut phai_ui_os::Os, id: &str) {
+    assert!(!os.waiting(), "nothing is clicked while a dialog waits");
     let c = *os.form().get(id).unwrap_or_else(|| panic!("{id} is on the form"));
     os.clicked(&c);
 }
@@ -144,7 +145,11 @@ fn the_menu_bar_and_a_context_menu() {
     assert!(!os.live().menu.as_ref().unwrap().items[2].off, "usable now");
     let (rx, ry) = menu_row(&os, "undo_deposit");
     phai_ui::drawn::click(&mut os, rx, ry);
-    assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 0 บาท");
+    // its question cannot wait on a window run on the program's own thread: shown, answered None
+    assert_eq!(os.live().dialog.as_ref().map(|d| d.message.as_str()), Some("ถอนคืนทั้ง 500 บาท?"));
+    assert!(!os.waiting());
+    assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 500 บาท");
+    os.live_mut().dialog = None;
     // the right button where there is no context menu: none
     phai_ui::drawn::click_with(&mut os, area.w - 30, area.h - 60, 0x111);
     assert!(os.live().menu.is_none());
@@ -164,4 +169,142 @@ impl Back for phai_ui_os::Os {
         self.menu("status_toggled");
         assert!(!self.live().hidden.contains("status"));
     }
+}
+
+/// Typed as a person types: each letter, then a key.
+fn type_keys(os: &mut phai_ui_os::Os, words: &str) {
+    for c in words.chars() {
+        phai_ui::drawn::key(os, phai_ui::drawn::Key::Char(c), None);
+    }
+}
+
+#[test]
+fn dialogs_wait_for_their_answer() {
+    use phai_ui::drawn::Key;
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let ended = phai_ui_os::run_with(|os| {
+        // 500 put in through the context menu
+        let (x, y) = middle(os, "deposit");
+        phai_ui::drawn::click_with(os, x, y, 0x111);
+        let (rx, ry) = menu_row(os, "deposit_500");
+        phai_ui::drawn::click(os, rx, ry);
+        assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 500 บาท", "the program's code ran on its own thread");
+
+        // ถอนคืน asks first: the program's method waits on the question, the window goes on
+        phai_ui::drawn::click_with(os, x, y, 0x111);
+        let (rx, ry) = menu_row(os, "undo_deposit");
+        phai_ui::drawn::click(os, rx, ry);
+        assert!(os.waiting());
+        let d = os.live().dialog.clone().expect("the question");
+        assert_eq!(d.message, "ถอนคืนทั้ง 500 บาท?");
+        assert_eq!(d.title, "สมุดบัญชี", "the window's title");
+        assert_eq!(d.buttons.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["No", "Yes"]);
+        assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 500 บาท", "nothing done before the answer");
+        picture(os, "5-question");
+        // the window is drawn and clicked meanwhile; a click on the form goes nowhere (the dialog is modal),
+        // the program's timers and methods wait
+        phai_ui::drawn::click(os, x, y);
+        assert!(!os.tick(), "nothing runs while it waits");
+        assert!(os.waiting() && os.live().dialog.is_some());
+        // Escape: No
+        phai_ui::drawn::key(os, Key::Escape, None);
+        assert!(!os.waiting() && os.live().dialog.is_none());
+        assert_eq!(os.live().text["status"], "ไม่ได้ถอน");
+        assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 500 บาท");
+        // again, Enter: Yes
+        phai_ui::drawn::click_with(os, x, y, 0x111);
+        let (rx, ry) = menu_row(os, "undo_deposit");
+        phai_ui::drawn::click(os, rx, ry);
+        phai_ui::drawn::key(os, Key::Enter, None);
+        assert_eq!(os.live().text["balance"], "ยอดคงเหลือ 0 บาท");
+        assert_eq!(os.live().text["status"], "ถอนแล้ว", "the rest of the method ran after the answer");
+
+        // input_box: what it holds chosen, typing replaces it
+        click(os, "settings");
+        click(os, "rename");
+        assert!(os.waiting());
+        let line = os.live().dialog.as_ref().and_then(|d| d.input.clone()).expect("a line to type in");
+        assert_eq!((line.text.as_str(), line.anchor, line.caret), ("บัญชีหลัก", Some(0), "บัญชีหลัก".len()));
+        type_keys(os, "ออมทรัพย์");
+        picture(os, "6-input");
+        phai_ui::drawn::key(os, Key::Enter, None);
+        assert_eq!(os.live().text["account"], "ออมทรัพย์");
+        click(os, "rename");
+        phai_ui::drawn::key(os, Key::Escape, None);
+        assert_eq!((os.live().text["account"].as_str(), os.live().text["status"].as_str()), ("ออมทรัพย์", "ไม่ได้เปลี่ยนชื่อ"));
+        click(os, "rename");
+        phai_ui::drawn::key(os, Key::Backspace, None);
+        phai_ui::drawn::key(os, Key::Enter, None);
+        assert_eq!(os.live().text["status"], "ชื่อว่างไม่ได้", "an empty answer is an answer, not a cancel");
+
+        // the window closes while a question waits: the program's code hears no answer and goes on
+        click(os, "rename");
+        assert!(os.waiting());
+        "closed"
+    });
+    assert_eq!(ended, "closed", "the program's side ended with its window, nothing left waiting");
+}
+
+/// A real window (Windows' own, or Phai Desktop's), run as `form::run` runs it: the window on its own
+/// thread, the program's code on this one; a question asked from a menu row waits while the window is
+/// drawn, then answered and closed. `cargo test -p phai-ui-os --test ledger -- --ignored` on a desktop.
+#[test]
+#[ignore]
+fn a_real_window_on_its_own_thread() {
+    use phai_ui::drawn::Order;
+    struct Driven<'a> {
+        os: &'a mut phai_ui_os::Os,
+        ticks: u32,
+    }
+    impl Program for Driven<'_> {
+        fn form(&self) -> &phai_surface::Form<'static> {
+            self.os.form()
+        }
+        fn live(&self) -> &phai_surface::Live {
+            self.os.live()
+        }
+        fn live_mut(&mut self) -> &mut phai_surface::Live {
+            self.os.live_mut()
+        }
+        fn clicked(&mut self, c: &phai_surface::Control<'static>) {
+            self.os.clicked(c)
+        }
+        fn dialog_closed(&mut self, id: &str, d: phai_surface::Dialog) {
+            self.os.dialog_closed(id, d)
+        }
+        fn tick(&mut self) -> bool {
+            self.ticks += 1;
+            match self.ticks {
+                19 => assert!(self.os.context(Some("deposit"), 60, 140), "its context menu"),
+                20 => {
+                    self.os.live_mut().menu = None;
+                    self.os.menu("deposit_500")
+                }
+                29 => assert!(self.os.context(Some("deposit"), 60, 140), "its context menu"),
+                30 => {
+                    self.os.live_mut().menu = None;
+                    self.os.menu("undo_deposit")
+                }
+                // the question waits while the window is drawn some 30 times, then is answered
+                40 => assert!(self.os.waiting() && self.os.live().dialog.is_some()),
+                60 => {
+                    let d = self.os.live_mut().dialog.take().expect("still asked");
+                    self.os.dialog_closed("Yes", d);
+                }
+                61 => assert_eq!(self.os.live().text["balance"], "ยอดคงเหลือ 0 บาท"),
+                _ => {}
+            }
+            self.os.tick()
+        }
+        fn order(&mut self) -> Option<Order> {
+            (self.ticks > 90).then_some(Order::Close).or_else(|| self.os.order())
+        }
+    }
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let started = std::time::Instant::now();
+    let ended = phai_ui_os::run_with(|os| {
+        phai_ui::drawn::run("สมุดบัญชี", "ledger", &mut Driven { os, ticks: 0 }).map_err(|e| e.to_string())
+    });
+    assert_eq!(ended, Ok(()));
+    eprintln!("opened, used and closed in {:?}", started.elapsed());
 }

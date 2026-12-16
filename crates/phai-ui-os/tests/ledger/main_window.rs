@@ -49,7 +49,21 @@ impl MainWindowEvents for MainWindow {
     }
 
     fn undo_deposit(&mut self, ui: &MainWindowUi) {
+        // the question waits for its answer, on Linux as on Windows
+        if !ui.confirm(&tf("ถอนคืนทั้ง {0} บาท?", &[&self.balance])) {
+            ui.status.set_part_text(0, "ไม่ได้ถอน");
+            return;
+        }
         self.balance = 0;
         ui.balance.set_text(&tf("ยอดคงเหลือ {0} บาท", &[&self.balance]));
+        ui.status.set_part_text(0, "ถอนแล้ว");
+    }
+
+    fn rename_clicked(&mut self, ui: &MainWindowUi) {
+        match ui.prompt("ชื่อบัญชี", &ui.account.text()) {
+            Some(name) if !name.trim().is_empty() => ui.account.set_text(name.trim()),
+            Some(_) => ui.status.set_part_text(0, "ชื่อว่างไม่ได้"),
+            None => ui.status.set_part_text(0, "ไม่ได้เปลี่ยนชื่อ"),
+        }
     }
 }
