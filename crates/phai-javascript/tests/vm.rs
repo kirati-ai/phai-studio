@@ -178,3 +178,23 @@ fn destructuring_spread_and_for_of() {
     assert_eq!(run(&format!("{it} var [a, b] = it; a + b + closed")), "2");
     assert_eq!(run(&format!("{it} outer: for (var y of [1]) {{ for (var x of it) {{ try {{ continue outer; }} finally {{ }} }} }} closed")), "1");
 }
+
+#[test]
+fn classes() {
+    assert_eq!(run("class A { constructor(x) { this.x = x } get double() { return this.x * 2 } static make() { return new A(3) } } A.make().double"), "6");
+    assert_eq!(run("class A { m() { return 'a' } } class B extends A { m() { return super.m() + 'b' } } new B().m()"), "ab");
+    assert_eq!(run("class A { constructor(v) { this.v = v } } class B extends A { constructor() { super(5); this.w = this.v + 1 } } var b = new B(); '' + b.v + b.w + (b instanceof A)"), "56true");
+    assert_eq!(run("class A { constructor(...a) { this.n = a.length } } class B extends A {} new B(1, 2, 3).n"), "3");
+    assert_eq!(run("class B extends Object { constructor() { this.x = 1 } } new B()"), "throw: ReferenceError: Must call super constructor before accessing 'this'");
+    assert_eq!(run("class A {} A()"), "throw: TypeError: Class constructor cannot be invoked without 'new'");
+    assert_eq!(run("class A { x = 1; y = this.x + 1; static s = 'S'; static { this.t = this.s + 'T' } } var a = new A(); a.x + a.y + A.s + A.t"), "3SST");
+    assert_eq!(run("class A { ['m' + 1]() { return 1 } } new A().m1()"), "1");
+    assert_eq!(run("class A { m() {} } Object.keys(A.prototype).length + ':' + A.prototype.m.name + ':' + A.name"), "0:m:A");
+    assert_eq!(run("var C = class {}; C.name"), "C");
+    assert_eq!(run("class A { static x = () => this } A.x() === A"), "true");
+    assert_eq!(run("class A { constructor() { return {o: 1} } } new A().o"), "1");
+    assert_eq!(run("class A extends null {} typeof A"), "function");
+    assert_eq!(run("class A { f = function () {} ; ['g'] = () => 1 } var a = new A(); a.f.name + a.g.name"), "fg");
+    assert_eq!(run("var o = { m() { return super.toString === Object.prototype.toString } }; o.m()"), "true");
+    assert_eq!(run("class A { static #p = 1 }"), "Unsupported(\"private names (จ2 step 4)\")");
+}

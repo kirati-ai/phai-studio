@@ -306,7 +306,11 @@ impl<'h> Builder<'h> {
                 // sloppy code) is step 5 of docs/j2.md.
                 let _ = f;
             }
-            StmtKind::Class(_) => return unsupported("class declarations (จ2 step 4)"),
+            StmtKind::Class(c) => {
+                self.class_def(c, None)?;
+                let k = self.name_const(&c.id.as_ref().expect("a class declaration has a name").name);
+                self.emit(Op::InitName(k));
+            }
             StmtKind::If { test, cons, alt } => {
                 if self.completion {
                     self.emit(Op::Undefined);
@@ -1218,4 +1222,49 @@ fn compile_top(heap: &mut Heap, program: &Program, kind: CodeKind) -> CResult<Co
     b.statements(&program.body)?;
     b.emit(Op::ReturnCompletion);
     Ok(b.finish(decls, None, 0, program.span, false, false))
+}
+
+/// A class's default constructor (15.7.14 step 14): `constructor() {}`, or for a derived class
+/// one that passes its own arguments to the parent's (not through an iterator).
+pub(crate) fn default_constructor(heap: &mut Heap, derived: bool, name: &str, span: crate::error::Span) -> Code {
+    let mut b = Builder::new(heap, CodeKind::ClassConstructor { derived }, true);
+    b.emit(Op::BodyStart);
+    if derived {
+        b.emit(Op::SuperCallForward);
+        b.emit(Op::Pop);
+    }
+    b.emit(Op::Undefined);
+    b.emit(Op::Return);
+    let name = b.name_ref(name);
+    let decls = Decls { simple_params: true, ..Decls::default() };
+    b.finish(decls, Some(name), 0, span, false, false)
+}
+
+/// A field's initializer (15.7.10 ClassFieldDefinitionEvaluation) as a method: its value, with
+/// NamedEvaluation by the field's name; for a computed key, the name comes as argument 0.
+pub(crate) fn compile_field_init(heap: &mut Heap, value: &Expr, name: Option<&str>, span: crate::error::Span, base: usize) -> CResult<Code> {
+    let mut b = Builder::new(heap, CodeKind::Method, true);
+    b.stack_base = base;
+    b.guard()?;
+    b.emit(Op::BodyStart);
+    match name {
+        Some(n) => b.named_expr(value, n)?,
+        None => {
+            b.expr(value)?;
+            if super::compile_expr::is_anonymous_function(value) {
+                // [f] -> [undefined key f] -> SetFunctionName -> [f]
+                b.emit(Op::Undefined);
+                b.emit(Op::Arg(0));
+                b.emit(Op::Rot3);
+                b.emit(Op::Rot3);
+                b.emit(Op::SetFunctionName(0));
+                b.emit(Op::Rot3);
+                b.emit(Op::Pop);
+                b.emit(Op::Pop);
+            }
+        }
+    }
+    b.emit(Op::Return);
+    let decls = Decls { simple_params: true, ..Decls::default() };
+    Ok(b.finish(decls, None, 0, span, false, false))
 }

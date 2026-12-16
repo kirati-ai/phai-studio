@@ -7,6 +7,10 @@ use crate::bigint::BigInt;
 use crate::runtime::value::Value;
 
 /// IsAnonymousFunctionDefinition (8.4.3), looking through parentheses as NamedEvaluation does.
+pub(crate) fn is_anonymous_function(e: &Expr) -> bool {
+    anonymous_function(e)
+}
+
 fn anonymous_function(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Function(f) => f.id.is_none(),
@@ -78,6 +82,8 @@ enum Target<'a> {
     /// obj key on the stack
     Keyed,
     Pattern(&'a Pattern),
+    /// this base key on the stack
+    Super,
 }
 
 impl<'h> Builder<'h> {
@@ -134,7 +140,7 @@ impl<'h> Builder<'h> {
             ExprKind::Object(props) => self.object_literal(props)?,
             ExprKind::Function(f) => self.function_expr(f, None)?,
             ExprKind::Arrow(a) => self.arrow_expr(a, None)?,
-            ExprKind::Class(_) => return unsupported("classes (จ2 step 4)"),
+            ExprKind::Class(c) => self.class_def(c, None)?,
             ExprKind::Unary { op, arg } => self.unary(*op, arg)?,
             ExprKind::Update { op, prefix, arg } => self.update(*op, *prefix, arg)?,
             ExprKind::Binary { op, left, right } => {
@@ -178,7 +184,18 @@ impl<'h> Builder<'h> {
                 }
                 self.member_get(prop)?;
             }
-            ExprKind::SuperMember(_) | ExprKind::SuperCall(_) => return unsupported("super (จ2 step 4)"),
+            ExprKind::SuperMember(prop) => {
+                self.super_ref(prop)?;
+                self.emit(Op::SuperGet);
+            }
+            ExprKind::SuperCall(args) => match self.arguments(args)? {
+                Some(n) => {
+                    self.emit(Op::SuperCall(n));
+                }
+                None => {
+                    self.emit(Op::SuperCallSpread);
+                }
+            },
             ExprKind::Call { callee, args, optional } => self.call(callee, args, *optional)?,
             ExprKind::New { callee, args } => {
                 self.expr(callee)?;
@@ -217,6 +234,7 @@ impl<'h> Builder<'h> {
         match &strip_parens(e).kind {
             ExprKind::Function(f) => self.function_expr(f, Some(name)),
             ExprKind::Arrow(a) => self.arrow_expr(a, Some(name)),
+            ExprKind::Class(c) => self.class_def(c, Some(name)),
             _ => self.expr(e),
         }
     }
@@ -431,6 +449,10 @@ impl<'h> Builder<'h> {
                 let c = self.name_const(&id.name);
                 self.emit(Op::GetNameForCall(c));
             }
+            ExprKind::SuperMember(prop) => {
+                self.super_ref(prop)?;
+                self.emit(Op::SuperGetMethod);
+            }
             // `(a.b)()` keeps `a` as this; other parentheses do not change the call.
             ExprKind::Paren(inner) if matches!(strip_parens(inner).kind, ExprKind::Member { optional: false, .. }) => {
                 return self.call(strip_parens(inner), args, optional);
@@ -565,7 +587,10 @@ impl<'h> Builder<'h> {
                     MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
                 }
             }
-            ExprKind::SuperMember(_) => return unsupported("super (จ2 step 4)"),
+            ExprKind::SuperMember(prop) => {
+                self.super_ref(prop)?;
+                Target::Super
+            }
             // A call as a target (web compatibility): evaluated, then a ReferenceError.
             ExprKind::Call { .. } => {
                 self.expr(e)?;
@@ -598,6 +623,9 @@ impl<'h> Builder<'h> {
             Target::Keyed => {
                 self.emit(Op::SetProp);
             }
+            Target::Super => {
+                self.emit(Op::SuperSet);
+            }
             Target::Pattern(p) => {
                 self.emit(Op::Dup);
                 self.assign_to_pattern(p)?;
@@ -621,6 +649,7 @@ impl<'h> Builder<'h> {
                 self.emit(Op::Dup2);
                 self.emit(Op::GetProp);
             }
+            Target::Super => return unsupported("compound assignment to super properties"),
             Target::Pattern(_) => return unsupported("a pattern in a compound assignment"),
         }
         Ok(())
@@ -631,6 +660,7 @@ impl<'h> Builder<'h> {
             Target::Name(_) | Target::Pattern(_) => 0,
             Target::Named(_) => 1,
             Target::Keyed => 2,
+            Target::Super => 3,
         }
     }
 
@@ -723,6 +753,7 @@ impl<'h> Builder<'h> {
                     1 => {
                         self.emit(Op::Swap);
                     }
+                    3 => return unsupported("a super property as a for-in/of target"),
                     _ => {
                         // v o k -> o k v
                         self.emit(Op::Rot3);
@@ -735,6 +766,115 @@ impl<'h> Builder<'h> {
             }
             _ => self.destructure(p, BindMode::Put),
         }
+    }
+
+    /// `super.x` / `super[e]`: -> [this base key].
+    fn super_ref(&mut self, prop: &MemberProp) -> CResult<()> {
+        self.emit(Op::SuperThis);
+        match prop {
+            MemberProp::Ident(i) => {
+                let c = self.name_const(&i.name);
+                self.emit(Op::Const(c));
+            }
+            MemberProp::Computed(k) => self.expr(k)?,
+            MemberProp::Private(_) => return unsupported("private names (จ2 step 4)"),
+        }
+        self.emit(Op::SuperRef);
+        Ok(())
+    }
+
+    /// ClassDefinitionEvaluation (15.7.14): leaves the constructor F on the stack. `given` is
+    /// the name NamedEvaluation gives an anonymous class.
+    pub(crate) fn class_def(&mut self, c: &Class, given: Option<&str>) -> CResult<()> {
+        let saved_strict = self.strict;
+        self.strict = true;
+        let r = self.class_body(c, given);
+        self.strict = saved_strict;
+        r
+    }
+
+    fn class_body(&mut self, c: &Class, given: Option<&str>) -> CResult<()> {
+        let class_name: String = c.id.as_ref().map(|i| i.name.to_string()).or(given.map(|g| g.to_string())).unwrap_or_default();
+        self.emit(Op::PushScope);
+        self.scopes += 1;
+        if let Some(id) = &c.id {
+            let k = self.name_const(&id.name);
+            self.emit(Op::DeclareConst(k));
+        }
+        let derived = c.super_class.is_some();
+        if let Some(sc) = &c.super_class {
+            self.expr(sc)?;
+        }
+        let ctor = c.body.iter().find_map(|e| match e {
+            ClassElement::Method { kind: MethodKind::Constructor, is_static: false, func, .. } => Some(func),
+            _ => None,
+        });
+        let kind = CodeKind::ClassConstructor { derived };
+        let ctor_idx = match ctor {
+            Some(f) => self.compile_function_named(f, kind, Some(&class_name))?,
+            None => {
+                let code = super::compile::default_constructor(self.heap, derived, &class_name, c.span);
+                self.functions.push(std::sync::Arc::new(code));
+                self.functions.len() as u32 - 1
+            }
+        };
+        self.emit(Op::ClassStart { ctor: ctor_idx, derived });
+        for el in &c.body {
+            match el {
+                ClassElement::Method { kind: MethodKind::Constructor, is_static: false, .. } => {}
+                ClassElement::Method { key, kind, is_static, func, .. } => {
+                    self.prop_key(key)?;
+                    let idx = self.compile_function_code(func, CodeKind::Method)?;
+                    self.emit(Op::Closure(idx));
+                    let k = match kind {
+                        MethodKind::Get => 1,
+                        MethodKind::Set => 2,
+                        _ => 0,
+                    };
+                    self.emit(Op::ClassMethod { kind: k, is_static: *is_static });
+                }
+                ClassElement::Field { key, value, is_static, span } => {
+                    let name = self.prop_key(key)?;
+                    match value {
+                        Some(v) => {
+                            let base = self.stack_base;
+                            let code = super::compile::compile_field_init(self.heap, v, name.as_deref(), *span, base)?;
+                            self.functions.push(std::sync::Arc::new(code));
+                            let idx = self.functions.len() as u32 - 1;
+                            self.emit(Op::Closure(idx));
+                        }
+                        None => {
+                            self.emit(Op::Undefined);
+                        }
+                    }
+                    self.emit(Op::ClassField { is_static: *is_static });
+                }
+                ClassElement::StaticBlock { body, span } => {
+                    let f = Function {
+                        id: None,
+                        params: Params::default(),
+                        body: body.clone(),
+                        is_async: false,
+                        is_generator: false,
+                        strict: true,
+                        span: *span,
+                    };
+                    let idx = self.compile_function_code(&f, CodeKind::Method)?;
+                    self.emit(Op::Closure(idx));
+                    self.emit(Op::ClassStaticBlock);
+                }
+            }
+        }
+        self.emit(Op::ClassEnd);
+        if let Some(id) = &c.id {
+            // The inner binding, then the scope ends.
+            let k = self.name_const(&id.name);
+            self.emit(Op::Dup);
+            self.emit(Op::InitName(k));
+        }
+        self.emit(Op::PopScope);
+        self.scopes -= 1;
+        Ok(())
     }
 
     /// Binds the value on the stack (and pops it) to a pattern (13.15.5, 14.3.3, 8.6.2-3):

@@ -27,6 +27,15 @@ pub struct JsFunction {
     pub constructible: bool,
     /// [[Fields]] of a class constructor (15.7.10): (key, initializer function or none).
     pub fields: Vec<(PropertyKey, Option<ObjRef>)>,
+    /// A class's static fields and blocks while its definition is evaluated (15.7.14 step 31),
+    /// emptied when they have run.
+    pub statics: Vec<StaticElement>,
+}
+
+/// A static element of a class, run in order once the class is defined.
+pub enum StaticElement {
+    Field(PropertyKey, Option<ObjRef>),
+    Block(ObjRef),
 }
 
 impl JsFunction {
@@ -40,6 +49,17 @@ impl JsFunction {
             k.trace(out);
             if let Some(f) = f {
                 out.push(f.0);
+            }
+        }
+        for s in &self.statics {
+            match s {
+                StaticElement::Field(k, f) => {
+                    k.trace(out);
+                    if let Some(f) = f {
+                        out.push(f.0);
+                    }
+                }
+                StaticElement::Block(b) => out.push(b.0),
             }
         }
     }

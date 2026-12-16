@@ -335,7 +335,15 @@ impl Agent {
         let name = code.name.unwrap_or(self.names.empty);
         let f = self.new_object_of(
             Some(self.intrinsics.function_prototype),
-            ObjectKind::Function(JsFunction { code, env, this_mode, home_object: None, constructible, fields: Vec::new() }),
+            ObjectKind::Function(JsFunction {
+                code,
+                env,
+                this_mode,
+                home_object: None,
+                constructible,
+                fields: Vec::new(),
+                statics: Vec::new(),
+            }),
         );
         let attrs = Attrs::data(false, false, true);
         let (kl, kn) = (self.names.length, self.names.name);
@@ -371,8 +379,10 @@ impl Agent {
         if matches!(code.kind, CodeKind::ClassConstructor { .. }) && construct_this.is_none() && new_target.is_undefined() {
             return Err(self.type_error("Class constructor cannot be invoked without 'new'"));
         }
+        let derived = matches!(code.kind, CodeKind::ClassConstructor { derived: true });
         let this_state = match this_mode {
             ThisMode::Lexical => ThisState::Lexical,
+            _ if derived => ThisState::Uninitialized,
             _ if construct_this.is_some() => ThisState::Initialized(Value::Object(construct_this.unwrap())),
             ThisMode::Strict => ThisState::Initialized(this),
             ThisMode::Global => match this {
@@ -530,9 +540,45 @@ impl Agent {
     pub(crate) fn construct_function(&mut self, f: ObjRef, args: &[Value], new_target: ObjRef) -> JsResult<Value> {
         self.check_native_stack()?;
         let base = self.vm.frames.len();
-        let this = self.ordinary_create_from_constructor(new_target)?;
-        self.enter_function(f, Value::Undefined, args.to_vec(), Value::Object(new_target), Some(this))?;
+        let this = self.construct_this_for(f, new_target)?;
+        self.enter_function(f, Value::Undefined, args.to_vec(), Value::Object(new_target), this)?;
         self.run(base)
+    }
+
+    /// The `this` [[Construct]] makes before the body (10.2.2 steps 3-6): none for a derived
+    /// constructor; for a base one, the object, with the class's fields defined on it.
+    fn construct_this_for(&mut self, f: ObjRef, new_target: ObjRef) -> JsResult<Option<ObjRef>> {
+        if let ObjectKind::Function(j) = &self.heap.obj(f).kind {
+            if matches!(j.code.kind, CodeKind::ClassConstructor { derived: true }) {
+                return Ok(None);
+            }
+        }
+        let this = self.ordinary_create_from_constructor(new_target)?;
+        self.initialize_instance_elements(this, f)?;
+        Ok(Some(this))
+    }
+
+    /// InitializeInstanceElements (7.3.34) for public fields.
+    fn initialize_instance_elements(&mut self, o: ObjRef, f: ObjRef) -> JsResult<()> {
+        let n = match &self.heap.obj(f).kind {
+            ObjectKind::Function(j) => j.fields.len(),
+            _ => 0,
+        };
+        for i in 0..n {
+            let (k, init) = match &self.heap.obj(f).kind {
+                ObjectKind::Function(j) => j.fields[i],
+                _ => unreachable!(),
+            };
+            let v = match init {
+                Some(init) => {
+                    let kv = self.heap.key_to_value(k);
+                    self.call(Value::Object(init), Value::Object(o), &[kv])?
+                }
+                None => Value::Undefined,
+            };
+            self.create_data_property_or_throw(o, k, v)?;
+        }
+        Ok(())
     }
 
     /// OrdinaryCreateFromConstructor (10.1.13) with %Object.prototype% as the fallback.
@@ -597,10 +643,21 @@ impl Agent {
     fn do_return(&mut self, v: Value, base: usize) -> JsResult<Option<Value>> {
         let fb = self.frame().base;
         self.close_records_above(fb, true)?;
+        let derived_env = match self.frame().code.kind {
+            CodeKind::ClassConstructor { derived: true } => Some(self.this_environment(self.frame().env)),
+            _ => None,
+        };
         let fr = self.vm.frames.pop().unwrap();
         self.vm.stack.truncate(fr.base);
-        let result = match fr.construct_this {
-            Some(t) if !matches!(v, Value::Object(_)) => Value::Object(t),
+        let result = match (fr.construct_this, derived_env) {
+            (Some(t), _) if !matches!(v, Value::Object(_)) => Value::Object(t),
+            // [[Construct]] of a derived constructor (10.2.2 steps 9-12): out of the frame.
+            (_, Some(env)) if !matches!(v, Value::Object(_)) => {
+                if !v.is_undefined() {
+                    return Err(self.type_error("Derived constructors may only return object or undefined"));
+                }
+                self.resolve_this(env)?
+            }
             _ => v,
         };
         if self.vm.frames.len() == base {
@@ -1177,8 +1234,8 @@ impl Agent {
                     }
                     let Value::Object(o) = f else { unreachable!() };
                     if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) {
-                        let this = self.ordinary_create_from_constructor(o)?;
-                        self.enter_function(o, Value::Undefined, args, f, Some(this))?;
+                        let this = self.construct_this_for(o, o)?;
+                        self.enter_function(o, Value::Undefined, args, f, this)?;
                     } else {
                         let v = self.construct(f, &args, None)?;
                         self.push(v);
@@ -1213,13 +1270,231 @@ impl Agent {
                         }
                         let Value::Object(o) = f else { unreachable!() };
                         if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) {
-                            let this = self.ordinary_create_from_constructor(o)?;
-                            self.enter_function(o, Value::Undefined, args, f, Some(this))?;
+                            let this = self.construct_this_for(o, o)?;
+                            self.enter_function(o, Value::Undefined, args, f, this)?;
                         } else {
                             let v = self.construct(f, &args, None)?;
                             self.push(v);
                         }
                     }
+                }
+
+                // ---- classes
+                Op::ClassStart { ctor, derived } => {
+                    let (proto_parent, ctor_parent) = if derived {
+                        let sc = self.pop();
+                        match sc {
+                            Value::Null => (None, self.intrinsics.function_prototype),
+                            _ if !self.is_constructor(sc) => {
+                                return Err(self.type_error("Class extends value is not a constructor or null"))
+                            }
+                            Value::Object(sco) => {
+                                let kp = self.names.prototype;
+                                match self.get_prop(sco, kp)? {
+                                    Value::Object(p) => (Some(p), sco),
+                                    Value::Null => (None, sco),
+                                    _ => return Err(self.type_error("Class extends value does not have valid prototype property")),
+                                }
+                            }
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        (Some(self.intrinsics.object_prototype), self.intrinsics.function_prototype)
+                    };
+                    let proto = self.new_object(proto_parent);
+                    let code = self.frame().code.functions[ctor as usize].clone();
+                    let env = self.frame().env;
+                    let f = self.make_function(code, env);
+                    // MakeClassConstructor, MakeConstructor(F, false, proto), [[HomeObject]] (15.7.14).
+                    self.heap.obj_mut(f).proto = Some(ctor_parent);
+                    if let ObjectKind::Function(j) = &mut self.heap.obj_mut(f).kind {
+                        j.home_object = Some(proto);
+                    }
+                    let kp = self.names.prototype;
+                    self.define_property_or_throw(f, kp, PropertyDescriptor::data(Value::Object(proto), false, false, false))?;
+                    let kc = self.names.constructor;
+                    self.define_property_or_throw(proto, kc, PropertyDescriptor::data(Value::Object(f), true, false, true))?;
+                    self.push(Value::Object(f));
+                    self.push(Value::Object(proto));
+                }
+                Op::ClassMethod { kind, is_static } => {
+                    let Value::Object(m) = self.pop() else { unreachable!() };
+                    let key = self.pop();
+                    let target = if is_static { self.peek(1) } else { self.peek(0) };
+                    let Value::Object(target) = target else { unreachable!() };
+                    if let ObjectKind::Function(j) = &mut self.heap.obj_mut(m).kind {
+                        j.home_object = Some(target);
+                    }
+                    self.set_function_name(m, key, kind)?;
+                    let k = self.to_property_key(key)?;
+                    let d = match kind {
+                        0 => PropertyDescriptor::data(Value::Object(m), true, false, true),
+                        1 => PropertyDescriptor { get: Some(Value::Object(m)), enumerable: Some(false), configurable: Some(true), ..Default::default() },
+                        _ => PropertyDescriptor { set: Some(Value::Object(m)), enumerable: Some(false), configurable: Some(true), ..Default::default() },
+                    };
+                    self.define_property_or_throw(target, k, d)?;
+                }
+                Op::ClassField { is_static } => {
+                    let init = self.pop();
+                    let key = self.pop();
+                    let Value::Object(f) = self.peek(1) else { unreachable!() };
+                    let home = if is_static { self.peek(1) } else { self.peek(0) };
+                    let k = self.to_property_key(key)?;
+                    let init = match init {
+                        Value::Object(i) => {
+                            if let (ObjectKind::Function(j), Value::Object(h)) = (&mut self.heap.obj_mut(i).kind, home) {
+                                j.home_object = Some(h);
+                            }
+                            Some(i)
+                        }
+                        _ => None,
+                    };
+                    if let ObjectKind::Function(j) = &mut self.heap.obj_mut(f).kind {
+                        if is_static {
+                            j.statics.push(super::function::StaticElement::Field(k, init));
+                        } else {
+                            j.fields.push((k, init));
+                        }
+                    }
+                }
+                Op::ClassStaticBlock => {
+                    let Value::Object(b) = self.pop() else { unreachable!() };
+                    let Value::Object(f) = self.peek(1) else { unreachable!() };
+                    if let ObjectKind::Function(j) = &mut self.heap.obj_mut(b).kind {
+                        j.home_object = Some(f);
+                    }
+                    if let ObjectKind::Function(j) = &mut self.heap.obj_mut(f).kind {
+                        j.statics.push(super::function::StaticElement::Block(b));
+                    }
+                }
+                Op::ClassEnd => {
+                    self.pop();
+                    let Value::Object(f) = self.peek(0) else { unreachable!() };
+                    let statics = match &mut self.heap.obj_mut(f).kind {
+                        ObjectKind::Function(j) => std::mem::take(&mut j.statics),
+                        _ => Vec::new(),
+                    };
+                    // Keep them reachable while they run: back on F until done.
+                    let n = statics.len();
+                    if let ObjectKind::Function(j) = &mut self.heap.obj_mut(f).kind {
+                        j.statics = statics;
+                    }
+                    for i in 0..n {
+                        let el = match &self.heap.obj(f).kind {
+                            ObjectKind::Function(j) => match &j.statics[i] {
+                                super::function::StaticElement::Field(k, init) => (Some(*k), *init),
+                                super::function::StaticElement::Block(b) => (None, Some(*b)),
+                            },
+                            _ => unreachable!(),
+                        };
+                        match el {
+                            (Some(k), init) => {
+                                let v = match init {
+                                    Some(i) => {
+                                        let kv = self.heap.key_to_value(k);
+                                        self.call(Value::Object(i), Value::Object(f), &[kv])?
+                                    }
+                                    None => Value::Undefined,
+                                };
+                                self.create_data_property_or_throw(f, k, v)?;
+                            }
+                            (None, Some(b)) => {
+                                self.call(Value::Object(b), Value::Object(f), &[])?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let ObjectKind::Function(j) = &mut self.heap.obj_mut(f).kind {
+                        j.statics = Vec::new();
+                    }
+                }
+                Op::SuperCall(_) | Op::SuperCallSpread | Op::SuperCallForward => {
+                    let args = match op {
+                        Op::SuperCall(n) => {
+                            let at = self.vm.stack.len() - n as usize;
+                            self.vm.stack.split_off(at)
+                        }
+                        Op::SuperCallSpread => {
+                            let Value::Object(arr) = self.pop() else { unreachable!() };
+                            let n = self.array_length(arr);
+                            let mut a = Vec::with_capacity(n as usize);
+                            for i in 0..n {
+                                a.push(self.get_prop(arr, PropertyKey::Index(i))?);
+                            }
+                            a
+                        }
+                        _ => self.frame().args.clone(),
+                    };
+                    let env = self.this_environment(self.frame().env);
+                    let (func, new_target) = match &self.heap.env(env).kind {
+                        EnvKind::Function { function, new_target, .. } => (*function, *new_target),
+                        _ => return Err(self.syntax_error("'super' keyword unexpected here")),
+                    };
+                    let parent = self.get_prototype_of(func)?;
+                    let parent = parent.map(Value::Object).unwrap_or(Value::Null);
+                    if !self.is_constructor(parent) {
+                        return Err(self.type_error("Super constructor is not a constructor"));
+                    }
+                    let Value::Object(nt) = new_target else {
+                        return Err(self.syntax_error("'super' keyword unexpected here"));
+                    };
+                    let result = self.construct(parent, &args, Some(nt))?;
+                    let Value::Object(r) = result else { unreachable!() };
+                    // BindThisValue (9.1.1.3.1)
+                    if let EnvKind::Function { this, .. } = &mut self.heap.env_mut(env).kind {
+                        if matches!(this, ThisState::Initialized(_)) {
+                            return Err(self.reference_error("Super constructor may only be called once"));
+                        }
+                        *this = ThisState::Initialized(result);
+                    }
+                    self.initialize_instance_elements(r, func)?;
+                    self.push(result);
+                }
+                Op::SuperThis => {
+                    let env = self.frame().env;
+                    let v = self.resolve_this(env)?;
+                    self.push(v);
+                }
+                Op::SuperRef => {
+                    let key = self.pop();
+                    let env = self.this_environment(self.frame().env);
+                    let home = match &self.heap.env(env).kind {
+                        EnvKind::Function { home_object, .. } => *home_object,
+                        _ => None,
+                    };
+                    let base = match home {
+                        Some(h) => self.get_prototype_of(h)?.map(Value::Object).unwrap_or(Value::Null),
+                        None => Value::Undefined,
+                    };
+                    self.push(base);
+                    self.push(key);
+                }
+                Op::SuperGet | Op::SuperGetMethod => {
+                    let key = self.pop();
+                    let base = self.pop();
+                    let this = self.pop();
+                    self.require_object_coercible(base, key)?;
+                    let k = self.to_property_key(key)?;
+                    let Value::Object(b) = base else { unreachable!() };
+                    let v = self.get(b, k, this)?;
+                    self.push(v);
+                    if op == Op::SuperGetMethod {
+                        self.push(this);
+                    }
+                }
+                Op::SuperSet => {
+                    let v = self.pop();
+                    let key = self.pop();
+                    let base = self.pop();
+                    let this = self.pop();
+                    self.require_object_coercible(base, key)?;
+                    let k = self.to_property_key(key)?;
+                    let Value::Object(b) = base else { unreachable!() };
+                    if !self.set(b, k, v, this)? && self.frame().code.strict {
+                        let name = self.heap.key_text(k);
+                        return Err(self.type_error(&format!("Cannot assign to read only property '{name}'")));
+                    }
+                    self.push(v);
                 }
 
                 // ---- finally

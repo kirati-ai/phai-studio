@@ -248,6 +248,34 @@ pub enum Op {
     /// [src list parts..] -> [.. object]: the rest object, without the listed keys.
     PatRest(u32),
 
+    // ---- classes (15.7)
+    /// [superclass?] -> [F proto]: the prototype and the constructor from `functions[ctor]`.
+    ClassStart { ctor: u32, derived: bool },
+    /// [F proto key closure] -> [F proto]: a method (0), getter (1) or setter (2).
+    ClassMethod { kind: u8, is_static: bool },
+    /// [F proto key init-or-undefined] -> [F proto]
+    ClassField { is_static: bool },
+    /// [F proto closure] -> [F proto]
+    ClassStaticBlock,
+    /// [F proto] -> [F]: runs the static fields and blocks.
+    ClassEnd,
+    /// args -> this (super(...): Construct the parent, bind this, the fields)
+    SuperCall(u32),
+    /// array -> this
+    SuperCallSpread,
+    /// -> this (a default derived constructor: the frame's own arguments)
+    SuperCallForward,
+    /// -> this value for a super property (ResolveThisBinding)
+    SuperThis,
+    /// [this key] -> [this base key] (GetSuperBase)
+    SuperRef,
+    /// [this base key] -> value
+    SuperGet,
+    /// [this base key value] -> value
+    SuperSet,
+    /// [this base key] -> [function this]
+    SuperGetMethod,
+
     // ---- for-in
     /// object -> iterator (an internal object of the enumerable keys, 14.7.5.9)
     ForInStart,
