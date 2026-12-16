@@ -277,6 +277,8 @@ pub(crate) enum Ev {
     Open(String, usize, Option<usize>),
     /// A split container's bar dragged somewhere else (SplitterMoved).
     SplitMoved(String),
+    /// A text box double-clicked: its DoubleClick (`dblclick`).
+    TextOpened(String),
     /// A box the window opened for the program answered, not waited on (a grid's cell editor): its
     /// button's id and the words typed.
     Answered(String, String),
@@ -364,6 +366,11 @@ pub(crate) fn serve(win: u32, ev: Ev) -> Did {
         Ev::SplitMoved(id) => {
             if let Some(h) = handle_of(&id) {
                 fire(h, "change");
+            }
+        }
+        Ev::TextOpened(id) => {
+            if let Some(h) = handle_of(&id) {
+                fire(h, "dblclick");
             }
         }
         Ev::Answered(button, words) => {
@@ -1342,6 +1349,9 @@ impl crate::drawn::Program for Os {
     fn split_moved(&mut self, id: &str) {
         self.send(Ev::SplitMoved(id.to_string()));
     }
+    fn open_text(&mut self, id: &str) {
+        self.send(Ev::TextOpened(id.to_string()));
+    }
     fn list_part(&mut self, id: &str, hit: phai_surface::ListHit) {
         self.send(Ev::Part(id.to_string(), hit));
     }
@@ -1453,7 +1463,7 @@ fn picture_key(name: &str) -> Option<crate::drawn::Key> {
 /// Runs the first window until it closes. `PHAI_PICTURE=out.png` draws it to a picture instead
 /// (and `PHAI_SCALE=2` at 200 %): to see a program's window where it cannot be opened. `PHAI_PICTURE_MENU=id`
 /// (ids with commas between) chooses those items of its menus first: a window one opens is drawn to
-/// `out-<Form>.png`.
+/// `out-<Form>.png`. `PHAI_PICTURE_WAIT=ms` lets it run that long first, its timers firing.
 pub(crate) fn run() {
     if let Ok(out) = std::env::var("PHAI_PICTURE") {
         use crate::drawn::Program;
@@ -1478,6 +1488,15 @@ pub(crate) fn run() {
             if let Some(k) = picture_key(k) {
                 crate::drawn::key(&mut os, k, None);
                 os.tick();
+            }
+        }
+        // `PHAI_PICTURE_WAIT=ms`: the program runs that long first, its timers firing as they fall due (lines coming
+        // in a few thousand a tick, a clock), then the picture
+        if let Some(ms) = std::env::var("PHAI_PICTURE_WAIT").ok().and_then(|v| v.parse::<u64>().ok()) {
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(ms.min(600_000));
+            while std::time::Instant::now() < until {
+                os.tick();
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
         let c = crate::drawn::picture_scaled(&mut os, None);

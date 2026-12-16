@@ -23,6 +23,14 @@ pub fn tab_strip(h: HWND, on: bool) {
     crate::os::form::with_ctl(h, |c| c.no_strip = !on);
 }
 
+/// WordWrap: off, a text area's long lines run on past its edge (cut there) instead of wrapping - a log, a build's
+/// output: its lines are found without measuring a letter, so 100,000 of them draw as quickly as ten.
+pub fn word_wrap(h: HWND, on: bool) {
+    if let Some((_, id)) = crate::os::form::ctl_of(h) {
+        crate::os::form::with_live(|l| l.edits.entry(id).or_default().nowrap = !on);
+    }
+}
+
 /// The hint a text box shows while it is empty (PlaceholderText).
 pub fn placeholder(h: HWND, hint: &str) {
     crate::os::form::set_placeholder(h, hint);

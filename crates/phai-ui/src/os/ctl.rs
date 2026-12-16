@@ -400,9 +400,28 @@ macro_rules! text_edit {
             pub fn clear(self) {
                 self.set_text("");
             }
+            /// Words added at the end, the caret after them and the view brought to it, as on Windows. Costs what
+            /// the words added are, not what the box holds: a log of 100,000 lines added to a line at a time stays
+            /// quick. What the program adds is not cut by MaxLength, which bounds typing only.
             pub fn append_text(self, s: &str) {
-                let t = self.text();
-                self.set_text(&format!("{t}{s}"));
+                let id = id_of(self.0);
+                with_live(|l| {
+                    let e = l.edits.entry(id).or_default();
+                    e.text.push_str(s);
+                    e.caret = e.text.len();
+                    e.anchor = None;
+                    e.scrolled = false;
+                    e.marks.clear();
+                });
+            }
+            /// Scrolls so the caret can be seen (a text area's view brought back to it).
+            pub fn scroll_to_caret(self) {
+                let id = id_of(self.0);
+                with_live(|l| {
+                    if let Some(e) = l.edits.get_mut(&id) {
+                        e.scrolled = false;
+                    }
+                });
             }
             pub fn select_all(self) {
                 let id = id_of(self.0);

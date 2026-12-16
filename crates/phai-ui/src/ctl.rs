@@ -762,12 +762,25 @@ pub trait TextEdit: Control {
     fn clear(self) {
         win::set_text(self.hwnd(), "")
     }
-    /// Words added at the end, the caret after them, scrolled to.
+    /// Words added at the end, the caret after them, scrolled to. Costs what the words added are, not what the
+    /// box holds (its length asked, not its words read): a log of 100,000 lines added to a line at a time stays
+    /// quick. What the program adds is never cut by MaxLength or Windows' 32,767 letters, which bound typing only.
     fn append_text(self, s: &str) {
         let h = self.hwnd();
-        let end = win::text_of(h).encode_utf16().count();
-        send(h, 0x00B1 /* EM_SETSEL */, end, end as isize);
+        let end = unsafe { wm::GetWindowTextLengthW(h) }.max(0) as usize;
         let w = win::wide(s);
+        let add = w.len().saturating_sub(1);
+        let rich = crate::props::is_rich(h);
+        let limit = send(h, if rich { 0x0425 /* EM_EXGETLIMITTEXT */ } else { 0x00D5 /* EM_GETLIMITTEXT */ }, 0, 0).max(0) as usize;
+        if end + add > limit {
+            let to = (end + add).min(0x7FFF_FFFE);
+            if rich {
+                send(h, 0x0435 /* EM_EXLIMITTEXT */, 0, to as isize);
+            } else {
+                send(h, 0x00C5 /* EM_LIMITTEXT */, to, 0);
+            }
+        }
+        send(h, 0x00B1 /* EM_SETSEL */, end, end as isize);
         send(h, 0x00C2 /* EM_REPLACESEL */, 0, w.as_ptr() as isize);
         send(h, 0x00B7 /* EM_SCROLLCARET */, 0, 0);
     }

@@ -105,6 +105,12 @@ mod add_connection;
 mod add_connection_ui;
 #[cfg(windows)]
 mod menuicons;
+// Output (the bottom panel's Output tab): a form of Studio's own (output.phf), on Windows and Linux
+#[cfg_attr(not(windows), allow(dead_code))]
+mod output;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/output_ui.rs")]
+mod output_ui;
 // Tools > Options: a form of Studio's own (options.phf), on Windows and Linux
 mod options;
 #[cfg_attr(target_os = "linux", path = "os/options_ui.rs")]
@@ -267,13 +273,33 @@ fn main() {
             add_connection_ui::AddConnectionUi::run(add_connection::AddConnection::default());
             return;
         }
+        // `--output [FILE]`: Output alone (on Windows the IDE's bottom panel holds it), FILE's lines coming in as a
+        // build's do, a few thousand a tick; `--output-test N`: N lines as a build writes them (a file's line, Thai,
+        // a path with spaces, a very long line among them), as the IDE's `--output-test` on Windows
+        let file = args.iter().position(|a| a == "--output").map(|i| args.get(i + 1).filter(|a| !a.starts_with("--")).cloned());
+        let test = args.iter().position(|a| a == "--output-test").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok());
+        if file.is_some() || test.is_some() {
+            let mut out = output::Output::new(output::Lines::shared());
+            if let Some(n) = test {
+                out.feed.extend(output::sample_lines(n));
+            }
+            if let Some(Some(f)) = file {
+                match std::fs::read(&f) {
+                    Ok(b) => out.feed.extend(String::from_utf8_lossy(&b).lines().map(|l| (output::OUT_BUILD, l.to_string()))),
+                    Err(e) => out.feed.push_back((output::OUT_BUILD, phai_ui::text::tf("{0} could not be read: {1}", &[&f, &e]))),
+                }
+            }
+            output_ui::OutputUi::run(out);
+            return;
+        }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the
         // command-line modes above are said by `--help`
         if args.iter().any(|a| a == "--help" || a == "-h") {
             println!("{STUDIO_TITLE}");
             println!("phai-studio [--thai]: the start window (New Project, Options, About)");
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
-            println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N");
+            println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
+            println!("            --output [FILE], --output-test N");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");

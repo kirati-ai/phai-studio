@@ -25,13 +25,17 @@ pub struct Edit {
     /// Words an IME is composing (byte range of the text, from [`composed`]): drawn underlined,
     /// not yet the box's own. None in the program's own `Edit`.
     pub composing: Option<(usize, usize)>,
+    /// A text area whose long lines do not wrap (WordWrap off: a log, a build's output): its lines are its new
+    /// lines only, nothing measured but the lines in view, so a box of 100,000 lines draws as quickly as one of
+    /// ten; a line wider than the box is cut at its edge.
+    pub nowrap: bool,
 }
 
 impl Edit {
     pub fn new(text: impl Into<String>) -> Edit {
         let text = text.into();
         let caret = text.len();
-        Edit { text, caret, top: 0, anchor: None, marks: Vec::new(), scrolled: false, composing: None }
+        Edit { text, caret, top: 0, anchor: None, marks: Vec::new(), scrolled: false, composing: None, nowrap: false }
     }
 
     /// Chooses all the words (the caret at their end): what is typed next replaces them.
@@ -149,22 +153,80 @@ pub fn wrap(p: &mut dyn Painter, text: &str, size: f32, width: f32) -> Vec<(usiz
     out
 }
 
+/// The lines of text area `e` in `width` pixels: [`wrap`]ped, or its new lines alone when it does not wrap
+/// ([`Edit::nowrap`]) - found without measuring a letter.
+pub fn lines_of(p: &mut dyn Painter, e: &Edit, size: f32, width: f32) -> Vec<(usize, usize)> {
+    if !e.nowrap {
+        return wrap(p, &e.text, size, width);
+    }
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, _) in e.text.match_indices('\n') {
+        out.push((start, i));
+        start = i + 1;
+    }
+    out.push((start, e.text.len()));
+    out
+}
+
+/// The end of what of line `(s, e)` fits in `width` pixels (a letter's end): halving among its caret stops, a few
+/// measures however long the line is.
+pub fn fit_end(p: &mut dyn Painter, text: &str, (s, e): (usize, usize), size: f32, width: f32) -> usize {
+    if p.width(&text[s..e], size, false) <= width {
+        return e;
+    }
+    let stops: Vec<usize> = p.stops(&text[s..e]).into_iter().map(|k| s + k).filter(|k| *k > s).collect();
+    let k = stops.partition_point(|&end| p.width(&text[s..end], size, false) <= width);
+    k.checked_sub(1).map(|k| stops[k]).unwrap_or(s)
+}
+
 /// The line the caret is on.
 pub fn caret_line(lines: &[(usize, usize)], caret: usize) -> usize {
     lines.iter().position(|&(s, e)| caret >= s && caret <= e).unwrap_or(lines.len().saturating_sub(1))
 }
 
 /// The caret stop in line `(s, e)` nearest to `x` pixels from the line's start.
+/// Widths only grow with the end, so it is found by halving: a few measures however long the line is.
 pub fn stop_at(p: &mut dyn Painter, text: &str, (s, e): (usize, usize), size: f32, x: f32) -> usize {
+    let stops = p.stops(&text[s..e]);
+    if stops.is_empty() {
+        return s;
+    }
+    let k = stops.partition_point(|&st| p.width(&text[s..s + st], size, false) < x);
     let mut best = (s, f32::MAX);
-    for st in p.stops(&text[s..e]) {
-        let w = p.width(&text[s..s + st], size, false);
-        let d = (w - x).abs();
+    for st in [k.checked_sub(1), Some(k)].into_iter().flatten().filter_map(|k| stops.get(k).copied()) {
+        let d = (p.width(&text[s..s + st], size, false) - x).abs();
         if d < best.1 {
             best = (s + st, d);
         }
     }
     best.0
+}
+
+/// How far a text area that does not wrap ([`Edit::nowrap`]) is scrolled sideways, in pixels: none while the
+/// caret is in view, else enough that it stands at the box's right edge (a long line typed into runs on past
+/// it, as Windows' box scrolls). A text area that wraps never is.
+pub fn sideways(p: &mut dyn Painter, e: &Edit, lines: &[(usize, usize)], size: f32, width: f32) -> f32 {
+    if !e.nowrap || lines.is_empty() {
+        return 0.0;
+    }
+    let (s, _) = lines[caret_line(lines, e.caret)];
+    let x = p.width(&e.text[s..e.caret.clamp(s, e.text.len())], size, false);
+    (x - (width - 2.0)).max(0.0)
+}
+
+/// Where line `(s, e)` starts to be drawn when the view is `shift` pixels sideways: the first letter at or past
+/// it, and how far right of the box's inside that letter stands (less than a letter).
+fn shifted(p: &mut dyn Painter, text: &str, (s, e): (usize, usize), size: f32, shift: f32) -> (usize, f32) {
+    if shift <= 0.0 {
+        return (s, 0.0);
+    }
+    let stops: Vec<usize> = p.stops(&text[s..e]).into_iter().map(|k| s + k).collect();
+    let k = stops.partition_point(|&end| p.width(&text[s..end], size, false) < shift);
+    match stops.get(k) {
+        Some(&from) => (from, p.width(&text[s..from], size, false) - shift),
+        None => (e, 0.0),
+    }
 }
 
 /// Applies a key to `e` (one line when `single`), the box `width` pixels wide at `size`. True when
@@ -347,7 +409,7 @@ fn target(p: &mut dyn Painter, e: &Edit, m: Move, single: bool, size: f32, width
             }
         }
         Move::Home | Move::End | Move::Up | Move::Down => {
-            let lines = if single { vec![(0, e.text.len())] } else { wrap(p, &e.text, size, width) };
+            let lines = if single { vec![(0, e.text.len())] } else { lines_of(p, e, size, width) };
             let l = caret_line(&lines, caret);
             let (s, en) = lines[l];
             match m {
@@ -385,7 +447,7 @@ pub fn composed(e: &Edit, words: &str, cursor: usize) -> Edit {
     // the program's marks after the place moved along with their words; those it covered dropped
     let shift = |x: usize| if x >= b { x - (b - a) + words.len() } else { x };
     let marks = e.marks.iter().filter(|(s, t)| *t <= a || *s >= b).map(|&(s, t)| (shift(s), shift(t))).collect();
-    Edit { text, caret: a + cursor, top: e.top, anchor: None, marks, scrolled: e.scrolled, composing: Some((a, a + words.len())) }
+    Edit { text, caret: a + cursor, top: e.top, anchor: None, marks, scrolled: e.scrolled, composing: Some((a, a + words.len())), nowrap: e.nowrap }
 }
 
 /// What a box of class `password` shows: a dot for each letter (a Thai letter with its marks is
@@ -395,7 +457,7 @@ pub fn masked(p: &mut dyn Painter, e: &Edit) -> Edit {
     let stops = p.stops(&e.text);
     let at = |b: usize| stops.iter().filter(|&&s| s > 0 && s <= b).count() * DOT.len_utf8();
     // a password marks nothing (where its words are would show)
-    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new(), scrolled: false, composing: e.composing.map(|(a, b)| (at(a), at(b))) }
+    Edit { text: DOT.to_string().repeat(stops.len().saturating_sub(1)), caret: at(e.caret), top: at(e.top), anchor: e.anchor.map(at), marks: Vec::new(), scrolled: false, composing: e.composing.map(|(a, b)| (at(a), at(b))), nowrap: e.nowrap }
 }
 
 /// The place in the words of a password box for a place among its dots.
@@ -416,10 +478,12 @@ pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single:
     let (size, inner, line_h) = metrics(r, font_size);
     e.anchor = None;
     let from = if single { line_from(p, &e.text, e.caret, e.top, size, inner.w as f32) } else { 0 };
-    let lines = if single { vec![(from, e.text.len())] } else { wrap(p, &e.text, size, inner.w as f32) };
+    let lines = if single { vec![(from, e.text.len())] } else { lines_of(p, e, size, inner.w as f32) };
     let top = if single { 0 } else { view_top(p, e, size, inner, line_h) };
     let row = if single { 0 } else { (((y - inner.y).max(0) / line_h) as usize + top).min(lines.len().saturating_sub(1)) };
-    e.caret = stop_at(p, &e.text, lines[row], size, (x - inner.x) as f32);
+    // a line that does not wrap, scrolled sideways: the click lands where its words are drawn
+    let shift = if single { 0.0 } else { sideways(p, e, &lines, size, inner.w as f32) };
+    e.caret = stop_at(p, &e.text, lines[row], size, (x - inner.x) as f32 + shift);
     if !single {
         // the line clicked is in view where it is: the view stays, and follows the caret from here
         e.top = top;
@@ -430,7 +494,7 @@ pub fn click(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, single:
 /// The first line a text area shows (its words `size`, inside `inner`, lines `line_h` apart): from
 /// `top`, the caret's line kept in view unless the view was [`scroll`]ed; never past the last page.
 pub fn view_top(p: &mut dyn Painter, e: &Edit, size: f32, inner: Rect, line_h: i32) -> usize {
-    let lines = wrap(p, &e.text, size, inner.w as f32);
+    let lines = lines_of(p, e, size, inner.w as f32);
     let rows = (inner.h / line_h.max(1)).max(1) as usize;
     let last = lines.len().saturating_sub(rows);
     if e.scrolled {
@@ -458,7 +522,7 @@ pub fn page_lines(r: Rect, font_size: i32) -> i32 {
 pub fn scroll(p: &mut dyn Painter, e: &mut Edit, r: Rect, font_size: i32, lines: i32) -> bool {
     let (size, inner, line_h) = metrics(r, font_size);
     let top = view_top(p, e, size, inner, line_h);
-    let all = wrap(p, &e.text, size, inner.w as f32).len();
+    let all = lines_of(p, e, size, inner.w as f32).len();
     let last = all.saturating_sub((inner.h / line_h.max(1)).max(1) as usize);
     let to = (top as i64 + lines as i64).clamp(0, last as i64) as usize;
     e.top = to;
@@ -526,7 +590,7 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
         }
         return from;
     }
-    let lines = wrap(p, &e.text, size, inner.w as f32);
+    let lines = lines_of(p, e, size, inner.w as f32);
     let rows = (inner.h / line_h).max(1) as usize;
     // the caret's line kept in view, unless the view was scrolled
     let cl = caret_line(&lines, e.caret);
@@ -534,19 +598,25 @@ pub fn draw_box(p: &mut dyn Painter, e: &Edit, r: Rect, room: Rect, radius: f32,
     if e.text.is_empty() && !hint.is_empty() {
         p.text(hint, size, inner.x, inner.y + (line_h as f32 * 0.7) as i32, t.dim, false);
     }
+    // a text area that does not wrap: scrolled sideways to keep the caret in view, each line from that place
+    let shift = sideways(p, e, &lines, size, inner.w as f32);
     for (i, &(s, en)) in lines.iter().enumerate().skip(top).take(rows) {
+        // a line that does not wrap: what fits of it (the rest past the box's edge is not drawn over what is beside it)
+        let (s, x) = if e.nowrap { shifted(p, &e.text, (s, en), size, shift) } else { (s, 0.0) };
+        let x = inner.x + x.round() as i32;
+        let en = if e.nowrap { fit_end(p, &e.text, (s, en), size, (inner.x + inner.w - x) as f32) } else { en };
         let y = inner.y + (i - top) as i32 * line_h + (line_h as f32 * 0.7) as i32;
-        mark(p, e, (s, en), inner.x, y, size, t);
+        mark(p, e, (s, en), x, y, size, t);
         if let Some((a, b)) = chosen.filter(|(a, b)| *a < en.max(s + 1) && *b > s) {
             let (a, b) = (a.clamp(s, en), b.clamp(s, en));
-            let x0 = inner.x + p.width(&e.text[s..a], size, false).round() as i32;
-            let x1 = inner.x + p.width(&e.text[s..b], size, false).round() as i32;
+            let x0 = x + p.width(&e.text[s..a], size, false).round() as i32;
+            let x1 = x + p.width(&e.text[s..b], size, false).round() as i32;
             p.fill(Rect::new(x0, y - (size * 0.95) as i32, (x1 - x0).max(0), (size * 1.25) as i32), sel);
         }
-        p.text(&e.text[s..en], size, inner.x, y, t.text, false);
-        underline(p, e, (s, en), inner.x, y, size, t);
+        p.text(&e.text[s..en], size, x, y, t.text, false);
+        underline(p, e, (s, en), x, y, size, t);
         if focused && chosen.is_none() && i == cl && (phase * 2.0).fract() < 0.6 {
-            let cx = inner.x + p.width(&e.text[s..e.caret.clamp(s, en)], size, false).round() as i32;
+            let cx = x + p.width(&e.text[s..e.caret.clamp(s, en)], size, false).round() as i32;
             p.fill(Rect::new(cx, y - (size * 0.95) as i32, 2, (size * 1.25) as i32), caret);
         }
     }
@@ -599,6 +669,65 @@ mod tests {
             (plain_stops(s).len() - 1) as f32 * 10.0
         }
         fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+    }
+
+    /// A text area that does not wrap (a build's output): its lines are its new lines, found without measuring a
+    /// letter, so 100,000 lines draw by measuring only those in view; a line wider than the box is cut at its edge
+    /// (a letter's end), the caret's line kept in view.
+    #[test]
+    fn a_text_area_that_does_not_wrap_measures_only_what_it_shows() {
+        struct Count(usize, Vec<String>);
+        impl Painter for Count {
+            fn fill(&mut self, _: Rect, _: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn text(&mut self, s: &str, _: f32, _: i32, _: i32, _: (u8, u8, u8), _: bool) -> f32 {
+                self.1.push(s.to_string());
+                0.0
+            }
+            fn width(&mut self, s: &str, _: f32, _: bool) -> f32 {
+                self.0 += 1;
+                (plain_stops(s).len() - 1) as f32 * 10.0
+            }
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+        }
+        let mut text: String = (0..100_000).map(|k| format!("line {k}\n")).collect();
+        text.push_str(&"ไผ่".repeat(400));
+        let mut e = Edit::new(text);
+        e.nowrap = true;
+        let mut p = Count(0, Vec::new());
+        let lines = lines_of(&mut p, &e, 15.0, 200.0);
+        assert_eq!(lines.len(), 100_001);
+        assert_eq!(p.0, 0, "no letter measured to find the lines");
+        let r = Rect::new(0, 0, 224, 160);
+        let started = std::time::Instant::now();
+        let top = draw(&mut p, &e, r, 0, false, false, 0.0, "");
+        assert!(started.elapsed().as_secs_f64() < 1.0, "{:?}", started.elapsed());
+        assert!(top > 99_990, "the caret's line (the last) in view: {top}");
+        assert!(p.0 < 200, "only the lines in view measured: {}", p.0);
+        // the long Thai line with the caret at its end: its end in view (scrolled sideways), cut on a letter's
+        // edge (a tone mark stays with its consonant)
+        let last = p.1.last().expect("the last line drawn").clone();
+        assert!(last.chars().count() < 100 && "ไผ่".repeat(400).ends_with(&last), "{last}");
+        assert!(!last.starts_with('\u{0E48}'), "begun at a whole letter: {last}");
+        // wrapping as before when it does
+        e.nowrap = false;
+        assert!(lines_of(&mut p, &e, 15.0, 200.0).len() > 100_001);
+        // typed into (a SQL box): a long line runs on past the edge, the view sideways to the caret, and a click
+        // lands where the letters are drawn (100 px inside: ten letters of 10 px)
+        let mut e = Edit::new("abcdefghijklmnopqrstuvwxyz\nshort");
+        e.nowrap = true;
+        e.caret = 26;
+        let r = Rect::new(0, 0, 124, 76);
+        let mut p = Count(0, Vec::new());
+        draw(&mut p, &e, r, 0, false, true, 0.0, "");
+        assert_eq!(p.1, ["rstuvwxyz", ""], "the end of the line with the caret, the short line scrolled away with it");
+        click(&mut p, &mut e, r, 0, false, 22, 12);
+        assert_eq!(e.caret, 17, "the click on the r drawn first");
+        e.caret = 0;
+        let mut p = Count(0, Vec::new());
+        draw(&mut p, &e, r, 0, false, true, 0.0, "");
+        assert_eq!(p.1, ["abcdefghij", "short"], "the caret at the start: no sideways scroll");
     }
 
     #[test]

@@ -195,6 +195,16 @@ bounds = [320, 70, 70, 60]
         assert!(!code.contains("e.ok_twice(ui)"), "{code}");
     }
 
+    /// A log's text area (Studio's Output) on Linux: WordWrap off and its DoubleClick heard, as on Windows.
+    #[test]
+    fn a_text_area_s_word_wrap_and_double_click_on_linux() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"Out\"\ntitle = \"Out\"\nsize = [300, 200]\n\n[[control]]\nkind = \"textarea\"\nid = \"text\"\nbounds = [0, 0, 300, 200]\nword_wrap = false\nread_only = true\n[control.events]\ndouble_click = \"line_opened\"\n\n[[control]]\nkind = \"textarea\"\nid = \"notes\"\nbounds = [0, 0, 300, 200]\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("phai_ui::props::word_wrap(text, false);"), "{code}");
+        assert!(!code.contains("word_wrap(notes"), "a text area wraps unless it says not: {code}");
+        assert!(code.contains("form::on(ui.text.hwnd(), \"dblclick\", call(&me, |e: &mut E, ui: &OutUi| e.line_opened(ui)));"), "{code}");
+    }
+
     #[test]
     fn a_windows_form_for_linux() {
         let f = FormFile::parse(FORM).expect("the form");

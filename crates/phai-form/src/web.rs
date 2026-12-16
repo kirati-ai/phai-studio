@@ -723,6 +723,10 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
             Kind::Edit if c.password == Some(true) => {
                 let _ = writeln!(w, "        form::set_password({});", c.id);
             }
+            // WordWrap off (a log): its long lines run on, cut at its edge, as Windows scrolls them sideways
+            Kind::Textarea if os && !c.flag("word_wrap", true) => {
+                let _ = writeln!(w, "        phai_ui::props::word_wrap({}, false);", c.id);
+            }
             Kind::Radio => {
                 let _ = writeln!(w, "        form::set_radio_group({}, {}, {});", c.id, lit(name), c.group.unwrap_or(0));
             }
@@ -870,9 +874,9 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
                 continue;
             }
             let Some(browser) = hook_event(e) else { continue };
-            // phai-ui-os hears clicks, choices and typing (step ล1), and a row of a list, grid or tree
-            // double-clicked; keys and the mouse come later
-            let rows = matches!(c.kind, Kind::List | Kind::ListBox | Kind::CheckedList | Kind::Grid | Kind::Tree);
+            // phai-ui-os hears clicks, choices and typing (step ล1), and a row of a list, grid or tree, or a text
+            // box, double-clicked (a build's line in Output); keys and the mouse come later
+            let rows = matches!(c.kind, Kind::List | Kind::ListBox | Kind::CheckedList | Kind::Grid | Kind::Tree | Kind::Edit | Kind::Textarea);
             if os && !(matches!(spec.args, Args::None) && (matches!(browser, "click" | "change" | "input") || (browser == "dblclick" && rows))) {
                 continue;
             }

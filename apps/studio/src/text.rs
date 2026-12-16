@@ -2056,6 +2056,16 @@ pub static THAI: &[(&str, &str)] = &[
     ("OK", "ตกลง"),
     ("This comes with Phai Studio's main window, which is still being made for this system.", "ส่วนนี้มากับหน้าต่างหลักของสตูดิโอไผ่ ซึ่งยังสร้างอยู่สำหรับระบบนี้"),
     ("Template", "แม่แบบ"),
+    ("Show output from:", "แสดงผลลัพธ์จาก:"),
+    ("Go to", "ไปที่"),
+    ("Copy all", "คัดลอกทั้งหมด"),
+    ("Clear all", "ล้างทั้งหมด"),
+    ("Every line shown, to the clipboard", "ทุกบรรทัดที่แสดง ไปที่คลิปบอร์ด"),
+    ("Open the file and line the line at the caret names - a double-click on it does the same", "เปิดไฟล์และบรรทัดที่บรรทัดตรงเคอร์เซอร์บอกไว้ - ดับเบิลคลิกที่บรรทัดนั้นก็ได้เหมือนกัน"),
+    ("This line names no file", "บรรทัดนี้ไม่ได้บอกไฟล์ไหน"),
+    ("{0} is not a file here", "{0} ไม่ใช่ไฟล์ที่มีอยู่ที่นี่"),
+    ("{0}, line {1}, column {2}", "{0} บรรทัด {1} คอลัมน์ {2}"),
+    ("{0} could not be read: {1}", "อ่าน {0} ไม่ได้: {1}"),
 ];
 
 /// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.

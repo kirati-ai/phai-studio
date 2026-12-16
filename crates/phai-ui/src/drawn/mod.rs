@@ -417,6 +417,9 @@ pub trait Program {
     fn selection(&mut self, _id: &str) {}
     /// Row `index` of list `id` double-clicked: open it (a folder, a file).
     fn open_row(&mut self, _id: &str, _index: usize) {}
+    /// Text box `id` double-clicked (its caret where the first click put it): its DoubleClick - a build's line
+    /// opened at the file it names.
+    fn open_text(&mut self, _id: &str) {}
     /// A part of list `id` clicked that is not a row: a details view's header (sort by it) or a
     /// row's small button (a USB stick's ⏏).
     fn list_part(&mut self, _id: &str, _hit: phai_surface::ListHit) {}
@@ -656,6 +659,8 @@ thread_local! {
     static SPLIT_DRAG: std::cell::RefCell<Option<(String, i32, i32)>> = const { std::cell::RefCell::new(None) };
     /// The last row clicked and when: a second click on it soon after opens it.
     static LAST_ROW: std::cell::RefCell<Option<(String, usize, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+    /// The last text box clicked, where and when: a second click there soon after is its DoubleClick.
+    static LAST_TEXT: std::cell::RefCell<Option<(String, i32, i32, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
     /// What was typed into a list lately (finding a row by its name) and when.
     static TYPED: std::cell::RefCell<(String, Option<std::time::Instant>)> = const { std::cell::RefCell::new((String::new(), None)) };
 }
@@ -1658,6 +1663,17 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         }
     }
     if down && left && form.click_text(s, area, prog.live_mut(), x, y) {
+        // a second click on the same box, near the first and soon after: its DoubleClick (a build's line opened)
+        if let Some(id) = prog.live().focus.clone() {
+            let near = |a: i32, b: i32| (a - b).abs() <= 4;
+            let again = LAST_TEXT.with(|l| l.borrow().as_ref().is_some_and(|(was, x0, y0, at)| *was == id && near(*x0, x) && near(*y0, y) && at.elapsed() <= crate::sys::double_click_time()));
+            if again {
+                LAST_TEXT.with(|l| l.borrow_mut().take());
+                prog.open_text(&id);
+            } else {
+                LAST_TEXT.with(|l| *l.borrow_mut() = Some((id, x, y, std::time::Instant::now())));
+            }
+        }
         return true;
     }
     // the right button: on a list, the row under it chosen first (unless it is among those
@@ -3177,6 +3193,48 @@ mod tests {
         assert!(clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('v', false), &|| Some("ไผ่.com\r\n".into()), &set));
         assert_eq!(live.edits["a"].text, "ไผ่.com", "pasted, the line end left out of one line");
         assert!(!clipboard_key(&F, &mut s, area, &mut live, Key::Ctrl('t', false), &|| None, &set), "Ctrl+T is the program's");
+    }
+
+    /// A text area clicked twice at one place soon after: its DoubleClick (Output's line opened at the file it
+    /// names), the caret where the clicks were; clicked twice far apart, or once, nothing.
+    #[test]
+    fn a_text_area_double_clicked_is_heard() {
+        use phai_surface::{Edit, Kind, LEFT, TOP};
+        static F: Form<'static> = Form { name: "F", title: "", size: [300, 120], controls: &[
+            Control { kind: Kind::Text, id: "log", text: "", bounds: [0, 0, 300, 120], anchor: LEFT | TOP, class: "readonly", image: "", font_size: 0, bold: false, on_click: "" },
+        ] };
+        struct P {
+            live: Live,
+            opened: Vec<(String, usize)>,
+        }
+        impl Program for P {
+            fn form(&self) -> &Form<'static> {
+                &F
+            }
+            fn live(&self) -> &Live {
+                &self.live
+            }
+            fn live_mut(&mut self) -> &mut Live {
+                &mut self.live
+            }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn open_text(&mut self, id: &str) {
+                let caret = self.live.edits[id].caret;
+                self.opened.push((id.to_string(), caret));
+            }
+        }
+        let mut p = P { live: Live::default(), opened: Vec::new() };
+        let mut e = Edit::new("   Compiling demo\n  --> src/main.rs:4:13\nerror: 1");
+        e.nowrap = true;
+        p.live.edits.insert("log".into(), e);
+        click(&mut p, 40, 20);
+        assert!(p.opened.is_empty(), "one click opens nothing");
+        click(&mut p, 40, 20);
+        assert_eq!(p.opened.len(), 1, "the second click there: its DoubleClick");
+        assert!(p.opened[0].1 < "   Compiling demo".len() + 1, "the caret on the first line: {:?}", p.opened);
+        click(&mut p, 40, 20);
+        click(&mut p, 200, 100);
+        assert_eq!(p.opened.len(), 1, "two clicks far apart are two clicks");
     }
 
     #[test]

@@ -40,7 +40,7 @@ fn is(h: HWND, k: Kind) -> bool {
 }
 
 /// A rich text box: Windows' RichEdit class.
-fn is_rich(h: HWND) -> bool {
+pub(crate) fn is_rich(h: HWND) -> bool {
     let mut buf = [0u16; 32];
     let n = unsafe { wm::GetClassNameW(h, &mut buf) } as usize;
     String::from_utf16_lossy(&buf[..n]).starts_with("RICHEDIT")

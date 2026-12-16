@@ -1,0 +1,67 @@
+# Phai Studio form - docs/phaiform.md
+# Output, one tab of the bottom panel: what builds, runs, tests, data and tools write, from one source or all;
+# a line that names a file opened there (a double-click, or Go to). Its code is output.rs
+# (docs/studio-on-linux.md, step 2); the panel holds it (create_in), Linux opens it alone (--output).
+format = 1
+
+[form]
+name = "Output"
+title = "Output"
+size = [800, 300]
+user_control = true
+
+[[control]]
+kind = "label"
+id = "from"
+text = "Show output from:"
+bounds = [8, 6, 118, 20]
+
+[[control]]
+kind = "combo"
+id = "source"
+bounds = [128, 2, 180, 24]
+items = ["All output", "Build", "Debug", "Tests", "Data", "Tools"]
+on_change = "source_changed"
+
+[[control]]
+kind = "button"
+id = "go_to"
+text = "Go to"
+bounds = [316, 2, 90, 24]
+tooltip = "Open the file and line the line at the caret names - a double-click on it does the same"
+on_click = "go_to_clicked"
+
+[[control]]
+kind = "button"
+id = "copy_all"
+text = "Copy all"
+bounds = [412, 2, 120, 24]
+tooltip = "Every line shown, to the clipboard"
+on_click = "copy_all_clicked"
+
+[[control]]
+kind = "button"
+id = "clear_all"
+text = "Clear all"
+bounds = [538, 2, 110, 24]
+on_click = "clear_all_clicked"
+
+[[control]]
+kind = "textarea"
+id = "text"
+bounds = [0, 28, 800, 272]
+anchor = "all"
+class = "readonly"
+read_only = true
+word_wrap = false
+scroll_bars = "both"
+font_family = "Cascadia Mono"
+font_size = 7
+[control.events]
+double_click = "line_opened"
+
+[[control]]
+kind = "timer"
+id = "flush"
+value = 50
+on_tick = "flush_ticked"

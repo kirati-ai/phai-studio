@@ -42,6 +42,7 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
 | Tools > Options | options.phf | options.rs | opens from the start window's Options... link; OK saves the settings |
 | File > New Project | new_project.phf | new_project.rs | opens from the start window's New Project; Next asks for a folder and makes the project there |
 | Add Connection | add_connection.phf | add_connection.rs | `phai-studio --connect N` opens it alone (Server Explorer, which keeps what it answers, waits for the IDE) |
+| Output (a tab of the bottom panel) | output.phf | output.rs | `phai-studio --output [FILE]` opens it alone, FILE's lines coming in as a build's; `--output-test N` |
 
 - Windows: Help > About, File > Start Window and Tools > Options open the forms over the IDE, with the same words
   and look (pictured before and after). The tabs' ticks on Options' Other Windows page are in two columns now, as
@@ -65,10 +66,31 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   Tab, Space clicks it, the arrows choose the card beside it, and it is marked while it has the keyboard. On
   Windows the chosen card is tinted by the theme (`panel.card.intent`), and a label on a panel shows the panel
   through it. `PHAI_PICTURE_KEYS=tab,right` presses keys before a picture on Linux.
-- Still GDI, in this order: Output (bottom.rs), then Search, Git, Debug, Crates and the dialogs. Output is one tab of
-  the bottom panel's 16, its controls used by the IDE as window handles (`bottom.errors`...): it moves as a form
-  the panel holds (a UserControl made with `create_in`) with Output's lines, its "Show output from" and its
-  clearing in the form's code, the panel's other tabs staying GDI until each moves.
+- Output is a user control (`user_control = true`) the bottom panel holds: `OutputUi::create_in` on Windows; the
+  panel's other 15 tabs are still GDI. Its lines are kept in output.rs (`Lines`, shared with the panel, which the
+  IDE writes to as before: `add_line`, `add_line_from`, `clear_output`, `last_lines`), at most 20,000, a line at
+  most 4,000 letters; what is new reaches the box in one piece each 50 ms (its timer), and the box is filled
+  again only when it holds half as many again as are kept, so 100,000 lines cost what they are (433 ms on
+  Windows, where the GDI box took 6.6 s and stopped at 32,767 letters). Its own row: Show output from, Go to,
+  Copy all, Clear all. A line that names a file (`src/main.rs:4:13`, `file.cs(27,3)`, a path with spaces or
+  Thai) opens there on a double-click or Go to, read from the project's folder and those above it; a line that
+  names none, or a file not there, says so.
+- phai-ui grew for it, the same on both systems: `append_text` costs the words added (Windows asks the box's
+  length, and lifts Windows' 32,767-letter limit for what the program adds; Linux adds in place), Linux's text
+  area takes `props::word_wrap(h, false)` (phai-surface's `Edit::nowrap`: its lines found without measuring,
+  only those in view measured, scrolled sideways to the caret as Windows' box is) and `scroll_to_caret`, and a
+  text box double-clicked is its DoubleClick on Linux too (the Linux writer wires `double_click` of an edit or
+  text area). `PHAI_PICTURE_WAIT=ms` lets a Linux program's timers run before its picture; `PHAI_OUTPUT_GO=K`
+  opens Output's line K (Windows: a double-click sent as the mouse sends it).
+- Output's gaps on Linux: no `create_in` there yet, so Output opens as a window of its own (`--output`), not in a
+  panel; no Cascadia Mono (the theme's font); no sideways scroll bar (the view follows the caret); and in a
+  picture (`PHAI_PICTURE`) a message Output shows from its timer (Go to on a line that names no file) leaves the
+  window drawn without its box's words or the message, though the program's code still reads them (phai-ui's
+  own test of the same, a message from a tick, draws both: what Studio's run does differently is still to find).
+- Still GDI, in this order: the bottom panel's other tabs (Errors, Find Symbol Results, Locals, Call Stack,
+  Query Results, Watch, Tests, Immediate, Diagnostic Tools, Breakpoints, Threads, Memory, Disassembly, Code
+  Coverage, Terminal), then Search, Git, Debug, Crates and the dialogs. Each tab moves as Output did: a form the
+  panel holds, its data in the form's code.
 
 ## The way: Studio is made with Studio
 

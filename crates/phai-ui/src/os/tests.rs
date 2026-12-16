@@ -412,6 +412,71 @@ fn cards_are_chosen_by_the_keyboard() {
     assert!(!xs.is_empty() && hi - lo < 100 && lo >= 200, "the mark on c alone (x {lo} to {hi} of {})", with.w);
 }
 
+/// A log's text area (Studio's Output): words added at the end cost what they are (100,000 lines a line at a time
+/// in well under a second), the caret after them; WordWrap off leaves its lines unwrapped; double-clicked, its
+/// DoubleClick is heard and the caret says which line.
+#[test]
+fn a_log_appends_quickly_and_hears_a_double_click() {
+    use crate::drawn::Program;
+    let (_win, area) = window();
+    let log = TextBox(form::control(area, "textarea", "log", "", "", place()));
+    crate::os::props::word_wrap(log.hwnd(), false);
+    log.set_read_only(true);
+    let started = std::time::Instant::now();
+    for k in 0..100_000 {
+        log.append_text(&format!("line {k}\n"));
+    }
+    assert!(started.elapsed().as_secs_f64() < 3.0, "{:?}", started.elapsed());
+    assert_eq!(log.text().lines().count(), 100_000);
+    assert_eq!(log.selection_start(), log.text().encode_utf16().count(), "the caret after what was added");
+    assert!(form::with_live(|l| l.edits["log"].nowrap), "WordWrap off");
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let o = opened.clone();
+    form::on(log.hwnd(), "dblclick", move || o.borrow_mut().push(log.selection_start()));
+    let mut os = crate::os::Os::new();
+    os.tick();
+    os.as_program(|| log.select(3, 0));
+    os.open_text("log");
+    assert_eq!(*opened.borrow(), [3], "its DoubleClick, the caret where it was");
+}
+
+/// A message shown from a text box's DoubleClick (Output's "This line names no file") where the program cannot
+/// wait (a picture): the window keeps its words, and the message is over it.
+#[test]
+fn a_message_from_a_double_click_keeps_the_words() {
+    use crate::drawn::Program;
+    let (_win, area) = form::window("Output", "Output", (800, 300), true);
+    let log = TextBox(form::control(area, "textarea", "log", "", "", Place { x: 0, y: 28, w: 800, h: 272, anchor: "left top right bottom", ..place() }));
+    crate::os::props::word_wrap(log.hwnd(), false);
+    log.set_read_only(true);
+    log.append_text("error: no file here\nline 2\n");
+    form::on(log.hwnd(), "dblclick", move || {
+        crate::os::form::message_box(HWND(0), "This line names no file", "Output", crate::os::form::MessageBoxButtons::Ok, crate::os::form::MessageBoxIcon::Information);
+    });
+    let mut os = crate::os::Os::new();
+    os.tick();
+    os.open_text("log");
+    os.tick();
+    assert_eq!(os.as_program(|| log.text()), "error: no file here\nline 2\n");
+    assert!(os.as_program(|| form::with_live(|l| l.dialog.as_ref().map(|d| d.message.clone()))).as_deref() == Some("This line names no file"));
+    // the same from a timer's tick, words added there first (Output's lines come in on its timer)
+    os.as_program(|| form::with_live(|l| l.dialog = None));
+    let once = std::rc::Rc::new(std::cell::Cell::new(false));
+    let _t = form::timer(10, true, move || {
+        if !once.replace(true) {
+            log.append_text("line 3\n");
+            log.select(0, 0);
+            crate::os::form::message_box(HWND(0), "From a tick", "Output", crate::os::form::MessageBoxButtons::Ok, crate::os::form::MessageBoxIcon::Information);
+        }
+    });
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        os.tick();
+    }
+    assert_eq!(os.as_program(|| log.text()), "error: no file here\nline 2\nline 3\n");
+    assert!(os.as_program(|| form::with_live(|l| l.dialog.as_ref().map(|d| d.message.clone()))).as_deref() == Some("From a tick"));
+}
+
 /// A ListView's row double-clicked (New Project's template): its DoubleClick (`dblclick`) is heard, as on
 /// Windows; a group's heading double-clicked opens nothing.
 #[test]

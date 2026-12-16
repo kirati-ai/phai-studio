@@ -12276,7 +12276,7 @@ fn run_ide(args: Vec<String>) {
         let _ = wm::SetWindowPos(hwnd, None, 0, 0, r.right - r.left, r.bottom - r.top, wm::SWP_NOMOVE | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE);
         // Every form named on the command line, each in its tab; the first one shown. A value
         // after a `--flag` that takes one is not a form.
-        let forms: Vec<&String> = args.iter().enumerate().skip(1).filter(|(i, a)| !a.starts_with("--") && !["--selftest", "--selftest-multi", "--tab", "--command", "--select", "--find", "--slide", "--dock-toolbox", "--jobtest", "--show-rows", "--design", "--guide-shot", "--publish-shot", "--dock-side", "--goto", "--find-in-files", "--box", "--go-to-all", "--new-project", "--style", "--pin", "--slide", "--print-menu", "--options", "--connect", "--phone", "--devices", "--bar-tool", "--bar-item", "--split-flood", "--prop-line", "--run-tool"].contains(&args[i - 1].as_str())).map(|(_, a)| a).collect();
+        let forms: Vec<&String> = args.iter().enumerate().skip(1).filter(|(i, a)| !a.starts_with("--") && !["--selftest", "--selftest-multi", "--tab", "--command", "--select", "--find", "--slide", "--dock-toolbox", "--jobtest", "--show-rows", "--design", "--guide-shot", "--publish-shot", "--dock-side", "--goto", "--find-in-files", "--box", "--go-to-all", "--new-project", "--style", "--pin", "--slide", "--print-menu", "--options", "--connect", "--output-test", "--phone", "--devices", "--bar-tool", "--bar-item", "--split-flood", "--prop-line", "--run-tool"].contains(&args[i - 1].as_str())).map(|(_, a)| a).collect();
         if forms.is_empty() {
             s.set_doc(FormFile::new("MainWindow"), None);
             // Opened with nothing: nothing open (no form, no project) and the start window, once
@@ -12399,6 +12399,19 @@ fn run_ide(args: Vec<String>) {
         if let Some(n) = args.iter().position(|a| a == "--style").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
             if let Some(p) = s.props.as_mut() {
                 p.set_style_state(n);
+            }
+        }
+        // `--output-test N`: Output shown with N lines as a build writes them (a file's line among them, Thai, a path
+        // with spaces, a very long line), how long they took printed - checked by picture and by time.
+        if let Some(n) = args.iter().position(|a| a == "--output-test").and_then(|i| args.get(i + 1)).and_then(|n| n.parse::<usize>().ok()) {
+            s.show_pane(Pane::Output, true);
+            if let Some(b) = s.bottom.as_ref() {
+                b.show_tab(1);
+                let started = std::time::Instant::now();
+                for (source, line) in output::sample_lines(n) {
+                    b.add_line_from(source, &line);
+                }
+                println!("output-test: {n} lines in {} ms", started.elapsed().as_millis());
             }
         }
         // `--connect N`: Add Connection on card N (0 MySQL, 1 PostgreSQL, 2 SQLite), photographed
