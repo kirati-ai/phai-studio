@@ -6,7 +6,7 @@
 //! Windows' own imaging (WIC) is asked only for the kinds Windows takes from the Store and
 //! phai-image does not read (camera RAW, JPEG XL, HEIF), and only here, in phai-ui's Windows part;
 //! it goes once phai-image reads those. A JPEG XR file is phai-image's alone: what it does not read
-//! (the high dynamic range ones) opens as nothing, never through Windows.
+//! (YCC output, which Windows does not read either) opens as nothing, never through Windows.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -354,7 +354,7 @@ mod tests {
         for f in &files {
             let bytes = std::fs::read(f).unwrap();
             let Ok(want) = phai_image::decode(&bytes) else {
-                // what phai-image does not read is a JPEG XR it refuses (w_float.jxr), which
+                // what phai-image does not read may only be a JPEG XR it refuses, which
                 // Windows would open: PictureBox opens it as nothing, not through Windows
                 assert!(phai_image::jxr::is_jxr(&bytes), "{}: phai-image does not read it", f.display());
                 assert!(unsafe { wic(&bytes, None) }.is_some(), "{}: Windows opens it", f.display());
@@ -383,7 +383,7 @@ mod tests {
             }
         }
         assert!(wic_opened >= 60, "WIC opened {wic_opened} of {}", files.len());
-        assert_eq!(refused, 1, "the one JPEG XR phai-image does not read yet");
+        assert_eq!(refused, 0, "every JPEG XR here is phai-image's, high dynamic range and n channels too");
     }
 
     /// A picture held in memory is made to fit, its shape kept; a small one stays as it is; what

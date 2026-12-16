@@ -150,3 +150,114 @@ fn cut_files_and_bare_codestreams() {
     let whole = decode(&file).unwrap();
     assert_eq!(bare.rgba, whole.rgba);
 }
+
+/// The high dynamic range files (make_jxr_hdr.ps1): half, float, 16- and 32-bit fixed point and
+/// RGBE, each sample's bits against WIC's raw ones; WIC's slots past the colour (alpha, or a
+/// fourth left empty) are not the primary plane's.
+const HDR: [(&str, usize); 24] = [
+    ("half_rgba", 2), ("half_rgb", 2), ("half_rgb64", 2), ("half_gray", 2), ("half_q", 2),
+    ("float_rgba", 4), ("float_prgba", 4), ("float_rgb", 4), ("float_gray", 4), ("float_q", 4), ("float_gray_q", 4), ("float_prgba_q", 4),
+    ("fixed16_rgba", 2), ("fixed16_rgb", 2), ("fixed16_rgb64", 2), ("fixed16_gray", 2), ("fixed16_q", 2),
+    ("fixed32_rgba", 4), ("fixed32_rgb", 4), ("fixed32_rgb128", 4), ("fixed32_gray", 4), ("fixed32_q", 4),
+    ("rgbe", 1), ("rgbe_q", 1),
+];
+
+/// n channels (make_jxr_hdr.ps1), 8 bits each, some with alpha.
+const NC: [&str; 9] = ["nc3", "nc4", "nc5", "nc8", "nc3a", "nc4a", "nc8a", "nc3_q", "nc4a_q"];
+
+#[test]
+fn hdr_and_n_channel_samples_as_windows_gives_them() {
+    let mut wrong = Vec::new();
+    let files = HDR.iter().map(|&(n, b)| (format!("w_hdr_{n}"), b)).chain(NC.iter().map(|n| (format!("w_{n}"), 1)));
+    for (name, bytes) in files {
+        let file = format!("{name}.jxr");
+        let ours = match phai_image::jxr::samples(&data(&file)) {
+            Ok(s) => s,
+            Err(e) => {
+                wrong.push(format!("{file}: {e}"));
+                continue;
+            }
+        };
+        let wic = data(&format!("{name}_jxr.raw"));
+        let n = ours[0].len();
+        let slots = wic.len() / (n * bytes);
+        assert!(slots >= ours.len() && wic.len() == n * slots * bytes, "{file}: {} bytes for {n} pixels", wic.len());
+        let (mut bad, mut first) = (0, String::new());
+        for i in 0..n {
+            for (c, plane) in ours.iter().enumerate() {
+                let at = (i * slots + c) * bytes;
+                let mut want = 0u32;
+                for k in 0..bytes {
+                    want |= (wic[at + k] as u32) << (8 * k);
+                }
+                if plane[i] != want {
+                    if bad == 0 {
+                        first = format!("sample {i} channel {c}: {:#x} where WIC gives {want:#x}", plane[i]);
+                    }
+                    bad += 1;
+                }
+            }
+        }
+        eprintln!("{file}: {bad} of {} differ {first}", n * ours.len());
+        if bad > 0 {
+            wrong.push(format!("{file}: {bad} differ, first {first}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// HDR made 8 bits: linear light clipped to white and put on the sRGB curve, as Windows does for
+/// grey, 3-channel half, fixed point and RGBE (its curve is an approximation: within 1); alpha
+/// the same as Windows'.
+#[test]
+fn hdr_as_windows_shows_it() {
+    let files: Vec<String> = ["half_rgb", "half_gray", "half_q", "float_gray", "float_gray_q", "fixed16_rgba", "fixed16_rgb", "fixed16_rgb64", "fixed16_gray", "fixed16_q", "fixed32_rgba", "fixed32_rgb", "fixed32_rgb128", "fixed32_gray", "fixed32_q", "rgbe", "rgbe_q"]
+        .iter()
+        .map(|n| format!("w_hdr_{n}.jxr"))
+        .collect();
+    let list: Vec<(&str, (usize, usize, u8))> = files.iter().map(|f| (f.as_str(), (0, usize::MAX, 1))).collect();
+    check(&list);
+}
+
+/// Windows tone maps 4-channel float and half (64bppRGBAHalf, 128bppRGBFloat...) by the picture
+/// itself, so a picture shows otherwise there than as 48bppRGBHalf; phai-image shows each as its
+/// 3-channel twin, alpha as Windows', premultiplied light taken apart before the curve.
+#[test]
+fn hdr_four_channels_as_their_three_channel_twin() {
+    let colour = |f: &str| decode(&data(f)).unwrap().rgba.chunks(4).flat_map(|p| p[..3].to_vec()).collect::<Vec<u8>>();
+    let alpha = |f: &str| decode(&data(f)).unwrap().rgba.chunks(4).map(|p| p[3]).collect::<Vec<u8>>();
+    let wic_alpha = |f: &str| data(&format!("{}.rgba", f.replace('.', "_"))).chunks(4).map(|p| p[3]).collect::<Vec<u8>>();
+    assert_eq!(colour("w_hdr_half_rgb64.jxr"), colour("w_hdr_half_rgb.jxr"));
+    assert_eq!(colour("w_hdr_half_rgba.jxr"), colour("w_hdr_half_rgb.jxr"));
+    assert_eq!(colour("w_hdr_float_rgba.jxr"), colour("w_hdr_float_rgb.jxr"));
+    for f in ["w_hdr_half_rgba.jxr", "w_hdr_float_rgba.jxr", "w_hdr_float_prgba.jxr", "w_hdr_float_prgba_q.jxr", "w_hdr_fixed16_rgba.jxr", "w_hdr_fixed32_rgba.jxr"] {
+        assert_eq!(alpha(f), wic_alpha(f), "{f}");
+    }
+    // float and half the same light, to within their rounding
+    let (h, f) = (colour("w_hdr_half_rgb.jxr"), colour("w_hdr_float_rgb.jxr"));
+    assert!(h.iter().zip(&f).all(|(a, b)| a.abs_diff(*b) <= 1));
+    let (p, s) = (colour("w_hdr_float_prgba.jxr"), colour("w_hdr_float_rgba.jxr"));
+    let off = p.iter().zip(&s).filter(|(a, b)| a.abs_diff(**b) > 1).count();
+    assert_eq!(off, 0, "premultiplied float against straight");
+}
+
+/// n channels as Windows shows them: three as RGB (with alpha too), the same to every pixel; four
+/// or more as CMYK of the first four (the rest not shown), Windows through its colour profile and
+/// phai-image plainly, as a CMYK TIFF, so checked against that rule; alpha as Windows'.
+#[test]
+fn n_channels_as_windows_shows_them() {
+    check(&[("w_nc3.jxr", (0, 0, 0)), ("w_nc3a.jxr", (0, 0, 0)), ("w_nc3_q.jxr", (0, 0, 0))]);
+    for f in ["w_nc4.jxr", "w_nc5.jxr", "w_nc8.jxr", "w_nc4a.jxr", "w_nc8a.jxr", "w_nc4a_q.jxr"] {
+        let cmyk = phai_image::jxr::samples(&data(f)).unwrap();
+        assert_eq!(cmyk.len(), 4, "{f}");
+        let img = decode(&data(f)).unwrap();
+        let wic = data(&format!("{}.rgba", f.replace('.', "_")));
+        for i in 0..cmyk[0].len() {
+            let k = 255 - cmyk[3][i];
+            for c in 0..3 {
+                assert_eq!(img.rgba[i * 4 + c] as u32, ((255 - cmyk[c][i]) * k + 127) / 255, "{f}");
+            }
+            assert_eq!(img.rgba[i * 4 + 3], wic[i * 4 + 3], "{f}: alpha");
+        }
+    }
+}

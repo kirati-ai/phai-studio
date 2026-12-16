@@ -21,8 +21,11 @@ transparent pixels, browsers 0: the tests compare colour only where alpha is not
 
 JPEG XR (`w_*.jxr`) is written by Windows' own JPEG XR encoder: `make_jxr.ps1` (`powershell
 -NoProfile -File make_jxr.ps1`, after `make_wic.py`) saves the pattern, the photo and the alpha
-picture with every setting it offers, `w_float.jxr` (floating point, which phai-image does not read
-yet) among them, and copies `w_lossless.jxr` with SPATIAL_XFRM_PRIMARY 1..7 (`w_xfrm1..7.jxr`).
+picture with every setting it offers, `w_float.jxr` (floating point) among them, and copies `w_lossless.jxr` with SPATIAL_XFRM_PRIMARY 1..7 (`w_xfrm1..7.jxr`).
 `wic_decode.ps1` writes WIC's RGBA of each; `wic_raw.ps1` writes WIC's own samples before any
 conversion: `NAME_jxr.raw16` (16-bit, little-endian) and `w_cmyk_jxr.raw` (C, M, Y, K), so the
 16-bit and CMYK files are checked sample by sample (tests/jxr.rs; Phai Studio's docs/jpeg-xr.md).
+`make_jxr_hdr.ps1` writes the kinds WPF's encoder does not take through WIC itself
+(`wic_native.cs`): high dynamic range (`w_hdr_*.jxr`: half, float, 16- and 32-bit fixed point,
+RGBE) and n channels (`w_nc*.jxr`: 3 to 8, with alpha and without), each with `NAME_jxr.raw`
+(WIC's samples in its own format) and `NAME_jxr.rgba` (WIC's 8-bit RGBA).

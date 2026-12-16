@@ -3,11 +3,14 @@
 //! codestream's headers (clause 8.3-8.6), spatial and frequency order, tiles hard and soft, every
 //! band (DC, LP, HP, flexbits), 4:0:0, 4:2:0, 4:2:2, 4:4:4 and YUVK planes, the two levels of
 //! transform and overlap (clause 9), and output to 8-bit RGBA from 1, 5, 5-6-5, 8, 10 and 16 bits
-//! a sample, grey, RGB and CMYK (9.10). Checked against what Windows' own JPEG XR codec (WIC)
-//! decodes the same files to (tests/jxr.rs).
+//! a sample, grey, RGB, CMYK and n components (9.10); high dynamic range (16-bit half and fixed
+//! point, 32-bit float and fixed point, RGBE) as linear light (Annex C) put on the sRGB curve.
+//! Checked against what Windows' own JPEG XR codec (WIC) decodes the same files to
+//! (tests/jxr.rs; docs/jpeg-xr.md in Phai Studio).
 //!
-//! What is not read yet: the high dynamic range outputs (16-bit half and fixed point, 32-bit
-//! float and fixed point, RGBE), NCOMPONENT and YCC outputs; each gives an [`Error`].
+//! Not read: YCC output (YUV 4:2:0, 4:2:2, 4:4:4 given as they are, which needs a matrix the file
+//! does not always name and Windows does not read either) and two components (no meaning given);
+//! each gives an [`Error`].
 
 mod bits;
 mod coder;
@@ -27,11 +30,17 @@ pub fn is_jxr(bytes: &[u8]) -> bool {
 const OUT_YONLY: u32 = 0;
 const OUT_CMYK: u32 = 4;
 const OUT_CMYKDIRECT: u32 = 5;
+const OUT_NCOMPONENT: u32 = 6;
 const OUT_RGB: u32 = 7;
+const OUT_RGBE: u32 = 8;
 /// OUTPUT_BITDEPTH (Table 23).
 const BD1WHITE1: u32 = 0;
 const BD8: u32 = 1;
 const BD16: u32 = 2;
+const BD16S: u32 = 3;
+const BD16F: u32 = 4;
+const BD32S: u32 = 6;
+const BD32F: u32 = 7;
 const BD5: u32 = 8;
 const BD10: u32 = 9;
 const BD565: u32 = 10;
@@ -339,15 +348,17 @@ fn upsample(v: &[i32], w: usize, h: usize, horizontal: bool, center: u8, shift: 
     out
 }
 
-/// The output formatting (9.10) of every sample of a plane's window, as 8 bits a channel:
-/// grey (one channel), RGB (three) or CMYK (four, from YUVK).
+/// The output formatting (9.10) of every sample of a plane's window, at the output's own
+/// depth: grey (one channel), RGB (three), CMYK (four, from YUVK) or RGBE (three mantissas and
+/// their exponent). Half, float and fixed point samples are their bits (a sign in the top one).
 fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Vec<u32>>, Error> {
-    let supported = matches!(out_bd, BD1WHITE1 | BD8 | BD16 | BD5 | BD10 | BD565 | BD1BLACK1);
-    if !supported {
-        return Err(Error::Bad("JPEG XR: a high dynamic range picture (half, float, fixed point), not read here yet"));
+    let supported = matches!(out_bd, BD1WHITE1 | BD8 | BD16 | BD16S | BD16F | BD32S | BD32F | BD5 | BD10 | BD565 | BD1BLACK1);
+    if !supported || (out_fmt == OUT_RGBE && out_bd != BD8) {
+        return Err(Error::Bad("JPEG XR: an output bit depth not in the spec"));
     }
+    let rgb = out_fmt == OUT_RGB || out_fmt == OUT_RGBE;
     // 9.10.3: chroma to the size of luma
-    if out_fmt == OUT_RGB && (q.fmt == YUV420 || q.fmt == YUV422) {
+    if rgb && (q.fmt == YUV420 || q.fmt == YUV422) {
         for c in [1, 2] {
             let (w, h) = (q.pw[c], q.ph[c]);
             if q.fmt == YUV420 {
@@ -364,14 +375,20 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
     let comps = match (out_fmt, q.fmt) {
         (OUT_YONLY, YONLY) => 1,
         (OUT_RGB, YONLY | YUV420 | YUV422 | YUV444) => 3,
+        (OUT_RGBE, YUV420 | YUV422 | YUV444) => 4,
         (OUT_CMYK | OUT_CMYKDIRECT, YUVK) => 4,
+        // n components without a profile (Annex C): one grey, three RGB, a fourth K (CMYK, as
+        // Windows takes them); past four not shown
+        (OUT_NCOMPONENT, NCOMPONENT) if q.nc != 2 => q.nc.min(4),
         _ => return Err(Error::Bad("JPEG XR: a colour format not read here (YCC or n-component output)")),
     };
     // RGB of 5, 5-6-5 and 10 bits is B, G, R unless the header says otherwise (Table 185)
     let swapped = out_fmt == OUT_RGB && matches!(out_bd, BD5 | BD565 | BD10) && !h.rb_not_swapped;
     // AddBias, ComputeScaling, PostscalingProcess, clipping (Tables 188-198), for each channel
     let scale = if q.scaled { 3 } else { 0 };
+    // RGBE takes no bias (Table 188), the others 0 past 16 bits
     let mut bias: i64 = match out_bd {
+        _ if out_fmt == OUT_RGBE => 0,
         BD5 => 1 << 4,
         BD565 => 1 << 5,
         BD8 => 1 << 7,
@@ -395,6 +412,7 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
         };
         // after the swap channel 1 is still green, the 6 bits of 5-6-5
         let high = match out_bd {
+            _ if out_fmt == OUT_RGBE => 255,
             BD1WHITE1 | BD1BLACK1 => 1,
             BD565 if c == 1 => 63,
             BD5 | BD565 => 31,
@@ -404,7 +422,7 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
         };
         (add + round, scale + (out_bd == BD565 && c != 1) as u32, high)
     };
-    let ch: Vec<(i64, u32, i64)> = (0..comps).map(channel).collect();
+    let ch: Vec<(i64, u32, i64)> = (0..if out_fmt == OUT_RGBE { 3 } else { comps }).map(channel).collect();
     let w0 = q.pw[0];
     let mut result = vec![Vec::with_capacity(h.width * h.height); comps];
     for y in h.top..h.top + h.height {
@@ -414,7 +432,7 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
             let mut v: [i64; 4] = match (out_fmt, q.fmt) {
                 (OUT_YONLY, _) => [s(0), 0, 0, 0],
                 (OUT_RGB, YONLY) => [s(0), s(0), s(0), 0],
-                (OUT_RGB, _) => {
+                (OUT_RGB | OUT_RGBE, _) => {
                     // InvColorFmtConvert2 (Table 185)
                     let t = -s(1);
                     let g = s(0) - (t >> 1);
@@ -428,23 +446,139 @@ fn format(q: &mut Plane, h: &Header, out_fmt: u32, out_bd: u32) -> Result<Vec<Ve
                     let c = s(1) + m + (s(2) >> 1);
                     [c, m, c - s(2), k]
                 }
+                (OUT_NCOMPONENT, _) => [s(0), if comps > 1 { s(1) } else { 0 }, if comps > 2 { s(2) } else { 0 }, if comps > 3 { s(3) } else { 0 }],
                 _ => [s(1), s(2), s(3), s(0)],
             };
             if swapped {
                 v.swap(0, 2);
             }
-            for (c, &(add, shift, high)) in ch.iter().enumerate() {
-                let mut x = (v[c] + add) >> shift;
-                if out_bd == BD16 {
-                    x <<= q.shift_bits;
+            if out_fmt == OUT_RGBE {
+                let x: Vec<i64> = ch.iter().enumerate().map(|(c, &(add, shift, _))| (v[c] + add) >> shift).collect();
+                for (c, e) in rgbe([x[0], x[1], x[2]]).into_iter().enumerate() {
+                    result[c].push(e.clamp(0, 255) as u32);
                 }
-                result[c].push(x.clamp(0, high) as u32);
+                continue;
+            }
+            for (c, &(add, shift, high)) in ch.iter().enumerate() {
+                let x = (v[c] + add) >> shift;
+                // PostscalingProcess and clipping (Tables 190-195)
+                let out = match out_bd {
+                    BD16 => (x << q.shift_bits).clamp(0, 65535) as u32,
+                    BD16S => (x << q.shift_bits).clamp(-32768, 32767) as i16 as u16 as u32,
+                    BD32S => (x << q.shift_bits).clamp(i32::MIN as i64, i32::MAX as i64) as i32 as u32,
+                    BD16F => ((x < 0) as u32) << 15 | x.unsigned_abs().min(32767) as u32,
+                    BD32F => float_bits(x, q.len_mantissa, q.exp_bias),
+                    _ => x.clamp(0, high) as u32,
+                };
+                result[c].push(out);
             }
         }
     }
     // the samples are not needed again: their memory goes back before the caller's is taken
     q.px = Vec::new();
     Ok(result)
+}
+
+/// PostScalingFl for 32 bits (Table 192): a sample as the bits of an IEEE 754 single, from a
+/// mantissa of `lm` bits (1 to 23) and an exponent biased by `bias`.
+fn float_bits(x: i64, lm: u32, bias: i64) -> u32 {
+    let sign = ((x < 0) as u32) << 31;
+    let x = x.unsigned_abs().min(i64::MAX as u64) as i64;
+    let one = 1i64 << lm;
+    let mut e = x >> lm;
+    let mut m = (x & (one - 1)) | one;
+    if e == 0 {
+        m ^= one;
+        e = 1;
+    }
+    e = e - bias + 127;
+    while m < one && e > 1 && m > 0 {
+        e -= 1;
+        m <<= 1;
+    }
+    if m < one {
+        e = 0;
+    } else {
+        m ^= one;
+    }
+    // past what a single holds (a codestream may say so): infinity, or the smallest kept
+    if e >= 255 {
+        return sign | 0x7F80_0000;
+    }
+    if e < 0 {
+        return sign;
+    }
+    sign | (e as u32) << 23 | (m as u32) << (23 - lm)
+}
+
+/// PostScalingF2 (Table 193): R, G, B as RGBE, three mantissas sharing the largest exponent.
+fn rgbe(x: [i64; 3]) -> [i64; 4] {
+    let mut out = [0i64; 4];
+    let mut e = [0i64; 3];
+    for c in 0..3 {
+        (out[c], e[c]) = if x[c] <= 0 {
+            (0, 0)
+        } else if (x[c] >> 7) > 1 {
+            ((x[c] & 0x7F) + 128, x[c] >> 7)
+        } else {
+            (x[c], 1)
+        };
+    }
+    out[3] = e[0].max(e[1]).max(e[2]);
+    for c in 0..3 {
+        if out[3] > e[c] {
+            // a shift past 63 leaves nothing
+            let shift = (out[3] - e[c] + 1).min(63);
+            out[c] = (2 * out[c] + 1) >> shift;
+        }
+    }
+    out
+}
+
+fn is_hdr(bd: u32) -> bool {
+    matches!(bd, BD16S | BD16F | BD32S | BD32F)
+}
+
+/// A high dynamic range sample's value (Annex C): fixed point s2.13 or s7.24, half or single.
+fn linear(s: u32, bd: u32) -> f32 {
+    match bd {
+        BD16S => s as u16 as i16 as f32 / 8192.0,
+        BD32S => s as i32 as f32 / 16_777_216.0,
+        BD16F => half(s as u16),
+        _ => f32::from_bits(s),
+    }
+}
+
+/// IEEE 754 half precision as a single.
+fn half(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let (e, m) = ((h >> 10) & 31, (h & 1023) as f32);
+    sign * match e {
+        0 => m * f32::powi(2.0, -24),
+        31 if m == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        _ => (1.0 + m / 1024.0) * f32::powi(2.0, e as i32 - 15),
+    }
+}
+
+/// Linear light (0 to 1, past it clipped) to 8-bit sRGB (IEC 61966-2-1), rounded to the
+/// nearest: by the 255 linear values where each step begins, so no power per sample.
+struct SrgbCurve([f32; 255]);
+
+impl SrgbCurve {
+    fn new() -> SrgbCurve {
+        let mut t = [0f32; 255];
+        for (k, t) in t.iter_mut().enumerate() {
+            let v = (k as f64 + 0.5) / 255.0;
+            *t = (if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }) as f32;
+        }
+        SrgbCurve(t)
+    }
+
+    /// NaN and below 0 as 0.
+    fn encode(&self, v: f32) -> u8 {
+        self.0.partition_point(|&t| t <= v) as u8
+    }
 }
 
 /// A sample of `out_bd` bits (green's of 5-6-5 when `green`) as 8 bits.
@@ -532,24 +666,64 @@ pub fn decode_with(bytes: &[u8], max_pixels: usize) -> Result<Image, Error> {
     let h = &coded.h;
     let (w, ht) = (h.width, h.height);
     let bd = h.out_bd;
-    let ch: Vec<Vec<u8>> = format(&mut coded.primary, h, h.out_fmt, bd)?
-        .into_iter()
-        .enumerate()
-        .map(|(c, v)| v.into_iter().map(|s| to8(s, bd, c == 1)).collect())
-        .collect();
+    let samples = format(&mut coded.primary, h, h.out_fmt, bd)?;
+    // high dynamic range: linear light, 1.0 the white (scRGB, Annex C), made 8 bits at the end
+    let hdr = is_hdr(bd) || h.out_fmt == OUT_RGBE;
+    let (ch, light): (Vec<Vec<u8>>, Vec<Vec<f32>>) = if h.out_fmt == OUT_RGBE {
+        let (r, g, b, e) = (&samples[0], &samples[1], &samples[2], &samples[3]);
+        let unpack = |m: &Vec<u32>| m.iter().zip(e).map(|(&m, &e)| if e == 0 { 0.0 } else { m as f32 * f32::powi(2.0, e as i32 - 136) }).collect();
+        (Vec::new(), vec![unpack(r), unpack(g), unpack(b)])
+    } else if hdr {
+        (Vec::new(), samples.into_iter().map(|v| v.into_iter().map(|s| linear(s, bd)).collect()).collect())
+    } else {
+        (samples.into_iter().enumerate().map(|(c, v)| v.into_iter().map(|s| to8(s, bd, c == 1)).collect()).collect(), Vec::new())
+    };
+    // alpha as 8 bits, and as it is (0 to 1) when it is HDR, to take premultiplied light apart
     let mut alpha = None;
+    let mut alpha_light: Option<Vec<f32>> = None;
+    let mut take_alpha = |a: Vec<u32>, bd: u32| {
+        if is_hdr(bd) {
+            let l: Vec<f32> = a.into_iter().map(|s| linear(s, bd).clamp(0.0, 1.0)).collect();
+            alpha = Some(l.iter().map(|&v| (v * 255.0 + 0.5) as u8).collect::<Vec<u8>>());
+            alpha_light = Some(l);
+        } else {
+            alpha = Some(a.into_iter().map(|s| to8(s, bd, false)).collect::<Vec<u8>>());
+        }
+    };
     if let Some(a) = coded.alpha.as_mut() {
-        alpha = Some(format(a, h, OUT_YONLY, bd)?.remove(0).into_iter().map(|s| to8(s, bd, false)).collect::<Vec<u8>>());
+        take_alpha(format(a, h, OUT_YONLY, bd)?.remove(0), bd);
     } else if let Some((aoff, alen)) = file.alpha {
         let mut ac = decode_codestream(&bytes[aoff..aoff + alen], max_pixels)?;
         if (ac.h.width, ac.h.height) != (w, ht) {
             return Err(Error::Bad("JPEG XR: an alpha picture of another size"));
         }
         let bd = ac.h.out_bd;
-        alpha = Some(format(&mut ac.primary, &ac.h, OUT_YONLY, bd)?.remove(0).into_iter().map(|s| to8(s, bd, false)).collect::<Vec<u8>>());
+        take_alpha(format(&mut ac.primary, &ac.h, OUT_YONLY, bd)?.remove(0), bd);
     }
     let premultiplied = file.premultiplied || coded.h.premultiplied;
     let mut rgba = vec![0u8; w * ht * 4];
+    if hdr {
+        let curve = SrgbCurve::new();
+        for i in 0..w * ht {
+            let a = alpha.as_ref().map_or(255, |a| a[i]);
+            let al = alpha_light.as_ref().map_or(a as f32 / 255.0, |l| l[i]);
+            let c = |p: &Vec<f32>| -> u8 {
+                let v = p[i];
+                if !premultiplied || a == 255 {
+                    curve.encode(v)
+                } else if al <= 0.0 {
+                    0
+                } else {
+                    curve.encode(v / al)
+                }
+            };
+            let (r, g, b) = if light.len() == 1 { (c(&light[0]), c(&light[0]), c(&light[0])) } else { (c(&light[0]), c(&light[1]), c(&light[2])) };
+            rgba[i * 4..i * 4 + 4].copy_from_slice(&[r, g, b, a]);
+        }
+        let img = Image { width: w, height: ht, rgba };
+        let xfrm = if bare { coded.h.xfrm } else { file.xfrm.unwrap_or(0) };
+        return Ok(orient(img, xfrm));
+    }
     for i in 0..w * ht {
         let (r, g, b) = match ch.len() {
             1 => (ch[0][i], ch[0][i], ch[0][i]),

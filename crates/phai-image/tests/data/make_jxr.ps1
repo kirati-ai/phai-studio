@@ -79,8 +79,8 @@ Save 'w_bgr565.jxr' (As $pattern $PF::Bgr565) @{ Lossless = $true }
 Save 'w_bgr555.jxr' (As $pattern $PF::Bgr555) @{ ImageQualityLevel = 0.9 }
 Save 'w_rgba64.jxr' (As $alpha $PF::Rgba64) @{ ImageQualityLevel = 0.9 }
 Save 'w_cmyk.jxr' (As $photo $PF::Cmyk32) @{ Lossless = $true }
-# floating point (high dynamic range): Windows opens it, phai-image does not read it yet, and
-# phai-ui's PictureBox must not hand it to Windows (picture.rs's tests)
+# floating point (high dynamic range) from WPF; the other HDR kinds and n channels are
+# make_jxr_hdr.ps1's
 Save 'w_float.jxr' (As $photo $PF::Rgba128Float) @{ ImageQualityLevel = 0.9 }
 
 # SPATIAL_XFRM_PRIMARY (tag 0xBC02, A.7.19) of w_lossless.jxr set to 1..7 in copies: turned and

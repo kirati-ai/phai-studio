@@ -158,6 +158,9 @@ pub(super) struct Plane {
     pub center_x: u8,
     pub center_y: u8,
     pub shift_bits: u32,
+    /// LEN_MANTISSA and EXP_BIAS of 32-bit floating point output (Table 27)
+    pub len_mantissa: u32,
+    pub exp_bias: i64,
     dc_uniform: bool,
     lp_uniform: bool,
     hp_uniform: bool,
@@ -252,21 +255,27 @@ impl Plane {
         if nc > 16 || center_x > 4 || center_y > 4 {
             return Err(Error::Bad("JPEG XR: more than 16 components, or a chroma place not in the spec"));
         }
-        let mut shift_bits = 0;
+        let (mut shift_bits, mut len_mantissa, mut exp_bias) = (0, 0, 0);
         match out_bd {
             2 | 3 | 6 => shift_bits = b.u(8)?,
             7 => {
-                b.u(16)?;
+                len_mantissa = b.u(8)?;
+                exp_bias = b.u(8)? as i64;
             }
             _ => {}
         }
         if shift_bits > 16 {
             return Err(Error::Bad("JPEG XR: SHIFT_BITS past 16"));
         }
+        if out_bd == 7 && !(1..=23).contains(&len_mantissa) {
+            return Err(Error::Bad("JPEG XR: a floating point mantissa of no bits or more than 23"));
+        }
         let mut p = Plane::new(fmt, nc, scaled, bands, shape);
         p.center_x = center_x;
         p.center_y = center_y;
         p.shift_bits = shift_bits;
+        p.len_mantissa = len_mantissa;
+        p.exp_bias = exp_bias;
         p.dc_uniform = b.bit()?;
         if p.dc_uniform {
             p.plane_qp.dc = read_qp(b, nc)?;
@@ -307,6 +316,8 @@ impl Plane {
             center_x: 0,
             center_y: 0,
             shift_bits: 0,
+            len_mantissa: 0,
+            exp_bias: 0,
             dc_uniform: false,
             lp_uniform: false,
             hp_uniform: false,

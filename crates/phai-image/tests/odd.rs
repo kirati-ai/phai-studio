@@ -5,7 +5,7 @@
 
 use phai_image::{decode, decode_animation, decode_with, frames, info, Limits};
 
-const SAMPLES: [&str; 46] = [
+const SAMPLES: [&str; 53] = [
     "still.gif", "interlaced.gif", "transparent.gif", "anim.gif", "anim_patch.gif", "lossless.webp", "lossless_rgb_m0.webp", "lossless_pal.webp", "lossy.webp", "lossy_q10.webp",
     "lossy_alpha.webp", "lossy_alpha_q.webp", "anim_lossless.webp", "anim_mixed.webp", "anim.png", "anim_patch.png", "orient6.jpg", "orient8.png", "orient3.webp", "rgba8.png",
     // the kinds PictureBox opened through Windows (tests/wic.rs)
@@ -14,6 +14,8 @@ const SAMPLES: [&str; 46] = [
     // JPEG XR: each way of coding Windows' encoder offers
     "w_lossless.jxr", "w_q10.jxr", "w_ss1.jxr", "w_ss2.jxr", "w_tiles.jxr", "w_alpha_q.jxr", "w_alpha_il.jxr", "w_bgr565.jxr", "w_rgb48.jxr", "w_cmyk.jxr",
     "w_spatial_tiles.jxr", "w_spatial_alpha_il.jxr",
+    // the small (lossy) ones: every length of each is tried
+    "w_hdr_half_q.jxr", "w_hdr_float_q.jxr", "w_hdr_float_prgba_q.jxr", "w_hdr_fixed32_q.jxr", "w_hdr_fixed16_q.jxr", "w_hdr_rgbe_q.jxr", "w_nc4a_q.jxr",
 ];
 
 fn data(name: &str) -> Vec<u8> {
