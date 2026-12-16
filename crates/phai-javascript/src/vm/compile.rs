@@ -81,6 +81,7 @@ pub struct Builder<'h> {
     pub(crate) stack_base: usize,
     /// The body of an async generator: `yield` and `return` await their operands (15.5.5, 14.10.1).
     pub(crate) async_generator: bool,
+    pub(crate) templates: Vec<Vec<(Option<u32>, u32)>>,
 }
 
 /// The most stack the compiler uses before it refuses the code as nested too deeply.
@@ -112,6 +113,7 @@ impl<'h> Builder<'h> {
             optional_shorts: Vec::new(),
             stack_base: stack_addr(),
             async_generator: false,
+            templates: Vec::new(),
         }
     }
 
@@ -222,6 +224,8 @@ impl<'h> Builder<'h> {
             span,
             positions: self.positions,
             field_init: false,
+            templates: self.templates,
+            template_objects: std::sync::Mutex::new(Vec::new()),
             traced_in: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -1115,13 +1119,15 @@ fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name
     b.stack_base = base;
     b.async_generator = f.is_async && f.is_generator;
     b.guard()?;
+    if f.is_async && !f.is_generator {
+        // EvaluateAsyncFunctionBody (15.8.4): the promise comes first, so an error in the
+        // parameters rejects it.
+        b.emit(Op::AsyncStart);
+    }
     b.parameters(&f.params)?;
     b.emit(Op::BodyStart);
     if f.is_generator {
         b.emit(Op::GeneratorStart);
-    }
-    if f.is_async && !f.is_generator {
-        b.emit(Op::AsyncStart);
     }
     // Top-level functions of the body are made by BodyStart (FDI step 36).
     let mut vn = Vec::new();
@@ -1153,11 +1159,11 @@ pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>, base:
     let mut b = Builder::new(heap, CodeKind::Arrow, a.strict);
     b.stack_base = base;
     b.guard()?;
-    b.parameters(&a.params)?;
-    b.emit(Op::BodyStart);
     if a.is_async {
         b.emit(Op::AsyncStart);
     }
+    b.parameters(&a.params)?;
+    b.emit(Op::BodyStart);
     let mut decls = decls;
     let mut vn = Vec::new();
     let mut fns = Vec::new();

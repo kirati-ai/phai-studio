@@ -716,11 +716,19 @@ impl Agent {
                 other => ThisState::Initialized(Value::Object(self.to_object(other)?)),
             },
         };
-        let env = self.heap.alloc_env(
+        let callee_env = self.heap.alloc_env(
             Some(closure_env),
             EnvKind::Function { this: this_state, function: f, new_target, home_object: home },
         );
         let d = &code.decls;
+        // 10.2.11 step 20: with expressions in sloppy parameters, the parameters get a scope of
+        // their own, so a direct eval in them declares its vars outside it (and may not
+        // redeclare a parameter or `arguments`, 19.2.1.3 step 3.d).
+        let env = if d.has_parameter_expressions && !code.strict {
+            self.heap.alloc_env(Some(callee_env), EnvKind::Declarative)
+        } else {
+            callee_env
+        };
         // Parameters (10.2.11 steps 20-26).
         for &p in &d.params {
             if !self.heap.env(env).bindings.contains_key(&p) {
@@ -752,7 +760,7 @@ impl Agent {
             pc: 0,
             base,
             env,
-            var_env: env,
+            var_env: callee_env,
             scopes: 0,
             function: Some(f),
             args,
@@ -1209,6 +1217,30 @@ impl Agent {
         self.push(Value::Number(kind as f64));
         // The promise holds the outcome; an abort leaves it pending.
         let _ = self.run(base);
+    }
+
+    /// GetTemplateObject (13.2.8.4): the site's frozen array of cooked strings with its frozen
+    /// `raw`, made once per site of the running code.
+    fn template_object(&mut self, site: u32) -> JsResult<ObjRef> {
+        let code = self.frame().code.clone();
+        if let Some(&(_, o)) = code.template_objects.lock().unwrap().iter().find(|e| e.0 == site) {
+            return Ok(o);
+        }
+        let parts = &code.templates[site as usize];
+        let n = parts.len() as f64;
+        let t = self.array_create(n, None)?;
+        let raw = self.array_create(n, None)?;
+        for (i, &(cooked, r)) in parts.iter().enumerate() {
+            let c = cooked.map_or(Value::Undefined, |c| code.consts[c as usize]);
+            self.create_data_property_or_throw(t, PropertyKey::Index(i as u32), c)?;
+            self.create_data_property_or_throw(raw, PropertyKey::Index(i as u32), code.consts[r as usize])?;
+        }
+        self.set_integrity_level(raw, true)?;
+        let kr = self.heap.key("raw");
+        self.heap.own_put(t, kr, Attrs::data(false, false, false), PropValue::Data(Value::Object(raw)));
+        self.set_integrity_level(t, true)?;
+        code.template_objects.lock().unwrap().push((site, t));
+        Ok(t)
     }
 
     /// A record's iterator and next method, marked done: an abrupt completion from here on
@@ -2165,6 +2197,10 @@ impl Agent {
                         }
                         _ => self.frame_mut().pc = target as usize,
                     }
+                }
+                Op::TemplateObject(site) => {
+                    let o = self.template_object(site)?;
+                    self.push(Value::Object(o));
                 }
                 Op::GetAsyncIterator => {
                     let v = self.pop();

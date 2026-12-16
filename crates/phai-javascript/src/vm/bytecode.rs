@@ -298,6 +298,8 @@ pub enum Op {
     AsyncStart,
     /// value -> (suspended until it settles) -> received kind (27.7.5.3 Await)
     Await,
+    /// -> the template object of site n (GetTemplateObject).
+    TemplateObject(u32),
     /// value -> record: GetIterator(value, async).
     GetAsyncIterator,
     /// record -> record promise: next() called (the record is done until a value comes).
@@ -430,6 +432,12 @@ pub struct Code {
     /// A class field's initializer ([[ClassFieldInitializerName]] is set): a direct eval in
     /// it may not use `arguments`.
     pub field_init: bool,
+    /// Template sites: each part's cooked string (undefined for a NotEscapeSequence) and raw
+    /// string, as indices into `consts`.
+    pub templates: Vec<Vec<(Option<u32>, u32)>>,
+    /// GetTemplateObject's [[TemplateMap]] (13.2.8.4), for this code's sites: one frozen
+    /// object per site, kept as long as the code is.
+    pub(crate) template_objects: std::sync::Mutex<Vec<(u32, crate::runtime::gc::ObjRef)>>,
     /// The collection when this code's constants were last traced (so many closures of one
     /// code trace it once).
     pub(crate) traced_in: AtomicU64,
@@ -445,6 +453,9 @@ impl Code {
             }
             for v in &c.consts {
                 v.trace(out);
+            }
+            if let Ok(t) = c.template_objects.lock() {
+                out.extend(t.iter().map(|(_, o)| o.0));
             }
             if let Some(n) = c.name {
                 out.push(n.0);

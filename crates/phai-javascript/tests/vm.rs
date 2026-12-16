@@ -362,3 +362,27 @@ fn for_await_and_async_yield_star() {
     let v = a.eval_script("t.join()").unwrap();
     assert_eq!(show(&mut a, v), "caught no");
 }
+
+#[test]
+fn tagged_templates() {
+    assert_eq!(run("function tag(s, ...v) { return s.join('|') + '/' + s.raw.join('|') + '/' + v.join() } tag`a${1}b\\n${2}`"), "a|b\n|/a|b\\n|/1,2");
+    assert_eq!(run("function id(s) { return s } function f() { return id`x` } var a = f(), b = f(); [a === b, a === id`x`, Object.isFrozen(a), Object.isFrozen(a.raw), Array.isArray(a), Object.getOwnPropertyDescriptor(a, 'raw').enumerable].join()"), "true,false,true,true,true,false");
+    assert_eq!(run("var o = { n: 5, t(s, x) { return this.n + x } }; o.t`${2}`"), "7");
+    assert_eq!(run("(s => s[0] === undefined && s.raw[0] === '\\\\unicode')`\\unicode`"), "true");
+}
+
+#[test]
+fn eval_in_parameters() {
+    assert_eq!(run("function f(p = eval('var arguments')) {} try { f(); 'no' } catch (e) { e.constructor.name }"), "SyntaxError");
+    assert_eq!(run("function f(a, p = eval('var a = 2')) {} try { f(); 'no' } catch (e) { e.constructor.name }"), "SyntaxError");
+    assert_eq!(run("var probe; function f(p = eval('var x = 1'), q = () => x) { var x; probe = q; return x } [f(), probe()].join()"), ",1");
+    assert_eq!(run("function f(a = this) { return a } f.call(7) instanceof Number"), "true");
+}
+
+#[test]
+fn async_parameter_errors_reject() {
+    let mut a = Agent::new();
+    a.eval_script("var r = []; async function f(p = eval('var arguments')) {} var pr = f(); r.push(pr instanceof Promise); pr.catch(e => r.push(e.constructor.name)); (async (x = (() => { throw 'arrow' })()) => {})().catch(e => r.push(e));").unwrap();
+    let v = a.eval_script("r.join()").unwrap();
+    assert_eq!(show(&mut a, v), "true,SyntaxError,arrow");
+}

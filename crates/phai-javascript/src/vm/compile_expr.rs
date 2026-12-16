@@ -120,7 +120,25 @@ impl<'h> Builder<'h> {
             }
             ExprKind::RegExp { .. } => return unsupported("regular expression literals (จ5)"),
             ExprKind::Template(t) => self.template(t)?,
-            ExprKind::TaggedTemplate { .. } => return unsupported("tagged templates (จ2 step 3)"),
+            ExprKind::TaggedTemplate { tag, quasi } => {
+                // 13.3.11: the tag is called as a call's callee is (its `this` kept), with the
+                // site's template object and the substitutions.
+                self.callee(tag)?;
+                let parts: Vec<(Option<u32>, u32)> = quasi
+                    .quasis
+                    .iter()
+                    .map(|q| {
+                        let cooked = q.cooked.as_deref().map(|c| self.str_const(c));
+                        (cooked, self.name_const(&q.raw))
+                    })
+                    .collect();
+                self.templates.push(parts);
+                self.emit(Op::TemplateObject(self.templates.len() as u32 - 1));
+                for x in &quasi.exprs {
+                    self.expr(x)?;
+                }
+                self.emit(Op::Call(1 + quasi.exprs.len() as u32));
+            }
             ExprKind::Array(elems) => {
                 self.emit(Op::NewArray);
                 for el in elems {
@@ -511,6 +529,31 @@ impl<'h> Builder<'h> {
     }
 
     fn call(&mut self, callee: &Expr, args: &[Arg], optional: bool) -> CResult<()> {
+        // `(a.b)()` keeps `a` as this; other parentheses do not change the call.
+        if let ExprKind::Paren(inner) = &callee.kind {
+            if matches!(strip_parens(inner).kind, ExprKind::Member { optional: false, .. }) {
+                return self.call(strip_parens(inner), args, optional);
+            }
+        }
+        self.callee(callee)?;
+        if optional {
+            // function this: check the function.
+            self.emit(Op::Swap);
+            self.optional_check(1);
+            self.emit(Op::Swap);
+        }
+        // A direct eval (13.3.6.1 step 6): the callee is the name `eval` (parentheses kept).
+        let direct_eval = !optional && matches!(&strip_parens(callee).kind, ExprKind::Ident(id) if &*id.name == "eval");
+        match self.arguments(args)? {
+            Some(n) if direct_eval => self.emit(Op::CallEval(n)),
+            Some(n) => self.emit(Op::Call(n)),
+            None => self.emit(Op::CallSpread),
+        };
+        Ok(())
+    }
+
+    /// A call's callee: -> function this (EvaluateCall's thisValue, 13.3.6.2).
+    fn callee(&mut self, callee: &Expr) -> CResult<()> {
         match &callee.kind {
             ExprKind::Member { object, prop, optional: link } => {
                 self.expr(object)?;
@@ -542,28 +585,14 @@ impl<'h> Builder<'h> {
                 self.super_ref(prop)?;
                 self.emit(Op::SuperGetMethod);
             }
-            // `(a.b)()` keeps `a` as this; other parentheses do not change the call.
             ExprKind::Paren(inner) if matches!(strip_parens(inner).kind, ExprKind::Member { optional: false, .. }) => {
-                return self.call(strip_parens(inner), args, optional);
+                return self.callee(strip_parens(inner));
             }
             _ => {
                 self.expr(callee)?;
                 self.emit(Op::Undefined);
             }
         }
-        if optional {
-            // function this: check the function.
-            self.emit(Op::Swap);
-            self.optional_check(1);
-            self.emit(Op::Swap);
-        }
-        // A direct eval (13.3.6.1 step 6): the callee is the name `eval` (parentheses kept).
-        let direct_eval = !optional && matches!(&strip_parens(callee).kind, ExprKind::Ident(id) if &*id.name == "eval");
-        match self.arguments(args)? {
-            Some(n) if direct_eval => self.emit(Op::CallEval(n)),
-            Some(n) => self.emit(Op::Call(n)),
-            None => self.emit(Op::CallSpread),
-        };
         Ok(())
     }
 
