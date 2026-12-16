@@ -282,8 +282,7 @@ impl Huf {
         let Some(&hb) = src.first() else { return bad("no Huffman tree description") };
         let mut w = [0u8; 256];
         let mut n = 0usize;
-        let used;
-        if hb < 128 {
+        let used = if hb < 128 {
             let data = src.get(1..1 + hb as usize).ok_or(Error::Bad("a Huffman description runs past its block"))?;
             let (fse, k) = Fse::read(data, 6, 12)?;
             let mut b = Back::new(&data[k..])?;
@@ -310,15 +309,15 @@ impl Huf {
                     break;
                 }
             }
-            used = 1 + hb as usize;
+            1 + hb as usize
         } else {
             n = hb as usize - 127;
             let data = src.get(1..1 + n.div_ceil(2)).ok_or(Error::Bad("a Huffman description runs past its block"))?;
             for (i, x) in w.iter_mut().take(n).enumerate() {
                 *x = if i % 2 == 0 { data[i / 2] >> 4 } else { data[i / 2] & 15 };
             }
-            used = 1 + n.div_ceil(2);
-        }
+            1 + n.div_ceil(2)
+        };
         let mut total = 0u32;
         for &x in &w[..n] {
             if x > 11 {

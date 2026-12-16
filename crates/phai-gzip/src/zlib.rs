@@ -117,7 +117,7 @@ pub(crate) fn to_io(e: Error) -> io::Error {
 /// True when `b0 b1` begin a zlib stream (RFC 1950 2.2: method 8, window at most 32 KiB, the check
 /// bits right); HTTP's "deflate" is zlib, but some servers send raw DEFLATE.
 pub fn is_zlib_header(b0: u8, b1: u8) -> bool {
-    b0 & 0x0f == 8 && b0 >> 4 <= 7 && ((b0 as u16) << 8 | b1 as u16) % 31 == 0
+    b0 & 0x0f == 8 && b0 >> 4 <= 7 && ((b0 as u16) << 8 | b1 as u16).is_multiple_of(31)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -178,7 +178,7 @@ impl<R: Read> ZlibReader<R> {
         if h[0] >> 4 > 7 {
             return Err(Error::Bad("a window over 32 KiB"));
         }
-        if ((h[0] as u16) << 8 | h[1] as u16) % 31 != 0 {
+        if !((h[0] as u16) << 8 | h[1] as u16).is_multiple_of(31) {
             return Err(Error::Bad("the header's check bits"));
         }
         if h[1] & 0x20 != 0 {

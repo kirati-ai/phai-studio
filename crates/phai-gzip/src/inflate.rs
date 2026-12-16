@@ -123,7 +123,7 @@ impl<R: Read> Input<R> {
 
     /// Fills `dst` with the next whole bytes; the bits read so far must end on a byte boundary.
     pub(crate) fn bytes(&mut self, dst: &mut [u8]) -> Result<(), Error> {
-        debug_assert!(self.nbits % 8 == 0);
+        debug_assert!(self.nbits.is_multiple_of(8));
         let mut i = 0;
         while i < dst.len() && self.nbits >= 8 {
             dst[i] = self.bitbuf as u8;
@@ -178,7 +178,7 @@ impl<R: Read> Input<R> {
     /// The next `n` (at most 8) bytes without taking them, fewer if the source ends first; the
     /// bits read so far must be none.
     pub(crate) fn peek(&mut self, n: usize) -> &[u8] {
-        debug_assert!(self.nbits % 8 == 0 && n <= 8);
+        debug_assert!(self.nbits.is_multiple_of(8) && n <= 8);
         self.unread();
         if self.end - self.at < n {
             self.more();
