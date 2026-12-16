@@ -480,3 +480,25 @@ fn an_aspect_ratio_carries_a_percentage_of_a_fixed_row_into_the_column() {
     let _a = t.add(root, Style { height: Size::percent(100.0), aspect_ratio: AspectRatio::ratio(1.0), ..Style::default() });
     assert_eq!(intrinsic_content_sizes(&t.tree, root).max_content, px(100));
 }
+
+#[test]
+fn collapsed_tracks_gutters_do_not_take_stretched_space() {
+    // grid-content-distribution-with-collapsed-tracks-020: repeat(auto-fit, minmax(25px, auto))
+    // in 200 px with 10 px gaps makes 6 tracks; items in columns 3 and 4 leave 4 collapsed, so
+    // the two open ones stretch to 95 px each (one gap between them).
+    let ts = TrackSize::minmax(TrackBreadth::Length(LengthPercentage::px(25)), TrackBreadth::Auto);
+    let c = gaps(Style { width: Size::px(200), height: Size::px(200), grid_template_columns: list(vec![repeat(RepeatCount::AutoFit, vec![tr(ts)])]), ..grid() }, 10, 10);
+    let (t, _, k) = build(c, vec![at(Style::default(), 3, 4, 1, 2), at(Style::default(), 4, 5, 1, 2)]);
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).0, l.r(k[0]).2, l.r(k[1]).0, l.r(k[1]).2), (0.0, 95.0, 105.0, 95.0));
+}
+
+#[test]
+fn a_percentage_row_gap_resolves_against_the_final_height() {
+    // grid-gutters-as-percentage-001: `row-gap: 20%` with an auto height: zero while the rows
+    // are sized (two 10 px rows, 20 px tall), then 20 % of 20 px = 4 px between them.
+    let c = Style { row_gap: LengthPercentage::percent(20.0), ..grid() };
+    let (t, _, k) = build(c, vec![at(sized(-1, 10), 1, 2, 1, 2), at(sized(-1, 10), 1, 2, 2, 3)]);
+    let l = t.layout800();
+    assert_eq!(l.r(k[1]).1, 14.0);
+}

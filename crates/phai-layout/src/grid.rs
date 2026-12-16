@@ -1104,6 +1104,8 @@ struct Track {
     grow_inf: bool,
     planned: f64,
     touched: bool,
+    /// A collapsed track (`auto-fit`): the gutters on either side of it collapse (§7.2.3.2).
+    collapsed: bool,
 }
 
 impl Track {
@@ -1133,11 +1135,11 @@ impl Track {
             TrackSize::MinMax(a, b) => (minf(a), maxf(b)),
             TrackSize::FitContent(lp) => (MinFn::Auto, lp.resolve(base.map(au)).map_or(MaxFn::MaxContent, |v| MaxFn::FitContent(f(v).max(0.0)))),
         };
-        Track { min, max, base: 0.0, limit: INF, grow_inf: false, planned: 0.0, touched: false }
+        Track { min, max, base: 0.0, limit: INF, grow_inf: false, planned: 0.0, touched: false, collapsed: false }
     }
 
     fn collapsed() -> Track {
-        Track { min: MinFn::Fixed(0.0), max: MaxFn::Fixed(0.0), base: 0.0, limit: 0.0, grow_inf: false, planned: 0.0, touched: false }
+        Track { min: MinFn::Fixed(0.0), max: MaxFn::Fixed(0.0), base: 0.0, limit: 0.0, grow_inf: false, planned: 0.0, touched: false, collapsed: true }
     }
 
     fn min_intrinsic(&self) -> bool {
@@ -1260,9 +1262,12 @@ struct Sizer<'a> {
 }
 
 impl Sizer<'_> {
-    fn gaps(&self, span: usize) -> f64 {
-        self.gap * (span.saturating_sub(1)) as f64
+    /// The gutters between the open tracks of `range`: a collapsed track's collapse with it.
+    fn gaps_in(&self, range: std::ops::Range<usize>) -> f64 {
+        let open = self.tracks[range].iter().filter(|t| !t.collapsed).count();
+        self.gap * (open.saturating_sub(1)) as f64
     }
+
 
     /// §11.4 Initialize Track Sizes.
     fn init(&mut self) {
@@ -1293,7 +1298,7 @@ impl Sizer<'_> {
     /// fixed max track sizing functions of any tracks it spans, and is applied if it only
     /// spans such tracks."
     fn limited(&self, it: &SItem, v: f64) -> f64 {
-        let mut sum = self.gaps(it.end - it.start);
+        let mut sum = self.gaps_in(it.start..it.end);
         for t in &self.tracks[it.start..it.end] {
             match t.fixed_max() {
                 Some(m) => sum += m,
@@ -1359,7 +1364,7 @@ impl Sizer<'_> {
             }
             // "Subtract the affected size of every spanned track (not just the affected
             // tracks) from the item's size contribution, flooring it at zero."
-            let sum: f64 = span.clone().map(|i| size(&self.tracks[i])).sum::<f64>() + self.gaps(it.end - it.start);
+            let sum: f64 = span.clone().map(|i| size(&self.tracks[i])).sum::<f64>() + self.gaps_in(it.start..it.end);
             let mut space = (self.contribution(it, kind) - sum).max(0.0);
             if space <= 0.0 {
                 continue;
@@ -1567,7 +1572,7 @@ impl Sizer<'_> {
 
     fn sum_base(&self) -> f64 {
         let n = self.tracks.len();
-        self.tracks.iter().map(|t| t.base).sum::<f64>() + self.gaps(n)
+        self.tracks.iter().map(|t| t.base).sum::<f64>() + self.gaps_in(0..n)
     }
 
     /// §11.6 Maximize Tracks: "If the free space is positive, distribute it equally to the
@@ -1617,7 +1622,7 @@ impl Sizer<'_> {
     fn find_fr(&self, range: std::ops::Range<usize>, space: f64) -> f64 {
         // "Let leftover space be the space to fill minus the base sizes of the non-flexible
         // grid tracks." (Gutters are fixed-size tracks.)
-        let mut leftover = space - self.gaps(range.len());
+        let mut leftover = space - self.gaps_in(range.clone());
         let mut flex: Vec<(f64, f64)> = Vec::new();
         for t in &self.tracks[range] {
             match t.flex() {
@@ -1713,7 +1718,7 @@ impl Sizer<'_> {
 
     fn total_with(&self, fr: f64) -> f64 {
         let n = self.tracks.len();
-        self.tracks.iter().map(|t| t.flex().map_or(t.base, |x| t.base.max(fr * x))).sum::<f64>() + self.gaps(n)
+        self.tracks.iter().map(|t| t.flex().map_or(t.base, |x| t.base.max(fr * x))).sum::<f64>() + self.gaps_in(0..n)
     }
 
     /// §11.8 Stretch auto Tracks: "When the content-distribution property of the grid
@@ -2522,6 +2527,15 @@ fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constra
     let inner_block_final = f((block_bb - ob.bp_b).non_negative());
     // "Finally, align the tracks within the grid container according to the 'align-content'
     // and 'justify-content' properties."
+    // A percentage row gap with no definite block size to resolve against counted as zero while
+    // the rows were sized; "then resolve against the content box when laying out" (css-align-3
+    // §8.1; WPT grid-gutters-as-percentage-001).
+    if inner_b.is_none() && given[ROW].is_none() && sub.is_none() {
+        let lp = style.row_gap();
+        if lp.percent.is_some() {
+            grids.g[0].gap[ROW] = f(lp.resolve_or_zero(Some(au(inner_block_final))).non_negative());
+        }
+    }
     let row_lines = match &given[ROW] {
         Some(l) => l.clone(),
         None => grids.positions(0, ROW, &row_sizes, inner_block_final, ac),
@@ -3034,7 +3048,7 @@ mod tests {
     use super::*;
 
     fn t(min: MinFn, max: MaxFn) -> Track {
-        Track { min, max, base: 0.0, limit: INF, grow_inf: false, planned: 0.0, touched: false }
+        Track { min, max, base: 0.0, limit: INF, grow_inf: false, planned: 0.0, touched: false, collapsed: false }
     }
 
     #[test]
