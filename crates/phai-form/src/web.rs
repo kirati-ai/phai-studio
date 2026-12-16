@@ -277,7 +277,7 @@ fn hook_event(name: &str) -> Option<&'static str> {
 }
 
 fn glyph_code(name: Option<&str>) -> u16 {
-    name.and_then(phai_ui::icon::glyph::by_name).unwrap_or(0)
+    name.and_then(phai_ui::glyph::by_name).unwrap_or(0)
 }
 
 /// A menu's items as `phai_ui::menu::Item` literals.

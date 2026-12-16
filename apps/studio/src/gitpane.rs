@@ -2,9 +2,7 @@
 //! for the commit's message, and Commit All, Pull and Push. A double-click on a file shows how it
 //! changed. Everything is Git's own command line, run in the repository the open file is in.
 
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use phai_ui::text::{t, tf};
 use phai_ui::win;
@@ -25,7 +23,6 @@ const ID_REFRESH: i32 = 22;
 const ID_STAGE: i32 = 23;
 const ID_UNSTAGE: i32 = 24;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A changed file: Git's two-letter status and its path in the repository.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,23 +65,8 @@ pub fn status_words(code: &str) -> &'static str {
     }
 }
 
-/// Git run in `dir`: whether it succeeded, and what it said (both streams).
-pub fn git(dir: &Path, args: &[&str]) -> (bool, String) {
-    match Command::new("git").args(args).current_dir(dir).creation_flags(CREATE_NO_WINDOW).output() {
-        Ok(o) => {
-            let mut s = String::from_utf8_lossy(&o.stdout).to_string();
-            let e = String::from_utf8_lossy(&o.stderr);
-            if !e.trim().is_empty() {
-                if !s.is_empty() && !s.ends_with('\n') {
-                    s.push('\n');
-                }
-                s.push_str(&e);
-            }
-            (o.status.success(), s)
-        }
-        Err(e) => (false, format!("git: {e}")),
-    }
-}
+/// Git's own command line run in a folder (host.rs, the same on every system).
+pub use crate::host::git;
 
 /// The repository a file or folder is in, if any.
 pub fn repository_of(p: &Path) -> Option<PathBuf> {

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use phai_form::codegen;
 use phai_form::{Control, FormFile, Kind};
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
 
 /// Where phai-ui is on this machine, for the new project's Cargo.toml - until it is published:
@@ -203,9 +204,9 @@ pub fn rename_forms(forms: &[PathBuf]) -> (Vec<(PathBuf, PathBuf)>, Option<Strin
         }
         let dir = old.parent().unwrap_or(Path::new("."));
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let tracked = crate::gitpane::git(dir, &["ls-files", "--error-unmatch", &name(old)]).0;
+        let tracked = crate::host::git(dir, &["ls-files", "--error-unmatch", &name(old)]).0;
         let moved = if tracked {
-            let (ok, said) = crate::gitpane::git(dir, &["mv", &name(old), &name(&new)]);
+            let (ok, said) = crate::host::git(dir, &["mv", &name(old), &name(&new)]);
             if ok { Ok(()) } else { Err(said.trim().to_string()) }
         } else {
             std::fs::rename(old, &new).map_err(|e| e.to_string())
@@ -540,6 +541,7 @@ pub fn create_with(dir: &Path, phone: bool) -> std::io::Result<PathBuf> {
     Ok(form_path)
 }
 
+#[cfg(windows)]
 /// Asks for a folder - Windows' own folder picker, where a new folder can be made too.
 pub fn pick_folder(owner: HWND, title: &str) -> Option<PathBuf> {
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};

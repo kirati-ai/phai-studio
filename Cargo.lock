@@ -1496,6 +1496,7 @@ version = "1.0.0"
 name = "phai-form"
 version = "0.2.27"
 dependencies = [
+ "phai-chart",
  "phai-surface",
  "phai-ui",
  "serde",

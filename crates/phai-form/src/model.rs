@@ -1053,7 +1053,7 @@ impl Control {
                     "disabled" => it.disabled = true,
                     "hidden" => it.hidden = true,
                     c if c.starts_with("class:") => it.class = Some(c["class:".len()..].trim().to_string()),
-                    g if phai_ui::icon::glyph::by_name(g).is_some() => it.glyph = Some(g.to_string()),
+                    g if phai_ui::glyph::by_name(g).is_some() => it.glyph = Some(g.to_string()),
                     k => it.key = Some(k.to_string()),
                 }
             }
@@ -1465,8 +1465,8 @@ impl FormFile {
             out.extend(wrong("series_props", c.series_props.is_empty() || c.kind == Kind::Chart));
             for (k, p) in c.series_props.iter().enumerate() {
                 for name in p.keys() {
-                    if !phai_ui::chart::SERIES_NAMES.iter().any(|(n, _)| n == name) {
-                        out.push((format!("{}: series {} has no setting {name} - {}", c.id, k + 1, phai_ui::chart::SERIES_NAMES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")), Some(format!("{name} ="))));
+                    if !phai_chart::style::STYLE_NAMES.iter().any(|(n, _)| n == name) {
+                        out.push((format!("{}: series {} has no setting {name} - {}", c.id, k + 1, phai_chart::style::STYLE_NAMES.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")), Some(format!("{name} ="))));
                     }
                 }
             }
@@ -1556,8 +1556,8 @@ impl FormFile {
                 }
                 // a form for Phai OS names Phai's icons (phai-os assets/icons), not phai-ui's glyphs
                 if let (Some(g), false) = (&it.glyph, crate::surface::is_phai(self)) {
-                    if phai_ui::icon::glyph::by_name(g).is_none() {
-                        out.push((format!("glyph {g:?} is not one phai-ui knows (its names: phai_ui::icon::glyph::NAMES)"), Some(g.clone())));
+                    if phai_ui::glyph::by_name(g).is_none() {
+                        out.push((format!("glyph {g:?} is not one phai-ui knows (its names: phai_ui::glyph::NAMES)"), Some(g.clone())));
                     }
                 }
                 match (&it.id, &it.label) {
@@ -1579,8 +1579,8 @@ impl FormFile {
             }
         }
         for t in self.toolbar.iter().filter(|t| !t.separator) {
-            if phai_ui::icon::glyph::by_name(&t.glyph).is_none() {
-                out.push((format!("glyph {:?} is not one phai-ui knows (its names: phai_ui::icon::glyph::NAMES)", t.glyph), Some(t.glyph.clone())));
+            if phai_ui::glyph::by_name(&t.glyph).is_none() {
+                out.push((format!("glyph {:?} is not one phai-ui knows (its names: phai_ui::glyph::NAMES)", t.glyph), Some(t.glyph.clone())));
             }
             if !is_snake(&t.id) {
                 out.push((format!("toolbar id {:?}: snake_case", t.id), Some(t.id.clone())));
@@ -1742,7 +1742,7 @@ impl FormFile {
             // A context menu's items are `method | label`: the label is the words.
             if c.kind == Kind::Chart {
                 // a chart's headings, one name at a time; its rows are values
-                phai_ui::chart::Data::parse(&c.items.join("\n")).headers.iter().for_each(|s| add(s));
+                phai_chart::Data::parse(&c.items.join("\n")).headers.iter().for_each(|s| add(s));
             } else if c.kind == Kind::ContextMenu {
                 c.context_items().iter().flat_map(|it| it.all()).filter_map(|it| it.label.as_deref()).for_each(&mut add);
             } else {

@@ -164,29 +164,29 @@ pub const TOOL_STRIP: &[&str] = &["toolbar_item_clicked"];
 
 /// The codes of `phai_ui::events`, here so the table is a constant.
 pub mod phai_ui_codes {
-    pub const ENTER: u16 = phai_ui::events::ENTER;
-    pub const LEAVE: u16 = phai_ui::events::LEAVE;
-    pub const KEY_DOWN: u16 = phai_ui::events::KEY_DOWN;
-    pub const KEY_UP: u16 = phai_ui::events::KEY_UP;
-    pub const KEY_PRESS: u16 = phai_ui::events::KEY_PRESS;
-    pub const MOUSE_ENTER: u16 = phai_ui::events::MOUSE_ENTER;
-    pub const MOUSE_LEAVE: u16 = phai_ui::events::MOUSE_LEAVE;
-    pub const MOUSE_DOWN: u16 = phai_ui::events::MOUSE_DOWN;
-    pub const MOUSE_UP: u16 = phai_ui::events::MOUSE_UP;
-    pub const MOUSE_MOVE: u16 = phai_ui::events::MOUSE_MOVE;
-    pub const CLICK: u16 = phai_ui::events::CLICK;
-    pub const DOUBLE_CLICK: u16 = phai_ui::events::DOUBLE_CLICK;
-    pub const RESIZE: u16 = phai_ui::events::RESIZE;
-    pub const DRAG_DROP: u16 = phai_ui::events::DRAG_DROP;
-    pub const PRINT_PAGE: u16 = phai_ui::events::PRINT_PAGE;
-    pub const POSITION_CHANGED: u16 = phai_ui::events::POSITION_CHANGED;
-    pub const FILE_OK: u16 = phai_ui::events::FILE_OK;
-    pub const PAINT: u16 = phai_ui::events::PAINT;
-    pub const MOUSE_WHEEL: u16 = phai_ui::events::MOUSE_WHEEL;
-    pub const PAGE_CHANGED: u16 = phai_ui::events::PAGE_CHANGED;
-    pub const POINT_CLICKED: u16 = phai_ui::events::POINT_CLICKED;
-    pub const ZOOM_CHANGED: u16 = phai_ui::events::ZOOM_CHANGED;
-    pub const SERIES_TOGGLED: u16 = phai_ui::events::SERIES_TOGGLED;
+    pub const ENTER: u16 = phai_ui::event_codes::ENTER;
+    pub const LEAVE: u16 = phai_ui::event_codes::LEAVE;
+    pub const KEY_DOWN: u16 = phai_ui::event_codes::KEY_DOWN;
+    pub const KEY_UP: u16 = phai_ui::event_codes::KEY_UP;
+    pub const KEY_PRESS: u16 = phai_ui::event_codes::KEY_PRESS;
+    pub const MOUSE_ENTER: u16 = phai_ui::event_codes::MOUSE_ENTER;
+    pub const MOUSE_LEAVE: u16 = phai_ui::event_codes::MOUSE_LEAVE;
+    pub const MOUSE_DOWN: u16 = phai_ui::event_codes::MOUSE_DOWN;
+    pub const MOUSE_UP: u16 = phai_ui::event_codes::MOUSE_UP;
+    pub const MOUSE_MOVE: u16 = phai_ui::event_codes::MOUSE_MOVE;
+    pub const CLICK: u16 = phai_ui::event_codes::CLICK;
+    pub const DOUBLE_CLICK: u16 = phai_ui::event_codes::DOUBLE_CLICK;
+    pub const RESIZE: u16 = phai_ui::event_codes::RESIZE;
+    pub const DRAG_DROP: u16 = phai_ui::event_codes::DRAG_DROP;
+    pub const PRINT_PAGE: u16 = phai_ui::event_codes::PRINT_PAGE;
+    pub const POSITION_CHANGED: u16 = phai_ui::event_codes::POSITION_CHANGED;
+    pub const FILE_OK: u16 = phai_ui::event_codes::FILE_OK;
+    pub const PAINT: u16 = phai_ui::event_codes::PAINT;
+    pub const MOUSE_WHEEL: u16 = phai_ui::event_codes::MOUSE_WHEEL;
+    pub const PAGE_CHANGED: u16 = phai_ui::event_codes::PAGE_CHANGED;
+    pub const POINT_CLICKED: u16 = phai_ui::event_codes::POINT_CLICKED;
+    pub const ZOOM_CHANGED: u16 = phai_ui::event_codes::ZOOM_CHANGED;
+    pub const SERIES_TOGGLED: u16 = phai_ui::event_codes::SERIES_TOGGLED;
 }
 
 /// Whether controls of `kind` raise `e`: an empty list is every control on the form.

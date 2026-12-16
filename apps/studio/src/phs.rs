@@ -10,11 +10,11 @@
 //! the browser is not opened.
 
 use std::io::{BufRead, BufReader};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::host::Quiet;
+
 
 /// Whether the Cargo project in `dir` is a site of ภาษาไผ่ (`[package.metadata.phs]`, as `phs new`
 /// writes it).
@@ -22,13 +22,13 @@ pub fn is_site(dir: &Path) -> bool {
     std::fs::read_to_string(dir.join("Cargo.toml")).is_ok_and(|t| t.lines().any(|l| l.trim() == "[package.metadata.phs]"))
 }
 
-/// The `phs` program: the `PHS` setting (a path to phs.exe), else on PATH, else beside Phai Studio.
+/// The `phs` program: the `PHS` setting (a path to phs.exe, phs on Linux), else on PATH, else beside Phai Studio.
 pub fn find() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PHS").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
-    let on_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join("phs.exe"));
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("phs.exe")));
+    let on_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).map(|d| d.join(crate::cargo::exe_name("phs")));
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(crate::cargo::exe_name("phs"))));
     on_path.chain(beside).find(|p| p.is_file())
 }
 
@@ -43,7 +43,7 @@ pub fn new_site(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     if dir.join("Cargo.toml").exists() {
         return Err(std::io::Error::other(phai_ui::text::t("this folder already has a Cargo.toml")));
     }
-    let out = Command::new(&phs).arg("new").arg(dir).arg(name).creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).output()?;
+    let out = Command::new(&phs).arg("new").arg(dir).arg(name).quiet().stdin(Stdio::null()).output()?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(std::io::Error::other(if said.is_empty() { format!("phs new: {}", out.status) } else { said }));
@@ -63,7 +63,7 @@ pub fn new_form_site(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     if dir.join("Cargo.toml").exists() {
         return Err(std::io::Error::other(phai_ui::text::t("this folder already has a Cargo.toml")));
     }
-    let out = Command::new(&phs).arg("new").arg(dir).arg(name).arg("--form").creation_flags(CREATE_NO_WINDOW).stdin(Stdio::null()).output()?;
+    let out = Command::new(&phs).arg("new").arg(dir).arg(name).arg("--form").quiet().stdin(Stdio::null()).output()?;
     if !out.status.success() {
         let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
         return Err(std::io::Error::other(if said.is_empty() { format!("phs new --form: {}", out.status) } else { said }));
@@ -89,7 +89,7 @@ pub fn free_address() -> String {
 /// it says the site is ready (`http://...`), `ready` is told the address.
 pub fn dev(dir: &Path, listen: &str, line: impl Fn(String) + Send + Clone + 'static, ready: impl FnOnce(String) + Send + 'static) -> std::io::Result<Child> {
     let phs = find().ok_or_else(|| std::io::Error::other(not_found()))?;
-    let mut child = Command::new(phs).arg("dev").arg(dir).arg("--listen").arg(listen).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(CREATE_NO_WINDOW).spawn()?;
+    let mut child = Command::new(phs).arg("dev").arg(dir).arg("--listen").arg(listen).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).quiet().spawn()?;
     let url = format!("http://{listen}/");
     if let Some(out) = child.stdout.take() {
         let line = line.clone();
@@ -177,9 +177,9 @@ impl Errors {
     }
 }
 
-/// Ends `child` and everything it started (`phs dev`'s site): taskkill of the whole tree.
+/// Ends `child` and everything it started (`phs dev`'s site): the whole tree (host::end_tree).
 pub fn stop(child: &mut Child) {
-    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    crate::host::end_tree(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }

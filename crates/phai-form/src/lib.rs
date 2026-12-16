@@ -4,10 +4,13 @@ pub mod arrange;
 pub mod bars;
 pub mod codegen;
 pub mod events;
+#[cfg(windows)]
 pub mod live;
 pub mod model;
 pub mod programwords;
 pub mod props;
+// A report's model is phai-ui's report (Windows' printing) today: on Linux when phai-ui's report is.
+#[cfg(windows)]
 pub mod report;
 pub mod sample;
 pub mod strings;

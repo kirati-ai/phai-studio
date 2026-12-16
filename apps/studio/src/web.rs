@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::process::Command;
 
+use crate::host::Quiet;
+
 use phai_form::FormFile;
 
 /// The wasm-bindgen that phai-web is built against: the command-line tool must be the same.
@@ -193,12 +195,12 @@ pub fn forms(src: &Path) -> Vec<(PathBuf, FormFile)> {
 
 /// wasm-bindgen's command-line tool, on the PATH or where cargo installs.
 fn wasm_bindgen() -> Option<PathBuf> {
-    let name = "wasm-bindgen.exe";
+    let name = crate::cargo::exe_name("wasm-bindgen");
     let mut places: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(home) = std::env::var_os("CARGO_HOME") {
         places.push(PathBuf::from(home).join("bin"));
     }
-    if let Some(home) = std::env::var_os("USERPROFILE") {
+    if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
         places.push(PathBuf::from(home).join(".cargo").join("bin"));
     }
     if let Some(c) = crate::cargo::find_cargo() {
@@ -206,7 +208,7 @@ fn wasm_bindgen() -> Option<PathBuf> {
             places.push(d.to_path_buf());
         }
     }
-    places.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+    places.into_iter().map(|d| d.join(&name)).find(|p| p.is_file())
 }
 
 /// A square app icon: the theme's colour, a white leaf of Phai's bamboo across it.
@@ -614,20 +616,6 @@ fn data_port() -> u16 {
     if d.child.try_wait().ok().flatten().is_none() { d.port } else { 0 }
 }
 
-/// A job that ends its processes when Studio ends (its handle is never closed before that).
-fn job_for(child: &std::process::Child) -> isize {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::System::JobObjects as jo;
-    unsafe {
-        let Ok(job) = jo::CreateJobObjectW(None, None) else { return 0 };
-        let mut info = jo::JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = jo::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let _ = jo::SetInformationJobObject(job, jo::JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of_val(&info) as u32);
-        let _ = jo::AssignProcessToJobObject(job, windows::Win32::Foundation::HANDLE(child.as_raw_handle()));
-        job.0 as isize
-    }
-}
-
 /// The access key of the data servers Studio starts, one for its whole run: Run in Browser's
 /// page is given it by the page server, a phone asks for it once (it is on the status bar).
 pub fn session_key() -> &'static str {
@@ -650,25 +638,24 @@ pub fn start_data_server(project: &Path) -> Result<(), String> {
     let dir = project.join("data-server");
     let cargo = crate::cargo::find_cargo().ok_or("cargo is not installed - rustup.rs")?;
     let target = target_dir(project).join("data-server");
-    use std::os::windows::process::CommandExt;
-    let out = Command::new(&cargo).args(["build", "--release", "--quiet", "--target-dir"]).arg(&target).current_dir(&dir).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
+    let out = Command::new(&cargo).args(["build", "--release", "--quiet", "--target-dir"]).arg(&target).current_dir(&dir).quiet().output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).to_string();
         let lines: Vec<&str> = err.lines().filter(|l| l.contains("error")).take(8).collect();
         return Err(format!("data-server: {}", if lines.is_empty() { err } else { lines.join("\n") }));
     }
     let package = crate::cargo::package_name(&dir).unwrap_or_default();
-    let exe = target.join("release").join(format!("{package}.exe"));
+    let exe = target.join("release").join(format!("{package}{}", std::env::consts::EXE_SUFFIX));
     let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| e.to_string())?;
     let child = Command::new(&exe)
         .env("PHAI_DATA_ADDR", format!("127.0.0.1:{port}"))
         .env("PHAI_DATA_TOKEN", key)
         .current_dir(project)
-        .creation_flags(0x0800_0000)
+        .quiet()
         .stdout(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("{}: {e}", exe.display()))?;
-    let job = job_for(&child);
+    let job = crate::host::tie_to_studio(&child);
     // Ready when it listens.
     for _ in 0..50 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
@@ -837,8 +824,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<usize> {
 }
 
 fn run(dir: &Path, program: &str, args: &[&str]) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    let out = Command::new(program).args(args).current_dir(dir).creation_flags(0x0800_0000).output().map_err(|e| format!("{program}: {e}"))?;
+    let out = Command::new(program).args(args).current_dir(dir).quiet().output().map_err(|e| format!("{program}: {e}"))?;
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     if out.status.success() {
         Ok(text)

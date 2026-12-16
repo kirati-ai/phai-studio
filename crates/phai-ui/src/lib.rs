@@ -43,6 +43,8 @@ pub mod components;
 #[cfg(windows)]
 pub mod controls;
 pub mod convert;
+/// The numbers of controls' events, on every system (`events` re-exports them on Windows).
+pub mod event_codes;
 #[cfg(windows)]
 pub mod ctl;
 #[cfg(windows)]

@@ -4,24 +4,31 @@
 //! text meant for people.
 
 use std::io::{BufRead, BufReader};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use crate::host::Quiet;
+
 use serde::Deserialize;
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging as wm;
 
+#[cfg(windows)]
 /// Posted to the window when a build ends; `LPARAM` is a `Box<Outcome>` to take back.
 pub const WM_BUILD_DONE: u32 = wm::WM_APP + 0x0B01;
+#[cfg(windows)]
 /// Posted for each line Cargo says while it works; `LPARAM` is a `Box<String>` to take back.
 pub const WM_BUILD_LINE: u32 = wm::WM_APP + 0x0B02;
 
+#[cfg(windows)]
 /// A line of a program Studio runs (not cargo's) to the window's Output, as it comes.
 pub fn post_output(target: isize, line: String) {
     post_line(target, line);
 }
 
+#[cfg(windows)]
 /// A line to the window, as it comes.
 fn post_line(target: isize, line: String) {
     let boxed = Box::into_raw(Box::new(line));
@@ -32,7 +39,6 @@ fn post_line(target: isize, line: String) {
     }
 }
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
@@ -495,6 +501,7 @@ pub fn own_linker(project: &Path, triple: &str) -> bool {
     })
 }
 
+#[cfg(windows)]
 /// `rustup target add triple` in the background, its words in Output as they come, then a line
 /// saying whether it was added (a download: the window stays free meanwhile).
 pub fn add_target(window: HWND, triple: &'static str) {
@@ -504,8 +511,7 @@ pub fn add_target(window: HWND, triple: &'static str) {
         cmd.args(["target", "add", triple]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+            cmd.quiet();
         }
         post_line(target, format!("> rustup target add {triple}"));
         match cmd.output() {
@@ -528,8 +534,7 @@ pub fn target_installed(triple: &str) -> Option<bool> {
     cmd.args(["--print", "sysroot"]);
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.quiet();
     }
     let out = cmd.output().ok().filter(|o| o.status.success())?;
     let root = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
@@ -606,6 +611,11 @@ pub fn job_args(job: Job, whole: bool, package: Option<&str>, release: bool) -> 
 /// One test to run, for the next test job: a ▶ clicked in the editor's margin.
 pub static TEST_FILTER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// A program's file name on this system: `cargo.exe` on Windows, `cargo` on Linux.
+pub fn exe_name(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// Where Cargo is: on the PATH, in `CARGO_HOME`, in the usual place, or in `D:\Tools\Rust`.
 pub fn find_cargo() -> Option<PathBuf> {
     // The one Tools > Options names, when it is there.
@@ -619,11 +629,14 @@ pub fn find_cargo() -> Option<PathBuf> {
     if let Some(home) = std::env::var_os("CARGO_HOME") {
         places.push(PathBuf::from(home).join("bin"));
     }
-    if let Some(user) = std::env::var_os("USERPROFILE") {
+    // the person's home: USERPROFILE on Windows, HOME on Linux
+    if let Some(user) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
         places.push(PathBuf::from(user).join(".cargo").join("bin"));
     }
-    places.push(PathBuf::from(r"D:\Tools\Rust\cargo\bin"));
-    places.into_iter().map(|d| d.join("cargo.exe")).find(|p| p.is_file())
+    if cfg!(windows) {
+        places.push(PathBuf::from(r"D:\Tools\Rust\cargo\bin"));
+    }
+    places.into_iter().map(|d| d.join(exe_name("cargo"))).find(|p| p.is_file())
 }
 
 /// This computer's folders and the short names a Release build gives them instead, so the
@@ -718,7 +731,7 @@ pub fn folders_left_in(program: &[u8], project: &Path) -> Vec<PathBuf> {
 /// Rust code as rustfmt writes it - the project's edition, its `rustfmt.toml` if it has one.
 pub fn rustfmt(code: &str, file: &Path) -> Result<String, String> {
     use std::io::Write;
-    let exe = find_cargo().map(|c| c.with_file_name("rustfmt.exe")).filter(|p| p.is_file()).ok_or("rustfmt is not installed: rustup component add rustfmt")?;
+    let exe = find_cargo().map(|c| c.with_file_name(exe_name("rustfmt"))).filter(|p| p.is_file()).ok_or("rustfmt is not installed: rustup component add rustfmt")?;
     let project = project_of(file);
     let edition = project
         .as_ref()
@@ -732,8 +745,7 @@ pub fn rustfmt(code: &str, file: &Path) -> Result<String, String> {
         c.current_dir(d);
     }
     {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c.quiet();
     }
     let mut child = c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     child.stdin.take().ok_or("no stdin")?.write_all(code.as_bytes()).map_err(|e| e.to_string())?;
@@ -862,10 +874,11 @@ pub fn cancel() -> bool {
     let Some(pid) = *BUILDING.lock().unwrap_or_else(|e| e.into_inner()) else { return false };
     CANCELLED.store(true, std::sync::atomic::Ordering::Relaxed);
     // Its whole tree: cargo's rustc and build scripts would go on without it.
-    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    crate::host::end_tree(pid);
     true
 }
 
+#[cfg(windows)]
 /// Does `job` to `project` (all of its workspace when `whole`) on another thread, each step in
 /// turn, and posts [`WM_BUILD_DONE`] to `window` when it ends.
 /// `triple`: the platform built for ([`PLATFORMS`]; None: this Windows). Tests always run here: a
@@ -934,6 +947,7 @@ pub fn workspace_members(ws: &Path) -> Vec<PathBuf> {
     out
 }
 
+#[cfg(windows)]
 /// Batch Build: each (project, Release?) built one after another with `job`, as one outcome -
 /// every diagnostic, ok only when all were.
 pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job, triple: Option<&'static str>) {
@@ -980,7 +994,6 @@ pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job, triple: Opt
 /// `windows` crate and Phai's - take about 27 s the first time; F5 then finds them built and takes
 /// a second. A build started meanwhile waits for this one, never longer than it would have taken.
 pub fn warm_up(project: &Path) {
-    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
     // Photographed for the guide or a test: nothing running behind it.
     if std::env::var_os("PHAI_SHOT").is_some() || crate::setting_pub("warm_build").as_deref() == Some("0") {
         return;
@@ -990,7 +1003,7 @@ pub fn warm_up(project: &Path) {
     if build_setup(project) != BuildSetup::default() {
         return;
     }
-    if project.join("target").join("debug").join(format!("{name}.exe")).is_file() {
+    if project.join("target").join("debug").join(exe_name(&name)).is_file() {
         return;
     }
     // Once a project while Studio runs: its forms opened one after another start one build.
@@ -1010,10 +1023,11 @@ pub fn warm_up(project: &Path) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
+        .quiet_low()
         .spawn();
 }
 
+#[cfg(windows)]
 /// One run of Cargo: its output to the Output pane, its JSON diagnostics into `out`.
 fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
     {
@@ -1038,7 +1052,7 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
                     .current_dir(project)
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
-                    .creation_flags(CREATE_NO_WINDOW)
+                    .quiet()
                     .spawn();
                 match child {
                     Err(_) => out.no_cargo = true,
@@ -1085,6 +1099,7 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
     }
 }
 
+#[cfg(windows)]
 /// Starts the built program, its folder as the working one.
 pub fn run(exe: &Path, target: HWND) -> std::io::Result<Child> {
     let mut c = Command::new(exe);
@@ -1092,7 +1107,7 @@ pub fn run(exe: &Path, target: HWND) -> std::io::Result<Child> {
         c.current_dir(dir);
     }
     // No console window: what the program prints goes to the Output pane, as in Visual Studio.
-    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn()?;
+    let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()).quiet().spawn()?;
     let target = target.0 as isize;
     if let Some(out) = child.stdout.take() {
         std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|l| post_line(target, l)));

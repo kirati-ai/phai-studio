@@ -78,7 +78,7 @@ fn item_of(t: &str, line: usize) -> Result<MenuItem, String> {
             "disabled" => it.disabled = true,
             "hidden" => it.hidden = true,
             c if c.starts_with("class:") => it.class = Some(c["class:".len()..].trim().to_string()),
-            g if phai_ui::icon::glyph::by_name(g).is_some() => it.glyph = Some(g.to_string()),
+            g if phai_ui::glyph::by_name(g).is_some() => it.glyph = Some(g.to_string()),
             k => it.key = Some(k.to_string()),
         }
     }
@@ -166,8 +166,8 @@ pub fn toolbar_from_text(text: &str) -> Result<Vec<Tool>, String> {
         if !(parts.len() == 3 || toggle) || parts.iter().any(|p| p.is_empty()) {
             return Err(format!("line {}: a button is  id | label | GLYPH  (and  | toggle  for one that stays down)", n + 1));
         }
-        if phai_ui::icon::glyph::by_name(parts[2]).is_none() {
-            let names: Vec<&str> = phai_ui::icon::glyph::NAMES.iter().map(|(n, _)| *n).collect();
+        if phai_ui::glyph::by_name(parts[2]).is_none() {
+            let names: Vec<&str> = phai_ui::glyph::NAMES.iter().map(|(n, _)| *n).collect();
             return Err(format!("line {}: {} is not a glyph - one of {}", n + 1, parts[2], names.join(", ")));
         }
         out.push(Tool { id: parts[0].to_string(), label: parts[1].to_string(), glyph: parts[2].to_string(), toggle, ..Default::default() });

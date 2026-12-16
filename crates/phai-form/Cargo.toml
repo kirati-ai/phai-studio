@@ -12,14 +12,24 @@ name = "phai_form"
 path = "src/lib.rs"
 
 [dependencies]
-phai-ui = { path = "../phai-ui" }
 # A form's string tables (`.phs`) read as Phai OS reads them where it runs.
 phai-surface = { path = "../phai-surface" }
+# A chart's data and its series' settings checked and written (phai-ui's chart is Windows' drawing of it).
+phai-chart = { path = "../phai-chart" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
+
+# `live` (a form built on the canvas from Win32 controls) is Windows' own; the rest of phai-form (reading, checking,
+# writing, the code for every system) is built everywhere, so Phai Studio's command-line modes run on Linux.
+[target.'cfg(windows)'.dependencies]
+phai-ui = { path = "../phai-ui" }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# On Linux phai-ui's drawn forms, whose names (events, grid, theme, props...) are Windows' ones.
+[target.'cfg(not(windows))'.dependencies]
+phai-ui = { path = "../phai-ui", default-features = false, features = ["drawn"] }

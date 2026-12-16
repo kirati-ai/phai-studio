@@ -19,16 +19,25 @@ phai-gzip = { path = "../../crates/phai-gzip" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-phai-ui = { path = "../../crates/phai-ui", features = ["gpu"] }
 phai-form = { path = "../../crates/phai-form" }
 # Forms for Phai OS (platform = "phai") drawn on the canvas as Phai OS draws them.
-phai-surface = { path = "../../crates/phai-surface", features = ["gpu"] }
+phai-surface = { path = "../../crates/phai-surface" }
 # Phai's SVG icons: drawn on Phai forms, imported into a project (icons.rs).
 phai-icon = { path = "../../crates/phai-icon" }
-phai-design = { path = "../../crates/phai-design" }
+phai-data = { path = "../../crates/phai-data" }
+
+# Built for Windows and Linux from the same source (docs/studio-on-linux.md, step 1): what is Windows' own is here.
+# On Linux the command-line modes run (--gen, check, linux, web, --words, --program-words); the IDE's windows,
+# still drawn with GDI, come to Linux as forms in step 2 on.
+[target.'cfg(windows)'.dependencies]
+phai-ui = { path = "../../crates/phai-ui", features = ["gpu"] }
+# The grove by the graphics card on the canvas's Phai OS forms (phai-gpu, Windows' card today).
+phai-surface = { path = "../../crates/phai-surface", features = ["gpu"] }
+# The code editor and the debugger: Win32 controls and Windows' debugging API today.
 phai-editor = { path = "../../crates/phai-editor" }
 phai-debug = { path = "../../crates/phai-debug" }
-phai-data = { path = "../../crates/phai-data" }
+# The IDE's own: the windows every program has, ready made (phai-design); a program packed into its setup (phai-pack).
+phai-design = { path = "../../crates/phai-design" }
 phai-pack = { path = "../../crates/phai-pack" }
 windows = { workspace = true, features = [
     "Win32_Foundation",
@@ -53,6 +62,10 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(not(windows))'.dependencies]
+# phai-ui's plain modules (words, themes, layout) and its drawn forms, as a Phai program on Linux takes it.
+phai-ui = { path = "../../crates/phai-ui", default-features = false, features = ["drawn"] }
 
 [build-dependencies]
 # Version information in the .exe (MIT); pinned to a long-standing release.

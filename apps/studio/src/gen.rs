@@ -481,11 +481,7 @@ pub fn attach_console_pub() {
 /// A release Phai Studio is a windowed program, with no console of its own: what `--gen` prints
 /// goes to the console it was started from.
 fn attach_console() {
-    #[cfg(not(debug_assertions))]
-    unsafe {
-        use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
-        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
-    }
+    crate::host::attach_console();
 }
 
 #[cfg(test)]

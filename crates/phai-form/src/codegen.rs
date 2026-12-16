@@ -369,7 +369,7 @@ pub fn bound_as(kind: Kind) -> Option<&'static str> {
 
 /// `phai_ui::events`' name for an event code.
 fn event_const(code: u16) -> &'static str {
-    use phai_ui::events as e;
+    use phai_ui::event_codes as e;
     match code {
         e::ENTER => "ENTER",
         e::LEAVE => "LEAVE",
@@ -2119,7 +2119,7 @@ pub fn add_handler_with(user_src: &str, form_name: &str, handler: &str, param: O
 /// series') translated one name at a time, the rows as they are (a client project's request 1).
 pub(crate) fn chart_data(h: &str, c: &Control) -> String {
     let text = c.items.join("\n");
-    let heads = phai_ui::chart::Data::parse(&text).headers;
+    let heads = phai_chart::Data::parse(&text).headers;
     if heads.is_empty() {
         return format!("phai_ui::chart::set_data_text({h}, {})", lit(&text));
     }
@@ -2250,7 +2250,7 @@ page = 1
         }
         assert!(!texts.iter().any(|t| t.contains("10:00") || t.starts_with("Time,")), "{texts:?}");
         // the cells come back as the chart reads them: the comma inside the quotes kept
-        let d = phai_ui::chart::Data::parse(&phai_ui::chart::Data::with_heads("Time, A, B\n1, 2, 3", &["เวลา", "ลม 1", "ลม 1, เฉลี่ย"]));
+        let d = phai_chart::Data::parse(&phai_ui::chart::Data::with_heads("Time, A, B\n1, 2, 3", &["เวลา", "ลม 1", "ลม 1, เฉลี่ย"]));
         assert_eq!(d.headers, ["เวลา", "ลม 1", "ลม 1, เฉลี่ย"]);
         assert_eq!((d.labels.clone(), d.values.clone()), (vec!["1".to_string()], vec![vec![2.0, 3.0]]));
     }
