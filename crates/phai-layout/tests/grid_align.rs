@@ -428,3 +428,26 @@ fn a_percentage_item_in_a_flexible_row_with_a_fixed_minimum_still_shares_the_bas
     let l = t.layout800();
     assert!(l.r(a).1 > 0.0, "the percentage item moved to the shared baseline: {:?}", (l.r(a), l.r(b)));
 }
+
+#[test]
+fn a_stretched_replaced_item_widens_its_auto_column_through_its_ratio() {
+    // WPT aspect-ratio-004: a 50×50 image `align-self: stretch` in a 100px row of a max-content
+    // grid: it is 100 high, so 100 wide, and its auto column 100.
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::MaxContent, ..g(&[], &[tp(100)]) });
+    let im = t.add_replaced(gid, Style { align_self: SelfAlignment::new(SelfPosition::Stretch), ..Style::default() }, NaturalSize::px(50, 50));
+    let l = t.layout800();
+    assert_eq!((l.r(gid).2, l.r(im).2, l.r(im).3), (100.0, 100.0, 100.0));
+}
+
+#[test]
+fn a_replaced_item_stretched_in_both_axes_fills_its_area() {
+    // WPT replaced-alignment-with-aspect-ratio-003: a 10×20 canvas `justify-self: stretch;
+    // align-self: stretch` in a 100px × 100px area is 100×100 (both stretches win over the
+    // ratio).
+    let mut t = T::root();
+    let gid = t.add(t.root, Style { width: Size::px(100), height: Size::px(100), ..g(&[tp(100)], &[tp(100)]) });
+    let c = t.add_replaced(gid, Style { align_self: SelfAlignment::new(SelfPosition::Stretch), justify_self: SelfAlignment::new(SelfPosition::Stretch), ..Style::default() }, NaturalSize::px(10, 20));
+    let l = t.layout800();
+    assert_eq!((l.r(c).2, l.r(c).3), (100.0, 100.0));
+}

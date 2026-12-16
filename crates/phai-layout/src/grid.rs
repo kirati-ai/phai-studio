@@ -1975,7 +1975,31 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                     None
                 }
             });
-            let ic = crate::sizing::intrinsic_contribution_in(tree, it.id, wm, rows.map(au));
+            let mut ic = crate::sizing::intrinsic_contribution_in(tree, it.id, wm, rows.map(au));
+            // A replaced item stretched into rows of a known size, its own height auto, is
+            // that high, and as wide as its ratio makes it (css-grid-2 §6.2, css-sizing-4 §5.2:
+            // WPT aspect-ratio-004, replaced-alignment-with-aspect-ratio-003).
+            if let (NodeKind::Replaced(natural), Some(b)) = (tree.kind(it.id), rows) {
+                if matches!(LogicalSizing::from_style(st, wm).block, Size::Auto) && self.stretches(g, fl.i, ROW) {
+                    let own = BoxModel::resolve(st, wm, None);
+                    let mb = own.margin.block_start.unwrap_or_default() + own.margin.block_end.unwrap_or_default();
+                    let ratio = used_aspect_ratio(st.aspect_ratio(), natural.effective_ratio());
+                    if ratio.is_some() {
+                        let mut c = crate::sizing::replaced_constraints(st, wm, None, Some(au(b)), &own, None);
+                        let block = Some((au(b) - mb - own.border_padding_block()).non_negative());
+                        if wm.is_vertical() {
+                            c.width = block;
+                        } else {
+                            c.height = block;
+                        }
+                        let (pw, ph) = crate::sizing::replaced_used_size(&natural, ratio, &c);
+                        let w = if wm.is_vertical() { ph } else { pw };
+                        let mi = own.margin.inline_start.unwrap_or_default() + own.margin.inline_end.unwrap_or_default();
+                        let v = w + own.border_padding_inline() + mi;
+                        ic = IntrinsicSizes::new(v, v);
+                    }
+                }
+            }
             min_c = f(ic.min_content);
             max_c = f(ic.max_content);
         } else if along_inline {
@@ -1985,8 +2009,16 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                 Size::Length(l) => Some(f(crate::sizing::to_border_box(l, au(bp), st.box_sizing()))),
                 _ => None,
             };
-            min_c = fixed.unwrap_or(f(ics.min_content) + bp) + margins;
-            max_c = fixed.unwrap_or(f(ics.max_content) + bp) + margins;
+            // Clamped by its own min and max in that axis (its outer size as contributed: WPT
+            // grid-items-minimum-height-orthogonal-001, `min-height: 60px` on a vertical item).
+            let length = |s: Size| match s {
+                Size::Length(l) => Some(f(crate::sizing::to_border_box(l, au(bp), st.box_sizing()))),
+                _ => None,
+            };
+            let (lo, hi) = (length(min_s).unwrap_or(0.0), length(max_s).unwrap_or(INF));
+            let clamp_c = |v: f64| v.min(hi).max(lo);
+            min_c = clamp_c(fixed.unwrap_or(f(ics.min_content) + bp)) + margins;
+            max_c = clamp_c(fixed.unwrap_or(f(ics.max_content) + bp)) + margins;
         } else {
             // Its block size, laid out in the width it will have.
             let r = self.measure_block(g, fl.i, true);
@@ -2690,10 +2722,13 @@ fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constra
             // items whose block size is a percentage of the row (carried into the inline axis by
             // an aspect ratio inside: WPT grid-item-inline-contribution-002..005).
             let pct = |s: Size| matches!(s, Size::Percent(_) | Size::Calc(..));
+            // A foreign item answers for its content: a percentage height inside it (WPT
+            // grid-item-inline-contribution-003/005: a canvas `height: 100%` in a stretched div).
             let depends_on_rows = |it: &Item| {
                 it.orth || (it.text.is_none() && {
                     let sz = LogicalSizing::from_style(tree.style(it.id), grids.g[0].wm);
                     pct(sz.block) || pct(sz.min_block) || pct(sz.max_block)
+                        || (tree.node(it.id).foreign && crate::host::foreign_sizes_depend_on_block(tree, it.id))
                 })
             };
             if given[COL].is_none() && grids.g[0].items.iter().any(depends_on_rows) {
@@ -2877,7 +2912,10 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             let mut space = ConstraintSpace::new(wm, area_i, Some(area_b), self.icb);
             space.establishes_bfc = true;
             let mut ov = SizeOverride::NONE;
-            if it.orth {
+            // A replaced item stretched inline takes the area's width as its own (its ratio does
+            // not narrow it when it is stretched in the block axis too: WPT
+            // replaced-alignment-with-aspect-ratio-003).
+            if it.orth || (stretch_i && matches!(tree.kind(it.id), NodeKind::Replaced(_))) {
                 if stretch_i {
                     ov.inline = Some(self.stretch_target(st, wm, area_i, area_i, COL));
                 }

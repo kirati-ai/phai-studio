@@ -72,6 +72,14 @@ pub trait LayoutHost {
         let _ = cb_block;
         self.intrinsic_sizes(node)
     }
+    /// Whether the box's content sizes may change with its containing block's block size (a
+    /// percentage height inside it, an aspect ratio carrying it): a grid sizes its columns
+    /// again once its rows are known only when an item's may (css-grid-2 §12.1 step 3, WPT
+    /// grid-item-inline-contribution-003/005). By default no.
+    fn sizes_depend_on_block(&self, node: NodeId) -> bool {
+        let _ = node;
+        false
+    }
     /// Lay out what is inside the box under `input`. The host keeps the result: phai-layout
     /// may call this more than once for a box (measuring, then the final layout) and gives
     /// back only sizes, so the host matches its kept results to the final fragment's size.
@@ -140,6 +148,11 @@ pub(crate) fn foreign_intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, id: Nod
 /// A foreign box's content sizes with `cb_block` as its containing block's block size.
 pub(crate) fn foreign_intrinsic_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, cb_block: Au) -> IntrinsicSizes {
     with_host(tree, |h| h.intrinsic_sizes_in(id, cb_block)).unwrap_or(IntrinsicSizes::ZERO)
+}
+
+/// `LayoutHost::sizes_depend_on_block` for a foreign box (no when there is no host).
+pub(crate) fn foreign_sizes_depend_on_block<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
+    with_host(tree, |h| h.sizes_depend_on_block(id)).unwrap_or(false)
 }
 
 /// Lay out a foreign box: its sizes from its style and `ov` as for a block container (CSS 2.2

@@ -523,3 +523,41 @@ fn an_orthogonal_items_row_estimate_takes_in_align_contents_distribution() {
     let r = s.layout(800, 600);
     assert_eq!((r[&g].2, r[&it].2, r[&it].3), (20.0, 20.0, 200.0));
 }
+
+#[test]
+fn a_grid_sizes_its_columns_again_when_a_foreign_items_sizes_follow_its_row() {
+    // WPT grid-item-inline-contribution-003: columns auto auto in a 0px-wide grid; the first item
+    // holds a square as high as the item (a canvas `height: 100%`: its width follows the row),
+    // the second is 100px high. Once the row is 100px, the first column is re-sized to 100.
+    struct Square {
+        tall: NodeId,
+    }
+    impl LayoutHost for Square {
+        fn intrinsic_sizes(&self, node: NodeId) -> IntrinsicSizes {
+            if node == self.tall { IntrinsicSizes::ZERO } else { IntrinsicSizes::new(px(10), px(10)) }
+        }
+        fn intrinsic_sizes_in(&self, node: NodeId, cb_block: Au) -> IntrinsicSizes {
+            if node == self.tall { IntrinsicSizes::ZERO } else { IntrinsicSizes::new(cb_block, cb_block) }
+        }
+        fn sizes_depend_on_block(&self, node: NodeId) -> bool {
+            node != self.tall
+        }
+        fn layout(&self, node: NodeId, input: &HostLayoutInput) -> HostLayoutOutput {
+            let h = if node == self.tall { px(100) } else { input.block_size.unwrap_or(px(10)) };
+            let _ = input;
+            HostLayoutOutput { content_block_size: h, first_baseline: None, last_baseline: None }
+        }
+    }
+    let mut tree = BoxTree::new();
+    let root = tree.add_container(Style::default());
+    let g = tree.add_container(Style { display_inner: DisplayInner::Grid, width: Size::px(0), grid_template_columns: GridTemplate::sizes(&[TrackSize::AUTO, TrackSize::AUTO]), ..Style::default() });
+    tree.append_child(root, g);
+    let a = tree.add_foreign(Style::default());
+    tree.append_child(g, a);
+    let b = tree.add_foreign(Style::default());
+    tree.append_child(g, b);
+    let host = Square { tall: b };
+    let doc = with_layout_host(&tree, &host, || layout_document(&tree, root, PhysicalSize::from_px(800, 600)));
+    let r: HashMap<NodeId, Rect> = doc.boxes().into_iter().map(|x| (x.node, to_px(x.border_box))).collect();
+    assert_eq!((r[&a].2, r[&b].0), (100.0, 100.0));
+}

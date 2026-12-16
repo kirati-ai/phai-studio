@@ -570,3 +570,18 @@ fn an_auto_row_grows_to_its_content_past_the_grids_max_height() {
     let l = t.layout800();
     assert_eq!((l.r(it).3, l.r(gid).3), (100.0, 10.0));
 }
+
+#[test]
+fn an_orthogonal_items_min_height_holds_its_row_open() {
+    // WPT grid-items-minimum-height-orthogonal-001: a row `minmax(auto, 0px)`; a vertical-lr
+    // item with `min-height: 60px` (its inline axis): its minimum contribution is 60, so the row
+    // is 60 and the other item, stretched, 60 high.
+    let vlr = WritingMode::new(BlockFlow::VerticalLr, Direction::Ltr);
+    let row = TrackSize::minmax(TrackBreadth::Auto, TrackBreadth::Length(LengthPercentage::px(0)));
+    let (t, _, k) = build(
+        Style { height: Size::px(100), ..g(&[tp(10), tp(10)], &[row]) },
+        vec![Style { writing_mode: vlr, min_height: Size::px(60), ..Style::default() }, Style::default()],
+    );
+    let l = t.layout800();
+    assert_eq!((l.r(k[0]).3, l.r(k[1]).3), (60.0, 60.0));
+}
