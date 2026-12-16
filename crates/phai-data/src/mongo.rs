@@ -32,7 +32,7 @@ const SAMPLE: usize = 100;
 
 enum Stream {
     Plain(Socket),
-    Tls(Box<native_tls::TlsStream<Socket>>),
+    Tls(Box<crate::tls::TlsStream<Socket>>),
 }
 
 impl Read for Stream {
@@ -600,8 +600,7 @@ impl Conn {
         tcp.set_read_timeout(Some(Duration::from_secs(120))).map_err(io)?;
         let _ = tcp.set_nodelay(true);
         let s = if l.ssl {
-            let connector = native_tls::TlsConnector::builder().danger_accept_invalid_certs(l.trust_cert).danger_accept_invalid_hostnames(l.trust_cert).build().map_err(|e| e.to_string())?;
-            Stream::Tls(Box::new(connector.connect(l.host, tcp).map_err(|e| e.to_string())?))
+            Stream::Tls(Box::new(crate::tls::connect(l.host, tcp, l.trust_cert, false)?))
         } else {
             Stream::Plain(tcp)
         };

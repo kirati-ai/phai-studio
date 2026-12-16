@@ -27,7 +27,7 @@ pub struct Login<'a> {
 
 enum Stream {
     Plain(Socket),
-    Tls(Box<native_tls::TlsStream<Socket>>),
+    Tls(Box<crate::tls::TlsStream<Socket>>),
     Gone,
 }
 
@@ -168,9 +168,8 @@ impl Conn {
             if a[0] != b'S' {
                 return Err("the server does not offer TLS".into());
             }
-            let connector = native_tls::TlsConnector::builder().danger_accept_invalid_certs(l.trust_cert).danger_accept_invalid_hostnames(l.trust_cert).build().map_err(|e| e.to_string())?;
             let Stream::Plain(tcp) = std::mem::replace(&mut c.s, Stream::Gone) else { return Err("TLS twice".into()) };
-            c.s = Stream::Tls(Box::new(connector.connect(l.host, tcp).map_err(|e| e.to_string())?));
+            c.s = Stream::Tls(Box::new(crate::tls::connect(l.host, tcp, l.trust_cert, false)?));
         }
         let mut start = Vec::new();
         start.extend_from_slice(&196608i32.to_be_bytes());

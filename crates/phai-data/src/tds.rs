@@ -1126,7 +1126,7 @@ impl Write for Tunnel {
 
 enum Stream {
     Plain(Socket),
-    Tls(Box<native_tls::TlsStream<Tunnel>>),
+    Tls(Box<crate::tls::TlsStream<Tunnel>>),
     /// A test's server: what it answers, and what was sent to it.
     #[cfg(test)]
     Mem(std::io::Cursor<Vec<u8>>, Vec<u8>),
@@ -1278,14 +1278,8 @@ impl Conn {
         // encryption was asked for and the certificate is not to be trusted as it is.
         if tls {
             let verify = l.ssl && !l.trust_cert;
-            let connector = native_tls::TlsConnector::builder()
-                .danger_accept_invalid_certs(!verify)
-                .danger_accept_invalid_hostnames(!verify)
-                .max_protocol_version(Some(native_tls::Protocol::Tlsv12))
-                .build()
-                .map_err(|e| e.to_string())?;
             let Stream::Plain(tcp) = std::mem::replace(&mut c.s, Stream::Gone) else { return Err("TLS twice".into()) };
-            let mut t = connector.connect(l.host, Tunnel { tcp: Some(tcp), handshake: true, inbuf: Vec::new(), at: 0 }).map_err(|e| format!("TLS: {e}"))?;
+            let mut t = crate::tls::connect(l.host, Tunnel { tcp: Some(tcp), handshake: true, inbuf: Vec::new(), at: 0 }, !verify, true).map_err(|e| format!("TLS: {e}"))?;
             t.get_mut().handshake = false;
             c.s = Stream::Tls(Box::new(t));
         }
@@ -2087,6 +2081,7 @@ mod tests {
 
     /// A self-signed certificate for `localhost` / 127.0.0.1 and its key (PKCS#12, password
     /// `phai`), made with openssl for these tests only: the mock server's TLS.
+    #[cfg(not(target_env = "musl"))] // the server side is native-tls's (src/tls.rs)
     const TEST_PFX: &str = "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";
 
     /// A server of its own on 127.0.0.1: it answers PRELOGIN with `server_enc` (checking the
@@ -2094,6 +2089,7 @@ mod tests {
     /// checks the LOGIN7 it is sent (user, password unscrambled, app, database) - after it in
     /// the clear for login-only encryption - says the login is good or not, then answers the
     /// session's SET batch and one query.
+    #[cfg(not(target_env = "musl"))] // the server side is native-tls's (src/tls.rs)
     fn mock(client_enc: u8, server_enc: u8, password_ok: bool) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         use base64::Engine as _;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2181,6 +2177,7 @@ mod tests {
     /// OFF), the whole connection (the server requires it; the client asks it). A refused login
     /// is the server's error; encryption asked of a server without it is refused; an untrusted
     /// certificate is refused when it is to be checked.
+    #[cfg(not(target_env = "musl"))] // the server side is native-tls's (src/tls.rs)
     #[test]
     fn connects_to_a_server_over_tcp() {
         let login = Login { host: "127.0.0.1", port: 0, user: "sa", password: "รหัสผ่าน", database: "shop", ssl: false, trust_cert: false, ssh: None };

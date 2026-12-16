@@ -17,7 +17,7 @@ pub const MAX_KEYS: usize = 1000;
 
 enum Stream {
     Plain(Socket),
-    Tls(Box<native_tls::TlsStream<Socket>>),
+    Tls(Box<crate::tls::TlsStream<Socket>>),
 }
 
 impl Read for Stream {
@@ -304,8 +304,7 @@ impl Conn {
         tcp.set_read_timeout(Some(Duration::from_secs(60))).ok();
         tcp.set_nodelay(true).ok();
         let stream = if l.ssl {
-            let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(l.trust_cert).danger_accept_invalid_hostnames(l.trust_cert).build().map_err(|e| e.to_string())?;
-            Stream::Tls(Box::new(tls.connect(l.host, tcp).map_err(|e| format!("TLS: {e}"))?))
+            Stream::Tls(Box::new(crate::tls::connect(l.host, tcp, l.trust_cert, false).map_err(|e| format!("TLS: {e}"))?))
         } else {
             Stream::Plain(tcp)
         };

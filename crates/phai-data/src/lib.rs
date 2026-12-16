@@ -18,6 +18,7 @@ pub mod script;
 pub mod sqlite;
 pub mod sqltext;
 pub mod tds;
+pub mod tls;
 pub mod tunnel;
 pub mod wire;
 pub mod kept;
@@ -1043,6 +1044,19 @@ pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
         let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
     }
     Some(v)
+}
+
+/// Elsewhere than Windows there is no store of this user's to encrypt for yet: a password is not remembered
+/// (never written as it is). Found by phai-os's session (2026-12-16): phai-data did not build for Linux.
+#[cfg(not(windows))]
+pub fn protect(_data: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+/// What [`protect`] made: nothing, elsewhere than Windows.
+#[cfg(not(windows))]
+pub fn unprotect(_data: &[u8]) -> Option<Vec<u8>> {
+    None
 }
 
 /// The connections as lines of the settings file - the password apart, encrypted, as hex.

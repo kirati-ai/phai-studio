@@ -493,8 +493,7 @@ impl Conn {
             }
         };
         if self.url.tls {
-            let connector = native_tls::TlsConnector::builder().danger_accept_invalid_certs(self.trust_cert).danger_accept_invalid_hostnames(self.trust_cert).build().map_err(|e| e.to_string())?;
-            let mut s = connector.connect(&self.url.host, tcp).map_err(|e| format!("The tunnel's host {}: TLS: {e}", self.url.host))?;
+            let mut s = crate::tls::connect(&self.url.host, tcp, self.trust_cert, false).map_err(|e| format!("The tunnel's host {}: TLS: {e}", self.url.host))?;
             s.write_all(&req).map_err(io)?;
             read(&mut s, &mut raw)?;
         } else {

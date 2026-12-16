@@ -13,12 +13,11 @@ path = "src/lib.rs"
 
 [dependencies]
 # The protocol is Phai's own (src/wire.rs); its cryptography is not: hashes, RSA and TLS are
-# these crates' and Windows' (SChannel through native-tls).
+# these crates' and Windows' (SChannel through native-tls; none in a static Linux program: src/tls.rs).
 sha1 = "0.10"
 sha2 = "0.10"
 rsa = "0.9"
 rand = "0.8"
-native-tls = "0.2"
 # PostgreSQL's SCRAM and MD5 proofs.
 hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
@@ -42,6 +41,10 @@ ssh = ["dep:phai-ssh"]
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # Windows' DPAPI keeps saved passwords (protect / unprotect); the data server builds elsewhere too.
+# TLS (src/tls.rs): not in a static Linux program (musl), which can carry no OpenSSL; phai-tls in phai-phs's ล1ค
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+native-tls = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
