@@ -746,6 +746,10 @@ pub struct Live {
     /// The controls not to be used now, by id (WinForms' Enabled = false): drawn quiet, a click
     /// on one does nothing (← with nowhere to go back to).
     pub off: HashSet<String>,
+    /// Each control's ToolTip set by the program (WinForms' ToolTip.SetToolTip), by id: words the
+    /// control need not say itself (a button's words kept to one line). A web page writes it as
+    /// the control's `title`.
+    pub tooltips: HashMap<String, String>,
     /// Where the light falls on the glass from, -1..1 each way: the program follows the pointer
     /// or a tilt sensor with it (glass.js's tilt); 0, 0 from above. A frosted card's rim follows it.
     pub tilt: [f32; 2],
@@ -809,6 +813,15 @@ impl Live {
     /// Sets control `id`'s words.
     pub fn set_text(&mut self, id: &str, s: impl Into<String>) {
         self.text.insert(id.to_string(), s.into());
+    }
+    /// Sets control `id`'s ToolTip; empty words take it away.
+    pub fn set_tooltip(&mut self, id: &str, s: impl Into<String>) {
+        let s = s.into();
+        if s.is_empty() {
+            self.tooltips.remove(id);
+        } else {
+            self.tooltips.insert(id.to_string(), s);
+        }
     }
     /// Shows a picture (`w` x `h`, R G B A each) on panel or picture `id`, as large as fits with
     /// its shape kept, in the middle (a program's icon from its .exe).

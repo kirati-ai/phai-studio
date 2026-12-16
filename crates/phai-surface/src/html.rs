@@ -123,6 +123,9 @@ pub fn page_with_icons(form: &Form, live: &Live, action: &str, fields: &[(&str, 
     for c in reading_order(form, live) {
         let (id, class, w) = (escape(c.id), classes(c), escape(words(c, live)));
         let off = if live.off.contains(c.id) { " disabled" } else { "" };
+        // its ToolTip: the browser's own, on the control (a button's, an edit's)
+        let tip = live.tooltips.get(c.id).map(|t| format!(" title=\"{}\"", escape(t))).unwrap_or_default();
+        let off = format!("{off}{tip}");
         match c.kind {
             Kind::Label => {
                 // a label's icon before its words, as a button's (a message's warning, a heading's picture)
@@ -438,6 +441,21 @@ mod tests {
 
     /// A chart is written into the page as a picture of its own (inline SVG, no script, nothing to
     /// load), the form's size, named for a screen reader; words that would break out are escaped.
+    /// A ToolTip set by the program is the control's `title`, escaped; taken away with empty words.
+    #[test]
+    fn a_tooltip_is_the_title() {
+        let f = form();
+        let mut live = f.live();
+        live.set_tooltip("restart", "เริ่มใหม่ \"ทันที\" <ไผ่>");
+        live.set_tooltip("name", "ชื่อที่คนอื่นเห็น");
+        let html = page(&f, &live, "/x", &[]);
+        assert!(html.contains("id=\"restart\" class=\"phai-button primary\" title=\"เริ่มใหม่ &quot;ทันที&quot; &lt;ไผ่&gt;\">"), "{html}");
+        assert!(html.contains("id=\"name\" value=\"\" placeholder=\"ชื่อเครื่อง\" title=\"ชื่อที่คนอื่นเห็น\""), "{html}");
+        assert_eq!(html.matches("title=").count(), 2, "only where set");
+        live.set_tooltip("restart", "");
+        assert_eq!(page(&f, &live, "/x", &[]).matches("title=").count(), 1);
+    }
+
     #[test]
     fn a_chart_is_a_picture_in_the_page() {
         use crate::chart::phai_chart::{Chart, Type};
