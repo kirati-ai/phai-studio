@@ -176,6 +176,10 @@ Windows are checked by their picture: set `PHAI_SHOT=out.png`.
 
 ## Standing rules (every Phai repository)
 
+- **Every app is built for both Linux and Windows** (decided 2026-12-16). A program people run (Phai Studio, Phai DB Studio,
+  Phai Desk, every program made with Studio) is built and released for Windows (x86-64) and Linux (x86-64, and ARM64 where it
+  runs) from the same source, every release; what is bound to Win32 lives only in phai-ui's backends. A release that builds for
+  one alone is not finished: say which part stops the other and fix it there (Studio's crates first).
 - **Commit locally. Pushing and releasing are decided by the maintainers.**
 - **Every Phai repository carries the owner's signature: `Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)`**
   (the owner, 2026-12-12: whoever uses a Phai program or builds on it must carry this signature). It goes in every
