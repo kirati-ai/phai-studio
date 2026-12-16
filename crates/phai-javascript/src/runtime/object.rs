@@ -96,8 +96,11 @@ pub(crate) enum Elements {
     Sparse(BTreeMap<u32, (Attrs, PropValue)>),
 }
 
-/// A dense vector may grow to hold index `i` when it is at most this far past its end.
-const DENSE_GAP: usize = 1024;
+/// A dense vector may grow to hold index `i` when it is at most this far past its end. The
+/// gap is fixed (not one that grows with the array), so a write adds at most a constant to
+/// the memory: growth by doubling let thirty writes (a[1], a[3], a[7]...) ask for 2^30
+/// slots, 16 GiB.
+const DENSE_GAP: usize = 64;
 
 /// What kind of object: ordinary, or an exotic kind with internal slots of its own.
 pub enum ObjectKind {
@@ -128,6 +131,10 @@ pub enum ObjectKind {
     Generator(crate::vm::interp::Generator),
     /// An Async-from-Sync Iterator (27.1.6): its [[SyncIteratorRecord]], a record object.
     AsyncFromSync(ObjRef),
+    /// A Map or a Set (24.1, 24.2) and their iterators.
+    Map(crate::builtins::collections::MapData),
+    Set(crate::builtins::collections::MapData),
+    CollectionIter(crate::builtins::collections::CollectionIter),
     /// A Promise (27.2.6).
     Promise(crate::builtins::promise::PromiseData),
     /// A built-in function holding values (resolving functions, capability executors).
@@ -207,6 +214,8 @@ impl ObjectData {
             ObjectKind::Primitive(v) => v.trace(out),
             ObjectKind::Generator(g) => g.trace(epoch, out),
             ObjectKind::AsyncFromSync(r) => out.push(r.0),
+            ObjectKind::Map(d) | ObjectKind::Set(d) => d.trace(out),
+            ObjectKind::CollectionIter(i) => i.trace(out),
             ObjectKind::Promise(p) => p.trace(out),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {
@@ -402,7 +411,7 @@ impl Heap {
         let d = self.obj_mut(o);
         if let Elements::Dense(v) = &mut d.elements {
             let i = i as usize;
-            if dense_ok && i <= v.len() + DENSE_GAP.max(v.len()) {
+            if dense_ok && i <= v.len() + DENSE_GAP {
                 let PropValue::Data(x) = value else { unreachable!() };
                 if i >= v.len() {
                     v.resize(i + 1, None);

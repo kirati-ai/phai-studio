@@ -957,7 +957,8 @@ enum Escape {
     Invalid(&'static str),
 }
 
-/// The Number nearest to an integer written in a power-of-two radix (or 8 for legacy octal),
+/// The Number nearest to an integer written in a power-of-two radix (or 8 for legacy octal; any
+/// other radix parseInt gives is accumulated),
 /// rounded half to even (6.1.6.1 and 12.9.3.3: "rounded as described below" to the nearest
 /// representable value).
 pub(crate) fn radix_to_f64(digits: &str, radix: u32) -> f64 {
@@ -968,16 +969,16 @@ pub(crate) fn radix_to_f64(digits: &str, radix: u32) -> f64 {
     if radix == 10 {
         return digits.parse().unwrap_or(f64::NAN);
     }
-    let bits_per = match radix {
-        2 => 1,
-        8 => 3,
-        16 => 4,
-        _ => unreachable!(),
-    };
+    if !radix.is_power_of_two() || !(2..=32).contains(&radix) {
+        // parseInt with another radix (19.2.5 step 16: the value may be approximated past 20
+        // significant digits): accumulated.
+        return digits.chars().fold(0.0, |n, c| n * radix as f64 + c.to_digit(radix).unwrap_or(0) as f64);
+    }
+    let bits_per = radix.trailing_zeros() as usize;
     // Collect the bits, most significant first.
     let mut bits: Vec<u8> = Vec::with_capacity(digits.len() * bits_per);
     for c in digits.bytes() {
-        let d = (c as char).to_digit(radix).unwrap();
+        let d = (c as char).to_digit(radix).unwrap_or(0);
         for i in (0..bits_per).rev() {
             bits.push(((d >> i) & 1) as u8);
         }

@@ -259,3 +259,14 @@ fn deep_code_and_deep_native_calls_end_cleanly() {
     assert!(out.iter().any(|l| l.ends_with("ran")), "{out:?}");
     assert_eq!(out.last().unwrap(), "getter: Ok(true)", "{out:?}");
 }
+
+#[test]
+fn array_writes_far_past_the_end_stay_small() {
+    // Each write lands twice as far as the last: with growth by doubling this asked for 2^30
+    // dense slots (16 GiB) and aborted the process.
+    let mut agent = phai_javascript::runtime::Agent::new();
+    let r = agent.eval_script("var a = [1]; for (var i = 1; i < 2 ** 32 - 1; i = i * 2 + 1) a[i] = i; [a.length, a[1], a[2 ** 31 - 1], Object.keys(a).length].join()");
+    let v = r.expect("runs");
+    let s = agent.to_string(v).unwrap();
+    assert_eq!(agent.heap.to_rust_string(s), "2147483648,1,2147483647,32");
+}

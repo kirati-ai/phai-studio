@@ -6,6 +6,8 @@
 mod math;
 mod primitive;
 pub mod promise;
+mod reflect;
+pub mod collections;
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;
@@ -985,6 +987,7 @@ pub fn install(agent: &mut Agent) {
     primitive::install(agent, g);
     promise::install(agent, g);
     promise::install_more(agent, g);
+    reflect::install(agent, g);
 
     // %AsyncIteratorPrototype%, %AsyncGeneratorFunction.prototype%, %AsyncGeneratorPrototype%
     // (27.1.3, 27.4.3, 27.6.1)
@@ -1137,6 +1140,7 @@ pub fn install(agent: &mut Agent) {
     // Iterators (27.1.4, 23.1.5, 22.1.5)
     let ip = agent.new_plain_object();
     agent.intrinsics.iterator_prototype = ip;
+    collections::install(agent, g);
     let sym_it = PropertyKey::Symbol(agent.symbols.iterator);
     let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
     let f = agent.new_native_function(iterator_proto_iterator, "[Symbol.iterator]", 0, false);

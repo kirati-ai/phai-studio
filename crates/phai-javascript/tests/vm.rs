@@ -386,3 +386,31 @@ fn async_parameter_errors_reject() {
     let v = a.eval_script("r.join()").unwrap();
     assert_eq!(show(&mut a, v), "true,SyntaxError,arrow");
 }
+
+#[test]
+fn reflect() {
+    assert_eq!(run("var o = { a: 1 }; [Reflect.has(o, 'a'), Reflect.get(o, 'a'), Reflect.set(o, 'b', 2), o.b, Reflect.ownKeys(o).join(), Reflect.deleteProperty(o, 'a'), Reflect.getPrototypeOf(o) === Object.prototype, Reflect.defineProperty(Object.freeze({}), 'x', { value: 1 })].join()"), "true,1,true,2,a,b,true,true,false");
+    assert_eq!(run("class A { constructor(x) { this.x = x; this.nt = new.target } } class B {} var b = Reflect.construct(A, [5], B); [b.x, b instanceof B, b.nt === B, Reflect.apply(Math.max, null, [1, 7, 3])].join()"), "5,true,true,7");
+    assert_eq!(run("var g = { get v() { return this.w } }; Reflect.get(g, 'v', { w: 'recv' })"), "recv");
+    assert_eq!(run("try { Reflect.apply(1) } catch (e) { e instanceof TypeError }"), "true");
+}
+
+#[test]
+fn map_and_set() {
+    assert_eq!(run("var m = new Map([[1, 'a'], ['k', 'b']]); m.set(NaN, 'n').set(-0, 'z'); [m.size, m.get(1), m.get('k'), m.get(NaN), m.get(0), m.has('x'), m.delete('k'), m.size, [...m.keys()].join()].join('|')"), "4|a|b|n|z|false|true|3|1,NaN,0");
+    assert_eq!(run("var s = new Set('hello'); [s.size, [...s].join(''), s.has('l'), s.keys === s.values, Set.prototype[Symbol.iterator] === s.values].join()"), "4,helo,true,true,true");
+    // An iterator sees what is added while it walks, and skips what is deleted.
+    assert_eq!(run("var m = new Map([[1, 1], [2, 2], [3, 3]]); var seen = []; for (var [k] of m) { seen.push(k); if (k == 1) { m.delete(2); m.set(4, 4) } } seen.join()"), "1,3,4");
+    // Used as a queue far past the compaction threshold, with an iterator held across it.
+    assert_eq!(run("var q = new Map(); for (var i = 0; i < 10; i++) q.set(i, i); var it = q.keys(); it.next(); for (var i = 10; i < 5000; i++) { q.set(i, i); q.delete(i - 10) } var ks = [...q.keys()]; [q.size, it.next().value, ks[0] + ',' + ks[1]].join('|')"), "10|4990|4990,4991");
+    assert_eq!(run("var s = new Set([1, 2]); var it = s.values(); s.clear(); s.add(9); [it.next().value, it.next().done].join()"), "9,true");
+    assert_eq!(run("var out = []; new Map([['a', 1]]).forEach(function (v, k, m) { out.push(k + v + (m instanceof Map) + this.t) }, { t: '!' }); out[0]"), "a1true!");
+    assert_eq!(run("[Object.prototype.toString.call(new Map().entries()), typeof Map.prototype[Symbol.iterator], Map[Symbol.species] === Map].join()"), "[object Map Iterator],function,true");
+}
+
+#[test]
+fn parse_int_every_radix() {
+    // Every radix from 2 to 36 (radix 3, 5, 36... once reached an unreachable!() in the lexer).
+    assert_eq!(run("var out = []; for (var r = 2; r <= 36; r++) out.push(parseInt('10', r)); out.join()"), (2..=36).map(|r| r.to_string()).collect::<Vec<_>>().join(","));
+    assert_eq!(run("[parseInt('zz', 36), parseInt('ZZ', 36), parseInt('3333', 4), parseInt('vv', 32), parseInt('121', 3)].join()"), "1295,1295,255,1023,16");
+}

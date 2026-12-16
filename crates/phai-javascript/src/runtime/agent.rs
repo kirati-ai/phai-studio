@@ -86,6 +86,10 @@ pub struct Intrinsics {
     pub async_generator_prototype: ObjRef,
     pub async_iterator_prototype: ObjRef,
     pub async_from_sync_iterator_prototype: ObjRef,
+    pub map_prototype: ObjRef,
+    pub set_prototype: ObjRef,
+    pub map_iterator_prototype: ObjRef,
+    pub set_iterator_prototype: ObjRef,
 }
 
 /// Interned property names used by the engine itself.
@@ -208,6 +212,10 @@ impl Agent {
             async_generator_prototype: object_prototype,
             async_iterator_prototype: object_prototype,
             async_from_sync_iterator_prototype: object_prototype,
+            map_prototype: object_prototype,
+            set_prototype: object_prototype,
+            map_iterator_prototype: object_prototype,
+            set_iterator_prototype: object_prototype,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -514,6 +522,10 @@ impl Agent {
             i.async_generator_prototype.0,
             i.async_iterator_prototype.0,
             i.async_from_sync_iterator_prototype.0,
+            i.map_prototype.0,
+            i.set_prototype.0,
+            i.map_iterator_prototype.0,
+            i.set_iterator_prototype.0,
             n.empty.0,
             self.root_shape.0,
         ];
