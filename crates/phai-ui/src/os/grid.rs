@@ -18,8 +18,8 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 
-pub use crate::gridcol::{format_value, rules, Align, Column, EditOn, Editor, Rule, Summary};
-use crate::os::ctl::Grid;
+pub use crate::gridcol::{format_value, rules, truthy, Align, Column, EditOn, Editor, Rule, Summary};
+use crate::os::ctl::{Grid, ListView};
 use crate::os::form::{ctl_of, fire, with_live};
 use crate::os::win::HWND;
 
@@ -50,6 +50,8 @@ pub(crate) struct State {
     all: Vec<Vec<String>>,
     /// The program fills each page (it hears PageChanged): the rows in all, for the pages.
     by_program: bool,
+    /// Copied rows leave their headings out ([`set_copy_headers`]); Windows' grids copy them unless told.
+    no_copy_headers: bool,
     total: usize,
     /// A detail grid's master: its handle, its column, and this grid's column holding the key.
     master: Option<(u32, usize, usize)>,
@@ -145,6 +147,25 @@ fn show_row(h: HWND, i: usize) {
             *slot = row;
         }
     });
+}
+
+/// Whether the rows copied ([`Grid::copy_rows`], Ctrl+C) begin with the headings, as Windows' `set_copy_headers`.
+pub fn set_copy_headers(h: impl Into<HWND>, on: bool) {
+    with(h.into(), |s| s.no_copy_headers = !on);
+}
+
+/// The grid's rows with their tags: each row's first place, from 1, as the program gave them ([`Grid`]'s
+/// fill), 0 for a row added since - as Windows' `grid_tagged_rows`. Rows the find box or a filter set aside
+/// count too (they are the grid's, only not shown); the grid's own pages: every page's rows.
+pub fn grid_tagged_rows(h: impl Into<HWND>) -> Vec<(usize, Vec<String>)> {
+    with(h.into(), |s| {
+        if s.paged() {
+            return s.all.iter().cloned().enumerate().map(|(i, r)| (i + 1, r)).collect();
+        }
+        let mut rows: Vec<(usize, Vec<String>)> = s.rows.iter().enumerate().map(|(i, r)| (s.tags.get(i).copied().unwrap_or(0), r.clone())).collect();
+        rows.extend(s.out.iter().cloned());
+        rows
+    })
 }
 
 /// A grid made by the form: its list in the details view.
@@ -266,7 +287,8 @@ pub(crate) fn follow_master(h: HWND) {
 
 /// Whether cell (`row`, `col`) may be changed by the person: the grid and its column not read only.
 pub(crate) fn editable(h: HWND, col: usize) -> bool {
-    !Grid(h).read_only() && !with(h, |s| s.cols.get(col).is_some_and(|c| c.read_only || c.editor == Editor::Check))
+    // a ListView's rows are never typed into
+    !ctl_of(h).is_some_and(|c| c.0 == "list") && !Grid(h).read_only() && !with(h, |s| s.cols.get(col).is_some_and(|c| c.read_only || c.editor == Editor::Check))
 }
 
 /// How column `i` (from 0) of grid `h` shows and takes its cells - what the form says of it.
@@ -592,7 +614,10 @@ impl Grid {
         let chosen = self.selected_rows();
         with(self.0, |s| {
             let shown = shown_cols(s);
-            let mut lines = vec![shown.iter().map(|c| s.heads.get(*c).cloned().unwrap_or_default()).collect::<Vec<_>>().join("\t")];
+            let mut lines = Vec::new();
+            if !s.no_copy_headers {
+                lines.push(shown.iter().map(|c| s.heads.get(*c).cloned().unwrap_or_default()).collect::<Vec<_>>().join("\t"));
+            }
             for r in chosen.iter().filter_map(|r| s.rows.get(*r)) {
                 lines.push(shown.iter().map(|c| r.get(*c).map(String::as_str).unwrap_or("").replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t"));
             }
@@ -730,3 +755,62 @@ fn page_count(s: &State) -> usize {
     let n = if s.by_program { s.total } else if s.paged() { s.all.len() } else { return 1 };
     n.div_ceil(s.page_size.max(1)).max(1)
 }
+
+/// A ListView is a grid that cannot be changed: its rows, columns and choice are the grid's.
+impl ListView {
+    fn grid(self) -> Grid {
+        Grid(self.0)
+    }
+    /// A row at the end, its cells left to right: its place.
+    pub fn items_add(self, cells: &[&str]) -> usize {
+        self.grid().rows_add(cells);
+        self.grid().rows_count().saturating_sub(1)
+    }
+    pub fn items_remove_at(self, at: usize) {
+        self.grid().rows_remove_at(at)
+    }
+    pub fn items_clear(self) {
+        self.grid().rows_clear()
+    }
+    pub fn items_count(self) -> usize {
+        self.grid().rows_count()
+    }
+    pub fn cell(self, row: usize, col: usize) -> String {
+        self.grid().cell(row, col)
+    }
+    pub fn set_cell(self, row: usize, col: usize, text: &str) {
+        self.grid().set_cell(row, col, text)
+    }
+    pub fn selected_index(self) -> Option<usize> {
+        self.grid().selected_row()
+    }
+    pub fn selected_indices(self) -> Vec<usize> {
+        self.grid().selected_rows()
+    }
+    pub fn select(self, at: usize) {
+        self.grid().select_row(at)
+    }
+    /// Scrolls so row `at` can be seen: the list keeps its chosen row in view as it is drawn.
+    pub fn ensure_visible(self, _at: usize) {}
+    pub fn begin_update(self) {}
+    pub fn end_update(self) {}
+    pub fn rows(self) -> Vec<Vec<String>> {
+        self.grid().rows()
+    }
+    pub fn rows_add(self, cells: &[&str]) {
+        self.grid().rows_add(cells)
+    }
+    pub fn rows_clear(self) {
+        self.grid().rows_clear()
+    }
+    pub fn rows_count(self) -> usize {
+        self.grid().rows_count()
+    }
+    pub fn fill(self, rows: &[Vec<String>]) {
+        self.grid().fill(rows)
+    }
+    pub fn set_columns(self, columns: &[(&str, i32)]) {
+        self.grid().set_columns(columns)
+    }
+}
+

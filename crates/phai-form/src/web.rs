@@ -355,7 +355,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let item_ids = |_: &FormFile| ids_list.clone();
     if os {
         let _ = writeln!(w, "// Made by Phai Studio from {file}.phf for Linux - do not change this file; change the form.");
-        let _ = writeln!(w, "// The same {ui} and {events} as {file}_ui.rs, drawn by Phai (phai-ui-os).");
+        let _ = writeln!(w, "// The same {ui} and {events} as {file}_ui.rs, drawn by Phai (phai_ui::os).");
     } else {
         let _ = writeln!(w, "// Made by Phai Studio from {file}.phf for the web - do not change this file; change the form.");
         let _ = writeln!(w, "// The same {ui} and {events} as {file}_ui.rs, on a web page.");
@@ -510,18 +510,43 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "        Self::make(true, events)");
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w);
-    let _ = writeln!(w, "    /// Shows this window over the page - as `Show()`.");
-    let _ = writeln!(w, "    pub fn show<E: {events} + 'static>(_owner: HWND, events: E) -> HWND {{");
-    let _ = writeln!(w, "        Self::make(false, events)");
-    let _ = writeln!(w, "    }}");
-    let _ = writeln!(w);
-    let _ = writeln!(w, "    /// Shows this window over the page. A page cannot wait for it: the answer is `None`");
-    let _ = writeln!(w, "    /// at once, and the window's own buttons do the work.");
-    let _ = writeln!(w, "    pub fn show_dialog<E: {events} + 'static>(_owner: HWND, events: E) -> form::DialogResult {{");
-    let _ = writeln!(w, "        Self::make(false, events);");
-    let _ = writeln!(w, "        form::DialogResult::None");
-    let _ = writeln!(w, "    }}");
-    let _ = writeln!(w);
+    if os {
+        // One window at a time on Linux yet (docs/linux-plan.md): a second one is told so, not made (its
+        // controls would take the main window's place where their ids are the same).
+        let title = format!("t({})", lit(&f.form.title));
+        let _ = writeln!(w, "    /// Shows this window beside the main one - as `Show()`. Not on Linux yet: the person is told so.");
+        let _ = writeln!(w, "    pub fn show<E: {events} + 'static>(_owner: HWND, _events: E) -> HWND {{");
+        let _ = writeln!(w, "        form::second_window({title});");
+        let _ = writeln!(w, "        HWND::default()");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+        let _ = writeln!(w, "    /// Shows this window over its owner and waits - as `ShowDialog()`. Not on Linux yet: the person is");
+        let _ = writeln!(w, "    /// told so, and the answer is `Cancel`, as a window closed without an answer.");
+        let _ = writeln!(w, "    pub fn show_dialog<E: {events} + 'static>(_owner: HWND, _events: E) -> form::DialogResult {{");
+        let _ = writeln!(w, "        form::second_window({title});");
+        let _ = writeln!(w, "        form::DialogResult::Cancel");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+        let _ = writeln!(w, "    /// As [`Self::show_dialog`], `events` given back when the window has closed. Not on Linux yet.");
+        let _ = writeln!(w, "    pub fn show_dialog_for<E: {events} + 'static>(_owner: HWND, _events: E) -> (form::DialogResult, Option<E>) {{");
+        let _ = writeln!(w, "        form::second_window({title});");
+        let _ = writeln!(w, "        (form::DialogResult::Cancel, None)");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+    } else {
+        let _ = writeln!(w, "    /// Shows this window over the page - as `Show()`.");
+        let _ = writeln!(w, "    pub fn show<E: {events} + 'static>(_owner: HWND, events: E) -> HWND {{");
+        let _ = writeln!(w, "        Self::make(false, events)");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+        let _ = writeln!(w, "    /// Shows this window over the page. A page cannot wait for it: the answer is `None`");
+        let _ = writeln!(w, "    /// at once, and the window's own buttons do the work.");
+        let _ = writeln!(w, "    pub fn show_dialog<E: {events} + 'static>(_owner: HWND, events: E) -> form::DialogResult {{");
+        let _ = writeln!(w, "        Self::make(false, events);");
+        let _ = writeln!(w, "        form::DialogResult::None");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+    }
     for c in bound(f) {
         let id = &c.id;
         let _ = writeln!(w, "    /// {id}'s rows read again from the data server - the grid filled when they come.");
@@ -583,6 +608,9 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "        form::message_box(self.hwnd, text, &t({}), form::MessageBoxButtons::YesNo, form::MessageBoxIcon::Question) == form::DialogResult::Yes", lit(&f.form.title));
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w);
+    if os {
+        os_methods(w, f, &ui, &events, &shown, !ids.is_empty());
+    }
     let _ = writeln!(w, "    fn make<E: {events} + 'static>(main: bool, events: E) -> HWND {{");
     let _ = writeln!(w, "        form::start();");
     let _ = writeln!(w, "        let (hwnd, area) = form::window({}, t({}), ({}, {}), main);", lit(name), lit(&f.form.title), f.form.size[0], f.form.size[1]);
@@ -851,6 +879,20 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     }
     let _ = writeln!(w, "        let host = Rc::new(RefCell::new(Host {{ ui, events }}));");
     let _ = writeln!(w, "        let _ = me.set(Rc::downgrade(&host));");
+    if os {
+        // work other threads hand the window (begin_invoke): run with the program and its controls, or given
+        // back while one of the program's methods has them
+        let _ = writeln!(w, "        {{");
+        let _ = writeln!(w, "            let me = me.clone();");
+        let _ = writeln!(w, "            phai_ui::invoke::serve(hwnd, move |work: phai_ui::invoke::Work| {{");
+        let _ = writeln!(w, "                let Some(h) = me.get().and_then(|w| w.upgrade()) else {{ return None }};");
+        let _ = writeln!(w, "                let Ok(mut h) = h.try_borrow_mut() else {{ return Some(work) }};");
+        let _ = writeln!(w, "                let Host {{ ui, events }} = &mut *h;");
+        let _ = writeln!(w, "                work(events, ui);");
+        let _ = writeln!(w, "                None");
+        let _ = writeln!(w, "            }});");
+        let _ = writeln!(w, "        }}");
+    }
     let _ = writeln!(w, "        {{");
     let _ = writeln!(w, "            let mut h = host.borrow_mut();");
     let _ = writeln!(w, "            let Host {{ ui, events }} = &mut *h;");
@@ -872,6 +914,75 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "    }}");
     let _ = writeln!(w, "}}");
     o
+}
+
+/// What a Windows form's `<Form>Ui` has beyond the web's, written for Linux the same: its title, a menu item's
+/// words, the words again in another language, a tab control shown or hidden with its pages, work handed to
+/// the window from another thread.
+fn os_methods(w: &mut String, f: &FormFile, ui: &str, events: &str, shown: &[&Control], has_items: bool) {
+    let _ = writeln!(w, "    /// The words in the window's title bar.");
+    let _ = writeln!(w, "    pub fn title(&self) -> String {{");
+    let _ = writeln!(w, "        form::title(self.hwnd)");
+    let _ = writeln!(w, "    }}");
+    let _ = writeln!(w);
+    let _ = writeln!(w, "    /// Changes the words in the window's title bar.");
+    let _ = writeln!(w, "    pub fn set_title(&self, s: &str) {{");
+    let _ = writeln!(w, "        form::set_title(self.hwnd, s)");
+    let _ = writeln!(w, "    }}");
+    let _ = writeln!(w);
+    if has_items {
+        let _ = writeln!(w, "    /// Changes the words of menu item (and toolbar button) `item`.");
+        let _ = writeln!(w, "    pub fn set_item_text(&self, item: &str, text: &str) {{");
+        let _ = writeln!(w, "        phai_ui::menu::set_item_text(self.hwnd, item, text)");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+    }
+    let _ = writeln!(w, "    /// A handle other threads use to run work on this window's thread - [`Self::begin_invoke`].");
+    let _ = writeln!(w, "    pub fn invoker(&self) -> phai_ui::invoke::Invoker {{");
+    let _ = writeln!(w, "        phai_ui::invoke::Invoker::new(self.hwnd)");
+    let _ = writeln!(w, "    }}");
+    let _ = writeln!(w);
+    for (name, wait, doc) in [("begin_invoke", false, "From any thread: `f` runs on the window's thread with the program and the controls, soon; returns at once - WinForms' BeginInvoke. `false` when the window is gone."), ("invoke", true, "As [`Self::begin_invoke`], waiting until `f` has run - WinForms' Invoke.")] {
+        let _ = writeln!(w, "    /// {doc}");
+        let ret = if wait { "" } else { " -> bool" };
+        let _ = writeln!(w, "    pub fn {name}<E: {events} + 'static>(inv: phai_ui::invoke::Invoker, f: impl FnOnce(&mut E, &{ui}) + Send + 'static){ret} {{");
+        let _ = writeln!(w, "        inv.{}(Box::new(move |e, ui| {{", if wait { "send" } else { "post" });
+        let _ = writeln!(w, "            if let (Some(e), Some(ui)) = (e.downcast_mut::<E>(), ui.downcast_ref::<{ui}>()) {{");
+        let _ = writeln!(w, "                f(e, ui);");
+        let _ = writeln!(w, "            }}");
+        let _ = writeln!(w, "        }}))");
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+    }
+    let _ = writeln!(w, "    /// Every word again in the language now chosen - after `phai_ui::text::set_thai`: the title, the");
+    let _ = writeln!(w, "    /// controls' words, the tabs and the hints (the menus keep theirs until the window opens again).");
+    let _ = writeln!(w, "    pub fn relabel(&self) {{");
+    let _ = writeln!(w, "        form::set_title(self.hwnd, t({}));", lit(&f.form.title));
+    for c in shown {
+        let text = c.text.as_deref().unwrap_or("");
+        match c.kind {
+            Kind::Tabs => {
+                let names = c.tabs.iter().map(|s| format!("t({})", lit(s))).collect::<Vec<_>>().join(", ");
+                let _ = writeln!(w, "        form::set_tab_names(self.{}.hwnd(), &[{names}]);", c.id);
+            }
+            Kind::Label | Kind::Link | Kind::Button | Kind::Checkbox | Kind::Radio | Kind::Group | Kind::Statusbar if !text.is_empty() => {
+                let _ = writeln!(w, "        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.{}.hwnd()), t({}));", c.id, lit(text));
+            }
+            _ => {}
+        }
+        if let Some(p) = c.word("placeholder").filter(|s| !s.is_empty()) {
+            let _ = writeln!(w, "        form::set_placeholder(self.{}.hwnd(), t({}));", c.id, lit(p));
+        }
+    }
+    let _ = writeln!(w, "    }}");
+    let _ = writeln!(w);
+    for c in shown.iter().filter(|c| c.kind == Kind::Tabs) {
+        let _ = writeln!(w, "    /// {} and its chosen page shown - or it and every page of it hidden.", c.id);
+        let _ = writeln!(w, "    pub fn show_tabs_{}(&self, on: bool) {{", c.id);
+        let _ = writeln!(w, "        phai_ui::ctl::Control::set_visible(self.{}, on)", c.id);
+        let _ = writeln!(w, "    }}");
+        let _ = writeln!(w);
+    }
 }
 
 /// A selector of the theme's (`button.primary:hover`, `edit, combo`) as the browser's.

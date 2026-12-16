@@ -1152,10 +1152,7 @@ fn copy_headers_line(h: HWND, shown: &[usize]) -> String {
         .join("\t")
 }
 
-/// Whether a cell's words say yes: `1`, `true`, `yes`, `y`, `on`, `✓`.
-pub fn truthy(s: &str) -> bool {
-    matches!(s.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "y" | "t" | "on" | "✓")
-}
+pub use crate::gridcol::truthy;
 
 /// The other answer, in the same way of writing it.
 fn toggled(s: &str) -> String {

@@ -205,6 +205,11 @@ pub struct PointEventArgs {
     pub index: usize,
 }
 
+/// A tree's node an event is about - BeforeExpand's: the node about to open (as on Windows).
+pub struct NodeEventArgs {
+    pub node: crate::ctl::Node,
+}
+
 /// Windows' virtual key for a browser's `KeyboardEvent.key`.
 pub fn virtual_key(key: &str) -> u16 {
     match key {

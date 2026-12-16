@@ -104,7 +104,14 @@ mod main_window_ui;
      ไอคอนสีของไผ่ที่ตรงกับ glyph (`menu::icon_of`: OPEN → file-open, SAVE → save, PRINT → print...) หรือเป็นคำเมื่อไผ่ไม่มีไอคอนแบบนั้น;
      ปุ่มที่ค้างได้ค้างและเทาไปพร้อมรายการเมนู id เดียวกัน (`set_item_checked`, `set_item_enabled`) ปุ่มแบนที่ค้างมีพื้นสว่าง;
      ค่า glyph ย้ายจาก `icon.rs` (Windows) มา `phai_ui::glyph` ใช้ได้ทุกระบบ (`icon::glyph` ยังเป็นชื่อเดิม)
-- **ยังไม่ได้** (ล2 ที่เหลือ): ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
+  9. **สิ่งที่หน้าต่างของสตูดิโอฐานข้อมูลไผ่ใช้** (2026-12-17; หน้าต่างหลักของมันเปิดบน Linux จากซอร์สเดียวกัน): ListView
+     (grid ที่แก้ไม่ได้, `items_*`), WebBrowser (ยังไม่มี engine: บอกเป็นคำ, จำ url), ColorDialog (พิมพ์สีแบบ CSS), CheckedListBox ติ๊ก,
+     NumericUpDown ค่า/ขอบเขต, TextBox `select`/`selection_*`/`selected_text`/`paste_text` (ตำแหน่ง UTF-16 เท่า Windows),
+     `invoke` (`Invoker` ส่งงานจาก thread อื่นให้รันบน thread ของโปรแกรมทีละ tick สูงสุด 256 งาน, หน้าต่างปิดแล้วไม่รับ),
+     `title`/`set_title`/`set_item_text`/`relabel` ที่ Studio เขียนใน Ui, `props::copy_headers`, `win::show(ui.toolbar)` ซ่อนปุ่มของ
+     toolbar, toolbar กินที่บนก่อน control ที่ dock และ split ที่ dock ใต้มันพา control ในช่องไปด้วย; `show`/`show_dialog` ของหน้าต่าง
+     ที่สองบอกว่ายังไม่มีบน Linux แล้วตอบ Cancel (`form::second_window`)
+- **ยังไม่ได้** (ล2 ที่เหลือ): หน้าต่างที่สอง (dialog ที่มี control ของมันเอง: id ชนกันใน Live ของหน้าต่างเดียว); `paint`/`print`; ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
   ยังไม่มีแถบให้กด), แถวท้าย/ผลรวม (footer), ช่องติ๊กและ combo ในเซลล์, กล่อง find ของมันเอง, เลื่อนซ้ายขวาเมื่อคอลัมน์กว้างเกิน,
   export_pdf/print_preview (รอรายงานบน Linux); ของ TreeView - BeforeExpand (ต้องมี event ที่มีอาร์กิวเมนต์บน Linux), ปุ่ม ← → เปิด
   ปิดกิ่ง, ช่องติ๊ก, ลากวาง; ของ SplitContainer - เปลี่ยน Orientation ตอนรัน, FixedPanel; ของ toolbar - คำใบ้เมื่อชี้, เส้นคั่น, คำใต้ไอคอน (ToolbarText below), CheckedChanged; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง

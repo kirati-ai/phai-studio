@@ -17,3 +17,50 @@ impl HWND {
 pub fn message(text: &str) {
     crate::os::form::message_box(HWND(0), text, "", crate::os::form::MessageBoxButtons::Ok, crate::os::form::MessageBoxIcon::Information);
 }
+
+/// A control shown or hidden (Visible), as `crate::win::show` on Windows.
+pub fn show(h: impl Into<HWND>, on: bool) {
+    crate::os::form::set_visible(h.into(), on)
+}
+
+/// A control usable or greyed (Enabled), as `crate::win::enable` on Windows.
+pub fn enable(h: impl Into<HWND>, on: bool) {
+    let Some((_, id)) = crate::os::form::ctl_of(h.into()) else { return };
+    crate::os::form::with_live(|l| {
+        if on {
+            l.off.remove(&id);
+        } else {
+            l.off.insert(id);
+        }
+    });
+}
+
+/// A program photographed (`PHAI_SHOT`, `PHAI_PICTURE`) or driven by a test (`PHAI_QUIET`): it asks nothing
+/// of the person at the computer and reaches no server of its own accord (an update check).
+pub fn quiet() -> bool {
+    ["PHAI_SHOT", "PHAI_QUIET", "PHAI_PICTURE"].iter().any(|v| std::env::var_os(v).is_some())
+}
+
+/// After the theme changed: the window drawn again. A drawn window draws every control from the theme each
+/// time, so there is nothing to make again.
+pub fn retheme(_top: HWND) {}
+
+/// [`retheme`] for every window.
+pub fn retheme_all() {}
+
+/// A control's own look in CSS declarations (`font-family: ...; background: ...`), as Windows'
+/// `set_own_style`. A drawn control takes its look from the theme's classes (rule 6: the look is the
+/// theme's), and one control's own declarations are not drawn on Linux yet: the answer says so.
+pub fn set_own_style(_h: HWND, decls: &str) -> Result<(), String> {
+    if decls.trim().is_empty() {
+        return Ok(());
+    }
+    Err("a control's own style is not drawn on Linux yet: its theme's classes are".to_string())
+}
+
+/// The font families a person may choose from: the one Phai draws its words with on Linux (it travels with
+/// the program, so Thai is drawn right on any machine).
+pub fn font_names() -> Vec<String> {
+    vec!["Phai".to_string()]
+}
+

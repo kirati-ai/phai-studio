@@ -5,7 +5,7 @@
 use crate::os::form::{ctl_of, rows, with_ctl, with_live, WORLD};
 use crate::os::win::HWND;
 
-pub use crate::os::components::{FolderBrowserDialog, OpenFileDialog, SaveFileDialog};
+pub use crate::os::components::{ColorDialog, FolderBrowserDialog, OpenFileDialog, SaveFileDialog};
 pub use crate::os::tree::Node;
 
 /// Whether a kind is typed into (its words are what is typed).
@@ -117,6 +117,12 @@ pub trait Control: Copy {
     }
     fn suspend_layout(self) {}
     fn resume_layout(self) {}
+    /// Holds the mouse (Capture): a drawn window gives a control every move of a drag that began on it
+    /// already, so there is nothing to hold.
+    fn set_capture(self, _on: bool) {}
+    fn capture(self) -> bool {
+        false
+    }
 }
 
 macro_rules! control {
@@ -194,6 +200,12 @@ macro_rules! control {
             }
             pub fn suspend_layout(self) {}
             pub fn resume_layout(self) {}
+            pub fn set_capture(self, on: bool) {
+                Control::set_capture(self, on)
+            }
+            pub fn capture(self) -> bool {
+                Control::capture(self)
+            }
         }
     };
 }
@@ -231,6 +243,16 @@ control!(
 control!(
     /// WinForms' TreeView: nodes under nodes, opened and closed (its methods: `crate::os::tree`).
     TreeView
+);
+control!(
+    /// WinForms' ListView in its details view: rows under a header of columns, chosen but not typed into -
+    /// drawn as a grid that cannot be changed (its methods: `crate::os::grid`).
+    ListView
+);
+control!(
+    /// WinForms' WebBrowser: a web page. Linux has no page engine in Phai's forms yet, so it says the page
+    /// cannot be shown here, as a Windows program built without its `browser` feature does.
+    WebBrowser
 );
 control!(
     /// WinForms' SplitContainer: two panes and the bar between them the pointer drags (phai-surface's
@@ -371,8 +393,77 @@ macro_rules! text_edit {
             pub fn lines(self) -> Vec<String> {
                 self.text().lines().map(str::to_string).collect()
             }
+            /// Chooses `length` letters from `start` (UTF-16 places, as on Windows); the caret at their end.
+            pub fn select(self, start: usize, length: usize) {
+                let id = id_of(self.0);
+                with_live(|l| {
+                    if let Some(e) = l.edits.get_mut(&id) {
+                        let a = byte_at(&e.text, start);
+                        let b = byte_at(&e.text, start.saturating_add(length));
+                        e.anchor = (b != a).then_some(a);
+                        e.caret = b;
+                    }
+                });
+            }
+            /// Where the chosen words begin (or where the caret is), in UTF-16 places.
+            pub fn selection_start(self) -> usize {
+                let (a, _) = chosen_range(self.0);
+                self.text()[..a].encode_utf16().count()
+            }
+            /// How many letters are chosen (UTF-16 places).
+            pub fn selection_length(self) -> usize {
+                let (a, b) = chosen_range(self.0);
+                self.text()[a..b].encode_utf16().count()
+            }
+            /// The words chosen.
+            pub fn selected_text(self) -> String {
+                let (a, b) = chosen_range(self.0);
+                self.text()[a..b].to_string()
+            }
+            /// Puts words in at the caret, in place of the chosen ones; the caret after them.
+            pub fn paste_text(self, s: &str) {
+                let id = id_of(self.0);
+                let (a, b) = chosen_range(self.0);
+                with_live(|l| {
+                    if let Some(e) = l.edits.get_mut(&id) {
+                        e.text.replace_range(a..b, s);
+                        e.caret = a + s.len();
+                        e.anchor = None;
+                    }
+                });
+            }
         }
     };
+}
+
+/// The byte where UTF-16 place `at` falls in `s` (its end when past it; never inside a letter).
+fn byte_at(s: &str, at: usize) -> usize {
+    let mut n = 0;
+    for (i, c) in s.char_indices() {
+        if n >= at {
+            return i;
+        }
+        n += c.len_utf16();
+    }
+    s.len()
+}
+
+/// A text box's chosen words as bytes: from the smaller end to the larger (the caret twice when none).
+fn chosen_range(h: HWND) -> (usize, usize) {
+    let id = id_of(h);
+    with_live(|l| {
+        let Some(e) = l.edits.get(&id) else { return (0, 0) };
+        let fit = |i: usize| {
+            let mut i = i.min(e.text.len());
+            while !e.text.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        let c = fit(e.caret);
+        let a = fit(e.anchor.unwrap_or(c));
+        (a.min(c), a.max(c))
+    })
 }
 
 text_edit!(TextBox);
@@ -510,6 +601,53 @@ impl ListBox {
     }
 }
 
+impl CheckedListBox {
+    /// Whether the line at place `i` is ticked (the list's lines chosen together are its ticks).
+    pub fn checked(self, i: usize) -> bool {
+        let id = id_of(self.0);
+        with_live(|l| l.lists.get(&id).is_some_and(|x| x.marked.contains(&i)))
+    }
+    /// Ticks (`true`) or clears (`false`) the line at place `i`.
+    pub fn set_checked(self, i: usize, on: bool) {
+        let id = id_of(self.0);
+        with_live(|l| {
+            if let Some(x) = l.lists.get_mut(&id).filter(|x| i < x.rows.len()) {
+                if on {
+                    x.marked.insert(i);
+                } else {
+                    x.marked.remove(&i);
+                }
+            }
+        });
+    }
+    /// Every ticked line - CheckedIndices.
+    pub fn checked_indices(self) -> Vec<usize> {
+        let id = id_of(self.0);
+        with_live(|l| l.lists.get(&id).map(|x| x.marked.iter().copied().filter(|i| *i < x.rows.len()).collect()).unwrap_or_default())
+    }
+}
+
+impl NumericUpDown {
+    /// The number it shows (its words read as a whole number, kept within its range; its least when none).
+    pub fn value(self) -> i32 {
+        let (lo, hi) = with_ctl(self.0, |c| c.range).unwrap_or((0, 100));
+        self.text().trim().parse::<i64>().map(|v| v.clamp(lo as i64, hi as i64) as i32).unwrap_or(lo)
+    }
+    /// Kept within its range.
+    pub fn set_value(self, v: i32) {
+        let (lo, hi) = with_ctl(self.0, |c| c.range).unwrap_or((0, 100));
+        self.set_text(&v.clamp(lo, hi).to_string());
+    }
+    /// Up by one, as its up arrow.
+    pub fn up_button(self) {
+        self.set_value(self.value().saturating_add(1))
+    }
+    /// Down by one, as its down arrow.
+    pub fn down_button(self) {
+        self.set_value(self.value().saturating_sub(1))
+    }
+}
+
 /// A progress bar's or slider's value, kept as 0 to 1 for phai-surface.
 fn number(h: HWND) -> i32 {
     let id = id_of(h);
@@ -626,3 +764,28 @@ impl Timer {
         }
     }
 }
+
+/// What a web page control says on Linux, where no page can be shown yet.
+pub(crate) const NO_PAGE: &str = "This page cannot be shown here yet: Phai's windows on Linux have no web page engine.";
+
+impl WebBrowser {
+    /// The page at `url` asked for: kept (`url`), not shown.
+    pub fn navigate(self, url: &str) {
+        let _ = with_ctl(self.0, |c| c.hint = url.to_string());
+    }
+    /// The page asked for last.
+    pub fn url(self) -> String {
+        with_ctl(self.0, |c| c.hint.clone()).unwrap_or_default()
+    }
+    /// The last message the page sent the program: none, as no page runs.
+    pub fn message(self) -> String {
+        String::new()
+    }
+    pub fn reload(self) {}
+    pub fn go_back(self) {}
+    /// Whether a page is shown and ready: never, here.
+    pub fn ready(self) -> bool {
+        false
+    }
+}
+

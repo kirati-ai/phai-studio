@@ -120,6 +120,10 @@ pub(crate) struct World {
     pub firing: bool,
     /// Events the program's own code raised while its method ran, to run after it.
     pub later: Vec<(u32, String)>,
+    /// Each window's answer, set by [`close_with`].
+    pub results: HashMap<u32, DialogResult>,
+    /// What runs work handed to a window from another thread ([`crate::os::invoke`]), by the window.
+    pub invokers: HashMap<u32, (u64, Box<dyn FnMut(crate::os::invoke::Work) -> Option<crate::os::invoke::Work>>)>,
 }
 
 thread_local! {
@@ -181,17 +185,20 @@ pub fn control(area: HWND, kind: &str, id: &str, class: &str, text: &str, p: Pla
         "edit" | "textarea" | "richtext" | "masked" | "number" => {
             l.edits.insert(id.to_string(), phai_surface::Edit::new(text));
         }
-        "list" | "listbox" | "checkedlist" => {
+        "listbox" | "checkedlist" => {
             l.lists.insert(id.to_string(), phai_surface::List::new(Vec::new()));
         }
         "combo" => {
             l.combos.entry(id.to_string()).or_default();
             l.set_text(id, text);
         }
-        "grid" => {}
+        "grid" | "list" => {}
+        // a web page: what it says on Linux, where none is shown yet
+        "browser" => l.set_text(id, crate::text::t(crate::os::ctl::NO_PAGE)),
         _ => l.set_text(id, text),
     });
-    if kind == "grid" {
+    // a ListView is a grid that cannot be changed
+    if kind == "grid" || kind == "list" {
         crate::os::grid::made(h);
     }
     if kind == "tree" {
@@ -212,7 +219,7 @@ pub fn set_split(h: HWND, vertical: bool, distance: i32, first: &[&str], second:
 
 /// A grid's columns: a heading and a width each (its rows gone).
 pub fn set_columns(h: HWND, columns: &[(&str, i32)]) {
-    if ctl_of(h).is_some_and(|c| c.0 == "grid") {
+    if ctl_of(h).is_some_and(|c| c.0 == "grid" || c.0 == "list") {
         crate::os::grid::set_columns(h, columns);
     }
 }
@@ -290,6 +297,18 @@ pub fn set_tabs(h: HWND, _area: HWND, tabs: &[&str]) {
         l.tabs.insert(id, phai_surface::Tabs { names: tabs.iter().map(|s| s.to_string()).collect(), shown: 0, ..Default::default() });
     });
     show_pages();
+}
+
+/// A tab control's tabs' words again (another language), the page shown kept.
+pub fn set_tab_names(h: HWND, tabs: &[&str]) {
+    let Some((_, id)) = ctl_of(h) else { return };
+    with_live(|l| {
+        if let Some(t) = l.tabs.get_mut(&id) {
+            for (name, words) in t.names.iter_mut().zip(tabs) {
+                *name = words.to_string();
+            }
+        }
+    });
 }
 
 /// Page `page` of tab control `tabs` shown, as a click on its tab: the controls of the other pages hidden.
@@ -475,8 +494,48 @@ pub fn timer(ms: u32, on: bool, f: impl FnMut() + 'static) -> crate::os::ctl::Ti
 }
 
 /// Closes window `root`: the main window closes and the program ends.
-pub fn close(_root: HWND) {
+pub fn close(root: HWND) {
+    // work other threads hand it from now on is refused
+    crate::os::invoke::gone(root);
     quit();
+}
+
+/// The key in `live.text` of the window's title when the program has changed it ([`set_title`]).
+pub(crate) const TITLE: &str = "__title";
+
+/// Sets the window's answer and closes it - a button with a DialogResult, clicked (as on Windows). The main
+/// window closing ends the program.
+pub fn close_with(hwnd: HWND, r: DialogResult) {
+    WORLD.with(|w| {
+        w.borrow_mut().results.insert(hwnd.0, r);
+    });
+    close(hwnd);
+}
+
+/// The answer window `hwnd` gave ([`close_with`]), or `Cancel` when it closed any other way, as on Windows.
+pub fn take_result(hwnd: HWND) -> DialogResult {
+    WORLD.with(|w| w.borrow_mut().results.remove(&hwnd.0)).unwrap_or(DialogResult::Cancel)
+}
+
+/// The words in the window's title bar: what the program set last, else the form's.
+pub fn title(hwnd: HWND) -> String {
+    with_live(|l| l.text.get(TITLE).cloned()).filter(|_| crate::os::host::main_window() == Some(hwnd)).or_else(|| with_ctl(hwnd, |c| c.text.clone())).unwrap_or_default()
+}
+
+/// Changes the words in the window's title bar.
+pub fn set_title(hwnd: HWND, s: &str) {
+    if crate::os::host::main_window() == Some(hwnd) {
+        with_live(|l| l.set_text(TITLE, s));
+    } else {
+        with_ctl(hwnd, |c| c.text = s.to_string());
+    }
+}
+
+/// A second window (a dialog) asked for: on Linux a form has one window yet (docs/linux-plan.md, ล2's
+/// "a second window"), so the person is told so in words, and the program's code goes on as after Cancel.
+/// Its controls are not made: they would take the place of the main window's with the same ids.
+pub fn second_window(title: &str) {
+    message_box(HWND(0), &crate::text::tf("\"{0}\" is not on Linux yet: Phai's windows on Linux show one window at a time for now.", &[&title]), title, MessageBoxButtons::Ok, MessageBoxIcon::Information);
 }
 
 /// The main window is to close.

@@ -15,15 +15,22 @@ pub mod components;
 pub use crate::convert;
 pub mod ctl;
 pub mod device;
+pub mod dialogs;
 #[path = "../../../phai-web/src/events.rs"]
 pub mod events;
 pub mod form;
 pub mod grid;
+pub mod invoke;
+pub mod keys;
 mod host;
 pub mod menu;
 pub mod popup;
 pub use host::{run_with, Os};
 pub mod prelude;
+pub mod props;
+pub mod theme;
 pub mod tree;
 pub use crate::text;
 pub mod win;
+#[cfg(test)]
+mod tests;

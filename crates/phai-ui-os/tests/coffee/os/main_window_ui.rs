@@ -1,5 +1,5 @@
 // Made by Phai Studio from main_window.phf for Linux - do not change this file; change the form.
-// The same MainWindowUi and MainWindowEvents as main_window_ui.rs, drawn by Phai (phai-ui-os).
+// The same MainWindowUi and MainWindowEvents as main_window_ui.rs, drawn by Phai (phai_ui::os).
 
 #![allow(dead_code, unused_imports, unused_variables, unused_mut, clippy::all)]
 
@@ -101,16 +101,23 @@ impl MainWindowUi {
         Self::make(true, events)
     }
 
-    /// Shows this window over the page - as `Show()`.
-    pub fn show<E: MainWindowEvents + 'static>(_owner: HWND, events: E) -> HWND {
-        Self::make(false, events)
+    /// Shows this window beside the main one - as `Show()`. Not on Linux yet: the person is told so.
+    pub fn show<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> HWND {
+        form::second_window(t("ส\u{e31}\u{e48}งกาแฟ"));
+        HWND::default()
     }
 
-    /// Shows this window over the page. A page cannot wait for it: the answer is `None`
-    /// at once, and the window's own buttons do the work.
-    pub fn show_dialog<E: MainWindowEvents + 'static>(_owner: HWND, events: E) -> form::DialogResult {
-        Self::make(false, events);
-        form::DialogResult::None
+    /// Shows this window over its owner and waits - as `ShowDialog()`. Not on Linux yet: the person is
+    /// told so, and the answer is `Cancel`, as a window closed without an answer.
+    pub fn show_dialog<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> form::DialogResult {
+        form::second_window(t("ส\u{e31}\u{e48}งกาแฟ"));
+        form::DialogResult::Cancel
+    }
+
+    /// As [`Self::show_dialog`], `events` given back when the window has closed. Not on Linux yet.
+    pub fn show_dialog_for<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> (form::DialogResult, Option<E>) {
+        form::second_window(t("ส\u{e31}\u{e48}งกาแฟ"));
+        (form::DialogResult::Cancel, None)
     }
 
     /// Closes the window.
@@ -144,6 +151,53 @@ impl MainWindowUi {
 
     pub fn confirm(&self, text: &str) -> bool {
         form::message_box(self.hwnd, text, &t("ส\u{e31}\u{e48}งกาแฟ"), form::MessageBoxButtons::YesNo, form::MessageBoxIcon::Question) == form::DialogResult::Yes
+    }
+
+    /// The words in the window's title bar.
+    pub fn title(&self) -> String {
+        form::title(self.hwnd)
+    }
+
+    /// Changes the words in the window's title bar.
+    pub fn set_title(&self, s: &str) {
+        form::set_title(self.hwnd, s)
+    }
+
+    /// A handle other threads use to run work on this window's thread - [`Self::begin_invoke`].
+    pub fn invoker(&self) -> phai_ui::invoke::Invoker {
+        phai_ui::invoke::Invoker::new(self.hwnd)
+    }
+
+    /// From any thread: `f` runs on the window's thread with the program and the controls, soon; returns at once - WinForms' BeginInvoke. `false` when the window is gone.
+    pub fn begin_invoke<E: MainWindowEvents + 'static>(inv: phai_ui::invoke::Invoker, f: impl FnOnce(&mut E, &MainWindowUi) + Send + 'static) -> bool {
+        inv.post(Box::new(move |e, ui| {
+            if let (Some(e), Some(ui)) = (e.downcast_mut::<E>(), ui.downcast_ref::<MainWindowUi>()) {
+                f(e, ui);
+            }
+        }))
+    }
+
+    /// As [`Self::begin_invoke`], waiting until `f` has run - WinForms' Invoke.
+    pub fn invoke<E: MainWindowEvents + 'static>(inv: phai_ui::invoke::Invoker, f: impl FnOnce(&mut E, &MainWindowUi) + Send + 'static) {
+        inv.send(Box::new(move |e, ui| {
+            if let (Some(e), Some(ui)) = (e.downcast_mut::<E>(), ui.downcast_ref::<MainWindowUi>()) {
+                f(e, ui);
+            }
+        }))
+    }
+
+    /// Every word again in the language now chosen - after `phai_ui::text::set_thai`: the title, the
+    /// controls' words, the tabs and the hints (the menus keep theirs until the window opens again).
+    pub fn relabel(&self) {
+        form::set_title(self.hwnd, t("ส\u{e31}\u{e48}งกาแฟ"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.hello.hwnd()), t("สว\u{e31}สด\u{e35} เล\u{e37}อกกาแฟของค\u{e38}ณ"));
+        form::set_placeholder(self.name.hwnd(), t("ช\u{e37}\u{e48}อของค\u{e38}ณ"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.hot.hwnd()), t("ร\u{e49}อน"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.iced.hwnd()), t("เย\u{e47}น"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.sweet.hwnd()), t("หวานน\u{e49}อย"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.order.hwnd()), t("ส\u{e31}\u{e48}งเลย"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.clear.hwnd()), t("ล\u{e49}าง"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.status.hwnd()), t("พร\u{e49}อม"));
     }
 
     fn make<E: MainWindowEvents + 'static>(main: bool, events: E) -> HWND {
@@ -194,6 +248,16 @@ impl MainWindowUi {
         form::on(ui.clear.hwnd(), "click", call(&me, |e: &mut E, ui: &MainWindowUi| e.clear_clicked(ui)));
         let host = Rc::new(RefCell::new(Host { ui, events }));
         let _ = me.set(Rc::downgrade(&host));
+        {
+            let me = me.clone();
+            phai_ui::invoke::serve(hwnd, move |work: phai_ui::invoke::Work| {
+                let Some(h) = me.get().and_then(|w| w.upgrade()) else { return None };
+                let Ok(mut h) = h.try_borrow_mut() else { return Some(work) };
+                let Host { ui, events } = &mut *h;
+                work(events, ui);
+                None
+            });
+        }
         {
             let mut h = host.borrow_mut();
             let Host { ui, events } = &mut *h;

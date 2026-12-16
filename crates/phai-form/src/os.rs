@@ -39,6 +39,8 @@ pub fn on_os(kind: Kind) -> bool {
             | Kind::Grid
             | Kind::Tree
             | Kind::Split
+            | Kind::List
+            | Kind::Browser
     )
 }
 
@@ -125,6 +127,23 @@ id = "status"
 text = "Ready"
 bounds = [0, 0, 0, 26]
 dock = "bottom"
+
+[[control]]
+kind = "tabs"
+id = "pages"
+bounds = [320, 140, 70, 60]
+tabs = ["Browse", "SQL"]
+
+[[control]]
+kind = "list"
+id = "slots"
+bounds = [320, 0, 70, 60]
+columns = [["Name", 120], ["Kind", 80]]
+
+[[control]]
+kind = "browser"
+id = "page"
+bounds = [320, 70, 70, 60]
 "#;
 
     /// phai-ui-os's test forms: their Linux code is what this writer writes now. `PHAI_BLESS=1` writes it
@@ -174,7 +193,28 @@ dock = "bottom"
         assert!(code.contains("phai_ui::menu::set_item_checked(hwnd, \"wrap\", true);") && code.contains("phai_ui::menu::set_item_enabled(hwnd, \"save\", false);"), "{code}");
         assert!(code.contains("            toolbar,"));
         assert!(code.contains("\"save\" => e.save(ui),"), "its button's method");
-        assert!(left_out(&f).is_empty());
+        assert!(left_out(&f).is_empty(), "a ListView and a web page too: {:?}", left_out(&f));
+        // what a Windows form's Ui has beyond the web's, the same on Linux (Phai DB Studio's windows, 2026-12-17)
+        for has in [
+            "pub fn title(&self) -> String {",
+            "pub fn set_title(&self, s: &str) {",
+            "pub fn set_item_text(&self, item: &str, text: &str) {",
+            "pub fn invoker(&self) -> phai_ui::invoke::Invoker {",
+            "pub fn begin_invoke<E: MainWindowEvents + 'static>(inv: phai_ui::invoke::Invoker, f: impl FnOnce(&mut E, &MainWindowUi) + Send + 'static) -> bool {",
+            "pub fn invoke<E: MainWindowEvents + 'static>(inv: phai_ui::invoke::Invoker, f: impl FnOnce(&mut E, &MainWindowUi) + Send + 'static) {",
+            "phai_ui::invoke::serve(hwnd, move |work: phai_ui::invoke::Work| {",
+            "pub fn relabel(&self) {",
+            "form::set_tab_names(self.pages.hwnd(), &[t(\"Browse\"), t(\"SQL\")]);",
+            "phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.ok.hwnd()), t(\"OK\"));",
+            "pub fn show_tabs_pages(&self, on: bool) {",
+            "pub fn show_dialog_for<E: MainWindowEvents + 'static>(_owner: HWND, _events: E) -> (form::DialogResult, Option<E>) {",
+            "pub slots: phai_ui::ctl::ListView,",
+            "pub page: phai_ui::ctl::WebBrowser,",
+        ] {
+            assert!(code.contains(has), "{has}\n{code}");
+        }
+        // a second window is told, not made over the main one
+        assert_eq!(code.matches("form::second_window(t(\"My app\"));").count(), 3, "show, show_dialog, show_dialog_for");
         // the web's own code is as it was
         let web = crate::web::generate(&f);
         assert!(web.contains("on a web page") && !web.contains("form::run();") && web.contains("phai_ui::menu::menu_bar"));

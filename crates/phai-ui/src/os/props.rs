@@ -1,0 +1,23 @@
+//! A control's properties set by name, as `crate::props` on Windows: those a program's code calls on Linux.
+
+use crate::os::win::HWND;
+
+/// While it lives, the program is busy: on Windows the mouse shows the wait cursor. A drawn window draws its
+/// own pointer and keeps drawing while the program works on its own thread, so nothing changes here; the
+/// same guard, so a program's code is the same.
+pub struct Busy(());
+
+/// The program is busy until the guard is dropped (`let _busy = phai_ui::props::busy();`).
+pub fn busy() -> Busy {
+    Busy(())
+}
+
+/// Whether a grid's rows copied (Ctrl+C, `copy_rows`) begin with its headings.
+pub fn copy_headers(h: HWND, on: bool) {
+    crate::os::grid::set_copy_headers(h, on);
+}
+
+/// The hint a text box shows while it is empty (PlaceholderText).
+pub fn placeholder(h: HWND, hint: &str) {
+    crate::os::form::set_placeholder(h, hint);
+}

@@ -243,3 +243,9 @@ pub enum EditOn {
     /// F2 (or Enter on a row) only.
     F2,
 }
+
+/// Whether a cell's words say yes: `1`, `true`, `yes`, `y`, `on`, `✓` (a check column's tick). Lifted from
+/// grid.rs (2026-12-17) so a grid on Linux reads its ticks the same way.
+pub fn truthy(s: &str) -> bool {
+    matches!(s.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "y" | "t" | "on" | "✓")
+}

@@ -21,7 +21,11 @@ pub(crate) fn surface_kind(kind: &str) -> Option<(Kind, &'static str)> {
         "edit" | "masked" | "number" => (Kind::Edit, ""),
         "textarea" | "richtext" => (Kind::Text, ""),
         "checkbox" | "radio" => (Kind::Check, ""),
-        "list" | "listbox" | "checkedlist" => (Kind::List, ""),
+        "listbox" | "checkedlist" => (Kind::List, ""),
+        // ListView: a grid that cannot be changed ([`crate::os::grid`])
+        "list" => (Kind::List, ""),
+        // WebBrowser: its words say no page is shown here yet
+        "browser" => (Kind::Label, "dim"),
         "combo" => (Kind::Combo, ""),
         "group" => (Kind::Panel, "card"),
         "panel" | "flow" | "table" => (Kind::Panel, ""),
@@ -65,7 +69,9 @@ pub(crate) fn anchor_bits(words: &str) -> u8 {
 pub(crate) fn places(ctls: &[&Ctl], size: (i32, i32)) -> Vec<([i32; 4], u8)> {
     let mut rest = [0, 0, size.0, size.1];
     let mut out: Vec<([i32; 4], u8)> = ctls.iter().map(|c| ([c.place.x, c.place.y, c.place.w, c.place.h], anchor_bits(c.place.anchor))).collect();
-    for (i, c) in ctls.iter().enumerate() {
+    // the toolbar takes the top edge first, as Windows' docked toolbar: what docks or fills is under it
+    let order = ctls.iter().enumerate().filter(|(_, c)| c.kind == "toolbar").chain(ctls.iter().enumerate().filter(|(_, c)| c.kind != "toolbar"));
+    for (i, c) in order {
         let (w, h) = (c.place.w.max(0), c.place.h.max(0));
         let [x, y, rw, rh] = rest;
         out[i] = match c.place.dock {
@@ -119,8 +125,10 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
         let size = (window.place.w, window.place.h);
         let top = if bar.is_some() { crate::os::menu::BAR_H } else { 0 };
         let tools = main_window().map(crate::os::menu::tools).unwrap_or_default();
-        let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && surface_kind(&c.kind).is_some()).collect();
+        // the toolbar is in the layout (it takes its room) and drawn as its buttons below
+        let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && (surface_kind(&c.kind).is_some() || c.kind == "toolbar")).collect();
         let at = places(&mine, size);
+        let (mine, at): (Vec<&Ctl>, Vec<([i32; 4], u8)>) = mine.into_iter().zip(at).filter(|(c, _)| c.kind != "toolbar").unzip();
         let mut controls: Vec<Control<'static>> = Vec::new();
         if let Some(bar) = &bar {
             // `m0 | ไฟล์`: each title's name (what `menu_named` is asked) and its words
@@ -153,6 +161,28 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
             let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
             Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: 0, bold: false, on_click: "" }
         }));
+        // a split docked elsewhere than it was designed (under the toolbar, beside a docked panel): the
+        // controls in its panes, placed as designed, go with it, as they do on Windows inside its panes
+        if let Some(live) = &w.live {
+            let design: std::collections::HashMap<&str, (i32, i32)> = mine.iter().map(|c| (c.id.as_str(), (c.place.x, c.place.y + top))).collect();
+            let mut shift: std::collections::HashMap<String, (i32, i32)> = std::collections::HashMap::new();
+            for c in &controls {
+                let (Some(s), Some(&(x, y))) = (live.splits.get(c.id), design.get(c.id)) else { continue };
+                let d = (c.bounds[0] - x, c.bounds[1] - y);
+                if d != (0, 0) {
+                    for m in s.first.iter().chain(&s.second) {
+                        let e = shift.entry(m.clone()).or_default();
+                        *e = (e.0 + d.0, e.1 + d.1);
+                    }
+                }
+            }
+            for c in controls.iter_mut() {
+                if let Some(&(dx, dy)) = shift.get(c.id) {
+                    c.bounds[0] += dx;
+                    c.bounds[1] += dy;
+                }
+            }
+        }
         // the toolbar over the controls: drawn last, it is what a click there reaches
         controls.extend(row);
         let form = Form { name: leak(&window.id), title: leak(&window.text), size: [size.0, size.1 + top], controls: Box::leak(controls.into_boxed_slice()) };
@@ -231,7 +261,10 @@ pub(crate) fn serve(ev: Ev) -> Did {
         },
         Ev::Chose(id) => {
             if let Some(h) = handle_of(&id) {
-                if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "grid") {
+                if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "list") {
+                    // a ListView's row chosen: its SelectedIndexChanged, the form's on_select (`click`)
+                    fire(h, "click");
+                } else if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "grid") {
                     // a grid's SelectionChanged; its detail grids follow the row chosen
                     crate::os::grid::follow_master(h);
                     fire(h, "select");
@@ -296,7 +329,7 @@ pub(crate) fn serve(ev: Ev) -> Did {
             }
         }
     }
-    let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running));
+    let busy = WORLD.with(|w| w.borrow().timers.iter().any(|t| t.running)) || crate::os::invoke::waiting();
     let quit = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().quit));
     let bar = main_window().and_then(crate::os::menu::bar_if_changed);
     Did { ran, busy, quit, opened, bar }
@@ -337,7 +370,8 @@ fn clicked(id: &str) {
 
 /// What was to run once the window is shown, then the timers due; true when anything ran.
 fn tick() -> bool {
-    let mut ran = false;
+    // work other threads handed the window (begin_invoke), in its order
+    let mut ran = crate::os::invoke::run_waiting();
     let after: Vec<Box<dyn FnOnce()>> = WORLD.with(|w| std::mem::take(&mut w.borrow_mut().after_shown));
     if !after.is_empty() {
         after.into_iter().for_each(|f| f());
@@ -645,6 +679,10 @@ impl crate::drawn::Program for Os {
     fn busy(&self) -> bool {
         // a timer running wants the window to come back soon
         self.busy
+    }
+    fn title(&self) -> Option<String> {
+        // the title the program set (`set_title`), when it set one
+        self.live.text.get(crate::os::form::TITLE).cloned()
     }
     fn menu(&mut self, id: &str) {
         self.send(Ev::Menu(id.to_string()));

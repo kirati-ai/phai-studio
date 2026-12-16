@@ -138,6 +138,47 @@ pub fn set_item_checked(window: HWND, id: &str, on: bool) {
     });
 }
 
+/// Item `id`'s words changed (its menu item; a toolbar button of the same id shows them too). Words are kept
+/// once each, however often they are set (a program setting the same few words again grows nothing).
+pub fn set_item_text(window: HWND, id: &str, text: &str) {
+    thread_local! {
+        static WORDS: RefCell<std::collections::HashSet<&'static str>> = RefCell::new(std::collections::HashSet::new());
+    }
+    let words: &'static str = WORDS.with(|w| {
+        let mut w = w.borrow_mut();
+        match w.get(text) {
+            Some(s) => *s,
+            None => {
+                let s: &'static str = Box::leak(text.to_string().into_boxed_str());
+                w.insert(s);
+                s
+            }
+        }
+    });
+    fn rename(items: &mut [Item], id: &str, words: &'static str) {
+        for it in items {
+            if it.id == id {
+                it.label = words;
+            }
+            rename(&mut it.items, id, words);
+        }
+    }
+    MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        for (_, menus, _) in m.bars.iter_mut().filter(|(w, _, _)| *w == window) {
+            for menu in menus.iter_mut() {
+                rename(&mut menu.items, id, words);
+            }
+        }
+        for (_, tools, _) in m.tools.iter_mut().filter(|(w, _, _)| *w == window) {
+            for t in tools.iter_mut().filter(|t| t.id == id) {
+                t.label = words;
+            }
+        }
+        m.dirty = true;
+    });
+}
+
 /// Item `id` usable or greyed.
 pub fn set_item_enabled(window: HWND, id: &str, on: bool) {
     MENUS.with(|m| {
@@ -149,7 +190,7 @@ pub fn set_item_enabled(window: HWND, id: &str, on: bool) {
 
 /// The window's toolbar across the top of its controls' area (`height` the designer's): `chosen` is given
 /// the id of the button clicked. Its handle is the window's (its buttons are the window's items).
-pub fn toolbar(window: HWND, _area: HWND, tools: Vec<Tool>, _height: i32, chosen: impl FnMut(&String) + 'static) -> HWND {
+pub fn toolbar(window: HWND, area: HWND, tools: Vec<Tool>, height: i32, chosen: impl FnMut(&String) + 'static) -> HWND {
     MENUS.with(|m| {
         let mut m = m.borrow_mut();
         for t in &tools {
@@ -159,8 +200,15 @@ pub fn toolbar(window: HWND, _area: HWND, tools: Vec<Tool>, _height: i32, chosen
         m.tools.push((window, tools, Rc::new(RefCell::new(chosen))));
         m.dirty = true;
     });
-    window
+    // the toolbar a control of its own, not drawn as one (its buttons are): `win::show(ui.toolbar, false)`
+    // hides its buttons, as Windows hides its toolbar, and never the window
+    let within = crate::os::form::with_ctl(window, |c| (c.place.w, c.place.h)).unwrap_or((800, 600));
+    let place = crate::os::form::Place { x: 0, y: 0, w: within.0, h: height, anchor: "", dock: "top", within, phone: "read" };
+    crate::os::form::control(area, "toolbar", TOOLBAR, "", "", place)
 }
+
+/// The id of a window's toolbar among its controls (hidden: its buttons are).
+pub const TOOLBAR: &str = "__toolbar";
 
 /// The toolbar's buttons of `window`, as the form has them.
 pub(crate) fn tools(window: HWND) -> Vec<Tool> {
@@ -203,8 +251,14 @@ pub(crate) fn tool_states(window: HWND, live: &mut phai_surface::Live) {
     MENUS.with(|m| {
         let m = m.borrow();
         let Some((_, tools, _)) = m.tools.iter().find(|(w, _, _)| *w == window) else { return };
+        let shown = !live.hidden.contains(TOOLBAR);
         for t in tools {
             let id = format!("{TOOL}{}", t.id);
+            if shown {
+                live.hidden.remove(&id);
+            } else {
+                live.hidden.insert(id.clone());
+            }
             let (checked, usable) = m.items.get(&(window.0, t.id.to_string())).copied().unwrap_or((false, true));
             if t.toggle && checked {
                 live.checked.insert(id.clone());

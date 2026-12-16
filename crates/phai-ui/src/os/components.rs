@@ -250,3 +250,30 @@ mod tests {
         assert_eq!(with_extension(PathBuf::from("a.md"), "csv", Some(&k)), PathBuf::from("a.md"), "one given is kept");
     }
 }
+
+/// WinForms' ColorDialog: a colour asked for, as `#rrggbb`. Phai's own box over the window: the colour's
+/// words typed (any CSS colour: `#2563eb`, `rgb(37 99 235)`, `teal`), read as the theme reads them; words
+/// that are no colour are asked for again. A picker of swatches is still to come.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ColorDialog {
+    pub owner: HWND,
+}
+
+impl ColorDialog {
+    pub fn new(owner: HWND) -> ColorDialog {
+        ColorDialog { owner }
+    }
+    /// The colour chosen, as `#rrggbb`, starting at `start` (any CSS colour, or empty); `None` on Cancel.
+    pub fn show_dialog(&self, start: &str) -> Option<String> {
+        let mut words = phai_theme::parse_color(start).map(|c| c.hex()).unwrap_or_default();
+        // a person who keeps typing what is no colour is asked again, a few times, then it is Cancel
+        for _ in 0..8 {
+            words = crate::os::form::input_box(crate::text::t("Colour (#rrggbb, or its name)"), &words)?;
+            if let Some(c) = phai_theme::parse_color(words.trim()) {
+                return Some(c.hex());
+            }
+        }
+        None
+    }
+}
+

@@ -43,6 +43,8 @@ required-features = ["shot"]
 phai-gzip = { path = "../phai-gzip" }
 # Pictures read (PictureBox, every format, the same pixels on every OS) and PNG written (shot.rs, drawn/).
 phai-image = { path = "../phai-image" }
+# Themes as CSS: the sheet reader shared with phai-surface (forms for Phai OS), on every system.
+phai-theme = { path = "../phai-theme" }
 phai-surface = { path = "../phai-surface", optional = true }
 phai-icon = { path = "../phai-icon", optional = true }
 # What the drawn forms still take from phai-os (Phai OS's painter and fonts, Wayland's wire, keyboard layouts):
@@ -55,8 +57,6 @@ phai-input = { path = "../../../phai-os/crates/phai-input", optional = true }
 [target.'cfg(windows)'.dependencies]
 # How a chart is laid out and drawn - the same drawing as phai-web's.
 phai-chart = { path = "../phai-chart" }
-# Themes as CSS: the sheet reader shared with phai-surface (forms for Phai OS).
-phai-theme = { path = "../phai-theme" }
 # Numbers in a counter style (๑ ๒ ๓, ก ข ค, i ii iii): a report's {page:thai}.
 phai-counter = { path = "../phai-counter" }
 # The browser control's page drawn by Phai's own engine (Phai Web Runtime, installed once): no
