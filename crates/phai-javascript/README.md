@@ -2,8 +2,10 @@
 
 Phai's own JavaScript engine, written from ECMA-262 (the ECMAScript Language Specification, current
 edition: ES2026 with explicit resource management) and nothing else: no code from another engine,
-no dependencies. Its plan is phai-browser's `docs/blueprint-rust.md`, บ4 (จ0-จ8). This crate is
-**จ0, the reader of code**:
+no dependencies. Its plan is phai-browser's `docs/blueprint-rust.md`, บ4 (จ0-จ8). Done so far:
+**จ0, the reader of code**, and **จ1, the values it runs on** (below).
+
+## จ0: reading code
 
 - `lexer`: chapter 12. Unicode identifiers (ID_Start / ID_Continue, `\u` escapes), every numeric
   literal (decimal, `0x` `0o` `0b`, legacy octal, `08`, separators `1_000`, BigInt `1n`), strings
@@ -34,6 +36,36 @@ let err = parse_module("let await;", &ParseOptions::default()).unwrap_err();
 `ParseOptions`: `strict` (start in strict mode code), `annex_b` (on by default: a web browser host),
 `max_stack_bytes` (how much stack the parser may use before it ends in a SyntaxError "nested too
 deeply"; 384 KiB by default, safe on a 1 MiB thread).
+
+## จ1: values, objects, shapes and the collector (`runtime`)
+
+- `gc`: one heap of cells (strings, symbols, BigInts, objects, shapes) reached by handles: a slot's
+  index and its generation, plain `Copy` data, so the engine has no `unsafe`; a handle to a freed
+  slot is caught. Mark and sweep, only at safe points (`Agent::maybe_collect(roots)`), so code between
+  two safe points may keep handles in Rust locals; `Heap::add_root` for embedders. Marking uses a work
+  list, not recursion. Interned strings and shape transitions are weak.
+- `string`: String values (6.1.4) as Latin-1 or UTF-16 code units (lone surrogates kept); `+` makes a
+  rope, flattened when read, so `s += x` in a loop is linear; at most 2^30 - 2 units (then an error).
+  Property-key strings are interned, so keys compare by handle.
+- `value`: `Value` (6.1, 16 bytes) and `PropertyKey`: array indices as numbers (`"5"` and `5` are one
+  key), other strings interned, symbols.
+- `number`: Number operations (6.1.6.1: `**`, `%`, shifts, bitwise, sameValue...), ToInt32 and the
+  other integer conversions (7.1.5-7.1.12, 7.1.20), StringToNumber (7.1.4.1.1).
+- `bigint`: the BigInt type's arithmetic (6.1.6.2), StringToBigInt (7.1.14).
+- `shape`, `object`: an object's named properties are values plus a shape shared by objects built
+  alike (a tree of transitions); past 64 properties, after a delete or a change of attributes, the
+  object has its own ordered dictionary. Indexed properties are a dense vector (holes allowed) or a
+  sparse map (far indices, other attributes), never 4 billion slots for `a[4e9]`.
+- `ops`: the internal methods (10.1 ordinary objects: [[GetPrototypeOf]] ... [[OwnPropertyKeys]],
+  ValidateAndApplyPropertyDescriptor; 10.4.2 Array exotic objects with ArraySetLength) and the
+  operations on objects of 7.3 (CreateDataProperty, DefinePropertyOrThrow, GetMethod,
+  SetIntegrityLevel, ArrayCreate, LengthOfArrayLike...). Walks along prototype chains are loops.
+- `convert`: ToPrimitive, ToBoolean, ToNumeric, ToNumber, ToBigInt, ToString, ToPropertyKey (7.1),
+  SameValue, IsStrictlyEqual, IsLooselyEqual, IsLessThan (7.2).
+- `agent`: the agent and its realm: well-known symbols, the bare intrinsic prototypes the methods
+  need, built-in functions written in Rust (`new_native_function`; getters and setters run through
+  them), Call and Construct, thrown errors (`type_error`, `range_error`). Built-ins calling one
+  another past 2000 deep end in a RangeError, not a stack overflow.
 
 ## Safe on any input
 

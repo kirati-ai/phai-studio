@@ -1,0 +1,386 @@
+//! Objects (6.1.7) and their storage: named properties in a shape or a dictionary, indexed
+//! properties in a dense vector or a sparse map. The internal methods of ordinary objects (10.1)
+//! and of Array exotic objects (10.4.2) are in [`super::ops`]; this file keeps the storage.
+
+use std::collections::{BTreeMap, HashMap};
+
+use super::agent::NativeFn;
+use super::gc::{Cell, Handle, Heap, ObjRef, ShapeRef};
+use super::shape::{Attrs, MAX_SHAPED};
+use super::value::{PropertyKey, Value};
+
+/// What a property holds: a value, or a getter and a setter (undefined when `None`).
+#[derive(Clone, Copy, Debug)]
+pub enum PropValue {
+    Data(Value),
+    Accessor { get: Option<ObjRef>, set: Option<ObjRef> },
+}
+
+impl PropValue {
+    fn trace(&self, out: &mut Vec<Handle>) {
+        match self {
+            PropValue::Data(v) => v.trace(out),
+            PropValue::Accessor { get, set } => {
+                if let Some(g) = get {
+                    out.push(g.0);
+                }
+                if let Some(s) = set {
+                    out.push(s.0);
+                }
+            }
+        }
+    }
+}
+
+/// Named properties.
+pub(crate) enum Props {
+    /// The keys and attributes in a shared shape, the values here (slot i = the shape's i-th key).
+    Shaped { shape: ShapeRef, values: Vec<PropValue> },
+    /// An object's own table: it has many properties, or deleted or reshaped one.
+    Dict(Dict),
+}
+
+/// An insertion-ordered table: entries in the order added, a map from key to entry.
+#[derive(Default)]
+pub(crate) struct Dict {
+    entries: Vec<Option<(PropertyKey, Attrs, PropValue)>>,
+    index: HashMap<PropertyKey, usize>,
+    holes: usize,
+}
+
+impl Dict {
+    fn get(&self, k: PropertyKey) -> Option<(Attrs, PropValue)> {
+        let i = *self.index.get(&k)?;
+        self.entries[i].map(|(_, a, v)| (a, v))
+    }
+
+    fn set(&mut self, k: PropertyKey, a: Attrs, v: PropValue) {
+        match self.index.get(&k) {
+            Some(&i) => self.entries[i] = Some((k, a, v)),
+            None => {
+                self.index.insert(k, self.entries.len());
+                self.entries.push(Some((k, a, v)));
+            }
+        }
+    }
+
+    fn remove(&mut self, k: PropertyKey) {
+        if let Some(i) = self.index.remove(&k) {
+            self.entries[i] = None;
+            self.holes += 1;
+            if self.holes > 16 && self.holes * 2 > self.entries.len() {
+                self.entries.retain(|e| e.is_some());
+                self.holes = 0;
+                self.index.clear();
+                for (i, e) in self.entries.iter().enumerate() {
+                    self.index.insert(e.unwrap().0, i);
+                }
+            }
+        }
+    }
+
+    fn keys(&self) -> impl Iterator<Item = PropertyKey> + '_ {
+        self.entries.iter().flatten().map(|e| e.0)
+    }
+
+    fn len(&self) -> usize {
+        self.index.len()
+    }
+}
+
+/// Indexed properties (keys that are array indices).
+pub(crate) enum Elements {
+    /// Writable, enumerable, configurable data at each index; `None` is a hole (no property).
+    Dense(Vec<Option<Value>>),
+    /// Any attributes, any spread.
+    Sparse(BTreeMap<u32, (Attrs, PropValue)>),
+}
+
+/// A dense vector may grow to hold index `i` when it is at most this far past its end.
+const DENSE_GAP: usize = 1024;
+
+/// What kind of object: ordinary, or an exotic kind with internal slots of its own.
+pub enum ObjectKind {
+    Ordinary,
+    /// An Array exotic object (10.4.2): its "length" lives here, not among the properties.
+    Array {
+        length: u32,
+        length_writable: bool,
+    },
+    /// A built-in function object (10.3), written in Rust.
+    Native(NativeFunction),
+    /// An Error instance ([[ErrorData]], 20.5.1.1).
+    Error,
+}
+
+/// A built-in function: its steps, and whether it is a constructor.
+#[derive(Clone, Copy)]
+pub struct NativeFunction {
+    pub call: NativeFn,
+    pub constructor: bool,
+}
+
+pub struct ObjectData {
+    pub(crate) proto: Option<ObjRef>,
+    pub(crate) extensible: bool,
+    pub(crate) props: Props,
+    pub(crate) elements: Elements,
+    pub kind: ObjectKind,
+}
+
+impl ObjectData {
+    /// Whether this is an Array exotic object.
+    pub fn kind_is_array(&self) -> bool {
+        matches!(self.kind, ObjectKind::Array { .. })
+    }
+
+    pub(crate) fn trace(&self, out: &mut Vec<Handle>) {
+        if let Some(p) = self.proto {
+            out.push(p.0);
+        }
+        match &self.props {
+            Props::Shaped { shape, values } => {
+                out.push(shape.0);
+                for v in values {
+                    v.trace(out);
+                }
+            }
+            Props::Dict(d) => {
+                for (k, _, v) in d.entries.iter().flatten() {
+                    k.trace(out);
+                    v.trace(out);
+                }
+            }
+        }
+        match &self.elements {
+            Elements::Dense(v) => {
+                for x in v.iter().flatten() {
+                    x.trace(out);
+                }
+            }
+            Elements::Sparse(m) => {
+                for (_, v) in m.values() {
+                    v.trace(out);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn owned_bytes(&self) -> usize {
+        let props = match &self.props {
+            Props::Shaped { values, .. } => values.capacity() * 24,
+            Props::Dict(d) => d.entries.capacity() * 40 + d.index.capacity() * 32,
+        };
+        let elements = match &self.elements {
+            Elements::Dense(v) => v.capacity() * 16,
+            Elements::Sparse(m) => m.len() * 48,
+        };
+        props + elements
+    }
+}
+
+impl Heap {
+    pub(crate) fn alloc_object(&mut self, proto: Option<ObjRef>, shape: ShapeRef, kind: ObjectKind) -> ObjRef {
+        ObjRef(self.alloc(Cell::Object(ObjectData {
+            proto,
+            extensible: true,
+            props: Props::Shaped { shape, values: Vec::new() },
+            elements: Elements::Dense(Vec::new()),
+            kind,
+        })))
+    }
+
+    pub fn obj(&self, o: ObjRef) -> &ObjectData {
+        match self.cell(o.0) {
+            Cell::Object(d) => d,
+            _ => panic!("not an object"),
+        }
+    }
+
+    pub fn obj_mut(&mut self, o: ObjRef) -> &mut ObjectData {
+        match self.cell_mut(o.0) {
+            Cell::Object(d) => d,
+            _ => panic!("not an object"),
+        }
+    }
+
+    /// The own property `key` as stored (an Array's "length" is not stored: see ops.rs).
+    pub(crate) fn own_raw(&self, o: ObjRef, key: PropertyKey) -> Option<(Attrs, PropValue)> {
+        let d = self.obj(o);
+        match key {
+            PropertyKey::Index(i) => match &d.elements {
+                Elements::Dense(v) => {
+                    v.get(i as usize).copied().flatten().map(|x| (Attrs::DEFAULT, PropValue::Data(x)))
+                }
+                Elements::Sparse(m) => m.get(&i).copied(),
+            },
+            _ => match &d.props {
+                Props::Shaped { shape, values } => {
+                    let (slot, attrs) = self.shape_find(*shape, key)?;
+                    Some((attrs, values[slot as usize]))
+                }
+                Props::Dict(t) => t.get(key),
+            },
+        }
+    }
+
+    /// Stores `key` with `attrs` and `value`, adding it or replacing what is there.
+    pub(crate) fn own_put(&mut self, o: ObjRef, key: PropertyKey, attrs: Attrs, value: PropValue) {
+        if let PropertyKey::Index(i) = key {
+            return self.put_element(o, i, attrs, value);
+        }
+        let existing = match &self.obj(o).props {
+            Props::Shaped { shape, .. } => self.shape_find(*shape, key),
+            Props::Dict(_) => None,
+        };
+        let d = self.obj(o);
+        match (&d.props, existing) {
+            (Props::Shaped { .. }, Some((slot, a))) if a == attrs => {
+                let Props::Shaped { values, .. } = &mut self.obj_mut(o).props else { unreachable!() };
+                values[slot as usize] = value;
+            }
+            (Props::Shaped { .. }, Some(_)) => {
+                // Attributes change: the object leaves the shape tree.
+                self.to_dict(o);
+                self.own_put(o, key, attrs, value);
+            }
+            (Props::Shaped { shape, values }, None) => {
+                if values.len() as u32 >= MAX_SHAPED {
+                    self.to_dict(o);
+                    return self.own_put(o, key, attrs, value);
+                }
+                let next = self.shape_with(*shape, key, attrs);
+                let Props::Shaped { shape, values } = &mut self.obj_mut(o).props else { unreachable!() };
+                *shape = next;
+                values.push(value);
+            }
+            (Props::Dict(_), _) => {
+                let Props::Dict(t) = &mut self.obj_mut(o).props else { unreachable!() };
+                t.set(key, attrs, value);
+            }
+        }
+    }
+
+    /// Removes own property `key` (it may be absent).
+    pub(crate) fn own_remove(&mut self, o: ObjRef, key: PropertyKey) {
+        if let PropertyKey::Index(i) = key {
+            match &mut self.obj_mut(o).elements {
+                Elements::Dense(v) => {
+                    if let Some(x) = v.get_mut(i as usize) {
+                        *x = None;
+                    }
+                    while matches!(v.last(), Some(None)) {
+                        v.pop();
+                    }
+                }
+                Elements::Sparse(m) => {
+                    m.remove(&i);
+                }
+            }
+            return;
+        }
+        if matches!(self.obj(o).props, Props::Shaped { .. }) {
+            if self.own_raw(o, key).is_none() {
+                return;
+            }
+            self.to_dict(o);
+        }
+        let Props::Dict(t) = &mut self.obj_mut(o).props else { unreachable!() };
+        t.remove(key);
+    }
+
+    /// Moves an object's named properties out of its shape into a dictionary of its own.
+    fn to_dict(&mut self, o: ObjRef) {
+        let Props::Shaped { shape, .. } = &self.obj(o).props else { return };
+        let entries = self.shape_entries(*shape);
+        let Props::Shaped { values, .. } = std::mem::replace(&mut self.obj_mut(o).props, Props::Dict(Dict::default()))
+        else {
+            unreachable!()
+        };
+        let Props::Dict(t) = &mut self.obj_mut(o).props else { unreachable!() };
+        for ((k, a), v) in entries.into_iter().zip(values) {
+            t.set(k, a, v);
+        }
+    }
+
+    fn put_element(&mut self, o: ObjRef, i: u32, attrs: Attrs, value: PropValue) {
+        let dense_ok = attrs == Attrs::DEFAULT && matches!(value, PropValue::Data(_));
+        let d = self.obj_mut(o);
+        if let Elements::Dense(v) = &mut d.elements {
+            let i = i as usize;
+            if dense_ok && i <= v.len() + DENSE_GAP.max(v.len()) {
+                let PropValue::Data(x) = value else { unreachable!() };
+                if i >= v.len() {
+                    v.resize(i + 1, None);
+                }
+                v[i] = Some(x);
+                return;
+            }
+            // To sparse: keep what is there.
+            let mut m = BTreeMap::new();
+            for (j, x) in v.iter().enumerate() {
+                if let Some(x) = x {
+                    m.insert(j as u32, (Attrs::DEFAULT, PropValue::Data(*x)));
+                }
+            }
+            d.elements = Elements::Sparse(m);
+        }
+        let Elements::Sparse(m) = &mut d.elements else { unreachable!() };
+        m.insert(i, (attrs, value));
+    }
+
+    /// The own keys as stored, in the order of 10.1.11.1 OrdinaryOwnPropertyKeys: indices
+    /// ascending, then strings, then symbols, each in the order they were added. An Array's
+    /// "length" is not among them (ops.rs puts it in).
+    pub(crate) fn own_keys_raw(&self, o: ObjRef) -> (Vec<PropertyKey>, Vec<PropertyKey>, Vec<PropertyKey>) {
+        let d = self.obj(o);
+        let indices: Vec<PropertyKey> = match &d.elements {
+            Elements::Dense(v) => {
+                v.iter().enumerate().filter(|(_, x)| x.is_some()).map(|(i, _)| PropertyKey::Index(i as u32)).collect()
+            }
+            Elements::Sparse(m) => m.keys().map(|&i| PropertyKey::Index(i)).collect(),
+        };
+        let named: Vec<PropertyKey> = match &d.props {
+            Props::Shaped { shape, .. } => self.shape_entries(*shape).into_iter().map(|e| e.0).collect(),
+            Props::Dict(t) => t.keys().collect(),
+        };
+        let (symbols, strings): (Vec<_>, Vec<_>) = named.into_iter().partition(|k| k.is_symbol());
+        (indices, strings, symbols)
+    }
+
+    /// The indices at or past `from` that are own properties, highest first (ArraySetLength).
+    pub(crate) fn element_indices_from(&self, o: ObjRef, from: u32) -> Vec<u32> {
+        match &self.obj(o).elements {
+            Elements::Dense(v) => {
+                (from as usize..v.len()).rev().filter(|&i| v[i].is_some()).map(|i| i as u32).collect()
+            }
+            Elements::Sparse(m) => m.range(from..).rev().map(|(&i, _)| i).collect(),
+        }
+    }
+
+    /// Named properties in the object's own dictionary (false while it uses a shape).
+    pub fn is_dictionary(&self, o: ObjRef) -> bool {
+        matches!(self.obj(o).props, Props::Dict(_))
+    }
+
+    /// The object's shape while it has one.
+    pub fn shape_of(&self, o: ObjRef) -> Option<ShapeRef> {
+        match &self.obj(o).props {
+            Props::Shaped { shape, .. } => Some(*shape),
+            Props::Dict(_) => None,
+        }
+    }
+
+    /// Whether the indexed properties are kept dense.
+    pub fn has_dense_elements(&self, o: ObjRef) -> bool {
+        matches!(self.obj(o).elements, Elements::Dense(_))
+    }
+
+    /// How many named properties are stored.
+    pub fn named_count(&self, o: ObjRef) -> usize {
+        match &self.obj(o).props {
+            Props::Shaped { values, .. } => values.len(),
+            Props::Dict(t) => t.len(),
+        }
+    }
+}

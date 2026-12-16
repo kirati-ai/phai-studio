@@ -8,6 +8,9 @@
 //! - [`parser`]: chapters 13-16 for Script and Module, sloppy and strict, with every early
 //!   error, producing the [`ast`] with source positions.
 //! - [`regexp`]: the early errors of regular expression literals (22.2.1).
+//! - [`runtime`] (จ1): values, objects and shapes, the conversions of chapter 7, and the heap
+//!   with its garbage collector.
+//! - [`bigint`]: the BigInt type's arithmetic (6.1.6.2).
 //!
 //! ```
 //! let program = phai_javascript::parse_script("let x = 1 + 2;", &Default::default()).unwrap();
@@ -16,10 +19,12 @@
 //! ```
 
 pub mod ast;
+pub mod bigint;
 pub mod error;
 pub mod lexer;
 pub mod parser;
 pub mod regexp;
+pub mod runtime;
 pub mod token;
 pub mod unicode;
 mod unicode_tables;

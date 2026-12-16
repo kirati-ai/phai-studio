@@ -1,0 +1,328 @@
+//! The agent (9.7) and its one realm (9.3) so far: the heap, the well-known symbols (6.1.5.1),
+//! the intrinsic objects the internal methods need, built-in functions, thrown errors, and the
+//! collector's safe point.
+//!
+//! The intrinsics here are the bare objects (their prototypes, a few properties); their full
+//! contents are จ3's built-ins.
+
+use super::gc::{Handle, Heap, ObjRef, ShapeRef, StrRef, SymRef};
+use super::object::{NativeFunction, ObjectKind, PropValue};
+use super::shape::Attrs;
+use super::value::{PropertyKey, Value};
+
+/// The live heap is past its limit ([`Heap::limit_bytes`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OutOfMemory;
+
+/// A completion that may throw: `Err` holds the thrown value (6.2.4 throw completion).
+pub type JsResult<T> = Result<T, Value>;
+
+/// A built-in function's steps: the agent, `this`, the arguments, and NewTarget (undefined for
+/// a call, the constructor for `new`).
+pub type NativeFn = fn(&mut Agent, Value, &[Value], Option<ObjRef>) -> JsResult<Value>;
+
+/// The most calls of built-in functions inside one another (a getter calling a getter...): past
+/// it, a RangeError, not a Rust stack overflow.
+pub const MAX_NATIVE_DEPTH: u32 = 2000;
+
+/// The well-known symbols (6.1.5.1, table 1).
+pub struct WellKnownSymbols {
+    pub async_iterator: SymRef,
+    pub has_instance: SymRef,
+    pub is_concat_spreadable: SymRef,
+    pub iterator: SymRef,
+    pub match_: SymRef,
+    pub match_all: SymRef,
+    pub replace: SymRef,
+    pub search: SymRef,
+    pub species: SymRef,
+    pub split: SymRef,
+    pub to_primitive: SymRef,
+    pub to_string_tag: SymRef,
+    pub unscopables: SymRef,
+}
+
+/// The intrinsic objects needed so far (6.1.7.4, table 6).
+pub struct Intrinsics {
+    pub object_prototype: ObjRef,
+    pub function_prototype: ObjRef,
+    pub array_prototype: ObjRef,
+    pub error_prototype: ObjRef,
+    pub type_error_prototype: ObjRef,
+    pub range_error_prototype: ObjRef,
+    pub syntax_error_prototype: ObjRef,
+    pub reference_error_prototype: ObjRef,
+}
+
+/// Interned property names used by the engine itself.
+pub struct Names {
+    pub length: PropertyKey,
+    pub name: PropertyKey,
+    pub message: PropertyKey,
+    pub prototype: PropertyKey,
+    pub constructor: PropertyKey,
+    pub to_string: PropertyKey,
+    pub value_of: PropertyKey,
+    pub empty: StrRef,
+}
+
+pub struct Agent {
+    pub heap: Heap,
+    pub symbols: WellKnownSymbols,
+    pub intrinsics: Intrinsics,
+    pub names: Names,
+    /// The shape every new object starts from.
+    pub(crate) root_shape: ShapeRef,
+    native_depth: u32,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Agent::new()
+    }
+}
+
+impl Agent {
+    pub fn new() -> Agent {
+        let mut heap = Heap::new();
+        let sym = |heap: &mut Heap, d: &str| {
+            let s = heap.alloc_str(d);
+            heap.alloc_symbol(Some(s))
+        };
+        let symbols = WellKnownSymbols {
+            async_iterator: sym(&mut heap, "Symbol.asyncIterator"),
+            has_instance: sym(&mut heap, "Symbol.hasInstance"),
+            is_concat_spreadable: sym(&mut heap, "Symbol.isConcatSpreadable"),
+            iterator: sym(&mut heap, "Symbol.iterator"),
+            match_: sym(&mut heap, "Symbol.match"),
+            match_all: sym(&mut heap, "Symbol.matchAll"),
+            replace: sym(&mut heap, "Symbol.replace"),
+            search: sym(&mut heap, "Symbol.search"),
+            species: sym(&mut heap, "Symbol.species"),
+            split: sym(&mut heap, "Symbol.split"),
+            to_primitive: sym(&mut heap, "Symbol.toPrimitive"),
+            to_string_tag: sym(&mut heap, "Symbol.toStringTag"),
+            unscopables: sym(&mut heap, "Symbol.unscopables"),
+        };
+        let names = Names {
+            length: heap.key("length"),
+            name: heap.key("name"),
+            message: heap.key("message"),
+            prototype: heap.key("prototype"),
+            constructor: heap.key("constructor"),
+            to_string: heap.key("toString"),
+            value_of: heap.key("valueOf"),
+            empty: heap.intern_str(""),
+        };
+        let root_shape = heap.alloc_root_shape();
+        let object_prototype = heap.alloc_object(None, root_shape, ObjectKind::Ordinary);
+        fn noop(_: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+            Ok(Value::Undefined)
+        }
+        // %Function.prototype% is itself a built-in function that returns undefined (20.2.3).
+        let function_prototype = heap.alloc_object(
+            Some(object_prototype),
+            root_shape,
+            ObjectKind::Native(NativeFunction { call: noop, constructor: false }),
+        );
+        let array_prototype = heap.alloc_object(
+            Some(object_prototype),
+            root_shape,
+            ObjectKind::Array { length: 0, length_writable: true },
+        );
+        let error_prototype = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
+        let native_error = |heap: &mut Heap| heap.alloc_object(Some(error_prototype), root_shape, ObjectKind::Ordinary);
+        let intrinsics = Intrinsics {
+            object_prototype,
+            function_prototype,
+            array_prototype,
+            error_prototype,
+            type_error_prototype: native_error(&mut heap),
+            range_error_prototype: native_error(&mut heap),
+            syntax_error_prototype: native_error(&mut heap),
+            reference_error_prototype: native_error(&mut heap),
+        };
+        let mut agent = Agent { heap, symbols, intrinsics, names, root_shape, native_depth: 0 };
+        // Each error prototype's "name" and "message" (20.5.3.2-3, 20.5.6.3.2-3).
+        let protos = [
+            (agent.intrinsics.error_prototype, "Error"),
+            (agent.intrinsics.type_error_prototype, "TypeError"),
+            (agent.intrinsics.range_error_prototype, "RangeError"),
+            (agent.intrinsics.syntax_error_prototype, "SyntaxError"),
+            (agent.intrinsics.reference_error_prototype, "ReferenceError"),
+        ];
+        for (p, n) in protos {
+            let name = Value::String(agent.heap.intern_str(n));
+            let (kn, km, empty) = (agent.names.name, agent.names.message, agent.names.empty);
+            agent.heap.own_put(p, kn, Attrs::data(true, false, true), PropValue::Data(name));
+            agent.heap.own_put(p, km, Attrs::data(true, false, true), PropValue::Data(Value::String(empty)));
+        }
+        agent
+    }
+
+    /// OrdinaryObjectCreate (10.1.12) with no additional internal slots.
+    pub fn new_object(&mut self, proto: Option<ObjRef>) -> ObjRef {
+        self.heap.alloc_object(proto, self.root_shape, ObjectKind::Ordinary)
+    }
+
+    /// An ordinary object whose [[Prototype]] is %Object.prototype%.
+    pub fn new_plain_object(&mut self) -> ObjRef {
+        self.new_object(Some(self.intrinsics.object_prototype))
+    }
+
+    /// An object of `kind` with prototype `proto`.
+    pub fn new_object_of(&mut self, proto: Option<ObjRef>, kind: ObjectKind) -> ObjRef {
+        self.heap.alloc_object(proto, self.root_shape, kind)
+    }
+
+    /// A string value from Rust text.
+    pub fn string(&mut self, s: &str) -> Value {
+        Value::String(self.heap.alloc_str(s))
+    }
+
+    /// The property key for Rust text.
+    pub fn key(&mut self, s: &str) -> PropertyKey {
+        self.heap.key(s)
+    }
+
+    /// CreateBuiltinFunction (10.3.4): a function object for `call`, with its "length" and
+    /// "name" (10.2.9 SetFunctionName, 10.2.10 SetFunctionLength).
+    pub fn new_native_function(&mut self, call: NativeFn, name: &str, length: u32, constructor: bool) -> ObjRef {
+        let f = self.new_object_of(
+            Some(self.intrinsics.function_prototype),
+            ObjectKind::Native(NativeFunction { call, constructor }),
+        );
+        let attrs = Attrs::data(false, false, true);
+        let (kl, kn) = (self.names.length, self.names.name);
+        self.heap.own_put(f, kl, attrs, PropValue::Data(Value::Number(length as f64)));
+        let name = Value::String(self.heap.intern_str(name));
+        self.heap.own_put(f, kn, attrs, PropValue::Data(name));
+        f
+    }
+
+    /// IsCallable (7.2.3).
+    pub fn is_callable(&self, v: Value) -> bool {
+        match v {
+            Value::Object(o) => matches!(self.heap.obj(o).kind, ObjectKind::Native(_)),
+            _ => false,
+        }
+    }
+
+    /// IsConstructor (7.2.4).
+    pub fn is_constructor(&self, v: Value) -> bool {
+        match v {
+            Value::Object(o) => {
+                matches!(self.heap.obj(o).kind, ObjectKind::Native(NativeFunction { constructor: true, .. }))
+            }
+            _ => false,
+        }
+    }
+
+    /// Call (7.3.14).
+    pub fn call(&mut self, f: Value, this: Value, args: &[Value]) -> JsResult<Value> {
+        let native = match f {
+            Value::Object(o) => match self.heap.obj(o).kind {
+                ObjectKind::Native(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(n) = native else { return Err(self.type_error("not a function")) };
+        if self.native_depth >= MAX_NATIVE_DEPTH {
+            return Err(self.range_error("too much recursion"));
+        }
+        self.native_depth += 1;
+        let r = (n.call)(self, this, args, None);
+        self.native_depth -= 1;
+        r
+    }
+
+    /// Construct (7.3.15) for built-in constructors: NewTarget defaults to `f`.
+    pub fn construct(&mut self, f: Value, args: &[Value], new_target: Option<ObjRef>) -> JsResult<Value> {
+        if !self.is_constructor(f) {
+            return Err(self.type_error("not a constructor"));
+        }
+        let Value::Object(o) = f else { unreachable!() };
+        let ObjectKind::Native(n) = self.heap.obj(o).kind else { unreachable!() };
+        if self.native_depth >= MAX_NATIVE_DEPTH {
+            return Err(self.range_error("too much recursion"));
+        }
+        self.native_depth += 1;
+        let r = (n.call)(self, Value::Undefined, args, Some(new_target.unwrap_or(o)));
+        self.native_depth -= 1;
+        r
+    }
+
+    /// A new error object of the kind `proto` is the prototype of, with "message" (20.5.1.1).
+    pub fn new_error(&mut self, proto: ObjRef, message: &str) -> Value {
+        let e = self.new_object_of(Some(proto), ObjectKind::Error);
+        let m = self.string(message);
+        let km = self.names.message;
+        self.heap.own_put(e, km, Attrs::data(true, false, true), PropValue::Data(m));
+        Value::Object(e)
+    }
+
+    /// A TypeError to throw: `return Err(agent.type_error("..."))`.
+    pub fn type_error(&mut self, message: &str) -> Value {
+        self.new_error(self.intrinsics.type_error_prototype, message)
+    }
+
+    pub fn range_error(&mut self, message: &str) -> Value {
+        self.new_error(self.intrinsics.range_error_prototype, message)
+    }
+
+    /// A safe point: collects if enough was allocated since the last time. `roots` are the
+    /// values the caller still needs that no object or persistent root holds. `Err(OutOfMemory)`
+    /// when what is alive is past the heap's limit: the caller stops the script (as browsers do,
+    /// it is not an exception the script can catch).
+    pub fn maybe_collect(&mut self, roots: &[Value]) -> Result<(), OutOfMemory> {
+        if self.heap.wants_collection() {
+            self.collect(roots);
+            if self.heap.over_limit() {
+                return Err(OutOfMemory);
+            }
+        }
+        Ok(())
+    }
+
+    /// Collects now, keeping the realm, the persistent roots and `roots`.
+    pub fn collect(&mut self, roots: &[Value]) {
+        let own = self.own_roots();
+        self.heap.collect(roots, &mut |work| work.extend_from_slice(&own));
+    }
+
+    fn own_roots(&self) -> Vec<Handle> {
+        let s = &self.symbols;
+        let i = &self.intrinsics;
+        let n = &self.names;
+        let mut out = vec![
+            s.async_iterator.0,
+            s.has_instance.0,
+            s.is_concat_spreadable.0,
+            s.iterator.0,
+            s.match_.0,
+            s.match_all.0,
+            s.replace.0,
+            s.search.0,
+            s.species.0,
+            s.split.0,
+            s.to_primitive.0,
+            s.to_string_tag.0,
+            s.unscopables.0,
+            i.object_prototype.0,
+            i.function_prototype.0,
+            i.array_prototype.0,
+            i.error_prototype.0,
+            i.type_error_prototype.0,
+            i.range_error_prototype.0,
+            i.syntax_error_prototype.0,
+            i.reference_error_prototype.0,
+            n.empty.0,
+            self.root_shape.0,
+        ];
+        for k in [n.length, n.name, n.message, n.prototype, n.constructor, n.to_string, n.value_of] {
+            k.trace(&mut out);
+        }
+        out
+    }
+}

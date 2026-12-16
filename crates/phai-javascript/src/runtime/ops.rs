@@ -1,0 +1,568 @@
+//! The internal methods of objects (6.1.7.2): those of ordinary objects (10.1) and of Array
+//! exotic objects (10.4.2), and the operations on objects of 7.3 built on them.
+//!
+//! Each internal method looks at the object's kind first, so the exotic objects still to come
+//! (String 10.4.3, arguments 10.4.4, TypedArray 10.4.5, Proxy 10.5: จ3-จ6) add a branch here.
+//! Walks along a prototype chain are loops, never recursion.
+
+use super::agent::{Agent, JsResult};
+use super::gc::ObjRef;
+use super::object::{ObjectKind, PropValue};
+use super::shape::Attrs;
+use super::value::{PropertyKey, Value};
+
+/// A Property Descriptor (6.2.6): every field may be absent.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct PropertyDescriptor {
+    pub value: Option<Value>,
+    pub writable: Option<bool>,
+    /// undefined or a callable object.
+    pub get: Option<Value>,
+    pub set: Option<Value>,
+    pub enumerable: Option<bool>,
+    pub configurable: Option<bool>,
+}
+
+impl PropertyDescriptor {
+    /// A data descriptor with every field.
+    pub fn data(value: Value, writable: bool, enumerable: bool, configurable: bool) -> Self {
+        PropertyDescriptor {
+            value: Some(value),
+            writable: Some(writable),
+            enumerable: Some(enumerable),
+            configurable: Some(configurable),
+            ..Default::default()
+        }
+    }
+
+    /// An accessor descriptor with every field.
+    pub fn accessor(get: Value, set: Value, enumerable: bool, configurable: bool) -> Self {
+        PropertyDescriptor {
+            get: Some(get),
+            set: Some(set),
+            enumerable: Some(enumerable),
+            configurable: Some(configurable),
+            ..Default::default()
+        }
+    }
+
+    /// IsAccessorDescriptor (6.2.6.1).
+    pub fn is_accessor(&self) -> bool {
+        self.get.is_some() || self.set.is_some()
+    }
+
+    /// IsDataDescriptor (6.2.6.2).
+    pub fn is_data(&self) -> bool {
+        self.value.is_some() || self.writable.is_some()
+    }
+
+    /// IsGenericDescriptor (6.2.6.3).
+    pub fn is_generic(&self) -> bool {
+        !self.is_accessor() && !self.is_data()
+    }
+
+    fn from_stored(attrs: Attrs, v: PropValue) -> Self {
+        match v {
+            PropValue::Data(x) => Self::data(x, attrs.writable(), attrs.enumerable(), attrs.configurable()),
+            PropValue::Accessor { get, set } => Self::accessor(
+                get.map_or(Value::Undefined, Value::Object),
+                set.map_or(Value::Undefined, Value::Object),
+                attrs.enumerable(),
+                attrs.configurable(),
+            ),
+        }
+    }
+}
+
+fn as_fn(v: Option<Value>) -> Option<ObjRef> {
+    v.and_then(|x| x.as_object())
+}
+
+impl Agent {
+    // ---- [[GetPrototypeOf]], [[SetPrototypeOf]], [[IsExtensible]], [[PreventExtensions]] ----
+
+    /// OrdinaryGetPrototypeOf (10.1.1.1).
+    pub fn get_prototype_of(&mut self, o: ObjRef) -> JsResult<Option<ObjRef>> {
+        Ok(self.heap.obj(o).proto)
+    }
+
+    /// OrdinarySetPrototypeOf (10.1.2.1).
+    pub fn set_prototype_of(&mut self, o: ObjRef, v: Option<ObjRef>) -> JsResult<bool> {
+        let current = self.heap.obj(o).proto;
+        if v == current {
+            return Ok(true);
+        }
+        if !self.heap.obj(o).extensible {
+            return Ok(false);
+        }
+        // No cycles: walk from v; every object on the chain is ordinary so far (a Proxy, จ6,
+        // stops the walk as step 8.c.i says).
+        let mut p = v;
+        while let Some(x) = p {
+            if x == o {
+                return Ok(false);
+            }
+            p = self.heap.obj(x).proto;
+        }
+        self.heap.obj_mut(o).proto = v;
+        Ok(true)
+    }
+
+    /// OrdinaryIsExtensible (10.1.3.1).
+    pub fn is_extensible(&mut self, o: ObjRef) -> JsResult<bool> {
+        Ok(self.heap.obj(o).extensible)
+    }
+
+    /// OrdinaryPreventExtensions (10.1.4.1).
+    pub fn prevent_extensions(&mut self, o: ObjRef) -> JsResult<bool> {
+        self.heap.obj_mut(o).extensible = false;
+        Ok(true)
+    }
+
+    // ---- [[GetOwnProperty]] ----
+
+    /// [[GetOwnProperty]]: OrdinaryGetOwnProperty (10.1.5.1); an Array's "length" (10.4.2).
+    pub fn get_own_property(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<Option<PropertyDescriptor>> {
+        Ok(self.own_property(o, key))
+    }
+
+    /// The own property without running code (no kind so far runs code to answer).
+    pub(crate) fn own_property(&self, o: ObjRef, key: PropertyKey) -> Option<PropertyDescriptor> {
+        if let ObjectKind::Array { length, length_writable } = self.heap.obj(o).kind {
+            if key == self.names.length {
+                return Some(PropertyDescriptor::data(Value::Number(length as f64), length_writable, false, false));
+            }
+        }
+        self.heap.own_raw(o, key).map(|(a, v)| PropertyDescriptor::from_stored(a, v))
+    }
+
+    // ---- [[DefineOwnProperty]] ----
+
+    /// [[DefineOwnProperty]]: OrdinaryDefineOwnProperty (10.1.6.1), or an Array's (10.4.2.1).
+    pub fn define_own_property(&mut self, o: ObjRef, key: PropertyKey, desc: PropertyDescriptor) -> JsResult<bool> {
+        if let ObjectKind::Array { length, length_writable } = self.heap.obj(o).kind {
+            if key == self.names.length {
+                return self.array_set_length(o, desc);
+            }
+            if let PropertyKey::Index(i) = key {
+                if i >= length && !length_writable {
+                    return Ok(false);
+                }
+                if !self.ordinary_define_own_property(o, key, desc) {
+                    return Ok(false);
+                }
+                if i >= length {
+                    if let ObjectKind::Array { length, .. } = &mut self.heap.obj_mut(o).kind {
+                        *length = i + 1;
+                    }
+                }
+                return Ok(true);
+            }
+        }
+        Ok(self.ordinary_define_own_property(o, key, desc))
+    }
+
+    /// OrdinaryDefineOwnProperty (10.1.6.1).
+    pub(crate) fn ordinary_define_own_property(
+        &mut self,
+        o: ObjRef,
+        key: PropertyKey,
+        desc: PropertyDescriptor,
+    ) -> bool {
+        let current = self.own_property(o, key);
+        let extensible = self.heap.obj(o).extensible;
+        self.validate_and_apply(Some(o), key, extensible, desc, current)
+    }
+
+    /// ValidateAndApplyPropertyDescriptor (10.1.6.3).
+    pub(crate) fn validate_and_apply(
+        &mut self,
+        o: Option<ObjRef>,
+        key: PropertyKey,
+        extensible: bool,
+        desc: PropertyDescriptor,
+        current: Option<PropertyDescriptor>,
+    ) -> bool {
+        let Some(cur) = current else {
+            if !extensible {
+                return false;
+            }
+            let Some(o) = o else { return true };
+            let enumerable = desc.enumerable.unwrap_or(false);
+            let configurable = desc.configurable.unwrap_or(false);
+            if desc.is_accessor() {
+                let attrs = Attrs::accessor(enumerable, configurable);
+                self.heap.own_put(o, key, attrs, PropValue::Accessor { get: as_fn(desc.get), set: as_fn(desc.set) });
+            } else {
+                let attrs = Attrs::data(desc.writable.unwrap_or(false), enumerable, configurable);
+                self.heap.own_put(o, key, attrs, PropValue::Data(desc.value.unwrap_or(Value::Undefined)));
+            }
+            return true;
+        };
+        // Step 4: a descriptor with no fields.
+        if desc.value.is_none()
+            && desc.writable.is_none()
+            && desc.get.is_none()
+            && desc.set.is_none()
+            && desc.enumerable.is_none()
+            && desc.configurable.is_none()
+        {
+            return true;
+        }
+        let cur_configurable = cur.configurable == Some(true);
+        let cur_enumerable = cur.enumerable == Some(true);
+        if !cur_configurable {
+            if desc.configurable == Some(true) {
+                return false;
+            }
+            if desc.enumerable.is_some_and(|e| e != cur_enumerable) {
+                return false;
+            }
+            if !desc.is_generic() && desc.is_accessor() != cur.is_accessor() {
+                return false;
+            }
+            if cur.is_accessor() {
+                if let Some(g) = desc.get {
+                    if !self.same_value(g, cur.get.unwrap_or(Value::Undefined)) {
+                        return false;
+                    }
+                }
+                if let Some(s) = desc.set {
+                    if !self.same_value(s, cur.set.unwrap_or(Value::Undefined)) {
+                        return false;
+                    }
+                }
+            } else if cur.writable == Some(false) {
+                if desc.writable == Some(true) {
+                    return false;
+                }
+                if let Some(v) = desc.value {
+                    if !self.same_value(v, cur.value.unwrap_or(Value::Undefined)) {
+                        return false;
+                    }
+                }
+            }
+        }
+        let Some(o) = o else { return true };
+        let configurable = desc.configurable.unwrap_or(cur_configurable);
+        let enumerable = desc.enumerable.unwrap_or(cur_enumerable);
+        if cur.is_data() && desc.is_accessor() {
+            let attrs = Attrs::accessor(enumerable, configurable);
+            self.heap.own_put(o, key, attrs, PropValue::Accessor { get: as_fn(desc.get), set: as_fn(desc.set) });
+        } else if cur.is_accessor() && desc.is_data() {
+            let attrs = Attrs::data(desc.writable.unwrap_or(false), enumerable, configurable);
+            self.heap.own_put(o, key, attrs, PropValue::Data(desc.value.unwrap_or(Value::Undefined)));
+        } else if cur.is_accessor() {
+            let get = if desc.get.is_some() { as_fn(desc.get) } else { as_fn(cur.get) };
+            let set = if desc.set.is_some() { as_fn(desc.set) } else { as_fn(cur.set) };
+            self.heap.own_put(o, key, Attrs::accessor(enumerable, configurable), PropValue::Accessor { get, set });
+        } else {
+            let writable = desc.writable.unwrap_or(cur.writable == Some(true));
+            let value = desc.value.or(cur.value).unwrap_or(Value::Undefined);
+            self.heap.own_put(o, key, Attrs::data(writable, enumerable, configurable), PropValue::Data(value));
+        }
+        true
+    }
+
+    /// ArraySetLength (10.4.2.4).
+    fn array_set_length(&mut self, a: ObjRef, desc: PropertyDescriptor) -> JsResult<bool> {
+        let Some(v) = desc.value else {
+            return Ok(self.ordinary_define_array_length(a, desc));
+        };
+        let new_len = self.to_uint32(v)?;
+        let number_len = self.to_number(v)?;
+        if new_len as f64 != number_len {
+            return Err(self.range_error("Invalid array length"));
+        }
+        let ObjectKind::Array { length: old_len, length_writable } = self.heap.obj(a).kind else { unreachable!() };
+        let mut new_desc = desc;
+        new_desc.value = Some(Value::Number(new_len as f64));
+        if new_len >= old_len {
+            return Ok(self.ordinary_define_array_length(a, new_desc));
+        }
+        if !length_writable {
+            return Ok(false);
+        }
+        let new_writable = new_desc.writable != Some(false);
+        new_desc.writable = Some(true);
+        if !self.ordinary_define_array_length(a, new_desc) {
+            return Ok(false);
+        }
+        // Delete from the top down; stop at the first that will not go.
+        for i in self.heap.element_indices_from(a, new_len) {
+            let k = PropertyKey::Index(i);
+            if !self.delete(a, k)? {
+                if let ObjectKind::Array { length, length_writable } = &mut self.heap.obj_mut(a).kind {
+                    *length = i + 1;
+                    if !new_writable {
+                        *length_writable = false;
+                    }
+                }
+                return Ok(false);
+            }
+        }
+        if !new_writable {
+            if let ObjectKind::Array { length_writable, .. } = &mut self.heap.obj_mut(a).kind {
+                *length_writable = false;
+            }
+        }
+        Ok(true)
+    }
+
+    /// OrdinaryDefineOwnProperty(A, "length", desc) for an Array, whose "length" is kept in its
+    /// kind: the same validation, then the kind's fields set.
+    fn ordinary_define_array_length(&mut self, a: ObjRef, desc: PropertyDescriptor) -> bool {
+        let key = self.names.length;
+        let current = self.own_property(a, key);
+        if !self.validate_and_apply(None, key, true, desc, current) {
+            return false;
+        }
+        // "length" is a data property that is never configurable or enumerable, so validation
+        // has refused accessors and attribute changes but writable true → false.
+        let len = desc.value.map(|v| match v {
+            Value::Number(n) => n as u32,
+            _ => 0,
+        });
+        if let ObjectKind::Array { length, length_writable } = &mut self.heap.obj_mut(a).kind {
+            if let Some(l) = len {
+                *length = l;
+            }
+            if desc.writable == Some(false) {
+                *length_writable = false;
+            }
+        }
+        true
+    }
+
+    // ---- [[HasProperty]], [[Get]], [[Set]], [[Delete]], [[OwnPropertyKeys]] ----
+
+    /// OrdinaryHasProperty (10.1.7.1), along the chain.
+    pub fn has_property(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<bool> {
+        let mut at = Some(o);
+        while let Some(x) = at {
+            if self.own_property(x, key).is_some() {
+                return Ok(true);
+            }
+            at = self.get_prototype_of(x)?;
+        }
+        Ok(false)
+    }
+
+    /// OrdinaryGet (10.1.8.1), along the chain.
+    pub fn get(&mut self, o: ObjRef, key: PropertyKey, receiver: Value) -> JsResult<Value> {
+        let mut at = Some(o);
+        while let Some(x) = at {
+            if let Some(d) = self.own_property(x, key) {
+                if d.is_data() {
+                    return Ok(d.value.unwrap_or(Value::Undefined));
+                }
+                return match d.get {
+                    Some(g @ Value::Object(_)) => self.call(g, receiver, &[]),
+                    _ => Ok(Value::Undefined),
+                };
+            }
+            at = self.get_prototype_of(x)?;
+        }
+        Ok(Value::Undefined)
+    }
+
+    /// OrdinarySet (10.1.9.1) and OrdinarySetWithOwnDescriptor (10.1.9.2), along the chain.
+    pub fn set(&mut self, o: ObjRef, key: PropertyKey, v: Value, receiver: Value) -> JsResult<bool> {
+        let mut at = o;
+        let own = loop {
+            if let Some(d) = self.own_property(at, key) {
+                break d;
+            }
+            match self.get_prototype_of(at)? {
+                Some(p) => at = p,
+                None => break PropertyDescriptor::data(Value::Undefined, true, true, true),
+            }
+        };
+        if own.is_data() {
+            if own.writable != Some(true) {
+                return Ok(false);
+            }
+            let Value::Object(r) = receiver else { return Ok(false) };
+            if let Some(existing) = self.get_own_property(r, key)? {
+                if existing.is_accessor() || existing.writable != Some(true) {
+                    return Ok(false);
+                }
+                return self.define_own_property(r, key, PropertyDescriptor { value: Some(v), ..Default::default() });
+            }
+            return self.create_data_property(r, key, v);
+        }
+        match own.set {
+            Some(s @ Value::Object(_)) => {
+                self.call(s, receiver, &[v])?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// OrdinaryDelete (10.1.10.1).
+    pub fn delete(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<bool> {
+        let Some(d) = self.own_property(o, key) else { return Ok(true) };
+        if d.configurable == Some(true) {
+            self.heap.own_remove(o, key);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// OrdinaryOwnPropertyKeys (10.1.11.1): indices ascending, strings then symbols in the
+    /// order they were made. An Array's "length" was made with it, so it is the first string.
+    pub fn own_property_keys(&mut self, o: ObjRef) -> JsResult<Vec<PropertyKey>> {
+        let (mut keys, strings, symbols) = self.heap.own_keys_raw(o);
+        if let ObjectKind::Array { .. } = self.heap.obj(o).kind {
+            keys.push(self.names.length);
+        }
+        keys.extend(strings);
+        keys.extend(symbols);
+        Ok(keys)
+    }
+
+    // ---- Operations on objects (7.3) ----
+
+    /// Get (7.3.2) with the object as receiver.
+    pub fn get_prop(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<Value> {
+        self.get(o, key, Value::Object(o))
+    }
+
+    /// Set (7.3.4): a failure throws when `throw` is true (strict mode code).
+    pub fn set_prop(&mut self, o: ObjRef, key: PropertyKey, v: Value, throw: bool) -> JsResult<()> {
+        if !self.set(o, key, v, Value::Object(o))? && throw {
+            let name = self.heap.key_text(key);
+            return Err(self.type_error(&format!("Cannot assign to read only property '{name}'")));
+        }
+        Ok(())
+    }
+
+    /// CreateDataProperty (7.3.5).
+    pub fn create_data_property(&mut self, o: ObjRef, key: PropertyKey, v: Value) -> JsResult<bool> {
+        self.define_own_property(o, key, PropertyDescriptor::data(v, true, true, true))
+    }
+
+    /// CreateDataPropertyOrThrow (7.3.7).
+    pub fn create_data_property_or_throw(&mut self, o: ObjRef, key: PropertyKey, v: Value) -> JsResult<()> {
+        if !self.create_data_property(o, key, v)? {
+            let name = self.heap.key_text(key);
+            return Err(self.type_error(&format!("Cannot define property '{name}'")));
+        }
+        Ok(())
+    }
+
+    /// DefinePropertyOrThrow (7.3.8).
+    pub fn define_property_or_throw(&mut self, o: ObjRef, key: PropertyKey, d: PropertyDescriptor) -> JsResult<()> {
+        if !self.define_own_property(o, key, d)? {
+            let name = self.heap.key_text(key);
+            return Err(self.type_error(&format!("Cannot redefine property '{name}'")));
+        }
+        Ok(())
+    }
+
+    /// DeletePropertyOrThrow (7.3.9).
+    pub fn delete_property_or_throw(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<()> {
+        if !self.delete(o, key)? {
+            let name = self.heap.key_text(key);
+            return Err(self.type_error(&format!("Cannot delete property '{name}'")));
+        }
+        Ok(())
+    }
+
+    /// HasOwnProperty (7.3.12).
+    pub fn has_own_property(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<bool> {
+        Ok(self.get_own_property(o, key)?.is_some())
+    }
+
+    /// GetMethod (7.3.11) on an object: undefined or null gives None, a non-callable a TypeError.
+    pub fn get_method(&mut self, o: ObjRef, key: PropertyKey, receiver: Value) -> JsResult<Option<Value>> {
+        let f = self.get(o, key, receiver)?;
+        if f.is_nullish() {
+            return Ok(None);
+        }
+        if !self.is_callable(f) {
+            let name = self.heap.key_text(key);
+            return Err(self.type_error(&format!("'{name}' is not a function")));
+        }
+        Ok(Some(f))
+    }
+
+    /// SetIntegrityLevel (7.3.16): "sealed" or "frozen".
+    pub fn set_integrity_level(&mut self, o: ObjRef, frozen: bool) -> JsResult<bool> {
+        if !self.prevent_extensions(o)? {
+            return Ok(false);
+        }
+        let keys = self.own_property_keys(o)?;
+        for k in keys {
+            let mut d = PropertyDescriptor { configurable: Some(false), ..Default::default() };
+            if frozen {
+                if let Some(cur) = self.get_own_property(o, k)? {
+                    if cur.is_data() {
+                        d.writable = Some(false);
+                    }
+                } else {
+                    continue;
+                }
+            }
+            self.define_property_or_throw(o, k, d)?;
+        }
+        Ok(true)
+    }
+
+    /// TestIntegrityLevel (7.3.17).
+    pub fn test_integrity_level(&mut self, o: ObjRef, frozen: bool) -> JsResult<bool> {
+        if self.is_extensible(o)? {
+            return Ok(false);
+        }
+        for k in self.own_property_keys(o)? {
+            if let Some(d) = self.get_own_property(o, k)? {
+                if d.configurable == Some(true) {
+                    return Ok(false);
+                }
+                if frozen && d.is_data() && d.writable == Some(true) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// ArrayCreate (10.4.2.2).
+    pub fn array_create(&mut self, length: f64, proto: Option<ObjRef>) -> JsResult<ObjRef> {
+        if length > u32::MAX as f64 {
+            return Err(self.range_error("Invalid array length"));
+        }
+        let proto = proto.or(Some(self.intrinsics.array_prototype));
+        Ok(self.new_object_of(proto, ObjectKind::Array { length: length as u32, length_writable: true }))
+    }
+
+    /// CreateArrayFromList (7.3.18).
+    pub fn create_array_from_list(&mut self, items: &[Value]) -> ObjRef {
+        let a = self.new_object_of(
+            Some(self.intrinsics.array_prototype),
+            ObjectKind::Array { length: 0, length_writable: true },
+        );
+        for (i, v) in items.iter().enumerate() {
+            self.heap.own_put(a, PropertyKey::Index(i as u32), Attrs::DEFAULT, PropValue::Data(*v));
+        }
+        if let ObjectKind::Array { length, .. } = &mut self.heap.obj_mut(a).kind {
+            *length = items.len() as u32;
+        }
+        a
+    }
+
+    /// LengthOfArrayLike (7.3.19).
+    pub fn length_of_array_like(&mut self, o: ObjRef) -> JsResult<f64> {
+        let k = self.names.length;
+        let v = self.get_prop(o, k)?;
+        let n = self.to_number(v)?;
+        Ok(super::number::to_length(n))
+    }
+
+    /// Invoke (7.3.21) on an object.
+    pub fn invoke(&mut self, o: ObjRef, key: PropertyKey, args: &[Value]) -> JsResult<Value> {
+        let f = self.get_prop(o, key)?;
+        self.call(f, Value::Object(o), args)
+    }
+}
