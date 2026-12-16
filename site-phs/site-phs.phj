@@ -1,0 +1,6 @@
+# Phai Studio project: a website of ภาษาไผ่ · PHS converted from PHP (phs convert).
+language = "phs"
+name = "phai-studio.monrak.net"
+about = "แปลงจาก PHP ด้วย phs convert"
+cargo = "Cargo.toml"
+open = "CONVERT.md"

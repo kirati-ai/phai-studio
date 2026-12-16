@@ -12,3 +12,7 @@ __pycache__/
 
 # CLAUDE.md is kept on this computer only; AGENTS.md is the shared guide
 CLAUDE.md
+
+# Phai Studio's website on PHS: copied by site-phs/convert.py, written as it runs
+/site-phs/public/
+/site-phs/data/
