@@ -100,8 +100,8 @@ fn the_menu_bar_and_a_context_menu() {
     let bar = form.controls[0];
     assert!(bar.is("menubar") && bar.bounds == [0, 0, 640, phai_ui::menu::BAR_H]);
     assert_eq!(bar.text, "m0 | แฟ้ม\nm1 | มุมมอง", "Windows' & taken out");
-    assert_eq!(form.size, [640, 560 + phai_ui::menu::BAR_H]);
-    assert_eq!(form.get("pages").map(|c| c.bounds[1]), Some(8 + phai_ui::menu::BAR_H));
+    assert_eq!(form.size, [640, 594 + phai_ui::menu::BAR_H]);
+    assert_eq!(form.get("pages").map(|c| c.bounds[1]), Some(42 + phai_ui::menu::BAR_H));
     let file = os.menu_named("m0").expect("the first menu");
     let ids: Vec<&str> = file.iter().map(|i| i.id.as_str()).collect();
     assert_eq!(ids, ["import_clicked", "export_clicked", "folder_clicked", "", "exit_clicked"], "a line between");
@@ -693,4 +693,49 @@ fn a_split_container_s_bar_and_panes() {
     assert_eq!(rect_of(&os, "accounts").w, r.w);
     os.as_program(|| sc.set_panel2_collapsed(false));
     assert_eq!(rect_of(&os, "accounts").w, 180, "back as it was");
+}
+
+#[test]
+fn a_toolbar_under_the_menu_bar() {
+    main_window_ui::MainWindowUi::create(main_window::MainWindow::default());
+    let mut os = phai_ui_os::Os::new();
+    let form = *os.form();
+    let tool = |id: &str| format!("{}{id}", phai_ui::menu::TOOL);
+    // a row of flat buttons under the bar, above the controls (the designer left the toolbar's room)
+    let ids: Vec<&str> = form.controls.iter().filter(|c| c.is("tool")).map(|c| c.id).collect();
+    assert_eq!(ids, [tool("import_clicked"), tool("export_clicked"), tool("print_clicked"), tool("status_toggled")]);
+    let open = form.get(&tool("import_clicked")).unwrap();
+    assert_eq!((open.bounds[1], open.bounds[3], open.image, open.text), (phai_ui::menu::BAR_H + 2, phai_ui::menu::TOOL_H - 4, "file-open", ""), "Phai's icon for the glyph, no words");
+    assert_eq!(form.get(&tool("print_clicked")).unwrap().image, "print", "the glyph's own name when Phai has that icon");
+    let status = form.get(&tool("status_toggled")).unwrap();
+    assert_eq!((status.image, status.text), ("", "แถบสถานะ"), "no icon like it: its words");
+    let pages = rect_of(&os, "pages");
+    assert!(pages.y >= phai_ui::menu::BAR_H + phai_ui::menu::TOOL_H, "the controls under the toolbar");
+    // greyed from the start; a button that stays down is down with its menu item
+    assert!(os.live().off.contains(&tool("print_clicked")));
+    assert!(os.live().checked.contains(&tool("status_toggled")));
+    picture(&mut os, "toolbar-1");
+
+    // greyed: nothing; usable (the program's set_item_enabled): its method, as a menu item's
+    let r = rect_of(&os, &tool("print_clicked"));
+    phai_ui::drawn::click(&mut os, r.x + r.w / 2, r.y + r.h / 2);
+    assert_ne!(os.live().text.get("status").map(String::as_str), Some("พิมพ์แล้ว"));
+    os.as_program(|| phai_ui::menu::set_item_enabled(phai_ui::win::HWND(1), "print_clicked", true));
+    assert!(!os.live().off.contains(&tool("print_clicked")), "usable now");
+    phai_ui::drawn::click(&mut os, r.x + r.w / 2, r.y + r.h / 2);
+    assert_eq!(os.live().text["status"], "พิมพ์แล้ว");
+    // the button that stays down: up, its menu item's tick with it, the status bar hidden by the program
+    let r = rect_of(&os, &tool("status_toggled"));
+    phai_ui::drawn::click(&mut os, r.x + r.w / 2, r.y + r.h / 2);
+    assert!(!os.live().checked.contains(&tool("status_toggled")));
+    assert!(!os.menu_named("m1").unwrap()[0].checked, "the menu item's tick went with it");
+    assert!(os.live().hidden.contains("status"));
+    picture(&mut os, "toolbar-2-up");
+    // and from the menu: the button down again
+    let area = phai_surface::Rect::new(0, 0, form.size[0], form.size[1]);
+    let view_title = (0..area.w).step_by(4).find_map(|x| form.bar_hit(area, os.live(), x, 15).filter(|h| h.2 == "m1").map(|h| h.3)).expect("its title");
+    phai_ui::drawn::click(&mut os, view_title.x + view_title.w / 2, view_title.y + view_title.h / 2);
+    let (x, y) = menu_row(&os, "status_toggled");
+    phai_ui::drawn::click(&mut os, x, y);
+    assert!(os.live().checked.contains(&tool("status_toggled")));
 }

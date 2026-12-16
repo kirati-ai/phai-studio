@@ -1,12 +1,12 @@
 # Phai Studio form - docs/phaiform.md
 # phai-ui-os's second test form (docs/linux-plan.md ล2): pages, menus, dialogs that wait, files, a grid,
-# a tree and a split container, the same program on Windows and on Linux.
+# a tree, a split container and a toolbar, the same program on Windows and on Linux.
 format = 1
 
 [form]
 name = "MainWindow"
 title = "สมุดบัญชี"
-size = [640, 560]
+size = [640, 594]
 
 [[menu]]
 label = "&แฟ้ม"
@@ -29,11 +29,34 @@ items = [
     { label = "บัญชีด้านซ้าย", id = "accounts_toggled", checked = true, check_on_click = true },
 ]
 
+[[toolbar]]
+id = "import_clicked"
+label = "เปิด"
+glyph = "OPEN"
+
+[[toolbar]]
+id = "export_clicked"
+label = "ส่งออก"
+glyph = "SAVE"
+
+[[toolbar]]
+id = "print_clicked"
+label = "พิมพ์"
+glyph = "PRINT"
+disabled = true
+
+[[toolbar]]
+id = "status_toggled"
+label = "แถบสถานะ"
+glyph = "STATUS"
+toggle = true
+checked = true
+
 [[control]]
 kind = "tabs"
 id = "pages"
 tabs = ["บัญชี", "ตั้งค่า"]
-bounds = [8, 8, 544, 300]
+bounds = [8, 42, 544, 300]
 anchor = "left top right bottom"
 on_change = "page_changed"
 
@@ -41,14 +64,14 @@ on_change = "page_changed"
 kind = "label"
 id = "balance"
 text = "ยอดคงเหลือ 0 บาท"
-bounds = [24, 48, 300, 28]
+bounds = [24, 82, 300, 28]
 page = 0
 
 [[control]]
 kind = "button"
 id = "deposit"
 text = "ฝาก 100"
-bounds = [24, 84, 120, 34]
+bounds = [24, 118, 120, 34]
 class = "primary"
 page = 0
 on_click = "deposit_clicked"
@@ -65,21 +88,21 @@ events = { opening = "deposit_menu_opening" }
 kind = "checkbox"
 id = "dark"
 text = "ธีมมืด"
-bounds = [24, 48, 200, 26]
+bounds = [24, 82, 200, 26]
 page = 1
 
 [[control]]
 kind = "label"
 id = "account"
 text = "บัญชีหลัก"
-bounds = [24, 84, 300, 28]
+bounds = [24, 118, 300, 28]
 page = 1
 
 [[control]]
 kind = "button"
 id = "rename"
 text = "เปลี่ยนชื่อ"
-bounds = [24, 120, 140, 34]
+bounds = [24, 154, 140, 34]
 page = 1
 on_click = "rename_clicked"
 
@@ -87,14 +110,14 @@ on_click = "rename_clicked"
 kind = "button"
 id = "settings"
 text = "ตั้งค่า"
-bounds = [8, 316, 140, 34]
+bounds = [8, 350, 140, 34]
 anchor = "left bottom"
 on_click = "settings_clicked"
 
 [[control]]
 kind = "split"
 id = "halves"
-bounds = [8, 358, 624, 168]
+bounds = [8, 392, 624, 168]
 anchor = "left right bottom"
 splitter_distance = 180
 on_change = "halves_moved"
@@ -102,7 +125,7 @@ on_change = "halves_moved"
 [[control]]
 kind = "tree"
 id = "accounts"
-bounds = [8, 358, 180, 168]
+bounds = [8, 392, 180, 168]
 anchor = "left top right bottom"
 items = ["บัญชีธนาคาร", "  ออมทรัพย์", "  กระแสรายวัน", "บัตร", "  บัตรเครดิต"]
 expand_all = true
@@ -111,7 +134,7 @@ on_select = "account_chosen"
 [[control]]
 kind = "grid"
 id = "entries"
-bounds = [192, 358, 440, 168]
+bounds = [192, 392, 440, 168]
 anchor = "left top right bottom"
 columns = [["รายการ", 160], ["วันที่", 110], ["จำนวน", 110]]
 on_change = "entry_edited"

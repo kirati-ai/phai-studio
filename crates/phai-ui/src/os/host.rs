@@ -96,6 +96,12 @@ pub(crate) fn places(ctls: &[&Ctl], size: (i32, i32)) -> Vec<([i32; 4], u8)> {
     out
 }
 
+/// About how wide `words` are on a toolbar button: 8 pixels a letter, Thai's marks above and below none.
+fn words_width(words: &str) -> i32 {
+    let mark = |c: &char| matches!(*c as u32, 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E);
+    words.chars().filter(|c| !mark(c)).count() as i32 * 8
+}
+
 fn leak(s: &str) -> &'static str {
     Box::leak(s.to_string().into_boxed_str())
 }
@@ -112,6 +118,7 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
         let window = &w.ctls[win];
         let size = (window.place.w, window.place.h);
         let top = if bar.is_some() { crate::os::menu::BAR_H } else { 0 };
+        let tools = main_window().map(crate::os::menu::tools).unwrap_or_default();
         let mine: Vec<&Ctl> = w.ctls.iter().filter(|c| c.window == win as u32 + 1 && surface_kind(&c.kind).is_some()).collect();
         let at = places(&mine, size);
         let mut controls: Vec<Control<'static>> = Vec::new();
@@ -119,6 +126,22 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
             // `m0 | ไฟล์`: each title's name (what `menu_named` is asked) and its words
             let titles: Vec<String> = bar.iter().map(|(name, words, _)| format!("{name} | {}", words.replace('\n', " "))).collect();
             controls.push(Control { kind: Kind::Panel, id: MENU_BAR, text: leak(&titles.join("\n")), bounds: [0, 0, size.0, top], anchor: 1 | 2 | 4, class: "menubar", image: "", font_size: 0, bold: false, on_click: "" });
+        }
+        // the toolbar: a row of flat buttons under the bar, over the controls' area's top (Windows' docked
+        // toolbar), each its icon (its words when Phai has no icon like its glyph)
+        let mut x = 4;
+        let mut row = Vec::new();
+        for t in &tools {
+            let icon = crate::os::menu::icon_of(t.glyph);
+            let words = crate::os::menu::plain(t.label);
+            let w = if icon.is_some() { 30 } else { 20 + words_width(&words) };
+            let id = leak(&format!("{}{}", crate::os::menu::TOOL, t.id));
+            let (text, image, class) = match icon {
+                Some(i) => ("", i, "flat tool colour"),
+                None => (leak(&words), "", "flat tool"),
+            };
+            row.push(Control { kind: Kind::Button, id, text, bounds: [x, top + 2, w, crate::os::menu::TOOL_H - 4], anchor: 1 | 2, class, image, font_size: 0, bold: false, on_click: "" });
+            x += w + 2;
         }
         controls.extend(mine.iter().zip(at).map(|(c, (bounds, anchor))| {
             let (kind, extra) = surface_kind(&c.kind).unwrap_or((Kind::Label, ""));
@@ -130,6 +153,8 @@ pub(crate) fn build() -> (&'static Form<'static>, String) {
             let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
             Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: 0, bold: false, on_click: "" }
         }));
+        // the toolbar over the controls: drawn last, it is what a click there reaches
+        controls.extend(row);
         let form = Form { name: leak(&window.id), title: leak(&window.text), size: [size.0, size.1 + top], controls: Box::leak(controls.into_boxed_slice()) };
         (&*Box::leak(Box::new(form)), window.text.clone())
     })
@@ -200,7 +225,10 @@ pub(crate) fn serve(ev: Ev) -> Did {
                 fire(h, "input");
             }
         }
-        Ev::Clicked(id) => clicked(&id),
+        Ev::Clicked(id) => match (id.strip_prefix(crate::os::menu::TOOL), main_window()) {
+            (Some(tool), Some(main)) => crate::os::menu::tool_clicked(main, tool),
+            _ => clicked(&id),
+        },
         Ev::Chose(id) => {
             if let Some(h) = handle_of(&id) {
                 if crate::os::form::ctl_of(h).is_some_and(|c| c.0 == "grid") {
@@ -439,7 +467,12 @@ pub fn run_with<R: Send + 'static>(f: impl FnOnce(&mut Os) -> R + Send + 'static
 /// What the window shows, taken back from the program's side: the trees changed made into rows first.
 fn take_live() -> Live {
     crate::os::tree::flush();
-    WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default()
+    let mut live = WORLD.with(|w| w.borrow_mut().live.take()).unwrap_or_default();
+    // the toolbar's buttons down and greyed as their items are now
+    if let Some(main) = main_window() {
+        crate::os::menu::tool_states(main, &mut live);
+    }
+    live
 }
 
 /// Shows `dialog` over the window and waits for its answer, the window going on meanwhile: its button's

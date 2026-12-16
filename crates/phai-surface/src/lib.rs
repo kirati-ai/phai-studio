@@ -2954,6 +2954,11 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                     modern::css_button(p, r, &own_rest, &own_over, k);
                     ink = own_rest.color.map(|c| (c.r, c.g, c.b));
                 } else if flat {
+                    // a flat button that stays down (a toolbar's, ticked): lit behind, as Windows' checked button
+                    if live.checked.contains(c.id) {
+                        let lit = t.lit(if t.glass { 30 } else { 45 });
+                        p.round(r, 6.0, &mut |_, _, _| lit);
+                    }
                     flat_edge_in(p, r, k, t);
                 } else if c.is("quiet") {
                     modern::quiet_button(p, r, k, t);

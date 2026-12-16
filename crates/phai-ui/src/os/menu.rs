@@ -4,7 +4,9 @@
 //! `menubar` across the window's top ([`BAR_H`]); a menu is phai-surface's [`phai_surface::Menu`], drawn and
 //! used by the window (phai-app), its row chosen told back to the program here ([`chosen`]).
 //!
-//! A toolbar comes later (step ล2's list in docs/linux-plan.md).
+//! The toolbar is a row of phai-surface's flat buttons under the bar ([`TOOL_H`] tall, over the top of the
+//! controls' area as Windows' docked toolbar is), each its Phai colour icon (the Segoe glyph's, [`icon_of`]) or
+//! its words; a button that stays down is ticked with the menu item of the same id, and greyed with it.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,6 +18,12 @@ use crate::os::win::HWND;
 
 /// The height of the menu bar over a window's controls, in the form's pixels.
 pub const BAR_H: i32 = 30;
+
+/// The toolbar's height: Windows' own (the designer's `TOOLBAR_HEIGHT`).
+pub const TOOL_H: i32 = 34;
+
+/// The id a toolbar button has among the form's controls: this, then its item's id.
+pub const TOOL: &str = "__tool:";
 
 /// One item of a menu, as the form has it.
 #[derive(Clone, Debug, Default)]
@@ -45,7 +53,7 @@ pub struct Menu {
     pub items: Vec<Item>,
 }
 
-/// A toolbar button (the toolbar comes in a later step).
+/// A toolbar button.
 #[derive(Clone, Debug, Default)]
 pub struct Tool {
     pub id: &'static str,
@@ -71,6 +79,8 @@ struct Menus {
     bars: Vec<(HWND, Vec<Menu>, Chosen)>,
     /// Each bar item's tick and whether it can be chosen, by (window, id), as the program changed them.
     items: HashMap<(u32, String), (bool, bool)>,
+    /// Each window's toolbar: its buttons and what a click runs.
+    tools: Vec<(HWND, Vec<Tool>, Chosen)>,
     /// Each control's context menu, by its handle.
     contexts: HashMap<u32, Context>,
     /// The control whose context menu is open now.
@@ -134,6 +144,103 @@ pub fn set_item_enabled(window: HWND, id: &str, on: bool) {
         let mut m = m.borrow_mut();
         m.items.entry((window.0, id.to_string())).or_insert((false, true)).1 = on;
         m.dirty = true;
+    });
+}
+
+/// The window's toolbar across the top of its controls' area (`height` the designer's): `chosen` is given
+/// the id of the button clicked. Its handle is the window's (its buttons are the window's items).
+pub fn toolbar(window: HWND, _area: HWND, tools: Vec<Tool>, _height: i32, chosen: impl FnMut(&String) + 'static) -> HWND {
+    MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        for t in &tools {
+            m.items.entry((window.0, t.id.to_string())).or_insert((false, true));
+        }
+        m.tools.retain(|(w, _, _)| *w != window);
+        m.tools.push((window, tools, Rc::new(RefCell::new(chosen))));
+        m.dirty = true;
+    });
+    window
+}
+
+/// The toolbar's buttons of `window`, as the form has them.
+pub(crate) fn tools(window: HWND) -> Vec<Tool> {
+    MENUS.with(|m| m.borrow().tools.iter().find(|(w, _, _)| *w == window).map(|(_, t, _)| t.clone()).unwrap_or_default())
+}
+
+/// The Phai colour icon (phai-surface's `ribbon-icons`) for a Segoe glyph of `crate::icon::glyph`; none
+/// when Phai has none like it (the button shows its words).
+pub fn icon_of(glyph: u16) -> Option<&'static str> {
+    use crate::glyph as g;
+    let name = match glyph {
+        0 => return None,
+        g::NEW => "file-new",
+        g::OPEN | g::FOLDER => "file-open",
+        g::SAVE => "save",
+        g::UNDO => "undo",
+        g::REDO => "redo",
+        g::CUT => "cut",
+        g::COPY => "copy",
+        g::PASTE => "paste",
+        g::DELETE => "delete",
+        g::SETTINGS => "options",
+        g::SEARCH => "find",
+        g::DOCUMENT => "document",
+        g::LANGUAGE => "language",
+        g::RENAME => "text",
+        g::UP => "move-up",
+        _ => {
+            // the glyph's own name, when Phai has an icon of that name (PRINT: print)
+            let (n, _) = g::NAMES.iter().find(|(_, c)| *c == glyph)?;
+            let n = n.to_ascii_lowercase().replace('_', "-");
+            return phai_surface::ribbon::icon_names().into_iter().find(|i| *i == n);
+        }
+    };
+    Some(name)
+}
+
+/// The toolbar's buttons shown as the items now are: each ticked (it stays down) and greyed as its item.
+pub(crate) fn tool_states(window: HWND, live: &mut phai_surface::Live) {
+    MENUS.with(|m| {
+        let m = m.borrow();
+        let Some((_, tools, _)) = m.tools.iter().find(|(w, _, _)| *w == window) else { return };
+        for t in tools {
+            let id = format!("{TOOL}{}", t.id);
+            let (checked, usable) = m.items.get(&(window.0, t.id.to_string())).copied().unwrap_or((false, true));
+            if t.toggle && checked {
+                live.checked.insert(id.clone());
+            } else {
+                live.checked.remove(&id);
+            }
+            if usable {
+                live.off.remove(&id);
+            } else {
+                live.off.insert(id);
+            }
+        }
+    });
+}
+
+/// Toolbar button `id` of `window` clicked: its tick turned when it stays down (its menu item's with it),
+/// then the program told; greyed, nothing.
+pub(crate) fn tool_clicked(window: HWND, id: &str) {
+    let Some((toggle, run)) = MENUS.with(|m| {
+        let m = m.borrow();
+        let (w, tools, run) = m.tools.iter().find(|(w, _, _)| *w == window)?;
+        let t = tools.iter().find(|t| t.id == id)?;
+        let usable = m.items.get(&(w.0, id.to_string())).is_none_or(|s| s.1);
+        usable.then(|| (t.toggle, run.clone()))
+    }) else {
+        return;
+    };
+    if toggle {
+        let on = !item_checked(window, id);
+        set_item_checked(window, id, on);
+    }
+    let id = id.to_string();
+    crate::os::form::run_program(|| {
+        if let Ok(mut f) = run.try_borrow_mut() {
+            f(&id);
+        }
     });
 }
 

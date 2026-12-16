@@ -42,13 +42,9 @@ pub fn on_os(kind: Kind) -> bool {
     )
 }
 
-/// What of `f` is not on Linux yet: its controls (`id (kind)`) and its toolbar.
+/// What of `f` is not on Linux yet: its controls (`id (kind)`).
 pub fn left_out(f: &FormFile) -> Vec<String> {
-    let mut out: Vec<String> = f.control.iter().filter(|c| !on_os(c.kind)).map(|c| format!("{} ({})", c.id, c.kind.name())).collect();
-    if !f.toolbar.is_empty() {
-        out.push("toolbar".into());
-    }
-    out
+    f.control.iter().filter(|c| !on_os(c.kind)).map(|c| format!("{} ({})", c.id, c.kind.name())).collect()
 }
 
 /// `src/os/<form>_ui.rs` for `f`.
@@ -70,7 +66,20 @@ size = [396, 212]
 
 [[menu]]
 label = "File"
-items = [{ label = "Exit", id = "exit" }]
+items = [{ label = "Exit", id = "exit" }, { label = "Wrap", id = "wrap", checked = true, check_on_click = true }]
+
+[[toolbar]]
+id = "save"
+label = "Save"
+glyph = "SAVE"
+disabled = true
+
+[[toolbar]]
+id = "wrap"
+label = "Wrap"
+glyph = "SEARCH"
+toggle = true
+checked = true
 
 [[control]]
 kind = "edit"
@@ -160,6 +169,11 @@ dock = "bottom"
         assert!(code.contains("phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));"), "the menu bar, drawn by Phai");
         assert!(code.contains("\"exit\" => e.exit(ui),"), "its item's method");
         assert!(!code.contains("phai_ui::win::el"), "nothing of a web page");
+        // the toolbar: its buttons, one down and one greyed from the start
+        assert!(code.contains("let toolbar = phai_ui::menu::toolbar(hwnd, area, vec![phai_ui::menu::Tool { id: \"save\", label: t(\"Save\"), glyph: 59214, toggle: false }, phai_ui::menu::Tool { id: \"wrap\", label: t(\"Wrap\"), glyph: 59169, toggle: true }], 34, chosen(&me));"), "{code}");
+        assert!(code.contains("phai_ui::menu::set_item_checked(hwnd, \"wrap\", true);") && code.contains("phai_ui::menu::set_item_enabled(hwnd, \"save\", false);"), "{code}");
+        assert!(code.contains("            toolbar,"));
+        assert!(code.contains("\"save\" => e.save(ui),"), "its button's method");
         assert!(left_out(&f).is_empty());
         // the web's own code is as it was
         let web = crate::web::generate(&f);

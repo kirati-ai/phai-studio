@@ -382,7 +382,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "pub struct {ui} {{");
     let _ = writeln!(w, "    pub hwnd: HWND,");
     let _ = writeln!(w, "    area: HWND,");
-    if !os && !f.toolbar.is_empty() {
+    if !f.toolbar.is_empty() {
         let _ = writeln!(w, "    pub toolbar: HWND,");
     }
     for c in &shown {
@@ -740,9 +740,20 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
         let _ = writeln!(w, "        phai_ui::menu::shortcuts(hwnd, &menus, chosen(&me));");
         let _ = writeln!(w, "        phai_ui::menu::menu_bar(hwnd, menus, chosen(&me));");
     }
-    if !os && !f.toolbar.is_empty() {
+    if !f.toolbar.is_empty() {
         let tools = f.toolbar.iter().filter(|t| !t.separator).map(|t| format!("phai_ui::menu::Tool {{ id: {}, label: t({}), glyph: {}, toggle: {} }}", lit(&t.id), lit(&t.label), glyph_code(Some(&t.glyph)), t.toggle)).collect::<Vec<_>>().join(", ");
         let _ = writeln!(w, "        let toolbar = phai_ui::menu::toolbar(hwnd, area, vec![{tools}], {TOOLBAR_HEIGHT}, chosen(&me));");
+        if os {
+            // on Linux a button down or greyed from the start, as Windows' writer has it
+            for t in f.toolbar.iter().filter(|t| !t.separator) {
+                if t.toggle && t.checked {
+                    let _ = writeln!(w, "        phai_ui::menu::set_item_checked(hwnd, {}, true);", lit(&t.id));
+                }
+                if t.disabled {
+                    let _ = writeln!(w, "        phai_ui::menu::set_item_enabled(hwnd, {}, false);", lit(&t.id));
+                }
+            }
+        }
     }
     // Timers tick into the program once it is there.
     for c in shown.iter().filter(|c| c.kind == Kind::Timer) {
@@ -752,7 +763,7 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
     let _ = writeln!(w, "        let ui = {ui} {{");
     let _ = writeln!(w, "            hwnd,");
     let _ = writeln!(w, "            area,");
-    if !os && !f.toolbar.is_empty() {
+    if !f.toolbar.is_empty() {
         let _ = writeln!(w, "            toolbar,");
     }
     for c in &shown {

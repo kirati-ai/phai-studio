@@ -84,6 +84,10 @@ impl MainWindowEvents for MainWindow {
         ui.status.set_visible(ui.item_checked("status_toggled"));
     }
 
+    fn print_clicked(&mut self, ui: &MainWindowUi) {
+        ui.status.set_part_text(0, "พิมพ์แล้ว");
+    }
+
     fn accounts_toggled(&mut self, ui: &MainWindowUi) {
         ui.halves.set_panel1_collapsed(!ui.item_checked("accounts_toggled"));
     }

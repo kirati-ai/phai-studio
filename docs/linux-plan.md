@@ -73,7 +73,7 @@ mod main_window_ui;
   build เป็น Linux x86-64 ได้ ELF static 2,257,776 ไบต์ ใน 43 วินาที ไม่มี warning และ build เป็น Windows (phai-ui) จาก
   โค้ดเดียวกันได้ 538,624 ไบต์; เทสต์ `phai-ui-os/tests/coffee.rs` กดและพิมพ์ผ่าน `Program` ของ phai-app ครบทุกขั้น
   (ไม่มีชื่อ → กล่องข้อความ, radio กลุ่มเดียว, ปุ่มปิดระหว่างชง, timer 10 ครั้งไม่เร็วกว่า 900 ms, ล้าง) และวาดภาพแต่ละขั้น
-- **ล2 ที่ทำแล้ว** (2026-12-16/17, commit 37d7151, a60ede9, 69ea8e5, e80d6a4, 9d7fb10, 9356865 และ SplitContainer; โปรแกรมทดสอบ `phai-ui-os/tests/ledger`):
+- **ล2 ที่ทำแล้ว** (2026-12-16/17, commit 37d7151, a60ede9, 69ea8e5, e80d6a4, 9d7fb10, 9356865, 6e20408 และ toolbar; โปรแกรมทดสอบ `phai-ui-os/tests/ledger`):
   1. **TabControl**: แท็บ class `pages` ของ phai-surface (แท็บกว้างตามคำ กรอบหน้าข้างใต้), control บนแต่ละหน้าซ่อน/แสดงตาม
      หน้า (Visible ของโปรแกรมแยกจากของหน้า), `ctl::TabControl::selected_index`/`select_tab`; event ที่โค้ดของโปรแกรมยกขึ้น
      ระหว่าง method ของมันเองรันต่อหลัง method นั้น (เดิมไม่รันเลย)
@@ -100,10 +100,14 @@ mod main_window_ui;
      ด้วย `codegen::split_panes` ตัวเดียวกับ Windows), ปล่อยแถบแล้ว SplitterMoved (`on_change`); `ctl::SplitContainer`
      `splitter_distance`, `is_vertical` และ method ใหม่ทั้งสองระบบ `panel1_collapsed`/`panel2_collapsed` (ช่องหนึ่งพับ อีกช่องเต็ม
      ไม่มีแถบ; Windows: `split::set_collapsed`, `panes_now`)
+  8. **Toolbar**: แถวปุ่มแบน (`flat tool`) ใต้แถบเมนู สูง 34 ทับบนพื้นที่ control เหมือน toolbar ที่ dock บนของ Windows; แต่ละปุ่มเป็น
+     ไอคอนสีของไผ่ที่ตรงกับ glyph (`menu::icon_of`: OPEN → file-open, SAVE → save, PRINT → print...) หรือเป็นคำเมื่อไผ่ไม่มีไอคอนแบบนั้น;
+     ปุ่มที่ค้างได้ค้างและเทาไปพร้อมรายการเมนู id เดียวกัน (`set_item_checked`, `set_item_enabled`) ปุ่มแบนที่ค้างมีพื้นสว่าง;
+     ค่า glyph ย้ายจาก `icon.rs` (Windows) มา `phai_ui::glyph` ใช้ได้ทุกระบบ (`icon::glyph` ยังเป็นชื่อเดิม)
 - **ยังไม่ได้** (ล2 ที่เหลือ): ของ Grid - แก้เซลล์ในช่องเอง (ตอนนี้เป็นกล่องเหนือหน้าต่าง), แถบเลือกหน้า (หน้าเปลี่ยนได้จากโค้ด
   ยังไม่มีแถบให้กด), แถวท้าย/ผลรวม (footer), ช่องติ๊กและ combo ในเซลล์, กล่อง find ของมันเอง, เลื่อนซ้ายขวาเมื่อคอลัมน์กว้างเกิน,
   export_pdf/print_preview (รอรายงานบน Linux); ของ TreeView - BeforeExpand (ต้องมี event ที่มีอาร์กิวเมนต์บน Linux), ปุ่ม ← → เปิด
-  ปิดกิ่ง, ช่องติ๊ก, ลากวาง; ของ SplitContainer - เปลี่ยน Orientation ตอนรัน, FixedPanel; toolbar; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
+  ปิดกิ่ง, ช่องติ๊ก, ลากวาง; ของ SplitContainer - เปลี่ยน Orientation ตอนรัน, FixedPanel; ของ toolbar - คำใบ้เมื่อชี้, เส้นคั่น, คำใต้ไอคอน (ToolbarText below), CheckedChanged; clipboard ของเดสก์ท็อป, รูปจากไฟล์, ช่องพิมพ์แบบอ่านอย่างเดียวที่หน้าจอ, หน้าต่างที่สอง; ยังไม่ได้รันบนเครื่อง Linux จริง
   (Phai Desktop ใน VM); ตัวติดตั้ง Studio ยังไม่มี phai-ui-os และ phai-app (ใช้ได้จาก repository นี้)
 - phai-app ยังอยู่ใน phai-os (ใช้ phai-wayland, phai-display, phai-input ของ phai-os และ session อื่นกำลังแก้ win.rs อยู่):
   phai-ui-os ใช้ด้วย path แบบที่ phai-data ใช้ phai-ssh; ย้ายเข้า Studio เมื่อเจ้านายสั่ง

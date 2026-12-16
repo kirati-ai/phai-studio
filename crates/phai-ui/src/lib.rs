@@ -62,6 +62,7 @@ pub mod grid;
 pub mod gridcol;
 #[cfg(windows)]
 pub mod gridfilter;
+pub mod glyph;
 #[cfg(windows)]
 pub mod icon;
 #[cfg(windows)]
