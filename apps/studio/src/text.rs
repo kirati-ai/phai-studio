@@ -2055,6 +2055,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("สตูดิโอไผ่ · Phai Studio", "สตูดิโอไผ่ · Phai Studio"),
     ("OK", "ตกลง"),
     ("This comes with Phai Studio's main window, which is still being made for this system.", "ส่วนนี้มากับหน้าต่างหลักของสตูดิโอไผ่ ซึ่งยังสร้างอยู่สำหรับระบบนี้"),
+    ("Template", "แม่แบบ"),
 ];
 
 #[cfg(test)]

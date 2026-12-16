@@ -40,14 +40,20 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
 | About | about.phf | about.rs | opens from the start window, or `phai-studio --about` |
 | Start window | start_window.phf | start_window.rs | what `phai-studio` opens first |
 | Tools > Options | options.phf | options.rs | opens from the start window's Options... link; OK saves the settings |
+| File > New Project | new_project.phf | new_project.rs | opens from the start window's New Project; Next asks for a folder and makes the project there |
 
 - Windows: Help > About, File > Start Window and Tools > Options open the forms over the IDE, with the same words
   and look (pictured before and after). The tabs' ticks on Options' Other Windows page are in two columns now, as
   13 rows did not fit the window.
-- Linux: the start window is the program's window; About and Options open over it. Its other choices (a recent
-  project, Clone, Open, New Project) need the IDE and say so.
-- Still GDI, in this order: New Project (newproj.rs), the connection dialog (connectdlg.rs), Output (bottom.rs),
-  then Search, Git, Debug, Crates and the dialogs.
+- Linux: the start window is the program's window; About, Options and New Project open over it. New Project makes
+  the project in the folder chosen and says where; opening it, and the start window's other choices (a recent
+  project, Clone, Open), need the IDE and say so.
+- New Project's list of templates is phai-ui's ListView with pictures in groups (`set_picture_size`,
+  `items_add_with_picture`, `groups_add`), the same API and the same row numbers on both systems.
+- Pictures on Linux: `PHAI_PICTURE=out.png PHAI_PICTURE_CLICK=new_project,NewProject.next phai-studio` clicks New
+  Project in the start window, then Next in the window it opens (`Form.id`), and draws each window.
+- Still GDI, in this order: the connection dialog (connectdlg.rs), Output (bottom.rs), then Search, Git, Debug,
+  Crates and the dialogs.
 
 ## The way: Studio is made with Studio
 

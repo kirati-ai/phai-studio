@@ -1,0 +1,106 @@
+# Phai Studio form - docs/phaiform.md
+# File > New Project: the templates down the left as cards in their groups, two to a line, each a picture
+# of the program it makes with its name under it, searched and narrowed to a language; on the right, on a
+# card of its own, the chosen one's picture, its group, its name and what it makes. Its code is newproj.rs
+# (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "NewProject"
+title = "New Project"
+size = [1040, 640]
+start = "center"
+border = "fixed_dialog"
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "next"
+cancel_button = "cancel"
+
+[form.events]
+shown = "shown"
+
+[[control]]
+kind = "label"
+id = "head"
+text = "What kind of project?"
+bounds = [20, 14, 480, 24]
+bold = true
+
+[[control]]
+kind = "edit"
+id = "search"
+bounds = [20, 44, 256, 30]
+placeholder = "Search templates"
+on_change = "search_changed"
+
+[[control]]
+kind = "combo"
+id = "language"
+bounds = [284, 44, 216, 30]
+on_change = "language_changed"
+
+[[control]]
+kind = "list"
+id = "templates"
+columns = [["Template", 200]]
+bounds = [12, 82, 496, 490]
+on_select = "template_chosen"
+[control.events]
+double_click = "next_clicked"
+
+[[control]]
+kind = "panel"
+id = "card"
+bounds = [520, 16, 500, 556]
+class = "card"
+
+[[control]]
+kind = "picture"
+id = "big"
+bounds = [536, 32, 468, 320]
+size_mode = "zoom"
+
+[[control]]
+kind = "label"
+id = "group"
+text = ""
+bounds = [540, 372, 460, 22]
+class = "muted"
+bold = true
+
+[[control]]
+kind = "label"
+id = "name"
+text = ""
+bounds = [540, 396, 460, 34]
+font_size = 14
+bold = true
+
+[[control]]
+kind = "label"
+id = "about"
+text = ""
+bounds = [540, 436, 460, 116]
+class = "wrap"
+
+[[control]]
+kind = "panel"
+id = "rule"
+bounds = [0, 581, 1040, 1]
+class = "line"
+
+[[control]]
+kind = "button"
+id = "next"
+text = "Next..."
+bounds = [804, 594, 104, 30]
+class = "primary"
+on_click = "next_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [916, 594, 104, 30]
+on_click = "cancel_clicked"

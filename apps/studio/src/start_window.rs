@@ -152,6 +152,15 @@ impl StartWindow {
                     }
                 }
             }
+            // File > New Project over the start window: the template, then the folder; the project is made
+            // there (opening it waits for the IDE's main window, as the recent files do)
+            Choice::NewProject => {
+                let (_, w) = crate::new_project_ui::NewProjectUi::show_dialog_for(ui.hwnd, crate::new_project::NewProject::alone());
+                if let Some(form) = w.and_then(|w| w.made) {
+                    let dir = form.parent().map(Path::to_path_buf).unwrap_or_default();
+                    ui.alert(&tf("New project in {0}", &[&dir.display()]));
+                }
+            }
             Choice::Continue => ui.close(),
             _ => {
                 ui.alert(t("This comes with Phai Studio's main window, which is still being made for this system."));

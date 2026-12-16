@@ -105,7 +105,8 @@ fn create_files(dir: &Path, key: &str) -> std::io::Result<PathBuf> {
             continue;
         }
         theme |= rel == "theme.css";
-        let to = dir.join(rel.replace('/', "\\"));
+        // each part its own folder, on every system (a `\\` in a name is a file named so on Linux)
+        let to = rel.split('/').fold(dir.to_path_buf(), |p, part| p.join(part));
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -151,5 +152,22 @@ mod tests {
                 FormFile::parse(&String::from_utf8_lossy(bytes)).unwrap_or_else(|e| panic!("{key}/{rel}: {}", e.message));
             }
         }
+    }
+
+    /// A template's files go in their folders on every system (on Linux a name with `\\` in it was one file
+    /// beside src, `src\\main.rs`), and a folder that is a project already is refused, nothing written.
+    #[test]
+    fn a_template_is_made_in_its_folders() {
+        let dir = std::env::temp_dir().join(format!("phai-template-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = create_files(&dir, "game").unwrap();
+        assert_eq!(first, dir.join("src").join("main_window.phf"));
+        for f in ["Cargo.toml", "theme.css", "src/main.rs", "src/text.rs", "src/main_window.rs", "src/main_window_ui.rs"] {
+            assert!(f.split('/').fold(dir.clone(), |p, x| p.join(x)).is_file(), "no {f}");
+        }
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().contains('\\')));
+        assert!(create_files(&dir, "game").is_err(), "a folder with a Cargo.toml is refused");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

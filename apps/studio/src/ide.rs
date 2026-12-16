@@ -7040,7 +7040,14 @@ impl Studio {
 
     fn new_project(&mut self) {
         // Which kind first, as Visual Studio's New Project: a template from the list.
-        let Some(template) = newproj::choose(self.hwnd) else { return };
+        let template = match new_project::from_env() {
+            Some(k) => k,
+            None => {
+                let (_, w) = new_project_ui::NewProjectUi::show_dialog_for(self.hwnd, new_project::NewProject::default());
+                let Some(k) = w.and_then(|w| w.answer) else { return };
+                k
+            }
+        };
         let Some(dir) = project::pick_folder(self.hwnd, t("Choose an empty folder for the new project")) else { return };
         match templates::create(&dir, template) {
             Ok(form) => {
@@ -12440,18 +12447,9 @@ fn run_ide(args: Vec<String>) {
         // `--templates`: New Project's templates, photographed with PHAI_SHOT.
         if args.iter().any(|a| a == "--templates") {
             if let Ok(out) = std::env::var("PHAI_SHOT") {
-                let dlg = newproj::make(hwnd);
-                win::show_top(dlg);
-                let until = std::time::Instant::now() + std::time::Duration::from_millis(700);
-                let mut msg = wm::MSG::default();
-                while std::time::Instant::now() < until {
-                    while wm::PeekMessageW(&mut msg, None, 0, 0, wm::PM_REMOVE).as_bool() {
-                        let _ = wm::TranslateMessage(&msg);
-                        wm::DispatchMessageW(&msg);
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                let _ = phai_ui::shot::save(dlg, std::path::Path::new(&out));
+                // the form photographs itself as it opens (new_project.rs `shown`)
+                std::env::set_var("PHAI_ASK_SHOT", out);
+                new_project_ui::NewProjectUi::show_dialog(hwnd, new_project::NewProject::default());
                 std::process::exit(0);
             }
         }

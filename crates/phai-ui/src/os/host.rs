@@ -842,6 +842,12 @@ fn end_wait() {
     }
 }
 
+/// What `PHAI_PICTURE_CLICK` names to click before a picture, in order: `id` in the program's first window,
+/// `Form.id` in a window of form `Form` it opens (an id has no dot: phai-form takes Rust names only).
+fn picture_clicks() -> Vec<String> {
+    std::env::var("PHAI_PICTURE_CLICK").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+}
+
 /// Window `hwnd` (its form's `make` has made it) shown beside `owner`; `modal`: over it, the program's code
 /// waiting here until it closes, the other windows taking no clicks meanwhile. On a thread with no windows'
 /// link (a test's window on its own thread, a picture), it cannot be opened: with `PHAI_PICTURE` it is drawn to
@@ -856,6 +862,25 @@ pub(crate) fn open(owner: HWND, hwnd: HWND, modal: bool, keep: Option<Box<dyn st
             use crate::drawn::Program;
             let mut os = Os::of(win);
             os.tick();
+            // `PHAI_PICTURE_CLICK=..,Form.id`: a control of this window clicked as it opens, before its picture
+            let mine = format!("{}.", os.form.name);
+            let clicks: Vec<String> = picture_clicks().iter().filter_map(|c| c.strip_prefix(mine.as_str())).map(str::to_string).collect();
+            if !clicks.is_empty() {
+                // opened from the method of a click being served: this window's events run now, not after it
+                let saved = WORLD.with(|w| {
+                    let mut w = w.borrow_mut();
+                    (std::mem::replace(&mut w.firing, false), std::mem::take(&mut w.later))
+                });
+                for id in clicks {
+                    os.send(Ev::Clicked(id));
+                    os.tick();
+                }
+                WORLD.with(|w| {
+                    let mut w = w.borrow_mut();
+                    w.firing = saved.0;
+                    w.later = saved.1;
+                });
+            }
             let c = crate::drawn::picture_scaled(&mut os, None);
             let path = match out.strip_suffix(".png") {
                 Some(s) => format!("{s}-{}.png", os.form.name),
@@ -1401,9 +1426,10 @@ pub(crate) fn run() {
             os.menu(id);
             os.tick();
         }
-        // `PHAI_PICTURE_CLICK=id,..`: those controls clicked in turn, as the mouse would (a button that opens a window)
-        for id in std::env::var("PHAI_PICTURE_CLICK").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            os.send(Ev::Clicked(id.to_string()));
+        // `PHAI_PICTURE_CLICK=id,..`: those controls clicked in turn, as the mouse would (a button that opens a
+        // window); `Form.id`: one of the window of form `Form` that a click opened ([`open`])
+        for id in picture_clicks().into_iter().filter(|c| !c.contains('.')) {
+            os.send(Ev::Clicked(id));
             os.tick();
         }
         let c = crate::drawn::picture_scaled(&mut os, None);

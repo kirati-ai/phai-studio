@@ -2904,7 +2904,10 @@ fn panel_paint(h: HWND, outline: bool) {
         // frosted, with its theme's colour, edge and corners over the blur, when its theme says so.
         match with_css(h, |c| c.own.background).flatten() {
             Some(c) => fill(dc, &r, c),
-            None if !put_frost(h, dc, &r, (0, 0)) => paint_behind(h, dc, &r),
+            None if !put_frost(h, dc, &r, (0, 0)) => {
+                paint_behind(h, dc, &r);
+                panel_box(h, dc, r);
+            }
             None => {}
         }
         if outline {
@@ -2924,6 +2927,29 @@ fn panel_paint(h: HWND, outline: bool) {
         }
         drop(buf);
         let _ = Gdi::EndPaint(h, &ps);
+    }
+}
+
+/// The box the theme gives a panel's class (`panel.card`, `panel.line`, a card chosen: `panel.card.primary`),
+/// over what is behind it: its background, its edge `border-width` wide, its corners. Nothing when the theme
+/// says neither a background nor an edge for it (a plain panel stays what is behind it).
+fn panel_box(h: HWND, dc: HDC, r: RECT) {
+    let s = style_of(h, Kind::Panel, State::default());
+    if s.background.is_none() && s.border_color.is_none() {
+        return;
+    }
+    let radius = px(h, s.border_radius.unwrap_or(0));
+    let inside = s.background.unwrap_or_else(|| window_background_for(h));
+    match s.border_color {
+        Some(edge) => {
+            let w = px(h, s.border_width.unwrap_or(1).max(1));
+            round_rect(dc, r, edge, edge, radius);
+            let inner = RECT { left: r.left + w, top: r.top + w, right: r.right - w, bottom: r.bottom - w };
+            if inner.right > inner.left && inner.bottom > inner.top {
+                round_rect(dc, inner, inside, inside, (radius - w).max(0));
+            }
+        }
+        None => round_rect(dc, r, inside, inside, radius),
     }
 }
 

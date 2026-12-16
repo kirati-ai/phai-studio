@@ -124,8 +124,10 @@ mod winlayout;
 mod changes;
 #[cfg(windows)]
 mod keymap;
-#[cfg(windows)]
-mod newproj;
+// File > New Project: a form of Studio's own (new_project.phf), on Windows and Linux
+mod new_project;
+#[cfg_attr(target_os = "linux", path = "os/new_project_ui.rs")]
+mod new_project_ui;
 mod templates;
 #[cfg(windows)]
 mod switcher;
