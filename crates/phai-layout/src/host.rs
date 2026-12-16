@@ -208,7 +208,10 @@ fn layout_foreign_with<S: StyleSource>(
         // ... (used height) * (intrinsic ratio)" (CSS 2 §10.3.2), the stretched size being
         // definite (css-align-3 §6.2 "stretch", css-sizing-4 §5.1 transferred sizes), within
         // its min and max inline sizes.
-        let inline_bb = match (ov.inline, ov.block, sizing.inline) {
+        // The block size the ratio carries: imposed by the parent, else the box's own when its
+        // style makes it definite (`height: 100%` of a grid area: WPT grid aspect-ratio-001).
+        let own_block = ov.block.or_else(|| resolve_block_constraints(style, &sizing, &bm, space).0);
+        let inline_bb = match (ov.inline, own_block, sizing.inline) {
             (None, Some(block), crate::style::Size::Auto) => {
                 let natural = match tree.kind(id) {
                     crate::tree::NodeKind::Replaced(n) => n.effective_ratio(),

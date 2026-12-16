@@ -548,6 +548,28 @@ pub(crate) fn intrinsic_contribution_in<S: StyleSource>(tree: &BoxTree<S>, id: N
             }
         }
     };
+    // aspect-ratio (css-sizing-4 §5.1): an auto inline size comes from a definite block size
+    // through the ratio (a fixed one, or a percentage of `cb_block`), and the content's
+    // min-content size keeps it from being smaller (the automatic minimum size).
+    let size = size.or_else(|| {
+        if !matches!(sizing.inline, Size::Auto) || is_replaced {
+            return None;
+        }
+        let r = used_aspect_ratio(style.aspect_ratio(), None)?;
+        let bp_b = bm.border_padding_block();
+        let block_bb = match sizing.block {
+            Size::Length(l) => to_border_box(l, bp_b, bs),
+            s @ (Size::Percent(_) | Size::Calc(..)) => to_border_box(s.length_percentage()?.resolve(cb_block)?, bp_b, bs),
+            _ => return None,
+        };
+        let v = match ratio_box_sizing(style.aspect_ratio(), None, bs) {
+            crate::style::BoxSizing::ContentBox => ratio_inline_from_block((block_bb - bp_b).non_negative(), r, cb_wm) + bp,
+            crate::style::BoxSizing::BorderBox => ratio_inline_from_block(block_bb, r, cb_wm).max(bp),
+        };
+        let floor = if matches!(sizing.min_inline, Size::Auto) { (ctx.intrinsic)().min_content } else { bp };
+        let v = v.max(floor);
+        Some(IntrinsicSizes::new(v, v))
+    });
     let base = size.unwrap_or_else(|| (ctx.intrinsic)());
     let min = ctx.minimum(sizing.min_inline);
     let max = ctx.maximum(sizing.max_inline);

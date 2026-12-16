@@ -353,3 +353,18 @@ fn time_ten_thousand_wrapping_items() {
         s.host.calls.borrow_mut().clear();
     }
 }
+
+#[test]
+fn a_foreign_grid_item_takes_its_width_from_its_percentage_height_and_ratio() {
+    // grid aspect-ratio-001: an empty foreign item `aspect-ratio: 1/1; height: 100%` in an
+    // inline-grid with a 100 px row is 100 x 100, and the grid 100 px wide.
+    let grid = Style { display_inner: DisplayInner::Grid, grid_template_rows: GridTemplate::sizes(&[TrackSize::px(100)]), ..Style::default() };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid);
+    s.tree.append_child(s.root, g);
+    let it = s.tree.add_foreign(Style { height: Size::percent(100.0), aspect_ratio: AspectRatio::ratio(1.0), ..Style::default() });
+    s.tree.append_child(g, it);
+    s.host.boxes.insert(it, Words { words: 0, word: 10, line: 10 });
+    let r = s.layout(800, 600);
+    assert_eq!(r[&it], (0.0, 0.0, 100.0, 100.0));
+}

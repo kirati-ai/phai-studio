@@ -2052,6 +2052,10 @@ impl<'t, S: StyleSource> Grids<'t, S> {
     /// (its fixed size; a percentage counts only as indefinite here), with the gaps between
     /// them; `None` when any is not definite (§12.1, "all other rows were infinite").
     fn row_estimate(&self, g: usize, i: usize) -> Option<f64> {
+        // Once the rows are sized (step 3's second pass over the columns), the area's own size.
+        if let Some(a) = self.area_of(g, i, ROW) {
+            return Some(a.1);
+        }
         let gr = &self.g[g];
         let (s, e) = gr.items[i].area[ROW];
         let mut sum = 0.0;
@@ -2483,8 +2487,17 @@ fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constra
             // "Then, if the min-content contribution of any grid item has changed based on the
             // row sizes and alignment calculated in step 2, re-resolve the sizes of the grid
             // columns with the new min-content and max-content contributions (once only)."
-            // Only items whose inline size depends on the rows (orthogonal flows) can change.
-            if given[COL].is_none() && grids.g[0].items.iter().any(|it| it.orth) {
+            // Only items whose inline size depends on the rows can change: orthogonal flows, and
+            // items whose block size is a percentage of the row (carried into the inline axis by
+            // an aspect ratio inside: WPT grid-item-inline-contribution-002..005).
+            let pct = |s: Size| matches!(s, Size::Percent(_) | Size::Calc(..));
+            let depends_on_rows = |it: &Item| {
+                it.orth || (it.text.is_none() && {
+                    let sz = LogicalSizing::from_style(tree.style(it.id), grids.g[0].wm);
+                    pct(sz.block) || pct(sz.min_block) || pct(sz.max_block)
+                })
+            };
+            if given[COL].is_none() && grids.g[0].items.iter().any(depends_on_rows) {
                 let rl = grids.positions(0, ROW, &rs, inner_b.unwrap_or(total), ac);
                 grids.g[0].lines[ROW] = Some(rl);
                 let sizes = grids.size_axis(0, COL, Avail::Definite(inner_i), 0.0, INF);

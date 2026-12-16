@@ -470,3 +470,13 @@ fn a_percentage_height_resolves_against_fixed_rows_while_columns_are_sized() {
     assert_eq!(intrinsic_content_sizes(&t.tree, root).max_content, px(100));
     let _ = img;
 }
+
+#[test]
+fn an_aspect_ratio_carries_a_percentage_of_a_fixed_row_into_the_column() {
+    // grid/aspect-ratio-001: an empty item `aspect-ratio: 1/1; height: 100%` in a 100 px row
+    // makes an inline-grid 100 px wide.
+    let c = Style { grid_template_rows: GridTemplate::sizes(&[tp(100)]), ..grid() };
+    let (mut t, root, _) = build(c, vec![]);
+    let _a = t.add(root, Style { height: Size::percent(100.0), aspect_ratio: AspectRatio::ratio(1.0), ..Style::default() });
+    assert_eq!(intrinsic_content_sizes(&t.tree, root).max_content, px(100));
+}
