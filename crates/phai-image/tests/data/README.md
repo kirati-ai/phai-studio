@@ -18,3 +18,11 @@ composited on its canvas, each after its delay in ms (4 bytes, little-endian). `
 profile the `orient*` files carry (Pillow's sRGB; it holds the day it was made, so those three
 files change when the script runs again). Pillow keeps a palette's colour under a GIF's
 transparent pixels, browsers 0: the tests compare colour only where alpha is not 0.
+
+JPEG XR (`w_*.jxr`) is written by Windows' own JPEG XR encoder: `make_jxr.ps1` (`powershell
+-NoProfile -File make_jxr.ps1`, after `make_wic.py`) saves the pattern, the photo and the alpha
+picture with every setting it offers, `w_float.jxr` (floating point, which phai-image does not read
+yet) among them, and copies `w_lossless.jxr` with SPATIAL_XFRM_PRIMARY 1..7 (`w_xfrm1..7.jxr`).
+`wic_decode.ps1` writes WIC's RGBA of each; `wic_raw.ps1` writes WIC's own samples before any
+conversion: `NAME_jxr.raw16` (16-bit, little-endian) and `w_cmyk_jxr.raw` (C, M, Y, K), so the
+16-bit and CMYK files are checked sample by sample (tests/jxr.rs; Phai Studio's docs/jpeg-xr.md).

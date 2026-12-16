@@ -2,7 +2,8 @@
 //! every Phai program that shows one: PNG with APNG (ISO/IEC 15948, W3C PNG Third Edition), JPEG
 //! (ITU-T T.81 with JFIF's colours), GIF (GIF89a) and WebP (RFC 9649: lossless VP8L, lossy VP8
 //! key frames from RFC 6386, alpha, animation), BMP, ICO and CUR, TIFF (with fax and JPEG inside)
-//! and DDS (BC1-BC3), with the EXIF orientation and ICC profile read (meta.rs); and PNG written
+//! DDS (BC1-BC3) and JPEG XR (ITU-T T.832; docs/jpeg-xr.md in Phai Studio), with the EXIF
+//! orientation and ICC profile read (meta.rs); and PNG written
 //! (png::encode). Each is checked against what the reference programs (libpng, libjpeg, libwebp,
 //! libtiff and Pillow's readers, and Windows' own WIC for the kinds PictureBox opened) decode the
 //! same files to (tests/data/README.md).
@@ -22,6 +23,7 @@ mod fax;
 pub mod gif;
 pub mod ico;
 pub mod jpeg;
+pub mod jxr;
 pub mod meta;
 pub mod png;
 pub mod tiff;
@@ -115,8 +117,10 @@ pub fn decode_with(bytes: &[u8], limits: &Limits) -> Result<Image, Error> {
         dds::decode_with(bytes, limits.pixels)
     } else if ico::is_ico(bytes) {
         ico::decode_with(bytes, limits.pixels)
+    } else if jxr::is_jxr(bytes) {
+        jxr::decode_with(bytes, limits.pixels)
     } else {
-        Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, DDS)"))
+        Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, DDS, JPEG XR)"))
     }
 }
 
@@ -274,7 +278,7 @@ pub fn rotate(img: &Image) -> Image {
 /// Whether a file name is a picture this reads.
 pub fn is_picture(name: &str) -> bool {
     let n = name.to_lowercase();
-    [".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".bmp", ".dib", ".ico", ".cur", ".tif", ".tiff", ".dds"].iter().any(|e| n.ends_with(e))
+    [".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".bmp", ".dib", ".ico", ".cur", ".tif", ".tiff", ".dds", ".jxr", ".wdp", ".hdp"].iter().any(|e| n.ends_with(e))
 }
 
 #[cfg(test)]
@@ -333,7 +337,7 @@ mod tests {
 
     #[test]
     fn what_is_not_a_picture_is_refused() {
-        assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, DDS)")));
+        assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, DDS, JPEG XR)")));
         assert!(decode(&data("rgb8.png")[..60]).is_err(), "cut short");
         assert!(is_picture("รูป.JPG") && !is_picture("note.txt"));
         assert!(["a.bmp", "b.ICO", "c.cur", "d.tif", "e.TIFF", "f.dds"].iter().all(|n| is_picture(n)));

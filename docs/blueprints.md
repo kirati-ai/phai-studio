@@ -81,7 +81,7 @@
 | ไอคอนทั้งตระกูล รวมชุดของระบบ (`phai-icon`, `assets/`) | phai-studio (`docs/icons.md`) |
 | หน้าต่างตัวแปลง PHP | phai-studio (`apps/studio/src/php_convert.phf`) |
 | การบีบอัด: DEFLATE, zlib, gzip, Brotli, Zstandard (`phai-gzip`) | phai-studio (`crates/phai-gzip`) |
-| การอ่านรูป: PNG, APNG, JPEG, GIF, WebP, ทิศของ EXIF และ ICC (`phai-image`) | phai-studio (`crates/phai-image`) |
+| การอ่านรูป: PNG, APNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, DDS, JPEG XR, ทิศของ EXIF และ ICC; เขียน PNG (`phai-image`) | phai-studio (`crates/phai-image`) |
 | วาดลงจอบน Phai OS | phai-os (phai-surface ใต้ phai-ui; phai-display วาดเฉพาะกรอบหน้าต่างและการจัดหน้าต่าง) |
 | การเข้ารหัส TLS HTTP SSH อัปเดตที่ลงลายเซ็น | phai-os |
 | ไฟล์ฐานข้อมูลและเซิร์ฟเวอร์ฐานข้อมูล | phai-sql |

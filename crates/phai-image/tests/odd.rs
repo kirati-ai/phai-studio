@@ -5,12 +5,15 @@
 
 use phai_image::{decode, decode_animation, decode_with, frames, info, Limits};
 
-const SAMPLES: [&str; 34] = [
+const SAMPLES: [&str; 46] = [
     "still.gif", "interlaced.gif", "transparent.gif", "anim.gif", "anim_patch.gif", "lossless.webp", "lossless_rgb_m0.webp", "lossless_pal.webp", "lossy.webp", "lossy_q10.webp",
     "lossy_alpha.webp", "lossy_alpha_q.webp", "anim_lossless.webp", "anim_mixed.webp", "anim.png", "anim_patch.png", "orient6.jpg", "orient8.png", "orient3.webp", "rgba8.png",
     // the kinds PictureBox opened through Windows (tests/wic.rs)
     "w_rle4.bmp", "w_565.bmp", "w_core.bmp", "w_and.ico", "w_bmp.ico", "w_lzw_pred.tif", "w_packbits.tif", "w_g3.tif", "w_g4.tif", "w_jpeg.tif", "w_planar.tif", "w_tiles.tif",
     "w_dxt5.dds", "w_cmyk.jpg",
+    // JPEG XR: each way of coding Windows' encoder offers
+    "w_lossless.jxr", "w_q10.jxr", "w_ss1.jxr", "w_ss2.jxr", "w_tiles.jxr", "w_alpha_q.jxr", "w_alpha_il.jxr", "w_bgr565.jxr", "w_rgb48.jxr", "w_cmyk.jxr",
+    "w_spatial_tiles.jxr", "w_spatial_alpha_il.jxr",
 ];
 
 fn data(name: &str) -> Vec<u8> {
@@ -118,6 +121,15 @@ fn sizes_past_the_limit_are_refused_before_memory() {
     let dib = u32::from_le_bytes(ico[18..22].try_into().unwrap()) as usize;
     ico[dib + 4..dib + 12].copy_from_slice(&[0, 0, 0, 0x7F, 0, 0, 0, 0x7F]);
     let _ = decode(&ico); // the other picture of the file may still be read, never the huge one
+    // a JPEG XR codestream of 65536 x 65536 or 2^32 x 2^32 (WIDTH_MINUS1 and HEIGHT_MINUS1 all
+    // ones, 16 bits each in a short header), and one larger than the caller allows
+    let jxr = data("w_q50.jxr");
+    let at = jxr.windows(8).position(|w| w == b"WMPHOTO\0").unwrap();
+    let mut huge = jxr.clone();
+    let sizes = if huge[at + 10] & 0x80 != 0 { 4 } else { 8 };
+    huge[at + 12..at + 12 + sizes].fill(0xFF);
+    assert!(decode(&huge).is_err());
+    assert!(decode_with(&jxr, &Limits { pixels: 32 * 32, ..Limits::default() }).is_err());
     // an animation of more frames than allowed is refused whole; one frame at a time still works
     let few = Limits { frames: 2, ..Limits::default() };
     assert!(decode_animation(&data("anim.gif"), &few).is_err());

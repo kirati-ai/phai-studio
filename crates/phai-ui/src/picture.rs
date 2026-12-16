@@ -1,11 +1,12 @@
 //! A picture on a window, as WinForms' PictureBox: read by phai-image (PNG, APNG, JPEG, GIF, WebP,
-//! BMP, ICO, CUR, TIFF, DDS: the same pixels on every system Phai runs on), stood upright by its
-//! EXIF orientation, drawn whole inside the control - its shape kept - and drawn again at every
-//! size. A path that is not absolute is looked for beside the program, then where it runs.
+//! BMP, ICO, CUR, TIFF, DDS, JPEG XR: the same pixels on every system Phai runs on), stood upright
+//! by its EXIF orientation, drawn whole inside the control - its shape kept - and drawn again at
+//! every size. A path that is not absolute is looked for beside the program, then where it runs.
 //!
-//! Windows' own imaging (WIC) is asked only for what phai-image cannot read yet (JPEG XR, and the
-//! kinds Windows takes from the Store: camera RAW, JPEG XL, HEIF), and only here, in phai-ui's
-//! Windows part; it goes once phai-image reads those.
+//! Windows' own imaging (WIC) is asked only for the kinds Windows takes from the Store and
+//! phai-image does not read (camera RAW, JPEG XL, HEIF), and only here, in phai-ui's Windows part;
+//! it goes once phai-image reads those. A JPEG XR file is phai-image's alone: what it does not read
+//! (the high dynamic range ones) opens as nothing, never through Windows.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -79,6 +80,7 @@ fn from_bytes_fit(bytes: &[u8], fit: Option<(i32, i32)>) -> Option<Image> {
             };
             bitmap_of(&img)
         }
+        Err(_) if phai_image::jxr::is_jxr(bytes) => None,
         Err(_) => unsafe { wic(bytes, fit) },
     }
 }
@@ -338,19 +340,29 @@ mod tests {
     }
 
     /// Every picture opens, upright, at its size, its pixels phai-image's premultiplied; each kind
-    /// WIC opened is opened at the size WIC gave (turned when its EXIF says so).
+    /// WIC opened is opened at the size WIC gave (turned when its EXIF says so); a JPEG XR
+    /// phai-image does not read is not handed to WIC.
     #[test]
     fn picturebox_opens_every_kind_wic_opened() {
         let files = pictures();
         let kinds: std::collections::BTreeSet<String> = files.iter().filter_map(|p| p.extension()).map(|e| e.to_string_lossy().to_lowercase()).collect();
-        for k in ["png", "jpg", "gif", "webp", "bmp", "ico", "cur", "tif", "dds"] {
+        for k in ["png", "jpg", "gif", "webp", "bmp", "ico", "cur", "tif", "dds", "jxr"] {
             assert!(kinds.contains(k), "no {k} picture to try");
         }
         let mut wic_opened = 0;
+        let mut refused = 0;
         for f in &files {
             let bytes = std::fs::read(f).unwrap();
+            let Ok(want) = phai_image::decode(&bytes) else {
+                // what phai-image does not read is a JPEG XR it refuses (w_float.jxr), which
+                // Windows would open: PictureBox opens it as nothing, not through Windows
+                assert!(phai_image::jxr::is_jxr(&bytes), "{}: phai-image does not read it", f.display());
+                assert!(unsafe { wic(&bytes, None) }.is_some(), "{}: Windows opens it", f.display());
+                assert!(load(f).is_none(), "{}: opened through Windows", f.display());
+                refused += 1;
+                continue;
+            };
             let img = load(f).unwrap_or_else(|| panic!("{}: not opened", f.display()));
-            let want = phai_image::decode(&bytes).unwrap();
             let o = phai_image::info(&bytes).orientation;
             let want = if o == 1 { want } else { phai_image::oriented(&want, o) };
             assert_eq!((img.w as usize, img.h as usize), (want.width, want.height), "{}", f.display());
@@ -371,6 +383,7 @@ mod tests {
             }
         }
         assert!(wic_opened >= 60, "WIC opened {wic_opened} of {}", files.len());
+        assert_eq!(refused, 1, "the one JPEG XR phai-image does not read yet");
     }
 
     /// A picture held in memory is made to fit, its shape kept; a small one stays as it is; what

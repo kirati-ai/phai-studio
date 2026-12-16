@@ -5,7 +5,7 @@
 Add-Type -AssemblyName PresentationCore
 # make_wic.py writes these from Pillow (it says why)
 $pillow = @('w_ccitt.tif', 'w_cmyk.tif', 'w_cmyk.jpg')
-$names = Get-ChildItem -File | Where-Object { $_.Name -match '^w_.*\.(bmp|tif|dds|jpg)$' -and $pillow -notcontains $_.Name } | Sort-Object Name
+$names = Get-ChildItem -File | Where-Object { $_.Name -match '^w_.*\.(bmp|tif|dds|jpg|jxr)$' -and $pillow -notcontains $_.Name } | Sort-Object Name
 foreach ($f in $names) {
     $out = ($f.Name -replace '\.', '_') + '.rgba'
     try {
