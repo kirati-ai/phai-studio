@@ -129,12 +129,45 @@ fn margins_move_the_letter_and_widen_what_it_excludes() {
 
 #[test]
 fn text_indent_goes_before_the_letter() {
+    // WPT css-inline initial-letter-indentation: the letter twice the indent in, the lines
+    // beside it right after it.
     let q = para(InitialLetter::drop(3.0), "A", REST, |_| {}, |s| s.inline.text_indent.length = LengthPercentage::px(10));
     let l = q.p.layout();
-    assert_eq!(at(&l, "A"), (10.0, -5.5));
-    assert_eq!(at(&l, "bc"), (50.0, 0.5));
-    assert_eq!(at(&l, "def"), (50.0, 21.5));
+    assert_eq!(at(&l, "A"), (20.0, -5.5));
+    assert_eq!(at(&l, "bc"), (60.0, 0.5));
+    assert_eq!(at(&l, "def"), (60.0, 21.5));
     assert_eq!(at(&l, "mno"), (0.0, 84.5));
+}
+
+#[test]
+fn text_indent_in_right_to_left_text() {
+    // The same from the right: the letter 20 in from the right edge, bc after it.
+    let q = para(InitialLetter::drop(3.0), "A", REST, |_| {}, |s| {
+        s.writing_mode = WritingMode::new(BlockFlow::HorizontalTb, Direction::Rtl);
+        s.inline.text_indent.length = LengthPercentage::px(10);
+    });
+    let l = q.p.layout();
+    let bx = l.r(q.block).0;
+    assert_eq!(at(&l, "A"), (bx + 240.0, -5.5));
+    assert_eq!(at(&l, "bc"), (bx + 220.0, 0.5));
+    assert_eq!(at(&l, "mno"), (bx + 270.0, 84.5));
+}
+
+#[test]
+fn intrinsic_sizes_count_the_indentation_before_the_letter() {
+    // A float: twice the indent (20), the letter (40), def (30).
+    let st = root_style();
+    let mut p = P::with(800, block(st));
+    let r = p.root;
+    let mut fs = Style { float: Float::Left, ..block(st) };
+    fs.inline.text_indent.length = LengthPercentage::px(10);
+    let f = p.add(r, fs);
+    let letter = p.add(f, span_style(ist(|s| s.initial_letter = Some(InitialLetter::drop(3.0)))));
+    p.text_with(letter, "A", st);
+    p.text_with(f, "bc\ndef", st);
+    let l = p.layout();
+    assert_eq!(l.r(f).2, 90.0);
+    assert_eq!(at(&l, "def"), (60.0, 21.5));
 }
 
 #[test]
@@ -273,4 +306,76 @@ fn intrinsic_sizes_keep_the_letter_beside_its_lines() {
     p.text_with(letter, "A", st);
     p.text_with(f, "bc defgh", st);
     assert_eq!(p.layout().r(f).2, 90.0);
+}
+
+/// A 300px paragraph whose first child is an atomic inline `letter` (made by `make`).
+fn atomic_para(make: impl FnOnce(&mut P, NodeId) -> NodeId) -> (P, NodeId, NodeId) {
+    let st = root_style();
+    let mut p = P::with(800, block(st));
+    let r = p.root;
+    let b = p.add(r, Style { width: Size::Length(px(300)), ..block(st) });
+    let letter = make(&mut p, b);
+    p.text_with(b, REST, root_style());
+    (p, b, letter)
+}
+
+fn lettered(mut s: Style, il: InitialLetter) -> Style {
+    s.inline.initial_letter = Some(il);
+    s
+}
+
+#[test]
+fn an_atomic_initial_keeps_its_size_and_sits_on_its_under_content_edge() {
+    // css-inline-3 §7.5: an image 30px high is not scaled; its under content edge is on the
+    // third line's baseline (58.5): its top at 28.5. vertical-align does not apply.
+    for va in [VerticalAlign::Baseline, VerticalAlign::Top] {
+        let (p, _, img) = atomic_para(|p, b| {
+            let mut s = lettered(Style { height: Size::Length(px(30)), ..Style::default() }, InitialLetter::drop(3.0));
+            s.inline.vertical_align = va;
+            p.image(b, 30, 30, s)
+        });
+        let l = p.layout();
+        assert_eq!(l.r(img), (0.0, 28.5, 30.0, 30.0), "{va:?}");
+        // The first line is above it; the second and third are beside it.
+        assert_eq!(at(&l, "bc"), (0.0, 0.5));
+        assert_eq!(at(&l, "def"), (30.0, 21.5));
+        assert_eq!(at(&l, "ghi"), (30.0, 42.5));
+        assert_eq!(at(&l, "jkl"), (0.0, 63.5));
+    }
+}
+
+#[test]
+fn an_image_with_an_auto_height_spans_the_letters_lines() {
+    // "If its block size is auto, its block size is determined as for an inline initial
+    // letter with border-box alignment": 56, and 56 wide by its ratio.
+    let (p, _, img) = atomic_para(|p, b| p.image(b, 30, 30, lettered(Style::default(), InitialLetter::drop(3.0))));
+    let l = p.layout();
+    assert_eq!(l.r(img), (0.0, 2.5, 56.0, 56.0));
+    assert_eq!(at(&l, "bc"), (56.0, 0.5));
+}
+
+#[test]
+fn an_atomic_initial_with_auto_height_spans_its_lines() {
+    // An inline-block 40 wide with an auto height: its border box from the first line's cap
+    // height to the third line's baseline, 2 x 21 + 14 = 56, with padding 2 inside it.
+    let (p, _, ib) = atomic_para(|p, b| {
+        let s = Style { width: Size::Length(px(40)), padding: PhysicalSides::all(LengthPercentage::px(2)), ..inline_block(block(root_style())) };
+        p.add(b, lettered(s, InitialLetter::drop(3.0)))
+    });
+    let l = p.layout();
+    // Its under content edge (2 above its bottom) on 58.5: the box from 4.5 to 60.5.
+    assert_eq!(l.r(ib), (0.0, 4.5, 44.0, 56.0));
+    assert_eq!(at(&l, "bc"), (44.0, 0.5));
+    assert_eq!(at(&l, "ghi"), (44.0, 42.5));
+    assert_eq!(at(&l, "mno"), (0.0, 84.5));
+}
+
+#[test]
+fn a_raised_atomic_initial_moves_the_text_down() {
+    // raise 3 (sink 1): the image's under content edge on the first line's baseline, the
+    // first line moved down 2 lines.
+    let (p, _, img) = atomic_para(|p, b| p.image(b, 30, 30, lettered(Style { height: Size::Length(px(30)), ..Style::default() }, InitialLetter::raise(3.0))));
+    let l = p.layout();
+    assert_eq!(at(&l, "bc"), (30.0, 42.5));
+    assert_eq!(l.r(img).1, 42.5 + 16.0 - 30.0);
 }

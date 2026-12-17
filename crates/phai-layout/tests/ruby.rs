@@ -282,14 +282,228 @@ fn ruby_beside_text_shares_the_baseline() {
 
 #[test]
 fn thousands_of_columns() {
-    let mut r = R::new(600);
-    for _ in 0..5_000 {
-        r.base("漢");
-        r.note("かん");
-    }
-    let start = std::time::Instant::now();
-    let l = r.p.layout();
+    let time = |n: usize| {
+        let mut r = R::new(600);
+        for _ in 0..n {
+            r.base("漢");
+            r.note("かん");
+        }
+        let start = std::time::Instant::now();
+        let l = r.p.layout();
+        (start.elapsed().as_secs_f64(), l.height())
+    };
+    let (small, _) = time(1_250);
+    let (big, h) = time(5_000);
     // 30 columns a line: 167 lines of 30px.
-    assert_eq!(l.height(), 167.0 * 30.0);
-    assert!(start.elapsed().as_secs_f32() < 3.0, "{:?}", start.elapsed());
+    assert_eq!(h, 167.0 * 30.0);
+    // Four times the columns, about four times the time (the square would be 16), whatever
+    // else the machine is doing.
+    assert!(big < small * 8.0, "{small} s, {big} s");
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Bases' and annotations' own boxes, floats and positioned boxes, ruby-merge, overhang
+
+#[test]
+fn a_bases_padding_and_an_annotations_border_count() {
+    // css-ruby-1 §3.3: ruby bases and annotations take margins, borders and padding as inline
+    // boxes do. The base 漢 with 5px padding each side: 30 wide, its text 5 in; the
+    // annotation かん with a 1px border: 22 wide, centred over the 30.
+    let mut r = R::new(400);
+    let rb = r.p.add(r.ruby, Style { padding: PhysicalSides::all(LengthPercentage::px(5)), ..part(RubyDisplay::Base, base()) });
+    r.p.text(rb, "漢");
+    let centred = ist(|s| {
+        s.font = FontKey::new(0, px(10));
+        s.ruby_align = RubyAlign::Center;
+    });
+    let rt = r.p.add(r.ruby, Style { border_width: PhysicalSides::all(px(1)), ..part(RubyDisplay::Text, centred) });
+    r.p.text_with(rt, "かん", centred);
+    let l = r.p.layout();
+    assert_eq!(text(&l, "漢").0, 5.0);
+    assert_eq!(l.r(rb).2, 30.0);
+    assert_eq!(l.r(rt).2, 22.0);
+    assert_eq!(l.r(rt).0, 4.0);
+    assert_eq!(text(&l, "かん").0, 5.0);
+}
+
+#[test]
+fn floats_in_a_ruby_container_go_to_its_containing_block() {
+    // §2.1.1: "floats ... are trapped by the ruby container's containing block": a float in
+    // the container and one in a base, both beside the line, the column after them.
+    let mut r = R::new(400);
+    let f1 = r.p.add(r.ruby, Style { float: Float::Left, width: Size::px(30), height: Size::px(10), ..Style::default() });
+    let rb = r.base("漢");
+    let f2 = r.p.add(rb, Style { float: Float::Left, width: Size::px(15), height: Size::px(10), ..Style::default() });
+    r.note("かん");
+    let l = r.p.layout();
+    assert_eq!(l.r(f1), (0.0, 0.0, 30.0, 10.0));
+    assert_eq!(l.r(f2), (30.0, 0.0, 15.0, 10.0));
+    assert_eq!(text(&l, "漢"), (45.0, 10.0, 20.0));
+    assert_eq!(text(&l, "かん").0, 45.0);
+}
+
+#[test]
+fn a_positioned_box_in_a_ruby_container_is_laid_out() {
+    // An inline-level absolutely positioned box in an annotation: out of flow, its static
+    // position at the ruby's start.
+    let mut r = R::new(400);
+    r.p.text(r.p.root, "ab");
+    let ruby = r.p.add(r.p.root, part(RubyDisplay::Container, base()));
+    r.ruby = ruby;
+    r.base("漢");
+    let rt = r.note("かん");
+    let a = r.p.add(rt, Style { position: Position::Absolute, display_outer: DisplayOuter::Inline, width: Size::px(7), height: Size::px(7), ..Style::default() });
+    let l = r.p.layout();
+    let (x, _, w, h) = l.r(a);
+    assert_eq!((w, h), (7.0, 7.0));
+    assert_eq!(x, 20.0);
+    assert_eq!(text(&l, "漢").0, 20.0);
+}
+
+fn merged(merge: RubyMerge, first: &str) -> L {
+    let mut r = R::new(400);
+    let st = ist(|s| {
+        s.font = FontKey::new(0, px(10));
+        s.ruby_merge = merge;
+    });
+    r.base("漢");
+    r.base("字");
+    r.note_with(first, st);
+    r.note_with("じ", st);
+    r.p.layout()
+}
+
+#[test]
+fn ruby_merge_separate_keeps_each_annotation_over_its_base() {
+    let l = merged(RubyMerge::Separate, "かんかん");
+    assert_eq!(text(&l, "かんかん").0, 0.0);
+    assert_eq!(text(&l, "漢").0, 10.0);
+    assert_eq!(text(&l, "字").0, 40.0);
+    assert_eq!(text(&l, "じ").0, 45.0);
+}
+
+#[test]
+fn ruby_merge_merge_lays_the_annotations_out_across_the_bases() {
+    // §4.2 merge: the annotations (40 + 10) in one box over both bases (40): the extra 10
+    // shared by the two columns, each base centred in its 25.
+    let l = merged(RubyMerge::Merge, "かんかん");
+    assert_eq!(text(&l, "かんかん").0, 0.0);
+    assert_eq!(text(&l, "じ").0, 40.0);
+    assert_eq!(text(&l, "漢").0, 2.5);
+    assert_eq!(text(&l, "字").0, 27.5);
+}
+
+#[test]
+fn ruby_merge_auto_merges_only_when_an_annotation_is_too_wide() {
+    // "かんかん" (40) is wider than 漢 (20): merged.
+    let l = merged(RubyMerge::Auto, "かんかん");
+    assert_eq!(text(&l, "字").0, 27.5);
+    // "かん" (20) and "じ" (10) fit: separate, じ centred over 字.
+    let l = merged(RubyMerge::Auto, "かん");
+    assert_eq!(text(&l, "字").0, 20.0);
+    assert_eq!(text(&l, "じ").0, 25.0);
+}
+
+#[test]
+fn a_wide_annotation_overhangs_the_text_beside_it() {
+    // §5.1: 漢 (20) under かんかんかん (60): the column may reach half the annotation's em
+    // (5) over "ab" and "cd" on each side.
+    let mut p = P::new(400);
+    let root = p.root;
+    p.text(root, "ab");
+    let ruby = p.add(root, part(RubyDisplay::Container, base()));
+    let rb = p.add(ruby, part(RubyDisplay::Base, base()));
+    p.text(rb, "漢");
+    let rt = p.add(ruby, part(RubyDisplay::Text, small()));
+    p.text_with(rt, "かんかんかん", small());
+    p.text(root, "cd");
+    let l = p.layout();
+    assert_eq!(text(&l, "かんかんかん").0, 15.0);
+    assert_eq!(text(&l, "漢").0, 35.0);
+    assert_eq!(text(&l, "cd").0, 70.0);
+}
+
+#[test]
+fn no_overhang_at_the_start_of_a_line_or_beside_a_space() {
+    let mut p = P::new(400);
+    let root = p.root;
+    let ruby = p.add(root, part(RubyDisplay::Container, base()));
+    let rb = p.add(ruby, part(RubyDisplay::Base, base()));
+    p.text(rb, "漢");
+    let rt = p.add(ruby, part(RubyDisplay::Text, small()));
+    p.text_with(rt, "かんかんかん", small());
+    p.text(root, " cd");
+    let l = p.layout();
+    assert_eq!(text(&l, "かんかんかん").0, 0.0);
+    assert_eq!(text(&l, "漢").0, 20.0);
+    // 60 + a 5px space.
+    assert_eq!(text(&l, " cd").0, 60.0);
+}
+
+fn centred_small() -> InlineStyle {
+    ist(|s| {
+        s.font = FontKey::new(0, px(10));
+        s.ruby_align = RubyAlign::Center;
+    })
+}
+
+/// The texts as (text, x, y).
+fn placed(l: &L) -> Vec<(String, f32, f32)> {
+    l.texts().into_iter().map(|t| (t.text.clone().unwrap_or_default(), t.x, t.y)).collect()
+}
+
+#[test]
+fn a_column_wider_than_the_line_breaks_inside_its_base() {
+    // §3.4.2: the base (130) breaks as on a 100px line, "aaaa bbbb" (85) and "cccc" (40); the
+    // annotation (35) in as many pieces, "xx yy" and "zz", each piece over its base's piece,
+    // aligned on its own; the second column on the next line.
+    let mut r = R::new(100);
+    r.base("aaaa bbbb cccc");
+    r.note_with("xx yy zz", centred_small());
+    let l = r.p.layout();
+    assert_eq!(
+        placed(&l),
+        vec![
+            ("xx yy".into(), 31.25, 0.0),
+            ("aaaa bbbb".into(), 0.0, 10.0),
+            ("zz".into(), 15.0, 30.0),
+            ("cccc".into(), 0.0, 40.0),
+        ]
+    );
+    assert_eq!(l.height(), 60.0);
+}
+
+#[test]
+fn a_column_does_not_break_where_a_part_cannot() {
+    // An annotation with no opportunity inside it: the column stays whole (and overflows).
+    let mut r = R::new(100);
+    r.base("aaaa bbbb cccc");
+    r.note_with("xxxxxxxx", centred_small());
+    let l = r.p.layout();
+    assert_eq!(text(&l, "aaaa bbbb cccc"), (0.0, 10.0, 130.0));
+    // white-space: nowrap in the base: the same.
+    let mut r = R::new(100);
+    let nowrap = base().with_white_space("nowrap");
+    r.base_with("aaaa bbbb cccc", nowrap);
+    r.note_with("xx yy zz", centred_small());
+    let l = r.p.layout();
+    assert_eq!(text(&l, "aaaa bbbb cccc"), (0.0, 10.0, 130.0));
+}
+
+#[test]
+fn a_breakable_column_is_as_narrow_as_its_widest_word() {
+    // Its min-content: the widest of its parts' min-content ("aaaa", 40), so a min-content
+    // float holds it broken in three.
+    let mut p = P::new(400);
+    let root = p.root;
+    let f = p.add(root, Style { float: Float::Left, width: Size::MinContent, ..block(base()) });
+    let ruby = p.add(f, part(RubyDisplay::Container, base()));
+    let rb = p.add(ruby, part(RubyDisplay::Base, base()));
+    p.text(rb, "aaaa bbbb cccc");
+    let rt = p.add(ruby, part(RubyDisplay::Text, centred_small()));
+    p.text_with(rt, "xx yy zz", centred_small());
+    let l = p.layout();
+    assert_eq!(l.r(f).2, 40.0);
+    assert_eq!(l.r(f).3, 90.0);
 }

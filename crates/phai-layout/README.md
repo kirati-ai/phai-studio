@@ -64,9 +64,15 @@ and the start of ล4 (block flow and margin collapsing).
   Thai letter and its marks); `text-box-trim` and `text-box-edge` (the first and last
   formatted lines, reaching into the first and last in-flow children, and inline boxes);
   `initial-letter` (drop, raise and sunken initials beside their lines, in either direction
-  and vertical text, below earlier ones); ruby (bases paired with annotations by index,
-  spanning annotations, several levels over and under by `ruby-position`, each column as
-  wide as its widest part and spread by `ruby-align`, lines broken between columns).
+  and vertical text, below earlier ones, after the first line's indentation; an image or an
+  inline-block as the initial too); hyphenation (`hyphens`: soft hyphens, and `auto` by the
+  host's `TextShaper::hyphenate` for the content's language; Thai needs none);
+  `hanging-punctuation` (first, last, force-end, allow-end); ruby (bases paired with
+  annotations by index, spanning annotations, several levels over and under by
+  `ruby-position`, each column as wide as its widest part and spread by `ruby-align`,
+  `ruby-merge`, bases' and annotations' own margins, borders and padding, overhang over the
+  text beside, lines broken between columns and inside a base too wide for the line, floats
+  and positioned boxes inside going to the containing block).
 
 - `stack`: any depth on any stack: past a budget of the host's stack (`set_stack_budget`,
   512 KB by default) a deeper subtree is laid out on a thread of its own while the caller

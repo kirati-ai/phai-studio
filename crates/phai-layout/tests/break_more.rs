@@ -206,70 +206,89 @@ fn every_box_is_on_some_page() {
     }
 }
 
+/// The time grows with the count, not as its square: `run(n)` (its seconds) timed at a
+/// quarter of `n` and at `n`: four times the work, about four times the time (the square
+/// would be 16), whatever else the machine is doing; or quick at `n` anyway.
+fn grows_linearly(n: usize, mut run: impl FnMut(usize) -> f64) {
+    let small = run(n / 4);
+    let big = run(n);
+    assert!(big < small * 8.0 || big < 1.0, "{} items {small} s, {n} items {big} s", n / 4);
+}
+
 #[test]
 fn twelve_thousand_items_in_four_balanced_columns() {
-    let mut t = T::root();
-    let m = t.add(t.root, Style { width: Size::px(800), ..cols(4, 0) });
-    let ids: Vec<NodeId> = (0..12_000).map(|_| t.add(m, hb(10))).collect();
-    let start = Instant::now();
-    let l = t.layout(800, 600);
-    let took = start.elapsed();
-    eprintln!("12,000 items in 4 balanced columns: {took:?}");
-    assert!(took.as_secs_f64() < 2.0, "{took:?}");
-    assert_eq!(l.r(m).3, 30_000.0);
-    assert_eq!(l.r(ids[2_999]), (0.0, 29_990.0, 200.0, 10.0));
-    assert_eq!(l.r(ids[3_000]), (200.0, 0.0, 200.0, 10.0));
-    assert_eq!(l.r(ids[11_999]), (600.0, 29_990.0, 200.0, 10.0));
+    grows_linearly(12_000, |n| {
+        let mut t = T::root();
+        let m = t.add(t.root, Style { width: Size::px(800), ..cols(4, 0) });
+        let ids: Vec<NodeId> = (0..n).map(|_| t.add(m, hb(10))).collect();
+        let start = Instant::now();
+        let l = t.layout(800, 600);
+        let took = start.elapsed();
+        eprintln!("{n} items in 4 balanced columns: {took:?}");
+        let rows = (n / 4) as f64;
+        assert_eq!(l.r(m).3, rows * 10.0);
+        assert_eq!(l.r(ids[n / 4 - 1]), (0.0, rows * 10.0 - 10.0, 200.0, 10.0));
+        assert_eq!(l.r(ids[n / 4]), (200.0, 0.0, 200.0, 10.0));
+        assert_eq!(l.r(ids[n - 1]), (600.0, rows * 10.0 - 10.0, 200.0, 10.0));
+        took.as_secs_f64()
+    });
 }
 
 #[test]
 fn twelve_thousand_lines_in_four_balanced_columns() {
-    let mut t = T::root();
-    let m = t.add(t.root, Style { width: Size::px(200), ..cols(4, 0) });
-    let r = lines(&mut t, m, 12_000);
-    let start = Instant::now();
-    let l = t.layout(800, 600);
-    let took = start.elapsed();
-    eprintln!("12,000 lines in 4 balanced columns: {took:?}");
-    assert!(took.as_secs_f64() < 2.0, "{took:?}");
-    assert_eq!(l.r(m).3, 48_000.0);
-    assert_eq!(all(&l, r).len(), 12_000);
+    grows_linearly(12_000, |n| {
+        let mut t = T::root();
+        let m = t.add(t.root, Style { width: Size::px(200), ..cols(4, 0) });
+        let r = lines(&mut t, m, n);
+        let start = Instant::now();
+        let l = t.layout(800, 600);
+        let took = start.elapsed();
+        eprintln!("{n} lines in 4 balanced columns: {took:?}");
+        assert_eq!(l.r(m).3, n as f64 * 4.0);
+        assert_eq!(all(&l, r).len(), n);
+        took.as_secs_f64()
+    });
 }
 
 #[test]
 fn twelve_thousand_items_in_pages() {
-    let mut t = T::root();
-    let ids: Vec<NodeId> = (0..12_000).map(|_| t.add(t.root, mono(30))).collect();
-    let start = Instant::now();
-    let p = paged(&t, 100, 100);
-    let took = start.elapsed();
-    eprintln!("12,000 items in pages: {took:?}");
-    assert!(took.as_secs_f64() < 2.0, "{took:?}");
-    assert_eq!(p.len(), 4_000);
-    assert_eq!(on_pages(&p[3_999..], ids[11_999]), vec![(0, (0.0, 60.0, 100.0, 30.0))]);
+    grows_linearly(12_000, |n| {
+        let mut t = T::root();
+        let ids: Vec<NodeId> = (0..n).map(|_| t.add(t.root, mono(30))).collect();
+        let start = Instant::now();
+        let p = paged(&t, 100, 100);
+        let took = start.elapsed();
+        eprintln!("{n} items in pages: {took:?}");
+        assert_eq!(p.len(), n / 3);
+        assert_eq!(on_pages(&p[n / 3 - 1..], ids[n - 1]), vec![(0, (0.0, 60.0, 100.0, 30.0))]);
+        took.as_secs_f64()
+    });
 }
 
 #[test]
 fn a_grid_of_twelve_thousand_items_in_columns() {
-    let mut t = T::root();
-    let m = t.add(t.root, Style { width: Size::px(800), ..cols(4, 0) });
-    let g = t.add(
-        m,
-        Style {
-            display_inner: DisplayInner::Grid,
-            grid_template_columns: GridTemplate::sizes(&[TrackSize::px(50), TrackSize::px(50)]),
-            ..Style::default()
-        },
-    );
-    for _ in 0..12_000 {
-        t.add(g, mono(10));
-    }
-    let start = Instant::now();
-    let l = t.layout(800, 600);
-    let took = start.elapsed();
-    eprintln!("a grid of 12,000 items in columns: {took:?}");
-    assert!(took.as_secs_f64() < 2.0, "{took:?}");
-    assert_eq!(l.r(m).3, 15_000.0);
+    grows_linearly(12_000, |n| {
+        let mut t = T::root();
+        let m = t.add(t.root, Style { width: Size::px(800), ..cols(4, 0) });
+        let g = t.add(
+            m,
+            Style {
+                display_inner: DisplayInner::Grid,
+                grid_template_columns: GridTemplate::sizes(&[TrackSize::px(50), TrackSize::px(50)]),
+                ..Style::default()
+            },
+        );
+        for _ in 0..n {
+            t.add(g, mono(10));
+        }
+        let start = Instant::now();
+        let l = t.layout(800, 600);
+        let took = start.elapsed();
+        eprintln!("a grid of {n} items in columns: {took:?}");
+        // Two to a row, the rows in 4 columns.
+        assert_eq!(l.r(m).3, (n / 2) as f64 * 10.0 / 4.0);
+        took.as_secs_f64()
+    });
 }
 
 #[test]

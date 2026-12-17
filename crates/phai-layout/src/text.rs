@@ -117,6 +117,14 @@ pub trait TextShaper {
     /// character. U+FFFC stands for an atomic inline.
     fn break_opportunities(&self, text: &[char], options: BreakOptions, out: &mut Vec<u32>);
 
+    /// The hyphenation opportunities in `word` (letters only) in language `lang`
+    /// (css-text-3 §5.4, `hyphens: auto`): push the index (in `char`s) of each character a
+    /// line may break before with a hyphen, in increasing order. None by default (no
+    /// hyphenation resource); Thai needs none (its words break whole).
+    fn hyphenate(&self, word: &[char], lang: LangKey, out: &mut Vec<u32>) {
+        let _ = (word, lang, out);
+    }
+
     /// Shape `text` for a vertical line (css-writing-modes-4 §5.1, vertical typographic mode)
     /// with this `text-orientation`: each advance is along the line. "upright typesetting:
     /// Typographic character units are individually typeset upright in vertical lines with
@@ -594,6 +602,113 @@ impl TextBoxEdge {
     }
 }
 
+/// `hyphens` (css-text-3 §5.4): "none: Words are not hyphenated, even if characters inside the
+/// word explicitly define hyphenation opportunities"; "manual: Words are only hyphenated where
+/// there are characters inside the word that explicitly suggest hyphenation opportunities"
+/// (U+00AD SOFT HYPHEN: "hyphenates the word ... when the line is broken there", otherwise
+/// not rendered); "auto: Words may be broken at hyphenation opportunities determined
+/// automatically by a language-appropriate hyphenation resource in addition to those
+/// indicated explicitly" (`TextShaper::hyphenate`). A hyphenated line ends in U+2010 HYPHEN
+/// (`hyphenate-character: auto`, css-text-4 §6.2).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Hyphens {
+    None,
+    #[default]
+    Manual,
+    Auto,
+}
+
+/// `hanging-punctuation` (css-text-3 §8.2): "first: An available character at the start of the
+/// first formatted line of an element hangs"; "last: An available character at the end of the
+/// last formatted line of an element hangs"; "force-end: A stop or comma at the end of a line
+/// hangs"; "allow-end: A stop or comma at the end of a line hangs if it does not otherwise fit
+/// prior to justification". "When a punctuation mark hangs, it is not considered when
+/// measuring the line's contents for fit, alignment, or justification"; "at most one
+/// punctuation character may hang at each edge of the line"; "non-zero inline-axis borders or
+/// padding between a hangable mark and the edge of the line prevent the mark from hanging".
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct HangingPunctuation {
+    pub first: bool,
+    pub last: bool,
+    pub end: HangEnd,
+}
+
+impl HangingPunctuation {
+    pub const NONE: HangingPunctuation = HangingPunctuation { first: false, last: false, end: HangEnd::None };
+}
+
+/// `force-end` or `allow-end`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum HangEnd {
+    #[default]
+    None,
+    Force,
+    Allow,
+}
+
+/// Opening brackets and quotes that hang with `first` (§8.2.1: "the Unicode categories Ps,
+/// Pf, Pi" and "U+0027 APOSTROPHE (') and U+0022 QUOTATION MARK (")"), and closing ones with
+/// `last` (Pe, Pf, Pi and the two quotes): (opens, closes).
+pub fn hangable_bracket(c: char) -> (bool, bool) {
+    let u = c as u32;
+    // Pi and Pf: quotes that open in one language and close in another.
+    const QUOTES: &[u32] = &[
+        0x22, 0x27, 0xAB, 0xBB, 0x2018, 0x2019, 0x201B, 0x201C, 0x201D, 0x201F, 0x2039, 0x203A, 0x2E02, 0x2E03, 0x2E04,
+        0x2E05, 0x2E09, 0x2E0A, 0x2E0C, 0x2E0D, 0x2E1C, 0x2E1D, 0x2E20, 0x2E21,
+    ];
+    if QUOTES.contains(&u) {
+        return (true, true);
+    }
+    // Ps and Pe, one by one.
+    const PS: &[u32] = &[
+        0x28, 0x5B, 0x7B, 0xF3A, 0xF3C, 0x169B, 0x201A, 0x201E, 0x2045, 0x207D, 0x208D, 0x2329, 0x27C5, 0x29FC, 0x2E42,
+        0x301D, 0xFD3F, 0xFE17, 0xFE47, 0xFF08, 0xFF3B, 0xFF5B, 0xFF5F, 0xFF62,
+    ];
+    const PE: &[u32] = &[
+        0x29, 0x5D, 0x7D, 0xF3B, 0xF3D, 0x169C, 0x2046, 0x207E, 0x208E, 0x232A, 0x27C6, 0x29FD, 0x301E, 0x301F, 0xFD3E,
+        0xFE18, 0xFE48, 0xFF09, 0xFF3D, 0xFF5D, 0xFF60, 0xFF63,
+    ];
+    if PS.contains(&u) {
+        return (true, false);
+    }
+    if PE.contains(&u) {
+        return (false, true);
+    }
+    // Ranges where Ps and Pe alternate, Ps first.
+    const PAIRS: &[(u32, u32)] = &[
+        (0x2308, 0x230B),
+        (0x2768, 0x2775),
+        (0x27E6, 0x27EF),
+        (0x2983, 0x2998),
+        (0x29D8, 0x29DB),
+        (0x2E22, 0x2E29),
+        (0x2E55, 0x2E5C),
+        (0x3008, 0x3011),
+        (0x3014, 0x301B),
+        (0xFE35, 0xFE44),
+        (0xFE59, 0xFE5E),
+    ];
+    for &(a, b) in PAIRS {
+        if (a..=b).contains(&u) {
+            return if (u - a) % 2 == 0 { (true, false) } else { (false, true) };
+        }
+    }
+    (false, false)
+}
+
+/// The stops and commas that hang with `force-end` and `allow-end` (§8.2.2).
+pub fn is_stop_or_comma(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2C}' | '\u{2E}' | '\u{60C}' | '\u{6D4}' | '\u{3001}' | '\u{3002}' | '\u{FF0C}' | '\u{FF0E}' | '\u{FE50}' | '\u{FE51}'
+            | '\u{FE52}' | '\u{FF61}' | '\u{FF64}'
+    )
+}
+
+/// A content language, as the host names it (`TextShaper::hyphenate` gets it back).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct LangKey(pub u32);
+
 /// `ruby-position` (css-ruby-1 §3.1): where an annotation level goes. "alternate: If
 /// multiple levels of annotation are present, alternate over and under"; alone, `over` or
 /// `under` says where the first level goes. `inter-character` is laid out as `over` here.
@@ -605,6 +720,18 @@ pub enum RubyPosition {
     Over,
     Under,
     InterCharacter,
+}
+
+/// `ruby-merge` (css-ruby-1 §4.2): "separate: Each ruby annotation box is rendered within the
+/// same column(s) as its corresponding base box(es)"; "merge: ... laid out in a single
+/// anonymous ruby annotation box spanning all their associated ruby base boxes"; "auto": here
+/// separate when every annotation fits its base, merged otherwise.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum RubyMerge {
+    #[default]
+    Separate,
+    Merge,
+    Auto,
 }
 
 /// `ruby-align` (css-ruby-1 §4.1): how a base or an annotation is spread in its column when
@@ -681,10 +808,19 @@ pub struct InlineStyle {
     pub text_box_edge: TextBoxEdge,
     /// Not inherited: `initial-letter` on an inline box (the host's `::first-letter`).
     pub initial_letter: Option<InitialLetter>,
+    /// Inherited (css-text-3 §5.4).
+    pub hyphens: Hyphens,
+    /// Inherited (css-text-3 §8.2).
+    pub hanging_punctuation: HangingPunctuation,
+    /// The content language (the host's key for it), for `hyphens: auto`: "The UA must
+    /// therefore only automatically hyphenate text for which the content language is known".
+    pub lang: Option<LangKey>,
     /// Inherited, read on ruby annotations (css-ruby-1 §3.1).
     pub ruby_position: RubyPosition,
     /// Inherited, read on ruby bases and annotations (§4.1).
     pub ruby_align: RubyAlign,
+    /// Inherited, read on ruby annotation containers (§4.2).
+    pub ruby_merge: RubyMerge,
 }
 
 impl InlineStyle {
@@ -711,8 +847,12 @@ impl InlineStyle {
         text_box_trim: TextBoxTrim::None,
         text_box_edge: TextBoxEdge::AUTO,
         initial_letter: None,
+        hyphens: Hyphens::Manual,
+        hanging_punctuation: HangingPunctuation::NONE,
+        lang: None,
         ruby_position: RubyPosition::AlternateOver,
         ruby_align: RubyAlign::SpaceAround,
+        ruby_merge: RubyMerge::Separate,
     };
 
     /// `white-space: normal | pre | nowrap | pre-wrap | pre-line | break-spaces` (css-text-4
@@ -761,6 +901,9 @@ pub struct TextPiece {
     /// (the shaper's `cluster_start`: never between a Thai letter and its vowels and tone
     /// marks) and at the end. A composition has its two ends only.
     pub carets: Vec<Caret>,
+    /// The line is hyphenated after this piece: `text` ends in the hyphen (U+2010), which is
+    /// not in the source and has no caret stop of its own; the fragment's width includes it.
+    pub hyphen: bool,
 }
 
 /// A caret stop of a text fragment.
