@@ -12,6 +12,7 @@ mod json;
 mod proxy;
 mod object;
 pub mod iterator;
+pub(crate) mod bigint;
 mod reflect;
 pub mod collections;
 
@@ -1020,4 +1021,5 @@ pub fn install(agent: &mut Agent) {
     json::install(agent, g);
     proxy::install(agent, g);
     object::install(agent, g);
+    bigint::install(agent, g);
 }

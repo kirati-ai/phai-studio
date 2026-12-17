@@ -561,3 +561,15 @@ fn iterator_helpers() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn bigint_global() {
+    let cases = [
+        ("[BigInt(10), BigInt('0x1f'), BigInt(true), BigInt.asIntN(8, 255n), BigInt.asUintN(8, -1n), (255n).toString(16)].join()", "10,31,1,-1,255,ff"),
+        ("typeof Object(1n) + ',' + Object(5n).valueOf() + ',' + Object.prototype.toString.call(1n)", "object,5,[object BigInt]"),
+        ("var r = []; for (var f of [function () { new BigInt(1) }, function () { BigInt(1.5) }, function () { BigInt.asIntN(-1, 1n) }, function () { (1n).toString(37) }]) { try { f() } catch (e) { r.push(e.name) } } r.join()", "TypeError,RangeError,RangeError,RangeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
