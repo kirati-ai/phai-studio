@@ -352,7 +352,8 @@ pub(crate) fn finish_box<S: StyleSource>(
             entries.push(OutOfFlow { point: add(o.point, at), ..*o });
         }
     }
-    let up = if node.style.position() != Position::Static {
+    // A positioned box, or one that contains fixed ones too (contain.rs).
+    let up = if crate::contain::contains_absolute(tree, id) {
         // §10.1 rule 4: "the containing block is formed by the padding edge of the ancestor".
         let cb = ContainingBlock {
             wm,
@@ -364,7 +365,7 @@ pub(crate) fn finish_box<S: StyleSource>(
             content_start: LogicalVec::new(padding.inline_start, padding.block_start),
             icb,
         };
-        let (placed, up) = place_in_containing_block(tree, entries, &cb, false);
+        let (placed, up) = place_in_containing_block(tree, entries, &cb, crate::contain::contains_fixed(tree, id));
         children.extend(placed);
         up
     } else {

@@ -99,27 +99,7 @@ pub fn layout_block_level<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: 
     }
     tree.layouts_done.set(tree.layouts_done.get() + 1);
     node.float_free.set(true);
-    let result = match node.kind {
-        _ if node.foreign => crate::host::layout_foreign(tree, id, space, &SizeOverride::NONE),
-        NodeKind::Text(_) => layout_text(tree, id, space),
-        NodeKind::Run => crate::inline::layout_run_block(tree, id, space, None, None),
-        NodeKind::Replaced(_) => layout_replaced(tree, id, space),
-        NodeKind::Container => {
-            if node.style.display_inner() == DisplayInner::Flex {
-                crate::flex::layout_flex(tree, id, space, &SizeOverride::NONE)
-            } else if node.style.display_inner() == DisplayInner::Grid {
-                crate::grid::layout_grid(tree, id, space, &SizeOverride::NONE)
-            } else if node.style.display_inner() == DisplayInner::Table && crate::table::part_of(&node.style) == crate::style::TablePart::None {
-                crate::table::layout_table(tree, id, space, &SizeOverride::NONE)
-            } else if crate::fragment_break::is_multicol(&node.style, space) {
-                crate::fragment_break::layout_multicol(tree, id, space, &SizeOverride::NONE)
-            } else if node.style.writing_mode().is_orthogonal_to(space.writing_mode) {
-                layout_orthogonal_container(tree, id, space)
-            } else {
-                layout_container(tree, id, space)
-            }
-        }
-    };
+    let result = layout_uncached(tree, id, space, &SizeOverride::NONE);
     node.cache.store(*space, result.clone(), &node.out_of_flow);
     // A box that put floats into a context of its own making (it was laid out alone, though
     // it is no formatting context root) must not be taken from the cache into a parent's flow.
@@ -150,7 +130,9 @@ pub(crate) fn layout_in_flow<S: StyleSource>(
     }
     tree.layouts_done.set(tree.layouts_done.get() + 1);
     node.float_free.set(true);
-    let result = layout_container_env(tree, id, space, &SizeOverride::NONE, Some(env));
+    // Size containment without layout containment still shares the float context.
+    let ov = size_contained(tree, id, space, &SizeOverride::NONE).unwrap_or(SizeOverride::NONE);
+    let result = layout_container_env(tree, id, space, &ov, Some(env));
     if empty && node.float_free.get() {
         node.cache.store(*space, result.clone(), &node.out_of_flow);
         node.reusable.set(true);
@@ -200,7 +182,40 @@ pub(crate) fn layout_overridden<S: StyleSource>(
         return kept;
     }
     tree.layouts_done.set(tree.layouts_done.get() + 1);
-    let result = match node.kind {
+    let result = layout_uncached(tree, id, space, ov);
+    node.cache.store_with(*space, *ov, result.clone(), &node.out_of_flow);
+    result
+}
+
+/// Lay out `id` with no cache: its kind's layout, with size containment's two phases and
+/// layout containment's missing baselines (contain.rs).
+fn layout_uncached<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+    let mut result = match size_contained(tree, id, space, ov) {
+        Some(ov) => dispatch(tree, id, space, &ov),
+        None => dispatch(tree, id, space, ov),
+    };
+    drop_contained_baselines(tree, id, &mut result);
+    result
+}
+
+/// Layout containment: "the containment box is treated as having no baseline" (css-contain-2
+/// §3.3 item 7).
+fn drop_contained_baselines<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, result: &mut LayoutResult) {
+    let node = tree.node(id);
+    if node.foreign || node.style.contain() == crate::style::Contain::NONE || !crate::contain::used(tree, id).layout {
+        return;
+    }
+    if result.fragment.first_baseline.is_some() || result.fragment.last_baseline.is_some() {
+        let f = Arc::make_mut(&mut result.fragment);
+        f.first_baseline = None;
+        f.last_baseline = None;
+    }
+}
+
+/// The layout of `id`'s kind.
+fn dispatch<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+    let node = tree.node(id);
+    match node.kind {
         _ if node.foreign => crate::host::layout_foreign(tree, id, space, ov),
         NodeKind::Text(_) => layout_text(tree, id, space),
         NodeKind::Run => crate::inline::layout_run_block(tree, id, space, ov.inline, ov.block),
@@ -220,9 +235,51 @@ pub(crate) fn layout_overridden<S: StyleSource>(
                 layout_container_with(tree, id, space, ov)
             }
         }
-    };
-    node.cache.store_with(*space, *ov, result.clone(), &node.out_of_flow);
-    result
+    }
+}
+
+/// Size containment in the box's own block axis (css-contain-2 §3.1): "the used 'width' and
+/// 'height' of the containment box are determined as if performing a normal layout of the box,
+/// except that it is treated as having no content", then its content is laid out in that size.
+/// With `contain-intrinsic-*` the content counts as "one child of the specified explicit
+/// intrinsic inner size" (css-sizing-4 §6.2), within the box's min and max sizes. Gives the
+/// size to impose, or `None` when the size does not come from the content (a definite block
+/// size, an imposed one) or there is no size containment. Its inline axis is sized from its
+/// intrinsic sizes (sizing.rs) or its containing block, never from laying the content out.
+fn size_contained<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> Option<SizeOverride> {
+    let node = tree.node(id);
+    if node.foreign || !matches!(node.kind, NodeKind::Container) || node.style.contain() == crate::style::Contain::NONE {
+        return None;
+    }
+    let explicit = crate::contain::explicit_block(tree, id)?;
+    let style = &node.style;
+    let cb_wm = space.writing_mode;
+    let sizing = LogicalSizing::from_style(style, cb_wm);
+    let bm = BoxModel::resolve(style, cb_wm, space.percentage_inline);
+    let empty = || tree.as_if_empty(id, || dispatch(tree, id, space, ov)).fragment.size_in(cb_wm);
+    if style.writing_mode().is_orthogonal_to(cb_wm) {
+        // Its own block axis is the containing block's inline axis (css-writing-modes-4 §7.3).
+        if ov.inline.is_some() || sizing.inline.length_percentage().and_then(|lp| lp.resolve(space.percentage_inline)).is_some() {
+            return None;
+        }
+        let bp = bm.border_padding_inline();
+        let edge = |sz: Size| {
+            sz.length_percentage()
+                .and_then(|lp| lp.resolve(space.percentage_inline))
+                .map(|v| crate::sizing::to_border_box(v, bp, style.box_sizing()))
+        };
+        let lo = edge(sizing.min_inline).unwrap_or(bp).max(bp);
+        let hi = edge(sizing.max_inline).unwrap_or(Au::MAX).max(lo);
+        let target = empty().inline.max(clamp(explicit + bp, lo, hi));
+        return Some(SizeOverride { inline: Some(target), ..*ov });
+    }
+    let bp = bm.border_padding_block();
+    let (preferred, lo, hi) = ov.block_constraints(resolve_block_constraints(style, &sizing, &bm, space), bp);
+    if preferred.is_some() {
+        return None;
+    }
+    let target = empty().block.max(clamp(explicit + bp, lo, hi.max(lo)));
+    Some(SizeOverride { block: Some(target), own_block_from_content: false, ..*ov })
 }
 
 /// The document: the root box laid out in the initial containing block (CSS 2.2 §10.1),
@@ -284,9 +341,13 @@ pub fn layout_document<S: StyleSource>(tree: &BoxTree<S>, root: NodeId, viewport
 
 /// Whether the box establishes a new block formatting context (CSS 2.2 §9.4.1; css-display-3
 /// §2.2 for flow-root; css-overflow-3 §3 for scroll containers; css-writing-modes-4 §3.2 for
-/// a writing mode other than the parent's).
+/// a writing mode other than the parent's; css-contain-2 §3.3 and §3.5 for layout and paint
+/// containment).
 pub fn establishes_bfc<S: StyleSource>(style: &S, space: &ConstraintSpace) -> bool {
+    let contain = crate::contain::of(style, false, false);
     space.establishes_bfc
+        || contain.layout
+        || contain.paint
         || style.overflow_x().is_scroll_container()
         || style.overflow_y().is_scroll_container()
         || !matches!(style.display_inner(), DisplayInner::Flow)
@@ -1062,10 +1123,6 @@ fn place_in_flow<S: StyleSource>(
 
 /// A block container (or a box laid out as one) whose writing mode is parallel to its
 /// containing block's.
-fn layout_container<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
-    layout_container_with(tree, id, space, &SizeOverride::NONE)
-}
-
 pub(crate) fn layout_container_with<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
@@ -1274,10 +1331,6 @@ impl Flow {
 ///
 /// TODO(orthogonal flows): §7.3's full rules for the available space (the nearest
 /// scrollport), percentages in both axes, and its intrinsic contribution (`sizing.rs`).
-fn layout_orthogonal_container<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
-    layout_orthogonal_container_with(tree, id, space, &SizeOverride::NONE)
-}
-
 fn layout_orthogonal_container_with<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
@@ -1381,10 +1434,6 @@ fn layout_orthogonal_container_with<S: StyleSource>(
 /// A block-level replaced element (CSS 2.2 §10.3.4, §10.6.2): its size from its natural size,
 /// ratio and style; margins as for a non-replaced box of that width. It never collapses
 /// through.
-fn layout_replaced<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace) -> LayoutResult {
-    layout_replaced_with(tree, id, space, &SizeOverride::NONE)
-}
-
 fn layout_replaced_with<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
@@ -1393,7 +1442,7 @@ fn layout_replaced_with<S: StyleSource>(
 ) -> LayoutResult {
     let node = tree.node(id);
     let style = &node.style;
-    let NodeKind::Replaced(natural) = node.kind else { unreachable!() };
+    let NodeKind::Replaced(natural) = tree.kind(id) else { unreachable!() };
     let cb_wm = space.writing_mode;
     let own_wm = style.writing_mode();
     let bm = BoxModel::resolve(style, cb_wm, space.percentage_inline);

@@ -40,7 +40,7 @@ use crate::geom::{Au, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, Phys
 use crate::positioned::{finish_box, relative_offset, FoundOutOfFlow};
 use crate::sizing::{clamp, intrinsic_content_sizes, intrinsic_contribution, to_border_box, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing};
 use crate::style::{
-    BorderCollapse, BorderStyle, DisplayInner, DisplayOuter, EmptyCells, Float, StyleSource, Position, Size, Style, TableLayout,
+    BorderCollapse, BorderStyle, DisplayInner, DisplayOuter, EmptyCells, Float, StyleSource, Size, Style, TableLayout,
     TablePart, Visibility,
 };
 use crate::text::VerticalAlign;
@@ -1820,7 +1820,7 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
         // A positioned cell is the containing block of its positioned boxes: its padding box at
         // its final size, so it is laid out again at that size (its content at the top as
         // before, then moved by `off` like the rest; the positioned boxes are moved back).
-        let positioned = cs.position() != Position::Static;
+        let positioned = crate::contain::contains_absolute(tree, c.node);
         let style_border_b = run.style_bp.block_sum() - (run.bp.block_sum() - run.border.block_sum());
         let (r, off, content_b) = if pct_child {
             let inner_b = (h - run.bp.block_sum()).non_negative();

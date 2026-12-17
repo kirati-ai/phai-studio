@@ -52,8 +52,16 @@ impl NaturalSize {
         NaturalSize { width: Some(Au::from_px(width)), height: Some(Au::from_px(height)), ratio: None }
     }
 
-    /// The natural ratio: given, or from the natural width and height (css-images-3 §4.1).
+    /// A `ratio` that says there is none, even with a natural width and height (a size-contained
+    /// replaced box, `BoxTree::kind`).
+    pub const NO_RATIO: f32 = f32::NAN;
+
+    /// The natural ratio: given, or from the natural width and height (css-images-3 §4.1);
+    /// none when `ratio` is `NO_RATIO`.
     pub fn effective_ratio(&self) -> Option<f32> {
+        if self.ratio.is_some_and(|r| r.is_nan()) {
+            return None;
+        }
         self.ratio.or(match (self.width, self.height) {
             (Some(w), Some(h)) if w.0 > 0 && h.0 > 0 => Some(w.0 as f32 / h.0 as f32),
             _ => None,
@@ -101,6 +109,9 @@ pub struct Node<S> {
     pub(crate) text: Option<Arc<str>>,
     /// The host lays out what is inside this box (host.rs).
     pub(crate) foreign: bool,
+    /// While set, the box is sized as if it had no content (size containment, contain.rs):
+    /// `box_children` gives none.
+    pub(crate) as_if_empty: Cell<bool>,
 }
 
 /// The box tree.
@@ -153,6 +164,7 @@ impl<S: StyleSource> BoxTree<S> {
             reusable: Cell::new(true),
             text: None,
             foreign: false,
+            as_if_empty: Cell::new(false),
         };
         if let Some(i) = self.free.pop() {
             self.nodes[i as usize] = Some(node);
@@ -301,8 +313,33 @@ impl<S: StyleSource> BoxTree<S> {
         self.mark_dirty(id);
     }
 
+    /// The box's kind as layout sees it: a size-contained replaced box has the explicit
+    /// intrinsic size as its natural size (0 for none) and no natural ratio (css-contain-2 §3.1:
+    /// "Replaced elements must be treated as having a natural width and height of 0 and no
+    /// natural aspect ratio"; css-sizing-4 §6.2).
     pub fn kind(&self, id: NodeId) -> NodeKind {
-        self.node(id).kind
+        let node = self.node(id);
+        match node.kind {
+            NodeKind::Replaced(natural) if !node.foreign && node.style.contain() != crate::style::Contain::NONE => {
+                let c = crate::contain::used(self, id);
+                if !c.size && !c.inline_size {
+                    return node.kind;
+                }
+                let horizontal = node.style.writing_mode().is_horizontal();
+                let w = node.style.contain_intrinsic_width().unwrap_or_default().non_negative();
+                let h = node.style.contain_intrinsic_height().unwrap_or_default().non_negative();
+                // Inline-size containment: the inline axis only.
+                let (width, height) = if c.size {
+                    (Some(w), Some(h))
+                } else if horizontal {
+                    (Some(w), natural.height)
+                } else {
+                    (natural.width, Some(h))
+                };
+                NodeKind::Replaced(NaturalSize { width, height, ratio: Some(NaturalSize::NO_RATIO) })
+            }
+            k => k,
+        }
     }
 
     /// Change a box's kind or content (new text metrics, an image's natural size known).
@@ -383,7 +420,25 @@ impl<S: StyleSource> BoxTree<S> {
     /// ones left out and `display: contents` ones replaced by their own children
     /// (css-display-3 §2.5), at any depth.
     pub fn box_children(&self, id: NodeId) -> BoxChildren<'_, S> {
+        if self.node(id).as_if_empty.get() {
+            return BoxChildren { tree: self, stack: Vec::new() };
+        }
         BoxChildren { tree: self, stack: vec![(id, 0)] }
+    }
+
+    /// Run `f` with `id` taken as having no content (size containment's "sizing as if empty",
+    /// css-contain-2 §3.1), also when `f` unwinds.
+    pub(crate) fn as_if_empty<R>(&self, id: NodeId, f: impl FnOnce() -> R) -> R {
+        struct Reset<'a>(&'a Cell<bool>, bool);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        let cell = &self.node(id).as_if_empty;
+        let _reset = Reset(cell, cell.get());
+        cell.set(true);
+        f()
     }
 }
 

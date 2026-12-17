@@ -381,9 +381,27 @@ pub fn intrinsic_content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) ->
     if let Some(kept) = node.cache.intrinsic() {
         return kept;
     }
+    // Size or inline-size containment (css-contain-2 §3.1, §3.2): "as if the element had no
+    // content", and with `contain-intrinsic-*` "as if the element had one child of the specified
+    // explicit intrinsic inner size" (css-sizing-4 §6.2). A grid keeps its fixed tracks. A
+    // replaced box's natural size is the explicit one already (`BoxTree::kind`).
+    let sizes = match crate::contain::explicit_inline(tree, id) {
+        Some(explicit) if !node.foreign && matches!(node.kind, NodeKind::Container | NodeKind::Run) => {
+            let empty = tree.as_if_empty(id, || content_sizes(tree, id));
+            IntrinsicSizes::new(empty.min_content.max(explicit), empty.max_content.max(explicit))
+        }
+        _ => content_sizes(tree, id),
+    };
+    node.cache.store_intrinsic(sizes);
+    sizes
+}
+
+/// `intrinsic_content_sizes` without the cache.
+fn content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+    let node = tree.node(id);
     let style = &node.style;
     let own_wm = style.writing_mode();
-    let sizes = match node.kind {
+    match tree.kind(id) {
         _ if node.foreign => crate::host::foreign_intrinsic_sizes(tree, id),
         NodeKind::Text(m) => IntrinsicSizes::new(m.min_inline, m.max_inline.max(m.min_inline)),
         NodeKind::Replaced(natural) => {
@@ -439,9 +457,7 @@ pub fn intrinsic_content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) ->
             }
             crate::fragment_break::multicol_intrinsic(style, acc)
         }
-    };
-    node.cache.store_intrinsic(sizes);
-    sizes
+    }
 }
 
 /// A box's min-content and max-content contributions to a containing block in `cb_wm`

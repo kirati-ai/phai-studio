@@ -590,6 +590,60 @@ pub trait StyleSource {
     fn column_span(&self) -> ColumnSpan {
         ColumnSpan::None
     }
+
+    // Containment (css-contain-2) and what else makes a box a containing block.
+    /// The containment the box asks for (`contain`, and what implies it: see [`Contain`]).
+    /// None by default.
+    fn contain(&self) -> Contain {
+        Contain::NONE
+    }
+    /// `contain-intrinsic-width` (css-sizing-4 §6.2): the explicit intrinsic inner width a
+    /// size-contained box is sized with; `None` for `none`. For `auto <length>` the host gives
+    /// the size it remembers of the box's last layout, if any, else the length.
+    fn contain_intrinsic_width(&self) -> Option<Au> {
+        None
+    }
+    /// `contain-intrinsic-height`, as `contain_intrinsic_width`.
+    fn contain_intrinsic_height(&self) -> Option<Au> {
+        None
+    }
+    /// The box is the containing block of fixed-position descendants, and so of absolutely
+    /// positioned ones, for a reason only the host knows: a `transform` other than `none`,
+    /// `translate`, `rotate` or `scale`, `perspective`, `transform-style: preserve-3d`
+    /// (css-transforms-1 §2, css-transforms-2 §6), `filter` or `backdrop-filter` other than
+    /// `none` (filter-effects-1 §4, -2 §3), `will-change` naming any of these or `contain`
+    /// (css-will-change-1 §3), each where it applies (not on non-atomic inline boxes). Layout
+    /// and paint containment are phai-layout's own (`contain`). No by default.
+    fn contains_fixed(&self) -> bool {
+        false
+    }
+}
+
+/// The kinds of containment that change layout (css-contain-2 §3): `contain: size` (with
+/// `strict`), `inline-size`, `layout` (with `content` and `strict`) and `paint` (with
+/// `content` and `strict`); style containment changes nothing layout does. A host folds in
+/// what implies containment: `container-type: size` gives size and layout, `inline-size`
+/// gives inline-size and layout (css-contain-3 §2.1); `content-visibility: hidden`, and
+/// `auto` while its contents are skipped, give size, layout and paint (css-contain-2 §4).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Contain {
+    pub size: bool,
+    pub inline_size: bool,
+    pub layout: bool,
+    pub paint: bool,
+}
+
+impl Contain {
+    pub const NONE: Contain = Contain { size: false, inline_size: false, layout: false, paint: false };
+    /// `contain: strict` (size layout paint style).
+    pub const STRICT: Contain = Contain { size: true, inline_size: false, layout: true, paint: true };
+    /// `contain: content` (layout paint style).
+    pub const CONTENT: Contain = Contain { size: false, inline_size: false, layout: true, paint: true };
+
+    /// Containment in the box's inline axis (size or inline-size containment).
+    pub fn inline_axis(self) -> bool {
+        self.size || self.inline_size
+    }
 }
 
 /// A plain style with every property a field, for tests and for the bridge. `Default` gives
@@ -668,6 +722,10 @@ pub struct Style {
     pub column_width: ColumnWidth,
     pub column_fill: ColumnFill,
     pub column_span: ColumnSpan,
+    pub contain: Contain,
+    pub contain_intrinsic_width: Option<Au>,
+    pub contain_intrinsic_height: Option<Au>,
+    pub contains_fixed: bool,
 }
 
 impl Default for Style {
@@ -743,6 +801,10 @@ impl Default for Style {
             column_width: None,
             column_fill: ColumnFill::Balance,
             column_span: ColumnSpan::None,
+            contain: Contain::NONE,
+            contain_intrinsic_width: None,
+            contain_intrinsic_height: None,
+            contains_fixed: false,
         }
     }
 }
@@ -964,5 +1026,17 @@ impl StyleSource for Style {
     }
     fn column_span(&self) -> ColumnSpan {
         self.column_span
+    }
+    fn contain(&self) -> Contain {
+        self.contain
+    }
+    fn contain_intrinsic_width(&self) -> Option<Au> {
+        self.contain_intrinsic_width
+    }
+    fn contain_intrinsic_height(&self) -> Option<Au> {
+        self.contain_intrinsic_height
+    }
+    fn contains_fixed(&self) -> bool {
+        self.contains_fixed
     }
 }

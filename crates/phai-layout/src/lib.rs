@@ -27,6 +27,7 @@
 pub mod bidi;
 pub mod block;
 mod cache;
+mod contain;
 pub mod constraint;
 pub mod flex;
 pub mod float;
