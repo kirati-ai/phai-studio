@@ -506,3 +506,17 @@ fn a_replaced_item_with_a_percentage_height_in_an_intrinsic_row_keeps_its_width(
     let l = t.layout800();
     assert_eq!((l.r(c).2, l.r(c).3), (100.0, 100.0));
 }
+
+#[test]
+fn a_percentage_high_replaced_item_does_not_widen_its_fr_row_from_the_grids_height() {
+    // WPT replaced-element-percentage-height-in-grid-nested-in-flex-001: a 100 x 200 grid, rows
+    // 1fr 1fr; a 100 x 100 image `height: 100%`. While the rows are sized its percentage has no
+    // base (its row is not known: it behaves as auto, its natural 100), so the rows are 100 and
+    // 100 and the image, 100% of its row, 100 x 100.
+    let mut t = T::root();
+    let fr = TrackSize::fr(1.0);
+    let gid = t.add(t.root, Style { width: Size::px(100), height: Size::px(200), ..g(&[], &[fr.clone(), fr]) });
+    let c = t.add_replaced(gid, Style { height: Size::percent(100.0), ..Style::default() }, NaturalSize::px(100, 100));
+    let l = t.layout800();
+    assert_eq!((l.r(c).1, l.r(c).2, l.r(c).3), (0.0, 100.0, 100.0));
+}
