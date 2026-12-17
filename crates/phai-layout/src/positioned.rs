@@ -24,7 +24,7 @@ use crate::constraint::{ConstraintSpace, InlineSizing};
 use crate::fragment::ChildFragment;
 use crate::geom::{Au, LogicalRect, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalRect, PhysicalSize, WritingMode};
 use crate::sizing::{clamp, used_aspect_ratio, BoxModel, LogicalSizing};
-use crate::style::{StyleSource, Position};
+use crate::style::{AlignSafety, SelfAlignment, SelfPosition, StyleSource, Position};
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
 /// An absolutely positioned or fixed box on its way to its containing block.
@@ -178,6 +178,17 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
     let bm = BoxModel::resolve(style, wm, Some(ci));
     let both_i = is.is_some() && ie.is_some();
     let both_b = bs.is_some() && be.is_some();
+    // Self-alignment (css-position-3 §4.3, §4.5): `justify-self` in the containing block's
+    // inline axis, `align-self` in its block axis; `auto` is `normal` here (css-align-3 §6.1).
+    let js = style.justify_self();
+    let als = style.align_self();
+    // The automatic size is the stretch-fit size with both insets given and `stretch`, or
+    // `normal` on a non-replaced box (§4.3); otherwise fit-content.
+    let stretches = |a: SelfAlignment| match a.position {
+        SelfPosition::Stretch => true,
+        SelfPosition::Normal | SelfPosition::Auto => !replaced,
+        _ => false,
+    };
     // The inset-modified containing block (css-position-3 §4.1); "If only one inset property
     // in a given axis is auto, it is set to zero" for its size.
     let avail_i = ci - is.unwrap_or_default() - ie.unwrap_or_default();
@@ -192,20 +203,36 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
         available_block: Some(avail_b),
         percentage_inline: Some(ci),
         percentage_block: Some(cbk),
-        inline_sizing: if both_i && !orthogonal { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit },
+        inline_sizing: if both_i && !orthogonal && stretches(js) { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit },
         establishes_bfc: true,
         stretch_margins_adjoin: (false, false),
         initial_containing_block: cb.icb,
     };
     let mut r = layout_block_level(tree, id, &space);
+    // A replaced box stretched in the inline axis (`justify-self: stretch`): the stretch-fit
+    // size within its min and max, auto margins as zero (§4.3).
+    let sizing = LogicalSizing::from_style(style, wm);
+    if replaced && both_i && !orthogonal && js.position == SelfPosition::Stretch && matches!(sizing.inline, crate::style::Size::Auto) {
+        let bp = bm.border_padding_inline();
+        let edge = |sz: crate::style::Size| {
+            sz.length_percentage().and_then(|lp| lp.resolve(Some(ci))).map(|v| crate::sizing::to_border_box(v, bp, style.box_sizing()))
+        };
+        let lo = edge(sizing.min_inline).unwrap_or(bp).max(bp);
+        let hi = edge(sizing.max_inline).unwrap_or(Au::MAX).max(lo);
+        let margins = bm.margin.inline_start.unwrap_or_default() + bm.margin.inline_end.unwrap_or_default();
+        let target = clamp(avail_i - margins, lo, hi);
+        if target != r.fragment.size_in(wm).inline {
+            r = layout_overridden(tree, id, &space, &SizeOverride { inline: Some(target), ..SizeOverride::NONE });
+            tree.node(id).reusable.set(false);
+        }
+    }
 
     // Block size (§10.6.4 rule 5): "'height' is auto, 'top' and 'bottom' are not auto, then
     // 'auto' values for 'margin-top' and 'margin-bottom' are set to 0 and solve for 'height'",
     // then min/max (§10.7: "the rules above are applied again" with the limit as 'height',
     // which makes none of the three auto, so auto margins take the rest).
-    let sizing = LogicalSizing::from_style(style, wm);
     let mut block_given = true;
-    if both_b && !orthogonal && !replaced {
+    if both_b && !orthogonal && stretches(als) {
         let (preferred, min_b, max_b) = resolve_block_constraints(style, &sizing, &bm, &space);
         if preferred.is_none() && used_aspect_ratio(style.aspect_ratio(), None).is_none() {
             let margins = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
@@ -213,7 +240,8 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
             let target = clamp(stretch, min_b, max_b).max(bm.border_padding_block());
             block_given = target != stretch;
             if target != r.fragment.size_in(wm).block {
-                let ov = SizeOverride { block: Some(target), ..SizeOverride::NONE };
+                let inline = if replaced { Some(r.fragment.size_in(wm).inline) } else { None };
+                let ov = SizeOverride { block: Some(target), inline, ..SizeOverride::NONE };
                 r = layout_overridden(tree, id, &space, &ov);
                 // The cache still holds the other layout; this one wrote the tree's side data.
                 tree.node(id).reusable.set(false);
@@ -224,17 +252,25 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
 
     // Inline margins: the layout solved them (auto margins zero with an auto inset,
     // §10.3.7 "set auto values for 'margin-left' and 'margin-right' to 0"; between two
-    // insets the stretch rules). An orthogonal box sizes itself shrink-to-fit, so its
-    // margins between two insets are solved here: "if in the inline axis the remaining space
+    // insets the stretch rules). A box sized fit-content between two insets (an orthogonal
+    // one, a replaced one, any with a self-alignment other than normal or stretch) has its
+    // margins solved here (css-position-3 §4.4): "if in the inline axis the remaining space
     // is negative and both margins are auto, the start margin resolves to zero"
     // (css-position-3 §5.2).
-    let (ms, me) = if both_i && orthogonal {
+    let stretched_i = both_i && !orthogonal && stretches(js);
+    let (ms, me) = if both_i && !stretched_i {
         solve_inline_margins(avail_i, size.inline, bm.margin.inline_start, bm.margin.inline_end)
     } else {
         (r.margin.inline_start, r.margin.inline_end)
     };
+    // With both insets and no auto margin, the margin box is aligned in the inset-modified
+    // containing block (§4.5).
+    let align_i = match (both_i, bm.margin.inline_start, bm.margin.inline_end) {
+        (true, Some(a), Some(b)) => self_offset(js, avail_i - size.inline - a - b, true, wm, style.writing_mode()),
+        _ => Au::ZERO,
+    };
     let pos_i = match is {
-        Some(s) => s + ms,
+        Some(s) => s + ms + align_i,
         None => ci - ie.unwrap_or_default() - me - size.inline,
     };
 
@@ -258,8 +294,12 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
     } else {
         (bm.margin.block_start.unwrap_or_default(), bm.margin.block_end.unwrap_or_default())
     };
+    let align_b = match (both_b, bm.margin.block_start, bm.margin.block_end) {
+        (true, Some(a), Some(b)) => self_offset(als, avail_b - size.block - a - b, false, wm, style.writing_mode()),
+        _ => Au::ZERO,
+    };
     let pos_b = match bs {
-        Some(s) => s + mbs,
+        Some(s) => s + mbs + align_b,
         None => cbk - be.unwrap_or_default() - mbe - size.block,
     };
 
@@ -279,6 +319,35 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
         in_flow: false,
     };
     (child, up)
+}
+
+/// Where self-alignment puts an absolutely positioned box's margin box in its inset-modified
+/// containing block, from its start, with `free` the space left there (css-position-3 §4.5,
+/// css-align-3 §6.1). In the containing block's (`cb_wm`) inline axis when `inline`. `normal`,
+/// `stretch` (its size given) and `baseline` are start, `last baseline` end; `self-start` and
+/// `self-end` follow the box's own writing mode (`own_wm`) along the axis; `left` and `right`
+/// the line-left side. Without an overflow position the box does not overflow to the start:
+/// "if an explicit overflow alignment is not specified and its margin box overflows the
+/// inset-modified containing block, its alignment is adjusted to minimize overflow".
+fn self_offset(a: SelfAlignment, free: Au, inline: bool, cb_wm: WritingMode, own_wm: WritingMode) -> Au {
+    use SelfPosition::*;
+    let x_axis = inline == cb_wm.is_horizontal();
+    let at_end = match a.position {
+        Auto | Normal | Stretch | Start | FlexStart | Baseline => Some(false),
+        End | FlexEnd | LastBaseline => Some(true),
+        Center => None,
+        SelfStart | SelfEnd => Some((a.position == SelfEnd) == (start_at_min(cb_wm, x_axis) == start_at_min(own_wm, x_axis))),
+        Left | Right if inline => Some((a.position == Left) != crate::float::line_left_is_start(cb_wm)),
+        Left | Right => Some(false),
+    };
+    if free < Au::ZERO && a.safety != AlignSafety::Unsafe {
+        return Au::ZERO;
+    }
+    match at_end {
+        Some(false) => Au::ZERO,
+        Some(true) => free,
+        None => free / 2,
+    }
 }
 
 /// What block flow found of out-of-flow boxes in one box: those among its own children (their

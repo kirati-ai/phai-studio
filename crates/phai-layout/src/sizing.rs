@@ -433,10 +433,23 @@ fn content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSize
             // Runs of inline-level content (an anonymous block each, CSS 2.2 §9.2.1.1) are
             // measured as lines (inline.rs).
             let mut inline_run: Vec<NodeId> = Vec::new();
+            // Floats side by side (CSS 2.2 §9.5.1 rules 2 and 7): in max-content they sit on
+            // one line, so the floats met since the last in-flow block add up, each side, until
+            // `clear` takes a side back (§9.5.2); a box that avoids floats (a formatting
+            // context root, a replaced box, a line) sits beside them, so they add to its
+            // max-content; a normal block sits below the floats after it, which start a new
+            // line. Floats followed by inline content are lines' content: they start its run.
+            let mut floats: Vec<NodeId> = Vec::new();
+            let (mut left, mut right) = (Au::ZERO, Au::ZERO);
+            let space = crate::constraint::ConstraintSpace::new(own_wm, Au::ZERO, None, tree.initial_containing_block());
             for child in tree.box_children(id) {
                 if crate::inline::is_inline_level(tree, child)
                     || (!inline_run.is_empty() && crate::inline::joins_inline_run(tree, child))
                 {
+                    if inline_run.is_empty() && !floats.is_empty() {
+                        inline_run.append(&mut floats);
+                        (left, right) = (Au::ZERO, Au::ZERO);
+                    }
                     inline_run.push(child);
                     continue;
                 }
@@ -445,12 +458,42 @@ fn content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSize
                     inline_run.clear();
                 }
                 // Absolutely positioned boxes do not contribute (css-sizing-3 §5.1, CSS 2.2
-                // §10.3.7). TODO(floats): floats side by side add up in max-content; here
-                // each counts as a block of its own.
-                if tree.style(child).position().is_out_of_flow() {
+                // §10.3.7).
+                let text = matches!(tree.kind(child), NodeKind::Text(_));
+                let cstyle = tree.style(child);
+                if !text && cstyle.position().is_out_of_flow() {
                     continue;
                 }
-                acc = acc.max(intrinsic_contribution(tree, child, own_wm));
+                if !text {
+                    let (cl, cr) = crate::float::clear_sides(cstyle.clear(), own_wm);
+                    if cl {
+                        left = Au::ZERO;
+                    }
+                    if cr {
+                        right = Au::ZERO;
+                    }
+                }
+                let mut c = intrinsic_contribution(tree, child, own_wm);
+                let side = if text { None } else { crate::float::float_side(cstyle.float(), own_wm) };
+                match side {
+                    Some(side) => {
+                        match side {
+                            crate::float::FloatSide::Left => left += c.max_content,
+                            crate::float::FloatSide::Right => right += c.max_content,
+                        }
+                        acc.min_content = acc.min_content.max(c.min_content);
+                        acc.max_content = acc.max_content.max(left + right);
+                        floats.push(child);
+                    }
+                    None => {
+                        if crate::block::avoids_floats(tree, child, &space) {
+                            c.max_content += left + right;
+                        }
+                        acc = acc.max(c);
+                        (left, right) = (Au::ZERO, Au::ZERO);
+                        floats.clear();
+                    }
+                }
             }
             if !inline_run.is_empty() {
                 acc = acc.max(crate::inline::intrinsic_sizes(tree, id, &inline_run));

@@ -348,6 +348,7 @@ pub fn establishes_bfc<S: StyleSource>(style: &S, space: &ConstraintSpace) -> bo
     space.establishes_bfc
         || contain.layout
         || contain.paint
+        || aligns_content(style)
         || style.overflow_x().is_scroll_container()
         || style.overflow_y().is_scroll_container()
         || !matches!(style.display_inner(), DisplayInner::Flow)
@@ -355,6 +356,46 @@ pub fn establishes_bfc<S: StyleSource>(style: &S, space: &ConstraintSpace) -> bo
         || style.position().is_out_of_flow()
         || style.writing_mode().block_flow != space.writing_mode.block_flow
         || crate::fragment_break::is_multicol(style, space)
+}
+
+/// A block container whose `align-content` is not `normal`: "All values other than normal
+/// force the block container to establish an independent formatting context" (css-align-3
+/// §5.4, block containers). Table cells align by `vertical-align` (table.rs).
+fn aligns_content<S: StyleSource>(style: &S) -> bool {
+    matches!(style.display_inner(), DisplayInner::Flow | DisplayInner::FlowRoot)
+        && style.table_part() == crate::style::TablePart::None
+        && style.align_content().position != crate::style::ContentPosition::Normal
+}
+
+/// How far `align-content` moves a block container's contents, as a unit, along the block
+/// axis within its content box (css-align-3 §5.4: "The entire contents of the block, as a
+/// unit"); `free` is the content box's block size less the contents' extent. A distribution
+/// takes its fallback (§4.3: `space-between` and `stretch` flex-start, `space-around` and
+/// `space-evenly` safe center); `left` and `right` are `start` in the block axis (§5.1). With
+/// no overflow position the alignment is safe unless the box scrolls in its block axis, so
+/// contents larger than the box stay at its start.
+fn block_content_offset<S: StyleSource>(style: &S, free: Au, block_scrolls: bool) -> Au {
+    use crate::style::{AlignSafety, ContentPosition as P};
+    let a = style.align_content();
+    let (pos, safe) = match a.position {
+        P::Normal | P::Start | P::FlexStart | P::Left | P::Right | P::SpaceBetween | P::Stretch => return Au::ZERO,
+        P::SpaceAround | P::SpaceEvenly => (P::Center, true),
+        p => (
+            p,
+            match a.safety {
+                AlignSafety::Safe => true,
+                AlignSafety::Unsafe => false,
+                AlignSafety::Default => !block_scrolls,
+            },
+        ),
+    };
+    if free < Au::ZERO && safe {
+        return Au::ZERO;
+    }
+    match pos {
+        P::Center => free / 2,
+        _ => free,
+    }
 }
 
 /// Margins in the inline axis for a box of border-box inline size `used` in normal flow
@@ -788,7 +829,7 @@ fn place_inline_run<S: StyleSource>(
 /// context" (§9.5): block-level replaced elements and boxes that establish a new block
 /// formatting context. A text box stands for a line box until ล5, and line boxes are
 /// "shortened" beside floats, so it is placed the same way when it has content.
-fn avoids_floats<S: StyleSource>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> bool {
+pub(crate) fn avoids_floats<S: StyleSource>(tree: &BoxTree<S>, child: NodeId, space: &ConstraintSpace) -> bool {
     match tree.kind(child) {
         NodeKind::Text(m) => !(m.max_inline.is_zero() && m.block.is_zero()),
         NodeKind::Run => false,
@@ -1246,6 +1287,15 @@ fn layout_container_env<S: StyleSource>(
     {
         block_bb = block_bb.max(clamp(content_block + bp_block, min_b, max_b));
     }
+    // align-content on a block container (css-align-3 §5.4): every child, float, line and
+    // static position moves by the same amount.
+    if aligns_content(style) {
+        let block_scrolls = if own_wm.is_horizontal() { style.overflow_y() } else { style.overflow_x() }.is_scroll_container();
+        let shift = block_content_offset(style, block_bb - bp_block - content_block, block_scrolls);
+        if shift != Au::ZERO {
+            f.shift_block(shift);
+        }
+    }
 
     // Margins this box gives its parent.
     // §8.3.1: a box with no formatting context of its own, zero min-height, zero or auto
@@ -1316,6 +1366,21 @@ fn node_float_free<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, free: bool) {
 }
 
 impl Flow {
+    /// Move everything placed so far by `by` along the block axis.
+    fn shift_block(&mut self, by: Au) {
+        for c in &mut self.children {
+            c.offset.block += by;
+        }
+        for (_, v) in &mut self.found.own {
+            v.block += by;
+        }
+        for (r, _, _) in &mut self.found.deep {
+            r.start.block += by;
+        }
+        self.first_baseline = self.first_baseline.map(|b| b + by);
+        self.last_baseline = self.last_baseline.map(|b| b + by);
+    }
+
     /// The box's start margin when no child had content: its own margin collapsed with every
     /// child's (they were all adjoining it), which is what `pending` holds when it started
     /// from `own_start`.
@@ -1404,6 +1469,13 @@ fn layout_orthogonal_container_with<S: StyleSource>(
     // §10.6.7: its auto block size includes its floats.
     let content_block = (f.cursor + f.pending.resolve()).max(fc.ctx.max_bottom().unwrap_or(Au::ZERO));
     let cb_inline_bb = definite.unwrap_or_else(|| clamp(content_block + bp_i, min_i, max_i).max(bp_i));
+    if aligns_content(style) {
+        let block_scrolls = if own_wm.is_horizontal() { style.overflow_y() } else { style.overflow_x() }.is_scroll_container();
+        let shift = block_content_offset(style, cb_inline_bb - bp_i - content_block, block_scrolls);
+        if shift != Au::ZERO {
+            f.shift_block(shift);
+        }
+    }
     let (ms, me) = match space.inline_sizing {
         InlineSizing::Stretch => solve_inline_margins(space.available_inline, cb_inline_bb, bm.margin.inline_start, bm.margin.inline_end),
         InlineSizing::ShrinkToFit => (bm.margin.inline_start.unwrap_or_default(), bm.margin.inline_end.unwrap_or_default()),
