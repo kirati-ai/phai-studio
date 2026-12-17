@@ -116,6 +116,7 @@ pub struct Intrinsics {
     pub iterator_ctor: Option<ObjRef>,
     /// %Array% (ArraySpeciesCreate compares another realm's with it).
     pub array_constructor: Option<ObjRef>,
+    pub date_prototype: ObjRef,
 }
 
 impl Intrinsics {
@@ -179,6 +180,7 @@ impl Intrinsics {
         ];
         v.extend(i.typed_ctors);
         v.extend(i.typed_protos);
+        v.push(i.date_prototype);
         for o in [i.suppressed_error, i.iterator_ctor, i.array_constructor] {
             v.push(o.unwrap_or(i.object_prototype));
         }
@@ -225,6 +227,9 @@ pub struct Agent {
     /// `vm.realm`); see `switch_realm`.
     pub(crate) realms: Vec<Option<RealmRecord>>,
     pub(crate) realm_index: u16,
+    /// The host's local time zone: the offset in milliseconds for a time value, `is_utc` when
+    /// that value is UTC rather than local (21.4.1.25-26). UTC unless the host sets it.
+    pub local_tz_offset: fn(f64, bool) -> f64,
 }
 
 impl Default for Agent {
@@ -320,6 +325,7 @@ fn fresh_realm(heap: &mut Heap, root_shape: ShapeRef) -> (Intrinsics, crate::vm:
         wrap_for_valid_iterator_prototype: object_prototype,
         iterator_ctor: None,
         array_constructor: None,
+        date_prototype: object_prototype,
     };
     // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
     let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -404,6 +410,7 @@ impl Agent {
             symbol_keys: Default::default(),
             realms: vec![None],
             realm_index: 0,
+            local_tz_offset: crate::builtins::date::utc_offset,
         };
         agent.finish_realm();
         agent

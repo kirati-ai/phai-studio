@@ -797,3 +797,26 @@ fn realms() {
     }
     assert!(last.is_err());
 }
+
+#[test]
+fn dates() {
+    let cases = [
+        ("new Date(0).toISOString()", "1970-01-01T00:00:00.000Z"),
+        ("new Date(2026, 11, 17, 9, 30).toString()", "Thu Dec 17 2026 09:30:00 GMT+0000"),
+        ("new Date(8.64e15 + 1).getTime()", "NaN"),
+        ("new Date(-8.64e15).toISOString()", "-271821-04-20T00:00:00.000Z"),
+        ("Date.UTC(99, 0)", "915148800000"),
+        ("Date.parse('2026-12-17')", "1797465600000"),
+        ("Date.parse('2026-02-30')", "NaN"),
+        ("var d = new Date(1797465600000); Date.parse(d.toString()) === d.getTime() && Date.parse(d.toUTCString()) === d.getTime()", "true"),
+        ("var d = new Date(2000, 0, 31); d.setMonth(1); [d.getMonth(), d.getDate()].join()", "2,2"),
+        ("var d = new Date(NaN); [d.setFullYear(2000), d.getMonth(), String(d)].join()", "946684800000,0,Sat Jan 01 2000 00:00:00 GMT+0000"),
+        ("Object.prototype.toString.call(new Date(0)) + (new Date(0) + 1).slice(0, 3)", "[object Date]Thu"),
+        ("JSON.stringify({ d: new Date(0), n: new Date(NaN) })", "{\"d\":\"1970-01-01T00:00:00.000Z\",\"n\":null}"),
+        ("Date.prototype.toGMTString === Date.prototype.toUTCString", "true"),
+        ("Date.parse('x'.repeat(100000))", "NaN"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}

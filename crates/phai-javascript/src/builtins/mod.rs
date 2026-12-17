@@ -22,6 +22,7 @@ pub mod disposable;
 mod from_async;
 mod number_format;
 mod reflect;
+pub mod date;
 pub mod collections;
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
@@ -465,6 +466,7 @@ pub(crate) fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value]
         v if agent.is_callable(v) => "Function",
         Value::Object(o) => match agent.heap.obj(o).kind {
             ObjectKind::Error => "Error",
+            ObjectKind::Date(_) => "Date",
             ObjectKind::Primitive(Value::String(_)) => "String",
             ObjectKind::Primitive(Value::Number(_)) => "Number",
             ObjectKind::Primitive(Value::Bool(_)) => "Boolean",
@@ -1034,6 +1036,7 @@ pub fn install(agent: &mut Agent) {
         agent.define_value(g, name, Value::Object(c), wc);
     }
     disposable::install(agent, g, error);
+    date::install(agent, g);
 
     // String, Array, JSON
     let string = agent.new_native_function(string_ctor, "String", 1, true);

@@ -129,6 +129,8 @@ pub enum ObjectKind {
     /// A wrapper of a primitive ([[BooleanData]], [[NumberData]], [[SymbolData]],
     /// [[BigIntData]]); of a string, a String exotic object (10.4.3).
     Primitive(Value),
+    /// A Date's [[DateValue]] (21.4): a time value, NaN when invalid.
+    Date(f64),
     /// A generator object (27.5).
     Generator(crate::vm::interp::Generator),
     /// An Async-from-Sync Iterator (27.1.6): its [[SyncIteratorRecord]], a record object.
