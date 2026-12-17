@@ -1921,7 +1921,17 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                 let pe = ps + pz;
                 let st = if j == 0 { ps + es } else { ps - (ps - (plines[s + j - 1].0 + plines[s + j - 1].1) - gap) / 2.0 };
                 let en = if j + 1 == span { pe - ee } else { pe + (plines[s + j + 1].0 - pe - gap) / 2.0 };
-                v.push((st - area_start - es, (en - st).max(0.0)));
+                // A gap wider than the track pushes its edges past each other: it closes to a
+                // line at their middle, kept inside the parent's track, so the subgrid's lines
+                // stay in order and inside its area (WPT
+                // subgrid-own-column-gap-does-not-inflate-intrinsic-width).
+                let (st, en) = if en < st {
+                    let mid = ((st + en) / 2.0).clamp(ps.min(pe), pe.max(ps));
+                    (mid, mid)
+                } else {
+                    (st, en)
+                };
+                v.push((st - area_start - es, en - st));
             }
             if self.g[g].rev[k] {
                 let total = area_end - area_start - es - ee;
