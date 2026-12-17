@@ -2103,6 +2103,27 @@ pub static THAI: &[(&str, &str)] = &[
     ("The clipboard holds no controls.", "คลิปบอร์ดไม่มี control"),
     ("{0} controls chosen", "เลือก {0} control"),
     ("Draw a {0} on the form, or click to drop it.", "ลาก {0} บนฟอร์ม หรือคลิกเพื่อวาง"),
+    ("Open a form or a file from Explorer, or File > Open.", "เปิดฟอร์มหรือไฟล์จากตัวสำรวจ หรือ ไฟล์ > เปิด"),
+    ("Explorer", "ตัวสำรวจ"),
+    ("Standard", "มาตรฐาน"),
+    ("Save changes to the following items?", "บันทึกการเปลี่ยนแปลงของรายการต่อไปนี้ไหม?"),
+    ("Open a project first - or make one with New project.", "เปิดโปรเจกต์ก่อน หรือสร้างด้วย โปรเจกต์ใหม่"),
+    ("Copy it to a computer of that kind and run it there.", "คัดลอกไปเครื่องแบบนั้น แล้วรันที่นั่น"),
+    ("Clone a repository comes to this system with Git's own window; until then: git clone in a terminal, then Open Project.", "โคลน repository จะมาบนระบบนี้พร้อมหน้าต่าง Git ระหว่างนี้: ใช้ git clone ในเทอร์มินัล แล้ว เปิดโปรเจกต์"),
+    ("This command is not in Phai Studio on this system yet.", "คำสั่งนี้ยังไม่มีใน Phai Studio บนระบบนี้"),
+    ("Open a form to put the control on.", "เปิดฟอร์มก่อน แล้วจึงวาง control ลงไป"),
+    ("... {0} more files not listed", "... อีก {0} ไฟล์ไม่ได้แสดง"),
+    ("Ln {0}, Col {1}", "บรรทัด {0} คอลัมน์ {1}"),
+    ("{0} more", "อีก {0}"),
+    ("{0} was deleted outside Phai Studio; Save writes it again", "{0} ถูกลบนอก Phai Studio กด บันทึก เพื่อเขียนกลับ"),
+    ("{0} changed outside Phai Studio. Read it again and lose the changes made here?", "{0} ถูกแก้นอก Phai Studio อ่านใหม่และทิ้งที่แก้ไว้ที่นี่ไหม?"),
+    ("{0} was read again: it changed outside Phai Studio", "อ่าน {0} ใหม่แล้ว: ถูกแก้นอก Phai Studio"),
+    ("Rust's library for {0} is not on this computer. In a terminal: rustup target add {0}", "เครื่องนี้ยังไม่มีไลบรารีของ Rust สำหรับ {0} ในเทอร์มินัล: rustup target add {0}"),
+    ("Not built for {0}", "ไม่ได้ build สำหรับ {0}"),
+    ("not built: {0}", "ไม่ได้ build: {0}"),
+    ("The program ended ({0})", "โปรแกรมจบแล้ว ({0})"),
+    ("{0} is not there", "ไม่มี {0}"),
+    ("Building needs Rust, and it is not on this computer: rustup.rs installs it.", "การ build ต้องใช้ Rust ซึ่งเครื่องนี้ยังไม่มี: ติดตั้งได้จาก rustup.rs"),
 ];
 
 /// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.
@@ -2124,6 +2145,8 @@ mod tests {
         phai_ui::text::add(super::THAI);
         let mut words: Vec<String> = phai_form::props::CONTROL.iter().chain(phai_form::props::FORM).flat_map(|s| [s.help.to_string(), s.category.to_string()]).collect();
         words.extend(phai_form::events::CONTROL.iter().chain(phai_form::events::FORM).map(|e| e.help.to_string()));
+        // the theme editor is Windows' alone until it is a form
+        #[cfg(windows)]
         words.extend(crate::themeedit::VARS.iter().map(|(_, what)| what.to_string()));
         assert_eq!(phai_ui::text::problems(&words), Vec::<String>::new());
     }

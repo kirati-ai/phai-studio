@@ -19,92 +19,11 @@ use windows::Win32::UI::WindowsAndMessaging::{self as wm, HMENU};
 use canvas::Canvas;
 use props::{Key, Props};
 
-const ID_NEW: i32 = 100;
-const ID_OPEN: i32 = 101;
-const ID_SAVE: i32 = 102;
-const ID_SAVE_AS: i32 = 103;
-const ID_EXIT: i32 = 104;
-const ID_UNDO: i32 = 110;
-const ID_REDO: i32 = 111;
-const ID_DELETE: i32 = 112;
-const ID_PREVIEW: i32 = 120;
-const ID_LIGHT: i32 = 121;
-const ID_DARK: i32 = 122;
-const ID_THAI: i32 = 123;
-const ID_ENGLISH: i32 = 124;
-const ID_LANG: i32 = 125;
-const ID_THEME_TOGGLE: i32 = 126;
-/// View: a form for Phai OS shown in its own words (Thai), and in the next language it has a table for.
-const ID_FORM_OWN_WORDS: i32 = 127;
-const ID_FORM_NEXT_LANGUAGE: i32 = 128;
-const ID_NEW_PROJECT: i32 = 105;
-const ID_BUILD: i32 = 140;
-const ID_RUN: i32 = 141;
-const ID_STOP: i32 = 142;
-const ID_CLOSE: i32 = 106;
-const ID_DEBUG: i32 = 143;
-const ID_VIEW_TOOLBOX: i32 = 180;
-const ID_VIEW_EXPLORER: i32 = 181;
-const ID_VIEW_PROPS: i32 = 182;
-const ID_VIEW_OUTPUT: i32 = 183;
-const ID_SPLIT_SIDE: i32 = 207;
-const ID_SPLIT_BOTTOM: i32 = 208;
-const ID_SPLIT_TOOLBOX: i32 = 209;
-/// The Debug / Release box on the Standard bar.
-const ID_CONFIG: i32 = 210;
-const ID_SAVE_ALL: i32 = 211;
-const ID_NAV_BACK: i32 = 212;
 // Visual Studio's keys for things Studio had no command for (the owner, 2026-12-02: shortcuts as
 // Visual Studio's).
-const ID_VIEW_CODE: i32 = 2500;
-const ID_VIEW_DESIGNER: i32 = 2501;
-const ID_RESTART: i32 = 2502;
-const ID_CANCEL_BUILD: i32 = 2503;
-const ID_NEXT_DOC: i32 = 2504;
-const ID_PREV_DOC: i32 = 2505;
-const ID_ERROR_LIST: i32 = 2506;
-const ID_SHOW_PROPS: i32 = 2507;
-const ID_SHOW_EXPLORER: i32 = 2508;
-const ID_SHOW_TOOLBOX: i32 = 2509;
-const ID_SHOW_OUTPUT: i32 = 2510;
-const ID_COMMENT_ON: i32 = 2511;
-const ID_COMMENT_OFF: i32 = 2512;
-const ID_UPPER: i32 = 2513;
-const ID_LOWER: i32 = 2514;
 /// Restart (Ctrl+Shift+F5): the session being stopped starts again when it has ended.
 static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-const ID_NAV_FORWARD: i32 = 213;
-const ID_LAYOUT_BAR: i32 = 214;
-/// The tray the toolbars lie in, each with a grip to drag it.
-const ID_REBAR: i32 = 215;
-const ID_BUILD_ALL: i32 = 216;
-const ID_REBUILD_ALL: i32 = 217;
-const ID_CLEAN_ALL: i32 = 218;
-const ID_ANALYSE_ALL: i32 = 219;
-const ID_REBUILD: i32 = 220;
-const ID_CLEAN: i32 = 221;
-const ID_ANALYSE: i32 = 222;
-/// Start Without Debugging (Ctrl+F5) - the same as Start, Phai having no debugger yet.
-const ID_RUN_NODEBUG: i32 = 223;
-/// The ▾ at the end of each bar: Add or Remove Buttons.
-const ID_CUSTOM_STD: i32 = 224;
-const ID_CUSTOM_LAYOUT: i32 = 225;
-const ID_STEP_OVER: i32 = 226;
-const ID_STEP_INTO: i32 = 227;
-const ID_STEP_OUT: i32 = 228;
-const ID_TOGGLE_BP: i32 = 229;
-const ID_CLEAR_BPS: i32 = 230;
-const ID_BREAK_ALL: i32 = 231;
-const ID_DEBUG_BAR: i32 = 232;
 const BAND_DEBUG: u32 = 3;
-const ID_VIEW_SERVERS: i32 = 233;
-const ID_ADD_CONNECTION: i32 = 234;
-const ID_NEW_QUERY: i32 = 235;
-const ID_EXECUTE: i32 = 236;
-/// Data > Format Query: the query in front laid out a clause a line.
-const ID_FORMAT_QUERY: i32 = 199;
-const ID_ADD_WATCH: i32 = 237;
-const ID_BP_CONDITION: i32 = 238;
 /// `Evaluate` ids: Watch's own, and data tips from this up.
 const EVAL_WATCH: u64 = 1;
 /// The Immediate window's question.
@@ -114,175 +33,11 @@ const EVAL_TIP: u64 = 1000;
 const WM_DEBUG: u32 = wm::WM_APP + 0x0E01;
 /// Posted by the Events tab: write the method of the event `wparam` names (`props::event_key_of`).
 pub const WM_EVENT_METHOD: u32 = wm::WM_APP + 0x0E02;
-/// `--design`: opens the Table Designer once the loop runs.
-const ID_DESIGN_TEST: i32 = 239;
-const ID_PUBLISH: i32 = 240;
-const ID_NEXT_ERROR: i32 = 241;
-const ID_PREV_ERROR: i32 = 242;
-const ID_MOVE_UP: i32 = 243;
-const ID_MOVE_DOWN: i32 = 244;
-const ID_PEEK: i32 = 245;
-const ID_FORMAT_DOC: i32 = 246;
-/// Ctrl+K pressed: the next key finishes a chord (Ctrl+K, Ctrl+D). Does nothing alone.
-const ID_CHORD: i32 = 247;
-/// A chord's second key that finishes none: the status line cleared.
-const ID_CHORD_END: i32 = 248;
-const ID_FIND_IN_FILES: i32 = 249;
-const ID_TASK_LIST: i32 = 250;
-const ID_PARAM_INFO: i32 = 251;
-const ID_QUICK_ACTIONS: i32 = 252;
-const ID_RUN_TESTS: i32 = 253;
-const ID_RUN_ALL_TESTS: i32 = 254;
-const ID_GIT_CHANGES: i32 = 255;
-const ID_START_WINDOW: i32 = 256;
-const ID_VIEW_OUTLINE: i32 = 257;
-const ID_FOLD: i32 = 258;
-const ID_FOLD_ALL: i32 = 259;
-const ID_SPLIT: i32 = 260;
-const ID_BATCH_BUILD: i32 = 261;
-const ID_NEW_WINDOW: i32 = 262;
-const ID_CLOSE_PEEK: i32 = 263;
-const ID_GO_TO_ALL: i32 = 264;
-const ID_BM_TOGGLE: i32 = 265;
-const ID_BM_NEXT: i32 = 266;
-const ID_BM_PREV: i32 = 267;
-const ID_BM_CLEAR: i32 = 268;
-const ID_PROJECT_PROPS: i32 = 269;
-const ID_MANAGE_CRATES: i32 = 270;
-const ID_SNIPPET: i32 = 271;
-const ID_CALLS: i32 = 272;
-const ID_IMMEDIATE: i32 = 273;
-const ID_DIAG_TOOLS: i32 = 274;
-const ID_ATTACH: i32 = 275;
-const ID_DETACH: i32 = 276;
-const ID_BREAKPOINTS_WIN: i32 = 277;
-const ID_THREADS_WIN: i32 = 278;
-const ID_EXCEPTIONS: i32 = 279;
-const ID_GIT_HISTORY: i32 = 280;
-const ID_GIT_BLAME: i32 = 281;
-const ID_MEMORY_WIN: i32 = 282;
-const ID_DATA_BP: i32 = 283;
-const ID_DISASSEMBLY: i32 = 284;
-const ID_MERGE: i32 = 285;
-const ID_COVERAGE: i32 = 286;
-const ID_HELP_STUDIO: i32 = 287;
-const ID_HELP_RUST: i32 = 288;
-const ID_HELP_ERRORS: i32 = 289;
-const ID_ABOUT: i32 = 290;
-/// Help > Check for Updates, and the newest release downloaded (from its thread).
-const ID_CHECK_UPDATES: i32 = 2901;
-const ID_UPDATE_READY: i32 = 2902;
 /// The setup downloaded, or why not - handed from the download's thread to the window.
 static UPDATE_DOWNLOADED: std::sync::Mutex<Option<Result<PathBuf, String>>> = std::sync::Mutex::new(None);
-/// A newer Phai Studio, found by the quiet look as it starts - offered on [`ID_UPDATE_FOUND`].
-const ID_UPDATE_FOUND: i32 = 2907;
 static UPDATE_FOUND: std::sync::Mutex<Option<update::Release>> = std::sync::Mutex::new(None);
-/// Theme > the project's style sheets, one item each; Theme > Edit the one in use.
-const ID_THEME_FILE: i32 = 760;
 const THEME_FILES_MAX: usize = 20;
-const ID_THEME_EDIT: i32 = 790;
-const ID_THEME_EDITOR: i32 = 791;
-/// Tools > Theme > Theme Gallery: `ID_GALLERY + i` is `gallery::entries(..)[i]`.
-const ID_GALLERY: i32 = 3300;
 const GALLERY_MAX: usize = 60;
-const ID_PACK_IMPORT: i32 = 3390;
-const ID_PACK_SAVE: i32 = 3391;
-/// Project > Add Form: a second window for the project.
-const ID_ADD_FORM: i32 = 291;
-/// Project > Add User Control: a control of the project's own, made as a form.
-const ID_ADD_USER_CONTROL: i32 = 293;
-const ID_IMPORT_WINFORMS: i32 = 2903;
-const ID_IMPORT_ICONS: i32 = 2970;
-/// Project > Icons: the project's icons drawn and changed (iconedit.rs).
-const ID_ICONS: i32 = 3392;
-const ID_VIEW_AI: i32 = 2904;
-const ID_USER_SNIPPETS: i32 = 2905;
-const ID_SUPPORT: i32 = 2906;
-/// Project > Add Report: a printed report of the project's, designed in the Report Designer.
-const ID_ADD_REPORT: i32 = 292;
-/// Build > Build for Web: the project as a web page that installs as an app on phones.
-const ID_BUILD_WEB: i32 = 294;
-/// Build > Run in Browser: built for the web, served on this computer, opened.
-const ID_RUN_WEB: i32 = 295;
-/// Build > Run on Phone: built for the web, served to this network, its address as a QR code.
-const ID_RUN_PHONE: i32 = 296;
-/// Project > Web App (PWA): its name, short name, colours, orientation and icon on a phone.
-const ID_WEB_APP: i32 = 297;
-/// Build > Run as App: built for the web, served on this computer, opened in a window of its own
-/// by Phai's web engine (phai-webapp and Phai Web Runtime), not the person's browser.
-const ID_RUN_APP: i32 = 2971;
-/// Build > Platform: one an entry of `cargo::PLATFORMS` (2972 Windows, 2973 Linux, 2974 Linux ARM64).
-const ID_PLATFORM: i32 = 2972;
-/// Build > Build for All Platforms: Windows, then each Linux, one after another (every Phai app is
-/// built for Windows and Linux); the platform chosen comes back after.
-const ID_BUILD_PLATFORMS: i32 = ID_PLATFORM + cargo::PLATFORMS.len() as i32;
-/// View > Device Preview: the form on a phone's and a tablet's screen.
-const ID_DEVICES: i32 = 298;
-/// Build > Publish Web App: built for the web, then put on a folder, a server or GitHub Pages.
-const ID_PUBLISH_WEB: i32 = 1689;
-/// Edit > Search (Ctrl+Q): every command, Options page and file by name.
-const ID_SEARCH: i32 = 299;
-/// File > Pin Tab: the document kept at the left, its tab pinned.
-const ID_PIN_TAB: i32 = 670;
-/// File > Close All But Pinned.
-const ID_CLOSE_UNPINNED: i32 = 671;
-/// View > Window Layouts: Save Window Layout..., Reset Window Layout, and Apply (Ctrl+Alt+1 to 0).
-const ID_SAVE_LAYOUT: i32 = 672;
-const ID_RESET_LAYOUT: i32 = 673;
-/// Format > Infer Anchors: each control's anchors guessed from where it is.
-const ID_INFER_ANCHORS: i32 = 674;
-/// View > Sample Data in Designer: made-up rows in the designer's lists and grids.
-const ID_DESIGN_SAMPLES: i32 = 675;
-/// Tools > Keyboard Shortcuts...: a key of one's own for any command.
-const ID_KEYMAP: i32 = 676;
-/// Edit > Go To > Go To Line (Ctrl+G).
-const ID_GO_TO_LINE: i32 = 677;
-/// Edit > Find and Replace > Replace in Files (Ctrl+Shift+H).
-const ID_REPLACE_IN_FILES: i32 = 678;
-/// Window > Next Document (Ctrl+Tab): the IDE Navigator.
-const ID_SWITCHER: i32 = 679;
-/// View > Full Screen (Shift+Alt+Enter).
-const ID_FULL_SCREEN: i32 = 690;
-/// View > Track Active Item: the file open chosen in the Project pane.
-const ID_TRACK_ACTIVE: i32 = 691;
-/// Debug > Run To Cursor (Ctrl+F10), Set Next Statement (Ctrl+Shift+F10), Insert Tracepoint,
-/// Windows > Modules (Ctrl+Alt+U).
-const ID_RUN_TO_CURSOR: i32 = 692;
-const ID_SET_NEXT: i32 = 693;
-const ID_TRACEPOINT: i32 = 694;
-const ID_MODULES: i32 = 695;
-/// Edit > Advanced: Expand Selection (Shift+Alt+=), Shrink Selection (Shift+Alt+-), Surround
-/// With (Ctrl+K, Ctrl+S), Paste from Clipboard Ring (Ctrl+Shift+V).
-const ID_EXPAND_SEL: i32 = 696;
-const ID_SHRINK_SEL: i32 = 697;
-const ID_SURROUND: i32 = 698;
-const ID_CLIP_RING: i32 = 699;
-/// View: White Space, Indent Guides, Column Guide.
-const ID_WHITE_SPACE: i32 = 1990;
-const ID_INDENT_GUIDES: i32 = 1991;
-const ID_COLUMN_GUIDE: i32 = 1992;
-/// View > Word Wrap (Ctrl+E, Ctrl+W).
-const ID_WORD_WRAP: i32 = 1993;
-/// View > Inline Hints: the types the code does not write, after their lines.
-const ID_INLAY_HINTS: i32 = 1994;
-/// View > Bracket Pair Colours, Sticky Scroll, Scroll Bar Map.
-const ID_BRACKET_COLOURS: i32 = 1995;
-const ID_STICKY_SCROLL: i32 = 1996;
-const ID_SCROLL_MAP: i32 = 1997;
-/// Tools > Compare Files..., View > Class View, Tools > Git's branches and stash.
-const ID_COMPARE: i32 = 2101;
-/// Tools > Disk Space of Builds...
-const ID_DISK_SPACE: i32 = 2990;
-/// Tools > Convert a PHP Site...: php_convert.phf, phs convert from a window.
-const ID_PHP_CONVERT: i32 = 2908;
-const ID_CLASS_VIEW: i32 = 2102;
-const ID_BRANCHES: i32 = 2103;
-const ID_NEW_BRANCH: i32 = 2104;
-const ID_STASH: i32 = 2105;
-const ID_STASH_POP: i32 = 2106;
-/// The branch menu's branches: from this up.
-const ID_SWITCH_BRANCH: i32 = 2200;
-const ID_APPLY_LAYOUT: i32 = 680;
 /// A build for the web finished on its thread: `lparam` a boxed `(Result<web::WebBuild, String>, bool)`.
 const WM_WEB_DONE: u32 = wm::WM_APP + 0x0E03;
 
@@ -359,84 +114,8 @@ const TIMER_COPILOT_TEST: usize = 7308;
 static SPLIT_FLOOD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 /// The breadcrumb's height, design pixels.
 const CRUMB_H: i32 = 24;
-/// File > Recent: `ID_RECENT + n`, newest first.
-const ID_RECENT: i32 = 160;
-/// File > New from template: `ID_TEMPLATE + n` in `Template::ALL` order.
-const ID_TEMPLATE: i32 = 170;
-/// File > Open > Project..., Close Project; File > Recent Projects: `ID_RECENT_PROJECT + n`.
-const ID_OPEN_PROJECT: i32 = 620;
-const ID_CLOSE_PROJECT: i32 = 621;
-const ID_RECENT_PROJECT: i32 = 622;
-/// File > Open > Workspace...: a .phw, its projects together.
-const ID_OPEN_WORKSPACE: i32 = 638;
-/// Tools: Create GUID, and a command line in the project's folder.
-const ID_CREATE_GUID: i32 = 631;
-const ID_CMD_PROMPT: i32 = 632;
-const ID_POWERSHELL: i32 = 633;
-/// Tools > Options.
-const ID_OPTIONS: i32 = 634;
-/// Tools > Table Designer.
-const ID_TABLE_DESIGNER: i32 = 635;
-/// View > Terminal (Ctrl+`).
-const ID_VIEW_TERMINAL: i32 = 637;
-/// View > Other Windows: `ID_OTHER_WINDOW + n`, each tab of the bottom panel in its order.
-const ID_OTHER_WINDOW: i32 = 640;
-const ID_RELEASE: i32 = 144;
-const ID_EDIT_MENUS: i32 = 113;
-const ID_CUT: i32 = 115;
-const ID_COPY: i32 = 116;
-const ID_PASTE: i32 = 117;
-const ID_DUPLICATE: i32 = 118;
-const ID_SELECT_ALL: i32 = 119;
-const ID_FRONT: i32 = 190;
-const ID_BACK: i32 = 191;
-const ID_LOCK: i32 = 192;
-const ID_TAB_ORDER: i32 = 193;
-const ID_GO_DEFINITION: i32 = 194;
-const ID_RENAME: i32 = 195;
-const ID_REFERENCES: i32 = 197;
-const ID_COMMENT: i32 = 198;
-/// One step of `--lsptest`, posted again and again until it is done.
-const ID_LSP_TEST: i32 = 196;
-/// Format menu and the Layout bar: `ID_FORMAT + Op as index` in `FORMATS` order.
-const ID_FORMAT: i32 = 400;
-const FORMATS: [phai_form::arrange::Op; 21] = {
-    use phai_form::arrange::Op::*;
-    [Lefts, Centers, Rights, Tops, Middles, Bottoms, SameWidth, SameHeight, SameSize, SpaceAcross, SpaceDown, AlignToGrid, SizeToGrid, MoreAcross, LessAcross, NoneAcross, MoreDown, LessDown, NoneDown, CenterAcross, CenterDown]
-};
 
-/// `ID_FORMAT` + the place of `op` in `FORMATS`.
-fn format_id(op: phai_form::arrange::Op) -> i32 {
-    ID_FORMAT + FORMATS.iter().position(|o| *o == op).unwrap_or(0) as i32
-}
 
-/// What the Format menu and the Layout bar call each of `FORMATS`.
-fn format_names() -> [&'static str; 21] {
-    [
-        t("Align lefts"), t("Align centers"), t("Align rights"), t("Align tops"), t("Align middles"), t("Align bottoms"),
-        t("Same width"), t("Same height"), t("Same size"), t("Space evenly across"), t("Space evenly down"),
-        t("Align to grid"), t("Size to grid"), t("More space across"), t("Less space across"), t("No space across"),
-        t("More space down"), t("Less space down"), t("No space down"), t("Center across"), t("Center down"),
-    ]
-}
-const ID_EDIT_TOOLBAR: i32 = 114;
-/// Toolbox buttons: the pointer, then each kind in `Kind::ALL` order.
-const ID_TOOL: i32 = 300;
-const ID_THEME_NEW: i32 = 130;
-const ID_THEME_IMPORT: i32 = 131;
-/// For the properties pane's Theme "…".
-pub const ID_THEME_IMPORT_PUB: i32 = ID_THEME_IMPORT;
-pub const ID_TOOL_PUB: i32 = ID_TOOL;
-/// The toolbox's Menu bar and Toolbar: not controls - the form has one of each, edited in place.
-pub const ID_TOOL_MENUBAR: i32 = 380;
-pub const ID_TOOL_TOOLBAR: i32 = 381;
-/// The Toolbox's Surface and 3D group (docs/toolbox-surface-3d.md), on forms for Phai OS: each
-/// ready-made tool of `phai_form::surface::READY` in turn, then a Backstage page, a settings window
-/// and the 3D viewer to come.
-pub const ID_TOOL_READY: i32 = 382;
-pub const ID_TOOL_SHEET: i32 = ID_TOOL_READY + phai_form::surface::READY.len() as i32;
-pub const ID_TOOL_DIALOG: i32 = ID_TOOL_SHEET + 1;
-pub const ID_TOOL_VIEWER3D: i32 = ID_TOOL_DIALOG + 1;
 const _: () = assert!(ID_TOOL_VIEWER3D < ID_FORMAT, "the Surface tools run into the Format menu's ids");
 
 /// The ready-made tool a toolbox command puts on the form: a kind with its class.
@@ -474,15 +153,7 @@ pub fn surface_items() -> Vec<(i32, &'static str, u16)> {
 pub fn tool_kind(id: i32) -> Option<Kind> {
     (id > ID_TOOL).then(|| Kind::ALL.get((id - ID_TOOL - 1) as usize).copied()).flatten()
 }
-const ID_THEME_NONE: i32 = 132;
 
-const ID_TOOLBAR: i32 = 200;
-const ID_TOOLBOX: i32 = 201;
-const ID_CANVAS: i32 = 202;
-const ID_PROPS: i32 = 203;
-const ID_STATUS: i32 = 204;
-const ID_ERRORS: i32 = 205;
-const ID_TABS: i32 = 206;
 /// The error list's height when it shows, design pixels.
 const ERRORS_HEIGHT: i32 = 140;
 
@@ -856,12 +527,6 @@ static MENU_SHOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 const WM_TOOLS_MENU_SHOT: u32 = wm::WM_APP + 0x0E32;
 /// What an added language server says: `WPARAM` its tag, `LPARAM` a `Box<serde_json::Value>`.
 const WM_LSP_MORE: u32 = wm::WM_APP + 0x0C03;
-/// Tools > External Tools..., and each tool on the menu: `ID_EXT_TOOL + n`.
-const ID_EXT_TOOLS: i32 = 2950;
-/// Its own range, clear of every other command (2960 once ran into Build > Platform, Run as App and Import Icons).
-const ID_EXT_TOOL: i32 = 3600;
-/// `--lsp-try LINE:COL`: hover, then completion, asked there of the open file's server.
-const ID_LSP_TRY: i32 = 2951;
 
 /// Every command of `menu`, with the way to it: `&` taken out, the shortcut apart - what Search and the key map
 /// offer. Greyed ones and separators left out; `usable` says which commands can be used now.
@@ -1295,89 +960,8 @@ pub fn toolbox_items() -> Vec<(i32, &'static str, u16)> {
     v
 }
 
-/// The Standard bar, as Visual Studio's: back and forward, new and open, save and save all, undo
-/// and redo, the Debug / Release box, Start with the project's name, Stop, Build, then Phai's own.
-fn toolbar_items() -> Vec<(i32, &'static str, u16)> {
-    vec![
-        (ID_NAV_BACK, t("Navigate backward"), glyph::BACK),
-        (ID_NAV_FORWARD, t("Navigate forward"), glyph::FORWARD),
-        (0, "", 0),
-        (ID_NEW_PROJECT, t("New project"), glyph::NEW_FOLDER),
-        (ID_NEW, t("New form"), glyph::NEW),
-        (ID_OPEN, t("Open"), glyph::OPEN),
-        (ID_SAVE, t("Save"), glyph::SAVE),
-        (ID_SAVE_ALL, t("Save all"), glyph::SAVE_ALL),
-        (0, "", 0),
-        (ID_UNDO, t("Undo"), glyph::UNDO),
-        (ID_REDO, t("Redo"), glyph::REDO),
-        (0, "", 0),
-        (0, "gap:96", 0),
-        (0, "", 0),
-        (ID_RUN, t("Start"), glyph::PLAY),
-        (ID_STOP, t("Stop"), glyph::STOP),
-        (ID_BUILD, t("Build"), glyph::BUILD),
-        (0, "", 0),
-        (ID_PREVIEW, t("Preview"), glyph::MONITOR),
-        (ID_THEME_TOGGLE, t("Theme"), glyph::BRIGHTNESS),
-        (ID_LANG, t("Language"), glyph::LANGUAGE),
-        (ID_CUSTOM_STD, t("Add or Remove Buttons"), glyph::DROPDOWN),
-    ]
-}
 
-/// The Debug bar: Continue, Break All, Stop, then the three steps.
-fn debug_items() -> Vec<(i32, &'static str, u16)> {
-    vec![
-        (ID_RUN, t("Continue"), glyph::PLAY),
-        (ID_BREAK_ALL, t("Break All"), glyph::PAUSE),
-        (ID_STOP, t("Stop Debugging"), glyph::STOP),
-        (0, "", 0),
-        (ID_STEP_INTO, t("Step Into"), glyph::STEP_INTO),
-        (ID_STEP_OVER, t("Step Over"), glyph::STEP_OVER),
-        (ID_STEP_OUT, t("Step Out"), glyph::STEP_OUT),
-    ]
-}
 
-/// The Layout bar of the form designer, as Visual Studio's.
-fn layout_items() -> Vec<(i32, &'static str, u16)> {
-    use phai_form::arrange::Op::*;
-    let n = format_names();
-    let f = |op: phai_form::arrange::Op, g: u16| (format_id(op), n[FORMATS.iter().position(|o| *o == op).unwrap_or(0)], g);
-    vec![
-        f(AlignToGrid, glyph::LAY_GRID),
-        (0, "", 0),
-        f(Lefts, glyph::LAY_LEFTS),
-        f(Centers, glyph::LAY_CENTERS),
-        f(Rights, glyph::LAY_RIGHTS),
-        (0, "", 0),
-        f(Tops, glyph::LAY_TOPS),
-        f(Middles, glyph::LAY_MIDDLES),
-        f(Bottoms, glyph::LAY_BOTTOMS),
-        (0, "", 0),
-        f(SameWidth, glyph::LAY_SAME_WIDTH),
-        f(SizeToGrid, glyph::LAY_SIZE_GRID),
-        f(SameHeight, glyph::LAY_SAME_HEIGHT),
-        f(SameSize, glyph::LAY_SAME_SIZE),
-        (0, "", 0),
-        f(SpaceAcross, glyph::LAY_SPACE_ACROSS),
-        f(MoreAcross, glyph::LAY_MORE_ACROSS),
-        f(LessAcross, glyph::LAY_LESS_ACROSS),
-        f(NoneAcross, glyph::LAY_NONE_ACROSS),
-        (0, "", 0),
-        f(SpaceDown, glyph::LAY_SPACE_DOWN),
-        f(MoreDown, glyph::LAY_MORE_DOWN),
-        f(LessDown, glyph::LAY_LESS_DOWN),
-        f(NoneDown, glyph::LAY_NONE_DOWN),
-        (0, "", 0),
-        f(CenterAcross, glyph::LAY_CENTER_ACROSS),
-        f(CenterDown, glyph::LAY_CENTER_DOWN),
-        (0, "", 0),
-        (ID_FRONT, t("Bring to front"), glyph::LAY_FRONT),
-        (ID_BACK, t("Send to back"), glyph::LAY_BACK),
-        (0, "", 0),
-        (ID_TAB_ORDER, t("Tab order"), glyph::LAY_TAB_ORDER),
-        (ID_CUSTOM_LAYOUT, t("Add or Remove Buttons"), glyph::DROPDOWN),
-    ]
-}
 
 fn build_menu() -> HMENU {
     unsafe {
@@ -11174,7 +10758,6 @@ fn form_seen(path: &Path) {
 const OPEN_FILE_DATA: usize = 0x5048_4631;
 /// Files handed over by another Phai Studio, opened once the message that brought them is done.
 static OPEN_LATER: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-const ID_OPEN_LATER: i32 = 2900;
 
 /// Started with files only (a double-click in Explorer) while a Phai Studio window is open: each
 /// file sent to it to open, it brought to the front, and true - this one has nothing more to do.
@@ -13431,14 +13014,14 @@ mod command_id_tests {
 
     /// No command's id falls in another's range: a tool of Tools > External Tools once took the
     /// ids of Build > Platform, Run as App and Import Icons (2960 + 24 ran over 2970..2975), so
-    /// choosing a platform ran a tool. Every `const ID_*: i32 = N;` of this file is read, and each
-    /// range below may hold only its own first id.
+    /// choosing a platform ran a tool. Every `const ID_*: i32 = N;` of the command table (commands.rs, and any
+    /// left here) is read, and each range below may hold only its own first id.
     #[test]
     fn no_command_id_is_inside_another_range() {
-        let src = include_str!("ide.rs");
+        let src = [include_str!("commands.rs"), include_str!("ide.rs")].concat();
         let mut ids: Vec<(String, i32)> = Vec::new();
         for l in src.lines() {
-            let Some(rest) = l.strip_prefix("const ID_") else { continue };
+            let Some(rest) = l.strip_prefix("pub const ID_").or_else(|| l.strip_prefix("const ID_")) else { continue };
             let Some((name, value)) = rest.split_once(": i32 = ") else { continue };
             if let Ok(n) = value.trim_end_matches(';').trim().parse::<i32>() {
                 ids.push((format!("ID_{name}"), n));

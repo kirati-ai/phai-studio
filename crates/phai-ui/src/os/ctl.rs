@@ -356,6 +356,30 @@ fn collapse(h: HWND, which: u8, on: bool) {
 }
 
 impl TabControl {
+    /// The tabs' words, as many as are given (a document's tabs: one a file open): the tab shown kept when it is
+    /// still there, else the last. None given: the strip is empty.
+    /// ไทย: ตั้งชื่อแท็บใหม่ทั้งชุด (จำนวนตามที่ให้) แท็บที่เปิดอยู่ยังอยู่ถ้ายังมี
+    pub fn set_tabs(self, names: &[&str]) {
+        let id = id_of(self.0);
+        with_live(|l| {
+            let t = l.tabs.entry(id).or_default();
+            t.names = names.iter().map(|s| s.to_string()).collect();
+            t.shown = t.shown.min(names.len().saturating_sub(1));
+            // pictures, groups and colours follow the names one for one: none kept past them
+            t.pictures.truncate(names.len());
+            t.group.truncate(names.len());
+            t.colors.truncate(names.len());
+        });
+    }
+    /// How many tabs there are.
+    pub fn tab_count(self) -> usize {
+        let id = id_of(self.0);
+        with_live(|l| l.tabs.get(&id).map_or(0, |t| t.names.len()))
+    }
+    /// While its `tabclose` runs (a tab's × clicked, or the tab middle-clicked): which tab; else None.
+    pub fn closing_tab(self) -> Option<usize> {
+        crate::os::form::WORLD.with(|w| w.borrow().closing_tab)
+    }
     /// The place of the tab in front (0 is the first).
     /// ไทย: แท็บที่อยู่หน้าอยู่ลำดับที่เท่าไร (แท็บแรกคือ 0)
     pub fn selected_index(self) -> usize {

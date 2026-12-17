@@ -271,6 +271,8 @@ pub trait Program {
     fn typed(&mut self, _id: &str) {}
     /// A button was clicked: call the form's `clicked` with it.
     fn clicked(&mut self, c: &Control<'static>);
+    /// A toolbar band's grip (its control's id) dragged `dy` pixels down (up when less than 0) and let go.
+    fn band_moved(&mut self, _id: &str, _dy: i32) {}
     /// A key was typed.
     fn key(&mut self, _k: Key) {}
     /// A key pressed while control `id` has the keyboard, before the control has it: its KeyDown, the program's
@@ -657,6 +659,8 @@ pub fn follow_contrast(live: &mut Live, contrast: Option<Theme>, before: &mut Be
 thread_local! {
     /// The document a press began in, while the button is held (a drag chooses words).
     static DRAGGING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// A toolbar band's grip a press began on, and where (y), while the button is held: let go, the band moves.
+    static GRIP_DRAG: std::cell::RefCell<Option<(String, i32)>> = const { std::cell::RefCell::new(None) };
     /// A text area of a library's own a press began in, while the button is held ([`phai_surface::own`]).
     static OWN_DRAG: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// The last press in a text area of a library's own: its id, where, when, and how many in a row (a
@@ -1104,6 +1108,28 @@ fn menu_chosen(prog: &mut dyn Program, id: &str) {
         }),
         None => prog.menu(id),
     }
+}
+
+/// A toolbar row's » clicked: the buttons of its row that do not fit the window now ([`Form::folded_tools`]) in a
+/// menu under it, each by its words (its tip); a row chosen is that button clicked.
+fn open_more_menu(prog: &mut dyn Program, area: Rect, more: &Control<'static>) {
+    let form = *prog.form();
+    let live = prog.live();
+    let rows: Vec<phai_surface::MenuItem> = form
+        .folded_tools(area, live, more.id)
+        .into_iter()
+        .map(|c| {
+            let words = live.tooltips.get(c.id).cloned().filter(|w| !w.is_empty()).unwrap_or_else(|| c.text.to_string());
+            phai_surface::MenuItem::new(c.id, &words).off(live.off.contains(c.id)).checked(live.checked.contains(c.id))
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let r = form.rect_live(area, live, more.id).unwrap_or(Rect::new(area.right() - 24, area.y, 20, 30));
+    // its top-right corner under the »'s, so it stays in the window at its right edge
+    let menu = phai_surface::Menu::new(rows, r.right(), r.bottom() + 2);
+    prog.live_mut().menu = Some(menu);
 }
 
 /// Opens the menu bar's menu `name` under its title's place `title` (nothing when the program has
@@ -1708,6 +1734,13 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     }
     let left = button == phai_input::BTN_LEFT as u32;
     let middle = button == phai_input::BTN_MIDDLE as u32;
+    // a toolbar band's grip let go: the band moved as far as it was dragged
+    if !down && left {
+        if let Some((id, y0)) = GRIP_DRAG.with(|d| d.borrow_mut().take()) {
+            prog.band_moved(&id, y - y0);
+            return true;
+        }
+    }
     // a press puts a ribbon's tip away; off a ribbon shown for a moment (folded), it folds again
     if down {
         ribbon_tip_off(prog);
@@ -1913,6 +1946,16 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
         return true;
     }
     if let (true, true, Some(c)) = (down, left, form.hit(area, prog.live(), x, y)) {
+        // a toolbar band's grip: held, to be dragged to another row
+        if c.is("grip") {
+            GRIP_DRAG.with(|d| *d.borrow_mut() = Some((c.id.to_string(), y)));
+            return true;
+        }
+        // a toolbar row's »: the buttons that do not fit, in a menu under it
+        if c.is("tool-more") {
+            open_more_menu(prog, area, c);
+            return true;
+        }
         prog.clicked(c);
         return true;
     }

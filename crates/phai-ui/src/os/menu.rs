@@ -9,7 +9,7 @@
 //! its words; a button that stays down is ticked with the menu item of the same id, and greyed with it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use phai_surface::MenuItem;
@@ -24,6 +24,29 @@ pub const TOOL_H: i32 = 34;
 
 /// The id a toolbar button has among the form's controls: this, then its item's id.
 pub const TOOL: &str = "__tool:";
+
+/// A [`Tool`] whose id begins so begins a band of the toolbar (Visual Studio's bars in one tray: Standard,
+/// Layout): its words are the band's name, the rest of its id the band's own. A band is on the row of the one
+/// before it until it is dragged by its grip to a row of its own (and back). A tool with an empty id is a gap.
+pub const BAND: &str = "|";
+
+/// The id of a band's grip among the form's controls: this, then the band's id (without [`BAND`]).
+pub const GRIP: &str = "__grip:";
+
+/// The id of a row's » among the form's controls: [`TOOL`], this, then the row (from 0). Shown when the row's
+/// tools do not all fit the window: those that do not are in the menu it opens.
+pub const MORE: &str = "__more";
+
+/// One place on a row of the toolbar.
+#[derive(Clone, Debug)]
+pub(crate) enum Place {
+    /// A band's grip: the band's id.
+    Grip(&'static str),
+    /// A little room between groups of tools.
+    Gap,
+    /// A button.
+    Tool(Tool),
+}
 
 /// One item of a menu, as the form has it.
 #[derive(Clone, Debug, Default)]
@@ -81,6 +104,8 @@ struct Menus {
     items: HashMap<(u32, String), (bool, bool)>,
     /// Each window's toolbar: its buttons and what a click runs.
     tools: Vec<(HWND, Vec<Tool>, Chosen)>,
+    /// The bands on a row of their own, by (window, band).
+    own_rows: HashSet<(u32, String)>,
     /// Each control's context menu, by its handle.
     contexts: HashMap<u32, Context>,
     /// The control whose context menu is open now.
@@ -208,12 +233,96 @@ pub fn toolbar(window: HWND, area: HWND, tools: Vec<Tool>, height: i32, chosen: 
     crate::os::form::control(area, "toolbar", TOOLBAR, "", "", place)
 }
 
+/// The buttons of `window`'s toolbar (made by [`toolbar`]) given anew, with what a click runs: a program whose bar
+/// changes as it runs (an IDE's bars from its command table, in bands). The toolbar as tall as its rows; the
+/// window's form made again once the program's method has run.
+pub fn set_tools(window: HWND, tools: Vec<Tool>, chosen: impl FnMut(&String) + 'static) {
+    MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        for t in &tools {
+            m.items.entry((window.0, t.id.to_string())).or_insert((false, true));
+        }
+        m.tools.retain(|(w, _, _)| *w != window);
+        m.tools.push((window, tools, Rc::new(RefCell::new(chosen))));
+        m.changes += 1;
+    });
+    let n = tool_rows(window).len().max(1) as i32;
+    crate::os::form::set_toolbar_height(window, n * TOOL_H);
+    crate::os::form::rebuild(window);
+}
+
 /// The id of a window's toolbar among its controls (hidden: its buttons are).
 pub const TOOLBAR: &str = "__toolbar";
 
-/// The toolbar's buttons of `window`, as the form has them.
-pub(crate) fn tools(window: HWND) -> Vec<Tool> {
-    MENUS.with(|m| m.borrow().tools.iter().find(|(w, _, _)| *w == window).map(|(_, t, _)| t.clone()).unwrap_or_default())
+/// The toolbar of `window` in rows: each band on the row of the one before it, or on a row of its own; a band's
+/// grip first, its tools after it. A toolbar with no bands is one row, as before.
+pub(crate) fn tool_rows(window: HWND) -> Vec<Vec<Place>> {
+    MENUS.with(|m| {
+        let m = m.borrow();
+        let Some((_, tools, _)) = m.tools.iter().find(|(w, _, _)| *w == window) else { return Vec::new() };
+        let mut rows: Vec<Vec<Place>> = Vec::new();
+        for t in tools {
+            if let Some(band) = t.id.strip_prefix(BAND) {
+                let own = m.own_rows.contains(&(window.0, band.to_string()));
+                if own || rows.is_empty() {
+                    rows.push(Vec::new());
+                } else if let Some(r) = rows.last_mut().filter(|r| !matches!(r.last(), Some(Place::Gap))) {
+                    r.push(Place::Gap);
+                }
+                if let Some(r) = rows.last_mut() {
+                    r.push(Place::Grip(band));
+                }
+                continue;
+            }
+            if rows.is_empty() {
+                rows.push(Vec::new());
+            }
+            let row = rows.last_mut().expect("a row");
+            if t.id.is_empty() {
+                // two gaps together, or one first, are one or none
+                if row.last().is_some_and(|p| !matches!(p, Place::Gap | Place::Grip(_))) {
+                    row.push(Place::Gap);
+                }
+            } else {
+                row.push(Place::Tool(t.clone()));
+            }
+        }
+        rows.retain(|r| r.iter().any(|p| matches!(p, Place::Tool(_))));
+        rows
+    })
+}
+
+/// Whether band `band` of `window`'s toolbar is on a row of its own.
+pub fn band_on_own_row(window: HWND, band: &str) -> bool {
+    MENUS.with(|m| m.borrow().own_rows.contains(&(window.0, band.to_string())))
+}
+
+/// Band `band` of `window`'s toolbar put on a row of its own, or back on the row of the band before it (as its
+/// grip dragged down or up does): the toolbar as tall as its rows, the window's controls under it moved.
+pub fn set_band_on_own_row(window: HWND, band: &str, own: bool) {
+    let changed = MENUS.with(|m| {
+        let mut m = m.borrow_mut();
+        let key = (window.0, band.to_string());
+        let changed = if own { m.own_rows.insert(key) } else { m.own_rows.remove(&key) };
+        if changed {
+            m.changes += 1;
+        }
+        changed
+    });
+    if changed {
+        let n = tool_rows(window).len().max(1) as i32;
+        crate::os::form::set_toolbar_height(window, n * TOOL_H);
+    }
+}
+
+/// A band's grip dragged `dy` pixels down (up when less than 0) and let go: more than half a row down, the band
+/// is on a row of its own; more than half a row up, back on the row before it.
+pub(crate) fn band_dragged(window: HWND, band: &str, dy: i32) {
+    if dy > TOOL_H / 2 {
+        set_band_on_own_row(window, band, true);
+    } else if dy < -TOOL_H / 2 {
+        set_band_on_own_row(window, band, false);
+    }
 }
 
 /// The Phai colour icon (phai-surface's `ribbon-icons`) for a Segoe glyph of `crate::icon::glyph`; none
@@ -255,8 +364,23 @@ pub(crate) fn tool_states(window: HWND, live: &mut phai_surface::Live) {
         let m = m.borrow();
         let Some((_, tools, _)) = m.tools.iter().find(|(w, _, _)| *w == window) else { return };
         let shown = !live.hidden.contains(TOOLBAR);
-        for t in tools {
+        // the grips and each row's » come and go with the toolbar
+        let rows = tools.iter().filter(|t| t.id.starts_with(BAND)).count() + 1;
+        let extra = tools.iter().filter_map(|t| t.id.strip_prefix(BAND)).map(|b| format!("{GRIP}{b}")).chain((0..rows).map(|r| format!("{TOOL}{MORE}{r}")));
+        for id in extra {
+            if shown {
+                live.hidden.remove(&id);
+            } else {
+                live.hidden.insert(id);
+            }
+        }
+        for t in tools.iter().filter(|t| !t.id.is_empty() && !t.id.starts_with(BAND)) {
             let id = format!("{TOOL}{}", t.id);
+            // its words as its tip (a button shows its icon alone), and as its row in the » menu
+            let words = plain(t.label);
+            if live.tooltips.get(&id) != Some(&words) {
+                live.tooltips.insert(id.clone(), words);
+            }
             if shown {
                 live.hidden.remove(&id);
             } else {
@@ -424,6 +548,11 @@ fn find<'a>(items: &'a [Item], id: &str) -> Option<&'a Item> {
 /// else the bar's of `window`; its tick turned when it ticks itself, then the program told. A row that
 /// cannot be chosen now does nothing.
 pub(crate) fn chosen(window: HWND, id: &str) {
+    // a row of a »'s menu: that toolbar button clicked
+    if let Some(tool) = id.strip_prefix(TOOL) {
+        tool_clicked(window, tool);
+        return;
+    }
     let ctx = MENUS.with(|m| {
         let mut m = m.borrow_mut();
         let open = m.open.take()?;
@@ -490,5 +619,40 @@ mod tests {
         assert!(r[2].off && !r[2].checked);
         assert_eq!((r[3].words.as_str(), r[3].sub.len()), ("More", 1));
         assert_eq!(plain("Save && &Exit"), "Save & Exit");
+    }
+
+    /// Bands share a row until one is dragged by its grip to a row of its own (more than half a row down), and go
+    /// back when dragged up; a small drag does nothing; gaps never two together, never first.
+    #[test]
+    fn bands_share_a_row_until_one_is_dragged_to_its_own() {
+        let w = HWND(9_001);
+        let tool = |id: &'static str| Tool { id, label: id, glyph: 0, toggle: false };
+        let tools = vec![tool("|standard"), tool(""), tool("new"), tool(""), tool(""), tool("save"), tool(""), tool("|layout"), tool("left"), tool("|empty")];
+        MENUS.with(|m| m.borrow_mut().tools.push((w, tools, Rc::new(RefCell::new(|_: &String| {})))));
+        let names = || -> Vec<Vec<String>> {
+            tool_rows(w)
+                .iter()
+                .map(|r| {
+                    r.iter()
+                        .map(|p| match p {
+                            Place::Grip(b) => format!("grip:{b}"),
+                            Place::Gap => "gap".to_string(),
+                            Place::Tool(t) => t.id.to_string(),
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        assert_eq!(names(), [["grip:standard", "new", "gap", "save", "gap", "grip:layout", "left", "gap", "grip:empty"]]);
+        band_dragged(w, "layout", TOOL_H / 3);
+        assert_eq!(names().len(), 1, "a small drag leaves it");
+        band_dragged(w, "layout", TOOL_H);
+        assert!(band_on_own_row(w, "layout"));
+        assert_eq!(names(), [vec!["grip:standard", "new", "gap", "save", "gap"], vec!["grip:layout", "left", "gap", "grip:empty"]]);
+        // a band with no tools on a row of its own: no empty row
+        set_band_on_own_row(w, "empty", true);
+        assert_eq!(names().len(), 2);
+        band_dragged(w, "layout", -TOOL_H);
+        assert_eq!(names().len(), 1);
     }
 }

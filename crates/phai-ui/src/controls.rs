@@ -302,6 +302,12 @@ pub fn tabs_select(h: impl Into<HWND>, i: usize) {
     }
 }
 
+/// How many tabs the strip has.
+pub fn tabs_count(h: impl Into<HWND>) -> usize {
+    let h: HWND = h.into();
+    unsafe { win::state::<Tabs>(h).map(|t| t.labels.len()).unwrap_or(0) }
+}
+
 /// New labels, for a language switch.
 pub fn tabs_relabel(h: HWND, labels: &[&str]) {
     unsafe {

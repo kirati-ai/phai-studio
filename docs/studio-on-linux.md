@@ -191,6 +191,46 @@ groups and tools, Thai first, searched), the design surface in the middle, Prope
   Toolbox onto the surface (a tool is chosen, then drawn or clicked on the form, or double-clicked to add); typing a
   value into a drop-down of Properties on Linux (phai-surface's combo only chooses); colour picking by a dialog.
 
+## The main window on Linux (2026-12-17)
+
+Step 5 begun: `phai-studio FOLDER` (or a `.phj`, a `Cargo.toml`, a file in the project) opens Phai Studio's main
+window on Linux, itself a form (`frame.phf`, its code `frame.rs`); with nothing named it opens empty, the start
+window over it, as Windows' IDE does.
+
+| Part | File | What it is |
+|---|---|---|
+| The commands | commands.rs | the IDE's command ids, toolbars and Format list, moved out of ide.rs (Windows uses them from there), and `menu_tree`: the menus as Windows' `build_menu` makes them (File ... Help, Thai first, the keys of Keyboard Shortcuts), for the drawn menu bar; `runs_on_linux` names the commands that run there (the rest are greyed) |
+| The frame | frame.phf, frame.rs | the menu bar and toolbar from the command table, the document tabs over the design surface or the code editor, the Toolbox on the left, Explorer and Properties on the right, Output in the bottom panel, the status bar; `command(id)` runs a command as ide.rs's does |
+| The project | workspace.rs | the same on every system: the project found from what is named, Explorer's files (folders first, `target` and dot folders left out, at most 20,000), the first file to open, the documents (twins told apart by folder, changes marked, a file changed on disk seen) |
+| Builds | cargo.rs | `run_job_to` / `run_to`: a build or a run told to a `Sink` (Windows' IDE: its window's messages, as before; Linux: the window's thread by `begin_invoke`) |
+| The panes | form_designer.rs `Panes` | the Toolbox and Properties, the same code for the Form Designer and the main window |
+
+- The toolbar is the Standard and Layout bars on one row; each band's grip (`:`) dragged down puts it on a row of its
+  own, dragged up puts it back (phai-ui `menu::set_band_on_own_row`, `BAND` markers in a toolbar's list). A row too
+  narrow for its tools folds the rest behind a » at its right, whose menu lists them (phai-surface `fold_tools`).
+- Tabs of class `documents` are a browser's row, each its × (phai-ui: the form hears `tabclose`,
+  `TabControl::closing_tab`), the + after them `tabnew` (a new form); `TabControl::set_tabs` gives a tab control its
+  tabs anew (Windows too).
+- A split docked smaller or larger than designed (two toolbar rows over it) takes the controls in its panes with it
+  as their anchors say, a split in a split moved once (phai-ui); a collapsed pane's controls are not drawn
+  (phai-surface). An `Invoker` made inside work handed to the window (a command from a menu that starts a build) is
+  the window's: the build's end comes back (phai-ui invoke).
+- Build, Rebuild, Clean, Analyse, Run Tests, Start (F5, built then run, its output in Output), Stop, Cancel Build,
+  Debug/Release, the platform (Linux, Linux ARM64, Windows GNU) and Build for All Platforms run there. A computer
+  without Rust: Output says so. Another computer's target not added: Output says which `rustup target add` it needs
+  (nothing is downloaded).
+- What if: a file changed on disk while open (read again, or asked when it has changes here; gone: kept, Save writes
+  it again); closing a tab or the window with changes (asked once, the names listed); two files of one name (the
+  tab says its folder); thousands of files (Explorer stops at 20,000 and says how many it left out); Thai folder
+  names; a window too narrow (the »); line ends of a file from Windows kept as they were.
+- Checked on Alpine-Phai (no Rust there): a copy of `sample` in `/root/งาน ไผ่/` opened (Thai and English), its main
+  form in the designer, `main_window.rs` in the editor, Explorer listing the files, Build from the menu saying Rust
+  is missing, the Layout bar on a row of its own, the Toolbox and Output hidden from View, About over it.
+  `PHAI_FRAME_OPEN=a.rs,b.phf`, `PHAI_FRAME_COMMANDS=140,...` and `PHAI_FRAME_ROWS=layout` set it up for pictures.
+- Not yet on Linux (greyed): the debugger, the menu/report/icon/theme designers, Server Explorer, the web and phone
+  builds, Publish, Find in Files, window layouts, Go to Definition and the language server; undo history of a code
+  file is kept only while its tab is shown.
+
 ## The way: Studio is made with Studio
 
 The IDE is not given a second, Linux-only skin. Each of its windows becomes what every Phai program is: a form

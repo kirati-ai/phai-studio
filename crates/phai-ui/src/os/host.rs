@@ -162,7 +162,6 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
         let win = win as usize - 1;
         let size = (window.place.w, window.place.h);
         let top = if bar.is_some() { crate::os::menu::BAR_H } else { 0 };
-        let tools = crate::os::menu::tools(HWND(win as u32 + 1));
         // the toolbar is in the layout (it takes its room) and drawn as its buttons below
         // a tab control without its strip (TabStrip off) is not drawn: its pages' controls are
         let drawn: Vec<(u32, &Ctl)> = w.ctls.iter().enumerate().filter(|(_, c)| c.window == win as u32 + 1 && !c.no_strip && (surface_kind(&c.kind).is_some() || c.kind == "toolbar")).map(|(i, c)| (i as u32 + 1, c)).collect();
@@ -180,24 +179,43 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
             let titles: Vec<String> = bar.iter().map(|(name, words, _)| format!("{name} | {}", words.replace('\n', " "))).collect();
             controls.push(Control { kind: Kind::Panel, id: MENU_BAR, text: leak(&titles.join("\n")), bounds: [0, 0, size.0, top], anchor: 1 | 2 | 4, class: "menubar", image: "", font_size: 0, bold: false, on_click: "" });
         }
-        // the toolbar: a row of flat buttons under the bar, over the controls' area's top (Windows' docked
-        // toolbar), each its icon (its words when Phai has no icon like its glyph)
-        let mut x = 4;
+        // the toolbar: rows of flat buttons under the bar, over the controls' area's top (Windows' docked
+        // toolbar), each its icon (its words when Phai has no icon like its glyph); each band its grip first, and
+        // each row a » at the window's right that shows itself when the row does not fit (phai-surface folds it)
         let mut row = Vec::new();
-        for t in &tools {
-            let icon = crate::os::menu::icon_of(t.glyph);
-            let words = crate::os::menu::plain(t.label);
-            let w = if icon.is_some() { 30 } else { 20 + words_width(&words) };
-            let id = leak(&format!("{}{}", crate::os::menu::TOOL, t.id));
-            let (text, image, class) = match icon {
-                Some(i) => ("", i, "flat tool colour"),
-                None => (leak(&words), "", "flat tool"),
-            };
-            row.push(Control { kind: Kind::Button, id, text, bounds: [x, top + 2, w, crate::os::menu::TOOL_H - 4], anchor: 1 | 2, class, image, font_size: 0, bold: false, on_click: "" });
-            x += w + 2;
+        for (r, places) in crate::os::menu::tool_rows(HWND(win as u32 + 1)).iter().enumerate() {
+            let y = top + r as i32 * crate::os::menu::TOOL_H + 2;
+            let h = crate::os::menu::TOOL_H - 4;
+            let mut x = 4;
+            for p in places {
+                match p {
+                    crate::os::menu::Place::Gap => x += 6,
+                    crate::os::menu::Place::Grip(band) => {
+                        let id = leak(&format!("{}{band}", crate::os::menu::GRIP));
+                        row.push(Control { kind: Kind::Button, id, text: ":", bounds: [x, y, 10, h], anchor: 1 | 2, class: "flat grip", image: "", font_size: 0, bold: false, on_click: "" });
+                        x += 12;
+                    }
+                    crate::os::menu::Place::Tool(t) => {
+                        let icon = crate::os::menu::icon_of(t.glyph);
+                        let words = crate::os::menu::plain(t.label);
+                        let w = if icon.is_some() { 30 } else { 20 + words_width(&words) };
+                        let id = leak(&format!("{}{}", crate::os::menu::TOOL, t.id));
+                        let (text, image, class) = match icon {
+                            Some(i) => ("", i, "flat tool colour"),
+                            None => (leak(&words), "", "flat tool"),
+                        };
+                        row.push(Control { kind: Kind::Button, id, text, bounds: [x, y, w, h], anchor: 1 | 2, class, image, font_size: 0, bold: false, on_click: "" });
+                        x += w + 2;
+                    }
+                }
+            }
+            let id = leak(&format!("{}{}{r}", crate::os::menu::TOOL, crate::os::menu::MORE));
+            row.push(Control { kind: Kind::Button, id, text: "\u{BB}", bounds: [size.0 - 24, y, 20, h], anchor: 2 | 4, class: "flat tool-more", image: "", font_size: 0, bold: false, on_click: "" });
         }
         controls.extend(mine.iter().zip(at).map(|(c, (bounds, anchor))| {
             let (kind, extra) = surface_kind(&c.kind).unwrap_or((Kind::Label, ""));
+            // a tab control of class `documents` (an editor's open files): a browser's row, each tab its ×, not pages
+            let extra = if c.kind == "tabs" && c.class.split_whitespace().any(|w| w == "documents") { "" } else { extra };
             // a status bar's words a little in from its edges, as Windows' are
             let bounds = if c.kind == "statusbar" { [bounds[0] + 8, bounds[1], (bounds[2] - 16).max(0), bounds[3]] } else { bounds };
             let bounds = [bounds[0], bounds[1] + top, bounds[2], bounds[3]];
@@ -212,24 +230,49 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
             Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: c.image, font_size: c.font_size, bold: c.bold, on_click }
         }));
         // a split docked elsewhere than it was designed (under the toolbar, beside a docked panel): the
-        // controls in its panes, placed as designed, go with it, as they do on Windows inside its panes
+        // controls in its panes, placed as designed, go with it, as they do on Windows inside its panes; and when
+        // docking made it larger or smaller, they grow or move with it as their anchors say (the first pane keeps
+        // its width beside the bar, or its height over it; the rest is the second's). The splits from the outer in,
+        // each moving only the controls straight in its panes: a split in a split moves its own when its turn comes
         if let Some(live) = w.lives.get(&(win as u32 + 1)) {
-            let design: HashMap<&str, (i32, i32)> = mine.iter().filter(|c| c.inner == 0).map(|c| (c.id.as_str(), (c.place.x, c.place.y + top))).collect();
-            let mut shift: HashMap<String, (i32, i32)> = HashMap::new();
-            for c in &controls {
-                let (Some(s), Some(&(x, y))) = (live.splits.get(c.id), design.get(c.id)) else { continue };
-                let d = (c.bounds[0] - x, c.bounds[1] - y);
-                if d != (0, 0) {
-                    for m in s.first.iter().chain(&s.second) {
-                        let e = shift.entry(m.clone()).or_default();
-                        *e = (e.0 + d.0, e.1 + d.1);
-                    }
+            let design: HashMap<&str, [i32; 4]> = mine.iter().filter(|c| c.inner == 0).map(|c| (c.id.as_str(), [c.place.x, c.place.y + top, c.place.w, c.place.h])).collect();
+            let at: HashMap<&str, usize> = controls.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+            let splits: Vec<usize> = controls.iter().enumerate().filter(|(_, c)| live.splits.contains_key(c.id)).map(|(i, _)| i).collect();
+            for &k in &splits {
+                let (id, now) = (controls[k].id, controls[k].bounds);
+                let (Some(s), Some(&[x, y, w0, h0])) = (live.splits.get(id), design.get(id)) else { continue };
+                let d = (now[0] - x, now[1] - y);
+                let grow = (now[2] - w0, now[3] - h0);
+                if d == (0, 0) && grow == (0, 0) {
+                    continue;
                 }
-            }
-            for c in controls.iter_mut() {
-                if let Some(&(dx, dy)) = shift.get(c.id) {
-                    c.bounds[0] += dx;
-                    c.bounds[1] += dy;
+                // the members of a split in this one are that split's to move
+                let inner: HashSet<&str> = s.first.iter().chain(&s.second).filter_map(|m| live.splits.get(m.as_str())).flat_map(|n| n.first.iter().chain(&n.second)).map(String::as_str).collect();
+                for (second, m) in s.first.iter().map(|m| (false, m)).chain(s.second.iter().map(|m| (true, m))) {
+                    let Some(&i) = at.get(m.as_str()).filter(|_| !inner.contains(m.as_str())) else { continue };
+                    let (dw, dh) = match (s.vertical, second) {
+                        (true, false) => (0, grow.1),
+                        (false, false) => (grow.0, 0),
+                        _ => grow,
+                    };
+                    let c = &mut controls[i];
+                    c.bounds[0] += d.0;
+                    c.bounds[1] += d.1;
+                    // anchored right: wider when anchored left too, else moved; the same down
+                    if c.anchor & 4 != 0 {
+                        if c.anchor & 1 != 0 {
+                            c.bounds[2] = (c.bounds[2] + dw).max(0);
+                        } else {
+                            c.bounds[0] += dw;
+                        }
+                    }
+                    if c.anchor & 8 != 0 {
+                        if c.anchor & 2 != 0 {
+                            c.bounds[3] = (c.bounds[3] + dh).max(0);
+                        } else {
+                            c.bounds[1] += dh;
+                        }
+                    }
                 }
             }
         }
@@ -333,6 +376,12 @@ pub(crate) enum Ev {
     /// A key pressed while control `0` has the keyboard, before the control has it: its KeyDown - Windows' code
     /// for the key, Ctrl, Shift, Alt.
     KeyDown(String, u16, bool, bool, bool),
+    /// A toolbar band's grip (its id) dragged `1` pixels down (up when less than 0) and let go.
+    BandMoved(String, i32),
+    /// Tab `1` of tab control `0` closed by its ×.
+    TabClosed(String, usize),
+    /// The `+` after the tabs of tab control `0` clicked: a new tab asked for (`tabnew`).
+    TabNew(String),
 }
 
 /// What the program's code did with an [`Ev`].
@@ -446,6 +495,25 @@ pub(crate) fn serve(win: u32, ev: Ev) -> Did {
                 }
             }
         }
+        Ev::BandMoved(id, dy) => match id.strip_prefix(crate::os::menu::GRIP) {
+            Some(band) => crate::os::menu::band_dragged(me, band, dy),
+            None => ran = false,
+        },
+        Ev::TabClosed(id, i) => {
+            // its Closing (the tab control's `tabclose`): the program reads which with `TabControl::closing_tab`
+            match handle_of(&id) {
+                Some(h) => {
+                    WORLD.with(|w| w.borrow_mut().closing_tab = Some(i));
+                    fire(h, "tabclose");
+                    WORLD.with(|w| w.borrow_mut().closing_tab = None);
+                }
+                None => ran = false,
+            }
+        }
+        Ev::TabNew(id) => match handle_of(&id) {
+            Some(h) => ran = fire(h, "tabnew"),
+            None => ran = false,
+        },
         Ev::Tick => ran = tick(win),
         Ev::Menu(id) => crate::os::menu::chosen(me, &id),
         Ev::Context(on, x, y) => {
@@ -1457,9 +1525,21 @@ impl crate::drawn::Program for Os {
         self.send(Ev::Open(id.to_string(), index, col));
     }
     fn tab(&mut self, id: &str, hit: phai_surface::TabHit) {
-        if let phai_surface::TabHit::Show(i) = hit {
-            self.send(Ev::Tab(id.to_string(), i));
+        match hit {
+            phai_surface::TabHit::Show(i) => {
+                self.send(Ev::Tab(id.to_string(), i));
+            }
+            phai_surface::TabHit::Close(i) => {
+                self.send(Ev::TabClosed(id.to_string(), i));
+            }
+            phai_surface::TabHit::New => {
+                self.send(Ev::TabNew(id.to_string()));
+            }
+            _ => {}
         }
+    }
+    fn band_moved(&mut self, id: &str, dy: i32) {
+        self.send(Ev::BandMoved(id.to_string(), dy));
     }
     fn tick(&mut self) -> bool {
         if self.waiting() {

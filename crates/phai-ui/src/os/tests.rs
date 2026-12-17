@@ -245,6 +245,21 @@ fn work_from_another_thread_runs_on_the_program_s_at_the_next_tick() {
         r.fetch_add(1, Ordering::SeqCst);
     }));
     assert_eq!(ran.load(Ordering::SeqCst), before + 1);
+    // an Invoker made inside handed work (a build started from a menu, its end handed back later) is the window's
+    let again: Arc<std::sync::Mutex<Option<crate::os::invoke::Invoker>>> = Arc::default();
+    let a = again.clone();
+    assert!(inv.post(Box::new(move |_, _| {
+        *a.lock().unwrap() = Some(crate::os::invoke::Invoker::new(win));
+    })));
+    assert!(crate::os::invoke::run_waiting());
+    let inner = again.lock().unwrap().take().expect("made in the work");
+    assert_eq!(inner, inv, "the same window's, not a dead one");
+    let r = ran.clone();
+    assert!(inner.post(Box::new(move |_, _| {
+        r.fetch_add(1, Ordering::SeqCst);
+    })));
+    assert!(crate::os::invoke::run_waiting());
+    assert_eq!(ran.load(Ordering::SeqCst), before + 2);
     crate::os::invoke::gone(win);
     assert!(!inv.post(Box::new(|_, _| {})), "a window gone takes no more");
 }
@@ -290,6 +305,39 @@ fn a_split_under_the_toolbar_takes_its_panes_controls_with_it() {
     assert_eq!(r("panes")[3], 300 - 34 - 26, "and over the status bar");
     assert_eq!((r("head")[0], r("head")[1]), (10, 41), "its first pane's words went down with it");
     assert_eq!((r("right")[0], r("right")[1]), (210, 41), "and its second's");
+}
+
+/// A split made shorter by docking (two toolbar rows over it, a status bar under it): the controls in its panes
+/// anchored to its bottom grow shorter with it, those anchored to its bottom alone move up, and a split in a pane
+/// takes its own panes' controls the same way - each moved once.
+#[test]
+fn a_split_made_shorter_by_docking_shortens_its_panes_controls() {
+    use crate::drawn::Program;
+    let (win, area) = window();
+    let p = |x, y, w, h, anchor, dock| Place { x, y, w, h, anchor, dock, within: (400, 300), phone: "read" };
+    // designed under one row of tools: y 34, 240 tall, its bottom at the status bar (274)
+    let outer = form::control(area, "split", "outer", "", "", p(0, 34, 400, 240, "all", "fill"));
+    form::control(area, "list", "tools", "", "", p(4, 38, 192, 232, "all", "none"));
+    let inner = form::control(area, "split", "inner", "", "", p(200, 34, 200, 240, "all", "none"));
+    form::control(area, "label", "top_words", "", "Top", p(204, 38, 100, 20, "left top", "none"));
+    form::control(area, "button", "ok", "", "OK", p(300, 244, 96, 26, "right bottom", "none"));
+    form::control(area, "list", "files", "", "", p(204, 60, 192, 100, "all", "none"));
+    form::set_split(outer, true, 196, &["tools"], &["inner", "top_words", "ok", "files"]);
+    form::set_split(inner, false, 120, &["top_words", "files"], &["ok"]);
+    form::control(area, "statusbar", "status", "", "Ready", p(0, 0, 0, 26, "", "bottom"));
+    let tool = |id| crate::os::menu::Tool { id, label: id, glyph: 0, toggle: false };
+    crate::os::menu::toolbar(win, area, vec![tool("|a"), tool("x"), tool("|b"), tool("y")], 34, |_| {});
+    crate::os::menu::set_band_on_own_row(win, "b", true);
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let form = *os.form();
+    let r = |id: &str| form.get(id).unwrap().bounds;
+    assert_eq!((r("outer")[1], r("outer")[3]), (68, 300 - 68 - 26), "under two rows of tools, over the status bar");
+    assert_eq!((r("tools")[1], r("tools")[3]), (72, 232 - 34), "anchored all: down and shorter");
+    assert_eq!((r("inner")[1], r("inner")[3]), (68, 240 - 34));
+    assert_eq!((r("top_words")[1], r("top_words")[3]), (72, 20), "anchored top: down only");
+    assert_eq!(r("files")[1], 94, "in the inner split's first pane, moved once");
+    assert_eq!(r("ok")[1] + r("ok")[3], 300 - 26 - 4, "anchored bottom: still 4 over the status bar");
 }
 
 /// Cards chosen by a click (Studio's Add Connection): a panel and a label the program hears a Click of are
@@ -388,7 +436,7 @@ fn a_button_s_glyph_is_studio_s_icon_of_that_meaning() {
     let add = Button(form::control(area, "button", "add", "", "Add", p(10)));
     let down = Button(form::control(area, "button", "down", "", "Move Down", p(40)));
     let none = Button(form::control(area, "button", "none", "", "No such", p(70)));
-    let plain = Button(form::control(area, "button", "plain", "", "OK", p(100)));
+    let _plain = Button(form::control(area, "button", "plain", "", "OK", p(100)));
     crate::os::props::glyph(add.hwnd(), "NEW");
     crate::os::props::glyph(down.hwnd(), "DOWN");
     crate::os::props::glyph(none.hwnd(), "NOT_A_GLYPH");

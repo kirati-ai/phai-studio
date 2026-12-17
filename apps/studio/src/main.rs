@@ -184,6 +184,19 @@ mod copilot;
 mod extend;
 #[cfg(windows)]
 mod diskuse;
+// The IDE's commands, the same on every system: their ids, the bars, the menu bar as data (step 5)
+mod commands;
+#[allow(unused_imports)]
+use commands::*;
+// Linux's main window: the IDE's frame as a form (frame.phf, step 5); its documents, Explorer and the rest that
+// decides are in workspace.rs, the same on every system
+#[cfg(not(windows))]
+mod frame;
+#[cfg(not(windows))]
+#[path = "os/frame_ui.rs"]
+mod frame_ui;
+#[cfg_attr(windows, allow(dead_code))]
+mod workspace;
 // The design surface's decisions, the same on every system (docs/studio-on-linux.md, step 4)
 #[cfg_attr(windows, allow(dead_code))]
 mod design;
@@ -259,8 +272,8 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("gen") {
         gen::main(&args[2..]);
     }
-    // `--design [FORM.phf]`: the Form Designer alone, on every system (docs/studio-on-linux.md, step 4; on Linux
-    // `phai-studio FORM.phf` too); a new form when none is named
+    // `--design [FORM.phf]`: the Form Designer alone, on every system (docs/studio-on-linux.md, step 4; since step 5
+    // a form named with no flag opens in the main window on Linux, the form in its designer tab); a new form when none is named
     if let Some(i) = args.iter().position(|a| a == "--design") {
         design_main(args.get(i + 1).filter(|a| !a.starts_with("--")).map(PathBuf::from));
         return;
@@ -408,25 +421,26 @@ fn main() {
             }
             return;
         }
-        // `FORM.phf`: the Form Designer, the form in it (docs/studio-on-linux.md, step 4)
-        if let Some(form) = args.iter().skip(1).find(|a| !a.starts_with("--") && a.to_ascii_lowercase().ends_with(".phf")) {
-            design_main(Some(PathBuf::from(form)));
-            return;
-        }
-        // the start window, the program's own window until the IDE's main window is a form (step 5); the
-        // command-line modes above are said by `--help`
         if args.iter().any(|a| a == "--help" || a == "-h") {
             println!("{STUDIO_TITLE}");
-            println!("phai-studio [--thai]: the start window (New Project, Options, About)");
+            println!("phai-studio [--thai] [FOLDER | PROJECT.phj | Cargo.toml | FILE]: the main window, the project (or file) in it;");
+            println!("            nothing named: the start window over it");
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
             println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
             println!("            --output [FILE], --output-test N, --search [WORDS], --git [FOLDER],");
             println!("            --crates [FOLDER], --grid-columns FORM.phf [N], --keymap [FILE]");
-            println!("phai-studio FORM.phf | --design: the Form Designer");
+            println!("phai-studio --design [FORM.phf]: the Form Designer alone");
             return;
         }
-        let again = setting("start_window").is_none_or(|v| v != "0");
-        start_window_ui::StartWindowUi::run(start_window::StartWindow::alone(recent_files(), again));
+        // the main window (docs/studio-on-linux.md, step 5): the project, file or folder named in it; nothing
+        // named, the start window over it (as Windows' IDE)
+        let given = args.iter().skip(1).find(|a| !a.starts_with("--")).map(PathBuf::from);
+        if let Some(g) = given.as_ref().filter(|g| !g.exists()) {
+            println!("{}", phai_ui::text::tf("{0} is not there", &[&g.display()]));
+            std::process::exit(1);
+        }
+        let given = given.map(|g| std::path::absolute(&g).unwrap_or(g));
+        frame_ui::FrameUi::run(frame::Frame::new(given.as_deref()));
         host::end_tied();
     }
 }
@@ -446,6 +460,11 @@ pub fn forget_recent_pub(path: &Path) {
 fn recent_files() -> Vec<PathBuf> {
     let Some(dir) = settings_dir() else { return vec![] };
     std::fs::read_to_string(dir.join("recent.txt")).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.is_file()).take(recent_max()).collect()
+}
+
+/// The forms opened last, for the other modules (Linux's main window).
+pub fn recent_files_pub() -> Vec<PathBuf> {
+    recent_files()
 }
 
 /// How many files and projects File > Recent lists (Tools > Options), at most `RECENT_MAX`.

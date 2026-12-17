@@ -68,6 +68,8 @@ windows = { workspace = true, features = [
 [target.'cfg(not(windows))'.dependencies]
 # phai-ui's plain modules (words, themes, layout) and its drawn forms, as a Phai program on Linux takes it.
 phai-ui = { path = "../../crates/phai-ui", default-features = false, features = ["drawn"] }
+# The code editor in the main window (frame.rs): a control drawn on the form (phai-editor view_os.rs).
+phai-editor = { path = "../../crates/phai-editor" }
 
 [build-dependencies]
 # Version information in the .exe (MIT); pinned to a long-standing release.

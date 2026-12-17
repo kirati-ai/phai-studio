@@ -38,9 +38,16 @@ fn open(token: u64) -> bool {
     OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|o| o.contains(&token))
 }
 
+thread_local! {
+    /// The windows whose handed work runs now (its program taken out of [`WORLD`]'s invokers meanwhile), with their
+    /// tokens: an `Invoker` made inside that work (a build started from a menu) is the window's still.
+    static RUNNING: std::cell::RefCell<Vec<(u32, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// The token of window `hwnd` of this thread (0: it takes no work).
 fn token_of(hwnd: HWND) -> u64 {
-    WORLD.with(|w| w.try_borrow().ok().and_then(|w| w.invokers.get(&hwnd.0).map(|(t, _)| *t)).unwrap_or(0))
+    let here = WORLD.with(|w| w.try_borrow().ok().and_then(|w| w.invokers.get(&hwnd.0).map(|(t, _)| *t)));
+    here.or_else(|| RUNNING.with(|r| r.borrow().iter().rev().find(|(h, _)| *h == hwnd.0).map(|(_, t)| *t))).unwrap_or(0)
 }
 
 /// A window, for other threads to hand it work.
@@ -129,7 +136,9 @@ fn run_one(h: u32, work: Work) -> Option<Work> {
         // no program for it on this thread: dropped
         return None;
     };
+    RUNNING.with(|r| r.borrow_mut().push((h, token)));
     let back = run(work);
+    RUNNING.with(|r| r.borrow_mut().pop());
     WORLD.with(|w| {
         w.borrow_mut().invokers.entry(h).or_insert((token, run));
     });

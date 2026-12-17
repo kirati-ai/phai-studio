@@ -65,18 +65,157 @@ pub fn status_words(s: &Surface) -> String {
     format!("{words}  ·  {}%", s.view.zoom)
 }
 
+/// The Toolbox and Properties panes' controls, the same in the Form Designer and in Linux's main window (frame.rs):
+/// what fills them and what a choice in them does is here once, for both.
+#[derive(Clone, Copy)]
+pub struct Panes {
+    pub tool_search: phai_ui::ctl::TextBox,
+    pub tools: phai_ui::ctl::ListView,
+    pub props: phai_ui::ctl::ListView,
+    pub value_label: phai_ui::ctl::Label,
+    pub value: phai_ui::ctl::TextBox,
+    pub choices: phai_ui::ctl::ComboBox,
+    pub said: phai_ui::ctl::Label,
+}
+
+/// What the panes show: the Toolbox's rows, Properties' rows, the row being given words.
+#[derive(Default)]
+pub struct PaneState {
+    /// The Toolbox's rows as shown (headings are not rows of the list: kept apart).
+    pub tools: Vec<Tool>,
+    /// Properties' rows as shown.
+    pub props: Vec<Row>,
+    /// The row of Properties being given words.
+    pub prop: Option<usize>,
+    /// Filling the boxes: their changes are not the person's.
+    pub filling: bool,
+}
+
+impl PaneState {
+    /// The Toolbox's rows for the words in its search box.
+    pub fn fill_tools(&mut self, p: Panes) {
+        let rows = toolbox_rows(&p.tool_search.text());
+        p.tools.begin_update();
+        p.tools.items_clear();
+        self.tools.clear();
+        for (words, tool) in rows {
+            if tool == Tool::Heading {
+                p.tools.groups_add(&words);
+            } else {
+                p.tools.items_add(&[&words]);
+                self.tools.push(tool);
+            }
+        }
+        p.tools.end_update();
+    }
+
+    /// Properties' rows (`design_props::rows` of the design shown; none when no form is shown); the row being given
+    /// words again.
+    pub fn fill_props(&mut self, p: Panes, rows: Vec<Row>) {
+        self.filling = true;
+        self.props = rows;
+        p.props.begin_update();
+        p.props.items_clear();
+        for r in &self.props {
+            p.props.items_add(&[t(r.label), &r.value]);
+        }
+        p.props.end_update();
+        if let Some(k) = self.prop.filter(|k| *k < self.props.len()) {
+            p.props.select(k);
+            self.show_value(p, k);
+        } else {
+            self.prop = None;
+            p.value.set_text("");
+            p.choices.items_clear();
+        }
+        self.filling = false;
+    }
+
+    pub fn show_value(&mut self, p: Panes, k: usize) {
+        let Some(r) = self.props.get(k).cloned() else { return };
+        self.filling = true;
+        p.value_label.set_text(t(r.label));
+        p.value.set_text(&r.value);
+        p.choices.items_clear();
+        let options = match &r.editor {
+            Editor::Text => Vec::new(),
+            Editor::Choice(c) | Editor::Colour(c) => c.clone(),
+        };
+        for o in &options {
+            p.choices.items_add(if o.is_empty() { "-" } else { o });
+        }
+        p.choices.set_enabled(!options.is_empty());
+        self.filling = false;
+    }
+
+    /// The row chosen in Properties given `text`, in `design`; what to say under it.
+    pub fn set(&mut self, p: Panes, design: &mut crate::design::Design, text: &str) {
+        let Some(r) = self.prop.and_then(|k| self.props.get(k)).cloned() else {
+            p.said.set_text(t("Choose a property first."));
+            return;
+        };
+        match design_props::apply(design, &r.key, text) {
+            Ok(()) => p.said.set_text(""),
+            Err(e) => p.said.set_text(&e),
+        }
+    }
+
+    /// A row of Properties chosen (not while filling).
+    pub fn prop_chosen(&mut self, p: Panes) {
+        if self.filling {
+            return;
+        }
+        self.prop = p.props.selected_index();
+        if let Some(k) = self.prop {
+            self.show_value(p, k);
+        }
+    }
+
+    /// The tool chosen in the Toolbox: what the surface draws next, and words saying so.
+    pub fn tool_chosen(&self, p: Panes, design: &mut crate::design::Design) {
+        design.tool = match p.tools.selected_index().and_then(|i| self.tools.get(i)) {
+            Some(Tool::Kind(k)) => Some(*k),
+            _ => None,
+        };
+        let words = match design.tool {
+            Some(k) => tf("Draw a {0} on the form, or click to drop it.", &[&crate::tools::kind_label(k)]),
+            None => String::new(),
+        };
+        p.said.set_text(&words);
+    }
+
+    /// A tool double-clicked: on the form at once, at the margin or a little below and right of the last put there
+    /// (Windows' Toolbox does the same). False when the row is no tool.
+    pub fn tool_added(&self, p: Panes, d: &mut crate::design::Design) -> bool {
+        let Some(Tool::Kind(k)) = p.tools.selected_index().and_then(|i| self.tools.get(i)).copied() else { return false };
+        let m = phai_design::metrics::MARGIN;
+        let (w, h) = k.default_size();
+        let mut at = (m, m);
+        while d.form.control.iter().any(|c| c.bounds.is_some_and(|b| b[0] == at.0 && b[1] == at.1)) && at.1 < d.form.form.size[1] - h {
+            at = (at.0 + d.grid * 4, at.1 + d.grid * 4);
+        }
+        d.add(k, [at.0, at.1, w, h]);
+        d.tool = None;
+        true
+    }
+
+    /// The choice made in the drop-down under Properties: given to the row.
+    pub fn choice(&self, p: Panes) -> Option<String> {
+        if self.filling {
+            return None;
+        }
+        let words = p.choices.text();
+        let words = if words == "-" { String::new() } else { words };
+        p.value.set_text(&words);
+        Some(words)
+    }
+}
+
 pub struct FormDesigner {
     /// The design surface, shared with the form that draws it (a drawn form's text area holds it on Linux). Its
     /// lock is never held while the window is called: [`FormDesigner::s`] for a statement at a time.
     shared: Shared,
-    /// The Toolbox's rows as shown (headings are not rows of the list: kept apart).
-    tools: Vec<Tool>,
-    /// Properties' rows as shown.
-    props: Vec<Row>,
-    /// The row of Properties being given words.
-    prop: Option<usize>,
-    /// Filling the boxes: their changes are not the person's.
-    filling: bool,
+    panes: PaneState,
 }
 
 impl Default for FormDesigner {
@@ -85,15 +224,19 @@ impl Default for FormDesigner {
     }
 }
 
+fn panes(ui: &FormDesignerUi) -> Panes {
+    Panes { tool_search: ui.tool_search, tools: ui.tools, props: ui.props, value_label: ui.value_label, value: ui.value, choices: ui.choices, said: ui.said }
+}
+
 impl FormDesigner {
     pub fn new(form: FormFile, path: Option<PathBuf>) -> FormDesigner {
-        FormDesigner { shared: Shared::new(Surface::new(form, path)), tools: Vec::new(), props: Vec::new(), prop: None, filling: false }
+        FormDesigner { shared: Shared::new(Surface::new(form, path)), panes: PaneState::default() }
     }
 
     /// The form at `path` opened (an older Studio's too); words that are no form: why.
     pub fn open(path: PathBuf) -> Result<FormDesigner, String> {
         let s = Surface::open(path)?;
-        Ok(FormDesigner { shared: Shared::new(s), tools: Vec::new(), props: Vec::new(), prop: None, filling: false })
+        Ok(FormDesigner { shared: Shared::new(s), panes: PaneState::default() })
     }
 
     /// The surface, for one statement (the lock is let go at its end).
@@ -108,22 +251,6 @@ impl FormDesigner {
         (name, s.design.dirty)
     }
 
-    fn fill_tools(&mut self, ui: &FormDesignerUi) {
-        let rows = toolbox_rows(&ui.tool_search.text());
-        ui.tools.begin_update();
-        ui.tools.items_clear();
-        self.tools.clear();
-        for (words, tool) in rows {
-            if tool == Tool::Heading {
-                ui.tools.groups_add(&words);
-            } else {
-                ui.tools.items_add(&[&words]);
-                self.tools.push(tool);
-            }
-        }
-        ui.tools.end_update();
-    }
-
     fn say_title(&self, ui: &FormDesignerUi) {
         let (name, dirty) = self.name();
         let dirty = if dirty { " *" } else { "" };
@@ -132,28 +259,11 @@ impl FormDesigner {
 
     /// Properties, the title and the status bar as the surface is now.
     fn refresh(&mut self, ui: &FormDesignerUi) {
-        self.filling = true;
         let (rows, words) = {
             let s = self.s();
             (design_props::rows(&s.design), status_words(&s))
         };
-        self.props = rows;
-        ui.props.begin_update();
-        ui.props.items_clear();
-        for r in &self.props {
-            ui.props.items_add(&[t(r.label), &r.value]);
-        }
-        ui.props.end_update();
-        // the row that was being given words, again
-        if let Some(k) = self.prop.filter(|k| *k < self.props.len()) {
-            ui.props.select(k);
-            self.show_value(ui, k);
-        } else {
-            self.prop = None;
-            ui.value.set_text("");
-            ui.choices.items_clear();
-        }
-        self.filling = false;
+        self.panes.fill_props(panes(ui), rows);
         ui.status.set_part_text(0, &words);
         self.say_title(ui);
         // Windows: the text area shows the form's words (the IDE's canvas designs it there)
@@ -164,33 +274,11 @@ impl FormDesigner {
         }
     }
 
-    fn show_value(&mut self, ui: &FormDesignerUi, k: usize) {
-        let Some(r) = self.props.get(k).cloned() else { return };
-        self.filling = true;
-        ui.value_label.set_text(t(r.label));
-        ui.value.set_text(&r.value);
-        ui.choices.items_clear();
-        let options = match &r.editor {
-            Editor::Text => Vec::new(),
-            Editor::Choice(c) | Editor::Colour(c) => c.clone(),
-        };
-        for o in &options {
-            ui.choices.items_add(if o.is_empty() { "-" } else { o });
-        }
-        ui.choices.set_enabled(!options.is_empty());
-        self.filling = false;
-    }
-
     /// The row chosen in Properties given `text`.
     fn set(&mut self, ui: &FormDesignerUi, text: &str) {
-        let Some(r) = self.prop.and_then(|k| self.props.get(k)).cloned() else {
-            ui.said.set_text(t("Choose a property first."));
-            return;
-        };
-        let done = design_props::apply(&mut self.s().design, &r.key, text);
-        match done {
-            Ok(()) => ui.said.set_text(""),
-            Err(e) => ui.said.set_text(&e),
+        {
+            let mut s = self.shared.lock();
+            self.panes.set(panes(ui), &mut s.design, text);
         }
         self.after(ui);
     }
@@ -261,14 +349,14 @@ impl FormDesignerEvents for FormDesigner {
         // keeps its own canvas; there the text area shows the form's words)
         #[cfg(not(windows))]
         phai_ui::os::own::attach(ui.surface.hwnd(), Box::new(self.shared.clone()));
-        self.fill_tools(ui);
+        self.panes.fill_tools(panes(ui));
         // `PHAI_DESIGN_STEPS`: a person's steps, for pictures and for comparing what Linux and Windows save
         if let Ok(steps) = std::env::var("PHAI_DESIGN_STEPS") {
             let said = self.s().steps(&steps);
             if let Err(e) = said {
                 println!("PHAI_DESIGN_STEPS: {e}");
             }
-            self.prop = std::env::var("PHAI_DESIGN_PROP").ok().and_then(|k| design_props::rows(&self.s().design).iter().position(|r| r.key == k));
+            self.panes.prop = std::env::var("PHAI_DESIGN_PROP").ok().and_then(|k| design_props::rows(&self.s().design).iter().position(|r| r.key == k));
         }
         self.after(ui);
     }
@@ -282,7 +370,7 @@ impl FormDesignerEvents for FormDesigner {
     fn new_form(&mut self, ui: &FormDesignerUi) {
         if self.may_leave(ui) {
             *self.s() = Surface::new(FormFile::new("MainWindow"), None);
-            self.prop = None;
+            self.panes.prop = None;
             self.after(ui);
         }
     }
@@ -295,7 +383,7 @@ impl FormDesignerEvents for FormDesigner {
         match Surface::open(path) {
             Ok(s) => {
                 *self.s() = s;
-                self.prop = None;
+                self.panes.prop = None;
                 self.after(ui);
             }
             Err(e) => ui.alert(&e),
@@ -386,38 +474,23 @@ impl FormDesignerEvents for FormDesigner {
     }
 
     fn tool_search_changed(&mut self, ui: &FormDesignerUi) {
-        self.fill_tools(ui);
+        self.panes.fill_tools(panes(ui));
     }
 
     fn tool_chosen(&mut self, ui: &FormDesignerUi) {
-        let chosen = ui.tools.selected_index();
-        self.s().design.tool = match chosen.and_then(|i| self.tools.get(i)) {
-            Some(Tool::Kind(k)) => Some(*k),
-            _ => None,
-        };
-        let words = match self.s().design.tool {
-            Some(k) => tf("Draw a {0} on the form, or click to drop it.", &[&crate::tools::kind_label(k)]),
-            None => String::new(),
-        };
-        ui.said.set_text(&words);
+        let mut s = self.shared.lock();
+        self.panes.tool_chosen(panes(ui), &mut s.design);
     }
 
-    /// A tool double-clicked: on the form at once, at the margin or a little below and right of the last
-    /// put there (Windows' Toolbox does the same).
+    /// A tool double-clicked: on the form at once (Windows' Toolbox does the same).
     fn tool_added(&mut self, ui: &FormDesignerUi) {
-        let Some(Tool::Kind(k)) = ui.tools.selected_index().and_then(|i| self.tools.get(i)).copied() else { return };
-        let m = phai_design::metrics::MARGIN;
-        let (w, h) = k.default_size();
-        let mut g = self.s();
-        let d = &mut g.design;
-        let mut at = (m, m);
-        while d.form.control.iter().any(|c| c.bounds.is_some_and(|b| b[0] == at.0 && b[1] == at.1)) && at.1 < d.form.form.size[1] - h {
-            at = (at.0 + d.grid * 4, at.1 + d.grid * 4);
+        let added = {
+            let mut s = self.shared.lock();
+            self.panes.tool_added(panes(ui), &mut s.design)
+        };
+        if added {
+            self.after(ui);
         }
-        d.add(k, [at.0, at.1, w, h]);
-        d.tool = None;
-        drop(g);
-        self.after(ui);
     }
 
     /// The surface did something (a press, a drag, a key while it has the keyboard).
@@ -428,13 +501,7 @@ impl FormDesignerEvents for FormDesigner {
     }
 
     fn prop_chosen(&mut self, ui: &FormDesignerUi) {
-        if self.filling {
-            return;
-        }
-        self.prop = ui.props.selected_index();
-        if let Some(k) = self.prop {
-            self.show_value(ui, k);
-        }
+        self.panes.prop_chosen(panes(ui));
     }
 
     fn set_clicked(&mut self, ui: &FormDesignerUi) {
@@ -451,13 +518,9 @@ impl FormDesignerEvents for FormDesigner {
     }
 
     fn choice_made(&mut self, ui: &FormDesignerUi) {
-        if self.filling {
-            return;
+        if let Some(words) = self.panes.choice(panes(ui)) {
+            self.set(ui, &words);
         }
-        let words = ui.choices.text();
-        let words = if words == "-" { String::new() } else { words };
-        ui.value.set_text(&words);
-        self.set(ui, &words);
     }
 }
 

@@ -1935,6 +1935,23 @@ impl WebBrowser {
 }
 
 impl TabControl {
+    /// The tabs' words, as many as are given (a document's tabs: one a file open): the tab shown kept when it is
+    /// still there, else the last.
+    /// ไทย: ตั้งชื่อแท็บใหม่ทั้งชุด (จำนวนตามที่ให้) แท็บที่เปิดอยู่ยังอยู่ถ้ายังมี
+    pub fn set_tabs(self, names: &[&str]) {
+        let shown = crate::controls::tabs_selected(self.0);
+        crate::controls::tabs_relabel(self.0, names);
+        crate::controls::tabs_select(self.0, shown.min(names.len().saturating_sub(1)));
+    }
+    /// How many tabs there are.
+    pub fn tab_count(self) -> usize {
+        crate::controls::tabs_count(self.0)
+    }
+    /// While its `tabclose` runs: which tab's × was clicked. Windows' strip tells its window with
+    /// `controls::TAB_CLOSE` in the index instead, so here it is None.
+    pub fn closing_tab(self) -> Option<usize> {
+        None
+    }
     /// The place of the tab in front (0 is the first).
     /// ไทย: แท็บที่อยู่หน้าอยู่ลำดับที่เท่าไร (แท็บแรกคือ 0)
     /// Example: `if ui.tabs1.selected_index() == 0 { ... }`

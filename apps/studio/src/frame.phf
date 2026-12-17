@@ -1,0 +1,198 @@
+# Phai Studio form - docs/phaiform.md
+# Phai Studio's main window on Linux (docs/studio-on-linux.md, step 5): the IDE's frame as a form. Its menu bar and
+# toolbar are the IDE's commands (commands.rs), given to the window as it opens; the documents open in tabs over the
+# design surface (a form) or the code editor (a file); the Toolbox on the left, Explorer and Properties on the right,
+# Output held in the bottom panel, the status bar. Its code is frame.rs; what it decides is in workspace.rs.
+format = 1
+
+[form]
+name = "Frame"
+title = "Phai Studio"
+size = [1280, 800]
+start = "center"
+min_size = [640, 420]
+maximized = true
+
+[form.events]
+shown = "shown"
+closing = "closing"
+
+[[control]]
+kind = "split"
+id = "outer"
+bounds = [0, 34, 1280, 740]
+dock = "fill"
+splitter_distance = 226
+
+[[control]]
+kind = "edit"
+id = "tool_search"
+bounds = [4, 38, 218, 26]
+anchor = "left top right"
+placeholder = "Search Toolbox"
+on_change = "tool_search_changed"
+
+[[control]]
+kind = "list"
+id = "tools"
+columns = [["Toolbox", 196]]
+bounds = [4, 68, 218, 702]
+anchor = "all"
+multi_select = false
+on_select = "tool_chosen"
+[control.events]
+double_click = "tool_added"
+
+[[control]]
+kind = "split"
+id = "main"
+bounds = [230, 34, 1050, 740]
+anchor = "all"
+splitter_distance = 740
+
+[[control]]
+kind = "split"
+id = "center"
+bounds = [230, 34, 740, 740]
+anchor = "all"
+orientation = "horizontal"
+splitter_distance = 526
+
+[[control]]
+kind = "tabs"
+id = "docs"
+bounds = [230, 34, 740, 32]
+anchor = "left top right"
+class = "documents"
+tabs = ["Start"]
+on_change = "doc_chosen"
+
+[[control]]
+kind = "label"
+id = "welcome"
+text = "Open a form or a file from Explorer, or File > Open."
+bounds = [250, 94, 700, 40]
+anchor = "left top right"
+class = "muted"
+
+[[control]]
+kind = "textarea"
+id = "surface"
+bounds = [230, 66, 740, 492]
+anchor = "all"
+read_only = true
+on_change = "surface_changed"
+
+[[control]]
+kind = "textarea"
+id = "code"
+bounds = [230, 66, 740, 492]
+anchor = "all"
+language = "rust"
+word_wrap = false
+on_change = "code_changed"
+
+[[control]]
+kind = "panel"
+id = "bottom"
+bounds = [230, 564, 740, 210]
+anchor = "all"
+
+[[control]]
+kind = "split"
+id = "side"
+bounds = [974, 34, 306, 740]
+anchor = "all"
+orientation = "horizontal"
+splitter_distance = 300
+
+[[control]]
+kind = "label"
+id = "explorer_title"
+text = "Explorer"
+bounds = [978, 38, 298, 22]
+anchor = "left top right"
+bold = true
+
+[[control]]
+kind = "tree"
+id = "explorer"
+bounds = [978, 62, 298, 268]
+anchor = "all"
+on_select = "file_chosen"
+[control.events]
+double_click = "file_opened"
+
+[[control]]
+kind = "label"
+id = "props_title"
+text = "Properties"
+bounds = [978, 340, 298, 22]
+anchor = "left top right"
+bold = true
+
+[[control]]
+kind = "list"
+id = "props"
+columns = [["Property", 130], ["Value", 150]]
+bounds = [978, 364, 298, 274]
+anchor = "all"
+multi_select = false
+on_select = "prop_chosen"
+
+[[control]]
+kind = "label"
+id = "value_label"
+text = "Value"
+bounds = [978, 644, 298, 20]
+anchor = "left right bottom"
+
+[[control]]
+kind = "edit"
+id = "value"
+bounds = [978, 666, 226, 26]
+anchor = "left right bottom"
+[control.events]
+key_down = "value_key"
+
+[[control]]
+kind = "button"
+id = "set"
+text = "Set"
+bounds = [1210, 666, 66, 26]
+anchor = "right bottom"
+class = "primary"
+on_click = "set_clicked"
+
+[[control]]
+kind = "combo"
+id = "choices"
+bounds = [978, 698, 298, 26]
+anchor = "left right bottom"
+on_change = "choice_made"
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [978, 730, 298, 40]
+anchor = "left right bottom"
+class = "muted"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+bounds = [0, 774, 1280, 26]
+dock = "bottom"
+
+[[control]]
+kind = "timer"
+id = "watch"
+value = 250
+on_tick = "watch_ticked"
+
+# The toolbar's place: its buttons are the IDE's Standard and Layout bars (commands.rs), given as the window opens.
+[[toolbar]]
+id = "standard_bar"
+label = "Standard"
+glyph = "TOOLBAR"

@@ -39,6 +39,31 @@ fn post_line(target: isize, line: String) {
     }
 }
 
+/// What a build says as it goes, and its end: each line as it comes, then the outcome once.
+pub enum Report {
+    Line(String),
+    Done(Box<Outcome>),
+}
+
+/// Where a build's [`Report`]s go, from its thread: Windows' IDE posts them to its window ([`to_window`]); Linux's
+/// main window hands them to the window's thread (frame.rs).
+pub type Sink = std::sync::Arc<dyn Fn(Report) + Send + Sync>;
+
+#[cfg(windows)]
+/// The window `target` told as before: [`WM_BUILD_LINE`] for a line, [`WM_BUILD_DONE`] at the end.
+pub fn to_window(target: isize) -> Sink {
+    std::sync::Arc::new(move |r: Report| match r {
+        Report::Line(l) => post_line(target, l),
+        Report::Done(out) => {
+            let boxed = Box::into_raw(out);
+            unsafe {
+                if wm::PostMessageW(Some(HWND(target as *mut _)), WM_BUILD_DONE, WPARAM(0), LPARAM(boxed as isize)).is_err() {
+                    drop(Box::from_raw(boxed));
+                }
+            }
+        }
+    })
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
@@ -462,10 +487,20 @@ mod web_app_tests {
 /// compiler ... compile เป็น win หรือ linux"): this Windows, or Linux on x86-64 or 64-bit ARM as
 /// Rust names them. Linux is musl's: one static program, needing nothing on the computer it is
 /// copied to (Alpine, Phai OS, any other), linked by Rust's own linker - no C tools on Windows.
+#[cfg(windows)]
 pub const PLATFORMS: [(&str, &str, Option<&str>); 3] = [
     ("windows", "Windows", None),
     ("linux", "Linux (x86-64)", Some("x86_64-unknown-linux-musl")),
     ("linux-arm64", "Linux (ARM64)", Some("aarch64-unknown-linux-musl")),
+];
+
+/// On Linux the first is this computer, as on Windows: a program for this Linux, then the others. Windows' from
+/// here is the GNU one (Microsoft's linker is Windows' own); it needs its target added and a MinGW linker.
+#[cfg(not(windows))]
+pub const PLATFORMS: [(&str, &str, Option<&str>); 3] = [
+    ("linux", "Linux", None),
+    ("linux-arm64", "Linux (ARM64)", Some("aarch64-unknown-linux-musl")),
+    ("windows", "Windows", Some("x86_64-pc-windows-gnu")),
 ];
 
 /// The platform by its key in settings (`windows` for anything unknown).
@@ -884,7 +919,11 @@ pub fn cancel() -> bool {
 /// `triple`: the platform built for ([`PLATFORMS`]; None: this Windows). Tests always run here: a
 /// test is a program too, and a Linux one cannot run on Windows.
 pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: bool, release: bool, triple: Option<&'static str>) {
-    let target = window.0 as isize;
+    run_job_to(to_window(window.0 as isize), project, job, whole, then_run, release, triple);
+}
+
+/// [`run_job`] told to `sink`, on every system: its lines as they come, its outcome at the end.
+pub fn run_job_to(sink: Sink, project: PathBuf, job: Job, whole: bool, then_run: bool, release: bool, triple: Option<&'static str>) {
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let mut out = Outcome { then_run, job, ok: true, ..Default::default() };
@@ -899,12 +938,12 @@ pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: 
             if let Some(name) = &one {
                 args.push(name.clone());
             }
-            step(target, &project, &args, &mut out);
+            step(&sink, &project, &args, &mut out);
             if CANCELLED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 out.ok = false;
                 out.then_run = false;
                 out.cargo_error = None;
-                post_line(target, phai_ui::text::t("Build cancelled").to_string());
+                sink(Report::Line(phai_ui::text::t("Build cancelled").to_string()));
                 break;
             }
             if !out.ok || out.no_cargo {
@@ -912,12 +951,7 @@ pub fn run_job(window: HWND, project: PathBuf, job: Job, whole: bool, then_run: 
             }
         }
         out.seconds = started.elapsed().as_secs_f32();
-        let boxed = Box::into_raw(Box::new(out));
-        unsafe {
-            if wm::PostMessageW(Some(HWND(target as *mut _)), WM_BUILD_DONE, WPARAM(0), LPARAM(boxed as isize)).is_err() {
-                drop(Box::from_raw(boxed));
-            }
-        }
+        sink(Report::Done(Box::new(out)));
     });
 }
 
@@ -952,6 +986,7 @@ pub fn workspace_members(ws: &Path) -> Vec<PathBuf> {
 /// every diagnostic, ok only when all were.
 pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job, triple: Option<&'static str>) {
     let target = window.0 as isize;
+    let sink = to_window(target);
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         let mut all = Outcome { job, ok: true, ..Default::default() };
@@ -964,7 +999,7 @@ pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job, triple: Opt
                 if job != Job::Test {
                     args.extend(target_args(triple, &project));
                 }
-                step(target, &project, &args, &mut out);
+                step(&sink, &project, &args, &mut out);
                 if !out.ok || out.no_cargo {
                     break;
                 }
@@ -1027,9 +1062,8 @@ pub fn warm_up(project: &Path) {
         .spawn();
 }
 
-#[cfg(windows)]
 /// One run of Cargo: its output to the Output pane, its JSON diagnostics into `out`.
-fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
+fn step(sink: &Sink, project: &Path, args: &[String], out: &mut Outcome) {
     {
         match find_cargo() {
             None => out.no_cargo = true,
@@ -1038,7 +1072,7 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
                 // the project's own way to build (Cargo.toml's [package.metadata.phai.build])
                 let setup = build_setup(project);
                 let args = &setup_args(args, &setup)[..];
-                post_line(target, format!("> cargo {} --manifest-path {}", args.join(" "), manifest.display()));
+                sink(Report::Line(format!("> cargo {} --manifest-path {}", args.join(" "), manifest.display())));
                 out.ok = false;
                 let mut cmd = Command::new(cargo);
                 cmd.args(args).arg("--manifest-path").arg(&manifest);
@@ -1060,11 +1094,12 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
                         *BUILDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
                         // Cargo's progress and its own errors come on stderr; read it alongside.
                         let stderr = child.stderr.take();
+                        let to = sink.clone();
                         let errs = std::thread::spawn(move || {
                             let mut kept = Vec::new();
                             if let Some(s) = stderr {
                                 for line in BufReader::new(s).lines().map_while(Result::ok) {
-                                    post_line(target, line.clone());
+                                    to(Report::Line(line.clone()));
                                     kept.push(line);
                                 }
                             }
@@ -1078,7 +1113,7 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
                         }
                         // A test run's words: shown as they are, and read for each test.
                         for l in &other {
-                            post_line(target, l.clone());
+                            sink(Report::Line(l.clone()));
                         }
                         out.tests.extend(tests_of(&other));
                         let status = child.wait().ok();
@@ -1102,18 +1137,23 @@ fn step(target: isize, project: &Path, args: &[String], out: &mut Outcome) {
 #[cfg(windows)]
 /// Starts the built program, its folder as the working one.
 pub fn run(exe: &Path, target: HWND) -> std::io::Result<Child> {
+    run_to(exe, to_window(target.0 as isize))
+}
+
+/// [`run`], what the program prints told to `sink` line by line, on every system.
+pub fn run_to(exe: &Path, sink: Sink) -> std::io::Result<Child> {
     let mut c = Command::new(exe);
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);
     }
     // No console window: what the program prints goes to the Output pane, as in Visual Studio.
     let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null()).quiet().spawn()?;
-    let target = target.0 as isize;
     if let Some(out) = child.stdout.take() {
-        std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|l| post_line(target, l)));
+        let to = sink.clone();
+        std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|l| to(Report::Line(l))));
     }
     if let Some(err) = child.stderr.take() {
-        std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).for_each(|l| post_line(target, l)));
+        std::thread::spawn(move || BufReader::new(err).lines().map_while(Result::ok).for_each(|l| sink(Report::Line(l))));
     }
     Ok(child)
 }
@@ -1167,7 +1207,7 @@ edition = \"2021\"
         let started = std::time::Instant::now();
         let builder = std::thread::spawn(move || {
             let mut out = Outcome { ok: true, ..Default::default() };
-            step(0, &project, &["build".to_string()], &mut out);
+            step(&(std::sync::Arc::new(|_: Report| {}) as Sink), &project, &["build".to_string()], &mut out);
             out.ok
         });
         // Its build script running.

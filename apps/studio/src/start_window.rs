@@ -4,9 +4,8 @@
 //! and About under them; along the bottom, a tip.
 //!
 //! The window is start_window.phf (start_window_ui.rs on Windows, os/start_window_ui.rs on Linux, both
-//! written by Studio). Over the IDE (Windows) it answers with a [`Choice`] the IDE carries out. Alone
-//! ([`StartWindow::alone`]: Linux, until the IDE's other windows are forms) it is the program's window:
-//! About opens over it, and what needs the IDE says so.
+//! written by Studio). Over the IDE's main window (Windows' ide.rs, Linux's frame.rs) it answers with a [`Choice`]
+//! the main window carries out.
 //!
 //! What if: no recent files ("Nothing opened yet"), or none matches the search ("Nothing matches"),
 //! and Enter or a double-click there opens nothing; a pinned file gone from the list (left out, still
@@ -55,8 +54,6 @@ pub struct StartWindow {
     shown: Vec<PathBuf>,
     pinned: Vec<PathBuf>,
     tip_at: usize,
-    /// The window is the program (no IDE behind it): it stays, and does what it can itself.
-    alone: bool,
     /// What was chosen; read when the window has closed (Continue when it was only closed).
     pub choice: Option<Choice>,
     /// Show this window when Phai Studio starts: the tick as it was left.
@@ -99,12 +96,6 @@ impl StartWindow {
         StartWindow { all: paths, pinned: pinned(), tip_at: tip_of_today(), show_again, ..Default::default() }
     }
 
-    /// The program's own window, with nothing behind it (Linux until the IDE's windows are forms).
-    #[cfg_attr(windows, allow(dead_code))]
-    pub fn alone(paths: Vec<PathBuf>, show_again: bool) -> StartWindow {
-        StartWindow { alone: true, ..StartWindow::new(paths, show_again) }
-    }
-
     fn refill(&mut self, ui: &StartWindowUi) {
         self.shown = arrange(&self.all, &self.pinned, &ui.find.text());
         ui.recent.items_clear();
@@ -129,43 +120,10 @@ impl StartWindow {
         ui.tip.set_text(&format!("{}  {}", t("Tip:"), t(TIPS[self.tip_at % TIPS.len()])));
     }
 
-    /// `c` chosen: over the IDE the window closes with it; alone, what this window can do is done here.
+    /// `c` chosen: the window closes with it, the main window carries it out.
     fn choose(&mut self, ui: &StartWindowUi, c: Choice) {
-        if !self.alone {
-            self.choice = Some(c);
-            ui.close();
-            return;
-        }
-        match c {
-            Choice::About => {
-                crate::about_ui::AboutUi::show_dialog(ui.hwnd, crate::about::About::default());
-            }
-            // Tools > Options, over the start window: what OK leaves is saved as the IDE saves it;
-            // Thai or English takes effect when Studio starts again, as there
-            Choice::Options => {
-                let mut now = crate::options::Values::load(crate::host::setting);
-                now.thai = phai_ui::text::is_thai(); // as it is now (`--thai` too)
-                let (_, o) = crate::options_ui::OptionsUi::show_dialog_for(ui.hwnd, crate::options::Options::new(now, 0));
-                if let Some(v) = o.and_then(|o| o.chosen) {
-                    for (name, value) in v.pairs(crate::host::setting("exceptions").as_deref()) {
-                        crate::host::remember_setting(name, &value);
-                    }
-                }
-            }
-            // File > New Project over the start window: the template, then the folder; the project is made
-            // there (opening it waits for the IDE's main window, as the recent files do)
-            Choice::NewProject => {
-                let (_, w) = crate::new_project_ui::NewProjectUi::show_dialog_for(ui.hwnd, crate::new_project::NewProject::alone());
-                if let Some(form) = w.and_then(|w| w.made) {
-                    let dir = form.parent().map(Path::to_path_buf).unwrap_or_default();
-                    ui.alert(&tf("New project in {0}", &[&dir.display()]));
-                }
-            }
-            Choice::Continue => ui.close(),
-            _ => {
-                ui.alert(t("This comes with Phai Studio's main window, which is still being made for this system."));
-            }
-        }
+        self.choice = Some(c);
+        ui.close();
     }
 }
 
@@ -260,9 +218,6 @@ impl StartWindowEvents for StartWindow {
 
     fn closed(&mut self, ui: &StartWindowUi) {
         self.show_again = ui.show.checked();
-        if self.alone {
-            crate::remember_setting_pub("start_window", if self.show_again { "1" } else { "0" });
-        }
     }
 }
 

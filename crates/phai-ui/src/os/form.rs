@@ -170,6 +170,8 @@ pub(crate) struct World {
     pub next_parent: Option<HWND>,
     /// The held form being made ([`window_in`] until [`keep_in`]): the timers its code makes are its own.
     pub making: u32,
+    /// The tab whose × was clicked, while its tab control's `tabclose` runs ([`crate::os::ctl::TabControl::closing_tab`]).
+    pub closing_tab: Option<usize>,
 }
 
 thread_local! {
@@ -428,6 +430,29 @@ pub(crate) fn window_in(parent: HWND, name: &str, title: &str, size: (i32, i32))
         w.making = hwnd.0;
         Some((hwnd, area))
     })
+}
+
+/// The toolbar of `window` made `h` tall (its bands in more rows, or fewer): the controls docked under it move,
+/// the window's form made again once its method has run.
+pub(crate) fn set_toolbar_height(window: HWND, h: i32) {
+    WORLD.with(|w| {
+        let mut w = w.borrow_mut();
+        let mut changed = false;
+        for c in w.ctls.iter_mut().filter(|c| c.window == window.0 && c.kind == "toolbar") {
+            if c.place.h != h {
+                c.place.h = h;
+                changed = true;
+            }
+        }
+        if changed {
+            w.rebuild.insert(window.0);
+        }
+    });
+}
+
+/// `window`'s form made again once the program's method has run (its toolbar's buttons changed).
+pub(crate) fn rebuild(window: HWND) {
+    WORLD.with(|w| w.borrow_mut().rebuild.insert(window.0));
 }
 
 /// Whether `h` is a form held in another's control ([`window_in`]).

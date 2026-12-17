@@ -1101,7 +1101,52 @@ impl<'a> Form<'a> {
         self.close_navs(&mut rects, live);
         self.in_splits(&mut rects, live);
         self.in_insides(&mut rects, live, area);
+        self.fold_tools(&mut rects, live, area);
         rects
+    }
+
+    /// A toolbar's rows in a window narrower than they are (phai-ui's toolbar: buttons of class `tool`, a button
+    /// of class `tool-more` at each row's right, »): the buttons of a row past the » are folded away (no room, not
+    /// drawn, not hit) and the » shows; a row that fits keeps every button and its » is folded. A row is the
+    /// buttons designed at the » 's height. Buttons the program hid take no room and are not counted.
+    fn fold_tools(&self, rects: &mut [Rect], live: &Live, area: Rect) {
+        let mores: Vec<usize> = self.controls.iter().enumerate().filter(|(_, c)| c.kind == Kind::Button && c.is("tool-more")).map(|(i, _)| i).collect();
+        for m in mores {
+            let row_y = self.controls[m].bounds[1];
+            let on_row: Vec<usize> = self.controls.iter().enumerate().filter(|(i, c)| *i != m && c.kind == Kind::Button && c.is("tool") && c.bounds[1] == row_y && !live.hidden.contains(c.id)).map(|(i, _)| i).collect();
+            let end = on_row.iter().map(|i| rects[*i].right()).max().unwrap_or(0);
+            if end <= area.right() - 2 {
+                rects[m] = Rect::new(rects[m].x, rects[m].y, 0, 0);
+                continue;
+            }
+            let limit = rects[m].x - 2;
+            for i in on_row {
+                if rects[i].right() > limit {
+                    rects[i] = Rect::new(rects[i].x, rects[i].y, 0, 0);
+                }
+            }
+            // a band's grip past the » goes too: its tools are in the »'s menu
+            for (i, c) in self.controls.iter().enumerate() {
+                if c.kind == Kind::Button && c.is("grip") && c.bounds[1] == row_y && rects[i].right() > limit {
+                    rects[i] = Rect::new(rects[i].x, rects[i].y, 0, 0);
+                }
+            }
+        }
+    }
+
+    /// The toolbar buttons folded behind the » `more` ([`Form::fold_tools`]) when the form fills `area`, in their
+    /// order on the row: what its menu lists.
+    pub fn folded_tools(&self, area: Rect, live: &Live, more: &str) -> Vec<&'a Control<'a>> {
+        let Some(m) = self.controls.iter().position(|c| c.id == more) else { return Vec::new() };
+        let row_y = self.controls[m].bounds[1];
+        let rects = self.layout_live(area, live);
+        self.controls
+            .iter()
+            .zip(rects)
+            .enumerate()
+            .filter(|(i, (c, r))| *i != m && c.kind == Kind::Button && c.is("tool") && c.bounds[1] == row_y && !live.hidden.contains(c.id) && (r.w <= 0 || r.h <= 0))
+            .map(|(_, (c, _))| c)
+            .collect()
     }
 
     /// The controls in split containers' panes placed in their panes as the bar now is ([`split`]), each
@@ -2944,8 +2989,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
     // a held form not seen, or with no room: nothing of it drawn
     let gone = live.out_of_sight();
     let held: HashSet<&str> = live.insides.iter().flat_map(|i| i.members.iter().map(String::as_str)).collect();
+    // and a control in a split's pane with no room (the pane collapsed): nothing of it (a text box's hint neither)
+    let paned: HashSet<&str> = live.splits.values().flat_map(|s| s.first.iter().chain(&s.second).map(String::as_str)).collect();
     for (c, r) in form.controls.iter().zip(rects.iter().copied()) {
-        if live.hidden.contains(c.id) || c.is("float") != over || gone.contains(c.id) || ((r.w <= 0 || r.h <= 0) && held.contains(c.id)) {
+        // a toolbar's button folded behind its row's » (or the » of a row that fits): not drawn
+        let folded = (r.w <= 0 || r.h <= 0) && c.kind == Kind::Button && (c.is("tool") || c.is("tool-more") || c.is("grip"));
+        if folded || live.hidden.contains(c.id) || c.is("float") != over || gone.contains(c.id) || ((r.w <= 0 || r.h <= 0) && (held.contains(c.id) || paned.contains(c.id))) {
             continue;
         }
         // its classes as the program has them now (a card chosen)
@@ -3851,6 +3900,48 @@ mod tests {
         let mut p = Said(vec![]);
         draw(&mut p, &form, Rect::new(0, 0, 300, 40), &live, None);
         assert!(p.0.iter().any(|s| s == "คน (3)"), "{:?}", p.0);
+    }
+
+    /// A split's pane collapsed: nothing of its controls drawn, a text box's hint neither (it has no room).
+    #[test]
+    fn a_collapsed_pane_draws_nothing_of_its_controls() {
+        let form = Form {
+            name: "f",
+            title: "",
+            size: [300, 100],
+            controls: &[
+                Control { kind: Kind::Panel, id: "split", text: "", bounds: [0, 0, 300, 100], anchor: 15, class: "split", image: "", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Edit, id: "find", text: "ค้นหา", bounds: [4, 4, 92, 26], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+                Control { kind: Kind::Label, id: "right", text: "ขวา", bounds: [110, 4, 100, 26], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            ],
+        };
+        struct Said(Vec<String>);
+        impl Painter for Said {
+            fn fill(&mut self, _r: Rect, _c: u32) {}
+            fn round(&mut self, _: Rect, _: f32, _: &mut dyn FnMut(i32, i32, f32) -> u32) {}
+            fn glass(&mut self, _: Rect, _: f32, _: f32, _: f32) {}
+            fn icon(&mut self, _: &str, _: i32, _: i32, _: (u8, u8, u8)) {}
+            fn text(&mut self, s: &str, size: f32, _x: i32, _y: i32, _c: (u8, u8, u8), _b: bool) -> f32 {
+                self.0.push(s.to_string());
+                s.chars().count() as f32 * size * 0.5
+            }
+            fn width(&mut self, s: &str, size: f32, _b: bool) -> f32 {
+                s.chars().count() as f32 * size * 0.5
+            }
+        }
+        let mut live = form.live();
+        let split = split::Split { vertical: true, distance: 100, designed: 100, first: vec!["find".into()], second: vec!["right".into()], collapsed: 0 };
+        live.splits.insert("split".into(), split);
+        let said = |live: &Live| {
+            let mut p = Said(vec![]);
+            draw(&mut p, &form, Rect::new(0, 0, 300, 100), live, None);
+            p.0
+        };
+        assert!(said(&live).iter().any(|s| s == "ค้นหา"), "its hint while it has room");
+        live.splits.get_mut("split").unwrap().collapsed = 1;
+        let words = said(&live);
+        assert!(!words.iter().any(|s| s == "ค้นหา"), "{words:?}");
+        assert!(words.iter().any(|s| s == "ขวา"), "the other pane's still drawn: {words:?}");
     }
 
     /// `visible = false` in Studio: hidden from the start, shown when the program takes it out of `hidden`.
@@ -5774,5 +5865,45 @@ label.dim:checked { color: #d2ffe8; }",
         let mut c = Corners(vec![]);
         draw(&mut c, &FORM, area, &live, None);
         assert_eq!(c.0.iter().map(|c| c.1).collect::<Vec<_>>(), [10.0, 10.0], "the sheet's");
+    }
+
+    /// A toolbar row narrower than its tools: those past the » folded away (and a grip past it), the » shown, its menu
+    /// listing them in order; wide enough, the » hidden and nothing folded; a hidden tool neither shown nor listed.
+    #[test]
+    fn a_narrow_toolbar_folds_its_tools_behind_its_more() {
+        static BAR: Form<'static> = Form {
+            name: "Bar",
+            title: "",
+            size: [300, 100],
+            controls: &[
+                ctl(Kind::Button, "__grip:standard", "", [4, 2, 10, 28], LEFT | TOP, "flat grip", "", ""),
+                ctl(Kind::Button, "__tool:a", "a", [16, 2, 30, 28], LEFT | TOP, "flat tool", "", ""),
+                ctl(Kind::Button, "__tool:b", "b", [48, 2, 30, 28], LEFT | TOP, "flat tool", "", ""),
+                ctl(Kind::Button, "__grip:layout", "", [84, 2, 10, 28], LEFT | TOP, "flat grip", "", ""),
+                ctl(Kind::Button, "__tool:c", "c", [96, 2, 30, 28], LEFT | TOP, "flat tool", "", ""),
+                ctl(Kind::Button, "__tool:d", "d", [128, 2, 30, 28], LEFT | TOP, "flat tool", "", ""),
+                ctl(Kind::Button, "__tool:__more0", "\u{BB}", [276, 2, 20, 28], TOP | RIGHT, "flat tool-more", "", ""),
+            ],
+        };
+        let mut live = Live::default();
+        let wide = BAR.layout_live(Rect::new(0, 0, 300, 100), &live);
+        assert!(wide[..6].iter().all(|r| r.w > 0), "all fit");
+        assert_eq!(wide[6].w, 0, "the » hidden");
+        assert!(BAR.folded_tools(Rect::new(0, 0, 300, 100), &live, "__tool:__more0").is_empty());
+        // 120 wide: the » at 96; a and b fit, the layout band's grip (ends 94) fits, c and d do not
+        let area = Rect::new(0, 0, 120, 100);
+        let narrow = BAR.layout_live(area, &live);
+        assert!(narrow[6].w > 0, "the » shown");
+        assert!(narrow[1].w > 0 && narrow[2].w > 0);
+        assert_eq!((narrow[4].w, narrow[5].w), (0, 0));
+        let ids: Vec<&str> = BAR.folded_tools(area, &live, "__tool:__more0").iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["__tool:c", "__tool:d"]);
+        // 90 wide: the grip of the second band (past the » at 66) goes too
+        let r = BAR.layout_live(Rect::new(0, 0, 90, 100), &live);
+        assert_eq!(r[3].w, 0);
+        // a hidden tool is not listed
+        live.hidden.insert("__tool:d".into());
+        let ids: Vec<&str> = BAR.folded_tools(area, &live, "__tool:__more0").iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["__tool:c"]);
     }
 }
