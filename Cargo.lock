@@ -1471,6 +1471,7 @@ dependencies = [
  "phai-ipc",
  "phai-json",
  "phai-print",
+ "phai-qr",
  "phai-surface",
  "phai-sys",
  "phai-wayland",
@@ -1562,6 +1563,7 @@ name = "phai-init"
 version = "1.0.0"
 dependencies = [
  "phai-initramfs",
+ "phai-luks",
 ]
 
 [[package]]
@@ -1571,6 +1573,7 @@ dependencies = [
  "phai-gzip",
  "phai-input",
  "phai-luks",
+ "phai-tpm",
 ]
 
 [[package]]
@@ -1605,6 +1608,7 @@ dependencies = [
  "phai-crypto",
  "phai-json",
  "phai-sys",
+ "phai-tpm",
 ]
 
 [[package]]
@@ -1629,6 +1633,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "phai-qr"
+version = "1.0.0"
+
+[[package]]
 name = "phai-sample"
 version = "0.2.27"
 dependencies = [
@@ -1648,7 +1656,7 @@ dependencies = [
 
 [[package]]
 name = "phai-sql"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -1720,6 +1728,14 @@ name = "phai-tls"
 version = "1.0.0"
 dependencies = [
  "phai-crypto",
+]
+
+[[package]]
+name = "phai-tpm"
+version = "1.0.0"
+dependencies = [
+ "phai-crypto",
+ "phai-sys",
 ]
 
 [[package]]
