@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/phai-chart", "crates/phai-counter", "crates/phai-theme", "crates/phai-gpu", "crates/phai-webview", "crates/phai-surface", "crates/phai-icon", "crates/phai-gzip", "crates/phai-av1", "crates/phai-image", "crates/phai-ui", "crates/phai-form", "crates/phai-design", "crates/phai-editor", "crates/phai-debug", "crates/phai-data", "crates/phai-pack", "crates/phai-web", "crates/phai-ui-os", "crates/phai-update", "apps/setup", "apps/gallery", "apps/studio", "apps/sample", "apps/webapp"]
+members = ["crates/phai-chart", "crates/phai-counter", "crates/phai-theme", "crates/phai-gpu", "crates/phai-webview", "crates/phai-surface", "crates/phai-icon", "crates/phai-gzip", "crates/phai-av1", "crates/phai-hevc", "crates/phai-image", "crates/phai-ui", "crates/phai-form", "crates/phai-design", "crates/phai-editor", "crates/phai-debug", "crates/phai-data", "crates/phai-pack", "crates/phai-web", "crates/phai-ui-os", "crates/phai-update", "apps/setup", "apps/gallery", "apps/studio", "apps/sample", "apps/webapp"]
 
 [workspace.package]
 version = "0.2.27"
@@ -25,6 +25,10 @@ opt-level = 3
 # AV1 unoptimized is many times slower: its conformance vectors in a debug test (as phai-os's
 # phai-video was in release).
 [profile.dev.package.phai-av1]
+opt-level = 3
+
+# H.265 the same: its conformance streams and HEIC tests in a debug build.
+[profile.dev.package.phai-hevc]
 opt-level = 3
 
 [profile.release]

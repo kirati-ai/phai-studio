@@ -1534,6 +1534,10 @@ name = "phai-gzip"
 version = "0.2.27"
 
 [[package]]
+name = "phai-hevc"
+version = "0.2.27"
+
+[[package]]
 name = "phai-http"
 version = "1.0.0"
 
