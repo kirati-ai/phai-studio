@@ -804,21 +804,38 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             lanes: lanes_axis(style),
         });
         self.place(gi, style.grid_auto_flow().column, style.grid_auto_flow().dense);
-        // Subgrids among the items (not yet in a grid lanes container: an item placed there
-        // finds its tracks only as the lanes fill, so it is laid out as a grid of its own).
-        let n_sub = if self.g[gi].lanes.is_some() { 0 } else { self.g[gi].items.len() };
-        for i in 0..n_sub {
+        // Subgrids among the items. In a grid lanes container (css-grid-3 §3.2) only the grid
+        // axis can be shared, and only by an item placed there (its tracks are known before the
+        // lanes fill; an automatic one finds them only as the lanes fill, so it is laid out as a
+        // grid of its own); the stacking axis is not subgridded (the subgrid sizes it itself).
+        // A grid lanes subgrid is laid out as a container of its own too.
+        let lanes = self.g[gi].lanes;
+        for i in 0..self.g[gi].items.len() {
             let it = self.g[gi].items[i].clone();
             if it.text.is_some() {
                 continue;
             }
             let cs = tree.style(it.id);
-            let own = subgrid_axes(cs);
+            let mut own = subgrid_axes(cs);
             if !own[0] && !own[1] {
                 continue;
             }
             let cwm = cs.writing_mode();
             let orth = cwm.is_orthogonal_to(wm);
+            if let Some(ga) = lanes {
+                if it.lane.is_some() || lanes_axis(cs).is_some() {
+                    continue;
+                }
+                for k in 0..2 {
+                    let a = if orth { 1 - k } else { k };
+                    if a != ga {
+                        own[k] = false;
+                    }
+                }
+                if !own[0] && !own[1] {
+                    continue;
+                }
+            }
             let mut cmap = [COL, ROW];
             let mut crev = [false, false];
             let mut csub: [Option<ParentAxis>; 2] = [None, None];
@@ -2444,6 +2461,19 @@ impl<'t, S: StyleSource> Grids<'t, S> {
     /// are of `inline`, the area's inline size: "Percentage margins and paddings on grid items,
     /// like those on block boxes, are resolved against the inline size of their containing
     /// block" (css-grid-2 §6.2), the grid area (§6.1), whichever axis is stretched.
+    /// The size that fills `area` in axis `k`, less the margins, at least the border and
+    /// padding, with no min or max size (a subgrid in its subgridded axis, css-grid-2 §9).
+    fn stretch_fill(&self, st: &S, wm: WritingMode, area: Au, inline: Au, k: usize) -> Au {
+        let bm = BoxModel::resolve(st, wm, Some(inline));
+        let (ms, me, bp) = if k == COL {
+            (LogicalSide::InlineStart, LogicalSide::InlineEnd, bm.border_padding_inline())
+        } else {
+            (LogicalSide::BlockStart, LogicalSide::BlockEnd, bm.border_padding_block())
+        };
+        let m = bm.margin.get(ms).unwrap_or_default() + bm.margin.get(me).unwrap_or_default();
+        (area - m).max(bp)
+    }
+
     fn stretch_target(&self, st: &S, wm: WritingMode, area: Au, inline: Au, k: usize) -> Au {
         let bm = BoxModel::resolve(st, wm, Some(inline));
         let sizing = LogicalSizing::from_style(st, wm);
@@ -3386,9 +3416,18 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                 }
                 continue;
             }
+            // In a subgridded axis min and max sizes are ignored too ("any specified
+            // width/height constraints"; WPT subgrid-stretch: max-height, min-width...).
+            let fill = |area: Au| {
+                if self.g[c].is_subgridded(k) {
+                    self.stretch_fill(st, wm, area, area_i, a)
+                } else {
+                    self.stretch_target(st, wm, area, area_i, a)
+                }
+            };
             match (a, area_b) {
-                (COL, _) => ov.inline = Some(self.stretch_target(st, wm, area_i, area_i, COL)),
-                (_, Some(b)) => ov.block = Some(self.stretch_target(st, wm, b, area_i, ROW)),
+                (COL, _) => ov.inline = Some(fill(area_i)),
+                (_, Some(b)) => ov.block = Some(fill(b)),
                 _ => {}
             }
         }

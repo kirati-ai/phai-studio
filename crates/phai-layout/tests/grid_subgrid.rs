@@ -195,6 +195,24 @@ fn subgrid_ignores_its_own_width() {
 }
 
 #[test]
+fn subgrid_ignores_its_min_and_max_sizes() {
+    // "... as are any specified width/height constraints" (WPT subgrid-stretch): min and max
+    // sizes too, in the subgridded axis only.
+    let mut t = T::root();
+    let c = t.add(t.root, g(&[tp(100), tp(100)], &[tp(100)]));
+    let s1 = t.add(c, at(Style { max_width: Size::px(50), max_height: Size::px(40), ..sub_cols(vec![]) }, 1, 3, 1, 2));
+    let l = t.layout800();
+    // Columns subgridded: max-width ignored; rows not: max-height holds.
+    assert_eq!((l.r(s1).2, l.r(s1).3), (200.0, 40.0));
+    let mut t2 = T::root();
+    let c2 = t2.add(t2.root, g(&[tp(100)], &[tp(100)]));
+    let s2 = t2.add(c2, Style { min_height: Size::px(150), min_width: Size::px(150), ..sub_rows() });
+    let l2 = t2.layout800();
+    // Rows subgridded: min-height ignored; columns not: min-width holds.
+    assert_eq!((l2.r(s2).2, l2.r(s2).3), (150.0, 100.0));
+}
+
+#[test]
 fn subgrid_without_a_parent_grid_is_a_plain_grid() {
     let mut t = T::root();
     let s = t.add(t.root, sub_cols(vec![]));

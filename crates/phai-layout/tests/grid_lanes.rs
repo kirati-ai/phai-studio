@@ -142,3 +142,26 @@ fn ten_thousand_items_in_twelve_lanes() {
     assert!(l.r(c).3 > 0.0);
     assert_eq!(l.r(k[0]).2, 50.0);
 }
+
+fn sub_cols() -> Style {
+    Style { grid_template_columns: GridTemplate::subgrid(vec![]), ..grid() }
+}
+
+#[test]
+fn a_placed_subgrid_takes_the_lanes_tracks() {
+    // css-grid-3 §3.2: a subgrid placed in the grid axis takes the parent's columns, and its
+    // items size them (columns `auto auto auto`, start). Column 1 holds a 30-wide item; the
+    // subgrid spans 2 / 4 with items 50 and 70 wide: the columns are 30, 50, 70.
+    let mut t = T::root();
+    let c = t.add(t.root, jc(lanes(&[AUTO, AUTO, AUTO]), ContentPosition::Start));
+    let a = t.add(c, at(sized(30, 20), 1, 2, 0, 0));
+    let s = t.add(c, at(sub_cols(), 2, 4, 0, 0));
+    let x = t.add(s, sized(50, 10));
+    let y = t.add(s, sized(70, 15));
+    let l = t.layout800();
+    assert_eq!(rect(&l, a), (0.0, 0.0, 30.0, 20.0));
+    // The subgrid covers columns 2 and 3 (120 wide), at the top of its lanes (both at 0).
+    assert_eq!(rect(&l, s), (30.0, 0.0, 120.0, 15.0));
+    assert_eq!((l.r(x).0, l.r(x).2), (30.0, 50.0));
+    assert_eq!((l.r(y).0, l.r(y).2), (80.0, 70.0));
+}
