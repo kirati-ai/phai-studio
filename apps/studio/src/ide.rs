@@ -312,6 +312,33 @@ const EXCEPTIONS: [(u32, &str); 6] = [
 static DESIGN_TEST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 const BAND_STANDARD: u32 = 1;
 const BAND_LAYOUT: u32 = 2;
+
+/// A tray kept before the bars shared one row ("id:row:width,..."): the Layout bar's own row joined
+/// to the row above it. Every other band, and a part that is not three numbers, is left as it was.
+fn one_row(kept: &str) -> String {
+    kept.split(',')
+        .map(|part| {
+            let f: Vec<&str> = part.split(':').collect();
+            match f[..] {
+                [id, "1", width] if id.trim().parse() == Ok(BAND_LAYOUT) => format!("{id}:0:{width}"),
+                _ => part.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+#[cfg(test)]
+mod one_row_tests {
+    #[test]
+    fn the_layout_bar_joins_the_standard_bars_row() {
+        assert_eq!(super::one_row("1:0:520,2:1:610,3:0:300"), "1:0:520,2:0:610,3:0:300");
+        // Already one row, another band on a row of its own, or a broken part: unchanged.
+        assert_eq!(super::one_row("1:0:520,2:0:610"), "1:0:520,2:0:610");
+        assert_eq!(super::one_row("2:0:610,1:1:520"), "2:0:610,1:1:520");
+        assert_eq!(super::one_row("2:1,x,"), "2:1,x,");
+    }
+}
 /// The timer that slides an auto-hidden pane back once the pointer and focus have left it.
 const TIMER_SLIDE: usize = 7301;
 /// Diagnostic Tools' samples, twice a second while a program runs.
@@ -11688,7 +11715,7 @@ extern "system" fn proc_(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         wm::WM_DESTROY => {
             s.stop();
             remember_setting("editor_font_pt", &phai_editor::view::font_size().to_string());
-            remember_setting("toolbars", &win::rebar_layout(s.rebar));
+            remember_setting("toolbar_rows", &win::rebar_layout(s.rebar));
             unsafe { wm::PostQuitMessage(0) };
             LRESULT(0)
         }
@@ -12087,13 +12114,18 @@ fn run_ide(args: Vec<String>) {
         let toolbar = win::toolbar(rebar, ID_TOOLBAR, &toolbar_items());
         let layout_bar = win::toolbar(rebar, ID_LAYOUT_BAR, &layout_items());
         win::rebar_add(rebar, toolbar, BAND_STANDARD, false);
-        win::rebar_add(rebar, layout_bar, BAND_LAYOUT, true);
+        // One row: the Layout bar beside the Standard bar; a window too narrow for both keeps the
+        // rest of each behind its ».
+        win::rebar_add(rebar, layout_bar, BAND_LAYOUT, false);
         // The Debug bar, as Visual Studio's: it shows while a program is being debugged.
         let debug_bar = win::toolbar(rebar, ID_DEBUG_BAR, &debug_items());
         win::rebar_add(rebar, debug_bar, BAND_DEBUG, false);
         wm::SendMessageW(rebar, 0x0423 /* RB_SHOWBAND */, Some(WPARAM(2)), Some(LPARAM(0)));
         // Where the bars were dragged to last time: their order, rows and widths.
-        if let Some(kept) = setting("toolbars") {
+        // Kept as "toolbar_rows" since the bars share one row; a layout kept before under "toolbars"
+        // had the Layout bar on a row of its own by default, so it comes back with that row joined.
+        let own = setting("toolbar_rows");
+        if let Some(kept) = own.clone().or_else(|| setting("toolbars").map(|k| one_row(&k))) {
             win::rebar_restore(rebar, &kept);
         }
         // The Debug / Release box lies over the room the Standard bar keeps for it.
@@ -12614,6 +12646,15 @@ fn run_ide(args: Vec<String>) {
         // Studio fills the screen, as Visual Studio does.
         win::show_maximized(hwnd);
         s.layout.apply(hwnd);
+        // Not laid out by hand yet: the Standard bar takes its whole width, the Layout bar the rest of
+        // the row (else the row is shared by halves and the Standard bar's last buttons hide behind »).
+        // Once the window has its size: before, the tray has no width to give.
+        if own.is_none() {
+            let at = wm::SendMessageW(s.rebar, 0x0410 /* RB_IDTOINDEX */, Some(WPARAM(BAND_STANDARD as usize)), None).0;
+            if at >= 0 {
+                wm::SendMessageW(s.rebar, 0x041F /* RB_MAXIMIZEBAND */, Some(WPARAM(at as usize)), Some(LPARAM(1)));
+            }
+        }
         s.rebuild();
         s.refresh_props();
         if s.nothing {
