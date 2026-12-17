@@ -14,15 +14,17 @@
 //!
 //! Sizes and positions are solved in the containing block's writing mode, axis by axis
 //! (css-position-3 §4: "the inset-modified containing block"); `left`/`right`/`top`/`bottom`
-//! are mapped to its logical sides first. TODO: `position: sticky` (out of scope: laid out as
-//! static, but it is a containing block); anchor positioning; `align-self`/`justify-self` on
-//! positioned boxes (normal alignment only); the stretch of an orthogonal box's own inline
-//! size between two insets.
+//! are mapped to its logical sides first. `position: sticky` is laid out where a static
+//! box would be and is a containing block of absolute boxes; its offset depends on the scroll
+//! position, so it is found when the page is drawn or scrolled, by `sticky_offset` (§3.4).
+//! Not yet: anchor positioning (css-anchor-position-1); the static-position rectangle's
+//! alignment for `center` and `end` with both insets auto (§4.1); the stretch of an orthogonal
+//! box's own inline size between two insets.
 
 use crate::block::{layout_block_level, layout_overridden, resolve_block_constraints, solve_inline_margins, SizeOverride};
 use crate::constraint::{ConstraintSpace, InlineSizing};
 use crate::fragment::ChildFragment;
-use crate::geom::{Au, LogicalRect, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalRect, PhysicalSize, WritingMode};
+use crate::geom::{Au, LogicalRect, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize, WritingMode};
 use crate::sizing::{clamp, used_aspect_ratio, BoxModel, LogicalSizing};
 use crate::style::{AlignSafety, SelfAlignment, SelfPosition, StyleSource, Position};
 use crate::tree::{BoxTree, NodeId, NodeKind};
@@ -441,4 +443,89 @@ pub(crate) fn finish_box<S: StyleSource>(
         entries
     };
     *node.out_of_flow.borrow_mut() = up;
+}
+
+/// What sticky positioning needs of a box (css-position-3 §3.4), all in one coordinate space
+/// (the scroll container's content at its current scroll position, for one), physical.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct StickyInput {
+    /// The box's border box where layout put it.
+    pub border_box: PhysicalRect,
+    /// Its used margins.
+    pub margin: PhysicalSides<Au>,
+    /// Its containing block (the content box of its nearest block container).
+    pub containing_block: PhysicalRect,
+    /// The scrollport of its nearest scroll container (the viewport's when there is none).
+    pub scrollport: PhysicalRect,
+    /// `top`, `right`, `bottom`, `left` resolved (percentages against the scrollport's size),
+    /// `None` for `auto`.
+    pub inset: PhysicalSides<Option<Au>>,
+    /// The containing block's writing mode: which edge is the end one.
+    pub cb_writing_mode: WritingMode,
+}
+
+/// How far a sticky box is shifted from where layout put it (css-position-3 §3.4): for each
+/// side whose inset is not `auto`, "if the corresponding border edge of the box would be
+/// outside the corresponding edge of the sticky view rectangle, then the box must be visually
+/// shifted ... to be inward of that sticky view rectangle edge, insofar as it can while its
+/// position box remains contained within its containing block". The sticky view rectangle is
+/// the scrollport less the insets (`auto` as zero when the other is given); if it is smaller
+/// than the border box, its end edge moves out. Where two opposite sides both push, the top and
+/// the left are applied last and win (as browsers do). Constant time.
+pub fn sticky_offset(i: &StickyInput) -> PhysicalPoint {
+    let b = i.border_box;
+    let x = sticky_axis(
+        (b.x(), b.x() + b.width()),
+        (i.margin.left, i.margin.right),
+        (i.containing_block.x(), i.containing_block.x() + i.containing_block.width()),
+        (i.scrollport.x(), i.scrollport.x() + i.scrollport.width()),
+        (i.inset.left, i.inset.right),
+        start_at_min(i.cb_writing_mode, true),
+    );
+    let y = sticky_axis(
+        (b.y(), b.y() + b.height()),
+        (i.margin.top, i.margin.bottom),
+        (i.containing_block.y(), i.containing_block.y() + i.containing_block.height()),
+        (i.scrollport.y(), i.scrollport.y() + i.scrollport.height()),
+        (i.inset.top, i.inset.bottom),
+        start_at_min(i.cb_writing_mode, false),
+    );
+    PhysicalPoint::new(x, y)
+}
+
+/// One physical axis of `sticky_offset`: (min, max) edges of the border box, margins, the
+/// containing block, the scrollport, and the insets at the min and max sides; `end_at_max`:
+/// the containing block's end edge is the max one.
+fn sticky_axis(border: (Au, Au), margin: (Au, Au), cb: (Au, Au), port: (Au, Au), inset: (Option<Au>, Option<Au>), end_at_max: bool) -> Au {
+    if inset.0.is_none() && inset.1.is_none() {
+        return Au::ZERO;
+    }
+    let size = border.1 - border.0;
+    let mut view = (port.0 + inset.0.unwrap_or_default(), port.1 - inset.1.unwrap_or_default());
+    if view.1 - view.0 < size {
+        if end_at_max {
+            view.1 = view.0 + size;
+        } else {
+            view.0 = view.1 - size;
+        }
+    }
+    // The position box: the margin box, a margin that reaches past the containing block
+    // counting only as far as its edge ("for any side for which the distance between its margin
+    // edge and the corresponding edge of its containing block is less than its corresponding
+    // margin, that distance is used": the room between the border edge and the containing
+    // block's, so a margin already outside never holds the box back).
+    let m0 = margin.0.min((border.0 - cb.0).max(Au::ZERO)).max(Au::ZERO);
+    let m1 = margin.1.min((cb.1 - border.1).max(Au::ZERO)).max(Au::ZERO);
+    let pos = (border.0 - m0, border.1 + m1);
+    let mut shift = Au::ZERO;
+    if inset.1.is_some() && border.1 > view.1 {
+        // Up (or left), no further than the containing block's min edge allows.
+        let room = (cb.0 - pos.0).min(Au::ZERO);
+        shift = (view.1 - border.1).max(room);
+    }
+    if inset.0.is_some() && border.0 + shift < view.0 {
+        let room = (cb.1 - pos.1).max(Au::ZERO);
+        shift = (view.0 - border.0).min(room).max(shift);
+    }
+    shift
 }

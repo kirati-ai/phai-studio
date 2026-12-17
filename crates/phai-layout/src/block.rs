@@ -119,6 +119,29 @@ pub(crate) fn layout_in_flow<S: StyleSource>(
     env: &mut FlowEnv,
 ) -> LayoutResult {
     let node = tree.node(id);
+    if node.foreign && matches!(node.kind, NodeKind::Container) && !establishes_bfc(&node.style, space) {
+        // The host's block container in this formatting context (host.rs): its layout
+        // depends on the floats, so it is kept only where there are none.
+        let empty = env.ctx.is_empty();
+        if empty && node.reusable.get() {
+            if let Some(kept) = node.cache.get(space, &node.out_of_flow) {
+                // Its position is settled as a laid-out one's would be.
+                let margin_bs = BoxModel::resolve(&node.style, space.writing_mode, space.percentage_inline).margin.block_start;
+                env.ctx.resolve(env.pos.border_top(CollapsedMargin::new(margin_bs.unwrap_or_default())));
+                return kept;
+            }
+        }
+        tree.layouts_done.set(tree.layouts_done.get() + 1);
+        let added = env.ctx.added();
+        let result = crate::host::layout_foreign_in_flow(tree, id, space, env);
+        let free = empty && env.ctx.added() == added;
+        node.float_free.set(env.ctx.added() == added);
+        if free {
+            node.cache.store(*space, result.clone(), &node.out_of_flow);
+        }
+        node.reusable.set(free);
+        return result;
+    }
     if !matches!(node.kind, NodeKind::Container) || node.foreign || establishes_bfc(&node.style, space) {
         return layout_block_level(tree, id, space);
     }

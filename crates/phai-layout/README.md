@@ -16,7 +16,18 @@ and the start of ล4 (block flow and margin collapsing).
 - `cache`: each box's last few results (up to 4, least recently used goes), keyed by the
   constraint space and the size a flex container imposes; `BoxTree::mark_dirty` clears a box
   and its ancestors.
-- `block`: block formatting contexts, widths and heights, margin collapsing.
+- `block`: block formatting contexts, widths and heights, margin collapsing, `align-content`
+  on block containers (css-align-3 §5.4).
+- `float`: floats and clearance (CSS 2.2 §9.5) in bands, O(log n) a float; floats side by side
+  add up in a container's max-content.
+- `positioned`: relative, absolute and fixed boxes (CSS 2.2 §9.3, §10.3.7-§10.6.5,
+  css-position-3 §4: the inset-modified containing block, `justify-self`/`align-self`);
+  `sticky_offset` for sticky boxes (§3.4), found by the painter at a scroll position.
+- `contain`: containment (css-contain-2 §3: size, inline-size, layout, paint, with
+  `contain-intrinsic-*`), and which boxes contain absolute and fixed boxes (a transform, given
+  by the host as `StyleSource::contains_fixed`).
+- `host`: foreign boxes a host lays out itself (`LayoutHost`); a foreign block container in
+  block flow sees the floats around it through `FloatSpace` (`LayoutHost::layout_in_flow`).
 - `flex`: flex layout (css-flexbox-1 §9 as written: base sizes, the automatic minimum, the
   freeze loop in O(n log n), lines, alignment with css-align-3, baselines, intrinsic sizes,
   `visibility: collapse`, the static position of positioned children; fragmentation §10 in
@@ -43,8 +54,9 @@ and the start of ล4 (block flow and margin collapsing).
   nested multicol and multicol across pages as rows of columns). Each column looks only at what
   lies in it: 12,000 items in 4 balanced columns in 0.4 s (debug).
 
-Not yet: floats and clearance, positioned layout, inline and text (ล5).
-Each has a hook and a TODO in `block.rs`.
+Not yet in block flow and positioning (ล4): anchor positioning; the static-position
+rectangle's `center`/`end` alignment for boxes with both insets auto; layout without recursion
+(deep trees need a large stack: `block.rs`).
 
 It is its own Cargo workspace with no dependencies:
 
