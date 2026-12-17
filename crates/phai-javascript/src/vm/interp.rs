@@ -434,7 +434,9 @@ impl Agent {
     pub(crate) fn perform_eval(&mut self, x: Value, direct: bool, strict_caller: bool) -> JsResult<Value> {
         let Value::String(s) = x else { return Ok(x) };
         self.check_native_stack()?;
-        let src = self.heap.to_rust_string(s);
+        let units = self.heap.units_of(s).to_vec();
+        let lone = crate::lone_surrogate_base(&[&units]);
+        let src = crate::source_from_units(&units, lone);
         let realm = self.vm.realm;
         let (outer, var_env, ctx) = if direct {
             let (env, venv) = (self.frame().env, self.frame().var_env);
@@ -461,6 +463,7 @@ impl Agent {
             annex_b: true,
             max_stack_bytes: left.min(384 * 1024),
             eval: ctx,
+            lone_surrogates: lone,
         };
         let program = match crate::parse_script(&src, &opts) {
             Ok(p) => p,
@@ -1725,7 +1728,13 @@ impl Agent {
                     };
                     self.push(v);
                 }
-                Op::RegExp(..) => return Err(self.syntax_error("regular expressions are not there yet (จ5)")),
+                Op::RegExp(a, b) => {
+                    let (Value::String(p), Value::String(f)) = (self.konst(a), self.konst(b)) else {
+                        return Err(self.type_error("a regular expression literal without its text"));
+                    };
+                    let r = crate::builtins::regexp::literal(self, p, f)?;
+                    self.push(r);
+                }
 
                 // ---- names
                 Op::GetName(i) => {

@@ -820,3 +820,60 @@ fn dates() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn regexps() {
+    let cases = [
+        ("/(\\d+)-(?<m>\\d+)/.exec('on 2026-12').slice(1).concat(/(\\d+)-(?<m>\\d+)/.exec('2026-12').groups.m).join()", "2026,12,12"),
+        ("'a1b22c333'.replace(/\\d+/g, function (m) { return '[' + m.length + ']' })", "a[1]b[2]c[3]"),
+        ("'2026-12-17'.replace(/(?<y>\\d+)-(?<m>\\d+)-(?<d>\\d+)/, '$<d>/$<m>/$<y>')", "17/12/2026"),
+        ("'a, b,c'.split(/\\s*,\\s*/).join('|')", "a|b|c"),
+        ("Array.from('x1y2'.matchAll(/\\d/g), function (m) { return m.index }).join()", "1,3"),
+        ("/^[\\w.]+@\\w+\\.th$/i.test('Rung@Monrak.TH')", "true"),
+        ("/(?<=\\$)\\d+(?!\\d)/.exec('cost $42')[0]", "42"),
+        ("/\\u{1F600}/u.test('\\u{1F600}') && /^.$/u.test('\\u{1F600}') && !/^.$/.test('\\u{1F600}')", "true"),
+        ("/a/d.exec('xa').indices[0].join()", "1,2"),
+        ("/(b)/.exec('abc'); RegExp.$1 + RegExp.leftContext + RegExp['$\\'']", "bac"),
+        ("RegExp.escape('1.5+x')", "\\x31\\.5\\+x"),
+        ("String(/a\\/b/) + new RegExp('/').source", "/a\\/b/\\/"),
+        ("var r = /a/g; r.lastIndex = 5; [r.test('aaa'), r.lastIndex].join()", "false,0"),
+        ("new RegExp('(').source", "throw: SyntaxError: Invalid regular expression: missing )"),
+    ];
+    // A pattern that would backtrack for ever stops at the limit, as a RangeError.
+    let mut a = Agent::new();
+    a.regex_step_limit = 2_000_000;
+    assert_eq!(run_in(&mut a, "try { /(a+)+b/.test('a'.repeat(40)) } catch (e) { e.name }"), "RangeError");
+    for (src, want) in cases {
+        let got = run(src);
+        if want.starts_with("throw: SyntaxError") {
+            assert!(got.starts_with("throw: SyntaxError"), "{src}: {got}");
+        } else {
+            assert_eq!(got, want, "{src}");
+        }
+    }
+}
+
+#[test]
+fn regexp_long_strings() {
+    // Many matches over a long string, and empty matches through matchAll: each exec reads the
+    // string in place, so this stays linear (it was a copy of the whole string per match).
+    // A copy per match would be 2e5 x 4e5 units here: it would not end in time.
+    let src = "var s = 'ab'.repeat(200000); \
+               [s.replace(/a/g, '').length, Array.from('xyz'.repeat(20000).matchAll(/(?:)/g)).length, \
+               '\\u0e01\\u0e02'.repeat(1000).match(/\\u0e02/g).length].join()";
+    let t = std::time::Instant::now();
+    assert_eq!(run(src), "200000,60001,1000");
+    assert!(t.elapsed().as_secs() < 60, "{:?}", t.elapsed());
+}
+
+#[test]
+fn string_methods_in_place() {
+    // A loop of charCodeAt / indexOf from a position / startsWith on a long string reads the
+    // string in place: a copy per call would be 2e4 x 3e6 units here.
+    let src = "var s = 'ab\\u0e01'.repeat(1000000); var L = 'abc'.repeat(1000000); var h = 0, k = 0, p = 0; \
+               for (var i = 0; i < 20000; i++) { h += s.charCodeAt(i) + L.charCodeAt(i); if (s.startsWith('\\u0e01', i)) k++; p = L.indexOf('c', p) + 1; } \
+               [h, k, p, s.lastIndexOf('a'), L.indexOf('\\u0e01'), s.codePointAt(2), L.at(-1), s.charAt(1)].join()";
+    let t = std::time::Instant::now();
+    assert_eq!(run(src), "27157674,6666,60000,2999997,-1,3585,c,b");
+    assert!(t.elapsed().as_secs() < 60, "{:?}", t.elapsed());
+}

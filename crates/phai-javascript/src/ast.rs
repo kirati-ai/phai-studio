@@ -422,7 +422,7 @@ pub struct TemplatePart {
     /// TV; `None` when the part has a NotEscapeSequence (allowed only in tagged templates).
     pub cooked: Option<JsStr>,
     /// TRV
-    pub raw: Box<str>,
+    pub raw: JsStr,
     pub span: Span,
 }
 
@@ -449,7 +449,7 @@ pub enum ExprKind {
     BigInt(Box<str>, u32),
     Str(JsStr),
     RegExp {
-        pattern: Box<str>,
+        pattern: JsStr,
         flags: Box<str>,
     },
     Template(Template),

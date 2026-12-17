@@ -866,7 +866,7 @@ impl<'a> Parser<'a> {
                     _ => unreachable!(),
                 };
                 // 13.2.7.2 IsValidRegularExpressionLiteral
-                if let Err(msg) = crate::regexp::validate_regexp_literal(&body, &flags, self.annex_b) {
+                if let Err(msg) = crate::regexp::validate_pattern(&body, &flags, self.annex_b) {
                     return Err(SyntaxError::new(format!("invalid regular expression: {}", msg), t.span));
                 }
                 Ok(Expr { kind: ExprKind::RegExp { pattern: body, flags }, span: t.span })

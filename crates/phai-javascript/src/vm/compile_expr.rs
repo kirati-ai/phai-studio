@@ -118,7 +118,12 @@ impl<'h> Builder<'h> {
                 let c = self.str_const(s);
                 self.emit(Op::Const(c));
             }
-            ExprKind::RegExp { .. } => return unsupported("regular expression literals (จ5)"),
+            ExprKind::RegExp { pattern, flags } => {
+                // A new RegExp object each evaluation (13.2.7.3); the text was checked when parsed.
+                let f: Vec<u16> = flags.encode_utf16().collect();
+                let (a, b) = (self.str_const(pattern), self.str_const(&f));
+                self.emit(Op::RegExp(a, b));
+            }
             ExprKind::Template(t) => self.template(t)?,
             ExprKind::TaggedTemplate { tag, quasi } => {
                 // 13.3.11: the tag is called as a call's callee is (its `this` kept), with the
@@ -129,7 +134,7 @@ impl<'h> Builder<'h> {
                     .iter()
                     .map(|q| {
                         let cooked = q.cooked.as_deref().map(|c| self.str_const(c));
-                        (cooked, self.name_const(&q.raw))
+                        (cooked, self.str_const(&q.raw))
                     })
                     .collect();
                 self.templates.push(parts);

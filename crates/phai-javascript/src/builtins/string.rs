@@ -18,7 +18,7 @@ use crate::runtime::gc::{ObjRef, StrRef};
 use crate::runtime::number::is_str_whitespace;
 use crate::runtime::object::PropValue;
 use crate::runtime::shape::Attrs;
-use crate::runtime::string::MAX_STRING_LENGTH;
+use crate::runtime::string::{Units, MAX_STRING_LENGTH};
 use crate::runtime::value::{PropertyKey, Value};
 
 fn arg(args: &[Value], i: usize) -> Value {
@@ -58,6 +58,45 @@ fn arg_units(agent: &mut Agent, v: Value) -> JsResult<Vec<u16>> {
     Ok(units(agent, s))
 }
 
+// In-place reading of a string's units, as the heap keeps them (Latin-1 or UTF-16): the
+// methods a loop calls once per place (charCodeAt, indexOf from a position, startsWith at a
+// position...) never copy the whole string, or such a loop would be quadratic.
+
+fn unit_at(agent: &mut Agent, s: StrRef, i: usize) -> u16 {
+    match agent.heap.units_of(s) {
+        Units::Latin1(b) => b[i] as u16,
+        Units::Utf16(u) => u[i],
+    }
+}
+
+/// A needle narrowed to Latin-1, or None when a unit of it is past 0xFF (so it is in no
+/// Latin-1 string).
+fn narrow(needle: &[u16]) -> Option<Vec<u8>> {
+    needle.iter().map(|&c| u8::try_from(c).ok()).collect()
+}
+
+fn index_of_in(agent: &mut Agent, s: StrRef, needle: &[u16], from: usize) -> Option<usize> {
+    match agent.heap.units_of(s) {
+        Units::Utf16(u) => index_of(u, needle, from),
+        Units::Latin1(b) => index_of(b, &narrow(needle)?, from),
+    }
+}
+
+fn last_index_of_in(agent: &mut Agent, s: StrRef, needle: &[u16], start: usize) -> Option<usize> {
+    match agent.heap.units_of(s) {
+        Units::Utf16(u) => last_index_of_units(u, needle, start),
+        Units::Latin1(b) => last_index_of_units(b, &narrow(needle)?, start),
+    }
+}
+
+/// Whether `needle` is at `at` (which with the needle's length must be in range).
+fn region_eq(agent: &mut Agent, s: StrRef, at: usize, needle: &[u16]) -> bool {
+    match agent.heap.units_of(s) {
+        Units::Utf16(u) => u[at..at + needle.len()] == *needle,
+        Units::Latin1(b) => b[at..at + needle.len()].iter().zip(needle).all(|(&x, &y)| x as u16 == y),
+    }
+}
+
 /// An integer (from ToIntegerOrInfinity) clamped to 0..=len.
 fn clamp(n: f64, len: usize) -> usize {
     if n <= 0.0 {
@@ -71,7 +110,7 @@ fn clamp(n: f64, len: usize) -> usize {
 
 /// StringIndexOf (6.1.4.1): the first place at or after `from` where `needle` is, in time
 /// linear in the lengths.
-pub(crate) fn index_of(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
+pub(crate) fn index_of<T: Copy + PartialEq>(hay: &[T], needle: &[T], from: usize) -> Option<usize> {
     let (n, m) = (hay.len(), needle.len());
     if m == 0 {
         return (from <= n).then_some(from);
@@ -119,27 +158,25 @@ pub(crate) fn index_of(hay: &[u16], needle: &[u16], from: usize) -> Option<usize
 }
 
 /// The last place at or before `start` where `needle` is (linear, as [`index_of`]).
-fn last_index_of_units(hay: &[u16], needle: &[u16], start: usize) -> Option<usize> {
+fn last_index_of_units<T: Copy + PartialEq>(hay: &[T], needle: &[T], start: usize) -> Option<usize> {
     let m = needle.len();
     if m > hay.len() {
         return None;
     }
     let start = start.min(hay.len() - m);
+    if m <= 16 {
+        // Short needles: read backward in place (a loop of lastIndexOf from the end stays linear).
+        return (0..=start).rev().find(|&i| hay[i..i + m] == *needle);
+    }
     // Searching the reversed text from its end: the first hit there is the last one here.
-    let rh: Vec<u16> = hay[..start + m].iter().rev().copied().collect();
-    let rn: Vec<u16> = needle.iter().rev().copied().collect();
+    let rh: Vec<T> = hay[..start + m].iter().rev().copied().collect();
+    let rn: Vec<T> = needle.iter().rev().copied().collect();
     index_of(&rh, &rn, 0).map(|i| start + m - (i + m))
 }
 
-/// IsRegExp (7.2.6): an object whose @@match says so (no RegExp objects yet: จ5).
+/// IsRegExp (7.2.6).
 fn is_regexp(agent: &mut Agent, v: Value) -> JsResult<bool> {
-    let Value::Object(o) = v else { return Ok(false) };
-    let km = PropertyKey::Symbol(agent.symbols.match_);
-    let m = agent.get_prop(o, km)?;
-    if !m.is_undefined() {
-        return Ok(agent.to_boolean(m));
-    }
-    Ok(false)
+    super::regexp::is_regexp(agent, v)
 }
 
 fn no_regexp(agent: &mut Agent, v: Value, name: &str) -> JsResult<()> {
@@ -232,31 +269,34 @@ fn raw(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResu
 // ---------------------------------------------------------------------------- reading
 
 fn at(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "at")?;
+    let s = this_str(agent, this, "at")?;
+    let len = agent.heap.str_len(s);
     let r = agent.to_integer_or_infinity(arg(args, 0))?;
-    let k = if r >= 0.0 { r } else { s.len() as f64 + r };
-    if k < 0.0 || k >= s.len() as f64 {
+    let k = if r >= 0.0 { r } else { len as f64 + r };
+    if k < 0.0 || k >= len as f64 {
         return Ok(Value::Undefined);
     }
-    new_str(agent, &s[k as usize..k as usize + 1])
+    let c = unit_at(agent, s, k as usize);
+    new_str(agent, &[c])
 }
 
 fn char_at(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "charAt")?;
+    let s = this_str(agent, this, "charAt")?;
     let p = agent.to_integer_or_infinity(arg(args, 0))?;
-    if p < 0.0 || p >= s.len() as f64 {
+    if p < 0.0 || p >= agent.heap.str_len(s) as f64 {
         return Ok(Value::String(agent.names.empty));
     }
-    new_str(agent, &s[p as usize..p as usize + 1])
+    let c = unit_at(agent, s, p as usize);
+    new_str(agent, &[c])
 }
 
 fn char_code_at(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "charCodeAt")?;
+    let s = this_str(agent, this, "charCodeAt")?;
     let p = agent.to_integer_or_infinity(arg(args, 0))?;
-    if p < 0.0 || p >= s.len() as f64 {
+    if p < 0.0 || p >= agent.heap.str_len(s) as f64 {
         return Ok(Value::Number(f64::NAN));
     }
-    Ok(Value::Number(s[p as usize] as f64))
+    Ok(Value::Number(unit_at(agent, s, p as usize) as f64))
 }
 
 /// CodePointAt (11.1.4): the code point at `i` (a lone surrogate is itself).
@@ -270,12 +310,16 @@ fn code_point_at_units(s: &[u16], i: usize) -> (u32, usize) {
 }
 
 fn code_point_at(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "codePointAt")?;
+    let s = this_str(agent, this, "codePointAt")?;
     let p = agent.to_integer_or_infinity(arg(args, 0))?;
-    if p < 0.0 || p >= s.len() as f64 {
+    let len = agent.heap.str_len(s);
+    if p < 0.0 || p >= len as f64 {
         return Ok(Value::Undefined);
     }
-    Ok(Value::Number(code_point_at_units(&s, p as usize).0 as f64))
+    let i = p as usize;
+    let pair = [unit_at(agent, s, i), if i + 1 < len { unit_at(agent, s, i + 1) } else { 0 }];
+    let n = if i + 1 < len { 2 } else { 1 };
+    Ok(Value::Number(code_point_at_units(&pair[..n], 0).0 as f64))
 }
 
 fn concat(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -290,59 +334,64 @@ fn concat(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> 
 }
 
 fn ends_with(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "endsWith")?;
+    let s = this_str(agent, this, "endsWith")?;
     no_regexp(agent, arg(args, 0), "endsWith")?;
     let search = arg_units(agent, arg(args, 0))?;
+    let len = agent.heap.str_len(s);
     let end = match arg(args, 1) {
-        Value::Undefined => s.len(),
+        Value::Undefined => len,
         v => {
             let p = agent.to_integer_or_infinity(v)?;
-            clamp(p, s.len())
+            clamp(p, len)
         }
     };
     if search.len() > end {
         return Ok(Value::Bool(search.is_empty()));
     }
-    Ok(Value::Bool(s[end - search.len()..end] == *search))
+    Ok(Value::Bool(region_eq(agent, s, end - search.len(), &search)))
 }
 
 fn starts_with(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "startsWith")?;
+    let s = this_str(agent, this, "startsWith")?;
     no_regexp(agent, arg(args, 0), "startsWith")?;
     let search = arg_units(agent, arg(args, 0))?;
     let p = agent.to_integer_or_infinity(arg(args, 1))?;
-    let start = clamp(p, s.len());
-    if start + search.len() > s.len() {
+    let len = agent.heap.str_len(s);
+    let start = clamp(p, len);
+    if start + search.len() > len {
         return Ok(Value::Bool(false));
     }
-    Ok(Value::Bool(s[start..start + search.len()] == *search))
+    Ok(Value::Bool(region_eq(agent, s, start, &search)))
 }
 
 fn includes(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "includes")?;
+    let s = this_str(agent, this, "includes")?;
     no_regexp(agent, arg(args, 0), "includes")?;
     let search = arg_units(agent, arg(args, 0))?;
     let p = agent.to_integer_or_infinity(arg(args, 1))?;
-    Ok(Value::Bool(index_of(&s, &search, clamp(p, s.len())).is_some()))
+    let from = clamp(p, agent.heap.str_len(s));
+    Ok(Value::Bool(index_of_in(agent, s, &search, from).is_some()))
 }
 
 fn index_of_m(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "indexOf")?;
+    let s = this_str(agent, this, "indexOf")?;
     let search = arg_units(agent, arg(args, 0))?;
     let p = agent.to_integer_or_infinity(arg(args, 1))?;
-    Ok(Value::Number(index_of(&s, &search, clamp(p, s.len())).map_or(-1.0, |i| i as f64)))
+    let from = clamp(p, agent.heap.str_len(s));
+    Ok(Value::Number(index_of_in(agent, s, &search, from).map_or(-1.0, |i| i as f64)))
 }
 
 fn last_index_of(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "lastIndexOf")?;
+    let s = this_str(agent, this, "lastIndexOf")?;
     let search = arg_units(agent, arg(args, 0))?;
     let n = agent.to_number(arg(args, 1))?;
     let p = if n.is_nan() { f64::INFINITY } else { crate::runtime::number::to_integer_or_infinity(n) };
-    if search.len() > s.len() {
+    let len = agent.heap.str_len(s);
+    if search.len() > len {
         return Ok(Value::Number(-1.0));
     }
-    let start = clamp(p, s.len() - search.len());
-    Ok(Value::Number(last_index_of_units(&s, &search, start).map_or(-1.0, |i| i as f64)))
+    let start = clamp(p, len - search.len());
+    Ok(Value::Number(last_index_of_in(agent, s, &search, start).map_or(-1.0, |i| i as f64)))
 }
 
 fn is_lone(s: &[u16], i: usize) -> bool {
@@ -826,8 +875,8 @@ fn split(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> J
     Ok(Value::Object(agent.create_array_from_list(&parts)))
 }
 
-/// match / search (22.1.3.13, .22): through the pattern's @@match / @@search; a pattern
-/// that is not such an object would be made a RegExp (จ5).
+/// match / search / matchAll (22.1.3.13, .14, .22): through the pattern's @@match / @@search /
+/// @@matchAll; a pattern that is not such an object is made a RegExp (matchAll's global).
 fn match_via(agent: &mut Agent, this: Value, args: &[Value], name: &str, sym: crate::runtime::gc::SymRef) -> JsResult<Value> {
     if this.is_nullish() {
         return Err(agent.type_error(&format!("String.prototype.{name} called on null or undefined")));
@@ -836,8 +885,10 @@ fn match_via(agent: &mut Agent, this: Value, args: &[Value], name: &str, sym: cr
     if let Some(f) = symbol_method(agent, rx, sym)? {
         return agent.call(f, rx, &[this]);
     }
-    agent.to_string(this)?;
-    Err(agent.abort_unsupported(format!("String.prototype.{name} with a pattern needs RegExp (จ5)")))
+    let s = agent.to_string(this)?;
+    let flags = if name == "matchAll" { agent.string("g") } else { Value::Undefined };
+    let r = super::regexp::regexp_create(agent, rx, flags)?;
+    agent.invoke(r, PropertyKey::Symbol(sym), &[Value::String(s)])
 }
 
 fn match_m(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {

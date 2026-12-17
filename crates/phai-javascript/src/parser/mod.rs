@@ -43,6 +43,9 @@ pub struct ParseOptions {
     /// The code of a direct eval (19.2.1.1 PerformEval steps 4-5): what the code around it
     /// allows. `None` for a script, a module, or an indirect eval.
     pub eval: Option<EvalContext>,
+    /// The source came from UTF-16 with lone surrogates, put at this base by
+    /// `crate::source_from_units`; literals give them back.
+    pub lone_surrogates: Option<u32>,
 }
 
 /// Where a direct eval's code is read: the early errors depend on the function around it.
@@ -62,7 +65,7 @@ pub struct EvalContext {
 
 impl Default for ParseOptions {
     fn default() -> Self {
-        ParseOptions { strict: false, annex_b: true, max_stack_bytes: 384 * 1024, eval: None }
+        ParseOptions { strict: false, annex_b: true, max_stack_bytes: 384 * 1024, eval: None, lone_surrogates: None }
     }
 }
 
@@ -139,6 +142,7 @@ impl<'a> Parser<'a> {
     pub fn new(src: &'a str, module: bool, opts: &ParseOptions) -> Parser<'a> {
         let mut lx = Lexer::new(src);
         lx.html_comments = !module && opts.annex_b;
+        lx.lone_base = opts.lone_surrogates;
         Parser {
             src,
             lx,

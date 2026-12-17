@@ -24,12 +24,38 @@ const MAX_DEPTH: usize = 1000;
 /// yet interpreted) and flags. `annex_b`: use the Annex B.1.2 grammar for patterns without `u`/`v`
 /// (a web browser host: true). Returns a short English message on error.
 pub fn validate_regexp_literal(body: &str, flags: &str, annex_b: bool) -> Result<(), String> {
+    let units: Vec<u16> = body.encode_utf16().collect();
+    validate_pattern(&units, flags, annex_b)
+}
+
+/// 22.2.3.4 ParsePattern: with [+UnicodeMode] the pattern is a sequence of code points (a
+/// lone surrogate stands as itself), else of UTF-16 code units (a character outside the BMP
+/// is then two pattern characters).
+pub fn pattern_chars(units: &[u16], unicode: bool) -> Vec<u32> {
+    if !unicode {
+        return units.iter().map(|&u| u as u32).collect();
+    }
+    let mut out = Vec::with_capacity(units.len());
+    let mut i = 0;
+    while i < units.len() {
+        let c = units[i] as u32;
+        if (0xD800..0xDC00).contains(&c) && i + 1 < units.len() && (0xDC00..0xE000).contains(&(units[i + 1] as u32)) {
+            out.push(0x10000 + ((c - 0xD800) << 10) + (units[i + 1] as u32 - 0xDC00));
+            i += 2;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The early errors of a pattern given as UTF-16 (a RegExp constructor's string, which may
+/// hold lone surrogates) with its flags.
+pub fn validate_pattern(units: &[u16], flags: &str, annex_b: bool) -> Result<(), String> {
     let (u, v) = parse_flags(flags)?;
     let unicode = u || v;
-    // 22.2.3.4 ParsePattern: with [+UnicodeMode] the pattern is a sequence of code points, else
-    // of UTF-16 code units (a character outside the BMP is then two pattern characters).
-    let src: Vec<u32> =
-        if unicode { body.chars().map(|c| c as u32).collect() } else { body.encode_utf16().map(u32::from).collect() };
+    let src = pattern_chars(units, unicode);
     let scan = prescan(&src, v);
     // 22.2.1.1 Pattern: CountLeftCapturingParensWithin(Pattern) must be < 2^32 - 1.
     if scan.captures >= u32::MAX as u64 {
@@ -1152,6 +1178,20 @@ impl<'a> Parser<'a> {
 
 /// Table 67 non-binary property General_Category: every value and alias listed for `gc` in the
 /// Unicode Character Database's PropertyValueAliases.txt (Unicode 17.0.0).
+/// Every `\p{...}` text the early errors let through (for the property tables' test).
+#[cfg(test)]
+pub(crate) fn property_names() -> Vec<String> {
+    let mut v = Vec::new();
+    for g in GENERAL_CATEGORY {
+        v.extend([g.to_string(), format!("gc={g}"), format!("General_Category={g}")]);
+    }
+    for s in SCRIPT {
+        v.extend([format!("sc={s}"), format!("Script={s}"), format!("scx={s}"), format!("Script_Extensions={s}")]);
+    }
+    v.extend(BINARY.iter().chain(BINARY_OF_STRINGS).map(|b| b.to_string()));
+    v
+}
+
 static GENERAL_CATEGORY: &[&str] = &[
     "C",
     "Other",

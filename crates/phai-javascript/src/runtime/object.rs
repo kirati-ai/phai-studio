@@ -131,6 +131,9 @@ pub enum ObjectKind {
     Primitive(Value),
     /// A Date's [[DateValue]] (21.4): a time value, NaN when invalid.
     Date(f64),
+    /// A RegExp's slots (22.2.3.2).
+    RegExp(Box<crate::builtins::regexp::RegExpData>),
+    RegExpStringIter(Box<crate::builtins::regexp::RxIter>),
     /// A generator object (27.5).
     Generator(crate::vm::interp::Generator),
     /// An Async-from-Sync Iterator (27.1.6): its [[SyncIteratorRecord]], a record object.
@@ -249,6 +252,8 @@ impl ObjectData {
             ObjectKind::TypedArray(t) => out.push(t.buffer.0),
             ObjectKind::FinalizationRegistry(r) => r.trace(out),
             ObjectKind::DisposableStack(d) => d.trace(out),
+            ObjectKind::RegExp(d) => d.trace(out),
+            ObjectKind::RegExpStringIter(i) => i.trace(out),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {
                     v.trace(out);

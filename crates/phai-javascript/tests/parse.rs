@@ -128,14 +128,14 @@ fn templates() {
         ExprKind::Template(t) => {
             assert_eq!(t.quasis.len(), 3);
             assert_eq!(t.exprs.len(), 2);
-            assert_eq!(&*t.quasis[1].raw, "c\\n");
+            assert_eq!(String::from_utf16_lossy(&t.quasis[1].raw), "c\\n");
             assert_eq!(t.quasis[1].cooked.as_deref(), Some(&"c\n".encode_utf16().collect::<Vec<_>>()[..]));
         }
         k => panic!("{:?}", k),
     }
     // CR LF is LF in both TV and TRV.
     match &first_expr(&ok("`a\r\nb`")).kind {
-        ExprKind::Template(t) => assert_eq!(&*t.quasis[0].raw, "a\nb"),
+        ExprKind::Template(t) => assert_eq!(String::from_utf16_lossy(&t.quasis[0].raw), "a\nb"),
         k => panic!("{:?}", k),
     }
     // NotEscapeSequence: an error untagged, undefined cooked tagged.
@@ -152,7 +152,7 @@ fn templates() {
 fn regular_expressions() {
     match &first_expr(&ok("/a[/]b/gi")).kind {
         ExprKind::RegExp { pattern, flags } => {
-            assert_eq!(&**pattern, "a[/]b");
+            assert_eq!(String::from_utf16_lossy(pattern), "a[/]b");
             assert_eq!(&**flags, "gi");
         }
         k => panic!("{:?}", k),

@@ -23,6 +23,7 @@ mod from_async;
 mod number_format;
 mod reflect;
 pub mod date;
+pub mod regexp;
 pub mod collections;
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
@@ -467,6 +468,7 @@ pub(crate) fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value]
         Value::Object(o) => match agent.heap.obj(o).kind {
             ObjectKind::Error => "Error",
             ObjectKind::Date(_) => "Date",
+            ObjectKind::RegExp(_) => "RegExp",
             ObjectKind::Primitive(Value::String(_)) => "String",
             ObjectKind::Primitive(Value::Number(_)) => "Number",
             ObjectKind::Primitive(Value::Bool(_)) => "Boolean",
@@ -543,7 +545,16 @@ fn function_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Opti
         Some(Value::String(s)) => agent.heap.to_rust_string(s),
         _ => String::new(),
     };
-    Ok(agent.string(&format!("function {name}() {{ [native code] }}")))
+    // NativeFunction (20.2.3.5): the name is a PropertyName; one made of what no IdentifierName
+    // holds (RegExp's `$&`, `$'`) is written computed, `["$&"]`. Bound functions' "bound f" stay.
+    let (accessor, bare) = match name.split_once(' ') {
+        Some((k @ ("get" | "set"), rest)) => (format!("{k} "), rest.to_string()),
+        _ => (String::new(), name.clone()),
+    };
+    let ident = bare.chars().next().is_none_or(crate::unicode::is_identifier_start)
+        && bare.chars().all(crate::unicode::is_identifier_part);
+    let shown = if ident || bare.starts_with('[') || bare.contains(' ') { bare } else { format!("[{:?}]", bare) };
+    Ok(agent.string(&format!("function {accessor}{shown}() {{ [native code] }}")))
 }
 
 // ---------------------------------------------------------------------------- String (22.1)
@@ -680,9 +691,15 @@ fn async_generator_function_ctor(agent: &mut Agent, _: Value, args: &[Value], nt
 fn create_dynamic_function(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>, kind: &str) -> JsResult<Value> {
     let mut params = Vec::new();
     let mut body = String::new();
-    for (i, &a) in args.iter().enumerate() {
+    let mut texts: Vec<Vec<u16>> = Vec::with_capacity(args.len());
+    for &a in args {
         let s = agent.to_string(a)?;
-        let t = agent.heap.to_rust_string(s);
+        texts.push(agent.heap.units_of(s).to_vec());
+    }
+    let lone = crate::lone_surrogate_base(&texts.iter().map(|t| t.as_slice()).collect::<Vec<_>>());
+    let opts = crate::ParseOptions { lone_surrogates: lone, ..Default::default() };
+    for (i, u) in texts.iter().enumerate() {
+        let t = crate::source_from_units(u, lone);
         if i + 1 == args.len() {
             body = t;
         } else {
@@ -694,7 +711,7 @@ fn create_dynamic_function(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>
     // Each part must parse alone as its own (step 17-19: FormalParameters, FunctionBody), so
     // neither can close the other's brackets or open a comment over them.
     let one_function = |src: &str| -> Option<crate::ast::Program> {
-        let prog = crate::parse_script(src, &crate::ParseOptions::default()).ok()?;
+        let prog = crate::parse_script(src, &opts).ok()?;
         let ok = matches!(prog.body.as_slice(), [s] if matches!(&s.kind,
             crate::ast::StmtKind::Expr { expr: e, .. } if matches!(&e.kind,
                 crate::ast::ExprKind::Paren(inner) if matches!(inner.kind, crate::ast::ExprKind::Function(_)))));
@@ -706,7 +723,7 @@ fn create_dynamic_function(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>
     let prog = if checked { one_function(&whole) } else { None };
     let Some(prog) = prog else {
         // The parser's own message when the whole does not parse.
-        let msg = match crate::parse_script(&whole, &crate::ParseOptions::default()) {
+        let msg = match crate::parse_script(&whole, &opts) {
             Err(e) => e.message,
             Ok(_) => "the parameters or body of a Function do not stand alone".to_string(),
         };
@@ -1121,4 +1138,6 @@ pub fn install(agent: &mut Agent) {
     atomics::install(agent, g);
     uri::install(agent, g);
     weak::install(agent, g);
+    // After %IteratorPrototype%, which its string iterator's prototype inherits.
+    regexp::install(agent, g);
 }

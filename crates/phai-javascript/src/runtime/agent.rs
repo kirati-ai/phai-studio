@@ -117,6 +117,12 @@ pub struct Intrinsics {
     /// %Array% (ArraySpeciesCreate compares another realm's with it).
     pub array_constructor: Option<ObjRef>,
     pub date_prototype: ObjRef,
+    pub regexp_prototype: ObjRef,
+    pub regexp_constructor: Option<ObjRef>,
+    pub regexp_string_iterator_prototype: ObjRef,
+    /// %RegExp%'s legacy static values (Annex B RegExp legacy features), as properties of an
+    /// object no script reaches.
+    pub regexp_legacy: ObjRef,
 }
 
 impl Intrinsics {
@@ -181,7 +187,10 @@ impl Intrinsics {
         v.extend(i.typed_ctors);
         v.extend(i.typed_protos);
         v.push(i.date_prototype);
-        for o in [i.suppressed_error, i.iterator_ctor, i.array_constructor] {
+        v.push(i.regexp_prototype);
+        v.push(i.regexp_string_iterator_prototype);
+        v.push(i.regexp_legacy);
+        for o in [i.suppressed_error, i.iterator_ctor, i.array_constructor, i.regexp_constructor] {
             v.push(o.unwrap_or(i.object_prototype));
         }
         v
@@ -230,6 +239,13 @@ pub struct Agent {
     /// The host's local time zone: the offset in milliseconds for a time value, `is_utc` when
     /// that value is UTC rather than local (21.4.1.25-26). UTC unless the host sets it.
     pub local_tz_offset: fn(f64, bool) -> f64,
+    /// Compiled patterns by source and flags, the latest few (builtins/regexp.rs).
+    pub(crate) regex_cache: Vec<(Vec<u16>, String, std::sync::Arc<crate::regex_engine::Regex>)>,
+    /// Steps one regular expression match may take before it is a RangeError.
+    pub regex_step_limit: u64,
+    /// Each realm's last match positions for RegExp's legacy statics (builtins/regexp.rs);
+    /// None once they are made unusable, no entry before the first match (all "").
+    pub(crate) regexp_legacy_caps: std::collections::HashMap<u16, Option<Vec<i64>>>,
 }
 
 impl Default for Agent {
@@ -326,6 +342,10 @@ fn fresh_realm(heap: &mut Heap, root_shape: ShapeRef) -> (Intrinsics, crate::vm:
         iterator_ctor: None,
         array_constructor: None,
         date_prototype: object_prototype,
+        regexp_prototype: object_prototype,
+        regexp_constructor: None,
+        regexp_string_iterator_prototype: object_prototype,
+        regexp_legacy: object_prototype,
     };
     // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
     let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -411,6 +431,9 @@ impl Agent {
             realms: vec![None],
             realm_index: 0,
             local_tz_offset: crate::builtins::date::utc_offset,
+            regex_cache: Vec::new(),
+            regex_step_limit: crate::regex_engine::MAX_STEPS,
+            regexp_legacy_caps: std::collections::HashMap::new(),
         };
         agent.finish_realm();
         agent

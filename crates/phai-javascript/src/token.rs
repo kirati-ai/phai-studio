@@ -193,9 +193,9 @@ pub enum Value {
     /// The SV of a StringLiteral (12.9.4.2): UTF-16, lone surrogates kept.
     Str(Box<[u16]>),
     /// A template part: TV (`None` when it holds a NotEscapeSequence) and TRV (12.9.6.1).
-    Template { cooked: Option<Box<[u16]>>, raw: Box<str> },
+    Template { cooked: Option<Box<[u16]>>, raw: Box<[u16]> },
     /// A regular expression literal: its body and flags as written (12.9.5).
-    RegExp { body: Box<str>, flags: Box<str> },
+    RegExp { body: Box<[u16]>, flags: Box<str> },
 }
 
 #[derive(Clone, Debug, PartialEq)]

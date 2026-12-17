@@ -24,6 +24,9 @@ pub struct Lexer<'a> {
     /// A token has been read: `-->` at the very start (InputElementHashbangOrRegExp) is a
     /// comment only before the first token.
     seen_token: bool,
+    /// Where the source's lone surrogates were put (`crate::source_from_units`): a code point
+    /// in `base..base + 0x800` stands for the surrogate `0xD800 + (it - base)` in literals.
+    pub lone_base: Option<u32>,
 }
 
 fn err<T>(msg: &str, start: usize, end: usize) -> LResult<T> {
@@ -50,8 +53,25 @@ fn push_cp(out: &mut Vec<u16>, cp: u32) {
 }
 
 impl<'a> Lexer<'a> {
+    /// A character of the source text as UTF-16, a lone surrogate given back as itself.
+    fn push_src(&self, out: &mut Vec<u16>, ch: char) {
+        match self.lone_base {
+            Some(b) if (b..b + 0x800).contains(&(ch as u32)) => out.push(0xD800 + (ch as u32 - b) as u16),
+            _ => push_cp(out, ch as u32),
+        }
+    }
+
+    /// Source text as UTF-16, as `push_src` gives each character.
+    fn units(&self, s: &str) -> Box<[u16]> {
+        let mut v = Vec::with_capacity(s.len());
+        for ch in s.chars() {
+            self.push_src(&mut v, ch);
+        }
+        v.into_boxed_slice()
+    }
+
     pub fn new(src: &'a str) -> Lexer<'a> {
-        Lexer { src, b: src.as_bytes(), pos: 0, html_comments: true, seen_token: false }
+        Lexer { src, b: src.as_bytes(), pos: 0, html_comments: true, seen_token: false, lone_base: None }
     }
 
     pub fn source(&self) -> &'a str {
@@ -660,7 +680,7 @@ impl<'a> Lexer<'a> {
                 _ => {
                     // LS and PS are allowed in string literals (12.9.4, ES2019).
                     let ch = self.peek_char().unwrap();
-                    push_cp(&mut out, ch as u32);
+                    self.push_src(&mut out, ch);
                     self.pos += ch.len_utf8();
                 }
             }
@@ -753,7 +773,7 @@ impl<'a> Lexer<'a> {
             }
             c => {
                 let mut v = Vec::new();
-                push_cp(&mut v, c as u32);
+                self.push_src(&mut v, c);
                 Ok(Escape::Units(v))
             }
         }
@@ -824,7 +844,7 @@ impl<'a> Lexer<'a> {
                 }
                 _ => {
                     let ch = self.peek_char().unwrap();
-                    push_cp(&mut cooked, ch as u32);
+                    self.push_src(&mut cooked, ch);
                     self.pos += ch.len_utf8();
                 }
             }
@@ -835,7 +855,7 @@ impl<'a> Lexer<'a> {
         t.template_error = error;
         t.value = Value::Template {
             cooked: if error.is_some() { None } else { Some(cooked.into_boxed_slice()) },
-            raw: raw.into_boxed_str(),
+            raw: self.units(&raw),
         };
         Ok(t)
     }
@@ -920,7 +940,7 @@ impl<'a> Lexer<'a> {
         }
         let flags = &self.src[flags_start..self.pos];
         let mut t = self.tok(T::RegExp, start, tok.nl_before);
-        t.value = Value::RegExp { body: body.into(), flags: flags.into() };
+        t.value = Value::RegExp { body: self.units(body), flags: flags.into() };
         Ok(t)
     }
 
