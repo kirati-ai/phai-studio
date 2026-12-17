@@ -259,3 +259,17 @@ fn a_subgrid_gap_wider_than_its_tracks_keeps_its_lines_inside_the_area() {
     assert_eq!((l.r(all).0, l.r(all).2), (0.0, 90.0));
     assert_eq!((l.r(mid).0, l.r(mid).2), (80.0, 0.0));
 }
+
+#[test]
+fn a_track_a_wide_gap_closes_keeps_its_start_even_past_the_subgrid() {
+    // WPT subgrid/grid-gap-012: parent 100 | 100 | 100, a subgrid over all three with a 250px
+    // gap. Tracks 2 and 3 start at 100 + 125 and 200 + 125, the last past the subgrid's own
+    // 300: 100px items there sit at 225 and 325.
+    let mut t = T::root();
+    let c = t.add(t.root, Style { width: Size::px(300), ..g(&[tp(100), tp(100), tp(100)], &[]) });
+    let s = t.add(c, at(gaps(sub_cols(vec![]), 250, 0), 1, 4, 0, 0));
+    let b = t.add(s, at(sized(100, 10), 2, 3, 0, 0));
+    let d = t.add(s, at(sized(100, 10), 3, 4, 0, 0));
+    let l = t.layout800();
+    assert_eq!((l.r(b).0, l.r(d).0), (225.0, 325.0));
+}

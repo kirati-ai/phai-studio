@@ -1921,13 +1921,12 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                 let pe = ps + pz;
                 let st = if j == 0 { ps + es } else { ps - (ps - (plines[s + j - 1].0 + plines[s + j - 1].1) - gap) / 2.0 };
                 let en = if j + 1 == span { pe - ee } else { pe + (plines[s + j + 1].0 - pe - gap) / 2.0 };
-                // A gap wider than the track pushes its edges past each other: the track keeps
-                // its start and is 0 wide (WPT subgrid/grid-gap-011), and no line goes past the
-                // subgrid's own edges, so its lines stay inside its area (WPT
-                // subgrid-own-column-gap-does-not-inflate-intrinsic-width).
-                let (lo, hi) = (area_start + es, (area_end - ee).max(area_start + es));
-                let st = st.clamp(lo, hi);
-                let en = en.clamp(st, hi);
+                // A gap wider than the track pushes its edges past each other: each keeps its own
+                // place (its size then below 0), so an item in that track alone starts at its
+                // start (WPT subgrid/grid-gap-011/012) and one over several tracks runs from the
+                // first's start to the last's end (WPT
+                // subgrid-own-column-gap-does-not-inflate-intrinsic-width); `area_of` takes no
+                // less than 0 for the width.
                 v.push((st - area_start - es, en - st));
             }
             if self.g[g].rev[k] {
@@ -2929,7 +2928,8 @@ impl<S: StyleSource> Grids<'_, S> {
                 negative_implicit: g.off[a],
                 explicit,
                 positive_implicit: g.count[a].saturating_sub(g.off[a] + explicit),
-                tracks: g.lines[a].as_deref().unwrap_or_default().iter().map(|&(s, z)| (au(s), au(z))).collect(),
+                // A subgrid track a wide gap closed has a size below 0 (`ensure_lines`): none for the host.
+                tracks: g.lines[a].as_deref().unwrap_or_default().iter().map(|&(s, z)| (au(s), au(z.max(0.0)))).collect(),
                 collapsed: g.collapsed[a].clone(),
                 names: g.axes[a].names.clone(),
             }
