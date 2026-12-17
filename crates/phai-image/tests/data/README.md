@@ -57,3 +57,9 @@ is in a compression phai-image does not read beside a JPEG preview turned by ori
 `ljpeg_*` files are lossless JPEG on its own with the samples written (`.u16`): category 16 both
 as T.81 says and as DNG 1.0's writers wrote it. tests/dng.rs reads each back within 8 steps inside
 the picture and 12 at its edge (Phai Studio's docs/dng.md).
+
+AVIF (`avif_grid_alpha.avif`) is made by tests/avif.rs (`cargo test -p phai-image --test avif -- --ignored
+write_`) around the first frame of libaom's 16 × 16 conformance vector (BSD, kept in phai-av1's tests): a 2 × 2
+grid in idat cut to 30 × 28, its alpha a grid of the same frame, premultiplied, turned a quarter. AOMedia's own
+AVIF test files are under CC licences (some forbid changes or sale), so none is kept here: tests/avif.rs reads
+them from `D:\Project.Rust\specs-dl\avif\testFiles` when it is there.

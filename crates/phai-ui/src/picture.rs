@@ -1,13 +1,14 @@
 //! A picture on a window, as WinForms' PictureBox: read by phai-image (PNG, APNG, JPEG, GIF, WebP,
-//! BMP, ICO, CUR, TIFF, DNG, DDS, JPEG XR: the same pixels on every system Phai runs on), stood upright
+//! AVIF, BMP, ICO, CUR, TIFF, DNG, DDS, JPEG XR: the same pixels on every system Phai runs on), stood upright
 //! by its EXIF orientation, drawn whole inside the control - its shape kept - and drawn again at
 //! every size. A path that is not absolute is looked for beside the program, then where it runs.
 //!
 //! Windows' own imaging (WIC) is asked only for the kinds Windows takes from the Store and
 //! phai-image does not read (camera makers' own RAW, JPEG XL, HEIF, and a DNG whose raw is in
 //! JPEG XL with no preview beside it), and only here, in phai-ui's Windows part; it goes once
-//! phai-image reads those. A JPEG XR file is phai-image's alone: what it does not read
-//! (YCC of BT.2020's constant luminance or ICtCp) opens as nothing, never through Windows.
+//! phai-image reads those. JPEG XR and AVIF files are phai-image's alone: what it does not read
+//! (YCC of ICtCp, a JPEG XR of BT.2020's constant luminance) opens as nothing, never through
+//! Windows.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -81,7 +82,7 @@ fn from_bytes_fit(bytes: &[u8], fit: Option<(i32, i32)>) -> Option<Image> {
             };
             bitmap_of(&img)
         }
-        Err(_) if phai_image::jxr::is_jxr(bytes) => None,
+        Err(_) if phai_image::jxr::is_jxr(bytes) || phai_image::avif::is_avif(bytes) => None,
         Err(_) => unsafe { wic(bytes, fit) },
     }
 }
@@ -395,7 +396,7 @@ mod tests {
     fn picturebox_opens_every_kind_wic_opened() {
         let files = pictures();
         let kinds: std::collections::BTreeSet<String> = files.iter().filter_map(|p| p.extension()).map(|e| e.to_string_lossy().to_lowercase()).collect();
-        for k in ["png", "jpg", "gif", "webp", "bmp", "ico", "cur", "tif", "dng", "dds", "jxr"] {
+        for k in ["png", "jpg", "gif", "webp", "avif", "bmp", "ico", "cur", "tif", "dng", "dds", "jxr"] {
             assert!(kinds.contains(k), "no {k} picture to try");
         }
         let mut wic_opened = 0;

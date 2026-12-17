@@ -16,6 +16,9 @@ mod bits;
 mod coder;
 mod recon;
 
+use crate::hdr::{SrgbCurve, ToneMap};
+#[cfg(test)]
+use crate::hdr::KNEE;
 use crate::{Error, Image};
 use bits::Bits;
 use coder::*;
@@ -631,89 +634,6 @@ fn half(h: u16) -> f32 {
         31 if m == 0.0 => f32::INFINITY,
         31 => f32::NAN,
         _ => (1.0 + m / 1024.0) * f32::powi(2.0, e as i32 - 15),
-    }
-}
-
-/// Tone mapping of light past white: below the knee (0.75, sRGB 225) nothing changes; from it
-/// to the picture's brightest (the 99.9th percentile of each pixel's largest channel, so a few
-/// hot pixels do not dim the rest) an extended Reinhard shoulder, of slope 1 at the knee, rolls
-/// it into white. On the largest channel, R, G and B scaled alike: the hue is kept.
-#[derive(Debug, Clone, Copy)]
-struct ToneMap {
-    /// the brightest, over the knee and past white: (peak - knee) / (1 - knee)
-    w: f32,
-}
-
-const KNEE: f32 = 0.75;
-
-impl ToneMap {
-    /// None when the picture is no brighter than white, to within coding's overshoot (it is
-    /// shown as it is).
-    fn of(light: &[Vec<f32>]) -> Option<ToneMap> {
-        // a histogram of log2 of each pixel's largest channel past white, 1/32 of a stop a bin
-        // up to 2^20; past it (and infinity) in the last; NaN counted nowhere
-        const BINS: usize = 20 * 32 + 1;
-        let mut hist = vec![0usize; BINS];
-        let n = light[0].len();
-        for i in 0..n {
-            let m = light[0][i].max(light[1][i]).max(light[2][i]);
-            if m > 1.0 {
-                hist[((m.log2() * 32.0) as usize).min(BINS - 1)] += 1;
-            }
-        }
-        // the smallest edge with at most a thousandth of the pixels past it
-        let most = n / 1000;
-        let (mut past, mut bin) = (0usize, BINS);
-        while bin > 0 && past + hist[bin - 1] <= most {
-            past += hist[bin - 1];
-            bin -= 1;
-        }
-        // up to 3/32 of a stop past white (6.7 %) is lossy coding's overshoot, not light: as it is
-        if bin <= 3 {
-            return None;
-        }
-        let peak = f32::powf(2.0, bin as f32 / 32.0);
-        Some(ToneMap { w: (peak - KNEE) / (1.0 - KNEE) })
-    }
-
-    fn apply(self, c: &mut [f32; 3]) {
-        let m = c[0].max(c[1]).max(c[2]);
-        if m.is_nan() || m <= KNEE {
-            return;
-        }
-        let to = KNEE + (1.0 - KNEE) * self.shoulder((m - KNEE) / (1.0 - KNEE));
-        let k = if m.is_finite() { to / m } else { 0.0 };
-        for v in c.iter_mut() {
-            *v = if m.is_finite() { *v * k } else if v.is_infinite() && *v > 0.0 { 1.0 } else { 0.0 };
-        }
-    }
-
-    /// y over the knee in its units to 0..1: y (1 + y / w^2) / (1 + y), 1 at w and past it.
-    fn shoulder(self, y: f32) -> f32 {
-        if y >= self.w {
-            return 1.0;
-        }
-        (y * (1.0 + y / (self.w * self.w)) / (1.0 + y)).min(1.0)
-    }
-}
-
-/// Linear light (0 to 1, past it clipped) to 8-bit sRGB (IEC 61966-2-1), rounded to the
-/// nearest: by the 255 linear values where each step begins, so no power per sample.
-struct SrgbCurve([f32; 255]);
-
-impl SrgbCurve {
-    fn new() -> SrgbCurve {
-        let mut t = [0f32; 255];
-        for (k, t) in t.iter_mut().enumerate() {
-            let v = (k as f64 + 0.5) / 255.0;
-            *t = (if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }) as f32;
-        }
-        SrgbCurve(t)
-    }
-
-    /// NaN and below 0 as 0.
-    fn encode(&self, v: f32) -> u8 {
-        self.0.partition_point(|&t| t <= v) as u8
     }
 }
 

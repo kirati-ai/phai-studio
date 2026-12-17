@@ -96,6 +96,10 @@ pub fn info(bytes: &[u8]) -> Info {
         (None, crate::tiff::icc(bytes))
     } else if crate::jxr::is_jxr(bytes) {
         (None, crate::jxr::icc(bytes))
+    } else if crate::avif::is_avif(bytes) {
+        // its turns and mirrors are irot and imir, done as it is read (HEIF: EXIF's orientation
+        // is not used again)
+        (None, crate::avif::icc(bytes))
     } else {
         (None, None)
     };

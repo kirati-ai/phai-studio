@@ -1548,6 +1548,7 @@ dependencies = [
 name = "phai-image"
 version = "0.2.27"
 dependencies = [
+ "phai-av1",
  "phai-gzip",
 ]
 
