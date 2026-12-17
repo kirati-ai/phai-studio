@@ -3442,7 +3442,8 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
             }
             // their on colour from the sheet (Phai OS's own: phai:os)
             Kind::Check if c.is("switch") => modern::switch(p, r, live.checked.contains(c.id), t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
-            Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.designed(c), t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
+            // its words as the program set them (a count: Errors (2)), else as designed
+            Kind::Check => modern::tick(p, r, live.checked.contains(c.id), live.words(c), t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
             Kind::Slider if c.is("slim") && c.image.is_empty() => modern::slim_slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), t),
             Kind::Slider => modern::slider(p, r, live.value.get(c.id).copied().unwrap_or(0.0), c.image, t, st.accent_color.map_or(t.accent, |a| (a.r, a.g, a.b))),
             Kind::Progress => {
@@ -3877,10 +3878,14 @@ mod tests {
         assert_eq!(live.scroll_to, None);
     }
 
-    /// A section's heading shows the words its program set (a count), as every label does.
+    /// A section's heading shows the words its program set (a count), as every label does; a check box too (the
+    /// Error List's Errors (2): it drew its designed words, whatever the program set).
     #[test]
     fn a_section_heading_shows_the_program_s_words() {
-        let form = Form { name: "f", title: "", size: [300, 40], controls: &[Control { kind: Kind::Label, id: "l", text: "คน", bounds: [0, 0, 300, 26], anchor: 0, class: "section", image: "", font_size: 0, bold: false, on_click: "" }] };
+        let form = Form { name: "f", title: "", size: [300, 80], controls: &[
+            Control { kind: Kind::Label, id: "l", text: "คน", bounds: [0, 0, 300, 26], anchor: 0, class: "section", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Check, id: "c", text: "ข้อผิดพลาด (0)", bounds: [0, 40, 300, 26], anchor: 0, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        ] };
         struct Said(Vec<String>);
         impl Painter for Said {
             fn fill(&mut self, _r: Rect, _c: u32) {}
@@ -3896,10 +3901,15 @@ mod tests {
             }
         }
         let mut live = form.live();
-        live.set_text("l", "คน (3)");
         let mut p = Said(vec![]);
-        draw(&mut p, &form, Rect::new(0, 0, 300, 40), &live, None);
+        draw(&mut p, &form, Rect::new(0, 0, 300, 80), &live, None);
+        assert!(p.0.iter().any(|s| s == "ข้อผิดพลาด (0)"), "as designed: {:?}", p.0);
+        live.set_text("l", "คน (3)");
+        live.set_text("c", "ข้อผิดพลาด (2)");
+        let mut p = Said(vec![]);
+        draw(&mut p, &form, Rect::new(0, 0, 300, 80), &live, None);
         assert!(p.0.iter().any(|s| s == "คน (3)"), "{:?}", p.0);
+        assert!(p.0.iter().any(|s| s == "ข้อผิดพลาด (2)") && !p.0.iter().any(|s| s == "ข้อผิดพลาด (0)"), "{:?}", p.0);
     }
 
     /// A split's pane collapsed: nothing of its controls drawn, a text box's hint neither (it has no room).

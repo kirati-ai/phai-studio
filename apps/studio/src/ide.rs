@@ -5716,7 +5716,7 @@ impl Studio {
     fn form_error_page(&mut self, path: &Path, e: &phai_form::FormError) {
         self.open_code(path);
         self.diagnostics.retain(|d| d.file.as_deref().is_none_or(|f| !phai_editor::lsp::same_path(f, path)));
-        self.diagnostics.insert(0, cargo::Diagnostic { error: true, message: tf("The designer cannot show this form: {0}", &[&e.message]), file: Some(path.to_path_buf()), line: e.line.max(1) as u32, column: 1 });
+        self.diagnostics.insert(0, cargo::Diagnostic { error: true, code: None, message: tf("The designer cannot show this form: {0}", &[&e.message]), file: Some(path.to_path_buf()), line: e.line.max(1) as u32, column: 1 });
         self.fill_errors();
         self.show_pane(Pane::Output, true);
         if let Some(b) = self.bottom.as_ref() {
@@ -9297,7 +9297,7 @@ impl Studio {
         }
         self.diagnostics = out.diagnostics.clone();
         if let Some(e) = &out.cargo_error {
-            self.diagnostics.insert(0, cargo::Diagnostic { error: true, message: e.clone(), file: None, line: 0, column: 0 });
+            self.diagnostics.insert(0, cargo::Diagnostic { error: true, code: None, message: e.clone(), file: None, line: 0, column: 0 });
         }
         self.fill_errors();
         let errors = self.diagnostics.iter().filter(|d| d.error).count();
@@ -9432,32 +9432,11 @@ impl Studio {
             wm::SendMessageW(self.errors, cc::LVM_DELETEALLITEMS, None, None);
         }
         self.diag_rows.clear();
-        let mut rows: Vec<usize> = (0..self.diagnostics.len())
-            .filter(|&i| {
-                let d = &self.diagnostics[i];
-                let kind = (d.error && errs) || (!d.error && warns);
-                kind && (scope == 0 || d.file.as_deref().is_some_and(|f| open.iter().any(|o| phai_editor::lsp::same_path(o, f))))
-            })
-            .collect();
-        if let Some((col, up)) = self.error_sort {
-            let ds = &self.diagnostics;
-            rows.sort_by(|&a, &b| {
-                let (x, y) = (&ds[a], &ds[b]);
-                let o = match col {
-                    0 => y.error.cmp(&x.error),
-                    1 => x.message.to_lowercase().cmp(&y.message.to_lowercase()),
-                    2 => x.file.as_ref().and_then(|f| f.file_name()).cmp(&y.file.as_ref().and_then(|f| f.file_name())).then(x.line.cmp(&y.line)),
-                    _ => x.line.cmp(&y.line),
-                };
-                if up { o } else { o.reverse() }
-            });
-        }
+        // which rows and their order: the same on every system (error_list.rs)
+        let rows = crate::error_list::rows(&self.diagnostics, errs, warns, scope.max(0) as usize, &open, self.error_sort);
         for i in rows {
-            let d = &self.diagnostics[i];
-            let file = d.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let line = if d.line > 0 { d.line.to_string() } else { String::new() };
-            let first = d.message.lines().next().unwrap_or_default();
-            win::list_add(self.errors, &[if d.error { t("Error") } else { t("Warning") }, first, &file, &line]);
+            let c = crate::error_list::cells(&self.diagnostics[i]);
+            win::list_add(self.errors, &[&c[0], &c[1], &c[2], &c[3], &c[4]]);
             self.diag_rows.push(i);
         }
         let e = self.diagnostics.iter().filter(|d| d.error).count();

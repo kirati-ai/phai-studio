@@ -1,0 +1,54 @@
+# Phai Studio form - docs/phaiform.md
+# Error List, one tab of the bottom panel: what a build found, a row each - its kind, its code (E0308), what it
+# says, its file and line; errors and warnings shown or not, from the whole project or the documents open. A row
+# double-clicked (or Enter) opens its file at its line. Its code is error_list.rs (docs/studio-on-linux.md); the
+# main window holds it in its bottom panel (create_in).
+format = 1
+
+[form]
+name = "ErrorList"
+title = "Error List"
+size = [800, 300]
+user_control = true
+
+[[control]]
+kind = "combo"
+id = "scope"
+bounds = [4, 2, 170, 24]
+items = ["Entire Solution", "Current Document", "Open Documents"]
+on_change = "scope_changed"
+
+[[control]]
+kind = "checkbox"
+id = "show_errors"
+text = "Errors (0)"
+bounds = [184, 2, 140, 24]
+checked = true
+on_click = "filter_changed"
+
+[[control]]
+kind = "checkbox"
+id = "show_warnings"
+text = "Warnings (0)"
+bounds = [328, 2, 140, 24]
+checked = true
+on_click = "filter_changed"
+
+[[control]]
+kind = "label"
+id = "counted"
+text = ""
+bounds = [476, 4, 320, 20]
+anchor = "left top right"
+class = "muted"
+
+[[control]]
+kind = "list"
+id = "rows"
+columns = [["Kind", 90], ["Code", 110], ["Description", 300], ["File", 140], ["Line", 60]]
+bounds = [0, 28, 800, 272]
+anchor = "all"
+multi_select = false
+[control.events]
+double_click = "row_opened"
+key_down = "rows_key"

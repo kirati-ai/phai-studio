@@ -25,7 +25,7 @@ pub fn drawn_dependency(dep: &str) -> String {
 /// phai-ui again in Linux's with `drawn`. `dep` is phai-ui's source. Once is enough; a second time
 /// changes nothing, nor does a project already on phai-ui-os.
 pub fn os_cargo_toml(text: &str, dep: &str) -> String {
-    if text.contains("phai-ui-os") || text.contains(LINUX) {
+    if text.contains("phai-ui-os") || text.contains(LINUX) || drawn_elsewhere(text) {
         return text.to_string();
     }
     if text.contains(NATIVE) {
@@ -37,13 +37,30 @@ pub fn os_cargo_toml(text: &str, dep: &str) -> String {
     move_dependencies(text, &["phai-ui", "windows"], WINDOWS, &[LINUX.to_string(), drawn_dependency(dep)])
 }
 
+/// phai-ui's drawn forms taken already under a table of its own that Linux reads (`cfg(not(windows))`, `cfg(unix)`:
+/// Phai Studio's own Cargo.toml): a second phai-ui for Linux would be one too many.
+fn drawn_elsewhere(text: &str) -> bool {
+    let mut table = "";
+    for l in text.lines() {
+        let l = l.trim();
+        if l.starts_with('[') {
+            table = l;
+        } else if table.starts_with("[target.") && table != WINDOWS && !table.contains("wasm") && l.starts_with("phai-ui ") && l.contains("drawn") {
+            return true;
+        }
+    }
+    false
+}
+
 /// main.rs with each form's `_ui` module taken from `src/os/` on Linux.
 pub fn os_main_rs(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::new();
     for (i, l) in lines.iter().enumerate() {
         if let Some(m) = l.trim().strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) {
-            if m.ends_with("_ui") && !attributes_above(&lines, i).contains("target_os") {
+            // a mod whose file is named already for every system (`#[path = ...]`) keeps it: a second path is an error
+            let attrs = attributes_above(&lines, i);
+            if m.ends_with("_ui") && !attrs.contains("target_os") && !attrs.contains("#[path") {
                 out.push_str(&format!("#[cfg_attr(target_os = \"linux\", path = \"os/{m}.rs\")]\n"));
             }
         }
@@ -124,6 +141,9 @@ mod tests {
         let ws = os_cargo_toml("[dependencies]\nphai-ui.workspace = true\n", "{ path = \"ui\" }");
         assert!(ws.contains("[target.'cfg(windows)'.dependencies]\nphai-ui.workspace = true"), "{ws}");
         // a project on phai-ui-os (written before 2026-12-17) is left as it is
+        // phai-ui's drawn forms already under a table Linux reads (Studio's own Cargo.toml): left as it is
+        let studio = "[target.'cfg(windows)'.dependencies]\nphai-ui = { path = \"ui\" }\n\n[target.'cfg(not(windows))'.dependencies]\n# drawn\nphai-ui = { path = \"ui\", default-features = false, features = [\"drawn\"] }\n";
+        assert_eq!(os_cargo_toml(studio, "{ path = \"ui\" }"), studio);
         let old = "[target.'cfg(target_os = \"linux\")'.dependencies]\nphai-ui-os = { path = \"os\" }\n";
         assert_eq!(os_cargo_toml(old, "{ path = \"ui\" }"), old);
         // a project with Windows' own crates in their table already: one table, phai-ui in it, Linux's after it
@@ -145,6 +165,9 @@ mod tests {
         // a mod under its own cfg keeps it, the path beside it
         let gated = os_main_rs("#[cfg(windows)]\nmod a_ui;\n");
         assert_eq!(gated, "#[cfg(windows)]\n#[cfg_attr(target_os = \"linux\", path = \"os/a_ui.rs\")]\nmod a_ui;\n");
+        // a mod whose path is named for every system keeps it alone (Studio's own frame_ui on Linux)
+        let named = "#[cfg(not(windows))]\n#[path = \"os/frame_ui.rs\"]\nmod frame_ui;\n";
+        assert_eq!(os_main_rs(named), named);
         // the web's lines and Linux's together, in either order, each once
         let web_then_os = os_main_rs(&crate::web::web_main_rs(main));
         let os_then_web = crate::web::web_main_rs(&os_main_rs(main));

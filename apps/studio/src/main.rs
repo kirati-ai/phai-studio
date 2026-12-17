@@ -125,6 +125,12 @@ mod output;
 #[cfg_attr(not(windows), allow(dead_code))]
 #[cfg_attr(target_os = "linux", path = "os/output_ui.rs")]
 mod output_ui;
+// Error List (the bottom panel's Error List tab): a form of Studio's own (error_list.phf); Windows' IDE takes its
+// rows (error_list::rows) and keeps its own list until its bottom panel holds the form
+mod error_list;
+#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/error_list_ui.rs")]
+mod error_list_ui;
 // Tools > Options: a form of Studio's own (options.phf), on Windows and Linux
 mod options;
 #[cfg_attr(target_os = "linux", path = "os/options_ui.rs")]

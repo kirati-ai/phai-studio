@@ -855,5 +855,6 @@ pub fn runs_on_linux(id: i32) -> bool {
                 | ID_RUN | ID_RUN_NODEBUG | ID_STOP | ID_RESTART | ID_RUN_TESTS | ID_RUN_ALL_TESTS
                 | ID_MANAGE_CRATES | ID_GIT_CHANGES | ID_KEYMAP | ID_OPTIONS | ID_ABOUT | ID_HELP_STUDIO | ID_HELP_RUST | ID_HELP_ERRORS
                 | ID_CUSTOM_STD | ID_CUSTOM_LAYOUT
+                | ID_ERROR_LIST | ID_SHOW_OUTPUT | ID_NEXT_ERROR | ID_PREV_ERROR
         )
 }

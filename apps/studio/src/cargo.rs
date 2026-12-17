@@ -68,6 +68,8 @@ pub fn to_window(target: isize) -> Sink {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub error: bool,
+    /// Its code (`E0308`, `unused_variables`, `clippy::needless_return`): the Error List's Code column.
+    pub code: Option<String>,
     pub message: String,
     pub file: Option<PathBuf>,
     pub line: u32,
@@ -831,6 +833,14 @@ struct Message {
     message: String,
     #[serde(default)]
     spans: Vec<Span>,
+    /// rustc's or clippy's code for it (`E0308`, `clippy::needless_return`), when it has one.
+    #[serde(default)]
+    code: Option<Code>,
+}
+
+#[derive(Deserialize)]
+struct Code {
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -863,6 +873,7 @@ pub fn take_line(line: &str, project: &Path, wanted_manifest: &Path, out: &mut O
             let span = m.spans.iter().find(|s| s.is_primary).or(m.spans.first());
             let d = Diagnostic {
                 error,
+                code: m.code.map(|c| c.code).filter(|c| !c.is_empty()),
                 message: m.message,
                 file: span.map(|s| {
                     let p = PathBuf::from(&s.file_name);
@@ -1233,8 +1244,8 @@ edition = \"2021\"
         let mut out = Outcome::default();
         let mut other = Vec::new();
         let lines = [
-            r#"{"reason":"compiler-message","message":{"level":"error","message":"cannot find value `x` in this scope","spans":[{"file_name":"src\\main.rs","line_start":7,"column_start":13,"is_primary":true}]}}"#,
-            r#"{"reason":"compiler-message","message":{"level":"warning","message":"unused variable: `y`","spans":[{"file_name":"src\\main.rs","line_start":3,"column_start":9,"is_primary":true}]}}"#,
+            r#"{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0425","explanation":"An unresolved name was used."},"message":"cannot find value `x` in this scope","spans":[{"file_name":"src\\main.rs","line_start":7,"column_start":13,"is_primary":true}]}}"#,
+            r#"{"reason":"compiler-message","message":{"level":"warning","code":null,"message":"unused variable: `y`","spans":[{"file_name":"src\\main.rs","line_start":3,"column_start":9,"is_primary":true}]}}"#,
             r#"{"reason":"compiler-message","message":{"level":"error","message":"aborting due to 1 previous error","spans":[]}}"#,
             r#"{"reason":"compiler-message","message":{"level":"note","message":"a note","spans":[]}}"#,
             r#"{"reason":"compiler-artifact","executable":"C:\\p\\target\\debug\\app.exe"}"#,
@@ -1248,6 +1259,8 @@ edition = \"2021\"
         assert!(out.diagnostics[0].error);
         assert_eq!(out.diagnostics[0].file.as_deref(), Some(Path::new(r"C:\p\src\main.rs")));
         assert_eq!((out.diagnostics[0].line, out.diagnostics[0].column), (7, 13));
+        assert_eq!(out.diagnostics[0].code.as_deref(), Some("E0425"), "the Error List's code");
+        assert_eq!(out.diagnostics[1].code, None, "none given: none");
         assert!(!out.diagnostics[1].error);
         assert_eq!(out.executable.as_deref(), Some(Path::new(r"C:\p\target\debug\app.exe")));
         assert!(!out.ok);

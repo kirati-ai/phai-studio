@@ -17,6 +17,9 @@ pub const TEXTS: &[&str] = &[
     "Toolbox",
     "Start",
     "Open a form or a file from Explorer, or File > Open.",
+    "Error List",
+    "Output",
+    "Find Results",
     "Explorer",
     "Properties",
     "Property",
@@ -38,7 +41,10 @@ pub struct FrameUi {
     pub welcome: phai_ui::ctl::Label,
     pub surface: phai_ui::ctl::TextBox,
     pub code: phai_ui::ctl::TextBox,
+    pub bottom_tabs: phai_ui::ctl::TabControl,
+    pub errors_pane: phai_ui::ctl::Panel,
     pub bottom: phai_ui::ctl::Panel,
+    pub found_pane: phai_ui::ctl::Panel,
     pub side: phai_ui::ctl::SplitContainer,
     pub explorer_title: phai_ui::ctl::Label,
     pub explorer: phai_ui::ctl::TreeView,
@@ -63,6 +69,7 @@ pub trait FrameEvents {
     fn doc_chosen(&mut self, ui: &FrameUi) {}
     fn surface_changed(&mut self, ui: &FrameUi) {}
     fn code_changed(&mut self, ui: &FrameUi) {}
+    fn bottom_tab_chosen(&mut self, ui: &FrameUi) {}
     fn file_chosen(&mut self, ui: &FrameUi) {}
     fn prop_chosen(&mut self, ui: &FrameUi) {}
     fn set_clicked(&mut self, ui: &FrameUi) {}
@@ -243,6 +250,7 @@ impl FrameUi {
         form::set_placeholder(self.tool_search.hwnd(), t("Search Toolbox"));
         form::set_tab_names(self.docs.hwnd(), &[t("Start")]);
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.welcome.hwnd()), t("Open a form or a file from Explorer, or File > Open."));
+        form::set_tab_names(self.bottom_tabs.hwnd(), &[t("Error List"), t("Output"), t("Find Results")]);
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.explorer_title.hwnd()), t("Explorer"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.props_title.hwnd()), t("Properties"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.value_label.hwnd()), t("Value"));
@@ -252,6 +260,11 @@ impl FrameUi {
     /// docs and its chosen page shown - or it and every page of it hidden.
     pub fn show_tabs_docs(&self, on: bool) {
         phai_ui::ctl::Control::set_visible(self.docs, on)
+    }
+
+    /// bottom_tabs and its chosen page shown - or it and every page of it hidden.
+    pub fn show_tabs_bottom_tabs(&self, on: bool) {
+        phai_ui::ctl::Control::set_visible(self.bottom_tabs, on)
     }
 
     fn make<E: FrameEvents + 'static>(main: bool, events: E) -> HWND {
@@ -266,15 +279,15 @@ impl FrameUi {
         let (hwnd, area) = form::window("Frame", t("Phai Studio"), (1280, 800), main);
         form::stack_when_narrow(area);
         let outer = form::control(area, "split", "outer", "", "", Place { x: 0, y: 34, w: 1280, h: 740, anchor: "", dock: "fill", within: (1280, 800), phone: "read" });
-        form::set_split(outer, true, 226, &["tool_search", "tools"], &["main", "center", "docs", "welcome", "surface", "code", "bottom", "side", "explorer_title", "explorer", "props_title", "props", "value_label", "value", "set", "choices", "said"]);
+        form::set_split(outer, true, 226, &["tool_search", "tools"], &["main", "center", "docs", "welcome", "surface", "code", "bottom_tabs", "errors_pane", "bottom", "found_pane", "side", "explorer_title", "explorer", "props_title", "props", "value_label", "value", "set", "choices", "said"]);
         let tool_search = form::control(area, "edit", "tool_search", "", "", Place { x: 4, y: 38, w: 218, h: 26, anchor: "left top right", dock: "none", within: (1280, 800), phone: "read" });
         form::set_placeholder(tool_search, t("Search Toolbox"));
         let tools = form::control(area, "list", "tools", "", "", Place { x: 4, y: 68, w: 218, h: 702, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
         form::set_columns(tools, &[(t("Toolbox"), 196)]);
         let main = form::control(area, "split", "main", "", "", Place { x: 230, y: 34, w: 1050, h: 740, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
-        form::set_split(main, true, 740, &["center", "docs", "welcome", "surface", "code", "bottom"], &["side", "explorer_title", "explorer", "props_title", "props", "value_label", "value", "set", "choices", "said"]);
+        form::set_split(main, true, 740, &["center", "docs", "welcome", "surface", "code", "bottom_tabs", "errors_pane", "bottom", "found_pane"], &["side", "explorer_title", "explorer", "props_title", "props", "value_label", "value", "set", "choices", "said"]);
         let center = form::control(area, "split", "center", "", "", Place { x: 230, y: 34, w: 740, h: 740, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
-        form::set_split(center, false, 526, &["docs", "welcome", "surface", "code"], &["bottom"]);
+        form::set_split(center, false, 526, &["docs", "welcome", "surface", "code"], &["bottom_tabs", "errors_pane", "bottom", "found_pane"]);
         let docs = form::control(area, "tabs", "docs", "documents", "", Place { x: 230, y: 34, w: 740, h: 32, anchor: "left top right", dock: "none", within: (1280, 800), phone: "read" });
         form::set_tabs(docs, area, &[t("Start")]);
         let welcome = form::control(area, "label", "welcome", "muted", t("Open a form or a file from Explorer, or File > Open."), Place { x: 250, y: 94, w: 700, h: 40, anchor: "left top right", dock: "none", within: (1280, 800), phone: "read" });
@@ -282,7 +295,14 @@ impl FrameUi {
         phai_ui::ctl::TextBox(surface).set_read_only(true);
         let code = form::control(area, "textarea", "code", "", "", Place { x: 230, y: 66, w: 740, h: 492, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
         phai_editor::view::attach(code, ""); phai_editor::view::set_language(code, phai_editor::syntax::Language::named("rust"));
-        let bottom = form::control(area, "panel", "bottom", "", "", Place { x: 230, y: 564, w: 740, h: 210, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
+        let bottom_tabs = form::control(area, "tabs", "bottom_tabs", "", "", Place { x: 230, y: 564, w: 740, h: 26, anchor: "left top right", dock: "none", within: (1280, 800), phone: "read" });
+        form::set_tabs(bottom_tabs, area, &[t("Error List"), t("Output"), t("Find Results")]);
+        let errors_pane = form::control(area, "panel", "errors_pane", "", "", Place { x: 230, y: 590, w: 740, h: 184, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
+        form::set_page(errors_pane, "bottom_tabs", 0);
+        let bottom = form::control(area, "panel", "bottom", "", "", Place { x: 230, y: 590, w: 740, h: 184, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
+        form::set_page(bottom, "bottom_tabs", 1);
+        let found_pane = form::control(area, "panel", "found_pane", "", "", Place { x: 230, y: 590, w: 740, h: 184, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
+        form::set_page(found_pane, "bottom_tabs", 2);
         let side = form::control(area, "split", "side", "", "", Place { x: 974, y: 34, w: 306, h: 740, anchor: "all", dock: "none", within: (1280, 800), phone: "read" });
         form::set_split(side, false, 300, &["explorer_title", "explorer"], &["props_title", "props", "value_label", "value", "set", "choices", "said"]);
         let explorer_title = form::control(area, "label", "explorer_title", "", t("Explorer"), Place { x: 978, y: 38, w: 298, h: 22, anchor: "left top right", dock: "none", within: (1280, 800), phone: "read" });
@@ -317,7 +337,10 @@ impl FrameUi {
             welcome: phai_ui::ctl::Label(welcome),
             surface: phai_ui::ctl::TextBox(surface),
             code: phai_ui::ctl::TextBox(code),
+            bottom_tabs: phai_ui::ctl::TabControl(bottom_tabs),
+            errors_pane: phai_ui::ctl::Panel(errors_pane),
             bottom: phai_ui::ctl::Panel(bottom),
+            found_pane: phai_ui::ctl::Panel(found_pane),
             side: phai_ui::ctl::SplitContainer(side),
             explorer_title: phai_ui::ctl::Label(explorer_title),
             explorer: phai_ui::ctl::TreeView(explorer),
@@ -337,6 +360,7 @@ impl FrameUi {
         form::on(ui.docs.hwnd(), "click", call(&me, |e: &mut E, ui: &FrameUi| e.doc_chosen(ui)));
         form::on(ui.surface.hwnd(), "input", call(&me, |e: &mut E, ui: &FrameUi| e.surface_changed(ui)));
         form::on(ui.code.hwnd(), "input", call(&me, |e: &mut E, ui: &FrameUi| e.code_changed(ui)));
+        form::on(ui.bottom_tabs.hwnd(), "click", call(&me, |e: &mut E, ui: &FrameUi| e.bottom_tab_chosen(ui)));
         form::on(ui.explorer.hwnd(), "change", call(&me, |e: &mut E, ui: &FrameUi| e.file_chosen(ui)));
         form::on(ui.explorer.hwnd(), "dblclick", call(&me, |e: &mut E, ui: &FrameUi| e.file_opened(ui)));
         form::on(ui.props.hwnd(), "click", call(&me, |e: &mut E, ui: &FrameUi| e.prop_chosen(ui)));

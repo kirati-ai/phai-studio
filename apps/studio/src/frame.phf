@@ -92,11 +92,38 @@ language = "rust"
 word_wrap = false
 on_change = "code_changed"
 
+# The bottom panel: its tabs, each a form held in a panel of its own (Error List, Output, Find Results)
+[[control]]
+kind = "tabs"
+id = "bottom_tabs"
+bounds = [230, 564, 740, 26]
+anchor = "left top right"
+tabs = ["Error List", "Output", "Find Results"]
+on_change = "bottom_tab_chosen"
+
+[[control]]
+kind = "panel"
+id = "errors_pane"
+bounds = [230, 590, 740, 184]
+anchor = "all"
+page = 0
+page_of = "bottom_tabs"
+
 [[control]]
 kind = "panel"
 id = "bottom"
-bounds = [230, 564, 740, 210]
+bounds = [230, 590, 740, 184]
 anchor = "all"
+page = 1
+page_of = "bottom_tabs"
+
+[[control]]
+kind = "panel"
+id = "found_pane"
+bounds = [230, 590, 740, 184]
+anchor = "all"
+page = 2
+page_of = "bottom_tabs"
 
 [[control]]
 kind = "split"

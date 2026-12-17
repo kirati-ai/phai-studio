@@ -21,6 +21,9 @@ pub const TEXTS: &[&str] = &[
     "Toolbox",
     "Start",
     "Open a form or a file from Explorer, or File > Open.",
+    "Error List",
+    "Output",
+    "Find Results",
     "Explorer",
     "Properties",
     "Property",
@@ -34,11 +37,12 @@ const ID_TOOL_CHOSEN: i32 = 1002;
 const ID_DOC_CHOSEN: i32 = 1003;
 const ID_SURFACE_CHANGED: i32 = 1004;
 const ID_CODE_CHANGED: i32 = 1005;
-const ID_FILE_CHOSEN: i32 = 1006;
-const ID_PROP_CHOSEN: i32 = 1007;
-const ID_SET_CLICKED: i32 = 1008;
-const ID_CHOICE_MADE: i32 = 1009;
-const ID_WATCH_TICKED: i32 = 1010;
+const ID_BOTTOM_TAB_CHOSEN: i32 = 1006;
+const ID_FILE_CHOSEN: i32 = 1007;
+const ID_PROP_CHOSEN: i32 = 1008;
+const ID_SET_CLICKED: i32 = 1009;
+const ID_CHOICE_MADE: i32 = 1010;
+const ID_WATCH_TICKED: i32 = 1011;
 const ID_TOOLBAR: i32 = 1999;
 const CONTROL_OUTER: i32 = 2000;
 const CONTROL_TOOL_SEARCH: i32 = 2001;
@@ -49,19 +53,22 @@ const CONTROL_DOCS: i32 = 2005;
 const CONTROL_WELCOME: i32 = 2006;
 const CONTROL_SURFACE: i32 = 2007;
 const CONTROL_CODE: i32 = 2008;
-const CONTROL_BOTTOM: i32 = 2009;
-const CONTROL_SIDE: i32 = 2010;
-const CONTROL_EXPLORER_TITLE: i32 = 2011;
-const CONTROL_EXPLORER: i32 = 2012;
-const CONTROL_PROPS_TITLE: i32 = 2013;
-const CONTROL_PROPS: i32 = 2014;
-const CONTROL_VALUE_LABEL: i32 = 2015;
-const CONTROL_VALUE: i32 = 2016;
-const CONTROL_SET: i32 = 2017;
-const CONTROL_CHOICES: i32 = 2018;
-const CONTROL_SAID: i32 = 2019;
-const CONTROL_STATUS: i32 = 2020;
-const CONTROL_WATCH: i32 = 2021;
+const CONTROL_BOTTOM_TABS: i32 = 2009;
+const CONTROL_ERRORS_PANE: i32 = 2010;
+const CONTROL_BOTTOM: i32 = 2011;
+const CONTROL_FOUND_PANE: i32 = 2012;
+const CONTROL_SIDE: i32 = 2013;
+const CONTROL_EXPLORER_TITLE: i32 = 2014;
+const CONTROL_EXPLORER: i32 = 2015;
+const CONTROL_PROPS_TITLE: i32 = 2016;
+const CONTROL_PROPS: i32 = 2017;
+const CONTROL_VALUE_LABEL: i32 = 2018;
+const CONTROL_VALUE: i32 = 2019;
+const CONTROL_SET: i32 = 2020;
+const CONTROL_CHOICES: i32 = 2021;
+const CONTROL_SAID: i32 = 2022;
+const CONTROL_STATUS: i32 = 2023;
+const CONTROL_WATCH: i32 = 2024;
 
 /// The window and every control in it, by the ids the form gives them.
 pub struct FrameUi {
@@ -95,9 +102,18 @@ pub struct FrameUi {
     /// The TextBox `code` on this window: `ui.code.` lists what it can do.
     /// ไทย: TextBox ชื่อ code บนหน้าต่างนี้ - พิมพ์ ui.code. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub code: phai_ui::ctl::TextBox,
+    /// The TabControl `bottom_tabs` on this window: `ui.bottom_tabs.` lists what it can do.
+    /// ไทย: TabControl ชื่อ bottom_tabs บนหน้าต่างนี้ - พิมพ์ ui.bottom_tabs. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub bottom_tabs: phai_ui::ctl::TabControl,
+    /// The Panel `errors_pane` on this window: `ui.errors_pane.` lists what it can do.
+    /// ไทย: Panel ชื่อ errors_pane บนหน้าต่างนี้ - พิมพ์ ui.errors_pane. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub errors_pane: phai_ui::ctl::Panel,
     /// The Panel `bottom` on this window: `ui.bottom.` lists what it can do.
     /// ไทย: Panel ชื่อ bottom บนหน้าต่างนี้ - พิมพ์ ui.bottom. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub bottom: phai_ui::ctl::Panel,
+    /// The Panel `found_pane` on this window: `ui.found_pane.` lists what it can do.
+    /// ไทย: Panel ชื่อ found_pane บนหน้าต่างนี้ - พิมพ์ ui.found_pane. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
+    pub found_pane: phai_ui::ctl::Panel,
     /// The SplitContainer `side` on this window: `ui.side.` lists what it can do.
     /// ไทย: SplitContainer ชื่อ side บนหน้าต่างนี้ - พิมพ์ ui.side. แล้วเลือกได้ว่ามันทำอะไรได้บ้าง
     pub side: phai_ui::ctl::SplitContainer,
@@ -147,6 +163,7 @@ pub trait FrameEvents {
     fn doc_chosen(&mut self, ui: &FrameUi) {}
     fn surface_changed(&mut self, ui: &FrameUi) {}
     fn code_changed(&mut self, ui: &FrameUi) {}
+    fn bottom_tab_chosen(&mut self, ui: &FrameUi) {}
     fn file_chosen(&mut self, ui: &FrameUi) {}
     fn prop_chosen(&mut self, ui: &FrameUi) {}
     fn set_clicked(&mut self, ui: &FrameUi) {}
@@ -229,6 +246,8 @@ impl FrameUi {
             host.events.loaded(&host.ui);
             let shown = win::visible_flag(host.ui.docs.hwnd());
             host.ui.show_page(if shown { host.ui.docs.selected_index() } else { usize::MAX });
+            let shown = win::visible_flag(host.ui.bottom_tabs.hwnd());
+            host.ui.show_page_bottom_tabs(if shown { host.ui.bottom_tabs.selected_index() } else { usize::MAX });
             win::set_state(hwnd, host);
             win::theme_frame(hwnd);
             let style = wm::GetWindowLongW(hwnd, wm::GWL_STYLE) as u32;
@@ -299,9 +318,20 @@ impl FrameUi {
         let code = { let e = phai_editor::view::create(hwnd, CONTROL_CODE, "", ""); phai_editor::view::set_language(e, phai_editor::syntax::Language::named("rust")); phai_editor::view::set_framed(e, true); e };
         win::set_css(code, "", "code");
         layout.add(code, Item { bounds: Rect::new(230, 66, 740, 492), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let bottom_tabs = controls::tabs(hwnd, CONTROL_BOTTOM_TABS, font, &[t("Error List"), t("Output"), t("Find Results")]);
+        win::set_css(bottom_tabs, "", "bottom_tabs");
+        layout.add(bottom_tabs, Item { bounds: Rect::new(230, 564, 740, 26), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: false } });
+        let errors_pane = win::panel(hwnd, CONTROL_ERRORS_PANE, false);
+        win::set_css(errors_pane, "", "errors_pane");
+        layout.add(errors_pane, Item { bounds: Rect::new(230, 590, 740, 184), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let bottom = win::panel(hwnd, CONTROL_BOTTOM, false);
         win::set_css(bottom, "", "bottom");
-        layout.add(bottom, Item { bounds: Rect::new(230, 564, 740, 210), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        win::show_on_page(bottom, false);
+        layout.add(bottom, Item { bounds: Rect::new(230, 590, 740, 184), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
+        let found_pane = win::panel(hwnd, CONTROL_FOUND_PANE, false);
+        win::set_css(found_pane, "", "found_pane");
+        win::show_on_page(found_pane, false);
+        layout.add(found_pane, Item { bounds: Rect::new(230, 590, 740, 184), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
         let side = phai_ui::split::split(hwnd, CONTROL_SIDE, false, 300);
         win::set_css(side, "", "side");
         layout.add(side, Item { bounds: Rect::new(974, 34, 306, 740), dock: Dock::None, anchor: Anchor { left: true, top: true, right: true, bottom: true } });
@@ -340,11 +370,11 @@ impl FrameUi {
         layout.add(status, Item { bounds: Rect::new(0, 774, 1280, unscale(controls::status_height(status), dpi)), dock: Dock::Bottom, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let watch = phai_ui::ctl::Timer::new(hwnd, CONTROL_WATCH, 250, true);
         phai_ui::events::hook(tools, hwnd, 2002, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
-        phai_ui::events::hook(explorer, hwnd, 2012, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
-        phai_ui::events::hook(value, hwnd, 2016, phai_ui::events::bit(phai_ui::events::KEY_DOWN), false);
-        layout.add_split(outer, &[tool_search, tools], &[main, center, docs, welcome, surface, code, bottom, side, explorer_title, explorer, props_title, props, value_label, value, set, choices, said]);
-        layout.add_split(main, &[center, docs, welcome, surface, code, bottom], &[side, explorer_title, explorer, props_title, props, value_label, value, set, choices, said]);
-        layout.add_split(center, &[docs, welcome, surface, code], &[bottom]);
+        phai_ui::events::hook(explorer, hwnd, 2015, phai_ui::events::bit(phai_ui::events::DOUBLE_CLICK), false);
+        phai_ui::events::hook(value, hwnd, 2019, phai_ui::events::bit(phai_ui::events::KEY_DOWN), false);
+        layout.add_split(outer, &[tool_search, tools], &[main, center, docs, welcome, surface, code, bottom_tabs, errors_pane, bottom, found_pane, side, explorer_title, explorer, props_title, props, value_label, value, set, choices, said]);
+        layout.add_split(main, &[center, docs, welcome, surface, code, bottom_tabs, errors_pane, bottom, found_pane], &[side, explorer_title, explorer, props_title, props, value_label, value, set, choices, said]);
+        layout.add_split(center, &[docs, welcome, surface, code], &[bottom_tabs, errors_pane, bottom, found_pane]);
         layout.add_split(side, &[explorer_title, explorer], &[props_title, props, value_label, value, set, choices, said]);
         FrameUi {
             hwnd,
@@ -359,7 +389,10 @@ impl FrameUi {
             welcome: phai_ui::ctl::Label(welcome),
             surface: phai_ui::ctl::TextBox(surface),
             code: phai_ui::ctl::TextBox(code),
+            bottom_tabs: phai_ui::ctl::TabControl(bottom_tabs),
+            errors_pane: phai_ui::ctl::Panel(errors_pane),
             bottom: phai_ui::ctl::Panel(bottom),
+            found_pane: phai_ui::ctl::Panel(found_pane),
             side: phai_ui::ctl::SplitContainer(side),
             explorer_title: phai_ui::ctl::Label(explorer_title),
             explorer: phai_ui::ctl::TreeView(explorer),
@@ -559,6 +592,7 @@ impl FrameUi {
         phai_ui::props::placeholder(self.tool_search.hwnd(), t("Search Toolbox"));
         controls::tabs_relabel(self.docs.hwnd(), &[t("Start")]);
         win::set_text(self.welcome, t("Open a form or a file from Explorer, or File > Open."));
+        controls::tabs_relabel(self.bottom_tabs.hwnd(), &[t("Error List"), t("Output"), t("Find Results")]);
         win::set_text(self.explorer_title, t("Explorer"));
         win::set_text(self.props_title, t("Properties"));
         win::set_text(self.value_label, t("Value"));
@@ -570,6 +604,36 @@ impl FrameUi {
     /// Drawn once when all have changed, so the page does not flicker.
     fn show_page(&self, page: usize) {
         win::without_flicker(self.hwnd, || {
+        });
+    }
+
+    /// docs and its chosen page shown - or it and every page of it hidden.
+    #[allow(dead_code)]
+    pub fn show_tabs_docs(&self, on: bool) {
+        win::without_flicker(self.hwnd, || {
+            win::show(self.docs, on);
+            let page = if on { self.docs.selected_index() } else { usize::MAX };
+        });
+    }
+    /// Shows the controls of bottom_tabs's chosen page and hides its others.
+    /// Drawn once when all have changed, so the page does not flicker.
+    fn show_page_bottom_tabs(&self, page: usize) {
+        win::without_flicker(self.hwnd, || {
+            win::show_on_page(self.errors_pane, page == 0);
+            win::show_on_page(self.bottom, page == 1);
+            win::show_on_page(self.found_pane, page == 2);
+        });
+    }
+
+    /// bottom_tabs and its chosen page shown - or it and every page of it hidden.
+    #[allow(dead_code)]
+    pub fn show_tabs_bottom_tabs(&self, on: bool) {
+        win::without_flicker(self.hwnd, || {
+            win::show(self.bottom_tabs, on);
+            let page = if on { self.bottom_tabs.selected_index() } else { usize::MAX };
+            win::show_on_page(self.errors_pane, page == 0);
+            win::show_on_page(self.bottom, page == 1);
+            win::show_on_page(self.found_pane, page == 2);
         });
     }
 }
@@ -594,6 +658,7 @@ extern "system" fn proc_<E: FrameEvents + 'static>(hwnd: HWND, msg: u32, w: WPAR
                 CONTROL_DOCS => { ui.show_page(code as usize); events.doc_chosen(ui); }
                 CONTROL_SURFACE if code == 0x0300 => events.surface_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
                 CONTROL_CODE if code == 0x0300 => events.code_changed(ui), // EN_CHANGE, win::VALUE_CHANGED
+                CONTROL_BOTTOM_TABS => { ui.show_page_bottom_tabs(code as usize); events.bottom_tab_chosen(ui); }
                 CONTROL_SET if code == 0 => events.set_clicked(ui),
                 CONTROL_CHOICES if code == 1 => events.choice_made(ui), // CBN_SELCHANGE
                 _ => {}

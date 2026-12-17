@@ -232,6 +232,17 @@ window over it, as Windows' IDE does.
   the scroll are as they were left when the tab is chosen again. A file changed on disk and read again keeps its editor
   too: what was read is one step to undo, the caret where it was (or the end of a file now shorter, never inside a
   Thai letter).
+- The bottom panel is a row of tabs over held forms: Error List, Output, Find Results (`bottom_tabs`, its pages
+  `errors_pane`, `bottom`, `found_pane` in frame.phf). The Error List is a form (error_list.phf, its code
+  error_list.rs), held as Output is: a build's messages (Cargo's JSON, now with each message's code, E0425) are its
+  rows, Kind, Code, Description, File, Line; Entire Solution / Current Document / Open Documents and the Errors and
+  Warnings ticks (kept in the settings as Windows' are) choose what shows, errors first, then by file and line; a
+  double-click or Enter opens the file at the line (said when it is gone); F8 and Shift+F8 step through the rows that
+  name a file, the list's choice following. A build begun empties it, a build ended with messages shows it (unless
+  Options says not). Its rows and their order are the same code as Windows' GDI list (`error_list::rows`, `cells`,
+  `step`), which keeps its own window there; 100,000 warnings are sorted in 0.1 s, the list shows the first 10,000
+  and says how many more. View > Error List and View > Output choose the tab. `PHAI_FRAME_BUILT=FILE` takes FILE's
+  lines as a build's Cargo JSON (pictures on a computer without Rust).
 - Not yet on Linux (greyed): the debugger, the menu/report/icon/theme designers, Server Explorer, the web and phone
   builds, Publish, Find in Files, window layouts, Go to Definition and the language server.
 

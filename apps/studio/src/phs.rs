@@ -156,7 +156,7 @@ impl Errors {
                 let mut p = at.rsplitn(3, ':');
                 if let (Some(c), Some(l), Some(f)) = (p.next(), p.next(), p.next()) {
                     if let Some((file, line, column)) = place(f, l, c) {
-                        self.found.push(crate::cargo::Diagnostic { error, message: msg, file: Some(file), line, column });
+                        self.found.push(crate::cargo::Diagnostic { error, code: None, message: msg, file: Some(file), line, column });
                     }
                 }
             }
@@ -168,7 +168,7 @@ impl Errors {
             if let (Some(c), Some(l), Some(f)) = (p.next(), p.next(), p.next()) {
                 if f.ends_with(".phs") || f.ends_with(".rs") {
                     if let Some((file, line, column)) = place(f, l, c) {
-                        self.found.push(crate::cargo::Diagnostic { error: true, message: msg.trim().to_string(), file: Some(file), line, column });
+                        self.found.push(crate::cargo::Diagnostic { error: true, code: None, message: msg.trim().to_string(), file: Some(file), line, column });
                     }
                 }
             }

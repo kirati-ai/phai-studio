@@ -9,7 +9,8 @@
 //!   A window too narrow for a row puts the rest behind its ».
 //! - The documents are tabs over the design surface (a form: design_surface.rs, as the Form Designer has it) or the
 //!   code editor (phai-editor); the Toolbox and Properties are the Form Designer's panes (form_designer.rs `Panes`).
-//! - Explorer lists the project's files; Output (output.rs) is held in the bottom panel; Build and Start run Cargo
+//! - Explorer lists the project's files; the bottom panel's tabs hold the Error List (error_list.rs: what a build
+//!   found, a row opened at its line, F8 to the next), Output (output.rs) and Find Results; Build and Start run Cargo
 //!   on a thread of their own (cargo.rs `run_job_to`), its lines and its end handed to the window.
 //! - What if: a file changed on disk while open (read again; asked when it has changes here too), closing with
 //!   changes not saved (asked, Save All / Don't Save / Cancel), many tabs (two of one name told apart by folder), a
@@ -32,6 +33,7 @@ use crate::commands::*;
 use crate::design_surface::{Shared, Surface};
 use crate::form_designer::{status_words, PaneState, Panes};
 use crate::frame_ui::{FrameEvents, FrameUi};
+use crate::error_list::{self, ErrorList, Errors};
 use crate::output::{self, Lines};
 use crate::workspace::{self, Doc, Docs};
 
@@ -136,6 +138,9 @@ pub struct Frame {
     nodes: HashMap<phai_ui::tree::Node, PathBuf>,
     /// Output's lines, shared with the form held in the bottom panel.
     lines: output::Shared,
+    /// The last build's errors and warnings, shared with the Error List held in the bottom panel (its window).
+    errors: error_list::Shared,
+    errors_ui: Option<phai_ui::win::HWND>,
     building: bool,
     running: Option<std::process::Child>,
     release: bool,
@@ -175,6 +180,8 @@ impl Frame {
             panes: PaneState::default(),
             nodes: HashMap::new(),
             lines: Lines::shared(),
+            errors: Errors::shared(),
+            errors_ui: None,
             building: false,
             running: None,
             release: false,
@@ -432,6 +439,43 @@ impl Frame {
         }
         self.say_bars(ui);
         self.say_title(ui);
+        self.errors_open_changed();
+    }
+
+    // --- the bottom panel ---
+
+    /// Bottom tab `k` shown (0 Error List, 1 Output, 2 Find Results), the panel too when it was hidden.
+    fn show_bottom(&mut self, ui: &FrameUi, k: usize) {
+        if !self.panes_on[3] {
+            self.toggle_pane(ui, 3);
+        }
+        ui.bottom_tabs.select_tab(k);
+    }
+
+    /// The Error List filled again from the diagnostics kept.
+    fn fill_errors(&self) {
+        if let Some(h) = self.errors_ui {
+            crate::error_list_ui::ErrorListUi::with(h, |eui| error_list::fill(eui, &self.errors));
+        }
+    }
+
+    /// The documents open told to the Error List (its Current Document and Open Documents), filled again only
+    /// when they changed and it shows less than everything.
+    fn errors_open_changed(&self) {
+        let mut open: Vec<PathBuf> = self.docs.shown.and_then(|i| self.docs.list[i].path.clone()).into_iter().collect();
+        open.extend(self.docs.list.iter().enumerate().filter(|(i, _)| Some(*i) != self.docs.shown).filter_map(|(_, d)| d.path.clone()));
+        let refill = {
+            let mut e = self.errors.borrow_mut();
+            if e.open == open {
+                false
+            } else {
+                e.open = open;
+                !e.list.is_empty()
+            }
+        };
+        if refill {
+            self.fill_errors();
+        }
     }
 
     /// File `path` opened (or shown, when it is open already): a form in the designer, any other file in the editor.
@@ -627,6 +671,9 @@ impl Frame {
         }
         let (key, name, triple) = crate::cargo::PLATFORMS[self.platform];
         self.lines.borrow_mut().clear_source(output::OUT_BUILD);
+        // the last build's errors gone as this one begins (Build for All Platforms: each platform's own)
+        self.errors.borrow_mut().list.clear();
+        self.fill_errors();
         // another computer's target not added: said, not downloaded (adding it is the person's choice)
         if let Some(tr) = triple {
             if crate::cargo::target_installed(tr) == Some(false) {
@@ -694,6 +741,12 @@ impl Frame {
         }
         let errors = out.diagnostics.iter().filter(|d| d.error).count();
         let warnings = out.diagnostics.len() - errors;
+        // the Error List: what this build found; forward when it found something (unless Options says not to)
+        self.errors.borrow_mut().list = out.diagnostics.clone();
+        self.fill_errors();
+        if !out.diagnostics.is_empty() && crate::host::setting("errors_forward").as_deref() != Some("0") {
+            self.show_bottom(ui, 0);
+        }
         let said = match (out.job, out.ok) {
             (crate::cargo::Job::Clean, true) => t("Clean succeeded"),
             (crate::cargo::Job::Clean, false) => t("Clean failed"),
@@ -964,6 +1017,9 @@ impl Frame {
             ID_VIEW_EXPLORER => self.toggle_pane(ui, 1),
             ID_VIEW_PROPS => self.toggle_pane(ui, 2),
             ID_VIEW_OUTPUT => self.toggle_pane(ui, 3),
+            ID_ERROR_LIST => self.show_bottom(ui, 0),
+            ID_SHOW_OUTPUT => self.show_bottom(ui, 1),
+            ID_NEXT_ERROR | ID_PREV_ERROR => self.step_error(ui, id == ID_NEXT_ERROR),
             ID_THAI | ID_ENGLISH => {
                 crate::host::remember_setting("thai", if id == ID_THAI { "1" } else { "0" });
                 phai_ui::text::set_thai(id == ID_THAI);
@@ -1077,6 +1133,28 @@ impl Frame {
         }
     }
 
+    /// F8 and Shift+F8: the next (or last) row of the Error List that names a file, chosen and opened at its line
+    /// (ide.rs `step_diagnostic`).
+    fn step_error(&mut self, ui: &FrameUi, forward: bool) {
+        let Some(h) = self.errors_ui else { return };
+        let at = crate::error_list_ui::ErrorListUi::with(h, |eui| eui.rows.selected_index()).flatten();
+        let next = error_list::step(&self.errors.borrow(), at, forward);
+        let Some(row) = next else {
+            self.say(ui, t("No errors or warnings"));
+            return;
+        };
+        self.show_bottom(ui, 0);
+        crate::error_list_ui::ErrorListUi::with(h, |eui| {
+            eui.rows.select(row);
+            eui.rows.ensure_visible(row);
+        });
+        if let Some(d) = self.errors.borrow().at(row).cloned() {
+            if let Some(f) = d.file.filter(|f| f.is_file()) {
+                output_open(&f, d.line, d.column);
+            }
+        }
+    }
+
     /// The menus' commands as Search and Keyboard Shortcuts list them: each its name, where it is, its keys; the
     /// recent files and projects left out (they change), as Windows' IDE leaves them.
     fn found_commands(&self) -> Vec<crate::search::Found> {
@@ -1176,6 +1254,11 @@ impl FrameEvents for Frame {
         out.open = Some(output_open);
         out.bases = Some(output_bases);
         crate::output_ui::OutputUi::create_in(ui.bottom.hwnd(), 0, out);
+        // the Error List beside it, the build's diagnostics this window's
+        let mut list = ErrorList::new(self.errors.clone());
+        list.open = Some(output_open);
+        self.errors_ui = Some(crate::error_list_ui::ErrorListUi::create_in(ui.errors_pane.hwnd(), 0, list));
+        ui.bottom_tabs.select_tab(1);
         // a tab's ×: that document closed (asked first when it has changes)
         let inv = ui.invoker();
         let docs = ui.docs;
@@ -1215,6 +1298,17 @@ impl FrameEvents for Frame {
                 let p = self.root.as_deref().map(|r| r.join(f)).unwrap_or_else(|| PathBuf::from(f));
                 self.open_path(ui, &p);
             }
+        }
+        // `PHAI_FRAME_BUILT=FILE` (pictures on a computer without Rust): FILE's lines taken as a build's Cargo JSON
+        // (`--message-format=json`), as if a build had just ended with them
+        if let Ok(file) = std::env::var("PHAI_FRAME_BUILT") {
+            let root = self.root.clone().unwrap_or_default();
+            let mut out = crate::cargo::Outcome::default();
+            let mut other = Vec::new();
+            for line in std::fs::read_to_string(&file).unwrap_or_default().lines() {
+                crate::cargo::take_line(line, &root, &root.join("Cargo.toml"), &mut out, &mut other);
+            }
+            self.build_done(ui, out);
         }
         if let Ok(ids) = std::env::var("PHAI_FRAME_COMMANDS") {
             for id in ids.split(',').filter_map(|s| s.trim().parse::<i32>().ok()) {
@@ -1273,6 +1367,8 @@ impl FrameEvents for Frame {
             self.show(ui, i);
         }
     }
+
+    fn bottom_tab_chosen(&mut self, ui: &FrameUi) {}
 
     fn surface_changed(&mut self, ui: &FrameUi) {
         if self.surface.lock().take_changed() {

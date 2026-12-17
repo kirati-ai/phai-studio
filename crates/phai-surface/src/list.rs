@@ -937,18 +937,21 @@ pub fn action_rect(c: Rect, w: i32) -> Rect {
 }
 
 /// The header's columns in a details view in `r`: each column's place (the first takes what the
-/// others leave).
+/// others leave). Columns wider together than the list are cut at its right edge (one past it: no width), so
+/// nothing of them is drawn outside it.
 pub fn column_rects(r: Rect, l: &List) -> Vec<Rect> {
     let w = r.w - if bar_shown(r, l) { 8 } else { 0 };
     let fixed: i32 = l.columns.iter().skip(1).map(|c| c.width.max(40)).sum();
     let first = (w - fixed).max(120);
+    let end = r.x + w.max(0);
     let mut x = r.x;
     l.columns
         .iter()
         .enumerate()
         .map(|(k, c)| {
             let cw = if k == 0 { first } else { c.width.max(40) };
-            let out = Rect::new(x, r.y, cw, HEAD_H);
+            let at = x.min(end);
+            let out = Rect::new(at, r.y, (x + cw).min(end) - at, HEAD_H);
             x += cw;
             out
         })
@@ -1413,6 +1416,10 @@ fn draw_head(p: &mut dyn Painter, r: Rect, l: &List, t: &Theme) {
     let cols = column_rects(r, l);
     let line = crate::rgba(t.rim.0, t.rim.1, t.rim.2, 36);
     for (k, (c, col)) in cols.iter().zip(&l.columns).enumerate() {
+        // cut at the list's edge to less than its words' room: not drawn
+        if c.w < 24 {
+            continue;
+        }
         let hs = (words_size(l) - 1.0).min(12.0);
         let words = fit(p, &col.words, hs, false, (c.w - 26) as f32);
         let ww = p.width(&words, hs, false) as i32;
@@ -1581,7 +1588,7 @@ fn draw_cells(p: &mut dyn Painter, r: Rect, l: &List, focused: bool, t: &Theme) 
                         }
                         continue;
                     }
-                    let Some(cell) = row.cells.get(k - 1) else { continue };
+                    let Some(cell) = row.cells.get(k - 1).filter(|_| cr.w >= 24) else { continue };
                     let ink = if col.units { unit_ink(cell, t) } else { t.dim };
                     let size = words_size(l) - 0.5;
                     let s = fit(p, cell, size, false, (cr.w - 20) as f32);
@@ -2324,6 +2331,14 @@ mod tests {
         assert_eq!(hit_part(r, &l, 360, 10), Some(ListHit::Edge(0)), "the edge between the first two");
         assert_eq!(hit_part(r, &l, 100, HEAD_H + DETAIL_H + 5), Some(ListHit::Row(1)), "under the header, the second row");
         assert!(!move_key(r, &mut l, ListKey::Left, false));
+        // wider together than the list: cut at its right edge, never past it (Studio's Error List in a narrow panel)
+        let narrow = Rect::new(10, 0, 300, 300);
+        let cols = column_rects(narrow, &l);
+        assert_eq!(cols.iter().map(|c| (c.x, c.w)).collect::<Vec<_>>(), vec![(10, 120), (130, 150), (280, 30)]);
+        l.columns.push(Column::new("ชนิด", 100));
+        let cols = column_rects(narrow, &l);
+        assert_eq!(cols[3], Rect::new(310, 0, 0, HEAD_H), "one wholly past the edge: no width");
+        assert!(cols.iter().all(|c| c.right() <= narrow.right()));
     }
 
     /// A tree in a details view (รากไผ่'s folders, 2026-12-09): each row indented 16 a step, its

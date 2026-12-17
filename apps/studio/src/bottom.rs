@@ -124,7 +124,7 @@ impl Bottom {
         let bar_font = font;
         let font = win::font(hwnd, PANEL_POINTS, false);
         let mono = mono_font(hwnd, PANEL_POINTS);
-        let errors = win::list(hwnd, errors_id, font, &[(t("Kind"), 80), (t("Message"), 560), (t("File"), 170), (t("Line"), 60)]);
+        let errors = win::list(hwnd, errors_id, font, &[(t("Kind"), 80), (t("Code"), 90), (t("Message"), 470), (t("File"), 170), (t("Line"), 60)]);
         // Output: its own form, its lines shared with what writes them; a line's file opened in the editor
         let out = crate::output::Lines::shared();
         let mut form = crate::output::Output::new(out.clone());

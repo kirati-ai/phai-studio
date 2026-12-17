@@ -1053,6 +1053,48 @@ fn a_form_held_in_another_s_panel() {
     let _ = (again, win);
 }
 
+/// Forms held in the panels of a tab control's pages (Studio's bottom panel: Error List, Output, Find Results):
+/// only the page shown has its held form seen, whichever page is chosen, before or after the forms are put in.
+#[test]
+fn forms_held_in_the_pages_of_tabs() {
+    use crate::drawn::Program;
+    use crate::os::ctl::{Panel, TabControl};
+    let (_win, area) = form::window("Main", "Main", (400, 300), true);
+    let at = |x, y, w, h| Place { x, y, w, h, anchor: "all", dock: "none", within: (400, 300), phone: "read" };
+    let tabs = TabControl(form::control(area, "tabs", "tabs", "", "", at(0, 0, 400, 26)));
+    form::set_tabs(tabs.hwnd(), area, &["Errors", "Output", "Found"]);
+    let panes: Vec<Panel> = ["a", "b", "c"].iter().enumerate().map(|(i, id)| {
+        let p = Panel(form::control(area, "panel", id, "", "", at(0, 26, 400, 274)));
+        form::set_page(p.hwnd(), "tabs", i);
+        p
+    }).collect();
+    let held = |parent: HWND| {
+        form::set_next_parent(parent);
+        let (me, inside) = form::window("Held", "Held", (200, 100), false);
+        TextBox(form::control(inside, "textarea", "text", "", "", Place { x: 0, y: 0, w: 200, h: 100, anchor: "all", dock: "none", within: (200, 100), phone: "read" }));
+        form::keep_in(me, Box::new(()));
+    };
+    held(panes[0].hwnd());
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let seen = |os: &crate::os::Os| -> Vec<String> {
+        let gone = os.live().out_of_sight();
+        ["a/text", "b/text", "c/text"].iter().filter(|id| os.form().get(id).is_some() && !gone.contains(*id) && !os.live().hidden.contains(**id)).map(|s| s.to_string()).collect()
+    };
+    os.as_program(|| {
+        held(panes[1].hwnd());
+        held(panes[2].hwnd());
+        tabs.select_tab(1);
+    });
+    os.tick();
+    assert_eq!(seen(&os), ["b/text"]);
+    for k in [0, 2, 1, 0] {
+        os.as_program(|| tabs.select_tab(k));
+        os.tick();
+        assert_eq!(seen(&os), [["a/text", "b/text", "c/text"][k]], "page {k}");
+    }
+}
+
 /// How many control slots and timers this thread's world holds.
 #[allow(non_snake_case)]
 fn WORLD_COUNTS() -> (usize, usize) {

@@ -2124,6 +2124,17 @@ pub static THAI: &[(&str, &str)] = &[
     ("The program ended ({0})", "โปรแกรมจบแล้ว ({0})"),
     ("{0} is not there", "ไม่มี {0}"),
     ("Building needs Rust, and it is not on this computer: rustup.rs installs it.", "การ build ต้องใช้ Rust ซึ่งเครื่องนี้ยังไม่มี: ติดตั้งได้จาก rustup.rs"),
+    ("Find Results", "ผลการค้นหา"),
+    ("Words to find in the project's files", "คำที่จะค้นในไฟล์ของโปรเจกต์"),
+    ("Find All", "ค้นหาทั้งหมด"),
+    ("Errors (0)", "ข้อผิดพลาด (0)"),
+    ("Warnings (0)", "คำเตือน (0)"),
+    ("{0} more not listed", "ไม่ได้แสดงอีก {0} รายการ"),
+    ("{0} is not there any more", "{0} ไม่อยู่แล้ว"),
+    ("This row names no file", "แถวนี้ไม่ได้บอกไฟล์"),
+    ("Type the words to find", "พิมพ์คำที่จะค้นหา"),
+    ("Finding \"{0}\"...", "กำลังค้นหา \"{0}\"..."),
+    ("\"{0}\" was not found", "ไม่พบ \"{0}\""),
 ];
 
 /// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.
