@@ -236,16 +236,15 @@ To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## สัญญาอนุญาต / License
 
-สองส่วน สองสัญญา / Two parts, two licenses - see [LICENSE](LICENSE). © 2026 Phai Family by Monrak Net (Kirati Kittikhun).
+ใบอนุญาตไผ่ 1.0 / Phai License 1.0 - see [LICENSE](LICENSE). © 2026 Phai Family by Monrak Net (Kirati Kittikhun).
 
-- **ไลบรารีที่ติดไปกับโปรแกรมของเรา** (phai-ui, phai-data, phai-web, phai-chart, phai-pack, phai-gzip, phai-image, ตัวติดตั้ง): **MIT** -
-  ใช้ในโปรแกรมใดก็ได้ ฟรีหรือขาย / **The libraries your programs carry**: MIT - any program, free or sold.
-- **ตัว Phai Studio**: [PolyForm Perimeter 1.0.1](LICENSES/PolyForm-Perimeter-1.0.1.md) - ใช้ แก้ แจกได้ทุกงาน
-  รวมทำโปรแกรมขาย แต่ห้ามทำผลิตภัณฑ์ที่แข่งกับ Phai Studio โค้ดที่ Phai Studio เขียนในโปรเจกต์เป็นของเรา /
-  **Phai Studio itself**: free to use, change and share for any purpose, programs you sell included - but not
-  for a product that competes with it. What it writes into your projects is yours.
-
+- ใช้ฟรี เรียน แก้ และแบ่งปันได้ฟรี โดยคงชื่อและใบอนุญาตไว้ / free to use, learn, change and share, keeping the name and the licence.
+- โปรแกรมที่ทำด้วย Phai Studio เป็นของผู้สร้าง ขายได้ รวมไลบรารีที่ติดไปกับโปรแกรม / what you make with Phai Studio is yours to sell,
+  the libraries it carries included.
+- ขายตัว Phai Studio เอง โดยเฉพาะเมื่อเปลี่ยนชื่อ ต้องมีหนังสืออนุญาตที่ Kirati Kittikhun ลงนาม / selling Phai Studio itself,
+  above all renamed, needs a licence signed by Kirati Kittikhun.
 
 คำถาม (ขายโปรแกรม, fork, อะไรนับว่าแข่ง) / Questions: [docs/license-faq.md](docs/license-faq.md).
-รุ่น 0.2.7 ลงไปเป็น MIT ทั้งหมด / Versions up to 0.2.7 were MIT alone.
+รุ่นที่ออกไปแล้วคงใบอนุญาตเดิม: ถึง 0.2.7 MIT, 0.2.8 ถึง 0.2.26 PolyForm Perimeter 1.0.1 (ไลบรารี MIT) ดู [NOTICE](NOTICE) /
+Releases made before keep theirs: up to 0.2.7 MIT, 0.2.8 to 0.2.26 PolyForm Perimeter 1.0.1 (libraries MIT); see [NOTICE](NOTICE).
 "Phai Studio" และโลโก้ไผ่เป็นของ Monrak Net / "Phai Studio" and the bamboo logo are Monrak Net's.
