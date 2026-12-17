@@ -222,7 +222,9 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
             let page_path = form.with_file_name(format!("{file}.phs"));
             let site = form.ancestors().skip(1).find(|d| d.join("Cargo.toml").is_file());
             let layout = site.filter(|s| s.join("layouts").join("main.phs").is_file()).map(|_| "main");
-            let page = phai_form::phs::page(&f, &format!("{file}.{}", phai_form::FORM_EXT), layout);
+            // a site under a path (Cargo.toml's [package.metadata.phs] base): its stylesheet there too
+            let base = site.and_then(|s| std::fs::read_to_string(s.join("Cargo.toml")).ok()).map(|t| phai_form::phs::base_of(&t)).unwrap_or_default();
+            let page = phai_form::phs::page_at(&f, &format!("{file}.{}", phai_form::FORM_EXT), layout, &base);
             if !std::fs::read_to_string(&page_path).ok().is_some_and(|c| same_text(&c, &page)) {
                 if check {
                     out.stale.push(page_path);
@@ -235,14 +237,14 @@ pub fn run_with(forms: &[PathBuf], check: bool, only_code: bool) -> Outcome {
             // its look: the site's theme.css (Phai's light one when it has none) as the web's CSS over
             // the plain form's, in public/ where the page links it
             if let Some(site) = site {
-                let css_path = site.join("public").join(phai_form::phs::STYLESHEET.trim_start_matches('/'));
+                let css_path = site.join("public").join(phai_form::phs::stylesheet_at(&base).trim_start_matches('/'));
                 let theme = std::fs::read_to_string(site.join("theme.css")).unwrap_or_else(|_| "@import \"phai:light\";".into());
                 let theme = phai_ui::theme::flatten(&theme, &|n| std::fs::read_to_string(site.join(n)).map_err(|e| format!("{n}: {e}"))).unwrap_or(theme);
                 let css = phai_form::phs::stylesheet(&crate::web::page_css(site, &theme));
                 if !std::fs::read_to_string(&css_path).ok().is_some_and(|c| same_text(&c, &css)) {
                     if check {
                         out.stale.push(css_path);
-                    } else if let Err(e) = std::fs::create_dir_all(site.join("public")).and_then(|_| std::fs::write(&css_path, &css)) {
+                    } else if let Err(e) = std::fs::create_dir_all(css_path.parent().unwrap_or(site)).and_then(|_| std::fs::write(&css_path, &css)) {
                         out.failed.push((css_path, e.to_string()));
                     } else {
                         out.written.push(css_path);

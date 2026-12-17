@@ -148,6 +148,13 @@ pub fn generate(f: &FormFile, from: &str) -> String {
 /// `<name>.phs`, the page: the form in the site's layout `layout` (its `title` the form's), or a
 /// page of its own when the site has no layout.
 pub fn page(f: &FormFile, from: &str, layout: Option<&str>) -> String {
+    page_at(f, from, layout, "")
+}
+
+/// [`page`] of a site whose pages all live under `base` (`/phai/dash`: a site reached through another server that
+/// passes it only that path), its stylesheet linked there ([`stylesheet_at`]).
+pub fn page_at(f: &FormFile, from: &str, layout: Option<&str>, base: &str) -> String {
+    let sheet = stylesheet_at(base);
     let title = &f.form.title;
     let mut o = String::new();
     match layout {
@@ -155,7 +162,7 @@ pub fn page(f: &FormFile, from: &str, layout: Option<&str>) -> String {
             let _ = writeln!(o, "<?phs layout {} ?>", lit(l));
             let _ = writeln!(o, "<?# Made by Phai Studio from {from} - do not change this file; change the form. ?>");
             let _ = writeln!(o, "<?phs let title = {}; ?>", lit(title));
-            let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"{STYLESHEET}\">");
+            let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"{sheet}\">");
             let _ = writeln!(o, "<?raw form ?>");
         }
         None => {
@@ -167,7 +174,7 @@ pub fn page(f: &FormFile, from: &str, layout: Option<&str>) -> String {
             let _ = writeln!(o, "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
             let _ = writeln!(o, "<title>{}</title>", title.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"));
             let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"/site.css\">");
-            let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"{STYLESHEET}\">");
+            let _ = writeln!(o, "<link rel=\"stylesheet\" href=\"{sheet}\">");
             let _ = writeln!(o, "</head>");
             let _ = writeln!(o, "<body>");
             let _ = writeln!(o, "<?raw form ?>");
@@ -180,6 +187,33 @@ pub fn page(f: &FormFile, from: &str, layout: Option<&str>) -> String {
 
 /// The address of a web form's stylesheet, which Studio writes into the site's `public/` on a save.
 pub const STYLESHEET: &str = "/phai-form.css";
+
+/// The site's `base` from its Cargo.toml (`[package.metadata.phs]` `base = "/phai/dash"`): the path all its pages are
+/// under. Empty when it has none, or when it is not a plain path (`/` then letters, digits, `-`, `_`, `/`; no `..`,
+/// no `//`, at most 200 bytes): a base that is not plain is not used, so nothing odd reaches a link or a file name.
+pub fn base_of(cargo_toml: &str) -> String {
+    let mut inside = false;
+    for line in cargo_toml.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            inside = l == "[package.metadata.phs]";
+            continue;
+        }
+        let Some(v) = l.strip_prefix("base").map(str::trim_start).and_then(|r| r.strip_prefix('=')) else { continue };
+        if !inside {
+            continue;
+        }
+        let v = v.trim().trim_matches('"').trim_end_matches('/');
+        let plain = v.starts_with('/') && v.len() <= 200 && !v.contains("//") && !v.split('/').any(|p| p == "..") && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_/".contains(&b));
+        return if plain { v.to_string() } else { String::new() };
+    }
+    String::new()
+}
+
+/// The address of a web form's stylesheet in a site under `base` ([`base_of`]).
+pub fn stylesheet_at(base: &str) -> String {
+    format!("{}{STYLESHEET}", base.trim_end_matches('/'))
+}
 
 /// How a web form sits on the page (phai_surface::html's plain HTML: one control under another, in
 /// the order a person reads them), before the theme colours it. Only the standard's variables
@@ -357,6 +391,19 @@ bounds = [10, 120, 600, 300]
 columns = [["รหัส", 80], ["ชื่อลูกค้า", 200]]
 bind = { table = "customers", columns = ["id", "name"], keys = ["id"] }
 "#;
+
+    #[test]
+    fn a_site_under_a_path() {
+        let cargo = "[package]\nname = \"x\"\nbase = \"/no\"\n\n[package.metadata.phs]\ntitle = \"t\"\nbase = \"/phai/dash/\"\n";
+        assert_eq!(base_of(cargo), "/phai/dash", "only the phs metadata's base, without its last slash");
+        assert_eq!(stylesheet_at(&base_of(cargo)), "/phai/dash/phai-form.css");
+        assert_eq!(stylesheet_at(""), STYLESHEET);
+        for bad in ["\"/a/../b\"", "\"a\"", "\"/a b\"", "\"/a//b\"", "\"/a\\\"><x\""] {
+            assert_eq!(base_of(&format!("[package.metadata.phs]\nbase = {bad}\n")), "", "{bad}");
+        }
+        let f = FormFile::parse(SRC).expect("the form reads");
+        assert!(page_at(&f, "customer.phf", Some("main"), "/phai/dash").contains("href=\"/phai/dash/phai-form.css\""));
+    }
 
     #[test]
     fn a_web_form_is_written_for_phs_form() {
