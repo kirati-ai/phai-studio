@@ -97,14 +97,75 @@ fn an_srgb_profile_changes_nothing() {
 
 #[test]
 fn pngs_own_colour_chunks() {
-    // gAMA, gAMA with cHRM, cICP (P3, BT.2020, narrow range), in PNG's order: cICP before iCCP,
-    // and a cICP not understood here (PQ) giving way to the next
-    for name in ["png_gama18.png", "png_chrm_gama.png", "png_cicp_p3.png", "png_cicp_2020.png", "png_cicp_narrow.png", "png_cicp_over_iccp.png", "png_pq_gives_way.png"] {
+    // gAMA, gAMA with cHRM, cICP (P3, BT.2020, narrow range), in PNG's order: cICP before iCCP
+    for name in ["png_gama18.png", "png_chrm_gama.png", "png_cicp_p3.png", "png_cicp_2020.png", "png_cicp_narrow.png", "png_cicp_over_iccp.png"] {
         check(name, 1, 0.0);
     }
+    // a cICP of PQ before an iCCP: once it gave way to the profile, as PQ was not read; now it is
+    // read (high dynamic range, below), and as PNG's order says it wins: no profile is used
+    let b = data("png_pq_gives_way.png");
+    assert!(phai_image::colours(&b).is_none());
+    assert_ne!(decode(&b).unwrap().rgba, data("png_pq_gives_way.png.icc.rgba"), "the profile was used");
     // a gAMA of 1/2.2 alone is sRGB, as browsers take it: nothing changes
     let b = data("png_gama22.png");
     assert_eq!(phai_image::png::colours(&b).gamma, Some(45455));
     assert!(phai_image::colours(&b).is_none());
     assert_eq!(decode(&b).unwrap(), decode_stored(&b, &Limits::default()).unwrap());
+}
+
+/// A 16-bit RGB PNG of the pixels given, with a cICP chunk.
+fn png16(w: usize, px: &[[u16; 3]], cicp: [u8; 4]) -> Vec<u8> {
+    let chunk = |kind: &[u8; 4], body: &[u8]| {
+        let mut c = (body.len() as u32).to_be_bytes().to_vec();
+        let start = c.len();
+        c.extend_from_slice(kind);
+        c.extend_from_slice(body);
+        let crc = phai_gzip::crc32(&c[start..]);
+        c.extend_from_slice(&crc.to_be_bytes());
+        c
+    };
+    let h = px.len() / w;
+    let mut ihdr = (w as u32).to_be_bytes().to_vec();
+    ihdr.extend((h as u32).to_be_bytes());
+    ihdr.extend([16, 2, 0, 0, 0]);
+    let mut raw = Vec::new();
+    for row in px.chunks(w) {
+        raw.push(0);
+        for p in row {
+            for v in p {
+                raw.extend(v.to_be_bytes());
+            }
+        }
+    }
+    [b"\x89PNG\r\n\x1a\n".to_vec(), chunk(b"IHDR", &ihdr), chunk(b"cICP", &cicp), chunk(b"IDAT", &phai_gzip::zlib(&raw)), chunk(b"IEND", &[])].concat()
+}
+
+/// PNG's cICP of PQ and HLG (PNG Third Edition, BT.2100): made light at BT.2408's white (203
+/// cd/m2), tone mapped and shown as sRGB, as AVIF's HDR is; narrow range by its flag.
+#[test]
+fn pngs_high_dynamic_range_by_cicp() {
+    let v = |e: f64| (e * 65535.0).round() as u16;
+    // PQ in BT.2020: 203 cd/m2 grey (0.58069) is white; 100 cd/m2 (0.5081) is 100/203 of it,
+    // sRGB 186; black is black. Nothing past white: no tone mapping.
+    let img = phai_image::decode(&png16(3, &[[v(0.58069); 3], [v(0.5081); 3], [0; 3]], [9, 16, 0, 1])).unwrap();
+    let px = |i: usize| &img.rgba[i * 4..i * 4 + 4];
+    assert!(px(0)[..3].iter().all(|&c| c >= 254), "{:?}", px(0));
+    assert!(px(1)[..3].iter().all(|&c| (184..=188).contains(&c)), "{:?}", px(1));
+    assert_eq!(px(2), [0, 0, 0, 255]);
+    // a grey stays grey through BT.2020's primaries
+    assert!(px(1)[0].abs_diff(px(1)[1]) <= 1 && px(1)[1].abs_diff(px(1)[2]) <= 1);
+    // past white (1000 cd/m2 beside 203): the brightest rolled into white, 203 kept below the knee
+    // only by its own share, never brighter than white
+    let img = phai_image::decode(&png16(2, &[[v(0.7518); 3], [v(0.58069); 3]], [9, 16, 0, 1])).unwrap();
+    assert!(img.rgba[..3].iter().all(|&c| c >= 250), "{:?}", &img.rgba[..4]);
+    assert!(img.rgba[4] < img.rgba[0], "{:?}", img.rgba);
+    // HLG: 75 % is near SDR's white on a 1000 cd/m2 display (BT.2408)
+    let img = phai_image::decode(&png16(1, &[[v(0.75); 3]], [9, 18, 0, 1])).unwrap();
+    assert!(img.rgba[..3].iter().all(|&c| c >= 250), "{:?}", img.rgba);
+    // narrow range: 940 of 1023 (at 16 bits, 235 << 8) is the top: PQ 1.0, far past white
+    let top = 235u16 << 8;
+    let img = phai_image::decode(&png16(2, &[[top; 3], [16 << 8; 3]], [9, 16, 0, 0])).unwrap();
+    assert!(img.rgba[..3].iter().all(|&c| c >= 250) && img.rgba[4..7].iter().all(|&c| c == 0), "{:?}", img.rgba);
+    // a PQ PNG with an iCCP besides: the cICP wins (PNG's order), no profile after it
+    assert!(phai_image::colours(&png16(1, &[[v(0.5); 3]], [9, 16, 0, 1])).is_none());
 }

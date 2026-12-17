@@ -128,6 +128,10 @@ pub fn colours(bytes: &[u8]) -> Option<icc::Transform> {
 /// PNG's Table 1: cICP, iCCP, sRGB, then gAMA with cHRM. A gAMA of 1/2.2 (45455, give or take
 /// 1 %) with sRGB's primaries (or none) is taken as sRGB, as browsers take it.
 fn png_profile(c: &png::Colours) -> Option<icc::Profile> {
+    // PQ or HLG: made sRGB as it is read (png.rs, hdr.rs), no profile after it
+    if c.cicp.is_some_and(|[_, t, m, _]| matches!(t, 16 | 18) && m == 0) {
+        return None;
+    }
     if let Some([p, t, m, full]) = c.cicp {
         if let Some(p) = icc::Profile::from_code_points(p, t, m, full == 1) {
             return Some(p);

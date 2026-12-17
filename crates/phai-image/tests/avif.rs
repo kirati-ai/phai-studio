@@ -78,6 +78,10 @@ fn every_test_file() {
     };
     let mut files = Vec::new();
     walk(&root, &mut files);
+    // PHAI_AVIF_ONLY=hdr_ reads only the files whose path has it
+    if let Some(only) = std::env::var_os("PHAI_AVIF_ONLY") {
+        files.retain(|f| f.to_string_lossy().contains(&*only.to_string_lossy()));
+    }
     let mut failed = Vec::new();
     for f in &files {
         let bytes = std::fs::read(f).unwrap();
@@ -88,7 +92,24 @@ fn every_test_file() {
         match r {
             Ok(img) => {
                 let png = reference(f);
-                let cmp = if png.is_file() {
+                // HDR: avifdec's 16-bit PNG holds R', G', B' as they are (PQ, no tag), so the samples
+                // before the transfer are compared, at its high byte
+                let hdr = name.contains("hdr_") && png.is_file();
+                let cmp = if hdr {
+                    let (w, h, s) = phai_image::avif::rgb16(&bytes).unwrap();
+                    let r = decode(&std::fs::read(&png).unwrap()).unwrap();
+                    assert_eq!((w, h), (r.width, r.height));
+                    let mut sum = 0u64;
+                    let mut most = 0u8;
+                    for (p, q) in s.iter().zip(r.rgba.chunks(4)) {
+                        for k in 0..3 {
+                            let d = ((p[k] >> 8) as u8).abs_diff(q[k]);
+                            sum += d as u64;
+                            most = most.max(d);
+                        }
+                    }
+                    format!("  R'G'B' to png mean {:.2} most {most}", sum as f64 / (w * h * 3) as f64)
+                } else if png.is_file() {
                     match decode(&std::fs::read(&png).unwrap()) {
                         Ok(r) if (r.width, r.height) == (img.width, img.height) => {
                             let (mean, most) = differ(&img, &r);

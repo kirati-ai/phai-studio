@@ -28,7 +28,6 @@ mod boxes;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::hdr::{SrgbCurve, ToneMap};
 use crate::{Error, Image};
 use boxes::{boxes, Bx};
 
@@ -614,6 +613,20 @@ pub fn decode_with(bytes: &[u8], max_pixels: usize) -> Result<Image, Error> {
     Ok(img)
 }
 
+/// The R', G', B' of the picture shown as 16-bit samples (0 to 65535), before any transfer
+/// function or tone mapping, uncut and unturned: for tests that compare them with another
+/// decoder's (tests/avif.rs, against avifdec's 16-bit PNGs of HDR files).
+#[doc(hidden)]
+pub fn rgb16(bytes: &[u8]) -> Result<(usize, usize, Vec<[u16; 3]>), Error> {
+    let m = Meta::read(bytes)?.ok_or(Error::Bad("AVIF: no image items"))?;
+    let id = m.shown()?;
+    let p = m.planes(id, crate::MOST_PIXELS, 0)?;
+    let c = m.item(id).and_then(|it| m.nclx(it)).unwrap_or(p.cicp);
+    let pixel = pixel_fn(&p, c)?;
+    let to16 = |v: f32| (v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16;
+    Ok((p.w, p.h, (0..p.w * p.h).map(|i| pixel(i % p.w, i / p.w).map(to16)).collect()))
+}
+
 /// The ICC profile of the picture shown, when `colr` gives one.
 pub fn icc(bytes: &[u8]) -> Option<Vec<u8>> {
     let m = Meta::read(bytes).ok()??;
@@ -674,57 +687,6 @@ fn mirror(mut img: Image, left_right: bool) -> Image {
     img
 }
 
-/// H.273's colour primaries (x, y of white, red, green, blue).
-fn primaries(code: u8) -> Option<[[f32; 2]; 4]> {
-    const D65: [f32; 2] = [0.3127, 0.3290];
-    Some(match code {
-        1 => [D65, [0.64, 0.33], [0.30, 0.60], [0.15, 0.06]],
-        4 => [[0.310, 0.316], [0.67, 0.33], [0.21, 0.71], [0.14, 0.08]],
-        5 => [D65, [0.64, 0.33], [0.29, 0.60], [0.15, 0.06]],
-        6 | 7 => [D65, [0.630, 0.340], [0.310, 0.595], [0.155, 0.070]],
-        8 => [[0.310, 0.316], [0.681, 0.319], [0.243, 0.692], [0.145, 0.049]],
-        9 => [D65, [0.708, 0.292], [0.170, 0.797], [0.131, 0.046]],
-        10 => [[1.0 / 3.0, 1.0 / 3.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
-        11 => [[0.314, 0.351], [0.680, 0.320], [0.265, 0.690], [0.150, 0.060]],
-        12 => [D65, [0.680, 0.320], [0.265, 0.690], [0.150, 0.060]],
-        22 => [D65, [0.630, 0.340], [0.295, 0.605], [0.155, 0.077]],
-        _ => return None,
-    })
-}
-
-/// RGB to XYZ of primaries (Y of white 1): the columns are R, G and B.
-fn rgb_to_xyz(p: [[f32; 2]; 4]) -> Option<[[f32; 3]; 3]> {
-    let xyz = |c: [f32; 2]| [c[0] / c[1], 1.0, (1.0 - c[0] - c[1]) / c[1]];
-    if p.iter().any(|c| c[1] <= 0.0) {
-        return None;
-    }
-    let (w, r, g, b) = (xyz(p[0]), xyz(p[1]), xyz(p[2]), xyz(p[3]));
-    let m = [[r[0], g[0], b[0]], [r[1], g[1], b[1]], [r[2], g[2], b[2]]];
-    let s = mul_v(invert(m)?, w);
-    Some([0, 1, 2].map(|i| [m[i][0] * s[0], m[i][1] * s[1], m[i][2] * s[2]]))
-}
-
-fn invert(m: [[f32; 3]; 3]) -> Option<[[f32; 3]; 3]> {
-    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let c = |a: usize, b: usize, c: usize, d: usize| m[a][b] * m[c][d] - m[a][d] * m[c][b];
-    Some([
-        [c(1, 1, 2, 2) / det, -c(0, 1, 2, 2) / det, c(0, 1, 1, 2) / det],
-        [-c(1, 0, 2, 2) / det, c(0, 0, 2, 2) / det, -c(0, 0, 1, 2) / det],
-        [c(1, 0, 2, 1) / det, -c(0, 0, 2, 1) / det, c(0, 0, 1, 1) / det],
-    ])
-}
-
-fn mul_v(m: [[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
-    [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
-}
-
-fn mul(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
-    [0, 1, 2].map(|i| [0, 1, 2].map(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j]))
-}
-
 /// How Y, Cb, Cr become R', G', B' (H.273 8.3).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Matrix {
@@ -751,7 +713,7 @@ impl Matrix {
             12 | 13 => {
                 // chromaticity-derived, non-constant luminance (H.273 E-22..E-23): the Y row of
                 // the primaries' RGB to XYZ
-                let m = primaries(c.primaries).and_then(rgb_to_xyz).ok_or(Error::Bad("AVIF: a chromaticity-derived matrix of unknown primaries"))?;
+                let m = crate::hdr::primaries(c.primaries).and_then(crate::hdr::rgb_to_xyz).ok_or(Error::Bad("AVIF: a chromaticity-derived matrix of unknown primaries"))?;
                 Matrix::Ycc(m[1][0], m[1][2])
             }
             11 | 14 | 15..=255 => return Err(Error::Bad("AVIF: YCC of SMPTE ST 2085, ICtCp or another matrix not shown here")),
@@ -761,35 +723,14 @@ impl Matrix {
     }
 }
 
-/// A transfer function's light by a table of 4097 points (straight between them): one look up
-/// per sample instead of powers.
-struct Curve(Vec<f32>);
-
-impl Curve {
-    fn new(f: impl Fn(f32) -> f32) -> Curve {
-        Curve((0..=4096).map(|k| f(k as f32 / 4096.0)).collect())
-    }
-
-    fn at(&self, e: f32) -> f32 {
-        let x = e.clamp(0.0, 1.0) * 4096.0;
-        let i = (x as usize).min(4095);
-        let t = x - i as f32;
-        self.0[i] + (self.0[i + 1] - self.0[i]) * t
-    }
-}
-
 /// Planes to 8-bit RGBA: the matrix and range undone, chroma brought to every pixel (straight
 /// between its samples), high dynamic range made sRGB, alpha joined (taken out of the colours
 /// when they were premultiplied by it).
-fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Result<Image, Error> {
-    let c = nclx.unwrap_or(p.cicp);
+/// R', G', B' of each pixel of `p` (each 0 to 1, before clipping) by the matrix and range of `c`,
+/// the chroma brought to every pixel straight between its samples.
+fn pixel_fn(p: &Planes, c: Cicp) -> Result<impl Fn(usize, usize) -> [f32; 3] + Sync + '_, Error> {
     let matrix = Matrix::of(c)?;
     let (w, h) = (p.w, p.h);
-    if let Some((a, _)) = alpha {
-        if (a.w, a.h) != (w, h) {
-            return Err(Error::Bad("AVIF: an alpha of another size than its picture"));
-        }
-    }
     if !(8..=16).contains(&p.depth) || p.planes[0].len() < w * h {
         return Err(Error::Bad("AVIF: samples of a depth not read here"));
     }
@@ -821,8 +762,7 @@ fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Re
     };
     let cols = place(w, cw.max(1), p.ssx, matches!(p.csp, 1 | 2));
     let rows = place(h, ch.max(1), p.ssy, p.csp == 2);
-    // R', G', B' of a pixel, each 0 to 1 (before clipping)
-    let pixel = |x: usize, y: usize| -> [f32; 3] {
+    Ok(move |x: usize, y: usize| -> [f32; 3] {
         let yv = luma(p.planes[0][y * w + x] as f32);
         if p.mono {
             return [yv; 3];
@@ -849,7 +789,18 @@ fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Re
                 [r, (yv - kr * r - kb * b) / (1.0 - kr - kb), b]
             }
         }
-    };
+    })
+}
+
+fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Result<Image, Error> {
+    let c = nclx.unwrap_or(p.cicp);
+    let (w, h) = (p.w, p.h);
+    if let Some((a, _)) = alpha {
+        if (a.w, a.h) != (w, h) {
+            return Err(Error::Bad("AVIF: an alpha of another size than its picture"));
+        }
+    }
+    let pixel = pixel_fn(p, c)?;
     // alpha, 0 to 1
     let alpha_of = |i: usize| -> f32 {
         match alpha {
@@ -885,33 +836,8 @@ fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Re
         });
         return Ok(Image { width: w, height: h, rgba });
     }
-    // PQ or HLG: light relative to SDR's white, in BT.709's primaries
-    let prim = primaries(c.primaries).or(primaries(9)).ok_or(Error::Short)?;
-    let to709 = mul(invert(rgb_to_xyz(primaries(1).ok_or(Error::Short)?).ok_or(Error::Short)?).ok_or(Error::Short)?, rgb_to_xyz(prim).ok_or(Error::Bad("AVIF: primaries that make no colours"))?);
-    let lw = rgb_to_xyz(prim).map_or([0.2627, 0.678, 0.0593], |m| m[1]);
-    let pq = c.transfer == 16;
-    let curve = if pq { Curve::new(crate::hdr::pq) } else { Curve::new(crate::hdr::hlg_scene) };
-    let light = |i: usize| -> [f32; 3] {
-        let v = unprem(pixel(i % w, i / w), alpha_of(i));
-        let l = v.map(|e| curve.at(e));
-        let l = if pq { l } else { crate::hdr::hlg_display(l, lw) };
-        mul_v(to709, l)
-    };
-    let map = ToneMap::of_peaks((0..w * h).map(|i| {
-        let l = light(i);
-        l[0].max(l[1]).max(l[2])
-    }));
-    let srgb = SrgbCurve::new();
-    crate::par::rows(&mut rgba, w * 4, |first, band| {
-        for (k, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let i = first * w + k;
-            let mut l = light(i);
-            if let Some(m) = map {
-                m.apply(&mut l);
-            }
-            px.copy_from_slice(&[srgb.encode(l[0]), srgb.encode(l[1]), srgb.encode(l[2]), to8(alpha_of(i))]);
-        }
-    });
+    // PQ or HLG: made sRGB as every HDR picture is (hdr.rs)
+    crate::hdr::to_srgb(&mut rgba, w, c.primaries, c.transfer == 16, |i| unprem(pixel(i % w, i / w), alpha_of(i)), |i| to8(alpha_of(i)))?;
     Ok(Image { width: w, height: h, rgba })
 }
 

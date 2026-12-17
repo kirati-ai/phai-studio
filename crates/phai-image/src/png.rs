@@ -80,6 +80,9 @@ struct Format {
     interlace: u8,
     palette: Vec<[u8; 4]>,
     key: Option<[u16; 3]>,
+    /// High dynamic range by cICP (PQ or HLG, RGB): its primaries, PQ (else HLG), full range.
+    /// Its samples are kept at 16 bits and made sRGB by hdr.rs, as AVIF's and JPEG XR's.
+    hdr: Option<(u8, bool, bool)>,
 }
 
 impl Format {
@@ -104,35 +107,42 @@ impl Format {
                 }
             }
         };
-        let to8 = |v: u16| -> u8 {
+        // a sample made 16 bits (8 bits by its high byte: the same as 255 / (2^d - 1) for every depth)
+        let to16 = |v: u16| -> u16 {
             match depth {
-                16 => (v >> 8) as u8,
-                8 => v as u8,
-                d => (v * 255 / ((1 << d) - 1)) as u8,
+                16 => v,
+                8 => v * 257,
+                d => (v as u32 * 65535 / ((1u32 << d) - 1)) as u16,
             }
         };
         let key = self.key;
         let palette = &self.palette;
+        let hdr = self.hdr;
+        let mut wide: Vec<[u16; 4]> = if hdr.is_some() { vec![[0; 4]; w * h] } else { Vec::new() };
         let mut put = |x: usize, y: usize, row: &[u8], i: usize| {
-            let o = (y * w + x) * 4;
-            let px: [u8; 4] = match color {
+            let o = y * w + x;
+            let px: [u16; 4] = match color {
                 0 => {
                     let v = sample(row, i);
-                    let g = to8(v);
-                    [g, g, g, if key.is_some_and(|k| k[0] == v) { 0 } else { 255 }]
+                    let g = to16(v);
+                    [g, g, g, if key.is_some_and(|k| k[0] == v) { 0 } else { 65535 }]
                 }
                 2 => {
                     let (r, g, b) = (sample(row, i * 3), sample(row, i * 3 + 1), sample(row, i * 3 + 2));
-                    [to8(r), to8(g), to8(b), if key == Some([r, g, b]) { 0 } else { 255 }]
+                    [to16(r), to16(g), to16(b), if key == Some([r, g, b]) { 0 } else { 65535 }]
                 }
-                3 => palette.get(sample(row, i) as usize).copied().unwrap_or([0, 0, 0, 255]),
+                3 => palette.get(sample(row, i) as usize).copied().unwrap_or([0, 0, 0, 255]).map(|c| c as u16 * 257),
                 4 => {
-                    let g = to8(sample(row, i * 2));
-                    [g, g, g, to8(sample(row, i * 2 + 1))]
+                    let g = to16(sample(row, i * 2));
+                    [g, g, g, to16(sample(row, i * 2 + 1))]
                 }
-                _ => [to8(sample(row, i * 4)), to8(sample(row, i * 4 + 1)), to8(sample(row, i * 4 + 2)), to8(sample(row, i * 4 + 3))],
+                _ => [to16(sample(row, i * 4)), to16(sample(row, i * 4 + 1)), to16(sample(row, i * 4 + 2)), to16(sample(row, i * 4 + 3))],
             };
-            rgba[o..o + 4].copy_from_slice(&px);
+            if hdr.is_some() {
+                wide[o] = px;
+            } else {
+                rgba[o * 4..o * 4 + 4].copy_from_slice(&px.map(|v| (v >> 8) as u8));
+            }
         };
         // the passes: Adam7's seven, or the whole picture once
         let passes: &[(usize, usize, usize, usize)] = if self.interlace == 1 { &[(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)] } else { &[(0, 0, 1, 1)] };
@@ -153,6 +163,11 @@ impl Format {
                     put(x0 + px * dx, y0 + py * dy, row, px);
                 }
             }
+        }
+        if let Some((primaries, pq, full)) = hdr {
+            // narrow range (cICP's flag 0): 16 to 235 of 255, at 16 bits
+            let e = |v: u16| if full { v as f32 / 65535.0 } else { (v as f32 / 256.0 - 16.0) / 219.0 };
+            crate::hdr::to_srgb(&mut rgba, w, primaries, pq, |i| [e(wide[i][0]), e(wide[i][1]), e(wide[i][2])], |i| (wide[i][3] >> 8) as u8)?;
         }
         Ok(rgba)
     }
@@ -247,6 +262,7 @@ impl<'a> Png<'a> {
         let mut trns: Vec<u8> = Vec::new();
         let mut idat = Vec::new();
         let (mut icc, mut exif) = (None, None);
+        let mut cicp = None;
         // APNG: the frame count and plays, the controls in order, and whether they hold
         let (mut actl, mut loops) = (None::<usize>, 1u32);
         let mut frames: Vec<FrameAt> = Vec::new();
@@ -320,6 +336,7 @@ impl<'a> Png<'a> {
                     }
                 }
                 b"iCCP" => icc = iccp(body),
+                b"cICP" if body.len() == 4 && !seen_idat => cicp = Some([body[0], body[1], body[2], body[3]]),
                 b"eXIf" => exif = Some(body),
                 b"IEND" => break,
                 _ => {}
@@ -355,7 +372,7 @@ impl<'a> Png<'a> {
             frames.clear();
             loops = 1;
         }
-        Ok(Png { width: w, height: h, loops, format: Format { depth, color, interlace, palette, key }, idat, frames, next: 0, icc, exif })
+        Ok(Png { width: w, height: h, loops, format: Format { depth, color, interlace, palette, key, hdr: cicp.filter(|c| matches!(c[1], 16 | 18) && c[2] == 0).map(|c| (c[0], c[1] == 16, c[3] == 1)) }, idat, frames, next: 0, icc, exif })
     }
 
     /// The still picture (the IDAT): what a program that knows no animation shows.

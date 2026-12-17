@@ -299,7 +299,8 @@ chunks("png_chrm_gama.png", [(b"gAMA", struct.pack(">I", 45455)), (b"cHRM", chrm
 chunks("png_cicp_p3.png", [(b"cICP", bytes([12, 13, 0, 1]))], matrix_profile(P3, [SRGB_CURVE] * 3))
 chunks("png_cicp_2020.png", [(b"cICP", bytes([9, 1, 0, 1]))], matrix_profile(BT2020, [BT709_CURVE] * 3))
 chunks("png_cicp_narrow.png", [(b"cICP", bytes([1, 13, 0, 0]))], matrix_profile(SRGB_COLS, [SRGB_CURVE] * 3), narrow=True)
-# cICP first: it wins over an iCCP of other colours (and PQ, not understood here, gives way to it)
+# cICP first: it wins over an iCCP of other colours (PQ too: once it gave way to the iCCP, before
+# phai-image read PQ; its .icc.rgba is what the profile would give, now not used)
 chunks("png_cicp_over_iccp.png", [(b"cICP", bytes([12, 13, 0, 1]))], matrix_profile(P3, [SRGB_CURVE] * 3), embed=profiles["romm_para"])
 chunks("png_pq_gives_way.png", [(b"cICP", bytes([9, 16, 0, 1]))], profiles["romm_para"], embed=profiles["romm_para"])
 # gAMA 1/2.2 alone: sRGB as browsers take it (no reference: its colours stay)

@@ -96,7 +96,7 @@ impl SrgbCurve {
 
 /// Light of BT.2100's PQ (SMPTE ST 2084): `e` (0 to 1) as light relative to SDR's white, which
 /// ITU-R BT.2408 puts at 203 cd/m2 (so 1.0 is that white and 10000 cd/m2 is 49.3).
-pub(crate) fn pq(e: f32) -> f32 {
+pub(crate) fn pq_light(e: f32) -> f32 {
     const M1: f32 = 2610.0 / 16384.0;
     const M2: f32 = 2523.0 / 4096.0 * 128.0;
     const C1: f32 = 3424.0 / 4096.0;
@@ -129,6 +129,111 @@ pub(crate) fn hlg_display(c: [f32; 3], luma: [f32; 3]) -> [f32; 3] {
     c.map(|v| v * k)
 }
 
+/// H.273's colour primaries (x, y of white, red, green, blue).
+pub(crate) fn primaries(code: u8) -> Option<[[f32; 2]; 4]> {
+    const D65: [f32; 2] = [0.3127, 0.3290];
+    Some(match code {
+        1 => [D65, [0.64, 0.33], [0.30, 0.60], [0.15, 0.06]],
+        4 => [[0.310, 0.316], [0.67, 0.33], [0.21, 0.71], [0.14, 0.08]],
+        5 => [D65, [0.64, 0.33], [0.29, 0.60], [0.15, 0.06]],
+        6 | 7 => [D65, [0.630, 0.340], [0.310, 0.595], [0.155, 0.070]],
+        8 => [[0.310, 0.316], [0.681, 0.319], [0.243, 0.692], [0.145, 0.049]],
+        9 => [D65, [0.708, 0.292], [0.170, 0.797], [0.131, 0.046]],
+        10 => [[1.0 / 3.0, 1.0 / 3.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
+        11 => [[0.314, 0.351], [0.680, 0.320], [0.265, 0.690], [0.150, 0.060]],
+        12 => [D65, [0.680, 0.320], [0.265, 0.690], [0.150, 0.060]],
+        22 => [D65, [0.630, 0.340], [0.295, 0.605], [0.155, 0.077]],
+        _ => return None,
+    })
+}
+
+/// RGB to XYZ of primaries (Y of white 1): the columns are R, G and B.
+pub(crate) fn rgb_to_xyz(p: [[f32; 2]; 4]) -> Option<[[f32; 3]; 3]> {
+    let xyz = |c: [f32; 2]| [c[0] / c[1], 1.0, (1.0 - c[0] - c[1]) / c[1]];
+    if p.iter().any(|c| c[1] <= 0.0) {
+        return None;
+    }
+    let (w, r, g, b) = (xyz(p[0]), xyz(p[1]), xyz(p[2]), xyz(p[3]));
+    let m = [[r[0], g[0], b[0]], [r[1], g[1], b[1]], [r[2], g[2], b[2]]];
+    let s = mul_v(invert(m)?, w);
+    Some([0, 1, 2].map(|i| [m[i][0] * s[0], m[i][1] * s[1], m[i][2] * s[2]]))
+}
+
+pub(crate) fn invert(m: [[f32; 3]; 3]) -> Option<[[f32; 3]; 3]> {
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let c = |a: usize, b: usize, c: usize, d: usize| m[a][b] * m[c][d] - m[a][d] * m[c][b];
+    Some([
+        [c(1, 1, 2, 2) / det, -c(0, 1, 2, 2) / det, c(0, 1, 1, 2) / det],
+        [-c(1, 0, 2, 2) / det, c(0, 0, 2, 2) / det, -c(0, 0, 1, 2) / det],
+        [c(1, 0, 2, 1) / det, -c(0, 0, 2, 1) / det, c(0, 0, 1, 1) / det],
+    ])
+}
+
+pub(crate) fn mul_v(m: [[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
+}
+
+pub(crate) fn mul(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    [0, 1, 2].map(|i| [0, 1, 2].map(|j| a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j]))
+}
+
+/// A transfer function's light by a table of 4097 points (straight between them): one look up
+/// per sample instead of powers.
+pub(crate) struct Curve(Vec<f32>);
+
+impl Curve {
+    pub(crate) fn new(f: impl Fn(f32) -> f32) -> Curve {
+        Curve((0..=4096).map(|k| f(k as f32 / 4096.0)).collect())
+    }
+
+    pub(crate) fn at(&self, e: f32) -> f32 {
+        let x = e.clamp(0.0, 1.0) * 4096.0;
+        let i = (x as usize).min(4095);
+        let t = x - i as f32;
+        self.0[i] + (self.0[i + 1] - self.0[i]) * t
+    }
+}
+
+/// High dynamic range made 8-bit sRGB in `rgba` (`w` pixels a row): `e(i)` gives pixel `i`'s R', G', B'
+/// (0 to 1) by PQ (`pq`) or HLG in H.273's `primaries`, `a(i)` its alpha. Each is made light
+/// relative to SDR's white (BT.2408's 203 cd/m2), taken to BT.709's primaries, rolled into white
+/// by the picture's own brightest ([`ToneMap`]) and encoded by sRGB's curve; two passes over the
+/// pixels, no plane of light kept.
+pub(crate) fn to_srgb(rgba: &mut [u8], w: usize, primaries_code: u8, pq: bool, e: impl Fn(usize) -> [f32; 3] + Sync, a: impl Fn(usize) -> u8 + Sync) -> Result<(), crate::Error> {
+    use crate::Error;
+    let prim = primaries(primaries_code).or(primaries(9)).ok_or(Error::Short)?;
+    let to_xyz = rgb_to_xyz(prim).ok_or(Error::Bad("primaries that make no colours"))?;
+    let from_xyz = invert(rgb_to_xyz(primaries(1).ok_or(Error::Short)?).ok_or(Error::Short)?).ok_or(Error::Short)?;
+    let to709 = mul(from_xyz, to_xyz);
+    let luma = to_xyz[1];
+    let curve = if pq { Curve::new(pq_light) } else { Curve::new(hlg_scene) };
+    let light = |i: usize| -> [f32; 3] {
+        let l = e(i).map(|v| curve.at(v));
+        let l = if pq { l } else { hlg_display(l, luma) };
+        mul_v(to709, l)
+    };
+    let n = rgba.len() / 4;
+    let map = ToneMap::of_peaks((0..n).map(|i| {
+        let l = light(i);
+        l[0].max(l[1]).max(l[2])
+    }));
+    let srgb = SrgbCurve::new();
+    crate::par::rows(rgba, w * 4, |first, band| {
+        for (k, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let i = first * w + k;
+            let mut l = light(i);
+            if let Some(m) = map {
+                m.apply(&mut l);
+            }
+            *px = [srgb.encode(l[0]), srgb.encode(l[1]), srgb.encode(l[2]), a(i)];
+        }
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,11 +241,11 @@ mod tests {
     #[test]
     fn pq_and_hlg_at_their_known_points() {
         // PQ: 0 is black, 1 is 10000 cd/m2, 0.58069 is about 203 cd/m2 (BT.2408's white)
-        assert_eq!(pq(0.0), 0.0);
-        assert!((pq(1.0) - 10000.0 / 203.0).abs() < 0.01, "{}", pq(1.0));
-        assert!((pq(0.580_69) - 1.0).abs() < 0.01, "{}", pq(0.580_69));
+        assert_eq!(pq_light(0.0), 0.0);
+        assert!((pq_light(1.0) - 10000.0 / 203.0).abs() < 0.01, "{}", pq_light(1.0));
+        assert!((pq_light(0.580_69) - 1.0).abs() < 0.01, "{}", pq_light(0.580_69));
         // 100 cd/m2 is PQ 0.5081
-        assert!((pq(0.5081) * 203.0 - 100.0).abs() < 0.5);
+        assert!((pq_light(0.5081) * 203.0 - 100.0).abs() < 0.5);
         // HLG: 0.5 is a twelfth of scene light, 1.0 all of it
         assert!((hlg_scene(0.5) - 1.0 / 12.0).abs() < 1e-6);
         assert!((hlg_scene(1.0) - 1.0).abs() < 1e-4, "{}", hlg_scene(1.0));

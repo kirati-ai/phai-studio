@@ -58,10 +58,12 @@ relative colorimetric แล้วใส่เส้น sRGB สีที่อ�
 - `phai_image::colours(bytes)`: ตัวเปลี่ยนสีของไฟล์ (None ถ้าไม่มีหรือเป็น sRGB อยู่แล้ว); `icc::Profile::read`,
   `from_primaries`, `from_code_points` สำหรับรูปแบบอื่นที่บอกสีเป็นตัวเลข
 
+**cICP แบบ HDR (PQ = 16, HLG = 18, 2026-12-17)**: ตัวอย่างเก็บไว้ 16 บิต แล้วทำเป็นแสงที่ขาว 203 cd/m² (BT.2408) เปลี่ยน
+primaries เป็นของ BT.709 tone mapping และเส้น sRGB ด้วย `src/hdr.rs` ตัวเดียวกับ AVIF และ JPEG XR; cICP แบบนี้ชนะ iCCP
+ตามลำดับของ PNG (ก่อนหน้านี้ยังอ่าน PQ ไม่ได้ จึงหลีกทางให้ iCCP)
+
 ## ที่ยังไม่ทำ
 
-- **cICP แบบ HDR (PQ = 16, HLG = 18)**: ต้องเปลี่ยนเป็นแสงแล้ว tone mapping (อย่าง HDR ของ JPEG XR) จากตัวอย่าง 16 บิต;
-  ตอนนี้ข้ามไปใช้ chunk ถัดไป ตามที่สเปก PNG ให้ทำกับ cICP ที่ไม่เข้าใจ
 - แท็กอื่นของ intent (A2B1, A2B2): ใช้ A2B0 เสมอ; D2B0 (ทศนิยม, multiProcessElements) ยังไม่อ่าน: โปรไฟล์แบบนั้นใช้
   matrix หรือ A2B0 ของมันแทน ถ้ามี
 - จอที่ไม่ใช่ sRGB: ทุกวันนี้ถือว่าจอเป็น sRGB; จอสีกว้างต้องรู้โปรไฟล์ของจอก่อน (phai-ui ของแต่ละระบบ)
