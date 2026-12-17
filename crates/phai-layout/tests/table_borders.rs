@@ -216,6 +216,34 @@ fn empty_cells_show_in_collapsed_mode() {
 }
 
 #[test]
+fn white_space_kept_by_white_space_is_content() {
+    // "other than white space that has been collapsed away by the white-space property
+    // handling" (css-tables-3 §6.2): kept spaces, or a kept segment break, make a cell not empty.
+    let keep = |c: WhiteSpaceCollapse| {
+        let mut st = Style::default();
+        st.inline.white_space_collapse = c;
+        st
+    };
+    for (collapse, text, empty) in [
+        (WhiteSpaceCollapse::Collapse, " \n ", true),
+        (WhiteSpaceCollapse::Discard, "   ", true),
+        (WhiteSpaceCollapse::Preserve, " ", false),
+        (WhiteSpaceCollapse::BreakSpaces, " ", false),
+        (WhiteSpaceCollapse::PreserveSpaces, "\t", false),
+        (WhiteSpaceCollapse::PreserveBreaks, "  ", true),
+        (WhiteSpaceCollapse::PreserveBreaks, " \n", false),
+    ] {
+        let mut b = Tb::new(table());
+        let r = b.row(b.table);
+        let e = b.add(r, Style { empty_cells: EmptyCells::Hide, ..cell() });
+        let ws = b.t.tree.add_text_run(keep(collapse), text);
+        b.t.tree.append_child(e, ws);
+        b.lay();
+        assert_eq!(hides_empty_cell(&b.t.tree, e), empty, "{collapse:?} {text:?}");
+    }
+}
+
+#[test]
 fn a_cell_holding_only_a_positioned_box_is_empty() {
     let mut b = Tb::new(table());
     let r = b.row(b.table);

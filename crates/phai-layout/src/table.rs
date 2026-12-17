@@ -26,8 +26,11 @@
 //! column grows the table's max-content width so that the percentage can be met; rowspans stop
 //! at the end of their row group.
 //!
-//! TODO: fragmentation (css-tables-3 §8); a positioned cell is the containing block of its
-//! absolutely positioned boxes at its first-pass size; `calc()` of a length and a percentage
+//! Fragmentation (css-tables-3 §8: rows as parallel flows, repeated headers and footers) is in
+//! fragment_break.rs. A positioned cell is laid out again at its final size, the containing
+//! block of its absolutely positioned boxes.
+//!
+//! TODO: `calc()` of a length and a percentage
 //! in fixed mode counted as two columns (counted as its percentage); collapsed borders of
 //! `border-image`.
 
@@ -43,7 +46,7 @@ use crate::style::{
     BorderCollapse, BorderStyle, DisplayInner, DisplayOuter, EmptyCells, Float, StyleSource, Size, Style, TableLayout,
     TablePart, Visibility,
 };
-use crate::text::VerticalAlign;
+use crate::text::{VerticalAlign, WhiteSpaceCollapse};
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
 /// "If colspan ... is greater than 1000, let it be 1000 instead" (HTML, the table processing
@@ -192,8 +195,11 @@ fn holder<S: StyleSource>(style: &S) -> Holder {
 /// and "Generate missing parents" make rows, cells and tables. The table wrapper box is the
 /// table's own box (module docs).
 ///
-/// TODO: children of a `display: contents` box are taken as they are, not as children of its
-/// parent.
+/// The children of a `display: contents` box are its parent's ("the element's children ...
+/// as if they replaced the element", css-display-3 §2.5): a run that holds them is wrapped
+/// where they are, in the `contents` box when they all are in it (and the wrapper inherits
+/// from it, WPT css-tables display-contents-001), else in the nearest box holding them all,
+/// after what of the first `contents` box is not in the run.
 pub fn fix_up_tables<S: TableFixupStyle>(tree: &mut BoxTree<S>, root: NodeId) -> Vec<NodeId> {
     let mut made = Vec::new();
     let mut stack = vec![root];
@@ -202,9 +208,13 @@ pub fn fix_up_tables<S: TableFixupStyle>(tree: &mut BoxTree<S>, root: NodeId) ->
             continue;
         }
         let h = holder(tree.style(p));
-        let kids: Vec<NodeId> = tree.children(p).to_vec();
+        let kids = logical_children(tree, p);
         let runs = wrap_runs(tree, h, tree.style(p), &kids);
-        if !runs.is_empty() {
+        if !runs.is_empty() && tree.children(p).iter().any(|&c| is_contents(tree, c)) {
+            for (s, e, kind) in runs {
+                made.push(wrap_logical(tree, p, &kids[s..e], kind));
+            }
+        } else if !runs.is_empty() {
             let mut regroup = Vec::with_capacity(runs.len());
             for (s, e, kind) in runs {
                 let style = S::anonymous_table_box(tree.style(p), kind);
@@ -217,13 +227,60 @@ pub fn fix_up_tables<S: TableFixupStyle>(tree: &mut BoxTree<S>, root: NodeId) ->
         if h == Holder::Track {
             continue;
         }
-        for &c in tree.children(p).iter().rev() {
+        for &c in logical_children(tree, p).iter().rev() {
             if tree.style(c).display_box() != crate::style::DisplayBox::None {
                 stack.push(c);
             }
         }
     }
     made
+}
+
+fn is_contents<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
+    matches!(tree.kind(id), NodeKind::Container) && tree.style(id).display_box() == crate::style::DisplayBox::Contents
+}
+
+/// `p`'s children with every `display: contents` box replaced by its own, in order.
+fn logical_children<S: StyleSource>(tree: &BoxTree<S>, p: NodeId) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut stack = vec![(p, 0usize)];
+    while let Some((n, i)) = stack.pop() {
+        let ch = tree.children(n);
+        if i < ch.len() {
+            stack.push((n, i + 1));
+            if is_contents(tree, ch[i]) {
+                stack.push((ch[i], 0));
+            } else {
+                out.push(ch[i]);
+            }
+        }
+    }
+    out
+}
+
+/// Wrap `run`, consecutive among `p`'s logical children, in an anonymous box of `kind`: in
+/// the nearest box holding all of it (`p` or a `contents` box inside), at the place of its
+/// first box (after the `contents` box that holds it, when that keeps boxes before it).
+fn wrap_logical<S: TableFixupStyle>(tree: &mut BoxTree<S>, p: NodeId, run: &[NodeId], kind: AnonymousTableBox) -> NodeId {
+    let up = |tree: &BoxTree<S>, mut n: NodeId| {
+        let mut chain = Vec::new();
+        while n != p {
+            let q = tree.parent(n).expect("inside p");
+            chain.push((q, n));
+            n = q;
+        }
+        chain
+    };
+    let first = up(tree, run[0]);
+    let last = up(tree, *run.last().expect("a run"));
+    // The nearest holder of both ends (the chains are as deep as `contents` boxes nest).
+    let (holder, top) = *first.iter().find(|(q, _)| last.iter().any(|(l, _)| l == q)).expect("p holds both");
+    let at = tree.children(holder).iter().position(|&c| c == top).expect("a child");
+    let w = tree.add_container(S::anonymous_table_box(tree.style(holder), kind));
+    tree.gather(run, w);
+    let at = if tree.parent(top) == Some(holder) { at + 1 } else { at };
+    tree.insert_child(holder, at, w);
+    w
 }
 
 /// The runs of `kids` to wrap, with the kind of their wrapper.
@@ -347,8 +404,21 @@ pub fn hides_empty_cell<S: StyleSource>(tree: &BoxTree<S>, cell: NodeId) -> bool
     if !matches!(tree.kind(cell), NodeKind::Container) {
         return false;
     }
-    // TODO: white space that `white-space` keeps counts as content.
-    tree.box_children(cell).all(|c| tree.style(c).position().is_out_of_flow() || is_white_space(tree, c))
+    tree.box_children(cell).all(|c| tree.style(c).position().is_out_of_flow() || collapsed_away(tree, c))
+}
+
+/// White space that "has been collapsed away by the white-space property handling" (css-text-3
+/// §4.1.1): spaces and tabs where `white-space-collapse` collapses or discards them, segment
+/// breaks too unless it preserves them; white space that it keeps is content.
+fn collapsed_away<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
+    if !is_white_space(tree, id) {
+        return false;
+    }
+    match tree.style(id).inline_style().white_space_collapse {
+        WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::Discard => true,
+        WhiteSpaceCollapse::PreserveBreaks => !tree.text(id).contains(['\n', '\r', '\u{c}']),
+        WhiteSpaceCollapse::Preserve | WhiteSpaceCollapse::PreserveSpaces | WhiteSpaceCollapse::BreakSpaces => false,
+    }
 }
 
 // ---------------------------------------------------------------------------------------

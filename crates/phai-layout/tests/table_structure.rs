@@ -65,6 +65,101 @@ fn content_in_a_row_gets_an_anonymous_cell() {
     assert_eq!(l.r(b.table).2, 90.0);
 }
 
+fn contents(font: i32) -> Style {
+    let mut s = Style { display_box: DisplayBox::Contents, ..Style::default() };
+    s.inline.font = FontKey::new(0, px(font));
+    s
+}
+
+#[test]
+fn the_children_of_a_contents_box_are_its_parents() {
+    // WPT css-tables display-contents-001: table > contents > [X, cell, X, row, X]: the first
+    // three in one anonymous row, the last X in another, both in the `contents` box and
+    // inheriting from it.
+    let mut b = Tb::new(table());
+    let d = b.add(b.table, contents(40));
+    let x0 = b.t.add_text(d, text(20, 20, 10));
+    let c = b.cell(d, cell(), 20, 20, 10);
+    let x1 = b.t.add_text(d, text(20, 20, 10));
+    let r = b.row(d);
+    let x2 = b.t.add_text(d, text(20, 20, 10));
+    let made = fix_up_tables(&mut b.t.tree, b.t.root);
+    let tree = &b.t.tree;
+    assert_eq!(tree.children(b.table), &[d]);
+    let kids = tree.children(d).to_vec();
+    assert_eq!(kids.len(), 3);
+    assert_eq!(kids[1], r);
+    assert_eq!(tree.children(kids[0]).len(), 3);
+    assert_eq!(tree.style(kids[0]).table_part, TablePart::Row);
+    assert_eq!(tree.style(kids[0]).inline.font, FontKey::new(0, px(40)));
+    assert_eq!(tree.style(kids[2]).table_part, TablePart::Row);
+    // X, the cell, X: X in an anonymous cell of its own each; the row's X in one; the last row.
+    assert!(made.len() >= 5, "{made:?}");
+    let l = b.t.layout800();
+    let y = |n: NodeId| l.r(n).1;
+    assert_eq!(l.r(x0).1, l.r(x1).1);
+    assert!(l.r(c).0 > l.r(x0).0 && l.r(x1).0 > l.r(c).0);
+    assert!(y(x2) > y(x0));
+}
+
+#[test]
+fn a_run_across_contents_boxes_is_one_cell() {
+    // row > [X, contents > [Y, cell]]: X and Y are consecutive children of the row: one
+    // anonymous cell, in the row, before the `contents` box.
+    let mut b = Tb::new(table());
+    let r = b.row(b.table);
+    let x = b.t.add_text(r, text(20, 20, 10));
+    let d = b.add(r, contents(20));
+    let y = b.t.add_text(d, text(20, 20, 10));
+    let c = b.cell(d, cell(), 30, 30, 10);
+    let made = fix_up_tables(&mut b.t.tree, b.t.root);
+    assert_eq!(made.len(), 1);
+    let tree = &b.t.tree;
+    assert_eq!(tree.children(r), &[made[0], d]);
+    assert_eq!(tree.children(made[0]), &[x, y]);
+    assert_eq!(tree.children(d), &[c]);
+    // The test's text items are block-level boxes: X over Y, the cell 20 wide.
+    let l = b.t.layout800();
+    assert_eq!(l.r(made[0]).0, 0.0);
+    assert_eq!(l.r(c).0, 20.0);
+}
+
+#[test]
+fn a_run_that_starts_inside_a_contents_box_goes_after_it() {
+    // row > [contents > [cell, Y], Z, cell]: Y and Z in one cell between the two.
+    let mut b = Tb::new(table());
+    let r = b.row(b.table);
+    let d = b.add(r, contents(20));
+    let c0 = b.cell(d, cell(), 10, 10, 10);
+    let y = b.t.add_text(d, text(20, 20, 10));
+    let z = b.t.add_text(r, text(20, 20, 10));
+    let c1 = b.cell(r, cell(), 30, 30, 10);
+    let made = fix_up_tables(&mut b.t.tree, b.t.root);
+    assert_eq!(made.len(), 1);
+    let tree = &b.t.tree;
+    assert_eq!(tree.children(r), &[d, made[0], c1]);
+    assert_eq!(tree.children(made[0]), &[y, z]);
+    assert_eq!(tree.children(d), &[c0]);
+    let l = b.t.layout800();
+    assert_eq!((l.r(c0).0, l.r(made[0]).0, l.r(c1).0), (0.0, 10.0, 30.0));
+    // Run again: nothing more to make.
+    assert!(fix_up_tables(&mut b.t.tree, b.t.root).is_empty());
+}
+
+#[test]
+fn nested_contents_boxes_in_a_table() {
+    // table > contents > contents > cell: one anonymous row, in the inner box.
+    let mut b = Tb::new(table());
+    let d0 = b.add(b.table, contents(20));
+    let d1 = b.add(d0, contents(30));
+    let c = b.cell(d1, cell(), 10, 10, 10);
+    let made = fix_up_tables(&mut b.t.tree, b.t.root);
+    assert_eq!(made.len(), 1);
+    assert_eq!(b.t.tree.children(d1), &[made[0]]);
+    assert_eq!(b.t.tree.style(made[0]).inline.font, FontKey::new(0, px(30)));
+    assert_eq!(b.t.layout800().r(c).0, 0.0);
+}
+
 #[test]
 fn table_parts_in_a_block_get_an_anonymous_table() {
     let mut t = T::root();

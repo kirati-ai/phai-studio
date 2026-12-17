@@ -292,6 +292,25 @@ impl<S: StyleSource> BoxTree<S> {
         self.mark_dirty(parent);
     }
 
+    /// Move `boxes`, in order, out of their parents (any, each keeping its other children)
+    /// into `wrapper`, which has no parent and no children yet. Linear in the boxes and the
+    /// children of their parents.
+    pub(crate) fn gather(&mut self, boxes: &[NodeId], wrapper: NodeId) {
+        assert!(self.node(wrapper).parent.is_none() && self.node(wrapper).children.is_empty());
+        let set: std::collections::HashSet<NodeId> = boxes.iter().copied().collect();
+        let mut parents: Vec<NodeId> = boxes.iter().filter_map(|&b| self.node(b).parent).collect();
+        parents.sort_unstable();
+        parents.dedup();
+        for q in parents {
+            self.node_mut(q).children.retain(|c| !set.contains(c));
+            self.mark_dirty(q);
+        }
+        for &b in boxes {
+            self.node_mut(b).parent = Some(wrapper);
+        }
+        self.node_mut(wrapper).children.extend_from_slice(boxes);
+    }
+
     /// Take `child` out of its parent; it stays in the arena, with no parent, to be added
     /// again or freed with `remove_subtree`.
     pub fn detach(&mut self, child: NodeId) {
