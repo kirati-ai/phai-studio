@@ -13,3 +13,4 @@ pub mod collate;
 pub mod decimal;
 pub mod plural_rules;
 pub mod tz;
+pub mod segment;
