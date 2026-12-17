@@ -205,6 +205,24 @@ phai-app ทั้งก้อน เจ้านายสั่งให้แ�
 - **เสร็จเมื่อ:** `title=` ใน phai-publish.txt (และช่องในหน้าต่าง Publish) ไปถึง `Manifest::title`; ตัวติดตั้งและโปรแกรมมีข้อมูลรุ่นของโปรแกรมเอง มีเทสต์
 - **ทำไมไม่ทำเอง:** `apps/studio/src/main.rs` มีงานของ session อื่นแก้ค้างไว้ ยังไม่ commit (2026-12-16)
 
+### จาก phai-phs: ตัวติดตั้งของโปรแกรมบรรทัดคำสั่ง (PATH, Start menu ที่เปิดเอกสาร), 2026-12-17
+
+- **ใครขอ:** session ของ Studio ที่ทำงานใน phai-phs (sub-agent) ทำชุดติดตั้ง ภาษาไผ่ · PHS 0.3.0 (เจ้านาย 2026-12-17: "commit แล้วทำติดตั้งเลย",
+  "เอาเป็น เวอร์ชั่นใหม่ไปเลย")
+- **อะไร:** `phai_pack::Manifest` และ `apps/setup` ทำตัวติดตั้งของโปรแกรมที่ไม่มีหน้าต่างได้:
+  1. `path=1`: เพิ่มโฟลเดอร์ที่ติดตั้งใน PATH (ทุกคน: `HKLM\...\Environment`, คนเดียว: `HKCU\Environment`, แล้วส่ง `WM_SETTINGCHANGE`)
+     และเอาออกตอนถอน เฉพาะรายการที่ตัวเองเพิ่ม
+  2. Start menu ที่ชี้ไปเอกสารหรือที่อยู่เว็บ ไม่ใช่ตัวโปรแกรม (`shortcut=ภาษาไผ่ · PHS|https://phai-phs.monrak.net/manual/start`
+     หรือไฟล์ในโฟลเดอร์ที่ติดตั้ง) เพราะ `phs.exe` เป็นโปรแกรมบรรทัดคำสั่ง ดับเบิลคลิกแล้วหน้าต่างดำขึ้นแล้วปิด
+  3. โฟลเดอร์ `Program Files\PHS` (`folder=PHS` มีแล้ว) และ `/S` ติดตั้งและถอนเงียบ (มีแล้ว) ใช้ทดสอบ
+- **ทำไม:** PHS เป็นโปรแกรมของครอบครัวที่ต้องมีตัวติดตั้ง Windows (กฎ "ทุก app build ทั้ง Linux และ Windows") และต้องทำผ่าน Studio
+- **ของที่ทำเองแล้ว:** phai-phs `tools/installers.sh` ทำ `phs-0.3.0-windows-x86_64.zip` (phs.exe ที่มี C runtime ในตัว, LICENSE, NOTICE, README)
+  ไว้ก่อน; ชุด Linux (`install.sh`) เสร็จแล้ว
+- **เสร็จเมื่อ:** phai-phs ทำ `phs-<รุ่น>-windows-x86_64-setup.exe` ด้วย `phai_pack::pack` + `phai-setup.exe` ได้: ติดตั้ง `/S` ลงโฟลเดอร์ชั่วคราว
+  `phs --version` จาก PATH ใหม่ได้, ถอนแล้วไม่มีอะไรเหลือ (รวม PATH) มีเทสต์ใน phai-pack
+- **ทำไมไม่ทำเอง:** `apps/setup/src/main.rs`, `apps/setup/examples/make_installer.rs` และ `crates/phai-pack/src/lib.rs` มีงานของ session อื่น
+  แก้ค้างไว้ ยังไม่ commit (2026-12-17: ตัวติดตั้งที่พก Rust)
+
 ## ทำแล้ว
 
 ### 2026-12-13: จาก phai-office ขลุ่ยไผ่ `visible = false` บนฟอร์มที่วาดเอง (session ของ Studio, เจ้านาย: "เริ่มทำทั้งหมดเลย")
