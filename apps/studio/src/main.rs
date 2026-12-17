@@ -184,6 +184,8 @@ mod copilot;
 mod extend;
 #[cfg(windows)]
 mod diskuse;
+// The design surface's decisions, the same on every system (docs/studio-on-linux.md, step 4)
+mod design;
 mod gen;
 mod watch;
 mod phs;

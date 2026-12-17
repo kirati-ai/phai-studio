@@ -25,6 +25,8 @@ phai-surface = { path = "../../crates/phai-surface" }
 # Phai's SVG icons: drawn on Phai forms, imported into a project (icons.rs).
 phai-icon = { path = "../../crates/phai-icon" }
 phai-data = { path = "../../crates/phai-data" }
+# Windows' spacing (the snaplines' margin): the design surface on every system (design.rs).
+phai-design = { path = "../../crates/phai-design" }
 
 # Built for Windows and Linux from the same source (docs/studio-on-linux.md, step 1): what is Windows' own is here.
 # On Linux the command-line modes run (--gen, check, linux, web, --words, --program-words); the IDE's windows,
@@ -36,8 +38,7 @@ phai-surface = { path = "../../crates/phai-surface", features = ["gpu"] }
 # The code editor and the debugger: Win32 controls and Windows' debugging API today.
 phai-editor = { path = "../../crates/phai-editor" }
 phai-debug = { path = "../../crates/phai-debug" }
-# The IDE's own: the windows every program has, ready made (phai-design); a program packed into its setup (phai-pack).
-phai-design = { path = "../../crates/phai-design" }
+# The IDE's own: a program packed into its setup (phai-pack).
 phai-pack = { path = "../../crates/phai-pack" }
 windows = { workspace = true, features = [
     "Win32_Foundation",
