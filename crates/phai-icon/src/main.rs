@@ -27,8 +27,9 @@ fn kind_of(path: &str) -> phai_icon::Kind {
     if p.ends_with("-logo.svg") || p.contains("/ribbon-icons/") {
         return phai_icon::Kind::Logo;
     }
-    // the mark, the program icons in colour (assets/apps) and the cursors may use fixed colours
-    if p.contains("/mark/") || p.contains("/apps/") || p.contains("/cursors/") {
+    // the mark, the program icons in colour (assets/apps), the cursors and the flags beside a
+    // language's name (assets/flags) may use fixed colours
+    if p.contains("/mark/") || p.contains("/apps/") || p.contains("/cursors/") || p.contains("/flags/") {
         phai_icon::Kind::Mark
     } else {
         phai_icon::Kind::Icon
@@ -170,5 +171,19 @@ fn main() -> ExitCode {
             eprintln!("phai-icon: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::kind_of;
+
+    #[test]
+    fn folders_that_may_use_colour() {
+        assert_eq!(kind_of("assets/flags/th.svg"), phai_icon::Kind::Mark);
+        assert_eq!(kind_of("D:\\x\\assets\\flags\\gb.svg"), phai_icon::Kind::Mark);
+        assert_eq!(kind_of("assets/apps/clock.svg"), phai_icon::Kind::Mark);
+        assert_eq!(kind_of("assets/icons/close.svg"), phai_icon::Kind::Icon);
+        assert_eq!(kind_of("assets/apps/sql-logo.svg"), phai_icon::Kind::Logo);
     }
 }

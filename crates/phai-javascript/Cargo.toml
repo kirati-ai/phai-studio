@@ -3,7 +3,8 @@ name = "phai-javascript"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license-file.workspace = true
+# Its own workspace (below): the one Phai License 1.0 of Studio, by path.
+license-file = "../../LICENSE"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "Phai's own JavaScript engine, written from ECMA-262 only. Step จ0: the reader of code (lexer, parser for Script and Module, sloppy and strict, every early error) producing an AST with source positions"
 

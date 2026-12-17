@@ -3,7 +3,8 @@ name = "phai-layout"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license-file.workspace = true
+# Its own workspace (below): the one Phai License 1.0 of Studio, by path.
+license-file = "../../LICENSE"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "Phai's own CSS layout engine, written from the CSS specifications (docs/layout-plan.md): geometry with writing modes, the PhaiStyle trait, constraint spaces, fragments, intrinsic sizes, a layout cache, block flow with margin collapsing"
 
