@@ -1,7 +1,7 @@
 //! Number (21.1), Boolean (20.3), the wrapper side of String (22.1.1, 22.1.3.29/36) and the
 //! global functions on numbers (19.2.2-19.2.5): isFinite, isNaN, parseFloat, parseInt.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::convert::Numeric;

@@ -9,7 +9,7 @@
 //! spec does, and every read or write of an element checks the index against the buffer as it
 //! is at that moment, so nothing is ever read or written past the bytes.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use std::cmp::Ordering;
 

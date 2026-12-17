@@ -6,7 +6,7 @@
 //! the proxy they serve, or change the target, while they run (everything is read again after
 //! the trap), ownKeys answers with duplicates or millions of keys (a HashSet, linear).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use std::collections::HashSet;
 

@@ -1,6 +1,6 @@
 //! The BigInt constructor and BigInt.prototype (21.2).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::bigint::BigInt;
 use crate::runtime::agent::{Agent, JsResult, NativeFn};

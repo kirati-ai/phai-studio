@@ -8,7 +8,7 @@
 //!
 //! Keys are objects and symbols that are not in the global registry (CanBeHeldWeakly, 9.13).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use std::collections::HashMap;
 

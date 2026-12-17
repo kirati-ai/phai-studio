@@ -8,7 +8,7 @@
 //! TypeError, as for a running generator. A helper holds only its underlying record (and
 //! flatMap the inner one), so a long chain of them over an endless iterator stays small.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::{Handle, ObjRef};

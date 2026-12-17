@@ -7,7 +7,7 @@
 //! (both check the native stack and give a RangeError), getters and toJSON that change the
 //! object while it is written (every step reads it again).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use std::collections::{HashMap, HashSet};
 

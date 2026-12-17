@@ -15,7 +15,7 @@ pub mod iterator;
 pub(crate) mod bigint;
 pub mod buffer;
 pub mod typed;
-mod atomics;
+pub(crate) mod atomics;
 mod uri;
 pub mod weak;
 pub mod disposable;

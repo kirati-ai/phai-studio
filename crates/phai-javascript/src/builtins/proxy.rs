@@ -1,6 +1,6 @@
 //! The Proxy constructor and Proxy.revocable (28.2); the exotic object is runtime/proxy.rs.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult};
 use crate::runtime::gc::ObjRef;

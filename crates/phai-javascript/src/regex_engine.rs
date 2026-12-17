@@ -13,7 +13,7 @@
 //! is left (so a backreference inside it sees the earlier value), case-insensitive matching
 //! compares Canonicalize(ch) (simple case folding with `u`/`v`, toUppercase without).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

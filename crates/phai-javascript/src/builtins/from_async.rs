@@ -2,7 +2,7 @@
 //! over promise reactions. Each Await is PromiseResolve(%Promise%, v) and a then with two
 //! closures carrying the state in their slots, so a long input never nests native calls.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult};
 use crate::runtime::gc::ObjRef;

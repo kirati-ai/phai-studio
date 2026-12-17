@@ -3,7 +3,7 @@
 //! Linear in the string's length; a lone surrogate to encode, a broken escape or a malformed
 //! UTF-8 sequence to decode (overlong, a surrogate, past U+10FFFF) is a URIError, never a panic.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;

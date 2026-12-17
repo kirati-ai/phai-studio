@@ -6,7 +6,7 @@
 //! `suppressed`). disposeAsync awaits each resource in turn through promise reactions, the state
 //! kept in an inner stack object, so a long stack needs no native recursion.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::{Handle, ObjRef};
