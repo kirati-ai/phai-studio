@@ -1,3 +1,5 @@
 /target
 # Unicode Character Database files from unicode.org (tools/gen_unicode.py says which)
 /tools/ucd/
+# CLDR release files from unicode.org (tools/gen_intl_data.py and gen_collation.py say which)
+/tools/cldr/

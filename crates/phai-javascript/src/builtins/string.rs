@@ -8,8 +8,8 @@
 //! is a RangeError, not an allocation that stops the process.
 //!
 //! Not here yet: RegExp (จ5), so match / matchAll / search with a pattern that is not an
-//! object with its own @@match... stop the run as unsupported; normalize leaves non-ASCII text
-//! as it is and localeCompare compares code units, until the Unicode tables come (จ5).
+//! object with its own @@match... stop the run as unsupported. normalize is UAX #15
+//! (`crate::intl::normalize`).
 //!
 //! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
 
@@ -416,16 +416,6 @@ fn to_well_formed(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>
     new_str(agent, &out)
 }
 
-fn locale_compare(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let s = this_units(agent, this, "localeCompare")?;
-    let t = arg_units(agent, arg(args, 0))?;
-    Ok(Value::Number(match s.cmp(&t) {
-        std::cmp::Ordering::Less => -1.0,
-        std::cmp::Ordering::Equal => 0.0,
-        std::cmp::Ordering::Greater => 1.0,
-    }))
-}
-
 fn normalize(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let s = this_str(agent, this, "normalize")?;
     let form = match arg(args, 0) {
@@ -435,10 +425,19 @@ fn normalize(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) 
             agent.heap.to_rust_string(f)
         }
     };
-    if !matches!(form.as_str(), "NFC" | "NFD" | "NFKC" | "NFKD") {
-        return Err(agent.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD"));
+    use crate::intl::normalize::{normalize as norm, Form};
+    let f = match form.as_str() {
+        "NFC" => Form::Nfc,
+        "NFD" => Form::Nfd,
+        "NFKC" => Form::Nfkc,
+        "NFKD" => Form::Nfkd,
+        _ => return Err(agent.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD")),
+    };
+    let u = units(agent, s);
+    match norm(&u, f) {
+        None => Ok(Value::String(s)),
+        Some(out) => new_str(agent, &out),
     }
-    Ok(Value::String(s))
 }
 
 // ---------------------------------------------------------------------------- making
@@ -581,11 +580,30 @@ fn to_lower_case(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>)
 fn to_upper_case(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     change_case(agent, this, true, "toUpperCase")
 }
-fn to_locale_lower_case(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    change_case(agent, this, false, "toLocaleLowerCase")
+/// toLocaleLowerCase / toLocaleUpperCase (ECMA-402 19.1.2-3, TransformCase): the language's
+/// own rules of SpecialCasing.txt (Turkish, Azeri, Lithuanian) before the general mapping.
+fn locale_case(agent: &mut Agent, this: Value, args: &[Value], upper: bool, name: &str) -> JsResult<Value> {
+    let s = this_str(agent, this, name)?;
+    let requested = super::intl::canonicalize_locale_list(agent, arg(args, 0))?;
+    let lang = match requested.first() {
+        Some(l) => l.split('-').next().unwrap_or("").to_string(),
+        None => super::intl::default_locale(agent).split('-').next().unwrap_or("").to_string(),
+    };
+    let u = units(agent, s);
+    match super::intl::misc::special_casing(&lang, &u, upper) {
+        None => change_case(agent, Value::String(s), upper, name),
+        Some(pre) => {
+            let t = new_str(agent, &pre)?;
+            change_case(agent, t, upper, name)
+        }
+    }
 }
-fn to_locale_upper_case(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    change_case(agent, this, true, "toLocaleUpperCase")
+
+fn to_locale_lower_case(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    locale_case(agent, this, args, false, "toLocaleLowerCase")
+}
+fn to_locale_upper_case(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    locale_case(agent, this, args, true, "toLocaleUpperCase")
 }
 
 fn is_ws(c: u16) -> bool {
@@ -944,7 +962,7 @@ pub(crate) fn install(agent: &mut Agent, string: ObjRef) {
         ("indexOf", index_of_m, 1),
         ("isWellFormed", is_well_formed, 0),
         ("lastIndexOf", last_index_of, 1),
-        ("localeCompare", locale_compare, 1),
+        ("localeCompare", super::intl::collator::locale_compare, 1),
         ("match", match_m, 1),
         ("matchAll", match_all, 1),
         ("normalize", normalize, 0),

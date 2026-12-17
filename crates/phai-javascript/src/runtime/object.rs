@@ -165,6 +165,8 @@ pub enum ObjectKind {
     FinalizationRegistry(Box<crate::builtins::weak::Registry>),
     /// DisposableStack and AsyncDisposableStack (and an async disposal's running state).
     DisposableStack(Box<crate::builtins::disposable::DisposeData>),
+    /// An ECMA-402 object (Intl.Collator, Intl.NumberFormat, Intl.Locale...).
+    Intl(Box<crate::builtins::intl::IntlObject>),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -253,6 +255,7 @@ impl ObjectData {
             ObjectKind::FinalizationRegistry(r) => r.trace(out),
             ObjectKind::DisposableStack(d) => d.trace(out),
             ObjectKind::RegExp(d) => d.trace(out),
+            ObjectKind::Intl(d) => d.trace(out),
             ObjectKind::RegExpStringIter(i) => i.trace(out),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {

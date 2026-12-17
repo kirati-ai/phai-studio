@@ -123,6 +123,11 @@ pub struct Intrinsics {
     /// %RegExp%'s legacy static values (Annex B RegExp legacy features), as properties of an
     /// object no script reaches.
     pub regexp_legacy: ObjRef,
+    /// The Intl services' prototypes and constructors (builtins/intl: Collator, NumberFormat,
+    /// DateTimeFormat, PluralRules, Locale, Segmenter, %SegmentsPrototype%,
+    /// %SegmentIteratorPrototype%, ListFormat, RelativeTimeFormat, DisplayNames, DurationFormat).
+    pub intl_protos: [ObjRef; 12],
+    pub intl_ctors: [Option<ObjRef>; 12],
 }
 
 impl Intrinsics {
@@ -190,6 +195,7 @@ impl Intrinsics {
         v.push(i.regexp_prototype);
         v.push(i.regexp_string_iterator_prototype);
         v.push(i.regexp_legacy);
+        v.extend(i.intl_protos);
         for o in [i.suppressed_error, i.iterator_ctor, i.array_constructor, i.regexp_constructor] {
             v.push(o.unwrap_or(i.object_prototype));
         }
@@ -246,6 +252,9 @@ pub struct Agent {
     /// Each realm's last match positions for RegExp's legacy statics (builtins/regexp.rs);
     /// None once they are made unusable, no entry before the first match (all "").
     pub(crate) regexp_legacy_caps: std::collections::HashMap<u16, Option<Vec<i64>>>,
+    /// The host's default locale (ECMA-402 6.2.4 DefaultLocale), a BCP 47 tag; Thai unless the
+    /// host sets another (one this engine has no data for falls back to Thai).
+    pub default_locale: String,
 }
 
 impl Default for Agent {
@@ -346,6 +355,8 @@ fn fresh_realm(heap: &mut Heap, root_shape: ShapeRef) -> (Intrinsics, crate::vm:
         regexp_constructor: None,
         regexp_string_iterator_prototype: object_prototype,
         regexp_legacy: object_prototype,
+        intl_protos: [object_prototype; 12],
+        intl_ctors: [None; 12],
     };
     // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
     let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -434,6 +445,7 @@ impl Agent {
             regex_cache: Vec::new(),
             regex_step_limit: crate::regex_engine::MAX_STEPS,
             regexp_legacy_caps: std::collections::HashMap::new(),
+            default_locale: "th-TH".to_string(),
         };
         agent.finish_realm();
         agent

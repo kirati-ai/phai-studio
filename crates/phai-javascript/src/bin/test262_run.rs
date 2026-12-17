@@ -94,6 +94,8 @@ fn create_realm(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> 
 /// The host's `$262` and `print` (INTERPRETING.md).
 fn install_host(agent: &mut Agent) {
     agent.can_block = true;
+    // As SpiderMonkey's run that the results are compared with; PHAI_LOCALE=th-TH for Thai.
+    agent.default_locale = std::env::var("PHAI_LOCALE").unwrap_or_else(|_| "en-US".to_string());
     let g = agent.global_object();
     let host = agent.new_plain_object();
     agent.define_builtin(host, "createRealm", create_realm, 0);

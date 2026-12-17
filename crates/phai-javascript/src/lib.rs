@@ -22,6 +22,7 @@ pub mod ast;
 pub mod bigint;
 pub mod builtins;
 pub mod error;
+pub mod intl;
 pub mod lexer;
 pub mod parser;
 pub mod regexp;

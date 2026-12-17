@@ -25,6 +25,7 @@ mod reflect;
 pub mod date;
 pub mod regexp;
 pub mod collections;
+pub mod intl;
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;
@@ -1140,4 +1141,5 @@ pub fn install(agent: &mut Agent) {
     weak::install(agent, g);
     // After %IteratorPrototype%, which its string iterator's prototype inherits.
     regexp::install(agent, g);
+    intl::install(agent, g);
 }
