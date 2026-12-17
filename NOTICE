@@ -9,6 +9,13 @@ up to 0.2.7 MIT (LICENSES/MIT.txt); 0.2.8 to 0.2.26 PolyForm Perimeter 1.0.1
 Parts by others keep their own licences: the AV1 test vectors (AOM, BSD-2-Clause), Tabler Icons
 in site/ (MIT), and the pictures in crates/phai-image/tests/data (each as its source gives it).
 
+crates/phai-javascript carries data compiled from others' files (its tools/gen_*.py say which):
+from the Unicode Character Database 17.0 and the Unicode Collation Algorithm's DUCET 17.0
+(https://www.unicode.org/Public/17.0.0/), and from CLDR 49 (https://www.unicode.org/Public/cldr/49/),
+Copyright (c) 1991-2026 Unicode, Inc., under the Unicode License v3 (LICENSES/Unicode-3.0.txt);
+and from the IANA time zone database, release 2025b (https://data.iana.org/time-zones/), which is
+in the public domain.
+
 What Phai Studio's installers fetch, not carry
 ----------------------------------------------
 

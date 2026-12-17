@@ -139,8 +139,16 @@ first use with the crate's own inflater):
   date is พ.ศ.), list patterns, and the Thai words of its names and annotations, with
   `tools/thai_common.txt`, for cutting Thai text into words.
 
-Time zones: offsets and Etc/GMT zones are exact; a named zone with summer time is read as UTC until
-the IANA rules are added.
+Time zones: the IANA time zone database, release **2025b** (data.iana.org, public domain).
+`tools/get_tzdata.sh` fetches the release into `tools/tzdata/` (not in git) and `tools/gen_tz.py`
+compiles it as zic would into `src/intl/data/zones.z` (469 zones with backzone's own histories, 128
+links, 20,398 transitions, 34 KB): each zone's transitions up to the year its rules stop changing,
+then the rules that go on for ever, worked out for the year asked (any Date's year). Offsets keep
+their seconds (New York's local mean time, GMT-4:56:02, until 1883). tests/tz.rs checks the moments
+zones change (summer time in Los Angeles, London, Sydney, Dublin's save below zero, Lord Howe's half
+hour, Ramadan in Casablanca, Samoa's skipped day). A newer release: `sh tools/get_tzdata.sh 2026a`,
+`python -I tools/gen_tz.py tools/tzdata/2026a`, then change the version in tests/tz.rs and run it.
+Zone abbreviations (PDT) are not kept: names show as GMT-7.
 
 Modules (`vm/module.rs`): a host gives a `ModuleHost` (`Agent::set_module_host`) that turns a
 specifier into a key and a key into text; `Agent::run_module` parses, loads, links and runs a

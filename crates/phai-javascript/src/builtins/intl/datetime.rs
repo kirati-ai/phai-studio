@@ -760,21 +760,23 @@ pub struct Local {
     pub minute: i64,
     pub second: i64,
     pub ms: i64,
+    /// The offset from UTC in seconds.
     pub offset: i32,
 }
 
 impl DateTimeFormatData {
+    /// The offset from UTC in seconds at `t` (a zone's local mean time has seconds: -7:52:58).
     fn offset_at(&self, agent: &Agent, t: f64) -> i32 {
         match self.offset {
-            Some(m) => m,
-            None if self.host_zone => ((agent.local_tz_offset)(t, true) / 60_000.0).round() as i32,
-            None => tz::offset_minutes(&self.time_zone, t),
+            Some(m) => m * 60,
+            None if self.host_zone => ((agent.local_tz_offset)(t, true) / 1000.0).round() as i32,
+            None => tz::offset_seconds(&self.time_zone, t),
         }
     }
 
     pub fn local(&self, agent: &Agent, t: f64) -> Local {
         let offset = self.offset_at(agent, t);
-        let lt = t + offset as f64 * 60_000.0;
+        let lt = t + offset as f64 * 1000.0;
         let days = (lt / 86_400_000.0).floor() as i64;
         let ms_day = (lt - days as f64 * 86_400_000.0) as i64;
         let (y, m, d) = crate::builtins::date::civil_from_days(days);
@@ -815,18 +817,30 @@ impl DateTimeFormatData {
         self.digits(s)
     }
 
-    fn gmt(&self, mins: i32, long: bool) -> String {
+    /// "GMT+7", "GMT-07:52:58": an offset in seconds as the locale writes it, seconds only when
+    /// there are some.
+    fn gmt(&self, secs: i32, long: bool) -> String {
+        let mins = secs / 60;
+        let sec = secs.abs() % 60;
         let l = loc_data(&self.data_locale);
         let zero = l.tz.get("gmtZeroFormat").cloned().unwrap_or_else(|| "GMT".into());
-        if mins == 0 {
+        if secs == 0 {
             return zero;
         }
         let gmt = l.tz.get("gmtFormat").cloned().unwrap_or_else(|| "GMT{0}".into());
         let hf = l.tz.get("hourFormat").cloned().unwrap_or_else(|| "+HH:mm;-HH:mm".into());
         let (pos, neg) = hf.split_once(';').unwrap_or((hf.as_str(), "-HH:mm"));
-        let f = if mins < 0 { neg } else { pos };
+        let f = if secs < 0 { neg } else { pos };
         let (h, m) = (mins.abs() / 60, mins.abs() % 60);
-        let text = if long {
+        let text = if sec != 0 {
+            // Seconds (a local mean time): the minutes always, the hours padded only when long.
+            let hh = if long { format!("{h:02}") } else { h.to_string() };
+            let s = f.replace("HH", &hh).replace("mm", &format!("{m:02}"));
+            match s.rfind(&format!("{m:02}")) {
+                Some(i) => format!("{}:{sec:02}{}", &s[..i + 2], &s[i + 2..]),
+                None => s,
+            }
+        } else if long {
             f.replace("HH", &format!("{h:02}")).replace("mm", &format!("{m:02}"))
         } else {
             // Short: the hours without padding, the minutes only when there are some.

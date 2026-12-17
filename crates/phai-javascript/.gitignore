@@ -3,3 +3,5 @@
 /tools/ucd/
 # CLDR release files from unicode.org (tools/gen_intl_data.py and gen_collation.py say which)
 /tools/cldr/
+# IANA time zone database source from data.iana.org (tools/get_tzdata.sh)
+/tools/tzdata/
