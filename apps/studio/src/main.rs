@@ -219,6 +219,8 @@ mod tools;
 mod design_surface;
 mod gen;
 mod watch;
+// One build of each part: an older build Cargo left goes (sweep.rs)
+mod sweep;
 mod phs;
 // Tools > Convert a PHP Site...: a form of Studio's own (php_convert.phf), its code in php_convert.rs
 mod php_convert;
@@ -340,6 +342,10 @@ fn main() {
     // `phai-studio check [Phai.phw]`: every project of the workspace looked over (watch.rs)
     if args.get(1).map(String::as_str) == Some("check") {
         watch::main(&args[2..]);
+    }
+    // `phai-studio sweep [FOLDER]...`: a target folder's older builds taken away (sweep.rs)
+    if args.get(1).map(String::as_str) == Some("sweep") {
+        sweep::main(&args[2..]);
     }
     #[cfg(windows)]
     run_ide(args);

@@ -542,15 +542,13 @@ mod tests {
         assert_eq!(l.take(), Change::All(String::new()));
     }
 
-    /// 100,000 lines: kept to the last OUT_KEEP, the box filled again now and then, never with more than half as
-    /// many again as are kept; each line costs the same however many came before (well under a second here).
-    #[test]
-    fn a_hundred_thousand_lines_stay_bounded_and_quick() {
+    /// `n` lines added, the box taken every 500: (most lines in the box, times filled again, time taken).
+    fn add_lines(n: usize) -> (Lines, usize, usize, std::time::Duration) {
         let mut l = Lines::default();
         let _ = l.take();
         let started = std::time::Instant::now();
         let (mut in_box, mut refills, mut most) = (0usize, 0, 0);
-        for k in 0..100_000 {
+        for k in 0..n {
             l.add(OUT_BUILD, &format!("line {k}"));
             // the form's timer: a few times a second, here every 500 lines
             if k % 500 == 0 {
@@ -565,10 +563,23 @@ mod tests {
                 most = most.max(in_box);
             }
         }
+        let took = started.elapsed();
+        (l, most, refills, took)
+    }
+
+    /// 100,000 lines: kept to the last OUT_KEEP, the box filled again now and then, never with more than half as
+    /// many again as are kept; each line costs the same however many came before: four times the lines take
+    /// well under the sixteen times a square would (checked so, not against seconds: an absolute 2 s failed
+    /// while other sessions built on the machine, 2026-12-18: 5.3 s, under a second alone).
+    #[test]
+    fn a_hundred_thousand_lines_stay_bounded_and_quick() {
+        let (l, most, refills, _) = add_lines(100_000);
         assert_eq!(l.lines.len(), OUT_KEEP);
         assert!(most <= OUT_KEEP + OUT_KEEP / 2, "{most}");
         assert!((1..=10).contains(&refills), "{refills}");
-        assert!(started.elapsed().as_secs_f64() < 2.0, "{:?}", started.elapsed());
         assert_eq!(l.last(OUT_BUILD, 1), vec!["line 99999".to_string()]);
+        let time = |n| add_lines(n).3.min(add_lines(n).3);
+        let (quarter, all) = (time(25_000), time(100_000));
+        assert!(all < quarter * 10 + std::time::Duration::from_millis(50), "a quarter {quarter:?}, all {all:?}");
     }
 }

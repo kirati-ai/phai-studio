@@ -1092,13 +1092,25 @@ mod tests {
         assert_eq!(d.form.form.size, [w, h]);
     }
 
-    #[test]
-    fn a_thousand_steps_on_five_hundred_controls_keep_only_what_changed() {
-        let mut d = Design::new(form_with(500));
+    /// The quickest of two runs of `f` (another build on the machine slows one of them).
+    fn quickest(mut f: impl FnMut() -> std::time::Duration) -> std::time::Duration {
+        f().min(f())
+    }
+
+    /// Time that grows with the count, not as its square: four times the controls take well under the
+    /// sixteen times a square would (checked so, not against seconds: an absolute limit failed while
+    /// other sessions built on the machine, 2026-12-18: 10.6 s against 10 s, 4 s alone).
+    fn grows_linearly(quarter: std::time::Duration, all: std::time::Duration) {
+        assert!(all < quarter * 10 + std::time::Duration::from_millis(50), "a quarter {quarter:?}, all {all:?}");
+    }
+
+    /// A thousand steps on `n` controls: what is kept, and that undo and redo come back; its time.
+    fn thousand_steps(n: usize) -> std::time::Duration {
+        let mut d = Design::new(form_with(n));
         let start = d.form.clone();
         let t = std::time::Instant::now();
         for k in 0..1000 {
-            d.select(Some(k % 500));
+            d.select(Some(k % n));
             d.key(if k % 2 == 0 { 0x27 } else { 0x28 }, false, false);
         }
         // a control added and one taken away, among them
@@ -1120,15 +1132,19 @@ mod tests {
         while d.undo() {}
         assert_eq!(d.form, start);
         while d.redo() {}
-        assert_eq!(d.form.control.len(), 500);
-        // a debug build on a machine shared with other builds: 5 s was at its edge (5.02 s, 2026-12-17); each step
-        // clones the whole form (`edit`), the cost to take away when this grows
-        assert!(t.elapsed().as_millis() < 10_000, "{:?}", t.elapsed());
+        assert_eq!(d.form.control.len(), n);
+        t.elapsed()
     }
 
     #[test]
-    fn five_hundred_controls_are_hit_and_moved_quickly() {
-        let mut d = Design::new(form_with(500));
+    fn a_thousand_steps_on_five_hundred_controls_keep_only_what_changed() {
+        // each step clones the whole form (`edit`): the cost to take away when this grows
+        grows_linearly(quickest(|| thousand_steps(125)), quickest(|| thousand_steps(500)));
+    }
+
+    /// `n` controls selected and dragged 200 times, then 500 points hit: its time.
+    fn hit_and_moved(n: usize) -> std::time::Duration {
+        let mut d = Design::new(form_with(n));
         let t = std::time::Instant::now();
         d.select_all();
         d.press((5, 5), false, 4);
@@ -1140,8 +1156,14 @@ mod tests {
         for k in 0..500 {
             let _ = d.hit(&rects, ((k % 20) * 36 + 3, (k / 20) * 24 + 3));
         }
-        assert!(t.elapsed().as_millis() < 3000, "{:?}", t.elapsed());
-        assert_eq!(d.next_id(Kind::Button), "button501");
+        let took = t.elapsed();
+        assert_eq!(d.next_id(Kind::Button), format!("button{}", n + 1));
+        took
+    }
+
+    #[test]
+    fn five_hundred_controls_are_hit_and_moved_quickly() {
+        grows_linearly(quickest(|| hit_and_moved(125)), quickest(|| hit_and_moved(500)));
     }
 
     #[test]

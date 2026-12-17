@@ -962,8 +962,22 @@ pub fn run_job_to(sink: Sink, project: PathBuf, job: Job, whole: bool, then_run:
             }
         }
         out.seconds = started.elapsed().as_secs_f32();
+        let swept = out.ok && !out.no_cargo;
         sink(Report::Done(Box::new(out)));
+        if swept {
+            sweep_after(&sink, &project);
+        }
     });
+}
+
+/// After a build that went through, behind it: the target folder's older builds taken away
+/// (sweep.rs: a new build takes the old one's place), said in Output when something went.
+fn sweep_after(sink: &Sink, project: &Path) {
+    if let Some(t) = crate::sweep::target_of(project) {
+        if let Some(l) = crate::sweep::sweep(&t, std::time::SystemTime::now()).line(&t) {
+            sink(Report::Line(l));
+        }
+    }
 }
 
 /// The projects of a workspace: the folders its `[workspace] members` name (a `*` at the end of
@@ -1014,6 +1028,9 @@ pub fn run_batch(window: HWND, list: Vec<(PathBuf, bool)>, job: Job, triple: Opt
                 if !out.ok || out.no_cargo {
                     break;
                 }
+            }
+            if out.ok && !out.no_cargo {
+                sweep_after(&sink, &project);
             }
             all.ok &= out.ok;
             all.no_cargo |= out.no_cargo;

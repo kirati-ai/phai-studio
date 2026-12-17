@@ -15,6 +15,11 @@
 //!   A folder inside another repository (no `.git` of its own) is that repository's, and a project whose
 //!   `.phj` says `family = "false"` (a client's job, as HELIX) is not the family's: neither is looked at.
 //!
+//! After looking, `phai-studio check` takes away the older builds Cargo left in each project's target
+//! folder (sweep.rs: one build of each part, a new build takes the old one's place; the owner,
+//! 2026-12-18), so a project built by `cargo` alone is kept as Studio's own builds are. What it freed
+//! is said; it is no thing seen (the exit code does not count it).
+//!
 //! Folders the owner keeps out (`outside = "phai-sql-fast, ..."` in the `.phw`) are not said.
 //!
 //! `phai-studio check [WORKSPACE.phw]` prints them and ends with 1 when there is one; opening a
@@ -231,6 +236,29 @@ pub fn lines(file: &Path, seen: &[Seen]) -> Vec<String> {
     v
 }
 
+/// Each target folder of workspace `file`'s projects swept once (sweep.rs); a line for each that freed
+/// something or was left because Cargo was building there.
+pub fn sweep_workspace(file: &Path) -> Vec<String> {
+    let Ok(ws) = Workspace::read(file) else { return Vec::new() };
+    let mut done: Vec<PathBuf> = Vec::new();
+    let mut out = Vec::new();
+    for d in ws.project_dirs(file) {
+        let Some(t) = crate::sweep::target_of(&d) else { continue };
+        // the same folder named two ways (a workspace's projects share one target): swept once
+        let same = std::fs::canonicalize(&t).unwrap_or_else(|_| t.clone());
+        if done.contains(&same) {
+            continue;
+        }
+        let s = crate::sweep::sweep(&t, std::time::SystemTime::now());
+        out.extend(s.line(&t).map(|l| format!("  [{}] {l}", name_of(&d))));
+        for b in &s.busy {
+            out.push(format!("  [{}] {} กำลัง build อยู่ ยังไม่กวาดงาน build เก่า (Cargo is building there: left for next time)", name_of(&d), b.display()));
+        }
+        done.push(same);
+    }
+    out
+}
+
 /// `phai-studio check [WORKSPACE.phw]`: no path, the `.phw` in this folder or the one above it.
 pub fn main(args: &[String]) -> ! {
     crate::gen::attach_console_pub();
@@ -245,6 +273,9 @@ pub fn main(args: &[String]) -> ! {
     match check(&file) {
         Ok(seen) => {
             for l in lines(&file, &seen) {
+                println!("{l}");
+            }
+            for l in sweep_workspace(&file) {
                 println!("{l}");
             }
             std::process::exit(if seen.is_empty() { 0 } else { 1 });
