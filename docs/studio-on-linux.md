@@ -227,9 +227,13 @@ window over it, as Windows' IDE does.
   form in the designer, `main_window.rs` in the editor, Explorer listing the files, Build from the menu saying Rust
   is missing, the Layout bar on a row of its own, the Toolbox and Output hidden from View, About over it.
   `PHAI_FRAME_OPEN=a.rs,b.phf`, `PHAI_FRAME_COMMANDS=140,...` and `PHAI_FRAME_ROWS=layout` set it up for pictures.
+- Each code file's tab keeps its own editor (`Doc::editor`, a phai-surface `Owned` handle; phai-ui
+  `own::owned` / `own::attach_owned` put the same control back in the text area): undo, the caret, the choice and
+  the scroll are as they were left when the tab is chosen again. A file changed on disk and read again keeps its editor
+  too: what was read is one step to undo, the caret where it was (or the end of a file now shorter, never inside a
+  Thai letter).
 - Not yet on Linux (greyed): the debugger, the menu/report/icon/theme designers, Server Explorer, the web and phone
-  builds, Publish, Find in Files, window layouts, Go to Definition and the language server; undo history of a code
-  file is kept only while its tab is shown.
+  builds, Publish, Find in Files, window layouts, Go to Definition and the language server.
 
 ## The way: Studio is made with Studio
 

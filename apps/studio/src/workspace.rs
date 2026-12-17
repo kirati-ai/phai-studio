@@ -140,6 +140,9 @@ pub struct Doc {
     pub stamp: Option<SystemTime>,
     /// Its lines ended in `\r\n` on disk (a file from Windows): saved so again, the editor's `\n` between.
     pub crlf: bool,
+    /// A code file's editor once shown (Linux's main window): kept while another document is shown, so its undo,
+    /// caret and scroll are there when it is shown again. None: made from `text` when it is shown.
+    pub editor: Option<phai_surface::own::Owned>,
 }
 
 impl Doc {
@@ -152,18 +155,18 @@ impl Doc {
         };
         let crlf = raw.contains("\r\n");
         let text = raw.replace("\r\n", "\n");
-        Ok(Doc { path: Some(path.to_path_buf()), form: false, surface: None, saved: text.clone(), text, dirty: false, stamp: stamp(path), crlf })
+        Ok(Doc { path: Some(path.to_path_buf()), form: false, surface: None, saved: text.clone(), text, dirty: false, stamp: stamp(path), crlf, editor: None })
     }
 
     /// A form read from disk.
     pub fn form(path: &Path) -> Result<Doc, String> {
         let s = Surface::open(path.to_path_buf())?;
-        Ok(Doc { path: Some(path.to_path_buf()), form: true, surface: Some(s), text: String::new(), saved: String::new(), dirty: false, stamp: stamp(path), crlf: false })
+        Ok(Doc { path: Some(path.to_path_buf()), form: true, surface: Some(s), text: String::new(), saved: String::new(), dirty: false, stamp: stamp(path), crlf: false, editor: None })
     }
 
     /// A new form not saved yet.
     pub fn new_form(name: &str) -> Doc {
-        Doc { path: None, form: true, surface: Some(Surface::new(phai_form::FormFile::new(name), None)), text: String::new(), saved: String::new(), dirty: true, stamp: None, crlf: false }
+        Doc { path: None, form: true, surface: Some(Surface::new(phai_form::FormFile::new(name), None)), text: String::new(), saved: String::new(), dirty: true, stamp: None, crlf: false, editor: None }
     }
 
     /// A code file's words as they go to disk: its lines ending as they did when it was read.
@@ -181,6 +184,27 @@ impl Doc {
             let name = self.surface.as_ref().map(|s| s.design.form.form.name.clone()).unwrap_or_else(|| "MainWindow".into());
             format!("{}.phf", phai_form::snake(&name))
         })
+    }
+
+    /// A code file read again from disk (it changed outside Studio) takes the editor it had: its words put in as one
+    /// step to undo (Undo gives back what was there before), the caret where it was, or at the end of a file now
+    /// shorter, never inside a letter. A form, or a file never shown, has none to take.
+    pub fn keep_editor(&mut self, old: Option<phai_surface::own::Owned>) {
+        let Some(e) = old.filter(|_| !self.form) else { return };
+        {
+            let mut g = e.lock();
+            if g.text() != self.text {
+                let (at, _) = g.selection();
+                g.select(0, usize::MAX);
+                g.replace_selection(&self.text);
+                let mut at = at.min(self.text.len());
+                while !self.text.is_char_boundary(at) {
+                    at -= 1;
+                }
+                g.select(at, at);
+            }
+        }
+        self.editor = Some(e);
     }
 
     /// Its file was written since it was read or saved here (by another program, a `git checkout`), or is gone.
@@ -273,6 +297,92 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A text box of its own as the editor is, as far as a document reads it: its words, its choice, its undo.
+    #[derive(Default)]
+    struct Words {
+        text: String,
+        at: (usize, usize),
+        undo: Vec<String>,
+    }
+    impl phai_surface::own::Own for Words {
+        fn draw(&mut self, _: &mut dyn phai_surface::Painter, _: phai_surface::Rect, _: &phai_surface::own::OwnLook) {}
+        fn key(&mut self, _: &mut dyn phai_surface::Painter, _: phai_surface::Rect, _: phai_surface::own::OwnKey) -> phai_surface::own::OwnDid {
+            Default::default()
+        }
+        fn type_text(&mut self, _: &mut dyn phai_surface::Painter, _: phai_surface::Rect, _: &str) -> phai_surface::own::OwnDid {
+            Default::default()
+        }
+        fn press(&mut self, _: &mut dyn phai_surface::Painter, _: phai_surface::Rect, _: i32, _: i32, _: u32, _: bool) -> phai_surface::own::OwnDid {
+            Default::default()
+        }
+        fn drag(&mut self, _: &mut dyn phai_surface::Painter, _: phai_surface::Rect, _: i32, _: i32) -> phai_surface::own::OwnDid {
+            Default::default()
+        }
+        fn wheel(&mut self, _: phai_surface::Rect, _: i32, _: bool) -> phai_surface::own::OwnDid {
+            Default::default()
+        }
+        fn paste(&mut self, _: &str) -> phai_surface::own::OwnDid {
+            Default::default()
+        }
+        fn text(&self) -> String {
+            self.text.clone()
+        }
+        fn set_text(&mut self, s: &str) {
+            self.text = s.into();
+        }
+        fn selection(&self) -> (usize, usize) {
+            self.at
+        }
+        fn select(&mut self, a: usize, b: usize) {
+            self.at = (a.min(self.text.len()), b.min(self.text.len()));
+        }
+        fn replace_selection(&mut self, s: &str) {
+            self.undo.push(self.text.clone());
+            self.text.replace_range(self.at.0..self.at.1, s);
+            self.at = (self.at.0 + s.len(), self.at.0 + s.len());
+        }
+        fn as_any(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn a_file_read_again_keeps_its_editor_and_undo() {
+        let d = dir("again");
+        let f = d.join("ไฟล์ ไทย.rs");
+        std::fs::write(&f, "fn main() {}\n// ยาวกว่า\n").unwrap();
+        let mut doc = Doc::code(&f).unwrap();
+        let kept = phai_surface::own::Owned::new(Box::new(Words { text: doc.text.clone(), at: (23, 23), ..Words::default() }));
+        doc.editor = Some(kept.clone());
+        // changed outside: shorter now, the old caret past its end and once inside a Thai letter
+        std::fs::write(&f, "fn ก() {}\n").unwrap();
+        let mut again = Doc::code(&f).unwrap();
+        again.keep_editor(doc.editor.take());
+        let e = again.editor.as_ref().expect("the editor it had");
+        assert!(std::sync::Arc::ptr_eq(&e.0, &kept.0));
+        let mut g = e.lock();
+        assert_eq!(g.text(), "fn ก() {}\n");
+        let (a, b) = g.selection();
+        assert_eq!((a, b), (again.text.len(), again.text.len()), "at the end of what is shorter");
+        assert_eq!(g.as_any().downcast_mut::<Words>().unwrap().undo, ["fn main() {}\n// ยาวกว่า\n"], "one step to undo");
+        drop(g);
+        // the caret inside a Thai letter is moved back to its start
+        let mut third = Doc::code(&f).unwrap();
+        third.text = "ก ข\n".into();
+        e.lock().select(2, 2);
+        third.keep_editor(again.editor.take());
+        assert_eq!(third.editor.as_ref().unwrap().lock().selection(), (0, 0));
+        // the same words: nothing to undo added
+        let mut same = Doc::code(&f).unwrap();
+        same.text = "ก ข\n".into();
+        same.keep_editor(third.editor.take());
+        assert_eq!(same.editor.as_ref().unwrap().lock().as_any().downcast_mut::<Words>().unwrap().undo.len(), 2);
+        // a form takes none
+        let mut form = Doc::new_form("A");
+        form.keep_editor(Some(kept));
+        assert!(form.editor.is_none());
     }
 
     #[test]

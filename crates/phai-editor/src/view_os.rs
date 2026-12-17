@@ -1251,4 +1251,38 @@ mod tests {
         let ed = g.as_any().downcast_mut::<Editor>().expect("the editor");
         assert!(ed.list.as_ref().is_some_and(|l| l.items[0].label == "count" || l.items[0].label == "customer"));
     }
+
+    /// An IDE's tabs: a document shown in the form's text area, another shown in its place, then the first
+    /// again - its own editor taken back whole (its words, caret, scroll and undo), not made anew from its words.
+    #[test]
+    fn a_document_s_editor_kept_while_another_is_shown() {
+        use phai_ui::os::form;
+        let (_win, area) = form::window("Tabs", "แท็บ", (640, 400), true);
+        let p = form::Place { x: 0, y: 0, w: 600, h: 300, anchor: "", dock: "none", within: (640, 400), phone: "read" };
+        let h = form::control(area, "textarea", "code", "", "", p);
+        let words: String = (0..1000).map(|i| format!("let ตัวแปร{i} = {i};\n")).collect();
+        create_in(h, &words, "a.rs");
+        insert_text(h, "// หนึ่ง\n");
+        go_to(h, 700, 5);
+        with(h, |v| v.core.top = 690);
+        let first = phai_ui::os::own::owned(h).expect("its editor");
+        // another document in the same place
+        create_in(h, "fn main() {}\n", "b.rs");
+        assert_eq!(text(h), "fn main() {}\n");
+        undo_redo(h, true);
+        assert_eq!(text(h), "fn main() {}\n", "the other's undo is its own");
+        // the first again: as it was left
+        assert!(phai_ui::os::own::attach_owned(h, first));
+        assert!(text(h).starts_with("// หนึ่ง\nlet ตัวแปร0"));
+        assert_eq!(caret_position(h), (700, 5));
+        assert_eq!(with(h, |v| v.core.top), Some(690), "its scroll kept");
+        undo_redo(h, true);
+        assert_eq!(text(h), words, "its undo kept");
+        undo_redo(h, false);
+        assert!(text(h).starts_with("// หนึ่ง\n"));
+        // a control that is no text area takes none
+        let b = form::control(area, "button", "b", "", "", p);
+        assert!(!phai_ui::os::own::attach_owned(b, phai_ui::os::own::owned(h).unwrap()));
+        assert!(phai_ui::os::own::owned(b).is_none());
+    }
 }

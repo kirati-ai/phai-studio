@@ -14,6 +14,8 @@
 //! - What if: a file changed on disk while open (read again; asked when it has changes here too), closing with
 //!   changes not saved (asked, Save All / Don't Save / Cancel), many tabs (two of one name told apart by folder), a
 //!   project of thousands of files (Explorer lists at most `workspace::FILES_MOST`), Thai names and spaces.
+//! - Each code file keeps its own editor (`Doc::editor`) while another tab is shown: its undo, caret and scroll are
+//!   there when its tab is chosen again; a file read again from disk keeps it (what was read is one step to undo).
 
 #![allow(unused_variables)] // an event's method need not use all it is given (ui, e)
 
@@ -375,10 +377,16 @@ impl Frame {
             ui.code.set_visible(false);
             ui.surface.set_visible(true);
         } else {
-            let path = d.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-            phai_editor::view::create_in(ui.code.hwnd(), &d.text, &path);
-            let lang = d.path.as_deref().map(workspace::language_of).unwrap_or("text");
-            phai_editor::view::set_language(ui.code.hwnd(), phai_editor::syntax::Language::named(lang));
+            // its own editor again when it was shown before (its undo, caret and scroll as they were left); made
+            // from its words the first time, and kept in the document from then on
+            let kept = d.editor.clone().is_some_and(|e| phai_ui::os::own::attach_owned(ui.code.hwnd(), e));
+            if !kept {
+                let path = d.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                phai_editor::view::create_in(ui.code.hwnd(), &d.text, &path);
+                let lang = d.path.as_deref().map(workspace::language_of).unwrap_or("text");
+                phai_editor::view::set_language(ui.code.hwnd(), phai_editor::syntax::Language::named(lang));
+                d.editor = phai_ui::os::own::owned(ui.code.hwnd());
+            }
             self.code_version = phai_editor::view::version(ui.code.hwnd());
             ui.surface.set_visible(false);
             ui.code.set_visible(true);
@@ -573,7 +581,9 @@ impl Frame {
             if reload {
                 let again = if self.docs.list[i].form { Doc::form(&path) } else { Doc::code(&path) };
                 match again {
-                    Ok(d) => {
+                    Ok(mut d) => {
+                        // a code file keeps its editor: what it read is one step to undo
+                        d.keep_editor(self.docs.list[i].editor.take());
                         self.docs.list[i] = d;
                         if self.docs.shown == Some(i) {
                             self.docs.shown = None;
