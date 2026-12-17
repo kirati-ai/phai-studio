@@ -68,16 +68,16 @@ pub(crate) fn proto_from_ctor(agent: &mut Agent, new_target: Option<ObjRef>, def
     match agent.get_prop(nt, kp)? {
         Value::Object(p) => Ok(p),
         _ => {
-            // The default comes from GetFunctionRealm (7.3.24): one realm, but its errors stand.
-            get_function_realm(agent, nt)?;
-            Ok(default)
+            // The default is the same intrinsic of the constructor's realm (7.3.24).
+            let r = get_function_realm(agent, nt)?;
+            Ok(agent.intrinsic_in(r, default))
         }
     }
 }
 
-/// GetFunctionRealm (7.3.24): there is one realm, so only its TypeError for a revoked proxy
-/// (through bound functions and proxies, as many levels as they go) is observable.
-pub(crate) fn get_function_realm(agent: &mut Agent, mut f: ObjRef) -> JsResult<()> {
+/// GetFunctionRealm (7.3.24): through bound functions and proxies, as many levels as they go
+/// (a loop); a TypeError for a revoked proxy.
+pub(crate) fn get_function_realm(agent: &mut Agent, mut f: ObjRef) -> JsResult<u16> {
     loop {
         agent.native_step()?;
         match &agent.heap.obj(f).kind {
@@ -86,7 +86,7 @@ pub(crate) fn get_function_realm(agent: &mut Agent, mut f: ObjRef) -> JsResult<(
                 Some(t) => f = t,
                 None => return Err(agent.type_error("Cannot get the realm of a revoked Proxy")),
             },
-            _ => return Ok(()),
+            _ => return Ok(agent.realm_of(f)),
         }
     }
 }
@@ -98,6 +98,18 @@ fn species_create(agent: &mut Agent, o: ObjRef, len: f64) -> JsResult<ObjRef> {
     }
     let kc = agent.names.constructor;
     let mut c = agent.get_prop(o, kc)?;
+    if let Value::Object(co) = c {
+        // Another realm's %Array% makes an array of this realm (10.4.2.3 step 5).
+        if agent.is_constructor(c) {
+            let r = get_function_realm(agent, co)?;
+            if r != agent.current_realm() {
+                let theirs = agent.intrinsics.array_constructor.map(|a| agent.intrinsic_in(r, a));
+                if theirs == Some(co) {
+                    c = Value::Undefined;
+                }
+            }
+        }
+    }
     if let Value::Object(co) = c {
         let ks = PropertyKey::Symbol(agent.symbols.species);
         c = agent.get_prop(co, ks)?;
@@ -1152,6 +1164,7 @@ fn with(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> Js
 pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     let wc = Attrs::data(true, false, true);
     let array = agent.new_native_function(array_ctor, "Array", 1, true);
+    agent.intrinsics.array_constructor = Some(array);
     let ap = agent.intrinsics.array_prototype;
     agent.link_constructor(array, ap);
     agent.define_builtin(array, "isArray", array_is_array, 1);

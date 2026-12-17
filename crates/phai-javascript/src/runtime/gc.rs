@@ -115,6 +115,8 @@ pub struct GcStats {
 const MIN_GC_BYTES: usize = 4 << 20;
 
 pub struct Heap {
+    /// The running realm: every object made is of it (its [[Realm]] if it is a function).
+    pub(crate) current_realm: u16,
     slots: Vec<Slot>,
     free_head: u32,
     /// Slots in use (alive, or dead and not yet swept).
@@ -160,6 +162,7 @@ impl Heap {
             limit_bytes: None,
             serial: 0,
             nested: Vec::new(),
+            current_realm: 0,
         }
     }
 

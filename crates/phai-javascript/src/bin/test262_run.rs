@@ -78,11 +78,25 @@ fn print(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsRe
     Ok(Value::Undefined)
 }
 
+/// `$262.createRealm()` (INTERPRETING.md): a new realm with its own `$262`, which it gives.
+fn create_realm(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let r = agent.create_realm()?;
+    let back = agent.current_realm();
+    agent.switch_realm(r);
+    install_host(agent);
+    let g = agent.global_object();
+    let k = agent.heap.key("$262");
+    let host = agent.get_prop(g, k);
+    agent.switch_realm(back);
+    host
+}
+
 /// The host's `$262` and `print` (INTERPRETING.md).
 fn install_host(agent: &mut Agent) {
     agent.can_block = true;
     let g = agent.global_object();
     let host = agent.new_plain_object();
+    agent.define_builtin(host, "createRealm", create_realm, 0);
     agent.define_builtin(host, "evalScript", eval_script, 1);
     agent.define_builtin(host, "gc", gc, 0);
     agent.define_builtin(host, "detachArrayBuffer", detach_array_buffer, 1);

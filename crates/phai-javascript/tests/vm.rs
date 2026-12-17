@@ -761,3 +761,39 @@ fn immutable_array_buffers() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn realms() {
+    let mut a = Agent::new();
+    let r = a.create_realm().unwrap();
+    // The other realm's global object, as `other` in the first realm.
+    a.switch_realm(r);
+    let g = a.global_object();
+    run_in(&mut a, "var made = function () { return [] }; function sloppy() { return this }");
+    a.switch_realm(0);
+    let main = a.global_object();
+    let k = a.heap.key("other");
+    a.set_prop(main, k, Value::Object(g), true).unwrap();
+    let cases = [
+        ("other.Array !== Array && other.Object.prototype !== Object.prototype", "true"),
+        ("Object.getPrototypeOf(other.made()) === other.Array.prototype", "true"),
+        ("other.sloppy() === other", "true"),
+        ("var C = new other.Function(); C.prototype = null; Object.getPrototypeOf(Reflect.construct(Array, [], C)) === other.Array.prototype", "true"),
+        ("var B = Function.prototype.bind.call(C); Object.getPrototypeOf(Reflect.construct(Object, [], B)) === other.Object.prototype", "true"),
+        ("try { other.Array.prototype.map.call(null) } catch (e) { [e instanceof other.TypeError, e instanceof TypeError].join() }", "true,false"),
+        ("var x = [1]; x.constructor = other.Array; Object.getPrototypeOf(x.map(function (v) { return v })) === Array.prototype", "true"),
+        ("Object.getPrototypeOf([]) === Array.prototype", "true"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run_in(&mut a, src), want, "{src}");
+    }
+    // A thousand realms and more: a RangeError, not memory without end.
+    let mut last = Ok(0);
+    for _ in 0..phai_javascript::runtime::agent::MAX_REALMS {
+        last = a.create_realm();
+        if last.is_err() {
+            break;
+        }
+    }
+    assert!(last.is_err());
+}

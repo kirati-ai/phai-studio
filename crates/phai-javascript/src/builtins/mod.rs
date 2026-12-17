@@ -202,11 +202,8 @@ pub(crate) fn object_ctor(agent: &mut Agent, _this: Value, args: &[Value], nt: O
     if let Some(nt) = nt {
         let object_fn = agent.intrinsics.object_constructor;
         if nt != object_fn {
-            let kp = agent.names.prototype;
-            let proto = match agent.get_prop(nt, kp)? {
-                Value::Object(p) => p,
-                _ => agent.intrinsics.object_prototype,
-            };
+            let op = agent.intrinsics.object_prototype;
+            let proto = array::proto_from_ctor(agent, Some(nt), op)?;
             return Ok(Value::Object(agent.new_object(Some(proto))));
         }
     }
@@ -556,11 +553,8 @@ fn string_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) 
             None => agent.names.empty,
             Some(&v) => agent.to_string(v)?,
         };
-        let kp = agent.names.prototype;
-        let proto = match agent.get_prop(nt, kp)? {
-            Value::Object(p) => p,
-            _ => agent.intrinsics.string_prototype,
-        };
+        let sp = agent.intrinsics.string_prototype;
+        let proto = array::proto_from_ctor(agent, Some(nt), sp)?;
         return Ok(Value::Object(agent.wrap_primitive(Value::String(s), Some(proto))));
     }
     if args.is_empty() {

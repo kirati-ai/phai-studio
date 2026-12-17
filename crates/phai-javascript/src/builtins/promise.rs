@@ -371,11 +371,8 @@ fn promise_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>)
     if !agent.is_callable(executor) {
         return Err(agent.type_error("Promise resolver is not a function"));
     }
-    let kp = agent.names.prototype;
-    let proto = match agent.get_prop(nt, kp)? {
-        Value::Object(p) => p,
-        _ => agent.intrinsics.promise_prototype,
-    };
+    let pp = agent.intrinsics.promise_prototype;
+    let proto = super::array::proto_from_ctor(agent, Some(nt), pp)?;
     let p = agent.new_promise(Some(proto));
     let (res, rej) = agent.create_resolving_functions(p);
     if let Err(e) = agent.call(executor, Value::Undefined, &[Value::Object(res), Value::Object(rej)]) {

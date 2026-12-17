@@ -114,6 +114,76 @@ pub struct Intrinsics {
     pub wrap_for_valid_iterator_prototype: ObjRef,
     /// %Iterator% (its constructor checks it is not the new target itself).
     pub iterator_ctor: Option<ObjRef>,
+    /// %Array% (ArraySpeciesCreate compares another realm's with it).
+    pub array_constructor: Option<ObjRef>,
+}
+
+impl Intrinsics {
+    /// Every intrinsic in a fixed order (a missing one stands as %Object.prototype%), so two
+    /// realms' lists match place by place.
+    pub(crate) fn list(&self) -> Vec<ObjRef> {
+        let i = self;
+        let mut v = vec![
+            i.object_prototype,
+            i.function_prototype,
+            i.array_prototype,
+            i.error_prototype,
+            i.type_error_prototype,
+            i.range_error_prototype,
+            i.syntax_error_prototype,
+            i.reference_error_prototype,
+            i.string_prototype,
+            i.number_prototype,
+            i.boolean_prototype,
+            i.symbol_prototype,
+            i.bigint_prototype,
+            i.throw_type_error,
+            i.eval_error_prototype,
+            i.uri_error_prototype,
+            i.object_constructor,
+            i.iterator_prototype,
+            i.array_iterator_prototype,
+            i.string_iterator_prototype,
+            i.array_values,
+            i.eval,
+            i.generator_function_prototype,
+            i.generator_prototype,
+            i.promise,
+            i.promise_prototype,
+            i.aggregate_error_prototype,
+            i.async_function_prototype,
+            i.async_generator_function_prototype,
+            i.async_generator_prototype,
+            i.async_iterator_prototype,
+            i.async_from_sync_iterator_prototype,
+            i.map_prototype,
+            i.set_prototype,
+            i.map_iterator_prototype,
+            i.set_iterator_prototype,
+            i.iterator_helper_prototype,
+            i.array_buffer,
+            i.array_buffer_prototype,
+            i.shared_array_buffer,
+            i.shared_array_buffer_prototype,
+            i.data_view_prototype,
+            i.weak_map_prototype,
+            i.suppressed_error_prototype,
+            i.disposable_stack_prototype,
+            i.async_disposable_stack_prototype,
+            i.weak_set_prototype,
+            i.weak_ref_prototype,
+            i.finalization_registry_prototype,
+            i.typed_array,
+            i.typed_array_prototype,
+            i.wrap_for_valid_iterator_prototype,
+        ];
+        v.extend(i.typed_ctors);
+        v.extend(i.typed_protos);
+        for o in [i.suppressed_error, i.iterator_ctor, i.array_constructor] {
+            v.push(o.unwrap_or(i.object_prototype));
+        }
+        v
+    }
 }
 
 /// Interned property names used by the engine itself.
@@ -151,6 +221,10 @@ pub struct Agent {
     /// same symbol for the same key for ever).
     pub(crate) symbol_registry: std::collections::HashMap<StrRef, SymRef>,
     pub(crate) symbol_keys: std::collections::HashMap<SymRef, StrRef>,
+    /// Every realm: the running one's slot is empty (its record is `intrinsics` and
+    /// `vm.realm`); see `switch_realm`.
+    pub(crate) realms: Vec<Option<RealmRecord>>,
+    pub(crate) realm_index: u16,
 }
 
 impl Default for Agent {
@@ -158,6 +232,114 @@ impl Default for Agent {
         Agent::new()
     }
 }
+
+fn noop(_: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(Value::Undefined)
+}
+
+fn throw_type_error(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Err(agent.type_error("'caller', 'callee', and 'arguments' may not be accessed in strict mode"))
+}
+
+/// A realm's own objects before its built-ins (9.3.1 CreateRealm, CreateIntrinsics' first
+/// objects, 9.3.3 SetRealmGlobalObject): made in `heap.current_realm`.
+fn fresh_realm(heap: &mut Heap, root_shape: ShapeRef) -> (Intrinsics, crate::vm::interp::Realm) {
+    let object_prototype = heap.alloc_object(None, root_shape, ObjectKind::Ordinary);
+    // %Function.prototype% is itself a built-in function that returns undefined (20.2.3).
+    let function_prototype = heap.alloc_object(
+        Some(object_prototype),
+        root_shape,
+        ObjectKind::Native(NativeFunction { call: noop, constructor: false }),
+    );
+    let array_prototype = heap.alloc_object(
+        Some(object_prototype),
+        root_shape,
+        ObjectKind::Array { length: 0, length_writable: true },
+    );
+    let error_prototype = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
+    let native_error = |heap: &mut Heap| heap.alloc_object(Some(error_prototype), root_shape, ObjectKind::Ordinary);
+    let intrinsics = Intrinsics {
+        object_prototype,
+        function_prototype,
+        array_prototype,
+        error_prototype,
+        type_error_prototype: native_error(heap),
+        range_error_prototype: native_error(heap),
+        syntax_error_prototype: native_error(heap),
+        reference_error_prototype: native_error(heap),
+        string_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+        number_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+        boolean_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+        symbol_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+        bigint_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
+        throw_type_error: heap.alloc_object(
+            Some(function_prototype),
+            root_shape,
+            ObjectKind::Native(NativeFunction { call: throw_type_error, constructor: false }),
+        ),
+        eval_error_prototype: native_error(heap),
+        uri_error_prototype: native_error(heap),
+        object_constructor: object_prototype,
+        iterator_prototype: object_prototype,
+        array_iterator_prototype: object_prototype,
+        string_iterator_prototype: object_prototype,
+        array_values: object_prototype,
+        eval: object_prototype,
+        generator_function_prototype: object_prototype,
+        generator_prototype: object_prototype,
+        promise: object_prototype,
+        promise_prototype: object_prototype,
+        aggregate_error_prototype: object_prototype,
+        async_function_prototype: object_prototype,
+        async_generator_function_prototype: object_prototype,
+        async_generator_prototype: object_prototype,
+        async_iterator_prototype: object_prototype,
+        async_from_sync_iterator_prototype: object_prototype,
+        map_prototype: object_prototype,
+        set_prototype: object_prototype,
+        map_iterator_prototype: object_prototype,
+        set_iterator_prototype: object_prototype,
+        iterator_helper_prototype: object_prototype,
+        array_buffer: object_prototype,
+        array_buffer_prototype: object_prototype,
+        shared_array_buffer: object_prototype,
+        shared_array_buffer_prototype: object_prototype,
+        data_view_prototype: object_prototype,
+        weak_map_prototype: object_prototype,
+        suppressed_error_prototype: object_prototype,
+        suppressed_error: None,
+        disposable_stack_prototype: object_prototype,
+        async_disposable_stack_prototype: object_prototype,
+        weak_set_prototype: object_prototype,
+        weak_ref_prototype: object_prototype,
+        finalization_registry_prototype: object_prototype,
+        typed_array: object_prototype,
+        typed_array_prototype: object_prototype,
+        typed_ctors: [object_prototype; 12],
+        typed_protos: [object_prototype; 12],
+        wrap_for_valid_iterator_prototype: object_prototype,
+        iterator_ctor: None,
+        array_constructor: None,
+    };
+    // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
+    let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
+    let object_record = heap.alloc_env(None, crate::vm::env::EnvKind::Object { object: global_object, with: false });
+    let global_env = heap.alloc_env(
+        None,
+        crate::vm::env::EnvKind::Global { object_record, global_this: global_object, var_names: Vec::new() },
+    );
+    (intrinsics, crate::vm::interp::Realm { global_object, global_env })
+}
+
+/// A realm put aside while another runs: its intrinsics and its global object and environment.
+pub(crate) struct RealmRecord {
+    pub(crate) intrinsics: Intrinsics,
+    pub(crate) realm: crate::vm::interp::Realm,
+}
+
+/// How many realms an agent may make ($262.createRealm, later iframes): each holds all its
+/// built-ins for as long as the agent lives, so the number is bounded.
+pub const MAX_REALMS: usize = 1024;
 
 impl Agent {
     pub fn new() -> Agent {
@@ -196,99 +378,11 @@ impl Agent {
             empty: heap.intern_str(""),
         };
         let root_shape = heap.alloc_root_shape();
-        let object_prototype = heap.alloc_object(None, root_shape, ObjectKind::Ordinary);
-        fn noop(_: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-            Ok(Value::Undefined)
-        }
-        fn throw_type_error(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-            Err(agent.type_error("'caller', 'callee', and 'arguments' may not be accessed in strict mode"))
-        }
-        // %Function.prototype% is itself a built-in function that returns undefined (20.2.3).
-        let function_prototype = heap.alloc_object(
-            Some(object_prototype),
-            root_shape,
-            ObjectKind::Native(NativeFunction { call: noop, constructor: false }),
-        );
-        let array_prototype = heap.alloc_object(
-            Some(object_prototype),
-            root_shape,
-            ObjectKind::Array { length: 0, length_writable: true },
-        );
-        let error_prototype = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
-        let native_error = |heap: &mut Heap| heap.alloc_object(Some(error_prototype), root_shape, ObjectKind::Ordinary);
-        let intrinsics = Intrinsics {
-            object_prototype,
-            function_prototype,
-            array_prototype,
-            error_prototype,
-            type_error_prototype: native_error(&mut heap),
-            range_error_prototype: native_error(&mut heap),
-            syntax_error_prototype: native_error(&mut heap),
-            reference_error_prototype: native_error(&mut heap),
-            string_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
-            number_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
-            boolean_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
-            symbol_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
-            bigint_prototype: heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary),
-            throw_type_error: heap.alloc_object(
-                Some(function_prototype),
-                root_shape,
-                ObjectKind::Native(NativeFunction { call: throw_type_error, constructor: false }),
-            ),
-            eval_error_prototype: native_error(&mut heap),
-            uri_error_prototype: native_error(&mut heap),
-            object_constructor: object_prototype,
-            iterator_prototype: object_prototype,
-            array_iterator_prototype: object_prototype,
-            string_iterator_prototype: object_prototype,
-            array_values: object_prototype,
-            eval: object_prototype,
-            generator_function_prototype: object_prototype,
-            generator_prototype: object_prototype,
-            promise: object_prototype,
-            promise_prototype: object_prototype,
-            aggregate_error_prototype: object_prototype,
-            async_function_prototype: object_prototype,
-            async_generator_function_prototype: object_prototype,
-            async_generator_prototype: object_prototype,
-            async_iterator_prototype: object_prototype,
-            async_from_sync_iterator_prototype: object_prototype,
-            map_prototype: object_prototype,
-            set_prototype: object_prototype,
-            map_iterator_prototype: object_prototype,
-            set_iterator_prototype: object_prototype,
-            iterator_helper_prototype: object_prototype,
-            array_buffer: object_prototype,
-            array_buffer_prototype: object_prototype,
-            shared_array_buffer: object_prototype,
-            shared_array_buffer_prototype: object_prototype,
-            data_view_prototype: object_prototype,
-            weak_map_prototype: object_prototype,
-            suppressed_error_prototype: object_prototype,
-            suppressed_error: None,
-            disposable_stack_prototype: object_prototype,
-            async_disposable_stack_prototype: object_prototype,
-            weak_set_prototype: object_prototype,
-            weak_ref_prototype: object_prototype,
-            finalization_registry_prototype: object_prototype,
-            typed_array: object_prototype,
-            typed_array_prototype: object_prototype,
-            typed_ctors: [object_prototype; 12],
-            typed_protos: [object_prototype; 12],
-            wrap_for_valid_iterator_prototype: object_prototype,
-            iterator_ctor: None,
-        };
-        // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
-        let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
-        let object_record = heap.alloc_env(None, crate::vm::env::EnvKind::Object { object: global_object, with: false });
-        let global_env = heap.alloc_env(
-            None,
-            crate::vm::env::EnvKind::Global { object_record, global_this: global_object, var_names: Vec::new() },
-        );
+        let (intrinsics, realm) = fresh_realm(&mut heap, root_shape);
         let vm = crate::vm::interp::VmState {
             stack: Vec::new(),
             frames: Vec::new(),
-            realm: crate::vm::interp::Realm { global_object, global_env },
+            realm,
             step_budget: None,
             aborting: false,
             unsupported: None,
@@ -308,7 +402,18 @@ impl Agent {
             vm,
             symbol_registry: Default::default(),
             symbol_keys: Default::default(),
+            realms: vec![None],
+            realm_index: 0,
         };
+        agent.finish_realm();
+        agent
+    }
+
+    /// The rest of a realm, once the agent holds it as the running one: %ThrowTypeError%, the
+    /// global object's value properties, the error prototypes' names, then every built-in.
+    fn finish_realm(&mut self) {
+        let agent = self;
+        let global_object = agent.vm.realm.global_object;
         // %ThrowTypeError%: "length" 0, "name" "", both frozen; not extensible (10.2.4.1).
         let tte = agent.intrinsics.throw_type_error;
         let (kl, kn, empty) = (agent.names.length, agent.names.name, agent.names.empty);
@@ -340,8 +445,77 @@ impl Agent {
             agent.heap.own_put(p, kn, Attrs::data(true, false, true), PropValue::Data(name));
             agent.heap.own_put(p, km, Attrs::data(true, false, true), PropValue::Data(Value::String(empty)));
         }
-        crate::builtins::install(&mut agent);
-        agent
+        crate::builtins::install(agent);
+    }
+
+    /// The running realm's index.
+    pub fn current_realm(&self) -> u16 {
+        self.realm_index
+    }
+
+    /// Makes `to` the running realm (its intrinsics and global): the one running is put aside.
+    pub fn switch_realm(&mut self, to: u16) {
+        if to == self.realm_index {
+            return;
+        }
+        let Some(rec) = self.realms.get_mut(to as usize).and_then(|r| r.take()) else { return };
+        let old = RealmRecord {
+            intrinsics: std::mem::replace(&mut self.intrinsics, rec.intrinsics),
+            realm: std::mem::replace(&mut self.vm.realm, rec.realm),
+        };
+        self.realms[self.realm_index as usize] = Some(old);
+        self.realm_index = to;
+        self.heap.current_realm = to;
+    }
+
+    /// Runs `f`'s realm from now; the realm to go back to.
+    pub(crate) fn enter_realm_of(&mut self, f: ObjRef) -> u16 {
+        let back = self.realm_index;
+        let r = self.heap.obj(f).realm;
+        self.switch_realm(r);
+        back
+    }
+
+    /// The realm an object was made in (a function's [[Realm]], 10.2.3 and 10.3.4).
+    pub fn realm_of(&self, o: ObjRef) -> u16 {
+        self.heap.obj(o).realm
+    }
+
+    /// CreateRealm + InitializeHostDefinedRealm's objects (9.3.1, 9.6): a new realm with its
+    /// own built-ins and global object; the running realm stays as it was. A RangeError past
+    /// [`MAX_REALMS`].
+    pub fn create_realm(&mut self) -> JsResult<u16> {
+        if self.realms.len() >= MAX_REALMS {
+            return Err(self.range_error("too many realms"));
+        }
+        let idx = self.realms.len() as u16;
+        let cur = self.realm_index;
+        self.realms.push(None);
+        self.heap.current_realm = idx;
+        let (intrinsics, realm) = fresh_realm(&mut self.heap, self.root_shape);
+        let old = RealmRecord {
+            intrinsics: std::mem::replace(&mut self.intrinsics, intrinsics),
+            realm: std::mem::replace(&mut self.vm.realm, realm),
+        };
+        self.realms[cur as usize] = Some(old);
+        self.realm_index = idx;
+        self.finish_realm();
+        self.switch_realm(cur);
+        Ok(idx)
+    }
+
+    /// The intrinsic of realm `r` that `x` is in the running realm (the same well-known one):
+    /// GetPrototypeFromConstructor's default taken from the constructor's realm (10.1.14).
+    pub(crate) fn intrinsic_in(&self, r: u16, x: ObjRef) -> ObjRef {
+        if r == self.realm_index {
+            return x;
+        }
+        let Some(Some(rec)) = self.realms.get(r as usize) else { return x };
+        let here = self.intrinsics.list();
+        match here.iter().position(|&o| o == x) {
+            Some(i) => rec.intrinsics.list()[i],
+            None => x,
+        }
     }
 
     /// OrdinaryObjectCreate (10.1.12) with no additional internal slots.
@@ -446,7 +620,9 @@ impl Agent {
                     return Err(self.range_error("too much recursion"));
                 }
                 self.native_depth += 1;
+                let back = self.enter_realm_of(o);
                 let r = call(self, o, this, args);
+                self.switch_realm(back);
                 self.native_depth -= 1;
                 return r;
             }
@@ -481,7 +657,11 @@ impl Agent {
             return Err(self.range_error("too much recursion"));
         }
         self.native_depth += 1;
+        // A built-in runs in its own realm (10.3.1 steps 4-6).
+        let Value::Object(fo) = f else { unreachable!() };
+        let back = self.enter_realm_of(fo);
         let r = (n.call)(self, this, args, None);
+        self.switch_realm(back);
         self.native_depth -= 1;
         r
     }
@@ -514,7 +694,9 @@ impl Agent {
             return Err(self.range_error("too much recursion"));
         }
         self.native_depth += 1;
+        let back = self.enter_realm_of(o);
         let r = (n.call)(self, Value::Undefined, args, Some(new_target.unwrap_or(o)));
+        self.switch_realm(back);
         self.native_depth -= 1;
         r
     }
@@ -559,7 +741,6 @@ impl Agent {
 
     fn own_roots(&self) -> Vec<Handle> {
         let s = &self.symbols;
-        let i = &self.intrinsics;
         let n = &self.names;
         let mut out = vec![
             s.async_dispose.0,
@@ -577,70 +758,18 @@ impl Agent {
             s.to_primitive.0,
             s.to_string_tag.0,
             s.unscopables.0,
-            i.object_prototype.0,
-            i.function_prototype.0,
-            i.array_prototype.0,
-            i.error_prototype.0,
-            i.type_error_prototype.0,
-            i.range_error_prototype.0,
-            i.syntax_error_prototype.0,
-            i.reference_error_prototype.0,
-            i.string_prototype.0,
-            i.number_prototype.0,
-            i.boolean_prototype.0,
-            i.symbol_prototype.0,
-            i.bigint_prototype.0,
-            i.throw_type_error.0,
-            i.eval_error_prototype.0,
-            i.uri_error_prototype.0,
-            i.object_constructor.0,
-            i.iterator_prototype.0,
-            i.array_iterator_prototype.0,
-            i.string_iterator_prototype.0,
-            i.array_values.0,
-            i.eval.0,
-            i.generator_function_prototype.0,
-            i.generator_prototype.0,
-            i.promise.0,
-            i.promise_prototype.0,
-            i.aggregate_error_prototype.0,
-            i.async_function_prototype.0,
-            i.async_generator_function_prototype.0,
-            i.async_generator_prototype.0,
-            i.async_iterator_prototype.0,
-            i.async_from_sync_iterator_prototype.0,
-            i.map_prototype.0,
-            i.set_prototype.0,
-            i.map_iterator_prototype.0,
-            i.set_iterator_prototype.0,
-            i.iterator_helper_prototype.0,
-            i.array_buffer.0,
-            i.array_buffer_prototype.0,
-            i.shared_array_buffer.0,
-            i.shared_array_buffer_prototype.0,
-            i.data_view_prototype.0,
-            i.weak_map_prototype.0,
-            i.suppressed_error_prototype.0,
-            i.disposable_stack_prototype.0,
-            i.async_disposable_stack_prototype.0,
-            i.weak_set_prototype.0,
-            i.weak_ref_prototype.0,
-            i.finalization_registry_prototype.0,
-            i.typed_array.0,
-            i.typed_array_prototype.0,
-            i.wrap_for_valid_iterator_prototype.0,
             n.empty.0,
             self.root_shape.0,
         ];
         for k in [n.length, n.name, n.message, n.prototype, n.constructor, n.to_string, n.value_of] {
             k.trace(&mut out);
         }
-        out.extend(self.intrinsics.typed_ctors.iter().chain(&self.intrinsics.typed_protos).map(|o| o.0));
-        if let Some(c) = self.intrinsics.suppressed_error {
-            out.push(c.0);
-        }
-        if let Some(c) = self.intrinsics.iterator_ctor {
-            out.push(c.0);
+        out.extend(self.intrinsics.list().iter().map(|o| o.0));
+        // The realms put aside: theirs are roots as long as the agent lives.
+        for rec in self.realms.iter().flatten() {
+            out.extend(rec.intrinsics.list().iter().map(|o| o.0));
+            out.push(rec.realm.global_object.0);
+            out.push(rec.realm.global_env.0);
         }
         for v in &self.kept_objects {
             v.trace(&mut out);

@@ -181,6 +181,8 @@ pub struct NativeFunction {
 pub struct ObjectData {
     pub(crate) proto: Option<ObjRef>,
     pub(crate) extensible: bool,
+    /// The realm it was made in (a function's [[Realm]]).
+    pub(crate) realm: u16,
     pub(crate) props: Props,
     pub(crate) elements: Elements,
     pub kind: ObjectKind,
@@ -318,6 +320,7 @@ impl Heap {
         ObjRef(self.alloc(Cell::Object(ObjectData {
             proto,
             extensible: true,
+            realm: self.current_realm,
             props: Props::Shaped { shape, values: Vec::new() },
             elements: Elements::Dense(Vec::new()),
             kind,

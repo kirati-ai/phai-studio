@@ -97,7 +97,12 @@ pub struct Frame {
     pub construct_this: Option<ObjRef>,
     /// The generator whose body this frame runs (27.5.3), while it runs.
     pub generator: Option<ObjRef>,
+    /// The realm that ran before this frame's function's own (10.2.1.1 PrepareForOrdinaryCall
+    /// step 4), switched back to when the frame leaves; `NO_REALM` when they were the same.
+    pub prev_realm: u16,
 }
+
+pub const NO_REALM: u16 = u16::MAX;
 
 impl Frame {
     pub(crate) fn trace(&self, epoch: u64, out: &mut Vec<Handle>) {
@@ -202,6 +207,29 @@ impl Agent {
         self.vm.stack[self.vm.stack.len() - 1 - depth]
     }
 
+    /// Pushes a frame, running its function's realm while it runs.
+    fn push_frame(&mut self, mut fr: Frame) {
+        let r = match fr.function {
+            Some(f) => self.heap.obj(f).realm,
+            None => self.current_realm(),
+        };
+        let cur = self.current_realm();
+        fr.prev_realm = if r != cur { cur } else { NO_REALM };
+        if r != cur {
+            self.switch_realm(r);
+        }
+        self.vm.frames.push(fr);
+    }
+
+    /// Pops the top frame, going back to the realm that ran before it.
+    fn pop_frame(&mut self) -> Frame {
+        let fr = self.vm.frames.pop().unwrap();
+        if fr.prev_realm != NO_REALM {
+            self.switch_realm(fr.prev_realm);
+        }
+        fr
+    }
+
     fn frame(&self) -> &Frame {
         self.vm.frames.last().unwrap()
     }
@@ -248,7 +276,7 @@ impl Agent {
         }
         // GlobalDeclarationInstantiation needs the code alive while it allocates: a frame holds it.
         let base = self.vm.frames.len();
-        self.vm.frames.push(Frame {
+        self.push_frame(Frame {
             code: code.clone(),
             pc: 0,
             base: self.vm.stack.len(),
@@ -260,9 +288,10 @@ impl Agent {
             completion: Value::Undefined,
             construct_this: None,
             generator: None,
+            prev_realm: NO_REALM,
         });
         if let Err(e) = self.global_declaration_instantiation(&code, realm.global_env) {
-            let f = self.vm.frames.pop().unwrap();
+            let f = self.pop_frame();
             self.vm.stack.truncate(f.base);
             return Err(ScriptError::Thrown(e));
         }
@@ -445,7 +474,7 @@ impl Agent {
         let lex_env = self.heap.alloc_env(Some(outer), EnvKind::Declarative);
         let var_env = if strict { lex_env } else { var_env };
         let base = self.vm.frames.len();
-        self.vm.frames.push(Frame {
+        self.push_frame(Frame {
             code: code.clone(),
             pc: 0,
             base: self.vm.stack.len(),
@@ -457,9 +486,10 @@ impl Agent {
             completion: Value::Undefined,
             construct_this: None,
             generator: None,
+            prev_realm: NO_REALM,
         });
         if let Err(e) = self.eval_declaration_instantiation(&code, var_env, lex_env, strict) {
-            let f = self.vm.frames.pop().unwrap();
+            let f = self.pop_frame();
             self.vm.stack.truncate(f.base);
             return Err(e);
         }
@@ -703,6 +733,29 @@ impl Agent {
         new_target: Value,
         construct_this: Option<ObjRef>,
     ) -> JsResult<()> {
+        // The callee's realm runs from here (10.2.1.1 PrepareForOrdinaryCall): its errors, its
+        // arguments object, and the global object a sloppy `this` becomes are of it.
+        let back = self.enter_realm_of(f);
+        match self.enter_function_in_realm(f, this, args, new_target, construct_this) {
+            Ok(()) => {
+                self.frame_mut().prev_realm = if back != self.current_realm() { back } else { NO_REALM };
+                Ok(())
+            }
+            Err(e) => {
+                self.switch_realm(back);
+                Err(e)
+            }
+        }
+    }
+
+    fn enter_function_in_realm(
+        &mut self,
+        f: ObjRef,
+        this: Value,
+        args: Vec<Value>,
+        new_target: Value,
+        construct_this: Option<ObjRef>,
+    ) -> JsResult<()> {
         if self.vm.frames.len() >= MAX_FRAMES {
             return Err(self.range_error("Maximum call stack size exceeded"));
         }
@@ -764,7 +817,7 @@ impl Agent {
             }
         }
         let base = self.vm.stack.len();
-        self.vm.frames.push(Frame {
+        self.push_frame(Frame {
             code,
             pc: 0,
             base,
@@ -776,6 +829,7 @@ impl Agent {
             completion: Value::Undefined,
             construct_this,
             generator: None,
+            prev_realm: NO_REALM,
         });
         Ok(())
     }
@@ -1101,7 +1155,7 @@ impl Agent {
             }
             let fb = self.frame().base;
             let _ = self.close_records_above(fb, false);
-            let fr = self.vm.frames.pop().unwrap();
+            let fr = self.pop_frame();
             self.vm.stack.truncate(fr.base);
             if let Some(g) = self.async_gen_of(&fr) {
                 if !self.vm.aborting {
@@ -1140,7 +1194,7 @@ impl Agent {
             CodeKind::ClassConstructor { derived: true } => Some(self.this_environment(self.frame().env)),
             _ => None,
         };
-        let fr = self.vm.frames.pop().unwrap();
+        let fr = self.pop_frame();
         self.vm.stack.truncate(fr.base);
         if let Some(g) = self.async_gen_of(&fr) {
             // The body of an async generator returns (27.6.3.2 AsyncGeneratorStart step 4).
@@ -1185,7 +1239,7 @@ impl Agent {
     /// frame below, as a return would: `Some` when that leaves the run at `base`. `raw`: `v`
     /// is an inner iterator's result, given out as it is (yield*).
     fn suspend(&mut self, g: ObjRef, state: GenState, v: Value, raw: bool, base: usize) -> Option<Value> {
-        let mut fr = self.vm.frames.pop().unwrap();
+        let mut fr = self.pop_frame();
         let saved = self.vm.stack.split_off(fr.base);
         fr.generator = None;
         if let ObjectKind::Generator(gen) = &mut self.heap.obj_mut(g).kind {
@@ -1233,7 +1287,7 @@ impl Agent {
         fr.base = self.vm.stack.len();
         fr.generator = Some(g);
         self.vm.stack.extend(saved);
-        self.vm.frames.push(*fr);
+        self.push_frame(*fr);
         self.push(v);
         self.push(Value::Number(kind as f64));
         // The promise holds the outcome; an abort leaves it pending.
@@ -1385,7 +1439,7 @@ impl Agent {
         fr.base = self.vm.stack.len();
         fr.generator = Some(g);
         self.vm.stack.extend(saved);
-        self.vm.frames.push(*fr);
+        self.push_frame(*fr);
         if state == GenState::SuspendedYield {
             self.push(v);
             self.push(Value::Number(kind as f64));
@@ -1481,7 +1535,7 @@ impl Agent {
         fr.base = self.vm.stack.len();
         fr.generator = Some(g);
         self.vm.stack.extend(saved);
-        self.vm.frames.push(*fr);
+        self.push_frame(*fr);
         if state == GenState::SuspendedYield {
             self.push(v);
             self.push(Value::Number(kind as f64));
