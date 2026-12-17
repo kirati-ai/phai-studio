@@ -10,5 +10,5 @@
 ## Terms / เงื่อนไข
 
 - [ ] I have read [CONTRIBUTING.md](https://github.com/kirati-ai/phai-studio/blob/main/CONTRIBUTING.md) and give this contribution on its terms:
-      MIT for the libraries, and to Monrak Net under MIT for the rest; it is my own work, or I have the right to give it.
+      given to Kirati Kittikhun under MIT, to everyone else under the Phai License 1.0; it is my own work, or I have the right to give it.
       ฉันอ่าน CONTRIBUTING.md แล้ว และส่งโค้ดนี้ตามเงื่อนไขในนั้น

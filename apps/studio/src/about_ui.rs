@@ -18,7 +18,7 @@ pub const TEXTS: &[&str] = &[
     "About Phai Studio",
     "สต\u{e39}ด\u{e34}โอไผ\u{e48} · Phai Studio",
     "Version",
-    "License terms",
+    "ใบอน\u{e38}ญาต · Licence",
     "Source code",
     "Report a problem",
     "A free RAD studio for Windows programs in Rust: draw the forms, style them with CSS, write what happens in Rust.",
@@ -28,7 +28,7 @@ pub const TEXTS: &[&str] = &[
     "Copy info",
     "Every version here, for a problem report",
     "Check for updates",
-    "Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's.",
+    "ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0",
     "OK",
 ];
 
@@ -240,7 +240,7 @@ impl AboutUi {
         let site = phai_ui::extra::link_label(hwnd, t(""), CONTROL_SITE, font);
         win::set_css(site, "", "site");
         layout.add(site, Item { bounds: Rect::new(430, 18, 190, 22), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let license = phai_ui::extra::link_label(hwnd, t("License terms"), CONTROL_LICENSE, font);
+        let license = phai_ui::extra::link_label(hwnd, t("ใบอน\u{e38}ญาต · Licence"), CONTROL_LICENSE, font);
         win::set_css(license, "", "license");
         layout.add(license, Item { bounds: Rect::new(430, 40, 190, 22), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let source = phai_ui::extra::link_label(hwnd, t("Source code"), CONTROL_SOURCE, font);
@@ -269,7 +269,7 @@ impl AboutUi {
         let updates = win::button(hwnd, t("Check for updates"), CONTROL_UPDATES, font, false);
         win::set_css(updates, "", "updates");
         layout.add(updates, Item { bounds: Rect::new(190, 392, 160, 30), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let license_words = win::label(hwnd, t("Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's."), CONTROL_LICENSE_WORDS, font);
+        let license_words = win::label(hwnd, t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"), CONTROL_LICENSE_WORDS, font);
         win::set_css(license_words, "muted", "license_words");
         layout.add(license_words, Item { bounds: Rect::new(20, 436, 600, 66), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let ok = win::button(hwnd, t("OK"), CONTROL_OK, font, false);
@@ -452,7 +452,7 @@ impl AboutUi {
         win::set_text(self.name, t("สต\u{e39}ด\u{e34}โอไผ\u{e48} · Phai Studio"));
         win::set_text(self.version, t("Version"));
         self.site.set_link_text(t(""));
-        self.license.set_link_text(t("License terms"));
+        self.license.set_link_text(t("ใบอน\u{e38}ญาต · Licence"));
         self.source.set_link_text(t("Source code"));
         self.issues.set_link_text(t("Report a problem"));
         win::set_text(self.what, t("A free RAD studio for Windows programs in Rust: draw the forms, style them with CSS, write what happens in Rust."));
@@ -461,7 +461,7 @@ impl AboutUi {
         win::set_text(self.copy, t("Copy info"));
         phai_ui::props::tooltip(self.copy.hwnd(), t("Every version here, for a problem report"));
         win::set_text(self.updates, t("Check for updates"));
-        win::set_text(self.license_words, t("Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's."));
+        win::set_text(self.license_words, t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"));
         win::set_text(self.ok, t("OK"));
     }
 }

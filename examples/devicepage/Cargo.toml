@@ -3,7 +3,7 @@ name = "devicepage"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "MIT"
+license-file = "LICENSE"
 description = "ข้อมูลเครื่อง: one page that shows every value of phai_ui::device on Windows, Phai OS and the web (a PWA), to read them on real phones, tablets and computers"
 
 # Made with Phai Studio. A workspace of its own: it is built for the web too, and keeps its

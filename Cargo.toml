@@ -9,6 +9,8 @@ publish = false
 # The GitHub address, once the repository exists: new projects then take phai-ui from it.
 repository = "https://github.com/kirati-ai/phai-studio"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+# The one Phai License 1.0 (LICENSE, a copy of LICENSES/Phai-License-1.0.md) for every crate here.
+license-file = "LICENSE"
 
 # One `windows` for every crate, as in PhaiDesk: crates written apart do not each pin another.
 [workspace.dependencies]

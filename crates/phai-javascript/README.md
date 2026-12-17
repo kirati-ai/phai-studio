@@ -114,4 +114,4 @@ cargo run --offline --release --example parse_files -- FILE.js ...
 PHAI_FUZZ_ROUNDS=500000 cargo test --offline --release --test robust fuzz
 ```
 
-Licence: MIT (see LICENSE). Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun).
+Licence: ใบอนุญาตไผ่ 1.0 · Phai License 1.0 (see LICENSE). Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun).

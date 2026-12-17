@@ -31,28 +31,26 @@ Phai Studio runs on Windows only for now; the programs it makes also run in any 
 
 ## The terms of a contribution / เงื่อนไขของโค้ดที่ส่งมา
 
-Phai Studio is in two parts under two licenses (see [LICENSE](LICENSE)). By opening a pull request
-you agree that:
+Phai Studio is under the Phai License 1.0 (ใบอนุญาตไผ่ 1.0), the one licence of every Phai project
+(see [LICENSE](LICENSE)). By opening a pull request you agree that:
 
-1. **A contribution to the libraries** (`crates/phai-ui`, `crates/phai-data`, `crates/phai-web`,
-   `crates/phai-pack`, `apps/setup`, the examples) is given under the **MIT License**, as the
-   libraries are.
-2. **A contribution to anything else** (Phai Studio itself, the guide, the website) is given to
-   Monrak Net (Kirati Kittikhun) under the **MIT License**, so that Monrak Net may release it as
-   part of Phai Studio under Phai Studio's license now and under any license later.
-   Everyone else gets it under Phai Studio's license, as the rest of Phai Studio.
+1. **Your contribution is given to Kirati Kittikhun (Phai Family by Monrak Net) under the MIT
+   License**, so that it may be released as part of Phai Studio under the Phai License 1.0 now,
+   and under a licence signed by Kirati Kittikhun when someone is allowed to sell the project.
+2. **Everyone else gets it under the Phai License 1.0**, as the rest of Phai Studio.
 3. The contribution is **your own work**, or you have the right to give it on these terms, and
    it carries no code under a license that does not allow this (GPL code, for example).
 4. You keep the copyright in what you wrote.
 
 The pull request form has a box to tick for this. Without it a pull request cannot be merged.
 
-สรุปภาษาไทย: โค้ดของไลบรารีส่งมาภายใต้ MIT เหมือนไลบรารี ส่วนโค้ดของตัว Studio ส่งมาให้ Monrak Net
-ภายใต้ MIT เพื่อให้รวมเข้า Phai Studio ได้ทั้งตอนนี้และถ้าวันหน้าเปลี่ยน license ผู้ส่งยังเป็นเจ้าของลิขสิทธิ์
+สรุปภาษาไทย: โค้ดที่ส่งมา ส่งให้ กีรติ กิจติคุณ (ครอบครัวไผ่ โดย Monrak Net) ภายใต้ MIT เพื่อให้รวมเข้า Phai Studio
+ภายใต้ใบอนุญาตไผ่ 1.0 ได้ และให้ผู้ที่ได้หนังสืออนุญาตที่ลงนามแล้วได้ใช้ด้วย ทุกคนได้รับต่อภายใต้ใบอนุญาตไผ่ 1.0 ผู้ส่งยังเป็นเจ้าของลิขสิทธิ์
 ในสิ่งที่เขียนเอง และยืนยันว่าเป็นงานของตัวเอง ไม่มีโค้ดจาก license ที่ไม่ยอมให้ทำแบบนี้
 
 ## Forks
 
-You may fork Phai Studio to try it, change it for yourself, or send changes back. What a fork may
-not do - offer a product that competes with Phai Studio, or use the name "Phai Studio" and the
-bamboo logo - is in [LICENSE](LICENSE) and [docs/license-faq.md](docs/license-faq.md).
+You may fork Phai Studio to try it, change it, share it or send changes back. What a fork may
+not do without a licence signed by Kirati Kittikhun - sell Phai Studio itself or a changed version,
+above all under another name - and what it must keep (the copyright line, the licence, the name) are
+in [LICENSE](LICENSE) and [docs/license-faq.md](docs/license-faq.md).

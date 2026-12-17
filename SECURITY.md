@@ -33,6 +33,6 @@ in the release notes if they wish.
 
 ## สิ่งที่ทำอยู่แล้ว / What is already done
 
-ตัวอัปเดต (phai-update) ติดตั้งเฉพาะรุ่นที่ลายเซ็นของผู้ทำถูกต้อง ไลบรารีที่เข้าไปในโปรแกรมของคุณ (phai-ui, phai-form, phai-data...) เป็น MIT และถูกตรวจด้วยเทสต์ของมันเอง
+ตัวอัปเดต (phai-update) ติดตั้งเฉพาะรุ่นที่ลายเซ็นของผู้ทำถูกต้อง ไลบรารีที่เข้าไปในโปรแกรมของคุณ (phai-ui, phai-form, phai-data...) อยู่ภายใต้ใบอนุญาตไผ่ 1.0 ไปกับโปรแกรมของคุณได้ และถูกตรวจด้วยเทสต์ของมันเอง
 
-The updater (phai-update) installs only a release whose maker's signature checks out. The libraries that go into your programs (phai-ui, phai-form, phai-data...) are MIT and checked by their own tests.
+The updater (phai-update) installs only a release whose maker's signature checks out. The libraries that go into your programs (phai-ui, phai-form, phai-data...) are under the Phai License 1.0, free to go with your program, and checked by their own tests.

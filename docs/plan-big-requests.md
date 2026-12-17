@@ -48,7 +48,7 @@
 ```
 โปรแกรมที่ทำด้วย Studio                       Phai Web Runtime (ติดตั้งครั้งเดียว)
   control browser (phai-ui)                    phai-web-runtime.exe (Servo + patch ของไผ่)
-  crate phai-webview (MIT, เล็ก ไม่มี Servo) ⇄  ท่อคำสั่ง + หน่วยความจำร่วมสำหรับภาพ
+  crate phai-webview (Phai License 1.0, เล็ก ไม่มี Servo) ⇄  ท่อคำสั่ง + หน่วยความจำร่วมสำหรับภาพ
 ```
 
 ได้อะไร: (1) โปรแกรมของผู้ใช้ build เร็วเหมือนเดิม ไม่ต้อง build Servo 46 นาที (2) โปรแกรมไม่โตขึ้น 120 MB
@@ -59,8 +59,8 @@
 
 | ขั้น | อะไร | อยู่ repo ไหน | เสร็จเมื่อ |
 |---|---|---|---|
-| **ว1** | crate `phai-counter` (MIT, ไม่มี dependency): ตัวแปลงเลขตามสเปก CSS Counter Styles Level 3 และ "Ready-made Counter Styles" ของ W3C เขียนจากสเปกใหม่ (ไทย ๑ ๒ ๓, ก ข ค, โรมัน, จีน, ญี่ปุ่น ฯลฯ ทุกระบบ cyclic/numeric/alphabetic/symbolic/additive/fixed, range, pad, negative, fallback) | phai-studio | เทสต์เทียบตารางตัวอย่างในสเปกทุกแบบ; ListBox ของ phai-ui และ phai-report (เลขหน้า) ใช้ได้; phai-browser ใช้แทนโค้ดใน patch 0006 ได้ (ขั้นนั้น session ของ phai-browser ทำ) |
-| **ว2** | crate `phai-webview` (MIT): **ข้อตกลงระหว่างโปรแกรมกับเครื่องยนต์** คำสั่ง (เปิดหน้า, ขนาด, scale, เมาส์ ล้อ คีย์ IME, ย้อน/ไป/โหลดใหม่, รัน script, ส่งข้อความเข้าหน้า) เหตุการณ์ (ภาพใหม่, ที่อยู่, ชื่อ, กำลังโหลด, cursor, ข้อความจาก `postMessage`, ขอเปิดหน้าต่างใหม่, alert/confirm/select, ดาวน์โหลด) ภาพส่งทางหน่วยความจำร่วม (สองบัฟเฟอร์สลับกัน) คำสั่งเป็นข้อความเล็กในท่อ | phai-studio | เทสต์ด้วย "เครื่องยนต์ปลอม" ในเทสต์ (วาดสีตามที่อยู่ ส่งข้อความกลับ) ครบทุกคำสั่ง; เอกสาร `docs/webview.md` เป็นสเปกให้ phai-browser |
+| **ว1** | crate `phai-counter` (Phai License 1.0, ไม่มี dependency): ตัวแปลงเลขตามสเปก CSS Counter Styles Level 3 และ "Ready-made Counter Styles" ของ W3C เขียนจากสเปกใหม่ (ไทย ๑ ๒ ๓, ก ข ค, โรมัน, จีน, ญี่ปุ่น ฯลฯ ทุกระบบ cyclic/numeric/alphabetic/symbolic/additive/fixed, range, pad, negative, fallback) | phai-studio | เทสต์เทียบตารางตัวอย่างในสเปกทุกแบบ; ListBox ของ phai-ui และ phai-report (เลขหน้า) ใช้ได้; phai-browser ใช้แทนโค้ดใน patch 0006 ได้ (ขั้นนั้น session ของ phai-browser ทำ) |
+| **ว2** | crate `phai-webview` (Phai License 1.0): **ข้อตกลงระหว่างโปรแกรมกับเครื่องยนต์** คำสั่ง (เปิดหน้า, ขนาด, scale, เมาส์ ล้อ คีย์ IME, ย้อน/ไป/โหลดใหม่, รัน script, ส่งข้อความเข้าหน้า) เหตุการณ์ (ภาพใหม่, ที่อยู่, ชื่อ, กำลังโหลด, cursor, ข้อความจาก `postMessage`, ขอเปิดหน้าต่างใหม่, alert/confirm/select, ดาวน์โหลด) ภาพส่งทางหน่วยความจำร่วม (สองบัฟเฟอร์สลับกัน) คำสั่งเป็นข้อความเล็กในท่อ | phai-studio | เทสต์ด้วย "เครื่องยนต์ปลอม" ในเทสต์ (วาดสีตามที่อยู่ ส่งข้อความกลับ) ครบทุกคำสั่ง; เอกสาร `docs/webview.md` เป็นสเปกให้ phai-browser |
 | **ว3** | `phai-web-runtime`: โปรเซสเครื่องยนต์ อ่านคำสั่งตาม ว2 ขับ Servo ด้วย page.rs (ย้ายส่วนที่ไม่ใช่หน้าต่างของ browser ออกมา แทน `phai_app::wake` ด้วยการปลุกผ่านท่อ) ใส่ `window.chrome.webview.postMessage` ให้หน้าเว็บ (โปรแกรมเดิมไม่ต้องแก้) | **phai-browser** (Servo build อยู่ที่นั่น) ผมเขียนคำขอลงที่นั่นให้ session ของ phai-browser ทำ หรือเจ้านายสั่งให้ผมทำเอง | เปิดหน้าทดสอบที่มีเลขไทยกับ `@counter-style` ได้ถูก; วัดและจดตัวเลข: เวลาเปิดหน้าแรก, หน่วยความจำ, เวลาต่อเฟรมที่ 1280×800 |
 | **ว4** | control `browser` ของ phai-ui ใช้เครื่องยนต์ของไผ่: `engine::View` ตัวที่สองผ่าน `phai-webview` (feature `phai-engine` เบา ไม่มี Servo) API เดิมทุกตัว designer เหมือนเดิม | phai-studio | ฟอร์มตัวอย่างที่มี `browser` เปิดหน้าเลขไทยได้บน Windows **ที่ถอด WebView2 ออก**; เทสต์เดิมของ browser ผ่านทั้งสองเครื่องยนต์ |
 | **ว5** | ติดตั้งเป็นของกลาง: ตัวติดตั้ง Phai Web Runtime (phai-pack/phai-setup ที่มีอยู่) ลงที่เดียว `%ProgramFiles%\Phai\WebRuntime\<รุ่น>` บอกที่อยู่ในรีจิสทรี โปรแกรมหาเจอเอง; Publish ของ Studio มีช่อง "ต้องใช้ Phai Web Runtime" ตัวติดตั้งของโปรแกรมถามและติดตั้งให้ถ้ายังไม่มี (จากไฟล์ที่แนบไว้ ไม่โหลดเองเงียบๆ) | phai-studio (ตัวติดตั้ง) + phai-browser (ตัว runtime) | ติดตั้งสองโปรแกรมแล้วมี runtime ชุดเดียว; ถอนโปรแกรมหนึ่ง อีกโปรแกรมยังใช้ได้ |

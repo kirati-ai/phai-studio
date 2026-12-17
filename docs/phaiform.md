@@ -689,7 +689,7 @@ impl MainWindowEvents for MainWindow {
 ## ฟอร์มของ Phai OS — `platform = "phai"`
 
 ฟอร์มที่ `[form]` มี `platform = "phai"` ไม่ได้เป็น control ของ Windows แต่ไผ่วาดเองเป็นแก้วหยดน้ำบน Phai OS
-(Phai Desktop และ Phai Server) ด้วย crate `phai-surface` (MIT, ไม่มี Windows ไม่มี dependency, build ได้ทั้ง
+(Phai Desktop และ Phai Server) ด้วย crate `phai-surface` (Phai License 1.0, ไม่มี Windows ไม่มี dependency, build ได้ทั้ง
 Linux musl, ARM และ Windows) เจ้านายสั่งไว้ 2026-12-04: "ทุก project ต้องผ่าน phai studio เราก็แก้ไขให้ phai
 studio ทำได้เหมือนๆ กับที่แกทำ"
 

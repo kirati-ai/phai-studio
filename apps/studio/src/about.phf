@@ -46,7 +46,7 @@ on_click = "site_clicked"
 [[control]]
 kind = "link"
 id = "license"
-text = "License terms"
+text = "ใบอนุญาต · Licence"
 bounds = [430, 40, 190, 22]
 on_click = "license_clicked"
 
@@ -107,7 +107,7 @@ on_click = "updates_clicked"
 [[control]]
 kind = "label"
 id = "license_words"
-text = "Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's."
+text = "ใบอนุญาตไผ่ 1.0 · Phai License 1.0"
 bounds = [20, 436, 600, 66]
 class = "muted"
 

@@ -171,8 +171,8 @@ Windows are checked by their picture: set `PHAI_SHOT=out.png`.
 - Comments and commit messages say what the code does for the user, in plain English. A commit says which
   project's work it is when it comes from another project's need.
 - Never edit a `*_ui.rs` by hand (see above).
-- Libraries (`crates/phai-ui`, `crates/phai-data`, `crates/phai-web`, `crates/phai-pack`, `apps/setup`, the
-  examples) are MIT; the rest is under Phai Studio's licence (CONTRIBUTING.md, LICENSE).
+- Everything here is under the Phai License 1.0 (LICENSE; the libraries go with the programs people make, sold or
+  not); releases up to 0.2.26 keep the licences they came under (NOTICE). Parts by others keep theirs.
 
 ## Standing rules (every Phai repository)
 
@@ -210,8 +210,14 @@ Windows are checked by their picture: set `PHAI_SHOT=out.png`.
 - **A request is done by lifting the asking project's code and modifying it, not by writing it anew.**
 - **Thai is drawn right or not at all**, and Thai comes first for people; Linux console text is English.
 - **Free software only** as targets and parts; skip paid-only things.
-- **Phai Studio's licence is PolyForm Perimeter 1.0.1** (its runtime libraries are MIT): never call Studio
-  "open source". Website copy never names other products to compare.
+- **One licence for every Phai project: the Phai License 1.0 (ใบอนุญาตไผ่ 1.0).** Free to use, learn from, change
+  and share; what people make with Phai is theirs to sell; selling the project itself, above all renamed, needs a
+  licence signed by Kirati Kittikhun; the name and any signature the software puts on its output stay. The one text
+  is `LICENSES/Phai-License-1.0.md` in Phai Studio's repository; every repository's `LICENSE` is a byte-for-byte copy
+  of it (Cargo.toml `license-file`, never an SPDX name), changed only there, and every program's About reads it from
+  `phai_ui::license` (its name, the signature, the whole text), never words of its own. Parts by others keep their
+  own licences in NOTICE / LICENSES. Releases made before carry the licence they had. Never call a Phai project
+  "open source" (it is free, not OSI open source). Website copy never names other products to compare.
 - **Back the project's direction.** Don't answer each idea with "but". Raise a risk once, briefly, only when it
   changes a decision in front of you.
 - **AI is a tool people choose, never pushed on them.** No Phai program has AI built in: no AI button, no model in

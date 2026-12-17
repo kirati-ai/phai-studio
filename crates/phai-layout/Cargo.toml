@@ -3,7 +3,7 @@ name = "phai-layout"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "MIT"
+license-file.workspace = true
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "Phai's own CSS layout engine, written from the CSS specifications (docs/layout-plan.md): geometry with writing modes, the PhaiStyle trait, constraint spaces, fragments, intrinsic sizes, a layout cache, block flow with margin collapsing"
 

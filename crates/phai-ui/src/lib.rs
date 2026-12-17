@@ -26,6 +26,7 @@
 //! | [`keys`] | the keys beside a form's menu items made to work, two-step keys, other keys for an item |
 //! | [`inspect`] | the Live Inspector: F12 in a debug build, a control's look and properties changed live |
 //! | [`shot`] | photograph a window to PNG |
+//! | [`license`] | the one licence of every Phai program, for every About |
 //!
 //! A program needs Common Controls 6 in its manifest, or Windows hands it the old controls:
 //! see `apps/gallery/build.rs`.
@@ -118,6 +119,8 @@ pub use text::{t, tf};
 pub mod taskbar;
 /// What the system gives every program, whatever its forms: keeping the screen awake (docs/events.md).
 pub mod sys;
+/// The one licence of every Phai program, for every About: its name, the signature, the whole text (ใบอนุญาตไผ่ 1.0).
+pub mod license;
 /// A program's place in the system's list of programs (the Start menu, a desktop entry), made and
 /// taken away by the program: a web app installed from Phai Browser (docs/webapps.md there).
 pub mod programs;

@@ -41,6 +41,9 @@ pub struct Project {
     /// The project's cursors (Phai's SVG cursors, one a CSS `cursor` keyword), from the `.phj`'s
     /// folder; empty = `cursors`.
     pub cursors: String,
+    /// `false` for a project that is not of the Phai family (a client's job, as HELIX): it does not take
+    /// the Phai License, and the garden check does not look for it; empty = of the family.
+    pub family: String,
 }
 
 /// A `.phw`: several projects opened together.
@@ -143,6 +146,7 @@ impl Project {
                     "repository" => p.repository = v,
                     "icons" => p.icons = v,
                     "cursors" => p.cursors = v,
+                    "family" => p.family = v,
                     _ => {}
                 },
                 Line::Blank => {}
@@ -154,7 +158,7 @@ impl Project {
     /// The text of a `.phj`: what is set, in a fixed order, under a line saying what the file is.
     pub fn write(&self) -> String {
         let mut out = String::from("# Phai Studio project: double-click to open it in Phai Studio (docs/phaiproject.md).\n");
-        for (k, v) in [("language", &self.language), ("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository), ("icons", &self.icons), ("cursors", &self.cursors)] {
+        for (k, v) in [("language", &self.language), ("name", &self.name), ("about", &self.about), ("cargo", &self.cargo), ("open", &self.open), ("repository", &self.repository), ("icons", &self.icons), ("cursors", &self.cursors), ("family", &self.family)] {
             if !v.is_empty() {
                 out += &format!("{k} = {}\n", quote(v));
             }
@@ -175,6 +179,11 @@ impl Project {
         } else {
             self.name.clone()
         }
+    }
+
+    /// Whether the project is of the Phai family (and so takes the Phai License): all but `family = false`.
+    pub fn is_family(&self) -> bool {
+        !matches!(self.family.trim().to_ascii_lowercase().as_str(), "false" | "no")
     }
 
     /// The file to open first, if the project names one and it is there.
@@ -346,11 +355,13 @@ later = "a key a newer Studio writes"
         assert_eq!(p.cargo, "Cargo.toml");
         assert_eq!(p.open, "crates/phai/src/main.rs");
         assert_eq!(p.repository, "https://github.com/kirati-ai/phai-os");
+        assert!(p.is_family(), "no `family` key: of the family");
+        assert!(!Project::parse("family = \"false\"").unwrap().is_family() && !Project::parse("family = \"No\"").unwrap().is_family());
     }
 
     #[test]
     fn a_project_written_reads_back_the_same() {
-        let p = Project { language: String::new(), name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into(), icons: "assets/icons".into(), cursors: "assets/cursors".into() };
+        let p = Project { language: String::new(), name: "ไผ่ \\ \"ทดสอบ\"".into(), about: "two\nlines\tand a tab".into(), cargo: "Cargo.toml".into(), open: String::new(), repository: "r".into(), icons: "assets/icons".into(), cursors: "assets/cursors".into(), family: "false".into() };
         let text = p.write();
         assert!(text.starts_with("# Phai Studio project"), "{text}");
         assert!(!text.contains("open ="), "what is not set is not written: {text}");

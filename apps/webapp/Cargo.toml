@@ -3,7 +3,7 @@ name = "phai-webapp"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-license = "MIT"
+license-file.workspace = true
 authors.workspace = true
 description = "A web app in a window of its own, drawn by Phai's web engine (Phai Web Runtime): Phai Studio's Run as App, and a web app's own program"
 

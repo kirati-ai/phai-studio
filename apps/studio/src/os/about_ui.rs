@@ -14,7 +14,7 @@ pub const TEXTS: &[&str] = &[
     "About Phai Studio",
     "สต\u{e39}ด\u{e34}โอไผ\u{e48} · Phai Studio",
     "Version",
-    "License terms",
+    "ใบอน\u{e38}ญาต · Licence",
     "Source code",
     "Report a problem",
     "A free RAD studio for Windows programs in Rust: draw the forms, style them with CSS, write what happens in Rust.",
@@ -24,7 +24,7 @@ pub const TEXTS: &[&str] = &[
     "Copy info",
     "Every version here, for a problem report",
     "Check for updates",
-    "Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's.",
+    "ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0",
     "OK",
 ];
 
@@ -203,7 +203,7 @@ impl AboutUi {
         form::set_title(self.hwnd, t("About Phai Studio"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.name.hwnd()), t("สต\u{e39}ด\u{e34}โอไผ\u{e48} · Phai Studio"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.version.hwnd()), t("Version"));
-        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.license.hwnd()), t("License terms"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.license.hwnd()), t("ใบอน\u{e38}ญาต · Licence"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.source.hwnd()), t("Source code"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.issues.hwnd()), t("Report a problem"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.what.hwnd()), t("A free RAD studio for Windows programs in Rust: draw the forms, style them with CSS, write what happens in Rust."));
@@ -211,7 +211,7 @@ impl AboutUi {
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.works.hwnd()), t("Works with:"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.copy.hwnd()), t("Copy info"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.updates.hwnd()), t("Check for updates"));
-        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.license_words.hwnd()), t("Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's."));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.license_words.hwnd()), t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.ok.hwnd()), t("OK"));
     }
 
@@ -231,7 +231,7 @@ impl AboutUi {
         form::set_font(name, 16, false);
         let version = form::control(area, "label", "version", "", t("Version"), Place { x: 84, y: 52, w: 300, h: 22, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let site = form::control(area, "link", "site", "", "", Place { x: 430, y: 18, w: 190, h: 22, anchor: "", dock: "none", within: (640, 562), phone: "read" });
-        let license = form::control(area, "link", "license", "", t("License terms"), Place { x: 430, y: 40, w: 190, h: 22, anchor: "", dock: "none", within: (640, 562), phone: "read" });
+        let license = form::control(area, "link", "license", "", t("ใบอน\u{e38}ญาต · Licence"), Place { x: 430, y: 40, w: 190, h: 22, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let source = form::control(area, "link", "source", "", t("Source code"), Place { x: 430, y: 62, w: 190, h: 22, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let issues = form::control(area, "link", "issues", "", t("Report a problem"), Place { x: 430, y: 84, w: 190, h: 22, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let what = form::control(area, "label", "what", "", t("A free RAD studio for Windows programs in Rust: draw the forms, style them with CSS, write what happens in Rust."), Place { x: 20, y: 104, w: 600, h: 44, anchor: "", dock: "none", within: (640, 562), phone: "read" });
@@ -243,7 +243,7 @@ impl AboutUi {
         let copy = form::control(area, "button", "copy", "", t("Copy info"), Place { x: 20, y: 392, w: 160, h: 30, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         phai_ui::ctl::Control::set_tooltip(phai_ui::ctl::Label(copy), t("Every version here, for a problem report"));
         let updates = form::control(area, "button", "updates", "", t("Check for updates"), Place { x: 190, y: 392, w: 160, h: 30, anchor: "", dock: "none", within: (640, 562), phone: "read" });
-        let license_words = form::control(area, "label", "license_words", "muted", t("Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's."), Place { x: 20, y: 436, w: 600, h: 66, anchor: "", dock: "none", within: (640, 562), phone: "read" });
+        let license_words = form::control(area, "label", "license_words", "muted", t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"), Place { x: 20, y: 436, w: 600, h: 66, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let ok = form::control(area, "button", "ok", "primary", t("OK"), Place { x: 520, y: 512, w: 100, h: 30, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let pump = form::control(area, "timer", "pump", "", "", Place { x: 0, y: 0, w: 0, h: 0, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let me: Me<E> = Rc::new(OnceCell::new());

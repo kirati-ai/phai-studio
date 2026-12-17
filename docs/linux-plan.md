@@ -58,7 +58,7 @@ mod main_window_ui;
 
 ## ล1 ทำแล้ว (2026-12-08, เจ้านาย: "เริ่ม ล1 เลย")
 
-- **crates/phai-ui-os** (MIT): `form` (หน้าต่าง, control, event, timer, message box), `ctl` (Label, Button, TextBox,
+- **crates/phai-ui-os** (Phai License 1.0): `form` (หน้าต่าง, control, event, timer, message box), `ctl` (Label, Button, TextBox,
   CheckBox, RadioButton, ComboBox, ListBox, CheckedListBox, ProgressBar, TrackBar, StatusBar, PictureBox, Panel, GroupBox,
   Timer พร้อม method ชื่อเดียวกับ phai-ui), `app` (เวลาท้องถิ่นจากไฟล์โซนเวลา `/etc/localtime`, เปิดไฟล์ด้วย xdg-open),
   `events.rs` ของ phai-web และ `text.rs` / `convert.rs` ของ phai-ui ใช้ไฟล์เดียวกัน (ไม่คัดลอก); `host` ทำ

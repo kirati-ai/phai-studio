@@ -1,5 +1,5 @@
 <?php
-// Phai Tunnel 1 - MIT licence (Phai Studio's phai-data writes this file).
+// Phai Tunnel 1 - Phai License 1.0 (Phai Studio's phai-data writes this file).
 //
 // A program of Phai's (Phai Database Studio) reaches the MySQL or MariaDB server this web host
 // can reach through this one file, over HTTPS: each request is sealed with the key below, and so

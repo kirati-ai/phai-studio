@@ -218,7 +218,7 @@ $T = $th ? [
     'zoom' => 'คลิกเพื่อดูภาพเต็ม', 'prev' => 'ก่อนหน้า', 'next' => 'ถัดไป', 'close' => 'ปิด',
     'whyH' => 'ทำไมต้อง Phai Studio',
     'why' => [
-        ['ฟรีทุกฟีเจอร์ ไม่มีรุ่นเสียเงิน', 'ใช้ทำโปรแกรมขายได้ ไลบรารีที่ติดไปกับโปรแกรมเป็นสัญญาอนุญาต MIT'],
+        ['ฟรีทุกฟีเจอร์ ไม่มีรุ่นเสียเงิน', 'โปรแกรมที่คุณทำเป็นของคุณ ขายได้ ไลบรารีที่ติดไปกับโปรแกรมไปด้วยได้'],
         ['โปรแกรมที่ได้เล็กและเร็ว', 'เป็นโปรแกรม Windows แท้ ไฟล์ .exe เดียว ไม่ต้องลง .NET หรือเฟรมเวิร์กใหญ่ ใช้แค่ Visual C++ runtime ของ Microsoft ที่เครื่องส่วนใหญ่มีอยู่แล้ว'],
         ['ภาษา Rust ปลอดภัยตั้งแต่ตอนเขียน', 'คอมไพเลอร์จับข้อผิดพลาดเรื่องหน่วยความจำและ thread ให้ก่อนโปรแกรมจะได้รัน'],
         ['หน้าจอที่คุ้นมือ', 'เมนู แถบเครื่องมือ Toolbox, Properties และ Solution อยู่ในที่ที่คาดไว้ เริ่มใช้ได้ทันที'],
@@ -416,7 +416,7 @@ $T = $th ? [
     'dlMeta' => fn ($c) => "รุ่น {$release['version']} · วันที่ {$date}" . ($showCount ? " · ดาวน์โหลดแล้ว " . number_format($c['downloads']) . " ครั้ง" : ''),
     'dlBuilt' => 'ตัวติดตั้ง build จากซอร์สโค้ดโดย GitHub Actions ตรวจสอบได้ทุกขั้น ดูได้ที่ <a href="' . $github . '/releases" rel="noopener">หน้า Releases</a> · เรื่องการเซ็นโค้ด อ่าน <a href="' . $github . '/blob/main/docs/code-signing-policy.md" rel="noopener">นโยบายการเซ็นโค้ด</a>',
     'dlGit' => 'หรือดึงโค้ดล่าสุดจาก GitHub (แจก แก้ และส่ง pull request ได้):',
-    'license' => 'ใช้ฟรีทุกงาน รวมถึงทำโปรแกรมขาย · ไลบรารีที่ติดไปกับโปรแกรมของคุณ (phai-ui, phai-data, phai-web) เป็นสัญญาอนุญาต MIT · ตัว Phai Studio เป็น PolyForm Perimeter 1.0.1: ใช้ แก้ และแจกต่อได้ แต่ห้ามนำไปทำเป็นโปรแกรมที่แข่งกับ Phai Studio · ชื่อ Phai Studio และโลโก้ไผ่เป็นของ Monrak Net',
+    'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: ใช้ เรียน แก้ และแบ่งปันได้ฟรี · โปรแกรมที่คุณทำเป็นของคุณ ขายได้ · การเอาตัว Phai Studio ไปขาย โดยเฉพาะเปลี่ยนชื่อแล้วขาย ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · รุ่นที่ออกไปก่อนหน้ายังใช้ใบอนุญาตเดิม',
     'quote' => 'เราได้เรียนรู้จากซอฟต์แวร์โอเพนซอร์ส ของผู้อื่นมามาก จึงขอมอบซอฟต์แวร์ตระกูลไผ่ เป็นวิทยาทานแก่ทุกคน ให้ใครก็ได้มาเรียนรู้ ใช้งาน และต่อยอดได้ฟรี',
     'family' => 'ตระกูลไผ่',
     'suite' => [
@@ -542,7 +542,7 @@ $T = $th ? [
     'zoom' => 'Click to see it full size', 'prev' => 'Previous', 'next' => 'Next', 'close' => 'Close',
     'whyH' => 'Why Phai Studio',
     'why' => [
-        ['Every feature free, no paid edition', 'Sell the programs you make: the libraries that go with them are MIT'],
+        ['Every feature free, no paid edition', 'The programs you make are yours to sell, with the libraries that go with them'],
         ['Small, fast programs', 'Real Windows programs in one .exe; no large framework to install, only Microsoft\'s Visual C++ runtime, which most computers already have'],
         ['Rust catches mistakes while you write', 'The compiler stops memory and threading mistakes before the program ever runs'],
         ['A familiar layout', 'Menus, toolbars, Toolbox, Properties and Solution where you expect them; ready from the first day'],
@@ -740,7 +740,7 @@ $T = $th ? [
     'dlMeta' => fn ($c) => "Version {$release['version']} · {$date}" . ($showCount ? " · Downloaded " . number_format($c['downloads']) . " times" : ''),
     'dlBuilt' => 'The installer is built from source by GitHub Actions, every step open to check, on the <a href="' . $github . '/releases" rel="noopener">Releases page</a> · on code signing, see the <a href="' . $github . '/blob/main/docs/code-signing-policy.md" rel="noopener">code signing policy</a>',
     'dlGit' => 'Or get the latest code from GitHub (share it, change it, send pull requests):',
-    'license' => 'Free for any work, programs you sell included · The libraries that go into your programs (phai-ui, phai-data, phai-web) are MIT · Phai Studio itself is PolyForm Perimeter 1.0.1: use it, change it and pass it on, but not to make a product that competes with Phai Studio · The Phai Studio name and bamboo logo are Monrak Net\'s',
+    'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: free to use, learn from, change and share · The programs you make are yours to sell · Selling Phai Studio itself, above all renamed, needs a licence signed by Kirati Kittikhun · Versions released before keep the licence they came with',
     'quote' => 'We have learned a great deal from other people\'s open-source software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
     'family' => 'The Phai family',
     'suite' => [

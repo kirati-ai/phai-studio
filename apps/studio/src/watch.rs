@@ -8,7 +8,12 @@
 //!   without Studio), or a form Studio cannot read;
 //! - a form for Phai OS's string tables (`topbar.en.phs`): words not translated yet, keys the form
 //!   has no more, lines that do not read, and a language its project's other forms have and it lacks;
-//! - the requests other projects wrote to Studio (docs/requests.md, "รอทำ") still waiting.
+//! - the requests other projects wrote to Studio (docs/requests.md, "รอทำ") still waiting;
+//! - a project of the Phai family, a repository of its own, whose `LICENSE` is not the one Phai License
+//!   (the owner, 2026-12-17: "เราจะต้องมี phai license ตัวเดียว ทุก project"): it must be a copy of Studio's
+//!   `LICENSES/Phai-License-1.0.md`, CRLF and LF counted the same (a checkout may turn one into the other).
+//!   A folder inside another repository (no `.git` of its own) is that repository's, and a project whose
+//!   `.phj` says `family = "false"` (a client's job, as HELIX) is not the family's: neither is looked at.
 //!
 //! Folders the owner keeps out (`outside = "phai-sql-fast, ..."` in the `.phw`) are not said.
 //!
@@ -57,12 +62,42 @@ fn folder_of(file: &Path) -> PathBuf {
     file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf()
 }
 
+/// The one licence's file in Phai Studio's repository.
+pub const LICENSE_FILE: &str = "LICENSES/Phai-License-1.0.md";
+
+/// The same text, whatever its line ends: CRLF and LF are one (a checkout with core.autocrlf turns one
+/// into the other), nothing else is.
+pub fn same_text(a: &[u8], b: &[u8]) -> bool {
+    let no_cr = |t: &[u8]| t.iter().copied().filter(|&c| c != b'\r').collect::<Vec<u8>>();
+    no_cr(a) == no_cr(b)
+}
+
+/// What is wrong with the licence of the project in `dir`, if it is a repository of the Phai family:
+/// its `LICENSE` missing or not `one`. Nothing for a folder that is no repository of its own, or a
+/// project whose `.phj` says it is not of the family.
+pub fn license_problem(dir: &Path, one: &[u8]) -> Option<String> {
+    if !dir.join(".git").exists() {
+        return None;
+    }
+    let family = projfile::project_file_in(dir).and_then(|f| projfile::Project::read(&f).ok()).map_or(true, |p| p.is_family());
+    if !family {
+        return None;
+    }
+    match std::fs::read(dir.join("LICENSE")) {
+        Err(_) => Some(format!("ไม่มี LICENSE: ทุกโปรเจกต์ของไผ่ใช้ใบอนุญาตไผ่ 1.0 ฉบับเดียว - คัดลอก {LICENSE_FILE} ของ phai-studio มาเป็น LICENSE (no LICENSE: every Phai project carries the one Phai License 1.0)")),
+        Ok(have) if !same_text(&have, one) => Some(format!("LICENSE ไม่ใช่ใบอนุญาตไผ่ 1.0 ฉบับเดียว - คัดลอก {LICENSE_FILE} ของ phai-studio มาทับ ใบอนุญาตเดิมของรุ่นที่ออกไปแล้วเก็บใน LICENSES/ และบอกใน NOTICE (LICENSE is not the one Phai License 1.0)")),
+        Ok(_) => None,
+    }
+}
+
 /// Everything Studio sees in workspace `file`.
 pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
     let ws = Workspace::read(file)?;
     let base = folder_of(file);
     let dirs = ws.project_dirs(file);
     let mut seen = Vec::new();
+    // the one licence: Studio's own file in this workspace, else the one this Studio was built with
+    let one = dirs.iter().find(|d| d.join("apps").join("studio").is_dir()).and_then(|d| std::fs::read(d.join(LICENSE_FILE)).ok()).unwrap_or_else(|| phai_ui::license::TEXT.as_bytes().to_vec());
     // the workspace's own projects: there, with a .phj, their forms as Studio writes them
     let mut names: Vec<(String, PathBuf)> = Vec::new();
     // a `.phj` the workspace names that is not there while its folder is: the project file was
@@ -79,6 +114,9 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
         if !d.is_dir() {
             seen.push(Seen { project: name_of(d), what: "ไม่พบโฟลเดอร์ของโปรเจกต์นี้ (Phai.phw ชี้ไว้)".into(), path: d.clone() });
             continue;
+        }
+        if let Some(what) = license_problem(d, &one) {
+            seen.push(Seen { project: name_of(d), what, path: d.join("LICENSE") });
         }
         match phj_name(d) {
             Some(n) => names.push((n, d.clone())),
@@ -248,6 +286,41 @@ mod tests {
         std::fs::write(root.join("Phai.phw"), "name = \"T\"\n\n[[project]]\npath = \"app/new.phj\"\n").unwrap();
         let seen = check(&root.join("Phai.phw")).unwrap();
         assert!(!seen.iter().any(|s| s.what.contains("ไม่มีแล้ว")), "{seen:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The one licence: a family repository whose LICENSE is the one text (with CRLF too) passes; one with
+    /// none, or another licence, is said; a folder with no `.git` of its own and a project not of the
+    /// family (`family = "false"`) are not looked at.
+    #[test]
+    fn every_family_repository_carries_the_one_licence() {
+        let root = std::env::temp_dir().join(format!("phai-watch-licence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mk = |rel: &str, text: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        let one = "ใบอนุญาตไผ่ 1.0 · Phai License 1.0\n\nline two\n";
+        mk("Phai.phw", "name = \"T\"\n\n[[project]]\npath = \"studio/studio.phj\"\n\n[[project]]\npath = \"crlf/crlf.phj\"\n\n[[project]]\npath = \"none/none.phj\"\n\n[[project]]\npath = \"mit/mit.phj\"\n\n[[project]]\npath = \"client/client.phj\"\n\n[[project]]\npath = \"inner/inner.phj\"\n");
+        for (p, family) in [("studio", ""), ("crlf", ""), ("none", ""), ("mit", ""), ("client", "family = \"false\"\n"), ("inner", "")] {
+            mk(&format!("{p}/{p}.phj"), &format!("name = \"{p}\"\n{family}"));
+            if p != "inner" {
+                std::fs::create_dir_all(root.join(p).join(".git")).unwrap();
+            }
+        }
+        std::fs::create_dir_all(root.join("studio/apps/studio")).unwrap();
+        mk("studio/LICENSES/Phai-License-1.0.md", one);
+        mk("studio/LICENSE", one);
+        mk("crlf/LICENSE", &one.replace('\n', "\r\n"));
+        mk("mit/LICENSE", "MIT License\n");
+        let seen = check(&root.join("Phai.phw")).unwrap();
+        let said = |p: &str| seen.iter().filter(|s| s.project == p && s.what.contains("LICENSE")).count();
+        assert_eq!((said("studio"), said("crlf"), said("client"), said("inner")), (0, 0, 0, 0), "{seen:#?}");
+        assert!(seen.iter().any(|s| s.project == "none" && s.what.starts_with("ไม่มี LICENSE")), "{seen:#?}");
+        assert!(seen.iter().any(|s| s.project == "mit" && s.what.starts_with("LICENSE ไม่ใช่ใบอนุญาตไผ่")), "{seen:#?}");
+        assert_eq!(seen.len(), 2, "{seen:#?}");
+        assert!(same_text(b"a\r\nb\r\n", b"a\nb\n") && !same_text(b"a\nb\n", b"a\nc\n"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

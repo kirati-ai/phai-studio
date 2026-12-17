@@ -3,7 +3,7 @@ name = "phai-ui-os"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-license = "MIT"
+license-file.workspace = true
 authors.workspace = true
 description = "Phai forms on Linux (Phai Desktop): the same program as on Windows, its windows drawn by Phai itself with phai-surface and run by phai-app"
 

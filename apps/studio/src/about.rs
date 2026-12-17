@@ -59,6 +59,9 @@ impl AboutEvents for About {
         // the website's own name, the same in every language
         ui.site.set_link_text(crate::SITE.trim_start_matches("https://"));
         ui.version.set_text(&tf("Version {0}", &[&env!("CARGO_PKG_VERSION")]));
+        // the licence and the signature from the one place every Phai program reads (phai_ui::license)
+        ui.license_words.set_text(phai_ui::license::NAME);
+        ui.who.set_text(phai_ui::license::COPYRIGHT);
         self.rows = tool_names().iter().map(|n| (n.to_string(), "...".to_string())).collect();
         self.fill(ui);
         // The versions: each asks a program, so not on the window's thread.
@@ -91,7 +94,10 @@ impl AboutEvents for About {
     }
 
     fn license_clicked(&mut self, ui: &AboutUi) {
-        self.open(1);
+        // the whole text, from the one place; its page on the web when it cannot be written here
+        if !phai_ui::license::open() {
+            self.open(1);
+        }
     }
 
     fn source_clicked(&mut self, ui: &AboutUi) {

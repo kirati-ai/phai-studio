@@ -3,7 +3,7 @@ name = "phai-theme"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-license = "MIT"
+license-file.workspace = true
 authors.workspace = true
 description = "Phai's themes as CSS (a small, strict part of it: kinds, .classes, #ids, states, var(), gradients, shadows, animations): read the same by phai-ui's Windows forms and phai-surface's Phai OS forms. No dependencies."
 
