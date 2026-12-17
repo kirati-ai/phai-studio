@@ -236,3 +236,16 @@ pub struct GridAutoFlow {
     pub column: bool,
     pub dense: bool,
 }
+
+/// `fit-tolerance` (css-grid-3 §4.2): how close two placements in a grid lanes container
+/// must be to count as tied.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum FitTolerance {
+    /// "Resolves to a used value of 1em in grid lanes layout".
+    #[default]
+    Normal,
+    /// A length, its percentage "relative to the grid-axis content box size".
+    Length(LengthPercentage),
+    /// "an infinite tie threshold": items go strictly in order.
+    Infinite,
+}

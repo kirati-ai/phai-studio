@@ -42,7 +42,7 @@ use crate::geom::{Au, Direction, LogicalRect, LogicalSide, LogicalSides, Logical
 use crate::positioned::{finish_box, place_in_containing_block, ContainingBlock, FoundOutOfFlow, OutOfFlow};
 use crate::sizing::{clamp, intrinsic_content_sizes, used_aspect_ratio, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing};
 use crate::style::{
-    AlignSafety, AutoTracks, ContentAlignment, ContentPosition, DisplayInner, GridAreas, GridLine, GridTemplate, StyleSource,
+    AlignSafety, AutoTracks, ContentAlignment, ContentPosition, DisplayInner, FitTolerance, GridAreas, GridLine, GridTemplate, StyleSource,
     Position, RepeatCount, SelfAlignment, SelfPosition, Size, TrackBreadth, TrackComponent, TrackSize,
 };
 use crate::tree::{BoxTree, NodeId, NodeKind, TextMetrics};
@@ -590,6 +590,9 @@ struct Item {
     child: Option<usize>,
     /// The item's own writing mode is orthogonal to the grid's.
     orth: bool,
+    /// In a grid lanes container, an item with an automatic position in the grid axis: its
+    /// span there (css-grid-3 §4.4). Its `area` in that axis is known once it is placed.
+    lane: Option<u32>,
 }
 
 /// One grid container of the arena.
@@ -621,6 +624,9 @@ struct Grid {
     /// asks for them again finds them not known yet (they depend on it), not sized once more
     /// without end (an orthogonal subgrid in a subgrid: WPT column-subgrid-grid-gap-007).
     sizing: [bool; 2],
+    /// A grid lanes container (css-grid-3): its grid axis. The other, the stacking axis, has
+    /// one track per item, each item's own place there once the lanes are filled.
+    lanes: Option<usize>,
 }
 
 impl Grid {
@@ -696,6 +702,34 @@ fn subgrid_axes<S: StyleSource>(style: &S) -> [bool; 2] {
     ]
 }
 
+/// A grid lanes container's grid axis (css-grid-3 §2.3): "If grid-template-columns is none and
+/// grid-template-rows is not none, the grid container's block axis is the grid axis
+/// (establishing rows). Otherwise ... the inline axis".
+fn lanes_axis<S: StyleSource>(style: &S) -> Option<usize> {
+    if !style.grid_lanes() || style.display_inner() != DisplayInner::Grid {
+        return None;
+    }
+    let rows = matches!(style.grid_template_columns(), GridTemplate::None) && !matches!(style.grid_template_rows(), GridTemplate::None);
+    Some(if rows { ROW } else { COL })
+}
+
+/// css-grid-3 §6.3: in the stacking axis "content-distribution is applied to the content as a
+/// whole ... the alignment subject is the stacking range"; "the distributed alignment values
+/// behave as their fallback alignments". The offset of the range in the container.
+fn stacking_shift(content: ContentAlignment, container: f64, range: f64, rtl_or_ttb_end: bool) -> f64 {
+    let free = container - range;
+    if free < 0.0 && content.safety == AlignSafety::Safe {
+        return 0.0;
+    }
+    match content.position {
+        ContentPosition::Center | ContentPosition::SpaceAround | ContentPosition::SpaceEvenly => free / 2.0,
+        ContentPosition::End | ContentPosition::FlexEnd => free,
+        ContentPosition::Right if !rtl_or_ttb_end => free,
+        ContentPosition::Left if rtl_or_ttb_end => free,
+        _ => 0.0,
+    }
+}
+
 /// A subgrid's span when its placement gives none: "If it has an automatic grid span, then
 /// its used grid span is taken from the number of explicit tracks specified for that axis by
 /// its 'grid-template-*' properties, floored at one." (§9)
@@ -767,10 +801,13 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             lines: [None, None],
             definite: sizes.base,
             sizing: [false, false],
+            lanes: lanes_axis(style),
         });
         self.place(gi, style.grid_auto_flow().column, style.grid_auto_flow().dense);
-        // Subgrids among the items.
-        for i in 0..self.g[gi].items.len() {
+        // Subgrids among the items (not yet in a grid lanes container: an item placed there
+        // finds its tracks only as the lanes fill, so it is laid out as a grid of its own).
+        let n_sub = if self.g[gi].lanes.is_some() { 0 } else { self.g[gi].items.len() };
+        for i in 0..n_sub {
             let it = self.g[gi].items[i].clone();
             if it.text.is_some() {
                 continue;
@@ -895,8 +932,12 @@ impl<'t, S: StyleSource> Grids<'t, S> {
                     }
                 };
                 pls.push(pl);
-                items.push(Item { id: c, text, area: [(0, 0); 2], child: None, orth });
+                items.push(Item { id: c, text, area: [(0, 0); 2], child: None, orth, lane: None });
             }
+        }
+        if let Some(ga) = self.g[gi].lanes {
+            self.place_lanes(gi, ga, &pls, items);
+            return;
         }
         let (maj, min) = if column_flow { (COL, ROW) } else { (ROW, COL) };
         let explicit = [self.g[gi].axes[COL].explicit.len(), self.g[gi].axes[ROW].explicit.len()];
@@ -1089,6 +1130,70 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let g = &mut self.g[gi];
         g.items = items;
         g.count = count;
+        g.off = off;
+        g.collapsed = collapsed;
+    }
+
+    /// Placement in a grid lanes container (css-grid-3 §4.4), the part known before track
+    /// sizing: a definite position in the grid axis is used as in grid layout ("If the item has
+    /// a definite grid position in the grid axis, use that placement"); an automatic one waits
+    /// for the lanes to fill (`fill_lanes`). The stacking axis has one track per item.
+    fn place_lanes(&mut self, gi: usize, ga: usize, pls: &[[Pl; 2]], mut items: Vec<Item>) {
+        let sa = 1 - ga;
+        let explicit = self.g[gi].axes[ga].explicit.len();
+        let mut off = [0usize; 2];
+        for p in pls {
+            if let Pl::Def(a, _) = p[ga] {
+                if a < 1 {
+                    off[ga] = off[ga].max((1 - a) as usize);
+                }
+            }
+        }
+        // "The explicit grid and implicit grid are formed in the same way as for a regular grid
+        // container" (§3): the explicit tracks, those definite positions need, and enough for
+        // the widest automatic span.
+        let mut count = off[ga] + explicit;
+        for (k, p) in pls.iter().enumerate() {
+            match p[ga] {
+                Pl::Def(a, b) => {
+                    let (s, e) = ((a - 1 + off[ga] as i32) as usize, (b - 1 + off[ga] as i32) as usize);
+                    items[k].area[ga] = (s, e);
+                    count = count.max(e);
+                }
+                Pl::Auto(span) => {
+                    items[k].lane = Some(span);
+                    items[k].area[ga] = (0, span as usize);
+                    count = count.max(span as usize);
+                }
+            }
+            items[k].area[sa] = (k, k + 1);
+        }
+        let mut cnt = [0usize; 2];
+        cnt[ga] = count;
+        cnt[sa] = items.len();
+        // auto-fit: a track is empty when no item could be placed in it: with an automatic item
+        // anywhere, none is (§3.3.1).
+        let mut collapsed = [vec![false; cnt[0]], vec![false; cnt[1]]];
+        if let Some((start, len, true)) = self.g[gi].axes[ga].auto_repeat {
+            if items.iter().all(|it| it.lane.is_none()) {
+                let mut diff = vec![0i64; count + 1];
+                for it in &items {
+                    diff[it.area[ga].0] += 1;
+                    diff[it.area[ga].1] -= 1;
+                }
+                let mut run = 0i64;
+                for t in 0..count {
+                    run += diff[t];
+                    let rel = t as i64 - off[ga] as i64 - start as i64;
+                    if run == 0 && rel >= 0 && (rel as usize) < len {
+                        collapsed[ga][t] = true;
+                    }
+                }
+            }
+        }
+        let g = &mut self.g[gi];
+        g.items = items;
+        g.count = cnt;
         g.off = off;
         g.collapsed = collapsed;
     }
@@ -2445,7 +2550,25 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let needs = |tr: &[Track]| tr.iter().any(|t| t.min_intrinsic() || t.max_intrinsic() || t.flex().is_some());
         let mut items: Vec<SItem> = Vec::with_capacity(flats.len());
         let shims = if a == ROW { self.baseline_shims(gi, &flats) } else { HashMap::new() };
+        let lane_axis = self.g[gi].lanes == Some(a);
         for fl in &flats {
+            // css-grid-3 §3.4: "All items with an automatic grid position contribute (regardless of
+            // whether they are ultimately placed in that track)"; a spanning one is "assumed to be
+            // placed at every possible start position, and contribute accordingly".
+            let lane = if lane_axis && fl.g == gi && !fl.empty { self.g[gi].items[fl.i].lane } else { None };
+            if let Some(span) = lane {
+                let span = span as usize;
+                if span == 0 || span > n || !needs(&tracks) {
+                    continue;
+                }
+                let c = self.contrib(fl, &tracks, gap);
+                for st in 0..=n - span {
+                    if needs(&tracks[st..st + span]) {
+                        items.push(SItem { start: st, end: st + span, c });
+                    }
+                }
+                continue;
+            }
             if fl.end <= fl.start || !needs(&tracks[fl.start..fl.end]) {
                 continue;
             }
@@ -2555,6 +2678,132 @@ impl<'t, S: StyleSource> Grids<'t, S> {
 
     /// Each track's start and size in the content box, with `justify-content` /
     /// `align-content` applied (§10.5) and collapsed tracks' gutters collapsed.
+    /// A grid lanes container's layout (css-grid-3): the grid axis `ga` sized as in grid layout,
+    /// the lanes filled, the stacking range aligned. Returns the container's block size (border
+    /// box) and its content box's.
+    fn lay_lanes(&mut self, ga: usize, ob: &crate::flex::OwnBox, inner_i: f64, inner_b: Option<f64>) -> (Au, f64) {
+        let style = self.tree.style(self.g[0].id);
+        let wm = self.g[0].wm;
+        let n = self.g[0].items.len();
+        if ga == COL {
+            // Waterfall: columns, items stacked in the block axis.
+            let sizes = self.size_axis(0, COL, Avail::Definite(inner_i), 0.0, INF);
+            let cl = self.positions(0, COL, &sizes, inner_i, style.justify_content());
+            self.g[0].lines[COL] = Some(cl);
+            let end = self.fill_lanes(COL, inner_i);
+            let block_bb = ob.block_bb(au(end));
+            let inner = f((block_bb - ob.bp_b).non_negative());
+            let shift = stacking_shift(style.align_content(), inner, end, false);
+            if let Some(l) = self.g[0].lines[ROW].as_mut() {
+                l.iter_mut().for_each(|x| x.0 += shift);
+            }
+            (block_bb, inner)
+        } else {
+            // Brick wall: rows, items stacked in the inline axis. Each item's inline size first
+            // (its max-content: nothing stretches it in the stacking axis), then the rows.
+            let auto = [Track::new(TrackSize::AUTO, None)];
+            let mut widths = Vec::with_capacity(n);
+            for k in 0..n {
+                let fl = Flat { g: 0, i: k, k: COL, start: 0, end: 1, ex: (0.0, 0.0), empty: false };
+                widths.push((0.0, self.contrib(&fl, &auto, 0.0).max_content.max(0.0)));
+            }
+            self.g[0].lines[COL] = Some(widths);
+            let (min_b, max_b) = (f(ob.min_block), if ob.max_block == Au::MAX { INF } else { f(ob.max_block) });
+            let row_avail = inner_b.map_or(Avail::Indefinite, Avail::Definite);
+            let rs = self.size_axis(0, ROW, row_avail, min_b, max_b);
+            let open = (0..rs.len()).filter(|&t| !self.g[0].collapsed[ROW][t]).count();
+            let total = rs.iter().sum::<f64>() + self.g[0].gap[ROW] * open.saturating_sub(1) as f64;
+            let block_bb = ob.block_bb(au(total));
+            let inner = f((block_bb - ob.bp_b).non_negative());
+            let rl = self.positions(0, ROW, &rs, inner, style.align_content());
+            self.g[0].lines[ROW] = Some(rl);
+            let end = self.fill_lanes(ROW, inner);
+            let start_right = wm.physical_side(LogicalSide::InlineStart) == crate::geom::PhysicalSide::Right;
+            let shift = stacking_shift(style.justify_content(), inner_i, end, start_right);
+            if let Some(l) = self.g[0].lines[COL].as_mut() {
+                l.iter_mut().for_each(|x| x.0 += shift);
+            }
+            (block_bb, inner)
+        }
+    }
+
+    /// css-grid-3 §4.4 "Grid Lanes Layout and Placement Algorithm" for the root grid, once its
+    /// grid axis `ga` is sized (`lines[ga]` known): places each item with an automatic position
+    /// in the lane where it sits highest, sizes it, and writes each item's place in the stacking
+    /// axis as that axis's track. `inner_g` is the grid axis's content size (a percentage
+    /// `fit-tolerance` is of it). Returns the end of the stacking range.
+    fn fill_lanes(&mut self, ga: usize, inner_g: f64) -> f64 {
+        let sa = 1 - ga;
+        let n = self.g[0].items.len();
+        let count = self.g[0].lines[ga].as_ref().map_or(0, |l| l.len());
+        let gap_s = self.g[0].gap[sa];
+        // "normal: Resolves to a used value of 1em in grid lanes layout" (the host gives 1em as
+        // a length; 16px when it does not).
+        let tol = match self.tree.style(self.g[0].id).fit_tolerance() {
+            FitTolerance::Normal => f(Au::from_px(16)),
+            FitTolerance::Length(lp) => f(lp.resolve_or_zero(Some(au(inner_g))).non_negative()),
+            FitTolerance::Infinite => INF,
+        };
+        // "For each of the tracks in the grid axis, keep a running position initialized to zero.
+        // Maintain also a auto-placement cursor, initially pointing to the first line."
+        let mut running = vec![0.0f64; count];
+        let mut used = vec![false; count];
+        let mut cursor = 0usize;
+        let mut out = vec![(0.0, 0.0); n];
+        self.g[0].lines[sa] = Some(out.clone());
+        let auto = [Track::new(TrackSize::AUTO, None)];
+        let mut maxes: Vec<f64> = Vec::with_capacity(count);
+        for k in 0..n {
+            if count == 0 {
+                break;
+            }
+            if let Some(span) = self.g[0].items[k].lane {
+                let span = (span as usize).clamp(1, count);
+                // "find the largest running position of the grid axis tracks that the item would
+                // span if it were placed at this line, and call this position max_pos. Repeat ...
+                // for each successive line number until the item would no longer fit".
+                maxes.clear();
+                let mut best = INF;
+                for l in 0..=count - span {
+                    let m = running[l..l + span].iter().copied().fold(0.0, f64::max);
+                    best = best.min(m);
+                    maxes.push(m);
+                }
+                // "Let possible lines be the line that resulted in the smallest max_pos, and all
+                // lines that result in a max_pos within the tie threshold of this max_pos. Choose
+                // the first line in possible lines greater than or equal to the auto-placement
+                // cursor ...; or if there are none such, choose the first one. Update the
+                // auto-placement cursor to point to item's last line."
+                let ok = |m: f64| tol >= INF || m <= best + tol;
+                let first = (0..maxes.len()).find(|&l| ok(maxes[l])).unwrap_or(0);
+                let l = (cursor.min(maxes.len())..maxes.len()).find(|&l| ok(maxes[l])).unwrap_or(first);
+                cursor = l + span;
+                self.g[0].items[k].area[ga] = (l, l + span);
+            }
+            let (s0, e0) = self.g[0].items[k].area[ga];
+            let e = e0.clamp(1, count);
+            let s = s0.min(e - 1);
+            // "Place the item in its grid axis tracks at the maximum of the running positions of
+            // the tracks it spans. Calculate the size of the item's containing block and then
+            // layout the item."
+            let pos = running[s..e].iter().copied().fold(0.0, f64::max);
+            let fl = Flat { g: 0, i: k, k: sa, start: 0, end: 1, ex: (0.0, 0.0), empty: false };
+            // "the outer sizes of the box are floored at zero".
+            let outer = self.contrib(&fl, &auto, 0.0).max_content.max(0.0);
+            out[k] = (pos, outer);
+            // "Set the running position of the spanned grid axis tracks to max_pos + outer size +
+            // grid-gap."
+            for t in s..e {
+                running[t] = pos + outer + gap_s;
+                used[t] = true;
+            }
+        }
+        self.g[0].lines[sa] = Some(out);
+        // "The stacking range is the range between the startmost outer edge among the first
+        // items of each track and the endmost outer edge among the last items of each track."
+        (0..count).filter(|&t| used[t]).map(|t| running[t] - gap_s).fold(0.0, f64::max)
+    }
+
     fn positions(&self, gi: usize, a: usize, sizes: &[f64], inner: f64, content: ContentAlignment) -> Vec<(f64, f64)> {
         let g = &self.g[gi];
         let n = sizes.len();
@@ -2779,96 +3028,102 @@ fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constra
     grids.build(id, sizes, subaxes, None, [COL, ROW], [false, false]);
     let given: [Option<Vec<(f64, f64)>>; 2] = sub.map(|s| s.lines.clone()).unwrap_or_default();
 
-    // "1. Run the Grid Item Placement Algorithm" (done in build). "2. Find the size of the
-    // grid container" (its inline size is known; its block size comes from the rows). "3.
-    // Given the resulting grid container size, run the Grid Sizing Algorithm to size the
-    // grid."
-    // "First, the track sizing algorithm is used to resolve the sizes of the grid columns."
-    let jc = style.justify_content();
-    let ac = style.align_content();
-    let col_lines = match &given[COL] {
-        Some(l) => l.clone(),
-        None => {
-            let sizes = grids.size_axis(0, COL, Avail::Definite(inner_i), 0.0, INF);
-            grids.positions(0, COL, &sizes, inner_i, jc)
-        }
-    };
-    grids.g[0].lines[COL] = Some(col_lines.clone());
-    // "Next, the track sizing algorithm resolves the sizes of the grid rows."
-    let (min_b, max_b) = (f(ob.min_block), if ob.max_block == Au::MAX { INF } else { f(ob.max_block) });
-    let row_avail = match inner_b {
-        Some(b) => Avail::Definite(b),
-        None => Avail::Indefinite,
-    };
-    let (row_sizes, content_block) = match &given[ROW] {
-        Some(l) => (l.iter().map(|x| x.1).collect::<Vec<f64>>(), l.last().map_or(0.0, |x| x.0 + x.1)),
-        None => {
-            let mut rs = grids.size_axis(0, ROW, row_avail, min_b, max_b);
-            let open = (0..rs.len()).filter(|&t| !grids.g[0].collapsed[ROW][t]).count();
-            let mut total = rs.iter().sum::<f64>() + grids.g[0].gap[ROW] * open.saturating_sub(1) as f64;
-            // "Then, if the min-content contribution of any grid item has changed based on the
-            // row sizes and alignment calculated in step 2, re-resolve the sizes of the grid
-            // columns with the new min-content and max-content contributions (once only)."
-            // Only items whose inline size depends on the rows can change: orthogonal flows, and
-            // items whose block size is a percentage of the row (carried into the inline axis by
-            // an aspect ratio inside: WPT grid-item-inline-contribution-002..005).
-            let pct = |s: Size| matches!(s, Size::Percent(_) | Size::Calc(..));
-            // A foreign item answers for its content: a percentage height inside it (WPT
-            // grid-item-inline-contribution-003/005: a canvas `height: 100%` in a stretched div).
-            let depends_on_rows = |it: &Item| {
-                it.orth || (it.text.is_none() && {
-                    let sz = LogicalSizing::from_style(tree.style(it.id), grids.g[0].wm);
-                    pct(sz.block) || pct(sz.min_block) || pct(sz.max_block)
-                        || (tree.node(it.id).foreign && crate::host::foreign_sizes_depend_on_block(tree, it.id))
-                })
-            };
-            if given[COL].is_none() && grids.g[0].items.iter().any(depends_on_rows) {
-                let rl = grids.positions(0, ROW, &rs, inner_b.unwrap_or(total), ac);
-                grids.g[0].lines[ROW] = Some(rl);
-                // The columns are being sized again: an orthogonal item is not stretched into
-                // their old widths, it sizes itself in its rows (WPT
-                // grid-change-fit-content-argument-001).
-                grids.g[0].lines[COL] = None;
+    let lanes = grids.g[0].lanes.filter(|_| sub.is_none());
+    let (block_bb, inner_block_final) = if let Some(ga) = lanes {
+        grids.lay_lanes(ga, &ob, inner_i, inner_b)
+    } else {
+        // "1. Run the Grid Item Placement Algorithm" (done in build). "2. Find the size of the
+        // grid container" (its inline size is known; its block size comes from the rows). "3.
+        // Given the resulting grid container size, run the Grid Sizing Algorithm to size the
+        // grid."
+        // "First, the track sizing algorithm is used to resolve the sizes of the grid columns."
+        let jc = style.justify_content();
+        let ac = style.align_content();
+        let col_lines = match &given[COL] {
+            Some(l) => l.clone(),
+            None => {
                 let sizes = grids.size_axis(0, COL, Avail::Definite(inner_i), 0.0, INF);
-                let cl = grids.positions(0, COL, &sizes, inner_i, jc);
-                let changed = cl != col_lines;
-                grids.g[0].lines[COL] = Some(cl);
-                if changed {
-                    rs = grids.size_axis(0, ROW, row_avail, min_b, max_b);
-                    total = rs.iter().sum::<f64>() + grids.g[0].gap[ROW] * open.saturating_sub(1) as f64;
+                grids.positions(0, COL, &sizes, inner_i, jc)
+            }
+        };
+        grids.g[0].lines[COL] = Some(col_lines.clone());
+        // "Next, the track sizing algorithm resolves the sizes of the grid rows."
+        let (min_b, max_b) = (f(ob.min_block), if ob.max_block == Au::MAX { INF } else { f(ob.max_block) });
+        let row_avail = match inner_b {
+            Some(b) => Avail::Definite(b),
+            None => Avail::Indefinite,
+        };
+        let (row_sizes, content_block) = match &given[ROW] {
+            Some(l) => (l.iter().map(|x| x.1).collect::<Vec<f64>>(), l.last().map_or(0.0, |x| x.0 + x.1)),
+            None => {
+                let mut rs = grids.size_axis(0, ROW, row_avail, min_b, max_b);
+                let open = (0..rs.len()).filter(|&t| !grids.g[0].collapsed[ROW][t]).count();
+                let mut total = rs.iter().sum::<f64>() + grids.g[0].gap[ROW] * open.saturating_sub(1) as f64;
+                // "Then, if the min-content contribution of any grid item has changed based on the
+                // row sizes and alignment calculated in step 2, re-resolve the sizes of the grid
+                // columns with the new min-content and max-content contributions (once only)."
+                // Only items whose inline size depends on the rows can change: orthogonal flows, and
+                // items whose block size is a percentage of the row (carried into the inline axis by
+                // an aspect ratio inside: WPT grid-item-inline-contribution-002..005).
+                let pct = |s: Size| matches!(s, Size::Percent(_) | Size::Calc(..));
+                // A foreign item answers for its content: a percentage height inside it (WPT
+                // grid-item-inline-contribution-003/005: a canvas `height: 100%` in a stretched div).
+                let depends_on_rows = |it: &Item| {
+                    it.orth || (it.text.is_none() && {
+                        let sz = LogicalSizing::from_style(tree.style(it.id), grids.g[0].wm);
+                        pct(sz.block) || pct(sz.min_block) || pct(sz.max_block)
+                            || (tree.node(it.id).foreign && crate::host::foreign_sizes_depend_on_block(tree, it.id))
+                    })
+                };
+                if given[COL].is_none() && grids.g[0].items.iter().any(depends_on_rows) {
+                    let rl = grids.positions(0, ROW, &rs, inner_b.unwrap_or(total), ac);
+                    grids.g[0].lines[ROW] = Some(rl);
+                    // The columns are being sized again: an orthogonal item is not stretched into
+                    // their old widths, it sizes itself in its rows (WPT
+                    // grid-change-fit-content-argument-001).
+                    grids.g[0].lines[COL] = None;
+                    let sizes = grids.size_axis(0, COL, Avail::Definite(inner_i), 0.0, INF);
+                    let cl = grids.positions(0, COL, &sizes, inner_i, jc);
+                    let changed = cl != col_lines;
+                    grids.g[0].lines[COL] = Some(cl);
+                    if changed {
+                        rs = grids.size_axis(0, ROW, row_avail, min_b, max_b);
+                        total = rs.iter().sum::<f64>() + grids.g[0].gap[ROW] * open.saturating_sub(1) as f64;
+                    }
                 }
+                // Percentage rows were treated as auto while the block size was not known; "then
+                // resolve against that resulting grid container size for the purpose of laying out
+                // the grid and its items".
+                if inner_b.is_none() && has_percent_tracks(&grids.g[0], ROW) {
+                    let b = (total).clamp(min_b, max_b.max(min_b));
+                    rs = grids.size_axis(0, ROW, Avail::Definite(b), min_b, max_b);
+                }
+                (rs, total)
             }
-            // Percentage rows were treated as auto while the block size was not known; "then
-            // resolve against that resulting grid container size for the purpose of laying out
-            // the grid and its items".
-            if inner_b.is_none() && has_percent_tracks(&grids.g[0], ROW) {
-                let b = (total).clamp(min_b, max_b.max(min_b));
-                rs = grids.size_axis(0, ROW, Avail::Definite(b), min_b, max_b);
+        };
+        let block_bb = ob.block_bb(au(content_block));
+        let inner_block_final = f((block_bb - ob.bp_b).non_negative());
+        // "Finally, align the tracks within the grid container according to the 'align-content'
+        // and 'justify-content' properties."
+        // A percentage row gap with no definite block size to resolve against counted as zero while
+        // the rows were sized; "then resolve against the content box when laying out" (css-align-3
+        // §8.1; WPT grid-gutters-as-percentage-001).
+        if inner_b.is_none() && given[ROW].is_none() && sub.is_none() {
+            let lp = style.row_gap();
+            if lp.percent.is_some() {
+                grids.g[0].gap[ROW] = f(lp.resolve_or_zero(Some(au(inner_block_final))).non_negative());
             }
-            (rs, total)
         }
-    };
-    let block_bb = ob.block_bb(au(content_block));
-    let inner_block_final = f((block_bb - ob.bp_b).non_negative());
-    // "Finally, align the tracks within the grid container according to the 'align-content'
-    // and 'justify-content' properties."
-    // A percentage row gap with no definite block size to resolve against counted as zero while
-    // the rows were sized; "then resolve against the content box when laying out" (css-align-3
-    // §8.1; WPT grid-gutters-as-percentage-001).
-    if inner_b.is_none() && given[ROW].is_none() && sub.is_none() {
-        let lp = style.row_gap();
-        if lp.percent.is_some() {
-            grids.g[0].gap[ROW] = f(lp.resolve_or_zero(Some(au(inner_block_final))).non_negative());
+        let row_lines = match &given[ROW] {
+            Some(l) => l.clone(),
+            None => grids.positions(0, ROW, &row_sizes, inner_block_final, ac),
+        };
+        grids.g[0].lines[ROW] = Some(row_lines.clone());
+        if sub.is_none() && crate::host::wants_grid_tracks(tree, id) {
+            crate::host::give_grid_tracks(tree, id, grids.tracks_of(0));
         }
-    }
-    let row_lines = match &given[ROW] {
-        Some(l) => l.clone(),
-        None => grids.positions(0, ROW, &row_sizes, inner_block_final, ac),
+        (block_bb, inner_block_final)
     };
-    grids.g[0].lines[ROW] = Some(row_lines.clone());
-    if sub.is_none() && crate::host::wants_grid_tracks(tree, id) {
-        crate::host::give_grid_tracks(tree, id, grids.tracks_of(0));
-    }
 
     // "4. Lay out the grid items into their respective containing blocks. Each grid area's
     // width and height are considered definite for this purpose."
@@ -2895,7 +3150,17 @@ fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constra
         found.own.push((c, grids.static_position(c, content)));
     }
     if style.position() != Position::Static {
-        grids.finish_positioned(id, border, padding, &mut children, found, [&col_lines, &row_lines], content);
+        let lines_now = [grids.g[0].lines[COL].clone().unwrap_or_default(), grids.g[0].lines[ROW].clone().unwrap_or_default()];
+        // css-grid-3 §8: in the stacking axis "there exist only two lines": the stacking range's
+        // start and end edges.
+        let mut lines_now = lines_now;
+        if let Some(ga) = lanes {
+            let l = &lines_now[1 - ga];
+            let st = l.iter().map(|x| x.0).fold(INF, f64::min);
+            let en = l.iter().map(|x| x.0 + x.1).fold(0.0, f64::max);
+            lines_now[1 - ga] = if l.is_empty() { Vec::new() } else { vec![(st, (en - st).max(0.0))] };
+        }
+        grids.finish_positioned(id, border, padding, &mut children, found, [&lines_now[COL], &lines_now[ROW]], content);
     } else {
         finish_box(tree, id, wm, size, border, padding, &mut children, found, space.initial_containing_block);
     }
@@ -3392,6 +3657,25 @@ pub(crate) fn intrinsic_grid_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: Nod
         s.iter().sum::<f64>() + grids.g[0].gap[COL] * open.saturating_sub(1) as f64
     };
     let block = grids.g[0].definite[ROW];
+    // A brick-wall grid lanes container (rows in its grid axis): its inline size is its stacking
+    // range (css-grid-3 §5), its items at their max-content inline sizes.
+    if grids.g[0].lanes == Some(ROW) {
+        let n = grids.g[0].items.len();
+        let auto = [Track::new(TrackSize::AUTO, None)];
+        let mut widths = Vec::with_capacity(n);
+        for k in 0..n {
+            let fl = Flat { g: 0, i: k, k: COL, start: 0, end: 1, ex: (0.0, 0.0), empty: false };
+            widths.push((0.0, grids.contrib(&fl, &auto, 0.0).max_content.max(0.0)));
+        }
+        grids.g[0].lines[COL] = Some(widths);
+        let rs = grids.size_axis(0, ROW, block.map_or(Avail::Indefinite, Avail::Definite), 0.0, INF);
+        let open = (0..rs.len()).filter(|&t| !grids.g[0].collapsed[ROW][t]).count();
+        let total = rs.iter().sum::<f64>() + grids.g[0].gap[ROW] * open.saturating_sub(1) as f64;
+        let inner = block.unwrap_or(total);
+        grids.g[0].lines[ROW] = Some(grids.positions(0, ROW, &rs, inner, style.align_content()));
+        let end = grids.fill_lanes(ROW, inner);
+        return IntrinsicSizes::new(au(end), au(end));
+    }
     for (j, avail) in [Avail::MinContent, Avail::MaxContent].into_iter().enumerate() {
         let mut s = grids.size_axis(0, COL, avail, 0.0, INF);
         // §12.1: "the track sizing algorithm resolves the sizes of the grid rows", then "if the
@@ -3399,7 +3683,7 @@ pub(crate) fn intrinsic_grid_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: Nod
         // the track sizing algorithm resizes the grid columns": an orthogonal item sizes itself
         // in the rows it is given (WPT grid-change-fit-content-argument-001: a vertical item
         // in a `fit-content(100px)` row of a `width: fit-content` grid).
-        if grids.g[0].items.iter().any(|it| it.orth) && !subgrid_axes(style)[ROW] {
+        if grids.g[0].items.iter().any(|it| it.orth) && !subgrid_axes(style)[ROW] && grids.g[0].lanes.is_none() {
             let w = width(&grids, &s);
             grids.g[0].lines[COL] = Some(grids.positions(0, COL, &s, w, ContentAlignment::default()));
             let row_avail = block.map_or(Avail::Indefinite, Avail::Definite);

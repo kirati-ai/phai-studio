@@ -490,6 +490,14 @@ pub trait StyleSource {
     fn grid_auto_flow(&self) -> GridAutoFlow {
         GridAutoFlow::default()
     }
+    /// `display: grid-lanes` / `inline-grid-lanes` (css-grid-3 §2.2): a grid container
+    /// (`display_inner` is `Grid`) laid out by the grid lanes algorithm.
+    fn grid_lanes(&self) -> bool {
+        false
+    }
+    fn fit_tolerance(&self) -> FitTolerance {
+        FitTolerance::Normal
+    }
     fn grid_row_start(&self) -> GridLine {
         GridLine::Auto
     }
@@ -632,6 +640,8 @@ pub struct Style {
     pub grid_auto_columns: AutoTracks,
     pub grid_auto_rows: AutoTracks,
     pub grid_auto_flow: GridAutoFlow,
+    pub grid_lanes: bool,
+    pub fit_tolerance: FitTolerance,
     pub grid_row_start: GridLine,
     pub grid_row_end: GridLine,
     pub grid_column_start: GridLine,
@@ -706,6 +716,8 @@ impl Default for Style {
             grid_auto_columns: AutoTracks::default(),
             grid_auto_rows: AutoTracks::default(),
             grid_auto_flow: GridAutoFlow::default(),
+            grid_lanes: false,
+            fit_tolerance: FitTolerance::Normal,
             grid_row_start: GridLine::Auto,
             grid_row_end: GridLine::Auto,
             grid_column_start: GridLine::Auto,
@@ -864,6 +876,12 @@ impl StyleSource for Style {
     }
     fn grid_auto_flow(&self) -> GridAutoFlow {
         self.grid_auto_flow
+    }
+    fn grid_lanes(&self) -> bool {
+        self.grid_lanes
+    }
+    fn fit_tolerance(&self) -> FitTolerance {
+        self.fit_tolerance
     }
     fn grid_row_start(&self) -> GridLine {
         self.grid_row_start.clone()
