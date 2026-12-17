@@ -93,6 +93,20 @@ pub struct Intrinsics {
     pub map_iterator_prototype: ObjRef,
     pub set_iterator_prototype: ObjRef,
     pub iterator_helper_prototype: ObjRef,
+    pub array_buffer: ObjRef,
+    pub array_buffer_prototype: ObjRef,
+    pub shared_array_buffer: ObjRef,
+    pub shared_array_buffer_prototype: ObjRef,
+    pub data_view_prototype: ObjRef,
+    pub weak_map_prototype: ObjRef,
+    pub weak_set_prototype: ObjRef,
+    pub weak_ref_prototype: ObjRef,
+    pub finalization_registry_prototype: ObjRef,
+    /// %TypedArray% and its prototype, then each kind's constructor and prototype (table 71's order).
+    pub typed_array: ObjRef,
+    pub typed_array_prototype: ObjRef,
+    pub typed_ctors: [ObjRef; 12],
+    pub typed_protos: [ObjRef; 12],
     pub wrap_for_valid_iterator_prototype: ObjRef,
     /// %Iterator% (its constructor checks it is not the new target itself).
     pub iterator_ctor: Option<ObjRef>,
@@ -118,6 +132,12 @@ pub struct Agent {
     /// The shape every new object starts from.
     pub(crate) root_shape: ShapeRef,
     pub(crate) native_depth: u32,
+    /// [[CanBlock]] (9.7): whether Atomics.wait may suspend this agent. False by default, as a
+    /// page's main thread is; a worker or a shell sets it.
+    pub can_block: bool,
+    /// [[KeptAlive]] (9.10): what a WeakRef was made with or deref'd in this job, kept until it
+    /// ends (ClearKeptObjects, in run_jobs).
+    pub(crate) kept_objects: Vec<Value>,
     /// The interpreter's frames, operand stack and realm (vm/interp.rs).
     pub vm: crate::vm::interp::VmState,
     /// The GlobalSymbolRegistry (20.4.2.2): Symbol.for's keys (interned) and back. What is
@@ -230,6 +250,19 @@ impl Agent {
             map_iterator_prototype: object_prototype,
             set_iterator_prototype: object_prototype,
             iterator_helper_prototype: object_prototype,
+            array_buffer: object_prototype,
+            array_buffer_prototype: object_prototype,
+            shared_array_buffer: object_prototype,
+            shared_array_buffer_prototype: object_prototype,
+            data_view_prototype: object_prototype,
+            weak_map_prototype: object_prototype,
+            weak_set_prototype: object_prototype,
+            weak_ref_prototype: object_prototype,
+            finalization_registry_prototype: object_prototype,
+            typed_array: object_prototype,
+            typed_array_prototype: object_prototype,
+            typed_ctors: [object_prototype; 12],
+            typed_protos: [object_prototype; 12],
             wrap_for_valid_iterator_prototype: object_prototype,
             iterator_ctor: None,
         };
@@ -258,6 +291,8 @@ impl Agent {
             names,
             root_shape,
             native_depth: 0,
+            can_block: false,
+            kept_objects: Vec::new(),
             vm,
             symbol_registry: Default::default(),
             symbol_keys: Default::default(),
@@ -567,6 +602,17 @@ impl Agent {
             i.map_iterator_prototype.0,
             i.set_iterator_prototype.0,
             i.iterator_helper_prototype.0,
+            i.array_buffer.0,
+            i.array_buffer_prototype.0,
+            i.shared_array_buffer.0,
+            i.shared_array_buffer_prototype.0,
+            i.data_view_prototype.0,
+            i.weak_map_prototype.0,
+            i.weak_set_prototype.0,
+            i.weak_ref_prototype.0,
+            i.finalization_registry_prototype.0,
+            i.typed_array.0,
+            i.typed_array_prototype.0,
             i.wrap_for_valid_iterator_prototype.0,
             n.empty.0,
             self.root_shape.0,
@@ -574,8 +620,12 @@ impl Agent {
         for k in [n.length, n.name, n.message, n.prototype, n.constructor, n.to_string, n.value_of] {
             k.trace(&mut out);
         }
+        out.extend(self.intrinsics.typed_ctors.iter().chain(&self.intrinsics.typed_protos).map(|o| o.0));
         if let Some(c) = self.intrinsics.iterator_ctor {
             out.push(c.0);
+        }
+        for v in &self.kept_objects {
+            v.trace(&mut out);
         }
         for (s, sym) in &self.symbol_registry {
             out.push(s.0);

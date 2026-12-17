@@ -265,7 +265,15 @@ impl Agent {
             return Ok(self.iter_result(v, false));
         }
         let Value::Object(t) = target else { unreachable!() };
-        let len = self.length_of_array_like(t)?;
+        // 23.1.5.2.1: a typed array's length now, a TypeError once it is detached or out of bounds.
+        let len = if crate::builtins::typed::is_typed_array(self, t) {
+            match crate::builtins::typed::length(self, t) {
+                Some(l) => l as f64,
+                None => return Err(self.type_error("the typed array is detached or out of bounds")),
+            }
+        } else {
+            self.length_of_array_like(t)?
+        };
         if index as f64 >= len {
             return Ok(finish(self));
         }

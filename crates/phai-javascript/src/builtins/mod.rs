@@ -13,6 +13,11 @@ mod proxy;
 mod object;
 pub mod iterator;
 pub(crate) mod bigint;
+pub mod buffer;
+pub mod typed;
+mod atomics;
+mod uri;
+pub mod weak;
 mod reflect;
 pub mod collections;
 
@@ -1022,4 +1027,9 @@ pub fn install(agent: &mut Agent) {
     proxy::install(agent, g);
     object::install(agent, g);
     bigint::install(agent, g);
+    buffer::install(agent, g);
+    typed::install(agent, g);
+    atomics::install(agent, g);
+    uri::install(agent, g);
+    weak::install(agent, g);
 }

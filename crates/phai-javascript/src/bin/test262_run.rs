@@ -54,6 +54,12 @@ fn eval_script(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -
     }
 }
 
+/// `$262.detachArrayBuffer(buffer)` (INTERPRETING.md).
+fn detach_array_buffer(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    phai_javascript::builtins::buffer::detach(agent, args.first().copied().unwrap_or(Value::Undefined))?;
+    Ok(Value::Null)
+}
+
 fn gc(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     agent.collect(&[]);
     Ok(Value::Undefined)
@@ -74,10 +80,12 @@ fn print(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsRe
 
 /// The host's `$262` and `print` (INTERPRETING.md).
 fn install_host(agent: &mut Agent) {
+    agent.can_block = true;
     let g = agent.global_object();
     let host = agent.new_plain_object();
     agent.define_builtin(host, "evalScript", eval_script, 1);
     agent.define_builtin(host, "gc", gc, 0);
+    agent.define_builtin(host, "detachArrayBuffer", detach_array_buffer, 1);
     agent.define_value(host, "global", Value::Object(g), Attrs::data(true, false, true));
     agent.define_value(g, "$262", Value::Object(host), Attrs::data(true, false, true));
     agent.define_builtin(g, "print", print, 1);
@@ -196,6 +204,10 @@ fn run_mode(test262: &Path, src: &str, meta: &Meta, strict: bool, harness: &Hash
 fn modes(meta: &Meta) -> Result<Vec<bool>, &'static str> {
     if meta.flags.iter().any(|f| f == "module") {
         return Err("module (จ6)");
+    }
+    // The runner's agent can block (Agent::can_block), as a shell's main agent does.
+    if meta.flags.iter().any(|f| f == "CanBlockIsFalse") {
+        return Err("CanBlockIsFalse (this runner's agent can block)");
     }
     let only_strict = meta.flags.iter().any(|f| f == "onlyStrict");
     let sloppy_only = meta.flags.iter().any(|f| f == "noStrict" || f == "raw");

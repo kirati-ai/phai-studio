@@ -70,6 +70,8 @@ impl PromiseData {
 pub enum Job {
     Reaction { reaction: Reaction, argument: Value, rejected: bool },
     ResolveThenable { promise: ObjRef, thenable: Value, then: Value },
+    /// A FinalizationRegistry's cleanup (HostEnqueueFinalizationRegistryCleanupJob, 9.13).
+    Cleanup(ObjRef),
 }
 
 impl Job {
@@ -91,6 +93,7 @@ impl Job {
             Job::ResolveThenable { promise, thenable, then } => {
                 out.extend([Value::Object(*promise), *thenable, *then]);
             }
+            Job::Cleanup(r) => out.push(Value::Object(*r)),
         }
     }
 
@@ -105,6 +108,7 @@ impl Job {
                 thenable.trace(out);
                 then.trace(out);
             }
+            Job::Cleanup(r) => out.push(r.0),
         }
     }
 }
@@ -265,7 +269,13 @@ impl Agent {
     /// Runs the queued jobs until none is left (after a script, 9.5 / 16.1.6). A job's throw
     /// goes to the host, which drops it.
     pub fn run_jobs(&mut self) {
-        while let Some(job) = self.vm.jobs.pop_front() {
+        loop {
+            // ClearKeptObjects (9.10): the script or job before has ended.
+            self.kept_objects.clear();
+            for r in std::mem::take(&mut self.heap.finalize) {
+                self.vm.jobs.push_back(Job::Cleanup(r));
+            }
+            let Some(job) = self.vm.jobs.pop_front() else { break };
             if self.vm.aborting {
                 self.vm.jobs.clear();
                 return;
@@ -281,6 +291,7 @@ impl Agent {
 
     fn run_job(&mut self, job: Job) -> JsResult<()> {
         match job {
+            Job::Cleanup(r) => crate::builtins::weak::cleanup(self, r),
             Job::ResolveThenable { promise, thenable, then } => {
                 let (res, rej) = self.create_resolving_functions(promise);
                 if let Err(e) = self.call(then, thenable, &[Value::Object(res), Value::Object(rej)]) {

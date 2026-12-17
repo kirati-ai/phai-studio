@@ -230,9 +230,16 @@ fn collection_ctor(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>, set: b
     let proto = proto_from(agent, nt, fallback)?;
     let kind = if set { ObjectKind::Set(MapData::default()) } else { ObjectKind::Map(MapData::default()) };
     let o = agent.new_object_of(Some(proto), kind);
-    let iterable = arg(args, 0);
+    add_entries_from(agent, o, arg(args, 0), set)?;
+    Ok(Value::Object(o))
+}
+
+/// The constructors' loop (24.1.1.2 AddEntriesFromIterable, and Set's): each item of the
+/// iterable through the new object's own "add" (`set`) or "set"; also WeakMap's and WeakSet's.
+pub(crate) fn add_entries_from(agent: &mut Agent, o: ObjRef, iterable: Value, set: bool) -> JsResult<()> {
+    let what = if set { "Set" } else { "Map" };
     if iterable.is_nullish() {
-        return Ok(Value::Object(o));
+        return Ok(());
     }
     let ka = agent.heap.key(if set { "add" } else { "set" });
     let adder = agent.get_prop(o, ka)?;
@@ -254,11 +261,13 @@ fn collection_ctor(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>, set: b
             }
         };
         if let Err(e) = r {
-            let _ = agent.iterator_close(rec, false);
+            if !agent.vm.aborting {
+                agent.iterator_close(rec, false)?;
+            }
             return Err(e);
         }
     }
-    Ok(Value::Object(o))
+    Ok(())
 }
 
 fn map_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
@@ -280,6 +289,35 @@ fn map_set(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) ->
     let (k, key) = key_of(agent, arg(args, 0))?;
     data(agent, this, false, "set")?.set(k, key, arg(args, 1));
     Ok(this)
+}
+
+/// Map.prototype.getOrInsert (upsert, ES2026).
+fn map_get_or_insert(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    data(agent, this, false, "getOrInsert")?;
+    let (k, key) = key_of(agent, arg(args, 0))?;
+    let d = data(agent, this, false, "getOrInsert")?;
+    if let Some(v) = d.get(k) {
+        return Ok(v);
+    }
+    d.set(k, key, arg(args, 1));
+    Ok(arg(args, 1))
+}
+
+/// Map.prototype.getOrInsertComputed (upsert, ES2026): the callback's value is stored even if
+/// the callback itself put another under the key.
+fn map_get_or_insert_computed(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    data(agent, this, false, "getOrInsertComputed")?;
+    let f = arg(args, 1);
+    if !agent.is_callable(f) {
+        return Err(agent.type_error("Map.prototype.getOrInsertComputed: the callback is not a function"));
+    }
+    let (k, key) = key_of(agent, arg(args, 0))?;
+    if let Some(v) = data(agent, this, false, "getOrInsertComputed")?.get(k) {
+        return Ok(v);
+    }
+    let v = agent.call(f, Value::Undefined, &[key])?;
+    data(agent, this, false, "getOrInsertComputed")?.set(k, key, v);
+    Ok(v)
 }
 
 fn set_add(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -414,6 +452,229 @@ fn tag(agent: &mut Agent, o: ObjRef, text: &str) {
     agent.heap.own_put(o, k, Attrs::data(false, false, true), PropValue::Data(s));
 }
 
+// ---------------------------------------------------------------------------- Set methods (24.2.4)
+
+/// GetSetRecord (24.2.1.2): the other set-like's size, has and keys.
+struct SetRecord {
+    set: ObjRef,
+    size: f64,
+    has: Value,
+    keys: Value,
+}
+
+fn get_set_record(agent: &mut Agent, v: Value) -> JsResult<SetRecord> {
+    let Value::Object(o) = v else { return Err(agent.type_error("the argument is not a set-like object")) };
+    let ks = agent.heap.key("size");
+    let raw = agent.get_prop(o, ks)?;
+    let n = agent.to_number(raw)?;
+    if n.is_nan() {
+        return Err(agent.type_error("the set-like's size is not a number"));
+    }
+    let size = crate::runtime::number::to_integer_or_infinity(n);
+    if size < 0.0 {
+        return Err(agent.range_error("the set-like's size is negative"));
+    }
+    let kh = agent.heap.key("has");
+    let has = agent.get_prop(o, kh)?;
+    if !agent.is_callable(has) {
+        return Err(agent.type_error("the set-like's has is not a function"));
+    }
+    let kk = agent.heap.key("keys");
+    let keys = agent.get_prop(o, kk)?;
+    if !agent.is_callable(keys) {
+        return Err(agent.type_error("the set-like's keys is not a function"));
+    }
+    Ok(SetRecord { set: o, size, has, keys })
+}
+
+/// GetIteratorFromMethod-like GetKeysIterator (24.2.1.3).
+fn keys_iterator(agent: &mut Agent, r: &SetRecord) -> JsResult<ObjRef> {
+    let it = agent.call(r.keys, Value::Object(r.set), &[])?;
+    let Value::Object(io) = it else { return Err(agent.type_error("keys() did not return an object")) };
+    let kn = agent.heap.key("next");
+    let next = agent.get_prop(io, kn)?;
+    if !agent.is_callable(next) {
+        return Err(agent.type_error("the keys iterator's next is not a function"));
+    }
+    Ok(agent.new_iter_record(it, next))
+}
+
+fn this_set(agent: &mut Agent, this: Value, method: &str) -> JsResult<(ObjRef, usize)> {
+    let live = data(agent, this, true, method)?.live;
+    let Value::Object(o) = this else { unreachable!() };
+    Ok((o, live))
+}
+
+fn set_data(agent: &mut Agent, o: ObjRef) -> &mut MapData {
+    match &mut agent.heap.obj_mut(o).kind {
+        ObjectKind::Set(d) => d,
+        _ => unreachable!("a Set"),
+    }
+}
+
+/// A copy of a set's live entries, in order.
+fn copy_set(agent: &mut Agent, o: ObjRef) -> MapData {
+    let mut d = MapData::default();
+    for (k, key, v) in set_data(agent, o).entries.iter().flatten() {
+        d.set(*k, *key, *v);
+    }
+    d
+}
+
+fn new_set(agent: &mut Agent, d: MapData) -> Value {
+    let sp = agent.intrinsics.set_prototype;
+    Value::Object(agent.new_object_of(Some(sp), ObjectKind::Set(d)))
+}
+
+/// Calls the other's has with `e`.
+fn other_has(agent: &mut Agent, r: &SetRecord, e: Value) -> JsResult<bool> {
+    let v = agent.call(r.has, Value::Object(r.set), &[e])?;
+    Ok(agent.to_boolean(v))
+}
+
+/// The next key of the other's iterator, canonicalized (-0 is +0).
+fn next_key(agent: &mut Agent, it: ObjRef) -> JsResult<Option<(MapKey, Value)>> {
+    agent.native_step()?;
+    match agent.iterator_step_value(it)? {
+        Some(v) => Ok(Some(key_of(agent, v)?)),
+        None => Ok(None),
+    }
+}
+
+fn set_union(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, _) = this_set(agent, this, "union")?;
+    let r = get_set_record(agent, arg(args, 0))?;
+    let it = keys_iterator(agent, &r)?;
+    let mut result = copy_set(agent, o);
+    while let Some((k, v)) = next_key(agent, it)? {
+        if result.get(k).is_none() {
+            result.set(k, v, v);
+        }
+    }
+    Ok(new_set(agent, result))
+}
+
+fn set_intersection(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, size) = this_set(agent, this, "intersection")?;
+    let r = get_set_record(agent, arg(args, 0))?;
+    let mut result = MapData::default();
+    if size as f64 <= r.size {
+        let mut c = set_data(agent, o).cursor();
+        while let Some((e, _)) = set_data(agent, o).next_from(&mut c) {
+            agent.native_step()?;
+            if other_has(agent, &r, e)? {
+                let (k, v) = key_of(agent, e)?;
+                if result.get(k).is_none() {
+                    result.set(k, v, v);
+                }
+            }
+        }
+    } else {
+        let it = keys_iterator(agent, &r)?;
+        while let Some((k, v)) = next_key(agent, it)? {
+            if set_data(agent, o).get(k).is_some() && result.get(k).is_none() {
+                result.set(k, v, v);
+            }
+        }
+    }
+    Ok(new_set(agent, result))
+}
+
+fn set_difference(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, size) = this_set(agent, this, "difference")?;
+    let r = get_set_record(agent, arg(args, 0))?;
+    let mut result = copy_set(agent, o);
+    if size as f64 <= r.size {
+        // The copy is walked: nothing the callbacks do can change it.
+        let items: Vec<(MapKey, Value)> = result.entries.iter().flatten().map(|(k, v, _)| (*k, *v)).collect();
+        for (k, e) in items {
+            agent.native_step()?;
+            if other_has(agent, &r, e)? {
+                result.delete(k);
+            }
+        }
+    } else {
+        let it = keys_iterator(agent, &r)?;
+        while let Some((k, _)) = next_key(agent, it)? {
+            result.delete(k);
+        }
+    }
+    Ok(new_set(agent, result))
+}
+
+fn set_symmetric_difference(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, _) = this_set(agent, this, "symmetricDifference")?;
+    let r = get_set_record(agent, arg(args, 0))?;
+    let it = keys_iterator(agent, &r)?;
+    let mut result = copy_set(agent, o);
+    while let Some((k, v)) = next_key(agent, it)? {
+        let in_result = result.get(k).is_some();
+        if set_data(agent, o).get(k).is_some() {
+            if in_result {
+                result.delete(k);
+            }
+        } else if !in_result {
+            result.set(k, v, v);
+        }
+    }
+    Ok(new_set(agent, result))
+}
+
+fn set_is_subset_of(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, size) = this_set(agent, this, "isSubsetOf")?;
+    let r = get_set_record(agent, arg(args, 0))?;
+    if size as f64 > r.size {
+        return Ok(Value::Bool(false));
+    }
+    let mut c = set_data(agent, o).cursor();
+    while let Some((e, _)) = set_data(agent, o).next_from(&mut c) {
+        agent.native_step()?;
+        if !other_has(agent, &r, e)? {
+            return Ok(Value::Bool(false));
+        }
+    }
+    Ok(Value::Bool(true))
+}
+
+fn set_is_superset_of(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, size) = this_set(agent, this, "isSupersetOf")?;
+    let r = get_set_record(agent, arg(args, 0))?;
+    if (size as f64) < r.size {
+        return Ok(Value::Bool(false));
+    }
+    let it = keys_iterator(agent, &r)?;
+    while let Some((k, _)) = next_key(agent, it)? {
+        if set_data(agent, o).get(k).is_none() {
+            agent.iterator_close(it, true)?;
+            return Ok(Value::Bool(false));
+        }
+    }
+    Ok(Value::Bool(true))
+}
+
+fn set_is_disjoint_from(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, size) = this_set(agent, this, "isDisjointFrom")?;
+    let r = get_set_record(agent, arg(args, 0))?;
+    if size as f64 <= r.size {
+        let mut c = set_data(agent, o).cursor();
+        while let Some((e, _)) = set_data(agent, o).next_from(&mut c) {
+            agent.native_step()?;
+            if other_has(agent, &r, e)? {
+                return Ok(Value::Bool(false));
+            }
+        }
+    } else {
+        let it = keys_iterator(agent, &r)?;
+        while let Some((k, _)) = next_key(agent, it)? {
+            if set_data(agent, o).get(k).is_some() {
+                agent.iterator_close(it, true)?;
+                return Ok(Value::Bool(false));
+            }
+        }
+    }
+    Ok(Value::Bool(true))
+}
+
 pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     let op = agent.intrinsics.object_prototype;
     let ip = agent.intrinsics.iterator_prototype;
@@ -436,6 +697,17 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
                 agent.define_builtin(proto, n, f, len);
             }
             getter(agent, proto, ksize, set_size, "get size");
+            for (n, f) in [
+                ("difference", set_difference as NativeFn),
+                ("intersection", set_intersection),
+                ("isDisjointFrom", set_is_disjoint_from),
+                ("isSubsetOf", set_is_subset_of),
+                ("isSupersetOf", set_is_superset_of),
+                ("symmetricDifference", set_symmetric_difference),
+                ("union", set_union),
+            ] {
+                agent.define_builtin(proto, n, f, 1);
+            }
             let values = agent.define_builtin(proto, "values", set_values, 0);
             let kk = agent.heap.key("keys");
             agent.heap.own_put(proto, kk, wc, PropValue::Data(Value::Object(values)));
@@ -445,7 +717,7 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
         } else {
             agent.intrinsics.map_prototype = proto;
             agent.intrinsics.map_iterator_prototype = iter_proto;
-            for (n, f, len) in [("clear", map_clear as NativeFn, 0), ("delete", map_delete, 1), ("forEach", map_for_each, 1), ("get", map_get, 1), ("has", map_has, 1), ("keys", map_keys, 0), ("set", map_set, 2), ("values", map_values, 0)] {
+            for (n, f, len) in [("clear", map_clear as NativeFn, 0), ("delete", map_delete, 1), ("forEach", map_for_each, 1), ("get", map_get, 1), ("getOrInsert", map_get_or_insert, 2), ("getOrInsertComputed", map_get_or_insert_computed, 2), ("has", map_has, 1), ("keys", map_keys, 0), ("set", map_set, 2), ("values", map_values, 0)] {
                 agent.define_builtin(proto, n, f, len);
             }
             getter(agent, proto, ksize, map_size, "get size");

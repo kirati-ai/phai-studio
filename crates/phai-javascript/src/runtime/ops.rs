@@ -142,6 +142,10 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_prevent_extensions(o);
         }
+        // 10.4.5.x: a typed array whose length can still change cannot be made non-extensible.
+        if crate::builtins::typed::is_typed_array(self, o) && !crate::builtins::typed::is_fixed_length(self, o) {
+            return Ok(false);
+        }
         self.heap.obj_mut(o).extensible = false;
         Ok(true)
     }
@@ -158,6 +162,9 @@ impl Agent {
 
     /// The own property without running code (no kind so far runs code to answer).
     pub(crate) fn own_property(&mut self, o: ObjRef, key: PropertyKey) -> Option<PropertyDescriptor> {
+        if let Some(idx) = crate::builtins::typed::numeric_key(self, o, key) {
+            return crate::builtins::typed::element_desc(self, o, idx);
+        }
         if let ObjectKind::Array { length, length_writable } = self.heap.obj(o).kind {
             if key == self.names.length {
                 return Some(PropertyDescriptor::data(Value::Number(length as f64), length_writable, false, false));
@@ -190,6 +197,9 @@ impl Agent {
     pub fn define_own_property(&mut self, o: ObjRef, key: PropertyKey, desc: PropertyDescriptor) -> JsResult<bool> {
         if self.is_proxy(o) {
             return self.proxy_define_own_property(o, key, desc);
+        }
+        if let Some(idx) = crate::builtins::typed::numeric_key(self, o, key) {
+            return crate::builtins::typed::define_element(self, o, idx, desc);
         }
         // 10.4.3.2: a String object's own code units take only compatible descriptors.
         if let Some(cur) = self.string_own_property(o, key) {
@@ -399,6 +409,9 @@ impl Agent {
             if self.is_proxy(x) {
                 return self.proxy_has(x, key);
             }
+            if let Some(idx) = crate::builtins::typed::numeric_key(self, x, key) {
+                return Ok(crate::builtins::typed::valid_index(self, x, idx).is_some());
+            }
             if self.own_property(x, key).is_some() {
                 return Ok(true);
             }
@@ -413,6 +426,9 @@ impl Agent {
         while let Some(x) = at {
             if self.is_proxy(x) {
                 return self.proxy_get(x, key, receiver);
+            }
+            if let Some(idx) = crate::builtins::typed::numeric_key(self, x, key) {
+                return Ok(crate::builtins::typed::get_element(self, x, idx));
             }
             if let Some(d) = self.own_property(x, key) {
                 if d.is_data() {
@@ -434,6 +450,16 @@ impl Agent {
         let own = loop {
             if self.is_proxy(at) {
                 return self.proxy_set(at, key, v, receiver);
+            }
+            // 10.4.5.5: a typed array's numeric key is its element, never the chain's.
+            if let Some(idx) = crate::builtins::typed::numeric_key(self, at, key) {
+                if matches!(receiver, Value::Object(r) if r == at) {
+                    crate::builtins::typed::set_element(self, at, idx, v)?;
+                    return Ok(true);
+                }
+                if crate::builtins::typed::valid_index(self, at, idx).is_none() {
+                    return Ok(true);
+                }
             }
             if let Some(d) = self.own_property(at, key) {
                 break d;
@@ -470,6 +496,9 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_delete(o, key);
         }
+        if let Some(idx) = crate::builtins::typed::numeric_key(self, o, key) {
+            return Ok(crate::builtins::typed::valid_index(self, o, idx).is_none());
+        }
         let Some(d) = self.own_property(o, key) else { return Ok(true) };
         if d.configurable == Some(true) {
             self.heap.own_remove(o, key);
@@ -487,6 +516,13 @@ impl Agent {
         let (mut keys, strings, symbols) = self.heap.own_keys_raw(o);
         if let ObjectKind::Array { .. } = self.heap.obj(o).kind {
             keys.push(self.names.length);
+        }
+        // 10.4.5.7: a typed array's indices come first.
+        if crate::builtins::typed::is_typed_array(self, o) {
+            let n = crate::builtins::typed::length(self, o).unwrap_or(0);
+            let mut all: Vec<PropertyKey> = (0..n).map(|i| if i < u32::MAX as usize { PropertyKey::Index(i as u32) } else { let s = crate::runtime::number::to_string(i as f64); self.heap.key(&s) }).collect();
+            all.extend(keys);
+            keys = all;
         }
         // 10.4.3.3: a String object's code units come first.
         if let ObjectKind::Primitive(Value::String(s)) = self.heap.obj(o).kind {

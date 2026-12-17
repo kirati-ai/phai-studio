@@ -146,6 +146,16 @@ pub enum ObjectKind {
     /// An Iterator Helper (27.1.2.1) and a wrapped iterator of Iterator.from ([[Iterated]]).
     IteratorHelper(Box<crate::builtins::iterator::Helper>),
     IterWrap(ObjRef),
+    /// ArrayBuffer (25.1), DataView (25.3), and an Integer-Indexed exotic object (10.4.5).
+    ArrayBuffer(crate::builtins::buffer::BufferData),
+    DataView(crate::builtins::buffer::ViewData),
+    TypedArray(crate::builtins::typed::TypedData),
+    /// WeakMap, WeakSet (their entries are ephemerons: gc.rs), WeakRef's target (None once it
+    /// died), and a FinalizationRegistry.
+    WeakMap(crate::builtins::weak::WeakData),
+    WeakSet(crate::builtins::weak::WeakData),
+    WeakRef(Option<Value>),
+    FinalizationRegistry(Box<crate::builtins::weak::Registry>),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -227,6 +237,9 @@ impl ObjectData {
             ObjectKind::Proxy(p) => p.trace(out),
             ObjectKind::IteratorHelper(h) => h.trace(out),
             ObjectKind::IterWrap(r) => out.push(r.0),
+            ObjectKind::DataView(v) => out.push(v.buffer.0),
+            ObjectKind::TypedArray(t) => out.push(t.buffer.0),
+            ObjectKind::FinalizationRegistry(r) => r.trace(out),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {
                     v.trace(out);
@@ -287,7 +300,11 @@ impl ObjectData {
             Elements::Dense(v) => v.capacity() * 16,
             Elements::Sparse(m) => m.len() * 48,
         };
-        props + elements
+        let buffer = match &self.kind {
+            ObjectKind::ArrayBuffer(b) => b.bytes.as_ref().map_or(0, |v| v.capacity()),
+            _ => 0,
+        };
+        props + elements + buffer
     }
 }
 

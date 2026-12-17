@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 
-use super::object::ObjectData;
+use super::object::{ObjectData, ObjectKind};
 use super::shape::ShapeData;
 use super::string::JsString;
 use super::value::Value;
@@ -127,6 +127,9 @@ pub struct Heap {
     /// Interned strings by the hash of their code units (weak).
     pub(crate) atoms: HashMap<u64, Vec<StrRef>>,
     pub stats: GcStats,
+    /// FinalizationRegistries with held values waiting for their cleanup job (the agent queues
+    /// one job for each).
+    pub(crate) finalize: Vec<ObjRef>,
     /// The most bytes the live cells may hold (about); `None`: no limit.
     pub limit_bytes: Option<usize>,
     /// Cells made so far: the next cell's birth.
@@ -153,6 +156,7 @@ impl Heap {
             free_roots: Vec::new(),
             atoms: HashMap::new(),
             stats: GcStats::default(),
+            finalize: Vec::new(),
             limit_bytes: None,
             serial: 0,
             nested: Vec::new(),
@@ -279,13 +283,19 @@ impl Heap {
             v.trace(&mut work);
         }
         more(&mut work);
+        work.extend(self.finalize.iter().map(|r| r.0));
         self.mark(work);
         self.prune_weak();
         self.sweep();
     }
 
+    /// Marks what `work` reaches. A WeakMap's entry is an ephemeron: its value is marked once
+    /// its key is, whichever is reached first (an entry whose key is not marked yet waits under
+    /// that key), so a chain of them costs one pass, not one pass per link.
     fn mark(&mut self, mut work: Vec<Handle>) {
         let epoch = self.stats.collections + 1;
+        let mut waiting: HashMap<Handle, Vec<Handle>> = HashMap::new();
+        let mut entries: Vec<(Handle, Value)> = Vec::new();
         while let Some(h) = work.pop() {
             let Some(slot) = self.slots.get_mut(h.index as usize) else { continue };
             if slot.gen != h.gen || slot.mark || matches!(slot.cell, Cell::Free(_)) {
@@ -293,6 +303,28 @@ impl Heap {
             }
             slot.mark = true;
             slot.cell.trace(&mut work, epoch);
+            if let Cell::Object(o) = &slot.cell {
+                if let ObjectKind::WeakMap(d) = &o.kind {
+                    entries.extend(d.map.iter().map(|(k, v)| (*k, *v)));
+                }
+            }
+            if !waiting.is_empty() {
+                if let Some(values) = waiting.remove(&h) {
+                    work.extend(values);
+                }
+            }
+            for (k, v) in entries.drain(..) {
+                let mut vs = Vec::new();
+                v.trace(&mut vs);
+                if vs.is_empty() {
+                    continue;
+                }
+                if self.marked(k) {
+                    work.extend(vs);
+                } else {
+                    waiting.entry(k).or_default().extend(vs);
+                }
+            }
         }
     }
 
@@ -300,8 +332,55 @@ impl Heap {
         matches!(self.slots.get(h.index as usize), Some(s) if s.gen == h.gen && s.mark)
     }
 
-    /// Drops the weak tables' entries whose cells were not marked.
+    /// Drops the weak tables' entries whose cells were not marked: interned strings, shape
+    /// transitions, WeakMap / WeakSet entries, WeakRef targets, FinalizationRegistry cells.
     fn prune_weak(&mut self) {
+        for i in 0..self.slots.len() {
+            if !self.slots[i].mark {
+                continue;
+            }
+            let Cell::Object(o) = &self.slots[i].cell else { continue };
+            if !matches!(
+                o.kind,
+                ObjectKind::WeakMap(_) | ObjectKind::WeakSet(_) | ObjectKind::WeakRef(_) | ObjectKind::FinalizationRegistry(_)
+            ) {
+                continue;
+            }
+            let Cell::Object(o) = &mut self.slots[i].cell else { unreachable!() };
+            let mut kind = std::mem::replace(&mut o.kind, ObjectKind::Ordinary);
+            let mut newly_dead = false;
+            match &mut kind {
+                ObjectKind::WeakMap(d) | ObjectKind::WeakSet(d) => d.map.retain(|k, _| self.marked(*k)),
+                ObjectKind::WeakRef(t) => {
+                    if t.and_then(crate::builtins::weak::weak_handle).is_some_and(|h| !self.marked(h)) {
+                        *t = None;
+                    }
+                }
+                ObjectKind::FinalizationRegistry(r) => {
+                    let had = r.dead.len();
+                    let mut keep = Vec::with_capacity(r.cells.len());
+                    for mut c in std::mem::take(&mut r.cells) {
+                        if !self.marked(c.target) {
+                            r.dead.push(c.held);
+                            continue;
+                        }
+                        if c.token.is_some_and(|t| !self.marked(t)) {
+                            c.token = None;
+                        }
+                        keep.push(c);
+                    }
+                    r.cells = keep;
+                    newly_dead = had == 0 && !r.dead.is_empty();
+                }
+                _ => unreachable!(),
+            }
+            let gen = self.slots[i].gen;
+            let Cell::Object(o) = &mut self.slots[i].cell else { unreachable!() };
+            o.kind = kind;
+            if newly_dead {
+                self.finalize.push(ObjRef(Handle { index: i as u32, gen }));
+            }
+        }
         let mut atoms = std::mem::take(&mut self.atoms);
         atoms.retain(|_, list| {
             list.retain(|s| self.marked(s.0));

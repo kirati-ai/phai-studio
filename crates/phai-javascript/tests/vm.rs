@@ -573,3 +573,90 @@ fn bigint_global() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn buffers_and_typed_arrays() {
+    let cases = [
+        ("var a = new Uint8Array([1, 2, 300]); [a.length, a[2], a['-0'], a[5], 5 in a, Object.keys(a).join(' ')].join()", "3,44,,,false,0 1 2"),
+        ("var b = new ArrayBuffer(8); var v = new DataView(b); v.setUint16(0, 0x1234); [new Uint8Array(b)[0], v.getUint16(0, true), v.getInt8(1), b.slice(0, 2).byteLength].join()", "18,13330,52,2"),
+        ("var f = new Float64Array([3, -0, NaN, 1, 0]); f.sort(); Array.from(f, function (x) { return Object.is(x, -0) ? '-0' : String(x) }).join()", "-0,0,1,3,NaN"),
+        ("var i = new Int16Array(4); i.set([1, 2], 1); [i.join(), i.subarray(1, 3).join(), i.map(function (x) { return x * 2 }).join(), i.filter(Boolean).length, i.reverse().join()].join('|')", "0,1,2,0|1,2|0,2,4,0|2|0,2,1,0"),
+        ("var big = new BigInt64Array(2); big[0] = -1n; [big[0], new BigUint64Array(big.buffer)[0], typeof big[1]].join()", "-1,18446744073709551615,bigint"),
+        ("var r = new ArrayBuffer(4, { maxByteLength: 16 }); var t = new Uint8Array(r); r.resize(8); var l1 = t.length; r.resize(2); [l1, t.length, r.resizable].join()", "8,2,true"),
+        ("var b = new ArrayBuffer(4); var t = new Uint8Array(b); var c = b.transfer(); [b.detached, t.length, t[0], c.byteLength].join()", "true,0,,4"),
+        ("var h = new Float16Array([1.5, 65504, 65520, 1e-8]); Array.from(h).join()", "1.5,65504,Infinity,0"),
+        ("var r = []; for (var f of [function () { Uint8Array(1) }, function () { new Uint8Array(-1) }, function () { new Int32Array(new ArrayBuffer(3)) }, function () { new BigInt64Array([1]) }, function () { Object.freeze(new Uint8Array(1)) }]) { try { f() } catch (e) { r.push(e.name) } } r.join()", "TypeError,RangeError,RangeError,TypeError,TypeError"),
+        ("Object.prototype.toString.call(new Uint8ClampedArray(0)) + Object.getPrototypeOf(Int8Array).name + Int32Array.BYTES_PER_ELEMENT + new Uint8ClampedArray([300, -5, 1.5])", "[object Uint8ClampedArray]TypedArray4255,0,2"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn shared_buffers_and_atomics() {
+    let cases = [
+        ("var s = new SharedArrayBuffer(8, { maxByteLength: 16 }); var a = new Int32Array(s); [Atomics.add(a, 0, 5), Atomics.sub(a, 0, 2), Atomics.load(a, 0), Atomics.compareExchange(a, 0, 3, 7), a[0], Atomics.exchange(a, 1, -1), Atomics.or(a, 1, 0), s.growable, (s.grow(16), a.length)].join()", "0,5,3,3,7,0,-1,true,4"),
+        ("var u = new Uint8Array(1); [Atomics.add(u, 0, 300), u[0], Atomics.store(u, 0, -0), Object.is(Atomics.store(u, 0, -0), 0), Atomics.isLockFree(4), Atomics.notify(new Int32Array(4), 0)].join()", "0,44,0,true,true,0"),
+        ("var b = new BigInt64Array(new SharedArrayBuffer(16)); [Atomics.add(b, 0, 2n), Atomics.xor(b, 0, 3n), b[0]].join()", "0,2,1"),
+        ("var r = []; for (var f of [function () { Atomics.add(new Float64Array(1), 0, 1) }, function () { Atomics.load(new Int8Array(1), 1) }, function () { Atomics.wait(new Int32Array(4), 0, 0, 0) }, function () { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0) }, function () { ArrayBuffer.prototype.slice.call(new SharedArrayBuffer(1)) }]) { try { f() } catch (e) { r.push(e.name) } } r.join()", "TypeError,RangeError,TypeError,TypeError,TypeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn uri_functions() {
+    let cases = [
+        ("[encodeURI('a b/ก?#'), encodeURIComponent('a b/?#'), decodeURI('%E0%B8%81%2F%41'), decodeURIComponent('%2F%F0%9F%98%80')].join('|')", "a%20b/%E0%B8%81?#|a%20b%2F%3F%23|ก%2FA|/😀"),
+        ("var r = []; for (var s of ['%', '%G0', '%C0%80', '%ED%A0%80', '%F4%90%80%80', '%E0%B8']) { try { decodeURI(s) } catch (e) { r.push(e.name) } } try { encodeURI('\\uD800') } catch (e) { r.push(e.name) } r.length + r[0]", "7URIError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn set_methods() {
+    let cases = [
+        ("var a = new Set([1, 2, 3]), b = new Set([3, 4]); [[...a.union(b)], [...a.intersection(b)], [...a.difference(b)], [...a.symmetricDifference(b)], a.isSubsetOf(b), new Set([3]).isSubsetOf(b), a.isSupersetOf(new Set([1])), a.isDisjointFrom(new Set([9]))].join('|')", "1,2,3,4|3|1,2|1,2,4|false|true|true|true"),
+        ("var like = { size: 2, has: function (x) { return x === 1 }, keys: function () { return [1, -0].values() } }; [...new Set([0, 5]).union(like)].map(function (x) { return Object.is(x, -0) ? '-0' : x }).join()", "0,5,1"),
+        ("var r = []; for (var o of [1, { size: NaN, has: function () {}, keys: function () {} }, { size: -1, has: function () {}, keys: function () {} }, { size: 1, has: 1, keys: function () {} }]) { try { new Set().union(o) } catch (e) { r.push(e.name) } } r.join()", "TypeError,TypeError,RangeError,TypeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn weak_collections_follow_the_collector() {
+    let mut a = Agent::new();
+    let setup = "var wm = new WeakMap(); var ws = new WeakSet(); var keep = {}; var log = [];
+        (function () { var k = {}; wm.set(k, { big: 1 }); ws.add(k); var x = {}, y = {}; wm.set(keep, x); wm.set(x, y); wm.set(y, 'end'); })();
+        var ref = new WeakRef({}); var fr = new FinalizationRegistry(function (h) { log.push(h) });
+        (function () { fr.register({}, 'gone'); fr.register({}, 'unregistered', keep); })();
+        fr.register(keep, 'kept'); fr.unregister(keep);
+        [ref.deref() !== undefined, ws.has(keep)].join()";
+    assert_eq!(run_in(&mut a, setup), "true,false");
+    a.run_jobs();
+    a.collect(&[]);
+    a.run_jobs();
+    let g = a.global_object();
+    let kw = a.heap.key("wm");
+    let Value::Object(wm) = a.get_prop(g, kw).unwrap() else { panic!() };
+    let live = match &a.heap.obj(wm).kind {
+        phai_javascript::runtime::object::ObjectKind::WeakMap(d) => d.map.len(),
+        _ => panic!(),
+    };
+    // keep -> x -> y -> 'end' stay (an ephemeron chain); the dead key's entry is gone.
+    assert_eq!(live, 3);
+    assert_eq!(run_in(&mut a, "[wm.get(wm.get(wm.get(keep))), ref.deref(), log.join()].join()"), "end,,gone");
+    let cases = [
+        ("var r = []; for (var f of [function () { new WeakMap().set(1, 1) }, function () { new WeakSet().add(Symbol.for('x')) }, function () { new WeakRef(1) }, function () { new FinalizationRegistry(function () {}).register(1) }, function () { var o = {}; new FinalizationRegistry(function () {}).register(o, o) }, function () { WeakMap() }]) { try { f() } catch (e) { r.push(e.name) } } r.join()", "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError"),
+        ("var s = Symbol('s'); var m = new WeakMap([[s, 1]]); [m.get(s), m.has(1), m.delete(s), m.has(s), new WeakSet([s]).has(s)].join()", "1,false,true,false,true"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
