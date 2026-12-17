@@ -1159,7 +1159,6 @@ pub static THAI: &[(&str, &str)] = &[
     ("Tool", "เครื่องมือ"),
     ("Copy info", "คัดลอกข้อมูล"),
     ("Every version here, for a problem report", "ทุกรุ่นในหน้านี้ ไว้แนบตอนแจ้งปัญหา"),
-    ("Free to use for any work, programs you sell included. Phai Studio itself is under the PolyForm Perimeter License 1.0.1: it may not be made into a product that competes with it. The libraries that go into your programs are MIT. The Phai Studio name and bamboo logo are Monrak Net's.", "ใช้ฟรีทุกงาน รวมถึงทำโปรแกรมขาย ตัว สตูดิโอไผ่ ใช้สัญญาอนุญาต PolyForm Perimeter 1.0.1: ห้ามนำไปทำเป็นโปรแกรมที่แข่งกับ สตูดิโอไผ่ ไลบรารีที่ติดไปกับโปรแกรมของคุณเป็นสัญญาอนุญาต MIT ชื่อ สตูดิโอไผ่ และโลโก้ไผ่เป็นของ Monrak Net"),
     ("phai-ui (in your programs)", "phai-ui (ในโปรแกรมของคุณ)"),
     ("Rust compiler", "คอมไพเลอร์ Rust"),
     ("not found", "ไม่พบ"),
