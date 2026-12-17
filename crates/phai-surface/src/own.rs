@@ -80,6 +80,12 @@ pub trait Own: Send {
     fn drag(&mut self, p: &mut dyn Painter, r: Rect, x: i32, y: i32) -> OwnDid;
     /// The button let go.
     fn release(&mut self) {}
+    /// The button let go, and what that did: a control that changes only when let go (Studio's design surface
+    /// puts a control drawn from the Toolbox there then) says so, and its program hears `TextChanged`.
+    fn release_did(&mut self) -> OwnDid {
+        self.release();
+        OwnDid::default()
+    }
     /// The wheel: `lines` down (up when negative); Ctrl: larger or smaller words.
     fn wheel(&mut self, r: Rect, lines: i32, ctrl: bool) -> OwnDid;
     /// The pointer over it without a button (a tip's place); true when it should be drawn again.

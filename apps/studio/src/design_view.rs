@@ -243,14 +243,19 @@ pub fn draw(p: &mut dyn Painter, area: Rect, d: &Design, v: &View) {
     // the window's frame: its shadow, its title bar with the form's title
     let title_r = v.rect_on_screen(area, [0, -TITLE, size[0], TITLE]);
     p.fill(Rect::new(form_r.x + 2, title_r.y + 3, form_r.w + 2, form_r.h + title_r.h + 1), rgba(0, 0, 0, 40));
-    p.fill(title_r, WHITE);
-    p.fill(Rect::new(title_r.x, title_r.bottom() - 1, title_r.w, 1), rgba(0, 0, 0, 30));
+    // the window as the program's is: the look's window colour behind its controls (Look 2's deep green when
+    // none), its title in words that show on it
+    let back = phai_surface::look::deep(255);
+    let dark = { let (r, g, b) = ((back >> 16) & 0xff, (back >> 8) & 0xff, back & 0xff); r * 299 + g * 587 + b * 114 < 128_000 };
+    p.fill(title_r, back);
+    p.fill(Rect::new(title_r.x, title_r.bottom() - 1, title_r.w, 1), phai_surface::look::rim(60));
     p.clip(Some(clip_to(title_r, area)));
     let ts = 12.0 * s;
-    p.text(&d.form.form.title, ts, title_r.x + (10.0 * s) as i32, title_r.y + (title_r.h as f32 * 0.65) as i32, (32, 32, 32), false);
+    let words = if dark { (236, 240, 238) } else { (32, 32, 32) };
+    p.text(&d.form.form.title, ts, title_r.x + (10.0 * s) as i32, title_r.y + (title_r.h as f32 * 0.65) as i32, words, false);
     // the form as the program draws it, cut at its edges
     p.clip(Some(clip_to(form_r, area)));
-    p.fill(form_r, WHITE);
+    p.fill(form_r, back);
     {
         let drawn = drawn_form(d, &rects);
         let controls: Vec<Control> = drawn
@@ -280,7 +285,7 @@ pub fn draw(p: &mut dyn Painter, area: Rect, d: &Design, v: &View) {
         let first = v.to_form(area, view.x, view.y);
         let (gx0, gy0) = ((first.0.max(0) / step) * step, (first.1.max(0) / step) * step);
         let last = v.to_form(area, view.right(), view.bottom());
-        let dot = rgba(0, 0, 0, 60);
+        let dot = if dark { rgba(255, 255, 255, 60) } else { rgba(0, 0, 0, 60) };
         let mut y = gy0;
         while y <= last.1.min(size[1]) {
             let mut x = gx0;
@@ -440,9 +445,14 @@ pub fn tray_hit(d: &Design, p: (i32, i32)) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use phai_form::Control as FormControl;
+
+    /// A painter for other modules' tests (design_surface.rs).
+    pub(crate) fn tests_painter() -> impl Painter {
+        Kept::default()
+    }
 
     /// A painter that keeps what it is asked to draw: its fills and its words.
     #[derive(Default)]

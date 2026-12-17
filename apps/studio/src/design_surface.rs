@@ -132,6 +132,60 @@ impl Surface {
         d
     }
 
+    /// Steps as a person takes them, `;` between (for pictures, and to compare what each system saves; places are
+    /// the form's, at the zoom as it is): `tool Button` (a kind's name; `tool` alone: the Pointer), `press X Y`
+    /// (`press+` with Shift), `drag X Y`, `release`, `key Ctrl+Z` (`Delete`, `Shift+Right`...), `set text บันทึก`
+    /// (a property, as Properties sets it), `zoom 200`, `save`. Stops at the first it cannot take, and says why.
+    pub fn steps(&mut self, steps: &str) -> Result<(), String> {
+        let r = if self.area.w > 0 { self.area } else { Rect::new(0, 0, 900, 700) };
+        let num = |w: Option<&str>| w.and_then(|w| w.trim().parse::<i32>().ok());
+        for step in steps.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let (word, rest) = step.split_once(' ').map(|(a, b)| (a, b.trim())).unwrap_or((step, ""));
+            let mut xy = rest.split_whitespace();
+            let place = |s: &Surface, x: Option<i32>, y: Option<i32>| x.zip(y).map(|p| s.view.to_screen(r, p)).ok_or_else(|| format!("{step}: X Y"));
+            match word {
+                "tool" => {
+                    self.design.tool = if rest.is_empty() { None } else { Some(phai_form::Kind::ALL.iter().copied().find(|k| k.name() == rest.to_lowercase() || crate::tools::kind_label(*k).eq_ignore_ascii_case(rest)).ok_or_else(|| format!("{step}: no such kind"))?) };
+                }
+                "press" | "press+" => {
+                    let (x, y) = place(self, num(xy.next()), num(xy.next()))?;
+                    self.press(r, x, y, 1, word == "press+");
+                }
+                "drag" => {
+                    let (x, y) = place(self, num(xy.next()), num(xy.next()))?;
+                    self.drag(r, x, y);
+                }
+                "release" => {
+                    self.release();
+                }
+                "key" => {
+                    let c = crate::keymap::Combo::parse(rest).ok_or_else(|| format!("{step}: no such key"))?;
+                    self.key(c.vk, c.ctrl, c.shift);
+                }
+                "set" => {
+                    let (key, value) = rest.split_once(' ').unwrap_or((rest, ""));
+                    crate::design_props::apply(&mut self.design, key, value).map_err(|e| format!("{step}: {e}"))?;
+                }
+                "zoom" => {
+                    let z = num(Some(rest)).filter(|z| crate::design_view::ZOOMS.contains(z)).ok_or_else(|| format!("{step}: a zoom of {:?}", crate::design_view::ZOOMS))?;
+                    self.view.zoom = z;
+                }
+                "save" => {
+                    self.save(None)?;
+                }
+                _ => return Err(format!("{step}: no such step")),
+            }
+        }
+        self.changed = true;
+        Ok(())
+    }
+
+    /// Zoomed a step in (1), out (-1), or back to 100 % (0).
+    pub fn zoom_by(&mut self, step: i32) {
+        self.view = self.view.zoomed(step);
+        self.changed = true;
+    }
+
     /// The wheel: `lines` down (up when negative); Ctrl: zoom.
     pub fn wheel(&mut self, lines: i32, ctrl: bool) -> Did {
         if ctrl {
@@ -188,6 +242,72 @@ impl Surface {
     }
 }
 
+/// The surface shared by its program (the Form Designer's code: Properties, the menus) and the form that draws
+/// it: a drawn form's text area holds this ([`phai_surface::own::Own`]) on Linux. Its program never holds the
+/// lock while it calls its window (the window's thread draws with the lock held).
+#[derive(Clone)]
+pub struct Shared(pub std::sync::Arc<std::sync::Mutex<Surface>>);
+
+impl Shared {
+    pub fn new(s: Surface) -> Shared {
+        Shared(std::sync::Arc::new(std::sync::Mutex::new(s)))
+    }
+    /// It, to use: a lock a panic once left is taken back.
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, Surface> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn own_did(d: Did) -> phai_surface::own::OwnDid {
+    // `changed`: the program hears TextChanged - the choice or the form changed, Properties ask again
+    phai_surface::own::OwnDid { took: d.took, changed: d.changed, copy: d.copy, paste: d.paste, tell: None }
+}
+
+impl phai_surface::own::Own for Shared {
+    fn draw(&mut self, p: &mut dyn Painter, r: Rect, _look: &phai_surface::own::OwnLook) {
+        self.lock().draw(p, r);
+    }
+    fn key(&mut self, _p: &mut dyn Painter, _r: Rect, k: phai_surface::own::OwnKey) -> phai_surface::own::OwnDid {
+        if k.alt {
+            return phai_surface::own::OwnDid::default();
+        }
+        own_did(self.lock().key(k.vk, k.ctrl, k.shift))
+    }
+    fn type_text(&mut self, _p: &mut dyn Painter, _r: Rect, _s: &str) -> phai_surface::own::OwnDid {
+        // letters are not the surface's (a control's words are typed in Properties)
+        phai_surface::own::OwnDid::default()
+    }
+    fn press(&mut self, _p: &mut dyn Painter, r: Rect, x: i32, y: i32, clicks: u32, shift: bool) -> phai_surface::own::OwnDid {
+        own_did(self.lock().press(r, x, y, clicks, shift))
+    }
+    fn drag(&mut self, _p: &mut dyn Painter, r: Rect, x: i32, y: i32) -> phai_surface::own::OwnDid {
+        own_did(self.lock().drag(r, x, y))
+    }
+    fn release_did(&mut self) -> phai_surface::own::OwnDid {
+        own_did(self.lock().release())
+    }
+    fn wheel(&mut self, _r: Rect, lines: i32, ctrl: bool) -> phai_surface::own::OwnDid {
+        own_did(self.lock().wheel(lines, ctrl))
+    }
+    fn paste(&mut self, s: &str) -> phai_surface::own::OwnDid {
+        own_did(self.lock().paste(s))
+    }
+    fn text(&self) -> String {
+        self.lock().text()
+    }
+    fn set_text(&mut self, s: &str) {
+        self.lock().set_text(s);
+    }
+    fn selection(&self) -> (usize, usize) {
+        (0, 0)
+    }
+    fn select(&mut self, _a: usize, _b: usize) {}
+    fn replace_selection(&mut self, _s: &str) {}
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +354,40 @@ mod tests {
         // Ctrl+= zooms
         s.key(0xBB, true, false);
         assert_eq!(s.view.zoom, 250);
+    }
+
+    #[test]
+    fn as_a_drawn_form_s_control_it_tells_what_changed() {
+        use phai_surface::own::Own;
+        let shared = Shared::new(Surface::new(FormFile::new("MainWindow"), None));
+        let mut o: Box<dyn Own> = Box::new(shared.clone());
+        let r = Rect::new(0, 0, 900, 700);
+        let mut p = crate::design_view::tests::tests_painter();
+        shared.lock().design.tool = Some(Kind::Label);
+        let (x, y) = shared.lock().view.to_screen(r, (40, 40));
+        assert!(o.press(&mut p, r, x, y, 1, false).took);
+        o.drag(&mut p, r, x + 80, y + 30);
+        assert!(o.release_did().changed, "a control drawn: Properties ask again");
+        assert_eq!(shared.lock().design.form.control.len(), 1);
+        // Ctrl+C gives the clipboard its words; Ctrl+V asks for them
+        let did = o.key(&mut p, r, phai_surface::own::OwnKey { vk: 0x43, ctrl: true, shift: false, alt: false });
+        let words = did.copy.expect("copied");
+        assert!(o.key(&mut p, r, phai_surface::own::OwnKey { vk: 0x56, ctrl: true, shift: false, alt: false }).paste);
+        assert!(o.paste(&words).changed);
+        assert_eq!(shared.lock().design.form.control.len(), 2);
+        // its words are the form
+        assert!(o.text().contains("kind = \"label\""));
+    }
+
+    #[test]
+    fn steps_as_a_person_takes_them() {
+        let mut s = Surface::new(FormFile::new("MainWindow"), None);
+        s.steps("tool button; press 24 24; release; press 30 30; drag 70 50; release; set text บันทึก; zoom 200; key Ctrl+Z").unwrap();
+        assert_eq!(s.design.form.control[0].rect()[..2], [64, 44]);
+        assert_eq!(s.design.form.control[0].text.as_deref(), Some("Button"), "Ctrl+Z took the words back");
+        assert_eq!(s.view.zoom, 200);
+        assert!(s.steps("fly 1 2").is_err());
+        assert!(s.steps("press 1").is_err());
     }
 
     #[test]

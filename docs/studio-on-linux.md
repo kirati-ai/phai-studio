@@ -164,6 +164,33 @@ and DB Studio's SQL boxes have their colours and words on Linux.
   the debugger's marks, code lenses, the grey suggestion, sticky scroll and the scroll map, carets added with the
   mouse.
 
+## The design surface and the Form Designer on Linux (2026-12-17)
+
+Step 4 begun: a form is designed on Linux. `phai-studio FORM.phf` (or `--design [FORM.phf]`, on Windows too) opens
+the Form Designer, itself a form (`form_designer.phf`, its code `form_designer.rs`): the Toolbox on the left (Windows'
+groups and tools, Thai first, searched), the design surface in the middle, Properties on the right.
+
+| Part | File | What it is |
+|---|---|---|
+| Decisions | design.rs | the same on every system, lifted from canvas.rs and ide.rs: handles, snapping (grid, snaplines), create, move, size, band, keys, clipboard, steps back (only what changed, at most 10,000) |
+| Drawing | design_view.rs | the form drawn through phai-surface's painter as its program draws it (the look's window colour), zoom 50-400 %, and Studio's layer: grid, snaplines, handles, band, rulers, the component tray; a kind phai-surface does not draw yet: its name in a frame |
+| Properties | design_props.rs | the rows of what is chosen (typed, chosen from a list, a colour), set as the IDE's apply_one sets them |
+| The control | design_surface.rs | the surface as phai-surface's `Own` (press, drag, let go, keys, wheel, clipboard; its text is the `.phf`), held in the form's `surface` text area on Linux; Save writes the `.phf`, then its code as `--gen` does |
+| Tools | tools.rs | the Toolbox's names and groups, shared with Windows' Toolbox pane |
+
+- phai-surface's `Own` grew `release_did` (what a let go did), and phai-ui's drawn loop tells the program when a
+  drag or a let go changed its control (the surface: a control moved or drawn, Properties ask again).
+- Checked on Alpine-Phai: a form opened, a Button drawn from the Toolbox, moved, sized by its corner, its Text set to
+  บันทึก in Properties, saved: the `.phf` (336 bytes) and `_ui.rs` (18,604 bytes) are byte for byte what the same steps
+  write on Windows, and Windows' `--gen --check` (the IDE's own writer and options) finds them up to date.
+  `PHAI_DESIGN_STEPS` takes a person's steps for such checks and pictures (`tool button; press 24 48; release; ...;
+  save`, places in the form's pixels; `PHAI_DESIGN_PROP=text` shows that row in Properties).
+- On Windows the Form Designer opens too (`--design`), its middle the form's words; the IDE keeps its own canvas
+  until the drawn one is pictured equal to it.
+- Not yet: the report designer (repdesign.rs); a menu designer and the tab order view on the surface; drag from the
+  Toolbox onto the surface (a tool is chosen, then drawn or clicked on the form, or double-clicked to add); typing a
+  value into a drop-down of Properties on Linux (phai-surface's combo only chooses); colour picking by a dialog.
+
 ## The way: Studio is made with Studio
 
 The IDE is not given a second, Linux-only skin. Each of its windows becomes what every Phai program is: a form

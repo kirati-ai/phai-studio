@@ -14,7 +14,7 @@ use phai_form::{FormFile, Kind};
 use phai_ui::text::{t, tf};
 
 use crate::design_props::{self, Editor, Row};
-use crate::design_surface::Surface;
+use crate::design_surface::{Shared, Surface};
 use crate::form_designer_ui::{FormDesignerEvents, FormDesignerUi};
 use phai_ui::prelude::*;
 
@@ -47,9 +47,28 @@ pub fn toolbox_rows(search: &str) -> Vec<(String, Tool)> {
     out
 }
 
+/// What the status bar says: the form, or what is chosen (where, how large), what a drag is doing, the zoom.
+pub fn status_words(s: &Surface) -> String {
+    let d = &s.design;
+    let words = match (d.selection().len(), d.selected.and_then(|i| d.form.control.get(i))) {
+        (0, _) => tf("{0} · {1} × {2}", &[&d.form.form.name, &d.form.form.size[0], &d.form.form.size[1]]),
+        (1, Some(c)) => {
+            let [x, y, w, h] = c.rect();
+            format!("{} · {}  ·  {x}, {y}  ·  {w} × {h}", c.id, crate::tools::kind_label(c.kind))
+        }
+        (n, _) => tf("{0} controls chosen", &[&n]),
+    };
+    let words = match d.drag_words() {
+        Some(w) => format!("{words}  ·  {w}"),
+        None => words,
+    };
+    format!("{words}  ·  {}%", s.view.zoom)
+}
+
 pub struct FormDesigner {
-    /// The design surface, until a drawn form holds it as its own control (then it is the form's).
-    surface: Surface,
+    /// The design surface, shared with the form that draws it (a drawn form's text area holds it on Linux). Its
+    /// lock is never held while the window is called: [`FormDesigner::s`] for a statement at a time.
+    shared: Shared,
     /// The Toolbox's rows as shown (headings are not rows of the list: kept apart).
     tools: Vec<Tool>,
     /// Properties' rows as shown.
@@ -68,17 +87,25 @@ impl Default for FormDesigner {
 
 impl FormDesigner {
     pub fn new(form: FormFile, path: Option<PathBuf>) -> FormDesigner {
-        FormDesigner { surface: Surface::new(form, path), tools: Vec::new(), props: Vec::new(), prop: None, filling: false }
+        FormDesigner { shared: Shared::new(Surface::new(form, path)), tools: Vec::new(), props: Vec::new(), prop: None, filling: false }
     }
 
     /// The form at `path` opened (an older Studio's too); words that are no form: why.
     pub fn open(path: PathBuf) -> Result<FormDesigner, String> {
         let s = Surface::open(path)?;
-        Ok(FormDesigner { surface: s, tools: Vec::new(), props: Vec::new(), prop: None, filling: false })
+        Ok(FormDesigner { shared: Shared::new(s), tools: Vec::new(), props: Vec::new(), prop: None, filling: false })
     }
 
-    pub fn surface(&mut self) -> &mut Surface {
-        &mut self.surface
+    /// The surface, for one statement (the lock is let go at its end).
+    fn s(&self) -> std::sync::MutexGuard<'_, Surface> {
+        self.shared.lock()
+    }
+
+    /// The form's file name, and whether it has changes not saved.
+    fn name(&self) -> (String, bool) {
+        let s = self.s();
+        let name = s.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| format!("{}.phf", phai_form::snake(&s.design.form.form.name)));
+        (name, s.design.dirty)
     }
 
     fn fill_tools(&mut self, ui: &FormDesignerUi) {
@@ -98,15 +125,19 @@ impl FormDesigner {
     }
 
     fn say_title(&self, ui: &FormDesignerUi) {
-        let name = self.surface.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| format!("{}.phf", phai_form::snake(&self.surface.design.form.form.name)));
-        let dirty = if self.surface.design.dirty { " *" } else { "" };
+        let (name, dirty) = self.name();
+        let dirty = if dirty { " *" } else { "" };
         ui.set_title(&format!("{name}{dirty} - {}", t("Form Designer")));
     }
 
     /// Properties, the title and the status bar as the surface is now.
     fn refresh(&mut self, ui: &FormDesignerUi) {
         self.filling = true;
-        self.props = design_props::rows(&self.surface.design);
+        let (rows, words) = {
+            let s = self.s();
+            (design_props::rows(&s.design), status_words(&s))
+        };
+        self.props = rows;
         ui.props.begin_update();
         ui.props.items_clear();
         for r in &self.props {
@@ -123,22 +154,14 @@ impl FormDesigner {
             ui.choices.items_clear();
         }
         self.filling = false;
-        let d = &self.surface.design;
-        let chosen = d.selection();
-        let words = match (chosen.len(), d.selected.and_then(|i| d.form.control.get(i))) {
-            (0, _) => tf("{0} · {1} × {2}", &[&d.form.form.name, &d.form.form.size[0], &d.form.form.size[1]]),
-            (1, Some(c)) => {
-                let [x, y, w, h] = c.rect();
-                format!("{} · {}  ·  {x}, {y}  ·  {w} × {h}", c.id, crate::tools::kind_label(c.kind))
-            }
-            (n, _) => tf("{0} controls chosen", &[&n]),
-        };
-        let words = match d.drag_words() {
-            Some(w) => format!("{words}  ·  {w}"),
-            None => words,
-        };
-        ui.status.set_text(&format!("{words}  ·  {}%", self.surface.view.zoom));
+        ui.status.set_part_text(0, &words);
         self.say_title(ui);
+        // Windows: the text area shows the form's words (the IDE's canvas designs it there)
+        #[cfg(windows)]
+        {
+            let words = self.s().text();
+            ui.surface.set_text(&words.replace('\n', "\r\n"));
+        }
     }
 
     fn show_value(&mut self, ui: &FormDesignerUi, k: usize) {
@@ -164,7 +187,8 @@ impl FormDesigner {
             ui.said.set_text(t("Choose a property first."));
             return;
         };
-        match design_props::apply(&mut self.surface.design, &r.key, text) {
+        let done = design_props::apply(&mut self.s().design, &r.key, text);
+        match done {
             Ok(()) => ui.said.set_text(""),
             Err(e) => ui.said.set_text(&e),
         }
@@ -173,17 +197,22 @@ impl FormDesigner {
 
     /// After anything changed the surface: drawn again, Properties and the status bar again.
     fn after(&mut self, ui: &FormDesignerUi) {
-        self.surface.take_changed();
+        self.s().take_changed();
         self.refresh(ui);
     }
 
     fn save(&mut self, ui: &FormDesignerUi, choose: bool) -> bool {
-        let path = match (&self.surface.path, choose) {
-            (Some(p), false) => Some(p.clone()),
-            _ => ui.save_file("Phai form (*.phf)|*.phf", &format!("{}.phf", phai_form::snake(&self.surface.design.form.form.name))),
+        let had = self.s().path.clone();
+        let path = match (had, choose) {
+            (Some(p), false) => Some(p),
+            _ => {
+                let (name, _) = self.name();
+                ui.save_file("Phai form (*.phf)|*.phf", &name)
+            }
         };
         let Some(path) = path else { return false };
-        match self.surface.save(Some(path)) {
+        let saved = self.s().save(Some(path));
+        match saved {
             Ok(wrote) => {
                 let names: Vec<String> = wrote.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).collect();
                 ui.said.set_text(&tf("Saved {0}", &[&names.join(", ")]));
@@ -199,10 +228,11 @@ impl FormDesigner {
 
     /// Asked before the form goes (another opened, the window closed): saved, or not.
     fn may_leave(&mut self, ui: &FormDesignerUi) -> bool {
-        if !self.surface.design.dirty {
+        let (name, dirty) = self.name();
+        if !dirty {
             return true;
         }
-        match ui.message_box(&tf("Save changes to {0}?", &[&self.surface.design.form.form.name]), t("Form Designer"), MessageBoxButtons::YesNoCancel, MessageBoxIcon::Question) {
+        match ui.message_box(&tf("Save changes to {0}?", &[&name]), t("Form Designer"), MessageBoxButtons::YesNoCancel, MessageBoxIcon::Question) {
             DialogResult::Yes => self.save(ui, false),
             DialogResult::No => true,
             _ => false,
@@ -210,13 +240,14 @@ impl FormDesigner {
     }
 
     fn key(&mut self, ui: &FormDesignerUi, vk: u16, ctrl: bool, shift: bool) {
-        let did = self.surface.key(vk, ctrl, shift);
+        let did = self.s().key(vk, ctrl, shift);
         if let Some(words) = did.copy {
             crate::host::set_clipboard_text(&words);
         }
         if did.paste {
             let words = crate::host::clipboard_text();
-            if !self.surface.paste(&words).took {
+            let took = self.s().paste(&words).took;
+            if !took {
                 ui.said.set_text(t("The clipboard holds no controls."));
             }
         }
@@ -226,7 +257,19 @@ impl FormDesigner {
 
 impl FormDesignerEvents for FormDesigner {
     fn shown(&mut self, ui: &FormDesignerUi) {
+        // the text area becomes the design surface: drawn, pressed and dragged by design_surface.rs (Windows' IDE
+        // keeps its own canvas; there the text area shows the form's words)
+        #[cfg(not(windows))]
+        phai_ui::os::own::attach(ui.surface.hwnd(), Box::new(self.shared.clone()));
         self.fill_tools(ui);
+        // `PHAI_DESIGN_STEPS`: a person's steps, for pictures and for comparing what Linux and Windows save
+        if let Ok(steps) = std::env::var("PHAI_DESIGN_STEPS") {
+            let said = self.s().steps(&steps);
+            if let Err(e) = said {
+                println!("PHAI_DESIGN_STEPS: {e}");
+            }
+            self.prop = std::env::var("PHAI_DESIGN_PROP").ok().and_then(|k| design_props::rows(&self.s().design).iter().position(|r| r.key == k));
+        }
         self.after(ui);
     }
 
@@ -238,7 +281,7 @@ impl FormDesignerEvents for FormDesigner {
 
     fn new_form(&mut self, ui: &FormDesignerUi) {
         if self.may_leave(ui) {
-            self.surface = Surface::new(FormFile::new("MainWindow"), None);
+            *self.s() = Surface::new(FormFile::new("MainWindow"), None);
             self.prop = None;
             self.after(ui);
         }
@@ -251,7 +294,7 @@ impl FormDesignerEvents for FormDesigner {
         let Some(path) = ui.open_file("Phai form (*.phf)|*.phf") else { return };
         match Surface::open(path) {
             Ok(s) => {
-                self.surface = s;
+                *self.s() = s;
                 self.prop = None;
                 self.after(ui);
             }
@@ -272,12 +315,12 @@ impl FormDesignerEvents for FormDesigner {
     }
 
     fn undo(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.undo();
+        self.s().design.undo();
         self.after(ui);
     }
 
     fn redo(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.redo();
+        self.s().design.redo();
         self.after(ui);
     }
 
@@ -294,42 +337,51 @@ impl FormDesignerEvents for FormDesigner {
     }
 
     fn delete(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.delete_selected();
+        self.s().design.delete_selected();
         self.after(ui);
     }
 
     fn select_all(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.select_all();
+        self.s().design.select_all();
         self.after(ui);
     }
 
     fn zoom_in(&mut self, ui: &FormDesignerUi) {
-        self.surface.view = self.surface.view.zoomed(1);
+        self.s().zoom_by(1);
         self.after(ui);
     }
 
     fn zoom_out(&mut self, ui: &FormDesignerUi) {
-        self.surface.view = self.surface.view.zoomed(-1);
+        self.s().zoom_by(-1);
         self.after(ui);
     }
 
     fn zoom_reset(&mut self, ui: &FormDesignerUi) {
-        self.surface.view = self.surface.view.zoomed(0);
+        self.s().zoom_by(0);
         self.after(ui);
     }
 
     fn grid_toggle(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.snap_to_grid = !self.surface.design.snap_to_grid;
+        {
+            let mut s = self.s();
+            s.design.snap_to_grid = !s.design.snap_to_grid;
+        }
         self.after(ui);
     }
 
     fn snaplines_toggle(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.snaplines = !self.surface.design.snaplines;
+        {
+            let mut s = self.s();
+            s.design.snaplines = !s.design.snaplines;
+        }
         self.after(ui);
     }
 
     fn lock_toggle(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.locked = !self.surface.design.locked;
+        {
+            let mut s = self.s();
+            s.design.locked = !s.design.locked;
+        }
         self.after(ui);
     }
 
@@ -338,11 +390,12 @@ impl FormDesignerEvents for FormDesigner {
     }
 
     fn tool_chosen(&mut self, ui: &FormDesignerUi) {
-        self.surface.design.tool = match ui.tools.selected_index().and_then(|i| self.tools.get(i)) {
+        let chosen = ui.tools.selected_index();
+        self.s().design.tool = match chosen.and_then(|i| self.tools.get(i)) {
             Some(Tool::Kind(k)) => Some(*k),
             _ => None,
         };
-        let words = match self.surface.design.tool {
+        let words = match self.s().design.tool {
             Some(k) => tf("Draw a {0} on the form, or click to drop it.", &[&crate::tools::kind_label(k)]),
             None => String::new(),
         };
@@ -355,19 +408,21 @@ impl FormDesignerEvents for FormDesigner {
         let Some(Tool::Kind(k)) = ui.tools.selected_index().and_then(|i| self.tools.get(i)).copied() else { return };
         let m = phai_design::metrics::MARGIN;
         let (w, h) = k.default_size();
-        let d = &mut self.surface.design;
+        let mut g = self.s();
+        let d = &mut g.design;
         let mut at = (m, m);
         while d.form.control.iter().any(|c| c.bounds.is_some_and(|b| b[0] == at.0 && b[1] == at.1)) && at.1 < d.form.form.size[1] - h {
             at = (at.0 + d.grid * 4, at.1 + d.grid * 4);
         }
         d.add(k, [at.0, at.1, w, h]);
         d.tool = None;
+        drop(g);
         self.after(ui);
     }
 
     /// The surface did something (a press, a drag, a key while it has the keyboard).
     fn surface_changed(&mut self, ui: &FormDesignerUi) {
-        if self.surface.take_changed() {
+        if self.s().take_changed() {
             self.refresh(ui);
         }
     }

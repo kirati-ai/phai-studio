@@ -227,6 +227,21 @@ pub const SITE: &str = "https://phai-studio.monrak.net";
 /// The main window's name, Thai first (the owner, 2026-12-10: ชื่อไทยก่อน แล้วค่อยอังกฤษ).
 pub const STUDIO_TITLE: &str = concat!("สตูดิโอไผ่ · Phai Studio ", env!("CARGO_PKG_VERSION"));
 
+/// The Form Designer alone, `form` in it (a new form when none); a file that is no form: said, and ends with 1.
+fn design_main(form: Option<PathBuf>) {
+    let designer = match form {
+        Some(p) => match form_designer::FormDesigner::open(p) {
+            Ok(d) => d,
+            Err(e) => {
+                println!("{e}");
+                std::process::exit(1);
+            }
+        },
+        None => form_designer::FormDesigner::default(),
+    };
+    form_designer_ui::FormDesignerUi::run(designer);
+}
+
 fn main() {
     #[cfg(all(windows, debug_assertions))]
     report_crashes();
@@ -243,6 +258,12 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("gen") {
         gen::main(&args[2..]);
+    }
+    // `--design [FORM.phf]`: the Form Designer alone, on every system (docs/studio-on-linux.md, step 4; on Linux
+    // `phai-studio FORM.phf` too); a new form when none is named
+    if let Some(i) = args.iter().position(|a| a == "--design") {
+        design_main(args.get(i + 1).filter(|a| !a.starts_with("--")).map(PathBuf::from));
+        return;
     }
     // `--words LANG <form.phf | folder>...`: a form for Phai OS's string table in LANG written
     // whole beside it, for a person to fill in (gen.rs, docs/phaiform.md "ตารางคำ")
@@ -387,21 +408,9 @@ fn main() {
             }
             return;
         }
-        // `FORM.phf` (or `--design [FORM.phf]`): the Form Designer, the form in it (docs/studio-on-linux.md, step 4);
-        // a new form when none is named
-        let form_arg = args.iter().skip(1).find(|a| !a.starts_with("--") && a.to_ascii_lowercase().ends_with(".phf")).cloned();
-        if form_arg.is_some() || args.iter().any(|a| a == "--design") {
-            let designer = match form_arg.map(PathBuf::from) {
-                Some(p) => match form_designer::FormDesigner::open(p) {
-                    Ok(d) => d,
-                    Err(e) => {
-                        println!("{e}");
-                        std::process::exit(1);
-                    }
-                },
-                None => form_designer::FormDesigner::default(),
-            };
-            form_designer_ui::FormDesignerUi::run(designer);
+        // `FORM.phf`: the Form Designer, the form in it (docs/studio-on-linux.md, step 4)
+        if let Some(form) = args.iter().skip(1).find(|a| !a.starts_with("--") && a.to_ascii_lowercase().ends_with(".phf")) {
+            design_main(Some(PathBuf::from(form)));
             return;
         }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the

@@ -866,6 +866,10 @@ pub fn moved_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i3
         match form.owned_rect(area, prog.live(), &id) {
             Some((r, o)) => {
                 let did = o.lock().drag(s, r, x, y);
+                // what a drag changes, its program hears (Studio's design surface: a control moved)
+                if did.changed {
+                    prog.typed(&id);
+                }
                 return did.took | moved(prog, area, x, y);
             }
             None => {
@@ -1720,7 +1724,10 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     if !down && left {
         if let Some(id) = OWN_DRAG.with(|d| d.borrow_mut().take()) {
             if let Some(o) = prog.live().owned.get(&id).cloned() {
-                o.lock().release();
+                let did = o.lock().release_did();
+                if did.changed {
+                    prog.typed(&id);
+                }
             }
             return true;
         }
@@ -4382,6 +4389,8 @@ mod tests {
         struct Fake {
             heard: Arc<Mutex<Vec<String>>>,
             words: String,
+            /// What a drag and a let go do change it (Studio's design surface: a control moved, one drawn)
+            moves: bool,
         }
         impl Own for Fake {
             fn draw(&mut self, _: &mut dyn Painter, r: Rect, look: &OwnLook) {
@@ -4406,7 +4415,10 @@ mod tests {
             }
             fn drag(&mut self, _: &mut dyn Painter, _: Rect, x: i32, _: i32) -> OwnDid {
                 self.heard.lock().unwrap().push(format!("drag {x}"));
-                OwnDid::took()
+                if self.moves { OwnDid::changed() } else { OwnDid::took() }
+            }
+            fn release_did(&mut self) -> OwnDid {
+                OwnDid { changed: self.moves, ..OwnDid::default() }
             }
             fn wheel(&mut self, _: Rect, lines: i32, _: bool) -> OwnDid {
                 self.heard.lock().unwrap().push(format!("wheel {lines}"));
@@ -4447,7 +4459,7 @@ mod tests {
         }
         let heard = Arc::new(Mutex::new(Vec::new()));
         let mut live = Live::default();
-        live.owned.insert("code".into(), Owned::new(Box::new(Fake { heard: heard.clone(), words: String::new() })));
+        live.owned.insert("code".into(), Owned::new(Box::new(Fake { heard: heard.clone(), words: String::new(), moves: false })));
         let mut p = P(live, vec![]);
         let area = Rect::new(0, 0, 400, 200);
         let mut s = Measuring;
@@ -4487,5 +4499,12 @@ mod tests {
             assert!(h.iter().any(|x| x == want), "{want}: {h:?}");
         }
         assert!(!h.iter().any(|x| x == "drag 95"), "let go: no more drag: {h:?}");
+        // a control a drag and a let go change: its program hears both
+        p.0.owned.insert("code".into(), Owned::new(Box::new(Fake { heard: heard.clone(), words: String::new(), moves: true })));
+        p.1.clear();
+        press(&mut p, &mut s, area, 40, 20, phai_input::BTN_LEFT as u32, true);
+        moved_with(&mut p, &mut s, area, 60, 20);
+        press(&mut p, &mut s, area, 60, 20, phai_input::BTN_LEFT as u32, false);
+        assert_eq!(p.1, ["code", "code"], "the drag and the let go");
     }
 }
