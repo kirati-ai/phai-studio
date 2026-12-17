@@ -91,6 +91,8 @@ const NONE: u32 = u32::MAX;
 struct Slot {
     gen: u32,
     mark: bool,
+    /// When the cell was made ([`Heap::serial`] then): what a nested run must not free.
+    born: u64,
     cell: Cell,
 }
 
@@ -127,6 +129,10 @@ pub struct Heap {
     pub stats: GcStats,
     /// The most bytes the live cells may hold (about); `None`: no limit.
     pub limit_bytes: Option<usize>,
+    /// Cells made so far: the next cell's birth.
+    serial: u64,
+    /// The births at which the running nested runs began (innermost last): see [`Heap::enter_nested`].
+    nested: Vec<u64>,
 }
 
 impl Default for Heap {
@@ -148,6 +154,8 @@ impl Heap {
             atoms: HashMap::new(),
             stats: GcStats::default(),
             limit_bytes: None,
+            serial: 0,
+            nested: Vec::new(),
         }
     }
 
@@ -163,11 +171,14 @@ impl Heap {
             };
             slot.cell = cell;
             slot.mark = false;
+            slot.born = self.serial;
+            self.serial += 1;
             return Handle { index, gen: slot.gen };
         }
         let index = self.slots.len() as u32;
         assert!(index != NONE, "heap full: 2^32 - 1 cells");
-        self.slots.push(Slot { gen: 0, mark: false, cell });
+        self.slots.push(Slot { gen: 0, mark: false, born: self.serial, cell });
+        self.serial += 1;
         Handle { index, gen: 0 }
     }
 
@@ -202,6 +213,12 @@ impl Heap {
             || self.limit_bytes.is_some_and(|l| self.since_bytes + self.stats.live_bytes > l)
     }
 
+    /// Whether what one built-in call has made (it cannot collect midway) has taken the heap
+    /// past twice its limit: the run is stopped as if out of memory.
+    pub(crate) fn far_past_limit(&self) -> bool {
+        self.limit_bytes.is_some_and(|l| self.since_bytes + self.stats.live_bytes > l.saturating_mul(2))
+    }
+
     /// Whether what is alive after the last collection is past [`Heap::limit_bytes`].
     pub fn over_limit(&self) -> bool {
         self.limit_bytes.is_some_and(|l| self.stats.live_bytes > l)
@@ -234,9 +251,30 @@ impl Heap {
         }
     }
 
+    /// A run of the loop begins that Rust code below it waits on (a built-in calling back into
+    /// JS, a getter, a generator resumed by `next()`): until [`Heap::leave_nested`], no cell
+    /// made before now is freed. Whatever that Rust code holds in its locals (a new array that
+    /// `map` fills, the operands of `+` while `valueOf` runs) was got before the run began, so
+    /// it stays alive without each place rooting it; what the run itself makes is collected as
+    /// always, so a long callback loop does not grow.
+    pub(crate) fn enter_nested(&mut self) {
+        self.nested.push(self.serial);
+    }
+
+    pub(crate) fn leave_nested(&mut self) {
+        self.nested.pop();
+    }
+
     /// Collects everything not reachable from the persistent roots, `extra`, and what `more` pushes.
     pub fn collect(&mut self, extra: &[Value], more: &mut dyn FnMut(&mut Vec<Handle>)) {
         let mut work: Vec<Handle> = Vec::new();
+        if let Some(&before) = self.nested.last() {
+            for (i, slot) in self.slots.iter().enumerate() {
+                if slot.born < before && !matches!(slot.cell, Cell::Free(_)) {
+                    work.push(Handle { index: i as u32, gen: slot.gen });
+                }
+            }
+        }
         for v in self.roots.iter().flatten().chain(extra.iter()) {
             v.trace(&mut work);
         }

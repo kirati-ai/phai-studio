@@ -105,6 +105,8 @@ const DENSE_GAP: usize = 64;
 /// What kind of object: ordinary, or an exotic kind with internal slots of its own.
 pub enum ObjectKind {
     Ordinary,
+    /// An arguments object (10.4.4; unmapped: ordinary, but `Object.prototype.toString` names it).
+    Arguments,
     /// An Array exotic object (10.4.2): its "length" lives here, not among the properties.
     Array {
         length: u32,
@@ -139,6 +141,11 @@ pub enum ObjectKind {
     Promise(crate::builtins::promise::PromiseData),
     /// A built-in function holding values (resolving functions, capability executors).
     Closure(crate::builtins::promise::Closure),
+    /// A Proxy exotic object (10.5).
+    Proxy(super::proxy::ProxyData),
+    /// An Iterator Helper (27.1.2.1) and a wrapped iterator of Iterator.from ([[Iterated]]).
+    IteratorHelper(Box<crate::builtins::iterator::Helper>),
+    IterWrap(ObjRef),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -217,6 +224,9 @@ impl ObjectData {
             ObjectKind::Map(d) | ObjectKind::Set(d) => d.trace(out),
             ObjectKind::CollectionIter(i) => i.trace(out),
             ObjectKind::Promise(p) => p.trace(out),
+            ObjectKind::Proxy(p) => p.trace(out),
+            ObjectKind::IteratorHelper(h) => h.trace(out),
+            ObjectKind::IterWrap(r) => out.push(r.0),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {
                     v.trace(out);

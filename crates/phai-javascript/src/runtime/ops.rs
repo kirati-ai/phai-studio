@@ -56,6 +56,19 @@ impl PropertyDescriptor {
         self.value.is_some() || self.writable.is_some()
     }
 
+    /// CompletePropertyDescriptor (6.2.6.6).
+    pub fn complete(&mut self) {
+        if self.is_generic() || self.is_data() {
+            self.value.get_or_insert(Value::Undefined);
+            self.writable.get_or_insert(false);
+        } else {
+            self.get.get_or_insert(Value::Undefined);
+            self.set.get_or_insert(Value::Undefined);
+        }
+        self.enumerable.get_or_insert(false);
+        self.configurable.get_or_insert(false);
+    }
+
     /// IsGenericDescriptor (6.2.6.3).
     pub fn is_generic(&self) -> bool {
         !self.is_accessor() && !self.is_data()
@@ -83,11 +96,17 @@ impl Agent {
 
     /// OrdinaryGetPrototypeOf (10.1.1.1).
     pub fn get_prototype_of(&mut self, o: ObjRef) -> JsResult<Option<ObjRef>> {
+        if self.is_proxy(o) {
+            return self.proxy_get_prototype_of(o);
+        }
         Ok(self.heap.obj(o).proto)
     }
 
     /// OrdinarySetPrototypeOf (10.1.2.1).
     pub fn set_prototype_of(&mut self, o: ObjRef, v: Option<ObjRef>) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_set_prototype_of(o, v);
+        }
         let current = self.heap.obj(o).proto;
         if v == current {
             return Ok(true);
@@ -95,12 +114,14 @@ impl Agent {
         if !self.heap.obj(o).extensible {
             return Ok(false);
         }
-        // No cycles: walk from v; every object on the chain is ordinary so far (a Proxy, จ6,
-        // stops the walk as step 8.c.i says).
+        // No cycles: walk from v; a Proxy stops the walk (step 8.c.i).
         let mut p = v;
         while let Some(x) = p {
             if x == o {
                 return Ok(false);
+            }
+            if self.is_proxy(x) {
+                break;
             }
             p = self.heap.obj(x).proto;
         }
@@ -110,11 +131,17 @@ impl Agent {
 
     /// OrdinaryIsExtensible (10.1.3.1).
     pub fn is_extensible(&mut self, o: ObjRef) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_is_extensible(o);
+        }
         Ok(self.heap.obj(o).extensible)
     }
 
     /// OrdinaryPreventExtensions (10.1.4.1).
     pub fn prevent_extensions(&mut self, o: ObjRef) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_prevent_extensions(o);
+        }
         self.heap.obj_mut(o).extensible = false;
         Ok(true)
     }
@@ -123,6 +150,9 @@ impl Agent {
 
     /// [[GetOwnProperty]]: OrdinaryGetOwnProperty (10.1.5.1); an Array's "length" (10.4.2).
     pub fn get_own_property(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<Option<PropertyDescriptor>> {
+        if self.is_proxy(o) {
+            return self.proxy_get_own_property(o, key);
+        }
         Ok(self.own_property(o, key))
     }
 
@@ -158,6 +188,9 @@ impl Agent {
 
     /// [[DefineOwnProperty]]: OrdinaryDefineOwnProperty (10.1.6.1), or an Array's (10.4.2.1).
     pub fn define_own_property(&mut self, o: ObjRef, key: PropertyKey, desc: PropertyDescriptor) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_define_own_property(o, key, desc);
+        }
         // 10.4.3.2: a String object's own code units take only compatible descriptors.
         if let Some(cur) = self.string_own_property(o, key) {
             let extensible = self.heap.obj(o).extensible;
@@ -363,6 +396,9 @@ impl Agent {
     pub fn has_property(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<bool> {
         let mut at = Some(o);
         while let Some(x) = at {
+            if self.is_proxy(x) {
+                return self.proxy_has(x, key);
+            }
             if self.own_property(x, key).is_some() {
                 return Ok(true);
             }
@@ -375,6 +411,9 @@ impl Agent {
     pub fn get(&mut self, o: ObjRef, key: PropertyKey, receiver: Value) -> JsResult<Value> {
         let mut at = Some(o);
         while let Some(x) = at {
+            if self.is_proxy(x) {
+                return self.proxy_get(x, key, receiver);
+            }
             if let Some(d) = self.own_property(x, key) {
                 if d.is_data() {
                     return Ok(d.value.unwrap_or(Value::Undefined));
@@ -393,6 +432,9 @@ impl Agent {
     pub fn set(&mut self, o: ObjRef, key: PropertyKey, v: Value, receiver: Value) -> JsResult<bool> {
         let mut at = o;
         let own = loop {
+            if self.is_proxy(at) {
+                return self.proxy_set(at, key, v, receiver);
+            }
             if let Some(d) = self.own_property(at, key) {
                 break d;
             }
@@ -425,6 +467,9 @@ impl Agent {
 
     /// OrdinaryDelete (10.1.10.1).
     pub fn delete(&mut self, o: ObjRef, key: PropertyKey) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_delete(o, key);
+        }
         let Some(d) = self.own_property(o, key) else { return Ok(true) };
         if d.configurable == Some(true) {
             self.heap.own_remove(o, key);
@@ -436,6 +481,9 @@ impl Agent {
     /// OrdinaryOwnPropertyKeys (10.1.11.1): indices ascending, strings then symbols in the
     /// order they were made. An Array's "length" was made with it, so it is the first string.
     pub fn own_property_keys(&mut self, o: ObjRef) -> JsResult<Vec<PropertyKey>> {
+        if self.is_proxy(o) {
+            return self.proxy_own_keys(o);
+        }
         let (mut keys, strings, symbols) = self.heap.own_keys_raw(o);
         if let ObjectKind::Array { .. } = self.heap.obj(o).kind {
             keys.push(self.names.length);

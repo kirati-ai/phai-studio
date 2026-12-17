@@ -722,3 +722,22 @@ fn bigint_values() {
     let proto = a.get_prototype_of(e.as_object().unwrap()).unwrap();
     assert_eq!(proto, Some(a.intrinsics.range_error_prototype));
 }
+
+#[test]
+fn garbage_made_inside_callbacks_is_collected() {
+    // A built-in calling back into JS keeps what was alive before (its locals may hold it),
+    // but what the callbacks make is collected as always: under an 8 MB limit, callbacks that
+    // make several times the limit in all still run to the end, and so does garbage between host calls.
+    let mut a = Agent::new();
+    a.heap.limit_bytes = Some(8 << 20);
+    let src = "var n = 0; [1, 2, 3, 4].forEach(function () { for (var i = 0; i < 25000; i++) { var x = { a: [i, i], b: 'k' + i }; n++ } }); n";
+    match a.eval_script(src) {
+        Ok(Value::Number(n)) => assert_eq!(n, 100_000.0),
+        Ok(_) => panic!("not a number"),
+        Err(e) => panic!("stopped: {e:?}"),
+    }
+    assert!(a.heap.stats.collections > 0, "the callbacks' garbage was collected");
+    for _ in 0..2 {
+        assert!(a.eval_script("for (var i = 0; i < 25000; i++) { var x = { a: [i, i], b: 'k' + i } }").is_ok());
+    }
+}

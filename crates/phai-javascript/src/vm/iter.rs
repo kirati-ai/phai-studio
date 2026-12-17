@@ -24,6 +24,11 @@ impl Agent {
         if !self.is_callable(method) {
             return Err(self.type_error("object is not iterable"));
         }
+        self.get_iterator_from_method(v, method)
+    }
+
+    /// GetIteratorFromMethod (7.4.2) as a record object.
+    pub(crate) fn get_iterator_from_method(&mut self, v: Value, method: Value) -> JsResult<ObjRef> {
         let iterator = self.call(method, v, &[])?;
         if !matches!(iterator, Value::Object(_)) {
             return Err(self.type_error("Result of the Symbol.iterator method is not an object"));
@@ -82,6 +87,33 @@ impl Agent {
             },
             _ => None,
         }
+    }
+
+    /// An Iterator Record (7.4.1) as an object: GetIteratorDirect's (27.1.3.2.x) when `next`
+    /// was read from the iterator.
+    pub(crate) fn new_iter_record(&mut self, iterator: Value, next: Value) -> ObjRef {
+        self.new_object_of(None, ObjectKind::IterRecord(IterRecord { iterator, next, done: false }))
+    }
+
+    /// IteratorStep (7.4.9): whether there was a result that is not done (its value unread).
+    pub(crate) fn iterator_step(&mut self, r: ObjRef) -> JsResult<bool> {
+        let (iterator, next, done) = self.record(r);
+        if done {
+            return Ok(false);
+        }
+        let result = (|| {
+            let res = self.call(next, iterator, &[])?;
+            let Value::Object(res) = res else {
+                return Err(self.type_error("Iterator result is not an object"));
+            };
+            let kd = self.heap.key("done");
+            let d = self.get_prop(res, kd)?;
+            Ok(!self.to_boolean(d))
+        })();
+        if !matches!(result, Ok(true)) {
+            self.set_done(r);
+        }
+        result
     }
 
     /// IteratorStepValue (7.4.10): the next value, or `None` when done. Any error marks the

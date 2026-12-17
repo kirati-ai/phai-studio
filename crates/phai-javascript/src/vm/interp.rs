@@ -774,7 +774,7 @@ impl Agent {
     /// CreateUnmappedArgumentsObject (10.4.4.6). (The mapped object of sloppy functions with
     /// simple parameters is step 5 of docs/j2.md.)
     fn create_unmapped_arguments(&mut self, f: ObjRef, args: &[Value], strict: bool) -> ObjRef {
-        let o = self.new_plain_object();
+        let o = self.new_object_of(Some(self.intrinsics.object_prototype), ObjectKind::Arguments);
         let kl = self.names.length;
         self.heap.own_put(o, kl, Attrs::data(true, false, true), PropValue::Data(Value::Number(args.len() as f64)));
         for (i, v) in args.iter().enumerate() {
@@ -1036,8 +1036,23 @@ impl Agent {
 
     // ------------------------------------------------------------------ the loop
 
-    /// Runs until the frame at depth `base` returns (its value) or throws past it.
+    /// Runs until the frame at depth `base` returns (its value) or throws past it. With frames
+    /// below (`base > 0`) Rust code called from a script waits on this run, holding values
+    /// in its locals: nothing made before it may be freed until it ends (`Heap::enter_nested`).
+    /// So is a run that a built-in called from Rust starts (`native_depth` counts each call
+    /// that came through `Agent::call`: two or more is a built-in below). A run the host or
+    /// the job queue starts on an empty stack is not nested: they root what they keep.
     pub(crate) fn run(&mut self, base: usize) -> JsResult<Value> {
+        if base == 0 && self.native_depth < 2 {
+            return self.run_loop(base);
+        }
+        self.heap.enter_nested();
+        let r = self.run_loop(base);
+        self.heap.leave_nested();
+        r
+    }
+
+    fn run_loop(&mut self, base: usize) -> JsResult<Value> {
         loop {
             match self.exec(base) {
                 Ok(v) => return Ok(v),
@@ -1555,6 +1570,23 @@ impl Agent {
         self.frame_mut().pc -= 1;
         let g = self.frame().generator.expect("yield* runs in a generator");
         Ok(self.suspend(g, GenState::SuspendedYield, inner, true, base))
+    }
+
+    /// A step of a long loop inside a built-in: counted against the step budget, and stopped
+    /// if what it made has taken the heap far past its limit (no collection runs inside it).
+    pub(crate) fn native_step(&mut self) -> JsResult<()> {
+        if let Some(b) = self.vm.step_budget.as_mut() {
+            if *b == 0 {
+                self.vm.aborting = true;
+                return Err(self.range_error("the script ran out of steps"));
+            }
+            *b -= 1;
+        }
+        if self.heap.far_past_limit() {
+            self.vm.aborting = true;
+            return Err(self.range_error("out of memory"));
+        }
+        Ok(())
     }
 
     /// A step for the budget, and a safe point for the collector.
@@ -2326,11 +2358,12 @@ impl Agent {
 
                 // ---- calls
                 Op::Call(n) => {
+                    // A safe point before the callee and the arguments leave the stack (rooted).
+                    self.safe_point()?;
                     let at = self.vm.stack.len() - n as usize;
                     let args = self.vm.stack.split_off(at);
                     let this = self.pop();
                     let f = self.pop();
-                    self.safe_point()?;
                     match f {
                         Value::Object(o) if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) => {
                             self.enter_function(o, this, args, Value::Undefined, None)?;
@@ -2345,11 +2378,12 @@ impl Agent {
                     }
                 }
                 Op::CallEval(n) => {
+                    // A safe point before the callee and the arguments leave the stack (rooted).
+                    self.safe_point()?;
                     let at = self.vm.stack.len() - n as usize;
                     let args = self.vm.stack.split_off(at);
                     let this = self.pop();
                     let f = self.pop();
-                    self.safe_point()?;
                     if matches!(f, Value::Object(o) if o == self.intrinsics.eval) {
                         let x = args.first().copied().unwrap_or(Value::Undefined);
                         let strict = self.frame().code.strict;
@@ -2371,10 +2405,11 @@ impl Agent {
                     }
                 }
                 Op::New(n) => {
+                    // A safe point before the callee and the arguments leave the stack (rooted).
+                    self.safe_point()?;
                     let at = self.vm.stack.len() - n as usize;
                     let args = self.vm.stack.split_off(at);
                     let f = self.pop();
-                    self.safe_point()?;
                     if !self.is_constructor(f) {
                         return Err(self.type_error("not a constructor"));
                     }
@@ -2388,6 +2423,7 @@ impl Agent {
                     }
                 }
                 Op::CallSpread | Op::NewSpread => {
+                    self.safe_point()?;
                     let Value::Object(arr) = self.pop() else { unreachable!() };
                     let n = self.array_length(arr);
                     let mut args = Vec::with_capacity(n as usize);
@@ -2396,7 +2432,6 @@ impl Agent {
                     }
                     let this = if op == Op::CallSpread { self.pop() } else { Value::Undefined };
                     let f = self.pop();
-                    self.safe_point()?;
                     if op == Op::CallSpread {
                         match f {
                             Value::Object(o) if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) => {

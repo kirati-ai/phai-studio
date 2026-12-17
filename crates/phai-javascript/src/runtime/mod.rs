@@ -16,6 +16,7 @@ pub mod gc;
 pub mod number;
 pub mod object;
 pub mod ops;
+pub mod proxy;
 pub mod shape;
 pub mod string;
 pub mod value;

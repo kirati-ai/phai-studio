@@ -6,6 +6,12 @@
 mod math;
 mod primitive;
 pub mod promise;
+mod array;
+mod string;
+mod json;
+mod proxy;
+mod object;
+pub mod iterator;
 mod reflect;
 pub mod collections;
 
@@ -440,17 +446,19 @@ fn object_proto_property_is_enumerable(agent: &mut Agent, this: Value, args: &[V
 }
 
 /// Object.prototype.toString (20.1.3.6).
-fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+pub(crate) fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let builtin = match this {
         Value::Undefined => return Ok(agent.string("[object Undefined]")),
         Value::Null => return Ok(agent.string("[object Null]")),
         Value::String(_) => "String",
         Value::Number(_) => "Number",
         Value::Bool(_) => "Boolean",
+        // The builtinTag of 20.1.3.6, in its order.
+        v if array::is_array(agent, v)? => "Array",
+        Value::Object(o) if matches!(agent.heap.obj(o).kind, ObjectKind::Arguments) => "Arguments",
+        v if agent.is_callable(v) => "Function",
         Value::Object(o) => match agent.heap.obj(o).kind {
-            ObjectKind::Array { .. } => "Array",
             ObjectKind::Error => "Error",
-            ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_) => "Function",
             ObjectKind::Primitive(Value::String(_)) => "String",
             ObjectKind::Primitive(Value::Number(_)) => "Number",
             ObjectKind::Primitive(Value::Bool(_)) => "Boolean",
@@ -466,6 +474,13 @@ fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option
         _ => builtin.to_string(),
     };
     Ok(agent.string(&format!("[object {tag}]")))
+}
+
+/// Object.prototype.toLocaleString (20.1.3.5): Invoke(this, "toString").
+fn object_proto_to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let kt = agent.names.to_string;
+    let f = agent.get_v(this, kt)?;
+    agent.call(f, this, &[])
 }
 
 fn object_proto_value_of(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -556,138 +571,6 @@ fn string_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) 
     }
 }
 
-// ---------------------------------------------------------------------------- Array (23.1)
-
-fn array_ctor(agent: &mut Agent, _: Value, args: &[Value], _nt: Option<ObjRef>) -> JsResult<Value> {
-    if args.len() == 1 {
-        if let Value::Number(n) = args[0] {
-            if n < 0.0 || n > u32::MAX as f64 || n.fract() != 0.0 {
-                return Err(agent.range_error("Invalid array length"));
-            }
-            return Ok(Value::Object(agent.array_create(n, None)?));
-        }
-    }
-    Ok(Value::Object(agent.create_array_from_list(args)))
-}
-
-fn array_is_array(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    Ok(Value::Bool(matches!(arg(args, 0), Value::Object(o) if agent.heap.obj(o).kind_is_array())))
-}
-
-fn array_proto_push(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let o = agent.to_object(this)?;
-    let mut len = agent.length_of_array_like(o)?;
-    if len + args.len() as f64 > 9007199254740991.0 {
-        return Err(agent.type_error("Pushing past the largest array-like length"));
-    }
-    for v in args {
-        let k = agent.to_property_key(Value::Number(len))?;
-        agent.set_prop(o, k, *v, true)?;
-        len += 1.0;
-    }
-    let kl = agent.names.length;
-    agent.set_prop(o, kl, Value::Number(len), true)?;
-    Ok(Value::Number(len))
-}
-
-fn array_proto_join(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let o = agent.to_object(this)?;
-    let len = agent.length_of_array_like(o)?;
-    let sep = match arg(args, 0) {
-        Value::Undefined => ",".to_string(),
-        v => {
-            let s = agent.to_string(v)?;
-            agent.heap.to_rust_string(s)
-        }
-    };
-    let mut out: Vec<u16> = Vec::new();
-    let sep16: Vec<u16> = sep.encode_utf16().collect();
-    let mut i = 0.0;
-    while i < len {
-        if i > 0.0 {
-            out.extend_from_slice(&sep16);
-        }
-        let k = agent.to_property_key(Value::Number(i))?;
-        let e = agent.get_prop(o, k)?;
-        if !e.is_nullish() {
-            let s = agent.to_string(e)?;
-            out.extend(agent.heap.units_of(s).iter());
-        }
-        if out.len() > (1 << 30) {
-            return Err(agent.range_error("Invalid string length"));
-        }
-        i += 1.0;
-    }
-    Ok(Value::String(agent.heap.alloc_units(&out)))
-}
-
-fn array_proto_map(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let o = agent.to_object(this)?;
-    let len = agent.length_of_array_like(o)?;
-    let f = arg(args, 0);
-    if !agent.is_callable(f) {
-        return Err(agent.type_error("Array.prototype.map: callback is not a function"));
-    }
-    let a = agent.array_create(len, None)?;
-    let mut i = 0.0;
-    while i < len {
-        let k = agent.to_property_key(Value::Number(i))?;
-        if agent.has_property(o, k)? {
-            let v = agent.get_prop(o, k)?;
-            let r = agent.call(f, arg(args, 1), &[v, Value::Number(i), Value::Object(o)])?;
-            agent.create_data_property_or_throw(a, k, r)?;
-        }
-        i += 1.0;
-    }
-    Ok(Value::Object(a))
-}
-
-fn array_proto_for_each(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let o = agent.to_object(this)?;
-    let len = agent.length_of_array_like(o)?;
-    let f = arg(args, 0);
-    if !agent.is_callable(f) {
-        return Err(agent.type_error("Array.prototype.forEach: callback is not a function"));
-    }
-    let mut i = 0.0;
-    while i < len {
-        let k = agent.to_property_key(Value::Number(i))?;
-        if agent.has_property(o, k)? {
-            let v = agent.get_prop(o, k)?;
-            agent.call(f, arg(args, 1), &[v, Value::Number(i), Value::Object(o)])?;
-        }
-        i += 1.0;
-    }
-    Ok(Value::Undefined)
-}
-
-fn array_proto_index_of(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let o = agent.to_object(this)?;
-    let len = agent.length_of_array_like(o)?;
-    if len == 0.0 {
-        return Ok(Value::Number(-1.0));
-    }
-    let mut n = agent.to_integer_or_infinity(arg(args, 1))?;
-    if n == f64::INFINITY {
-        return Ok(Value::Number(-1.0));
-    }
-    if n < 0.0 {
-        n = (len + n).max(0.0);
-    }
-    let target = arg(args, 0);
-    while n < len {
-        let k = agent.to_property_key(Value::Number(n))?;
-        if agent.has_property(o, k)? {
-            let v = agent.get_prop(o, k)?;
-            if agent.is_strictly_equal(v, target) {
-                return Ok(Value::Number(n));
-            }
-        }
-        n += 1.0;
-    }
-    Ok(Value::Number(-1.0))
-}
-
 // ---------------------------------------------------------------------------- iterators
 
 fn array_proto_values(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -763,61 +646,6 @@ fn symbol_proto_value_of(agent: &mut Agent, this: Value, _: &[Value], _: Option<
 fn symbol_proto_description(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let s = this_symbol(agent, this)?;
     Ok(agent.heap.symbol(s).description.map(Value::String).unwrap_or(Value::Undefined))
-}
-
-// ---------------------------------------------------------------------------- JSON (25.5)
-
-/// QuoteJSONString (25.5.2.3).
-fn quote_json(units: &[u16]) -> Vec<u16> {
-    let mut out = vec![b'"' as u16];
-    let mut i = 0;
-    while i < units.len() {
-        let c = units[i];
-        let esc: Option<&str> = match c {
-            0x08 => Some("\\b"),
-            0x09 => Some("\\t"),
-            0x0A => Some("\\n"),
-            0x0C => Some("\\f"),
-            0x0D => Some("\\r"),
-            0x22 => Some("\\\""),
-            0x5C => Some("\\\\"),
-            _ => None,
-        };
-        if let Some(e) = esc {
-            out.extend(e.encode_utf16());
-        } else if c < 0x20 {
-            out.extend(format!("\\u{c:04x}").encode_utf16());
-        } else if (0xD800..0xDC00).contains(&c) && i + 1 < units.len() && (0xDC00..0xE000).contains(&units[i + 1]) {
-            out.push(c);
-            out.push(units[i + 1]);
-            i += 1;
-        } else if (0xD800..0xE000).contains(&c) {
-            out.extend(format!("\\u{c:04x}").encode_utf16());
-        } else {
-            out.push(c);
-        }
-        i += 1;
-    }
-    out.push(b'"' as u16);
-    out
-}
-
-/// JSON.stringify of primitives (objects are จ3's: they give undefined here, said by a TypeError).
-fn json_stringify(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    match arg(args, 0) {
-        Value::String(s) => {
-            let u: Vec<u16> = agent.heap.units_of(s).iter().collect();
-            let q = quote_json(&u);
-            Ok(Value::String(agent.heap.alloc_units(&q)))
-        }
-        Value::Null => Ok(agent.string("null")),
-        Value::Bool(b) => Ok(agent.string(if b { "true" } else { "false" })),
-        Value::Number(n) if n.is_finite() => Ok(Value::String(agent.to_string(Value::Number(n))?)),
-        Value::Number(_) => Ok(agent.string("null")),
-        Value::BigInt(_) => Err(agent.type_error("Do not know how to serialize a BigInt")),
-        Value::Object(_) => Err(agent.type_error("JSON.stringify of objects is not there yet (จ3)")),
-        _ => Ok(Value::Undefined),
-    }
 }
 
 // ---------------------------------------------------------------------------- install
@@ -1082,6 +910,7 @@ pub fn install(agent: &mut Agent) {
         ("isPrototypeOf", object_proto_is_prototype_of, 1),
         ("propertyIsEnumerable", object_proto_property_is_enumerable, 1),
         ("toString", object_proto_to_string, 0),
+        ("toLocaleString", object_proto_to_locale_string, 0),
         ("valueOf", object_proto_value_of, 0),
     ] {
         agent.define_builtin(i_op, name, f, len);
@@ -1122,25 +951,15 @@ pub fn install(agent: &mut Agent) {
     let string = agent.new_native_function(string_ctor, "String", 1, true);
     let sp = agent.intrinsics.string_prototype;
     agent.link_constructor(string, sp);
+    string::install(agent, string);
     agent.define_value(g, "String", Value::Object(string), wc);
-    let array = agent.new_native_function(array_ctor, "Array", 1, true);
+    array::install(agent, g);
     let ap = agent.intrinsics.array_prototype;
-    agent.link_constructor(array, ap);
-    agent.define_builtin(array, "isArray", array_is_array, 1);
-    for (name, f, len) in [
-        ("push", array_proto_push as NativeFn, 1),
-        ("join", array_proto_join, 1),
-        ("map", array_proto_map, 1),
-        ("forEach", array_proto_for_each, 1),
-        ("indexOf", array_proto_index_of, 1),
-    ] {
-        agent.define_builtin(ap, name, f, len);
-    }
-    agent.define_value(g, "Array", Value::Object(array), wc);
     // Iterators (27.1.4, 23.1.5, 22.1.5)
     let ip = agent.new_plain_object();
     agent.intrinsics.iterator_prototype = ip;
     collections::install(agent, g);
+    iterator::install(agent, g);
     let sym_it = PropertyKey::Symbol(agent.symbols.iterator);
     let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
     let f = agent.new_native_function(iterator_proto_iterator, "[Symbol.iterator]", 0, false);
@@ -1198,7 +1017,7 @@ pub fn install(agent: &mut Agent) {
     agent.heap.own_put(syp, tag, Attrs::data(false, false, true), PropValue::Data(t));
     agent.define_value(g, "Symbol", Value::Object(symbol), wc);
 
-    let json = agent.new_plain_object();
-    agent.define_builtin(json, "stringify", json_stringify, 3);
-    agent.define_value(g, "JSON", Value::Object(json), wc);
+    json::install(agent, g);
+    proxy::install(agent, g);
+    object::install(agent, g);
 }

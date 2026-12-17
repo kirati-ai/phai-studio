@@ -414,3 +414,150 @@ fn parse_int_every_radix() {
     assert_eq!(run("var out = []; for (var r = 2; r <= 36; r++) out.push(parseInt('10', r)); out.join()"), (2..=36).map(|r| r.to_string()).collect::<Vec<_>>().join(","));
     assert_eq!(run("[parseInt('zz', 36), parseInt('ZZ', 36), parseInt('3333', 4), parseInt('vv', 32), parseInt('121', 3)].join()"), "1295,1295,255,1023,16");
 }
+
+#[test]
+fn native_temporaries_survive_collection() {
+    // map's new array, Map's new map, a promise list: held only by Rust while a callback runs.
+    let churn = "function churn() { var x; for (var j = 0; j < 3000; j++) x = { a: [j, j], b: 'k' + j }; return x }";
+    assert_eq!(run(&format!("{churn} var r = [1, 2, 3, 4, 5, 6, 7, 8].map(function (v) {{ churn(); return {{ v: v }} }}); r.map(function (o) {{ return o.v }}).join()")), "1,2,3,4,5,6,7,8");
+    assert_eq!(run(&format!("{churn} var m = new Map((function* () {{ for (var i = 0; i < 6; i++) {{ churn(); yield [i, {{ i: i }}] }} }})()); var s = 0; m.forEach(function (v) {{ s += v.i }}); s")), "15");
+}
+
+#[test]
+fn array_methods() {
+    let cases = [
+        ("[1, 2, 3, 4].slice(1, -1).join()", "2,3"),
+        ("var a = [1, 2, 3, 4, 5]; var r = a.splice(1, 2, 'x', 'y', 'z'); a.join() + '|' + r.join()", "1,x,y,z,4,5|2,3"),
+        ("var a = [1, 2, 3]; a.splice(0, 2); a.join()", "3"),
+        ("[3, 1, 10, 2].sort().join()", "1,10,2,3"),
+        ("[3, 1, 10, 2].sort(function (a, b) { return a - b }).join()", "1,2,3,10"),
+        ("var a = [, 'b', undefined, 'a']; a.sort(); [a.length, 1 in a, 2 in a, 3 in a, a[0], a[1]].join()", "4,true,true,false,a,b"),
+        ("[5, 1, 4].toSorted().join() + [1, 2, 3].toReversed().join() + [1, 2, 3].with(-1, 9).join()", "1,4,53,2,11,2,9"),
+        ("[1, [2, [3, [4]]]].flat(Infinity).join() + '|' + [1, 2].flatMap(function (x) { return [x, x * 2] }).join()", "1,2,3,4|1,2,2,4"),
+        ("[1, 2, 3].reduce(function (a, b) { return a + b }) + [1, 2, 3].reduceRight(function (a, b) { return a + '' + b }, '')", "6321"),
+        ("[1, 2, 3].filter(function (x) { return x & 1 }).join() + [1, 2].some(function (x) { return x > 1 }) + [1, 2].every(function (x) { return x > 1 })", "1,3truefalse"),
+        ("[NaN].includes(NaN) + ',' + [NaN].indexOf(NaN) + ',' + [1, 2, 1].lastIndexOf(1) + ',' + [1, 2, 3].at(-1)", "true,-1,2,3"),
+        ("[1, 2, 3].find(function (x) { return x > 1 }) + '' + [1, 2, 3].findLastIndex(function (x) { return x < 3 })", "21"),
+        ("var a = [1, 2]; a.unshift(0); a.push(3); [a.shift(), a.pop(), a.join()].join('|')", "0|3|1,2"),
+        ("[1, 2, 3, 4, 5].copyWithin(0, 3).join() + '|' + Array(3).fill(7).join()", "4,5,3,4,5|7,7,7"),
+        ("[1].concat([2, [3]], 4).length + ',' + [1, 2, 3].reverse().join()", "4,3,2,1"),
+        ("Array.from('abc').join() + Array.from({ length: 2 }, function (_, i) { return i * 2 }).join() + Array.of(7, 8).join()", "a,b,c0,27,8"),
+        ("Array.from(new Set([1, 1, 2])).join() + ',' + Array.isArray([]) + ',' + Array.isArray({})", "1,2,true,false"),
+        ("String([1, [2, 3]]) + '|' + [1, 2].toSpliced(1, 0, 'x').join()", "1,2,3|1,x,2"),
+        ("class A extends Array {}; var a = new A(); a.push(1, 2); var m = a.map(function (x) { return x }); [m instanceof A, m.length, Array.prototype[Symbol.unscopables].flat].join()", "true,2,true"),
+        ("try { new Array(-1) } catch (e) { e.name }", "RangeError"),
+        ("try { [].reduce(function () {}) } catch (e) { e.name }", "TypeError"),
+        ("try { [1, 2].sort(1) } catch (e) { e.name }", "TypeError"),
+        ("try { [2, 1].sort(function () { throw 'boom' }) } catch (e) { e }", "boom"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn string_methods() {
+    let cases = [
+        ("'abcdef'.slice(1, -1) + '|' + 'abcdef'.substring(4, 1) + '|' + 'abcdef'.substr(-3, 2)", "bcde|bcd|de"),
+        ("'a,b,,c'.split(',').length + '|' + 'abc'.split('').join('-') + '|' + 'a,b,c'.split(',', 2).join()", "4|a-b-c|a,b"),
+        ("'aXbXc'.replace('X', '[$&]') + '|' + 'aXbXc'.replaceAll('X', function (m, p) { return p })", "a[X]bXc|a1b3c"),
+        ("'abc'.replace('b', '$`$\\'$$') + '|' + 'abc'.replaceAll('', '-')", "aac$c|-a-b-c-"),
+        ("'  hi \\n'.trim() + '|' + '  x'.trimStart() + '|' + 'x  '.trimEnd() + '|' + (String.prototype.trimLeft === String.prototype.trimStart)", "hi|x|x|true"),
+        ("'abc'.padStart(6, '12') + '|' + 'abc'.padEnd(5) + '|' + 'ab'.repeat(3)", "121abc|abc  |ababab"),
+        ("'Straße'.toUpperCase() + '|' + 'ΑΣ'.toLowerCase() + '|' + 'ไทย'.toUpperCase()", "STRASSE|ας|ไทย"),
+        ("'abcabc'.indexOf('c', 3) + ',' + 'abcabc'.lastIndexOf('b') + ',' + 'abc'.includes('bc') + ',' + 'abc'.startsWith('b', 1) + ',' + 'abc'.endsWith('b', 2)", "5,4,true,true,true"),
+        ("'\\uD83D\\uDE00'.codePointAt(0) + ',' + 'abc'.at(-1) + ',' + 'abc'.charCodeAt(1) + ',' + String.fromCodePoint(128512).length", "128512,c,98,2"),
+        ("String.fromCharCode(65, 66) + String.raw`a\\n${1}b` + '\\uD800'.isWellFormed() + '\\uD800x'.toWellFormed().charCodeAt(0)", "ABa\\n1bfalse65533"),
+        ("'x'.anchor('a\"b') + 'y'.bold()", "<a name=\"a&quot;b\">x</a><b>y</b>"),
+        ("var big = 'a'.repeat(5000) + 'b'; var hay = big.repeat(40); hay.indexOf(big + 'a'.repeat(10)) + ',' + hay.lastIndexOf(big)", "0,195039"),
+        ("try { 'x'.repeat(-1) } catch (e) { e.name }", "RangeError"),
+        ("try { 'x'.repeat(2 ** 10).padEnd(2 ** 31) } catch (e) { e.name }", "RangeError"),
+        ("try { 'abc'.startsWith({ [Symbol.match]: true }) } catch (e) { e.name }", "TypeError"),
+        ("try { String.prototype.trim.call(null) } catch (e) { e.name }", "TypeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn json_parse_and_stringify() {
+    let cases = [
+        (r#"JSON.stringify({ a: [1, 'x', null, true, undefined, function () {}], b: { c: NaN }, d: undefined })"#, r#"{"a":[1,"x",null,true,null,null],"b":{"c":null}}"#),
+        (r#"JSON.stringify({ a: 1, b: [2] }, null, 2)"#, "{\n  \"a\": 1,\n  \"b\": [\n    2\n  ]\n}"),
+        (r#"JSON.stringify({ a: 1, b: 2, c: 3 }, ['c', 'a'])"#, r#"{"c":3,"a":1}"#),
+        (r#"JSON.stringify({ a: 1, b: 'x' }, function (k, v) { return typeof v === 'number' ? v * 2 : v })"#, r#"{"a":2,"b":"x"}"#),
+        (r#"JSON.stringify({ toJSON: function (k) { return 'k=' + k } }) + JSON.stringify(new String('s')) + JSON.stringify(' \ud800')"#, r#""k=""s"" \ud800""#),
+        (r#"var o = JSON.parse('{"a":[1,2.5e1,-0,{"b":"\\u0041\\n"}],"__proto__":3}'); [o.a[1], 1 / o.a[2], o.a[3].b, Object.keys(o).join()].join('|')"#, "25|-Infinity|A\n|a,__proto__"),
+        (r#"JSON.parse('[1,[2,3]]', function (k, v) { return typeof v === 'number' ? v + 1 : v }).join()"#, "2,3,4"),
+        (r#"JSON.parse('{"a":1,"b":2}', function (k, v) { return k === 'a' ? undefined : v }).hasOwnProperty('a')"#, "false"),
+        (r#"var d = 200000; JSON.parse('['.repeat(d) + ']'.repeat(d)).length"#, "1"),
+        (r#"try { var a = []; a[0] = a; JSON.stringify(a) } catch (e) { e.name }"#, "TypeError"),
+        (r#"var r = []; for (var t of ['{', '[1,]', '01', '"\t"', '1 2', "'a'", '{"a" 1}', 'nul']) { try { JSON.parse(t); r.push('ok') } catch (e) { r.push(e.name) } } r.join()"#, "SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError"),
+        (r#"Object.prototype.toString.call(JSON)"#, "[object JSON]"),
+        (r#"var d = 200000, deep = JSON.parse('['.repeat(d) + ']'.repeat(d)); try { JSON.stringify(deep) } catch (e) { e.name }"#, "RangeError"),
+        (r#"var d = 200000; try { JSON.parse('['.repeat(d) + ']'.repeat(d), function (k, v) { return v }) } catch (e) { e.name }"#, "RangeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn proxies() {
+    let cases = [
+        ("var log = []; var p = new Proxy({ a: 1 }, { get: function (t, k, r) { log.push(String(k)); return k in t ? t[k] : 42 } }); [p.a, p.b, log.join()].join('|')", "1|42|a,b"),
+        ("var t = {}; var p = new Proxy(t, {}); p.x = 5; delete p.y; [t.x, 'x' in p, Object.keys(p).join(), Object.getPrototypeOf(p) === Object.prototype].join()", "5,true,x,true"),
+        ("var p = new Proxy(function (a, b) { return a + b }, { apply: function (t, th, args) { return t.apply(th, args) * 10 } }); p(1, 2) + ',' + typeof p", "30,function"),
+        ("var C = new Proxy(function () { this.v = 1 }, { construct: function (t, args, nt) { return { made: args.length } } }); new C(1, 2).made", "2"),
+        ("Object.keys(new Proxy({}, { ownKeys: function () { return ['b', 'a'] }, getOwnPropertyDescriptor: function () { return { value: 1, enumerable: true, configurable: true } } })).join()", "b,a"),
+        ("Array.isArray(new Proxy([], {})) + ',' + Object.prototype.toString.call(new Proxy([], {})) + ',' + JSON.stringify(new Proxy([1, 2], {}))", "true,[object Array],[1,2]"),
+        ("var r = Proxy.revocable({}, {}); r.revoke(); r.revoke(); try { r.proxy.x } catch (e) { e.name }", "TypeError"),
+        ("var t = {}; Object.defineProperty(t, 'k', { value: 1 }); try { new Proxy(t, { get: function () { return 2 } }).k } catch (e) { e.name }", "TypeError"),
+        ("try { Object.keys(new Proxy({}, { ownKeys: function () { return ['a', 'a'] } })) } catch (e) { e.name }", "TypeError"),
+        ("try { Proxy({}, {}) } catch (e) { e.name }", "TypeError"),
+        ("var p = {}; for (var i = 0; i < 100000; i++) p = new Proxy(p, {}); try { p.x } catch (e) { e.name }", "RangeError"),
+        ("var p = []; for (var i = 0; i < 100000; i++) p = new Proxy(p, {}); Array.isArray(p)", "true"),
+        ("Object.prototype.hasOwnProperty.call(Proxy, 'prototype')", "false"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn object_extras() {
+    let cases = [
+        ("var o = Object.assign({ a: 1 }, null, { b: 2 }, 'xy'); [o.a, o.b, o[0], o[1]].join()", "1,2,x,y"),
+        ("JSON.stringify([Object.entries({ a: 1, b: 2 }), Object.values({ a: 1, b: 2 }), Object.fromEntries([['x', 1], ['y', 2]])])", r#"[[["a",1],["b",2]],[1,2],{"x":1,"y":2}]"#),
+        ("Object.hasOwn({ a: 1 }, 'a') + ',' + Object.hasOwn(Object.create({ a: 1 }), 'a') + ',' + Object.getOwnPropertyDescriptors({ a: 1 }).a.writable", "true,false,true"),
+        ("var g = Object.groupBy([1, 2, 3, 4], function (x) { return x % 2 ? 'odd' : 'even' }); [Object.getPrototypeOf(g) === null, g.odd.join(), g.even.join()].join('|')", "true|1,3|2,4"),
+        ("var m = Map.groupBy([1, -0, 0, 2], function (x) { return x < 1 ? 0 : 1 }); [m.size, m.get(0).length, m.get(1).join()].join()", "2,2,1,2"),
+        ("var o = {}; o.__proto__ = Array.prototype; [o instanceof Array, {}.__proto__ === Object.prototype].join()", "true,true"),
+        ("var o = {}; o.__defineGetter__('x', function () { return 7 }); [o.x, typeof o.__lookupGetter__('x'), o.__lookupSetter__('x')].join()", "7,function,"),
+        ("Symbol.for('k') === Symbol.for('k') && Symbol.keyFor(Symbol.for('k')) === 'k' && Symbol.keyFor(Symbol('k')) === undefined", "true"),
+        ("typeof Symbol.dispose + ',' + Symbol.asyncDispose.description + ',' + Error.isError(new TypeError()) + ',' + Error.isError({})", "symbol,Symbol.asyncDispose,true,false"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn iterator_helpers() {
+    let cases = [
+        ("function* n() { var i = 0; while (true) yield i++ } n().map(function (x) { return x * 2 }).filter(function (x) { return x % 3 }).drop(1).take(3).toArray().join()", "4,8,10"),
+        ("[1, 2].values().flatMap(function (x) { return [x, x * 10] }).toArray().join() + '|' + Iterator.from('ab').toArray().join()", "1,10,2,20|a,b"),
+        ("var it = [1, 2, 3].values(); [it.reduce(function (a, b) { return a + b }), [1, 2].values().some(function (x) { return x > 1 }), [1, 2].values().find(function (x) { return x > 1 })].join()", "6,true,2"),
+        ("var closed = 0; var src = { i: 0, next: function () { return { value: this.i++, done: false } }, return: function () { closed++; return {} } }; var h = Iterator.from(src).map(function (x) { return x }); h.next(); h.return(); h.return(); [closed, JSON.stringify(h.next())].join()", r#"1,{"done":true}"#),
+        ("var closed = 0; var src = { next: function () { return { value: 1, done: false } }, return: function () { closed++; return {} } }; try { Iterator.prototype.map.call(src, 1) } catch (e) { e.name + closed }", "TypeError1"),
+        ("var h; h = [1, 2].values().map(function () { return h.next() }); try { h.next() } catch (e) { e.name }", "TypeError"),
+        ("try { new Iterator() } catch (e) { e.name }", "TypeError"),
+        ("class MyIt extends Iterator { next() { return { done: true } } } new MyIt() instanceof Iterator", "true"),
+        ("Object.prototype.toString.call([].values().map(function () {})) + ',' + (Iterator.prototype.constructor === Iterator)", "[object Iterator Helper],true"),
+        ("try { [].values().take(-1) } catch (e) { e.name }", "RangeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}

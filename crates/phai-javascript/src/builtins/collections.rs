@@ -158,8 +158,18 @@ fn arg(args: &[Value], i: usize) -> Value {
     args.get(i).copied().unwrap_or(Value::Undefined)
 }
 
+/// A new Map holding `entries` in order (Map.groupBy's result, 24.1.2.1).
+pub(crate) fn new_map_from(agent: &mut Agent, entries: Vec<(MapKey, Value, Value)>) -> ObjRef {
+    let mut d = MapData::default();
+    for (k, key, v) in entries {
+        d.set(k, key, v);
+    }
+    let mp = agent.intrinsics.map_prototype;
+    agent.new_object_of(Some(mp), ObjectKind::Map(d))
+}
+
 /// The key and the value to store for it (CanonicalizeKeyedCollectionKey: -0 is +0).
-fn key_of(agent: &mut Agent, v: Value) -> JsResult<(MapKey, Value)> {
+pub(crate) fn key_of(agent: &mut Agent, v: Value) -> JsResult<(MapKey, Value)> {
     Ok(match v {
         Value::Undefined => (MapKey::Undefined, v),
         Value::Null => (MapKey::Null, v),

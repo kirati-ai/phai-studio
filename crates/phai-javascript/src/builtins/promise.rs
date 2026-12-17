@@ -73,6 +73,27 @@ pub enum Job {
 }
 
 impl Job {
+    /// The values the job holds, pushed as values (to root them on the stack while it runs).
+    pub(crate) fn trace_values(&self, out: &mut Vec<Value>) {
+        let handler = |h: &ReactionHandler| match *h {
+            ReactionHandler::Empty => Value::Undefined,
+            ReactionHandler::Js(v) => v,
+            ReactionHandler::Await(g) | ReactionHandler::AsyncGenReturn(g) => Value::Object(g),
+        };
+        match self {
+            Job::Reaction { reaction, argument, .. } => {
+                if let Some((p, a, b)) = reaction.capability {
+                    out.extend([p, a, b]);
+                }
+                out.push(handler(&reaction.handler));
+                out.push(*argument);
+            }
+            Job::ResolveThenable { promise, thenable, then } => {
+                out.extend([Value::Object(*promise), *thenable, *then]);
+            }
+        }
+    }
+
     pub(crate) fn trace(&self, out: &mut Vec<Handle>) {
         match self {
             Job::Reaction { reaction, argument, .. } => {
@@ -249,7 +270,12 @@ impl Agent {
                 self.vm.jobs.clear();
                 return;
             }
+            // The job's values are rooted on the stack while it runs: it calls into JS on an
+            // empty stack, where a collection may come (the run is not nested).
+            let mark = self.vm.stack.len();
+            job.trace_values(&mut self.vm.stack);
             let _ = self.run_job(job);
+            self.vm.stack.truncate(mark);
         }
     }
 

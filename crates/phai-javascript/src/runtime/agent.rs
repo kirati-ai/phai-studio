@@ -27,7 +27,9 @@ pub const MAX_NATIVE_DEPTH: u32 = 2000;
 
 /// The well-known symbols (6.1.5.1, table 1).
 pub struct WellKnownSymbols {
+    pub async_dispose: SymRef,
     pub async_iterator: SymRef,
+    pub dispose: SymRef,
     pub has_instance: SymRef,
     pub is_concat_spreadable: SymRef,
     pub iterator: SymRef,
@@ -90,6 +92,10 @@ pub struct Intrinsics {
     pub set_prototype: ObjRef,
     pub map_iterator_prototype: ObjRef,
     pub set_iterator_prototype: ObjRef,
+    pub iterator_helper_prototype: ObjRef,
+    pub wrap_for_valid_iterator_prototype: ObjRef,
+    /// %Iterator% (its constructor checks it is not the new target itself).
+    pub iterator_ctor: Option<ObjRef>,
 }
 
 /// Interned property names used by the engine itself.
@@ -111,9 +117,14 @@ pub struct Agent {
     pub names: Names,
     /// The shape every new object starts from.
     pub(crate) root_shape: ShapeRef,
-    native_depth: u32,
+    pub(crate) native_depth: u32,
     /// The interpreter's frames, operand stack and realm (vm/interp.rs).
     pub vm: crate::vm::interp::VmState,
+    /// The GlobalSymbolRegistry (20.4.2.2): Symbol.for's keys (interned) and back. What is
+    /// registered lives as long as the agent, as the spec says it must (Symbol.for gives the
+    /// same symbol for the same key for ever).
+    pub(crate) symbol_registry: std::collections::HashMap<StrRef, SymRef>,
+    pub(crate) symbol_keys: std::collections::HashMap<SymRef, StrRef>,
 }
 
 impl Default for Agent {
@@ -143,6 +154,8 @@ impl Agent {
             to_primitive: sym(&mut heap, "Symbol.toPrimitive"),
             to_string_tag: sym(&mut heap, "Symbol.toStringTag"),
             unscopables: sym(&mut heap, "Symbol.unscopables"),
+            async_dispose: sym(&mut heap, "Symbol.asyncDispose"),
+            dispose: sym(&mut heap, "Symbol.dispose"),
         };
         let names = Names {
             length: heap.key("length"),
@@ -216,6 +229,9 @@ impl Agent {
             set_prototype: object_prototype,
             map_iterator_prototype: object_prototype,
             set_iterator_prototype: object_prototype,
+            iterator_helper_prototype: object_prototype,
+            wrap_for_valid_iterator_prototype: object_prototype,
+            iterator_ctor: None,
         };
         // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
         let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);
@@ -235,7 +251,17 @@ impl Agent {
             stack_base: 0,
             max_stack_bytes: 512 * 1024,
         };
-        let mut agent = Agent { heap, symbols, intrinsics, names, root_shape, native_depth: 0, vm };
+        let mut agent = Agent {
+            heap,
+            symbols,
+            intrinsics,
+            names,
+            root_shape,
+            native_depth: 0,
+            vm,
+            symbol_registry: Default::default(),
+            symbol_keys: Default::default(),
+        };
         // %ThrowTypeError%: "length" 0, "name" "", both frozen; not extensible (10.2.4.1).
         let tte = agent.intrinsics.throw_type_error;
         let (kl, kn, empty) = (agent.names.length, agent.names.name, agent.names.empty);
@@ -317,7 +343,7 @@ impl Agent {
             Value::Object(o) => matches!(
                 self.heap.obj(o).kind,
                 ObjectKind::Native(_) | ObjectKind::Function(_) | ObjectKind::BoundFunction(_) | ObjectKind::Closure(_)
-            ),
+            ) || matches!(&self.heap.obj(o).kind, ObjectKind::Proxy(p) if p.callable),
             _ => false,
         }
     }
@@ -329,6 +355,7 @@ impl Agent {
                 ObjectKind::Native(NativeFunction { constructor, .. }) => *constructor,
                 ObjectKind::Function(f) => f.constructible,
                 ObjectKind::BoundFunction(b) => b.constructor,
+                ObjectKind::Proxy(p) => p.constructor,
                 _ => false,
             },
             _ => false,
@@ -377,6 +404,14 @@ impl Agent {
                 return r;
             }
         }
+        if let Value::Object(o) = f {
+            if let ObjectKind::Proxy(p) = &self.heap.obj(o).kind {
+                if !p.callable {
+                    return Err(self.type_error("not a function"));
+                }
+                return self.proxy_call(o, this, args);
+            }
+        }
         let native = match f {
             Value::Object(o) => match &self.heap.obj(o).kind {
                 ObjectKind::Native(n) => Some(*n),
@@ -423,6 +458,9 @@ impl Agent {
             let r = self.construct_function(o, args, new_target.unwrap_or(o));
             self.native_depth -= 1;
             return r;
+        }
+        if self.is_proxy(o) {
+            return self.proxy_construct(o, args, new_target.unwrap_or(o));
         }
         let ObjectKind::Native(n) = self.heap.obj(o).kind else { unreachable!() };
         if self.native_depth >= MAX_NATIVE_DEPTH {
@@ -477,7 +515,9 @@ impl Agent {
         let i = &self.intrinsics;
         let n = &self.names;
         let mut out = vec![
+            s.async_dispose.0,
             s.async_iterator.0,
+            s.dispose.0,
             s.has_instance.0,
             s.is_concat_spreadable.0,
             s.iterator.0,
@@ -526,11 +566,20 @@ impl Agent {
             i.set_prototype.0,
             i.map_iterator_prototype.0,
             i.set_iterator_prototype.0,
+            i.iterator_helper_prototype.0,
+            i.wrap_for_valid_iterator_prototype.0,
             n.empty.0,
             self.root_shape.0,
         ];
         for k in [n.length, n.name, n.message, n.prototype, n.constructor, n.to_string, n.value_of] {
             k.trace(&mut out);
+        }
+        if let Some(c) = self.intrinsics.iterator_ctor {
+            out.push(c.0);
+        }
+        for (s, sym) in &self.symbol_registry {
+            out.push(s.0);
+            out.push(sym.0);
         }
         self.vm.trace(self.heap.stats.collections + 1, &mut out);
         out
