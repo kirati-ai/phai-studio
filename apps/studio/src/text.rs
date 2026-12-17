@@ -1777,6 +1777,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("{0} is used by {1} now", "{0} ใช้กับ {1} อยู่"),
     ("{0} is free", "{0} ยังว่าง"),
     ("(press keys)", "(กดคีย์)"),
+    ("{0} cannot be a shortcut", "{0} เป็นคีย์ลัดไม่ได้"),
     ("Search Options", "ค้นหาตัวเลือก"),
     ("Export...", "ส่งออก..."),
     ("Import...", "นำเข้า..."),

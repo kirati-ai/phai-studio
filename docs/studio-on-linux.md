@@ -117,6 +117,11 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   same property on both systems: Segoe's glyph on Windows, Studio's colour icon of that meaning on Linux. What waits:
   the Field name and Display format boxes are typed in on Windows; on Linux they are chosen from the list only
   (phai-surface's combo has no box to type in yet).
+- Tools > Keyboard Shortcuts (keymap.phf; its GDI window in keymap.rs gone) is a form: the same search, list, keys
+  box (its KeyDown, the key kept from the box), Assign, Remove and Reset All; what is assigned is kept at once. Linux
+  opens it alone, `phai-studio --keymap [FILE]`, over the commands read from FILE (a line each: id, name, where,
+  keys, by tabs) until the IDE's menus are a form. `PHAI_KEYMAP_KEYS=Ctrl+Shift+K` presses keys in the box as it
+  opens (`PHAI_KEYMAP_ASSIGN=1` assigns them to the first command) for a picture.
 - Still GDI, in this order: the bottom panel's other tabs (Errors, Find Symbol Results, Locals, Call Stack,
   Query Results, Watch, Tests, Immediate, Diagnostic Tools, Breakpoints, Threads, Memory, Disassembly, Code
   Coverage, Terminal), Debug's two windows (dbgwin.rs: Modules, and the Exception Helper under the line a program

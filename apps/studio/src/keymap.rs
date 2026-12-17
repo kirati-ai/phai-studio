@@ -2,19 +2,26 @@
 //! command given a key of one's own - pressed in a box, assigned, kept in the settings as
 //! `keymap = id:Ctrl+Shift+K;id:F6`. A key given here comes before Phai Studio's own; the menus
 //! show it.
+//!
+//! The window is keymap.phf (keymap_ui.rs on Windows, os/keymap_ui.rs on Linux, both written by Studio), the same
+//! on both systems: the IDE opens it over itself with every menu command, Linux alone with
+//! `phai-studio --keymap [FILE]` (the commands read from FILE, a line each: id, name, where, keys, by tabs - the
+//! IDE's menus are Windows' until its main window is a form). What if: hundreds of commands (the list filled once
+//! a search, the best first, as Search's); every key pressed (a modifier alone waits for its key; a key that has
+//! no name, or one that would type, is said and not taken); a key another command has (taken from it, and said);
+//! Thai names (matched as written); the window closed (what was assigned is kept as it was assigned, at once).
+//! `PHAI_KEYMAP_KEYS=Ctrl+Shift+K`: those keys pressed in the box as it opens (`PHAI_KEYMAP_ASSIGN=1`: and assigned
+//! to the first command); `PHAI_ASK_SHOT=FILE.png`
+//! (Windows): photographed, then closed.
+
+#![allow(unused_variables, unused_imports)] // an event's method need not use all it is given (ui, e), nor the file all the prelude brings
 
 use std::sync::Mutex;
 
-use phai_ui::text::{t, tf};
-use phai_ui::win;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi;
-use windows::Win32::UI::Controls as cc;
-use windows::Win32::UI::Input::KeyboardAndMouse as km;
-use windows::Win32::UI::WindowsAndMessaging as wm;
-
+use crate::keymap_ui::{KeymapEvents, KeymapUi};
 use crate::search::{Found, Target};
+use phai_ui::prelude::*;
+use phai_ui::text::{t, tf};
 
 /// A key with its modifiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -129,7 +136,9 @@ pub fn reload() {
 }
 
 /// The command given the key down now, if one was.
+#[cfg(windows)]
 pub fn command_for(vk: u16) -> Option<i32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse as km;
     let down = |k: i32| unsafe { km::GetKeyState(k) } < 0;
     let now = Combo { ctrl: down(0x11), shift: down(0x10), alt: down(0x12), vk };
     map().into_iter().find(|(_, c)| *c == now).map(|(id, _)| id)
@@ -140,260 +149,184 @@ pub fn key_of(id: i32) -> Option<String> {
     map().into_iter().find(|(i, _)| *i == id).map(|(_, c)| c.text())
 }
 
-const ID_LIST: i32 = 10;
-const ID_FIND: i32 = 11;
-const ID_KEY: i32 = 12;
-const ID_ASSIGN: i32 = 13;
-const ID_REMOVE: i32 = 14;
-const ID_RESET: i32 = 15;
-const ID_CLOSE: i32 = 2;
-
-struct Dialog {
-    find: HWND,
-    list: HWND,
-    said: HWND,
+/// The window: every command, those the search shows, the keys given here, the keys pressed in the box.
+pub struct Keymap {
     all: Vec<Found>,
     shown: Vec<Found>,
     map: Vec<(i32, Combo)>,
     pressed: Option<Combo>,
-    done: bool,
 }
 
-fn state<'a>(h: HWND) -> Option<&'a mut Dialog> {
-    unsafe { win::state::<Dialog>(h) }
-}
+impl Keymap {
+    pub fn new(commands: Vec<Found>) -> Keymap {
+        Keymap { all: commands, shown: vec![], map: map(), pressed: None }
+    }
 
-/// Runs the window over `owner` with `commands` (every menu command) until closed.
-pub fn run(owner: HWND, commands: Vec<Found>) {
-    win::init();
-    let class = win::register("PhaiKeymap", Some(proc_), None);
-    let key_class = win::register("PhaiKeyBox", Some(key_proc), None);
-    let title = win::wide(t("Keyboard Shortcuts"));
-    unsafe {
-        let hwnd = wm::CreateWindowExW(wm::WS_EX_DLGMODALFRAME, PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr()), wm::WS_POPUP | wm::WS_CAPTION | wm::WS_SYSMENU | wm::WS_THICKFRAME | wm::WS_CLIPCHILDREN, 0, 0, 100, 100, Some(owner), None, Some(win::instance()), None).unwrap_or_default();
-        let font = win::font(hwnd, 0, false);
-        let find = win::edit(hwnd, "", ID_FIND, font, false);
-        let cue = win::wide(t("Search commands"));
-        wm::SendMessageW(find, 0x1501 /* EM_SETCUEBANNER */, Some(WPARAM(1)), Some(LPARAM(cue.as_ptr() as isize)));
-        let list = win::list(hwnd, ID_LIST, font, &[(t("Command"), 260), (t("Where"), 220), (t("Shortcut"), 150)]);
-        let label = win::label(hwnd, t("Press the keys:"), 0, font);
-        let key = wm::CreateWindowExW(Default::default(), PCWSTR(key_class.as_ptr()), PCWSTR::null(), wm::WS_CHILD | wm::WS_VISIBLE | wm::WS_TABSTOP, 0, 0, 10, 10, Some(hwnd), Some(wm::HMENU(ID_KEY as isize as *mut _)), Some(win::instance()), None).unwrap_or_default();
-        win::set_font(key, font);
-        let assign = win::button(hwnd, t("Assign"), ID_ASSIGN, font, true);
-        let remove = win::button(hwnd, t("Remove"), ID_REMOVE, font, false);
-        let reset = win::button(hwnd, t("Reset All"), ID_RESET, font, false);
-        let close = win::button(hwnd, t("Close"), ID_CLOSE, font, false);
-        let said = win::label(hwnd, "", 0, font);
-        win::set_css(said, "muted", "");
-        win::set_state(hwnd, Box::new(Dialog { find, list, said, all: commands, shown: vec![], map: map(), pressed: None, done: false }));
-        let mut r = RECT::default();
-        let _ = wm::GetWindowRect(owner, &mut r);
-        let (w, h) = (win::px(hwnd, 720), win::px(hwnd, 520));
-        let _ = wm::SetWindowPos(hwnd, None, r.left + (r.right - r.left - w) / 2, r.top + (r.bottom - r.top - h) / 2, w, h, wm::SWP_NOZORDER);
-        let px = |v| win::px(hwnd, v);
-        let mut c = RECT::default();
-        let _ = wm::GetClientRect(hwnd, &mut c);
-        let m = px(12);
-        win::move_to(find, m, m, c.right - 2 * m, px(26));
-        win::move_to(list, m, m + px(34), c.right - 2 * m, c.bottom - m - px(34) - px(124));
-        let y = c.bottom - px(112);
-        win::move_to(label, m, y, px(120), px(26));
-        win::move_to(key, m + px(124), y, px(220), px(26));
-        win::move_to(assign, m + px(352), y, px(90), px(26));
-        win::move_to(remove, m + px(448), y, px(90), px(26));
-        win::move_to(said, m, y + px(34), c.right - 2 * m, px(26));
-        win::move_to(reset, m, c.bottom - m - px(26), px(110), px(26));
-        win::move_to(close, c.right - m - px(90), c.bottom - m - px(26), px(90), px(26));
-        refill(hwnd);
-        win::theme_frame(hwnd);
-        win::enable(owner, false);
-        win::show_top(hwnd);
-        let _ = km::SetFocus(Some(find));
-        let mut msg = wm::MSG::default();
-        while state(hwnd).is_some_and(|d| !d.done) {
-            if !wm::GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                wm::PostQuitMessage(msg.wParam.0 as i32);
-                break;
-            }
-            // The key box takes every key; elsewhere Tab moves on.
-            if msg.hwnd == key || !wm::IsDialogMessageW(hwnd, &msg).as_bool() {
-                let _ = wm::TranslateMessage(&msg);
-                wm::DispatchMessageW(&msg);
-            }
+    /// The list again for the words in the search box, the row at `keep` chosen when it is still there.
+    fn refill(&mut self, ui: &KeymapUi) {
+        let keep = self.chosen(ui);
+        let q = ui.find.text();
+        self.shown = if q.trim().is_empty() { self.all.clone() } else { crate::search::matches(&self.all, &q) };
+        ui.commands.begin_update();
+        ui.commands.items_clear();
+        for f in &self.shown {
+            ui.commands.items_add(&[&f.name, &f.place, &self.keys_of(f)]);
         }
-        win::enable(owner, true);
-        let _ = wm::SetForegroundWindow(owner);
-        let _ = wm::DestroyWindow(hwnd);
+        ui.commands.end_update();
+        if let Some(at) = keep.and_then(|id| self.shown.iter().position(|f| f.target == Target::Command(id))) {
+            ui.commands.select(at);
+            ui.commands.ensure_visible(at);
+        }
     }
-}
 
-fn refill(h: HWND) {
-    let Some(d) = state(h) else { return };
-    let q = win::text_of(d.find);
-    d.shown = if q.trim().is_empty() { d.all.clone() } else { crate::search::matches(&d.all, &q) };
-    unsafe {
-        wm::SendMessageW(d.list, cc::LVM_DELETEALLITEMS, None, None);
-    }
-    for f in &d.shown {
+    /// A command's key as the list shows it: the one given here (marked *), else Phai Studio's own.
+    fn keys_of(&self, f: &Found) -> String {
         let id = match f.target {
             Target::Command(id) => id,
             _ => 0,
         };
-        let own = d.map.iter().find(|(i, _)| *i == id).map(|(_, c)| format!("{} *", c.text()));
-        win::list_add(d.list, &[&f.name, &f.place, own.as_deref().unwrap_or(&f.keys)]);
+        self.map.iter().find(|(i, _)| *i == id).map(|(_, c)| format!("{} *", c.text())).unwrap_or_else(|| f.keys.clone())
+    }
+
+    fn chosen(&self, ui: &KeymapUi) -> Option<i32> {
+        match self.shown.get(ui.commands.selected_index()?)?.target {
+            Target::Command(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn name_of(&self, id: i32) -> Option<&str> {
+        self.all.iter().find(|f| f.target == Target::Command(id)).map(|f| f.name.as_str())
+    }
+
+    fn save(&mut self) {
+        crate::remember_setting_pub("keymap", &write(&self.map));
+        *MAP.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.map.clone());
+        #[cfg(windows)]
+        if let Some(s) = crate::studio() {
+            s.rebuild_menu_pub();
+        }
+    }
+
+    /// Keys pressed in the box: kept, and who has them now said.
+    fn press(&mut self, ui: &KeymapUi, c: Combo) {
+        if key_name(c.vk).is_none() {
+            self.pressed = None;
+            ui.keys.set_text("");
+            ui.said.set_text(&tf("{0} cannot be a shortcut", &[&c.text()]));
+            return;
+        }
+        self.pressed = Some(c);
+        let now = c.text();
+        ui.keys.set_text(&now);
+        // Who has it now, as Visual Studio says "Shortcut currently used by".
+        let used = self.map.iter().find(|(_, k)| *k == c).and_then(|(i, _)| self.name_of(*i).map(str::to_string));
+        let used = used.or_else(|| self.all.iter().find(|f| f.keys == now && !self.map.iter().any(|(i, _)| f.target == Target::Command(*i))).map(|f| f.name.clone()));
+        ui.said.set_text(&match used {
+            Some(name) => tf("{0} is used by {1} now", &[&now, &name]),
+            None => tf("{0} is free", &[&now]),
+        });
     }
 }
 
-fn chosen(d: &Dialog) -> Option<i32> {
-    let i = unsafe { wm::SendMessageW(d.list, cc::LVM_GETNEXTITEM, Some(WPARAM(usize::MAX)), Some(LPARAM(cc::LVNI_SELECTED as isize))) }.0;
-    match d.shown.get(usize::try_from(i).ok()?)?.target {
-        Target::Command(id) => Some(id),
-        _ => None,
-    }
+#[cfg_attr(windows, allow(dead_code))]
+/// The commands of `--keymap FILE` (Linux): a line each - id, name, where, keys - by tabs; others left out.
+pub fn commands_of(text: &str) -> Vec<Found> {
+    text.lines()
+        .filter_map(|l| {
+            let mut p = l.split('\t');
+            let id = p.next()?.trim().parse().ok()?;
+            let name = p.next()?.trim().to_string();
+            Some(Found { name, place: p.next().unwrap_or("").trim().to_string(), keys: p.next().unwrap_or("").trim().to_string(), target: Target::Command(id) })
+        })
+        .collect()
 }
 
-fn save(d: &mut Dialog) {
-    crate::remember_setting_pub("keymap", &write(&d.map));
-    *MAP.lock().unwrap_or_else(|e| e.into_inner()) = Some(d.map.clone());
-    if let Some(s) = crate::studio() {
-        s.rebuild_menu_pub();
+impl KeymapEvents for Keymap {
+    fn loaded(&mut self, ui: &KeymapUi) {
+        self.refill(ui);
+        ui.find.focus();
+        // `PHAI_KEYMAP_KEYS=Ctrl+Shift+K`: those keys pressed in the box, the first command chosen - for a picture
+        if let Some(c) = std::env::var("PHAI_KEYMAP_KEYS").ok().and_then(|k| Combo::parse(&k)) {
+            if !self.shown.is_empty() {
+                ui.commands.select(0);
+            }
+            self.press(ui, c);
+            // `PHAI_KEYMAP_ASSIGN=1`: and assigned to it, as Assign does
+            if std::env::var_os("PHAI_KEYMAP_ASSIGN").is_some() {
+                self.assign_clicked(ui);
+            }
+        }
     }
-}
 
-extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let Some(d) = state(h) else { return win::def(h, msg, w, l) };
-    match msg {
-        wm::WM_COMMAND => {
-            let id = win::loword(w.0) as i32;
-            match id {
-                ID_FIND if win::hiword(w.0) as u32 == wm::EN_CHANGE => refill(h),
-                ID_ASSIGN => match (chosen(d), d.pressed) {
-                    (Some(cmd), Some(c)) if c.usable() => {
-                        // The key taken from whatever had it here before.
-                        let before = d.map.iter().find(|(i, k)| *k == c && *i != cmd).map(|(i, _)| *i);
-                        d.map.retain(|(i, k)| *i != cmd && *k != c);
-                        d.map.push((cmd, c));
-                        save(d);
-                        let name = d.all.iter().find(|f| f.target == Target::Command(cmd)).map(|f| f.name.clone()).unwrap_or_default();
-                        let said = match before.and_then(|b| d.all.iter().find(|f| f.target == Target::Command(b))) {
-                            Some(f) => tf("{0} is {1} now - {2} no longer has it", &[&c.text(), &name, &f.name]),
-                            None => tf("{0} is {1} now", &[&c.text(), &name]),
-                        };
-                        win::set_text(d.said, &said);
-                        refill(h);
-                    }
-                    (None, _) => win::set_text(d.said, t("Choose a command in the list first.")),
-                    _ => win::set_text(d.said, t("Press keys with Ctrl or Alt, or a function key, in the box first.")),
-                },
-                ID_REMOVE => {
-                    if let Some(cmd) = chosen(d) {
-                        d.map.retain(|(i, _)| *i != cmd);
-                        save(d);
-                        win::set_text(d.said, t("Its own key back, as Phai Studio has it."));
-                        refill(h);
-                    }
-                }
-                ID_RESET => {
-                    d.map.clear();
-                    save(d);
-                    win::set_text(d.said, t("Every command has Phai Studio's own keys again."));
-                    refill(h);
-                }
-                ID_CLOSE => d.done = true,
-                _ => return win::def(h, msg, w, l),
-            }
-            LRESULT(0)
+    fn shown(&mut self, ui: &KeymapUi) {
+        // `PHAI_ASK_SHOT=<file.png>` (Windows): photographed as it opens, then closed - checked by picture
+        #[cfg(windows)]
+        if let Some(to) = std::env::var_os("PHAI_ASK_SHOT") {
+            std::env::remove_var("PHAI_ASK_SHOT");
+            let _ = phai_ui::shot::save(ui.hwnd, std::path::Path::new(&to));
+            ui.close();
         }
-        wm::WM_NOTIFY => {
-            let hdr = unsafe { &*(l.0 as *const cc::NMHDR) };
-            if hdr.idFrom == ID_LIST as usize && hdr.code == cc::NM_CUSTOMDRAW {
-                return win::list_custom_draw(l);
-            }
-            win::def(h, msg, w, l)
-        }
-        wm::WM_CLOSE => {
-            d.done = true;
-            LRESULT(0)
-        }
-        wm::WM_NCDESTROY => {
-            drop(unsafe { win::take_state::<Dialog>(h) });
-            win::def(h, msg, w, l)
-        }
-        _ => win::ctl_color(msg, w, l).unwrap_or_else(|| win::def(h, msg, w, l)),
     }
-}
 
-/// The box keys are pressed in: it shows them as a shortcut and keeps them.
-extern "system" fn key_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let parent = unsafe { wm::GetParent(h) }.unwrap_or_default();
-    match msg {
-        wm::WM_GETDLGCODE => LRESULT(4 /* DLGC_WANTALLKEYS */),
-        wm::WM_LBUTTONDOWN => {
-            unsafe {
-                let _ = km::SetFocus(Some(h));
-            }
-            LRESULT(0)
+    fn find_changed(&mut self, ui: &KeymapUi) {
+        self.refill(ui);
+    }
+
+    fn command_chosen(&mut self, ui: &KeymapUi) {}
+
+    fn keys_pressed(&mut self, ui: &KeymapUi, e: &phai_ui::events::KeyEventArgs) {
+        // Tab still moves on; Enter assigns and Escape closes (the window's); the rest are the box's keys
+        if matches!(e.key, 0x09 | 0x0D | 0x1B) && !e.ctrl && !e.alt {
+            return;
         }
-        wm::WM_SETFOCUS | wm::WM_KILLFOCUS => {
-            unsafe {
-                let _ = Gdi::InvalidateRect(Some(h), None, true);
-            }
-            win::def(h, msg, w, l)
+        e.set_handled();
+        // modifiers alone wait for the key with them
+        if matches!(e.key, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
+            return;
         }
-        wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN => {
-            let vk = w.0 as u16;
-            // Modifiers alone wait for the key with them.
-            if !matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C) {
-                let down = |k: i32| unsafe { km::GetKeyState(k) } < 0;
-                if let Some(d) = state(parent) {
-                    d.pressed = Some(Combo { ctrl: down(0x11), shift: down(0x10), alt: down(0x12), vk });
-                    let now = d.pressed.map(|c| c.text()).unwrap_or_default();
-                    // Who has it now, as Visual Studio says "Shortcut currently used by".
-                    let used = d.map.iter().find(|(_, c)| Some(*c) == d.pressed).and_then(|(i, _)| d.all.iter().find(|f| f.target == Target::Command(*i)));
-                    let used = used.or_else(|| d.all.iter().find(|f| f.keys == now));
-                    win::set_text(d.said, &match used {
-                        Some(f) => tf("{0} is used by {1} now", &[&now, &f.name]),
-                        None => tf("{0} is free", &[&now]),
-                    });
-                }
-                unsafe {
-                    let _ = Gdi::InvalidateRect(Some(h), None, true);
-                }
+        self.press(ui, Combo { ctrl: e.ctrl, shift: e.shift, alt: e.alt, vk: e.key });
+    }
+
+    fn assign_clicked(&mut self, ui: &KeymapUi) {
+        match (self.chosen(ui), self.pressed) {
+            (Some(cmd), Some(c)) if c.usable() => {
+                // The key taken from whatever had it here before.
+                let before = self.map.iter().find(|(i, k)| *k == c && *i != cmd).map(|(i, _)| *i);
+                self.map.retain(|(i, k)| *i != cmd && *k != c);
+                self.map.push((cmd, c));
+                self.save();
+                let name = self.name_of(cmd).unwrap_or_default().to_string();
+                let said = match before.and_then(|b| self.name_of(b)) {
+                    Some(other) => tf("{0} is {1} now - {2} no longer has it", &[&c.text(), &name, &other]),
+                    None => tf("{0} is {1} now", &[&c.text(), &name]),
+                };
+                ui.said.set_text(&said);
+                self.refill(ui);
             }
-            LRESULT(0)
+            (None, _) => ui.said.set_text(t("Choose a command in the list first.")),
+            _ => ui.said.set_text(t("Press keys with Ctrl or Alt, or a function key, in the box first.")),
         }
-        wm::WM_CHAR | wm::WM_SYSCHAR => LRESULT(0),
-        wm::WM_PAINT => unsafe {
-            let mut ps = Gdi::PAINTSTRUCT::default();
-            let screen = Gdi::BeginPaint(h, &mut ps);
-            let buf = phai_ui::win::off_screen(h, screen);
-            let dc = buf.dc;
-            let mut r = RECT::default();
-            let _ = wm::GetClientRect(h, &mut r);
-            let focused = km::GetFocus() == h;
-            let accent = phai_ui::theme::current().var_color("--accent").unwrap_or(phai_ui::theme::Color::rgb(0x12, 0x85, 0x5f));
-            let border = if focused { accent } else { phai_ui::theme::Color::rgb(0xbb, 0xbb, 0xbb) };
-            win::fill(dc, &r, border);
-            let inner = RECT { left: 1, top: 1, right: r.right - 1, bottom: r.bottom - 1 };
-            win::fill(dc, &inner, win::window_background_for(h));
-            let text = state(parent).and_then(|d| d.pressed).map(|c| c.text()).unwrap_or_else(|| if focused { t("(press keys)").to_string() } else { String::new() });
-            let font = wm::SendMessageW(h, wm::WM_GETFONT, None, None);
-            let old = Gdi::SelectObject(dc, Gdi::HGDIOBJ(font.0 as *mut _));
-            let mut tr = RECT { left: win::px(h, 8), ..inner };
-            win::draw_text(dc, h, &text, &mut tr, win::window_text_for(h), Gdi::DT_SINGLELINE | Gdi::DT_VCENTER | Gdi::DT_NOPREFIX);
-            Gdi::SelectObject(dc, old);
-            drop(buf);
-            let _ = Gdi::EndPaint(h, &ps);
-            LRESULT(0)
-        },
-        wm::WM_SETFONT => {
-            unsafe {
-                wm::SetPropW(h, PCWSTR(win::wide("font").as_ptr()), Some(windows::Win32::Foundation::HANDLE(w.0 as *mut _))).ok();
-            }
-            LRESULT(0)
+    }
+
+    fn remove_clicked(&mut self, ui: &KeymapUi) {
+        if let Some(cmd) = self.chosen(ui) {
+            self.map.retain(|(i, _)| *i != cmd);
+            self.save();
+            ui.said.set_text(t("Its own key back, as Phai Studio has it."));
+            self.refill(ui);
         }
-        wm::WM_GETFONT => LRESULT(unsafe { wm::GetPropW(h, PCWSTR(win::wide("font").as_ptr())) }.0 as isize),
-        _ => win::def(h, msg, w, l),
+    }
+
+    fn reset_clicked(&mut self, ui: &KeymapUi) {
+        self.map.clear();
+        self.save();
+        ui.said.set_text(t("Every command has Phai Studio's own keys again."));
+        self.refill(ui);
+    }
+
+    fn close_clicked(&mut self, ui: &KeymapUi) {
+        ui.close();
     }
 }
 
@@ -414,5 +347,20 @@ mod tests {
         assert_eq!(write(&map), "299:Ctrl+Shift+K;102:F6");
         assert_eq!(read(&write(&map)), map);
         assert_eq!(read("x:Ctrl+K;5:Nope;7:Ctrl+J"), vec![(7, Combo::parse("Ctrl+J").unwrap())]);
+        // a key Windows gives no name of its own (VK_PACKET, what a typed letter of another script comes as) is no shortcut
+        assert_eq!(key_name(0xE7), None);
+    }
+
+    #[test]
+    fn commands_read_from_a_file_and_many_found_quickly() {
+        let all = commands_of("10\tSave\tFile\tCtrl+S\nnot a line\n11\tบันทึกทั้งหมด\tไฟล์\n");
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[1].name.as_str(), all[1].place.as_str(), all[1].keys.as_str()), ("บันทึกทั้งหมด", "ไฟล์", ""));
+        // a thousand commands searched: the best first, quickly
+        let many: Vec<Found> = (0..1000).map(|i| Found { name: format!("Command {i}"), place: "Menu".into(), keys: String::new(), target: Target::Command(i) }).collect();
+        let at = std::time::Instant::now();
+        let found = crate::search::matches(&many, "Command 99");
+        assert!(found.first().is_some_and(|f| f.name == "Command 99"), "{:?}", found.first().map(|f| &f.name));
+        assert!(at.elapsed().as_millis() < 500);
     }
 }

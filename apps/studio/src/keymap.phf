@@ -1,0 +1,94 @@
+# Phai Studio form - docs/phaiform.md
+# Tools > Keyboard Shortcuts, as Visual Studio's Options > Environment > Keyboard: any menu command given a key
+# of one's own, pressed in a box and assigned. Its code is keymap.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "Keymap"
+title = "Keyboard Shortcuts"
+size = [704, 481]
+start = "center"
+min_size = [560, 360]
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "assign"
+cancel_button = "close"
+
+[form.events]
+shown = "shown"
+
+[[control]]
+kind = "edit"
+id = "find"
+bounds = [12, 12, 680, 26]
+anchor = "left top right"
+placeholder = "Search commands"
+on_change = "find_changed"
+
+[[control]]
+kind = "list"
+id = "commands"
+columns = [["Command", 260], ["Where", 220], ["Shortcut", 150]]
+bounds = [12, 46, 680, 311]
+anchor = "all"
+multi_select = false
+on_select = "command_chosen"
+
+[[control]]
+kind = "label"
+id = "press_label"
+text = "Press the keys:"
+bounds = [12, 372, 120, 26]
+anchor = "left bottom"
+
+[[control]]
+kind = "edit"
+id = "keys"
+bounds = [136, 369, 220, 26]
+anchor = "left bottom"
+read_only = true
+placeholder = "(press keys)"
+[control.events]
+key_down = "keys_pressed"
+
+[[control]]
+kind = "button"
+id = "assign"
+text = "Assign"
+bounds = [364, 369, 90, 26]
+anchor = "left bottom"
+class = "primary"
+on_click = "assign_clicked"
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "Remove"
+bounds = [460, 369, 90, 26]
+anchor = "left bottom"
+on_click = "remove_clicked"
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [12, 403, 680, 26]
+anchor = "left right bottom"
+class = "muted"
+
+[[control]]
+kind = "button"
+id = "reset"
+text = "Reset All"
+bounds = [12, 443, 110, 26]
+anchor = "left bottom"
+on_click = "reset_clicked"
+
+[[control]]
+kind = "button"
+id = "close"
+text = "Close"
+bounds = [602, 443, 90, 26]
+anchor = "right bottom"
+on_click = "close_clicked"

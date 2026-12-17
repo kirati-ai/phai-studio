@@ -10165,7 +10165,8 @@ impl Studio {
                 let mut all = menu_commands(menu, &|id| id != ID_KEYMAP);
                 // The recent files and projects change: not commands to give a key.
                 all.retain(|f| !f.place.contains(t("Recent Files")) && !f.place.contains(t("Recent Projects")));
-                keymap::run(self.hwnd, all);
+                // the form (keymap.phf); what is assigned is kept at once
+                keymap_ui::KeymapUi::show_dialog(self.hwnd, keymap::Keymap::new(all));
             }
             ID_DESIGN_SAMPLES => {
                 let on = setting("design_samples").as_deref() == Some("0");

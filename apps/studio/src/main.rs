@@ -150,8 +150,11 @@ mod search_ui;
 mod winlayout;
 #[cfg(windows)]
 mod changes;
-#[cfg(windows)]
+// Tools > Keyboard Shortcuts: a form of Studio's own (keymap.phf), on Windows and Linux
 mod keymap;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/keymap_ui.rs")]
+mod keymap_ui;
 // File > New Project: a form of Studio's own (new_project.phf), on Windows and Linux
 mod new_project;
 #[cfg_attr(target_os = "linux", path = "os/new_project_ui.rs")]
@@ -347,6 +350,13 @@ fn main() {
             }
             return;
         }
+        // `--keymap [FILE]`: Tools > Keyboard Shortcuts alone, over the commands read from FILE (a line each: id, name,
+        // where, keys, by tabs) - the IDE's menus, whose commands it lists there, are Windows' until step 5
+        if let Some(i) = args.iter().position(|a| a == "--keymap") {
+            let commands = args.get(i + 1).filter(|a| !a.starts_with("--")).map(|f| keymap::commands_of(&std::fs::read_to_string(f).unwrap_or_default())).unwrap_or_default();
+            keymap_ui::KeymapUi::run(keymap::Keymap::new(commands));
+            return;
+        }
         // `--grid-columns FORM.phf [N]`: Grid Columns alone (a grid's Edit Columns... in the IDE) for grid N of the
         // form (its first grid when none is named); OK writes the columns into the form and its code again
         if let Some(i) = args.iter().position(|a| a == "--grid-columns") {
@@ -364,7 +374,7 @@ fn main() {
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
             println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
             println!("            --output [FILE], --output-test N, --search [WORDS], --git [FOLDER],");
-            println!("            --crates [FOLDER], --grid-columns FORM.phf [N]");
+            println!("            --crates [FOLDER], --grid-columns FORM.phf [N], --keymap [FILE]");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");
