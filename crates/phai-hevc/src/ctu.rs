@@ -665,8 +665,10 @@ impl Dec<'_, '_> {
                 res_present = true;
             }
             let (by, bc) = (self.sps.bit_depth_y, self.sps.bit_depth_c);
+            // (8-324) in 64 bits: rY << BitDepthC is past 32 bits at 16-bit chroma
             for i in 0..n * n {
-                self.coef[i] += (res_scale * ((self.res_y[i] << bc) >> by)) >> 3;
+                let add = (res_scale as i64 * (((self.res_y[i] as i64) << bc) >> by)) >> 3;
+                self.coef[i] = (self.coef[i] as i64 + add).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
             }
         }
         if c == 0 && res_present {

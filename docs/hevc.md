@@ -35,7 +35,12 @@ phai-video เมื่อย้าย H.265 ทั้งเรื่องม�
   chroma ที่ต่างจาก luma ได้ในส่วนที่ไม่ผ่าน transform (phai-image ใช้มันสร้างไฟล์ HEIC ของเทสต์, docs/heic.md)
 - `cargo test -p phai-hevc` (ราว 35 วินาที): ตรวจถึงภาพ intra ที่ 3 ของแต่ละชุด; `PHAI_HEVC_ALL=1` ตรวจทุกภาพ;
   `PHAI_HEVC_ONLY=ชื่อ` เลือกชุด; `PHAI_HEVC_CONF` บอกที่อยู่ของไฟล์ (ไม่มีไฟล์ เทสต์บอกแล้วผ่าน)
-- ชุดของ range extension (4:2:2, 4:4:4, 12-16 บิต) ยังไม่ได้ตรวจ: โค้ดเขียนตามสเปกแล้ว ตรวจเมื่อโหลดชุด RExt ของ ITU
+- **ชุดของ range extension ของ ITU (RExt ทั้ง 49 ชุด**, `D:\Project.Rust\specs-dl\h265\rext\x`, ให้ `PHAI_HEVC_CONF` ชี้ไป):
+  ภาพ intra ที่มี hash **174 ภาพตรงทุกภาพ** และชุด intra ล้วน **27 ชุดตรงกับ MD5 ของ YUV ทั้งเรื่อง**: 4:0:0/4:2:0/4:2:2/4:4:4
+  8-16 บิต, extended precision, high throughput (bypass alignment), transform skip ถึง 32 ทั้งหมุนและ context, implicit และ
+  explicit RDPCM, persistent Rice, cross-component prediction, chroma QP offset list, scaling list, IPCM, WPP กับ tile
+  - เจอแล้วแก้: cross-component prediction ที่ 16 บิต (8-324) คำนวณ `rY << BitDepthC` ใน 32 บิตจนบิตบนหาย 15 ภาพไม่ตรง:
+    ทำใน 64 บิตแล้วตรงทุกภาพ; เทสต์ MD5 ทั้งเรื่องเรียงภาพตาม POC ในแต่ละ sequence (ชุด GENERAL ต่อ 8 sequence กัน)
 
 ## ไม่ไว้ใจไฟล์
 

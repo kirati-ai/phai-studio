@@ -178,8 +178,21 @@ fn conformance_whole_intra_streams() {
         if !ok || d.flush().is_err() || d.skipped > 0 {
             continue;
         }
+        // output order: by POC within each coded video sequence (an IDR, POC 0, starts the next:
+        // the RExt GENERAL streams join eight sequences of two pictures)
         let mut frames = d.take_frames();
-        frames.sort_by_key(|f| f.poc_lsb);
+        let mut seq = 0usize;
+        let mut keyed: Vec<(usize, u32, usize)> = Vec::new();
+        for (i, f) in frames.iter().enumerate() {
+            if i > 0 && f.poc_lsb == 0 {
+                seq += 1;
+            }
+            keyed.push((seq, f.poc_lsb, i));
+        }
+        keyed.sort();
+        let order: Vec<usize> = keyed.iter().map(|k| k.2).collect();
+        let mut taken: Vec<Option<crate::Frame>> = frames.drain(..).map(Some).collect();
+        let frames: Vec<crate::Frame> = order.iter().filter_map(|&i| taken[i].take()).collect();
         let mut bytes = Vec::new();
         for f in &frames {
             for c in 0..if f.monochrome { 1 } else { 3 } {
