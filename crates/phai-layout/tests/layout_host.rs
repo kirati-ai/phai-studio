@@ -561,3 +561,28 @@ fn a_grid_sizes_its_columns_again_when_a_foreign_items_sizes_follow_its_row() {
     let r: HashMap<NodeId, Rect> = doc.boxes().into_iter().map(|x| (x.node, to_px(x.border_box))).collect();
     assert_eq!((r[&a].2, r[&b].0), (100.0, 100.0));
 }
+
+#[test]
+fn a_fit_content_grid_sizes_its_columns_again_for_a_vertical_item_in_its_rows() {
+    // WPT grid-change-fit-content-argument-001: `width: fit-content`, a row `fit-content(100px)`,
+    // a vertical-lr item of four 100-long words on 25-thick lines. The row is 100, one word a
+    // line: the item is four lines across, and the grid's own width (§12.1: columns, rows, then
+    // the columns again) is 100, not the 25 of one long line.
+    let vlr = WritingMode::new(BlockFlow::VerticalLr, Direction::Ltr);
+    let grid = Style {
+        display_inner: DisplayInner::Grid,
+        width: Size::FitContent(None),
+        justify_content: ContentAlignment::new(ContentPosition::Start),
+        align_content: ContentAlignment::new(ContentPosition::Start),
+        grid_template_rows: GridTemplate::sizes(&[TrackSize::FitContent(LengthPercentage::px(100))]),
+        ..Style::default()
+    };
+    let mut s = Scene::new(Style::default());
+    let g = s.tree.add_container(grid);
+    s.tree.append_child(s.root, g);
+    let it = s.tree.add_foreign(Style { writing_mode: vlr, ..Style::default() });
+    s.tree.append_child(g, it);
+    s.host.boxes.insert(it, Words { words: 4, word: 100, line: 25 });
+    let r = s.layout(800, 600);
+    assert_eq!((r[&g].2, r[&it].2, r[&it].3), (100.0, 100.0, 100.0));
+}

@@ -2825,10 +2825,15 @@ fn layout_grid_in<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constra
             if given[COL].is_none() && grids.g[0].items.iter().any(depends_on_rows) {
                 let rl = grids.positions(0, ROW, &rs, inner_b.unwrap_or(total), ac);
                 grids.g[0].lines[ROW] = Some(rl);
+                // The columns are being sized again: an orthogonal item is not stretched into
+                // their old widths, it sizes itself in its rows (WPT
+                // grid-change-fit-content-argument-001).
+                grids.g[0].lines[COL] = None;
                 let sizes = grids.size_axis(0, COL, Avail::Definite(inner_i), 0.0, INF);
                 let cl = grids.positions(0, COL, &sizes, inner_i, jc);
-                if cl != col_lines {
-                    grids.g[0].lines[COL] = Some(cl);
+                let changed = cl != col_lines;
+                grids.g[0].lines[COL] = Some(cl);
+                if changed {
                     rs = grids.size_axis(0, ROW, row_avail, min_b, max_b);
                     total = rs.iter().sum::<f64>() + grids.g[0].gap[ROW] * open.saturating_sub(1) as f64;
                 }
@@ -3382,10 +3387,34 @@ pub(crate) fn intrinsic_grid_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: Nod
     let mut grids = Grids { tree, icb: tree.initial_containing_block(), g: Vec::new() };
     grids.build(id, sizes, [None, None], None, [COL, ROW], [false, false]);
     let mut out = [0.0; 2];
-    for (j, avail) in [Avail::MinContent, Avail::MaxContent].into_iter().enumerate() {
-        let s = grids.size_axis(0, COL, avail, 0.0, INF);
+    let width = |grids: &Grids<S>, s: &[f64]| {
         let open = (0..s.len()).filter(|&t| !grids.g[0].collapsed[COL][t]).count();
-        out[j] = s.iter().sum::<f64>() + grids.g[0].gap[COL] * open.saturating_sub(1) as f64;
+        s.iter().sum::<f64>() + grids.g[0].gap[COL] * open.saturating_sub(1) as f64
+    };
+    let block = grids.g[0].definite[ROW];
+    for (j, avail) in [Avail::MinContent, Avail::MaxContent].into_iter().enumerate() {
+        let mut s = grids.size_axis(0, COL, avail, 0.0, INF);
+        // §12.1: "the track sizing algorithm resolves the sizes of the grid rows", then "if the
+        // min-content contribution of any grid item has changed based on the row sizes ...
+        // the track sizing algorithm resizes the grid columns": an orthogonal item sizes itself
+        // in the rows it is given (WPT grid-change-fit-content-argument-001: a vertical item
+        // in a `fit-content(100px)` row of a `width: fit-content` grid).
+        if grids.g[0].items.iter().any(|it| it.orth) && !subgrid_axes(style)[ROW] {
+            let w = width(&grids, &s);
+            grids.g[0].lines[COL] = Some(grids.positions(0, COL, &s, w, ContentAlignment::default()));
+            let row_avail = block.map_or(Avail::Indefinite, Avail::Definite);
+            let rs = grids.size_axis(0, ROW, row_avail, 0.0, INF);
+            let open = (0..rs.len()).filter(|&t| !grids.g[0].collapsed[ROW][t]).count();
+            let total = rs.iter().sum::<f64>() + grids.g[0].gap[ROW] * open.saturating_sub(1) as f64;
+            // With its own `align-content`: a definite height's free space spreads the rows apart
+            // (WPT grid-content-distribution-must-account-for-track-sizing-002).
+            grids.g[0].lines[ROW] = Some(grids.positions(0, ROW, &rs, block.unwrap_or(total), style.align_content()));
+            // The columns are being sized again: no item is stretched into their old widths.
+            grids.g[0].lines[COL] = None;
+            s = grids.size_axis(0, COL, avail, 0.0, INF);
+            grids.g[0].lines = [None, None];
+        }
+        out[j] = width(&grids, &s);
     }
     IntrinsicSizes::new(au(out[0]), au(out[1].max(out[0])))
 }
