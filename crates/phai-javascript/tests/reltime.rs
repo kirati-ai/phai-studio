@@ -79,3 +79,19 @@ fn display_names() {
     assert_eq!(dn("en", "type: 'dateTimeField'", "week"), "throw");
     assert_eq!(dn("en", "", "th"), "throw");
 }
+
+#[test]
+fn duration_format() {
+    let df = |loc: &str, opts: &str, d: &str| run(&format!("new Intl.DurationFormat('{loc}', {{{opts}}}).format({d})"));
+    assert_eq!(df("en", "", "{ hours: 1, minutes: 2, seconds: 3 }"), "1 hr, 2 min, 3 sec");
+    assert_eq!(df("en", "style: 'long'", "{ years: 1, days: 2 }"), "1 year, 2 days");
+    assert_eq!(df("en", "style: 'digital'", "{ hours: 1, minutes: 2, seconds: 3, milliseconds: 500 }"), "1:02:03.5");
+    assert_eq!(df("en", "style: 'digital'", "{ hours: -1, minutes: -2 }"), "-1:02:00");
+    assert_eq!(df("th", "style: 'long'", "{ hours: 2, minutes: 30 }"), "2 ชั่วโมง และ 30 นาที");
+    assert_eq!(df("en", "", "{}"), "throw");
+    assert_eq!(df("en", "", "{ hours: 1.5 }"), "throw");
+    assert_eq!(df("en", "", "{ hours: 1, minutes: -1 }"), "throw");
+    assert_eq!(df("en", "", "'PT1H'"), "throw");
+    assert_eq!(df("en", "", "{ seconds: 2 ** 53 }"), "throw");
+    assert_eq!(df("en", "", "{ nanoseconds: 1e25 }"), "throw");
+}

@@ -144,3 +144,30 @@ fn date_time_format_uses_the_zone() {
     let th = run("new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'long', timeStyle: 'short' }).format(Date.UTC(2024, 11, 31, 17, 30))");
     assert!(th.contains("2568") && th.contains("00:30"), "{th}");
 }
+
+#[test]
+fn zone_names_in_the_locale() {
+    let name = |loc: &str, zone: &str, style: &str, t: &str| {
+        run(&format!(
+            "new Intl.DateTimeFormat('{loc}', {{ timeZone: '{zone}', timeZoneName: '{style}' }}).formatToParts({t}).find(p => p.type === 'timeZoneName').value"
+        ))
+    };
+    let summer = "Date.UTC(2024, 6, 1, 12)";
+    let winter = "Date.UTC(2024, 0, 1, 12)";
+    assert_eq!(name("en-US", "America/Los_Angeles", "short", summer), "PDT");
+    assert_eq!(name("en-US", "America/Los_Angeles", "short", winter), "PST");
+    assert_eq!(name("en-US", "America/Los_Angeles", "long", summer), "Pacific Daylight Time");
+    assert_eq!(name("en-US", "America/Los_Angeles", "shortGeneric", summer), "PT");
+    assert_eq!(name("en-US", "America/Los_Angeles", "longGeneric", winter), "Pacific Time");
+    // British English has no American abbreviations: the offset stands instead.
+    assert_eq!(name("en-GB", "America/Los_Angeles", "short", summer), "GMT-7");
+    assert_eq!(name("th", "America/Los_Angeles", "long", summer), "เวลาออมแสงแปซิฟิกในอเมริกาเหนือ");
+    assert_eq!(name("th", "America/Los_Angeles", "short", summer), "GMT-7");
+    assert_eq!(name("th", "Asia/Bangkok", "long", summer), "เวลาอินโดจีน");
+    assert_eq!(name("en", "Asia/Bangkok", "long", summer), "Indochina Time");
+    assert_eq!(name("en", "Europe/London", "long", summer), "British Summer Time");
+    assert_eq!(name("en", "Europe/London", "long", winter), "Greenwich Mean Time");
+    assert_eq!(name("en", "Europe/Dublin", "long", summer), "Irish Standard Time");
+    assert_eq!(name("en", "Europe/Dublin", "long", winter), "Greenwich Mean Time");
+    assert_eq!(name("en", "America/Los_Angeles", "shortOffset", summer), "GMT-7");
+}

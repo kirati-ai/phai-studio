@@ -2,8 +2,10 @@
 #
 #   Z name initial transitions tail_from tail
 #       initial      offset from UTC in seconds before the first transition
-#       transitions  "dt,offset ..." dt in seconds from the previous transition (the first from
-#                    1970-01-01T00:00Z), offset the total UTC offset in seconds from then on
+#       transitions  "dt,offset[,d] ..." dt in seconds from the previous transition (the first from
+#                    1970-01-01T00:00Z), offset the total UTC offset in seconds from then on, d when
+#                    it is daylight (summer) time: a save above zero, or, in a zone whose rules save
+#                    below zero in winter (Europe/Dublin, Africa/Casablanca), a save of zero
 #       tail_from    from this UTC second on, the offset comes from the tail's rules (or none)
 #       tail         "std|month,kind,day,dow,at,atkind,save|..." the zone's rules that go on
 #                    for ever (TO max): kind 0 a day of the month, 1 the last dow, 2 dow>=day,
@@ -201,8 +203,9 @@ def compile_zone(name, eras, rules):
     tail = None
     tail_from = None
 
-    def add(t, off):
+    def add(t, off, dst=False):
         nonlocal initial
+        off = (off, dst)
         if t is None:
             initial = off
             return
@@ -221,11 +224,16 @@ def compile_zone(name, eras, rules):
         final = until is None
         if rule[0] == "fixed":
             save = rule[1]
-            add(start, std + save)
+            add(start, std + save, save > 0)
             if not final:
                 start = to_utc(until[0], until[1], std, save)
             continue
         rs = rules[rule[1]]
+        negative = any(r[6] < 0 for r in rs)
+
+        def dst(sv):
+            return sv > 0 or (negative and sv == 0)
+
         if start is not None:
             ylo = year_of(start) - 1
         else:
@@ -243,7 +251,7 @@ def compile_zone(name, eras, rules):
             while k < len(ev) and ev[k][0] <= start:
                 save = ev[k][1]
                 k += 1
-        add(start, std + save)
+        add(start, std + save, dst(save))
         end = None
         while k < len(ev):
             t, sv = ev[k]
@@ -251,7 +259,7 @@ def compile_zone(name, eras, rules):
                 end = to_utc(until[0], until[1], std, save)
                 if t >= end:
                     break
-            add(t, std + sv)
+            add(t, std + sv, dst(sv))
             save = sv
             k += 1
         if not final:
@@ -263,7 +271,7 @@ def compile_zone(name, eras, rules):
                 tail = (std, forever)
     if initial is None:
         sys.exit(f"{name}: no initial offset")
-    return initial, trans, tail_from, tail
+    return initial[0], trans, tail_from, tail
 
 
 def main():
@@ -289,8 +297,8 @@ def main():
         initial, trans, tail_from, tail = compile_zone(name, zones[name], rules)
         prev = 0
         parts = []
-        for t, off in trans:
-            parts.append(f"{t - prev},{off}")
+        for t, (off, dst) in trans:
+            parts.append(f"{t - prev},{off}" + (",d" if dst else ""))
             prev = t
         ts = ""
         if tail:

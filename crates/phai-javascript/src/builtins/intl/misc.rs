@@ -47,6 +47,17 @@ fn list_available() -> &'static [&'static str] {
     })
 }
 
+/// The list patterns (start, middle, end, 2) of a locale and CLDR type ("unit-short"...), the
+/// locale's best available, else English's.
+pub(crate) fn list_patterns(locale: &str, cldr: &str) -> [String; 4] {
+    let l = super::best_available(list_available(), locale).unwrap_or_else(|| "en".to_string());
+    lists()
+        .get(&(l, cldr.to_string()))
+        .or_else(|| lists().get(&("en".to_string(), cldr.to_string())))
+        .cloned()
+        .unwrap_or_default()
+}
+
 fn list_format_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
     let Some(nt) = nt else { return Err(agent.type_error("Constructor Intl.ListFormat requires 'new'")) };
     let proto = crate::builtins::array::proto_from_ctor(agent, Some(nt), agent.intrinsics.intl_protos[8])?;
@@ -108,7 +119,7 @@ fn string_list(agent: &mut Agent, v: Value) -> JsResult<Vec<Vec<u16>>> {
 }
 
 /// CreatePartsFromList (14.5.2): (is element, text) pieces, the last element inmost.
-fn list_parts(d: &ListFormatData, list: &[Vec<u16>]) -> Vec<(bool, Vec<u16>)> {
+pub(crate) fn list_parts(d: &ListFormatData, list: &[Vec<u16>]) -> Vec<(bool, Vec<u16>)> {
     let n = list.len();
     if n == 0 {
         return Vec::new();

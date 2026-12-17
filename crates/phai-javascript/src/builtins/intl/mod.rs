@@ -17,6 +17,7 @@ pub mod segmenter;
 pub mod datetime;
 pub mod misc;
 pub mod reltime;
+pub mod duration;
 
 use std::collections::HashMap;
 
@@ -44,6 +45,7 @@ pub enum IntlData {
     ListFormat(Box<misc::ListFormatData>),
     RelativeTimeFormat(Box<reltime::RelativeTimeFormatData>),
     DisplayNames(Box<misc::DisplayNamesData>),
+    DurationFormat(Box<duration::DurationFormatData>),
 }
 
 pub struct IntlObject {
@@ -525,6 +527,7 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     segmenter::install(agent, intl);
     misc::install(agent, intl);
     reltime::install(agent, intl);
+    duration::install(agent, intl);
     agent.define_value(g, "Intl", Value::Object(intl), Attrs::data(true, false, true));
 }
 

@@ -32,6 +32,8 @@ struct Zone {
     initial: i32,
     times: Vec<i64>,
     offsets: Vec<i32>,
+    /// Whether each offset is daylight (summer) time.
+    dst: Vec<bool>,
     /// From this UTC second on, `std` and `rules` give the offset (when there are rules).
     tail_from: i64,
     std: i64,
@@ -60,16 +62,18 @@ fn zones() -> &'static Zones {
                         initial: f[2].parse().unwrap_or(0),
                         times: Vec::new(),
                         offsets: Vec::new(),
+                        dst: Vec::new(),
                         tail_from: f[4].parse().unwrap_or(i64::MAX),
                         std: 0,
                         rules: Vec::new(),
                     };
                     let mut t = 0i64;
                     for p in f[3].split(' ').filter(|p| !p.is_empty()) {
-                        let (dt, off) = p.split_once(',').unwrap_or(("0", "0"));
-                        t += dt.parse::<i64>().unwrap_or(0);
+                        let mut v = p.split(',');
+                        t += v.next().and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
                         zone.times.push(t);
-                        zone.offsets.push(off.parse().unwrap_or(0));
+                        zone.offsets.push(v.next().and_then(|x| x.parse().ok()).unwrap_or(0));
+                        zone.dst.push(v.next() == Some("d"));
                     }
                     let mut tail = f[5].split('|');
                     if let Some(std) = tail.next().filter(|s| !s.is_empty()) {
@@ -142,22 +146,27 @@ fn find(name: &str) -> Option<&'static Zone> {
 /// The zone's offset from UTC in seconds at the time value `t` (ms): local time is UTC plus it.
 /// A name no zone has, or a time that is not a number, is UTC's.
 pub fn offset_seconds(name: &str, t: f64) -> i32 {
+    offset_info(name, t).0
+}
+
+/// The zone's offset in seconds at `t` (ms) and whether it is daylight (summer) time then.
+pub fn offset_info(name: &str, t: f64) -> (i32, bool) {
     let Some(zone) = find(name) else {
-        return 0;
+        return (0, false);
     };
     if !t.is_finite() {
-        return zone.initial;
+        return (zone.initial, false);
     }
     // Any time value is within ±8.64e15 ms; clamp anything beyond so the arithmetic stays exact.
     let s = (t / 1000.0).floor().clamp(-1e13, 1e13) as i64;
     if s >= zone.tail_from && !zone.rules.is_empty() {
-        if let Some(off) = tail_offset(zone, s) {
-            return off;
+        if let Some(r) = tail_offset(zone, s) {
+            return r;
         }
     }
     match zone.times.partition_point(|&x| x <= s) {
-        0 => zone.initial,
-        i => zone.offsets[i - 1],
+        0 => (zone.initial, false),
+        i => (zone.offsets[i - 1], zone.dst[i - 1]),
     }
 }
 
@@ -187,9 +196,11 @@ fn rule_day(r: &Rule, y: i64) -> i64 {
     }
 }
 
-/// The offset by the zone's tail rules at UTC second `s`: the rules' transitions of the year
-/// before last to this one, in order, wall times read with the save before each.
-fn tail_offset(zone: &Zone, s: i64) -> Option<i32> {
+/// The offset by the zone's tail rules at UTC second `s`, and whether it is daylight time: the
+/// rules' transitions of the year before last to this one, in order, wall times read with the
+/// save before each. In rules that save below zero in winter, a save of zero is the summer's.
+fn tail_offset(zone: &Zone, s: i64) -> Option<(i32, bool)> {
+    let negative = zone.rules.iter().any(|r| r.save < 0);
     let (y, _, _) = civil_from_days(s.div_euclid(86_400));
     let std = zone.std;
     let mut ev: Vec<(i64, i64, u8, i64)> = Vec::with_capacity(zone.rules.len() * 4);
@@ -215,5 +226,90 @@ fn tail_offset(zone: &Zone, s: i64) -> Option<i32> {
         save = Some(sv);
         prev = sv;
     }
-    save.map(|sv| (std + sv) as i32)
+    save.map(|sv| ((std + sv) as i32, sv > 0 || (negative && sv == 0)))
+}
+
+// ---------------------------------------------------------------------------- zone names
+
+static TZNAMES_Z: &[u8] = include_bytes!("data/tznames.z");
+
+/// CLDR's time zone names (`tools/gen_tznames.py`).
+struct TzNames {
+    /// Zone -> (from, to, metazone), UTC seconds, open ends as i64::MIN / MAX.
+    meta: HashMap<String, Vec<(i64, i64, String)>>,
+    tags: HashMap<String, String>,
+    parents: HashMap<String, String>,
+    /// (cid, metazone or zone, kind) -> name; zones' own names under "Z:" + zone.
+    names: HashMap<(String, String, String), String>,
+}
+
+fn tz_names() -> &'static TzNames {
+    static N: OnceLock<TzNames> = OnceLock::new();
+    N.get_or_init(|| {
+        let mut n = TzNames { meta: HashMap::new(), tags: HashMap::new(), parents: HashMap::new(), names: HashMap::new() };
+        for line in data::text(TZNAMES_Z).lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            match (f[0], f.len()) {
+                ("M", 5) => {
+                    let from = f[2].parse().unwrap_or(i64::MIN);
+                    let to = f[3].parse().unwrap_or(i64::MAX);
+                    n.meta.entry(f[1].to_string()).or_default().push((from, to, f[4].to_string()));
+                }
+                ("T", 3) => {
+                    n.tags.insert(f[1].to_string(), f[2].to_string());
+                }
+                ("P", 3) => {
+                    n.parents.insert(f[1].to_string(), f[2].to_string());
+                }
+                ("N", 5) => {
+                    n.names.insert((f[1].to_string(), f[2].to_string(), f[3].to_string()), f[4].to_string());
+                }
+                ("Z", 5) => {
+                    n.names.insert((f[1].to_string(), format!("Z:{}", f[2]), f[3].to_string()), f[4].to_string());
+                }
+                _ => {}
+            }
+        }
+        n
+    })
+}
+
+fn tz_name_of(cid: &str, what: &str, kind: &str) -> Option<&'static str> {
+    let n = tz_names();
+    let mut c = cid.to_string();
+    for _ in 0..16 {
+        if let Some(v) = n.names.get(&(c.clone(), what.to_string(), kind.to_string())) {
+            // "∅∅∅": CLDR's "no name in this locale".
+            return if v == "\u{2205}\u{2205}\u{2205}" { None } else { Some(v.as_str()) };
+        }
+        c = n.parents.get(&c)?.clone();
+    }
+    None
+}
+
+/// The locale's name of a zone at `t` (ms): `long` or short, `generic` ("Pacific Time") or
+/// specific ("Pacific Daylight Time", "PDT" in summer); the zone's own name first, then its
+/// metazone's at that time. None when the locale has none (the caller writes GMT-7).
+pub fn display_name(locale: &str, zone: &str, t: f64, long: bool, generic: bool) -> Option<String> {
+    let n = tz_names();
+    let cid = n.tags.get(locale)?;
+    let primary = data::locale()
+        .zone_names
+        .get(&zone.to_ascii_lowercase())
+        .map(|(_, p)| p.clone())
+        .unwrap_or_else(|| zone.to_string());
+    let kind = if generic {
+        "generic"
+    } else if offset_info(zone, t).1 {
+        "daylight"
+    } else {
+        "standard"
+    };
+    let kind = format!("{}.{kind}", if long { "long" } else { "short" });
+    if let Some(v) = tz_name_of(cid, &format!("Z:{primary}"), &kind) {
+        return Some(v.to_string());
+    }
+    let s = if t.is_finite() { (t / 1000.0).floor().clamp(-1e13, 1e13) as i64 } else { 0 };
+    let mz = n.meta.get(&primary)?.iter().find(|(from, to, _)| *from <= s && s < *to)?;
+    tz_name_of(cid, &mz.2, &kind).map(str::to_string)
 }

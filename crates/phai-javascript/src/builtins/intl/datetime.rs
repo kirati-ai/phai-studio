@@ -753,7 +753,7 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: 
 // ---------------------------------------------------------------------------- formatting
 
 /// The fields of a moment in the format's calendar and time zone (ToLocalTime, 11.5.12).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Local {
     pub era: usize,
     pub year: i64,
@@ -766,6 +766,8 @@ pub struct Local {
     pub ms: i64,
     /// The offset from UTC in seconds.
     pub offset: i32,
+    /// The time value it is of (ms), for the zone's name then.
+    pub time: f64,
 }
 
 impl DateTimeFormatData {
@@ -803,6 +805,7 @@ impl DateTimeFormatData {
             second: ms_day / 1000 % 60,
             ms: ms_day % 1000,
             offset,
+            time: t,
         }
     }
 
@@ -862,9 +865,16 @@ impl DateTimeFormatData {
         gmt.replace("{0}", &self.digits(text))
     }
 
-    fn zone_name(&self, c: char, n: usize, offset: i32) -> String {
+    fn zone_name(&self, c: char, n: usize, offset: i32, t: f64) -> String {
         let l = loc_data(&self.data_locale);
         let utc = tz::is_utc(&self.time_zone) && self.offset.is_none();
+        // A named zone's name in the locale (PDT, Pacific Daylight Time, Pacific Time), when it
+        // has one; otherwise its offset (GMT-7).
+        if !utc && self.offset.is_none() && !self.host_zone && matches!(c, 'z' | 'v') {
+            if let Some(name) = tz::display_name(&self.data_locale, &self.time_zone, t, n >= 4, c == 'v') {
+                return name;
+            }
+        }
         match c {
             'z' if utc => {
                 if n >= 4 {
@@ -1039,7 +1049,7 @@ impl DateTimeFormatData {
                     let s = format!("{:03}", f.ms);
                     ("fractionalSecond", self.digits(s[..n.min(3)].to_string()))
                 }
-                'z' | 'O' | 'v' | 'V' | 'Z' | 'X' | 'x' => ("timeZoneName", self.zone_name(c, n, f.offset)),
+                'z' | 'O' | 'v' | 'V' | 'Z' | 'X' | 'x' => ("timeZoneName", self.zone_name(c, n, f.offset, f.time)),
                 _ => {
                     lit.push_str(&field_text(c, n));
                     continue;

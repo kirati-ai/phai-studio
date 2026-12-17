@@ -119,13 +119,19 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 |---|---|---|---|
 | `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,797 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
 | `built-ins/` | 37,683 of 47,468 | 37,787 of 47,468 | Atomics 510 of 774: the rest needs `$262.agent` workers |
-| `intl402/` | 46 of 6,818 | 2,034 of 6,818 | 4,108 of the runs are Temporal's |
+| `intl402/` | 46 of 6,818 | 2,512 of 6,818 | 4,108 of the runs are Temporal's |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,
-Segmenter 158/158, ListFormat 162/162, Collator 128/130, Locale 358/382, DateTimeFormat 340/492
-(the rest Temporal objects or calendars other than gregory and buddhist), Intl 122/132, String
-36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2. Not started:
-RelativeTimeFormat (0/160), DisplayNames (8/114), DurationFormat (0/220).
+Segmenter 158/158, ListFormat 162/162, RelativeTimeFormat 160/160, DisplayNames 114/114,
+DurationFormat 208/220 (the rest Temporal.Duration), Collator 128/130, Locale 358/382,
+DateTimeFormat 340/492 (the rest Temporal objects or calendars other than gregory and buddhist),
+Intl 126/132, String 36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2.
+Temporal: 2/4,108 (not started).
+
+What locales each part knows: NumberFormat every base language CLDR has (the 18 locales of
+gen_dates.py in full, the others without currency and unit names), RelativeTimeFormat and
+ListFormat the same 262, DateTimeFormat, DisplayNames and zone names the 18 (Thai and English
+first), PluralRules and Segmenter every language.
 
 What the Intl part is made of, from the Unicode Consortium's own files (downloaded into `tools/`,
 not kept in git; each `tools/gen_*.py` says where from and writes raw-DEFLATE data that is read on
@@ -148,7 +154,10 @@ their seconds (New York's local mean time, GMT-4:56:02, until 1883). tests/tz.rs
 zones change (summer time in Los Angeles, London, Sydney, Dublin's save below zero, Lord Howe's half
 hour, Ramadan in Casablanca, Samoa's skipped day). A newer release: `sh tools/get_tzdata.sh 2026a`,
 `python -I tools/gen_tz.py tools/tzdata/2026a`, then change the version in tests/tz.rs and run it.
-Zone abbreviations (PDT) are not kept: names show as GMT-7.
+Zone names come from CLDR's metazones (`tools/gen_tznames.py`): PDT and Pacific Daylight Time
+in American English, เวลาออมแสงแปซิฟิกในอเมริกาเหนือ in Thai, British Summer Time for London;
+where a locale has no name (en-GB's PDT, Thai's short ones) the offset stands, GMT-7. The zone
+data marks daylight time (Dublin's and Casablanca's saves below zero as CLDR names them).
 
 Modules (`vm/module.rs`): a host gives a `ModuleHost` (`Agent::set_module_host`) that turns a
 specifier into a key and a key into text; `Agent::run_module` parses, loads, links and runs a
