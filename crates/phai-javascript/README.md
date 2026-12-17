@@ -104,6 +104,49 @@ Speed (release, a loaded machine): 28 MB/s over 4.4 MB of real scripts (WPT's te
 idlharness, MathJax `tex-svg.js` minified, ReSpec, math.js), all parsed. It is allocation-bound
 (a Box per node); an arena comes with จ1/จ8.
 
+## จ2-จ6: running it, Intl and modules (measured 2026-12-18)
+
+`test262-run` runs Test262 on the interpreter as INTERPRETING.md says (a fresh realm per run, the
+harness first, sloppy and strict as the flags ask, modules once with their fixtures loaded from
+beside them) and compares every run with SpiderMonkey's results of phai-browser's run:
+
+```
+CARGO_TARGET_DIR=target/js cargo build --offline --release --bin test262-run
+target/js/release/test262-run --threads 12 --fails FILE intl402        # or built-ins, language, a folder, a file
+```
+
+| `test/` | before จ5 (2026-12-17) | now | |
+|---|---|---|---|
+| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,797 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
+| `built-ins/` | 37,683 of 47,468 | 37,787 of 47,468 | Atomics 510 of 774: the rest needs `$262.agent` workers |
+| `intl402/` | 46 of 6,818 | 2,034 of 6,818 | 4,108 of the runs are Temporal's |
+
+In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,
+Segmenter 158/158, ListFormat 162/162, Collator 128/130, Locale 358/382, DateTimeFormat 340/492
+(the rest Temporal objects or calendars other than gregory and buddhist), Intl 122/132, String
+36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2. Not started:
+RelativeTimeFormat (0/160), DisplayNames (8/114), DurationFormat (0/220).
+
+What the Intl part is made of, from the Unicode Consortium's own files (downloaded into `tools/`,
+not kept in git; each `tools/gen_*.py` says where from and writes raw-DEFLATE data that is read on
+first use with the crate's own inflater):
+
+- Unicode 17 (unicode.org/Public/17.0.0/ucd, uca): UnicodeData, CompositionExclusions,
+  NormalizationTest (all lines pass), the break properties and BreakTests of UAX #29 (all lines
+  pass), emoji-data, DUCET allkeys and CollationTest (210,186 lines, 9 out of order).
+- CLDR 49 (unicode.org/Public/cldr/49/cldr-common-49.zip): locales, likely subtags, aliases,
+  plural rules, collation tailorings (Thai first), numbers, dates (gregorian and buddhist: a th-TH
+  date is พ.ศ.), list patterns, and the Thai words of its names and annotations, with
+  `tools/thai_common.txt`, for cutting Thai text into words.
+
+Time zones: offsets and Etc/GMT zones are exact; a named zone with summer time is read as UTC until
+the IANA rules are added.
+
+Modules (`vm/module.rs`): a host gives a `ModuleHost` (`Agent::set_module_host`) that turns a
+specifier into a key and a key into text; `Agent::run_module` parses, loads, links and runs a
+graph, `import()` works from scripts and modules. Linking, evaluation and the star-export walks use
+explicit stacks (tests/module.rs runs a chain of 5,000 modules on a 1 MB stack).
+
 ## Tests
 
 ```
