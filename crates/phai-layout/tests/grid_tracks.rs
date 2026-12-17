@@ -632,3 +632,20 @@ fn space_past_a_min_content_columns_limit_goes_to_its_unaffected_neighbour() {
     let l = t.layout800();
     assert_eq!((l.r(d).2, l.r(c).2), (0.0, 40.0));
 }
+
+#[test]
+fn a_keyword_min_width_is_the_items_minimum_contribution() {
+    // WPT grid-automatic-minimum-for-auto-columns-001: a 10px grid, one `auto` column, an item
+    // with a 5px border (min-content 30, max-content 80). css-grid-2 §6.6: the minimum
+    // contribution is "the outer size that would result from assuming the item's used minimum
+    // size as its preferred size": `min-width: max-content` 80 + 10, `min-content` 30 + 10.
+    for (min, want) in [(Size::MaxContent, 90.0), (Size::MinContent, 40.0)] {
+        let mut t = T::root();
+        let gid = t.add(t.root, Style { width: Size::px(10), ..g(&[AUTO], &[tp(10), tp(10)]) });
+        text_item(&mut t, gid, at(Style { min_width: min, border_width: border(5), ..Style::default() }, 1, 2, 1, 2), 30, 80, 10);
+        // An empty item in the second row, stretched: the column's width.
+        let probe = t.add(gid, at(Style::default(), 1, 2, 2, 3));
+        let l = t.layout800();
+        assert_eq!(l.r(probe).2, want, "{min:?}");
+    }
+}

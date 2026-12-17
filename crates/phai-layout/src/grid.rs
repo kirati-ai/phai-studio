@@ -2071,8 +2071,24 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         // contribution is the outer size that would result from assuming the item's used
         // minimum size as its preferred size; else the item's minimum contribution is its
         // min-content contribution."
+        // A keyword minimum (`min-width: max-content`...) is that content size: "the outer size
+        // that would result from assuming the item's used minimum size as its preferred size"
+        // (css-grid-2 §6.6), and it clamps the item's own contributions (css-sizing-3 §5.2: WPT
+        // grid-automatic-minimum-for-auto-columns-001). `fit-content` takes what the item's
+        // contributions already made of it (`intrinsic_contribution_in`).
+        let keyword_min = match min_s {
+            Size::MinContent | Size::FitContent(_) => Some(min_c),
+            Size::MaxContent => Some(max_c),
+            _ => None,
+        };
+        let (min_c, max_c) = match keyword_min {
+            Some(m) => (min_c.max(m), max_c.max(m)),
+            None => (min_c, max_c),
+        };
         let pref_auto = matches!(pref, Size::Auto | Size::Percent(_) | Size::Calc(..) | Size::Stretch);
-        let minimum = if !pref_auto {
+        let minimum = if let Some(m) = keyword_min {
+            m
+        } else if !pref_auto {
             min_c
         } else {
             match min_s {
