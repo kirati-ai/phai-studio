@@ -26,6 +26,8 @@ mod params;
 mod pic;
 mod slice;
 mod transform;
+#[doc(hidden)]
+pub mod writer;
 
 #[cfg(test)]
 mod tests;

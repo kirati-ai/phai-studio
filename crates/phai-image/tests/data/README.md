@@ -63,3 +63,8 @@ write_`) around the first frame of libaom's 16 × 16 conformance vector (BSD, ke
 grid in idat cut to 30 × 28, its alpha a grid of the same frame, premultiplied, turned a quarter. AOMedia's own
 AVIF test files are under CC licences (some forbid changes or sale), so none is kept here: tests/avif.rs reads
 them from `D:\Project.Rust\specs-dl\avif\testFiles` when it is there.
+
+HEIC (`heic_grid_alpha.heic`) is made by tests/heic.rs (`cargo test -p phai-image --test heic -- --ignored
+write_`) from pictures of PCM blocks that phai-hevc's own writer makes: nothing in it is anyone else's. Nokia's HEIF
+conformance files (github.com/nokiatech/heif_conformance) are read from `D:\Project.Rust\specs-dl\heif\nokia` by
+`every_conformance_file` (ignored), not kept here.

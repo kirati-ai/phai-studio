@@ -4,6 +4,7 @@ AVIF (AV1 Image File Format) คือรูปที่บีบด้วย AV
 เว็บและโทรศัพท์ใช้กันมาก เพราะเล็กกว่า JPEG ที่คุณภาพเท่ากัน มีโปร่งใส มี HDR และมีภาพเคลื่อนไหวได้ ตัวอ่านของ Phai
 (`crates/phai-image/src/avif/`) ถอด AV1 ด้วย `crates/phai-av1` (ตัวถอดของไผ่เอง ย้ายมาจาก phai-video ของ phai-os
 2026-12-17) แล้วทำเป็นรูป sRGB PictureBox, ดูรูป และเบราว์เซอร์ไผ่จึงเปิด AVIF ได้เองบนทุกระบบ ไม่ผ่าน Windows
+ตัวอ่าน HEIF ตัวนี้อ่าน HEIC (รูป HEVC) ด้วย: docs/heic.md
 
 เขียนจากสเปก **AVIF 1.2** และ **AV1-ISOBMFF** ของ AOMedia (ฟรี), กล่องของ **ISO/IEC 14496-12** (ยกตัวอ่านกล่องจาก
 mp4.rs ของ phai-audio ใน phai-os มาใช้ ไม่เขียนใหม่), ตัวเลขสีของ **ITU-T H.273** และ PQ/HLG ของ **ITU-R BT.2100** กับจุดขาว

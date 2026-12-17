@@ -2,7 +2,8 @@
 //! every Phai program that shows one: PNG with APNG (ISO/IEC 15948, W3C PNG Third Edition), JPEG
 //! (ITU-T T.81 with JFIF's colours), GIF (GIF89a) and WebP (RFC 9649: lossless VP8L, lossy VP8
 //! key frames from RFC 6386, alpha, animation), AVIF (AOMedia's AV1 Image File Format 1.2: AV1
-//! by phai-av1, grids, alpha, HDR; docs/avif.md in Phai Studio), BMP, ICO and CUR, TIFF (with fax and JPEG inside),
+//! by phai-av1, grids, alpha, HDR; docs/avif.md in Phai Studio), HEIC (the same HEIF container with
+//! HEVC pictures by phai-hevc; docs/heic.md), BMP, ICO and CUR, TIFF (with fax and JPEG inside),
 //! DNG (Adobe's DNG 1.7.1.0: a camera's raw made a picture; docs/dng.md in Phai Studio),
 //! DDS (BC1-BC3) and JPEG XR (ITU-T T.832; docs/jpeg-xr.md in Phai Studio), with the EXIF
 //! orientation read (meta.rs) and the colours turned to sRGB by the picture's ICC profile
@@ -114,7 +115,7 @@ pub fn colours(bytes: &[u8]) -> Option<icc::Transform> {
         png_profile(&png::colours(bytes))?
     } else if let Some(i) = info(bytes).icc {
         icc::Profile::read(&i)?
-    } else if avif::is_avif(bytes) {
+    } else if avif::is_avif(bytes) || avif::is_heic(bytes) {
         // nclx's primaries and transfer, as PNG's cICP (its YCC already made R', G', B')
         let c = avif::code_points(bytes)?;
         icc::Profile::from_code_points(c.primaries, c.transfer, 0, true)?
@@ -195,10 +196,10 @@ fn decode_as(bytes: &[u8], limits: &Limits, t: Option<&icc::Transform>) -> Resul
         ico::decode_with(bytes, limits.pixels)
     } else if jxr::is_jxr(bytes) {
         jxr::decode_with(bytes, limits.pixels)
-    } else if avif::is_avif(bytes) {
+    } else if avif::is_avif(bytes) || avif::is_heic(bytes) {
         avif::decode_with(bytes, limits.pixels)
     } else {
-        Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, TIFF, DNG, DDS, JPEG XR)"))
+        Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, AVIF, HEIC, BMP, ICO, TIFF, DNG, DDS, JPEG XR)"))
     }
 }
 
@@ -370,7 +371,7 @@ pub fn rotate(img: &Image) -> Image {
 /// Whether a file name is a picture this reads.
 pub fn is_picture(name: &str) -> bool {
     let n = name.to_lowercase();
-    [".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".bmp", ".dib", ".ico", ".cur", ".tif", ".tiff", ".dds", ".jxr", ".wdp", ".hdp", ".dng", ".avif"].iter().any(|e| n.ends_with(e))
+    [".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".bmp", ".dib", ".ico", ".cur", ".tif", ".tiff", ".dds", ".jxr", ".wdp", ".hdp", ".dng", ".avif", ".heic", ".heif", ".hif"].iter().any(|e| n.ends_with(e))
 }
 
 #[cfg(test)]
@@ -429,9 +430,9 @@ mod tests {
 
     #[test]
     fn what_is_not_a_picture_is_refused() {
-        assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, TIFF, DNG, DDS, JPEG XR)")));
+        assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, AVIF, HEIC, BMP, ICO, TIFF, DNG, DDS, JPEG XR)")));
         assert!(decode(&data("rgb8.png")[..60]).is_err(), "cut short");
         assert!(is_picture("รูป.JPG") && !is_picture("note.txt"));
-        assert!(["a.bmp", "b.ICO", "c.cur", "d.tif", "e.TIFF", "f.dds", "g.DNG", "h.avif"].iter().all(|n| is_picture(n)));
+        assert!(["a.bmp", "b.ICO", "c.cur", "d.tif", "e.TIFF", "f.dds", "g.DNG", "h.avif", "i.HEIC", "j.heif"].iter().all(|n| is_picture(n)));
     }
 }

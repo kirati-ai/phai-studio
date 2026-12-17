@@ -1554,6 +1554,7 @@ version = "0.2.27"
 dependencies = [
  "phai-av1",
  "phai-gzip",
+ "phai-hevc",
 ]
 
 [[package]]

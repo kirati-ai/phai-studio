@@ -5,7 +5,7 @@
 
 use phai_image::{decode, decode_animation, decode_with, frames, info, Limits};
 
-const SAMPLES: [&str; 66] = [
+const SAMPLES: [&str; 67] = [
     "still.gif", "interlaced.gif", "transparent.gif", "anim.gif", "anim_patch.gif", "lossless.webp", "lossless_rgb_m0.webp", "lossless_pal.webp", "lossy.webp", "lossy_q10.webp",
     "lossy_alpha.webp", "lossy_alpha_q.webp", "anim_lossless.webp", "anim_mixed.webp", "anim.png", "anim_patch.png", "orient6.jpg", "orient8.png", "orient3.webp", "rgba8.png",
     // the kinds PictureBox opened through Windows (tests/wic.rs)
@@ -24,6 +24,8 @@ const SAMPLES: [&str; 66] = [
     "dng_grbg_ljpeg.dng", "dng_gbrg_ljpeg6.dng", "dng_bggr12_be.dng", "dng_float16.dng", "dng_opcodes.dng", "dng_identity_profile.dng", "dng_preview.dng",
     // AVIF: a grid of 2 x 2 tiles in idat, its alpha a grid too, premultiplied, turned
     "avif_grid_alpha.avif",
+    // HEIC: the same in HEVC (10 bits), turned
+    "heic_grid_alpha.heic",
 ];
 
 fn data(name: &str) -> Vec<u8> {

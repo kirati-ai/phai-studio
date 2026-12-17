@@ -1,7 +1,7 @@
 # ตัวถอด HEVC (H.265) ของ Phai Studio
 
 `crates/phai-hevc` ถอดวิดีโอ HEVC ที่เขียนจากสเปก **ITU-T H.265 (V11, 01/2026)** เอง (ฟรีจาก ITU) Rust ล้วน ไม่มี
-`unsafe` ไม่ได้ดูโค้ดของใคร (ไม่ใช่ libde265, ffmpeg หรือ HM) ใช้ถอดรูป HEIC (รูปของโทรศัพท์) และเป็นฐานของ H.265 ใน
+`unsafe` ไม่ได้ดูโค้ดของใคร (ไม่ใช่ libde265, ffmpeg หรือ HM) ใช้ถอดรูป HEIC (รูปของโทรศัพท์, docs/heic.md) และเป็นฐานของ H.265 ใน
 phai-video ของ phai-os ต่อไป สเปกกับไฟล์ทดสอบเก็บนอก git ที่ `D:\Project.Rust\specs-dl\h265\`
 
 ## ถอดอะไรได้
@@ -28,6 +28,11 @@ phai-video เมื่อย้าย H.265 ทั้งเรื่องม�
 - tile (TILES_A/B) และ conformance window (CONFWIN_A) ถอดได้ไม่ error แต่ชุดนั้นไม่มี SEI hash และมีภาพ inter จึงยังไม่ได้ตรวจค่า
 - ชุดที่ทุกภาพเป็น intra เทียบ MD5 ของผลทั้งเรื่องกับไฟล์ `.md5` ของ ITU ด้วย (ผลที่ตัดแล้ว): IPRED_A/B/C (ทำนายทุกแบบทุกขนาด),
   MAXBINS_A, SAO_H, ipcm_A-E ตรงทั้ง 10 ชุด
+- สตรีม HEVC ของไฟล์ทดสอบ HEIF ของ Nokia (`PHAI_HEVC_CONF=D:\Project.Rust\specs-dl\heif\nokia-bitstreams`, ไฟล์ `.265`):
+  ภาพ intra ที่มี hash 48 ภาพตรงทุกภาพ
+- `writer.rs` (ซ่อนไว้ ใช้ในเทสต์): เขียนรูปที่เป็น PCM ล้วน ทุก chroma format และ 8-16 บิต ด้วยตัวเข้ารหัส CABAC ตาม H.264 9.3.4.2;
+  เทสต์ `pcm_pictures_of_every_format_come_back_as_written` ถอดกลับได้ตรงทุกตัวอย่าง จึงตรวจ 4:2:2, 4:4:4, 12-16 บิต และบิตของ
+  chroma ที่ต่างจาก luma ได้ในส่วนที่ไม่ผ่าน transform (phai-image ใช้มันสร้างไฟล์ HEIC ของเทสต์, docs/heic.md)
 - `cargo test -p phai-hevc` (ราว 35 วินาที): ตรวจถึงภาพ intra ที่ 3 ของแต่ละชุด; `PHAI_HEVC_ALL=1` ตรวจทุกภาพ;
   `PHAI_HEVC_ONLY=ชื่อ` เลือกชุด; `PHAI_HEVC_CONF` บอกที่อยู่ของไฟล์ (ไม่มีไฟล์ เทสต์บอกแล้วผ่าน)
 - ชุดของ range extension (4:2:2, 4:4:4, 12-16 บิต) ยังไม่ได้ตรวจ: โค้ดเขียนตามสเปกแล้ว ตรวจเมื่อโหลดชุด RExt ของ ITU

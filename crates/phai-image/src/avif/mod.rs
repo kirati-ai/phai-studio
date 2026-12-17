@@ -1,5 +1,8 @@
 //! AVIF (AOMedia's AV1 Image File Format 1.2): a picture coded by AV1 in a HEIF file (ISO/IEC
-//! 23008-12 on the ISO base media file format, 14496-12). docs/avif.md in Phai Studio.
+//! 23008-12 on the ISO base media file format, 14496-12). docs/avif.md in Phai Studio. And HEIC,
+//! the same container with HEVC pictures (23008-12 Annex B: `hvc1` items with their `hvcC`, the
+//! first sample of an `hvc1`/`hev1` track), decoded by phai-hevc: everything below holds for
+//! them too (grids, alpha by `urn:mpeg:hevc:2015:auxid:1`, colours, crops and turns). docs/heic.md.
 //!
 //! What is read: the meta box's items (`pitm`, `iinf`/`infe`, `iloc` versions 0-2 from the file
 //! or `idat`, `iref`, `iprp`/`ipco`/`ipma`), the AV1 image item (its `av1C`, its frame decoded by
@@ -35,19 +38,26 @@ use boxes::{boxes, Bx};
 /// grid of 8K tiles a few hundred.
 const MOST_ITEMS: usize = 65_536;
 
-/// Whether `b` is an AVIF file: its first box `ftyp`, with `avif` or `avis` among its brands.
-pub fn is_avif(b: &[u8]) -> bool {
+/// Whether `b` is an HEIF file of HEVC pictures (HEIC, a phone's camera picture): its first box
+/// `ftyp`, with `heic`, `heix`, `heim`, `heis`, `hevc`, `hevx` (ISO/IEC 23008-12 Annex B) or the
+/// brands of any HEIF, `mif1` and `msf1`, among its brands (what its items are decides the rest).
+pub fn is_heic(b: &[u8]) -> bool {
+    brand(b, |x| matches!(x, b"heic" | b"heix" | b"heim" | b"heis" | b"hevc" | b"hevx" | b"mif1" | b"msf1"))
+}
+
+fn brand(b: &[u8], is: impl Fn(&[u8]) -> bool) -> bool {
     let Some(f) = boxes(b, 0, b.len()).next() else { return false };
     if &f.kind != b"ftyp" {
         return false;
     }
-    let brands = |at: usize| b.get(at..at + 4).filter(|_| at + 4 <= f.end);
-    let is = |x: Option<&[u8]>| matches!(x, Some(b"avif") | Some(b"avis"));
-    if is(brands(f.data)) {
-        return true;
-    }
-    // the compatible brands, after major_brand and minor_version
-    (f.data + 8..f.end).step_by(4).any(|at| is(brands(at)))
+    let at = |at: usize| b.get(at..at + 4).filter(|_| at + 4 <= f.end);
+    // major_brand, then after minor_version the compatible brands
+    std::iter::once(f.data).chain((f.data + 8..f.end).step_by(4)).any(|x| at(x).is_some_and(&is))
+}
+
+/// Whether `b` is an AVIF file: its first box `ftyp`, with `avif` or `avis` among its brands.
+pub fn is_avif(b: &[u8]) -> bool {
+    brand(b, |x| matches!(x, b"avif" | b"avis"))
 }
 
 /// A bounded reader of big-endian numbers inside one box.
@@ -147,10 +157,10 @@ impl<'a> Meta<'a> {
         let mut m = Meta { b, items: Vec::new(), index: HashMap::new(), props: Vec::new(), refs: Vec::new(), primary: None, idat: None, altr: Vec::new() };
         // a full box: its children after version and flags
         let kids: Vec<Bx> = meta.children(b, 4).collect();
-        let hdlr = kids.iter().find(|x| &x.kind == b"hdlr").ok_or(Error::Bad("AVIF: a meta box without its handler"))?;
+        let hdlr = kids.iter().find(|x| &x.kind == b"hdlr").ok_or(Error::Bad("HEIF: a meta box without its handler"))?;
         // FullBox, pre_defined, then handler_type
         if b.get(hdlr.data + 8..hdlr.data + 12) != Some(b"pict") || hdlr.data + 12 > hdlr.end {
-            return Err(Error::Bad("AVIF: a meta box whose handler is not pict"));
+            return Err(Error::Bad("HEIF: a meta box whose handler is not pict"));
         }
         for k in &kids {
             match &k.kind {
@@ -186,7 +196,7 @@ impl<'a> Meta<'a> {
             Some(&i) => i,
             None => {
                 if self.items.len() >= MOST_ITEMS {
-                    return Err(Error::Bad("AVIF: more items than are read here"));
+                    return Err(Error::Bad("HEIF: more items than are read here"));
                 }
                 self.items.push((id, Item::default()));
                 self.index.insert(id, self.items.len() - 1);
@@ -225,7 +235,7 @@ impl<'a> Meta<'a> {
         let b = self.b;
         let v = k.version(b);
         if v > 2 {
-            return Err(Error::Bad("AVIF: an iloc of a version not read here"));
+            return Err(Error::Bad("HEIF: an iloc of a version not read here"));
         }
         let mut r = Rd::full(b, k);
         let s = r.u16()?;
@@ -233,7 +243,7 @@ impl<'a> Meta<'a> {
         let index_size = if v >= 1 { (s & 15) as usize } else { 0 };
         for n in [off_size, len_size, base_size, index_size] {
             if !matches!(n, 0 | 4 | 8) {
-                return Err(Error::Bad("AVIF: an iloc field of a size not 0, 4 or 8"));
+                return Err(Error::Bad("HEIF: an iloc field of a size not 0, 4 or 8"));
             }
         }
         let count = if v < 2 { r.u16()? as usize } else { r.u32()? as usize };
@@ -250,7 +260,7 @@ impl<'a> Meta<'a> {
                 }
                 let off = r.n(off_size)?;
                 let len = r.n(len_size)?;
-                loc.extents.push((base.checked_add(off).ok_or(Error::Bad("AVIF: an extent past any file"))?, len));
+                loc.extents.push((base.checked_add(off).ok_or(Error::Bad("HEIF: an extent past any file"))?, len));
             }
             let it = self.item_mut(id)?;
             // only this file (data_reference_index 0) and its own bytes or idat (methods 0, 1)
@@ -271,7 +281,7 @@ impl<'a> Meta<'a> {
                 to.push(if wide { r.u32()? } else { r.u16()? as u32 });
             }
             if self.refs.len() >= MOST_ITEMS {
-                return Err(Error::Bad("AVIF: more references than are read here"));
+                return Err(Error::Bad("HEIF: more references than are read here"));
             }
             self.refs.push((x.kind, from, to));
         }
@@ -331,9 +341,9 @@ impl<'a> Meta<'a> {
 
     /// An item's bytes, its extents one after another: never more than the file holds.
     fn data(&self, it: &Item) -> Result<Cow<'a, [u8]>, Error> {
-        let loc = it.loc.as_ref().ok_or(Error::Bad("AVIF: an item with no place given, or in another file"))?;
+        let loc = it.loc.as_ref().ok_or(Error::Bad("HEIF: an item with no place given, or in another file"))?;
         let src: &'a [u8] = if loc.in_idat {
-            let d = self.idat.ok_or(Error::Bad("AVIF: an item in idat, with no idat"))?;
+            let d = self.idat.ok_or(Error::Bad("HEIF: an item in idat, with no idat"))?;
             &self.b[d.data..d.end.min(self.b.len())]
         } else {
             self.b
@@ -344,14 +354,14 @@ impl<'a> Meta<'a> {
             Ok(&src[s..e])
         };
         match loc.extents.as_slice() {
-            [] => Err(Error::Bad("AVIF: an item with no extents")),
+            [] => Err(Error::Bad("HEIF: an item with no extents")),
             [one] => Ok(Cow::Borrowed(piece(one)?)),
             many => {
                 let mut v = Vec::new();
                 for x in many {
                     let p = piece(x)?;
                     if v.len() + p.len() > src.len() {
-                        return Err(Error::Bad("AVIF: an item's extents longer than the file"));
+                        return Err(Error::Bad("HEIF: an item's extents longer than the file"));
                     }
                     v.extend_from_slice(p);
                 }
@@ -362,7 +372,7 @@ impl<'a> Meta<'a> {
 }
 
 /// The property kinds read (or safely passed over) here; another marked essential refuses its item.
-const KNOWN: [&[u8; 4]; 17] = [b"av1C", b"ispe", b"pixi", b"colr", b"irot", b"imir", b"clap", b"auxC", b"a1op", b"lsel", b"a1lx", b"clli", b"mdcv", b"cclv", b"amve", b"pasp", b"rloc"];
+const KNOWN: [&[u8; 4]; 19] = [b"av1C", b"hvcC", b"jpgC", b"ispe", b"pixi", b"colr", b"irot", b"imir", b"clap", b"auxC", b"a1op", b"lsel", b"a1lx", b"clli", b"mdcv", b"cclv", b"amve", b"pasp", b"rloc"];
 
 /// Decoded samples: Y, Cb, Cr (or G, B, R for the identity matrix) at their bit depth.
 #[derive(Debug, Clone)]
@@ -392,7 +402,7 @@ impl Meta<'_> {
     fn check_props(&self, it: &Item) -> Result<(), Error> {
         for (p, essential) in self.props(it) {
             if essential && !KNOWN.contains(&&p.kind) {
-                return Err(Error::Bad("AVIF: an item with a property marked essential that is not read here"));
+                return Err(Error::Bad("HEIF: an item with a property marked essential that is not read here"));
             }
         }
         Ok(())
@@ -407,27 +417,32 @@ impl Meta<'_> {
 
     /// The samples of item `id`: an AV1 image, or a grid of them.
     fn planes(&self, id: u32, pixels: usize, depth: usize) -> Result<Planes, Error> {
-        let it = self.item(id).ok_or(Error::Bad("AVIF: a reference to an item that is not there"))?;
+        let it = self.item(id).ok_or(Error::Bad("HEIF: a reference to an item that is not there"))?;
         self.check_props(it)?;
         if let Some((w, h)) = self.ispe(it) {
             if w.checked_mul(h).is_none_or(|n| n > pixels) {
-                return Err(Error::Bad("AVIF: a picture larger than allowed"));
+                return Err(Error::Bad("HEIF: a picture larger than allowed"));
             }
         }
         match &it.kind {
             b"av01" => self.av1(it, pixels),
+            b"hvc1" => {
+                let c = self.prop(it, b"hvcC").ok_or(Error::Bad("HEIF: an HEVC item without hvcC"))?;
+                let data = self.data(it)?;
+                hevc(self.b.get(c.data..c.end).ok_or(Error::Short)?, &data, pixels)
+            }
             b"grid" if depth < MOST_DEPTH => self.grid(id, it, pixels, depth),
-            b"grid" => Err(Error::Bad("AVIF: grids too deep")),
-            _ => Err(Error::Bad("AVIF: an item of a kind not read here")),
+            b"grid" => Err(Error::Bad("HEIF: grids too deep")),
+            _ => Err(Error::Bad("HEIF: an item of a kind not read here")),
         }
     }
 
     fn av1(&self, it: &Item, pixels: usize) -> Result<Planes, Error> {
         let b = self.b;
-        let c = self.prop(it, b"av1C").ok_or(Error::Bad("AVIF: an AV1 item without av1C"))?;
+        let c = self.prop(it, b"av1C").ok_or(Error::Bad("HEIF: an AV1 item without av1C"))?;
         let cfg = b.get(c.data..c.end).ok_or(Error::Short)?;
         if cfg.len() < 4 || cfg[0] != 0x81 {
-            return Err(Error::Bad("AVIF: an av1C of a version not read here"));
+            return Err(Error::Bad("HEIF: an av1C of a version not read here"));
         }
         let (mono, csp) = (cfg[2] & 0x10 != 0, cfg[2] & 3);
         let data = self.data(it)?;
@@ -441,10 +456,10 @@ impl Meta<'_> {
         })?;
         // the frame of the size ispe gives (lsel's layer), else the last (the highest layer)
         let want = self.ispe(it);
-        let f = frames.iter().rev().find(|f| Some((f.width as usize, f.height as usize)) == want).or(frames.last()).ok_or(Error::Bad("AVIF: AV1 data that shows no frame"))?;
+        let f = frames.iter().rev().find(|f| Some((f.width as usize, f.height as usize)) == want).or(frames.last()).ok_or(Error::Bad("HEIF: AV1 data that shows no frame"))?;
         let (w, h) = (f.width as usize, f.height as usize);
         if w * h > pixels {
-            return Err(Error::Bad("AVIF: a picture larger than allowed"));
+            return Err(Error::Bad("HEIF: a picture larger than allowed"));
         }
         let f = f.clone();
         Ok(Planes {
@@ -470,11 +485,11 @@ impl Meta<'_> {
         let n = if flags & 1 != 0 { 4 } else { 2 };
         let (w, h) = (r.n(n)? as usize, r.n(n)? as usize);
         if w == 0 || h == 0 || w.checked_mul(h).is_none_or(|p| p > pixels) {
-            return Err(Error::Bad("AVIF: a grid larger than allowed, or empty"));
+            return Err(Error::Bad("HEIF: a grid larger than allowed, or empty"));
         }
         let tiles = self.refs_from(b"dimg", id);
         if tiles.len() != rows * cols {
-            return Err(Error::Bad("AVIF: a grid whose tiles are not rows x columns"));
+            return Err(Error::Bad("HEIF: a grid whose tiles are not rows x columns"));
         }
         let mut out: Option<Planes> = None;
         let mut first = (0, 0);
@@ -486,10 +501,10 @@ impl Meta<'_> {
                 None => {
                     // the tiles cover the grid, and no tile lies wholly outside it
                     if p.w * cols < w || p.h * rows < h || p.w * (cols - 1) >= w || p.h * (rows - 1) >= h {
-                        return Err(Error::Bad("AVIF: a grid its tiles do not fit"));
+                        return Err(Error::Bad("HEIF: a grid its tiles do not fit"));
                     }
                     if (p.ssx && p.w % 2 == 1) || (p.ssy && p.h % 2 == 1) {
-                        return Err(Error::Bad("AVIF: a grid of tiles of an odd size with chroma halved"));
+                        return Err(Error::Bad("HEIF: a grid of tiles of an odd size with chroma halved"));
                     }
                     first = (p.w, p.h);
                     let mut o = Planes { w, h, planes: Default::default(), ..p.clone() };
@@ -499,7 +514,7 @@ impl Meta<'_> {
                 }
             };
             if (p.w, p.h, p.depth, p.ssx, p.ssy, p.mono) != (first.0, first.1, o.depth, o.ssx, o.ssy, o.mono) {
-                return Err(Error::Bad("AVIF: a grid of tiles that differ"));
+                return Err(Error::Bad("HEIF: a grid of tiles that differ"));
             }
             for c in 0..3 {
                 let (sx, sy) = if c == 0 { (0, 0) } else { (p.ssx as usize, p.ssy as usize) };
@@ -514,7 +529,7 @@ impl Meta<'_> {
                 }
             }
         }
-        out.ok_or(Error::Bad("AVIF: a grid with no tiles"))
+        out.ok_or(Error::Bad("HEIF: a grid with no tiles"))
     }
 
     /// The `nclx` of an item, when it has one.
@@ -543,16 +558,16 @@ impl Meta<'_> {
     /// The item shown: `pitm`'s, or for a tone map its base image, or an alternative (`altr`)
     /// read here.
     fn shown(&self) -> Result<u32, Error> {
-        let readable = |id: u32| self.item(id).is_some_and(|it| matches!(&it.kind, b"av01" | b"grid"));
+        let readable = |id: u32| self.item(id).is_some_and(|it| matches!(&it.kind, b"av01" | b"hvc1" | b"jpeg" | b"grid" | b"iden" | b"iovl"));
         let mut id = match self.primary {
             Some(p) => p,
-            None => self.items.iter().find(|(id, it)| !it.hidden && readable(*id)).map(|(id, _)| *id).ok_or(Error::Bad("AVIF: no picture in the file"))?,
+            None => self.items.iter().find(|(id, it)| !it.hidden && readable(*id)).map(|(id, _)| *id).ok_or(Error::Bad("HEIF: no picture in the file"))?,
         };
         for _ in 0..MOST_DEPTH {
             if readable(id) {
                 return Ok(id);
             }
-            let it = self.item(id).ok_or(Error::Bad("AVIF: the primary item is not there"))?;
+            let it = self.item(id).ok_or(Error::Bad("HEIF: the primary item is not there"))?;
             if &it.kind == b"tmap" {
                 if let Some(&base) = self.refs_from(b"dimg", id).first() {
                     id = base;
@@ -564,7 +579,7 @@ impl Meta<'_> {
             }
             break;
         }
-        Err(Error::Bad("AVIF: a primary item of a kind not read here"))
+        Err(Error::Bad("HEIF: a primary item of a kind not read here"))
     }
 
     /// The alpha item of `id`, and whether `id`'s colours are premultiplied by it.
@@ -587,30 +602,180 @@ pub fn decode_with(bytes: &[u8], max_pixels: usize) -> Result<Image, Error> {
         return sequence(bytes, max_pixels);
     };
     let id = m.shown()?;
-    let it = m.item(id).ok_or(Error::Short)?;
-    let colour = m.planes(id, max_pixels, 0)?;
-    let alpha = match m.alpha(id) {
-        Some((a, prem)) => {
-            let p = m.planes(a, max_pixels, 0)?;
-            Some((p, prem))
+    m.image(id, max_pixels, 0)
+}
+
+impl Meta<'_> {
+    /// The output image of item `id` (HEIF 6.6.2): a coded picture (or a grid of them) with its
+    /// alpha, an identity (`iden`) or overlay (`iovl`) of other items' output images, or a grid
+    /// of such; then its own transforms (`clap`, `irot`, `imir`) in the order `ipma` lists them.
+    fn image(&self, id: u32, pixels: usize, depth: usize) -> Result<Image, Error> {
+        if depth > MOST_DEPTH {
+            return Err(Error::Bad("HEIF: derived images too deep"));
         }
-        None => None,
-    };
-    let cicp = m.nclx(it);
-    let mut img = to_rgba(&colour, cicp, alpha.as_ref().map(|(p, prem)| (p, *prem)))?;
-    for (p, _) in m.props(it) {
-        img = match &p.kind {
-            b"clap" => clap(img, bytes, &p),
-            b"irot" => {
-                let a = bytes.get(p.data).map_or(0, |v| v & 3);
-                // anticlockwise by a quarter turns: clockwise by 4 - a
-                (0..(4 - a) % 4).fold(img, |i, _| crate::rotate(&i))
+        let it = self.item(id).ok_or(Error::Bad("HEIF: a reference to an item that is not there"))?;
+        self.check_props(it)?;
+        if let Some((w, h)) = self.ispe(it) {
+            if w.checked_mul(h).is_none_or(|n| n > pixels) {
+                return Err(Error::Bad("HEIF: a picture larger than allowed"));
             }
-            b"imir" => mirror(img, bytes.get(p.data).is_some_and(|v| v & 1 != 0)),
-            _ => img,
+        }
+        let mut img = match &it.kind {
+            b"iden" => match self.refs_from(b"dimg", id)[..] {
+                [one] => self.image(one, pixels, depth + 1)?,
+                _ => return Err(Error::Bad("HEIF: an identity item not of one image")),
+            },
+            b"iovl" => self.overlay(id, it, pixels, depth)?,
+            // a JPEG item (HEIF Annex H): its jpgC (tables shared by items) before its own bytes
+            b"jpeg" => {
+                let mut j = self.prop(it, b"jpgC").and_then(|c| self.b.get(c.data..c.end)).map_or(Vec::new(), |t| t.to_vec());
+                j.extend_from_slice(&self.data(it)?);
+                crate::jpeg::decode_with(&j, pixels)?
+            }
+            b"grid" if !self.refs_from(b"dimg", id).iter().all(|&t| self.plain(t)) => self.grid_of_images(id, it, pixels, depth)?,
+            _ => {
+                let colour = self.planes(id, pixels, depth)?;
+                let alpha = match self.alpha(id) {
+                    Some((a, prem)) => Some((self.planes(a, pixels, depth)?, prem)),
+                    None => None,
+                };
+                to_rgba(&colour, self.nclx_of(id, 0), alpha.as_ref().map(|(p, prem)| (p, *prem)))?
+            }
         };
+        let b = self.b;
+        for (p, _) in self.props(it) {
+            img = match &p.kind {
+                b"clap" => clap(img, b, &p),
+                b"irot" => {
+                    let a = b.get(p.data).map_or(0, |v| v & 3);
+                    // anticlockwise by a quarter turns: clockwise by 4 - a
+                    (0..(4 - a) % 4).fold(img, |i, _| crate::rotate(&i))
+                }
+                b"imir" => mirror(img, b.get(p.data).is_some_and(|v| v & 1 != 0)),
+                _ => img,
+            };
+        }
+        Ok(img)
     }
-    Ok(img)
+
+    /// Whether item `id` is a coded picture with no transforms of its own: a grid of such is put
+    /// together sample by sample (its chroma brought across the seams, its HDR kept to the end).
+    fn plain(&self, id: u32) -> bool {
+        self.item(id).is_some_and(|it| matches!(&it.kind, b"av01" | b"hvc1") && !self.props(it).any(|(p, _)| matches!(&p.kind, b"clap" | b"irot" | b"imir")))
+    }
+
+    /// `nclx` of item `id`, or of what it is made from (a derived image's first input), so a grid
+    /// or an identity whose colours are said on its tiles has them.
+    fn nclx_of(&self, id: u32, depth: usize) -> Option<Cicp> {
+        let it = self.item(id)?;
+        self.nclx(it).or_else(|| match &it.kind {
+            b"iden" | b"grid" | b"iovl" if depth < MOST_DEPTH => self.nclx_of(*self.refs_from(b"dimg", id).first()?, depth + 1),
+            _ => None,
+        })
+    }
+
+    fn icc_of(&self, id: u32, depth: usize) -> Option<Vec<u8>> {
+        let it = self.item(id)?;
+        self.icc(it).or_else(|| match &it.kind {
+            b"iden" | b"grid" | b"iovl" if depth < MOST_DEPTH => self.icc_of(*self.refs_from(b"dimg", id).first()?, depth + 1),
+            _ => None,
+        })
+    }
+
+    /// An overlay (HEIF 6.6.2.4): a canvas of one colour, its size given, each input image put
+    /// at its offset over the ones before (source over, by its alpha), what falls outside cut.
+    fn overlay(&self, id: u32, it: &Item, pixels: usize, depth: usize) -> Result<Image, Error> {
+        let d = self.data(it)?;
+        let mut r = Rd { b: &d, at: 0, end: d.len() };
+        let (_version, flags) = (r.u8()?, r.u8()?);
+        let n = if flags & 1 != 0 { 4 } else { 2 };
+        let fill: Vec<u8> = (0..4).map(|_| r.u16().map(|v| (v >> 8) as u8)).collect::<Result<_, _>>()?;
+        let (w, h) = (r.n(n)? as usize, r.n(n)? as usize);
+        if w == 0 || h == 0 || w.checked_mul(h).is_none_or(|p| p > pixels) {
+            return Err(Error::Bad("HEIF: an overlay larger than allowed, or empty"));
+        }
+        let mut out = Image { width: w, height: h, rgba: fill.iter().copied().cycle().take(w * h * 4).collect() };
+        let signed = |v: u64| if n == 2 { v as u16 as i16 as i64 } else { v as u32 as i32 as i64 };
+        for t in self.refs_from(b"dimg", id) {
+            let (x0, y0) = (signed(r.n(n)?), signed(r.n(n)?));
+            let src = self.image(t, pixels, depth + 1)?;
+            for y in 0..src.height {
+                let oy = y0 + y as i64;
+                if !(0..h as i64).contains(&oy) {
+                    continue;
+                }
+                for x in 0..src.width {
+                    let ox = x0 + x as i64;
+                    if !(0..w as i64).contains(&ox) {
+                        continue;
+                    }
+                    let s = &src.rgba[(y * src.width + x) * 4..][..4];
+                    let o = &mut out.rgba[(oy as usize * w + ox as usize) * 4..][..4];
+                    let a = s[3] as u32;
+                    if a == 255 {
+                        o.copy_from_slice(s);
+                    } else if a > 0 {
+                        // straight alpha over straight alpha
+                        let da = o[3] as u32 * (255 - a) / 255;
+                        let oa = a + da;
+                        for k in 0..3 {
+                            o[k] = ((s[k] as u32 * a + o[k] as u32 * da) / oa.max(1)) as u8;
+                        }
+                        o[3] = oa as u8;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// A grid of tiles that are themselves derived or transformed: each tile's output image put
+    /// in its place, the grid cut at its size.
+    fn grid_of_images(&self, id: u32, it: &Item, pixels: usize, depth: usize) -> Result<Image, Error> {
+        let d = self.data(it)?;
+        let mut r = Rd { b: &d, at: 0, end: d.len() };
+        let (_version, flags) = (r.u8()?, r.u8()?);
+        let (rows, cols) = (r.u8()? as usize + 1, r.u8()? as usize + 1);
+        let n = if flags & 1 != 0 { 4 } else { 2 };
+        let (w, h) = (r.n(n)? as usize, r.n(n)? as usize);
+        if w == 0 || h == 0 || w.checked_mul(h).is_none_or(|p| p > pixels) {
+            return Err(Error::Bad("HEIF: a grid larger than allowed, or empty"));
+        }
+        let tiles = self.refs_from(b"dimg", id);
+        if tiles.len() != rows * cols {
+            return Err(Error::Bad("HEIF: a grid whose tiles are not rows x columns"));
+        }
+        let mut out = Image { width: w, height: h, rgba: vec![0; w * h * 4] };
+        let mut size = None;
+        for (k, &t) in tiles.iter().enumerate() {
+            let p = self.image(t, pixels, depth + 1)?;
+            let (tw, th) = *size.get_or_insert((p.width, p.height));
+            if (p.width, p.height) != (tw, th) || tw * cols < w || th * rows < h || tw * (cols - 1) >= w || th * (rows - 1) >= h {
+                return Err(Error::Bad("HEIF: a grid its tiles do not fit"));
+            }
+            let (x0, y0) = ((k % cols) * tw, (k / cols) * th);
+            for y in 0..th.min(h - y0) {
+                let m = tw.min(w - x0);
+                out.rgba[((y0 + y) * w + x0) * 4..][..m * 4].copy_from_slice(&p.rgba[y * tw * 4..][..m * 4]);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Every item of a HEIF file that is a picture (coded or derived), by id and kind: for tests
+/// that read each, not only the primary (tests/heic.rs, Nokia's conformance files).
+#[doc(hidden)]
+pub fn picture_items(bytes: &[u8]) -> Vec<(u32, [u8; 4])> {
+    let Ok(Some(m)) = Meta::read(bytes) else { return Vec::new() };
+    m.items.iter().filter(|(_, it)| matches!(&it.kind, b"av01" | b"hvc1" | b"jpeg" | b"grid" | b"iden" | b"iovl")).map(|(id, it)| (*id, it.kind)).collect()
+}
+
+/// Item `id`'s output image, as [`decode_with`] gives the primary's.
+#[doc(hidden)]
+pub fn decode_item(bytes: &[u8], id: u32, max_pixels: usize) -> Result<Image, Error> {
+    let m = Meta::read(bytes)?.ok_or(Error::Bad("HEIF: no image items"))?;
+    m.image(id, max_pixels.min(crate::MOST_PIXELS), 0)
 }
 
 /// The R', G', B' of the picture shown as 16-bit samples (0 to 65535), before any transfer
@@ -618,7 +783,7 @@ pub fn decode_with(bytes: &[u8], max_pixels: usize) -> Result<Image, Error> {
 /// decoder's (tests/avif.rs, against avifdec's 16-bit PNGs of HDR files).
 #[doc(hidden)]
 pub fn rgb16(bytes: &[u8]) -> Result<(usize, usize, Vec<[u16; 3]>), Error> {
-    let m = Meta::read(bytes)?.ok_or(Error::Bad("AVIF: no image items"))?;
+    let m = Meta::read(bytes)?.ok_or(Error::Bad("HEIF: no image items"))?;
     let id = m.shown()?;
     let p = m.planes(id, crate::MOST_PIXELS, 0)?;
     let c = m.item(id).and_then(|it| m.nclx(it)).unwrap_or(p.cicp);
@@ -630,15 +795,14 @@ pub fn rgb16(bytes: &[u8]) -> Result<(usize, usize, Vec<[u16; 3]>), Error> {
 /// The ICC profile of the picture shown, when `colr` gives one.
 pub fn icc(bytes: &[u8]) -> Option<Vec<u8>> {
     let m = Meta::read(bytes).ok()??;
-    m.icc(m.item(m.shown().ok()?)?)
+    m.icc_of(m.shown().ok()?, 0)
 }
 
 /// The colours the picture shown is in when it is of standard dynamic range: `nclx`'s
 /// primaries and transfer (its R', G', B', the matrix already undone), for [`crate::colours`].
 pub(crate) fn code_points(bytes: &[u8]) -> Option<Cicp> {
     let m = Meta::read(bytes).ok()??;
-    let it = m.item(m.shown().ok()?)?;
-    m.nclx(it).filter(|c| !matches!(c.transfer, 16 | 18))
+    m.nclx_of(m.shown().ok()?, 0).filter(|c| !matches!(c.transfer, 16 | 18))
 }
 
 /// Clean aperture (HEIF 6.5.9; 14496-12 12.1.4): the picture cut to the width and height given,
@@ -713,10 +877,10 @@ impl Matrix {
             12 | 13 => {
                 // chromaticity-derived, non-constant luminance (H.273 E-22..E-23): the Y row of
                 // the primaries' RGB to XYZ
-                let m = crate::hdr::primaries(c.primaries).and_then(crate::hdr::rgb_to_xyz).ok_or(Error::Bad("AVIF: a chromaticity-derived matrix of unknown primaries"))?;
+                let m = crate::hdr::primaries(c.primaries).and_then(crate::hdr::rgb_to_xyz).ok_or(Error::Bad("HEIF: a chromaticity-derived matrix of unknown primaries"))?;
                 Matrix::Ycc(m[1][0], m[1][2])
             }
-            11 | 14 | 15..=255 => return Err(Error::Bad("AVIF: YCC of SMPTE ST 2085, ICtCp or another matrix not shown here")),
+            11 | 14 | 15..=255 => return Err(Error::Bad("HEIF: YCC of SMPTE ST 2085, ICtCp or another matrix not shown here")),
             // 5 and 6 are BT.601; 2 unspecified and 3 reserved shown as BT.601, as libavif does
             _ => Matrix::Ycc(0.299, 0.114),
         })
@@ -732,7 +896,7 @@ fn pixel_fn(p: &Planes, c: Cicp) -> Result<impl Fn(usize, usize) -> [f32; 3] + S
     let matrix = Matrix::of(c)?;
     let (w, h) = (p.w, p.h);
     if !(8..=16).contains(&p.depth) || p.planes[0].len() < w * h {
-        return Err(Error::Bad("AVIF: samples of a depth not read here"));
+        return Err(Error::Bad("HEIF: samples of a depth not read here"));
     }
     let (cw, ch) = p.chroma_size();
     if !p.mono && (p.planes[1].len() < cw * ch || p.planes[2].len() < cw * ch) {
@@ -797,7 +961,7 @@ fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Re
     let (w, h) = (p.w, p.h);
     if let Some((a, _)) = alpha {
         if (a.w, a.h) != (w, h) {
-            return Err(Error::Bad("AVIF: an alpha of another size than its picture"));
+            return Err(Error::Bad("HEIF: an alpha of another size than its picture"));
         }
     }
     let pixel = pixel_fn(p, c)?;
@@ -841,14 +1005,49 @@ fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Re
     Ok(Image { width: w, height: h, rgba })
 }
 
+/// An HEVC picture (an `hvc1` item, or a sequence's first sample): its `hvcC` and its NAL units,
+/// decoded by phai-hevc (Phai Studio's docs/hevc.md), held to `pixels` before any memory is taken.
+fn hevc(cfg: &[u8], data: &[u8], pixels: usize) -> Result<Planes, Error> {
+    let f = phai_hevc::decode_image(cfg, data, pixels as u64).map_err(|e| match e {
+        phai_hevc::Error::Bad(w) | phai_hevc::Error::Unsupported(w) => Error::Bad(w),
+    })?;
+    let (w, h) = (f.width as usize, f.height as usize);
+    if w.checked_mul(h).is_none_or(|n| n > pixels) || w == 0 || h == 0 {
+        return Err(Error::Bad("HEIF: a picture larger than allowed"));
+    }
+    let mut planes = f.planes;
+    // one depth for all three: chroma of another depth than luma brought to luma's
+    if !f.monochrome && f.bit_depth_chroma != f.bit_depth {
+        let (from, to) = (f.bit_depth_chroma as u32, f.bit_depth as u32);
+        for p in &mut planes[1..] {
+            for v in p.iter_mut() {
+                *v = if to > from { *v << (to - from) } else { *v >> (from - to) };
+            }
+        }
+    }
+    Ok(Planes {
+        w,
+        h,
+        depth: f.bit_depth,
+        ssx: f.subsampling_x,
+        ssy: f.subsampling_y,
+        mono: f.monochrome,
+        // H.265 E.3.1's chroma_sample_loc_type 0 (assumed): left, between the rows, as av1C's 1
+        csp: 1,
+        cicp: Cicp { primaries: f.primaries, transfer: f.transfer, matrix: f.matrix, full: f.full_range },
+        planes,
+    })
+}
+
 /// A sequence with no image items (`avis`): the first frame of its first picture track, with
 /// the first frame of the track whose `auxl` points to it as alpha.
 fn sequence(b: &[u8], pixels: usize) -> Result<Image, Error> {
-    let moov = boxes(b, 0, b.len()).find(|x| &x.kind == b"moov").ok_or(Error::Bad("AVIF: neither image items nor a sequence"))?;
+    let moov = boxes(b, 0, b.len()).find(|x| &x.kind == b"moov").ok_or(Error::Bad("HEIF: neither image items nor a sequence"))?;
     struct Track {
         id: u32,
         auxl: Vec<u32>,
         cfg: Bx,
+        hevc: bool,
         sample: (usize, usize),
     }
     let mut tracks = Vec::new();
@@ -864,12 +1063,14 @@ fn sequence(b: &[u8], pixels: usize) -> Result<Image, Error> {
             }
             let stbl = mdia.child(b, b"minf")?.child(b, b"stbl")?;
             let stsd = stbl.child(b, b"stsd")?;
-            // the first sample entry: av01, its visual fields (78 bytes) then its boxes
+            // the first sample entry: av01 or hvc1/hev1, its visual fields (78 bytes) then its boxes
             let entry = stsd.children(b, 8).next()?;
-            if &entry.kind != b"av01" {
-                return None;
-            }
-            let cfg = boxes(b, entry.data + 78, entry.end).find(|x| &x.kind == b"av1C")?;
+            let hevc = match &entry.kind {
+                b"av01" => false,
+                b"hvc1" | b"hev1" => true,
+                _ => return None,
+            };
+            let cfg = boxes(b, entry.data + 78, entry.end).find(|x| &x.kind == if hevc { b"hvcC" } else { b"av1C" })?;
             let stsz = stbl.child(b, b"stsz")?;
             let fixed = boxes::u32at(b, stsz.data + 4) as usize;
             let size = if fixed != 0 { fixed } else { boxes::u32at(b, stsz.data + 12) as usize };
@@ -879,7 +1080,7 @@ fn sequence(b: &[u8], pixels: usize) -> Result<Image, Error> {
                 let c = stbl.child(b, b"co64")?;
                 usize::try_from(boxes::u64at(b, c.data + 8)).ok()?
             };
-            Some(Track { id, auxl, cfg, sample: (off, size) })
+            Some(Track { id, auxl, cfg, hevc, sample: (off, size) })
         })() else {
             continue;
         };
@@ -889,8 +1090,11 @@ fn sequence(b: &[u8], pixels: usize) -> Result<Image, Error> {
         let (off, size) = t.sample;
         let data = off.checked_add(size).and_then(|e| b.get(off..e)).ok_or(Error::Short)?;
         let cfg = b.get(t.cfg.data..t.cfg.end).ok_or(Error::Short)?;
+        if t.hevc {
+            return hevc(cfg, data, pixels);
+        }
         if cfg.len() < 4 || cfg[0] != 0x81 {
-            return Err(Error::Bad("AVIF: an av1C of a version not read here"));
+            return Err(Error::Bad("HEIF: an av1C of a version not read here"));
         }
         let mut dec = phai_av1::Decoder::new();
         if cfg.len() > 4 {
@@ -899,14 +1103,14 @@ fn sequence(b: &[u8], pixels: usize) -> Result<Image, Error> {
         let frames = dec.decode(data).map_err(|e| match e {
             phai_av1::Error::Bad(w) => Error::Bad(w),
         })?;
-        let f = frames.into_iter().last().ok_or(Error::Bad("AVIF: AV1 data that shows no frame"))?;
+        let f = frames.into_iter().last().ok_or(Error::Bad("HEIF: AV1 data that shows no frame"))?;
         let (w, h) = (f.width as usize, f.height as usize);
         if w * h > pixels {
-            return Err(Error::Bad("AVIF: a picture larger than allowed"));
+            return Err(Error::Bad("HEIF: a picture larger than allowed"));
         }
         Ok(Planes { w, h, depth: f.bit_depth, ssx: f.subsampling_x, ssy: f.subsampling_y, mono: cfg[2] & 0x10 != 0, csp: cfg[2] & 3, cicp: Cicp { primaries: f.primaries, transfer: f.transfer, matrix: f.matrix, full: f.full_range }, planes: f.planes })
     };
-    let colour = tracks.iter().find(|t| t.auxl.is_empty()).ok_or(Error::Bad("AVIF: a sequence with no picture track read here"))?;
+    let colour = tracks.iter().find(|t| t.auxl.is_empty()).ok_or(Error::Bad("HEIF: a sequence with no picture track read here"))?;
     let p = decode(colour)?;
     let a = match tracks.iter().find(|t| t.auxl.contains(&colour.id)) {
         Some(t) => decode(t).ok(),

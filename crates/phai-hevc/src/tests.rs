@@ -72,7 +72,7 @@ fn conformance_intra_pictures() {
         .unwrap()
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| matches!(p.extension().and_then(|x| x.to_str()), Some("bit" | "bin")))
+        .filter(|p| matches!(p.extension().and_then(|x| x.to_str()), Some("bit" | "bin" | "265")))
         .filter(|p| only.as_deref().is_none_or(|o| p.file_name().unwrap().to_string_lossy().contains(o)))
         .collect();
     names.sort();
@@ -201,4 +201,52 @@ fn conformance_whole_intra_streams() {
     }
     eprintln!("{checked} all-intra streams checked whole");
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// Pictures of PCM blocks written by `writer` and decoded again: every sample as given, for
+/// every chroma format and bit depths 8 to 16 (the range extension's formats, which ITU's
+/// version 1 streams do not have), sizes not a multiple of 16 cut by the conformance window.
+#[test]
+fn pcm_pictures_of_every_format_come_back_as_written() {
+    use crate::writer::{hvcc, pcm_picture, with_lengths, PcmPicture};
+    for (fmt, dy, dc, w, h) in [(1, 8, 8, 48, 32), (1, 10, 10, 30, 18), (0, 8, 8, 20, 16), (2, 12, 12, 34, 16), (3, 16, 16, 17, 21), (3, 8, 12, 16, 16), (2, 9, 11, 40, 40)] {
+        let (sw, sh) = match fmt {
+            1 => (2, 2),
+            2 => (2, 1),
+            _ => (1, 1),
+        };
+        let sample = move |c: usize, x: usize, y: usize| -> u16 {
+            let d = if c == 0 { dy } else { dc };
+            ((x * 7 + y * 13 + c * 101 + x * y) % (1usize << d)) as u16
+        };
+        let p = PcmPicture { width: w, height: h, chroma_format: fmt, bit_depth: dy, bit_depth_chroma: dc, colour: None, sample: &sample };
+        let (params, slice) = pcm_picture(&p);
+        let f = crate::decode_image(&hvcc(&p, &params), &with_lengths(&[&slice]), 1 << 20).unwrap_or_else(|e| panic!("{fmt} {dy} {dc} {w}x{h}: {e}"));
+        assert_eq!((f.width as usize, f.height as usize, f.bit_depth, f.bit_depth_chroma, f.monochrome), (w, h, dy, dc, fmt == 0));
+        for y in 0..h {
+            for x in 0..w {
+                assert_eq!(f.planes[0][y * w + x], sample(0, x, y), "{fmt} luma {x},{y}");
+            }
+        }
+        if fmt != 0 {
+            let (cw, ch) = (w / sw, h / sh);
+            for c in 1..3 {
+                assert_eq!(f.planes[c].len(), cw * ch);
+                for y in 0..ch {
+                    for x in 0..cw {
+                        assert_eq!(f.planes[c][y * cw + x], sample(c, x, y), "{fmt} {c} {x},{y}");
+                    }
+                }
+            }
+        }
+        // the same as an Annex B stream
+        let mut annexb = Vec::new();
+        for n in params.iter().chain([&slice]) {
+            annexb.extend([0, 0, 0, 1]);
+            annexb.extend_from_slice(n);
+        }
+        let frames = crate::decode_annexb(&annexb).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].planes, f.planes);
+    }
 }
