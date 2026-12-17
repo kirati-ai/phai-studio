@@ -247,9 +247,9 @@ fn an_empty_subgrids_padding_still_widens_its_edge_tracks() {
 fn a_subgrid_gap_wider_than_its_tracks_keeps_its_lines_inside_the_area() {
     // WPT subgrid-own-column-gap-does-not-inflate-intrinsic-width: parent 30 | 30 | 30 (no gap),
     // a subgrid over all three with a 100px gap. Each inner track would lose 50 on each gapped
-    // side, past its own other edge: it closes to a line, kept inside its parent track, so an
-    // item over the whole subgrid is still the area's 90 and one in the middle track is 0 wide
-    // at its centre.
+    // side, past its own other edge: it keeps its start and is 0 wide, and no line passes the
+    // subgrid's edge: an item over the whole subgrid is the area's 90, one in the middle track
+    // 0 wide at 30 + 50.
     let mut t = T::root();
     let c = t.add(t.root, g(&[tp(30), tp(30), tp(30)], &[]));
     let s = t.add(c, at(gaps(sub_cols(vec![]), 100, 0), 1, 4, 0, 0));
@@ -257,5 +257,5 @@ fn a_subgrid_gap_wider_than_its_tracks_keeps_its_lines_inside_the_area() {
     let mid = t.add(s, at(sized(-1, 10), 2, 3, 0, 0));
     let l = t.layout800();
     assert_eq!((l.r(all).0, l.r(all).2), (0.0, 90.0));
-    assert_eq!((l.r(mid).0, l.r(mid).2), (45.0, 0.0));
+    assert_eq!((l.r(mid).0, l.r(mid).2), (80.0, 0.0));
 }
