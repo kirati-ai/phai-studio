@@ -35,7 +35,7 @@ pub fn utc_offset(_t: f64, _is_utc: bool) -> f64 {
 // ---------------------------------------------------------------------- time arithmetic
 
 /// The day number of a proleptic Gregorian date (month 1-12), days from 1970-01-01.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = (if y >= 0 { y } else { y - 399 }) / 400;
     let yoe = y - era * 400;
@@ -46,7 +46,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// The year, month (1-12) and day of a day number.
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
     let doe = z - era * 146_097;
@@ -167,7 +167,7 @@ fn make_full_year(y: f64) -> f64 {
 }
 
 /// TimeClip (21.4.1.31).
-fn time_clip(t: f64) -> f64 {
+pub(crate) fn time_clip(t: f64) -> f64 {
     if !t.is_finite() || t.abs() > MAX_TIME {
         return f64::NAN;
     }
@@ -187,6 +187,11 @@ impl Agent {
         }
         t - (self.local_tz_offset)(t, false)
     }
+}
+
+/// The current time value (Intl.DateTimeFormat's format of undefined).
+pub(crate) fn now_ms() -> f64 {
+    now()
 }
 
 fn now() -> f64 {
@@ -783,6 +788,24 @@ fn to_form(agent: &mut Agent, this: Value, form: Form) -> JsResult<Value> {
     Ok(agent.string(&s))
 }
 
+/// toLocaleString, toLocaleDateString, toLocaleTimeString (ECMA-402 21.4.1-3).
+fn to_locale_with(agent: &mut Agent, this: Value, args: &[Value], required: &str, defaults: &str) -> JsResult<Value> {
+    let (_, tv) = this_time_value(agent, this)?;
+    crate::builtins::intl::datetime::to_locale(agent, tv, arg(args, 0), arg(args, 1), required, defaults)
+}
+
+fn to_locale_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    to_locale_with(agent, this, args, "any", "all")
+}
+
+fn to_locale_date_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    to_locale_with(agent, this, args, "date", "date")
+}
+
+fn to_locale_time_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    to_locale_with(agent, this, args, "time", "time")
+}
+
 /// toString and toLocaleString (21.4.4.41, 21.4.4.39: the locale's form is this one).
 fn to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     to_form(agent, this, Form::Full)
@@ -894,9 +917,9 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
         ("toDateString", to_date_string_m, 0),
         ("toISOString", to_iso_string, 0),
         ("toJSON", to_json, 1),
-        ("toLocaleDateString", to_date_string_m, 0),
-        ("toLocaleString", to_string, 0),
-        ("toLocaleTimeString", to_time_string, 0),
+        ("toLocaleDateString", to_locale_date_string, 0),
+        ("toLocaleString", to_locale_string, 0),
+        ("toLocaleTimeString", to_locale_time_string, 0),
         ("toString", to_string, 0),
         ("toTimeString", to_time_string, 0),
     ];

@@ -188,15 +188,14 @@ fn list(agent: &mut Agent, items: &[String]) -> Value {
 }
 
 fn max_region(t: &LanguageTag) -> Option<String> {
-    t.id.region.clone().or_else(|| add_likely(&t.id).and_then(|m| m.region))
+    datetime::region_of(t)
 }
 
 getters! {
     get_calendars, "getCalendars", |agent, t| {
         let l = match t.keyword("ca") {
             Some(c) => vec![c.to_string()],
-            None if t.id.language == "th" || max_region(&t).as_deref() == Some("TH") => vec!["buddhist".into(), "gregory".into()],
-            None => vec!["gregory".into()],
+            None => datetime::calendars_for(datetime::region_of(&t).as_deref()),
         };
         list(agent, &l)
     };
@@ -215,7 +214,7 @@ getters! {
     get_hour_cycles, "getHourCycles", |agent, t| {
         let l = match t.keyword("hc") {
             Some(c) => vec![c.to_string()],
-            None => vec![datetime::default_hour_cycle(&t.id.language, max_region(&t).as_deref()).to_string()],
+            None => vec![datetime::default_hour_cycle(&t).to_string()],
         };
         list(agent, &l)
     };

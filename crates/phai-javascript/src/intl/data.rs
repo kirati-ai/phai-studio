@@ -9,7 +9,7 @@ use super::inflate::inflate;
 static LOCALE_Z: &[u8] = include_bytes!("data/locale.z");
 static PLURAL_Z: &[u8] = include_bytes!("data/plural.z");
 
-fn text(z: &[u8]) -> String {
+pub(crate) fn text(z: &[u8]) -> String {
     let bytes = inflate(z, 16 << 20).expect("built-in Intl data is damaged");
     String::from_utf8(bytes).expect("built-in Intl data is not UTF-8")
 }
@@ -35,6 +35,8 @@ pub struct LocaleData {
     pub currency_digits: HashMap<String, (u8, u32)>,
     /// Time zones: (BCP 47 id, IANA name).
     pub time_zones: Vec<(String, String)>,
+    /// Every IANA name CLDR knows (lower case) -> (the name as written, its primary name).
+    pub zone_names: HashMap<String, (String, String)>,
 }
 
 pub fn locale() -> &'static LocaleData {
@@ -78,7 +80,12 @@ pub fn locale() -> &'static LocaleData {
                 "NS" => {
                     d.digits.insert(f[1].to_string(), f[2].chars().collect());
                 }
-                "TZ" => d.time_zones.push((f[1].to_string(), f[3].to_string())),
+                "TZ" => {
+                    d.time_zones.push((f[1].to_string(), f[3].to_string()));
+                    for a in f.get(4).copied().unwrap_or("").split(' ').filter(|a| !a.is_empty()) {
+                        d.zone_names.insert(a.to_ascii_lowercase(), (a.to_string(), f[3].to_string()));
+                    }
+                }
                 "CD" => {
                     let digits = f[2].parse().unwrap_or(2);
                     let rounding = f[3].parse().unwrap_or(0);
@@ -205,5 +212,118 @@ pub fn numbers() -> &'static HashMap<String, NumLocale> {
             }
         }
         m
+    })
+}
+
+static DATES_Z: &[u8] = include_bytes!("data/dates.z");
+
+/// One calendar's names and patterns in one locale (`tools/gen_dates.py`).
+#[derive(Default)]
+pub struct CalData {
+    /// (format|stand-alone, wide|abbreviated|narrow) -> 12 names.
+    pub months: HashMap<(String, String), Vec<String>>,
+    /// (context, wide|abbreviated|short|narrow) -> 7 names, Sunday first.
+    pub days: HashMap<(String, String), Vec<String>>,
+    /// eraAbbr|eraNames|eraNarrow -> names by era number.
+    pub eras: HashMap<String, Vec<String>>,
+    /// (context, width) -> period (am, pm, noon, morning1...) -> name.
+    pub periods: HashMap<(String, String), HashMap<String, String>>,
+    /// (date|time|dt|dtAt, full|long|medium|short) -> pattern.
+    pub formats: HashMap<(String, String), String>,
+    /// availableFormats: skeleton -> pattern, in CLDR's order.
+    pub available: Vec<(String, String)>,
+    /// (skeleton, greatest difference) -> interval pattern.
+    pub intervals: HashMap<(String, String), String>,
+    pub interval_fallback: String,
+}
+
+#[derive(Default)]
+pub struct DateLocale {
+    pub cals: HashMap<String, CalData>,
+    /// hourFormat, gmtFormat, gmtZeroFormat, utcLong, utcShort, gmtLong.
+    pub tz: HashMap<String, String>,
+}
+
+#[derive(Default)]
+pub struct DateData {
+    pub locales: HashMap<String, DateLocale>,
+    /// language -> (period, at|from|before, minutes since midnight).
+    pub day_rules: HashMap<String, Vec<(String, String, u32)>>,
+    /// region -> (preferred hour letter, allowed).
+    pub hours: HashMap<String, (String, Vec<String>)>,
+    /// region -> calendars in order (CLDR names: gregorian, buddhist...).
+    pub calendars: HashMap<String, Vec<String>>,
+}
+
+pub fn dates() -> &'static DateData {
+    static D: OnceLock<DateData> = OnceLock::new();
+    D.get_or_init(|| {
+        let mut d = DateData::default();
+        let days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+        for line in text(DATES_Z).lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            let s = |i: usize| f.get(i).copied().unwrap_or("").to_string();
+            match f[0] {
+                "HC" => {
+                    d.hours.insert(s(1), (s(2), f.get(3).unwrap_or(&"").split(' ').map(String::from).collect()));
+                    continue;
+                }
+                "CAL" => {
+                    d.calendars.insert(s(1), f.get(2).unwrap_or(&"").split(' ').map(String::from).collect());
+                    continue;
+                }
+                "DPR" => {
+                    let (h, m) = f.get(4).and_then(|t| t.split_once(':')).unwrap_or(("0", "0"));
+                    let mins = h.parse::<u32>().unwrap_or(0) * 60 + m.parse::<u32>().unwrap_or(0);
+                    d.day_rules.entry(s(1)).or_default().push((s(2), s(3), mins));
+                    continue;
+                }
+                "TZ" => {
+                    d.locales.entry(s(1)).or_default().tz.insert(s(2), s(3));
+                    continue;
+                }
+                _ => {}
+            }
+            if f.len() < 4 {
+                continue;
+            }
+            let c = d.locales.entry(s(1)).or_default().cals.entry(s(2)).or_default();
+            match f[0] {
+                "MO" => {
+                    let v = c.months.entry((s(3), s(4))).or_insert_with(|| vec![String::new(); 12]);
+                    let n: usize = f[5].parse().unwrap_or(1);
+                    if (1..=12).contains(&n) {
+                        v[n - 1] = s(6);
+                    }
+                }
+                "DA" => {
+                    let v = c.days.entry((s(3), s(4))).or_insert_with(|| vec![String::new(); 7]);
+                    if let Some(i) = days.iter().position(|x| *x == f[5]) {
+                        v[i] = s(6);
+                    }
+                }
+                "ER" => {
+                    let v = c.eras.entry(s(3)).or_default();
+                    let n: usize = f[4].parse().unwrap_or(0);
+                    if v.len() <= n {
+                        v.resize(n + 1, String::new());
+                    }
+                    v[n] = s(5);
+                }
+                "DP" => {
+                    c.periods.entry((s(3), s(4))).or_default().insert(s(5), s(6));
+                }
+                "DF" => {
+                    c.formats.insert((s(3), s(4)), s(5));
+                }
+                "AF" => c.available.push((s(3), s(4))),
+                "IF" => {
+                    c.intervals.insert((s(3), s(4)), s(5));
+                }
+                "IFB" => c.interval_fallback = s(3),
+                _ => {}
+            }
+        }
+        d
     })
 }

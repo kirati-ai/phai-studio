@@ -286,6 +286,9 @@ impl LanguageTag {
 
     pub fn remove_keyword(&mut self, key: &str) {
         self.u_keywords.retain(|(k, _)| k != key);
+        if self.u_keywords.is_empty() && self.u_attributes.is_empty() {
+            self.has_u = false;
+        }
     }
 
     /// The tag without its -u- extension (ECMA-402's "locale with no Unicode locale extension

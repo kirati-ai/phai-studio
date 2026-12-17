@@ -71,7 +71,7 @@ for fn in sorted(os.listdir(os.path.join(CLDR, "bcp47"))):
             aliases = (t.get("alias") or "").split()
             if k == "tz" and aliases and t.get("deprecated") != "true":
                 # The IANA name (the first alias is the canonical one) and the BCP 47 id.
-                lines.append(f"TZ\t{n}\t{aliases[0]}\t{t.get('iana') or aliases[0]}")
+                lines.append(f"TZ\t{n}\t{aliases[0]}\t{t.get('iana') or aliases[0]}\t{' '.join(aliases)}")
             for a in aliases:
                 a = a.lower()
                 if UVALUE.match(a) and a != n:
