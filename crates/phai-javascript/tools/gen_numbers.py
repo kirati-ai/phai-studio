@@ -1,5 +1,6 @@
 # Writes src/intl/data/numbers.z: what Intl.NumberFormat, PluralRules and DateTimeFormat need of
-# each locale this engine formats for, from CLDR's main/*.xml with the locale's parents merged
+# each locale this engine formats for (in full for LOCALES, the light set for every other base
+# language), from CLDR's main/*.xml with the locale's parents merged
 # (parentLocales of supplementalData.xml, then the truncation chain, then root), raw DEFLATE:
 #
 #   S  loc key value            number symbols of latn (decimal, group, percentSign...)
@@ -99,8 +100,18 @@ def no_alt(e):
     return e.get("alt") is None
 
 
+# Every other base language CLDR has gets the light set: symbols, patterns, grouping, compact
+# patterns and currency unit patterns, without the currency and unit names (the bulk of a
+# locale; there the ISO code stands for the currency, and units take root's patterns).
+FULL = set(LOCALES)
+ALL = dict(LOCALES)
+for f in sorted(os.listdir(os.path.join(CLDR, "main"))):
+    cid = f[:-4]
+    if f.endswith(".xml") and "_" not in cid and cid != "root":
+        ALL.setdefault(cid.replace("_", "-"), cid)
+
 lines = []
-for tag, cid in LOCALES.items():
+for tag, cid in ALL.items():
     roots = [load(c) for c in chain(cid)]
     for key in ["decimal", "group", "percentSign", "plusSign", "minusSign", "exponential", "infinity", "nan",
                 "approximatelySign", "perMille", "timeSeparator"]:
@@ -194,6 +205,8 @@ for tag, cid in LOCALES.items():
                 if u.get("alt") is None:
                     lines.append(f"CU\t{tag}\t{u.get('count') or 'other'}\t{u.text}")
             break
+    if tag not in FULL:
+        continue
     # Currencies, field by field from root up.
     cur = {}
     for r in reversed(roots):

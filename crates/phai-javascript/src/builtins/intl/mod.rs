@@ -16,6 +16,7 @@ pub mod number;
 pub mod segmenter;
 pub mod datetime;
 pub mod misc;
+pub mod reltime;
 
 use std::collections::HashMap;
 
@@ -41,7 +42,7 @@ pub enum IntlData {
     Segments(Box<segmenter::SegmentsData>),
     SegmentIterator(Box<segmenter::SegmentIterData>),
     ListFormat(Box<misc::ListFormatData>),
-    RelativeTimeFormat(Box<misc::RelativeTimeFormatData>),
+    RelativeTimeFormat(Box<reltime::RelativeTimeFormatData>),
     DisplayNames(Box<misc::DisplayNamesData>),
 }
 
@@ -523,6 +524,7 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     locale_obj::install(agent, intl);
     segmenter::install(agent, intl);
     misc::install(agent, intl);
+    reltime::install(agent, intl);
     agent.define_value(g, "Intl", Value::Object(intl), Attrs::data(true, false, true));
 }
 

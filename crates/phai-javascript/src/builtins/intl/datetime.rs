@@ -13,7 +13,11 @@ use crate::intl::data::{self, CalData, DateLocale};
 use crate::intl::tz;
 
 /// The locales with date data (`tools/gen_dates.py`): the number data's.
-pub(crate) const DTF_AVAILABLE: &[&str] = super::number::NUM_AVAILABLE;
+/// The locales the date data has (tools/gen_dates.py's LOCALES).
+pub(crate) const DTF_AVAILABLE: &[&str] = &[
+    "de", "de-DE", "en", "en-GB", "en-IN", "en-US", "ja", "ja-JP", "ko", "ko-KR", "pt", "pt-PT", "th", "th-TH", "zh",
+    "zh-Hant", "zh-Hant-TW", "zh-TW",
+];
 
 pub(crate) const CALENDAR_KEYS: &[&str] = &["buddhist", "gregory", "iso8601"];
 

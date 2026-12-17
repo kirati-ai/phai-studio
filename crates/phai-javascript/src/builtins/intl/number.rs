@@ -15,10 +15,16 @@ use crate::intl::plural_rules::{self, Operands};
 use crate::runtime::convert::Hint;
 
 /// The locales with number data (`tools/gen_numbers.py`).
-pub(crate) const NUM_AVAILABLE: &[&str] = &[
-    "de", "de-DE", "en", "en-GB", "en-IN", "en-US", "ja", "ja-JP", "ko", "ko-KR", "pt", "pt-PT", "th", "th-TH", "zh",
-    "zh-Hant", "zh-Hant-TW", "zh-TW",
-];
+/// NumberFormat's available locales: every locale the number data has (tools/gen_numbers.py:
+/// 18 in full, every other base language CLDR has with its symbols and patterns).
+pub(crate) fn num_available() -> &'static [&'static str] {
+    static A: OnceLock<Vec<&'static str>> = OnceLock::new();
+    A.get_or_init(|| {
+        let mut v: Vec<&'static str> = data::numbers().keys().map(|k| &*Box::leak(k.clone().into_boxed_str())).collect();
+        v.sort_unstable();
+        v
+    })
+}
 
 // ---------------------------------------------------------------------------- digit options
 
@@ -314,7 +320,7 @@ pub struct NumberFormatData {
     pub sign_display: String,
 }
 
-fn nu_values(_: &str, key: &str) -> Vec<Option<String>> {
+pub(crate) fn nu_values(_: &str, key: &str) -> Vec<Option<String>> {
     if key != "nu" {
         return vec![None];
     }
@@ -352,7 +358,7 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value) -> JsResul
     }
     let mut opts: HashMap<&str, Option<String>> = HashMap::new();
     opts.insert("nu", nu);
-    let r = resolve_locale(agent, NUM_AVAILABLE, &requested, &["nu"], &nu_values, &opts);
+    let r = resolve_locale(agent, num_available(), &requested, &["nu"], &nu_values, &opts);
     let numbering = r.get("nu").unwrap_or("latn").to_string();
     // SetNumberFormatUnitOptions (16.1.4).
     let style =
@@ -1192,7 +1198,7 @@ fn resolved_options(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRe
 
 fn supported_locales_of(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let req = canonicalize_locale_list(agent, arg(args, 0))?;
-    supported_locales(agent, NUM_AVAILABLE, &req, arg(args, 1))
+    supported_locales(agent, num_available(), &req, arg(args, 1))
 }
 
 /// Number.prototype.toLocaleString (ECMA-402 20.1.1) and BigInt.prototype.toLocaleString
@@ -1215,7 +1221,7 @@ pub(crate) fn plural_available() -> &'static [&'static str] {
             .filter(|k| *k != "root")
             .map(|k| &*Box::leak(k.replace('_', "-").into_boxed_str()))
             .collect();
-        for &l in NUM_AVAILABLE {
+        for &l in num_available() {
             if !v.contains(&l) {
                 v.push(l);
             }
