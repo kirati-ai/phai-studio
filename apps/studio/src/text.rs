@@ -2090,6 +2090,19 @@ pub static THAI: &[(&str, &str)] = &[
     ("{0} could not be saved: {1}", "บันทึก {0} ไม่ได้: {1}"),
     ("{0} saved.", "บันทึก {0} แล้ว"),
     ("{0} is not in a Git repository (or Git is not installed on this computer).", "{0} ไม่ได้อยู่ใน Git repository (หรือเครื่องนี้ยังไม่ได้ติดตั้ง Git)"),
+    ("New Form", "ฟอร์มใหม่"),
+    ("Save As...", "บันทึกเป็น..."),
+    ("Select All", "เลือกทั้งหมด"),
+    ("Zoom In", "ขยาย"),
+    ("Zoom Out", "ย่อ"),
+    ("Zoom 100%", "ขนาดจริง 100%"),
+    ("Snap to Grid", "ยึดตาราง"),
+    ("Snaplines", "เส้นจัดแนว"),
+    ("Set", "ตั้ง"),
+    ("Choose a property first.", "เลือกคุณสมบัติก่อน"),
+    ("The clipboard holds no controls.", "คลิปบอร์ดไม่มี control"),
+    ("{0} controls chosen", "เลือก {0} control"),
+    ("Draw a {0} on the form, or click to drop it.", "ลาก {0} บนฟอร์ม หรือคลิกเพื่อวาง"),
 ];
 
 /// Words the same in Thai: the names of the databases on Add Connection's cards, and their badges.

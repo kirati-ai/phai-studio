@@ -129,6 +129,41 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   already, with its References list in the bottom panel) and the dialogs. Each tab moves as Output did: a form the
   panel holds, its data in the form's code.
 
+## The code editor on Linux (2026-12-17)
+
+phai-editor runs on a drawn form with the same calls as on Windows, so a program's code edits in it on both systems
+and DB Studio's SQL boxes have their colours and words on Linux.
+
+- **One editor, its core shared.** What the editor decides is in `state.rs`: the buffer and carets (`Model`), the
+  rows shown and folds, the keys (`Core::plain_key`, `Core::vs_key`), typing (`Core::type_str`: Backspace's pairs,
+  Tab's snippets and indents, brackets with their closers), copy and paste of whole lines, the bracket by the caret,
+  the colours of each kind of word. Windows' window (view.rs) and the drawn control (view_os.rs) both call it; Windows
+  behaves as before (its 63 tests pass; before and after pictures).
+- **The drawn control.** view_os.rs's `Editor` is a phai-surface `Own`: a text area drawn and driven by a library of
+  its own (`Live::owned`, a shared handle, so the copy of `Live` made each frame never copies a file). phai-surface
+  draws it in the `textarea`'s place and its list of words over everything; phai-ui's drawn loop gives it the pointer
+  (a press, a second for a word, a third for the line, a drag, the wheel) and every key while it has the keyboard
+  (Tab too, Ctrl+C / X / V through the clipboard), after the program's KeyDown. `TextBox`'s `text`, `set_text`,
+  `select`, `selection_start`, `selected_text` and `paste_text` reach it (`phai_ui::os::own`).
+- **On Linux `phai_editor::view` is the drawn one**, with Windows' names: `attach` (in place of `create`),
+  `set_language`, `set_framed`, `set_words`, `set_members`, `word`, `set_comment`, `change_case`, `text`,
+  `selected_text`, `insert_text`, `undo_redo`, `caret_position`, `go_to`, `find_text`, `zoom`, `version`,
+  `set_font_size`. On Windows it is `phai_editor::drawn`, with the `drawn` feature (its tests, a drawn window).
+- **The form writer.** A `textarea` with a `language` is the code editor on Linux too:
+  `phai_editor::view::attach(id, ""); phai_editor::view::set_language(id, ...)` (phai-form web.rs, test
+  `a_code_editor_on_linux`).
+- What it does: colours by language, line numbers, the caret's line, selection, a bracket and its match, undo and
+  redo, the keys Windows' has (Visual Studio's too), find (Ctrl+F, F3, Shift+F3: the hits marked and counted),
+  the word list with its guide beside it (Ctrl+Space, a word begun, `table.`), folding (the box in the margin),
+  Ctrl+/ comments, zoom (Ctrl+= and Ctrl+-, Ctrl+wheel). Thai: the caret steps by whole clusters, a click never
+  lands inside one.
+- Measured (debug build, `drawn::tests::a_big_file_draws_only_what_is_in_view`): 100,000 lines opened and drawn in
+  810 ms, a letter typed and drawn 30 ms, a wheel turn and drawn 4.4 ms; a line of 50,000 letters (Thai and Latin)
+  drawn at its start and its end and clicked 56 ms; a paste of the whole file is one step back.
+- Not yet on Linux: Find's Replace, word wrap, the language server (its process is Windows' today), breakpoints and
+  the debugger's marks, code lenses, the grey suggestion, sticky scroll and the scroll map, carets added with the
+  mouse.
+
 ## The way: Studio is made with Studio
 
 The IDE is not given a second, Linux-only skin. Each of its windows becomes what every Phai program is: a form

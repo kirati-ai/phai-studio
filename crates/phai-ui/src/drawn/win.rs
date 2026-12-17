@@ -2054,7 +2054,7 @@ pub fn run(title: &str, app_id: &str, prog: &mut dyn Program) -> io::Result<()> 
                     }
                     if (x, y) != ptr {
                         ptr = (x, y);
-                        dirty |= moved(prog, area, x, y);
+                        dirty |= with_painter(&mut canvas, &mut look, sc, |s| crate::drawn::moved_with(prog, s, area, x, y));
                     }
                 }
                 Ev::Button(b, down) => {

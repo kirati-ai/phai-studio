@@ -1,0 +1,142 @@
+# Phai Studio form - docs/phaiform.md
+# The Form Designer: a form designed as Studio designs any form - the Toolbox on the left, the design surface in
+# the middle (the form drawn as the program draws it, and Studio's layer over it: design_view.rs), Properties on
+# the right. Its code is form_designer.rs (docs/studio-on-linux.md, step 4). On Linux `phai-studio FORM.phf` opens
+# it; Windows' IDE keeps its own canvas for now.
+format = 1
+
+[form]
+name = "FormDesigner"
+title = "Form Designer"
+size = [1180, 740]
+start = "center"
+min_size = [760, 480]
+maximized = true
+
+[form.events]
+shown = "shown"
+closing = "closing"
+
+[[menu]]
+label = "&File"
+items = [
+  { id = "new_form", label = "New Form", key = "Ctrl+N" },
+  { id = "open_form", label = "Open...", key = "Ctrl+O" },
+  { id = "save_form", label = "Save", key = "Ctrl+S" },
+  { id = "save_form_as", label = "Save As...", key = "Ctrl+Shift+S" },
+  { separator = true },
+  { id = "exit", label = "Exit" },
+]
+
+[[menu]]
+label = "&Edit"
+items = [
+  { id = "undo", label = "Undo", key = "Ctrl+Z" },
+  { id = "redo", label = "Redo", key = "Ctrl+Y" },
+  { separator = true },
+  { id = "cut", label = "Cut", key = "Ctrl+X" },
+  { id = "copy", label = "Copy", key = "Ctrl+C" },
+  { id = "paste", label = "Paste", key = "Ctrl+V" },
+  { id = "delete", label = "Delete" },
+  { separator = true },
+  { id = "select_all", label = "Select All", key = "Ctrl+A" },
+]
+
+[[menu]]
+label = "&View"
+items = [
+  { id = "zoom_in", label = "Zoom In", key = "Ctrl+Shift+." },
+  { id = "zoom_out", label = "Zoom Out", key = "Ctrl+Shift+," },
+  { id = "zoom_reset", label = "Zoom 100%", key = "Ctrl+0" },
+  { separator = true },
+  { id = "grid_toggle", label = "Snap to Grid", checked = true, check_on_click = true },
+  { id = "snaplines_toggle", label = "Snaplines", checked = true, check_on_click = true },
+  { id = "lock_toggle", label = "Lock Controls", check_on_click = true },
+]
+
+[[control]]
+kind = "edit"
+id = "tool_search"
+bounds = [8, 8, 200, 26]
+placeholder = "Search Toolbox"
+on_change = "tool_search_changed"
+
+[[control]]
+kind = "list"
+id = "tools"
+columns = [["Toolbox", 180]]
+bounds = [8, 40, 200, 666]
+anchor = "left top bottom"
+multi_select = false
+on_select = "tool_chosen"
+[control.events]
+double_click = "tool_added"
+
+[[control]]
+kind = "textarea"
+id = "surface"
+bounds = [216, 8, 664, 698]
+anchor = "all"
+read_only = true
+on_change = "surface_changed"
+
+[[control]]
+kind = "label"
+id = "props_title"
+text = "Properties"
+bounds = [888, 8, 284, 22]
+anchor = "top right"
+bold = true
+
+[[control]]
+kind = "list"
+id = "props"
+columns = [["Property", 130], ["Value", 140]]
+bounds = [888, 34, 284, 540]
+anchor = "top right bottom"
+multi_select = false
+on_select = "prop_chosen"
+
+[[control]]
+kind = "label"
+id = "value_label"
+text = "Value"
+bounds = [888, 582, 284, 20]
+anchor = "right bottom"
+
+[[control]]
+kind = "edit"
+id = "value"
+bounds = [888, 604, 212, 26]
+anchor = "right bottom"
+[control.events]
+key_down = "value_key"
+
+[[control]]
+kind = "button"
+id = "set"
+text = "Set"
+bounds = [1106, 604, 66, 26]
+anchor = "right bottom"
+class = "primary"
+on_click = "set_clicked"
+
+[[control]]
+kind = "combo"
+id = "choices"
+bounds = [888, 638, 284, 26]
+anchor = "right bottom"
+on_change = "choice_made"
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [888, 670, 284, 36]
+anchor = "right bottom"
+class = "muted"
+
+[[control]]
+kind = "statusbar"
+id = "status"
+bounds = [0, 714, 1180, 26]

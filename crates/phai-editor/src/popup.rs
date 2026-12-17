@@ -2,15 +2,22 @@
 //! message) and the completion list. Neither takes the focus - typing stays in the editor, which
 //! moves the list's choice with the arrow keys.
 
+#[cfg(windows)]
 use phai_ui::theme::{self, Color, State};
+#[cfg(windows)]
 use phai_ui::win;
+#[cfg(windows)]
 use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{self, HFONT};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{self as wm, HMENU};
 
 use crate::lsp::Completion;
 
+#[cfg(windows)]
 pub struct Popup {
     pub hwnd: HWND,
     font: HFONT,
@@ -29,8 +36,10 @@ pub struct Popup {
     guide: Option<Box<Popup>>,
 }
 
+#[cfg(windows)]
 const MAX_ROWS: usize = 10;
 
+#[cfg(windows)]
 fn make(owner: HWND) -> HWND {
     let class = win::register("PhaiEditorPopup", Some(proc_), None);
     unsafe {
@@ -41,6 +50,7 @@ fn make(owner: HWND) -> HWND {
     }
 }
 
+#[cfg(windows)]
 impl Popup {
     /// A tip with `text` below screen point `(x, y)`.
     pub fn tip(owner: HWND, font: HFONT, text: &str, x: i32, y: i32) -> Box<Popup> {
@@ -370,6 +380,7 @@ fn wrap(s: &str, width: usize) -> Vec<String> {
     out
 }
 
+#[cfg(windows)]
 impl Drop for Popup {
     fn drop(&mut self) {
         // The guide first: it draws in this list's font.
@@ -385,11 +396,12 @@ impl Drop for Popup {
 }
 
 /// A completion's detail as the list shows it: up to 60 letters.
-fn detail_of(c: &Completion) -> String {
+pub(crate) fn detail_of(c: &Completion) -> String {
     let n = c.detail.chars().count();
     if n > 60 { format!("{}...", c.detail.chars().take(57).collect::<String>()) } else { c.detail.clone() }
 }
 
+#[cfg(windows)]
 extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let p = unsafe { (wm::GetWindowLongPtrW(h, wm::GWLP_USERDATA) as *const Popup).as_ref() };
     match (msg, p) {
@@ -427,7 +439,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 // Thai in its own font, as the editor draws it: the code's font has no Thai, and
                 // the one Windows borrows for it stands far smaller than the words beside it.
                 let mut x = pad;
-                for (thai, piece) in crate::view::script_runs(row) {
+                for (thai, piece) in crate::state::script_runs(row) {
                     let f = if thai { thai_font } else { p.font };
                     let w = win::measure(h, f, piece).0;
                     let mut tr = RECT { left: x, ..line };
@@ -463,12 +475,14 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 /// How wide a row stands, its Thai in `thai` and the rest in `font`, as it is drawn.
+#[cfg(windows)]
 fn mixed_width(h: HWND, font: HFONT, thai: HFONT, s: &str) -> i32 {
-    crate::view::script_runs(s).into_iter().map(|(t, piece)| win::measure(h, if t { thai } else { font }, piece).0).sum()
+    crate::state::script_runs(s).into_iter().map(|(t, piece)| win::measure(h, if t { thai } else { font }, piece).0).sum()
 }
 
 /// Leelawadee UI, Windows' own Thai, a little larger than `code` - as the editor sizes it, so
 /// Thai letters stand as tall as the code's small letters.
+#[cfg(windows)]
 fn thai_beside(code: HFONT) -> HFONT {
     unsafe {
         let mut lf = Gdi::LOGFONTW::default();

@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+#[cfg(test)]
 use phai_form::Kind;
 use phai_ui::icon::glyph;
 use phai_ui::text::t;
@@ -37,11 +38,8 @@ enum Line {
     Tool(i32, u16),
 }
 
-/// The groups, in Visual Studio's order: every tool, then by kind. A kind's own group is where
-/// [`group_of`] puts it; every tool is in the first one too.
-pub(crate) fn groups() -> [&'static str; 9] {
-    [t("All controls"), t("Common controls"), t("Containers"), t("Menus and toolbars"), t("Data"), t("Components"), t("Printing"), t("Dialogs"), t("Surface and 3D")]
-}
+// The groups and which a kind is in: tools.rs, the same on every system (the Toolbox of the Form Designer on Linux).
+pub(crate) use crate::tools::{group_of, groups};
 
 /// The group of Surface and 3D's tools (`crate::surface_items`), on forms for Phai OS only.
 pub(crate) const SURFACE: usize = 8;
@@ -53,19 +51,6 @@ pub(crate) fn is_surface(id: i32) -> bool {
 
 /// Open to begin with, as in Visual Studio: Common controls only.
 const OPEN_AT_FIRST: usize = 1;
-
-pub(crate) fn group_of(k: Kind) -> usize {
-    match k {
-        Kind::Group | Kind::Tabs | Kind::Flow | Kind::Table | Kind::Panel | Kind::Split | Kind::UserControl => 2,
-        Kind::Statusbar | Kind::ContextMenu => 3,
-        Kind::Grid | Kind::BindingSource => 4,
-        Kind::Timer | Kind::ErrorProvider => 5,
-        Kind::PrintDocument => 6,
-        Kind::OpenFile | Kind::SaveFile | Kind::FolderDialog | Kind::ColorDialog | Kind::FontDialog => 7,
-        // Notify icon is with the common controls in Visual Studio too.
-        _ => 1,
-    }
-}
 
 /// The groups folded as they were left (a setting); at first every one but Common controls.
 fn folded_at_start() -> Vec<usize> {

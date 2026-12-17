@@ -1482,6 +1482,7 @@ version = "1.0.0"
 name = "phai-editor"
 version = "0.2.27"
 dependencies = [
+ "phai-surface",
  "phai-ui",
  "regex",
  "serde_json",

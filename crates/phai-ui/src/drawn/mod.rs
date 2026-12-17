@@ -657,6 +657,11 @@ pub fn follow_contrast(live: &mut Live, contrast: Option<Theme>, before: &mut Be
 thread_local! {
     /// The document a press began in, while the button is held (a drag chooses words).
     static DRAGGING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// A text area of a library's own a press began in, while the button is held ([`phai_surface::own`]).
+    static OWN_DRAG: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The last press in a text area of a library's own: its id, where, when, and how many in a row (a
+    /// second near and soon after chooses a word, a third the line).
+    static OWN_CLICKS: std::cell::RefCell<Option<(String, i32, i32, std::time::Instant, u32)>> = const { std::cell::RefCell::new(None) };
     /// Shift and Ctrl held, as the window last heard ([`set_mods`]).
     static MODS: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
     /// A drag in a list while the button is held: a band, or a column's edge.
@@ -783,12 +788,113 @@ pub fn context_key(prog: &mut dyn Program, area: Rect) -> bool {
     prog.context(focus.as_deref(), x, y)
 }
 
+/// A key as Windows names it for a text area of a library's own ([`phai_surface::own::OwnKey`]): its
+/// virtual-key code, Ctrl and Shift (Shift with a move or Enter as held now, [`mods`]). None: a letter, typed.
+pub fn own_key_of(k: Key) -> Option<phai_surface::own::OwnKey> {
+    let (shift, ctrl) = mods();
+    let ctrl_vk = |c: char| -> u16 {
+        match c {
+            'a'..='z' => c.to_ascii_uppercase() as u16,
+            '0'..='9' | 'A'..='Z' => c as u16,
+            ' ' => 0x20,
+            '\t' => 0x09,
+            '/' => 0xBF,
+            '.' => 0xBE,
+            ',' => 0xBC,
+            '=' | '+' => 0xBB,
+            '-' => 0xBD,
+            '[' => 0xDB,
+            ']' => 0xDD,
+            ';' => 0xBA,
+            _ => 0,
+        }
+    };
+    let (vk, ctrl, shift) = match k {
+        Key::Char(_) => return None,
+        Key::Enter => (0x0D, ctrl, shift),
+        Key::Backspace => (0x08, ctrl, shift),
+        Key::Delete => (0x2E, ctrl, shift),
+        Key::Escape => (0x1B, false, false),
+        Key::Tab => (0x09, false, false),
+        Key::BackTab => (0x09, false, true),
+        Key::Left => (0x25, ctrl, shift),
+        Key::Right => (0x27, ctrl, shift),
+        Key::Up => (0x26, ctrl, shift),
+        Key::Down => (0x28, ctrl, shift),
+        Key::Home => (0x24, ctrl, shift),
+        Key::End => (0x23, ctrl, shift),
+        Key::PageUp => (0x21, ctrl, shift),
+        Key::PageDown => (0x22, ctrl, shift),
+        Key::Ctrl(c, shift) => (ctrl_vk(c), true, shift),
+        Key::F(n) => (0x6F + n as u16, false, shift),
+        Key::CtrlF(n, shift) => (0x6F + n as u16, true, shift),
+    };
+    Some(phai_surface::own::OwnKey { vk, ctrl, shift, alt: false })
+}
+
+/// A key for the text area of a library's own `id` (in `r`): what it did told to the program (`typed`), its
+/// words copied to the clipboard or the clipboard's given to it. True when it took the key.
+#[allow(clippy::too_many_arguments)]
+fn own_key(prog: &mut dyn Program, s: &mut dyn Painter, r: Rect, id: &str, o: &phai_surface::own::Owned, k: Key, clip: Option<(&dyn Fn() -> Option<String>, &dyn Fn(&str))>) -> bool {
+    let mut did = match (k, own_key_of(k)) {
+        (Key::Char(c), _) => o.lock().type_text(s, r, c.encode_utf8(&mut [0; 4])),
+        (_, Some(ok)) => o.lock().key(s, r, ok),
+        _ => return false,
+    };
+    if let Some(words) = did.copy.take() {
+        if let Some((_, set)) = clip {
+            set(&words);
+        }
+    }
+    if did.paste {
+        if let Some(words) = clip.and_then(|(get, _)| get()) {
+            let more = o.lock().paste(&words.replace("\r\n", "\n"));
+            did.changed |= more.changed;
+        }
+    }
+    if did.changed {
+        prog.typed(id);
+    }
+    did.took
+}
+
+/// The pointer moved, with the window's painter at hand: a text area of a library's own held (a drag
+/// choosing its words) follows it first; then as [`moved`].
+pub fn moved_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y: i32) -> bool {
+    if let Some(id) = OWN_DRAG.with(|d| d.borrow().clone()) {
+        let form = *prog.form();
+        match form.owned_rect(area, prog.live(), &id) {
+            Some((r, o)) => {
+                let did = o.lock().drag(s, r, x, y);
+                return did.took | moved(prog, area, x, y);
+            }
+            None => {
+                OWN_DRAG.with(|d| d.borrow_mut().take());
+            }
+        }
+    }
+    let form = *prog.form();
+    let over = if prog.live().owned.is_empty() { None } else { form.owned_at(area, prog.live(), x, y) };
+    let lit = over.is_some_and(|(_, r, o)| o.lock().hover(s, r, x, y));
+    lit | moved(prog, area, x, y)
+}
+
 /// A key for the form first (phai-app's own keys after a dialog's and a menu's): Tab and
 /// Shift+Tab from box to box, Ctrl+C / X / V with the clipboard (`clip`: read and write it; none:
 /// those keys are the program's), the text box, list or document with the keyboard. True when the
 /// form took it; the program is told what changed (`typed`, `chose`). False: the program's key.
 pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key, clip: Option<(&dyn Fn() -> Option<String>, &dyn Fn(&str))>) -> bool {
     let form = *prog.form();
+    // a text area of a library's own with the keyboard (a code editor): its program's KeyDown first, then
+    // every key its own - Tab too (it indents), Ctrl+C / X / V through the clipboard
+    if let Some(id) = prog.live().focus.clone().filter(|f| prog.live().owned.contains_key(f)) {
+        if let Some((r, o)) = form.owned_rect(area, prog.live(), &id) {
+            if prog.key_down(&id, k, false) {
+                return true;
+            }
+            return own_key(prog, s, r, &id, &o, k, clip);
+        }
+    }
     if matches!(k, Key::Tab | Key::BackTab) && form.tab(prog.live_mut(), k == Key::BackTab) {
         // a form that scrolls: the place with the keyboard brought into the window
         form.show_focus(area, prog.live_mut());
@@ -1290,6 +1396,10 @@ pub fn wheel_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i3
             prog.pointer(Pointer::Wheel(x, y, dx, dy));
             return true;
         }
+        // a text area of a library's own: its own wheel (Ctrl: its words larger or smaller)
+        if let Some((_, r, o)) = form.owned_at(area, prog.live(), x, y) {
+            return o.lock().wheel(r, notches, ctrl).took;
+        }
         if form.scroll(area, prog.live_mut(), x, y, notches) {
             return true;
         }
@@ -1606,6 +1716,15 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     if down && form.stop_doc_auto(prog.live_mut()) {
         return true;
     }
+    // a text area of a library's own held: let go
+    if !down && left {
+        if let Some(id) = OWN_DRAG.with(|d| d.borrow_mut().take()) {
+            if let Some(o) = prog.live().owned.get(&id).cloned() {
+                o.lock().release();
+            }
+            return true;
+        }
+    }
     // a chip held: let go, a click if it never moved, else the drop where it is (if it changes
     // anything and the row is still there as it was); any other press first lets an old hold go
     // (a let go the window never heard)
@@ -1677,6 +1796,33 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
     if down && left {
         if let Some((c, k)) = form.crumb_hit(s, area, prog.live(), x, y) {
             prog.crumb(c.id, k);
+            return true;
+        }
+    }
+    // a text area of a library's own (a code editor): the keyboard to it, the press its own - a second near the
+    // first and soon after a word, a third its line - held, a drag chooses
+    if down && left {
+        if let Some((id, r, o)) = form.owned_at(area, prog.live(), x, y) {
+            let near = |a: i32, b: i32| (a - b).abs() <= 4;
+            let n = OWN_CLICKS.with(|l| match l.borrow().as_ref() {
+                Some((was, x0, y0, at, n)) if was == id && near(*x0, x) && near(*y0, y) && at.elapsed() <= crate::sys::double_click_time() => n % 3 + 1,
+                _ => 1,
+            });
+            OWN_CLICKS.with(|l| *l.borrow_mut() = Some((id.to_string(), x, y, std::time::Instant::now(), n)));
+            let was = prog.live().focus.clone();
+            if was.as_deref() != Some(id) {
+                if let Some(old) = was.as_deref().and_then(|w| prog.live().owned.get(w).cloned()) {
+                    old.lock().focus(false);
+                }
+                o.lock().focus(true);
+            }
+            prog.live_mut().focus = Some(id.to_string());
+            let (shift, _) = mods();
+            let did = o.lock().press(s, r, x, y, n, shift);
+            OWN_DRAG.with(|d| *d.borrow_mut() = Some(id.to_string()));
+            if did.changed {
+                prog.typed(id);
+            }
             return true;
         }
     }
@@ -2381,7 +2527,8 @@ mod run_unix {
                     ("wl_pointer", "enter") => ptr = ((e.fixed(2) as f32 / fit) as i32, (e.fixed(3) as f32 / fit) as i32),
                     ("wl_pointer", "motion") => {
                         ptr = ((e.fixed(1) as f32 / fit) as i32, (e.fixed(2) as f32 / fit) as i32);
-                        dirty |= moved(prog, units(w, h, fit), ptr.0, ptr.1);
+                        let mut s = Surface { c: &mut canvas, look: &mut look };
+                        dirty |= moved_with(prog, &mut s, units(w, h, fit), ptr.0, ptr.1);
                     }
                     ("wl_pointer", "leave") => {
                         // nothing stays lit under a pointer that left (a list row's tools)
@@ -4223,5 +4370,122 @@ mod tests {
         let lum = |p: u32| (p >> 16 & 0xff) + (p >> 8 & 0xff) + (p & 0xff);
         let (on, off) = (pic.px[30 * 600 + places[0].x as usize + 100], pic.px[30 * 600 + places[1].x as usize + 100]);
         assert!(lum(on) > lum(off), "the tab shown {on:08x} lighter than the others {off:08x}");
+    }
+
+    /// A text area of a library's own (phai-editor's code editor on Linux): drawn by it, the pointer and every
+    /// key its own (Tab too, Ctrl+C and Ctrl+V through the clipboard), the program told its words changed.
+    #[test]
+    fn a_library_s_own_text_area_hears_the_pointer_and_the_keys() {
+        use phai_surface::own::{Own, OwnDid, OwnKey, OwnLook, Owned};
+        use std::sync::{Arc, Mutex};
+        #[derive(Default)]
+        struct Fake {
+            heard: Arc<Mutex<Vec<String>>>,
+            words: String,
+        }
+        impl Own for Fake {
+            fn draw(&mut self, _: &mut dyn Painter, r: Rect, look: &OwnLook) {
+                self.heard.lock().unwrap().push(format!("draw {} {}", r.w, look.focused));
+            }
+            fn key(&mut self, _: &mut dyn Painter, _: Rect, k: OwnKey) -> OwnDid {
+                self.heard.lock().unwrap().push(format!("key {:x} {} {}", k.vk, k.ctrl, k.shift));
+                match (k.vk, k.ctrl) {
+                    (0x43, true) => OwnDid { took: true, copy: Some(self.words.clone()), ..OwnDid::default() },
+                    (0x56, true) => OwnDid { took: true, paste: true, ..OwnDid::default() },
+                    (0x1B, _) => OwnDid::default(),
+                    _ => OwnDid::took(),
+                }
+            }
+            fn type_text(&mut self, _: &mut dyn Painter, _: Rect, s: &str) -> OwnDid {
+                self.words.push_str(s);
+                OwnDid::changed()
+            }
+            fn press(&mut self, _: &mut dyn Painter, _: Rect, x: i32, y: i32, clicks: u32, _: bool) -> OwnDid {
+                self.heard.lock().unwrap().push(format!("press {x} {y} {clicks}"));
+                OwnDid::took()
+            }
+            fn drag(&mut self, _: &mut dyn Painter, _: Rect, x: i32, _: i32) -> OwnDid {
+                self.heard.lock().unwrap().push(format!("drag {x}"));
+                OwnDid::took()
+            }
+            fn wheel(&mut self, _: Rect, lines: i32, _: bool) -> OwnDid {
+                self.heard.lock().unwrap().push(format!("wheel {lines}"));
+                OwnDid::took()
+            }
+            fn paste(&mut self, s: &str) -> OwnDid {
+                self.words.push_str(s);
+                OwnDid::changed()
+            }
+            fn text(&self) -> String {
+                self.words.clone()
+            }
+            fn set_text(&mut self, s: &str) {
+                self.words = s.to_string();
+            }
+            fn selection(&self) -> (usize, usize) {
+                (0, 0)
+            }
+            fn select(&mut self, _: usize, _: usize) {}
+            fn replace_selection(&mut self, s: &str) {
+                self.words = s.to_string();
+            }
+            fn as_any(&mut self) -> &mut dyn std::any::Any {
+                self
+            }
+        }
+        static F: Form<'static> = Form { name: "F", title: "", size: [400, 200], controls: &[
+            Control { kind: Kind::Text, id: "code", text: "", bounds: [0, 0, 300, 150], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Edit, id: "e", text: "", bounds: [0, 160, 300, 30], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        ] };
+        struct P(Live, Vec<String>);
+        impl Program for P {
+            fn form(&self) -> &Form<'static> { &F }
+            fn live(&self) -> &Live { &self.0 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.0 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn typed(&mut self, id: &str) { self.1.push(id.to_string()); }
+        }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut live = Live::default();
+        live.owned.insert("code".into(), Owned::new(Box::new(Fake { heard: heard.clone(), words: String::new() })));
+        let mut p = P(live, vec![]);
+        let area = Rect::new(0, 0, 400, 200);
+        let mut s = Measuring;
+        // drawn by itself, and a copy of what the form shows shares it (Live is cloned each frame)
+        let copy = p.0.clone();
+        phai_surface::draw(&mut s, &F, area, &copy, None);
+        assert!(heard.lock().unwrap().iter().any(|h| h == "draw 300 false"), "{:?}", heard.lock().unwrap());
+        // a press gives it the keyboard; a second near it soon after is a double-click; a drag follows
+        assert!(press(&mut p, &mut s, area, 40, 20, phai_input::BTN_LEFT as u32, true));
+        press(&mut p, &mut s, area, 40, 20, phai_input::BTN_LEFT as u32, false);
+        press(&mut p, &mut s, area, 41, 20, phai_input::BTN_LEFT as u32, true);
+        moved_with(&mut p, &mut s, area, 90, 20);
+        press(&mut p, &mut s, area, 90, 20, phai_input::BTN_LEFT as u32, false);
+        moved_with(&mut p, &mut s, area, 95, 20);
+        assert_eq!(p.0.focus.as_deref(), Some("code"));
+        // letters typed, Tab kept (it does not move to the next box), Ctrl+C and Ctrl+V through the clipboard
+        let clip = std::cell::RefCell::new(None::<String>);
+        let get = || Some("ป้อน".to_string());
+        let set = |w: &str| *clip.borrow_mut() = Some(w.to_string());
+        set_mods(false, false);
+        assert!(form_key(&mut p, &mut s, area, Key::Char('ก'), Some((&get, &set))));
+        assert!(form_key(&mut p, &mut s, area, Key::Tab, Some((&get, &set))));
+        assert_eq!(p.0.focus.as_deref(), Some("code"), "Tab is the editor's");
+        assert!(form_key(&mut p, &mut s, area, Key::Ctrl('c', false), Some((&get, &set))));
+        assert_eq!(clip.borrow().as_deref(), Some("ก"));
+        assert!(form_key(&mut p, &mut s, area, Key::Ctrl('v', false), Some((&get, &set))));
+        assert_eq!(p.0.owned["code"].lock().text(), "กป้อน");
+        set_mods(true, false);
+        form_key(&mut p, &mut s, area, Key::Left, None);
+        set_mods(false, false);
+        // Escape not taken: the form's
+        assert!(!form_key(&mut p, &mut s, area, Key::Escape, None));
+        assert!(wheel(&mut p, area, 40, 40, 0.0, 96.0, false));
+        assert_eq!(p.1, ["code", "code"], "told twice: the letter and the paste");
+        let h = heard.lock().unwrap().clone();
+        for want in ["press 40 20 1", "press 41 20 2", "drag 90", "key 9 false false", "key 25 false true", "key 1b false false", "wheel 2"] {
+            assert!(h.iter().any(|x| x == want), "{want}: {h:?}");
+        }
+        assert!(!h.iter().any(|x| x == "drag 95"), "let go: no more drag: {h:?}");
     }
 }

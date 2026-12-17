@@ -185,7 +185,19 @@ mod extend;
 #[cfg(windows)]
 mod diskuse;
 // The design surface's decisions, the same on every system (docs/studio-on-linux.md, step 4)
+#[cfg_attr(windows, allow(dead_code))]
 mod design;
+// The design surface drawn through phai-surface's painter: the form as the program draws it, and Studio's layer over it
+#[cfg_attr(windows, allow(dead_code))]
+mod design_view;
+// Properties of what is chosen on the design surface, the same on every system
+#[cfg_attr(windows, allow(dead_code))]
+mod design_props;
+// The Toolbox's tools: names, groups (Windows' Toolbox pane and the Form Designer's)
+mod tools;
+// The design surface as a control: drawn, pressed, dragged, keys (the Form Designer's middle)
+#[cfg_attr(windows, allow(dead_code))]
+mod design_surface;
 mod gen;
 mod watch;
 mod phs;
@@ -193,6 +205,13 @@ mod phs;
 mod php_convert;
 #[cfg_attr(target_os = "linux", path = "os/php_convert_ui.rs")]
 mod php_convert_ui;
+// FormDesigner: show it from another window with FormDesignerUi::show(ui.hwnd, form_designer::FormDesigner::default())
+// (or FormDesignerUi::show_dialog(...) to wait until it is closed).
+#[allow(dead_code)]
+mod form_designer;
+#[allow(dead_code)]
+#[cfg_attr(target_os = "linux", path = "os/form_designer_ui.rs")]
+mod form_designer_ui;
 
 use std::path::{Path, PathBuf};
 
@@ -368,6 +387,23 @@ fn main() {
             }
             return;
         }
+        // `FORM.phf` (or `--design [FORM.phf]`): the Form Designer, the form in it (docs/studio-on-linux.md, step 4);
+        // a new form when none is named
+        let form_arg = args.iter().skip(1).find(|a| !a.starts_with("--") && a.to_ascii_lowercase().ends_with(".phf")).cloned();
+        if form_arg.is_some() || args.iter().any(|a| a == "--design") {
+            let designer = match form_arg.map(PathBuf::from) {
+                Some(p) => match form_designer::FormDesigner::open(p) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        println!("{e}");
+                        std::process::exit(1);
+                    }
+                },
+                None => form_designer::FormDesigner::default(),
+            };
+            form_designer_ui::FormDesignerUi::run(designer);
+            return;
+        }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the
         // command-line modes above are said by `--help`
         if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -377,6 +413,7 @@ fn main() {
             println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
             println!("            --output [FILE], --output-test N, --search [WORDS], --git [FOLDER],");
             println!("            --crates [FOLDER], --grid-columns FORM.phf [N], --keymap [FILE]");
+            println!("phai-studio FORM.phf | --design: the Form Designer");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");

@@ -1239,53 +1239,8 @@ pub fn studio() -> Option<&'static mut Studio> {
     unsafe { STUDIO.load(Ordering::Relaxed).as_mut() }
 }
 
-/// What the toolbox and the properties call a kind.
-pub fn kind_label(k: Kind) -> &'static str {
-    match k {
-        Kind::Label => t("Label"),
-        Kind::Edit => t("Text box"),
-        Kind::Button => t("Button"),
-        Kind::Checkbox => t("Check box"),
-        Kind::Radio => t("Option"),
-        Kind::Combo => t("Drop-down"),
-        Kind::List => t("List"),
-        Kind::Group => t("Group"),
-        Kind::Tabs => t("Tabs"),
-        Kind::Statusbar => t("Status bar"),
-        Kind::Textarea => t("Text area"),
-        Kind::Date => t("Date"),
-        Kind::Number => t("Number"),
-        Kind::Progress => t("Progress bar"),
-        Kind::Slider => t("Slider"),
-        Kind::Tree => t("Tree view"),
-        Kind::Picture => t("Picture"),
-        Kind::Browser => t("Web page"),
-        Kind::Chart => t("Chart"),
-        Kind::Timer => t("Timer"),
-        Kind::Flow => t("Flow layout"),
-        Kind::Table => t("Table layout"),
-        Kind::Rich => t("Rich text box"),
-        Kind::Grid => t("Data grid"),
-        Kind::ContextMenu => t("Context menu"),
-        Kind::Panel => t("Panel"),
-        Kind::ListBox => t("List box"),
-        Kind::CheckedList => t("Checked list box"),
-        Kind::Link => t("Link label"),
-        Kind::Masked => t("Masked text box"),
-        Kind::Calendar => t("Month calendar"),
-        Kind::OpenFile => t("Open file dialog"),
-        Kind::SaveFile => t("Save file dialog"),
-        Kind::FolderDialog => t("Folder dialog"),
-        Kind::ColorDialog => t("Colour dialog"),
-        Kind::FontDialog => t("Font dialog"),
-        Kind::PrintDocument => t("Print document"),
-        Kind::BindingSource => t("Binding source"),
-        Kind::UserControl => t("User control"),
-        Kind::ErrorProvider => t("Error provider"),
-        Kind::NotifyIcon => t("Notify icon"),
-        Kind::Split => t("Split container"),
-    }
-}
+/// What the toolbox and the properties call a kind: tools.rs, the same on every system.
+pub use crate::tools::kind_label;
 
 /// The toolbox: the pointer, then every kind - its command, name and icon.
 pub fn toolbox_items() -> Vec<(i32, &'static str, u16)> {

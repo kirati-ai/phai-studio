@@ -39,6 +39,7 @@ pub mod list;
 pub mod look;
 pub mod menu;
 pub mod modern;
+pub mod own;
 pub mod page;
 pub mod path;
 pub mod pixels;
@@ -795,6 +796,10 @@ pub struct Live {
     /// A control the program wants seen in a form that scrolls (its message on top, after a button
     /// far below was pressed): the window brings it into view before it next draws, then clears it.
     pub scroll_to: Option<String>,
+    /// Text areas drawn and driven by a library of their own, by id ([`own`]: phai-editor's code
+    /// editor): the form draws them, gives them the keyboard and the pointer, and asks them for their
+    /// words; shared by every copy of this (a handle, never the file itself).
+    pub owned: HashMap<String, own::Owned>,
 }
 
 /// The least and most a text box's words are zoomed ([`Live::zoom`]), as Outlook's reading pane.
@@ -1946,6 +1951,24 @@ impl<'a> Form<'a> {
         }
         let parts = live.crumbs.get(c.id)?;
         crumb_rects(p, r, parts, c.font_size).into_iter().find(|(cr, _, _)| cr.contains(x, y)).map(|(_, k, _)| (c, k))
+    }
+
+    /// The text area of a library's own at (x, y) ([`Live::owned`]): its id, where it is, and it.
+    pub fn owned_at(&self, area: Rect, live: &Live, x: i32, y: i32) -> Option<(&'a str, Rect, own::Owned)> {
+        if live.owned.is_empty() {
+            return None;
+        }
+        let (c, r) = self.text_box(area, live, x, y)?;
+        live.owned.get(c.id).map(|o| (c.id, r, o.clone()))
+    }
+
+    /// Where the text area of a library's own `id` is, and it (none: not shown, or not one).
+    pub fn owned_rect(&self, area: Rect, live: &Live, id: &str) -> Option<(Rect, own::Owned)> {
+        let o = live.owned.get(id)?.clone();
+        if live.hidden.contains(id) {
+            return None;
+        }
+        Some((self.rect_live(area, live, id)?, o))
     }
 
     /// A click at (x, y): a text box takes the keyboard and its caret goes where the click landed
@@ -3393,6 +3416,12 @@ fn draw_layer(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs
                 }
             }
             Kind::Edit | Kind::Text => {
+                // a text area of a library's own (a code editor): it draws itself
+                if let Some(o) = live.owned.get(c.id) {
+                    let look = own::OwnLook { focused: live.focus.as_deref() == Some(c.id), phase: live.phase, theme: t, font_size: zoomed_font(c, live) };
+                    o.lock().draw(p, r, &look);
+                    continue;
+                }
                 let empty = Edit::default();
                 let e = live.edits.get(c.id).unwrap_or(&empty);
                 // words an IME is composing, in the box with the keyboard
@@ -3462,6 +3491,15 @@ pub fn draw_over(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, spri
 pub fn draw_over_with(p: &mut dyn Painter, form: &Form, area: Rect, live: &Live, springs: Option<&Springs>, own: &mut dyn FnMut(&mut dyn Painter, &str, Rect)) {
     let followed = look::theme(live.theme);
     let t = &followed;
+    // a text area of a library's own: what it shows over the rest (its list of words)
+    if !live.owned.is_empty() {
+        for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
+            if let Some(o) = live.owned.get(c.id).filter(|_| !live.hidden.contains(c.id)) {
+                let look = own::OwnLook { focused: live.focus.as_deref() == Some(c.id), phase: live.phase, theme: t, font_size: zoomed_font(c, live) };
+                o.lock().draw_over(p, r, area, &look);
+            }
+        }
+    }
     // a grid's cells chosen and the box typed in, over the cells' words the program drew
     for (c, r) in form.controls.iter().zip(form.layout_live(area, live)) {
         if c.kind == Kind::Panel && c.is("sheet") && !live.hidden.contains(c.id) {

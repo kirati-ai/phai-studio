@@ -17,6 +17,8 @@ fn typed_in(kind: &str) -> bool {
 fn text_of(h: HWND) -> String {
     let Some((kind, id)) = ctl_of(h) else { return String::new() };
     with_live(|l| match kind.as_str() {
+        // a text area of a library's own (phai-editor's): its words are its own
+        k if typed_in(k) && l.owned.contains_key(&id) => l.owned.get(&id).map(|o| o.lock().text()).unwrap_or_default(),
         k if typed_in(k) => l.edits.get(&id).map(|e| e.text.clone()).unwrap_or_default(),
         "combo" => l.combos.get(&id).and_then(|c| c.chosen.and_then(|i| c.items.get(i).cloned())).or_else(|| l.text.get(&id).cloned()).unwrap_or_default(),
         "list" | "listbox" | "checkedlist" => l.chosen(&id).map(|r| r.words.clone()).unwrap_or_default(),
@@ -28,6 +30,11 @@ fn set_text_of(h: HWND, s: &str) {
     let Some((kind, id)) = ctl_of(h) else { return };
     let max = with_ctl(h, |c| c.max_length).flatten();
     with_live(|l| match kind.as_str() {
+        k if typed_in(k) && l.owned.contains_key(&id) => {
+            if let Some(o) = l.owned.get(&id) {
+                o.lock().set_text(s);
+            }
+        }
         k if typed_in(k) => {
             let s: String = match max {
                 Some(n) => s.chars().take(n).collect(),
@@ -456,6 +463,13 @@ macro_rules! text_edit {
             pub fn select(self, start: usize, length: usize) {
                 let id = id_of(self.0);
                 with_live(|l| {
+                    if let Some(o) = l.owned.get(&id) {
+                        let mut o = o.lock();
+                        let text = o.text();
+                        let (a, b) = (byte_at(&text, start), byte_at(&text, start.saturating_add(length)));
+                        o.select(a, b);
+                        return;
+                    }
                     if let Some(e) = l.edits.get_mut(&id) {
                         let a = byte_at(&e.text, start);
                         let b = byte_at(&e.text, start.saturating_add(length));
@@ -486,6 +500,10 @@ macro_rules! text_edit {
                 let id = id_of(self.0);
                 let (a, b) = chosen_range(self.0);
                 with_live(|l| {
+                    if let Some(o) = l.owned.get(&id) {
+                        o.lock().replace_selection(s);
+                        return;
+                    }
                     if let Some(e) = l.edits.get_mut(&id) {
                         e.text.replace_range(a..b, s);
                         e.caret = a + s.len();
@@ -514,6 +532,9 @@ fn byte_at(s: &str, at: usize) -> usize {
 fn chosen_range(h: HWND) -> (usize, usize) {
     let id = id_of(h);
     with_live(|l| {
+        if let Some(o) = l.owned.get(&id) {
+            return o.lock().selection();
+        }
         let Some(e) = l.edits.get(&id) else { return (0, 0) };
         let fit = |i: usize| {
             let mut i = i.min(e.text.len());

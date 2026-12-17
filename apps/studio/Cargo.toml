@@ -35,7 +35,8 @@ phai-design = { path = "../../crates/phai-design" }
 phai-ui = { path = "../../crates/phai-ui", features = ["gpu"] }
 # The grove by the graphics card on the canvas's Phai OS forms (phai-gpu, Windows' card today).
 phai-surface = { path = "../../crates/phai-surface", features = ["gpu"] }
-# The code editor and the debugger: Win32 controls and Windows' debugging API today.
+# The code editor (a Win32 window here; on Linux a drawn control, not in the IDE there yet) and the debugger
+# (Windows' debugging API today).
 phai-editor = { path = "../../crates/phai-editor" }
 phai-debug = { path = "../../crates/phai-debug" }
 # The IDE's own: a program packed into its setup (phai-pack).

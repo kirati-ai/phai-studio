@@ -6,17 +6,25 @@
 //!
 //! Positions in LSP count UTF-16 units within a line; [`to_lsp`] and [`from_lsp`] convert.
 
-use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(windows)]
+use std::io::{BufRead, BufReader, Read};
+use std::io::Write;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+#[cfg(windows)]
+use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin};
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging as wm;
 
 /// Posted for each message from the server; `LPARAM` is a `Box<serde_json::Value>` to take back.
+#[cfg(windows)]
 pub const WM_LSP: u32 = wm::WM_APP + 0x0C01;
 
 pub struct Lsp {
@@ -206,6 +214,7 @@ pub fn language_id(ext: &str) -> String {
 }
 
 impl Lsp {
+    #[cfg(windows)]
     /// Starts rust-analyzer for the project at `root`; what it says goes to `window`.
     pub fn start(root: &Path, window: HWND) -> Option<Lsp> {
         let server = find_server()?;
@@ -253,6 +262,7 @@ impl Lsp {
         Some(lsp)
     }
 
+    #[cfg(windows)]
     /// Runs a language server - `cmd`, its stdin and stdout piped here - for the project at
     /// `root`; each message it sends is posted to `window` as `message` (`WM_LSP` or another's).
     /// Nothing is said to it yet: `initialize` is the caller's.
@@ -260,6 +270,7 @@ impl Lsp {
         Lsp::spawn_tagged(cmd, root, window, message, 0)
     }
 
+    #[cfg(windows)]
     /// [`Lsp::spawn`], each message posted with `tag` as its `WPARAM` - which of several servers
     /// said it.
     pub fn spawn_tagged(mut cmd: Command, root: &Path, window: HWND, message: u32, tag: usize) -> Option<Lsp> {
@@ -311,6 +322,7 @@ impl Lsp {
         Some(Lsp { child, stdin: Mutex::new(stdin), next: 1, root: root.to_path_buf(), held: Mutex::new(None), init_id: None })
     }
 
+    #[cfg(windows)]
     /// Starts the language server `line` names (`taplo lsp stdio`) for the folder `root`: what it
     /// says is posted to `window` as `message`, `tag` its `WPARAM`. Its requests are numbered
     /// from `first_id`, so they are not taken for another server's. `initialize` is sent; what

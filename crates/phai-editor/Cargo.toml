@@ -11,11 +11,21 @@ description = "Phai's code editor: Monaco's design in Rust and Win32"
 name = "phai_editor"
 path = "src/lib.rs"
 
+[features]
+# The editor on a drawn form (view_os.rs) on Windows too: a drawn window, and its tests. On Linux it
+# is always there (it is the editor).
+drawn = ["phai-ui/drawn", "dep:phai-surface"]
+
 [dependencies]
 serde_json = "1"
 # Find with a regular expression - Rust's own, MIT/Apache.
 regex = "1"
 phai-ui = { path = "../phai-ui" }
+phai-surface = { path = "../phai-surface", optional = true }
+
+# Win32: the editor's window on Windows (view.rs, popup.rs); on Linux it is a control drawn by
+# phai-surface in a drawn form (view_os.rs).
+[target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -26,3 +36,8 @@ windows = { workspace = true, features = [
     "Win32_System_DataExchange",
     "Win32_System_Memory",
 ] }
+
+# On Linux the editor is a control on a drawn form: phai-ui's drawn forms and phai-surface's painter.
+[target.'cfg(not(windows))'.dependencies]
+phai-ui = { path = "../phai-ui", features = ["drawn"] }
+phai-surface = { path = "../phai-surface" }
