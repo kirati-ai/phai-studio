@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=สตูดิโอไผ่ · Phai Studio
+Name[th]=สตูดิโอไผ่ · Phai Studio
+Name[en]=Phai Studio
+GenericName=Rust programs designed in forms
+GenericName[th]=ออกแบบโปรแกรม Rust ด้วยฟอร์ม
+Comment=Design programs in forms and build them in Rust, for Linux and Windows
+Comment[th]=ออกแบบโปรแกรมด้วยฟอร์ม แล้ว build ด้วย Rust ทั้ง Linux และ Windows
+Exec=phai-studio %F
+Icon=phai-studio
+Terminal=false
+Categories=Development;IDE;
+Keywords=Rust;form;designer;IDE;ไผ่;

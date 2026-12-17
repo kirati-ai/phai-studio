@@ -1,0 +1,18 @@
+สตูดิโอไผ่ · Phai Studio
+Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
+
+Phai Studio's licence, and its runtime libraries' (the code programs made with it carry), are in
+LICENSE and LICENSES/.
+
+What Phai Studio's installers fetch, not carry
+----------------------------------------------
+
+Rust (https://www.rust-lang.org), which Phai Studio builds programs with, is not carried by its
+downloads. On a computer without it, the installers install Rust first, downloaded as they run:
+Windows' setup fetches rustup-init from static.rust-lang.org (its SHA-256 checked); Linux's
+install.sh uses the distribution's own package (apk, apt, dnf) or rustup. Rust is dual-licensed
+under the MIT license and the Apache License 2.0. Copyright (c) The Rust Project Developers.
+
+Microsoft's C++ Build Tools, which Rust on Windows needs for its linker, are not carried either:
+the Windows setup offers to fetch Microsoft's own installer from Microsoft
+(https://aka.ms/vs/17/release/vs_BuildTools.exe) under Microsoft's licence terms.

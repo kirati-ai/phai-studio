@@ -46,10 +46,14 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 
 ### เริ่มใช้
 
-1. ติดตั้ง Rust ก่อน (ฟรี) จาก <https://rustup.rs> - Phai Studio ใช้มัน build โปรแกรมของเรา
-2. ดาวน์โหลด `PhaiStudio-0.2.27-setup.exe` จาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
-   แล้วรัน ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ
-3. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
+1. ดาวน์โหลดจาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
+   (Phai Studio build โปรแกรมด้วย Rust: เครื่องที่ยังไม่มี ตัวติดตั้งติดตั้ง Rust ให้ก่อน โดยดาวน์โหลดจาก rust-lang.org ตอนติดตั้ง):
+   - Windows: `PhaiStudio-0.2.27-setup.exe` ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ; Rust บน Windows ต้องใช้ตัว link
+     ของ Microsoft ถ้าเครื่องยังไม่มี ตัวติดตั้งติ๊ก "Microsoft C++ Build Tools" ไว้ให้ (ดาวน์โหลดจาก Microsoft เอง)
+   - Linux (x86-64): `phai-studio-0.2.27-linux-x86_64.tar.gz` แตกไฟล์แล้ว `sh install.sh`: ติดตั้ง Rust ก่อน
+     (root: ของ distro เช่น `apk add rust cargo`, ไม่ใช่ root: rustup ในโฮมของเรา) แล้วจึงติดตั้ง Studio ลงเมนู
+     ถอนด้วย `sh ~/.local/share/phai-studio/install.sh --uninstall`
+2. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
 
 ตัวติดตั้งยังไม่ได้เซ็นโค้ด Windows SmartScreen อาจถามก่อน: กด "ข้อมูลเพิ่มเติม" > "เรียกใช้"
 
@@ -90,10 +94,15 @@ your own machine, running on old hardware, depending on no one's service that co
 
 ### Getting started
 
-1. Install Rust first - free, from <https://rustup.rs>. Phai Studio builds your programs with it.
-2. Download `PhaiStudio-0.2.27-setup.exe` from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
-   and run it. It installs for you alone and needs no administrator.
-3. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
+1. Download from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
+   (Phai Studio builds your programs with Rust: on a computer without it, the installer installs Rust first,
+   downloaded from rust-lang.org as it installs):
+   - Windows: `PhaiStudio-0.2.27-setup.exe`. It installs for you alone and needs no administrator. Rust on Windows
+     needs Microsoft's linker: when it is missing, the setup ticks "Microsoft C++ Build Tools" (fetched from Microsoft).
+   - Linux (x86-64): `phai-studio-0.2.27-linux-x86_64.tar.gz`. Unpack it and run `sh install.sh`: Rust first (as root
+     the distribution's, such as `apk add rust cargo`; otherwise rustup in your home), then Phai Studio and its menu
+     entry. Remove it with `sh ~/.local/share/phai-studio/install.sh --uninstall`.
+2. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
 
 The setup is not code-signed yet, so Windows SmartScreen may ask first: More info > Run anyway
 ([why](docs/code-signing-policy.md)).
@@ -235,6 +244,7 @@ To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
   รวมทำโปรแกรมขาย แต่ห้ามทำผลิตภัณฑ์ที่แข่งกับ Phai Studio โค้ดที่ Phai Studio เขียนในโปรเจกต์เป็นของเรา /
   **Phai Studio itself**: free to use, change and share for any purpose, programs you sell included - but not
   for a product that competes with it. What it writes into your projects is yours.
+
 
 คำถาม (ขายโปรแกรม, fork, อะไรนับว่าแข่ง) / Questions: [docs/license-faq.md](docs/license-faq.md).
 รุ่น 0.2.7 ลงไปเป็น MIT ทั้งหมด / Versions up to 0.2.7 were MIT alone.

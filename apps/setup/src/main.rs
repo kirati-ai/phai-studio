@@ -3,7 +3,9 @@
 //! needed), writes the files, makes Start menu and desktop shortcuts, and puts the program in
 //! Windows' list of apps with an uninstaller.
 //!
-//! `setup.exe [/S] [/D=folder] [/NOSHORTCUTS] [/NOREG]` installs; the uninstaller it leaves is
+//! `setup.exe [/S] [/D=folder] [/NOSHORTCUTS] [/NOREG] [/NORUST] [/BUILDTOOLS]` installs (Rust too, when
+//! the package carries it and the computer has none; Microsoft's Build Tools when ticked or asked
+//! for); the uninstaller it leaves is
 //! the same program, run as `uninstall.exe /uninstall [/S]`.
 #![windows_subsystem = "windows"]
 
@@ -48,7 +50,23 @@ fn tr(en: &'static str) -> &'static str {
         "Open .{0} files ({1}) with {2}" => "เปิดไฟล์ .{0} ({1}) ด้วย {2}",
         "{0} needs {1}, which is not on this computer yet. Install {1} now?" => "{0} ต้องใช้ {1} ซึ่งเครื่องนี้ยังไม่มี ติดตั้ง {1} เลยไหม?",
         "{1} is not installed, so {0} may not work fully." => "ยังไม่ได้ติดตั้ง {1} {0} จึงอาจทำงานได้ไม่ครบ",
+        "Install Rust {0} (to build programs)" => "ติดตั้ง Rust {0} (ใช้สร้างโปรแกรม)",
+        "Rust is on this computer already" => "เครื่องนี้มี Rust แล้ว",
+        "Microsoft C++ Build Tools (downloaded from Microsoft)" => "Microsoft C++ Build Tools (ดาวน์โหลดจาก Microsoft)",
+        "Rust could not be installed: {0}" => "ติดตั้ง Rust ไม่สำเร็จ: {0}",
+        "Microsoft C++ Build Tools could not be installed: {0}" => "ติดตั้ง Microsoft C++ Build Tools ไม่สำเร็จ: {0}",
         _ => en,
+    }
+}
+
+/// `PHAI_SETUP_TRACE=FILE`: each step the setup takes, a line in FILE (a quiet setup has no window to
+/// say where it is; tests and a person whose setup seems stuck read it).
+fn trace(step: &str) {
+    if let Some(f) = std::env::var_os("PHAI_SETUP_TRACE") {
+        use std::io::Write;
+        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+            let _ = writeln!(o, "{step}");
+        }
     }
 }
 
@@ -354,6 +372,133 @@ struct Options {
     registry: bool,
     /// The kinds of file (`m.opens`) the person chose to open with the program.
     opens: Vec<String>,
+    /// Install Rust first (`m.rust`): rustup-init fetched from rust-lang.org and run.
+    rust: bool,
+    /// Fetch and run Microsoft's Build Tools installer (the C++ linker Rust on Windows needs).
+    build_tools: bool,
+}
+
+/// Whether cargo is on this computer: on PATH, in `CARGO_HOME\bin`, or in `~\.cargo\bin` (rustup's).
+fn has_rust() -> bool {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend(std::env::var_os("CARGO_HOME").map(|c| PathBuf::from(c).join("bin")));
+    dirs.extend(std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".cargo").join("bin")));
+    dirs.iter().any(|d| d.join("cargo.exe").is_file())
+}
+
+/// Whether Microsoft's linker for x64 is here: vswhere asked first, then the usual places.
+fn has_linker() -> bool {
+    let pf86 = std::env::var_os("ProgramFiles(x86)").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"));
+    if let Ok(o) = hidden(&mut std::process::Command::new(phai_pack::rust::vswhere_path(&pf86))).args(phai_pack::rust::vswhere_args()).output() {
+        if String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).any(|l| phai_pack::rust::installation_has_linker(Path::new(l))) {
+            return true;
+        }
+    }
+    let pf: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+    !phai_pack::rust::known_linkers(&pf).is_empty()
+}
+
+/// A console program run with no window of its own.
+fn hidden(c: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    c.creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+}
+
+/// The programs run to fetch and install Microsoft's Build Tools: Windows' own curl (in System32
+/// since Windows 10 1803) fetches Microsoft's installer from Microsoft into `temp`, then it runs
+/// with only the C++ tools Rust needs (`phai_pack::rust::build_tools_args`).
+fn build_tools_steps(temp: &Path) -> Vec<(PathBuf, Vec<String>)> {
+    let file = temp.join("vs_BuildTools.exe");
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    vec![
+        (system.join("System32").join("curl.exe"), vec!["-L".into(), "--fail".into(), "-o".into(), file.display().to_string(), phai_pack::rust::BUILD_TOOLS_URL.into()]),
+        (file, phai_pack::rust::build_tools_args().iter().map(|s| s.to_string()).collect()),
+    ]
+}
+
+/// The steps that install Rust: Windows' own curl fetches rustup-init and the SHA-256 beside it from
+/// rust-lang.org into `temp`; rustup-init runs (minimal profile, `version`) only after its SHA-256 is
+/// the one said ([`run_rustup_init`] checks between the two).
+fn rustup_steps(temp: &Path, version: &str) -> (PathBuf, Vec<(PathBuf, Vec<String>)>, Vec<String>) {
+    let init = temp.join("rustup-init.exe");
+    let curl = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("curl.exe");
+    let url = phai_pack::rust::RUSTUP_INIT_URL;
+    let fetch = |to: &Path, from: String| (curl.clone(), vec!["-L".into(), "--fail".into(), "--proto".into(), "=https".into(), "-o".into(), to.display().to_string(), from]);
+    (init.clone(), vec![fetch(&init, url.into()), fetch(&temp.join("rustup-init.exe.sha256"), format!("{url}.sha256"))], phai_pack::rust::rustup_init_args(version))
+}
+
+/// A file's SHA-256 (small letters), by Windows' own certutil.
+fn sha256_of(file: &Path) -> Option<String> {
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    let o = hidden(&mut std::process::Command::new(system.join("System32").join("certutil.exe"))).arg("-hashfile").arg(file).arg("SHA256").output().ok()?;
+    certutil_hash(&String::from_utf8_lossy(&o.stdout))
+}
+
+/// The hash in certutil's words: the line of 64 hex digits (older Windows put spaces between pairs).
+fn certutil_hash(said: &str) -> Option<String> {
+    said.lines().map(|l| l.replace(' ', "")).find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit())).map(|l| l.to_ascii_lowercase())
+}
+
+/// Rust installed first: rustup-init fetched from rust-lang.org, its SHA-256 checked, run for
+/// `version`; its console shown unless `quiet`. Nothing of it is kept.
+fn run_rustup_init(version: &str, quiet: bool) -> Result<(), String> {
+    let temp = std::env::temp_dir().join(format!("phai-rustup-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let (init, fetches, args) = rustup_steps(&temp, version);
+        for (program, a) in fetches {
+            let st = hidden(&mut std::process::Command::new(&program)).args(&a).status().map_err(|e| format!("{}: {e}", program.display()))?;
+            if !st.success() {
+                return Err(format!("{} {}: {st}", program.display(), a.last().map(String::as_str).unwrap_or("")));
+            }
+        }
+        let said = std::fs::read_to_string(temp.join("rustup-init.exe.sha256")).ok().and_then(|t| phai_pack::rust::sha256_said(&t));
+        let have = sha256_of(&init);
+        if said.is_none() || said != have {
+            return Err(format!("rustup-init.exe: SHA-256 {} is not the one rust-lang.org says ({})", have.unwrap_or_default(), said.unwrap_or_default()));
+        }
+        let mut c = std::process::Command::new(&init);
+        c.args(&args);
+        if quiet {
+            hidden(&mut c);
+        }
+        let st = c.status().map_err(|e| format!("{}: {e}", init.display()))?;
+        if st.success() { Ok(()) } else { Err(format!("rustup-init: {st}")) }
+    })();
+    let _ = std::fs::remove_dir_all(&temp);
+    result
+}
+
+/// Microsoft's Build Tools fetched and run ([`build_tools_steps`]); the installer is taken away after.
+fn run_build_tools(quiet: bool) -> Result<(), String> {
+    let temp = std::env::temp_dir().join(format!("phai-buildtools-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
+    let mut result = Ok(());
+    for (i, (program, args)) in build_tools_steps(&temp).into_iter().enumerate() {
+        let mut c = std::process::Command::new(&program);
+        c.args(&args);
+        if quiet || i == 0 {
+            hidden(&mut c);
+        }
+        match c.status() {
+            Ok(s) if s.success() => {}
+            Ok(s) => {
+                result = Err(format!("{}: {s}", program.display()));
+                break;
+            }
+            Err(e) => {
+                result = Err(format!("{}: {e}", program.display()));
+                break;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&temp);
+    result
+}
+
+/// Whether a packed file is written: what the setup runs (`needs/`) never.
+fn writes(path: &str) -> bool {
+    !path.starts_with("needs/")
 }
 
 /// Whether need `n` is on the computer: one of the files it looks for is there.
@@ -364,14 +509,22 @@ fn has(n: &phai_pack::Need) -> bool {
 /// What the program needs first and is missing (Phai Web Runtime): each one's own setup, packed
 /// beside the program's files, run and waited for - asked first unless `quiet` (then run quietly
 /// too). What is still missing afterwards is said, and the program installed all the same.
-fn install_needs(m: &Manifest, files: &[(String, Vec<u8>)], quiet: bool, owner: Option<HWND>) {
+fn install_needs(m: &Manifest, me: &[u8], quiet: bool, owner: Option<HWND>) {
     for n in m.needs.iter().filter(|n| !has(n)) {
-        let Some((_, data)) = files.iter().find(|(p, _)| *p == n.setup) else { continue };
+        let mut found = None;
+        let _ = phai_pack::each_file(me, |p, d| {
+            if p == n.setup {
+                found = Some(d);
+                return Ok(false);
+            }
+            Ok(true)
+        });
+        let Some(data) = found else { continue };
         if !quiet && win::message(owner, &fill(tr("{0} needs {1}, which is not on this computer yet. Install {1} now?"), &[m.shown(), &n.name]), tr("Setup"), wm::MB_YESNO | wm::MB_ICONQUESTION) != wm::IDYES {
             continue;
         }
         let file = std::env::temp_dir().join(format!("phai-need-{}-{}", std::process::id(), n.setup.rsplit('/').next().unwrap_or("setup.exe")));
-        if std::fs::write(&file, data).is_ok() {
+        if std::fs::write(&file, &data).is_ok() {
             let mut c = std::process::Command::new(&file);
             if quiet {
                 c.arg("/S");
@@ -385,23 +538,36 @@ fn install_needs(m: &Manifest, files: &[(String, Vec<u8>)], quiet: bool, owner: 
     }
 }
 
-/// Everything installed: files, the uninstaller, shortcuts, the entry in the list of apps.
-fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) -> Result<(), String> {
+/// Everything installed: Rust first when chosen (rustup-init from rust-lang.org), then files (unpacked
+/// one at a time), the uninstaller, shortcuts, the entry in the list of apps, and Microsoft's Build
+/// Tools when chosen (each said when it fails; the program is installed all the same).
+fn install(me: &[u8], m: &Manifest, o: &Options, quiet: bool) -> Result<Vec<String>, String> {
+    let mut warnings = Vec::new();
+    if o.rust && !m.rust.is_empty() {
+        if let Err(e) = run_rustup_init(&m.rust, quiet) {
+            warnings.push(fill(tr("Rust could not be installed: {0}"), &[&e]));
+        }
+    }
     std::fs::create_dir_all(&o.dir).map_err(|e| format!("{}: {e}", o.dir.display()))?;
     let mut size = 0u64;
-    // the setups of what it needs (needs/...) are run first, never installed
-    let files: Vec<&(String, Vec<u8>)> = files.iter().filter(|(p, _)| !p.starts_with("needs/")).collect();
-    for (path, data) in files.iter().map(|f| (&f.0, &f.1)) {
+    let mut written: Vec<String> = Vec::new();
+    let unpacked = phai_pack::each_file(me, |path, data| {
+        if !writes(path) {
+            return Ok(true);
+        }
         let at = o.dir.join(path.replace('/', "\\"));
         if let Some(p) = at.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&at, data).map_err(|e| format!("{}: {e}", at.display()))?;
+        std::fs::write(&at, &data).map_err(|e| format!("{}: {e}", at.display()))?;
         size += data.len() as u64;
-    }
+        written.push(path.to_string());
+        Ok(true)
+    });
+    unpacked?;
     // The uninstaller: this program again, with only the list of what to take away.
     let mut listed = m.clone();
-    listed.files = files.iter().map(|f| f.0.clone()).collect();
+    listed.files = written.clone();
     for x in &mut listed.opens {
         x.on = o.opens.contains(&x.ext);
     }
@@ -430,10 +596,25 @@ fn install(me: &[u8], m: &Manifest, files: &[(String, Vec<u8>)], o: &Options) ->
             register_browser(root(m), "Software", CLASSES, m, &o.dir, &o.opens);
         }
     }
-    Ok(())
+    if o.build_tools {
+        if let Err(e) = run_build_tools(quiet) {
+            warnings.push(fill(tr("Microsoft C++ Build Tools could not be installed: {0}"), &[&e]));
+        }
+    }
+    Ok(warnings)
 }
 
 /// The uninstaller's work: run from a copy of itself in TEMP, so the folder can go too.
+/// Whether the copy in `dir` is the one Windows' entry names (`InstallLocation`): no entry, or one
+/// that names no folder, is this one's to take away as before.
+fn registered_here(location: Option<&str>, dir: &Path) -> bool {
+    let norm = |p: &str| p.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    match location {
+        Some(l) if !l.trim().is_empty() => norm(l) == norm(&dir.to_string_lossy()),
+        _ => true,
+    }
+}
+
 fn uninstall(m: &Manifest, dir: &Path, quiet: bool, wait_for: Option<u32>) {
     if let Some(pid) = wait_for {
         // The copy waits for the uninstaller in the folder to end.
@@ -444,25 +625,50 @@ fn uninstall(m: &Manifest, dir: &Path, quiet: bool, wait_for: Option<u32>) {
             }
         }
     }
+    trace(&format!("uninstall: {} files from {}", m.files.len(), dir.display()));
     for f in &m.files {
         let _ = std::fs::remove_file(dir.join(f.replace('/', "\\")));
     }
     let _ = std::fs::remove_file(dir.join("uninstall.exe"));
+    trace("uninstall: files removed");
     // Folders left empty go; anything the person put there stays.
-    let mut dirs: Vec<PathBuf> = m.files.iter().filter_map(|f| dir.join(f.replace('/', "\\")).parent().map(Path::to_path_buf)).collect();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for f in &m.files {
+        // every folder up to the install folder (rust\lib\rustlib\<host>\lib: its parents hold no file)
+        let mut d = dir.join(f.replace('/', "\\")).parent().map(Path::to_path_buf);
+        while let Some(x) = d.filter(|x| x.starts_with(dir) && x != dir) {
+            if !dirs.contains(&x) {
+                dirs.push(x.clone());
+            }
+            d = x.parent().map(Path::to_path_buf);
+        }
+    }
     dirs.push(dir.to_path_buf());
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in dirs {
         let _ = std::fs::remove_dir(d);
     }
+    trace("uninstall: folders removed");
+    // Windows' entry, the shortcuts and the file types are named by the program, not by its folder: a
+    // second copy (a test, a portable one, /NOREG) going leaves the copy Windows knows registered.
+    let registered = get_str(root(m), &uninstall_key(m), "InstallLocation");
+    if !registered_here(registered.as_deref(), dir) {
+        trace("uninstall: Windows knows another copy; its entry, shortcuts and file types stay");
+        if !quiet {
+            win::message(None, &fill(tr("{0} has been removed."), &[m.shown()]), tr("Setup"), wm::MB_ICONINFORMATION);
+        }
+        return;
+    }
     let (start, desk) = shortcut_paths(m);
     for p in [start, desk].into_iter().flatten().chain(old_shortcut_paths(m)) {
         let _ = std::fs::remove_file(p);
     }
+    trace("uninstall: shortcuts removed");
     unsafe {
         let _ = reg::RegDeleteTreeW(root(m), &HSTRING::from(uninstall_key(m)));
     }
     unregister_file_types(root(m), CLASSES, m);
+    trace("uninstall: registry done");
     if m.browser {
         unregister_browser(root(m), "Software", CLASSES, m);
     }
@@ -477,13 +683,14 @@ const ID_DIR: i32 = 10;
 const ID_START: i32 = 11;
 const ID_DESK: i32 = 12;
 const ID_RUN: i32 = 13;
+const ID_RUST: i32 = 14;
+const ID_TOOLS: i32 = 15;
 const ID_OK: i32 = 1;
 const ID_CANCEL: i32 = 2;
 
 struct Wizard {
     me: Vec<u8>,
     m: Manifest,
-    files: Vec<(String, Vec<u8>)>,
     title: HWND,
     from: HWND,
     label: HWND,
@@ -491,6 +698,17 @@ struct Wizard {
     start: HWND,
     desk: HWND,
     run: HWND,
+    /// Install Rust first: ticked when the computer has no cargo (shown when the package names a Rust).
+    rust: HWND,
+    /// Microsoft's Build Tools: shown and ticked when the linker is missing.
+    tools: HWND,
+    /// How many of the two Rust rows are shown (the rows below move down by as many).
+    rust_rows: i32,
+    /// What was offered for Rust as the window opened.
+    offer: phai_pack::rust::Offer,
+    /// Which of the two rows are shown.
+    rust_shown: bool,
+    tools_shown: bool,
     /// A box for each kind of file the program can open (`m.opens`).
     opens: Vec<HWND>,
     ok: HWND,
@@ -524,8 +742,16 @@ fn layout(h: HWND) {
     win::move_to(s.start, x, y + px(66), w, row);
     win::move_to(s.desk, x, y + px(94), w, row);
     win::move_to(s.run, x, y + px(66), w, row);
+    // Rust's rows under the shortcuts, those shown only
+    let mut ry = y + px(122);
+    for (b, shown) in [(s.rust, s.rust_shown), (s.tools, s.tools_shown)] {
+        if shown {
+            win::move_to(b, x, ry, w, row);
+            ry += px(28);
+        }
+    }
     for (i, b) in s.opens.iter().enumerate() {
-        win::move_to(*b, x, y + px(128) + px(26) * i as i32, w, row);
+        win::move_to(*b, x, y + px(128) + px(28) * s.rust_rows + px(26) * i as i32, w, row);
     }
     let (bw, bh) = (px(90), px(28));
     win::move_to(s.cancel, r.right - m - bw, r.bottom - m - bh, bw, bh);
@@ -563,16 +789,21 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 ID_OK => {
                     let opens = s.m.opens.iter().zip(&s.opens).filter(|(_, b)| win::is_checked(**b)).map(|(o, _)| o.ext.clone()).collect();
-                    let o = Options { dir: PathBuf::from(win::text_of(s.dir).trim()), start_menu: win::is_checked(s.start), desktop: win::is_checked(s.desk), registry: true, opens };
+                    let rust = s.offer.rust && win::is_checked(s.rust);
+                    let build_tools = s.tools_shown && win::is_checked(s.tools);
+                    let o = Options { dir: PathBuf::from(win::text_of(s.dir).trim()), start_menu: win::is_checked(s.start), desktop: win::is_checked(s.desk), registry: true, opens, rust, build_tools };
                     let chose_any = !o.opens.is_empty();
                     win::set_text(s.title, tr("Installing..."));
                     win::enable(s.ok, false);
-                    install_needs(&s.m, &s.files, false, Some(h));
-                    match install(&s.me, &s.m, &s.files, &o) {
-                        Ok(()) => {
+                    install_needs(&s.m, &s.me, false, Some(h));
+                    match install(&s.me, &s.m, &o, false) {
+                        Ok(warnings) => {
+                            for w in &warnings {
+                                win::message(Some(h), w, tr("Setup"), wm::MB_ICONWARNING);
+                            }
                             s.installed = true;
                             win::set_text(s.title, &fill(tr("{0} is installed."), &[s.m.shown()]));
-                            for c in [s.label, s.dir, s.start, s.desk, s.cancel].into_iter().chain(s.opens.iter().copied()) {
+                            for c in [s.label, s.dir, s.start, s.desk, s.cancel, s.rust, s.tools].into_iter().chain(s.opens.iter().copied()) {
                                 win::show(c, false);
                             }
                             // kinds of file chosen: Windows' own page to confirm them (a program may
@@ -605,7 +836,7 @@ extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
-fn wizard(me: Vec<u8>, m: Manifest, files: Vec<(String, Vec<u8>)>, dir: PathBuf) {
+fn wizard(me: Vec<u8>, m: Manifest, dir: PathBuf) {
     win::init();
     let class = win::register("PhaiSetup", Some(proc_), phai_ui::icon::app_icon(32));
     let caption = HSTRING::from(fill(tr("Install {0} {1}"), &[m.shown(), &m.version]));
@@ -628,10 +859,21 @@ fn wizard(me: Vec<u8>, m: Manifest, files: Vec<(String, Vec<u8>)>, dir: PathBuf)
         win::show(run, false);
         // each kind of file the program can open: the person ticks those to open with it
         let opens: Vec<HWND> = m.opens.iter().enumerate().map(|(i, o)| win::checkbox(h, &fill(tr("Open .{0} files ({1}) with {2}"), &[&o.ext, &o.description, m.shown()]), 100 + i as i32, font, o.on)).collect();
-        let extra = 26 * opens.len() as i32 + if opens.is_empty() { 0 } else { 8 };
+        // Rust: what is on the computer decides what is ticked (phai_pack::rust::offer)
+        let offer = phai_pack::rust::offer(has_rust(), has_linker());
+        let rust_shown = !m.rust.is_empty();
+        let tools_shown = rust_shown && offer.build_tools;
+        let rust_words = if !offer.rust { tr("Rust is on this computer already").to_string() } else { fill(tr("Install Rust {0} (to build programs)"), &[&m.rust]) };
+        let rust = win::checkbox(h, &rust_words, ID_RUST, font, offer.rust);
+        win::show(rust, rust_shown);
+        win::enable(rust, offer.rust);
+        let tools = win::checkbox(h, tr("Microsoft C++ Build Tools (downloaded from Microsoft)"), ID_TOOLS, font, offer.build_tools);
+        win::show(tools, tools_shown);
+        let rust_rows = rust_shown as i32 + tools_shown as i32;
+        let extra = 26 * opens.len() as i32 + if opens.is_empty() { 0 } else { 8 } + 28 * rust_rows;
         let ok = win::button(h, tr("Install"), ID_OK, font, true);
         let cancel = win::button(h, tr("Cancel"), ID_CANCEL, font, false);
-        win::set_state(h, Box::new(Wizard { me, m, files, title, from, label, dir: dir_box, start, desk, run, opens, ok, cancel, installed: false, done: false, icon: phai_ui::icon::app_icon(win::px(h, ICON)) }));
+        win::set_state(h, Box::new(Wizard { me, m, title, from, label, dir: dir_box, start, desk, run, rust, tools, rust_rows, offer, rust_shown, tools_shown, opens, ok, cancel, installed: false, done: false, icon: phai_ui::icon::app_icon(win::px(h, ICON)) }));
         let mut r = windows::Win32::Foundation::RECT { left: 0, top: 0, right: win::px(h, 584), bottom: win::px(h, 300 + extra) };
         let _ = wm::AdjustWindowRect(&mut r, wm::WS_OVERLAPPED | wm::WS_CAPTION | wm::WS_SYSMENU, false);
         let (w, hh) = (r.right - r.left, r.bottom - r.top);
@@ -664,7 +906,8 @@ fn main() {
     let Ok(me_path) = std::env::current_exe() else { return };
     let me = std::fs::read(&me_path).unwrap_or_default();
     let uninstalling = flag("/uninstall");
-    let (m, files) = match phai_pack::unpack(&me, !uninstalling) {
+    trace(&format!("start: {} bytes, {args:?}", me.len()));
+    let m = match phai_pack::each_file(&me, |_, _| Ok(false)) {
         Ok(x) => x,
         Err(_) => {
             if !quiet {
@@ -673,6 +916,7 @@ fn main() {
             return;
         }
     };
+    trace(&format!("manifest: {} ({} files)", m.name, m.files.len()));
     // For everyone: an administrator is needed - asked for once, by Windows, before anything.
     if m.all_users && !elevated() && std::env::var_os("PHAI_SETUP_NO_ELEVATE").is_none() {
         if elevate(&me_path, &args) {
@@ -723,20 +967,80 @@ fn main() {
     let dir = args.iter().find_map(|a| a.strip_prefix("/D=")).map(PathBuf::from).unwrap_or(default_dir);
     if quiet {
         let opens = m.opens.iter().filter(|o| o.on).map(|o| o.ext.clone()).collect();
-        let o = Options { dir, start_menu: !flag("/NOSHORTCUTS"), desktop: m.desktop && !flag("/NOSHORTCUTS"), registry: !flag("/NOREG"), opens };
-        install_needs(&m, &files, true, None);
-        if let Err(e) = install(&me, &m, &files, &o) {
-            eprintln!("{e}");
-            std::process::exit(1);
+        // Rust when the computer has none, unless /NORUST; Microsoft's Build Tools only when asked
+        // (/BUILDTOOLS): a quiet setup fetches nothing from outside by itself
+        let rust = !m.rust.is_empty() && !flag("/NORUST") && !has_rust();
+        let build_tools = flag("/BUILDTOOLS") && !has_linker();
+        let o = Options { dir, start_menu: !flag("/NOSHORTCUTS"), desktop: m.desktop && !flag("/NOSHORTCUTS"), registry: !flag("/NOREG"), opens, rust, build_tools };
+        install_needs(&m, &me, true, None);
+        match install(&me, &m, &o, true) {
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            Ok(warnings) => {
+                for w in warnings {
+                    eprintln!("{w}");
+                }
+            }
         }
         return;
     }
-    wizard(me, m, files, dir);
+    wizard(me, m, dir);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An uninstaller from another folder than the one Windows' entry names leaves that entry alone.
+    #[test]
+    fn a_second_copy_leaves_windows_entry_to_the_first() {
+        let dir = Path::new(r"C:\Users\a\AppData\Local\Programs\Phai Studio");
+        assert!(registered_here(None, dir), "no entry: this copy's");
+        assert!(registered_here(Some(""), dir));
+        assert!(registered_here(Some(r"c:\users\a\appdata\local\programs\phai studio\"), dir), "case and a last slash");
+        assert!(!registered_here(Some(r"C:\Temp\สตูดิโอ ไผ่"), dir), "another copy's");
+    }
+
+    /// Rust first: rustup-init and its SHA-256 fetched over https from rust-lang.org by Windows' own
+    /// curl, then run for the version alone; certutil's words read for the hash; what the setup runs
+    /// (needs/) never written - the command lines, not run here.
+    #[test]
+    fn rust_is_fetched_from_rust_lang_and_checked() {
+        let temp = Path::new(r"C:\Temp\phai-rustup-1");
+        let (init, fetches, args) = rustup_steps(temp, "1.100.0");
+        assert_eq!(init, temp.join("rustup-init.exe"));
+        assert!(fetches[0].0.ends_with(r"System32\curl.exe"));
+        assert_eq!(fetches[0].1, ["-L", "--fail", "--proto", "=https", "-o", r"C:\Temp\phai-rustup-1\rustup-init.exe", "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe"]);
+        assert_eq!(fetches[1].1.last().map(String::as_str), Some("https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe.sha256"));
+        assert_eq!(args.join(" "), "-y --profile minimal --default-toolchain 1.100.0");
+        let h = "ab".repeat(32);
+        assert_eq!(certutil_hash(&format!("SHA256 hash of C:\\x\\rustup-init.exe:\r\n{h}\r\nCertUtil: -hashfile command completed successfully.\r\n")).as_deref(), Some(h.as_str()));
+        assert_eq!(certutil_hash("ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab\n").as_deref(), Some(h.as_str()), "older Windows: spaces");
+        assert_eq!(certutil_hash("CertUtil: error"), None);
+        // this computer's own certutil on a file of its own: the SHA-256 of "abc"
+        let f = std::env::temp_dir().join(format!("phai-sha-{}.txt", std::process::id()));
+        std::fs::write(&f, b"abc").unwrap();
+        assert_eq!(sha256_of(&f).as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        let _ = std::fs::remove_file(&f);
+        assert!(writes("phai-studio.exe") && !writes("needs/PhaiWebRuntime-setup.exe"));
+    }
+
+    /// Microsoft's Build Tools: fetched by Windows' own curl from Microsoft's address into a folder
+    /// of the setup's own, then run for the C++ tools alone - the command lines, not run here.
+    #[test]
+    fn build_tools_are_fetched_from_microsoft_and_run_for_cpp_alone() {
+        let temp = Path::new(r"C:\Temp\phai-buildtools-1");
+        let steps = build_tools_steps(temp);
+        assert_eq!(steps.len(), 2);
+        assert!(steps[0].0.ends_with(r"System32\curl.exe"));
+        assert_eq!(steps[0].1, ["-L", "--fail", "-o", r"C:\Temp\phai-buildtools-1\vs_BuildTools.exe", "https://aka.ms/vs/17/release/vs_BuildTools.exe"]);
+        assert_eq!(steps[1].0, temp.join("vs_BuildTools.exe"));
+        assert_eq!(steps[1].1.join(" "), "--passive --wait --norestart --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.22621");
+        // this computer, as the setup sees it (said, whatever it is)
+        println!("this computer: Rust {}, Microsoft's linker {}", has_rust(), has_linker());
+    }
 
     /// A browser registered as Windows wants one, and taken away again: in a key of this test's
     /// own, not the real Software.

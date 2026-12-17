@@ -266,6 +266,33 @@ window over it, as Windows' IDE does.
 - Not yet on Linux (greyed): the debugger, the menu/report/icon/theme designers, Server Explorer, the web and phone
   builds, Publish, window layouts, Go to Definition and the language server.
 
+## Installing Phai Studio and Rust (2026-12-17)
+
+One download per system, made by `apps/setup/examples` from the same build; nothing of Rust is carried
+(docs/decisions.md, 2026-12-17). When there is no cargo, the installer installs Rust first, downloaded as it
+runs, then Studio:
+
+| Download | Rust first, when there is no cargo |
+|---|---|
+| `PhaiStudio-VERSION-setup.exe` | Windows' own curl fetches rustup-init and its `.sha256` from static.rust-lang.org, certutil checks the SHA-256, rustup-init runs (`-y --profile minimal --default-toolchain` the version Studio is built with, `rustc -V` when packed). Microsoft's linker looked for (vswhere, then `VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe`): missing, the box "Microsoft C++ Build Tools" is ticked, and Microsoft's installer is fetched from Microsoft and run for the C++ tools alone. Quiet: `/S [/D=dir] [/NOSHORTCUTS] [/NOREG] [/NORUST] [/BUILDTOOLS]`. |
+| `phai-studio-VERSION-linux-x86_64.tar.gz` + `sh install.sh` | as root the distribution's package (`apk add rust cargo`, `apt-get install rustc cargo`, `dnf install rust cargo`), else rustup minimal into the home (its SHA-256 checked); none (no network): Studio installed all the same, exit 3 and the command to run later. Then Studio into `~/.local/share/phai-studio` (root: `/opt/phai-studio`), a launcher in `~/.local/bin` (root: `/usr/local/bin`), the menu entry and icon; `installed.txt` lists what it put there and the folders it made, `--uninstall` takes away only that (`--with-rust` the Rust it installed too). Written beside its place first (`.part`) and moved in; stopped midway, nothing half is left; the disk's room checked first. |
+
+- **Tests**: `sh apps/setup/linux/install_test.sh` (stand-ins for id, apk, apt-get, dnf, curl, rustup-init, rustc,
+  df; a home with a space and Thai): 33 cases under Git Bash's sh and busybox's ash on Alpine-Phai; phai-setup's
+  `rust_is_fetched_from_rust_lang_and_checked` (the command lines, certutil's SHA-256 of "abc").
+- **Found and fixed**: since phai-ui's merge the Windows setup packed seven library folders by name, so phai-ui's
+  own path crates (phai-gzip, phai-image, phai-surface, phai-os's phai-display...) were missing and a project made by
+  an installed Studio did not build. The packagers now pack every crate the libraries take by path, side by side,
+  each Cargo.toml standing alone (`apps/setup/examples/common/libs.rs`, test `the_packed_libraries_stand_alone`).
+  What such a crate reads from above its own folder (phai-wayland's build.rs: phai-os's `desktop/protocol`;
+  phai-display: 200 files of phai-os's `assets/`; phai-install: `roles/`) is packed into it under `brought/` and the
+  string naming it written to name the copy; the test finds none left reaching out. phai-ui's `license::TEXT` read
+  `../../../LICENSES/...` and reads the crate's own LICENSE. An uninstaller took away Windows' entry, shortcuts and
+  file types by the program's name, so removing a second copy (`/NOREG`) removed the registration of the one Windows
+  knows; it now leaves them when the entry names another folder (`registered_here`). `PHAI_SETUP_TRACE=FILE` writes
+  each step of a setup. From Git Bash a setup's `/S` reaches it as `S:/` unless `MSYS2_ARG_CONV_EXCL='*'` is set
+  where it starts (inside `env -i` too): the setup then shows its window and seems to hang.
+
 ## The way: Studio is made with Studio
 
 The IDE is not given a second, Linux-only skin. Each of its windows becomes what every Phai program is: a form

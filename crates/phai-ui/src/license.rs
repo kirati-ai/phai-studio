@@ -14,8 +14,11 @@
 
 use std::path::PathBuf;
 
-/// The whole licence, Thai first then English, as the one file holds it.
-pub const TEXT: &str = include_str!("../../../LICENSES/Phai-License-1.0.md");
+/// The whole licence, Thai first then English, as the one file holds it: the crate's own LICENSE, a copy
+/// of LICENSES/Phai-License-1.0.md that the garden check keeps the same. Not the file above the crate: phai-ui
+/// is installed beside Phai Studio alone (its setup packs crates, not the repository), where
+/// `../../../LICENSES` is outside it and a project built with the installed Studio did not compile.
+pub const TEXT: &str = include_str!("../LICENSE");
 
 /// The licence's name, Thai first.
 pub const NAME: &str = "ใบอนุญาตไผ่ 1.0 · Phai License 1.0";

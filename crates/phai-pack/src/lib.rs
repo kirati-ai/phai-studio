@@ -7,6 +7,9 @@
 //! file = [path length u16][path][size u64][compressed length u64][deflate bytes]
 //! ```
 
+pub mod rust;
+pub mod tar;
+
 const MAGIC: &[u8; 8] = b"PHAIPACK";
 
 /// What is installed: its name, version, publisher, and the program to start.
@@ -45,6 +48,10 @@ pub struct Manifest {
     /// What must be on the computer first (Phai Web Runtime): the setup installs each one missing
     /// from its own setup, packed beside the program's files (`needs/...`, never installed itself).
     pub needs: Vec<Need>,
+    /// The Rust version the setup installs first when the computer has no cargo (`1.100.0`;
+    /// [`rust`]): rustup-init fetched from rust-lang.org and run with [`rust::rustup_init_args`].
+    /// Empty: no Rust step.
+    pub rust: String,
 }
 
 /// Something a program needs installed before it: where to look for it, and its setup.
@@ -136,6 +143,9 @@ impl Manifest {
         for n in &self.needs {
             s.push_str(&format!("needs={}|{}|{}\n", n.name, n.setup, n.look.join("|")));
         }
+        if !self.rust.is_empty() {
+            s.push_str(&format!("rust={}\n", self.rust));
+        }
         s
     }
 
@@ -154,6 +164,7 @@ impl Manifest {
                 "browser" => m.browser = v == "1",
                 "folder" => m.folder = v.into(),
                 "component" => m.component = v == "1",
+                "rust" => m.rust = v.into(),
                 "needs" => {
                     let mut p = v.split('|');
                     let name = p.next().unwrap_or("").to_string();
@@ -294,11 +305,26 @@ fn offset_of(exe: &[u8]) -> Option<usize> {
 
 /// What a setup program carries: its manifest, and its files when `with_files`.
 pub fn unpack(exe: &[u8], with_files: bool) -> Result<(Manifest, Files), String> {
+    let mut files = Vec::new();
+    let manifest = each_file(exe, |path, data| {
+        if with_files {
+            files.push((path.to_string(), data));
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    })?;
+    Ok((manifest, files))
+}
+
+/// Its manifest, and each file handed to `f` as it is unpacked, one at a time: a setup carrying
+/// Rust (hundreds of MB) never holds it all at once. `f` answers whether to go on; its error stops.
+pub fn each_file(exe: &[u8], mut f: impl FnMut(&str, Vec<u8>) -> Result<bool, String>) -> Result<Manifest, String> {
     let o = offset_of(exe).ok_or("nothing is packed in this program")?;
     let end = package_end(exe) - 16;
     let mut at = o;
     let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
-        if *at + n > end {
+        if n > end.saturating_sub(*at) {
             return Err("the package is cut short".into());
         }
         let s = &exe[*at..*at + n];
@@ -307,22 +333,22 @@ pub fn unpack(exe: &[u8], with_files: bool) -> Result<(Manifest, Files), String>
     };
     let mlen = u32::from_le_bytes(take(&mut at, 4)?.try_into().unwrap_or_default()) as usize;
     let manifest = Manifest::from_text(&String::from_utf8_lossy(take(&mut at, mlen)?));
-    let mut files = Vec::new();
-    if with_files {
-        while at < end {
-            let plen = u16::from_le_bytes(take(&mut at, 2)?.try_into().unwrap_or_default()) as usize;
-            let path = String::from_utf8_lossy(take(&mut at, plen)?).to_string();
-            let size = u64::from_le_bytes(take(&mut at, 8)?.try_into().unwrap_or_default()) as usize;
-            let clen = u64::from_le_bytes(take(&mut at, 8)?.try_into().unwrap_or_default()) as usize;
-            let data = phai_gzip::inflate(take(&mut at, clen)?, size).map_err(|e| format!("{path}: {e}"))?.0;
-            // A path that climbs out of the install folder is not one a setup writes.
-            if path.contains("..") || path.starts_with(['/', '\\']) || path.contains(':') {
-                return Err(format!("{path}: not a path inside the program's folder"));
-            }
-            files.push((path, data));
+    while at < end {
+        let plen = u16::from_le_bytes(take(&mut at, 2)?.try_into().unwrap_or_default()) as usize;
+        let path = String::from_utf8_lossy(take(&mut at, plen)?).to_string();
+        let size = u64::from_le_bytes(take(&mut at, 8)?.try_into().unwrap_or_default()) as usize;
+        let clen = u64::from_le_bytes(take(&mut at, 8)?.try_into().unwrap_or_default()) as usize;
+        let packed = take(&mut at, clen)?;
+        // A path that climbs out of the install folder is not one a setup writes.
+        if path.contains("..") || path.starts_with(['/', '\\']) || path.contains(':') {
+            return Err(format!("{path}: not a path inside the program's folder"));
+        }
+        let data = phai_gzip::inflate(packed, size).map_err(|e| format!("{path}: {e}"))?.0;
+        if !f(&path, data)? {
+            break;
         }
     }
-    Ok((manifest, files))
+    Ok(manifest)
 }
 
 #[cfg(test)]
@@ -333,7 +359,7 @@ mod tests {
     fn packed_files_come_back_whole() {
         let stub = b"MZ pretend setup program".to_vec();
         let order = FileType { ext: "shop".into(), prog_id: "Shop.Order".into(), description: "ใบสั่งซื้อ Shop order".into(), icon: "order.ico".into() };
-        let m = Manifest { name: "ร้านค้า Shop".into(), title: "ร้านค้าไผ่ · Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true, opens: vec![Opens { ext: "md".into(), description: "เอกสาร Markdown".into(), on: true }, Opens { ext: "svg".into(), description: "SVG".into(), on: false }], folder: r"Phai\Shop".into(), component: false, needs: vec![web_runtime_need("PhaiWebRuntime-0.1.0-setup.exe")] };
+        let m = Manifest { name: "ร้านค้า Shop".into(), title: "ร้านค้าไผ่ · Shop".into(), version: "1.2.0".into(), publisher: "Monrak Net".into(), exe: "shop.exe".into(), desktop: true, all_users: true, files: vec![], file_types: vec![order.clone()], browser: true, opens: vec![Opens { ext: "md".into(), description: "เอกสาร Markdown".into(), on: true }, Opens { ext: "svg".into(), description: "SVG".into(), on: false }], folder: r"Phai\Shop".into(), component: false, needs: vec![web_runtime_need("PhaiWebRuntime-0.1.0-setup.exe")], rust: "1.100.0".into() };
         let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let files = vec![("shop.exe".to_string(), big.clone()), ("data/readme.txt".to_string(), "ไผ่".as_bytes().to_vec())];
         let setup = pack(&stub, &m, &files);
@@ -352,6 +378,19 @@ mod tests {
         assert_eq!((back.folder.as_str(), back.component), (r"Phai\Shop", false));
         assert_eq!(back.needs, m.needs, "what it needs, its setup and where to look");
         assert_eq!(back.needs[0].setup, "needs/PhaiWebRuntime-0.1.0-setup.exe");
+        assert_eq!(back.rust, "1.100.0", "the Rust it installs");
+        // one at a time, and stopped when asked
+        let mut seen = Vec::new();
+        each_file(&setup, |p, d| {
+            seen.push((p.to_string(), d.len()));
+            Ok(false)
+        })
+        .unwrap();
+        assert_eq!(seen, [("shop.exe".to_string(), 200_000)]);
+        // an uninstaller: the manifest, its list of files, no files
+        let un = pack(&stub, &back, &[]);
+        let again = each_file(&un, |_, _| Ok(true)).unwrap();
+        assert_eq!(again.files, back.files);
         std::env::set_var("PHAI_PACK_TEST_DIR", r"C:\X");
         assert_eq!(expand(r"%PHAI_PACK_TEST_DIR%\a %NOT_SET_HERE% 5%"), r"C:\X\a %NOT_SET_HERE% 5%");
         assert_eq!(got, files);
