@@ -1,6 +1,6 @@
 //! Promise (27.2): its objects, reactions and jobs, and the steps `await` stands on.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::{Handle, ObjRef};
@@ -275,7 +275,10 @@ impl Agent {
             for r in std::mem::take(&mut self.heap.finalize) {
                 self.vm.jobs.push_back(Job::Cleanup(r));
             }
-            let Some(job) = self.vm.jobs.pop_front() else { break };
+            if self.vm.jobs.is_empty() && !crate::builtins::atomics::wake_timed_out(self) {
+                break;
+            }
+            let Some(job) = self.vm.jobs.pop_front() else { continue };
             if self.vm.aborting {
                 self.vm.jobs.clear();
                 return;

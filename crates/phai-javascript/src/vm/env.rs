@@ -22,6 +22,9 @@ pub struct Binding {
     pub strict: bool,
     /// Made by CreateMutableBinding(N, true): `eval`'s var bindings, which `delete` may remove.
     pub deletable: bool,
+    /// An import binding (CreateImportBinding, 9.1.1.5.5): the exporting module (its index in
+    /// the agent's modules) and the name of the binding there, read through on every access.
+    pub import: Option<(u32, StrRef)>,
 }
 
 /// The `this` of a function record (9.1.1.3): lexical (arrow functions), or bound or not yet.
@@ -41,6 +44,8 @@ pub enum EnvKind {
     Object { object: ObjRef, with: bool },
     /// 9.1.1.4: the object part is `object_record`, the declarative part this record's bindings.
     Global { object_record: EnvRef, global_this: ObjRef, var_names: Vec<StrRef> },
+    /// 9.1.1.5: a module's record (its `this` is undefined); `module` indexes the agent's modules.
+    Module { module: u32 },
 }
 
 pub struct EnvData {
@@ -59,9 +64,12 @@ impl EnvData {
             if let Some(v) = b.value {
                 v.trace(out);
             }
+            if let Some((_, n)) = b.import {
+                out.push(n.0);
+            }
         }
         match &self.kind {
-            EnvKind::Declarative => {}
+            EnvKind::Declarative | EnvKind::Module { .. } => {}
             EnvKind::Function { this, function, new_target, home_object } => {
                 if let ThisState::Initialized(v) = this {
                     v.trace(out);
@@ -151,7 +159,7 @@ impl Agent {
         self.heap
             .env_mut(e)
             .bindings
-            .insert(n, Binding { value: None, mutable: true, strict: false, deletable });
+            .insert(n, Binding { value: None, mutable: true, strict: false, deletable, import: None });
     }
 
     /// CreateImmutableBinding (9.1.1.1.3).
@@ -159,7 +167,7 @@ impl Agent {
         self.heap
             .env_mut(e)
             .bindings
-            .insert(n, Binding { value: None, mutable: false, strict, deletable: false });
+            .insert(n, Binding { value: None, mutable: false, strict, deletable: false, import: None });
     }
 
     /// InitializeBinding (9.1.1.x.4).
@@ -250,6 +258,16 @@ impl Agent {
                 return self.env_get_value(r, n, strict);
             }
             _ => {}
+        }
+        if let Some((m, name)) = self.heap.env(e).bindings.get(&n).and_then(|b| b.import) {
+            // 9.1.1.5.1: an import binding reads the exporting module's binding.
+            return match self.modules.records[m as usize].env {
+                Some(target) => self.env_get_value(target, name, true),
+                None => {
+                    let s = self.heap.to_rust_string(n);
+                    Err(self.reference_error(&format!("Cannot access '{s}' before initialization")))
+                }
+            };
         }
         match self.heap.env(e).bindings.get(&n).and_then(|b| b.value) {
             Some(v) => Ok(v),
@@ -342,7 +360,7 @@ impl Agent {
         loop {
             match &self.heap.env(e).kind {
                 EnvKind::Function { this: ThisState::Lexical, .. } => {}
-                EnvKind::Function { .. } | EnvKind::Global { .. } => return e,
+                EnvKind::Function { .. } | EnvKind::Global { .. } | EnvKind::Module { .. } => return e,
                 _ => {}
             }
             match self.heap.env(e).outer {

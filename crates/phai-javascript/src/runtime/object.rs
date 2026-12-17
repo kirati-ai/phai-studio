@@ -167,6 +167,8 @@ pub enum ObjectKind {
     DisposableStack(Box<crate::builtins::disposable::DisposeData>),
     /// An ECMA-402 object (Intl.Collator, Intl.NumberFormat, Intl.Locale...).
     Intl(Box<crate::builtins::intl::IntlObject>),
+    /// A module namespace exotic object (10.4.6).
+    Namespace(Box<crate::vm::module::NamespaceData>),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -248,6 +250,7 @@ impl ObjectData {
             ObjectKind::CollectionIter(i) => i.trace(out),
             ObjectKind::Promise(p) => p.trace(out),
             ObjectKind::Proxy(p) => p.trace(out),
+            ObjectKind::Namespace(n) => n.trace(out),
             ObjectKind::IteratorHelper(h) => h.trace(out),
             ObjectKind::IterWrap(r) => out.push(r.0),
             ObjectKind::DataView(v) => out.push(v.buffer.0),

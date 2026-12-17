@@ -244,11 +244,25 @@ impl<'h> Builder<'h> {
                 self.emit(Op::Undefined);
                 self.patch(end);
             }
-            ExprKind::Import { .. } => return unsupported("import() (จ6)"),
+            ExprKind::Import { phase, source, options } => {
+                if *phase != ImportPhase::Evaluation {
+                    return unsupported("source and deferred phase imports (proposals)");
+                }
+                self.expr(source)?;
+                match options {
+                    Some(o) => self.expr(o)?,
+                    None => {
+                        self.emit(Op::Undefined);
+                    }
+                }
+                self.emit(Op::ImportCall);
+            }
             ExprKind::Meta(MetaProp::NewTarget) => {
                 self.emit(Op::NewTarget);
             }
-            ExprKind::Meta(MetaProp::ImportMeta) => return unsupported("import.meta (จ6)"),
+            ExprKind::Meta(MetaProp::ImportMeta) => {
+                self.emit(Op::ImportMeta);
+            }
             ExprKind::Yield { arg, delegate: false } => {
                 match arg {
                     Some(a) => self.expr(a)?,

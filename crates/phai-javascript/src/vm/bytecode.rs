@@ -296,6 +296,10 @@ pub enum Op {
     /// After the prologue of an async function: its promise, and the frame runs on as the
     /// body of an async function (27.7.5.1).
     AsyncStart,
+    /// specifier options -> promise (13.3.10.1 EvaluateImportCall)
+    ImportCall,
+    /// -> the running module's import.meta object (13.3.12.1)
+    ImportMeta,
     /// value -> (suspended until it settles) -> received kind (27.7.5.3 Await)
     Await,
     /// -> the template object of site n (GetTemplateObject).

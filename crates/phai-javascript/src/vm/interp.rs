@@ -208,7 +208,7 @@ impl Agent {
     }
 
     /// Pushes a frame, running its function's realm while it runs.
-    fn push_frame(&mut self, mut fr: Frame) {
+    pub(crate) fn push_frame(&mut self, mut fr: Frame) {
         let r = match fr.function {
             Some(f) => self.heap.obj(f).realm,
             None => self.current_realm(),
@@ -2248,6 +2248,18 @@ impl Agent {
                     let p = self.new_promise(None);
                     let g = self.new_object_of(None, ObjectKind::Generator(Generator { promise: Some(p), state: GenState::Executing, ..Generator::default() }));
                     self.frame_mut().generator = Some(g);
+                }
+                Op::ImportCall => {
+                    let options = self.pop();
+                    let specifier = self.pop();
+                    let env = self.frame().env;
+                    let p = self.import_call(env, specifier, options);
+                    self.push(p);
+                }
+                Op::ImportMeta => {
+                    let env = self.frame().env;
+                    let v = self.import_meta(env);
+                    self.push(v);
                 }
                 Op::Await => {
                     // Await (27.7.5.3): PromiseResolve, then the frame waits for it to settle.

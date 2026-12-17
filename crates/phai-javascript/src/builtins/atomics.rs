@@ -4,10 +4,16 @@
 //! and write of the buffer's bytes, which is atomic when nothing else runs. `wait` therefore
 //! finds the value unchanged or not at once and, if it is unchanged, nobody can wake it: it
 //! waits out its timeout ("timed-out"), and one without an end is refused rather than hanging
-//! the agent for ever. `notify` wakes nobody (0). An agent that cannot block (a page's main
-//! thread: `Agent::can_block` false) gets the TypeError the spec asks for.
+//! the agent for ever. An agent that cannot block (a page's main thread: `Agent::can_block`
+//! false) gets the TypeError the spec asks for.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
+//! `waitAsync` (DoWait's async mode) keeps a waiter with a promise in `Agent::async_waiters`;
+//! `notify` wakes the oldest ones at the same place with "ok", and a waiter whose timeout has
+//! passed is woken with "timed-out" when the job queue runs dry ([`wake_timed_out`], from
+//! run_jobs: an agent that can block sleeps until the next timeout, at most `MAX_WAIT_MS`
+//! ahead; one that cannot leaves the waiting to its host, which calls run_jobs again).
+//!
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;
@@ -227,14 +233,114 @@ fn wait(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsRes
     Ok(agent.string("timed-out"))
 }
 
-/// Atomics.notify (25.4.15): nobody waits on a lone agent.
-fn notify(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let (_, len, _) = waitable(agent, args)?;
-    validate_access(agent, len, arg(args, 1))?;
-    if !arg(args, 2).is_undefined() {
-        agent.to_integer_or_infinity(arg(args, 2))?;
+/// A waiter of Atomics.waitAsync (25.4.1): the buffer and byte index it waits on, its promise,
+/// and when it times out (None: never).
+pub(crate) struct AsyncWaiter {
+    pub buffer: ObjRef,
+    pub byte: usize,
+    pub promise: ObjRef,
+    pub deadline: Option<std::time::Instant>,
+}
+
+/// Atomics.waitAsync (25.4.14): DoWait in its async mode.
+fn wait_async(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, len, shared) = waitable(agent, args)?;
+    if !shared {
+        return Err(agent.type_error("Atomics.waitAsync: the typed array's buffer is not shared"));
     }
-    Ok(Value::Number(0.0))
+    let i = validate_access(agent, len, arg(args, 1))?;
+    let e = elem_of(agent, o).0;
+    let v = if e.is_bigint() {
+        let b = agent.to_bigint(arg(args, 2))?;
+        Value::BigInt(agent.heap.alloc_bigint(b))
+    } else {
+        Value::Number(agent.to_int32(arg(args, 2))? as f64)
+    };
+    let q = agent.to_number(arg(args, 3))?;
+    let t = if q.is_nan() { f64::INFINITY } else { q.max(0.0) };
+    revalidate(agent, o, i)?;
+    let mask = if e.size() == 8 { u64::MAX } else { (1u64 << (8 * e.size())) - 1 };
+    let want = u64::from_le_bytes(buffer::to_raw(agent, e, v)) & mask;
+    let result = agent.new_plain_object();
+    let (is_async, value) = if read_raw(agent, o, i) & mask != want {
+        (false, agent.string("not-equal"))
+    } else if t == 0.0 {
+        (false, agent.string("timed-out"))
+    } else {
+        let promise = agent.new_promise(None);
+        let (_, buf, off) = elem_of(agent, o);
+        let deadline = if t.is_finite() {
+            std::time::Instant::now().checked_add(std::time::Duration::from_micros((t.min(1e15) * 1000.0) as u64))
+        } else {
+            None
+        };
+        agent.async_waiters.push(AsyncWaiter { buffer: buf, byte: off + i * e.size(), promise, deadline });
+        (true, Value::Object(promise))
+    };
+    let k = agent.heap.key("async");
+    agent.create_data_property_or_throw(result, k, Value::Bool(is_async))?;
+    let k = agent.heap.key("value");
+    agent.create_data_property_or_throw(result, k, value)?;
+    Ok(Value::Object(result))
+}
+
+/// Atomics.notify (25.4.15): wakes up to `count` of the async waiters at the place, oldest
+/// first (a lone agent has no sync waiter besides itself).
+fn notify(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let (o, len, shared) = waitable(agent, args)?;
+    let i = validate_access(agent, len, arg(args, 1))?;
+    let (e, buf, off) = elem_of(agent, o);
+    let byte = off + i * e.size();
+    let c = if arg(args, 2).is_undefined() { f64::INFINITY } else { agent.to_integer_or_infinity(arg(args, 2))?.max(0.0) };
+    if !shared {
+        return Ok(Value::Number(0.0));
+    }
+    let mut woken = Vec::new();
+    let mut k = 0;
+    while k < agent.async_waiters.len() && (woken.len() as f64) < c {
+        let w = &agent.async_waiters[k];
+        if w.buffer == buf && w.byte == byte {
+            woken.push(agent.async_waiters.remove(k).promise);
+        } else {
+            k += 1;
+        }
+    }
+    let ok = agent.string("ok");
+    for p in &woken {
+        agent.resolve_promise(*p, ok);
+    }
+    Ok(Value::Number(woken.len() as f64))
+}
+
+/// Wakes the async waiters whose timeout has passed with "timed-out"; if none has and the
+/// agent can block, sleeps until the next one (when it is at most `MAX_WAIT_MS` away). Whether
+/// a promise was resolved (so jobs may follow).
+pub(crate) fn wake_timed_out(agent: &mut Agent) -> bool {
+    let timed: Vec<std::time::Instant> = agent.async_waiters.iter().filter_map(|w| w.deadline).collect();
+    let Some(&next) = timed.iter().min() else { return false };
+    let mut now = std::time::Instant::now();
+    if next > now {
+        let wait = next - now;
+        if !agent.can_block || agent.vm.aborting || wait.as_secs_f64() * 1000.0 > MAX_WAIT_MS {
+            return false;
+        }
+        std::thread::sleep(wait);
+        now = std::time::Instant::now();
+    }
+    let mut out = Vec::new();
+    agent.async_waiters.retain(|w| {
+        if w.deadline.is_some_and(|d| d <= now) {
+            out.push(w.promise);
+            false
+        } else {
+            true
+        }
+    });
+    let t = agent.string("timed-out");
+    for p in &out {
+        agent.resolve_promise(*p, t);
+    }
+    !out.is_empty()
 }
 
 /// Atomics.pause (25.4.x): a hint, its argument an integral Number if given.
@@ -264,6 +370,7 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
         ("store", store, 3),
         ("sub", sub, 3),
         ("wait", wait, 4),
+        ("waitAsync", wait_async, 4),
         ("xor", xor, 3),
     ] {
         agent.define_builtin(a, name, f, len);

@@ -441,7 +441,28 @@ impl<'h> Builder<'h> {
                 self.emit(Op::PopScope);
                 self.scopes -= 1;
             }
-            StmtKind::Import(_) | StmtKind::Export(_) => return unsupported("modules (จ6)"),
+            // A module's imports are bindings InitializeEnvironment makes (vm/module.rs).
+            StmtKind::Import(_) => {}
+            StmtKind::Export(e) => match &**e {
+                ExportDecl::Named { .. } | ExportDecl::All { .. } => {}
+                ExportDecl::Decl(d) => self.statement(d)?,
+                ExportDecl::Default(d) => match &d.kind {
+                    // Hoisted: InitializeEnvironment makes it (bound to "*default*" when anonymous).
+                    StmtKind::Function(_) => {}
+                    StmtKind::Class(c) if c.id.is_none() => {
+                        self.class_def(c, Some("default"))?;
+                        let k = self.name_const("*default*");
+                        self.emit(Op::InitName(k));
+                    }
+                    StmtKind::Expr { expr, .. } => {
+                        // 16.2.3.7: `export default AssignmentExpression;`
+                        self.named_expr(expr, "default")?;
+                        let k = self.name_const("*default*");
+                        self.emit(Op::InitName(k));
+                    }
+                    _ => self.statement(d)?,
+                },
+            },
         }
         Ok(())
     }
@@ -1235,6 +1256,17 @@ pub fn compile_script(heap: &mut Heap, program: &Program) -> CResult<Code> {
     compile_top(heap, program, CodeKind::Script, MAX_COMPILE_STACK)
 }
 
+/// The code of a module's body (16.2.1.6.5 ExecuteModule): its declarations are made by
+/// InitializeEnvironment (vm/module.rs). A body with `await` at its top level ([[HasTLA]]) is
+/// compiled again as the body of an async function, whose promise its evaluation waits on.
+pub fn compile_module(heap: &mut Heap, program: &Program) -> CResult<Code> {
+    let code = compile_top_with(heap, program, CodeKind::Module, MAX_COMPILE_STACK, false)?;
+    if code.ops.iter().any(|o| matches!(o, Op::Await)) {
+        return compile_top_with(heap, program, CodeKind::Module, MAX_COMPILE_STACK, true);
+    }
+    Ok(code)
+}
+
 /// The code of an eval (19.2.1.1 PerformEval's body; EvalDeclarationInstantiation is native).
 pub fn compile_eval(heap: &mut Heap, program: &Program) -> CResult<Code> {
     compile_top(heap, program, CodeKind::Eval, MAX_COMPILE_STACK)
@@ -1246,6 +1278,10 @@ pub(crate) fn compile_eval_within(heap: &mut Heap, program: &Program, left: usiz
 }
 
 fn compile_top(heap: &mut Heap, program: &Program, kind: CodeKind, left: usize) -> CResult<Code> {
+    compile_top_with(heap, program, kind, left, false)
+}
+
+fn compile_top_with(heap: &mut Heap, program: &Program, kind: CodeKind, left: usize, tla: bool) -> CResult<Code> {
     let mut decls = Decls::default();
     let mut vnames = Vec::new();
     let mut fns = Vec::new();
@@ -1269,18 +1305,34 @@ fn compile_top(heap: &mut Heap, program: &Program, kind: CodeKind, left: usize) 
             LexDecl::Function(_) => {}
         }
     }
+    // A module's `export default` of an expression or an anonymous class: "*default*".
+    for s in &program.body {
+        if let StmtKind::Export(e) = &s.kind {
+            if let ExportDecl::Default(d) = &**e {
+                if matches!(&d.kind, StmtKind::Expr { .. }) || matches!(&d.kind, StmtKind::Class(c) if c.id.is_none()) {
+                    decls.lexicals.push((heap.intern_str("*default*"), false));
+                }
+            }
+        }
+    }
     let mut b = Builder::new(heap, kind, program.strict);
     // The stack grows down: a base above here leaves `left` bytes before the guard stops.
     b.stack_base = stack_addr() + MAX_COMPILE_STACK.saturating_sub(left);
+    if tla {
+        b.emit(Op::AsyncStart);
+    }
     for func in fns {
-        let idx = b.compile_function_code(func, CodeKind::Normal)?;
-        let n = b.name_ref(&func.id.as_ref().unwrap().name);
+        // `export default function () {}`: named "default", bound to "*default*".
+        let (idx, n) = match &func.id {
+            Some(id) => (b.compile_function_code(func, CodeKind::Normal)?, b.name_ref(&id.name)),
+            None => (b.compile_function_named(func, CodeKind::Normal, Some("default"))?, b.name_ref("*default*")),
+        };
         decls.functions.retain(|x| x.0 != n);
         decls.functions.push((n, idx));
     }
     b.statements(&program.body)?;
     b.emit(Op::ReturnCompletion);
-    Ok(b.finish(decls, None, 0, program.span, false, false))
+    Ok(b.finish(decls, None, 0, program.span, tla, false))
 }
 
 /// A class's default constructor (15.7.14 step 14): `constructor() {}`, or for a derived class

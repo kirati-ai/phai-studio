@@ -3,8 +3,9 @@
 //! Runs every test under the chosen folders as INTERPRETING.md says: a fresh realm per run, the
 //! harness (sta.js, assert.js and the test's `includes`, not for `raw` tests) as scripts before
 //! it, sloppy and strict as the flags ask, `negative` tests must throw the named error in the
-//! named phase. `module` and `async` tests wait for จ6 and จ4 and are counted apart. A run that
-//! asks for what the engine cannot do yet (`Unsupported`) fails, its reason tallied.
+//! named phase. `module` tests run once as a module (its key the file's path: fixtures load
+//! from beside it), recorded as SpiderMonkey's run records them (not strict). A run that asks
+//! for what the engine cannot do yet (`Unsupported`) fails, its reason tallied.
 //!
 //! ```text
 //! cargo run --bin test262-run -- [--test262 DIR] [--threads N] [--fails FILE] [--compare-with SM.jsonl] [PATH...]
@@ -25,6 +26,41 @@ use parse::{collect, parse_meta, read_spidermonkey, Meta, DEFAULT_TEST262};
 use phai_javascript::runtime::shape::Attrs;
 use phai_javascript::runtime::{Agent, JsResult, ObjRef, Value};
 use phai_javascript::vm::interp::ScriptError;
+use phai_javascript::vm::module::ModuleHost;
+
+/// Loads modules from files: a specifier is a path relative to the importing module's file
+/// (or, from a script, to the test's own folder); the key is the normalized path.
+struct FileHost {
+    base: PathBuf,
+}
+
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+impl ModuleHost for FileHost {
+    fn resolve(&mut self, referrer: Option<&str>, specifier: &str) -> Result<String, String> {
+        let dir = match referrer {
+            Some(r) => Path::new(r).parent().map(|p| p.to_path_buf()).unwrap_or_default(),
+            None => self.base.clone(),
+        };
+        Ok(normalize(&dir.join(specifier)).to_string_lossy().replace('\\', "/"))
+    }
+
+    fn source(&mut self, key: &str) -> Result<String, String> {
+        std::fs::read_to_string(key).map_err(|e| format!("Cannot load module '{key}': {e}"))
+    }
+}
 
 const DEFAULT_SM: &str = "D:/Project.Rust/phai-browser/servo-deps/test262-results/2026-12-10-waitasync.jsonl";
 /// Steps a run may take (loop back edges and calls) before it is stopped.
@@ -142,9 +178,12 @@ fn describe(agent: &mut Agent, v: Value) -> String {
 }
 
 /// One run of one test in one mode.
-fn run_mode(test262: &Path, src: &str, meta: &Meta, strict: bool, harness: &HashMap<String, String>) -> Outcome {
+fn run_mode(test262: &Path, file: &Path, src: &str, meta: &Meta, strict: bool, harness: &HashMap<String, String>) -> Outcome {
     let mut agent = Agent::new();
     install_host(&mut agent);
+    let is_module = meta.flags.iter().any(|f| f == "module");
+    let key = normalize(file).to_string_lossy().replace('\\', "/");
+    agent.set_module_host(Box::new(FileHost { base: file.parent().map(|p| p.to_path_buf()).unwrap_or_default() }));
     agent.vm.step_budget = Some(STEP_BUDGET);
     PRINTED.with(|p| p.borrow_mut().clear());
     let is_async = meta.flags.iter().any(|f| f == "async");
@@ -174,15 +213,32 @@ fn run_mode(test262: &Path, src: &str, meta: &Meta, strict: bool, harness: &Hash
         }
     }
     let text;
-    let code = if strict {
+    let code = if strict && !is_module {
         text = format!("\"use strict\";\n{src}");
         &text
     } else {
         src
     };
-    let r = agent.eval_script(code);
     let phase = meta.negative_phase.as_deref();
     let ty = meta.negative_type.as_deref().unwrap_or("");
+    let r = if is_module {
+        // Parse, then load and link (a SyntaxError there is the "resolution" phase), then run.
+        match agent.module_from_source(&key, code) {
+            Err(e) => Err(e),
+            Ok(m) => match agent.load_requested_modules(m).and_then(|_| agent.link_module(m)) {
+                Err(v) => {
+                    if phase == Some("resolution") {
+                        let name = thrown_name(&mut agent, v);
+                        return if name == ty { Outcome::Pass } else { Outcome::Fail(format!("expected {ty} in resolution, threw {name}")) };
+                    }
+                    Err(ScriptError::Thrown(v))
+                }
+                Ok(()) => agent.run_module(&key, code),
+            },
+        }
+    } else {
+        agent.eval_script(code)
+    };
     match (r, phase) {
         (Err(ScriptError::Unsupported(u)), _) => Outcome::Unsupported(u),
         (Err(ScriptError::Syntax(_)), Some("parse")) if ty == "SyntaxError" => Outcome::Pass,
@@ -219,7 +275,8 @@ fn run_mode(test262: &Path, src: &str, meta: &Meta, strict: bool, harness: &Hash
 /// The modes a test runs in, as (strict prefix), and whether it waits for a later step.
 fn modes(meta: &Meta) -> Result<Vec<bool>, &'static str> {
     if meta.flags.iter().any(|f| f == "module") {
-        return Err("module (จ6)");
+        // Once, recorded as not strict (as SpiderMonkey's results are).
+        return Ok(vec![false]);
     }
     // The runner's agent can block (Agent::can_block), as a shell's main agent does.
     if meta.flags.iter().any(|f| f == "CanBlockIsFalse") {
@@ -294,7 +351,7 @@ fn main() {
                         Ok(ms) => {
                             for strict in ms {
                                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    run_mode(&test262, &src, &meta, strict, &harness)
+                                    run_mode(&test262, p, &src, &meta, strict, &harness)
                                 }));
                                 let outcome = r.unwrap_or_else(|e| {
                                     let m = e

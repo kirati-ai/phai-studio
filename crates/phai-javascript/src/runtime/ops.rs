@@ -94,6 +94,11 @@ fn as_fn(v: Option<Value>) -> Option<ObjRef> {
 impl Agent {
     // ---- [[GetPrototypeOf]], [[SetPrototypeOf]], [[IsExtensible]], [[PreventExtensions]] ----
 
+    /// A module namespace object and a key that is not a Symbol (its exotic part, 10.4.6).
+    fn is_namespace_key(&self, o: ObjRef, key: PropertyKey) -> bool {
+        !matches!(key, PropertyKey::Symbol(_)) && self.namespace_data(o).is_some()
+    }
+
     /// OrdinaryGetPrototypeOf (10.1.1.1).
     pub fn get_prototype_of(&mut self, o: ObjRef) -> JsResult<Option<ObjRef>> {
         if self.is_proxy(o) {
@@ -157,6 +162,9 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_get_own_property(o, key);
         }
+        if self.is_namespace_key(o, key) {
+            return self.namespace_own(o, key);
+        }
         Ok(self.own_property(o, key))
     }
 
@@ -197,6 +205,9 @@ impl Agent {
     pub fn define_own_property(&mut self, o: ObjRef, key: PropertyKey, desc: PropertyDescriptor) -> JsResult<bool> {
         if self.is_proxy(o) {
             return self.proxy_define_own_property(o, key, desc);
+        }
+        if self.is_namespace_key(o, key) {
+            return self.namespace_define(o, key, desc);
         }
         if let Some(idx) = crate::builtins::typed::numeric_key(self, o, key) {
             return crate::builtins::typed::define_element(self, o, idx, desc);
@@ -409,6 +420,9 @@ impl Agent {
             if self.is_proxy(x) {
                 return self.proxy_has(x, key);
             }
+            if self.is_namespace_key(x, key) {
+                return Ok(self.namespace_has(x, key));
+            }
             if let Some(idx) = crate::builtins::typed::numeric_key(self, x, key) {
                 return Ok(crate::builtins::typed::valid_index(self, x, idx).is_some());
             }
@@ -426,6 +440,9 @@ impl Agent {
         while let Some(x) = at {
             if self.is_proxy(x) {
                 return self.proxy_get(x, key, receiver);
+            }
+            if self.is_namespace_key(x, key) {
+                return Ok(self.namespace_get(x, key)?.unwrap_or(Value::Undefined));
             }
             if let Some(idx) = crate::builtins::typed::numeric_key(self, x, key) {
                 return Ok(crate::builtins::typed::get_element(self, x, idx));
@@ -450,6 +467,10 @@ impl Agent {
         let own = loop {
             if self.is_proxy(at) {
                 return self.proxy_set(at, key, v, receiver);
+            }
+            // 10.4.6.9: a namespace's [[Set]] is always false.
+            if self.namespace_data(at).is_some() {
+                return Ok(false);
             }
             // 10.4.5.5: a typed array's numeric key is its element, never the chain's.
             if let Some(idx) = crate::builtins::typed::numeric_key(self, at, key) {
@@ -500,6 +521,9 @@ impl Agent {
         if self.is_proxy(o) {
             return self.proxy_delete(o, key);
         }
+        if self.is_namespace_key(o, key) {
+            return Ok(!self.namespace_has(o, key));
+        }
         if let Some(idx) = crate::builtins::typed::numeric_key(self, o, key) {
             return Ok(crate::builtins::typed::valid_index(self, o, idx).is_none());
         }
@@ -516,6 +540,13 @@ impl Agent {
     pub fn own_property_keys(&mut self, o: ObjRef) -> JsResult<Vec<PropertyKey>> {
         if self.is_proxy(o) {
             return self.proxy_own_keys(o);
+        }
+        if self.namespace_data(o).is_some() {
+            // 10.4.6.11: the exports, then the symbol keys.
+            let mut keys = self.namespace_keys(o);
+            let (_, _, symbols) = self.heap.own_keys_raw(o);
+            keys.extend(symbols);
+            return Ok(keys);
         }
         let (mut keys, strings, symbols) = self.heap.own_keys_raw(o);
         if let ObjectKind::Array { .. } = self.heap.obj(o).kind {

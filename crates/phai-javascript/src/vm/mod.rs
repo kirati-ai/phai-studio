@@ -6,5 +6,6 @@ mod compile_expr;
 pub mod env;
 pub mod function;
 pub mod interp;
+pub mod module;
 mod iter;
 pub mod names;

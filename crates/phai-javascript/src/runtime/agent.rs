@@ -235,6 +235,10 @@ pub struct Agent {
     /// [[KeptAlive]] (9.10): what a WeakRef was made with or deref'd in this job, kept until it
     /// ends (ClearKeptObjects, in run_jobs).
     pub(crate) kept_objects: Vec<Value>,
+    /// The module records, the module map and the host's loader (16.2, vm/module.rs).
+    pub modules: crate::vm::module::Modules,
+    /// Atomics.waitAsync's waiters not yet woken, in the order they came (WaiterList, 25.4.1).
+    pub(crate) async_waiters: Vec<crate::builtins::atomics::AsyncWaiter>,
     /// The interpreter's frames, operand stack and realm (vm/interp.rs).
     pub vm: crate::vm::interp::VmState,
     /// The GlobalSymbolRegistry (20.4.2.2): Symbol.for's keys (interned) and back. What is
@@ -441,6 +445,8 @@ impl Agent {
             native_depth: 0,
             can_block: false,
             kept_objects: Vec::new(),
+            async_waiters: Vec::new(),
+            modules: Default::default(),
             vm,
             symbol_registry: Default::default(),
             symbol_keys: Default::default(),
@@ -821,6 +827,14 @@ impl Agent {
         }
         for v in &self.kept_objects {
             v.trace(&mut out);
+        }
+        let epoch = self.heap.stats.collections + 1;
+        for m in &self.modules.records {
+            m.trace(epoch, &mut out);
+        }
+        for w in &self.async_waiters {
+            out.push(w.buffer.0);
+            out.push(w.promise.0);
         }
         for (s, sym) in &self.symbol_registry {
             out.push(s.0);

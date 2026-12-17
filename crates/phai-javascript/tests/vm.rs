@@ -234,8 +234,9 @@ fn eval_direct_and_indirect() {
     assert_eq!(run("class A { x = eval('arguments') }; new A()").starts_with("throw: SyntaxError"), true);
     assert_eq!(run("function f(a) { return eval('arguments[0]') } f(9)"), "9");
     assert_eq!(run("eval('function q() { return 3 }'); q()"), "3");
-    // Something the engine cannot do yet stops the run as Unsupported (import() until จ6).
-    let r = run("eval('(class { m() { return import(\"x\") } })')");
+    // Something the engine cannot do yet stops the run as Unsupported (source phase imports,
+    // a proposal).
+    let r = run("eval('(class { m() { return import.source(\"x\") } })')");
     assert!(r.starts_with("Unsupported"), "{r}");
 }
 
