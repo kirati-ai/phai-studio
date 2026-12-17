@@ -161,11 +161,40 @@ pub(crate) fn set_element(agent: &mut Agent, o: ObjRef, idx: f64, v: Value) -> J
 pub(crate) fn element_desc(agent: &mut Agent, o: ObjRef, idx: f64) -> Option<PropertyDescriptor> {
     let i = valid_index(agent, o, idx)?;
     let v = read(agent, o, i);
-    Some(PropertyDescriptor::data(v, true, true, true))
+    // An immutable buffer's elements are neither writable nor configurable.
+    let mutable = !is_immutable(agent, o);
+    Some(PropertyDescriptor::data(v, mutable, true, mutable))
+}
+
+/// Whether the typed array views an immutable buffer.
+pub(crate) fn is_immutable(agent: &Agent, o: ObjRef) -> bool {
+    data(agent, o).is_some_and(|t| buffer::is_immutable(agent, t.buffer))
+}
+
+/// ValidateTypedArray's ~write~ check: a TypeError for an immutable buffer.
+fn must_write(agent: &mut Agent, o: ObjRef) -> JsResult<()> {
+    if is_immutable(agent, o) {
+        return Err(agent.type_error("the typed array's buffer is immutable"));
+    }
+    Ok(())
 }
 
 /// [[DefineOwnProperty]] of a numeric key (10.4.5.3).
 pub(crate) fn define_element(agent: &mut Agent, o: ObjRef, idx: f64, d: PropertyDescriptor) -> JsResult<bool> {
+    if is_immutable(agent, o) {
+        // ValidateAndApplyPropertyDescriptor against the fixed element: only what changes
+        // nothing succeeds (a value is compared as it is, never converted).
+        let Some(cur) = element_desc(agent, o, idx) else { return Ok(false) };
+        let same_value = match d.value {
+            Some(v) => agent.same_value(v, cur.value.unwrap_or(Value::Undefined)),
+            None => true,
+        };
+        return Ok(!d.is_accessor()
+            && d.configurable != Some(true)
+            && d.enumerable != Some(false)
+            && d.writable != Some(true)
+            && same_value);
+    }
     if valid_index(agent, o, idx).is_none()
         || d.configurable == Some(false)
         || d.enumerable == Some(false)
@@ -221,9 +250,14 @@ fn allocate(agent: &mut Agent, e: Elem, proto: ObjRef, len: f64) -> JsResult<Obj
 }
 
 /// TypedArrayCreateFromConstructor (23.2.4.2).
-fn create_from_ctor(agent: &mut Agent, c: Value, args: &[Value]) -> JsResult<ObjRef> {
+/// `write`: the new array is written to (from, of, filter, map, slice), so its buffer may not
+/// be immutable; subarray's only views.
+fn create_from_ctor(agent: &mut Agent, c: Value, args: &[Value], write: bool) -> JsResult<ObjRef> {
     let new = agent.construct(c, args, None)?;
     let (o, len) = validate(agent, new)?;
+    if write {
+        must_write(agent, o)?;
+    }
     if let [Value::Number(n)] = args {
         if (len as f64) < *n {
             return Err(agent.type_error("the species constructor made a too short typed array"));
@@ -233,11 +267,11 @@ fn create_from_ctor(agent: &mut Agent, c: Value, args: &[Value]) -> JsResult<Obj
 }
 
 /// TypedArraySpeciesCreate (23.2.4.1).
-fn species_create(agent: &mut Agent, exemplar: ObjRef, args: &[Value]) -> JsResult<ObjRef> {
+fn species_create(agent: &mut Agent, exemplar: ObjRef, args: &[Value], write: bool) -> JsResult<ObjRef> {
     let e = data(agent, exemplar).unwrap().elem;
     let default = Value::Object(agent.intrinsics.typed_ctors[kind_index(e)]);
     let c = buffer::species_constructor(agent, exemplar, default)?;
-    let r = create_from_ctor(agent, c, args)?;
+    let r = create_from_ctor(agent, c, args, write)?;
     if data(agent, r).unwrap().elem.is_bigint() != e.is_bigint() {
         return Err(agent.type_error("the species constructor made a typed array of the other content type"));
     }
@@ -248,7 +282,7 @@ fn species_create(agent: &mut Agent, exemplar: ObjRef, args: &[Value]) -> JsResu
 fn create_same_type(agent: &mut Agent, exemplar: ObjRef, len: usize) -> JsResult<ObjRef> {
     let e = data(agent, exemplar).unwrap().elem;
     let c = Value::Object(agent.intrinsics.typed_ctors[kind_index(e)]);
-    create_from_ctor(agent, c, &[Value::Number(len as f64)])
+    create_from_ctor(agent, c, &[Value::Number(len as f64)], false)
 }
 
 /// IteratorToList (7.4.x) of GetIteratorFromMethod.
@@ -269,9 +303,10 @@ fn typed_ctor(agent: &mut Agent, e: Elem, args: &[Value], nt: Option<ObjRef>) ->
     let default = agent.intrinsics.typed_protos[kind_index(e)];
     let first = arg(args, 0);
     let Value::Object(src) = first else {
-        // A length (or nothing): the prototype is found before ToIndex.
-        let proto = super::array::proto_from_ctor(agent, Some(nt), default)?;
+        // A length (or nothing): ToIndex, then AllocateTypedArray finds the prototype
+        // (23.2.5.1 step 6.c), so a Symbol is a TypeError before new.target is read.
         let len = if args.is_empty() { 0.0 } else { to_index(agent, first)? };
+        let proto = super::array::proto_from_ctor(agent, Some(nt), default)?;
         return Ok(Value::Object(allocate(agent, e, proto, len)?));
     };
     let proto = super::array::proto_from_ctor(agent, Some(nt), default)?;
@@ -425,7 +460,7 @@ fn from(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> Js
         }
         let m = using;
         let values = iterate_to_list(agent, source, m)?;
-        let o = create_from_ctor(agent, this, &[Value::Number(values.len() as f64)])?;
+        let o = create_from_ctor(agent, this, &[Value::Number(values.len() as f64)], true)?;
         for (k, v) in values.into_iter().enumerate() {
             agent.native_step()?;
             let v = if mapping { agent.call(mapfn, this_arg, &[v, Value::Number(k as f64)])? } else { v };
@@ -436,7 +471,7 @@ fn from(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> Js
     }
     let src = agent.to_object(source)?;
     let len = agent.length_of_array_like(src)?;
-    let o = create_from_ctor(agent, this, &[Value::Number(len)])?;
+    let o = create_from_ctor(agent, this, &[Value::Number(len)], true)?;
     let mut k = 0.0;
     while k < len {
         agent.native_step()?;
@@ -454,7 +489,7 @@ fn of(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsRe
     if !agent.is_constructor(this) {
         return Err(agent.type_error("TypedArray.of: this is not a constructor"));
     }
-    let o = create_from_ctor(agent, this, &[Value::Number(args.len() as f64)])?;
+    let o = create_from_ctor(agent, this, &[Value::Number(args.len() as f64)], true)?;
     for (k, v) in args.iter().enumerate() {
         let key = key_of(agent, k as f64);
         agent.set_prop(o, key, *v, true)?;
@@ -533,6 +568,7 @@ fn at(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsRe
 /// %TypedArray%.prototype.copyWithin (23.2.3.6).
 fn copy_within(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (o, len) = validate(agent, this)?;
+    must_write(agent, o)?;
     let lenf = len as f64;
     let to = relative(agent, arg(args, 0), lenf, 0.0)?;
     let from = relative(agent, arg(args, 1), lenf, 0.0)?;
@@ -642,6 +678,7 @@ fn find_last_index(agent: &mut Agent, this: Value, args: &[Value], _: Option<Obj
 /// %TypedArray%.prototype.fill (23.2.3.9).
 fn fill(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (o, len) = validate(agent, this)?;
+    must_write(agent, o)?;
     let e = data(agent, o).unwrap().elem;
     let v = buffer::to_numeric_for(agent, e, arg(args, 0))?;
     let lenf = len as f64;
@@ -673,7 +710,7 @@ fn filter(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> 
             kept.push(v);
         }
     }
-    let a = species_create(agent, o, &[Value::Number(kept.len() as f64)])?;
+    let a = species_create(agent, o, &[Value::Number(kept.len() as f64)], true)?;
     for (n, v) in kept.into_iter().enumerate() {
         let key = key_of(agent, n as f64);
         agent.set_prop(a, key, v, true)?;
@@ -685,7 +722,7 @@ fn map(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsR
     let (o, len) = validate(agent, this)?;
     let (f, t) = (arg(args, 0), arg(args, 1));
     callback(agent, f, "map")?;
-    let a = species_create(agent, o, &[Value::Number(len as f64)])?;
+    let a = species_create(agent, o, &[Value::Number(len as f64)], true)?;
     for k in 0..len {
         agent.native_step()?;
         let v = get_element(agent, o, k as f64);
@@ -819,6 +856,7 @@ fn reduce_right(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef
 
 fn reverse(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (o, len) = validate(agent, this)?;
+    must_write(agent, o)?;
     let (b, size, off) = {
         let t = data(agent, o).unwrap();
         (t.buffer, t.elem.size(), t.offset)
@@ -835,6 +873,7 @@ fn reverse(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> Js
 /// %TypedArray%.prototype.set (23.2.3.26).
 fn set(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let target = require(agent, this)?;
+    must_write(agent, target)?;
     let off = agent.to_integer_or_infinity(arg(args, 1))?;
     if off < 0.0 {
         return Err(agent.range_error("offset is out of bounds"));
@@ -905,7 +944,7 @@ fn slice(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> J
     let start = relative(agent, arg(args, 0), lenf, 0.0)?;
     let fin = relative(agent, arg(args, 1), lenf, lenf)?;
     let count = (fin - start).max(0.0);
-    let a = species_create(agent, o, &[Value::Number(count)])?;
+    let a = species_create(agent, o, &[Value::Number(count)], true)?;
     if count > 0.0 {
         let Some(len) = length(agent, o) else {
             return Err(agent.type_error("the typed array is detached or out of bounds"));
@@ -1029,6 +1068,7 @@ fn sort(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> Js
     let f = arg(args, 0);
     check_comparefn(agent, f)?;
     let (o, len) = validate(agent, this)?;
+    must_write(agent, o)?;
     let items = sorted(agent, o, len, f)?;
     for (k, v) in items.into_iter().enumerate() {
         if let Some(i) = valid_index(agent, o, k as f64) {
@@ -1101,7 +1141,7 @@ fn subarray(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -
         let fin = relative(agent, end, len, len)?;
         vec![Value::Object(b), Value::Number(begin), Value::Number((fin - start).max(0.0))]
     };
-    Ok(Value::Object(species_create(agent, o, &list)?))
+    Ok(Value::Object(species_create(agent, o, &list, false)?))
 }
 
 fn to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -1134,6 +1174,12 @@ fn syntax_error(agent: &mut Agent, m: &str) -> Value {
 }
 
 /// ValidateUint8Array: `this` must be a Uint8Array.
+fn validate_uint8_write(agent: &mut Agent, v: Value) -> JsResult<ObjRef> {
+    let o = validate_uint8(agent, v)?;
+    must_write(agent, o)?;
+    Ok(o)
+}
+
 fn validate_uint8(agent: &mut Agent, v: Value) -> JsResult<ObjRef> {
     match v {
         Value::Object(o) if data(agent, o).is_some_and(|t| t.elem == Elem::Uint8) => Ok(o),
@@ -1376,7 +1422,7 @@ fn set_from(agent: &mut Agent, into: ObjRef, read: usize, bytes: Vec<u8>, err: O
 }
 
 fn set_from_base64(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let into = validate_uint8(agent, this)?;
+    let into = validate_uint8_write(agent, this)?;
     let s = string_units(agent, arg(args, 0))?;
     let (url, last) = base64_options(agent, arg(args, 1))?;
     let Some(len) = length(agent, into) else {
@@ -1387,7 +1433,7 @@ fn set_from_base64(agent: &mut Agent, this: Value, args: &[Value], _: Option<Obj
 }
 
 fn set_from_hex(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let into = validate_uint8(agent, this)?;
+    let into = validate_uint8_write(agent, this)?;
     let s = string_units(agent, arg(args, 0))?;
     let Some(len) = length(agent, into) else {
         return Err(agent.type_error("the typed array is detached or out of bounds"));

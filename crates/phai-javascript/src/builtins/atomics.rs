@@ -108,6 +108,9 @@ fn value_of_raw(agent: &mut Agent, e: Elem, x: u64) -> Value {
 /// AtomicReadModifyWrite (25.4.3.x): the old value.
 fn read_modify_write(agent: &mut Agent, args: &[Value], op: fn(u64, u64) -> u64) -> JsResult<Value> {
     let (o, len) = validate_integer(agent, arg(args, 0), false)?;
+    if typed::is_immutable(agent, o) {
+        return Err(agent.type_error("Atomics: the typed array's buffer is immutable"));
+    }
     let i = validate_access(agent, len, arg(args, 1))?;
     let e = elem_of(agent, o).0;
     let v = convert(agent, e, arg(args, 2))?;
@@ -146,6 +149,9 @@ fn load(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsRes
 
 fn store(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (o, len) = validate_integer(agent, arg(args, 0), false)?;
+    if typed::is_immutable(agent, o) {
+        return Err(agent.type_error("Atomics: the typed array's buffer is immutable"));
+    }
     let i = validate_access(agent, len, arg(args, 1))?;
     let e = elem_of(agent, o).0;
     let v = convert(agent, e, arg(args, 2))?;
@@ -158,6 +164,9 @@ fn store(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsRe
 
 fn compare_exchange(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (o, len) = validate_integer(agent, arg(args, 0), false)?;
+    if typed::is_immutable(agent, o) {
+        return Err(agent.type_error("Atomics: the typed array's buffer is immutable"));
+    }
     let i = validate_access(agent, len, arg(args, 1))?;
     let e = elem_of(agent, o).0;
     let expected = convert(agent, e, arg(args, 2))?;

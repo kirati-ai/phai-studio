@@ -749,3 +749,15 @@ fn json_raw_and_source() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn immutable_array_buffers() {
+    let cases = [
+        ("var b = new ArrayBuffer(4); new Uint8Array(b).set([1, 2, 3, 4]); var i = b.transferToImmutable(); [b.detached, i.immutable, i.byteLength, new Uint8Array(i).join(), new ArrayBuffer(4).sliceToImmutable(1, 3).byteLength].join()", "true,true,4,1,2,3,4,2"),
+        ("var t = new Uint8Array(new ArrayBuffer(2).transferToImmutable()); var d = Object.getOwnPropertyDescriptor(t, 0); [Reflect.set(t, 0, 5), t[0], d.writable, d.configurable, Reflect.defineProperty(t, 0, { value: 0 }), Reflect.defineProperty(t, 0, { value: 1 })].join()", "false,0,false,false,true,false"),
+        ("var t = new Uint8Array(new ArrayBuffer(2).transferToImmutable()); var r = []; for (var f of [function () { t.fill(1) }, function () { t.set([1]) }, function () { t.sort() }, function () { t.reverse() }, function () { Atomics.store(t, 0, 1) }, function () { new DataView(t.buffer).setInt8(0, 1) }, function () { t.buffer.transfer() }, function () { 'use strict'; t[0] = 1 }]) { try { f(); r.push('ok') } catch (e) { r.push(e.name) } } [r.join(), t.subarray(1).length].join('|')", "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError|1"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}

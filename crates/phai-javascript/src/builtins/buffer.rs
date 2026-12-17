@@ -35,6 +35,14 @@ pub struct BufferData {
     /// A SharedArrayBuffer (25.2): never detached, grows only. One agent has no other thread
     /// to share it with yet, so its bytes are plain ones.
     pub shared: bool,
+    /// An immutable ArrayBuffer (immutable-arraybuffer): its bytes never change; it cannot be
+    /// resized, transferred or detached.
+    pub immutable: bool,
+}
+
+/// IsImmutableBuffer: whether `o` is an immutable ArrayBuffer.
+pub fn is_immutable(agent: &Agent, o: ObjRef) -> bool {
+    buffer(agent, o).is_some_and(|d| d.immutable)
 }
 
 /// A DataView's [[ViewedArrayBuffer]], [[ByteOffset]] and [[ByteLength]] (None: auto, it
@@ -209,10 +217,11 @@ pub fn is_detached(agent: &Agent, o: ObjRef) -> bool {
 /// DetachArrayBuffer (25.1.3.5), for the host (structuredClone's transfer, test262's $262).
 pub fn detach(agent: &mut Agent, v: Value) -> JsResult<()> {
     match v {
-        Value::Object(o) if buffer(agent, o).is_some_and(|b| !b.shared) => {
+        Value::Object(o) if buffer(agent, o).is_some_and(|b| !b.shared && !b.immutable) => {
             buffer_mut(agent, o).bytes = None;
             Ok(())
         }
+        Value::Object(o) if is_immutable(agent, o) => Err(agent.type_error("an immutable ArrayBuffer cannot be detached")),
         _ => Err(agent.type_error("not an ArrayBuffer")),
     }
 }
@@ -333,7 +342,7 @@ fn allocate(agent: &mut Agent, nt: Option<ObjRef>, len: usize, max: Option<usize
             return Err(agent.range_error("ArrayBuffer maxByteLength is too large"));
         }
     }
-    Ok(agent.new_object_of(Some(proto), ObjectKind::ArrayBuffer(BufferData { bytes: Some(bytes), max, shared })))
+    Ok(agent.new_object_of(Some(proto), ObjectKind::ArrayBuffer(BufferData { bytes: Some(bytes), max, shared, immutable: false })))
 }
 
 /// ArrayBuffer (25.1.4.1).
@@ -407,6 +416,9 @@ fn resize(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> 
     let Some(max) = buffer(agent, o).unwrap().max else {
         return Err(agent.type_error("ArrayBuffer.prototype.resize called on a fixed-length ArrayBuffer"));
     };
+    if is_immutable(agent, o) {
+        return Err(agent.type_error("ArrayBuffer.prototype.resize called on an immutable ArrayBuffer"));
+    }
     let n = to_index(agent, arg(args, 0))?;
     if is_detached(agent, o) {
         return Err(agent.type_error("ArrayBuffer.prototype.resize called on a detached ArrayBuffer"));
@@ -465,6 +477,9 @@ fn slice(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> J
     if is_detached(agent, n) {
         return Err(agent.type_error("ArrayBuffer species made a detached ArrayBuffer"));
     }
+    if is_immutable(agent, n) {
+        return Err(agent.type_error("ArrayBuffer species made an immutable ArrayBuffer"));
+    }
     if n == o {
         return Err(agent.type_error("ArrayBuffer species gave back the same ArrayBuffer"));
     }
@@ -483,8 +498,16 @@ fn slice(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> J
     Ok(new)
 }
 
-/// ArrayBufferCopyAndDetach (25.1.3.3): transfer / transferToFixedLength.
-fn copy_and_detach(agent: &mut Agent, this: Value, args: &[Value], keep_resizable: bool) -> JsResult<Value> {
+/// How ArrayBufferCopyAndDetach makes the new buffer.
+#[derive(Clone, Copy, PartialEq)]
+enum Keep {
+    Resizability,
+    FixedLength,
+    Immutable,
+}
+
+/// ArrayBufferCopyAndDetach (25.1.3.3): transfer / transferToFixedLength / transferToImmutable.
+fn copy_and_detach(agent: &mut Agent, this: Value, args: &[Value], keep: Keep) -> JsResult<Value> {
     let o = this_buffer(agent, this, "transfer")?;
     let new_len = match arg(args, 0) {
         Value::Undefined => byte_length(agent, o) as f64,
@@ -493,21 +516,66 @@ fn copy_and_detach(agent: &mut Agent, this: Value, args: &[Value], keep_resizabl
     if is_detached(agent, o) {
         return Err(agent.type_error("ArrayBuffer.prototype.transfer called on a detached ArrayBuffer"));
     }
-    let max = if keep_resizable { buffer(agent, o).unwrap().max } else { None };
+    if is_immutable(agent, o) {
+        return Err(agent.type_error("ArrayBuffer.prototype.transfer called on an immutable ArrayBuffer"));
+    }
+    let max = if keep == Keep::Resizability { buffer(agent, o).unwrap().max } else { None };
     let ab = agent.intrinsics.array_buffer;
     let new_len = if new_len > usize::MAX as f64 { usize::MAX } else { new_len as usize };
     let n = allocate_buffer(agent, Some(ab), new_len, max)?;
     let old = buffer_mut(agent, o).bytes.take().unwrap_or_default();
     let count = old.len().min(new_len);
-    buffer_mut(agent, n).bytes.as_mut().unwrap()[..count].copy_from_slice(&old[..count]);
+    let nb = buffer_mut(agent, n);
+    nb.bytes.as_mut().unwrap()[..count].copy_from_slice(&old[..count]);
+    nb.immutable = keep == Keep::Immutable;
     Ok(Value::Object(n))
 }
 
 fn transfer(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    copy_and_detach(agent, this, args, true)
+    copy_and_detach(agent, this, args, Keep::Resizability)
 }
 fn transfer_to_fixed_length(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    copy_and_detach(agent, this, args, false)
+    copy_and_detach(agent, this, args, Keep::FixedLength)
+}
+fn transfer_to_immutable(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    copy_and_detach(agent, this, args, Keep::Immutable)
+}
+
+/// get ArrayBuffer.prototype.immutable.
+fn get_immutable(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = this_buffer(agent, this, "immutable")?;
+    Ok(Value::Bool(is_immutable(agent, o)))
+}
+
+/// ArrayBuffer.prototype.sliceToImmutable (start, end): a new immutable buffer of a copy.
+fn slice_to_immutable(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = this_buffer(agent, this, "sliceToImmutable")?;
+    if is_detached(agent, o) {
+        return Err(agent.type_error("ArrayBuffer.prototype.sliceToImmutable called on a detached ArrayBuffer"));
+    }
+    let len = byte_length(agent, o) as f64;
+    // ResolveBounds.
+    let rel = |r: f64| if r < 0.0 { (len + r).max(0.0) } else { r.min(len) };
+    let first = rel(agent.to_integer_or_infinity(arg(args, 0))?);
+    let fin = match arg(args, 1) {
+        Value::Undefined => len,
+        v => rel(agent.to_integer_or_infinity(v)?),
+    };
+    let new_len = (fin - first).max(0.0);
+    if is_detached(agent, o) {
+        return Err(agent.type_error("ArrayBuffer.prototype.sliceToImmutable: the ArrayBuffer was detached"));
+    }
+    if (byte_length(agent, o) as f64) < fin {
+        return Err(agent.range_error("ArrayBuffer.prototype.sliceToImmutable: the ArrayBuffer shrank"));
+    }
+    let ab = agent.intrinsics.array_buffer;
+    let n = allocate_buffer(agent, Some(ab), new_len as usize, None)?;
+    let (a, b) = (first as usize, first as usize + new_len as usize);
+    let from: Vec<u8> = buffer(agent, o).unwrap().bytes.as_ref().unwrap()[a..b].to_vec();
+    let nb = buffer_mut(agent, n);
+    nb.bytes.as_mut().unwrap().copy_from_slice(&from);
+    nb.immutable = true;
+    Ok(Value::Object(n))
 }
 
 // ---------------------------------------------------------------------------- DataView
@@ -613,6 +681,12 @@ fn view_byte_offset(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRe
 /// GetViewValue (25.3.1.5) and SetViewValue (25.3.1.6).
 fn view_access(agent: &mut Agent, this: Value, args: &[Value], e: Elem, set: bool) -> JsResult<Value> {
     let o = this_view(agent, this, if set { "setValue" } else { "getValue" })?;
+    if set {
+        let b = view(agent, o).unwrap().buffer;
+        if is_immutable(agent, b) {
+            return Err(agent.type_error("DataView: the buffer is immutable"));
+        }
+    }
     let index = to_index(agent, arg(args, 0))?;
     let value = if set { Some(to_numeric_for(agent, e, arg(args, 1))?) } else { None };
     let little = agent.to_boolean(arg(args, if set { 2 } else { 1 }));
@@ -695,6 +769,7 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     for (name, f) in [
         ("byteLength", get_byte_length as NativeFn),
         ("detached", get_detached),
+        ("immutable", get_immutable),
         ("maxByteLength", get_max_byte_length),
         ("resizable", get_resizable),
     ] {
@@ -705,6 +780,8 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
         ("slice", slice, 2),
         ("transfer", transfer, 0),
         ("transferToFixedLength", transfer_to_fixed_length, 0),
+        ("transferToImmutable", transfer_to_immutable, 0),
+        ("sliceToImmutable", slice_to_immutable, 2),
     ] {
         agent.define_builtin(abp, name, f, len);
     }

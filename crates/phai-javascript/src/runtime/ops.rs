@@ -453,6 +453,10 @@ impl Agent {
             }
             // 10.4.5.5: a typed array's numeric key is its element, never the chain's.
             if let Some(idx) = crate::builtins::typed::numeric_key(self, at, key) {
+                // An immutable buffer refuses every assignment to a numeric key.
+                if crate::builtins::typed::is_immutable(self, at) {
+                    return Ok(false);
+                }
                 if matches!(receiver, Value::Object(r) if r == at) {
                     crate::builtins::typed::set_element(self, at, idx, v)?;
                     return Ok(true);
