@@ -757,6 +757,44 @@ fn error_stack_set(agent: &mut Agent, this: Value, args: &[Value], _: Option<Obj
     iterator::setter_ignoring_proto(agent, this, home, ks, v)
 }
 
+/// %AsyncIteratorPrototype%[@@asyncDispose] (27.1.5.x): awaits this.return(), if any; the
+/// promise fulfils with undefined whatever return gave.
+fn async_iterator_dispose(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let pc = Value::Object(agent.intrinsics.promise);
+    let cap = agent.new_promise_capability(pc)?;
+    let started = (|| {
+        let kr = agent.heap.key("return");
+        let ret = agent.get_v(this, kr)?;
+        if ret.is_nullish() {
+            return Ok(None);
+        }
+        if !agent.is_callable(ret) {
+            return Err(agent.type_error("Iterator return is not a function"));
+        }
+        let result = agent.call(ret, this, &[])?;
+        Ok(Some(agent.promise_resolve_intrinsic(result)?))
+    })();
+    match started {
+        Ok(None) => {
+            agent.call(cap.1, Value::Undefined, &[Value::Undefined])?;
+        }
+        Ok(Some(p)) => {
+            fn to_undefined(_: &mut Agent, _: ObjRef, _: Value, _: &[Value]) -> JsResult<Value> {
+                Ok(Value::Undefined)
+            }
+            let f = agent.new_closure(to_undefined, Vec::new(), 1);
+            agent.perform_promise_then(p, promise::ReactionHandler::Js(Value::Object(f)), promise::ReactionHandler::Empty, Some(cap));
+        }
+        Err(e) => {
+            if agent.vm.aborting {
+                return Err(e);
+            }
+            agent.call(cap.2, Value::Undefined, &[e])?;
+        }
+    }
+    Ok(cap.0)
+}
+
 /// Function.prototype.bind (20.2.3.2).
 /// Function.prototype[@@hasInstance] (20.2.3.6): OrdinaryHasInstance(this, V).
 fn function_proto_has_instance(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -871,6 +909,9 @@ pub fn install(agent: &mut Agent) {
     let agp = agent.new_object_of(Some(aip), ObjectKind::Ordinary);
     agent.intrinsics.async_iterator_prototype = aip;
     promise::install_async_from_sync(agent, aip);
+    let ad = agent.new_native_function(async_iterator_dispose, "[Symbol.asyncDispose]", 0, false);
+    let kad = PropertyKey::Symbol(agent.symbols.async_dispose);
+    agent.heap.own_put(aip, kad, wc, PropValue::Data(Value::Object(ad)));
     agent.intrinsics.async_generator_function_prototype = agfp;
     agent.intrinsics.async_generator_prototype = agp;
     let f = agent.new_native_function(return_this, "[Symbol.asyncIterator]", 0, false);

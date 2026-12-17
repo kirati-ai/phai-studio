@@ -735,3 +735,17 @@ fn promise_keyed_combinators() {
     a.run_jobs();
     assert_eq!(run_in(&mut a, "out.join()"), "TypeError,true,1,2,3,rejected,no");
 }
+
+#[test]
+fn json_raw_and_source() {
+    let cases = [
+        ("var r = JSON.rawJSON('1e1000'); [JSON.isRawJSON(r), JSON.isRawJSON({}), Object.isFrozen(r), Object.getPrototypeOf(r), JSON.stringify({ n: r, s: [JSON.rawJSON('\"x\"')] })].join('|')", "true|false|true||{\"n\":1e1000,\"s\":[\"x\"]}"),
+        ("var r = []; for (var t of ['', ' 1', '{}', '[1]', 'x']) { try { JSON.rawJSON(t) } catch (e) { r.push(e.name) } } r.join()", "SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError"),
+        ("var seen = []; JSON.parse('{\"a\": 1.0, \"b\": [ -0, \"x\" ], \"a\": 2e0}', function (k, v, c) { seen.push(k + '=' + c.source); return v }); seen.join(' ')", "a=2e0 0=-0 1=\"x\" b=undefined =undefined"),
+        ("var seen = []; JSON.parse('[1, 2]', function (k, v, c) { if (k === '0') this[1] = 3; seen.push(k + '=' + c.source); return v }); seen.join(' ')", "0=1 1=undefined =undefined"),
+        ("var deep = '['.repeat(100000) + ']'.repeat(100000); var r; try { JSON.parse(deep, function (k, v) { return v }) } catch (e) { r = e.name } r", "RangeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}

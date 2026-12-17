@@ -146,6 +146,8 @@ pub enum ObjectKind {
     /// An Iterator Helper (27.1.2.1) and a wrapped iterator of Iterator.from ([[Iterated]]).
     IteratorHelper(Box<crate::builtins::iterator::Helper>),
     IterWrap(ObjRef),
+    /// What JSON.rawJSON makes ([[IsRawJSON]]): a frozen null-prototype object.
+    RawJSON,
     /// ArrayBuffer (25.1), DataView (25.3), and an Integer-Indexed exotic object (10.4.5).
     ArrayBuffer(crate::builtins::buffer::BufferData),
     DataView(crate::builtins::buffer::ViewData),

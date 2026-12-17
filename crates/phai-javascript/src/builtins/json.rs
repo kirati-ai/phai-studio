@@ -9,7 +9,7 @@
 //!
 //! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). MIT licensed.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::ObjRef;
@@ -197,9 +197,38 @@ impl Parser<'_> {
     }
 }
 
+/// A JSON Parse Record (json-parse-with-source): the value parsed at a place, the span of
+/// its source if it is a primitive, and the records of its elements or entries. Kept in a
+/// flat arena (`Records`), so text nested a million deep is not a million-deep Rust tree.
+struct Record {
+    value: Value,
+    src: Option<(usize, usize)>,
+    elements: Vec<usize>,
+    /// The last record for each key (a repeated key's later value wins, as in the object).
+    entries: HashMap<PropertyKey, usize>,
+}
+
+#[derive(Default)]
+struct Records(Vec<Record>);
+
+impl Records {
+    fn add(&mut self, value: Value, src: Option<(usize, usize)>) -> usize {
+        self.0.push(Record { value, src, elements: Vec::new(), entries: HashMap::new() });
+        self.0.len() - 1
+    }
+}
+
 fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
+    parse_text_with(agent, s, None)
+}
+
+/// Parses `s`; with `records`, also the parse records (the root is the last one added).
+fn parse_text_with(agent: &mut Agent, s: &[u16], mut records: Option<&mut Records>) -> JsResult<Value> {
     let mut p = Parser { s, i: 0 };
     let mut open: Vec<Open> = Vec::new();
+    // The records of what is open, beside `open`; `cur` is the value just completed.
+    let mut open_recs: Vec<usize> = Vec::new();
+    let mut cur: usize = 0;
     macro_rules! fail {
         ($what:expr) => {
             return Err(syntax_error(agent, $what, p.i))
@@ -223,11 +252,15 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
     'value: loop {
         agent.native_step()?;
         p.ws();
+        let start = p.i;
         let mut v = match p.peek().map(|c| c as u8) {
             Some(b'{') => {
                 p.i += 1;
                 let o = agent.new_plain_object();
                 p.ws();
+                if let Some(r) = records.as_deref_mut() {
+                    cur = r.add(Value::Object(o), None);
+                }
                 if p.eat(b'}') {
                     Value::Object(o)
                 } else {
@@ -236,6 +269,7 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
                     }
                     let k = key!();
                     open.push(Open::Object(o, k));
+                    open_recs.push(cur);
                     continue 'value;
                 }
             }
@@ -243,10 +277,14 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
                 p.i += 1;
                 let a = agent.array_create(0.0, None)?;
                 p.ws();
+                if let Some(r) = records.as_deref_mut() {
+                    cur = r.add(Value::Object(a), None);
+                }
                 if p.eat(b']') {
                     Value::Object(a)
                 } else {
                     open.push(Open::Array(a, 0));
+                    open_recs.push(cur);
                     continue 'value;
                 }
             }
@@ -267,6 +305,9 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
             None => fail!("unexpected end of text"),
             _ => fail!("unexpected character"),
         };
+        if let (Some(r), false) = (records.as_deref_mut(), matches!(v, Value::Object(_))) {
+            cur = r.add(v, Some((start, p.i)));
+        }
         // The value is complete: put it into what is open, closing what ends here.
         loop {
             match open.last_mut() {
@@ -280,6 +321,9 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
                 Some(Open::Object(o, k)) => {
                     let (o, k) = (*o, *k);
                     agent.create_data_property(o, k, v)?;
+                    if let (Some(r), Some(&parent)) = (records.as_deref_mut(), open_recs.last()) {
+                        r.0[parent].entries.insert(k, cur);
+                    }
                     p.ws();
                     if p.eat(b',') {
                         p.ws();
@@ -296,12 +340,16 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
                         fail!("expected ',' or '}'");
                     }
                     open.pop();
+                    cur = open_recs.pop().unwrap_or(0);
                     v = Value::Object(o);
                 }
                 Some(Open::Array(a, i)) => {
                     let (a, at) = (*a, *i);
                     *i += 1;
                     agent.create_data_property(a, PropertyKey::Index(at), v)?;
+                    if let (Some(r), Some(&parent)) = (records.as_deref_mut(), open_recs.last()) {
+                        r.0[parent].elements.push(cur);
+                    }
                     p.ws();
                     if p.eat(b',') {
                         continue 'value;
@@ -310,6 +358,7 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
                         fail!("expected ',' or ']'");
                     }
                     open.pop();
+                    cur = open_recs.pop().unwrap_or(0);
                     v = Value::Object(a);
                 }
             }
@@ -317,10 +366,21 @@ fn parse_text(agent: &mut Agent, s: &[u16]) -> JsResult<Value> {
     }
 }
 
-/// InternalizeJSONProperty (25.5.1.1).
-fn internalize(agent: &mut Agent, holder: ObjRef, name: PropertyKey, reviver: Value) -> JsResult<Value> {
+/// InternalizeJSONProperty (25.5.1.1, with json-parse-with-source): the reviver's third
+/// argument is a context, with the source text of a primitive the reviver has not replaced.
+fn internalize(agent: &mut Agent, holder: ObjRef, name: PropertyKey, reviver: Value, text: &[u16], recs: &Records, rec: Option<usize>) -> JsResult<Value> {
     agent.check_native_stack()?;
     let val = agent.get_prop(holder, name)?;
+    let op = agent.intrinsics.object_prototype;
+    let context = agent.new_object(Some(op));
+    let rec = rec.filter(|&r| agent.same_value(recs.0[r].value, val));
+    if let Some(r) = rec {
+        if let (Some((a, b)), false) = (recs.0[r].src, matches!(val, Value::Object(_))) {
+            let src = agent.heap.alloc_units(&text[a..b]);
+            let ks = agent.heap.key("source");
+            agent.create_data_property_or_throw(context, ks, Value::String(src))?;
+        }
+    }
     if let Value::Object(o) = val {
         let keys: Vec<PropertyKey> = if super::array::is_array(agent, val)? {
             let len = agent.length_of_array_like(o)?;
@@ -335,9 +395,16 @@ fn internalize(agent: &mut Agent, holder: ObjRef, name: PropertyKey, reviver: Va
         } else {
             enumerable_own_keys(agent, o)?
         };
-        for k in keys {
+        for (i, k) in keys.into_iter().enumerate() {
             agent.native_step()?;
-            let e = internalize(agent, o, k, reviver)?;
+            let child = rec.and_then(|r| {
+                let r = &recs.0[r];
+                match k {
+                    _ if !r.elements.is_empty() => r.elements.get(i).copied(),
+                    k => r.entries.get(&k).copied(),
+                }
+            });
+            let e = internalize(agent, o, k, reviver, text, recs, child)?;
             if e.is_undefined() {
                 agent.delete(o, k)?;
             } else {
@@ -346,23 +413,51 @@ fn internalize(agent: &mut Agent, holder: ObjRef, name: PropertyKey, reviver: Va
         }
     }
     let nv = agent.heap.key_to_value(name);
-    agent.call(reviver, Value::Object(holder), &[nv, val])
+    agent.call(reviver, Value::Object(holder), &[nv, val, Value::Object(context)])
 }
 
 /// JSON.parse (25.5.1).
 fn parse(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let s = agent.to_string(arg(args, 0))?;
     let units = agent.heap.units_of(s).to_vec();
-    let v = parse_text(agent, &units)?;
     let reviver = arg(args, 1);
     if !agent.is_callable(reviver) {
-        return Ok(v);
+        return parse_text(agent, &units);
     }
+    let mut recs = Records::default();
+    let v = parse_text_with(agent, &units, Some(&mut recs))?;
     let root = agent.new_plain_object();
     let empty = agent.names.empty;
     let k = agent.to_property_key(Value::String(empty))?;
     agent.create_data_property_or_throw(root, k, v)?;
-    internalize(agent, root, k, reviver)
+    // The root's record is the first added: the root starts the text.
+    let top = (!recs.0.is_empty()).then_some(0);
+    internalize(agent, root, k, reviver, &units, &recs, top)
+}
+
+/// JSON.rawJSON (text): a frozen null-prototype object whose "rawJSON" is the text of one
+/// JSON primitive, written as it is by stringify.
+fn raw_json(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let s = agent.to_string(arg(args, 0))?;
+    let units = agent.heap.units_of(s).to_vec();
+    let edge = |c: Option<&u16>| matches!(c, None | Some(0x09 | 0x0A | 0x0D | 0x20));
+    if edge(units.first()) || edge(units.last()) {
+        return Err(agent.syntax_error("JSON.rawJSON: the text is empty or starts or ends with white space"));
+    }
+    if matches!(units[0], 0x7B | 0x5B) {
+        return Err(agent.syntax_error("JSON.rawJSON: the text must be a primitive, not an object or array"));
+    }
+    parse_text(agent, &units)?;
+    let o = agent.new_object_of(None, ObjectKind::RawJSON);
+    let kr = agent.heap.key("rawJSON");
+    agent.create_data_property_or_throw(o, kr, Value::String(s))?;
+    agent.set_integrity_level(o, true)?;
+    Ok(Value::Object(o))
+}
+
+/// JSON.isRawJSON (O).
+fn is_raw_json(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(Value::Bool(matches!(arg(args, 0), Value::Object(o) if matches!(agent.heap.obj(o).kind, ObjectKind::RawJSON))))
 }
 
 // ---------------------------------------------------------------------------- stringify
@@ -397,6 +492,13 @@ fn serialize_property(agent: &mut Agent, st: &mut State, key: PropertyKey, holde
         value = agent.call(r, Value::Object(holder), &[kv, value])?;
     }
     if let Value::Object(o) = value {
+        if matches!(agent.heap.obj(o).kind, ObjectKind::RawJSON) {
+            let kr = agent.heap.key("rawJSON");
+            let raw = agent.get_prop(o, kr)?;
+            let r = agent.to_string(raw)?;
+            out.extend(agent.heap.units_of(r).iter());
+            return Ok(true);
+        }
         match agent.heap.obj(o).kind {
             ObjectKind::Primitive(Value::Number(_)) => value = Value::Number(agent.to_number(value)?),
             ObjectKind::Primitive(Value::String(_)) => value = Value::String(agent.to_string(value)?),
@@ -584,6 +686,8 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     let json = agent.new_plain_object();
     agent.define_builtin(json, "parse", parse as NativeFn, 2);
     agent.define_builtin(json, "stringify", stringify, 3);
+    agent.define_builtin(json, "rawJSON", raw_json, 1);
+    agent.define_builtin(json, "isRawJSON", is_raw_json, 1);
     let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
     let t = agent.string("JSON");
     agent.heap.own_put(json, tag, Attrs::data(false, false, true), PropValue::Data(t));
