@@ -61,12 +61,33 @@ pub(crate) fn is_array(agent: &mut Agent, v: Value) -> JsResult<bool> {
 }
 
 /// GetPrototypeFromConstructor (10.1.14): `new_target.prototype`, or `default` if not an object.
+/// The one copy every constructor uses.
 pub(crate) fn proto_from_ctor(agent: &mut Agent, new_target: Option<ObjRef>, default: ObjRef) -> JsResult<ObjRef> {
     let Some(nt) = new_target else { return Ok(default) };
     let kp = agent.names.prototype;
     match agent.get_prop(nt, kp)? {
         Value::Object(p) => Ok(p),
-        _ => Ok(default),
+        _ => {
+            // The default comes from GetFunctionRealm (7.3.24): one realm, but its errors stand.
+            get_function_realm(agent, nt)?;
+            Ok(default)
+        }
+    }
+}
+
+/// GetFunctionRealm (7.3.24): there is one realm, so only its TypeError for a revoked proxy
+/// (through bound functions and proxies, as many levels as they go) is observable.
+pub(crate) fn get_function_realm(agent: &mut Agent, mut f: ObjRef) -> JsResult<()> {
+    loop {
+        agent.native_step()?;
+        match &agent.heap.obj(f).kind {
+            ObjectKind::BoundFunction(b) => f = b.target,
+            ObjectKind::Proxy(p) => match p.target {
+                Some(t) => f = t,
+                None => return Err(agent.type_error("Cannot get the realm of a revoked Proxy")),
+            },
+            _ => return Ok(()),
+        }
     }
 }
 

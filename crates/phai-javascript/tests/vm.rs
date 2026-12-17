@@ -660,3 +660,32 @@ fn weak_collections_follow_the_collector() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn disposable_stacks() {
+    let cases = [
+        ("var log = []; var s = new DisposableStack(); s.defer(function () { log.push('a') }); s.adopt(1, function (v) { log.push('b' + v) }); s.use({ [Symbol.dispose]() { log.push('c') } }); s.use(null); s.dispose(); s.dispose(); [log.join(), s.disposed].join()", "c,b1,a,true"),
+        ("var s = new DisposableStack(); s.defer(function () { throw 1 }); s.defer(function () { throw 2 }); try { s.dispose() } catch (e) { [e.name, e.error, e.suppressed, e instanceof Error].join() }", "SuppressedError,1,2,true"),
+        ("var s = new DisposableStack(); var m = s.move(); var r; try { s.defer(function () {}) } catch (e) { r = e.name } [r, m.disposed, s.disposed, new SuppressedError(1, 2, 'x').message].join()", "ReferenceError,false,true,x"),
+        ("var log = []; var s = new AsyncDisposableStack(); s.use({ [Symbol.asyncDispose]() { log.push('x'); return Promise.resolve() } }); s.defer(function () { log.push('y') }); s.disposeAsync().then(function () { log.push('done') }); log.push('sync'); var out; Promise.resolve().then(function () {}).then(function () {}).then(function () {}).then(function () { out = log.join() }); 0", "0"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+    let mut a = Agent::new();
+    run_in(&mut a, "var log = []; var s = new AsyncDisposableStack(); s.use({ [Symbol.asyncDispose]() { log.push('x'); return Promise.resolve() } }); s.defer(function () { log.push('y') }); s.disposeAsync().then(function () { log.push('done') }); log.push('sync'); 0");
+    a.run_jobs();
+    assert_eq!(run_in(&mut a, "log.join()"), "y,sync,x,done");
+}
+
+#[test]
+fn uint8array_base64_and_hex() {
+    let cases = [
+        ("var u = new Uint8Array([72, 105, 33, 255]); [u.toBase64(), u.toBase64({ alphabet: 'base64url', omitPadding: true }), u.toHex(), Uint8Array.fromBase64('SGkh/w==').join(' '), Uint8Array.fromHex('00ff').join(' ')].join('|')", "SGkh/w==|SGkh_w|486921ff|72 105 33 255|0 255"),
+        ("var t = new Uint8Array(4); var r = t.setFromBase64('SGkh SGkh'); var h = new Uint8Array(1); var q = h.setFromHex('abcd'); [r.read, r.written, t.join(' '), q.read, q.written, h[0]].join()", "4,3,72 105 33 0,2,1,171"),
+        ("var r = []; for (var f of [function () { return Uint8Array.fromBase64('SGk') }, function () { Uint8Array.fromBase64('SGk', { lastChunkHandling: 'strict' }) }, function () { Uint8Array.fromHex('0') }, function () { Uint8Array.fromBase64(1) }, function () { new Int8Array(1).toHex() }]) { try { r.push(f().length) } catch (e) { r.push(e.name) } } r.join()", "2,SyntaxError,SyntaxError,TypeError,TypeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}

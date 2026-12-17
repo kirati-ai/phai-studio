@@ -1127,6 +1127,316 @@ fn to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRe
     Ok(Value::String(agent.heap.alloc_units(&out)))
 }
 
+// ---------------------------------------------------------------------------- base64 and hex (ES2026)
+
+fn syntax_error(agent: &mut Agent, m: &str) -> Value {
+    agent.syntax_error(m)
+}
+
+/// ValidateUint8Array: `this` must be a Uint8Array.
+fn validate_uint8(agent: &mut Agent, v: Value) -> JsResult<ObjRef> {
+    match v {
+        Value::Object(o) if data(agent, o).is_some_and(|t| t.elem == Elem::Uint8) => Ok(o),
+        _ => Err(agent.type_error("not a Uint8Array")),
+    }
+}
+
+/// GetOptionsObject: undefined is no options; anything but an object is a TypeError.
+fn options(agent: &mut Agent, v: Value) -> JsResult<Option<ObjRef>> {
+    match v {
+        Value::Undefined => Ok(None),
+        Value::Object(o) => Ok(Some(o)),
+        _ => Err(agent.type_error("options must be an object")),
+    }
+}
+
+fn option(agent: &mut Agent, opts: Option<ObjRef>, name: &str) -> JsResult<Value> {
+    match opts {
+        Some(o) => {
+            let k = agent.heap.key(name);
+            agent.get_prop(o, k)
+        }
+        None => Ok(Value::Undefined),
+    }
+}
+
+/// One of `allowed` (exactly that string), or the first when undefined.
+fn option_text(agent: &mut Agent, v: Value, allowed: &[&str], what: &str) -> JsResult<usize> {
+    if v.is_undefined() {
+        return Ok(0);
+    }
+    if let Value::String(s) = v {
+        let t = agent.heap.to_rust_string(s);
+        if let Some(i) = allowed.iter().position(|a| *a == t) {
+            return Ok(i);
+        }
+    }
+    Err(agent.type_error(&format!("{what} must be one of {}", allowed.join(", "))))
+}
+
+fn string_units(agent: &mut Agent, v: Value) -> JsResult<Vec<u16>> {
+    match v {
+        Value::String(s) => Ok(agent.heap.units_of(s).to_vec()),
+        _ => Err(agent.type_error("the argument must be a string")),
+    }
+}
+
+/// The bytes of a Uint8Array now (GetUint8ArrayBytes).
+fn uint8_bytes(agent: &mut Agent, o: ObjRef) -> JsResult<Vec<u8>> {
+    let Some(len) = length(agent, o) else {
+        return Err(agent.type_error("the typed array is detached or out of bounds"));
+    };
+    let t = data(agent, o).unwrap();
+    let (b, off) = (t.buffer, t.offset);
+    Ok(buffer::buffer(agent, b).unwrap().bytes.as_ref().unwrap()[off..off + len].to_vec())
+}
+
+fn b64_value(c: u16) -> Option<u32> {
+    Some(match c {
+        0x41..=0x5A => c as u32 - 0x41,
+        0x61..=0x7A => c as u32 - 0x61 + 26,
+        0x30..=0x39 => c as u32 - 0x30 + 52,
+        0x2B => 62,
+        0x2F => 63,
+        _ => return None,
+    })
+}
+
+fn decode_chunk(chunk: &[u16]) -> [u8; 3] {
+    let n = chunk.iter().fold(0u32, |acc, &c| (acc << 6) | b64_value(c).unwrap());
+    [(n >> 16) as u8, (n >> 8) as u8, n as u8]
+}
+
+/// DecodeFinalBase64Chunk: None when extra bits are set and must not be.
+fn decode_final(chunk: &[u16], strict: bool) -> Option<Vec<u8>> {
+    let mut c = chunk.to_vec();
+    let n = c.len();
+    while c.len() < 4 {
+        c.push(b'A' as u16);
+    }
+    let b = decode_chunk(&c);
+    if strict && b[n - 1] != 0 {
+        return None;
+    }
+    Some(b[..n - 1].to_vec())
+}
+
+fn skip_ws(s: &[u16], mut i: usize) -> usize {
+    while i < s.len() && matches!(s[i], 0x09 | 0x0A | 0x0C | 0x0D | 0x20) {
+        i += 1;
+    }
+    i
+}
+
+/// FromBase64: (read, bytes, error). `last`: 0 loose, 1 strict, 2 stop-before-partial.
+fn from_base64(s: &[u16], url: bool, last: usize, max: usize) -> (usize, Vec<u8>, Option<&'static str>) {
+    const BAD: Option<&str> = Some("invalid base64 string");
+    let mut bytes = Vec::new();
+    if max == 0 {
+        return (0, bytes, None);
+    }
+    let (mut read, mut chunk, mut i) = (0usize, Vec::<u16>::with_capacity(4), 0usize);
+    loop {
+        i = skip_ws(s, i);
+        if i == s.len() {
+            if !chunk.is_empty() {
+                match last {
+                    2 => return (read, bytes, None),
+                    0 if chunk.len() == 1 => return (read, bytes, BAD),
+                    0 => bytes.extend(decode_final(&chunk, false).unwrap()),
+                    _ => return (read, bytes, BAD),
+                }
+            }
+            return (s.len(), bytes, None);
+        }
+        let mut c = s[i];
+        i += 1;
+        if c == b'=' as u16 {
+            if chunk.len() < 2 {
+                return (read, bytes, BAD);
+            }
+            i = skip_ws(s, i);
+            if chunk.len() == 2 {
+                if i == s.len() {
+                    return (read, bytes, if last == 2 { None } else { BAD });
+                }
+                if s[i] == b'=' as u16 {
+                    i = skip_ws(s, i + 1);
+                }
+            }
+            if i < s.len() {
+                return (read, bytes, BAD);
+            }
+            match decode_final(&chunk, last == 1) {
+                Some(b) => bytes.extend(b),
+                None => return (read, bytes, BAD),
+            }
+            return (s.len(), bytes, None);
+        }
+        if url {
+            if c == b'+' as u16 || c == b'/' as u16 {
+                return (read, bytes, BAD);
+            }
+            if c == b'-' as u16 {
+                c = b'+' as u16;
+            } else if c == b'_' as u16 {
+                c = b'/' as u16;
+            }
+        }
+        if b64_value(c).is_none() {
+            return (read, bytes, BAD);
+        }
+        let remaining = max - bytes.len();
+        if (remaining == 1 && chunk.len() == 2) || (remaining == 2 && chunk.len() == 3) {
+            return (read, bytes, None);
+        }
+        chunk.push(c);
+        if chunk.len() == 4 {
+            bytes.extend(decode_chunk(&chunk));
+            chunk.clear();
+            read = i;
+            if bytes.len() == max {
+                return (read, bytes, None);
+            }
+        }
+    }
+}
+
+/// FromHex: (read, bytes, error).
+fn from_hex(s: &[u16], max: usize) -> (usize, Vec<u8>, Option<&'static str>) {
+    let mut bytes = Vec::new();
+    if s.len() % 2 != 0 {
+        return (0, bytes, Some("a hex string must have an even length"));
+    }
+    let hex = |c: u16| (c < 128).then(|| (c as u8 as char).to_digit(16)).flatten();
+    let mut read = 0;
+    while read < s.len() && bytes.len() < max {
+        let (Some(a), Some(b)) = (hex(s[read]), hex(s[read + 1])) else {
+            return (read, bytes, Some("invalid hex string"));
+        };
+        read += 2;
+        bytes.push((a * 16 + b) as u8);
+    }
+    (read, bytes, None)
+}
+
+fn new_uint8(agent: &mut Agent, bytes: &[u8]) -> JsResult<Value> {
+    let i = kind_index(Elem::Uint8);
+    let proto = agent.intrinsics.typed_protos[i];
+    let o = allocate(agent, Elem::Uint8, proto, bytes.len() as f64)?;
+    let b = data(agent, o).unwrap().buffer;
+    buffer::buffer_mut(agent, b).bytes.as_mut().unwrap().copy_from_slice(bytes);
+    Ok(Value::Object(o))
+}
+
+/// The alphabet and lastChunkHandling options, read in the spec's order.
+fn base64_options(agent: &mut Agent, v: Value) -> JsResult<(bool, usize)> {
+    let opts = options(agent, v)?;
+    let a = option(agent, opts, "alphabet")?;
+    let url = option_text(agent, a, &["base64", "base64url"], "alphabet")? == 1;
+    let l = option(agent, opts, "lastChunkHandling")?;
+    let last = option_text(agent, l, &["loose", "strict", "stop-before-partial"], "lastChunkHandling")?;
+    Ok((url, last))
+}
+
+fn from_base64_fn(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let s = string_units(agent, arg(args, 0))?;
+    let (url, last) = base64_options(agent, arg(args, 1))?;
+    let (_, bytes, err) = from_base64(&s, url, last, usize::MAX);
+    if let Some(m) = err {
+        return Err(syntax_error(agent, m));
+    }
+    new_uint8(agent, &bytes)
+}
+
+fn from_hex_fn(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let s = string_units(agent, arg(args, 0))?;
+    let (_, bytes, err) = from_hex(&s, usize::MAX);
+    if let Some(m) = err {
+        return Err(syntax_error(agent, m));
+    }
+    new_uint8(agent, &bytes)
+}
+
+/// Writes what was decoded, then throws the error if there was one, else { read, written }.
+fn set_from(agent: &mut Agent, into: ObjRef, read: usize, bytes: Vec<u8>, err: Option<&str>) -> JsResult<Value> {
+    let (b, off) = {
+        let t = data(agent, into).unwrap();
+        (t.buffer, t.offset)
+    };
+    buffer::buffer_mut(agent, b).bytes.as_mut().unwrap()[off..off + bytes.len()].copy_from_slice(&bytes);
+    if let Some(m) = err {
+        return Err(syntax_error(agent, m));
+    }
+    let r = agent.new_plain_object();
+    let (kr, kw) = (agent.heap.key("read"), agent.heap.key("written"));
+    agent.create_data_property_or_throw(r, kr, Value::Number(read as f64))?;
+    agent.create_data_property_or_throw(r, kw, Value::Number(bytes.len() as f64))?;
+    Ok(Value::Object(r))
+}
+
+fn set_from_base64(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let into = validate_uint8(agent, this)?;
+    let s = string_units(agent, arg(args, 0))?;
+    let (url, last) = base64_options(agent, arg(args, 1))?;
+    let Some(len) = length(agent, into) else {
+        return Err(agent.type_error("the typed array is detached or out of bounds"));
+    };
+    let (read, bytes, err) = from_base64(&s, url, last, len);
+    set_from(agent, into, read, bytes, err)
+}
+
+fn set_from_hex(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let into = validate_uint8(agent, this)?;
+    let s = string_units(agent, arg(args, 0))?;
+    let Some(len) = length(agent, into) else {
+        return Err(agent.type_error("the typed array is detached or out of bounds"));
+    };
+    let (read, bytes, err) = from_hex(&s, len);
+    set_from(agent, into, read, bytes, err)
+}
+
+fn to_base64(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = validate_uint8(agent, this)?;
+    let opts = options(agent, arg(args, 0))?;
+    let a = option(agent, opts, "alphabet")?;
+    let url = option_text(agent, a, &["base64", "base64url"], "alphabet")? == 1;
+    let p = option(agent, opts, "omitPadding")?;
+    let omit = agent.to_boolean(p);
+    let bytes = uint8_bytes(agent, o)?;
+    let table: &[u8; 64] = if url {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    } else {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    };
+    let mut out: Vec<u16> = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let chars = c.len() + 1;
+        for k in 0..4 {
+            if k < chars {
+                out.push(table[(n >> (18 - 6 * k) & 63) as usize] as u16);
+            } else if !omit {
+                out.push(b'=' as u16);
+            }
+        }
+    }
+    if out.len() > crate::runtime::string::MAX_STRING_LENGTH {
+        return Err(agent.range_error("Invalid string length"));
+    }
+    Ok(Value::String(agent.heap.alloc_units(&out)))
+}
+
+fn to_hex(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = validate_uint8(agent, this)?;
+    let bytes = uint8_bytes(agent, o)?;
+    if bytes.len() * 2 > crate::runtime::string::MAX_STRING_LENGTH {
+        return Err(agent.range_error("Invalid string length"));
+    }
+    let out: Vec<u16> = bytes.iter().flat_map(|b| format!("{b:02x}").encode_utf16().collect::<Vec<_>>()).collect();
+    Ok(Value::String(agent.heap.alloc_units(&out)))
+}
+
 // ---------------------------------------------------------------------------- install
 
 pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
@@ -1219,6 +1529,18 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
         agent.intrinsics.typed_ctors[i] = c;
         agent.intrinsics.typed_protos[i] = p;
         agent.define_value(g, name, Value::Object(c), wc);
+    }
+    let i = kind_index(Elem::Uint8);
+    let (u8c, u8p) = (agent.intrinsics.typed_ctors[i], agent.intrinsics.typed_protos[i]);
+    agent.define_builtin(u8c, "fromBase64", from_base64_fn, 1);
+    agent.define_builtin(u8c, "fromHex", from_hex_fn, 1);
+    for (name, f, len) in [
+        ("setFromBase64", set_from_base64 as NativeFn, 1),
+        ("setFromHex", set_from_hex, 1),
+        ("toBase64", to_base64, 0),
+        ("toHex", to_hex, 0),
+    ] {
+        agent.define_builtin(u8p, name, f, len);
     }
     let _ = fp;
 }

@@ -214,11 +214,7 @@ fn data<'a>(agent: &'a mut Agent, this: Value, set: bool, method: &str) -> JsRes
 }
 
 fn proto_from(agent: &mut Agent, nt: ObjRef, fallback: ObjRef) -> JsResult<ObjRef> {
-    let kp = agent.names.prototype;
-    Ok(match agent.get_prop(nt, kp)? {
-        Value::Object(p) => p,
-        _ => fallback,
-    })
+    super::array::proto_from_ctor(agent, Some(nt), fallback)
 }
 
 /// The constructors (24.1.1.1, 24.2.2.1): the entries of an iterable added through the new

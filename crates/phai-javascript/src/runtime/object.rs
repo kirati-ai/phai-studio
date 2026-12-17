@@ -156,6 +156,8 @@ pub enum ObjectKind {
     WeakSet(crate::builtins::weak::WeakData),
     WeakRef(Option<Value>),
     FinalizationRegistry(Box<crate::builtins::weak::Registry>),
+    /// DisposableStack and AsyncDisposableStack (and an async disposal's running state).
+    DisposableStack(Box<crate::builtins::disposable::DisposeData>),
 }
 
 /// [[BoundTargetFunction]], [[BoundThis]], [[BoundArguments]] (10.4.1); `constructor` is
@@ -240,6 +242,7 @@ impl ObjectData {
             ObjectKind::DataView(v) => out.push(v.buffer.0),
             ObjectKind::TypedArray(t) => out.push(t.buffer.0),
             ObjectKind::FinalizationRegistry(r) => r.trace(out),
+            ObjectKind::DisposableStack(d) => d.trace(out),
             ObjectKind::Closure(c) => {
                 for v in &c.slots {
                     v.trace(out);

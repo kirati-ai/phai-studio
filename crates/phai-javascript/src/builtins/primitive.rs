@@ -17,11 +17,7 @@ fn arg(args: &[Value], i: usize) -> Value {
 
 /// GetPrototypeFromConstructor (10.1.14) for a built-in constructor called with `new`.
 fn proto_from(agent: &mut Agent, nt: ObjRef, default: ObjRef) -> JsResult<ObjRef> {
-    let kp = agent.names.prototype;
-    Ok(match agent.get_prop(nt, kp)? {
-        Value::Object(p) => p,
-        _ => default,
-    })
+    super::array::proto_from_ctor(agent, Some(nt), default)
 }
 
 /// The primitive inside `this`: itself, or a wrapper's (thisNumberValue and the others).

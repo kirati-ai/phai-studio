@@ -638,6 +638,7 @@ impl Agent {
             && !code.is_generator;
         let length = code.length;
         let name = code.name.unwrap_or(self.names.empty);
+        let (strict_code, kind) = (code.strict, code.kind);
         let generator = code.is_generator && !code.is_async;
         let async_generator = code.is_generator && code.is_async;
         let fproto = if generator {
@@ -673,6 +674,14 @@ impl Agent {
             let proto = self.new_object(Some(gp));
             let kp = self.names.prototype;
             self.heap.own_put(f, kp, Attrs::data(true, false, false), PropValue::Data(Value::Object(proto)));
+        }
+        if constructible && !strict_code && matches!(kind, CodeKind::Normal) {
+            // A sloppy function's own "caller" and "arguments" (allowed by 17.1, as engines
+            // have them): undefined, fixed, so they shadow %Function.prototype%'s throwers.
+            let fixed = Attrs::data(false, false, false);
+            let (kc, ka) = (self.names.caller, self.names.arguments);
+            self.heap.own_put(f, kc, fixed, PropValue::Data(Value::Undefined));
+            self.heap.own_put(f, ka, fixed, PropValue::Data(Value::Undefined));
         }
         if constructible {
             let proto = self.new_plain_object();
@@ -1026,11 +1035,8 @@ impl Agent {
 
     /// OrdinaryCreateFromConstructor (10.1.13) with %Object.prototype% as the fallback.
     fn ordinary_create_from_constructor(&mut self, new_target: ObjRef) -> JsResult<ObjRef> {
-        let kp = self.names.prototype;
-        let proto = match self.get_prop(new_target, kp)? {
-            Value::Object(p) => p,
-            _ => self.intrinsics.object_prototype,
-        };
+        let op = self.intrinsics.object_prototype;
+        let proto = crate::builtins::array::proto_from_ctor(self, Some(new_target), op)?;
         Ok(self.new_object(Some(proto)))
     }
 

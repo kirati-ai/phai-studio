@@ -6,7 +6,7 @@
 mod math;
 mod primitive;
 pub mod promise;
-mod array;
+pub(crate) mod array;
 mod string;
 mod json;
 mod proxy;
@@ -18,6 +18,7 @@ pub mod typed;
 mod atomics;
 mod uri;
 pub mod weak;
+pub mod disposable;
 mod reflect;
 pub mod collections;
 
@@ -723,16 +724,20 @@ fn create_dynamic_function(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>
     let env = agent.vm.realm.global_env;
     let func = agent.make_function(std::sync::Arc::new(code), env);
     // GetPrototypeFromConstructor(newTarget, %Function.prototype%)
-    if let Some(nt) = nt {
-        let kp = agent.names.prototype;
-        if let Value::Object(p) = agent.get_prop(nt, kp)? {
-            agent.heap.obj_mut(func).proto = Some(p);
-        }
-    }
+    // The fallback is the kind's own (%GeneratorFunction.prototype% and the others), as made.
+    let fp = agent.heap.obj(func).proto.unwrap_or(agent.intrinsics.function_prototype);
+    let proto = array::proto_from_ctor(agent, nt, fp)?;
+    agent.heap.obj_mut(func).proto = Some(proto);
     Ok(Value::Object(func))
 }
 
 /// Function.prototype.bind (20.2.3.2).
+/// Function.prototype[@@hasInstance] (20.2.3.6): OrdinaryHasInstance(this, V).
+fn function_proto_has_instance(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let v = args.first().copied().unwrap_or(Value::Undefined);
+    Ok(Value::Bool(agent.ordinary_has_instance(this, v)?))
+}
+
 fn function_proto_bind(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     if !agent.is_callable(this) {
         return Err(agent.type_error("Bind must be called on a function"));
@@ -817,6 +822,16 @@ pub fn install(agent: &mut Agent) {
     agent.link_constructor(function, i_fp);
     agent.define_value(g, "Function", Value::Object(function), wc);
     agent.define_builtin(i_fp, "bind", function_proto_bind, 1);
+    // Function.prototype[@@hasInstance] (20.2.3.6): fixed, so instanceof cannot be changed through it.
+    let hi = agent.new_native_function(function_proto_has_instance, "[Symbol.hasInstance]", 1, false);
+    let khi = PropertyKey::Symbol(agent.symbols.has_instance);
+    agent.heap.own_put(i_fp, khi, Attrs::data(false, false, false), PropValue::Data(Value::Object(hi)));
+    // AddRestrictedFunctionProperties (10.2.4): "caller" and "arguments" throw, get or set.
+    let tte = agent.intrinsics.throw_type_error;
+    for name in ["caller", "arguments"] {
+        let k = agent.heap.key(name);
+        agent.heap.own_put(i_fp, k, Attrs::accessor(false, true), PropValue::Accessor { get: Some(tte), set: Some(tte) });
+    }
     math::install(agent, g);
     primitive::install(agent, g);
     promise::install(agent, g);
@@ -952,6 +967,7 @@ pub fn install(agent: &mut Agent) {
         agent.link_constructor(c, proto);
         agent.define_value(g, name, Value::Object(c), wc);
     }
+    disposable::install(agent, g, error);
 
     // String, Array, JSON
     let string = agent.new_native_function(string_ctor, "String", 1, true);

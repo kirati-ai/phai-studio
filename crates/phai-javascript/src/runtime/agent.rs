@@ -99,6 +99,10 @@ pub struct Intrinsics {
     pub shared_array_buffer_prototype: ObjRef,
     pub data_view_prototype: ObjRef,
     pub weak_map_prototype: ObjRef,
+    pub suppressed_error_prototype: ObjRef,
+    pub suppressed_error: Option<ObjRef>,
+    pub disposable_stack_prototype: ObjRef,
+    pub async_disposable_stack_prototype: ObjRef,
     pub weak_set_prototype: ObjRef,
     pub weak_ref_prototype: ObjRef,
     pub finalization_registry_prototype: ObjRef,
@@ -121,6 +125,8 @@ pub struct Names {
     pub constructor: PropertyKey,
     pub to_string: PropertyKey,
     pub value_of: PropertyKey,
+    pub caller: PropertyKey,
+    pub arguments: PropertyKey,
     pub empty: StrRef,
 }
 
@@ -185,6 +191,8 @@ impl Agent {
             constructor: heap.key("constructor"),
             to_string: heap.key("toString"),
             value_of: heap.key("valueOf"),
+            caller: heap.key("caller"),
+            arguments: heap.key("arguments"),
             empty: heap.intern_str(""),
         };
         let root_shape = heap.alloc_root_shape();
@@ -256,6 +264,10 @@ impl Agent {
             shared_array_buffer_prototype: object_prototype,
             data_view_prototype: object_prototype,
             weak_map_prototype: object_prototype,
+            suppressed_error_prototype: object_prototype,
+            suppressed_error: None,
+            disposable_stack_prototype: object_prototype,
+            async_disposable_stack_prototype: object_prototype,
             weak_set_prototype: object_prototype,
             weak_ref_prototype: object_prototype,
             finalization_registry_prototype: object_prototype,
@@ -608,6 +620,9 @@ impl Agent {
             i.shared_array_buffer_prototype.0,
             i.data_view_prototype.0,
             i.weak_map_prototype.0,
+            i.suppressed_error_prototype.0,
+            i.disposable_stack_prototype.0,
+            i.async_disposable_stack_prototype.0,
             i.weak_set_prototype.0,
             i.weak_ref_prototype.0,
             i.finalization_registry_prototype.0,
@@ -621,6 +636,9 @@ impl Agent {
             k.trace(&mut out);
         }
         out.extend(self.intrinsics.typed_ctors.iter().chain(&self.intrinsics.typed_protos).map(|o| o.0));
+        if let Some(c) = self.intrinsics.suppressed_error {
+            out.push(c.0);
+        }
         if let Some(c) = self.intrinsics.iterator_ctor {
             out.push(c.0);
         }
