@@ -1,0 +1,59 @@
+# Phai Studio form - docs/phaiform.md
+# Find Results, one tab of the bottom panel: Find in Files (Ctrl+Shift+F) - the words asked for here, looked for in
+# the project's files on a thread of its own, each place a row (its file, line and words); a row double-clicked (or
+# Enter) opens its file there. Its code is find_files.rs (docs/studio-on-linux.md); the main window holds it in its
+# bottom panel (create_in).
+format = 1
+
+[form]
+name = "FindResults"
+title = "Find Results"
+size = [800, 300]
+user_control = true
+
+[[control]]
+kind = "label"
+id = "what_label"
+text = "Find what:"
+bounds = [6, 6, 84, 20]
+
+[[control]]
+kind = "edit"
+id = "what"
+bounds = [92, 2, 260, 24]
+placeholder = "Words to find in the project's files"
+[control.events]
+key_down = "what_key"
+
+[[control]]
+kind = "checkbox"
+id = "match_case"
+text = "Match case"
+bounds = [360, 2, 120, 24]
+
+[[control]]
+kind = "button"
+id = "find"
+text = "Find All"
+bounds = [484, 2, 100, 24]
+class = "primary"
+on_click = "find_clicked"
+
+[[control]]
+kind = "label"
+id = "said"
+text = ""
+bounds = [592, 4, 204, 20]
+anchor = "left top right"
+class = "muted"
+
+[[control]]
+kind = "list"
+id = "rows"
+columns = [["File", 220], ["Line", 60], ["Code", 500]]
+bounds = [0, 28, 800, 272]
+anchor = "all"
+multi_select = false
+[control.events]
+double_click = "row_opened"
+key_down = "rows_key"

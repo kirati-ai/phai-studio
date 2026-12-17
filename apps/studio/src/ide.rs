@@ -561,39 +561,9 @@ fn menu_commands(menu: wm::HMENU, usable: &dyn Fn(i32) -> bool) -> Vec<search::F
     out
 }
 
+/// The first `max` places of `what` in the files under `root` (find_results.rs: the same search on every system).
 fn find_in_tree(root: &Path, what: &str, case: bool, max: usize) -> Vec<phai_editor::lsp::Location> {
-    const KINDS: [&str; 10] = ["rs", "toml", "css", "phf", "phaiform", "md", "txt", "json", "sql", "html"];
-    let mut found = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(d) = dirs.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
-        entries.sort();
-        for p in entries {
-            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-            if p.is_dir() {
-                if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                    dirs.push(p);
-                }
-                continue;
-            }
-            if !p.extension().is_some_and(|e| KINDS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str())) {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&p) else { continue };
-            let text = text.replace("\r\n", "\n");
-            let starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
-            for (a, b) in phai_editor::model::find_all(&text, what, case) {
-                let line = starts.partition_point(|s| *s <= a) - 1;
-                let col = |x: usize| text[starts[line]..x].encode_utf16().count() as u32;
-                found.push(phai_editor::lsp::Location { path: p.clone(), start: (line as u32, col(a)), end: (line as u32, col(b.min(text[..].len()))) });
-                if found.len() >= max {
-                    return found;
-                }
-            }
-        }
-    }
-    found
+    crate::find_results::find_upto(root, what, case, max, false).hits
 }
 
 /// Whether a comment at this line is a task: `// TODO`, `FIXME`, `HACK` or `UNDONE` first in it.

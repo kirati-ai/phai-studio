@@ -10,7 +10,8 @@
 //! - The documents are tabs over the design surface (a form: design_surface.rs, as the Form Designer has it) or the
 //!   code editor (phai-editor); the Toolbox and Properties are the Form Designer's panes (form_designer.rs `Panes`).
 //! - Explorer lists the project's files; the bottom panel's tabs hold the Error List (error_list.rs: what a build
-//!   found, a row opened at its line, F8 to the next), Output (output.rs) and Find Results; Build and Start run Cargo
+//!   found, a row opened at its line, F8 to the next), Output (output.rs) and Find Results (find_results.rs: Find in
+//!   Files on a thread of its own, a row opened at its place); Build and Start run Cargo
 //!   on a thread of their own (cargo.rs `run_job_to`), its lines and its end handed to the window.
 //! - What if: a file changed on disk while open (read again; asked when it has changes here too), closing with
 //!   changes not saved (asked, Save All / Don't Save / Cancel), many tabs (two of one name told apart by folder), a
@@ -47,6 +48,11 @@ static ROOT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
 fn output_open(path: &Path, line: u32, column: u32) {
     *OPEN_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((path.to_path_buf(), line, column));
+}
+
+/// The project's folder, for Find in Files.
+fn frame_root() -> Option<PathBuf> {
+    ROOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn output_bases() -> Vec<PathBuf> {
@@ -141,6 +147,8 @@ pub struct Frame {
     /// The last build's errors and warnings, shared with the Error List held in the bottom panel (its window).
     errors: error_list::Shared,
     errors_ui: Option<phai_ui::win::HWND>,
+    /// Find Results held in the bottom panel (Find in Files).
+    found_ui: Option<phai_ui::win::HWND>,
     building: bool,
     running: Option<std::process::Child>,
     release: bool,
@@ -182,6 +190,7 @@ impl Frame {
             lines: Lines::shared(),
             errors: Errors::shared(),
             errors_ui: None,
+            found_ui: None,
             building: false,
             running: None,
             release: false,
@@ -1020,6 +1029,11 @@ impl Frame {
             ID_ERROR_LIST => self.show_bottom(ui, 0),
             ID_SHOW_OUTPUT => self.show_bottom(ui, 1),
             ID_NEXT_ERROR | ID_PREV_ERROR => self.step_error(ui, id == ID_NEXT_ERROR),
+            ID_FIND_IN_FILES => {
+                // the words chosen in the editor (one line of them) to look for, as Windows' IDE starts it
+                let chosen = if form { String::new() } else { phai_editor::view::selected_text(code) };
+                self.find_in_files(ui, Some(chosen).filter(|w| !w.is_empty() && !w.contains('\n')), false);
+            }
             ID_THAI | ID_ENGLISH => {
                 crate::host::remember_setting("thai", if id == ID_THAI { "1" } else { "0" });
                 phai_ui::text::set_thai(id == ID_THAI);
@@ -1155,6 +1169,24 @@ impl Frame {
         }
     }
 
+    /// Find in Files: the Find Results tab shown, its box given the keyboard (with `words` in it, when given);
+    /// `now`: looked for at once.
+    fn find_in_files(&mut self, ui: &FrameUi, words: Option<String>, now: bool) {
+        let Some(h) = self.found_ui else { return };
+        self.show_bottom(ui, 2);
+        crate::find_results_ui::FindResultsUi::with(h, |fui| {
+            if let Some(w) = &words {
+                fui.what.set_text(w);
+            }
+            fui.what.focus();
+            fui.what.select(0, usize::MAX);
+        });
+        if now {
+            let inv = phai_ui::invoke::Invoker::new(h);
+            crate::find_results_ui::FindResultsUi::begin_invoke::<crate::find_results::FindResults>(inv, |f, fui| f.begin(fui));
+        }
+    }
+
     /// The menus' commands as Search and Keyboard Shortcuts list them: each its name, where it is, its keys; the
     /// recent files and projects left out (they change), as Windows' IDE leaves them.
     fn found_commands(&self) -> Vec<crate::search::Found> {
@@ -1258,6 +1290,11 @@ impl FrameEvents for Frame {
         let mut list = ErrorList::new(self.errors.clone());
         list.open = Some(output_open);
         self.errors_ui = Some(crate::error_list_ui::ErrorListUi::create_in(ui.errors_pane.hwnd(), 0, list));
+        // Find Results beside them: Find in Files looks in this window's project
+        let mut found = crate::find_results::FindResults::new(self.root.clone());
+        found.open = Some(output_open);
+        found.root_of = Some(frame_root);
+        self.found_ui = Some(crate::find_results_ui::FindResultsUi::create_in(ui.found_pane.hwnd(), 0, found));
         ui.bottom_tabs.select_tab(1);
         // a tab's ×: that document closed (asked first when it has changes)
         let inv = ui.invoker();
@@ -1310,6 +1347,10 @@ impl FrameEvents for Frame {
             }
             self.build_done(ui, out);
         }
+        // `PHAI_FRAME_FIND=words`: Find in Files looks for them as the window opens (pictures)
+        if let Ok(words) = std::env::var("PHAI_FRAME_FIND") {
+            self.find_in_files(ui, Some(words), true);
+        }
         if let Ok(ids) = std::env::var("PHAI_FRAME_COMMANDS") {
             for id in ids.split(',').filter_map(|s| s.trim().parse::<i32>().ok()) {
                 self.command(ui, id);
@@ -1320,6 +1361,8 @@ impl FrameEvents for Frame {
             if let Err(e) = said {
                 println!("PHAI_DESIGN_STEPS: {e}");
             }
+            // `PHAI_DESIGN_PROP=font_size`: that row of Properties chosen, as the Form Designer's
+            self.panes.prop = std::env::var("PHAI_DESIGN_PROP").ok().and_then(|k| crate::design_props::rows(&self.surface.lock().design).iter().position(|r| r.key == k));
             self.after_design(ui);
         }
     }

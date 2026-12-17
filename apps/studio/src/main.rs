@@ -231,6 +231,12 @@ mod form_designer;
 #[allow(dead_code)]
 #[cfg_attr(target_os = "linux", path = "os/form_designer_ui.rs")]
 mod form_designer_ui;
+// Find in Files (Ctrl+Shift+F) and its Find Results tab of the bottom panel: a form of Studio's own (find_results.phf);
+// Windows' IDE takes its search (find_results::find) and keeps its own list until its bottom panel holds the form
+mod find_results;
+#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/find_results_ui.rs")]
+mod find_results_ui;
 
 use std::path::{Path, PathBuf};
 

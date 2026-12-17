@@ -125,8 +125,9 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
 - Still GDI, in this order: the bottom panel's other tabs (Errors, Find Symbol Results, Locals, Call Stack,
   Query Results, Watch, Tests, Immediate, Diagnostic Tools, Breakpoints, Threads, Memory, Disassembly, Code
   Coverage, Terminal), Debug's two windows (dbgwin.rs: Modules, and the Exception Helper under the line a program
-  stopped at - they move with the debugger, which is Windows' alone today), Find in Files (phai-ui's ask_fields
-  already, with its References list in the bottom panel) and the dialogs. Each tab moves as Output did: a form the
+  stopped at - they move with the debugger, which is Windows' alone today), Windows' Find in Files (phai-ui's
+  ask_fields, with its References list in the bottom panel; its search is find_results.rs's, as Linux's is) and the
+  dialogs. Each tab moves as Output did: a form the
   panel holds, its data in the form's code.
 
 ## The code editor on Linux (2026-12-17)
@@ -243,8 +244,17 @@ window over it, as Windows' IDE does.
   `step`), which keeps its own window there; 100,000 warnings are sorted in 0.1 s, the list shows the first 10,000
   and says how many more. View > Error List and View > Output choose the tab. `PHAI_FRAME_BUILT=FILE` takes FILE's
   lines as a build's Cargo JSON (pictures on a computer without Rust).
+- Find in Files (Ctrl+Shift+F) is the bottom panel's Find Results tab, a form (find_results.phf, find_results.rs):
+  its box takes the words (those chosen in the editor, on one line, come with it), Match case, Find All; the
+  project's `.rs .phf .toml .md .html .phs .css .js .sql .txt .json` files are read on a thread of their own, the
+  rows coming back by `begin_invoke` (a second search begun meanwhile wins; the window closed lets the answer go):
+  File, Line, its code. `target` and dot folders are passed by, a link to a folder is not followed (no loop), a file
+  over 16 MB or not UTF-8 is skipped; at most 5,000 places are listed and the rest counted ("3 more not listed"),
+  1,000 places in each of 200 files in 0.3 s. Thai words in Thai folders are found; a double-click or Enter opens the
+  file at the place (its column counted as the editor counts, UTF-16). Windows' Find in Files and Find All
+  References search with the same code (`find_results::find_upto`).
 - Not yet on Linux (greyed): the debugger, the menu/report/icon/theme designers, Server Explorer, the web and phone
-  builds, Publish, Find in Files, window layouts, Go to Definition and the language server.
+  builds, Publish, window layouts, Go to Definition and the language server.
 
 ## The way: Studio is made with Studio
 
