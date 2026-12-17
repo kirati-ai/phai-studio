@@ -112,6 +112,11 @@ pub struct Node<S> {
     /// While set, the box is sized as if it had no content (size containment, contain.rs):
     /// `box_children` gives none.
     pub(crate) as_if_empty: Cell<bool>,
+    /// For an absolutely positioned box placed in block flow: the inline size of its
+    /// static-position rectangle (css-position-3 §4.1, the content box of the block container
+    /// it would have stood in, in that container's writing mode); `None` where alignment does
+    /// not use one (a box among inline content). Written by block flow, read by positioned.rs.
+    pub(crate) static_inline: Cell<Option<crate::geom::Au>>,
 }
 
 /// The box tree.
@@ -122,6 +127,10 @@ pub struct BoxTree<S: StyleSource = Style> {
     /// How many boxes have been laid out (not taken from the cache) so far: for tests and
     /// for measuring.
     pub(crate) layouts_done: Cell<u64>,
+    /// Some box has kept a result (cache.rs) since the tree was made: until then there is
+    /// nothing for `mark_dirty` to clear, and a tree built from the top down is built in time
+    /// linear in its size, however deep.
+    pub(crate) kept_any: Cell<bool>,
     /// The initial containing block of the last layout (css-writing-modes-4 §7.3): a box
     /// written across its parent is sized in it when nothing else gives the room, its content
     /// sizes too, which have no constraint space of their own. A new one clears what was kept.
@@ -145,6 +154,7 @@ impl<S: StyleSource> BoxTree<S> {
             nodes: Vec::new(),
             free: Vec::new(),
             layouts_done: Cell::new(0),
+            kept_any: Cell::new(false),
             icb: Cell::new(crate::geom::PhysicalSize::default()),
             shaper: crate::inline::ShaperBox::default(),
             pieces: RefCell::new(crate::inline::PieceTable::default()),
@@ -165,6 +175,7 @@ impl<S: StyleSource> BoxTree<S> {
             text: None,
             foreign: false,
             as_if_empty: Cell::new(false),
+            static_inline: Cell::new(None),
         };
         if let Some(i) = self.free.pop() {
             self.nodes[i as usize] = Some(node);
@@ -376,6 +387,9 @@ impl<S: StyleSource> BoxTree<S> {
     }
 
     pub fn mark_dirty(&self, id: NodeId) {
+        if !self.kept_any.get() {
+            return;
+        }
         let mut cur = Some(id);
         while let Some(n) = cur {
             let node = self.node(n);

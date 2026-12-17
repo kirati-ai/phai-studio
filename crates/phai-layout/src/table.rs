@@ -1434,6 +1434,12 @@ struct CellRun {
 }
 
 fn valign_of<S: StyleSource>(style: &S) -> VAlign {
+    // css-align-3 §5.4: `align-content` other than `normal` aligns a cell's content in its
+    // block axis instead (table.rs `cell_content_offset`); it takes no part in the row's
+    // baseline then.
+    if style.align_content().position != crate::style::ContentPosition::Normal {
+        return VAlign::Top;
+    }
     // "Other values do not apply to cells; the cell is aligned at the baseline instead."
     match style.inline_style().vertical_align {
         VerticalAlign::Top => VAlign::Top,
@@ -1800,13 +1806,21 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
         let run = &runs[i];
         let h = span_block(c.row, c.rows);
         let free = (h - run.natural).non_negative();
-        let off = match run.valign {
-            VAlign::Top => Au::ZERO,
-            VAlign::Bottom => free,
-            VAlign::Middle => free / 2,
-            VAlign::Baseline => row_base[c.row].map_or(Au::ZERO, |b| (b - run.baseline).max(Au::ZERO)).min(free),
-        };
         let cs = tree.style(c.node);
+        let off = if cs.align_content().position != crate::style::ContentPosition::Normal {
+            // css-align-3 §5.4: "The align-content property applies along the block axis" of
+            // block containers, table cells among them: the cell's contents as a unit in its
+            // content box, safe unless the cell scrolls in its block axis.
+            let scrolls = if wm.is_horizontal() { cs.overflow_y() } else { cs.overflow_x() }.is_scroll_container();
+            crate::block::block_content_offset(cs, h - run.natural, scrolls)
+        } else {
+            match run.valign {
+                VAlign::Top => Au::ZERO,
+                VAlign::Bottom => free,
+                VAlign::Middle => free / 2,
+                VAlign::Baseline => row_base[c.row].map_or(Au::ZERO, |b| (b - run.baseline).max(Au::ZERO)).min(free),
+            }
+        };
         // "Resolve percentage heights in table-cell content": a second layout "if the cell is
         // considered to have its height specified explicitly" ("if the computed height of the
         // cell is a length, or if the computed height of its table-root ancestor is a length or

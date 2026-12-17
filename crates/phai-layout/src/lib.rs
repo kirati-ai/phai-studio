@@ -28,6 +28,7 @@ pub mod bidi;
 pub mod block;
 mod cache;
 mod contain;
+mod stack;
 pub mod constraint;
 pub mod flex;
 pub mod float;
@@ -54,6 +55,7 @@ pub use float::{clear_sides, float_side, FloatContext, FloatRequest, FloatSide, 
 pub use fragment_break::{fragment_flow, layout_pages, FragmentedFlow};
 pub use fragment::{physical_boxes, ChildFragment, Fragment, PhysicalBox};
 pub use positioned::{sticky_offset, StickyInput};
+pub use stack::{set_stack_budget, HOST_BUDGET};
 pub use geom::*;
 pub use host::{layout_with_sizes, with_flex_gaps, with_grid_tracks, with_layout_host, FlexGaps, FlexLineGaps, FloatBox, FloatSpace, GridAxisTracks, GridTracks, HostLayoutInput, HostLayoutOutput, LayoutHost};
 pub use sizing::{intrinsic_content_sizes, intrinsic_contribution, IntrinsicSizes};

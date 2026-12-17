@@ -263,6 +263,54 @@ fn other_vertical_align_values_are_baseline() {
     assert_eq!(a, b);
 }
 
+// align-content in cells (css-align-3 §5.4): other than `normal`, it aligns the content in
+// place of vertical-align.
+
+fn align_content_row(v: VerticalAlign, a: ContentPosition) -> Rect {
+    let mut b = Tb::new(table());
+    let r = b.row(b.table);
+    b.block_cell(r, cell(), 10, 60);
+    let c = b.block_cell(r, Style { align_content: ContentAlignment::new(a), ..valign(cell(), v) }, 10, 20);
+    b.lay().content(c)
+}
+
+#[test]
+fn align_content_aligns_a_cells_content() {
+    assert_eq!(align_content_row(VerticalAlign::Baseline, ContentPosition::Center).1, 20.0);
+    assert_eq!(align_content_row(VerticalAlign::Baseline, ContentPosition::End).1, 40.0);
+    assert_eq!(align_content_row(VerticalAlign::Baseline, ContentPosition::FlexEnd).1, 40.0);
+}
+
+#[test]
+fn align_content_wins_over_vertical_align() {
+    assert_eq!(align_content_row(VerticalAlign::Bottom, ContentPosition::Start).1, 0.0);
+    assert_eq!(align_content_row(VerticalAlign::Top, ContentPosition::End).1, 40.0);
+    // `normal` leaves it to vertical-align.
+    assert_eq!(align_content_row(VerticalAlign::Bottom, ContentPosition::Normal).1, 40.0);
+}
+
+#[test]
+fn align_content_distributions_fall_back() {
+    // css-align-3 §4.3: space-between is start, space-around and space-evenly are safe center.
+    assert_eq!(align_content_row(VerticalAlign::Baseline, ContentPosition::SpaceBetween).1, 0.0);
+    assert_eq!(align_content_row(VerticalAlign::Baseline, ContentPosition::SpaceAround).1, 20.0);
+    assert_eq!(align_content_row(VerticalAlign::Baseline, ContentPosition::SpaceEvenly).1, 20.0);
+}
+
+#[test]
+fn an_align_content_cell_takes_no_part_in_the_rows_baseline() {
+    // Text of line height 10 and 30 on baseline: the short one moves down 16 (as below). A
+    // third cell, aligned by align-content: end, does not change the row's baseline.
+    let mut b = Tb::new(table());
+    let r = b.row(b.table);
+    let a = b.cell(r, cell(), 10, 10, 10);
+    b.cell(r, cell(), 10, 10, 30);
+    let e = b.cell(r, Style { align_content: ContentAlignment::new(ContentPosition::End), ..cell() }, 10, 10, 50);
+    let l = b.lay();
+    assert_eq!(l.content(a).1, 16.0);
+    assert_eq!(l.content(e).1, 0.0);
+}
+
 #[test]
 fn baseline_cells_line_up_their_first_lines() {
     // Text of line height 10 (baseline 8) and 30 (baseline 24): the short one moves down 16.

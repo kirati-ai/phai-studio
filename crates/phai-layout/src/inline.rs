@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use crate::block::{layout_block_level, CollapsedMargin, LayoutResult};
 use crate::constraint::{ConstraintSpace, InlineSizing};
-use crate::float::{clear_sides, float_offset, float_side, line_left_is_start, FloatContext, FloatRequest};
+use crate::float::{clear_sides, float_offset, float_side, line_left_is_start, FloatContext, FloatRequest, FloatSide};
 use crate::fragment::{ChildFragment, Fragment};
 use crate::bidi::{self, BidiClass};
 use crate::geom::{Au, BlockFlow, Direction, LogicalRect, PhysicalPoint, LogicalSides, LogicalSize, LogicalVec, WritingMode};
@@ -1387,6 +1387,13 @@ pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: Node
     // The current unbreakable piece.
     let mut seg = Au::ZERO;
     let mut seg_content = Au::ZERO;
+    // The floats of the current line (CSS 2.2 §9.5.1): in max-content they sit beside it, left
+    // and right adding up, until one clears a side that holds floats (§9.5.2: "the top border
+    // edge of the box be below the bottom outer edge of any ... floats ... resulting from
+    // elements earlier in the source document"); that one starts a row below the line, the
+    // other side's floats still beside it. The line is as wide as its content and the floats
+    // of its first row; each row below is as wide as its own floats.
+    let mut floats = LineFloats::default();
     for (i, u) in ifc.units.iter().enumerate() {
         if line_start {
             let ind = if indent_applies(&root, first, true) { indent } else { Au::ZERO };
@@ -1396,6 +1403,7 @@ pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: Node
             seg_content = ind;
             seen = false;
             line_start = false;
+            floats = LineFloats::default();
         }
         if i > 0 && (u.has(SOFT) || u.has(EMERGENCY_MIN)) && seen {
             min = min.max(seg_content);
@@ -1415,18 +1423,22 @@ pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: Node
                 (a.intrinsic.max_content, a.intrinsic.min_content, false)
             }
             Kind::Float => {
-                let c = intrinsic_contribution(tree, NodeId(u.item), wm);
+                let n = NodeId(u.item);
+                let c = intrinsic_contribution(tree, n, wm);
                 min = min.max(c.min_content);
-                (c.max_content, Au::ZERO, false)
+                let fs = tree.style(n);
+                floats.add(float_side(fs.float(), wm), clear_sides(fs.clear(), wm), c.max_content, &mut max);
+                (Au::ZERO, Au::ZERO, false)
             }
             Kind::Open | Kind::Close => (u.adv, u.adv, false),
             Kind::OutOfFlow => (Au::ZERO, Au::ZERO, true),
             Kind::Block => {
                 // A line of its own between the lines before and after it.
                 if seen {
-                    max = max.max(x_content);
                     min = min.max(seg_content);
                 }
+                let beside = floats.beside_line(&mut max);
+                max = max.max(if seen { x_content } else { Au::ZERO } + beside);
                 let c = intrinsic_contribution(tree, NodeId(u.item), wm);
                 max = max.max(c.max_content);
                 min = min.max(c.min_content);
@@ -1445,17 +1457,60 @@ pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: Node
             seen = true;
         }
         if u.has(FORCED) {
-            max = max.max(x_content);
+            let beside = floats.beside_line(&mut max);
+            max = max.max(x_content + beside);
             min = min.max(seg_content);
             first = false;
             line_start = true;
         }
     }
     if !line_start {
-        max = max.max(x_content);
+        let beside = floats.beside_line(&mut max);
+        max = max.max(x_content + beside);
         min = min.max(seg_content);
     }
     IntrinsicSizes::new(min.min(max).max(min), max.max(min))
+}
+
+/// The floats of one line in its max-content (`intrinsic_sizes`): the widths on each side of
+/// the current row, and those of the first row once a float has cleared it.
+#[derive(Default)]
+struct LineFloats {
+    left: Au,
+    right: Au,
+    first_row: Option<Au>,
+}
+
+impl LineFloats {
+    fn add(&mut self, side: Option<FloatSide>, (cl, cr): (bool, bool), width: Au, max: &mut Au) {
+        if (cl && self.left > Au::ZERO) || (cr && self.right > Au::ZERO) {
+            match self.first_row {
+                None => self.first_row = Some(self.left + self.right),
+                Some(_) => *max = (*max).max(self.left + self.right),
+            }
+            if cl {
+                self.left = Au::ZERO;
+            }
+            if cr {
+                self.right = Au::ZERO;
+            }
+        }
+        match side {
+            Some(FloatSide::Right) => self.right += width,
+            _ => self.left += width,
+        }
+    }
+
+    /// The floats beside the line's content; the rows below go into `max`.
+    fn beside_line(&self, max: &mut Au) -> Au {
+        match self.first_row {
+            None => self.left + self.right,
+            Some(first) => {
+                *max = (*max).max(self.left + self.right);
+                first
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2245,6 +2300,10 @@ impl<S: StyleSource> LineCtx<'_, S> {
             (true, false) => LogicalVec::new(Au::ZERO, top),
             (false, _) => LogicalVec::new(ux, top),
         };
+        // css-position-3 §4.1: a block-level one's static-position rectangle spans the
+        // container's content box in the inline axis; an inline-level one is aligned at its
+        // static position only.
+        self.tree.node(n).static_inline.set(block_level.then_some(self.cw));
         self.hand_out_of_flow(u, v);
     }
 

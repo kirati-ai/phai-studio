@@ -377,6 +377,11 @@ pub(crate) fn replaced_constraints<S: StyleSource>(
 /// (css-sizing-3 §5.1), kept in the cache until the box or something under it changes.
 /// Linear in the size of the subtree the first time, O(1) after.
 pub fn intrinsic_content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
+    // One step down the tree (stack.rs).
+    crate::stack::deeper(|| intrinsic_content_sizes_here(tree, id))
+}
+
+fn intrinsic_content_sizes_here<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> IntrinsicSizes {
     let node = tree.node(id);
     if let Some(kept) = node.cache.intrinsic() {
         return kept;
@@ -393,6 +398,7 @@ pub fn intrinsic_content_sizes<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) ->
         _ => content_sizes(tree, id),
     };
     node.cache.store_intrinsic(sizes);
+    tree.kept_any.set(true);
     sizes
 }
 

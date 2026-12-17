@@ -26,6 +26,23 @@ pub struct Fragment {
     pub last_baseline: Option<Au>,
 }
 
+/// Dropping a fragment drops its children: a chain as deep as the tree. Done with a list
+/// instead of recursion, so a fragment tree of any depth drops on any stack (stack.rs).
+impl Drop for Fragment {
+    fn drop(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let mut pending: Vec<Arc<Fragment>> = self.children.drain(..).map(|c| c.fragment).collect();
+        while let Some(f) = pending.pop() {
+            // Shared elsewhere (a cache, another parent): only the count goes down.
+            if let Ok(mut f) = Arc::try_unwrap(f) {
+                pending.extend(f.children.drain(..).map(|c| c.fragment));
+            }
+        }
+    }
+}
+
 /// A fragment placed in its parent.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ChildFragment {

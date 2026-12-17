@@ -252,6 +252,31 @@ pub(crate) fn layout_foreign_in_flow<S: StyleSource>(tree: &BoxTree<S>, id: Node
 
 type HostPtr = *const (dyn LayoutHost + 'static);
 
+/// What phai-layout keeps per thread while a layout runs: it goes with the layout of a deep
+/// subtree to the thread that carries it on, and comes back (stack.rs).
+pub(crate) struct ThreadState {
+    hosts: Vec<(usize, HostPtr)>,
+    grid_tracks: Vec<(usize, NodeId, Option<GridTracks>)>,
+    flex_gaps: Vec<(usize, NodeId, Option<FlexGaps>)>,
+    multicol: crate::fragment_break::SideTable,
+}
+
+pub(crate) fn take_thread_state() -> ThreadState {
+    ThreadState {
+        hosts: HOSTS.with(|h| std::mem::take(&mut *h.borrow_mut())),
+        grid_tracks: GRID_TRACKS.with(|g| std::mem::take(&mut *g.borrow_mut())),
+        flex_gaps: FLEX_GAPS.with(|g| std::mem::take(&mut *g.borrow_mut())),
+        multicol: crate::fragment_break::take_multicol(),
+    }
+}
+
+pub(crate) fn put_thread_state(s: ThreadState) {
+    HOSTS.with(|h| *h.borrow_mut() = s.hosts);
+    GRID_TRACKS.with(|g| *g.borrow_mut() = s.grid_tracks);
+    FLEX_GAPS.with(|g| *g.borrow_mut() = s.flex_gaps);
+    crate::fragment_break::put_multicol(s.multicol);
+}
+
 thread_local! {
     /// The hosts lent to layout, innermost last, with the tree each is for: a host's layout
     /// of a foreign box may itself lay out another tree with another host.

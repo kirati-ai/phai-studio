@@ -115,3 +115,51 @@ fn five_thousand_floats_measure_in_linear_time() {
     assert_eq!(l.r(h).2, 5000.0);
     assert!(took.as_secs_f64() < 5.0, "{took:?}");
 }
+
+/// A holder with a line of text, then the floats `fs` in that line; its width.
+fn line_with(fs: &[Style]) -> f64 {
+    let mut t = T::root();
+    let h = holder(&mut t);
+    let r = t.tree.add_text_run(Style { display_outer: DisplayOuter::Inline, ..Style::default() }, "hello world");
+    t.tree.append_child(h, r);
+    for f in fs {
+        t.add(h, f.clone());
+    }
+    t.layout800().r(h).2
+}
+
+#[test]
+fn floats_in_a_line_add_to_it() {
+    let text = line_with(&[]);
+    assert!(text > 0.0);
+    assert_eq!(line_with(&[fl(Float::Left, 100), fl(Float::Right, 30)]), text + 130.0);
+}
+
+#[test]
+fn a_float_that_clears_in_a_line_starts_a_row_below_it() {
+    let text = line_with(&[]);
+    // Left 100 beside the line; the cleared left 50 goes below it: the line is text + 100.
+    assert_eq!(line_with(&[fl(Float::Left, 100), Style { clear: Clear::Left, ..fl(Float::Left, 50) }]), text + 100.0);
+    // A wide cleared float is a row of its own, beside the right float still there.
+    let wide = text + 500.0;
+    let w = wide as i32;
+    assert_eq!(
+        line_with(&[fl(Float::Left, 100), fl(Float::Right, 30), Style { clear: Clear::Left, ..fl(Float::Left, w) }]),
+        wide.ceil() + 30.0
+    );
+    // `clear: right` with no right float before it changes nothing.
+    assert_eq!(line_with(&[fl(Float::Left, 100), Style { clear: Clear::Right, ..fl(Float::Left, 50) }]), text + 150.0);
+}
+
+#[test]
+fn rows_of_cleared_floats_each_count_alone() {
+    let text = line_with(&[]);
+    let big = (text as i32) + 300;
+    let fs = [
+        fl(Float::Left, 10),
+        Style { clear: Clear::Left, ..fl(Float::Left, 20) },
+        Style { clear: Clear::Left, ..fl(Float::Left, big) },
+        Style { clear: Clear::Left, ..fl(Float::Left, 40) },
+    ];
+    assert_eq!(line_with(&fs), big as f64);
+}

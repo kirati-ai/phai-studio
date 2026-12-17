@@ -174,8 +174,8 @@ fn ten_thousand_siblings_shrink_to_fit_in_linear_time() {
     assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
 }
 
-/// 1,000 levels: run on a thread with a stack sized for it (layout recurses per level, see
-/// block.rs).
+/// 1,000 levels on a large stack, all on that one thread (within its budget it never moves:
+/// stack.rs; deep_trees.rs has 10,000 levels on a small one).
 #[test]
 fn a_thousand_levels_deep_in_linear_time() {
     std::thread::Builder::new()

@@ -54,7 +54,7 @@ impl LayoutHost for Host {
         }
         self.layout_in_flow(node, input, &mut None_(input.inline_size))
     }
-    fn layout_in_flow(&self, node: NodeId, input: &HostLayoutInput, floats: &mut dyn FloatSpace) -> HostLayoutOutput {
+    fn layout_in_flow(&self, node: NodeId, _input: &HostLayoutInput, floats: &mut dyn FloatSpace) -> HostLayoutOutput {
         *self.calls.borrow_mut() += 1;
         let line = px(self.line);
         let mut lines = Vec::new();

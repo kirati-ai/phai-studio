@@ -228,7 +228,7 @@ enum McSeg {
 }
 
 #[derive(Default)]
-struct SideTable {
+pub(crate) struct SideTable {
     map: HashMap<usize, (Weak<Fragment>, Rc<MulticolFlow>)>,
     swept_at: usize,
 }
@@ -237,6 +237,15 @@ thread_local! {
     /// Entries live while their fragment does: the dead are let go when the table has doubled
     /// since it was last swept, so it stays as big as the live multicol fragments.
     static MULTICOL: RefCell<SideTable> = RefCell::new(SideTable::default());
+}
+
+/// This thread's multicol side data, taken to go with layout to another thread (stack.rs).
+pub(crate) fn take_multicol() -> SideTable {
+    MULTICOL.with(|t| std::mem::take(&mut *t.borrow_mut()))
+}
+
+pub(crate) fn put_multicol(table: SideTable) {
+    MULTICOL.with(|t| *t.borrow_mut() = table);
 }
 
 fn remember_multicol(frag: &Arc<Fragment>, entry: MulticolFlow) {

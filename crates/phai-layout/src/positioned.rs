@@ -17,9 +17,10 @@
 //! are mapped to its logical sides first. `position: sticky` is laid out where a static
 //! box would be and is a containing block of absolute boxes; its offset depends on the scroll
 //! position, so it is found when the page is drawn or scrolled, by `sticky_offset` (§3.4).
-//! Not yet: anchor positioning (css-anchor-position-1); the static-position rectangle's
-//! alignment for `center` and `end` with both insets auto (§4.1); the stretch of an orthogonal
-//! box's own inline size between two insets.
+//! With both insets auto in an axis, a positional `justify-self`/`align-self` aligns the box
+//! against its static-position rectangle (css-position-3 §4.1; block flow writes its extent,
+//! `Node::static_inline`). Not yet: anchor positioning (css-anchor-position-1); the stretch of
+//! an orthogonal box's own inline size between two insets.
 
 use crate::block::{layout_block_level, layout_overridden, resolve_block_constraints, solve_inline_margins, SizeOverride};
 use crate::constraint::{ConstraintSpace, InlineSizing};
@@ -158,6 +159,46 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
     let p = PhysicalPoint::new(e.point.x - cb.origin.x, e.point.y - cb.origin.y);
     let sp = LogicalRect::from_physical(PhysicalRect::new(p.x, p.y, Au::ZERO, Au::ZERO), wm, phys_size).start;
     let inline_is_x = wm.is_horizontal();
+    let mut js = style.justify_self();
+    let mut als = style.align_self();
+    // With both insets auto in an axis, the box is aligned by its self-alignment against its
+    // static-position rectangle (css-position-3 §4.1): "for self-start alignment or its
+    // equivalent: Set its start-edge inset property to the static position, and its end-edge
+    // inset property to zero. for self-end alignment or its equivalent: Set its end-edge inset
+    // property to the static position, and its start-edge inset property to zero. for center
+    // alignment: Let start distance be the distance from the center of its static-position
+    // rectangle to the start edge of its containing block, and end distance be the distance
+    // from the center of its static-position rectangle to the end edge of its containing
+    // block. Let half distance be the minimum of start distance and end distance. Set its
+    // start-edge inset property to start distance minus half distance, and its end-edge inset
+    // property to end distance minus half distance." Only block flow gives a rectangle
+    // (spanning its content box in the inline axis); flex and grid align the static position
+    // themselves, and `normal` keeps CSS 2.2's rule (below). The box may overflow its
+    // containing block there unless the alignment says `safe`.
+    if let Some(rect) = static_rect(tree, e, cb, sp) {
+        for inline in [true, false] {
+            let (start, end, a) = if inline { (&mut is, &mut ie, &mut js) } else { (&mut bs, &mut be, &mut als) };
+            if start.is_some() || end.is_some() {
+                continue;
+            }
+            let Some(at_end) = keyword_at_end(*a, inline, wm, style.writing_mode()) else { continue };
+            let (lo, len, size) = if inline { (rect.start.inline, rect.size.inline, ci) } else { (rect.start.block, rect.size.block, cbk) };
+            let (s0, e0) = match at_end {
+                Some(false) => (lo, Au::ZERO),
+                Some(true) => (Au::ZERO, size - lo - len),
+                None => {
+                    let c = lo + len / 2;
+                    let half = c.min(size - c);
+                    (c - half, size - c - half)
+                }
+            };
+            *start = Some(s0);
+            *end = Some(e0);
+            if a.safety == AlignSafety::Default {
+                a.safety = AlignSafety::Unsafe;
+            }
+        }
+    }
     if is.is_none() && ie.is_none() {
         if start_at_min(e.static_wm, inline_is_x) == start_at_min(wm, inline_is_x) {
             is = Some(sp.inline);
@@ -181,9 +222,8 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
     let both_i = is.is_some() && ie.is_some();
     let both_b = bs.is_some() && be.is_some();
     // Self-alignment (css-position-3 §4.3, §4.5): `justify-self` in the containing block's
-    // inline axis, `align-self` in its block axis; `auto` is `normal` here (css-align-3 §6.1).
-    let js = style.justify_self();
-    let als = style.align_self();
+    // inline axis, `align-self` in its block axis (`js`, `als` above); `auto` is `normal` here
+    // (css-align-3 §6.1).
     // The automatic size is the stretch-fit size with both insets given and `stretch`, or
     // `normal` on a non-replaced box (§4.3); otherwise fit-content.
     let stretches = |a: SelfAlignment| match a.position {
@@ -333,14 +373,10 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
 /// inset-modified containing block, its alignment is adjusted to minimize overflow".
 fn self_offset(a: SelfAlignment, free: Au, inline: bool, cb_wm: WritingMode, own_wm: WritingMode) -> Au {
     use SelfPosition::*;
-    let x_axis = inline == cb_wm.is_horizontal();
     let at_end = match a.position {
-        Auto | Normal | Stretch | Start | FlexStart | Baseline => Some(false),
-        End | FlexEnd | LastBaseline => Some(true),
-        Center => None,
-        SelfStart | SelfEnd => Some((a.position == SelfEnd) == (start_at_min(cb_wm, x_axis) == start_at_min(own_wm, x_axis))),
-        Left | Right if inline => Some((a.position == Left) != crate::float::line_left_is_start(cb_wm)),
-        Left | Right => Some(false),
+        Auto | Normal | Stretch | Baseline => Some(false),
+        LastBaseline => Some(true),
+        _ => keyword_at_end(a, inline, cb_wm, own_wm).unwrap_or(Some(false)),
     };
     if free < Au::ZERO && a.safety != AlignSafety::Unsafe {
         return Au::ZERO;
@@ -350,6 +386,50 @@ fn self_offset(a: SelfAlignment, free: Au, inline: bool, cb_wm: WritingMode, own
         Some(true) => free,
         None => free / 2,
     }
+}
+
+/// Where a positional alignment puts a box in an axis of its containing block (`inline`:
+/// the inline axis of `cb_wm`): `Some(false)` at the start, `Some(true)` at the end, `None`
+/// in the center (css-align-3 §4.2); the outer `None` for the values that are not positional
+/// (`auto`, `normal`, `stretch`, baselines).
+fn keyword_at_end(a: SelfAlignment, inline: bool, cb_wm: WritingMode, own_wm: WritingMode) -> Option<Option<bool>> {
+    use SelfPosition::*;
+    let x_axis = inline == cb_wm.is_horizontal();
+    Some(match a.position {
+        Auto | Normal | Stretch | Baseline | LastBaseline => return None,
+        Start | FlexStart => Some(false),
+        End | FlexEnd => Some(true),
+        Center => None,
+        SelfStart | SelfEnd => Some((a.position == SelfEnd) == (start_at_min(cb_wm, x_axis) == start_at_min(own_wm, x_axis))),
+        Left | Right if inline => Some((a.position == Left) != crate::float::line_left_is_start(cb_wm)),
+        Left | Right => Some(false),
+    })
+}
+
+/// The static-position rectangle of `e` in `cb`'s logical frame (css-position-3 §4.1), when
+/// block flow gave one: from the static point toward the inline end of the static-position
+/// containing block's writing mode, as long as its content box, zero-thick in its block axis.
+fn static_rect<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &ContainingBlock, sp: LogicalVec) -> Option<LogicalRect> {
+    use crate::style::DisplayInner;
+    let len = tree.node(e.node).static_inline.get()?;
+    // Written by block flow; a parent that is no longer a block container (a flex or grid
+    // container now) placed the box itself.
+    let parent = tree.parent(e.node)?;
+    if !matches!(tree.style(parent).display_inner(), DisplayInner::Flow | DisplayInner::FlowRoot) {
+        return None;
+    }
+    let wm = cb.wm;
+    let phys_size = cb.padding_size.to_physical(wm);
+    let p = LogicalRect::new(sp, LogicalSize::new(Au::ZERO, Au::ZERO)).to_physical(wm, phys_size).origin;
+    let x_axis = e.static_wm.is_horizontal();
+    let toward_max = start_at_min(e.static_wm, x_axis);
+    let lo = |c: Au| if toward_max { c } else { c - len };
+    let r = if x_axis {
+        PhysicalRect::new(lo(p.x), p.y, len, Au::ZERO)
+    } else {
+        PhysicalRect::new(p.x, lo(p.y), Au::ZERO, len)
+    };
+    Some(LogicalRect::from_physical(r, wm, phys_size))
 }
 
 /// What block flow found of out-of-flow boxes in one box: those among its own children (their

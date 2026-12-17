@@ -20,10 +20,10 @@
 //!
 //! Recursion: laying out a box lays out its children by calling back here, so the stack
 //! used grows with the nesting depth: 1,000 levels need more than 2 MB and less than 4 MB in
-//! a debug build, more than 1 MB in a release build (measured 2026-12-14). Run layout on a
-//! thread with a stack sized for the deepest tree expected (the 1,000-level test gives
-//! 64 MB). TODO: an explicit stack instead of recursion. Work grows linearly with the number
-//! of boxes.
+//! a debug build, more than 1 MB in a release build (measured 2026-12-14). Each step down
+//! goes through `stack::deeper`, which goes on on a thread of its own when the host's stack
+//! budget is spent: any depth lays out on any stack (stack.rs). Work grows linearly with the
+//! number of boxes.
 
 use std::sync::Arc;
 
@@ -101,6 +101,7 @@ pub fn layout_block_level<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: 
     node.float_free.set(true);
     let result = layout_uncached(tree, id, space, &SizeOverride::NONE);
     node.cache.store(*space, result.clone(), &node.out_of_flow);
+    tree.kept_any.set(true);
     // A box that put floats into a context of its own making (it was laid out alone, though
     // it is no formatting context root) must not be taken from the cache into a parent's flow.
     node.reusable.set(node.float_free.get());
@@ -113,6 +114,15 @@ pub fn layout_block_level<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: 
 /// context is empty and the kept layout put no float into it: otherwise the floats around
 /// it, and those it adds, make its layout depend on more than its constraint space.
 pub(crate) fn layout_in_flow<S: StyleSource>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    env: &mut FlowEnv,
+) -> LayoutResult {
+    crate::stack::deeper(|| layout_in_flow_here(tree, id, space, env))
+}
+
+fn layout_in_flow_here<S: StyleSource>(
     tree: &BoxTree<S>,
     id: NodeId,
     space: &ConstraintSpace,
@@ -138,6 +148,7 @@ pub(crate) fn layout_in_flow<S: StyleSource>(
         node.float_free.set(env.ctx.added() == added);
         if free {
             node.cache.store(*space, result.clone(), &node.out_of_flow);
+            tree.kept_any.set(true);
         }
         node.reusable.set(free);
         return result;
@@ -158,6 +169,7 @@ pub(crate) fn layout_in_flow<S: StyleSource>(
     let result = layout_container_env(tree, id, space, &ov, Some(env));
     if empty && node.float_free.get() {
         node.cache.store(*space, result.clone(), &node.out_of_flow);
+        tree.kept_any.set(true);
         node.reusable.set(true);
     } else {
         node.reusable.set(false);
@@ -207,12 +219,18 @@ pub(crate) fn layout_overridden<S: StyleSource>(
     tree.layouts_done.set(tree.layouts_done.get() + 1);
     let result = layout_uncached(tree, id, space, ov);
     node.cache.store_with(*space, *ov, result.clone(), &node.out_of_flow);
+    tree.kept_any.set(true);
     result
 }
 
 /// Lay out `id` with no cache: its kind's layout, with size containment's two phases and
 /// layout containment's missing baselines (contain.rs).
 fn layout_uncached<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
+    // One step down the tree: deep trees go on on a stack of their own (stack.rs).
+    crate::stack::deeper(|| layout_uncached_here(tree, id, space, ov))
+}
+
+fn layout_uncached_here<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> LayoutResult {
     let mut result = match size_contained(tree, id, space, ov) {
         Some(ov) => dispatch(tree, id, space, &ov),
         None => dispatch(tree, id, space, ov),
@@ -397,7 +415,7 @@ fn aligns_content<S: StyleSource>(style: &S) -> bool {
 /// `space-evenly` safe center); `left` and `right` are `start` in the block axis (§5.1). With
 /// no overflow position the alignment is safe unless the box scrolls in its block axis, so
 /// contents larger than the box stay at its start.
-fn block_content_offset<S: StyleSource>(style: &S, free: Au, block_scrolls: bool) -> Au {
+pub(crate) fn block_content_offset<S: StyleSource>(style: &S, free: Au, block_scrolls: bool) -> Au {
     use crate::style::{AlignSafety, ContentPosition as P};
     let a = style.align_content();
     let (pos, safe) = match a.position {
@@ -710,6 +728,11 @@ fn layout_flow<S: StyleSource>(
             // the containing block's start edge); it takes no space in the flow.
             let block = if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
             f.found.own.push((child, LogicalVec::new(Au::ZERO, block)));
+            // css-position-3 §4.1: in a block container the static-position rectangle of a
+            // block-level box spans its content box in the inline axis, zero-thick at the
+            // static position; an inline-level one is aligned at its static position only.
+            let block_level = cstyle.display_outer() == crate::style::DisplayOuter::Block;
+            tree.node(child).static_inline.set(block_level.then_some(content_inline));
             continue;
         }
         let rel = relative_offset(cstyle, wm, content_inline, content_block);
@@ -748,6 +771,8 @@ fn place_inline_run<S: StyleSource>(
             if cstyle.position().is_out_of_flow() {
                 let block = if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
                 f.found.own.push((n, LogicalVec::new(Au::ZERO, block)));
+                let block_level = cstyle.display_outer() == crate::style::DisplayOuter::Block;
+                tree.node(n).static_inline.set(block_level.then_some(child_space.available_inline));
             } else if let Some(side) = float_side(cstyle.float(), wm) {
                 let rel = relative_offset(cstyle, wm, child_space.available_inline, child_space.percentage_block);
                 place_float(tree, id, n, side, child_space, collapse_start, rel, f, fc);

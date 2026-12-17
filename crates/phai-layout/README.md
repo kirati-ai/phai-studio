@@ -21,7 +21,8 @@ and the start of ล4 (block flow and margin collapsing).
 - `float`: floats and clearance (CSS 2.2 §9.5) in bands, O(log n) a float; floats side by side
   add up in a container's max-content.
 - `positioned`: relative, absolute and fixed boxes (CSS 2.2 §9.3, §10.3.7-§10.6.5,
-  css-position-3 §4: the inset-modified containing block, `justify-self`/`align-self`);
+  css-position-3 §4: the inset-modified containing block, `justify-self`/`align-self`, with
+  both insets auto against the static-position rectangle);
   `sticky_offset` for sticky boxes (§3.4), found by the painter at a scroll position.
 - `contain`: containment (css-contain-2 §3: size, inline-size, layout, paint, with
   `contain-intrinsic-*`), and which boxes contain absolute and fixed boxes (a transform, given
@@ -54,9 +55,12 @@ and the start of ล4 (block flow and margin collapsing).
   nested multicol and multicol across pages as rows of columns). Each column looks only at what
   lies in it: 12,000 items in 4 balanced columns in 0.4 s (debug).
 
-Not yet in block flow and positioning (ล4): anchor positioning; the static-position
-rectangle's `center`/`end` alignment for boxes with both insets auto; layout without recursion
-(deep trees need a large stack: `block.rs`).
+- `stack`: any depth on any stack: past a budget of the host's stack (`set_stack_budget`,
+  512 KB by default) a deeper subtree is laid out on a thread of its own while the caller
+  waits; 10,000 nested blocks on a 1 MB thread in 0.3 s (debug). Fragments drop without
+  recursion; building a tree before its first layout is linear however deep.
+
+Not yet in block flow and positioning (ล4): anchor positioning.
 
 It is its own Cargo workspace with no dependencies:
 
