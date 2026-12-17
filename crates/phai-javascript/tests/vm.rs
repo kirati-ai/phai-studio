@@ -689,3 +689,25 @@ fn uint8array_base64_and_hex() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn number_formatting() {
+    let cases = [
+        ("[(1.005).toFixed(2), (2.5).toFixed(0), (-1.5).toFixed(0), (0.000001).toFixed(7), (1e21).toFixed(2), (123.456).toFixed(10), (-0).toFixed(2)].join()", "1.00,3,-2,0.0000010,1e+21,123.4560000000,0.00"),
+        ("[(123456).toExponential(2), (0).toExponential(), (0).toExponential(2), (1.25).toExponential(1), (0.00015).toExponential(), (-1e-7).toExponential(3), (999).toExponential(1)].join()", "1.23e+5,0e+0,0.00e+0,1.3e+0,1.5e-4,-1.000e-7,1.0e+3"),
+        ("[(123.456).toPrecision(4), (0.000123).toPrecision(2), (1e-7).toPrecision(1), (123456).toPrecision(2), (99.99).toPrecision(3), (5e-324).toPrecision(3), (1.5).toPrecision()].join()", "123.5,0.00012,1e-7,1.2e+5,100,4.94e-324,1.5"),
+        ("var r = []; for (var f of [function () { (1).toFixed(101) }, function () { (1).toPrecision(0) }, function () { (1).toExponential(-1) }, function () { Number.prototype.toFixed.call('1') }]) { try { f() } catch (e) { r.push(e.name) } } [r.join(), (NaN).toFixed(200 / 0 === Infinity ? 2 : 0), (Infinity).toExponential(1000)].join()", "RangeError,RangeError,RangeError,TypeError,NaN,Infinity"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn from_async_and_promise_try() {
+    let mut a = Agent::new();
+    run_in(&mut a, "var out = []; async function* g() { yield 1; yield Promise.resolve(2); } Array.fromAsync(g(), function (v, i) { return v * 10 + i }).then(function (r) { out.push(r.join(' ')) }); Array.fromAsync({ length: 2, 0: Promise.resolve('a'), 1: 'b' }).then(function (r) { out.push(r.join(' ')) }); Array.fromAsync([1], 5).catch(function (e) { out.push(e.name) }); var s = Promise.resolve(7); out.push(Promise.try(function () { return s }) === s); Promise.try(function (x) { throw x }, 'boom').catch(function (e) { out.push(e) }); 0");
+    a.run_jobs();
+    let got = run_in(&mut a, "out.slice().sort().join('|')");
+    assert_eq!(got, "10 21|TypeError|a b|boom|true");
+}

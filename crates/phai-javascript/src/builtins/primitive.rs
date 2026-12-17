@@ -348,6 +348,9 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
         ("toString", number_proto_to_string as NativeFn, 1),
         ("toLocaleString", number_proto_to_string, 0),
         ("valueOf", number_proto_value_of, 0),
+        ("toFixed", super::number_format::to_fixed, 1),
+        ("toExponential", super::number_format::to_exponential, 1),
+        ("toPrecision", super::number_format::to_precision, 1),
     ] {
         agent.define_builtin(i_np, name, f, len);
     }

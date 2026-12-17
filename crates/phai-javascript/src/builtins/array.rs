@@ -26,7 +26,7 @@ fn arg(args: &[Value], i: usize) -> Value {
 }
 
 /// The property key of index `n` (an integer, 0 <= n <= 2^53 - 1).
-fn pk(agent: &mut Agent, n: f64) -> PropertyKey {
+pub(crate) fn pk(agent: &mut Agent, n: f64) -> PropertyKey {
     if n < 4294967295.0 {
         PropertyKey::Index(n as u32)
     } else {
@@ -1156,6 +1156,7 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     agent.link_constructor(array, ap);
     agent.define_builtin(array, "isArray", array_is_array, 1);
     agent.define_builtin(array, "from", array_from, 1);
+    agent.define_builtin(array, "fromAsync", super::from_async::from_async, 1);
     agent.define_builtin(array, "of", array_of, 0);
     let ks = PropertyKey::Symbol(agent.symbols.species);
     let getter = agent.new_native_function(array_species, "get [Symbol.species]", 0, false);

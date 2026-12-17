@@ -663,6 +663,27 @@ fn promise_race(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef
 }
 
 /// Promise.withResolvers (27.2.4.9).
+/// Promise.try (27.2.4.8, as of 2026): calls the callback now. What it returns goes through
+/// PromiseResolve(C, value), so a promise of C comes back as it is; a throw rejects a new one.
+fn promise_try(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    if !matches!(this, Value::Object(_)) {
+        return Err(agent.type_error("Promise.try called on a non-object"));
+    }
+    let f = arg(args, 0);
+    let rest = args.get(1..).unwrap_or(&[]);
+    match agent.call(f, Value::Undefined, rest) {
+        Ok(v) => promise_static_resolve(agent, this, &[v], None),
+        Err(e) => {
+            if agent.vm.aborting {
+                return Err(e);
+            }
+            let (p, _, rej) = agent.new_promise_capability(this)?;
+            agent.call(rej, Value::Undefined, &[e])?;
+            Ok(p)
+        }
+    }
+}
+
 fn promise_with_resolvers(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (p, res, rej) = agent.new_promise_capability(this)?;
     let op = agent.intrinsics.object_prototype;
@@ -765,6 +786,7 @@ pub(crate) fn install_more(agent: &mut Agent, g: ObjRef) {
         ("any", promise_any, 1),
         ("race", promise_race, 1),
         ("withResolvers", promise_with_resolvers, 0),
+        ("try", promise_try, 1),
     ] {
         agent.define_builtin(promise, name, f, len);
     }

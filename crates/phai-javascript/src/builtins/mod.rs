@@ -19,6 +19,8 @@ mod atomics;
 mod uri;
 pub mod weak;
 pub mod disposable;
+mod from_async;
+mod number_format;
 mod reflect;
 pub mod collections;
 
@@ -731,6 +733,30 @@ fn create_dynamic_function(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>
     Ok(Value::Object(func))
 }
 
+/// get Error.prototype.stack: undefined unless `this` has [[ErrorData]]; then the stack
+/// trace, an implementation-defined string (empty until frames are recorded with errors).
+fn error_stack_get(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let Value::Object(o) = this else { return Err(agent.type_error("Error.prototype.stack getter called on a non-object")) };
+    if matches!(agent.heap.obj(o).kind, ObjectKind::Error) {
+        let e = agent.names.empty;
+        return Ok(Value::String(e));
+    }
+    Ok(Value::Undefined)
+}
+
+/// set Error.prototype.stack: a string only, stored as the receiver's own data property.
+fn error_stack_set(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    if !matches!(this, Value::Object(_)) {
+        return Err(agent.type_error("Error.prototype.stack setter called on a non-object"));
+    }
+    let v = args.first().copied().unwrap_or(Value::Undefined);
+    if !matches!(v, Value::String(_)) {
+        return Err(agent.type_error("Error.prototype.stack must be set to a string"));
+    }
+    let (home, ks) = (agent.intrinsics.error_prototype, agent.heap.key("stack"));
+    iterator::setter_ignoring_proto(agent, this, home, ks, v)
+}
+
 /// Function.prototype.bind (20.2.3.2).
 /// Function.prototype[@@hasInstance] (20.2.3.6): OrdinaryHasInstance(this, V).
 fn function_proto_has_instance(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -951,6 +977,11 @@ pub fn install(agent: &mut Agent) {
     let ep = agent.intrinsics.error_prototype;
     agent.link_constructor(error, ep);
     agent.define_builtin(ep, "toString", error_to_string, 0);
+    // Error.prototype.stack (error-stack-accessor): an accessor, so no error carries its own.
+    let sg = agent.new_native_function(error_stack_get, "get stack", 0, false);
+    let ss = agent.new_native_function(error_stack_set, "set stack", 1, false);
+    let ks = agent.heap.key("stack");
+    agent.heap.own_put(ep, ks, Attrs::accessor(false, true), PropValue::Accessor { get: Some(sg), set: Some(ss) });
     agent.define_value(g, "Error", Value::Object(error), wc);
     let natives: [(&str, NativeFn, ObjRef); 6] = [
         ("TypeError", type_error_ctor, agent.intrinsics.type_error_prototype),
@@ -1032,6 +1063,10 @@ pub fn install(agent: &mut Agent) {
     }
     agent.define_builtin(syp, "toString", symbol_proto_to_string, 0);
     agent.define_builtin(syp, "valueOf", symbol_proto_value_of, 0);
+    // Symbol.prototype[@@toPrimitive] (20.4.3.5): thisSymbolValue, configurable only.
+    let tp = agent.new_native_function(symbol_proto_value_of, "[Symbol.toPrimitive]", 1, false);
+    let ktp = PropertyKey::Symbol(agent.symbols.to_primitive);
+    agent.heap.own_put(syp, ktp, Attrs::data(false, false, true), PropValue::Data(Value::Object(tp)));
     let getter = agent.new_native_function(symbol_proto_description, "get description", 0, false);
     let kd = agent.heap.key("description");
     agent.heap.own_put(syp, kd, Attrs::accessor(false, true), PropValue::Accessor { get: Some(getter), set: None });

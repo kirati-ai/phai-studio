@@ -445,11 +445,12 @@ fn wrap_return(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -
     }
 }
 
-/// SetterThatIgnoresPrototypeProperties (27.1.3.2.x.1).
-fn setter_ignoring_proto(agent: &mut Agent, this: Value, key: PropertyKey, v: Value) -> JsResult<Value> {
+/// SetterThatIgnoresPrototypeProperties (27.1.3.2.x.1): `home` itself refuses, as a
+/// non-writable property would; any other object gets (or keeps) its own data property.
+pub(crate) fn setter_ignoring_proto(agent: &mut Agent, this: Value, home: ObjRef, key: PropertyKey, v: Value) -> JsResult<Value> {
     let Value::Object(o) = this else { return Err(agent.type_error("setter called on a non-object")) };
-    if o == agent.intrinsics.iterator_prototype {
-        return Err(agent.type_error("Cannot set this property of Iterator.prototype itself"));
+    if o == home {
+        return Err(agent.type_error("Cannot set this property of the prototype itself"));
     }
     if agent.get_own_property(o, key)?.is_none() {
         agent.create_data_property_or_throw(o, key, v)?;
@@ -464,14 +465,16 @@ fn tag_get(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsRes
 }
 fn tag_set(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let k = PropertyKey::Symbol(agent.symbols.to_string_tag);
-    setter_ignoring_proto(agent, this, k, arg(args, 0))
+    let home = agent.intrinsics.iterator_prototype;
+    setter_ignoring_proto(agent, this, home, k, arg(args, 0))
 }
 fn ctor_get(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     Ok(agent.intrinsics.iterator_ctor.map_or(Value::Undefined, Value::Object))
 }
 fn ctor_set(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let k = agent.names.constructor;
-    setter_ignoring_proto(agent, this, k, arg(args, 0))
+    let home = agent.intrinsics.iterator_prototype;
+    setter_ignoring_proto(agent, this, home, k, arg(args, 0))
 }
 
 fn accessor(agent: &mut Agent, o: ObjRef, key: PropertyKey, get: NativeFn, set: NativeFn, name: &str) {
