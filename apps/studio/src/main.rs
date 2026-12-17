@@ -34,8 +34,16 @@ mod look;
 mod helpdata;
 #[cfg(windows)]
 mod canvas;
-#[cfg(windows)]
-mod coledit;
+// A grid's Edit Columns... (Grid Columns) and its Format Rules: forms of Studio's own (grid_columns.phf,
+// format_rules.phf), on Windows and Linux
+mod grid_columns;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/grid_columns_ui.rs")]
+mod grid_columns_ui;
+mod format_rules;
+#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", path = "os/format_rules_ui.rs")]
+mod format_rules_ui;
 #[cfg(windows)]
 mod seriesedit;
 #[cfg(windows)]
@@ -339,6 +347,15 @@ fn main() {
             }
             return;
         }
+        // `--grid-columns FORM.phf [N]`: Grid Columns alone (a grid's Edit Columns... in the IDE) for grid N of the
+        // form (its first grid when none is named); OK writes the columns into the form and its code again
+        if let Some(i) = args.iter().position(|a| a == "--grid-columns") {
+            match args.get(i + 1).filter(|a| !a.starts_with("--")) {
+                Some(form) => grid_columns::alone(Path::new(form), args.get(i + 2).and_then(|n| n.parse().ok())),
+                None => println!("phai-studio --grid-columns FORM.phf [N]"),
+            }
+            return;
+        }
         // the start window, the program's own window until the IDE's main window is a form (step 5); the
         // command-line modes above are said by `--help`
         if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -347,7 +364,7 @@ fn main() {
             println!("phai-studio --gen [--check] FORM.phf|FOLDER, check [Phai.phw], linux FOLDER, web FOLDER,");
             println!("            --words LANG FORM.phf|FOLDER, --program-words LANG CRATE, --about, --connect N,");
             println!("            --output [FILE], --output-test N, --search [WORDS], --git [FOLDER],");
-            println!("            --crates [FOLDER]");
+            println!("            --crates [FOLDER], --grid-columns FORM.phf [N]");
             return;
         }
         let again = setting("start_window").is_none_or(|v| v != "0");

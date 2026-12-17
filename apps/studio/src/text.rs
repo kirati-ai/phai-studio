@@ -923,6 +923,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Milliseconds between ticks - 1000 is a second.", "มิลลิวินาทีระหว่างแต่ละครั้ง - 1000 คือหนึ่งวินาที"),
     ("Whether it ticks from when the window opens.", "เริ่มจับเวลาตั้งแต่หน้าต่างเปิดหรือไม่"),
     ("Image", "รูป"),
+    ("An icon before its words, by its glyph's name - NEW, DELETE, UP, DOWN, REFRESH (phai_ui::glyph); on Linux Phai's icon of that meaning.", "ไอคอนหน้าคำ ตามชื่อ glyph - NEW, DELETE, UP, DOWN, REFRESH (phai_ui::glyph); บน Linux เป็นไอคอนของไผ่ที่ความหมายเดียวกัน"),
     ("The picture's file: PNG, JPEG, BMP or GIF - from the project's folder, or a full path.", "ไฟล์รูป: PNG, JPEG, BMP หรือ GIF - จากโฟลเดอร์โปรเจกต์ หรือพาธเต็ม"),
     ("Components", "คอมโพเนนต์"),
     ("Edit Text...", "แก้ข้อความ..."),
@@ -1596,7 +1597,7 @@ pub static THAI: &[(&str, &str)] = &[
     ("Descending", "มากไปน้อย"),
     ("A click on its heading sorts", "คลิกหัวคอลัมน์เพื่อเรียงได้"),
     ("Its width can be dragged", "ลากปรับความกว้างได้"),
-    ("Retrieve Fields", "ดึงฟิลด์จากตาราง"),
+    ("Retrieve Fields", "ดึงฟิลด์"),
     ("{0} (hidden)", "{0} (ซ่อน)"),
     ("Column{0}", "คอลัมน์{0}"),
     ("{0} fields added", "เพิ่ม {0} ฟิลด์"),
@@ -2083,6 +2084,10 @@ pub static THAI: &[(&str, &str)] = &[
     ("cargo add: the crate chosen on the left joins the project", "cargo add: crate ที่เลือกทางซ้ายเข้ามาในโปรเจกต์"),
     ("cargo remove: the crate chosen on the right leaves the project", "cargo remove: crate ที่เลือกทางขวาออกจากโปรเจกต์"),
     ("{0} is not in a Rust project (no Cargo.toml).", "{0} ไม่ได้อยู่ในโปรเจกต์ Rust (ไม่มี Cargo.toml)"),
+    // Grid Columns alone on Linux (grid_columns.rs)
+    ("{0} has no grid there.", "{0} ไม่มีตารางที่นั่น"),
+    ("{0} could not be saved: {1}", "บันทึก {0} ไม่ได้: {1}"),
+    ("{0} saved.", "บันทึก {0} แล้ว"),
     ("{0} is not in a Git repository (or Git is not installed on this computer).", "{0} ไม่ได้อยู่ใน Git repository (หรือเครื่องนี้ยังไม่ได้ติดตั้ง Git)"),
 ];
 

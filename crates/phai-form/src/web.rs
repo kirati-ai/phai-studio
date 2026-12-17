@@ -777,6 +777,12 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
             Kind::Edit if c.password == Some(true) => {
                 let _ = writeln!(w, "        form::set_password({});", c.id);
             }
+            // a code editor (a `language`): phai-editor's, drawn in the text area's place, with the same calls as
+            // Windows' window (its colours, its words, Ctrl+Space)
+            Kind::Textarea if os && crate::codegen::code_language(c).is_some() => {
+                let lang = crate::codegen::code_language(c).unwrap_or("text");
+                let _ = writeln!(w, "        phai_editor::view::attach({}, \"\"); phai_editor::view::set_language({}, phai_editor::syntax::Language::named({}));", c.id, c.id, lit(lang));
+            }
             // WordWrap off (a log): its long lines run on, cut at its edge, as Windows scrolls them sideways
             Kind::Textarea if os && !c.flag("word_wrap", true) => {
                 let _ = writeln!(w, "        phai_ui::props::word_wrap({}, false);", c.id);
@@ -836,6 +842,11 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
             if c.kind != Kind::Tabs {
                 let _ = writeln!(w, "        form::set_page({}, {}, {p});", c.id, lit(t));
             }
+        }
+        // a button's icon (Button.Image by its glyph's name): Phai's icon of that meaning on Linux; a web page's
+        // button shows its words alone
+        if let Some(g) = c.word("glyph").filter(|s| !s.is_empty() && os && c.kind == Kind::Button) {
+            let _ = writeln!(w, "        phai_ui::props::glyph({}, {});", c.id, lit(g));
         }
         if let Some(tip) = c.word("tooltip").filter(|s| !s.is_empty()) {
             let _ = writeln!(w, "        phai_ui::ctl::Control::set_tooltip(phai_ui::ctl::Label({}), t({}));", c.id, lit(tip));

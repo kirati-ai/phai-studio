@@ -105,6 +105,7 @@ pub const CONTROL: &[Spec] = &[
     spec("icon_color", "Icon colour", "Appearance", Ty::Color, "", &[Kind::Tree], How::Css("icon-color: {}"), "Its icons' colour - #id { icon-color }."),
     // Words.
     spec("text_align", "TextAlign", "Appearance", Ty::Choice(ALIGN), "center", &[Kind::Button], How::Call, "Where its words sit."),
+    spec("glyph", "Image", "Appearance", Ty::Text, "", &[Kind::Button], How::Call, "An icon before its words, by its glyph's name - NEW, DELETE, UP, DOWN, REFRESH (phai_ui::glyph); on Linux Phai's icon of that meaning."),
     spec("text_align", "TextAlign", "Appearance", Ty::Choice(ALIGN), "left", &[Kind::Label, Kind::Edit, Kind::Number], How::Call, "Where its words sit."),
     spec("border", "BorderStyle", "Appearance", Ty::Choice(&["none", "fixed"]), "none", &[Kind::Label, Kind::Picture, Kind::Panel], How::Call, "A thin line round it, or none."),
     spec("dialog_result", "DialogResult", "Behavior", Ty::Choice(&["none", "ok", "cancel", "yes", "no", "retry", "abort", "ignore"]), "none", &[Kind::Button], How::Code, "Clicked, it closes the window, and show_dialog returns this."),

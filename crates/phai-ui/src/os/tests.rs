@@ -380,6 +380,32 @@ fn a_label_s_own_colours_and_place() {
 /// the last the first), Space clicks the one with the keyboard; a hidden card is passed over; and the card with
 /// the keyboard is marked.
 #[test]
+fn a_button_s_glyph_is_studio_s_icon_of_that_meaning() {
+    use crate::drawn::Program;
+    use crate::os::ctl::Button;
+    let (_win, area) = window();
+    let p = |y| Place { x: 10, y, w: 150, h: 26, anchor: "", dock: "none", within: (400, 300), phone: "read" };
+    let add = Button(form::control(area, "button", "add", "", "Add", p(10)));
+    let down = Button(form::control(area, "button", "down", "", "Move Down", p(40)));
+    let none = Button(form::control(area, "button", "none", "", "No such", p(70)));
+    let plain = Button(form::control(area, "button", "plain", "", "OK", p(100)));
+    crate::os::props::glyph(add.hwnd(), "NEW");
+    crate::os::props::glyph(down.hwnd(), "DOWN");
+    crate::os::props::glyph(none.hwnd(), "NOT_A_GLYPH");
+    let mut os = crate::os::Os::new();
+    os.tick();
+    let form = *os.form();
+    let b = |id: &str| *form.get(id).unwrap();
+    assert_eq!((b("add").image, b("down").image), ("file-new", "move-down"));
+    assert!(b("add").is("colour") && b("down").is("colour"), "Studio's colour icons, as the toolbar's: {}", b("add").class);
+    assert!(phai_surface::ribbon::has_icon(b("add").image) && phai_surface::ribbon::has_icon(b("down").image));
+    assert_eq!((b("none").image, b("plain").image), ("", ""), "no glyph of that name, or none: its words alone");
+    assert!(!b("plain").is("colour"));
+    // its words still there beside the icon
+    assert_eq!(b("down").text, "Move Down");
+}
+
+#[test]
 fn cards_are_chosen_by_the_keyboard() {
     use crate::drawn::{Key, Program};
     use crate::os::ctl::Panel;

@@ -187,6 +187,18 @@ bounds = [320, 70, 70, 60]
 
     /// A row of a list double-clicked is heard on Linux (New Project's template opened); a button's DoubleClick
     /// is not yet (phai-ui-os has no double-click on a button).
+    /// A button's icon by its glyph's name (Button.Image), the same call on Windows and Linux; the web leaves it out.
+    #[test]
+    fn a_button_s_glyph_on_both_systems() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"Pick\"\ntitle = \"Pick\"\nsize = [300, 100]\n\n[[control]]\nkind = \"button\"\nid = \"add\"\ntext = \"Add\"\nglyph = \"NEW\"\nbounds = [0, 0, 150, 24]\n\n[[control]]\nkind = \"button\"\nid = \"ok\"\ntext = \"OK\"\nbounds = [0, 30, 90, 24]\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("phai_ui::props::glyph(add, \"NEW\");"), "{code}");
+        assert_eq!(code.matches("props::glyph(").count(), 1, "{code}");
+        let windows = crate::codegen::generate(&f, &crate::codegen::Options::default());
+        assert!(windows.contains("phai_ui::props::glyph(add, \"NEW\");"), "{windows}");
+        assert!(!crate::web::generate_for(&f, false).contains("props::glyph("));
+    }
+
     #[test]
     fn a_list_s_double_click_on_linux() {
         let f = FormFile::parse("format = 1\n[form]\nname = \"Pick\"\ntitle = \"Pick\"\nsize = [300, 200]\n\n[[control]]\nkind = \"list\"\nid = \"rows\"\nbounds = [0, 0, 300, 150]\n[control.events]\ndouble_click = \"row_opened\"\n\n[[control]]\nkind = \"button\"\nid = \"ok\"\ntext = \"OK\"\nbounds = [0, 160, 80, 30]\n[control.events]\ndouble_click = \"ok_twice\"\n").expect("the form");
@@ -196,6 +208,15 @@ bounds = [320, 70, 70, 60]
     }
 
     /// A log's text area (Studio's Output) on Linux: WordWrap off and its DoubleClick heard, as on Windows.
+    /// A text area with a `language` is the code editor on Linux too (phai-editor's, drawn), as on Windows.
+    #[test]
+    fn a_code_editor_on_linux() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"Q\"\ntitle = \"Q\"\nsize = [300, 200]\n\n[[control]]\nkind = \"textarea\"\nid = \"sql\"\nlanguage = \"sql\"\nbounds = [0, 0, 300, 200]\n\n[[control]]\nkind = \"textarea\"\nid = \"notes\"\nbounds = [0, 0, 300, 200]\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("phai_editor::view::attach(sql, \"\"); phai_editor::view::set_language(sql, phai_editor::syntax::Language::named(\"sql\"));"), "{code}");
+        assert_eq!(code.matches("phai_editor::view::attach(").count(), 1, "a plain text area stays one: {code}");
+    }
+
     #[test]
     fn a_text_area_s_word_wrap_and_double_click_on_linux() {
         let f = FormFile::parse("format = 1\n[form]\nname = \"Out\"\ntitle = \"Out\"\nsize = [300, 200]\n\n[[control]]\nkind = \"textarea\"\nid = \"text\"\nbounds = [0, 0, 300, 200]\nword_wrap = false\nread_only = true\n[control.events]\ndouble_click = \"line_opened\"\n\n[[control]]\nkind = \"textarea\"\nid = \"notes\"\nbounds = [0, 0, 300, 200]\n").expect("the form");

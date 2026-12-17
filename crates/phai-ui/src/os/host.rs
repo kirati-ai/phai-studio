@@ -202,13 +202,14 @@ pub(crate) fn build(win: u32) -> (&'static Form<'static>, String) {
             let bounds = if c.kind == "statusbar" { [bounds[0] + 8, bounds[1], (bounds[2] - 16).max(0), bounds[3]] } else { bounds };
             let bounds = [bounds[0], bounds[1] + top, bounds[2], bounds[3]];
             // a label's words centred or to the right (TextAlign): a class the drawn label knows
-            let class = format!("{} {extra} {}", c.class, c.align);
+            // a button's icon (its glyph, [`crate::os::props::glyph`]) is Studio's colour icon of that name, as the toolbar's
+            let class = format!("{} {extra} {}{}", c.class, c.align, if c.image.is_empty() { "" } else { " colour" });
             // a text box's words are what is typed (Live); the form's are its hint
             let text = if matches!(kind, Kind::Edit | Kind::Text) { c.hint.as_str() } else { c.text.as_str() };
             // a link takes clicks as a button does (phai-surface clicks a label that has a method), and so does a
             // label or a panel the program hears a Click of (WinForms' Label.Click, a card chosen by a click)
             let on_click = if c.kind == "link" || (matches!(c.kind.as_str(), "label" | "panel") && clicked.contains(c.id.as_str())) { "click" } else { "" };
-            Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: "", font_size: c.font_size, bold: c.bold, on_click }
+            Control { kind, id: leak(&c.id), text: leak(text), bounds, anchor, class: leak(class.trim()), image: c.image, font_size: c.font_size, bold: c.bold, on_click }
         }));
         // a split docked elsewhere than it was designed (under the toolbar, beside a docked panel): the
         // controls in its panes, placed as designed, go with it, as they do on Windows inside its panes

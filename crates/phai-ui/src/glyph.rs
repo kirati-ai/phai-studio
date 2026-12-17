@@ -23,6 +23,7 @@ pub const MONITOR: u16 = 0xE7F4;
 pub const CHAT: u16 = 0xE8F2;
 pub const APPS: u16 = 0xE71D;
 pub const UP: u16 = 0xE74A;
+pub const DOWN: u16 = 0xE74B;
 pub const DOWNLOAD: u16 = 0xE896;
 pub const UPLOAD: u16 = 0xE898;
 pub const RENAME: u16 = 0xE8AC;
@@ -130,7 +131,7 @@ pub const NAMES: &[(&str, u16)] = &[
     ("NEW", NEW), ("OPEN", OPEN), ("SAVE", SAVE), ("UNDO", UNDO), ("REDO", REDO), ("CUT", CUT),
     ("COPY", COPY), ("PASTE", PASTE), ("DELETE", DELETE), ("PLAY", PLAY), ("BUILD", BUILD),
     ("SETTINGS", SETTINGS), ("REFRESH", REFRESH), ("SEARCH", SEARCH), ("FOLDER", FOLDER),
-    ("DOCUMENT", DOCUMENT), ("MONITOR", MONITOR), ("CHAT", CHAT), ("APPS", APPS), ("UP", UP),
+    ("DOCUMENT", DOCUMENT), ("MONITOR", MONITOR), ("CHAT", CHAT), ("APPS", APPS), ("UP", UP), ("DOWN", DOWN),
     ("DOWNLOAD", DOWNLOAD), ("UPLOAD", UPLOAD), ("RENAME", RENAME), ("BRIGHTNESS", BRIGHTNESS),
     ("LANGUAGE", LANGUAGE), ("CODE", CODE), ("LIBRARY", LIBRARY), ("POINTER", POINTER),
     ("FONT", FONT), ("CHECKBOX", CHECKBOX), ("RADIO", RADIO), ("DROPDOWN", DROPDOWN),

@@ -110,6 +110,13 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   paths for Stage and Unstage on its input (any number of them), the message on its input, and never asks for a
   password (GIT_TERMINAL_PROMPT=0). A text box's KeyDown is heard on Linux (`form::on_key`, Windows' key codes,
   `set_handled` keeps the key): Search's Up and Down move the list's choice from the box.
+- A grid's Edit Columns... (Grid Columns, grid_columns.phf; coledit.rs gone) and its Format Rules (format_rules.phf,
+  which was phai-ui's ask_lines, Windows' alone) are forms. Linux opens them alone: `phai-studio --grid-columns
+  FORM.phf [N]` (grid N of the form, its first when none is named); OK writes the columns into the form and its code
+  again, as the IDE does. A button's icon is its `glyph` (NEW, DELETE, UP, DOWN, REFRESH: phai_ui::glyph), the
+  same property on both systems: Segoe's glyph on Windows, Studio's colour icon of that meaning on Linux. What waits:
+  the Field name and Display format boxes are typed in on Windows; on Linux they are chosen from the list only
+  (phai-surface's combo has no box to type in yet).
 - Still GDI, in this order: the bottom panel's other tabs (Errors, Find Symbol Results, Locals, Call Stack,
   Query Results, Watch, Tests, Immediate, Diagnostic Tools, Breakpoints, Threads, Memory, Disassembly, Code
   Coverage, Terminal), Debug's two windows (dbgwin.rs: Modules, and the Exception Helper under the line a program

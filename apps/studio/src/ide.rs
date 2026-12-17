@@ -1903,14 +1903,9 @@ impl Studio {
     pub fn edit_grid_columns(&mut self) {
         let Some(i) = self.selected.filter(|i| self.doc.form.control.get(*i).is_some_and(|c| c.kind == Kind::Grid)) else { return };
         let c = &self.doc.form.control[i];
-        let cols: Vec<coledit::Col> = c
-            .columns
-            .iter()
-            .enumerate()
-            .map(|(k, (caption, width))| coledit::Col { caption: caption.clone(), width: *width, field: c.bind.as_ref().and_then(|b| b.columns.get(k).cloned()).unwrap_or_default(), props: c.column_props.get(k).cloned().unwrap_or_default() })
-            .collect();
+        let cols = grid_columns::cols_of(c);
         // A bound grid: its table's fields, from a connection that has the table.
-        let fields: Option<coledit::Fields> = c.bind.clone().map(|b| {
+        let fields: Option<grid_columns::Fields> = c.bind.clone().map(|b| {
             let conns = self.servers.as_ref().map(|s| s.conns.clone()).unwrap_or_default();
             Box::new(move || {
                 let mut last = t("No connection in Server Explorer has this table").to_string();
@@ -1922,22 +1917,10 @@ impl Studio {
                     }
                 }
                 Err(last)
-            }) as coledit::Fields
+            }) as grid_columns::Fields
         });
-        let Some(out) = coledit::edit(self.hwnd, cols, fields) else { return };
-        self.edit(|f| {
-            let c = &mut f.control[i];
-            c.columns = out.iter().map(|x| (x.caption.clone(), x.width)).collect();
-            c.column_props = out.iter().map(|x| x.props.clone()).collect();
-            while c.column_props.last().is_some_and(|p| p.is_default()) {
-                c.column_props.pop();
-            }
-            if let Some(b) = c.bind.as_mut() {
-                b.columns = out.iter().map(|x| if x.field.is_empty() { x.caption.clone() } else { x.field.clone() }).collect();
-                let cols = b.columns.clone();
-                b.keys.retain(|k| cols.contains(k));
-            }
-        });
+        let Some(out) = grid_columns::edit(self.hwnd, cols, fields) else { return };
+        self.edit(|f| grid_columns::apply(&mut f.control[i], &out));
         self.rebuild();
         self.refresh_props();
     }

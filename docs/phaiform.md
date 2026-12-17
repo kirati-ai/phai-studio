@@ -204,6 +204,8 @@ control ที่โปรแกรมวาดเอง (event `Paint` ขอ�
 กล่องถาม/แจ้งแบบ `MessageBox.Show`: `phai_ui::form::message_box(ui.hwnd, "ลบไหม?", "Files", MessageBoxButtons::YesNo, MessageBoxIcon::Question) == DialogResult::Yes`
 ตำแหน่ง (`bounds`) นับจากบนสุดของพื้นที่ในหน้าต่าง รวม toolbar ด้วย (แบบ WinForms) — control ที่ไม่ dock วางใต้ toolbar (y ≥ 34)
 
+ไอคอนหน้าคำของปุ่ม (Button.Image): `glyph = "NEW"` ชื่อ glyph ของ `phai_ui::glyph` (NEW DELETE UP DOWN REFRESH ...) - Windows วาด glyph ของฟอนต์ไอคอน
+Linux วาดไอคอนสีของ Studio ที่ความหมายเดียวกัน (`phai_ui::os::menu::icon_of` แบบเดียวกับ toolbar) ชื่อที่ไม่มีหรือว่าง: คำอย่างเดียว; เว็บยังแสดงแต่คำ
 แบบตัวอักษร: `font_family = "Consolas"` (= CSS `#id { font-family: Consolas }`; ใน theme.css ใช้กับชนิดหรือ class ได้)
 ช่องพิมพ์เปลี่ยนเป็นจุดรหัสผ่านตอนรัน: `ui.answer.set_password(true)` (UseSystemPasswordChar)
 

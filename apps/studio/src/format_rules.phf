@@ -1,0 +1,48 @@
+# Phai Studio form - docs/phaiform.md
+# Format Rules of a grid's column (Grid Columns > Format Rules...): one rule a line, a test and then the colours.
+# Its code is format_rules.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "FormatRules"
+title = "Format Rules"
+size = [444, 341]
+start = "center"
+min_size = [360, 240]
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+cancel_button = "cancel"
+
+[form.events]
+shown = "shown"
+
+[[control]]
+kind = "label"
+id = "help"
+text = "One rule a line: a test, then the colours - the whole row with row. Tests: = != > >= < <= contains empty notempty. Like: > 1000 back=#ffe4e4 fore=#b00020 row"
+bounds = [11, 11, 422, 52]
+anchor = "left top right"
+
+[[control]]
+kind = "textarea"
+id = "rules"
+bounds = [11, 70, 422, 226]
+anchor = "all"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [276, 307, 75, 23]
+anchor = "right bottom"
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [358, 307, 75, 23]
+anchor = "right bottom"
+on_click = "cancel_clicked"

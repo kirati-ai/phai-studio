@@ -99,11 +99,13 @@ pub(crate) struct Ctl {
     pub inner: u32,
     /// For a held form (kind `inner`): the control it fills (a panel), 0: its window's whole inside.
     pub host: u32,
+    /// A button's icon before its words: Phai's icon's name ([`crate::os::props::glyph`]), empty: none.
+    pub image: &'static str,
 }
 
 impl Ctl {
     pub(crate) fn new(window: u32, kind: &str, id: &str, class: &str, text: &str, place: Place) -> Ctl {
-        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false, font_size: 0, bold: false, own: String::new(), align: "", inner: 0, host: 0 }
+        Ctl { window, kind: kind.into(), id: id.into(), class: class.into(), text: text.into(), place, range: (0, 100), group: None, read_only: false, max_length: None, hint: String::new(), page: None, code_hidden: false, no_strip: false, font_size: 0, bold: false, own: String::new(), align: "", inner: 0, host: 0, image: "" }
     }
 }
 

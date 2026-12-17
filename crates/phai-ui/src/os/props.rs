@@ -45,3 +45,10 @@ pub fn text_align(h: HWND, align: &str) {
     };
     crate::os::form::with_ctl(h, |c| c.align = a);
 }
+
+/// A button's icon before its words (Button.Image), by its glyph's name (`NEW`, `DELETE`, `UP`: [`crate::glyph`]): Phai's
+/// icon of the same meaning ([`crate::os::menu::icon_of`]); a name Phai has no icon for, or empty, shows its words alone.
+pub fn glyph(h: HWND, name: &str) {
+    let icon = crate::glyph::by_name(name.trim()).and_then(crate::os::menu::icon_of).unwrap_or("");
+    crate::os::form::with_ctl(h, |c| c.image = icon);
+}

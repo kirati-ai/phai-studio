@@ -237,6 +237,8 @@ pub fn icon_of(glyph: u16) -> Option<&'static str> {
         g::LANGUAGE => "language",
         g::RENAME => "text",
         g::UP => "move-up",
+        g::DOWN => "move-down",
+        g::REFRESH => "update",
         _ => {
             // the glyph's own name, when Phai has an icon of that name (PRINT: print)
             let (n, _) = g::NAMES.iter().find(|(_, c)| *c == glyph)?;

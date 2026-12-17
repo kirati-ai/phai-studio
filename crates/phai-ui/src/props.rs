@@ -184,6 +184,12 @@ pub fn is_busy() -> bool {
 // --- words ------------------------------------------------------------------------------------
 
 /// TextAlign: `left`, `center` or `right`.
+/// A button's icon before its words (Button.Image), by its glyph's name (`NEW`, `DELETE`, `UP`: [`crate::glyph`]);
+/// a name that is no glyph's, or empty, takes the icon away.
+pub fn glyph(h: HWND, name: &str) {
+    win::set_button_glyph(h, crate::glyph::by_name(name.trim()).unwrap_or(0));
+}
+
 pub fn text_align(h: HWND, align: &str) {
     let bits = match align {
         "center" => 1,
@@ -780,6 +786,7 @@ pub fn apply(h: HWND, name: &str, value: &str) {
         "tooltip" => tooltip(h, value),
         "cursor" => cursor(h, value),
         "text_align" => text_align(h, value),
+        "glyph" => glyph(h, value),
         "border" => border(h, value),
         "read_only" => read_only(h, yes),
         "max_length" => max_length(h, n),

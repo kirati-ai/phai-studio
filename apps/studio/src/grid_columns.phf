@@ -1,0 +1,272 @@
+# Phai Studio form - docs/phaiform.md
+# Grid Columns: the Data grid's column editor, as DevExpress's Grid Designer has its Columns page - the columns
+# down the left (add, remove, move, or retrieve them from the bound table) and the chosen one's properties
+# beside them. Its code is grid_columns.rs (docs/studio-on-linux.md, step 2).
+format = 1
+
+[form]
+name = "GridColumns"
+title = "Grid Columns"
+size = [924, 520]
+start = "center"
+min_size = [760, 520]
+maximize_box = false
+minimize_box = false
+show_in_taskbar = false
+accept_button = "ok"
+cancel_button = "cancel"
+
+[form.events]
+shown = "shown"
+closed = "closed"
+
+[[control]]
+kind = "list"
+id = "columns"
+columns = [["Column", 150], ["Field", 130]]
+bounds = [12, 12, 300, 454]
+anchor = "left top bottom"
+multi_select = false
+grid_lines = true
+on_select = "column_chosen"
+
+[[control]]
+kind = "button"
+id = "add"
+text = "Add"
+glyph = "NEW"
+bounds = [318, 12, 150, 24]
+on_click = "add_clicked"
+
+[[control]]
+kind = "button"
+id = "remove"
+text = "Remove"
+glyph = "DELETE"
+bounds = [318, 42, 150, 24]
+on_click = "remove_clicked"
+
+[[control]]
+kind = "button"
+id = "move_up"
+text = "Move Up"
+glyph = "UP"
+bounds = [318, 72, 150, 24]
+on_click = "move_up_clicked"
+
+[[control]]
+kind = "button"
+id = "move_down"
+text = "Move Down"
+glyph = "DOWN"
+bounds = [318, 102, 150, 24]
+on_click = "move_down_clicked"
+
+[[control]]
+kind = "button"
+id = "retrieve"
+text = "Retrieve Fields"
+glyph = "REFRESH"
+bounds = [318, 144, 150, 24]
+on_click = "retrieve_clicked"
+
+[[control]]
+kind = "label"
+id = "caption_label"
+text = "Caption"
+bounds = [484, 15, 130, 24]
+
+[[control]]
+kind = "edit"
+id = "caption"
+bounds = [620, 12, 292, 24]
+anchor = "left top right"
+on_change = "changed"
+
+[[control]]
+kind = "label"
+id = "field_label"
+text = "Field name"
+bounds = [484, 45, 130, 24]
+
+[[control]]
+kind = "combo"
+id = "field"
+bounds = [620, 42, 292, 24]
+anchor = "left top right"
+editable = true
+on_change = "field_chosen"
+[control.events]
+text_changed = "changed"
+
+[[control]]
+kind = "label"
+id = "width_label"
+text = "Width"
+bounds = [484, 75, 130, 24]
+
+[[control]]
+kind = "edit"
+id = "width"
+bounds = [620, 72, 292, 24]
+anchor = "left top right"
+on_change = "changed"
+
+[[control]]
+kind = "checkbox"
+id = "shown"
+text = "Visible"
+bounds = [620, 102, 292, 24]
+anchor = "left top right"
+checked = true
+on_click = "changed"
+
+[[control]]
+kind = "label"
+id = "align_label"
+text = "Alignment"
+bounds = [484, 135, 130, 24]
+
+[[control]]
+kind = "combo"
+id = "align"
+bounds = [620, 132, 292, 24]
+anchor = "left top right"
+items = ["Left", "Center", "Right"]
+on_change = "changed"
+
+[[control]]
+kind = "checkbox"
+id = "read_only"
+text = "Read only"
+bounds = [620, 162, 292, 24]
+anchor = "left top right"
+on_click = "changed"
+
+[[control]]
+kind = "label"
+id = "editor_label"
+text = "Edited as"
+bounds = [484, 195, 130, 24]
+
+[[control]]
+kind = "combo"
+id = "editor"
+bounds = [620, 192, 292, 24]
+anchor = "left top right"
+items = ["Text", "Number", "Date", "Check box", "Drop-down"]
+on_change = "changed"
+
+[[control]]
+kind = "label"
+id = "items_label"
+text = "Drop-down items"
+bounds = [484, 225, 130, 24]
+
+[[control]]
+kind = "edit"
+id = "items"
+bounds = [620, 222, 292, 24]
+anchor = "left top right"
+on_change = "changed"
+
+[[control]]
+kind = "label"
+id = "sort_label"
+text = "Sorted"
+bounds = [484, 255, 130, 24]
+
+[[control]]
+kind = "combo"
+id = "sort"
+bounds = [620, 252, 292, 24]
+anchor = "left top right"
+items = ["No", "Ascending", "Descending"]
+on_change = "changed"
+
+[[control]]
+kind = "checkbox"
+id = "allow_sort"
+text = "A click on its heading sorts"
+bounds = [620, 282, 292, 24]
+anchor = "left top right"
+checked = true
+on_click = "changed"
+
+[[control]]
+kind = "checkbox"
+id = "allow_size"
+text = "Its width can be dragged"
+bounds = [620, 312, 292, 24]
+anchor = "left top right"
+checked = true
+on_click = "changed"
+
+[[control]]
+kind = "label"
+id = "format_label"
+text = "Display format"
+bounds = [484, 345, 130, 24]
+
+[[control]]
+kind = "combo"
+id = "format"
+bounds = [620, 342, 292, 24]
+anchor = "left top right"
+editable = true
+on_change = "format_chosen"
+[control.events]
+text_changed = "changed"
+
+[[control]]
+kind = "label"
+id = "summary_label"
+text = "Footer total"
+bounds = [484, 375, 130, 24]
+
+[[control]]
+kind = "combo"
+id = "summary"
+bounds = [620, 372, 292, 24]
+anchor = "left top right"
+items = ["None", "Sum", "Count", "Average", "Min", "Max"]
+on_change = "changed"
+
+[[control]]
+kind = "label"
+id = "rules_label"
+text = "Format rules"
+bounds = [484, 405, 130, 24]
+
+[[control]]
+kind = "button"
+id = "rules"
+text = "Format Rules..."
+bounds = [620, 402, 292, 24]
+anchor = "left top right"
+on_click = "rules_clicked"
+
+[[control]]
+kind = "checkbox"
+id = "group"
+text = "Group the rows by this column"
+bounds = [620, 432, 292, 24]
+anchor = "left top right"
+on_click = "changed"
+
+[[control]]
+kind = "button"
+id = "ok"
+text = "OK"
+bounds = [726, 484, 90, 24]
+anchor = "right bottom"
+class = "primary"
+on_click = "ok_clicked"
+
+[[control]]
+kind = "button"
+id = "cancel"
+text = "Cancel"
+bounds = [822, 484, 90, 24]
+anchor = "right bottom"
+on_click = "cancel_clicked"
