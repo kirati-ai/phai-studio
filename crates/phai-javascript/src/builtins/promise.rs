@@ -540,7 +540,8 @@ fn aggregate_error(agent: &mut Agent, errors: Value) -> Value {
 }
 
 /// The resolve and reject element functions: slots [index, list, settle, remaining, called,
-/// which (0 all, 1 allSettled fulfilled, 2 allSettled rejected, 3 any rejected)].
+/// which (0 all, 1 allSettled fulfilled, 2 allSettled rejected, 3 any rejected)], and for
+/// allKeyed / allSettledKeyed a seventh, the list of keys.
 fn element_function(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> JsResult<Value> {
     let s = slots(agent, f);
     if called_before(agent, s[4]) {
@@ -564,11 +565,107 @@ fn element_function(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> J
     };
     list_set(agent, s[1], index as u32, value)?;
     if bump(agent, s[3], -1.0) == 0.0 {
-        let arr = list_to_array(agent, s[1])?;
-        let v = if which == 3.0 { aggregate_error(agent, arr) } else { arr };
+        let v = match s.get(6) {
+            Some(&keys) => keyed_result(agent, keys, s[1])?,
+            None => {
+                let arr = list_to_array(agent, s[1])?;
+                if which == 3.0 { aggregate_error(agent, arr) } else { arr }
+            }
+        };
         agent.call(s[2], Value::Undefined, &[v])?;
     }
     Ok(Value::Undefined)
+}
+
+/// CreateKeyedPromiseCombinatorResultObject: a null-prototype object of keys and values.
+fn keyed_result(agent: &mut Agent, keys: Value, values: Value) -> JsResult<Value> {
+    let (Value::Object(ka), Value::Object(va)) = (keys, values) else { unreachable!() };
+    let n = agent.array_length(ka);
+    let obj = agent.new_object_of(None, ObjectKind::Ordinary);
+    for i in 0..n {
+        let k = agent.get_prop(ka, PropertyKey::Index(i))?;
+        let v = agent.get_prop(va, PropertyKey::Index(i))?;
+        let key = agent.to_property_key(k)?;
+        agent.create_data_property_or_throw(obj, key, v)?;
+    }
+    Ok(Value::Object(obj))
+}
+
+/// PerformPromiseAllKeyed (await-dictionary): every own enumerable property of `promises`.
+fn perform_keyed(agent: &mut Agent, promises: ObjRef, c: Value, cap: (Value, Value, Value), promise_resolve: Value, settled: bool) -> JsResult<Value> {
+    let all_keys = agent.own_property_keys(promises)?;
+    let keys = Value::Object(agent.array_create(0.0, None)?);
+    let values = Value::Object(agent.array_create(0.0, None)?);
+    let remaining = new_counter(agent, 1.0);
+    let mut index = 0u32;
+    for key in all_keys {
+        agent.native_step()?;
+        let Some(desc) = agent.get_own_property(promises, key)? else { continue };
+        if desc.enumerable != Some(true) {
+            continue;
+        }
+        let value = agent.get_prop(promises, key)?;
+        let kv = agent.heap.key_to_value(key);
+        list_set(agent, keys, index, kv)?;
+        list_set(agent, values, index, Value::Undefined)?;
+        let next_promise = agent.call(promise_resolve, c, &[value])?;
+        let flag = Value::Object(agent.new_object_of(None, ObjectKind::Primitive(Value::Bool(false))));
+        let element = |agent: &mut Agent, which: f64| {
+            let slots = vec![Value::Number(index as f64), values, cap.1, remaining, flag, Value::Number(which), keys];
+            Value::Object(agent.new_closure(element_function, slots, 1))
+        };
+        let (on_f, on_r) = if settled { (element(agent, 1.0), element(agent, 2.0)) } else { (element(agent, 0.0), cap.2) };
+        bump(agent, remaining, 1.0);
+        invoke_then(agent, next_promise, &[on_f, on_r])?;
+        index += 1;
+    }
+    if bump(agent, remaining, -1.0) == 0.0 {
+        let r = keyed_result(agent, keys, values)?;
+        agent.call(cap.1, Value::Undefined, &[r])?;
+    }
+    Ok(cap.0)
+}
+
+/// Promise.allKeyed / allSettledKeyed (promises).
+fn keyed_combinator(agent: &mut Agent, this: Value, args: &[Value], settled: bool) -> JsResult<Value> {
+    let cap = agent.new_promise_capability(this)?;
+    let Value::Object(c) = this else { unreachable!() };
+    let kr = agent.heap.key("resolve");
+    let pr = match agent.get_prop(c, kr) {
+        Ok(v) if agent.is_callable(v) => v,
+        Ok(_) => {
+            let e = agent.type_error("Promise resolve is not a function");
+            agent.call(cap.2, Value::Undefined, &[e])?;
+            return Ok(cap.0);
+        }
+        Err(e) => {
+            agent.call(cap.2, Value::Undefined, &[e])?;
+            return Ok(cap.0);
+        }
+    };
+    let Value::Object(promises) = arg(args, 0) else {
+        let e = agent.type_error("Promise.allKeyed: the argument must be an object");
+        agent.call(cap.2, Value::Undefined, &[e])?;
+        return Ok(cap.0);
+    };
+    match perform_keyed(agent, promises, this, cap, pr, settled) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            if agent.vm.aborting {
+                return Err(e);
+            }
+            agent.call(cap.2, Value::Undefined, &[e])?;
+            Ok(cap.0)
+        }
+    }
+}
+
+fn promise_all_keyed(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    keyed_combinator(agent, this, args, false)
+}
+
+fn promise_all_settled_keyed(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    keyed_combinator(agent, this, args, true)
 }
 
 /// PerformPromiseAll / AllSettled / Any / Race (27.2.4.1.2, 2.1, 3.1, 5.1).
@@ -787,6 +884,8 @@ pub(crate) fn install_more(agent: &mut Agent, g: ObjRef) {
         ("race", promise_race, 1),
         ("withResolvers", promise_with_resolvers, 0),
         ("try", promise_try, 1),
+        ("allKeyed", promise_all_keyed, 1),
+        ("allSettledKeyed", promise_all_settled_keyed, 1),
     ] {
         agent.define_builtin(promise, name, f, len);
     }

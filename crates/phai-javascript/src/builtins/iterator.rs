@@ -35,6 +35,29 @@ enum Step {
     Take(f64),
     Drop(f64),
     FlatMap(Value, Option<ObjRef>),
+    /// chunks(size): the chunk so far is `more.buf`.
+    Chunks(f64),
+    /// windows(size, allow partial): the window so far is `more.buf`.
+    Windows(f64, bool),
+    /// Iterator.concat: `more.buf` holds (method, iterable) pairs; the index of the next pair,
+    /// and whether `record` is the current inner iterator.
+    Concat(usize, bool),
+    /// Iterator.zip / zipKeyed (mode: 0 shortest, 1 longest, 2 strict): `more` has the rest.
+    Zip(u8),
+}
+
+/// What chunks, windows, concat and zip keep besides one record.
+#[derive(Default)]
+pub struct More {
+    buf: Vec<Value>,
+    /// zip: each input's record, None once it is done (longest mode).
+    iters: Vec<Option<ObjRef>>,
+    /// zip: the records still open ([[UnderlyingIterators]]), in input order.
+    open: Vec<ObjRef>,
+    padding: Vec<Value>,
+    /// zipKeyed: the keys, as values; empty for zip.
+    keys: Vec<Value>,
+    keyed: bool,
 }
 
 /// An Iterator Helper object's state.
@@ -44,6 +67,7 @@ pub struct Helper {
     record: ObjRef,
     step: Step,
     counter: f64,
+    more: Option<Box<More>>,
 }
 
 impl Helper {
@@ -55,9 +79,20 @@ impl Helper {
                 f.trace(out);
                 out.push(inner.0);
             }
-            Step::Take(_) | Step::Drop(_) => {}
+            Step::Take(_) | Step::Drop(_) | Step::Chunks(_) | Step::Windows(..) | Step::Concat(..) | Step::Zip(_) => {}
+        }
+        if let Some(m) = &self.more {
+            for v in m.buf.iter().chain(&m.padding).chain(&m.keys) {
+                v.trace(out);
+            }
+            out.extend(m.iters.iter().flatten().map(|r| r.0));
+            out.extend(m.open.iter().map(|r| r.0));
         }
     }
+}
+
+fn more_mut(agent: &mut Agent, o: ObjRef) -> &mut More {
+    helper_mut(agent, o).more.as_mut().expect("a helper with more")
 }
 
 fn helper_mut(agent: &mut Agent, o: ObjRef) -> &mut Helper {
@@ -126,8 +161,12 @@ fn or_close<T>(agent: &mut Agent, r: ObjRef, f: impl FnOnce(&mut Agent) -> JsRes
 }
 
 fn new_helper(agent: &mut Agent, record: ObjRef, step: Step) -> Value {
+    new_helper_more(agent, record, step, None)
+}
+
+fn new_helper_more(agent: &mut Agent, record: ObjRef, step: Step, more: Option<Box<More>>) -> Value {
     let proto = agent.intrinsics.iterator_helper_prototype;
-    let h = Helper { state: State::Start, record, step, counter: 0.0 };
+    let h = Helper { state: State::Start, record, step, counter: 0.0, more };
     Value::Object(agent.new_object_of(Some(proto), ObjectKind::IteratorHelper(Box::new(h))))
 }
 
@@ -198,7 +237,178 @@ fn run_step(agent: &mut Agent, o: ObjRef) -> JsResult<Option<Value>> {
             h.step = Step::FlatMap(f, Some(i));
             inner = Some(i);
         },
+        Step::Chunks(size) => loop {
+            agent.native_step()?;
+            let Some(v) = agent.iterator_step_value(r)? else {
+                let buf = std::mem::take(&mut more_mut(agent, o).buf);
+                return Ok((!buf.is_empty()).then(|| Value::Object(agent.create_array_from_list(&buf))));
+            };
+            let m = more_mut(agent, o);
+            m.buf.push(v);
+            if m.buf.len() as f64 == size {
+                let buf = std::mem::take(&mut m.buf);
+                return Ok(Some(Value::Object(agent.create_array_from_list(&buf))));
+            }
+        },
+        Step::Windows(size, partial) => loop {
+            agent.native_step()?;
+            let Some(v) = agent.iterator_step_value(r)? else {
+                let m = more_mut(agent, o);
+                if partial && !m.buf.is_empty() && (m.buf.len() as f64) < size {
+                    let buf = std::mem::take(&mut m.buf);
+                    return Ok(Some(Value::Object(agent.create_array_from_list(&buf))));
+                }
+                m.buf.clear();
+                return Ok(None);
+            };
+            let m = more_mut(agent, o);
+            if m.buf.len() as f64 == size {
+                m.buf.remove(0);
+            }
+            m.buf.push(v);
+            if m.buf.len() as f64 == size {
+                let buf = m.buf.clone();
+                return Ok(Some(Value::Object(agent.create_array_from_list(&buf))));
+            }
+        },
+        Step::Concat(mut index, mut inner) => loop {
+            agent.native_step()?;
+            if inner {
+                let rec = helper_mut(agent, o).record;
+                if let Some(v) = agent.iterator_step_value(rec)? {
+                    return Ok(Some(v));
+                }
+                helper_mut(agent, o).step = Step::Concat(index, false);
+            }
+            let pair = {
+                let m = more_mut(agent, o);
+                m.buf.get(2 * index..2 * index + 2).map(|p| (p[0], p[1]))
+            };
+            let Some((method, iterable)) = pair else {
+                more_mut(agent, o).buf.clear();
+                return Ok(None);
+            };
+            index += 1;
+            let it = agent.call(method, iterable, &[])?;
+            let Value::Object(io) = it else {
+                return Err(agent.type_error("Iterator.concat: an iterator is not an object"));
+            };
+            let rec = get_iterator_direct(agent, io)?;
+            let h = helper_mut(agent, o);
+            h.record = rec;
+            h.step = Step::Concat(index, true);
+            inner = true;
+        },
+        Step::Zip(mode) => zip_step(agent, o, mode),
     }
+}
+
+/// IteratorCloseAll (7.4.x): every record, last first; the first error carried on wins.
+fn close_all(agent: &mut Agent, open: &[ObjRef], completion: JsResult<()>) -> JsResult<()> {
+    let mut c = completion;
+    for &r in open.iter().rev() {
+        match c {
+            Ok(()) => c = agent.iterator_close(r, true),
+            Err(_) => {
+                agent.iterator_close(r, false)?;
+            }
+        }
+        if agent.vm.aborting {
+            return c;
+        }
+    }
+    c
+}
+
+fn remove_open(agent: &mut Agent, o: ObjRef, r: ObjRef) {
+    more_mut(agent, o).open.retain(|&x| x != r);
+}
+
+/// One turn of IteratorZip's closure (27.1.x): one result, or None when it ends.
+fn zip_step(agent: &mut Agent, o: ObjRef, mode: u8) -> JsResult<Option<Value>> {
+    let count = more_mut(agent, o).iters.len();
+    if count == 0 {
+        return Ok(None);
+    }
+    let mut results = Vec::with_capacity(count);
+    for i in 0..count {
+        agent.native_step()?;
+        let (iter, pad) = {
+            let m = more_mut(agent, o);
+            (m.iters[i], m.padding.get(i).copied().unwrap_or(Value::Undefined))
+        };
+        let Some(iter) = iter else {
+            results.push(pad);
+            continue;
+        };
+        let v = match agent.iterator_step_value(iter) {
+            Ok(v) => v,
+            Err(e) => {
+                remove_open(agent, o, iter);
+                let open = more_mut(agent, o).open.clone();
+                close_all(agent, &open, Err(e))?;
+                unreachable!("closing for a throw throws");
+            }
+        };
+        match v {
+            Some(v) => results.push(v),
+            None => {
+                remove_open(agent, o, iter);
+                match mode {
+                    0 => {
+                        let open = std::mem::take(&mut more_mut(agent, o).open);
+                        close_all(agent, &open, Ok(()))?;
+                        return Ok(None);
+                    }
+                    2 => {
+                        if i != 0 {
+                            let e = agent.type_error("Iterator.zip: the iterators are not all the same length");
+                            let open = std::mem::take(&mut more_mut(agent, o).open);
+                            close_all(agent, &open, Err(e))?;
+                            unreachable!();
+                        }
+                        for k in 1..count {
+                            let Some(rk) = more_mut(agent, o).iters[k] else { continue };
+                            match agent.iterator_step(rk) {
+                                Err(e) => {
+                                    remove_open(agent, o, rk);
+                                    let open = std::mem::take(&mut more_mut(agent, o).open);
+                                    close_all(agent, &open, Err(e))?;
+                                    unreachable!();
+                                }
+                                Ok(false) => remove_open(agent, o, rk),
+                                Ok(true) => {
+                                    let e = agent.type_error("Iterator.zip: the iterators are not all the same length");
+                                    let open = std::mem::take(&mut more_mut(agent, o).open);
+                                    close_all(agent, &open, Err(e))?;
+                                    unreachable!();
+                                }
+                            }
+                        }
+                        return Ok(None);
+                    }
+                    _ => {
+                        if more_mut(agent, o).open.is_empty() {
+                            return Ok(None);
+                        }
+                        more_mut(agent, o).iters[i] = None;
+                        results.push(pad);
+                    }
+                }
+            }
+        }
+    }
+    // finishResults: an array, or a null-prototype object of the keys.
+    if !more_mut(agent, o).keyed {
+        return Ok(Some(Value::Object(agent.create_array_from_list(&results))));
+    }
+    let obj = agent.new_object(None);
+    for (i, v) in results.into_iter().enumerate() {
+        let k = more_mut(agent, o).keys[i];
+        let key = agent.to_property_key(k)?;
+        agent.create_data_property_or_throw(obj, key, v)?;
+    }
+    Ok(Some(Value::Object(obj)))
 }
 
 fn this_helper(agent: &mut Agent, this: Value) -> JsResult<ObjRef> {
@@ -239,6 +449,11 @@ fn helper_return(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>)
     }
     helper_mut(agent, o).state = if state == State::Start { State::Done } else { State::Running };
     let closed = (|| {
+        if let Step::Zip(_) = step {
+            // IteratorCloseAll(O.[[UnderlyingIterators]], return).
+            let open = std::mem::take(&mut more_mut(agent, o).open);
+            return close_all(agent, &open, Ok(()));
+        }
         if let (State::Yielded, Step::FlatMap(_, Some(inner))) = (state, step) {
             or_close(agent, r, |a| a.iterator_close(inner, true))?;
         }
@@ -375,6 +590,302 @@ fn find(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> Js
     consume(agent, this, args, "find")
 }
 
+// ---------------------------------------------------------------------------- newer helpers
+
+/// A record that is already done: what concat and zip start from (nothing to close yet).
+fn done_record(agent: &mut Agent) -> ObjRef {
+    use crate::vm::function::IterRecord;
+    agent.new_object_of(None, ObjectKind::IterRecord(IterRecord { iterator: Value::Undefined, next: Value::Undefined, done: true }))
+}
+
+/// Closes `o` for a throw of `e` (the argument checks of includes, chunks, windows).
+fn reject_arg(agent: &mut Agent, o: ObjRef, e: Value) -> JsResult<Value> {
+    close_and_throw(agent, o, e)?;
+    unreachable!()
+}
+
+/// Iterator.prototype.includes (searchElement [, skippedElements]).
+fn includes(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = this_object(agent, this, "includes")?;
+    let skip = match arg(args, 1) {
+        Value::Undefined => 0.0,
+        Value::Number(n) if n.is_infinite() || (n.is_finite() && n.trunc() == n) => n,
+        _ => {
+            let e = agent.type_error("Iterator.prototype.includes: skippedElements must be an integer");
+            return reject_arg(agent, o, e);
+        }
+    };
+    if skip < 0.0 || (skip.is_finite() && skip > 9007199254740991.0) {
+        let e = agent.range_error("Iterator.prototype.includes: skippedElements is out of range");
+        return reject_arg(agent, o, e);
+    }
+    let r = get_iterator_direct(agent, o)?;
+    let search = arg(args, 0);
+    let mut skipped = 0.0;
+    loop {
+        agent.native_step()?;
+        let Some(v) = agent.iterator_step_value(r)? else { return Ok(Value::Bool(false)) };
+        if skipped < skip {
+            skipped += 1.0;
+        } else if agent.same_value_zero(v, search) {
+            agent.iterator_close(r, true)?;
+            return Ok(Value::Bool(true));
+        }
+    }
+}
+
+/// Iterator.prototype.join (separator).
+fn join(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = this_object(agent, this, "join")?;
+    let sep: Vec<u16> = match arg(args, 0) {
+        Value::Undefined => vec![b',' as u16],
+        s => match agent.to_string(s) {
+            Ok(s) => agent.heap.units_of(s).to_vec(),
+            Err(e) => return reject_arg(agent, o, e),
+        },
+    };
+    let r = get_iterator_direct(agent, o)?;
+    let mut out: Vec<u16> = Vec::new();
+    let mut first = true;
+    loop {
+        agent.native_step()?;
+        let Some(v) = agent.iterator_step_value(r)? else { break };
+        if !first {
+            out.extend_from_slice(&sep);
+        }
+        first = false;
+        if !v.is_nullish() {
+            let t = or_close(agent, r, |a| a.to_string(v))?;
+            let u = agent.heap.units_of(t).to_vec();
+            out.extend_from_slice(&u);
+        }
+        if out.len() > crate::runtime::string::MAX_STRING_LENGTH {
+            let e = agent.range_error("Invalid string length");
+            agent.iterator_close(r, false)?;
+            return Err(e);
+        }
+    }
+    Ok(Value::String(agent.heap.alloc_units(&out)))
+}
+
+/// chunks / windows' size: a Number, integral, from 1 to 2^32 - 1 (closing `o` if not).
+fn size_arg(agent: &mut Agent, o: ObjRef, v: Value, name: &str) -> JsResult<f64> {
+    let Value::Number(n) = v else {
+        let e = agent.type_error(&format!("Iterator.prototype.{name}: the size must be a number"));
+        return reject_arg(agent, o, e).map(|_| 0.0);
+    };
+    // ±Infinity is not an integral Number either.
+    if !n.is_finite() || n.trunc() != n {
+        let e = agent.type_error(&format!("Iterator.prototype.{name}: the size must be an integer"));
+        return reject_arg(agent, o, e).map(|_| 0.0);
+    }
+    if !(1.0..=4294967295.0).contains(&n) {
+        let e = agent.range_error(&format!("Iterator.prototype.{name}: the size is out of range"));
+        return reject_arg(agent, o, e).map(|_| 0.0);
+    }
+    Ok(n)
+}
+
+fn chunks(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = this_object(agent, this, "chunks")?;
+    let size = size_arg(agent, o, arg(args, 0), "chunks")?;
+    let r = get_iterator_direct(agent, o)?;
+    Ok(new_helper_more(agent, r, Step::Chunks(size), Some(Box::default())))
+}
+
+fn windows(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let o = this_object(agent, this, "windows")?;
+    let size = size_arg(agent, o, arg(args, 0), "windows")?;
+    let partial = match arg(args, 1) {
+        Value::Undefined => false,
+        Value::String(s) if agent.heap.to_rust_string(s) == "only-full" => false,
+        Value::String(s) if agent.heap.to_rust_string(s) == "allow-partial" => true,
+        _ => {
+            let e = agent.type_error("Iterator.prototype.windows: undersized must be \"only-full\" or \"allow-partial\"");
+            return reject_arg(agent, o, e);
+        }
+    };
+    let r = get_iterator_direct(agent, o)?;
+    Ok(new_helper_more(agent, r, Step::Windows(size, partial), Some(Box::default())))
+}
+
+/// Iterator.concat (...items).
+fn concat(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let mut buf = Vec::with_capacity(args.len() * 2);
+    for &item in args {
+        agent.native_step()?;
+        let Value::Object(io) = item else {
+            return Err(agent.type_error("Iterator.concat: an argument is not an object"));
+        };
+        let ki = PropertyKey::Symbol(agent.symbols.iterator);
+        let Some(method) = agent.get_method(io, ki, item)? else {
+            return Err(agent.type_error("Iterator.concat: an argument is not iterable"));
+        };
+        buf.push(method);
+        buf.push(item);
+    }
+    let r = done_record(agent);
+    Ok(new_helper_more(agent, r, Step::Concat(0, false), Some(Box::new(More { buf, ..More::default() }))))
+}
+
+/// The options of zip and zipKeyed: (mode, padding option).
+fn zip_options(agent: &mut Agent, v: Value) -> JsResult<(u8, Value)> {
+    let opts = match v {
+        Value::Undefined => None,
+        Value::Object(o) => Some(o),
+        _ => return Err(agent.type_error("Iterator.zip: options must be an object")),
+    };
+    let Some(opts) = opts else { return Ok((0, Value::Undefined)) };
+    let km = agent.heap.key("mode");
+    let mode = match agent.get_prop(opts, km)? {
+        Value::Undefined => 0,
+        Value::String(s) => match agent.heap.to_rust_string(s).as_str() {
+            "shortest" => 0,
+            "longest" => 1,
+            "strict" => 2,
+            _ => return Err(agent.type_error("Iterator.zip: mode must be \"shortest\", \"longest\" or \"strict\"")),
+        },
+        _ => return Err(agent.type_error("Iterator.zip: mode must be \"shortest\", \"longest\" or \"strict\"")),
+    };
+    let mut padding = Value::Undefined;
+    if mode == 1 {
+        let kp = agent.heap.key("padding");
+        padding = agent.get_prop(opts, kp)?;
+        if !padding.is_undefined() && !matches!(padding, Value::Object(_)) {
+            return Err(agent.type_error("Iterator.zip: padding must be an object"));
+        }
+    }
+    Ok((mode, padding))
+}
+
+/// Runs `f`; if it throws, closes `iters` for that throw (IfAbruptCloseIterators).
+fn or_close_all<T>(agent: &mut Agent, iters: &[ObjRef], f: impl FnOnce(&mut Agent) -> JsResult<T>) -> JsResult<T> {
+    match f(agent) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            if agent.vm.aborting {
+                return Err(e);
+            }
+            close_all(agent, iters, Err(e))?;
+            unreachable!()
+        }
+    }
+}
+
+fn zip_helper(agent: &mut Agent, iters: Vec<ObjRef>, mode: u8, padding: Vec<Value>, keys: Vec<Value>, keyed: bool) -> Value {
+    let more = More { iters: iters.iter().map(|&r| Some(r)).collect(), open: iters, padding, keys, keyed, buf: Vec::new() };
+    let r = done_record(agent);
+    new_helper_more(agent, r, Step::Zip(mode), Some(Box::new(more)))
+}
+
+/// Iterator.zip (iterables [, options]).
+fn zip(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let iterables = arg(args, 0);
+    if !matches!(iterables, Value::Object(_)) {
+        return Err(agent.type_error("Iterator.zip: iterables must be an object"));
+    }
+    let (mode, pad_opt) = zip_options(agent, arg(args, 1))?;
+    let input = agent.get_iterator(iterables)?;
+    let mut iters: Vec<ObjRef> = Vec::new();
+    loop {
+        agent.native_step()?;
+        let next = or_close_all(agent, &iters, |a| a.iterator_step_value(input))?;
+        let Some(v) = next else { break };
+        let it = match get_iterator_flattenable(agent, v, false) {
+            Ok(it) => it,
+            Err(e) => {
+                if agent.vm.aborting {
+                    return Err(e);
+                }
+                let mut all = vec![input];
+                all.extend(&iters);
+                close_all(agent, &all, Err(e))?;
+                unreachable!();
+            }
+        };
+        iters.push(it);
+    }
+    let count = iters.len();
+    let mut padding = Vec::with_capacity(count);
+    if mode == 1 {
+        if pad_opt.is_undefined() {
+            padding.resize(count, Value::Undefined);
+        } else {
+            let pi = or_close_all(agent, &iters, |a| a.get_iterator(pad_opt))?;
+            let mut using = true;
+            for _ in 0..count {
+                agent.native_step()?;
+                if using {
+                    match or_close_all(agent, &iters, |a| a.iterator_step_value(pi))? {
+                        Some(v) => padding.push(v),
+                        None => using = false,
+                    }
+                }
+                if !using {
+                    padding.push(Value::Undefined);
+                }
+            }
+            if using {
+                or_close_all(agent, &iters, |a| a.iterator_close(pi, true))?;
+            }
+        }
+    }
+    Ok(zip_helper(agent, iters, mode, padding, Vec::new(), false))
+}
+
+/// Iterator.zipKeyed (iterables [, options]).
+fn zip_keyed(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let Value::Object(src) = arg(args, 0) else {
+        return Err(agent.type_error("Iterator.zipKeyed: iterables must be an object"));
+    };
+    let (mode, pad_opt) = zip_options(agent, arg(args, 1))?;
+    let all_keys = agent.own_property_keys(src)?;
+    let mut iters: Vec<ObjRef> = Vec::new();
+    let mut keys: Vec<Value> = Vec::new();
+    for k in all_keys {
+        agent.native_step()?;
+        let desc = or_close_all(agent, &iters, |a| a.get_own_property(src, k))?;
+        if !desc.is_some_and(|d| d.enumerable == Some(true)) {
+            continue;
+        }
+        let v = or_close_all(agent, &iters, |a| a.get_prop(src, k))?;
+        if v.is_undefined() {
+            continue;
+        }
+        let it = or_close_all(agent, &iters, |a| get_iterator_flattenable(a, v, false))?;
+        keys.push(agent.heap.key_to_value(k));
+        iters.push(it);
+    }
+    let count = iters.len();
+    let mut padding = Vec::with_capacity(count);
+    if mode == 1 {
+        match pad_opt {
+            Value::Object(po) => {
+                for &kv in &keys {
+                    agent.native_step()?;
+                    let k = agent.to_property_key(kv)?;
+                    padding.push(or_close_all(agent, &iters, |a| a.get_prop(po, k))?);
+                }
+            }
+            _ => padding.resize(count, Value::Undefined),
+        }
+    }
+    Ok(zip_helper(agent, iters, mode, padding, keys, true))
+}
+
+/// %Iterator.prototype%[@@dispose] (27.1.4.x): this.return(), if there is one.
+fn iterator_dispose(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let kr = agent.heap.key("return");
+    let ret = agent.get_v(this, kr)?;
+    if !ret.is_nullish() {
+        if !agent.is_callable(ret) {
+            return Err(agent.type_error("Iterator return is not a function"));
+        }
+        agent.call(ret, this, &[])?;
+    }
+    Ok(Value::Undefined)
+}
+
 // ---------------------------------------------------------------------------- Iterator, from
 
 /// Iterator (27.1.3.1): abstract, only for subclasses.
@@ -491,6 +1002,9 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     let kp = agent.names.prototype;
     agent.heap.own_put(ctor, kp, Attrs::data(false, false, false), PropValue::Data(Value::Object(ip)));
     agent.define_builtin(ctor, "from", iterator_from, 1);
+    agent.define_builtin(ctor, "concat", concat, 0);
+    agent.define_builtin(ctor, "zip", zip, 1);
+    agent.define_builtin(ctor, "zipKeyed", zip_keyed, 1);
     for (name, f, len) in [
         ("drop", drop as NativeFn, 1),
         ("every", every, 1),
@@ -503,9 +1017,16 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
         ("some", some, 1),
         ("take", take, 1),
         ("toArray", to_array, 0),
+        ("includes", includes, 1),
+        ("join", join, 1),
+        ("chunks", chunks, 1),
+        ("windows", windows, 1),
     ] {
         agent.define_builtin(ip, name, f, len);
     }
+    let d = agent.new_native_function(iterator_dispose, "[Symbol.dispose]", 0, false);
+    let kd = PropertyKey::Symbol(agent.symbols.dispose);
+    agent.heap.own_put(ip, kd, Attrs::data(true, false, true), PropValue::Data(Value::Object(d)));
     let tag = PropertyKey::Symbol(agent.symbols.to_string_tag);
     accessor(agent, ip, tag, tag_get, tag_set, "[Symbol.toStringTag]");
     let kc = agent.names.constructor;

@@ -711,3 +711,27 @@ fn from_async_and_promise_try() {
     let got = run_in(&mut a, "out.slice().sort().join('|')");
     assert_eq!(got, "10 21|TypeError|a b|boom|true");
 }
+
+#[test]
+fn iterator_proposals() {
+    let cases = [
+        ("var it = [1, 2, NaN, 3].values(); [it.includes(NaN), [1, 2, 3].values().includes(1, 1), [0].values().includes(-0)].join()", "true,false,true"),
+        ("[[1, null, 'x'].values().join('-'), [].values().join(), [1, 2].values().join()].join('|')", "1--x||1,2"),
+        ("JSON.stringify([[1, 2, 3, 4, 5].values().chunks(2).toArray(), [1, 2, 3, 4].values().windows(3).toArray(), [1, 2].values().windows(5, 'allow-partial').toArray(), [1, 2].values().windows(5).toArray()])", "[[[1,2],[3,4],[5]],[[1,2,3],[2,3,4]],[[1,2]],[]]"),
+        ("Iterator.concat([1, 2], new Set([3]), 'ab'.split('')).toArray().join()", "1,2,3,a,b"),
+        ("JSON.stringify([Iterator.zip([[1, 2, 3], 'ab'.split('')]).toArray(), Iterator.zip([[1], [2, 3]], { mode: 'longest', padding: ['p', 'q'] }).toArray(), Iterator.zipKeyed({ a: [1, 2], b: [3] }).toArray()])", "[[[1,\"a\"],[2,\"b\"]],[[1,2],[\"p\",3]],[{\"a\":1,\"b\":3}]]"),
+        ("var r; try { Iterator.zip([[1], [2, 3]], { mode: 'strict' }).toArray() } catch (e) { r = e.name } r", "TypeError"),
+        ("var log = []; var it = { next() { return { done: false, value: 1 } }, return() { log.push('ret'); return {} } }; Object.setPrototypeOf(it, Iterator.prototype); it[Symbol.dispose](); var z = Iterator.zip([it, it]); z.next(); z.return(); log.join()", "ret,ret,ret"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn promise_keyed_combinators() {
+    let mut a = Agent::new();
+    run_in(&mut a, "var out = []; Promise.allKeyed({ a: 1, b: Promise.resolve(2), [Symbol.iterator]: 3 }).then(function (r) { out.push(Object.getPrototypeOf(r) === null, r.a, r.b, r[Symbol.iterator]) }); Promise.allSettledKeyed({ x: Promise.reject('no') }).then(function (r) { out.push(r.x.status, r.x.reason) }); Promise.allKeyed(5).catch(function (e) { out.push(e.name) }); 0");
+    a.run_jobs();
+    assert_eq!(run_in(&mut a, "out.join()"), "TypeError,true,1,2,3,rejected,no");
+}
