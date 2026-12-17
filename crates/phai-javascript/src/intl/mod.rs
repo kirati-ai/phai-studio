@@ -10,3 +10,5 @@ mod normalize_tables;
 pub mod data;
 pub mod locale;
 pub mod collate;
+pub mod decimal;
+pub mod plural_rules;

@@ -20,7 +20,7 @@ mod uri;
 pub mod weak;
 pub mod disposable;
 mod from_async;
-mod number_format;
+pub(crate) mod number_format;
 mod reflect;
 pub mod date;
 pub mod regexp;

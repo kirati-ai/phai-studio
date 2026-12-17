@@ -389,36 +389,6 @@ pub(crate) fn get_bool_option(agent: &mut Agent, o: ObjRef, name: &str, default:
     Ok(Some(agent.to_boolean(v)))
 }
 
-/// GetBooleanOrStringNumberFormatOption-like: a boolean, or one of `values` as a string
-/// (true and the trueValue as one, false-ish as the falseValue).
-pub(crate) fn get_bool_or_string_option(
-    agent: &mut Agent,
-    o: ObjRef,
-    name: &str,
-    values: &[&str],
-    true_value: &str,
-    falsy_value: &str,
-    default: &str,
-) -> JsResult<String> {
-    let k = agent.heap.key(name);
-    let v = agent.get_prop(o, k)?;
-    if v.is_undefined() {
-        return Ok(default.to_string());
-    }
-    if matches!(v, Value::Bool(true)) {
-        return Ok(true_value.to_string());
-    }
-    if !agent.to_boolean(v) {
-        return Ok(falsy_value.to_string());
-    }
-    let s = agent.to_string(v)?;
-    let s = agent.heap.to_rust_string(s);
-    if !values.contains(&s.as_str()) {
-        return Err(agent.range_error(&format!("Value {} out of range for option {name}", short(&s))));
-    }
-    Ok(s)
-}
-
 /// DefaultNumberOption (9.2.15).
 pub(crate) fn default_number_option(agent: &mut Agent, v: Value, min: f64, max: f64, fallback: Option<f64>, name: &str) -> JsResult<Option<f64>> {
     if v.is_undefined() {
@@ -554,4 +524,39 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     segmenter::install(agent, intl);
     misc::install(agent, intl);
     agent.define_value(g, "Intl", Value::Object(intl), Attrs::data(true, false, true));
+}
+
+// ---------------------------------------------------------------------------- legacy constructors
+
+/// ChainNumberFormat / ChainDateTimeFormat (ECMA-402 4.3 Note 1, the normative optional
+/// constructor mode): a call without `new` on an object that inherits from the constructor
+/// keeps the new service object under %Intl%.[[FallbackSymbol]] of `this`, and returns `this`.
+pub(crate) fn chain_legacy(agent: &mut Agent, this: Value, nt: Option<ObjRef>, index: usize, made: ObjRef) -> JsResult<Value> {
+    if nt.is_none() {
+        if let (Some(c), Value::Object(t)) = (agent.intrinsics.intl_ctors[index], this) {
+            if agent.ordinary_has_instance(Value::Object(c), this)? {
+                let k = PropertyKey::Symbol(agent.symbols.intl_fallback);
+                let d = crate::runtime::ops::PropertyDescriptor::data(Value::Object(made), false, false, false);
+                agent.define_property_or_throw(t, k, d)?;
+                return Ok(this);
+            }
+        }
+    }
+    Ok(Value::Object(made))
+}
+
+/// UnwrapNumberFormat / UnwrapDateTimeFormat (16.5.1, 11.5.1): an object that is not one but
+/// inherits from the constructor gives what its [[FallbackSymbol]] property holds.
+pub(crate) fn unwrap_legacy(agent: &mut Agent, v: Value, index: usize, is_kind: fn(&IntlData) -> bool) -> JsResult<Value> {
+    let Value::Object(o) = v else { return Ok(v) };
+    if intl_of(agent, v, |d| if is_kind(d) { Some(&()) } else { None }).is_some() {
+        return Ok(v);
+    }
+    if let Some(c) = agent.intrinsics.intl_ctors[index] {
+        if agent.ordinary_has_instance(Value::Object(c), v)? {
+            let k = PropertyKey::Symbol(agent.symbols.intl_fallback);
+            return agent.get_prop(o, k);
+        }
+    }
+    Ok(v)
 }

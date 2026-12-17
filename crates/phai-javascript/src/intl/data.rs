@@ -132,3 +132,78 @@ pub fn plural() -> &'static PluralData {
         d
     })
 }
+
+static NUMBERS_Z: &[u8] = include_bytes!("data/numbers.z");
+
+/// What the number formats of one locale need (`tools/gen_numbers.py`).
+#[derive(Default)]
+pub struct NumLocale {
+    /// decimal, group, percentSign, plusSign, minusSign, exponential, infinity, nan,
+    /// approximatelySign...
+    pub symbols: HashMap<String, String>,
+    /// decimal, percent, scientific, currency, currencyAlpha, accounting, accountingAlpha...
+    pub patterns: HashMap<String, String>,
+    /// (short|long, the power of ten of the type, plural count) -> pattern.
+    pub compact: HashMap<(String, u32, String), String>,
+    /// (power of ten, count) -> pattern, for currencies (short).
+    pub compact_currency: HashMap<(u32, String), String>,
+    /// currency code -> field (symbol, narrow, name, name-one...) -> text.
+    pub currencies: HashMap<String, HashMap<String, String>>,
+    /// count -> "{0} {1}".
+    pub currency_unit: HashMap<String, String>,
+    /// (unit, long|short|narrow) -> key (count-one, per, name) -> text.
+    pub units: HashMap<(String, String), HashMap<String, String>>,
+    /// length -> "{0}/{1}".
+    pub per: HashMap<String, String>,
+    /// range, approximately.
+    pub misc: HashMap<String, String>,
+    pub min_grouping: usize,
+}
+
+pub fn numbers() -> &'static HashMap<String, NumLocale> {
+    static D: OnceLock<HashMap<String, NumLocale>> = OnceLock::new();
+    D.get_or_init(|| {
+        let mut m: HashMap<String, NumLocale> = HashMap::new();
+        for line in text(NUMBERS_Z).lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 3 {
+                continue;
+            }
+            let l = m.entry(f[1].to_string()).or_default();
+            let s = |i: usize| f.get(i).copied().unwrap_or("").to_string();
+            let pow = |t: &str| t.len().saturating_sub(1) as u32;
+            match f[0] {
+                "S" => {
+                    l.symbols.insert(s(2), s(3));
+                }
+                "P" => {
+                    l.patterns.insert(s(2), s(3));
+                }
+                "CP" => {
+                    l.compact.insert((s(2), pow(f[3]), s(4)), s(5));
+                }
+                "CC" => {
+                    l.compact_currency.insert((pow(f[2]), s(3)), s(4));
+                }
+                "CY" => {
+                    l.currencies.entry(s(2)).or_default().insert(s(3), s(4));
+                }
+                "CU" => {
+                    l.currency_unit.insert(s(2), s(3));
+                }
+                "U" => {
+                    l.units.entry((s(2), s(3))).or_default().insert(s(4), s(5));
+                }
+                "PER" => {
+                    l.per.insert(s(2), s(3));
+                }
+                "M" => {
+                    l.misc.insert(s(2), s(3));
+                }
+                "MG" => l.min_grouping = f[2].parse().unwrap_or(1),
+                _ => {}
+            }
+        }
+        m
+    })
+}

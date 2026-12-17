@@ -1144,8 +1144,10 @@ fn subarray(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -
     Ok(Value::Object(species_create(agent, o, &list, false)?))
 }
 
-fn to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+fn to_locale_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (o, len) = validate(agent, this)?;
+    // ECMA-402 19.5.1 / 23.2.3.31: each element gets the locales and options.
+    let pass = [args.first().copied().unwrap_or(Value::Undefined), args.get(1).copied().unwrap_or(Value::Undefined)];
     let mut out: Vec<u16> = Vec::new();
     let kt = agent.heap.key("toLocaleString");
     for k in 0..len {
@@ -1156,7 +1158,7 @@ fn to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRe
         let v = get_element(agent, o, k as f64);
         if !v.is_nullish() {
             let f = agent.get_v(v, kt)?;
-            let r = agent.call(f, v, &[])?;
+            let r = agent.call(f, v, &pass)?;
             let s = agent.to_string(r)?;
             out.extend(agent.heap.units_of(s).iter());
         }

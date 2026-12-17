@@ -565,8 +565,10 @@ fn to_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> 
 }
 
 /// Array.prototype.toLocaleString (23.1.3.32; ECMA-402's separator is the host's, here ",").
-fn to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+fn to_locale_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let (o, len) = this_len(agent, this)?;
+    // ECMA-402 19.5.1 / 23.2.3.31: each element gets the locales and options.
+    let pass = [args.first().copied().unwrap_or(Value::Undefined), args.get(1).copied().unwrap_or(Value::Undefined)];
     let mut out: Vec<u16> = Vec::new();
     let kl = agent.heap.key("toLocaleString");
     let mut k = 0.0;
@@ -579,7 +581,7 @@ fn to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRe
         let e = agent.get_prop(o, key)?;
         if !e.is_nullish() {
             let f = agent.get_v(e, kl)?;
-            let r = agent.call(f, e, &[])?;
+            let r = agent.call(f, e, &pass)?;
             let s = agent.to_string(r)?;
             out.extend(agent.heap.units_of(s).iter());
         }

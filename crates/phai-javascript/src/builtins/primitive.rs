@@ -64,6 +64,12 @@ fn number_proto_value_of(agent: &mut Agent, this: Value, _: &[Value], _: Option<
 }
 
 /// Number.prototype.toString (21.1.3.6) and toLocaleString.
+/// Number.prototype.toLocaleString (ECMA-402 20.1.1).
+fn number_proto_to_locale_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let x = this_number(agent, this)?;
+    crate::builtins::intl::number::to_locale_string(agent, Value::Number(x), arg(args, 0), arg(args, 1))
+}
+
 fn number_proto_to_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let x = this_number(agent, this)?;
     let radix = match arg(args, 0) {
@@ -346,7 +352,7 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     agent.define_value(number, "parseInt", Value::Object(made[3]), wc);
     for (name, f, len) in [
         ("toString", number_proto_to_string as NativeFn, 1),
-        ("toLocaleString", number_proto_to_string, 0),
+        ("toLocaleString", number_proto_to_locale_string, 0),
         ("valueOf", number_proto_value_of, 0),
         ("toFixed", super::number_format::to_fixed, 1),
         ("toExponential", super::number_format::to_exponential, 1),

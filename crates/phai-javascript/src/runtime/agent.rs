@@ -42,6 +42,10 @@ pub struct WellKnownSymbols {
     pub to_primitive: SymRef,
     pub to_string_tag: SymRef,
     pub unscopables: SymRef,
+    /// Not well-known: ECMA-402's %Intl%.[[FallbackSymbol]] (4.3 Note 1, the legacy
+    /// constructor calls of NumberFormat and DateTimeFormat), described
+    /// "IntlLegacyConstructedSymbol".
+    pub intl_fallback: SymRef,
 }
 
 /// The intrinsic objects needed so far (6.1.7.4, table 6).
@@ -399,6 +403,7 @@ impl Agent {
             to_primitive: sym(&mut heap, "Symbol.toPrimitive"),
             to_string_tag: sym(&mut heap, "Symbol.toStringTag"),
             unscopables: sym(&mut heap, "Symbol.unscopables"),
+            intl_fallback: sym(&mut heap, "IntlLegacyConstructedSymbol"),
             async_dispose: sym(&mut heap, "Symbol.asyncDispose"),
             dispose: sym(&mut heap, "Symbol.dispose"),
         };
@@ -800,6 +805,7 @@ impl Agent {
             s.to_primitive.0,
             s.to_string_tag.0,
             s.unscopables.0,
+            s.intl_fallback.0,
             n.empty.0,
             self.root_shape.0,
         ];

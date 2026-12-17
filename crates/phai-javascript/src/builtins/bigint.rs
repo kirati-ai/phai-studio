@@ -86,8 +86,12 @@ fn to_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) 
     Ok(agent.string(&s))
 }
 
-fn to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    to_string(agent, this, &[], None)
+/// BigInt.prototype.toLocaleString (ECMA-402 20.3.1).
+fn to_locale_string(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let x = this_bigint(agent, this)?;
+    let l = args.first().copied().unwrap_or(Value::Undefined);
+    let o = args.get(1).copied().unwrap_or(Value::Undefined);
+    crate::builtins::intl::number::to_locale_string(agent, x, l, o)
 }
 
 fn value_of(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
