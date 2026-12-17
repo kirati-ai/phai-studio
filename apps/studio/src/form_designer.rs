@@ -144,6 +144,10 @@ impl PaneState {
         for o in &options {
             p.choices.items_add(if o.is_empty() { "-" } else { o });
         }
+        // the row's value shown in its drop-down too (its item, or the words typed in it before)
+        if !options.is_empty() {
+            p.choices.set_text(if r.value.is_empty() && options.iter().any(String::is_empty) { "-" } else { &r.value });
+        }
         p.choices.set_enabled(!options.is_empty());
         self.filling = false;
     }

@@ -359,7 +359,7 @@ impl FrameUi {
         let set = win::button(hwnd, t("Set"), CONTROL_SET, font, false);
         win::set_css(set, "primary", "set");
         layout.add(set, Item { bounds: Rect::new(1210, 666, 66, 26), dock: Dock::None, anchor: Anchor { left: false, top: false, right: true, bottom: true } });
-        let choices = win::combo_with(hwnd, CONTROL_CHOICES, font, &[], false);
+        let choices = win::combo_with(hwnd, CONTROL_CHOICES, font, &[], true);
         win::set_css(choices, "", "choices");
         layout.add(choices, Item { bounds: Rect::new(978, 698, 298, 26), dock: Dock::None, anchor: Anchor { left: true, top: false, right: true, bottom: true } });
         let said = win::label(hwnd, t(""), CONTROL_SAID, font);

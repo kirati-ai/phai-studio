@@ -226,6 +226,15 @@ bounds = [320, 70, 70, 60]
         assert!(code.contains("form::on(ui.text.hwnd(), \"dblclick\", call(&me, |e: &mut E, ui: &OutUi| e.line_opened(ui)));"), "{code}");
     }
 
+    /// A combo whose words can be typed (`editable`, Windows' DropDown) is one on Linux too; one only chosen from is not.
+    #[test]
+    fn an_editable_combo_on_linux() {
+        let f = FormFile::parse("format = 1\n[form]\nname = \"P\"\ntitle = \"P\"\nsize = [300, 200]\n\n[[control]]\nkind = \"combo\"\nid = \"field\"\nbounds = [0, 0, 300, 24]\neditable = true\n\n[[control]]\nkind = \"combo\"\nid = \"align\"\nbounds = [0, 30, 300, 24]\nitems = [\"Left\", \"Right\"]\n").expect("the form");
+        let code = generate(&f);
+        assert!(code.contains("phai_ui::props::editable(field, true);"), "{code}");
+        assert!(!code.contains("editable(align"), "{code}");
+    }
+
     /// A text box's KeyDown on Linux (Search's arrows in its box move the choice in the list), as on Windows; its
     /// KeyUp and KeyPress are not heard there yet, so they are not wired.
     #[test]

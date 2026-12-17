@@ -727,6 +727,10 @@ pub(crate) fn generate_for(f: &FormFile, os: bool) -> String {
                 }
             }
             Kind::Combo => {
+                // DropDown (`editable`): words typed in its box as well as chosen, as Windows' combo is made
+                if os && c.flag("editable", false) {
+                    let _ = writeln!(w, "        phai_ui::props::editable({}, true);", c.id);
+                }
                 let items = combo_items(c).iter().map(|s| format!("t({})", lit(s))).collect::<Vec<_>>().join(", ");
                 let _ = writeln!(w, "        form::set_items({}, &[{items}]);", c.id);
                 if !text.is_empty() {

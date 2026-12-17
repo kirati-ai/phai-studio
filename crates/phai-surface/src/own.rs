@@ -93,6 +93,19 @@ pub trait Own: Send {
         let _ = (p, r, x, y);
         false
     }
+    /// A row of a list dragged over it (Studio's Toolbox over its design surface): `what` is the row's words; true
+    /// when it should be drawn again (where it would land). A control that takes no drops says nothing.
+    fn drop_over(&mut self, p: &mut dyn Painter, r: Rect, x: i32, y: i32, what: &str) -> bool {
+        let _ = (p, r, x, y, what);
+        false
+    }
+    /// The row dragged went off it, or was let go elsewhere: what it showed for it put away.
+    fn drop_left(&mut self) {}
+    /// The row dragged let go at (x, y) over it: what it did (changed: its program hears `TextChanged`).
+    fn dropped(&mut self, p: &mut dyn Painter, r: Rect, x: i32, y: i32, what: &str) -> OwnDid {
+        let _ = (p, r, x, y, what);
+        OwnDid::default()
+    }
     /// The clipboard's words, after it asked for them ([`OwnDid::paste`]).
     fn paste(&mut self, s: &str) -> OwnDid;
     /// The keyboard came or went.

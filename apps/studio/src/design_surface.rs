@@ -42,11 +42,13 @@ pub struct Surface {
     /// The choice and the form when the host last asked: what changes is told.
     seen: (Option<usize>, Vec<usize>, usize, bool),
     changed: bool,
+    /// A tool dragged from the Toolbox over it: where its control would land (the form's pixels).
+    ghost: Option<[i32; 4]>,
 }
 
 impl Surface {
     pub fn new(form: FormFile, path: Option<PathBuf>) -> Surface {
-        Surface { design: Design::new(form), view: View::default(), path, area: Rect::new(0, 0, 0, 0), seen: (None, Vec::new(), 0, false), changed: true }
+        Surface { design: Design::new(form), view: View::default(), path, area: Rect::new(0, 0, 0, 0), seen: (None, Vec::new(), 0, false), changed: true, ghost: None }
     }
 
     /// A form read from `path`: an older Studio's too (what it lacks is the default).
@@ -74,6 +76,48 @@ impl Surface {
         self.area = r;
         self.view = self.view.kept_in(&self.design, r);
         design_view::draw(p, r, &self.design, &self.view);
+        if let Some(g) = self.ghost {
+            design_view::draw_ghost(p, r, &self.view, g);
+        }
+    }
+
+    /// The Toolbox's tool named `what` (its words as the Toolbox shows them, Thai or English); None: no tool.
+    pub fn tool_named(what: &str) -> Option<phai_form::Kind> {
+        phai_form::Kind::ALL.iter().copied().find(|k| crate::tools::kind_label(*k) == what || k.name() == what)
+    }
+
+    /// Where a control of `kind` dropped at (x, y) lands: its default size, its corner at the point (snapped to the
+    /// grid as one drawn), kept on the form.
+    fn landing(&self, r: Rect, kind: phai_form::Kind, x: i32, y: i32) -> [i32; 4] {
+        let (fx, fy) = self.view.to_form(r, x, y);
+        let size = self.design.form.form.size;
+        let (w, h) = kind.default_size();
+        [self.design.snap(fx).clamp(0, (size[0] - w).max(0)), self.design.snap(fy).clamp(0, (size[1] - h).max(0)), w, h]
+    }
+
+    /// A tool of the Toolbox dragged over it (`what`: its words): where it would land shown. True: drawn again.
+    pub fn drop_over(&mut self, r: Rect, x: i32, y: i32, what: &str) -> bool {
+        let ghost = Self::tool_named(what).map(|k| self.landing(r, k, x, y));
+        let again = ghost != self.ghost;
+        self.ghost = ghost;
+        again
+    }
+
+    pub fn drop_left(&mut self) {
+        self.ghost = None;
+    }
+
+    /// A tool of the Toolbox let go over it: its control put there, chosen (one step to undo). Words that name no
+    /// tool (a row of another list) do nothing.
+    pub fn dropped(&mut self, r: Rect, x: i32, y: i32, what: &str) -> Did {
+        self.ghost = None;
+        self.area = r;
+        let Some(kind) = Self::tool_named(what) else { return Did::default() };
+        let at = self.landing(r, kind, x, y);
+        self.design.add(kind, at);
+        self.design.tool = None;
+        self.changed = true;
+        self.did(true)
     }
 
     /// The pointer pressed at (x, y) in `r` (the painter's pixels): a tool drawn, a control chosen and
@@ -157,6 +201,17 @@ impl Surface {
                 }
                 "release" => {
                     self.release();
+                }
+                // a tool dragged from the Toolbox (`over button 40 40`: shown where it would land; `drop button 40 40`)
+                "over" | "drop" => {
+                    let kind = xy.next().unwrap_or_default().to_string();
+                    let (x, y) = place(self, num(xy.next()), num(xy.next()))?;
+                    Self::tool_named(&kind).ok_or_else(|| format!("{step}: no such kind"))?;
+                    if word == "over" {
+                        self.drop_over(r, x, y, &kind);
+                    } else {
+                        self.dropped(r, x, y, &kind);
+                    }
                 }
                 "key" => {
                     let c = crate::keymap::Combo::parse(rest).ok_or_else(|| format!("{step}: no such key"))?;
@@ -289,6 +344,15 @@ impl phai_surface::own::Own for Shared {
     fn wheel(&mut self, _r: Rect, lines: i32, ctrl: bool) -> phai_surface::own::OwnDid {
         own_did(self.lock().wheel(lines, ctrl))
     }
+    fn drop_over(&mut self, _p: &mut dyn Painter, r: Rect, x: i32, y: i32, what: &str) -> bool {
+        self.lock().drop_over(r, x, y, what)
+    }
+    fn drop_left(&mut self) {
+        self.lock().drop_left();
+    }
+    fn dropped(&mut self, _p: &mut dyn Painter, r: Rect, x: i32, y: i32, what: &str) -> phai_surface::own::OwnDid {
+        own_did(self.lock().dropped(r, x, y, what))
+    }
     fn paste(&mut self, s: &str) -> phai_surface::own::OwnDid {
         own_did(self.lock().paste(s))
     }
@@ -377,6 +441,49 @@ mod tests {
         assert_eq!(shared.lock().design.form.control.len(), 2);
         // its words are the form
         assert!(o.text().contains("kind = \"label\""));
+    }
+
+    /// A tool dragged from the Toolbox (its row's words, in the language shown, or its kind's name): where it would
+    /// land shown as it goes over, the control put there at its default size when let go (one step to undo), kept on
+    /// the form near its edge; a row that names no tool (a heading, Pointer) drops nothing.
+    #[test]
+    fn a_tool_dragged_from_the_toolbox_is_dropped_where_let_go() {
+        use phai_surface::own::Own;
+        let shared = Shared::new(Surface::new(FormFile::new("MainWindow"), None));
+        let mut o: Box<dyn Own> = Box::new(shared.clone());
+        let r = Rect::new(0, 0, 900, 700);
+        let mut p = crate::design_view::tests::tests_painter();
+        let button = crate::tools::kind_label(Kind::Button);
+        let (x, y) = shared.lock().view.to_screen(r, (40, 40));
+        assert!(o.drop_over(&mut p, r, x, y, button), "shown where it would land");
+        assert!(!o.drop_over(&mut p, r, x, y, button), "the same place: not drawn again");
+        assert_eq!(shared.lock().ghost, Some([40, 40, 75, 23]));
+        o.drop_left();
+        assert_eq!(shared.lock().ghost, None);
+        assert!(o.dropped(&mut p, r, x, y, button).changed);
+        {
+            let s = shared.lock();
+            assert_eq!(s.design.form.control.len(), 1);
+            assert_eq!(s.design.form.control[0].kind, Kind::Button);
+            assert_eq!(s.design.form.control[0].rect(), [40, 40, 75, 23]);
+            assert_eq!(s.design.selected, Some(0), "chosen: Properties show it");
+            assert_eq!(s.ghost, None);
+        }
+        // by its kind's name, far past the form's corner: kept on it
+        let size = shared.lock().design.form.form.size;
+        let (x, y) = shared.lock().view.to_screen(r, (size[0] + 50, size[1] + 50));
+        assert!(o.dropped(&mut p, r, x, y, "label").changed);
+        let [lx, ly, lw, lh] = shared.lock().design.form.control[1].rect();
+        assert!(lx + lw <= size[0] && ly + lh <= size[1] && lx >= 0 && ly >= 0, "{:?}", [lx, ly, lw, lh]);
+        // not a tool: nothing
+        for w in [phai_ui::text::t("Pointer"), "", "Common Controls"] {
+            assert!(!o.drop_over(&mut p, r, x, y, w));
+            assert!(!o.dropped(&mut p, r, x, y, w).changed);
+        }
+        assert_eq!(shared.lock().design.form.control.len(), 2);
+        // Ctrl+Z: the label gone, then the button
+        o.key(&mut p, r, phai_surface::own::OwnKey { vk: 0x5A, ctrl: true, shift: false, alt: false });
+        assert_eq!(shared.lock().design.form.control.len(), 1);
     }
 
     #[test]

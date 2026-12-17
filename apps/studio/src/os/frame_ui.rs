@@ -317,6 +317,7 @@ impl FrameUi {
         let value = form::control(area, "edit", "value", "", "", Place { x: 978, y: 666, w: 226, h: 26, anchor: "left right bottom", dock: "none", within: (1280, 800), phone: "read" });
         let set = form::control(area, "button", "set", "primary", t("Set"), Place { x: 1210, y: 666, w: 66, h: 26, anchor: "right bottom", dock: "none", within: (1280, 800), phone: "read" });
         let choices = form::control(area, "combo", "choices", "", "", Place { x: 978, y: 698, w: 298, h: 26, anchor: "left right bottom", dock: "none", within: (1280, 800), phone: "read" });
+        phai_ui::props::editable(choices, true);
         form::set_items(choices, &[]);
         let said = form::control(area, "label", "said", "muted", "", Place { x: 978, y: 730, w: 298, h: 40, anchor: "left right bottom", dock: "none", within: (1280, 800), phone: "read" });
         let status = form::control(area, "statusbar", "status", "", "", Place { x: 0, y: 774, w: 1280, h: 26, anchor: "", dock: "bottom", within: (1280, 800), phone: "read" });

@@ -196,6 +196,7 @@ kind = "combo"
 id = "choices"
 bounds = [978, 698, 298, 26]
 anchor = "left right bottom"
+editable = true
 on_change = "choice_made"
 
 [[control]]

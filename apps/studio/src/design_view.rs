@@ -339,6 +339,13 @@ fn handle(p: &mut dyn Painter, x: i32, y: i32) {
     p.fill(r.grow(-1), WHITE);
 }
 
+/// Where a control dragged from the Toolbox would land (`r`, in the form's pixels): softly filled, framed, as the band.
+pub fn draw_ghost(p: &mut dyn Painter, area: Rect, v: &View, r: [i32; 4]) {
+    let r = v.rect_on_screen(area, r);
+    p.fill(r, accent(40));
+    frame(p, r, accent(255));
+}
+
 /// The designer's own layer: the chosen control's frame and handles, the others' corners, the band, the
 /// control being drawn, the form's own handles.
 fn draw_layer(p: &mut dyn Painter, area: Rect, d: &Design, v: &View, rects: &[Option<[i32; 4]>]) {

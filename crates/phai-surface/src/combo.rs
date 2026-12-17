@@ -28,6 +28,10 @@ pub struct Combo {
     /// A picture before each item's words, in the list and on the box, drawn at its own size (at most the row's
     /// height: a taller one is not drawn): a border's line style as Word draws it (เอกสารไผ่, 2026-12-14); empty: none.
     pub pictures: Vec<crate::Picture>,
+    /// Words can be typed in its box as well as an item chosen (Windows' DropDown; a `.phf` combo's `editable`).
+    pub editable: bool,
+    /// The words typed in its box (an editable combo), shown while no item is chosen; None: none typed.
+    pub words: Option<String>,
 }
 
 /// A row's picture drawn at `x` in the middle of `row` (none, or one too tall for it: nothing); how far it takes.
@@ -54,6 +58,28 @@ impl Combo {
     /// The item chosen, if any.
     pub fn chosen_item(&self) -> Option<&str> {
         self.items.get(self.chosen?).map(String::as_str)
+    }
+
+    /// The words its box shows: the item chosen, else those typed (an editable combo).
+    pub fn shown_words(&self) -> Option<&str> {
+        self.chosen_item().or(self.words.as_deref())
+    }
+
+    /// An editable combo's words typed: `f` changes them (from those shown); the item of the same words chosen, or
+    /// none. What it says: the item chosen now, when that changed; None when its choice is as it was.
+    pub fn type_words(&mut self, f: impl FnOnce(&mut String)) -> Option<Option<usize>> {
+        let mut w = self.shown_words().unwrap_or_default().to_string();
+        f(&mut w);
+        let was = self.chosen;
+        self.chosen = self.items.iter().position(|i| *i == w);
+        self.words = Some(w);
+        // the list follows the words: the item that begins so lit
+        if self.open {
+            let typed = self.words.as_deref().unwrap_or_default().to_lowercase();
+            self.lit = self.items.iter().position(|i| !typed.is_empty() && i.to_lowercase().starts_with(&typed)).or(self.lit);
+            self.keep_in_view();
+        }
+        (was != self.chosen).then_some(self.chosen)
     }
 
     /// Opens the list, the item chosen lit and in view.
@@ -182,11 +208,17 @@ pub fn draw_box(p: &mut dyn Painter, r: Rect, c: &Combo, focused: bool, hint: &s
     };
     let took = c.chosen.map(|i| row_picture(p, c, i, x, r)).unwrap_or(0);
     let (x, room) = (x + took, room - took as f32);
-    let (words, ink) = match c.chosen_item() {
+    let (words, ink) = match c.shown_words() {
         Some(s) => (fit(p, s, size, false, room), text),
         None => (fit(p, hint, size, false, room), dim),
     };
-    p.text(&words, size, x, crate::baseline(r, size), ink, false);
+    let w = p.text(&words, size, x, crate::baseline(r, size), ink, false);
+    // an editable combo with the keyboard: the caret after its words, as a text box's
+    if c.editable && focused && !c.open {
+        let typed = c.shown_words().is_some();
+        let cx = if typed { x + w.round() as i32 + 1 } else { x };
+        p.fill(Rect::new(cx.min(r.right() - 30), r.y + (r.h - 16) / 2, 1, 16), crate::rgba(text.0, text.1, text.2, 255));
+    }
     // the arrow: a small triangle, its rows one pixel each
     let (cx, cy) = (r.right() - 22, r.y + r.h / 2);
     for i in 0..4 {
@@ -249,6 +281,26 @@ fn swatch(p: &mut dyn Painter, sq: Rect, c: crate::Rgb) {
 
 #[cfg(test)]
 mod tests {
+    /// An editable combo: words typed from those shown (the item chosen first), the item of those words chosen,
+    /// none when they are no item; the open list lights the item they begin; Thai words as typed.
+    #[test]
+    fn an_editable_combo_takes_words_typed() {
+        let mut c = super::Combo::new(vec!["ชื่อ".into(), "ชื่อเล่น".into(), "Name".into()]);
+        c.editable = true;
+        c.chosen = Some(0);
+        assert_eq!(c.type_words(|w| w.push_str("เล่น")), Some(Some(1)), "from the item shown: another item");
+        assert_eq!(c.shown_words(), Some("ชื่อเล่น"));
+        assert_eq!(c.type_words(|w| w.push('x')), Some(None), "no item of those words");
+        assert_eq!(c.shown_words(), Some("ชื่อเล่นx"));
+        assert_eq!(c.type_words(|w| w.push('y')), None, "still none: no change of choice");
+        c.type_words(|w| w.clear());
+        assert_eq!(c.shown_words(), Some(""));
+        c.open();
+        c.type_words(|w| w.push_str("na"));
+        assert_eq!(c.lit, Some(2), "the item they begin lit, any case");
+        assert_eq!(c.chosen, None);
+    }
+
     use super::*;
     use crate::EditKey as K;
 

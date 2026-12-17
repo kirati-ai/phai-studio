@@ -1649,6 +1649,7 @@ fn picture_key(name: &str) -> Option<crate::drawn::Key> {
         "space" => Key::Char(' '),
         "enter" => Key::Enter,
         "escape" => Key::Escape,
+        "backspace" => Key::Backspace,
         _ => {
             let mut c = name.chars();
             match (c.next(), c.next()) {
@@ -1681,8 +1682,14 @@ pub(crate) fn run() {
             os.send(Ev::Clicked(id));
             os.tick();
         }
+        // `PHAI_PICTURE_FOCUS=id`: that control given the keyboard first (the keys below go to it)
+        if let Ok(id) = std::env::var("PHAI_PICTURE_FOCUS") {
+            if os.form().get(id.trim()).is_some() {
+                os.live_mut().focus = Some(id.trim().to_string());
+            }
+        }
         // `PHAI_PICTURE_KEYS=tab,right,space`: those keys pressed in turn, as the keyboard would (a card chosen by
-        // an arrow); tab, backtab, left, right, up, down, space, enter, escape, or one letter
+        // an arrow); tab, backtab, left, right, up, down, space, enter, escape, backspace, or one letter
         for k in std::env::var("PHAI_PICTURE_KEYS").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(k) = picture_key(k) {
                 crate::drawn::key(&mut os, k, None);

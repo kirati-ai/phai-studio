@@ -559,6 +559,7 @@ impl OptionsUi {
         let font_name_label = form::control(area, "label", "font_name_label", "", t("Font:"), Place { x: 258, y: 46, w: 200, h: 26, anchor: "", dock: "none", within: (784, 500), phone: "read" });
         form::set_page(font_name_label, "pages", 8);
         let font_name = form::control(area, "combo", "font_name", "", "", Place { x: 458, y: 46, w: 260, h: 26, anchor: "", dock: "none", within: (784, 500), phone: "read" });
+        phai_ui::props::editable(font_name, true);
         form::set_items(font_name, &[]);
         form::set_page(font_name, "pages", 8);
         let font_pt_label = form::control(area, "label", "font_pt_label", "", t("Size (points):"), Place { x: 258, y: 80, w: 200, h: 26, anchor: "", dock: "none", within: (784, 500), phone: "read" });

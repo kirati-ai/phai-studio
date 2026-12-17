@@ -114,9 +114,8 @@ These of Studio's own windows are forms now, the same on Windows and Linux, and 
   which was phai-ui's ask_lines, Windows' alone) are forms. Linux opens them alone: `phai-studio --grid-columns
   FORM.phf [N]` (grid N of the form, its first when none is named); OK writes the columns into the form and its code
   again, as the IDE does. A button's icon is its `glyph` (NEW, DELETE, UP, DOWN, REFRESH: phai_ui::glyph), the
-  same property on both systems: Segoe's glyph on Windows, Studio's colour icon of that meaning on Linux. What waits:
-  the Field name and Display format boxes are typed in on Windows; on Linux they are chosen from the list only
-  (phai-surface's combo has no box to type in yet).
+  same property on both systems: Segoe's glyph on Windows, Studio's colour icon of that meaning on Linux. The Field
+  name and Display format boxes are typed in on both systems (an `editable` combo).
 - Tools > Keyboard Shortcuts (keymap.phf; its GDI window in keymap.rs gone) is a form: the same search, list, keys
   box (its KeyDown, the key kept from the box), Assign, Remove and Reset All; what is assigned is kept at once. Linux
   opens it alone, `phai-studio --keymap [FILE]`, over the commands read from FILE (a line each: id, name, where,
@@ -188,9 +187,20 @@ groups and tools, Thai first, searched), the design surface in the middle, Prope
   save`, places in the form's pixels; `PHAI_DESIGN_PROP=text` shows that row in Properties).
 - On Windows the Form Designer opens too (`--design`), its middle the form's words; the IDE keeps its own canvas
   until the drawn one is pictured equal to it.
-- Not yet: the report designer (repdesign.rs); a menu designer and the tab order view on the surface; drag from the
-  Toolbox onto the surface (a tool is chosen, then drawn or clicked on the form, or double-clicked to add); typing a
-  value into a drop-down of Properties on Linux (phai-surface's combo only chooses); colour picking by a dialog.
+- A tool is dragged from the Toolbox onto the surface (the Form Designer's and the main window's): where it would
+  land is shown as it goes over (its default size, its corner at the pointer, on the grid, kept on the form), and let
+  go there its control is put there and chosen, one step to undo; a click that shakes a little is still a click (it
+  chooses the tool, which is then drawn or clicked on the form as before). phai-ui's drawn loop drags a list's row
+  onto a text area of a library's own (`Own::drop_over`, `drop_left`, `dropped`, with the row's words) once the
+  pointer has moved 5 pixels, only in a window that has such a control; the list keeps its choice meanwhile.
+  `PHAI_DESIGN_STEPS` takes `over button 40 40` and `drop button 40 40` for pictures.
+- Properties' drop-down takes words typed (frame.phf's and form_designer.phf's `choices` are `editable`, Windows'
+  DropDown): letters, Backspace and Ctrl+V change its words, Enter gives them to the row as a choice from its list
+  does; the row's value shows in it when the row is chosen. phai-surface's `Combo` grew `editable` and `words`, phai-ui
+  `props::editable` (written by Studio for an `editable` combo on Linux), the same `text`/`set_text` on both systems.
+  `PHAI_PICTURE_KEYS` takes `backspace` too, and `PHAI_PICTURE_FOCUS=id` gives a control the keyboard before them.
+- Not yet: the report designer (repdesign.rs); a menu designer and the tab order view on the surface; colour picking
+  by a dialog.
 
 ## The main window on Linux (2026-12-17)
 

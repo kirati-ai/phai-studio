@@ -687,7 +687,13 @@ enum ListDrag {
     Band { id: String, from: (i32, i32), keep: std::collections::BTreeSet<usize> },
     /// Column `k`'s right edge, from x with the column `w` wide.
     Column { id: String, k: usize, x: i32, w: i32 },
+    /// Row `row` held from (x, y), to be dragged onto a text area of a library's own (Studio's Toolbox onto its
+    /// design surface): `moving` once it went further than [`ROW_DRAG_FROM`], `over` the control under it then.
+    Row { id: String, row: usize, from: (i32, i32), moving: bool, over: Option<String> },
 }
+
+/// How far a row held must go before it is dragged (a click that shakes a little stays a click).
+pub const ROW_DRAG_FROM: i32 = 5;
 
 /// How long after a click a second one on the same row opens it, where the system cannot say
 /// ([`crate::sys::double_click_time`] is the person's own, used by the rows).
@@ -862,9 +868,44 @@ fn own_key(prog: &mut dyn Program, s: &mut dyn Painter, r: Rect, id: &str, o: &p
     did.took
 }
 
+/// The words of row `row` of list `id` (what a drop of it is told), empty when it is gone.
+fn row_words(live: &Live, id: &str, row: usize) -> String {
+    live.lists.get(id).and_then(|l| l.rows.get(row)).map(|r| r.words.clone()).unwrap_or_default()
+}
+
+/// A list's row held and the pointer moved: once it has gone [`ROW_DRAG_FROM`], a text area of a library's own under
+/// the pointer is told where it would land (`drop_over`), the one it left that it left (`drop_left`); the list keeps
+/// its row chosen meanwhile.
+#[allow(clippy::too_many_arguments)]
+fn row_dragged(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, (x, y): (i32, i32), id: String, row: usize, from: (i32, i32), moving: bool, over: Option<String>) -> bool {
+    let moving = moving || (x - from.0).abs() > ROW_DRAG_FROM || (y - from.1).abs() > ROW_DRAG_FROM;
+    if !moving {
+        return false;
+    }
+    let form = *prog.form();
+    let under = form.owned_at(area, prog.live(), x, y).map(|(oid, r, o)| (oid.to_string(), r, o));
+    let mut dirty = false;
+    if let Some(was) = over.as_ref().filter(|w| under.as_ref().is_none_or(|(u, _, _)| u != *w)) {
+        if let Some(o) = prog.live().owned.get(was).cloned() {
+            o.lock().drop_left();
+            dirty = true;
+        }
+    }
+    let words = row_words(prog.live(), &id, row);
+    if let Some((_, r, o)) = &under {
+        dirty |= o.lock().drop_over(s, *r, x, y, &words);
+    }
+    let over = under.map(|(u, _, _)| u);
+    LIST_DRAG.with(|d| *d.borrow_mut() = Some(ListDrag::Row { id, row, from, moving, over }));
+    dirty
+}
+
 /// The pointer moved, with the window's painter at hand: a text area of a library's own held (a drag
 /// choosing its words) follows it first; then as [`moved`].
 pub fn moved_with(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y: i32) -> bool {
+    if let Some(ListDrag::Row { id, row, from, moving, over }) = LIST_DRAG.with(|d| d.borrow().clone()) {
+        return row_dragged(prog, s, area, (x, y), id, row, from, moving, over);
+    }
     if let Some(id) = OWN_DRAG.with(|d| d.borrow().clone()) {
         let form = *prog.form();
         match form.owned_rect(area, prog.live(), &id) {
@@ -938,6 +979,39 @@ pub fn form_key(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, k: Key,
         prog.live_mut().focus = Some(to.id.to_string());
         prog.clicked(to);
         return true;
+    }
+    // an editable combo with the keyboard (Windows' DropDown): letters, Backspace and Ctrl+V change the words in its
+    // box (its TextChanged), Enter makes them its choice (`on_change`), as a choice from its list does
+    if let Some(c) = focus.as_deref().and_then(|f| form.get(f)).filter(|c| c.kind == phai_surface::Kind::Combo && prog.live().combos.get(c.id).is_some_and(|b| b.editable)) {
+        let pasted = match k {
+            Key::Ctrl('v', false) => clip.and_then(|(get, _)| get()).map(|w| w.lines().next().unwrap_or_default().to_string()),
+            _ => None,
+        };
+        let open = prog.live().combos.get(c.id).is_some_and(|b| b.open);
+        let typed: Option<Box<dyn FnOnce(&mut String)>> = match k {
+            Key::Char(ch) if !ch.is_control() => Some(Box::new(move |w: &mut String| w.push(ch))),
+            Key::Backspace => Some(Box::new(|w: &mut String| {
+                w.pop();
+            })),
+            Key::Ctrl('v', false) => pasted.map(|p| Box::new(move |w: &mut String| w.push_str(&p)) as Box<dyn FnOnce(&mut String)>),
+            _ => None,
+        };
+        if let Some(f) = typed {
+            let cb = prog.live_mut().combos.entry(c.id.to_string()).or_default();
+            if cb.items.is_empty() {
+                cb.items = phai_surface::designed_items(c);
+            }
+            let before = cb.shown_words().map(str::to_string);
+            cb.type_words(f);
+            if cb.shown_words().map(str::to_string) != before {
+                prog.typed(c.id);
+            }
+            return true;
+        }
+        if k == Key::Enter && !open {
+            prog.clicked(c);
+            return true;
+        }
     }
     // a combo with the keyboard: a new choice calls its method (`on_change` in the form)
     if let Some(id) = focus.as_deref().filter(|f| form.get(f).is_some_and(|c| c.kind == phai_surface::Kind::Combo)) {
@@ -1367,6 +1441,8 @@ pub fn moved(prog: &mut dyn Program, area: Rect, x: i32, y: i32) -> bool {
                     c.width = (w + x - x0).clamp(40, 2000);
                 }
             }
+            // a row held (its drag needs the painter: moved_with): the list keeps its choice meanwhile
+            ListDrag::Row { .. } => {}
         }
         return true;
     }
@@ -1976,8 +2052,26 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
             return true;
         }
         if let Some(drag) = LIST_DRAG.with(|d| d.borrow_mut().take()) {
-            if let ListDrag::Band { id, from, keep } = drag {
-                form.band_list(area, prog.live_mut(), &id, from, None, &keep);
+            match drag {
+                ListDrag::Band { id, from, keep } => form.band_list(area, prog.live_mut(), &id, from, None, &keep),
+                // a row let go over a text area of a library's own: dropped there (a click that never went far is
+                // a click, already heard)
+                ListDrag::Row { id, row, moving: true, over, .. } => {
+                    let words = row_words(prog.live(), &id, row);
+                    let under = form.owned_at(area, prog.live(), x, y).map(|(oid, r, o)| (oid.to_string(), r, o));
+                    if let Some(was) = over.as_ref().filter(|w| under.as_ref().is_none_or(|(u, _, _)| u != *w)) {
+                        if let Some(o) = prog.live().owned.get(was).cloned() {
+                            o.lock().drop_left();
+                        }
+                    }
+                    if let Some((oid, r, o)) = under {
+                        let did = o.lock().dropped(s, r, x, y, &words);
+                        if did.changed {
+                            prog.typed(&oid);
+                        }
+                    }
+                }
+                _ => {}
             }
             return true;
         }
@@ -2008,6 +2102,10 @@ pub fn press(prog: &mut dyn Program, s: &mut dyn Painter, area: Rect, x: i32, y:
                             prog.selection(c.id);
                         } else {
                             prog.chose(c.id, i);
+                            // held: it may be dragged onto a text area of a library's own (Studio's Toolbox)
+                            if !prog.live().owned.is_empty() {
+                                LIST_DRAG.with(|d| *d.borrow_mut() = Some(ListDrag::Row { id: c.id.to_string(), row: i, from: (x, y), moving: false, over: None }));
+                            }
                         }
                     }
                 }
@@ -4549,5 +4647,145 @@ mod tests {
         moved_with(&mut p, &mut s, area, 60, 20);
         press(&mut p, &mut s, area, 60, 20, phai_input::BTN_LEFT as u32, false);
         assert_eq!(p.1, ["code", "code"], "the drag and the let go");
+    }
+
+    /// An editable combo (Properties' drop-down in Studio): Thai letters typed after the item shown, Backspace takes
+    /// the last letter (not half of one: a whole char), Ctrl+V the clipboard's first line, each its TextChanged; Enter
+    /// makes the words its choice (its on_change); a combo only chosen from takes no letters.
+    #[test]
+    fn an_editable_combo_takes_words_typed_and_enter() {
+        static F: Form<'static> = Form { name: "P", title: "", size: [300, 100], controls: &[
+            Control { kind: Kind::Combo, id: "choices", text: "", bounds: [0, 0, 300, 26], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "choice_made" },
+            Control { kind: Kind::Combo, id: "fixed", text: "", bounds: [0, 40, 300, 26], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "fixed" },
+        ] };
+        struct P(Live, Vec<String>);
+        impl Program for P {
+            fn form(&self) -> &Form<'static> { &F }
+            fn live(&self) -> &Live { &self.0 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.0 }
+            fn clicked(&mut self, c: &Control<'static>) { self.1.push(format!("clicked {}", c.id)); }
+            fn typed(&mut self, id: &str) { self.1.push(format!("typed {id}")); }
+        }
+        let mut live = Live::default();
+        live.set_items("choices", vec!["Left".into(), "Right".into()]);
+        live.combos.get_mut("choices").unwrap().editable = true;
+        live.combos.get_mut("choices").unwrap().chosen = Some(0);
+        live.set_items("fixed", vec!["A".into(), "B".into()]);
+        live.focus = Some("choices".into());
+        let mut p = P(live, vec![]);
+        let area = Rect::new(0, 0, 300, 100);
+        let mut s = Measuring;
+        set_mods(false, false);
+        let get = || Some("ซ้าย\nอีกบรรทัด".to_string());
+        let set = |_: &str| {};
+        for ch in ['ก', 'ั'] {
+            assert!(form_key(&mut p, &mut s, area, Key::Char(ch), None));
+        }
+        assert_eq!(p.0.combos["choices"].shown_words(), Some("Leftกั"));
+        assert!(form_key(&mut p, &mut s, area, Key::Backspace, None));
+        assert_eq!(p.0.combos["choices"].shown_words(), Some("Leftก"));
+        assert!(form_key(&mut p, &mut s, area, Key::Ctrl('v', false), Some((&get, &set))));
+        assert_eq!(p.0.combos["choices"].shown_words(), Some("Leftกซ้าย"));
+        assert_eq!(p.0.combos["choices"].chosen, None);
+        assert!(form_key(&mut p, &mut s, area, Key::Enter, None));
+        assert_eq!(p.1, ["typed choices", "typed choices", "typed choices", "typed choices", "clicked choices"]);
+        // a combo only chosen from: a letter is not its
+        p.0.focus = Some("fixed".into());
+        p.1.clear();
+        assert!(!form_key(&mut p, &mut s, area, Key::Char('x'), None));
+        assert_eq!(p.0.combos["fixed"].words, None);
+        assert!(p.1.is_empty(), "{:?}", p.1);
+    }
+
+    /// A list's row dragged onto a text area of a library's own (Studio's Toolbox onto its design surface): told
+    /// where it would land as it goes over, that it left, and the drop where it is let go - its words with it; a
+    /// click that shakes a little, or a let go elsewhere, drops nothing; the list keeps its row chosen meanwhile.
+    #[test]
+    fn a_list_s_row_dragged_onto_a_library_s_control() {
+        use phai_surface::own::{Own, OwnDid, OwnKey, OwnLook, Owned};
+        use phai_surface::list::{List, Row};
+        use std::sync::{Arc, Mutex};
+        struct Target(Arc<Mutex<Vec<String>>>);
+        impl Own for Target {
+            fn draw(&mut self, _: &mut dyn Painter, _: Rect, _: &OwnLook) {}
+            fn key(&mut self, _: &mut dyn Painter, _: Rect, _: OwnKey) -> OwnDid { OwnDid::default() }
+            fn type_text(&mut self, _: &mut dyn Painter, _: Rect, _: &str) -> OwnDid { OwnDid::default() }
+            fn press(&mut self, _: &mut dyn Painter, _: Rect, _: i32, _: i32, _: u32, _: bool) -> OwnDid { OwnDid::took() }
+            fn drag(&mut self, _: &mut dyn Painter, _: Rect, _: i32, _: i32) -> OwnDid { OwnDid::took() }
+            fn wheel(&mut self, _: Rect, _: i32, _: bool) -> OwnDid { OwnDid::default() }
+            fn paste(&mut self, _: &str) -> OwnDid { OwnDid::default() }
+            fn drop_over(&mut self, _: &mut dyn Painter, r: Rect, x: i32, y: i32, what: &str) -> bool {
+                self.0.lock().unwrap().push(format!("over {} {} {what}", x - r.x, y - r.y));
+                true
+            }
+            fn drop_left(&mut self) {
+                self.0.lock().unwrap().push("left".into());
+            }
+            fn dropped(&mut self, _: &mut dyn Painter, r: Rect, x: i32, y: i32, what: &str) -> OwnDid {
+                self.0.lock().unwrap().push(format!("dropped {} {} {what}", x - r.x, y - r.y));
+                OwnDid::changed()
+            }
+            fn text(&self) -> String { String::new() }
+            fn set_text(&mut self, _: &str) {}
+            fn selection(&self) -> (usize, usize) { (0, 0) }
+            fn select(&mut self, _: usize, _: usize) {}
+            fn replace_selection(&mut self, _: &str) {}
+            fn as_any(&mut self) -> &mut dyn std::any::Any { self }
+        }
+        static F: Form<'static> = Form { name: "T", title: "", size: [400, 200], controls: &[
+            Control { kind: Kind::List, id: "tools", text: "", bounds: [0, 0, 100, 200], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+            Control { kind: Kind::Text, id: "surface", text: "", bounds: [120, 0, 280, 200], anchor: LEFT | TOP, class: "", image: "", font_size: 0, bold: false, on_click: "" },
+        ] };
+        struct P(Live, Vec<String>);
+        impl Program for P {
+            fn form(&self) -> &Form<'static> { &F }
+            fn live(&self) -> &Live { &self.0 }
+            fn live_mut(&mut self) -> &mut Live { &mut self.0 }
+            fn clicked(&mut self, _c: &Control<'static>) {}
+            fn typed(&mut self, id: &str) { self.1.push(id.to_string()); }
+            fn chose(&mut self, id: &str, i: usize) { self.1.push(format!("chose {id} {i}")); }
+        }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut live = Live::default();
+        live.lists.insert("tools".into(), List::new(vec![Row::new("button", "ปุ่ม"), Row::new("label", "ป้ายข้อความ")]));
+        live.owned.insert("surface".into(), Owned::new(Box::new(Target(heard.clone()))));
+        let mut p = P(live, vec![]);
+        let area = Rect::new(0, 0, 400, 200);
+        let mut s = Measuring;
+        set_mods(false, false);
+        let left = phai_input::BTN_LEFT as u32;
+        // a click that shakes a little: chosen, nothing dropped
+        assert!(press(&mut p, &mut s, area, 20, 10, left, true));
+        let chosen = p.0.lists["tools"].chosen;
+        assert!(chosen.is_some(), "{:?}", p.1);
+        moved_with(&mut p, &mut s, area, 22, 12);
+        press(&mut p, &mut s, area, 22, 12, left, false);
+        assert!(heard.lock().unwrap().is_empty(), "{:?}", heard.lock().unwrap());
+        // held and dragged over the surface, off it, back, let go there
+        std::thread::sleep(crate::sys::double_click_time() + std::time::Duration::from_millis(30));
+        press(&mut p, &mut s, area, 20, 10, left, true);
+        moved_with(&mut p, &mut s, area, 200, 50);
+        assert_eq!(p.0.lists["tools"].chosen, chosen, "the list keeps its row");
+        moved_with(&mut p, &mut s, area, 60, 150);
+        moved_with(&mut p, &mut s, area, 210, 60);
+        press(&mut p, &mut s, area, 210, 60, left, false);
+        let words = p.0.lists["tools"].rows[chosen.unwrap()].words.clone();
+        let h = heard.lock().unwrap().clone();
+        assert_eq!(h, [format!("over 80 50 {words}"), "left".to_string(), format!("over 90 60 {words}"), format!("dropped 90 60 {words}")], "{h:?}");
+        assert_eq!(p.1.last().map(String::as_str), Some("surface"), "its program told it changed");
+        // let go off it: nothing dropped, it told it was left
+        heard.lock().unwrap().clear();
+        std::thread::sleep(crate::sys::double_click_time() + std::time::Duration::from_millis(30));
+        press(&mut p, &mut s, area, 20, 10, left, true);
+        moved_with(&mut p, &mut s, area, 200, 50);
+        moved_with(&mut p, &mut s, area, 60, 150);
+        press(&mut p, &mut s, area, 60, 150, left, false);
+        assert_eq!(heard.lock().unwrap().clone(), [format!("over 80 50 {words}"), "left".to_string()]);
+        // a window with no library's control: a row held is no drag
+        p.0.owned.clear();
+        std::thread::sleep(crate::sys::double_click_time() + std::time::Duration::from_millis(30));
+        press(&mut p, &mut s, area, 20, 10, left, true);
+        assert!(LIST_DRAG.with(|d| d.borrow().is_none()));
+        press(&mut p, &mut s, area, 20, 10, left, false);
     }
 }

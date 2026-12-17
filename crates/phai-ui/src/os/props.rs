@@ -31,6 +31,14 @@ pub fn word_wrap(h: HWND, on: bool) {
     }
 }
 
+/// A combo whose words can be typed in its box as well as chosen from its list (Windows' DropDown; a `.phf` combo's
+/// `editable`): letters, Backspace and Ctrl+V change its words, Enter makes them its choice (its `on_change`).
+pub fn editable(h: HWND, on: bool) {
+    if let Some((_, id)) = crate::os::form::ctl_of(h) {
+        crate::os::form::with_live(|l| l.combos.entry(id).or_default().editable = on);
+    }
+}
+
 /// The hint a text box shows while it is empty (PlaceholderText).
 pub fn placeholder(h: HWND, hint: &str) {
     crate::os::form::set_placeholder(h, hint);

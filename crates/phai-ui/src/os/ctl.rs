@@ -20,7 +20,8 @@ fn text_of(h: HWND) -> String {
         // a text area of a library's own (phai-editor's): its words are its own
         k if typed_in(k) && l.owned.contains_key(&id) => l.owned.get(&id).map(|o| o.lock().text()).unwrap_or_default(),
         k if typed_in(k) => l.edits.get(&id).map(|e| e.text.clone()).unwrap_or_default(),
-        "combo" => l.combos.get(&id).and_then(|c| c.chosen.and_then(|i| c.items.get(i).cloned())).or_else(|| l.text.get(&id).cloned()).unwrap_or_default(),
+        // the item chosen, else the words typed in an editable combo's box
+        "combo" => l.combos.get(&id).and_then(|c| c.shown_words().map(str::to_string)).or_else(|| l.text.get(&id).cloned()).unwrap_or_default(),
         "list" | "listbox" | "checkedlist" => l.chosen(&id).map(|r| r.words.clone()).unwrap_or_default(),
         _ => l.text.get(&id).cloned().unwrap_or_default(),
     })
@@ -49,6 +50,10 @@ fn set_text_of(h: HWND, s: &str) {
         "combo" => {
             let at = l.combos.get(&id).and_then(|c| c.items.iter().position(|x| x == s));
             l.choose(&id, at);
+            // an editable combo shows words that are no item of it, as Windows' DropDown does
+            if let Some(c) = l.combos.get_mut(&id).filter(|c| c.editable) {
+                c.words = (!s.is_empty() || at.is_some()).then(|| s.to_string());
+            }
             l.set_text(&id, s);
         }
         "list" | "listbox" | "checkedlist" => {
@@ -608,6 +613,10 @@ fn change_lines(h: HWND, f: impl FnOnce(&mut Vec<String>, &mut Option<usize>)) {
             let mut chosen = c.chosen;
             f(&mut c.items, &mut chosen);
             c.chosen = chosen.filter(|i| *i < c.items.len());
+            // emptied (Windows' ResetContent): the words typed in its box go too
+            if c.items.is_empty() {
+                c.words = None;
+            }
         } else {
             let list = l.lists.entry(id).or_default();
             let mut lines: Vec<String> = list.rows.iter().map(|r| r.words.clone()).collect();

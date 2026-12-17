@@ -304,6 +304,7 @@ impl GridColumnsUi {
         let caption = form::control(area, "edit", "caption", "", "", Place { x: 620, y: 12, w: 292, h: 24, anchor: "left top right", dock: "none", within: (924, 520), phone: "read" });
         let field_label = form::control(area, "label", "field_label", "", t("Field name"), Place { x: 484, y: 45, w: 130, h: 24, anchor: "", dock: "none", within: (924, 520), phone: "read" });
         let field = form::control(area, "combo", "field", "", "", Place { x: 620, y: 42, w: 292, h: 24, anchor: "left top right", dock: "none", within: (924, 520), phone: "read" });
+        phai_ui::props::editable(field, true);
         form::set_items(field, &[]);
         let width_label = form::control(area, "label", "width_label", "", t("Width"), Place { x: 484, y: 75, w: 130, h: 24, anchor: "", dock: "none", within: (924, 520), phone: "read" });
         let width = form::control(area, "edit", "width", "", "", Place { x: 620, y: 72, w: 292, h: 24, anchor: "left top right", dock: "none", within: (924, 520), phone: "read" });
@@ -327,6 +328,7 @@ impl GridColumnsUi {
         form::set_checked(allow_size, true);
         let format_label = form::control(area, "label", "format_label", "", t("Display format"), Place { x: 484, y: 345, w: 130, h: 24, anchor: "", dock: "none", within: (924, 520), phone: "read" });
         let format = form::control(area, "combo", "format", "", "", Place { x: 620, y: 342, w: 292, h: 24, anchor: "left top right", dock: "none", within: (924, 520), phone: "read" });
+        phai_ui::props::editable(format, true);
         form::set_items(format, &[]);
         let summary_label = form::control(area, "label", "summary_label", "", t("Footer total"), Place { x: 484, y: 375, w: 130, h: 24, anchor: "", dock: "none", within: (924, 520), phone: "read" });
         let summary = form::control(area, "combo", "summary", "", "", Place { x: 620, y: 372, w: 292, h: 24, anchor: "left top right", dock: "none", within: (924, 520), phone: "read" });

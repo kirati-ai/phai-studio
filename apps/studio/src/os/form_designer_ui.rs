@@ -305,6 +305,7 @@ impl FormDesignerUi {
         let value = form::control(area, "edit", "value", "", "", Place { x: 888, y: 604, w: 212, h: 26, anchor: "right bottom", dock: "none", within: (1180, 740), phone: "read" });
         let set = form::control(area, "button", "set", "primary", t("Set"), Place { x: 1106, y: 604, w: 66, h: 26, anchor: "right bottom", dock: "none", within: (1180, 740), phone: "read" });
         let choices = form::control(area, "combo", "choices", "", "", Place { x: 888, y: 638, w: 284, h: 26, anchor: "right bottom", dock: "none", within: (1180, 740), phone: "read" });
+        phai_ui::props::editable(choices, true);
         form::set_items(choices, &[]);
         let said = form::control(area, "label", "said", "muted", "", Place { x: 888, y: 670, w: 284, h: 36, anchor: "right bottom", dock: "none", within: (1180, 740), phone: "read" });
         let status = form::control(area, "statusbar", "status", "", "", Place { x: 0, y: 714, w: 1180, h: 26, anchor: "", dock: "bottom", within: (1180, 740), phone: "read" });
