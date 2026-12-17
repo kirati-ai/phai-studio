@@ -42,3 +42,18 @@ cICP, gAMA and cHRM, and `NAME_EXT.icc.rgba`: what littleCMS 2.19 (Pillow's Imag
 picture's colours to in sRGB, relative colorimetric, through a profile of the same numbers.
 `icc_wide_gamma.jpg.stored.rgba` is Pillow's decoding of that JPEG as stored, so the test compares
 only where the two JPEG decoders agree (tests/icc.rs; Phai Studio's docs/colour.md).
+
+DNG (`dng_*.dng`, `ljpeg_*`) is made by `make_dng.py` (`python -I make_dng.py`): a 48 × 36 scene of
+smooth colours (`dng_*.dng.rgba`, the sRGB the files must give back) taken back through Adobe's
+DNG 1.7.1.0 pipeline - sRGB to XYZ (D50), through invented colour matrices (one illuminant and two,
+with AsShotNeutral or AsShotWhiteXY, with a ForwardMatrix and without) to the camera's values,
+divided by BaselineExposure, mosaicked in all four Bayer phases (or left whole as LinearRaw, or
+grey), raised by the black level (per repeat pattern, per row) and stored in each way a DNG keeps
+its raw: 16 bits, 12 bits packed big-endian through a linearization table, lossless JPEG (T.81
+Annex H, all seven predictors, two components, tiles, restart intervals, written here), deflate
+with predictors 34892 and 3 (16-bit floats), with OpcodeList2's GainMap and FixVignetteRadial and
+an optional unknown opcode, with an identity hue/saturation map and tone curve, and one whose raw
+is in a compression phai-image does not read beside a JPEG preview turned by orientation 6. The
+`ljpeg_*` files are lossless JPEG on its own with the samples written (`.u16`): category 16 both
+as T.81 says and as DNG 1.0's writers wrote it. tests/dng.rs reads each back within 8 steps inside
+the picture and 12 at its edge (Phai Studio's docs/dng.md).

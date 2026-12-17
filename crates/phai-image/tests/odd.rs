@@ -5,7 +5,7 @@
 
 use phai_image::{decode, decode_animation, decode_with, frames, info, Limits};
 
-const SAMPLES: [&str; 58] = [
+const SAMPLES: [&str; 65] = [
     "still.gif", "interlaced.gif", "transparent.gif", "anim.gif", "anim_patch.gif", "lossless.webp", "lossless_rgb_m0.webp", "lossless_pal.webp", "lossy.webp", "lossy_q10.webp",
     "lossy_alpha.webp", "lossy_alpha_q.webp", "anim_lossless.webp", "anim_mixed.webp", "anim.png", "anim_patch.png", "orient6.jpg", "orient8.png", "orient3.webp", "rgba8.png",
     // the kinds PictureBox opened through Windows (tests/wic.rs)
@@ -20,6 +20,8 @@ const SAMPLES: [&str; 58] = [
     "icc_mab_matrix.png",
     "icc_p3_para.webp",
     "png_cicp_narrow.png",
+    // DNG: lossless JPEG in tiles, packed 12 bits big-endian, floats, opcodes, a profile, the preview
+    "dng_grbg_ljpeg.dng", "dng_gbrg_ljpeg6.dng", "dng_bggr12_be.dng", "dng_float16.dng", "dng_opcodes.dng", "dng_identity_profile.dng", "dng_preview.dng",
 ];
 
 fn data(name: &str) -> Vec<u8> {
@@ -122,6 +124,20 @@ fn sizes_past_the_limit_are_refused_before_memory() {
         }
     }
     assert!(decode(&big).is_err());
+    // a DNG whose IFDs ask for 2^31 x 2^31 (the raw and the thumbnail), and one larger than the
+    // caller allows: refused before memory
+    let dng = data("dng_rggb16.dng");
+    let mut huge = dng.clone();
+    let mut at = 0;
+    while let Some(p) = dng[at..].windows(8).position(|w| w == [0, 1, 4, 0, 1, 0, 0, 0] || w == [1, 1, 4, 0, 1, 0, 0, 0]) {
+        // ImageWidth (256) and ImageLength (257) as LONG, count 1: their values made 2^31 - 1
+        let e = at + p;
+        huge[e + 8..e + 12].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0x7F]);
+        at = e + 1;
+    }
+    assert!(decode(&huge).is_err(), "the raw and the thumbnail both refused before memory");
+    assert!(phai_image::dng::render(&dng, 20 * 20).is_err());
+    assert!(phai_image::dng::render(&dng, phai_image::MOST_PIXELS).is_ok());
     assert!(decode_with(&data("w_g4.tif"), &Limits { pixels: 100 * 100, ..Limits::default() }).is_err());
     let mut ico = data("w_bmp.ico");
     let dib = u32::from_le_bytes(ico[18..22].try_into().unwrap()) as usize;

@@ -77,6 +77,11 @@ fn jpeg(b: &[u8]) -> (Option<&[u8]>, Option<Vec<u8>>) {
 
 /// The orientation and ICC profile of a picture of any kind read here (GIF has neither).
 pub fn info(bytes: &[u8]) -> Info {
+    // a DNG: IFD 0's orientation (its raw and previews are in other IFDs); its colours are its
+    // own (DNG chapter 6), never an ICC profile's
+    if crate::dng::is_dng(bytes) {
+        return Info { orientation: crate::dng::orientation(bytes), icc: None };
+    }
     let (exif, icc): (Option<&[u8]>, Option<Vec<u8>>) = if crate::png::is_png(bytes) {
         match crate::png::Png::new(bytes, &crate::Limits::default()) {
             Ok(p) => (p.exif, p.icc),

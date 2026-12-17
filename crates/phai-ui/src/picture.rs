@@ -1,11 +1,12 @@
 //! A picture on a window, as WinForms' PictureBox: read by phai-image (PNG, APNG, JPEG, GIF, WebP,
-//! BMP, ICO, CUR, TIFF, DDS, JPEG XR: the same pixels on every system Phai runs on), stood upright
+//! BMP, ICO, CUR, TIFF, DNG, DDS, JPEG XR: the same pixels on every system Phai runs on), stood upright
 //! by its EXIF orientation, drawn whole inside the control - its shape kept - and drawn again at
 //! every size. A path that is not absolute is looked for beside the program, then where it runs.
 //!
 //! Windows' own imaging (WIC) is asked only for the kinds Windows takes from the Store and
-//! phai-image does not read (camera RAW, JPEG XL, HEIF), and only here, in phai-ui's Windows part;
-//! it goes once phai-image reads those. A JPEG XR file is phai-image's alone: what it does not read
+//! phai-image does not read (camera makers' own RAW, JPEG XL, HEIF, and a DNG whose raw is in
+//! JPEG XL with no preview beside it), and only here, in phai-ui's Windows part; it goes once
+//! phai-image reads those. A JPEG XR file is phai-image's alone: what it does not read
 //! (YCC of BT.2020's constant luminance or ICtCp) opens as nothing, never through Windows.
 
 use std::path::{Path, PathBuf};
@@ -394,7 +395,7 @@ mod tests {
     fn picturebox_opens_every_kind_wic_opened() {
         let files = pictures();
         let kinds: std::collections::BTreeSet<String> = files.iter().filter_map(|p| p.extension()).map(|e| e.to_string_lossy().to_lowercase()).collect();
-        for k in ["png", "jpg", "gif", "webp", "bmp", "ico", "cur", "tif", "dds", "jxr"] {
+        for k in ["png", "jpg", "gif", "webp", "bmp", "ico", "cur", "tif", "dng", "dds", "jxr"] {
             assert!(kinds.contains(k), "no {k} picture to try");
         }
         let mut wic_opened = 0;
@@ -424,8 +425,9 @@ mod tests {
             if let Some(w) = unsafe { wic(&bytes, None) } {
                 wic_opened += 1;
                 let (ww, wh) = if (5..=8).contains(&o) { (w.h, w.w) } else { (w.w, w.h) };
-                // an ICO's largest picture, where WIC took the file's first
-                if !matches!(f.extension().and_then(|e| e.to_str()), Some("ico" | "cur")) {
+                // an ICO's largest picture, where WIC took the file's first; a DNG's raw, where
+                // WIC's DNG codec gives only IFD 0's thumbnail (8 x 8 in these files)
+                if !matches!(f.extension().and_then(|e| e.to_str()), Some("ico" | "cur" | "dng")) {
                     assert_eq!((img.w, img.h), (ww, wh), "{}: WIC's size", f.display());
                 }
             }
