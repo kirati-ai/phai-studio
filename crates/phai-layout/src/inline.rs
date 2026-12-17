@@ -28,7 +28,23 @@
 //! (`InlineRun`, placed by block flow). Justification follows `text-justify`, stretching Thai
 //! and CJK without spaces.
 //!
-//! TODO: hyphenation, `hanging-punctuation`, `text-box-trim`, `initial-letter`; the dominant
+//! `text-box-trim` (css-inline-3 §4) trims the first and last formatted lines to the root
+//! inline box's `text-box-edge` metrics (block flow passes it down to the box that holds them:
+//! `ConstraintSpace::trim`), and an inline box's own content area. Each text fragment keeps
+//! its caret stops (`TextPiece::carets`), between typographic character units.
+//!
+//! An inline box with `initial-letter` at the context's start (css-inline-3 §7) is sized to
+//! span its lines, placed at the first line's start as an exclusion in the float context, and
+//! the lines wrap beside it (`LineCtx::place_letter`).
+//!
+//! A ruby container (css-ruby-1, `StyleSource::ruby_display`) is split into segments, each
+//! base paired with its annotations (`ruby_segments`); each pair, or a segment under a
+//! spanning annotation, is one column on the line: an atomic unit as wide as its widest part,
+//! the parts spread by `ruby-align` and stacked by `ruby-position` (`Builder::ruby_column`).
+//!
+//! TODO: hyphenation, `hanging-punctuation`; ruby: breaks inside a base, overhang over the
+//! text beside it, `ruby-merge`, the boxes' own margins, borders and padding, floats and
+//! positioned boxes inside a ruby container; an atomic inline as an initial letter; the dominant
 //! baseline is the container's for the whole context (a box with another
 //! `text-orientation` inside keeps it); `text-orientation: upright` does not yet make the
 //! container's used direction ltr (the host gives the used `direction`).
@@ -44,11 +60,11 @@ use crate::bidi::{self, BidiClass};
 use crate::geom::{Au, BlockFlow, Direction, LogicalRect, PhysicalPoint, LogicalSides, LogicalSize, LogicalVec, WritingMode};
 use crate::positioned::{add as add_point, logical_point, relative_offset, ContainingBlock, OutOfFlow};
 use crate::sizing::{intrinsic_contribution, BoxModel, IntrinsicSizes};
-use crate::style::{DisplayInner, DisplayOuter, Float, StyleSource, Position};
+use crate::style::{DisplayInner, DisplayOuter, Float, RubyDisplay, StyleSource, Position};
 use crate::text::{
-    is_ideographic, is_south_east_asian, BreakOptions, FontMetrics, InlineStyle, LineBreak, OverflowWrap,
-    ShapedChar, SimpleShaper, TabSize, TextAlign, TextAlignLast, TextPiece, TextShaper, VerticalAlign, WhiteSpaceCollapse,
-    TextCombineUpright, TextJustify, TextOrientation, UnicodeBidi, WordBreak,
+    is_ideographic, is_south_east_asian, BreakOptions, FontKey, FontMetrics, InlineStyle, LineBreak, OverflowWrap,
+    Caret, ShapedChar, SimpleShaper, TabSize, TextAlign, TextAlignLast, TextPiece, TextShaper, VerticalAlign, WhiteSpaceCollapse,
+    RubyAlign, RubyPosition, TextBoxTrim, TextCombineUpright, TextJustify, TextOrientation, UnicodeBidi, WordBreak,
 };
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
@@ -133,6 +149,7 @@ fn is_inline_box<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     matches!(tree.kind(id), NodeKind::Container)
         && tree.style(id).display_outer() == DisplayOuter::Inline
         && tree.style(id).display_inner() == DisplayInner::Flow
+        && tree.style(id).ruby_display() == RubyDisplay::None
 }
 
 /// Whether the inline content `items` makes any line box that is not a phantom (css-inline-3
@@ -176,6 +193,253 @@ pub(crate) fn has_line_content<S: StyleSource>(tree: &BoxTree<S>, items: &[NodeI
         }
     }
     false
+}
+
+/// Whether a run of inline content `items` holds a formatted line for `text-box-trim`: it has
+/// a line that is not a phantom, or an inline box with margins, borders or padding in either
+/// axis (its anonymous block box has a line box then, though a phantom one for layout; WPT
+/// text-box-trim-half-leading-block-box-003). A run of collapsible white space alone does not
+/// (no anonymous block box is made for it).
+pub(crate) fn takes_trim<S: StyleSource>(tree: &BoxTree<S>, items: &[NodeId], wm: WritingMode) -> bool {
+    if has_line_content(tree, items, wm) {
+        return true;
+    }
+    let mut stack: Vec<NodeId> = items.iter().rev().copied().collect();
+    while let Some(n) = stack.pop() {
+        if !is_inline_box(tree, n) {
+            continue;
+        }
+        let s = tree.style(n);
+        if s.float() != Float::None || s.position().is_out_of_flow() {
+            continue;
+        }
+        let bm = BoxModel::resolve(s, wm, None);
+        let m = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
+        if bm.border.block_sum() + bm.padding.block_sum() != Au::ZERO || m != Au::ZERO {
+            return true;
+        }
+        let kids: Vec<NodeId> = tree.box_children(n).collect();
+        stack.extend(kids.into_iter().rev());
+    }
+    false
+}
+
+/// The over and under edges `text-box-edge` names in a box's first available font, measured
+/// from the dominant baseline (above it and below it).
+fn text_edges(st: &InlineStyle, m: &FontMetrics, dom: Dominant) -> (Au, Au) {
+    let (over, under) = st.text_box_edge.edges(m, st.font);
+    match dom {
+        Dominant::Alphabetic => (over, under),
+        Dominant::Central | Dominant::CentralUpright => {
+            let c = m.central();
+            (over - c, under + c)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ruby (css-ruby-1)
+
+/// A base of a ruby segment, or white space between bases.
+enum RubyBase {
+    Box(NodeId),
+    Space(NodeId),
+}
+
+/// One level of annotations of a segment: paired with the bases by index, or one annotation
+/// spanning them all (an annotation container holding text, no ruby text boxes).
+struct RubyLevel {
+    notes: Vec<NodeId>,
+    spanning: Option<NodeId>,
+    /// Ruby text boxes directly in the container: the ones that follow join it.
+    loose: bool,
+}
+
+#[derive(Default)]
+struct RubySegment {
+    bases: Vec<RubyBase>,
+    levels: Vec<RubyLevel>,
+}
+
+fn is_white_run<S: StyleSource>(tree: &BoxTree<S>, n: NodeId) -> bool {
+    matches!(tree.kind(n), NodeKind::Run)
+        && matches!(tree.style(n).inline_style().white_space_collapse, WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::Discard | WhiteSpaceCollapse::PreserveBreaks)
+        && tree.text(n).chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
+}
+
+/// A ruby container's children in segments (css-ruby-1 §2.2, §2.3): "the ruby container's
+/// content is split into ruby segments": a run of bases (ruby bases, base containers'
+/// children, and other content as anonymous bases) followed by annotation levels (each ruby
+/// text container one level, consecutive ruby text boxes one level). "Within each segment,
+/// each ruby base ... is paired with the ruby annotations of the same index in each level";
+/// white space between levels is dropped, between bases kept. Floats and positioned boxes
+/// inside are not laid out.
+fn ruby_segments<S: StyleSource>(tree: &BoxTree<S>, ruby: NodeId) -> Vec<RubySegment> {
+    let mut segs = Vec::new();
+    let mut cur = RubySegment::default();
+    let close = |cur: &mut RubySegment, segs: &mut Vec<RubySegment>| {
+        while matches!(cur.bases.last(), Some(RubyBase::Space(_))) {
+            cur.bases.pop();
+        }
+        if !cur.bases.is_empty() || !cur.levels.is_empty() {
+            segs.push(std::mem::take(cur));
+        }
+    };
+    let display = |n: NodeId| match tree.kind(n) {
+        NodeKind::Container => tree.style(n).ruby_display(),
+        _ => RubyDisplay::None,
+    };
+    let out_of_flow = |n: NodeId| {
+        matches!(tree.kind(n), NodeKind::Container | NodeKind::Replaced(_))
+            && (tree.style(n).float() != Float::None || tree.style(n).position().is_out_of_flow())
+    };
+    for c in tree.box_children(ruby) {
+        if out_of_flow(c) {
+            continue;
+        }
+        match display(c) {
+            RubyDisplay::Text => match cur.levels.last_mut() {
+                Some(l) if l.loose => l.notes.push(c),
+                _ => cur.levels.push(RubyLevel { notes: vec![c], spanning: None, loose: true }),
+            },
+            RubyDisplay::TextContainer => {
+                let kids: Vec<NodeId> = tree.box_children(c).filter(|&k| !is_white_run(tree, k) && !out_of_flow(k)).collect();
+                let all_rt = !kids.is_empty() && kids.iter().all(|&k| display(k) == RubyDisplay::Text);
+                if all_rt {
+                    cur.levels.push(RubyLevel { notes: kids, spanning: None, loose: false });
+                } else {
+                    cur.levels.push(RubyLevel { notes: Vec::new(), spanning: Some(c), loose: false });
+                }
+            }
+            _ if is_white_run(tree, c) => {
+                if cur.levels.is_empty() && !cur.bases.is_empty() {
+                    cur.bases.push(RubyBase::Space(c));
+                }
+            }
+            RubyDisplay::BaseContainer => {
+                if !cur.levels.is_empty() {
+                    close(&mut cur, &mut segs);
+                }
+                for k in tree.box_children(c) {
+                    if out_of_flow(k) {
+                        continue;
+                    }
+                    if is_white_run(tree, k) {
+                        if !cur.bases.is_empty() {
+                            cur.bases.push(RubyBase::Space(k));
+                        }
+                    } else {
+                        cur.bases.push(RubyBase::Box(k));
+                    }
+                }
+            }
+            _ => {
+                if !cur.levels.is_empty() {
+                    close(&mut cur, &mut segs);
+                }
+                cur.bases.push(RubyBase::Box(c));
+            }
+        }
+    }
+    close(&mut cur, &mut segs);
+    segs
+}
+
+/// The content of a ruby base or annotation (a box, or a run of text as an anonymous one).
+fn ruby_items<S: StyleSource>(tree: &BoxTree<S>, n: NodeId) -> Vec<NodeId> {
+    match tree.kind(n) {
+        NodeKind::Container if tree.style(n).ruby_display() != RubyDisplay::None || is_inline_box(tree, n) => tree.box_children(n).collect(),
+        _ => vec![n],
+    }
+}
+
+/// A ruby base's or annotation's content, built (shaped, broken) once for `ruby_part`.
+fn ruby_run<'a, S: StyleSource>(tree: &'a BoxTree<S>, n: NodeId, cs: &ConstraintSpace) -> InlineRun<'a, S> {
+    let items = ruby_items(tree, n);
+    let space = ConstraintSpace {
+        available_block: None,
+        percentage_block: None,
+        inline_sizing: InlineSizing::Stretch,
+        establishes_bfc: true,
+        stretch_margins_adjoin: (false, false),
+        trim: (false, false),
+        ..*cs
+    };
+    InlineRun::new(tree, n, &items, &space)
+}
+
+/// A ruby base's or annotation's max-content width: its content on one line.
+fn ruby_part_width<S: StyleSource>(tree: &BoxTree<S>, n: NodeId) -> Au {
+    let items = ruby_items(tree, n);
+    intrinsic_sizes(tree, n, &items).max_content
+}
+
+/// Lay out a ruby base or annotation `n` on lines `width` wide, its content `natural` wide,
+/// spread by its `ruby-align` (css-ruby-1 §4.1): "start", "center", "space-between" (the
+/// extra space between its justification opportunities), "space-around" (the same "with
+/// half-sized spaces at the start and end": a share at the ends, its content justified in
+/// the rest); with no opportunity (a single typographic character unit), centred.
+fn ruby_part<'a, S: StyleSource>(tree: &'a BoxTree<S>, mut run: InlineRun<'a, S>, width: Au, natural: Au) -> Arc<Fragment> {
+    let wm = run.lc.space.writing_mode;
+    let n = run.lc.container;
+    run.lc.cw = width;
+    run.lc.space.available_inline = width;
+    run.lc.space.percentage_inline = Some(width);
+    let ifc = &run.lc.ifc;
+    let units = ifc.units.iter().filter(|u| (u.kind == Kind::Char && !u.has(COLLAPSIBLE) && !u.has(CLUSTER_CONT)) || u.kind == Kind::Atomic).count();
+    let gaps = units.saturating_sub(1) as i32;
+    let free = (width - natural).non_negative();
+    let mut offset = Au::ZERO;
+    let (align, last) = match ifc.root.ruby_align {
+        RubyAlign::Start => (TextAlign::Start, TextAlignLast::Start),
+        _ if gaps == 0 || free == Au::ZERO => (TextAlign::Center, TextAlignLast::Center),
+        RubyAlign::Center => (TextAlign::Center, TextAlignLast::Center),
+        RubyAlign::SpaceBetween => (TextAlign::Justify, TextAlignLast::Justify),
+        RubyAlign::SpaceAround => {
+            let share = Au(free.0 / (gaps + 1));
+            offset = share / 2;
+            run.lc.cw = width - share;
+            run.lc.space.available_inline = run.lc.cw;
+            (TextAlign::Justify, TextAlignLast::Justify)
+        }
+    };
+    run.lc.ifc.root.text_align = align;
+    run.lc.ifc.root.text_align_last = last;
+    // Text without word separators (a word, CJK, Thai) is spread between its typographic
+    // character units, as the share at the ends counts them; with separators, as
+    // `text-justify` says.
+    let separators = run.lc.ifc.units.iter().any(|u| u.has(WORD_SEP) && !u.has(COLLAPSIBLE));
+    if !separators {
+        let ifc = &mut run.lc.ifc;
+        for st in std::iter::once(&mut ifc.root).chain(ifc.texts.iter_mut().map(|t| &mut t.style)) {
+            if st.text_justify == TextJustify::Auto {
+                st.text_justify = TextJustify::InterCharacter;
+            }
+        }
+    }
+    let mut ctx = FloatContext::new();
+    let mut env = InlineEnv { ctx: &mut ctx, content_ll: Au::ZERO, content_top: Au::ZERO };
+    let mut r = run.lines(Au::ZERO, false, &mut env);
+    run.finish_into(&mut r);
+    tree.node(n).out_of_flow.borrow_mut().clear();
+    let children = r
+        .children
+        .into_iter()
+        .map(|(_, mut c)| {
+            c.offset.inline += offset;
+            c
+        })
+        .collect();
+    Arc::new(Fragment {
+        node: n,
+        writing_mode: wm,
+        size: LogicalSize::new(width, r.end),
+        border: LogicalSides::all(Au::ZERO),
+        padding: LogicalSides::all(Au::ZERO),
+        children,
+        first_baseline: r.first_baseline,
+        last_baseline: r.last_baseline,
+    })
 }
 
 /// The floats and positioned boxes in `items` and inside their inline boxes, in order.
@@ -330,6 +594,15 @@ struct BoxItem {
     margin: LogicalSides<Au>,
     border: LogicalSides<Au>,
     padding: LogicalSides<Au>,
+    /// Its content area above and below its baseline: A and D, or with `text-box-trim` the
+    /// `text-box-edge` metrics on the trimmed sides ("For inline boxes, trim the block-start
+    /// side of the box to the corresponding text-box-edge metric of the box itself",
+    /// css-inline-3 §4.2).
+    content_a: Au,
+    content_d: Au,
+    /// It has margins, borders or padding in the block axis (holds a formatted line for
+    /// `text-box-trim`: `takes_trim`).
+    block_edged: bool,
     rel: LogicalVec,
     /// The inline box it is in (`ROOT`: the root inline box) and how deep it is (1 in the root).
     parent: u32,
@@ -380,6 +653,18 @@ struct Ifc {
     /// horizontal, css-writing-modes-4 §1).
     vertical: bool,
     dom: Dominant,
+    /// An initial letter at the context's start, not yet placed (`LineCtx::place_letter`).
+    letter: Option<Letter>,
+}
+
+/// An inline box set as an initial letter (css-inline-3 §7): its Open and Close units.
+#[derive(Clone, Copy, Debug)]
+struct Letter {
+    open: usize,
+    close: usize,
+    b: u32,
+    size: f32,
+    sink: u32,
 }
 
 /// White space waiting for the next character (css-text-3 §4.1.1).
@@ -465,6 +750,7 @@ impl<'t, S: StyleSource> Builder<'t, S> {
                 bidi: None,
                 vertical,
                 dom,
+                letter: None,
             },
             ws: WsState::default(),
             space,
@@ -639,6 +925,186 @@ impl<'t, S: StyleSource> Builder<'t, S> {
         self.ws.last_char = Some('\u{FFFC}');
     }
 
+    /// A ruby container (css-ruby-1): each base with its annotations is one column, an atomic
+    /// unit on the line (no break inside it; breaks between columns, white space between bases
+    /// kept as spaces); a segment with an annotation spanning its bases is one column.
+    fn add_ruby(&mut self, n: NodeId, parent: u32) {
+        for seg in ruby_segments(self.tree, n) {
+            let bases: Vec<NodeId> = seg.bases.iter().filter_map(|b| if let RubyBase::Box(x) = b { Some(*x) } else { None }).collect();
+            let position = |j: usize, l: &RubyLevel| {
+                let first = l.spanning.or_else(|| l.notes.first().copied());
+                let p = first.map_or(RubyPosition::AlternateOver, |f| self.tree.style(f).inline_style().ruby_position);
+                // "alternate: If multiple levels of annotation are present, alternate over and
+                // under"; the first level where `over` or `under` says.
+                match p {
+                    RubyPosition::Over | RubyPosition::InterCharacter => true,
+                    RubyPosition::Under => false,
+                    RubyPosition::AlternateOver => j % 2 == 0,
+                    RubyPosition::AlternateUnder => j % 2 == 1,
+                }
+            };
+            if seg.levels.iter().any(|l| l.spanning.is_some()) {
+                let notes: Vec<(NodeId, bool)> = seg
+                    .levels
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, l)| l.spanning.or_else(|| l.notes.first().copied()).map(|x| (x, position(j, l))))
+                    .collect();
+                self.ruby_column(n, parent, &bases, &notes);
+                continue;
+            }
+            let count = seg.levels.iter().map(|l| l.notes.len()).max().unwrap_or(0).max(bases.len());
+            let mut i = 0;
+            let notes_at = |i: usize| -> Vec<(NodeId, bool)> {
+                seg.levels.iter().enumerate().filter_map(|(j, l)| l.notes.get(i).map(|&x| (x, position(j, l)))).collect()
+            };
+            let last_box = seg.bases.iter().rposition(|b| matches!(b, RubyBase::Box(_)));
+            for (k, part) in seg.bases.iter().enumerate() {
+                match *part {
+                    // "Inter-base white space" stays between the columns, as a space.
+                    RubyBase::Space(s) => {
+                        if last_box.is_some_and(|l| k < l) && i > 0 {
+                            self.add_run(s);
+                        }
+                    }
+                    RubyBase::Box(b) => {
+                        let notes = notes_at(i);
+                        self.ruby_column(n, parent, &[b], &notes);
+                        i += 1;
+                    }
+                }
+            }
+            // Annotations past the bases pair with empty bases.
+            while i < count {
+                let notes = notes_at(i);
+                self.ruby_column(n, parent, &[], &notes);
+                i += 1;
+            }
+        }
+    }
+
+    /// One ruby column: `bases` side by side, the annotations `notes` (over or not) stacked
+    /// over and under them in level order, the nearest first (css-ruby-1 §3.1); as wide as
+    /// its widest level (§3.2: "the ruby column ... as wide as the widest"), each base and
+    /// annotation spread across it by its `ruby-align`. Its baseline is the bases'.
+    fn ruby_column(&mut self, ruby: NodeId, parent: u32, bases: &[NodeId], notes: &[(NodeId, bool)]) {
+        self.flush(Some('\u{FFFC}'));
+        let tree = self.tree;
+        let wm = self.ifc.wm;
+        // Each part's content is built once: its width from its units when laid out, from its
+        // intrinsic sizes when only measured.
+        let mut base_runs: Vec<InlineRun<S>> = Vec::new();
+        let mut note_runs: Vec<InlineRun<S>> = Vec::new();
+        let (base_w, note_w): (Vec<Au>, Vec<Au>) = match self.space {
+            Some(cs) => {
+                base_runs = bases.iter().map(|&b| ruby_run(tree, b, &cs)).collect();
+                note_runs = notes.iter().map(|&(x, _)| ruby_run(tree, x, &cs)).collect();
+                (base_runs.iter().map(|r| r.one_line_width()).collect(), note_runs.iter().map(|r| r.one_line_width()).collect())
+            }
+            None => (bases.iter().map(|&b| ruby_part_width(tree, b)).collect(), notes.iter().map(|&(x, _)| ruby_part_width(tree, x)).collect()),
+        };
+        let bases_w = base_w.iter().fold(Au::ZERO, |a, &w| a + w);
+        let w = note_w.iter().fold(bases_w, |a, &x| a.max(x));
+        let style = tree.style(ruby);
+        let index = self.ifc.atomics.len() as u32;
+        let mut a = AtomicItem {
+            node: ruby,
+            parent,
+            valign: style.inline_style().vertical_align,
+            result: None,
+            intrinsic: IntrinsicSizes::new(w, w),
+            outer_inline: w,
+            outer_block: Au::ZERO,
+            baseline: Au::ZERO,
+            rel: LogicalVec::default(),
+        };
+        if let Some(cs) = self.space {
+            let over_start = over_is_block_start(wm);
+            // Several bases under one spanning annotation share its extra width.
+            let extra = w - bases_w;
+            let n = bases.len().max(1) as i32;
+            let mut x = Au::ZERO;
+            let mut base_frags = Vec::new();
+            for (i, run) in base_runs.into_iter().enumerate() {
+                let share = Au(extra.0 / n + if (i as i32) < extra.0 % n { 1 } else { 0 });
+                let bw = if bases.len() == 1 { w } else { base_w[i] + share };
+                let f = ruby_part(tree, run, bw, base_w[i]);
+                base_frags.push((x, f));
+                x += bw;
+            }
+            // The bases on one baseline: from the over edge, the baseline and the under extent.
+            let over_of = |f: &Fragment| {
+                let h = f.size_in(wm).block;
+                let bl = f.first_baseline.unwrap_or(h);
+                if over_start { bl } else { h - bl }
+            };
+            let (mut bl, mut below) = (Au::ZERO, Au::ZERO);
+            if base_frags.is_empty() {
+                // An empty base (annotations past the bases) still has the container's line:
+                // its annotations stand where the others do.
+                let st = style.inline_style();
+                let vm = vmetrics(st, &tree.shaper.0.metrics(st.font), self.ifc.dom);
+                (bl, below) = (vm.a2, vm.d2);
+            }
+            for (_, f) in &base_frags {
+                bl = bl.max(over_of(f));
+                below = below.max(f.size_in(wm).block - over_of(f));
+            }
+            let note_frags: Vec<(Arc<Fragment>, bool)> =
+                note_runs.into_iter().zip(notes).zip(&note_w).map(|((run, &(_, over)), &nw)| (ruby_part(tree, run, w, nw), over)).collect();
+            // Over to under: the over levels farthest first, the bases, the under levels.
+            let mut d = Au::ZERO;
+            let mut placed: Vec<(Au, Au, Arc<Fragment>, Au)> = Vec::new();
+            for (f, _) in note_frags.iter().rev().filter(|(_, o)| *o) {
+                let h = f.size_in(wm).block;
+                placed.push((Au::ZERO, d, f.clone(), h));
+                d += h;
+            }
+            let base_d = d;
+            for (bx, f) in &base_frags {
+                let h = f.size_in(wm).block;
+                placed.push((*bx, base_d + bl - over_of(f), f.clone(), h));
+            }
+            d += bl + below;
+            for (f, _) in note_frags.iter().filter(|(_, o)| !*o) {
+                let h = f.size_in(wm).block;
+                placed.push((Au::ZERO, d, f.clone(), h));
+                d += h;
+            }
+            let total = d;
+            let to_block = |d: Au, h: Au| if over_start { d } else { total - d - h };
+            let children = placed
+                .into_iter()
+                .map(|(x, d, f, h)| ChildFragment { offset: LogicalVec::new(x, to_block(d, h)), fragment: f, margin: LogicalSides::all(Au::ZERO), in_flow: true })
+                .collect();
+            let baseline = if over_start { base_d + bl } else { total - base_d - bl };
+            let fragment = Fragment {
+                node: ruby,
+                writing_mode: wm,
+                size: LogicalSize::new(w, total),
+                border: LogicalSides::all(Au::ZERO),
+                padding: LogicalSides::all(Au::ZERO),
+                children,
+                first_baseline: Some(baseline),
+                last_baseline: Some(baseline),
+            };
+            a.outer_block = total;
+            a.baseline = baseline;
+            a.rel = relative_offset(style, wm, cs.available_inline, cs.percentage_block);
+            a.result = Some(LayoutResult {
+                fragment: Arc::new(fragment),
+                margin: LogicalSides::all(Au::ZERO),
+                start_margin: CollapsedMargin::ZERO,
+                end_margin: CollapsedMargin::ZERO,
+                collapses_through: false,
+            });
+        }
+        self.ifc.atomics.push(a);
+        self.push(Kind::Atomic, index, '\u{FFFC}', 0, 0);
+        self.ws.last_collapsible = false;
+        self.ws.last_char = Some('\u{FFFC}');
+    }
+
     fn add_items(&mut self, items: &[NodeId]) {
         enum Walk {
             Enter(NodeId, u32),
@@ -669,6 +1135,10 @@ impl<'t, S: StyleSource> Builder<'t, S> {
                         self.push(Kind::Block, n.0, '\0', parent, 0);
                         self.ws.last_collapsible = true;
                         self.ws.last_char = None;
+                    } else if !matches!(self.tree.kind(n), NodeKind::Run | NodeKind::Text(_))
+                        && style.ruby_display() == RubyDisplay::Container
+                    {
+                        self.add_ruby(n, parent);
                     } else if is_inline_box(self.tree, n) {
                         self.flush(None);
                         let wm = self.ifc.wm;
@@ -688,13 +1158,38 @@ impl<'t, S: StyleSource> Builder<'t, S> {
                             let p = &self.ifc.boxes[parent as usize];
                             (p.rtl, p.depth + 1)
                         };
+                        let vm = vmetrics(&st, &m, self.ifc.dom);
+                        let (mut content_a, mut content_d) = (vm.a, vm.d);
+                        if st.text_box_trim != TextBoxTrim::None {
+                            let (over, under) = text_edges(&st, &m, self.ifc.dom);
+                            // Block-start is the over side unless the lines are flipped
+                            // (vertical-lr: "trims the block-start (not over) side").
+                            let over_start = over_is_block_start(self.ifc.wm);
+                            let (trim_over, trim_under) = if over_start {
+                                (st.text_box_trim.start(), st.text_box_trim.end())
+                            } else {
+                                (st.text_box_trim.end(), st.text_box_trim.start())
+                            };
+                            if trim_over {
+                                content_a = over;
+                            }
+                            if trim_under {
+                                content_d = under;
+                            }
+                        }
+                        let margin = bm.margin.map(|m| m.unwrap_or_default());
+                        let block_edged =
+                            bm.border.block_sum() + bm.padding.block_sum() + margin.block_start + margin.block_end != Au::ZERO;
                         self.ifc.boxes.push(BoxItem {
                             node: n,
                             style: st,
-                            vm: vmetrics(&st, &m, self.ifc.dom),
-                            margin: bm.margin.map(|m| m.unwrap_or_default()),
+                            vm,
+                            margin,
                             border: bm.border,
                             padding: bm.padding,
+                            content_a,
+                            content_d,
+                            block_edged,
                             rel,
                             parent,
                             depth,
@@ -702,6 +1197,21 @@ impl<'t, S: StyleSource> Builder<'t, S> {
                             cb: style.position() != Position::Static,
                             flip: parent_rtl != container_rtl,
                         });
+                        // "The initial-letter property applies to ... inline-level boxes at the
+                        // start of the first line" (css-inline-3 §7.2): nothing with content
+                        // before it in this context.
+                        if let Some(il) = st.initial_letter {
+                            let first = self.ifc.letter.is_none()
+                                && self.ifc.units.iter().all(|u| match u.kind {
+                                    Kind::Char => u.has(COLLAPSIBLE),
+                                    Kind::Open | Kind::Float | Kind::OutOfFlow => true,
+                                    _ => false,
+                                });
+                            if first {
+                                let open = self.ifc.units.len();
+                                self.ifc.letter = Some(Letter { open, close: open, b, size: il.size, sink: il.sink });
+                            }
+                        }
                         self.push(Kind::Open, b, '\0', 0, 0);
                         stack.push(Walk::Exit(b));
                         let kids: Vec<NodeId> = self.tree.box_children(n).collect();
@@ -1037,7 +1547,58 @@ fn build<S: StyleSource>(
 ) -> Ifc {
     let mut b = Builder::new(tree, container, wm, space);
     b.add_items(items);
+    if b.ifc.letter.is_some() {
+        size_letter(tree, &mut b.ifc);
+    }
     b.finish()
+}
+
+/// The initial letter's font size (css-inline-3 §7.3: "the font size is scaled so that its
+/// cap height is ... the distance from the cap-height of the first line to the alphabetic
+/// baseline of the Nth line": (N - 1) line heights and the container's cap height; its own
+/// `font-size` and `line-height` are not used): every run and box inside it takes that size.
+fn size_letter<S: StyleSource>(tree: &BoxTree<S>, ifc: &mut Ifc) {
+    let Some(mut l) = ifc.letter else { return };
+    let Some(close) = (l.open + 1..ifc.units.len()).find(|&k| ifc.units[k].kind == Kind::Close && ifc.units[k].item == l.b) else {
+        ifc.letter = None;
+        return;
+    };
+    l.close = close;
+    ifc.letter = Some(l);
+    let shaper = &tree.shaper.0;
+    let cap = |m: &FontMetrics| if m.cap_height > Au::ZERO { m.cap_height } else { m.ascent };
+    let root_cap = cap(&shaper.metrics(ifc.root.font));
+    let target = ifc.root_vm.line_height.scale_by(l.size - 1.0) + root_cap;
+    let own = ifc.boxes[l.b as usize].style.font;
+    let own_cap = cap(&shaper.metrics(own));
+    if own_cap <= Au::ZERO {
+        return;
+    }
+    let ratio = target.0 as f32 / own_cap.0 as f32;
+    let scaled = |f: FontKey| FontKey { size: f.size.scale_by(ratio), ..f };
+    let dom = ifc.dom;
+    let mut seen_texts: Vec<u32> = Vec::new();
+    for k in l.open..=close {
+        let u = ifc.units[k];
+        match u.kind {
+            Kind::Open => {
+                let bi = &mut ifc.boxes[u.item as usize];
+                bi.style.font = scaled(bi.style.font);
+                let m = shaper.metrics(bi.style.font);
+                bi.vm = vmetrics(&bi.style, &m, dom);
+                bi.content_a = bi.vm.a;
+                bi.content_d = bi.vm.d;
+            }
+            Kind::Char if seen_texts.last() != Some(&u.item) => {
+                seen_texts.push(u.item);
+                let ti = &mut ifc.texts[u.item as usize];
+                ti.style.font = scaled(ti.style.font);
+                let m = shaper.metrics(ti.style.font);
+                ti.vm = vmetrics(&ti.style, &m, dom);
+            }
+            _ => {}
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1394,21 +1955,36 @@ pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: Node
     // other side's floats still beside it. The line is as wide as its content and the floats
     // of its first row; each row below is as wide as its own floats.
     let mut floats = LineFloats::default();
+    // An initial letter (css-inline-3 §7) stands at the start of the lines beside it: its
+    // margin box is added to each of them, to every unbreakable piece on them (for
+    // min-content: no piece may overlap it), past its descent (one line more than it spans).
+    let (letter_range, letter_w, letter_lines) = match ifc.letter {
+        Some(l) => {
+            let w = ifc.units[l.open..=l.close].iter().fold(Au::ZERO, |a, u| a + u.adv);
+            (l.open..l.close + 1, w, l.size.ceil().max(l.sink as f32) as u32 + 1)
+        }
+        None => (0..0, Au::ZERO, 0),
+    };
+    let mut line_no = 0u32;
     for (i, u) in ifc.units.iter().enumerate() {
+        if letter_range.contains(&i) {
+            continue;
+        }
+        let beside_letter = if line_no < letter_lines { letter_w } else { Au::ZERO };
         if line_start {
             let ind = if indent_applies(&root, first, true) { indent } else { Au::ZERO };
-            x = ind;
-            x_content = ind;
-            seg = ind;
-            seg_content = ind;
+            x = ind + beside_letter;
+            x_content = x;
+            seg = x;
+            seg_content = x;
             seen = false;
             line_start = false;
             floats = LineFloats::default();
         }
         if i > 0 && (u.has(SOFT) || u.has(EMERGENCY_MIN)) && seen {
             min = min.max(seg_content);
-            seg = Au::ZERO;
-            seg_content = Au::ZERO;
+            seg = beside_letter;
+            seg_content = beside_letter;
         }
         let st = *unit_style(&ifc, u);
         let (adv, min_adv, hang) = match u.kind {
@@ -1444,6 +2020,7 @@ pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: Node
                 min = min.max(c.min_content);
                 first = false;
                 line_start = true;
+                line_no += 1;
                 continue;
             }
         };
@@ -1462,6 +2039,7 @@ pub(crate) fn intrinsic_sizes<S: StyleSource>(tree: &BoxTree<S>, container: Node
             min = min.max(seg_content);
             first = false;
             line_start = true;
+            line_no += 1;
         }
     }
     if !line_start {
@@ -1612,6 +2190,8 @@ fn over_is_block_start(wm: WritingMode) -> bool {
 
 struct LineCtx<'a, S: StyleSource> {
     tree: &'a BoxTree<S>,
+    /// The block container whose content this is.
+    container: NodeId,
     ifc: Ifc,
     space: ConstraintSpace,
     /// The container's content inline size.
@@ -1682,6 +2262,76 @@ impl<S: StyleSource> LineCtx<'_, S> {
         self.out.children.push((Some(n), cf));
         self.ifc.units[i].flags |= PLACED;
         self.placed_now.push(i);
+    }
+
+    /// Place the initial letter `l` (units `pos..=l.close`, with any inline boxes open before
+    /// it) for lines starting at block offset `y`, and return where the first line starts.
+    ///
+    /// Block axis (css-inline-3 §7.5.1): its cap height spans from the first line's cap height
+    /// to the baseline of line `size` (line heights: the container's); with `sink` less than
+    /// `size` the lines move down until line `sink`'s baseline is the letter's ("the text moves
+    /// down by (size - sink) lines"), with more the letter moves down to line `sink`. On a
+    /// central baseline (vertical text) it is centred across its lines. Its block-start margin
+    /// moves it down, its block-end margin extends what it excludes. It starts below earlier
+    /// initial letters (§7.6), moving the first line down with it.
+    ///
+    /// Inline axis (§7.5.2): at the line's start, after `indent`, beside any float there, as a
+    /// float would be: the lines it spans are shortened by its margin box.
+    fn place_letter(&mut self, l: Letter, pos: usize, y: Au, indent: Au, env: &mut InlineEnv) -> Au {
+        let wm = self.space.writing_mode;
+        let over_start = over_is_block_start(wm);
+        let rv = self.ifc.root_vm;
+        let lh = rv.line_height;
+        let e = l.close + 1;
+        let width: Au = self.ifc.units[pos..e].iter().fold(Au::ZERO, |a, u| a + u.adv);
+        let m = self.measure(pos, e, Au::ZERO, width, Au::ZERO, true, true);
+        let (size, sink) = (l.size, l.sink as f32);
+        let central = self.ifc.dom != Dominant::Alphabetic || !over_start;
+        // The letter's baseline (dominant) below the first line's block-start edge.
+        let first_baseline = if over_start { rv.a2 } else { rv.d2 };
+        let letter_baseline = first_baseline
+            + if central {
+                lh.scale_by((size - 1.0) / 2.0) + lh.scale_by((sink - size).max(0.0))
+            } else {
+                lh.scale_by((size - 1.0).max(sink - 1.0))
+            };
+        let shift = lh.scale_by((size - sink).max(0.0));
+        // The letter box around its baseline, block-start side first.
+        let bi = &self.ifc.boxes[l.b as usize];
+        let over_bp = bi.border.block_start + bi.padding.block_start;
+        let under_bp = bi.border.block_end + bi.padding.block_end;
+        let (start_ext, end_ext) = if over_start {
+            (bi.content_a + over_bp, bi.content_d + under_bp)
+        } else {
+            (bi.content_d + under_bp, bi.content_a + over_bp)
+        };
+        let (m_start, m_end) = (bi.margin.block_start, bi.margin.block_end);
+        let excl_h = (start_ext + end_ext + m_start + m_end).non_negative();
+        let mut top = y;
+        let mut floor = env.content_top + top + letter_baseline - start_ext;
+        if let Some(lb) = env.ctx.letters_bottom().filter(|&lb| lb > floor) {
+            top += lb - floor;
+            floor = lb;
+        }
+        let side = if self.ltr { FloatSide::Left } else { FloatSide::Right };
+        let req = FloatRequest {
+            side,
+            inline_size: indent + width,
+            block_size: excl_h,
+            cb_line_left: env.content_ll,
+            cb_inline: self.cw,
+            clear: (false, false),
+        };
+        let p = env.ctx.place_letter(&req, floor);
+        let margin_box_start = if self.ltr {
+            p.line_left - env.content_ll
+        } else {
+            env.content_ll + self.cw - (p.line_left + req.inline_size)
+        };
+        let base_from_start = if over_start { m.baseline } else { m.height - m.baseline };
+        let line_top = p.block - env.content_top + m_start + start_ext - base_from_start;
+        self.emit(pos, e, &m, line_top, margin_box_start + indent);
+        top + shift
     }
 
     /// The line's available space at BFC block range [y, y + h): (inline offset of its start
@@ -2650,12 +3300,37 @@ impl<S: StyleSource> LineCtx<'_, S> {
             last_baseline: Some(baseline),
         });
         let units = &self.ifc.units[p.first..=p.last];
-        let text: String =
-            units.iter().filter(|u| u.kind == Kind::Char && !u.has(FORCED) && !(combined && is_forced_char_or_nl(u.ch))).map(|u| u.ch).collect();
+        let shown = |u: &Unit| u.kind == Kind::Char && !u.has(FORCED) && !(combined && is_forced_char_or_nl(u.ch));
+        let text: String = units.iter().filter(|u| shown(u)).map(|u| u.ch).collect();
+        // Caret stops: before each typographic character unit and at the end ("CSS never allows
+        // soft wrap opportunities within typographic character units", css-text-3 §5.6; a caret
+        // stands between them too), each at its inline offset in the fragment. A right-to-left
+        // piece is drawn from its last character: the boundary before a character is its right
+        // edge.
+        let rtl = p.level & 1 == 1;
+        let width = p.x1 - p.x0;
+        let mut carets = Vec::new();
+        if combined {
+            carets.push(Caret { offset: 0, inline: if rtl { width } else { Au::ZERO } });
+        } else {
+            let (mut offset, mut before) = (0u32, Au::ZERO);
+            for (j, u) in units.iter().enumerate() {
+                if !shown(u) {
+                    continue;
+                }
+                if !u.has(CLUSTER_CONT) {
+                    carets.push(Caret { offset, inline: if rtl { width - before } else { before } });
+                }
+                offset += u.ch.len_utf8() as u32;
+                before += m.adv[p.first + j - s];
+            }
+        }
+        carets.push(Caret { offset: text.len() as u32, inline: if rtl { Au::ZERO } else { width } });
+        carets.dedup_by_key(|c| c.offset);
         let last = units.last().unwrap();
         let source_end = (last.src as usize + self.tree.text(ti.node)[last.src as usize..].chars().next().map_or(0, char::len_utf8))
             .max(units[0].src as usize);
-        self.tree.pieces.borrow_mut().insert(&fragment, TextPiece { source: units[0].src as usize..source_end, text, level: p.level, combined });
+        self.tree.pieces.borrow_mut().insert(&fragment, TextPiece { source: units[0].src as usize..source_end, text, level: p.level, combined, carets });
         let cf = ChildFragment {
             offset: LogicalVec::new(p.x0, block),
             fragment,
@@ -2696,8 +3371,8 @@ impl<S: StyleSource> LineCtx<'_, S> {
         // borders, and padding of non-replaced elements do not enter into the line box
         // calculation, they are still rendered around inline boxes", §10.8.1).
         let over_pb = if flip { border.block_end + padding.block_end } else { border.block_start + padding.block_start };
-        let y_border = baseline_y - bi.vm.a - over_pb;
-        let h = bi.vm.a + bi.vm.d + border.block_sum() + padding.block_sum();
+        let y_border = baseline_y - bi.content_a - over_pb;
+        let h = bi.content_a + bi.content_d + border.block_sum() + padding.block_sum();
         let block = if flip { top + m.height - y_border - h } else { top + y_border };
         let x0 = o.x_border;
         let size = LogicalSize::new((x1 - x0).non_negative(), h);
@@ -2710,7 +3385,7 @@ impl<S: StyleSource> LineCtx<'_, S> {
                 c
             })
             .collect();
-        let over = over_pb + bi.vm.a;
+        let over = over_pb + bi.content_a;
         let baseline = Some(if flip { h - over } else { over });
         let fragment = Fragment {
             node: bi.node,
@@ -2774,6 +3449,7 @@ pub(crate) fn layout_lines<S: StyleSource>(
     env: &mut InlineEnv,
 ) -> LinesResult {
     let mut run = InlineRun::new(tree, container, items, space);
+    run.set_trim(space.trim.0, space.trim.1);
     let mut r = run.lines(start, first_formatted, env);
     run.finish_into(&mut r);
     r
@@ -2794,6 +3470,13 @@ pub(crate) struct InlineRun<'a, S: StyleSource> {
     pos: usize,
     after_forced: bool,
     has_floats: bool,
+    /// `text-box-trim` (css-inline-3 §4.2): the unit that holds the run's first formatted
+    /// line (a line's content or a block-level box inside an inline box), and the one that
+    /// holds its last; `None` when not trimmed there or already done.
+    trim_start_at: Option<usize>,
+    trim_end_at: Option<usize>,
+    /// The root inline box's `text-box-edge` metrics from the dominant baseline.
+    root_edges: (Au, Au),
 }
 
 impl<'a, S: StyleSource> InlineRun<'a, S> {
@@ -2804,6 +3487,7 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
         let has_floats = ifc.units.iter().any(|u| u.kind == Kind::Float);
         let lc = LineCtx {
             tree,
+            container,
             ifc,
             space: *space,
             cw: space.available_inline,
@@ -2814,7 +3498,40 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
             cbs: HashMap::new(),
             floats: Vec::new(),
         };
-        InlineRun { lc, pos: 0, after_forced: true, has_floats }
+        let root = lc.ifc.root;
+        let root_edges = text_edges(&root, &tree.shaper.0.metrics(root.font), lc.ifc.dom);
+        InlineRun { lc, pos: 0, after_forced: true, has_floats, trim_start_at: None, trim_end_at: None, root_edges }
+    }
+
+    /// The width of the content on one line (its max-content width when it has no forced
+    /// break): the advances, less collapsible spaces at its ends; with a forced break or a
+    /// block inside, its intrinsic max-content.
+    fn one_line_width(&self) -> Au {
+        let units = &self.lc.ifc.units;
+        if units.iter().any(|u| u.has(FORCED) || u.has(TAB) || u.kind == Kind::Block) {
+            let items = ruby_items(self.lc.tree, self.lc.container);
+            return intrinsic_sizes(self.lc.tree, self.lc.container, &items).max_content;
+        }
+        let edge = |u: &Unit| (u.kind == Kind::Char && u.has(COLLAPSIBLE)) || matches!(u.kind, Kind::Float | Kind::OutOfFlow);
+        let s = units.iter().position(|u| !edge(u)).unwrap_or(units.len());
+        let e = units.iter().rposition(|u| !edge(u)).map_or(s, |e| e + 1);
+        units[s..e].iter().filter(|u| !matches!(u.kind, Kind::Float | Kind::OutOfFlow)).fold(Au::ZERO, |a, u| a + u.adv)
+    }
+
+    /// Trim the block-start side of the run's first formatted line and the block-end side of
+    /// its last (`text-box-trim` reaching this run). Each is the line's root inline box's
+    /// `text-box-edge` metric, or, when the first (last) thing in the run is a block-level box
+    /// inside an inline box, that box's first (last) formatted line (`take_blocks`).
+    pub(crate) fn set_trim(&mut self, start: bool, end: bool) {
+        let units = &self.lc.ifc.units;
+        let holds = |u: &Unit| match u.kind {
+            Kind::Block | Kind::Atomic => true,
+            Kind::Char => !u.has(COLLAPSIBLE),
+            Kind::Open | Kind::Close => u.adv != Au::ZERO || self.lc.ifc.boxes[u.item as usize].block_edged,
+            Kind::Float | Kind::OutOfFlow => false,
+        };
+        self.trim_start_at = if start { units.iter().position(holds) } else { None };
+        self.trim_end_at = if end { units.iter().rposition(holds) } else { None };
     }
 
     /// Everything is laid out.
@@ -2831,7 +3548,7 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
     /// each with the relative offsets of the inline boxes around it ("When such an inline box
     /// is affected by relative positioning, any resulting translation also affects the
     /// block-level box contained in the inline box", §9.2.1.1).
-    pub(crate) fn take_blocks(&mut self) -> Vec<(NodeId, LogicalVec, u32)> {
+    pub(crate) fn take_blocks(&mut self) -> Vec<(NodeId, LogicalVec, u32, (bool, bool))> {
         let units = &self.lc.ifc.units;
         let mut out = Vec::new();
         while let Some(u) = units.get(self.pos) {
@@ -2844,7 +3561,11 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
                         rel = LogicalVec::new(rel.inline + bi.rel.inline, rel.block + bi.rel.block);
                         b = bi.parent;
                     }
-                    out.push((NodeId(u.item), rel, u.src));
+                    let trim = (self.trim_start_at == Some(self.pos), self.trim_end_at == Some(self.pos));
+                    if trim.0 {
+                        self.trim_start_at = None;
+                    }
+                    out.push((NodeId(u.item), rel, u.src, trim));
                 }
                 Kind::Char if u.has(COLLAPSIBLE) => {}
                 _ => break,
@@ -2936,6 +3657,14 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
         let mut first = first_formatted;
         let mut after_forced = self.after_forced;
         let mut deferred: Vec<usize> = Vec::new();
+        if let Some(l) = lc.ifc.letter.filter(|l| pos <= l.open) {
+            lc.ifc.letter = None;
+            let indent = if indent_applies(&root, first, after_forced) { indent_len } else { Au::ZERO };
+            y = lc.place_letter(l, pos, y, indent, env);
+            pos = l.close + 1;
+            // The first line's indentation went to the initial letter, its first content.
+            first = false;
+        }
         while pos < n && lc.ifc.units[pos].kind != Kind::Block {
             let indent = if indent_applies(&root, first, after_forced) { indent_len } else { Au::ZERO };
             let mut h_est = strut.max(Au::ZERO);
@@ -2988,7 +3717,25 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
                 break (yb, end, forced, m, line_off);
             };
             lc.placed_now.clear();
-            let top = yb - env.content_top;
+            let mut top = yb - env.content_top;
+            // text-box-trim: "trim the block-start side of the first formatted line to the
+            // corresponding text-box-edge metric of its root inline box"; the block-end side of
+            // the last. A phantom line that holds it (an empty inline box with block-axis edges)
+            // takes it with no effect.
+            let over_start = over_is_block_start(wm);
+            let (over_e, under_e) = self.root_edges;
+            let over_trim = m.baseline - over_e;
+            let under_trim = m.height - m.baseline - under_e;
+            if let Some(i) = self.trim_start_at.filter(|&i| i < end) {
+                self.trim_start_at = None;
+                if !m.phantom && i >= pos {
+                    top -= if over_start { over_trim } else { under_trim };
+                }
+            }
+            let end_trim = match self.trim_end_at {
+                Some(i) if !m.phantom && (pos..end).contains(&i) => if over_start { under_trim } else { over_trim },
+                _ => Au::ZERO,
+            };
             lc.emit(pos, end, &m, top, line_off + indent);
             if !m.phantom {
                 lc.out.lines += 1;
@@ -2997,7 +3744,7 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
                     lc.out.first_baseline = Some(bl);
                 }
                 lc.out.last_baseline = Some(bl);
-                y = top + m.height;
+                y = top + m.height - end_trim;
                 first = false;
             }
             after_forced = forced;

@@ -55,6 +55,19 @@ and the start of ล4 (block flow and margin collapsing).
   nested multicol and multicol across pages as rows of columns). Each column looks only at what
   lies in it: 12,000 items in 4 balanced columns in 0.4 s (debug).
 
+- `inline` and `text`: inline layout (ล5: CSS 2.2 §9.4.2 and §10.8, css-inline-3,
+  css-text-3/4, css-writing-modes-4): white space, line breaking with the host's
+  `TextShaper` (Thai words by its dictionary), bidi (UAX #9 in `bidi`), alignment and
+  justification (Thai and CJK stretched between clusters), vertical text and
+  `text-combine-upright`; caret stops on each text fragment (`TextPiece::carets`,
+  `offset_at`, `next_caret`: never inside a typographic character unit, so never between a
+  Thai letter and its marks); `text-box-trim` and `text-box-edge` (the first and last
+  formatted lines, reaching into the first and last in-flow children, and inline boxes);
+  `initial-letter` (drop, raise and sunken initials beside their lines, in either direction
+  and vertical text, below earlier ones); ruby (bases paired with annotations by index,
+  spanning annotations, several levels over and under by `ruby-position`, each column as
+  wide as its widest part and spread by `ruby-align`, lines broken between columns).
+
 - `stack`: any depth on any stack: past a budget of the host's stack (`set_stack_budget`,
   512 KB by default) a deeper subtree is laid out on a thread of its own while the caller
   waits; 10,000 nested blocks on a 1 MB thread in 0.3 s (debug). Fragments drop without

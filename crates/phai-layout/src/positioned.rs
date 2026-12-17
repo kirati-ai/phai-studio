@@ -629,6 +629,7 @@ fn place_one<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &ContainingBl
         establishes_bfc: true,
         stretch_margins_adjoin: (false, false),
         initial_containing_block: cb.icb,
+        trim: (false, false),
     };
     // Sizes other than the box's own (a position option's, `anchor-size()`): imposed.
     let own_sizes = std::ptr::eq(style, tree.style(id)) && anch.sizes.is_none() && anch.margins == LogicalSides::new(None, None, None, None);

@@ -381,6 +381,21 @@ impl SelfAlignment {
     }
 }
 
+/// The ruby display types (css-ruby-1 §2.1): `display: ruby` makes an inline-level ruby
+/// container, the internal ruby boxes are its bases, annotations and their containers. A box
+/// with `display: block ruby` is an ordinary block holding a ruby container (the host makes
+/// it so).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum RubyDisplay {
+    #[default]
+    None,
+    Container,
+    Base,
+    Text,
+    BaseContainer,
+    TextContainer,
+}
+
 /// `visibility` (CSS 2.2 §11.2; `collapse` on flex items is css-flexbox-1 §4.4).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Visibility {
@@ -618,6 +633,11 @@ pub trait StyleSource {
     fn contains_fixed(&self) -> bool {
         false
     }
+    /// The box's ruby display type (css-ruby-1 §2.1): none by default. Read on inline-level
+    /// boxes and the children of a ruby container (inline.rs, `add_ruby`).
+    fn ruby_display(&self) -> RubyDisplay {
+        RubyDisplay::None
+    }
 
     // Anchor positioning (css-anchor-position-1, style_anchor.rs): none by default. Read only
     // for absolutely positioned boxes (anchor.rs); the ordinary properties hold the fallbacks.
@@ -784,6 +804,7 @@ pub struct Style {
     pub contain_intrinsic_width: Option<Au>,
     pub contain_intrinsic_height: Option<Au>,
     pub contains_fixed: bool,
+    pub ruby: RubyDisplay,
     /// Anchor positioning (style_anchor.rs).
     pub anchor: AnchorStyle,
     /// `position-try-fallbacks`: the options, each a whole style.
@@ -867,6 +888,7 @@ impl Default for Style {
             contain_intrinsic_width: None,
             contain_intrinsic_height: None,
             contains_fixed: false,
+            ruby: RubyDisplay::None,
             anchor: AnchorStyle::default(),
             position_try: Vec::new(),
         }
@@ -1102,6 +1124,9 @@ impl StyleSource for Style {
     }
     fn contains_fixed(&self) -> bool {
         self.contains_fixed
+    }
+    fn ruby_display(&self) -> RubyDisplay {
+        self.ruby
     }
     fn anchor_names(&self) -> &[AnchorName] {
         &self.anchor.names

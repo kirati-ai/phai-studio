@@ -50,6 +50,36 @@ pub struct FontMetrics {
     /// for subscripts of the parent's box", CSS 2.2 §10.8.1).
     pub subscript_offset: Au,
     pub superscript_offset: Au,
+    /// The cap height (`text-box-edge: cap`); zero when the font has none: then the ascent is
+    /// used ("In the cases where it is impossible or impractical to determine the cap-height,
+    /// the font's ascent must be used", css-values-4 §6.1.1).
+    pub cap_height: Au,
+    /// The ideographic em box's over and under edges, above and below the alphabetic
+    /// baseline (`text-box-edge: ideographic`, css-inline-3 §2.1 "ideographic-over" and
+    /// "ideographic-under"); `None` when the font has no such baselines: then a 1em box
+    /// centred on the central baseline (halfway between the ascent and the descent).
+    pub ideographic: Option<(Au, Au)>,
+    /// The ideographic character face's edges (`ideographic-ink`, "ideographic-ink-over" and
+    /// "-under"), the same way round; `None`: the em box's.
+    pub ideographic_ink: Option<(Au, Au)>,
+}
+
+impl FontMetrics {
+    /// How far the central baseline is above the alphabetic one (css-writing-modes-4 §4.2: "If
+    /// the font is missing this baseline, it is assumed to be halfway between the ascender
+    /// (over) and descender (under) edges").
+    pub fn central(&self) -> Au {
+        self.ascent - (self.ascent + self.descent) / 2
+    }
+
+    /// The ideographic em box (over above, under below the alphabetic baseline).
+    pub fn ideographic_box(&self, font: FontKey) -> (Au, Au) {
+        self.ideographic.unwrap_or_else(|| {
+            let c = self.central();
+            let half = font.size / 2;
+            (c + half, font.size - half - c)
+        })
+    }
 }
 
 /// One character of a shaped run.
@@ -227,6 +257,9 @@ impl TextShaper for SimpleShaper {
             zero_advance: s / 2,
             subscript_offset: s / 5,
             superscript_offset: s / 3,
+            cap_height: s.scale_by(0.7),
+            ideographic: None,
+            ideographic_ink: None,
         }
     }
 
@@ -474,6 +507,148 @@ pub enum TextJustify {
     InterCharacter,
 }
 
+/// `text-box-trim` (css-inline-3 §4.2): "trims the block-start side of the first formatted
+/// line" (or of an inline box) and "the block-end side of the last formatted line" "to the
+/// corresponding text-box-edge metric".
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum TextBoxTrim {
+    #[default]
+    None,
+    TrimStart,
+    TrimEnd,
+    TrimBoth,
+}
+
+impl TextBoxTrim {
+    pub fn start(self) -> bool {
+        matches!(self, TextBoxTrim::TrimStart | TextBoxTrim::TrimBoth)
+    }
+    pub fn end(self) -> bool {
+        matches!(self, TextBoxTrim::TrimEnd | TextBoxTrim::TrimBoth)
+    }
+}
+
+/// The over edge `text-box-edge` names (css-inline-3 §4.1).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum OverEdge {
+    /// "Use the text-over baseline/text-under baseline": the ascent.
+    #[default]
+    Text,
+    Ideographic,
+    IdeographicInk,
+    /// "Use the cap-height baseline."
+    Cap,
+    /// "Use the x-height baseline."
+    Ex,
+}
+
+/// The under edge `text-box-edge` names.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum UnderEdge {
+    /// The descent.
+    #[default]
+    Text,
+    Ideographic,
+    IdeographicInk,
+    /// "Use the alphabetic baseline."
+    Alphabetic,
+}
+
+/// `text-box-edge` (css-inline-3 §4.1), computed: `auto` ("Use the value of line-fit-edge;
+/// interpreting leading (the initial value) as text") is `text text`; one keyword is both
+/// edges where it can be, `text` the other ("If only one value is specified, both edges are
+/// assigned that same keyword if possible; else text is assumed as the missing value").
+/// Inherited.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct TextBoxEdge {
+    pub over: OverEdge,
+    pub under: UnderEdge,
+}
+
+impl TextBoxEdge {
+    pub const AUTO: TextBoxEdge = TextBoxEdge { over: OverEdge::Text, under: UnderEdge::Text };
+
+    /// The edges in a font with metrics `m`: how far the over edge is above the alphabetic
+    /// baseline and the under edge below it.
+    pub fn edges(&self, m: &FontMetrics, font: FontKey) -> (Au, Au) {
+        let ideo = m.ideographic_box(font);
+        let ink = m.ideographic_ink.unwrap_or(ideo);
+        let over = match self.over {
+            OverEdge::Text => m.ascent,
+            OverEdge::Cap if m.cap_height > Au::ZERO => m.cap_height,
+            OverEdge::Cap => m.ascent,
+            // "In the cases where it is impossible or impractical to determine the x-height, a
+            // value of 0.5em must be assumed" (css-values-4 §6.1.1).
+            OverEdge::Ex if m.x_height > Au::ZERO => m.x_height,
+            OverEdge::Ex => font.size / 2,
+            OverEdge::Ideographic => ideo.0,
+            OverEdge::IdeographicInk => ink.0,
+        };
+        let under = match self.under {
+            UnderEdge::Text => m.descent,
+            UnderEdge::Alphabetic => Au::ZERO,
+            UnderEdge::Ideographic => ideo.1,
+            UnderEdge::IdeographicInk => ink.1,
+        };
+        (over, under)
+    }
+}
+
+/// `ruby-position` (css-ruby-1 §3.1): where an annotation level goes. "alternate: If
+/// multiple levels of annotation are present, alternate over and under"; alone, `over` or
+/// `under` says where the first level goes. `inter-character` is laid out as `over` here.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum RubyPosition {
+    #[default]
+    AlternateOver,
+    AlternateUnder,
+    Over,
+    Under,
+    InterCharacter,
+}
+
+/// `ruby-align` (css-ruby-1 §4.1): how a base or an annotation is spread in its column when
+/// it is narrower than it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum RubyAlign {
+    Start,
+    Center,
+    /// "The extra space is distributed between justification opportunities"; with none, as
+    /// `center`.
+    SpaceBetween,
+    /// The same, "with half-sized spaces at the start and end"; with none, as `center`.
+    #[default]
+    SpaceAround,
+}
+
+/// `initial-letter` (css-inline-3 §7.2), computed: an inline box at the start of a block
+/// container's first line set as a large initial ("drop cap") that the following lines wrap
+/// around.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct InitialLetter {
+    /// "the size of the initial letter in terms of how many lines it occupies": its cap height
+    /// spans `size` lines.
+    pub size: f32,
+    /// "the number of lines the initial letter should sink": its baseline is on the baseline
+    /// of this line.
+    pub sink: u32,
+}
+
+impl InitialLetter {
+    /// `initial-letter: <size> <sink>`.
+    pub fn new(size: f32, sink: u32) -> Self {
+        InitialLetter { size: size.max(1.0), sink: sink.max(1) }
+    }
+    /// `drop`, or no sink given: "Use the size value, rounded down to the nearest integer".
+    pub fn drop(size: f32) -> Self {
+        Self::new(size, size.max(1.0).floor() as u32)
+    }
+    /// `raise`: "Effectively computes to an <integer> of 1".
+    pub fn raise(size: f32) -> Self {
+        Self::new(size, 1)
+    }
+}
+
 /// The text properties inline layout reads from a box. Most are inherited: the host gives
 /// each box its computed values.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -501,6 +676,15 @@ pub struct InlineStyle {
     /// Not inherited.
     pub text_combine_upright: TextCombineUpright,
     pub text_justify: TextJustify,
+    /// Not inherited: a block container's or inline box's own (css-inline-3 §4.2).
+    pub text_box_trim: TextBoxTrim,
+    pub text_box_edge: TextBoxEdge,
+    /// Not inherited: `initial-letter` on an inline box (the host's `::first-letter`).
+    pub initial_letter: Option<InitialLetter>,
+    /// Inherited, read on ruby annotations (css-ruby-1 §3.1).
+    pub ruby_position: RubyPosition,
+    /// Inherited, read on ruby bases and annotations (§4.1).
+    pub ruby_align: RubyAlign,
 }
 
 impl InlineStyle {
@@ -524,6 +708,11 @@ impl InlineStyle {
         text_orientation: TextOrientation::Mixed,
         text_combine_upright: TextCombineUpright::None,
         text_justify: TextJustify::Auto,
+        text_box_trim: TextBoxTrim::None,
+        text_box_edge: TextBoxEdge::AUTO,
+        initial_letter: None,
+        ruby_position: RubyPosition::AlternateOver,
+        ruby_align: RubyAlign::SpaceAround,
     };
 
     /// `white-space: normal | pre | nowrap | pre-wrap | pre-line | break-spaces` (css-text-4
@@ -568,4 +757,55 @@ pub struct TextPiece {
     /// A `text-combine-upright` composition: its text is set horizontally in a 1em square
     /// (the fragment), compressed to fit (css-writing-modes-4 §9.1.3).
     pub combined: bool,
+    /// Where a caret may stand, in the order of `text`: before each typographic character unit
+    /// (the shaper's `cluster_start`: never between a Thai letter and its vowels and tone
+    /// marks) and at the end. A composition has its two ends only.
+    pub carets: Vec<Caret>,
+}
+
+/// A caret stop of a text fragment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Caret {
+    /// The byte offset in the piece's `text`.
+    pub offset: u32,
+    /// Its inline offset from the fragment's inline-start edge (letter and word spacing and
+    /// justification included); in a right-to-left piece offsets fall as text goes on.
+    pub inline: Au,
+}
+
+impl TextPiece {
+    /// The caret stop nearest to `inline` (an offset from the fragment's start edge, as a
+    /// click gives it): its byte offset in `text`. Binary search: the stops are in order of
+    /// position, rising or (right to left) falling.
+    pub fn offset_at(&self, inline: Au) -> u32 {
+        let c = &self.carets;
+        if c.is_empty() {
+            return 0;
+        }
+        let rtl = c.len() > 1 && c[0].inline > c[c.len() - 1].inline;
+        let i = c.partition_point(|k| if rtl { k.inline > inline } else { k.inline < inline });
+        let near = |a: usize, b: usize| if (c[a].inline.0 - inline.0).abs() <= (c[b].inline.0 - inline.0).abs() { a } else { b };
+        let best = if i == 0 { 0 } else if i >= c.len() { c.len() - 1 } else { near(i - 1, i) };
+        c[best].offset
+    }
+
+    /// The inline offset of the caret at byte `offset` of `text`, or of the stop before it
+    /// when `offset` is inside a typographic character unit.
+    pub fn caret_inline(&self, offset: u32) -> Au {
+        let i = self.carets.partition_point(|k| k.offset <= offset);
+        self.carets.get(i.saturating_sub(1)).map_or(Au::ZERO, |k| k.inline)
+    }
+
+    /// The caret stop after (`forward`) or before the one at `offset`: the arrow keys in
+    /// logical order. `None` past either end.
+    pub fn next_caret(&self, offset: u32, forward: bool) -> Option<u32> {
+        let i = self.carets.partition_point(|k| k.offset <= offset);
+        if forward {
+            self.carets.get(i).map(|k| k.offset)
+        } else {
+            let at = i.checked_sub(1)?;
+            let back = if self.carets[at].offset == offset { at.checked_sub(1)? } else { at };
+            Some(self.carets[back].offset)
+        }
+    }
 }

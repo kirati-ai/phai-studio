@@ -37,6 +37,9 @@ impl TextShaper for TestShaper {
             zero_advance: s / 2,
             subscript_offset: s / 5,
             superscript_offset: s / 4,
+            cap_height: s.scale_by(0.7),
+            ideographic: None,
+            ideographic_ink: None,
         }
     }
 
@@ -220,6 +223,10 @@ pub struct It {
     /// The baseline, from the top of the viewport (horizontal) or its left (vertical).
     pub baseline: Option<f32>,
     pub depth: u32,
+    /// A text fragment's caret stops: (byte offset in its text, inline offset in px).
+    pub carets: Vec<(u32, f32)>,
+    /// The piece itself, for `offset_at` and `next_caret`.
+    pub piece: Option<TextPiece>,
 }
 
 fn walk(tree: &BoxTree, root: &ChildFragment, parent_wm: WritingMode, container: PhysicalRect, out: &mut Vec<It>) {
@@ -246,9 +253,11 @@ fn walk(tree: &BoxTree, root: &ChildFragment, parent_wm: WritingMode, container:
             h: rect.height().to_f32_px(),
             text: piece.as_ref().map(|p| p.text.clone()),
             level: piece.as_ref().map(|p| p.level),
-            source: piece.map(|p| p.source),
+            source: piece.as_ref().map(|p| p.source.clone()),
             baseline,
             depth,
+            carets: piece.as_ref().map_or(Vec::new(), |p| p.carets.iter().map(|c| (c.offset, c.inline.to_f32_px())).collect()),
+            piece,
         });
         for c in frag.children.iter().rev() {
             stack.push((c, frag.writing_mode, content, depth + 1));

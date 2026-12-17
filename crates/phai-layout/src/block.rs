@@ -705,6 +705,13 @@ fn layout_flow<S: StyleSource>(
             (pbm.border.block_end + pbm.padding.block_end).is_zero(),
         );
     }
+    // text-box-trim (css-inline-3 §4.2): the box's own, or an ancestor's reaching it. The
+    // first formatted line is in the first in-flow block-level child (an inline run is an
+    // anonymous block box), the last in the last; `trim.0` is cleared once the first is met.
+    let own_trim = tree.style(id).inline_style().text_box_trim;
+    let mut trim = (own_trim.start() || parent_space.trim.0, own_trim.end() || parent_space.trim.1);
+    let trim_end_at = if trim.1 { last_formatted_child(tree, id, wm) } else { None };
+    trim.1 = false;
     let mut f = Flow {
         children: Vec::new(),
         cursor: Au::ZERO,
@@ -727,7 +734,8 @@ fn layout_flow<S: StyleSource>(
             continue;
         }
         if !inline_run.is_empty() {
-            place_inline_run(tree, id, &inline_run, &child_space, collapse_start, &mut f, fc);
+            let end = trim_end_at == Some(inline_run[0]);
+            place_inline_run(tree, id, &inline_run, &child_space, collapse_start, (&mut trim.0, end), &mut f, fc);
             inline_run.clear();
         }
         let cstyle = tree.style(child);
@@ -747,17 +755,77 @@ fn layout_flow<S: StyleSource>(
         let rel = relative_offset(cstyle, wm, content_inline, content_block);
         if let Some(side) = float_side(cstyle.float(), wm) {
             place_float(tree, id, child, side, &child_space, collapse_start, rel, &mut f, fc);
-        } else if avoids_floats(tree, child, &child_space) {
-            place_float_avoider(tree, child, &child_space, collapse_start, rel, &mut f, fc);
         } else {
-            place_in_flow(tree, id, child, &child_space, collapse_start, rel, &mut f, fc);
+            let cs = trimmed_space(tree, child, &child_space, (std::mem::take(&mut trim.0), trim_end_at == Some(child)));
+            if avoids_floats(tree, child, &cs) {
+                place_float_avoider(tree, child, &cs, collapse_start, rel, &mut f, fc);
+            } else {
+                place_in_flow(tree, id, child, &cs, collapse_start, rel, &mut f, fc);
+            }
         }
         patch_floats(fc, id, &mut f.children);
     }
     if !inline_run.is_empty() {
-        place_inline_run(tree, id, &inline_run, &child_space, collapse_start, &mut f, fc);
+        let end = trim_end_at == Some(inline_run[0]);
+        place_inline_run(tree, id, &inline_run, &child_space, collapse_start, (&mut trim.0, end), &mut f, fc);
     }
     f
+}
+
+/// The child of `id` (an in-flow block-level box, or the first item of a run of inline
+/// content) that holds its last formatted line, for `text-box-trim: trim-end`. Linear in the
+/// children (and the inline runs' content).
+fn last_formatted_child<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode) -> Option<NodeId> {
+    let mut last = None;
+    let mut run: Vec<NodeId> = Vec::new();
+    let close = |run: &mut Vec<NodeId>, last: &mut Option<NodeId>| {
+        if !run.is_empty() && crate::inline::takes_trim(tree, run, wm) {
+            *last = Some(run[0]);
+        }
+        run.clear();
+    };
+    for child in tree.box_children(id) {
+        if crate::inline::is_inline_level(tree, child) || (!run.is_empty() && crate::inline::joins_inline_run(tree, child)) {
+            run.push(child);
+            continue;
+        }
+        close(&mut run, &mut last);
+        let s = tree.style(child);
+        if s.float() != Float::None || (s.position().is_out_of_flow() && !matches!(tree.kind(child), NodeKind::Text(_))) {
+            continue;
+        }
+        last = Some(child);
+    }
+    close(&mut run, &mut last);
+    last
+}
+
+/// `child_space` for an in-flow block-level `child` that holds its parent's first and/or last
+/// formatted line (`trim`): the trimming reaches into it when it is a block container whose
+/// lines are its own flow ("If there is no such line, or if there is intervening non-zero
+/// padding or borders, there is no effect", css-inline-3 §4.2). Margins do not intervene.
+fn trimmed_space<S: StyleSource>(tree: &BoxTree<S>, child: NodeId, child_space: &ConstraintSpace, trim: (bool, bool)) -> ConstraintSpace {
+    if trim == (false, false) {
+        return *child_space;
+    }
+    let s = tree.style(child);
+    let container = match tree.kind(child) {
+        NodeKind::Container => matches!(s.display_inner(), DisplayInner::Flow | DisplayInner::FlowRoot),
+        NodeKind::Run => true,
+        _ => false,
+    };
+    if !container {
+        return *child_space;
+    }
+    let bm = BoxModel::resolve(s, child_space.writing_mode, child_space.percentage_inline);
+    let wm = s.writing_mode();
+    // An orthogonal child's lines run the other way: its first line is not at this block-start.
+    if wm.is_vertical() != child_space.writing_mode.is_vertical() {
+        return *child_space;
+    }
+    let start = trim.0 && (bm.border.block_start + bm.padding.block_start).is_zero();
+    let end = trim.1 && (bm.border.block_end + bm.padding.block_end).is_zero();
+    ConstraintSpace { trim: (start, end), ..*child_space }
 }
 
 /// A run of inline-level content: an anonymous block box (CSS 2.2 §9.2.1.1) with no margins,
@@ -770,10 +838,17 @@ fn place_inline_run<S: StyleSource>(
     items: &[NodeId],
     child_space: &ConstraintSpace,
     collapse_start: bool,
+    trim: (&mut bool, bool),
     f: &mut Flow,
     fc: &mut FlowCtx,
 ) {
     let wm = child_space.writing_mode;
+    // text-box-trim: this run (an anonymous block box) holds the first formatted line when
+    // nothing in flow came before it and it has a line.
+    let trim_start = *trim.0 && crate::inline::takes_trim(tree, items, wm);
+    if trim_start {
+        *trim.0 = false;
+    }
     if !crate::inline::has_line_content(tree, items, wm) {
         for n in crate::inline::out_of_flow_in(tree, items) {
             let cstyle = tree.style(n);
@@ -795,6 +870,7 @@ fn place_inline_run<S: StyleSource>(
     // and the block-level box becomes a sibling of those anonymous boxes"): each piece of
     // lines is an anonymous block, each block-level box placed as a child here.
     let mut run = crate::inline::InlineRun::new(tree, id, items, child_space);
+    run.set_trim(trim_start, trim.1);
     let hand_on = |r: crate::inline::LinesResult, f: &mut Flow| {
         for (node, cf) in r.children {
             match node {
@@ -809,13 +885,14 @@ fn place_inline_run<S: StyleSource>(
     };
     while !run.done() {
         if run.at_blocks() {
-            for (n, around, parent) in run.take_blocks() {
+            for (n, around, parent, trim) in run.take_blocks() {
                 let r0 = relative_offset(tree.style(n), wm, child_space.available_inline, child_space.percentage_block);
                 let rel = LogicalVec::new(r0.inline + around.inline, r0.block + around.block);
-                if avoids_floats(tree, n, child_space) {
-                    place_float_avoider(tree, n, child_space, collapse_start, rel, f, fc);
+                let cs = trimmed_space(tree, n, child_space, trim);
+                if avoids_floats(tree, n, &cs) {
+                    place_float_avoider(tree, n, &cs, collapse_start, rel, f, fc);
                 } else {
-                    place_in_flow(tree, id, n, child_space, collapse_start, rel, f, fc);
+                    place_in_flow(tree, id, n, &cs, collapse_start, rel, f, fc);
                 }
                 patch_floats(fc, id, &mut f.children);
                 // Inside a positioned inline box, the boxes it hands up are that box's.

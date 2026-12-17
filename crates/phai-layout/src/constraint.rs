@@ -45,6 +45,12 @@ pub struct ConstraintSpace {
     /// The initial containing block (the viewport), for orthogonal flows whose available
     /// inline size is not otherwise definite (css-writing-modes-4 §7.3).
     pub initial_containing_block: PhysicalSize,
+    /// (start, end): an ancestor's `text-box-trim` reaches this box: trim the block-start side
+    /// of its first formatted line, the block-end side of its last (css-inline-3 §4.2: "If
+    /// there is no such line, or if there is intervening non-zero padding or borders, there is
+    /// no effect"; the first formatted line of a block container with block-level content "is
+    /// the first formatted line of its first in-flow block-level child", css-pseudo-4 §2.3).
+    pub trim: (bool, bool),
 }
 
 impl ConstraintSpace {
@@ -61,6 +67,7 @@ impl ConstraintSpace {
             establishes_bfc: false,
             stretch_margins_adjoin: (false, false),
             initial_containing_block: icb,
+            trim: (false, false),
         }
     }
 
