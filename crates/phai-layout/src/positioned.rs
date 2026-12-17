@@ -22,12 +22,13 @@
 //! `Node::static_inline`). Not yet: anchor positioning (css-anchor-position-1); the stretch of
 //! an orthogonal box's own inline size between two insets.
 
+use crate::anchor::{AnchorBase, AnchorMap, Anchors, Eval, Frame};
 use crate::block::{layout_block_level, layout_overridden, resolve_block_constraints, solve_inline_margins, SizeOverride};
 use crate::constraint::{ConstraintSpace, InlineSizing};
 use crate::fragment::ChildFragment;
 use crate::geom::{Au, LogicalRect, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalRect, PhysicalSides, PhysicalSize, WritingMode};
 use crate::sizing::{clamp, used_aspect_ratio, BoxModel, LogicalSizing};
-use crate::style::{AlignSafety, SelfAlignment, SelfPosition, StyleSource, Position};
+use crate::style::{AlignSafety, AnchorName, PositionTryOrder, SelfAlignment, SelfPosition, Size, StyleSource, Position};
 use crate::tree::{BoxTree, NodeId, NodeKind};
 
 /// An absolutely positioned or fixed box on its way to its containing block.
@@ -57,7 +58,7 @@ pub(crate) fn logical_point(v: LogicalVec, wm: WritingMode, size: PhysicalSize) 
 
 /// Whether `wm`'s start side along the physical x axis (`x_axis`) or y axis is the side of
 /// smaller coordinates.
-fn start_at_min(wm: WritingMode, x_axis: bool) -> bool {
+pub(crate) fn start_at_min(wm: WritingMode, x_axis: bool) -> bool {
     match (x_axis, wm.is_horizontal()) {
         (true, true) => !wm.is_inline_reversed(),
         (true, false) => !wm.is_block_reversed(),
@@ -101,17 +102,20 @@ pub(crate) struct ContainingBlock {
     pub icb: PhysicalSize,
 }
 
-/// Lay out the entries whose containing block is `cb` (all of them when `take_fixed`, the
-/// absolute ones otherwise); returns their fragments (offsets from `cb`'s content box) and the
-/// entries that go on up (points in the same frame as the ones given).
-pub(crate) fn place_in_containing_block<S: StyleSource>(
+pub(crate) fn place_in_containing_block_with<S: StyleSource>(
     tree: &BoxTree<S>,
     entries: Vec<OutOfFlow>,
     cb: &ContainingBlock,
     take_fixed: bool,
+    base: Option<AnchorBase>,
 ) -> (Vec<ChildFragment>, Vec<OutOfFlow>) {
-    let mut placed = Vec::new();
+    let mut placed: Vec<ChildFragment> = Vec::new();
     let mut up = Vec::new();
+    // The positioned boxes placed here, once some box uses anchors.
+    let mut map: Option<AnchorMap> = None;
+    let mut shared: Option<(&AnchorMap, PhysicalPoint)> = None;
+    // Where the boxes placed here are (offsets from the containing block's content box).
+    let frame = Frame { wm: cb.wm, start: cb.content_start, padding: cb.padding_size.to_physical(cb.wm) };
     // A worklist: a box laid out here may hand up fixed boxes of its own.
     let mut work: Vec<OutOfFlow> = entries;
     work.reverse();
@@ -120,7 +124,21 @@ pub(crate) fn place_in_containing_block<S: StyleSource>(
             up.push(e);
             continue;
         }
-        let (child, own_up) = layout_absolute(tree, &e, cb);
+        if map.is_none() && uses_anchors(tree.style(e.node)) {
+            shared = base.map(|(cell, build, at)| (cell.get_or_init(build), at));
+            let mut m = AnchorMap::default();
+            // The positioned boxes placed before it are possible anchors too.
+            for p in &placed {
+                m.add_child(tree, p, frame, true);
+            }
+            map = Some(m);
+        }
+        let anchors = map.as_ref().map(|local| Anchors { base: shared, local });
+        let (child, own_up) = layout_absolute(tree, &e, cb, anchors.as_ref());
+        if let Some(m) = map.as_mut() {
+            // A positioned box placed here is a possible anchor of those after it.
+            m.add_child(tree, &child, frame, true);
+        }
         placed.push(child);
         for o in own_up.into_iter().rev() {
             if o.fixed && !take_fixed {
@@ -133,34 +151,374 @@ pub(crate) fn place_in_containing_block<S: StyleSource>(
     (placed, up)
 }
 
+/// The most position options tried (css-anchor-position-1 §5.1: "Implementations may choose to
+/// impose an implementation-defined limit on the length of position options lists ... This
+/// limit must be at least five").
+const MAX_POSITION_OPTIONS: usize = 16;
+
+/// Whether the box uses anchor positioning (anchor.rs).
+fn uses_anchors<S: StyleSource>(s: &S) -> bool {
+    let i = s.anchor_insets();
+    s.position_anchor().is_some()
+        || i.top.is_some()
+        || i.right.is_some()
+        || i.bottom.is_some()
+        || i.left.is_some()
+        || !s.anchor_sizes().is_empty()
+        || s.anchor_margins() != PhysicalSides::default()
+        || !s.position_area().is_none()
+        || s.anchor_center() != (false, false)
+}
+
+/// What anchor positioning changes in how a box is placed (css-anchor-position-1, anchor.rs);
+/// the default changes nothing.
+#[derive(Clone, Default)]
+struct Anchoring {
+    /// position-area: the containing block is this area of it (§3.1.2), from the padding box's
+    /// start corner, in its writing mode.
+    area: Option<LogicalRect>,
+    /// The insets `anchor()` gives, by the containing block's logical sides; `Some(None)` is
+    /// `auto` (no anchor and no fallback).
+    insets: LogicalSides<Option<Option<Au>>>,
+    /// width, height, min-width, min-height, max-width, max-height with `anchor-size()`
+    /// resolved, when one of them has it.
+    sizes: Option<[Size; 6]>,
+    /// The margins `anchor-size()` gives, by the containing block's logical sides;
+    /// `Some(None)` is invalid (0, the initial value).
+    margins: LogicalSides<Option<Option<Au>>>,
+    /// "The used value of any auto inset properties and auto margin properties resolves to 0"
+    /// (position-area, anchor-center), in the inline and block axis.
+    zero_auto: (bool, bool),
+    /// What `normal` becomes in the inline and block axis (§3.1.3).
+    normal: (Option<SelfAlignment>, Option<SelfAlignment>),
+    /// `anchor-center` in the inline and block axis: centered whatever the alignment says.
+    force: (bool, bool),
+    /// anchor-center (§3.4): the default anchor's center in the inline and block axis, from the
+    /// start of the (area of the) containing block.
+    center: (Option<Au>, Option<Au>),
+    /// "If the box overflows its inset-modified containing block, but would still fit within
+    /// its original containing block, by default it will shift to stay within its original
+    /// containing block" (§3.1.3), in the inline and block axis.
+    keep_in_cb: (bool, bool),
+    /// An anchor the box refers to was not found (position-visibility: anchors-valid).
+    missing: bool,
+    /// The default anchor is not visible (anchors-visible).
+    anchor_hidden: bool,
+}
+
+impl Anchoring {
+    fn resolve<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, s: &S, cb: &ContainingBlock, map: Option<&Anchors>) -> Anchoring {
+        use crate::anchor::{area_alignment, area_rect, area_tracks};
+        let wm = cb.wm;
+        let own = s.writing_mode();
+        let phys = cb.padding_size.to_physical(wm);
+        let whole = PhysicalRect::new(Au::ZERO, Au::ZERO, phys.width, phys.height);
+        let mut a = Anchoring::default();
+        let default_name = s.position_anchor();
+        let find = |name: Option<AnchorName>| name.or(default_name).and_then(|n| map.and_then(|m| m.find(tree, id, n)));
+        let default = find(None);
+        if let Some((n, _)) = default {
+            a.anchor_hidden = tree.style(n).visibility() != crate::style::Visibility::Visible;
+        }
+        // The containing block anchor() and the alignment work in: the area, or the whole.
+        let mut frame = whole;
+        let area = s.position_area();
+        if !area.is_none() {
+            // "If the box does not have a default anchor box ... this value has no effect."
+            match (default, area_tracks(area, wm, own)) {
+                (Some((_, ar)), Some(t)) => {
+                    frame = area_rect(t, ar, whole);
+                    a.area = Some(LogicalRect::from_physical(frame, wm, phys));
+                    a.zero_auto = (true, true);
+                    a.keep_in_cb = (true, true);
+                    for inline in [true, false] {
+                        let x = inline == wm.is_horizontal();
+                        let al = match area_alignment(t[if x { 0 } else { 1 }]) {
+                            Some(Some(toward_max)) => {
+                                let end = toward_max == start_at_min(wm, x);
+                                Some(SelfAlignment::new(if end { SelfPosition::End } else { SelfPosition::Start }))
+                            }
+                            Some(None) => Some(SelfAlignment::new(SelfPosition::Center)),
+                            None => {
+                                let c = anchor_center(ar, frame, wm, inline);
+                                if inline {
+                                    a.center.0 = Some(c);
+                                } else {
+                                    a.center.1 = Some(c);
+                                }
+                                Some(SelfAlignment::new(SelfPosition::Center))
+                            }
+                        };
+                        if inline {
+                            a.normal.0 = al;
+                        } else {
+                            a.normal.1 = al;
+                        }
+                    }
+                }
+                (None, _) => a.missing = true,
+                _ => {}
+            }
+        }
+        // anchor-center (§3.4): "if the positioned box has a default anchor box, then it is
+        // centered (insofar as possible) over the default anchor box in the relevant axis";
+        // otherwise it is `center` (as `justify_self()` / `align_self()` give it).
+        let (cj, ca) = s.anchor_center();
+        for (on, inline) in [(cj, true), (ca, false)] {
+            if !on {
+                continue;
+            }
+            if inline {
+                a.force.0 = true;
+                a.normal.0 = Some(SelfAlignment::new(SelfPosition::Center));
+            } else {
+                a.force.1 = true;
+                a.normal.1 = Some(SelfAlignment::new(SelfPosition::Center));
+            }
+            match default {
+                Some((_, ar)) => {
+                    let c = anchor_center(ar, frame, wm, inline);
+                    if inline {
+                        a.center.0 = Some(c);
+                        a.zero_auto.0 = true;
+                        a.keep_in_cb.0 = true;
+                    } else {
+                        a.center.1 = Some(c);
+                        a.zero_auto.1 = true;
+                        a.keep_in_cb.1 = true;
+                    }
+                }
+                None => a.missing = true,
+            }
+        }
+        // anchor() and anchor-size() in the insets (§3.2, §3.3): against the containing block
+        // (its area), percentages of its size in the inset's axis.
+        let find_rect = |name: Option<AnchorName>| find(name).map(|(_, r)| r);
+        let ev = Eval { find: &find_rect, frame, cb_wm: wm, own_wm: own, missing: std::cell::Cell::new(a.missing) };
+        let fi = s.anchor_insets();
+        let mut out: [Option<Option<Au>>; 4] = [None; 4];
+        for (k, v) in [&fi.top, &fi.right, &fi.bottom, &fi.left].into_iter().enumerate() {
+            let Some(v) = v else { continue };
+            let x = k == 1 || k == 3;
+            // Invalid: `auto`, the initial value.
+            out[k] = Some(ev.value(v, x, Some(k), if x { frame.width() } else { frame.height() }));
+        }
+        a.insets = LogicalSides::from_physical(&PhysicalSides::new(out[0], out[1], out[2], out[3]), wm);
+        // anchor-size() in the sizing properties (§3.3), percentages of the containing block's
+        // size in their axis.
+        let fs = s.anchor_sizes();
+        if !fs.is_empty() {
+            let mut sizes = [s.width(), s.height(), s.min_width(), s.min_height(), s.max_width(), s.max_height()];
+            let fns = [&fs.width, &fs.height, &fs.min_width, &fs.min_height, &fs.max_width, &fs.max_height];
+            for (k, v) in fns.into_iter().enumerate() {
+                let Some(v) = v else { continue };
+                let x = k % 2 == 0;
+                sizes[k] = match ev.value(v, x, None, if x { frame.width() } else { frame.height() }) {
+                    Some(len) => Size::Length(len.non_negative()),
+                    // Invalid: the initial value.
+                    None if k >= 4 => Size::None,
+                    None => Size::Auto,
+                };
+            }
+            a.sizes = Some(sizes);
+        }
+        // anchor-size() in the margins, percentages of the containing block's inline size
+        // (CSS 2.2 §8.3).
+        let fm = s.anchor_margins();
+        let inline_len = if wm.is_horizontal() { frame.width() } else { frame.height() };
+        let mut m: [Option<Option<Au>>; 4] = [None; 4];
+        for (k, v) in [&fm.top, &fm.right, &fm.bottom, &fm.left].into_iter().enumerate() {
+            let Some(v) = v else { continue };
+            m[k] = Some(ev.value(v, k == 1 || k == 3, None, inline_len));
+        }
+        a.margins = LogicalSides::from_physical(&PhysicalSides::new(m[0], m[1], m[2], m[3]), wm);
+        a.missing = ev.missing.get();
+        a
+    }
+}
+
+/// The center of the anchor box `ar` in the inline (`inline`) or block axis of `wm`, from the
+/// start of `frame`.
+fn anchor_center(ar: PhysicalRect, frame: PhysicalRect, wm: WritingMode, inline: bool) -> Au {
+    let rel = PhysicalRect::new(ar.x() - frame.x(), ar.y() - frame.y(), ar.width(), ar.height());
+    let l = LogicalRect::from_physical(rel, wm, frame.size);
+    if inline {
+        l.start.inline + l.size.inline / 2
+    } else {
+        l.start.block + l.size.block / 2
+    }
+}
+
+/// One absolutely positioned box placed by `place_one`: where it went, and whether its margin
+/// box stayed inside its inset-modified containing block.
+struct Placed {
+    child: ChildFragment,
+    up: Vec<OutOfFlow>,
+    fits: bool,
+}
+
 /// One absolutely positioned box in its containing block (§10.3.7, §10.3.8, §10.6.4, §10.6.5,
-/// css-position-3 §4-§5).
-fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &ContainingBlock) -> (ChildFragment, Vec<OutOfFlow>) {
+/// css-position-3 §4-§5), with anchor positioning (css-anchor-position-1): its anchors, then
+/// position fallback (§5: "When a positioned box ... overflows its inset-modified containing
+/// block, and has more than one position option in its position options list, it determines
+/// position fallback styles to attempt to find an option that avoids overflow") and
+/// position-visibility (§6).
+fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &ContainingBlock, map: Option<&Anchors>) -> (ChildFragment, Vec<OutOfFlow>) {
     let id = e.node;
     let style = tree.style(id);
+    let node = tree.node(id);
+    if !uses_anchors(style) {
+        node.force_hidden.set(false);
+        let p = place_one(tree, e, cb, style, &Anchoring::default());
+        return (p.child, p.up);
+    }
+    let base = Anchoring::resolve(tree, id, style, cb, map);
+    let order = style.position_try_order();
+    let mut chosen = place_one(tree, e, cb, style, &base);
+    let mut chosen_missing = base.missing;
+    let mut chosen_hidden = base.anchor_hidden;
+    if !chosen.fits || order != PositionTryOrder::Normal {
+        let options = style.position_try_options();
+        if !options.is_empty() {
+            // "Together with the fallback base styles, these options form the position options
+            // list"; with position-try-order, "Stably sort the position options list according
+            // to this size, with the largest coming first".
+            let mut list: Vec<(&S, Anchoring)> = std::iter::once((style, base))
+                .chain(options.iter().take(MAX_POSITION_OPTIONS).map(|o| (o, Anchoring::resolve(tree, id, o, cb, map))))
+                .collect();
+            if order != PositionTryOrder::Normal {
+                let inline_is_width = cb.wm.is_horizontal();
+                list.sort_by_key(|(s, a)| {
+                    let m = imcb_size(*s, cb, a);
+                    std::cmp::Reverse(match order {
+                        PositionTryOrder::MostInlineSize => m.inline,
+                        PositionTryOrder::MostBlockSize => m.block,
+                        PositionTryOrder::MostWidth if inline_is_width => m.inline,
+                        PositionTryOrder::MostWidth => m.block,
+                        PositionTryOrder::MostHeight if inline_is_width => m.block,
+                        PositionTryOrder::MostHeight => m.inline,
+                        PositionTryOrder::Normal => Au::ZERO,
+                    })
+                });
+            }
+            // "For each option ... if el rect is not fully contained within cb rect,
+            // continue ... Otherwise, return el's new styles"; with none that fits, "return
+            // current styles": the first of the list.
+            let mut picked = None;
+            for (s, a) in &list {
+                let p = place_one(tree, e, cb, *s, a);
+                if p.fits {
+                    picked = Some((p, a.missing, a.anchor_hidden));
+                    break;
+                }
+            }
+            (chosen, chosen_missing, chosen_hidden) = match picked {
+                Some(p) => p,
+                None => {
+                    // Laid out again so the box's side data is that of the one kept.
+                    let (s, a) = &list[0];
+                    (place_one(tree, e, cb, *s, a), a.missing, a.anchor_hidden)
+                }
+            };
+        }
+    }
+    // position-visibility (§6): "anchors-valid: If any of the box's required anchor references
+    // do not resolve to a target anchor element, the box's visibility property computes to
+    // force-hidden"; "anchors-visible: If the box has a default anchor box but that anchor box
+    // is invisible"; "no-overflow: If the box overflows its inset-modified containing block".
+    let vis = style.position_visibility();
+    let hidden = (vis.anchors_valid && chosen_missing) || (vis.anchors_visible && chosen_hidden) || (vis.no_overflow && !chosen.fits);
+    node.force_hidden.set(hidden);
+    (chosen.child, chosen.up)
+}
+
+/// The insets of `s` in the (area of the) containing block, by its logical sides, with
+/// `anchor()` resolved; and that containing block, from the padding box's start corner.
+fn insets_in<S: StyleSource>(s: &S, cb: &ContainingBlock, a: &Anchoring) -> (LogicalSides<Option<Au>>, LogicalRect) {
     let wm = cb.wm;
-    let ci = cb.padding_size.inline;
-    let cbk = cb.padding_size.block;
+    let frame = a.area.unwrap_or(LogicalRect::new(LogicalVec::new(Au::ZERO, Au::ZERO), cb.padding_size));
+    let (ci, cbk) = (frame.size.inline, frame.size.block);
+    let ins = LogicalSides::from_physical(&s.inset(), wm);
+    let pick = |anch: Option<Option<Au>>, own: crate::style::Inset, base: Au| anch.unwrap_or_else(|| own.resolve(Some(base)));
+    let mut v = LogicalSides::new(
+        pick(a.insets.inline_start, ins.inline_start, ci),
+        pick(a.insets.inline_end, ins.inline_end, ci),
+        pick(a.insets.block_start, ins.block_start, cbk),
+        pick(a.insets.block_end, ins.block_end, cbk),
+    );
+    if a.zero_auto.0 {
+        v.inline_start = Some(v.inline_start.unwrap_or_default());
+        v.inline_end = Some(v.inline_end.unwrap_or_default());
+    }
+    if a.zero_auto.1 {
+        v.block_start = Some(v.block_start.unwrap_or_default());
+        v.block_end = Some(v.block_end.unwrap_or_default());
+    }
+    (v, frame)
+}
+
+/// The inset-modified containing block's size with auto insets as zero (§5.2
+/// position-try-order: "find the inset-modified containing block size that results from
+/// those styles (treating auto inset values as zero)").
+fn imcb_size<S: StyleSource>(s: &S, cb: &ContainingBlock, a: &Anchoring) -> LogicalSize {
+    let (v, f) = insets_in(s, cb, a);
+    LogicalSize::new(
+        f.size.inline - v.inline_start.unwrap_or_default() - v.inline_end.unwrap_or_default(),
+        f.size.block - v.block_start.unwrap_or_default() - v.block_end.unwrap_or_default(),
+    )
+}
+
+/// Place one absolutely positioned box with the style `style` (its own, or a position option)
+/// and what its anchors change (`anch`).
+fn place_one<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &ContainingBlock, style: &S, anch: &Anchoring) -> Placed {
+    let id = e.node;
+    let wm = cb.wm;
     let phys_size = cb.padding_size.to_physical(wm);
 
     // The insets in the containing block's logical sides; percentages against its size in
-    // that axis (css-position-3 §3.1).
-    let ins = LogicalSides::from_physical(&style.inset(), wm);
-    let mut is = ins.inline_start.resolve(Some(ci));
-    let mut ie = ins.inline_end.resolve(Some(ci));
-    let mut bs = ins.block_start.resolve(Some(cbk));
-    let mut be = ins.block_end.resolve(Some(cbk));
+    // that axis (css-position-3 §3.1). With a position-area, the containing block is its area.
+    let (ins, frame) = insets_in(style, cb, anch);
+    let ci = frame.size.inline;
+    let cbk = frame.size.block;
+    let mut is = ins.inline_start;
+    let mut ie = ins.inline_end;
+    let mut bs = ins.block_start;
+    let mut be = ins.block_end;
 
     // The static position (§10.3.7): "if the 'direction' property of the element establishing
     // the static-position containing block is 'ltr' set 'left' to the static position ...;
     // otherwise, set 'right' to the static position". Generalised per physical axis: the
     // static point is the hypothetical box's start corner in its own writing mode, so where
-    // that start is the containing block's end, the point gives the end inset.
+    // that start is the containing block's end, the point gives the end inset. (With a
+    // position-area no inset is auto.)
     let p = PhysicalPoint::new(e.point.x - cb.origin.x, e.point.y - cb.origin.y);
     let sp = LogicalRect::from_physical(PhysicalRect::new(p.x, p.y, Au::ZERO, Au::ZERO), wm, phys_size).start;
     let inline_is_x = wm.is_horizontal();
     let mut js = style.justify_self();
     let mut als = style.align_self();
+    // A position-area's alignment for `normal` (§3.1.3): "However, if only one inset property
+    // in the relevant axis is auto, the default alignment is instead towards the edge with the
+    // non-auto inset; and this is an unsafe alignment."
+    let spec = LogicalSides::from_physical(&style.inset(), wm);
+    let auto = |a: Option<Option<Au>>, own: crate::style::Inset| a.map_or(own == crate::style::Inset::Auto, |v| v.is_none());
+    let auto_i = (auto(anch.insets.inline_start, spec.inline_start), auto(anch.insets.inline_end, spec.inline_end));
+    let auto_b = (auto(anch.insets.block_start, spec.block_start), auto(anch.insets.block_end, spec.block_end));
+    for (a, normal, autos, force) in [(&mut js, anch.normal.0, auto_i, anch.force.0), (&mut als, anch.normal.1, auto_b, anch.force.1)] {
+        if force {
+            *a = SelfAlignment { position: SelfPosition::Center, safety: a.safety };
+            continue;
+        }
+        if !matches!(a.position, SelfPosition::Normal | SelfPosition::Auto) {
+            continue;
+        }
+        if let Some(n) = normal {
+            *a = match autos {
+                (true, false) => SelfAlignment { position: SelfPosition::End, safety: AlignSafety::Unsafe },
+                (false, true) => SelfAlignment { position: SelfPosition::Start, safety: AlignSafety::Unsafe },
+                _ => n,
+            };
+        }
+    }
     // With both insets auto in an axis, the box is aligned by its self-alignment against its
     // static-position rectangle (css-position-3 §4.1): "for self-start alignment or its
     // equivalent: Set its start-edge inset property to the static position, and its end-edge
@@ -218,7 +576,27 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
 
     let orthogonal = style.writing_mode().is_orthogonal_to(wm);
     let replaced = matches!(tree.kind(id), NodeKind::Replaced(_));
-    let bm = BoxModel::resolve(style, wm, Some(ci));
+    let mut bm = BoxModel::resolve(style, wm, Some(ci));
+    // anchor-size() in the margins (invalid: 0).
+    for (side, v) in [
+        (&mut bm.margin.inline_start, anch.margins.inline_start),
+        (&mut bm.margin.inline_end, anch.margins.inline_end),
+        (&mut bm.margin.block_start, anch.margins.block_start),
+        (&mut bm.margin.block_end, anch.margins.block_end),
+    ] {
+        if let Some(v) = v {
+            *side = Some(v.unwrap_or_default());
+        }
+    }
+    // position-area, anchor-center: auto margins are zero.
+    if anch.zero_auto.0 {
+        bm.margin.inline_start = Some(bm.margin.inline_start.unwrap_or_default());
+        bm.margin.inline_end = Some(bm.margin.inline_end.unwrap_or_default());
+    }
+    if anch.zero_auto.1 {
+        bm.margin.block_start = Some(bm.margin.block_start.unwrap_or_default());
+        bm.margin.block_end = Some(bm.margin.block_end.unwrap_or_default());
+    }
     let both_i = is.is_some() && ie.is_some();
     let both_b = bs.is_some() && be.is_some();
     // Self-alignment (css-position-3 §4.3, §4.5): `justify-self` in the containing block's
@@ -239,54 +617,65 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
     // 'width'" (rule 5) is the stretch fit; with an auto inset it is "shrink-to-fit" with
     // "the available width ... found by solving for 'width' after setting 'left' (in case 1)
     // or 'right' (in case 3) to 0" (§10.3.7).
+    let stretch_i = both_i && !orthogonal && stretches(js);
+    let stretch_b = both_b && !orthogonal && stretches(als);
     let space = ConstraintSpace {
         writing_mode: wm,
         available_inline: avail_i,
         available_block: Some(avail_b),
         percentage_inline: Some(ci),
         percentage_block: Some(cbk),
-        inline_sizing: if both_i && !orthogonal && stretches(js) { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit },
+        inline_sizing: if stretch_i { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit },
         establishes_bfc: true,
         stretch_margins_adjoin: (false, false),
         initial_containing_block: cb.icb,
     };
-    let mut r = layout_block_level(tree, id, &space);
-    // A replaced box stretched in the inline axis (`justify-self: stretch`): the stretch-fit
-    // size within its min and max, auto margins as zero (§4.3).
-    let sizing = LogicalSizing::from_style(style, wm);
-    if replaced && both_i && !orthogonal && js.position == SelfPosition::Stretch && matches!(sizing.inline, crate::style::Size::Auto) {
-        let bp = bm.border_padding_inline();
-        let edge = |sz: crate::style::Size| {
-            sz.length_percentage().and_then(|lp| lp.resolve(Some(ci))).map(|v| crate::sizing::to_border_box(v, bp, style.box_sizing()))
-        };
-        let lo = edge(sizing.min_inline).unwrap_or(bp).max(bp);
-        let hi = edge(sizing.max_inline).unwrap_or(Au::MAX).max(lo);
-        let margins = bm.margin.inline_start.unwrap_or_default() + bm.margin.inline_end.unwrap_or_default();
-        let target = clamp(avail_i - margins, lo, hi);
-        if target != r.fragment.size_in(wm).inline {
-            r = layout_overridden(tree, id, &space, &SizeOverride { inline: Some(target), ..SizeOverride::NONE });
-            tree.node(id).reusable.set(false);
-        }
-    }
-
-    // Block size (§10.6.4 rule 5): "'height' is auto, 'top' and 'bottom' are not auto, then
-    // 'auto' values for 'margin-top' and 'margin-bottom' are set to 0 and solve for 'height'",
-    // then min/max (§10.7: "the rules above are applied again" with the limit as 'height',
-    // which makes none of the three auto, so auto margins take the rest).
+    // Sizes other than the box's own (a position option's, `anchor-size()`): imposed.
+    let own_sizes = std::ptr::eq(style, tree.style(id)) && anch.sizes.is_none() && anch.margins == LogicalSides::new(None, None, None, None);
     let mut block_given = true;
-    if both_b && !orthogonal && stretches(als) {
-        let (preferred, min_b, max_b) = resolve_block_constraints(style, &sizing, &bm, &space);
-        if preferred.is_none() && used_aspect_ratio(style.aspect_ratio(), None).is_none() {
-            let margins = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
-            let stretch = avail_b - margins;
-            let target = clamp(stretch, min_b, max_b).max(bm.border_padding_block());
-            block_given = target != stretch;
-            if target != r.fragment.size_in(wm).block {
-                let inline = if replaced { Some(r.fragment.size_in(wm).inline) } else { None };
-                let ov = SizeOverride { block: Some(target), inline, ..SizeOverride::NONE };
-                r = layout_overridden(tree, id, &space, &ov);
-                // The cache still holds the other layout; this one wrote the tree's side data.
+    let mut r = if own_sizes || orthogonal {
+        layout_block_level(tree, id, &space)
+    } else {
+        let (r, given) = layout_with_sizes(tree, id, style, anch, &space, &bm, stretch_i, stretch_b, avail_i, avail_b);
+        block_given = given;
+        r
+    };
+    let sizing = LogicalSizing::from_style(style, wm);
+    if own_sizes {
+        // A replaced box stretched in the inline axis (`justify-self: stretch`): the
+        // stretch-fit size within its min and max, auto margins as zero (§4.3).
+        if replaced && both_i && !orthogonal && js.position == SelfPosition::Stretch && matches!(sizing.inline, Size::Auto) {
+            let bp = bm.border_padding_inline();
+            let edge = |sz: Size| sz.length_percentage().and_then(|lp| lp.resolve(Some(ci))).map(|v| crate::sizing::to_border_box(v, bp, style.box_sizing()));
+            let lo = edge(sizing.min_inline).unwrap_or(bp).max(bp);
+            let hi = edge(sizing.max_inline).unwrap_or(Au::MAX).max(lo);
+            let margins = bm.margin.inline_start.unwrap_or_default() + bm.margin.inline_end.unwrap_or_default();
+            let target = clamp(avail_i - margins, lo, hi);
+            if target != r.fragment.size_in(wm).inline {
+                r = layout_overridden(tree, id, &space, &SizeOverride { inline: Some(target), ..SizeOverride::NONE });
                 tree.node(id).reusable.set(false);
+            }
+        }
+
+        // Block size (§10.6.4 rule 5): "'height' is auto, 'top' and 'bottom' are not auto,
+        // then 'auto' values for 'margin-top' and 'margin-bottom' are set to 0 and solve for
+        // 'height'", then min/max (§10.7: "the rules above are applied again" with the limit as
+        // 'height', which makes none of the three auto, so auto margins take the rest).
+        if stretch_b {
+            let (preferred, min_b, max_b) = resolve_block_constraints(style, &sizing, &bm, &space);
+            if preferred.is_none() && used_aspect_ratio(style.aspect_ratio(), None).is_none() {
+                let margins = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
+                let stretch = avail_b - margins;
+                let target = clamp(stretch, min_b, max_b).max(bm.border_padding_block());
+                block_given = target != stretch;
+                if target != r.fragment.size_in(wm).block {
+                    let inline = if replaced { Some(r.fragment.size_in(wm).inline) } else { None };
+                    let ov = SizeOverride { block: Some(target), inline, ..SizeOverride::NONE };
+                    r = layout_overridden(tree, id, &space, &ov);
+                    // The cache still holds the other layout; this one wrote the tree's side
+                    // data.
+                    tree.node(id).reusable.set(false);
+                }
             }
         }
     }
@@ -295,20 +684,24 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
     // Inline margins: the layout solved them (auto margins zero with an auto inset,
     // §10.3.7 "set auto values for 'margin-left' and 'margin-right' to 0"; between two
     // insets the stretch rules). A box sized fit-content between two insets (an orthogonal
-    // one, a replaced one, any with a self-alignment other than normal or stretch) has its
-    // margins solved here (css-position-3 §4.4): "if in the inline axis the remaining space
-    // is negative and both margins are auto, the start margin resolves to zero"
-    // (css-position-3 §5.2).
-    let stretched_i = both_i && !orthogonal && stretches(js);
-    let (ms, me) = if both_i && !stretched_i {
+    // one, a replaced one, any with a self-alignment other than normal or stretch, any whose
+    // size was imposed) has its margins solved here (css-position-3 §4.4): "if in the inline
+    // axis the remaining space is negative and both margins are auto, the start margin
+    // resolves to zero" (css-position-3 §5.2).
+    let (ms, me) = if both_i && (!stretch_i || !own_sizes) {
         solve_inline_margins(avail_i, size.inline, bm.margin.inline_start, bm.margin.inline_end)
+    } else if !own_sizes {
+        (bm.margin.inline_start.unwrap_or_default(), bm.margin.inline_end.unwrap_or_default())
     } else {
         (r.margin.inline_start, r.margin.inline_end)
     };
     // With both insets and no auto margin, the margin box is aligned in the inset-modified
     // containing block (§4.5).
     let align_i = match (both_i, bm.margin.inline_start, bm.margin.inline_end) {
-        (true, Some(a), Some(b)) => self_offset(js, avail_i - size.inline - a - b, true, wm, style.writing_mode()),
+        (true, Some(a), Some(b)) => {
+            let outer = size.inline + a + b;
+            align_in(js, avail_i - outer, true, wm, style.writing_mode(), (anch.center.0, anch.keep_in_cb.0), (frame.start.inline, is.unwrap_or_default()), outer, cb.padding_size.inline)
+        }
         _ => Au::ZERO,
     };
     let pos_i = match is {
@@ -337,13 +730,23 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
         (bm.margin.block_start.unwrap_or_default(), bm.margin.block_end.unwrap_or_default())
     };
     let align_b = match (both_b, bm.margin.block_start, bm.margin.block_end) {
-        (true, Some(a), Some(b)) => self_offset(als, avail_b - size.block - a - b, false, wm, style.writing_mode()),
+        (true, Some(a), Some(b)) => {
+            let outer = size.block + a + b;
+            align_in(als, avail_b - outer, false, wm, style.writing_mode(), (anch.center.1, anch.keep_in_cb.1), (frame.start.block, bs.unwrap_or_default()), outer, cb.padding_size.block)
+        }
         _ => Au::ZERO,
     };
     let pos_b = match bs {
         Some(s) => s + mbs + align_b,
         None => cbk - be.unwrap_or_default() - mbe - size.block,
     };
+    // Whether the margin box stays in the inset-modified containing block (position fallback,
+    // position-visibility).
+    let inside = |pos: Au, a: Au, b: Au, len: Au, s: Option<Au>, e: Option<Au>, whole: Au| pos - a >= s.unwrap_or_default() && pos + len + b <= whole - e.unwrap_or_default();
+    let fits = inside(pos_i, ms, me, size.inline, is, ie, ci) && inside(pos_b, mbs, mbe, size.block, bs, be, cbk);
+    // Into the whole containing block (from a position-area's area).
+    let pos_i = pos_i + frame.start.inline;
+    let pos_b = pos_b + frame.start.block;
 
     // The fixed boxes under it go on up, moved into the frame of `cb`'s entries.
     let at = add(cb.origin, LogicalRect::new(LogicalVec::new(pos_i, pos_b), size).to_physical(wm, phys_size).origin);
@@ -360,7 +763,126 @@ fn layout_absolute<S: StyleSource>(tree: &BoxTree<S>, e: &OutOfFlow, cb: &Contai
         margin: LogicalSides::new(ms, me, mbs, mbe),
         in_flow: false,
     };
-    (child, up)
+    Placed { child, up, fits }
+}
+
+/// The offset of the margin box (`outer` long) from the start of the inset-modified
+/// containing block, with `free` the space left there: self-alignment (`self_offset`), or
+/// anchor-center over the center in `anchored.0` (from the start of the area). The
+/// inset-modified containing block starts at `at.1` in the area of a position-area, which
+/// starts at `at.0` in the containing block, `cb_len` long. With `anchored.1` (position-area, anchor-center), a box that
+/// overflows the inset-modified containing block by default "will shift to stay within its
+/// original containing block".
+#[allow(clippy::too_many_arguments)]
+fn align_in(a: SelfAlignment, free: Au, inline: bool, wm: WritingMode, own: WritingMode, anchored: (Option<Au>, bool), at: (Au, Au), outer: Au, cb_len: Au) -> Au {
+    let (center, keep_in_cb) = anchored;
+    let (area_start, imcb_in_area) = at;
+    if !keep_in_cb && center.is_none() {
+        return self_offset(a, free, inline, wm, own);
+    }
+    let off = match center {
+        // "it is centered (insofar as possible) over the default anchor box"
+        Some(c) if a.position == SelfPosition::Center => c - outer / 2 - imcb_in_area,
+        _ => self_offset(SelfAlignment { safety: AlignSafety::Unsafe, ..a }, free, inline, wm, own),
+    };
+    match a.safety {
+        AlignSafety::Unsafe => return off,
+        AlignSafety::Safe => return if free < Au::ZERO { Au::ZERO } else { off },
+        AlignSafety::Default => {}
+    }
+    let imcb_len = free + outer;
+    if off >= Au::ZERO && off + outer <= imcb_len {
+        return off;
+    }
+    // Within the original containing block (or the inset-modified one where that reaches
+    // further), in the containing block's frame.
+    let imcb_start = area_start + imcb_in_area;
+    let lo = Au::ZERO.min(imcb_start);
+    let hi = cb_len.max(imcb_start + imcb_len) - outer;
+    (imcb_start + off).min(hi).max(lo) - imcb_start
+}
+
+/// Lay out a box whose sizing properties are not its own (a position option's, or with
+/// `anchor-size()` resolved): its border-box size worked out here from those values
+/// (css-sizing-3 §4-§5, css-position-3 §4.3) and imposed. Returns the result and whether its
+/// block size is given (not stretched into the inset-modified containing block, where auto
+/// margins take nothing).
+#[allow(clippy::too_many_arguments)]
+fn layout_with_sizes<S: StyleSource>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    style: &S,
+    anch: &Anchoring,
+    space: &ConstraintSpace,
+    bm: &BoxModel,
+    stretch_i: bool,
+    stretch_b: bool,
+    avail_i: Au,
+    avail_b: Au,
+) -> (crate::block::LayoutResult, bool) {
+    use crate::sizing::to_border_box;
+    let wm = space.writing_mode;
+    let ci = space.percentage_inline.unwrap_or_default();
+    let cbk = space.percentage_block.unwrap_or_default();
+    let sizes = anch.sizes.unwrap_or([style.width(), style.height(), style.min_width(), style.min_height(), style.max_width(), style.max_height()]);
+    // Width is the inline axis in a horizontal containing block.
+    let (pi, pb, mini, minb, maxi, maxb) = if wm.is_horizontal() {
+        (sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5])
+    } else {
+        (sizes[1], sizes[0], sizes[3], sizes[2], sizes[5], sizes[4])
+    };
+    let bsz = style.box_sizing();
+    let (bpi, bpb) = (bm.border_padding_inline(), bm.border_padding_block());
+    let lp = |sz: Size, base: Au, bp: Au| sz.length_percentage().and_then(|v| v.resolve(Some(base))).map(|v| to_border_box(v, bp, bsz));
+    let margins_i = bm.margin.inline_start.unwrap_or_default() + bm.margin.inline_end.unwrap_or_default();
+    let margins_b = bm.margin.block_start.unwrap_or_default() + bm.margin.block_end.unwrap_or_default();
+    // Inline: a length, a content keyword, or auto (stretch-fit between two insets with a
+    // stretching alignment, fit-content otherwise).
+    let content = || crate::sizing::intrinsic_content_sizes(tree, id);
+    let lo_i = lp(mini, ci, bpi).unwrap_or(bpi).max(bpi);
+    let hi_i = lp(maxi, ci, bpi).unwrap_or(Au::MAX).max(lo_i);
+    let room = avail_i - margins_i;
+    let fit = |avail: Au| content().shrink_to_fit((avail - bpi).non_negative()) + bpi;
+    let pref_i = match pi {
+        Size::MinContent => content().min_content + bpi,
+        Size::MaxContent => content().max_content + bpi,
+        Size::FitContent(Some(v)) => fit(v.resolve(Some(ci)).map_or(room, |v| v + bpi).min(room)),
+        Size::Stretch => room,
+        Size::Auto | Size::None if stretch_i => room,
+        Size::Auto | Size::None | Size::FitContent(None) => fit(room),
+        other => lp(other, ci, bpi).unwrap_or_else(|| fit(room)),
+    };
+    let inline = clamp(pref_i, lo_i, hi_i);
+    // Block: a length, stretch-fit between two insets, or the content's.
+    let lo_b = lp(minb, cbk, bpb).unwrap_or(bpb).max(bpb);
+    let hi_b = lp(maxb, cbk, bpb).unwrap_or(Au::MAX).max(lo_b);
+    let stretch = avail_b - margins_b;
+    let pref_b = match pb {
+        Size::Stretch => Some(stretch),
+        Size::Auto | Size::None if stretch_b => Some(stretch),
+        other => lp(other, cbk, bpb),
+    };
+    let mut given = true;
+    let r = match pref_b {
+        Some(b) => {
+            let b = clamp(b, lo_b, hi_b);
+            given = b != stretch || !matches!(pb, Size::Auto | Size::None | Size::Stretch);
+            layout_overridden(tree, id, space, &SizeOverride { inline: Some(inline), block: Some(b), own_block_from_content: false })
+        }
+        None => {
+            let r = layout_overridden(tree, id, space, &SizeOverride { inline: Some(inline), block: None, own_block_from_content: true });
+            let h = r.fragment.size_in(wm).block;
+            let b = clamp(h, lo_b, hi_b);
+            if b == h {
+                r
+            } else {
+                layout_overridden(tree, id, space, &SizeOverride { inline: Some(inline), block: Some(b), own_block_from_content: false })
+            }
+        }
+    };
+    // The cache keeps the layout at these sizes; the box's own is another.
+    tree.node(id).reusable.set(false);
+    (r, given)
 }
 
 /// Where self-alignment puts an absolutely positioned box's margin box in its inset-modified
@@ -516,7 +1038,14 @@ pub(crate) fn finish_box<S: StyleSource>(
             content_start: LogicalVec::new(padding.inline_start, padding.block_start),
             icb,
         };
-        let (placed, up) = place_in_containing_block(tree, entries, &cb, crate::contain::contains_fixed(tree, id));
+        let kids: &[ChildFragment] = children;
+        let anchors = || {
+            let frame = Frame { wm, start: LogicalVec::new(padding.inline_start, padding.block_start), padding: cb.padding_size.to_physical(wm) };
+            AnchorMap::build(tree, kids, frame, None)
+        };
+        let cell = std::cell::OnceCell::new();
+        let base: AnchorBase = (&cell, &anchors, PhysicalPoint::new(Au::ZERO, Au::ZERO));
+        let (placed, up) = place_in_containing_block_with(tree, entries, &cb, crate::contain::contains_fixed(tree, id), Some(base));
         children.extend(placed);
         up
     } else {

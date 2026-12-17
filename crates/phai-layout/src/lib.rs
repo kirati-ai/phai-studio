@@ -27,6 +27,7 @@
 pub mod bidi;
 pub mod block;
 mod cache;
+mod anchor;
 mod contain;
 mod stack;
 pub mod constraint;
@@ -45,6 +46,7 @@ pub mod text;
 mod style_grid;
 mod style_table;
 mod style_break;
+mod style_anchor;
 mod table;
 pub mod tree;
 

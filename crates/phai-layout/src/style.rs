@@ -11,6 +11,7 @@ use crate::geom::{Au, PhysicalSides, WritingMode};
 pub use crate::style_grid::*;
 pub use crate::style_table::*;
 pub use crate::style_break::*;
+pub use crate::style_anchor::*;
 use std::sync::Arc;
 
 /// `<display-outside>` (css-display-3 §2.1).
@@ -617,6 +618,63 @@ pub trait StyleSource {
     fn contains_fixed(&self) -> bool {
         false
     }
+
+    // Anchor positioning (css-anchor-position-1, style_anchor.rs): none by default. Read only
+    // for absolutely positioned boxes (anchor.rs); the ordinary properties hold the fallbacks.
+    /// `anchor-name` (§2.1).
+    fn anchor_names(&self) -> &[AnchorName] {
+        &[]
+    }
+    /// `anchor-scope` (§2.3).
+    fn anchor_scope(&self) -> AnchorScope<'_> {
+        AnchorScope::None
+    }
+    /// `position-anchor` (§2.4): the default anchor's name; `None` for `auto` with no implicit
+    /// anchor (the host names an implicit anchor here when it has one).
+    fn position_anchor(&self) -> Option<AnchorName> {
+        None
+    }
+    /// The insets given with `anchor()` or `anchor-size()` (§3.2, §3.3), physical; `inset()`
+    /// holds what they are where anchors do not apply.
+    fn anchor_insets(&self) -> PhysicalSides<Option<AnchorValue>> {
+        PhysicalSides::default()
+    }
+    /// The sizing properties given with `anchor-size()` (§3.3); `width()` and the others hold
+    /// what they are where anchors do not apply.
+    fn anchor_sizes(&self) -> AnchorSizes {
+        AnchorSizes::default()
+    }
+    /// The margins given with `anchor-size()` (§3.3), physical; `margin()` holds what they are
+    /// where anchors do not apply.
+    fn anchor_margins(&self) -> PhysicalSides<Option<AnchorValue>> {
+        PhysicalSides::default()
+    }
+    /// `position-area` (§3.1).
+    fn position_area(&self) -> PositionArea {
+        PositionArea::NONE
+    }
+    /// `justify-self: anchor-center`, `align-self: anchor-center` (§3.4); `justify_self()` and
+    /// `align_self()` give `center` for them.
+    fn anchor_center(&self) -> (bool, bool) {
+        (false, false)
+    }
+    /// The position options of `position-try-fallbacks` (§5.1), each the box's style with the
+    /// option applied (an `@position-try` rule's declarations, the try-tactics' flips), in
+    /// order; the box's own style is the first option and is not in the list.
+    fn position_try_options(&self) -> Vec<Self>
+    where
+        Self: Sized,
+    {
+        Vec::new()
+    }
+    /// `position-try-order` (§5.2).
+    fn position_try_order(&self) -> PositionTryOrder {
+        PositionTryOrder::Normal
+    }
+    /// `position-visibility` (§6).
+    fn position_visibility(&self) -> PositionVisibility {
+        PositionVisibility::default()
+    }
 }
 
 /// The kinds of containment that change layout (css-contain-2 §3): `contain: size` (with
@@ -726,6 +784,10 @@ pub struct Style {
     pub contain_intrinsic_width: Option<Au>,
     pub contain_intrinsic_height: Option<Au>,
     pub contains_fixed: bool,
+    /// Anchor positioning (style_anchor.rs).
+    pub anchor: AnchorStyle,
+    /// `position-try-fallbacks`: the options, each a whole style.
+    pub position_try: Vec<Style>,
 }
 
 impl Default for Style {
@@ -805,6 +867,8 @@ impl Default for Style {
             contain_intrinsic_width: None,
             contain_intrinsic_height: None,
             contains_fixed: false,
+            anchor: AnchorStyle::default(),
+            position_try: Vec::new(),
         }
     }
 }
@@ -1038,5 +1102,38 @@ impl StyleSource for Style {
     }
     fn contains_fixed(&self) -> bool {
         self.contains_fixed
+    }
+    fn anchor_names(&self) -> &[AnchorName] {
+        &self.anchor.names
+    }
+    fn anchor_scope(&self) -> AnchorScope<'_> {
+        self.anchor.scope.as_scope()
+    }
+    fn position_anchor(&self) -> Option<AnchorName> {
+        self.anchor.position_anchor
+    }
+    fn anchor_insets(&self) -> PhysicalSides<Option<AnchorValue>> {
+        self.anchor.insets.clone()
+    }
+    fn anchor_sizes(&self) -> AnchorSizes {
+        self.anchor.sizes.clone()
+    }
+    fn anchor_margins(&self) -> PhysicalSides<Option<AnchorValue>> {
+        self.anchor.margins.clone()
+    }
+    fn position_area(&self) -> PositionArea {
+        self.anchor.area
+    }
+    fn anchor_center(&self) -> (bool, bool) {
+        self.anchor.center
+    }
+    fn position_try_options(&self) -> Vec<Self> {
+        self.position_try.clone()
+    }
+    fn position_try_order(&self) -> PositionTryOrder {
+        self.anchor.try_order
+    }
+    fn position_visibility(&self) -> PositionVisibility {
+        self.anchor.visibility
     }
 }

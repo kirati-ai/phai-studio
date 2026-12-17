@@ -60,7 +60,19 @@ and the start of ล4 (block flow and margin collapsing).
   waits; 10,000 nested blocks on a 1 MB thread in 0.3 s (debug). Fragments drop without
   recursion; building a tree before its first layout is linear however deep.
 
-Not yet in block flow and positioning (ล4): anchor positioning.
+- `anchor`: anchor positioning (css-anchor-position-1): anchor names and `anchor-scope`, the
+  target anchor among the boxes laid out in the containing block (block, inline, grid area or
+  the initial one) and the positioned boxes placed there before, the last in tree order;
+  `anchor()` in the insets (inside/outside, physical, logical and self sides, center,
+  percentages, fallbacks), `anchor-size()` in the sizing properties, insets and margins, both
+  inside calc(), min(), max() and clamp() (`AnchorValue`), `position-area` (its 3 x 3
+  grid, every keyword form, alignment toward the anchor, shifting back into the containing
+  block), `anchor-center`, position fallback through `position_try_options` with
+  `position-try-order`, and `position-visibility` (`BoxTree::is_force_hidden`). One map of the
+  named boxes per containing block, built when a box first needs it: 3,000 anchored boxes in
+  0.4 s (debug).
+
+Block flow and positioning (ล4) are complete.
 
 It is its own Cargo workspace with no dependencies:
 

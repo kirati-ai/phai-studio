@@ -117,6 +117,8 @@ pub struct Node<S> {
     /// it would have stood in, in that container's writing mode); `None` where alignment does
     /// not use one (a box among inline content). Written by block flow, read by positioned.rs.
     pub(crate) static_inline: Cell<Option<crate::geom::Au>>,
+    /// Hidden by `position-visibility` in its last layout (positioned.rs).
+    pub(crate) force_hidden: Cell<bool>,
 }
 
 /// The box tree.
@@ -176,6 +178,7 @@ impl<S: StyleSource> BoxTree<S> {
             foreign: false,
             as_if_empty: Cell::new(false),
             static_inline: Cell::new(None),
+            force_hidden: Cell::new(false),
         };
         if let Some(i) = self.free.pop() {
             self.nodes[i as usize] = Some(node);
@@ -420,6 +423,17 @@ impl<S: StyleSource> BoxTree<S> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Whether `id` is a box of this tree (not removed).
+    pub fn contains(&self, id: NodeId) -> bool {
+        self.nodes.get(id.index()).is_some_and(|n| n.is_some())
+    }
+
+    /// The box was hidden by `position-visibility` (css-anchor-position-1 §6) in its last
+    /// layout: it and everything in it is laid out but not painted ("force-hidden").
+    pub fn is_force_hidden(&self, id: NodeId) -> bool {
+        self.node(id).force_hidden.get()
     }
 
     pub(crate) fn node(&self, id: NodeId) -> &Node<S> {

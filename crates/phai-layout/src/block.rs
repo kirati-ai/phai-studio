@@ -34,7 +34,7 @@ use crate::float::{
 };
 use crate::fragment::{ChildFragment, Fragment};
 use crate::geom::{Au, LogicalRect, LogicalSides, LogicalSize, LogicalVec, PhysicalPoint, PhysicalRect, PhysicalSize, WritingMode};
-use crate::positioned::{finish_box, place_in_containing_block, relative_offset, ContainingBlock, FoundOutOfFlow};
+use crate::positioned::{finish_box, relative_offset, ContainingBlock, FoundOutOfFlow};
 use crate::sizing::{
     clamp, intrinsic_content_sizes, ratio_block_from_inline, replaced_constraints, replaced_used_size,
     used_aspect_ratio, AxisContext, BoxModel, IntrinsicSizes, LogicalSizing,
@@ -374,7 +374,16 @@ pub fn layout_document<S: StyleSource>(tree: &BoxTree<S>, root: NodeId, viewport
             ),
             icb: viewport,
         };
-        let (placed, _) = place_in_containing_block(tree, entries, &cb, true);
+        // The anchors: the root box itself and what is in it (from the initial containing
+        // block's origin).
+        let root_child = ChildFragment { offset, fragment: fragment.clone(), margin: r.margin, in_flow: true };
+        let anchors = || {
+            let frame = crate::anchor::Frame { wm, start: LogicalVec::new(Au::ZERO, Au::ZERO), padding: viewport };
+            crate::anchor::AnchorMap::build(tree, [&root_child], frame, None)
+        };
+        let cell = std::cell::OnceCell::new();
+        let base: crate::anchor::AnchorBase = (&cell, &anchors, PhysicalPoint::new(Au::ZERO, Au::ZERO));
+        let (placed, _) = crate::positioned::place_in_containing_block_with(tree, entries, &cb, true, Some(base));
         Arc::make_mut(&mut fragment).children.extend(placed);
     }
     DocumentLayout { viewport, writing_mode: wm, root: ChildFragment { offset, fragment, margin: r.margin, in_flow: true } }

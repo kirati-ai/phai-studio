@@ -42,7 +42,7 @@ use crate::float::{clear_sides, float_offset, float_side, line_left_is_start, Fl
 use crate::fragment::{ChildFragment, Fragment};
 use crate::bidi::{self, BidiClass};
 use crate::geom::{Au, BlockFlow, Direction, LogicalRect, PhysicalPoint, LogicalSides, LogicalSize, LogicalVec, WritingMode};
-use crate::positioned::{add as add_point, logical_point, place_in_containing_block, relative_offset, ContainingBlock, OutOfFlow};
+use crate::positioned::{add as add_point, logical_point, relative_offset, ContainingBlock, OutOfFlow};
 use crate::sizing::{intrinsic_contribution, BoxModel, IntrinsicSizes};
 use crate::style::{DisplayInner, DisplayOuter, Float, StyleSource, Position};
 use crate::text::{
@@ -1624,6 +1624,9 @@ struct LineCtx<'a, S: StyleSource> {
     placed_now: Vec<usize>,
     /// Positioned inline boxes met so far and what they hold.
     cbs: HashMap<u32, CbAcc>,
+    /// The floats placed so far (offsets from the content box): anchors of the positioned
+    /// boxes of a positioned inline box they are in (anchor.rs).
+    floats: Vec<ChildFragment>,
 }
 
 /// A positioned inline box as a containing block, gathered over its lines.
@@ -1636,6 +1639,9 @@ struct CbAcc {
     /// content box), and atomic inlines inside it whose own layout handed some up.
     pending: Vec<(NodeId, LogicalVec)>,
     deep: Vec<(LogicalRect, NodeId)>,
+    /// Its fragments, offsets from the content box (with its relative offset): the anchors
+    /// of its positioned boxes are inside them.
+    frags: Vec<ChildFragment>,
 }
 
 impl<S: StyleSource> LineCtx<'_, S> {
@@ -1666,15 +1672,14 @@ impl<S: StyleSource> LineCtx<'_, S> {
         let p = env.ctx.place(&req, floor);
         let (inline, block) = float_offset(p, env.content_top, &req, self.ltr, r.margin.inline_start, r.margin.block_start);
         let rel = relative_offset(self.tree.style(n), self.space.writing_mode, self.cw, self.space.percentage_block);
-        self.out.children.push((
-            Some(n),
-            ChildFragment {
-                offset: LogicalVec::new(inline + rel.inline, block + rel.block),
-                fragment: r.fragment,
-                margin: r.margin,
-                in_flow: false,
-            },
-        ));
+        let cf = ChildFragment {
+            offset: LogicalVec::new(inline + rel.inline, block + rel.block),
+            fragment: r.fragment,
+            margin: r.margin,
+            in_flow: false,
+        };
+        self.floats.push(cf.clone());
+        self.out.children.push((Some(n), cf));
         self.ifc.units[i].flags |= PLACED;
         self.placed_now.push(i);
     }
@@ -2352,6 +2357,7 @@ impl<S: StyleSource> LineCtx<'_, S> {
             cf.offset.block - rel.block + f.size.block - f.border.block_end - f.padding.block_end,
         );
         let acc = self.cbs.entry(b).or_default();
+        acc.frags.push(cf.clone());
         if acc.first.is_none() {
             acc.first = Some(start);
             acc.end = end;
@@ -2402,8 +2408,6 @@ impl<S: StyleSource> LineCtx<'_, S> {
             content_start: LogicalVec::new(Au::ZERO, Au::ZERO),
             icb: self.space.initial_containing_block,
         };
-        let (placed, up) = place_in_containing_block(self.tree, entries, &cb, false);
-        debug_assert!(up.is_empty(), "fixed boxes go up before");
         // The relative offsets of the box and the inline boxes around it move its containing
         // block and all in it.
         let mut shift = first;
@@ -2413,6 +2417,26 @@ impl<S: StyleSource> LineCtx<'_, S> {
             shift = LogicalVec::new(shift.inline + bi.rel.inline, shift.block + bi.rel.block);
             x = bi.parent;
         }
+        // The anchors (anchor.rs): what is inside its fragments, and the floats inside it, in
+        // its frame. Its fragments' offsets have its own relative offset and not yet those of
+        // the boxes around it, which move it and its positioned boxes alike; the floats' have
+        // none of them.
+        let own = self.ifc.boxes[b as usize].rel;
+        let (tree, floats, frags) = (self.tree, &self.floats, &acc.frags);
+        let node = self.ifc.boxes[b as usize].node;
+        let anchors = || {
+            let neg = |v: LogicalVec| LogicalVec::new(-v.inline, -v.block);
+            let at = |start| crate::anchor::Frame { wm, start, padding: phys };
+            let mut m = crate::anchor::AnchorMap::build(tree, frags, at(neg(LogicalVec::new(first.inline + own.inline, first.block + own.block))), Some(node));
+            for f in floats {
+                m.add_child(tree, f, at(neg(shift)), false);
+            }
+            m
+        };
+        let cell = std::cell::OnceCell::new();
+        let base: crate::anchor::AnchorBase = (&cell, &anchors, PhysicalPoint::new(Au::ZERO, Au::ZERO));
+        let (placed, up) = crate::positioned::place_in_containing_block_with(self.tree, entries, &cb, false, Some(base));
+        debug_assert!(up.is_empty(), "fixed boxes go up before");
         for mut c in placed {
             c.offset = LogicalVec::new(c.offset.inline + shift.inline, c.offset.block + shift.block);
             self.out.children.push((None, c));
@@ -2788,6 +2812,7 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
             out: LinesResult::empty(Au::ZERO),
             placed_now: Vec::new(),
             cbs: HashMap::new(),
+            floats: Vec::new(),
         };
         InlineRun { lc, pos: 0, after_forced: true, has_floats }
     }
@@ -2932,6 +2957,7 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
                 }
                 let snap = self.has_floats.then(|| env.ctx.snapshot());
                 let children_len = lc.out.children.len();
+                let floats_len = lc.floats.len();
                 let deferred_len = deferred.len();
                 let (end, forced, content) = lc.scan(pos, yb, h_est, indent, env, &mut deferred);
                 let (line_off, width, _) = lc.opportunity(env, yb, h_est);
@@ -2948,6 +2974,7 @@ impl<'a, S: StyleSource> InlineRun<'a, S> {
                             env.ctx.rollback(s);
                         }
                         lc.out.children.truncate(children_len);
+                        lc.floats.truncate(floats_len);
                         for &i in &lc.placed_now {
                             lc.ifc.units[i].flags &= !PLACED;
                         }
