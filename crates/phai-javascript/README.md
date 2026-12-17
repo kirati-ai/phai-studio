@@ -104,7 +104,7 @@ Speed (release, a loaded machine): 28 MB/s over 4.4 MB of real scripts (WPT's te
 idlharness, MathJax `tex-svg.js` minified, ReSpec, math.js), all parsed. It is allocation-bound
 (a Box per node); an arena comes with จ1/จ8.
 
-## จ2-จ6: running it, Intl and modules (measured 2026-12-18)
+## จ2-จ6: running it, Intl, Temporal and modules (measured 2026-12-18)
 
 `test262-run` runs Test262 on the interpreter as INTERPRETING.md says (a fresh realm per run, the
 harness first, sloppy and strict as the flags ask, modules once with their fixtures loaded from
@@ -117,16 +117,17 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 
 | `test/` | before จ5 (2026-12-17) | now | |
 |---|---|---|---|
-| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,797 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
-| `built-ins/` | 37,683 of 47,468 | 37,787 of 47,468 | Atomics 510 of 774: the rest needs `$262.agent` workers |
-| `intl402/` | 46 of 6,818 | 2,512 of 6,818 | 4,108 of the runs are Temporal's |
+| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,807 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
+| `built-ins/` | 37,683 of 47,468 | 47,042 of 47,481 | Temporal 9,252 of 9,252; Atomics 510 of 774: the rest needs `$262.agent` workers; 12 module runs of proposals (source phase, ShadowRealm) |
+| `intl402/` | 46 of 6,818 | 3,886 of 6,818 | Temporal 1,250 of 4,108: most of the rest needs calendars other than iso8601, gregory and buddhist |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,
 Segmenter 158/158, ListFormat 162/162, RelativeTimeFormat 160/160, DisplayNames 114/114,
-DurationFormat 208/220 (the rest Temporal.Duration), Collator 128/130, Locale 358/382,
-DateTimeFormat 340/492 (the rest Temporal objects or calendars other than gregory and buddhist),
-Intl 126/132, String 36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2.
-Temporal: 2/4,108 (not started).
+DurationFormat 220/220, Collator 128/130, Locale 358/382,
+DateTimeFormat 454/492 (the rest calendars other than gregory and buddhist), Intl 126/132,
+String 36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2.
+Temporal 1,250/4,108: 2,834 of the 2,858 runs that fail ask for the chinese, dangi, hebrew, islamic,
+persian, indian, coptic, ethiopic, japanese and roc calendars, which are not made yet.
 
 What locales each part knows: NumberFormat every base language CLDR has (the 18 locales of
 gen_dates.py in full, the others without currency and unit names), RelativeTimeFormat and
@@ -147,8 +148,9 @@ first use with the crate's own inflater):
 
 Time zones: the IANA time zone database, release **2025b** (data.iana.org, public domain).
 `tools/get_tzdata.sh` fetches the release into `tools/tzdata/` (not in git) and `tools/gen_tz.py`
-compiles it as zic would into `src/intl/data/zones.z` (469 zones with backzone's own histories, 128
-links, 20,398 transitions, 34 KB): each zone's transitions up to the year its rules stop changing,
+compiles it as zic would into `src/intl/data/zones.z` (435 zones, 162 links, 18,631 transitions,
+33 KB; backzone's own histories for the zones zone.tab lists, as `PACKRATDATA=backzone
+PACKRATLIST=zone.tab`, which ECMA-402 asks for, so Asia/Chongqing is Asia/Shanghai all through): each zone's transitions up to the year its rules stop changing,
 then the rules that go on for ever, worked out for the year asked (any Date's year). Offsets keep
 their seconds (New York's local mean time, GMT-4:56:02, until 1883). tests/tz.rs checks the moments
 zones change (summer time in Los Angeles, London, Sydney, Dublin's save below zero, Lord Howe's half
@@ -158,6 +160,23 @@ Zone names come from CLDR's metazones (`tools/gen_tznames.py`): PDT and Pacific 
 in American English, เวลาออมแสงแปซิฟิกในอเมริกาเหนือ in Thai, British Summer Time for London;
 where a locale has no name (en-GB's PDT, Thai's short ones) the offset stands, GMT-7. The zone
 data marks daylight time (Dublin's and Casablanca's saves below zero as CLDR names them).
+
+Temporal (`builtins/temporal/`, from the Temporal proposal as merged into ECMA-262 and ECMA-402):
+Instant, ZonedDateTime, PlainDate, PlainTime, PlainDateTime, PlainYearMonth, PlainMonthDay,
+Duration and Now, on the zones above (Temporal.Now's zone is UTC: the host gives no other yet).
+Times are exact: epoch nanoseconds and time durations are i128, never floats; a duration's
+total() divides exactly and rounds once (the quotient written out in decimal, then read as a
+Number). Strings follow RFC 9557 and ISO 8601's grammar as Temporal limits it (annotations,
+critical flags, offsets to the nanosecond, at most 9 fraction digits, years ±999999), checked in
+one pass; nothing in the parser grows faster than the string. Calendars: iso8601, gregory (eras
+ce/bce) and buddhist (era be: the year 2026 is 2569), so a th-TH date reads as Thai people write
+it; the others raise RangeError. Rounding relative to a date takes the zone's real days (23 or 25
+hours across summer time; a day that starts twice, Antarctica/Casey 2010). Intl.DateTimeFormat
+formats each Temporal type with the fields it has (a PlainTime with dateStyle is a TypeError),
+plain values on their own wall clock whatever the format's zone, a ZonedDateTime in its own zone;
+Intl.DurationFormat takes a Temporal.Duration's own fields and duration strings. tests/temporal.rs
+checks the Buddhist calendar, gaps and repeated hours, durations, the string grammar at its limits
+and formatting.
 
 Modules (`vm/module.rs`): a host gives a `ModuleHost` (`Agent::set_module_host`) that turns a
 specifier into a key and a key into text; `Agent::run_module` parses, loads, links and runs a

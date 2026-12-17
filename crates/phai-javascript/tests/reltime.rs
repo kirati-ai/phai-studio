@@ -91,7 +91,9 @@ fn duration_format() {
     assert_eq!(df("en", "", "{}"), "throw");
     assert_eq!(df("en", "", "{ hours: 1.5 }"), "throw");
     assert_eq!(df("en", "", "{ hours: 1, minutes: -1 }"), "throw");
-    assert_eq!(df("en", "", "'PT1H'"), "throw");
+    // A string is a Temporal duration string.
+    assert_eq!(df("en", "", "'PT1H'"), "1 hr");
+    assert_eq!(df("en", "", "'1 hour'"), "throw");
     assert_eq!(df("en", "", "{ seconds: 2 ** 53 }"), "throw");
     assert_eq!(df("en", "", "{ nanoseconds: 1e25 }"), "throw");
 }

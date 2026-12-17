@@ -143,6 +143,14 @@ type Record = [f64; 10];
 
 /// ToDurationRecord (15.5.1): the fields read in alphabetical order, each ToIntegerIfIntegral.
 fn to_record(agent: &mut Agent, v: Value) -> JsResult<Record> {
+    // A Temporal.Duration gives its own fields, not its (perhaps changed) getters.
+    if let Some(crate::builtins::temporal::TemporalData::Duration(r)) = crate::builtins::temporal::data_of(agent, v) {
+        return Ok(r);
+    }
+    // A string is a Temporal duration string (ECMA-402 with Temporal: ToTemporalDuration).
+    if matches!(v, Value::String(_)) {
+        return crate::builtins::temporal::duration::to_duration(agent, v);
+    }
     let Value::Object(o) = v else {
         return Err(if matches!(v, Value::String(_)) {
             agent.range_error("Intl.DurationFormat: a duration must be an object, not a string")
@@ -388,7 +396,7 @@ fn parts_of(agent: &mut Agent, this: Value, args: &[Value], method: &str) -> JsR
     partition(agent, &d, &r)
 }
 
-fn format(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+pub(crate) fn format(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let parts = parts_of(agent, this, args, "format")?;
     let s: String = parts.into_iter().map(|p| p.1).collect();
     Ok(agent.string(&s))

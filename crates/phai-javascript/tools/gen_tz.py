@@ -15,7 +15,8 @@
 # zic's way, done here: each era of a zone (STDOFF RULES UNTIL), the rules' transitions in UTC,
 # wall times read with the save in effect before them, UNTIL with the save in effect at it.
 # Only the total offset is kept (what Intl.DateTimeFormat needs); abbreviations are not.
-# backzone's zones replace the main files' links of the same name (their own history before 1970).
+# backzone's zones replace the main files' links of the same name (their own history before 1970)
+# where zone.tab lists them (PACKRATLIST=zone.tab).
 #
 # From https://data.iana.org/time-zones/releases/tzdata2025b.tar.gz (public domain),
 # fetched by tools/get_tzdata.sh into tools/tzdata/2025b (not in git). A newer release:
@@ -284,12 +285,20 @@ def main():
     br, bz, bl = read(os.path.join(SRC, "backzone"))
     for k, v in br.items():
         rules.setdefault(k, v)
+    # As zic's PACKRATDATA=backzone PACKRATLIST=zone.tab, which ECMA-402 asks for: backzone's
+    # history only for the zones zone.tab lists, so other links stay links (Asia/Chongqing is
+    # Asia/Shanghai, Atlantic/Jan_Mayen is Europe/Berlin).
+    tab = set()
+    for line in open(os.path.join(SRC, "zone.tab"), encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            tab.add(line.split("\t")[2].strip())
     for name, eras in bz.items():
-        if name in links:  # a zone of its own before 1970, a link in the main files
+        if name in links and name in tab:  # a zone of its own before 1970, a link in the main files
             del links[name]
             zones[name] = eras
+    # backzone's links win over the main files' (Africa/Asmera follows Africa/Asmara, not Nairobi).
     for name, target in bl.items():
-        if name not in zones and name not in links:
+        if name not in zones:
             links[name] = target
     version = open(os.path.join(SRC, "version"), encoding="ascii").read().strip()
     lines = [f"V\t{version}"]

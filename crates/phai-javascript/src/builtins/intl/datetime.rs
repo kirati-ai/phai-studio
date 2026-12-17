@@ -428,6 +428,42 @@ pub struct DateTimeFormatData {
     pub skeleton: Vec<(char, usize)>,
     /// The options the components came from, for resolvedOptions: (name, value).
     pub components: Vec<(&'static str, String)>,
+    /// The patterns for Temporal values (ECMA-402 with Temporal): PlainDate, PlainYearMonth,
+    /// PlainMonthDay, PlainTime, PlainDateTime, Instant; None where the options leave the
+    /// type nothing to show (formatting it is then a TypeError).
+    pub temporal: Vec<Option<(String, Vec<(char, usize)>)>>,
+}
+
+/// The Temporal formats' places in `temporal`.
+pub const T_DATE: usize = 0;
+pub const T_YEAR_MONTH: usize = 1;
+pub const T_MONTH_DAY: usize = 2;
+pub const T_TIME: usize = 3;
+pub const T_DATETIME: usize = 4;
+pub const T_INSTANT: usize = 5;
+
+const DATE_COMPONENTS: [&str; 4] = ["weekday", "year", "month", "day"];
+const TIME_COMPONENTS: [&str; 5] = ["dayPeriod", "hour", "minute", "second", "fractionalSecondDigits"];
+
+/// GetDateTimeFormat's options for one Temporal type: the explicit components it keeps, or
+/// the defaults when it keeps none; None when other components were asked for.
+fn temporal_components(
+    explicit: &[(&'static str, String)],
+    required: &[&str],
+    include: &[&str],
+    defaults: &[&'static str],
+) -> Option<Vec<(&'static str, String)>> {
+    let mut kept: Vec<(&'static str, String)> = explicit.iter().filter(|(k, _)| include.contains(k)).cloned().collect();
+    if !kept.iter().any(|(k, _)| required.contains(k)) {
+        let any = explicit.iter().any(|(k, _)| DATE_COMPONENTS.contains(k) || TIME_COMPONENTS.contains(k));
+        if any {
+            return None;
+        }
+        for d in defaults {
+            kept.push((d, "numeric".to_string()));
+        }
+    }
+    Some(kept)
 }
 
 /// The rows of table 16 (11.2.3) and their values.
@@ -561,6 +597,19 @@ fn offset_id(mins: i32) -> String {
 /// CreateDateTimeFormat (11.1.2) after OrdinaryCreateFromConstructor. `required` is "date",
 /// "time" or "any"; `defaults` "date", "time" or "all".
 pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: &str, defaults: &str) -> JsResult<DateTimeFormatData> {
+    init_zoned(agent, locales, options, required, defaults, None)
+}
+
+/// CreateDateTimeFormat with a ZonedDateTime's time zone (toLocaleString): a timeZone option
+/// is then a TypeError.
+pub(crate) fn init_zoned(
+    agent: &mut Agent,
+    locales: Value,
+    options: Value,
+    required: &str,
+    defaults: &str,
+    zone: Option<&str>,
+) -> JsResult<DateTimeFormatData> {
     let requested = canonicalize_locale_list(agent, locales)?;
     let o = coerce_options_to_object(agent, options)?;
     locale_matcher(agent, o)?;
@@ -635,7 +684,15 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: 
         let k = agent.heap.key("timeZone");
         agent.get_prop(o, k)?
     };
-    let (time_zone, offset) = if tzv.is_undefined() {
+    if zone.is_some() && !tzv.is_undefined() {
+        return Err(agent.type_error("toLocaleString of a ZonedDateTime takes no timeZone option"));
+    }
+    let (time_zone, offset) = if let Some(z) = zone {
+        match parse_offset(z) {
+            Some(Ok(m)) => (offset_id(m), Some(m)),
+            _ => (z.to_string(), None),
+        }
+    } else if tzv.is_undefined() {
         ("UTC".to_string(), None)
     } else {
         let s = agent.to_string(tzv)?;
@@ -662,6 +719,7 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: 
         }
     }
     let has_explicit = !chosen.is_empty();
+    let explicit = chosen.clone();
     get_string_option(agent, o, "formatMatcher", &["basic", "best fit"], Some("best fit"))?;
     let date_style = get_string_option(agent, o, "dateStyle", &["full", "long", "medium", "short"], None)?;
     let time_style = get_string_option(agent, o, "timeStyle", &["full", "long", "medium", "short"], None)?;
@@ -719,6 +777,10 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: 
                 chosen.push((k, "numeric".to_string()));
             }
         }
+        // A ZonedDateTime's toLocaleString with no fields asked for names its zone too.
+        if need_defaults && zone.is_some() && !chosen.iter().any(|(k, _)| *k == "timeZoneName") {
+            chosen.push(("timeZoneName", "short".to_string()));
+        }
         let hour = if hc == "h11" || hc == "h12" { hour_letter } else { 'H' };
         let mut sk: Vec<(char, usize)> = chosen.iter().map(|(k, v)| skeleton_field(k, v, hour)).collect();
         // A day period with an hour shows the hour's own (B) period; on a 24-hour clock a
@@ -731,6 +793,64 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: 
         sk.sort_by_key(|(c, _)| "GyMEdBahHKkmsSzOv".find(*c));
         (p, sk)
     };
+    // The Temporal types' patterns.
+    let hour = if hc == "h11" || hc == "h12" { hour_letter } else { 'H' };
+    let from_components = |comps: &[(&'static str, String)]| -> (String, Vec<(char, usize)>) {
+        let mut sk: Vec<(char, usize)> = comps.iter().map(|(k, v)| skeleton_field(k, v, hour)).collect();
+        let p = pattern_for(cal, &sk, &decimal);
+        let p = match hc.as_str() {
+            "h11" | "h24" => set_hour_cycle(&p, &hc),
+            _ => p,
+        };
+        sk.sort_by_key(|(c, _)| "GyMEdBahHKkmsSzOv".find(*c));
+        (p, sk)
+    };
+    // A style's pattern cut down to some kinds of field (AdjustDateTimeStyleFormat).
+    let adjust_style = |p: &str, keep: &str| -> Option<(String, Vec<(char, usize)>)> {
+        let all: Vec<(char, usize)> = fields(p).into_iter().filter(|(c, _)| kind(*c).is_some()).collect();
+        let sk: Vec<(char, usize)> = all.iter().filter(|(c, _)| kind(*c).is_some_and(|k| keep.contains(k))).copied().collect();
+        if sk.is_empty() {
+            return None;
+        }
+        if sk.len() == all.len() {
+            return Some((p.to_string(), sk));
+        }
+        let q = pattern_for(cal, &sk, &decimal);
+        let q = match hc.as_str() {
+            "h11" | "h24" => set_hour_cycle(&q, &hc),
+            _ => q,
+        };
+        Some((q, sk))
+    };
+    let temporal: Vec<Option<(String, Vec<(char, usize)>)>> = if date_style.is_some() || time_style.is_some() {
+        let dp = date_style.as_ref().and_then(|s| cal.formats.get(&("date".to_string(), s.clone()))).cloned();
+        let tp = time_style.as_ref().and_then(|s| cal.formats.get(&("time".to_string(), s.clone()))).map(|p| set_hour_cycle(p, &hc));
+        let date = dp.as_deref().and_then(|p| adjust_style(p, "GyMEd"));
+        let ym = dp.as_deref().and_then(|p| adjust_style(p, "GyM"));
+        let md = dp.as_deref().and_then(|p| adjust_style(p, "Md"));
+        let time = tp.as_deref().and_then(|p| adjust_style(p, "ahmsS"));
+        let dt = adjust_style(&pattern, "GyMEdahmsS");
+        let inst = Some((pattern.clone(), skeleton.clone()));
+        vec![date, ym, md, time, dt, inst]
+    } else {
+        let all_inc: Vec<&str> = COMPONENTS.iter().map(|(n, _)| *n).filter(|n| *n != "timeZoneName").collect();
+        let any_req: Vec<&str> = DATE_COMPONENTS.iter().chain(TIME_COMPONENTS.iter()).copied().collect();
+        let date = temporal_components(&explicit, &DATE_COMPONENTS, &["weekday", "era", "year", "month", "day"], &["year", "month", "day"]);
+        let ym = temporal_components(&explicit, &["year", "month"], &["era", "year", "month"], &["year", "month"]);
+        let md = temporal_components(&explicit, &["month", "day"], &["month", "day"], &["month", "day"]);
+        let time = temporal_components(&explicit, &TIME_COMPONENTS, &TIME_COMPONENTS, &["hour", "minute", "second"]);
+        let dt = temporal_components(&explicit, &any_req, &all_inc, &["year", "month", "day", "hour", "minute", "second"]);
+        let inst = {
+            let mut v = explicit.clone();
+            if !v.iter().any(|(k, _)| any_req.contains(k)) {
+                for d in ["year", "month", "day", "hour", "minute", "second"] {
+                    v.push((d, "numeric".to_string()));
+                }
+            }
+            Some(v)
+        };
+        [date, ym, md, time, dt, inst].into_iter().map(|c| c.map(|c| from_components(&c))).collect()
+    };
     let has_hour = fields(&pattern).iter().any(|(c, _)| kind(*c) == Some('h'));
     let components = if date_style.is_none() && time_style.is_none() { components_of(&pattern) } else { Vec::new() };
     Ok(DateTimeFormatData {
@@ -738,7 +858,7 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: 
         data_locale: r.data_locale,
         calendar,
         numbering,
-        host_zone: tzv.is_undefined(),
+        host_zone: tzv.is_undefined() && zone.is_none(),
         time_zone,
         offset,
         hour_cycle: if has_hour { Some(hc) } else { None },
@@ -747,6 +867,7 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value, required: 
         pattern,
         skeleton,
         components,
+        temporal,
     })
 }
 
@@ -1288,11 +1409,63 @@ fn time_arg(agent: &mut Agent, v: Value) -> JsResult<f64> {
     Ok(t)
 }
 
-fn format_text(agent: &mut Agent, dtf: ObjRef, t: f64) -> String {
-    match dtf_of(agent, Value::Object(dtf)) {
-        Some(d) => d.partition(agent, t).into_iter().map(|(_, v)| v).collect(),
-        None => String::new(),
+/// What a format call formats: a time value with the format itself, or a Temporal value with
+/// the format of its type (HandleDateTimeValue).
+pub(crate) enum Formattable {
+    Time(f64),
+    Temporal(f64, DateTimeFormatData),
+}
+
+/// ToDateTimeFormattable and HandleDateTimeValue: undefined is now; a Temporal object brings
+/// its own pattern (a plain one read in UTC); anything else is a Number.
+pub(crate) fn formattable(agent: &mut Agent, dtf: &DateTimeFormatData, v: Value) -> JsResult<Formattable> {
+    use crate::builtins::temporal::{self as tp, TemporalData};
+    let Some(d) = tp::data_of(agent, v) else {
+        return Ok(Formattable::Time(time_arg(agent, v)?));
+    };
+    let noon = tp::core::Time { hour: 12, ..Default::default() };
+    let (slot, cal, plain, ns): (usize, Option<&str>, bool, i128) = match &d {
+        TemporalData::PlainDate(date, c) => (T_DATE, Some(c), true, tp::core::utc_ns(&tp::core::DateTime { date: *date, time: noon })),
+        TemporalData::PlainYearMonth(date, c) => (T_YEAR_MONTH, Some(c), true, tp::core::utc_ns(&tp::core::DateTime { date: *date, time: noon })),
+        TemporalData::PlainMonthDay(date, c) => (T_MONTH_DAY, Some(c), true, tp::core::utc_ns(&tp::core::DateTime { date: *date, time: noon })),
+        TemporalData::PlainTime(t) => (
+            T_TIME,
+            None,
+            true,
+            tp::core::utc_ns(&tp::core::DateTime { date: tp::core::IsoDate::new(1970, 1, 1), time: *t }),
+        ),
+        TemporalData::PlainDateTime(dt, c) => (T_DATETIME, Some(c), true, tp::core::utc_ns(dt)),
+        TemporalData::Instant(ns) => (T_INSTANT, None, false, *ns),
+        TemporalData::Zoned(..) => return Err(agent.type_error("DateTimeFormat cannot format a ZonedDateTime; use its toLocaleString")),
+        TemporalData::Duration(_) => return Err(agent.type_error("DateTimeFormat cannot format a Duration")),
+    };
+    if let Some(c) = cal {
+        let strict = matches!(slot, T_YEAR_MONTH | T_MONTH_DAY);
+        let fits = c == dtf.calendar || (!strict && c == "iso8601") || (c == "iso8601" && dtf.calendar == "gregory" && !strict);
+        if !fits {
+            return Err(agent.range_error(&format!("The calendar {c} is not the format's calendar {}", dtf.calendar)));
+        }
     }
+    let Some((pattern, skeleton)) = dtf.temporal.get(slot).cloned().flatten() else {
+        return Err(agent.type_error("The format's options show nothing of this Temporal type"));
+    };
+    let mut f = dtf.clone();
+    f.pattern = pattern;
+    f.skeleton = skeleton;
+    if plain {
+        f.offset = Some(0);
+        f.host_zone = false;
+        f.time_zone = "UTC".into();
+    }
+    Ok(Formattable::Temporal(ns.div_euclid(1_000_000) as f64, f))
+}
+
+fn format_value(agent: &mut Agent, dtf: ObjRef, v: Value) -> JsResult<Vec<(&'static str, String)>> {
+    let Some(d) = dtf_of(agent, Value::Object(dtf)).cloned() else { return Ok(Vec::new()) };
+    Ok(match formattable(agent, &d, v)? {
+        Formattable::Time(t) => d.partition(agent, t),
+        Formattable::Temporal(t, f) => f.partition(agent, t),
+    })
 }
 
 fn bound_format(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> JsResult<Value> {
@@ -1301,8 +1474,7 @@ fn bound_format(agent: &mut Agent, f: ObjRef, _: Value, args: &[Value]) -> JsRes
         _ => Value::Undefined,
     };
     let Value::Object(d) = d else { return Err(agent.type_error("not a DateTimeFormat")) };
-    let t = time_arg(agent, arg(args, 0))?;
-    let s = format_text(agent, d, t);
+    let s: String = format_value(agent, d, arg(args, 0))?.into_iter().map(|(_, v)| v).collect();
     Ok(agent.string(&s))
 }
 
@@ -1335,11 +1507,8 @@ fn parts_array(agent: &mut Agent, parts: &[(&'static str, String, Option<&'stati
 
 fn format_to_parts(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let d = this_dtf(agent, this, "formatToParts")?;
-    let t = time_arg(agent, arg(args, 0))?;
-    let parts: Vec<(&'static str, String, Option<&'static str>)> = match dtf_of(agent, Value::Object(d)) {
-        Some(f) => f.partition(agent, t).into_iter().map(|(a, b)| (a, b, None)).collect(),
-        None => Vec::new(),
-    };
+    let parts: Vec<(&'static str, String, Option<&'static str>)> =
+        format_value(agent, d, arg(args, 0))?.into_iter().map(|(a, b)| (a, b, None)).collect();
     Ok(parts_array(agent, &parts))
 }
 
@@ -1349,6 +1518,22 @@ fn range_parts(agent: &mut Agent, this: Value, args: &[Value], name: &str) -> Js
     if a.is_undefined() || b.is_undefined() {
         return Err(agent.type_error("startDate and endDate are required"));
     }
+    let Some(f) = dtf_of(agent, Value::Object(d)).cloned() else { return Ok(Vec::new()) };
+    use crate::builtins::temporal as tp;
+    let (ta, tb) = (tp::data_of(agent, a), tp::data_of(agent, b));
+    if ta.is_some() || tb.is_some() {
+        let same = match (&ta, &tb) {
+            (Some(x), Some(y)) => std::mem::discriminant(x) == std::mem::discriminant(y),
+            _ => false,
+        };
+        if !same {
+            return Err(agent.type_error("formatRange needs two values of the same kind"));
+        }
+        let x = formattable(agent, &f, a)?;
+        let y = formattable(agent, &f, b)?;
+        let (Formattable::Temporal(x, g), Formattable::Temporal(y, _)) = (x, y) else { unreachable!() };
+        return Ok(g.partition_range(agent, x, y));
+    }
     let x = agent.to_number(a)?;
     let y = agent.to_number(b)?;
     let x = crate::builtins::date::time_clip(x);
@@ -1356,10 +1541,7 @@ fn range_parts(agent: &mut Agent, this: Value, args: &[Value], name: &str) -> Js
     if x.is_nan() || y.is_nan() {
         return Err(agent.range_error("Invalid time value"));
     }
-    Ok(match dtf_of(agent, Value::Object(d)) {
-        Some(f) => f.partition_range(agent, x, y),
-        None => Vec::new(),
-    })
+    Ok(f.partition_range(agent, x, y))
 }
 
 fn format_range(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
@@ -1418,6 +1600,35 @@ pub(crate) fn to_locale(agent: &mut Agent, t: f64, locales: Value, options: Valu
     }
     let d = init(agent, locales, options, required, defaults)?;
     let s: String = d.partition(agent, t).into_iter().map(|(_, v)| v).collect();
+    Ok(agent.string(&s))
+}
+
+/// toLocaleString of a Temporal value: CreateDateTimeFormat of `required` and `defaults`
+/// (a ZonedDateTime's own zone and calendar), then FormatDateTime.
+pub(crate) fn temporal_to_locale(
+    agent: &mut Agent,
+    v: Value,
+    locales: Value,
+    options: Value,
+    required: &str,
+    defaults: &str,
+) -> JsResult<Value> {
+    use crate::builtins::temporal::{self as tp, TemporalData};
+    let parts = if let Some(TemporalData::Zoned(ns, z, c)) = tp::data_of(agent, v) {
+        let id = z.id();
+        let d = init_zoned(agent, locales, options, required, defaults, Some(&id))?;
+        if c != "iso8601" && c != d.calendar {
+            return Err(agent.range_error(&format!("The calendar {c} is not the format's calendar {}", d.calendar)));
+        }
+        d.partition(agent, ns.div_euclid(1_000_000) as f64)
+    } else {
+        let d = init(agent, locales, options, required, defaults)?;
+        match formattable(agent, &d, v)? {
+            Formattable::Time(t) => d.partition(agent, t),
+            Formattable::Temporal(t, f) => f.partition(agent, t),
+        }
+    };
+    let s: String = parts.into_iter().map(|(_, v)| v).collect();
     Ok(agent.string(&s))
 }
 

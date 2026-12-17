@@ -132,6 +132,9 @@ pub struct Intrinsics {
     /// %SegmentIteratorPrototype%, ListFormat, RelativeTimeFormat, DisplayNames, DurationFormat).
     pub intl_protos: [ObjRef; 12],
     pub intl_ctors: [Option<ObjRef>; 12],
+    /// Temporal's prototypes: Duration, Instant, PlainDate, PlainDateTime, PlainMonthDay,
+    /// PlainTime, PlainYearMonth, ZonedDateTime.
+    pub temporal_protos: [ObjRef; 8],
 }
 
 impl Intrinsics {
@@ -200,6 +203,7 @@ impl Intrinsics {
         v.push(i.regexp_string_iterator_prototype);
         v.push(i.regexp_legacy);
         v.extend(i.intl_protos);
+        v.extend(i.temporal_protos);
         for o in [i.suppressed_error, i.iterator_ctor, i.array_constructor, i.regexp_constructor] {
             v.push(o.unwrap_or(i.object_prototype));
         }
@@ -365,6 +369,7 @@ fn fresh_realm(heap: &mut Heap, root_shape: ShapeRef) -> (Intrinsics, crate::vm:
         regexp_legacy: object_prototype,
         intl_protos: [object_prototype; 12],
         intl_ctors: [None; 12],
+        temporal_protos: [object_prototype; 8],
     };
     // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
     let global_object = heap.alloc_object(Some(object_prototype), root_shape, ObjectKind::Ordinary);

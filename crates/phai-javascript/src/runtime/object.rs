@@ -167,6 +167,8 @@ pub enum ObjectKind {
     DisposableStack(Box<crate::builtins::disposable::DisposeData>),
     /// An ECMA-402 object (Intl.Collator, Intl.NumberFormat, Intl.Locale...).
     Intl(Box<crate::builtins::intl::IntlObject>),
+    /// A Temporal object (Temporal.PlainDate, Temporal.Instant...): plain data, no references.
+    Temporal(Box<crate::builtins::temporal::TemporalData>),
     /// A module namespace exotic object (10.4.6).
     Namespace(Box<crate::vm::module::NamespaceData>),
 }

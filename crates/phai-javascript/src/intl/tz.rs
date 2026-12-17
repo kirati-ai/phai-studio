@@ -45,13 +45,23 @@ struct Zones {
     zones: Vec<Zone>,
     /// Lower-case zone or link name -> zone.
     names: HashMap<String, usize>,
+    /// Lower-case zone or link name -> the name as tzdata spells it.
+    spelled: HashMap<String, String>,
+    /// Each zone's name, as tzdata spells it.
+    zone_names: Vec<String>,
 }
 
 fn zones() -> &'static Zones {
     static Z: OnceLock<Zones> = OnceLock::new();
     Z.get_or_init(|| {
         let text = data::text(ZONES_Z);
-        let mut z = Zones { version: String::new(), zones: Vec::new(), names: HashMap::new() };
+        let mut z = Zones {
+            version: String::new(),
+            zones: Vec::new(),
+            names: HashMap::new(),
+            spelled: HashMap::new(),
+            zone_names: Vec::new(),
+        };
         let mut links: Vec<(String, String)> = Vec::new();
         for line in text.lines() {
             let f: Vec<&str> = line.split('\t').collect();
@@ -96,9 +106,14 @@ fn zones() -> &'static Zones {
                         }
                     }
                     z.names.insert(f[1].to_ascii_lowercase(), z.zones.len());
+                    z.spelled.insert(f[1].to_ascii_lowercase(), f[1].to_string());
+                    z.zone_names.push(f[1].to_string());
                     z.zones.push(zone);
                 }
-                "L" if f.len() > 2 => links.push((f[1].to_ascii_lowercase(), f[2].to_ascii_lowercase())),
+                "L" if f.len() > 2 => {
+                    z.spelled.insert(f[1].to_ascii_lowercase(), f[1].to_string());
+                    links.push((f[1].to_ascii_lowercase(), f[2].to_ascii_lowercase()))
+                }
                 _ => {}
             }
         }
@@ -312,4 +327,137 @@ pub fn display_name(locale: &str, zone: &str, t: f64, long: bool, generic: bool)
     let s = if t.is_finite() { (t / 1000.0).floor().clamp(-1e13, 1e13) as i64 } else { 0 };
     let mz = n.meta.get(&primary)?.iter().find(|(from, to, _)| *from <= s && s < *to)?;
     tz_name_of(cid, &mz.2, &kind).map(str::to_string)
+}
+
+// ---------------------------------------------------------------------------- for Temporal
+
+/// The zone or link name as tzdata spells it, for a name in any case ("asia/calcutta" ->
+/// "Asia/Calcutta"); "UTC" for any case of it.
+pub fn iana_name(s: &str) -> Option<String> {
+    if s.len() > 64 {
+        return None;
+    }
+    let l = s.to_ascii_lowercase();
+    if l == "utc" {
+        return Some("UTC".into());
+    }
+    zones().spelled.get(&l).cloned()
+}
+
+/// The zone a name stands for (a link's target), as tzdata spells it; UTC's links are "UTC".
+pub fn canonical_name(s: &str) -> Option<String> {
+    let z = zones();
+    let l = s.to_ascii_lowercase();
+    // CLDR's primary name groups the names of one zone in one country (Asia/Chongqing is
+    // Asia/Shanghai, Atlantic/Jan_Mayen is Arctic/Longyearbyen), as ECMA-402 asks.
+    if let Some((_, p)) = data::locale().zone_names.get(&l) {
+        if matches!(p.as_str(), "Etc/UTC" | "Etc/GMT" | "Etc/UCT") {
+            return Some("UTC".into());
+        }
+        return Some(p.clone());
+    }
+    let &i = z.names.get(&l).or_else(|| (l == "utc").then_some(&usize::MAX))?;
+    if i == usize::MAX {
+        return Some("UTC".into());
+    }
+    let n = &z.zone_names[i];
+    if matches!(n.as_str(), "Etc/UTC" | "Etc/GMT" | "Etc/UCT" | "UTC") {
+        return Some("UTC".into());
+    }
+    Some(n.clone())
+}
+
+/// Every zone's name (not links), sorted.
+pub fn zone_list() -> Vec<String> {
+    let mut v = zones().zone_names.clone();
+    v.sort();
+    v
+}
+
+/// The tail rules' transitions of the years y0 to y1: (UTC second, offset after).
+fn tail_transitions(zone: &Zone, y0: i64, y1: i64) -> Vec<(i64, i32)> {
+    let std = zone.std;
+    let mut ev: Vec<(i64, i64, u8, i64, i64)> = Vec::new();
+    for year in y0 - 1..=y1 {
+        for r in &zone.rules {
+            let local = rule_day(r, year) * 86_400 + r.at;
+            let key = local + if r.at_kind == b'u' { std } else { 0 };
+            ev.push((key, local, r.at_kind, r.save, year));
+        }
+    }
+    ev.sort_by_key(|e| e.0);
+    let mut out = Vec::new();
+    let mut prev = 0;
+    let mut last_off: Option<i64> = None;
+    for (_, local, kind, sv, year) in ev {
+        let utc = match kind {
+            b'u' => local,
+            b's' => local - std,
+            _ => local - std - prev,
+        };
+        prev = sv;
+        let off = std + sv;
+        if year >= y0 && last_off.is_some_and(|l| l != off) {
+            out.push((utc, off as i32));
+        }
+        last_off = Some(off);
+    }
+    out
+}
+
+/// The first instant after `ns` (epoch nanoseconds) at which the zone's offset changes.
+pub fn next_transition(name: &str, ns: i128) -> Option<i128> {
+    let zone = find(name)?;
+    let s = ns.div_euclid(1_000_000_000) as i64; // transitions are whole seconds: t*1e9 > ns iff t > s
+    let mut prev_off = zone.initial;
+    let start = zone.times.partition_point(|&x| x <= s);
+    if start > 0 {
+        prev_off = zone.offsets[start - 1];
+    }
+    for i in start..zone.times.len() {
+        if zone.times[i] >= zone.tail_from && !zone.rules.is_empty() {
+            break;
+        }
+        if zone.offsets[i] != prev_off {
+            return Some(zone.times[i] as i128 * 1_000_000_000);
+        }
+        prev_off = zone.offsets[i];
+    }
+    if zone.rules.is_empty() {
+        return None;
+    }
+    let from = s.max(zone.tail_from - 1);
+    let (y, _, _) = civil_from_days(from.div_euclid(86_400));
+    for y0 in [y, y + 1, y + 2] {
+        if let Some(t) = tail_transitions(zone, y0, y0).into_iter().map(|e| e.0).find(|&t| t > s) {
+            return Some(t as i128 * 1_000_000_000);
+        }
+    }
+    None
+}
+
+/// The last instant before `ns` at which the zone's offset changed.
+pub fn previous_transition(name: &str, ns: i128) -> Option<i128> {
+    let zone = find(name)?;
+    // t*1e9 < ns iff t < ceil(ns / 1e9)
+    let s = -((-ns).div_euclid(1_000_000_000)) as i64;
+    if !zone.rules.is_empty() && s > zone.tail_from {
+        let (y, _, _) = civil_from_days((s - 1).div_euclid(86_400));
+        let lo_year = civil_from_days(zone.tail_from.div_euclid(86_400)).0;
+        let mut year = y;
+        while year >= lo_year {
+            if let Some(t) = tail_transitions(zone, year, year).into_iter().map(|e| e.0).filter(|&t| t < s && t >= zone.tail_from).last() {
+                return Some(t as i128 * 1_000_000_000);
+            }
+            year -= 1;
+        }
+    }
+    let end = zone.times.partition_point(|&x| x < s);
+    for i in (0..end).rev() {
+        let before = if i == 0 { zone.initial } else { zone.offsets[i - 1] };
+        if zone.offsets[i] != before {
+            return Some(zone.times[i] as i128 * 1_000_000_000);
+        }
+    }
+    None
 }
