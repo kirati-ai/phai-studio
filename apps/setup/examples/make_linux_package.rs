@@ -1,7 +1,8 @@
 //! Makes Phai Studio's Linux downloads, after `cargo build --release -p phai-studio --target
-//! x86_64-unknown-linux-musl` (static, runs on every x86-64 Linux):
+//! x86_64-unknown-linux-musl` (static, runs on every x86-64 Linux), or `aarch64-unknown-linux-musl`
+//! with `-- aarch64` (ARM64):
 //!
-//! - `dist/phai-studio-<version>-linux-x86_64.tar.gz`: Phai Studio, its icon, its menu entry and
+//! - `dist/phai-studio-<version>-linux-<x86_64|aarch64>.tar.gz`: Phai Studio, its icon, its menu entry and
 //!   `install.sh` (apps/setup/linux), which installs Rust first when it is missing (the
 //!   distribution's package or rustup), then Studio. Nothing of Rust is carried.
 //!
@@ -21,9 +22,14 @@ fn main() {
         .skip_while(|l| l.trim() != "[workspace.package]")
         .find_map(|l| l.trim().strip_prefix("version").and_then(|v| v.trim_start().strip_prefix('=')).map(|v| v.trim().trim_matches('"').to_string()))
         .unwrap_or_else(|| "0.1.0".into());
-    let host = "x86_64-unknown-linux-musl";
-    let studio = read(root.join("target").join(host).join("release").join("phai-studio"));
+    let arch = std::env::args().nth(1).unwrap_or_else(|| "x86_64".into());
+    assert!(arch == "x86_64" || arch == "aarch64", "x86_64 or aarch64, not {arch}");
+    let host = format!("{arch}-unknown-linux-musl");
+    let studio = read(root.join("target").join(&host).join("release").join("phai-studio"));
     assert_eq!(&studio[..4], b"\x7fELF", "a Linux program");
+    // e_machine: 62 x86-64, 183 AArch64
+    let machine = u16::from_le_bytes([studio[18], studio[19]]);
+    assert_eq!(machine, if arch == "aarch64" { 183 } else { 62 }, "built for {arch}");
     let rust = libs::rust_version();
     // the icon: the 256-pixel picture of phai-studio.ico, a PNG already
     let ico = read(root.join("apps").join("studio").join("phai-studio.ico"));
@@ -65,7 +71,7 @@ fn main() {
     let mtime = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let dist = root.join("dist");
     std::fs::create_dir_all(&dist).expect("dist");
-    let out = dist.join(format!("phai-studio-{version}-linux-x86_64.tar.gz"));
+    let out = dist.join(format!("phai-studio-{version}-linux-{arch}.tar.gz"));
     let gz = phai_pack::tar::write_gz(&entries, mtime).expect("the archive");
     std::fs::write(&out, &gz).expect("written");
     println!("{} MB, Rust {rust} installed by install.sh -> {}", gz.len() >> 20, out.display());

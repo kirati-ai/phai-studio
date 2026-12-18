@@ -94,7 +94,7 @@ free_kb() {
 # musl or gnu: the C library of this Linux (PHAI_TEST_LIBC for tests)
 libc() {
     if [ -n "${PHAI_TEST_LIBC:-}" ]; then say "$PHAI_TEST_LIBC"; return; fi
-    if [ -e /lib/ld-musl-x86_64.so.1 ] || ldd --version 2>&1 | grep -qi musl; then say musl; else say gnu; fi
+    if ls /lib/ld-musl-*.so.1 >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; then say musl; else say gnu; fi
 }
 
 arch() { uname -m 2>/dev/null; }
