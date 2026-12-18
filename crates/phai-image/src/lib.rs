@@ -280,25 +280,46 @@ pub enum Picture<'a> {
 /// as browsers play it), a PNG when its APNG chunks hold (else its still picture), a WebP when it
 /// is animated; every other kind is still.
 pub fn picture_stored<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Picture<'a>, Error> {
+    picture_as(bytes, limits, None)
+}
+
+/// [`picture_stored`] with its colours made sRGB as browsers show them (icc.rs, ICC.1:2022): by
+/// its ICC profile (matrix and curves, tables, CMYK), PNG's cICP, iCCP, sRGB or gAMA with cHRM,
+/// AVIF's nclx; a picture that says nothing, or says sRGB, is left as it is. Every frame of a
+/// moving one by the same transform.
+pub fn picture<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Picture<'a>, Error> {
+    picture_as(bytes, limits, colours(bytes))
+}
+
+fn picture_as<'a>(bytes: &'a [u8], limits: &Limits, colours: Option<icc::Transform>) -> Result<Picture<'a>, Error> {
     if gif::is_gif(bytes) {
-        return frames_as(bytes, limits, None).map(Picture::Moving);
+        return frames_as(bytes, limits, colours).map(Picture::Moving);
     }
     if png::is_png(bytes) {
         let p = png::Png::new(bytes, limits)?;
         if p.is_animated() {
-            return png_frames(p, limits, None).map(Picture::Moving);
+            return png_frames(p, limits, colours).map(Picture::Moving);
         }
         let orientation = p.exif.map_or(1, meta::exif_orientation);
-        return Ok(Picture::Still(upright(p.still()?, orientation)));
+        let mut img = p.still()?;
+        if let Some(t) = &colours {
+            t.apply(&mut img.rgba);
+        }
+        return Ok(Picture::Still(upright(img, orientation)));
     }
     if webp::is_webp(bytes) {
         if let Ok(a) = webp::Anim::new(bytes, limits) {
             let (w, h, loops, count) = (a.width, a.height, a.loops, a.frame_count());
             let canvas = anim::Canvas::new(w, h, limits)?;
-            return Ok(Picture::Moving(Frames { source: Source::Webp(a), canvas, limits: *limits, loops, count, failed: false, colours: None }));
+            return Ok(Picture::Moving(Frames { source: Source::Webp(a), canvas, limits: *limits, loops, count, failed: false, colours }));
         }
     }
-    let img = decode_stored(bytes, limits)?;
+    // CMYK is made RGB through the profile itself (jpeg.rs, tiff.rs), then the same transform
+    // as every other picture, as decode_with does
+    let mut img = decode_as(bytes, limits, colours.as_ref())?;
+    if let Some(t) = &colours {
+        t.apply(&mut img.rgba);
+    }
     Ok(Picture::Still(upright(img, info(bytes).orientation)))
 }
 

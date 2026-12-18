@@ -2,7 +2,7 @@
 //! PNG cases WPT checks that a browser must read as the specification says: a tRNS key's bits
 //! above the bit depth, fcTL before acTL, eXIf after the picture's data.
 
-use phai_image::{picture_stored, Limits, Picture};
+use phai_image::{picture, picture_stored, Limits, Picture};
 
 /// A chunk: its length, its name, its body and a CRC of 0 (phai-image does not stop on a CRC, as
 /// browsers show a picture whose IDAT's CRC is wrong: WPT png/errors).
@@ -124,4 +124,55 @@ fn moving_and_still_kinds() {
     // a huge header refused before memory
     let p = png(&[ihdr(30000, 30000, 8, 6)]);
     assert!(picture_stored(&p, &Limits::default()).is_err());
+}
+
+fn still_of(p: Result<Picture<'_>, phai_image::Error>) -> phai_image::Image {
+    match p {
+        Ok(Picture::Still(img)) => img,
+        _ => panic!("not a still picture"),
+    }
+}
+
+/// `picture` (the browser's colour-managed reading) gives what `decode_with` gives for every
+/// picture with a profile or colour chunk: matrix and curves (P3, ROMM, wide gamma), tables, grey,
+/// Lab, CMYK, PNG's cICP, gAMA with cHRM; `picture_stored` what `decode_stored` gives.
+#[test]
+fn picture_manages_colours_as_decode_with() {
+    let l = Limits::default();
+    for name in [
+        "icc_p3_para.png", "icc_p3_para.webp", "icc_romm_para.png", "icc_wide_gamma.jpg", "icc_wide_gamma.png", "icc_mab_matrix.png", "icc_mab_clut.png",
+        "icc_lut16_lab.png", "icc_gray.png", "icc_bt2020_table.png", "icc_cmyk_lut8.jpg", "icc_cmyk_mab.jpg", "png_cicp_p3.png", "png_cicp_2020.png",
+        "png_cicp_narrow.png", "png_cicp_over_iccp.png", "png_chrm_gama.png", "png_gama18.png", "png_gama22.png", "rgba8.png", "q90_420.jpg",
+    ] {
+        let b = std::fs::read(format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let managed = still_of(picture(&b, &l));
+        assert!(managed.rgba == phai_image::decode_with(&b, &l).unwrap().rgba, "{name}");
+        let stored = still_of(picture_stored(&b, &l));
+        assert!(stored.rgba == phai_image::decode_stored(&b, &l).unwrap().rgba, "{name}");
+        if name.starts_with("icc_p3") || name.starts_with("icc_wide") || name == "png_gama18.png" {
+            assert!(managed.rgba != stored.rgba, "{name}: its profile changes its colours");
+        }
+    }
+}
+
+/// A moving picture's frames are managed too: an APNG given a gAMA of 1/1.8 has every frame
+/// made sRGB by the same transform as a still one.
+#[test]
+fn picture_manages_every_frame() {
+    let l = Limits::default();
+    let b = std::fs::read(format!("{}/tests/data/anim.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    // gAMA 55556 (1/1.8) right after IHDR (8 + 25 bytes)
+    let mut g = b[..33].to_vec();
+    g.extend(chunk(b"gAMA", &55556u32.to_be_bytes()));
+    g.extend_from_slice(&b[33..]);
+    let t = phai_image::colours(&g).expect("a gamma of 1.8 is not sRGB");
+    let (Ok(Picture::Moving(managed)), Ok(Picture::Moving(stored))) = (picture(&g, &l), picture_stored(&g, &l)) else { panic!("anim.png is moving") };
+    let mut n = 0;
+    for (m, s) in managed.zip(stored) {
+        let (m, mut s) = (m.unwrap(), s.unwrap());
+        t.apply(&mut s.image.rgba);
+        assert!(m.image.rgba == s.image.rgba);
+        n += 1;
+    }
+    assert!(n > 1);
 }
