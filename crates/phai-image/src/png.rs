@@ -50,6 +50,12 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
 /// bytes a pixel (at least 1).
 fn unfilter(data: &[u8], h: usize, stride: usize, bpp: usize) -> Result<Vec<u8>, Error> {
     let mut out = vec![0u8; h * stride];
+    unfilter_into(data, h, stride, bpp, &mut out)?;
+    Ok(out)
+}
+
+/// The rows unfiltered into `out` (`h * stride` bytes), as [`unfilter`].
+fn unfilter_into(data: &[u8], h: usize, stride: usize, bpp: usize, out: &mut [u8]) -> Result<(), Error> {
     let zeros = vec![0u8; stride];
     for y in 0..h {
         let at = y * (stride + 1);
@@ -106,7 +112,7 @@ fn unfilter(data: &[u8], h: usize, stride: usize, bpp: usize) -> Result<Vec<u8>,
             _ => return Err(Error::Bad("PNG filter type")),
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// One row's Sub (1), Average (3) or Paeth (4) filter undone, `B` bytes a pixel (PNG 9.2-9.4): for
@@ -173,6 +179,11 @@ impl Format {
         let key = self.key;
         let palette = &self.palette;
         let hdr = self.hdr;
+        // 8-bit RGBA, not interlaced (most of the web's PNGs with alpha): its rows are the picture
+        if self.interlace != 1 && hdr.is_none() && depth == 8 && color == 6 {
+            unfilter_into(raw.get(..h * (w * 4 + 1)).ok_or(Error::Short)?, h, w * 4, 4, &mut rgba)?;
+            return Ok(rgba);
+        }
         let mut wide: Vec<[u16; 4]> = if hdr.is_some() { vec![[0; 4]; w * h] } else { Vec::new() };
         let mut put = |x: usize, y: usize, row: &[u8], i: usize| {
             let o = y * w + x;
