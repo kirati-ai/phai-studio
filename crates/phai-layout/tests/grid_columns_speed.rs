@@ -17,6 +17,8 @@ use common::*;
 struct Host {
     tall: usize,
     depends_on_block: bool,
+    /// What it answers to `layout_depends_on_block`.
+    layout_depends: bool,
     intrinsic: Cell<u32>,
     asked: Cell<u32>,
     layouts: Cell<u32>,
@@ -30,6 +32,7 @@ impl Host {
         Host {
             tall,
             depends_on_block: false,
+            layout_depends: false,
             intrinsic: Cell::new(0),
             asked: Cell::new(0),
             layouts: Cell::new(0),
@@ -56,6 +59,9 @@ impl LayoutHost for Host {
     }
     fn sizes_depend_on_block(&self, _node: NodeId) -> bool {
         self.depends_on_block
+    }
+    fn layout_depends_on_block(&self, _node: NodeId) -> bool {
+        self.layout_depends
     }
     fn layout(&self, node: NodeId, input: &HostLayoutInput) -> HostLayoutOutput {
         self.asked.set(self.asked.get() + 1);
@@ -184,10 +190,11 @@ fn items_in_a_taller_row_are_laid_out_again_at_its_height() {
 
 #[test]
 fn content_that_depends_on_the_block_size_is_laid_out_at_the_row_height() {
-    // A host whose content may change with its block size (a percentage height inside) is
-    // given the stretched size, though the row is as tall as the item.
+    // A host whose layout may change when its block size is made definite (a `height: 100%`
+    // inside) is given the stretched size, though the row is as tall as the item, even when
+    // its content sizes do not change with it.
     let mut host = Host::new(usize::MAX);
-    host.depends_on_block = true;
+    host.layout_depends = true;
     let (_, (_, asked, _), sizes) = run(300, true, &host);
     assert_eq!(asked, 600);
     assert!(sizes.values().all(|&(_, b)| b == px(22)));
@@ -199,4 +206,37 @@ fn a_grid_in_columns_grows_linearly() {
     let small = run(1_500, true, &Host::new(usize::MAX)).0;
     let big = run(6_000, true, &Host::new(usize::MAX)).0;
     assert!(big < small * 8.0 || big < 1.0, "1,500 items {small} s, 6,000 items {big} s");
+}
+
+/// A host that tells nothing of its boxes (phai-layout's defaults), counting its layouts and
+/// the block sizes it is given.
+#[derive(Default)]
+struct Quiet {
+    asked: Cell<u32>,
+    given: RefCell<Vec<Option<Au>>>,
+}
+
+impl LayoutHost for Quiet {
+    fn intrinsic_sizes(&self, _node: NodeId) -> IntrinsicSizes {
+        IntrinsicSizes::new(px(8), px(8))
+    }
+    fn layout(&self, _node: NodeId, input: &HostLayoutInput) -> HostLayoutOutput {
+        self.asked.set(self.asked.get() + 1);
+        self.given.borrow_mut().push(input.block_size);
+        HostLayoutOutput { content_block_size: px(20), first_baseline: None, last_baseline: None }
+    }
+}
+
+#[test]
+fn a_host_that_does_not_tell_is_asked_again_at_the_stretched_size() {
+    // For all phai-layout knows, its layouts may depend on a definite block size: each item is
+    // laid out to size its row, then again at the row's height made definite.
+    let tree = tree(30, false);
+    let host = Quiet::default();
+    let wm = WritingMode::HORIZONTAL_TB;
+    let mut space = ConstraintSpace::new(wm, px(801), None, PhysicalSize::from_px(801, 600));
+    space.establishes_bfc = true;
+    with_layout_host(&tree, &host, || layout_with_sizes(&tree, NodeId(0), &space, Some(px(801)), None));
+    assert_eq!(host.asked.get(), 60);
+    assert_eq!(host.given.borrow().iter().filter(|b| **b == Some(px(20))).count(), 30);
 }

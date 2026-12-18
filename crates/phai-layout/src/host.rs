@@ -77,12 +77,22 @@ pub trait LayoutHost {
     /// Whether the box's content sizes may change with its containing block's block size (a
     /// percentage height inside it, an aspect ratio carrying it): a grid sizes its columns
     /// again once its rows are known only when an item's may (css-grid-2 §12.1 step 3, WPT
-    /// grid-item-inline-contribution-003/005). When it may not, a grid item's layout from
-    /// sizing the rows is its final one if its row is as tall as it is (the host is not asked
-    /// again with the same height made definite). By default no.
+    /// grid-item-inline-contribution-003/005). By default no.
     fn sizes_depend_on_block(&self, node: NodeId) -> bool {
         let _ = node;
         false
+    }
+    /// Whether the box's layout, made with no definite block size, may change when the same
+    /// block size is given to it as definite: a percentage block size inside it (`height:
+    /// 100%` resolves against a definite size only, CSS 2.2 §10.5), `stretch`, content aligned
+    /// in it, a relative offset in percent. When it may not, a grid item's layout from sizing
+    /// the rows is its final one if its row is as tall as it is, and the host is not asked
+    /// again (css-align-3 §6.2: "stretch" only fixes the size it has). Asked after the box was
+    /// laid out at least once. By default yes, so a host that does not tell is always asked
+    /// again at the stretched size.
+    fn layout_depends_on_block(&self, node: NodeId) -> bool {
+        let _ = node;
+        true
     }
     /// Lay out what is inside the box under `input`. The host keeps the result: phai-layout
     /// may call this more than once for a box (measuring, then the final layout) and gives
@@ -332,6 +342,11 @@ pub(crate) fn foreign_intrinsic_sizes_in<S: StyleSource>(tree: &BoxTree<S>, id: 
 /// `LayoutHost::sizes_depend_on_block` for a foreign box (no when there is no host).
 pub(crate) fn foreign_sizes_depend_on_block<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
     with_host(tree, |h| h.sizes_depend_on_block(id)).unwrap_or(false)
+}
+
+/// `LayoutHost::layout_depends_on_block` for a foreign box (yes when there is no host).
+pub(crate) fn foreign_layout_depends_on_block<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
+    with_host(tree, |h| h.layout_depends_on_block(id)).unwrap_or(true)
 }
 
 /// Lay out a foreign box: its sizes from its style and `ov` as for a block container (CSS 2.2

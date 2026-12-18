@@ -54,7 +54,9 @@ and the start of ล4 (block flow and margin collapsing).
   (`column-count`/`column-width`, gaps, balancing with `column-fill`, `column-span: all`,
   nested multicol and multicol across pages as rows of columns). Each column looks only at what
   lies in it: 12,000 items in 4 balanced columns in 0.4 s (debug). A grid of 6,000 foreign
-  items in 4 balanced columns lays each item out once and is balanced in 3 passes.
+  items in 4 balanced columns lays each item out once (when the host says their layouts do not
+  depend on a definite block size, `LayoutHost::layout_depends_on_block`) and is balanced in 3
+  passes.
 
 - `inline` and `text`: inline layout (ล5: CSS 2.2 §9.4.2 and §10.8, css-inline-3,
   css-text-3/4, css-writing-modes-4): white space, line breaking with the host's

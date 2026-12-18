@@ -2330,8 +2330,9 @@ impl<'t, S: StyleSource> Grids<'t, S> {
     }
 
     /// Item `i`'s layout from sizing the rows, when it serves as its layout in its area
-    /// stretched to `block` (step 4): a foreign item whose content does not change with its
-    /// block size (`LayoutHost::sizes_depend_on_block`), measured in its area's width, whose
+    /// stretched to `block` (step 4): a foreign item whose layout does not change when its
+    /// block size is made definite (`LayoutHost::layout_depends_on_block`), measured in its
+    /// area's width, whose
     /// border box was already `block` tall. Laid out again at a definite block size equal to
     /// its content's, it would come out the same (css-align-3 §6.2 "stretch" only fixes the
     /// size the content already has), so each item is laid out once (a grid of thousands of
@@ -2340,7 +2341,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let it = &self.g[0].items[i];
         let tree = self.tree;
         let node = tree.node(it.id);
-        if it.orth || it.child.is_some() || !node.foreign || !node.reusable.get() || crate::host::foreign_sizes_depend_on_block(tree, it.id) {
+        if it.orth || it.child.is_some() || !node.foreign || !node.reusable.get() || crate::host::foreign_layout_depends_on_block(tree, it.id) {
             return None;
         }
         let mut space = self.measure_space(0, Some(width));
