@@ -1092,8 +1092,11 @@ fn fast_commands<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
         let (ib, cb) = CMD_GROUP[code >> 6];
         let ic = ib as usize + ((code >> 3) & 7);
         let cc = cb as usize + (code & 7);
-        inp.refill_fast();
         let (ie, ce) = (INS_EXTRA[ic] as u32, COPY_EXTRA[cc] as u32);
+        // most commands' extra bits are few: a load only when the bits left are short of them
+        if inp.nbits < ie + ce {
+            inp.refill_fast();
+        }
         let insert = INS_BASE[ic] + (inp.bitbuf & ((1u64 << ie) - 1)) as u32;
         inp.consume_known(ie);
         let copy = COPY_BASE[cc] + (inp.bitbuf & ((1u64 << ce) - 1)) as u32;
@@ -1156,7 +1159,9 @@ fn fast_commands<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
         let dcode = if implicit {
             0
         } else {
-            inp.refill_fast();
+            if inp.nbits < 15 {
+                inp.refill_fast();
+            }
             if m.dist.left == 0 {
                 m.dist.next(inp)?;
                 inp.refill_fast();
@@ -1166,7 +1171,9 @@ fn fast_commands<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
             let tree = m.dist_map[4 * m.dist.cur as usize + (copy.min(5) - 2) as usize] as usize;
             let (d, l) = m.dist_codes.decode_known(tree, inp.bitbuf);
             inp.consume_known(l);
-            inp.refill_fast();
+            if inp.nbits < 24 {
+                inp.refill_fast();
+            }
             d as u32
         };
         match distance_of(inp, m, ring, win, meta_left, window, end, limited, copy, dcode)? {

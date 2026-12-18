@@ -215,11 +215,26 @@ struct Cell {
 struct Fse {
     log: u32,
     cells: Vec<Cell>,
+    /// For a sequences table: each cell with its symbol's value and extra bits looked up already
+    /// (made once for the table, kept while it is repeated).
+    seq: Vec<SeqCell>,
+    /// The format's predefined table (3.1.1.3.2.2): a block asking for it again keeps it.
+    predefined: bool,
+}
+
+/// A cell of a sequences table, ready to decode: the symbol's base value and extra bits, and the
+/// next state's base and bits.
+#[derive(Clone, Copy, Default)]
+struct SeqCell {
+    value: u32,
+    next: u16,
+    nbits: u8,
+    extra: u8,
 }
 
 impl Fse {
     fn rle(sym: u8) -> Fse {
-        Fse { log: 0, cells: vec![Cell { sym, nbits: 0, base: 0 }] }
+        Fse { log: 0, cells: vec![Cell { sym, nbits: 0, base: 0 }], seq: Vec::new(), predefined: false }
     }
 
     /// The table of a distribution (each count, -1 for "less than 1") at accuracy `log`.
@@ -267,7 +282,7 @@ impl Fse {
             c.nbits = nb as u8;
             c.base = ((x << nb) - size as u32) as u16;
         }
-        Ok(Fse { log, cells })
+        Ok(Fse { log, cells, seq: Vec::new(), predefined: false })
     }
 
     /// A table description (4.1.1) from the front of `src`: the table and the bytes it took.
@@ -340,12 +355,6 @@ impl Fse {
 
     #[inline]
     fn update(&self, state: usize, b: &mut Back) -> usize {
-        let c = self.cells[state];
-        c.base as usize + b.read(c.nbits as u32) as usize
-    }
-
-    #[inline(always)]
-    fn next(&self, state: usize, b: &mut Rev) -> usize {
         let c = self.cells[state];
         c.base as usize + b.read(c.nbits as u32) as usize
     }
@@ -423,14 +432,23 @@ impl Huf {
         w[n] = rest.trailing_zeros() as u8 + 1;
         let syms = n + 1;
         let mut table = vec![0u16; 1 << bits];
-        let mut at = 0usize;
-        for weight in 1..=bits as u8 {
-            for (s, &x) in w[..syms].iter().enumerate() {
-                if x == weight {
-                    let k = 1usize << (weight - 1);
-                    table[at..at + k].fill((s as u16) << 8 | (bits as u16 + 1 - weight as u16));
-                    at += k;
-                }
+        // weight by weight, symbols in order within each (4.2.1.3): where each weight's codes
+        // start, then one pass over the symbols
+        let mut start = [0usize; 13];
+        for &x in &w[..syms] {
+            if x > 0 {
+                start[x as usize + 1] += 1 << (x - 1);
+            }
+        }
+        for k in 2..13 {
+            start[k] += start[k - 1];
+        }
+        for (s, &x) in w[..syms].iter().enumerate() {
+            if x > 0 {
+                let k = 1usize << (x - 1);
+                let at = start[x as usize];
+                table[at..at + k].fill((s as u16) << 8 | (bits as u16 + 1 - x as u16));
+                start[x as usize] += k;
             }
         }
         Ok((Huf { bits, table }, used))
@@ -439,26 +457,62 @@ impl Huf {
     /// One stream (4.2.2) into `out`, every bit of it used.
     fn stream(&self, data: &[u8], out: &mut [u8]) -> Result<(), Error> {
         let mut b = Rev::new(data)?;
+        self.rest(&mut b, out)
+    }
+
+    /// The symbols of `out` from `b`, then the stream must be used up.
+    fn rest(&self, b: &mut Rev, out: &mut [u8]) -> Result<(), Error> {
         // a code is at most 11 bits: four after each load
         let (chunks, rest) = out.as_chunks_mut::<4>();
         for c in chunks {
             b.reload();
             for o in c {
-                let e = self.table[b.peek(self.bits) as usize];
-                *o = (e >> 8) as u8;
-                b.used += (e & 0xff) as u32;
+                *o = self.one(b);
             }
         }
         for o in rest {
             b.reload();
-            let e = self.table[b.peek(self.bits) as usize];
-            *o = (e >> 8) as u8;
-            b.used += (e & 0xff) as u32;
+            *o = self.one(b);
         }
         if b.remaining() != 0 {
             return bad("a literals stream whose bits are not all used");
         }
         Ok(())
+    }
+
+    #[inline(always)]
+    fn one(&self, b: &mut Rev) -> u8 {
+        let e = self.table[b.peek(self.bits) as usize];
+        b.used += (e & 0xff) as u32;
+        (e >> 8) as u8
+    }
+
+    /// Four streams side by side (4.2.2: the same table, each its own bits): one symbol from each
+    /// in turn, so the four chains of loads overlap, while each has four or more to go; then each
+    /// finished alone.
+    fn streams4(&self, data: [&[u8]; 4], out: [&mut [u8]; 4]) -> Result<(), Error> {
+        let [d1, d2, d3, d4] = data;
+        let [o1, o2, o3, o4] = out;
+        let (mut b1, mut b2, mut b3, mut b4) = (Rev::new(d1)?, Rev::new(d2)?, Rev::new(d3)?, Rev::new(d4)?);
+        let n = o1.len().min(o2.len()).min(o3.len()).min(o4.len()) / 4 * 4;
+        let mut k = 0;
+        while k < n {
+            b1.reload();
+            b2.reload();
+            b3.reload();
+            b4.reload();
+            for i in k..k + 4 {
+                o1[i] = self.one(&mut b1);
+                o2[i] = self.one(&mut b2);
+                o3[i] = self.one(&mut b3);
+                o4[i] = self.one(&mut b4);
+            }
+            k += 4;
+        }
+        self.rest(&mut b1, &mut o1[n..])?;
+        self.rest(&mut b2, &mut o2[n..])?;
+        self.rest(&mut b3, &mut o3[n..])?;
+        self.rest(&mut b4, &mut o4[n..])
     }
 }
 
@@ -833,10 +887,7 @@ impl<R: Read> ZstdReader<R> {
             let (o1, o) = self.lits.split_at_mut(seg);
             let (o2, o) = o.split_at_mut(seg);
             let (o3, o4) = o.split_at_mut(seg);
-            huf.stream(&rest[..s1], o1)?;
-            huf.stream(&rest[s1..s1 + s2], o2)?;
-            huf.stream(&rest[s1 + s2..s1 + s2 + s3], o3)?;
-            huf.stream(&rest[s1 + s2 + s3..], o4)?;
+            huf.streams4([&rest[..s1], &rest[s1..s1 + s2], &rest[s1 + s2..s1 + s2 + s3], &rest[s1 + s2 + s3..]], [o1, o2, o3, o4])?;
         }
         Ok(hl + csize)
     }
@@ -847,7 +898,11 @@ impl<R: Read> ZstdReader<R> {
         let max_sym = default.len() - 1;
         match mode {
             0 => {
-                *slot = Some(Fse::build(default, default_log)?);
+                if !slot.as_ref().is_some_and(|t| t.predefined) {
+                    let mut t = Fse::build(default, default_log)?;
+                    t.predefined = true;
+                    *slot = Some(t);
+                }
                 Ok(0)
             }
             1 => {
@@ -904,9 +959,23 @@ impl<R: Read> ZstdReader<R> {
         p += Self::table(&mut self.ll, modes >> 6, &data[p..], &LL_DEFAULT, 6, 9)?;
         p += Self::table(&mut self.of, (modes >> 4) & 3, &data[p..], &OF_DEFAULT, 5, 8)?;
         p += Self::table(&mut self.ml, (modes >> 2) & 3, &data[p..], &ML_DEFAULT, 6, 9)?;
-        let (Some(ll), Some(of), Some(ml)) = (self.ll.as_ref(), self.of.as_ref(), self.ml.as_ref()) else {
+        let (Some(ll), Some(of), Some(ml)) = (self.ll.as_mut(), self.of.as_mut(), self.ml.as_mut()) else {
             return bad("a sequences table missing");
         };
+        // each table's cells with their values (an offset code's value is 1 << code; RFC 8878
+        // 3.1.1.3.2.1.1-2): made once a table
+        for (t, base, bits) in [(&mut *ll, &LL_BASE[..], &LL_BITS[..]), (&mut *ml, &ML_BASE[..], &ML_BITS[..])] {
+            if t.seq.is_empty() {
+                t.seq = t.cells.iter().map(|c| SeqCell { value: base[c.sym as usize], next: c.base, nbits: c.nbits, extra: bits[c.sym as usize] }).collect();
+            }
+        }
+        if of.seq.is_empty() {
+            if of.cells.iter().any(|c| c.sym > 31) {
+                return bad("an offset code over 31");
+            }
+            of.seq = of.cells.iter().map(|c| SeqCell { value: 1 << c.sym, next: c.base, nbits: c.nbits, extra: c.sym }).collect();
+        }
+        let (ll, of, ml) = (&*ll, &*of, &*ml);
         let mut b = Rev::new(data.get(p..).ok_or(SHORT)?)?;
         // the three states: at most 9 + 8 + 9 bits
         let mut ls = b.read(ll.log) as usize;
@@ -921,18 +990,13 @@ impl<R: Read> ZstdReader<R> {
         let mut o = at;
         let mut lit = 0usize;
         for i in 0..nseq {
-            let ofc = of.sym(os) as u32;
-            let llc = ll.sym(ls) as usize;
-            let mlc = ml.sym(ms) as usize;
-            if ofc > 31 {
-                return bad("an offset code over 31");
-            }
+            let (oc, lc, mc) = (of.seq[os], ll.seq[ls], ml.seq[ms]);
             // at most 31 + 16 bits, then 16 + 26 (the next states): a load before each
             b.reload();
-            let of_value = (1u64 << ofc) + b.read(ofc);
-            let mlen = (ML_BASE[mlc] as u64 + b.read(ML_BITS[mlc] as u32)) as usize;
+            let of_value = oc.value as u64 + b.read(oc.extra as u32);
+            let mlen = (mc.value as u64 + b.read(mc.extra as u32)) as usize;
             b.reload();
-            let llen = (LL_BASE[llc] as u64 + b.read(LL_BITS[llc] as u32)) as usize;
+            let llen = (lc.value as u64 + b.read(lc.extra as u32)) as usize;
             let offset = if of_value > 3 {
                 let x = of_value - 3;
                 reps = [x, reps[0], reps[1]];
@@ -961,9 +1025,9 @@ impl<R: Read> ZstdReader<R> {
                 }
             };
             if i + 1 < nseq {
-                ls = ll.next(ls, &mut b);
-                ms = ml.next(ms, &mut b);
-                os = of.next(os, &mut b);
+                ls = lc.next as usize + b.read(lc.nbits as u32) as usize;
+                ms = mc.next as usize + b.read(mc.nbits as u32) as usize;
+                os = oc.next as usize + b.read(oc.nbits as u32) as usize;
             }
             if b.remaining() < 0 {
                 return bad("the sequences run past their bits");
