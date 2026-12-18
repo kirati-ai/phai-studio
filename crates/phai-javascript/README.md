@@ -184,6 +184,27 @@ node -e "eval(require('fs').readFileSync('bench/suite.js','utf8')); for (const r
 
 and `bench/index.html` runs the same suite in a browser's engine (SpiderMonkey in Phai Browser).
 
+First measured on 2026-12-18, the three one after another on one machine while other work kept its
+CPU 72-85 % busy (so rough), the best of 3 rounds in ms, every checksum the same in all three:
+
+| case | phai-js | SpiderMonkey (Phai Browser) | V8 (Node) |
+|---|---|---|---|
+| calls (fib 27) | 5,259 | 7 | 5 |
+| arithmetic loop | 9,852 | 47 | 17 |
+| object properties | 3,981 | 1 | 5 |
+| arrays (push, sort) | 55,944 | 378 | 351 |
+| strings (build, split, join) | 4,947 | 57 | 17 |
+| closures (map, filter, reduce) | 17,594 | 9 | 13 |
+| JSON (stringify, parse) | 2,079 | 48 | 25 |
+| regular expressions | 8,222 | 114 | 27 |
+| classes and methods | 42,511 | 56 | 10 |
+| Map and Set | 7,418 | 420 | 95 |
+
+phai-javascript is about 240 times slower than SpiderMonkey (the geometric mean of the ratios; 18
+times on Map and Set, about 2,000 on closures). An empty loop of a million turns takes seconds:
+every name is resolved through hashed environment records at each use. The order of the work is
+phai-browser's docs/blueprint-rust.md จ8: variables in a frame's slots first, then inline caches.
+
 ## Measured (2026-12-16)
 
 Test262 (`servo-deps/test262` of phai-browser, commit b0f0d09 of 2026-12-04), `test/language` and
