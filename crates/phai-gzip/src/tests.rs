@@ -631,3 +631,54 @@ fn the_word_transforms_are_appendix_bs() {
     // a character cut short at the word's end changes nothing past it
     assert_eq!(t(&[b'a', 0xe0, 0xb9], 44), [b'A', 0xe0, 0xb9]);
 }
+
+#[test]
+fn inflate_into_one_buffer_keeps_its_limit_and_its_bytes() {
+    // inflate() decodes straight into the buffer it gives back: as the reader does, at every size
+    // around its steps (64 KiB reserved at least, 256 KiB cleared at a time, then doubling), for
+    // output far past 64 times the input, and with the limit just met and just missed
+    let mut next = lcg(7);
+    let mut mixed = Vec::new();
+    while mixed.len() < 700_000 {
+        let run = (next() % 300) as usize;
+        let b = next() as u8;
+        if next().is_multiple_of(2) {
+            mixed.extend(std::iter::repeat_n(b, run));
+        } else {
+            mixed.extend((0..run).map(|_| next() as u8));
+        }
+    }
+    let zeros = vec![0u8; 3 << 20];
+    for data in [&mixed[..], &zeros[..], &mixed[..65_000], &mixed[..262_400], &mixed[..1]] {
+        let z = deflate(data);
+        let mut want = Vec::new();
+        InflateReader::new(&z[..]).read_to_end(&mut want).unwrap();
+        assert_eq!(want, data);
+        let (got, used) = inflate(&z, data.len()).unwrap();
+        assert!(got == data && used == z.len(), "{} bytes", data.len());
+        assert_eq!(inflate(&z, data.len() + 1000).unwrap().0, data);
+        if !data.is_empty() {
+            assert_eq!(inflate(&z, data.len() - 1), Err(Error::TooBig));
+        }
+    }
+}
+
+#[test]
+fn short_patterns_in_long_runs_copy_right() {
+    // pixels of 2 to 7 bytes repeated (PNG rows): matches at distances under 8, longer than 16,
+    // at every place in the buffer, through inflate() and the reader read a little at a time
+    let mut next = lcg(11);
+    let mut data = Vec::new();
+    while data.len() < 400_000 {
+        let d = 2 + (next() % 6) as usize;
+        let pat: Vec<u8> = (0..d).map(|_| next() as u8).collect();
+        let n = 17 + (next() % 400) as usize;
+        data.extend((0..n).map(|i| pat[i % d]));
+        data.extend((0..(next() % 5)).map(|_| next() as u8));
+    }
+    for level in [1, 6, 9] {
+        let z = deflate_level(&data, level);
+        assert_eq!(inflate(&z, data.len()).unwrap().0, data);
+        assert_eq!(drain(InflateReader::new(&z[..]), 1000).unwrap(), data);
+    }
+}

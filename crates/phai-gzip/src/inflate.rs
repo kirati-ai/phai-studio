@@ -22,25 +22,43 @@ const WINDOW: usize = 32768;
 /// second table (`SUB | offset << 4 | its bits`) indexed by the bits after them. Every lookup is
 /// one or two loads; an entry of 0 is a code the table does not have (an incomplete code).
 struct Table {
-    fast: [u32; 1 << FAST],
+    /// The first level's bits: the longest code, at most `FAST` (a short code's table is small,
+    /// and small to clear).
+    bits: u32,
+    fast: Vec<u32>,
     sub: Vec<u32>,
 }
 
 const SUB: u32 = 1 << 31;
 
+/// Each byte with its bits in the other order (a code is read low bit first).
+static REV8: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        t[i] = (i as u8).reverse_bits();
+        i += 1;
+    }
+    t
+};
+
 impl Table {
-    fn new() -> Box<Table> {
-        Box::new(Table { fast: [0; 1 << FAST], sub: Vec::new() })
+    fn new() -> Table {
+        Table { bits: 0, fast: Vec::new(), sub: Vec::new() }
     }
 
     fn build(&mut self, lengths: &[u8]) -> Result<(), Error> {
-        self.fast.fill(0);
         self.sub.clear();
         let mut count = [0u16; 16];
         for &l in lengths {
-            count[l as usize] += 1;
+            count[l as usize & 15] += 1;
         }
         count[0] = 0;
+        let max = (1..16).rev().find(|&l| count[l] > 0).unwrap_or(0) as u32;
+        let bits = max.min(FAST);
+        self.bits = bits;
+        self.fast.clear();
+        self.fast.resize(1 << bits, 0);
         // over-subscribed codes are refused; an incomplete code is allowed (one-code distances)
         let mut left: i32 = 1;
         for &c in count.iter().skip(1) {
@@ -63,39 +81,43 @@ impl Table {
                 continue;
             }
             let l = l as u32;
-            let rev = (next[l as usize] as u16).reverse_bits() >> (16 - l);
+            let c = next[l as usize] as usize;
+            let rev = ((REV8[c & 0xff] as u16) << 8 | REV8[(c >> 8) & 0xff] as u16) >> (16 - l);
             next[l as usize] += 1;
             codes[s] = rev;
-            if l <= FAST {
+            if l <= bits {
                 let mut k = rev as usize;
-                while k < 1 << FAST {
+                while k < 1 << bits {
                     self.fast[k] = (s as u32) << 4 | l;
                     k += 1 << l;
                 }
             } else {
-                let prefix = rev as usize & ((1 << FAST) - 1);
-                sub_bits[prefix] = sub_bits[prefix].max((l - FAST) as u8);
+                let prefix = rev as usize & ((1 << bits) - 1);
+                sub_bits[prefix] = sub_bits[prefix].max((l - bits) as u8);
             }
         }
         // the second tables, one for each first-level prefix that longer codes share
-        for (prefix, &bits) in sub_bits.iter().enumerate() {
-            if bits > 0 {
+        if max <= bits {
+            return Ok(());
+        }
+        for (prefix, &b) in sub_bits.iter().enumerate() {
+            if b > 0 {
                 let off = self.sub.len() as u32;
-                self.sub.resize(self.sub.len() + (1 << bits), 0);
-                self.fast[prefix] = SUB | off << 4 | bits as u32;
+                self.sub.resize(self.sub.len() + (1 << b), 0);
+                self.fast[prefix] = SUB | off << 4 | b as u32;
             }
         }
         for (s, &l) in lengths.iter().enumerate() {
             let l = l as u32;
-            if l <= FAST {
+            if l <= bits {
                 continue;
             }
-            let e = self.fast[codes[s] as usize & ((1 << FAST) - 1)];
-            let (off, bits) = ((e & !SUB) >> 4, e & 15);
-            let mut k = (codes[s] >> FAST) as usize;
-            while k < 1 << bits {
+            let e = self.fast[codes[s] as usize & ((1 << bits) - 1)];
+            let (off, b) = ((e & !SUB) >> 4, e & 15);
+            let mut k = (codes[s] >> bits) as usize;
+            while k < 1 << b {
                 self.sub[off as usize + k] = (s as u32) << 4 | l;
-                k += 1 << (l - FAST);
+                k += 1 << (l - bits);
             }
         }
         Ok(())
@@ -104,10 +126,10 @@ impl Table {
     /// (symbol, code length) from the next bits, the first one lowest.
     #[inline(always)]
     fn decode(&self, bits: u64) -> Result<(u16, u32), Error> {
-        let mut e = self.fast[(bits & ((1 << FAST) - 1)) as usize];
+        let mut e = self.fast[(bits & ((1 << self.bits) - 1)) as usize];
         if e & SUB != 0 {
             let (off, n) = (((e & !SUB) >> 4) as usize, e & 15);
-            e = self.sub[off + ((bits >> FAST) & ((1 << n) - 1)) as usize];
+            e = self.sub[off + ((bits >> self.bits) & ((1 << n) - 1)) as usize];
         }
         if e == 0 {
             return Err(Error::Bad("a code not in its table"));
@@ -514,8 +536,14 @@ pub struct InflateReader<R> {
     floor: u64,
     last: bool,
     state: State,
-    lit: Box<Table>,
-    dist: Box<Table>,
+    lit: Table,
+    dist: Table,
+    /// The code lengths' code of a dynamic block (kept: its table is made again each block).
+    clh: Table,
+    /// `inflate()`: the output is the whole of it, never slid (no 32 KiB window kept apart).
+    whole: bool,
+    /// `lit` and `dist` hold the fixed codes (3.2.6): a fixed block after one needs no new tables.
+    fixed: bool,
     failed: Option<Error>,
     /// Blocks seen of each kind (stored, fixed, dynamic), for the tests.
     #[cfg(test)]
@@ -546,6 +574,9 @@ impl<R: Read> InflateReader<R> {
             state: State::Header,
             lit: Table::new(),
             dist: Table::new(),
+            clh: Table::new(),
+            whole: false,
+            fixed: false,
             failed: None,
             #[cfg(test)]
             kinds: [0; 3],
@@ -605,6 +636,18 @@ impl<R: Read> InflateReader<R> {
     /// Decodes until there is something to hand out or the stream is done. `pos == len` on entry.
     /// On a source with nothing yet it may return with nothing new (`inp.starved`).
     fn advance(&mut self) -> Result<(), Error> {
+        if self.whole && self.len + MAX_STEP > self.out.len() {
+            // all of the output in one buffer: within what is reserved it is cleared 256 KiB at a
+            // time (no move, nothing cleared far ahead of use); past that the reservation doubles
+            // (as far as the limit and a step past it)
+            let most = (self.limit as usize).saturating_add(MAX_STEP).max(self.len + MAX_STEP);
+            if self.len + MAX_STEP > self.out.capacity() {
+                let n = (self.out.capacity() * 2).max(self.len + MAX_STEP).min(most);
+                self.out.try_reserve_exact(n - self.out.len()).map_err(|_| Error::TooBig)?;
+            }
+            let n = (self.out.len() + WHOLE_STEP).max(self.len + MAX_STEP).min(self.out.capacity());
+            self.out.resize(n, 0);
+        }
         if self.len + MAX_STEP > self.out.len() && self.out.len() < OUT_CAP {
             // more output than the buffer has held so far: it grows (the history stays where it is)
             let n = (self.out.len() * 2).min(OUT_CAP);
@@ -666,14 +709,18 @@ impl<R: Read> InflateReader<R> {
                 self.state = State::Stored(len as usize);
             }
             1 => {
-                let mut l = [8u8; 288];
-                l[144..256].fill(9);
-                l[256..280].fill(7);
-                self.lit.build(&l)?;
-                self.dist.build(&[5u8; 30])?;
+                if !self.fixed {
+                    let mut l = [8u8; 288];
+                    l[144..256].fill(9);
+                    l[256..280].fill(7);
+                    self.lit.build(&l)?;
+                    self.dist.build(&[5u8; 30])?;
+                    self.fixed = true;
+                }
                 self.state = State::Codes;
             }
             2 => {
+                self.fixed = false;
                 self.dynamic()?;
                 self.state = State::Codes;
             }
@@ -695,7 +742,7 @@ impl<R: Read> InflateReader<R> {
         for &o in ORDER.iter().take(hclen) {
             cl[o] = self.inp.get(3)? as u8;
         }
-        let mut clh = Table::new();
+        let clh = &mut self.clh;
         clh.build(&cl)?;
         let mut lengths = [0u8; 286 + 30];
         let total = hlit + hdist;
@@ -952,6 +999,8 @@ fn one_code<R: Read>(inp: &mut Input<R>, out: &mut [u8], len: &mut usize, origin
 
 /// The most one step of `codes` adds to the output (a match of 258).
 const MAX_STEP: usize = 258;
+/// How much more of `inflate()`'s output buffer is cleared at a time.
+const WHOLE_STEP: usize = 1 << 18;
 
 impl<R: Read> Read for InflateReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -993,14 +1042,21 @@ pub(crate) fn would_block() -> io::Error {
 /// Inflates raw DEFLATE data; also returns how many input bytes it used. At most `limit` bytes out.
 pub fn inflate(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize), Error> {
     let mut r = InflateReader::with_limit(data, limit as u64);
-    let mut out = Vec::new();
+    // decoded straight into the buffer that is given back: no copy out, no window slid. It starts
+    // at four times the input (as far as the limit), and doubles from there
+    r.whole = true;
+    // reserved (not yet cleared: `advance` clears it as it is reached) for 64 times the input, at
+    // least 64 KiB, as far as the limit: a picture of one colour may need more, and the
+    // reservation doubles then
+    let first = data.len().saturating_mul(64).max(1 << 16).min(limit.saturating_add(MAX_STEP).max(OUT_START));
+    r.out.try_reserve_exact(first.saturating_sub(r.out.len())).map_err(|_| Error::TooBig)?;
     loop {
-        if r.pos < r.len {
-            out.extend_from_slice(&r.out[r.pos..r.len]);
-            r.pos = r.len;
-        }
+        r.pos = r.len;
         if matches!(r.state, State::Done) {
-            return Ok((out, r.bytes_used() as usize));
+            let used = r.bytes_used() as usize;
+            let mut out = r.out;
+            out.truncate(r.len);
+            return Ok((out, used));
         }
         r.advance()?;
     }
