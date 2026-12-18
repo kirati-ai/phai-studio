@@ -111,18 +111,47 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
 
 /// The transform of a picture's ICC profile to sRGB, when it has one that changes its colours.
 pub fn colours(bytes: &[u8]) -> Option<icc::Transform> {
-    let p = if png::is_png(bytes) {
-        png_profile(&png::colours(bytes))?
+    // each made once for a page of pictures that say the same (Transform::kept): a grid takes
+    // 10-15 ms to make
+    let t = if png::is_png(bytes) {
+        let c = png::colours(bytes);
+        icc::Transform::kept(icc::Made::Png, &png_key(&c), || png_profile(&c).map(|p| icc::Transform::new(&p)))?
     } else if let Some(i) = info(bytes).icc {
-        return icc::Transform::of_icc(&i).filter(|t| !t.is_same());
+        icc::Transform::of_icc(&i)?
     } else if avif::is_avif(bytes) || avif::is_heic(bytes) {
         // nclx's primaries and transfer, as PNG's cICP (its YCC already made R', G', B')
         let c = avif::code_points(bytes)?;
-        icc::Profile::from_code_points(c.primaries, c.transfer, 0, true)?
+        let make = || icc::Profile::from_code_points(c.primaries, c.transfer, 0, true).map(|p| icc::Transform::new(&p));
+        icc::Transform::kept(icc::Made::CodePoints, &[c.primaries, c.transfer], make)?
     } else {
         return None;
     };
-    Some(icc::Transform::new(&p)).filter(|t| !t.is_same())
+    Some(t).filter(|t| !t.is_same())
+}
+
+/// Everything of a PNG's colour chunks that [`png_profile`] reads, as bytes: the same key, the
+/// same profile. Each field with its own mark and length, so no two sets of chunks write the same.
+fn png_key(c: &png::Colours) -> Vec<u8> {
+    let mut k = Vec::with_capacity(64 + c.icc.as_ref().map_or(0, Vec::len));
+    if let Some(v) = c.cicp {
+        k.push(1);
+        k.extend(v);
+    }
+    if let Some(g) = c.gamma {
+        k.push(2);
+        k.extend(g.to_le_bytes());
+    }
+    if let Some(m) = c.chrm {
+        k.push(3);
+        m.iter().for_each(|v| k.extend(v.to_le_bytes()));
+    }
+    k.push(4 + c.srgb as u8);
+    // the profile last, whole
+    if let Some(p) = &c.icc {
+        k.push(6);
+        k.extend(p);
+    }
+    k
 }
 
 /// A PNG's colours by the first of its colour chunks this reader understands, in the order of
@@ -457,6 +486,45 @@ mod tests {
 
     fn data(name: &str) -> Vec<u8> {
         std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    /// A PNG's colours made again for the same chunks (kept) are those made fresh, and no two
+    /// sets of chunks have one key.
+    #[test]
+    fn png_colours_kept_are_made_fresh() {
+        for name in ["png_cicp_2020.png", "png_chrm_gama.png", "icc_p3_para.png", "icc_lut16_lab.png"] {
+            let b = data(name);
+            let fresh = png_profile(&png::colours(&b)).map(|p| icc::Transform::new(&p));
+            let (one, two) = (colours(&b), colours(&b));
+            let mut px: Vec<u8> = (0..4096u32).flat_map(|i| [(i * 37) as u8, ((i * 101) >> 3) as u8, (i * 7) as u8, 255]).collect();
+            let want = fresh.filter(|t| !t.is_same()).map(|t| {
+                let mut p = px.clone();
+                t.apply(&mut p);
+                p
+            });
+            for t in [one, two] {
+                let got = t.map(|t| {
+                    let mut p = px.clone();
+                    t.apply(&mut p);
+                    p
+                });
+                assert_eq!(got, want, "{name}");
+            }
+            px.clear();
+        }
+        let base = png::Colours::default();
+        let keys = [
+            png_key(&base),
+            png_key(&png::Colours { srgb: true, ..Default::default() }),
+            png_key(&png::Colours { gamma: Some(45455), ..Default::default() }),
+            png_key(&png::Colours { cicp: Some([1, 13, 0, 1]), ..Default::default() }),
+            png_key(&png::Colours { chrm: Some([1; 8]), ..Default::default() }),
+            png_key(&png::Colours { icc: Some(vec![1, 2, 3]), ..Default::default() }),
+            png_key(&png::Colours { icc: Some(vec![]), ..Default::default() }),
+        ];
+        for (i, a) in keys.iter().enumerate() {
+            assert!(keys[i + 1..].iter().all(|b| a != b), "key {i}");
+        }
     }
 
     /// PNG: every kind, exactly what libpng gives.

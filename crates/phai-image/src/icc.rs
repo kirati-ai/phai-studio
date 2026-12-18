@@ -673,6 +673,21 @@ enum Kind {
     Shaper(Box<[[f32; 256]; 3]>, Box<Profile>, Encode),
 }
 
+/// How many colours [`Transform::apply`] keeps for a grid or a table profile (2^MEMO_BITS).
+const MEMO_BITS: u32 = 12;
+const MEMO: usize = 1 << MEMO_BITS;
+
+/// What a kept transform's key is ([`Transform::kept`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Made {
+    /// an ICC profile's whole bytes
+    Icc,
+    /// a PNG's colour chunks, as `png_key` in lib.rs writes them
+    Png,
+    /// an AVIF's or HEIC's colour primaries and transfer
+    CodePoints,
+}
+
 impl Transform {
     pub fn new(p: &Profile) -> Transform {
         let enc = Encode::new();
@@ -752,26 +767,35 @@ impl Transform {
     /// to make (17^4 points through the profile), and a page often shows many pictures of one
     /// camera's or one press's profile. The last few kept (`KEPT`), each by its whole bytes.
     pub fn of_icc(icc: &[u8]) -> Option<Transform> {
+        Transform::kept(Made::Icc, icc, || Profile::read(icc).map(|p| Transform::new(&p)))
+    }
+
+    /// What `make` gives, kept for the next picture whose colours are told by the same `key`
+    /// (of the kind `made`, so keys of two kinds never meet): [`Transform::of_icc`]'s cache for
+    /// the other ways a picture names its colours (a PNG's cICP, gAMA and cHRM, an AVIF's nclx),
+    /// whose profiles can need a grid too. `make` is called only when the key is not kept, and must
+    /// give the same transform for the same key. Only a grid is kept, the last `KEPT`.
+    pub fn kept(made: Made, key: &[u8], make: impl FnOnce() -> Option<Transform>) -> Option<Transform> {
         use std::sync::{Arc, Mutex};
         const KEPT: usize = 4;
-        type Kept = Vec<(Arc<[u8]>, Option<Transform>)>;
+        type Kept = Vec<(Made, Arc<[u8]>, Option<Transform>)>;
         static CACHE: Mutex<Kept> = Mutex::new(Vec::new());
         if let Ok(mut c) = CACHE.lock() {
-            if let Some(i) = c.iter().position(|(k, _)| &k[..] == icc) {
+            if let Some(i) = c.iter().position(|(m, k, _)| *m == made && &k[..] == key) {
                 let hit = c.remove(i);
-                let t = hit.1.clone();
+                let t = hit.2.clone();
                 c.push(hit);
                 return t;
             }
         }
-        let t = Profile::read(icc).map(|p| Transform::new(&p));
+        let t = make();
         // only what was slow to make is kept (a matrix profile is made in microseconds)
         if matches!(t, Some(Transform { kind: Kind::Grid { .. } })) {
             if let Ok(mut c) = CACHE.lock() {
                 if c.len() >= KEPT {
                     c.remove(0);
                 }
-                c.push((Arc::from(icc), t.clone()));
+                c.push((made, Arc::from(key), t.clone()));
             }
         }
         t
@@ -867,6 +891,26 @@ impl Transform {
             Kind::Grid { inputs, .. } if *inputs != 3 => return,
             _ => {}
         }
+        // a colour takes tens of nanoseconds to find (a grid's interpolation; a matrix profile's
+        // dark colours a power each): the colours met are kept, 4096 of them by a hash of the
+        // colour (a picture of a few thousand colours in many runs finds each once; a photo's
+        // many colours mostly miss, a few nanoseconds each)
+        if !matches!(self.kind, Kind::Gray(_)) {
+            let mut memo = vec![(u32::MAX, [0u8; 3]); MEMO];
+            for q in rgba.as_chunks_mut::<4>().0 {
+                let key = (q[0] as u32) << 16 | (q[1] as u32) << 8 | q[2] as u32;
+                let slot = (key.wrapping_mul(0x9E37_79B1) >> (32 - MEMO_BITS)) as usize;
+                let out = if memo[slot].0 == key {
+                    memo[slot].1
+                } else {
+                    let o = self.rgb([q[0], q[1], q[2]]);
+                    memo[slot] = (key, o);
+                    o
+                };
+                q[..3].copy_from_slice(&out);
+            }
+            return;
+        }
         let mut last: Option<([u8; 3], [u8; 3])> = None;
         for q in rgba.as_chunks_mut::<4>().0 {
             let key = [q[0], q[1], q[2]];
@@ -949,6 +993,29 @@ mod tests {
     fn linear(v: u8) -> f32 {
         let e = v as f32 / 255.0;
         if e <= 0.040_45 { e / 12.92 } else { ((e + 0.055) / 1.055).powf(2.4) }
+    }
+
+    #[test]
+    fn apply_is_rgb_pixel_by_pixel() {
+        // grid, table and matrix profiles; colours repeated in runs and apart, many and few, so the
+        // kept colours are hit, missed and overwritten
+        let d = |n: &str| std::fs::read(format!("{}/tests/data/{n}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        for name in ["icc_lut16_lab.png", "icc_p3_para.png"] {
+            let t = Transform::new(&Profile::read(&crate::info(&d(name)).icc.unwrap()).unwrap());
+            let mut seed = 5u32;
+            let mut px: Vec<u8> = Vec::new();
+            for i in 0..60_000u32 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                let c = if i % 3 == 0 { [(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8] } else { [(i % 7) as u8 * 30, (i % 11) as u8 * 20, (i / 5000) as u8] };
+                px.extend([c[0], c[1], c[2], (i % 256) as u8]);
+            }
+            let want: Vec<u8> = px.chunks(4).flat_map(|q| {
+                let o = t.rgb([q[0], q[1], q[2]]);
+                [o[0], o[1], o[2], q[3]]
+            }).collect();
+            t.apply(&mut px);
+            assert!(px == want, "{name}");
+        }
     }
 
     #[test]
