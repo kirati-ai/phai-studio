@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 # The programs are the three [[bin]] below; src/bin/test262_agent.rs is a part of test262-run.
 autobins = false
-# Its own workspace (below): the one Phai License 1.0 of Studio, by path.
+# Its own workspace (below): the one Phai License 1.1 of Studio, by path.
 license-file = "../../LICENSE"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
 description = "Phai's own JavaScript engine, written from ECMA-262 only. Step จ0: the reader of code (lexer, parser for Script and Module, sloppy and strict, every early error) producing an AST with source positions"
