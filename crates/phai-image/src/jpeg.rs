@@ -527,15 +527,16 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
             for by in 0..c.bh {
                 for bx in 0..c.bw {
                     let blk = &c.coef[by * c.bw + bx];
-                    let mut f = [0f32; 64];
+                    let mut f = [0i64; 64];
                     for k in 0..64 {
-                        f[ZZ[k]] = (blk[ZZ[k]] * qt[k] as i32) as f32;
+                        // a real coefficient is far inside 2^20 (T.81 A.3.4: 8-bit samples need 11 bits
+                        // and a table step); a broken file's is held there, so the IDCT's sums stay in i64
+                        f[ZZ[k]] = (blk[ZZ[k]] as i64 * qt[k] as i64).clamp(-(1 << 20), 1 << 20);
                     }
                     let out = idct(&f);
                     for y in 0..8 {
-                        for x in 0..8 {
-                            plane[(by * 8 + y) * pw + bx * 8 + x] = (out[y * 8 + x] + 128.0).round().clamp(0.0, 255.0) as u8;
-                        }
+                        let at = (by * 8 + y) * pw + bx * 8;
+                        plane[at..at + 8].copy_from_slice(&out[y * 8..y * 8 + 8]);
                     }
                 }
             }
@@ -543,27 +544,52 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
         })
         .collect();
     let mut rgba = vec![255u8; w * h * 4];
-    // a component's sample at the picture's (x, y), its plane scaled by its sampling factors
-    // (centred siting, bilinear between samples: T.871 and the usual "fancy" upsampling)
-    let at_xy = |ci: usize, x: usize, y: usize| -> f32 {
-        let c = &comps[ci];
-        let (plane, pw, ph) = (&planes[ci].0, planes[ci].1, planes[ci].2);
-        if c.h == hmax && c.v == vmax {
-            return plane[y * pw + x] as f32;
-        }
-        let sx = ((x as f32 + 0.5) * c.h as f32 / hmax as f32 - 0.5).max(0.0);
-        let sy = ((y as f32 + 0.5) * c.v as f32 / vmax as f32 - 0.5).max(0.0);
-        let (x0, y0) = (sx.floor() as usize, sy.floor() as usize);
-        let (x1, y1) = ((x0 + 1).min(pw - 1), (y0 + 1).min(ph - 1));
-        let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
-        let s = |xx: usize, yy: usize| plane[yy * pw + xx] as f32;
-        (s(x0, y0) * (1.0 - fx) + s(x1, y0) * fx) * (1.0 - fy) + (s(x0, y1) * (1.0 - fx) + s(x1, y1) * fx) * fy
-    };
+    // A component's samples on one row of the picture, its plane scaled by its sampling factors
+    // (centred siting, bilinear between samples: T.871 and the usual "fancy" upsampling). Where a
+    // column's samples and weights fall is found once for the picture, where a row's once for
+    // the row: the same sums as sample by sample, in the same order.
+    let columns: Vec<Vec<(usize, usize, f32)>> = comps
+        .iter()
+        .enumerate()
+        .map(|(ci, c)| {
+            if c.h == hmax && c.v == vmax {
+                return Vec::new();
+            }
+            let pw = planes[ci].1;
+            (0..w)
+                .map(|x| {
+                    let sx = ((x as f32 + 0.5) * c.h as f32 / hmax as f32 - 0.5).max(0.0);
+                    let x0 = sx.floor() as usize;
+                    (x0, (x0 + 1).min(pw - 1), sx - x0 as f32)
+                })
+                .collect()
+        })
+        .collect();
+    let mut lines: Vec<Vec<f32>> = vec![vec![0f32; w]; comps.len()];
     for y in 0..h {
+        for (ci, line) in lines.iter_mut().enumerate() {
+            let c = &comps[ci];
+            let (plane, pw, ph) = (&planes[ci].0, planes[ci].1, planes[ci].2);
+            if c.h == hmax && c.v == vmax {
+                for (v, s) in line.iter_mut().zip(&plane[y * pw..y * pw + w]) {
+                    *v = *s as f32;
+                }
+                continue;
+            }
+            let sy = ((y as f32 + 0.5) * c.v as f32 / vmax as f32 - 0.5).max(0.0);
+            let y0 = sy.floor() as usize;
+            let y1 = (y0 + 1).min(ph - 1);
+            let fy = sy - y0 as f32;
+            let (r0, r1) = (&plane[y0 * pw..y0 * pw + pw], &plane[y1 * pw..y1 * pw + pw]);
+            for (v, &(x0, x1, fx)) in line.iter_mut().zip(&columns[ci]) {
+                *v = (r0[x0] as f32 * (1.0 - fx) + r0[x1] as f32 * fx) * (1.0 - fy) + (r1[x0] as f32 * (1.0 - fx) + r1[x1] as f32 * fx) * fy;
+            }
+        }
+        let at_xy = |ci: usize, x: usize, _y: usize| -> f32 { lines[ci][x] };
         for x in 0..w {
             let o = (y * w + x) * 4;
             if comps.len() == 1 {
-                let g = at_xy(0, x, y).round().clamp(0.0, 255.0) as u8;
+                let g = to_u8(at_xy(0, x, y));
                 rgba[o..o + 3].copy_from_slice(&[g, g, g]);
             } else if comps.len() == 4 {
                 // CMYK (Adobe: stored inverted, as Photoshop writes it) or YCCK (YCbCr made
@@ -575,7 +601,7 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                     v[1] = 255.0 - (yy - 0.344136 * cb - 0.714136 * cr);
                     v[2] = 255.0 - (yy + 1.772 * cb);
                 }
-                let c = v.map(|s| s.round().clamp(0.0, 255.0) as u32);
+                let c = v.map(|s| to_u8(s) as u32);
                 // inverted (Adobe): the stored value is how much of the colour is not there
                 let inv = adobe.is_some();
                 let ink = c.map(|s| if inv { 255 - s as u8 } else { s as u8 });
@@ -591,55 +617,93 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
             } else if rgb || adobe == Some(0) || (adobe.is_none() && comps.iter().map(|c| c.id).eq(*b"RGB")) {
                 // RGB as it is (Adobe transform 0, components named R, G, B, or a TIFF says so)
                 for i in 0..3 {
-                    rgba[o + i] = at_xy(i, x, y).round().clamp(0.0, 255.0) as u8;
+                    rgba[o + i] = to_u8(at_xy(i, x, y));
                 }
             } else {
                 let (yy, cb, cr) = (at_xy(0, x, y), at_xy(1, x, y) - 128.0, at_xy(2, x, y) - 128.0);
                 let r = yy + 1.402 * cr;
                 let g = yy - 0.344136 * cb - 0.714136 * cr;
                 let b = yy + 1.772 * cb;
-                rgba[o] = r.round().clamp(0.0, 255.0) as u8;
-                rgba[o + 1] = g.round().clamp(0.0, 255.0) as u8;
-                rgba[o + 2] = b.round().clamp(0.0, 255.0) as u8;
+                rgba[o] = to_u8(r);
+                rgba[o + 1] = to_u8(g);
+                rgba[o + 2] = to_u8(b);
             }
         }
     }
     Ok(Image { width: w, height: h, rgba })
 }
 
-/// The 8 x 8 inverse DCT (T.81 A.3.3), separable, in natural order.
-fn idct(f: &[f32; 64]) -> [f32; 64] {
-    static COS: std::sync::OnceLock<[[f32; 8]; 8]> = std::sync::OnceLock::new();
-    let c = COS.get_or_init(|| {
-        let mut t = [[0f32; 8]; 8];
-        for (x, row) in t.iter_mut().enumerate() {
-            for (u, v) in row.iter_mut().enumerate() {
-                let cu = if u == 0 { std::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
-                *v = cu * ((2 * x + 1) as f32 * u as f32 * std::f32::consts::PI / 16.0).cos() / 2.0;
+/// A sample rounded to the nearest and held to 0..=255 (a value half way goes up, as `round` for these
+/// values; `round` itself is a call into the C library on a baseline x86-64, a third of the colour
+/// step's time).
+#[inline]
+fn to_u8(v: f32) -> u8 {
+    (v.clamp(0.0, 255.0) + 0.5) as u8
+}
+
+/// The 8 x 8 inverse DCT (T.81 A.3.3), separable, in natural order: each 1-D transform by Loeffler,
+/// Ligtenberg and Moschytz's factorisation (12 multiplications), in integers with 13-bit cosines
+/// and 2 bits kept between the passes, within the accuracy IEEE 1180 asks of an IDCT; the samples
+/// level-shifted by 128 and clamped (T.81 A.3.1). In i64: a broken file's coefficients cannot
+/// overflow it.
+fn idct(f: &[i64; 64]) -> [u8; 64] {
+    const BITS: u32 = 13;
+    const PASS1: u32 = 2;
+    // cos and sin values of the factorisation times 2^13
+    const F0_298: i64 = 2446;
+    const F0_390: i64 = 3196;
+    const F0_541: i64 = 4433;
+    const F0_765: i64 = 6270;
+    const F0_899: i64 = 7373;
+    const F1_175: i64 = 9633;
+    const F1_501: i64 = 12299;
+    const F1_847: i64 = 15137;
+    const F1_961: i64 = 16069;
+    const F2_053: i64 = 16819;
+    const F2_562: i64 = 20995;
+    const F3_072: i64 = 25172;
+    let descale = |x: i64, n: u32| (x + (1 << (n - 1))) >> n;
+    // one 1-D transform of eight values `v`, scaled by 2^BITS, into eight outputs
+    let one = |v: [i64; 8]| -> [i64; 8] {
+        let z1 = (v[2] + v[6]) * F0_541;
+        let t2 = z1 - v[6] * F1_847;
+        let t3 = z1 + v[2] * F0_765;
+        let t0 = (v[0] + v[4]) << BITS;
+        let t1 = (v[0] - v[4]) << BITS;
+        let (e10, e13, e11, e12) = (t0 + t3, t0 - t3, t1 + t2, t1 - t2);
+        let (o0, o1, o2, o3) = (v[7], v[5], v[3], v[1]);
+        let (z1, z2, z3, z4) = (o0 + o3, o1 + o2, o0 + o2, o1 + o3);
+        let z5 = (z3 + z4) * F1_175;
+        let (z1, z2) = (z1 * -F0_899, z2 * -F2_562);
+        let (z3, z4) = (z3 * -F1_961 + z5, z4 * -F0_390 + z5);
+        let a0 = o0 * F0_298 + z1 + z3;
+        let a1 = o1 * F2_053 + z2 + z4;
+        let a2 = o2 * F3_072 + z2 + z3;
+        let a3 = o3 * F1_501 + z1 + z4;
+        [e10 + a3, e11 + a2, e12 + a1, e13 + a0, e13 - a0, e12 - a1, e11 - a2, e10 - a3]
+    };
+    // columns, 2 more bits kept; a column of only its DC (most of a photo's) is that value
+    let mut ws = [0i64; 64];
+    for c in 0..8 {
+        let col = [f[c], f[8 + c], f[16 + c], f[24 + c], f[32 + c], f[40 + c], f[48 + c], f[56 + c]];
+        if col[1..].iter().all(|v| *v == 0) {
+            for r in 0..8 {
+                ws[r * 8 + c] = col[0] << PASS1;
             }
+            continue;
         }
-        t
-    });
-    // Rows of zeros (most of a photo's high frequencies) are skipped: their products are zeros,
-    // which change no sum (a sum of only zeros may be -0 for +0, the same pixel once 128 is
-    // added), so the pixels are those of the whole sums, bit for bit.
-    let mut tmp = [0f32; 64];
-    let mut rows = [false; 8];
-    for y in 0..8 {
-        let row = &f[y * 8..y * 8 + 8];
-        let last = match row.iter().rposition(|v| *v != 0.0) {
-            Some(l) => l,
-            None => continue,
-        };
-        rows[y] = true;
-        for x in 0..8 {
-            tmp[y * 8 + x] = (0..=last).map(|u| c[x][u] * row[u]).sum();
+        let o = one(col);
+        for r in 0..8 {
+            ws[r * 8 + c] = descale(o[r], BITS - PASS1);
         }
     }
-    let mut out = [0f32; 64];
-    for x in 0..8 {
-        for y in 0..8 {
-            out[y * 8 + x] = (0..8).filter(|v| rows[*v]).map(|v| c[y][v] * tmp[v * 8 + x]).sum();
+    // rows, the factor 1/8 of the 2-D transform with the rest of the scale
+    let mut out = [0u8; 64];
+    for r in 0..8 {
+        let row: [i64; 8] = ws[r * 8..r * 8 + 8].try_into().unwrap_or([0; 8]);
+        let o = one(row);
+        for c in 0..8 {
+            out[r * 8 + c] = (descale(o[c], BITS + PASS1 + 3) + 128).clamp(0, 255) as u8;
         }
     }
     out
