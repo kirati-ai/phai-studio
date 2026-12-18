@@ -547,13 +547,21 @@ fn the_stream_gives_the_bytes_of_the_whole_in_any_pieces() {
             }
         }
     }
-    // a stream of nothing, and of a little
-    for d in [&b""[..], b"x", b"abcabcabcabc"] {
-        let mut z = Vec::new();
-        let mut s = Deflater::new(6);
-        s.write(d, &mut z);
-        s.finish(&mut z);
-        assert_eq!(inflate(&z, 100).unwrap().0, d);
+    // a stream of nothing, of a little, and short ones: the same bytes as the whole at once too
+    let short: Vec<u8> = (0..20_000u32).map(|i| (i * 7 % 251) as u8 ^ (i >> 9) as u8).collect();
+    for d in [&b""[..], b"x", b"abcabcabcabc", &short[..], &short[..1000]] {
+        for level in [0, 1, 6, 9] {
+            for step in [1usize, 333, 1 << 20] {
+                let mut z = Vec::new();
+                let mut s = Deflater::new(level);
+                for p in d.chunks(step) {
+                    s.write(p, &mut z);
+                }
+                s.finish(&mut z);
+                assert_eq!(inflate(&z, 1 << 20).unwrap().0, d);
+                assert!(z == deflate_level(d, level), "{} bytes, level {level}, pieces of {step}", d.len());
+            }
+        }
     }
 }
 

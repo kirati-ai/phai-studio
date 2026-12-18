@@ -147,44 +147,60 @@ impl Writer {
 /// get length 1 (the one counted and a neighbour), so every code a block writes is complete: some
 /// readers refuse an incomplete one.
 pub(crate) fn code_lengths(freq: &[u32], limit: u32, lens: &mut [u8]) {
+    // every list on the stack: a block asks for three codes, and a small stream is mostly blocks'
+    // fixed costs (no allocation here)
+    const MAXN: usize = 288;
+    const MAXL: usize = 15;
+    assert!(freq.len() <= MAXN && (1..=MAXL as u32).contains(&limit));
     lens.fill(0);
-    let mut leaves: Vec<(u64, usize)> = freq.iter().enumerate().filter(|(_, &f)| f > 0).map(|(s, &f)| (f as u64, s)).collect();
-    if leaves.len() < 2 {
-        let s = leaves.first().map_or(0, |l| l.1);
+    let mut leaves = [(0u64, 0usize); MAXN];
+    let mut n = 0;
+    for (s, &f) in freq.iter().enumerate() {
+        if f > 0 {
+            leaves[n] = (f as u64, s);
+            n += 1;
+        }
+    }
+    if n < 2 {
+        let s = if n == 1 { leaves[0].1 } else { 0 };
         lens[s] = 1;
         lens[if s == 0 { 1 } else { s - 1 }] = 1;
         return;
     }
+    let leaves = &mut leaves[..n];
     leaves.sort_unstable();
-    let n = leaves.len();
     debug_assert!(n <= 1 << limit);
-    // the lists, from the deepest level up: which items are leaves (true) or packages (false)
-    let mut kinds: Vec<Vec<bool>> = Vec::with_capacity(limit as usize);
-    kinds.push(vec![true; n]);
-    let mut weights: Vec<u64> = leaves.iter().map(|l| l.0).collect();
-    for _ in 1..limit {
-        let packages: Vec<u64> = weights.as_chunks::<2>().0.iter().map(|c| c[0] + c[1]).collect();
-        let mut merged = Vec::with_capacity(n + packages.len());
-        let mut kind = Vec::with_capacity(n + packages.len());
-        let (mut a, mut b) = (0, 0);
-        while a < n || b < packages.len() {
-            if b == packages.len() || (a < n && leaves[a].0 <= packages[b]) {
-                merged.push(leaves[a].0);
-                kind.push(true);
+    // the lists, from the deepest level up: which items are leaves (true) or packages (false); a
+    // list holds the n leaves and at most n - 1 packages
+    let mut kinds = [[false; 2 * MAXN]; MAXL];
+    kinds[0][..n].fill(true);
+    let (mut weights, mut merged) = ([0u64; 2 * MAXN], [0u64; 2 * MAXN]);
+    for (w, l) in weights.iter_mut().zip(leaves.iter()) {
+        *w = l.0;
+    }
+    let mut len = n;
+    for kind in kinds.iter_mut().take(limit as usize).skip(1) {
+        let packages = len / 2;
+        let (mut a, mut b, mut m) = (0, 0, 0);
+        while a < n || b < packages {
+            let pkg = if b < packages { weights[2 * b] + weights[2 * b + 1] } else { u64::MAX };
+            if b == packages || (a < n && leaves[a].0 <= pkg) {
+                merged[m] = leaves[a].0;
+                kind[m] = true;
                 a += 1;
             } else {
-                merged.push(packages[b]);
-                kind.push(false);
+                merged[m] = pkg;
                 b += 1;
             }
+            m += 1;
         }
-        weights = merged;
-        kinds.push(kind);
+        std::mem::swap(&mut weights, &mut merged);
+        len = m;
     }
     // the first 2n - 2 items of the top list; each leaf among them adds one to its length, each
     // package brings in two items of the list below
     let mut take = 2 * n - 2;
-    for kind in kinds.iter().rev() {
+    for kind in kinds[..limit as usize].iter().rev() {
         let leaves_in = kind[..take].iter().filter(|&&k| k).count();
         for l in &leaves[..leaves_in] {
             lens[l.1] += 1;
@@ -328,6 +344,54 @@ struct Scratch {
     all: Vec<u8>,
 }
 
+thread_local! {
+    /// The match finder's tables of the last stream this thread finished, kept for the next: a
+    /// page compressing many small bodies does not ask the system for (and zero) fresh pages each
+    /// time. Two at most (a stream's two), so at most 2 x 128 KiB stay per thread.
+    static TABLES: std::cell::RefCell<Vec<Vec<u32>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A table of `n` entries, every one 0: kept from an earlier stream when one is there (zeroed
+/// again: the output must not depend on what came before), else new.
+fn table(n: usize) -> Vec<u32> {
+    let kept = TABLES.with(|t| {
+        let mut t = t.borrow_mut();
+        let k = t.iter().position(|v| v.len() == n)?;
+        Some(t.swap_remove(k))
+    });
+    match kept {
+        Some(mut v) => {
+            v.fill(0);
+            v
+        }
+        None => vec![0; n],
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        let (head, prev) = (std::mem::take(&mut self.head), std::mem::take(&mut self.prev));
+        let _ = TABLES.try_with(|t| {
+            let mut t = t.borrow_mut();
+            for v in [head, prev] {
+                if !v.is_empty() && t.len() < 2 {
+                    t.push(v);
+                }
+            }
+        });
+    }
+}
+
+#[inline(always)]
+fn load4(d: &[u8], i: usize) -> u32 {
+    u32::from_le_bytes(d[i..i + 4].try_into().unwrap())
+}
+
+#[inline(always)]
+fn load3(d: &[u8], i: usize) -> u32 {
+    d[i] as u32 | (d[i + 1] as u32) << 8 | (d[i + 2] as u32) << 16
+}
+
 #[inline]
 fn match_len(d: &[u8], a: usize, b: usize, max: usize) -> usize {
     let mut l = 0;
@@ -356,8 +420,8 @@ impl Core {
         Core {
             level,
             p: params(level),
-            head: if tables { vec![0; 1 << bits] } else { vec![] },
-            prev: if tables { vec![0; slots] } else { vec![] },
+            head: if tables { table(1 << bits) } else { vec![] },
+            prev: if tables { table(slots) } else { vec![] },
             shift: 32 - bits,
             pmask: slots - 1,
             // a small input needs room for its own symbols only (one per byte at most)
@@ -407,6 +471,11 @@ impl Core {
         let mut chain = if have >= p.good { (p.chain >> 2).max(1) } else { p.chain };
         let mut cand = self.head[self.hash(d, i)];
         let mut last = 0usize;
+        // best is 2 or more here: the four bytes at best - 3 (from 0) take in the byte at best
+        let mut tail = best.saturating_sub(3);
+        let mut tail_ok = i + tail + 4 <= d.len();
+        let mut want = if tail_ok { load4(d, i + tail) } else { 0 };
+        let head3 = load3(d, i);
         loop {
             let dist = (at as u32).wrapping_sub(cand) as usize;
             // the chain must only go back in time (a slot of the ring may have been reused), and
@@ -415,13 +484,22 @@ impl Core {
                 break;
             }
             let c = i - dist;
-            if d[c + best] == d[i + best] {
+            // four bytes ending at the one to beat, then the first three (the hash may collide),
+            // before the whole is measured: most places in a chain fail one of them
+            // (the last few bytes of the input: the byte to beat alone)
+            let maybe = if tail_ok { load4(d, c + tail) == want && load3(d, c) == head3 } else { d[c + best] == d[i + best] };
+            if maybe {
                 let l = match_len(d, c, i, max);
                 if l > best {
                     best = l;
                     best_d = dist;
                     if l >= p.nice || l >= max {
                         break;
+                    }
+                    tail = best - 3;
+                    tail_ok = i + tail + 4 <= d.len();
+                    if tail_ok {
+                        want = load4(d, i + tail);
                     }
                 }
             }
@@ -662,11 +740,15 @@ pub fn deflate_level(data: &[u8], level: u32) -> Vec<u8> {
 const CAP: usize = RAW_MAX + MAX_MATCH + 64 + LOOK + (1 << 18);
 
 /// DEFLATE in pieces: give the input with [`Deflater::write`] as it comes, then
-/// [`Deflater::finish`]; the compressed bytes are appended to `out` as they are ready. About
-/// 512 KiB of input is kept, and 256 KiB of tables, however long the stream. The bytes are those
-/// [`deflate_level`] gives for the whole input at once (for inputs of 32 KiB or more).
+/// [`Deflater::finish`]; the compressed bytes are appended to `out` as they are ready. At most
+/// about 512 KiB of input is kept (the buffer grows with the input, so a short stream holds little),
+/// and 256 KiB of tables (less for a stream shorter than 32 KiB), however long the stream. The
+/// bytes are those [`deflate_level`] gives for the whole input at once, however it was cut.
 pub struct Deflater {
-    core: Core,
+    level: u32,
+    /// Made when the first block is written: a stream that ends before its buffer fills gets
+    /// tables sized for its length, as [`deflate_level`] does (a short stream zeroes little).
+    core: Option<Core>,
     buf: Vec<u8>,
     base: u64,
     w: Writer,
@@ -674,7 +756,7 @@ pub struct Deflater {
 
 impl Deflater {
     pub fn new(level: u32) -> Deflater {
-        Deflater { core: Core::new(level, None), buf: Vec::with_capacity(CAP), base: 0, w: Writer { out: Vec::new(), bit: 0, bits: 0 } }
+        Deflater { level, core: None, buf: Vec::new(), base: 0, w: Writer { out: Vec::new(), bit: 0, bits: 0 } }
     }
 
     /// Input bytes taken so far.
@@ -686,14 +768,21 @@ impl Deflater {
     pub fn write(&mut self, mut data: &[u8], out: &mut Vec<u8>) {
         while !data.is_empty() {
             if self.buf.len() == CAP {
-                self.core.run(&self.buf, self.base, false, &mut self.w);
+                let core = self.core.get_or_insert_with(|| Core::new(self.level, None));
+                core.run(&self.buf, self.base, false, &mut self.w);
                 // keep the window and the block being gathered; drop the rest
-                let at = (self.core.pos - self.base) as usize;
-                let from = at.saturating_sub(WINDOW).min((self.core.block_start - self.base) as usize);
+                let at = (core.pos - self.base) as usize;
+                let from = at.saturating_sub(WINDOW).min((core.block_start - self.base) as usize);
                 self.buf.drain(..from);
                 self.base += from as u64;
             }
             let k = (CAP - self.buf.len()).min(data.len());
+            // grow by doubling, never past CAP: a short stream keeps a short buffer
+            let need = self.buf.len() + k;
+            if need > self.buf.capacity() {
+                let to = need.max(self.buf.capacity() * 2).clamp(16 << 10, CAP);
+                self.buf.reserve_exact(to - self.buf.len());
+            }
             self.buf.extend_from_slice(&data[..k]);
             data = &data[k..];
         }
@@ -702,7 +791,9 @@ impl Deflater {
 
     /// The end of the input: the rest, and the last block, appended to `out`.
     pub fn finish(mut self, out: &mut Vec<u8>) {
-        self.core.run(&self.buf, self.base, true, &mut self.w);
+        let (level, len) = (self.level, self.buf.len());
+        let core = self.core.get_or_insert_with(|| Core::new(level, Some(len)));
+        core.run(&self.buf, self.base, true, &mut self.w);
         out.extend_from_slice(&self.w.finish());
     }
 }

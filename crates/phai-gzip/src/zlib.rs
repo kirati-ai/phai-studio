@@ -61,18 +61,24 @@ pub fn zlib(data: &[u8]) -> Vec<u8> {
     zlib_level(data, 6)
 }
 
-/// A zlib stream at `level` (0 stored ... 9 smallest); FLEVEL says roughly which.
-pub fn zlib_level(data: &[u8], level: u32) -> Vec<u8> {
+/// A zlib stream's two header bytes for `level`: deflate, a 32 KiB window, no dictionary, FLEVEL
+/// saying roughly which level, the check bits making it a multiple of 31.
+pub(crate) fn zlib_header(level: u32) -> [u8; 2] {
     let flevel = match level {
         0..=1 => 0u8,
         2..=5 => 1,
         6 => 2,
         _ => 3,
     };
-    let cmf = 0x78u8; // deflate, 32 KiB window
+    let cmf = 0x78u8;
     let mut flg = flevel << 6;
     flg += (31 - ((cmf as u16) << 8 | flg as u16) % 31) as u8 % 31;
-    let mut out = vec![cmf, flg];
+    [cmf, flg]
+}
+
+/// A zlib stream at `level` (0 stored ... 9 smallest); FLEVEL says roughly which.
+pub fn zlib_level(data: &[u8], level: u32) -> Vec<u8> {
+    let mut out = zlib_header(level).to_vec();
     out.extend(deflate_level(data, level));
     out.extend_from_slice(&adler32(data).to_be_bytes());
     out
