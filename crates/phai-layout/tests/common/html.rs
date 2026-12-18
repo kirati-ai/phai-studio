@@ -133,10 +133,27 @@ pub fn css(s: &Style) -> String {
     match s.display_box {
         DisplayBox::None => o.push_str("display:none;"),
         DisplayBox::Contents => o.push_str("display:contents;"),
-        DisplayBox::Normal => {
-            let _ = write!(o, "display:{outer} {inner};");
-        }
+        DisplayBox::Normal => match s.table_part {
+            TablePart::None => {
+                let _ = write!(o, "display:{outer} {inner};");
+            }
+            p => {
+                let _ = write!(o, "display:table-{};", kw(p));
+            }
+        },
     }
+    // The table properties (style_table.rs); a cell's or column's span is an attribute
+    // (`span_attrs`), as only HTML gives it.
+    let _ = write!(
+        o,
+        "table-layout:{};border-collapse:{};border-spacing:{} {};caption-side:{};empty-cells:{};",
+        kw(s.table_layout),
+        kw(s.border_collapse),
+        au(s.border_spacing.horizontal),
+        au(s.border_spacing.vertical),
+        kw(s.caption_side),
+        kw(s.empty_cells)
+    );
     let pos = kw(s.position);
     let float = kw(s.float);
     let clear = kw(s.clear);
@@ -153,7 +170,11 @@ pub fn css(s: &Style) -> String {
         size(s.max_height)
     );
     let _ = write!(o, "margin:{};padding:{};", sides(&s.margin, margin), sides(&s.padding, lp));
-    let _ = write!(o, "border-style:solid;border-color:transparent;border-width:{};", sides(&s.border_width, au));
+    let bstyle = match s.border_style {
+        Some(b) => sides(&b, kw),
+        None => "solid".into(),
+    };
+    let _ = write!(o, "border-style:{bstyle};border-color:transparent;border-width:{};", sides(&s.border_width, au));
     o.push_str(&writing_mode(s.writing_mode));
     let _ = write!(o, "overflow-x:{};overflow-y:{};", overflow(s.overflow_x), overflow(s.overflow_y));
     let ar = match (s.aspect_ratio.auto, s.aspect_ratio.ratio) {
@@ -464,12 +485,38 @@ fn box_html(tree: &BoxTree, id: NodeId, out: &mut String) {
             out.push_str("</span>");
         }
         NodeKind::Container => {
-            let _ = write!(out, "<div data-n=\"{}\" style=\"{}{}\">", id.0, css(tree.style(id)), no_strut_for_measured_text(tree, id));
+            let _ = write!(
+                out,
+                "<div data-n=\"{}\"{} style=\"{}{}\">",
+                id.0,
+                span_attrs(tree.style(id)),
+                css(tree.style(id)),
+                no_strut_for_measured_text(tree, id)
+            );
             children_html(tree, id, out);
             out.push_str("</div>");
         }
     }
 }
+
+/// A cell's `colspan` and `rowspan`, a column's `span`: only `<td>` and `<col>` take them, and
+/// the HTML parser drops those outside a table, so the box is a `<div>` with `data-` spans
+/// that `SPAN_SCRIPT` makes a `<td>` or `<col>` (with every attribute and child) once parsed.
+fn span_attrs(s: &Style) -> String {
+    match s.table_part {
+        TablePart::Cell if s.col_span > 1 || s.row_span != 1 => {
+            format!(" data-colspan=\"{}\" data-rowspan=\"{}\"", s.col_span.max(1), s.row_span)
+        }
+        TablePart::Column | TablePart::ColumnGroup if s.col_span > 1 => format!(" data-span=\"{}\"", s.col_span),
+        _ => String::new(),
+    }
+}
+
+const SPAN_SCRIPT: &str = "<script>for(const e of document.querySelectorAll('[data-colspan],[data-span]')){\
+const g=e.style.display==='table-column-group',t=document.createElement(e.dataset.span?(g?'colgroup':'col'):'td');\
+for(const a of e.attributes)t.setAttribute(a.name,a.value);\
+if(e.dataset.span)t.span=+e.dataset.span;else{t.colSpan=+e.dataset.colspan;t.rowSpan=+e.dataset.rowspan;}\
+while(e.firstChild)t.appendChild(e.firstChild);e.replaceWith(t);}</script>";
 
 /// The whole tree as a page: `root` is `<html>`.
 pub fn page(tree: &BoxTree, root: NodeId) -> String {
@@ -485,6 +532,9 @@ pub fn page(tree: &BoxTree, root: NodeId) -> String {
     let _ = write!(out, "{}\" style=\"{}\"><head><meta charset=\"utf-8\"><style>body{{display:contents}}</style></head><body>", root.0, root_css);
     if let NodeKind::Container = tree.kind(root) {
         children_html(tree, root, &mut out);
+    }
+    if out.contains(" data-colspan=") || out.contains(" data-span=") {
+        out.push_str(SPAN_SCRIPT);
     }
     out.push_str("</body></html>");
     out

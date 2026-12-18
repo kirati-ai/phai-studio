@@ -44,7 +44,7 @@ and the start of ล4 (block flow and margin collapsing).
   rowspans, the height distribution, vertical-align and baselines, `border-spacing`,
   collapsed borders with conflict resolution, `empty-cells` for painters, `visibility:
   collapse`, column boxes, positioned cells, intrinsic sizes; rows across breaks in
-  `fragment_break`). Not yet: repeated headers and footers on each page.
+  `fragment_break`, header and footer rows repeated on each page and in each column).
 - `fragment_break`: fragmentation (ล1, css-break-3/4 and css-multicol-1): a laid-out tree cut
   into pages or columns of any block sizes (`fragment_flow`, `layout_pages`); breaks between
   boxes, lines and rows (classes A, B, C), `break-before/after/inside` with avoid and forced

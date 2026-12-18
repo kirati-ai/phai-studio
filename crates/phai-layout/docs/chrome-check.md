@@ -273,6 +273,89 @@ already owns font data:
 This keeps the engine faithful to the text and lets each host match its world. No engine code
 changes.
 
+## Run of 2026-12-18: tables
+
+- Chrome 159.0.8154.107, headless, device scale factor 1.
+- `tests/common/html.rs` now writes the table display types (`display: table-row` and the
+  rest) and the table properties: `table-layout`, `border-collapse`, `border-spacing`,
+  `caption-side`, `empty-cells` and `border-style`.
+  - Only `<td>` and `<col>` take a span, and the HTML parser drops those outside a table. So a
+    spanning cell or column is written as a `<div>` with `data-` spans, and a script makes it a
+    `<td>` or `<col>` once the page is parsed.
+- The first pass matched 158 of 175 layouts. It found one engine difference, and that is fixed:
+  - In the collapsing border model, the table's left and right borders were half of the first
+    row's cells' borders (CSS 2.2 §17.6.2).
+  - css-tables-3 §3.7.1.1 takes half of the widest border on that edge, as Chrome does.
+- After the fix, 159 of 175 layouts match. The draft is marked "Not Ready For Implementation";
+  where it is explicit, the engine follows it.
+
+| Test file | Layouts | Same | Differ |
+|---|---:|---:|---:|
+| table_borders | 27 | 19 | 8 |
+| table_height | 47 | 42 | 5 |
+| table_more | 21 | 21 | 0 |
+| table_structure | 32 | 31 | 1 |
+| table_width | 48 | 46 | 2 |
+
+| Cause | Layouts | Who is right |
+|---|---:|---|
+| T1. a collapsed track's own box | 3 | Phai, by the spec's formula; see below |
+| T2. `border-spacing` in vertical writing modes | 1 | Phai (spec) |
+| T3. white space kept in an otherwise empty cell | 4 | not comparable |
+| T4. a rowspan's height over empty rows | 3 | the spec is silent; see the proposal |
+| T5. a table's extra height over its rows | 2 | Phai (spec) |
+| T6. margins between captions | 1 | Phai (spec) |
+| T7. fixed layout: col against cell widths, percentages over 100 % | 2 | Phai (the draft); CSS 2.2 and Chrome differ on the col |
+
+- **T1. A collapsed track's own box.**
+  - Every visible box matches. The difference is where the hidden column or row box (and a cell
+    in it) sits.
+  - §3.11 places each track at "the horizontal/vertical border-spacing times the amount of
+    previous visible columns/rows plus one", plus the visible tracks before it. That is 30 in
+    `a_collapsed_column_takes_no_room`, where Chrome puts it at 25.
+  - The size of a collapsed track's box is not specified ("We need a resolution on what
+    visibility:collapse does", issue #478). Chrome gives the box no height; Phai gives it the
+    rows it spans.
+- **T2. `border-spacing` in vertical writing modes.** §3.5.2.1 says "the first gives the
+  horizontal spacing and the second the vertical spacing". Phai keeps the two physical. Chrome
+  applies the first along the table's inline axis.
+- **T3. White space kept in an otherwise empty cell.** These are cases of
+  `white_space_kept_by_white_space_is_content`.
+  - Chrome lacks `white-space-collapse: preserve-breaks` (#4).
+  - With `pre-wrap`, a trailing space hangs (cause 7), and the width of a kept space in Ahem
+    differs from the stand-in's (#2, #3).
+  - A run that collapses away entirely has no fragment in Phai (#6).
+- **T4. A rowspan over empty rows.**
+  - §3.10.2 gives a spanning cell's height to its rows "by running the same algorithm as the
+    column measurement". That algorithm spreads the extra in proportion to the rows' heights,
+    or equally when they are all 0. Phai does this: 30, 30 and 30 for a 90px cell over three
+    rows of which two are empty.
+  - Chrome gives it all to the row the cell starts in, so the empty rows get none.
+  - §3.10.4 notes that browsers differ on empty tracks.
+- **T5. A table's extra height.** §3.10.5 gives each auto row "its reference size plus the
+  missing height divided by the number of auto rows" (and every row the same when none is
+  auto), so equal shares. Chrome shares it in proportion to the rows' heights.
+- **T6. Margins between captions.** §3.11 places a caption after "any necessary extra top
+  margin remaining after collapsing margins with the previous caption". Phai collapses them;
+  Chrome adds both.
+- **T7. Fixed layout.**
+  - §3.8.3 makes a column's width the largest of its `<col>`'s width and its first-row cells'
+    specified widths. CSS 2.2 §17.5.2.1 lets the `<col>` win, and so does Chrome.
+  - §3.8.3 caps a percentage at "100% minus the sum of the intrinsic percentage width of all
+    prior columns". So 60 % and 60 % become 60 % and 40 % before fixed layout scales them to
+    fit. Chrome scales 60:60.
+
+### Proposal: a rowspan's height goes first to the rows that are not empty (T4)
+
+- An empty row is one in which no cell starts.
+- HTML often has a `rowspan` reaching over `<tr></tr>` rows with nothing in them. Chrome leaves
+  those rows at 0 high. §3.10.4 says Edge and Firefox likewise keep extra height off empty
+  tracks when there are filled ones, though it says that of a table's extra height.
+- If the engine matched the browsers here, tables made for them would look the same. The cost
+  is a step the spec does not write.
+- The change would be small: in the rowspan pass, leave out empty spanned rows while any
+  spanned row has a cell starting in it.
+
 ## What it does not cover yet
 
 - Pages use Ahem (`PHAI_AHEM`, by default Servo's WPT copy). Its ascent and descent are those of

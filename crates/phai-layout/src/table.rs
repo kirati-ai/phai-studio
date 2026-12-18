@@ -784,11 +784,11 @@ fn edges_of<S: StyleSource>(style: &S, wm: WritingMode, origin: u8) -> LogicalSi
 }
 
 /// The used borders of the cells (half of each winning border, CSS 2.2 §17.6.2: "Borders are
-/// centered on the grid lines between the cells") and of the table: "The left border width of
-/// the table is half of the first cell's collapsed left border, and the right border width of
-/// the table is half of the last cell's collapsed right border" (of the first row); "The top
-/// border width of the table is equal to half of the maximum collapsed top border", the same
-/// at the bottom. Of a border's width, the box before the line takes the larger half.
+/// centered on the grid lines between the cells") and of the table: css-tables-3 §3.7.1.1,
+/// "set the table-root border-{…}-width to half the maximum width found during the
+/// harmonization processes for that border", on each side (CSS 2.2 took the left and right
+/// from the first row only; css-tables-3 changes it, as browsers do). Of a border's width,
+/// the box before the line takes the larger half.
 fn collapse_borders<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, m: &Model, wm: WritingMode) -> (Vec<LogicalSides<Au>>, LogicalSides<Au>) {
     let (nr, nc) = (m.rows.len(), m.ncols);
     let table_e = edges_of(tree.style(id), wm, 0);
@@ -930,7 +930,9 @@ fn collapse_borders<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, m: &Model, wm
         .collect();
     let top = (0..nc).map(|x| h[x].used()).max().unwrap_or(Au::ZERO);
     let bottom = (0..nc).map(|x| h[nr * nc + x].used()).max().unwrap_or(Au::ZERO);
-    let table = LogicalSides::new(upper(v[0].used()), lower(v[nc * nr].used()), upper(top), lower(bottom));
+    let start = (0..nr).map(|r| v[r].used()).max().unwrap_or(Au::ZERO);
+    let end = (0..nr).map(|r| v[nc * nr + r].used()).max().unwrap_or(Au::ZERO);
+    let table = LogicalSides::new(upper(start), lower(end), upper(top), lower(bottom));
     (cells, table)
 }
 

@@ -166,18 +166,19 @@ fn collapsed_mode_ignores_table_padding_and_spacing() {
 }
 
 #[test]
-fn collapsed_table_side_borders_come_from_the_first_row() {
-    // "The left border width of the table is half of the first cell's collapsed left border":
-    // 1, though the second row's cell has 5 on that side. The column is 30 wide (5 + 20 + 5).
+fn collapsed_table_side_borders_are_the_widest_on_their_edge() {
+    // css-tables-3 §3.7.1.1: "half the maximum width found during the harmonization processes
+    // for that border": 5, from the second row's 10 (CSS 2.2 took the first row's 1). The
+    // column is 30 wide (5 + 20 + 5); the table 5 + 30 + 5.
     let mut b = Tb::new(collapse(table()));
     let r0 = b.row(b.table);
     b.block_cell(r0, bw(cell(), 2), 20, 10);
     let r1 = b.row(b.table);
     let c = b.block_cell(r1, bw(cell(), 10), 20, 10);
     let l = b.lay();
-    assert_eq!(l.r(b.table).2, 32.0);
+    assert_eq!(l.r(b.table).2, 40.0);
     // Row 0: 1 + 10 + 5 (half of the 10 between the rows) = 16, under the table's 1.
-    assert_eq!(l.r(c), (1.0, 17.0, 30.0, 20.0));
+    assert_eq!(l.r(c), (5.0, 17.0, 30.0, 20.0));
 }
 
 #[test]

@@ -306,7 +306,10 @@ fn a_tall_header_is_not_repeated() {
 }
 
 #[test]
-fn headers_are_not_repeated_in_columns() {
+fn headers_are_repeated_in_columns() {
+    // css-tables-3 §11.2 requires it on pages and allows it in other fragmentainers; browsers
+    // repeat in columns too. A 10px header and four 30px rows in two columns balance at 70:
+    // the header and two rows in each.
     let mut t = T::root();
     let m = t.add(t.root, Style { width: Size::px(200), ..cols(2, 0) });
     let tb = t.add(m, Style { display_inner: DisplayInner::Table, width: Size::px(100), ..Style::default() });
@@ -314,10 +317,16 @@ fn headers_are_not_repeated_in_columns() {
     let r = t.add(g, Style { table_part: TablePart::Row, ..Style::default() });
     let c = t.add(r, Style { table_part: TablePart::Cell, ..Style::default() });
     img(&mut t, c, 20, 10);
+    let mut rows = Vec::new();
     for _ in 0..4 {
         let r = t.add(tb, Style { table_part: TablePart::Row, ..Style::default() });
         let c = t.add(r, Style { table_part: TablePart::Cell, ..Style::default() });
         img(&mut t, c, 20, 30);
+        rows.push(r);
     }
-    assert_eq!(all(&t.layout800(), g).len(), 1);
+    let l = t.layout800();
+    assert_eq!(l.r(m).3, 70.0);
+    let heads: Vec<(f64, f64)> = all(&l, g).into_iter().map(|r| (r.0, r.1)).collect();
+    assert_eq!(heads, vec![(0.0, 0.0), (100.0, 0.0)]);
+    assert_eq!(all(&l, rows[2]).into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), vec![(100.0, 10.0)]);
 }

@@ -285,9 +285,13 @@ fn a_changed_cell_is_laid_out_again() {
 
 #[test]
 fn a_thousand_rows_of_ten_columns() {
+    grows_linearly(1000, thousand_rows_of_ten_columns);
+}
+
+fn thousand_rows_of_ten_columns(n: usize) -> f64 {
     let mut b = Tb::new(spacing(table(), 2, 2));
     let mut last = None;
-    for i in 0..1000 {
+    for i in 0..n as i32 {
         let r = b.row(b.table);
         let mut spanned = false;
         for j in 0..10 {
@@ -304,52 +308,59 @@ fn a_thousand_rows_of_ten_columns() {
     let start = Instant::now();
     let l = b.lay();
     let took = start.elapsed();
-    assert!(took.as_secs_f64() < 2.0, "took {took:?}");
     let tr = l.r(b.table);
     // Max-content of column j: 36 + j; ten columns and eleven spacings.
     assert_eq!(tr.2, (0..10).map(|j| 36.0 + j as f64).sum::<f64>() + 22.0);
     // Rows of 10, 11, 12 in turn and 2 between.
-    let rows: f64 = (0..1000).map(|i| 10.0 + (i % 3) as f64).sum();
-    assert_eq!(tr.3, rows + 2.0 * 1001.0);
+    let rows: f64 = (0..n).map(|i| 10.0 + (i % 3) as f64).sum::<f64>();
+    assert_eq!(tr.3, rows + 2.0 * (n as f64 + 1.0));
     assert!(l.has(last.unwrap()));
-    // Again, with nothing changed: from the cache.
+    // Again, with nothing changed: from the cache, quicker than the first time.
     let start = Instant::now();
     b.t.layout800();
-    assert!(start.elapsed().as_secs_f64() < 2.0);
+    let again = start.elapsed();
+    assert!(again <= took, "{again:?} again, {took:?} the first time");
+    took.as_secs_f64()
 }
 
 #[test]
 fn a_thousand_columns_in_one_row_with_spans() {
-    let mut b = Tb::new(table());
-    let r0 = b.row(b.table);
-    for _ in 0..500 {
-        b.cell(r0, colspan(cell(), 2), 10, 40, 10);
-    }
-    let r1 = b.row(b.table);
-    for _ in 0..1000 {
-        b.cell(r1, cell(), 5, 10, 10);
-    }
-    let start = Instant::now();
-    let l = b.lay();
-    assert!(start.elapsed().as_secs_f64() < 2.0);
-    // A spanning cell's min-content (10) goes half to each column: the min-content sum, 5,000,
-    // is past the 800 available.
-    assert_eq!(l.r(b.table).2, 5000.0);
+    grows_linearly(1000, |n| {
+        let mut b = Tb::new(table());
+        let r0 = b.row(b.table);
+        for _ in 0..n / 2 {
+            b.cell(r0, colspan(cell(), 2), 10, 40, 10);
+        }
+        let r1 = b.row(b.table);
+        for _ in 0..n {
+            b.cell(r1, cell(), 5, 10, 10);
+        }
+        let start = Instant::now();
+        let l = b.lay();
+        let took = start.elapsed().as_secs_f64();
+        // A spanning cell's min-content (10) goes half to each column: the min-content sum
+        // (5,000 for a thousand) is past the 800 available.
+        assert_eq!(l.r(b.table).2, 5.0 * n as f64);
+        took
+    });
 }
 
 #[test]
 fn a_thousand_rows_aligned_at_the_top() {
     // Rows without baseline cells take their lowest cell's content bottom: one pass over the
     // cells, not one per row.
-    let mut b = Tb::new(table());
-    for _ in 0..1000 {
-        let r = b.row(b.table);
-        for _ in 0..10 {
-            b.cell(r, valign(cell(), VerticalAlign::Top), 5, 10, 10);
+    grows_linearly(1000, |n| {
+        let mut b = Tb::new(table());
+        for _ in 0..n {
+            let r = b.row(b.table);
+            for _ in 0..10 {
+                b.cell(r, valign(cell(), VerticalAlign::Top), 5, 10, 10);
+            }
         }
-    }
-    let start = Instant::now();
-    let l = b.lay();
-    assert!(start.elapsed().as_secs_f64() < 2.0);
-    assert_eq!(l.r(b.table), (0.0, 0.0, 100.0, 10000.0));
+        let start = Instant::now();
+        let l = b.lay();
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(l.r(b.table), (0.0, 0.0, 100.0, 10.0 * n as f64));
+        took
+    });
 }

@@ -31,8 +31,7 @@
 //! containing block is outside it are not mapped through its columns (the boxes are placed
 //! from the unbroken flow), and those whose containing block is the container go with its last
 //! stretch between spanners; `left`/`right`/`recto`/`verso` inside columns cut by pages;
-//! the extra size at a break counted against `min-height`; tables' headers repeated in columns
-//! (css-tables-3 allows it, pages only here).
+//! the extra size at a break counted against `min-height`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -781,7 +780,8 @@ impl<'t, S: StyleSource> Ctx<'t, S> {
         Ok(Plan::Split(Box::new(Split { start, bp_s, bp_e, clone, buckets: flow.buckets, content_end: flow.content_end, lv, clv })))
     }
 
-    /// The header and footer rows a table repeats when it is cut by pages (css-tables-3 §11.2):
+    /// The header and footer rows a table repeats when it is cut by pages or columns
+    /// (css-tables-3 §11.2, which requires it on pages; browsers do it in columns too):
     /// "user agents must repeat header rows and footer rows on each page spanned by a table if
     /// the page is the table's fragmentainer, if the header/footer has avoid 'break-inside'
     /// applied to it, if the height required to do so is inferior to two quarters of the page
@@ -789,7 +789,7 @@ impl<'t, S: StyleSource> Ctx<'t, S> {
     /// repeated groups are kept whole; one with a forced break inside is not repeated.
     fn table_repeat(&self, f: &Arc<Fragment>, k: usize, base: Level) -> Option<Repeat> {
         let style = self.tree.style(f.node);
-        if self.kind != BreakKind::Page || style.display_inner() != DisplayInner::Table || crate::table::part_of(style) != TablePart::None {
+        if style.display_inner() != DisplayInner::Table || crate::table::part_of(style) != TablePart::None {
             return None;
         }
         let units = self.units(f);
