@@ -630,11 +630,21 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
     let mut spread: Vec<[(usize, Vec<f32>); 2]> = comps.iter().map(|_| [(usize::MAX, vec![0f32; w]), (usize::MAX, vec![0f32; w])]).collect();
     // RGB as it is (Adobe transform 0, components named R, G, B, or a TIFF says so): decided once
     let as_rgb = rgb || adobe == Some(0) || (adobe.is_none() && comps.iter().map(|c| c.id).eq(*b"RGB"));
+    // YCbCr (JFIF), the common case, made straight from the planes' bytes and the kept spread rows,
+    // a row at a time, with no lines written between: Y at full size, Cb and Cr both at full size
+    // (4:4:4) or both smaller (4:2:0, 4:2:2...); the same sums, so the same bytes
+    let full = |c: &Component| c.h == hmax && c.v == vmax;
+    let fused = comps.len() == 3 && !as_rgb && full(&comps[0]) && full(&comps[1]) == full(&comps[2]);
+    // each smaller component's blend for this row: its two kept rows' places and fy
+    let mut blend = [(0usize, 0usize, 0f32); 3];
     for y in 0..h {
         for (ci, line) in lines.iter_mut().enumerate() {
             let c = &comps[ci];
             let (plane, pw, ph) = (&planes[ci].0, planes[ci].1, planes[ci].2);
             if c.h == hmax && c.v == vmax {
+                if fused {
+                    continue;
+                }
                 for (v, s) in line.iter_mut().zip(&plane[y * pw..y * pw + w]) {
                     *v = *s as f32;
                 }
@@ -664,18 +674,31 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
             }
             let a0 = if kept[0].0 == y0 { 0 } else { 1 };
             let a1 = if kept[0].0 == y1 { 0 } else { 1 };
+            if fused {
+                blend[ci] = (a0, a1, fy);
+                continue;
+            }
             for ((v, s0), s1) in line.iter_mut().zip(&kept[a0].1).zip(&kept[a1].1) {
                 *v = s0 * (1.0 - fy) + s1 * fy;
             }
         }
+        if fused {
+            let row = &mut rgba[y * w * 4..(y + 1) * w * 4];
+            let at = |ci: usize| &planes[ci].0[y * planes[ci].1..y * planes[ci].1 + w];
+            if full(&comps[1]) {
+                ycc_full(row, at(0), at(1), at(2));
+            } else {
+                let (b, r) = (blend[1], blend[2]);
+                let (sb, sr) = (&spread[1], &spread[2]);
+                ycc_blend(row, at(0), [&sb[b.0].1, &sb[b.1].1], b.2, [&sr[r.0].1, &sr[r.1].1], r.2);
+            }
+            continue;
+        }
         if comps.len() == 3 && !as_rgb {
             // YCbCr (JFIF), the common case, a row at a time
             let row = &mut rgba[y * w * 4..(y + 1) * w * 4];
-            for (((px, yy), cb), cr) in row.as_chunks_mut::<4>().0.iter_mut().zip(&lines[0]).zip(&lines[1]).zip(&lines[2]) {
-                let (yy, cb, cr) = (*yy, cb - 128.0, cr - 128.0);
-                px[0] = to_u8(yy + 1.402 * cr);
-                px[1] = to_u8(yy - 0.344136 * cb - 0.714136 * cr);
-                px[2] = to_u8(yy + 1.772 * cb);
+            for (((px, &yy), &cb), &cr) in row.as_chunks_mut::<4>().0.iter_mut().zip(&lines[0]).zip(&lines[1]).zip(&lines[2]) {
+                ycc(px, yy, cb, cr);
             }
             continue;
         }
@@ -751,6 +774,78 @@ fn spread_half(r: &[u8], columns: &[(usize, usize, f32)], out: &mut [f32]) {
         let (x0, x1, fx) = columns[x];
         out[x] = r[x0] as f32 * (1.0 - fx) + r[x1] as f32 * fx;
     }
+}
+
+/// A row of YCbCr (T.871 7) made RGB, Y, Cb and Cr each a row of the planes at full size (4:4:4).
+fn ycc_full(row: &mut [u8], y: &[u8], cb: &[u8], cr: &[u8]) {
+    let n = (row.len() / 4).min(y.len()).min(cb.len()).min(cr.len());
+    let (out, rest) = row[..n * 4].as_chunks_mut::<32>();
+    let ((y8, yr), (b8, br), (r8, rr)) = (y[..n].as_chunks::<8>(), cb[..n].as_chunks::<8>(), cr[..n].as_chunks::<8>());
+    for (((o, yy), b), r) in out.iter_mut().zip(y8).zip(b8).zip(r8) {
+        ycc8(o, yy.map(f32::from), b.map(f32::from), r.map(f32::from));
+    }
+    for (((px, &yy), &b), &r) in rest.as_chunks_mut::<4>().0.iter_mut().zip(yr).zip(br).zip(rr) {
+        ycc(px, yy as f32, b as f32, r as f32);
+    }
+}
+
+/// A row of YCbCr made RGB, Cb and Cr each blended from two spread plane rows by `fy` (the
+/// upsampling's outer sum, as the lines are made for the other cases).
+fn ycc_blend(row: &mut [u8], y: &[u8], cb: [&[f32]; 2], fb: f32, cr: [&[f32]; 2], fr: f32) {
+    let (gb, gr) = (1.0 - fb, 1.0 - fr);
+    let n = (row.len() / 4).min(y.len()).min(cb[0].len()).min(cb[1].len()).min(cr[0].len()).min(cr[1].len());
+    let (out, rest) = row[..n * 4].as_chunks_mut::<32>();
+    let (y8, yr) = y[..n].as_chunks::<8>();
+    let ((b0, b0r), (b1, b1r)) = (cb[0][..n].as_chunks::<8>(), cb[1][..n].as_chunks::<8>());
+    let ((r0, r0r), (r1, r1r)) = (cr[0][..n].as_chunks::<8>(), cr[1][..n].as_chunks::<8>());
+    let chroma = b0.iter().zip(b1).zip(r0.iter().zip(r1));
+    for ((o, yy), ((b0, b1), (r0, r1))) in out.iter_mut().zip(y8).zip(chroma) {
+        let b: [f32; 8] = std::array::from_fn(|k| b0[k] * gb + b1[k] * fb);
+        let r: [f32; 8] = std::array::from_fn(|k| r0[k] * gr + r1[k] * fr);
+        ycc8(o, yy.map(f32::from), b, r);
+    }
+    let chroma = b0r.iter().zip(b1r).zip(r0r.iter().zip(r1r));
+    for ((px, &yy), ((b0, b1), (r0, r1))) in rest.as_chunks_mut::<4>().0.iter_mut().zip(yr).zip(chroma) {
+        ycc(px, yy as f32, b0 * gb + b1 * fb, r0 * gr + r1 * fr);
+    }
+}
+
+/// Eight pixels of YCbCr made RGB, alpha 255: the same sums as [`ycc`], rounded by [`to_u8_lane`]
+/// so the compiler can do the eight side by side.
+#[inline(always)]
+fn ycc8(o: &mut [u8; 32], yy: [f32; 8], cb: [f32; 8], cr: [f32; 8]) {
+    let px: [u32; 8] = std::array::from_fn(|k| {
+        let (yy, cb, cr) = (yy[k], cb[k] - 128.0, cr[k] - 128.0);
+        to_u8_lane(yy + 1.402 * cr) | to_u8_lane(yy - 0.344136 * cb - 0.714136 * cr) << 8 | to_u8_lane(yy + 1.772 * cb) << 16 | 0xFF00_0000
+    });
+    for (q, p) in o.as_chunks_mut::<4>().0.iter_mut().zip(px) {
+        *q = p.to_le_bytes();
+    }
+}
+
+/// One pixel of YCbCr made RGB (T.871 7), alpha left as it is.
+#[inline(always)]
+fn ycc(px: &mut [u8; 4], yy: f32, cb: f32, cr: f32) {
+    let (cb, cr) = (cb - 128.0, cr - 128.0);
+    px[0] = to_u8(yy + 1.402 * cr);
+    px[1] = to_u8(yy - 0.344136 * cb - 0.714136 * cr);
+    px[2] = to_u8(yy + 1.772 * cb);
+}
+
+/// [`to_u8`] in steps that need no float-to-integer conversion (whose saturating form the compiler
+/// does one value at a time): the clamped sum plus 2^23 is rounded to the nearest integer by the
+/// addition itself, one taken off where that went up (so truncated, as `as` does), and the integer
+/// read from the low bits. The same byte as `to_u8` for every float (checked for all of them from
+/// -300 to 600, and by `to_u8_lane_is_to_u8`).
+#[inline(always)]
+#[allow(clippy::manual_clamp)] // clamp keeps a NaN; this must give 0 for it, as `to_u8`
+fn to_u8_lane(v: f32) -> u32 {
+    const BIG: f32 = 8_388_608.0;
+    // max and min (not clamp): a NaN, which no sample is, gives 0 as `to_u8` does
+    let c = v.max(0.0).min(255.0) + 0.5;
+    let r = c + BIG;
+    let r = if r - BIG > c { r - 1.0 } else { r };
+    r.to_bits() & 0xFF
 }
 
 /// A sample rounded to the nearest and held to 0..=255 (a value half way goes up, as `round` for these
@@ -879,6 +974,52 @@ idct_1d!(idct_1d_i64, i64);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn to_u8_lane_is_to_u8() {
+        // every 1/1024 from -300 to 600, each with its neighbours a float either side, and the ends
+        let mut vs = vec![f32::MIN, -0.0, 0.0, f32::MAX, f32::INFINITY, f32::NEG_INFINITY, 0.5, 254.5, 255.5];
+        for i in -300 * 1024..=600 * 1024 {
+            let v = i as f32 / 1024.0;
+            vs.extend([v, f32::from_bits(v.to_bits().wrapping_sub(1)), f32::from_bits(v.to_bits() + 1)]);
+        }
+        for v in vs {
+            assert_eq!(to_u8_lane(v), to_u8(v) as u32, "{v:e}");
+        }
+    }
+
+    #[test]
+    fn ycc_rows_are_ycc_pixel_by_pixel() {
+        // rows of every length about the eight a step takes, against `ycc` one pixel at a time
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as u8
+        };
+        for n in 0..40usize {
+            let bytes: [Vec<u8>; 3] = std::array::from_fn(|_| (0..n).map(|_| next()).collect());
+            // spread rows as `spread_half` makes them: sums of quarters
+            let spread: [Vec<f32>; 4] = std::array::from_fn(|_| (0..n).map(|_| next() as f32 * 0.75 + next() as f32 * 0.25).collect());
+            for fy in [0.0f32, 0.25, 0.75] {
+                let mut want = vec![255u8; n * 4];
+                let mut got = vec![0u8; n * 4];
+                for (x, px) in want.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let blend = |a: &[f32], b: &[f32]| a[x] * (1.0 - fy) + b[x] * fy;
+                    ycc(px, bytes[0][x] as f32, blend(&spread[0], &spread[1]), blend(&spread[2], &spread[3]));
+                }
+                got.fill(255);
+                ycc_blend(&mut got, &bytes[0], [&spread[0], &spread[1]], fy, [&spread[2], &spread[3]], fy);
+                assert_eq!(got, want, "blend n {n} fy {fy}");
+            }
+            let mut want = vec![255u8; n * 4];
+            for (x, px) in want.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                ycc(px, bytes[0][x] as f32, bytes[1][x] as f32, bytes[2][x] as f32);
+            }
+            let mut got = vec![255u8; n * 4];
+            ycc_full(&mut got, &bytes[0], &bytes[1], &bytes[2]);
+            assert_eq!(got, want, "full n {n}");
+        }
+    }
 
     #[test]
     fn spread_half_is_the_table_s_sums() {
