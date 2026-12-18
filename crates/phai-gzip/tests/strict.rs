@@ -108,3 +108,34 @@ fn the_web_platform_tests_vectors() {
         assert!(r.is_ok() && out.is_empty() && !trailing, "{format:?}: {r:?}");
     }
 }
+
+#[test]
+fn random_and_mangled_input_never_panics() {
+    // bytes of no format and valid streams with bytes changed, in random pieces: an error, a cut
+    // stream or an end, never a panic or a hang (`PHAI_FUZZ_ROUNDS` for more)
+    let rounds: usize = std::env::var("PHAI_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rnd = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let streams = streams();
+    for round in 0..rounds {
+        let (format, ref good) = streams[round % streams.len()];
+        let mut input = if round % 3 == 0 {
+            (0..rnd() % 300).map(|_| rnd() as u8).collect::<Vec<u8>>()
+        } else {
+            good[..good.len().min(2000)].to_vec()
+        };
+        for _ in 0..1 + rnd() % 4 {
+            if !input.is_empty() {
+                let i = (rnd() as usize) % input.len();
+                input[i] = rnd() as u8;
+            }
+        }
+        let step = 1 + (rnd() as usize) % 64;
+        let (_, _, _) = run(format, &input, step, &[]);
+    }
+}
