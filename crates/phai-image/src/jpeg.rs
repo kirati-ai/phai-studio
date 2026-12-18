@@ -575,6 +575,9 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
         })
         .collect();
     let mut lines: Vec<Vec<f32>> = vec![vec![0f32; w]; comps.len()];
+    // a plane row spread across the picture's width (the inner sums of the formula below), kept
+    // for the next picture rows that blend it: two a component, by the plane row they hold
+    let mut spread: Vec<[(usize, Vec<f32>); 2]> = comps.iter().map(|_| [(usize::MAX, vec![0f32; w]), (usize::MAX, vec![0f32; w])]).collect();
     // RGB as it is (Adobe transform 0, components named R, G, B, or a TIFF says so): decided once
     let as_rgb = rgb || adobe == Some(0) || (adobe.is_none() && comps.iter().map(|c| c.id).eq(*b"RGB"));
     for y in 0..h {
@@ -591,9 +594,24 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
             let y0 = sy.floor() as usize;
             let y1 = (y0 + 1).min(ph - 1);
             let fy = sy - y0 as f32;
-            let (r0, r1) = (&plane[y0 * pw..y0 * pw + pw], &plane[y1 * pw..y1 * pw + pw]);
-            for (v, &(x0, x1, fx)) in line.iter_mut().zip(&columns[ci]) {
-                *v = (r0[x0] as f32 * (1.0 - fx) + r0[x1] as f32 * fx) * (1.0 - fy) + (r1[x0] as f32 * (1.0 - fx) + r1[x1] as f32 * fx) * fy;
+            // (r0[x0] (1 - fx) + r0[x1] fx) (1 - fy) + (r1[x0] (1 - fx) + r1[x1] fx) fy, its two
+            // inner sums each the spread of a plane row, made once for every picture row it serves
+            let kept = &mut spread[ci];
+            for want in [y0, y1] {
+                if kept[0].0 != want && kept[1].0 != want {
+                    // the row not wanted now gives its place (rows only go down)
+                    let slot = if kept[0].0 == y0 || kept[0].0 == y1 { 1 } else { 0 };
+                    let r = &plane[want * pw..want * pw + pw];
+                    for (v, &(x0, x1, fx)) in kept[slot].1.iter_mut().zip(&columns[ci]) {
+                        *v = r[x0] as f32 * (1.0 - fx) + r[x1] as f32 * fx;
+                    }
+                    kept[slot].0 = want;
+                }
+            }
+            let a0 = if kept[0].0 == y0 { 0 } else { 1 };
+            let a1 = if kept[0].0 == y1 { 0 } else { 1 };
+            for ((v, s0), s1) in line.iter_mut().zip(&kept[a0].1).zip(&kept[a1].1) {
+                *v = s0 * (1.0 - fy) + s1 * fy;
             }
         }
         if comps.len() == 3 && !as_rgb {
@@ -703,6 +721,11 @@ fn idct(f: &[i64; 64]) -> [u8; 64] {
         let a3 = o3 * F1_501 + z1 + z4;
         [e10 + a3, e11 + a2, e12 + a1, e13 + a0, e13 - a0, e12 - a1, e11 - a2, e10 - a3]
     };
+    // a block of only its DC (a flat patch): every sample the value both passes give it, the
+    // transform of (d, 0, ...) being d << BITS in each of its eight outputs
+    if f[1..].iter().all(|v| *v == 0) {
+        return [(descale((f[0] << PASS1) << BITS, BITS + PASS1 + 3) + 128).clamp(0, 255) as u8; 64];
+    }
     // columns, 2 more bits kept; a column of only its DC (most of a photo's) is that value
     let mut ws = [0i64; 64];
     for c in 0..8 {
@@ -722,6 +745,12 @@ fn idct(f: &[i64; 64]) -> [u8; 64] {
     let mut out = [0u8; 64];
     for r in 0..8 {
         let row: [i64; 8] = ws[r * 8..r * 8 + 8].try_into().unwrap_or([0; 8]);
+        // a row of only its first value: eight outputs of row[0] << BITS, as `one` gives
+        if row[1..].iter().all(|v| *v == 0) {
+            let v = (descale(row[0] << BITS, BITS + PASS1 + 3) + 128).clamp(0, 255) as u8;
+            out[r * 8..r * 8 + 8].fill(v);
+            continue;
+        }
         let o = one(row);
         for c in 0..8 {
             out[r * 8 + c] = (descale(o[c], BITS + PASS1 + 3) + 128).clamp(0, 255) as u8;
