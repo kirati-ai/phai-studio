@@ -11,7 +11,7 @@
 
 use super::huffman::Huffman;
 use super::inflate::{would_block, Checkpoint, Input};
-use super::window::{copy_match, Window};
+use super::window::{copy_match_ring, Window};
 use super::zlib::to_io;
 use super::Error;
 use std::io::{self, Read};
@@ -910,8 +910,8 @@ impl<R: Read> BrotliReader<R> {
                         m.lit.next(inp)?;
                         let t = m.lit.cur as usize;
                         let total = win.origin + win.len as u64;
-                        let p1 = if total >= 1 { win.buf[win.len - 1] } else { 0 };
-                        let p2 = if total >= 2 { win.buf[win.len - 2] } else { 0 };
+                        let p1 = if total >= 1 { win.back(1) } else { 0 };
+                        let p2 = if total >= 2 { win.back(2) } else { 0 };
                         let tree = m.lit_map[64 * t + context(m.modes[t], p1, p2)] as usize;
                         let b = sym(inp, &m.lit_codes[tree])?;
                         win.buf[win.len] = b as u8;
@@ -993,7 +993,7 @@ impl<R: Read> BrotliReader<R> {
                         }
                         return Ok(false);
                     }
-                    copy_match(&mut win.buf, win.len, distance, n);
+                    copy_match_ring(&mut win.buf, win.ring, win.len, distance, n);
                     win.len += n;
                     *meta_left -= n as u32;
                     *step = if left as usize == n { Step::Command } else { Step::Copy { left: left - n as u32, distance } };

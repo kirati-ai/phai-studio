@@ -12,7 +12,7 @@
 //! block gives an error and none of its bytes.
 
 use super::inflate::{would_block, Input};
-use super::window::{copy_match, Window};
+use super::window::{copy_match_ring, Window};
 use super::xxhash::Xxh64;
 use super::zlib::to_io;
 use super::Error;
@@ -821,6 +821,7 @@ impl<R: Read> ZstdReader<R> {
         let frame_before = self.win.total() - self.frame_start;
         let window = self.window;
         let lits = &self.lits;
+        let ring = self.win.ring;
         let buf = &mut self.win.buf;
         let mut reps = self.reps;
         let mut o = at;
@@ -890,7 +891,7 @@ impl<R: Read> ZstdReader<R> {
             if offset > made || offset > window {
                 return bad("an offset before the start of the frame or the window");
             }
-            copy_match(buf, o, offset as usize, mlen);
+            copy_match_ring(buf, ring, o, offset as usize, mlen);
             o += mlen;
         }
         if b.pos != 0 {
