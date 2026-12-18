@@ -439,16 +439,34 @@ fn a_wide_caption_widens_the_table() {
 }
 
 #[test]
-fn margins_of_captions_collapse() {
+fn margins_of_captions_add_up() {
+    // Each caption keeps its margins (WPT css-tables/tentative/caption.html, as browsers): 5
+    // above the first, its 10 below and the second's 20 above, the grid after it.
     let mut b = Tb::new(table());
     let c1 = b.add(b.table, Style { margin: mv(5, 10), ..h(caption(), 10) });
     let c2 = b.add(b.table, Style { margin: mv(20, 0), ..h(caption(), 10) });
     let c = b.grid(b.table, &[&[(20, 50, 10)]]);
     let l = b.lay();
     assert_eq!(l.r(c1).1, 5.0);
-    assert_eq!(l.r(c2).1, 35.0);
-    assert_eq!(l.r(c[0][0]).1, 45.0);
-    assert_eq!(l.r(b.table).3, 55.0);
+    assert_eq!(l.r(c2).1, 45.0);
+    assert_eq!(l.r(c[0][0]).1, 55.0);
+    assert_eq!(l.r(b.table).3, 65.0);
+}
+
+#[test]
+fn margins_of_bottom_captions_add_up() {
+    // Two bottom captions with 20px margins under a 10px grid: at 30 and 80 (20 after the grid,
+    // 20 below the first and 20 above the second), and their last margin counted.
+    let mut b = Tb::new(table());
+    let c = b.grid(b.table, &[&[(20, 50, 10)]]);
+    let side = |s: Style| Style { caption_side: CaptionSide::Bottom, ..s };
+    let c1 = b.add(b.table, side(Style { margin: mv(20, 20), ..h(caption(), 10) }));
+    let c2 = b.add(b.table, side(Style { margin: mv(20, 20), ..h(caption(), 10) }));
+    let l = b.lay();
+    assert_eq!(l.r(c[0][0]).1, 0.0);
+    assert_eq!(l.r(c1).1, 30.0);
+    assert_eq!(l.r(c2).1, 80.0);
+    assert_eq!(l.r(b.table).3, 110.0);
 }
 
 #[test]

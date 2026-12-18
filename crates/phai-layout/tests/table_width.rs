@@ -376,10 +376,10 @@ fn fixed_mode_columns_come_from_cols() {
     let a = b.cell(r0, w(cell(), 200), 10, 10, 10);
     let c = b.cell(r0, cell(), 10, 10, 10);
     let l = b.lay();
-    // The col's width and the cell's: the larger (both are a column's measure).
-    assert_eq!(l.r(a).2, 200.0);
-    // Three columns: 100 left for two auto columns.
-    assert_eq!(l.r(c).2, 50.0);
+    // The col's width wins over the first row's cell (CSS 2.2 §17.5.2.1, as browsers).
+    assert_eq!(l.r(a).2, 50.0);
+    // Three columns: 250 left for two auto columns.
+    assert_eq!(l.r(c).2, 125.0);
 }
 
 #[test]
@@ -396,15 +396,38 @@ fn fixed_mode_percentages() {
 #[test]
 fn fixed_mode_scales_percentages_that_do_not_fit() {
     // "they are instead to be resolved relative to their percentage value such that the sum of
-    // columns width meets the assignable table width exactly". The second 60% is cut to 40%
-    // first (§4.6.3: no more than 100% in all), so 300 goes 60:40.
+    // columns width meets the assignable table width exactly": 300 goes 60:60, the
+    // percentages as they are (WPT css-tables/tentative/table-width-redistribution-fixed.html).
     let mut b = Tb::new(fixed(table(), 400));
     let r0 = b.row(b.table);
     let a = b.cell(r0, w(cell(), 100), 10, 10, 10);
     let c = b.cell(r0, wp(cell(), 60.0), 10, 10, 10);
     let d = b.cell(r0, wp(cell(), 60.0), 10, 10, 10);
     let l = b.lay();
-    assert_eq!((l.r(a).2, l.r(c).2, l.r(d).2), (100.0, 180.0, 120.0));
+    assert_eq!((l.r(a).2, l.r(c).2, l.r(d).2), (100.0, 150.0, 150.0));
+}
+
+#[test]
+fn fixed_mode_percentages_over_a_hundred_are_scaled() {
+    // 200 %, 300 % and 500 % in 100px: 20, 30 and 50 (WPT table-width-redistribution-fixed).
+    let mut b = Tb::new(fixed(table(), 100));
+    let r0 = b.row(b.table);
+    let cs: Vec<NodeId> = [200.0, 300.0, 500.0].iter().map(|&p| b.cell(r0, wp(cell(), p), 1, 1, 10)).collect();
+    let l = b.lay();
+    let ws: Vec<f64> = cs.iter().map(|&c| l.r(c).2).collect();
+    assert_eq!(ws, vec![20.0, 30.0, 50.0]);
+}
+
+#[test]
+fn fixed_mode_a_col_percentage_wins_over_the_cell() {
+    // A 25 % col and a 300px first-row cell: the col sets the column (100 of 400).
+    let mut b = Tb::new(fixed(table(), 400));
+    b.add(b.table, wp(col(), 25.0));
+    let r0 = b.row(b.table);
+    let a = b.cell(r0, w(cell(), 300), 10, 10, 10);
+    let c = b.cell(r0, cell(), 10, 10, 10);
+    let l = b.lay();
+    assert_eq!((l.r(a).2, l.r(c).2), (100.0, 300.0));
 }
 
 #[test]
@@ -447,4 +470,48 @@ fn fixed_mode_colspan_in_the_first_row() {
     assert_eq!(l.r(a).2, 200.0);
     assert_eq!(l.r(d).2, 100.0);
     assert_eq!(l.r(c).2, 100.0);
+}
+
+fn calc(s: Style, px_part: i32, pct: f32) -> Style {
+    Style { width: Size::Calc(Au::from_px(px_part), pct), ..s }
+}
+
+#[test]
+fn a_col_with_a_calc_of_length_and_percentage_is_auto() {
+    // WPT css-tables fixed-layout-calc-width-001 and auto-layout-calc-width-001: a col of
+    // calc(20% + 80px) in a 200px table, fixed or auto: two columns of 100.
+    for fixed_mode in [true, false] {
+        let mut b = Tb::new(if fixed_mode { fixed(table(), 200) } else { w(table(), 200) });
+        b.add(b.table, calc(col(), 80, 20.0));
+        let r0 = b.row(b.table);
+        let a = b.cell(r0, cell(), 0, 0, 10);
+        let c = b.cell(r0, cell(), 0, 0, 10);
+        let l = b.lay();
+        assert_eq!((l.r(a).2, l.r(c).2), (100.0, 100.0), "fixed: {fixed_mode}");
+    }
+}
+
+#[test]
+fn a_cell_with_a_calc_of_length_and_percentage_is_auto() {
+    // As browsers: calc(50px + 10%) beside a 100px cell and a 20 % one in 400: the rest, 220.
+    let mut b = Tb::new(fixed(table(), 400));
+    let r0 = b.row(b.table);
+    let a = b.cell(r0, calc(cell(), 50, 10.0), 0, 0, 10);
+    let c = b.cell(r0, w(cell(), 100), 0, 0, 10);
+    let d = b.cell(r0, wp(cell(), 20.0), 0, 0, 10);
+    let l = b.lay();
+    assert_eq!((l.r(a).2, l.r(c).2, l.r(d).2), (220.0, 100.0, 80.0));
+}
+
+#[test]
+fn a_calc_of_a_percentage_alone_is_that_percentage() {
+    // WPT css-tables calc-percent-plus-0px-fixed: calc(50% + 0px) is 50 %: 100 of 200, the two
+    // auto columns 50 each.
+    let mut b = Tb::new(fixed(table(), 200));
+    let r0 = b.row(b.table);
+    let a = b.cell(r0, calc(cell(), 0, 50.0), 0, 0, 10);
+    let c = b.cell(r0, cell(), 0, 0, 10);
+    let d = b.cell(r0, cell(), 0, 0, 10);
+    let l = b.lay();
+    assert_eq!((l.r(a).2, l.r(c).2, l.r(d).2), (100.0, 50.0, 50.0));
 }

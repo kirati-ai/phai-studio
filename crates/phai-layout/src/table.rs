@@ -24,15 +24,21 @@
 //! What browsers do beyond the text, done the same here: columns past the last cell that no
 //! `col` gives a width are left out (WPT css-tables column-track-merging.html); a percentage
 //! column grows the table's max-content width so that the percentage can be met; rowspans stop
-//! at the end of their row group.
+//! at the end of their row group. Where the draft and WPT's tests (css-tables/tentative, which
+//! the browsers meet) differ, WPT is followed, and where neither decides, the browsers: a
+//! rowspan's height and the table's extra height (by sections), `border-spacing` along the
+//! table's own axes, margins between captions, a fixed table's `col` width and percentages,
+//! `calc()` widths of a length and a percentage, collapsed tracks' spacing and boxes. Each is
+//! written where it is done; docs/chrome-check.md lists them with the draft's text.
 //!
 //! Fragmentation (css-tables-3 §8: rows as parallel flows, repeated headers and footers) is in
 //! fragment_break.rs. A positioned cell is laid out again at its final size, the containing
 //! block of its absolutely positioned boxes.
 //!
-//! TODO: `calc()` of a length and a percentage
-//! in fixed mode counted as two columns (counted as its percentage); collapsed borders of
-//! `border-image`.
+//! `border-image` takes no part here: it changes no size (it paints over the border area, its
+//! outset is ink overflow), and css-backgrounds-3 §6.1 has `border-image-source` apply to "All
+//! elements, except internal table elements when border-collapse is collapse", a rule for the
+//! host that paints.
 
 use std::sync::Arc;
 
@@ -449,6 +455,9 @@ struct GroupDef {
     node: Option<NodeId>,
     start: usize,
     end: usize,
+    /// A table-row-group (or the rows outside any group), not the table's header or footer:
+    /// the sections a table's extra height goes to.
+    body: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -483,7 +492,27 @@ fn span_of(v: u32) -> usize {
 }
 
 fn has_width<S: StyleSource>(style: &S, wm: WritingMode) -> bool {
-    !matches!(LogicalSizing::from_style(style, wm).inline, Size::Auto)
+    !matches!(track_sizing(style, wm).inline, Size::Auto)
+}
+
+/// A cell's, column's or column group's sizes as table layout takes their widths: a `calc()` of
+/// a length and a percentage is `auto` (WPT css-tables fixed-layout-calc-width-001 and
+/// auto-layout-calc-width-001, "Calc width on col is treated as auto", in fixed and auto
+/// tables; browsers do the same for cells), one with no length its percentage
+/// (calc-percent-plus-0px-fixed and -auto), one with no percentage its length. The draft
+/// does not say how such a width is measured.
+fn track_sizing<S: StyleSource>(style: &S, wm: WritingMode) -> LogicalSizing {
+    let one = |z: Size| match z {
+        Size::Calc(l, p) if l == Au::ZERO => Size::Percent(p),
+        Size::Calc(l, p) if p == 0.0 => Size::Length(l),
+        Size::Calc(..) => Size::Auto,
+        z => z,
+    };
+    let mut s = LogicalSizing::from_style(style, wm);
+    s.inline = one(s.inline);
+    s.min_inline = one(s.min_inline);
+    s.max_inline = one(s.max_inline);
+    s
 }
 
 /// The grid of a table: its captions, columns, row groups (in the order they are shown), rows
@@ -619,7 +648,8 @@ fn build<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, fixed: 
                 }
             }
         }
-        m.groups.push(GroupDef { node, start, end: m.rows.len() });
+        let body = node.is_none() || (node != header && node != footer);
+        m.groups.push(GroupDef { node, start, end: m.rows.len(), body });
     }
 
     // The HTML table processing model, rows of each group in turn: "the cells of the following
@@ -955,7 +985,7 @@ struct Measures {
 /// max('min-width', min('max-width', 'width'))." With their percentage contribution, and
 /// whether a length 'width' makes the column constrained.
 fn track_measure<S: StyleSource>(style: &S, wm: WritingMode) -> (f64, f64, f64, bool) {
-    let s = LogicalSizing::from_style(style, wm);
+    let s = track_sizing(style, wm);
     let len = |z: Size| match z {
         Size::Length(l) => Some(l.non_negative()),
         _ => None,
@@ -974,7 +1004,7 @@ fn track_measure<S: StyleSource>(style: &S, wm: WritingMode) -> (f64, f64, f64, 
 /// used for 'width', and an infinite percentage is used for 'max-width'."
 fn percentage_contribution(s: &LogicalSizing) -> f64 {
     let pc = |z: Size| match z {
-        Size::Percent(p) | Size::Calc(_, p) => Some((p as f64).max(0.0)),
+        Size::Percent(p) => Some((p as f64).max(0.0)),
         _ => None,
     };
     pc(s.inline).unwrap_or(0.0).min(pc(s.max_inline).unwrap_or(f64::INFINITY))
@@ -997,7 +1027,7 @@ fn cell_outer<S: StyleSource>(tree: &BoxTree<S>, c: NodeId, wm: WritingMode, bor
     // "cell intrinsic offsets": the cell's padding and its border (half the winning one in
     // collapsed-borders mode).
     let off = border.inline_sum() + pad.inline_sum();
-    let s = LogicalSizing::from_style(cs, wm);
+    let s = track_sizing(cs, wm);
     let bs = cs.box_sizing();
     let outer = |l: Au| to_border_box(l, off, bs);
     let w = match s.inline {
@@ -1068,6 +1098,9 @@ fn measure<S: StyleSource>(
     // "the width specified for the column: the outer min-content width of its corresponding
     // table-column, if any (and not auto); the outer min-content width of its corresponding
     // table-column-group, if any"
+    // Columns whose table-column or table-column-group gives a width (a length or a
+    // percentage).
+    let mut given = vec![false; n];
     for (c, d) in m.cols.iter().enumerate() {
         for node in [d.col, d.group.map(|g| m.col_groups[g].node)].into_iter().flatten() {
             let (a, b, p, len) = track_measure(tree.style(node), wm);
@@ -1075,6 +1108,7 @@ fn measure<S: StyleSource>(
             ms.max[c] = ms.max[c].max(b);
             ms.pct[c] = ms.pct[c].max(p);
             ms.constrained[c] |= len;
+            given[c] |= len || p > 0.0;
         }
     }
     for c in &m.cells {
@@ -1083,7 +1117,13 @@ fn measure<S: StyleSource>(
     // "For the purpose of measuring a column when laid out in fixed mode, only cells which
     // originate in the first row of the table (after reordering the header and footer) will be
     // considered, if any."
-    let considered: Vec<usize> = (0..m.cells.len()).filter(|&i| !fixed || m.cells[i].row == 0).collect();
+    // In fixed mode a column whose table-column or table-column-group gives a width takes that
+    // width, whatever the first row's cells say: the draft takes the largest of the two
+    // (§3.8.3); CSS 2.2 §17.5.2.1 ("A column element with a value other than 'auto' for the
+    // 'width' property sets the width for that column. Otherwise, a cell in the first row ...")
+    // and the browsers let the column win, and so does this (no WPT test decides it).
+    let considered: Vec<usize> =
+        (0..m.cells.len()).filter(|&i| !fixed || (m.cells[i].row == 0 && !(m.cells[i].cols == 1 && given[m.cells[i].col]))).collect();
     let mut outs = vec![CellOuter::default(); m.cells.len()];
     for &i in &considered {
         outs[i] = cell_outer(tree, m.cells[i].node, wm, cell_border[i], fixed, icb);
@@ -1182,11 +1222,15 @@ fn measure<S: StyleSource>(
     }
     // "the smaller of: the intrinsic percentage width of the column based on cells of span up
     // to N ...; 100% minus the sum of the intrinsic percentage width of all prior columns in the
-    // table"
-    let mut acc: f64 = 0.0;
-    for c in 0..n {
-        ms.pct[c] = ms.pct[c].min((100.0 - acc).max(0.0));
-        acc += ms.pct[c];
+    // table". Not in fixed mode: there percentages over 100 % are scaled to the assignable
+    // width as they are (`distribute_fixed`; WPT css-tables/tentative/
+    // table-width-redistribution-fixed.html: 200 %, 300 % and 500 % in 100px are 20, 30 and 50).
+    if !fixed {
+        let mut acc: f64 = 0.0;
+        for c in 0..n {
+            ms.pct[c] = ms.pct[c].min((100.0 - acc).max(0.0));
+            acc += ms.pct[c];
+        }
     }
     if fixed {
         // In fixed mode "the min-content width of percent-columns and auto-columns is
@@ -1404,13 +1448,11 @@ fn prepare<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, wm: WritingMode, pct_i
     let m = build(tree, id, wm, fixed);
     let collapse = style.border_collapse() == BorderCollapse::Collapse;
     let sp = style.border_spacing();
-    let (hs, vs) = if collapse {
-        (Au::ZERO, Au::ZERO)
-    } else if wm.is_horizontal() {
-        (sp.horizontal.non_negative(), sp.vertical.non_negative())
-    } else {
-        (sp.vertical.non_negative(), sp.horizontal.non_negative())
-    };
+    // `hs` goes between columns (the table's inline axis), `vs` between rows. The draft names
+    // the first value the horizontal spacing (§3.5.2.1); WPT css-writing-modes
+    // border-spacing-vrl-002 and -vlr-003..005 and the browsers apply the first along the
+    // table's inline axis whatever its writing mode, the second along its block axis.
+    let (hs, vs) = if collapse { (Au::ZERO, Au::ZERO) } else { (sp.horizontal.non_negative(), sp.vertical.non_negative()) };
     let bm = BoxModel::resolve(style, wm, pct_inline);
     let (cell_border, border, padding) = if collapse {
         // "The 'padding' of the table-root is ignored (as if it was set to 0px)."
@@ -1593,11 +1635,18 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
         .collect();
     let nvis_c = col_vis.iter().filter(|v| **v).count();
     let mut col_start = vec![Au::ZERO; nc];
+    // A collapsed column's box sits where the visible one before it ends, before the spacing
+    // after that one (where the next would start when it is the first): its place is not
+    // specified (css-tables-3 issue #478), and this is where browsers put it.
     let mut x = if nvis_c > 0 { p.hs } else { Au::ZERO };
+    let mut seen = false;
     for c in 0..nc {
-        col_start[c] = x;
         if col_vis[c] {
+            col_start[c] = x;
             x += widths[c] + p.hs;
+            seen = true;
+        } else {
+            col_start[c] = if seen { x - p.hs } else { x };
         }
     }
     let grid_inline = x;
@@ -1662,6 +1711,9 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
     let mut row_h = vec![Au::ZERO; nr];
     let mut row_pct = vec![0.0f64; nr];
     let mut auto_row = vec![true; nr];
+    // Rows with a fixed height (theirs or a cell's spanning only them): "constrained" when a
+    // rowspan's height is given out.
+    let mut fixed_row = vec![false; nr];
     // "The maximum distance between the top of the cell box and the baseline over all cells
     // that have 'vertical-align: baseline' is used to set the baseline of the row."
     let mut row_base: Vec<Option<Au>> = vec![None; nr];
@@ -1679,6 +1731,7 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
                 Size::Length(l) => {
                     row_h[r] = row_h[r].max(l.non_negative());
                     auto_row[r] = false;
+                    fixed_row[r] = true;
                 }
                 Size::Percent(v) | Size::Calc(_, v) => {
                     row_pct[r] = row_pct[r].max(v as f64);
@@ -1686,6 +1739,15 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
                 }
                 _ => {}
             }
+        }
+    }
+    // A row reaches at least down to its baseline, which a cell spanning it and the rows
+    // below sets too: a baseline-aligned cell with no line box has its baseline at its content's
+    // bottom, so its first row takes its height and the rows below none (as browsers do; the
+    // draft's row height counts only the cells spanning the row alone).
+    for r in 0..nr {
+        if let Some(b) = row_base[r] {
+            row_h[r] = row_h[r].max(b);
         }
     }
     let need_of = |i: usize, c: &CellDef, row_base: &[Option<Au>]| -> Au {
@@ -1709,40 +1771,91 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
         if runs[i].spec_h > Au::ZERO || runs[i].pct_h > 0.0 {
             auto_row[c.row] = false;
         }
+        if runs[i].spec_h > Au::ZERO {
+            fixed_row[c.row] = true;
+        }
         row_pct[c.row] = row_pct[c.row].max(runs[i].pct_h);
     }
     // "Since during row layout the specified heights of cells in the row were ignored and cells
     // that were spanning more than one row have not been sized correctly, their height will
-    // need to be eventually distributed to the set of rows they spanned. This is done by
-    // running the same algorithm as the column measurement": a row's min and max are its
-    // height, so a cell's extra goes to the rows it spans in proportion to their heights (all
-    // equal when they are all zero).
-    let mut multi: Vec<usize> = (0..m.cells.len()).filter(|&i| m.cells[i].rows > 1).collect();
-    multi.sort_by_key(|&i| m.cells[i].rows);
-    let mut k = 0;
-    while k < multi.len() {
-        let span = m.cells[multi[k]].rows;
-        let mut e = k;
-        while e < multi.len() && m.cells[multi[e]].rows == span {
-            e += 1;
-        }
-        let prev = row_h.clone();
-        for &i in &multi[k..e] {
-            let c = m.cells[i];
-            let range = c.row..c.row + c.rows;
-            let base: Au = prev[range.clone()].iter().copied().sum();
-            let extra = f(need_of(i, &c, &row_base) - base - p.vs * (span as i32 - 1));
-            if extra <= 0.0 {
-                continue;
-            }
-            let bsum = f(base);
-            let shares: Vec<f64> = range.clone().map(|j| if bsum > 0.0 { extra * f(prev[j]) / bsum } else { extra / span as f64 }).collect();
-            let inc = to_au(&shares);
-            for (k2, j) in range.enumerate() {
-                row_h[j] = row_h[j].max(prev[j] + inc[k2]);
+    // need to be eventually distributed to the set of rows they spanned" (§3.10.2; the draft
+    // does not say how, and notes that browsers differ). As WPT's
+    // css-tables/tentative/rowspan-height-redistribution.html and the browsers that pass it:
+    // - a cell enclosed in another's rows goes before it, else the higher one first, and of
+    //   cells over the same rows the taller first (`spans_in_order`);
+    // - a cell's missing height goes, evenly, to the rows it spans (after its first) in which
+    //   another spanning cell starts: they are likely to grow later;
+    // - else to the rows that are not empty (taller than 0) and not fixed, in proportion to
+    //   their heights; else to the fixed ones that are not empty, likewise; else, every row
+    //   being empty, all to the last.
+    // Percentage rows count as not fixed here: the table's height is not known yet.
+    let starts_span: Vec<bool> = {
+        let mut v = vec![false; nr];
+        for c in &m.cells {
+            if c.rows > 1 {
+                v[c.row] = true;
             }
         }
-        k = e;
+        v
+    };
+    for i in spans_in_order(&m.cells, |i| need_of(i, &m.cells[i], &row_base)) {
+        let c = m.cells[i];
+        let range = c.row..c.row + c.rows;
+        let base: Au = row_h[range.clone()].iter().copied().sum();
+        let extra = need_of(i, &c, &row_base) - base - p.vs * (c.rows as i32 - 1);
+        if extra <= Au::ZERO {
+            continue;
+        }
+        let pick = |keep: &dyn Fn(usize) -> bool| -> Vec<usize> { range.clone().filter(|&j| keep(j)).collect() };
+        let others = pick(&|j| j != c.row && starts_span[j]);
+        let (rows, even) = if !others.is_empty() {
+            (others, true)
+        } else {
+            let free = pick(&|j| !fixed_row[j] && row_h[j] > Au::ZERO);
+            if !free.is_empty() {
+                (free, false)
+            } else {
+                let fixed = pick(&|j| fixed_row[j] && row_h[j] > Au::ZERO);
+                if !fixed.is_empty() {
+                    (fixed, false)
+                } else {
+                    (vec![range.end - 1], true)
+                }
+            }
+        };
+        let total: f64 = rows.iter().map(|&j| f(row_h[j])).sum();
+        let shares: Vec<f64> =
+            rows.iter().map(|&j| if even || total <= 0.0 { f(extra) / rows.len() as f64 } else { f(extra) * f(row_h[j]) / total }).collect();
+        for (&j, inc) in rows.iter().zip(to_au(&shares)) {
+            row_h[j] += inc;
+        }
+    }
+
+    // A row group's height (a length) is a minimum for its rows and spacing between them, and
+    // so can make the table taller (WPT css-tables/tentative/tbody-height-redistribution.html
+    // and table-height-redistribution.html; the draft has no section heights). A percentage is
+    // of the table's height and is met below, only from the room the table has.
+    let group_size = |g: usize| -> (Option<Au>, f64) {
+        match m.groups[g].node.map(|n| LogicalSizing::from_style(tree.style(n), wm).block) {
+            Some(Size::Length(l)) => (Some(l.non_negative()), 0.0),
+            Some(Size::Percent(v)) => (None, v as f64),
+            Some(Size::Calc(l, v)) => (Some(l.non_negative()), v as f64),
+            _ => (None, 0.0),
+        }
+    };
+    let rows_of = |g: usize| m.groups[g].start..m.groups[g].end;
+    let inner_spacing = |g: usize| p.vs * (m.groups[g].end - m.groups[g].start).saturating_sub(1) as i32;
+    let kinds = RowKinds { pct: &row_pct, auto: &auto_row, fixed: &fixed_row };
+    for g in 0..m.groups.len() {
+        if let (Some(l), pct) = group_size(g) {
+            if pct == 0.0 && !rows_of(g).is_empty() {
+                let want = l - inner_spacing(g);
+                let have: Au = row_h[rows_of(g)].iter().copied().sum();
+                if want > have {
+                    grow_rows(&mut row_h, rows_of(g), want - have, f(l), &kinds);
+                }
+            }
+        }
     }
 
     // §4.8.1 "Computing the table height": "The height of a table is the sum of the row heights
@@ -1764,73 +1877,100 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
     let max_b = if keyword(sizing.max_block) { Au::MAX } else { bctx.maximum(sizing.max_block) };
     let wanted = clamp(spec_b.unwrap_or(bp_b), min_b, max_b);
     let grid_block = (rows_sum + spacing_b + bp_b).max(wanted);
-    // §4.8.5 "Distribution algorithm".
+    // §4.8.5 "Distribution algorithm", by sections as WPT css-tables/tentative/
+    // table-height-redistribution.html and tbody-height-redistribution.html (and the browsers)
+    // give the table's extra height: a section with a percentage height first grows to it (of
+    // the table's content height, only from the room there is: a percentage never makes the
+    // table taller); the rest goes to the table-row-groups (the header and footer only when
+    // there is no other section): those with an auto height first, else those with a length,
+    // else those with a percentage, each in proportion to its height or equally when all are
+    // empty. A section passes what it gains to its rows (`grow_rows`). The draft's weighted
+    // mean of base and reference heights is what this gives when every row is in one section.
     if nr > 0 {
-        let target = f((grid_block - bp_b - spacing_b).non_negative());
-        let base: Vec<f64> = row_h.iter().map(|h| f(*h)).collect();
-        // "Its reference size is the largest of its initial base height and its new base
-        // height (the one evaluated during the second layout pass, where percentages used in
-        // rowgroups/rows/cells' specified heights were resolved according to the table height".
-        let refs: Vec<f64> = (0..nr).map(|r| base[r].max(row_pct[r] / 100.0 * target)).collect();
-        let sum_base: f64 = base.iter().sum();
-        let sum_ref: f64 = refs.iter().sum();
-        let fin: Vec<f64> = if target <= sum_base {
-            base.clone()
-        } else if target <= sum_ref {
-            // "the final height assigned to each row will be the weighted mean of the base and
-            // the reference size that yields the correct total height"
-            let t = (target - sum_base) / (sum_ref - sum_base);
-            (0..nr).map(|r| base[r] + t * (refs[r] - base[r])).collect()
-        } else {
-            let extra = target - sum_ref;
-            let autos: Vec<usize> = (0..nr).filter(|&r| auto_row[r]).collect();
-            if !autos.is_empty() {
-                // "each non-auto-height row receives its reference height and auto-height rows
-                // receive their reference size plus some increment which is equal to the height
-                // missing to amount to the specified table height divided by the amount of such
-                // rows"
-                let mut v = refs.clone();
-                for &r in &autos {
-                    v[r] += extra / autos.len() as f64;
+        let target = grid_block - bp_b - spacing_b;
+        let table_content = f((grid_block - bp_b).non_negative());
+        let mut left = target - row_h.iter().copied().sum::<Au>();
+        let groups: Vec<usize> = (0..m.groups.len()).filter(|&g| !rows_of(g).is_empty()).collect();
+        let held = |row_h: &[Au], g: usize| -> Au { row_h[rows_of(g)].iter().copied().sum() };
+        for &g in &groups {
+            let pct = group_size(g).1;
+            if pct > 0.0 && left > Au::ZERO {
+                let size = Au((pct / 100.0 * table_content).round() as i32);
+                let want = size - inner_spacing(g) - held(&row_h, g);
+                let give = want.min(left);
+                if give > Au::ZERO {
+                    let reached = held(&row_h, g) + give + inner_spacing(g);
+                    grow_rows(&mut row_h, rows_of(g), give, f(reached), &kinds);
+                    left -= give;
                 }
-                v
-            } else {
-                // "Else, all rows receive their reference size plus some increment which is
-                // equal to the height missing ... divided by the amount of rows."
-                refs.iter().map(|x| x + extra / nr as f64).collect()
             }
-        };
-        let fin_au = to_au(&fin);
-        row_h = fin_au;
+        }
+        if left > Au::ZERO {
+            let bodies: Vec<usize> = groups.iter().copied().filter(|&g| m.groups[g].body).collect();
+            let takers = if bodies.is_empty() { groups.clone() } else { bodies };
+            let auto: Vec<usize> = takers.iter().copied().filter(|&g| group_size(g) == (None, 0.0)).collect();
+            let length: Vec<usize> = takers.iter().copied().filter(|&g| matches!(group_size(g), (Some(_), p) if p == 0.0)).collect();
+            let chosen = if !auto.is_empty() {
+                auto
+            } else if !length.is_empty() {
+                length
+            } else {
+                takers
+            };
+            let sizes: Vec<f64> = chosen.iter().map(|&g| f(held(&row_h, g))).collect();
+            let total: f64 = sizes.iter().sum();
+            let shares: Vec<f64> = sizes
+                .iter()
+                .map(|&h| if total > 0.0 { f(left) * h / total } else { f(left) / chosen.len() as f64 })
+                .collect();
+            for (&g, give) in chosen.iter().zip(to_au(&shares)) {
+                if give > Au::ZERO {
+                    let size = held(&row_h, g) + give + inner_spacing(g);
+                    grow_rows(&mut row_h, rows_of(g), give, f(size), &kinds);
+                }
+            }
+        }
     }
 
-    // Rows' places; collapsed rows take no room.
+    // Rows' places. A collapsed row takes its share of the table's height and is then taken
+    // out with it (WPT css-tables/visibility-collapse-row-004: three rows in a 150px table, one
+    // collapsed: 100 tall); one collapsed itself takes no spacing either
+    // (visibility-collapse-border-spacing-001); rows collapsed by their group keep their
+    // spacing, as browsers do (no WPT test decides). A collapsed row's box sits where the row
+    // before it ends, as a collapsed column's.
     let row_vis: Vec<bool> = (0..nr).map(|r| !collapsed(tree, m.rows[r].node) && !collapsed(tree, m.groups[m.rows[r].group].node)).collect();
-    let nvis_r = row_vis.iter().filter(|v| **v).count();
+    let row_spaced: Vec<bool> = (0..nr).map(|r| !collapsed(tree, m.rows[r].node)).collect();
+    let nvis_r = row_spaced.iter().filter(|v| **v).count();
     let mut row_y = vec![Au::ZERO; nr];
     let mut y = if nvis_r > 0 { p.vs } else { Au::ZERO };
+    let mut seen = false;
     for r in 0..nr {
-        row_y[r] = y;
-        if row_vis[r] {
-            y += row_h[r] + p.vs;
+        if row_spaced[r] {
+            row_y[r] = y;
+            y += if row_vis[r] { row_h[r] } else { Au::ZERO } + p.vs;
+            seen = true;
+        } else {
+            row_y[r] = if seen { y - p.vs } else { y };
         }
     }
     let grid_rows_block = y;
     let span_block = |s: usize, n: usize| -> Au {
-        let vis: Vec<usize> = (s..s + n).filter(|&r| row_vis[r]).collect();
+        let vis: Vec<usize> = (s..s + n).filter(|&r| row_spaced[r]).collect();
         if vis.is_empty() {
             Au::ZERO
         } else {
-            vis.iter().map(|&r| row_h[r]).sum::<Au>() + p.vs * (vis.len() as i32 - 1)
+            vis.iter().map(|&r| if row_vis[r] { row_h[r] } else { Au::ZERO }).sum::<Au>() + p.vs * (vis.len() as i32 - 1)
         }
     };
     let grid_bb = if nr > 0 { grid_rows_block + bp_b } else { grid_block };
     let grid_content_b = (grid_bb - bp_b).non_negative();
 
-    // Captions (§4.9): "The position of any table-caption having "top" as 'caption-side' ...
-    // top location is the sum of: the height reserved for previous top captions (including
-    // margins), if any; any necessary extra top margin remaining after collapsing margins with
-    // the previous caption, if any." Each laid out as a block in the table's width.
+    // Captions (§4.9), each laid out as a block in the table's width and stacked with its
+    // margins. The draft collapses the margins of captions next to each other ("any necessary
+    // extra top margin remaining after collapsing margins with the previous caption"); WPT
+    // css-tables/tentative/caption.html ("Caption margins": two captions with 20px margins at
+    // 20 and 90, the grid at 140) and the browsers add them, and so does this: a caption box
+    // is its own formatting context and its margins stay its own.
     let mut cap_space = ConstraintSpace::new(wm, table_inline, None, icb);
     cap_space.establishes_bfc = true;
     let mut caps: Vec<(NodeId, LayoutResult, bool)> = Vec::new();
@@ -1841,17 +1981,15 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
     let stack_caps = |top: bool| -> (Vec<(usize, Au)>, Au) {
         let mut placed = Vec::new();
         let mut cursor = Au::ZERO;
-        let mut pending = CollapsedMargin::ZERO;
         for (i, (_, r, t)) in caps.iter().enumerate() {
             if *t != top {
                 continue;
             }
-            let at = cursor + pending.adjoin(r.start_margin).resolve();
+            let at = cursor + r.start_margin.resolve();
             placed.push((i, at));
-            cursor = at + r.fragment.size_in(wm).block;
-            pending = r.end_margin;
+            cursor = at + r.fragment.size_in(wm).block + r.end_margin.resolve();
         }
-        (placed, cursor + pending.resolve())
+        (placed, cursor)
     };
     let (top_caps, cap_top) = stack_caps(true);
     let (bottom_caps, cap_bottom) = stack_caps(false);
@@ -1988,6 +2126,8 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
     // the rows).
     let rows_inner = if nvis_r > 0 { (grid_rows_block - p.vs * 2).non_negative() } else { Au::ZERO };
     let gy0 = if nvis_r > 0 { p.vs } else { Au::ZERO };
+    // A column box over collapsed columns only is 0 tall, as browsers make it.
+    let col_block = |s: usize, e: usize| if (s..e).any(|c| col_vis[c]) { rows_inner } else { Au::ZERO };
     let col_frags = |s: usize, e: usize, origin: LogicalVec| -> Vec<ChildFragment> {
         let mut out = Vec::new();
         let mut c = s;
@@ -2001,7 +2141,7 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
                 let at = LogicalVec::new(col_start[c] - origin.inline, gy0 - origin.block);
                 out.push(ChildFragment {
                     offset: at,
-                    fragment: Arc::new(empty_fragment(n, wm, LogicalSize::new(span_inline(c, end - c), rows_inner))),
+                    fragment: Arc::new(empty_fragment(n, wm, LogicalSize::new(span_inline(c, end - c), col_block(c, end)))),
                     margin: LogicalSides::all(Au::ZERO),
                     in_flow: true,
                 });
@@ -2018,7 +2158,7 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
         }
         let gs = if g.start < nc { col_start[g.start] } else { grid_inline };
         let origin = LogicalVec::new(gs, gy0);
-        let mut f = empty_fragment(g.node, wm, LogicalSize::new(if g.end > g.start { span_inline(g.start, g.end - g.start) } else { Au::ZERO }, rows_inner));
+        let mut f = empty_fragment(g.node, wm, LogicalSize::new(if g.end > g.start { span_inline(g.start, g.end - g.start) } else { Au::ZERO }, col_block(g.start, g.end)));
         f.children = col_frags(g.start, g.end, origin);
         children.push(ChildFragment { offset: grid_at(origin), fragment: Arc::new(f), margin: LogicalSides::all(Au::ZERO), in_flow: true });
         covered = covered.max(g.end);
@@ -2035,9 +2175,23 @@ pub(crate) fn layout_table<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space:
     let mut next_loose = 0;
     let mut loose = m.loose.clone();
     loose.sort_by_key(|&(_, r)| r);
-    for g in &m.groups {
-        let g_y = if g.start < nr { row_y[g.start] } else { rows_end };
-        let g_h = if g.end > g.start { span_block(g.start, g.end - g.start) } else { Au::ZERO };
+    // A table with sections but no rows: its height goes to its sections as it would to rows,
+    // the bodies first, equally (WPT css-tables/tentative/table-height-redistribution.html
+    // "single empty tbody": the tbody is as tall as the table).
+    let mut empty_h = vec![Au::ZERO; m.groups.len()];
+    if nr == 0 && !m.groups.is_empty() {
+        let bodies: Vec<usize> = (0..m.groups.len()).filter(|&g| m.groups[g].body).collect();
+        let takers: Vec<usize> = if bodies.is_empty() { (0..m.groups.len()).collect() } else { bodies };
+        let share = vec![f(grid_content_b) / takers.len() as f64; takers.len()];
+        for (&g, h) in takers.iter().zip(to_au(&share)) {
+            empty_h[g] = h;
+        }
+    }
+    let mut empty_y = Au::ZERO;
+    for (gi, g) in m.groups.iter().enumerate() {
+        let g_y = if g.start < nr { row_y[g.start] } else { rows_end + empty_y };
+        let g_h = if g.end > g.start { span_block(g.start, g.end - g.start) } else { empty_h[gi] };
+        empty_y += empty_h[gi];
         let g_origin = LogicalVec::new(gx0, g_y);
         let mut g_children: Vec<ChildFragment> = Vec::new();
         let mut g_found = FoundOutOfFlow::default();
@@ -2217,4 +2371,71 @@ fn push_caption<S: StyleSource>(
     if !tree.node(*n).out_of_flow.borrow().is_empty() {
         found.from_children.push((children.len() - 1, *n));
     }
+}
+
+/// What kind of height each row has: a percentage (of its section), auto (neither a length nor
+/// a percentage, its cells' included), a length.
+struct RowKinds<'a> {
+    pct: &'a [f64],
+    auto: &'a [bool],
+    fixed: &'a [bool],
+}
+
+/// Gives `extra` to the rows `rows` of a section `size` tall (WPT css-tables/tentative/
+/// tbody-height-redistribution.html, as browsers): rows with a percentage first grow to it, in
+/// order, as far as `extra` goes; the rest goes to the auto rows (an empty one too), else the
+/// rows with a length, else those with a percentage, else all, in proportion to their heights or
+/// equally when all are 0. Linear in the rows.
+fn grow_rows(row_h: &mut [Au], rows: std::ops::Range<usize>, extra: Au, size: f64, k: &RowKinds) {
+    let mut left = extra;
+    for r in rows.clone() {
+        if left <= Au::ZERO {
+            return;
+        }
+        if k.pct[r] > 0.0 {
+            let want = Au((k.pct[r] / 100.0 * size).round() as i32) - row_h[r];
+            let give = want.min(left);
+            if give > Au::ZERO {
+                row_h[r] += give;
+                left -= give;
+            }
+        }
+    }
+    if left <= Au::ZERO {
+        return;
+    }
+    let pick = |keep: &dyn Fn(usize) -> bool| -> Vec<usize> { rows.clone().filter(|&r| keep(r)).collect() };
+    let mut chosen = pick(&|r| k.auto[r]);
+    if chosen.is_empty() {
+        chosen = pick(&|r| k.fixed[r]);
+    }
+    if chosen.is_empty() {
+        chosen = pick(&|r| k.pct[r] > 0.0);
+    }
+    if chosen.is_empty() {
+        chosen = pick(&|_| true);
+    }
+    if chosen.is_empty() {
+        return;
+    }
+    let total: f64 = chosen.iter().map(|&r| f(row_h[r])).sum();
+    let shares: Vec<f64> =
+        chosen.iter().map(|&r| if total > 0.0 { f(left) * f(row_h[r]) / total } else { f(left) / chosen.len() as f64 }).collect();
+    for (&r, give) in chosen.iter().zip(to_au(&shares)) {
+        row_h[r] += give;
+    }
+}
+
+/// The cells spanning more than one row, in the order their heights are given to their rows
+/// (WPT css-tables/tentative/rowspan-height-redistribution.html): a cell whose rows lie within
+/// another's first, else the one starting higher; of cells over the same rows, the one that
+/// needs more first. Sorting by the row after the last (then the first row, later first) gives
+/// that: an enclosed cell ends no later and starts no earlier than the one around it.
+fn spans_in_order(cells: &[CellDef], need: impl Fn(usize) -> Au) -> Vec<usize> {
+    let mut v: Vec<(usize, usize, std::cmp::Reverse<usize>, std::cmp::Reverse<Au>)> = (0..cells.len())
+        .filter(|&i| cells[i].rows > 1)
+        .map(|i| (i, cells[i].row + cells[i].rows, std::cmp::Reverse(cells[i].row), std::cmp::Reverse(need(i))))
+        .collect();
+    v.sort_by(|a, b| (a.1, a.2, a.3).cmp(&(b.1, b.2, b.3)));
+    v.into_iter().map(|t| t.0).collect()
 }

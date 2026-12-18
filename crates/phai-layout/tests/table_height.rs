@@ -91,24 +91,40 @@ fn a_rowspan_cells_baseline_joins_its_first_row() {
 }
 
 #[test]
-fn a_rowspan_over_empty_rows_splits_equally() {
+fn a_rowspan_over_empty_rows_gives_its_height_to_the_last() {
+    // Every row it spans is empty: the last one takes it all (WPT css-tables/tentative/
+    // rowspan-height-redistribution.html, as browsers do).
+    let mut b = Tb::new(table());
+    let r0 = b.row(b.table);
+    b.block_cell(r0, valign(rowspan(cell(), 3), VerticalAlign::Top), 10, 90);
+    let r1 = b.row(b.table);
+    let r2 = b.row(b.table);
+    let l = b.lay();
+    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (0.0, 0.0, 90.0));
+}
+
+#[test]
+fn a_baseline_rowspan_with_no_line_takes_its_first_row_to_its_bottom() {
+    // Its baseline is its content's bottom (§17.5.3), and a row reaches down to its baseline:
+    // the first row is 90 tall and the empty rows below it none (as Chrome).
     let mut b = Tb::new(table());
     let r0 = b.row(b.table);
     b.block_cell(r0, rowspan(cell(), 3), 10, 90);
     let r1 = b.row(b.table);
     let r2 = b.row(b.table);
     let l = b.lay();
-    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (30.0, 30.0, 30.0));
+    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (90.0, 0.0, 0.0));
 }
 
 #[test]
 fn a_rowspan_counts_the_spacing_between_its_rows() {
+    // 50 over two empty rows 10 apart: the last row takes the 40 left.
     let mut b = Tb::new(spacing(table(), 0, 10));
     let r0 = b.row(b.table);
-    let s = b.block_cell(r0, rowspan(cell(), 2), 10, 50);
+    let s = b.block_cell(r0, valign(rowspan(cell(), 2), VerticalAlign::Top), 10, 50);
     let r1 = b.row(b.table);
     let l = b.lay();
-    assert_eq!((l.r(r0).3, l.r(r1).3), (20.0, 20.0));
+    assert_eq!((l.r(r0).3, l.r(r1).3), (0.0, 40.0));
     assert_eq!(l.r(s).3, 50.0);
 }
 
@@ -124,22 +140,85 @@ fn a_short_rowspan_takes_its_rows_height() {
 }
 
 #[test]
-fn nested_rowspans_are_taken_shortest_first() {
+fn nested_rowspans_are_taken_inner_first() {
+    // The span of 2 lies within the span of 3: it goes first, its 60 to the last of its empty
+    // rows; then the span of 3 needs 60 more, which goes to the only row that is not empty.
     let mut b = Tb::new(table());
     let r0 = b.row(b.table);
-    b.block_cell(r0, rowspan(cell(), 3), 10, 120);
-    b.block_cell(r0, rowspan(cell(), 2), 10, 60);
+    b.block_cell(r0, valign(rowspan(cell(), 3), VerticalAlign::Top), 10, 120);
+    b.block_cell(r0, valign(rowspan(cell(), 2), VerticalAlign::Top), 10, 60);
     let r1 = b.row(b.table);
     let r2 = b.row(b.table);
     let l = b.lay();
-    // span 2 first: 30 and 30; then span 3: 60 more by 30:30:0.
-    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (60.0, 60.0, 0.0));
+    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (0.0, 120.0, 0.0));
 }
 
 #[test]
-fn a_table_height_grows_auto_rows_equally() {
-    // "auto-height rows receive their reference size plus some increment which is equal to the
-    // height missing ... divided by the amount of such rows"
+fn a_rowspan_grows_rows_where_another_rowspan_starts() {
+    // A 50 tall cell over four empty rows, a second rowspan starting in the last of them: that
+    // row is likely to grow, and takes the 50; the second cell's 100 then goes to it too, the
+    // only row it spans that is not empty (WPT "First row wins").
+    let mut b = Tb::new(table());
+    let r0 = b.row(b.table);
+    b.block_cell(r0, valign(rowspan(cell(), 4), VerticalAlign::Top), 10, 50);
+    b.block_cell(r0, cell(), 10, 0);
+    let r1 = b.row(b.table);
+    let r2 = b.row(b.table);
+    let r3 = b.row(b.table);
+    b.block_cell(r3, cell(), 10, 0);
+    b.block_cell(r3, valign(rowspan(cell(), 3), VerticalAlign::Top), 10, 100);
+    let r4 = b.row(b.table);
+    let r5 = b.row(b.table);
+    let l = b.lay();
+    let hs: Vec<f64> = [r0, r1, r2, r3, r4, r5].iter().map(|&r| l.r(r).3).collect();
+    assert_eq!(hs, vec![0.0, 0.0, 0.0, 100.0, 0.0, 0.0]);
+}
+
+#[test]
+fn a_rowspan_leaves_fixed_rows_while_others_can_grow() {
+    // A 30px row and an auto row of 20: the auto row takes all of the 50 more.
+    let mut b = Tb::new(table());
+    let r0 = b.add(b.table, h(row(), 30));
+    b.block_cell(r0, valign(rowspan(cell(), 2), VerticalAlign::Top), 10, 100);
+    b.block_cell(r0, cell(), 10, 10);
+    let r1 = b.row(b.table);
+    b.block_cell(r1, cell(), 10, 20);
+    let l = b.lay();
+    assert_eq!((l.r(r0).3, l.r(r1).3), (30.0, 70.0));
+}
+
+#[test]
+fn a_rowspan_over_fixed_rows_only_grows_them_by_their_heights() {
+    // Rows of 20, 20 and 40 px: 100 makes them 25, 25 and 50.
+    let mut b = Tb::new(table());
+    let rows: Vec<NodeId> = [20, 20, 40].iter().map(|&px| b.add(b.table, h(row(), px))).collect();
+    b.block_cell(rows[0], valign(rowspan(cell(), 3), VerticalAlign::Top), 10, 100);
+    for &r in &rows {
+        b.block_cell(r, cell(), 10, 5);
+    }
+    let l = b.lay();
+    let hs: Vec<f64> = rows.iter().map(|&r| l.r(r).3).collect();
+    assert_eq!(hs, vec![25.0, 25.0, 50.0]);
+}
+
+#[test]
+fn an_empty_row_takes_nothing_from_a_rowspan_beside_full_ones() {
+    // Rows of 20, nothing and 20: the 100 tall cell's 60 more goes to the two full rows.
+    let mut b = Tb::new(table());
+    let r0 = b.row(b.table);
+    b.block_cell(r0, valign(rowspan(cell(), 3), VerticalAlign::Top), 10, 100);
+    b.block_cell(r0, cell(), 10, 20);
+    let r1 = b.row(b.table);
+    let r2 = b.row(b.table);
+    b.block_cell(r2, cell(), 10, 20);
+    let l = b.lay();
+    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (50.0, 0.0, 50.0));
+}
+
+#[test]
+fn a_table_height_grows_auto_rows_by_their_heights() {
+    // The 40 more goes to the auto rows, 10 and 30 tall, in proportion (WPT css-tables/
+    // tentative/tbody-height-redistribution.html, as browsers); the 20px row keeps its height.
     let mut b = Tb::new(h(table(), 100));
     let r0 = b.add(b.table, h(row(), 20));
     b.block_cell(r0, cell(), 10, 10);
@@ -148,16 +227,18 @@ fn a_table_height_grows_auto_rows_equally() {
     let r2 = b.row(b.table);
     b.block_cell(r2, cell(), 10, 30);
     let l = b.lay();
-    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (20.0, 30.0, 50.0));
+    assert_eq!((l.r(r0).3, l.r(r1).3, l.r(r2).3), (20.0, 20.0, 60.0));
 }
 
 #[test]
-fn a_table_height_grows_all_rows_when_none_is_auto() {
+fn a_table_height_grows_rows_with_lengths_by_their_heights_when_none_is_auto() {
+    // 20 and 40: the 40 more goes 1:2, as Chrome.
     let mut b = Tb::new(h(table(), 100));
     let r0 = b.add(b.table, h(row(), 20));
     let r1 = b.add(b.table, h(row(), 40));
     let l = b.lay();
-    assert_eq!((l.r(r0).3, l.r(r1).3), (40.0, 60.0));
+    let (a, c) = (l.r(r0).3, l.r(r1).3);
+    assert!((a - 100.0 / 3.0).abs() < 0.05 && (a + c - 100.0).abs() < 0.01, "{a} {c}");
 }
 
 #[test]
@@ -193,6 +274,136 @@ fn percentage_rows_share_by_weighted_mean() {
     let l = b.lay();
     // 100 * 75% = 75 as the reference: base 20, references 85; t = 80 / 65 > 1, past both.
     assert_eq!((l.r(r0).3, l.r(r1).3), (75.0, 25.0));
+}
+
+/// The heights of `nodes` in a table 100 tall, its children made by `make`.
+fn heights(make: impl FnOnce(&mut Tb) -> Vec<NodeId>) -> Vec<f64> {
+    let mut b = Tb::new(h(table(), 100));
+    let nodes = make(&mut b);
+    let l = b.lay();
+    nodes.iter().map(|&n| l.r(n).3).collect()
+}
+
+fn section(b: &mut Tb, s: Style, cells: &[i32]) -> NodeId {
+    let g = b.add(b.table, s);
+    for &px in cells {
+        let r = b.row(g);
+        b.block_cell(r, cell(), 10, px);
+    }
+    g
+}
+
+fn pct(s: Style, v: f32) -> Style {
+    Style { height: Size::percent(v), ..s }
+}
+
+#[test]
+fn the_tables_extra_height_goes_to_its_bodies_not_its_header_or_footer() {
+    // WPT css-tables/tentative/table-height-redistribution.html "thead with td", "tfoot with td".
+    let hs = heights(|b| vec![section(b, thead(), &[20]), section(b, tbody(), &[0]), section(b, tfoot(), &[10])]);
+    assert_eq!(hs, vec![20.0, 70.0, 10.0]);
+}
+
+#[test]
+fn a_header_and_footer_alone_share_the_extra_height() {
+    // With no other section they take it, in proportion to their heights (as Chrome).
+    let hs = heights(|b| vec![section(b, thead(), &[20]), section(b, tfoot(), &[20])]);
+    assert_eq!(hs, vec![50.0, 50.0]);
+}
+
+#[test]
+fn two_bodies_share_the_extra_height() {
+    // "2 tbody": 50 and 50.
+    // "single empty tbody": a body with no rows takes it too.
+    assert_eq!(heights(|b| vec![section(b, tbody(), &[])]), vec![100.0]);
+    let hs = heights(|b| {
+        let g0 = b.add(b.table, tbody());
+        b.row(g0);
+        let g1 = b.add(b.table, tbody());
+        b.row(g1);
+        vec![g0, g1]
+    });
+    assert_eq!(hs, vec![50.0, 50.0]);
+}
+
+#[test]
+fn an_auto_body_takes_the_extra_before_one_with_a_height() {
+    // "2 tbody, 40px, auto" and "40%, auto": 40 and 60; "40%, 40px": 40 and 60.
+    assert_eq!(heights(|b| vec![section(b, h(tbody(), 40), &[10]), section(b, tbody(), &[10])]), vec![40.0, 60.0]);
+    assert_eq!(heights(|b| vec![section(b, pct(tbody(), 40.0), &[10]), section(b, tbody(), &[10])]), vec![40.0, 60.0]);
+    assert_eq!(heights(|b| vec![section(b, pct(tbody(), 40.0), &[10]), section(b, h(tbody(), 40), &[10])]), vec![40.0, 60.0]);
+}
+
+#[test]
+fn percentage_bodies_reach_their_share_then_grow_by_it() {
+    // 50% and 30% of 100, the 20 left in proportion: 62.5 and 37.5 (as Chrome).
+    assert_eq!(heights(|b| vec![section(b, pct(tbody(), 50.0), &[5]), section(b, pct(tbody(), 30.0), &[5])]), vec![62.5, 37.5]);
+}
+
+#[test]
+fn a_percentage_never_makes_the_table_taller() {
+    // "tbody has percentage height > table", "tr has percentage height > table": 100.
+    let mut b = Tb::new(h(table(), 100));
+    let g = section(&mut b, pct(tbody(), 200.0), &[5]);
+    let l = b.lay();
+    assert_eq!((l.r(b.table).3, l.r(g).3), (100.0, 100.0));
+    let mut b = Tb::new(h(table(), 100));
+    let g = b.add(b.table, tbody());
+    let r = b.add(g, pct(row(), 200.0));
+    b.block_cell(r, cell(), 10, 5);
+    let l = b.lay();
+    assert_eq!((l.r(b.table).3, l.r(g).3, l.r(r).3), (100.0, 100.0, 100.0));
+}
+
+#[test]
+fn a_body_height_can_make_the_table_taller() {
+    // "tbody has fixed height > table": 200.
+    let mut b = Tb::new(h(table(), 100));
+    let g = section(&mut b, h(tbody(), 200), &[5]);
+    let l = b.lay();
+    assert_eq!((l.r(b.table).3, l.r(g).3), (200.0, 200.0));
+}
+
+/// The heights of the rows of a tbody `size` tall in an auto table; each row is (its height:
+/// None auto, Some(px) or a negative percentage; its cell's content height).
+fn rows_in_body(size: i32, rows: &[(Option<i32>, i32)]) -> Vec<f64> {
+    let mut b = Tb::new(table());
+    let g = b.add(b.table, h(tbody(), size));
+    let ids: Vec<NodeId> = rows
+        .iter()
+        .map(|&(hh, px)| {
+            let s = match hh {
+                None => row(),
+                Some(v) if v < 0 => pct(row(), -v as f32),
+                Some(v) => h(row(), v),
+            };
+            let r = b.add(g, s);
+            b.block_cell(r, cell(), 10, px);
+            r
+        })
+        .collect();
+    let l = b.lay();
+    ids.iter().map(|&r| l.r(r).3).collect()
+}
+
+#[test]
+fn a_body_height_goes_to_its_rows() {
+    // WPT css-tables/tentative/tbody-height-redistribution.html.
+    // "three": auto rows of 10 and 30 in 100: 25 and 75.
+    assert_eq!(rows_in_body(100, &[(None, 10), (None, 30)]), vec![25.0, 75.0]);
+    // "four": a 10px row and an auto one: 10 and 90.
+    assert_eq!(rows_in_body(100, &[(Some(10), 0), (None, 5)]), vec![10.0, 90.0]);
+    // "five": 25 %, 50 % and auto: 25, 50, 25.
+    assert_eq!(rows_in_body(100, &[(Some(-25), 5), (Some(-50), 5), (None, 5)]), vec![25.0, 50.0, 25.0]);
+    // "seven": 20px, 30px and two auto rows: 20, 30, 25, 25.
+    assert_eq!(rows_in_body(100, &[(Some(20), 5), (Some(30), 5), (None, 5), (None, 5)]), vec![20.0, 30.0, 25.0, 25.0]);
+    // "eight", "eightplus": an empty auto row still takes it all from the rows with lengths.
+    assert_eq!(rows_in_body(100, &[(Some(20), 5), (Some(30), 5), (None, 0)]), vec![20.0, 30.0, 50.0]);
+    assert_eq!(rows_in_body(100, &[(None, 0), (Some(20), 5), (Some(30), 5)]), vec![50.0, 20.0, 30.0]);
+    // "ten": a 0px row stays 0; the two empty auto rows share 50.
+    assert_eq!(rows_in_body(50, &[(Some(0), 0), (None, 0), (None, 0)]), vec![0.0, 25.0, 25.0]);
+    // "six": a row taller than its body makes the body taller.
+    assert_eq!(rows_in_body(100, &[(Some(125), 5)]), vec![125.0]);
 }
 
 #[test]

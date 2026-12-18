@@ -20,16 +20,18 @@ fn separate_borders_keep_each_cells_own() {
 }
 
 #[test]
-fn border_spacing_vertical_writing_mode_swaps_its_axes() {
-    // border-spacing is physical: horizontal 10 is the block axis of a vertical table.
+fn border_spacing_follows_the_tables_axes() {
+    // The first value goes along the table's inline axis, the second along its block axis
+    // (WPT css-writing-modes border-spacing-vlr-003: in a vertical table the first is vertical):
+    // 10 above and below the cell, 2 left and right.
     let v = |s: Style| Style { writing_mode: VLR, ..s };
     let mut b = Tb::new(v(spacing(table(), 10, 2)));
     let r = b.add(b.table, v(row()));
     let c = b.add(r, v(cell()));
     b.add(c, v(Style { width: Size::px(20), height: Size::px(30), ..Style::default() }));
     let l = b.lay();
-    assert_eq!(l.r(b.table), (0.0, 0.0, 40.0, 34.0));
-    assert_eq!(l.r(c), (10.0, 2.0, 20.0, 30.0));
+    assert_eq!(l.r(b.table), (0.0, 0.0, 24.0, 50.0));
+    assert_eq!(l.r(c), (2.0, 10.0, 20.0, 30.0));
 }
 
 #[test]
@@ -297,6 +299,76 @@ fn a_cell_spanning_a_collapsed_column_is_narrower() {
     b.block_cell(r1, cell(), 30, 10);
     let l = b.lay();
     assert_eq!(l.r(s).2, 20.0);
+}
+
+#[test]
+fn a_collapsed_tracks_box_sits_where_the_track_before_it_ends() {
+    // Its place is not specified (css-tables-3 issue #478); browsers put it at the end of the
+    // visible track before it, before the spacing, and a column box there is 0 tall.
+    let mut b = Tb::new(spacing(table(), 5, 5));
+    b.add(b.table, col());
+    let cc = b.add(b.table, collapse_v(col()));
+    let r0 = b.row(b.table);
+    b.block_cell(r0, cell(), 20, 10);
+    b.block_cell(r0, cell(), 30, 10);
+    let r1 = b.add(b.table, collapse_v(row()));
+    b.block_cell(r1, cell(), 20, 10);
+    let l = b.lay();
+    assert_eq!(l.r(cc), (25.0, 5.0, 0.0, 0.0));
+    assert_eq!(l.r(r1).1, 15.0);
+    assert_eq!(l.r(b.table), (0.0, 0.0, 30.0, 20.0));
+}
+
+#[test]
+fn a_collapsed_first_track_sits_where_the_next_starts() {
+    let mut b = Tb::new(spacing(table(), 5, 5));
+    let cc = b.add(b.table, collapse_v(col()));
+    b.add(b.table, col());
+    let r0 = b.add(b.table, collapse_v(row()));
+    b.block_cell(r0, cell(), 20, 10);
+    b.block_cell(r0, cell(), 30, 10);
+    let r1 = b.row(b.table);
+    b.block_cell(r1, cell(), 20, 10);
+    let c = b.block_cell(r1, cell(), 30, 10);
+    let l = b.lay();
+    assert_eq!(l.r(cc), (5.0, 5.0, 0.0, 0.0));
+    assert_eq!(l.r(r0), (5.0, 5.0, 30.0, 0.0));
+    assert_eq!(l.r(c), (5.0, 5.0, 30.0, 10.0));
+    assert_eq!(l.r(b.table), (0.0, 0.0, 40.0, 20.0));
+}
+
+#[test]
+fn rows_of_a_collapsed_group_keep_their_spacing() {
+    // As browsers: a collapsed row takes no spacing (WPT visibility-collapse-border-spacing-001),
+    // a row in a collapsed group keeps it.
+    let mut b = Tb::new(spacing(table(), 5, 5));
+    let g = b.add(b.table, collapse_v(tbody()));
+    let r0 = b.row(g);
+    b.block_cell(r0, cell(), 20, 10);
+    let g2 = b.add(b.table, tbody());
+    let r1 = b.row(g2);
+    b.block_cell(r1, cell(), 20, 10);
+    let l = b.lay();
+    assert_eq!(l.r(g), (5.0, 5.0, 20.0, 0.0));
+    assert_eq!(l.r(g2), (5.0, 10.0, 20.0, 10.0));
+    assert_eq!(l.r(b.table).3, 25.0);
+}
+
+#[test]
+fn a_collapsed_row_takes_its_share_of_the_tables_height_away() {
+    // WPT css-tables/visibility-collapse-row-004: three rows in a 150px table, the middle one
+    // collapsed: the table is 100 tall (and as wide as the collapsed row's cell needs).
+    let mut b = Tb::new(h(table(), 150));
+    let rows: Vec<NodeId> = (0..3)
+        .map(|i| {
+            let r = b.add(b.table, if i == 1 { collapse_v(row()) } else { row() });
+            b.block_cell(r, cell(), if i == 1 { 100 } else { 50 }, 10);
+            r
+        })
+        .collect();
+    let l = b.lay();
+    assert_eq!((l.r(rows[0]).3, l.r(rows[1]).3, l.r(rows[2]).3), (50.0, 0.0, 50.0));
+    assert_eq!((l.r(b.table).2, l.r(b.table).3), (100.0, 100.0));
 }
 
 #[test]

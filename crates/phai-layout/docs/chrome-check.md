@@ -286,75 +286,93 @@ changes.
   - In the collapsing border model, the table's left and right borders were half of the first
     row's cells' borders (CSS 2.2 §17.6.2).
   - css-tables-3 §3.7.1.1 takes half of the widest border on that edge, as Chrome does.
-- After the fix, 159 of 175 layouts match. The draft is marked "Not Ready For Implementation";
-  where it is explicit, the engine follows it.
+- After the fix, 159 of 175 layouts matched. The 16 left were then settled: where a WPT test
+  decides, the engine follows WPT; where none does, it follows Chrome. The draft is marked "Not
+  Ready For Implementation", so the draft's text is noted beside each change.
+- WPT's css-tables tentative tests agree with Chrome 159 throughout: every expectation of
+  rowspan-height-redistribution (74), caption (29), column-widths (50),
+  table-width-redistribution-fixed (93), tbody-height-redistribution (30) and
+  table-height-redistribution (73) is met.
+- Second pass (the table tests now hold the WPT cases too): 201 of 207 layouts match.
 
 | Test file | Layouts | Same | Differ |
 |---|---:|---:|---:|
-| table_borders | 27 | 19 | 8 |
-| table_height | 47 | 42 | 5 |
-| table_more | 21 | 21 | 0 |
-| table_structure | 32 | 31 | 1 |
-| table_width | 48 | 46 | 2 |
+| table_borders | 31 | 25 | 6 |
+| table_height | 71 | 71 | 0 |
+| table_more | 22 | 22 | 0 |
+| table_structure | 33 | 33 | 0 |
+| table_width | 50 | 50 | 0 |
 
-| Cause | Layouts | Who is right |
-|---|---:|---|
-| T1. a collapsed track's own box | 3 | Phai, by the spec's formula; see below |
-| T2. `border-spacing` in vertical writing modes | 1 | Phai (spec) |
-| T3. white space kept in an otherwise empty cell | 4 | not comparable |
-| T4. a rowspan's height over empty rows | 3 | the spec is silent; see the proposal |
-| T5. a table's extra height over its rows | 2 | Phai (spec) |
-| T6. margins between captions | 1 | Phai (spec) |
-| T7. fixed layout: col against cell widths, percentages over 100 % | 2 | Phai (the draft); CSS 2.2 and Chrome differ on the col |
+| Cause | Decided by | Now |
+|---|---|---|
+| T1. collapsed tracks | WPT (spacing, height), Chrome (box places) | same, but 2 not comparable |
+| T2. `border-spacing` in vertical writing modes | WPT | same |
+| T3. white space kept in an otherwise empty cell | — | 4 not comparable |
+| T4. a rowspan's height | WPT | same |
+| T5. a table's extra height | WPT | same |
+| T6. margins between captions | WPT | same |
+| T7. fixed layout: col against cell widths, percentages over 100 % | WPT, Chrome (the col) | same |
 
-- **T1. A collapsed track's own box.**
-  - Every visible box matches. The difference is where the hidden column or row box (and a cell
-    in it) sits.
-  - §3.11 places each track at "the horizontal/vertical border-spacing times the amount of
-    previous visible columns/rows plus one", plus the visible tracks before it. That is 30 in
-    `a_collapsed_column_takes_no_room`, where Chrome puts it at 25.
-  - The size of a collapsed track's box is not specified ("We need a resolution on what
-    visibility:collapse does", issue #478). Chrome gives the box no height; Phai gives it the
-    rows it spans.
-- **T2. `border-spacing` in vertical writing modes.** §3.5.2.1 says "the first gives the
-  horizontal spacing and the second the vertical spacing". Phai keeps the two physical. Chrome
-  applies the first along the table's inline axis.
+- **T1. Collapsed tracks.**
+  - A collapsed row takes its share of the table's height and is then taken out with it: three
+    rows in a 150px table, one collapsed, leave it 100 tall (WPT visibility-collapse-row-004).
+  - A row collapsed itself keeps no border-spacing (visibility-collapse-border-spacing-001). Rows
+    collapsed by their row group keep theirs: no WPT test decides, Chrome does so.
+  - A collapsed track's box sits where the visible track before it ends, before the spacing, or
+    where the next starts when it is the first. A column box over collapsed columns only is 0
+    tall. No test decides; the draft does not say ("We need a resolution on what
+    visibility:collapse does", issue #478, and §3.11's "border-spacing times the amount of
+    previous visible columns/rows plus one" would put it after the spacing). Chrome does this.
+  - Not comparable: the harness writes a column as a `<div style="display: table-column">`, and
+    Chrome puts a 0×0 one at y 0. A real `<col>` it puts at the row spacing (y 5), as the engine
+    does (checked by hand with `<col>`).
+- **T2. `border-spacing`.** The first value goes along the table's inline axis, the second
+  along its block axis, in every writing mode (WPT css-writing-modes border-spacing-vrl-002,
+  -vlr-003, -vlr-005, -vrl-004). The draft (§3.5.2.1): "the first gives the horizontal spacing
+  and the second the vertical spacing".
 - **T3. White space kept in an otherwise empty cell.** These are cases of
   `white_space_kept_by_white_space_is_content`.
   - Chrome lacks `white-space-collapse: preserve-breaks` (#4).
   - With `pre-wrap`, a trailing space hangs (cause 7), and the width of a kept space in Ahem
     differs from the stand-in's (#2, #3).
   - A run that collapses away entirely has no fragment in Phai (#6).
-- **T4. A rowspan over empty rows.**
-  - §3.10.2 gives a spanning cell's height to its rows "by running the same algorithm as the
-    column measurement". That algorithm spreads the extra in proportion to the rows' heights,
-    or equally when they are all 0. Phai does this: 30, 30 and 30 for a 90px cell over three
-    rows of which two are empty.
-  - Chrome gives it all to the row the cell starts in, so the empty rows get none.
-  - §3.10.4 notes that browsers differ on empty tracks.
-- **T5. A table's extra height.** §3.10.5 gives each auto row "its reference size plus the
-  missing height divided by the number of auto rows" (and every row the same when none is
-  auto), so equal shares. Chrome shares it in proportion to the rows' heights.
-- **T6. Margins between captions.** §3.11 places a caption after "any necessary extra top
-  margin remaining after collapsing margins with the previous caption". Phai collapses them;
-  Chrome adds both.
+- **T4. A rowspan's height** (WPT css-tables/tentative/rowspan-height-redistribution.html):
+  - Spanning cells are taken inner first: a cell whose rows lie within another's, then the one
+    starting higher; over the same rows, the one that needs more.
+  - What a cell needs past its rows and the spacing between them goes evenly to the rows it
+    spans, other than its first, in which another rowspan starts; else to the rows that are not
+    empty and have no length, by their heights; else to the rows with a length, by their
+    heights; else all to its last row. So empty rows get none while others can take it.
+  - A row reaches at least down to its baseline: a baseline-aligned cell with no line box over
+    empty rows makes its first row as tall as it (as Chrome).
+  - The draft (§3.10.2): "by running the same algorithm as the column measurement", which
+    shares in proportion or equally over all the rows.
+- **T5. A table's extra height** (WPT table-height-redistribution.html,
+  tbody-height-redistribution.html):
+  - It goes by sections. A section with a percentage height first grows to it, from the room
+    the table has (a percentage never makes the table taller). The rest goes to the
+    table-row-groups, not the header or footer unless there is no other section: those with
+    an auto height first, else those with a length, else those with a percentage, by their
+    heights or equally when all are 0. A section's length height is a minimum for its rows and
+    can make the table taller. A table with sections but no rows gives its height to them.
+  - A section passes what it gains to its rows: rows with a percentage (of the section) first
+    grow to it; the rest goes to the auto rows (an empty one too), else the rows with a length,
+    else those with a percentage, by their heights or equally.
+  - Chrome also shares by heights where WPT does not say (rows that all have a length; a lone
+    header and footer).
+  - The draft (§3.10.5): each auto row gets "its reference size plus the missing height divided
+    by the number of auto rows", equal shares, with no sections.
+- **T6. Margins between captions** add (WPT tentative/caption.html: two captions with 20px
+  margins at 20 and 90, the grid at 140). The draft (§3.11): "any necessary extra top margin
+  remaining after collapsing margins with the previous caption".
 - **T7. Fixed layout.**
-  - §3.8.3 makes a column's width the largest of its `<col>`'s width and its first-row cells'
-    specified widths. CSS 2.2 §17.5.2.1 lets the `<col>` win, and so does Chrome.
-  - §3.8.3 caps a percentage at "100% minus the sum of the intrinsic percentage width of all
-    prior columns". So 60 % and 60 % become 60 % and 40 % before fixed layout scales them to
-    fit. Chrome scales 60:60.
-
-### Proposal: a rowspan's height goes first to the rows that are not empty (T4)
-
-- An empty row is one in which no cell starts.
-- HTML often has a `rowspan` reaching over `<tr></tr>` rows with nothing in them. Chrome leaves
-  those rows at 0 high. §3.10.4 says Edge and Firefox likewise keep extra height off empty
-  tracks when there are filled ones, though it says that of a table's extra height.
-- If the engine matched the browsers here, tables made for them would look the same. The cost
-  is a step the spec does not write.
-- The change would be small: in the rowspan pass, leave out empty spanned rows while any
-  spanned row has a cell starting in it.
+  - A `<col>`'s width wins over the first row's cells. No WPT test decides; Chrome and CSS 2.2
+    §17.5.2.1 ("A column element with a value other than 'auto' for the 'width' property sets
+    the width for that column"). The draft (§3.8.3) takes the larger of the two.
+  - Percentages are not capped at 100 % in all before they are scaled to the room: 200 %, 300 %
+    and 500 % in 100px are 20, 30 and 50 (WPT table-width-redistribution-fixed.html). The
+    draft caps each at "100% minus the sum of the intrinsic percentage width of all prior
+    columns" first.
 
 ## What it does not cover yet
 
