@@ -34,16 +34,14 @@ fn channels(color: u8) -> Result<usize, Error> {
 
 /// The Paeth predictor (PNG 9.4).
 #[inline(always)]
+#[inline(always)]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let p = a as i16 + b as i16 - c as i16;
-    let (pa, pb, pc) = ((p - a as i16).abs(), (p - b as i16).abs(), (p - c as i16).abs());
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
-    } else {
-        c
-    }
+    // p - a, p - b, p - c of PNG 9.4 with p = a + b - c, written so no branch is needed: the
+    // choices are selects
+    let (ai, bi, ci) = (a as i16, b as i16, c as i16);
+    let (pa, pb, pc) = ((bi - ci).abs(), (ai - ci).abs(), (ai + bi - 2 * ci).abs());
+    let bc = if pb <= pc { b } else { c };
+    if pa <= pb && pa <= pc { a } else { bc }
 }
 
 /// Undoes the filters of `h` rows of `stride` bytes (each row led by its filter type), `bpp`
@@ -117,19 +115,37 @@ fn unfilter_into(data: &[u8], h: usize, stride: usize, bpp: usize, out: &mut [u8
 
 /// One row's Sub (1), Average (3) or Paeth (4) filter undone, `B` bytes a pixel (PNG 9.2-9.4): for
 /// each byte, `a` the byte a pixel to the left (0 for the first), `b` the byte above, `c` above `a`.
+/// One loop for each filter (the filter is the row's, not the byte's), so each is a run of the same
+/// arithmetic on a pixel's `B` bytes side by side.
 fn by_pixel<const B: usize>(kind: u8, row: &[u8], prev: &[u8], cur: &mut [u8]) {
-    let (mut a, mut c) = ([0u8; B], [0u8; B]);
-    for ((out, r), up) in cur.as_chunks_mut::<B>().0.iter_mut().zip(row.as_chunks::<B>().0).zip(prev.as_chunks::<B>().0) {
-        for k in 0..B {
-            let b = up[k];
-            let v = r[k].wrapping_add(match kind {
-                1 => a[k],
-                3 => ((a[k] as u16 + b as u16) / 2) as u8,
-                _ => paeth(a[k], b, c[k]),
-            });
-            out[k] = v;
-            a[k] = v;
-            c[k] = b;
+    let rows = cur.as_chunks_mut::<B>().0.iter_mut().zip(row.as_chunks::<B>().0).zip(prev.as_chunks::<B>().0);
+    let mut a = [0u8; B];
+    match kind {
+        1 => {
+            for ((out, r), _) in rows {
+                for k in 0..B {
+                    a[k] = r[k].wrapping_add(a[k]);
+                }
+                *out = a;
+            }
+        }
+        3 => {
+            for ((out, r), up) in rows {
+                for k in 0..B {
+                    a[k] = r[k].wrapping_add(((a[k] as u16 + up[k] as u16) >> 1) as u8);
+                }
+                *out = a;
+            }
+        }
+        _ => {
+            let mut c = [0u8; B];
+            for ((out, r), up) in rows {
+                for k in 0..B {
+                    a[k] = r[k].wrapping_add(paeth(a[k], up[k], c[k]));
+                }
+                c = *up;
+                *out = a;
+            }
         }
     }
 }
@@ -293,6 +309,43 @@ fn row_rgba<const D: u32>(f: &Format, row: &[u8], pw: usize, out: &mut [u8], x0:
     if D == 8 && f.color == 6 && dx == 1 {
         out[x0 * 4..(x0 + pw) * 4].copy_from_slice(&row[..pw * 4]);
         return;
+    }
+    // 8 bits, a row of whole pixels side by side (not an Adam7 pass): the kinds the web has most,
+    // a pixel at a time with nothing to decide per pixel (the same values as the loop below)
+    if D == 8 && dx == 1 {
+        let to = out[x0 * 4..(x0 + pw) * 4].as_chunks_mut::<4>().0.iter_mut();
+        match (f.color, f.key) {
+            (2, None) => {
+                for (o, p) in to.zip(row.as_chunks::<3>().0) {
+                    *o = [p[0], p[1], p[2], 255];
+                }
+                return;
+            }
+            (0, None) => {
+                for (o, &g) in to.zip(row) {
+                    *o = [g, g, g, 255];
+                }
+                return;
+            }
+            (4, _) => {
+                for (o, p) in to.zip(row.as_chunks::<2>().0) {
+                    *o = [p[0], p[0], p[0], p[1]];
+                }
+                return;
+            }
+            (3, _) => {
+                // every index a colour: those past the palette's end black and opaque
+                let mut table = [[0u8, 0, 0, 255]; 256];
+                for (t, c) in table.iter_mut().zip(&f.palette) {
+                    *t = *c;
+                }
+                for (o, &i) in to.zip(row) {
+                    *o = table[i as usize];
+                }
+                return;
+            }
+            _ => {}
+        }
     }
     let per = (8 / D.min(8)) as usize;
     let mask = ((1u32 << D.min(8)) - 1) as u8;
