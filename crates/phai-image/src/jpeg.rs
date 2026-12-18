@@ -17,10 +17,14 @@ struct Huffman {
     valptr: [i32; 17],
     mincode: [i32; 17],
     values: Vec<u8>,
-    /// The next 9 bits looked up at once: the code's length and its value (length 0: longer,
+    /// The next 11 bits looked up at once: the code's length and its value (length 0: longer,
     /// or not a code; found bit by bit as F.2.2.3 does). Made by running that same search on
-    /// each 9 bits, so a broken table decodes as it did bit by bit.
+    /// each 11 bits, so a broken table decodes as it did bit by bit.
     fast: Vec<(u8, u8)>,
+    /// The same 11 bits when they hold a code of value RS with S > 0 and its S extra bits too:
+    /// the value extended to its sign (F.2.2.1) in the high 16 bits, R in bits 8 to 11, the
+    /// length of code and bits together in the low 8; 0 when they do not.
+    fast_ac: Vec<i32>,
 }
 
 /// How many bits [`Huffman::fast`] looks up at once.
@@ -58,6 +62,18 @@ impl Huffman {
                     Some(v) => (l as u8, *v),
                     None => (0, 0),
                 }
+            })
+            .collect();
+        h.fast_ac = (0..1u32 << FAST_BITS)
+            .map(|p| {
+                let (len, rs) = h.fast[p as usize];
+                let (r, sz) = ((rs >> 4) as i32, (rs & 15) as u32);
+                if len == 0 || sz == 0 || len as u32 + sz > FAST_BITS {
+                    return 0;
+                }
+                let v = ((p >> (FAST_BITS - len as u32 - sz)) & ((1 << sz) - 1)) as i32;
+                let v = if v < 1 << (sz - 1) { v - (1 << sz) + 1 } else { v };
+                (v << 16) | (r << 8) | (len as i32 + sz as i32)
             })
             .collect();
         h
@@ -139,6 +155,22 @@ impl Bits<'_> {
         } else {
             v
         }
+    }
+
+    /// The [`Huffman::fast_ac`] entry of the next 11 bits (nothing taken), 0 for none.
+    #[inline(always)]
+    fn peek_ac(&mut self, h: &Huffman) -> i32 {
+        if self.n < FAST_BITS {
+            self.fill();
+        }
+        h.fast_ac.get((self.buf >> (64 - FAST_BITS)) as usize).copied().unwrap_or(0)
+    }
+
+    /// `n` bits passed over (`n` at most what [`Bits::peek_ac`] made wait).
+    #[inline(always)]
+    fn skip(&mut self, n: u32) {
+        self.buf <<= n;
+        self.n -= n;
     }
 
     fn decode(&mut self, h: &Huffman) -> Result<u8, Error> {
@@ -368,6 +400,16 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                         blk[0] = c.dc_pred;
                         let mut k = 1;
                         while k < 64 {
+                            // a code and its bits at once when both are in the next 11 bits; the same
+                            // steps as below (a run past the block's end is left to them)
+                            let e = bits.peek_ac(&ac[ta]);
+                            if e != 0 && k + ((e >> 8) & 15) as usize <= 63 {
+                                bits.skip((e & 255) as u32);
+                                k += ((e >> 8) & 15) as usize;
+                                blk[ZZ[k]] = e >> 16;
+                                k += 1;
+                                continue;
+                            }
                             let rs = bits.decode(&ac[ta])?;
                             let (r, s) = ((rs >> 4) as usize, (rs & 15) as u32);
                             if s == 0 {
@@ -406,6 +448,14 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                         }
                         let mut k = ss;
                         while k <= se {
+                            let e = bits.peek_ac(&ac[ta]);
+                            if e != 0 && k + ((e >> 8) & 15) as usize <= 63 {
+                                bits.skip((e & 255) as u32);
+                                k += ((e >> 8) & 15) as usize;
+                                blk[ZZ[k]] = (e >> 16).wrapping_mul(1 << al);
+                                k += 1;
+                                continue;
+                            }
                             let rs = bits.decode(&ac[ta])?;
                             let (r, s) = ((rs >> 4) as u32, (rs & 15) as u32);
                             if s == 0 {
