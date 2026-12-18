@@ -9,7 +9,12 @@ use std::io::{self, Read};
 
 const FAST: u32 = 10;
 pub(crate) const IN_CAP: usize = 1 << 16;
+/// The input buffer a stream starts with: a small body never pays for a large one; each read that
+/// fills it doubles it, up to `IN_CAP`.
+const IN_START: usize = 1 << 12;
 const OUT_CAP: usize = 1 << 17;
+/// The output buffer a stream starts with; it doubles as output comes, up to `OUT_CAP`.
+const OUT_START: usize = 1 << 13;
 const WINDOW: usize = 32768;
 
 /// A canonical Huffman code (3.2.2) for decoding, in two levels: the first `FAST` bits look up
@@ -158,7 +163,7 @@ pub(crate) const MAX_HOLD: usize = 1 << 21;
 
 impl<R: Read> Input<R> {
     pub(crate) fn new(src: R) -> Input<R> {
-        Input { src, buf: vec![0; IN_CAP + 8], cap: IN_CAP, at: 0, end: 0, fed: 0, eof: false, io_err: None, bitbuf: 0, nbits: 0, starved: false, stalled: false, mark: None, wait_for: 0 }
+        Input { src, buf: vec![0; IN_START + 8], cap: IN_START, at: 0, end: 0, fed: 0, eof: false, io_err: None, bitbuf: 0, nbits: 0, starved: false, stalled: false, mark: None, wait_for: 0 }
     }
 
     /// Bytes there to read now: the whole bytes of the bit buffer and the buffer's.
@@ -392,6 +397,11 @@ impl<R: Read> Input<R> {
                 Ok(n) => {
                     self.end += n;
                     self.fed += n as u64;
+                    if self.end == self.cap && self.cap < IN_CAP && self.buf.try_reserve_exact(self.cap).is_ok() {
+                        // the source fills what it is given: a large body, read in larger pieces
+                        self.cap = (self.cap * 2).min(IN_CAP);
+                        self.buf.resize(self.cap + 8, 0);
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -512,7 +522,7 @@ impl<R: Read> InflateReader<R> {
     pub fn with_limit(src: R, limit: u64) -> InflateReader<R> {
         InflateReader {
             inp: Input::new(src),
-            out: vec![0; OUT_CAP],
+            out: vec![0; OUT_START],
             pos: 0,
             len: 0,
             origin: 0,
@@ -581,7 +591,13 @@ impl<R: Read> InflateReader<R> {
     /// Decodes until there is something to hand out or the stream is done. `pos == len` on entry.
     /// On a source with nothing yet it may return with nothing new (`inp.starved`).
     fn advance(&mut self) -> Result<(), Error> {
-        if self.len + MAX_STEP > OUT_CAP {
+        if self.len + MAX_STEP > self.out.len() && self.out.len() < OUT_CAP {
+            // more output than the buffer has held so far: it grows (the history stays where it is)
+            let n = (self.out.len() * 2).min(OUT_CAP);
+            self.out.try_reserve_exact(n - self.out.len()).map_err(|_| Error::TooBig)?;
+            self.out.resize(n, 0);
+        }
+        if self.len + MAX_STEP > self.out.len() {
             let keep = self.len.min(WINDOW);
             self.out.copy_within(self.len - keep..self.len, 0);
             self.origin = self.origin.wrapping_add((self.len - keep) as u64);
@@ -700,7 +716,7 @@ impl<R: Read> InflateReader<R> {
     }
 
     fn stored(&mut self, mut left: usize) -> Result<(), Error> {
-        let room = OUT_CAP - self.len;
+        let room = self.out.len() - self.len;
         let want = left.min(room);
         if self.total_out().checked_add(want as u64).is_none_or(|t| t > self.limit) {
             return Err(Error::TooBig);
@@ -751,7 +767,7 @@ impl<R: Read> InflateReader<R> {
     fn codes(&mut self) -> Result<(), Error> {
         let Self { inp, out, len, origin, limit, floor, lit, dist, .. } = self;
         let mut end_of_block = false;
-        while *len + MAX_STEP <= OUT_CAP {
+        while *len + MAX_STEP <= out.len() {
             if inp.low(8) {
                 // near the end of what has come: one symbol (at most 48 bits) is taken whole or
                 // not at all, so a source with nothing yet leaves the block where it was
@@ -788,7 +804,7 @@ impl<R: Read> InflateReader<R> {
                 inp.nbits -= l;
                 out[*len] = sym as u8;
                 *len += 1;
-                if more == 0 || inp.nbits < 48 || *len + MAX_STEP > OUT_CAP {
+                if more == 0 || inp.nbits < 48 || *len + MAX_STEP > out.len() {
                     break;
                 }
                 more -= 1;

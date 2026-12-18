@@ -22,7 +22,7 @@ pub(crate) struct Window {
 }
 
 /// The least room grown at a time.
-const STEP: usize = 1 << 16;
+const STEP: usize = 1 << 12;
 
 impl Window {
     pub(crate) fn new() -> Window {

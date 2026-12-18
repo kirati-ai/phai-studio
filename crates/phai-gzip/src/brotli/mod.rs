@@ -338,11 +338,12 @@ fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, 
                 }
             }
         };
-        let mut lengths = vec![0u8; alphabet];
+        let mut all = [0u8; 1024];
+        let lengths = all.get_mut(..alphabet).ok_or(Error::Bad("an alphabet larger than Brotli's"))?;
         for i in 0..nsym {
             lengths[s[i] as usize] = lens[i];
         }
-        return Huffman::build(&lengths);
+        return Huffman::build(lengths);
     }
     // the code length code
     let mut cl = [0u8; 18];
@@ -368,7 +369,8 @@ fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, 
     }
     let clh = if num == 1 { Huffman::single(cl.iter().position(|&x| x != 0).unwrap_or(0) as u16) } else { Huffman::build(&cl)? };
     // the code lengths of the alphabet
-    let mut lengths = vec![0u8; alphabet];
+    let mut all = [0u8; 1024];
+    let lengths = all.get_mut(..alphabet).ok_or(Error::Bad("an alphabet larger than Brotli's"))?;
     let mut n = 0usize;
     let mut prev = 8u8;
     let mut repeat = 0usize;
@@ -409,7 +411,7 @@ fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, 
     if space != 0 {
         return bad("a prefix code that is not complete");
     }
-    Huffman::build(&lengths)
+    Huffman::build(lengths)
 }
 
 /// 7.3: a context map of `size` entries over `ntrees` prefix codes.
@@ -612,7 +614,7 @@ pub struct BrotliReader<R> {
 }
 
 /// Room asked for at a time.
-const ROOM: usize = 1 << 16;
+const ROOM: usize = 1 << 12;
 
 impl<R: Read> BrotliReader<R> {
     pub fn new(src: R) -> BrotliReader<R> {

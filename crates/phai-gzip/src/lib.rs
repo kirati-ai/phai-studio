@@ -86,8 +86,8 @@ pub(crate) static LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 
 pub(crate) static DIST_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
 pub(crate) static DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
-const fn crc_tables() -> [[u32; 256]; 8] {
-    let mut t = [[0u32; 256]; 8];
+const fn crc_tables() -> [[u32; 256]; 16] {
+    let mut t = [[0u32; 256]; 16];
     let mut n = 0;
     while n < 256 {
         let mut c = n as u32;
@@ -99,11 +99,11 @@ const fn crc_tables() -> [[u32; 256]; 8] {
         t[0][n] = c;
         n += 1;
     }
-    // table j: the CRC of a byte followed by j zero bytes, so 8 bytes are folded in one step
+    // table j: the CRC of a byte followed by j zero bytes, so 16 bytes are folded in one step
     n = 0;
     while n < 256 {
         let mut j = 1;
-        while j < 8 {
+        while j < 16 {
             let p = t[j - 1][n];
             t[j][n] = t[0][(p & 0xff) as usize] ^ (p >> 8);
             j += 1;
@@ -112,7 +112,7 @@ const fn crc_tables() -> [[u32; 256]; 8] {
     }
     t
 }
-static CRC: [[u32; 256]; 8] = crc_tables();
+static CRC: [[u32; 256]; 16] = crc_tables();
 
 /// CRC-32 of ISO 3309 / ITU-T V.42, as gzip uses it (RFC 1952 8), eight bytes at a time.
 pub fn crc32(bytes: &[u8]) -> u32 {
@@ -147,18 +147,15 @@ impl Crc32 {
 }
 
 fn crc_update(mut c: u32, bytes: &[u8]) -> u32 {
-    let (chunks, rest) = bytes.as_chunks::<8>();
+    let (chunks, rest) = bytes.as_chunks::<16>();
     for ch in chunks {
-        let lo = u32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]) ^ c;
-        let hi = u32::from_le_bytes([ch[4], ch[5], ch[6], ch[7]]);
-        c = CRC[7][(lo & 0xff) as usize]
-            ^ CRC[6][(lo >> 8 & 0xff) as usize]
-            ^ CRC[5][(lo >> 16 & 0xff) as usize]
-            ^ CRC[4][(lo >> 24) as usize]
-            ^ CRC[3][(hi & 0xff) as usize]
-            ^ CRC[2][(hi >> 8 & 0xff) as usize]
-            ^ CRC[1][(hi >> 16 & 0xff) as usize]
-            ^ CRC[0][(hi >> 24) as usize];
+        let w = |i: usize| u32::from_le_bytes([ch[i], ch[i + 1], ch[i + 2], ch[i + 3]]);
+        let (a, b, d, e) = (w(0) ^ c, w(4), w(8), w(12));
+        let t = |k: usize, v: u32, s: u32| CRC[k][(v >> s & 0xff) as usize];
+        c = t(15, a, 0) ^ t(14, a, 8) ^ t(13, a, 16) ^ t(12, a, 24)
+            ^ t(11, b, 0) ^ t(10, b, 8) ^ t(9, b, 16) ^ t(8, b, 24)
+            ^ t(7, d, 0) ^ t(6, d, 8) ^ t(5, d, 16) ^ t(4, d, 24)
+            ^ t(3, e, 0) ^ t(2, e, 8) ^ t(1, e, 16) ^ t(0, e, 24);
     }
     for &b in rest {
         c = CRC[0][((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);

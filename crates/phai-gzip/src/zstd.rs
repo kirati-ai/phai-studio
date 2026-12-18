@@ -876,7 +876,14 @@ impl<R: Read> ZstdReader<R> {
             if o + llen + mlen > end {
                 return bad("a block larger than the frame allows");
             }
-            buf[o..o + llen].copy_from_slice(&lits[lit..lit + llen]);
+            if llen <= 16 && lit + 16 <= lits.len() && o + 16 <= buf.len() {
+                // a short run (most are): sixteen bytes in one go; the bytes past it are written
+                // over by the match that follows or by the next sequence
+                let v: [u8; 16] = lits[lit..lit + 16].try_into().unwrap();
+                buf[o..o + 16].copy_from_slice(&v);
+            } else {
+                buf[o..o + llen].copy_from_slice(&lits[lit..lit + llen]);
+            }
             lit += llen;
             o += llen;
             let made = frame_before + (o - at) as u64;

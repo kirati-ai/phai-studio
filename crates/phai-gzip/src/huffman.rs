@@ -5,6 +5,8 @@
 use super::Error;
 
 const FAST: u32 = 10;
+/// The largest alphabet (distances with 120 direct codes and 3 postfix bits: 16 + 120 + 48 << 3).
+const MAX_ALPHABET: usize = 1024;
 /// A second-level entry: `SUB | offset << 4 | its bits`.
 const SUB: u32 = 1 << 30;
 const VALID: u32 = 1 << 31;
@@ -54,8 +56,12 @@ impl Huffman {
             code = (code + count[l - 1] as u32) << 1;
             next[l] = code;
         }
-        let mut rev = vec![0u16; lengths.len()];
-        let mut sub_bits = vec![0u8; first];
+        // on the stack: a meta-block may build hundreds of codes, a small body pays for each
+        let mut rev = [0u16; MAX_ALPHABET];
+        if lengths.len() > MAX_ALPHABET {
+            return Err(Error::Bad("an alphabet larger than Brotli's"));
+        }
+        let mut sub_bits = [0u8; 1 << FAST];
         for (s, &l) in lengths.iter().enumerate() {
             if l == 0 {
                 continue;
@@ -75,7 +81,7 @@ impl Huffman {
                 sub_bits[p] = sub_bits[p].max((l - bits) as u8);
             }
         }
-        for (p, &b) in sub_bits.iter().enumerate() {
+        for (p, &b) in sub_bits[..first].iter().enumerate() {
             if b > 0 {
                 let off = fast.len() as u32;
                 fast.resize(fast.len() + (1 << b), 0);
