@@ -566,6 +566,8 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
         })
         .collect();
     let mut lines: Vec<Vec<f32>> = vec![vec![0f32; w]; comps.len()];
+    // RGB as it is (Adobe transform 0, components named R, G, B, or a TIFF says so): decided once
+    let as_rgb = rgb || adobe == Some(0) || (adobe.is_none() && comps.iter().map(|c| c.id).eq(*b"RGB"));
     for y in 0..h {
         for (ci, line) in lines.iter_mut().enumerate() {
             let c = &comps[ci];
@@ -584,6 +586,17 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
             for (v, &(x0, x1, fx)) in line.iter_mut().zip(&columns[ci]) {
                 *v = (r0[x0] as f32 * (1.0 - fx) + r0[x1] as f32 * fx) * (1.0 - fy) + (r1[x0] as f32 * (1.0 - fx) + r1[x1] as f32 * fx) * fy;
             }
+        }
+        if comps.len() == 3 && !as_rgb {
+            // YCbCr (JFIF), the common case, a row at a time
+            let row = &mut rgba[y * w * 4..(y + 1) * w * 4];
+            for (((px, yy), cb), cr) in row.chunks_exact_mut(4).zip(&lines[0]).zip(&lines[1]).zip(&lines[2]) {
+                let (yy, cb, cr) = (*yy, cb - 128.0, cr - 128.0);
+                px[0] = to_u8(yy + 1.402 * cr);
+                px[1] = to_u8(yy - 0.344136 * cb - 0.714136 * cr);
+                px[2] = to_u8(yy + 1.772 * cb);
+            }
+            continue;
         }
         let at_xy = |ci: usize, x: usize, _y: usize| -> f32 { lines[ci][x] };
         for x in 0..w {
@@ -614,8 +627,7 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                 for i in 0..3 {
                     rgba[o + i] = ((f(c[i]) * k + 127) / 255) as u8;
                 }
-            } else if rgb || adobe == Some(0) || (adobe.is_none() && comps.iter().map(|c| c.id).eq(*b"RGB")) {
-                // RGB as it is (Adobe transform 0, components named R, G, B, or a TIFF says so)
+            } else if as_rgb {
                 for i in 0..3 {
                     rgba[o + i] = to_u8(at_xy(i, x, y));
                 }

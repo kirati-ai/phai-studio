@@ -49,25 +49,47 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
 /// bytes a pixel (at least 1).
 fn unfilter(data: &[u8], h: usize, stride: usize, bpp: usize) -> Result<Vec<u8>, Error> {
     let mut out = vec![0u8; h * stride];
+    let zeros = vec![0u8; stride];
     for y in 0..h {
         let at = y * (stride + 1);
         let row = data.get(at + 1..at + 1 + stride).ok_or(Error::Short)?;
         let kind = data[at];
         let (done, rest) = out.split_at_mut(y * stride);
-        let prev = if y > 0 { &done[(y - 1) * stride..] } else { &[][..] };
+        // the row above, zeros above the first (PNG 9.2)
+        let prev = if y > 0 { &done[(y - 1) * stride..] } else { &zeros[..] };
         let cur = &mut rest[..stride];
-        for i in 0..stride {
-            let a = if i >= bpp { cur[i - bpp] } else { 0 };
-            let b = if y > 0 { prev[i] } else { 0 };
-            let c = if y > 0 && i >= bpp { prev[i - bpp] } else { 0 };
-            cur[i] = row[i].wrapping_add(match kind {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => ((a as u16 + b as u16) / 2) as u8,
-                4 => paeth(a, b, c),
-                _ => return Err(Error::Bad("PNG filter type")),
-            });
+        // the filter chosen once a row; the first pixel's bytes have no left neighbour (0)
+        let first = bpp.min(stride);
+        match kind {
+            0 => cur.copy_from_slice(row),
+            1 => {
+                cur[..first].copy_from_slice(&row[..first]);
+                for i in first..stride {
+                    cur[i] = row[i].wrapping_add(cur[i - bpp]);
+                }
+            }
+            2 => {
+                for ((c, r), p) in cur.iter_mut().zip(row).zip(prev) {
+                    *c = r.wrapping_add(*p);
+                }
+            }
+            3 => {
+                for i in 0..first {
+                    cur[i] = row[i].wrapping_add(prev[i] / 2);
+                }
+                for i in first..stride {
+                    cur[i] = row[i].wrapping_add(((cur[i - bpp] as u16 + prev[i] as u16) / 2) as u8);
+                }
+            }
+            4 => {
+                for i in 0..first {
+                    cur[i] = row[i].wrapping_add(paeth(0, prev[i], 0));
+                }
+                for i in first..stride {
+                    cur[i] = row[i].wrapping_add(paeth(cur[i - bpp], prev[i], prev[i - bpp]));
+                }
+            }
+            _ => return Err(Error::Bad("PNG filter type")),
         }
     }
     Ok(out)
@@ -118,6 +140,40 @@ impl Format {
         let key = self.key;
         let palette = &self.palette;
         let hdr = self.hdr;
+        // 8-bit, not interlaced, not HDR (most of the web's PNGs): a row at a time, the same
+        // values as `put` gives (an 8-bit sample's 16 bits are v * 257, whose high byte is v)
+        if self.interlace != 1 && hdr.is_none() && depth == 8 {
+            let stride = w * ch;
+            let rows = unfilter(raw.get(..h * (stride + 1)).ok_or(Error::Short)?, h, stride, bpp)?;
+            let key8 = key.map(|k| k.map(|v| v as u8));
+            for (row, out) in rows.chunks_exact(stride).zip(rgba.chunks_exact_mut(w * 4)) {
+                match color {
+                    6 => out.copy_from_slice(row),
+                    2 => {
+                        for (o, p) in out.chunks_exact_mut(4).zip(row.chunks_exact(3)) {
+                            o[..3].copy_from_slice(p);
+                            o[3] = if key8 == Some([p[0], p[1], p[2]]) { 0 } else { 255 };
+                        }
+                    }
+                    0 => {
+                        for (o, g) in out.chunks_exact_mut(4).zip(row) {
+                            o.copy_from_slice(&[*g, *g, *g, if key8.is_some_and(|k| k[0] == *g) { 0 } else { 255 }]);
+                        }
+                    }
+                    4 => {
+                        for (o, p) in out.chunks_exact_mut(4).zip(row.chunks_exact(2)) {
+                            o.copy_from_slice(&[p[0], p[0], p[0], p[1]]);
+                        }
+                    }
+                    _ => {
+                        for (o, i) in out.chunks_exact_mut(4).zip(row) {
+                            o.copy_from_slice(&palette.get(*i as usize).copied().unwrap_or([0, 0, 0, 255]));
+                        }
+                    }
+                }
+            }
+            return Ok(rgba);
+        }
         let mut wide: Vec<[u16; 4]> = if hdr.is_some() { vec![[0; 4]; w * h] } else { Vec::new() };
         let mut put = |x: usize, y: usize, row: &[u8], i: usize| {
             let o = y * w + x;
