@@ -296,10 +296,35 @@ pub fn total_time(t: i128, unit: Unit) -> f64 {
 
 // ---------------------------------------------------------------------------- calendar arithmetic
 
-/// CalendarDateAdd (these calendars add as ISO 8601 does).
-pub fn calendar_date_add(agent: &mut Agent, _cal: Cal, date: &IsoDate, dd: &DateDur, reject: bool) -> JsResult<IsoDate> {
-    let (y, m) = balance_year_month(date.year + dd.y, date.month + dd.m);
-    let reg = regulate_date(agent, y as f64, m as f64, date.day as f64, reject)?;
+/// CalendarDateAdd: ISO 8601's months for the calendars that have them; otherwise the
+/// years by the month code (a leap month the new year lacks constrained or a RangeError),
+/// then the months counted through the years, then the day regulated, then weeks and days.
+pub fn calendar_date_add(agent: &mut Agent, cal: Cal, date: &IsoDate, dd: &DateDur, reject: bool) -> JsResult<IsoDate> {
+    let reg = if calendar::is_iso_like(cal) {
+        let (y, m) = balance_year_month(date.year + dd.y, date.month + dd.m);
+        regulate_date(agent, y as f64, m as f64, date.day as f64, reject)?
+    } else {
+        let out = |agent: &mut Agent| agent.range_error("The date is outside the range Temporal allows");
+        let cd = calendar::from_iso(cal, date);
+        let y0 = cd.year.saturating_add(dd.y);
+        if !calendar::year_in_range(cal, y0) || dd.m.abs() > 4_000_000 {
+            return Err(out(agent));
+        }
+        let m0 = match calendar::code_month(cal, y0, cd.code) {
+            Some(m) => m,
+            None if reject => return Err(agent.range_error(&format!("The year {y0} has no month {}", cd.code.text()))),
+            None => calendar::code_month_constrained(cal, y0, cd.code).unwrap_or(1),
+        };
+        let (y1, m1) = calendar::add_months(cal, y0, m0, dd.m);
+        if !calendar::year_in_range(cal, y1) {
+            return Err(out(agent));
+        }
+        let dim = calendar::days_in_month(cal, y1, m1);
+        if cd.day > dim && reject {
+            return Err(agent.range_error("The day is not valid"));
+        }
+        calendar::to_iso(cal, y1, m1, cd.day.min(dim))
+    };
     let days = dd.d + 7 * dd.w;
     let r = IsoDate::from_epoch_days(reg.epoch_days() + days);
     if !date_within_limits(&r) {
@@ -321,8 +346,76 @@ fn surpasses(sign: i64, base: &IsoDate, two: &IsoDate, years: i64, months: i64) 
     sign * c > 0
 }
 
+/// NonISODateSurpasses with no weeks or days: whether `a` moved by years (its month code
+/// kept, then constrained) and months lies beyond `b` in the direction of `sign`.
+fn nc_surpasses(cal: Cal, sign: i64, a: &calendar::CalDate, b: &calendar::CalDate, years: i64, months: i64) -> bool {
+    use std::cmp::Ordering;
+    let beyond = |y: i64, by_month: Ordering, d: i64| -> bool {
+        if y != b.year {
+            return sign * (y - b.year).signum() > 0;
+        }
+        if by_month != Ordering::Equal {
+            return sign * by_month as i64 > 0;
+        }
+        sign * (d - b.day).signum() > 0
+    };
+    let y0 = a.year + years;
+    if beyond(y0, a.code.cmp(&b.code), a.day) {
+        return true;
+    }
+    let m0 = calendar::code_month_constrained(cal, y0, a.code).unwrap_or(1);
+    let (y1, m1) = calendar::add_months(cal, y0, m0, months);
+    beyond(y1, m1.cmp(&b.month), a.day)
+}
+
+/// CalendarDateUntil for a calendar without ISO 8601's months: the most whole years, then
+/// months, that do not pass the end, from estimates checked one step each way.
+fn nc_date_until(cal: Cal, one: &IsoDate, two: &IsoDate, sign: i64, largest: Unit) -> DateDur {
+    let a = calendar::from_iso(cal, one);
+    let b = calendar::from_iso(cal, two);
+    let settle = |mut c: i64, f: &dyn Fn(i64) -> bool| -> i64 {
+        if c * sign < 0 {
+            c = 0;
+        }
+        while c != 0 && f(c) {
+            c -= sign;
+        }
+        let mut guard = 0;
+        while guard < 64 && !f(c + sign) {
+            c += sign;
+            guard += 1;
+        }
+        c
+    };
+    let mut years = 0;
+    if largest == YEAR {
+        years = settle(b.year - a.year, &|k| nc_surpasses(cal, sign, &a, &b, k, 0));
+    }
+    let y0 = a.year + years;
+    let m0 = calendar::code_month_constrained(cal, y0, a.code).unwrap_or(1);
+    let mut months = 0;
+    if largest <= MONTH {
+        let est = calendar::month_index(cal, b.year, b.month) - calendar::month_index(cal, y0, m0);
+        months = settle(est, &|k| nc_surpasses(cal, sign, &a, &b, years, k));
+    }
+    let (y1, m1) = calendar::add_months(cal, y0, m0, months);
+    let day = a.day.min(calendar::days_in_month(cal, y1, m1));
+    let reg = calendar::to_iso(cal, y1, m1, day);
+    let dd = two.epoch_days() - reg.epoch_days();
+    let (weeks, days) = if largest == WEEK { (dd / 7, dd % 7) } else { (0, dd) };
+    DateDur { y: years, m: months, w: weeks, d: days }
+}
+
 /// CalendarDateUntil (the loops of the specification, each worked out at once).
-pub fn calendar_date_until(_cal: Cal, one: &IsoDate, two: &IsoDate, largest: Unit) -> DateDur {
+pub fn calendar_date_until(cal: Cal, one: &IsoDate, two: &IsoDate, largest: Unit) -> DateDur {
+    if !calendar::is_iso_like(cal) && largest <= MONTH {
+        let sign: i64 = match one.cmp(two) {
+            std::cmp::Ordering::Less => 1,
+            std::cmp::Ordering::Greater => -1,
+            std::cmp::Ordering::Equal => return DateDur::default(),
+        };
+        return nc_date_until(cal, one, two, sign, largest);
+    }
     let sign: i64 = match one.cmp(two) {
         std::cmp::Ordering::Less => 1,
         std::cmp::Ordering::Greater => -1,

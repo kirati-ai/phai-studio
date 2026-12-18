@@ -1,12 +1,19 @@
 # Writes src/intl/data/dates.z: what Intl.DateTimeFormat needs of each locale it formats for,
 # from CLDR's main/*.xml (the locale's chain to root, as gen_numbers.py walks it) and
-# supplemental data, raw DEFLATE. Calendars gregorian and buddhist; CLDR's buddhist calendar
-# takes its eras from itself, its date and date-time formats from "generic", the rest from
-# gregorian (root.xml's aliases).
+# supplemental data, raw DEFLATE. Calendars gregorian, buddhist, chinese, dangi, coptic,
+# ethiopic, hebrew, indian, islamic, japanese, persian and roc; each group of a calendar comes
+# from where root.xml's aliases send it when the locale has none of its own (buddhist's months
+# from gregorian, its date formats from "generic").
 #
-#   MO loc cal ctx width n text        month n (1-12), ctx format|stand-alone
+#   MO loc cal ctx width n text        month n (1-13; hebrew 14 is month 7 of a leap year, Adar II),
+#                                      ctx format|stand-alone
+#   MP loc cal ctx width text          monthPatterns' leap pattern ({0}bis), ctx also numeric
+#   CY loc cal n text                  cyclic year names (abbreviated, format), n 1-60
+#   AS loc cal kind other              a calendar's lines of one kind (MO, DF, AF...) are the
+#                                      same as another calendar's of the locale (written once)
 #   DA loc cal ctx width day text      sun..sat
-#   ER loc cal width n text            eraAbbr|eraNames|eraNarrow
+#   ER loc cal width n text            eraAbbr|eraNames|eraNarrow (japanese: 0 bce, 1 ce from
+#                                      gregorian, 2-6 meiji, taisho, showa, heisei, reiwa)
 #   DP loc cal ctx width type text     dayPeriods (am, pm, midnight, noon, morning1...)
 #   DF loc cal date|time|dt|dtAt length pattern
 #   AF loc cal id pattern              availableFormats
@@ -34,7 +41,10 @@ LOCALES = {
     "zh": "zh", "zh-TW": "zh_Hant_TW", "zh-Hant-TW": "zh_Hant_TW", "zh-Hant": "zh_Hant",
     "pt": "pt", "pt-PT": "pt_PT",
 }
-CALS = {"gregorian": "gregory", "buddhist": "buddhist"}
+CALS = {"gregorian": "gregory", "buddhist": "buddhist", "chinese": "chinese", "dangi": "dangi",
+        "coptic": "coptic", "ethiopic": "ethiopic", "hebrew": "hebrew", "indian": "indian",
+        "islamic": "islamic", "japanese": "japanese", "persian": "persian", "roc": "roc"}
+MONTHS = {"coptic": 13, "ethiopic": 13, "hebrew": 14}
 
 
 def need(p):
@@ -89,15 +99,21 @@ def calendar(root, cal):
     return None
 
 
-# Which calendars an item group is looked up in, in order.
+# Which calendars an item group is looked up in, in order: the calendar, then where root.xml's
+# alias for that group points, and on.
 def cal_order(cal, group):
-    if cal == "gregorian":
-        return ["gregorian"]
-    if group == "eras":
-        return ["buddhist"]
-    if group in ("dateFormats", "dateTimeFormats"):
-        return ["buddhist", "generic"]
-    return ["buddhist", "gregorian"]
+    out = [cal]
+    root = load("root")
+    while True:
+        ce = calendar(root, out[-1])
+        g = ce.find(group) if ce is not None else None
+        a = g.find("alias") if g is not None else None
+        if a is None or "'" not in a.get("path", ""):
+            return out
+        nxt = a.get("path").split("'")[1]
+        if nxt in out:
+            return out
+        out.append(nxt)
 
 
 def find_all(roots, cal, group, path):
@@ -135,12 +151,14 @@ for tag, cid in LOCALES.items():
                   "short": ["short", "abbreviated", "wide"]}
         for ctx in ["format", "stand-alone"]:
             for w in ["wide", "abbreviated", "narrow"]:
-                for n in range(1, 13):
+                for n in range(1, MONTHS.get(cal, 12) + 1):
                     v = None
+                    # Hebrew's month 7 has a name of its own in a leap year (yeartype="leap").
+                    t, yt = ("7", "leap") if n == 14 else (str(n), None)
                     for c2 in ([ctx, "format"] if ctx == "stand-alone" else ["format"]):
                         for w2 in widths[w]:
                             v = leaf(roots, cal, "months", f"monthContext[@type='{c2}']/monthWidth[@type='{w2}']/month",
-                                     lambda e, n=n: e.get("type") == str(n))
+                                     lambda e, t=t, yt=yt: e.get("type") == t and e.get("yeartype") == yt)
                             if v:
                                 break
                         if v:
@@ -169,15 +187,32 @@ for tag, cid in LOCALES.items():
                             if t not in seen:
                                 seen.add(t)
                                 lines.append(f"DP\t{tag}\t{cn}\t{ctx}\t{w}\t{t}\t{e.text}")
+        # Leap months (chinese, dangi) and cyclic year names.
+        for ctx in ["format", "stand-alone", "numeric"]:
+            for w in ["wide", "abbreviated", "narrow", "all"]:
+                v = leaf(roots, cal, "monthPatterns",
+                         f"monthPatternContext[@type='{ctx}']/monthPatternWidth[@type='{w}']/monthPattern",
+                         lambda e: e.get("type") == "leap")
+                if v:
+                    lines.append(f"MP\t{tag}\t{cn}\t{ctx}\t{w}\t{v}")
+        for e in find_all(roots, cal, "cyclicNameSets",
+                          "cyclicNameSet[@type='years']/cyclicNameContext[@type='format']/cyclicNameWidth[@type='abbreviated']/cyclicName"):
+            lines.append(f"CY\t{tag}\t{cn}\t{e.get('type')}\t{e.text}")
+        root_eras = calendar(load("root"), cal_order(cal, "eras")[-1])
+        types = sorted({e.get("type") for e in root_eras.findall("eras/eraAbbr/era")}, key=int) if root_eras is not None else []
+        if cal == "japanese":
+            types = [("0", "0", "gregorian"), ("1", "1", "gregorian")] + [(str(232 + i), str(2 + i), cal) for i in range(5)]
+        else:
+            types = [(t, t, cal) for t in types]
         for w in ["eraAbbr", "eraNames", "eraNarrow"]:
-            for n in (["0"] if cal == "buddhist" else ["0", "1"]):
+            for n, out_n, c3 in types:
                 v = None
                 for w2 in {"eraAbbr": ["eraAbbr"], "eraNames": ["eraNames", "eraAbbr"], "eraNarrow": ["eraNarrow", "eraAbbr"]}[w]:
-                    v = leaf(roots, cal, "eras", f"{w2}/era", lambda e, n=n: e.get("type") == n)
+                    v = leaf(roots, c3, "eras", f"{w2}/era", lambda e, n=n: e.get("type") == n)
                     if v:
                         break
                 if v:
-                    lines.append(f"ER\t{tag}\t{cn}\t{w}\t{n}\t{v}")
+                    lines.append(f"ER\t{tag}\t{cn}\t{w}\t{out_n}\t{v}")
         for length in ["full", "long", "medium", "short"]:
             v = leaf(roots, cal, "dateFormats", f"dateFormatLength[@type='{length}']/dateFormat/pattern", lambda e: True)
             if v:
@@ -267,6 +302,34 @@ for h in sd.iter("hours"):
 for cp in sd.iter("calendarPreference"):
     for reg in cp.get("territories").split():
         lines.append(f"CAL\t{reg}\t{cp.get('ordering')}")
+
+# A calendar whose lines of one kind repeat another calendar's (most take gregorian's days
+# and generic's formats) says so in one AS line.
+CAL_KINDS = {"MO", "DA", "DP", "ER", "DF", "AF", "IF", "IFB", "MP", "CY"}
+groups = {}
+order = []
+rest = []
+for ln in lines:
+    f = ln.split("\t")
+    if f[0] in CAL_KINDS:
+        k = (f[1], f[2], f[0])
+        if k not in groups:
+            groups[k] = []
+            order.append(k)
+        groups[k].append("\t".join(f[3:]))
+    else:
+        rest.append(ln)
+lines = []
+seen = {}
+for k in order:
+    loc, cal, kind = k
+    body = tuple(groups[k])
+    first = seen.setdefault((loc, kind, body), cal)
+    if first != cal:
+        lines.append(f"AS\t{loc}\t{cal}\t{kind}\t{first}")
+    else:
+        lines.extend(f"{kind}\t{loc}\t{cal}\t{b}" for b in body)
+lines.extend(rest)
 
 text = "\n".join(lines).encode("utf-8")
 c = zlib.compressobj(9, zlib.DEFLATED, -15)

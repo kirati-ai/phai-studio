@@ -1101,41 +1101,12 @@ pub fn format_offset_rounded(ns: i128) -> String {
 
 // ---------------------------------------------------------------------------- calendars
 
-/// The calendars Temporal knows here: ISO 8601, and the Gregorian and Buddhist calendars
-/// (the same months and days, their own eras and years).
-pub const CALENDARS: [&str; 3] = ["iso8601", "gregory", "buddhist"];
+/// The calendars Temporal knows (calendar.rs).
+pub use super::calendar::CALENDARS;
 
 /// CanonicalizeCalendar: the identifier in lower case, if it is one this engine has.
 pub fn canonical_calendar(id: &str) -> Option<&'static str> {
-    let l = id.to_ascii_lowercase();
-    CALENDARS.iter().copied().find(|c| *c == l)
-}
-
-/// The calendar's era and year in the era for an ISO year (None for iso8601).
-pub fn calendar_era(cal: &str, y: i64) -> Option<(&'static str, i64)> {
-    match cal {
-        "gregory" => Some(if y >= 1 { ("ce", y) } else { ("bce", 1 - y) }),
-        "buddhist" => Some(("be", y + 543)),
-        _ => None,
-    }
-}
-
-/// The calendar's year for an ISO year.
-pub fn calendar_year(cal: &str, y: i64) -> i64 {
-    if cal == "buddhist" {
-        y + 543
-    } else {
-        y
-    }
-}
-
-/// The ISO year of a calendar year.
-pub fn iso_year(cal: &str, y: i64) -> i64 {
-    if cal == "buddhist" {
-        y - 543
-    } else {
-        y
-    }
+    super::calendar::canonical(id)
 }
 
 /// "M01" ... "M12" for a month.

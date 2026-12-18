@@ -354,6 +354,13 @@ pub fn canonical_name(s: &str) -> Option<String> {
         if matches!(p.as_str(), "Etc/UTC" | "Etc/GMT" | "Etc/UCT") {
             return Some("UTC".into());
         }
+        // A legacy name of no country (CST6CDT, CET, EST) that CLDR keeps as its own but IANA
+        // has made a link since 2024b follows IANA (CST6CDT is America/Chicago).
+        if !p.contains('/') {
+            if let Some(&i) = z.names.get(&p.to_ascii_lowercase()) {
+                return Some(z.zone_names[i].clone());
+            }
+        }
         return Some(p.clone());
     }
     let &i = z.names.get(&l).or_else(|| (l == "utc").then_some(&usize::MAX))?;

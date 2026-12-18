@@ -220,8 +220,13 @@ static DATES_Z: &[u8] = include_bytes!("data/dates.z");
 /// One calendar's names and patterns in one locale (`tools/gen_dates.py`).
 #[derive(Default)]
 pub struct CalData {
-    /// (format|stand-alone, wide|abbreviated|narrow) -> 12 names.
+    /// (format|stand-alone, wide|abbreviated|narrow) -> 12 names (13 in coptic and ethiopic;
+    /// hebrew's 14th is month 7 in a leap year).
     pub months: HashMap<(String, String), Vec<String>>,
+    /// (format|stand-alone|numeric, width) -> a leap month's pattern ("{0}bis", "闰{0}").
+    pub leap_patterns: HashMap<(String, String), String>,
+    /// The 60 cyclic year names (甲子...), abbreviated.
+    pub cyclic_years: Vec<String>,
     /// (context, wide|abbreviated|short|narrow) -> 7 names, Sunday first.
     pub days: HashMap<(String, String), Vec<String>>,
     /// eraAbbr|eraNames|eraNarrow -> names by era number.
@@ -260,6 +265,7 @@ pub fn dates() -> &'static DateData {
     D.get_or_init(|| {
         let mut d = DateData::default();
         let days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+        let mut same: Vec<(String, String, String, String)> = Vec::new();
         for line in text(DATES_Z).lines() {
             let f: Vec<&str> = line.split('\t').collect();
             let s = |i: usize| f.get(i).copied().unwrap_or("").to_string();
@@ -282,6 +288,10 @@ pub fn dates() -> &'static DateData {
                     d.locales.entry(s(1)).or_default().tz.insert(s(2), s(3));
                     continue;
                 }
+                "AS" => {
+                    same.push((s(1), s(2), s(3), s(4)));
+                    continue;
+                }
                 _ => {}
             }
             if f.len() < 4 {
@@ -290,10 +300,25 @@ pub fn dates() -> &'static DateData {
             let c = d.locales.entry(s(1)).or_default().cals.entry(s(2)).or_default();
             match f[0] {
                 "MO" => {
-                    let v = c.months.entry((s(3), s(4))).or_insert_with(|| vec![String::new(); 12]);
+                    let v = c.months.entry((s(3), s(4))).or_default();
                     let n: usize = f[5].parse().unwrap_or(1);
-                    if (1..=12).contains(&n) {
+                    if (1..=14).contains(&n) {
+                        if v.len() < n {
+                            v.resize(n, String::new());
+                        }
                         v[n - 1] = s(6);
+                    }
+                }
+                "MP" => {
+                    c.leap_patterns.insert((s(3), s(4)), s(5));
+                }
+                "CY" => {
+                    let n: usize = f[3].parse().unwrap_or(0);
+                    if (1..=60).contains(&n) {
+                        if c.cyclic_years.len() < n {
+                            c.cyclic_years.resize(n, String::new());
+                        }
+                        c.cyclic_years[n - 1] = s(4);
                     }
                 }
                 "DA" => {
@@ -321,6 +346,31 @@ pub fn dates() -> &'static DateData {
                     c.intervals.insert((s(3), s(4)), s(5));
                 }
                 "IFB" => c.interval_fallback = s(3),
+                _ => {}
+            }
+        }
+        // A calendar's lines of one kind that are another calendar's (written once): only that
+        // field is copied.
+        for (loc, cal, kind, other) in same {
+            let Some(l) = d.locales.get_mut(&loc) else { continue };
+            macro_rules! copy {
+                ($f:ident) => {{
+                    if let Some(v) = l.cals.get(&other).map(|c| c.$f.clone()) {
+                        l.cals.entry(cal).or_default().$f = v;
+                    }
+                }};
+            }
+            match kind.as_str() {
+                "MO" => copy!(months),
+                "DA" => copy!(days),
+                "DP" => copy!(periods),
+                "ER" => copy!(eras),
+                "DF" => copy!(formats),
+                "AF" => copy!(available),
+                "IF" => copy!(intervals),
+                "IFB" => copy!(interval_fallback),
+                "MP" => copy!(leap_patterns),
+                "CY" => copy!(cyclic_years),
                 _ => {}
             }
         }

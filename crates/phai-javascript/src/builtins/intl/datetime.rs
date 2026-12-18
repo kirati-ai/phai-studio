@@ -19,7 +19,24 @@ pub(crate) const DTF_AVAILABLE: &[&str] = &[
     "zh-Hant", "zh-Hant-TW", "zh-TW",
 ];
 
-pub(crate) const CALENDAR_KEYS: &[&str] = &["buddhist", "gregory", "iso8601"];
+pub(crate) const CALENDAR_KEYS: &[&str] = &[
+    "buddhist",
+    "chinese",
+    "coptic",
+    "dangi",
+    "ethioaa",
+    "ethiopic",
+    "gregory",
+    "hebrew",
+    "indian",
+    "islamic-civil",
+    "islamic-tbla",
+    "islamic-umalqura",
+    "iso8601",
+    "japanese",
+    "persian",
+    "roc",
+];
 
 // ---------------------------------------------------------------------------- locale data
 
@@ -104,7 +121,12 @@ pub(crate) fn default_hour_cycle(t: &LanguageTag) -> &'static str {
 fn cal_data(data_locale: &str, calendar: &str) -> &'static CalData {
     let d = data::dates();
     let l = d.locales.get(data_locale).or_else(|| d.locales.get("en")).expect("date data has en");
-    let key = if calendar == "buddhist" { "buddhist" } else { "gregory" };
+    let key = match calendar {
+        "buddhist" | "chinese" | "dangi" | "coptic" | "ethiopic" | "hebrew" | "indian" | "japanese" | "persian" | "roc" => calendar,
+        "ethioaa" => "ethiopic",
+        c if c.starts_with("islamic") => "islamic",
+        _ => "gregory",
+    };
     l.cals.get(key).or_else(|| l.cals.get("gregory")).expect("date data has gregory")
 }
 
@@ -252,6 +274,8 @@ fn adjust(pat: &str, req: &[(char, usize)], decimal: &str) -> String {
             (Some('M'), Some((_, rn))) if is_text('M', rn) == is_text('M', n) => (c, rn),
             (Some('M'), Some((_, rn))) if is_text('M', rn) => (c, rn),
             (Some('E'), Some((_, rn))) => (c, rn.max(if c == 'c' && rn < 3 { 3 } else { rn })),
+            // The related Gregorian year (chinese "r") keeps its letter.
+            (Some('y'), Some(_)) if c == 'r' => ('r', n),
             (Some('y'), Some((_, rn))) => ('y', rn),
             (Some('d' | 'm' | 's'), Some((_, rn))) => (c, rn.max(n)),
             (Some('G'), Some((_, rn))) => ('G', rn),
@@ -879,6 +903,14 @@ pub struct Local {
     pub era: usize,
     pub year: i64,
     pub month: i64,
+    /// Which of the calendar's month names (1-based; hebrew's 14 is Adar II).
+    pub month_name: usize,
+    /// A leap month (chinese, dangi): written with the locale's leap pattern.
+    pub leap: bool,
+    /// The ISO year the calendar year begins in (chinese, dangi: the "r" field).
+    pub related_year: i64,
+    /// The year's place in the sixty-year cycle, 0-59 (the "U" field).
+    pub cyclic: usize,
     pub day: i64,
     pub weekday: usize,
     pub hour: i64,
@@ -908,18 +940,74 @@ impl DateTimeFormatData {
         let ms_day = (lt - days as f64 * 86_400_000.0) as i64;
         let (y, m, d) = crate::builtins::date::civil_from_days(days);
         let weekday = (days + 4).rem_euclid(7) as usize;
-        let (era, year) = if self.calendar == "buddhist" {
-            (0, y + 543)
+        let (mut era, mut year, mut month, mut day) = if self.calendar == "buddhist" {
+            (0, y + 543, m, d)
         } else if y <= 0 {
-            (0, 1 - y)
+            (0, 1 - y, m, d)
         } else {
-            (1, y)
+            (1, y, m, d)
         };
+        let (mut month_name, mut leap, mut related_year, mut cyclic) = (m as usize, false, y, 0);
+        if !matches!(self.calendar.as_str(), "gregory" | "iso8601" | "buddhist") {
+            use crate::builtins::temporal::calendar as tc;
+            let iso = crate::builtins::temporal::core::IsoDate::new(y, m, d);
+            let cal = self.calendar.as_str();
+            let cd = tc::from_iso(cal, &iso);
+            month = cd.month;
+            day = cd.day;
+            year = cd.year;
+            related_year = y;
+            month_name = cd.month as usize;
+            match cal {
+                "chinese" | "dangi" => {
+                    month = cd.code.n;
+                    month_name = cd.code.n as usize;
+                    leap = cd.code.leap;
+                    related_year = tc::to_iso(cal, cd.year, 1, 1).year;
+                    cyclic = (cd.year - 4).rem_euclid(60) as usize;
+                }
+                // CLDR's hebrew months: 1-5 Tishri to Shevat, 6 Adar I, 7 Adar, 8-13 Nisan to Elul,
+                // 14 Adar II (month 7 of a leap year).
+                "hebrew" => {
+                    month_name = match (cd.code.n, cd.code.leap) {
+                        (5, true) => 6,
+                        (6, false) if tc::in_leap_year(cal, cd.year) => 14,
+                        (n, _) if n <= 5 => n as usize,
+                        (n, _) => n as usize + 1,
+                    };
+                }
+                _ => {}
+            }
+            era = 0;
+            if let Some((e, ey)) = tc::era(cal, &cd, &iso) {
+                year = ey;
+                era = match e {
+                    "bce" | "broc" | "aa" | "ah" | "be" | "shaka" | "ap" => 0,
+                    "ce" | "roc" | "bh" | "am" => 1,
+                    "meiji" => 2,
+                    "taisho" => 3,
+                    "showa" => 4,
+                    "heisei" => 5,
+                    "reiwa" => 6,
+                    _ => 0,
+                };
+                // CLDR numbers the hebrew calendar's one era 0 and islamic's AH 0, BH 1.
+                if cal == "hebrew" || (cal.starts_with("islamic") && e == "ah") {
+                    era = 0;
+                } else if cal.starts_with("islamic") && e == "bh" {
+                    era = 1;
+                }
+            }
+        }
         Local {
             era,
             year,
-            month: m,
-            day: d,
+            month,
+            month_name,
+            leap,
+            related_year,
+            cyclic,
+            day,
             weekday,
             hour: ms_day / 3_600_000,
             minute: ms_day / 60_000 % 60,
@@ -1119,22 +1207,51 @@ impl DateTimeFormatData {
                     let e = cal.eras.get(w).or_else(|| cal.eras.get("eraAbbr")).and_then(|v| v.get(f.era)).cloned();
                     ("era", e.unwrap_or_default())
                 }
+                // CLDR's chinese interval patterns write the year as "y": its related year.
+                'y' | 'Y' | 'u' if matches!(self.calendar.as_str(), "chinese" | "dangi") => {
+                    ("relatedYear", self.num(f.related_year, 1))
+                }
                 'y' | 'Y' | 'u' => {
                     let y = if n == 2 { f.year.rem_euclid(100) } else { f.year };
                     ("year", self.num(y, if n == 2 { 2 } else { 1 }))
                 }
+                'r' => ("relatedYear", self.num(f.related_year, 1)),
+                'U' => {
+                    let name = cal.cyclic_years.get(f.cyclic).filter(|s| !s.is_empty()).cloned();
+                    ("yearName", name.unwrap_or_else(|| self.num(f.cyclic as i64 + 1, 1)))
+                }
                 'M' | 'L' => {
+                    // Hebrew months are always written as names (CLDR-15510).
+                    let n = if self.calendar == "hebrew" { n.max(3) } else { n };
+                    let leap_pattern = |ctx: &str, w: &str| -> Option<&String> {
+                        cal.leap_patterns
+                            .get(&(ctx.to_string(), w.to_string()))
+                            .or_else(|| cal.leap_patterns.get(&("format".to_string(), w.to_string())))
+                            .or_else(|| cal.leap_patterns.get(&("format".to_string(), "wide".to_string())))
+                            .or_else(|| cal.leap_patterns.get(&("numeric".to_string(), "all".to_string())))
+                    };
                     if n <= 2 {
-                        ("month", self.num(f.month, n))
+                        let v = self.num(f.month, n);
+                        let v = match (f.leap, cal.leap_patterns.get(&("numeric".to_string(), "all".to_string()))) {
+                            (true, Some(p)) => p.replace("{0}", &v),
+                            _ => v,
+                        };
+                        ("month", v)
                     } else {
                         let ctx = if c == 'L' { "stand-alone" } else { "format" };
                         let m = cal
                             .months
                             .get(&(ctx.to_string(), width(n).to_string()))
                             .or_else(|| cal.months.get(&("format".to_string(), width(n).to_string())))
-                            .and_then(|v| v.get(f.month as usize - 1))
-                            .cloned();
-                        ("month", m.unwrap_or_default())
+                            .and_then(|v| v.get(f.month_name.wrapping_sub(1)))
+                            .filter(|s| !s.is_empty())
+                            .cloned()
+                            .unwrap_or_else(|| self.num(f.month, 1));
+                        let m = match (f.leap, leap_pattern(ctx, width(n))) {
+                            (true, Some(p)) => p.replace("{0}", &m),
+                            _ => m,
+                        };
+                        ("month", m)
                     }
                 }
                 'E' | 'c' | 'e' => {
@@ -1199,7 +1316,7 @@ impl DateTimeFormatData {
         // even if only time is shown).
         let diff = if a.era != b.era || a.year != b.year {
             Some('y')
-        } else if a.month != b.month {
+        } else if a.month != b.month || a.leap != b.leap {
             Some('M')
         } else if a.day != b.day {
             Some('d')

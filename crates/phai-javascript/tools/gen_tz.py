@@ -115,6 +115,11 @@ def read(path):
     rules, zones, links = {}, {}, {}
     cur = None
     for raw in open(path, encoding="utf-8"):
+        # backzone's links for a PACKRATLIST=zone.tab build (Africa/Timbuktu is Africa/Bamako).
+        if raw.startswith("#PACKRATLIST zone.tab Link"):
+            f = raw.split()
+            links[f[4]] = f[3]
+            continue
         line = raw.split("#", 1)[0].rstrip()
         if not line.strip():
             continue

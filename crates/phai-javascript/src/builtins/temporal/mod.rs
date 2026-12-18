@@ -9,6 +9,7 @@
 //!
 //! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
 
+pub mod calendar;
 pub mod core;
 pub mod duration;
 pub mod plain;
@@ -177,7 +178,7 @@ fn to_calendar_slot(agent: &Agent, v: Value) -> Option<Cal> {
 }
 
 pub fn has_eras(cal: Cal) -> bool {
-    cal != "iso8601"
+    calendar::has_eras(cal)
 }
 
 // ---------------------------------------------------------------------------- fields
@@ -340,14 +341,15 @@ pub fn fields_time(f: &Fields) -> [f64; 6] {
     ]
 }
 
-/// ISODateToFields.
+/// ISODateToFields: the calendar's year, month code and day of an ISO date.
 pub fn date_to_fields(cal: Cal, d: &IsoDate, ty: FieldsType) -> Fields {
-    let mut f = Fields { month_code: Some(month_code(d.month)), ..Default::default() };
+    let cd = calendar::from_iso(cal, d);
+    let mut f = Fields { month_code: Some(cd.code.text()), ..Default::default() };
     if ty != FieldsType::MonthDay {
-        f.year = Some(calendar_year(cal, d.year) as f64);
+        f.year = Some(cd.year as f64);
     }
     if ty != FieldsType::YearMonth {
-        f.day = Some(d.day as f64);
+        f.day = Some(cd.day as f64);
     }
     f
 }
@@ -371,6 +373,12 @@ pub fn merge_fields(cal: Cal, fields: &Fields, add: &Fields) -> Fields {
         m.era = None;
         m.era_year = None;
     }
+    // A Japanese era may begin within a month: a new month or day leaves the era to be found
+    // again from the year.
+    if cal == "japanese" && (add.month.is_some() || add.month_code.is_some() || add.day.is_some()) {
+        m.era = None;
+        m.era_year = None;
+    }
     macro_rules! over {
         ($($f:ident),*) => { $( if add.$f.is_some() { m.$f = add.$f.clone(); } )* };
     }
@@ -378,15 +386,6 @@ pub fn merge_fields(cal: Cal, fields: &Fields, add: &Fields) -> Fields {
     m
 }
 
-/// A date's era for a calendar's era name (aliases allowed): the canonical era.
-fn canonical_era(cal: Cal, era: &str) -> Option<&'static str> {
-    match (cal, era) {
-        ("gregory", "ce" | "ad") => Some("ce"),
-        ("gregory", "bce" | "bc") => Some("bce"),
-        ("buddhist", "be") => Some("be"),
-        _ => None,
-    }
-}
 
 /// CalendarResolveFields: the year (an ISO year) and month the fields name.
 pub fn resolve_fields(agent: &mut Agent, cal: Cal, f: &mut Fields, ty: FieldsType) -> JsResult<()> {
@@ -409,21 +408,18 @@ pub fn resolve_fields(agent: &mut Agent, cal: Cal, f: &mut Fields, ty: FieldsTyp
         return Err(agent.type_error("Missing required property month or monthCode"));
     }
     if ty == FieldsType::MonthDay
-        && has_eras(cal)
-        && f.month_code.is_none()
+        && cal != "iso8601"
+        && (f.month_code.is_none() || f.month.is_some())
         && f.year.is_none()
         && f.era_year.is_none()
     {
         return Err(agent.type_error("A month needs a year in this calendar"));
     }
     if let (Some(era), Some(ey)) = (f.era.clone(), f.era_year) {
-        let Some(e) = canonical_era(cal, &era) else {
+        let Some(e) = calendar::canonical_era(cal, &era) else {
             return Err(agent.range_error(&format!("Invalid era {} for calendar {cal}", short(&era))));
         };
-        let y = match e {
-            "bce" => 1.0 - ey,
-            _ => ey,
-        };
+        let y = calendar::era_year_to_year(cal, e, ey);
         if let Some(year) = f.year {
             if year != y {
                 return Err(agent.range_error("year does not match era and eraYear"));
@@ -432,17 +428,61 @@ pub fn resolve_fields(agent: &mut Agent, cal: Cal, f: &mut Fields, ty: FieldsTyp
         f.year = Some(y);
     }
     if let Some(mc) = f.month_code.clone() {
-        let Some(m) = month_code_month(&mc) else {
+        let Some(code) = calendar::MonthCode::parse(&mc).filter(|c| calendar::code_valid(cal, *c)) else {
             return Err(agent.range_error(&format!("Invalid monthCode {} for calendar {cal}", short(&mc))));
         };
-        if let Some(month) = f.month {
-            if month != m as f64 {
-                return Err(agent.range_error("month and monthCode do not agree"));
+        if !calendar::is_lunisolar(cal) {
+            if let Some(month) = f.month {
+                if month != code.n as f64 {
+                    return Err(agent.range_error("month and monthCode do not agree"));
+                }
             }
+            f.month = Some(code.n as f64);
         }
-        f.month = Some(m as f64);
     }
     Ok(())
+}
+
+/// The ISO date of resolved fields in a calendar, the month and day regulated (constrained
+/// or, with `reject`, a RangeError when the calendar has no such month or day that year).
+fn calendar_date(agent: &mut Agent, cal: Cal, f: &Fields, day: f64, reject: bool) -> JsResult<IsoDate> {
+    let yf = f.year.unwrap_or(0.0);
+    if let Some(off) = calendar::iso_year_offset(cal) {
+        return regulate_date(agent, yf - off as f64, f.month.unwrap_or(1.0), day, reject);
+    }
+    if !yf.is_finite() || !calendar::year_in_range(cal, clamp_i(yf)) {
+        return Err(agent.range_error("The date is outside the range Temporal allows"));
+    }
+    let y = yf as i64;
+    let miy = calendar::months_in_year(cal, y);
+    let m = match &f.month_code {
+        Some(mc) => {
+            let code = calendar::MonthCode::parse(mc).unwrap_or(calendar::MonthCode::plain(1));
+            let m = match calendar::code_month(cal, y, code) {
+                Some(m) => m,
+                None if reject => return Err(agent.range_error(&format!("The year {y} has no month {mc}"))),
+                None => calendar::code_month_constrained(cal, y, code).unwrap_or(miy),
+            };
+            if let Some(month) = f.month {
+                if month != m as f64 {
+                    return Err(agent.range_error("month and monthCode do not agree"));
+                }
+            }
+            m
+        }
+        None => {
+            let month = f.month.unwrap_or(1.0);
+            if reject && month > miy as f64 {
+                return Err(agent.range_error("The month is not valid"));
+            }
+            month.min(miy as f64) as i64
+        }
+    };
+    let dim = calendar::days_in_month(cal, y, m);
+    if reject && day > dim as f64 {
+        return Err(agent.range_error("The day is not valid"));
+    }
+    Ok(calendar::to_iso(cal, y, m, day.min(dim as f64) as i64))
 }
 
 /// A count clamped to what i64 date arithmetic bears (anything this far fails the limits).
@@ -480,21 +520,13 @@ pub fn regulate_time(agent: &mut Agent, t: [f64; 6], reject: bool) -> JsResult<T
 /// CalendarDateFromFields.
 pub fn date_from_fields(agent: &mut Agent, cal: Cal, mut f: Fields, reject: bool) -> JsResult<IsoDate> {
     resolve_fields(agent, cal, &mut f, FieldsType::Date)?;
-    let y = iso_year_f(cal, f.year.unwrap_or(0.0));
-    let d = regulate_date(agent, y, f.month.unwrap_or(1.0), f.day.unwrap_or(1.0), reject)?;
+    let d = calendar_date(agent, cal, &f, f.day.unwrap_or(1.0), reject)?;
     if !date_within_limits(&d) {
         return Err(agent.range_error("The date is outside the range Temporal allows"));
     }
     Ok(d)
 }
 
-fn iso_year_f(cal: Cal, y: f64) -> f64 {
-    if cal == "buddhist" {
-        y - 543.0
-    } else {
-        y
-    }
-}
 
 /// ISOYearMonthWithinLimits.
 pub fn year_month_within_limits(d: &IsoDate) -> bool {
@@ -504,8 +536,7 @@ pub fn year_month_within_limits(d: &IsoDate) -> bool {
 /// CalendarYearMonthFromFields.
 pub fn year_month_from_fields(agent: &mut Agent, cal: Cal, mut f: Fields, reject: bool) -> JsResult<IsoDate> {
     resolve_fields(agent, cal, &mut f, FieldsType::YearMonth)?;
-    let y = iso_year_f(cal, f.year.unwrap_or(0.0));
-    let d = regulate_date(agent, y, f.month.unwrap_or(1.0), 1.0, reject)?;
+    let d = calendar_date(agent, cal, &f, 1.0, reject)?;
     if !year_month_within_limits(&d) {
         return Err(agent.range_error("The year and month are outside the range Temporal allows"));
     }
@@ -515,13 +546,46 @@ pub fn year_month_from_fields(agent: &mut Agent, cal: Cal, mut f: Fields, reject
 /// CalendarMonthDayFromFields: the month and day in the reference year 1972.
 pub fn month_day_from_fields(agent: &mut Agent, cal: Cal, mut f: Fields, reject: bool) -> JsResult<IsoDate> {
     resolve_fields(agent, cal, &mut f, FieldsType::MonthDay)?;
-    let y = f.year.map(|y| iso_year_f(cal, y)).unwrap_or(1972.0);
-    let d = regulate_date(agent, y, f.month.unwrap_or(1.0), f.day.unwrap_or(1.0), reject)?;
-    // A calendar other than ISO 8601 reads the year as a real date's (CalendarDateToISO).
-    if has_eras(cal) && f.year.is_some() && !date_within_limits(&d) {
-        return Err(agent.range_error("The date is outside the range Temporal allows"));
+    if cal == "iso8601" {
+        let y = f.year.unwrap_or(1972.0);
+        let d = regulate_date(agent, y, f.month.unwrap_or(1.0), f.day.unwrap_or(1.0), reject)?;
+        return Ok(IsoDate::new(1972, d.month, d.day));
     }
-    Ok(IsoDate::new(1972, d.month, d.day))
+    // With a year, the date of that year (regulated) gives the month code and day.
+    let (mut code, day) = if f.year.is_some() {
+        let d = calendar_date(agent, cal, &f, f.day.unwrap_or(1.0), reject)?;
+        if !date_within_limits(&d) {
+            return Err(agent.range_error("The date is outside the range Temporal allows"));
+        }
+        let cd = calendar::from_iso(cal, &d);
+        (cd.code, cd.day as f64)
+    } else {
+        let mc = f.month_code.clone().unwrap_or_default();
+        (calendar::MonthCode::parse(&mc).unwrap_or(calendar::MonthCode::plain(1)), f.day.unwrap_or(1.0))
+    };
+    // The reference year: the latest ISO year up to 1972 with that month code and day;
+    // constraining a month code no year has to its common month, then the day down.
+    let max = calendar::max_days(cal, code);
+    if reject && day > max as f64 {
+        return Err(agent.range_error("The day is not valid"));
+    }
+    let mut day = day.clamp(1.0, max as f64) as i64;
+    loop {
+        if let Some(r) = calendar::month_day_reference(cal, code, day) {
+            return Ok(r);
+        }
+        if reject {
+            return Err(agent.range_error(&format!("No year has {} {day} in the {cal} calendar", code.text())));
+        }
+        if code.leap {
+            code = calendar::leap_fallback(cal, code);
+            day = day.min(calendar::max_days(cal, code));
+        } else if day > 1 {
+            day -= 1;
+        } else {
+            return Err(agent.range_error("No year has this month and day"));
+        }
+    }
 }
 
 /// InterpretTemporalDateTimeFields.
@@ -634,20 +698,39 @@ pub fn num(x: i64) -> Value {
 
 /// What a getter reads.
 pub fn date_prop(agent: &mut Agent, d: &IsoDate, cal: Cal, field: &str) -> Value {
+    if cal != "iso8601" && !matches!(field, "calendarId" | "dayOfWeek" | "daysInWeek" | "weekOfYear" | "yearOfWeek") {
+        let cd = calendar::from_iso(cal, d);
+        return match field {
+            "era" => match calendar::era(cal, &cd, d) {
+                Some((e, _)) => agent.string(e),
+                None => Value::Undefined,
+            },
+            "eraYear" => match calendar::era(cal, &cd, d) {
+                Some((_, y)) => num(y),
+                None => Value::Undefined,
+            },
+            "year" => num(cd.year),
+            "month" => num(cd.month),
+            "monthCode" => {
+                let s = cd.code.text();
+                agent.string(&s)
+            }
+            "day" => num(cd.day),
+            "dayOfYear" => num(calendar::day_of_year(cal, &cd)),
+            "daysInMonth" => num(calendar::days_in_month(cal, cd.year, cd.month)),
+            "daysInYear" => num(calendar::days_in_year(cal, cd.year)),
+            "monthsInYear" => num(calendar::months_in_year(cal, cd.year)),
+            "inLeapYear" => Value::Bool(calendar::in_leap_year(cal, cd.year)),
+            _ => Value::Undefined,
+        };
+    }
     match field {
         "calendarId" => agent.string(cal),
-        "era" => match calendar_era(cal, d.year) {
-            Some((e, _)) => agent.string(e),
-            None => Value::Undefined,
-        },
-        "eraYear" => match calendar_era(cal, d.year) {
-            Some((_, y)) => num(y),
-            None => Value::Undefined,
-        },
-        "year" => num(calendar_year(cal, d.year)),
+        "era" | "eraYear" => Value::Undefined,
+        "year" => num(d.year),
         "month" => num(d.month),
         "monthCode" => {
-            let s = month_code(d.month);
+            let s = calendar::MonthCode::plain(d.month).text();
             agent.string(&s)
         }
         "day" => num(d.day),

@@ -488,7 +488,7 @@ pub(crate) const SANCTIONED_UNITS: &[&str] = &[
     "terabit", "terabyte", "week", "yard", "year",
 ];
 
-pub(crate) const CALENDARS: &[&str] = &["buddhist", "gregory", "iso8601"];
+pub(crate) const CALENDARS: &[&str] = datetime::CALENDAR_KEYS;
 
 /// Intl.supportedValuesOf (8.3.2).
 fn supported_values_of(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {

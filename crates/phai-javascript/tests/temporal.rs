@@ -136,3 +136,65 @@ fn formatting() {
         "true"
     );
 }
+
+/// The calendars of calendar.rs against dates known from outside: new years, eras, a
+/// Chinese leap month, Hebrew Adar I, month arithmetic that constrains, and odd input.
+#[test]
+fn other_calendars() {
+    let day = |iso: &str, cal: &str, prop: &str| run(&format!("Temporal.PlainDate.from('{iso}[u-ca={cal}]').{prop}"));
+    // New years of 2026.
+    assert_eq!(day("2026-02-17", "chinese", "monthCode"), "M01");
+    assert_eq!(day("2026-02-17", "chinese", "day"), "1");
+    assert_eq!(day("2026-02-16", "chinese", "monthCode"), "M12");
+    assert_eq!(day("2026-02-17", "dangi", "day"), "1");
+    assert_eq!(day("2026-09-12", "hebrew", "year"), "5787");
+    assert_eq!(day("2026-09-12", "hebrew", "monthCode"), "M01");
+    assert_eq!(day("2026-09-12", "hebrew", "day"), "1");
+    assert_eq!(day("2026-09-11", "ethiopic", "year"), "2019");
+    assert_eq!(day("2026-09-11", "ethiopic", "day"), "1");
+    assert_eq!(day("2026-09-11", "coptic", "year"), "1743");
+    assert_eq!(day("2026-03-22", "indian", "year"), "1948");
+    assert_eq!(day("2026-03-22", "indian", "dayOfYear"), "1");
+    assert_eq!(day("2026-12-18", "roc", "year"), "115");
+    assert_eq!(day("2026-12-18", "japanese", "era"), "reiwa");
+    assert_eq!(day("2026-12-18", "japanese", "eraYear"), "8");
+    assert_eq!(day("1989-01-07", "japanese", "era"), "showa");
+    assert_eq!(day("1989-01-08", "japanese", "era"), "heisei");
+    // The leap sixth month of 2025, and Adar I of 5784.
+    assert_eq!(day("2025-07-25", "chinese", "monthCode"), "M06L");
+    assert_eq!(day("2025-07-25", "chinese", "month"), "7");
+    assert_eq!(day("2025-07-25", "chinese", "monthsInYear"), "13");
+    assert_eq!(day("2024-02-24", "hebrew", "monthCode"), "M05L");
+    assert_eq!(day("2024-02-24", "hebrew", "inLeapYear"), "true");
+    // A year on from Adar I goes to Adar (constrain) or throws (reject).
+    let adar = "Temporal.PlainDate.from({ calendar: 'hebrew', year: 5784, monthCode: 'M05L', day: 15 })";
+    assert_eq!(run(&format!("{adar}.add({{ years: 1 }}).monthCode")), "M06");
+    assert_eq!(run(&format!("{adar}.add({{ years: 1 }}, {{ overflow: 'reject' }})")), "throw RangeError");
+    assert_eq!(run(&format!("{adar}.until({adar}.add({{ months: 14 }}), {{ largestUnit: 'years' }}).toString()")), "P1Y1M");
+    // Islamic months alternate 30 and 29 days; the civil and tabular epochs are a day apart.
+    assert_eq!(day("2024-03-11", "islamic-civil", "monthCode"), "M09");
+    assert_eq!(day("2024-03-11", "islamic-civil", "daysInMonth"), "30");
+    assert_eq!(day("2024-03-10", "islamic-tbla", "day"), "1");
+    assert_eq!(run("Temporal.PlainDate.from('2024-03-11[u-ca=islamic]')"), "throw RangeError");
+    // Month days keep a reference year at or before 1972.
+    assert_eq!(run("Temporal.PlainMonthDay.from({ calendar: 'hebrew', monthCode: 'M05L', day: 1 }).toString()"), "1970-02-07[u-ca=hebrew]");
+    assert_eq!(run("Temporal.PlainMonthDay.from({ calendar: 'chinese', monthCode: 'M09', day: 1 }).monthCode"), "M09");
+    assert_eq!(run("Temporal.PlainMonthDay.from({ calendar: 'chinese', month: 9, day: 1 })"), "throw TypeError");
+    // Huge years throw at once rather than counting months.
+    assert_eq!(run("Temporal.PlainDate.from({ calendar: 'chinese', year: 999999, month: 1, day: 1 })"), "throw RangeError");
+    assert_eq!(run("Temporal.PlainDate.from('2026-12-18[u-ca=hebrew]').add({ years: 400000 })"), "throw RangeError");
+    assert_eq!(run("Temporal.PlainDate.from('1900-01-01[u-ca=chinese]').until('2100-01-01[u-ca=chinese]', { largestUnit: 'months' }).months > 2400"), "true");
+    // DateTimeFormat in these calendars, with CLDR's names.
+    let fmt = |loc: &str, opts: &str, utc: &str| run(&format!("new Intl.DateTimeFormat('{loc}', {{ timeZone: 'UTC', {opts} }}).format(Date.UTC({utc}))"));
+    assert_eq!(fmt("zh-u-ca-chinese", "year: 'numeric'", "2019, 5, 1"), "2019己亥年");
+    assert_eq!(
+        run("new Intl.DateTimeFormat('zh-u-ca-chinese', { year: 'numeric', timeZone: 'UTC' }).formatToParts(Date.UTC(2019, 5, 1)).map(p => p.type).join()"),
+        "relatedYear,yearName,literal"
+    );
+    assert_eq!(fmt("en-u-ca-chinese", "month: 'numeric'", "2025, 6, 25"), "6bis");
+    assert_eq!(run("new Intl.DateTimeFormat('en-u-ca-hebrew', { dateStyle: 'long', timeZone: 'UTC' }).format(Date.UTC(2024, 1, 24)).includes('Adar I 5784') || 'no'"), "true");
+    assert_eq!(run("new Intl.DateTimeFormat('en-u-ca-islamic-civil', { dateStyle: 'long', timeZone: 'UTC' }).format(Date.UTC(2024, 2, 11)).includes('Ramadan')"), "true");
+    assert_eq!(fmt("en-u-ca-japanese", "era: 'long', year: 'numeric'", "2026, 11, 18"), "8 Reiwa");
+    assert_eq!(run("new Intl.DateTimeFormat('en', { calendar: 'islamicc' }).resolvedOptions().calendar"), "islamic-civil");
+    assert_eq!(run("Intl.supportedValuesOf('calendar').length"), "16");
+}

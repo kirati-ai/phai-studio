@@ -118,21 +118,22 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 | `test/` | before จ5 (2026-12-17) | now | |
 |---|---|---|---|
 | `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,807 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
-| `built-ins/` | 37,683 of 47,468 | 47,042 of 47,481 | Temporal 9,252 of 9,252; Atomics 510 of 774: the rest needs `$262.agent` workers; 12 module runs of proposals (source phase, ShadowRealm) |
-| `intl402/` | 46 of 6,818 | 3,886 of 6,818 | Temporal 1,250 of 4,108: most of the rest needs calendars other than iso8601, gregory and buddhist |
+| `built-ins/` | 37,683 of 47,468 | 47,056 of 47,481 | Temporal 9,252 of 9,252; Atomics 510 of 774: the rest needs `$262.agent` workers; 12 module runs of proposals (source phase, ShadowRealm) |
+| `intl402/` | 46 of 6,818 | 6,684 of 6,818 | Temporal 4,020 of 4,108: the 88 left are Umm al-Qura's table months |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,
 Segmenter 158/158, ListFormat 162/162, RelativeTimeFormat 160/160, DisplayNames 114/114,
 DurationFormat 220/220, Collator 128/130, Locale 358/382,
-DateTimeFormat 454/492 (the rest calendars other than gregory and buddhist), Intl 126/132,
+DateTimeFormat 480/492, Intl 128/132,
 String 36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2.
-Temporal 1,250/4,108: 2,834 of the 2,858 runs that fail ask for the chinese, dangi, hebrew, islamic,
-persian, indian, coptic, ethiopic, japanese and roc calendars, which are not made yet.
+Temporal 4,020/4,108: every run that fails is an islamic-umalqura month that Saudi Arabia's
+published table sets apart from the arithmetic year.
 
 What locales each part knows: NumberFormat every base language CLDR has (the 18 locales of
 gen_dates.py in full, the others without currency and unit names), RelativeTimeFormat and
 ListFormat the same 262, DateTimeFormat, DisplayNames and zone names the 18 (Thai and English
-first), PluralRules and Segmenter every language.
+first; DateTimeFormat in all 16 calendars of Temporal, with CLDR's month, era and cyclic year
+names: 2019己亥年, Adar I 5784, Ramadan 1445 AH, 8 Reiwa, a leap month 6bis), PluralRules and Segmenter every language.
 
 What the Intl part is made of, from the Unicode Consortium's own files (downloaded into `tools/`,
 not kept in git; each `tools/gen_*.py` says where from and writes raw-DEFLATE data that is read on
@@ -168,15 +169,27 @@ Times are exact: epoch nanoseconds and time durations are i128, never floats; a 
 total() divides exactly and rounds once (the quotient written out in decimal, then read as a
 Number). Strings follow RFC 9557 and ISO 8601's grammar as Temporal limits it (annotations,
 critical flags, offsets to the nanosecond, at most 9 fraction digits, years ±999999), checked in
-one pass; nothing in the parser grows faster than the string. Calendars: iso8601, gregory (eras
-ce/bce) and buddhist (era be: the year 2026 is 2569), so a th-TH date reads as Thai people write
-it; the others raise RangeError. Rounding relative to a date takes the zone's real days (23 or 25
+one pass; nothing in the parser grows faster than the string. Calendars (`calendar.rs`, each
+from its rules, none from tables): iso8601, gregory (eras ce/bce), buddhist (era be: the year
+2026 is 2569, so a th-TH date reads as Thai people write it), roc, japanese (eras meiji to reiwa,
+each from its first day), coptic, ethiopic, ethioaa, persian (the 33-year arithmetic, matching
+293 Nowruz dates), indian (Saka), islamic-civil and islamic-tbla (the 30-year cycle), hebrew
+(the molad and the four postponements; Tishri is M01, Adar I is M05L), chinese and dangi
+(astronomical: new moons by Meeus's series with its planetary terms, the sun's longitude by
+Bretagnon and Simon's 49 terms with aberration and nutation, ΔT by Espenak and Meeus; months
+from the winter solstice, the leap month the first with no major solar term; Beijing's local
+mean time before 1929, Seoul's zones by their dates). islamic-umalqura counts as islamic-civil
+until its table is in; islamic and islamic-rgsa raise RangeError, as ECMA-402 asks. Adding and
+subtracting follow NonISODateAdd and NonISODateUntil (a leap month a year lacks constrains to its
+common month or throws under reject); the counts start from estimates, so a 200-year difference
+in months is not walked month by month, and years past what the formulas bear throw at once. Rounding relative to a date takes the zone's real days (23 or 25
 hours across summer time; a day that starts twice, Antarctica/Casey 2010). Intl.DateTimeFormat
 formats each Temporal type with the fields it has (a PlainTime with dateStyle is a TypeError),
 plain values on their own wall clock whatever the format's zone, a ZonedDateTime in its own zone;
 Intl.DurationFormat takes a Temporal.Duration's own fields and duration strings. tests/temporal.rs
-checks the Buddhist calendar, gaps and repeated hours, durations, the string grammar at its limits
-and formatting.
+checks the Buddhist calendar, the other calendars against dates known from outside (2026's
+Chinese, Hebrew, Ethiopian and Saka new years, 2025's leap sixth month, Adar I of 5784, Japanese
+eras), gaps and repeated hours, durations, the string grammar at its limits and formatting.
 
 Modules (`vm/module.rs`): a host gives a `ModuleHost` (`Agent::set_module_host`) that turns a
 specifier into a key and a key into text; `Agent::run_module` parses, loads, links and runs a
