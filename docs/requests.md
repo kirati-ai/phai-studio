@@ -223,6 +223,16 @@ phai-app ทั้งก้อน เจ้านายสั่งให้แ�
 - **ทำไมไม่ทำเอง:** `apps/setup/src/main.rs`, `apps/setup/examples/make_installer.rs` และ `crates/phai-pack/src/lib.rs` มีงานของ session อื่น
   แก้ค้างไว้ ยังไม่ commit (2026-12-17: ตัวติดตั้งที่พก Rust)
 
+### จาก phai-browser: เทสต์ Phai Tunnel ผ่าน PHP 7.4 ตก, 2026-12-18
+
+- **ใครพบ:** session ความปลอดภัยของ phai-browser ระหว่างย้าย `protect` ของ phai-data ไป phai-secret (phai-studio 3cb05f0)
+- **อะไร:** `cargo test -p phai-data --lib tunnel::tests::through_php_to_a_server` ตก: `php74: (2006) MySQL server has gone away`
+  (php56 ผ่านด้วยข้อความ 2054 ตามที่เทสต์ยอม) phai-sql สะอาดที่ 006a720 และเทสต์นี้ไม่ได้ใช้ `protect` จึงไม่ใช่ผลของ 3cb05f0
+- **ทำไม:** Phai Tunnel คือทางที่ Phai Database Studio ใช้ต่อ MySQL บนโฮสต์เว็บ ถ้า PHP 7.4 (ยังมีในโฮสต์จำนวนมาก) ต่อ phai-sql-server ไม่ได้
+  ก็อาจต่อ MySQL จริงไม่ได้ด้วย
+- **เสร็จเมื่อ:** เทสต์นี้ผ่านกับ PHP ทุกตัวในเครื่อง หรือรู้ว่าเป็นที่ PHP 7.4 ของเครื่องนี้ แล้วเทสต์บอกชัด
+- **ทำไมไม่ทำเอง:** อยู่ระหว่าง phai-sql (server) กับ tunnel ของ phai-data ซึ่งเป็นงานของ session phai-sql / Studio และเจ้านายกำลังจะรีบูตเครื่อง
+
 ## ทำแล้ว
 
 ### 2026-12-13: จาก phai-office ขลุ่ยไผ่ `visible = false` บนฟอร์มที่วาดเอง (session ของ Studio, เจ้านาย: "เริ่มทำทั้งหมดเลย")
