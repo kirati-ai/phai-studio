@@ -858,13 +858,14 @@ fn regexps() {
 fn regexp_long_strings() {
     // Many matches over a long string, and empty matches through matchAll: each exec reads the
     // string in place, so this stays linear (it was a copy of the whole string per match).
-    // A copy per match would be 2e5 x 4e5 units here: it would not end in time.
+    // A copy per match would be 2e5 x 4e5 units here: hours, not the 15 s this takes in debug
+    // (the limit leaves room for a machine loaded with other builds: 62 s was seen so).
     let src = "var s = 'ab'.repeat(200000); \
                [s.replace(/a/g, '').length, Array.from('xyz'.repeat(20000).matchAll(/(?:)/g)).length, \
                '\\u0e01\\u0e02'.repeat(1000).match(/\\u0e02/g).length].join()";
     let t = std::time::Instant::now();
     assert_eq!(run(src), "200000,60001,1000");
-    assert!(t.elapsed().as_secs() < 60, "{:?}", t.elapsed());
+    assert!(t.elapsed().as_secs() < 300, "{:?}", t.elapsed());
 }
 
 #[test]

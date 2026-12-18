@@ -27,13 +27,69 @@ fn arg(args: &[Value], i: usize) -> Value {
 /// The biggest buffer made when the heap has no limit (browsers allow about this much).
 const MAX_BUFFER: usize = 1 << 32;
 
+/// A Shared Data Block (6.2.9): the bytes of a SharedArrayBuffer, the same for every agent
+/// that holds it (each in its own thread, its own object over the one block). Every read and
+/// write, plain or atomic, takes the block's lock: each is then sequentially consistent, which
+/// the memory model allows (stronger than unordered), and Atomics' read-modify-writes are whole.
+/// It grows only, under the lock.
+pub struct SharedBlock {
+    data: std::sync::Mutex<Vec<u8>>,
+}
+
+impl SharedBlock {
+    pub fn new(bytes: Vec<u8>) -> SharedBlock {
+        SharedBlock { data: std::sync::Mutex::new(bytes) }
+    }
+
+    /// The bytes under the lock (a panic in another agent while it held the lock leaves them
+    /// as they were: bytes have no invariant to break).
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, Vec<u8>> {
+        self.data.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// An ArrayBuffer's bytes: its own, or a SharedArrayBuffer's block.
+pub enum Bytes {
+    Own(Vec<u8>),
+    Shared(std::sync::Arc<SharedBlock>),
+}
+
+impl Bytes {
+    pub fn len(&self) -> usize {
+        match self {
+            Bytes::Own(v) => v.len(),
+            Bytes::Shared(b) => b.lock().len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Runs `f` on the bytes (a shared block's under its lock).
+    pub fn with<R>(&self, f: impl FnOnce(&[u8]) -> R) -> R {
+        match self {
+            Bytes::Own(v) => f(v),
+            Bytes::Shared(b) => f(&b.lock()),
+        }
+    }
+
+    /// Runs `f` on the bytes to change them (a shared block's under its lock).
+    pub fn with_mut<R>(&mut self, f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
+        match self {
+            Bytes::Own(v) => f(v),
+            Bytes::Shared(b) => f(&mut b.lock()),
+        }
+    }
+}
+
 /// An ArrayBuffer's [[ArrayBufferData]] (None once detached), [[ArrayBufferMaxByteLength]]
 /// (Some: resizable).
 pub struct BufferData {
-    pub bytes: Option<Vec<u8>>,
+    pub bytes: Option<Bytes>,
     pub max: Option<usize>,
-    /// A SharedArrayBuffer (25.2): never detached, grows only. One agent has no other thread
-    /// to share it with yet, so its bytes are plain ones.
+    /// A SharedArrayBuffer (25.2): never detached, grows only; its bytes are a block other
+    /// agents may hold too.
     pub shared: bool,
     /// An immutable ArrayBuffer (immutable-arraybuffer): its bytes never change; it cannot be
     /// resized, transferred or detached.
@@ -231,6 +287,47 @@ pub fn byte_length(agent: &Agent, o: ObjRef) -> usize {
     buffer(agent, o).and_then(|d| d.bytes.as_ref()).map_or(0, |b| b.len())
 }
 
+/// The bytes of buffer `b` (not detached) at `at`, into `out`.
+pub fn read_into(agent: &Agent, b: ObjRef, at: usize, out: &mut [u8]) {
+    let n = out.len();
+    buffer(agent, b).unwrap().bytes.as_ref().unwrap().with(|x| out.copy_from_slice(&x[at..at + n]));
+}
+
+/// A copy of the bytes of buffer `b` (not detached) in `r`.
+pub fn read_vec(agent: &Agent, b: ObjRef, r: std::ops::Range<usize>) -> Vec<u8> {
+    buffer(agent, b).unwrap().bytes.as_ref().unwrap().with(|x| x[r].to_vec())
+}
+
+/// Writes `src` into buffer `b` (not detached) at `at`.
+pub fn write_at(agent: &mut Agent, b: ObjRef, at: usize, src: &[u8]) {
+    buffer_mut(agent, b).bytes.as_mut().unwrap().with_mut(|x| x[at..at + src.len()].copy_from_slice(src));
+}
+
+/// Runs `f` on all the bytes of buffer `b` (not detached) to change them; a shared block's
+/// under its lock, so `f` is one step for the other agents.
+pub fn with_bytes_mut<R>(agent: &mut Agent, b: ObjRef, f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
+    buffer_mut(agent, b).bytes.as_mut().unwrap().with_mut(f)
+}
+
+/// The block of a SharedArrayBuffer, for another agent to hold (`$262.agent.broadcast`, a
+/// worker's postMessage).
+pub fn shared_block(agent: &Agent, o: ObjRef) -> Option<std::sync::Arc<SharedBlock>> {
+    match buffer(agent, o)?.bytes.as_ref()? {
+        Bytes::Shared(b) => Some(b.clone()),
+        Bytes::Own(_) => None,
+    }
+}
+
+/// A SharedArrayBuffer of this agent over a block another agent made, `max` its
+/// maxByteLength (None: fixed length).
+pub fn shared_from_block(agent: &mut Agent, block: std::sync::Arc<SharedBlock>, max: Option<usize>) -> ObjRef {
+    let proto = agent.intrinsics.shared_array_buffer_prototype;
+    agent.new_object_of(
+        Some(proto),
+        ObjectKind::ArrayBuffer(BufferData { bytes: Some(Bytes::Shared(block)), max, shared: true, immutable: false }),
+    )
+}
+
 /// CreateByteDataBlock (6.2.9.1): `n` zero bytes, or a RangeError if they cannot be had.
 fn new_block(agent: &mut Agent, n: usize) -> JsResult<Vec<u8>> {
     let cap = agent.heap.limit_bytes.unwrap_or(MAX_BUFFER).min(MAX_BUFFER);
@@ -283,8 +380,14 @@ fn shared_grow(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>
     if n > max as f64 || (n as usize) < cur {
         return Err(agent.range_error("SharedArrayBuffer.prototype.grow: invalid length"));
     }
+    // Under the block's lock: the length is read again there, as another agent may have
+    // grown it since (it never shrinks).
     if let Some(b) = buffer_mut(agent, o).bytes.as_mut() {
-        b.resize(n as usize, 0);
+        b.with_mut(|v| {
+            if v.len() < n as usize {
+                v.resize(n as usize, 0);
+            }
+        });
     }
     Ok(Value::Undefined)
 }
@@ -315,8 +418,8 @@ fn shared_slice(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef
     }
     let count = new_len as usize;
     if count > 0 {
-        let from: Vec<u8> = buffer(agent, o).unwrap().bytes.as_ref().unwrap()[first as usize..first as usize + count].to_vec();
-        buffer_mut(agent, n).bytes.as_mut().unwrap()[..count].copy_from_slice(&from);
+        let from = read_vec(agent, o, first as usize..first as usize + count);
+        write_at(agent, n, 0, &from);
     }
     Ok(new)
 }
@@ -342,6 +445,7 @@ fn allocate(agent: &mut Agent, nt: Option<ObjRef>, len: usize, max: Option<usize
             return Err(agent.range_error("ArrayBuffer maxByteLength is too large"));
         }
     }
+    let bytes = if shared { Bytes::Shared(std::sync::Arc::new(SharedBlock::new(bytes))) } else { Bytes::Own(bytes) };
     Ok(agent.new_object_of(Some(proto), ObjectKind::ArrayBuffer(BufferData { bytes: Some(bytes), max, shared, immutable: false })))
 }
 
@@ -427,7 +531,7 @@ fn resize(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> 
         return Err(agent.range_error("ArrayBuffer.prototype.resize: the length is past maxByteLength"));
     }
     if let Some(b) = buffer_mut(agent, o).bytes.as_mut() {
-        b.resize(n as usize, 0);
+        b.with_mut(|v| v.resize(n as usize, 0));
     }
     Ok(Value::Undefined)
 }
@@ -492,8 +596,8 @@ fn slice(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> J
     let current = byte_length(agent, o) as f64;
     if first < current {
         let count = new_len.min(current - first) as usize;
-        let from: Vec<u8> = buffer(agent, o).unwrap().bytes.as_ref().unwrap()[first as usize..first as usize + count].to_vec();
-        buffer_mut(agent, n).bytes.as_mut().unwrap()[..count].copy_from_slice(&from);
+        let from = read_vec(agent, o, first as usize..first as usize + count);
+        write_at(agent, n, 0, &from);
     }
     Ok(new)
 }
@@ -523,11 +627,13 @@ fn copy_and_detach(agent: &mut Agent, this: Value, args: &[Value], keep: Keep) -
     let ab = agent.intrinsics.array_buffer;
     let new_len = if new_len > usize::MAX as f64 { usize::MAX } else { new_len as usize };
     let n = allocate_buffer(agent, Some(ab), new_len, max)?;
-    let old = buffer_mut(agent, o).bytes.take().unwrap_or_default();
+    let old = match buffer_mut(agent, o).bytes.take() {
+        Some(Bytes::Own(v)) => v,
+        _ => Vec::new(),
+    };
     let count = old.len().min(new_len);
-    let nb = buffer_mut(agent, n);
-    nb.bytes.as_mut().unwrap()[..count].copy_from_slice(&old[..count]);
-    nb.immutable = keep == Keep::Immutable;
+    write_at(agent, n, 0, &old[..count]);
+    buffer_mut(agent, n).immutable = keep == Keep::Immutable;
     Ok(Value::Object(n))
 }
 
@@ -571,10 +677,9 @@ fn slice_to_immutable(agent: &mut Agent, this: Value, args: &[Value], _: Option<
     let ab = agent.intrinsics.array_buffer;
     let n = allocate_buffer(agent, Some(ab), new_len as usize, None)?;
     let (a, b) = (first as usize, first as usize + new_len as usize);
-    let from: Vec<u8> = buffer(agent, o).unwrap().bytes.as_ref().unwrap()[a..b].to_vec();
-    let nb = buffer_mut(agent, n);
-    nb.bytes.as_mut().unwrap().copy_from_slice(&from);
-    nb.immutable = true;
+    let from = read_vec(agent, o, a..b);
+    write_at(agent, n, 0, &from);
+    buffer_mut(agent, n).immutable = true;
     Ok(Value::Object(n))
 }
 
@@ -705,11 +810,11 @@ fn view_access(agent: &mut Agent, this: Value, args: &[Value], e: Elem, set: boo
         if !little {
             raw[..e.size()].reverse();
         }
-        buffer_mut(agent, b).bytes.as_mut().unwrap()[at..at + e.size()].copy_from_slice(&raw[..e.size()]);
+        write_at(agent, b, at, &raw[..e.size()]);
         return Ok(Value::Undefined);
     }
     let mut raw = [0u8; 8];
-    raw[..e.size()].copy_from_slice(&buffer(agent, b).unwrap().bytes.as_ref().unwrap()[at..at + e.size()]);
+    read_into(agent, b, at, &mut raw[..e.size()]);
     if !little {
         raw[..e.size()].reverse();
     }

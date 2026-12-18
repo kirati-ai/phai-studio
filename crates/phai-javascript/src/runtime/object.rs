@@ -323,7 +323,8 @@ impl ObjectData {
             Elements::Sparse(m) => m.len() * 48,
         };
         let buffer = match &self.kind {
-            ObjectKind::ArrayBuffer(b) => b.bytes.as_ref().map_or(0, |v| v.capacity()),
+            // A shared block is counted by each agent that holds it.
+            ObjectKind::ArrayBuffer(b) => b.bytes.as_ref().map_or(0, |v| v.len()),
             _ => 0,
         };
         props + elements + buffer

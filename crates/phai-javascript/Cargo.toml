@@ -3,6 +3,8 @@ name = "phai-javascript"
 version = "0.1.0"
 edition = "2021"
 publish = false
+# The programs are the two [[bin]] below; src/bin/test262_agent.rs is a part of test262-run.
+autobins = false
 # Its own workspace (below): the one Phai License 1.0 of Studio, by path.
 license-file = "../../LICENSE"
 authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]

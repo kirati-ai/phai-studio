@@ -77,6 +77,28 @@ deeply"; 384 KiB by default, safe on a 1 MiB thread).
   and a fuzzer (mutations of seed programs and token soup; 20,000 rounds by default,
   `PHAI_FUZZ_ROUNDS` for more).
 
+## Shared memory and agents (จ7)
+
+A SharedArrayBuffer's bytes are one `SharedBlock` (buffer.rs) that every agent holding it shares:
+each agent runs on a thread of its own with its own `Agent`, and makes its own SharedArrayBuffer over
+the block (`buffer::shared_block`, `buffer::shared_from_block`: how a worker's postMessage or
+`$262.agent.broadcast` hands it over). Every access, plain or Atomics, takes the block's lock, so
+each is sequentially consistent (the memory model allows stronger than unordered) and a
+read-modify-write is one step. `Atomics.wait` and `notify` share one waiter list for all agents
+(25.4.1's single critical section): the value is compared and the waiter listed in one step, and a
+notify from any agent wakes it. `waitAsync` waiters resolve between jobs and when the queue runs dry.
+An agent alone with its block may not wait for ever (a RangeError rather than a hang); a host stops an
+agent from another thread with `VmState::interrupt` (seen at every safe point and by a waiting
+`Atomics.wait`). An agent's waiters leave the list when it is dropped. `tests/atomics.rs` runs agents
+on threads: shared bytes, wait woken by another agent, no lost update under four agents, waitAsync
+resolved by another agent or by its timeout while jobs keep coming, the host's interrupt.
+
+The Test262 runner has `$262.agent` (`src/bin/test262_agent.rs`, INTERPRETING.md): `start` runs a
+script in a new agent on its own thread, `broadcast` hands every agent the block and a number and
+returns once each has taken it (or throws after 30 s), `getReport`, `sleep`, `monotonicNow`; an
+agent has `receiveBroadcast`, `report`, `leaving`. When a run ends its agents are stopped and
+joined, and a run is stopped after 60 s however it waits.
+
 ## Measured (2026-12-16)
 
 Test262 (`servo-deps/test262` of phai-browser, commit b0f0d09 of 2026-12-04), `test/language` and
@@ -118,7 +140,7 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 | `test/` | before จ5 (2026-12-17) | now | |
 |---|---|---|---|
 | `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,807 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
-| `built-ins/` | 37,683 of 47,468 | 47,056 of 47,481 | Temporal 9,252 of 9,252; Atomics 510 of 774: the rest needs `$262.agent` workers; 12 module runs of proposals (source phase, ShadowRealm) |
+| `built-ins/` | 37,683 of 47,468 | 47,280 of 47,481 | Temporal 9,252 of 9,252; Atomics 774 of 774 and SharedArrayBuffer 208 of 208 with `$262.agent` (จ7); what fails is mostly ShadowRealm (118 runs, a proposal); 12 module runs of proposals (source phase, ShadowRealm) |
 | `intl402/` | 46 of 6,818 | 6,818 of 6,818 | Temporal 4,108 of 4,108 |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,

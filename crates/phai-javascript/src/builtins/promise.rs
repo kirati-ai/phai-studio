@@ -275,6 +275,12 @@ impl Agent {
             for r in std::mem::take(&mut self.heap.finalize) {
                 self.vm.jobs.push_back(Job::Cleanup(r));
             }
+            // Async waiters notified or past their time resolve between jobs too, as a host's
+            // timeout job would come among the others (a page that polls with promise jobs
+            // never lets the queue run dry).
+            if !self.async_waiters.is_empty() && !self.vm.jobs.is_empty() {
+                crate::builtins::atomics::resolve_due(self);
+            }
             if self.vm.jobs.is_empty() && !crate::builtins::atomics::wake_timed_out(self) {
                 break;
             }

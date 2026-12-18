@@ -138,6 +138,9 @@ pub struct VmState {
     pub realm: Realm,
     /// Steps left before the script is stopped (loop back edges and calls count), if limited.
     pub step_budget: Option<u64>,
+    /// Set by the host from another thread to stop this agent (a worker whose page or test
+    /// is over): seen at the next safe point, and by Atomics.wait while it waits.
+    pub interrupt: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Set when the script is being stopped (out of steps or memory): no handler catches.
     pub aborting: bool,
     /// Set (with `aborting`) when code met inside the run asks for what the engine cannot do
@@ -1635,9 +1638,20 @@ impl Agent {
         Ok(self.suspend(g, GenState::SuspendedYield, inner, true, base))
     }
 
+    /// Whether the host has asked this agent to stop (VmState::interrupt): then it stops as when
+    /// out of steps, no handler catching it.
+    pub(crate) fn check_interrupt(&mut self) -> JsResult<()> {
+        if self.vm.interrupt.as_ref().is_some_and(|i| i.load(std::sync::atomic::Ordering::Relaxed)) {
+            self.vm.aborting = true;
+            return Err(self.range_error("the host stopped the script"));
+        }
+        Ok(())
+    }
+
     /// A step of a long loop inside a built-in: counted against the step budget, and stopped
     /// if what it made has taken the heap far past its limit (no collection runs inside it).
     pub(crate) fn native_step(&mut self) -> JsResult<()> {
+        self.check_interrupt()?;
         if let Some(b) = self.vm.step_budget.as_mut() {
             if *b == 0 {
                 self.vm.aborting = true;
@@ -1654,6 +1668,7 @@ impl Agent {
 
     /// A step for the budget, and a safe point for the collector.
     fn safe_point(&mut self) -> JsResult<()> {
+        self.check_interrupt()?;
         if let Some(b) = self.vm.step_budget.as_mut() {
             if *b == 0 {
                 self.vm.aborting = true;

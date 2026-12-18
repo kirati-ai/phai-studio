@@ -17,6 +17,9 @@
 #[allow(dead_code)]
 mod parse;
 
+#[path = "test262_agent.rs"]
+mod agents;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -139,6 +142,7 @@ fn install_host(agent: &mut Agent) {
     agent.define_builtin(host, "gc", gc, 0);
     agent.define_builtin(host, "detachArrayBuffer", detach_array_buffer, 1);
     agent.define_value(host, "global", Value::Object(g), Attrs::data(true, false, true));
+    agents::install_main(agent, host);
     agent.define_value(g, "$262", Value::Object(host), Attrs::data(true, false, true));
     agent.define_builtin(g, "print", print, 1);
 }
@@ -179,6 +183,14 @@ fn describe(agent: &mut Agent, v: Value) -> String {
 
 /// One run of one test in one mode.
 fn run_mode(test262: &Path, file: &Path, src: &str, meta: &Meta, strict: bool, harness: &HashMap<String, String>) -> Outcome {
+    /// The agents the run started end with it, however it ends (a panic too).
+    struct EndAgents;
+    impl Drop for EndAgents {
+        fn drop(&mut self) {
+            agents::end_test();
+        }
+    }
+    let _end = EndAgents;
     let mut agent = Agent::new();
     install_host(&mut agent);
     let is_module = meta.flags.iter().any(|f| f == "module");

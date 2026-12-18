@@ -132,7 +132,7 @@ fn read(agent: &mut Agent, o: ObjRef, i: usize) -> Value {
         (t.buffer, t.elem, t.offset + i * t.elem.size())
     };
     let mut raw = [0u8; 8];
-    raw[..e.size()].copy_from_slice(&buffer::buffer(agent, b).unwrap().bytes.as_ref().unwrap()[at..at + e.size()]);
+    buffer::read_into(agent, b, at, &mut raw[..e.size()]);
     buffer::from_raw(agent, e, &raw)
 }
 
@@ -143,7 +143,7 @@ fn write(agent: &mut Agent, o: ObjRef, i: usize, v: Value) {
         (t.buffer, t.elem, t.offset + i * t.elem.size())
     };
     let raw = buffer::to_raw(agent, e, v);
-    buffer::buffer_mut(agent, b).bytes.as_mut().unwrap()[at..at + e.size()].copy_from_slice(&raw[..e.size()]);
+    buffer::write_at(agent, b, at, &raw[..e.size()]);
 }
 
 /// TypedArraySetElement (10.4.5.16): the value is converted first (that may run code), then
@@ -325,9 +325,9 @@ fn typed_ctor(agent: &mut Agent, e: Elem, args: &[Value], nt: Option<ObjRef>) ->
                 let t = data(agent, src).unwrap();
                 (t.buffer, t.offset)
             };
-            let bytes = buffer::buffer(agent, sb).unwrap().bytes.as_ref().unwrap()[so..so + len * e.size()].to_vec();
+            let bytes = buffer::read_vec(agent, sb, so..so + len * e.size());
             let b = data(agent, o).unwrap().buffer;
-            buffer::buffer_mut(agent, b).bytes.as_mut().unwrap().copy_from_slice(&bytes);
+            buffer::write_at(agent, b, 0, &bytes);
         } else {
             for i in 0..len {
                 agent.native_step()?;
@@ -589,7 +589,7 @@ fn copy_within(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>
         if count > 0.0 {
             let n = count as usize * size;
             let (from_b, to_b) = (from as usize * size + off, to as usize * size + off);
-            buffer::buffer_mut(agent, b).bytes.as_mut().unwrap().copy_within(from_b..from_b + n, to_b);
+            buffer::with_bytes_mut(agent, b, |x| x.copy_within(from_b..from_b + n, to_b));
         }
     }
     Ok(Value::Object(o))
@@ -861,12 +861,14 @@ fn reverse(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> Js
         let t = data(agent, o).unwrap();
         (t.buffer, t.elem.size(), t.offset)
     };
-    let bytes = &mut buffer::buffer_mut(agent, b).bytes.as_mut().unwrap()[off..off + len * size];
-    // Reverse the bytes, then each element's bytes back into their order.
-    bytes.reverse();
-    for chunk in bytes.chunks_exact_mut(size) {
-        chunk.reverse();
-    }
+    buffer::with_bytes_mut(agent, b, |x| {
+        let bytes = &mut x[off..off + len * size];
+        // Reverse the bytes, then each element's bytes back into their order.
+        bytes.reverse();
+        for chunk in bytes.chunks_exact_mut(size) {
+            chunk.reverse();
+        }
+    });
     Ok(Value::Object(o))
 }
 
@@ -900,14 +902,14 @@ fn set(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> JsR
                 let t = data(agent, src).unwrap();
                 (t.buffer, t.offset)
             };
-            let src_bytes = buffer::buffer(agent, sb).unwrap().bytes.as_ref().unwrap()[so..so + slen * se.size()].to_vec();
+            let src_bytes = buffer::read_vec(agent, sb, so..so + slen * se.size());
             if te == se {
                 let (tb, to) = {
                     let t = data(agent, target).unwrap();
                     (t.buffer, t.offset)
                 };
                 let at = to + off * te.size();
-                buffer::buffer_mut(agent, tb).bytes.as_mut().unwrap()[at..at + src_bytes.len()].copy_from_slice(&src_bytes);
+                buffer::write_at(agent, tb, at, &src_bytes);
             } else {
                 // The source's bytes were taken first, so a shared buffer reads as it was.
                 for k in 0..slen {
@@ -965,19 +967,20 @@ fn slice(agent: &mut Agent, this: Value, args: &[Value], _: Option<ObjRef>) -> J
             let from = start as usize * size + so;
             let n = count * size;
             // Byte by byte, forward, as the spec copies (a species view of the same buffer sees it so).
-            let src = buffer::buffer(agent, sb).unwrap().bytes.as_ref().map(|b| b.len()).unwrap_or(0);
-            let dst_len = buffer::buffer(agent, tb).unwrap().bytes.as_ref().map(|b| b.len()).unwrap_or(0);
+            let src = buffer::byte_length(agent, sb);
+            let dst_len = buffer::byte_length(agent, tb);
             let n = n.min(src.saturating_sub(from)).min(dst_len.saturating_sub(to));
             if n == 0 {
                 // Shrunk to nothing to copy: `from` may lie past the end.
             } else if sb == tb {
-                let bytes = buffer::buffer_mut(agent, sb).bytes.as_mut().unwrap();
-                for i in 0..n {
-                    bytes[to + i] = bytes[from + i];
-                }
+                buffer::with_bytes_mut(agent, sb, |bytes| {
+                    for i in 0..n {
+                        bytes[to + i] = bytes[from + i];
+                    }
+                });
             } else {
-                let piece = buffer::buffer(agent, sb).unwrap().bytes.as_ref().unwrap()[from..from + n].to_vec();
-                buffer::buffer_mut(agent, tb).bytes.as_mut().unwrap()[to..to + n].copy_from_slice(&piece);
+                let piece = buffer::read_vec(agent, sb, from..from + n);
+                buffer::write_at(agent, tb, to, &piece);
             }
         } else {
             let mut k = start;
@@ -1236,7 +1239,7 @@ fn uint8_bytes(agent: &mut Agent, o: ObjRef) -> JsResult<Vec<u8>> {
     };
     let t = data(agent, o).unwrap();
     let (b, off) = (t.buffer, t.offset);
-    Ok(buffer::buffer(agent, b).unwrap().bytes.as_ref().unwrap()[off..off + len].to_vec())
+    Ok(buffer::read_vec(agent, b, off..off + len))
 }
 
 fn b64_value(c: u16) -> Option<u32> {
@@ -1373,7 +1376,7 @@ fn new_uint8(agent: &mut Agent, bytes: &[u8]) -> JsResult<Value> {
     let proto = agent.intrinsics.typed_protos[i];
     let o = allocate(agent, Elem::Uint8, proto, bytes.len() as f64)?;
     let b = data(agent, o).unwrap().buffer;
-    buffer::buffer_mut(agent, b).bytes.as_mut().unwrap().copy_from_slice(bytes);
+    buffer::write_at(agent, b, 0, bytes);
     Ok(Value::Object(o))
 }
 
@@ -1412,7 +1415,7 @@ fn set_from(agent: &mut Agent, into: ObjRef, read: usize, bytes: Vec<u8>, err: O
         let t = data(agent, into).unwrap();
         (t.buffer, t.offset)
     };
-    buffer::buffer_mut(agent, b).bytes.as_mut().unwrap()[off..off + bytes.len()].copy_from_slice(&bytes);
+    buffer::write_at(agent, b, off, &bytes);
     if let Some(m) = err {
         return Err(syntax_error(agent, m));
     }

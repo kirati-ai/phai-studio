@@ -394,6 +394,13 @@ pub(crate) struct RealmRecord {
 /// built-ins for as long as the agent lives, so the number is bounded.
 pub const MAX_REALMS: usize = 1024;
 
+impl Drop for Agent {
+    /// Its Atomics.waitAsync waiters leave the waiter list every agent shares.
+    fn drop(&mut self) {
+        crate::builtins::atomics::forget_waiters(self);
+    }
+}
+
 impl Agent {
     pub fn new() -> Agent {
         let mut heap = Heap::new();
@@ -438,6 +445,7 @@ impl Agent {
             frames: Vec::new(),
             realm,
             step_budget: None,
+            interrupt: None,
             aborting: false,
             unsupported: None,
             jobs: Default::default(),
