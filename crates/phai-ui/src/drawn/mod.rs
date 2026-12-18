@@ -607,6 +607,54 @@ pub fn system_theme() -> Theme {
 
 pub use crate::sys::AppCommand;
 
+/// Where the program's window is on its screen, in the screen's own pixels (a page's `screen.width`,
+/// `availWidth`, `screenX`, `outerWidth`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScreenPlace {
+    /// The whole screen (monitor) the window is most on.
+    pub screen: Rect,
+    /// The part of it programs may use: without the taskbar or the desktop's bars.
+    pub work: Rect,
+    /// The window, with its frame.
+    pub window: Rect,
+}
+
+/// Where the program's window is on its screen ([`ScreenPlace`]). Windows: the monitor it is most
+/// on (MonitorFromWindow), its work area and the window's rectangle. Wayland: the screen's current
+/// mode as wl_output says it, and the window at the screen's corner with its own size (a Wayland
+/// program is not told where its window is). None before the window opens, or before the screen
+/// has said its size.
+pub fn screen_place() -> Option<ScreenPlace> {
+    #[cfg(windows)]
+    {
+        win::screen_place()
+    }
+    #[cfg(not(windows))]
+    {
+        wayland_place(&WL_PLACE.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+}
+
+/// What Wayland has said: the screen's current mode and the window's size, in pixels.
+#[cfg_attr(windows, allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default)]
+struct WlPlace {
+    screen: Option<(i32, i32)>,
+    window: Option<(i32, i32)>,
+}
+
+#[cfg(not(windows))]
+static WL_PLACE: std::sync::Mutex<WlPlace> = std::sync::Mutex::new(WlPlace { screen: None, window: None });
+
+/// The place from what Wayland said: the window at the corner, never larger than the screen.
+#[cfg_attr(windows, allow(dead_code))]
+fn wayland_place(p: &WlPlace) -> Option<ScreenPlace> {
+    let (sw, sh) = p.screen.filter(|&(w, h)| w > 0 && h > 0)?;
+    let (ww, wh) = p.window.unwrap_or((sw, sh));
+    let screen = Rect { x: 0, y: 0, w: sw, h: sh };
+    Some(ScreenPlace { screen, work: screen, window: Rect { x: 0, y: 0, w: ww.clamp(0, sw), h: wh.clamp(0, sh) } })
+}
+
 /// The system's contrast colours as a theme while the person has them on (Windows' high contrast:
 /// its window, words and chosen colours, GetSysColor); None when off, and elsewhere for now.
 pub fn system_contrast() -> Option<Theme> {
@@ -2628,7 +2676,12 @@ mod run_unix {
                         }
                         set_scale(fit * dev);
                     }
+                    // the screen's size: wl_output's current mode (flags bit 0), in its own pixels
+                    ("wl_output", "mode") if e.uint(0) & 1 != 0 => {
+                        WL_PLACE.lock().unwrap_or_else(|p| p.into_inner()).screen = Some((e.int(1), e.int(2)));
+                    }
                     ("xdg_surface", "configure") => {
+                        WL_PLACE.lock().unwrap_or_else(|p| p.into_inner()).window = Some((canvas.w as i32, canvas.h as i32));
                         wl.call(xdg, "ack_configure", vec![Arg::Uint(e.uint(0))], &[])?;
                         configured = true;
                         dirty = true;
@@ -3175,6 +3228,31 @@ pub fn picture(prog: &mut dyn Program, springs: Option<&Springs>) -> Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The screen's place on Wayland: nothing until the screen says its size; then the window at the
+    /// corner with its own size, never larger than the screen; a zero or odd mode is not a screen.
+    #[test]
+    fn the_screen_place_from_what_wayland_said() {
+        assert_eq!(wayland_place(&WlPlace::default()), None);
+        assert_eq!(wayland_place(&WlPlace { screen: Some((0, 1080)), window: Some((800, 600)) }), None);
+        assert_eq!(wayland_place(&WlPlace { screen: Some((-5, 1080)), window: None }), None);
+        let full = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let p = wayland_place(&WlPlace { screen: Some((1920, 1080)), window: Some((800, 600)) }).unwrap();
+        assert_eq!((p.screen, p.work, p.window), (full, full, Rect { x: 0, y: 0, w: 800, h: 600 }));
+        // before the first configure the window is taken as the whole screen
+        assert_eq!(wayland_place(&WlPlace { screen: Some((1920, 1080)), window: None }).unwrap().window, full);
+        // a window said larger than the screen (two screens, a stale size) is cut to it
+        assert_eq!(wayland_place(&WlPlace { screen: Some((1280, 720)), window: Some((4000, -3)) }).unwrap().window, Rect { x: 0, y: 0, w: 1280, h: 0 });
+    }
+
+    /// Before the window opens there is no place to tell (Windows: no window yet).
+    #[cfg(windows)]
+    #[test]
+    fn no_screen_place_before_the_window() {
+        if win::window() == 0 {
+            assert_eq!(screen_place(), None);
+        }
+    }
 
     /// Phai Desktop's settings text read for its theme: the line's name, spaces round it, the last line
     /// winning, a comment not read; none or a name not known: the Desktop's own glass.

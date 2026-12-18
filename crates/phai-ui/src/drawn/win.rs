@@ -1671,6 +1671,26 @@ pub fn refresh_rate() -> u32 {
     }
 }
 
+/// Where the program's window is on its screen (see [`super::screen_place`]): the monitor it is
+/// most on, that monitor's work area (without the taskbar) and the window with its frame, in the
+/// screen's own pixels. None before the window opens or when Windows does not say.
+pub fn screen_place() -> Option<super::ScreenPlace> {
+    let h = window();
+    if h == 0 {
+        return None;
+    }
+    let rect = |r: RECT| Rect { x: r.left, y: r.top, w: (r.right - r.left).max(0), h: (r.bottom - r.top).max(0) };
+    let mut w = RECT::default();
+    let mut mi = MONITORINFO { size: std::mem::size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+    // MONITOR_DEFAULTTONEAREST: a window off every screen still gets the nearest one
+    unsafe {
+        if GetWindowRect(h, &mut w) == 0 || GetMonitorInfoW(MonitorFromWindow(h, 2), &mut mi) == 0 {
+            return None;
+        }
+    }
+    Some(super::ScreenPlace { screen: rect(mi.monitor), work: rect(mi.work), window: rect(w) })
+}
+
 /// The program's window (0 before it opens).
 pub fn window() -> HWND {
     WOKEN.load(std::sync::atomic::Ordering::Relaxed)
