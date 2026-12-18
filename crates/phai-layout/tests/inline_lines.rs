@@ -366,3 +366,56 @@ fn changing_the_text_lays_it_out_again() {
     p.tree.set_text(t, "aaaa");
     assert_eq!(p.layout().lines(), vec!["aaaa"]);
 }
+
+/// A paragraph in font 0 at 20px under `line_height`, its text "abc" in font 0 and "xyz" in
+/// `fallback` (the font a host draws glyphs the first font lacks in).
+fn two_fonts(line_height: LineHeight, fallback: FontKey) -> (P, NodeId, NodeId) {
+    let block_style = InlineStyle { line_height, ..base() };
+    let mut p = P::with(800, block(block_style));
+    let r = p.root;
+    let a = p.text_with(r, "abc ", block_style);
+    let b = p.text_with(r, "xyz", InlineStyle { font: fallback, ..block_style });
+    (p, a, b)
+}
+
+#[test]
+fn a_fallback_font_does_not_make_a_fixed_line_taller() {
+    // The run in font 0 at 14px (small capitals): alone its A 11.2 and D 2.8 under 30px would
+    // put 19.2 above the baseline and 10.8 below, against the strut's 21 and 9: a line of 31.8.
+    // A run is an anonymous inline box with its parent's font (CSS 2.2 §9.2.2.1): 30.
+    let (p, a, b) = two_fonts(LineHeight::Length(px(30)), FontKey::new(0, px(14)));
+    let l = p.layout();
+    assert_eq!(l.height(), 30.0);
+    assert_eq!(l.of(a).baseline, Some(21.0));
+    assert_eq!(l.of(b).baseline, Some(21.0));
+    // Its content area is its own font's: 14px tall, from A 11.2 above the baseline.
+    let (_, y, _, h) = l.r(b);
+    assert!((y - 9.8).abs() < 0.02 && (h - 14.0).abs() < 0.02, "{y} {h}");
+    // A number: font 1 at 26px alone would be 39 tall, 27.3 above the baseline; the line is
+    // 1.5 times its parent's 20px.
+    let (p, _, _) = two_fonts(LineHeight::Number(1.5), FontKey::new(1, px(26)));
+    assert_eq!(p.layout().height(), 30.0);
+}
+
+#[test]
+fn under_line_height_normal_each_font_counts() {
+    // Font 0 normal: 16 + 4 = 20; font 1: 18 + 1 above, 6 + 1 below the baseline: 19 over 16,
+    // 7 under 4: the line is 26.
+    let (p, _, b) = two_fonts(LineHeight::Normal, FontKey::new(1, px(20)));
+    let l = p.layout();
+    assert_eq!(l.height(), 26.0);
+    assert_eq!(l.of(b).baseline, Some(19.0));
+}
+
+#[test]
+fn a_fallback_font_in_an_inline_box_takes_the_boxs_font() {
+    // The box is font 0 at 20px under 30px; its text is drawn in font 0 at 14px (31.8 alone,
+    // as above).
+    let block_style = InlineStyle { line_height: LineHeight::Length(px(30)), ..base() };
+    let mut p = P::with(800, block(block_style));
+    let r = p.root;
+    p.text_with(r, "abc ", block_style);
+    let span = p.span(r, block_style);
+    p.text_with(span, "xyz", InlineStyle { font: FontKey::new(0, px(14)), ..block_style });
+    assert_eq!(p.layout().height(), 30.0);
+}

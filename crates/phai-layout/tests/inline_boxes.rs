@@ -688,6 +688,68 @@ fn a_positioned_box_in_an_inline_box() {
 }
 
 #[test]
+fn a_box_that_ends_right_after_a_forced_break_ends_on_its_line() {
+    // `<span>aa<br></span>bb`, and a `<br>` that is an inline box holding its break: browsers
+    // keep the end of the box on the line the break ends, with no empty fragment on the next.
+    let pre = InlineStyle { white_space_collapse: WhiteSpaceCollapse::Preserve, ..base() };
+    let mut p = P::new(800);
+    let r = p.root;
+    let s = p.span(r, pre);
+    p.text_with(s, "aa\n", pre);
+    let t = p.text(r, "bb");
+    let l = p.layout();
+    assert_eq!(l.all(s).len(), 1, "{:?}", l.all(s).iter().map(|i| (i.x, i.y, i.w)).collect::<Vec<_>>());
+    assert_eq!(l.r(t), (0.0, 20.0, 20.0, 20.0));
+    // A box with an end padding: the padding is on the first line too, in a float's
+    // shrink-to-fit width (its max-content) as on the line: 20 + 25 beside "bbbb"'s 40, not
+    // 25 + 40 on the second line.
+    let mut p = P::new(800);
+    let r = p.root;
+    let f = p.add(r, Style { float: Float::Left, ..block(pre) });
+    let pad_end = PhysicalSides::new(LengthPercentage::ZERO, LengthPercentage::px(25), LengthPercentage::ZERO, LengthPercentage::ZERO);
+    let s = p.add(f, Style { padding: pad_end, ..span_style(pre) });
+    p.text_with(s, "aa\n", pre);
+    let t = p.text(f, "bbbb");
+    let l = p.layout();
+    assert_eq!(l.all(s).len(), 1);
+    assert_eq!(l.r(s).2, 45.0);
+    assert_eq!(l.r(t).0, 0.0);
+    assert_eq!(l.r(f).2, 45.0);
+}
+
+#[test]
+fn a_space_before_a_positioned_box_is_before_it() {
+    // White space is processed as if the box were not there (css-text-3 §4.1.1): "aaa " then
+    // the box, then "bbb": the space stays before it, and the box starts after it (10px a
+    // letter and 5px a space here), as a zero-width inline box there would.
+    let mut p = P::with(800, Style { position: Position::Relative, ..block(base()) });
+    let r = p.root;
+    p.text(r, "aaa ");
+    let a = p.add(r, abs(DisplayOuter::Inline));
+    let t = p.text(r, "bbb");
+    let l = p.layout();
+    assert_eq!(l.r(a), (35.0, 0.0, 10.0, 10.0));
+    assert_eq!(l.r(t).0, 35.0);
+    // A space after it too: the two collapse into the first, the box still after it.
+    let mut p = P::with(800, Style { position: Position::Relative, ..block(base()) });
+    let r = p.root;
+    p.text(r, "aaa ");
+    let a = p.add(r, abs(DisplayOuter::Inline));
+    let t = p.text(r, " bbb");
+    let l = p.layout();
+    assert_eq!(l.r(a), (35.0, 0.0, 10.0, 10.0));
+    assert_eq!(l.r(t).0, 35.0);
+    assert_eq!(l.lines(), vec!["aaa bbb"]);
+    // A space only after it: the box is before the space.
+    let mut p = P::with(800, Style { position: Position::Relative, ..block(base()) });
+    let r = p.root;
+    p.text(r, "aaa");
+    let a = p.add(r, abs(DisplayOuter::Inline));
+    p.text(r, " bbb");
+    assert_eq!(p.layout().r(a), (30.0, 0.0, 10.0, 10.0));
+}
+
+#[test]
 fn a_positioned_box_among_white_space_only() {
     let mut p = P::with(800, Style { position: Position::Relative, ..block(base()) });
     let r = p.root;

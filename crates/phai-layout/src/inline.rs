@@ -698,6 +698,21 @@ enum Dominant {
     CentralUpright,
 }
 
+/// What a run of text in font `st.font` (`vm`: that font's metrics) adds to its line box's
+/// height, in a box whose first available font is `parent_font`. The run is an anonymous inline
+/// box, and such a box takes its parent's font (CSS 2.2 §9.2.2.1: "inherit inheritable properties
+/// from their block parent box"), so its A and D are its parent's first available font's
+/// (css-inline-3 §5.3, "the first available font"): glyphs drawn in a fallback font, or in a
+/// font made smaller for small capitals, do not make the line taller. Under `line-height:
+/// normal`, each font used counts (css-inline-3 §5.3: "the UA may use the metrics of the fonts
+/// used"; browsers do), and so does the run's own.
+fn bounds(st: &InlineStyle, vm: VMetrics, parent_font: FontKey, shaper: &dyn TextShaper, dom: Dominant) -> VMetrics {
+    if parent_font == st.font || matches!(st.line_height, crate::LineHeight::Normal) {
+        return vm;
+    }
+    vmetrics(&InlineStyle { font: parent_font, ..*st }, &shaper.metrics(parent_font), dom)
+}
+
 fn vmetrics(st: &InlineStyle, m: &FontMetrics, dom: Dominant) -> VMetrics {
     let lh = st.line_height.resolve(st.font, m);
     // "L = 'line-height' - AD. Half the leading is added above A and the other half below D"
@@ -732,7 +747,12 @@ fn vmetrics(st: &InlineStyle, m: &FontMetrics, dom: Dominant) -> VMetrics {
 struct TextItem {
     node: NodeId,
     style: InlineStyle,
+    /// Its glyphs' font's metrics: its content area (CSS 2.2 §10.6.1).
     vm: VMetrics,
+    /// What it adds to its line box's height (CSS 2.2 §10.8.1, `bounds`).
+    bounds: VMetrics,
+    /// The first available font of the box it is in (`bounds`).
+    parent_font: FontKey,
     /// The advance of the hyphen a line hyphenated after it ends in (`hyphens` not none).
     hyphen_adv: Au,
 }
@@ -959,7 +979,10 @@ impl<'t, S: StyleSource> Builder<'t, S> {
         let st = *self.tree.style(n).inline_style();
         let item = self.ifc.texts.len() as u32;
         let m = self.tree.shaper.0.metrics(st.font);
-        self.ifc.texts.push(TextItem { node: n, style: st, vm: vmetrics(&st, &m, self.ifc.dom), hyphen_adv: Au::ZERO });
+        let vm = vmetrics(&st, &m, self.ifc.dom);
+        let parent_font = self.tree.parent(n).map_or(st.font, |p| self.tree.style(p).inline_style().font);
+        let bounds = bounds(&st, vm, parent_font, &*self.tree.shaper.0, self.ifc.dom);
+        self.ifc.texts.push(TextItem { node: n, style: st, vm, bounds, parent_font, hyphen_adv: Au::ZERO });
         let text = self.tree.text(n);
         let mode = st.white_space_collapse;
         let mut it = text.char_indices().peekable();
@@ -1477,6 +1500,16 @@ impl<'t, S: StyleSource> Builder<'t, S> {
                         continue;
                     }
                     if !matches!(self.tree.kind(n), NodeKind::Text(_)) && style.position().is_out_of_flow() {
+                        // White space is processed as if it were not there: a space before it
+                        // stays before it on the line, and one after it collapses with that one
+                        // (css-text-3 §4.1.1), so its static position is after the space (the
+                        // place a zero-width inline box there would have, CSS 2.2 §10.3.7). A
+                        // segment break waits for the character after it (§4.1.3).
+                        if self.ws.brk.is_none() {
+                            if let Some((item, src)) = self.ws.space.take() {
+                                self.emit_collapsible_space(item, src);
+                            }
+                        }
                         // `src` keeps the inline box it is in.
                         self.push(Kind::OutOfFlow, n.0, '\0', parent, 0);
                     } else if !matches!(self.tree.kind(n), NodeKind::Text(_)) && style.float() != Float::None {
@@ -2060,8 +2093,10 @@ fn size_letter<S: StyleSource>(tree: &BoxTree<S>, ifc: &mut Ifc, space: Option<C
                 seen_texts.push(u.item);
                 let ti = &mut ifc.texts[u.item as usize];
                 ti.style.font = scaled(ti.style.font);
+                ti.parent_font = scaled(ti.parent_font);
                 let m = shaper.metrics(ti.style.font);
                 ti.vm = vmetrics(&ti.style, &m, dom);
+                ti.bounds = bounds(&ti.style, ti.vm, ti.parent_font, &**shaper, dom);
             }
             _ => {}
         }
@@ -2482,9 +2517,26 @@ fn intrinsic_sizes_with<S: StyleSource>(tree: &BoxTree<S>, container: NodeId, it
         None => (0..0, Au::ZERO, 0),
     };
     let mut line_no = 0u32;
+    // A forced break was met: its line ends before the next unit that is not a box's end (the
+    // ends right after a break are on its line, `find_line_end`).
+    let mut forced = false;
+    macro_rules! end_forced_line {
+        () => {
+            let beside = floats.beside_line(&mut max);
+            max = max.max(x_content + beside);
+            min = min.max(seg_content);
+            first = false;
+            line_start = true;
+            line_no += 1;
+            forced = false;
+        };
+    }
     for (i, u) in ifc.units.iter().enumerate() {
         if letter_range.contains(&i) {
             continue;
+        }
+        if forced && u.kind != Kind::Close {
+            end_forced_line!();
         }
         let beside_letter = if line_no < letter_lines { letter_w } else { Au::ZERO };
         if line_start {
@@ -2552,13 +2604,14 @@ fn intrinsic_sizes_with<S: StyleSource>(tree: &BoxTree<S>, container: NodeId, it
             seen = true;
         }
         if u.has(FORCED) {
-            let beside = floats.beside_line(&mut max);
-            max = max.max(x_content + beside);
-            min = min.max(seg_content);
-            first = false;
-            line_start = true;
-            line_no += 1;
+            forced = true;
         }
+    }
+    if forced {
+        let beside = floats.beside_line(&mut max);
+        max = max.max(x_content + beside);
+        min = min.max(seg_content);
+        line_start = true;
     }
     if !line_start {
         let beside = floats.beside_line(&mut max);
@@ -3014,7 +3067,14 @@ impl<S: StyleSource> LineCtx<'_, S> {
             };
             seen |= content;
             if u.has(FORCED) {
-                return (i + 1, true, true);
+                // The boxes that end right after the break end on this line, as in browsers:
+                // `<span>a<br></span>b` and a `<br>` that is an inline box (a browser's) leave no
+                // empty fragment at the start of the next line.
+                let mut e = i + 1;
+                while e < n && self.ifc.units[e].kind == Kind::Close {
+                    e += 1;
+                }
+                return (e, true, true);
             }
             i += 1;
         }
@@ -3244,10 +3304,10 @@ impl<S: StyleSource> LineCtx<'_, S> {
                     let f = frames.last().unwrap();
                     vert[k] = (f.1, f.2);
                     // A run is an anonymous inline box (its glyphs "aligned ... by their
-                    // relevant baselines") with the run's own font and line-height; trimmed
-                    // spaces are not on the line.
+                    // relevant baselines") with its parent's font and line-height (`bounds`);
+                    // trimmed spaces are not on the line.
                     if adv[k] != Au::ZERO || !u.has(COLLAPSIBLE) {
-                        let vm = self.ifc.texts[u.item as usize].vm;
+                        let vm = self.ifc.texts[u.item as usize].bounds;
                         extend(&mut subs, f.1, f.2, vm.a2, vm.d2);
                     }
                 }

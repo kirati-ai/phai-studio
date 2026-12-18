@@ -226,7 +226,12 @@ impl<S: StyleSource> BoxTree<S> {
         self.node(id).foreign
     }
 
-    /// Add a run of text (inline layout): `style` is the text's computed style.
+    /// Add a run of text (inline layout): `style` is the text's computed style, its parent's
+    /// (CSS 2.2 §9.2.2.1), but for `inline.font`: the font its glyphs are drawn in (a fallback
+    /// font, a smaller one for small capitals). The run's content area is that font's; what it
+    /// adds to its line's height is its parent box's first available font's, unless
+    /// `line-height` is `normal` (css-inline-3 §5.3). Text bigger than its parent's goes in an
+    /// inline box of its own, as in HTML.
     pub fn add_text_run(&mut self, style: S, text: &str) -> NodeId {
         let id = self.add(style, NodeKind::Run);
         self.node_mut(id).text = Some(Arc::from(text));
