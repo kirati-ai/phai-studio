@@ -586,11 +586,11 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
             for by in 0..c.bh {
                 for bx in 0..c.bw {
                     let blk = &c.coef[by * c.bw + bx];
-                    let mut f = [0i64; 64];
+                    let mut f = [0i32; 64];
                     for k in 0..64 {
                         // a real coefficient is far inside 2^20 (T.81 A.3.4: 8-bit samples need 11 bits
                         // and a table step); a broken file's is held there, so the IDCT's sums stay in i64
-                        f[ZZ[k]] = (blk[ZZ[k]] as i64 * qt[k] as i64).clamp(-(1 << 20), 1 << 20);
+                        f[ZZ[k]] = (blk[ZZ[k]] as i64 * qt[k] as i64).clamp(-(1 << 20), 1 << 20) as i32;
                     }
                     let out = idct(&f);
                     for y in 0..8 {
@@ -733,51 +733,17 @@ fn to_u8(v: f32) -> u8 {
 /// The 8 x 8 inverse DCT (T.81 A.3.3), separable, in natural order: each 1-D transform by Loeffler,
 /// Ligtenberg and Moschytz's factorisation (12 multiplications), in integers with 13-bit cosines
 /// and 2 bits kept between the passes, within the accuracy IEEE 1180 asks of an IDCT; the samples
-/// level-shifted by 128 and clamped (T.81 A.3.1). In i64: a broken file's coefficients cannot
-/// overflow it.
-fn idct(f: &[i64; 64]) -> [u8; 64] {
-    const BITS: u32 = 13;
-    const PASS1: u32 = 2;
-    // cos and sin values of the factorisation times 2^13
-    const F0_298: i64 = 2446;
-    const F0_390: i64 = 3196;
-    const F0_541: i64 = 4433;
-    const F0_765: i64 = 6270;
-    const F0_899: i64 = 7373;
-    const F1_175: i64 = 9633;
-    const F1_501: i64 = 12299;
-    const F1_847: i64 = 15137;
-    const F1_961: i64 = 16069;
-    const F2_053: i64 = 16819;
-    const F2_562: i64 = 20995;
-    const F3_072: i64 = 25172;
-    let descale = |x: i64, n: u32| (x + (1 << (n - 1))) >> n;
-    // one 1-D transform of eight values `v`, scaled by 2^BITS, into eight outputs
-    let one = |v: [i64; 8]| -> [i64; 8] {
-        let z1 = (v[2] + v[6]) * F0_541;
-        let t2 = z1 - v[6] * F1_847;
-        let t3 = z1 + v[2] * F0_765;
-        let t0 = (v[0] + v[4]) << BITS;
-        let t1 = (v[0] - v[4]) << BITS;
-        let (e10, e13, e11, e12) = (t0 + t3, t0 - t3, t1 + t2, t1 - t2);
-        let (o0, o1, o2, o3) = (v[7], v[5], v[3], v[1]);
-        let (z1, z2, z3, z4) = (o0 + o3, o1 + o2, o0 + o2, o1 + o3);
-        let z5 = (z3 + z4) * F1_175;
-        let (z1, z2) = (z1 * -F0_899, z2 * -F2_562);
-        let (z3, z4) = (z3 * -F1_961 + z5, z4 * -F0_390 + z5);
-        let a0 = o0 * F0_298 + z1 + z3;
-        let a1 = o1 * F2_053 + z2 + z4;
-        let a2 = o2 * F3_072 + z2 + z3;
-        let a3 = o3 * F1_501 + z1 + z4;
-        [e10 + a3, e11 + a2, e12 + a1, e13 + a0, e13 - a0, e12 - a1, e11 - a2, e10 - a3]
-    };
+/// level-shifted by 128 and clamped (T.81 A.3.1). Each pass in i32 when its eight inputs are all
+/// within [`I32_SAFE`] (a photo's always are), else in i64, the same sums either way: a broken
+/// file's coefficients (held within 2^20) cannot overflow it.
+fn idct(f: &[i32; 64]) -> [u8; 64] {
     // a block of only its DC (a flat patch): every sample the value both passes give it, the
     // transform of (d, 0, ...) being d << BITS in each of its eight outputs
     if f[1..].iter().all(|v| *v == 0) {
-        return [(descale((f[0] << PASS1) << BITS, BITS + PASS1 + 3) + 128).clamp(0, 255) as u8; 64];
+        return [(descale64((f[0] as i64) << (PASS1 + BITS), BITS + PASS1 + 3) + 128).clamp(0, 255) as u8; 64];
     }
     // columns, 2 more bits kept; a column of only its DC (most of a photo's) is that value
-    let mut ws = [0i64; 64];
+    let mut ws = [0i32; 64];
     for c in 0..8 {
         let col = [f[c], f[8 + c], f[16 + c], f[24 + c], f[32 + c], f[40 + c], f[48 + c], f[56 + c]];
         if col[1..].iter().all(|v| *v == 0) {
@@ -786,25 +752,125 @@ fn idct(f: &[i64; 64]) -> [u8; 64] {
             }
             continue;
         }
-        let o = one(col);
-        for r in 0..8 {
-            ws[r * 8 + c] = descale(o[r], BITS - PASS1);
+        if col.iter().all(|v| v.abs() <= I32_SAFE) {
+            let o = idct_1d_i32(col);
+            for r in 0..8 {
+                ws[r * 8 + c] = (o[r] + (1 << (BITS - PASS1 - 1))) >> (BITS - PASS1);
+            }
+        } else {
+            // at most 169,352 x 2^20 / 2^11 after the shift: within i32
+            let o = idct_1d_i64(col.map(|v| v as i64));
+            for r in 0..8 {
+                ws[r * 8 + c] = descale64(o[r], BITS - PASS1) as i32;
+            }
         }
     }
     // rows, the factor 1/8 of the 2-D transform with the rest of the scale
     let mut out = [0u8; 64];
     for r in 0..8 {
-        let row: [i64; 8] = ws[r * 8..r * 8 + 8].try_into().unwrap_or([0; 8]);
-        // a row of only its first value: eight outputs of row[0] << BITS, as `one` gives
+        let row: [i32; 8] = ws[r * 8..r * 8 + 8].try_into().unwrap_or([0; 8]);
+        // a row of only its first value: eight outputs of row[0] << BITS, as the transform gives
         if row[1..].iter().all(|v| *v == 0) {
-            let v = (descale(row[0] << BITS, BITS + PASS1 + 3) + 128).clamp(0, 255) as u8;
+            let v = (descale64((row[0] as i64) << BITS, BITS + PASS1 + 3) + 128).clamp(0, 255) as u8;
             out[r * 8..r * 8 + 8].fill(v);
             continue;
         }
-        let o = one(row);
-        for c in 0..8 {
-            out[r * 8 + c] = (descale(o[c], BITS + PASS1 + 3) + 128).clamp(0, 255) as u8;
+        if row.iter().all(|v| v.abs() <= I32_SAFE) {
+            let o = idct_1d_i32(row);
+            for c in 0..8 {
+                out[r * 8 + c] = (((o[c] + (1 << (BITS + PASS1 + 2))) >> (BITS + PASS1 + 3)) + 128).clamp(0, 255) as u8;
+            }
+        } else {
+            let o = idct_1d_i64(row.map(|v| v as i64));
+            for c in 0..8 {
+                out[r * 8 + c] = (descale64(o[c], BITS + PASS1 + 3) + 128).clamp(0, 255) as u8;
+            }
         }
     }
     out
+}
+
+/// The cosines' scale: 13 bits.
+const BITS: u32 = 13;
+/// The bits kept between the two passes.
+const PASS1: u32 = 2;
+/// The largest input a pass takes in i32: an output of the 1-D transform is at most 169,352 times
+/// its largest input (the sums of the constants' sizes along each path: 31,520 even, 137,832
+/// odd), so 12,680 x 169,352 stays below 2^31 with the rounding added.
+const I32_SAFE: i32 = 12_000;
+
+fn descale64(x: i64, n: u32) -> i64 {
+    (x + (1 << (n - 1))) >> n
+}
+
+/// One 1-D transform of eight values, scaled by 2^BITS (Loeffler, Ligtenberg and Moschytz), in
+/// the type `$t`: the same sums for i32 and i64.
+macro_rules! idct_1d {
+    ($name:ident, $t:ty) => {
+        #[inline(always)]
+        fn $name(v: [$t; 8]) -> [$t; 8] {
+            // cos and sin values of the factorisation times 2^13
+            const F0_298: $t = 2446;
+            const F0_390: $t = 3196;
+            const F0_541: $t = 4433;
+            const F0_765: $t = 6270;
+            const F0_899: $t = 7373;
+            const F1_175: $t = 9633;
+            const F1_501: $t = 12299;
+            const F1_847: $t = 15137;
+            const F1_961: $t = 16069;
+            const F2_053: $t = 16819;
+            const F2_562: $t = 20995;
+            const F3_072: $t = 25172;
+            let z1 = (v[2] + v[6]) * F0_541;
+            let t2 = z1 - v[6] * F1_847;
+            let t3 = z1 + v[2] * F0_765;
+            let t0 = (v[0] + v[4]) << BITS;
+            let t1 = (v[0] - v[4]) << BITS;
+            let (e10, e13, e11, e12) = (t0 + t3, t0 - t3, t1 + t2, t1 - t2);
+            let (o0, o1, o2, o3) = (v[7], v[5], v[3], v[1]);
+            let (z1, z2, z3, z4) = (o0 + o3, o1 + o2, o0 + o2, o1 + o3);
+            let z5 = (z3 + z4) * F1_175;
+            let (z1, z2) = (z1 * -F0_899, z2 * -F2_562);
+            let (z3, z4) = (z3 * -F1_961 + z5, z4 * -F0_390 + z5);
+            let a0 = o0 * F0_298 + z1 + z3;
+            let a1 = o1 * F2_053 + z2 + z4;
+            let a2 = o2 * F3_072 + z2 + z3;
+            let a3 = o3 * F1_501 + z1 + z4;
+            [e10 + a3, e11 + a2, e12 + a1, e13 + a0, e13 - a0, e12 - a1, e11 - a2, e10 - a3]
+        }
+    };
+}
+idct_1d!(idct_1d_i32, i32);
+idct_1d!(idct_1d_i64, i64);
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The i32 pass gives what the i64 one gives for every input within I32_SAFE, the corners
+    /// (where a linear transform is largest) and random values alike.
+    #[test]
+    fn idct_i32_is_the_i64_one_within_its_range() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut inputs: Vec<[i32; 8]> = (0..256u32).map(|s| std::array::from_fn(|i| if (s >> i) & 1 == 1 { I32_SAFE } else { -I32_SAFE })).collect();
+        inputs.extend((0..20_000).map(|_| std::array::from_fn(|_| (next() % (2 * I32_SAFE as u64 + 1)) as i32 - I32_SAFE)));
+        for v in inputs {
+            let wide = idct_1d_i64(v.map(|x| x as i64));
+            assert_eq!(idct_1d_i32(v).map(|x| x as i64), wide, "{v:?}");
+            assert!(wide.iter().all(|x| x.abs() + (1 << 17) < i32::MAX as i64));
+        }
+        // a whole block either way: values past I32_SAFE take i64 and still give samples
+        let mut f = [0i32; 64];
+        f[0] = 1 << 20;
+        f[9] = -(1 << 20);
+        let _ = idct(&f);
+    }
 }
