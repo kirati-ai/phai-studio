@@ -33,6 +33,7 @@ fn channels(color: u8) -> Result<usize, Error> {
 }
 
 /// The Paeth predictor (PNG 9.4).
+#[inline(always)]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = a as i16 + b as i16 - c as i16;
     let (pa, pb, pc) = ((p - a as i16).abs(), (p - b as i16).abs(), (p - c as i16).abs());
@@ -60,6 +61,19 @@ fn unfilter(data: &[u8], h: usize, stride: usize, bpp: usize) -> Result<Vec<u8>,
         let cur = &mut rest[..stride];
         // the filter chosen once a row; the first pixel's bytes have no left neighbour (0)
         let first = bpp.min(stride);
+        // Sub, Average and Paeth a pixel at a time, its bytes' left and upper-left neighbours
+        // kept in registers (the same arithmetic as the byte loop below)
+        if matches!(kind, 1 | 3 | 4) && stride % bpp == 0 {
+            match bpp {
+                1 => by_pixel::<1>(kind, row, prev, cur),
+                2 => by_pixel::<2>(kind, row, prev, cur),
+                3 => by_pixel::<3>(kind, row, prev, cur),
+                4 => by_pixel::<4>(kind, row, prev, cur),
+                6 => by_pixel::<6>(kind, row, prev, cur),
+                _ => by_pixel::<8>(kind, row, prev, cur),
+            }
+            continue;
+        }
         match kind {
             0 => cur.copy_from_slice(row),
             1 => {
@@ -93,6 +107,25 @@ fn unfilter(data: &[u8], h: usize, stride: usize, bpp: usize) -> Result<Vec<u8>,
         }
     }
     Ok(out)
+}
+
+/// One row's Sub (1), Average (3) or Paeth (4) filter undone, `B` bytes a pixel (PNG 9.2-9.4): for
+/// each byte, `a` the byte a pixel to the left (0 for the first), `b` the byte above, `c` above `a`.
+fn by_pixel<const B: usize>(kind: u8, row: &[u8], prev: &[u8], cur: &mut [u8]) {
+    let (mut a, mut c) = ([0u8; B], [0u8; B]);
+    for ((out, r), up) in cur.chunks_exact_mut(B).zip(row.chunks_exact(B)).zip(prev.chunks_exact(B)) {
+        for k in 0..B {
+            let b = up[k];
+            let v = r[k].wrapping_add(match kind {
+                1 => a[k],
+                3 => ((a[k] as u16 + b as u16) / 2) as u8,
+                _ => paeth(a[k], b, c[k]),
+            });
+            out[k] = v;
+            a[k] = v;
+            c[k] = b;
+        }
+    }
 }
 
 /// What the header and the colour chunks say: everything needed to turn image data into RGBA.
