@@ -12,82 +12,102 @@ pub(crate) const IN_CAP: usize = 1 << 16;
 const OUT_CAP: usize = 1 << 17;
 const WINDOW: usize = 32768;
 
-/// A canonical Huffman code (3.2.2) for decoding.
+/// A canonical Huffman code (3.2.2) for decoding, in two levels: the first `FAST` bits look up
+/// an entry, either the symbol and its length (`symbol << 4 | length`), or for a longer code a
+/// second table (`SUB | offset << 4 | its bits`) indexed by the bits after them. Every lookup is
+/// one or two loads; an entry of 0 is a code the table does not have (an incomplete code).
 struct Table {
-    fast: [u16; 1 << FAST],
-    count: [u16; 16],
-    symbol: [u16; 288],
+    fast: [u32; 1 << FAST],
+    sub: Vec<u32>,
 }
+
+const SUB: u32 = 1 << 31;
 
 impl Table {
     fn new() -> Box<Table> {
-        Box::new(Table { fast: [0; 1 << FAST], count: [0; 16], symbol: [0; 288] })
+        Box::new(Table { fast: [0; 1 << FAST], sub: Vec::new() })
     }
 
     fn build(&mut self, lengths: &[u8]) -> Result<(), Error> {
         self.fast.fill(0);
-        self.count = [0; 16];
+        self.sub.clear();
+        let mut count = [0u16; 16];
         for &l in lengths {
-            self.count[l as usize] += 1;
+            count[l as usize] += 1;
         }
-        self.count[0] = 0;
+        count[0] = 0;
         // over-subscribed codes are refused; an incomplete code is allowed (one-code distances)
         let mut left: i32 = 1;
-        for &c in self.count.iter().skip(1) {
+        for &c in count.iter().skip(1) {
             left = (left << 1) - c as i32;
             if left < 0 {
                 return Err(Error::Bad("an over-subscribed Huffman code"));
             }
         }
-        let mut offs = [0u16; 17];
         let mut next = [0u32; 17];
         let mut code = 0u32;
         for l in 1..16 {
-            offs[l + 1] = offs[l] + self.count[l];
-            code = (code + self.count[l - 1] as u32) << 1;
+            code = (code + count[l - 1] as u32) << 1;
             next[l] = code;
         }
+        // each symbol's code, bit-reversed (read low bit first)
+        let mut codes = [0u16; 320];
+        let mut sub_bits = [0u8; 1 << FAST];
         for (s, &l) in lengths.iter().enumerate() {
             if l == 0 {
                 continue;
             }
-            let l = l as usize;
-            self.symbol[offs[l] as usize] = s as u16;
-            offs[l] += 1;
-            if l as u32 <= FAST {
-                let rev = ((next[l] as u16).reverse_bits() >> (16 - l)) as usize;
-                let mut k = rev;
+            let l = l as u32;
+            let rev = (next[l as usize] as u16).reverse_bits() >> (16 - l);
+            next[l as usize] += 1;
+            codes[s] = rev;
+            if l <= FAST {
+                let mut k = rev as usize;
                 while k < 1 << FAST {
-                    self.fast[k] = (s as u16) << 4 | l as u16;
+                    self.fast[k] = (s as u32) << 4 | l;
                     k += 1 << l;
                 }
+            } else {
+                let prefix = rev as usize & ((1 << FAST) - 1);
+                sub_bits[prefix] = sub_bits[prefix].max((l - FAST) as u8);
             }
-            next[l] += 1;
+        }
+        // the second tables, one for each first-level prefix that longer codes share
+        for (prefix, &bits) in sub_bits.iter().enumerate() {
+            if bits > 0 {
+                let off = self.sub.len() as u32;
+                self.sub.resize(self.sub.len() + (1 << bits), 0);
+                self.fast[prefix] = SUB | off << 4 | bits as u32;
+            }
+        }
+        for (s, &l) in lengths.iter().enumerate() {
+            let l = l as u32;
+            if l <= FAST {
+                continue;
+            }
+            let e = self.fast[codes[s] as usize & ((1 << FAST) - 1)];
+            let (off, bits) = ((e & !SUB) >> 4, e & 15);
+            let mut k = (codes[s] >> FAST) as usize;
+            while k < 1 << bits {
+                self.sub[off as usize + k] = (s as u32) << 4 | l;
+                k += 1 << (l - FAST);
+            }
         }
         Ok(())
     }
 
     /// (symbol, code length) from the next bits, the first one lowest.
-    #[inline]
+    #[inline(always)]
     fn decode(&self, bits: u64) -> Result<(u16, u32), Error> {
-        let e = self.fast[(bits & ((1 << FAST) - 1)) as usize];
-        if e != 0 {
-            return Ok((e >> 4, (e & 15) as u32));
+        let mut e = self.fast[(bits & ((1 << FAST) - 1)) as usize];
+        if e & SUB != 0 {
+            let (off, n) = (((e & !SUB) >> 4) as usize, e & 15);
+            e = self.sub[off + ((bits >> FAST) & ((1 << n) - 1)) as usize];
         }
-        // longer codes (or none): codes are read from their highest bit
-        let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
-        for len in 1..16usize {
-            code |= ((bits >> (len - 1)) & 1) as i32;
-            let count = self.count[len] as i32;
-            if code - count < first {
-                return Ok((self.symbol[(index + (code - first)) as usize], len as u32));
-            }
-            index += count;
-            first += count;
-            first <<= 1;
-            code <<= 1;
+        if e == 0 {
+            return Err(Error::Bad("a code not in its table"));
         }
-        Err(Error::Bad("a code not in its table"))
+        Ok(((e >> 4) as u16, e & 15))
     }
 }
 
@@ -404,6 +424,16 @@ impl<R: Read> Input<R> {
                 self.nbits += 8;
             }
         }
+    }
+
+    /// `refill` when 8 bytes are known to be in the buffer (`!low(8)`): one load, no branch.
+    #[inline(always)]
+    pub(crate) fn refill_fast(&mut self) {
+        debug_assert!(self.end - self.at >= 8);
+        let v = u64::from_le_bytes(self.buf[self.at..self.at + 8].try_into().unwrap());
+        self.bitbuf |= v << self.nbits;
+        self.at += ((63 - self.nbits) >> 3) as usize;
+        self.nbits |= 56;
     }
 
     #[inline]
@@ -736,15 +766,109 @@ impl<R: Read> InflateReader<R> {
                     Some(false) => continue,
                 }
             }
-            if one_code(inp, out, len, *origin, *limit, *floor, lit, dist)? {
+            if inp.end - inp.at < 8 {
+                // the source has ended with fewer than 8 bytes left: one symbol at a time
+                if one_code(inp, out, len, *origin, *limit, *floor, lit, dist)? {
+                    end_of_block = true;
+                    break;
+                }
+                continue;
+            }
+            // the fast way: 8 bytes in the buffer, so after one refill the bit buffer holds 56 bits
+            // and a whole symbol (at most 48) needs no more checks; up to two more literals are
+            // taken from the same bits
+            inp.refill_fast();
+            let (mut sym, mut l) = lit.decode(inp.bitbuf)?;
+            let mut more = 2;
+            while sym < 256 {
+                if origin.wrapping_add(*len as u64) >= *limit {
+                    return Err(Error::TooBig);
+                }
+                inp.bitbuf >>= l;
+                inp.nbits -= l;
+                out[*len] = sym as u8;
+                *len += 1;
+                if more == 0 || inp.nbits < 48 || *len + MAX_STEP > OUT_CAP {
+                    break;
+                }
+                more -= 1;
+                (sym, l) = lit.decode(inp.bitbuf)?;
+            }
+            if sym < 256 {
+                continue;
+            }
+            inp.bitbuf >>= l;
+            inp.nbits -= l;
+            if sym == 256 {
                 end_of_block = true;
                 break;
             }
+            let i = (sym - 257) as usize;
+            if i >= 29 {
+                return Err(Error::Bad("a length code over 285"));
+            }
+            let extra = LEN_EXTRA[i] as u32;
+            let length = LEN_BASE[i] as usize + (inp.bitbuf & ((1 << extra) - 1)) as usize;
+            inp.bitbuf >>= extra;
+            inp.nbits -= extra;
+            let (ds, l) = dist.decode(inp.bitbuf)?;
+            inp.bitbuf >>= l;
+            inp.nbits -= l;
+            let ds = ds as usize;
+            if ds >= 30 {
+                return Err(Error::Bad("a distance code over 29"));
+            }
+            let extra = DIST_EXTRA[ds] as u32;
+            let d = DIST_BASE[ds] as usize + (inp.bitbuf & ((1 << extra) - 1)) as usize;
+            inp.bitbuf >>= extra;
+            inp.nbits -= extra;
+            let so_far = origin.wrapping_add(*len as u64);
+            if d as u64 > so_far.wrapping_sub(*floor) {
+                return Err(Error::Bad("a distance before the start"));
+            }
+            if so_far.checked_add(length as u64).is_none_or(|t| t > *limit) {
+                return Err(Error::TooBig);
+            }
+            copy_back(out, *len, d, length);
+            *len += length;
         }
         if end_of_block {
             self.after_block();
         }
         Ok(())
+    }
+}
+
+/// A match: `length` bytes from `d` back, to `at` (d <= at: 32 KiB of history is always kept and
+/// d <= the output so far).
+#[inline(always)]
+fn copy_back(out: &mut [u8], at: usize, d: usize, length: usize) {
+    let from = at - d;
+    if d >= 8 && at + length + 8 <= out.len() {
+        // eight bytes at a time: each piece reads only bytes written before it (d >= 8); up to 7
+        // bytes past the match are written and then written over
+        let (mut f, mut t, end) = (from, at, at + length);
+        while t < end {
+            let v: [u8; 8] = out[f..f + 8].try_into().unwrap();
+            out[t..t + 8].copy_from_slice(&v);
+            f += 8;
+            t += 8;
+        }
+    } else if d == 1 {
+        let b = out[from];
+        out[at..at + length].fill(b);
+    } else if d >= length {
+        out.copy_within(from..from + length, at);
+    } else {
+        // overlapping: the pattern of d bytes repeats; copy it in doubling pieces
+        let mut done = 0;
+        let mut piece = d;
+        while done < length {
+            let c = piece.min(length - done);
+            out.copy_within(from..from + c, at + done);
+            done += c;
+            piece = done;
+        }
     }
 }
 
@@ -791,24 +915,7 @@ fn one_code<R: Read>(inp: &mut Input<R>, out: &mut [u8], len: &mut usize, origin
     if so_far.checked_add(length as u64).is_none_or(|t| t > limit) {
         return Err(Error::TooBig);
     }
-    // d <= so_far and d <= 32768, and 32 KiB of history is always kept: d <= len
-    let from = *len - d;
-    if d == 1 {
-        let b = out[from];
-        out[*len..*len + length].fill(b);
-    } else if d >= length {
-        out.copy_within(from..from + length, *len);
-    } else {
-        // overlapping: the pattern of d bytes repeats; copy it in doubling pieces
-        let mut done = 0;
-        let mut piece = d;
-        while done < length {
-            let c = piece.min(length - done);
-            out.copy_within(from..from + c, *len + done);
-            done += c;
-            piece = done;
-        }
-    }
+    copy_back(out, *len, d, length);
     *len += length;
     Ok(false)
 }

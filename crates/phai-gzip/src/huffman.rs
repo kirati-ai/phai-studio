@@ -5,20 +5,21 @@
 use super::Error;
 
 const FAST: u32 = 10;
+/// A second-level entry: `SUB | offset << 4 | its bits`.
+const SUB: u32 = 1 << 30;
 const VALID: u32 = 1 << 31;
 
+/// Two levels: the first `bits` (at most `FAST`) bits look up `VALID | symbol << 8 | length`, or
+/// for a longer code a second table indexed by the bits after them; one or two loads a symbol.
 pub(crate) struct Huffman {
     bits: u32,
-    /// VALID | symbol << 8 | length
     fast: Vec<u32>,
-    count: [u16; 16],
-    symbols: Vec<u16>,
 }
 
 impl Huffman {
     /// A code with one symbol: it takes no bits.
     pub(crate) fn single(sym: u16) -> Huffman {
-        Huffman { bits: 0, fast: vec![VALID | (sym as u32) << 8], count: [0; 16], symbols: vec![sym] }
+        Huffman { bits: 0, fast: vec![VALID | (sym as u32) << 8] }
     }
 
     /// The code of `lengths` (0: not in the code), which must be complete: every string of bits
@@ -45,56 +46,70 @@ impl Huffman {
             return Err(Error::Bad("an incomplete prefix code"));
         }
         let bits = max.min(FAST);
-        let mut fast = vec![0u32; 1 << bits];
-        let mut offs = [0usize; 17];
+        let first = 1usize << bits;
+        let mut fast = vec![0u32; first];
         let mut next = [0u32; 17];
         let mut code = 0u32;
         for l in 1..16 {
-            offs[l + 1] = offs[l] + count[l] as usize;
             code = (code + count[l - 1] as u32) << 1;
             next[l] = code;
         }
-        let mut symbols = vec![0u16; offs[16]];
+        let mut rev = vec![0u16; lengths.len()];
+        let mut sub_bits = vec![0u8; first];
         for (s, &l) in lengths.iter().enumerate() {
             if l == 0 {
                 continue;
             }
-            let l = l as usize;
-            symbols[offs[l]] = s as u16;
-            offs[l] += 1;
-            if l as u32 <= bits {
-                let rev = ((next[l] as u16).reverse_bits() >> (16 - l)) as usize;
-                let mut k = rev;
-                while k < 1 << bits {
-                    fast[k] = VALID | (s as u32) << 8 | l as u32;
+            let l = l as u32;
+            let r = (next[l as usize] as u16).reverse_bits() >> (16 - l);
+            next[l as usize] += 1;
+            rev[s] = r;
+            if l <= bits {
+                let mut k = r as usize;
+                while k < first {
+                    fast[k] = VALID | (s as u32) << 8 | l;
                     k += 1 << l;
                 }
+            } else {
+                let p = r as usize & (first - 1);
+                sub_bits[p] = sub_bits[p].max((l - bits) as u8);
             }
-            next[l] += 1;
         }
-        Ok(Huffman { bits, fast, count, symbols })
+        for (p, &b) in sub_bits.iter().enumerate() {
+            if b > 0 {
+                let off = fast.len() as u32;
+                fast.resize(fast.len() + (1 << b), 0);
+                fast[p] = SUB | off << 4 | b as u32;
+            }
+        }
+        for (s, &l) in lengths.iter().enumerate() {
+            let l = l as u32;
+            if l <= bits {
+                continue;
+            }
+            let e = fast[rev[s] as usize & (first - 1)];
+            let (off, b) = (((e & !SUB) >> 4) as usize, e & 15);
+            let mut k = (rev[s] >> bits) as usize;
+            while k < 1 << b {
+                fast[off + k] = VALID | (s as u32) << 8 | l;
+                k += 1 << (l - bits);
+            }
+        }
+        Ok(Huffman { bits, fast })
     }
 
     /// (symbol, code length) from the next bits, the first one lowest; `bits` must hold at least
     /// 15 bits of input (or all that is left).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn decode(&self, bits: u64) -> Result<(u16, u32), Error> {
-        let e = self.fast[(bits & ((1 << self.bits) - 1)) as usize];
-        if e & VALID != 0 {
-            return Ok(((e >> 8) as u16, e & 0xff));
+        let mut e = self.fast[(bits & ((1 << self.bits) - 1)) as usize];
+        if e & SUB != 0 {
+            let (off, n) = (((e & !SUB) >> 4) as usize, e & 15);
+            e = self.fast[off + ((bits >> self.bits) & ((1 << n) - 1)) as usize];
         }
-        let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
-        for len in 1..16usize {
-            code |= ((bits >> (len - 1)) & 1) as i32;
-            let count = self.count[len] as i32;
-            if code - count < first {
-                return Ok((self.symbols[(index + (code - first)) as usize], len as u32));
-            }
-            index += count;
-            first += count;
-            first <<= 1;
-            code <<= 1;
+        if e & VALID == 0 {
+            return Err(Error::Bad("a code not in its table"));
         }
-        Err(Error::Bad("a code not in its table"))
+        Ok(((e >> 8) as u16, e & 0xff))
     }
 }
