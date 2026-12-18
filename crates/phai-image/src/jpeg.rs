@@ -903,9 +903,31 @@ fn idct(f: &[i32; 64]) -> [u8; 64] {
     if f[1..].iter().all(|v| *v == 0) {
         return [(descale64((f[0] as i64) << (PASS1 + BITS), BITS + PASS1 + 3) + 128).clamp(0, 255) as u8; 64];
     }
-    // columns, 2 more bits kept; a column of only its DC (most of a photo's) is that value
+    // every input within I32_SAFE (a photo's always are): each pass eight transforms side by side
+    // (idct_lanes), the rows too when the columns gave them within it; else column by column
     let mut ws = [0i32; 64];
-    for c in 0..8 {
+    let lanes = f.iter().all(|v| v.abs() <= I32_SAFE);
+    if lanes {
+        let v: [[i16; 8]; 8] = std::array::from_fn(|r| std::array::from_fn(|c| f[r * 8 + c] as i16));
+        let o = idct_lanes(&v, 1 << (BITS - PASS1 - 1), BITS - PASS1);
+        if o.iter().flatten().all(|v| v.abs() <= I32_SAFE) {
+            // the rows: lane i is row i, input k its column k
+            let t: [[i16; 8]; 8] = std::array::from_fn(|k| std::array::from_fn(|i| o[i][k] as i16));
+            let o = idct_lanes(&t, 1 << (BITS + PASS1 + 2), BITS + PASS1 + 3);
+            let mut out = [0u8; 64];
+            for (c, col) in o.iter().enumerate() {
+                for (i, v) in col.iter().enumerate() {
+                    out[i * 8 + c] = (v + 128).clamp(0, 255) as u8;
+                }
+            }
+            return out;
+        }
+        for (r, row) in o.iter().enumerate() {
+            ws[r * 8..r * 8 + 8].copy_from_slice(row);
+        }
+    }
+    // columns, 2 more bits kept; a column of only its DC (most of a photo's) is that value
+    for c in (0..8).filter(|_| !lanes) {
         let col = [f[c], f[8 + c], f[16 + c], f[24 + c], f[32 + c], f[40 + c], f[48 + c], f[56 + c]];
         if col[1..].iter().all(|v| *v == 0) {
             for r in 0..8 {
@@ -949,6 +971,39 @@ fn idct(f: &[i32; 64]) -> [u8; 64] {
         }
     }
     out
+}
+
+/// Eight 1-D transforms side by side, lane i taking `v[0][i]`, `v[1][i]`... (inputs within
+/// [`I32_SAFE`], so i16), each output `(x + round) >> shift`: the sums of [`idct_1d_i32`] with
+/// every product of a sum multiplied out (z1 = (v2 + v6) F0.541 as v2 F0.541 + v6 F0.541, the
+/// odd part's z1-z5 folded into one constant an input; constants within i16), the same integers
+/// and none past 2^31 (at most 2^13 x 2 + 15,137 + 29,693 times 12,000). Each product is then of
+/// an i16 input and an i16 constant, which a baseline x86-64 does eight at a time (pmullw and
+/// pmulhw) where i32 by i32 it cannot (pmulld is SSE4.1). Checked against idct_1d_i32 by
+/// `idct_lanes_is_idct_1d`.
+#[inline(always)]
+fn idct_lanes(v: &[[i16; 8]; 8], round: i32, shift: u32) -> [[i32; 8]; 8] {
+    let mut o = [[0i32; 8]; 8];
+    for i in 0..8 {
+        let x = |k: usize| v[k][i] as i32;
+        // even part: t2 = z1 - v6 F1.847, t3 = z1 + v2 F0.765, z1 = (v2 + v6) F0.541
+        let t2 = x(2) * 4433 + x(6) * (4433 - 15137);
+        let t3 = x(2) * (4433 + 6270) + x(6) * 4433;
+        let t0 = (x(0) + x(4)) << BITS;
+        let t1 = (x(0) - x(4)) << BITS;
+        let (e10, e13, e11, e12) = (t0 + t3, t0 - t3, t1 + t2, t1 - t2);
+        // odd part: a0-a3 of idct_1d with z1-z5 multiplied out
+        let (o0, o1, o2, o3) = (x(7), x(5), x(3), x(1));
+        let a0 = o0 * (2446 - 7373 - 16069 + 9633) + o1 * 9633 + o2 * (9633 - 16069) + o3 * (9633 - 7373);
+        let a1 = o0 * 9633 + o1 * (16819 - 20995 - 3196 + 9633) + o2 * (9633 - 20995) + o3 * (9633 - 3196);
+        let a2 = o0 * (9633 - 16069) + o1 * (9633 - 20995) + o2 * (25172 - 20995 - 16069 + 9633) + o3 * 9633;
+        let a3 = o0 * (9633 - 7373) + o1 * (9633 - 3196) + o2 * 9633 + o3 * (12299 - 7373 - 3196 + 9633);
+        let r = [e10 + a3, e11 + a2, e12 + a1, e13 + a0, e13 - a0, e12 - a1, e11 - a2, e10 - a3];
+        for k in 0..8 {
+            o[k][i] = (r[k] + round) >> shift;
+        }
+    }
+    o
 }
 
 /// The cosines' scale: 13 bits.
@@ -1028,6 +1083,35 @@ mod tests {
                 blk[ZZ[k]] = next(if big { 70000 } else { 200 }) as i32 - if big { 35000 } else { 100 };
             }
             assert_eq!(samples(&blk, &qt, n), samples(&blk, &qt, 64), "round {round}");
+        }
+    }
+
+    #[test]
+    fn idct_lanes_is_idct_1d() {
+        // random inputs within I32_SAFE, the ends of it, and sparse ones, both passes' rounding
+        let mut seed = 11u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            seed >> 8
+        };
+        for round in 0..3000 {
+            let v: [[i16; 8]; 8] = std::array::from_fn(|_| {
+                std::array::from_fn(|_| match round % 4 {
+                    0 => (next() % (2 * I32_SAFE as u32 + 1)) as i32 - I32_SAFE,
+                    1 => [I32_SAFE, -I32_SAFE, 0][(next() % 3) as usize],
+                    2 => if next() % 5 == 0 { (next() % 401) as i32 - 200 } else { 0 },
+                    _ => (next() % 41) as i32 - 20,
+                } as i16)
+            });
+            for (rnd, sh) in [(1 << (BITS - PASS1 - 1), BITS - PASS1), (1 << (BITS + PASS1 + 2), BITS + PASS1 + 3)] {
+                let got = idct_lanes(&v, rnd, sh);
+                for i in 0..8 {
+                    let want = idct_1d_i32(std::array::from_fn(|k| v[k][i] as i32));
+                    for k in 0..8 {
+                        assert_eq!(got[k][i], (want[k] + rnd) >> sh, "round {round} lane {i} out {k}");
+                    }
+                }
+            }
         }
     }
 
