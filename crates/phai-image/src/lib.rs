@@ -242,9 +242,7 @@ pub fn frames<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Frames<'a>, Error>
 
 fn frames_as<'a>(bytes: &'a [u8], limits: &Limits, colours: Option<icc::Transform>) -> Result<Frames<'a>, Error> {
     let (source, w, h, loops, count) = if png::is_png(bytes) {
-        let p = png::Png::new(bytes, limits)?;
-        let (w, h, l, n) = (p.width, p.height, p.loops, p.frame_count());
-        (Source::Png(p), w, h, l, n)
+        return png_frames(png::Png::new(bytes, limits)?, limits, colours);
     } else if gif::is_gif(bytes) {
         let g = gif::Gif::new(bytes, limits)?;
         let (w, h, l, n) = (g.width, g.height, g.loops, g.frame_count());
@@ -261,6 +259,52 @@ fn frames_as<'a>(bytes: &'a [u8], limits: &Limits, colours: Option<icc::Transfor
         return Ok(Frames { source: Source::Still(Some(img)), canvas, limits: *limits, loops: 1, count: 1, failed: false, colours: None });
     };
     Ok(Frames { source, canvas: anim::Canvas::new(w, h, limits)?, limits: *limits, loops, count, failed: false, colours })
+}
+
+/// A read PNG's frames (its still picture as one frame when it is not animated).
+fn png_frames<'a>(p: png::Png<'a>, limits: &Limits, colours: Option<icc::Transform>) -> Result<Frames<'a>, Error> {
+    let (w, h, loops, count) = (p.width, p.height, p.loops, p.frame_count());
+    Ok(Frames { source: Source::Png(p), canvas: anim::Canvas::new(w, h, limits)?, limits: *limits, loops, count, failed: false, colours })
+}
+
+/// A picture as a web browser takes it (Phai Browser's Servo, blueprint-rust ช5): a still one
+/// decoded and turned upright by its EXIF orientation (CSS `image-orientation: from-image`, the
+/// default); a moving one as its frames, drawn one at a time.
+pub enum Picture<'a> {
+    Still(Image),
+    Moving(Frames<'a>),
+}
+
+/// The picture in `bytes`, within `limits`, its colours as the file stores them (no ICC profile
+/// used, as [`decode_stored`]), each file read once: a GIF is always moving (even of one frame,
+/// as browsers play it), a PNG when its APNG chunks hold (else its still picture), a WebP when it
+/// is animated; every other kind is still.
+pub fn picture_stored<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Picture<'a>, Error> {
+    if gif::is_gif(bytes) {
+        return frames_as(bytes, limits, None).map(Picture::Moving);
+    }
+    if png::is_png(bytes) {
+        let p = png::Png::new(bytes, limits)?;
+        if p.is_animated() {
+            return png_frames(p, limits, None).map(Picture::Moving);
+        }
+        let orientation = p.exif.map_or(1, meta::exif_orientation);
+        return Ok(Picture::Still(upright(p.still()?, orientation)));
+    }
+    if webp::is_webp(bytes) {
+        if let Ok(a) = webp::Anim::new(bytes, limits) {
+            let (w, h, loops, count) = (a.width, a.height, a.loops, a.frame_count());
+            let canvas = anim::Canvas::new(w, h, limits)?;
+            return Ok(Picture::Moving(Frames { source: Source::Webp(a), canvas, limits: *limits, loops, count, failed: false, colours: None }));
+        }
+    }
+    let img = decode_stored(bytes, limits)?;
+    Ok(Picture::Still(upright(img, info(bytes).orientation)))
+}
+
+/// `img` turned by an EXIF `orientation`, not copied when it is already upright.
+fn upright(img: Image, orientation: u8) -> Image {
+    if (2..=8).contains(&orientation) { oriented(&img, orientation) } else { img }
 }
 
 impl Iterator for Frames<'_> {

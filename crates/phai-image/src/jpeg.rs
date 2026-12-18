@@ -17,7 +17,14 @@ struct Huffman {
     valptr: [i32; 17],
     mincode: [i32; 17],
     values: Vec<u8>,
+    /// The next 9 bits looked up at once: the code's length and its value (length 0: longer,
+    /// or not a code; found bit by bit as F.2.2.3 does). Made by running that same search on
+    /// each 9 bits, so a broken table decodes as it did bit by bit.
+    fast: Vec<(u8, u8)>,
 }
+
+/// How many bits [`Huffman::fast`] looks up at once.
+const FAST_BITS: u32 = 9;
 
 impl Huffman {
     fn new(counts: &[u8; 16], values: Vec<u8>) -> Huffman {
@@ -35,22 +42,48 @@ impl Huffman {
             code <<= 1;
         }
         h.maxcode[17] = i32::MAX;
+        h.fast = (0..1u32 << FAST_BITS)
+            .map(|p| {
+                let bit = |i: u32| (p >> (FAST_BITS - 1 - i)) as i32 & 1;
+                let (mut code, mut l) = (bit(0), 1usize);
+                while code > h.maxcode[l] {
+                    if l == FAST_BITS as usize {
+                        return (0, 0);
+                    }
+                    code = code << 1 | bit(l as u32);
+                    l += 1;
+                }
+                let i = h.valptr[l] + code - h.mincode[l];
+                match usize::try_from(i).ok().and_then(|i| h.values.get(i)) {
+                    Some(v) => (l as u8, *v),
+                    None => (0, 0),
+                }
+            })
+            .collect();
         h
     }
 }
 
 /// The entropy-coded data, bit by bit (T.81 F.2.2.5: a 0xFF is followed by a stuffed 0x00).
+/// Up to 64 bits are taken ahead, never past a marker (where zeros follow), so `at` stays before
+/// the marker that ends the scan or the restart interval.
 struct Bits<'a> {
     data: &'a [u8],
     at: usize,
-    buf: u32,
+    /// The bits taken and not yet used, the next one the highest.
+    buf: u64,
     n: u32,
 }
 
 impl Bits<'_> {
-    fn bit(&mut self) -> u32 {
-        if self.n == 0 {
-            let mut b = 0u32;
+    fn new(data: &[u8]) -> Bits<'_> {
+        Bits { data, at: 0, buf: 0, n: 0 }
+    }
+
+    /// Takes bytes until more than 56 bits wait.
+    fn fill(&mut self) {
+        while self.n <= 56 {
+            let mut b = 0u64;
             if self.at < self.data.len() {
                 let v = self.data[self.at];
                 if v == 0xFF {
@@ -62,18 +95,36 @@ impl Bits<'_> {
                     // a marker: zeros from here (the scan ends or a restart comes)
                 } else {
                     self.at += 1;
-                    b = v as u32;
+                    b = v as u64;
                 }
             }
-            self.buf = b;
-            self.n = 8;
+            self.buf |= b << (56 - self.n);
+            self.n += 8;
         }
-        self.n -= 1;
-        (self.buf >> self.n) & 1
     }
 
+    fn bit(&mut self) -> u32 {
+        if self.n == 0 {
+            self.fill();
+        }
+        let v = (self.buf >> 63) as u32;
+        self.buf <<= 1;
+        self.n -= 1;
+        v
+    }
+
+    /// `n` bits (at most 32), the first the highest.
     fn bits(&mut self, n: u32) -> u32 {
-        (0..n).fold(0, |v, _| v << 1 | self.bit())
+        if n == 0 {
+            return 0;
+        }
+        if self.n < n {
+            self.fill();
+        }
+        let v = (self.buf >> (64 - n)) as u32;
+        self.buf <<= n;
+        self.n -= n;
+        v
     }
 
     /// A value of `s` bits, extended to its sign (T.81 F.2.2.1). A size past 16 cannot be (8-bit
@@ -91,6 +142,16 @@ impl Bits<'_> {
     }
 
     fn decode(&mut self, h: &Huffman) -> Result<u8, Error> {
+        if self.n < FAST_BITS {
+            self.fill();
+        }
+        // a table the file never defined has no fast part: found bit by bit, as before
+        let (len, value) = h.fast.get((self.buf >> (64 - FAST_BITS)) as usize).copied().unwrap_or((0, 0));
+        if len > 0 {
+            self.buf <<= len;
+            self.n -= len as u32;
+            return Ok(value);
+        }
         let mut code = self.bit() as i32;
         let mut l = 1;
         while l <= 16 && code > h.maxcode[l] {
@@ -107,6 +168,7 @@ impl Bits<'_> {
     /// Skips to the next RSTn marker and past it (a restart interval ends).
     fn restart(&mut self) {
         self.n = 0;
+        self.buf = 0;
         while self.at + 1 < self.data.len() && !(self.data[self.at] == 0xFF && (0xD0..=0xD7).contains(&self.data[self.at + 1])) {
             self.at += 1;
         }
@@ -281,7 +343,7 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                     return Err(Error::Bad("JPEG scan's coefficients"));
                 }
                 let data_start = at + len;
-                let mut bits = Bits { data: &bytes[data_start..], at: 0, buf: 0, n: 0 };
+                let mut bits = Bits::new(&bytes[data_start..]);
                 for c in comps.iter_mut() {
                     c.dc_pred = 0;
                 }
@@ -558,16 +620,26 @@ fn idct(f: &[f32; 64]) -> [f32; 64] {
         }
         t
     });
+    // Rows of zeros (most of a photo's high frequencies) are skipped: their products are zeros,
+    // which change no sum (a sum of only zeros may be -0 for +0, the same pixel once 128 is
+    // added), so the pixels are those of the whole sums, bit for bit.
     let mut tmp = [0f32; 64];
+    let mut rows = [false; 8];
     for y in 0..8 {
+        let row = &f[y * 8..y * 8 + 8];
+        let last = match row.iter().rposition(|v| *v != 0.0) {
+            Some(l) => l,
+            None => continue,
+        };
+        rows[y] = true;
         for x in 0..8 {
-            tmp[y * 8 + x] = (0..8).map(|u| c[x][u] * f[y * 8 + u]).sum();
+            tmp[y * 8 + x] = (0..=last).map(|u| c[x][u] * row[u]).sum();
         }
     }
     let mut out = [0f32; 64];
     for x in 0..8 {
         for y in 0..8 {
-            out[y * 8 + x] = (0..8).map(|v| c[y][v] * tmp[v * 8 + x]).sum();
+            out[y * 8 + x] = (0..8).filter(|v| rows[*v]).map(|v| c[y][v] * tmp[v * 8 + x]).sum();
         }
     }
     out

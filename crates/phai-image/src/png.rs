@@ -296,7 +296,8 @@ impl<'a> Png<'a> {
                     actl = Some(be32(body) as usize);
                     loops = be32(&body[4..]);
                 }
-                b"fcTL" if actl.is_some() => {
+                // before acTL too: only IDAT orders them (PNG 5.6; WPT png/apng/fcTL-acTL-ordering)
+                b"fcTL" => {
                     if body.len() < 26 || be32(body) != seq_next {
                         apng_ok = false;
                     } else {
@@ -324,7 +325,7 @@ impl<'a> Png<'a> {
                         frames.push(FrameAt { x: fx, y: fy, w: fw, h: fh, delay_ms: (num * 1000).checked_div(den).unwrap_or(0), dispose, blend, data: Vec::new() });
                     }
                 }
-                b"fdAT" if actl.is_some() => {
+                b"fdAT" => {
                     if body.len() < 4 || be32(body) != seq_next {
                         apng_ok = false;
                     } else {
@@ -337,7 +338,9 @@ impl<'a> Png<'a> {
                 }
                 b"iCCP" => icc = iccp(body),
                 b"cICP" if body.len() == 4 && !seen_idat => cicp = Some([body[0], body[1], body[2], body[3]]),
-                b"eXIf" => exif = Some(body),
+                // after the picture's data it is not used (PNG 3rd edition 11.3.6.1, as browsers; WPT
+                // css-images image-orientation-exif-png: "late EXIF data is ignored")
+                b"eXIf" if !seen_idat => exif = Some(body),
                 b"IEND" => break,
                 _ => {}
             }
@@ -362,6 +365,9 @@ impl<'a> Png<'a> {
             (2, 6..) => Some([u16::from_be_bytes([trns[0], trns[1]]), u16::from_be_bytes([trns[2], trns[3]]), u16::from_be_bytes([trns[4], trns[5]])]),
             _ => None,
         };
+        // a key's sample has the picture's bit depth: the bits above it are not compared
+        // (PNG 11.3.2.1; WPT png/trns-chunk: an 8-bit key of 0xFFFF is 255)
+        let key = key.map(|k| if depth < 16 { k.map(|v| v & ((1u16 << depth) - 1)) } else { k });
         // the frames must be what acTL says, inside the canvas, the first one the whole canvas
         // (the specification's rules; a browser shows the still picture when they are broken)
         let frames_ok = apng_ok
@@ -378,6 +384,11 @@ impl<'a> Png<'a> {
     /// The still picture (the IDAT): what a program that knows no animation shows.
     pub fn still(&self) -> Result<Image, Error> {
         Ok(Image { width: self.width, height: self.height, rgba: self.format.pixels(&self.idat, self.width, self.height)? })
+    }
+
+    /// Whether its APNG chunks hold (an acTL, its frames as the specification asks).
+    pub fn is_animated(&self) -> bool {
+        !self.frames.is_empty()
     }
 
     pub fn frame_count(&self) -> usize {
