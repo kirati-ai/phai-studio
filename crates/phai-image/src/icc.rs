@@ -612,6 +612,7 @@ fn xyz_srgb(x: [f32; 3]) -> [f32; 3] {
 
 /// Linear light 0..1 to 8-bit sRGB, by a table of 4096 steps (in the dark, where the curve is
 /// steep, by the formula).
+#[derive(Clone)]
 struct Encode([u8; 4097]);
 
 impl Encode {
@@ -652,10 +653,12 @@ fn srgb8(v: f32) -> u8 {
 
 /// A profile made ready to turn many pixels: tables for a matrix profile, a grid of sRGB for a
 /// table (LUT) or CMYK profile, nothing at all for a profile of sRGB itself.
+#[derive(Clone)]
 pub struct Transform {
     kind: Kind,
 }
 
+#[derive(Clone)]
 enum Kind {
     /// the profile is sRGB (within one step of 255 everywhere): the colours stay
     Same,
@@ -664,7 +667,7 @@ enum Kind {
     Matrix(Box<[[f32; 256]; 3]>, [[f32; 3]; 3], Encode),
     /// sRGB (encoded, 0..1) at `n` points along each of `inputs` axes
     /// (`steps[k][v]`: where input k's value v starts in `data` and how far it is past that)
-    Grid { n: usize, inputs: usize, data: Vec<f32>, steps: Box<[[(u32, f32); 256]; 4]>, enc: Encode },
+    Grid { n: usize, inputs: usize, data: std::sync::Arc<[f32]>, steps: Box<[[(u32, f32); 256]; 4]>, enc: Encode },
     /// a table profile without a CLUT (curves, matrix, curves): each channel's first curve as 256
     /// values, then the rest of the profile, exactly
     Shaper(Box<[[f32; 256]; 3]>, Box<Profile>, Encode),
@@ -734,12 +737,42 @@ impl Transform {
                         *s = ((i * stride) as u32, at - i as f32);
                     }
                 }
-                Kind::Grid { n, inputs, data, steps, enc }
+                Kind::Grid { n, inputs, data: data.into(), steps, enc }
             }
         };
         let t = Transform { kind };
         if p.space == Space::Rgb && t.is_srgb() {
             return Transform { kind: Kind::Same };
+        }
+        t
+    }
+
+    /// [`Transform::new`] of the profile `icc` holds (`None` when it is not one read here), kept
+    /// for the next picture with the same profile: a table or CMYK profile's grid takes 10-40 ms
+    /// to make (17^4 points through the profile), and a page often shows many pictures of one
+    /// camera's or one press's profile. The last few kept (`KEPT`), each by its whole bytes.
+    pub fn of_icc(icc: &[u8]) -> Option<Transform> {
+        use std::sync::{Arc, Mutex};
+        const KEPT: usize = 4;
+        type Kept = Vec<(Arc<[u8]>, Option<Transform>)>;
+        static CACHE: Mutex<Kept> = Mutex::new(Vec::new());
+        if let Ok(mut c) = CACHE.lock() {
+            if let Some(i) = c.iter().position(|(k, _)| &k[..] == icc) {
+                let hit = c.remove(i);
+                let t = hit.1.clone();
+                c.push(hit);
+                return t;
+            }
+        }
+        let t = Profile::read(icc).map(|p| Transform::new(&p));
+        // only what was slow to make is kept (a matrix profile is made in microseconds)
+        if matches!(t, Some(Transform { kind: Kind::Grid { .. } })) {
+            if let Ok(mut c) = CACHE.lock() {
+                if c.len() >= KEPT {
+                    c.remove(0);
+                }
+                c.push((Arc::from(icc), t.clone()));
+            }
         }
         t
     }
@@ -916,6 +949,31 @@ mod tests {
     fn linear(v: u8) -> f32 {
         let e = v as f32 / 255.0;
         if e <= 0.040_45 { e / 12.92 } else { ((e + 0.055) / 1.055).powf(2.4) }
+    }
+
+    #[test]
+    fn a_profile_seen_again_gives_the_same_transform() {
+        let d = |n: &str| std::fs::read(format!("{}/tests/data/{n}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        for name in ["icc_cmyk_lut8.tif", "icc_lut16_lab.png", "icc_p3_para.png"] {
+            let icc = crate::info(&d(name)).icc.unwrap();
+            let fresh = Transform::new(&Profile::read(&icc).unwrap());
+            let (a, b) = (Transform::of_icc(&icc).unwrap(), Transform::of_icc(&icc).unwrap());
+            let space = Profile::read(&icc).unwrap().space;
+            for i in 0..4096u32 {
+                let c = [(i * 37) as u8, ((i * 101) >> 3) as u8, (i * 7) as u8, (i >> 4) as u8];
+                if space == Space::Cmyk {
+                    assert_eq!(a.cmyk(c), fresh.cmyk(c), "{name}");
+                    assert_eq!(b.cmyk(c), fresh.cmyk(c), "{name}");
+                } else {
+                    let c = [c[0], c[1], c[2]];
+                    assert_eq!(a.rgb(c), fresh.rgb(c), "{name}");
+                    assert_eq!(b.rgb(c), fresh.rgb(c), "{name}");
+                }
+            }
+        }
+        // what is not a profile is none, and kept as none
+        assert!(Transform::of_icc(b"not a profile").is_none());
+        assert!(Transform::of_icc(&[]).is_none());
     }
 
     #[test]

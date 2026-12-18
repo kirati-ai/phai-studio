@@ -114,7 +114,7 @@ pub fn colours(bytes: &[u8]) -> Option<icc::Transform> {
     let p = if png::is_png(bytes) {
         png_profile(&png::colours(bytes))?
     } else if let Some(i) = info(bytes).icc {
-        icc::Profile::read(&i)?
+        return icc::Transform::of_icc(&i).filter(|t| !t.is_same());
     } else if avif::is_avif(bytes) || avif::is_heic(bytes) {
         // nclx's primaries and transfer, as PNG's cICP (its YCC already made R', G', B')
         let c = avif::code_points(bytes)?;

@@ -34,7 +34,6 @@ fn channels(color: u8) -> Result<usize, Error> {
 
 /// The Paeth predictor (PNG 9.4).
 #[inline(always)]
-#[inline(always)]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     // p - a, p - b, p - c of PNG 9.4 with p = a + b - c, written so no branch is needed: the
     // choices are selects
