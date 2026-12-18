@@ -229,7 +229,12 @@ struct Component {
     /// Blocks that hold the picture (not the padding).
     real_w: usize,
     real_h: usize,
+    /// A progressive frame's coefficients, every scan adding to them, made samples at the end.
     coef: Vec<[i32; 64]>,
+    /// A sequential frame's samples (bw x 8 by bh x 8), each block made samples as soon as its
+    /// scan has decoded it: its coefficients are never kept (a block not in any scan stays 128,
+    /// the samples of a block of zeros).
+    plane: Vec<u8>,
     dc_pred: i32,
 }
 
@@ -241,6 +246,26 @@ struct Component {
 fn refine(c: i32, bit: u32, p1: i32, m1: i32) -> i32 {
     let fix = (bit & ((c & p1) == 0) as u32) as i32;
     c.wrapping_add(fix * if c >= 0 { p1 } else { m1 })
+}
+
+/// A block's coefficients (natural order) dequantised by its table (zig-zag order) and made
+/// samples (T.81 A.3.3); those at zig-zag places from `n` on are 0.
+fn samples(blk: &[i32; 64], qt: &[u16; 64], n: usize) -> [u8; 64] {
+    let mut f = [0i32; 64];
+    for k in 0..n.min(64) {
+        // a real coefficient is far inside 2^20 (T.81 A.3.4: 8-bit samples need 11 bits and a
+        // table step); a broken file's is held there, so the IDCT's sums stay in i64
+        f[ZZ[k]] = (blk[ZZ[k]] as i64 * qt[k] as i64).clamp(-(1 << 20), 1 << 20) as i32;
+    }
+    idct(&f)
+}
+
+/// A block's samples put in its place in a plane `pw` wide.
+fn put_block(plane: &mut [u8], pw: usize, bx: usize, by: usize, out: &[u8; 64]) {
+    for (y, row) in out.as_chunks::<8>().0.iter().enumerate() {
+        let at = (by * 8 + y) * pw + bx * 8;
+        plane[at..at + 8].copy_from_slice(row);
+    }
 }
 
 /// Decodes a JPEG to RGBA.
@@ -374,7 +399,11 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                     c.bh = mcuy * c.v;
                     c.real_w = (w * c.h).div_ceil(hmax).div_ceil(8);
                     c.real_h = (h * c.v).div_ceil(vmax).div_ceil(8);
-                    c.coef = vec![[0; 64]; c.bw * c.bh];
+                    if progressive {
+                        c.coef = vec![[0; 64]; c.bw * c.bh];
+                    } else {
+                        c.plane = vec![128; c.bw * 8 * c.bh * 8];
+                    }
                 }
             }
             0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return Err(Error::Bad("JPEG of a kind not read here (lossless or arithmetic)")),
@@ -406,7 +435,8 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                     if !progressive {
                         let t = bits.decode(&dc[td])? as u32;
                         c.dc_pred = c.dc_pred.wrapping_add(bits.receive_extend(t));
-                        let blk = &mut c.coef[bi];
+                        // the block's coefficients, made samples below as soon as they are read
+                        let mut blk = [0i32; 64];
                         blk[0] = c.dc_pred;
                         let mut k = 1;
                         while k < 64 {
@@ -436,6 +466,11 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                             blk[ZZ[k]] = bits.receive_extend(s);
                             k += 1;
                         }
+                        // every coefficient written is before k (a run of 16 zeros may take k past them);
+                        // the table is the one in effect for this scan, as T.81 B.2.4.1 allows tables
+                        // to change between scans
+                        let pw = c.bw * 8;
+                        put_block(&mut c.plane, pw, bx, by, &samples(&blk, &q[c.tq], k.min(64)));
                         return Ok(());
                     }
                     if ss == 0 {
@@ -586,25 +621,17 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
     }
     // each component's samples: dequantised, inverse DCT (T.81 A.3.3)
     let planes: Vec<(Vec<u8>, usize, usize)> = comps
-        .iter()
+        .iter_mut()
         .map(|c| {
             let (pw, ph) = (c.bw * 8, c.bh * 8);
+            if !progressive {
+                return (std::mem::take(&mut c.plane), pw, ph);
+            }
             let mut plane = vec![0u8; pw * ph];
             let qt = &q[c.tq];
             for by in 0..c.bh {
                 for bx in 0..c.bw {
-                    let blk = &c.coef[by * c.bw + bx];
-                    let mut f = [0i32; 64];
-                    for k in 0..64 {
-                        // a real coefficient is far inside 2^20 (T.81 A.3.4: 8-bit samples need 11 bits
-                        // and a table step); a broken file's is held there, so the IDCT's sums stay in i64
-                        f[ZZ[k]] = (blk[ZZ[k]] as i64 * qt[k] as i64).clamp(-(1 << 20), 1 << 20) as i32;
-                    }
-                    let out = idct(&f);
-                    for y in 0..8 {
-                        let at = (by * 8 + y) * pw + bx * 8;
-                        plane[at..at + 8].copy_from_slice(&out[y * 8..y * 8 + 8]);
-                    }
+                    put_block(&mut plane, pw, bx, by, &samples(&c.coef[by * c.bw + bx], qt, 64));
                 }
             }
             (plane, pw, ph)
@@ -982,6 +1009,27 @@ idct_1d!(idct_1d_i64, i64);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn samples_of_the_first_n_are_samples_of_all() {
+        // blocks whose zig-zag places from n on are 0, n from 0 to 64, coefficients small and
+        // large (past I32_SAFE once dequantised, and past the 2^20 hold), tables of 8 and 16 bits
+        let mut seed = 3u32;
+        let mut next = |m: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 8) % m
+        };
+        for round in 0..400 {
+            let n = round % 65;
+            let big = round % 3 == 0;
+            let qt: [u16; 64] = std::array::from_fn(|_| if big { next(65536) as u16 } else { 1 + next(255) as u16 });
+            let mut blk = [0i32; 64];
+            for k in 0..n {
+                blk[ZZ[k]] = next(if big { 70000 } else { 200 }) as i32 - if big { 35000 } else { 100 };
+            }
+            assert_eq!(samples(&blk, &qt, n), samples(&blk, &qt, 64), "round {round}");
+        }
+    }
 
     #[test]
     fn refine_is_g_1_2_3() {
