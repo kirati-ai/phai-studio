@@ -140,40 +140,6 @@ impl Format {
         let key = self.key;
         let palette = &self.palette;
         let hdr = self.hdr;
-        // 8-bit, not interlaced, not HDR (most of the web's PNGs): a row at a time, the same
-        // values as `put` gives (an 8-bit sample's 16 bits are v * 257, whose high byte is v)
-        if self.interlace != 1 && hdr.is_none() && depth == 8 {
-            let stride = w * ch;
-            let rows = unfilter(raw.get(..h * (stride + 1)).ok_or(Error::Short)?, h, stride, bpp)?;
-            let key8 = key.map(|k| k.map(|v| v as u8));
-            for (row, out) in rows.chunks_exact(stride).zip(rgba.chunks_exact_mut(w * 4)) {
-                match color {
-                    6 => out.copy_from_slice(row),
-                    2 => {
-                        for (o, p) in out.chunks_exact_mut(4).zip(row.chunks_exact(3)) {
-                            o[..3].copy_from_slice(p);
-                            o[3] = if key8 == Some([p[0], p[1], p[2]]) { 0 } else { 255 };
-                        }
-                    }
-                    0 => {
-                        for (o, g) in out.chunks_exact_mut(4).zip(row) {
-                            o.copy_from_slice(&[*g, *g, *g, if key8.is_some_and(|k| k[0] == *g) { 0 } else { 255 }]);
-                        }
-                    }
-                    4 => {
-                        for (o, p) in out.chunks_exact_mut(4).zip(row.chunks_exact(2)) {
-                            o.copy_from_slice(&[p[0], p[0], p[0], p[1]]);
-                        }
-                    }
-                    _ => {
-                        for (o, i) in out.chunks_exact_mut(4).zip(row) {
-                            o.copy_from_slice(&palette.get(*i as usize).copied().unwrap_or([0, 0, 0, 255]));
-                        }
-                    }
-                }
-            }
-            return Ok(rgba);
-        }
         let mut wide: Vec<[u16; 4]> = if hdr.is_some() { vec![[0; 4]; w * h] } else { Vec::new() };
         let mut put = |x: usize, y: usize, row: &[u8], i: usize| {
             let o = y * w + x;
@@ -194,11 +160,8 @@ impl Format {
                 }
                 _ => [to16(sample(row, i * 4)), to16(sample(row, i * 4 + 1)), to16(sample(row, i * 4 + 2)), to16(sample(row, i * 4 + 3))],
             };
-            if hdr.is_some() {
-                wide[o] = px;
-            } else {
-                rgba[o * 4..o * 4 + 4].copy_from_slice(&px.map(|v| (v >> 8) as u8));
-            }
+            // only an HDR picture comes here (row_rgba turns the others)
+            wide[o] = px;
         };
         // the passes: Adam7's seven, or the whole picture once
         let passes: &[(usize, usize, usize, usize)] = if self.interlace == 1 { &[(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)] } else { &[(0, 0, 1, 1)] };
@@ -213,6 +176,22 @@ impl Format {
             let len = ph * (stride + 1);
             let rows = unfilter(raw.get(at..at + len).ok_or(Error::Short)?, ph, stride, bpp)?;
             at += len;
+            if hdr.is_none() {
+                // a row at a time, each sample's high byte made 16 bits as `put` makes it
+                for py in 0..ph {
+                    let row = &rows[py * stride..(py + 1) * stride];
+                    let y = y0 + py * dy;
+                    let out = &mut rgba[y * w * 4..(y + 1) * w * 4];
+                    match depth {
+                        1 => row_rgba::<1>(self, row, pw, out, x0, dx),
+                        2 => row_rgba::<2>(self, row, pw, out, x0, dx),
+                        4 => row_rgba::<4>(self, row, pw, out, x0, dx),
+                        8 => row_rgba::<8>(self, row, pw, out, x0, dx),
+                        _ => row_rgba::<16>(self, row, pw, out, x0, dx),
+                    }
+                }
+                continue;
+            }
             for py in 0..ph {
                 let row = &rows[py * stride..(py + 1) * stride];
                 for px in 0..pw {
@@ -226,6 +205,58 @@ impl Format {
             crate::hdr::to_srgb(&mut rgba, w, primaries, pq, |i| [e(wide[i][0]), e(wide[i][1]), e(wide[i][2])], |i| (wide[i][3] >> 8) as u8)?;
         }
         Ok(rgba)
+    }
+}
+
+/// One row of `pw` pixels of depth `D` made RGBA in `out` (the picture's row), pixel `px` at
+/// column `x0 + px * dx` (Adam7's passes step across): the values `Format::pixels`'s `put` gives,
+/// each sample made 16 bits (`v * 65535 / (2^D - 1)`) and its high byte kept, a tRNS key
+/// compared with the samples as stored.
+fn row_rgba<const D: u32>(f: &Format, row: &[u8], pw: usize, out: &mut [u8], x0: usize, dx: usize) {
+    if D == 8 && f.color == 6 && dx == 1 {
+        out[x0 * 4..(x0 + pw) * 4].copy_from_slice(&row[..pw * 4]);
+        return;
+    }
+    let per = (8 / D.min(8)) as usize;
+    let mask = ((1u32 << D.min(8)) - 1) as u8;
+    let sample = |i: usize| -> u16 {
+        if D == 16 {
+            u16::from_be_bytes([row[i * 2], row[i * 2 + 1]])
+        } else if D == 8 {
+            row[i] as u16
+        } else {
+            ((row[i / per] >> (8 - D as usize * (i % per + 1))) & mask) as u16
+        }
+    };
+    let hi = |v: u16| -> u8 {
+        if D == 16 {
+            (v >> 8) as u8
+        } else if D == 8 {
+            v as u8
+        } else {
+            ((v as u32 * 65535 / ((1u32 << D) - 1)) >> 8) as u8
+        }
+    };
+    for px in 0..pw {
+        let p: [u8; 4] = match f.color {
+            0 => {
+                let v = sample(px);
+                let g = hi(v);
+                [g, g, g, if f.key.is_some_and(|k| k[0] == v) { 0 } else { 255 }]
+            }
+            2 => {
+                let (r, g, b) = (sample(px * 3), sample(px * 3 + 1), sample(px * 3 + 2));
+                [hi(r), hi(g), hi(b), if f.key == Some([r, g, b]) { 0 } else { 255 }]
+            }
+            3 => f.palette.get(sample(px) as usize).copied().unwrap_or([0, 0, 0, 255]),
+            4 => {
+                let g = hi(sample(px * 2));
+                [g, g, g, hi(sample(px * 2 + 1))]
+            }
+            _ => [hi(sample(px * 4)), hi(sample(px * 4 + 1)), hi(sample(px * 4 + 2)), hi(sample(px * 4 + 3))],
+        };
+        let o = (x0 + px * dx) * 4;
+        out[o..o + 4].copy_from_slice(&p);
     }
 }
 
