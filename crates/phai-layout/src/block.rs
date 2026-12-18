@@ -641,6 +641,26 @@ impl Flow {
 
 /// The floats waiting in `fc` that belong to `id` (its own float children, or ones its
 /// children handed up) and have been placed: write their offsets into the fragments.
+/// The child fragment that stands for an out-of-flow box the host places
+/// (`BoxTree::set_host_places_out_of_flow`): no size, not in flow, at its static position `at`.
+pub(crate) fn out_of_flow_placeholder(node: NodeId, wm: WritingMode, at: LogicalVec) -> ChildFragment {
+    ChildFragment {
+        offset: at,
+        fragment: Arc::new(Fragment {
+            node,
+            writing_mode: wm,
+            size: LogicalSize::default(),
+            border: LogicalSides::default(),
+            padding: LogicalSides::default(),
+            children: Vec::new(),
+            first_baseline: None,
+            last_baseline: None,
+        }),
+        margin: LogicalSides::default(),
+        in_flow: false,
+    }
+}
+
 fn patch_floats(fc: &mut FlowCtx, id: NodeId, children: &mut [ChildFragment]) {
     if fc.ctx.pending.is_empty() {
         return;
@@ -744,6 +764,10 @@ fn layout_flow<S: StyleSource>(
             // would have been the first box of the element" (§10.3.7: its left margin edge at
             // the containing block's start edge); it takes no space in the flow.
             let block = if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
+            if tree.host_places_out_of_flow() && tree.node(child).foreign {
+                f.children.push(out_of_flow_placeholder(child, wm, LogicalVec::new(Au::ZERO, block)));
+                continue;
+            }
             f.found.own.push((child, LogicalVec::new(Au::ZERO, block)));
             // css-position-3 §4.1: in a block container the static-position rectangle of a
             // block-level box spans its content box in the inline axis, zero-thick at the
@@ -854,6 +878,10 @@ fn place_inline_run<S: StyleSource>(
             let cstyle = tree.style(n);
             if cstyle.position().is_out_of_flow() {
                 let block = if f.at_start && collapse_start { Au::ZERO } else { f.cursor + f.pending.resolve() };
+                if tree.host_places_out_of_flow() && tree.node(n).foreign {
+                    f.children.push(out_of_flow_placeholder(n, wm, LogicalVec::new(Au::ZERO, block)));
+                    continue;
+                }
                 f.found.own.push((n, LogicalVec::new(Au::ZERO, block)));
                 let block_level = cstyle.display_outer() == crate::style::DisplayOuter::Block;
                 tree.node(n).static_inline.set(block_level.then_some(child_space.available_inline));

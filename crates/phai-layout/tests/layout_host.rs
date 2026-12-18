@@ -586,3 +586,122 @@ fn a_fit_content_grid_sizes_its_columns_again_for_a_vertical_item_in_its_rows() 
     let r = s.layout(800, 600);
     assert_eq!((r[&g].2, r[&it].2, r[&it].3), (100.0, 100.0, 100.0));
 }
+
+/// A block container with `n` foreign blocks of one 20 px line each and margins of 10 px, an
+/// absolutely positioned foreign box after the first `at` of them.
+fn out_of_flow_scene(n: usize, at: usize, host_places: bool) -> (Scene, NodeId, NodeId) {
+    let mut s = Scene::new(Style { padding: pad(5), ..Style::default() });
+    s.tree.set_host_places_out_of_flow(host_places);
+    let mut abs = None;
+    for i in 0..n {
+        if i == at {
+            let a = s.item(Style { position: Position::Absolute, width: Size::px(40), ..Style::default() }, 1, 10, 20);
+            abs = Some(a);
+        }
+        s.item(Style { margin: mv(10, 10), ..Style::default() }, 1, 10, 20);
+    }
+    let block = s.tree.add_container(Style { margin: mv(10, 10), ..Style::default() });
+    s.tree.append_child(s.root, block);
+    (s, abs.unwrap(), block)
+}
+
+#[test]
+fn the_host_places_out_of_flow_boxes_from_their_static_position() {
+    // Two blocks before it: 10 + 20 + max(10, 10) + 20 + 10 = 70 below the content edge (the
+    // root's padding keeps the first margin in), at the block-start margin edge of a
+    // hypothetical box after the second (CSS 2.2 §10.6.4): the second block's end margin
+    // collapses with that box's, which has none.
+    let (s, abs, _) = out_of_flow_scene(3, 2, true);
+    let doc = with_layout_host(&s.tree, &s.host, || layout_document(&s.tree, s.root, PhysicalSize::from_px(800, 600)));
+    let root = &doc.root.fragment;
+    let c = root.children.iter().find(|c| c.fragment.node == abs).expect("a placeholder child");
+    assert!(!c.in_flow);
+    assert_eq!((c.offset.inline, c.offset.block), (px(0), px(70)));
+    assert_eq!((c.fragment.size.inline, c.fragment.size.block), (px(0), px(0)));
+    // Not laid out here: the host was never asked for it.
+    assert!(s.host.calls.borrow().iter().all(|(n, _)| *n != abs));
+    // It takes no room: the third block is where it is without the out-of-flow box.
+    let (t, _, _) = out_of_flow_scene(3, 2, false);
+    let a = s.layout(800, 600);
+    let b = t.layout(800, 600);
+    let blocks = |m: &HashMap<NodeId, Rect>, skip: NodeId| {
+        let mut v: Vec<Rect> = m.iter().filter(|(n, _)| **n != skip && **n != s.root).map(|(_, r)| *r).collect();
+        v.sort_by(|x, y| x.1.partial_cmp(&y.1).unwrap());
+        v
+    };
+    assert_eq!(blocks(&a, abs), blocks(&b, abs));
+}
+
+#[test]
+fn at_the_start_the_static_position_is_the_content_edge() {
+    // First in a box whose margin collapses with its first child's: at the start (§10.6.4).
+    let mut s = Scene::new(Style::default());
+    s.tree.set_host_places_out_of_flow(true);
+    let a = s.item(Style { position: Position::Absolute, ..Style::default() }, 1, 10, 20);
+    s.item(Style { margin: mv(10, 10), ..Style::default() }, 1, 10, 20);
+    let doc = with_layout_host(&s.tree, &s.host, || layout_document(&s.tree, s.root, PhysicalSize::from_px(800, 600)));
+    let c = doc.root.fragment.children.iter().find(|c| c.fragment.node == a).unwrap().clone();
+    assert_eq!((c.offset.inline, c.offset.block), (px(0), px(0)));
+}
+
+#[test]
+fn without_the_setting_phai_layout_places_them() {
+    let (s, abs, _) = out_of_flow_scene(3, 2, false);
+    let r = s.layout(800, 600);
+    // Placed by phai-layout at its static position in the initial containing block: the root's
+    // padding (5) and the 70 of the blocks before it: the same static position.
+    assert_eq!(r[&abs], (5.0, 75.0, 40.0, 20.0));
+}
+
+#[test]
+fn ten_thousand_host_placed_boxes_stay_linear() {
+    // Every other child out of flow: the placeholders cost what a child costs.
+    let mut s = Scene::new(Style::default());
+    s.tree.set_host_places_out_of_flow(true);
+    for _ in 0..10_000 {
+        s.item(Style { position: Position::Absolute, ..Style::default() }, 1, 10, 20);
+        s.item(Style::default(), 1, 10, 20);
+    }
+    let t = std::time::Instant::now();
+    let doc = with_layout_host(&s.tree, &s.host, || layout_document(&s.tree, s.root, PhysicalSize::from_px(800, 600)));
+    let took = t.elapsed();
+    let kids = &doc.root.fragment.children;
+    assert_eq!(kids.len(), 20_000);
+    assert_eq!(kids[19_998].offset.block, px(9_999 * 20));
+    assert!(took.as_secs_f64() < 5.0, "{took:?}");
+}
+
+/// Inline content: an inline-block of three 10 px words, an inline-level and a block-level
+/// absolutely positioned box, another inline-block.
+fn in_a_line(host_places: bool) -> (Scene, NodeId, NodeId) {
+    let mut s = Scene::new(Style::default());
+    s.tree.set_host_places_out_of_flow(host_places);
+    let ib = Style { display_outer: DisplayOuter::Inline, display_inner: DisplayInner::FlowRoot, ..Style::default() };
+    s.item(ib.clone(), 3, 10, 20);
+    let abs = |outer| Style { position: Position::Absolute, display_outer: outer, width: Size::px(40), ..Style::default() };
+    let i = s.item(abs(DisplayOuter::Inline), 1, 10, 20);
+    let b = s.item(abs(DisplayOuter::Block), 1, 10, 20);
+    s.item(ib, 3, 10, 20);
+    (s, i, b)
+}
+
+#[test]
+fn in_a_line_the_host_gets_the_same_static_position() {
+    // Without the setting phai-layout places them at their static positions (all insets
+    // auto); with it, the placeholders are there: where the inline-level one would have been
+    // in the line, and after the line for the one that was block-level (CSS 2.2 §10.3.7).
+    let (own, oi, ob) = in_a_line(false);
+    let r = own.layout(800, 600);
+    let (s, i, b) = in_a_line(true);
+    let doc = with_layout_host(&s.tree, &s.host, || layout_document(&s.tree, s.root, PhysicalSize::from_px(800, 600)));
+    let at = |n: NodeId| {
+        let c = doc.root.fragment.children.iter().find(|c| c.fragment.node == n).expect("a placeholder child");
+        assert!(!c.in_flow);
+        (c.offset.inline.to_f64_px(), c.offset.block.to_f64_px())
+    };
+    assert_eq!(at(i), (r[&oi].0, r[&oi].1));
+    assert_eq!(at(b), (r[&ob].0, r[&ob].1));
+    assert_eq!(at(i).0, 30.0);
+    assert!(at(b).1 > 0.0);
+    assert!(s.host.calls.borrow().iter().all(|(n, _)| *n != i && *n != b));
+}

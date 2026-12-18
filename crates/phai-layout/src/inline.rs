@@ -3556,6 +3556,12 @@ impl<S: StyleSource> LineCtx<'_, S> {
     /// any, or up to block flow.
     fn hand_out_of_flow(&mut self, u: Unit, v: LogicalVec) {
         let n = NodeId(u.item);
+        if self.tree.host_places_out_of_flow() && self.tree.node(n).foreign {
+            // The host places it, from here (`BoxTree::set_host_places_out_of_flow`); it keeps
+            // the containing blocks, positioned inline boxes' too.
+            self.out.children.push((None, crate::block::out_of_flow_placeholder(n, self.ifc.wm, v)));
+            return;
+        }
         let fixed = self.tree.style(n).position() == Position::Fixed;
         match self.cb_box(u.src).filter(|_| !fixed) {
             Some(b) => self.cbs.entry(b).or_default().pending.push((n, v)),

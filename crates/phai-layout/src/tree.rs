@@ -142,6 +142,9 @@ pub struct BoxTree<S: StyleSource = Style> {
     pub(crate) shaper: crate::inline::ShaperBox,
     /// What each text fragment shows (inline.rs, `text_piece`).
     pub(crate) pieces: RefCell<crate::inline::PieceTable>,
+    /// The host places the absolutely positioned foreign boxes among a block container's
+    /// children itself (`set_host_places_out_of_flow`).
+    host_places_out_of_flow: bool,
 }
 
 impl<S: StyleSource> Default for BoxTree<S> {
@@ -160,6 +163,7 @@ impl<S: StyleSource> BoxTree<S> {
             icb: Cell::new(crate::geom::PhysicalSize::default()),
             shaper: crate::inline::ShaperBox::default(),
             pieces: RefCell::new(crate::inline::PieceTable::default()),
+            host_places_out_of_flow: false,
         }
     }
 
@@ -238,6 +242,30 @@ impl<S: StyleSource> BoxTree<S> {
     pub fn set_text(&mut self, id: NodeId, text: &str) {
         self.node_mut(id).text = Some(Arc::from(text));
         self.mark_dirty(id);
+    }
+
+    /// Let the host place the absolutely and fixed positioned foreign boxes (a host whose own
+    /// layout keeps the containing blocks, as a browser engine's does): such a box is not laid
+    /// out here, it is a child fragment of no size, not in flow, of the block container whose
+    /// content it is in, at its static position (CSS 2.2 §10.3.7, §10.6.4: among blocks, the
+    /// block-start margin edge of the hypothetical box at the content box's inline-start edge;
+    /// in a line, where it would have been, or after the line for one that was block-level),
+    /// from which the host places it; a positioned inline box around it is not its containing
+    /// block here. Off by default: phai-layout places them in their containing blocks. Every box
+    /// is laid out again.
+    pub fn set_host_places_out_of_flow(&mut self, yes: bool) {
+        if self.host_places_out_of_flow == yes {
+            return;
+        }
+        self.host_places_out_of_flow = yes;
+        for node in self.nodes.iter().flatten() {
+            node.cache.clear();
+        }
+    }
+
+    /// Whether the host places out-of-flow foreign boxes (`set_host_places_out_of_flow`).
+    pub fn host_places_out_of_flow(&self) -> bool {
+        self.host_places_out_of_flow
     }
 
     /// Give layout the host's shaper (text.rs). Every box is laid out again.
