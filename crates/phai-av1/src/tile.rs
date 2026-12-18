@@ -537,6 +537,11 @@ impl<'a> TileDecoder<'a> {
         if sub_size >= BLOCK_INVALID {
             return Err(Error::Bad("an AV1 partition with no block size"));
         }
+        // its chroma must have a size too (5.11.4: get_plane_residual_size(subSize, 1) is never
+        // BLOCK_INVALID in a conforming stream; 4:2:2 has no 4x16 chroma, for one)
+        if self.f.num_planes > 1 && SUBSAMPLED_SIZE[sub_size][self.f.ssx as usize][self.f.ssy as usize] as usize >= BLOCK_INVALID {
+            return Err(Error::Bad("an AV1 partition with no chroma block size"));
+        }
         match partition {
             PARTITION_NONE => self.decode_block(r, c, sub_size)?,
             PARTITION_HORZ => {

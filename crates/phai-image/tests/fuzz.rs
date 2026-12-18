@@ -32,3 +32,22 @@ fn jpeg_dc_size_past_16() {
         let _ = phai_image::jpeg::decode(&b);
     }
 }
+
+/// An AVIF tests/picture.rs made (a WPT AVIF changed) whose AV1 partition gave a block size with
+/// no chroma size (5.11.4 asks a stream never to): phai-av1 indexed past its tables and panicked,
+/// which its tile guard caught. Now an error before any panic.
+#[test]
+fn avif_chroma_with_no_block_size() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static PANICS: AtomicUsize = AtomicUsize::new(0);
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        PANICS.fetch_add(1, Ordering::SeqCst);
+        default_hook(info);
+    }));
+    let b = std::fs::read(format!("{}/tests/fuzz/avif-chroma-no-size.avif", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let _ = phai_image::picture_stored(&b, &phai_image::Limits::default());
+    let _ = phai_image::decode(&b);
+    let _ = std::panic::take_hook();
+    assert_eq!(PANICS.load(Ordering::SeqCst), 0, "a reader panicked (and caught it)");
+}
