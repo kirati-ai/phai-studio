@@ -116,6 +116,12 @@ impl Agent {
         if v == current {
             return Ok(true);
         }
+        // Every realm's %Object.prototype% is an immutable prototype exotic object (10.4.7).
+        if o == self.intrinsics.object_prototype
+            || self.realms.iter().flatten().any(|r| r.intrinsics.object_prototype == o)
+        {
+            return Ok(false);
+        }
         if !self.heap.obj(o).extensible {
             return Ok(false);
         }
@@ -168,8 +174,40 @@ impl Agent {
         Ok(self.own_property(o, key))
     }
 
+    /// The parameter a mapped arguments object's index reads and writes (10.4.4): its
+    /// environment and name, while the index is mapped.
+    fn mapped_parameter(&self, o: ObjRef, key: PropertyKey) -> Option<(crate::runtime::gc::EnvRef, crate::runtime::gc::StrRef)> {
+        let (ObjectKind::Arguments(Some(m)), PropertyKey::Index(i)) = (&self.heap.obj(o).kind, key) else { return None };
+        m.names.get(i as usize).copied().flatten().map(|n| (m.env, n))
+    }
+
+    fn parameter_value(&self, env: crate::runtime::gc::EnvRef, n: crate::runtime::gc::StrRef) -> Value {
+        self.heap.env(env).bindings.get(&n).and_then(|b| b.value).unwrap_or(Value::Undefined)
+    }
+
+    fn set_parameter(&mut self, env: crate::runtime::gc::EnvRef, n: crate::runtime::gc::StrRef, v: Value) {
+        if let Some(b) = self.heap.env_mut(env).bindings.get_mut(&n) {
+            b.value = Some(v);
+        }
+    }
+
+    /// The index is no longer mapped (its [[ParameterMap]] entry deleted).
+    fn unmap(&mut self, o: ObjRef, key: PropertyKey) {
+        if let (ObjectKind::Arguments(Some(m)), PropertyKey::Index(i)) = (&mut self.heap.obj_mut(o).kind, key) {
+            if let Some(n) = m.names.get_mut(i as usize) {
+                *n = None;
+            }
+        }
+    }
+
     /// The own property without running code (no kind so far runs code to answer).
     pub(crate) fn own_property(&mut self, o: ObjRef, key: PropertyKey) -> Option<PropertyDescriptor> {
+        // 10.4.4.1: a mapped index has its parameter's value.
+        if let Some((env, n)) = self.mapped_parameter(o, key) {
+            let mut d = self.heap.own_raw(o, key).map(|(a, v)| PropertyDescriptor::from_stored(a, v))?;
+            d.value = Some(self.parameter_value(env, n));
+            return Some(d);
+        }
         if let Some(idx) = crate::builtins::typed::numeric_key(self, o, key) {
             return crate::builtins::typed::element_desc(self, o, idx);
         }
@@ -216,6 +254,28 @@ impl Agent {
         if let Some(cur) = self.string_own_property(o, key) {
             let extensible = self.heap.obj(o).extensible;
             return Ok(self.validate_and_apply(None, key, extensible, desc, Some(cur)));
+        }
+        // 10.4.4.2: a mapped index writes its parameter too, and is unmapped by an accessor or
+        // by writable: false (keeping the value it had).
+        if let Some((env, n)) = self.mapped_parameter(o, key) {
+            let mut arg_desc = desc.clone();
+            if desc.is_data() && desc.value.is_none() && desc.writable == Some(false) {
+                arg_desc.value = Some(self.parameter_value(env, n));
+            }
+            if !self.ordinary_define_own_property(o, key, arg_desc) {
+                return Ok(false);
+            }
+            if desc.is_accessor() {
+                self.unmap(o, key);
+            } else {
+                if let Some(v) = desc.value {
+                    self.set_parameter(env, n, v);
+                }
+                if desc.writable == Some(false) {
+                    self.unmap(o, key);
+                }
+            }
+            return Ok(true);
         }
         if let ObjectKind::Array { length, length_writable } = self.heap.obj(o).kind {
             if key == self.names.length {
@@ -530,6 +590,8 @@ impl Agent {
         let Some(d) = self.own_property(o, key) else { return Ok(true) };
         if d.configurable == Some(true) {
             self.heap.own_remove(o, key);
+            // 10.4.4.5: a deleted index is unmapped.
+            self.unmap(o, key);
             return Ok(true);
         }
         Ok(false)

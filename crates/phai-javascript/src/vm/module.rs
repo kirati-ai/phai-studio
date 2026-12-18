@@ -321,7 +321,8 @@ impl Agent {
         }
         let program = crate::parse_module(source, &crate::ParseOptions::default()).map_err(ScriptError::Syntax)?;
         let info = module_info(&mut self.heap, &program);
-        let code = super::compile::compile_module(&mut self.heap, &program).map_err(|u| ScriptError::Unsupported(u.0))?;
+        let mut code = super::compile::compile_module(&mut self.heap, &program).map_err(|u| ScriptError::Unsupported(u.0))?;
+        super::compile::attach_source(&mut code, &std::sync::Arc::from(source));
         Ok(self.add_module(key, Some(code), info, None))
     }
 

@@ -99,6 +99,21 @@ returns once each has taken it (or throws after 30 s), `getReport`, `sleep`, `mo
 agent has `receiveBroadcast`, `report`, `leaving`. When a run ends its agents are stopped and
 joined, and a run is stopped after 60 s however it waits.
 
+## Arguments, source text and the newer Math
+
+- A sloppy function with simple parameters has a mapped arguments object (10.4.4): its
+  [[ParameterMap]] (`object::ParameterMap`: the parameters' environment and the name at each index
+  below both counts, the later of two equal names) makes `arguments[i]` and the parameter one
+  binding while mapped; `writable: false` (keeping the value), an accessor or a delete unmaps an
+  index. Strict code and non-simple parameter lists keep the unmapped object, whose `callee` is
+  %ThrowTypeError%.
+- Function.prototype.toString gives an ECMAScript function's [[SourceText]] (20.2.3.5): each
+  `Code` holds its span and the text it was compiled from (one `Arc<str>` per script, module,
+  eval or `Function()`, `compile::attach_source`); a method's text starts after `static`, a class
+  constructor's is the whole class. Built-ins and bound functions keep the native form.
+- Math.sumPrecise (21.3.2.34) sums exactly (a fixed-point integer in units of 2^-1074, wide
+  enough for 2^53 of the largest double) and rounds once; Math.f16round rounds through binary16.
+
 ## Measured (2026-12-16)
 
 Test262 (`servo-deps/test262` of phai-browser, commit b0f0d09 of 2026-12-04), `test/language` and
@@ -139,8 +154,8 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 
 | `test/` | before จ5 (2026-12-17) | now | |
 |---|---|---|---|
-| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,807 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
-| `built-ins/` | 37,683 of 47,468 | 47,280 of 47,481 | Temporal 9,252 of 9,252; Atomics 774 of 774 and SharedArrayBuffer 208 of 208 with `$262.agent` (จ7); what fails is mostly ShadowRealm (118 runs, a proposal); 12 module runs of proposals (source phase, ShadowRealm) |
+| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 44,303 of 45,604 (with `annexB/language`; 43,807 of 44,709 without it before) | modules run; what fails is mostly source-phase and deferred imports (proposals) |
+| `built-ins/` | 37,683 of 47,468 | 47,347 of 47,481 | Temporal 9,252 of 9,252; Atomics 774 of 774 and SharedArrayBuffer 208 of 208 with `$262.agent` (จ7); what fails is ShadowRealm (118 runs) and AbstractModuleSource (8), both proposals, and one test that the checkout's CRLF line ends change (line-terminator-normalisation-LF: Test262 stores LF, `core.autocrlf` writes CRLF) |
 | `intl402/` | 46 of 6,818 | 6,818 of 6,818 | Temporal 4,108 of 4,108 |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,

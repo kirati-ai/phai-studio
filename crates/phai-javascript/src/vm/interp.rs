@@ -268,7 +268,8 @@ impl Agent {
     pub fn eval_script(&mut self, source: &str) -> Result<Value, ScriptError> {
         let program = crate::parse_script(source, &crate::ParseOptions { annex_b: true, ..Default::default() })
             .map_err(ScriptError::Syntax)?;
-        let code = super::compile::compile_script(&mut self.heap, &program).map_err(|u| ScriptError::Unsupported(u.0))?;
+        let mut code = super::compile::compile_script(&mut self.heap, &program).map_err(|u| ScriptError::Unsupported(u.0))?;
+        super::compile::attach_source(&mut code, &Arc::from(source));
         self.run_script(Arc::new(code))
     }
 
@@ -474,7 +475,13 @@ impl Agent {
         };
         let strict = program.strict;
         let code = match super::compile::compile_eval_within(&mut self.heap, &program, left) {
-            Ok(c) => Arc::new(c),
+            Ok(mut c) => {
+                // Lone surrogates were stood in for: the native form is shown instead.
+                if lone.is_none() {
+                    super::compile::attach_source(&mut c, &Arc::from(src.as_str()));
+                }
+                Arc::new(c)
+            }
             Err(u) => return Err(self.abort_unsupported(u.0)),
         };
         let lex_env = self.heap.alloc_env(Some(outer), EnvKind::Declarative);
@@ -807,7 +814,28 @@ impl Agent {
             }
         }
         if d.needs_arguments {
-            let ao = self.create_unmapped_arguments(f, &args, code.strict);
+            // Strict code and non-simple parameter lists get the unmapped object (10.2.11 step 22);
+            // a sloppy function with simple parameters the mapped one (10.4.4.7).
+            let ao = if code.strict || !d.simple_params {
+                self.create_unmapped_arguments(f, &args, true)
+            } else {
+                let o = self.create_unmapped_arguments(f, &args, false);
+                // Each index below both counts maps to its parameter; of two parameters with one
+                // name, the later one (10.4.4.7 step 17, from the last index down).
+                let n = d.params.len().min(args.len());
+                let mut names: Vec<Option<crate::runtime::gc::StrRef>> = vec![None; n];
+                for i in (0..n).rev() {
+                    let p = d.params[i];
+                    if !names.contains(&Some(p)) {
+                        names[i] = Some(p);
+                    }
+                }
+                if names.iter().any(|x| x.is_some()) {
+                    let map = crate::runtime::object::ParameterMap { env, names };
+                    self.heap.obj_mut(o).kind = ObjectKind::Arguments(Some(Box::new(map)));
+                }
+                o
+            };
             let n = self.heap.intern_str("arguments");
             if code.strict {
                 self.env_create_immutable(env, n, false);
@@ -843,7 +871,7 @@ impl Agent {
     /// CreateUnmappedArgumentsObject (10.4.4.6). (The mapped object of sloppy functions with
     /// simple parameters is step 5 of docs/j2.md.)
     fn create_unmapped_arguments(&mut self, f: ObjRef, args: &[Value], strict: bool) -> ObjRef {
-        let o = self.new_object_of(Some(self.intrinsics.object_prototype), ObjectKind::Arguments);
+        let o = self.new_object_of(Some(self.intrinsics.object_prototype), ObjectKind::Arguments(None));
         let kl = self.names.length;
         self.heap.own_put(o, kl, Attrs::data(true, false, true), PropValue::Data(Value::Number(args.len() as f64)));
         for (i, v) in args.iter().enumerate() {

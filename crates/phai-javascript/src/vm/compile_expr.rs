@@ -1000,7 +1000,14 @@ impl<'h> Builder<'h> {
         });
         let kind = CodeKind::ClassConstructor { derived };
         let ctor_idx = match ctor {
-            Some(f) => self.compile_function_named(f, kind, Some(&class_name))?,
+            Some(f) => {
+                let idx = self.compile_function_named(f, kind, Some(&class_name))?;
+                // A class constructor's [[SourceText]] is the whole class (15.7.14 step 13).
+                if let Some(code) = std::sync::Arc::get_mut(&mut self.functions[idx as usize]) {
+                    code.span = c.span;
+                }
+                idx
+            }
             None => {
                 let code = super::compile::default_constructor(self.heap, derived, &class_name, c.span);
                 self.functions.push(std::sync::Arc::new(code));

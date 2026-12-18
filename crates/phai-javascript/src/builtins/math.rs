@@ -149,6 +149,177 @@ fn hypot(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsRe
     Ok(Value::Number(big * sum.sqrt()))
 }
 
+/// Math.f16round (21.3.2.17): the Number rounded to binary16 and back, ties to even.
+fn f16round(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let x = num(agent, args, 0)?;
+    Ok(Value::Number(super::buffer::f16_to_f64(super::buffer::f64_to_f16(x))))
+}
+
+/// An exact sum of doubles: a fixed-point integer in units of 2^-1074 (the least subnormal),
+/// 32 bits a limb, wide enough for 2^53 values of the largest double (1024 + 1074 + 53 bits).
+/// Limbs are signed and carried lazily, so adding a value touches three limbs.
+struct ExactSum {
+    limbs: Vec<i64>,
+    pending: u32,
+}
+
+impl ExactSum {
+    const LIMBS: usize = 68;
+
+    fn new() -> Self {
+        ExactSum { limbs: vec![0; Self::LIMBS], pending: 0 }
+    }
+
+    /// Adds a finite double, exactly.
+    fn add(&mut self, x: f64) {
+        let bits = x.to_bits();
+        let exp = ((bits >> 52) & 0x7FF) as usize;
+        let frac = bits & ((1u64 << 52) - 1);
+        // x = mant * 2^(shift - 1074).
+        let (mant, shift) = if exp == 0 { (frac, 0) } else { (frac | (1u64 << 52), exp - 1) };
+        if mant == 0 {
+            return;
+        }
+        let neg = x.is_sign_negative();
+        let (limb, off) = (shift / 32, shift % 32);
+        let wide = (mant as u128) << off;
+        for k in 0..3 {
+            let part = ((wide >> (32 * k)) & 0xFFFF_FFFF) as i64;
+            if part != 0 {
+                self.limbs[limb + k] += if neg { -part } else { part };
+            }
+        }
+        self.pending += 1;
+        // Each limb gains less than 2^32 an add: carry before an i64 could fill.
+        if self.pending >= 1 << 29 {
+            self.carry();
+        }
+    }
+
+    /// Carries every limb into 32 bits, the sign left in the top limb.
+    fn carry(&mut self) {
+        let mut c = 0i64;
+        for l in self.limbs.iter_mut() {
+            let v = *l + c;
+            *l = v & 0xFFFF_FFFF;
+            c = v >> 32;
+        }
+        let top = Self::LIMBS - 1;
+        self.limbs[top] += c << 32;
+        self.pending = 0;
+    }
+
+    /// The sum rounded to the nearest double, ties to even (overflow gives an infinity).
+    fn round(mut self) -> f64 {
+        self.carry();
+        let neg = self.limbs[Self::LIMBS - 1] < 0;
+        // The magnitude, as 32-bit limbs.
+        let mut mag: Vec<u64> = Vec::with_capacity(Self::LIMBS);
+        if neg {
+            // Two's complement over the whole width: invert and add one.
+            let mut c = 1u64;
+            for &l in &self.limbs {
+                let t = ((!l) as u64 & 0xFFFF_FFFF) + c;
+                mag.push(t & 0xFFFF_FFFF);
+                c = t >> 32;
+            }
+        } else {
+            mag.extend(self.limbs.iter().map(|&l| l as u64 & 0xFFFF_FFFF));
+        }
+        let Some(top) = mag.iter().rposition(|&l| l != 0) else { return 0.0 };
+        let bit = |i: usize| (mag[i / 32] >> (i % 32)) & 1;
+        let p = top * 32 + (63 - mag[top].leading_zeros() as usize); // the highest set bit
+        let r = if p < 53 {
+            // At most 53 bits from 2^-1074 up: exact.
+            let m = mag[0] | (mag.get(1).copied().unwrap_or(0) << 32);
+            m as f64 * f64::from_bits(1)
+        } else {
+            let e = p - 52; // the place of the mantissa's lowest bit
+            let mut m = 0u64;
+            for i in (e..=p).rev() {
+                m = (m << 1) | bit(i);
+            }
+            let half = bit(e - 1) == 1;
+            let sticky = (0..e - 1).any(|i| bit(i) == 1);
+            let mut e = e as i32;
+            if half && (sticky || m & 1 == 1) {
+                m += 1;
+                if m == 1 << 53 {
+                    m >>= 1;
+                    e += 1;
+                }
+            }
+            // m * 2^(e - 1074), m in [2^52, 2^53): a normal double or past the largest.
+            let k = e - 1074;
+            if k + 52 > 1023 {
+                f64::INFINITY
+            } else {
+                let scale = if k >= -1022 { f64::from_bits(((k + 1023) as u64) << 52) } else { f64::from_bits(1u64 << (k + 1074)) };
+                m as f64 * scale
+            }
+        };
+        if neg {
+            -r
+        } else {
+            r
+        }
+    }
+}
+
+/// Math.sumPrecise (21.3.2.34): the exact sum of an iterable's Numbers, rounded once.
+fn sum_precise(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let items = args.first().copied().unwrap_or(Value::Undefined);
+    if matches!(items, Value::Undefined | Value::Null) {
+        return Err(agent.type_error("Math.sumPrecise requires an iterable"));
+    }
+    let r = agent.get_iterator(items)?;
+    #[derive(PartialEq)]
+    enum State {
+        MinusZero,
+        Finite,
+        PlusInf,
+        MinusInf,
+        NotANumber,
+    }
+    let mut state = State::MinusZero;
+    let mut sum = ExactSum::new();
+    let mut count: u64 = 0;
+    while let Some(v) = agent.iterator_step_value(r)? {
+        agent.native_step()?;
+        count += 1;
+        if count >= 1 << 53 {
+            let e = agent.range_error("Math.sumPrecise: too many values");
+            agent.iterator_close(r, false)?;
+            return Err(e);
+        }
+        let Value::Number(n) = v else {
+            let e = agent.type_error("Math.sumPrecise: every value must be a Number");
+            agent.iterator_close(r, false)?;
+            return Err(e);
+        };
+        if state == State::NotANumber {
+            continue;
+        }
+        if n.is_nan() {
+            state = State::NotANumber;
+        } else if n == f64::INFINITY {
+            state = if state == State::MinusInf { State::NotANumber } else { State::PlusInf };
+        } else if n == f64::NEG_INFINITY {
+            state = if state == State::PlusInf { State::NotANumber } else { State::MinusInf };
+        } else if !(n == 0.0 && n.is_sign_negative()) && matches!(state, State::MinusZero | State::Finite) {
+            state = State::Finite;
+            sum.add(n);
+        }
+    }
+    Ok(Value::Number(match state {
+        State::NotANumber => f64::NAN,
+        State::PlusInf => f64::INFINITY,
+        State::MinusInf => f64::NEG_INFINITY,
+        State::MinusZero => -0.0,
+        State::Finite => sum.round(),
+    }))
+}
+
 thread_local! {
     static SEED: Cell<u64> = const { Cell::new(0) };
 }
@@ -208,6 +379,7 @@ pub(crate) fn install(agent: &mut Agent, global: ObjRef) {
         ("exp", exp, 1),
         ("expm1", expm1, 1),
         ("floor", floor, 1),
+        ("f16round", f16round, 1),
         ("fround", fround, 1),
         ("hypot", hypot, 2),
         ("imul", imul, 2),
@@ -224,6 +396,7 @@ pub(crate) fn install(agent: &mut Agent, global: ObjRef) {
         ("sin", sin, 1),
         ("sinh", sinh, 1),
         ("sqrt", sqrt, 1),
+        ("sumPrecise", sum_precise, 1),
         ("tan", tan, 1),
         ("tanh", tanh, 1),
         ("trunc", trunc, 1),

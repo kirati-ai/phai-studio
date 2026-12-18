@@ -284,6 +284,8 @@ impl<'a> Parser<'a> {
                 is_static = true;
             }
         }
+        // The MethodDefinition (its [[SourceText]]) starts after `static`.
+        let method_start = self.tok.span.start;
         let (is_async, is_gen, accessor) = self.parse_method_modifiers(true)?;
         let key_span = self.tok.span;
         let key =
@@ -316,7 +318,7 @@ impl<'a> Parser<'a> {
                 let (n, sp) = (p.name.clone(), p.span);
                 self.declare_private(&n, sp, pk, is_static)?;
             }
-            let func = self.parse_method(kind, is_async, is_gen, is_ctor, is_ctor && derived, start)?;
+            let func = self.parse_method(kind, is_async, is_gen, is_ctor, is_ctor && derived, method_start)?;
             return Ok(ClassElement::Method {
                 key,
                 kind,

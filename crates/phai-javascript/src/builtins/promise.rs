@@ -849,16 +849,7 @@ fn promise_finally(agent: &mut Agent, this: Value, args: &[Value], _: Option<Obj
 /// AggregateError (20.5.7.1).
 fn aggregate_error_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option<ObjRef>) -> JsResult<Value> {
     let fallback = agent.intrinsics.aggregate_error_prototype;
-    let proto = match nt {
-        Some(nt) => {
-            let kp = agent.names.prototype;
-            match agent.get_prop(nt, kp)? {
-                Value::Object(p) => p,
-                _ => fallback,
-            }
-        }
-        None => fallback,
-    };
+    let proto = super::array::proto_from_ctor(agent, nt, fallback)?;
     let o = agent.new_object_of(Some(proto), ObjectKind::Error);
     let message = arg(args, 1);
     if !message.is_undefined() {
@@ -915,10 +906,6 @@ pub(crate) fn install_more(agent: &mut Agent, g: ObjRef) {
     let empty = agent.names.empty;
     agent.heap.own_put(ap, km, wc, PropValue::Data(Value::String(empty)));
     let ctor = agent.new_native_function(aggregate_error_ctor, "AggregateError", 2, true);
-    let kerr = agent.heap.key("Error");
-    if let Ok(Value::Object(error)) = agent.get_prop(g, kerr) {
-        agent.heap.obj_mut(ctor).proto = Some(error);
-    }
     agent.link_constructor(ctor, ap);
     agent.define_value(g, "AggregateError", Value::Object(ctor), wc);
 }

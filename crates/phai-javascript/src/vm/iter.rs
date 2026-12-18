@@ -277,7 +277,11 @@ impl Agent {
         if index as f64 >= len {
             return Ok(finish(self));
         }
-        advance(self, 1);
+        // The next index is the one read before the length, plus one: a getter of "length" that
+        // calls next itself does not move this call (23.1.5.1).
+        if let ObjectKind::ArrayIterator(a) = &mut self.heap.obj_mut(o).kind {
+            a.index = index + 1;
+        }
         let i = Value::Number(index as f64);
         let v = match kind {
             1 => i,

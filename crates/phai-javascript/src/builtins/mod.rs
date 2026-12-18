@@ -132,16 +132,9 @@ impl Agent {
 
 /// The constructor steps of Error and the NativeErrors (20.5.1.1, 20.5.6.1.1).
 fn make_error(agent: &mut Agent, args: &[Value], new_target: Option<ObjRef>, fallback: ObjRef) -> JsResult<Value> {
-    let proto = match new_target {
-        Some(nt) => {
-            let kp = agent.names.prototype;
-            match agent.get_prop(nt, kp)? {
-                Value::Object(p) => p,
-                _ => fallback,
-            }
-        }
-        None => fallback,
-    };
+    // OrdinaryCreateFromConstructor: a new.target without an object "prototype" gives the
+    // intrinsic of its own realm (7.3.24).
+    let proto = array::proto_from_ctor(agent, new_target, fallback)?;
     let o = agent.new_object_of(Some(proto), ObjectKind::Error);
     let message = arg(args, 0);
     if !message.is_undefined() {
@@ -349,8 +342,8 @@ fn object_get_own_property_symbols(agent: &mut Agent, _: Value, args: &[Value], 
 }
 
 fn object_keys(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
-    let v = arg(args, 0);
-    let Value::Object(o) = v else { return own_keys_of(agent, v, false) };
+    // ToObject (20.1.2.18): a string's wrapper has its indices, its "length" is not enumerable.
+    let o = agent.to_object(arg(args, 0))?;
     let keys = agent.own_property_keys(o)?;
     let mut list = Vec::new();
     for k in keys {
@@ -465,7 +458,7 @@ pub(crate) fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value]
         Value::Bool(_) => "Boolean",
         // The builtinTag of 20.1.3.6, in its order.
         v if array::is_array(agent, v)? => "Array",
-        Value::Object(o) if matches!(agent.heap.obj(o).kind, ObjectKind::Arguments) => "Arguments",
+        Value::Object(o) if matches!(agent.heap.obj(o).kind, ObjectKind::Arguments(_)) => "Arguments",
         v if agent.is_callable(v) => "Function",
         Value::Object(o) => match agent.heap.obj(o).kind {
             ObjectKind::Error => "Error",
@@ -490,6 +483,10 @@ pub(crate) fn object_proto_to_string(agent: &mut Agent, this: Value, _: &[Value]
 
 /// Object.prototype.toLocaleString (20.1.3.5): Invoke(this, "toString").
 fn object_proto_to_locale_string(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    // Invoke(O, "toString"): GetV's ToObject refuses undefined and null (7.3.3).
+    if this.is_nullish() {
+        return Err(agent.type_error("Object.prototype.toLocaleString called on null or undefined"));
+    }
     let kt = agent.names.to_string;
     let f = agent.get_v(this, kt)?;
     agent.call(f, this, &[])
@@ -542,6 +539,16 @@ fn function_proto_to_string(agent: &mut Agent, this: Value, _: &[Value], _: Opti
         return Err(agent.type_error("Function.prototype.toString requires that 'this' be a Function"));
     }
     let Value::Object(o) = this else { unreachable!() };
+    // An ECMAScript function: its [[SourceText]] (20.2.3.5 step 2).
+    if let ObjectKind::Function(f) = &agent.heap.obj(o).kind {
+        if let Some(src) = &f.code.source {
+            let (a, b) = (f.code.span.start as usize, f.code.span.end as usize);
+            if let Some(text) = src.get(a..b) {
+                let text = text.to_string();
+                return Ok(agent.string(&text));
+            }
+        }
+    }
     let kn = agent.names.name;
     let name = match agent.get_own_property(o, kn)?.and_then(|d| d.value) {
         Some(Value::String(s)) => agent.heap.to_rust_string(s),
@@ -734,10 +741,15 @@ fn create_dynamic_function(agent: &mut Agent, args: &[Value], nt: Option<ObjRef>
     let crate::ast::StmtKind::Expr { expr: e, .. } = &prog.body[0].kind else { unreachable!() };
     let crate::ast::ExprKind::Paren(inner) = &e.kind else { unreachable!() };
     let crate::ast::ExprKind::Function(f) = &inner.kind else { unreachable!() };
-    let code = match crate::vm::compile::compile_function(&mut agent.heap, f, crate::vm::bytecode::CodeKind::Normal, Some("anonymous")) {
+    let mut code = match crate::vm::compile::compile_function(&mut agent.heap, f, crate::vm::bytecode::CodeKind::Normal, Some("anonymous")) {
         Ok(c) => c,
         Err(u) => return Err(agent.abort_unsupported(u.0)),
     };
+    // Its [[SourceText]] is the text it was made from (20.2.1.1.1 step 28), unless lone
+    // surrogates were stood in for (then the native form is shown).
+    if lone.is_none() {
+        crate::vm::compile::attach_source(&mut code, &std::sync::Arc::from(whole.as_str()));
+    }
     let env = agent.vm.realm.global_env;
     let func = agent.make_function(std::sync::Arc::new(code), env);
     // GetPrototypeFromConstructor(newTarget, %Function.prototype%)
@@ -1039,6 +1051,11 @@ pub fn install(agent: &mut Agent) {
     let ks = agent.heap.key("stack");
     agent.heap.own_put(ep, ks, Attrs::accessor(false, true), PropValue::Accessor { get: Some(sg), set: Some(ss) });
     agent.define_value(g, "Error", Value::Object(error), wc);
+    // AggregateError was made before Error: its [[Prototype]] is %Error% too (20.5.7.2).
+    let ka = agent.heap.key("AggregateError");
+    if let Some((_, PropValue::Data(Value::Object(a)))) = agent.heap.own_raw(g, ka) {
+        agent.heap.obj_mut(a).proto = Some(error);
+    }
     let natives: [(&str, NativeFn, ObjRef); 6] = [
         ("TypeError", type_error_ctor, agent.intrinsics.type_error_prototype),
         ("RangeError", range_error_ctor, agent.intrinsics.range_error_prototype),

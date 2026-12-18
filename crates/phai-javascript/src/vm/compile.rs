@@ -222,6 +222,7 @@ impl<'h> Builder<'h> {
             name,
             length,
             span,
+            source: None,
             positions: self.positions,
             field_init: false,
             templates: self.templates,
@@ -1252,6 +1253,17 @@ impl<'h> Builder<'h> {
 }
 
 /// The top-level declarations of a script (for GlobalDeclarationInstantiation, 16.1.7).
+/// Gives a code and every code compiled within it the text their spans are in (for
+/// Function.prototype.toString). Codes already shared are left as they are.
+pub fn attach_source(code: &mut Code, source: &std::sync::Arc<str>) {
+    code.source = Some(source.clone());
+    for f in code.functions.iter_mut() {
+        if let Some(f) = std::sync::Arc::get_mut(f) {
+            attach_source(f, source);
+        }
+    }
+}
+
 pub fn compile_script(heap: &mut Heap, program: &Program) -> CResult<Code> {
     compile_top(heap, program, CodeKind::Script, MAX_COMPILE_STACK)
 }

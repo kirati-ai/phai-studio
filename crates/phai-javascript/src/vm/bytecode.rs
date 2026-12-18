@@ -431,6 +431,9 @@ pub struct Code {
     pub length: u32,
     /// The source text of the function (for Function.prototype.toString), as a span.
     pub span: Span,
+    /// The whole text the span is in ([[SourceText]] is `source[span]`), shared by every code
+    /// compiled from it; None until attached (`compile::attach_source`).
+    pub source: Option<std::sync::Arc<str>>,
     /// Positions: (pc, source offset) at statement starts, for error messages.
     pub positions: Vec<(u32, u32)>,
     /// A class field's initializer ([[ClassFieldInitializerName]] is set): a direct eval in

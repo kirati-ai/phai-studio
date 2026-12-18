@@ -102,11 +102,19 @@ pub(crate) enum Elements {
 /// slots, 16 GiB.
 const DENSE_GAP: usize = 64;
 
+/// The [[ParameterMap]] of a mapped arguments object (10.4.4.7): the environment of the
+/// parameters and, at each index still mapped, the name of its parameter.
+pub struct ParameterMap {
+    pub env: crate::runtime::gc::EnvRef,
+    pub names: Vec<Option<crate::runtime::gc::StrRef>>,
+}
+
 /// What kind of object: ordinary, or an exotic kind with internal slots of its own.
 pub enum ObjectKind {
     Ordinary,
-    /// An arguments object (10.4.4; unmapped: ordinary, but `Object.prototype.toString` names it).
-    Arguments,
+    /// An arguments object (10.4.4). Unmapped (None): ordinary, but `Object.prototype.toString`
+    /// names it. Mapped: its [[ParameterMap]], whose indices read and write the parameters.
+    Arguments(Option<Box<ParameterMap>>),
     /// An Array exotic object (10.4.2): its "length" lives here, not among the properties.
     Array {
         length: u32,
@@ -246,6 +254,12 @@ impl ObjectData {
                 }
             }
             ObjectKind::Primitive(v) => v.trace(out),
+            ObjectKind::Arguments(Some(m)) => {
+                out.push(m.env.0);
+                for n in m.names.iter().flatten() {
+                    out.push(n.0);
+                }
+            }
             ObjectKind::Generator(g) => g.trace(epoch, out),
             ObjectKind::AsyncFromSync(r) => out.push(r.0),
             ObjectKind::Map(d) | ObjectKind::Set(d) => d.trace(out),

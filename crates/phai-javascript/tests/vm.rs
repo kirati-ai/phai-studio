@@ -879,3 +879,87 @@ fn string_methods_in_place() {
     assert_eq!(run(src), "27157674,6666,60000,2999997,-1,3585,c,b");
     assert!(t.elapsed().as_secs() < 60, "{:?}", t.elapsed());
 }
+
+#[test]
+fn math_sum_precise_and_f16round() {
+    let cases = [
+        // The exact sum, rounded once: naive addition gives 0 and 2 here.
+        ("Math.sumPrecise([1e20, 0.1, -1e20])", "0.1"),
+        ("Math.sumPrecise([1, 1e100, 1, -1e100])", "2"),
+        ("Math.sumPrecise([0.1, 0.2])", "0.30000000000000004"),
+        ("Object.is(Math.sumPrecise([]), -0)", "true"),
+        ("Object.is(Math.sumPrecise([-0, -0]), -0)", "true"),
+        ("Object.is(Math.sumPrecise([-0, 0]), 0)", "true"),
+        ("Math.sumPrecise([1.7976931348623157e308, 1.7976931348623157e308])", "Infinity"),
+        ("Math.sumPrecise([1.7976931348623157e308, 1.7976931348623157e308, -1.7976931348623157e308])", "1.7976931348623157e+308"),
+        ("Math.sumPrecise([5e-324, 5e-324, -5e-324])", "5e-324"),
+        ("Math.sumPrecise([-5e-324, -5e-324])", "-1e-323"),
+        ("Math.sumPrecise([Infinity, -Infinity])", "NaN"),
+        ("Math.sumPrecise([2 ** 53, 1, 1])", "9007199254740994"),
+        ("Math.sumPrecise([2 ** 53, 1])", "9007199254740992"),
+        ("Math.sumPrecise([2 ** 53, 1, 2 ** -100])", "9007199254740994"),
+        ("Math.sumPrecise(new Set([3, -1.5]))", "1.5"),
+        ("try { Math.sumPrecise(['1']) } catch (e) { e.name }", "TypeError"),
+        ("try { Math.sumPrecise() } catch (e) { e.name }", "TypeError"),
+        ("Math.f16round(1.337)", "1.3369140625"),
+        ("Math.f16round(65520)", "Infinity"),
+        ("Math.f16round(5.960464477539063e-8)", "5.960464477539063e-8"),
+        ("Object.is(Math.f16round(-0), -0)", "true"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn mapped_arguments_follow_their_parameters() {
+    let cases = [
+        // Both ways, while mapped (10.4.4).
+        ("(function (a) { arguments[0] = 2; return a; })(1)", "2"),
+        ("(function (a) { a = 3; return arguments[0]; })(1)", "3"),
+        // Not past the arguments given, nor in strict code or with non-simple parameters.
+        ("(function (a, b) { b = 5; return arguments[1]; })(1)", "undefined"),
+        ("(function (a) { 'use strict'; a = 3; return arguments[0]; })(1)", "1"),
+        ("(function (a = 0) { a = 3; return arguments[0]; })(1)", "1"),
+        // Of two parameters with one name, the later is mapped.
+        ("(function (a, a) { a = 9; return arguments[0] + ',' + arguments[1]; })(1, 2)", "1,9"),
+        // writable: false keeps the value and unmaps; deletion unmaps.
+        ("(function (a) { Object.defineProperty(arguments, '0', { writable: false }); a = 2; return arguments[0]; })(1)", "1"),
+        ("(function (a) { a = 2; Object.defineProperty(arguments, '0', { writable: false }); return arguments[0]; })(1)", "2"),
+        ("(function (a) { delete arguments[0]; arguments[0] = 5; return a; })(1)", "1"),
+        ("(function (a) { Object.defineProperty(arguments, '0', { value: 7 }); return a; })(1)", "7"),
+        ("(function (a) { Object.defineProperty(arguments, '0', { get() { return 4; } }); a = 2; return arguments[0]; })(1)", "4"),
+        // Non-configurable but writable: still mapped (mapped-arguments-nonconfigurable-2).
+        ("(function (a) { Object.defineProperty(arguments, '0', { configurable: false }); a = 2; return arguments[0]; })(1)", "2"),
+        ("(function (a) { Object.freeze(arguments); a = 2; return arguments[0]; })(1)", "1"),
+        ("Object.prototype.toString.call((function () { return arguments; })())", "[object Arguments]"),
+        // A closure keeps the map's environment alive.
+        ("var g = (function (a) { return function () { return arguments.length; }; })(1); g()", "0"),
+        ("var args = (function (a) { return arguments; })(1); args[0] = 6; args[0]", "6"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn functions_show_their_source_text() {
+    let cases = [
+        ("String(function f(a, b) { return a + b; })", "function f(a, b) { return a + b; }"),
+        ("String(x => x * 2)", "x => x * 2"),
+        ("String({ get a() { return 1; } }.__lookupGetter__('a'))", "get a() { return 1; }"),
+        ("String({ [ 'm' + 1 ] () {} }.m1)", "[ 'm' + 1 ] () {}"),
+        ("String(class A { static /* c */ m() {} }.m)", "m() {}"),
+        ("String(class A { constructor() {} })", "class A { constructor() {} }"),
+        ("String(class B {})", "class B {}"),
+        ("String(Function('a', 'return a'))", "function anonymous(a\n) {\nreturn a\n}"),
+        ("String(eval('(function g() { /* in eval */ })'))", "function g() { /* in eval */ }"),
+        ("String('ไผ่'.length && function ไผ่() { return 'ไผ่'; })", "function ไผ่() { return 'ไผ่'; }"),
+        // Built-ins and bound functions keep the native form.
+        ("String(Math.max)", "function max() { [native code] }"),
+        ("String(function f() {}.bind(null))", "function bound f() { [native code] }"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
