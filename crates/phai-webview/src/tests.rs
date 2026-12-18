@@ -217,6 +217,19 @@ fn the_real_runtime_opens_a_page() {
     }
     println!("all heard after {:.2} s", t.elapsed().as_secs_f64());
     assert_eq!((title.as_str(), message.as_str(), frame), ("ok", "hi", true));
+    // what the page is told it runs in: the one honest form (docs/webview.md "สิ่งที่เว็บเห็น")
+    let id = v.eval("navigator.userAgent");
+    let mut ua = None;
+    while ua.is_none() && t.elapsed() < Duration::from_secs(30) {
+        if let Some(Event::EvalDone { id: got, result }) = v.wait(Duration::from_millis(200)) {
+            if got == id {
+                ua = Some(result);
+            }
+        }
+    }
+    let ua = ua.expect("the page answered navigator.userAgent");
+    println!("user agent: {ua}");
+    assert!(ua.contains("Gecko/20100101 PhaiWebRuntime/") && !ua.contains("Servo"), "{ua}");
 }
 
 #[test]
