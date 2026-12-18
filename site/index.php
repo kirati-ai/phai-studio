@@ -103,14 +103,14 @@ $phone = (bool) preg_match('/Android|iPhone|iPad|iPod|Mobile/i', $_SERVER['HTTP_
 $date = date($th ? 'd/m/Y' : 'd M Y', strtotime($release['date']));
 
 $T = $th ? [
-    'title' => 'Phai Studio — เขียนโปรแกรม Windows ด้วย Rust ออกแบบหน้าจอแบบลากวาง ใช้ฟรี พร้อมคู่มือภาษาไทย',
-    'desc' => 'Phai Studio เครื่องมือเขียนโปรแกรม (IDE) ใช้ฟรี ดูซอร์สโค้ดได้ สำหรับสร้างโปรแกรม Windows ด้วยภาษา Rust ลากวางออกแบบหน้าจอ เขียนโค้ด ดีบัก ทดสอบ และทำตัวติดตั้งได้ในที่เดียว หน้าจอภาษาไทย พร้อมคู่มือสอน Rust ภาษาไทยสำหรับมือใหม่',
+    'title' => 'Phai Studio — เขียนครั้งเดียวด้วย Rust ได้โปรแกรมทั้ง Windows และ Linux ออกแบบหน้าจอแบบลากวาง ใช้ฟรี พร้อมคู่มือภาษาไทย',
+    'desc' => 'Phai Studio เครื่องมือเขียนโปรแกรม (IDE) ใช้ฟรี ดูซอร์สโค้ดได้ เขียนโปรแกรมครั้งเดียวด้วยภาษา Rust ได้ทั้ง Windows และ Linux ลากวางออกแบบหน้าจอ เขียนโค้ด ดีบัก ทดสอบ และทำตัวติดตั้งได้ในที่เดียว หน้าจอภาษาไทย พร้อมคู่มือสอน Rust ภาษาไทยสำหรับมือใหม่',
     'nav' => ['features' => 'ความสามารถ', 'learn' => 'คู่มือภาษาไทย', 'install' => 'วิธีติดตั้ง', 'download' => 'ดาวน์โหลด'],
     'tag' => 'วิทยาทาน · ดูซอร์สโค้ดได้ · ฟรี',
-    'h1' => 'เขียนโปรแกรม Windows ด้วย Rust <em>ออกแบบหน้าจอแบบลากวาง</em>',
-    'lead' => 'ลากวางปุ่ม ช่องกรอก ตาราง ลงบนฟอร์ม ดับเบิลคลิกเขียนโค้ด Rust กด F5 ก็ได้โปรแกรม Windows จริง (ลง Rust ครั้งแรกครั้งเดียว ฟรี) พร้อมตัวแก้โค้ดที่เติมคำให้ ดีบักเกอร์ เทสต์ Git และทำตัวติดตั้งให้ด้วย หน้าจอภาษาไทย และมีคู่มือสอน Rust ภาษาไทยในตัว',
+    'h1' => 'เขียนครั้งเดียว<br><em>ได้ทั้ง Windows และ Linux</em>',
+    'lead' => 'ลากวางหน้าจอ เขียนโค้ด Rust ชุดเดียว แล้วกด Build for All Platforms ครั้งเดียว ได้โปรแกรมจริงทั้ง Windows และ Linux (x86-64 และ ARM64) ไม่ต้องเขียนใหม่ ไม่ต้องแก้สักบรรทัด ไม่ต้องเลือกข้าง (ลง Rust ครั้งแรกครั้งเดียว ฟรี) พร้อมตัวแก้โค้ดที่เติมคำให้ ดีบักเกอร์ เทสต์ Git และทำตัวติดตั้งให้ด้วย หน้าจอภาษาไทย และมีคู่มือสอน Rust ภาษาไทยในตัว',
     'btnDownload' => 'ดาวน์โหลดตัวติดตั้ง', 'btnGithub' => 'โค้ดบน GitHub', 'btnGuide' => 'อ่านคู่มือภาษาไทย',
-    'meta' => fn ($c) => "รุ่น {$release['version']} · {$mb} MB · Windows 10/11 (64 บิต) · <b>ดาวน์โหลดแล้ว {$c['downloads']} ครั้ง</b>",
+    'meta' => fn ($c) => "รุ่น {$release['version']} · {$mb} MB · Windows 10/11 (64 บิต) · Linux (x86-64, ARM64) · <b>ดาวน์โหลดแล้ว {$c['downloads']} ครั้ง</b>",
     'learnH' => 'เรียนเขียนโปรแกรมด้วยภาษาไทย',
     'learnSub' => 'คู่มือภาษาไทยในตัวโปรแกรม สำหรับนักเรียน นักศึกษา และคนทำงานที่อยากเขียนโปรแกรมเอง มีสองส่วน: เครื่องมือทุกตัวใน Toolbox ทีละหน้า และบทเรียนภาษา Rust ตั้งแต่ศูนย์ ทุกตัวอย่างลองรันได้จริง',
     'toolsH' => 'เครื่องมือทีละตัว', 'toolsSub' => '43 หน้า ทุกเครื่องมือใน Toolbox และฟอร์ม: ใช้ทำอะไร ตัวอย่างโค้ด Method, Properties และ Events - เลือก control บนฟอร์มแล้วกด F1 เปิดหน้าของมันทันที',
@@ -167,7 +167,7 @@ $T = $th ? [
     ],
     'learnBtn' => 'เปิดคู่มือ', 'learnShot' => 'โปรแกรมหน้าจอภาษาไทยที่สร้างด้วย Phai Studio',
     'featH' => 'ครบตั้งแต่ออกแบบหน้าจอ จนถึงตัวติดตั้ง',
-    'featSub' => 'ทุกอย่างที่ต้องใช้ทำโปรแกรม Windows หนึ่งตัว อยู่ในโปรแกรมเดียว',
+    'featSub' => 'ทุกอย่างที่ต้องใช้ทำโปรแกรมหนึ่งตัว ให้ได้ทั้ง Windows และ Linux อยู่ในโปรแกรมเดียว',
     'feat' => [
         ['ti-layout-dashboard', 'ออกแบบฟอร์ม', 'ลากวางปุ่ม ช่องกรอก ตาราง เมนู แถบเครื่องมือ จัดแนว จัดระยะ แก้คุณสมบัติในหน้าต่าง Properties'],
         ['ti-code', 'ตัวแก้โค้ด', 'สีตามไวยากรณ์ เติมคำอัตโนมัติ ไปยังที่ประกาศ หาที่ใช้ เปลี่ยนชื่อ จัดรูปแบบ พับโค้ด ด้วย rust-analyzer'],
@@ -211,8 +211,8 @@ $T = $th ? [
         'coverage' => ['รันเทสต์แล้ววัดว่าเทสต์วิ่งผ่านบรรทัดไหนบ้าง', 'แถบสีข้างบรรทัดบอกบรรทัดที่ครอบคลุมแล้ว และที่ยังไม่ครอบคลุม', 'รู้ว่าควรเขียนเทสต์เพิ่มตรงไหน'],
         'program' => ['โปรแกรม Windows จริงที่สร้างจาก Phai Studio', 'ได้ไฟล์ .exe ไฟล์เดียว ใช้แค่ Visual C++ runtime ที่เครื่องส่วนใหญ่มีอยู่แล้ว', 'หน้าจอภาษาไทยได้เต็มที่', 'Publish ทำตัวติดตั้งให้'],
     ],
-    'phoneH' => 'Phai Studio ติดตั้งบนคอม Windows', 'phoneP' => 'ส่งลิงก์นี้ไปเปิดบนคอมเพื่อดาวน์โหลด ระหว่างนี้อ่านคู่มือภาษาไทยบนมือถือได้เลย',
-    'phoneShare' => 'ส่งลิงก์ไปเปิดบนคอม', 'phoneCopied' => 'คัดลอกลิงก์แล้ว วางในแชทหรืออีเมลถึงตัวเองได้เลย', 'phoneShareText' => 'Phai Studio เขียนโปรแกรม Windows ด้วย Rust พร้อมคู่มือภาษาไทย - เปิดบนคอมเพื่อดาวน์โหลด',
+    'phoneH' => 'Phai Studio ติดตั้งบนคอม Windows หรือ Linux', 'phoneP' => 'ส่งลิงก์นี้ไปเปิดบนคอมเพื่อดาวน์โหลด ระหว่างนี้อ่านคู่มือภาษาไทยบนมือถือได้เลย',
+    'phoneShare' => 'ส่งลิงก์ไปเปิดบนคอม', 'phoneCopied' => 'คัดลอกลิงก์แล้ว วางในแชทหรืออีเมลถึงตัวเองได้เลย', 'phoneShareText' => 'Phai Studio เขียนครั้งเดียวด้วย Rust ได้ทั้ง Windows และ Linux พร้อมคู่มือภาษาไทย - เปิดบนคอมเพื่อดาวน์โหลด',
     'statWin' => 'ใช้กับ',
     'statDownloads' => 'ดาวน์โหลดแล้ว', 'statVersion' => 'เวอร์ชัน', 'cta' => 'ดาวน์โหลด',
     'zoom' => 'คลิกเพื่อดูภาพเต็ม', 'prev' => 'ก่อนหน้า', 'next' => 'ถัดไป', 'close' => 'ปิด',
@@ -225,7 +225,7 @@ $T = $th ? [
         ['เหมาะกับมือใหม่', 'หน้าจอภาษาไทย คู่มือภาษาไทย มีบทสอนอ่านข้อความ error และโปรเจกต์ตัวอย่างให้ลอง'],
         ['ไม่เก็บข้อมูลผู้ใช้', 'ไม่มี telemetry ไม่ต้องสมัครสมาชิก ส่งข้อมูลออกเฉพาะเมื่อสั่งเอง เช่น ดาวน์โหลด crate หรือ push Git'],
     ],
-    'insH' => 'ติดตั้งใน 3 ขั้น', 'insSub' => 'ใช้กับ Windows 10 หรือ 11 แบบ 64 บิต · ครั้งแรกต้องลง Rust ด้วย (ฟรี ลงครั้งเดียว ใช้พื้นที่รวมราว 7 GB เวลาราว 15–30 นาทีตามความเร็วเน็ต)',
+    'insH' => 'ติดตั้งใน 3 ขั้น', 'insSub' => 'ใช้กับ Windows 10 หรือ 11 แบบ 64 บิต (บน Linux แตกไฟล์แล้ว sh install.sh) · ครั้งแรกต้องลง Rust ด้วย (ฟรี ลงครั้งเดียว ใช้พื้นที่รวมราว 7 GB เวลาราว 15–30 นาทีตามความเร็วเน็ต)',
     'ins' => [
         '<b>ดาวน์โหลดตัวติดตั้ง</b> แล้วดับเบิลคลิก เลือกที่ติดตั้งและทางลัดบนเดสก์ท็อป',
         '<b>ติดตั้ง Rust</b> (ฟรี) ถ้ายังไม่มี ตอน build ครั้งแรก Phai Studio จะพาไปที่ <a href="https://rustup.rs" rel="noopener">rustup.rs</a> ให้ดาวน์โหลด <code>rustup-init.exe</code> แล้วติดตั้งตามค่าเริ่มต้น ตัวติดตั้งจะพาลง Microsoft C++ Build Tools (ฟรี) ให้ด้วย',
@@ -437,14 +437,14 @@ $T = $th ? [
         ['https://www.monrak.net/', 'Monrak Net', 'มนต์รักที่มีต่ออินเทอร์เน็ต ตั้งแต่ปี 2545 บ้านของซอฟต์แวร์ตระกูลไผ่'],
     ],
 ] : [
-    'title' => 'Phai Studio — build Windows programs in Rust, with screens designed by drag and drop. Free, with its source open to read, and a Thai guide',
-    'desc' => 'Phai Studio is a free IDE, its source open to read, for building Windows programs in Rust: drag-and-drop form designer, code editor, debugger, tests and installer in one place. English and Thai interface, with a Thai Rust guide for beginners.',
+    'title' => 'Phai Studio — write it once in Rust, ship it on Windows and Linux, with screens designed by drag and drop. Free, with its source open to read, and a Thai guide',
+    'desc' => 'Phai Studio is a free IDE, its source open to read, for writing a program once in Rust and building it for Windows and Linux: drag-and-drop form designer, code editor, debugger, tests and installer in one place. English and Thai interface, with a Thai Rust guide for beginners.',
     'nav' => ['features' => 'Features', 'learn' => 'Thai guide', 'install' => 'Install', 'download' => 'Download'],
     'tag' => 'A gift of knowledge · Source open to read · Free',
-    'h1' => 'Build Windows programs in Rust <em>with screens designed by drag and drop</em>',
-    'lead' => 'Drag buttons, text boxes and grids onto a form, double-click to write the Rust, press F5 and you have a real Windows program (Rust is installed once, free). A code editor that completes for you, a debugger, tests, Git and an installer maker come with it, in English or Thai, with a Thai Rust guide built in.',
+    'h1' => 'Write once.<br><em>Windows and Linux.</em>',
+    'lead' => 'Design the screens by drag and drop, write one set of Rust, press Build for All Platforms once, and you have real programs for Windows and for Linux (x86-64 and ARM64): nothing rewritten, not one line changed, no side to pick (Rust is installed once, free). A code editor that completes for you, a debugger, tests, Git and an installer maker come with it, in English or Thai, with a Thai Rust guide built in.',
     'btnDownload' => 'Download the installer', 'btnGithub' => 'Code on GitHub', 'btnGuide' => 'Read the guide (Thai)',
-    'meta' => fn ($c) => "Version {$release['version']} · {$mb} MB · Windows 10/11 (64-bit) · <b>Downloaded {$c['downloads']} times</b>",
+    'meta' => fn ($c) => "Version {$release['version']} · {$mb} MB · Windows 10/11 (64-bit) · Linux (x86-64, ARM64) · <b>Downloaded {$c['downloads']} times</b>",
     'learnH' => 'Learn to program, in Thai',
     'learnSub' => 'A Thai guide inside the program, for students and anyone who wants to write their own programs, in two parts: every tool of the Toolbox a page at a time, and Rust from zero - every example really runs.',
     'toolsH' => 'Every tool, a page each', 'toolsSub' => '43 pages, every Toolbox tool and the form: what it is for, code examples, its methods, properties and events - choose a control on the form and press F1 to open its page',
@@ -501,7 +501,7 @@ $T = $th ? [
     ],
     'learnBtn' => 'Open the guide', 'learnShot' => 'A program with a Thai interface, made with Phai Studio',
     'featH' => 'From the first form to the installer',
-    'featSub' => 'Everything it takes to make a Windows program, in one place',
+    'featSub' => 'Everything it takes to make a program for Windows and Linux, in one place',
     'feat' => [
         ['ti-layout-dashboard', 'Form designer', 'Drag buttons, text boxes, grids, menus and toolbars; align and space them; set properties in the Properties window'],
         ['ti-code', 'Code editor', 'Syntax colours, completion, go to definition, find references, rename, formatting and folding, with rust-analyzer'],
@@ -545,8 +545,8 @@ $T = $th ? [
         'coverage' => ['Run the tests and measure which lines they reach', 'A coloured bar by each line: reached, or not yet', 'Know where more tests are needed'],
         'program' => ['A real Windows program made with Phai Studio', 'One .exe file, needing only the Visual C++ runtime most computers already have', 'A Thai interface, in full', 'Publish makes its installer'],
     ],
-    'phoneH' => 'Phai Studio installs on a Windows computer', 'phoneP' => 'Send this link to your computer to download it; meanwhile the Thai guide reads fine on your phone',
-    'phoneShare' => 'Send the link to my computer', 'phoneCopied' => 'Link copied: paste it into a chat or an email to yourself', 'phoneShareText' => 'Phai Studio: Windows programs in Rust, with a Thai guide - open it on a computer to download',
+    'phoneH' => 'Phai Studio installs on a Windows or Linux computer', 'phoneP' => 'Send this link to your computer to download it; meanwhile the Thai guide reads fine on your phone',
+    'phoneShare' => 'Send the link to my computer', 'phoneCopied' => 'Link copied: paste it into a chat or an email to yourself', 'phoneShareText' => 'Phai Studio: write it once in Rust, ship it on Windows and Linux, with a Thai guide - open it on a computer to download',
     'statWin' => 'Runs on',
     'statDownloads' => 'Downloads', 'statVersion' => 'Version', 'cta' => 'Download',
     'zoom' => 'Click to see it full size', 'prev' => 'Previous', 'next' => 'Next', 'close' => 'Close',
@@ -559,7 +559,7 @@ $T = $th ? [
         ['Made for beginners', 'Thai interface, a Thai guide with a lesson on reading errors, and a sample project to try'],
         ['Nothing collected about you', 'No telemetry, no sign-up; it goes online only when you ask, such as downloading crates or pushing to Git'],
     ],
-    'insH' => 'Install in 3 steps', 'insSub' => 'For Windows 10 or 11, 64-bit · the first time, Rust goes on too (free, once; about 7 GB of disk in all, 15–30 minutes depending on your internet)',
+    'insH' => 'Install in 3 steps', 'insSub' => 'For Windows 10 or 11, 64-bit (on Linux: unpack it and run sh install.sh) · the first time, Rust goes on too (free, once; about 7 GB of disk in all, 15–30 minutes depending on your internet)',
     'ins' => [
         '<b>Download the installer</b> and double-click it; choose where to install and whether to add a desktop shortcut',
         '<b>Install Rust</b> (free) if you do not have it: on the first build Phai Studio takes you to <a href="https://rustup.rs" rel="noopener">rustup.rs</a>; download <code>rustup-init.exe</code> and accept its defaults. It installs the free Microsoft C++ Build Tools for you too',
@@ -850,7 +850,7 @@ $base = 'https://phai-studio.monrak.net/';
             </div>
             <div class="stats">
                 <?php if ($showCount): ?><div><small><?= e($T['statDownloads']) ?></small><b><?= number_format($c['downloads']) ?></b></div><?php endif ?>
-                <div><small><?= e($T['statWin']) ?></small><b>Windows</b></div>
+                <div><small><?= e($T['statWin']) ?></small><b>Windows · Linux</b></div>
                 <div><small><?= e($T['statVersion']) ?></small><b><?= e($release['version']) ?></b></div>
             </div>
         </div>
