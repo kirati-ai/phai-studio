@@ -47,20 +47,22 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
 /// bytes a pixel (at least 1).
 fn unfilter(data: &[u8], h: usize, stride: usize, bpp: usize) -> Result<Vec<u8>, Error> {
     let mut out = vec![0u8; h * stride];
-    unfilter_into(data, h, stride, bpp, &mut out)?;
+    unfilter_into(data, h, stride, bpp, &mut out, 0)?;
     Ok(out)
 }
 
-/// The rows unfiltered into `out` (`h * stride` bytes), as [`unfilter`].
-fn unfilter_into(data: &[u8], h: usize, stride: usize, bpp: usize, out: &mut [u8]) -> Result<(), Error> {
-    let zeros = vec![0u8; stride];
+/// The rows unfiltered into `out` (`h * stride` bytes after `above` rows), as [`unfilter`]. With
+/// `above` 1 the first row of `out` is the row above the first of `data` (rows decoded a batch at a
+/// time); with 0 the first row has zeros above it (PNG 9.2).
+fn unfilter_into(data: &[u8], h: usize, stride: usize, bpp: usize, out: &mut [u8], above: usize) -> Result<(), Error> {
+    let zeros = vec![0u8; if above == 0 { stride } else { 0 }];
     for y in 0..h {
         let at = y * (stride + 1);
         let row = data.get(at + 1..at + 1 + stride).ok_or(Error::Short)?;
         let kind = data[at];
-        let (done, rest) = out.split_at_mut(y * stride);
-        // the row above, zeros above the first (PNG 9.2)
-        let prev = if y > 0 { &done[(y - 1) * stride..] } else { &zeros[..] };
+        let (done, rest) = out.split_at_mut((above + y) * stride);
+        // the row above, zeros above the picture's first
+        let prev = if above + y > 0 { &done[(above + y - 1) * stride..] } else { &zeros[..] };
         let cur = &mut rest[..stride];
         // the filter chosen once a row; the first pixel's bytes have no left neighbour (0)
         let first = bpp.min(stride);
@@ -179,6 +181,10 @@ impl Format {
         // so far, with their final values); the rest stays transparent.
         let data = zlib.get(2..).ok_or(Error::Short)?;
         let limit = w * h * 8 + h * 8 + 64;
+        let hdr = self.hdr;
+        if self.interlace != 1 && hdr.is_none() {
+            return self.rows_as_they_come(data, w, h, bits, bpp, limit);
+        }
         let raw = match phai_gzip::inflate(data, limit) {
             Ok(r) => r.0,
             Err(_) => inflate_what_is_there(data, limit),
@@ -205,13 +211,6 @@ impl Format {
         };
         let key = self.key;
         let palette = &self.palette;
-        let hdr = self.hdr;
-        // 8-bit RGBA, not interlaced (most of the web's PNGs with alpha): its rows are the picture
-        if self.interlace != 1 && hdr.is_none() && depth == 8 && color == 6 {
-            let have = (raw.len() / (w * 4 + 1)).min(h);
-            unfilter_into(&raw[..have * (w * 4 + 1)], have, w * 4, 4, &mut rgba[..have * w * 4])?;
-            return Ok(rgba);
-        }
         let mut wide: Vec<[u16; 4]> = if hdr.is_some() { vec![[0; 4]; w * h] } else { Vec::new() };
         let mut put = |x: usize, y: usize, row: &[u8], i: usize| {
             let o = y * w + x;
@@ -278,6 +277,69 @@ impl Format {
             // narrow range (cICP's flag 0): 16 to 235 of 255, at 16 bits
             let e = |v: u16| if full { v as f32 / 65535.0 } else { (v as f32 / 256.0 - 16.0) / 219.0 };
             crate::hdr::to_srgb(&mut rgba, w, primaries, pq, self.max_cll, |i| [e(wide[i][0]), e(wide[i][1]), e(wide[i][2])], |i| (wide[i][3] >> 8) as u8)?;
+        }
+        Ok(rgba)
+    }
+}
+
+impl Format {
+    /// A picture not interlaced, not HDR: its rows inflated a batch at a time (phai-gzip's reader)
+    /// and each batch unfiltered and made RGBA while it is still in the cache, never the whole
+    /// inflated picture at once (116 MB for a 7675 x 3806 RGBA PNG on WPT). 8-bit RGBA is unfiltered
+    /// straight into the picture; the other kinds a batch into `rows`, then a row at a time by
+    /// `row_rgba`. A stream cut short or broken gives the whole rows it holds (PNG 13.4), the rest
+    /// transparent, as [`Format::pixels`] says.
+    fn rows_as_they_come(&self, data: &[u8], w: usize, h: usize, bits: usize, bpp: usize, limit: usize) -> Result<Vec<u8>, Error> {
+        use std::io::Read;
+        let stride = (w * bits).div_ceil(8);
+        let direct = self.depth == 8 && self.color == 6;
+        let mut rgba = vec![0u8; w * h * 4];
+        let mut rd = phai_gzip::InflateReader::with_limit(data, limit as u64);
+        // whole rows a batch, about 256 KiB of them
+        let per = ((1usize << 18) / (stride + 1)).clamp(1, h);
+        let mut inbuf = vec![0u8; per * (stride + 1)];
+        // the batch unfiltered, after the last row of the batch before (the row above its first)
+        let mut rows = if direct { Vec::new() } else { vec![0u8; (per + 1) * stride] };
+        let (mut filled, mut y) = (0usize, 0usize);
+        while y < h {
+            let ended = match rd.read(&mut inbuf[filled..]) {
+                Ok(0) | Err(_) => true,
+                Ok(n) => {
+                    filled += n;
+                    false
+                }
+            };
+            let n = (filled / (stride + 1)).min(h - y);
+            if n > 0 && (filled == inbuf.len() || ended) {
+                let batch = &inbuf[..n * (stride + 1)];
+                if direct {
+                    let above = (y > 0) as usize;
+                    unfilter_into(batch, n, stride, bpp, &mut rgba[(y - above) * stride..(y + n) * stride], above)?;
+                } else {
+                    unfilter_into(batch, n, stride, bpp, &mut rows[..(n + 1) * stride], (y > 0) as usize)?;
+                    let first = if y > 0 { 1 } else { 0 };
+                    for r in 0..n {
+                        let row = &rows[(first + r) * stride..(first + r + 1) * stride];
+                        let out = &mut rgba[(y + r) * w * 4..(y + r + 1) * w * 4];
+                        match self.depth {
+                            1 => row_rgba::<1>(self, row, w, out, 0, 1),
+                            2 => row_rgba::<2>(self, row, w, out, 0, 1),
+                            4 => row_rgba::<4>(self, row, w, out, 0, 1),
+                            8 => row_rgba::<8>(self, row, w, out, 0, 1),
+                            _ => row_rgba::<16>(self, row, w, out, 0, 1),
+                        }
+                    }
+                    // the batch's last row is the next batch's row above
+                    let last = (first + n - 1) * stride;
+                    rows.copy_within(last..last + stride, 0);
+                }
+                y += n;
+                inbuf.copy_within(n * (stride + 1)..filled, 0);
+                filled -= n * (stride + 1);
+            }
+            if ended {
+                break;
+            }
         }
         Ok(rgba)
     }

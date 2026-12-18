@@ -207,6 +207,83 @@ fn a_cut_png_shows_what_it_holds() {
     }
 }
 
+/// A PNG larger than one batch of rows (they are inflated, unfiltered and made RGBA about 256 KiB at
+/// a time, phai-gzip's reader): every filter type in turn, of every kind of row, the same pixels
+/// as were written, across the batches' edges; cut anywhere, the whole rows before the cut.
+#[test]
+fn rows_in_batches_are_the_picture() {
+    fn paeth(a: u8, b: u8, c: u8) -> u8 {
+        let p = a as i16 + b as i16 - c as i16;
+        let (pa, pb, pc) = ((p - a as i16).abs(), (p - b as i16).abs(), (p - c as i16).abs());
+        if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
+    }
+    // (depth, colour, bytes a pixel for the filters, samples a pixel, palette)
+    for (depth, colour, bpp, spp) in [(8u8, 6u8, 4usize, 4usize), (8, 2, 3, 3), (8, 3, 1, 1), (16, 0, 2, 1), (8, 4, 2, 2), (1, 0, 1, 1)] {
+        let (w, h) = (1000usize, 300usize);
+        let stride = (w * spp * depth as usize).div_ceil(8);
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as u8
+        };
+        // smooth rows with some noise, so every filter has work to do
+        let rows: Vec<Vec<u8>> = (0..h).map(|y| (0..stride).map(|i| ((i * 3 + y * 5) as u8).wrapping_add(next() & 7)).collect()).collect();
+        let mut raw = Vec::new();
+        let zero = vec![0u8; stride];
+        for (y, r) in rows.iter().enumerate() {
+            let up = if y > 0 { &rows[y - 1] } else { &zero };
+            let kind = (y % 5) as u8;
+            raw.push(kind);
+            for i in 0..stride {
+                let a = if i >= bpp { r[i - bpp] } else { 0 };
+                let c = if i >= bpp { up[i - bpp] } else { 0 };
+                raw.push(r[i].wrapping_sub(match kind {
+                    0 => 0,
+                    1 => a,
+                    2 => up[i],
+                    3 => ((a as u16 + up[i] as u16) / 2) as u8,
+                    _ => paeth(a, up[i], c),
+                }));
+            }
+        }
+        let mut chunks = vec![ihdr(w as u32, h as u32, depth, colour)];
+        if colour == 3 {
+            let plte: Vec<u8> = (0..=255u8).flat_map(|i| [i, 255 - i, i / 2]).collect();
+            chunks.push(chunk(b"PLTE", &plte));
+        }
+        chunks.push(chunk(b"IDAT", &phai_gzip::zlib(&raw)));
+        let file = png(&chunks);
+        let got = still(&file);
+        // what each pixel must be
+        for (y, r) in rows.iter().enumerate() {
+            for x in 0..w {
+                let want: [u8; 4] = match (depth, colour) {
+                    (8, 6) => [r[x * 4], r[x * 4 + 1], r[x * 4 + 2], r[x * 4 + 3]],
+                    (8, 2) => [r[x * 3], r[x * 3 + 1], r[x * 3 + 2], 255],
+                    (8, 3) => [r[x], 255 - r[x], r[x] / 2, 255],
+                    (16, 0) => [r[x * 2], r[x * 2], r[x * 2], 255],
+                    (8, 4) => [r[x * 2], r[x * 2], r[x * 2], r[x * 2 + 1]],
+                    _ => {
+                        let g = if (r[x / 8] >> (7 - x % 8)) & 1 == 1 { 255 } else { 0 };
+                        [g, g, g, 255]
+                    }
+                };
+                let o = (y * w + x) * 4;
+                assert_eq!(got.rgba[o..o + 4], want, "depth {depth} colour {colour} at ({x}, {y})");
+            }
+        }
+        // cut in the stream: the whole rows before the cut, the rest transparent
+        let idat = file.windows(4).position(|v| v == b"IDAT").unwrap() + 4;
+        let len = u32::from_be_bytes(file[idat - 8..idat - 4].try_into().unwrap()) as usize;
+        for cut in [idat + 3, idat + len / 3, idat + len / 2 + 17, idat + len - 1] {
+            let part = still(&file[..cut]);
+            let whole_rows = part.rgba.chunks(w * 4).take_while(|r| r.iter().any(|&v| v != 0)).count();
+            assert!(part.rgba[..whole_rows * w * 4] == got.rgba[..whole_rows * w * 4], "depth {depth} colour {colour} cut at {cut}");
+            assert!(part.rgba[whole_rows * w * 4..].iter().all(|&v| v == 0), "depth {depth} colour {colour} cut at {cut}: a row shown after one not");
+        }
+    }
+}
+
 /// WPT png/progressive (the suite's own files, `PHAI_IMAGE_WPT=<servo/tests/wpt/tests>`; said and
 /// skipped without it): every `-truncN.png` (cut after Adam7 pass N), read as a browser reads it,
 /// has every pixel `-maskN.png` leaves visible as `-pass7.png` has it: 174 of 174, HDR ones (PQ with
