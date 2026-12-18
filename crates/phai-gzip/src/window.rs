@@ -75,7 +75,17 @@ impl Window {
 #[inline]
 pub(crate) fn copy_match(buf: &mut [u8], at: usize, distance: usize, length: usize) {
     let from = at - distance;
-    if distance == 1 {
+    if distance >= 16 && at + length + 16 <= buf.len() {
+        // sixteen bytes at a time: each piece reads only bytes written before it; up to 15 bytes
+        // past the match are written and then written over
+        let (mut f, mut t, end) = (from, at, at + length);
+        while t < end {
+            let v: [u8; 16] = buf[f..f + 16].try_into().unwrap();
+            buf[t..t + 16].copy_from_slice(&v);
+            f += 16;
+            t += 16;
+        }
+    } else if distance == 1 {
         let b = buf[from];
         buf[at..at + length].fill(b);
     } else if distance >= length {

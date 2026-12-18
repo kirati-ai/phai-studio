@@ -169,7 +169,7 @@ impl<R: Read> Input<R> {
 
     /// Fewer than `n` bytes are there and the source has not ended: a step should be careful
     /// (take a checkpoint) as it may run short.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn low(&self, n: usize) -> bool {
         self.end - self.at < n && !self.eof
     }
@@ -407,7 +407,7 @@ impl<R: Read> Input<R> {
     }
 
     /// At least 56 bits in the bit buffer, unless the input has ended.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn refill(&mut self) {
         if self.end - self.at < 8 {
             self.more();
@@ -436,7 +436,7 @@ impl<R: Read> Input<R> {
         self.nbits |= 56;
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn consume(&mut self, n: u32) -> Result<(), Error> {
         if n > self.nbits {
             return Err(Error::Short);
@@ -447,7 +447,7 @@ impl<R: Read> Input<R> {
     }
 
     /// `n` (at most 32) bits, the first one read the lowest (3.1.1).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn get(&mut self, n: u32) -> Result<u32, Error> {
         if self.nbits < n {
             self.refill();

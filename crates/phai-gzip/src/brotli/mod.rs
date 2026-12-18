@@ -249,6 +249,7 @@ const fn luts() -> [[u8; 256]; 3] {
 static LUT: [[u8; 256]; 3] = luts();
 
 #[inline]
+#[inline(always)]
 fn context(mode: u8, p1: u8, p2: u8) -> usize {
     (match mode {
         0 => p1 & 0x3f,
@@ -285,7 +286,7 @@ fn bad<T>(why: &'static str) -> Result<T, Error> {
 }
 
 /// One symbol of `h` from the input.
-#[inline]
+#[inline(always)]
 fn sym<R: Read>(inp: &mut Input<R>, h: &Huffman) -> Result<u32, Error> {
     if inp.nbits < 15 {
         inp.refill();
@@ -496,7 +497,7 @@ impl Blocks {
     }
 
     /// One more symbol of this category: switches block when the count is used up.
-    #[inline]
+    #[inline(always)]
     fn next<R: Read>(&mut self, inp: &mut Input<R>) -> Result<(), Error> {
         if self.left == 0 {
             let (Some(types), Some(counts)) = (self.types.as_ref(), self.counts.as_ref()) else { return bad("a block count with no block types") };
@@ -862,7 +863,8 @@ impl<R: Read> BrotliReader<R> {
         // little input is left
         macro_rules! boundary {
             ($at:expr) => {
-                if careful.take().is_some() {
+                if careful.is_some() {
+                    *careful = None;
                     inp.release();
                 }
                 if inp.low(STEP_IN) {
