@@ -233,6 +233,16 @@ struct Component {
     dc_pred: i32,
 }
 
+/// A coefficient already non-zero given its correction bit (T.81 G.1.2.3): when the bit is 1 and
+/// the coefficient does not hold `p1` yet, `p1` added away from 0 (`m1` is `-p1`). With no branch
+/// on the bit, which a noisy picture makes as random as a coin (a branchless skip of the zeros was
+/// tried too: faster on noise, a third slower on smooth pictures, not kept).
+#[inline(always)]
+fn refine(c: i32, bit: u32, p1: i32, m1: i32) -> i32 {
+    let fix = (bit & ((c & p1) == 0) as u32) as i32;
+    c.wrapping_add(fix * if c >= 0 { p1 } else { m1 })
+}
+
 /// Decodes a JPEG to RGBA.
 /// Decodes a JPEG to RGBA, refusing more than [`crate::MOST_PIXELS`].
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
@@ -496,9 +506,7 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                             while k <= se {
                                 let z = ZZ[k];
                                 if blk[z] != 0 {
-                                    if bits.bit() == 1 && (blk[z] & p1) == 0 {
-                                        blk[z] = blk[z].wrapping_add(if blk[z] >= 0 { p1 } else { m1 });
-                                    }
+                                    blk[z] = refine(blk[z], bits.bit(), p1, m1);
                                 } else {
                                     if r == 0 {
                                         if value != 0 {
@@ -516,8 +524,8 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                     if *eobrun > 0 {
                         while k <= se {
                             let z = ZZ[k];
-                            if blk[z] != 0 && bits.bit() == 1 && (blk[z] & p1) == 0 {
-                                blk[z] = blk[z].wrapping_add(if blk[z] >= 0 { p1 } else { m1 });
+                            if blk[z] != 0 {
+                                blk[z] = refine(blk[z], bits.bit(), p1, m1);
                             }
                             k += 1;
                         }
@@ -974,6 +982,20 @@ idct_1d!(idct_1d_i64, i64);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refine_is_g_1_2_3() {
+        // every coefficient from -40 to 40 and both bits, at each approximation 0 to 4
+        for al in 0..5 {
+            let (p1, m1) = (1i32 << al, -1i32 << al);
+            for c in -40..=40 {
+                for bit in 0..2u32 {
+                    let want = if bit == 1 && (c & p1) == 0 { c + if c >= 0 { p1 } else { m1 } } else { c };
+                    assert_eq!(refine(c, bit, p1, m1), want, "c {c} bit {bit} al {al}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn to_u8_lane_is_to_u8() {
