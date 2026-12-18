@@ -652,8 +652,12 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                     // the row not wanted now gives its place (rows only go down)
                     let slot = if kept[0].0 == y0 || kept[0].0 == y1 { 1 } else { 0 };
                     let r = &plane[want * pw..want * pw + pw];
-                    for (v, &(x0, x1, fx)) in kept[slot].1.iter_mut().zip(&columns[ci]) {
-                        *v = r[x0] as f32 * (1.0 - fx) + r[x1] as f32 * fx;
+                    if c.h * 2 == hmax {
+                        spread_half(r, &columns[ci], &mut kept[slot].1);
+                    } else {
+                        for (v, &(x0, x1, fx)) in kept[slot].1.iter_mut().zip(&columns[ci]) {
+                            *v = r[x0] as f32 * (1.0 - fx) + r[x1] as f32 * fx;
+                        }
                     }
                     kept[slot].0 = want;
                 }
@@ -720,6 +724,33 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
         }
     }
     Ok(Image { width: w, height: h, rgba })
+}
+
+/// A plane row of half the picture's width spread across it (4:2:0 and 4:2:2's chroma), the same
+/// sums as `columns` gives sample by sample: with centred siting picture column `x` (from 1) falls
+/// between plane samples `(x - 1) / 2` and the next, 3/4 of the way for an even `x` and 1/4 for an
+/// odd one, weights exact in `f32`, so a pair of picture columns comes from each pair of
+/// neighbouring samples with no table looked at. Column 0 and the columns at the right edge (whose
+/// second sample is the last again) as the table says.
+fn spread_half(r: &[u8], columns: &[(usize, usize, f32)], out: &mut [f32]) {
+    let (w, pw) = (out.len(), r.len());
+    // columns 1.. while (x - 1) / 2 + 1 < pw
+    let fast_end = w.min((2 * pw).saturating_sub(1)).max(1);
+    for (k, p) in r.windows(2).enumerate() {
+        let x = 2 * k + 1;
+        if x >= fast_end {
+            break;
+        }
+        let (a, b) = (p[0] as f32, p[1] as f32);
+        out[x] = a * 0.75 + b * 0.25;
+        if x + 1 < fast_end {
+            out[x + 1] = a * 0.25 + b * 0.75;
+        }
+    }
+    for x in (0..1.min(w)).chain(fast_end..w) {
+        let (x0, x1, fx) = columns[x];
+        out[x] = r[x0] as f32 * (1.0 - fx) + r[x1] as f32 * fx;
+    }
 }
 
 /// A sample rounded to the nearest and held to 0..=255 (a value half way goes up, as `round` for these
@@ -851,6 +882,34 @@ mod tests {
 
     /// The i32 pass gives what the i64 one gives for every input within I32_SAFE, the corners
     /// (where a linear transform is largest) and random values alike.
+    #[test]
+    fn spread_half_is_the_table_s_sums() {
+        // every width against plane rows as wide as the picture's MCUs make them, and narrower
+        let mut seed = 1u32;
+        for w in 1..200usize {
+            for pw in [w.div_ceil(2), w.div_ceil(2) + 1, w.div_ceil(16) * 8, 1] {
+                let pw = pw.max(1);
+                let r: Vec<u8> = (0..pw)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                        (seed >> 16) as u8
+                    })
+                    .collect();
+                let columns: Vec<(usize, usize, f32)> = (0..w)
+                    .map(|x| {
+                        let sx = ((x as f32 + 0.5) * 1.0 / 2.0 - 0.5).max(0.0);
+                        let x0 = (sx.floor() as usize).min(pw - 1);
+                        (x0, (x0 + 1).min(pw - 1), sx - sx.floor())
+                    })
+                    .collect();
+                let want: Vec<f32> = columns.iter().map(|&(x0, x1, fx)| r[x0] as f32 * (1.0 - fx) + r[x1] as f32 * fx).collect();
+                let mut got = vec![f32::NAN; w];
+                spread_half(&r, &columns, &mut got);
+                assert!(got.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits()), "w {w} pw {pw}");
+            }
+        }
+    }
+
     #[test]
     fn idct_i32_is_the_i64_one_within_its_range() {
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
