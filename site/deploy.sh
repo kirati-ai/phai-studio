@@ -33,5 +33,5 @@ PHS="$W/phai-phs/target/debug/phs"
 scp -q -i "$SSHKEY" "$W/phai-studio/site.phsa" "$HOST:/tmp/phai-studio-website.phsa"
 ssh -i "$SSHKEY" "$HOST" 'sudo phs put phai-studio-website /tmp/phai-studio-website.phsa --wait 120; rc=$?; rm -f /tmp/phai-studio-website.phsa; exit $rc'
 for u in / "/?lang=en" /help /help/ctl-button /board /demo/shop; do
-    curl -s -o /dev/null -A "Mozilla/5.0 (deploy check)" -w "https://phai-studio.monrak.net$u %{http_code}\n" "https://phai-studio.monrak.net$u"
+    echo "https://phai-studio.monrak.net$u $(curl -s -o /dev/null -A "Mozilla/5.0 (deploy check)" -w "%{http_code}" "https://phai-studio.monrak.net$u")"
 done

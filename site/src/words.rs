@@ -567,7 +567,7 @@ pub static EN: Words = Words {
     ],
     phone_h: "Phai Studio installs on a Windows or Linux computer",
     phone_p: "Send this link to your computer to download it; meanwhile the Thai guide reads fine on your phone",
-    phone_share: "Send the link to my computer",
+    phone_share: "Send it to my computer",
     phone_copied: "Link copied: paste it into a chat or an email to yourself",
     phone_share_text: "Phai Studio: write it once in Rust, ship it on Windows and Linux, with a Thai guide - open it on a computer to download",
     stat_win: "Runs on",
