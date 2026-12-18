@@ -9,7 +9,7 @@
 //! largest, grown only as output comes), the 64 KiB input buffer, and one meta-block's prefix codes.
 //! Broken data is an `Error`, never a panic; a limit given by the caller stops a bomb.
 
-use super::huffman::{HuffGroup, Huffman};
+use super::huffman::{HuffGroup, Huffman, Lengths};
 use super::inflate::{would_block, Checkpoint, Input};
 use super::window::{copy_match_ring, Window};
 use super::zlib::to_io;
@@ -339,28 +339,31 @@ fn var_u8<R: Read>(inp: &mut Input<R>) -> Result<u32, Error> {
 
 /// A prefix code over `alphabet` symbols (3.4 simple, 3.5 complex).
 fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, Error> {
-    let mut all = [0u8; 1024];
-    match prefix_lengths(inp, alphabet, &mut all)? {
+    let mut l = Lengths::new();
+    match prefix_lengths(inp, alphabet, &mut l)? {
         Some(s) => Ok(Huffman::single(s)),
-        None => Huffman::build(&all[..alphabet]),
+        None => Huffman::build_sparse(&l),
     }
 }
 
 /// As `prefix_code`, the code added to `g`.
-fn prefix_code_into<R: Read>(inp: &mut Input<R>, alphabet: usize, g: &mut HuffGroup) -> Result<(), Error> {
-    let mut all = [0u8; 1024];
-    match prefix_lengths(inp, alphabet, &mut all)? {
+fn prefix_code_into<R: Read>(inp: &mut Input<R>, alphabet: usize, g: &mut HuffGroup, l: &mut Lengths) -> Result<(), Error> {
+    l.n = 0;
+    l.count = [0; 16];
+    match prefix_lengths(inp, alphabet, l)? {
         Some(s) => {
             g.push_single(s);
             Ok(())
         }
-        None => g.push(&all[..alphabet]),
+        None => g.push(l),
     }
 }
 
-/// A prefix code's lengths into `all[..alphabet]` (all 0 when called), or the one symbol of a code
-/// that has one.
-fn prefix_lengths<R: Read>(inp: &mut Input<R>, alphabet: usize, all: &mut [u8; 1024]) -> Result<Option<u16>, Error> {
+/// A prefix code's lengths into `l` (empty when called), or the one symbol of a code that has one.
+fn prefix_lengths<R: Read>(inp: &mut Input<R>, alphabet: usize, l: &mut Lengths) -> Result<Option<u16>, Error> {
+    if alphabet > 1024 {
+        return bad("an alphabet larger than Brotli's");
+    }
     let hskip = inp.get(2)? as usize;
     if hskip == 1 {
         let nsym = inp.get(2)? as usize + 1;
@@ -390,9 +393,11 @@ fn prefix_lengths<R: Read>(inp: &mut Input<R>, alphabet: usize, all: &mut [u8; 1
                 }
             }
         };
-        let lengths = all.get_mut(..alphabet).ok_or(Error::Bad("an alphabet larger than Brotli's"))?;
-        for i in 0..nsym {
-            lengths[s[i] as usize] = lens[i];
+        // in the order of the symbols, each with its length
+        let mut order = [0usize, 1, 2, 3];
+        order[..nsym].sort_unstable_by_key(|&i| s[i]);
+        for &i in &order[..nsym] {
+            l.push(s[i] as usize, lens[i]);
         }
         return Ok(None);
     }
@@ -420,7 +425,6 @@ fn prefix_lengths<R: Read>(inp: &mut Input<R>, alphabet: usize, all: &mut [u8; 1
     }
     let clh = if num == 1 { Huffman::single(cl.iter().position(|&x| x != 0).unwrap_or(0) as u16) } else { Huffman::build(&cl)? };
     // the code lengths of the alphabet
-    let lengths = all.get_mut(..alphabet).ok_or(Error::Bad("an alphabet larger than Brotli's"))?;
     let mut n = 0usize;
     let mut prev = 8u8;
     let mut repeat = 0usize;
@@ -430,7 +434,9 @@ fn prefix_lengths<R: Read>(inp: &mut Input<R>, alphabet: usize, all: &mut [u8; 1
         let c = sym(inp, &clh)? as u8;
         if c < 16 {
             repeat = 0;
-            lengths[n] = c;
+            if c != 0 {
+                l.push(n, c);
+            }
             n += 1;
             if c != 0 {
                 prev = c;
@@ -451,7 +457,11 @@ fn prefix_lengths<R: Read>(inp: &mut Input<R>, alphabet: usize, all: &mut [u8; 1
             if n + delta > alphabet {
                 return bad("code lengths run past their alphabet");
             }
-            lengths[n..n + delta].fill(repeat_len);
+            if repeat_len != 0 {
+                for k in n..n + delta {
+                    l.push(k, repeat_len);
+                }
+            }
             n += delta;
             if repeat_len != 0 {
                 space -= (delta as i32) * (32768 >> repeat_len);
@@ -596,18 +606,19 @@ impl Meta {
         let lit_map = context_map(inp, 64 * lit.ntypes as usize, ntrees_l)?;
         let ntrees_d = var_u8(inp)? as usize + 1;
         let dist_map = context_map(inp, 4 * dist.ntypes as usize, ntrees_d)?;
+        let mut l = Lengths::new();
         let mut lit_codes = HuffGroup::with_capacity(ntrees_l);
         for _ in 0..ntrees_l {
-            prefix_code_into(inp, 256, &mut lit_codes)?;
+            prefix_code_into(inp, 256, &mut lit_codes, &mut l)?;
         }
         let mut cmd_codes = HuffGroup::with_capacity(cmd.ntypes as usize);
         for _ in 0..cmd.ntypes {
-            prefix_code_into(inp, 704, &mut cmd_codes)?;
+            prefix_code_into(inp, 704, &mut cmd_codes, &mut l)?;
         }
         let dist_alphabet = 16 + ndirect as usize + (48 << npostfix);
         let mut dist_codes = HuffGroup::with_capacity(ntrees_d);
         for _ in 0..ntrees_d {
-            prefix_code_into(inp, dist_alphabet, &mut dist_codes)?;
+            prefix_code_into(inp, dist_alphabet, &mut dist_codes, &mut l)?;
         }
         Ok(Meta { lit, cmd, dist, npostfix, ndirect, modes, lit_map, dist_map, lit_codes, cmd_codes, dist_codes })
     }
@@ -933,6 +944,24 @@ impl<R: Read> BrotliReader<R> {
                     if win.len + WORD_MAX > win.buf.len() {
                         return Ok(false);
                     }
+                    if inp.has(FAST_IN) {
+                        // plenty of input: whole commands with no step boundaries
+                        if careful.is_some() {
+                            *careful = None;
+                            inp.release();
+                        }
+                        let s = fast_commands(inp, m, ring, win, meta_left, *window, end, limited)?;
+                        if !matches!(s, Step::Command) {
+                            *step = s;
+                            continue;
+                        }
+                        if *meta_left == 0 {
+                            return Ok(true);
+                        }
+                        if win.len + WORD_MAX > win.buf.len() {
+                            return Ok(false);
+                        }
+                    }
                     boundary!(Step::Command);
                     m.cmd.next(inp)?;
                     let code = gsym(inp, &m.cmd_codes, m.cmd.cur as usize)? as usize;
@@ -1030,6 +1059,107 @@ impl<R: Read> BrotliReader<R> {
             }
         }
     }
+}
+
+/// Input enough for one command's codes and extra bits with every block switch it may take (three
+/// switches of 54 bits, a command code and its 48 extra bits, a distance code and its 24: under
+/// 300 bits), so none of them can run short.
+const FAST_IN: usize = 48;
+
+/// Whole commands (5) one after another while the input holds `FAST_IN` bytes, the meta-block
+/// goes on and there is room: the literals by two lookups and an unchecked code each, no step
+/// state written between. What is left of a command that cannot be finished here (its literals
+/// past the room or the input, its copy past `end`) is given back as the step to go on from;
+/// `Step::Command` when it stopped between commands.
+#[allow(clippy::too_many_arguments)]
+fn fast_commands<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4], win: &mut Window, meta_left: &mut u32, window: usize, end: usize, limited: bool) -> Result<Step, Error> {
+    let stop = end.min(win.buf.len() - WORD_MAX);
+    while *meta_left > 0 && win.len < stop && inp.has(FAST_IN) {
+        inp.refill_fast();
+        if m.cmd.left == 0 {
+            m.cmd.next(inp)?;
+            inp.refill_fast();
+        } else {
+            m.cmd.left -= 1;
+        }
+        let (code, l) = m.cmd_codes.decode_known(m.cmd.cur as usize, inp.bitbuf);
+        inp.consume_known(l);
+        let code = code as usize;
+        let (ib, cb) = CMD_GROUP[code >> 6];
+        let ic = ib as usize + ((code >> 3) & 7);
+        let cc = cb as usize + (code & 7);
+        inp.refill_fast();
+        let (ie, ce) = (INS_EXTRA[ic] as u32, COPY_EXTRA[cc] as u32);
+        let insert = INS_BASE[ic] + (inp.bitbuf & ((1u64 << ie) - 1)) as u32;
+        inp.consume_known(ie);
+        let copy = COPY_BASE[cc] + (inp.bitbuf & ((1u64 << ce) - 1)) as u32;
+        inp.consume_known(ce);
+        let implicit = code < 128;
+        if insert > *meta_left {
+            return bad("an insert past the meta-block's end");
+        }
+        if insert as usize > stop - win.len {
+            return Ok(Step::Insert { left: insert, copy, implicit });
+        }
+        // the literals
+        let mut left = insert as usize;
+        while left > 0 {
+            if m.lit.left == 0 {
+                inp.refill();
+                m.lit.next(inp)?;
+                m.lit.left += 1;
+            }
+            let t = m.lit.cur as usize;
+            let [lut1, lut2] = &MODE_LUT[m.modes[t] as usize & 3];
+            let map: &[u8; 64] = m.lit_map[64 * t..64 * t + 64].try_into().unwrap();
+            let total = win.origin + win.len as u64;
+            let mut p1 = if total >= 1 { win.back(1) } else { 0 };
+            let mut p2 = if total >= 2 { win.back(2) } else { 0 };
+            let n = left.min(m.lit.left as usize);
+            let (at, mut k) = (win.len, 0);
+            while k < n {
+                if inp.nbits < 15 {
+                    if !inp.has(8) {
+                        break;
+                    }
+                    inp.refill_fast();
+                }
+                let tree = map[(lut1[p1 as usize] | lut2[p2 as usize]) as usize & 63] as usize;
+                let (s, l) = m.lit_codes.decode_known(tree, inp.bitbuf);
+                inp.consume_known(l);
+                win.buf[at + k] = s as u8;
+                p2 = p1;
+                p1 = s as u8;
+                k += 1;
+            }
+            win.len += k;
+            left -= k;
+            *meta_left -= k as u32;
+            m.lit.left -= k as u32;
+            if k < n {
+                return Ok(Step::Insert { left: left as u32, copy, implicit });
+            }
+        }
+        if *meta_left == 0 {
+            return Ok(Step::Command);
+        }
+        if !inp.has(STEP_IN) {
+            return Ok(Step::Insert { left: 0, copy, implicit });
+        }
+        match distance_step(inp, m, ring, win, meta_left, window, end, limited, copy, implicit)? {
+            Step::Copy { left, distance } => {
+                let n = (left as usize).min(end.saturating_sub(win.len));
+                copy_match_ring(&mut win.buf, win.ring, win.len, distance, n);
+                win.len += n;
+                *meta_left -= n as u32;
+                if n < left as usize {
+                    return Ok(Step::Copy { left: left - n as u32, distance });
+                }
+            }
+            s => debug_assert!(matches!(s, Step::Command)),
+        }
+    }
+    Ok(Step::Command)
 }
 
 /// A command's distance (after its literals) and what it makes: a word of the static dictionary
