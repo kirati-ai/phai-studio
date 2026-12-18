@@ -1,6 +1,6 @@
 # phai-webview: ข้อตกลงระหว่างโปรแกรมกับ Phai Web Runtime
 
-แผน ว2 (docs/plan-big-requests.md) crate `crates/phai-webview` (Phai License 1.0, ไม่มี dependency) เจ้านาย 2026-12-06: "ทำหมดทุก ว เลย"
+แผน ว2 (docs/plan-big-requests.md) crate `crates/phai-webview` (Phai License 1.1, ไม่มี dependency) เจ้านาย 2026-12-06: "ทำหมดทุก ว เลย"
 
 โปรแกรมที่ทำด้วย Studio ไม่ link เครื่องยนต์เว็บ แต่เปิด **Phai Web Runtime** (`phai-web-runtime`, Servo กับ patch ของไผ่
 ทำใน phai-browser ติดตั้งครั้งเดียวต่อเครื่อง) เป็นโปรเซสลูก แล้วคุยผ่าน stdin (คำสั่ง) กับ stdout (เหตุการณ์) ของมัน
@@ -85,7 +85,7 @@
 
 ## โหมด app: โปรแกรมแบบเว็บเปิดในหน้าต่างของไผ่เอง (แผน ว6, 2026-12-06)
 
-- `apps/webapp` (**phai-webapp**, Phai License 1.0): โปรเจกต์ Studio ฟอร์ม `main_window.phf` มี control `browser` เต็มหน้าต่าง
+- `apps/webapp` (**phai-webapp**, Phai License 1.1): โปรเจกต์ Studio ฟอร์ม `main_window.phf` มี control `browser` เต็มหน้าต่าง
   `phai-webapp URL [--title ชื่อ] [--icon app.ico]` หน้าเว็บวาดด้วย Phai Web Runtime ไม่ต้องมีเบราว์เซอร์ของผู้ใช้
 - Studio: **Build > Run as App** (รันเป็นแอป) build สำหรับเว็บ เปิดเซิร์ฟเวอร์ในเครื่องเหมือน Run in Browser แล้วเปิด phai-webapp
   (ข้าง Studio) ด้วยชื่อแอป (`[package.metadata.phai-web] name` หรือชื่อ package) และไอคอนของโปรเจกต์ ตัวติดตั้งของ Studio ใส่

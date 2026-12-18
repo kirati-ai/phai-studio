@@ -14,7 +14,7 @@
 //! (`VmState::interrupt`: seen at its next safe point, and by Atomics.wait) and is joined; a
 //! panic in an agent ends that agent only.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;

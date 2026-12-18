@@ -17,7 +17,7 @@
 //! that can block waits there for the next one (at most `MAX_WAIT_MS`); one that cannot leaves
 //! the waiting to its host, which calls run_jobs again.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};

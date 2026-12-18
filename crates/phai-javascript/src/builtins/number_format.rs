@@ -5,7 +5,7 @@
 //! fraction of at most 767 significant digits, so it is expanded exactly (a small big-integer
 //! in base 10^9) and rounded on its digits; no floating-point formatting decides a digit.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use crate::runtime::agent::{Agent, JsResult};
 use crate::runtime::gc::ObjRef;

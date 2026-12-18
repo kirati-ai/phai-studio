@@ -68,7 +68,7 @@ In Studio's designer the control shows the real model, as the Chart shows its re
 
 ## Check first, when the project starts
 
-1. **Licences.** Our runtime libraries go into the programs people make and sell (Phai License 1.0), so theirs must allow that. We remember wgpu,
+1. **Licences.** Our runtime libraries go into the programs people make and sell (Phai License 1.1), so theirs must allow that. We remember wgpu,
    gltf and glam as MIT/Apache-2.0, but we haven't checked, and wgpu pulls in naga and others.
 2. **Size.** Measure a Release `score_book` with and without the feature, and the `.wasm` for the
    web. If wgpu adds too much, reconsider Direct3D 11 + WebGL2.

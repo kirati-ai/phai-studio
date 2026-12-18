@@ -24,7 +24,7 @@ pub const TEXTS: &[&str] = &[
     "Copy info",
     "Every version here, for a problem report",
     "Check for updates",
-    "ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0",
+    "ใบอน\u{e38}ญาตไผ\u{e48} 1.1 · Phai License 1.1",
     "OK",
 ];
 
@@ -211,7 +211,7 @@ impl AboutUi {
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.works.hwnd()), t("Works with:"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.copy.hwnd()), t("Copy info"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.updates.hwnd()), t("Check for updates"));
-        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.license_words.hwnd()), t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"));
+        phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.license_words.hwnd()), t("ใบอน\u{e38}ญาตไผ\u{e48} 1.1 · Phai License 1.1"));
         phai_ui::ctl::Control::set_text(phai_ui::ctl::Label(self.ok.hwnd()), t("OK"));
     }
 
@@ -243,7 +243,7 @@ impl AboutUi {
         let copy = form::control(area, "button", "copy", "", t("Copy info"), Place { x: 20, y: 392, w: 160, h: 30, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         phai_ui::ctl::Control::set_tooltip(phai_ui::ctl::Label(copy), t("Every version here, for a problem report"));
         let updates = form::control(area, "button", "updates", "", t("Check for updates"), Place { x: 190, y: 392, w: 160, h: 30, anchor: "", dock: "none", within: (640, 562), phone: "read" });
-        let license_words = form::control(area, "label", "license_words", "muted", t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"), Place { x: 20, y: 436, w: 600, h: 66, anchor: "", dock: "none", within: (640, 562), phone: "read" });
+        let license_words = form::control(area, "label", "license_words", "muted", t("ใบอน\u{e38}ญาตไผ\u{e48} 1.1 · Phai License 1.1"), Place { x: 20, y: 436, w: 600, h: 66, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let ok = form::control(area, "button", "ok", "primary", t("OK"), Place { x: 520, y: 512, w: 100, h: 30, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let pump = form::control(area, "timer", "pump", "", "", Place { x: 0, y: 0, w: 0, h: 0, anchor: "", dock: "none", within: (640, 562), phone: "read" });
         let me: Me<E> = Rc::new(OnceCell::new());

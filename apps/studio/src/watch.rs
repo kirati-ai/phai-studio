@@ -11,7 +11,7 @@
 //! - the requests other projects wrote to Studio (docs/requests.md, "รอทำ") still waiting;
 //! - a project of the Phai family, a repository of its own, whose `LICENSE` is not the one Phai License
 //!   (the owner, 2026-12-17: "เราจะต้องมี phai license ตัวเดียว ทุก project"): it must be a copy of Studio's
-//!   `LICENSES/Phai-License-1.0.md`, CRLF and LF counted the same (a checkout may turn one into the other).
+//!   `LICENSES/Phai-License-1.1.md`, CRLF and LF counted the same (a checkout may turn one into the other).
 //!   A folder inside another repository (no `.git` of its own) is that repository's, and a project whose
 //!   `.phj` says `family = "false"` (a client's job, as HELIX) is not the family's: neither is looked at.
 //! - a Rust project whose workspace's Cargo.toml does not say how much a debug build keeps
@@ -72,7 +72,7 @@ fn folder_of(file: &Path) -> PathBuf {
 }
 
 /// The one licence's file in Phai Studio's repository.
-pub const LICENSE_FILE: &str = "LICENSES/Phai-License-1.0.md";
+pub const LICENSE_FILE: &str = "LICENSES/Phai-License-1.1.md";
 
 /// The same text, whatever its line ends: CRLF and LF are one (a checkout with core.autocrlf turns one
 /// into the other), nothing else is.
@@ -93,8 +93,8 @@ pub fn license_problem(dir: &Path, one: &[u8]) -> Option<String> {
         return None;
     }
     match std::fs::read(dir.join("LICENSE")) {
-        Err(_) => Some(format!("ไม่มี LICENSE: ทุกโปรเจกต์ของไผ่ใช้ใบอนุญาตไผ่ 1.0 ฉบับเดียว - คัดลอก {LICENSE_FILE} ของ phai-studio มาเป็น LICENSE (no LICENSE: every Phai project carries the one Phai License 1.0)")),
-        Ok(have) if !same_text(&have, one) => Some(format!("LICENSE ไม่ใช่ใบอนุญาตไผ่ 1.0 ฉบับเดียว - คัดลอก {LICENSE_FILE} ของ phai-studio มาทับ ใบอนุญาตเดิมของรุ่นที่ออกไปแล้วเก็บใน LICENSES/ และบอกใน NOTICE (LICENSE is not the one Phai License 1.0)")),
+        Err(_) => Some(format!("ไม่มี LICENSE: ทุกโปรเจกต์ของไผ่ใช้ใบอนุญาตไผ่ 1.1 ฉบับเดียว - คัดลอก {LICENSE_FILE} ของ phai-studio มาเป็น LICENSE (no LICENSE: every Phai project carries the one Phai License 1.1)")),
+        Ok(have) if !same_text(&have, one) => Some(format!("LICENSE ไม่ใช่ใบอนุญาตไผ่ 1.1 ฉบับเดียว - คัดลอก {LICENSE_FILE} ของ phai-studio มาทับ ใบอนุญาตเดิมของรุ่นที่ออกไปแล้วเก็บใน LICENSES/ และบอกใน NOTICE (LICENSE is not the one Phai License 1.1)")),
         Ok(_) => None,
     }
 }
@@ -385,7 +385,7 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         };
-        let one = "ใบอนุญาตไผ่ 1.0 · Phai License 1.0\n\nline two\n";
+        let one = "ใบอนุญาตไผ่ 1.1 · Phai License 1.1\n\nline two\n";
         mk("Phai.phw", "name = \"T\"\n\n[[project]]\npath = \"studio/studio.phj\"\n\n[[project]]\npath = \"crlf/crlf.phj\"\n\n[[project]]\npath = \"none/none.phj\"\n\n[[project]]\npath = \"mit/mit.phj\"\n\n[[project]]\npath = \"client/client.phj\"\n\n[[project]]\npath = \"inner/inner.phj\"\n");
         for (p, family) in [("studio", ""), ("crlf", ""), ("none", ""), ("mit", ""), ("client", "family = \"false\"\n"), ("inner", "")] {
             mk(&format!("{p}/{p}.phj"), &format!("name = \"{p}\"\n{family}"));
@@ -394,7 +394,7 @@ mod tests {
             }
         }
         std::fs::create_dir_all(root.join("studio/apps/studio")).unwrap();
-        mk("studio/LICENSES/Phai-License-1.0.md", one);
+        mk("studio/LICENSES/Phai-License-1.1.md", one);
         mk("studio/LICENSE", one);
         mk("crlf/LICENSE", &one.replace('\n', "\r\n"));
         mk("mit/LICENSE", "MIT License\n");

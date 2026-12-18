@@ -244,9 +244,12 @@ To help, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## สัญญาอนุญาต / License
 
-ใบอนุญาตไผ่ 1.0 / Phai License 1.0 - see [LICENSE](LICENSE). © 2026 Phai Family by Monrak Net (Kirati Kittikhun).
+ใบอนุญาตไผ่ 1.1 / Phai License 1.1 - see [LICENSE](LICENSE). © 2026 Phai Family by Monrak Net (Kirati Kittikhun).
 
-- ใช้ฟรี เรียน แก้ และแบ่งปันได้ฟรี โดยคงชื่อและใบอนุญาตไว้ / free to use, learn, change and share, keeping the name and the licence.
+- ใช้ฟรี ซอร์สโค้ดเปิดให้อ่านและเรียนได้ฟรี / free to use; the source is open to read and to learn from.
+- แก้ตัว Phai Studio แล้ว compile หรือแจกฉบับที่แก้ ต้องมีหนังสืออนุญาตที่ Kirati Kittikhun ลงนาม ฉบับที่ไผ่ปล่อยเอง
+  แจกต่อได้ฟรีโดยไม่แก้ / changing Phai Studio and compiling or giving out the changed version needs a licence signed by
+  Kirati Kittikhun; Phai's own releases may be passed on free, unchanged.
 - โปรแกรมที่ทำด้วย Phai Studio เป็นของผู้สร้าง ขายได้ รวมไลบรารีที่ติดไปกับโปรแกรม / what you make with Phai Studio is yours to sell,
   the libraries it carries included.
 - ขายตัว Phai Studio เอง โดยเฉพาะเมื่อเปลี่ยนชื่อ ต้องมีหนังสืออนุญาตที่ Kirati Kittikhun ลงนาม / selling Phai Studio itself,

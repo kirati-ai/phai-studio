@@ -28,7 +28,7 @@ pub const TEXTS: &[&str] = &[
     "Copy info",
     "Every version here, for a problem report",
     "Check for updates",
-    "ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0",
+    "ใบอน\u{e38}ญาตไผ\u{e48} 1.1 · Phai License 1.1",
     "OK",
 ];
 
@@ -269,7 +269,7 @@ impl AboutUi {
         let updates = win::button(hwnd, t("Check for updates"), CONTROL_UPDATES, font, false);
         win::set_css(updates, "", "updates");
         layout.add(updates, Item { bounds: Rect::new(190, 392, 160, 30), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
-        let license_words = win::label(hwnd, t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"), CONTROL_LICENSE_WORDS, font);
+        let license_words = win::label(hwnd, t("ใบอน\u{e38}ญาตไผ\u{e48} 1.1 · Phai License 1.1"), CONTROL_LICENSE_WORDS, font);
         win::set_css(license_words, "muted", "license_words");
         layout.add(license_words, Item { bounds: Rect::new(20, 436, 600, 66), dock: Dock::None, anchor: Anchor { left: true, top: true, right: false, bottom: false } });
         let ok = win::button(hwnd, t("OK"), CONTROL_OK, font, false);
@@ -461,7 +461,7 @@ impl AboutUi {
         win::set_text(self.copy, t("Copy info"));
         phai_ui::props::tooltip(self.copy.hwnd(), t("Every version here, for a problem report"));
         win::set_text(self.updates, t("Check for updates"));
-        win::set_text(self.license_words, t("ใบอน\u{e38}ญาตไผ\u{e48} 1.0 · Phai License 1.0"));
+        win::set_text(self.license_words, t("ใบอน\u{e38}ญาตไผ\u{e48} 1.1 · Phai License 1.1"));
         win::set_text(self.ok, t("OK"));
     }
 }

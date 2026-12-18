@@ -13,7 +13,7 @@ Phai Studio is part of the Phai family, made by Monrak Net. Read this first, the
 
 ## What Phai is
 
-Phai (ไผ่, bamboo) is digital bamboo, given as วิทยาทาน: free to use, to learn from and to build on, Thai first.
+Phai (ไผ่, bamboo) is digital bamboo, given as วิทยาทาน: free to use and to learn from, what people make with it theirs, Thai first.
 It is made ready for the day people look for a way out (of Windows, of paid lock-in, of cloud AI): it works
 offline, keeps data on the user's own machine, runs on old hardware, and depends on no one's service that could
 vanish. That includes AI: Phai AI is to be a local AI, so the work never depends on any one AI provider.
@@ -171,7 +171,7 @@ Windows are checked by their picture: set `PHAI_SHOT=out.png`.
 - Comments and commit messages say what the code does for the user, in plain English. A commit says which
   project's work it is when it comes from another project's need.
 - Never edit a `*_ui.rs` by hand (see above).
-- Everything here is under the Phai License 1.0 (LICENSE; the libraries go with the programs people make, sold or
+- Everything here is under the Phai License 1.1 (LICENSE; the libraries go with the programs people make, sold or
   not); releases up to 0.2.26 keep the licences they came under (NOTICE). Parts by others keep theirs.
 
 ## Standing rules (every Phai repository)
@@ -210,13 +210,14 @@ Windows are checked by their picture: set `PHAI_SHOT=out.png`.
 - **A request is done by lifting the asking project's code and modifying it, not by writing it anew.**
 - **Thai is drawn right or not at all**, and Thai comes first for people; Linux console text is English.
 - **Free software only** as targets and parts; skip paid-only things.
-- **One licence for every Phai project: the Phai License 1.0 (ใบอนุญาตไผ่ 1.0).** Free to use, learn from, change
-  and share; what people make with Phai is theirs to sell; selling the project itself, above all renamed, needs a
+- **One licence for every Phai project: the Phai License 1.1 (ใบอนุญาตไผ่ 1.1).** Free to use, to read and to learn
+  from; changing a project and compiling or giving out the changed version needs a licence signed by Kirati
+  Kittikhun, while Phai's own releases may be passed on unchanged; what people make with Phai is theirs to sell; selling the project itself, above all renamed, needs a
   licence signed by Kirati Kittikhun; the name and any signature the software puts on its output stay. The one text
-  is `LICENSES/Phai-License-1.0.md` in Phai Studio's repository; every repository's `LICENSE` is a byte-for-byte copy
+  is `LICENSES/Phai-License-1.1.md` in Phai Studio's repository; every repository's `LICENSE` is a byte-for-byte copy
   of it (Cargo.toml `license-file`, never an SPDX name), changed only there, and every program's About reads it from
   `phai_ui::license` (its name, the signature, the whole text), never words of its own. Parts by others keep their
-  own licences in NOTICE / LICENSES. Releases made before carry the licence they had. Never call a Phai project
+  own licences in NOTICE / LICENSES. Releases made before carry the licence they had (1.0, which let anyone change and share, until 2026-12-18). Never call a Phai project
   "open source" (it is free, not OSI open source). Website copy never names other products to compare.
 - **Back the project's direction.** Don't answer each idea with "but". Raise a risk once, briefly, only when it
   changes a decision in front of you.

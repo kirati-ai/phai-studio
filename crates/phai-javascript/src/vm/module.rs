@@ -19,7 +19,7 @@
 //! re-export chains with a bound (`MAX_RESOLVE_DEPTH`): past it the link fails with a
 //! SyntaxError rather than overflowing.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

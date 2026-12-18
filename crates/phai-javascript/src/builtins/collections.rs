@@ -5,7 +5,7 @@
 //! holds. A compaction leaves a note of where the holes were, so an iterator (or a running
 //! forEach) made before it finds its place again; a note lives only while something holds it.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::collections::HashMap;
 use std::sync::{Arc as Rc, Mutex};

@@ -8,7 +8,7 @@
 //! says), comparators that throw or lie (sort is a merge sort that stops on the first error and
 //! stays within n log n calls however the comparator answers).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::cmp::Ordering;
 

@@ -1,4 +1,4 @@
-# Common Thai words, written for phai-javascript's Thai word breaking (Phai License 1.0): the
+# Common Thai words, written for phai-javascript's Thai word breaking (Phai License 1.1): the
 # small words CLDR's names and annotations lack. One word per line; tools/gen_thaiwords.py
 # joins them with the Thai words of CLDR 49.
 ก็

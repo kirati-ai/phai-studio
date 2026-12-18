@@ -3,7 +3,7 @@
 //! `regex_props_tables.rs`, written by tools/gen_regex_props.py from the Unicode Character
 //! Database (the same version as the identifier tables).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 #[path = "regex_props_tables.rs"]
 mod tables;

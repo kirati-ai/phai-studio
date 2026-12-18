@@ -1,6 +1,6 @@
 //! Promise (27.2): its objects, reactions and jobs, and the steps `await` stands on.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::{Handle, ObjRef};

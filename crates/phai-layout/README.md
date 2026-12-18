@@ -103,4 +103,4 @@ cd crates/phai-layout
 cargo test --offline
 ```
 
-Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). ใบอนุญาตไผ่ 1.0 · Phai License 1.0 (`LICENSE`).
+Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). ใบอนุญาตไผ่ 1.1 · Phai License 1.1 (`LICENSE`).

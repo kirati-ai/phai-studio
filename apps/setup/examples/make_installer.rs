@@ -33,7 +33,7 @@ fn main() {
             files.push((format!("{}/{rel}", lib.name), data));
         }
     }
-    // the one Phai License 1.0 (LICENSE is LICENSES/Phai-License-1.0.md); releases up to 0.2.26 carried MIT and PolyForm
+    // the one Phai License 1.1 (LICENSE is LICENSES/Phai-License-1.1.md); releases up to 0.2.26 carried MIT and PolyForm
     files.push(("LICENSE.txt".into(), std::fs::read(root.join("LICENSE")).expect("LICENSE")));
     // The Thai guide, opened by Help > Phai Studio Guide (F1) from help\ beside the program - its
     // folders too (the Toolbox pages' icons/ and img/).

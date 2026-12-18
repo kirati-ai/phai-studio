@@ -1,8 +1,8 @@
-//! The one licence of every Phai program: ใบอนุญาตไผ่ 1.0 · Phai License 1.0.
+//! The one licence of every Phai program: ใบอนุญาตไผ่ 1.1 · Phai License 1.1.
 //!
 //! Every Phai program's About reads the licence from here, not from words of its own: it shows [`NAME`]
 //! and [`COPYRIGHT`], and a link or button "ใบอนุญาต · Licence" calls [`open`], which shows [`TEXT`] in
-//! the system's text viewer. [`TEXT`] is the one text, `LICENSES/Phai-License-1.0.md` in Phai Studio's
+//! the system's text viewer. [`TEXT`] is the one text, `LICENSES/Phai-License-1.1.md` in Phai Studio's
 //! repository, taken in when the program is built: it changes there and nowhere else.
 //!
 //! ไทย: ใบอนุญาตฉบับเดียวของทุกโปรแกรมไผ่ หน้า About ของทุกโปรแกรมอ่านจากที่นี่ แสดง NAME และ COPYRIGHT
@@ -15,13 +15,13 @@
 use std::path::PathBuf;
 
 /// The whole licence, Thai first then English, as the one file holds it: the crate's own LICENSE, a copy
-/// of LICENSES/Phai-License-1.0.md that the garden check keeps the same. Not the file above the crate: phai-ui
+/// of LICENSES/Phai-License-1.1.md that the garden check keeps the same. Not the file above the crate: phai-ui
 /// is installed beside Phai Studio alone (its setup packs crates, not the repository), where
 /// `../../../LICENSES` is outside it and a project built with the installed Studio did not compile.
 pub const TEXT: &str = include_str!("../LICENSE");
 
 /// The licence's name, Thai first.
-pub const NAME: &str = "ใบอนุญาตไผ่ 1.0 · Phai License 1.0";
+pub const NAME: &str = "ใบอนุญาตไผ่ 1.1 · Phai License 1.1";
 
 /// The owner's signature, which every Phai program carries.
 pub const COPYRIGHT: &str = "Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)";
@@ -29,10 +29,10 @@ pub const COPYRIGHT: &str = "Copyright (c) 2026 Phai Family by Monrak Net (Kirat
 /// The words of a link or button that opens the licence (one short line).
 pub const LINK: &str = "ใบอนุญาต · Licence";
 
-/// The licence written as a text file in the temporary folder (`Phai-License-1.0.txt`), for a viewer to
+/// The licence written as a text file in the temporary folder (`Phai-License-1.1.txt`), for a viewer to
 /// show; `None` when it cannot be written and no copy of it is there.
 pub fn file() -> Option<PathBuf> {
-    let path = std::env::temp_dir().join("Phai-License-1.0.txt");
+    let path = std::env::temp_dir().join("Phai-License-1.1.txt");
     // A BOM, so that Notepad and every viewer read the Thai as UTF-8.
     let mut bytes = Vec::with_capacity(TEXT.len() + 3);
     bytes.extend_from_slice(b"\xEF\xBB\xBF");
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn the_text_is_the_one_file() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSES/Phai-License-1.0.md");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LICENSES/Phai-License-1.1.md");
         let file = std::fs::read_to_string(path).unwrap();
         assert_eq!(TEXT, file);
         assert!(TEXT.starts_with(NAME), "the text begins with its name");

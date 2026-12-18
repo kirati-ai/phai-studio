@@ -1,7 +1,7 @@
 //! More of Object (20.1) and the Annex B accessors on Object.prototype (B.2.2), Error.isError,
 //! Symbol.for / keyFor (the GlobalSymbolRegistry, 20.4.2.2), Object.groupBy and Map.groupBy.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::collections::HashMap;
 

@@ -11,7 +11,7 @@
 //! object with its own @@match... stop the run as unsupported. normalize is UAX #15
 //! (`crate::intl::normalize`).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::gc::{ObjRef, StrRef};

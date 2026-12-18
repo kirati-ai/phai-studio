@@ -31,13 +31,13 @@ Phai Studio runs on Windows only for now; the programs it makes also run in any 
 
 ## The terms of a contribution / เงื่อนไขของโค้ดที่ส่งมา
 
-Phai Studio is under the Phai License 1.0 (ใบอนุญาตไผ่ 1.0), the one licence of every Phai project
+Phai Studio is under the Phai License 1.1 (ใบอนุญาตไผ่ 1.1), the one licence of every Phai project
 (see [LICENSE](LICENSE)). By opening a pull request you agree that:
 
 1. **Your contribution is given to Kirati Kittikhun (Phai Family by Monrak Net) under the MIT
-   License**, so that it may be released as part of Phai Studio under the Phai License 1.0 now,
+   License**, so that it may be released as part of Phai Studio under the Phai License 1.1 now,
    and under a licence signed by Kirati Kittikhun when someone is allowed to sell the project.
-2. **Everyone else gets it under the Phai License 1.0**, as the rest of Phai Studio.
+2. **Everyone else gets it under the Phai License 1.1**, as the rest of Phai Studio.
 3. The contribution is **your own work**, or you have the right to give it on these terms, and
    it carries no code under a license that does not allow this (GPL code, for example).
 4. You keep the copyright in what you wrote.
@@ -45,7 +45,7 @@ Phai Studio is under the Phai License 1.0 (ใบอนุญาตไผ่ 1.0
 The pull request form has a box to tick for this. Without it a pull request cannot be merged.
 
 สรุปภาษาไทย: โค้ดที่ส่งมา ส่งให้ กีรติ กิจติคุณ (ครอบครัวไผ่ โดย Monrak Net) ภายใต้ MIT เพื่อให้รวมเข้า Phai Studio
-ภายใต้ใบอนุญาตไผ่ 1.0 ได้ และให้ผู้ที่ได้หนังสืออนุญาตที่ลงนามแล้วได้ใช้ด้วย ทุกคนได้รับต่อภายใต้ใบอนุญาตไผ่ 1.0 ผู้ส่งยังเป็นเจ้าของลิขสิทธิ์
+ภายใต้ใบอนุญาตไผ่ 1.1 ได้ และให้ผู้ที่ได้หนังสืออนุญาตที่ลงนามแล้วได้ใช้ด้วย ทุกคนได้รับต่อภายใต้ใบอนุญาตไผ่ 1.1 ผู้ส่งยังเป็นเจ้าของลิขสิทธิ์
 ในสิ่งที่เขียนเอง และยืนยันว่าเป็นงานของตัวเอง ไม่มีโค้ดจาก license ที่ไม่ยอมให้ทำแบบนี้
 
 ## Forks

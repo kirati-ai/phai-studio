@@ -426,8 +426,8 @@ $T = $th ? [
     'dlLinux' => 'Phai Studio สำหรับ Linux (%s)',
     'dlLinuxDesc' => 'แตกไฟล์แล้วพิมพ์ sh install.sh: ติดตั้ง Rust ให้ก่อนถ้ายังไม่มี แล้วจึงติดตั้ง Studio ลงเมนู',
     'dlGit' => 'หรือดึงโค้ดล่าสุดจาก GitHub (แจก แก้ และส่ง pull request ได้):',
-    'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: ใช้ เรียน แก้ และแบ่งปันได้ฟรี · โปรแกรมที่คุณทำเป็นของคุณ ขายได้ · การเอาตัว Phai Studio ไปขาย โดยเฉพาะเปลี่ยนชื่อแล้วขาย ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · รุ่นที่ออกไปก่อนหน้ายังใช้ใบอนุญาตเดิม',
-    'quote' => 'เราได้เรียนรู้จากซอฟต์แวร์โอเพนซอร์ส ของผู้อื่นมามาก จึงขอมอบซอฟต์แวร์ตระกูลไผ่ เป็นวิทยาทานแก่ทุกคน ให้ใครก็ได้มาเรียนรู้ ใช้งาน และต่อยอดได้ฟรี',
+    'license' => 'ใบอนุญาตไผ่ 1.1 · Phai License 1.1: ใช้ฟรี ซอร์สโค้ดเปิดให้อ่านและเรียน · โปรแกรมที่คุณทำเป็นของคุณ ขายได้ · การแก้ตัว Phai Studio แล้ว compile หรือแจกฉบับที่แก้ และการเอาไปขาย โดยเฉพาะเปลี่ยนชื่อแล้วขาย ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · รุ่นที่ออกไปก่อนหน้ายังใช้ใบอนุญาตเดิม',
+    'quote' => 'เราได้เรียนรู้จากซอฟต์แวร์โอเพนซอร์ส ของผู้อื่นมามาก จึงขอมอบซอฟต์แวร์ตระกูลไผ่ เป็นวิทยาทานแก่ทุกคน ให้ใครก็ได้มาใช้งานและเรียนรู้ได้ฟรี และสร้างโปรแกรมของตัวเองด้วยมันได้',
     'family' => 'ตระกูลไผ่',
     'suite' => [
         ['https://phai-os.monrak.net/', 'ระบบปฏิบัติการไผ่ · Phai OS', 'ระบบปฏิบัติการของไผ่ Phai Server และ Phai Desktop เขียนด้วย Rust ทำงานได้โดยไม่ต้องต่อเน็ต'],
@@ -761,8 +761,8 @@ $T = $th ? [
     'dlLinux' => 'Phai Studio for Linux (%s)',
     'dlLinuxDesc' => 'Unpack it and run sh install.sh: Rust first when it is missing, then Studio and its menu entry',
     'dlGit' => 'Or get the latest code from GitHub (share it, change it, send pull requests):',
-    'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: free to use, learn from, change and share · The programs you make are yours to sell · Selling Phai Studio itself, above all renamed, needs a licence signed by Kirati Kittikhun · Versions released before keep the licence they came with',
-    'quote' => 'We have learned a great deal from other people\'s open-source software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
+    'license' => 'ใบอนุญาตไผ่ 1.1 · Phai License 1.1: free to use; the source is open to read and to learn from · The programs you make are yours to sell · Changing Phai Studio and compiling or giving out the changed version, and selling it, above all renamed, need a licence signed by Kirati Kittikhun · Versions released before keep the licence they came with',
+    'quote' => 'We have learned a great deal from other people\'s open-source software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may use it and learn from it, free, and make their own programs with it.',
     'family' => 'The Phai family',
     'suite' => [
         ['https://phai-os.monrak.net/', 'Phai OS', 'Phai\'s own operating system, Phai Server and Phai Desktop, written in Rust; works with no internet'],

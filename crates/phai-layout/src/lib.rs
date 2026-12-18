@@ -26,6 +26,7 @@
 
 pub mod bidi;
 pub mod block;
+mod break_memo;
 mod cache;
 mod anchor;
 mod contain;
@@ -51,6 +52,7 @@ mod table;
 pub mod tree;
 
 pub use bidi::{BidiClass, Bracket};
+pub use break_memo::BreakMemo;
 pub use block::{layout_block_level, layout_document, solve_inline_margins, CollapsedMargin, DocumentLayout, LayoutResult};
 pub use constraint::{ConstraintSpace, InlineSizing};
 pub use float::{clear_sides, float_side, FloatContext, FloatRequest, FloatSide, PlacedFloat};

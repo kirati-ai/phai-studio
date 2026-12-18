@@ -6,7 +6,7 @@
 //! Compiled patterns are kept in a small cache on the agent (by source and flags), so a
 //! literal in a loop compiles once.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::sync::Arc;
 

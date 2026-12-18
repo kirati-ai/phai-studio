@@ -7,7 +7,7 @@
 //! (`de`) for collation; any other request falls back to the default locale
 //! ([`Agent::default_locale`], Thai unless the host says otherwise), as LookupMatcher does.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 pub mod collator;
 pub mod locale_obj;

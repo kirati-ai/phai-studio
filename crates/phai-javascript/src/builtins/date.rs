@@ -5,7 +5,7 @@
 //! The local time zone is the host's: `Agent::local_tz_offset` gives the offset in
 //! milliseconds for a time value (21.4.1.25 LocalTime, 21.4.1.26 UTC); without a host it is UTC.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
 use crate::runtime::convert::Hint;

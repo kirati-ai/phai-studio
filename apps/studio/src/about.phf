@@ -107,7 +107,7 @@ on_click = "updates_clicked"
 [[control]]
 kind = "label"
 id = "license_words"
-text = "ใบอนุญาตไผ่ 1.0 · Phai License 1.0"
+text = "ใบอนุญาตไผ่ 1.1 · Phai License 1.1"
 bounds = [20, 436, 600, 66]
 class = "muted"
 

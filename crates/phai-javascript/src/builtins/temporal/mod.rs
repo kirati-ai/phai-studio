@@ -7,7 +7,7 @@
 //! in `plain`, instants, zoned date-times and Now in `zoned`. Calendars: ISO 8601, and the
 //! Gregorian and Buddhist calendars (th-TH's), which share ISO's months and days.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 pub mod calendar;
 pub mod core;

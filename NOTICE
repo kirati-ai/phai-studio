@@ -1,8 +1,9 @@
 สตูดิโอไผ่ · Phai Studio
 Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun)
 
-Since 2026-12-17 Phai Studio, its runtime libraries included, is under the Phai License 1.0 (LICENSE),
+Since 2026-12-18 Phai Studio, its runtime libraries included, is under the Phai License 1.1 (LICENSE),
 the one licence of every Phai project. Releases made before keep the licence they came with:
+0.2.27 and 0.2.28 the Phai License 1.0 (LICENSES/Phai-License-1.0.md);
 up to 0.2.7 MIT (LICENSES/MIT.txt); 0.2.8 to 0.2.26 PolyForm Perimeter 1.0.1
 (LICENSES/PolyForm-Perimeter-1.0.1.md), with the runtime libraries under MIT.
 

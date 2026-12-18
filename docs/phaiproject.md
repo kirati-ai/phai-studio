@@ -52,7 +52,7 @@ path = "phai-sql"
 - `name` และ `about` อยู่บนสุด ตามด้วย `[[project]]` หนึ่งตาราง ต่อหนึ่ง project
 - แต่ละตารางมี `path` ได้หนึ่งค่า ชี้ไปที่ไฟล์ `.phj` หรือ folder นับจาก folder ของ `.phw` ใช้ `/` หรือ `\` ก็ได้ และใส่ path เต็มก็ได้
 - project ที่หาไม่เจอจะถูกข้ามและแจ้งไว้ที่แถบสถานะ project ที่เหลือยังเปิดได้ตามปกติ
-- `phai-studio check` ดูด้วยว่าทุก project ของตระกูลไผ่ที่เป็น repository ของตัวเอง (มี `.git`) มี `LICENSE` ตรงกับ `LICENSES/Phai-License-1.0.md` ของ Studio (CRLF กับ LF นับว่าเหมือนกัน) project ที่ `.phj` บอก `family = "false"` และ folder ที่อยู่ใน repository อื่นไม่ถูกตรวจ
+- `phai-studio check` ดูด้วยว่าทุก project ของตระกูลไผ่ที่เป็น repository ของตัวเอง (มี `.git`) มี `LICENSE` ตรงกับ `LICENSES/Phai-License-1.1.md` ของ Studio (CRLF กับ LF นับว่าเหมือนกัน) project ที่ `.phj` บอก `family = "false"` และ folder ที่อยู่ใน repository อื่นไม่ถูกตรวจ
 
 ## ใน Phai Studio
 

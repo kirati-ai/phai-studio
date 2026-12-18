@@ -1,6 +1,6 @@
 //! The Math object (21.3): its values and functions, each from its section of ECMA-262.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use std::cell::Cell;
 

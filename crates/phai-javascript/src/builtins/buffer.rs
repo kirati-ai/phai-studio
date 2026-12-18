@@ -8,7 +8,7 @@
 //! length is read again after each step that can run code, as the spec says), views past the
 //! end of a shrunk buffer (out of bounds: a TypeError, never a read past the bytes).
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use crate::bigint::BigInt;
 use crate::runtime::agent::{Agent, JsResult, NativeFn};

@@ -1,6 +1,6 @@
 //! The Reflect object (28.1): the object internal methods as functions.
 //!
-//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.0.
+//! Copyright (c) 2026 Phai Family by Monrak Net (Kirati Kittikhun). Phai License 1.1.
 
 use super::list_from_array_like;
 use crate::runtime::agent::{Agent, JsResult, NativeFn};
