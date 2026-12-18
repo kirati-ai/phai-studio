@@ -110,7 +110,7 @@ fn strings_and_limits() {
 fn formatting() {
     // DateTimeFormat takes each Temporal type with the fields it has.
     assert_eq!(run("new Intl.DateTimeFormat('en', { calendar: 'iso8601' }).format(Temporal.PlainDate.from('2026-12-18'))"), "12/18/2026");
-    assert_eq!(run("new Intl.DateTimeFormat('en').format(Temporal.PlainTime.from('13:05:09'))"), "1:05:09\u{202f}PM");
+    assert_eq!(run("new Intl.DateTimeFormat('en').format(Temporal.PlainTime.from('13:05:09'))"), "1:05:09 PM");
     assert_eq!(run("new Intl.DateTimeFormat('en', { year: 'numeric', calendar: 'iso8601' }).format(Temporal.PlainMonthDay.from('12-18'))"), "throw TypeError");
     assert_eq!(run("new Intl.DateTimeFormat('en', { dateStyle: 'short' }).format(Temporal.PlainTime.from('13:05'))"), "throw TypeError");
     assert_eq!(run("new Intl.DateTimeFormat('en').format(Temporal.PlainYearMonth.from('2026-12'))"), "throw RangeError");
@@ -118,12 +118,12 @@ fn formatting() {
     // Plain values keep their wall clock whatever the format's zone.
     assert_eq!(
         run("new Intl.DateTimeFormat('en', { timeZone: 'Pacific/Kiritimati', timeStyle: 'short' }).format(Temporal.PlainTime.from('09:30'))"),
-        "9:30\u{202f}AM"
+        "9:30 AM"
     );
     // A ZonedDateTime formats in its own zone and names it.
-    assert_eq!(run("Temporal.ZonedDateTime.from('2026-12-18T09:30[Asia/Bangkok]').toLocaleString('en')"), "12/18/2026, 9:30:00\u{202f}AM GMT+7");
+    assert_eq!(run("Temporal.ZonedDateTime.from('2026-12-18T09:30[Asia/Bangkok]').toLocaleString('en')"), "12/18/2026, 9:30:00 AM GMT+7");
     assert_eq!(run("Temporal.ZonedDateTime.from('2026-12-18T09:30[Asia/Bangkok]').toLocaleString('en', { timeZone: 'UTC' })"), "throw TypeError");
-    assert_eq!(run("Temporal.ZonedDateTime.from('2026-07-01T09:30[America/Los_Angeles]').toLocaleString('en-US')"), "7/1/2026, 9:30:00\u{202f}AM PDT");
+    assert_eq!(run("Temporal.ZonedDateTime.from('2026-07-01T09:30[America/Los_Angeles]').toLocaleString('en-US')"), "7/1/2026, 9:30:00 AM PDT");
     // A Duration's own fields, even with its getters replaced; a duration string.
     assert_eq!(
         run("const d = Temporal.Duration.from('PT1H30M'); Object.defineProperty(Temporal.Duration.prototype, 'hours', { get() { throw 1 } }); d.toLocaleString('en')"),

@@ -4,6 +4,11 @@
 # (parentLocales of supplementalData.xml, then the truncation chain, then root), raw DEFLATE:
 #
 #   S  loc key value            number symbols of latn (decimal, group, percentSign...)
+#   SN loc system key value     a numbering system's own symbol where it is not latn's (arab's
+#                               decimal is U+066B); loc "root" for root's, which every locale
+#                               takes unless it writes its own
+#   NS loc system               the locale's default numbering system (ar-EG arab, fa arabext)
+#   NN loc system               its native numbering system (ar arab, hi deva), if any
 #   P  loc kind pattern         decimal, percent, scientific, currency, accounting, and the
 #                               alphaNextToNumber forms of the currency ones
 #   CP loc short|long type count pattern     compact decimal patterns
@@ -110,11 +115,49 @@ for f in sorted(os.listdir(os.path.join(CLDR, "main"))):
     if f.endswith(".xml") and "_" not in cid and cid != "root":
         ALL.setdefault(cid.replace("_", "-"), cid)
 
+# A region whose default numbering system is not its language's (ar-EG and ar-SA write arab
+# digits, ar writes latn) gets the light set of its own.
+def default_nu(roots):
+    return first(roots, "numbers/defaultNumberingSystem", no_alt) or "latn"
+
+
+for f in sorted(os.listdir(os.path.join(CLDR, "main"))):
+    cid = f[:-4]
+    if f.endswith(".xml") and "_" in cid:
+        base = cid.split("_")[0]
+        if base in ALL.values() and default_nu([load(c) for c in chain(cid)]) != default_nu([load(c) for c in chain(base)]):
+            ALL.setdefault(cid.replace("_", "-"), cid)
+
+SYMBOL_KEYS = ["decimal", "group", "percentSign", "plusSign", "minusSign", "exponential", "infinity", "nan",
+               "approximatelySign", "perMille", "timeSeparator"]
+
 lines = []
+root_sym = {}
+rr = [load("root")]
+for e in rr[0].findall("numbers/symbols"):
+    system = e.get("numberSystem")
+    if system not in (None, "latn") and e.find("alias") is None:
+        for key in SYMBOL_KEYS:
+            v = first(rr, f"numbers/symbols[@numberSystem='{system}']/{key}", no_alt)
+            if v is not None and v != first(rr, f"numbers/symbols[@numberSystem='latn']/{key}", no_alt):
+                root_sym[(system, key)] = v
+                lines.append(f"SN\troot\t{system}\t{key}\t{v}")
 for tag, cid in ALL.items():
     roots = [load(c) for c in chain(cid)]
-    for key in ["decimal", "group", "percentSign", "plusSign", "minusSign", "exponential", "infinity", "nan",
-                "approximatelySign", "perMille", "timeSeparator"]:
+    lines.append(f"NS\t{tag}\t{default_nu(roots)}")
+    native = first(roots, "numbers/otherNumberingSystems/native")
+    if native:
+        lines.append(f"NN\t{tag}\t{native}")
+    # The numbering systems with symbols of their own (root's arab and arabext; others alias latn).
+    systems = sorted({e.get("numberSystem") for r in roots if r is not None for e in r.findall("numbers/symbols")
+                      if e.get("numberSystem") not in (None, "latn") and e.find("alias") is None})
+    for system in systems:
+        for key in SYMBOL_KEYS:
+            v = first(roots, f"numbers/symbols[@numberSystem='{system}']/{key}", no_alt)
+            latn = first(roots, f"numbers/symbols[@numberSystem='latn']/{key}", no_alt)
+            if v is not None and v != root_sym.get((system, key), latn):
+                lines.append(f"SN\t{tag}\t{system}\t{key}\t{v}")
+    for key in SYMBOL_KEYS:
         v = first(roots, f"numbers/symbols[@numberSystem='latn']/{key}", no_alt)
         if v is not None:
             lines.append(f"S\t{tag}\t{key}\t{v}")

@@ -119,19 +119,29 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 |---|---|---|---|
 | `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,807 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
 | `built-ins/` | 37,683 of 47,468 | 47,056 of 47,481 | Temporal 9,252 of 9,252; Atomics 510 of 774: the rest needs `$262.agent` workers; 12 module runs of proposals (source phase, ShadowRealm) |
-| `intl402/` | 46 of 6,818 | 6,772 of 6,818 | Temporal 4,108 of 4,108 |
+| `intl402/` | 46 of 6,818 | 6,818 of 6,818 | Temporal 4,108 of 4,108 |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,
 Segmenter 158/158, ListFormat 162/162, RelativeTimeFormat 160/160, DisplayNames 114/114,
-DurationFormat 220/220, Collator 128/130, Locale 358/382,
-DateTimeFormat 480/492, Intl 128/132,
-String 36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2.
+DurationFormat 220/220, Collator 130/130, Locale 382/382,
+DateTimeFormat 492/492, Intl 132/132,
+String 38/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2.
 Temporal 4,108/4,108.
+
+Locale data each `Intl.Locale` getter reads, all from CLDR 49: the week (supplementalData's
+weekData: th-TH starts on Sunday, fa-IR's weekend is Friday; `tools/gen_weeks.py`), a script's
+direction (scriptMetadata.txt; none for a script it does not know; `tools/gen_scripts.py`), the
+numbering systems (a locale's default, then its native one: ar latn and arab, ar-SA arab), the
+hour cycles of the language in the region first (fr-CA 24 hours, en-CA 12) and the collations
+(root's emoji and eor, which every locale has, and its own). A locale whose numbers default to
+another numbering system writes it everywhere (ar-EG ١٬٢٣٤٫٥, its dates too), with that system's
+symbols. Times are written with an ordinary space before AM/PM where CLDR 42 and later have
+U+202F, as the web's engines do.
 
 What locales each part knows: NumberFormat every base language CLDR has (the 18 locales of
 gen_dates.py in full, the others without currency and unit names), RelativeTimeFormat and
-ListFormat the same 262, DateTimeFormat, DisplayNames and zone names the 18 (Thai and English
-first; DateTimeFormat in all 16 calendars of Temporal, with CLDR's month, era and cyclic year
+ListFormat the same 262, DisplayNames and zone names the 18, DateTimeFormat the 18 and Arabic
+with the region locales CLDR has numbers for (ar-EG...) (Thai and English first; DateTimeFormat in all 16 calendars of Temporal, with CLDR's month, era and cyclic year
 names: 2019己亥年, Adar I 5784, Ramadan 1445 AH, 8 Reiwa, a leap month 6bis), PluralRules and Segmenter every language.
 
 What the Intl part is made of, from the Unicode Consortium's own files (downloaded into `tools/`,
@@ -142,7 +152,8 @@ first use with the crate's own inflater):
   NormalizationTest (all lines pass), the break properties and BreakTests of UAX #29 (all lines
   pass), emoji-data, DUCET allkeys and CollationTest (210,186 lines, 9 out of order).
 - CLDR 49 (unicode.org/Public/cldr/49/cldr-common-49.zip): locales, likely subtags, aliases,
-  plural rules, collation tailorings (Thai first), numbers, dates (gregorian and buddhist: a th-TH
+  plural rules, collation tailorings (Thai first; root's emoji and eor orders), week data, script
+  metadata, numbers with their numbering systems, dates (gregorian and buddhist: a th-TH
   date is พ.ศ.), list patterns, and the Thai words of its names and annotations, with
   `tools/thai_common.txt`, for cutting Thai text into words.
 

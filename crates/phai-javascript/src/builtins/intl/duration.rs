@@ -261,11 +261,8 @@ fn make_nf(agent: &mut Agent, locale: &str, opts: &[(&str, Value)]) -> JsResult<
 
 /// PartitionDurationFormatPattern (15.5.7).
 fn partition(agent: &mut Agent, d: &DurationFormatData, r: &Record) -> JsResult<Vec<DfPart>> {
-    let sep = crate::intl::data::numbers()
-        .get(&d.data_locale)
-        .and_then(|l| l.symbols.get("timeSeparator"))
-        .cloned()
-        .unwrap_or_else(|| ":".to_string());
+    // The numbering system's own (arabext writes U+066B between hours and minutes).
+    let sep = super::datetime::number_symbol(&d.data_locale, &d.numbering, "timeSeparator").unwrap_or_else(|| ":".to_string());
     let negative = r.iter().any(|&v| v < 0.0);
     let mut result: Vec<Vec<DfPart>> = Vec::new();
     let mut need_separator = false;

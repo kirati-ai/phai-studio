@@ -40,6 +40,7 @@ LOCALES = {
     "de": "de", "de-DE": "de_DE", "ja": "ja", "ja-JP": "ja_JP", "ko": "ko", "ko-KR": "ko_KR",
     "zh": "zh", "zh-TW": "zh_Hant_TW", "zh-Hant-TW": "zh_Hant_TW", "zh-Hant": "zh_Hant",
     "pt": "pt", "pt-PT": "pt_PT",
+    "ar": "ar",
 }
 CALS = {"gregorian": "gregory", "buddhist": "buddhist", "chinese": "chinese", "dangi": "dangi",
         "coptic": "coptic", "ethiopic": "ethiopic", "hebrew": "hebrew", "indian": "indian",

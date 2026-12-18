@@ -165,6 +165,34 @@ pub struct NumLocale {
     /// range, approximately.
     pub misc: HashMap<String, String>,
     pub min_grouping: usize,
+    /// The locale's default numbering system (CLDR's defaultNumberingSystem: ar-EG arab).
+    pub default_nu: String,
+    /// Its native numbering system (CLDR's otherNumberingSystems/native: ar arab, hi deva).
+    pub native_nu: String,
+    /// (numbering system, key) -> a symbol of that system where it is not latn's.
+    pub nu_symbols: HashMap<(String, String), String>,
+}
+
+impl NumLocale {
+    /// A number symbol as numbering system `nu` writes it in this locale: the locale's own for
+    /// that system, else root's (arab's decimal U+066B), else the locale's latn one.
+    pub fn symbol(&self, nu: &str, key: &str) -> Option<&str> {
+        if nu != "latn" {
+            let k = (nu.to_string(), key.to_string());
+            if let Some(v) = self.nu_symbols.get(&k).or_else(|| root_nu_symbols().get(&k)) {
+                return Some(v);
+            }
+        }
+        self.symbols.get(key).map(|s| s.as_str())
+    }
+}
+
+static ROOT_NU_SYMBOLS: OnceLock<HashMap<(String, String), String>> = OnceLock::new();
+
+/// Root's symbols of the numbering systems that have their own (arab, arabext).
+fn root_nu_symbols() -> &'static HashMap<(String, String), String> {
+    numbers();
+    ROOT_NU_SYMBOLS.get_or_init(HashMap::new)
 }
 
 pub fn numbers() -> &'static HashMap<String, NumLocale> {
@@ -208,9 +236,17 @@ pub fn numbers() -> &'static HashMap<String, NumLocale> {
                     l.misc.insert(s(2), s(3));
                 }
                 "MG" => l.min_grouping = f[2].parse().unwrap_or(1),
+                "NS" => l.default_nu = s(2),
+                "NN" => l.native_nu = s(2),
+                "SN" => {
+                    l.nu_symbols.insert((s(2), s(3)), s(4));
+                }
                 _ => {}
             }
         }
+        // Root's lines are not a locale's.
+        let root = m.remove("root").map(|l| l.nu_symbols).unwrap_or_default();
+        let _ = ROOT_NU_SYMBOLS.set(root);
         m
     })
 }

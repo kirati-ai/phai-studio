@@ -16,7 +16,7 @@ use super::normalize::{ccc, code_points, decompose};
 
 static COLLATION_Z: &[u8] = include_bytes!("data/collation.z");
 
-const SCALE: u32 = 8;
+const SCALE: u32 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ce {
@@ -204,10 +204,20 @@ fn rule_tokens(text: &str) -> Vec<String> {
                 }
                 out.push(s);
             }
-            '&' | '=' => {
+            '&' => {
                 flush(&mut cur, &mut out);
                 out.push(c.to_string());
                 i += 1;
+            }
+            '=' => {
+                flush(&mut cur, &mut out);
+                i += 1;
+                if cs.get(i) == Some(&'*') {
+                    i += 1;
+                    out.push("=*".into());
+                } else {
+                    out.push("=".into());
+                }
             }
             '<' => {
                 flush(&mut cur, &mut out);
@@ -216,7 +226,12 @@ fn rule_tokens(text: &str) -> Vec<String> {
                     n += 1;
                     i += 1;
                 }
-                out.push("<".repeat(n));
+                let mut op = "<".repeat(n);
+                if cs.get(i) == Some(&'*') {
+                    i += 1;
+                    op.push('*');
+                }
+                out.push(op);
             }
             '\'' => {
                 i += 1;
@@ -241,7 +256,7 @@ fn build_tailoring(r: &Root, rules: &str) -> Tailoring {
     let toks = rule_tokens(rules);
     let mut last: Vec<Ce> = Vec::new();
     let mut before = false;
-    let mut chain = 0u32;
+    let mut ignorable = false;
     let mut i = 0;
     while i < toks.len() {
         let tok = toks[i].as_str();
@@ -259,18 +274,39 @@ fn build_tailoring(r: &Root, rules: &str) -> Tailoring {
         }
         if tok == "&" {
             before = false;
-            chain = 0;
             if i < toks.len() && toks[i].starts_with("[before") {
                 before = true;
                 i += 1;
             }
             let Some(text) = toks.get(i) else { break };
             i += 1;
-            let cps: Vec<u32> = decompose(&text.chars().map(|c| c as u32).collect::<Vec<_>>(), false);
-            last = elements_with(r, &t.table, &cps);
+            // Special reset positions (LDML part 5, 3.6): [last primary ignorable] is the
+            // greatest secondary weight with no primary; [last tertiary ignorable] has no
+            // weights at all (what is put equal to it is ignored). U+FDD1 before a currency
+            // sign is the first primary of the currency group (CLDR's root collation), which
+            // is ¤ U+00A4's.
+            last = match text.as_str() {
+                "[last primary ignorable]" => {
+                    let s = r.table.single.values().flatten().filter(|e| e.p == 0 && e.s != 0).map(|e| e.s).max().unwrap_or(COMMON_S);
+                    vec![Ce { p: 0, s, t: COMMON_T, var: false }]
+                }
+                "[last tertiary ignorable]" => Vec::new(),
+                _ if text.starts_with('\u{FDD1}') => elements_with(r, &t.table, &[0xA4]),
+                _ => {
+                    let cps: Vec<u32> = decompose(&text.chars().map(|c| c as u32).collect::<Vec<_>>(), false);
+                    elements_with(r, &t.table, &cps)
+                }
+            };
+            ignorable = text == "[last tertiary ignorable]";
             continue;
         }
-        let strength = match tok {
+        // A starred operator (<*, <<*, <<<*, =*) is the plain one between each code point of
+        // its text, one after another.
+        let (op, star) = match tok.strip_suffix('*') {
+            Some(o) => (o, true),
+            None => (tok, false),
+        };
+        let strength = match op {
             "<" => 1,
             "<<" => 2,
             "<<<" => 3,
@@ -279,37 +315,52 @@ fn build_tailoring(r: &Root, rules: &str) -> Tailoring {
         };
         let Some(text) = toks.get(i) else { break };
         i += 1;
-        if last.is_empty() {
-            continue;
-        }
-        chain += 1;
-        let mut ces = last.clone();
-        let n = ces.len() - 1;
-        let e = &mut ces[n];
-        match strength {
-            1 if before => {
-                e.p = e.p.saturating_sub(128) + chain;
-                e.s = COMMON_S;
-                e.t = COMMON_T;
+        let items: Vec<String> = if star { text.chars().map(String::from).collect() } else { vec![text.clone()] };
+        for item in items {
+            let cps: Vec<u32> = decompose(&item.chars().map(|c| c as u32).collect::<Vec<_>>(), false);
+            if ignorable && strength == 4 {
+                // Put equal to [last tertiary ignorable]: no weights.
+                if !cps.is_empty() {
+                    t.table.insert(&cps, Vec::new());
+                }
+                continue;
             }
-            1 => {
-                e.p += 1;
-                e.s = COMMON_S;
-                e.t = COMMON_T;
+            if last.is_empty() {
+                continue;
             }
-            2 => {
-                e.s += 1;
-                e.t = COMMON_T;
+            let mut ces = last.clone();
+            let n = ces.len() - 1;
+            let e = &mut ces[n];
+            // Each weight of the root sits 1 << SCALE apart: a tailored one goes in the gap after
+            // its reset (before it, from the gap's middle, with [before 1]).
+            match strength {
+                1 if before => {
+                    e.p = e.p.saturating_sub(1 << (SCALE - 1));
+                    e.s = COMMON_S;
+                    e.t = COMMON_T;
+                }
+                1 => {
+                    e.p += 1;
+                    e.s = COMMON_S;
+                    e.t = COMMON_T;
+                }
+                2 => {
+                    e.s += 1;
+                    e.t = COMMON_T;
+                }
+                3 => e.t += 1,
+                _ => {}
             }
-            3 => e.t += 1,
-            _ => {}
+            // Only the first item after a [before 1] reset goes before it; the ones after follow
+            // that item ("&[before 1]x < a < b" is a < b < x).
+            if strength == 1 {
+                before = false;
+            }
+            if !cps.is_empty() {
+                t.table.insert(&cps, ces.clone());
+            }
+            last = ces;
         }
-        before = before && strength == 1;
-        let cps: Vec<u32> = decompose(&text.chars().map(|c| c as u32).collect::<Vec<_>>(), false);
-        if !cps.is_empty() {
-            t.table.insert(&cps, ces.clone());
-        }
-        last = ces;
     }
     t
 }

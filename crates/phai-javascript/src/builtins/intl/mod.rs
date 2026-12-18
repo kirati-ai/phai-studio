@@ -501,9 +501,9 @@ fn supported_values_of(agent: &mut Agent, _: Value, args: &[Value], _: Option<Ob
             .into_iter()
             .filter(|c| collator::collation_known(c))
             .collect(),
-        "currency" => d.currencies.clone(),
+        "currency" => misc::named_currencies(),
         "numberingSystem" => d.digits.keys().cloned().collect(),
-        "timeZone" => vec!["UTC".to_string()],
+        "timeZone" => crate::intl::tz::primary_names(),
         "unit" => SANCTIONED_UNITS.iter().map(|s| s.to_string()).collect(),
         _ => return Err(agent.range_error(&format!("Invalid key : {}", short(&key)))),
     };
@@ -517,6 +517,9 @@ pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
     let op = agent.intrinsics.object_prototype;
     let intl = agent.new_object(Some(op));
     tag(agent, intl, "Intl");
+    // %Intl%.[[FallbackSymbol]], new in each realm.
+    let d = agent.heap.alloc_str("IntlLegacyConstructedSymbol");
+    agent.intrinsics.intl_fallback = Some(agent.heap.alloc_symbol(Some(d)));
     agent.define_builtin(intl, "getCanonicalLocales", get_canonical_locales, 1);
     agent.define_builtin(intl, "supportedValuesOf", supported_values_of, 1);
     collator::install(agent, intl);
@@ -540,7 +543,7 @@ pub(crate) fn chain_legacy(agent: &mut Agent, this: Value, nt: Option<ObjRef>, i
     if nt.is_none() {
         if let (Some(c), Value::Object(t)) = (agent.intrinsics.intl_ctors[index], this) {
             if agent.ordinary_has_instance(Value::Object(c), this)? {
-                let k = PropertyKey::Symbol(agent.symbols.intl_fallback);
+                let k = PropertyKey::Symbol(agent.intrinsics.intl_fallback.unwrap_or(agent.symbols.intl_fallback));
                 let d = crate::runtime::ops::PropertyDescriptor::data(Value::Object(made), false, false, false);
                 agent.define_property_or_throw(t, k, d)?;
                 return Ok(this);
@@ -559,7 +562,7 @@ pub(crate) fn unwrap_legacy(agent: &mut Agent, v: Value, index: usize, is_kind: 
     }
     if let Some(c) = agent.intrinsics.intl_ctors[index] {
         if agent.ordinary_has_instance(Value::Object(c), v)? {
-            let k = PropertyKey::Symbol(agent.symbols.intl_fallback);
+            let k = PropertyKey::Symbol(agent.intrinsics.intl_fallback.unwrap_or(agent.symbols.intl_fallback));
             return agent.get_prop(o, k);
         }
     }

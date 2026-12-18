@@ -132,6 +132,8 @@ pub struct Intrinsics {
     /// %SegmentIteratorPrototype%, ListFormat, RelativeTimeFormat, DisplayNames, DurationFormat).
     pub intl_protos: [ObjRef; 12],
     pub intl_ctors: [Option<ObjRef>; 12],
+    /// %Intl%.[[FallbackSymbol]]: a symbol of each realm's own (ECMA-402 8.1).
+    pub intl_fallback: Option<SymRef>,
     /// Temporal's prototypes: Duration, Instant, PlainDate, PlainDateTime, PlainMonthDay,
     /// PlainTime, PlainYearMonth, ZonedDateTime.
     pub temporal_protos: [ObjRef; 8],
@@ -369,6 +371,7 @@ fn fresh_realm(heap: &mut Heap, root_shape: ShapeRef) -> (Intrinsics, crate::vm:
         regexp_legacy: object_prototype,
         intl_protos: [object_prototype; 12],
         intl_ctors: [None; 12],
+        intl_fallback: None,
         temporal_protos: [object_prototype; 8],
     };
     // The realm's global object and environment (9.3.3 SetRealmGlobalObject, 9.1.2.5).
@@ -824,9 +827,11 @@ impl Agent {
             k.trace(&mut out);
         }
         out.extend(self.intrinsics.list().iter().map(|o| o.0));
+        out.extend(self.intrinsics.intl_fallback.map(|s| s.0));
         // The realms put aside: theirs are roots as long as the agent lives.
         for rec in self.realms.iter().flatten() {
             out.extend(rec.intrinsics.list().iter().map(|o| o.0));
+            out.extend(rec.intrinsics.intl_fallback.map(|s| s.0));
             out.push(rec.realm.global_object.0);
             out.push(rec.realm.global_env.0);
         }

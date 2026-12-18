@@ -1,4 +1,5 @@
-//! encodeURI, encodeURIComponent, decodeURI, decodeURIComponent (19.2.6).
+//! encodeURI, encodeURIComponent, decodeURI, decodeURIComponent (19.2.6), and Annex B's
+//! escape and unescape (B.2.1.1, B.2.1.2), which a web browser host has.
 //!
 //! Linear in the string's length; a lone surrogate to encode, a broken escape or a malformed
 //! UTF-8 sequence to decode (overlong, a surrogate, past U+10FFFF) is a URIError, never a panic.
@@ -129,7 +130,57 @@ fn decode_uri_component(agent: &mut Agent, _: Value, args: &[Value], _: Option<O
     decode(agent, args, true)
 }
 
+/// escape (B.2.1.1): code units outside A-Z a-z 0-9 @*_+-./ as %XX below 256, %uXXXX above.
+fn escape(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let s = units_of(agent, args)?;
+    let mut out: Vec<u16> = Vec::with_capacity(s.len());
+    for &c in &s {
+        if c < 128 && ((c as u8).is_ascii_alphanumeric() || b"@*_+-./".contains(&(c as u8))) {
+            out.push(c);
+        } else if c < 256 {
+            out.extend(format!("%{c:02X}").encode_utf16());
+        } else {
+            out.extend(format!("%u{c:04X}").encode_utf16());
+        }
+        if out.len() > crate::runtime::string::MAX_STRING_LENGTH {
+            return Err(agent.range_error("Invalid string length"));
+        }
+    }
+    Ok(Value::String(agent.heap.alloc_units(&out)))
+}
+
+/// unescape (B.2.1.2): %uXXXX and %XX back to their code units; anything else as it is.
+fn unescape(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    let s = units_of(agent, args)?;
+    let mut out: Vec<u16> = Vec::with_capacity(s.len());
+    let mut k = 0;
+    while k < s.len() {
+        let c = s[k];
+        if c == b'%' as u16 {
+            if s.get(k + 1) == Some(&(b'u' as u16)) && k + 6 <= s.len() {
+                let h: Option<Vec<u8>> = s[k + 2..k + 6].iter().map(|&u| hex(u)).collect();
+                if let Some(h) = h {
+                    out.push(h.iter().fold(0u16, |a, &d| a * 16 + d as u16));
+                    k += 6;
+                    continue;
+                }
+            }
+            if let Some(b) = byte_at(&s, k) {
+                out.push(b as u16);
+                k += 3;
+                continue;
+            }
+        }
+        out.push(c);
+        k += 1;
+    }
+    Ok(Value::String(agent.heap.alloc_units(&out)))
+}
+
 pub(crate) fn install(agent: &mut Agent, g: ObjRef) {
+    // As String.prototype.substr and the other Annex B built-ins: always there.
+    agent.define_builtin(g, "escape", escape, 1);
+    agent.define_builtin(g, "unescape", unescape, 1);
     for (name, f) in [
         ("decodeURI", decode_uri as NativeFn),
         ("decodeURIComponent", decode_uri_component),

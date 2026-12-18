@@ -202,12 +202,7 @@ getters! {
     get_collations, "getCollations", |agent, t| {
         let l = match t.keyword("co") {
             Some(c) => vec![c.to_string()],
-            None => {
-                let mut v = vec!["emoji".to_string(), "eor".to_string()];
-                if t.id.language == "de" { v.push("phonebk".to_string()); }
-                v.retain(|c| collator::collation_known(c));
-                v
-            }
+            None => collator::collations_for(&t.id.language),
         };
         list(agent, &l)
     };
@@ -221,15 +216,18 @@ getters! {
     get_numbering_systems, "getNumberingSystems", |agent, t| {
         let l = match t.keyword("nu") {
             Some(c) => vec![c.to_string()],
-            None => vec!["latn".to_string()],
+            None => super::number::locale_numberings(&t.id.to_tag()),
         };
         list(agent, &l)
     };
     get_text_info, "getTextInfo", |agent, t| {
+        // The script's direction from CLDR's script metadata; a script it does not know (Zyyy,
+        // Zxxx, private use) or a language with no likely script has none.
         let script = t.id.script.clone().or_else(|| add_likely(&t.id).and_then(|m| m.script));
-        let rtl = matches!(script.as_deref(), Some("Arab" | "Hebr" | "Thaa" | "Syrc" | "Nkoo" | "Adlm" | "Rohg" | "Mand" | "Samr" | "Mend" | "Yezi" | "Phnx" | "Avst" | "Armi" | "Prti" | "Phli" | "Phlp" | "Sogd" | "Sogo" | "Elym" | "Hatr" | "Nbat" | "Palm" | "Sarb" | "Narb" | "Chrs" | "Ougr" | "Cprt" | "Khar" | "Lydi" | "Mani" | "Orkh" | "Hung" | "Gara" | "Todr"));
         let o = agent.new_plain_object();
-        put_str(agent, o, "direction", if rtl { "rtl" } else { "ltr" });
+        if let Some(dir) = script.as_deref().and_then(script_direction) {
+            put_str(agent, o, "direction", dir);
+        }
         Value::Object(o)
     };
     get_time_zones, "getTimeZones", |agent, t| {
@@ -248,20 +246,54 @@ getters! {
     };
     get_week_info, "getWeekInfo", |agent, t| {
         let region = max_region(&t);
+        let (first, ws, we) = week_of(region.as_deref());
         let first = match t.keyword("fw") {
-            Some(fw) => ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].iter().position(|d| *d == fw).map(|i| i as f64 + 1.0),
+            Some(fw) => ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].iter().position(|d| *d == fw).map(|i| i as u8 + 1),
             None => None,
-        }.unwrap_or_else(|| match region.as_deref() {
-            Some("US" | "TH" | "CA" | "JP" | "IL" | "BR" | "MX" | "PH" | "KR" | "TW" | "HK" | "IN" | "ZA" | "AU" | "SA") => 7.0,
-            Some("AE" | "AF" | "BH" | "DJ" | "DZ" | "EG" | "IQ" | "IR" | "JO" | "KW" | "LY" | "OM" | "QA" | "SD" | "SY") => 6.0,
-            _ => 1.0,
-        });
+        }.unwrap_or(first);
+        // The weekend, weekendStart to weekendEnd (across Sunday when it wraps), in order.
+        let mut days = Vec::new();
+        let mut d = ws;
+        loop {
+            days.push(d as f64);
+            if d == we || days.len() == 7 {
+                break;
+            }
+            d = d % 7 + 1;
+        }
+        days.sort_by(|a, b| a.total_cmp(b));
         let o = agent.new_plain_object();
-        put(agent, o, "firstDay", Value::Number(first));
-        let weekend = list_nums(agent, &[6.0, 7.0]);
+        put(agent, o, "firstDay", Value::Number(first as f64));
+        let weekend = list_nums(agent, &days);
         put(agent, o, "weekend", weekend);
         Value::Object(o)
     };
+}
+
+/// "rtl" or "ltr" for a script CLDR's scriptMetadata.txt gives a direction (src/intl/data/scripts.txt).
+fn script_direction(script: &str) -> Option<&'static str> {
+    static S: &str = include_str!("../../intl/data/scripts.txt");
+    S.lines().filter(|l| !l.starts_with('#')).find_map(|l| {
+        let (s, d) = l.split_once(' ')?;
+        (s == script).then_some(if d.trim() == "R" { "rtl" } else { "ltr" })
+    })
+}
+
+/// A region's first day of the week and its weekend's first and last days (1 Monday to 7
+/// Sunday), from CLDR's weekData (src/intl/data/weeks.txt); the world's ("001") otherwise.
+fn week_of(region: Option<&str>) -> (u8, u8, u8) {
+    static S: &str = include_str!("../../intl/data/weeks.txt");
+    let find = |r: &str| {
+        S.lines().filter(|l| !l.starts_with('#')).find_map(|l| {
+            let mut f = l.split(' ');
+            if f.next()? != r {
+                return None;
+            }
+            let mut n = || f.next().and_then(|x| x.parse::<u8>().ok()).filter(|d| (1..=7).contains(d));
+            Some((n()?, n()?, n()?))
+        })
+    };
+    region.and_then(find).or_else(|| find("001")).unwrap_or((1, 6, 7))
 }
 
 fn list_nums(agent: &mut Agent, items: &[f64]) -> Value {

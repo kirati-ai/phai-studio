@@ -374,6 +374,17 @@ pub fn canonical_name(s: &str) -> Option<String> {
     Some(n.clone())
 }
 
+/// AvailablePrimaryTimeZoneIdentifiers: every zone and link name taken to its primary
+/// identifier (Asia/Chongqing is Asia/Shanghai, Etc/UTC is UTC), each once, sorted.
+pub fn primary_names() -> Vec<String> {
+    let z = zones();
+    let mut v: Vec<String> = z.spelled.values().filter_map(|n| canonical_name(n)).collect();
+    v.push("UTC".into());
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// Every zone's name (not links), sorted.
 pub fn zone_list() -> Vec<String> {
     let mut v = zones().zone_names.clone();

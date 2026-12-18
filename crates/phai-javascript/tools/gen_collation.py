@@ -26,7 +26,8 @@ UCD = os.path.join(HERE, "ucd", "17.0.0")
 OUT = os.path.join(HERE, "..", "src", "intl", "data", "collation.z")
 
 # The tailorings carried: (locale, CLDR type). Others fall back to the root order.
-TAILORINGS = [("th", "standard"), ("de", "phonebook"), ("de", "search")]
+# Root's own types (eor, emoji) are written as "und": every locale has them.
+TAILORINGS = [("th", "standard"), ("de", "phonebook"), ("de", "search"), ("root", "eor"), ("root", "emoji")]
 BCP47_TYPE = {"phonebk": "phonebook", "trad": "traditional", "dict": "dictionary"}
 
 
@@ -70,6 +71,17 @@ with open(need(os.path.join(UCD, "PropList.txt")), encoding="utf-8") as f:
         r = rng.split("..")
         lines.append(f"U\t{r[0]}\t{r[-1]}")
 
+def strip_comment(line):
+    # "#" starts a comment outside quotes ('#⃣' in the emoji order is text).
+    quoted = False
+    for i, ch in enumerate(line):
+        if ch == "'":
+            quoted = not quoted
+        elif ch == "#" and not quoted:
+            return line[:i]
+    return line
+
+
 def rules_of(loc, typ, depth=0):
     root = ET.parse(need(os.path.join(CLDR, "collation", loc + ".xml"))).getroot()
     for c in root.iter("collation"):
@@ -78,7 +90,7 @@ def rules_of(loc, typ, depth=0):
         cr = c.find("cr")
         rules = []
         for l in (cr.text or "").splitlines():
-            l = l.split("#", 1)[0].strip()
+            l = strip_comment(l).strip()
             if not l:
                 continue
             m = re.match(r"^\[import ([a-z]+)-u-co-([a-z]+)\]$", l)
@@ -95,7 +107,7 @@ def rules_of(loc, typ, depth=0):
 
 
 for loc, typ in TAILORINGS:
-    lines.append(f"R\t{loc}\t{typ}\t" + "\\n".join(rules_of(loc, typ)))
+    lines.append(f"R\t{'und' if loc == 'root' else loc}\t{typ}\t" + "\\n".join(rules_of(loc, typ)))
 
 text = "\n".join(lines).encode("utf-8")
 c = zlib.compressobj(9, zlib.DEFLATED, -15)

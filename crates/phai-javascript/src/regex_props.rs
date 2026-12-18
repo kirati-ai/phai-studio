@@ -14,6 +14,11 @@ fn find(table: &'static [(&'static str, &'static [u32])], name: &str) -> Option<
     table.binary_search_by(|(n, _)| (*n).cmp(name)).ok().map(|i| table[i].1)
 }
 
+/// Whether `c` has the binary property `name` (Soft_Dotted...), from the same tables.
+pub(crate) fn has_binary(name: &str, c: u32) -> bool {
+    find(tables::BINARY, name).is_some_and(|t| t.chunks_exact(2).any(|r| r[0] <= c && c <= r[1]))
+}
+
 fn ranges(flat: &[u32]) -> Ranges {
     Ranges::new(flat.chunks_exact(2).map(|p| (p[0], p[1])).collect())
 }

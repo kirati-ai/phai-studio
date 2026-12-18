@@ -517,26 +517,29 @@ fn lookup_likely(lang: &str, script: Option<&str>, region: Option<&str>) -> Opti
     parse_cldr_id(to)
 }
 
-/// Add Likely Subtags (UTS #35 4.4.1); `None` when nothing matches (the tag stays as it is).
+/// Add Likely Subtags (UTS #35 4.4.1, as CLDR 45 and later write it); `None` when nothing
+/// matches (the tag stays as it is). The lookups, first match wins: language_script_region,
+/// language_region, language_script, language, und_script; the match fills the fields that
+/// are empty or und.
 pub fn add_likely(id: &LanguageId) -> Option<LanguageId> {
     let lang = id.language.as_str();
     let script = id.script.as_deref();
     let region = id.region.as_deref();
-    let tries: [(&str, Option<&str>, Option<&str>); 6] = [
-        (lang, script, region),
-        (lang, script, None),
-        (lang, None, region),
-        (lang, None, None),
-        ("und", script, region),
-        ("und", script, None),
-    ];
+    let mut tries: Vec<(&str, Option<&str>, Option<&str>)> = Vec::with_capacity(5);
+    if script.is_some() && region.is_some() {
+        tries.push((lang, script, region));
+    }
+    if region.is_some() {
+        tries.push((lang, None, region));
+    }
+    if script.is_some() {
+        tries.push((lang, script, None));
+    }
+    tries.push((lang, None, None));
+    if script.is_some() && lang != "und" {
+        tries.push(("und", script, None));
+    }
     for (l, s, r) in tries {
-        if (s.is_none() && script.is_some() && l == "und") || (l == "und" && s.is_none() && r.is_none()) {
-            continue;
-        }
-        if s.is_none() && r.is_none() && l != lang {
-            continue;
-        }
         if let Some(m) = lookup_likely(l, s, r) {
             let mut out = id.clone();
             if out.language == "und" {
@@ -545,26 +548,6 @@ pub fn add_likely(id: &LanguageId) -> Option<LanguageId> {
             if out.script.is_none() {
                 out.script = m.script;
             }
-            if out.region.is_none() {
-                out.region = m.region;
-            }
-            return Some(out);
-        }
-    }
-    if lang == "und" && script.is_none() {
-        if let Some(m) = lookup_likely("und", None, region) {
-            let mut out = id.clone();
-            out.language = m.language;
-            out.script = m.script;
-            if out.region.is_none() {
-                out.region = m.region;
-            }
-            return Some(out);
-        }
-        if let Some(m) = lookup_likely("und", None, None) {
-            let mut out = id.clone();
-            out.language = m.language;
-            out.script = m.script;
             if out.region.is_none() {
                 out.region = m.region;
             }

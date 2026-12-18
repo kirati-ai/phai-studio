@@ -52,3 +52,42 @@ fn cldr_non_ignorable() {
 fn cldr_shifted() {
     run("CollationTest_CLDR_SHIFTED_SHORT.txt", true);
 }
+
+fn units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+fn order(typ: &str, list: &[&str]) {
+    use phai_javascript::intl::collate::tailoring;
+    let t = tailoring("und", typ).unwrap_or_else(|| panic!("root's {typ} collation is missing"));
+    let o = Options { tailoring: Some(t), strength: Strength::Variant, shifted: false, numeric: false, case_first: CaseFirst::Off };
+    for w in list.windows(2) {
+        assert_eq!(compare(&o, &units(w[0]), &units(w[1])), std::cmp::Ordering::Less, "{typ}: {} before {}", w[0], w[1]);
+    }
+}
+
+/// Root's emoji order (CLDR collation/root.xml type emoji): the faces in its order, all of them
+/// before the first currency sign (¤), which stays before the letters; a skin tone is a
+/// secondary difference ([last primary ignorable] <<*).
+#[test]
+fn root_emoji_order() {
+    order("emoji", &["😀", "😃", "😄", "😁", "🥰", "😋", "🤗", "💩", "🙈", "¤", "$", "€", "a"]);
+    use phai_javascript::intl::collate::tailoring;
+    let t = tailoring("und", "emoji").unwrap();
+    let base = Options { tailoring: Some(t), strength: Strength::Base, shifted: false, numeric: false, case_first: CaseFirst::Off };
+    assert_eq!(compare(&base, &units("👍🏽"), &units("👍")), std::cmp::Ordering::Equal);
+    let accent = Options { strength: Strength::Accent, ..base };
+    assert_ne!(compare(&accent, &units("👍🏽"), &units("👍")), std::cmp::Ordering::Equal);
+}
+
+/// Root's European ordering rules (EN 13710, type eor): letters of other forms come right after
+/// their base letter at the second level, and what is equal to [last tertiary ignorable] is
+/// ignored.
+#[test]
+fn root_eor_order() {
+    order("eor", &["a", "ᴀ", "ⱥ", "b", "ʙ", "ƀ", "c"]);
+    use phai_javascript::intl::collate::tailoring;
+    let t = tailoring("und", "eor").unwrap();
+    let o = Options { tailoring: Some(t), strength: Strength::Variant, shifted: false, numeric: false, case_first: CaseFirst::Off };
+    assert_eq!(compare(&o, &units("aʻb"), &units("ab")), std::cmp::Ordering::Equal);
+}

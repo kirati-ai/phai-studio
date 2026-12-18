@@ -14,10 +14,55 @@ use crate::intl::tz;
 
 /// The locales with date data (`tools/gen_dates.py`): the number data's.
 /// The locales the date data has (tools/gen_dates.py's LOCALES).
-pub(crate) const DTF_AVAILABLE: &[&str] = &[
-    "de", "de-DE", "en", "en-GB", "en-IN", "en-US", "ja", "ja-JP", "ko", "ko-KR", "pt", "pt-PT", "th", "th-TH", "zh",
+const DTF_LOCALES: &[&str] = &[
+    "ar", "de", "de-DE", "en", "en-GB", "en-IN", "en-US", "ja", "ja-JP", "ko", "ko-KR", "pt", "pt-PT", "th", "th-TH", "zh",
     "zh-Hant", "zh-Hant-TW", "zh-TW",
 ];
+
+/// The locales DateTimeFormat has: those of the date data, and the regions of their languages
+/// whose numbers differ (ar-EG and ar-SA write arab digits; they take ar's names).
+pub(crate) fn dtf_available() -> &'static [&'static str] {
+    static A: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    A.get_or_init(|| {
+        let mut v: Vec<&'static str> = DTF_LOCALES.to_vec();
+        for k in data::numbers().keys() {
+            if let Some((lang, _)) = k.split_once('-') {
+                if DTF_LOCALES.contains(&lang) && !v.contains(&k.as_str()) {
+                    v.push(Box::leak(k.clone().into_boxed_str()));
+                }
+            }
+        }
+        v.sort_unstable();
+        v
+    })
+}
+
+/// A number symbol of a locale (or its shorter forms) as numbering system `nu` writes it.
+pub(crate) fn number_symbol(locale: &str, nu: &str, key: &str) -> Option<String> {
+    let m = data::numbers();
+    let mut tag = locale;
+    loop {
+        if let Some(l) = m.get(tag) {
+            return l.symbol(nu, key).map(String::from);
+        }
+        tag = &tag[..tag.rfind('-')?];
+    }
+}
+
+/// The date data of a locale, or of its shorter forms (ar-EG takes ar's), or en's.
+fn date_locale(data_locale: &str) -> &'static DateLocale {
+    let d = data::dates();
+    let mut tag = data_locale;
+    loop {
+        if let Some(l) = d.locales.get(tag) {
+            return l;
+        }
+        match tag.rfind('-') {
+            Some(i) => tag = &tag[..i],
+            None => return d.locales.get("en").expect("date data has en"),
+        }
+    }
+}
 
 pub(crate) const CALENDAR_KEYS: &[&str] = &[
     "buddhist",
@@ -83,9 +128,12 @@ fn hc_of_letter(c: char) -> &'static str {
 }
 
 /// The region's hour cycles: (preferred, the 12-hour one, the 24-hour one).
-pub(crate) fn hour_cycles_for(region: Option<&str>) -> (&'static str, &'static str, &'static str) {
+/// The hour cycles of a region (preferred, 12-hour, 24-hour); CLDR's time data for the
+/// language in that region first (fr_CA prefers 24 hours, en_CA 12).
+pub(crate) fn hour_cycles_for(lang: Option<&str>, region: Option<&str>) -> (&'static str, &'static str, &'static str) {
     let d = data::dates();
-    let Some((pref, allowed)) = region.and_then(|r| d.hours.get(r)).or_else(|| d.hours.get("001")) else {
+    let by_lang = lang.zip(region).and_then(|(l, r)| d.hours.get(&format!("{l}_{r}")));
+    let Some((pref, allowed)) = by_lang.or_else(|| region.and_then(|r| d.hours.get(r))).or_else(|| d.hours.get("001")) else {
         return ("h23", "h12", "h23");
     };
     let pref = hc_of_letter(pref.chars().next().unwrap_or('H'));
@@ -115,12 +163,11 @@ pub(crate) fn hour_cycles_for(region: Option<&str>) -> (&'static str, &'static s
 
 /// The locale's default hour cycle (Intl.Locale's getHourCycles).
 pub(crate) fn default_hour_cycle(t: &LanguageTag) -> &'static str {
-    hour_cycles_for(region_of(t).as_deref()).0
+    hour_cycles_for(Some(t.id.language.as_str()), region_of(t).as_deref()).0
 }
 
 fn cal_data(data_locale: &str, calendar: &str) -> &'static CalData {
-    let d = data::dates();
-    let l = d.locales.get(data_locale).or_else(|| d.locales.get("en")).expect("date data has en");
+    let l = date_locale(data_locale);
     let key = match calendar {
         "buddhist" | "chinese" | "dangi" | "coptic" | "ethiopic" | "hebrew" | "indian" | "japanese" | "persian" | "roc" => calendar,
         "ethioaa" => "ethiopic",
@@ -131,8 +178,7 @@ fn cal_data(data_locale: &str, calendar: &str) -> &'static CalData {
 }
 
 fn loc_data(data_locale: &str) -> &'static DateLocale {
-    let d = data::dates();
-    d.locales.get(data_locale).or_else(|| d.locales.get("en")).expect("date data has en")
+    date_locale(data_locale)
 }
 
 // ---------------------------------------------------------------------------- skeletons
@@ -672,18 +718,12 @@ pub(crate) fn init_zoned(
                 }
                 v
             }
-            "nu" => {
-                let mut v = vec![Some("latn".to_string())];
-                let mut others: Vec<&String> = data::locale().digits.keys().filter(|k| *k != "latn").collect();
-                others.sort();
-                v.extend(others.into_iter().map(|s| Some(s.clone())));
-                v
-            }
+            "nu" => super::number::nu_values(loc, "nu"),
             "hc" => vec![None, Some("h11".into()), Some("h12".into()), Some("h23".into()), Some("h24".into())],
             _ => vec![None],
         }
     };
-    let mut r = resolve_locale(agent, DTF_AVAILABLE, &requested, &["ca", "hc", "nu"], &key_values, &opts);
+    let mut r = resolve_locale(agent, dtf_available(), &requested, &["ca", "hc", "nu"], &key_values, &opts);
     // hour12 makes the hour cycle option null (step 13): ResolveLocale then drops -u-hc-.
     if hour12.is_some() {
         if let Some(mut t) = locale::parse(&r.locale) {
@@ -697,7 +737,8 @@ pub(crate) fn init_zoned(
     let numbering = r.get("nu").unwrap_or("latn").to_string();
     // The hour cycles of the locale (its -u-rg- or -u-sd- region first).
     let region = locale::parse(&r.locale).as_ref().and_then(region_of);
-    let (pref, h12, h24) = hour_cycles_for(region.as_deref());
+    let lang = locale::parse(&r.locale).map(|t| t.id.language.clone());
+    let (pref, h12, h24) = hour_cycles_for(lang.as_deref(), region.as_deref());
     let hc = match hour12 {
         Some(true) => h12.to_string(),
         Some(false) => h24.to_string(),
@@ -748,7 +789,7 @@ pub(crate) fn init_zoned(
     let date_style = get_string_option(agent, o, "dateStyle", &["full", "long", "medium", "short"], None)?;
     let time_style = get_string_option(agent, o, "timeStyle", &["full", "long", "medium", "short"], None)?;
     let cal = cal_data(&r.data_locale, &calendar);
-    let decimal = data::numbers().get(&r.data_locale).and_then(|l| l.symbols.get("decimal")).cloned().unwrap_or_else(|| ".".into());
+    let decimal = number_symbol(&r.data_locale, &numbering, "decimal").unwrap_or_else(|| ".".into());
     let hour_letter = match hc.as_str() {
         "h11" | "h12" => 'h',
         _ => 'H',
@@ -1183,7 +1224,9 @@ impl DateTimeFormatData {
                 continue;
             }
             if quote || !c.is_ascii_alphabetic() {
-                lit.push(c);
+                // CLDR 42 and later put U+202F NARROW NO-BREAK SPACE in times ("h:mm\u{202f}a");
+                // the web's engines write an ordinary space there, as pages expect.
+                lit.push(if c == '\u{202f}' { ' ' } else { c });
                 i += 1;
                 continue;
             }
@@ -1338,27 +1381,30 @@ impl DateTimeFormatData {
         };
         let date_shown = has('y') || has('M') || has('d') || has('E');
         let cal = cal_data(&self.data_locale, &self.calendar);
-        // The interval pattern for this skeleton, if CLDR has one for the difference.
-        let mut interval: Option<String> = None;
-        if matches!(diff, 'y' | 'M' | 'd' | 'a' | 'h' | 'm') && (date_shown || !matches!(diff, 'y' | 'M' | 'd')) {
-            let req: Vec<(char, usize)> = self.skeleton.iter().filter(|(c, _)| *c != 'S').copied().collect();
-            let hour_letter = fl.iter().find(|(c, _)| kind(*c) == Some('h')).map(|&(c, _)| c);
-            let diff_key = match (diff, hour_letter) {
-                ('h', Some('H' | 'k')) => "H",
-                ('a', _) => "a",
-                ('h', _) => "h",
-                ('m', _) => "m",
-                ('d', _) => "d",
-                ('M', _) => "M",
-                _ => "y",
-            };
+        // The interval pattern for a skeleton, if CLDR has one for the difference.
+        let hour_letter = fl.iter().find(|(c, _)| kind(*c) == Some('h')).map(|&(c, _)| c);
+        let diff_key = match (diff, hour_letter) {
+            ('h', Some('H' | 'k')) => "H",
+            ('a', _) => "a",
+            ('h', _) => "h",
+            ('m', _) => "m",
+            ('d', _) => "d",
+            ('M', _) => "M",
+            _ => "y",
+        };
+        let find_interval = |req: &[(char, usize)]| -> Option<String> {
             let mut best: Option<((usize, usize), String)> = None;
             for ((id, g), p) in &cal.intervals {
                 if g != diff_key {
                     continue;
                 }
-                let cand = fields(id);
-                let Some(score) = distance(&req, &cand) else { continue };
+                let mut cand = fields(id);
+                // An interval skeleton with a 12-hour field implies its day period ("hm" is
+                // h:mm a); "Bhm" names its own (B).
+                if cand.iter().any(|(c, _)| matches!(c, 'h' | 'K')) && !cand.iter().any(|(c, _)| matches!(c, 'a' | 'b' | 'B')) {
+                    cand.push(('a', 1));
+                }
+                let Some(score) = distance(req, &cand) else { continue };
                 if score.0 > 0 {
                     continue;
                 }
@@ -1366,18 +1412,57 @@ impl DateTimeFormatData {
                     best = Some((score, p.clone()));
                 }
             }
-            if let Some((_, p)) = best {
-                let decimal = data::numbers().get(&self.data_locale).and_then(|l| l.symbols.get("decimal")).cloned().unwrap_or_else(|| ".".into());
-                let mut p = adjust(&p, &req, &decimal);
-                if let Some(h) = &self.hour_cycle {
-                    if matches!(h.as_str(), "h11" | "h24") {
-                        p = set_hour_cycle(&p, h);
-                    }
+            let (_, p) = best?;
+            let decimal = number_symbol(&self.data_locale, &self.numbering, "decimal").unwrap_or_else(|| ".".into());
+            let mut p = adjust(&p, req, &decimal);
+            if let Some(h) = &self.hour_cycle {
+                if matches!(h.as_str(), "h11" | "h24") {
+                    p = set_hour_cycle(&p, h);
                 }
-                interval = Some(p);
             }
+            Some(p)
+        };
+        let mut interval: Option<String> = None;
+        if matches!(diff, 'y' | 'M' | 'd' | 'a' | 'h' | 'm') && (date_shown || !matches!(diff, 'y' | 'M' | 'd')) {
+            let req: Vec<(char, usize)> = self.skeleton.iter().filter(|(c, _)| *c != 'S').copied().collect();
+            interval = find_interval(&req);
         }
         let mut out: Vec<(&'static str, String, &'static str)> = Vec::new();
+        // The same day with only a time field apart and the date shown: the date once, then the
+        // time range ("8/4/2021, 12:30:45 AM – 11:30:45 PM"), as CLDR's interval formats do.
+        let span = time_span(&self.pattern);
+        if interval.is_none() && date_shown && matches!(diff, 'a' | 'h' | 'm' | 's' | 'S') && span.is_some() {
+            let (from, to) = span.unwrap();
+            let time_pat = &self.pattern[from..to];
+            let time_req: Vec<(char, usize)> =
+                self.skeleton.iter().filter(|(c, _)| *c != 'S' && matches!(kind(*c), Some('a' | 'h' | 'm' | 's' | 'z'))).copied().collect();
+            let found = if matches!(diff, 'a' | 'h' | 'm') { find_interval(&time_req) } else { None };
+            let (first, second) = match found {
+                Some(p) => split_interval(&p),
+                None => {
+                    let fb = if cal.interval_fallback.is_empty() { "{0} – {1}".to_string() } else { cal.interval_fallback.clone() };
+                    let quote = |t: &str| if t.is_empty() { String::new() } else { format!("'{}'", t.replace('\'', "''")) };
+                    let (pre, rest) = fb.split_once("{0}").unwrap_or(("", "{1}"));
+                    let (mid, post) = rest.split_once("{1}").unwrap_or((rest, ""));
+                    (format!("{}{}{}", quote(pre), time_pat, quote(mid)), format!("{}{}", time_pat, quote(post)))
+                }
+            };
+            for (t, v) in self.parts_of(agent, &self.pattern[..from], x) {
+                out.push((t, v, "shared"));
+            }
+            let start = out.len();
+            for (t, v) in self.parts_of(agent, &first, x) {
+                out.push((t, v, "startRange"));
+            }
+            for (t, v) in self.parts_of(agent, &second, y) {
+                out.push((t, v, "endRange"));
+            }
+            mark_shared(&mut out[start..]);
+            for (t, v) in self.parts_of(agent, &self.pattern[to..], y) {
+                out.push((t, v, "shared"));
+            }
+            return out;
+        }
         match interval {
             Some(p) => {
                 // The pattern repeats a field where the second date begins.
@@ -1419,6 +1504,35 @@ impl DateTimeFormatData {
         }
         out
     }
+}
+
+/// The byte range of a pattern's time fields (hour to day period or zone, with the literals
+/// between them), quoted text skipped; None when it has none.
+fn time_span(p: &str) -> Option<(usize, usize)> {
+    let mut quote = false;
+    let mut span: Option<(usize, usize)> = None;
+    let mut it = p.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        if c == '\'' {
+            quote = !quote;
+            continue;
+        }
+        if quote || !c.is_ascii_alphabetic() {
+            continue;
+        }
+        let mut end = i + c.len_utf8();
+        while let Some(&(j, d)) = it.peek() {
+            if d != c {
+                break;
+            }
+            end = j + d.len_utf8();
+            it.next();
+        }
+        if matches!(kind(c), Some('a' | 'h' | 'm' | 's' | 'S' | 'z')) {
+            span = Some((span.map_or(i, |s| s.0), end));
+        }
+    }
+    span
 }
 
 /// Splits an interval pattern where a field first repeats.
@@ -1638,6 +1752,13 @@ fn range_parts(agent: &mut Agent, this: Value, args: &[Value], name: &str) -> Js
     let Some(f) = dtf_of(agent, Value::Object(d)).cloned() else { return Ok(Vec::new()) };
     use crate::builtins::temporal as tp;
     let (ta, tb) = (tp::data_of(agent, a), tp::data_of(agent, b));
+    // ToDateTimeFormattable: a value that is not a Temporal object becomes a Number first, both
+    // before the kinds are compared (a valueOf runs once even when the kinds then differ).
+    if ta.is_none() && tb.is_some() {
+        agent.to_number(a)?;
+    } else if ta.is_some() && tb.is_none() {
+        agent.to_number(b)?;
+    }
     if ta.is_some() || tb.is_some() {
         let same = match (&ta, &tb) {
             (Some(x), Some(y)) => std::mem::discriminant(x) == std::mem::discriminant(y),
@@ -1706,7 +1827,7 @@ fn resolved_options(agent: &mut Agent, this: Value, _: &[Value], _: Option<ObjRe
 
 fn supported_locales_of(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let req = canonicalize_locale_list(agent, arg(args, 0))?;
-    supported_locales(agent, DTF_AVAILABLE, &req, arg(args, 1))
+    supported_locales(agent, dtf_available(), &req, arg(args, 1))
 }
 
 /// Date.prototype.toLocaleString / toLocaleDateString / toLocaleTimeString (ECMA-402

@@ -256,6 +256,22 @@ fn names_available() -> &'static [&'static str] {
     })
 }
 
+/// The currencies DisplayNames names in English: those Intl.supportedValuesOf("currency") lists
+/// (each code it lists has a name, and each code with a name is listed).
+pub(crate) fn named_currencies() -> Vec<String> {
+    let mut v: Vec<String> = names()
+        .names
+        .keys()
+        .filter_map(|(_, k)| k.strip_prefix("y:"))
+        .filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()))
+        .filter(|c| name_of("en", &format!("y:{c}")).is_some())
+        .map(String::from)
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// A name of a CLDR locale, looked for up its chain to root.
 fn name_of(cid: &str, key: &str) -> Option<&'static str> {
     let n = names();
@@ -584,10 +600,9 @@ pub(crate) fn special_casing(lang: &str, s: &[u16], upper: bool) -> Option<Vec<u
         return None;
     }
     let cps = code_points(s);
-    // Soft_Dotted (PropList.txt), the ones a Lithuanian text meets.
-    let soft_dotted = |c: u32| {
-        matches!(c, 0x69 | 0x6A | 0x12F | 0x249 | 0x268 | 0x29D | 0x2B2 | 0x3F3 | 0x456 | 0x458 | 0x1D62 | 0x1D96 | 0x1DA4 | 0x1DA8 | 0x1E2D | 0x1ECB | 0x2071 | 0x2148 | 0x2149 | 0x2C7C)
-    };
+    // Soft_Dotted (PropList.txt), all of it: the table the regular expressions' \p{Soft_Dotted}
+    // uses (pairs of first and last code points).
+    let soft_dotted = |c: u32| crate::regex_props::has_binary("Soft_Dotted", c);
     // Before_Dot: a U+0307 follows with only marks of other classes than 0 and 230 between.
     let before_dot = |i: usize| {
         for &c in &cps[i + 1..] {

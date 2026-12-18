@@ -18,11 +18,32 @@ pub struct CollatorData {
 }
 
 /// The BCP 47 collation names this engine has a tailoring for in some locale, and their CLDR
-/// names.
-const COLLATIONS: &[(&str, &str, &str)] = &[("de", "phonebk", "phonebook")];
+/// names; "und" is root's, which every locale has (eor, emoji).
+const COLLATIONS: &[(&str, &str, &str)] = &[("de", "phonebk", "phonebook"), ("und", "emoji", "emoji"), ("und", "eor", "eor")];
 
 pub(crate) fn collation_known(co: &str) -> bool {
     COLLATIONS.iter().any(|&(l, c, typ)| c == co && collate::has_tailoring(l, typ))
+}
+
+/// The collation types a language has (its own and root's), as Intl.Locale's getCollations
+/// lists them: sorted, without "standard" and "search".
+pub(crate) fn collations_for(lang: &str) -> Vec<String> {
+    let mut v: Vec<String> = COLLATIONS
+        .iter()
+        .filter(|&&(l, _, typ)| (l == lang || l == "und") && collate::has_tailoring(l, typ))
+        .map(|&(_, c, _)| c.to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The language and CLDR type of a collation for a language: its own, else root's.
+fn collation_type(lang: &str, co: &str) -> Option<(&'static str, &'static str)> {
+    COLLATIONS
+        .iter()
+        .find(|&&(l, c, _)| l == lang && c == co)
+        .or_else(|| COLLATIONS.iter().find(|&&(l, c, _)| l == "und" && c == co))
+        .map(|&(l, _, t)| (l, t))
 }
 
 fn language_of(locale: &str) -> String {
@@ -34,11 +55,7 @@ fn key_values(data_locale: &str, key: &str) -> Vec<Option<String>> {
     match key {
         "co" => {
             let mut v = vec![None];
-            for &(l, c, typ) in COLLATIONS {
-                if l == lang && collate::has_tailoring(l, typ) {
-                    v.push(Some(c.to_string()));
-                }
-            }
+            v.extend(collations_for(&lang).into_iter().map(Some));
             v
         }
         "kf" => ["false", "lower", "upper"].iter().map(|s| Some(s.to_string())).collect(),
@@ -72,12 +89,12 @@ pub(crate) fn init(agent: &mut Agent, locales: Value, options: Value) -> JsResul
     let sensitivity = get_string_option(agent, o, "sensitivity", &["base", "accent", "case", "variant"], None)?
         .unwrap_or_else(|| "variant".to_string());
     let lang = language_of(&r.data_locale);
-    let typ = match COLLATIONS.iter().find(|&&(l, c, _)| l == lang && c == collation) {
-        Some(&(_, _, t)) => t,
-        None if usage == "search" && collate::has_tailoring(&lang, "search") => "search",
-        None => "standard",
-    };
-    let tailoring = collate::tailoring(&lang, typ).or_else(|| collate::tailoring(&lang, "standard"));
+    let tailoring = match collation_type(&lang, &collation) {
+        Some((l, t)) => collate::tailoring(l, t),
+        None if usage == "search" && collate::has_tailoring(&lang, "search") => collate::tailoring(&lang, "search"),
+        None => None,
+    }
+    .or_else(|| collate::tailoring(&lang, "standard"));
     let default_ip = tailoring.is_some_and(|t| t.shifted_default);
     let ignore_punctuation = get_bool_option(agent, o, "ignorePunctuation", Some(default_ip))?.unwrap_or(default_ip);
     let options = collate::Options {

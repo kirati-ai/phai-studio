@@ -320,15 +320,58 @@ pub struct NumberFormatData {
     pub sign_display: String,
 }
 
-pub(crate) fn nu_values(_: &str, key: &str) -> Vec<Option<String>> {
+pub(crate) fn nu_values(loc: &str, key: &str) -> Vec<Option<String>> {
     if key != "nu" {
         return vec![None];
     }
-    let mut v = vec![Some("latn".to_string())];
-    let mut others: Vec<&String> = data::locale().digits.keys().filter(|k| *k != "latn").collect();
+    let first = default_numbering(loc);
+    let mut v = vec![Some(first.clone())];
+    let mut others: Vec<&String> = data::locale().digits.keys().filter(|k| **k != first).collect();
     others.sort();
     v.extend(others.into_iter().map(|s| Some(s.clone())));
     v
+}
+
+/// A locale's numbering systems for Intl.Locale's getNumberingSystems: its default first, then
+/// its native one (ar: latn, arab; ar-SA: arab), each one this engine has digits for.
+pub(crate) fn locale_numberings(loc: &str) -> Vec<String> {
+    let mut v = vec![default_numbering(loc)];
+    let m = data::numbers();
+    let mut tag = loc.split("-u-").next().unwrap_or(loc).to_string();
+    loop {
+        if let Some(l) = m.get(&tag) {
+            let n = &l.native_nu;
+            if !n.is_empty() && !v.contains(n) && data::locale().digits.contains_key(n) {
+                v.push(n.clone());
+            }
+            break;
+        }
+        match tag.rfind('-') {
+            Some(i) => tag.truncate(i),
+            None => break,
+        }
+    }
+    v
+}
+
+/// A locale's default numbering system (CLDR: ar-EG arab, fa arabext, th latn), looked up in
+/// the number data by the locale and then its shorter forms; latn when none says. Only a
+/// system this engine has digits for.
+pub(crate) fn default_numbering(loc: &str) -> String {
+    let m = data::numbers();
+    let mut tag = loc.split("-u-").next().unwrap_or(loc).to_string();
+    loop {
+        if let Some(l) = m.get(&tag) {
+            if !l.default_nu.is_empty() && (l.default_nu == "latn" || data::locale().digits.contains_key(&l.default_nu)) {
+                return l.default_nu.clone();
+            }
+            return "latn".into();
+        }
+        match tag.rfind('-') {
+            Some(i) => tag.truncate(i),
+            None => return "latn".into(),
+        }
+    }
 }
 
 pub(crate) fn is_well_formed_unit(u: &str) -> bool {
@@ -469,8 +512,9 @@ fn locale_data(d: &NumberFormatData) -> &'static NumLocale {
     m.get(&d.data_locale).or_else(|| m.get("en")).expect("number data has en")
 }
 
-fn sym<'a>(l: &'a NumLocale, k: &str, dflt: &'a str) -> &'a str {
-    l.symbols.get(k).map(|s| s.as_str()).unwrap_or(dflt)
+/// A symbol of the locale as the numbering system writes it (arab's decimal is U+066B).
+fn sym<'a>(l: &'a NumLocale, nu: &str, k: &str, dflt: &'a str) -> &'a str {
+    l.symbol(nu, k).unwrap_or(dflt)
 }
 
 /// A CLDR number pattern split into its affixes and its number's grouping sizes.
@@ -532,7 +576,7 @@ fn parse_pattern(p: &str) -> Pattern {
 }
 
 /// The parts of an affix: % ¤ - + ‰ and quoted or plain literal text.
-fn affix_parts(a: &str, l: &NumLocale, currency: &str, out: &mut Vec<Part>) {
+fn affix_parts(a: &str, l: &NumLocale, nu: &str, currency: &str, out: &mut Vec<Part>) {
     let mut lit = String::new();
     let mut chars = a.chars().peekable();
     let flush = |lit: &mut String, out: &mut Vec<Part>| {
@@ -557,19 +601,19 @@ fn affix_parts(a: &str, l: &NumLocale, currency: &str, out: &mut Vec<Part>) {
             }
             '%' => {
                 flush(&mut lit, out);
-                out.push(part("percentSign", sym(l, "percentSign", "%"), 1));
+                out.push(part("percentSign", sym(l, nu, "percentSign", "%"), 1));
             }
             '‰' => {
                 flush(&mut lit, out);
-                out.push(part("percentSign", sym(l, "perMille", "‰"), 1));
+                out.push(part("percentSign", sym(l, nu, "perMille", "‰"), 1));
             }
             '-' => {
                 flush(&mut lit, out);
-                out.push(part("minusSign", sym(l, "minusSign", "-"), 1));
+                out.push(part("minusSign", sym(l, nu, "minusSign", "-"), 1));
             }
             '+' => {
                 flush(&mut lit, out);
-                out.push(part("plusSign", sym(l, "plusSign", "+"), 1));
+                out.push(part("plusSign", sym(l, nu, "plusSign", "+"), 1));
             }
             '¤' => {
                 while chars.peek() == Some(&'¤') {
@@ -750,7 +794,7 @@ impl NumberFormatData {
             Grouping::Auto => l.min_grouping.max(1),
             Grouping::Min2 => l.min_grouping.max(2),
         };
-        let group = sym(l, "group", ",");
+        let group = sym(l, &self.numbering, "group", ",");
         if primary > 0 && min_group != usize::MAX && int.len() >= primary + min_group {
             let mut cuts = Vec::new();
             let mut end = int.len();
@@ -773,13 +817,13 @@ impl NumberFormatData {
             out.push(part("integer", self.transliterate(int), 0));
         }
         if let Some(f) = frac {
-            out.push(part("decimal", sym(l, "decimal", "."), 0));
+            out.push(part("decimal", sym(l, &self.numbering, "decimal", "."), 0));
             out.push(part("fraction", self.transliterate(f), 0));
         }
         if self.notation == "scientific" || self.notation == "engineering" {
-            out.push(part("exponentSeparator", sym(l, "exponential", "E"), 0));
+            out.push(part("exponentSeparator", sym(l, &self.numbering, "exponential", "E"), 0));
             if exponent < 0 {
-                out.push(part("exponentMinusSign", sym(l, "minusSign", "-"), 0));
+                out.push(part("exponentMinusSign", sym(l, &self.numbering, "minusSign", "-"), 0));
             }
             out.push(part("exponentInteger", self.transliterate(&exponent.unsigned_abs().to_string()), 0));
         }
@@ -858,13 +902,13 @@ impl NumberFormatData {
             }
         };
         let mut inner = Vec::new();
-        affix_parts(&pre, l, &cur, &mut inner);
+        affix_parts(&pre, l, &self.numbering, &cur, &mut inner);
         match &x {
-            Num::NaN => inner.push(part("nan", sym(l, "nan", "NaN"), 0)),
-            Num::Inf(_) => inner.push(part("infinity", sym(l, "infinity", "∞"), 0)),
+            Num::NaN => inner.push(part("nan", sym(l, &self.numbering, "nan", "NaN"), 0)),
+            Num::Inf(_) => inner.push(part("infinity", sym(l, &self.numbering, "infinity", "∞"), 0)),
             Num::D(_) => self.number_parts(l, &n, exponent, &pat, &mut inner),
         }
-        affix_parts(&suf, l, &cur, &mut inner);
+        affix_parts(&suf, l, &self.numbering, &cur, &mut inner);
         // The unit or currency-name pattern around them.
         let outer: Option<(String, &'static str, String)> = match self.style.as_str() {
             "unit" => self.unit_pattern(l, &plural_text, exponent).map(|p| (p, "unit", String::new())),
@@ -963,7 +1007,7 @@ impl NumberFormatData {
             let at = out.iter().position(|(p, _)| p.layer < 2).unwrap_or(0);
             let approx = l.misc.get("approximately").cloned().unwrap_or_else(|| "~{0}".to_string());
             let s = approx.split("{0}").next().unwrap_or("~").trim().to_string();
-            let s = if s.is_empty() { sym(l, "approximatelySign", "~").to_string() } else { s };
+            let s = if s.is_empty() { sym(l, &self.numbering, "approximatelySign", "~").to_string() } else { s };
             out.insert(at, (part("approximatelySign", s, 1), "shared"));
             return out;
         }
