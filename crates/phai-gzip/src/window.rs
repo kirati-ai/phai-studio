@@ -109,6 +109,14 @@ pub(crate) fn copy_match_ring(buf: &mut [u8], ring: usize, at: usize, distance: 
     // destination, so the copy never reads a byte it wrote
     let from = at + ring - distance;
     let first = length.min(ring - from);
+    if first == length && length <= 16 && from + 16 <= buf.len() {
+        // a short one (most are): one piece of sixteen. The source is at least the ring's margin
+        // after the destination (`distance` is at most the history), so the piece does not reach
+        // it, and the bytes past the match it writes are past the history
+        let v: [u8; 16] = buf[from..from + 16].try_into().unwrap();
+        buf[at..at + 16].copy_from_slice(&v);
+        return;
+    }
     buf.copy_within(from..from + first, at);
     if length > first {
         // `at + first` is now `distance` from the front: an ordinary match
@@ -117,10 +125,22 @@ pub(crate) fn copy_match_ring(buf: &mut [u8], ring: usize, at: usize, distance: 
 }
 
 /// Copies `length` bytes from `distance` back, to `at` (the pattern repeats when they overlap).
-#[inline]
+#[inline(always)]
 pub(crate) fn copy_match(buf: &mut [u8], at: usize, distance: usize, length: usize) {
     let from = at - distance;
     if distance >= 16 && at + length + 16 <= buf.len() {
+        if length <= 16 {
+            // most matches: one piece of sixteen (up to 15 bytes past the match written over later)
+            let v: [u8; 16] = buf[from..from + 16].try_into().unwrap();
+            buf[at..at + 16].copy_from_slice(&v);
+            return;
+        }
+        if distance >= length {
+            // no overlap: one move (a piece-by-piece copy would read what the piece before it
+            // just wrote when the distance is under 32, which the processor makes wait)
+            buf.copy_within(from..from + length, at);
+            return;
+        }
         // sixteen bytes at a time: each piece reads only bytes written before it; up to 15 bytes
         // past the match are written and then written over
         let (mut f, mut t, end) = (from, at, at + length);

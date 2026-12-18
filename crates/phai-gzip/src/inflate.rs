@@ -436,6 +436,20 @@ impl<R: Read> Input<R> {
         }
     }
 
+    /// At least `n` bytes in the buffer not yet in the bit buffer.
+    #[inline(always)]
+    pub(crate) fn has(&self, n: usize) -> bool {
+        self.end - self.at >= n
+    }
+
+    /// `consume` when `n` bits are known to be in the bit buffer.
+    #[inline(always)]
+    pub(crate) fn consume_known(&mut self, n: u32) {
+        debug_assert!(n <= self.nbits);
+        self.bitbuf >>= n;
+        self.nbits -= n;
+    }
+
     /// `refill` when 8 bytes are known to be in the buffer (`!low(8)`): one load, no branch.
     #[inline(always)]
     pub(crate) fn refill_fast(&mut self) {

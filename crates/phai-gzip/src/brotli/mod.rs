@@ -9,7 +9,7 @@
 //! largest, grown only as output comes), the 64 KiB input buffer, and one meta-block's prefix codes.
 //! Broken data is an `Error`, never a panic; a limit given by the caller stops a bomb.
 
-use super::huffman::Huffman;
+use super::huffman::{HuffGroup, Huffman};
 use super::inflate::{would_block, Checkpoint, Input};
 use super::window::{copy_match_ring, Window};
 use super::zlib::to_io;
@@ -248,6 +248,25 @@ const fn luts() -> [[u8; 256]; 3] {
 }
 static LUT: [[u8; 256]; 3] = luts();
 
+/// Each mode's context as two lookups, one for p1 and one for p2, or'ed (7.1): a mode is chosen
+/// once a block, and then a literal's context takes no branch.
+const fn mode_luts() -> [[[u8; 256]; 2]; 4] {
+    let l = luts();
+    let mut t = [[[0u8; 256]; 2]; 4];
+    let mut i = 0;
+    while i < 256 {
+        t[0][0][i] = (i as u8) & 0x3f;
+        t[1][0][i] = (i as u8) >> 2;
+        t[2][0][i] = l[0][i];
+        t[2][1][i] = l[1][i];
+        t[3][0][i] = l[2][i] << 3;
+        t[3][1][i] = l[2][i];
+        i += 1;
+    }
+    t
+}
+static MODE_LUT: [[[u8; 256]; 2]; 4] = mode_luts();
+
 #[inline(always)]
 fn context(mode: u8, p1: u8, p2: u8) -> usize {
     (match mode {
@@ -295,6 +314,17 @@ fn sym<R: Read>(inp: &mut Input<R>, h: &Huffman) -> Result<u32, Error> {
     Ok(s as u32)
 }
 
+/// One symbol of code `i` of `g` from the input.
+#[inline(always)]
+fn gsym<R: Read>(inp: &mut Input<R>, g: &HuffGroup, i: usize) -> Result<u32, Error> {
+    if inp.nbits < 15 {
+        inp.refill();
+    }
+    let (s, l) = g.decode(i, inp.bitbuf)?;
+    inp.consume(l)?;
+    Ok(s as u32)
+}
+
 /// 9.2: a number 0 to 255 in one to 11 bits.
 fn var_u8<R: Read>(inp: &mut Input<R>) -> Result<u32, Error> {
     if inp.get(1)? == 0 {
@@ -309,6 +339,28 @@ fn var_u8<R: Read>(inp: &mut Input<R>) -> Result<u32, Error> {
 
 /// A prefix code over `alphabet` symbols (3.4 simple, 3.5 complex).
 fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, Error> {
+    let mut all = [0u8; 1024];
+    match prefix_lengths(inp, alphabet, &mut all)? {
+        Some(s) => Ok(Huffman::single(s)),
+        None => Huffman::build(&all[..alphabet]),
+    }
+}
+
+/// As `prefix_code`, the code added to `g`.
+fn prefix_code_into<R: Read>(inp: &mut Input<R>, alphabet: usize, g: &mut HuffGroup) -> Result<(), Error> {
+    let mut all = [0u8; 1024];
+    match prefix_lengths(inp, alphabet, &mut all)? {
+        Some(s) => {
+            g.push_single(s);
+            Ok(())
+        }
+        None => g.push(&all[..alphabet]),
+    }
+}
+
+/// A prefix code's lengths into `all[..alphabet]` (all 0 when called), or the one symbol of a code
+/// that has one.
+fn prefix_lengths<R: Read>(inp: &mut Input<R>, alphabet: usize, all: &mut [u8; 1024]) -> Result<Option<u16>, Error> {
     let hskip = inp.get(2)? as usize;
     if hskip == 1 {
         let nsym = inp.get(2)? as usize + 1;
@@ -325,7 +377,7 @@ fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, 
             s[i] = v as u16;
         }
         if nsym == 1 {
-            return Ok(Huffman::single(s[0]));
+            return Ok(Some(s[0]));
         }
         let lens: &[u8] = match nsym {
             2 => &[1, 1],
@@ -338,12 +390,11 @@ fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, 
                 }
             }
         };
-        let mut all = [0u8; 1024];
         let lengths = all.get_mut(..alphabet).ok_or(Error::Bad("an alphabet larger than Brotli's"))?;
         for i in 0..nsym {
             lengths[s[i] as usize] = lens[i];
         }
-        return Huffman::build(lengths);
+        return Ok(None);
     }
     // the code length code
     let mut cl = [0u8; 18];
@@ -369,7 +420,6 @@ fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, 
     }
     let clh = if num == 1 { Huffman::single(cl.iter().position(|&x| x != 0).unwrap_or(0) as u16) } else { Huffman::build(&cl)? };
     // the code lengths of the alphabet
-    let mut all = [0u8; 1024];
     let lengths = all.get_mut(..alphabet).ok_or(Error::Bad("an alphabet larger than Brotli's"))?;
     let mut n = 0usize;
     let mut prev = 8u8;
@@ -411,7 +461,7 @@ fn prefix_code<R: Read>(inp: &mut Input<R>, alphabet: usize) -> Result<Huffman, 
     if space != 0 {
         return bad("a prefix code that is not complete");
     }
-    Huffman::build(lengths)
+    Ok(None)
 }
 
 /// 7.3: a context map of `size` entries over `ntrees` prefix codes.
@@ -526,9 +576,9 @@ struct Meta {
     modes: Vec<u8>,
     lit_map: Vec<u8>,
     dist_map: Vec<u8>,
-    lit_codes: Vec<Huffman>,
-    cmd_codes: Vec<Huffman>,
-    dist_codes: Vec<Huffman>,
+    lit_codes: HuffGroup,
+    cmd_codes: HuffGroup,
+    dist_codes: HuffGroup,
 }
 
 impl Meta {
@@ -546,18 +596,18 @@ impl Meta {
         let lit_map = context_map(inp, 64 * lit.ntypes as usize, ntrees_l)?;
         let ntrees_d = var_u8(inp)? as usize + 1;
         let dist_map = context_map(inp, 4 * dist.ntypes as usize, ntrees_d)?;
-        let mut lit_codes = Vec::with_capacity(ntrees_l);
+        let mut lit_codes = HuffGroup::with_capacity(ntrees_l);
         for _ in 0..ntrees_l {
-            lit_codes.push(prefix_code(inp, 256)?);
+            prefix_code_into(inp, 256, &mut lit_codes)?;
         }
-        let mut cmd_codes = Vec::with_capacity(cmd.ntypes as usize);
+        let mut cmd_codes = HuffGroup::with_capacity(cmd.ntypes as usize);
         for _ in 0..cmd.ntypes {
-            cmd_codes.push(prefix_code(inp, 704)?);
+            prefix_code_into(inp, 704, &mut cmd_codes)?;
         }
         let dist_alphabet = 16 + ndirect as usize + (48 << npostfix);
-        let mut dist_codes = Vec::with_capacity(ntrees_d);
+        let mut dist_codes = HuffGroup::with_capacity(ntrees_d);
         for _ in 0..ntrees_d {
-            dist_codes.push(prefix_code(inp, dist_alphabet)?);
+            prefix_code_into(inp, dist_alphabet, &mut dist_codes)?;
         }
         Ok(Meta { lit, cmd, dist, npostfix, ndirect, modes, lit_map, dist_map, lit_codes, cmd_codes, dist_codes })
     }
@@ -885,7 +935,7 @@ impl<R: Read> BrotliReader<R> {
                     }
                     boundary!(Step::Command);
                     m.cmd.next(inp)?;
-                    let code = sym(inp, &m.cmd_codes[m.cmd.cur as usize])? as usize;
+                    let code = gsym(inp, &m.cmd_codes, m.cmd.cur as usize)? as usize;
                     let (ib, cb) = CMD_GROUP[code >> 6];
                     let ic = ib as usize + ((code >> 3) & 7);
                     let cc = cb as usize + (code & 7);
@@ -898,6 +948,43 @@ impl<R: Read> BrotliReader<R> {
                 }
                 Step::Insert { mut left, copy, implicit } => {
                     let stop = end.min(win.buf.len() - WORD_MAX);
+                    // the fast way: literals one after another while the input is plentiful (each
+                    // refill is a whole load; a literal takes at most 15 bits, so none runs short),
+                    // the block type lasts and there is room: no step boundaries, the context's two
+                    // bytes kept at hand, the block's map looked up once
+                    if left > 0 && m.lit.left > 0 && win.len < stop && inp.has(STEP_IN) {
+                        if careful.is_some() {
+                            *careful = None;
+                            inp.release();
+                        }
+                        let t = m.lit.cur as usize;
+                        let [lut1, lut2] = &MODE_LUT[m.modes[t] as usize & 3];
+                        let map: &[u8; 64] = m.lit_map[64 * t..64 * t + 64].try_into().unwrap();
+                        let total = win.origin + win.len as u64;
+                        let mut p1 = if total >= 1 { win.back(1) } else { 0 };
+                        let mut p2 = if total >= 2 { win.back(2) } else { 0 };
+                        let n = (left as usize).min(m.lit.left as usize).min(stop - win.len);
+                        let (at, mut k) = (win.len, 0);
+                        while k < n {
+                            if inp.nbits < 15 {
+                                if !inp.has(8) {
+                                    break;
+                                }
+                                inp.refill_fast();
+                            }
+                            let tree = map[(lut1[p1 as usize] | lut2[p2 as usize]) as usize & 63] as usize;
+                            let (s, l) = m.lit_codes.decode_known(tree, inp.bitbuf);
+                            inp.consume_known(l);
+                            win.buf[at + k] = s as u8;
+                            p2 = p1;
+                            p1 = s as u8;
+                            k += 1;
+                        }
+                        win.len += k;
+                        left -= k as u32;
+                        *meta_left -= k as u32;
+                        m.lit.left -= k as u32;
+                    }
                     while left > 0 {
                         if win.len >= stop {
                             *step = Step::Insert { left, copy, implicit };
@@ -913,7 +1000,7 @@ impl<R: Read> BrotliReader<R> {
                         let p1 = if total >= 1 { win.back(1) } else { 0 };
                         let p2 = if total >= 2 { win.back(2) } else { 0 };
                         let tree = m.lit_map[64 * t + context(m.modes[t], p1, p2)] as usize;
-                        let b = sym(inp, &m.lit_codes[tree])?;
+                        let b = gsym(inp, &m.lit_codes, tree)?;
                         win.buf[win.len] = b as u8;
                         win.len += 1;
                         left -= 1;
@@ -925,65 +1012,7 @@ impl<R: Read> BrotliReader<R> {
                     }
                     // the distance
                     boundary!(Step::Insert { left: 0, copy, implicit });
-                    let dcode = if implicit {
-                        0
-                    } else {
-                        m.dist.next(inp)?;
-                        let ctx = (copy.min(5) - 2) as usize;
-                        let tree = m.dist_map[4 * m.dist.cur as usize + ctx] as usize;
-                        sym(inp, &m.dist_codes[tree])?
-                    };
-                    let distance: u64 = if dcode < 16 {
-                        let d = ring[SHORT_RING[dcode as usize]] as i64 + SHORT_ADD[dcode as usize];
-                        if d <= 0 {
-                            return bad("a distance of zero or less");
-                        }
-                        d as u64
-                    } else if dcode < 16 + m.ndirect {
-                        (dcode - 15) as u64
-                    } else {
-                        let x = dcode - m.ndirect - 16;
-                        let nbits = 1 + (x >> (m.npostfix + 1));
-                        let hcode = x >> m.npostfix;
-                        let lcode = x & ((1 << m.npostfix) - 1);
-                        let offset = ((2 + (hcode & 1) as u64) << nbits) - 4;
-                        ((offset + inp.get(nbits)? as u64) << m.npostfix) + lcode as u64 + m.ndirect as u64 + 1
-                    };
-                    let total = win.origin + win.len as u64;
-                    let max = (*window as u64).min(total);
-                    if distance > max {
-                        // a word of the static dictionary (8)
-                        let len = copy as usize;
-                        if !(4..=24).contains(&len) {
-                            return bad("a dictionary word of a length it does not have");
-                        }
-                        let id = distance - max - 1;
-                        let nb = NDBITS[len] as u32;
-                        let index = (id & ((1 << nb) - 1)) as usize;
-                        let t = (id >> nb) as usize;
-                        if t >= TRANSFORMS.len() {
-                            return bad("a dictionary word with no such transform");
-                        }
-                        let off = DOFFSET[len] as usize + index * len;
-                        let n = transform(&mut win.buf[win.len..], &DICTIONARY[off..off + len], t);
-                        if n as u32 > *meta_left {
-                            return bad("a dictionary word past the meta-block's end");
-                        }
-                        if limited && win.len + n > end {
-                            return Err(Error::TooBig);
-                        }
-                        win.len += n;
-                        *meta_left -= n as u32;
-                        *step = Step::Command;
-                    } else {
-                        if dcode != 0 {
-                            *ring = [distance as u32, ring[0], ring[1], ring[2]];
-                        }
-                        if copy > *meta_left {
-                            return bad("a copy past the meta-block's end");
-                        }
-                        *step = Step::Copy { left: copy, distance: distance as usize };
-                    }
+                    *step = distance_step(inp, m, ring, win, meta_left, *window, end, limited, copy, implicit)?;
                 }
                 Step::Copy { left, distance } => {
                     let n = (left as usize).min(end.saturating_sub(win.len));
@@ -1000,6 +1029,73 @@ impl<R: Read> BrotliReader<R> {
                 }
             }
         }
+    }
+}
+
+/// A command's distance (after its literals) and what it makes: a word of the static dictionary
+/// written (then the next step is a command), or the copy to make. The input must hold the
+/// distance (a step's worth, `STEP_IN`).
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn distance_step<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4], win: &mut Window, meta_left: &mut u32, window: usize, end: usize, limited: bool, copy: u32, implicit: bool) -> Result<Step, Error> {
+    let dcode = if implicit {
+        0
+    } else {
+        m.dist.next(inp)?;
+        let ctx = (copy.min(5) - 2) as usize;
+        let tree = m.dist_map[4 * m.dist.cur as usize + ctx] as usize;
+        gsym(inp, &m.dist_codes, tree)?
+    };
+    let distance: u64 = if dcode < 16 {
+        let d = ring[SHORT_RING[dcode as usize]] as i64 + SHORT_ADD[dcode as usize];
+        if d <= 0 {
+            return bad("a distance of zero or less");
+        }
+        d as u64
+    } else if dcode < 16 + m.ndirect {
+        (dcode - 15) as u64
+    } else {
+        let x = dcode - m.ndirect - 16;
+        let nbits = 1 + (x >> (m.npostfix + 1));
+        let hcode = x >> m.npostfix;
+        let lcode = x & ((1 << m.npostfix) - 1);
+        let offset = ((2 + (hcode & 1) as u64) << nbits) - 4;
+        ((offset + inp.get(nbits)? as u64) << m.npostfix) + lcode as u64 + m.ndirect as u64 + 1
+    };
+    let total = win.origin + win.len as u64;
+    let max = (window as u64).min(total);
+    if distance > max {
+        // a word of the static dictionary (8)
+        let len = copy as usize;
+        if !(4..=24).contains(&len) {
+            return bad("a dictionary word of a length it does not have");
+        }
+        let id = distance - max - 1;
+        let nb = NDBITS[len] as u32;
+        let index = (id & ((1 << nb) - 1)) as usize;
+        let t = (id >> nb) as usize;
+        if t >= TRANSFORMS.len() {
+            return bad("a dictionary word with no such transform");
+        }
+        let off = DOFFSET[len] as usize + index * len;
+        let n = transform(&mut win.buf[win.len..], &DICTIONARY[off..off + len], t);
+        if n as u32 > *meta_left {
+            return bad("a dictionary word past the meta-block's end");
+        }
+        if limited && win.len + n > end {
+            return Err(Error::TooBig);
+        }
+        win.len += n;
+        *meta_left -= n as u32;
+        Ok(Step::Command)
+    } else {
+        if dcode != 0 {
+            *ring = [distance as u32, ring[0], ring[1], ring[2]];
+        }
+        if copy > *meta_left {
+            return bad("a copy past the meta-block's end");
+        }
+        Ok(Step::Copy { left: copy, distance: distance as usize })
     }
 }
 

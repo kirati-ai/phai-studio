@@ -127,6 +127,82 @@ impl<'a> Back<'a> {
     }
 }
 
+/// [`Back`] for the sequences, where it is read most: the bits in a word loaded from the stream
+/// (`c`, its highest bit the next to read after the `used` before it), loaded again from where
+/// reading has got to (`reload`), so a read is two shifts. Reading past the stream's start gives
+/// what `remaining` says is less than nothing, as `Back`'s `pos`.
+struct Rev<'a> {
+    d: &'a [u8],
+    /// Where `c` was loaded from (its lowest byte).
+    ptr: usize,
+    c: u64,
+    used: u32,
+}
+
+impl<'a> Rev<'a> {
+    fn new(d: &'a [u8]) -> Result<Rev<'a>, Error> {
+        let Some(&last) = d.last() else { return bad("an empty bitstream") };
+        if last == 0 {
+            return bad("a bitstream without its end mark");
+        }
+        // the end mark and the zeros above it are used
+        let mark = last.leading_zeros() + 1;
+        if d.len() >= 8 {
+            let ptr = d.len() - 8;
+            Ok(Rev { d, ptr, c: u64::from_le_bytes(d[ptr..].try_into().unwrap()), used: mark })
+        } else {
+            // a short stream: its bytes at the bottom of the word, the empty bytes above them
+            // counted as used
+            let mut c = 0u64;
+            for (i, &x) in d.iter().enumerate() {
+                c |= (x as u64) << (8 * i);
+            }
+            Ok(Rev { d, ptr: 0, c, used: mark + 8 * (8 - d.len() as u32) })
+        }
+    }
+
+    /// Bits not read yet (below zero: read past the start).
+    #[inline(always)]
+    fn remaining(&self) -> isize {
+        (self.ptr * 8) as isize + 64 - self.used as isize
+    }
+
+    /// At least 57 bits ready, or all the stream has left.
+    #[inline(always)]
+    fn reload(&mut self) {
+        if self.used > 64 {
+            return;
+        }
+        if self.ptr >= 8 {
+            self.ptr -= (self.used >> 3) as usize;
+            self.used &= 7;
+        } else if self.ptr > 0 {
+            let n = ((self.used >> 3) as usize).min(self.ptr);
+            self.ptr -= n;
+            self.used -= 8 * n as u32;
+        } else {
+            return;
+        }
+        self.c = u64::from_le_bytes(self.d[self.ptr..self.ptr + 8].try_into().unwrap());
+    }
+
+    /// The next `n` (at most 56, and no more than `reload` made ready) bits, the first read the
+    /// highest.
+    #[inline(always)]
+    fn read(&mut self, n: u32) -> u64 {
+        let v = self.peek(n);
+        self.used += n;
+        v
+    }
+
+    /// `read` without moving on: past the stream's start come zeros (the last code of a stream may
+    /// be shorter than the bits looked at).
+    #[inline(always)]
+    fn peek(&self, n: u32) -> u64 {
+        ((self.c << (self.used & 63)) >> 1) >> ((63 - n) & 63)
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Cell {
     sym: u8,
@@ -267,6 +343,12 @@ impl Fse {
         let c = self.cells[state];
         c.base as usize + b.read(c.nbits as u32) as usize
     }
+
+    #[inline(always)]
+    fn next(&self, state: usize, b: &mut Rev) -> usize {
+        let c = self.cells[state];
+        c.base as usize + b.read(c.nbits as u32) as usize
+    }
 }
 
 /// A Huffman table for literals (4.2.1): `bits` bits looked up at once.
@@ -356,13 +438,24 @@ impl Huf {
 
     /// One stream (4.2.2) into `out`, every bit of it used.
     fn stream(&self, data: &[u8], out: &mut [u8]) -> Result<(), Error> {
-        let mut b = Back::new(data)?;
-        for o in out.iter_mut() {
+        let mut b = Rev::new(data)?;
+        // a code is at most 11 bits: four after each load
+        let (chunks, rest) = out.as_chunks_mut::<4>();
+        for c in chunks {
+            b.reload();
+            for o in c {
+                let e = self.table[b.peek(self.bits) as usize];
+                *o = (e >> 8) as u8;
+                b.used += (e & 0xff) as u32;
+            }
+        }
+        for o in rest {
+            b.reload();
             let e = self.table[b.peek(self.bits) as usize];
             *o = (e >> 8) as u8;
-            b.pos -= (e & 0xff) as isize;
+            b.used += (e & 0xff) as u32;
         }
-        if b.pos != 0 {
+        if b.remaining() != 0 {
             return bad("a literals stream whose bits are not all used");
         }
         Ok(())
@@ -814,10 +907,11 @@ impl<R: Read> ZstdReader<R> {
         let (Some(ll), Some(of), Some(ml)) = (self.ll.as_ref(), self.of.as_ref(), self.ml.as_ref()) else {
             return bad("a sequences table missing");
         };
-        let mut b = Back::new(data.get(p..).ok_or(SHORT)?)?;
-        let mut ls = ll.init(&mut b);
-        let mut os = of.init(&mut b);
-        let mut ms = ml.init(&mut b);
+        let mut b = Rev::new(data.get(p..).ok_or(SHORT)?)?;
+        // the three states: at most 9 + 8 + 9 bits
+        let mut ls = b.read(ll.log) as usize;
+        let mut os = b.read(of.log) as usize;
+        let mut ms = b.read(ml.log) as usize;
         let frame_before = self.win.total() - self.frame_start;
         let window = self.window;
         let lits = &self.lits;
@@ -833,8 +927,11 @@ impl<R: Read> ZstdReader<R> {
             if ofc > 31 {
                 return bad("an offset code over 31");
             }
+            // at most 31 + 16 bits, then 16 + 26 (the next states): a load before each
+            b.reload();
             let of_value = (1u64 << ofc) + b.read(ofc);
             let mlen = (ML_BASE[mlc] as u64 + b.read(ML_BITS[mlc] as u32)) as usize;
+            b.reload();
             let llen = (LL_BASE[llc] as u64 + b.read(LL_BITS[llc] as u32)) as usize;
             let offset = if of_value > 3 {
                 let x = of_value - 3;
@@ -864,11 +961,11 @@ impl<R: Read> ZstdReader<R> {
                 }
             };
             if i + 1 < nseq {
-                ls = ll.update(ls, &mut b);
-                ms = ml.update(ms, &mut b);
-                os = of.update(os, &mut b);
+                ls = ll.next(ls, &mut b);
+                ms = ml.next(ms, &mut b);
+                os = of.next(os, &mut b);
             }
-            if b.pos < 0 {
+            if b.remaining() < 0 {
                 return bad("the sequences run past their bits");
             }
             if lit + llen > lits.len() {
@@ -894,7 +991,7 @@ impl<R: Read> ZstdReader<R> {
             copy_match_ring(buf, ring, o, offset as usize, mlen);
             o += mlen;
         }
-        if b.pos != 0 {
+        if b.remaining() != 0 {
             return bad("the sequences' bits are not all used");
         }
         let rest = lits.len() - lit;
