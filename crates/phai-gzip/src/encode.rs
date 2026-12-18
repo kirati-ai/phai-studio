@@ -1,10 +1,12 @@
 //! Compressing as the input arrives, in pieces the caller pushes: a page's `CompressionStream`
 //! (Compression Streams Standard), whose chunks come one by one and whose output is handed on as it
 //! is ready. [`PushEncoder`] wraps the streaming [`Deflater`] in the format asked for: gzip
-//! (RFC 1952, one member), zlib (RFC 1950) or raw DEFLATE (RFC 1951). Memory is the Deflater's
-//! (at most about 512 KiB of input, growing with it, and 256 KiB of tables), whatever the length.
+//! (RFC 1952, one member), zlib (RFC 1950) or raw DEFLATE (RFC 1951); or the [`BrotliEncoder`]
+//! (RFC 7932). Memory is the Deflater's (at most about 512 KiB of input, growing with it, and 256
+//! KiB of tables), or the Brotli encoder's (its 4 MiB window twice, a 256 KiB meta-block and at
+//! most 2 MiB of tables), whatever the length.
 
-use super::{Crc32, Deflater, Error, StreamFormat};
+use super::{BrotliEncoder, Crc32, Deflater, Error, StreamFormat};
 use super::zlib::{zlib_header, Adler32};
 
 /// One stream of one format, compressed in pieces.
@@ -12,6 +14,7 @@ pub struct PushEncoder {
     format: StreamFormat,
     level: u32,
     deflater: Deflater,
+    brotli: Option<Box<BrotliEncoder>>,
     crc: Crc32,
     adler: Adler32,
     /// Input bytes taken (gzip's ISIZE is this modulo 2^32).
@@ -21,14 +24,15 @@ pub struct PushEncoder {
 }
 
 impl PushEncoder {
-    /// An encoder for `format` at `level` (0 stored ... 9 smallest; 6 is the default). Brotli has
-    /// no encoder here: `Error::Bad`.
+    /// An encoder for `format` at `level`: for DEFLATE's formats 0 stored ... 9 smallest (6 is
+    /// the default); for Brotli its quality, 0 ... 11 (5 as streams usually take).
     pub fn new(format: StreamFormat, level: u32) -> Result<PushEncoder, Error> {
-        if format == StreamFormat::Brotli {
-            return Err(Error::Bad("no Brotli encoder"));
-        }
-        let level = level.min(9);
-        Ok(PushEncoder { format, level, deflater: Deflater::new(level), crc: Crc32::new(), adler: Adler32::new(), size: 0, started: false })
+        let (level, deflater, brotli) = if format == StreamFormat::Brotli {
+            (level.min(11), Deflater::new(0), Some(Box::new(BrotliEncoder::new(level))))
+        } else {
+            (level.min(9), Deflater::new(level.min(9)), None)
+        };
+        Ok(PushEncoder { format, level, deflater, brotli, crc: Crc32::new(), adler: Adler32::new(), size: 0, started: false })
     }
 
     fn start(&mut self, out: &mut Vec<u8>) {
@@ -57,7 +61,10 @@ impl PushEncoder {
             _ => {}
         }
         self.size += data.len() as u64;
-        self.deflater.write(data, out);
+        match &mut self.brotli {
+            Some(b) => b.write(data, out),
+            None => self.deflater.write(data, out),
+        }
     }
 
     /// Input bytes taken so far.
@@ -68,7 +75,10 @@ impl PushEncoder {
     /// The end of the input: the rest of the stream and its trailer appended to `out`.
     pub fn finish(mut self, out: &mut Vec<u8>) {
         self.start(out);
-        self.deflater.finish(out);
+        match self.brotli.take() {
+            Some(b) => b.finish(out),
+            None => self.deflater.finish(out),
+        }
         match self.format {
             StreamFormat::Gzip => {
                 out.extend_from_slice(&self.crc.value().to_le_bytes());

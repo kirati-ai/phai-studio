@@ -98,7 +98,7 @@ fn the_headers_and_trailers() {
     assert_eq!(z[0], 0x78);
     assert_eq!((u16::from(z[0]) << 8 | u16::from(z[1])) % 31, 0);
     assert_eq!(&z[z.len() - 4..], &phai_gzip::adler32(b"abc").to_be_bytes());
-    assert!(PushEncoder::new(StreamFormat::Brotli, 6).is_err());
+    assert!(PushEncoder::new(StreamFormat::Brotli, 6).is_ok());
 }
 
 #[test]

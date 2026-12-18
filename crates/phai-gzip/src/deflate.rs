@@ -131,6 +131,36 @@ impl Writer {
         }
     }
 
+    /// The whole bytes written so far moved to the end of `out` (the bits of a byte not yet whole
+    /// stay).
+    pub(crate) fn drain_into(&mut self, out: &mut Vec<u8>) {
+        while self.bits >= 8 {
+            self.out.push(self.bit as u8);
+            self.bit >>= 8;
+            self.bits -= 8;
+        }
+        out.append(&mut self.out);
+    }
+
+    /// Zero bits to the next byte boundary.
+    pub(crate) fn pad(&mut self) {
+        self.put(0, (8 - self.bits % 8) % 8);
+    }
+
+    /// Every bit `other` holds, after this writer's.
+    pub(crate) fn append(&mut self, other: &Writer) {
+        let (chunks, rest) = other.out.as_chunks::<4>();
+        for c in chunks {
+            self.put(u32::from_le_bytes(*c), 32);
+        }
+        for &b in rest {
+            self.put(b as u32, 8);
+        }
+        if other.bits > 0 {
+            self.put((other.bit & ((1u64 << other.bits) - 1)) as u32, other.bits);
+        }
+    }
+
     pub(crate) fn finish(mut self) -> Vec<u8> {
         while self.bits > 0 {
             self.out.push(self.bit as u8);
@@ -147,9 +177,13 @@ impl Writer {
 /// get length 1 (the one counted and a neighbour), so every code a block writes is complete: some
 /// readers refuse an incomplete one.
 pub(crate) fn code_lengths(freq: &[u32], limit: u32, lens: &mut [u8]) {
+    code_lengths_in::<288, 576>(freq, limit, lens)
+}
+
+/// [`code_lengths`] for alphabets of up to `MAXN` symbols (Brotli's commands have 704).
+pub(crate) fn code_lengths_in<const MAXN: usize, const MAXN2: usize>(freq: &[u32], limit: u32, lens: &mut [u8]) {
     // every list on the stack: a block asks for three codes, and a small stream is mostly blocks'
     // fixed costs (no allocation here)
-    const MAXN: usize = 288;
     const MAXL: usize = 15;
     assert!(freq.len() <= MAXN && (1..=MAXL as u32).contains(&limit));
     lens.fill(0);
@@ -186,9 +220,9 @@ pub(crate) fn code_lengths(freq: &[u32], limit: u32, lens: &mut [u8]) {
     }
     // the lists, from the deepest level up: which items are leaves (true) or packages (false); a
     // list holds the n leaves and at most n - 1 packages
-    let mut kinds = [[false; 2 * MAXN]; MAXL];
+    let mut kinds = [[false; MAXN2]; MAXL];
     kinds[0][..n].fill(true);
-    let (mut weights, mut merged) = ([0u64; 2 * MAXN], [0u64; 2 * MAXN]);
+    let (mut weights, mut merged) = ([0u64; MAXN2], [0u64; MAXN2]);
     for (w, l) in weights.iter_mut().zip(leaves.iter()) {
         *w = l.0;
     }
@@ -275,7 +309,7 @@ fn huffman_depths(a: &mut [u64]) {
 }
 
 /// Canonical codes (3.2.2) from lengths, each reversed for the low-bit-first stream.
-fn codes_of(lens: &[u8], out: &mut [(u16, u8)]) {
+pub(crate) fn codes_of(lens: &[u8], out: &mut [(u16, u8)]) {
     let mut count = [0u16; 16];
     for &l in lens {
         count[l as usize] += 1;

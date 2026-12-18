@@ -6,8 +6,9 @@
 //! each stored, with the fixed codes or with codes of its own, whichever is smallest; [`Crc32`] sums
 //! in pieces; [`gunzip`] / [`gzip`] add the gzip member around them (header, CRC-32, length), and
 //! [`zlib`] / [`unzlib`] the zlib wrapper (Adler-32). Updates (docs/update-format.md) are gzip
-//! files; PNG, ZIP (Phai Office) and apk use the same code. [`PushEncoder`] writes gzip, zlib or
-//! raw DEFLATE from pieces pushed one by one (a page's `CompressionStream`).
+//! files; PNG, ZIP (Phai Office) and apk use the same code. [`BrotliEncoder`] and [`brotli_level`]
+//! write Brotli (qualities 0-11, the window 2^10 to 2^24). [`PushEncoder`] writes gzip, zlib, raw
+//! DEFLATE or Brotli from pieces pushed one by one (a page's `CompressionStream`).
 //!
 //! The readers are streams: [`GzipReader`], [`ZlibReader`], [`BrotliReader`] and [`ZstdReader`]
 //! read from any `Read` (an HTTP body as it arrives, in pieces of any size) and are a `Read`
@@ -36,7 +37,7 @@ mod xxhash;
 mod zlib;
 mod zstd;
 
-pub use brotli::{unbrotli, BrotliReader};
+pub use brotli::{brotli_level, unbrotli, BrotliEncoder, BrotliReader};
 pub use coding::{decoder, Coding};
 pub use deflate::{deflate_level, Deflater};
 pub use encode::PushEncoder;

@@ -9,6 +9,9 @@
 //! largest, grown only as output comes), the 64 KiB input buffer, and one meta-block's prefix codes.
 //! Broken data is an `Error`, never a panic; a limit given by the caller stops a bomb.
 
+mod encode;
+
+pub use encode::{brotli_level, BrotliEncoder};
 use super::huffman::{HuffGroup, Huffman, Lengths};
 use super::inflate::{would_block, Checkpoint, Input};
 use super::window::{copy_match_ring, Window};
@@ -20,7 +23,7 @@ use std::io::{self, Read};
 pub(crate) static DICTIONARY: &[u8; 122_784] = include_bytes!("dictionary.bin");
 
 /// Appendix A: log2 of how many words there are of each length (4 to 24).
-const NDBITS: [u8; 25] = [0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5];
+pub(super) const NDBITS: [u8; 25] = [0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5];
 
 const fn dict_offsets() -> [u32; 26] {
     let mut o = [0u32; 26];
@@ -64,6 +67,12 @@ const OF7: Kind = Kind::OmitFirst(7);
 const OF9: Kind = Kind::OmitFirst(9);
 
 /// Appendix B: the 121 word transforms (prefix, transform, suffix).
+/// The transform that only leaves off the last `n` bytes of a word (no prefix, no suffix; 1-9),
+/// for the encoder.
+pub(super) fn omit_last(n: usize) -> Option<usize> {
+    TRANSFORMS.iter().position(|(p, k, s)| p.is_empty() && s.is_empty() && matches!(*k, Kind::OmitLast(m) if m as usize == n))
+}
+
 static TRANSFORMS: [(&[u8], Kind, &[u8]); 121] = [
     (b"", ID, b""), // 0
     (b"", ID, b" "), // 1
@@ -265,7 +274,7 @@ const fn mode_luts() -> [[[u8; 256]; 2]; 4] {
     }
     t
 }
-static MODE_LUT: [[[u8; 256]; 2]; 4] = mode_luts();
+pub(super) static MODE_LUT: [[[u8; 256]; 2]; 4] = mode_luts();
 
 #[inline(always)]
 fn context(mode: u8, p1: u8, p2: u8) -> usize {
@@ -278,26 +287,26 @@ fn context(mode: u8, p1: u8, p2: u8) -> usize {
 }
 
 // 5: insert and copy lengths
-const INS_BASE: [u32; 24] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594];
-const INS_EXTRA: [u8; 24] = [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24];
-const COPY_BASE: [u32; 24] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118];
-const COPY_EXTRA: [u8; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24];
+pub(super) const INS_BASE: [u32; 24] = [0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594];
+pub(super) const INS_EXTRA: [u8; 24] = [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24];
+pub(super) const COPY_BASE: [u32; 24] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118];
+pub(super) const COPY_EXTRA: [u8; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24];
 /// For each 64 command codes: (first insert code, first copy code).
-const CMD_GROUP: [(u8, u8); 11] = [(0, 0), (0, 8), (0, 0), (0, 8), (8, 0), (8, 8), (0, 16), (16, 0), (8, 16), (16, 8), (16, 16)];
+pub(super) const CMD_GROUP: [(u8, u8); 11] = [(0, 0), (0, 8), (0, 0), (0, 8), (8, 0), (8, 8), (0, 16), (16, 0), (8, 16), (16, 8), (16, 16)];
 
 // 6: block counts
 const BLOCK_BASE: [u32; 26] = [1, 5, 9, 13, 17, 25, 33, 41, 49, 65, 81, 97, 113, 145, 177, 209, 241, 305, 369, 497, 753, 1265, 2289, 4337, 8433, 16625];
 const BLOCK_EXTRA: [u8; 26] = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 24];
 
 // 4: the short distance codes (which of the last distances, and what is added to it)
-const SHORT_RING: [usize; 16] = [0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1];
-const SHORT_ADD: [i64; 16] = [0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3];
+pub(super) const SHORT_RING: [usize; 16] = [0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1];
+pub(super) const SHORT_ADD: [i64; 16] = [0, 0, 0, 0, -1, 1, -2, 2, -3, 3, -1, 1, -2, 2, -3, 3];
 
 /// 3.5: the order the code length code lengths come in.
-const CL_ORDER: [usize; 18] = [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+pub(super) const CL_ORDER: [usize; 18] = [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 /// 3.5: the fixed code of the code length code lengths, by the next 4 bits: (length of the code
 /// length code, bits it takes). Its canonical codes are 0:00 3:01 4:10 2:110 1:1110 5:1111.
-const CL_FIXED: [(u8, u8); 16] = [(0, 2), (4, 2), (3, 2), (2, 3), (0, 2), (4, 2), (3, 2), (1, 4), (0, 2), (4, 2), (3, 2), (2, 3), (0, 2), (4, 2), (3, 2), (5, 4)];
+pub(super) const CL_FIXED: [(u8, u8); 16] = [(0, 2), (4, 2), (3, 2), (2, 3), (0, 2), (4, 2), (3, 2), (1, 4), (0, 2), (4, 2), (3, 2), (2, 3), (0, 2), (4, 2), (3, 2), (5, 4)];
 
 fn bad<T>(why: &'static str) -> Result<T, Error> {
     Err(Error::Bad(why))

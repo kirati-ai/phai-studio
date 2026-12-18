@@ -1,10 +1,8 @@
 [package]
 name = "phai-gzip"
-description = "Phai's compression from the RFCs: DEFLATE (1951), zlib (1950), gzip (1952) both ways; Brotli (7932) and Zstandard (8878) decoded; every reader a stream with a limit. Moved from phai-os on 2026-12-16 (as phai-icon on 2026-12-04) so Studio's crates share it; Phai OS and Phai Browser read it by path."
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
-authors.workspace = true
-license-file.workspace = true
+description = "Phai's compression from the RFCs: DEFLATE (1951), zlib (1950), gzip (1952) and Brotli (7932) both ways; Zstandard (8878) decoded; every reader a stream with a limit. Moved from phai-os on 2026-12-16 (as phai-icon on 2026-12-04) so Studio's crates share it; Phai OS and Phai Browser read it by path."
+version = "0.1.0"
+edition = "2021"
+publish = false
 
 [dependencies]
