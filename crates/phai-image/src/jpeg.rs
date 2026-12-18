@@ -880,8 +880,6 @@ idct_1d!(idct_1d_i64, i64);
 mod tests {
     use super::*;
 
-    /// The i32 pass gives what the i64 one gives for every input within I32_SAFE, the corners
-    /// (where a linear transform is largest) and random values alike.
     #[test]
     fn spread_half_is_the_table_s_sums() {
         // every width against plane rows as wide as the picture's MCUs make them, and narrower
@@ -910,6 +908,8 @@ mod tests {
         }
     }
 
+    /// The i32 pass gives what the i64 one gives for every input within I32_SAFE, the corners
+    /// (where a linear transform is largest) and random values alike.
     #[test]
     fn idct_i32_is_the_i64_one_within_its_range() {
         let mut seed = 0x9E37_79B9_7F4A_7C15u64;
