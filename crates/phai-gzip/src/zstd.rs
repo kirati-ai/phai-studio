@@ -630,7 +630,9 @@ impl<R: Read> ZstdReader<R> {
             }
             _ => return bad("block type 3"),
         };
-        self.hash.update(&self.win.buf[at..at + n]);
+        if self.checksum {
+            self.hash.update(&self.win.buf[at..at + n]);
+        }
         self.win.len += n;
         if let Some(c) = self.content_size {
             if self.win.total() - self.frame_start > c {

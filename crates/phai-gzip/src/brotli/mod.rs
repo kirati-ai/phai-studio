@@ -248,7 +248,6 @@ const fn luts() -> [[u8; 256]; 3] {
 }
 static LUT: [[u8; 256]; 3] = luts();
 
-#[inline]
 #[inline(always)]
 fn context(mode: u8, p1: u8, p2: u8) -> usize {
     (match mode {
