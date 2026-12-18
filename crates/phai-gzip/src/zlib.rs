@@ -178,9 +178,22 @@ impl<R: Read> ZlibReader<R> {
         z
     }
 
+    /// Raw DEFLATE (RFC 1951) with no wrapper and no check: the Compression Streams' "deflate-raw".
+    pub fn raw(src: R, limit: u64) -> ZlibReader<R> {
+        let mut z = ZlibReader::with_limit(src, limit);
+        z.raw = true;
+        z.state = ZState::Body;
+        z
+    }
+
     /// True when the stream and its check have been read and everything handed out.
     pub fn is_done(&self) -> bool {
         self.state == ZState::Done
+    }
+
+    /// How many bytes of the source the stream used (after its end: exactly its length).
+    pub fn bytes_used(&self) -> u64 {
+        self.inf.bytes_used()
     }
 
     /// How many bytes have been decoded.
@@ -327,6 +340,8 @@ pub struct GzipReader<R> {
     state: GState,
     crc: Crc32,
     member_out: u64,
+    /// One member only: the end comes right after it, and what follows is not read.
+    single: bool,
     /// The member header's flags, and the CRC of the header so far (for FHCRC).
     flg: u8,
     hcrc: Crc32,
@@ -340,7 +355,20 @@ impl<R: Read> GzipReader<R> {
 
     /// As `new`, but more than `limit` bytes of output is `Error::TooBig`.
     pub fn with_limit(src: R, limit: u64) -> GzipReader<R> {
-        GzipReader { inf: InflateReader::with_limit(src, limit), state: GState::Header, crc: Crc32::new(), member_out: 0, flg: 0, hcrc: Crc32::new(), failed: None }
+        GzipReader { inf: InflateReader::with_limit(src, limit), state: GState::Header, crc: Crc32::new(), member_out: 0, single: false, flg: 0, hcrc: Crc32::new(), failed: None }
+    }
+
+    /// One gzip member and nothing after it is read (the Compression Streams' "gzip": what follows
+    /// the member is the caller's to refuse).
+    pub fn single(src: R, limit: u64) -> GzipReader<R> {
+        let mut g = GzipReader::with_limit(src, limit);
+        g.single = true;
+        g
+    }
+
+    /// How many bytes of the source the stream used (after its end: exactly its length).
+    pub fn bytes_used(&self) -> u64 {
+        self.inf.bytes_used()
     }
 
     pub fn is_done(&self) -> bool {
@@ -476,6 +504,10 @@ impl<R: Read> GzipReader<R> {
                     if self.inf.pending().is_empty() && self.inf.inp.stalled {
                         return Ok(Fill::Starved);
                     }
+                }
+                GState::Between if self.single => {
+                    self.state = GState::Done;
+                    return Ok(Fill::End);
                 }
                 GState::Between => {
                     // another member, or the end (padding after the last member is ignored, as

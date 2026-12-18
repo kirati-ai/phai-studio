@@ -11,6 +11,11 @@
 //! whole stream read at once gives, byte for byte, error for error. Nothing is held back that can
 //! be decoded: a block ended by a flush comes out before the next piece arrives.
 //!
+//! [`PushDecoder::strict`] is the Compression Streams Standard's `DecompressionStream`: one stream
+//! of one format ("deflate" is zlib only, "deflate-raw" raw DEFLATE only, "gzip" one member), an
+//! empty input is a cut stream, and input after the stream's end (in the piece that ended it, or
+//! pushed later) is told by [`PushDecoder::trailing`] once the output before it has come out.
+//!
 //! Memory is the readers' own (their windows and a 64 KiB input buffer, which a step may grow up to
 //! 2 MiB while it waits for the rest of itself) and the pieces pushed and not yet taken: push one
 //! piece after each `NeedInput`, and that is one piece.
@@ -33,6 +38,44 @@ pub enum Pulled {
     End,
 }
 
+/// One format for [`PushDecoder::strict`]: the Compression Streams Standard's formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamFormat {
+    /// One gzip member (RFC 1952).
+    Gzip,
+    /// zlib (RFC 1950), never raw DEFLATE.
+    Zlib,
+    /// Raw DEFLATE (RFC 1951).
+    DeflateRaw,
+    /// Brotli (RFC 7932).
+    Brotli,
+}
+
+/// A reader under the decoder, and how much of its source it used (for the strict decoder).
+trait Source: Read + Send {
+    fn used(&self) -> Option<u64> {
+        None
+    }
+}
+impl<R: Read + Send> Source for Limited<R> {}
+impl<R: Read + Send> Source for GzipReader<R> {
+    fn used(&self) -> Option<u64> {
+        Some(self.bytes_used())
+    }
+}
+impl<R: Read + Send> Source for ZlibReader<R> {
+    fn used(&self) -> Option<u64> {
+        Some(self.bytes_used())
+    }
+}
+impl<R: Read + Send> Source for BrotliReader<R> {
+    fn used(&self) -> Option<u64> {
+        Some(self.bytes_used())
+    }
+}
+impl<R: Read + Send> Source for ZstdReader<R> {}
+impl Source for FeedReader {}
+
 /// The pieces pushed and not yet read.
 #[derive(Default)]
 struct Feed {
@@ -41,6 +84,8 @@ struct Feed {
     front: usize,
     /// Bytes in `pieces` not read yet.
     waiting: usize,
+    /// Bytes pushed in all.
+    pushed: u64,
     ended: bool,
 }
 
@@ -81,10 +126,13 @@ enum State {
 /// A body with its content codings undone, fed in pieces as they arrive (see the module's words).
 pub struct PushDecoder {
     feed: Arc<Mutex<Feed>>,
-    reader: Box<dyn Read + Send>,
+    reader: Box<dyn Source>,
     state: State,
     /// Some input has been pushed (an empty body is an empty body, whatever its coding says).
     any: bool,
+    /// One stream of one format (`strict`): empty is cut, input after the end is `trailing`.
+    strict: bool,
+    trailing: bool,
 }
 
 impl PushDecoder {
@@ -94,7 +142,7 @@ impl PushDecoder {
     /// [`Error::TooBig`]: a bomb stops there); Zstandard windows up to 8 MiB (RFC 9659).
     pub fn new(codings: &[Coding], limit: u64) -> PushDecoder {
         let feed = Arc::new(Mutex::new(Feed::default()));
-        let mut reader: Box<dyn Read + Send> = Box::new(FeedReader(feed.clone()));
+        let mut reader: Box<dyn Source> = Box::new(FeedReader(feed.clone()));
         let mut any = false;
         for &c in codings.iter().rev() {
             reader = match c {
@@ -109,7 +157,30 @@ impl PushDecoder {
         if !any {
             reader = Box::new(Limited::new(reader, limit));
         }
-        PushDecoder { feed, reader, state: State::Running, any: false }
+        PushDecoder { feed, reader, state: State::Running, any: false, strict: false, trailing: false }
+    }
+
+    /// A decoder for one stream of `format`, as the Compression Streams Standard's
+    /// `DecompressionStream` decodes: at most `limit` bytes out; no input at all is a stream cut
+    /// short (an error at `finish`); input after the stream's end is not decoded and makes
+    /// [`trailing`](PushDecoder::trailing) true.
+    pub fn strict(format: StreamFormat, limit: u64) -> PushDecoder {
+        let feed = Arc::new(Mutex::new(Feed::default()));
+        let src = FeedReader(feed.clone());
+        let reader: Box<dyn Source> = match format {
+            StreamFormat::Gzip => Box::new(GzipReader::single(src, limit)),
+            StreamFormat::Zlib => Box::new(ZlibReader::with_limit(src, limit)),
+            StreamFormat::DeflateRaw => Box::new(ZlibReader::raw(src, limit)),
+            StreamFormat::Brotli => Box::new(BrotliReader::with_limit(src, limit)),
+        };
+        PushDecoder { feed, reader, state: State::Running, any: false, strict: true, trailing: false }
+    }
+
+    /// True when input came after the stream's end (strict decoders only): the Compression Streams'
+    /// "the end of the compressed input has been reached, and the context has not fully consumed
+    /// chunk".
+    pub fn trailing(&self) -> bool {
+        self.trailing
     }
 
     fn feed(&self) -> std::sync::MutexGuard<'_, Feed> {
@@ -125,7 +196,13 @@ impl PushDecoder {
 
     /// As `push`, taking the piece as it is.
     pub fn push_vec(&mut self, piece: Vec<u8>) {
-        if piece.is_empty() || self.state != State::Running {
+        if piece.is_empty() {
+            return;
+        }
+        if self.state == State::Ended && self.strict {
+            self.trailing = true;
+        }
+        if self.state != State::Running {
             return;
         }
         let mut f = self.feed();
@@ -133,6 +210,7 @@ impl PushDecoder {
             return;
         }
         f.waiting += piece.len();
+        f.pushed += piece.len() as u64;
         f.pieces.push_back(piece);
         drop(f);
         self.any = true;
@@ -164,7 +242,7 @@ impl PushDecoder {
         if buf.is_empty() {
             return Ok(Pulled::Data(0));
         }
-        if !self.any {
+        if !self.any && !self.strict {
             // nothing has come: an empty body is empty, not a cut stream (HEAD, 204, 304)
             if self.feed().ended {
                 self.end();
@@ -174,6 +252,14 @@ impl PushDecoder {
         }
         match self.reader.read(buf) {
             Ok(0) => {
+                if self.strict {
+                    // what the stream did not use of what was pushed: input after its end
+                    let f = self.feed();
+                    let taken = f.pushed - f.waiting as u64;
+                    let after = f.waiting > 0 || self.reader.used().is_some_and(|u| u < taken);
+                    drop(f);
+                    self.trailing |= after;
+                }
                 self.end();
                 Ok(Pulled::End)
             }

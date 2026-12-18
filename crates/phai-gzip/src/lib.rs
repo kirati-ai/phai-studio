@@ -38,7 +38,7 @@ pub use brotli::{unbrotli, BrotliReader};
 pub use coding::{decoder, Coding};
 pub use deflate::{deflate_level, Deflater};
 pub use inflate::{inflate, InflateReader};
-pub use push::{PushDecoder, Pulled};
+pub use push::{PushDecoder, Pulled, StreamFormat};
 pub use xxhash::{xxh64, Xxh64};
 pub use zlib::{adler32, is_zlib_header, unzlib, zlib, zlib_level, Adler32, GzipReader, ZlibReader};
 pub use zstd::{unzstd, ZstdReader, DEFAULT_MAX_WINDOW};
