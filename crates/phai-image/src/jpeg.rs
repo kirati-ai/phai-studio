@@ -24,7 +24,7 @@ struct Huffman {
 }
 
 /// How many bits [`Huffman::fast`] looks up at once.
-const FAST_BITS: u32 = 9;
+const FAST_BITS: u32 = 11;
 
 impl Huffman {
     fn new(counts: &[u8; 16], values: Vec<u8>) -> Huffman {
@@ -152,15 +152,24 @@ impl Bits<'_> {
             self.n -= len as u32;
             return Ok(value);
         }
-        let mut code = self.bit() as i32;
+        // longer: the next 16 bits looked at once, the code's first l of them for l = 1, 2...
+        // (the same search as bit by bit, F.2.2.3)
+        if self.n < 16 {
+            self.fill();
+        }
+        let peek = (self.buf >> 48) as i32;
         let mut l = 1;
-        while l <= 16 && code > h.maxcode[l] {
-            code = code << 1 | self.bit() as i32;
+        while l <= 16 && peek >> (16 - l) > h.maxcode[l] {
             l += 1;
         }
         if l > 16 {
+            self.buf <<= 16;
+            self.n -= 16;
             return Err(Error::Bad("JPEG Huffman code"));
         }
+        let code = peek >> (16 - l);
+        self.buf <<= l;
+        self.n -= l as u32;
         let i = h.valptr[l] + code - h.mincode[l];
         h.values.get(i as usize).copied().ok_or(Error::Bad("JPEG Huffman value"))
     }
@@ -438,7 +447,7 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                                 let z = ZZ[k];
                                 if blk[z] != 0 {
                                     if bits.bit() == 1 && (blk[z] & p1) == 0 {
-                                        blk[z] += if blk[z] >= 0 { p1 } else { m1 };
+                                        blk[z] = blk[z].wrapping_add(if blk[z] >= 0 { p1 } else { m1 });
                                     }
                                 } else {
                                     if r == 0 {
@@ -458,7 +467,7 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
                         while k <= se {
                             let z = ZZ[k];
                             if blk[z] != 0 && bits.bit() == 1 && (blk[z] & p1) == 0 {
-                                blk[z] += if blk[z] >= 0 { p1 } else { m1 };
+                                blk[z] = blk[z].wrapping_add(if blk[z] >= 0 { p1 } else { m1 });
                             }
                             k += 1;
                         }
