@@ -119,15 +119,14 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 |---|---|---|---|
 | `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 43,807 of 44,709 | modules run; what fails is mostly source-phase and deferred imports (proposals) |
 | `built-ins/` | 37,683 of 47,468 | 47,056 of 47,481 | Temporal 9,252 of 9,252; Atomics 510 of 774: the rest needs `$262.agent` workers; 12 module runs of proposals (source phase, ShadowRealm) |
-| `intl402/` | 46 of 6,818 | 6,684 of 6,818 | Temporal 4,020 of 4,108: the 88 left are Umm al-Qura's table months |
+| `intl402/` | 46 of 6,818 | 6,772 of 6,818 | Temporal 4,108 of 4,108 |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,
 Segmenter 158/158, ListFormat 162/162, RelativeTimeFormat 160/160, DisplayNames 114/114,
 DurationFormat 220/220, Collator 128/130, Locale 358/382,
 DateTimeFormat 480/492, Intl 128/132,
 String 36/38, Date 24/24, Number 14/14, BigInt 22/22, Array 4/4, TypedArray 2/2.
-Temporal 4,020/4,108: every run that fails is an islamic-umalqura month that Saudi Arabia's
-published table sets apart from the arithmetic year.
+Temporal 4,108/4,108.
 
 What locales each part knows: NumberFormat every base language CLDR has (the 18 locales of
 gen_dates.py in full, the others without currency and unit names), RelativeTimeFormat and
@@ -178,8 +177,11 @@ each from its first day), coptic, ethiopic, ethioaa, persian (the 33-year arithm
 (astronomical: new moons by Meeus's series with its planetary terms, the sun's longitude by
 Bretagnon and Simon's 49 terms with aberration and nutation, ΔT by Espenak and Meeus; months
 from the winter solstice, the leap month the first with no major solar term; Beijing's local
-mean time before 1929, Seoul's zones by their dates). islamic-umalqura counts as islamic-civil
-until its table is in; islamic and islamic-rgsa raise RangeError, as ECMA-402 asks. Adding and
+mean time before 1929, Seoul's zones by their dates). islamic-umalqura takes its month lengths
+for AH 1300-1600 from ICU's table (`src/intl/data/umalqura.txt`, with its source, commit and
+licence; the one calendar not computed, as Umm al-Qura is published, not derived), and is
+islamic-civil outside them, where the table meets civil's years at both ends; islamic and
+islamic-rgsa raise RangeError, as ECMA-402 asks. Adding and
 subtracting follow NonISODateAdd and NonISODateUntil (a leap month a year lacks constrains to its
 common month or throws under reject); the counts start from estimates, so a 200-year difference
 in months is not walked month by month, and years past what the formulas bear throw at once. Rounding relative to a date takes the zone's real days (23 or 25

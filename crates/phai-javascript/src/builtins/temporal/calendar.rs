@@ -738,10 +738,75 @@ fn month_len(ly: &LunarYear, m: i64) -> i64 {
 
 // ---------------------------------------------------------------------------- Umm al-Qura
 
-/// Umm al-Qura's years: islamic-civil's arithmetic (the Umm al-Qura tables are not in this
-/// crate; Temporal falls back to islamic-civil outside them).
-fn umalqura_epoch() -> i64 {
-    ISLAMIC_EPOCH
+/// Umm al-Qura's month lengths for AH 1300 to 1600, from ICU (`src/intl/data/umalqura.txt`
+/// says where from); outside them the year is islamic-civil's, as Temporal asks.
+static UMALQURA_TXT: &str = include_str!("../../intl/data/umalqura.txt");
+pub const UMALQURA_FIRST: i64 = 1300;
+pub const UMALQURA_LAST: i64 = 1600;
+
+struct UmmAlQuraTable {
+    /// Each year's months as bits, Muharram the highest of 12; 1 is 30 days.
+    masks: Vec<u16>,
+    /// The R.D. day each year begins, and after the last the day AH 1601 begins.
+    starts: Vec<i64>,
+}
+
+fn umalqura() -> &'static UmmAlQuraTable {
+    static T: std::sync::OnceLock<UmmAlQuraTable> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let mut masks = Vec::with_capacity(301);
+        for line in UMALQURA_TXT.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let (y, m) = line.split_once(' ').expect("umalqura.txt: a year and its months");
+            assert_eq!(y.parse::<i64>().ok(), Some(UMALQURA_FIRST + masks.len() as i64), "umalqura.txt: years in order");
+            masks.push(u16::from_str_radix(m.trim(), 16).expect("umalqura.txt: months in hex") & 0xFFF);
+        }
+        assert_eq!(masks.len() as i64, UMALQURA_LAST - UMALQURA_FIRST + 1, "umalqura.txt: every year");
+        // AH 1300 begins on islamic-civil's 1 Muharram 1300; each year where the last ends.
+        let mut starts = vec![islamic_fixed(ISLAMIC_EPOCH, UMALQURA_FIRST, 1, 1)];
+        for &mask in &masks {
+            let len = 12 * 29 + i64::from(mask.count_ones());
+            starts.push(starts.last().unwrap() + len);
+        }
+        UmmAlQuraTable { masks, starts }
+    })
+}
+
+fn umalqura_in_table(y: i64) -> bool {
+    (UMALQURA_FIRST..=UMALQURA_LAST).contains(&y)
+}
+
+fn umalqura_month_len(y: i64, m: i64) -> i64 {
+    let mask = umalqura().masks[(y - UMALQURA_FIRST) as usize];
+    29 + i64::from((mask >> (12 - m)) & 1)
+}
+
+fn umalqura_fixed(y: i64, m: i64, d: i64) -> i64 {
+    if !umalqura_in_table(y) {
+        return islamic_fixed(ISLAMIC_EPOCH, y, m, d);
+    }
+    umalqura().starts[(y - UMALQURA_FIRST) as usize] + (1..m).map(|k| umalqura_month_len(y, k)).sum::<i64>() + d - 1
+}
+
+fn umalqura_from(r: i64) -> (i64, i64, i64) {
+    let t = umalqura();
+    if r < t.starts[0] || r >= *t.starts.last().unwrap() {
+        return islamic_from(ISLAMIC_EPOCH, r);
+    }
+    let i = t.starts.partition_point(|&s| s <= r) - 1;
+    let y = UMALQURA_FIRST + i as i64;
+    let mut left = r - t.starts[i];
+    let mut m = 1;
+    while m < 12 && left >= umalqura_month_len(y, m) {
+        left -= umalqura_month_len(y, m);
+        m += 1;
+    }
+    (y, m, left + 1)
+}
+
+/// The day Umm al-Qura's table begins and the day after it ends, as ISO dates (tests).
+pub fn umalqura_table_bounds() -> (IsoDate, IsoDate) {
+    let t = umalqura();
+    (iso_of_rd(t.starts[0]), iso_of_rd(*t.starts.last().unwrap()))
 }
 
 // ---------------------------------------------------------------------------- the interface
@@ -758,7 +823,7 @@ pub fn from_iso(cal: &str, d: &IsoDate) -> CalDate {
         Kind::Persian => persian_from(r),
         Kind::Indian => indian_from(r),
         Kind::Islamic(e) => islamic_from(e, r),
-        Kind::UmmAlQura => islamic_from(umalqura_epoch(), r),
+        Kind::UmmAlQura => umalqura_from(r),
         Kind::Hebrew => {
             let y = hebrew_year_of(r);
             let mut left = r - hebrew_new_year(y);
@@ -788,7 +853,7 @@ pub fn to_iso(cal: &str, y: i64, m: i64, d: i64) -> IsoDate {
         Kind::Persian => persian_fixed(y, m, d),
         Kind::Indian => indian_fixed(y, m, d),
         Kind::Islamic(e) => islamic_fixed(e, y, m, d),
-        Kind::UmmAlQura => islamic_fixed(umalqura_epoch(), y, m, d),
+        Kind::UmmAlQura => umalqura_fixed(y, m, d),
         Kind::Hebrew => {
             let months = hebrew_months(y);
             hebrew_new_year(y) + months.iter().take((m - 1) as usize).map(|x| x.0).sum::<i64>() + d - 1
@@ -837,6 +902,7 @@ pub fn days_in_month(cal: &str, y: i64, m: i64) -> i64 {
             }
         },
         Kind::Indian => indian_dim(y, m),
+        Kind::UmmAlQura if umalqura_in_table(y) => umalqura_month_len(y, m),
         Kind::Islamic(_) | Kind::UmmAlQura => {
             if m % 2 == 1 || (m == 12 && islamic_leap(y)) {
                 30
@@ -870,6 +936,7 @@ pub fn in_leap_year(cal: &str, y: i64) -> bool {
         Kind::Coptic(_, off) => (y - off).rem_euclid(4) == 3,
         Kind::Persian => persian_leap(y),
         Kind::Indian => super::core::is_leap(y + 78),
+        Kind::UmmAlQura if umalqura_in_table(y) => days_in_year(cal, y) == 355,
         Kind::Islamic(_) | Kind::UmmAlQura => islamic_leap(y),
         Kind::Hebrew => hebrew_leap(y),
         Kind::Chinese(_) => months_in_year(cal, y) == 13,
@@ -1216,6 +1283,34 @@ mod tests {
                 assert_eq!(month_code(cal, c.year, c.month), c.code);
                 r += 13;
             }
+        }
+    }
+
+    /// Every day of Umm al-Qura's table round-trips, the table meets islamic-civil at both
+    /// ends (1882-11-12 and 2174-11-26), and every month has 29 or 30 days.
+    #[test]
+    fn umalqura_table() {
+        let (first, after) = umalqura_table_bounds();
+        assert_eq!(first, IsoDate::new(1882, 11, 12));
+        assert_eq!(after, IsoDate::new(2174, 11, 26));
+        assert_eq!(from_iso("islamic-civil", &after), CalDate { year: 1601, month: 1, code: MonthCode::plain(1), day: 1 });
+        let cal = "islamic-umalqura";
+        let mut r = rd(&first) - 400;
+        let mut days = 0;
+        while r < rd(&after) + 400 {
+            let iso = iso_of_rd(r);
+            let c = from_iso(cal, &iso);
+            assert!((1..=12).contains(&c.month) && c.day >= 1 && c.day <= days_in_month(cal, c.year, c.month), "{iso:?} {c:?}");
+            assert_eq!(to_iso(cal, c.year, c.month, c.day), iso, "{c:?}");
+            if (UMALQURA_FIRST..=UMALQURA_LAST).contains(&c.year) {
+                days += 1;
+            }
+            r += 1;
+        }
+        assert_eq!(days, rd(&after) - rd(&first));
+        for y in UMALQURA_FIRST..=UMALQURA_LAST {
+            assert!((354..=355).contains(&days_in_year(cal, y)), "{y}");
+            assert_eq!(in_leap_year(cal, y), days_in_year(cal, y) == 355);
         }
     }
 

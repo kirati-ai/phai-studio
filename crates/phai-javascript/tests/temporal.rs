@@ -198,3 +198,35 @@ fn other_calendars() {
     assert_eq!(run("new Intl.DateTimeFormat('en', { calendar: 'islamicc' }).resolvedOptions().calendar"), "islamic-civil");
     assert_eq!(run("Intl.supportedValuesOf('calendar').length"), "16");
 }
+
+/// Umm al-Qura's table (ICU's month lengths, src/intl/data/umalqura.txt) against what
+/// Test262's islamic-umalqura tests state: the leap years of 1390-1469 (daysInYear/
+/// basic-islamic-umalqura), the months of 1390 and 1391 (daysInMonth), dates read from strings
+/// (roundtrip-from-string), the last day of 1500 (extreme-dates); islamic-civil outside it.
+#[test]
+fn umm_al_qura() {
+    let leap = [
+        1390, 1392, 1397, 1399, 1403, 1405, 1406, 1411, 1412, 1414, 1418, 1420, 1425, 1426, 1428, 1433, 1435, 1439, 1441, 1443, 1447, 1448,
+        1451, 1454, 1455, 1457, 1462, 1463, 1467, 1469,
+    ];
+    let got = run("let a = []; for (let y = 1390; y < 1470; y++) { const d = Temporal.PlainDate.from({ calendar: 'islamic-umalqura', year: y, month: 1, day: 1 }); if (d.inLeapYear) { if (d.daysInYear !== 355) throw 1; a.push(y) } else if (d.daysInYear !== 354) throw 2 } a.join()");
+    assert_eq!(got, leap.map(|y| y.to_string()).join(","));
+    let months = |y: i64| run(&format!("let a = []; for (let m = 1; m <= 12; m++) a.push(Temporal.PlainDate.from({{ calendar: 'islamic-umalqura', year: {y}, month: m, day: 1 }}).daysInMonth); a.join()"));
+    assert_eq!(months(1390), "29,30,29,30,30,30,29,30,29,30,29,30");
+    assert_eq!(months(1391), "29,29,30,29,30,30,29,30,30,29,30,29");
+    let ymd = |iso: &str| run(&format!("const d = Temporal.PlainDate.from('{iso}[u-ca=islamic-umalqura]'); `${{d.era}} ${{d.eraYear}} ${{d.monthCode}} ${{d.day}}`"));
+    assert_eq!(ymd("2000-01-01"), "ah 1420 M09 24");
+    assert_eq!(ymd("2006-07-25"), "ah 1427 M06 29");
+    assert_eq!(ymd("1970-03-09").split(' ').nth(2), Some("M01"));
+    assert_eq!(run("Temporal.PlainDate.from('1970-03-09[u-ca=islamic-umalqura]').daysInMonth"), "29");
+    assert_eq!(
+        run("Temporal.PlainDate.from({ calendar: 'islamic-umalqura', year: 1500, monthCode: 'M12', day: 30 }, { overflow: 'reject' }).toString()").ends_with("[u-ca=islamic-umalqura]"),
+        true
+    );
+    // The table's first day, and outside it islamic-civil's days.
+    assert_eq!(run("Temporal.PlainDate.from({ calendar: 'islamic-umalqura', year: 1300, month: 1, day: 1 }).toString()"), "1882-11-12[u-ca=islamic-umalqura]");
+    assert_eq!(
+        run("const a = Temporal.PlainDate.from('1700-01-01[u-ca=islamic-umalqura]'), b = a.withCalendar('islamic-civil'); `${a.year} ${a.monthCode} ${a.day}` === `${b.year} ${b.monthCode} ${b.day}`"),
+        "true"
+    );
+}
