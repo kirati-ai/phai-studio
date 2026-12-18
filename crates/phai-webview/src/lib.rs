@@ -122,6 +122,27 @@ pub enum Event {
     Gone,
 }
 
+/// What Phai's web engine tells every site it is, the same for Phai Browser and for every page a
+/// Phai program shows through Phai Web Runtime (the owner, 2026-12-18: an honest user agent, kept in
+/// Studio so no program writes its own). `product` is the program's own name without spaces
+/// (`PhaiBrowser`, `PhaiWebRuntime`), `version` its version. Gecko's tokens (`rv:`,
+/// `Gecko/20100101`) stay so sites written for Gecko engines keep working; never another browser's
+/// name. The rest of what sites see is in docs/webview.md, "สิ่งที่เว็บเห็น".
+pub fn user_agent(product: &str, version: &str) -> String {
+    let platform = if cfg!(windows) {
+        if cfg!(target_arch = "aarch64") { "Windows NT 10.0; ARM64" } else { "Windows NT 10.0; Win64; x64" }
+    } else if cfg!(target_os = "macos") {
+        "Macintosh; Intel Mac OS X 10.15"
+    } else if cfg!(target_arch = "aarch64") {
+        "X11; Linux aarch64"
+    } else {
+        "X11; Linux x86_64"
+    };
+    // only what a header may carry: a name or version with anything else is cut to its safe part
+    let clean = |s: &str| -> String { s.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(64).collect() };
+    format!("Mozilla/5.0 ({platform}; rv:153.0) Gecko/20100101 {}/{}", clean(product), clean(version))
+}
+
 /// A picture's B G R A as R G B A: for a Phai form's panel on Phai OS (phai-surface's
 /// `Live::set_image(id, w, h, rgba)`), where a program on phai-app shows the page.
 pub fn rgba(bgra: &[u8]) -> Vec<u8> {

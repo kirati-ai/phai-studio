@@ -54,6 +54,22 @@
 | 13 | Failed | คำ (เปิดหน้าไม่ได้เพราะอะไร) |
 | 14 | Gone | - runtime จบ |
 
+## สิ่งที่เว็บเห็น (เจ้านาย 2026-12-18: UA ตรงตามจริง เขียนผ่าน Studio)
+
+เครื่องยนต์ของไผ่บอกทุกเว็บเหมือนกัน ทั้งในเบราว์เซอร์ไผ่และในหน้าเว็บของทุกโปรแกรมที่ใช้ Phai Web Runtime
+โปรแกรมไม่เขียนของตัวเอง:
+
+| สิ่งที่เว็บเห็น | ค่า | มาจาก |
+|---|---|---|
+| `User-Agent` และ `navigator.userAgent` | `Mozilla/5.0 (PLATFORM; rv:153.0) Gecko/20100101 ชื่อโปรแกรม/รุ่น` (`PhaiBrowser/1.0.0`, `PhaiWebRuntime/1.0.0`) ไม่มีชื่อเบราว์เซอร์อื่น | `phai_webview::user_agent(ชื่อ, รุ่น)` |
+| `navigator.pdfViewerEnabled`, `plugins`, `mimeTypes` | false, ว่าง, ว่าง | patch ของเครื่องยนต์ (phai-browser patches/servo 0099) |
+| `navigator.webdriver` | false | patch 0088 |
+| `screen.width/height`, `outerWidth/outerHeight` | ขนาดจอจริงและหน้าต่างจริง | patch 0087 |
+| WebGL | ไม่มี (`WebGLRenderingContext` ไม่มีอยู่) | เครื่องยนต์ build โดยไม่มี webgl |
+
+ชื่อและรุ่นที่ใส่ถูกตัดเหลือเฉพาะตัวอักษร ตัวเลข `.` `-` `_` (64 ตัว) จึงไม่มีทางแทรก header อื่น
+(test `the_user_agent_is_honest`)
+
 ## ตัวเลข (วัด 2026-12-06 บนเครื่องนี้, release)
 
 `cargo test -p phai-webview --release -- --ignored --nocapture`: ภาพ 1280×800 ทั้งภาพผ่าน pipe **253 ภาพต่อวินาที (1035 MB/s)**

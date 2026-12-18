@@ -223,3 +223,20 @@ fn the_real_runtime_opens_a_page() {
 fn a_picture_turns_into_rgba() {
     assert_eq!(rgba(&[1, 2, 3, 4, 5, 6, 7, 8]), vec![3, 2, 1, 4, 7, 6, 5, 8]);
 }
+
+/// The program's name and version, Gecko's tokens, no other browser's name, and only what an HTTP
+/// header may carry (visible ASCII and spaces), whatever name a program passes.
+#[test]
+fn the_user_agent_is_honest() {
+    for (product, version) in [("PhaiBrowser", "1.0.0"), ("PhaiWebRuntime", "1.0.0"), ("Bad\r\nX-Evil: 1", "1.0\u{e44}")] {
+        let ua = user_agent(product, version);
+        assert!(ua.starts_with("Mozilla/5.0 ("), "{ua}");
+        assert!(ua.contains("; rv:153.0) Gecko/20100101 "), "{ua}");
+        for other in ["Firefox", "Chrome", "Safari", "Edg", "OPR", "Servo"] {
+            assert!(!ua.contains(other), "{ua} names {other}");
+        }
+        assert!(ua.bytes().all(|b| (0x20..0x7f).contains(&b)), "{ua}");
+    }
+    assert!(user_agent("PhaiBrowser", "1.0.0").ends_with(" PhaiBrowser/1.0.0"));
+    assert!(user_agent("Bad\r\nX-Evil: 1", "1").ends_with(" BadX-Evil1/1"));
+}
