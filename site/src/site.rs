@@ -114,8 +114,9 @@ impl Linux {
             "x86-64"
         }
     }
-    pub fn url(&self) -> String {
-        format!("{GITHUB}/releases/download/v{}/{}", release().version, self.file)
+    /// This site's own address for it, which counts the download and sends on to GitHub.
+    pub fn href(&self) -> String {
+        format!("/download/linux-{}", self.arch)
     }
     pub fn mb(&self) -> String {
         mb(self.size)
@@ -151,6 +152,50 @@ impl Release {
         let name = m.parse::<usize>().ok().and_then(|m| MONTHS.get(m.wrapping_sub(1))).copied().unwrap_or(m);
         format!("{d} {name} {y}")
     }
+}
+
+/// Where a download's address leads.
+#[derive(Debug, PartialEq)]
+pub enum Download {
+    /// The file itself on GitHub: a GET counts.
+    File(String),
+    /// This release has no such file: GitHub's releases page, where people see what there is; not counted.
+    Releases(String),
+    /// Not an address of this site.
+    Unknown,
+}
+
+/// `/download/NAME` for a release: `setup` (Windows), `linux-x86_64`, `linux-aarch64`, and any other
+/// Linux file the release has.
+pub fn download(r: &Release, name: &str) -> Download {
+    let releases = || Download::Releases(format!("{GITHUB}/releases"));
+    if name == "setup" {
+        return if r.version.is_empty() || r.file.is_empty() { releases() } else { Download::File(r.setup_url()) };
+    }
+    let Some(arch) = name.strip_prefix("linux-") else { return Download::Unknown };
+    match r.linux.iter().find(|l| l.arch == arch) {
+        Some(l) if !r.version.is_empty() && !l.file.is_empty() => {
+            Download::File(format!("{GITHUB}/releases/download/v{}/{}", r.version, l.file))
+        }
+        _ if matches!(arch, "x86_64" | "aarch64") => releases(),
+        _ => Download::Unknown,
+    }
+}
+
+/// The answer of `/download/NAME`: 302, never kept by a browser or a proxy. Every GET of a file
+/// counts, robots too (the owner's wish); a HEAD only checks the link, so it does not. `None`: 404.
+pub fn download_reply(req: &Request, name: &str) -> Option<Reply> {
+    let to = match download(release(), name) {
+        Download::File(url) => {
+            if req.method() == "GET" {
+                count(1, 0);
+            }
+            url
+        }
+        Download::Releases(url) => url,
+        Download::Unknown => return None,
+    };
+    Some(Reply::status(302).with("Location", &to).with("Cache-Control", "no-store"))
 }
 
 /// `30.9`: megabytes with one decimal, as PHP's number_format did.
@@ -201,7 +246,7 @@ pub fn release() -> &'static Release {
 
 // ---- the counts -----------------------------------------------------------------------------
 
-/// How many times the installer was downloaded, and how many people came: `counts.json` in the
+/// How many times a file was downloaded (the Windows installer and the Linux files together), and how many people came: `counts.json` in the
 /// site's data folder, `{"visitors":N,"downloads":N}` as the PHP site kept it in storage/.
 #[derive(Clone, Copy, Default)]
 pub struct Counts {
@@ -352,5 +397,36 @@ mod tests {
         let r = Release { version: "1".into(), file: String::new(), size: 0, sha256: String::new(), date: "2026-12-08".into(), linux: Vec::new() };
         assert_eq!(r.date_for(false), "08/12/2026");
         assert_eq!(r.date_for(true), "08 Dec 2026");
+    }
+
+    #[test]
+    fn downloads_lead_to_the_file_or_to_the_releases_page() {
+        let linux = |arch: &str, file: &str| Linux { arch: arch.into(), file: file.into(), size: 1, sha256: String::new() };
+        let mut r = Release {
+            version: "1.2".into(),
+            file: "a-setup.exe".into(),
+            size: 1,
+            sha256: String::new(),
+            date: String::new(),
+            linux: vec![linux("x86_64", "a-x86_64.tar.gz"), linux("riscv64", "a-riscv64.tar.gz")],
+        };
+        let file = |f: &str| Download::File(format!("{GITHUB}/releases/download/v1.2/{f}"));
+        let releases = || Download::Releases(format!("{GITHUB}/releases"));
+        assert_eq!(download(&r, "setup"), file("a-setup.exe"));
+        assert_eq!(download(&r, "linux-x86_64"), file("a-x86_64.tar.gz"));
+        assert_eq!(download(&r, "linux-riscv64"), file("a-riscv64.tar.gz"));
+        assert_eq!(download(&r, "linux-aarch64"), releases(), "a release without that file");
+        for odd in ["", "linux-", "linux-mips", "linux", "x86_64", "linux-x86_64/..", "SETUP"] {
+            assert_eq!(download(&r, odd), Download::Unknown, "{odd}");
+        }
+        r.linux.clear();
+        assert_eq!(download(&r, "linux-x86_64"), releases());
+        r.version.clear();
+        assert_eq!(download(&r, "setup"), releases());
+        // every button on the page leads to its own file
+        for l in &release().linux {
+            let name = l.href().strip_prefix("/download/").unwrap().to_string();
+            assert!(matches!(download(release(), &name), Download::File(u) if u.ends_with(&l.file)));
+        }
     }
 }

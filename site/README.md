@@ -12,7 +12,7 @@ browser's language, as before).
 | `/` | `pages/index.phs`, its words in Thai and English in `src/words.rs` (moved from index.php's `$T`) |
 | `/help`, `/help/ctl-button` ... | the Thai guide: `pages/help/*.phs`, written by `build.py` from `../docs/help` (the pages Studio opens with F1); its css, script and pictures in `public/help/` |
 | `/board` ... | ชุมชนคนรัก Rust (board.php before): `pages/board/`, `src/board.rs`; Phai SQL's `board.phdb` in the data folder |
-| `/download/setup` | counts a download (GET, not HEAD), 302 to the installer on GitHub |
+| `/download/setup`, `/download/linux-x86_64`, `/download/linux-aarch64` | counts a download (GET, not HEAD) in the one total, 302 to that file on GitHub; a release without that Linux file: 302 to GitHub's releases page, not counted |
 | `/seen` | POST with the page's CSRF token: a person counted once (`seen` cookie, a year); robots are nobody |
 | `/demo/shop` | the guide's example phone app (Studio's Publish Web App), its files in `public/demo/` |
 

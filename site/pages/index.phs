@@ -222,7 +222,7 @@
                 <p><?= w.dl_linux_desc ?></p>
                 <details><summary><code><?= lx.file ?></code></summary><?phs if !lx.sha256.is_empty() { ?><small>SHA-256 <code class="sha"><?= lx.sha256 ?></code></small><?phs } ?></details>
             </div>
-            <a class="btn btn-ghost" href="<?= lx.url() ?>" rel="nofollow"><i class="ti ti-terminal-2"></i> <?= lx.mb() ?> MB</a>
+            <a class="btn btn-ghost" href="<?= lx.href() ?>" rel="nofollow"><i class="ti ti-terminal-2"></i> <?= lx.mb() ?> MB</a>
         </div>
         <?phs } ?>
         <p class="note mt"><?raw fill(w.dl_meta, r, &c, &date) ?></p>
