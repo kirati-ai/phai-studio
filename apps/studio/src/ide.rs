@@ -8304,6 +8304,8 @@ impl Studio {
         if forward {
             self.show_errors(true);
         }
+        // Start Debugging (F5): the project's own code with its variables (cargo.rs FULL_DEBUG)
+        cargo::FULL_DEBUG.store(self.debug_after_build && job == cargo::Job::Build, std::sync::atomic::Ordering::Relaxed);
         cargo::run_job(self.hwnd, dir, job, whole, then_run, self.release, cargo::PLATFORMS[self.platform].2);
     }
 

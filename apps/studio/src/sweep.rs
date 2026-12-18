@@ -72,9 +72,14 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// The target folder a project builds in: `CARGO_TARGET_DIR` when set, else the nearest `target`
-/// Cargo made (its `CACHEDIR.TAG`) in the project's folder or a folder above it (a workspace's).
+/// The target folder a project builds in: the one its own way to build names (`target_dir` in
+/// `[package.metadata.phai.build]`, as Phai Browser's `servo/target`), `CARGO_TARGET_DIR` when set,
+/// else the nearest `target` Cargo made (its `CACHEDIR.TAG`) in the project's folder or a folder above
+/// it (a workspace's).
 pub fn target_of(project: &Path) -> Option<PathBuf> {
+    if let Some(t) = crate::cargo::build_setup(project).target_dir.filter(|t| t.is_dir()) {
+        return Some(t);
+    }
     if let Some(t) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).filter(|t| t.is_dir()) {
         return Some(if t.is_absolute() { t } else { project.join(t) });
     }
@@ -126,40 +131,64 @@ fn is_hash(s: &str) -> bool {
 
 /// One built part, as its fingerprint folder tells.
 struct Part {
-    /// What it is: two builds with the same key are builds of the same part. None: a build script's
-    /// run, or a fingerprint that does not read.
-    key: Option<String>,
+    /// What it is, but for its profile: a program built with other profile settings is the same
+    /// program (checked or built counted in). None: a build script's run, or a fingerprint that does not read.
+    group: Option<String>,
+    /// Cargo's hash of its profile settings: with `group`, two builds of one part.
+    profile: String,
+    /// A build script's run (part of the package's library or program, never a part alone).
+    run: bool,
     /// Its own fingerprint (the number its dependants name it by).
     own: Option<u64>,
-    /// A build script's run: the fingerprint of the build it runs.
-    runs: Option<u64>,
+    /// The fingerprints of the parts it was built with (its dependencies, its build script's run).
+    uses: Vec<u64>,
     built: SystemTime,
+    /// Checked only (`cargo check`, `cargo clippy`, rust-analyzer): metadata and no code. A check and
+    /// a clippy of the same crate have the same fingerprint but for their folders (seen 2026-12-18):
+    /// between such builds the older goes only when it was built from something else.
+    checked: bool,
+    /// What it was built from: the compiler, the flags, Cargo's settings and its dependencies' names
+    /// and packages (their versions).
+    from: String,
     /// Its hash, as in its file names.
     hash: String,
     /// The folders that are this part alone.
     dirs: Vec<PathBuf>,
 }
 
-/// Reads the fingerprint folder `fp` of a part whose package is `pkg` and hash `hash`.
-fn read_part(fp: &Path, pkg: &str, hash: &str, dirs: Vec<PathBuf>) -> Option<Part> {
+/// Whether the files a part made (`outputs`, their extensions) are metadata alone: a check.
+fn checked_only(outputs: &[String]) -> bool {
+    outputs.iter().any(|x| x == "rmeta") && !outputs.iter().any(|x| matches!(x.as_str(), "rlib" | "exe" | "dll" | "so" | "dylib" | "a" | "lib" | "wasm" | "pdb" | ""))
+}
+
+/// Reads the fingerprint folder `fp` of a part whose package is `pkg` and hash `hash`; `outputs`, the
+/// extensions of the files it made.
+fn read_part(fp: &Path, pkg: &str, hash: &str, dirs: Vec<PathBuf>, outputs: &[String]) -> Option<Part> {
     let json = std::fs::read_dir(fp).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "json"))?;
     let built = std::fs::metadata(&json).and_then(|m| m.modified()).ok()?;
     let kind = json.file_stem()?.to_string_lossy().to_string();
     // the part's own fingerprint: the file named as the json without `.json`, a u64 in little-endian hex
     let own = std::fs::read_to_string(fp.join(&kind)).ok().and_then(|t| le_hex(t.trim()));
     let v: Option<serde_json::Value> = std::fs::read_to_string(&json).ok().and_then(|t| serde_json::from_str(&t).ok());
-    let (key, runs) = match &v {
-        None => (None, None),
-        Some(v) if kind.starts_with("run-build-script") => (None, v["deps"].get(0).and_then(|d| d.get(3)).and_then(|n| n.as_u64())),
-        Some(v) => {
+    let from = v.as_ref().map_or_else(String::new, |v| {
+        let mut deps: Vec<String> = v["deps"].as_array().map(|a| a.iter().map(|d| format!("{}:{}", d[0], d[1])).collect()).unwrap_or_default();
+        deps.sort();
+        format!("{}|{}|{}|{}", v["rustc"], v["rustflags"], v["config"], deps.join(","))
+    });
+    let checked = checked_only(outputs);
+    let uses: Vec<u64> = v.as_ref().and_then(|v| v["deps"].as_array()).map(|a| a.iter().filter_map(|d| d.get(3).and_then(|n| n.as_u64())).collect()).unwrap_or_default();
+    let run = v.is_some() && kind.starts_with("run-build-script");
+    let (group, profile) = match &v {
+        Some(v) if !run => {
             let field = |k: &str| v.get(k).map(|x| x.to_string());
             match (field("target"), field("profile"), field("path"), field("features"), field("compile_kind")) {
-                (Some(t), Some(p), Some(s), Some(f), Some(c)) => (Some(format!("{pkg}|{kind}|{t}|{p}|{s}|{f}|{c}")), None),
-                _ => (None, None),
+                (Some(t), Some(p), Some(s), Some(f), Some(c)) => (Some(format!("{pkg}|{kind}|{t}|{s}|{f}|{c}|{checked}")), p),
+                _ => (None, String::new()),
             }
         }
+        _ => (None, String::new()),
     };
-    Some(Part { key, own, runs, built, hash: hash.to_string(), dirs })
+    Some(Part { group, profile, run, own, uses, built, checked, from, hash: hash.to_string(), dirs })
 }
 
 /// Cargo's fingerprint file: the u64's eight bytes, little-endian, in hex.
@@ -174,16 +203,37 @@ fn le_hex(s: &str) -> Option<u64> {
     Some(u64::from_le_bytes(b))
 }
 
+/// The extension of a file a part made: after its name's first dot past the hash (`libx-<hash>.rlib`:
+/// `rlib`; `x.exe`: `exe`; `x`, a program on Linux: nothing).
+fn extension(file: &str) -> String {
+    file.rsplit_once('.').map_or(String::new(), |(_, x)| x.to_ascii_lowercase())
+}
+
 /// The parts of profile folder `p`, in both of Cargo's layouts.
 fn parts_of(p: &Path) -> Vec<Part> {
     let mut parts = Vec::new();
+    // the older layout's files in deps/, by hash: what each part made
+    let mut made: HashMap<String, Vec<String>> = HashMap::new();
+    if let Ok(rd) = std::fs::read_dir(p.join("deps")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let stem = n.split('.').next().unwrap_or("");
+            if let Some((_, h)) = stem.rsplit_once('-').filter(|(_, h)| is_hash(h)) {
+                // a dep-info file says nothing of what kind of build it was
+                if !n.ends_with(".d") {
+                    made.entry(h.to_string()).or_default().push(extension(&n));
+                }
+            }
+        }
+    }
     // Cargo 1.100: build/<package>/<hash>/fingerprint
     for pkg in subdirs(&p.join("build")) {
         for h in subdirs(&pkg) {
             let hash = name(&h);
             let fp = h.join("fingerprint");
             if is_hash(&hash) && fp.is_dir() {
-                if let Some(part) = read_part(&fp, &name(&pkg), &hash, vec![h.clone()]) {
+                let outputs: Vec<String> = std::fs::read_dir(h.join("out")).map(|r| r.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| extension(&e.file_name().to_string_lossy())).filter(|x| x != "d").collect()).unwrap_or_default();
+                if let Some(part) = read_part(&fp, &name(&pkg), &hash, vec![h.clone()], &outputs) {
                     parts.push(part);
                 }
             }
@@ -201,44 +251,55 @@ fn parts_of(p: &Path) -> Vec<Part> {
         if b.is_dir() {
             dirs.push(b);
         }
-        if let Some(part) = read_part(&fp, pkg, hash, dirs) {
+        if let Some(part) = read_part(&fp, pkg, hash, dirs, made.get(hash).map_or(&[][..], |v| &v[..])) {
             parts.push(part);
         }
     }
     parts
 }
 
-/// Which of `parts` go at `now`: of the builds of one part the newest stays, the older go when a day
-/// old; a build script's run goes when the build it ran does (or is not there), when a day old too.
+/// Which of `parts` go at `now`. Each part's newest build is in use: the newest with the same profile
+/// settings, the older ones too when they are twins (a check and a clippy: the same but for their
+/// folders), and everything built within the day. What those were built with (their dependencies, a
+/// build script and its run) is in use too, all the way down. The rest, a day old, goes: an older build
+/// of a part, and what only it used (a profile changed: the whole older tree; a build script's run
+/// whose build went). A part used both by the program and by build scripts and macros, built with two
+/// profiles, is in use through each.
 fn doomed(parts: &[Part], now: SystemTime) -> Vec<usize> {
     let old = |p: &Part| now.duration_since(p.built).is_ok_and(|d| d >= REPLACED_AFTER);
     let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, p) in parts.iter().enumerate() {
-        if let Some(k) = &p.key {
-            groups.entry(k.as_str()).or_default().push(i);
+        if let Some(g) = &p.group {
+            groups.entry(g.as_str()).or_default().push(i);
         }
     }
-    let mut out = HashSet::new();
+    let mut live: Vec<usize> = Vec::new();
     for list in groups.values() {
-        let newest = list.iter().copied().max_by_key(|&i| parts[i].built);
+        let Some(newest) = list.iter().copied().max_by_key(|&i| parts[i].built) else { continue };
+        let n = &parts[newest];
         for &i in list {
-            if Some(i) != newest && old(&parts[i]) {
-                out.insert(i);
+            let p = &parts[i];
+            let twin = (p.checked || n.checked) && p.from == n.from;
+            if i == newest || (p.profile == n.profile && twin) {
+                live.push(i);
             }
         }
     }
-    // the fingerprints of the builds that stay
-    let staying: HashSet<u64> = parts.iter().enumerate().filter(|(i, _)| !out.contains(i)).filter_map(|(_, p)| p.own).collect();
-    for (i, p) in parts.iter().enumerate() {
-        if let Some(parent) = p.runs {
-            if !staying.contains(&parent) && old(p) {
-                out.insert(i);
+    // within the day, and what does not read: in use
+    live.extend(parts.iter().enumerate().filter(|(_, p)| !old(p) || (p.group.is_none() && !p.run)).map(|(i, _)| i));
+    let by_own: HashMap<u64, usize> = parts.iter().enumerate().filter_map(|(i, p)| p.own.map(|o| (o, i))).collect();
+    let mut seen: HashSet<usize> = HashSet::new();
+    while let Some(i) = live.pop() {
+        if !seen.insert(i) {
+            continue;
+        }
+        for u in &parts[i].uses {
+            if let Some(&j) = by_own.get(u) {
+                live.push(j);
             }
         }
     }
-    let mut v: Vec<usize> = out.into_iter().collect();
-    v.sort();
-    v
+    (0..parts.len()).filter(|i| !seen.contains(i)).collect()
 }
 
 /// The bytes under `p` (links not followed).
@@ -355,7 +416,13 @@ mod tests {
     }
 
     fn json(target: u64, features: &str, rustc: u64) -> String {
-        format!(r#"{{"rustc":{rustc},"features":"{features}","declared_features":"","target":{target},"profile":7,"path":9,"deps":[],"local":[],"rustflags":[],"config":1,"compile_kind":0}}"#)
+        json_with(target, features, rustc, 7, &[])
+    }
+
+    /// A fingerprint with its profile's hash and the fingerprints of what it was built with.
+    fn json_with(target: u64, features: &str, rustc: u64, profile: u64, uses: &[u64]) -> String {
+        let deps: Vec<String> = uses.iter().map(|u| format!(r#"[{u},"d{u}",false,{u}]"#)).collect();
+        format!(r#"{{"rustc":{rustc},"features":"{features}","declared_features":"","target":{target},"profile":{profile},"path":9,"deps":[{}],"local":[],"rustflags":[],"config":1,"compile_kind":0}}"#, deps.join(","))
     }
 
     fn run_json(parent: u64) -> String {
@@ -401,6 +468,39 @@ mod tests {
         let _ = fs::remove_dir_all(&r);
     }
 
+    /// A part checked only (metadata, no code), as `cargo check` and `cargo clippy` leave it.
+    fn part_checked(r: &Path, pkg: &str, hash: &str, body: &str, own: u64, age: Duration) -> PathBuf {
+        let d = part_new(r, pkg, hash, &format!("lib-{pkg}"), body, own, age);
+        fs::remove_file(d.join("out").join(format!("lib{pkg}-{hash}.rlib"))).unwrap();
+        fs::write(d.join("out").join(format!("lib{pkg}-{hash}.rmeta")), "m").unwrap();
+        fs::write(d.join("out").join(format!("{pkg}-{hash}.d")), "d").unwrap();
+        d
+    }
+
+    /// A check and a clippy of one crate (the same fingerprint but for their folders): twins, both stay
+    /// however old; a check built on another compiler was replaced, and goes.
+    #[test]
+    fn a_check_and_a_clippy_are_twins() {
+        let r = root("twins");
+        let check = part_checked(&r, "app", "00000000000000aa", &json(3, "[]", 1), 11, 5 * DAY);
+        let clippy = part_checked(&r, "app", "00000000000000bb", &json(3, "[]", 1), 12, 2 * DAY);
+        assert_eq!(sweep(&r, SystemTime::now()).parts, 0);
+        assert!(check.exists() && clippy.exists());
+        let newer = part_checked(&r, "app", "00000000000000cc", &json(3, "[]", 2), 13, DAY / 2);
+        let s = sweep(&r, SystemTime::now());
+        assert_eq!(s.parts, 2, "{s:?}");
+        assert!(!check.exists() && !clippy.exists() && newer.exists());
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn what_a_part_made_tells_a_check_from_a_build() {
+        let x = |v: &[&str]| checked_only(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(x(&["rmeta"]));
+        assert!(!x(&["rlib", "rmeta"]) && !x(&["exe", "pdb"]) && !x(&["dll", "rmeta"]) && !x(&[""]) && !x(&[]));
+        assert_eq!((extension("libx-00000000000000aa.rlib"), extension("x.EXE"), extension("x")), ("rlib".to_string(), "exe".to_string(), String::new()));
+    }
+
     /// Built within the day (another session on another Rust may be using it): both stay.
     #[test]
     fn a_build_from_today_stays() {
@@ -425,17 +525,50 @@ mod tests {
         let _ = fs::remove_dir_all(&r);
     }
 
-    /// A build script's run goes with the build it ran; the run of the build that stays, stays.
+    /// A build script's run goes with the build it ran; the run of the build that stays, stays (its
+    /// library names it among what it was built with).
     #[test]
     fn a_build_scripts_run_follows_its_build() {
         let r = root("run");
-        let _old = part_new(&r, "app", "00000000000000a1", "build-script-build-script-build", &json(5, "[]", 1), 21, 3 * DAY);
-        let _new = part_new(&r, "app", "00000000000000a2", "build-script-build-script-build", &json(5, "[]", 2), 22, 2 * DAY);
+        let old = part_new(&r, "app", "00000000000000a1", "build-script-build-script-build", &json(5, "[]", 1), 21, 3 * DAY);
+        let new = part_new(&r, "app", "00000000000000a2", "build-script-build-script-build", &json(5, "[]", 2), 22, 2 * DAY);
         let run_old = part_new(&r, "app", "00000000000000b1", "run-build-script-build-script-build", &run_json(21), 31, 3 * DAY);
         let run_new = part_new(&r, "app", "00000000000000b2", "run-build-script-build-script-build", &run_json(22), 32, 2 * DAY);
+        let lib_old = part_new(&r, "app", "00000000000000c1", "lib-app", &json_with(6, "[]", 1, 7, &[31]), 41, 3 * DAY);
+        let lib_new = part_new(&r, "app", "00000000000000c2", "lib-app", &json_with(6, "[]", 2, 7, &[32]), 42, 2 * DAY);
+        let s = sweep(&r, SystemTime::now());
+        assert_eq!(s.parts, 3, "{s:?}");
+        assert!(!old.exists() && !run_old.exists() && !lib_old.exists());
+        assert!(new.exists() && run_new.exists() && lib_new.exists());
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    /// The profile changed (Cargo.toml's `[profile.dev]`): the program built again with every library;
+    /// a day later the older program and what only it used go.
+    #[test]
+    fn a_changed_profile_leaves_no_old_tree() {
+        let r = root("profile");
+        let lib_old = part_new(&r, "lib", "00000000000000a1", "lib-lib", &json_with(3, "[]", 1, 7, &[]), 11, 3 * DAY);
+        let bin_old = part_new(&r, "app", "00000000000000b1", "bin-app", &json_with(4, "[]", 1, 7, &[11]), 21, 3 * DAY);
+        let lib_new = part_new(&r, "lib", "00000000000000a2", "lib-lib", &json_with(3, "[]", 1, 8, &[]), 12, 2 * DAY);
+        let bin_new = part_new(&r, "app", "00000000000000b2", "bin-app", &json_with(4, "[]", 1, 8, &[12]), 22, 2 * DAY);
         let s = sweep(&r, SystemTime::now());
         assert_eq!(s.parts, 2, "{s:?}");
-        assert!(!run_old.exists() && run_new.exists());
+        assert!(!lib_old.exists() && !bin_old.exists() && lib_new.exists() && bin_new.exists());
+        let _ = fs::remove_dir_all(&r);
+    }
+
+    /// One library used by the program and by a macro (built for the host with the build-override
+    /// profile): two builds of one part, each in use, both stay however old.
+    #[test]
+    fn a_library_for_the_program_and_for_a_macro_stays_twice() {
+        let r = root("host");
+        let host = part_new(&r, "x", "00000000000000a1", "lib-x", &json_with(3, "[]", 1, 9, &[]), 11, 9 * DAY);
+        let mac = part_new(&r, "m", "00000000000000a2", "lib-m", &json_with(5, "[]", 1, 9, &[11]), 12, 9 * DAY);
+        let target = part_new(&r, "x", "00000000000000a3", "lib-x", &json_with(3, "[]", 1, 7, &[]), 13, 3 * DAY);
+        let bin = part_new(&r, "app", "00000000000000a4", "bin-app", &json_with(4, "[]", 1, 7, &[12, 13]), 14, 3 * DAY);
+        assert_eq!(sweep(&r, SystemTime::now()).parts, 0);
+        assert!(host.exists() && mac.exists() && target.exists() && bin.exists());
         let _ = fs::remove_dir_all(&r);
     }
 

@@ -289,6 +289,11 @@ windows = {{ version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }}
 
+# Debug builds keep line numbers (errors and panics say where), not every variable: the target folder
+# about half the size. Start Debugging (F5) builds this program with its variables all the same.
+[profile.dev]
+debug = "line-tables-only"
+
 # Thin LTO: a release built in half the time and rebuilt in a quarter of it, for 7% more size
 # (measured: 66 s and 8 s for 523 KB with lto = true and codegen-units = 1; 30 s and 2 s for 563 KB).
 [profile.release]

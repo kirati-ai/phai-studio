@@ -910,6 +910,18 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The next build is for Start Debugging (F5): the project's own package built with full debug
+/// information, so the debugger shows its variables, whatever `[profile.dev] debug` says (Phai's
+/// projects keep `"line-tables-only"`: line numbers for errors, a target folder half the size; the
+/// owner, 2026-12-18). Only the project's package: its libraries stay the ones every build shares.
+pub static FULL_DEBUG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What `cargo build` is told for F5: the package's own profile set to full debug information (a
+/// setting given to Cargo wins over the project's Cargo.toml).
+pub fn full_debug_args(package: &str) -> [String; 2] {
+    ["--config".to_string(), format!("profile.dev.package.\"{package}\".debug = \"full\"")]
+}
+
 /// The cargo of the build going on, its process id; and whether it was cancelled.
 static BUILDING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
 static CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -940,10 +952,17 @@ pub fn run_job_to(sink: Sink, project: PathBuf, job: Job, whole: bool, then_run:
         let mut out = Outcome { then_run, job, ok: true, ..Default::default() };
         let package = package_name(&project);
         let one = if job == Job::Test { TEST_FILTER.lock().unwrap_or_else(|e| e.into_inner()).take() } else { None };
+        // a project with its own way to build (Servo under it) is built as it says
+        let full_debug = FULL_DEBUG.swap(false, std::sync::atomic::Ordering::Relaxed) && !release && build_setup(&project) == BuildSetup::default();
         CANCELLED.store(false, std::sync::atomic::Ordering::Relaxed);
         for mut args in job_args(job, whole, package.as_deref(), release) {
             if job != Job::Test {
                 args.extend(target_args(triple, &project));
+            }
+            if full_debug && args.first().is_some_and(|a| a == "build") {
+                if let Some(p) = &package {
+                    args.extend(full_debug_args(p));
+                }
             }
             // One test only: its path ends so (`web::tests::name` in `app::web::tests::name`).
             if let Some(name) = &one {
@@ -1282,6 +1301,40 @@ edition = \"2021\"
         assert_eq!(out.executable.as_deref(), Some(Path::new(r"C:\p\target\debug\app.exe")));
         assert!(!out.ok);
         assert_eq!(other, vec!["Compiling app v0.1.0".to_string()]);
+    }
+
+    /// Start Debugging's build: the project's own package with full debug information, its library
+    /// with the line tables its Cargo.toml asks for, the library not built again.
+    #[test]
+    fn start_debugging_builds_the_project_with_its_variables() {
+        let Some(cargo) = find_cargo() else { return };
+        let dir = std::env::temp_dir().join(format!("phai-full-debug-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("dep/src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ndep = { path = \"dep\" }\n\n[workspace]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() { println!(\"{}\", dep::WORD); }\n").unwrap();
+        std::fs::write(dir.join("dep/Cargo.toml"), "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(dir.join("dep/src/lib.rs"), "pub const WORD: &str = \"hi\";\n").unwrap();
+        // each part built: (name, its debug information, built now rather than found built)
+        let build = |extra: &[String]| -> Vec<(String, String, bool)> {
+            let o = Command::new(&cargo).args(["build", "--offline", "--message-format=json"]).args(extra).env_remove("CARGO_TARGET_DIR").current_dir(&dir).output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .filter(|v| v["reason"] == "compiler-artifact")
+                .map(|v| (v["target"]["name"].as_str().unwrap_or("").to_string(), v["profile"]["debuginfo"].to_string(), v["fresh"] == false))
+                .collect()
+        };
+        let plain = build(&[]);
+        assert!(plain.iter().all(|(_, d, _)| d == "\"line-tables-only\""), "{plain:?}");
+        let f5 = build(&full_debug_args("my-app"));
+        let app = f5.iter().find(|(n, _, _)| n == "my-app").unwrap();
+        let lib = f5.iter().find(|(n, _, _)| n == "dep").unwrap();
+        assert_eq!((app.1.as_str(), app.2), ("2", true), "{f5:?}");
+        assert_eq!((lib.1.as_str(), lib.2), ("\"line-tables-only\"", false), "{f5:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

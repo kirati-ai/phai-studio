@@ -16,6 +16,12 @@ license-file = "LICENSE"
 [workspace.dependencies]
 windows = "0.62"
 
+# Debug builds keep line numbers (errors and panics say where), not every variable: target about half
+# the size (apps/studio/src/sweep.rs, docs/decisions.md 2026-12-18). Start Debugging (F5) in Studio builds
+# the program it runs with its variables all the same.
+[profile.dev]
+debug = "line-tables-only"
+
 # Brotli and Zstandard decoded unoptimized put phai-gzip's tests over 10 s (as in phai-os).
 [profile.dev.package.phai-gzip]
 opt-level = 3

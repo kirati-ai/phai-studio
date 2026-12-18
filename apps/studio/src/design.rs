@@ -1092,9 +1092,10 @@ mod tests {
         assert_eq!(d.form.form.size, [w, h]);
     }
 
-    /// The quickest of two runs of `f` (another build on the machine slows one of them).
+    /// The quickest of five runs of `f` (other builds on the machine slow some of them: two runs once
+    /// gave 16 ms against 229 ms, alone 4x).
     fn quickest(mut f: impl FnMut() -> std::time::Duration) -> std::time::Duration {
-        f().min(f())
+        (0..5).map(|_| f()).min().unwrap_or_default()
     }
 
     /// Time that grows with the count, not as its square: four times the controls take well under the

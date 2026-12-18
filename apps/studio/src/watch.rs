@@ -14,6 +14,10 @@
 //!   `LICENSES/Phai-License-1.0.md`, CRLF and LF counted the same (a checkout may turn one into the other).
 //!   A folder inside another repository (no `.git` of its own) is that repository's, and a project whose
 //!   `.phj` says `family = "false"` (a client's job, as HELIX) is not the family's: neither is looked at.
+//! - a Rust project whose workspace's Cargo.toml does not say how much a debug build keeps
+//!   (`[profile.dev] debug`): Studio's projects keep `"line-tables-only"`, line numbers and not every
+//!   variable, the target folder about half the size (the owner, 2026-12-18); another value written
+//!   there is the project's choice, and is not said.
 //!
 //! After looking, `phai-studio check` takes away the older builds Cargo left in each project's target
 //! folder (sweep.rs: one build of each part, a new build takes the old one's place; the owner,
@@ -95,6 +99,26 @@ pub fn license_problem(dir: &Path, one: &[u8]) -> Option<String> {
     }
 }
 
+/// What a debug build keeps, as Studio's projects have it (sweep.rs, project.rs's new Cargo.toml).
+pub const DEBUG_KEPT: &str = "line-tables-only";
+
+/// What is wrong with the debug builds of the Rust project in `dir`: its Cargo workspace's Cargo.toml
+/// (where Cargo reads profiles; a member's own are not read) says nothing of `[profile.dev] debug`.
+/// `done`: the workspaces said of already (each once).
+pub fn debug_unsaid(dir: &Path, done: &mut Vec<PathBuf>) -> Option<String> {
+    let root = crate::cargo::workspace_of(&dir.join("Cargo.toml"))?;
+    let toml = root.join("Cargo.toml");
+    let text = std::fs::read_to_string(&toml).ok()?;
+    if done.iter().any(|d| same_dir(d, &root)) {
+        return None;
+    }
+    done.push(root);
+    if crate::cargo::table_field(&text, "[profile.dev]", "debug").is_some() {
+        return None;
+    }
+    Some(format!("Cargo.toml ยังไม่บอกว่า build แบบ debug เก็บอะไร: ใส่ [profile.dev] debug = \"{DEBUG_KEPT}\" (เก็บเลขบรรทัดไว้บอกที่ผิด ไม่เก็บตัวแปรทุกตัว target เล็กลงราวครึ่ง; F5 ใน Studio ยังเห็นตัวแปรของโปรแกรม) ({} says nothing of [profile.dev] debug)", toml.display()))
+}
+
 /// Everything Studio sees in workspace `file`.
 pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
     let ws = Workspace::read(file)?;
@@ -115,7 +139,11 @@ pub fn check(file: &Path) -> Result<Vec<Seen>, String> {
             seen.push(Seen { project: name_of(dir), what: format!("Phai.phw ชี้ไปที่ {} ซึ่งไม่มีแล้ว{now} - แก้ path ใน Phai.phw", p), path: full.clone() });
         }
     }
+    let mut profiled: Vec<PathBuf> = Vec::new();
     for d in &dirs {
+        if let Some(what) = debug_unsaid(d, &mut profiled) {
+            seen.push(Seen { project: name_of(d), what, path: d.join("Cargo.toml") });
+        }
         if !d.is_dir() {
             seen.push(Seen { project: name_of(d), what: "ไม่พบโฟลเดอร์ของโปรเจกต์นี้ (Phai.phw ชี้ไว้)".into(), path: d.clone() });
             continue;
@@ -298,6 +326,31 @@ mod tests {
         assert_eq!(folder_of(Path::new("/w/Phai.phw")), PathBuf::from("/w"));
     }
 
+    /// A workspace that does not say what a debug build keeps: said once, of its Cargo.toml (where Cargo
+    /// reads profiles), for each of its projects together; said with any value: nothing.
+    #[test]
+    fn a_workspace_says_what_a_debug_build_keeps() {
+        let root = std::env::temp_dir().join(format!("phai-watch-debug-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("ws/apps/a")).unwrap();
+        std::fs::create_dir_all(root.join("ws/apps/b")).unwrap();
+        std::fs::write(root.join("ws/Cargo.toml"), "[workspace]\nmembers = [\"apps/*\"]\n\n[profile.release]\nlto = true\n").unwrap();
+        for m in ["a", "b"] {
+            std::fs::write(root.join(format!("ws/apps/{m}/Cargo.toml")), format!("[package]\nname = \"{m}\"\n\n[profile.dev]\ndebug = \"full\"\n")).unwrap();
+        }
+        let mut done = Vec::new();
+        let a = debug_unsaid(&root.join("ws/apps/a"), &mut done);
+        assert!(a.as_deref().is_some_and(|w| w.contains("line-tables-only") && w.contains("ws")), "{a:?}");
+        assert_eq!(debug_unsaid(&root.join("ws/apps/b"), &mut done), None, "the same workspace: said once");
+        std::fs::write(root.join("ws/Cargo.toml"), "[workspace]\nmembers = [\"apps/*\"]\n\n[profile.dev]\ndebug = \"line-tables-only\"\n").unwrap();
+        assert_eq!(debug_unsaid(&root.join("ws/apps/a"), &mut Vec::new()), None);
+        // a project of its own, with another value: its choice
+        std::fs::create_dir_all(root.join("one")).unwrap();
+        std::fs::write(root.join("one/Cargo.toml"), "[package]\nname = \"one\"\n\n[profile.dev]\ndebug = 1\n").unwrap();
+        assert_eq!(debug_unsaid(&root.join("one"), &mut Vec::new()), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A project whose `.phj` was renamed while the workspace still names the old one: said, with
     /// the name the folder has now; named right, nothing said.
     #[test]
@@ -368,7 +421,7 @@ mod tests {
         };
         mk("Phai.phw", "name = \"T\"\n\n[[project]]\npath = \"app/app.phj\"\n\n[[project]]\npath = \"gone/gone.phj\"\n");
         mk("app/app.phj", "name = \"App\"\n");
-        mk("app/Cargo.toml", "[package]\nname = \"app\"\n");
+        mk("app/Cargo.toml", "[package]\nname = \"app\"\n\n[profile.dev]\ndebug = \"line-tables-only\"\n");
         mk("app/src/main_window.phf", "format = 1\n[form]\nname = \"MainWindow\"\ntitle = \"Main\"\nsize = [300, 200]\n");
         mk("app/src/main_window_ui.rs", "// edited by hand\n");
         mk("app-copy/app.phj", "name = \"App\"\n");
