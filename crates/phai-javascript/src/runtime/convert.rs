@@ -70,9 +70,17 @@ impl Agent {
             Value::Bool(b) => b,
             Value::Number(n) => !(n == 0.0 || n.is_nan()),
             Value::String(s) => self.heap.str_len(s) != 0,
-            Value::Symbol(_) | Value::Object(_) => true,
+            Value::Symbol(_) => true,
+            // B.3.6.1: an object with [[IsHTMLDDA]] is false.
+            Value::Object(o) => !self.heap.obj(o).html_dda,
             Value::BigInt(b) => !self.heap.bigint(b).is_zero(),
         }
+    }
+
+    /// Gives `o` an [[IsHTMLDDA]] internal slot (B.3.6): a host's `document.all`, Test262's
+    /// `$262.IsHTMLDDA`.
+    pub fn make_html_dda(&mut self, o: ObjRef) {
+        self.heap.obj_mut(o).html_dda = true;
     }
 
     /// ToNumeric (7.1.3).
@@ -272,6 +280,10 @@ impl Agent {
             }
             match (x, y) {
                 (Value::Undefined | Value::Null, Value::Undefined | Value::Null) => return Ok(true),
+                // B.3.6.2: an object with [[IsHTMLDDA]] is loosely equal to undefined and null.
+                (Value::Undefined | Value::Null, Value::Object(o)) | (Value::Object(o), Value::Undefined | Value::Null) => {
+                    return Ok(self.heap.obj(o).html_dda);
+                }
                 (Value::Number(a), Value::String(s)) => return Ok(a == self.string_to_number(s)),
                 (Value::String(s), Value::Number(b)) => return Ok(self.string_to_number(s) == b),
                 (Value::BigInt(b), Value::String(s)) | (Value::String(s), Value::BigInt(b)) => {
@@ -336,7 +348,11 @@ impl Agent {
 
     /// `typeof` (13.5.3).
     pub fn type_of(&self, v: Value) -> &'static str {
-        if let Value::Object(_) = v {
+        if let Value::Object(o) = v {
+            // B.3.6.3: typeof of an object with [[IsHTMLDDA]] is "undefined".
+            if self.heap.obj(o).html_dda {
+                return "undefined";
+            }
             if self.is_callable(v) {
                 return "function";
             }

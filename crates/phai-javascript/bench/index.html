@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>phai-javascript speed suite</title>
+<pre id="out">running...</pre>
+<script src="suite.js"></script>
+<script>
+// The same suite in a browser's engine: the results in window.__bench (JSON) and on the page,
+// after the page has loaded (so a test window can read them with a script).
+setTimeout(function () {
+  var r = runBenches(3);
+  window.__bench = JSON.stringify(r);
+  document.getElementById("out").textContent = r.map(function (x) { return x[0] + "\t" + x[1] + " ms\t" + x[2]; }).join("\n");
+  document.title = "done";
+}, 100);
+</script>

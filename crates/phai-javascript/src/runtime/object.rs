@@ -203,6 +203,9 @@ pub struct NativeFunction {
 pub struct ObjectData {
     pub(crate) proto: Option<ObjRef>,
     pub(crate) extensible: bool,
+    /// [[IsHTMLDDA]] (B.3.6): falsy, `typeof` "undefined", `== null` (a browser's
+    /// `document.all`). Set only by the host (`Agent::make_html_dda`).
+    pub(crate) html_dda: bool,
     /// The realm it was made in (a function's [[Realm]]).
     pub(crate) realm: u16,
     pub(crate) props: Props,
@@ -354,6 +357,7 @@ impl Heap {
         ObjRef(self.alloc(Cell::Object(ObjectData {
             proto,
             extensible: true,
+            html_dda: false,
             realm: self.current_realm,
             props: Props::Shaped { shape, values: Vec::new() },
             elements: Elements::Dense(Vec::new()),

@@ -35,6 +35,33 @@ fn keys(a: &mut Agent, o: ObjRef) -> Vec<String> {
 // ---------------------------------------------------------------- the collector
 
 #[test]
+fn a_host_finds_values_by_index_and_generation() {
+    // จ7: a host keeps a value as bits (index, generation) and gets it back; a freed or reused
+    // slot does not answer, also when the host kept only the generation's low bits.
+    let mut a = Agent::new();
+    let o = a.new_plain_object();
+    let s = a.heap.alloc_str("ไผ่");
+    for (v, bits) in [(Value::Object(o), 32), (Value::Object(o), 16), (Value::String(s), 16)] {
+        let h = match v {
+            Value::Object(r) => r.handle(),
+            Value::String(r) => r.handle(),
+            _ => unreachable!(),
+        };
+        assert_eq!(format!("{:?}", a.heap.find(h.index(), h.generation(), bits)), format!("{:?}", Some(v)));
+        assert_eq!(format!("{:?}", a.heap.find(h.index(), h.generation().wrapping_add(1), bits)), format!("{:?}", None::<Value>), "another generation");
+    }
+    assert_eq!(format!("{:?}", a.heap.find(u32::MAX - 1, 0, 32)), format!("{:?}", None::<Value>), "no such slot");
+    let h = o.handle();
+    a.collect(&[]);
+    assert_eq!(format!("{:?}", a.heap.find(h.index(), h.generation(), 16)), format!("{:?}", None::<Value>), "freed");
+    let again = a.new_plain_object();
+    if again.handle().index() == h.index() {
+        assert_eq!(format!("{:?}", a.heap.find(h.index(), h.generation(), 16)), format!("{:?}", None::<Value>), "reused by another");
+        assert_eq!(format!("{:?}", a.heap.find(h.index(), again.handle().generation(), 16)), format!("{:?}", Some(Value::Object(again))));
+    }
+}
+
+#[test]
 fn collects_what_is_unreachable_and_keeps_roots() {
     let mut a = Agent::new();
     let kept = a.new_plain_object();

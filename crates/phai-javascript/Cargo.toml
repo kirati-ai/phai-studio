@@ -3,7 +3,7 @@ name = "phai-javascript"
 version = "0.1.0"
 edition = "2021"
 publish = false
-# The programs are the two [[bin]] below; src/bin/test262_agent.rs is a part of test262-run.
+# The programs are the three [[bin]] below; src/bin/test262_agent.rs is a part of test262-run.
 autobins = false
 # Its own workspace (below): the one Phai License 1.0 of Studio, by path.
 license-file = "../../LICENSE"
@@ -20,6 +20,10 @@ path = "src/bin/test262_parse.rs"
 [[bin]]
 name = "test262-run"
 path = "src/bin/test262_run.rs"
+
+[[bin]]
+name = "phai-js"
+path = "src/bin/phai_js.rs"
 
 # Its own workspace: built and tested alone (`cargo test --offline` in this folder).
 [workspace]

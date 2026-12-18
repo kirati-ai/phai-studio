@@ -152,6 +152,37 @@ the step budget, so a slow machine never stops a long but finite test).
   is a direct eval. With expressions in the parameters, `arguments` belongs to the parameters'
   scope even when the body declares `let arguments` (10.2.11 steps 15-18). `delete super.x`
   evaluates the reference (`this` must be bound, the key expression runs) and is a ReferenceError.
+- In strict code, an assignment to a name the code and the code around it do not declare checks
+  before its right side whether the name resolves (6.2.5.6: a ReferenceError even when the right
+  side then makes it, as a global object's property). Names declared at the top of the function,
+  script or module, or of one around it, always resolve and are not checked (compile.rs `KNOWN`, a
+  chain of each code's names: nesting costs nothing per outer name).
+- Annex B.3.6 [[IsHTMLDDA]] (a browser's `document.all`): an object the host marks with
+  `Agent::make_html_dda` is false to ToBoolean, `typeof` "undefined", and `==` null and undefined.
+  Test262's `$262.IsHTMLDDA` is one, returning null when called.
+
+## A host's ids for values (จ7)
+
+`Heap::find(index, generation, bits)` gives back the string, symbol, BigInt or object at a slot when
+the low `bits` bits of its generation are the ones the host kept (`Handle::index`,
+`Handle::generation`), and None for a slot freed or reused since. A host that keeps values as plain
+bits, as the bridge under Servo's script keeps them in a 64-bit JSVal (phai-browser's
+docs/blueprint-rust.md, จ7), gets them back this way, and a stale id is seen, never followed.
+
+## Speed suite (จ8)
+
+`bench/suite.js` holds ten kinds of work pages do most (calls, a loop of arithmetic, object
+properties, arrays and sort, strings, closures, JSON, regular expressions, classes, Map and Set),
+each returning a checksum so an engine that skips work is seen. `phai-js FILE...` runs scripts in
+one realm with `print()`:
+
+```
+CARGO_TARGET_DIR=target/js cargo build --offline --release --bin phai-js
+target/js/release/phai-js bench/suite.js bench/run.js
+node -e "eval(require('fs').readFileSync('bench/suite.js','utf8')); for (const r of runBenches(3)) console.log(r.join('\t'))"
+```
+
+and `bench/index.html` runs the same suite in a browser's engine (SpiderMonkey in Phai Browser).
 
 ## Measured (2026-12-16)
 
@@ -184,7 +215,10 @@ idlharness, MathJax `tex-svg.js` minified, ReSpec, math.js), all parsed. It is a
 
 `test262-run` runs Test262 on the interpreter as INTERPRETING.md says (a fresh realm per run, the
 harness first, sloppy and strict as the flags ask, modules once with their fixtures loaded from
-beside them) and compares every run with SpiderMonkey's results of phai-browser's run:
+beside them) and compares every run with SpiderMonkey's results of phai-browser's run. It reads
+each file with the line ends Test262 stores it with (`git ls-files --eol` of the checkout, once):
+a checkout made with `core.autocrlf` writes LF files with CRLF, and a test such as
+line-terminator-normalisation-LF sees the bytes it was written with.
 
 ```
 CARGO_TARGET_DIR=target/js cargo build --offline --release --bin test262-run
@@ -193,8 +227,9 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 
 | `test/` | before จ5 (2026-12-17) | now | |
 |---|---|---|---|
-| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 45,138 of 45,604 (with `annexB/language`; 43,807 of 44,709 without it before) | modules run; what does not pass is proposals (source-phase and deferred imports 294 runs and 89 more of import defer, decorators 38, import bytes 5, nonextensible-applies-to-private 2), the 32 that need `$262.IsHTMLDDA`, and one strict assignment whose name is resolved only after its right side (identifier-resolution/assign-to-global-undefined) |
-| `built-ins/` | 37,683 of 47,468 | 47,347 of 47,481 | Temporal 9,252 of 9,252; Atomics 774 of 774 and SharedArrayBuffer 208 of 208 with `$262.agent` (จ7); what fails is ShadowRealm (124 runs) and AbstractModuleSource (8), both proposals, and one test that the checkout's CRLF line ends change (line-terminator-normalisation-LF: Test262 stores LF, `core.autocrlf` writes CRLF) |
+| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 45,171 of 45,604 (with `annexB/language`; 43,807 of 44,709 without it before) | modules run; what does not pass is proposals only: source-phase and deferred imports (294 runs and 89 more of import defer), decorators 38, import bytes 5, nonextensible-applies-to-private 2 |
+| `built-ins/` | 37,683 of 47,468 | 47,349 of 47,481 | Temporal 9,252 of 9,252; Atomics 774 of 774 and SharedArrayBuffer 208 of 208 with `$262.agent` (จ7); what fails is ShadowRealm (124 runs) and AbstractModuleSource (8), both proposals |
+| `annexB/built-ins/` | | 482 of 482 | |
 | `intl402/` | 46 of 6,818 | 6,818 of 6,818 | Temporal 4,108 of 4,108 |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,

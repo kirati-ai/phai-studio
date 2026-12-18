@@ -61,8 +61,49 @@ impl ModuleHost for FileHost {
     }
 
     fn source(&mut self, key: &str) -> Result<String, String> {
-        std::fs::read_to_string(key).map_err(|e| format!("Cannot load module '{key}': {e}"))
+        read_source(Path::new(key)).map_err(|e| format!("Cannot load module '{key}': {e}"))
     }
+}
+
+/// The files Test262 stores with LF line ends (`git ls-files --eol`: i/lf), by their path under
+/// the checkout's root, and that root: a checkout made with `core.autocrlf` writes them with CRLF,
+/// so they are read back as Test262 has them (a test like line-terminator-normalisation-LF sees the
+/// bytes it was written with). Files stored with CR, CRLF or mixed ends are read as they are.
+static LF_FILES: std::sync::OnceLock<(String, std::collections::HashSet<String>)> = std::sync::OnceLock::new();
+
+fn slashes(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+/// Asks git once which files the index holds with LF ends (none known when git cannot say).
+fn load_lf_files(root: &Path) {
+    let mut set = std::collections::HashSet::new();
+    if let Ok(out) = std::process::Command::new("git").arg("-C").arg(root).args(["ls-files", "-z", "--eol", "--", "test", "harness"]).output() {
+        // -z: entries end with NUL and paths are not quoted.
+        for line in String::from_utf8_lossy(&out.stdout).split('\0') {
+            // "i/lf    w/crlf  attr/                 \tpath"
+            if let Some((info, path)) = line.split_once('\t') {
+                if info.starts_with("i/lf ") && info.contains("w/crlf") {
+                    set.insert(path.to_string());
+                }
+            }
+        }
+    }
+    let _ = LF_FILES.set((slashes(root).trim_end_matches('/').to_string(), set));
+}
+
+/// Reads a test, harness or module file with the line ends Test262 stores it with.
+fn read_source(p: &Path) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(p)?;
+    if let Some((root, set)) = LF_FILES.get() {
+        let s = slashes(p);
+        if let Some(rel) = s.strip_prefix(root.as_str()).and_then(|r| r.strip_prefix('/')) {
+            if set.contains(rel) && text.contains('\r') {
+                return Ok(text.replace("\r\n", "\n"));
+            }
+        }
+    }
+    Ok(text)
 }
 
 const DEFAULT_SM: &str = "D:/Project.Rust/phai-browser/servo-deps/test262-results/2026-12-10-waitasync.jsonl";
@@ -118,6 +159,10 @@ fn print(agent: &mut Agent, _: Value, args: &[Value], _: Option<ObjRef>) -> JsRe
 }
 
 /// `$262.createRealm()` (INTERPRETING.md): a new realm with its own `$262`, which it gives.
+fn is_html_dda(_: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
+    Ok(Value::Null)
+}
+
 fn create_realm(agent: &mut Agent, _: Value, _: &[Value], _: Option<ObjRef>) -> JsResult<Value> {
     let r = agent.create_realm()?;
     let back = agent.current_realm();
@@ -141,6 +186,10 @@ fn install_host(agent: &mut Agent) {
     agent.define_builtin(host, "evalScript", eval_script, 1);
     agent.define_builtin(host, "gc", gc, 0);
     agent.define_builtin(host, "detachArrayBuffer", detach_array_buffer, 1);
+    // IsHTMLDDA (INTERPRETING.md): an object with [[IsHTMLDDA]] that returns null when called.
+    let dda = agent.new_native_function(is_html_dda, "IsHTMLDDA", 0, false);
+    agent.make_html_dda(dda);
+    agent.define_value(host, "IsHTMLDDA", Value::Object(dda), Attrs::data(true, false, true));
     agent.define_value(host, "global", Value::Object(g), Attrs::data(true, false, true));
     agents::install_main(agent, host);
     agent.define_value(g, "$262", Value::Object(host), Attrs::data(true, false, true));
@@ -210,7 +259,7 @@ fn run_mode(test262: &Path, file: &Path, src: &str, meta: &Meta, strict: bool, h
         for f in files {
             let text = match harness.get(&f) {
                 Some(t) => t.clone(),
-                None => match std::fs::read_to_string(test262.join("harness").join(&f)) {
+                None => match read_source(&test262.join("harness").join(&f)) {
                     Ok(t) => t,
                     Err(_) => return Outcome::Fail(format!("harness file {f} missing")),
                 },
@@ -335,9 +384,10 @@ fn main() {
         collect(&test262.join("test").join(r), &mut paths);
     }
     let test_dir = test262.join("test");
+    load_lf_files(&test262);
     let mut harness = HashMap::new();
     for f in ["assert.js", "sta.js"] {
-        if let Ok(t) = std::fs::read_to_string(test262.join("harness").join(f)) {
+        if let Ok(t) = read_source(&test262.join("harness").join(f)) {
             harness.insert(f.to_string(), t);
         }
     }
@@ -357,7 +407,7 @@ fn main() {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(p) = paths.get(i) else { break };
                     let rel = p.strip_prefix(&test_dir).unwrap_or(p).to_string_lossy().replace('\\', "/");
-                    let Ok(src) = std::fs::read_to_string(p) else { continue };
+                    let Ok(src) = read_source(p) else { continue };
                     let meta = parse_meta(&src);
                     let mut out = Vec::new();
                     match modes(&meta) {

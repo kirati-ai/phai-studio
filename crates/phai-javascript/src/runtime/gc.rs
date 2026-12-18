@@ -30,6 +30,19 @@ pub struct Handle {
     pub(crate) gen: u32,
 }
 
+impl Handle {
+    /// The slot's index: with [`Handle::generation`], what a host may keep as plain bits (an
+    /// embedding's pointer-sized id, จ7) and give back to [`Heap::find`].
+    pub fn index(self) -> u32 {
+        self.index
+    }
+
+    /// The slot's generation when the cell was made.
+    pub fn generation(self) -> u32 {
+        self.gen
+    }
+}
+
 macro_rules! typed_ref {
     ($(#[$m:meta])* $name:ident) => {
         $(#[$m])*
@@ -163,6 +176,26 @@ impl Heap {
             serial: 0,
             nested: Vec::new(),
             current_realm: 0,
+        }
+    }
+
+    /// The value whose cell is at slot `index`, if that cell is a string, symbol, BigInt or
+    /// object and the low `gen_bits` bits of its generation are `gen_low`: how a host turns the
+    /// bits it kept (`Handle::index`, `Handle::generation`) back into a value. A freed slot, or one
+    /// reused since (another generation), gives None, so a stale id is seen, not followed.
+    pub fn find(&self, index: u32, gen_low: u32, gen_bits: u32) -> Option<Value> {
+        let slot = self.slots.get(index as usize)?;
+        let mask = if gen_bits >= 32 { u32::MAX } else { (1u32 << gen_bits) - 1 };
+        if slot.gen & mask != gen_low & mask {
+            return None;
+        }
+        let h = Handle { index, gen: slot.gen };
+        match &slot.cell {
+            Cell::String(_) => Some(Value::String(StrRef(h))),
+            Cell::Symbol(_) => Some(Value::Symbol(SymRef(h))),
+            Cell::BigInt(_) => Some(Value::BigInt(BigRef(h))),
+            Cell::Object(_) => Some(Value::Object(ObjRef(h))),
+            Cell::Free(_) | Cell::Shape(_) | Cell::Env(_) => None,
         }
     }
 

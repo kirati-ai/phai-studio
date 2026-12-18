@@ -93,8 +93,29 @@ pub struct Builder<'h> {
     /// Inside a protected try block or a for-in/of body, where no call is in tail position.
     pub(crate) no_tail: u32,
     /// The scopes with `using` declarations being compiled: the stack slot of each one's
-    /// [[DisposeCapability]] and whether it awaits.
+    /// [[DisposeCapability]].
     pub(crate) dispose_slots: Vec<u32>,
+    /// Holds this code's names on `KNOWN` while it is compiled (`set_known`).
+    known: Option<KnownGuard>,
+}
+
+thread_local! {
+    /// The names each function, script or module being compiled declares at its top (parameters,
+    /// vars, functions, top-level lexical names), innermost last: such a name always resolves in
+    /// the code and the functions nested in it, so a strict assignment to it needs no check
+    /// before its right side (`Op::CheckResolvable`). A chain, not one merged set, so nesting
+    /// costs nothing per outer name.
+    static KNOWN: std::cell::RefCell<Vec<std::collections::HashSet<crate::runtime::gc::StrRef>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Takes its code's names off `KNOWN` when the Builder goes (an error or a panic included).
+struct KnownGuard;
+
+impl Drop for KnownGuard {
+    fn drop(&mut self) {
+        KNOWN.with(|k| k.borrow_mut().pop());
+    }
 }
 
 /// B.3.2 for a sloppy body: which block functions also get a var binding (`b.annex_b`), and
@@ -199,6 +220,7 @@ impl<'h> Builder<'h> {
             tail_calls: false,
             no_tail: 0,
             dispose_slots: Vec::new(),
+            known: None,
         }
     }
 
@@ -928,6 +950,24 @@ impl<'h> Builder<'h> {
     }
 
     /// for-in and for-of (14.7.5): the head, then a loop over the keys or the iterator.
+    /// Notes the names the code declares at its top (`KNOWN`), for it and the code nested in it.
+    pub(crate) fn set_known(&mut self, d: &Decls) {
+        if self.known.is_some() {
+            return;
+        }
+        let mut set: std::collections::HashSet<_> = d.params.iter().copied().collect();
+        set.extend(d.vars.iter().copied());
+        set.extend(d.functions.iter().map(|f| f.0));
+        set.extend(d.lexicals.iter().map(|l| l.0));
+        KNOWN.with(|k| k.borrow_mut().push(set));
+        self.known = Some(KnownGuard);
+    }
+
+    /// Whether `n` is declared at the top of this code or of code it is nested in.
+    pub(crate) fn is_known(&self, n: crate::runtime::gc::StrRef) -> bool {
+        KNOWN.with(|k| k.borrow().iter().any(|s| s.contains(&n)))
+    }
+
     /// The entry of a finally (after its PushNormal): the finally's context ends, and the ways
     /// in that waited for it (breaks, continues, returns, inner finallys' routes) are patched.
     fn finally_entry(&mut self, entry: u32) {
@@ -1491,6 +1531,7 @@ fn compile_function_once(heap: &mut Heap, f: &Function, kind: CodeKind, given_na
         decls.functions.retain(|x| x.0 != n);
         decls.functions.push((n, idx));
     }
+    b.set_known(&decls);
     b.statements_disposing(&f.body)?;
     b.emit(Op::Undefined);
     b.emit(Op::Return);
@@ -1528,6 +1569,7 @@ pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>, base:
         decls.functions.push((n, idx));
     }
     b.tail_calls = a.strict && !a.is_async;
+    b.set_known(&decls);
     match &a.body {
         ArrowBody::Expr(e) => {
             if b.tail_calls {
@@ -1681,6 +1723,7 @@ fn compile_top_with(heap: &mut Heap, program: &Program, kind: CodeKind, left: us
         decls.functions.retain(|x| x.0 != n);
         decls.functions.push((n, idx));
     }
+    b.set_known(&decls);
     if kind == CodeKind::Module {
         // A module's `using` declarations are disposed when its body ends (16.2.1.6.5).
         b.statements_disposing(&program.body)?;

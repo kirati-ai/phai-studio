@@ -134,6 +134,11 @@ pub enum Op {
     SetCompletion,
     /// -> the completion value so far
     GetCompletion,
+    /// -> whether the name resolves now (strict code, before an assignment's right side)
+    CheckResolvable(u32),
+    /// resolved value -> value: SetName, or a ReferenceError when the name did not resolve
+    /// before the right side
+    SetNameChecked(u32),
     /// -> cap: a scope's [[DisposeCapability]] (a scope with `using` declarations)
     NewDisposeCap,
     /// value -> (AddDisposableResource to the capability in the frame's stack slot `slot`;

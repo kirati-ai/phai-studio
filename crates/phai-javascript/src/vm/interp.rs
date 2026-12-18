@@ -2085,6 +2085,27 @@ impl Agent {
                     self.vm.stack[n - 2] = Value::Number(K_THROW);
                     self.vm.stack[n - 1] = m;
                 }
+                Op::CheckResolvable(i) => {
+                    let n = self.kname(i);
+                    let env = self.frame().env;
+                    let r = self.resolve_binding(env, n)?;
+                    self.push(Value::Bool(matches!(r, super::env::NameRef::Env(..))));
+                }
+                Op::SetNameChecked(i) => {
+                    let n = self.kname(i);
+                    let v = self.pop();
+                    let resolved = self.pop();
+                    if matches!(resolved, Value::Bool(false)) {
+                        let name = self.heap.to_rust_string(n);
+                        return Err(self.reference_error(&format!("{name} is not defined")));
+                    }
+                    let env = self.frame().env;
+                    let strict = self.frame().code.strict;
+                    let r = self.resolve_binding(env, n)?;
+                    let g = self.vm.realm.global_object;
+                    self.put_name_value(r, v, strict, g)?;
+                    self.push(v);
+                }
                 Op::GetCompletion => {
                     let v = self.frame().completion;
                     self.push(v);

@@ -927,11 +927,29 @@ impl<'h> Builder<'h> {
         };
         match op {
             AssignOp::Assign => {
+                // In strict code a name that does not resolve before the right side is a
+                // ReferenceError even when the right side makes it (6.2.5.6 step 3.a): the only
+                // binding that may appear meanwhile there is a global object's property.
+                let check = match (&t, &target.kind) {
+                    (Target::Name(c), PatKind::Ident(id)) if self.strict => {
+                        let s = self.heap.intern_str(&id.name);
+                        (!self.is_known(s)).then_some(*c)
+                    }
+                    _ => None,
+                };
+                if let Some(c) = check {
+                    self.emit(Op::CheckResolvable(c));
+                }
                 match name_of(target) {
                     Some(n) => self.named_expr(value, &n)?,
                     None => self.expr(value)?,
                 }
-                self.store(&t)?;
+                match check {
+                    Some(c) => {
+                        self.emit(Op::SetNameChecked(c));
+                    }
+                    None => self.store(&t)?,
+                }
             }
             AssignOp::And | AssignOp::Or | AssignOp::Coalesce => {
                 self.load_keep(&t)?;

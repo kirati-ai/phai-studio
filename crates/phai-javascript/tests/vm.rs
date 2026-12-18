@@ -1078,3 +1078,36 @@ fn using_declarations_dispose_at_scope_end() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn html_dda_objects_and_strict_assignments() {
+    // B.3.6: an object with [[IsHTMLDDA]] (a browser's document.all) is falsy, typeof
+    // "undefined" and loosely equal to null and undefined, but not strictly.
+    let mut a = Agent::new();
+    let dda = a.new_plain_object();
+    a.make_html_dda(dda);
+    let g = a.global_object();
+    a.define_value(g, "all", Value::Object(dda), phai_javascript::runtime::shape::Attrs::data(true, false, true));
+    let cases = [
+        ("typeof all", "undefined"),
+        ("!all", "true"),
+        ("[all == null, all == undefined, null == all, all === undefined, all === null].join()", "true,true,true,false,false"),
+        ("all ? 1 : 2", "2"),
+        ("(all ?? 'n') === all", "true"),
+        ("typeof {}", "object"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run_in(&mut a, src), want, "{src}");
+    }
+    // 6.2.5.6: in strict code a name that does not resolve before the right side stays a
+    // ReferenceError even when the right side makes it; names the code declares are not checked.
+    let cases = [
+        ("'use strict'; try { undeclared = (globalThis.undeclared = 1, 2); 'no' } catch (e) { e.constructor.name + ',' + globalThis.undeclared }", "ReferenceError,1"),
+        ("'use strict'; globalThis.made = 0; made = 5; made", "5"),
+        ("'use strict'; var v; v = 3; let l; l = 4; (function () { v = 6; l = 7; })(); v + l", "13"),
+        ("undeclared2 = (globalThis.undeclared2 = 1, 2); undeclared2", "2"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
