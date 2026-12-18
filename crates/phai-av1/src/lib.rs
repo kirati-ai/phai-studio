@@ -174,6 +174,10 @@ pub struct RefData {
     pub full_range: bool,
 }
 
+/// Luma samples a thread is given at least (a 256 x 256 block): below it a frame is decoded on
+/// fewer threads, a frame smaller than it on the caller's alone.
+const SAMPLES_A_THREAD: usize = 256 * 256;
+
 /// The AV1 decoder: feed it temporal units in order.
 pub struct Decoder {
     seq: Option<SequenceHeader>,
@@ -228,6 +232,13 @@ impl Decoder {
         } else {
             self.threads
         }
+    }
+
+    /// The threads for a frame of `samples` luma samples: one for each `SAMPLES_A_THREAD`, at
+    /// least one, at most `thread_count`. Starting threads costs more than a small frame takes on
+    /// one (an AVIF sequence of 2 x 2 frames: 19 µs a frame on one thread, 1 ms on eight).
+    fn threads_for(&self, samples: usize) -> usize {
+        (samples / SAMPLES_A_THREAD).clamp(1, self.thread_count().max(1))
     }
 
     /// Decodes one temporal unit; gives the frames it shows, in order.
@@ -396,7 +407,8 @@ impl Decoder {
         let data = if self.headers_only {
             None
         } else {
-            let mut d = decode::decode_frame(seq, &hdr, &self.refs, &self.data, &p.tiles, self.thread_count())?;
+            let threads = self.threads_for(hdr.mi_cols * hdr.mi_rows * 16);
+            let mut d = decode::decode_frame(seq, &hdr, &self.refs, &self.data, &p.tiles, threads)?;
             d.color_space = color_space;
             d.full_range = seq.color_range;
             Some(Arc::new(d))
@@ -472,7 +484,7 @@ impl Decoder {
                     row.copy_from_slice(&src.data[s..s + pw]);
                 }
             };
-            lf::for_each(items, self.thread_count(), copy);
+            lf::for_each(items, self.threads_for(w * h), copy);
         }
         let mut f = Frame {
             width: w as u32,
@@ -492,7 +504,7 @@ impl Decoder {
         drop(t);
         if seq.film_grain_params_present && grain.apply_grain && data.is_some() {
             let _t = prof::time(prof::Stage::FilmGrain);
-            grain::apply(seq, grain, &mut f, self.thread_count());
+            grain::apply(seq, grain, &mut f, self.threads_for(info.upscaled_width as usize * info.frame_height as usize));
         }
         Ok(f)
     }
