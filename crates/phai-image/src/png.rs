@@ -32,15 +32,32 @@ fn channels(color: u8) -> Result<usize, Error> {
     })
 }
 
-/// The Paeth predictor (PNG 9.4).
+/// The Paeth predictor (PNG 9.4), in the form with the fewest steps after `a` is known (each
+/// pixel's `a` is the one before it, so these steps are a row's whole time): with t = 3c - (a + b),
+/// the larger of a and b when t is at most the smaller, else the smaller when the larger is at
+/// most t, else c. The same as PNG 9.4's for every a, b, c (`paeth_is_png_9_4`, all 2^24).
 #[inline(always)]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    // p - a, p - b, p - c of PNG 9.4 with p = a + b - c, written so no branch is needed: the
-    // choices are selects
-    let (ai, bi, ci) = (a as i16, b as i16, c as i16);
-    let (pa, pb, pc) = ((bi - ci).abs(), (ai - ci).abs(), (ai + bi - 2 * ci).abs());
-    let bc = if pb <= pc { b } else { c };
-    if pa <= pb && pa <= pc { a } else { bc }
+    let t = 3 * c as i16 - (a as i16 + b as i16);
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    let t0 = if hi as i16 <= t { lo } else { c };
+    if t <= lo as i16 { hi } else { t0 }
+}
+
+#[cfg(test)]
+#[test]
+fn paeth_is_png_9_4() {
+    // PNG 9.4 as it is written: p = a + b - c, the nearest of a, b, c to p, ties in that order
+    for a in 0..=255u8 {
+        for b in 0..=255u8 {
+            for c in 0..=255u8 {
+                let p = a as i16 + b as i16 - c as i16;
+                let (pa, pb, pc) = ((p - a as i16).abs(), (p - b as i16).abs(), (p - c as i16).abs());
+                let want = if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c };
+                assert_eq!(paeth(a, b, c), want, "{a} {b} {c}");
+            }
+        }
+    }
 }
 
 /// Undoes the filters of `h` rows of `stride` bytes (each row led by its filter type), `bpp`
