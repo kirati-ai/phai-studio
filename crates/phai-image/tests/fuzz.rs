@@ -33,11 +33,13 @@ fn jpeg_dc_size_past_16() {
     }
 }
 
-/// An AVIF tests/picture.rs made (a WPT AVIF changed) whose AV1 partition gave a block size with
-/// no chroma size (5.11.4 asks a stream never to): phai-av1 indexed past its tables and panicked,
-/// which its tile guard caught. Now an error before any panic.
+/// Inputs tests/picture.rs made (WPT pictures changed) that once panicked, each now an error or
+/// a picture with no panic at all (a hook counts even one a reader catches itself):
+/// - an AVIF whose AV1 partition gave a block size with no chroma size (5.11.4 asks a stream never
+///   to): phai-av1 indexed past its tables, and its tile guard caught it;
+/// - a BMP whose V5 header (124 bytes) is cut before its colour masks: read past the bytes there.
 #[test]
-fn avif_chroma_with_no_block_size() {
+fn inputs_found_by_picture_rs() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static PANICS: AtomicUsize = AtomicUsize::new(0);
     let default_hook = std::panic::take_hook();
@@ -45,9 +47,13 @@ fn avif_chroma_with_no_block_size() {
         PANICS.fetch_add(1, Ordering::SeqCst);
         default_hook(info);
     }));
-    let b = std::fs::read(format!("{}/tests/fuzz/avif-chroma-no-size.avif", env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let _ = phai_image::picture_stored(&b, &phai_image::Limits::default());
-    let _ = phai_image::decode(&b);
+    for name in ["avif-chroma-no-size.avif", "bmp-masks-cut.bmp"] {
+        let b = std::fs::read(format!("{}/tests/fuzz/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let _ = std::panic::catch_unwind(|| {
+            let _ = phai_image::picture(&b, &phai_image::Limits::default());
+            let _ = phai_image::decode(&b);
+        });
+        assert_eq!(PANICS.load(Ordering::SeqCst), 0, "{name}: a reader panicked");
+    }
     let _ = std::panic::take_hook();
-    assert_eq!(PANICS.load(Ordering::SeqCst), 0, "a reader panicked (and caught it)");
 }

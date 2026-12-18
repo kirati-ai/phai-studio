@@ -52,6 +52,15 @@ impl ToneMap {
         Some(ToneMap { w: (peak - KNEE) / (1.0 - KNEE) })
     }
 
+    /// The map for a known `peak` (the content's brightest, white 1): none when it is within
+    /// 3/32 of a stop of white, as [`ToneMap::of_peaks`].
+    pub(crate) fn of_peak(peak: f32) -> Option<ToneMap> {
+        if peak.is_nan() || peak <= f32::powf(2.0, 3.0 / 32.0) {
+            return None;
+        }
+        Some(ToneMap { w: (peak - KNEE) / (1.0 - KNEE) })
+    }
+
     pub(crate) fn apply(self, c: &mut [f32; 3]) {
         let m = c[0].max(c[1]).max(c[2]);
         if m.is_nan() || m <= KNEE {
@@ -202,7 +211,7 @@ impl Curve {
 /// relative to SDR's white (BT.2408's 203 cd/m2), taken to BT.709's primaries, rolled into white
 /// by the picture's own brightest ([`ToneMap`]) and encoded by sRGB's curve; two passes over the
 /// pixels, no plane of light kept.
-pub(crate) fn to_srgb(rgba: &mut [u8], w: usize, primaries_code: u8, pq: bool, e: impl Fn(usize) -> [f32; 3] + Sync, a: impl Fn(usize) -> u8 + Sync) -> Result<(), crate::Error> {
+pub(crate) fn to_srgb(rgba: &mut [u8], w: usize, primaries_code: u8, pq: bool, max_cll: Option<f32>, e: impl Fn(usize) -> [f32; 3] + Sync, a: impl Fn(usize) -> u8 + Sync) -> Result<(), crate::Error> {
     use crate::Error;
     let prim = primaries(primaries_code).or(primaries(9)).ok_or(Error::Short)?;
     let to_xyz = rgb_to_xyz(prim).ok_or(Error::Bad("primaries that make no colours"))?;
@@ -216,10 +225,14 @@ pub(crate) fn to_srgb(rgba: &mut [u8], w: usize, primaries_code: u8, pq: bool, e
         mul_v(to709, l)
     };
     let n = rgba.len() / 4;
-    let map = ToneMap::of_peaks((0..n).map(|i| {
-        let l = light(i);
-        l[0].max(l[1]).max(l[2])
-    }));
+    // PQ's light is absolute (cd/m2 / 203): a MaxCLL the file gives is its peak, else its pixels'
+    let map = match max_cll.filter(|c| pq && c.is_finite()) {
+        Some(c) => ToneMap::of_peak(c / 203.0),
+        None => ToneMap::of_peaks((0..n).map(|i| {
+            let l = light(i);
+            l[0].max(l[1]).max(l[2])
+        })),
+    };
     let srgb = SrgbCurve::new();
     crate::par::rows(rgba, w * 4, |first, band| {
         for (k, px) in band.as_chunks_mut::<4>().0.iter_mut().enumerate() {

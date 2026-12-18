@@ -667,7 +667,7 @@ pub(crate) fn decode_as(bytes: &[u8], most_pixels: usize, rgb: bool, profile: Op
         if comps.len() == 3 && !as_rgb {
             // YCbCr (JFIF), the common case, a row at a time
             let row = &mut rgba[y * w * 4..(y + 1) * w * 4];
-            for (((px, yy), cb), cr) in row.chunks_exact_mut(4).zip(&lines[0]).zip(&lines[1]).zip(&lines[2]) {
+            for (((px, yy), cb), cr) in row.as_chunks_mut::<4>().0.iter_mut().zip(&lines[0]).zip(&lines[1]).zip(&lines[2]) {
                 let (yy, cb, cr) = (*yy, cb - 128.0, cr - 128.0);
                 px[0] = to_u8(yy + 1.402 * cr);
                 px[1] = to_u8(yy - 0.344136 * cb - 0.714136 * cr);

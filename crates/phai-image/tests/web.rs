@@ -176,3 +176,64 @@ fn picture_manages_every_frame() {
     }
     assert!(n > 1);
 }
+
+/// A PNG cut inside its IDAT (a file still loading, or cut: WPT png/progressive) is shown with the
+/// rows it holds, each with its final value (PNG 13.4), the rest transparent; interlaced or not,
+/// the more of it there is, the more is shown; a file cut before any IDAT stays an error.
+#[test]
+fn a_cut_png_shows_what_it_holds() {
+    for name in ["interlaced.png", "rgba8.png", "rgb8.png", "pal4.png", "gray16.png"] {
+        let b = std::fs::read(format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let full = still(&b);
+        let idat = b.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+        let len = u32::from_be_bytes(b[idat - 8..idat - 4].try_into().unwrap()) as usize;
+        let mut shown_before = 0;
+        for cut in (idat + 2..idat + len + 4).step_by((len / 40).max(1)).chain([idat + len + 4]) {
+            let part = still(&b[..cut]);
+            assert_eq!((part.width, part.height), (full.width, full.height), "{name} cut at {cut}");
+            let mut shown = 0;
+            for (p, f) in part.rgba.chunks(4).zip(full.rgba.chunks(4)) {
+                if p == f {
+                    shown += 1;
+                } else {
+                    assert_eq!(p, [0, 0, 0, 0], "{name} cut at {cut}: a pixel shown with a value not its own");
+                }
+            }
+            assert!(shown >= shown_before, "{name} cut at {cut}: less shown with more data");
+            shown_before = shown;
+        }
+        assert_eq!(shown_before, full.width * full.height, "{name}: whole at the end of its IDAT");
+        assert!(picture_stored(&b[..idat - 8], &Limits::default()).is_err(), "{name}: no IDAT at all");
+    }
+}
+
+/// WPT png/progressive (the suite's own files, `PHAI_IMAGE_WPT=<servo/tests/wpt/tests>`; said and
+/// skipped without it): every `-truncN.png` (cut after Adam7 pass N), read as a browser reads it,
+/// has every pixel `-maskN.png` leaves visible as `-pass7.png` has it: 174 of 174, HDR ones (PQ with
+/// cLLI) too, as their tone map comes from cLLI and not from the rows that have come.
+#[test]
+fn wpt_png_progressive() {
+    let Ok(root) = std::env::var("PHAI_IMAGE_WPT") else {
+        eprintln!("PHAI_IMAGE_WPT not set: WPT png/progressive skipped");
+        return;
+    };
+    let dir = format!("{root}/png/progressive/support");
+    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with("-pass7.png")).collect();
+    names.sort();
+    let read = |f: &str| still(&std::fs::read(format!("{dir}/{f}")).unwrap());
+    let mut checked = 0;
+    for n in names {
+        let base = n.trim_end_matches("-pass7.png");
+        let full = read(&n);
+        for k in 1..=6 {
+            if !std::path::Path::new(&format!("{dir}/{base}-mask{k}.png")).exists() {
+                continue;
+            }
+            let (mask, cut) = (read(&format!("{base}-mask{k}.png")), read(&format!("{base}-trunc{k}.png")));
+            let wrong = cut.rgba.chunks(4).zip(full.rgba.chunks(4)).zip(mask.rgba.chunks(4)).filter(|((a, b), m)| m[3] == 0 && a != b).count();
+            assert_eq!(wrong, 0, "{base} trunc{k}");
+            checked += 1;
+        }
+    }
+    assert!(checked >= 100, "{checked}");
+}

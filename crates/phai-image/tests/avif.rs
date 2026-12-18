@@ -446,3 +446,142 @@ fn the_kept_test_file_is_as_made_here() {
     assert_eq!((img.width, img.height), (28, 30));
     assert!(img.rgba.chunks(4).any(|p| p[3] != 255));
 }
+
+// An image sequence (`avis`, AVIF 1.2 7) made here around every frame of libaom's 16 x 16 vector:
+// played frame by frame, as browsers play it (WPT avif/animated-avif-timeout).
+
+/// Every frame of libaom's 16 x 16 vector (IVF: a 32-byte header, then each frame's size, time, data).
+fn vector_frames() -> Vec<Vec<u8>> {
+    let ivf = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../phai-av1/tests/av1/av1-1-b8-01-size-16x16.ivf")).unwrap();
+    let mut at = 32;
+    let mut out = Vec::new();
+    while at + 12 <= ivf.len() {
+        let n = u32::from_le_bytes(ivf[at..at + 4].try_into().unwrap()) as usize;
+        out.push(ivf[at + 12..at + 12 + n].to_vec());
+        at += 12 + n;
+    }
+    out
+}
+
+/// One `av01` track of `samples` (each in the file at `offsets`), `ms` a frame (timescale 1000), its
+/// `auxl` to track `aux_of` when given, an edit list of `elst` flags when given.
+fn seq_track(id: u32, offsets: &[usize], sizes: &[usize], ms: u32, aux_of: Option<u32>, elst: Option<u32>) -> Vec<u8> {
+    let mut tkhd = vec![0u8; 8];
+    tkhd.extend(id.to_be_bytes());
+    tkhd.extend([0u8; 60]);
+    tkhd.extend((16u32 << 16).to_be_bytes());
+    tkhd.extend((16u32 << 16).to_be_bytes());
+    let mut parts = vec![full(b"tkhd", 0, 1, &tkhd)];
+    if let Some(of) = aux_of {
+        parts.push(bx(b"tref", &bx(b"auxl", &of.to_be_bytes())));
+    }
+    if let Some(f) = elst {
+        parts.push(bx(b"edts", &full(b"elst", 0, f, &[1u32.to_be_bytes(), 0u32.to_be_bytes(), 0u32.to_be_bytes(), 0x0001_0000u32.to_be_bytes()].concat())));
+    }
+    let mdhd = full(b"mdhd", 0, 0, &[0u32.to_be_bytes(), 0u32.to_be_bytes(), 1000u32.to_be_bytes(), 0u32.to_be_bytes(), [0u8; 4]].concat());
+    let hdlr = full(b"hdlr", 0, 0, if aux_of.is_some() { b"\0\0\0\0auxv\0\0\0\0\0\0\0\0\0\0\0\0\0" } else { b"\0\0\0\0pict\0\0\0\0\0\0\0\0\0\0\0\0\0" });
+    // the visual sample entry: 6 reserved, data reference 1, 16 bytes, width, height, 50 bytes more
+    let mut entry = vec![0u8; 6];
+    entry.extend([0, 1]);
+    entry.extend([0u8; 16]);
+    entry.extend(16u16.to_be_bytes());
+    entry.extend(16u16.to_be_bytes());
+    entry.extend([0u8; 50]);
+    entry.extend(av1c());
+    let stsd = full(b"stsd", 0, 0, &[1u32.to_be_bytes().to_vec(), bx(b"av01", &entry)].concat());
+    let mut stsz = 0u32.to_be_bytes().to_vec();
+    stsz.extend((sizes.len() as u32).to_be_bytes());
+    sizes.iter().for_each(|n| stsz.extend((*n as u32).to_be_bytes()));
+    let mut stco = (offsets.len() as u32).to_be_bytes().to_vec();
+    offsets.iter().for_each(|o| stco.extend((*o as u32).to_be_bytes()));
+    let stsc = full(b"stsc", 0, 0, &[1u32.to_be_bytes(), 1u32.to_be_bytes(), 1u32.to_be_bytes(), 1u32.to_be_bytes()].concat());
+    let stts = full(b"stts", 0, 0, &[1u32.to_be_bytes(), (sizes.len() as u32).to_be_bytes(), ms.to_be_bytes()].concat());
+    let stbl = bx(b"stbl", &[stsd, full(b"stsz", 0, 0, &stsz), full(b"stco", 0, 0, &stco), stsc, stts].concat());
+    parts.push(bx(b"mdia", &[mdhd, hdlr, bx(b"minf", &bx(b"stbl", &stbl[8..]))].concat()));
+    bx(b"trak", &parts.concat())
+}
+
+/// An `avis` file of the vector's frames, a sample a chunk; with an alpha track of the same frames
+/// when `alpha`.
+fn sequence_file(alpha: bool, elst: Option<u32>) -> (Vec<u8>, usize) {
+    let frames = vector_frames();
+    let data: Vec<u8> = frames.concat();
+    let sizes: Vec<usize> = frames.iter().map(|f| f.len()).collect();
+    let ftyp = bx(b"ftyp", b"avis\0\0\0\0avisavifmsf1miafmif1");
+    let make = |base: usize| {
+        let offsets: Vec<usize> = sizes.iter().scan(base, |at, n| {
+            let o = *at;
+            *at += n;
+            Some(o)
+        }).collect();
+        let mut moov = seq_track(1, &offsets, &sizes, 40, None, elst);
+        if alpha {
+            moov.extend(seq_track(2, &offsets, &sizes, 40, Some(1), elst));
+        }
+        bx(b"moov", &moov)
+    };
+    let base = ftyp.len() + make(0).len() + 8;
+    ([ftyp, make(base), bx(b"mdat", &data)].concat(), frames.len())
+}
+
+#[test]
+fn a_sequence_plays_frame_by_frame() {
+    let (file, n) = sequence_file(false, None);
+    assert_eq!(n, 2, "the vector's two frames");
+    assert!(phai_image::avif::is_sequence(&file));
+    let Ok(phai_image::Picture::Moving(frames)) = phai_image::picture_stored(&file, &Limits::default()) else { panic!("an avis file plays") };
+    assert_eq!((frames.width(), frames.height(), frames.count, frames.loops), (16, 16, n, 0));
+    let got: Vec<phai_image::Frame> = frames.map(|f| f.unwrap()).collect();
+    assert_eq!(got.len(), n);
+    assert!(got.iter().all(|f| f.delay_ms == 40 && f.image.width == 16 && f.image.rgba.chunks(4).all(|p| p[3] == 255)));
+    // the first frame is the key frame shown alone; later ones, decoded on from it, move
+    assert!(differ(&got[0].image, &alone()) == (0.0, 0));
+    assert!(got.windows(2).any(|w| w[0].image != w[1].image));
+    // the still reading of the same file is its first frame
+    assert!(differ(&decode(&file).unwrap(), &got[0].image) == (0.0, 0));
+}
+
+#[test]
+fn a_sequence_has_its_alpha_track_and_edit_list() {
+    let (file, n) = sequence_file(true, Some(0));
+    let Ok(phai_image::Picture::Moving(frames)) = phai_image::picture_stored(&file, &Limits::default()) else { panic!("an avis file plays") };
+    // an edit list without its repeat flag: once
+    assert_eq!(frames.loops, 1);
+    let got: Vec<phai_image::Frame> = frames.map(|f| f.unwrap()).collect();
+    assert_eq!(got.len(), n);
+    // the alpha track (the same frames) gives alpha: not all opaque
+    assert!(got.iter().any(|f| f.image.rgba.chunks(4).any(|p| p[3] != 255)));
+    let (file, _) = sequence_file(false, Some(1));
+    let Ok(phai_image::Picture::Moving(frames)) = phai_image::picture_stored(&file, &Limits::default()) else { panic!() };
+    assert_eq!(frames.loops, 0, "the repeat flag: for ever");
+    // a sequence larger than the caller allows is refused before decoding
+    assert!(phai_image::picture_stored(&file, &Limits { pixels: 100, ..Limits::default() }).is_err());
+    // a sequence cut inside its data plays the frames that are whole, then stops
+    let cut = &file[..file.len() - 40];
+    let Ok(phai_image::Picture::Moving(frames)) = phai_image::picture_stored(cut, &Limits::default()) else { panic!() };
+    let mut ok = 0;
+    for f in frames {
+        if f.is_err() {
+            break;
+        }
+        ok += 1;
+    }
+    assert!(ok >= 1 && ok < n, "{ok}");
+}
+
+/// Netflix's two sequences in AOMedia's test files (`avis/alpha_video.avif`: 640 x 480 with an
+/// alpha track; `Chimera-AV1-10bit-480x270.avif`: 10 bits), when they are here: every frame plays.
+#[test]
+fn every_netflix_sequence_plays() {
+    let dir = std::env::var("PHAI_AVIF_FILES").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(r"D:\Project.Rust\specs-dl\avif\testFiles")).join("Netflix").join("avis");
+    for (name, w, h, n) in [("alpha_video.avif", 640, 480, 48), ("Chimera-AV1-10bit-480x270.avif", 480, 270, 95)] {
+        let Ok(b) = std::fs::read(dir.join(name)) else {
+            eprintln!("{name}: not here, skipped");
+            continue;
+        };
+        let Ok(phai_image::Picture::Moving(frames)) = phai_image::picture_stored(&b, &Limits::default()) else { panic!("{name} plays") };
+        assert_eq!((frames.width(), frames.height(), frames.count), (w, h, n), "{name}");
+        let got = frames.take(6).inspect(|f| assert!(f.is_ok(), "{name}")).count();
+        assert_eq!(got, 6, "{name}");
+    }
+}

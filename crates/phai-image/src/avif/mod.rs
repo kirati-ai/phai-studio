@@ -11,8 +11,11 @@
 //! premultiplied when `prem` says so), the colours (`colr`: `nclx`'s H.273 numbers, or an ICC
 //! profile, which [`crate::colours`] uses), the transforms in the order `ipma` lists them (`clap`,
 //! `irot`, `imir`), the tone map item (`tmap`: its base image is shown) and the alternatives of
-//! `grpl`/`altr`. A sequence (`avis`) with no image item shows its first frame (`moov`'s first
-//! track of `pict` or `vide`, its alpha track by `auxl`).
+//! `grpl`/`altr`. A sequence (`avis` its major brand) plays as browsers play it ([`Anim`]: its
+//! first AV1 track of `pict` or `vide` frame by frame through one decoder, its sample table read
+//! whole: `stsz`, `stco`/`co64` with `stsc`, `stts` by `mdhd`'s timescale, the edit list's repeat
+//! flag; its alpha track by `auxl`); read as a still picture, a sequence with no image item shows
+//! its first frame.
 //!
 //! Y, Cb, Cr are made R', G', B' by the matrix and range `nclx` gives (or the AV1 sequence
 //! header, when there is no `nclx`): BT.601, BT.709, BT.2020, FCC, SMPTE 240, YCgCo, the
@@ -1001,7 +1004,7 @@ fn to_rgba(p: &Planes, nclx: Option<Cicp>, alpha: Option<(&Planes, bool)>) -> Re
         return Ok(Image { width: w, height: h, rgba });
     }
     // PQ or HLG: made sRGB as every HDR picture is (hdr.rs)
-    crate::hdr::to_srgb(&mut rgba, w, c.primaries, c.transfer == 16, |i| unprem(pixel(i % w, i / w), alpha_of(i)), |i| to8(alpha_of(i)))?;
+    crate::hdr::to_srgb(&mut rgba, w, c.primaries, c.transfer == 16, None, |i| unprem(pixel(i % w, i / w), alpha_of(i)), |i| to8(alpha_of(i)))?;
     Ok(Image { width: w, height: h, rgba })
 }
 
@@ -1117,6 +1120,210 @@ fn sequence(b: &[u8], pixels: usize) -> Result<Image, Error> {
         None => None,
     };
     to_rgba(&p, None, a.as_ref().map(|a| (a, false)))
+}
+
+/// One picture track of an AVIF sequence: its id, the tracks it is auxiliary to (`auxl`), its
+/// `av1C`, where each sample is and how long each shows.
+struct SeqTrack {
+    id: u32,
+    auxl: Vec<u32>,
+    cfg: Bx,
+    /// (offset, size) of each sample, in decoding order.
+    samples: Vec<(usize, usize)>,
+    /// How long each sample shows, in ms (`stts` by `mdhd`'s timescale).
+    delays_ms: Vec<u32>,
+    /// The sample entry's width and height.
+    size: (usize, usize),
+    /// How many times it plays (0: for ever), by its edit list.
+    loops: u32,
+}
+
+/// The AV1 picture tracks (`av01`) of `moov`, each with its whole sample table: `stsz`, `stco` or
+/// `co64` with `stsc` (samples to chunks), `stts` with `mdhd`'s timescale (ISO/IEC 14496-12
+/// 8.6-8.7). At most `most` samples a track; every offset and size checked against the file.
+fn seq_tracks(b: &[u8], most: usize) -> Vec<SeqTrack> {
+    let Some(moov) = boxes(b, 0, b.len()).find(|x| &x.kind == b"moov") else { return Vec::new() };
+    let mut out = Vec::new();
+    for t in moov.children(b, 0).filter(|x| &x.kind == b"trak").take(64) {
+        let read = || -> Option<SeqTrack> {
+            let tkhd = t.child(b, b"tkhd")?;
+            let id = if tkhd.version(b) == 1 { boxes::u32at(b, tkhd.data + 20) } else { boxes::u32at(b, tkhd.data + 12) };
+            let auxl = t.child(b, b"tref").and_then(|r| r.child(b, b"auxl")).map_or(Vec::new(), |a| (a.data..a.end).step_by(4).take(64).map(|at| boxes::u32at(b, at)).collect());
+            let mdia = t.child(b, b"mdia")?;
+            let hdlr = mdia.child(b, b"hdlr")?;
+            if !matches!(b.get(hdlr.data + 8..hdlr.data + 12)?, b"pict" | b"vide" | b"auxv") {
+                return None;
+            }
+            let mdhd = mdia.child(b, b"mdhd")?;
+            let timescale = boxes::u32at(b, mdhd.data + if mdhd.version(b) == 1 { 20 } else { 12 }).max(1);
+            let stbl = mdia.child(b, b"minf")?.child(b, b"stbl")?;
+            let entry = stbl.child(b, b"stsd")?.children(b, 8).next()?;
+            if &entry.kind != b"av01" {
+                return None;
+            }
+            let cfg = boxes(b, entry.data + 78, entry.end).find(|x| &x.kind == b"av1C")?;
+            let size = (u16::from_be_bytes([*b.get(entry.data + 24)?, *b.get(entry.data + 25)?]) as usize, u16::from_be_bytes([*b.get(entry.data + 26)?, *b.get(entry.data + 27)?]) as usize);
+            // sizes
+            let stsz = stbl.child(b, b"stsz")?;
+            let fixed = boxes::u32at(b, stsz.data + 4) as usize;
+            let count = (boxes::u32at(b, stsz.data + 8) as usize).min(most);
+            let sizes: Vec<usize> = if fixed != 0 {
+                vec![fixed; count]
+            } else {
+                (0..count).map_while(|i| (stsz.data + 12 + 4 * i + 4 <= stsz.end).then(|| boxes::u32at(b, stsz.data + 12 + 4 * i) as usize)).collect()
+            };
+            // chunks' offsets
+            let offsets: Vec<usize> = if let Some(c) = stbl.child(b, b"stco") {
+                let n = boxes::u32at(b, c.data + 4) as usize;
+                (0..n.min(most)).map_while(|i| (c.data + 8 + 4 * i + 4 <= c.end).then(|| boxes::u32at(b, c.data + 8 + 4 * i) as usize)).collect()
+            } else {
+                let c = stbl.child(b, b"co64")?;
+                let n = boxes::u32at(b, c.data + 4) as usize;
+                (0..n.min(most)).map_while(|i| (c.data + 8 + 8 * i + 8 <= c.end).then(|| usize::try_from(boxes::u64at(b, c.data + 8 + 8 * i)).unwrap_or(usize::MAX))).collect()
+            };
+            // samples per chunk: runs from a first chunk (1-based) on; none said is one a chunk
+            let stsc = stbl.child(b, b"stsc");
+            let runs: Vec<(usize, usize)> = stsc.map_or(vec![(1, 1)], |c| {
+                let n = boxes::u32at(b, c.data + 4) as usize;
+                (0..n.min(most)).map_while(|i| (c.data + 8 + 12 * i + 12 <= c.end).then(|| (boxes::u32at(b, c.data + 8 + 12 * i) as usize, boxes::u32at(b, c.data + 12 + 12 * i) as usize))).collect()
+            });
+            let mut samples = Vec::with_capacity(sizes.len());
+            let mut s = 0;
+            'chunks: for (ci, &off) in offsets.iter().enumerate() {
+                let chunk = ci + 1;
+                let per = runs.iter().rev().find(|r| r.0 <= chunk).map_or(1, |r| r.1);
+                let mut at = off;
+                for _ in 0..per.min(most) {
+                    let Some(&size) = sizes.get(s) else { break 'chunks };
+                    samples.push((at, size));
+                    at = at.saturating_add(size);
+                    s += 1;
+                }
+            }
+            // durations
+            let mut delays_ms = Vec::with_capacity(samples.len());
+            if let Some(stts) = stbl.child(b, b"stts") {
+                let n = boxes::u32at(b, stts.data + 4) as usize;
+                for i in 0..n.min(most) {
+                    let at = stts.data + 8 + 8 * i;
+                    if at + 8 > stts.end || delays_ms.len() >= samples.len() {
+                        break;
+                    }
+                    let (k, delta) = (boxes::u32at(b, at) as usize, boxes::u32at(b, at + 4) as u64);
+                    let ms = (delta * 1000 / timescale as u64).min(u32::MAX as u64) as u32;
+                    delays_ms.extend(std::iter::repeat_n(ms, k.min(samples.len() - delays_ms.len())));
+                }
+            }
+            delays_ms.resize(samples.len(), 0);
+            // the edit list's repeat flag (14496-12 8.6.6): for ever; an edit list without it: once;
+            // none: for ever (as browsers play a sequence that says nothing)
+            let loops = match t.child(b, b"edts").and_then(|e| e.child(b, b"elst")) {
+                Some(e) if e.flags(b) & 1 == 0 => 1,
+                _ => 0,
+            };
+            Some(SeqTrack { id, auxl, cfg, samples, delays_ms, size, loops })
+        };
+        if let Some(t) = read() {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Whether `b` is an AVIF image sequence to be played (its major brand `avis`, as browsers decide,
+/// and an AV1 picture track in `moov`).
+pub fn is_sequence(b: &[u8]) -> bool {
+    let Some(f) = boxes(b, 0, b.len()).next() else { return false };
+    &f.kind == b"ftyp" && b.get(f.data..f.data + 4) == Some(b"avis") && seq_tracks(b, 1).iter().any(|t| t.auxl.is_empty())
+}
+
+/// An AVIF image sequence (AVIF 1.2 7, `avis`) played frame by frame: the first picture track,
+/// each sample decoded in order by one AV1 decoder (later frames refer to earlier ones), its alpha
+/// from the track whose `auxl` names it, decoded alongside.
+pub(crate) struct Anim<'a> {
+    b: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub loops: u32,
+    colour: SeqTrack,
+    alpha: Option<SeqTrack>,
+    dec: phai_av1::Decoder,
+    adec: phai_av1::Decoder,
+    next: usize,
+    pixels: usize,
+}
+
+impl<'a> Anim<'a> {
+    pub(crate) fn new(b: &'a [u8], limits: &crate::Limits) -> Result<Anim<'a>, Error> {
+        let pixels = limits.pixels.min(crate::MOST_PIXELS);
+        let mut tracks = seq_tracks(b, limits.frames.max(1));
+        let ci = tracks.iter().position(|t| t.auxl.is_empty() && !t.samples.is_empty()).ok_or(Error::Bad("AVIF: a sequence with no picture track"))?;
+        let colour = tracks.swap_remove(ci);
+        let alpha = tracks.into_iter().find(|t| t.auxl.contains(&colour.id));
+        let (width, height) = colour.size;
+        if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > pixels) {
+            return Err(Error::Bad("AVIF: a sequence larger than allowed"));
+        }
+        let start = |t: &SeqTrack| -> Result<phai_av1::Decoder, Error> {
+            let cfg = b.get(t.cfg.data..t.cfg.end).ok_or(Error::Short)?;
+            if cfg.len() < 4 || cfg[0] != 0x81 {
+                return Err(Error::Bad("HEIF: an av1C of a version not read here"));
+            }
+            let mut d = phai_av1::Decoder::new();
+            if cfg.len() > 4 {
+                let _ = d.decode(&cfg[4..]);
+            }
+            Ok(d)
+        };
+        let dec = start(&colour)?;
+        let adec = match &alpha {
+            Some(a) => start(a)?,
+            None => phai_av1::Decoder::new(),
+        };
+        Ok(Anim { b, width, height, loops: colour.loops, colour, alpha, dec, adec, next: 0, pixels })
+    }
+
+    pub(crate) fn frame_count(&self) -> usize {
+        self.colour.samples.len()
+    }
+
+    /// The next frame, the whole canvas; `None` after the last.
+    pub(crate) fn next_patch(&mut self) -> Option<Result<crate::anim::Patch, Error>> {
+        let i = self.next;
+        let &(off, size) = self.colour.samples.get(i)?;
+        self.next += 1;
+        let (b, pixels) = (self.b, self.pixels);
+        let one = |dec: &mut phai_av1::Decoder, cfg: Bx, off: usize, size: usize| -> Result<Planes, Error> {
+            let data = off.checked_add(size).and_then(|e| b.get(off..e)).ok_or(Error::Short)?;
+            let frames = dec.decode(data).map_err(|e| match e {
+                phai_av1::Error::Bad(w) => Error::Bad(w),
+            })?;
+            let f = frames.into_iter().last().ok_or(Error::Bad("AVIF: a sample that shows no frame"))?;
+            let (w, h) = (f.width as usize, f.height as usize);
+            if w.checked_mul(h).is_none_or(|n| n > pixels) {
+                return Err(Error::Bad("HEIF: a picture larger than allowed"));
+            }
+            let c = b.get(cfg.data..cfg.end).unwrap_or(&[0, 0, 0, 0]);
+            Ok(Planes { w, h, depth: f.bit_depth, ssx: f.subsampling_x, ssy: f.subsampling_y, mono: c.get(2).is_some_and(|x| x & 0x10 != 0), csp: c.get(2).map_or(0, |x| x & 3), cicp: Cicp { primaries: f.primaries, transfer: f.transfer, matrix: f.matrix, full: f.full_range }, planes: f.planes })
+        };
+        let r = (|| -> Result<crate::anim::Patch, Error> {
+            let p = one(&mut self.dec, self.colour.cfg, off, size)?;
+            if (p.w, p.h) != (self.width, self.height) {
+                return Err(Error::Bad("AVIF: a frame not the sequence's size"));
+            }
+            // its alpha: the same sample of the alpha track; none (or broken) is opaque
+            let a = match &self.alpha {
+                Some(t) => match t.samples.get(i) {
+                    Some(&(ao, asz)) => one(&mut self.adec, t.cfg, ao, asz).ok().filter(|a| (a.w, a.h) == (p.w, p.h)),
+                    None => None,
+                },
+                None => None,
+            };
+            let img = to_rgba(&p, None, a.as_ref().map(|a| (a, false)))?;
+            Ok(crate::anim::Patch { x: 0, y: 0, w: img.width, h: img.height, rgba: img.rgba, blend: crate::anim::Blend::Replace, dispose: crate::anim::Dispose::Keep, delay_ms: self.colour.delays_ms[i] })
+        })();
+        Some(r)
+    }
 }
 
 #[cfg(test)]

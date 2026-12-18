@@ -101,9 +101,11 @@ fn dib_at(dib: &[u8], pixels_at: Option<usize>, most_pixels: usize, icon: bool) 
     let mut table_at = size;
     if compression == 3 || compression == 6 {
         if size >= 52 {
-            masks.m[..3].copy_from_slice(&[le32(&dib[40..]), le32(&dib[44..]), le32(&dib[48..])]);
+            // a header that says 52 bytes or more but is cut before its masks is short
+            let m = dib.get(40..52).ok_or(Error::Short)?;
+            masks.m[..3].copy_from_slice(&[le32(m), le32(&m[4..]), le32(&m[8..])]);
             if size >= 56 {
-                masks.m[3] = le32(&dib[52..]);
+                masks.m[3] = le32(dib.get(52..56).ok_or(Error::Short)?);
             }
         } else {
             let n = if compression == 6 { 4 } else { 3 };

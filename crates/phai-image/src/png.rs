@@ -69,7 +69,7 @@ fn unfilter_into(data: &[u8], h: usize, stride: usize, bpp: usize, out: &mut [u8
         let first = bpp.min(stride);
         // Sub, Average and Paeth a pixel at a time, its bytes' left and upper-left neighbours
         // kept in registers (the same arithmetic as the byte loop below)
-        if matches!(kind, 1 | 3 | 4) && stride % bpp == 0 {
+        if matches!(kind, 1 | 3 | 4) && stride.is_multiple_of(bpp) {
             match bpp {
                 1 => by_pixel::<1>(kind, row, prev, cur),
                 2 => by_pixel::<2>(kind, row, prev, cur),
@@ -119,7 +119,7 @@ fn unfilter_into(data: &[u8], h: usize, stride: usize, bpp: usize, out: &mut [u8
 /// each byte, `a` the byte a pixel to the left (0 for the first), `b` the byte above, `c` above `a`.
 fn by_pixel<const B: usize>(kind: u8, row: &[u8], prev: &[u8], cur: &mut [u8]) {
     let (mut a, mut c) = ([0u8; B], [0u8; B]);
-    for ((out, r), up) in cur.chunks_exact_mut(B).zip(row.chunks_exact(B)).zip(prev.chunks_exact(B)) {
+    for ((out, r), up) in cur.as_chunks_mut::<B>().0.iter_mut().zip(row.as_chunks::<B>().0).zip(prev.as_chunks::<B>().0) {
         for k in 0..B {
             let b = up[k];
             let v = r[k].wrapping_add(match kind {
@@ -144,6 +144,10 @@ struct Format {
     /// High dynamic range by cICP (PQ or HLG, RGB): its primaries, PQ (else HLG), full range.
     /// Its samples are kept at 16 bits and made sRGB by hdr.rs, as AVIF's and JPEG XR's.
     hdr: Option<(u8, bool, bool)>,
+    /// cLLI's MaxCLL in cd/m2 (PNG 11.3.2.8), when given: the brightest the content is, so an HDR
+    /// picture is tone mapped by it and not by its pixels (the same whether all of it has come
+    /// or only some rows: PNG 13.4).
+    max_cll: Option<f32>,
 }
 
 impl Format {
@@ -155,7 +159,15 @@ impl Format {
         let bpp = bits.div_ceil(8).max(1);
         // zlib: a two-byte header, then DEFLATE (its Adler-32 after); no more than the largest
         // picture of this size can take (8 bytes a pixel, a filter byte a row, Adam7's extra rows)
-        let raw = phai_gzip::inflate(zlib.get(2..).ok_or(Error::Short)?, w * h * 8 + h * 8 + 64).map_err(|_| Error::Bad("PNG data"))?.0;
+        // A stream cut short (a file still loading, or cut: WPT png/progressive) or broken gives the
+        // rows it holds, as browsers show them (PNG 13.4 Progressive display: the pixels received
+        // so far, with their final values); the rest stays transparent.
+        let data = zlib.get(2..).ok_or(Error::Short)?;
+        let limit = w * h * 8 + h * 8 + 64;
+        let raw = match phai_gzip::inflate(data, limit) {
+            Ok(r) => r.0,
+            Err(_) => inflate_what_is_there(data, limit),
+        };
         let mut rgba = vec![0u8; w * h * 4];
         // a sample at bit depth `depth` (16 bits whole)
         let sample = |row: &[u8], i: usize| -> u16 {
@@ -181,7 +193,8 @@ impl Format {
         let hdr = self.hdr;
         // 8-bit RGBA, not interlaced (most of the web's PNGs with alpha): its rows are the picture
         if self.interlace != 1 && hdr.is_none() && depth == 8 && color == 6 {
-            unfilter_into(raw.get(..h * (w * 4 + 1)).ok_or(Error::Short)?, h, w * 4, 4, &mut rgba)?;
+            let have = (raw.len() / (w * 4 + 1)).min(h);
+            unfilter_into(&raw[..have * (w * 4 + 1)], have, w * 4, 4, &mut rgba[..have * w * 4])?;
             return Ok(rgba);
         }
         let mut wide: Vec<[u16; 4]> = if hdr.is_some() { vec![[0; 4]; w * h] } else { Vec::new() };
@@ -218,11 +231,14 @@ impl Format {
             let ph = (h + dy - 1 - y0) / dy;
             let stride = (pw * bits).div_ceil(8);
             let len = ph * (stride + 1);
-            let rows = unfilter(raw.get(at..at + len).ok_or(Error::Short)?, ph, stride, bpp)?;
+            // the whole rows of this pass the data holds (all of them unless it was cut)
+            let rest = raw.get(at..).unwrap_or(&[]);
+            let have = (rest.len() / (stride + 1)).min(ph);
+            let rows = unfilter(&rest[..have * (stride + 1)], have, stride, bpp)?;
             at += len;
             if hdr.is_none() {
                 // a row at a time, each sample's high byte made 16 bits as `put` makes it
-                for py in 0..ph {
+                for py in 0..have {
                     let row = &rows[py * stride..(py + 1) * stride];
                     let y = y0 + py * dy;
                     let out = &mut rgba[y * w * 4..(y + 1) * w * 4];
@@ -236,7 +252,7 @@ impl Format {
                 }
                 continue;
             }
-            for py in 0..ph {
+            for py in 0..have {
                 let row = &rows[py * stride..(py + 1) * stride];
                 for px in 0..pw {
                     put(x0 + px * dx, y0 + py * dy, row, px);
@@ -246,10 +262,27 @@ impl Format {
         if let Some((primaries, pq, full)) = hdr {
             // narrow range (cICP's flag 0): 16 to 235 of 255, at 16 bits
             let e = |v: u16| if full { v as f32 / 65535.0 } else { (v as f32 / 256.0 - 16.0) / 219.0 };
-            crate::hdr::to_srgb(&mut rgba, w, primaries, pq, |i| [e(wide[i][0]), e(wide[i][1]), e(wide[i][2])], |i| (wide[i][3] >> 8) as u8)?;
+            crate::hdr::to_srgb(&mut rgba, w, primaries, pq, self.max_cll, |i| [e(wide[i][0]), e(wide[i][1]), e(wide[i][2])], |i| (wide[i][3] >> 8) as u8)?;
         }
         Ok(rgba)
     }
+}
+
+/// What a broken or cut DEFLATE stream gives before it stops (at most `limit` bytes): its whole
+/// blocks and symbols up to the point it cannot go on.
+fn inflate_what_is_there(data: &[u8], limit: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut r = phai_gzip::InflateReader::with_limit(data, limit as u64);
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 1 << 16];
+    while out.len() < limit {
+        match r.read(&mut buf) {
+            Ok(n) if n > 0 => out.extend_from_slice(&buf[..n]),
+            _ => break,
+        }
+    }
+    out.truncate(limit);
+    out
 }
 
 /// One row of `pw` pixels of depth `D` made RGBA in `out` (the picture's row), pixel `px` at
@@ -394,6 +427,7 @@ impl<'a> Png<'a> {
         let mut idat = Vec::new();
         let (mut icc, mut exif) = (None, None);
         let mut cicp = None;
+        let mut max_cll = None;
         // APNG: the frame count and plays, the controls in order, and whether they hold
         let (mut actl, mut loops) = (None::<usize>, 1u32);
         let mut frames: Vec<FrameAt> = Vec::new();
@@ -401,10 +435,17 @@ impl<'a> Png<'a> {
         let mut seq_next = 0u32;
         let mut seen_idat = false;
         let mut at = 8;
-        while at + 12 <= bytes.len() {
+        // a chunk's CRC is not checked (as browsers: WPT png/errors), so one cut in its CRC is whole
+        while at + 8 <= bytes.len() {
             let len = be32(&bytes[at..]) as usize;
             let kind = &bytes[at + 4..at + 8];
-            let body = bytes.get(at + 8..(at + 8).saturating_add(len)).ok_or(Error::Short)?;
+            // a file cut inside a chunk (still loading, or cut): an IDAT gives the bytes there (the
+            // rows they hold are shown, PNG 13.4), any other chunk ends the reading there
+            let body = match bytes.get(at + 8..(at + 8).saturating_add(len)) {
+                Some(b) => b,
+                None if kind == b"IDAT" => &bytes[at + 8..],
+                None => break,
+            };
             match kind {
                 b"IHDR" => {
                     if len < 13 {
@@ -469,6 +510,8 @@ impl<'a> Png<'a> {
                 }
                 b"iCCP" => icc = iccp(body),
                 b"cICP" if body.len() == 4 && !seen_idat => cicp = Some([body[0], body[1], body[2], body[3]]),
+                // MaxCLL in 0.0001 cd/m2; 0 is "not known"
+                b"cLLI" if body.len() == 8 && !seen_idat => max_cll = Some(be32(body)).filter(|v| *v > 0).map(|v| v as f32 / 10_000.0),
                 // after the picture's data it is not used (PNG 3rd edition 11.3.6.1, as browsers; WPT
                 // css-images image-orientation-exif-png: "late EXIF data is ignored")
                 b"eXIf" if !seen_idat => exif = Some(body),
@@ -509,7 +552,7 @@ impl<'a> Png<'a> {
             frames.clear();
             loops = 1;
         }
-        Ok(Png { width: w, height: h, loops, format: Format { depth, color, interlace, palette, key, hdr: cicp.filter(|c| matches!(c[1], 16 | 18) && c[2] == 0).map(|c| (c[0], c[1] == 16, c[3] == 1)) }, idat, frames, next: 0, icc, exif })
+        Ok(Png { width: w, height: h, loops, format: Format { depth, color, interlace, palette, key, hdr: cicp.filter(|c| matches!(c[1], 16 | 18) && c[2] == 0).map(|c| (c[0], c[1] == 16, c[3] == 1)), max_cll }, idat, frames, next: 0, icc, exif })
     }
 
     /// The still picture (the IDAT): what a program that knows no animation shows.

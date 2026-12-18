@@ -208,6 +208,7 @@ enum Source<'a> {
     Png(png::Png<'a>),
     Gif(gif::Gif<'a>),
     Webp(webp::Anim<'a>),
+    Avif(Box<avif::Anim<'a>>),
 }
 
 /// The frames of a picture, one at a time, each the whole canvas as it shows then. A still
@@ -251,6 +252,10 @@ fn frames_as<'a>(bytes: &'a [u8], limits: &Limits, colours: Option<icc::Transfor
         let a = webp::Anim::new(bytes, limits)?;
         let (w, h, l, n) = (a.width, a.height, a.loops, a.frame_count());
         (Source::Webp(a), w, h, l, n)
+    } else if avif::is_avif(bytes) && avif::is_sequence(bytes) {
+        let a = avif::Anim::new(bytes, limits)?;
+        let (w, h, l, n) = (a.width, a.height, a.loops, a.frame_count());
+        (Source::Avif(Box::new(a)), w, h, l, n)
     } else {
         // a still picture: managed as it is decoded
         let img = decode_with(bytes, limits)?;
@@ -269,7 +274,9 @@ fn png_frames<'a>(p: png::Png<'a>, limits: &Limits, colours: Option<icc::Transfo
 
 /// A picture as a web browser takes it (Phai Browser's Servo, blueprint-rust ช5): a still one
 /// decoded and turned upright by its EXIF orientation (CSS `image-orientation: from-image`, the
-/// default); a moving one as its frames, drawn one at a time.
+/// default); a moving one as its frames, drawn one at a time. Made once a picture and taken
+/// apart at once, so its size (the frames' tables, some kB) is not boxed.
+#[allow(clippy::large_enum_variant)]
 pub enum Picture<'a> {
     Still(Image),
     Moving(Frames<'a>),
@@ -314,6 +321,10 @@ fn picture_as<'a>(bytes: &'a [u8], limits: &Limits, colours: Option<icc::Transfo
             return Ok(Picture::Moving(Frames { source: Source::Webp(a), canvas, limits: *limits, loops, count, failed: false, colours }));
         }
     }
+    // an AVIF sequence (`avis` its major brand) plays, as browsers play it; else its still item
+    if avif::is_avif(bytes) && avif::is_sequence(bytes) {
+        return frames_as(bytes, limits, colours).map(Picture::Moving);
+    }
     // CMYK is made RGB through the profile itself (jpeg.rs, tiff.rs), then the same transform
     // as every other picture, as decode_with does
     let mut img = decode_as(bytes, limits, colours.as_ref())?;
@@ -342,6 +353,7 @@ impl Iterator for Frames<'_> {
             Source::Png(p) => p.next_patch()?,
             Source::Gif(g) => g.next_patch(&self.limits)?,
             Source::Webp(a) => a.next_patch(&self.limits)?,
+            Source::Avif(a) => a.next_patch()?,
         };
         Some(match patch {
             Ok(p) => {
@@ -496,7 +508,11 @@ mod tests {
     #[test]
     fn what_is_not_a_picture_is_refused() {
         assert_eq!(decode(b"hello"), Err(Error::Bad("not a picture read here (PNG, JPEG, GIF, WebP, AVIF, HEIC, BMP, ICO, TIFF, DNG, DDS, JPEG XR)")));
-        assert!(decode(&data("rgb8.png")[..60]).is_err(), "cut short");
+        // cut before its picture's data: refused; cut inside it: the rows that came (png.rs, PNG 13.4)
+        let png = data("rgb8.png");
+        let idat = png.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+        assert!(decode(&png[..idat - 8]).is_err(), "cut short");
+        assert!(decode(&png[..idat + 20]).is_ok(), "cut inside IDAT");
         assert!(is_picture("รูป.JPG") && !is_picture("note.txt"));
         assert!(["a.bmp", "b.ICO", "c.cur", "d.tif", "e.TIFF", "f.dds", "g.DNG", "h.avif", "i.HEIC", "j.heif"].iter().all(|n| is_picture(n)));
     }
