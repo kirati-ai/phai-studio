@@ -2,6 +2,7 @@
 //! "Grid Lanes Layout and Placement Algorithm" step by step (beside each test).
 
 mod common;
+mod speed;
 mod grid_util;
 use common::*;
 use grid_util::*;
@@ -132,15 +133,17 @@ fn an_empty_grid_lanes_container_is_empty() {
 fn ten_thousand_items_in_twelve_lanes() {
     // Placement is items x lanes; sizing copies each automatic item into every lane. Both stay
     // linear in the number of items.
-    let kids: Vec<Style> = (0..10_000).map(|i| sized(-1, 10 + (i % 7) * 5)).collect();
-    let (t, c, k) = build(lanes(&[tp(50); 12]), kids);
-    let start = std::time::Instant::now();
-    let l = t.layout800();
-    let took = start.elapsed();
-    assert!(took.as_secs_f64() < 10.0, "took {took:?}");
-    // Every item is in a column and below no other item of its column by overlap.
-    assert!(l.r(c).3 > 0.0);
-    assert_eq!(l.r(k[0]).2, 50.0);
+    speed::grows_linearly(10_000, |n| {
+        let kids: Vec<Style> = (0..n).map(|i| sized(-1, 10 + (i % 7) as i32 * 5)).collect();
+        let (t, c, k) = build(lanes(&[tp(50); 12]), kids);
+        let start = std::time::Instant::now();
+        let l = t.layout800();
+        let took = start.elapsed().as_secs_f64();
+        // Every item is in a column and below no other item of its column by overlap.
+        assert!(l.r(c).3 > 0.0);
+        assert_eq!(l.r(k[0]).2, 50.0);
+        took
+    });
 }
 
 fn sub_cols() -> Style {

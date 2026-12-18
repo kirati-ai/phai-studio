@@ -2261,7 +2261,8 @@ mod tests {
     #[test]
     fn fast_freeze_loop_with_many_rounds() {
         // Maxes spread so that each round freezes a few more items: the same targets as the
-        // loop as written on 3,000 items, and 50,000 items in well under a second.
+        // loop as written on 3,000 items, and the time on 50,000 items about four times that on
+        // 12,500 (n log n; the square would be 16), whatever else the machine is doing.
         let line = |n: usize| -> Vec<FlexInput> {
             (0..n)
                 .map(|i| FlexInput { base: 0.0, hypo: 0.0, lo: 0.0, hi: (i as f64 + 1.0) * 3.0, factor: 1.0 + (i % 3) as f64, inner_base: 0.0, margins: 0.0 })
@@ -2274,13 +2275,20 @@ mod tests {
         for (x, y) in a.iter().zip(&b) {
             assert!((x - y).abs() < 0.5);
         }
-        let big = line(50_000);
-        let avail = 2_000_000_000.0;
-        let start = std::time::Instant::now();
-        let b = freeze_loop_fast(&big, avail, true);
-        assert!(start.elapsed().as_secs_f64() < 1.0, "{:?}", start.elapsed());
-        let sum: f64 = b.iter().sum();
-        assert!((sum - avail).abs() < 1.0, "{sum}");
+        let timed = |n: usize| -> f64 {
+            let big = line(n);
+            // About half the maxes' sum (1.5 n (n + 1)), so the rounds freeze items on both sides.
+            let avail = 0.8 * n as f64 * (n as f64 + 1.0);
+            let start = std::time::Instant::now();
+            let b = freeze_loop_fast(&big, avail, true);
+            let took = start.elapsed().as_secs_f64();
+            let sum: f64 = b.iter().sum();
+            assert!((sum - avail).abs() < 1.0, "{sum}");
+            took
+        };
+        let quarter = timed(12_500);
+        let all = timed(50_000);
+        assert!(all < quarter * 8.0 || all < 0.5, "12,500 items {quarter} s, 50,000 items {all} s");
     }
 
     #[test]

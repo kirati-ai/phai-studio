@@ -3,8 +3,10 @@
 //! (css-tables-3 §4.1), and how much a table bears (1,000 rows x 10 columns under 2 s debug).
 
 mod common;
+mod speed;
 mod table_util;
 use common::*;
+use speed::grows_linearly;
 use table_util::*;
 use std::time::Instant;
 

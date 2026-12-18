@@ -5,6 +5,7 @@
 //! 20px: letters 10px, spaces 5px, Thai marks 0.
 
 mod inline_util;
+mod speed;
 
 use inline_util::*;
 use phai_layout::*;
@@ -133,13 +134,16 @@ fn each_line_has_its_own_stops() {
 #[test]
 fn a_long_paragraph_keeps_stops_linear() {
     // 50,000 letters on lines of 80: every letter has its stop, and the work stays linear.
-    let text: String = "ภาษาไทยง่าย ".repeat(5_000);
-    let start = std::time::Instant::now();
-    let l = para(800, &text, base(), block(base()));
-    let stops: usize = l.texts().iter().map(|t| t.carets.len()).sum();
-    let pieces = l.texts().len();
-    // ภาษาไทยง่าย is 10 units and a space: 11 stops a word but one shared at each piece's end.
-    assert!(stops >= 5_000 * 10, "{stops}");
-    assert!(stops <= 5_000 * 11 + pieces, "{stops}");
-    assert!(start.elapsed().as_secs_f32() < 2.0, "{:?}", start.elapsed());
+    speed::grows_linearly(5_000, |n| {
+        let text: String = "ภาษาไทยง่าย ".repeat(n);
+        let start = std::time::Instant::now();
+        let l = para(800, &text, base(), block(base()));
+        let took = start.elapsed().as_secs_f64();
+        let stops: usize = l.texts().iter().map(|t| t.carets.len()).sum();
+        let pieces = l.texts().len();
+        // ภาษาไทยง่าย is 10 units and a space: 11 stops a word but one shared at each piece's end.
+        assert!(stops >= n * 10, "{stops}");
+        assert!(stops <= n * 11 + pieces, "{stops}");
+        took
+    });
 }

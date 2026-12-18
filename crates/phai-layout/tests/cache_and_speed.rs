@@ -2,6 +2,7 @@
 //! 10,000 siblings and 1,000 levels of nesting.
 
 mod common;
+mod speed;
 use common::*;
 use std::time::{Duration, Instant};
 
@@ -138,40 +139,43 @@ fn detach_and_reattach_moves_a_box() {
 
 #[test]
 fn ten_thousand_siblings_in_linear_time() {
-    let mut t = T::root();
-    let mut last = t.root;
-    for i in 0..10_000 {
-        // Alternating margins, all collapsing: 10px boxes, 5/8px margins: the gap is 8.
-        last = t.add(t.root, Style { height: Size::px(10), margin: mv(if i % 2 == 0 { 5 } else { 8 }, 8), ..Style::default() });
-    }
-    let start = Instant::now();
-    let l = t.layout800();
-    let took = start.elapsed();
-    // First box at 5, then 9,999 steps of 18.
-    assert_eq!(l.r(last).1, 5.0 + 9_999.0 * 18.0);
-    assert!(took < Duration::from_secs(2), "10,000 siblings took {took:?}");
-    // One change: the root and one child.
-    let before = t.tree.layouts_done();
-    t.tree.set_style(last, Style { height: Size::px(11), ..Style::default() });
-    let start = Instant::now();
-    t.layout800();
-    assert!(start.elapsed() < Duration::from_secs(1));
-    assert_eq!(t.tree.layouts_done() - before, 2);
+    speed::grows_linearly(10_000, |n| {
+        let mut t = T::root();
+        let mut last = t.root;
+        for i in 0..n {
+            // Alternating margins, all collapsing: 10px boxes, 5/8px margins: the gap is 8.
+            last = t.add(t.root, Style { height: Size::px(10), margin: mv(if i % 2 == 0 { 5 } else { 8 }, 8), ..Style::default() });
+        }
+        let start = Instant::now();
+        let l = t.layout800();
+        let took = start.elapsed().as_secs_f64();
+        // First box at 5, then n - 1 steps of 18.
+        assert_eq!(l.r(last).1, 5.0 + (n - 1) as f64 * 18.0);
+        // One change: the root and one child are laid out again, the rest kept.
+        let before = t.tree.layouts_done();
+        t.tree.set_style(last, Style { height: Size::px(11), ..Style::default() });
+        t.layout800();
+        assert_eq!(t.tree.layouts_done() - before, 2);
+        took
+    });
 }
 
 #[test]
 fn ten_thousand_siblings_shrink_to_fit_in_linear_time() {
     // Intrinsic sizes are computed once per box and kept.
-    let mut t = T::root();
-    let p = t.add(t.root, Style { width: Size::FitContent(None), ..Style::default() });
-    for i in 0..10_000 {
-        let a = t.add(p, Style::default());
-        t.add_text(a, text(10, 100 + (i % 300), 10));
-    }
-    let start = Instant::now();
-    let l = t.layout800();
-    assert_eq!(l.r(p).2, 399.0);
-    assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+    speed::grows_linearly(10_000, |n| {
+        let mut t = T::root();
+        let p = t.add(t.root, Style { width: Size::FitContent(None), ..Style::default() });
+        for i in 0..n {
+            let a = t.add(p, Style::default());
+            t.add_text(a, text(10, 100 + (i % 300) as i32, 10));
+        }
+        let start = Instant::now();
+        let l = t.layout800();
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(l.r(p).2, 399.0);
+        took
+    });
 }
 
 /// 1,000 levels on a large stack, all on that one thread (within its budget it never moves:

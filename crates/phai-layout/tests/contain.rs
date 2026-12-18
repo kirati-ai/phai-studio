@@ -3,6 +3,7 @@
 //! beside each.
 
 mod common;
+mod speed;
 mod grid_util;
 use common::*;
 use grid_util::{g, tp};
@@ -274,14 +275,16 @@ fn size_contained_boxes_beside_a_float_and_relaid_out_stay_the_same() {
 
 #[test]
 fn five_thousand_size_contained_boxes_stay_linear() {
-    let mut t = T::root();
-    for _ in 0..5000 {
-        let a = t.add(t.root, Style { contain: Contain::STRICT, contain_intrinsic_height: Some(px(2)), ..Style::default() });
-        t.add_text(a, text(10, 10, 20));
-    }
-    let start = Instant::now();
-    let l = t.layout800();
-    let took = start.elapsed();
-    assert_eq!(l.r(t.root).3, 10_000.0);
-    assert!(took.as_secs_f64() < 5.0, "{took:?}");
+    speed::grows_linearly(5_000, |n| {
+        let mut t = T::root();
+        for _ in 0..n {
+            let a = t.add(t.root, Style { contain: Contain::STRICT, contain_intrinsic_height: Some(px(2)), ..Style::default() });
+            t.add_text(a, text(10, 10, 20));
+        }
+        let start = Instant::now();
+        let l = t.layout800();
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(l.r(t.root).3, 2.0 * n as f64);
+        took
+    });
 }

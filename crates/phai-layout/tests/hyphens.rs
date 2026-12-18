@@ -5,6 +5,7 @@
 //! The test font at 20px: letters 10, spaces 5, the hyphen (U+2010) 10.
 
 mod inline_util;
+mod speed;
 
 use inline_util::*;
 use phai_layout::*;
@@ -147,10 +148,13 @@ fn right_to_left_hyphenated_text() {
 
 #[test]
 fn many_soft_hyphens_in_linear_time() {
-    let word = format!("ab{SHY}cd{SHY}ef ");
-    let text = word.repeat(20_000);
-    let start = std::time::Instant::now();
-    let l = para(45, &text, base());
-    assert_eq!(l.lines().len(), 40_000);
-    assert!(start.elapsed().as_secs_f32() < 5.0, "{:?}", start.elapsed());
+    speed::grows_linearly(20_000, |n| {
+        let word = format!("ab{SHY}cd{SHY}ef ");
+        let text = word.repeat(n);
+        let start = std::time::Instant::now();
+        let l = para(45, &text, base());
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(l.lines().len(), 2 * n);
+        took
+    });
 }

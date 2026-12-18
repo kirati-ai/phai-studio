@@ -9,6 +9,7 @@
 //! baseline 36px down.
 
 mod inline_util;
+mod speed;
 
 use inline_util::*;
 use phai_layout::*;
@@ -337,17 +338,20 @@ fn vertical_lines_trim_their_block_start_side() {
 #[test]
 fn trimming_through_deep_nesting_is_linear() {
     // 2,000 nested blocks, the innermost with the text: the trim reaches all the way in.
-    let st = tall(|_| {});
-    let mut p = P::with(800, block(st));
-    let r = p.root;
-    let mut b = p.add(r, block(trim(TextBoxTrim::TrimBoth)));
-    let outer = b;
-    for _ in 0..2_000 {
-        b = p.add(b, block(st));
-    }
-    p.text_with(b, "A", st);
-    let start = std::time::Instant::now();
-    let l = p.layout();
-    assert_eq!(l.r(outer).3, 20.0);
-    assert!(start.elapsed().as_secs_f32() < 2.0, "{:?}", start.elapsed());
+    speed::grows_linearly(2_000, |n| {
+        let st = tall(|_| {});
+        let mut p = P::with(800, block(st));
+        let r = p.root;
+        let mut b = p.add(r, block(trim(TextBoxTrim::TrimBoth)));
+        let outer = b;
+        for _ in 0..n {
+            b = p.add(b, block(st));
+        }
+        p.text_with(b, "A", st);
+        let start = std::time::Instant::now();
+        let l = p.layout();
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(l.r(outer).3, 20.0);
+        took
+    });
 }

@@ -3,6 +3,7 @@
 //! boxes (CSS 2.2 §9.2.1.1).
 
 mod inline_util;
+mod speed;
 
 use inline_util::*;
 use phai_layout::*;
@@ -242,18 +243,21 @@ fn a_block_inside_an_inline_box_counts_for_intrinsic_sizes() {
 
 #[test]
 fn many_blocks_in_inline_boxes_stay_linear() {
-    let mut p = P::new(400);
-    let r = p.root;
-    for _ in 0..2000 {
-        let s = p.span(r, base());
-        p.text(s, "ab cd ");
-        p.add(s, div(1));
-        p.text(s, "ef");
-    }
-    let start = std::time::Instant::now();
-    let l = p.layout();
-    assert!(start.elapsed().as_secs_f32() < 2.0, "{:?}", start.elapsed());
-    assert_eq!(l.height(), 2000.0 * 21.0 + 20.0);
+    speed::grows_linearly(2_000, |n| {
+        let mut p = P::new(400);
+        let r = p.root;
+        for _ in 0..n {
+            let s = p.span(r, base());
+            p.text(s, "ab cd ");
+            p.add(s, div(1));
+            p.text(s, "ef");
+        }
+        let start = std::time::Instant::now();
+        let l = p.layout();
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(l.height(), n as f32 * 21.0 + 20.0);
+        took
+    });
 }
 
 #[test]

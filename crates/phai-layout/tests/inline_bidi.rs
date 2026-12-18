@@ -6,6 +6,7 @@
 //! letters (R) and lower case for left-to-right ones (L).
 
 mod inline_util;
+mod speed;
 
 use inline_util::*;
 use phai_layout::bidi::{self, reorder, reset_line_end, resolve_levels};
@@ -220,14 +221,17 @@ fn reorder_reverses_from_the_highest_level_to_the_lowest_odd() {
 
 #[test]
 fn a_long_paragraph_resolves_in_linear_time() {
-    let mut t = String::new();
-    for i in 0..20_000 {
-        t.push_str(if i % 3 == 0 { "ABC (def) 12, " } else { "ghi [JKL] " });
-    }
-    let start = std::time::Instant::now();
-    let lv = levels(&t, 1);
-    assert_eq!(lv.len(), t.chars().count());
-    assert!(start.elapsed().as_secs_f32() < 2.0, "{:?}", start.elapsed());
+    speed::grows_linearly(20_000, |n| {
+        let mut t = String::new();
+        for i in 0..n {
+            t.push_str(if i % 3 == 0 { "ABC (def) 12, " } else { "ghi [JKL] " });
+        }
+        let start = std::time::Instant::now();
+        let lv = levels(&t, 1);
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(lv.len(), t.chars().count());
+        took
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -484,16 +488,19 @@ fn joiners_inside_hebrew_do_not_split_it() {
 #[test]
 fn bidi_text_in_spans_takes_linear_time() {
     // 4,000 spans, each with Hebrew and Latin, wrapped over many lines.
-    let mut p = P::new(300);
-    let r = p.root;
-    for i in 0..4000 {
-        let s = p.span(r, base());
-        p.text(s, if i % 2 == 0 { "ab \u{5D0}\u{5D1} " } else { "\u{5D2}\u{5D3} cd 12 " });
-    }
-    let start = std::time::Instant::now();
-    let l = p.layout();
-    assert!(start.elapsed().as_secs_f32() < 2.0, "{:?}", start.elapsed());
-    assert!(l.lines().len() > 100);
+    speed::grows_linearly(4_000, |n| {
+        let mut p = P::new(300);
+        let r = p.root;
+        for i in 0..n {
+            let s = p.span(r, base());
+            p.text(s, if i % 2 == 0 { "ab \u{5D0}\u{5D1} " } else { "\u{5D2}\u{5D3} cd 12 " });
+        }
+        let start = std::time::Instant::now();
+        let l = p.layout();
+        let took = start.elapsed().as_secs_f64();
+        assert!(l.lines().len() > n / 40);
+        took
+    });
 }
 
 #[test]

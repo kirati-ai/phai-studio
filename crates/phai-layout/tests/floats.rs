@@ -2,6 +2,7 @@
 //! boxes beside floats (§9.4.1, §9.5). Numbers worked out from the rules named beside each.
 
 mod common;
+mod speed;
 use common::*;
 use std::time::Instant;
 
@@ -458,21 +459,24 @@ fn the_float_layout_is_the_same_after_relayout() {
 
 #[test]
 fn five_thousand_floats_stay_linear() {
-    // 10 floats of 80 px per row of 800: 500 rows. Placing each float looks at the bands it
-    // spans only.
-    let mut t = T::root();
-    let mut last = t.root;
-    for _ in 0..5000 {
-        last = t.add(t.root, fl(Float::Left, 80, 10));
-    }
-    let after = t.add(t.root, bfc(10));
-    let start = Instant::now();
-    let l = t.layout800();
-    let took = start.elapsed();
-    assert_eq!(l.r(last), (720.0, 4990.0, 80.0, 10.0));
-    assert_eq!(l.r(after), (0.0, 5000.0, 800.0, 10.0));
-    assert_eq!(l.r(t.root).3, 5010.0);
-    assert!(took.as_secs_f64() < 2.0, "5,000 floats took {took:?}");
+    // 10 floats of 80 px per row of 800: n / 10 rows. Placing each float looks at the bands
+    // it spans only.
+    speed::grows_linearly(5_000, |n| {
+        let mut t = T::root();
+        let mut last = t.root;
+        for _ in 0..n {
+            last = t.add(t.root, fl(Float::Left, 80, 10));
+        }
+        let after = t.add(t.root, bfc(10));
+        let start = Instant::now();
+        let l = t.layout800();
+        let took = start.elapsed().as_secs_f64();
+        let rows = (n / 10) as f64;
+        assert_eq!(l.r(last), (720.0, (rows - 1.0) * 10.0, 80.0, 10.0));
+        assert_eq!(l.r(after), (0.0, rows * 10.0, 800.0, 10.0));
+        assert_eq!(l.r(t.root).3, rows * 10.0 + 10.0);
+        took
+    });
 }
 
 #[test]

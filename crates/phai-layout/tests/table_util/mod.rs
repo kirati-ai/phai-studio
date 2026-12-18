@@ -145,13 +145,3 @@ impl Tb {
         self.t.layout800()
     }
 }
-
-/// The time grows with the count, not as its square: `run(n)` (its seconds) timed at a
-/// quarter of `n` and at `n`: four times the work, about four times the time (the square
-/// would be 16), whatever else the machine is doing; or quick at `n` anyway.
-#[allow(dead_code)]
-pub fn grows_linearly(n: usize, mut run: impl FnMut(usize) -> f64) {
-    let small = run(n / 4);
-    let big = run(n);
-    assert!(big < small * 8.0 || big < 1.0, "{} items {small} s, {n} items {big} s", n / 4);
-}

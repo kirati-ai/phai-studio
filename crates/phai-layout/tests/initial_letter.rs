@@ -6,6 +6,7 @@
 //! (80px: ascent 64, descent 16, a letter 40px wide). The first line's baseline is 16.5px down.
 
 mod inline_util;
+mod speed;
 
 use inline_util::*;
 use phai_layout::*;
@@ -268,20 +269,23 @@ fn vertical_text_centres_the_letter_across_its_lines() {
 
 #[test]
 fn a_thousand_paragraphs_with_initials() {
-    let st = root_style();
-    let mut p = P::with(800, block(st));
-    let r = p.root;
-    for _ in 0..1_000 {
-        let b = p.add(r, Style { width: Size::Length(px(300)), ..block(st) });
-        let letter = p.add(b, span_style(ist(|s| s.initial_letter = Some(InitialLetter::drop(3.0)))));
-        p.text_with(letter, "A", st);
-        p.text_with(b, REST, st);
-    }
-    let start = std::time::Instant::now();
-    let l = p.layout();
-    // Each paragraph is 105 tall and its letter ends at 74.5: none waits for another.
-    assert_eq!(l.height(), 105_000.0);
-    assert!(start.elapsed().as_secs_f32() < 3.0, "{:?}", start.elapsed());
+    speed::grows_linearly(1_000, |n| {
+        let st = root_style();
+        let mut p = P::with(800, block(st));
+        let r = p.root;
+        for _ in 0..n {
+            let b = p.add(r, Style { width: Size::Length(px(300)), ..block(st) });
+            let letter = p.add(b, span_style(ist(|s| s.initial_letter = Some(InitialLetter::drop(3.0)))));
+            p.text_with(letter, "A", st);
+            p.text_with(b, REST, st);
+        }
+        let start = std::time::Instant::now();
+        let l = p.layout();
+        let took = start.elapsed().as_secs_f64();
+        // Each paragraph is 105 tall and its letter ends at 74.5: none waits for another.
+        assert_eq!(l.height(), 105.0 * n as f32);
+        took
+    });
 }
 
 #[test]

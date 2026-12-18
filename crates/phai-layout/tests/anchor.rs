@@ -4,6 +4,7 @@
 //! `position-visibility` (§6), in every kind of containing block.
 
 mod common;
+mod speed;
 mod grid_util;
 mod inline_util;
 use common::*;
@@ -593,30 +594,32 @@ fn a_positioned_inline_boxs_boxes_find_anchors_inside_it() {
 #[test]
 fn three_thousand_boxes_each_with_its_anchor() {
     // Each anchored box looks its anchor up in a map built once: linear in the boxes.
-    let mut t = T::root();
-    let cb = t.add(t.root, Style { position: Position::Relative, width: Size::px(400), ..Style::default() });
-    const N: u64 = 3_000;
-    for i in 0..N {
-        t.add(cb, named(Style { height: Size::px(2), width: Size::px(10 + (i % 7) as i32), ..Style::default() }, AnchorName(100 + i)));
-    }
-    let mut xs = Vec::new();
-    for i in 0..N {
-        let mut s = insets(abs(5, 2), Some(AnchorFn::new(Some(AnchorName(100 + i)), AnchorSide::Top)), None, None, Some(AnchorFn::new(Some(AnchorName(100 + i)), AnchorSide::Right)));
-        if i % 2 == 0 {
-            s.anchor.area = PositionArea::new((AreaAxis::X, AreaRegion::End), None);
-            s.anchor.position_anchor = Some(AnchorName(100 + i));
-            s.anchor.insets = PhysicalSides::default();
+    speed::grows_linearly(3_000, |n| {
+        let n = n as u64;
+        let mut t = T::root();
+        let cb = t.add(t.root, Style { position: Position::Relative, width: Size::px(400), ..Style::default() });
+        for i in 0..n {
+            t.add(cb, named(Style { height: Size::px(2), width: Size::px(10 + (i % 7) as i32), ..Style::default() }, AnchorName(100 + i)));
         }
-        xs.push(t.add(cb, s));
-    }
-    let start = std::time::Instant::now();
-    let l = t.layout800();
-    let took = start.elapsed();
-    for (i, &x) in xs.iter().enumerate() {
-        let (px_, py, _, _) = rel(&l, cb, x);
-        let w = 10.0 + (i % 7) as f64;
-        assert_eq!(px_, w, "box {i}");
-        assert_eq!(py, 2.0 * i as f64, "box {i}");
-    }
-    assert!(took.as_secs_f64() < 3.0, "{took:?}");
+        let mut xs = Vec::new();
+        for i in 0..n {
+            let mut s = insets(abs(5, 2), Some(AnchorFn::new(Some(AnchorName(100 + i)), AnchorSide::Top)), None, None, Some(AnchorFn::new(Some(AnchorName(100 + i)), AnchorSide::Right)));
+            if i % 2 == 0 {
+                s.anchor.area = PositionArea::new((AreaAxis::X, AreaRegion::End), None);
+                s.anchor.position_anchor = Some(AnchorName(100 + i));
+                s.anchor.insets = PhysicalSides::default();
+            }
+            xs.push(t.add(cb, s));
+        }
+        let start = std::time::Instant::now();
+        let l = t.layout800();
+        let took = start.elapsed().as_secs_f64();
+        for (i, &x) in xs.iter().enumerate() {
+            let (px_, py, _, _) = rel(&l, cb, x);
+            let w = 10.0 + (i % 7) as f64;
+            assert_eq!(px_, w, "box {i}");
+            assert_eq!(py, 2.0 * i as f64, "box {i}");
+        }
+        took
+    });
 }

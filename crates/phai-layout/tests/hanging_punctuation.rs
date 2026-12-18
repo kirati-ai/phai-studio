@@ -6,6 +6,7 @@
 //! The test font at 20px: letters and marks 10, spaces 5.
 
 mod inline_util;
+mod speed;
 
 use inline_util::*;
 use phai_layout::*;
@@ -121,9 +122,12 @@ fn hanging_marks_take_no_room_in_max_content() {
 
 #[test]
 fn many_lines_of_hanging_marks() {
-    let text = "(ab, cd. ".repeat(20_000);
-    let start = std::time::Instant::now();
-    let l = para(60, &text, hp(true, true, HangEnd::Force));
-    assert!(l.lines().len() >= 20_000);
-    assert!(start.elapsed().as_secs_f32() < 5.0, "{:?}", start.elapsed());
+    speed::grows_linearly(20_000, |n| {
+        let text = "(ab, cd. ".repeat(n);
+        let start = std::time::Instant::now();
+        let l = para(60, &text, hp(true, true, HangEnd::Force));
+        let took = start.elapsed().as_secs_f64();
+        assert!(l.lines().len() >= n);
+        took
+    });
 }

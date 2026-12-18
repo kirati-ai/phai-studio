@@ -1113,7 +1113,9 @@ fn place_float_avoider<S: StyleSource>(
         }
     };
     // The narrowest it can be (css-sizing-3 §2 min-content), in the same axis as its width.
-    let min_content = match tree.kind(child) {
+    // Asked only beside floats: its content's intrinsic sizes are a pass over all of it (a
+    // grid of thousands of items), and with no float near it, it fits whatever its size.
+    let min_content = || match tree.kind(child) {
         NodeKind::Text(m) => m.min_inline,
         // A box with an auto inline size: given one, its own size is what has to fit.
         NodeKind::Container
@@ -1125,6 +1127,7 @@ fn place_float_avoider<S: StyleSource>(
         }
         _ => Au::ZERO,
     };
+    let mut min_kept: Option<Au> = None;
     let (r, base) = loop {
         let (lo, hi, _) = fc.ctx.opportunity(y, y, ll, cw);
         // How far the floats reach in from this box's inline-start and inline-end edges.
@@ -1148,7 +1151,7 @@ fn place_float_avoider<S: StyleSource>(
         let intrudes = l2 > ll || r2 < ll + cw;
         let fits = !intrudes
             || (avail_bb > Au::ZERO
-                && size.inline.max(min_content) <= avail_bb
+                && size.inline.max(*min_kept.get_or_insert_with(min_content)) <= avail_bb
                 && l2 <= bl.max(ll)
                 && r2 >= (bl + size.inline).min(ll + cw));
         if fits {
@@ -1728,5 +1731,38 @@ fn layout_text<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &Constraint
         start_margin: CollapsedMargin::ZERO,
         end_margin: CollapsedMargin::ZERO,
         collapses_through: empty,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::geom::{Au, PhysicalSize};
+    use crate::style::{DisplayInner, Float, Size, Style};
+    use crate::tree::BoxTree;
+
+    /// A grid (a box that avoids floats) in a block, after a float or not: whether placing it
+    /// asked for its min-content size.
+    fn asked_min_content(float_before: bool) -> bool {
+        let mut tree: BoxTree<Style> = BoxTree::new();
+        let root = tree.add_container(Style::default());
+        if float_before {
+            let f = tree.add_container(Style { float: Float::Left, width: Size::px(50), height: Size::px(20), ..Style::default() });
+            tree.append_child(root, f);
+        }
+        let grid = tree.add_container(Style { display_inner: DisplayInner::Grid, ..Style::default() });
+        tree.append_child(root, grid);
+        let item = tree.add_container(Style { height: Size::px(10), ..Style::default() });
+        tree.append_child(grid, item);
+        let doc = super::layout_document(&tree, root, PhysicalSize::from_px(400, 600));
+        assert!(doc.root.fragment.size.block > Au::ZERO);
+        tree.node(grid).cache.intrinsic().is_some()
+    }
+
+    #[test]
+    fn a_float_avoider_is_measured_only_beside_floats() {
+        // Its min-content size is a pass over its whole content (a grid of thousands of
+        // items): with no float near it, it fits whatever its size.
+        assert!(!asked_min_content(false));
+        assert!(asked_min_content(true));
     }
 }

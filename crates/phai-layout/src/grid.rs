@@ -14,7 +14,10 @@
 //! `align-content`, and the items laid out in their grid areas and aligned by
 //! `justify-self` / `align-self`. Item contributions are computed only for items that span
 //! a track whose size depends on them; spanning items are handled in order of span
-//! (sorted once), so track sizing is O(n log n) in the items.
+//! (sorted once), so track sizing is O(n log n) in the items. An item laid out to size the
+//! rows is laid out again in its area only when that layout cannot serve: a foreign item
+//! whose content does not depend on its block size, stretched to the height it already had,
+//! keeps it (`measured_at`), so a grid of thousands of such items asks the host once each.
 //!
 //! A subgrid (§9) is a grid item whose tracks in a subgridded axis are its parent's: the
 //! containers of one grid and its subgrids are kept in one arena (`Grids`); when the parent
@@ -2279,15 +2282,7 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         let wm = self.g[g].wm;
         let width = self.ensure_lines(g, COL).map(|_| self.area_of(g, i, COL).unwrap().1);
         let w = width.unwrap_or(f(self.icb_inline(wm)));
-        let mut space = ConstraintSpace::new(wm, au(w), None, self.icb);
-        space.establishes_bfc = true;
-        space.percentage_block = None;
-        if width.is_none() {
-            // The columns are not sized yet: a percentage of the area's width has no base
-            // ("cyclic percentage", css-sizing-3 §5.2.1), not the initial containing block's
-            // (WPT grid-item-percentage-sizes-*: a vertical item `width: 100%`).
-            space.percentage_inline = None;
-        }
+        let mut space = self.measure_space(g, width);
         let st = self.tree.style(it.id);
         if it.child.is_some() {
             return self.layout_subgrid(g, i, au(w), None);
@@ -2315,6 +2310,43 @@ impl<'t, S: StyleSource> Grids<'t, S> {
         }
         space.inline_sizing = if stretch { InlineSizing::Stretch } else { InlineSizing::ShrinkToFit };
         layout_block_level(self.tree, it.id, &space)
+    }
+
+    /// The space `measure_block` lays an item of grid `g` out in, in this width of its area
+    /// (none while the columns are not sized); its inline sizing is the caller's.
+    fn measure_space(&self, g: usize, width: Option<f64>) -> ConstraintSpace {
+        let wm = self.g[g].wm;
+        let w = width.unwrap_or(f(self.icb_inline(wm)));
+        let mut space = ConstraintSpace::new(wm, au(w), None, self.icb);
+        space.establishes_bfc = true;
+        space.percentage_block = None;
+        if width.is_none() {
+            // The columns are not sized yet: a percentage of the area's width has no base
+            // ("cyclic percentage", css-sizing-3 §5.2.1), not the initial containing block's
+            // (WPT grid-item-percentage-sizes-*: a vertical item `width: 100%`).
+            space.percentage_inline = None;
+        }
+        space
+    }
+
+    /// Item `i`'s layout from sizing the rows, when it serves as its layout in its area
+    /// stretched to `block` (step 4): a foreign item whose content does not change with its
+    /// block size (`LayoutHost::sizes_depend_on_block`), measured in its area's width, whose
+    /// border box was already `block` tall. Laid out again at a definite block size equal to
+    /// its content's, it would come out the same (css-align-3 §6.2 "stretch" only fixes the
+    /// size the content already has), so each item is laid out once (a grid of thousands of
+    /// numbers in rows of equal height).
+    fn measured_at(&self, i: usize, width: f64, block: Au) -> Option<LayoutResult> {
+        let it = &self.g[0].items[i];
+        let tree = self.tree;
+        let node = tree.node(it.id);
+        if it.orth || it.child.is_some() || !node.foreign || !node.reusable.get() || crate::host::foreign_sizes_depend_on_block(tree, it.id) {
+            return None;
+        }
+        let mut space = self.measure_space(0, Some(width));
+        space.inline_sizing = InlineSizing::Stretch;
+        let r = node.cache.get(&space, &node.out_of_flow)?;
+        (r.fragment.size_in(self.g[0].wm).block == block).then_some(r)
     }
 
     /// The size of item `i`'s rows when every one has a definite max track sizing function
@@ -3317,7 +3349,14 @@ impl<'t, S: StyleSource> Grids<'t, S> {
             if stretch_b {
                 ov.block = Some(self.stretch_target(st, wm, area_b, area_i, ROW));
             }
-            layout_overridden(tree, it.id, &space, &ov)
+            let kept = match ov {
+                SizeOverride { inline: None, block: Some(b), .. } if stretch_i => self.measured_at(i, cw, b),
+                _ => None,
+            };
+            match kept {
+                Some(r) => r,
+                None => layout_overridden(tree, it.id, &space, &ov),
+            }
         };
         let size = r.fragment.size_in(wm);
         let bm = BoxModel::resolve(st, wm, Some(area_i));

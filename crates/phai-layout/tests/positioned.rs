@@ -3,6 +3,7 @@
 //! Numbers worked out from the rules named beside each.
 
 mod common;
+mod speed;
 use common::*;
 use std::time::Instant;
 
@@ -454,21 +455,24 @@ fn a_cached_containing_block_keeps_its_absolute_boxes() {
 
 #[test]
 fn five_thousand_absolute_boxes_stay_linear() {
-    let (mut t, cb) = cb_tree(600);
-    let mut last = cb;
-    for i in 0..5000 {
-        last = t.add(cb, Style { width: Size::px(10), height: Size::px(10), ..abs(Inset::px(i % 590), A, A, Inset::px(i % 790)) });
-    }
-    // And 5,000 more at their static positions, under a static box.
-    let s = t.add(cb, Style::default());
-    let mut last_static = s;
-    for _ in 0..5000 {
-        last_static = t.add(s, Style { width: Size::px(10), height: Size::px(10), ..abs(A, A, A, A) });
-    }
-    let start = Instant::now();
-    let l = t.layout800();
-    let took = start.elapsed();
-    assert_eq!(l.r(last), (4999.0 % 790.0, 4999.0 % 590.0, 10.0, 10.0));
-    assert_eq!(l.r(last_static), (0.0, 0.0, 10.0, 10.0));
-    assert!(took.as_secs_f64() < 2.0, "10,000 absolute boxes took {took:?}");
+    speed::grows_linearly(5_000, |n| {
+        let (mut t, cb) = cb_tree(600);
+        let mut last = cb;
+        for i in 0..n as i32 {
+            last = t.add(cb, Style { width: Size::px(10), height: Size::px(10), ..abs(Inset::px(i % 590), A, A, Inset::px(i % 790)) });
+        }
+        // And as many more at their static positions, under a static box.
+        let s = t.add(cb, Style::default());
+        let mut last_static = s;
+        for _ in 0..n {
+            last_static = t.add(s, Style { width: Size::px(10), height: Size::px(10), ..abs(A, A, A, A) });
+        }
+        let start = Instant::now();
+        let l = t.layout800();
+        let took = start.elapsed().as_secs_f64();
+        let k = (n - 1) as f64;
+        assert_eq!(l.r(last), (k % 790.0, k % 590.0, 10.0, 10.0));
+        assert_eq!(l.r(last_static), (0.0, 0.0, 10.0, 10.0));
+        took
+    });
 }

@@ -24,8 +24,11 @@
 //! How much it costs. Units are found once per fragment (sorting a grid's items by row:
 //! n log n) and kept for every cut of the same tree. A run that only measures (balancing
 //! columns) jumps over the units that fit in a column with one binary search, so each column
-//! looks only at what lies in it, and the break it ends with; balancing is a binary search on
-//! the column height, each step ending as soon as it needs one column too many.
+//! looks only at what lies in it, and the break it ends with. Balancing tries the content
+//! shared equally first (the answer when it breaks anywhere), then heights upward from it in
+//! doubling steps sized by what spilled over, then a binary search between the last two, each
+//! try ending as soon as it needs one column too many. A fragment with no children (the
+//! thousands of items of a grid) is read from itself and kept in no map.
 //!
 //! TODO: positioned boxes in a multicol container: the static positions of those whose
 //! containing block is outside it are not mapped through its columns (the boxes are placed
@@ -195,6 +198,10 @@ struct Memo {
     overflow: RefCell<HashMap<usize, Au>>,
     mc_forced: RefCell<HashMap<usize, bool>>,
     edges: RefCell<HashMap<(usize, bool, bool), Brk>>,
+    /// The units of a fragment with no children (one each for a monolithic or multicol one and
+    /// for any other): the same for all, made once, so that the thousands of leaves of a grid
+    /// or a long flow are not each kept in the maps above.
+    leaf: [std::cell::OnceCell<Rc<Units>>; 2],
 }
 
 fn key(f: &Arc<Fragment>) -> usize {
@@ -451,12 +458,17 @@ impl<'t, S: StyleSource> Ctx<'t, S> {
     /// `edge` as read in a context of another kind (a multicol container's columns read the
     /// page breaks of the pages around them).
     fn edge_in(&self, f: &Arc<Fragment>, before: bool, kind: BreakKind) -> Brk {
+        let s = self.tree.style(f.node);
+        let own = || classify(if before { s.break_before() } else { s.break_after() }, kind);
+        // No children: nothing propagates to its edges (and nothing to keep).
+        if f.children.is_empty() {
+            return own();
+        }
         let mk = (key(f), before, kind == BreakKind::Page);
         if let Some(b) = self.memo.edges.borrow().get(&mk) {
             return *b;
         }
-        let s = self.tree.style(f.node);
-        let own = classify(if before { s.break_before() } else { s.break_after() }, kind);
+        let own = own();
         let b = if self.monolithic(f) || self.is_multicol_fragment(f) {
             own
         } else {
@@ -490,6 +502,9 @@ impl<'t, S: StyleSource> Ctx<'t, S> {
     /// How far below its block-start edge a box's in-flow content and floats reach (at least
     /// its own size); a monolithic box's content stays inside it.
     fn overflow(&self, f: &Arc<Fragment>) -> Au {
+        if f.children.is_empty() {
+            return f.size.block;
+        }
         if let Some(v) = self.memo.overflow.borrow().get(&key(f)) {
             return *v;
         }
@@ -521,6 +536,10 @@ impl<'t, S: StyleSource> Ctx<'t, S> {
 
     /// The units of a fragment's children (module docs), found once.
     fn units(&self, f: &Arc<Fragment>) -> Rc<Units> {
+        if f.children.is_empty() {
+            let i = (self.monolithic(f) || self.is_multicol_fragment(f)) as usize;
+            return self.memo.leaf[i].get_or_init(|| Rc::new(self.build_units(f))).clone();
+        }
         if let Some(u) = self.memo.units.borrow().get(&key(f)) {
             return u.clone();
         }
@@ -1718,6 +1737,8 @@ fn columnize<S: StyleSource>(
 ) -> (Au, Vec<Vec<ChildFragment>>) {
     let extent = seg.size.block;
     let run = |h: Au, dry: bool, max_k: usize| -> Result<(usize, bool, FlowOut), Fail> {
+        #[cfg(test)]
+        tests::PASSES.with(|p| p.set(p.get() + 1));
         let ctx = Ctx {
             tree,
             kind: BreakKind::Column,
@@ -1753,6 +1774,43 @@ fn columnize<S: StyleSource>(
                 hi
             } else {
                 let mut lo = Au((extent.0 / target as i32).max(one_px().0)).min(hi);
+                // The least it can be is the content shared equally, which is the answer when
+                // the content breaks anywhere (rows of items cut where the column ends): try it
+                // first. Else look upward from it in steps, the first as much as spilled past
+                // the last column spread over the columns, each twice the one before, until a
+                // height holds it; the search then runs between the last two. Each try is a
+                // pass over all the content: a grid of thousands of items is cut in a few
+                // passes, not one per halving of the height in 1/60 px.
+                if lo < hi {
+                    let base = lo;
+                    match run(base, true, usize::MAX) {
+                        Ok((c, over, _)) if c <= target && !over => hi = base,
+                        tried => {
+                            lo = Au(base.0 + 1);
+                            let spill = match tried {
+                                Ok((c, _, o)) if c > target => {
+                                    Au((base.0 as i64 * (c - target - 1) as i64 + o.content_end.y.0 as i64).clamp(0, i32::MAX as i64) as i32)
+                                },
+                                _ => Au::ZERO,
+                            };
+                            let mut step = Au((spill.0 + target as i32 - 1) / target as i32).max(one_px());
+                            loop {
+                                let at = Au(base.0.saturating_add(step.0));
+                                if at >= hi {
+                                    break;
+                                }
+                                match run(at, true, target - 1) {
+                                    Ok((c, over, _)) if c <= target && !over => {
+                                        hi = at;
+                                        break;
+                                    },
+                                    _ => lo = Au(at.0 + 1),
+                                }
+                                step = Au(step.0.saturating_mul(2));
+                            }
+                        },
+                    }
+                }
                 while lo < hi {
                     let mid = Au(lo.0 + (hi.0 - lo.0) / 2);
                     match run(mid, true, target - 1) {
@@ -1968,4 +2026,75 @@ pub fn layout_pages<S: StyleSource>(tree: &BoxTree<S>, root: NodeId, page: Physi
         .into_iter()
         .map(|pieces| DocumentLayout { viewport: page, writing_mode: wm, root: pieces.into_iter().next().unwrap_or_else(|| doc.root.clone()) })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::{LengthPercentage, Size, Style};
+    use crate::tree::NaturalSize;
+
+    thread_local! {
+        /// Passes `columnize` made over the content (dry ones and the last).
+        pub(super) static PASSES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// The column height of a 4-column multicol container 400px wide holding these children
+    /// (made by `fill`), and how many passes cutting it took.
+    fn balance(fill: impl FnOnce(&mut BoxTree<Style>, NodeId)) -> (Au, u32) {
+        let mut tree: BoxTree<Style> = BoxTree::new();
+        let root = tree.add_container(Style::default());
+        let mc = tree.add_container(Style { column_count: Some(4), column_gap: LengthPercentage::px(0), ..Style::default() });
+        tree.append_child(root, mc);
+        fill(&mut tree, mc);
+        PASSES.with(|p| p.set(0));
+        let doc = crate::block::layout_document(&tree, root, crate::geom::PhysicalSize::from_px(400, 600));
+        let mc = &doc.root.fragment.children[0].fragment;
+        (mc.size.block, PASSES.with(|p| p.get()))
+    }
+
+    #[test]
+    fn content_that_breaks_anywhere_is_balanced_in_three_passes() {
+        // One block 48,000px tall: the columns are a quarter of it. Its full height, the quarter
+        // tried first, and the cut: not one pass per halving of the height (24 before).
+        let (h, passes) = balance(|t, mc| {
+            let b = t.add_container(Style { height: Size::px(48_000), ..Style::default() });
+            t.append_child(mc, b);
+        });
+        assert_eq!(h, Au::from_px(12_000));
+        assert_eq!(passes, 3);
+    }
+
+    #[test]
+    fn unbreakable_pieces_find_the_least_height_that_holds_them() {
+        // Ten images 100px tall in 4 columns: 3, 3, 3 and 1 in columns 300px tall; 2,000 rows of
+        // 24px make 12,000px columns (500 each).
+        for (count, tall, want) in [(10, 100, 300), (2_000, 24, 12_000), (7, 100, 200), (1, 50, 50)] {
+            let (h, passes) = balance(|t, mc| {
+                for _ in 0..count {
+                    let img = t.add_replaced(Style::default(), NaturalSize::px(10, tall));
+                    let line = t.add_container(Style::default());
+                    t.append_child(line, img);
+                    t.append_child(mc, line);
+                }
+            });
+            assert_eq!(h, Au::from_px(want), "{count} pieces of {tall}px");
+            assert!(passes <= 20, "{count} pieces of {tall}px: {passes} passes");
+        }
+    }
+
+    #[test]
+    fn a_spill_far_past_the_columns_still_finds_the_least_height() {
+        // One piece taller than the rest together: the quarter of the content spills far, and
+        // the steps upward double until the tall piece fits.
+        let (h, _) = balance(|t, mc| {
+            for tall in [10, 10, 10, 1_000, 10] {
+                let img = t.add_replaced(Style::default(), NaturalSize::px(10, tall));
+                let line = t.add_container(Style::default());
+                t.append_child(line, img);
+                t.append_child(mc, line);
+            }
+        });
+        assert_eq!(h, Au::from_px(1_000));
+    }
 }

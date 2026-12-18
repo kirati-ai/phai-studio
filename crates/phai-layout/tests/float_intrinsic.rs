@@ -4,6 +4,7 @@
 //! holds them.
 
 mod common;
+mod speed;
 use common::*;
 use std::time::Instant;
 
@@ -104,16 +105,18 @@ fn absolute_boxes_add_nothing() {
 
 #[test]
 fn five_thousand_floats_measure_in_linear_time() {
-    let mut t = T::root();
-    let h = holder(&mut t);
-    for _ in 0..5000 {
-        t.add(h, fl(Float::Left, 1));
-    }
-    let start = Instant::now();
-    let l = t.layout(100_000, 600);
-    let took = start.elapsed();
-    assert_eq!(l.r(h).2, 5000.0);
-    assert!(took.as_secs_f64() < 5.0, "{took:?}");
+    speed::grows_linearly(5_000, |n| {
+        let mut t = T::root();
+        let h = holder(&mut t);
+        for _ in 0..n {
+            t.add(h, fl(Float::Left, 1));
+        }
+        let start = Instant::now();
+        let l = t.layout(100_000, 600);
+        let took = start.elapsed().as_secs_f64();
+        assert_eq!(l.r(h).2, n as f64);
+        took
+    });
 }
 
 /// A holder with a line of text, then the floats `fs` in that line; its width.

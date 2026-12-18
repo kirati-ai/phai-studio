@@ -77,7 +77,9 @@ pub trait LayoutHost {
     /// Whether the box's content sizes may change with its containing block's block size (a
     /// percentage height inside it, an aspect ratio carrying it): a grid sizes its columns
     /// again once its rows are known only when an item's may (css-grid-2 §12.1 step 3, WPT
-    /// grid-item-inline-contribution-003/005). By default no.
+    /// grid-item-inline-contribution-003/005). When it may not, a grid item's layout from
+    /// sizing the rows is its final one if its row is as tall as it is (the host is not asked
+    /// again with the same height made definite). By default no.
     fn sizes_depend_on_block(&self, node: NodeId) -> bool {
         let _ = node;
         false

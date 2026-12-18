@@ -4,6 +4,7 @@
 //! 10px, spaces 5px; A 16, D 4, x-height 10, sub 4, super 5.
 
 mod inline_util;
+mod speed;
 use inline_util::*;
 use phai_layout::*;
 use std::time::Instant;
@@ -780,12 +781,13 @@ fn rtl_lines_start_on_the_right() {
 
 // --- size and speed --------------------------------------------------------------------------
 
-#[test]
-fn a_200_kb_paragraph_of_thai_and_english_in_under_two_seconds() {
+/// A paragraph of `bytes` of Thai and English in a box 600 wide: the layout's time. Every line
+/// fits and every character is shown once.
+fn thai_and_english(bytes: usize) -> f64 {
     let english = ["Phai", "browser", "layout", "engine", "written", "from", "specifications"];
     let mut text = String::new();
     let mut i = 0usize;
-    while text.len() < 200_000 {
+    while text.len() < bytes {
         if i % 3 == 0 {
             text.push_str(english[i % english.len()]);
             text.push(' ');
@@ -804,8 +806,7 @@ fn a_200_kb_paragraph_of_thai_and_english_in_under_two_seconds() {
     let l = p.layout();
     let took = start.elapsed();
     let lines = l.all(t);
-    assert!(took.as_secs_f64() < 2.0, "200 KB took {took:?}");
-    assert!(lines.len() > 500, "{} lines", lines.len());
+    assert!(lines.len() > bytes / 400, "{} lines", lines.len());
     for line in &lines {
         assert!(line.w <= 600.0, "a line {} wide", line.w);
         assert!(!line.text.as_ref().unwrap().is_empty());
@@ -814,24 +815,32 @@ fn a_200_kb_paragraph_of_thai_and_english_in_under_two_seconds() {
     let shown: String = lines.iter().map(|i| i.text.clone().unwrap()).collect::<Vec<_>>().join(" ");
     let squeeze = |s: &str| s.split_whitespace().collect::<String>();
     assert_eq!(squeeze(&shown), squeeze(&text));
-    println!("200 KB paragraph: {} lines in {took:?}", lines.len());
+    println!("{bytes} bytes: {} lines in {took:?}", lines.len());
+    took.as_secs_f64()
+}
+
+#[test]
+fn a_200_kb_paragraph_of_thai_and_english_grows_linearly() {
+    speed::grows_linearly(200_000, thai_and_english);
 }
 
 #[test]
 fn ten_thousand_inline_boxes_in_one_paragraph() {
-    let mut p = P::new(500);
-    let r = p.root;
-    for _ in 0..10_000 {
-        let s = p.span(r, base());
-        p.text(s, "ab ");
-    }
-    let start = Instant::now();
-    let l = p.layout();
-    let took = start.elapsed();
-    assert!(took.as_secs_f64() < 2.0, "took {took:?}");
-    // 20 boxes of "ab" a line: 20 x 20 + 19 x 5 = 495.
-    assert_eq!(l.height(), 500.0 * 20.0);
-    println!("10,000 inline boxes: {took:?}");
+    speed::grows_linearly(10_000, |n| {
+        let mut p = P::new(500);
+        let r = p.root;
+        for _ in 0..n {
+            let s = p.span(r, base());
+            p.text(s, "ab ");
+        }
+        let start = Instant::now();
+        let l = p.layout();
+        let took = start.elapsed();
+        // 20 boxes of "ab" a line: 20 x 20 + 19 x 5 = 495.
+        assert_eq!(l.height(), (n / 20) as f32 * 20.0);
+        println!("{n} inline boxes: {took:?}");
+        took.as_secs_f64()
+    });
 }
 
 #[test]

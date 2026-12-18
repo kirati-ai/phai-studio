@@ -4,6 +4,7 @@
 //! of fixed widths in lines of a fixed height, as a browser's inline layout would beside floats.
 
 mod common;
+mod speed;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -271,14 +272,16 @@ fn a_host_box_is_kept_until_the_floats_around_it_change() {
 
 #[test]
 fn two_thousand_host_boxes_with_floats_stay_linear() {
-    let mut s = Scene::new(Style::default());
-    for i in 0..2000 {
-        s.ifc(Style::default(), &[Item::Float(if i % 2 == 0 { Float::Left } else { Float::Right }, 30, 25), Item::Word(40), Item::Word(40)]);
-    }
-    let start = Instant::now();
-    let r = s.layout();
-    let took = start.elapsed();
-    // The root holds its floats: the last one reaches 5 px below the last line (§10.6.7).
-    assert_eq!(r[&s.t.root].3, 2000.0 * 20.0 + 5.0);
-    assert!(took.as_secs_f64() < 5.0, "{took:?}");
+    speed::grows_linearly(2_000, |n| {
+        let mut s = Scene::new(Style::default());
+        for i in 0..n {
+            s.ifc(Style::default(), &[Item::Float(if i % 2 == 0 { Float::Left } else { Float::Right }, 30, 25), Item::Word(40), Item::Word(40)]);
+        }
+        let start = Instant::now();
+        let r = s.layout();
+        let took = start.elapsed().as_secs_f64();
+        // The root holds its floats: the last one reaches 5 px below the last line (CSS 2.2 §10.6.7).
+        assert_eq!(r[&s.t.root].3, n as f64 * 20.0 + 5.0);
+        took
+    });
 }
