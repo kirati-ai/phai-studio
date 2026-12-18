@@ -430,6 +430,7 @@ $T = $th ? [
     'quote' => 'เราได้เรียนรู้จากซอฟต์แวร์โอเพนซอร์ส ของผู้อื่นมามาก จึงขอมอบซอฟต์แวร์ตระกูลไผ่ เป็นวิทยาทานแก่ทุกคน ให้ใครก็ได้มาเรียนรู้ ใช้งาน และต่อยอดได้ฟรี',
     'family' => 'ตระกูลไผ่',
     'suite' => [
+        ['https://phai-os.monrak.net/', 'ระบบปฏิบัติการไผ่ · Phai OS', 'ระบบปฏิบัติการของไผ่ Phai Server และ Phai Desktop เขียนด้วย Rust ทำงานได้โดยไม่ต้องต่อเน็ต'],
         ['https://phai-erp.monrak.net/', 'Phai ERP', 'ERP ภาษาไทย จัดซื้อ ขาย คลัง ผลิต บัญชี และภาษีไทย ฟรีและโอเพนซอร์ส'],
         ['https://phai-desk.monrak.net/', 'Phai Desk', 'รีโมทเข้าเครื่อง Windows ในสำนักงาน ดูสเปก โปรแกรมที่ลง และปัญหาของทุกเครื่องจากหน้าเดียว'],
         ['https://phai-suite.monrak.net/', 'Phai Suite', 'แผ่นติดตั้งเซิร์ฟเวอร์สำนักงานสำเร็จรูป ลงครั้งเดียวได้ Phai ERP และ Phai Desk พร้อมใช้'],
@@ -764,6 +765,7 @@ $T = $th ? [
     'quote' => 'We have learned a great deal from other people\'s open-source software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
     'family' => 'The Phai family',
     'suite' => [
+        ['https://phai-os.monrak.net/', 'Phai OS', 'Phai\'s own operating system, Phai Server and Phai Desktop, written in Rust; works with no internet'],
         ['https://phai-erp.monrak.net/', 'Phai ERP', 'A Thai ERP: purchasing, sales, inventory, production, accounting and Thai tax, free and open source'],
         ['https://phai-desk.monrak.net/', 'Phai Desk', 'Remote into the office\'s Windows computers and see every machine\'s specs, programs and problems from one page'],
         ['https://phai-suite.monrak.net/', 'Phai Suite', 'A ready-made office server disc: install once and Phai ERP and Phai Desk are ready'],
