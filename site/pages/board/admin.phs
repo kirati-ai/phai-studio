@@ -1,0 +1,14 @@
+<?phs layout "board" ?>
+<?phs let title = &heading; ?>
+<?phs let robots = "noindex, nofollow"; ?>
+<?phs if let Some(name) = &who { ?>
+<div class="board-head"><h1><?= l(req).admin ?></h1><form method="post" action="?logout"><button class="btn btn-ghost" type="submit"><?= name ?> · <?= l(req).logout ?></button></form></div>
+<h2><?= l(req).latest ?></h2><div class="admin-list">
+<?phs for t in topics.iter() { ?><div class="admin-item"><div><a href="/board/t/<?= t.id ?>"><b><?= t.title ?></b></a><div class="t-meta"><?= t.name ?> · <?= t.ip ?> · <?= ago(req, t.at) ?></div><div class="excerpt"><?= excerpt(&t.body) ?></div></div><form class="del" method="post" action="?delete" data-confirm="<?= l(req).sure ?>"><input type="hidden" name="kind" value="topic"><input type="hidden" name="id" value="<?= t.id ?>"><input type="hidden" name="back" value="/board/admin"><button type="submit" class="btn-del"><i class="ti ti-trash"></i> <?= l(req).delete ?></button></form></div><?phs } ?>
+</div><h2><?= l(req).recent_replies ?></h2><div class="admin-list">
+<?phs for r in replies.iter() { ?><div class="admin-item"><div><a href="/board/t/<?= r.topic ?>#r<?= r.id ?>"><?= r.title ?></a><div class="t-meta"><?= r.name ?> · <?= r.ip ?> · <?= ago(req, r.at) ?></div><div class="excerpt"><?= excerpt(&r.body) ?></div></div><form class="del" method="post" action="?delete" data-confirm="<?= l(req).sure ?>"><input type="hidden" name="kind" value="reply"><input type="hidden" name="id" value="<?= r.id ?>"><input type="hidden" name="back" value="/board/admin"><button type="submit" class="btn-del"><i class="ti ti-trash"></i> <?= l(req).delete ?></button></form></div><?phs } ?>
+</div>
+<?phs } else { ?>
+<h1><?= l(req).admin ?></h1><?phs if let Some(e) = error_text(req) { ?><p class="err"><?= e ?></p><?phs } ?>
+<form class="board-form narrow" method="post" action="?login"><label><?= l(req).user ?><input name="user" autocomplete="username" required></label><label><?= l(req).pass ?><input name="pass" type="password" autocomplete="current-password" required></label><button class="btn btn-primary" type="submit"><?= l(req).login ?></button></form>
+<?phs } ?>

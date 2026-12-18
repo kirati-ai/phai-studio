@@ -1,0 +1,43 @@
+<?# The board's pages (/board): board.php's own frame. Each page sets title and robots. ?>
+<!doctype html>
+<html lang="<?= lang(req) ?>">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?= title ?></title>
+    <meta name="robots" content="<?= robots ?>">
+    <link rel="icon" href="<?= BUILD.asset("/assets/logo.svg") ?>" type="image/svg+xml">
+    <link rel="stylesheet" href="<?= BUILD.asset("/assets/tabler-icons/tabler-icons.min.css") ?>">
+    <link rel="stylesheet" href="<?= BUILD.asset("/assets/site.css") ?>">
+</head>
+<body class="board-page">
+<header class="top">
+    <div class="wrap top-row">
+        <a class="brand" href="/"><img src="<?= BUILD.asset("/assets/logo.svg") ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>Phai Studio</b></span></a>
+        <nav class="nav">
+            <a href="/" title="<?= l(req).home ?>"><i class="ti ti-home"></i> <span><?= l(req).home ?></span></a>
+            <a href="/board" title="<?= l(req).title ?>"><i class="ti ti-messages"></i> <span><?= l(req).title ?></span></a>
+            <a href="/help" target="_blank" rel="noopener" title="<?= l(req).guide ?>"><i class="ti ti-book"></i> <span><?= l(req).guide ?></span></a>
+            <a class="lang" href="<?= other_lang(req) ?>"><i class="ti ti-world"></i> <?= other_label(req) ?></a>
+        </nav>
+    </div>
+</header>
+<main class="wrap board">
+<?slot ?>
+</main>
+<footer class="board-foot wrap"><a href="/board/admin"><?= l(req).admin ?></a></footer>
+<script>
+document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => {
+    const d = document.getElementById(b.dataset.open);
+    d.showModal();
+    const f = d.querySelector('input:not([type=hidden]):not([tabindex="-1"]), textarea');
+    if (f) f.focus();
+}));
+document.querySelectorAll('dialog [data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', ev => { if (ev.target === d) d.close(); }));
+document.querySelectorAll('form[data-confirm]').forEach(f => f.addEventListener('submit', ev => { if (!confirm(f.dataset.confirm)) ev.preventDefault(); }));
+const shown = document.querySelector('dialog[data-show]');
+if (shown) shown.showModal();
+</script>
+</body>
+</html>

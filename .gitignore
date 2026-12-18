@@ -4,7 +4,7 @@
 !apps/studio/templates/*/preview.png
 !apps/studio/art/promptpay.png
 /dist
-/site/storage
+!site/public/demo/**/*.png
 __pycache__/
 
 # working notes, kept on this computer only
@@ -13,6 +13,3 @@ __pycache__/
 # CLAUDE.md is kept on this computer only; AGENTS.md is the shared guide
 CLAUDE.md
 
-# Phai Studio's website on PHS: copied by site-phs/convert.py, written as it runs
-/site-phs/public/
-/site-phs/data/

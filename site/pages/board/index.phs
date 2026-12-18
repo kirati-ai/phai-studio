@@ -1,0 +1,9 @@
+<?phs layout "board" ?>
+<?phs let title = l(req).title; ?>
+<?phs let robots = "index, follow"; ?>
+<div class="board-head"><div><h1><?= l(req).title ?></h1><p class="sub"><?= l(req).lead ?></p></div><button type="button" class="btn btn-primary" data-open="write"><i class="ti ti-plus"></i> <?= l(req).new ?></button></div>
+<div class="groups">
+<?phs for g in groups(req) { ?><a class="group" href="/board/c/<?= g.key ?>"><i class="ti <?= g.icon ?>"></i><span><b><?= g.name ?></b><small><?= g.about ?></small></span><span class="g-count"><?= count_of(&counts, g.key) ?> <small><?= l(req).topics ?></small></span></a><?phs } ?>
+</div><h2><?= l(req).latest ?></h2>
+<div class="topics"><?phs for t in latest.iter() { ?><?part "row" t ?><?phs } ?><?phs if latest.is_empty() { ?><p class="none"><?= l(req).none ?></p><?phs } ?></div>
+<?part "write" &write ?>

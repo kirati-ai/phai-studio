@@ -1,0 +1,291 @@
+<?# The home page of phai-studio.monrak.net: index.php of the PHP site, the same markup (2026-12-18). ?>
+<!doctype html>
+<html lang="<?= lang(req) ?>">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?= w.title ?></title>
+    <meta name="description" content="<?= w.desc ?>">
+    <link rel="canonical" href="https://phai-studio.monrak.net/">
+    <link rel="alternate" hreflang="th" href="https://phai-studio.monrak.net/?lang=th">
+    <link rel="alternate" hreflang="en" href="https://phai-studio.monrak.net/?lang=en">
+    <meta property="og:title" content="Phai Studio">
+    <meta property="og:description" content="<?= w.desc ?>">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="https://phai-studio.monrak.net/assets/shots/designer.jpg">
+    <link rel="icon" href="<?= BUILD.asset("/assets/logo.svg") ?>" type="image/svg+xml">
+    <link rel="stylesheet" href="<?= BUILD.asset("/assets/tabler-icons/tabler-icons.min.css") ?>">
+    <link rel="stylesheet" href="<?= BUILD.asset("/assets/site.css") ?>">
+</head>
+<body>
+<div id="grid-bg" aria-hidden="true"></div>
+
+<header class="top">
+    <div class="wrap top-row">
+        <a class="brand" href="/"><img src="<?= BUILD.asset("/assets/logo.svg") ?>" alt="" width="34" height="34"><span><small>MONRAK</small><b>Phai Studio</b></span></a>
+        <nav class="nav">
+            <a class="hide-sm" href="#screens"><i class="ti ti-device-desktop"></i> <?= w.shots_h ?></a>
+            <a class="hide-sm" href="#learn"><i class="ti ti-book"></i> <?= w.nav.learn ?></a>
+            <a class="hide-sm" href="#features"><i class="ti ti-sparkles"></i> <?= w.nav.features ?></a>
+            <a class="hide-sm" href="#install"><i class="ti ti-package"></i> <?= w.nav.install ?></a>
+            <a class="hide-sm" href="#history"><i class="ti ti-history"></i> <?= w.hist_h ?></a>
+            <a class="hide-sm" href="/board"><i class="ti ti-messages"></i> <?= tr(req, "ชุมชนคนรัก Rust", "Rust Community") ?></a>
+            <a class="lang" href="<?= other_lang(req) ?>"><i class="ti ti-world"></i> <?= other_label(req) ?></a>
+            <a class="cta" href="#download"><?= w.cta ?> <i class="ti ti-arrow-right"></i></a>
+        </nav>
+    </div>
+</header>
+
+<main>
+<section class="hero">
+    <div class="wrap hero-row">
+        <div>
+            <span class="label"><i class="ti ti-bolt"></i> <?= w.tag ?></span>
+            <h1><?raw html(w.h1) ?></h1>
+            <p class="lead"><?= w.lead ?></p>
+            <?phs if *phone { ?><p class="phone-note"><i class="ti ti-device-desktop"></i><span><b><?= w.phone_h ?></b><?= w.phone_p ?></span></p><?phs } ?>
+            <div class="actions">
+                <?phs if *phone { ?><button type="button" class="btn btn-primary js-share" data-url="https://phai-studio.monrak.net/#download" data-text="<?= w.phone_share_text ?>" data-done="<?= w.phone_copied ?>"><i class="ti ti-send"></i> <?= w.phone_share ?></button><?phs } else { ?><a class="btn btn-primary" href="/download/setup" rel="nofollow"><i class="ti ti-download"></i> <?= w.btn_download ?></a><?phs } ?>
+                <a class="btn btn-ghost" href="/help" target="_blank" rel="noopener"><i class="ti ti-book"></i> <?= w.btn_guide ?></a>
+                <a class="btn btn-ghost" href="https://github.com/kirati-ai/phai-studio" rel="noopener"><i class="ti ti-brand-github"></i> GitHub</a>
+            </div>
+            <div class="stats">
+                <div><small><?= w.stat_downloads ?></small><b><?= thousands(c.downloads) ?></b></div>
+                <div><small><?= w.stat_win ?></small><b>Windows · Linux</b></div>
+                <div><small><?= w.stat_version ?></small><b><?= r.version ?></b></div>
+            </div>
+        </div>
+        <div class="hero-art" aria-hidden="true"><img src="<?= BUILD.asset("/assets/logo.svg") ?>" alt="" width="300" height="300"></div>
+    </div>
+</section>
+
+<section id="screens" class="section tint">
+    <div class="wrap">
+        <span class="label">Real screens</span>
+        <h2><?= w.shots_h ?></h2>
+        <p class="sub"><?= w.shots_sub ?></p>
+        <div class="gallery">
+            <div class="slider">
+                <div class="slides">
+                    <?phs for (i, s) in w.shots.iter().enumerate() { ?>
+                    <a class="slide" href="<?= shot(s[0]) ?>" data-gallery="screens" data-caption="<?= s[1] ?> — <?= s[2] ?>" data-h="<?= s[1] ?>" data-p="<?= s[2] ?>" data-more="<?= more_json(w.shot_more, s[0]) ?>"><img src="<?= shot(s[0]) ?>" alt="<?= s[1] ?>" width="1432" height="969" loading="<?= if i == 0 { "eager" } else { "lazy" } ?>"></a>
+                    <?phs } ?>
+                </div>
+                <button type="button" class="nav-btn sl-prev" aria-label="<?= w.prev ?>"><i class="ti ti-chevron-left"></i></button>
+                <button type="button" class="nav-btn sl-next" aria-label="<?= w.next ?>"><i class="ti ti-chevron-right"></i></button>
+                <span class="zoom"><i class="ti ti-photo"></i> <?= w.zoom ?></span>
+            </div>
+            <div class="shot-info" aria-live="polite">
+                <span class="shot-n"><b>01</b> / <?= two(w.shots.len()) ?></span>
+                <h3><?= w.shots[0][1] ?></h3>
+                <p><?= w.shots[0][2] ?></p>
+                <ul><?phs for m in more(w.shot_more, w.shots[0][0]) { ?><li><?= m ?></li><?phs } ?></ul>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section id="learn" class="section">
+    <div class="wrap">
+        <span class="label">Learn in Thai</span>
+        <h2><?= w.learn_h ?></h2>
+        <p class="sub"><?= w.learn_sub ?></p>
+        <h3 class="part"><i class="ti ti-tools"></i> <?= w.tools_h ?></h3>
+        <p class="muted"><?= w.tools_sub ?></p>
+        <div class="grid g4">
+            <?phs for t in w.tools.iter() { ?>
+                <a class="card lesson tool" href="/help/ctl-<?= t[0] ?>" target="_blank" rel="noopener"><div class="icon"><img src="/help/icons/<?= t[0] ?>.png" alt="" width="26" height="26"></div><b><?= t[1] ?></b><p><?= t[2] ?></p></a>
+            <?phs } ?>
+        </div>
+        <h3 class="part mt"><i class="ti ti-brand-rust"></i> <?= w.rust_h ?></h3>
+        <p class="muted"><?= w.rust_sub ?></p>
+        <div class="grid g3">
+            <?phs for l in w.learn.iter() { ?>
+                <a class="card lesson" href="/help/<?= l[3] ?>" target="_blank" rel="noopener"><div class="icon"><i class="ti <?= l[0] ?>"></i></div><b><?= l[1] ?></b><p><?= l[2] ?></p></a>
+            <?phs } ?>
+        </div>
+        <p class="mt"><a class="btn btn-primary" href="/help" target="_blank" rel="noopener"><i class="ti ti-book"></i> <?= w.learn_btn ?></a></p>
+    </div>
+</section>
+
+<section id="made" class="section tint">
+    <div class="wrap">
+        <span class="label">Made with Phai Studio</span>
+        <h2><?= w.made_h ?></h2>
+        <p class="sub"><?= w.made_sub ?></p>
+        <p class="made-lead"><b><?= w.made_name ?></b> - <?= w.made_p ?></p>
+        <div class="gallery">
+            <div class="slider">
+                <div class="slides">
+                    <?phs for (i, s) in w.desk_shots.iter().enumerate() { ?>
+                    <a class="slide" href="<?= shot(s[0]) ?>" data-gallery="desk" data-caption="<?= s[1] ?> — <?= s[2] ?>" data-h="<?= s[1] ?>" data-p="<?= s[2] ?>" data-more="<?= more_json(w.desk_more, s[0]) ?>"><img src="<?= shot(s[0]) ?>" alt="<?= s[1] ?>" width="1432" height="969" loading="<?= if i == 0 { "eager" } else { "lazy" } ?>"></a>
+                    <?phs } ?>
+                </div>
+                <button type="button" class="nav-btn sl-prev" aria-label="<?= w.prev ?>"><i class="ti ti-chevron-left"></i></button>
+                <button type="button" class="nav-btn sl-next" aria-label="<?= w.next ?>"><i class="ti ti-chevron-right"></i></button>
+                <span class="zoom"><i class="ti ti-photo"></i> <?= w.zoom ?></span>
+            </div>
+            <div class="shot-info" aria-live="polite">
+                <span class="shot-n"><b>01</b> / <?= two(w.desk_shots.len()) ?></span>
+                <h3><?= w.desk_shots[0][1] ?></h3>
+                <p><?= w.desk_shots[0][2] ?></p>
+                <ul><?phs for m in more(w.desk_more, w.desk_shots[0][0]) { ?><li><?= m ?></li><?phs } ?></ul>
+                <p class="mt"><a class="btn btn-ghost" href="https://phai-desk.monrak.net/" target="_blank" rel="noopener"><i class="ti ti-external-link"></i> <?= w.made_link ?></a></p>
+            </div>
+        </div>
+        <h3 class="part mt"><i class="ti ti-apps"></i> <?= w.demos_h ?></h3>
+        <p class="muted"><?= w.demos_sub ?></p>
+        <div class="grid g4 demos">
+            <?phs for d in w.demos.iter() { ?>
+                <a class="card demo" href="/help/ctl-<?= d[0] ?>" target="_blank" rel="noopener"><span class="demo-shot"><img src="/help/img/ctl-<?= d[0] ?>.png" alt="<?= d[1] ?>" loading="lazy"></span><b><?= d[1] ?></b><small><?= d[2] ?></small></a>
+            <?phs } ?>
+        </div>
+    </div>
+</section>
+
+<section id="features" class="section tint">
+    <div class="wrap">
+        <span class="label">Features</span>
+        <h2><?= w.feat_h ?></h2>
+        <p class="sub"><?= w.feat_sub ?></p>
+        <div class="grid g3">
+            <?phs for f in w.feat.iter() { ?>
+                <article class="card"><div class="icon"><i class="ti <?= f[0] ?>"></i></div><h3><?= f[1] ?></h3><p><?= f[2] ?></p></article>
+            <?phs } ?>
+        </div>
+    </div>
+</section>
+
+<section class="section">
+    <div class="wrap">
+        <span class="label">Why Phai Studio</span>
+        <h2><?= w.why_h ?></h2>
+        <div class="grid g3 mt">
+            <?phs for y in w.why.iter() { ?>
+                <article class="card row"><div class="icon"><i class="ti ti-check"></i></div><div><h3><?= y[0] ?></h3><p><?= y[1] ?></p></div></article>
+            <?phs } ?>
+        </div>
+    </div>
+</section>
+
+<section id="install" class="section tint">
+    <div class="wrap">
+        <span class="label">Install</span>
+        <h2><?= w.ins_h ?></h2>
+        <p class="sub"><?= w.ins_sub ?></p>
+        <div class="grid g3">
+            <?phs for (i, s) in w.ins.iter().enumerate() { ?>
+                <article class="card step"><span class="num"><?= i + 1 ?></span><p><?raw html(s) ?></p></article>
+            <?phs } ?>
+        </div>
+        <p class="note mt"><i class="ti ti-shield-exclamation"></i> <?raw html(w.smart) ?></p>
+        <p class="note"><i class="ti ti-trash"></i> <?= w.uninst ?></p>
+    </div>
+</section>
+
+<section id="support" class="section">
+    <div class="wrap">
+        <span class="label">Learning together</span>
+        <h2><?= w.sup_h ?></h2>
+        <p class="sub"><?= w.sup_sub ?></p>
+        <div class="grid g2">
+            <article class="card"><div class="icon"><i class="ti ti-book"></i></div><h3><?= w.self_h ?></h3><p><?= w.self_p ?></p>
+                <p class="mt"><?phs if *phone { ?><button type="button" class="btn btn-ghost js-share" data-url="https://phai-studio.monrak.net/#download" data-text="<?= w.phone_share_text ?>" data-done="<?= w.phone_copied ?>"><i class="ti ti-send"></i> <?= w.phone_share ?></button><?phs } else { ?><a class="btn btn-ghost" href="/download/setup" rel="nofollow"><i class="ti ti-download"></i> <?= w.btn_download ?></a><?phs } ?></p></article>
+            <article class="card main"><div class="icon"><i class="ti ti-users"></i></div><h3><?= w.pro_h ?></h3><p><?= w.pro_p ?></p>
+                <ul class="muted"><?phs for s in w.pro.iter() { ?><li><?raw html(s) ?></li><?phs } ?></ul></article>
+        </div>
+        <h3 class="mt"><?= w.contact ?></h3>
+        <div class="contacts">
+            <a class="card contact line" href="https://line.me/ti/p/~fahroong55" target="_blank" rel="noopener"><div class="icon"><i class="ti ti-brand-line"></i></div><span><b>LINE</b><small>fahroong55</small></span></a>
+            <a class="card contact fb" href="https://www.facebook.com/defahroong" target="_blank" rel="noopener"><div class="icon"><i class="ti ti-brand-facebook"></i></div><span><b>Facebook</b><small>defahroong</small></span></a>
+            <a class="card contact mail" href="mailto:defahroong@hotmail.com"><div class="icon"><i class="ti ti-mail"></i></div><span><b>Email</b><small>defahroong@hotmail.com</small></span></a>
+        </div>
+    </div>
+</section>
+
+<section id="download" class="section tint">
+    <div class="wrap">
+        <span class="label">Download</span>
+        <h2><?= w.dl_h ?></h2>
+        <div class="card main file mt">
+            <div>
+                <h3><?= w.dl_name ?></h3>
+                <p><?= w.dl_desc ?></p>
+                <details><summary><code><?= r.file ?></code></summary><?phs if !r.sha256.is_empty() { ?><small>SHA-256 <code class="sha"><?= r.sha256 ?></code></small><?phs } ?></details>
+            </div>
+            <?phs if *phone { ?><button type="button" class="btn btn-primary js-share" data-url="https://phai-studio.monrak.net/#download" data-text="<?= w.phone_share_text ?>" data-done="<?= w.phone_copied ?>"><i class="ti ti-send"></i> <?= w.phone_share ?></button><?phs } else { ?><a class="btn btn-primary" href="/download/setup" rel="nofollow"><i class="ti ti-download"></i> <?= r.mb() ?> MB</a><?phs } ?>
+        </div>
+        <?phs for lx in r.linux.iter() { ?>
+        <div class="card main file mt">
+            <div>
+                <h3><?= w.dl_linux.replace("%s", lx.name()) ?></h3>
+                <p><?= w.dl_linux_desc ?></p>
+                <details><summary><code><?= lx.file ?></code></summary><?phs if !lx.sha256.is_empty() { ?><small>SHA-256 <code class="sha"><?= lx.sha256 ?></code></small><?phs } ?></details>
+            </div>
+            <a class="btn btn-ghost" href="<?= lx.url() ?>" rel="nofollow"><i class="ti ti-terminal-2"></i> <?= lx.mb() ?> MB</a>
+        </div>
+        <?phs } ?>
+        <p class="note mt"><?raw fill(w.dl_meta, r, &c, &date) ?></p>
+        <p class="note"><i class="ti ti-brand-github"></i> <?raw html(w.dl_built) ?></p>
+        <p class="note mt"><?= w.dl_git ?></p>
+        <pre><code>git clone https://github.com/kirati-ai/phai-studio.git</code></pre>
+    </div>
+</section>
+
+<section id="history" class="section">
+    <div class="wrap">
+        <span class="label">Releases</span>
+        <h2><?= w.hist_h ?></h2>
+        <p class="sub"><?raw html(w.hist_sub) ?></p>
+        <div class="history">
+            <?phs for h in w.hist.iter() { ?>
+                <article class="card release"><h3><?= h.0 ?> <small><?= h.1 ?></small></h3>
+                    <ul class="muted"><?phs for it in h.2.iter() { ?><li><?= it ?></li><?phs } ?></ul></article>
+            <?phs } ?>
+        </div>
+    </div>
+</section>
+</main>
+
+<footer class="foot">
+    <div class="wrap">
+        <span class="label"><a href="https://github.com/kirati-ai/phai-studio/blob/main/LICENSE" rel="noopener">License</a></span>
+        <p class="note"><?= w.license ?></p>
+        <blockquote><?= w.quote ?></blockquote>
+        <h3><?= w.family ?></h3>
+        <div class="grid g3 family">
+            <?phs for s in w.suite.iter() { ?>
+                <a class="card" href="<?= s[0] ?>"><b><?= s[1] ?></b><span><?= s[2] ?></span></a>
+            <?phs } ?>
+        </div>
+        <p class="copy">© 2026 <a href="https://www.monrak.net/">Monrak Net</a> · <?= tr(req, "ทำด้วยความรักในอินเทอร์เน็ต", "made with a love of the internet") ?></p>
+    </div>
+</footer>
+
+<div class="lightbox" id="lightbox" hidden>
+    <button type="button" class="lb-close" aria-label="<?= w.close ?>"><i class="ti ti-x"></i></button>
+    <button type="button" class="lb-prev" aria-label="<?= w.prev ?>"><i class="ti ti-chevron-left"></i></button>
+    <button type="button" class="lb-next" aria-label="<?= w.next ?>"><i class="ti ti-chevron-right"></i></button>
+    <div class="lb-stage"><img alt=""></div>
+    <p class="lb-caption"></p>
+</div>
+
+<script src="<?= BUILD.asset("/assets/thai-wrap.js") ?>"></script>
+<script src="<?= BUILD.asset("/assets/site.js") ?>"></script>
+<script>
+// A visitor is counted once a person does something on the page - moves the mouse, scrolls,
+// touches or types - not when a monitoring robot only opens it.
+(() => {
+    const token = <?= req.csrf() ?>;
+    let done = false;
+    const seen = () => {
+        if (done) return;
+        done = true;
+        ['pointermove', 'scroll', 'touchstart', 'keydown'].forEach((e) => removeEventListener(e, seen));
+        setTimeout(() => fetch('/seen', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'X-CSRF-Token': token } }).catch(() => {}), 800);
+    };
+    ['pointermove', 'scroll', 'touchstart', 'keydown'].forEach((e) => addEventListener(e, seen, { passive: true }));
+})();
+</script>
+</body>
+</html>

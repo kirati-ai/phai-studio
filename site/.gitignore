@@ -1,0 +1,12 @@
+/target
+# written by build.py: the guide's pages and files from ../docs/help, the release from GitHub
+/pages/help/
+/public/help/
+/src/release.txt
+# what the site writes as it runs under phs dev (the counts, sessions, the board)
+/data/*
+!/data/.keep
+# written by phs build from the pages (as Studio writes _ui.rs): made again on every build
+/src/phs_site.rs
+*_page.rs
+*_part.rs

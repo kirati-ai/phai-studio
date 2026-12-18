@@ -1,0 +1,8 @@
+<?phs layout "board" ?>
+<?phs let title = &heading; ?>
+<?phs let robots = "index, follow"; ?>
+<nav class="crumbs"><a href="/board"><?= l(req).title ?></a> › <?= g.name ?></nav>
+<div class="board-head"><h1><i class="ti <?= g.icon ?>"></i> <?= g.name ?></h1><?phs if *can_write { ?><button type="button" class="btn btn-primary" data-open="write"><i class="ti ti-plus"></i> <?= l(req).new ?></button><?phs } ?></div><p class="sub"><?= g.about ?></p>
+<div class="topics"><?phs for t in list.iter() { ?><?part "row" t ?><?phs } ?><?phs if list.is_empty() { ?><p class="none"><?= l(req).none ?></p><?phs } ?></div>
+<?phs if *page > 1 || *more { ?><nav class="pages"><?phs if *page > 1 { ?><a href="?p=<?= page - 1 ?>">‹</a><?phs } ?><span><?= l(req).page ?> <?= page ?></span><?phs if *more { ?><a href="?p=<?= page + 1 ?>">›</a><?phs } ?></nav><?phs } ?>
+<?phs if *can_write { ?><?part "write" &write ?><?phs } ?>

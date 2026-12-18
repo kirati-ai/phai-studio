@@ -1,0 +1,28 @@
+# phai-studio.monrak.net: สตูดิโอไผ่ · Phai Studio's own website, a site of ภาษาไผ่ · PHS (moved from PHP on
+# 2026-12-18). `python build.py` first (the guide's pages from docs/help, the release from GitHub), then
+# `phs dev` runs it; `sh deploy.sh` puts it up (tools in this folder, README.md).
+[package]
+name = "phai-studio-website"
+version = "0.1.0"
+edition = "2021"
+publish = false
+authors = ["Phai Family by Monrak Net (Kirati Kittikhun)"]
+license-file = "../LICENSE"
+
+[package.metadata.phs]
+title = "สตูดิโอไผ่ · Phai Studio"
+
+[dependencies]
+phs = { path = "../../phai-phs/crates/phs" }
+# the Rust Lovers Community's board: Phai SQL's file board.phdb in the site's data folder
+phs-db = { path = "../../phai-phs/crates/phs-db" }
+
+# a site is a workspace of its own
+[workspace]
+
+[profile.dev]
+debug = 0
+
+# passwords (the board's back office) take many rounds by design: fast even in debug builds
+[profile.dev.package.phai-crypto]
+opt-level = 3
