@@ -1412,6 +1412,7 @@ dependencies = [
  "md-5",
  "native-tls",
  "pbkdf2",
+ "phai-secret",
  "phai-sql",
  "phai-ssh",
  "rand",
@@ -1642,6 +1643,14 @@ version = "0.2.28"
 dependencies = [
  "phai-ui",
  "windows",
+]
+
+[[package]]
+name = "phai-secret"
+version = "1.0.0"
+dependencies = [
+ "phai-crypto",
+ "phai-sys",
 ]
 
 [[package]]

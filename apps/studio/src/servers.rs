@@ -60,8 +60,13 @@ impl Servers {
     pub fn new(parent: HWND, font: windows::Win32::Graphics::Gdi::HFONT) -> Servers {
         let tree = win::tree(parent, ID_SERVERS_TREE, font);
         win::tree_icons(tree, &ICONS);
-        let conns = file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| phai_data::from_lines(&t)).unwrap_or_default();
+        let text = file().and_then(|f| std::fs::read_to_string(f).ok());
+        let conns = text.as_deref().map(phai_data::from_lines).unwrap_or_default();
         let mut s = Servers { tree, conns, nodes: vec![] };
+        // passwords saved before phai-secret are sealed again by it at once (phai-data's lines_need_rewrite)
+        if text.as_deref().is_some_and(phai_data::lines_need_rewrite) {
+            s.save();
+        }
         s.fill();
         s
     }

@@ -4,8 +4,9 @@
 //! columns and rows. Each call opens a connection of its own and closes it - nothing held open
 //! behind the person's back.
 //!
-//! A remembered password is kept encrypted by Windows itself (DPAPI: only this Windows user on
-//! this computer can read it back) - see [`protect`] and [`unprotect`].
+//! A remembered password is kept sealed by the system's keeper of secrets, phai-secret (DPAPI on
+//! Windows, the kernel keyring on Linux: only this person on this computer reads it back) - see
+//! [`protect`] and [`unprotect`].
 
 pub mod firebird;
 pub mod mongo;
@@ -1016,46 +1017,83 @@ pub fn rust_type(ty: &str, nullable: bool) -> String {
     if nullable { format!("Option<{base}>") } else { base.to_string() }
 }
 
-// --- remembered passwords, encrypted by Windows -----------------------------------------------
+// --- remembered passwords, sealed by the system's keeper (phai-secret) ------------------------
 
-#[cfg(windows)]
-/// Encrypts `data` for this Windows user on this computer (DPAPI).
+/// The label a saved connection's secrets are sealed under (phai-secret's: on Windows DPAPI's
+/// entropy, on Linux the associated data), so a blob of another program's does not open here.
+const SECRET_LABEL: &str = "Phai Studio data connection";
+
+/// A field of the settings' lines written by phai-secret begins with this; a field of hex alone is
+/// an older one (DPAPI without entropy, before 2026-12-18), still read and written over at the
+/// next save ([`lines_need_rewrite`]).
+const SEALED: &str = "s1";
+
+/// `data` sealed for this person on this computer (phai-secret). None where the system has no
+/// keeper: the secret is then not remembered (never written as it is).
 pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
-    use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
-    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    unsafe { CryptProtectData(&input, windows::core::PCWSTR::null(), None, None, None, 0, &mut out) }.ok()?;
-    let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-    unsafe {
-        let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
+    phai_secret::seal(SECRET_LABEL, data)
+}
+
+/// What [`protect`] sealed. None for anything else (another person, computer or label; on Linux,
+/// sealed before a reboot).
+pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    phai_secret::unseal(SECRET_LABEL, data)
+}
+
+/// A field as the settings' lines keep it: `s1` and the sealed bytes as hex; empty for nothing, or
+/// when it cannot be sealed.
+fn seal_field(secret: &str) -> String {
+    if secret.is_empty() {
+        return String::new();
     }
-    Some(v)
+    protect(secret.as_bytes()).map(|b| format!("{SEALED}{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())).unwrap_or_default()
+}
+
+/// A field back: the secret, and whether it was in the older form (to be written over).
+fn open_field(field: &str) -> Option<(String, bool)> {
+    let (hex, old) = match field.strip_prefix(SEALED) {
+        Some(hex) => (hex, false),
+        None => (field, true),
+    };
+    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > 2 * (phai_secret::MAX_SECRET + 1024) {
+        return None;
+    }
+    let bytes: Vec<u8> = (0..hex.len() / 2).map(|i| hex.get(i * 2..i * 2 + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect::<Option<_>>()?;
+    let mut plain = if old { unprotect_before_phai_secret(&bytes)? } else { unprotect(&bytes)? };
+    let text = String::from_utf8(plain.clone()).ok();
+    phai_secret::wipe(&mut plain);
+    Some((text?, old))
+}
+
+/// Whether `text` (the settings' lines) holds a secret in the older form: the program writes the
+/// lines again (`to_lines(&from_lines(text))`), which seals them with phai-secret.
+pub fn lines_need_rewrite(text: &str) -> bool {
+    text.lines().any(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        [5, 9, 11].iter().any(|&at| f.get(at).is_some_and(|h| !h.is_empty() && !h.starts_with(SEALED)))
+    })
 }
 
 #[cfg(windows)]
-/// Decrypts what [`protect`] made.
-pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+/// A secret as phai-data sealed it before phai-secret (DPAPI, no entropy): still read, once.
+fn unprotect_before_phai_secret(data: &[u8]) -> Option<Vec<u8>> {
     use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe { CryptUnprotectData(&input, None, None, None, None, 0, &mut out) }.ok()?;
-    let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    let plain = unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) };
+    let v = plain.to_vec();
+    // the plain text is not left in memory Windows gave
+    phai_secret::wipe(plain);
     unsafe {
         let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
     }
     Some(v)
 }
 
-/// Elsewhere than Windows there is no store of this user's to encrypt for yet: a password is not remembered
-/// (never written as it is). Found by phai-os's session (2026-12-16): phai-data did not build for Linux.
+/// Elsewhere than Windows nothing was sealed before phai-secret (a password was not remembered).
 #[cfg(not(windows))]
-pub fn protect(_data: &[u8]) -> Option<Vec<u8>> {
-    None
-}
-
-/// What [`protect`] made: nothing, elsewhere than Windows.
-#[cfg(not(windows))]
-pub fn unprotect(_data: &[u8]) -> Option<Vec<u8>> {
+fn unprotect_before_phai_secret(_data: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
@@ -1063,9 +1101,9 @@ pub fn unprotect(_data: &[u8]) -> Option<Vec<u8>> {
 pub fn to_lines(list: &[Connection]) -> String {
     list.iter()
         .map(|c| {
-            let pw = if c.password.is_empty() { String::new() } else { protect(c.password.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
-            let key = if c.tunnel_key.is_empty() { String::new() } else { protect(c.tunnel_key.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
-            let ssh_pw = if c.ssh_password.is_empty() { String::new() } else { protect(c.ssh_password.as_bytes()).map(|b| b.iter().map(|x| format!("{x:02x}")).collect()).unwrap_or_default() };
+            let pw = seal_field(&c.password);
+            let key = seal_field(&c.tunnel_key);
+            let ssh_pw = seal_field(&c.ssh_password);
             // a tab or a line break in a field would split the line: kept out
             let f = |t: &str| t.replace(['\t', '\n', '\r'], " ");
             format!(
@@ -1086,12 +1124,7 @@ pub fn from_lines(text: &str) -> Vec<Connection> {
             if f.len() < 5 {
                 return None;
             }
-            let secret = |at: usize| {
-                f.get(at).filter(|h| !h.is_empty()).and_then(|h| {
-                    let bytes: Option<Vec<u8>> = (0..h.len() / 2).map(|i| h.get(i * 2..i * 2 + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect();
-                    unprotect(&bytes?).and_then(|b| String::from_utf8(b).ok())
-                })
-            };
+            let secret = |at: usize| f.get(at).filter(|h| !h.is_empty()).and_then(|h| open_field(h)).map(|(s, _)| s);
             Some(Connection {
                 host: f[0].into(),
                 port: f[1].parse().ok()?,
@@ -1161,6 +1194,47 @@ mod tests {
         assert!(!lines.contains("pw") && !lines.contains("ssh-ไผ่"), "{lines}");
         assert!(!lines.contains(&"ab".repeat(32)), "the tunnel's key kept encrypted: {lines}");
         assert_eq!(from_lines(&lines), list);
+        assert!(!lines_need_rewrite(&lines), "sealed by phai-secret: {lines}");
+        // a sealed field changed, or another program's blob: no password, never a wrong one
+        let mut f: Vec<String> = lines.lines().next().unwrap().split('\t').map(String::from).collect();
+        let last = f[5].pop().unwrap();
+        f[5].push(if last == '0' { '1' } else { '0' });
+        assert_eq!(from_lines(&f.join("\t"))[0].password, "");
+        let other = phai_secret::seal("another program", b"pw").unwrap();
+        f[5] = format!("s1{}", other.iter().map(|x| format!("{x:02x}")).collect::<String>());
+        assert_eq!(from_lines(&f.join("\t"))[0].password, "");
+        for odd in ["s1", "s1abc", "zz", "s1zz", "0"] {
+            f[5] = odd.into();
+            assert_eq!(from_lines(&f.join("\t"))[0].password, "", "{odd:?}");
+        }
+    }
+
+    /// A password saved before phai-secret (DPAPI without entropy, as hex) still opens, and the
+    /// lines say they are to be written again; written again, they are phai-secret's.
+    #[cfg(windows)]
+    #[test]
+    fn a_password_saved_before_phai_secret_opens_and_is_sealed_again() {
+        use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+        let old = |s: &str| {
+            let input = CRYPT_INTEGER_BLOB { cbData: s.len() as u32, pbData: s.as_ptr() as *mut u8 };
+            let mut out = CRYPT_INTEGER_BLOB::default();
+            unsafe { CryptProtectData(&input, windows::core::PCWSTR::null(), None, None, None, 0, &mut out) }.unwrap();
+            let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+            unsafe {
+                let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
+            }
+            v.iter().map(|x| format!("{x:02x}")).collect::<String>()
+        };
+        let text = format!("db.local\t3306\troot\t\t0\t{}\t0\tmysql\t\t\t\t{}", old("เก่า-pw"), old("ssh-old"));
+        assert!(lines_need_rewrite(&text));
+        let list = from_lines(&text);
+        assert_eq!(list[0].password, "เก่า-pw");
+        assert_eq!(list[0].ssh_password, "ssh-old");
+        let again = to_lines(&list);
+        assert!(!lines_need_rewrite(&again) && again.contains("\ts1"), "{again}");
+        assert_eq!(from_lines(&again), list);
+        // an older blob is no phai-secret one, nor the other way round
+        assert!(unprotect(&old("x").as_bytes().chunks(2).map(|h| u8::from_str_radix(std::str::from_utf8(h).unwrap(), 16).unwrap()).collect::<Vec<_>>()).is_none());
     }
 
     /// The protocol against the MySQL running here, if one is: a user that does not exist is

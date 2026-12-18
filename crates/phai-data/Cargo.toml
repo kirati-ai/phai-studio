@@ -32,6 +32,11 @@ phai-sql = { path = "../../../phai-sql" }
 # phai-crypto is its own copy, which two of in one build Cargo refuses.
 phai-ssh = { path = "../../../phai-os/crates/phai-ssh", optional = true }
 
+# Saved connections' secrets: the system's keeper (DPAPI on Windows, the kernel keyring on Linux), phai-os's
+# phai-secret, the same as Phai Browser's (phai-browser docs/decisions.md 2026-12-18); on phai-os's phai-crypto,
+# the one copy phs and phai-ssh take too.
+phai-secret = { path = "../../../phai-os/crates/phai-secret" }
+
 [features]
 default = ["ssh"]
 ssh = ["dep:phai-ssh"]
@@ -40,7 +45,7 @@ ssh = ["dep:phai-ssh"]
 # The referee: SQLite itself reads what phai-sql wrote, and writes what it must read.
 rusqlite = { version = "0.32", features = ["bundled"] }
 
-# Windows' DPAPI keeps saved passwords (protect / unprotect); the data server builds elsewhere too.
+# Windows' DPAPI: the secrets saved before phai-secret (no entropy) are still read, once; the data server builds elsewhere too.
 # TLS (src/tls.rs): not in a static Linux program (musl), which can carry no OpenSSL; phai-tls in phai-phs's ล1ค
 [target.'cfg(not(target_env = "musl"))'.dependencies]
 native-tls = "0.2"
