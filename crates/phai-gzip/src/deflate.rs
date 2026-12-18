@@ -170,6 +170,20 @@ pub(crate) fn code_lengths(freq: &[u32], limit: u32, lens: &mut [u8]) {
     let leaves = &mut leaves[..n];
     leaves.sort_unstable();
     debug_assert!(n <= 1 << limit);
+    // a Huffman code first (Moffat and Katajainen's in-place way, linear on sorted counts): when it
+    // stays within the limit it is the shortest code, which is what package-merge would give in
+    // total; only a deeper one needs package-merge
+    let mut depth = [0u64; MAXN];
+    for (d, l) in depth.iter_mut().zip(leaves.iter()) {
+        *d = l.0;
+    }
+    huffman_depths(&mut depth[..n]);
+    if depth[..n].iter().all(|&d| d <= limit as u64) {
+        for (l, &d) in leaves.iter().zip(depth.iter()) {
+            lens[l.1] = d as u8;
+        }
+        return;
+    }
     // the lists, from the deepest level up: which items are leaves (true) or packages (false); a
     // list holds the n leaves and at most n - 1 packages
     let mut kinds = [[false; 2 * MAXN]; MAXL];
@@ -206,6 +220,57 @@ pub(crate) fn code_lengths(freq: &[u32], limit: u32, lens: &mut [u8]) {
             lens[l.1] += 1;
         }
         take = 2 * (take - leaves_in);
+    }
+}
+
+/// Huffman code lengths in place: `a` holds the counts in rising order (two or more), and gets each
+/// one's length (A. Moffat, J. Katajainen, "In-place calculation of minimum-redundancy codes", 1995).
+fn huffman_depths(a: &mut [u64]) {
+    let n = a.len();
+    // phase 1: the tree's inner nodes, each pointing at its parent
+    a[0] += a[1];
+    let (mut root, mut leaf) = (0usize, 2usize);
+    for next in 1..n - 1 {
+        // the smaller of the next leaf and the next inner node, twice
+        if leaf >= n || a[root] < a[leaf] {
+            a[next] = a[root];
+            a[root] = next as u64;
+            root += 1;
+        } else {
+            a[next] = a[leaf];
+            leaf += 1;
+        }
+        if leaf >= n || (root < next && a[root] < a[leaf]) {
+            a[next] += a[root];
+            a[root] = next as u64;
+            root += 1;
+        } else {
+            a[next] += a[leaf];
+            leaf += 1;
+        }
+    }
+    // phase 2: each inner node's depth
+    a[n - 2] = 0;
+    for next in (0..n - 2).rev() {
+        a[next] = a[a[next] as usize] + 1;
+    }
+    // phase 3: the leaves' depths, from the deepest
+    let (mut avbl, mut used, mut dpth) = (1usize, 0usize, 0u64);
+    let mut root = n as isize - 2;
+    let mut next = n as isize - 1;
+    while avbl > 0 {
+        while root >= 0 && a[root as usize] == dpth {
+            used += 1;
+            root -= 1;
+        }
+        while avbl > used {
+            a[next as usize] = dpth;
+            next -= 1;
+            avbl -= 1;
+        }
+        avbl = 2 * used;
+        dpth += 1;
+        used = 0;
     }
 }
 
@@ -311,7 +376,8 @@ fn params(level: u32) -> Params {
 struct Core {
     level: u32,
     p: Params,
-    /// The latest place of each hash (as u32: wraps on inputs over 4 GiB, which only costs hits).
+    /// The latest place of each hash, plus one (0: none yet; as u32: wraps on inputs over 4 GiB,
+    /// which only costs hits).
     head: Vec<u32>,
     /// The place before it with the same hash, by place modulo the window (or less, for small inputs).
     prev: Vec<u32>,
@@ -452,7 +518,7 @@ impl Core {
         if i + MIN_MATCH <= d.len() {
             let h = self.hash(d, i);
             self.prev[at as usize & self.pmask] = self.head[h];
-            self.head[h] = at as u32;
+            self.head[h] = (at as u32).wrapping_add(1);
         }
     }
 
@@ -477,7 +543,11 @@ impl Core {
         let mut want = if tail_ok { load4(d, i + tail) } else { 0 };
         let head3 = load3(d, i);
         loop {
-            let dist = (at as u32).wrapping_sub(cand) as usize;
+            // 0: no place (an empty bucket, or the start of a chain): nothing to look at
+            if cand == 0 {
+                break;
+            }
+            let dist = (at as u32).wrapping_add(1).wrapping_sub(cand) as usize;
             // the chain must only go back in time (a slot of the ring may have been reused), and
             // stay inside the window and the bytes at hand
             if dist <= last || dist > WINDOW || dist > i {
