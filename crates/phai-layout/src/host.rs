@@ -365,26 +365,54 @@ pub(crate) fn prepare_foreign<S: StyleSource>(tree: &BoxTree<S>, space: &Constra
         if requests.len() < from {
             return;
         }
-        let mut inputs = Vec::with_capacity(requests.len());
-        for (id, ov) in requests {
-            let node = tree.node(*id);
-            if !node.foreign || node.cache.has(space, ov) {
-                continue;
-            }
-            // The input `layout_foreign` would give the host, found without asking it.
-            let mut input = None;
-            layout_foreign_with(tree, *id, space, ov, |i| {
-                input = Some(*i);
-                HostLayoutOutput::default()
-            });
-            if let Some(i) = input {
-                inputs.push((*id, i));
-            }
-        }
-        if inputs.len() >= from {
-            h.prepare(&inputs);
-        }
+        tell_prepare(tree, h, from, requests.iter().map(|(id, ov)| (*id, space, ov)));
     });
+}
+
+/// The fewest layouts the host takes at once (`LayoutHost::prepare_from`, two at least), or
+/// `None` when there is no host or it takes none.
+pub(crate) fn prepare_from<S: StyleSource>(tree: &BoxTree<S>) -> Option<usize> {
+    with_host(tree, |h| h.prepare_from()).filter(|n| *n != usize::MAX).map(|n| n.max(2))
+}
+
+/// `prepare_foreign` for foreign boxes each under its own space, none with imposed sizes
+/// (the host's in-flow boxes of a block formatting context, block.rs `prepare_flow`).
+pub(crate) fn prepare_foreign_spaces<S: StyleSource>(tree: &BoxTree<S>, requests: &[(NodeId, ConstraintSpace)]) {
+    with_host(tree, |h| {
+        let from = h.prepare_from().max(2);
+        if requests.len() < from {
+            return;
+        }
+        tell_prepare(tree, h, from, requests.iter().map(|(id, space)| (*id, space, &SizeOverride::NONE)));
+    });
+}
+
+/// Work out the inputs `layout_foreign` would give the host for these boxes, without asking
+/// it, leaving out those kept already; tell the host when `from` of them are left.
+fn tell_prepare<'a, S: StyleSource>(
+    tree: &BoxTree<S>,
+    h: &dyn LayoutHost,
+    from: usize,
+    requests: impl ExactSizeIterator<Item = (NodeId, &'a ConstraintSpace, &'a SizeOverride)>,
+) {
+    let mut inputs = Vec::with_capacity(requests.len());
+    for (id, space, ov) in requests {
+        let node = tree.node(id);
+        if !node.foreign || node.cache.has(space, ov) {
+            continue;
+        }
+        let mut input = None;
+        layout_foreign_with(tree, id, space, ov, |i| {
+            input = Some(*i);
+            HostLayoutOutput::default()
+        });
+        if let Some(i) = input {
+            inputs.push((id, i));
+        }
+    }
+    if inputs.len() >= from {
+        h.prepare(&inputs);
+    }
 }
 
 /// `layout_foreign` with `ask` standing for the host's layout of what is inside the box.

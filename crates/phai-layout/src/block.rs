@@ -696,6 +696,32 @@ fn adopt_floats(fc: &mut FlowCtx, id: NodeId, child: NodeId, index: usize) {
     }
 }
 
+/// The space the in-flow children of the block container `id` are laid out in, given its
+/// content inline size and (when definite) content block size (`layout_flow`, `prepare_flow`).
+fn flow_child_space<S: StyleSource>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    content_inline: Au,
+    content_block: Option<Au>,
+    parent_space: &ConstraintSpace,
+) -> ConstraintSpace {
+    let wm = tree.style(id).writing_mode();
+    let mut child_space = ConstraintSpace::new(wm, content_inline, content_block, parent_space.initial_containing_block);
+    // css-sizing-3 "Stretch-fit Sizing": "For in-flow block-level boxes when resolving the
+    // block axis size: if the ancestor element percentages resolve against does not have a
+    // block-start 'border' or 'padding' and is not an independent formatting context, treat
+    // the element's block-start margin as zero for the purpose of calculating this size. Do
+    // the same for the block-end margin, analogously."
+    if !establishes_bfc(tree.style(id), parent_space) {
+        let pbm = BoxModel::resolve(tree.style(id), wm, parent_space.percentage_inline);
+        child_space.stretch_margins_adjoin = (
+            (pbm.border.block_start + pbm.padding.block_start).is_zero(),
+            (pbm.border.block_end + pbm.padding.block_end).is_zero(),
+        );
+    }
+    child_space
+}
+
 /// Lay out the children of `id` in block flow, in their containing block's (this box's)
 /// writing mode, given this box's content inline size and (when definite) content block
 /// size. `collapse_start`: this box's block-start margin collapses with its first child's,
@@ -712,19 +738,7 @@ fn layout_flow<S: StyleSource>(
     fc: &mut FlowCtx,
 ) -> Flow {
     let wm = tree.style(id).writing_mode();
-    let mut child_space = ConstraintSpace::new(wm, content_inline, content_block, parent_space.initial_containing_block);
-    // css-sizing-3 "Stretch-fit Sizing": "For in-flow block-level boxes when resolving the
-    // block axis size: if the ancestor element percentages resolve against does not have a
-    // block-start 'border' or 'padding' and is not an independent formatting context, treat
-    // the element's block-start margin as zero for the purpose of calculating this size. Do
-    // the same for the block-end margin, analogously."
-    if !establishes_bfc(tree.style(id), parent_space) {
-        let pbm = BoxModel::resolve(tree.style(id), wm, parent_space.percentage_inline);
-        child_space.stretch_margins_adjoin = (
-            (pbm.border.block_start + pbm.padding.block_start).is_zero(),
-            (pbm.border.block_end + pbm.padding.block_end).is_zero(),
-        );
-    }
+    let child_space = flow_child_space(tree, id, content_inline, content_block, parent_space);
     // text-box-trim (css-inline-3 §4.2): the box's own, or an ancestor's reaching it. The
     // first formatted line is in the first in-flow block-level child (an inline run is an
     // anonymous block box), the last in the last; `trim.0` is cleared once the first is met.
@@ -1340,17 +1354,31 @@ pub(crate) fn layout_container_with<S: StyleSource>(
 
 /// `layout_container_with` for a box in its parent's block flow (`env`: where it sits in the
 /// parent's BFC), or for a box laid out on its own (`None`).
-fn layout_container_env<S: StyleSource>(
-    tree: &BoxTree<S>,
-    id: NodeId,
-    space: &ConstraintSpace,
-    ov: &SizeOverride,
-    env: Option<&mut FlowEnv>,
-) -> LayoutResult {
+/// What a block container's layout under `space` knows before its content (§10.3.3, §10.4,
+/// §10.6.3, §10.7; css-sizing-4 §5.1): `layout_container_env` goes on from it, and
+/// `prepare_flow` makes its children's space from it without laying anything out.
+struct Before {
+    bm: BoxModel,
+    sizing: LogicalSizing,
+    /// The border box's inline size and the inline margins.
+    inline_bb: Au,
+    ms: Au,
+    me: Au,
+    content_inline: Au,
+    /// The block size, its minimum and maximum, border box.
+    preferred: Option<Au>,
+    min_b: Au,
+    max_b: Au,
+    /// The block size the aspect ratio gives, border box.
+    ratio_block: Option<Au>,
+    /// The block size when known before the content, border box.
+    definite_block: Option<Au>,
+    bp_block: Au,
+}
+
+fn before_content<S: StyleSource>(tree: &BoxTree<S>, id: NodeId, space: &ConstraintSpace, ov: &SizeOverride) -> Before {
     let style = tree.style(id);
     let cb_wm = space.writing_mode;
-    let own_wm = style.writing_mode();
-    let bfc = establishes_bfc(style, space);
     let bm = BoxModel::resolve(style, cb_wm, space.percentage_inline);
     let sizing = LogicalSizing::from_style(style, cb_wm);
     let bp_block = bm.border_padding_block();
@@ -1374,6 +1402,112 @@ fn layout_container_env<S: StyleSource>(
         _ => None,
     };
     let definite_block = preferred.or(ratio_block).map(|b| clamp(b, min_b, max_b).max(bp_block));
+    Before { bm, sizing, inline_bb, ms, me, content_inline, preferred, min_b, max_b, ratio_block, definite_block, bp_block }
+}
+
+/// Tell the host, at once, the layouts of its in-flow boxes in the block formatting context
+/// `root` establishes (`LayoutHost::prepare`), found by walking down through the block
+/// containers that share it, each child space made as `layout_flow` makes it (the host's
+/// boxes there are laid out through `layout_foreign_in_flow` with that space). Their layouts
+/// depend on one another only through the floats in the context (CSS 2.2 §9.5: lines and
+/// their boxes beside floats): a float anywhere in it, or `text-box-trim` (whose space
+/// depends on what came before), and nothing is told. Neither are the boxes kept already,
+/// those in a block container whose kept layout will be taken whole, nor those of a nested
+/// formatting context (its own layout tells them). Nothing is walked when the host does not
+/// prepare, or there is no host. Linear in the boxes of the context, and no deeper on the
+/// stack than one call.
+fn prepare_flow<S: StyleSource>(tree: &BoxTree<S>, root: NodeId, root_child_space: ConstraintSpace) {
+    let Some(from) = crate::host::prepare_from(tree) else { return };
+    let mut requests: Vec<(NodeId, ConstraintSpace)> = Vec::new();
+    let mut stack: Vec<(NodeId, ConstraintSpace)> = vec![(root, root_child_space)];
+    while let Some((id, space)) = stack.pop() {
+        let trim = tree.style(id).inline_style().text_box_trim;
+        if trim.start() || trim.end() || space.trim != (false, false) {
+            return;
+        }
+        let mut in_run = false;
+        for child in tree.box_children(id) {
+            let node = tree.node(child);
+            let style = &node.style;
+            if style.float() != Float::None {
+                return;
+            }
+            // Inline content, laid out in lines (`layout_flow`'s runs): a float in an inline
+            // box is in this context too.
+            if crate::inline::is_inline_level(tree, child) || (in_run && crate::inline::joins_inline_run(tree, child)) {
+                in_run = true;
+                if matches!(node.kind, NodeKind::Container) && !node.foreign && !inline_box_float_free(tree, child) {
+                    return;
+                }
+                continue;
+            }
+            in_run = false;
+            if style.position().is_out_of_flow() {
+                continue;
+            }
+            match node.kind {
+                NodeKind::Container if establishes_bfc(style, &space) => {}
+                NodeKind::Container if node.foreign => {
+                    if !(node.reusable.get() && node.cache.has(&space, &SizeOverride::NONE)) {
+                        requests.push((child, space));
+                    }
+                }
+                NodeKind::Container if style.display_inner() == DisplayInner::Flow => {
+                    if node.reusable.get() && node.cache.has(&space, &SizeOverride::NONE) {
+                        continue;
+                    }
+                    // As `layout_in_flow` lays it out: with the sizes its size containment gives.
+                    let ov = size_contained(tree, child, &space, &SizeOverride::NONE).unwrap_or(SizeOverride::NONE);
+                    let b = before_content(tree, child, &space, &ov);
+                    let content_block = b.definite_block.map(|v| v - b.bp_block);
+                    stack.push((child, flow_child_space(tree, child, b.content_inline, content_block, &space)));
+                }
+                _ => {}
+            }
+        }
+    }
+    if requests.len() >= from {
+        crate::host::prepare_foreign_spaces(tree, &requests);
+    }
+}
+
+/// No float in the inline box `id`, its inline boxes or the inline content of a block box in
+/// them (CSS 2.2 §9.2.1.1); a formatting context root inside keeps its floats.
+fn inline_box_float_free<S: StyleSource>(tree: &BoxTree<S>, id: NodeId) -> bool {
+    let mut stack = vec![id];
+    while let Some(n) = stack.pop() {
+        for c in tree.box_children(n) {
+            let node = tree.node(c);
+            if node.style.float() != Float::None {
+                return false;
+            }
+            // Conservative: a formatting context root inside is walked too.
+            if matches!(node.kind, NodeKind::Container) && !node.foreign {
+                stack.push(c);
+            }
+        }
+    }
+    true
+}
+
+fn layout_container_env<S: StyleSource>(
+    tree: &BoxTree<S>,
+    id: NodeId,
+    space: &ConstraintSpace,
+    ov: &SizeOverride,
+    env: Option<&mut FlowEnv>,
+) -> LayoutResult {
+    let style = tree.style(id);
+    let cb_wm = space.writing_mode;
+    let own_wm = style.writing_mode();
+    let bfc = establishes_bfc(style, space);
+    let Before { bm, sizing, inline_bb, ms, me, content_inline, preferred, min_b, max_b, ratio_block, definite_block, bp_block } =
+        before_content(tree, id, space, ov);
+    if bfc {
+        // The host's boxes in this formatting context, all at once when nothing in it can
+        // move them sideways.
+        prepare_flow(tree, id, flow_child_space(tree, id, content_inline, definite_block.map(|b| b - bp_block), space));
+    }
 
     let margin_bs = bm.margin.block_start.unwrap_or_default();
     let margin_be = bm.margin.block_end.unwrap_or_default();
