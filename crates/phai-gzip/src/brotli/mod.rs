@@ -587,6 +587,9 @@ struct Meta {
     lit_map: Vec<u8>,
     dist_map: Vec<u8>,
     lit_codes: HuffGroup,
+    /// The literal code of each block type and context (`lit_map` looked up in `lit_codes` once
+    /// for the meta-block, not once a literal).
+    lit_ctx: Vec<(u32, u32)>,
     cmd_codes: HuffGroup,
     dist_codes: HuffGroup,
 }
@@ -620,7 +623,8 @@ impl Meta {
         for _ in 0..ntrees_d {
             prefix_code_into(inp, dist_alphabet, &mut dist_codes, &mut l)?;
         }
-        Ok(Meta { lit, cmd, dist, npostfix, ndirect, modes, lit_map, dist_map, lit_codes, cmd_codes, dist_codes })
+        let lit_ctx = lit_map.iter().map(|&t| lit_codes.code(t as usize)).collect();
+        Ok(Meta { lit, cmd, dist, npostfix, ndirect, modes, lit_map, dist_map, lit_codes, lit_ctx, cmd_codes, dist_codes })
     }
 }
 
@@ -1111,7 +1115,7 @@ fn fast_commands<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
             }
             let t = m.lit.cur as usize;
             let [lut1, lut2] = &MODE_LUT[m.modes[t] as usize & 3];
-            let map: &[u8; 64] = m.lit_map[64 * t..64 * t + 64].try_into().unwrap();
+            let ctx: &[(u32, u32); 64] = m.lit_ctx[64 * t..64 * t + 64].try_into().unwrap();
             let total = win.origin + win.len as u64;
             let mut p1 = if total >= 1 { win.back(1) } else { 0 };
             let mut p2 = if total >= 2 { win.back(2) } else { 0 };
@@ -1124,8 +1128,8 @@ fn fast_commands<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
                     }
                     inp.refill_fast();
                 }
-                let tree = map[(lut1[p1 as usize] | lut2[p2 as usize]) as usize & 63] as usize;
-                let (s, l) = m.lit_codes.decode_known(tree, inp.bitbuf);
+                let code = ctx[(lut1[p1 as usize] | lut2[p2 as usize]) as usize & 63];
+                let (s, l) = m.lit_codes.decode_at(code, inp.bitbuf);
                 inp.consume_known(l);
                 win.buf[at + k] = s as u8;
                 p2 = p1;
@@ -1143,10 +1147,29 @@ fn fast_commands<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
         if *meta_left == 0 {
             return Ok(Step::Command);
         }
-        if !inp.has(STEP_IN) {
+        // the distance code: a block switch at most 54 bits, the code 15, then its extra bits, at
+        // most 24, after one more load. The loads take no more than the bits used and the 8 bytes
+        // the bit buffer holds: 32 bytes are enough for each to find its 8
+        if !inp.has(32) {
             return Ok(Step::Insert { left: 0, copy, implicit });
         }
-        match distance_step(inp, m, ring, win, meta_left, window, end, limited, copy, implicit)? {
+        let dcode = if implicit {
+            0
+        } else {
+            inp.refill_fast();
+            if m.dist.left == 0 {
+                m.dist.next(inp)?;
+                inp.refill_fast();
+            } else {
+                m.dist.left -= 1;
+            }
+            let tree = m.dist_map[4 * m.dist.cur as usize + (copy.min(5) - 2) as usize] as usize;
+            let (d, l) = m.dist_codes.decode_known(tree, inp.bitbuf);
+            inp.consume_known(l);
+            inp.refill_fast();
+            d as u32
+        };
+        match distance_of(inp, m, ring, win, meta_left, window, end, limited, copy, dcode)? {
             Step::Copy { left, distance } => {
                 let n = (left as usize).min(end.saturating_sub(win.len));
                 copy_match_ring(&mut win.buf, win.ring, win.len, distance, n);
@@ -1176,6 +1199,13 @@ fn distance_step<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
         let tree = m.dist_map[4 * m.dist.cur as usize + ctx] as usize;
         gsym(inp, &m.dist_codes, tree)?
     };
+    distance_of(inp, m, ring, win, meta_left, window, end, limited, copy, dcode)
+}
+
+/// `distance_step` once its code `dcode` is read.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn distance_of<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4], win: &mut Window, meta_left: &mut u32, window: usize, end: usize, limited: bool, copy: u32, dcode: u32) -> Result<Step, Error> {
     let distance: u64 = if dcode < 16 {
         let d = ring[SHORT_RING[dcode as usize]] as i64 + SHORT_ADD[dcode as usize];
         if d <= 0 {
@@ -1208,7 +1238,7 @@ fn distance_step<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
             return bad("a dictionary word with no such transform");
         }
         let off = DOFFSET[len] as usize + index * len;
-        let n = transform(&mut win.buf[win.len..], &DICTIONARY[off..off + len], t);
+        let n = transform_in(&mut win.buf[win.len..], &DICTIONARY[off..(off + len + 24).min(DICTIONARY.len())], len, t);
         if n as u32 > *meta_left {
             return bad("a dictionary word past the meta-block's end");
         }
@@ -1230,18 +1260,36 @@ fn distance_step<R: Read>(inp: &mut Input<R>, m: &mut Meta, ring: &mut [u32; 4],
 }
 
 /// Appendix B: `word` through transform `t`, into the front of `out`; its length.
+#[cfg(test)]
 fn transform(out: &mut [u8], word: &[u8], t: usize) -> usize {
+    transform_in(out, word, word.len(), t)
+}
+
+/// `transform` of the first `len` bytes of `src` (the bytes after them, when there, are copied
+/// past the word's end and then written over: one piece instead of a call).
+fn transform_in(out: &mut [u8], src: &[u8], len: usize, t: usize) -> usize {
+    let word = &src[..len];
     let (prefix, kind, suffix) = TRANSFORMS[t];
-    let mut o = prefix.len();
-    out[..o].copy_from_slice(prefix);
-    let w = match kind {
-        Kind::OmitFirst(k) => word.get(k as usize..).unwrap_or(&[]),
-        Kind::OmitLast(k) => &word[..word.len().saturating_sub(k as usize)],
-        _ => word,
+    // the pieces are a few bytes: byte by byte, not a call each
+    let mut o = 0;
+    for &b in prefix {
+        out[o] = b;
+        o += 1;
+    }
+    let (from, n) = match kind {
+        Kind::OmitFirst(k) => (len.min(k as usize), len.saturating_sub(k as usize)),
+        Kind::OmitLast(k) => (0, len.saturating_sub(k as usize)),
+        _ => (0, len),
     };
     let at = o;
-    out[o..o + w.len()].copy_from_slice(w);
-    o += w.len();
+    if from + 24 <= src.len() && o + 24 <= out.len() {
+        // a word is at most 24 bytes: one piece of 24
+        let piece: [u8; 24] = src[from..from + 24].try_into().unwrap();
+        out[o..o + 24].copy_from_slice(&piece);
+    } else {
+        out[o..o + n].copy_from_slice(&word[from..from + n]);
+    }
+    o += n;
     match kind {
         Kind::UpperFirst => {
             upper(&mut out[at..o], 0);
@@ -1254,8 +1302,11 @@ fn transform(out: &mut [u8], word: &[u8], t: usize) -> usize {
         }
         _ => {}
     }
-    out[o..o + suffix.len()].copy_from_slice(suffix);
-    o + suffix.len()
+    for &b in suffix {
+        out[o] = b;
+        o += 1;
+    }
+    o
 }
 
 /// Appendix B's ToUpperCase: the character of `w` at `i` made upper case in its simple way; how

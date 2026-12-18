@@ -212,6 +212,24 @@ impl HuffGroup {
         Ok(())
     }
 
+    /// Where code `i` starts and its first level's bits, for [`HuffGroup::decode_at`].
+    #[inline(always)]
+    pub(crate) fn code(&self, i: usize) -> (u32, u32) {
+        self.codes[i]
+    }
+
+    /// `decode_known` of the code at `(start, b)` (from [`HuffGroup::code`]).
+    #[inline(always)]
+    pub(crate) fn decode_at(&self, (start, b): (u32, u32), bits: u64) -> (u16, u32) {
+        let mut e = self.table[start as usize + (bits & ((1 << b) - 1)) as usize];
+        if e & SUB != 0 {
+            let (off, n) = (((e & !SUB) >> 4) as usize, e & 15);
+            e = self.table[off + ((bits >> b) & ((1 << n) - 1)) as usize];
+        }
+        debug_assert!(e & VALID != 0);
+        ((e >> 8) as u16, e & 0xff)
+    }
+
     /// `decode` with no check: a code is built only when complete (every string of bits begins a
     /// code), so every entry it can reach holds a symbol.
     #[inline(always)]
