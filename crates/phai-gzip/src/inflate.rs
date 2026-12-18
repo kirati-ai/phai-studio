@@ -94,9 +94,18 @@ impl Table {
 /// The input side: a buffer filled from the source, and a bit buffer over it. Bits are read low
 /// first (RFC 1951 3.1.1, RFC 7932 2); the bits above `nbits` are zero or the input's next bits.
 /// Brotli, zlib and Zstandard read through it too.
+///
+/// A source may also say "nothing yet" (`io::ErrorKind::WouldBlock`: input pushed in pieces as it
+/// arrives, [`crate::PushDecoder`]). Then the input is `starved`, not ended: a reader takes a
+/// [`Checkpoint`] before each step that may need more than is there, and when the step runs short
+/// it goes back to it, says "would block", and tries the step again once more has come (`wait_for`).
+/// While a checkpoint is held the bytes after it stay in the buffer, which grows for them up to
+/// `MAX_HOLD` (the largest step: a Brotli meta-block's codes, a Zstandard block).
 pub(crate) struct Input<R> {
     pub(crate) src: R,
-    buf: Box<[u8]>,
+    buf: Vec<u8>,
+    /// Bytes of `buf` filled from the source at most (`buf` has 8 more, for `unread`).
+    cap: usize,
     at: usize,
     end: usize,
     /// Bytes taken from the source so far.
@@ -105,11 +114,127 @@ pub(crate) struct Input<R> {
     pub(crate) io_err: Option<io::Error>,
     pub(crate) bitbuf: u64,
     pub(crate) nbits: u32,
+    /// The source said "nothing yet" since `starved` was last cleared.
+    pub(crate) starved: bool,
+    /// A step stopped for want of input (it was undone, or did what it could): the reader goes
+    /// no further until more has come.
+    pub(crate) stalled: bool,
+    /// Where the held checkpoint's bytes begin (kept in the buffer until released).
+    mark: Option<usize>,
+    /// After a step ran short: the bytes that must be there before it is tried again.
+    wait_for: usize,
 }
+
+/// Where a step began: what [`Input::rewind`] goes back to.
+#[derive(Clone, Copy)]
+pub(crate) struct Checkpoint {
+    bitbuf: u64,
+    nbits: u32,
+}
+
+/// The most input held for one step (a Brotli meta-block header with its 256 + 256 + 256 prefix
+/// codes and context maps is a few hundred KiB at worst; a Zstandard block 128 KiB).
+pub(crate) const MAX_HOLD: usize = 1 << 21;
 
 impl<R: Read> Input<R> {
     pub(crate) fn new(src: R) -> Input<R> {
-        Input { src, buf: vec![0; IN_CAP + 8].into_boxed_slice(), at: 0, end: 0, fed: 0, eof: false, io_err: None, bitbuf: 0, nbits: 0 }
+        Input { src, buf: vec![0; IN_CAP + 8], cap: IN_CAP, at: 0, end: 0, fed: 0, eof: false, io_err: None, bitbuf: 0, nbits: 0, starved: false, stalled: false, mark: None, wait_for: 0 }
+    }
+
+    /// Bytes there to read now: the whole bytes of the bit buffer and the buffer's.
+    #[inline]
+    pub(crate) fn available(&self) -> usize {
+        (self.end - self.at) + (self.nbits / 8) as usize
+    }
+
+    /// Fewer than `n` bytes are there and the source has not ended: a step should be careful
+    /// (take a checkpoint) as it may run short.
+    #[inline]
+    pub(crate) fn low(&self, n: usize) -> bool {
+        self.end - self.at < n && !self.eof
+    }
+
+    /// Holds the place a step begins at.
+    pub(crate) fn checkpoint(&mut self) -> Checkpoint {
+        debug_assert!(self.mark.is_none());
+        self.mark = Some(self.at);
+        Checkpoint { bitbuf: self.bitbuf, nbits: self.nbits }
+    }
+
+    /// The step went well: its bytes need not be kept.
+    #[inline]
+    pub(crate) fn release(&mut self) {
+        self.mark = None;
+    }
+
+    /// Back to where the step began (the bytes read since are read again).
+    pub(crate) fn rewind(&mut self, cp: Checkpoint) {
+        let m = self.mark.take().expect("a checkpoint is held");
+        // the bytes after `m` are still in the buffer (`fed` counts what came from the source,
+        // so it stays)
+        self.at = m;
+        self.bitbuf = cp.bitbuf;
+        self.nbits = cp.nbits;
+    }
+
+    /// Clears what one `read` learnt about the source; called as each `read` begins.
+    #[inline]
+    pub(crate) fn begin(&mut self) {
+        self.starved = false;
+        self.stalled = false;
+    }
+
+    /// True when `e` is only the want of input a source has not given yet.
+    #[inline]
+    pub(crate) fn wants_more(&self, e: &Error) -> bool {
+        matches!(e, Error::Short) && self.starved && !self.eof && self.io_err.is_none()
+    }
+
+    /// Undoes a step that ran short for want of input, to be tried again once more has come: an
+    /// eighth more for a long step (so a step fed a byte at a time costs a few passes over it, not
+    /// one per byte), or `hint` bytes from its start when the step knows what it needs.
+    pub(crate) fn back_and_wait(&mut self, cp: Checkpoint, hint: Option<usize>) {
+        self.rewind(cp);
+        let span = self.available();
+        let grow = if span < 4096 { 1 } else { span / 8 };
+        self.wait_for = hint.unwrap_or(0).max(span + grow).min(MAX_HOLD);
+        self.stalled = true;
+    }
+
+    /// The end of a step taken under `cp`: `Ok(Some)` when it went well; `Ok(None)` when it ran
+    /// short on a source that has not ended (it is undone, `back_and_wait`); its error otherwise.
+    pub(crate) fn settle<T>(&mut self, cp: Checkpoint, r: Result<T, Error>, hint: Option<usize>) -> Result<Option<T>, Error> {
+        match r {
+            Err(e) if self.wants_more(&e) => {
+                self.back_and_wait(cp, hint);
+                Ok(None)
+            }
+            r => {
+                self.release();
+                r.map(Some)
+            }
+        }
+    }
+
+    /// True when a step that ran short may be tried again: as much has come as it waits for, or
+    /// the source has ended. Reads what the source has meanwhile.
+    pub(crate) fn ready(&mut self) -> bool {
+        if self.wait_for == 0 {
+            return true;
+        }
+        while self.available() < self.wait_for && !self.eof {
+            let before = self.end;
+            self.fill(self.wait_for);
+            if self.end == before {
+                break;
+            }
+        }
+        if self.available() >= self.wait_for || self.eof {
+            self.wait_for = 0;
+            return true;
+        }
+        self.stalled = true;
+        false
     }
 
     /// Drops the bits up to the next byte boundary; true when they were all zero.
@@ -153,18 +278,8 @@ impl<R: Read> Input<R> {
         Ok(())
     }
 
-    /// Skips `n` whole bytes (on a byte boundary), however many, in no more memory.
-    pub(crate) fn skip(&mut self, mut n: u64) -> Result<(), Error> {
-        let mut scratch = [0u8; 256];
-        while n > 0 {
-            let k = n.min(scratch.len() as u64) as usize;
-            self.bytes(&mut scratch[..k])?;
-            n -= k as u64;
-        }
-        Ok(())
-    }
-
-    /// True when nothing is left: no whole byte in the bit buffer and the source has ended.
+    /// True when nothing is left: no whole byte in the bit buffer and the source has ended (a
+    /// source with nothing yet has not: false, and `starved`).
     pub(crate) fn at_end(&mut self) -> bool {
         if self.nbits >= 8 {
             return false;
@@ -172,7 +287,12 @@ impl<R: Read> Input<R> {
         if self.at == self.end {
             self.more();
         }
-        self.at == self.end
+        self.at == self.end && self.eof
+    }
+
+    /// The source has ended (or failed) and everything taken from it is in the buffers.
+    pub(crate) fn eof(&self) -> bool {
+        self.eof
     }
 
     /// The next `n` (at most 8) bytes without taking them, fewer if the source ends first; the
@@ -194,9 +314,13 @@ impl<R: Read> Input<R> {
             return;
         }
         if self.at < k {
+            let shift = k - self.at;
             self.buf.copy_within(self.at..self.end, k);
-            self.end += k - self.at;
+            self.end += shift;
             self.at = k;
+            if let Some(m) = self.mark.as_mut() {
+                *m += shift;
+            }
         }
         self.at -= k;
         for i in 0..k {
@@ -206,19 +330,54 @@ impl<R: Read> Input<R> {
         self.nbits = 0;
     }
 
-    /// Moves what is left to the front and reads more, until 8 bytes are there or the source ends.
+    /// Moves what is left (from the held checkpoint, if any) to the front and reads more, until 8
+    /// bytes are there or the source ends or has nothing yet.
     pub(crate) fn more(&mut self) {
-        self.buf.copy_within(self.at..self.end, 0);
-        self.end -= self.at;
-        self.at = 0;
-        while self.end < 8 && !self.eof {
-            match self.src.read(&mut self.buf[self.end..IN_CAP]) {
+        self.fill(8);
+    }
+
+    /// As `more`, until `want` bytes are there to read; the buffer grows for them while a
+    /// checkpoint is held (up to `MAX_HOLD`: past that the step is too large, an error).
+    fn fill(&mut self, want: usize) {
+        let keep = self.mark.unwrap_or(self.at);
+        if keep > 0 {
+            self.buf.copy_within(keep..self.end, 0);
+            self.end -= keep;
+            self.at -= keep;
+            if let Some(m) = self.mark.as_mut() {
+                *m = 0;
+            }
+        }
+        let room_for = self.at + want.saturating_sub((self.nbits / 8) as usize);
+        if room_for > self.cap {
+            let cap = room_for.max(self.cap * 2).min(MAX_HOLD);
+            if cap > self.cap {
+                if self.buf.try_reserve_exact(cap + 8 - self.buf.len()).is_err() {
+                    self.io_err = Some(io::Error::new(io::ErrorKind::InvalidData, Error::TooBig));
+                    self.eof = true;
+                    return;
+                }
+                self.buf.resize(cap + 8, 0);
+                self.cap = cap;
+            } else if self.end == self.cap {
+                // one step needs more than MAX_HOLD bytes: no stream made by an encoder does
+                self.io_err = Some(io::Error::new(io::ErrorKind::InvalidData, Error::Bad("a step larger than the input held for it")));
+                self.eof = true;
+                return;
+            }
+        }
+        while self.end - self.at < want.min(self.cap - self.at) && self.end < self.cap && !self.eof {
+            match self.src.read(&mut self.buf[self.end..self.cap]) {
                 Ok(0) => self.eof = true,
                 Ok(n) => {
                     self.end += n;
                     self.fed += n as u64;
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    self.starved = true;
+                    break;
+                }
                 Err(e) => {
                     self.io_err = Some(e);
                     self.eof = true;
@@ -390,6 +549,7 @@ impl<R: Read> InflateReader<R> {
     }
 
     /// Decodes until there is something to hand out or the stream is done. `pos == len` on entry.
+    /// On a source with nothing yet it may return with nothing new (`inp.starved`).
     fn advance(&mut self) -> Result<(), Error> {
         if self.len + MAX_STEP > OUT_CAP {
             let keep = self.len.min(WINDOW);
@@ -400,13 +560,24 @@ impl<R: Read> InflateReader<R> {
         }
         let start = self.len;
         loop {
+            if !self.inp.ready() {
+                return Ok(());
+            }
             match self.state {
                 State::Done => return Ok(()),
-                State::Header => self.header()?,
+                State::Header => {
+                    // a block's header (with its code lengths: a few hundred bytes) is read whole
+                    // or not at all
+                    let cp = self.inp.checkpoint();
+                    let r = self.header();
+                    if self.inp.settle(cp, r, None)?.is_none() {
+                        return Ok(());
+                    }
+                }
                 State::Stored(left) => self.stored(left)?,
                 State::Codes => self.codes()?,
             }
-            if self.len > start {
+            if self.len > start || self.inp.stalled {
                 return Ok(());
             }
         }
@@ -519,6 +690,12 @@ impl<R: Read> InflateReader<R> {
                 if self.inp.at == self.inp.end {
                     self.inp.more();
                     if self.inp.at == self.inp.end {
+                        if self.inp.starved && !self.inp.eof {
+                            // nothing yet: what was copied stays, the rest waits
+                            self.state = State::Stored(left - (want - n));
+                            self.inp.stalled = true;
+                            return Ok(());
+                        }
                         return Err(Error::Short);
                     }
                 }
@@ -545,69 +722,95 @@ impl<R: Read> InflateReader<R> {
         let Self { inp, out, len, origin, limit, floor, lit, dist, .. } = self;
         let mut end_of_block = false;
         while *len + MAX_STEP <= OUT_CAP {
-            inp.refill();
-            let (sym, l) = lit.decode(inp.bitbuf)?;
-            inp.consume(l)?;
-            if sym < 256 {
-                if origin.wrapping_add(*len as u64) >= *limit {
-                    return Err(Error::TooBig);
+            if inp.low(8) {
+                // near the end of what has come: one symbol (at most 48 bits) is taken whole or
+                // not at all, so a source with nothing yet leaves the block where it was
+                let cp = inp.checkpoint();
+                let r = one_code(inp, out, len, *origin, *limit, *floor, lit, dist);
+                match inp.settle(cp, r, None)? {
+                    None => return Ok(()),
+                    Some(true) => {
+                        end_of_block = true;
+                        break;
+                    }
+                    Some(false) => continue,
                 }
-                out[*len] = sym as u8;
-                *len += 1;
-                continue;
             }
-            if sym == 256 {
+            if one_code(inp, out, len, *origin, *limit, *floor, lit, dist)? {
                 end_of_block = true;
                 break;
             }
-            let i = (sym - 257) as usize;
-            if i >= 29 {
-                return Err(Error::Bad("a length code over 285"));
-            }
-            let extra = LEN_EXTRA[i] as u32;
-            let length = LEN_BASE[i] as usize + (inp.bitbuf & ((1 << extra) - 1)) as usize;
-            inp.consume(extra)?;
-            let (ds, l) = dist.decode(inp.bitbuf)?;
-            inp.consume(l)?;
-            let ds = ds as usize;
-            if ds >= 30 {
-                return Err(Error::Bad("a distance code over 29"));
-            }
-            let extra = DIST_EXTRA[ds] as u32;
-            let d = DIST_BASE[ds] as usize + (inp.bitbuf & ((1 << extra) - 1)) as usize;
-            inp.consume(extra)?;
-            let so_far = origin.wrapping_add(*len as u64);
-            if d as u64 > so_far.wrapping_sub(*floor) {
-                return Err(Error::Bad("a distance before the start"));
-            }
-            if so_far.checked_add(length as u64).is_none_or(|t| t > *limit) {
-                return Err(Error::TooBig);
-            }
-            // d <= so_far and d <= 32768, and 32 KiB of history is always kept: d <= len
-            let from = *len - d;
-            if d == 1 {
-                let b = out[from];
-                out[*len..*len + length].fill(b);
-            } else if d >= length {
-                out.copy_within(from..from + length, *len);
-            } else {
-                // overlapping: the pattern of d bytes repeats; copy it in doubling pieces
-                let mut done = 0;
-                let mut piece = d;
-                while done < length {
-                    let c = piece.min(length - done);
-                    out.copy_within(from..from + c, *len + done);
-                    done += c;
-                    piece = done;
-                }
-            }
-            *len += length;
         }
         if end_of_block {
             self.after_block();
         }
         Ok(())
     }
+}
+
+/// One literal, match or end of block of a Huffman block (3.2.5): `Ok(true)` at the end of the
+/// block. Every bit is taken before anything is written, so when it runs short nothing has changed
+/// but the input's place (which a checkpoint puts back).
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn one_code<R: Read>(inp: &mut Input<R>, out: &mut [u8], len: &mut usize, origin: u64, limit: u64, floor: u64, lit: &Table, dist: &Table) -> Result<bool, Error> {
+    inp.refill();
+    let (sym, l) = lit.decode(inp.bitbuf)?;
+    inp.consume(l)?;
+    if sym < 256 {
+        if origin.wrapping_add(*len as u64) >= limit {
+            return Err(Error::TooBig);
+        }
+        out[*len] = sym as u8;
+        *len += 1;
+        return Ok(false);
+    }
+    if sym == 256 {
+        return Ok(true);
+    }
+    let i = (sym - 257) as usize;
+    if i >= 29 {
+        return Err(Error::Bad("a length code over 285"));
+    }
+    let extra = LEN_EXTRA[i] as u32;
+    let length = LEN_BASE[i] as usize + (inp.bitbuf & ((1 << extra) - 1)) as usize;
+    inp.consume(extra)?;
+    let (ds, l) = dist.decode(inp.bitbuf)?;
+    inp.consume(l)?;
+    let ds = ds as usize;
+    if ds >= 30 {
+        return Err(Error::Bad("a distance code over 29"));
+    }
+    let extra = DIST_EXTRA[ds] as u32;
+    let d = DIST_BASE[ds] as usize + (inp.bitbuf & ((1 << extra) - 1)) as usize;
+    inp.consume(extra)?;
+    let so_far = origin.wrapping_add(*len as u64);
+    if d as u64 > so_far.wrapping_sub(floor) {
+        return Err(Error::Bad("a distance before the start"));
+    }
+    if so_far.checked_add(length as u64).is_none_or(|t| t > limit) {
+        return Err(Error::TooBig);
+    }
+    // d <= so_far and d <= 32768, and 32 KiB of history is always kept: d <= len
+    let from = *len - d;
+    if d == 1 {
+        let b = out[from];
+        out[*len..*len + length].fill(b);
+    } else if d >= length {
+        out.copy_within(from..from + length, *len);
+    } else {
+        // overlapping: the pattern of d bytes repeats; copy it in doubling pieces
+        let mut done = 0;
+        let mut piece = d;
+        while done < length {
+            let c = piece.min(length - done);
+            out.copy_within(from..from + c, *len + done);
+            done += c;
+            piece = done;
+        }
+    }
+    *len += length;
+    Ok(false)
 }
 
 /// The most one step of `codes` adds to the output (a match of 258).
@@ -631,15 +834,23 @@ impl<R: Read> Read for InflateReader<R> {
             if matches!(self.state, State::Done) {
                 return Ok(0);
             }
+            self.inp.begin();
             if let Err(e) = self.advance() {
                 if let Some(io) = self.inp.io_err.take() {
                     self.failed = Some(e);
                     return Err(io);
                 }
                 self.failed = Some(e);
+            } else if self.pos == self.len && self.inp.stalled {
+                return Err(would_block());
             }
         }
     }
+}
+
+/// What a reader says when its source has nothing yet and it has nothing to hand out.
+pub(crate) fn would_block() -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, "more input is needed")
 }
 
 /// Inflates raw DEFLATE data; also returns how many input bytes it used. At most `limit` bytes out.

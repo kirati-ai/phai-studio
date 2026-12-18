@@ -4,7 +4,7 @@
 //! the check at the end (Adler-32, or CRC-32 and length) before the reader says it is done: a
 //! damaged stream ends with an error, never with a quiet "that was all".
 
-use super::inflate::InflateReader;
+use super::inflate::{would_block, InflateReader, Input};
 use super::{deflate_level, Crc32, Error};
 use std::io::{self, Read};
 
@@ -120,11 +120,33 @@ pub fn is_zlib_header(b0: u8, b1: u8) -> bool {
     b0 & 0x0f == 8 && b0 >> 4 <= 7 && ((b0 as u16) << 8 | b1 as u16).is_multiple_of(31)
 }
 
+/// The next two bytes without taking them, and how many there are (fewer at the end, or when the
+/// source has nothing yet).
+fn peek2<R: Read>(inp: &mut Input<R>) -> ([u8; 2], usize) {
+    let p = inp.peek(2);
+    let mut b = [0u8; 2];
+    b[..p.len()].copy_from_slice(p);
+    (b, p.len())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ZState {
+    /// HTTP's "deflate": zlib or raw DEFLATE, told by the first two bytes once they have come.
+    Detect,
     Header,
     Body,
     Done,
+}
+
+/// What `fill` found.
+#[derive(PartialEq, Eq)]
+enum Fill {
+    /// Bytes to hand out.
+    Data,
+    /// The end.
+    End,
+    /// The source has nothing yet.
+    Starved,
 }
 
 /// zlib as a `Read`: the data of the stream in `src`.
@@ -148,14 +170,11 @@ impl<R: Read> ZlibReader<R> {
     }
 
     /// HTTP's Content-Encoding "deflate": zlib, or raw DEFLATE when the first two bytes are not a
-    /// zlib header (RFC 9110 8.4.1.2 says zlib; servers that send raw DEFLATE are met too).
+    /// zlib header (RFC 9110 8.4.1.2 says zlib; servers that send raw DEFLATE are met too). The
+    /// bytes are looked at when they come, so a source that has nothing yet is no different.
     pub fn http(src: R, limit: u64) -> ZlibReader<R> {
         let mut z = ZlibReader::with_limit(src, limit);
-        let head = z.inf.inp.peek(2);
-        if head.len() == 2 && !is_zlib_header(head[0], head[1]) {
-            z.raw = true;
-            z.state = ZState::Body;
-        }
+        z.state = ZState::Detect;
         z
     }
 
@@ -188,29 +207,68 @@ impl<R: Read> ZlibReader<R> {
         Ok(())
     }
 
-    /// Something to hand out, or the end; `Ok(false)` at the end.
-    fn fill(&mut self) -> Result<bool, Error> {
+    /// The Adler-32 after the data (none for raw DEFLATE).
+    fn trailer(&mut self) -> Result<(), Error> {
+        if !self.raw {
+            self.inf.inp.align();
+            let mut t = [0u8; 4];
+            self.inf.inp.bytes(&mut t)?;
+            if u32::from_be_bytes(t) != self.sum.value() {
+                return Err(Error::Check("Adler-32"));
+            }
+        }
+        self.state = ZState::Done;
+        Ok(())
+    }
+
+    /// Something to hand out, the end, or nothing yet.
+    fn fill(&mut self) -> Result<Fill, Error> {
         loop {
+            // what is decoded goes out before anything waits for input
+            if self.state == ZState::Body && !self.inf.pending().is_empty() {
+                return Ok(Fill::Data);
+            }
+            if !self.inf.inp.ready() {
+                return Ok(Fill::Starved);
+            }
             match self.state {
-                ZState::Done => return Ok(false),
-                ZState::Header => self.header()?,
+                ZState::Done => return Ok(Fill::End),
+                ZState::Detect => {
+                    let (head, n) = peek2(&mut self.inf.inp);
+                    if n < 2 && self.inf.inp.starved && !self.inf.inp.eof() {
+                        self.inf.inp.stalled = true;
+                        return Ok(Fill::Starved);
+                    }
+                    if n == 2 && !is_zlib_header(head[0], head[1]) {
+                        self.raw = true;
+                        self.state = ZState::Body;
+                    } else {
+                        self.state = ZState::Header;
+                    }
+                }
+                ZState::Header => {
+                    let cp = self.inf.inp.checkpoint();
+                    let r = self.header();
+                    if self.inf.inp.settle(cp, r, None)?.is_none() {
+                        return Ok(Fill::Starved);
+                    }
+                }
                 ZState::Body => {
                     if !self.inf.pending().is_empty() {
-                        return Ok(true);
+                        return Ok(Fill::Data);
                     }
                     if self.inf.ended() {
-                        if !self.raw {
-                            self.inf.inp.align();
-                            let mut t = [0u8; 4];
-                            self.inf.inp.bytes(&mut t)?;
-                            if u32::from_be_bytes(t) != self.sum.value() {
-                                return Err(Error::Check("Adler-32"));
-                            }
+                        let cp = self.inf.inp.checkpoint();
+                        let r = self.trailer();
+                        if self.inf.inp.settle(cp, r, None)?.is_none() {
+                            return Ok(Fill::Starved);
                         }
-                        self.state = ZState::Done;
-                        return Ok(false);
+                        continue;
                     }
                     self.inf.step()?;
+                    if self.inf.pending().is_empty() && self.inf.inp.stalled {
+                        return Ok(Fill::Starved);
+                    }
                 }
             }
         }
@@ -225,8 +283,9 @@ impl<R: Read> Read for ZlibReader<R> {
         if let Some(e) = self.failed.clone() {
             return Err(to_io(e));
         }
+        self.inf.inp.begin();
         match self.fill() {
-            Ok(true) => {
+            Ok(Fill::Data) => {
                 let p = self.inf.pending();
                 let n = buf.len().min(p.len());
                 buf[..n].copy_from_slice(&p[..n]);
@@ -234,7 +293,8 @@ impl<R: Read> Read for ZlibReader<R> {
                 self.inf.handed_out(n);
                 Ok(n)
             }
-            Ok(false) => Ok(0),
+            Ok(Fill::End) => Ok(0),
+            Ok(Fill::Starved) => Err(would_block()),
             Err(e) => {
                 self.failed = Some(e.clone());
                 Err(self.inf.inp.io_err.take().unwrap_or_else(|| to_io(e)))
@@ -245,7 +305,16 @@ impl<R: Read> Read for ZlibReader<R> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GState {
+    /// The ten bytes every member begins with.
     Header,
+    /// FEXTRA's length, then its bytes.
+    ExtraLen,
+    Extra(u16),
+    /// FNAME and FCOMMENT, each to its zero byte (no limit is needed: nothing is kept).
+    Name,
+    Comment,
+    /// FHCRC.
+    HeaderCrc,
     Body,
     /// After a member: another one, padding, or the end.
     Between,
@@ -258,6 +327,9 @@ pub struct GzipReader<R> {
     state: GState,
     crc: Crc32,
     member_out: u64,
+    /// The member header's flags, and the CRC of the header so far (for FHCRC).
+    flg: u8,
+    hcrc: Crc32,
     failed: Option<Error>,
 }
 
@@ -268,7 +340,7 @@ impl<R: Read> GzipReader<R> {
 
     /// As `new`, but more than `limit` bytes of output is `Error::TooBig`.
     pub fn with_limit(src: R, limit: u64) -> GzipReader<R> {
-        GzipReader { inf: InflateReader::with_limit(src, limit), state: GState::Header, crc: Crc32::new(), member_out: 0, failed: None }
+        GzipReader { inf: InflateReader::with_limit(src, limit), state: GState::Header, crc: Crc32::new(), member_out: 0, flg: 0, hcrc: Crc32::new(), failed: None }
     }
 
     pub fn is_done(&self) -> bool {
@@ -279,96 +351,146 @@ impl<R: Read> GzipReader<R> {
         self.inf.total_out()
     }
 
-    /// The member header (RFC 1952 2.3), every field read and none kept; the header CRC checked.
-    fn header(&mut self) -> Result<(), Error> {
+    /// The state after the header field `after` (RFC 1952 2.3: FEXTRA, FNAME, FCOMMENT, FHCRC).
+    fn next_field(&self, after: GState) -> GState {
+        let order = [(GState::ExtraLen, 4u8), (GState::Name, 8), (GState::Comment, 16), (GState::HeaderCrc, 2)];
+        let from = match after {
+            GState::Header => 0,
+            GState::ExtraLen | GState::Extra(_) => 1,
+            GState::Name => 2,
+            GState::Comment => 3,
+            _ => 4,
+        };
+        order[from..].iter().find(|(_, f)| self.flg & f != 0).map_or(GState::Body, |(s, _)| *s)
+    }
+
+    /// One piece of the member header (RFC 1952 2.3), every field read and none kept; the header
+    /// CRC checked. Each piece is a few bytes, so a header of any length is read as it comes.
+    fn header_piece(&mut self) -> Result<(), Error> {
         let inp = &mut self.inf.inp;
-        let mut h = [0u8; 10];
-        inp.bytes(&mut h)?;
-        if h[0] != 0x1f || h[1] != 0x8b {
-            return Err(Error::Bad("not gzip (no 1f 8b)"));
-        }
-        if h[2] != 8 {
-            return Err(Error::Bad("a compression method other than deflate"));
-        }
-        let flg = h[3];
-        if flg & 0xe0 != 0 {
-            return Err(Error::Bad("reserved flag bits set"));
-        }
-        let mut crc = Crc32::new();
-        crc.update(&h);
-        if flg & 4 != 0 {
-            let mut x = [0u8; 2];
-            inp.bytes(&mut x)?;
-            crc.update(&x);
-            let mut n = u16::from_le_bytes(x) as usize;
-            let mut piece = [0u8; 256];
-            while n > 0 {
-                let k = n.min(piece.len());
-                inp.bytes(&mut piece[..k])?;
-                crc.update(&piece[..k]);
-                n -= k;
+        match self.state {
+            GState::Header => {
+                let mut h = [0u8; 10];
+                inp.bytes(&mut h)?;
+                if h[0] != 0x1f || h[1] != 0x8b {
+                    return Err(Error::Bad("not gzip (no 1f 8b)"));
+                }
+                if h[2] != 8 {
+                    return Err(Error::Bad("a compression method other than deflate"));
+                }
+                if h[3] & 0xe0 != 0 {
+                    return Err(Error::Bad("reserved flag bits set"));
+                }
+                self.flg = h[3];
+                self.hcrc = Crc32::new();
+                self.hcrc.update(&h);
             }
-        }
-        for flag in [8u8, 16] {
-            if flg & flag != 0 {
-                // a name or a comment, to its zero byte (no limit is needed: nothing is kept)
-                loop {
-                    let mut b = [0u8];
-                    inp.bytes(&mut b)?;
-                    crc.update(&b);
-                    if b[0] == 0 {
-                        break;
-                    }
+            GState::ExtraLen => {
+                let mut x = [0u8; 2];
+                inp.bytes(&mut x)?;
+                self.hcrc.update(&x);
+                self.state = GState::Extra(u16::from_le_bytes(x));
+                return Ok(());
+            }
+            GState::Extra(left) => {
+                if left > 0 {
+                    let mut piece = [0u8; 256];
+                    let k = (left as usize).min(piece.len()).min(inp.available().max(1));
+                    inp.bytes(&mut piece[..k])?;
+                    self.hcrc.update(&piece[..k]);
+                    self.state = GState::Extra(left - k as u16);
+                    return Ok(());
                 }
             }
-        }
-        if flg & 2 != 0 {
-            let mut x = [0u8; 2];
-            inp.bytes(&mut x)?;
-            if u16::from_le_bytes(x) != (crc.value() & 0xffff) as u16 {
-                return Err(Error::Check("header CRC"));
+            GState::Name | GState::Comment => {
+                let mut b = [0u8];
+                inp.bytes(&mut b)?;
+                self.hcrc.update(&b);
+                if b[0] != 0 {
+                    return Ok(());
+                }
             }
+            GState::HeaderCrc => {
+                let mut x = [0u8; 2];
+                inp.bytes(&mut x)?;
+                if u16::from_le_bytes(x) != (self.hcrc.value() & 0xffff) as u16 {
+                    return Err(Error::Check("header CRC"));
+                }
+            }
+            _ => unreachable!("header_piece outside the header"),
         }
-        self.crc = Crc32::new();
-        self.member_out = 0;
-        self.state = GState::Body;
+        self.state = self.next_field(self.state);
+        if self.state == GState::Body {
+            self.crc = Crc32::new();
+            self.member_out = 0;
+        }
         Ok(())
     }
 
-    fn fill(&mut self) -> Result<bool, Error> {
+    /// The CRC-32 and length after a member's data.
+    fn trailer(&mut self) -> Result<(), Error> {
+        self.inf.inp.align();
+        let mut t = [0u8; 8];
+        self.inf.inp.bytes(&mut t)?;
+        if u32::from_le_bytes([t[0], t[1], t[2], t[3]]) != self.crc.value() {
+            return Err(Error::Check("CRC-32"));
+        }
+        if u32::from_le_bytes([t[4], t[5], t[6], t[7]]) != self.member_out as u32 {
+            return Err(Error::Check("length"));
+        }
+        self.state = GState::Between;
+        Ok(())
+    }
+
+    fn fill(&mut self) -> Result<Fill, Error> {
         loop {
+            // what is decoded goes out before anything waits for input
+            if self.state == GState::Body && !self.inf.pending().is_empty() {
+                return Ok(Fill::Data);
+            }
+            if !self.inf.inp.ready() {
+                return Ok(Fill::Starved);
+            }
             match self.state {
-                GState::Done => return Ok(false),
-                GState::Header => self.header()?,
+                GState::Done => return Ok(Fill::End),
+                GState::Header | GState::ExtraLen | GState::Extra(_) | GState::Name | GState::Comment | GState::HeaderCrc => {
+                    let cp = self.inf.inp.checkpoint();
+                    let r = self.header_piece();
+                    if self.inf.inp.settle(cp, r, None)?.is_none() {
+                        return Ok(Fill::Starved);
+                    }
+                }
                 GState::Body => {
                     if !self.inf.pending().is_empty() {
-                        return Ok(true);
+                        return Ok(Fill::Data);
                     }
                     if self.inf.ended() {
-                        self.inf.inp.align();
-                        let mut t = [0u8; 8];
-                        self.inf.inp.bytes(&mut t)?;
-                        if u32::from_le_bytes([t[0], t[1], t[2], t[3]]) != self.crc.value() {
-                            return Err(Error::Check("CRC-32"));
+                        let cp = self.inf.inp.checkpoint();
+                        let r = self.trailer();
+                        if self.inf.inp.settle(cp, r, None)?.is_none() {
+                            return Ok(Fill::Starved);
                         }
-                        if u32::from_le_bytes([t[4], t[5], t[6], t[7]]) != self.member_out as u32 {
-                            return Err(Error::Check("length"));
-                        }
-                        self.state = GState::Between;
                         continue;
                     }
                     self.inf.step()?;
+                    if self.inf.pending().is_empty() && self.inf.inp.stalled {
+                        return Ok(Fill::Starved);
+                    }
                 }
                 GState::Between => {
                     // another member, or the end (padding after the last member is ignored, as
-                    // gzip and gunzip() do)
-                    let next = self.inf.inp.peek(2);
-                    if next.len() == 2 && next[0] == 0x1f && next[1] == 0x8b {
+                    // gzip and gunzip() do); on a source with nothing yet, wait to see which
+                    let (next, n) = peek2(&mut self.inf.inp);
+                    if n < 2 && self.inf.inp.starved && !self.inf.inp.eof() {
+                        self.inf.inp.stalled = true;
+                        return Ok(Fill::Starved);
+                    }
+                    if n == 2 && next[0] == 0x1f && next[1] == 0x8b {
                         self.inf.restart();
                         self.state = GState::Header;
                     } else {
                         self.state = GState::Done;
-                        return Ok(false);
+                        return Ok(Fill::End);
                     }
                 }
             }
@@ -384,8 +506,9 @@ impl<R: Read> Read for GzipReader<R> {
         if let Some(e) = self.failed.clone() {
             return Err(to_io(e));
         }
+        self.inf.inp.begin();
         match self.fill() {
-            Ok(true) => {
+            Ok(Fill::Data) => {
                 let p = self.inf.pending();
                 let n = buf.len().min(p.len());
                 buf[..n].copy_from_slice(&p[..n]);
@@ -394,7 +517,8 @@ impl<R: Read> Read for GzipReader<R> {
                 self.inf.handed_out(n);
                 Ok(n)
             }
-            Ok(false) => Ok(0),
+            Ok(Fill::End) => Ok(0),
+            Ok(Fill::Starved) => Err(would_block()),
             Err(e) => {
                 self.failed = Some(e.clone());
                 Err(self.inf.inp.io_err.take().unwrap_or_else(|| to_io(e)))

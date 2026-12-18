@@ -12,6 +12,9 @@
 //! read from any `Read` (an HTTP body as it arrives, in pieces of any size) and are a `Read`
 //! themselves, in fixed memory (the format's window and a buffer), each with a limit on the output
 //! the caller gives. [`Coding`] and [`decoder`] pick the reader for HTTP's Content-Encoding.
+//! [`PushDecoder`] is the same for a caller that cannot wait for input: it pushes the pieces as they
+//! come and pulls what they decode to (a source may say "nothing yet", `WouldBlock`, and every
+//! reader takes up again where it was when more comes).
 //! Broken input is an [`Error`], never a panic.
 //!
 //! In place of `miniz_oxide`: `compress_to_vec(data, level)` is [`deflate_level`]`(data, level)`, and
@@ -25,6 +28,7 @@ mod coding;
 mod deflate;
 mod huffman;
 mod inflate;
+mod push;
 mod window;
 mod xxhash;
 mod zlib;
@@ -34,6 +38,7 @@ pub use brotli::{unbrotli, BrotliReader};
 pub use coding::{decoder, Coding};
 pub use deflate::{deflate_level, Deflater};
 pub use inflate::{inflate, InflateReader};
+pub use push::{PushDecoder, Pulled};
 pub use xxhash::{xxh64, Xxh64};
 pub use zlib::{adler32, is_zlib_header, unzlib, zlib, zlib_level, Adler32, GzipReader, ZlibReader};
 pub use zstd::{unzstd, ZstdReader, DEFAULT_MAX_WINDOW};

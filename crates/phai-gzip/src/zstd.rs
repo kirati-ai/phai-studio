@@ -11,7 +11,7 @@
 //! as RFC 9659 does for HTTP); a block is decoded whole before any of it is handed out, so a damaged
 //! block gives an error and none of its bytes.
 
-use super::inflate::Input;
+use super::inflate::{would_block, Input};
 use super::window::{copy_match, Window};
 use super::xxhash::Xxh64;
 use super::zlib::to_io;
@@ -372,6 +372,8 @@ impl Huf {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum St {
     Magic,
+    /// Bytes of a skippable frame (3.1.2) still to skip.
+    Skip(u32),
     Block,
     Check,
     Done,
@@ -399,6 +401,8 @@ pub struct ZstdReader<R> {
     ml: Option<Fse>,
     block: Vec<u8>,
     lits: Vec<u8>,
+    /// The bytes the block being read needs, from its header on (known once its header is read).
+    need: Option<usize>,
     failed: Option<Error>,
 }
 
@@ -430,6 +434,7 @@ impl<R: Read> ZstdReader<R> {
             ml: None,
             block: Vec::new(),
             lits: Vec::new(),
+            need: None,
             failed: None,
         }
     }
@@ -465,34 +470,70 @@ impl<R: Read> ZstdReader<R> {
     fn advance(&mut self) -> Result<(), Error> {
         let start = self.win.total();
         while self.win.total() == start {
-            match self.st {
-                St::Done => return Ok(()),
-                St::Magic => {
-                    if self.frames > 0 && self.inp.at_end() {
-                        self.st = St::Done;
-                        return Ok(());
-                    }
-                    let m = u32::from_le_bytes(self.bytes::<4>()?);
-                    if m == MAGIC {
-                        self.frame_header()?;
-                    } else if m & 0xFFFF_FFF0 == 0x184D_2A50 {
-                        let n = u32::from_le_bytes(self.bytes::<4>()?);
-                        self.inp.skip(n as u64)?;
-                        self.frames += 1;
-                    } else {
-                        return bad("not Zstandard (no magic number)");
-                    }
+            if !self.inp.ready() {
+                return Ok(());
+            }
+            // each step (a frame's magic number and header, a block, a checksum) is read whole or
+            // not at all: a source with nothing yet leaves it to be tried again
+            let cp = self.inp.checkpoint();
+            let r = match self.st {
+                St::Done => {
+                    self.inp.release();
+                    return Ok(());
                 }
-                St::Block => self.block()?,
-                St::Check => {
-                    let c = u32::from_le_bytes(self.bytes::<4>()?);
-                    if c != self.hash.value() as u32 {
-                        return Err(Error::Check("XXH64"));
-                    }
-                    self.end_frame();
-                }
+                St::Magic => self.magic(),
+                St::Skip(left) => self.skip(left),
+                St::Block => self.block(),
+                St::Check => self.check(),
+            };
+            let hint = self.need.take();
+            if self.inp.settle(cp, r, hint)?.is_none() {
+                return Ok(());
             }
         }
+        Ok(())
+    }
+
+    /// The start of a frame: its magic number and header, or a skippable frame's length; or the
+    /// end of the stream after a frame.
+    fn magic(&mut self) -> Result<(), Error> {
+        if self.frames > 0 && self.inp.at_end() {
+            self.st = St::Done;
+            return Ok(());
+        }
+        let m = u32::from_le_bytes(self.bytes::<4>()?);
+        if m == MAGIC {
+            self.frame_header()
+        } else if m & 0xFFFF_FFF0 == 0x184D_2A50 {
+            let n = u32::from_le_bytes(self.bytes::<4>()?);
+            self.st = St::Skip(n);
+            Ok(())
+        } else {
+            bad("not Zstandard (no magic number)")
+        }
+    }
+
+    /// Some of a skippable frame's bytes, as many as are there (at least one).
+    fn skip(&mut self, left: u32) -> Result<(), Error> {
+        if left == 0 {
+            self.frames += 1;
+            self.st = St::Magic;
+            return Ok(());
+        }
+        let mut scratch = [0u8; 256];
+        let k = (left as usize).min(scratch.len()).min(self.inp.available().max(1));
+        self.inp.bytes(&mut scratch[..k])?;
+        self.st = St::Skip(left - k as u32);
+        Ok(())
+    }
+
+    /// The XXH64 at the end of a frame (its low 32 bits).
+    fn check(&mut self) -> Result<(), Error> {
+        let c = u32::from_le_bytes(self.bytes::<4>()?);
+        if c != self.hash.value() as u32 {
+            return Err(Error::Check("XXH64"));
+        }
+        self.end_frame();
         Ok(())
     }
 
@@ -560,6 +601,7 @@ impl<R: Read> ZstdReader<R> {
         let h = u32::from_le_bytes([h[0], h[1], h[2], 0]);
         let last = h & 1 != 0;
         let size = (h >> 3) as usize;
+        self.need = Some(3 + if (h >> 1) & 3 == 1 { 1 } else { size });
         self.win.room(self.block_max.max(1))?;
         let at = self.win.len;
         let n = match (h >> 1) & 3 {
@@ -871,11 +913,14 @@ impl<R: Read> Read for ZstdReader<R> {
             if self.st == St::Done {
                 return Ok(0);
             }
+            self.inp.begin();
             if let Err(e) = self.advance() {
                 self.failed = Some(e.clone());
                 if let Some(io) = self.inp.io_err.take() {
                     return Err(io);
                 }
+            } else if self.win.pos == self.win.len && self.inp.stalled {
+                return Err(would_block());
             }
         }
     }

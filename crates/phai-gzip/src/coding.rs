@@ -54,9 +54,15 @@ pub fn decoder<'a, R: Read + 'a>(coding: Coding, src: R, limit: u64) -> Box<dyn 
 }
 
 /// The body as it is, with more than the limit an error rather than cut short.
-struct Limited<R> {
+pub(crate) struct Limited<R> {
     src: R,
     left: u64,
+}
+
+impl<R> Limited<R> {
+    pub(crate) fn new(src: R, limit: u64) -> Limited<R> {
+        Limited { src, left: limit }
+    }
 }
 
 impl<R: Read> Read for Limited<R> {

@@ -10,7 +10,7 @@
 //! Broken data is an `Error`, never a panic; a limit given by the caller stops a bomb.
 
 use super::huffman::Huffman;
-use super::inflate::Input;
+use super::inflate::{would_block, Checkpoint, Input};
 use super::window::{copy_match, Window};
 use super::zlib::to_io;
 use super::Error;
@@ -482,6 +482,19 @@ impl Blocks {
         Ok(Blocks { ntypes, types: Some(types), counts: Some(counts), cur: 0, prev: 1, left })
     }
 
+    /// Where the category stands (its block type, the one before, the count left).
+    #[inline]
+    fn state(&self) -> (u32, u32, u32) {
+        (self.cur, self.prev, self.left)
+    }
+
+    #[inline]
+    fn set_state(&mut self, (cur, prev, left): (u32, u32, u32)) {
+        self.cur = cur;
+        self.prev = prev;
+        self.left = left;
+    }
+
     /// One more symbol of this category: switches block when the count is used up.
     #[inline]
     fn next<R: Read>(&mut self, inp: &mut Input<R>) -> Result<(), Error> {
@@ -555,10 +568,27 @@ enum Step {
     Copy { left: u32, distance: usize },
 }
 
+/// Where a step of `commands` began, to go back to when the input runs short there (only near the
+/// end of what has come: a step takes at most `STEP_IN` bytes).
+struct Snap {
+    cp: Checkpoint,
+    blocks: [(u32, u32, u32); 3],
+    step: Step,
+    meta_left: u32,
+    ring: [u32; 4],
+    len: usize,
+}
+
+/// The most input one step of `commands` takes: a block switch (54 bits) and a command code with
+/// its insert and copy lengths (63), a literal (69), or a distance (93 bits).
+const STEP_IN: usize = 16;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum St {
     Stream,
     Header,
+    /// Metadata bytes still to skip (9.2: MSKIPBYTES).
+    Skip(u32),
     Uncompressed(u32),
     Compressed,
     Done,
@@ -625,10 +655,34 @@ impl<R: Read> BrotliReader<R> {
         self.win.room(ROOM)?;
         let start = self.win.total();
         loop {
+            if !self.inp.ready() {
+                return Ok(());
+            }
             match self.st {
                 St::Done => return Ok(()),
-                St::Stream => self.stream_header()?,
-                St::Header => self.meta_header()?,
+                St::Stream | St::Header => {
+                    // the stream's header, or a meta-block's with all its codes and context maps:
+                    // read whole or not at all
+                    let cp = self.inp.checkpoint();
+                    let r = if self.st == St::Stream { self.stream_header() } else { self.meta_header() };
+                    if self.inp.settle(cp, r, None)?.is_none() {
+                        return Ok(());
+                    }
+                }
+                St::Skip(left) => {
+                    if left == 0 {
+                        self.st = St::Header;
+                        continue;
+                    }
+                    if !self.take_some() {
+                        return Ok(());
+                    }
+                    let mut scratch = [0u8; 256];
+                    // at least one: at the end that is the error it should be
+                    let k = (left as usize).min(scratch.len()).min(self.inp.available().max(1));
+                    self.inp.bytes(&mut scratch[..k])?;
+                    self.st = St::Skip(left - k as u32);
+                }
                 St::Uncompressed(left) => {
                     let (end, limited) = Self::end(&self.win, self.limit);
                     let n = (left as usize).min(end - self.win.len);
@@ -638,13 +692,37 @@ impl<R: Read> BrotliReader<R> {
                         }
                         return Ok(());
                     }
+                    if !self.take_some() {
+                        return Ok(());
+                    }
+                    let n = n.min(self.inp.available().max(1));
                     let at = self.win.len;
                     self.inp.bytes(&mut self.win.buf[at..at + n])?;
                     self.win.len += n;
                     self.st = if left as usize == n { self.after_meta()? } else { St::Uncompressed(left - n as u32) };
                 }
                 St::Compressed => {
-                    if !self.commands()? {
+                    let mut careful = None;
+                    let r = self.commands(&mut careful);
+                    let done = match (r, careful) {
+                        (Ok(done), c) => {
+                            if c.is_some() {
+                                self.inp.release();
+                            }
+                            done
+                        }
+                        (Err(e), Some(snap)) if self.inp.wants_more(&e) => {
+                            self.undo(snap);
+                            return Ok(());
+                        }
+                        (Err(e), c) => {
+                            if c.is_some() {
+                                self.inp.release();
+                            }
+                            return Err(e);
+                        }
+                    };
+                    if !done {
                         return Ok(());
                     }
                     self.meta = None;
@@ -655,6 +733,33 @@ impl<R: Read> BrotliReader<R> {
                 return Ok(());
             }
         }
+    }
+
+    /// True when at least one byte (on a byte boundary) is there to take; false when the source has
+    /// nothing yet (the reader stalls); an error is left to the read that follows, at the end.
+    fn take_some(&mut self) -> bool {
+        if self.inp.available() == 0 {
+            self.inp.more();
+            if self.inp.available() == 0 && self.inp.starved && !self.inp.eof() {
+                self.inp.stalled = true;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Back to where a step of `commands` began, to try it again once more input has come.
+    fn undo(&mut self, snap: Snap) {
+        self.inp.back_and_wait(snap.cp, None);
+        if let Some(m) = self.meta.as_deref_mut() {
+            m.lit.set_state(snap.blocks[0]);
+            m.cmd.set_state(snap.blocks[1]);
+            m.dist.set_state(snap.blocks[2]);
+        }
+        self.step = snap.step;
+        self.meta_left = snap.meta_left;
+        self.ring = snap.ring;
+        self.win.len = snap.len;
     }
 
     /// 9.1: WBITS.
@@ -719,7 +824,7 @@ impl<R: Read> BrotliReader<R> {
             if !inp.align() {
                 return bad("the padding before metadata is not zero");
             }
-            inp.skip(skip as u64)?;
+            self.st = St::Skip(skip);
             return Ok(());
         }
         let nibbles = nibbles + 4;
@@ -747,10 +852,25 @@ impl<R: Read> BrotliReader<R> {
     }
 
     /// The commands of a compressed meta-block (5) until it ends (`true`) or the buffer is full.
-    fn commands(&mut self) -> Result<bool, Error> {
+    /// Near the end of what has come, each step that reads input is taken under a checkpoint
+    /// (`careful`, given back to `advance`), so a source with nothing yet leaves it undone.
+    fn commands(&mut self, careful: &mut Option<Snap>) -> Result<bool, Error> {
         let (end, limited) = Self::end(&self.win, self.limit);
         let Self { inp, win, meta, step, ring, meta_left, window, .. } = self;
         let Some(m) = meta.as_deref_mut() else { return bad("no meta-block") };
+        // the start of a step that reads input: the last one went well; take a checkpoint when
+        // little input is left
+        macro_rules! boundary {
+            ($at:expr) => {
+                if careful.take().is_some() {
+                    inp.release();
+                }
+                if inp.low(STEP_IN) {
+                    *step = $at;
+                    *careful = Some(Snap { cp: inp.checkpoint(), blocks: [m.lit.state(), m.cmd.state(), m.dist.state()], step: $at, meta_left: *meta_left, ring: *ring, len: win.len });
+                }
+            };
+        }
         loop {
             match *step {
                 Step::Command => {
@@ -760,6 +880,7 @@ impl<R: Read> BrotliReader<R> {
                     if win.len + WORD_MAX > win.buf.len() {
                         return Ok(false);
                     }
+                    boundary!(Step::Command);
                     m.cmd.next(inp)?;
                     let code = sym(inp, &m.cmd_codes[m.cmd.cur as usize])? as usize;
                     let (ib, cb) = CMD_GROUP[code >> 6];
@@ -782,6 +903,7 @@ impl<R: Read> BrotliReader<R> {
                             }
                             return Ok(false);
                         }
+                        boundary!(Step::Insert { left, copy, implicit });
                         m.lit.next(inp)?;
                         let t = m.lit.cur as usize;
                         let total = win.origin + win.len as u64;
@@ -799,6 +921,7 @@ impl<R: Read> BrotliReader<R> {
                         continue;
                     }
                     // the distance
+                    boundary!(Step::Insert { left: 0, copy, implicit });
                     let dcode = if implicit {
                         0
                     } else {
@@ -943,11 +1066,14 @@ impl<R: Read> Read for BrotliReader<R> {
             if self.st == St::Done {
                 return Ok(0);
             }
+            self.inp.begin();
             if let Err(e) = self.advance() {
                 self.failed = Some(e);
                 if let Some(io) = self.inp.io_err.take() {
                     return Err(io);
                 }
+            } else if self.win.pos == self.win.len && self.inp.stalled {
+                return Err(would_block());
             }
         }
     }
