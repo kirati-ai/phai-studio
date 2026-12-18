@@ -246,6 +246,14 @@ $T = $th ? [
     'histH' => 'มีอะไรใหม่',
     'histSub' => 'ความสามารถหลักที่เพิ่มในแต่ละรุ่น (รายละเอียดทุกการแก้ไขอยู่ใน <a href="' . $github . '/commits/main" rel="noopener">ประวัติบน GitHub</a>)',
     'hist' => [
+        ['0.2.28', '18 ธ.ค. 2569', [
+            'สตูดิโอไผ่ทำงานบน Linux: หน้าต่างหลัก ตัวออกแบบฟอร์ม กล่องเครื่องมือที่ลากลงฟอร์มได้ ตัวแก้โค้ด แผงล่าง (Error List, Output, Find Results) และหน้าต่างเล็กทั้งหมด (Options, New Project, Search, Git Changes, Manage Crates, Keyboard Shortcuts, About) เป็นฟอร์มที่ออกแบบใน Studio ตัวเดียวกันทั้ง Windows และ Linux',
+            'ดาวน์โหลดสำหรับ Linux (x86-64 และ ARM64) ไฟล์เดียวต่อระบบ ตัวติดตั้งทั้ง Windows และ Linux ติดตั้ง Rust ให้ก่อนเมื่อเครื่องยังไม่มี (ดาวน์โหลดจาก rust-lang.org ตอนติดตั้ง) แล้วจึงติดตั้ง Studio · Build > Build for All Platforms',
+            'build ใหม่ทับ build เก่า: Studio เก็บงาน build ของแต่ละชิ้นไว้ชุดเดียว ลบของเก่าที่ไม่มีอะไรใช้แล้วให้เอง และ build แบบ debug เก็บเลขบรรทัดไม่เก็บตัวแปรทุกตัว โฟลเดอร์ target เล็กลงราวครึ่ง (F5 ยังเห็นตัวแปรของโปรแกรม)',
+            'phai-image อ่าน AVIF, HEIC, DNG และจัดสีตามโปรไฟล์ ICC ด้วยตัวถอด AV1 และ HEVC ที่ไผ่เขียนจากสเปก PictureBox ไม่ต้องพึ่ง Windows',
+            'phai-javascript: Temporal, Intl (วันเวลา ตัวเลข ปฏิทินหลายแบบ โซนเวลา), โมดูล ECMAScript · phai-layout: ตาราง ruby การตัดคำด้วยยัติภังค์ anchor positioning',
+            'ใบอนุญาตไผ่ 1.0 ฉบับเดียวสำหรับทุกโปรเจกต์ของไผ่',
+        ]],
         ['0.2.27', '16 ธ.ค. 2569', [
             'กล่องเครื่องมือมีแท็บใหม่ Surface และ 3D (เฉพาะฟอร์มของ Phai OS) มีริบบอน หน้า Backstage แถบโปรแกรม ตัวเปิดโปรแกรม หน้าเอกสาร การ์ด ชิป ไม้บรรทัด สวิตช์ ปุ่มแบ่งช่อง และไอคอนโปรแกรม ลากลงฟอร์มแล้วได้ทั้ง control และหน้าตาพร้อมใช้ คลิกเดียวเพิ่มหน้าใน Backstage หรือหน้าต่างตั้งค่าที่ออกแบบต่อได้ ส่วนมุมมอง 3D กำลังจะตามมา',
             'phai-layout เครื่องจัดหน้าแบบ CSS ที่ไผ่เขียนเอง (flex, grid, subgrid, float, การจัดบรรทัด การแบ่งหน้าและคอลัมน์) และ phai-javascript เครื่องรัน JavaScript ที่เขียนจากสเปก ECMA-262 ทั้งคู่อยู่ใน Studio ให้ทุกโปรแกรมใช้ร่วมกัน',
@@ -415,6 +423,8 @@ $T = $th ? [
     'dlDesc' => 'ไฟล์เดียว มีโปรแกรม ตัวถอนการติดตั้ง และคู่มือภาษาไทยในตัว · ครั้งแรกต้องลง Rust ด้วย (ฟรี ราว 7 GB ดูขั้นตอนใน วิธีติดตั้ง)',
     'dlMeta' => fn ($c) => "รุ่น {$release['version']} · วันที่ {$date}" . ($showCount ? " · ดาวน์โหลดแล้ว " . number_format($c['downloads']) . " ครั้ง" : ''),
     'dlBuilt' => 'ตัวติดตั้ง build จากซอร์สโค้ดโดย GitHub Actions ตรวจสอบได้ทุกขั้น ดูได้ที่ <a href="' . $github . '/releases" rel="noopener">หน้า Releases</a> · เรื่องการเซ็นโค้ด อ่าน <a href="' . $github . '/blob/main/docs/code-signing-policy.md" rel="noopener">นโยบายการเซ็นโค้ด</a>',
+    'dlLinux' => 'Phai Studio สำหรับ Linux (%s)',
+    'dlLinuxDesc' => 'แตกไฟล์แล้วพิมพ์ sh install.sh: ติดตั้ง Rust ให้ก่อนถ้ายังไม่มี แล้วจึงติดตั้ง Studio ลงเมนู',
     'dlGit' => 'หรือดึงโค้ดล่าสุดจาก GitHub (แจก แก้ และส่ง pull request ได้):',
     'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: ใช้ เรียน แก้ และแบ่งปันได้ฟรี · โปรแกรมที่คุณทำเป็นของคุณ ขายได้ · การเอาตัว Phai Studio ไปขาย โดยเฉพาะเปลี่ยนชื่อแล้วขาย ต้องมีหนังสืออนุญาตที่ กีรติ กิจติคุณ ลงนาม · รุ่นที่ออกไปก่อนหน้ายังใช้ใบอนุญาตเดิม',
     'quote' => 'เราได้เรียนรู้จากซอฟต์แวร์โอเพนซอร์ส ของผู้อื่นมามาก จึงขอมอบซอฟต์แวร์ตระกูลไผ่ เป็นวิทยาทานแก่ทุกคน ให้ใครก็ได้มาเรียนรู้ ใช้งาน และต่อยอดได้ฟรี',
@@ -570,6 +580,14 @@ $T = $th ? [
     'histH' => "What's new",
     'histSub' => 'The main features each release added (every change is in the <a href="' . $github . '/commits/main" rel="noopener">history on GitHub</a>)',
     'hist' => [
+        ['0.2.28', '18 Dec 2026', [
+            'Phai Studio on Linux: the main window, the Form Designer, the Toolbox dragged onto a form, the code editor, the bottom panel (Error List, Output, Find Results) and every small window (Options, New Project, Search, Git Changes, Manage Crates, Keyboard Shortcuts, About) are forms designed in Studio, the same on Windows and Linux.',
+            'Downloads for Linux (x86-64 and ARM64), one file per system; on both Windows and Linux the installer installs Rust first when it is missing (fetched from rust-lang.org as it installs), then Studio · Build > Build for All Platforms.',
+            'A new build takes the old one\'s place: Studio keeps one build of each part and takes away what nothing uses any more, and debug builds keep line numbers, not every variable: the target folder about half the size (F5 still shows your program\'s variables).',
+            'phai-image reads AVIF, HEIC and DNG and manages colour by ICC profiles, with AV1 and HEVC decoders Phai wrote from the specifications; PictureBox no longer leans on Windows.',
+            'phai-javascript: Temporal, Intl (dates, numbers, calendars, time zones), ECMAScript modules · phai-layout: tables, ruby, hyphenation, anchor positioning.',
+            'One Phai License 1.0 for every Phai project.',
+        ]],
         ['0.2.27', '16 Dec 2026', [
             'The Toolbox has a new tab, Surface and 3D (on Phai OS forms): ribbon, Backstage, app dock, launcher, document, card, chips, ruler, switch, segmented buttons and app tile, each dropped on the form with its look ready; one click adds a Backstage page or a settings window to design further; the 3D viewer is coming.',
             'phai-layout, Phai\'s own CSS layout engine (flex, grid, subgrid, floats, inline layout, pages and columns), and phai-javascript, a JavaScript engine written from ECMA-262: both in Studio, shared by every program.',
@@ -739,6 +757,8 @@ $T = $th ? [
     'dlDesc' => 'One file with the program, its uninstaller and the Thai guide · the first time, Rust goes on too (free, about 7 GB; see Install)',
     'dlMeta' => fn ($c) => "Version {$release['version']} · {$date}" . ($showCount ? " · Downloaded " . number_format($c['downloads']) . " times" : ''),
     'dlBuilt' => 'The installer is built from source by GitHub Actions, every step open to check, on the <a href="' . $github . '/releases" rel="noopener">Releases page</a> · on code signing, see the <a href="' . $github . '/blob/main/docs/code-signing-policy.md" rel="noopener">code signing policy</a>',
+    'dlLinux' => 'Phai Studio for Linux (%s)',
+    'dlLinuxDesc' => 'Unpack it and run sh install.sh: Rust first when it is missing, then Studio and its menu entry',
     'dlGit' => 'Or get the latest code from GitHub (share it, change it, send pull requests):',
     'license' => 'ใบอนุญาตไผ่ 1.0 · Phai License 1.0: free to use, learn from, change and share · The programs you make are yours to sell · Selling Phai Studio itself, above all renamed, needs a licence signed by Kirati Kittikhun · Versions released before keep the licence they came with',
     'quote' => 'We have learned a great deal from other people\'s open-source software, so we give the Phai family of software to everyone as a gift of knowledge: anyone may learn from it, use it and build on it, free.',
@@ -959,6 +979,16 @@ $base = 'https://phai-studio.monrak.net/';
             </div>
             <?php if ($phone): ?><button type="button" class="btn btn-primary js-share" data-url="https://phai-studio.monrak.net/#download" data-text="<?= e($T['phoneShareText']) ?>" data-done="<?= e($T['phoneCopied']) ?>"><i class="ti ti-send"></i> <?= e($T['phoneShare']) ?></button><?php else: ?><a class="btn btn-primary" href="<?= $B ?>download/setup" rel="nofollow"><i class="ti ti-download"></i> <?= $mb ?> MB</a><?php endif ?>
         </div>
+        <?php foreach ($release['linux'] ?? [] as $lx): ?>
+        <div class="card main file mt">
+            <div>
+                <h3><?= e(sprintf($T['dlLinux'], $lx['arch'] === 'aarch64' ? 'ARM64' : 'x86-64')) ?></h3>
+                <p><?= e($T['dlLinuxDesc']) ?></p>
+                <details><summary><code><?= e($lx['file']) ?></code></summary><?php if ($lx['sha256']): ?><small>SHA-256 <code class="sha"><?= e($lx['sha256']) ?></code></small><?php endif ?></details>
+            </div>
+            <a class="btn btn-ghost" href="<?= e($github . '/releases/download/v' . $release['version'] . '/' . $lx['file']) ?>" rel="nofollow"><i class="ti ti-terminal-2"></i> <?= number_format($lx['size'] / 1048576, 1) ?> MB</a>
+        </div>
+        <?php endforeach ?>
         <p class="note mt"><?= $T['dlMeta']($c) ?></p>
         <p class="note"><i class="ti ti-brand-github"></i> <?= $T['dlBuilt'] ?></p>
         <p class="note mt"><?= e($T['dlGit']) ?></p>

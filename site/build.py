@@ -32,7 +32,19 @@ def release():
         sys.exit(f"could not read the release from GitHub: {e}")
     r = json.loads(raw)
     asset = next(a for a in r["assets"] if a["name"].endswith("-setup.exe"))
+    # Linux: one tar.gz for each machine (phai-studio-VERSION-linux-ARCH.tar.gz)
+    linux = [
+        {
+            "arch": a["name"].rsplit("-linux-", 1)[1].removesuffix(".tar.gz"),
+            "file": a["name"],
+            "size": a["size"],
+            "sha256": (a.get("digest") or "").removeprefix("sha256:"),
+        }
+        for a in sorted(r["assets"], key=lambda a: a["name"])
+        if "-linux-" in a["name"] and a["name"].endswith(".tar.gz")
+    ]
     return {
+        "linux": linux,
         "version": r["tagName"].lstrip("v"),
         "file": asset["name"],
         "size": asset["size"],

@@ -8,7 +8,7 @@ Design Windows programs in Rust by drag and drop · Thai first · free to use, i
 </p>
 
 <p align="center">
-<b>รุ่นล่าสุด / Latest: v0.2.27</b> (16 ธ.ค. 2569 · 2026-12-16)<br>
+<b>รุ่นล่าสุด / Latest: v0.2.28</b> (18 ธ.ค. 2569 · 2026-12-18)<br>
 <a href="https://github.com/kirati-ai/phai-studio/releases/latest">ดาวน์โหลด / Download</a> ·
 <a href="https://phai-studio.monrak.net">phai-studio.monrak.net</a> ·
 <a href="#whats-new">มีอะไรใหม่ / What's new</a>
@@ -48,9 +48,9 @@ runtime อื่น แสดงภาษาไทยถูกต้อง Phai
 
 1. ดาวน์โหลดจาก [หน้ารุ่นล่าสุด](https://github.com/kirati-ai/phai-studio/releases/latest)
    (Phai Studio build โปรแกรมด้วย Rust: เครื่องที่ยังไม่มี ตัวติดตั้งติดตั้ง Rust ให้ก่อน โดยดาวน์โหลดจาก rust-lang.org ตอนติดตั้ง):
-   - Windows: `PhaiStudio-0.2.27-setup.exe` ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ; Rust บน Windows ต้องใช้ตัว link
+   - Windows: `PhaiStudio-0.2.28-setup.exe` ติดตั้งให้ผู้ใช้คนเดียว ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ; Rust บน Windows ต้องใช้ตัว link
      ของ Microsoft ถ้าเครื่องยังไม่มี ตัวติดตั้งติ๊ก "Microsoft C++ Build Tools" ไว้ให้ (ดาวน์โหลดจาก Microsoft เอง)
-   - Linux (x86-64): `phai-studio-0.2.27-linux-x86_64.tar.gz` แตกไฟล์แล้ว `sh install.sh`: ติดตั้ง Rust ก่อน
+   - Linux (x86-64, ARM64): `phai-studio-0.2.28-linux-x86_64.tar.gz` หรือ `phai-studio-0.2.28-linux-aarch64.tar.gz` แตกไฟล์แล้ว `sh install.sh`: ติดตั้ง Rust ก่อน
      (root: ของ distro เช่น `apk add rust cargo`, ไม่ใช่ root: rustup ในโฮมของเรา) แล้วจึงติดตั้ง Studio ลงเมนู
      ถอนด้วย `sh ~/.local/share/phai-studio/install.sh --uninstall`
 2. เปิด Phai Studio แล้วเลือก **ไฟล์ > โปรเจกต์ใหม่** ได้โปรแกรมที่ build ได้ทันที กด F5
@@ -97,9 +97,9 @@ your own machine, running on old hardware, depending on no one's service that co
 1. Download from the [latest release](https://github.com/kirati-ai/phai-studio/releases/latest)
    (Phai Studio builds your programs with Rust: on a computer without it, the installer installs Rust first,
    downloaded from rust-lang.org as it installs):
-   - Windows: `PhaiStudio-0.2.27-setup.exe`. It installs for you alone and needs no administrator. Rust on Windows
+   - Windows: `PhaiStudio-0.2.28-setup.exe`. It installs for you alone and needs no administrator. Rust on Windows
      needs Microsoft's linker: when it is missing, the setup ticks "Microsoft C++ Build Tools" (fetched from Microsoft).
-   - Linux (x86-64): `phai-studio-0.2.27-linux-x86_64.tar.gz`. Unpack it and run `sh install.sh`: Rust first (as root
+   - Linux (x86-64, ARM64): `phai-studio-0.2.28-linux-x86_64.tar.gz` or `phai-studio-0.2.28-linux-aarch64.tar.gz`. Unpack it and run `sh install.sh`: Rust first (as root
      the distribution's, such as `apk add rust cargo`; otherwise rustup in your home), then Phai Studio and its menu
      entry. Remove it with `sh ~/.local/share/phai-studio/install.sh --uninstall`.
 2. Open Phai Studio, **File > New Project**: a program that builds as it is. Press F5.
@@ -130,6 +130,14 @@ button { border-radius: 10px; }
 <a id="whats-new"></a>
 
 ## มีอะไรใหม่ / What's new
+
+**v0.2.28** (2026-12-18)
+- สตูดิโอไผ่ทำงานบน Linux: หน้าต่างหลัก ตัวออกแบบฟอร์ม ตัวแก้โค้ด และหน้าต่างทั้งหมดเป็นฟอร์มเดียวกันทั้ง Windows และ Linux / Phai Studio on Linux: the main window, the Form Designer, the code editor and every window are the same forms on Windows and Linux
+- ดาวน์โหลดสำหรับ Linux x86-64 และ ARM64; ตัวติดตั้งติดตั้ง Rust ให้ก่อนเมื่อยังไม่มี / downloads for Linux x86-64 and ARM64; the installers install Rust first when it is missing
+- build ใหม่ทับ build เก่า และ build แบบ debug เก็บแค่เลขบรรทัด: target เล็กลงราวครึ่ง (F5 ยังเห็นตัวแปร) / a new build takes the old one's place, and debug builds keep line numbers only: target about half the size (F5 still shows variables)
+- phai-image อ่าน AVIF, HEIC, DNG และจัดสีตาม ICC ด้วยตัวถอด AV1 และ HEVC ของไผ่เอง / phai-image reads AVIF, HEIC, DNG and manages colour by ICC, with Phai's own AV1 and HEVC decoders
+- phai-javascript: Temporal, Intl, โมดูล · phai-layout: ตาราง ruby ยัติภังค์ anchor positioning / phai-javascript: Temporal, Intl, modules · phai-layout: tables, ruby, hyphenation, anchor positioning
+- ใบอนุญาตไผ่ 1.0 ฉบับเดียวทุกโปรเจกต์ / one Phai License 1.0 for every project
 
 **v0.2.27** (2026-12-16)
 - กล่องเครื่องมือมีแท็บ Surface และ 3D บนฟอร์มของ Phai OS: ริบบอน Backstage แถบโปรแกรม การ์ด สวิตช์ ไม้บรรทัด และอื่น ๆ ลากลงฟอร์มแล้วได้หน้าตาพร้อมใช้ เพิ่มหน้าใน Backstage และหน้าต่างตั้งค่าได้ด้วยคลิกเดียว / the Toolbox's Surface and 3D tab on Phai OS forms: ribbon, Backstage, app dock, card, switch, ruler and more, each dropped with its look; a Backstage page or a settings window in one click
