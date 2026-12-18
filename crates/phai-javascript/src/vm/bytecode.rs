@@ -100,6 +100,17 @@ pub enum Op {
     SetName(u32),
     /// value -> (InitializeBinding in the current lexical environment)
     InitName(u32),
+    /// -> marker: the record the name resolves to (an internal object), or null (unresolvable)
+    ResolveRef(u32),
+    /// obj key -> obj key; a TypeError when obj is undefined or null (GetValue's ToObject)
+    CheckBase,
+    /// marker -> marker value (GetValue of the reference)
+    GetRef(u32),
+    /// marker value -> value (PutValue of the reference)
+    PutRef(u32),
+    /// value -> (B.3.2: a block function's value set to the var binding of its name, unless
+    /// the instantiation left that name out: `Code::annex_b_skipped`)
+    AnnexBCopy(u32),
     /// -> bool
     DeleteName(u32),
     /// Creates a mutable binding in the current lexical environment (let, class).
@@ -112,6 +123,8 @@ pub enum Op {
     // ---- scopes
     /// A new declarative environment inside the current one.
     PushScope,
+    /// PushScope for a catch clause whose parameter is a plain name (B.3.4).
+    PushCatchScope,
     PopScope,
     /// object -> (a with environment around the current one)
     PushWith,
@@ -119,6 +132,19 @@ pub enum Op {
     CopyScope,
     /// value -> (the script's or eval's completion value so far)
     SetCompletion,
+    /// -> the completion value so far
+    GetCompletion,
+    /// -> cap: a scope's [[DisposeCapability]] (a scope with `using` declarations)
+    NewDisposeCap,
+    /// value -> (AddDisposableResource to the capability in the frame's stack slot `slot`;
+    /// `is_async` for `await using`)
+    AddDisposable { slot: u32, is_async: bool },
+    /// kind value -> kind' value' [awaited true | false] (DisposeResources of the capability
+    /// in `slot`, up to the next Await, folding errors into the completion pair; a sync scope
+    /// pushes nothing)
+    DisposeStep { slot: u32, is_async: bool },
+    /// kind value error -> kind' value' (an awaited disposal rejected)
+    DisposeMerge,
     /// -> (returns the completion value: the end of a script or eval)
     ReturnCompletion,
     /// The rest of FunctionDeclarationInstantiation after the parameters (10.2.11 steps 27-36:
@@ -214,6 +240,13 @@ pub enum Op {
     CallEval(u32),
     /// function this array -> result
     CallSpread,
+    /// Call(n) in tail position: the caller's frame is left first when the callee is an
+    /// ECMAScript function (PrepareForTailCall, 15.10.3); the result is returned by the next op.
+    TailCall(u32),
+    /// CallEval(n) in tail position: a direct eval stays a call.
+    TailCallEval(u32),
+    /// CallSpread for a call whose callee is the name `eval` (a direct eval when it is %eval%).
+    CallEvalSpread,
     /// constructor arg1..argN -> result
     New(u32),
     /// constructor array -> result
@@ -270,7 +303,9 @@ pub enum Op {
     /// [F proto closure] -> [F proto]
     ClassStaticBlock,
     /// [F proto] -> [F]: runs the static fields and blocks.
-    ClassEnd,
+    /// The class's own name (its inner binding, initialized before the static elements run,
+    /// 15.7.14 step 27), or u32::MAX for none.
+    ClassEnd(u32),
     /// args -> this (super(...): Construct the parent, bind this, the fields)
     SuperCall(u32),
     /// array -> this
@@ -434,6 +469,10 @@ pub struct Code {
     /// The whole text the span is in ([[SourceText]] is `source[span]`), shared by every code
     /// compiled from it; None until attached (`compile::attach_source`).
     pub source: Option<std::sync::Arc<str>>,
+    /// B.3.2.2 / B.3.2.3: the block functions of a script or eval whose var binding its
+    /// instantiation did not make (a lexical one or the global object stood in the way): their
+    /// evaluation sets nothing. Written once, by the instantiation of the one run of this code.
+    pub annex_b_skipped: std::sync::Mutex<Vec<StrRef>>,
     /// Positions: (pc, source offset) at statement starts, for error messages.
     pub positions: Vec<(u32, u32)>,
     /// A class field's initializer ([[ClassFieldInitializerName]] is set): a direct eval in

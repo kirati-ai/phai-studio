@@ -115,6 +115,9 @@ pub enum ObjectKind {
     /// An arguments object (10.4.4). Unmapped (None): ordinary, but `Object.prototype.toString`
     /// names it. Mapped: its [[ParameterMap]], whose indices read and write the parameters.
     Arguments(Option<Box<ParameterMap>>),
+    /// A name's Reference resolved before an assignment's right side inside a `with`
+    /// (`Op::ResolveRef`): the environment record it resolved to. Never seen by scripts.
+    Reference(crate::runtime::gc::EnvRef),
     /// An Array exotic object (10.4.2): its "length" lives here, not among the properties.
     Array {
         length: u32,
@@ -254,6 +257,7 @@ impl ObjectData {
                 }
             }
             ObjectKind::Primitive(v) => v.trace(out),
+            ObjectKind::Reference(e) => out.push(e.0),
             ObjectKind::Arguments(Some(m)) => {
                 out.push(m.env.0);
                 for n in m.names.iter().flatten() {

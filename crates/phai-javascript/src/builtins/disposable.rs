@@ -33,6 +33,8 @@ pub enum How {
     Nothing,
     /// An async stack's use() of a value with only @@dispose: called, its result ignored.
     SyncInAsync,
+    /// `await using` of a value with @@asyncDispose: called, its result awaited.
+    UseAwait,
 }
 
 #[derive(Clone, Copy)]
@@ -49,11 +51,14 @@ pub struct DisposeData {
     pub disposed: bool,
     pub resources: Vec<Resource>,
     pub error: Option<Value>,
+    /// DisposeResources' needsAwait and hasAwaited, while a `using` scope's resources go.
+    pub needs_await: bool,
+    pub has_awaited: bool,
 }
 
 impl DisposeData {
     fn new(is_async: bool) -> Self {
-        DisposeData { is_async, disposed: false, resources: Vec::new(), error: None }
+        DisposeData { is_async, disposed: false, resources: Vec::new(), error: None, needs_await: false, has_awaited: false }
     }
 
     pub(crate) fn trace(&self, out: &mut Vec<Handle>) {
@@ -99,6 +104,107 @@ fn suppressed_error_ctor(agent: &mut Agent, _: Value, args: &[Value], nt: Option
     agent.define_property_or_throw(o, ke, crate::runtime::ops::PropertyDescriptor::data(arg(args, 0), true, false, true))?;
     agent.define_property_or_throw(o, ks, crate::runtime::ops::PropertyDescriptor::data(arg(args, 1), true, false, true))?;
     Ok(Value::Object(o))
+}
+
+// ---------------------------------------------------------------------------- `using` scopes
+
+/// The [[DisposeCapability]] of a scope with `using` declarations (NewDisposeCapability): an
+/// inner stack object the scope's code keeps in a slot of its operand stack.
+pub(crate) fn new_capability(agent: &mut Agent) -> ObjRef {
+    agent.new_object_of(None, ObjectKind::DisposableStack(Box::new(DisposeData::new(false))))
+}
+
+/// AddDisposableResource (`using` with the sync-dispose hint, `await using` with async-dispose):
+/// GetDisposeMethod and CreateDisposableResource, then onto the scope's stack.
+pub(crate) fn add_resource(agent: &mut Agent, cap: ObjRef, v: Value, is_async: bool) -> JsResult<()> {
+    let r = match v {
+        // `await using x = null` still awaits once at the scope's end (needsAwait).
+        Value::Undefined | Value::Null if is_async => Resource { value: Value::Undefined, method: Value::Undefined, how: How::Nothing },
+        Value::Undefined | Value::Null => return Ok(()),
+        Value::Object(vo) => {
+            let mut how = if is_async { How::UseAwait } else { How::Use };
+            let mut method = None;
+            if is_async {
+                let k = PropertyKey::Symbol(agent.symbols.async_dispose);
+                method = agent.get_method(vo, k, v)?;
+            }
+            if method.is_none() {
+                let k = PropertyKey::Symbol(agent.symbols.dispose);
+                method = agent.get_method(vo, k, v)?;
+                if is_async {
+                    how = How::SyncInAsync;
+                }
+            }
+            let Some(method) = method else {
+                return Err(agent.type_error("the resource has no Symbol.dispose method"));
+            };
+            Resource { value: v, method, how }
+        }
+        _ => return Err(agent.type_error("a disposable resource must be an object")),
+    };
+    data_of(agent, cap).resources.push(r);
+    Ok(())
+}
+
+/// What DisposeResources asks of the code after a step.
+pub(crate) enum DisposeStep {
+    /// Await this value, then go on (a rejection is the resource's error).
+    Await(Value),
+    Done,
+}
+
+/// DisposeResources (`using` scopes), up to the next Await: resources go in reverse order;
+/// an error thrown while another is pending becomes a SuppressedError over it. `pending` is
+/// the scope's completion as an error (None when it is not a throw).
+pub(crate) fn dispose_step(agent: &mut Agent, cap: ObjRef, pending: &mut Option<Value>) -> JsResult<DisposeStep> {
+    loop {
+        agent.native_step()?;
+        let d = data_of(agent, cap);
+        let Some(r) = d.resources.pop() else {
+            if d.needs_await && !d.has_awaited {
+                d.needs_await = false;
+                d.has_awaited = true;
+                return Ok(DisposeStep::Await(Value::Undefined));
+            }
+            return Ok(DisposeStep::Done);
+        };
+        match r.how {
+            How::Nothing => d.needs_await = true,
+            How::UseAwait | How::SyncInAsync => {
+                d.has_awaited = true;
+                match call_resource(agent, r) {
+                    Ok(v) => return Ok(DisposeStep::Await(if matches!(r.how, How::UseAwait) { v } else { Value::Undefined })),
+                    Err(e) if agent.vm.aborting => return Err(e),
+                    // The closure of GetDisposeMethod gives a rejected promise, awaited too.
+                    Err(e) if matches!(r.how, How::SyncInAsync) => {
+                        let p = agent.new_promise(None);
+                        agent.reject_promise(p, e);
+                        return Ok(DisposeStep::Await(Value::Object(p)));
+                    }
+                    Err(e) => *pending = Some(merge(agent, pending.take(), e)),
+                }
+            }
+            _ => {
+                if d.needs_await && !d.has_awaited {
+                    // A sync resource after an awaited null one: one Await first.
+                    d.needs_await = false;
+                    d.resources.push(r);
+                    return Ok(DisposeStep::Await(Value::Undefined));
+                }
+                if let Err(e) = call_resource(agent, r) {
+                    if agent.vm.aborting {
+                        return Err(e);
+                    }
+                    *pending = Some(merge(agent, pending.take(), e));
+                }
+            }
+        }
+    }
+}
+
+/// An awaited resource rejected: its reason joins the completion.
+pub(crate) fn merge_pending(agent: &mut Agent, pending: Option<Value>, e: Value) -> Value {
+    merge(agent, pending, e)
 }
 
 // ---------------------------------------------------------------------------- stacks
@@ -218,7 +324,7 @@ fn disposed(agent: &mut Agent, this: Value, is_async: bool) -> JsResult<Value> {
 /// Calls one resource's method (Dispose, 27.x): its result (to await, for an async stack).
 fn call_resource(agent: &mut Agent, r: Resource) -> JsResult<Value> {
     match r.how {
-        How::Use => agent.call(r.method, r.value, &[]),
+        How::Use | How::UseAwait => agent.call(r.method, r.value, &[]),
         How::Adopt => agent.call(r.method, Value::Undefined, &[r.value]),
         How::Defer => agent.call(r.method, Value::Undefined, &[]),
         How::Nothing => Ok(Value::Undefined),

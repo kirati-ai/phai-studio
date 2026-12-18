@@ -963,3 +963,118 @@ fn functions_show_their_source_text() {
         assert_eq!(run(src), want, "{src}");
     }
 }
+
+#[test]
+fn block_functions_in_sloppy_code_get_a_var() {
+    // Annex B.3.2: a function declared in a block is also a var of the function or script,
+    // set when the declaration is evaluated, unless a lexical name would clash.
+    let cases = [
+        ("(function () { var before = typeof f; { function f() { return 1; } } return before + ',' + f(); })()", "undefined,1"),
+        ("(function () { if (true) function f() { return 2; } return f(); })()", "2"),
+        ("(function () { { function f() { return 1; } } { function f() { return 2; } } return f(); })()", "2"),
+        // A clash with a let leaves the outer name alone; strict code has no var at all.
+        ("(function () { let f = 5; { function f() {} } return f; })()", "5"),
+        ("(function () { 'use strict'; { function f() {} } return typeof f; })()", "undefined"),
+        // Not over a parameter, nor `arguments`.
+        ("(function (f) { { function f() {} } return f; })(7)", "7"),
+        ("(function () { { function arguments() {} } return typeof arguments; })()", "object"),
+        ("{ function g262() { return 3; } } g262()", "3"),
+        ("eval('{ function h262() { return 4; } }'); h262()", "4"),
+        // A catch parameter does not stop an eval's var (B.3.4).
+        ("try { throw 1; } catch (e) { eval('var e = 2'); e }", "2"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn references_are_resolved_before_the_right_side() {
+    let cases = [
+        // In a `with`, the binding found first is the one written (13.15.2, 6.2.5.6).
+        ("var x = 0; var s = { get x() { delete this.x; return 2; } }; with (s) { x *= 3; } s.x + ',' + x", "6,0"),
+        ("var o = { y: 1 }; with (o) { var y = delete o.y; } o.y + ',' + y", "true,undefined"),
+        // A direct eval in the right side that adds a var does not move the target.
+        ("(function () { var x = 3; var r = (function () { x *= (eval('var x = 2;'), 4); return x; })(); return r + ',' + x; })()", "2,12"),
+        // Unscopables are asked once for x++.
+        ("var n = 0; var b = { x: 4, get [Symbol.unscopables]() { n++; return {}; } }; with (b) { x++; } n + ',' + b.x", "1,5"),
+        // A null base is a TypeError before the key's ToPropertyKey and the right side.
+        ("var r; try { var base = null; base[{ toString() { r = 'key'; } }] *= (r = 'rhs'); } catch (e) { r = (r || '') + e.constructor.name; } r", "TypeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn calls_eval_classes_and_finally() {
+    let cases = [
+        // `(a?.b)()` keeps a as this; a spread into a direct eval is still direct.
+        ("var a = { b() { return this.v; }, v: 42 }; (a?.b)() + ',' + (a?.b)?.()", "42,42"),
+        ("var n = null; try { (n?.b)(); 'no' } catch (e) { e.constructor.name }", "TypeError"),
+        ("(function () { var x = 'local'; eval(...['x = 1']); return x; })()", "1"),
+        // A static block sees its class (15.7.14 step 27).
+        ("var p; class C { static #v = 'p'; static { p = C.#v; } } p", "p"),
+        // With expressions in the parameters, `arguments` is the parameters' own.
+        ("var a; (function (x = a = arguments, y) { let arguments; })(undefined, 9); a[1]", "9"),
+        ("(function (p = eval('var arguments')) { let arguments; }); try { (function (p = eval('var arguments')) { let arguments; })(); 'no' } catch (e) { e.constructor.name }", "SyntaxError"),
+        // A finally that breaks gives its own completion value, or undefined.
+        ("eval('99; do { -99; try { 39 } finally { 42; break; -2 } } while (false);')", "42"),
+        ("eval('99; do { -99; try { 39 } finally { break; } } while (false);')", "undefined"),
+        ("eval('1; try { 2 } finally { 3 }')", "2"),
+        // `(fn) = function () {}` names nothing.
+        ("var fn; (fn) = function () {}; fn.name", ""),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn strict_tail_calls_run_in_constant_space() {
+    // 15.10: a call in tail position of strict code leaves its caller's frame first, so far
+    // more of them chain than frames are allowed (MAX_FRAMES is 10,000).
+    let cases = [
+        ("'use strict'; function f(n) { return n === 0 ? 'done' : f(n - 1); } f(20000)", "done"),
+        ("'use strict'; var g = n => n === 0 ? 1 : (0, g(n - 1)); g(20000)", "1"),
+        ("'use strict'; function h(n) { if (n === 0) return 2; try { throw 0; } catch (e) { return h(n - 1); } } h(20000)", "2"),
+        ("'use strict'; function k(n) { switch (n) { case 0: return 3; default: return n && k(n - 1); } } k(20000)", "3"),
+        // Not in tail position: inside a protected try block, or after a finally.
+        ("'use strict'; function t(n) { try { return n === 0 ? 0 : t(n - 1); } catch (e) { return e.constructor.name; } } t(20000)", "RangeError"),
+        // Sloppy code keeps its frames; the result still reaches the caller.
+        ("function s(n) { return n === 0 ? 4 : s(n - 1); } try { s(20000) } catch (e) { e.constructor.name }", "RangeError"),
+        ("'use strict'; function m(o) { return o.v(); } m({ v() { return this === undefined ? 'u' : 'o'; } })", "o"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}
+
+#[test]
+fn scripts_parse_within_the_hosts_stack() {
+    // 32 nested functions (S13.2.1_A1_T1) parse within the stack the agent allows by default;
+    // the parser's budget for a script comes from VmState::max_stack_bytes, as an eval's does.
+    let src = format!("var x; {}x = 32;{}x", "(function(){".repeat(32), "})();".repeat(32));
+    assert_eq!(run(&src), "32");
+}
+
+#[test]
+fn using_declarations_dispose_at_scope_end() {
+    // Explicit Resource Management: resources are disposed in reverse order when their scope
+    // ends, however it ends; errors pile up as SuppressedErrors.
+    let cases = [
+        ("var log = []; function r(n) { return { [Symbol.dispose]() { log.push(n); } }; } { using a = r(1), b = r(2); log.push(0); } log.join()", "0,2,1"),
+        ("var log = []; function r(n) { return { [Symbol.dispose]() { log.push(n); } }; } (function () { using a = r(1); return log.push('ret'); })(); log.join()", "ret,1"),
+        ("var log = []; function r(n) { return { [Symbol.dispose]() { log.push(n); } }; } for (using x of [r(1), r(2)]) { log.push('b'); if (log.length > 2) break; } log.join()", "b,1,b,2"),
+        ("var log = []; function r(n) { return { [Symbol.dispose]() { log.push(n); } }; } for (using x = r(1); ;) { log.push('i'); break; } log.join()", "i,1"),
+        ("var log = []; function r(n) { return { [Symbol.dispose]() { log.push(n); } }; } switch (1) { case 1: { using a = r(1); log.push('c'); } } log.join()", "c,1"),
+        ("{ using n = null, u = undefined; } 'ok'", "ok"),
+        ("try { using a = 1; } catch (e) { e.constructor.name }", "TypeError"),
+        ("try { using a = {}; } catch (e) { e.constructor.name }", "TypeError"),
+        ("var e1 = new Error('1'), e2 = new Error('2'), e3 = new Error('3'); try { using a = { [Symbol.dispose]() { throw e1; } }; using b = { [Symbol.dispose]() { throw e2; } }; throw e3; } catch (e) { [e.error === e1, e.suppressed.error === e2, e.suppressed.suppressed === e3].join() }", "true,true,true"),
+        ("try { for (using i = null; i === null; i = {}) {} } catch (e) { e.constructor.name }", "TypeError"),
+    ];
+    for (src, want) in cases {
+        assert_eq!(run(src), want, "{src}");
+    }
+}

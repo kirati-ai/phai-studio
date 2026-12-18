@@ -82,6 +82,86 @@ pub struct Builder<'h> {
     /// The body of an async generator: `yield` and `return` await their operands (15.5.5, 14.10.1).
     pub(crate) async_generator: bool,
     pub(crate) templates: Vec<Vec<(Option<u32>, u32)>>,
+    /// B.3.2: the block functions (by where their source starts) whose evaluation also sets
+    /// their var binding.
+    pub(crate) annex_b: Vec<u32>,
+    /// A direct eval was compiled here.
+    pub(crate) saw_eval: bool,
+    /// Calls may be tail calls here: strict code of a function that is not async, a generator
+    /// or a class constructor (15.10.1 IsInTailPosition).
+    pub(crate) tail_calls: bool,
+    /// Inside a protected try block or a for-in/of body, where no call is in tail position.
+    pub(crate) no_tail: u32,
+    /// The scopes with `using` declarations being compiled: the stack slot of each one's
+    /// [[DisposeCapability]] and whether it awaits.
+    pub(crate) dispose_slots: Vec<u32>,
+}
+
+/// B.3.2 for a sloppy body: which block functions also get a var binding (`b.annex_b`), and
+/// their names (`decls.annex_b_functions`, for the instantiation).
+fn annex_b(b: &mut Builder, decls: &mut Decls, body: &[Stmt], params: &Params) {
+    if b.strict {
+        return;
+    }
+    let mut lex = Vec::new();
+    lexical_decls(body, true, &mut lex);
+    let mut top: Vec<&str> = Vec::new();
+    for l in &lex {
+        match l {
+            LexDecl::Var { names, .. } => top.extend(names.iter().map(|i| &*i.name)),
+            LexDecl::Class(id) => top.push(&id.name),
+            LexDecl::Function(_) => {}
+        }
+    }
+    let mut pnames = Vec::new();
+    for p in &params.items {
+        p.bound_names(&mut pnames);
+    }
+    if let Some(r) = &params.rest {
+        r.bound_names(&mut pnames);
+    }
+    let pnames: Vec<&str> = pnames.iter().map(|i| &*i.name).collect();
+    let function_code = !matches!(b.kind, CodeKind::Script | CodeKind::Eval);
+    for f in super::names::annex_b_functions(body, &top, &pnames) {
+        // In a function, one named "arguments" leaves the arguments object alone.
+        if function_code && &*f.id.as_ref().expect("a declaration has a name").name == "arguments" {
+            continue;
+        }
+        b.annex_b.push(f.span.start);
+        let n = b.heap.intern_str(&f.id.as_ref().expect("a declaration has a name").name);
+        if !decls.annex_b_functions.contains(&n) {
+            decls.annex_b_functions.push(n);
+        }
+    }
+}
+
+thread_local! {
+    /// How many `with` statements the code being compiled is inside (nested functions are
+    /// compiled within them, so they see it too).
+    static WITH_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the code being compiled may resolve names through a `with` object: an assignment
+/// then keeps the reference it resolved before its right side (6.2.5.6), as a binding there
+/// can be deleted or added meanwhile.
+pub(crate) fn in_with() -> bool {
+    WITH_DEPTH.with(|d| d.get() > 0)
+}
+
+/// Marks the compilation inside a `with` while it lives.
+pub(crate) struct WithScope;
+
+impl WithScope {
+    pub(crate) fn enter() -> WithScope {
+        WITH_DEPTH.with(|d| d.set(d.get() + 1));
+        WithScope
+    }
+}
+
+impl Drop for WithScope {
+    fn drop(&mut self) {
+        WITH_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
 }
 
 /// The most stack the compiler uses before it refuses the code as nested too deeply.
@@ -114,6 +194,11 @@ impl<'h> Builder<'h> {
             stack_base: stack_addr(),
             async_generator: false,
             templates: Vec::new(),
+            annex_b: Vec::new(),
+            saw_eval: false,
+            tail_calls: false,
+            no_tail: 0,
+            dispose_slots: Vec::new(),
         }
     }
 
@@ -223,6 +308,7 @@ impl<'h> Builder<'h> {
             length,
             span,
             source: None,
+            annex_b_skipped: std::sync::Mutex::new(Vec::new()),
             positions: self.positions,
             field_init: false,
             templates: self.templates,
@@ -275,6 +361,18 @@ impl<'h> Builder<'h> {
         Ok(true)
     }
 
+    /// An if-clause: a FunctionDeclaration there is as if in a block of its own (B.3.3).
+    fn clause(&mut self, s: &Stmt) -> CResult<()> {
+        if matches!(s.kind, StmtKind::Function(_)) {
+            let one = std::slice::from_ref(s);
+            let pushed = self.enter_block(one)?;
+            self.statements(one)?;
+            self.leave_block(pushed);
+            return Ok(());
+        }
+        self.statement(s)
+    }
+
     pub(crate) fn leave_block(&mut self, pushed: bool) {
         if pushed {
             self.emit(Op::PopScope);
@@ -316,16 +414,20 @@ impl<'h> Builder<'h> {
             StmtKind::Block(body) => {
                 self.labelled_block(labels, |b| {
                     let pushed = b.enter_block(body)?;
-                    b.statements(body)?;
+                    b.statements_disposing(body)?;
                     b.leave_block(pushed);
                     Ok(())
                 })?;
             }
             StmtKind::Var(d) => self.var_decl(d)?,
             StmtKind::Function(f) => {
-                // Hoisted: made at the scope's start. B.3.2.1 (a block function's var binding in
-                // sloppy code) is step 5 of docs/j2.md.
-                let _ = f;
+                // Hoisted: made at the scope's start. In a block of sloppy code its evaluation
+                // also sets the var binding of its name to the block's (B.3.2.1 to B.3.2.3).
+                if self.annex_b.contains(&f.span.start) {
+                    let c = self.name_const(&f.id.as_ref().expect("a declaration has a name").name);
+                    self.emit(Op::GetName(c));
+                    self.emit(Op::AnnexBCopy(c));
+                }
             }
             StmtKind::Class(c) => {
                 self.class_def(c, None)?;
@@ -340,11 +442,11 @@ impl<'h> Builder<'h> {
                 self.labelled_block(labels, |b| {
                     b.expr(test)?;
                     let else_jump = b.emit_jump(Op::JumpIfFalse(0));
-                    b.statement(cons)?;
+                    b.clause(cons)?;
                     if let Some(alt) = alt {
                         let end = b.emit_jump(Op::Jump(0));
                         b.patch(else_jump);
-                        b.statement(alt)?;
+                        b.clause(alt)?;
                         b.patch(end);
                     } else {
                         b.patch(else_jump);
@@ -385,7 +487,11 @@ impl<'h> Builder<'h> {
             StmtKind::Return(arg) => {
                 match arg {
                     Some(e) => {
-                        self.expr(e)?;
+                        if self.tail_position() {
+                            self.tail_expr(e)?;
+                        } else {
+                            self.expr(e)?;
+                        }
                         if self.async_generator {
                             self.emit_await();
                         }
@@ -438,7 +544,10 @@ impl<'h> Builder<'h> {
                     self.emit(Op::Undefined);
                     self.emit(Op::SetCompletion);
                 }
-                self.labelled_block(labels, |b| b.statement(body))?;
+                {
+                    let _with = WithScope::enter();
+                    self.labelled_block(labels, |b| b.statement(body))?;
+                }
                 self.emit(Op::PopScope);
                 self.scopes -= 1;
             }
@@ -674,7 +783,21 @@ impl<'h> Builder<'h> {
                         }
                     }
                 }
-                VarKind::Using | VarKind::AwaitUsing => return unsupported("using declarations (จ6)"),
+                VarKind::Using | VarKind::AwaitUsing => {
+                    // InitializeBinding with a dispose hint: the resource is added first, then
+                    // the binding initialized (9.1.1.1.4).
+                    let Some(&slot) = self.dispose_slots.last() else {
+                        return unsupported("a using declaration outside a scope that disposes");
+                    };
+                    let Some(init) = &dec.init else { return unsupported("a using declaration without a value") };
+                    match &dec.target.kind {
+                        PatKind::Ident(id) => self.named_expr(init, &id.name)?,
+                        _ => self.expr(init)?,
+                    }
+                    self.emit(Op::Dup);
+                    self.emit(Op::AddDisposable { slot, is_async: d.kind == VarKind::AwaitUsing });
+                    self.bind_pattern(&dec.target, true)?;
+                }
             }
         }
         Ok(())
@@ -684,6 +807,15 @@ impl<'h> Builder<'h> {
     /// plain name: NamedEvaluation) and binds it.
     fn initialize_target(&mut self, target: &Pattern, init: &Expr, lexical: bool) -> CResult<()> {
         if let PatKind::Ident(id) = &target.kind {
+            if !lexical && in_with() {
+                // `var x = e` inside a `with`: x is resolved before e (14.3.2.1).
+                let c = self.name_const(&id.name);
+                self.emit(Op::ResolveRef(c));
+                self.named_expr(init, &id.name)?;
+                self.emit(Op::PutRef(c));
+                self.emit(Op::Pop);
+                return Ok(());
+            }
             self.named_expr(init, &id.name)?;
         } else {
             self.expr(init)?;
@@ -719,11 +851,42 @@ impl<'h> Builder<'h> {
                 }
                 for n in &names {
                     let c = self.name_const(&n.name);
-                    self.emit(if d.kind == VarKind::Const { Op::DeclareConst(c) } else { Op::DeclareLet(c) });
+                    // `using` and `await using` bindings are immutable, as const.
+                    self.emit(if d.kind != VarKind::Let { Op::DeclareConst(c) } else { Op::DeclareLet(c) });
                 }
                 per_iteration = d.kind == VarKind::Let;
             }
         }
+        // `for (using x = ...; ...)`: the loop's scope disposes when the loop ends.
+        let using = match init {
+            Some(ForInit::Var(d)) => match d.kind {
+                VarKind::Using => Some(false),
+                VarKind::AwaitUsing => Some(true),
+                _ => None,
+            },
+            _ => None,
+        };
+        let r = match using {
+            Some(is_async) => self.disposal_region(is_async, |b| b.for_rest(labels, init, test, update, body, per_iteration)),
+            None => self.for_rest(labels, init, test, update, body, per_iteration),
+        };
+        r?;
+        if pushed {
+            self.emit(Op::PopScope);
+            self.scopes -= 1;
+        }
+        Ok(())
+    }
+
+    fn for_rest(
+        &mut self,
+        labels: Vec<Box<str>>,
+        init: &Option<ForInit>,
+        test: &Option<Box<Expr>>,
+        update: &Option<Box<Expr>>,
+        body: &Stmt,
+        per_iteration: bool,
+    ) -> CResult<()> {
         match init {
             Some(ForInit::Var(d)) => self.var_decl(d)?,
             Some(ForInit::Expr(e)) => {
@@ -761,15 +924,141 @@ impl<'h> Builder<'h> {
             self.patch(e);
         }
         self.pop_ctl();
-        if pushed {
-            self.emit(Op::PopScope);
-            self.scopes -= 1;
-        }
         Ok(())
     }
 
     /// for-in and for-of (14.7.5): the head, then a loop over the keys or the iterator.
+    /// The entry of a finally (after its PushNormal): the finally's context ends, and the ways
+    /// in that waited for it (breaks, continues, returns, inner finallys' routes) are patched.
+    fn finally_entry(&mut self, entry: u32) {
+        let ctl = self.ctl.pop().unwrap();
+        if let CtlKind::Finally { entry_patches, .. } = ctl.kind {
+            for p in entry_patches {
+                match p {
+                    // A return route of an inner finally: table encoded as usize::MAX - t.
+                    Patch::Route(t, 0) if t > usize::MAX / 2 => {
+                        let inner = usize::MAX - t;
+                        if let Some(Route::Outer { finally_pc, .. }) = &mut self.routes[inner].ret {
+                            *finally_pc = entry;
+                        }
+                    }
+                    p => self.patch_to(p, entry),
+                }
+            }
+        }
+    }
+
+    /// A scope whose statement list has `using` declarations (Explicit Resource Management):
+    /// its code runs as a try block whose finally is DisposeResources of the scope's
+    /// [[DisposeCapability]], kept in a stack slot under it, however the scope ends (normally,
+    /// break, continue, return or throw); the completion the finally ends with is the scope's.
+    /// `is_async` when one is `await using`: each awaited disposal is an Await, a rejection the
+    /// resource's error.
+    pub(crate) fn disposal_region(&mut self, is_async: bool, body: impl FnOnce(&mut Self) -> CResult<()>) -> CResult<()> {
+        self.disposal_region_with(is_async, false, body)
+    }
+
+    /// The same, entered with one value on the stack that `body` takes (a for-of's key): the
+    /// capability goes under it.
+    pub(crate) fn disposal_region_under(&mut self, is_async: bool, body: impl FnOnce(&mut Self) -> CResult<()>) -> CResult<()> {
+        self.disposal_region_with(is_async, true, body)
+    }
+
+    fn disposal_region_with(&mut self, is_async: bool, under: bool, body: impl FnOnce(&mut Self) -> CResult<()>) -> CResult<()> {
+        self.emit(Op::NewDisposeCap);
+        if under {
+            self.emit(Op::Swap);
+        }
+        let slot = self.stack;
+        self.stack += 1;
+        let start_scopes = self.scopes;
+        let start_stack = self.stack;
+        self.routes.push(FinallyRoutes::default());
+        let table = self.routes.len() - 1;
+        self.ctl.push(Ctl {
+            kind: CtlKind::Finally { table, entry_patches: Vec::new() },
+            labels: Vec::new(),
+            breakable: false,
+            break_patches: Vec::new(),
+            scopes: start_scopes,
+            stack: start_stack,
+        });
+        self.dispose_slots.push(slot);
+        let try_start = self.pc();
+        let r = body(self);
+        self.dispose_slots.pop();
+        r?;
+        let protected_end = self.pc();
+        self.emit(Op::PushNormal);
+        let entry = self.pc();
+        self.handlers.push(Handler {
+            start: try_start,
+            end: protected_end,
+            handler: entry,
+            stack: start_stack,
+            scopes: start_scopes,
+            finally: true,
+        });
+        self.finally_entry(entry);
+        // The completion pair is on the stack.
+        self.stack += 2;
+        if is_async {
+            let top = self.pc();
+            self.emit(Op::DisposeStep { slot, is_async: true });
+            let done = self.emit_jump(Op::JumpIfFalse(0));
+            let await_start = self.pc();
+            self.emit_await();
+            let await_end = self.pc();
+            self.emit(Op::Pop);
+            self.emit(Op::Jump(top));
+            // A rejected disposal: its reason joins the completion, and the rest go on.
+            let caught = self.pc();
+            self.handlers.push(Handler {
+                start: await_start,
+                end: await_end,
+                handler: caught,
+                stack: self.stack,
+                scopes: self.scopes,
+                finally: false,
+            });
+            self.emit(Op::DisposeMerge);
+            self.emit(Op::Jump(top));
+            self.patch(done);
+        } else {
+            self.emit(Op::DisposeStep { slot, is_async: false });
+        }
+        self.stack -= 2;
+        self.emit(Op::EndFinally(table as u32));
+        self.emit(Op::Pop);
+        self.stack -= 1;
+        Ok(())
+    }
+
+    /// Statements, as a scope that disposes when they declare `using`.
+    pub(crate) fn statements_disposing(&mut self, list: &[Stmt]) -> CResult<()> {
+        match using_in(list) {
+            Some(is_async) => self.disposal_region(is_async, |b| b.statements(list)),
+            None => self.statements(list),
+        }
+    }
+
+    /// Whether a `return` here is in tail position (15.10.2): no finally waits for it and no
+    /// handler or iterator is left behind.
+    pub(crate) fn tail_position(&self) -> bool {
+        self.tail_calls
+            && self.no_tail == 0
+            && !self.ctl.iter().any(|c| matches!(c.kind, CtlKind::Finally { .. }))
+    }
+
+    /// A for-in/of body holds an iterator to close: no call in it is a tail call.
     fn for_in(&mut self, labels: Vec<Box<str>>, left: &ForHead, right: &Expr, body: &Stmt, of: bool, is_await: bool) -> CResult<()> {
+        self.no_tail += 1;
+        let r = self.for_in_inner(labels, left, right, body, of, is_await);
+        self.no_tail -= 1;
+        r
+    }
+
+    fn for_in_inner(&mut self, labels: Vec<Box<str>>, left: &ForHead, right: &Expr, body: &Stmt, of: bool, is_await: bool) -> CResult<()> {
         // ForIn/OfHeadEvaluation (14.7.5.6): the right side sees the left's names in their TDZ.
         let lexical_names: Vec<(Box<str>, bool)> = match left {
             ForHead::Var(d) if d.kind != VarKind::Var => {
@@ -828,11 +1117,36 @@ impl<'h> Builder<'h> {
                 self.emit(if *is_const { Op::DeclareConst(c) } else { Op::DeclareLet(c) });
             }
         }
-        match left {
-            ForHead::Var(d) => self.bind_pattern(&d.decls[0].target, d.kind != VarKind::Var)?,
-            ForHead::Pattern(p) => self.assign_to_pattern(p)?,
+        let using = match left {
+            ForHead::Var(d) => match d.kind {
+                VarKind::Using => Some(false),
+                VarKind::AwaitUsing => Some(true),
+                _ => None,
+            },
+            _ => None,
+        };
+        match using {
+            // `for (using x of ...)`: each iteration's value is disposed when the iteration
+            // ends (14.7.5.7 step j).
+            Some(is_async) => {
+                // The key is under the capability: bring it above.
+                self.disposal_region_under(is_async, |b| {
+                    let ForHead::Var(d) = left else { unreachable!() };
+                    let slot = *b.dispose_slots.last().unwrap();
+                    b.emit(Op::Dup);
+                    b.emit(Op::AddDisposable { slot, is_async });
+                    b.bind_pattern(&d.decls[0].target, true)?;
+                    b.statement(body)
+                })?;
+            }
+            None => {
+                match left {
+                    ForHead::Var(d) => self.bind_pattern(&d.decls[0].target, d.kind != VarKind::Var)?,
+                    ForHead::Pattern(p) => self.assign_to_pattern(p)?,
+                }
+                self.statement(body)?;
+            }
         }
-        self.statement(body)?;
         if !lexical_names.is_empty() {
             self.emit(Op::PopScope);
             self.scopes -= 1;
@@ -871,9 +1185,17 @@ impl<'h> Builder<'h> {
             self.emit(Op::Undefined);
             self.emit(Op::SetCompletion);
         }
-        // The case block is one scope.
+        // The case block is one scope (a `using` declaration directly in a case clause is a
+        // SyntaxError: there is nothing to dispose here).
         let all: Vec<Stmt> = cases.iter().flat_map(|c| c.body.iter().cloned()).collect();
-        let pushed = self.enter_block(&all)?;
+        self.case_block(labels, cases, &all)?;
+        self.emit(Op::Pop);
+        self.stack -= 1;
+        Ok(())
+    }
+
+    fn case_block(&mut self, labels: Vec<Box<str>>, cases: &[SwitchCase], all: &[Stmt]) -> CResult<()> {
+        let pushed = self.enter_block(all)?;
         self.ctl.push(Ctl {
             kind: CtlKind::Break,
             labels,
@@ -922,8 +1244,6 @@ impl<'h> Builder<'h> {
         if pushed {
             self.scopes -= 1;
         }
-        self.emit(Op::Pop);
-        self.stack -= 1;
         Ok(())
     }
 
@@ -967,7 +1287,11 @@ impl<'h> Builder<'h> {
         };
         let try_start = self.pc();
         let pushed = self.enter_block(block)?;
-        self.statements(block)?;
+        // The protected block: a throw from a call in it is caught here.
+        self.no_tail += 1;
+        let r = self.statements_disposing(block);
+        self.no_tail -= 1;
+        r?;
         self.leave_block(pushed);
         let try_end = self.pc();
         let mut to_finally = Vec::new();
@@ -983,7 +1307,8 @@ impl<'h> Builder<'h> {
                 finally: false,
             });
             // The exception is on the stack: bind it in the catch's scope.
-            self.emit(Op::PushScope);
+            let plain = matches!(&h.param, Some(p) if matches!(p.kind, PatKind::Ident(_)));
+            self.emit(if plain { Op::PushCatchScope } else { Op::PushScope });
             self.scopes += 1;
             match &h.param {
                 Some(p) => {
@@ -1000,7 +1325,7 @@ impl<'h> Builder<'h> {
                 }
             }
             let pushed = self.enter_block(&h.body)?;
-            self.statements(&h.body)?;
+            self.statements_disposing(&h.body)?;
             self.leave_block(pushed);
             self.emit(Op::PopScope);
             self.scopes -= 1;
@@ -1026,35 +1351,24 @@ impl<'h> Builder<'h> {
                 scopes: start_scopes,
                 finally: true,
             });
-            let ctl = self.ctl.pop().unwrap();
-            if let CtlKind::Finally { entry_patches, .. } = ctl.kind {
-                for p in entry_patches {
-                    match p {
-                        // A return route of an inner finally: table encoded as usize::MAX - t.
-                        Patch::Route(t, 0) if t > usize::MAX / 2 => {
-                            let inner = usize::MAX - t;
-                            if let Some(Route::Outer { finally_pc, .. }) = &mut self.routes[inner].ret {
-                                *finally_pc = entry;
-                            }
-                        }
-                        p => self.patch_to(p, entry),
-                    }
-                }
-            }
-            // In the finally: the completion pair is on the stack; the completion value of
-            // the try is kept (UpdateEmpty: a normal finally does not change it).
+            self.finally_entry(entry);
+            // In the finally: the completion pair is on the stack. A finally that ends normally
+            // keeps the try's completion value; one that breaks or continues out gives its own,
+            // undefined when it has none (14.15.3: UpdateEmpty(F, undefined)).
             self.stack += 2;
-            let saved_completion = self.completion;
             if self.completion {
-                // A finally's own expression statements do not become the try's value.
-                self.completion = false;
+                self.emit(Op::GetCompletion);
+                self.stack += 1;
+                self.emit(Op::Undefined);
+                self.emit(Op::SetCompletion);
                 let pushed = self.enter_block(f)?;
-                self.statements(f)?;
+                self.statements_disposing(f)?;
                 self.leave_block(pushed);
-                self.completion = saved_completion;
+                self.emit(Op::SetCompletion);
+                self.stack -= 1;
             } else {
                 let pushed = self.enter_block(f)?;
-                self.statements(f)?;
+                self.statements_disposing(f)?;
                 self.leave_block(pushed);
             }
             self.stack -= 2;
@@ -1123,10 +1437,13 @@ fn function_decls(heap: &mut Heap, params: &Params, body: &[Stmt], arrow: bool) 
             LexDecl::Function(_) => {}
         }
     }
-    let _ = functions;
-    // `arguments` is needed unless an arrow, or a parameter or lexical name or function is "arguments".
+    // `arguments` is needed unless an arrow or a parameter is "arguments", or (with no
+    // expressions in the parameters, whose scope is then the body's) a lexical name or a
+    // function of the body is (10.2.11 steps 15-18).
     let args = heap.intern_str("arguments");
-    d.needs_arguments = !arrow && !d.params.contains(&args) && !d.lexicals.iter().any(|l| l.0 == args);
+    let in_body = d.lexicals.iter().any(|l| l.0 == args)
+        || functions.iter().any(|f| f.id.as_ref().is_some_and(|i| &*i.name == "arguments"));
+    d.needs_arguments = !arrow && !d.params.contains(&args) && (d.has_parameter_expressions || !in_body);
     d
 }
 
@@ -1136,16 +1453,29 @@ pub fn compile_function(heap: &mut Heap, f: &Function, kind: CodeKind, given_nam
 }
 
 fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name: Option<&str>, base: usize) -> CResult<Code> {
+    let (code, saw_eval) = compile_function_once(heap, f, kind, given_name, base)?;
+    // A direct eval in sloppy code may add a var between an assignment's reference and its
+    // right side (`x *= (eval("var x"), 4)`): compiled again keeping the references.
+    if saw_eval && !code.strict && !in_with() {
+        let _keep = WithScope::enter();
+        return Ok(compile_function_once(heap, f, kind, given_name, base)?.0);
+    }
+    Ok(code)
+}
+
+fn compile_function_once(heap: &mut Heap, f: &Function, kind: CodeKind, given_name: Option<&str>, base: usize) -> CResult<(Code, bool)> {
     let mut decls = function_decls(heap, &f.params, &f.body, false);
     let mut b = Builder::new(heap, kind, f.strict);
     b.stack_base = base;
     b.async_generator = f.is_async && f.is_generator;
+    b.tail_calls = f.strict && !f.is_async && !f.is_generator && matches!(kind, CodeKind::Normal | CodeKind::Method);
     b.guard()?;
     if f.is_async && !f.is_generator {
         // EvaluateAsyncFunctionBody (15.8.4): the promise comes first, so an error in the
         // parameters rejects it.
         b.emit(Op::AsyncStart);
     }
+    annex_b(&mut b, &mut decls, &f.body, &f.params);
     b.parameters(&f.params)?;
     b.emit(Op::BodyStart);
     if f.is_generator {
@@ -1161,13 +1491,14 @@ fn compile_function_at(heap: &mut Heap, f: &Function, kind: CodeKind, given_name
         decls.functions.retain(|x| x.0 != n);
         decls.functions.push((n, idx));
     }
-    b.statements(&f.body)?;
+    b.statements_disposing(&f.body)?;
     b.emit(Op::Undefined);
     b.emit(Op::Return);
     let name = f.id.as_ref().map(|i| i.name.to_string()).or(given_name.map(|n| n.to_string()));
     let name = name.map(|n| b.name_ref(&n));
     let length = expected_argument_count(&f.params);
-    Ok(b.finish(decls, name, length, f.span, f.is_async, f.is_generator))
+    let saw_eval = b.saw_eval;
+    Ok((b.finish(decls, name, length, f.span, f.is_async, f.is_generator), saw_eval))
 }
 
 /// Compiles an arrow function.
@@ -1196,13 +1527,18 @@ pub fn compile_arrow(heap: &mut Heap, a: &Arrow, given_name: Option<&str>, base:
         decls.functions.retain(|x| x.0 != n);
         decls.functions.push((n, idx));
     }
+    b.tail_calls = a.strict && !a.is_async;
     match &a.body {
         ArrowBody::Expr(e) => {
-            b.expr(e)?;
+            if b.tail_calls {
+                b.tail_expr(e)?;
+            } else {
+                b.expr(e)?;
+            }
             b.emit(Op::Return);
         }
         ArrowBody::Block(stmts) => {
-            b.statements(stmts)?;
+            b.statements_disposing(stmts)?;
             b.emit(Op::Undefined);
             b.emit(Op::Return);
         }
@@ -1328,6 +1664,9 @@ fn compile_top_with(heap: &mut Heap, program: &Program, kind: CodeKind, left: us
         }
     }
     let mut b = Builder::new(heap, kind, program.strict);
+    if matches!(kind, CodeKind::Script | CodeKind::Eval) {
+        annex_b(&mut b, &mut decls, &program.body, &Params::default());
+    }
     // The stack grows down: a base above here leaves `left` bytes before the guard stops.
     b.stack_base = stack_addr() + MAX_COMPILE_STACK.saturating_sub(left);
     if tla {
@@ -1342,7 +1681,12 @@ fn compile_top_with(heap: &mut Heap, program: &Program, kind: CodeKind, left: us
         decls.functions.retain(|x| x.0 != n);
         decls.functions.push((n, idx));
     }
-    b.statements(&program.body)?;
+    if kind == CodeKind::Module {
+        // A module's `using` declarations are disposed when its body ends (16.2.1.6.5).
+        b.statements_disposing(&program.body)?;
+    } else {
+        b.statements(&program.body)?;
+    }
     b.emit(Op::ReturnCompletion);
     Ok(b.finish(decls, None, 0, program.span, tla, false))
 }
@@ -1392,4 +1736,20 @@ pub(crate) fn compile_field_init(heap: &mut Heap, value: &Expr, name: Option<&st
     let mut code = b.finish(decls, None, 0, span, false, false);
     code.field_init = true;
     Ok(code)
+}
+
+/// Whether a statement list declares `using` itself (not in nested blocks): Some(true) when one
+/// of them is `await using`.
+pub(crate) fn using_in(list: &[Stmt]) -> Option<bool> {
+    let mut found = None;
+    for s in list {
+        if let StmtKind::Var(d) = &s.kind {
+            match d.kind {
+                VarKind::Using => found = Some(found.unwrap_or(false)),
+                VarKind::AwaitUsing => found = Some(true),
+                _ => {}
+            }
+        }
+    }
+    found
 }

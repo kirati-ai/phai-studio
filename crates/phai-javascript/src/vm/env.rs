@@ -52,6 +52,9 @@ pub struct EnvData {
     pub outer: Option<EnvRef>,
     pub kind: EnvKind,
     pub bindings: HashMap<StrRef, Binding>,
+    /// The record of a catch clause whose parameter is a plain name: an eval's var may pass it
+    /// (B.3.4).
+    pub catch: bool,
 }
 
 impl EnvData {
@@ -96,7 +99,7 @@ impl EnvData {
 
 impl Heap {
     pub fn alloc_env(&mut self, outer: Option<EnvRef>, kind: EnvKind) -> EnvRef {
-        EnvRef(self.alloc(Cell::Env(EnvData { outer, kind, bindings: HashMap::new() })))
+        EnvRef(self.alloc(Cell::Env(EnvData { outer, kind, bindings: HashMap::new(), catch: false })))
     }
 
     pub fn env(&self, e: EnvRef) -> &EnvData {

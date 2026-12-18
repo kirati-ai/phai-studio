@@ -197,6 +197,8 @@ fn run_mode(test262: &Path, file: &Path, src: &str, meta: &Meta, strict: bool, h
     let key = normalize(file).to_string_lossy().replace('\\', "/");
     agent.set_module_host(Box::new(FileHost { base: file.parent().map(|p| p.to_path_buf()).unwrap_or_default() }));
     agent.vm.step_budget = Some(STEP_BUDGET);
+    // The runner's threads have 64 MiB of stack (run_all): the engine may use 16 of them.
+    agent.vm.max_stack_bytes = 16 << 20;
     PRINTED.with(|p| p.borrow_mut().clear());
     let is_async = meta.flags.iter().any(|f| f == "async");
     if !meta.flags.iter().any(|f| f == "raw") {

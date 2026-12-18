@@ -264,10 +264,17 @@ impl Agent {
 
     // ------------------------------------------------------------------ scripts
 
+    /// What is left of the stack the host allows (`VmState::max_stack_bytes`): the most the
+    /// parser may use for a script, a module or an eval's code.
+    pub(crate) fn stack_left(&self) -> usize {
+        let used = if self.vm.stack_base == 0 { 0 } else { super::compile::stack_addr().abs_diff(self.vm.stack_base) };
+        self.vm.max_stack_bytes.saturating_sub(used).max(16 * 1024)
+    }
+
     /// ParseScript + ScriptEvaluation (16.1.5, 16.1.6).
     pub fn eval_script(&mut self, source: &str) -> Result<Value, ScriptError> {
-        let program = crate::parse_script(source, &crate::ParseOptions { annex_b: true, ..Default::default() })
-            .map_err(ScriptError::Syntax)?;
+        let opts = crate::ParseOptions { annex_b: true, max_stack_bytes: self.stack_left(), ..Default::default() };
+        let program = crate::parse_script(source, &opts).map_err(ScriptError::Syntax)?;
         let mut code = super::compile::compile_script(&mut self.heap, &program).map_err(|u| ScriptError::Unsupported(u.0))?;
         super::compile::attach_source(&mut code, &Arc::from(source));
         self.run_script(Arc::new(code))
@@ -340,13 +347,12 @@ impl Agent {
             _ => unreachable!(),
         };
         let global = self.vm.realm.global_object;
-        let is_var_name = |agent: &Agent, n: StrRef| match &agent.heap.env(env).kind {
-            EnvKind::Global { var_names, .. } => var_names.contains(&n),
-            _ => false,
-        };
         for &(n, _) in &d.lexicals {
             let text = self.heap.to_rust_string(n);
-            if is_var_name(self, n) || self.heap.env(env).bindings.contains_key(&n) {
+            // [[VarNames]] is gone from the global record (ES2024): a var that eval made is a
+            // configurable property, which a later script's lexical declaration may shadow; only a
+            // non-configurable one (HasRestrictedGlobalProperty, below) stops it.
+            if self.heap.env(env).bindings.contains_key(&n) {
                 return Err(self.syntax_error(&format!("Identifier '{text}' has already been declared")));
             }
             // HasRestrictedGlobalProperty
@@ -393,6 +399,26 @@ impl Agent {
             }
             declared_vars.push(n);
         }
+        // B.3.2.2: a block function's name gets a global var binding unless a lexical one of the
+        // global has it or the global object refuses it; then its evaluation sets nothing.
+        let mut skipped = Vec::new();
+        for &n in &d.annex_b_functions {
+            if declared_functions.iter().any(|f| f.0 == n) || declared_vars.contains(&n) {
+                continue;
+            }
+            let lexical = self.heap.env(env).bindings.contains_key(&n) || d.lexicals.iter().any(|l| l.0 == n);
+            let key = PropertyKey::String(n);
+            let definable = !lexical && (self.get_own_property(global, key)?.is_some() || self.is_extensible(global)?);
+            if definable {
+                if !self.has_own_property(global, key)? {
+                    self.define_property_or_throw(global, key, PropertyDescriptor::data(Value::Undefined, true, true, false))?;
+                }
+                self.add_global_var_name(env, n);
+            } else {
+                skipped.push(n);
+            }
+        }
+        *code.annex_b_skipped.lock().unwrap_or_else(|e| e.into_inner()) = skipped;
         for &(n, is_const) in &d.lexicals {
             if is_const {
                 self.env_create_immutable(env, n, true);
@@ -424,6 +450,26 @@ impl Agent {
             self.add_global_var_name(env, n);
         }
         Ok(())
+    }
+
+    /// The [[DisposeCapability]] a `using` scope keeps in stack slot `slot` of the frame.
+    fn dispose_cap(&mut self, slot: u32) -> JsResult<ObjRef> {
+        let i = self.frame().base + slot as usize;
+        match self.vm.stack.get(i) {
+            Some(&Value::Object(o)) if matches!(self.heap.obj(o).kind, ObjectKind::DisposableStack(_)) => Ok(o),
+            _ => Err(self.type_error("internal error: a using declaration lost its scope's capability")),
+        }
+    }
+
+    /// The Reference an `Op::ResolveRef` marker stands for.
+    fn marker_ref(&self, marker: Value, n: StrRef) -> super::env::NameRef {
+        match marker {
+            Value::Object(o) => match self.heap.obj(o).kind {
+                ObjectKind::Reference(e) => super::env::NameRef::Env(e, n),
+                _ => super::env::NameRef::Unresolvable(n),
+            },
+            _ => super::env::NameRef::Unresolvable(n),
+        }
     }
 
     /// Stops the whole run: what the code asks for is not there yet.
@@ -460,12 +506,11 @@ impl Agent {
             (realm.global_env, realm.global_env, None)
         };
         // What is left of the stack the host allows: the parser and compiler get no more.
-        let used = if self.vm.stack_base == 0 { 0 } else { super::compile::stack_addr().abs_diff(self.vm.stack_base) };
-        let left = self.vm.max_stack_bytes.saturating_sub(used).max(16 * 1024);
+        let left = self.stack_left();
         let opts = crate::ParseOptions {
             strict: direct && strict_caller,
             annex_b: true,
-            max_stack_bytes: left.min(384 * 1024),
+            max_stack_bytes: left,
             eval: ctx,
             lone_surrogates: lone,
         };
@@ -474,6 +519,17 @@ impl Agent {
             Err(e) => return Err(self.syntax_error(&e.message)),
         };
         let strict = program.strict;
+        // Inside a `with`, the eval's assignments keep the references they resolve first.
+        let mut with_around = false;
+        let mut e = Some(outer);
+        while let Some(x) = e {
+            if matches!(self.heap.env(x).kind, EnvKind::Object { with: true, .. }) {
+                with_around = true;
+                break;
+            }
+            e = self.heap.env(x).outer;
+        }
+        let _with = with_around.then(super::compile::WithScope::enter);
         let code = match super::compile::compile_eval_within(&mut self.heap, &program, left) {
             Ok(mut c) => {
                 // Lone surrogates were stood in for: the native form is shown instead.
@@ -558,7 +614,8 @@ impl Agent {
                     break;
                 }
                 let data = self.heap.env(e);
-                if !matches!(data.kind, EnvKind::Object { .. }) {
+                // B.3.4: a catch clause's plain parameter does not stop the eval's vars.
+                if !matches!(data.kind, EnvKind::Object { .. }) && !data.catch {
                     for &n in &var_like {
                         if data.bindings.contains_key(&n) {
                             let text = self.heap.to_rust_string(n);
@@ -602,6 +659,60 @@ impl Agent {
             }
             declared_vars.push(n);
         }
+        // B.3.2.3: a block function's name gets a var binding unless a lexical binding between the
+        // eval and its var environment has it (or, at the global, a lexical one of the global or
+        // the global object refuses it); then its evaluation sets nothing.
+        let mut skipped = Vec::new();
+        if !strict {
+            for &n in &d.annex_b_functions {
+                let mut exists = false;
+                let mut this_env = self.heap.env(lex_env).outer;
+                while let Some(e) = this_env {
+                    if e == var_env {
+                        break;
+                    }
+                    let data = self.heap.env(e);
+                    if !matches!(data.kind, EnvKind::Object { .. }) && data.bindings.contains_key(&n) {
+                        exists = true;
+                        break;
+                    }
+                    this_env = data.outer;
+                }
+                let definable = !exists
+                    && match global {
+                        Some(g) => {
+                            let key = PropertyKey::String(n);
+                            !self.heap.env(var_env).bindings.contains_key(&n)
+                                && (self.get_own_property(g, key)?.is_some() || self.is_extensible(g)?)
+                        }
+                        None => true,
+                    };
+                if !definable {
+                    skipped.push(n);
+                    continue;
+                }
+                if declared_functions.iter().any(|f| f.0 == n) || declared_vars.contains(&n) {
+                    continue;
+                }
+                match global {
+                    Some(g) => {
+                        // CreateGlobalVarBinding (9.1.1.4.17), D = true.
+                        let key = PropertyKey::String(n);
+                        if !self.has_own_property(g, key)? && self.is_extensible(g)? {
+                            self.define_property_or_throw(g, key, PropertyDescriptor::data(Value::Undefined, true, true, true))?;
+                        }
+                        self.add_global_var_name(var_env, n);
+                    }
+                    None => {
+                        if !self.heap.env(var_env).bindings.contains_key(&n) {
+                            self.env_create_mutable(var_env, n, true);
+                            self.env_initialize(var_env, n, Value::Undefined)?;
+                        }
+                    }
+                }
+            }
+        }
+        *code.annex_b_skipped.lock().unwrap_or_else(|e| e.into_inner()) = skipped;
         for &(n, is_const) in &d.lexicals {
             if is_const {
                 self.env_create_immutable(lex_env, n, true);
@@ -930,6 +1041,14 @@ impl Agent {
             }
             var_env
         };
+        // B.3.2.1: a block function's name gets a var binding (undefined until it is evaluated)
+        // unless a var, a parameter or "arguments" has it.
+        for &n in &d.annex_b_functions {
+            if n != args_name && !self.heap.env(var_env).bindings.contains_key(&n) {
+                self.env_create_mutable(var_env, n, false);
+                self.env_initialize(var_env, n, Value::Undefined)?;
+            }
+        }
         let lex_env = if code.strict { var_env } else { self.heap.alloc_env(Some(var_env), EnvKind::Declarative) };
         for &(n, is_const) in &d.lexicals {
             if is_const {
@@ -1827,6 +1946,46 @@ impl Agent {
                     let env = self.frame().env;
                     self.env_initialize(env, n, v)?;
                 }
+                Op::CheckBase => {
+                    let (obj, key) = (self.peek(1), self.peek(0));
+                    self.require_object_coercible(obj, key)?;
+                }
+                Op::ResolveRef(i) => {
+                    // The record the name resolves to now, kept for the write (null: unresolvable).
+                    let n = self.kname(i);
+                    let env = self.frame().env;
+                    let marker = match self.resolve_binding(env, n)? {
+                        super::env::NameRef::Env(e, _) => Value::Object(self.new_object_of(None, ObjectKind::Reference(e))),
+                        _ => Value::Null,
+                    };
+                    self.push(marker);
+                }
+                Op::GetRef(i) => {
+                    let n = self.kname(i);
+                    let strict = self.frame().code.strict;
+                    let r = self.marker_ref(self.peek(0), n);
+                    let v = self.get_name_value(r, strict)?;
+                    self.push(v);
+                }
+                Op::PutRef(i) => {
+                    let n = self.kname(i);
+                    let v = self.pop();
+                    let marker = self.pop();
+                    let strict = self.frame().code.strict;
+                    let r = self.marker_ref(marker, n);
+                    let g = self.vm.realm.global_object;
+                    self.put_name_value(r, v, strict, g)?;
+                    self.push(v);
+                }
+                Op::AnnexBCopy(i) => {
+                    let n = self.kname(i);
+                    let v = self.pop();
+                    let skipped = self.frame().code.annex_b_skipped.lock().unwrap_or_else(|e| e.into_inner()).contains(&n);
+                    if !skipped {
+                        let var_env = self.frame().var_env;
+                        self.env_set_mutable(var_env, n, v, false)?;
+                    }
+                }
                 Op::DeleteName(i) => {
                     let n = self.kname(i);
                     let env = self.frame().env;
@@ -1854,9 +2013,10 @@ impl Agent {
                 }
 
                 // ---- scopes
-                Op::PushScope => {
+                Op::PushScope | Op::PushCatchScope => {
                     let env = self.frame().env;
                     let e = self.heap.alloc_env(Some(env), EnvKind::Declarative);
+                    self.heap.env_mut(e).catch = matches!(op, Op::PushCatchScope);
                     let fr = self.frame_mut();
                     fr.env = e;
                     fr.scopes += 1;
@@ -1884,6 +2044,50 @@ impl Agent {
                     let e = self.heap.alloc_env(outer, EnvKind::Declarative);
                     self.heap.env_mut(e).bindings = bindings;
                     self.frame_mut().env = e;
+                }
+                Op::NewDisposeCap => {
+                    let cap = crate::builtins::disposable::new_capability(self);
+                    self.push(Value::Object(cap));
+                }
+                Op::AddDisposable { slot, is_async } => {
+                    let v = self.pop();
+                    let cap = self.dispose_cap(slot)?;
+                    crate::builtins::disposable::add_resource(self, cap, v, is_async)?;
+                }
+                Op::DisposeStep { slot, is_async } => {
+                    let cap = self.dispose_cap(slot)?;
+                    let n = self.vm.stack.len();
+                    let Value::Number(kind) = self.vm.stack[n - 2] else { unreachable!() };
+                    let mut pending = (kind == K_THROW).then(|| self.vm.stack[n - 1]);
+                    let step = crate::builtins::disposable::dispose_step(self, cap, &mut pending);
+                    // The completion the scope ends with (DisposeResources' result).
+                    if let Some(e) = pending {
+                        let n = self.vm.stack.len();
+                        self.vm.stack[n - 2] = Value::Number(K_THROW);
+                        self.vm.stack[n - 1] = e;
+                    }
+                    match step? {
+                        crate::builtins::disposable::DisposeStep::Await(v) if is_async => {
+                            self.push(v);
+                            self.push(Value::Bool(true));
+                        }
+                        crate::builtins::disposable::DisposeStep::Done if is_async => self.push(Value::Bool(false)),
+                        _ => {}
+                    }
+                }
+                Op::DisposeMerge => {
+                    let e = self.pop();
+                    let n = self.vm.stack.len();
+                    let Value::Number(kind) = self.vm.stack[n - 2] else { unreachable!() };
+                    let pending = (kind == K_THROW).then(|| self.vm.stack[n - 1]);
+                    let m = crate::builtins::disposable::merge_pending(self, pending, e);
+                    let n = self.vm.stack.len();
+                    self.vm.stack[n - 2] = Value::Number(K_THROW);
+                    self.vm.stack[n - 1] = m;
+                }
+                Op::GetCompletion => {
+                    let v = self.frame().completion;
+                    self.push(v);
                 }
                 Op::SetCompletion => {
                     let v = self.pop();
@@ -2501,6 +2705,44 @@ impl Agent {
                         }
                     }
                 }
+                Op::TailCall(n) | Op::TailCallEval(n) => {
+                    self.safe_point()?;
+                    let at = self.vm.stack.len() - n as usize;
+                    let args = self.vm.stack.split_off(at);
+                    let this = self.pop();
+                    let f = self.pop();
+                    let direct_eval = op == Op::TailCallEval(n) && matches!(f, Value::Object(o) if o == self.intrinsics.eval);
+                    let ecma = !direct_eval && matches!(f, Value::Object(o) if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)));
+                    let leaves = {
+                        let fr = self.frame();
+                        fr.generator.is_none() && fr.construct_this.is_none() && fr.function.is_some()
+                    };
+                    if direct_eval {
+                        let x = args.first().copied().unwrap_or(Value::Undefined);
+                        let strict = self.frame().code.strict;
+                        let v = self.perform_eval(x, true, strict)?;
+                        self.push(v);
+                    } else if ecma && leaves {
+                        // PrepareForTailCall (15.10.3): this frame goes before the callee's comes,
+                        // so a chain of tail calls runs in constant space; the callee's result is
+                        // returned to this frame's caller.
+                        let Value::Object(o) = f else { unreachable!() };
+                        let fb = self.frame().base;
+                        self.close_records_above(fb, true)?;
+                        let fr = self.pop_frame();
+                        self.vm.stack.truncate(fr.base);
+                        self.enter_function(o, this, args, Value::Undefined, None)?;
+                    } else if ecma {
+                        let Value::Object(o) = f else { unreachable!() };
+                        self.enter_function(o, this, args, Value::Undefined, None)?;
+                    } else {
+                        if !self.is_callable(f) {
+                            return Err(self.type_error("not a function"));
+                        }
+                        let v = self.call(f, this, &args)?;
+                        self.push(v);
+                    }
+                }
                 Op::CallEval(n) => {
                     // A safe point before the callee and the arguments leave the stack (rooted).
                     self.safe_point()?;
@@ -2546,7 +2788,7 @@ impl Agent {
                         self.push(v);
                     }
                 }
-                Op::CallSpread | Op::NewSpread => {
+                Op::CallSpread | Op::NewSpread | Op::CallEvalSpread => {
                     self.safe_point()?;
                     let Value::Object(arr) = self.pop() else { unreachable!() };
                     let n = self.array_length(arr);
@@ -2554,9 +2796,15 @@ impl Agent {
                     for i in 0..n {
                         args.push(self.get_prop(arr, PropertyKey::Index(i))?);
                     }
-                    let this = if op == Op::CallSpread { self.pop() } else { Value::Undefined };
+                    let this = if op == Op::NewSpread { Value::Undefined } else { self.pop() };
                     let f = self.pop();
-                    if op == Op::CallSpread {
+                    if op == Op::CallEvalSpread && matches!(f, Value::Object(o) if o == self.intrinsics.eval) {
+                        // 13.3.6.1 step 6: a direct eval of the first argument after spreading.
+                        let x = args.first().copied().unwrap_or(Value::Undefined);
+                        let strict = self.frame().code.strict;
+                        let v = self.perform_eval(x, true, strict)?;
+                        self.push(v);
+                    } else if op != Op::NewSpread {
                         match f {
                             Value::Object(o) if matches!(self.heap.obj(o).kind, ObjectKind::Function(_)) => {
                                 self.enter_function(o, this, args, Value::Undefined, None)?;
@@ -2693,9 +2941,21 @@ impl Agent {
                         j.statics.push(super::function::StaticElement::Block(b));
                     }
                 }
-                Op::ClassEnd => {
+                Op::ClassEnd(inner) => {
                     self.pop();
                     let Value::Object(f) = self.peek(0) else { unreachable!() };
+                    if inner != u32::MAX {
+                        // The class scope's binding (the private names' scope may be inside it).
+                        let n = self.kname(inner);
+                        let mut at = Some(self.frame().env);
+                        while let Some(e) = at {
+                            if self.heap.env(e).bindings.contains_key(&n) {
+                                self.env_initialize(e, n, Value::Object(f))?;
+                                break;
+                            }
+                            at = self.heap.env(e).outer;
+                        }
+                    }
                     let statics = match &mut self.heap.obj_mut(f).kind {
                         ObjectKind::Function(j) => std::mem::take(&mut j.statics),
                         _ => Vec::new(),

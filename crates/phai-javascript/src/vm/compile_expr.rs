@@ -77,6 +77,9 @@ fn assign_binop(op: AssignOp) -> Option<BinOp> {
 /// A target of an assignment or update, once its base parts are on the stack.
 enum Target<'a> {
     Name(u32),
+    /// A name resolved before the right side (inside a `with`): its marker on the stack, the
+    /// `with` object it resolved to or undefined.
+    Ref(u32),
     /// obj on the stack
     Named(u32),
     /// obj key on the stack
@@ -563,9 +566,11 @@ impl<'h> Builder<'h> {
         }
         // A direct eval (13.3.6.1 step 6): the callee is the name `eval` (parentheses kept).
         let direct_eval = !optional && matches!(&strip_parens(callee).kind, ExprKind::Ident(id) if &*id.name == "eval");
+        self.saw_eval |= direct_eval;
         match self.arguments(args)? {
             Some(n) if direct_eval => self.emit(Op::CallEval(n)),
             Some(n) => self.emit(Op::Call(n)),
+            None if direct_eval => self.emit(Op::CallEvalSpread),
             None => self.emit(Op::CallSpread),
         };
         Ok(())
@@ -606,6 +611,23 @@ impl<'h> Builder<'h> {
             }
             ExprKind::Paren(inner) if matches!(strip_parens(inner).kind, ExprKind::Member { optional: false, .. }) => {
                 return self.callee(strip_parens(inner));
+            }
+            // `(a?.b)()`: the parentheses keep the reference, so `this` is a (13.3.9.1); a
+            // short-circuit leaves undefined as the function and its this.
+            ExprKind::Paren(inner)
+                if matches!(&strip_parens(inner).kind, ExprKind::OptionalChain(m) if matches!(m.kind, ExprKind::Member { .. })) =>
+            {
+                let ExprKind::OptionalChain(m) = &strip_parens(inner).kind else { unreachable!() };
+                self.optional_shorts.push(Vec::new());
+                self.callee(m)?;
+                let shorts = self.optional_shorts.pop().unwrap();
+                let end = self.emit_jump(Op::Jump(0));
+                for p in shorts {
+                    self.patch(p);
+                }
+                self.emit(Op::Undefined);
+                self.emit(Op::Undefined);
+                self.patch(end);
             }
             _ => {
                 self.expr(callee)?;
@@ -669,7 +691,19 @@ impl<'h> Builder<'h> {
                         self.emit(Op::True);
                         self.patch(end);
                     }
-                    ExprKind::SuperMember(_) => return unsupported("super (จ2 step 4)"),
+                    ExprKind::SuperMember(prop) => {
+                        // 13.5.1.2: the SuperProperty is evaluated (`this` must be bound, the
+                        // key expression runs, no ToPropertyKey), then a ReferenceError.
+                        self.emit(Op::SuperThis);
+                        self.emit(Op::Pop);
+                        if let MemberProp::Computed(k) = prop {
+                            self.expr(k)?;
+                            self.emit(Op::Pop);
+                        }
+                        let c = self.name_const("Unsupported reference to 'super'");
+                        self.emit(Op::ThrowReferenceError(c));
+                        self.emit(Op::True);
+                    }
                     _ => {
                         self.expr(arg)?;
                         self.emit(Op::Pop);
@@ -757,6 +791,9 @@ impl<'h> Builder<'h> {
             Target::Name(c) => {
                 self.emit(Op::SetName(*c));
             }
+            Target::Ref(c) => {
+                self.emit(Op::PutRef(*c));
+            }
             Target::Named(c) => {
                 self.emit(Op::SetPropNamed(*c));
             }
@@ -783,11 +820,16 @@ impl<'h> Builder<'h> {
             Target::Name(c) => {
                 self.emit(Op::GetName(*c));
             }
+            Target::Ref(c) => {
+                self.emit(Op::GetRef(*c));
+            }
             Target::Named(c) => {
                 self.emit(Op::Dup);
                 self.emit(Op::GetPropNamed(*c));
             }
             Target::Keyed => {
+                // GetValue: ToObject of the base before ToPropertyKey of the key (6.2.5.5).
+                self.emit(Op::CheckBase);
                 self.emit(Op::ToPropertyKey);
                 self.emit(Op::Dup2);
                 self.emit(Op::GetProp);
@@ -807,16 +849,80 @@ impl<'h> Builder<'h> {
     fn parts(t: &Target) -> u32 {
         match t {
             Target::Name(_) | Target::Pattern(_) => 0,
-            Target::Named(_) | Target::Private(_) => 1,
+            Target::Named(_) | Target::Private(_) | Target::Ref(_) => 1,
             Target::Keyed => 2,
             Target::Super => 3,
         }
     }
 
+    /// An expression in tail position (15.10.3 HasCallInTailPosition): a call there, in the
+    /// branches of `?:`, the right side of `&&`, `||` and `??`, the last of a comma list or a
+    /// tagged template, leaves the caller's frame before it runs (PrepareForTailCall).
+    pub(crate) fn tail_expr(&mut self, e: &Expr) -> CResult<()> {
+        self.guard()?;
+        match &e.kind {
+            ExprKind::Paren(inner) => self.tail_expr(inner),
+            ExprKind::Cond { test, cons, alt } => {
+                self.expr(test)?;
+                let else_j = self.emit_jump(Op::JumpIfFalse(0));
+                self.tail_expr(cons)?;
+                let end = self.emit_jump(Op::Jump(0));
+                self.patch(else_j);
+                self.tail_expr(alt)?;
+                self.patch(end);
+                Ok(())
+            }
+            ExprKind::Logical { op, left, right } => {
+                self.expr(left)?;
+                let j = self.emit_jump(match op {
+                    LogicalOp::And => Op::JumpIfFalseKeep(0),
+                    LogicalOp::Or => Op::JumpIfTrueKeep(0),
+                    LogicalOp::Coalesce => Op::JumpIfNotNullishKeep(0),
+                });
+                self.tail_expr(right)?;
+                self.patch(j);
+                Ok(())
+            }
+            ExprKind::Seq(list) if !list.is_empty() => {
+                for x in &list[..list.len() - 1] {
+                    self.expr(x)?;
+                    self.emit(Op::Pop);
+                }
+                self.tail_expr(&list[list.len() - 1])
+            }
+            ExprKind::Call { optional: false, .. } | ExprKind::TaggedTemplate { .. } => {
+                self.expr(e)?;
+                if let Some(last) = self.ops.last_mut() {
+                    *last = match *last {
+                        Op::Call(n) => Op::TailCall(n),
+                        Op::CallEval(n) => Op::TailCallEval(n),
+                        other => other,
+                    };
+                }
+                Ok(())
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    /// A name inside a `with` is resolved once, before the right side (13.15.2 step 1.a).
+    fn resolve_first<'a>(&mut self, t: Target<'a>) -> Target<'a> {
+        match t {
+            Target::Name(c) if super::compile::in_with() => {
+                self.emit(Op::ResolveRef(c));
+                Target::Ref(c)
+            }
+            t => t,
+        }
+    }
+
     fn assign(&mut self, op: AssignOp, target: &Pattern, value: &Expr) -> CResult<()> {
         let t = self.pattern_target(target)?;
+        let t = self.resolve_first(t);
+        // NamedEvaluation only for an IdentifierRef: `(fn) = function () {}` names nothing
+        // (a parenthesized target's span is wider than its name's).
         let name_of = |p: &Pattern| match &p.kind {
-            PatKind::Ident(id) => Some(id.name.to_string()),
+            PatKind::Ident(id) if p.span == id.span => Some(id.name.to_string()),
             _ => None,
         };
         match op {
@@ -860,6 +966,7 @@ impl<'h> Builder<'h> {
 
     fn update(&mut self, op: UpdateOp, prefix: bool, arg: &Expr) -> CResult<()> {
         let t = self.target_base(arg)?;
+        let t = self.resolve_first(t);
         self.load_keep(&t)?;
         self.emit(Op::ToNumeric);
         let step = if op == UpdateOp::Inc { Op::Inc } else { Op::Dec };
@@ -1063,16 +1170,15 @@ impl<'h> Builder<'h> {
                 }
             }
         }
-        self.emit(Op::ClassEnd);
+        // The inner binding is initialized by ClassEnd, before the static elements run.
+        let inner = match &c.id {
+            Some(id) => self.name_const(&id.name),
+            None => u32::MAX,
+        };
+        self.emit(Op::ClassEnd(inner));
         if private_scope {
             self.emit(Op::PopScope);
             self.scopes -= 1;
-        }
-        if let Some(id) = &c.id {
-            // The inner binding, then the scope ends.
-            let k = self.name_const(&id.name);
-            self.emit(Op::Dup);
-            self.emit(Op::InitName(k));
         }
         self.emit(Op::PopScope);
         self.scopes -= 1;
@@ -1150,8 +1256,18 @@ impl<'h> Builder<'h> {
             PatKind::Assign { target, default } => (&**target, Some(&**default)),
             _ => (el, None),
         };
+        // The target is evaluated (and inside a `with`, a name resolved) before the value is
+        // fetched (13.15.5.6, 8.6.3).
         let simple = match &target.kind {
-            PatKind::Expr(e) if mode == BindMode::Put => Some(self.target_base(e)?),
+            PatKind::Expr(e) if mode == BindMode::Put => {
+                let t = self.target_base(e)?;
+                Some(self.resolve_first(t))
+            }
+            PatKind::Ident(id) if mode == BindMode::Put && super::compile::in_with() => {
+                let c = self.name_const(&id.name);
+                self.emit(Op::ResolveRef(c));
+                Some(Target::Ref(c))
+            }
             _ => None,
         };
         let parts = simple.as_ref().map(Self::parts).unwrap_or(0);

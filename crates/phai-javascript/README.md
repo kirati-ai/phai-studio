@@ -35,7 +35,10 @@ let err = parse_module("let await;", &ParseOptions::default()).unwrap_err();
 
 `ParseOptions`: `strict` (start in strict mode code), `annex_b` (on by default: a web browser host),
 `max_stack_bytes` (how much stack the parser may use before it ends in a SyntaxError "nested too
-deeply"; 384 KiB by default, safe on a 1 MiB thread).
+deeply"; 384 KiB by default, safe on a 1 MiB thread). The interpreter parses scripts, modules and
+evals with what is left of the stack its host allows (`VmState::max_stack_bytes`, 512 KiB unless the
+host says more; the Test262 runner, on 64 MiB threads, allows 16 MiB). Each nested function costs
+the parser about 10 KiB in a debug build, so the default holds some 40 levels.
 
 ## จ1: values, objects, shapes and the collector (`runtime`)
 
@@ -97,7 +100,8 @@ The Test262 runner has `$262.agent` (`src/bin/test262_agent.rs`, INTERPRETING.md
 script in a new agent on its own thread, `broadcast` hands every agent the block and a number and
 returns once each has taken it (or throws after 30 s), `getReport`, `sleep`, `monotonicNow`; an
 agent has `receiveBroadcast`, `report`, `leaving`. When a run ends its agents are stopped and
-joined, and a run is stopped after 60 s however it waits.
+joined, and a run that started agents is stopped after 120 s however it waits (other runs keep only
+the step budget, so a slow machine never stops a long but finite test).
 
 ## Arguments, source text and the newer Math
 
@@ -113,6 +117,41 @@ joined, and a run is stopped after 60 s however it waits.
   constructor's is the whole class. Built-ins and bound functions keep the native form.
 - Math.sumPrecise (21.3.2.34) sums exactly (a fixed-point integer in units of 2^-1074, wide
   enough for 2^53 of the largest double) and rounds once; Math.f16round rounds through binary16.
+
+## Scopes, references, tail calls and `using`
+
+- Annex B.3.2: a function declared in a block of sloppy code is also a var of its function,
+  script or eval (`names::annex_b_functions` finds those whose var would clash with no lexical
+  name or parameter, nor `arguments` in a function); its evaluation copies the block's binding
+  to it (`Op::AnnexBCopy`). At the global level and in an eval, a name the global object refuses
+  or a lexical declaration holds is skipped (`Code::annex_b_skipped`). A catch clause's plain
+  parameter does not stop an eval's `var` of the same name (B.3.4). The global record keeps no
+  [[VarNames]] (removed from the specification): a var an eval made is a configurable property,
+  which a later script's `let` may shadow.
+- A name's Reference is resolved before an assignment's right side when the binding may move
+  meanwhile (13.15.2, 6.2.5.6): inside a `with`, and in a sloppy function with a direct eval
+  (compiled twice: the second time keeping references). `Op::ResolveRef` keeps the record found
+  (`ObjectKind::Reference`, never seen by scripts), `GetRef` and `PutRef` read and write it; the
+  same for compound assignments, `++`/`--`, `var x = e` and destructuring targets. A null base of
+  `o[k] op= v` is a TypeError before ToPropertyKey(k) and the right side.
+- Proper tail calls (15.10): in strict code of a function that is not async, a generator or a
+  class constructor, a call in tail position (the `return` value or an arrow's body, through
+  `?:`, `&&`, `||`, `??`, the comma's last, a tagged template) is `Op::TailCall`: when the callee
+  is an ECMAScript function the caller's frame goes first, so a chain of them runs in constant
+  space. A `return` inside a protected `try` block, a catch or try with a `finally`, or a for-in/of
+  body is not in tail position.
+- `using` and `await using` (Explicit Resource Management): a block, function body, module, try,
+  catch or finally block, `for (using ...;;)` loop or `for (using x of ...)` iteration that declares
+  them is compiled as a try whose finally runs DisposeResources over the scope's
+  [[DisposeCapability]] (a stack object in a slot of the operand stack): in reverse order, however
+  the scope ends, an error thrown while another is pending wrapped in a SuppressedError; `await
+  using` awaits each disposal (a rejection is the resource's error) and once for a null resource.
+- A `finally` that breaks or continues out gives its own completion value, or undefined
+  (14.15.3); one that ends normally keeps the try's. A class's inner binding is initialized before
+  its static fields and blocks run (15.7.14). `(a?.b)()` keeps `a` as `this`; `eval(...args)`
+  is a direct eval. With expressions in the parameters, `arguments` belongs to the parameters'
+  scope even when the body declares `let arguments` (10.2.11 steps 15-18). `delete super.x`
+  evaluates the reference (`this` must be bound, the key expression runs) and is a ReferenceError.
 
 ## Measured (2026-12-16)
 
@@ -154,8 +193,8 @@ target/js/release/test262-run --threads 12 --fails FILE intl402        # or buil
 
 | `test/` | before จ5 (2026-12-17) | now | |
 |---|---|---|---|
-| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 44,303 of 45,604 (with `annexB/language`; 43,807 of 44,709 without it before) | modules run; what fails is mostly source-phase and deferred imports (proposals) |
-| `built-ins/` | 37,683 of 47,468 | 47,347 of 47,481 | Temporal 9,252 of 9,252; Atomics 774 of 774 and SharedArrayBuffer 208 of 208 with `$262.agent` (จ7); what fails is ShadowRealm (118 runs) and AbstractModuleSource (8), both proposals, and one test that the checkout's CRLF line ends change (line-terminator-normalisation-LF: Test262 stores LF, `core.autocrlf` writes CRLF) |
+| `language/` (with `annexB` parts the runner walks) | 42,244 of 43,892 runs (817 module runs skipped) | 45,138 of 45,604 (with `annexB/language`; 43,807 of 44,709 without it before) | modules run; what does not pass is proposals (source-phase and deferred imports 294 runs and 89 more of import defer, decorators 38, import bytes 5, nonextensible-applies-to-private 2), the 32 that need `$262.IsHTMLDDA`, and one strict assignment whose name is resolved only after its right side (identifier-resolution/assign-to-global-undefined) |
+| `built-ins/` | 37,683 of 47,468 | 47,347 of 47,481 | Temporal 9,252 of 9,252; Atomics 774 of 774 and SharedArrayBuffer 208 of 208 with `$262.agent` (จ7); what fails is ShadowRealm (124 runs) and AbstractModuleSource (8), both proposals, and one test that the checkout's CRLF line ends change (line-terminator-normalisation-LF: Test262 stores LF, `core.autocrlf` writes CRLF) |
 | `intl402/` | 46 of 6,818 | 6,818 of 6,818 | Temporal 4,108 of 4,108 |
 
 In `intl402/`, runs passed of each folder's runs: NumberFormat 502/502, PluralRules 106/106,

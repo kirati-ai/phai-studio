@@ -319,7 +319,8 @@ impl Agent {
         if let Some(&m) = self.modules.map.get(key) {
             return Ok(m);
         }
-        let program = crate::parse_module(source, &crate::ParseOptions::default()).map_err(ScriptError::Syntax)?;
+        let opts = crate::ParseOptions { max_stack_bytes: self.stack_left(), ..Default::default() };
+        let program = crate::parse_module(source, &opts).map_err(ScriptError::Syntax)?;
         let info = module_info(&mut self.heap, &program);
         let mut code = super::compile::compile_module(&mut self.heap, &program).map_err(|u| ScriptError::Unsupported(u.0))?;
         super::compile::attach_source(&mut code, &std::sync::Arc::from(source));

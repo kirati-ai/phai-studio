@@ -128,3 +128,130 @@ pub fn var_names<'a>(list: &'a [Stmt], names: &mut Vec<&'a Ident>, functions: &m
         }
     }
 }
+
+/// B.3.2 (and B.3.3, a FunctionDeclaration as an if-clause): the plain FunctionDeclarations
+/// directly in a block, a switch's cases or an if-clause of `body` (not inside nested
+/// functions) that also get a var binding in sloppy code, because replacing each with
+/// `var F` would make no early error: no lexical `F` in a scope around it up to `top` (the
+/// body's own lexical names), none other in its own block, and `F` is not a parameter. A simple
+/// catch parameter does not stop it (B.3.4); a destructured one does.
+pub fn annex_b_functions<'a>(body: &'a [Stmt], top: &[&str], params: &[&str]) -> Vec<&'a Function> {
+    let mut scopes: Vec<Vec<String>> = vec![top.iter().map(|s| s.to_string()).collect()];
+    let mut out = Vec::new();
+    for s in body {
+        annex_b_stmt(s, &mut scopes, params, &mut out);
+    }
+    out
+}
+
+fn lexical_names(list: &[&Stmt]) -> Vec<String> {
+    let mut lex = Vec::new();
+    for s in list {
+        lexical_decls(std::slice::from_ref(*s), false, &mut lex);
+    }
+    let mut names = Vec::new();
+    for l in lex {
+        match l {
+            LexDecl::Var { names: n, .. } => names.extend(n.iter().map(|i| i.name.to_string())),
+            LexDecl::Class(id) => names.push(id.name.to_string()),
+            LexDecl::Function(f) => {
+                if let Some(id) = &f.id {
+                    names.push(id.name.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+/// A block's statements (or a switch's cases, as one block).
+fn annex_b_block<'a>(list: Vec<&'a Stmt>, scopes: &mut Vec<Vec<String>>, params: &[&str], out: &mut Vec<&'a Function>) {
+    let names = lexical_names(&list);
+    for s in &list {
+        if let StmtKind::Function(f) = &s.kind {
+            let Some(id) = &f.id else { continue };
+            let n: &str = &id.name;
+            if f.is_async || f.is_generator || params.contains(&n) {
+                continue;
+            }
+            let outer = scopes.iter().any(|sc| sc.iter().any(|x| x == n));
+            let own = names.iter().filter(|x| x.as_str() == n).count() > 1;
+            if !outer && !own {
+                out.push(f);
+            }
+        }
+    }
+    scopes.push(names);
+    for s in list {
+        annex_b_stmt(s, scopes, params, out);
+    }
+    scopes.pop();
+}
+
+fn annex_b_stmt<'a>(s: &'a Stmt, scopes: &mut Vec<Vec<String>>, params: &[&str], out: &mut Vec<&'a Function>) {
+    let lex_names = |d: &VarDecl| {
+        let mut ids = Vec::new();
+        if d.kind != VarKind::Var {
+            for dec in &d.decls {
+                dec.target.bound_names(&mut ids);
+            }
+        }
+        ids.iter().map(|i| i.name.to_string()).collect::<Vec<String>>()
+    };
+    match &s.kind {
+        StmtKind::Block(b) => annex_b_block(b.iter().collect(), scopes, params, out),
+        StmtKind::If { cons, alt, .. } => {
+            for c in std::iter::once(cons).chain(alt.iter()) {
+                if matches!(c.kind, StmtKind::Function(_)) {
+                    annex_b_block(vec![&**c], scopes, params, out);
+                } else {
+                    annex_b_stmt(c, scopes, params, out);
+                }
+            }
+        }
+        StmtKind::For { init, body, .. } => {
+            let names = match init {
+                Some(ForInit::Var(d)) => lex_names(d),
+                _ => Vec::new(),
+            };
+            scopes.push(names);
+            annex_b_stmt(body, scopes, params, out);
+            scopes.pop();
+        }
+        StmtKind::ForIn { left, body, .. } | StmtKind::ForOf { left, body, .. } => {
+            let names = match left {
+                ForHead::Var(d) => lex_names(d),
+                _ => Vec::new(),
+            };
+            scopes.push(names);
+            annex_b_stmt(body, scopes, params, out);
+            scopes.pop();
+        }
+        StmtKind::While { body, .. } | StmtKind::DoWhile { body, .. } | StmtKind::With { body, .. } | StmtKind::Labeled { body, .. } => {
+            annex_b_stmt(body, scopes, params, out)
+        }
+        StmtKind::Switch { cases, .. } => {
+            annex_b_block(cases.iter().flat_map(|c| c.body.iter()).collect(), scopes, params, out);
+        }
+        StmtKind::Try { block, handler, finalizer } => {
+            annex_b_block(block.iter().collect(), scopes, params, out);
+            if let Some(h) = handler {
+                let mut names = Vec::new();
+                if let Some(p) = &h.param {
+                    if !matches!(p.kind, PatKind::Ident(_)) {
+                        let mut ids = Vec::new();
+                        p.bound_names(&mut ids);
+                        names = ids.iter().map(|i| i.name.to_string()).collect();
+                    }
+                }
+                scopes.push(names);
+                annex_b_block(h.body.iter().collect(), scopes, params, out);
+                scopes.pop();
+            }
+            if let Some(f) = finalizer {
+                annex_b_block(f.iter().collect(), scopes, params, out);
+            }
+        }
+        _ => {}
+    }
+}
