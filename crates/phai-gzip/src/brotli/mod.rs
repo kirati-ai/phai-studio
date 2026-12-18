@@ -226,8 +226,8 @@ const fn luts() -> [[u8; 256]; 3] {
             91..=96 => 1,
             97..=122 => 3,
             123..=126 => 1,
-            // a continuation byte, or the lead byte of two bytes: the next is ASCII or a lead byte
-            127..=207 => 0,
+            // DEL, a continuation byte, or the lead byte of two bytes (C0-DF): 0 (RFC 7932 7.1)
+            127..=223 => 0,
             // the lead byte of three or four bytes: the next is a continuation byte
             _ => 2,
         };
