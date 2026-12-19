@@ -1,4 +1,16 @@
-//! The Brotli compressor, written from RFC 7932. LZ77 over a window of 2^22 bytes by default
+//! The Brotli compressor. The format is written from RFC 7932, which says what a stream means and
+//! not how to find a good one. These choices follow Google's Brotli reference encoder (MIT,
+//! Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors; the credit and the licence are in
+//! Phai Studio's NOTICE and LICENSES/Brotli-MIT.txt): how a match is weighed (`LIT_SCORE`,
+//! `BASE_SCORE`, `MIN_SCORE`, `RING_PENALTY`, the 15 more for the last distance; `DIST_PENALTY` was
+//! its 30 and is tuned here to 40), the lazy look (175 better, at most four places on), the hash
+//! multipliers and the buckets of recent places with a count each, and how runs of code lengths are
+//! split (`repeat_zeros`, `repeat_value`, step for step). The brotli crate's choice of hasher by
+//! quality and window (9.1.3, `ChooseHasher`) was read while tuning. No code was copied. The rest
+//! (the table sized to a short input, the clustering of contexts, package-merge code lengths, the
+//! dictionary's index, meta-blocks of 4 MiB) is Phai's own.
+//!
+//! LZ77 over a window of 2^22 bytes by default
 //! (9.1; 2^10 to 2^24 may be asked for): places found by a hash of the next four or five bytes in
 //! buckets of recent places (one a bucket for qualities 0-2, 4 for 3-4, 16 for 5, 32 for 6 and
 //! above; the table sized to the input when the input ends within the first meta-block), the four
@@ -35,11 +47,12 @@ const TAIL: usize = 8;
 const NCMD: usize = 704;
 const NDIST: usize = 16 + 48;
 /// How a match is weighed (bits saved, scaled): each byte copied, less the bits of its distance.
+/// The numbers are the Brotli reference encoder's, but `DIST_PENALTY` (30 there).
 const LIT_SCORE: i64 = 135;
 const DIST_PENALTY: i64 = 40;
 const BASE_SCORE: i64 = 30 * 64;
 const MIN_SCORE: i64 = BASE_SCORE + 100;
-/// What a ring distance other than the last costs in score, by its place.
+/// What a ring distance other than the last costs in score, by its place (the reference's).
 const RING_PENALTY: [i64; 4] = [0, 39, 43, 43];
 
 /// How hard one quality looks.
@@ -844,7 +857,8 @@ fn prefix_code(w: &mut Writer, freq: &[u32], abits: u32) -> Vec<(u16, u8)> {
 }
 
 /// `r` zero lengths: as they are when fewer than 3, else 17s whose counts multiply (3.5: each 17
-/// after a 17 makes the count (count - 2) * 8 + 3 + its bits).
+/// after a 17 makes the count (count - 2) * 8 + 3 + its bits). Split as the reference encoder does
+/// (11 as one zero and a run of 10).
 fn repeat_zeros(toks: &mut Vec<(u8, u8)>, mut r: usize) {
     if r == 11 {
         toks.push((0, 0));
@@ -869,6 +883,7 @@ fn repeat_zeros(toks: &mut Vec<(u8, u8)>, mut r: usize) {
 
 /// `r` lengths `v`, the last length not zero before them `prev`: one written as itself unless it
 /// is `prev`, then 16s whose counts multiply (each 16 after a 16: (count - 2) * 4 + 3 + its bits).
+/// Split as the reference encoder does (7 as one length and a run of 6).
 fn repeat_value(toks: &mut Vec<(u8, u8)>, v: u8, prev: u8, mut r: usize) {
     if v != prev {
         toks.push((v, 0));

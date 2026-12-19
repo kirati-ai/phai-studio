@@ -20,6 +20,15 @@ the data of ICU's icu4c/source/i18n/islamcal.cpp (https://github.com/unicode-org
 a70ee5c7596b00985bd2923bf6e8ef41ac0becda), Copyright (c) 1991-2026 Unicode, Inc., under the
 Unicode License V3 as ICU gives it (LICENSES/Unicode-3.0-ICU.txt); no ICU code is taken.
 
+crates/phai-gzip's Brotli compressor (src/brotli/encode.rs) writes the format from RFC 7932, and takes
+choices the RFC leaves open from Google's Brotli reference encoder (https://github.com/google/brotli):
+the match-scoring constants, the lazy-match threshold, the hash multipliers and the bucket layout, and
+the way runs of code lengths are split. The brotli crate's choice of hasher (9.1.3,
+https://github.com/dropbox/rust-brotli, a Rust port of that encoder) was read while it was tuned. No code
+was copied. Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors, under the MIT License
+(LICENSES/Brotli-MIT.txt); the crate's own parts: Copyright (c) 2016 Dropbox, Inc., under the
+BSD 3-Clause License.
+
 What Phai Studio's installers fetch, not carry
 ----------------------------------------------
 
